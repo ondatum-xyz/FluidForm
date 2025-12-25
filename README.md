@@ -1,2 +1,7 @@
 # FluidForm
-Testing PicoGK functionality and CFD
+
+## Description:
+Implicit geometr library based in python.
+
+## Dependancies:
+
