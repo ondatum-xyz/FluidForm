@@ -5,7 +5,15 @@ ti.init(arch=ti.gpu)
 
 @ti.data_oriented
 class GeometryKernel:
+
     def __init__(self):
+        
+        self.position = ti.math.vec3
+        self.orientation = ti.math.vec4
+        self.color = ti.math.vec3
+
+        self.SDF = ti.f32
+
         pass
 
     @ti.func
@@ -18,7 +26,26 @@ class GeometryKernel:
         uv = q_xyz.cross(v)
         uuv = q_xyz.cross(uv)
         return v + 2.0 * (q[3] * uv + uuv)
-
+    
+    # --- Update spatial properties ---
+    @ti.func
+    def translate(self, p: ti.math.vec3, translation: ti.math.vec3) -> ti.math.vec3:
+        return p - translation
+    
+    @ti.func
+    def rotate(self, p: ti.math.vec3, orientation: ti.math.vec4) -> ti.math.vec3:
+        return self.rotate_vector(p, self.quat_inv(orientation))
+    
+    @ti.func
+    def scale(self, p: ti.math.vec3, scale: ti.math.vec3) -> ti.math.vec3:
+        return p * scale
+    
+    @ti.func
+    def position(self, p: ti.math.vec3, position: ti.math.vec3, orientation: ti.math.vec4) -> ti.math.vec3:
+        p_translated = self.translate(p, position)
+        p_rotated = self.rotate(p_translated, orientation)
+        return p_rotated
+    
     # --- Boolean Operations ---
     @ti.func
     def union(self, d1: ti.f32, d2: ti.f32, k = 0) -> ti.f32:
@@ -81,12 +108,9 @@ class GeometryKernel:
         return d - k
 
     @ti.func
-    def smoothstep(self, edge0: ti.f32, edge1: ti.f32, x: ti.f32) -> ti.f32:
-        """
-        Standard smoothstep interpolation.
-        """
-        t = ti.math.clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0)
-        return t * t * (3.0 - 2.0 * t)
+    def is_outside_box(self, p, center, bounds):
+        d = ti.abs(p - center) - bounds
+        return d.x > 0 or d.y > 0 or d.z > 0
     
 @ti.data_oriented
 class Primitives(GeometryKernel):
@@ -101,7 +125,7 @@ class Box(Primitives):
         self.orientation = orientation
 
     @ti.func
-    def sdf(self, p: ti.math.vec3) -> ti.f32:
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
         p_rel = p - self.center
         p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
         d = ti.abs(p_local) - self.bounds
@@ -115,7 +139,7 @@ class Sphere(Primitives):
         self.radius = radius
 
     @ti.func
-    def sdf(self, p: ti.math.vec3) -> ti.f32:
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
         return (p - self.center).norm() - self.radius
 
 @ti.data_oriented
@@ -127,7 +151,7 @@ class Torus(Primitives):
         self.orientation = orientation
 
     @ti.func
-    def sdf(self, p: ti.math.vec3) -> ti.f32:
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
         p_rel = p - self.center
         p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
         q = ti.math.vec2(ti.math.vec2(p_local.x, p_local.z).norm() - self.tx, p_local.y)
@@ -147,7 +171,7 @@ class Gyroid(Infills):
         self.orientation = orientation
 
     @ti.func
-    def sdf(self, p: ti.math.vec3) -> ti.f32:
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
         p_rel = p - self.center
         p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
         
@@ -165,7 +189,7 @@ class SchwarzP(Infills):
         self.orientation = orientation
 
     @ti.func
-    def sdf(self, p: ti.math.vec3) -> ti.f32:
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
         p_rel = p - self.center
         p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
         
@@ -183,7 +207,7 @@ class SchwarzD(Infills):
         self.orientation = orientation
 
     @ti.func
-    def sdf(self, p: ti.math.vec3) -> ti.f32:
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
         p_rel = p - self.center
         p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
         
