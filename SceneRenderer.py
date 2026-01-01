@@ -101,7 +101,6 @@ class Camera:
         if self.orbit_mode:
             # Automatic Orbiting Mode
             self._orbit(0.001, 0.0)  # Constant slow orbit
-            self.is_moving = True
         elif not (0 <= curr_mouse_pos[0] <= 1 and 0 <= curr_mouse_pos[1] <= 1):
             self.last_mouse_pos = None
             return
@@ -141,13 +140,13 @@ class Camera:
         dist = vec.norm()
         fwd = vec.normalized()
         
-        step_scale = max(dist, 0.1)
+        step_scale = max(dist, 2.0)
         new_pos = pos + fwd * delta * step_scale
         
         if delta > 0:
             dist_to_target = (target - new_pos).dot(fwd)
-            if dist_to_target < 0.5:
-                new_target = new_pos + fwd * 0.5
+            if dist_to_target < 2.0:
+                new_target = new_pos + fwd * 2.0
                 self.cam.lookat(new_target.x, new_target.y, new_target.z)
         
         self.cam.position(new_pos.x, new_pos.y, new_pos.z)
@@ -216,7 +215,7 @@ class Camera:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Dark", material=None, lights=None, background_color=None, use_gradient=False, show_controls=False):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Dark", lights=None, background_color=None, use_gradient=False, show_controls=False):
         self.res = res
         self.name = name
         self.build_volume = build_volume
@@ -244,11 +243,6 @@ class Scene:
             
         # Bind the UI check callback
         self.camera.mouse_over_ui_callback = self.is_mouse_over_ui
-            
-        if material is None:
-            self.material = Material(color=ti.Vector([0.7, 0.7, 0.7]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45)
-        else:
-            self.material = material
             
         # --- Themes Setup ---
         self.themes = themes
@@ -372,7 +366,25 @@ class Scene:
             pixel_stride = 4
 
         # Dispatch to the optimized GPU kernel
-        self._render_kernel(t, scene_fn, active_camera.pos, active_camera.target, self.show_out_of_bounds, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.material, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride)
+        self._render_kernel(t, scene_fn, active_camera.pos, active_camera.target, self.show_out_of_bounds, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride)
+
+    @ti.func
+    def intersect_aabb(self, ro, rd, box_min, box_max):
+        t_min = 0.0
+        t_max = 100000.0
+        
+        for i in ti.static(range(3)):
+            if ti.abs(rd[i]) < 1e-6:
+                if ro[i] < box_min[i] or ro[i] > box_max[i]:
+                    t_min = 1e10
+                    t_max = -1e10
+            else:
+                inv_d = 1.0 / rd[i]
+                t0 = (box_min[i] - ro[i]) * inv_d
+                t1 = (box_max[i] - ro[i]) * inv_d
+                t_min = ti.max(t_min, ti.min(t0, t1))
+                t_max = ti.min(t_max, ti.max(t0, t1))
+        return t_min, t_max
 
     @ti.kernel
     def _render_kernel(self, t: ti.f32, scene_fn: ti.template(), 
@@ -384,7 +396,6 @@ class Scene:
                        has_bv: ti.i32, bv_center: ti.types.vector(3, ti.f32), bv_bounds: ti.types.vector(3, ti.f32), bv_shape: ti.i32,
                        bv_bbox_color: ti.types.vector(3, ti.f32), bv_floor_color: ti.types.vector(3, ti.f32), bv_thickness: ti.f32,
                        bv_bbox_alpha: ti.f32, bv_floor_alpha: ti.f32,
-                       material: Material,
                        bg_color: ti.types.vector(3, ti.f32), slice_color_in: ti.types.vector(3, ti.f32), slice_color_out: ti.types.vector(3, ti.f32),
                        use_gradient: ti.i32,
                        slice_active: ti.i32, slice_pos: ti.f32, slice_normal: ti.types.vector(3, ti.f32), show_slice: ti.i32, show_slice_sdf: ti.i32, slice_sdf_density: ti.f32,
@@ -412,12 +423,29 @@ class Scene:
             # --- Pass 1: Sphere Tracing Scene ---
             d_total = 0.0
             t_scene = 10000.0
+            t_limit = 50000.0
             scene_color = ti.Vector([0.0, 0.0, 0.0])
             scene_color = bg_color
             
+            # Adaptive Space Skipping: Jump to Build Volume
+            if has_bv:
+                aabb_min = bv_center - bv_bounds
+                aabb_max = bv_center + bv_bounds
+                if bv_shape == 1: # Cylinder correction
+                     aabb_min = bv_center - ti.Vector([bv_bounds.x, bv_bounds.y, bv_bounds.x])
+                     aabb_max = bv_center + ti.Vector([bv_bounds.x, bv_bounds.y, bv_bounds.x])
+                
+                t_in, t_out = self.intersect_aabb(ro, rd, aabb_min, aabb_max)
+                
+                if t_in <= t_out and t_out > 0.0:
+                    d_total = ti.max(0.0, t_in)
+                else:
+                    d_total = t_limit + 1.0 # Skip marching
+            
             for step in range(256):
+                if d_total > t_limit: break
                 p = ro + rd * d_total
-                d = self.get_sdf_with_slice(p, scene_fn, slice_active, slice_pos, slice_normal)
+                d, mat = self.get_sdf_with_slice(p, scene_fn, slice_active, slice_pos, slice_normal)
                 
                 if d < 0.001:
                     t_scene = d_total
@@ -427,10 +455,10 @@ class Scene:
                     view_dir = (ro - p).normalized()
                     
                     # PBR Lighting
-                    # Default material properties (can be extended to be retrieved from scene_fn)
-                    albedo = material.color
-                    metallic = material.metallic
-                    roughness = material.roughness
+                    # Material properties from the SDF return
+                    albedo = mat.color
+                    metallic = mat.metallic
+                    roughness = mat.roughness
                     
                     # Apply Gradient if enabled
                     if use_gradient:
@@ -445,10 +473,10 @@ class Scene:
                         diffuse_acc += diff
                         specular_acc += spec
                     
-                    if material.alpha < 0.99:
+                    if mat.alpha < 0.99:
                         # --- Realistic Glass Rendering ---
                         # 1. Refraction (Snell's Law)
-                        ior = material.ior
+                        ior = mat.ior
                         rd_in = self.refract(rd, n, 1.0 / ior)
                         
                         # 2. March Inside Volume
@@ -458,7 +486,7 @@ class Scene:
                         
                         for step_in in range(128):
                             p_curr = p_in + rd_in * t_in
-                            d = self.get_sdf_with_slice(p_curr, scene_fn, slice_active, slice_pos, slice_normal)
+                            d, _ = self.get_sdf_with_slice(p_curr, scene_fn, slice_active, slice_pos, slice_normal)
                             
                             if d > -0.001: # Exit
                                 break
@@ -477,7 +505,7 @@ class Scene:
                         
                         # 5. Absorption (Beer's Law)
                         # Use material color as absorption tint. Thicker = darker/more colored.
-                        absorb_coeff = (ti.Vector([1.0, 1.0, 1.0]) - material.color) * 2.0
+                        absorb_coeff = (ti.Vector([1.0, 1.0, 1.0]) - mat.color) * 2.0
                         transmission = ti.exp(-absorb_coeff * t_in)
                         
                         # 6. Fresnel Blend
@@ -511,7 +539,6 @@ class Scene:
                     break
                 
                 d_total += d
-                if d_total > 1000.0: break
             
             # --- Pass 2: Transparent Objects (BBox & Floor) ---
             final_color = scene_color
@@ -564,7 +591,7 @@ class Scene:
                             if d_slice < d_bbox and d_slice < d_floor:
                                 # Slice Plane Hit (Blueish)
                                 if show_slice_sdf:
-                                    val = scene_fn(p)
+                                    val, _ = scene_fn(p)
                                     
                                     # Color Palette
                                     c_in = slice_color_in
@@ -612,7 +639,7 @@ class Scene:
                     
                     d_total += d
                     if d_total > t_scene: break # Optimization: behind scene
-                    if d_total > 1000.0: break
+                    if d_total > t_limit: break
 
             # Fill the pixel block (Adaptive Resolution)
             for off_x in range(pixel_stride):
@@ -857,10 +884,10 @@ class Scene:
 
     @ti.func
     def get_sdf_with_slice(self, p, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
-        d = scene_fn(p)
+        d, mat = scene_fn(p)
         if slice_active:
             d = ti.max(d, p.dot(slice_normal) - slice_pos)
-        return d
+        return d, mat
 
     @ti.func
     def get_normal(self, p, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
@@ -868,8 +895,14 @@ class Scene:
         dx = ti.Vector([eps, 0, 0])
         dy = ti.Vector([0, eps, 0])
         dz = ti.Vector([0, 0, eps])
+        d1, _ = self.get_sdf_with_slice(p + dx, scene_fn, slice_active, slice_pos, slice_normal)
+        d2, _ = self.get_sdf_with_slice(p - dx, scene_fn, slice_active, slice_pos, slice_normal)
+        d3, _ = self.get_sdf_with_slice(p + dy, scene_fn, slice_active, slice_pos, slice_normal)
+        d4, _ = self.get_sdf_with_slice(p - dy, scene_fn, slice_active, slice_pos, slice_normal)
+        d5, _ = self.get_sdf_with_slice(p + dz, scene_fn, slice_active, slice_pos, slice_normal)
+        d6, _ = self.get_sdf_with_slice(p - dz, scene_fn, slice_active, slice_pos, slice_normal)
         return ti.Vector([
-            self.get_sdf_with_slice(p + dx, scene_fn, slice_active, slice_pos, slice_normal) - self.get_sdf_with_slice(p - dx, scene_fn, slice_active, slice_pos, slice_normal),
-            self.get_sdf_with_slice(p + dy, scene_fn, slice_active, slice_pos, slice_normal) - self.get_sdf_with_slice(p - dy, scene_fn, slice_active, slice_pos, slice_normal),
-            self.get_sdf_with_slice(p + dz, scene_fn, slice_active, slice_pos, slice_normal) - self.get_sdf_with_slice(p - dz, scene_fn, slice_active, slice_pos, slice_normal)
+            d1 - d2,
+            d3 - d4,
+            d5 - d6
         ]).normalized()
