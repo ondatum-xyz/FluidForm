@@ -1,4 +1,6 @@
 import taichi as ti
+from GeometryObject import Material
+from Assets.Themes import themes
 
 @ti.data_oriented
 class BuildVolume:
@@ -60,15 +62,38 @@ class Camera:
         
         # Internal state for smooth transitions
         self.last_mouse_pos = None
+        self.mouse_over_ui_callback = None
 
     def update(self, window, event_callback=None):
         """
         Custom input mapping:
-        - Zoom: Mouse Wheel or Ctrl + Shift + MMB
-        - Pan: MMB
-        - Orbit: Shift + MMB
+        - Zoom: Mouse Wheel or RMB
+        - Orbit: LMB
+        - Pan: MMB or Shift + LMB
         """
+        # 1. Handle "One-Shot" Events (Press)
+        for event in window.get_events(ti.ui.PRESS):
+            if event.key == ti.ui.ESCAPE:
+                window.running = False
+            elif event.key == 'r':
+                self.reset_camera()
+            elif event.key == 'o':
+                self.orbit_mode = not self.orbit_mode
+            elif event_callback is not None:
+                event_callback(event)
+
         curr_mouse_pos = window.get_cursor_pos()
+        if curr_mouse_pos is None:
+            self.last_mouse_pos = None
+            if self.orbit_mode:
+                self._orbit(0.001, 0.0)
+            return
+            
+        # Check if mouse is over UI (prevent camera movement)
+        if self.mouse_over_ui_callback is not None and self.mouse_over_ui_callback(curr_mouse_pos):
+            self.last_mouse_pos = None
+            return
+        
         # Check if the mouse is within the window bounds
         if self.orbit_mode:
             # Automatic Orbiting Mode
@@ -76,34 +101,24 @@ class Camera:
         elif not (0 <= curr_mouse_pos[0] <= 1 and 0 <= curr_mouse_pos[1] <= 1):
             self.last_mouse_pos = None
             return
-        
-        # 1. Handle "One-Shot" Events (Press)
-        while window.get_event(ti.ui.PRESS):
-            if window.event.key == ti.GUI.ESCAPE:
-                window.running = False
-            elif window.event.key == 'r':
-                self.reset_camera()
-            elif window.event.key == 'o':
-                self.orbit_mode = not self.orbit_mode
-            elif event_callback is not None:
-                event_callback(window.event)
             
         # 2. Handle Continuous "Held" Inputs (LMB)
-        # Note: We use ti.GUI constants for consistency throughout the legacy system
         if self.last_mouse_pos is not None:
             dx = curr_mouse_pos[0] - self.last_mouse_pos[0]
             dy = curr_mouse_pos[1] - self.last_mouse_pos[1]
             
-            is_shift = window.is_pressed(ti.GUI.SHIFT)
-            is_ctrl = window.is_pressed(ti.GUI.CTRL)
+            is_shift = window.is_pressed(ti.ui.SHIFT)
+            is_ctrl = window.is_pressed(ti.ui.CTRL)
             
-            if window.is_pressed(ti.GUI.LMB):
-                self._pan(dx, dy)
-            elif window.is_pressed(ti.GUI.MMB):
+            if window.is_pressed(ti.ui.LMB):
                 if is_shift:
-                    self._zoom(-dy * 5.0)
+                    self._pan(dx, dy)
                 else:
                     self._orbit(-dx, -dy)
+            elif window.is_pressed(ti.ui.MMB):
+                self._pan(dx, dy)
+            elif window.is_pressed(ti.ui.RMB):
+                self._zoom(-dy * 5.0)
 
          # Update last mouse position for next frame                     
         self.last_mouse_pos = curr_mouse_pos
@@ -185,17 +200,20 @@ class Camera:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, darkMode=True):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Dark", material=None, lights=None, background_color=None, use_gradient=False, show_controls=False):
         self.res = res
         self.name = name
         self.build_volume = build_volume
         self.show_bbox = True
         self.show_floor = True
         self.show_out_of_bounds = True
-        self.darkMode = darkMode
+        self.background_color = background_color
+        self.use_gradient = use_gradient
         
         self.window = ti.ui.Window(name, res=res, fps_limit=60)
         self.canvas = self.window.get_canvas()
+        
+        self.show_controls = show_controls
         
         if camera is None:
             if self.build_volume:
@@ -208,7 +226,90 @@ class Scene:
         else:
             self.camera = camera
             
+        # Bind the UI check callback
+        self.camera.mouse_over_ui_callback = self.is_mouse_over_ui
+            
+        if material is None:
+            self.material = Material(color=ti.Vector([0.7, 0.7, 0.7]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45)
+        else:
+            self.material = material
+            
+        # --- Themes Setup ---
+        self.themes = themes
+        
+        # --- Lighting Setup ---
+        self.num_lights = 3
+        self.light_pos_field = ti.Vector.field(3, dtype=ti.f32, shape=self.num_lights)
+        self.light_color_field = ti.Vector.field(3, dtype=ti.f32, shape=self.num_lights)
+        
+        self.current_theme = theme
+        self.set_theme(theme)
+        
+        # Override lights if provided explicitly in init
+        if lights is not None:
+            for i, light in enumerate(lights):
+                if i < self.num_lights:
+                    self.light_pos_field[i] = light['pos']
+                    self.light_color_field[i] = light['color']
+
         self.pixels = ti.Vector.field(3, dtype=ti.f32, shape=res)
+
+        # Initialize background color vector for kernel
+        if self.background_color is not None:
+            self.active_theme_bg = ti.Vector(self.background_color)
+            
+        # --- Slicing Setup ---
+        self.slice_active = False
+        self.slice_pos = 0.0
+        self.slice_sdf_density = 10.0
+        self.slice_normal = ti.Vector([0.0, 1.0, 0.0])
+        self.show_slice = True
+        self.show_slice_sdf = False
+        
+        bbox_max = 50.0
+        b_y = 50.0
+        if self.build_volume:
+            b = self.build_volume.bounds_val
+            bbox_max = max(b[0], b[1], b[2])
+            b_y = b[1]
+        self.slice_sdf_density_nom = 60.0 / bbox_max
+        self.slice_height_max = b_y
+
+    def set_control_window(self, visible=True):
+        self.show_controls = visible
+        
+    def set_theme(self, theme_name):
+        if theme_name in self.themes:
+            self.current_theme = theme_name
+            t = self.themes[theme_name]
+            self.active_theme_bg = ti.Vector(t['bg_color'])
+            self.active_theme_floor = ti.Vector(t['floor_color'])
+            self.active_theme_bbox = ti.Vector(t['bbox_color'])
+            self.active_theme_slice_in = ti.Vector(t['slice_in'])
+            self.active_theme_slice_out = ti.Vector(t['slice_out'])
+            
+            for i, light in enumerate(t['lights']):
+                self.light_pos_field[i] = light['pos']
+                self.light_color_field[i] = light['color']
+
+    def is_mouse_over_ui(self, mouse_pos):
+        if not self.show_controls:
+            return False
+        
+        mx, my = mouse_pos
+        # Taichi GUI mouse coordinates are bottom-left (0,0) to top-right (1,1)
+        # Sub-window coordinates are typically top-left relative
+        my_from_top = 1.0 - my
+        
+        # Controls Window: x=0.025, y=0.025, w=0.25, h=0.45
+        if (0.025 <= mx <= 0.025 + 0.25) and (0.025 <= my_from_top <= 0.025 + 0.45):
+            return True
+            
+        # Slicing Window: x=0.025, y=0.50, w=0.25, h=0.25
+        if (0.025 <= mx <= 0.025 + 0.25) and (0.50 <= my_from_top <= 0.50 + 0.25):
+            return True
+            
+        return False
 
     def render(self, t, scene_fn, camera=None):
         """
@@ -236,27 +337,28 @@ class Scene:
             bv_thickness = self.build_volume.line_thickness
             bv_bbox_alpha = self.build_volume.bbox_alpha
             bv_floor_alpha = self.build_volume.floor_alpha
-            if self.darkMode:
-                bv_bbox_color = self.build_volume.bbox_color_dark
-                bv_floor_color = self.build_volume.floor_color_dark
-            else:
-                bv_bbox_color = self.build_volume.bbox_color_light
-                bv_floor_color = self.build_volume.floor_color_light
+            
+            # Use Theme colors
+            bv_bbox_color = self.active_theme_bbox
+            bv_floor_color = self.active_theme_floor
 
         # Dispatch to the optimized GPU kernel
-        self._render_kernel(t, scene_fn, active_camera.pos, active_camera.target, self.darkMode, self.show_out_of_bounds, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+        self._render_kernel(t, scene_fn, active_camera.pos, active_camera.target, self.show_out_of_bounds, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.material, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density)
 
     @ti.kernel
     def _render_kernel(self, t: ti.f32, scene_fn: ti.template(), 
                        cam_pos: ti.types.vector(3, ti.f32), 
                        cam_target: ti.types.vector(3, ti.f32),
-                       darkMode: ti.i32,
                        show_oob: ti.i32,
                        show_bbox: ti.i32,
                        show_floor: ti.i32,
                        has_bv: ti.i32, bv_center: ti.types.vector(3, ti.f32), bv_bounds: ti.types.vector(3, ti.f32), bv_shape: ti.i32,
                        bv_bbox_color: ti.types.vector(3, ti.f32), bv_floor_color: ti.types.vector(3, ti.f32), bv_thickness: ti.f32,
-                       bv_bbox_alpha: ti.f32, bv_floor_alpha: ti.f32):
+                       bv_bbox_alpha: ti.f32, bv_floor_alpha: ti.f32,
+                       material: Material,
+                       bg_color: ti.types.vector(3, ti.f32), slice_color_in: ti.types.vector(3, ti.f32), slice_color_out: ti.types.vector(3, ti.f32),
+                       use_gradient: ti.i32,
+                       slice_active: ti.i32, slice_pos: ti.f32, slice_normal: ti.types.vector(3, ti.f32), show_slice: ti.i32, show_slice_sdf: ti.i32, slice_sdf_density: ti.f32):
         
         for i, j in self.pixels:
             uv = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1], 
@@ -275,29 +377,84 @@ class Scene:
             d_total = 0.0
             t_scene = 10000.0
             scene_color = ti.Vector([0.0, 0.0, 0.0])
-            
-            if darkMode:
-                scene_color = ti.Vector([0.05, 0.05, 0.08]) # Dark background
-            else:
-                scene_color = ti.Vector([0.9, 0.9, 0.95]) # Light background
+            scene_color = bg_color
             
             for step in range(256):
                 p = ro + rd * d_total
-                d = scene_fn(p)
+                d = self.get_sdf_with_slice(p, scene_fn, slice_active, slice_pos, slice_normal)
                 
                 if d < 0.001:
                     t_scene = d_total
                     
                     # Normal calculation (Finite Difference)
-                    n = self.get_normal(p, scene_fn)
+                    n = self.get_normal(p, scene_fn, slice_active, slice_pos, slice_normal)
+                    view_dir = (ro - p).normalized()
                     
-                    # Simple Lighting
-                    light_dir = ti.Vector([0.5, 1.0, 0.5]).normalized()
-                    diff = ti.max(n.dot(light_dir), 0.0)
+                    # PBR Lighting
+                    # Default material properties (can be extended to be retrieved from scene_fn)
+                    albedo = material.color
+                    metallic = material.metallic
+                    roughness = material.roughness
                     
-                    # Material Color
-                    base_color = ti.Vector([0.7, 0.7, 0.7])
-                    scene_color = base_color * (diff + 0.1)
+                    # Apply Gradient if enabled
+                    if use_gradient:
+                        albedo = self.get_gradient_color(p)
+                    
+                    # Accumulate lighting from all sources
+                    diffuse_acc = ti.Vector([0.0, 0.0, 0.0])
+                    specular_acc = ti.Vector([0.0, 0.0, 0.0])
+                    
+                    for l_idx in range(self.num_lights):
+                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, metallic, roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx])
+                        diffuse_acc += diff
+                        specular_acc += spec
+                    
+                    if material.alpha < 0.99:
+                        # --- Realistic Glass Rendering ---
+                        # 1. Refraction (Snell's Law)
+                        ior = material.ior
+                        rd_in = self.refract(rd, n, 1.0 / ior)
+                        
+                        # 2. March Inside Volume
+                        # Enter the object slightly
+                        p_in = p - n * 0.005
+                        t_in = 0.0
+                        
+                        for step_in in range(128):
+                            p_curr = p_in + rd_in * t_in
+                            d = self.get_sdf_with_slice(p_curr, scene_fn, slice_active, slice_pos, slice_normal)
+                            
+                            if d > -0.001: # Exit
+                                break
+                            
+                            t_in -= d
+                            if t_in > 100.0: break
+                        
+                        p_exit = p_in + rd_in * t_in
+                        
+                        # 3. Refract Out
+                        n_exit = -self.get_normal(p_exit, scene_fn, slice_active, slice_pos, slice_normal) # Normal points out
+                        rd_out = self.refract(rd_in, n_exit, ior)
+                        
+                        # 4. Get Background (Refracted)
+                        bg_refracted = self.get_background(p_exit, rd_out, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                        
+                        # 5. Absorption (Beer's Law)
+                        # Use material color as absorption tint. Thicker = darker/more colored.
+                        absorb_coeff = (ti.Vector([1.0, 1.0, 1.0]) - material.color) * 2.0
+                        transmission = ti.exp(-absorb_coeff * t_in)
+                        
+                        # 6. Fresnel Blend
+                        F0 = 0.04 # Typical dielectric
+                        F = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
+                        
+                        # Final Composition: Reflection + Transmission
+                        scene_color = specular_acc + bg_refracted * transmission * (1.0 - F) + diffuse_acc * 0.1
+                    else:
+                        # --- Opaque Rendering ---
+                        # Add diffuse background lighting (Ambient)
+                        ambient = scene_color * albedo * 0.2
+                        scene_color = diffuse_acc + specular_acc + ambient
 
                     # --- Build Volume Visualization (OOB) ---
                     if has_bv and show_oob:
@@ -312,6 +469,8 @@ class Scene:
 
                         if is_outside:
                             # Render as light transparent red (simulated with reddish tint)
+                            light_dir = ti.Vector([0.5, 1.0, 0.5]).normalized()
+                            diff = ti.max(n.dot(light_dir), 0.0)
                             scene_color = ti.Vector([1.0, 0.3, 0.3]) * (diff + 0.4)
                     break
                 
@@ -321,37 +480,78 @@ class Scene:
             # --- Pass 2: Transparent Objects (BBox & Floor) ---
             final_color = scene_color
             
-            if has_bv and (show_bbox or show_floor):
+            if (has_bv and (show_bbox or show_floor)) or (slice_active and show_slice):
                 d_total = 0.0
                 for step in range(256):
                     p = ro + rd * d_total
                     
                     d_bbox = 10000.0
                     d_floor = 10000.0
+                    d_slice = 10000.0
                     
-                    if bv_shape == 0: # Box
-                        if show_bbox: d_bbox = self.sd_box_frame(p - bv_center, bv_bounds, bv_thickness)
-                        if show_floor:
-                            f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
-                            f_b = ti.Vector([bv_bounds.x, 0.1, bv_bounds.z])
-                            d_floor = self.sd_box(p - f_c, f_b)
-                    else: # Cylinder
-                        if show_bbox: d_bbox = self.sd_cylinder_frame(p - bv_center, bv_bounds.y, bv_bounds.x, bv_thickness)
-                        if show_floor:
-                            f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
-                            d_floor = self.sd_cylinder(p - f_c, 0.1, bv_bounds.x)
+                    if has_bv:
+                        if bv_shape == 0: # Box
+                            if show_bbox: d_bbox = self.sd_box_frame(p - bv_center, bv_bounds, bv_thickness)
+                            if show_floor:
+                                f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
+                                f_b = ti.Vector([bv_bounds.x, 0.1, bv_bounds.z])
+                                d_floor = self.sd_box(p - f_c, f_b)
+                        else: # Cylinder
+                            if show_bbox: d_bbox = self.sd_cylinder_frame(p - bv_center, bv_bounds.y, bv_bounds.x, bv_thickness)
+                            if show_floor:
+                                f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
+                                d_floor = self.sd_cylinder(p - f_c, 0.1, bv_bounds.x)
                     
-                    d = ti.min(d_bbox, d_floor)
+                    # Slice Plane Visualization
+                    if slice_active and show_slice:
+                        d_plane = ti.abs(p.dot(slice_normal) - slice_pos) - 0.005
+                        if has_bv:
+                            # Clip plane to build volume for cleaner look
+                            d_clip = 0.0
+                            if bv_shape == 0:
+                                d_clip = self.sd_box(p - bv_center, bv_bounds)
+                            else:
+                                d_clip = self.sd_cylinder(p - bv_center, bv_bounds.y, bv_bounds.x)
+                            d_slice = ti.max(d_plane, d_clip)
+                        else:
+                            d_slice = d_plane
+
+                    d = ti.min(d_slice, ti.min(d_bbox, d_floor))
                     
                     if d < 0.001:
                         if d_total < t_scene:
                             # Hit transparent object in front of scene
-                            is_bbox = d_bbox < d_floor
                             
                             col = ti.Vector([0.0, 0.0, 0.0])
                             alpha = 0.0
                             
-                            if is_bbox:
+                            if d_slice < d_bbox and d_slice < d_floor:
+                                # Slice Plane Hit (Blueish)
+                                if show_slice_sdf:
+                                    val = scene_fn(p)
+                                    
+                                    # Color Palette
+                                    c_in = slice_color_in
+                                    c_out = slice_color_out
+                                    
+                                    base = c_in if val < 0 else c_out
+                                    
+                                    # Isolines
+                                    dist = ti.abs(val)
+                                    lines = 0.5 + 0.5 * ti.sin(dist * slice_sdf_density)
+                                    lines = ti.pow(lines, 0.5)
+                                    
+                                    col = base * (0.5 + 0.5 * lines)
+                                    
+                                    if dist < 0.02:
+                                        col = ti.Vector([1.0, 1.0, 1.0])
+                                        alpha = 0.9
+                                    else:
+                                        alpha = 0.8
+                                else:
+                                    col = ti.Vector([0.1, 0.5, 0.9])
+                                    alpha = 0.2
+                            elif d_bbox < d_floor:
                                 col = bv_bbox_color
                                 alpha = bv_bbox_alpha
                             else:
@@ -360,6 +560,15 @@ class Scene:
                                 diff = ti.max(n.dot(light_dir), 0.0)
                                 col = bv_floor_color * (diff + 0.1)
                                 alpha = bv_floor_alpha
+                                
+                                # Dot Pattern
+                                spacing = 5.0
+                                lx = p.x - bv_center.x
+                                lz = p.z - bv_center.z
+                                dx = lx - ti.floor(lx / spacing + 0.5) * spacing
+                                dz = lz - ti.floor(lz / spacing + 0.5) * spacing
+                                if dx*dx + dz*dz < 0.1:
+                                    col *= 0.5
                             
                             # Alpha blend: src over dst
                             final_color = final_color * (1.0 - alpha) + col * alpha
@@ -370,6 +579,139 @@ class Scene:
                     if d_total > 1000.0: break
 
             self.pixels[i, j] = final_color
+
+    @ti.func
+    def fresnel_schlick(self, cos_theta, F0):
+        return F0 + (1.0 - F0) * ti.pow(1.0 - cos_theta, 5.0)
+
+    @ti.func
+    def distribution_ggx(self, N, H, roughness):
+        a = roughness * roughness
+        a2 = a * a
+        NdotH = ti.max(N.dot(H), 0.0)
+        NdotH2 = NdotH * NdotH
+        
+        num = a2
+        denom = (NdotH2 * (a2 - 1.0) + 1.0)
+        denom = 3.14159 * denom * denom
+        return num / denom
+
+    @ti.func
+    def geometry_smith(self, N, V, L, roughness):
+        r = (roughness + 1.0)
+        k = (r * r) / 8.0
+        
+        NdotV = ti.max(N.dot(V), 0.0)
+        NdotL = ti.max(N.dot(L), 0.0)
+        
+        ggx2 = NdotV / (NdotV * (1.0 - k) + k)
+        ggx1 = NdotL / (NdotL * (1.0 - k) + k)
+        return ggx1 * ggx2
+
+    @ti.func
+    def get_gradient_color(self, p):
+        # Gradient direction: Bottom-Left to Top-Right
+        # Map position roughly from [-1.5, -1.5] to [1.5, 1.5] into 0..1
+        t = (p.x + p.y + 2.0) / 4.0 
+        t = ti.math.clamp(t, 0.0, 1.0)
+        
+        # Colors based on prompt:
+        # Deep Blue/Purple -> Cyan -> Green/Yellow -> Orange/Red
+        c1 = ti.Vector([0.2, 0.0, 0.5]) # Deep Purple/Blue
+        c2 = ti.Vector([0.0, 0.8, 0.8]) # Cyan
+        c3 = ti.Vector([0.8, 0.9, 0.2]) # Yellow/Green
+        c4 = ti.Vector([1.0, 0.2, 0.0]) # Red/Orange
+        
+        res = ti.Vector([0.0, 0.0, 0.0])
+        if t < 0.33:
+            res = ti.math.mix(c1, c2, t / 0.33)
+        elif t < 0.66:
+            res = ti.math.mix(c2, c3, (t - 0.33) / 0.33)
+        else:
+            res = ti.math.mix(c3, c4, (t - 0.66) / 0.34)
+        return res
+
+    @ti.func
+    def refract(self, I, N, eta):
+        k = 1.0 - eta * eta * (1.0 - I.dot(N)**2)
+        result = ti.Vector([0.0, 0.0, 0.0])
+        if k >= 0.0:
+            result = eta * I - (eta * I.dot(N) + ti.sqrt(k)) * N
+        return result
+
+    @ti.func
+    def calculate_lighting(self, p, n, view_dir, albedo, metallic, roughness, light_pos, light_color):
+        # light_color contains intensity (Power)
+        
+        L = (light_pos - p).normalized()
+        H = (view_dir + L).normalized()
+        dist = (light_pos - p).norm()
+        attenuation = 1.0 / (dist * dist)
+        radiance = light_color * attenuation
+        
+        F0 = ti.Vector([0.04, 0.04, 0.04])
+        F0 = ti.math.mix(F0, albedo, metallic)
+        
+        NDF = self.distribution_ggx(n, H, roughness)
+        G = self.geometry_smith(n, view_dir, L, roughness)
+        F = self.fresnel_schlick(ti.max(H.dot(view_dir), 0.0), F0)
+        
+        numerator = NDF * G * F
+        denominator = 4.0 * ti.max(n.dot(view_dir), 0.0) * ti.max(n.dot(L), 0.0) + 0.0001
+        specular = numerator / denominator
+        
+        kS = F
+        kD = (ti.Vector([1.0, 1.0, 1.0]) - kS) * (1.0 - metallic)
+        
+        NdotL = ti.max(n.dot(L), 0.0)
+        
+        diffuse_out = (kD * albedo / 3.14159) * radiance * NdotL
+        specular_out = specular * radiance * NdotL
+        
+        return diffuse_out, specular_out
+
+    @ti.func
+    def get_background(self, ro, rd, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha):
+            
+        # Check Floor/BBox intersection
+        if has_bv and (show_bbox or show_floor):
+            t_bg = 0.0
+            for step in range(64):
+                p = ro + rd * t_bg
+                d_bbox = 10000.0
+                d_floor = 10000.0
+                
+                if bv_shape == 0: # Box
+                    if show_bbox: d_bbox = self.sd_box_frame(p - bv_center, bv_bounds, bv_thickness)
+                    if show_floor:
+                        f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
+                        f_b = ti.Vector([bv_bounds.x, 0.1, bv_bounds.z])
+                        d_floor = self.sd_box(p - f_c, f_b)
+                # (Cylinder case omitted for brevity in background lookup to save perf, usually box is default)
+                
+                d = ti.min(d_bbox, d_floor)
+                if d < 0.001:
+                    # Hit floor/bbox
+                    is_bbox = d_bbox < d_floor
+                    col = bv_bbox_color if is_bbox else bv_floor_color
+                    alpha = bv_bbox_alpha if is_bbox else bv_floor_alpha
+                    
+                    # Dot pattern for floor
+                    if not is_bbox:
+                        spacing = 5.0
+                        lx = p.x - bv_center.x
+                        lz = p.z - bv_center.z
+                        dx = lx - ti.floor(lx / spacing + 0.5) * spacing
+                        dz = lz - ti.floor(lz / spacing + 0.5) * spacing
+                        if dx*dx + dz*dz < 0.1:
+                            col *= 0.5
+                            
+                    bg_color = bg_color * (1.0 - alpha) + col * alpha
+                    break
+                t_bg += d
+                if t_bg > 200.0: break
+        
+        return bg_color
 
     @ti.func
     def sd_box(self, p, b):
@@ -422,15 +764,45 @@ class Scene:
     def show(self):
         self.canvas.set_image(self.pixels)
         
-        gui = self.window.get_gui()
-        with gui.sub_window("Controls", 0.025, 0.025, 0.25, 0.45) as w:
-            if w.button("Toggle Out-of-Bounds (B)"): self.show_out_of_bounds = not self.show_out_of_bounds
-            if w.button("Toggle Lines (L)"): self.show_bbox = not self.show_bbox
-            if w.button("Toggle Plate (P)"): self.show_floor = not self.show_floor
-            if w.button("Toggle Dark Mode (M)"): self.darkMode = not self.darkMode
-            if w.button("Reset Camera (R)"): self.camera.reset_camera()
-            if w.button("Toggle Orbit (O)"): self.camera.orbit_mode = not self.camera.orbit_mode
-        
+        if self.show_controls:
+            gui = self.window.get_gui()
+            
+            with gui.sub_window("Controls", 0.025, 0.025, 0.25, 0.45) as w:
+                if w.button("Toggle Out-of-Bounds (B)"): self.show_out_of_bounds = not self.show_out_of_bounds
+                if w.button("Toggle Lines (L)"): self.show_bbox = not self.show_bbox
+                if w.button("Toggle Plate (P)"): self.show_floor = not self.show_floor
+                
+                w.text("Theme")
+                if w.button("Light"): self.set_theme("Light")
+                if w.button("Dark"): self.set_theme("Dark")
+                if w.button("Modern"): self.set_theme("Modern")
+                if w.button("Retro"): self.set_theme("Retro")
+                
+                w.text("Camera")
+                if w.button("Reset Camera (R)"): self.camera.reset_camera()
+                if w.button("Toggle Orbit (O)"): self.camera.orbit_mode = not self.camera.orbit_mode
+                
+            with gui.sub_window("Slicing", 0.025, 0.50, 0.25, 0.25) as w:
+
+                self.slice_active = w.checkbox("Enable Slice", self.slice_active)
+                self.show_slice = w.checkbox("Show Plane", self.show_slice)
+                self.show_slice_sdf = w.checkbox("Show SDF", self.show_slice_sdf)
+
+                if self.show_slice_sdf:
+                    self.slice_sdf_density = w.slider_float("Density", self.slice_sdf_density, 0.1 * self.slice_sdf_density_nom, 10* self.slice_sdf_density_nom)
+                self.slice_pos = w.slider_float("Offset", self.slice_pos, 0, 2 * self.slice_height_max,)
+
+                if w.button("Reset Slice"):
+                    self.slice_pos = 0.0
+                    self.slice_normal = ti.Vector([0.0, 1.0, 0.0])
+
+                w.text("Normal Direction")
+                nx = w.slider_float("X", self.slice_normal[0], -1.0, 1.0)
+                ny = w.slider_float("Y", self.slice_normal[1], -1.0, 1.0)
+                nz = w.slider_float("Z", self.slice_normal[2], -1.0, 1.0)
+                new_n = ti.Vector([nx, ny, nz])
+                if new_n.norm_sqr() > 0.001: self.slice_normal = new_n.normalized()
+            
         self.window.show()
 
     def handle_input(self, event):
@@ -440,14 +812,22 @@ class Scene:
             self.show_bbox = not self.show_bbox
         elif event.key == 'p':
             self.show_floor = not self.show_floor
-        elif event.key == 'm':
-            self.darkMode = not self.darkMode
 
     @ti.func
-    def get_normal(self, p, scene_fn: ti.template()):
+    def get_sdf_with_slice(self, p, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
+        d = scene_fn(p)
+        if slice_active:
+            d = ti.max(d, p.dot(slice_normal) - slice_pos)
+        return d
+
+    @ti.func
+    def get_normal(self, p, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
         eps = 0.0005
+        dx = ti.Vector([eps, 0, 0])
+        dy = ti.Vector([0, eps, 0])
+        dz = ti.Vector([0, 0, eps])
         return ti.Vector([
-            scene_fn(p + ti.Vector([eps, 0, 0])) - scene_fn(p - ti.Vector([eps, 0, 0])),
-            scene_fn(p + ti.Vector([0, eps, 0])) - scene_fn(p - ti.Vector([0, eps, 0])),
-            scene_fn(p + ti.Vector([0, 0, eps])) - scene_fn(p - ti.Vector([0, 0, eps]))
+            self.get_sdf_with_slice(p + dx, scene_fn, slice_active, slice_pos, slice_normal) - self.get_sdf_with_slice(p - dx, scene_fn, slice_active, slice_pos, slice_normal),
+            self.get_sdf_with_slice(p + dy, scene_fn, slice_active, slice_pos, slice_normal) - self.get_sdf_with_slice(p - dy, scene_fn, slice_active, slice_pos, slice_normal),
+            self.get_sdf_with_slice(p + dz, scene_fn, slice_active, slice_pos, slice_normal) - self.get_sdf_with_slice(p - dz, scene_fn, slice_active, slice_pos, slice_normal)
         ]).normalized()

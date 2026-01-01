@@ -6,57 +6,80 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import taichi as ti
 
-from GeometryKernel import GeometryKernel, Sphere, Box
+from GeometryObject import GeometryObject, Sphere
 from SceneRenderer import Scene
+from Library import MaterialsLibrary
 
 ti.init(arch=ti.gpu)
 
-# Global field to pass time to the Taichi kernel
+# Global fields
 time_field = ti.field(dtype=ti.f32, shape=())
+speed_field = ti.field(dtype=ti.f32, shape=())
 
-geo = GeometryKernel()
+# Initialize Geometry and Materials
+geo = GeometryObject()
+mat_lib = MaterialsLibrary()
 
 @ti.func
 def scene_fn(p):
     t = time_field[None]
     
-    # Calculate separation based on time (oscillates)
-    separation = 2.0 * (ti.cos(t/3))
+    # Oscillating separation
+    separation = 2.0 * ti.cos(t)
     
-    # Define two spheres moving along the X-axis
-    # Radius = 0.8
-    d1 = Sphere(ti.Vector([-separation * 0.5, 0.0, 0.0]), 0.8)
-    d2 = Sphere(ti.Vector([separation * 0.5, 0.0, 0.0]), 0.8)
+    # Two spheres
+    s1 = Sphere(ti.Vector([-separation * 0.5, 0.0, 0.0]), 0.8)
+    s2 = Sphere(ti.Vector([separation * 0.5, 0.0, 0.0]), 0.8)
     
-    # Smooth Union creates the merging/metaball effect
-    # k is the smoothing radius (blend distance)
-    k = 0.6
-
-    return geo.union(d1.SDF(p), d2.SDF(p), k)
+    # Smooth Union (Metaball effect)
+    return geo.union(s1.SDF(p), s2.SDF(p), k=0.6)
 
 def main():
-    window = ti.ui.Window("Merging Spheres", res=(1280, 720), fps_limit=60)
-    canvas = window.get_canvas()
+    # Initialize Scene with Red Glass material
+    renderer = Scene(
+        name="Merging Spheres Example", 
+        res=(1280, 720), 
+        material=mat_lib.red_glass,
+        darkMode=True
+    )
     
-    renderer = Scene(res=(1280, 720))
-    
-    # Position camera to view the merging action
+    # Camera Setup
     renderer.camera.cam.position(0, 0, 4)
     renderer.camera.cam.lookat(0, 0, 0)
     
-    frame_id = 0
-    while window.running:
-        renderer.camera.update(window)
+    # Simulation State
+    t = 0.0
+    speed_field[None] = 1.0
+    is_paused = False
+    
+    while renderer.window.running:
+        # 1. Update Camera
+        renderer.camera.update(renderer.window)
         
-        # Update time
-        t = frame_id * 0.05
+        # 2. Update Time
+        if not is_paused:
+            t += 0.01 * speed_field[None]
         time_field[None] = t
         
+        # 3. Render
         renderer.render(t, scene_fn)
-        canvas.set_image(renderer.pixels)
-        window.show()
         
-        frame_id += 1
+        # 4. Custom GUI
+        gui = renderer.window.get_gui()
+        with gui.sub_window("Simulation", 0.025, 0.5, 0.25, 0.2) as w:
+            w.text("Speed Control")
+            speed_field[None] = w.slider_float("Speed", speed_field[None], 0.0, 5.0)
+            
+            if w.button("Pause/Resume"):
+                is_paused = not is_paused
+                
+            w.text("Material")
+            if w.button("Red Glass"): renderer.material = mat_lib.red_glass
+            if w.button("Matte White"): renderer.material = mat_lib.matte_white
+            if w.button("Default Grey"): renderer.material = mat_lib.default_grey
+
+        # 5. Show Frame
+        renderer.show()
 
 if __name__ == "__main__":
     main()

@@ -3,18 +3,33 @@ import math
 
 ti.init(arch=ti.gpu)
 
-@ti.data_oriented
-class GeometryKernel:
+Material = ti.types.struct(
+    color=ti.types.vector(3, ti.f32),
+    alpha=ti.f32,
+    metallic=ti.f32,
+    roughness=ti.f32,
+    ior=ti.f32
+)
 
-    def __init__(self):
+@ti.data_oriented
+class GeometryObject:
+
+    def __init__(self, color=(0.7, 0.7, 0.7), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45):
         
         self.position = ti.math.vec3
         self.orientation = ti.math.vec4
-        self.color = ti.math.vec3
+        
+        self.material = Material(
+            color=ti.Vector(color),
+            alpha=alpha,
+            metallic=metallic,
+            roughness=roughness,
+            ior=ior
+        )
 
         self.SDF = ti.f32
 
-        pass
+    
 
     @ti.func
     def quat_inv(self, q):
@@ -97,6 +112,15 @@ class GeometryKernel:
             res = ti.max(d1, d2)
         return res
     
+    @ti.func
+    def partition(self, d1: ti.f32, d2: ti.f32, mask: ti.f32, k = 0) -> ti.f32:
+        """
+        Combines d1 and d2 based on a mask SDF.
+        Where mask < 0, d1 is used.
+        Where mask > 0, d2 is used.
+        """
+        return self.union(self.intersection(d1, mask, k), self.intersection(d2, -mask, k), k)
+
     # --- Additional Operation ---
 
     @ti.func
@@ -111,15 +135,26 @@ class GeometryKernel:
     def is_outside_box(self, p, center, bounds):
         d = ti.abs(p - center) - bounds
         return d.x > 0 or d.y > 0 or d.z > 0
+
+    @ti.func
+    def mix_materials(self, m1: Material, m2: Material, h: ti.f32) -> Material:
+        return Material(
+            color=ti.math.mix(m1.color, m2.color, h),
+            alpha=ti.math.mix(m1.alpha, m2.alpha, h),
+            metallic=ti.math.mix(m1.metallic, m2.metallic, h),
+            roughness=ti.math.mix(m1.roughness, m2.roughness, h),
+            ior=ti.math.mix(m1.ior, m2.ior, h)
+        )
     
 @ti.data_oriented
-class Primitives(GeometryKernel):
+class Primitives(GeometryObject):
     def __init__(self):
         pass
 
 @ti.data_oriented
 class Box(Primitives):
-    def __init__(self, center, bounds, orientation=ti.Vector([0.0, 0.0, 0.0, 1.0])):
+    def __init__(self, center, bounds, orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
         self.center = center
         self.bounds = bounds
         self.orientation = orientation
@@ -134,7 +169,8 @@ class Box(Primitives):
 
 @ti.data_oriented
 class Sphere(Primitives):
-    def __init__(self, center, radius):
+    def __init__(self, center, radius, **kwargs):
+        super().__init__(**kwargs)
         self.center = center
         self.radius = radius
 
@@ -144,7 +180,8 @@ class Sphere(Primitives):
 
 @ti.data_oriented
 class Torus(Primitives):
-    def __init__(self, center, tx, ty, orientation=ti.Vector([0.0, 0.0, 0.0, 1.0])):
+    def __init__(self, center, tx, ty, orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
         self.center = center
         self.tx = tx
         self.ty = ty
@@ -158,13 +195,14 @@ class Torus(Primitives):
         return q.norm() - self.ty
 
 @ti.data_oriented
-class Infills(GeometryKernel):
+class Infills(GeometryObject):
     def __init__(self):
         pass
 
 @ti.data_oriented
 class Gyroid(Infills):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0])):
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
         self.period = period
         self.thickness = thickness
         self.center = center
@@ -182,7 +220,8 @@ class Gyroid(Infills):
 
 @ti.data_oriented
 class SchwarzP(Infills):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0])):
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
         self.period = period
         self.thickness = thickness
         self.center = center
@@ -200,7 +239,8 @@ class SchwarzP(Infills):
 
 @ti.data_oriented
 class SchwarzD(Infills):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0])):
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
         self.period = period
         self.thickness = thickness
         self.center = center
