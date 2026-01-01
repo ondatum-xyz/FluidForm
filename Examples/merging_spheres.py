@@ -40,7 +40,7 @@ def main():
         name="Merging Spheres Example", 
         res=(1280, 720), 
         material=mat_lib.red_glass,
-        darkMode=True
+        theme="Dark"
     )
     
     # Camera Setup

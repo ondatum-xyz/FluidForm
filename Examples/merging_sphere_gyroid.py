@@ -69,7 +69,7 @@ def main():
         name="Merging Gyroid Spheres", 
         res=(1280, 720), 
         material=mat_lib.matte_white, # Matte looks good for showing gyroid shadows
-        darkMode=True
+        theme="Dark"
     )
     
     # Camera Setup
