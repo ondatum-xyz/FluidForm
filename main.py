@@ -1,16 +1,19 @@
 import taichi as ti
 
-from GeometryKernel import Box, Gyroid, GeometryKernel
+from GeometryObject import Box, Gyroid, GeometryObject
 from SceneRenderer import Scene, Camera, BuildVolume
+from Library import MaterialsLibrary
 
-# Instantiate geometry objects
-geo = GeometryKernel()
+# Instantiate objects
+geo = GeometryObject()
+mat = MaterialsLibrary()
+
 gyroid_surf = Gyroid(period=5.0, thickness=0.5)
 box_1 = Box(center=ti.Vector([-5.0, 10.0, 0.0]), bounds=ti.Vector([10.0, 10.0, 10.0]))
 box_2 = Box(center=ti.Vector([5.0, 10.0, 0.0]), bounds=ti.Vector([10.0, 10.0, 10.0]))
 
 # Define Build Volume (e.g., 100x100x100 (x,y,z) printing area)
-build_vol = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 100.0], shape='cylinder')
+rectangular_chamber = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 100.0], shape='box')
 
 # Coordinate system
 
@@ -51,7 +54,7 @@ def my_custom_scene(p):
 # --- Setup ---
 
 # Initialize our components
-renderer = Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=build_vol, darkMode=True)
+renderer = Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=rectangular_chamber, theme="Modern", material=mat.red_glass, show_controls=True)
 
 while renderer.window.running:
     # 1. Handle Inputs using the track_user_inputs wrapper
