@@ -6,7 +6,8 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import taichi as ti
 
-from GeometryObject import GeometryObject, Sphere, Box
+from GeometryObject import GeometryObject
+from Primitives import Sphere, Box
 from SceneRenderer import Scene
 from Library import MaterialsLibrary
 

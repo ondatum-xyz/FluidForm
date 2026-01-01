@@ -215,13 +215,13 @@ class Camera:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Dark", lights=None, background_color=None, use_gradient=False, show_controls=False):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Light", lights=None, background_color=None, use_gradient=False, show_controls=False):
         self.res = res
         self.name = name
         self.build_volume = build_volume
         self.show_bbox = True
         self.show_floor = True
-        self.show_out_of_bounds = True
+        self.oob_mode = 1 # 0: Clip, 1: Red, 2: On
         self.background_color = background_color
         self.use_gradient = use_gradient
         
@@ -254,8 +254,18 @@ class Scene:
         self.light_intensity_field = ti.field(dtype=ti.f32, shape=self.num_lights)
         self.light_type_field = ti.field(dtype=ti.i32, shape=self.num_lights) # 0: Point, 1: Directional
         
+        # Default initialization to prevent AttributeError if theme is missing
+        self.active_theme_bg = ti.Vector([0.0, 0.0, 0.0])
+        self.active_theme_floor = ti.Vector([0.5, 0.5, 0.5])
+        self.active_theme_bbox = ti.Vector([0.8, 0.8, 0.8])
+        self.active_theme_slice_in = ti.Vector([1.0, 0.5, 0.0])
+        self.active_theme_slice_out = ti.Vector([0.0, 0.5, 1.0])
+
         self.current_theme = theme
         self.set_theme(theme)
+        
+        # Set default sun lighting
+        self.set_sun_lighting()
         
         # Override lights if provided explicitly in init
         if lights is not None:
@@ -289,6 +299,8 @@ class Scene:
             b_y = b[1]
         self.slice_sdf_density_nom = 60.0 / bbox_max
         self.slice_height_max = b_y
+        
+        self.is_initialized = False
 
     def set_control_window(self, visible=True):
         self.show_controls = visible
@@ -310,6 +322,31 @@ class Scene:
                 l_type = light.get('type', 'point')
                 self.light_type_field[i] = 1 if l_type == 'directional' else 0
 
+    def set_sun_lighting(self, direction=(-0.5, 0.8, 0.5), color=(1.0, 0.92, 0.85), intensity=4.5):
+        """
+        Configures the lighting to simulate a sunny day.
+        Light 0 becomes the Sun (Directional).
+        Light 1 becomes a Sky Fill.
+        Light 2 becomes a Ground Bounce.
+        """
+        # Light 0: Sun
+        self.light_pos_field[0] = ti.Vector(direction).normalized()
+        self.light_color_field[0] = ti.Vector(color)
+        self.light_intensity_field[0] = intensity
+        self.light_type_field[0] = 1 # Directional
+        
+        # Light 1: Sky Fill (Cool Blue)
+        self.light_pos_field[1] = ti.Vector([0.0, 100.0, 0.0])
+        self.light_color_field[1] = ti.Vector([0.2, 0.5, 0.9])
+        self.light_intensity_field[1] = 1.2
+        self.light_type_field[1] = 0 # Point
+        
+        # Light 2: Ground Bounce (Warm Earth)
+        self.light_pos_field[2] = ti.Vector([0.0, -50.0, 0.0])
+        self.light_color_field[2] = ti.Vector([0.7, 0.5, 0.3])
+        self.light_intensity_field[2] = 0.8
+        self.light_type_field[2] = 0 # Point
+
     def is_mouse_over_ui(self, mouse_pos):
         if not self.show_controls:
             return False
@@ -329,12 +366,32 @@ class Scene:
             
         return False
 
+    def show_loading(self, message="Loading...", progress=None):
+        self.canvas.set_background_color((0.1, 0.1, 0.1))
+        gui = self.window.get_gui()
+        
+        # Center the loading window
+        w_w, w_h = 0.4, 0.15
+        w_x, w_y = (1.0 - w_w) / 2, (1.0 - w_h) / 2
+        
+        with gui.sub_window("System Status", w_x, w_y, w_w, w_h) as w:
+            w.text(message)
+            if progress is not None:
+                w.text(f"Progress: {int(progress * 100)}%")
+        
+        self.window.show()
+
     def render(self, t, scene_fn, camera=None):
         """
         Wrapper function to handle Camera logic before kernel execution.
         """
         # Use the internal camera if none is provided
         active_camera = camera if camera is not None else self.camera
+        
+        # Auto-show loading on first frame to cover JIT compilation time
+        if not self.is_initialized:
+            self.show_loading("Initializing Renderer & Compiling Kernels...")
+            self.is_initialized = True
         
         # Prepare Build Volume data
         has_bv = 0
@@ -366,7 +423,7 @@ class Scene:
             pixel_stride = 4
 
         # Dispatch to the optimized GPU kernel
-        self._render_kernel(t, scene_fn, active_camera.pos, active_camera.target, self.show_out_of_bounds, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride)
+        self._render_kernel(t, scene_fn, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride)
 
     @ti.func
     def intersect_aabb(self, ro, rd, box_min, box_max):
@@ -390,7 +447,7 @@ class Scene:
     def _render_kernel(self, t: ti.f32, scene_fn: ti.template(), 
                        cam_pos: ti.types.vector(3, ti.f32), 
                        cam_target: ti.types.vector(3, ti.f32),
-                       show_oob: ti.i32,
+                       oob_mode: ti.i32,
                        show_bbox: ti.i32,
                        show_floor: ti.i32,
                        has_bv: ti.i32, bv_center: ti.types.vector(3, ti.f32), bv_bounds: ti.types.vector(3, ti.f32), bv_shape: ti.i32,
@@ -427,8 +484,9 @@ class Scene:
             scene_color = ti.Vector([0.0, 0.0, 0.0])
             scene_color = bg_color
             
+            t_out_clip = 100000.0
             # Adaptive Space Skipping: Jump to Build Volume
-            if has_bv:
+            if has_bv and oob_mode == 0:
                 aabb_min = bv_center - bv_bounds
                 aabb_max = bv_center + bv_bounds
                 if bv_shape == 1: # Cylinder correction
@@ -439,11 +497,13 @@ class Scene:
                 
                 if t_in <= t_out and t_out > 0.0:
                     d_total = ti.max(0.0, t_in)
+                    t_out_clip = t_out
                 else:
                     d_total = t_limit + 1.0 # Skip marching
             
             for step in range(256):
                 if d_total > t_limit: break
+                if has_bv and oob_mode == 0 and d_total > t_out_clip: break
                 p = ro + rd * d_total
                 d, mat = self.get_sdf_with_slice(p, scene_fn, slice_active, slice_pos, slice_normal)
                 
@@ -468,10 +528,16 @@ class Scene:
                     diffuse_acc = ti.Vector([0.0, 0.0, 0.0])
                     specular_acc = ti.Vector([0.0, 0.0, 0.0])
                     
+                    # Optimization: Use dynamic loop instead of unrolled (ti.static) to reduce kernel size and compile time
                     for l_idx in range(self.num_lights):
+                        shadow = 1.0
+                        if self.light_type_field[l_idx] == 1: # Directional Light (Sun)
+                            l_dir = self.light_pos_field[l_idx].normalized()
+                            shadow = self.calc_soft_shadow(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, scene_fn, slice_active, slice_pos, slice_normal)
+                        
                         diff, spec = self.calculate_lighting(p, n, view_dir, albedo, metallic, roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
-                        diffuse_acc += diff
-                        specular_acc += spec
+                        diffuse_acc += diff * shadow
+                        specular_acc += spec * shadow
                     
                     if mat.alpha < 0.99:
                         # --- Realistic Glass Rendering ---
@@ -484,7 +550,7 @@ class Scene:
                         p_in = p - n * 0.005
                         t_in = 0.0
                         
-                        for step_in in range(128):
+                        for step_in in range(64):
                             p_curr = p_in + rd_in * t_in
                             d, _ = self.get_sdf_with_slice(p_curr, scene_fn, slice_active, slice_pos, slice_normal)
                             
@@ -500,12 +566,48 @@ class Scene:
                         n_exit = -self.get_normal(p_exit, scene_fn, slice_active, slice_pos, slice_normal) # Normal points out
                         rd_out = self.refract(rd_in, n_exit, ior)
                         
-                        # 4. Get Background (Refracted)
-                        bg_refracted = self.get_background(p_exit, rd_out, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                        # 4. Raymarch Scene Behind Glass
+                        t_out = 0.05
+                        hit_behind = False
+                        col_behind = ti.Vector([0.0, 0.0, 0.0])
+                        
+                        for step_out in range(64):
+                            p_out = p_exit + rd_out * t_out
+                            d_out, mat_out = self.get_sdf_with_slice(p_out, scene_fn, slice_active, slice_pos, slice_normal)
+                            
+                            if d_out < 0.001:
+                                hit_behind = True
+                                n_out = self.get_normal(p_out, scene_fn, slice_active, slice_pos, slice_normal)
+                                
+                                albedo_out = mat_out.color
+                                if use_gradient: albedo_out = self.get_gradient_color(p_out)
+                                
+                                diff_acc_out = ti.Vector([0.0, 0.0, 0.0])
+                                spec_acc_out = ti.Vector([0.0, 0.0, 0.0])
+                                
+                                for l_idx in range(self.num_lights):
+                                    shadow_out = 1.0
+                                    if self.light_type_field[l_idx] == 1:
+                                        l_dir = self.light_pos_field[l_idx].normalized()
+                                        shadow_out = self.calc_soft_shadow(p_out + n_out * 0.01, l_dir, 0.02, 50.0, 16.0, scene_fn, slice_active, slice_pos, slice_normal)
+                                    
+                                    diff, spec = self.calculate_lighting(p_out, n_out, -rd_out, albedo_out, mat_out.metallic, mat_out.roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
+                                    diff_acc_out += diff * shadow_out
+                                    spec_acc_out += spec * shadow_out
+                                
+                                col_behind = diff_acc_out + spec_acc_out + albedo_out * 0.1
+                                break
+                            
+                            t_out += d_out
+                            if t_out > 100.0: break
+                        
+                        bg_refracted = col_behind
+                        if not hit_behind:
+                            bg_refracted = self.get_background(p_exit, rd_out, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
                         
                         # 5. Absorption (Beer's Law)
                         # Use material color as absorption tint. Thicker = darker/more colored.
-                        absorb_coeff = (ti.Vector([1.0, 1.0, 1.0]) - mat.color) * 2.0
+                        absorb_coeff = (ti.Vector([1.0, 1.0, 1.0]) - mat.color) * 0.15
                         transmission = ti.exp(-absorb_coeff * t_in)
                         
                         # 6. Fresnel Blend
@@ -521,7 +623,7 @@ class Scene:
                         scene_color = diffuse_acc + specular_acc + ambient
 
                     # --- Build Volume Visualization (OOB) ---
-                    if has_bv and show_oob:
+                    if has_bv:
                         # Check if point is outside the box
                         is_outside = False
                         if bv_shape == 0:
@@ -532,10 +634,22 @@ class Scene:
                             is_outside = d_cyl > 0.0
 
                         if is_outside:
-                            # Render as light transparent red (simulated with reddish tint)
-                            light_dir = ti.Vector([0.5, 1.0, 0.5]).normalized()
-                            diff = ti.max(n.dot(light_dir), 0.0)
-                            scene_color = ti.Vector([1.0, 0.3, 0.3]) * (diff + 0.4)
+                            if oob_mode == 0:
+                                # Optimization: Step by distance to BV instead of small fixed step
+                                d_bv = 0.0
+                                if bv_shape == 0:
+                                    d_bv = self.sd_box(p - bv_center, bv_bounds)
+                                else:
+                                    d_bv = self.sd_cylinder(p - bv_center, bv_bounds.y, bv_bounds.x)
+                                
+                                # Ensure we make some progress even if d_bv is tiny
+                                d_total += ti.max(d_bv, 0.01)
+                                continue
+                            elif oob_mode == 1:
+                                # Render as light transparent red (simulated with reddish tint)
+                                light_dir = ti.Vector([0.5, 1.0, 0.5]).normalized()
+                                diff = ti.max(n.dot(light_dir), 0.0)
+                                scene_color = ti.Vector([1.0, 0.3, 0.3]) * (diff + 0.4)
                     break
                 
                 d_total += d
@@ -843,7 +957,11 @@ class Scene:
             gui = self.window.get_gui()
             
             with gui.sub_window("Controls", 0.025, 0.025, 0.25, 0.45) as w:
-                if w.button("Toggle Out-of-Bounds (B)"): self.show_out_of_bounds = not self.show_out_of_bounds
+                oob_text = "OOB: Clip"
+                if self.oob_mode == 1: oob_text = "OOB: Red"
+                elif self.oob_mode == 2: oob_text = "OOB: On"
+                
+                if w.button(f"Toggle Out-of-Bounds (B) [{oob_text}]"): self.oob_mode = (self.oob_mode + 1) % 3
                 if w.button("Toggle Lines (L)"): self.show_bbox = not self.show_bbox
                 if w.button("Toggle Plate (P)"): self.show_floor = not self.show_floor
                 
@@ -876,11 +994,25 @@ class Scene:
 
     def handle_input(self, event):
         if event.key == 'b':
-            self.show_out_of_bounds = not self.show_out_of_bounds
+            self.oob_mode = (self.oob_mode + 1) % 3
         elif event.key == 'l':
             self.show_bbox = not self.show_bbox
         elif event.key == 'p':
             self.show_floor = not self.show_floor
+
+    @ti.func
+    def calc_soft_shadow(self, ro, rd, t_min, t_max, k, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
+        res = 1.0
+        t = t_min
+        for i in range(64):
+            if t >= t_max: break
+            h, _ = self.get_sdf_with_slice(ro + rd * t, scene_fn, slice_active, slice_pos, slice_normal)
+            if h < 0.001:
+                res = 0.0
+                break
+            res = ti.min(res, k * h / t)
+            t += h
+        return res
 
     @ti.func
     def get_sdf_with_slice(self, p, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
@@ -891,18 +1023,16 @@ class Scene:
 
     @ti.func
     def get_normal(self, p, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
-        eps = 0.0005
-        dx = ti.Vector([eps, 0, 0])
-        dy = ti.Vector([0, eps, 0])
-        dz = ti.Vector([0, 0, eps])
-        d1, _ = self.get_sdf_with_slice(p + dx, scene_fn, slice_active, slice_pos, slice_normal)
-        d2, _ = self.get_sdf_with_slice(p - dx, scene_fn, slice_active, slice_pos, slice_normal)
-        d3, _ = self.get_sdf_with_slice(p + dy, scene_fn, slice_active, slice_pos, slice_normal)
-        d4, _ = self.get_sdf_with_slice(p - dy, scene_fn, slice_active, slice_pos, slice_normal)
-        d5, _ = self.get_sdf_with_slice(p + dz, scene_fn, slice_active, slice_pos, slice_normal)
-        d6, _ = self.get_sdf_with_slice(p - dz, scene_fn, slice_active, slice_pos, slice_normal)
-        return ti.Vector([
-            d1 - d2,
-            d3 - d4,
-            d5 - d6
-        ]).normalized()
+        # Optimization: Tetrahedron technique (4 taps instead of 6)
+        k0 = ti.Vector([1.0, -1.0, -1.0])
+        k1 = ti.Vector([-1.0, -1.0, 1.0])
+        k2 = ti.Vector([-1.0, 1.0, -1.0])
+        k3 = ti.Vector([1.0, 1.0, 1.0])
+        
+        h = 0.0005
+        d0, _ = self.get_sdf_with_slice(p + k0 * h, scene_fn, slice_active, slice_pos, slice_normal)
+        d1, _ = self.get_sdf_with_slice(p + k1 * h, scene_fn, slice_active, slice_pos, slice_normal)
+        d2, _ = self.get_sdf_with_slice(p + k2 * h, scene_fn, slice_active, slice_pos, slice_normal)
+        d3, _ = self.get_sdf_with_slice(p + k3 * h, scene_fn, slice_active, slice_pos, slice_normal)
+        
+        return (k0 * d0 + k1 * d1 + k2 * d2 + k3 * d3).normalized()

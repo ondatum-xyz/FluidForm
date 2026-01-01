@@ -27,7 +27,7 @@ class GeometryObject:
             ior=ior
         )
 
-        self.SDF = ti.f32
+        self.SDF: ti.func
 
     
 
@@ -146,54 +146,6 @@ class GeometryObject:
             ior=ti.math.mix(m1.ior, m2.ior, h)
         )
     
-@ti.data_oriented
-class Primitives(GeometryObject):
-    def __init__(self):
-        pass
-
-@ti.data_oriented
-class Box(Primitives):
-    def __init__(self, center, bounds, orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
-        super().__init__(**kwargs)
-        self.center = center
-        self.bounds = bounds
-        self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        d = ti.abs(p_local) - self.bounds
-        return ti.Vector([ti.max(d.x, 0), ti.max(d.y, 0), ti.max(d.z, 0)]).norm() + \
-               ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
-
-@ti.data_oriented
-class Sphere(Primitives):
-    def __init__(self, center, radius, **kwargs):
-        super().__init__(**kwargs)
-        self.center = center
-        self.radius = radius
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        return (p - self.center).norm() - self.radius
-
-@ti.data_oriented
-class Torus(Primitives):
-    def __init__(self, center, tx, ty, orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
-        super().__init__(**kwargs)
-        self.center = center
-        self.tx = tx
-        self.ty = ty
-        self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        q = ti.math.vec2(ti.math.vec2(p_local.x, p_local.z).norm() - self.tx, p_local.y)
-        return q.norm() - self.ty
-
 @ti.data_oriented
 class Infills(GeometryObject):
     def __init__(self):
