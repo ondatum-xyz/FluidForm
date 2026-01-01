@@ -6,7 +6,8 @@ import os
 # Add the parent directory to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from GeometryObject import Box, Gyroid, GeometryObject
+from GeometryObject import Gyroid, GeometryObject
+from Primitives import Box
 from SceneRenderer import Scene, BuildVolume
 from Library import MaterialsLibrary
 

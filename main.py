@@ -1,6 +1,7 @@
 import taichi as ti
 
-from GeometryObject import Box, Gyroid, GeometryObject
+from GeometryObject import Gyroid, GeometryObject
+from Primitives import Box
 from SceneRenderer import Scene, Camera, BuildVolume
 from Library import MaterialsLibrary
 
@@ -8,7 +9,7 @@ from Library import MaterialsLibrary
 geo = GeometryObject()
 mat = MaterialsLibrary()
 
-gyroid_surf = Gyroid(period=5.0, thickness=0.5)
+gyroid_surf = Gyroid(period=5.0, thickness=1.0)
 box_1 = Box(center=ti.Vector([-5.0, 10.0, 0.0]), bounds=ti.Vector([10.0, 10.0, 10.0]))
 box_2 = Box(center=ti.Vector([5.0, 10.0, 0.0]), bounds=ti.Vector([10.0, 10.0, 10.0]))
 
@@ -40,7 +41,7 @@ def custom_scene(p):
     b2 = box_2.SDF(p)
     b2 = geo.subtraction(b2, g, k)
     mat2 = box_2.material
-    
+
     # Create a plane platform
     res_d = b1
     res_mat = mat1
@@ -54,6 +55,9 @@ def custom_scene(p):
 
 # Initialize our components
 renderer = Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=rectangular_chamber, theme="Light", show_controls=True)
+
+# Add critical lighting to the scene
+renderer.set_sun_lighting(direction=(0.5, 0.4, 0.5), color=(1.0, 0.9, 0.8), intensity=5.0)
 
 while renderer.window.running:
     # 1. Handle Inputs using the track_user_inputs wrapper
