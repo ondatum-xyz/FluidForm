@@ -54,7 +54,7 @@ def my_custom_scene(p):
 # --- Setup ---
 
 # Initialize our components
-renderer = Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=rectangular_chamber, theme="Modern", material=mat.red_glass, show_controls=True)
+renderer = Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=rectangular_chamber, theme="Light", material=mat.red_glass, show_controls=True)
 
 while renderer.window.running:
     # 1. Handle Inputs using the track_user_inputs wrapper

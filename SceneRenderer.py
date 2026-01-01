@@ -63,6 +63,7 @@ class Camera:
         # Internal state for smooth transitions
         self.last_mouse_pos = None
         self.mouse_over_ui_callback = None
+        self.is_moving = False
 
     def update(self, window, event_callback=None):
         """
@@ -71,6 +72,8 @@ class Camera:
         - Orbit: LMB
         - Pan: MMB or Shift + LMB
         """
+        self.is_moving = False
+        
         # 1. Handle "One-Shot" Events (Press)
         for event in window.get_events(ti.ui.PRESS):
             if event.key == ti.ui.ESCAPE:
@@ -98,6 +101,7 @@ class Camera:
         if self.orbit_mode:
             # Automatic Orbiting Mode
             self._orbit(0.001, 0.0)  # Constant slow orbit
+            self.is_moving = True
         elif not (0 <= curr_mouse_pos[0] <= 1 and 0 <= curr_mouse_pos[1] <= 1):
             self.last_mouse_pos = None
             return
@@ -115,10 +119,13 @@ class Camera:
                     self._pan(dx, dy)
                 else:
                     self._orbit(-dx, -dy)
+                self.is_moving = True
             elif window.is_pressed(ti.ui.MMB):
                 self._pan(dx, dy)
+                self.is_moving = True
             elif window.is_pressed(ti.ui.RMB):
                 self._zoom(-dy * 5.0)
+                self.is_moving = True
 
          # Update last mouse position for next frame                     
         self.last_mouse_pos = curr_mouse_pos
@@ -130,10 +137,19 @@ class Camera:
         pos = ti.math.vec3(list(self.cam.curr_position))
         target = ti.math.vec3(list(self.cam.curr_lookat))
         
-        direction = (target - pos)
-        new_pos = pos + direction * delta
+        vec = target - pos
+        dist = vec.norm()
+        fwd = vec.normalized()
         
-        # Set the camera back using the new coordinates
+        step_scale = max(dist, 0.1)
+        new_pos = pos + fwd * delta * step_scale
+        
+        if delta > 0:
+            dist_to_target = (target - new_pos).dot(fwd)
+            if dist_to_target < 0.5:
+                new_target = new_pos + fwd * 0.5
+                self.cam.lookat(new_target.x, new_target.y, new_target.z)
+        
         self.cam.position(new_pos.x, new_pos.y, new_pos.z)
 
     def _pan(self, dx, dy):
@@ -241,6 +257,8 @@ class Scene:
         self.num_lights = 3
         self.light_pos_field = ti.Vector.field(3, dtype=ti.f32, shape=self.num_lights)
         self.light_color_field = ti.Vector.field(3, dtype=ti.f32, shape=self.num_lights)
+        self.light_intensity_field = ti.field(dtype=ti.f32, shape=self.num_lights)
+        self.light_type_field = ti.field(dtype=ti.i32, shape=self.num_lights) # 0: Point, 1: Directional
         
         self.current_theme = theme
         self.set_theme(theme)
@@ -251,6 +269,9 @@ class Scene:
                 if i < self.num_lights:
                     self.light_pos_field[i] = light['pos']
                     self.light_color_field[i] = light['color']
+                    self.light_intensity_field[i] = light.get('intensity', 1.0)
+                    l_type = light.get('type', 'point')
+                    self.light_type_field[i] = 1 if l_type == 'directional' else 0
 
         self.pixels = ti.Vector.field(3, dtype=ti.f32, shape=res)
 
@@ -291,6 +312,9 @@ class Scene:
             for i, light in enumerate(t['lights']):
                 self.light_pos_field[i] = light['pos']
                 self.light_color_field[i] = light['color']
+                self.light_intensity_field[i] = light['intensity']
+                l_type = light.get('type', 'point')
+                self.light_type_field[i] = 1 if l_type == 'directional' else 0
 
     def is_mouse_over_ui(self, mouse_pos):
         if not self.show_controls:
@@ -341,9 +365,14 @@ class Scene:
             # Use Theme colors
             bv_bbox_color = self.active_theme_bbox
             bv_floor_color = self.active_theme_floor
+            
+        # Adaptive Rendering: Lower resolution when moving
+        pixel_stride = 1
+        if active_camera.is_moving:
+            pixel_stride = 4
 
         # Dispatch to the optimized GPU kernel
-        self._render_kernel(t, scene_fn, active_camera.pos, active_camera.target, self.show_out_of_bounds, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.material, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density)
+        self._render_kernel(t, scene_fn, active_camera.pos, active_camera.target, self.show_out_of_bounds, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.material, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride)
 
     @ti.kernel
     def _render_kernel(self, t: ti.f32, scene_fn: ti.template(), 
@@ -358,9 +387,16 @@ class Scene:
                        material: Material,
                        bg_color: ti.types.vector(3, ti.f32), slice_color_in: ti.types.vector(3, ti.f32), slice_color_out: ti.types.vector(3, ti.f32),
                        use_gradient: ti.i32,
-                       slice_active: ti.i32, slice_pos: ti.f32, slice_normal: ti.types.vector(3, ti.f32), show_slice: ti.i32, show_slice_sdf: ti.i32, slice_sdf_density: ti.f32):
+                       slice_active: ti.i32, slice_pos: ti.f32, slice_normal: ti.types.vector(3, ti.f32), show_slice: ti.i32, show_slice_sdf: ti.i32, slice_sdf_density: ti.f32,
+                       pixel_stride: ti.i32):
         
-        for i, j in self.pixels:
+        # Adaptive Rendering Loop: Iterate over blocks defined by pixel_stride
+        for I in ti.grouped(ti.ndrange((0, (self.res[0] + pixel_stride - 1) // pixel_stride), (0, (self.res[1] + pixel_stride - 1) // pixel_stride))):
+            i = I[0] * pixel_stride
+            j = I[1] * pixel_stride
+            
+            if i >= self.res[0] or j >= self.res[1]: continue
+            
             uv = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1], 
                            (j - 0.5 * self.res[1]) / self.res[1]])
             
@@ -405,7 +441,7 @@ class Scene:
                     specular_acc = ti.Vector([0.0, 0.0, 0.0])
                     
                     for l_idx in range(self.num_lights):
-                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, metallic, roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx])
+                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, metallic, roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
                         diffuse_acc += diff
                         specular_acc += spec
                     
@@ -578,7 +614,11 @@ class Scene:
                     if d_total > t_scene: break # Optimization: behind scene
                     if d_total > 1000.0: break
 
-            self.pixels[i, j] = final_color
+            # Fill the pixel block (Adaptive Resolution)
+            for off_x in range(pixel_stride):
+                for off_y in range(pixel_stride):
+                    if i + off_x < self.res[0] and j + off_y < self.res[1]:
+                        self.pixels[i + off_x, j + off_y] = final_color
 
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
@@ -640,14 +680,22 @@ class Scene:
         return result
 
     @ti.func
-    def calculate_lighting(self, p, n, view_dir, albedo, metallic, roughness, light_pos, light_color):
+    def calculate_lighting(self, p, n, view_dir, albedo, metallic, roughness, light_pos, light_color, light_intensity, light_type):
         # light_color contains intensity (Power)
         
-        L = (light_pos - p).normalized()
+        L = ti.Vector([0.0, 0.0, 0.0])
+        attenuation = 1.0
+        
+        if light_type == 0: # Point Light
+            dist = (light_pos - p).norm()
+            L = (light_pos - p).normalized()
+            attenuation = 1.0 / (dist * dist)
+        else: # Directional Light (Sun)
+            L = light_pos.normalized() # light_pos acts as direction vector
+            attenuation = 1.0 # No distance attenuation for sun
+            
         H = (view_dir + L).normalized()
-        dist = (light_pos - p).norm()
-        attenuation = 1.0 / (dist * dist)
-        radiance = light_color * attenuation
+        radiance = light_color * light_intensity * attenuation
         
         F0 = ti.Vector([0.04, 0.04, 0.04])
         F0 = ti.math.mix(F0, albedo, metallic)
@@ -772,17 +820,11 @@ class Scene:
                 if w.button("Toggle Lines (L)"): self.show_bbox = not self.show_bbox
                 if w.button("Toggle Plate (P)"): self.show_floor = not self.show_floor
                 
-                w.text("Theme")
-                if w.button("Light"): self.set_theme("Light")
-                if w.button("Dark"): self.set_theme("Dark")
-                if w.button("Modern"): self.set_theme("Modern")
-                if w.button("Retro"): self.set_theme("Retro")
-                
                 w.text("Camera")
                 if w.button("Reset Camera (R)"): self.camera.reset_camera()
                 if w.button("Toggle Orbit (O)"): self.camera.orbit_mode = not self.camera.orbit_mode
                 
-            with gui.sub_window("Slicing", 0.025, 0.50, 0.25, 0.25) as w:
+            with gui.sub_window("Slicing", 0.305, 0.0250, 0.25, 0.25) as w:
 
                 self.slice_active = w.checkbox("Enable Slice", self.slice_active)
                 self.show_slice = w.checkbox("Show Plane", self.show_slice)

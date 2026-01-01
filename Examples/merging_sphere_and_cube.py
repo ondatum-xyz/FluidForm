@@ -40,7 +40,7 @@ def main():
         name="Merging Sphere and Cube", 
         res=(1280, 720), 
         material=mat_lib.default_grey,
-        darkMode=True
+        theme="Dark"
     )
     
     # Camera Setup
