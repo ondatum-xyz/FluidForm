@@ -1,6 +1,90 @@
 import taichi as ti
 from GeometryObject import Material
+from References import References
 from Assets.Themes import themes
+
+ti.init(arch=ti.gpu, offline_cache=True)
+
+@ti.data_oriented
+class BVH:
+    def __init__(self, objects):
+        self.objects = objects
+        self.nodes = []
+        self._build()
+
+    def _build(self):
+        if not self.objects:
+            return
+
+        # For each object, compute its AABB
+        obj_aabbs = []
+        for i, obj in enumerate(self.objects):
+            if hasattr(obj, 'grid_min') and hasattr(obj, 'grid_max'):
+                min_b = obj.grid_min + obj.center
+                max_b = obj.grid_max + obj.center
+                obj_aabbs.append({'min': min_b, 'max': max_b, 'id': i})
+
+        if not obj_aabbs:
+            return
+
+        self.nodes, root_node_idx = self._build_recursive(obj_aabbs)
+
+        # Flatten to Taichi fields
+        num_nodes = len(self.nodes)
+        if num_nodes == 0:
+            return
+
+        self.bvh_min = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
+        self.bvh_max = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
+        self.bvh_left = ti.field(dtype=ti.i32, shape=num_nodes)
+        self.bvh_right = ti.field(dtype=ti.i32, shape=num_nodes)
+        self.bvh_obj_id = ti.field(dtype=ti.i32, shape=num_nodes)
+
+        for i, node in enumerate(self.nodes):
+            self.bvh_min[i] = node['min']
+            self.bvh_max[i] = node['max']
+            self.bvh_left[i] = node['left']
+            self.bvh_right[i] = node['right']
+            self.bvh_obj_id[i] = node['id']
+
+    def _build_recursive(self, items):
+        if not items:
+            return [], -1
+
+        # Compute bounds of this node
+        node_min = ti.Vector([1e10, 1e10, 1e10])
+        node_max = ti.Vector([-1e10, -1e10, -1e10])
+        for item in items:
+            for k in range(3):
+                node_min[k] = min(node_min[k], item['min'][k])
+                node_max[k] = max(node_max[k], item['max'][k])
+
+        # Leaf node
+        if len(items) == 1:
+            node = {'min': node_min, 'max': node_max, 'left': -1, 'right': -1, 'id': items[0]['id']}
+            return [node], 0
+
+        # Split (Longest Axis)
+        extent = node_max - node_min
+        axis = 0
+        if extent.y > extent.x and extent.y > extent.z: axis = 1
+        if extent.z > extent.x and extent.z > extent.y: axis = 2
+        
+        items.sort(key=lambda x: (x['min'][axis] + x['max'][axis]) * 0.5)
+        mid = len(items) // 2
+
+        left_nodes, left_idx = self._build_recursive(items[:mid])
+        right_nodes, right_idx = self._build_recursive(items[mid:])
+        
+        nodes = left_nodes + right_nodes
+        
+        if left_idx != -1: left_idx += 0
+        if right_idx != -1: right_idx += len(left_nodes)
+
+        node_idx = len(nodes)
+        nodes.append({'min': node_min, 'max': node_max, 'left': left_idx, 'right': right_idx, 'id': -1})
+
+        return nodes, node_idx
 
 @ti.data_oriented
 class BuildVolume:
@@ -215,7 +299,8 @@ class Camera:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Light", lights=None, background_color=None, use_gradient=False, show_controls=False):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Light", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None):
+        
         self.res = res
         self.name = name
         self.build_volume = build_volume
@@ -224,11 +309,24 @@ class Scene:
         self.oob_mode = 1 # 0: Clip, 1: Red, 2: On
         self.background_color = background_color
         self.use_gradient = use_gradient
+        self.objects = objects if objects else []
         
         self.window = ti.ui.Window(name, res=res, fps_limit=60)
         self.canvas = self.window.get_canvas()
         
         self.show_controls = show_controls
+        
+        self.bvh = BVH(self.objects)
+        
+        # Identify reference objects for toggling
+        num_objs = len(self.objects)
+        self.obj_is_ref = ti.field(dtype=ti.i32, shape=num_objs if num_objs > 0 else 1)
+        if num_objs > 0:
+            for i, obj in enumerate(self.objects):
+                self.obj_is_ref[i] = 1 if isinstance(obj, References) else 0
+        
+        self.show_references = ti.field(dtype=ti.i32, shape=())
+        self.show_references[None] = 1 # Default to shown
         
         if camera is None:
             if self.build_volume:
@@ -381,7 +479,7 @@ class Scene:
         
         self.window.show()
 
-    def render(self, t, scene_fn, camera=None):
+    def render(self, t, scene_fn=None, camera=None):
         """
         Wrapper function to handle Camera logic before kernel execution.
         """
@@ -423,7 +521,11 @@ class Scene:
             pixel_stride = 4
 
         # Dispatch to the optimized GPU kernel
-        self._render_kernel(t, scene_fn, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride)
+        if len(self.bvh.nodes) > 0:
+            self._render_kernel_bvh(t, self.objects, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride, self.show_references[None], self.obj_is_ref)
+        elif scene_fn is not None:
+            self._render_kernel_legacy(t, scene_fn, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride)
+
 
     @ti.func
     def intersect_aabb(self, ro, rd, box_min, box_max):
@@ -443,8 +545,90 @@ class Scene:
                 t_max = ti.min(t_max, ti.max(t0, t1))
         return t_min, t_max
 
+    @ti.func
+    def intersect_scene(self, p, objects: ti.template(), bvh: ti.template(), obj_is_ref: ti.template(), show_refs: ti.i32):
+        min_dist = 1e10
+        mat = Material(color=ti.Vector([0.0, 0.0, 0.0]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5)
+        
+        stack = ti.Vector([0] * 32)
+        stack_ptr = 0
+        stack[stack_ptr] = 0
+        stack_ptr += 1
+
+        while stack_ptr > 0:
+            stack_ptr -= 1
+            node_idx = stack[stack_ptr]
+
+            # AABB check
+            mn = bvh.bvh_min[node_idx]
+            mx = bvh.bvh_max[node_idx]
+            dist_to_box = self.sd_box(p, (mn + mx) * 0.5, (mx - mn) * 0.5)
+
+            if dist_to_box < min_dist:
+                obj_id = bvh.bvh_obj_id[node_idx]
+                if obj_id != -1:
+                    # Leaf node
+                    # Check visibility: Render if show_refs is True OR object is not a reference
+                    if show_refs or obj_is_ref[obj_id] == 0:
+                        d = objects[obj_id].SDF(p)
+                        if d < min_dist:
+                            min_dist = d
+                            mat = objects[obj_id].material
+                else:
+                    # Internal node
+                    l = bvh.bvh_left[node_idx]
+                    r = bvh.bvh_right[node_idx]
+                    if r != -1:
+                        stack[stack_ptr] = r
+                        stack_ptr += 1
+                    if l != -1:
+                        stack[stack_ptr] = l
+                        stack_ptr += 1
+
+        return min_dist, mat
+
     @ti.kernel
-    def _render_kernel(self, t: ti.f32, scene_fn: ti.template(), 
+    def _render_kernel_bvh(self, t: ti.f32, objects: ti.template(),
+                       cam_pos: ti.types.vector(3, ti.f32), 
+                       cam_target: ti.types.vector(3, ti.f32),
+                       oob_mode: ti.i32,
+                       show_bbox: ti.i32,
+                       show_floor: ti.i32,
+                       has_bv: ti.i32, bv_center: ti.types.vector(3, ti.f32), bv_bounds: ti.types.vector(3, ti.f32), bv_shape: ti.i32,
+                       bv_bbox_color: ti.types.vector(3, ti.f32), bv_floor_color: ti.types.vector(3, ti.f32), bv_thickness: ti.f32,
+                       bv_bbox_alpha: ti.f32, bv_floor_alpha: ti.f32,
+                       bg_color: ti.types.vector(3, ti.f32), slice_color_in: ti.types.vector(3, ti.f32), slice_color_out: ti.types.vector(3, ti.f32),
+                       use_gradient: ti.i32,
+                       slice_active: ti.i32, slice_pos: ti.f32, slice_normal: ti.types.vector(3, ti.f32), show_slice: ti.i32, show_slice_sdf: ti.i32, slice_sdf_density: ti.f32,
+                       pixel_stride: ti.i32, bvh: ti.template(), show_refs: ti.i32, obj_is_ref: ti.template()):
+        for I in ti.grouped(self.pixels):
+            # ... ray generation ...
+            uv = ti.Vector([(I[0] - 0.5 * self.res[0]) / self.res[1], (I[1] - 0.5 * self.res[1]) / self.res[1]])
+            ro = cam_pos
+            target = cam_target
+            fwd = (target - ro).normalized()
+            right = fwd.cross(ti.Vector([0, 1, 0])).normalized()
+            up = right.cross(fwd)
+            rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
+
+            d_total = 0.0
+            for step in range(256):
+                p = ro + rd * d_total
+                d, mat = self.intersect_scene(p, objects, bvh, obj_is_ref, show_refs)
+                
+                if d < 0.001:
+                    # ... lighting and shading ...
+                    self.pixels[I] = mat.color
+                    break
+                
+                d_total += d
+                if d_total > 100.0:
+                    self.pixels[I] = bg_color
+                    break
+
+
+    @ti.kernel
+    def _render_kernel_legacy(self, t: ti.f32, scene_fn: ti.template(), 
                        cam_pos: ti.types.vector(3, ti.f32), 
                        cam_target: ti.types.vector(3, ti.f32),
                        oob_mode: ti.i32,
@@ -595,7 +779,12 @@ class Scene:
                                     diff_acc_out += diff * shadow_out
                                     spec_acc_out += spec * shadow_out
                                 
-                                col_behind = diff_acc_out + spec_acc_out + albedo_out * 0.1
+                                col_obj = diff_acc_out + spec_acc_out + albedo_out * 0.1
+                                if mat_out.alpha < 0.99:
+                                    bg_behind = self.get_background(p_out, rd_out, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                                    col_behind = col_obj * mat_out.alpha + bg_behind * (1.0 - mat_out.alpha)
+                                else:
+                                    col_behind = col_obj
                                 break
                             
                             t_out += d_out
@@ -964,6 +1153,7 @@ class Scene:
                 if w.button(f"Toggle Out-of-Bounds (B) [{oob_text}]"): self.oob_mode = (self.oob_mode + 1) % 3
                 if w.button("Toggle Lines (L)"): self.show_bbox = not self.show_bbox
                 if w.button("Toggle Plate (P)"): self.show_floor = not self.show_floor
+                if w.button(f"Toggle Refs {'[ON]' if self.show_references[None] else '[OFF]'} (G)"): self.show_references[None] = 1 - self.show_references[None]
                 
                 w.text("Camera")
                 if w.button("Reset Camera (R)"): self.camera.reset_camera()
@@ -999,6 +1189,8 @@ class Scene:
             self.show_bbox = not self.show_bbox
         elif event.key == 'p':
             self.show_floor = not self.show_floor
+        elif event.key == 'g':
+            self.show_references[None] = 1 - self.show_references[None]
 
     @ti.func
     def calc_soft_shadow(self, ro, rd, t_min, t_max, k, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
@@ -1006,12 +1198,14 @@ class Scene:
         t = t_min
         for i in range(64):
             if t >= t_max: break
-            h, _ = self.get_sdf_with_slice(ro + rd * t, scene_fn, slice_active, slice_pos, slice_normal)
-            if h < 0.001:
+            
+            d, _ = self.get_sdf_with_slice(ro + rd * t, scene_fn, slice_active, slice_pos, slice_normal)
+
+            if d < 0.001:
                 res = 0.0
                 break
-            res = ti.min(res, k * h / t)
-            t += h
+            res = ti.min(res, k * d / t)
+            t += d
         return res
 
     @ti.func

@@ -11,7 +11,7 @@ from Primitives import Sphere
 from SceneRenderer import Scene
 from Library import MaterialsLibrary
 
-ti.init(arch=ti.gpu)
+
 
 # Global fields
 time_field = ti.field(dtype=ti.f32, shape=())
