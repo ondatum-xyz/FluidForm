@@ -1,7 +1,7 @@
 import taichi as ti
 import math
 
-ti.init(arch=ti.gpu)
+
 
 Material = ti.types.struct(
     color=ti.types.vector(3, ti.f32),

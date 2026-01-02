@@ -12,8 +12,6 @@ from Primitives import Spline
 from SceneRenderer import Scene, BuildVolume
 from Library import MaterialsLibrary
 
-ti.init(arch=ti.gpu)
-
 # Initialize Geometry and Materials
 geo = GeometryObject()
 mat_lib = MaterialsLibrary()
@@ -92,7 +90,7 @@ def generate_branch(start_pos, direction, length, radius, depth):
     splines.append(s)
     
     # Spawn children
-    num_branches = random.randint(2, 3) if depth > 1 else random.randint(1, 2)
+    num_branches = random.randint(1, 2) if depth > 1 else 1
     
     for _ in range(num_branches):
         # Spread out
@@ -127,16 +125,17 @@ print(f"Generated {len(splines)} branch segments.")
 # Define Build Volume
 bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[80.0, 60.0, 80.0], shape='box')
 
-@ti.func
-def scene_fn(p):
+# Pre-compute the SDF function for all splines
+def compute_tree_sdf(p):
     d = 1000.0
-    
-    # Union all splines
-    # Note: Unrolling a loop of ~40 items is fine for Taichi
-    for i in ti.static(range(len(splines))):
+    for i in range(len(splines)):
         d_branch = splines[i].SDF(p)
         d = geo.union(d, d_branch, 1.2) # Smooth blending
-        
+    return d
+
+@ti.func
+def scene_fn(p):
+    d = compute_tree_sdf(p)
     return d, wood_mat
 
 def main():

@@ -10,7 +10,7 @@ from Primitives import Cylinder
 from SceneRenderer import Scene, BuildVolume
 from Library import MaterialsLibrary
 
-ti.init(arch=ti.gpu)
+
 
 # Global fields
 time_field = ti.field(dtype=ti.f32, shape=())
