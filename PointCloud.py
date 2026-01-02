@@ -10,6 +10,9 @@ class PointCloud(GeometryObject):
         self.grid_res = grid_res
         self.bounds_min = bounds_min
         self.bounds_max = bounds_max
+        self.center = (self.bounds_min + self.bounds_max) * 0.5
+        self.grid_min = self.bounds_min
+        self.grid_max = self.bounds_max
         self.grid_size = self.bounds_max - self.bounds_min
         self.inv_grid_size = ti.Vector([1.0/self.grid_size.x, 1.0/self.grid_size.y, 1.0/self.grid_size.z])
         

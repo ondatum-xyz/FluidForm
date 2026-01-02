@@ -328,6 +328,9 @@ class Scene:
         self.show_references = ti.field(dtype=ti.i32, shape=())
         self.show_references[None] = 1 # Default to shown
         
+        self.quality = ti.field(dtype=ti.i32, shape=())
+        self.quality[None] = 2 # Default to High
+        
         if camera is None:
             if self.build_volume:
                 c = self.build_volume.center_val
@@ -522,9 +525,9 @@ class Scene:
 
         # Dispatch to the optimized GPU kernel
         if len(self.bvh.nodes) > 0:
-            self._render_kernel_bvh(t, self.objects, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride, self.show_references[None], self.obj_is_ref)
+            self._render_kernel_bvh(t, tuple(self.objects), active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None], self.obj_is_ref)
         elif scene_fn is not None:
-            self._render_kernel_legacy(t, scene_fn, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride)
+            self._render_kernel_legacy(t, scene_fn, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride, self.quality[None])
 
 
     @ti.func
@@ -562,7 +565,9 @@ class Scene:
             # AABB check
             mn = bvh.bvh_min[node_idx]
             mx = bvh.bvh_max[node_idx]
-            dist_to_box = self.sd_box(p, (mn + mx) * 0.5, (mx - mn) * 0.5)
+            center = (mn + mx) * 0.5
+            size = (mx - mn) * 0.5
+            dist_to_box = self.sd_box(p - center, size)
 
             if dist_to_box < min_dist:
                 obj_id = bvh.bvh_obj_id[node_idx]
@@ -570,10 +575,17 @@ class Scene:
                     # Leaf node
                     # Check visibility: Render if show_refs is True OR object is not a reference
                     if show_refs or obj_is_ref[obj_id] == 0:
-                        d = objects[obj_id].SDF(p)
+                        d = 1e10
+                        temp_mat = mat
+                        for i in ti.static(range(len(objects))):
+                            if i == obj_id:
+                                d = objects[i].SDF(p)
+                                if d < min_dist:
+                                    temp_mat = objects[i].get_material(p)
+
                         if d < min_dist:
                             min_dist = d
-                            mat = objects[obj_id].get_material(p)
+                            mat = temp_mat
                 else:
                     # Internal node
                     l = bvh.bvh_left[node_idx]
@@ -600,7 +612,7 @@ class Scene:
                        bg_color: ti.types.vector(3, ti.f32), slice_color_in: ti.types.vector(3, ti.f32), slice_color_out: ti.types.vector(3, ti.f32),
                        use_gradient: ti.i32,
                        slice_active: ti.i32, slice_pos: ti.f32, slice_normal: ti.types.vector(3, ti.f32), show_slice: ti.i32, show_slice_sdf: ti.i32, slice_sdf_density: ti.f32,
-                       pixel_stride: ti.i32, bvh: ti.template(), show_refs: ti.i32, obj_is_ref: ti.template()):
+                       pixel_stride: ti.i32, quality: ti.i32, show_refs: ti.i32, obj_is_ref: ti.template()):
         for I in ti.grouped(self.pixels):
             # ... ray generation ...
             uv = ti.Vector([(I[0] - 0.5 * self.res[0]) / self.res[1], (I[1] - 0.5 * self.res[1]) / self.res[1]])
@@ -611,10 +623,16 @@ class Scene:
             up = right.cross(fwd)
             rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
 
+            max_steps = 64
+            if quality == 1:
+                max_steps = 128
+            elif quality == 2:
+                max_steps = 256
+
             d_total = 0.0
-            for step in range(256):
+            for step in range(max_steps):
                 p = ro + rd * d_total
-                d, mat = self.intersect_scene(p, objects, bvh, obj_is_ref, show_refs)
+                d, mat = self.intersect_scene(p, objects, self.bvh, obj_is_ref, show_refs)
                 
                 if d < 0.001:
                     # ... lighting and shading ...
@@ -640,7 +658,7 @@ class Scene:
                        bg_color: ti.types.vector(3, ti.f32), slice_color_in: ti.types.vector(3, ti.f32), slice_color_out: ti.types.vector(3, ti.f32),
                        use_gradient: ti.i32,
                        slice_active: ti.i32, slice_pos: ti.f32, slice_normal: ti.types.vector(3, ti.f32), show_slice: ti.i32, show_slice_sdf: ti.i32, slice_sdf_density: ti.f32,
-                       pixel_stride: ti.i32):
+                       pixel_stride: ti.i32, quality: ti.i32):
         
         # Adaptive Rendering Loop: Iterate over blocks defined by pixel_stride
         for I in ti.grouped(ti.ndrange((0, (self.res[0] + pixel_stride - 1) // pixel_stride), (0, (self.res[1] + pixel_stride - 1) // pixel_stride))):
@@ -685,7 +703,13 @@ class Scene:
                 else:
                     d_total = t_limit + 1.0 # Skip marching
             
-            for step in range(256):
+            max_steps = 64
+            if quality == 1:
+                max_steps = 128
+            elif quality == 2:
+                max_steps = 256
+
+            for step in range(max_steps):
                 if d_total > t_limit: break
                 if has_bv and oob_mode == 0 and d_total > t_out_clip: break
                 p = ro + rd * d_total
@@ -715,15 +739,19 @@ class Scene:
                     # Optimization: Use dynamic loop instead of unrolled (ti.static) to reduce kernel size and compile time
                     for l_idx in range(self.num_lights):
                         shadow = 1.0
-                        if self.light_type_field[l_idx] == 1: # Directional Light (Sun)
-                            l_dir = self.light_pos_field[l_idx].normalized()
-                            shadow = self.calc_soft_shadow(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, scene_fn, slice_active, slice_pos, slice_normal)
+                        if quality > 0: # Disable soft shadows on Low
+                            shadow_steps = 16
+                            if quality == 1: # Medium quality shadows
+                                shadow_steps = 8
+                            if self.light_type_field[l_idx] == 1: # Directional Light (Sun)
+                                l_dir = self.light_pos_field[l_idx].normalized()
+                                shadow = self.calc_soft_shadow(p + n * 0.01, l_dir, 0.02, 50.0, shadow_steps, scene_fn, slice_active, slice_pos, slice_normal)
                         
                         diff, spec = self.calculate_lighting(p, n, view_dir, albedo, metallic, roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
                         diffuse_acc += diff * shadow
                         specular_acc += spec * shadow
                     
-                    if mat.alpha < 0.99:
+                    if mat.alpha < 0.99 and quality > 0: # Disable glass on Low
                         # --- Realistic Glass Rendering ---
                         # 1. Refraction (Snell's Law)
                         ior = mat.ior
@@ -734,7 +762,11 @@ class Scene:
                         p_in = p - n * 0.005
                         t_in = 0.0
                         
-                        for step_in in range(64):
+                        glass_steps = 64
+                        if quality == 1:
+                            glass_steps = 32
+
+                        for step_in in range(glass_steps):
                             p_curr = p_in + rd_in * t_in
                             d, _ = self.get_sdf_with_slice(p_curr, scene_fn, slice_active, slice_pos, slice_normal)
                             
@@ -755,7 +787,7 @@ class Scene:
                         hit_behind = False
                         col_behind = ti.Vector([0.0, 0.0, 0.0])
                         
-                        for step_out in range(64):
+                        for step_out in range(glass_steps):
                             p_out = p_exit + rd_out * t_out
                             d_out, mat_out = self.get_sdf_with_slice(p_out, scene_fn, slice_active, slice_pos, slice_normal)
                             
@@ -808,47 +840,54 @@ class Scene:
                     else:
                         # --- Opaque Rendering ---
                         # Environment Reflection
-                        ref_dir = self.reflect(rd, n)
-                        
-                        # Secondary Raymarch for Reflections
-                        ro_ref = p + n * 0.002
-                        rd_ref = ref_dir
-                        t_ref = 0.0
-                        hit_ref = False
-                        col_ref = ti.Vector([0.0, 0.0, 0.0])
-                        
-                        for step_ref in range(48):
-                            p_ref = ro_ref + rd_ref * t_ref
-                            d_ref, mat_ref = self.get_sdf_with_slice(p_ref, scene_fn, slice_active, slice_pos, slice_normal)
+                        if quality > 0: # Disable reflections on Low
+                            ref_dir = self.reflect(rd, n)
                             
-                            if d_ref < 0.001:
-                                hit_ref = True
-                                n_ref = self.get_normal(p_ref, scene_fn, slice_active, slice_pos, slice_normal)
-                                l_dir = self.light_pos_field[0].normalized()
-                                diff_ref = ti.max(n_ref.dot(l_dir), 0.0)
-                                col_ref = mat_ref.color * (diff_ref * self.light_intensity_field[0] + 0.1)
-                                break
-                            t_ref += d_ref
-                            if t_ref > 50.0: break
+                            # Secondary Raymarch for Reflections
+                            ro_ref = p + n * 0.002
+                            rd_ref = ref_dir
+                            t_ref = 0.0
+                            hit_ref = False
+                            col_ref = ti.Vector([0.0, 0.0, 0.0])
                             
-                        if not hit_ref:
-                            col_ref = self.get_background(ro_ref, rd_ref, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
-                        
-                        env_color = col_ref
-                        
-                        # Fresnel for Ambient Reflection
-                        F0 = ti.Vector([0.04, 0.04, 0.04])
-                        F0 = ti.math.mix(F0, albedo, metallic)
-                        F_env = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
-                        
-                        # Ambient Diffuse
-                        kD_env = (ti.Vector([1.0, 1.0, 1.0]) - F_env) * (1.0 - metallic)
-                        ambient = bg_color * albedo * 0.2 * kD_env
-                        
-                        # Ambient Specular (Reflection)
-                        specular_ambient = env_color * F_env
-                        
-                        scene_color = diffuse_acc + specular_acc + ambient + specular_ambient
+                            reflection_steps = 48
+                            if quality == 1:
+                                reflection_steps = 24
+
+                            for step_ref in range(reflection_steps):
+                                p_ref = ro_ref + rd_ref * t_ref
+                                d_ref, mat_ref = self.get_sdf_with_slice(p_ref, scene_fn, slice_active, slice_pos, slice_normal)
+                                
+                                if d_ref < 0.001:
+                                    hit_ref = True
+                                    n_ref = self.get_normal(p_ref, scene_fn, slice_active, slice_pos, slice_normal)
+                                    l_dir = self.light_pos_field[0].normalized()
+                                    diff_ref = ti.max(n_ref.dot(l_dir), 0.0)
+                                    col_ref = mat_ref.color * (diff_ref * self.light_intensity_field[0] + 0.1)
+                                    break
+                                t_ref += d_ref
+                                if t_ref > 50.0: break
+                                
+                            if not hit_ref:
+                                col_ref = self.get_background(ro_ref, rd_ref, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                            
+                            env_color = col_ref
+                            
+                            # Fresnel for Ambient Reflection
+                            F0 = ti.Vector([0.04, 0.04, 0.04])
+                            F0 = ti.math.mix(F0, albedo, metallic)
+                            F_env = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
+                            
+                            # Ambient Diffuse
+                            kD_env = (ti.Vector([1.0, 1.0, 1.0]) - F_env) * (1.0 - metallic)
+                            ambient = bg_color * albedo * 0.2 * kD_env
+                            
+                            # Ambient Specular (Reflection)
+                            specular_ambient = env_color * F_env
+                            
+                            scene_color = diffuse_acc + specular_acc + ambient + specular_ambient
+                        else: # No reflections on low quality
+                            scene_color = diffuse_acc + specular_acc
 
                     # --- Build Volume Visualization (OOB) ---
                     if has_bv:
@@ -1209,6 +1248,12 @@ class Scene:
                 if w.button("Toggle Lines (L)"): self.show_bbox = not self.show_bbox
                 if w.button("Toggle Plate (P)"): self.show_floor = not self.show_floor
                 if w.button(f"Toggle Refs {'[ON]' if self.show_references[None] else '[OFF]'} (G)"): self.show_references[None] = 1 - self.show_references[None]
+                
+                w.text("Quality")
+                quality_text = "Low"
+                if self.quality[None] == 1: quality_text = "Medium"
+                elif self.quality[None] == 2: quality_text = "High"
+                self.quality[None] = w.slider_int(f"Quality Level [{quality_text}]", self.quality[None], 0, 2)
                 
                 w.text("Camera")
                 if w.button("Reset Camera (R)"): self.camera.reset_camera()

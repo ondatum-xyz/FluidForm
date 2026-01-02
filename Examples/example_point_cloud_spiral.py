@@ -55,17 +55,12 @@ pc.ingest_points(points_np, colors_np, radius=1.5)
 # Define Build Volume
 bv = BuildVolume(center=[0.0, 0.0, 0.0], size=[60.0, 30.0, 60.0], shape='box')
 
-@ti.func
-def scene_fn(p):
-    d = pc.SDF(p)
-    mat = pc.get_material(p)
-    return d, mat
-
 def main():
     renderer = Scene(
         name="Point Cloud Demo", 
         res=(1280, 720), 
-        build_volume=bv, 
+        build_volume=bv,
+        objects=[pc],
         show_controls=True
     )
     
@@ -74,7 +69,7 @@ def main():
     
     while renderer.window.running:
         renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render(0.0, scene_fn)
+        renderer.render(0.0)
         renderer.show()
 
 if __name__ == "__main__":
