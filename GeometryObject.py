@@ -29,6 +29,10 @@ class GeometryObject:
 
         self.SDF: ti.func
 
+    @ti.func
+    def get_material(self, p: ti.math.vec3) -> Material:
+        """Returns the material at point p. Can be overridden for spatially varying materials."""
+        return self.material
     
 
     @ti.func
@@ -120,6 +124,144 @@ class GeometryObject:
         Where mask > 0, d2 is used.
         """
         return self.union(self.intersection(d1, mask, k), self.intersection(d2, -mask, k), k)
+
+    # --- Noise & Displacement ---
+    @ti.func
+    def hash13(self, p):
+        p3 = ti.math.fract(p * 0.1031)
+        p3 += p3.dot(p3.yzx + 33.33)
+        return ti.math.fract((p3.x + p3.y) * p3.z)
+
+    @ti.func
+    def noise(self, p):
+        i = ti.floor(p)
+        f = ti.math.fract(p)
+        f = f * f * (3.0 - 2.0 * f)
+        
+        return ti.math.mix(
+            ti.math.mix(
+                ti.math.mix(self.hash13(i + ti.Vector([0, 0, 0])), self.hash13(i + ti.Vector([1, 0, 0])), f.x),
+                ti.math.mix(self.hash13(i + ti.Vector([0, 1, 0])), self.hash13(i + ti.Vector([1, 1, 0])), f.x),
+                f.y
+            ),
+            ti.math.mix(
+                ti.math.mix(self.hash13(i + ti.Vector([0, 0, 1])), self.hash13(i + ti.Vector([1, 0, 1])), f.x),
+                ti.math.mix(self.hash13(i + ti.Vector([0, 1, 1])), self.hash13(i + ti.Vector([1, 1, 1])), f.x),
+                f.y
+            ),
+            f.z
+        )
+
+    @ti.func
+    def fbm(self, p, octaves):
+        val = 0.0
+        amp = 1.0
+        freq = 1.0
+        for i in range(octaves):
+            val += amp * self.noise(p * freq)
+            freq *= 2.0
+            amp *= 0.5
+        return val
+
+    @ti.func
+    def roughen(self, p: ti.math.vec3, d: ti.f32, scale: ti.f32 = 1.0, magnitude: ti.f32 = 0.1, octaves: int = 4) -> ti.f32:
+        return d + self.fbm(p * scale, octaves) * magnitude
+
+    # --- Transformations ---
+    @ti.func
+    def shear(self, p: ti.math.vec3, k_xy: ti.f32, k_xz: ti.f32, k_yx: ti.f32, k_yz: ti.f32, k_zx: ti.f32, k_zy: ti.f32) -> ti.math.vec3:
+        """
+        Shear transformation.
+        """
+        return ti.Vector([
+            p.x + p.y * k_xy + p.z * k_xz,
+            p.y + p.x * k_yx + p.z * k_yz,
+            p.z + p.x * k_zx + p.y * k_zy
+        ])
+
+    @ti.func
+    def twist(self, p: ti.math.vec3, k: ti.f32, axis: int = 1) -> ti.math.vec3:
+        """
+        Twist space along an axis.
+        axis: 0=X, 1=Y, 2=Z
+        """
+        q = p
+        if axis == 0:
+            c, s = ti.cos(k * p.x), ti.sin(k * p.x)
+            q = ti.Vector([p.x, c * p.y - s * p.z, s * p.y + c * p.z])
+        elif axis == 1:
+            c, s = ti.cos(k * p.y), ti.sin(k * p.y)
+            q = ti.Vector([c * p.x - s * p.z, p.y, s * p.x + c * p.z])
+        else:
+            c, s = ti.cos(k * p.z), ti.sin(k * p.z)
+            q = ti.Vector([c * p.x - s * p.y, s * p.x + c * p.y, p.z])
+        return q
+
+    @ti.func
+    def bend(self, p: ti.math.vec3, k: ti.f32) -> ti.math.vec3:
+        """
+        Bend space along Y axis.
+        """
+        res = p
+        if ti.abs(k) > 1e-6:
+            theta = k * p.y
+            if ti.abs(theta) < math.pi:
+                c, s = ti.cos(theta), ti.sin(theta)
+                m = ti.math.mat2([[c, -s], [s, c]])
+                v = m @ ti.Vector([p.x, 1.0/k])
+                res = ti.Vector([v[0], v[1] - 1.0/k, p.z])
+            else:
+                res = ti.Vector([1e5, 1e5, 1e5])
+        return res
+
+    @ti.func
+    def warp_affine(self, p: ti.math.vec3, matrix: ti.math.mat4) -> ti.math.vec3:
+        """
+        Apply an affine transformation matrix.
+        Note: For SDFs, pass the inverse transformation matrix.
+        """
+        v = ti.Vector([p.x, p.y, p.z, 1.0])
+        res = matrix @ v
+        return ti.Vector([res.x, res.y, res.z])
+
+    # --- Patterns ---
+    @ti.func
+    def pattern_linear(self, p: ti.math.vec3, direction: ti.math.vec3, spacing: ti.f32, count: ti.i32) -> ti.math.vec3:
+        """
+        Repeat along a direction vector.
+        """
+        dir_n = direction.normalized()
+        dist = p.dot(dir_n)
+        idx = ti.round(dist / spacing)
+        idx = ti.math.clamp(idx, -(count - 1) // 2, (count - 1) // 2)
+        return p - dir_n * (idx * spacing)
+
+    @ti.func
+    def pattern_grid(self, p: ti.math.vec3, spacing: ti.math.vec3, count: ti.math.vec3) -> ti.math.vec3:
+        """
+        Rectangular grid pattern.
+        """
+        idx = ti.round(p / spacing)
+        lim = (count - 1) / 2
+        idx = ti.Vector([
+            ti.math.clamp(idx.x, -lim.x, lim.x),
+            ti.math.clamp(idx.y, -lim.y, lim.y),
+            ti.math.clamp(idx.z, -lim.z, lim.z)
+        ])
+        return p - spacing * idx
+
+    @ti.func
+    def pattern_circular(self, p: ti.math.vec3, count: ti.f32) -> ti.math.vec3:
+        """
+        Circular repetition around Y axis.
+        """
+        r = ti.Vector([p.x, p.z]).norm()
+        angle = ti.atan2(p.z, p.x)
+        sector = 2.0 * math.pi / count
+        idx = ti.floor(angle / sector + 0.5)
+        angle = angle - idx * sector
+        s, c = ti.sin(angle), ti.cos(angle)
+        return ti.Vector([r * c, p.y, r * s])
 
     # --- Additional Operation ---
 

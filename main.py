@@ -64,19 +64,6 @@ def custom_scene(p):
         res_d = b2
         res_mat = mat2
         
-    # Add References (Togglable)
-    if renderer.show_references[None]:
-        d_gizmo, mat_gizmo = gizmo.SDF_with_material(p)
-        d_plane = ref_plane.SDF(p)
-        
-        if d_gizmo < res_d:
-            res_d = d_gizmo
-            res_mat = mat_gizmo
-        
-        if d_plane < res_d:
-            res_d = d_plane
-            res_mat = ref_plane.material
-            
     return res_d, res_mat
 
 # Boilerplate for the execution loop

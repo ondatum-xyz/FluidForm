@@ -573,7 +573,7 @@ class Scene:
                         d = objects[obj_id].SDF(p)
                         if d < min_dist:
                             min_dist = d
-                            mat = objects[obj_id].material
+                            mat = objects[obj_id].get_material(p)
                 else:
                     # Internal node
                     l = bvh.bvh_left[node_idx]
@@ -807,9 +807,48 @@ class Scene:
                         scene_color = specular_acc + bg_refracted * transmission * (1.0 - F) + diffuse_acc * 0.1
                     else:
                         # --- Opaque Rendering ---
-                        # Add diffuse background lighting (Ambient)
-                        ambient = scene_color * albedo * 0.2
-                        scene_color = diffuse_acc + specular_acc + ambient
+                        # Environment Reflection
+                        ref_dir = self.reflect(rd, n)
+                        
+                        # Secondary Raymarch for Reflections
+                        ro_ref = p + n * 0.002
+                        rd_ref = ref_dir
+                        t_ref = 0.0
+                        hit_ref = False
+                        col_ref = ti.Vector([0.0, 0.0, 0.0])
+                        
+                        for step_ref in range(48):
+                            p_ref = ro_ref + rd_ref * t_ref
+                            d_ref, mat_ref = self.get_sdf_with_slice(p_ref, scene_fn, slice_active, slice_pos, slice_normal)
+                            
+                            if d_ref < 0.001:
+                                hit_ref = True
+                                n_ref = self.get_normal(p_ref, scene_fn, slice_active, slice_pos, slice_normal)
+                                l_dir = self.light_pos_field[0].normalized()
+                                diff_ref = ti.max(n_ref.dot(l_dir), 0.0)
+                                col_ref = mat_ref.color * (diff_ref * self.light_intensity_field[0] + 0.1)
+                                break
+                            t_ref += d_ref
+                            if t_ref > 50.0: break
+                            
+                        if not hit_ref:
+                            col_ref = self.get_background(ro_ref, rd_ref, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                        
+                        env_color = col_ref
+                        
+                        # Fresnel for Ambient Reflection
+                        F0 = ti.Vector([0.04, 0.04, 0.04])
+                        F0 = ti.math.mix(F0, albedo, metallic)
+                        F_env = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
+                        
+                        # Ambient Diffuse
+                        kD_env = (ti.Vector([1.0, 1.0, 1.0]) - F_env) * (1.0 - metallic)
+                        ambient = bg_color * albedo * 0.2 * kD_env
+                        
+                        # Ambient Specular (Reflection)
+                        specular_ambient = env_color * F_env
+                        
+                        scene_color = diffuse_acc + specular_acc + ambient + specular_ambient
 
                     # --- Build Volume Visualization (OOB) ---
                     if has_bv:
@@ -1002,6 +1041,10 @@ class Scene:
         return res
 
     @ti.func
+    def reflect(self, I, N):
+        return I - 2.0 * N.dot(I) * N
+
+    @ti.func
     def refract(self, I, N, eta):
         k = 1.0 - eta * eta * (1.0 - I.dot(N)**2)
         result = ti.Vector([0.0, 0.0, 0.0])
@@ -1050,6 +1093,18 @@ class Scene:
 
     @ti.func
     def get_background(self, ro, rd, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha):
+        
+        # --- Sun Visualization ---
+        # If Light 0 is directional (Sun), render it in the sky
+        if self.light_type_field[0] == 1:
+            sun_dir = self.light_pos_field[0].normalized()
+            sun_dot = rd.dot(sun_dir)
+            
+            if sun_dot > 0.9985: # Sun Disk
+                bg_color = self.light_color_field[0] * 5.0
+            elif sun_dot > 0.98: # Sun Glow
+                glow = (sun_dot - 0.98) / (0.9985 - 0.98)
+                bg_color += self.light_color_field[0] * glow * 0.5
             
         # Check Floor/BBox intersection
         if has_bv and (show_bbox or show_floor):
