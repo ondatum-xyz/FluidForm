@@ -4,12 +4,12 @@ import math
 import taichi as ti
 
 # Add the parent directory to the Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from GeometryObject import GeometryObject
-from Primitives import Polyhedron
-from SceneRenderer import Scene, BuildVolume
-from Library import MaterialsLibrary
+from FluidForm.GeometryObject import GeometryObject
+from FluidForm.Primitives import Polyhedron
+from FluidForm.SceneRenderer import Scene, BuildVolume
+from FluidForm.Library import MaterialsLibrary
 
 
 
@@ -93,28 +93,63 @@ gems = [
 # Assign materials
 gems[0].material = mat_lib.clear_glass
 gems[0].material.ior = 2.42
+gems[0].material.emissivity = 0.5
+gems[0].material.radiance = ti.Vector([1.0, 1.0, 1.0]) * 2.0
+
 gems[1].material = mat_lib.red_glass
 gems[1].material.ior = 1.77
+gems[1].material.emissivity = 0.5
+gems[1].material.radiance = ti.Vector([1.0, 0.1, 0.1]) * 3.0
+
 gems[2].material = mat_lib.blue_glass
 gems[2].material.ior = 1.77
+gems[2].material.emissivity = 0.5
+gems[2].material.radiance = ti.Vector([0.1, 0.2, 1.0]) * 3.0
+
 gems[3].material = mat_lib.green_glass
 gems[3].material.ior = 1.57
+gems[3].material.emissivity = 0.5
+gems[3].material.radiance = ti.Vector([0.1, 1.0, 0.2]) * 3.0
+
 gems[4].material = mat_lib.purple_glass
 gems[4].material.ior = 1.54
+gems[4].material.emissivity = 0.5
+gems[4].material.radiance = ti.Vector([0.8, 0.1, 1.0]) * 3.0
 
 
 # Define Build Volume
 bv = BuildVolume(center=[0.0, 10.0, 0.0], size=[40.0, 20.0, 40.0], shape='box')
 
+@ti.func
+def scene_fn(p):
+    d_min = 1e10
+    mat_min = gems[0].material # dummy init
+    
+    for i in ti.static(range(len(gems))):
+        d = gems[i].SDF(p)
+        if d < d_min:
+            d_min = d
+            mat_min = gems[i].material
+            
+    return d_min, mat_min
 
 def main():
     renderer = Scene(name="Gemstones Collection",
                      res=(1280, 720),
                      build_volume=bv,
-                     show_controls=True,
-                     objects=gems)
+                     show_controls=True)
     renderer.camera.cam.position(0, 25, 35)
     renderer.camera.cam.lookat(0, 5, 0)
+    
+    # Add critical lighting to the scene
+    renderer.set_sun_lighting(direction=(0.5, 0.4, 0.5), color=(1.0, 0.9, 0.8), intensity=5.0)
+    # Add a ring of point lights
+    num_lights = 8
+    radius = 200.0
+    for i in range(num_lights):
+        angle = (i / num_lights) * 2 * math.pi
+        light_pos = ti.Vector([radius * math.cos(angle), 10.0, radius * math.sin(angle)])
+        #renderer.add_light(position=light_pos, color=(1.0, 0.9, 0.8), intensity=3.0)
     
     t = 0.0
     while renderer.window.running:
@@ -123,12 +158,12 @@ def main():
         time_field[None] = t
         
         # Update object orientations for animation
-        angle = t
-        q = ti.Vector([0.0, ti.sin(angle/2.0), 0.0, ti.cos(angle/2.0)])
-        for gem in gems:
-            gem.orientation = q
+        #angle = t
+        #q = ti.Vector([0.0, ti.sin(angle/2.0), 0.0, ti.cos(angle/2.0)])
+        #for gem in gems:
+        #    gem.orientation = q
 
-        renderer.render(t)
+        renderer.render(t, scene_fn)
         renderer.show()
 
 

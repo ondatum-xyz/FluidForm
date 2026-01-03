@@ -1,5 +1,5 @@
 import taichi as ti
-from GeometryObject import GeometryObject, Material
+from .GeometryObject import GeometryObject, Material
 
 @ti.data_oriented
 class References(GeometryObject):
@@ -81,10 +81,10 @@ class Gizmo(References):
         self.thickness = thickness
         
         # Axis Materials: Red (X), Green (Y), Blue (Z)
-        self.mat_x = Material(color=ti.Vector([0.8, 0.1, 0.1]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5)
-        self.mat_y = Material(color=ti.Vector([0.1, 0.8, 0.1]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5)
-        self.mat_z = Material(color=ti.Vector([0.1, 0.1, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5)
-        self.mat_origin = Material(color=ti.Vector([0.9, 0.9, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5)
+        self.mat_x = Material(color=ti.Vector([0.8, 0.1, 0.1]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
+        self.mat_y = Material(color=ti.Vector([0.1, 0.8, 0.1]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
+        self.mat_z = Material(color=ti.Vector([0.1, 0.1, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
+        self.mat_origin = Material(color=ti.Vector([0.9, 0.9, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
 
     @ti.func
     def sd_arrow(self, p, axis, base, h, r):
