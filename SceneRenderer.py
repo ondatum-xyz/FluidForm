@@ -1,7 +1,7 @@
 import taichi as ti
-from .GeometryObject import Material
-from .References import References
-from .Assets.Themes import themes
+from GeometryObject import Material
+from References import References
+from Assets.Themes import themes
 
 ti.init(arch=ti.gpu, offline_cache=True)
 
