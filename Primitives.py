@@ -1,6 +1,6 @@
 import taichi as ti
 import math
-from .GeometryObject import GeometryObject
+from GeometryObject import GeometryObject
 
 @ti.data_oriented
 class Primitives(GeometryObject):

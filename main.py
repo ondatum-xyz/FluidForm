@@ -10,9 +10,9 @@ from References import Gizmo, RefPlane
 geo = GeometryObject()
 mat = MaterialsLibrary()
 
-gyroid_surf = Gyroid(period=5.0, thickness=1.0)
-box_1 = Box(center=ti.Vector([-5.0, 10.0, 0.0]), bounds=ti.Vector([10.0, 10.0, 10.0]))
-box_2 = Box(center=ti.Vector([5.0, 10.0, 0.0]), bounds=ti.Vector([10.0, 10.0, 10.0]))
+gyroid_surf = Gyroid(period=16.0, thickness=1.0)
+box_1 = Box(center=ti.Vector([-12.5, 25.0, 0.0]), bounds=ti.Vector([25.0, 25.0, 25.0]))
+box_2 = Box(center=ti.Vector([12.5, 25.0, 0.0]), bounds=ti.Vector([25.0, 25.0, 25.0]))
 
 # Define Build Volume (e.g., 100x100x100 (x,y,z) printing area)
 rectangular_chamber = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 100.0], shape='box')

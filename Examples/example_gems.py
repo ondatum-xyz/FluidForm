@@ -4,12 +4,12 @@ import math
 import taichi as ti
 
 # Add the parent directory to the Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from FluidForm.GeometryObject import GeometryObject
-from FluidForm.Primitives import Polyhedron
-from FluidForm.SceneRenderer import Scene, BuildVolume
-from FluidForm.Library import MaterialsLibrary
+from GeometryObject import GeometryObject
+from Primitives import Polyhedron
+from SceneRenderer import Scene, BuildVolume
+from Library import MaterialsLibrary
 
 
 
