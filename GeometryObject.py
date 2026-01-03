@@ -8,23 +8,37 @@ Material = ti.types.struct(
     alpha=ti.f32,
     metallic=ti.f32,
     roughness=ti.f32,
-    ior=ti.f32
+    ior=ti.f32,
+    diffusivity=ti.f32,
+    emissivity=ti.f32,
+    radiance=ti.types.vector(3, ti.f32)
 )
 
 @ti.data_oriented
 class GeometryObject:
 
-    def __init__(self, color=(0.7, 0.7, 0.7), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45):
+    def __init__(self, color=(0.7, 0.7, 0.7), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45, diffusivity=1.0, emissivity=0.0, radiance=(0.0, 0.0, 0.0)):
         
         self.position = ti.math.vec3
         self.orientation = ti.math.vec4
         
         self.material = Material(
             color=ti.Vector(color),
+            # Material properties
+            # Alpha: 0.0 (transparent) to 1.0 (opaque)
+            # Metallic: 0.0 (non-reflective) to 1.0 (reflective)
+            # Roughness: 0.0 (smooth) to 1.0 (rough)
+            # IOR: Index of Refraction
+            # Diffusivity: 0.0 (non-diffuse) to 1.0 (diffuse)
+            # Emissivity: 0.0 (non-emissive) to 1.0 (emissive)
+            # Radiance: Emission color
             alpha=alpha,
             metallic=metallic,
             roughness=roughness,
-            ior=ior
+            ior=ior,
+            diffusivity=diffusivity,
+            emissivity=emissivity,
+            radiance=ti.Vector(radiance)
         )
 
         self.SDF: ti.func
@@ -285,7 +299,10 @@ class GeometryObject:
             alpha=ti.math.mix(m1.alpha, m2.alpha, h),
             metallic=ti.math.mix(m1.metallic, m2.metallic, h),
             roughness=ti.math.mix(m1.roughness, m2.roughness, h),
-            ior=ti.math.mix(m1.ior, m2.ior, h)
+            ior=ti.math.mix(m1.ior, m2.ior, h),
+            diffusivity=ti.math.mix(m1.diffusivity, m2.diffusivity, h),
+            emissivity=ti.math.mix(m1.emissivity, m2.emissivity, h),
+            radiance=ti.math.mix(m1.radiance, m2.radiance, h)
         )
     
 @ti.data_oriented

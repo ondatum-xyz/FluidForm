@@ -3,11 +3,11 @@ import os
 import taichi as ti
 
 # Add the parent directory to the Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.append(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-from GeometryObject import GeometryObject, Material
-from SceneRenderer import Scene, BuildVolume
-from Library import MaterialsLibrary
+from FluidForm.GeometryObject import GeometryObject, Material
+from FluidForm.SceneRenderer import Scene, BuildVolume
+from FluidForm.Library import MaterialsLibrary
 
 
 

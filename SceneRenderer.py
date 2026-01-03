@@ -1,9 +1,7 @@
 import taichi as ti
-from GeometryObject import Material
-from References import References
-from Assets.Themes import themes
-from PointCloud import PointCloud
-import numpy as np
+from .GeometryObject import Material
+from .References import References
+from .Assets.Themes import themes
 
 ti.init(arch=ti.gpu, offline_cache=True)
 
@@ -578,7 +576,7 @@ class Scene:
     @ti.func
     def intersect_scene(self, p, objects: ti.template(), obj_is_ref: ti.template(), show_refs: ti.i32):
         min_dist = 1e10
-        mat = Material(color=ti.Vector([0.0, 0.0, 0.0]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5)
+        mat = Material(color=ti.Vector([0.0, 0.0, 0.0]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
         
         stack = ti.Vector([0] * 32)
         stack_ptr = 0
@@ -873,6 +871,7 @@ class Scene:
                     albedo = mat.color
                     metallic = mat.metallic
                     roughness = mat.roughness
+                    emission = mat.radiance * mat.emissivity
                     
                     # Apply Gradient if enabled
                     if use_gradient:
@@ -982,7 +981,7 @@ class Scene:
                         F = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
                         
                         # Final Composition: Reflection + Transmission
-                        scene_color = specular_acc + bg_refracted * transmission * (1.0 - F) + diffuse_acc * 0.1
+                        scene_color = specular_acc + bg_refracted * transmission * (1.0 - F) + diffuse_acc * 0.1 + emission
                     else:
                         # --- Opaque Rendering ---
                         # Environment Reflection
@@ -1031,9 +1030,9 @@ class Scene:
                             # Ambient Specular (Reflection)
                             specular_ambient = env_color * F_env
                             
-                            scene_color = diffuse_acc + specular_acc + ambient + specular_ambient
+                            scene_color = diffuse_acc + specular_acc + ambient + specular_ambient + emission
                         else: # No reflections on low quality
-                            scene_color = diffuse_acc + specular_acc
+                            scene_color = diffuse_acc + specular_acc + emission
 
                     # --- Build Volume Visualization (OOB) ---
                     if has_bv:
