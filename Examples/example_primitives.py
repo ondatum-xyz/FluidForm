@@ -60,57 +60,14 @@ capsule.material = mat_lib.matte_white
 # Define Build Volume
 bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[60.0, 50.0, 60.0], shape='box')
 
-@ti.func
-def scene_fn(p):
-    # Calculate SDFs for all objects
-    d_sphere = sphere.SDF(p)
-    d_box = box.SDF(p)
-    d_torus = torus.SDF(p)
-    d_cyl = cylinder.SDF(p)
-    d_cone = cone.SDF(p)
-    d_helix = helix.SDF(p)
-    d_pyr = pyramid.SDF(p)
-    d_poly = poly.SDF(p)
-    d_capsule = capsule.SDF(p)
-    
-    # Determine the closest object and its material
-    d_min = d_sphere
-    mat_min = sphere.material
-    
-    if d_box < d_min:
-        d_min = d_box
-        mat_min = box.material
-    if d_torus < d_min:
-        d_min = d_torus
-        mat_min = torus.material
-    if d_cyl < d_min:
-        d_min = d_cyl
-        mat_min = cylinder.material
-    if d_cone < d_min:
-        d_min = d_cone
-        mat_min = cone.material
-    if d_helix < d_min:
-        d_min = d_helix
-        mat_min = helix.material
-    if d_pyr < d_min:
-        d_min = d_pyr
-        mat_min = pyramid.material
-    if d_poly < d_min:
-        d_min = d_poly
-        mat_min = poly.material
-    if d_capsule < d_min:
-        d_min = d_capsule
-        mat_min = capsule.material
-        
-    return d_min, mat_min
-
 def main():
     # Initialize Scene
     renderer = Scene(
         name="Primitives Showcase", 
         res=(1280, 720),
         build_volume=bv, 
-        show_controls=True
+        show_controls=True,
+        objects=[sphere, box, torus, cylinder, cone, helix, pyramid, poly, capsule]
     )
     
     # Position Camera to see everything
@@ -122,7 +79,7 @@ def main():
         renderer.camera.update(renderer.window, renderer.handle_input)
         
         # Render
-        renderer.render(0.0, scene_fn)
+        renderer.render(0.0)
         renderer.show()
 
 if __name__ == "__main__":

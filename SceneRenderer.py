@@ -2,135 +2,22 @@ import taichi as ti
 from GeometryObject import Material
 from References import References
 from Assets.Themes import themes
+from PointCloud import PointCloud
+import numpy as np
 
 ti.init(arch=ti.gpu, offline_cache=True)
 
 @ti.data_oriented
-class BVH:
-    def __init__(self, objects):
-        self.objects = objects
-        self.nodes = []
-        self._build()
-
-    def _build(self):
-        if not self.objects:
-            return
-
-        # For each object, compute its AABB
-        obj_aabbs = []
-        for i, obj in enumerate(self.objects):
-            if hasattr(obj, 'grid_min') and hasattr(obj, 'grid_max'):
-                min_b = obj.grid_min + obj.center
-                max_b = obj.grid_max + obj.center
-                obj_aabbs.append({'min': min_b, 'max': max_b, 'id': i})
-
-        if not obj_aabbs:
-            return
-
-        self.nodes, root_node_idx = self._build_recursive(obj_aabbs)
-
-        # Flatten to Taichi fields
-        num_nodes = len(self.nodes)
-        if num_nodes == 0:
-            return
-
-        self.bvh_min = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
-        self.bvh_max = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
-        self.bvh_left = ti.field(dtype=ti.i32, shape=num_nodes)
-        self.bvh_right = ti.field(dtype=ti.i32, shape=num_nodes)
-        self.bvh_obj_id = ti.field(dtype=ti.i32, shape=num_nodes)
-
-        for i, node in enumerate(self.nodes):
-            self.bvh_min[i] = node['min']
-            self.bvh_max[i] = node['max']
-            self.bvh_left[i] = node['left']
-            self.bvh_right[i] = node['right']
-            self.bvh_obj_id[i] = node['id']
-
-    def _build_recursive(self, items):
-        if not items:
-            return [], -1
-
-        # Compute bounds of this node
-        node_min = ti.Vector([1e10, 1e10, 1e10])
-        node_max = ti.Vector([-1e10, -1e10, -1e10])
-        for item in items:
-            for k in range(3):
-                node_min[k] = min(node_min[k], item['min'][k])
-                node_max[k] = max(node_max[k], item['max'][k])
-
-        # Leaf node
-        if len(items) == 1:
-            node = {'min': node_min, 'max': node_max, 'left': -1, 'right': -1, 'id': items[0]['id']}
-            return [node], 0
-
-        # Split (Longest Axis)
-        extent = node_max - node_min
-        axis = 0
-        if extent.y > extent.x and extent.y > extent.z: axis = 1
-        if extent.z > extent.x and extent.z > extent.y: axis = 2
-        
-        items.sort(key=lambda x: (x['min'][axis] + x['max'][axis]) * 0.5)
-        mid = len(items) // 2
-
-        left_nodes, left_idx = self._build_recursive(items[:mid])
-        right_nodes, right_idx = self._build_recursive(items[mid:])
-        
-        nodes = left_nodes + right_nodes
-        
-        if left_idx != -1: left_idx += 0
-        if right_idx != -1: right_idx += len(left_nodes)
-
-        node_idx = len(nodes)
-        nodes.append({'min': node_min, 'max': node_max, 'left': left_idx, 'right': right_idx, 'id': -1})
-
-        return nodes, node_idx
-
-@ti.data_oriented
 class BuildVolume:
-    def __init__(self, center, size, shape='box', 
-                 bbox_color_dark=(0.8, 0.8, 0.8), bbox_color_light=(0.1, 0.1, 0.1),
-                 floor_color_dark=(0.5, 0.5, 0.5), floor_color_light=(0.6, 0.6, 0.6),
-                 line_thickness=0.1,
-                 bbox_alpha=0.5, floor_alpha=0.5):
+    def __init__(self, center, size, shape='box'):
         self.center_val = ti.Vector(center)
         self.size_val = ti.Vector(size)
         self.bounds_val = self.size_val * 0.5
-        self.shape = shape
         self.shape_id = 1 if shape == 'cylinder' else 0
-        self.shape_field = ti.field(dtype=ti.i32, shape=())
-        self.shape_field[None] = self.shape_id
-        self.bbox_color_dark = ti.Vector(bbox_color_dark)
-        self.bbox_color_light = ti.Vector(bbox_color_light)
-        self.floor_color_dark = ti.Vector(floor_color_dark)
-        self.floor_color_light = ti.Vector(floor_color_light)
-        self.line_thickness = line_thickness
-        self.bbox_alpha = bbox_alpha
-        self.floor_alpha = floor_alpha
-        
-    @ti.func
-    def sdf(self, p):
-        res = 0.0
-        if self.shape_field[None] == 0:
-            # Box
-            d = ti.abs(p - self.center_val) - self.bounds_val
-            res = ti.Vector([ti.max(d.x, 0), ti.max(d.y, 0), ti.max(d.z, 0)]).norm() + \
-                   ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
-        else:
-            # Cylinder
-            # bounds.x = radius, bounds.y = half height
-            p_local = p - self.center_val
-            h = self.bounds_val.y
-            r = self.bounds_val.x
-            d = ti.abs(ti.Vector([ti.Vector([p_local.x, p_local.z]).norm(), p_local.y])) - ti.Vector([r, h])
-            res = ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
-        return res
+        self.line_thickness = 0.25
+        self.bbox_alpha = 0.1
+        self.floor_alpha = 0.8
 
-    @ti.func
-    def intersect_sdf(self, d_obj, p):
-        return ti.max(d_obj, self.sdf(p))
-
-@ti.data_oriented
 class Camera:
     def __init__(self, pos=(0, 0, 5), target=(0, 0, 0)):
         self.cam = ti.ui.Camera()
@@ -185,7 +72,7 @@ class Camera:
         if self.orbit_mode:
             # Automatic Orbiting Mode
             self._orbit(0.001, 0.0)  # Constant slow orbit
-        elif not (0 <= curr_mouse_pos[0] <= 1 and 0 <= curr_mouse_pos[1] <= 1):
+        elif not (0 <= curr_mouse_pos[0] < 1 and 0 <= curr_mouse_pos[1] < 1):
             self.last_mouse_pos = None
             return
             
@@ -222,15 +109,25 @@ class Camera:
         
         vec = target - pos
         dist = vec.norm()
+        
+        if dist < 0.001:
+            dist = 0.001
+            vec = ti.math.vec3([0, 0, 1]) * dist
+            
         fwd = vec.normalized()
         
         step_scale = max(dist, 2.0)
+        step_scale = dist
+        if step_scale < 0.2: step_scale = 0.2
+        
         new_pos = pos + fwd * delta * step_scale
         
         if delta > 0:
             dist_to_target = (target - new_pos).dot(fwd)
             if dist_to_target < 2.0:
                 new_target = new_pos + fwd * 2.0
+            if dist_to_target < 0.5:
+                new_target = new_pos + fwd * 0.5
                 self.cam.lookat(new_target.x, new_target.y, new_target.z)
         
         self.cam.position(new_pos.x, new_pos.y, new_pos.z)
@@ -240,6 +137,14 @@ class Camera:
         target = ti.math.vec3(list(self.cam.curr_lookat))
         
         fwd = (target - pos).normalized()
+        vec = target - pos
+        dist = vec.norm()
+        
+        if dist < 0.001:
+            fwd = ti.math.vec3(0, 0, 1)
+        else:
+            fwd = vec.normalized()
+            
         # Ensure Up is a vec3 for cross product
         up_global = ti.math.vec3(0, 1, 0)
         right = fwd.cross(up_global).normalized()
@@ -264,6 +169,7 @@ class Camera:
         
         # 2. Calculate spherical coordinates
         radius = rel_pos.norm()
+        if radius < 0.001: radius = 0.001
         
         # Use Python's math module for Host-scope calculations
         theta = ti.math.atan2(rel_pos.z, rel_pos.x) - dx * 5.0
@@ -313,10 +219,18 @@ class Scene:
         
         self.window = ti.ui.Window(name, res=res, fps_limit=60)
         self.canvas = self.window.get_canvas()
+        self.gui_scene = self.window.get_scene()
+
+        self.point_clouds = [obj for obj in self.objects if isinstance(obj, PointCloud)]
+        self.particle_vertices = None
+        self.particle_colors = None
+        self._prepare_point_clouds()
         
         self.show_controls = show_controls
         
-        self.bvh = BVH(self.objects)
+        # BVH construction moved into Scene
+        self.nodes = []
+        self._build_bvh()
         
         # Identify reference objects for toggling
         num_objs = len(self.objects)
@@ -385,23 +299,134 @@ class Scene:
             self.active_theme_bg = ti.Vector(self.background_color)
             
         # --- Slicing Setup ---
-        self.slice_active = False
-        self.slice_pos = 0.0
+        self.num_slices = 6
+        self.slice_data = ti.Vector.field(4, dtype=ti.f32, shape=self.num_slices) # nx, ny, nz, pos
+        self.slice_state = ti.field(dtype=ti.i32, shape=self.num_slices) # 0: Off, 1: Cut, 2: Flip
+        self.slice_visuals = ti.field(dtype=ti.i32, shape=self.num_slices) # Bit 0: Plane, Bit 1: SDF
+        
         self.slice_sdf_density = 10.0
-        self.slice_normal = ti.Vector([0.0, 1.0, 0.0])
-        self.show_slice = True
-        self.show_slice_sdf = False
         
         bbox_max = 50.0
         b_y = 50.0
+        self.default_slice_pos = 0.0
         if self.build_volume:
             b = self.build_volume.bounds_val
+            c = self.build_volume.center_val
             bbox_max = max(b[0], b[1], b[2])
             b_y = b[1]
+            self.default_slice_pos = c.y - b.y
+            
         self.slice_sdf_density_nom = 60.0 / bbox_max
         self.slice_height_max = b_y
         
+        # Initialize slices
+        for i in range(self.num_slices):
+            self.slice_data[i] = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
+            self.slice_state[i] = 0
+            self.slice_visuals[i] = 1 # Show Plane by default
+            
+        self.selected_slice = 0
         self.is_initialized = False
+
+    def _prepare_point_clouds(self):
+        if not self.point_clouds:
+            return
+
+        total_particles = 0
+        all_vertices_np = []
+        all_colors_np = []
+
+        for pc in self.point_clouds:
+            vertices, colors = pc.get_active_particles()
+            if vertices is not None:
+                total_particles += vertices.shape[0]
+                all_vertices_np.append(vertices.to_numpy())
+                all_colors_np.append(colors.to_numpy())
+
+        if total_particles > 0:
+            # Concatenate numpy arrays
+            combined_vertices = np.concatenate(all_vertices_np)
+            combined_colors = np.concatenate(all_colors_np)
+
+            self.particle_vertices = ti.Vector.field(3, dtype=ti.f32, shape=total_particles)
+            self.particle_colors = ti.Vector.field(3, dtype=ti.f32, shape=total_particles)
+            
+            self.particle_vertices.from_numpy(combined_vertices)
+            self.particle_colors.from_numpy(combined_colors)
+
+    def _build_bvh(self):
+        if not self.objects:
+            return
+
+        # For each object, compute its AABB
+        obj_aabbs = []
+        for i, obj in enumerate(self.objects):
+            if hasattr(obj, 'grid_min') and hasattr(obj, 'grid_max'):
+                min_b = obj.grid_min + obj.center
+                max_b = obj.grid_max + obj.center
+                obj_aabbs.append({'min': min_b, 'max': max_b, 'id': i})
+
+        if not obj_aabbs:
+            return
+
+        self.nodes, root_node_idx = self._build_bvh_recursive(obj_aabbs)
+
+        # Flatten to Taichi fields
+        num_nodes = len(self.nodes)
+        if num_nodes == 0:
+            return
+
+        self.bvh_min = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
+        self.bvh_max = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
+        self.bvh_left = ti.field(dtype=ti.i32, shape=num_nodes)
+        self.bvh_right = ti.field(dtype=ti.i32, shape=num_nodes)
+        self.bvh_obj_id = ti.field(dtype=ti.i32, shape=num_nodes)
+
+        for i, node in enumerate(self.nodes):
+            self.bvh_min[i] = node['min']
+            self.bvh_max[i] = node['max']
+            self.bvh_left[i] = node['left']
+            self.bvh_right[i] = node['right']
+            self.bvh_obj_id[i] = node['id']
+
+    def _build_bvh_recursive(self, items):
+        if not items:
+            return [], -1
+
+        # Compute bounds of this node
+        node_min = ti.Vector([1e10, 1e10, 1e10])
+        node_max = ti.Vector([-1e10, -1e10, -1e10])
+        for item in items:
+            for k in range(3):
+                node_min[k] = min(node_min[k], item['min'][k])
+                node_max[k] = max(node_max[k], item['max'][k])
+
+        # Leaf node
+        if len(items) == 1:
+            node = {'min': node_min, 'max': node_max, 'left': -1, 'right': -1, 'id': items[0]['id']}
+            return [node], 0
+
+        # Split (Longest Axis)
+        extent = node_max - node_min
+        axis = 0
+        if extent.y > extent.x and extent.y > extent.z: axis = 1
+        if extent.z > extent.x and extent.z > extent.y: axis = 2
+        
+        items.sort(key=lambda x: (x['min'][axis] + x['max'][axis]) * 0.5)
+        mid = len(items) // 2
+
+        left_nodes, left_idx = self._build_bvh_recursive(items[:mid])
+        right_nodes, right_idx = self._build_bvh_recursive(items[mid:])
+        
+        nodes = left_nodes + right_nodes
+        
+        if left_idx != -1: left_idx += 0
+        if right_idx != -1: right_idx += len(left_nodes)
+
+        node_idx = len(nodes)
+        nodes.append({'min': node_min, 'max': node_max, 'left': left_idx, 'right': right_idx, 'id': -1})
+
+        return nodes, node_idx
 
     def set_control_window(self, visible=True):
         self.show_controls = visible
@@ -524,10 +549,12 @@ class Scene:
             pixel_stride = 4
 
         # Dispatch to the optimized GPU kernel
-        if len(self.bvh.nodes) > 0:
-            self._render_kernel_bvh(t, tuple(self.objects), active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None], self.obj_is_ref)
+        if len(self.nodes) > 0:
+            self._render_kernel_bvh(t, tuple(self.objects), active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None], self.obj_is_ref)
         elif scene_fn is not None:
-            self._render_kernel_legacy(t, scene_fn, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_active, self.slice_pos, self.slice_normal, self.show_slice, self.show_slice_sdf, self.slice_sdf_density, pixel_stride, self.quality[None])
+            self._render_kernel_legacy(t, scene_fn, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None])
+        else:
+            self._render_kernel_legacy(t, self._empty_scene_sdf, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None])
 
 
     @ti.func
@@ -549,7 +576,7 @@ class Scene:
         return t_min, t_max
 
     @ti.func
-    def intersect_scene(self, p, objects: ti.template(), bvh: ti.template(), obj_is_ref: ti.template(), show_refs: ti.i32):
+    def intersect_scene(self, p, objects: ti.template(), obj_is_ref: ti.template(), show_refs: ti.i32):
         min_dist = 1e10
         mat = Material(color=ti.Vector([0.0, 0.0, 0.0]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5)
         
@@ -563,14 +590,14 @@ class Scene:
             node_idx = stack[stack_ptr]
 
             # AABB check
-            mn = bvh.bvh_min[node_idx]
-            mx = bvh.bvh_max[node_idx]
+            mn = self.bvh_min[node_idx]
+            mx = self.bvh_max[node_idx]
             center = (mn + mx) * 0.5
             size = (mx - mn) * 0.5
             dist_to_box = self.sd_box(p - center, size)
 
             if dist_to_box < min_dist:
-                obj_id = bvh.bvh_obj_id[node_idx]
+                obj_id = self.bvh_obj_id[node_idx]
                 if obj_id != -1:
                     # Leaf node
                     # Check visibility: Render if show_refs is True OR object is not a reference
@@ -588,8 +615,8 @@ class Scene:
                             mat = temp_mat
                 else:
                     # Internal node
-                    l = bvh.bvh_left[node_idx]
-                    r = bvh.bvh_right[node_idx]
+                    l = self.bvh_left[node_idx]
+                    r = self.bvh_right[node_idx]
                     if r != -1:
                         stack[stack_ptr] = r
                         stack_ptr += 1
@@ -598,6 +625,44 @@ class Scene:
                         stack_ptr += 1
 
         return min_dist, mat
+
+    @ti.func
+    def _empty_scene_sdf(self, p):
+        return 10000.0, Material(ti.Vector([0.0, 0.0, 0.0]), 1.0, 0.0, 0.5, 1.5)
+
+    @ti.func
+    def apply_slicing(self, d, p):
+        for i in range(self.num_slices):
+            state = self.slice_state[i]
+            if state != 0:
+                plane = self.slice_data[i]
+                n = ti.Vector([plane.x, plane.y, plane.z])
+                dist = plane.w
+                
+                plane_d = p.dot(n) - dist
+                if state == 2: # Flip
+                    plane_d = -plane_d
+                d = ti.max(d, plane_d)
+        return d
+
+    @ti.func
+    def get_normal_bvh(self, p, objects: ti.template(), obj_is_ref: ti.template(), show_refs: ti.i32):
+        k0 = ti.Vector([1.0, -1.0, -1.0])
+        k1 = ti.Vector([-1.0, -1.0, 1.0])
+        k2 = ti.Vector([-1.0, 1.0, -1.0])
+        k3 = ti.Vector([1.0, 1.0, 1.0])
+        
+        h = 0.0005
+        d0, _ = self.intersect_scene(p + k0 * h, objects, obj_is_ref, show_refs)
+        d0 = self.apply_slicing(d0, p + k0 * h)
+        d1, _ = self.intersect_scene(p + k1 * h, objects, obj_is_ref, show_refs)
+        d1 = self.apply_slicing(d1, p + k1 * h)
+        d2, _ = self.intersect_scene(p + k2 * h, objects, obj_is_ref, show_refs)
+        d2 = self.apply_slicing(d2, p + k2 * h)
+        d3, _ = self.intersect_scene(p + k3 * h, objects, obj_is_ref, show_refs)
+        d3 = self.apply_slicing(d3, p + k3 * h)
+        
+        return (k0 * d0 + k1 * d1 + k2 * d2 + k3 * d3).normalized()
 
     @ti.kernel
     def _render_kernel_bvh(self, t: ti.f32, objects: ti.template(),
@@ -610,8 +675,7 @@ class Scene:
                        bv_bbox_color: ti.types.vector(3, ti.f32), bv_floor_color: ti.types.vector(3, ti.f32), bv_thickness: ti.f32,
                        bv_bbox_alpha: ti.f32, bv_floor_alpha: ti.f32,
                        bg_color: ti.types.vector(3, ti.f32), slice_color_in: ti.types.vector(3, ti.f32), slice_color_out: ti.types.vector(3, ti.f32),
-                       use_gradient: ti.i32,
-                       slice_active: ti.i32, slice_pos: ti.f32, slice_normal: ti.types.vector(3, ti.f32), show_slice: ti.i32, show_slice_sdf: ti.i32, slice_sdf_density: ti.f32,
+                       use_gradient: ti.i32, slice_sdf_density: ti.f32,
                        pixel_stride: ti.i32, quality: ti.i32, show_refs: ti.i32, obj_is_ref: ti.template()):
         for I in ti.grouped(self.pixels):
             # ... ray generation ...
@@ -623,6 +687,9 @@ class Scene:
             up = right.cross(fwd)
             rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
 
+            t_scene = 10000.0
+            scene_color = bg_color
+
             max_steps = 64
             if quality == 1:
                 max_steps = 128
@@ -632,17 +699,97 @@ class Scene:
             d_total = 0.0
             for step in range(max_steps):
                 p = ro + rd * d_total
-                d, mat = self.intersect_scene(p, objects, self.bvh, obj_is_ref, show_refs)
+                d, mat = self.intersect_scene(p, objects, obj_is_ref, show_refs)
+                d = self.apply_slicing(d, p)
                 
                 if d < 0.001:
-                    # ... lighting and shading ...
-                    self.pixels[I] = mat.color
+                    t_scene = d_total
+                    n = self.get_normal_bvh(p, objects, obj_is_ref, show_refs)
+                    view_dir = (ro - p).normalized()
+                    
+                    albedo = mat.color
+                    if use_gradient: albedo = self.get_gradient_color(p)
+                    
+                    diffuse_acc = ti.Vector([0.0, 0.0, 0.0])
+                    specular_acc = ti.Vector([0.0, 0.0, 0.0])
+                    
+                    for l_idx in range(self.num_lights):
+                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, mat.metallic, mat.roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
+                        diffuse_acc += diff
+                        specular_acc += spec
+                    
+                    scene_color = diffuse_acc + specular_acc
                     break
                 
                 d_total += d
                 if d_total > 100.0:
-                    self.pixels[I] = bg_color
                     break
+
+            # --- Pass 2: Transparent Objects (BBox & Floor) ---
+            final_color = scene_color
+            
+            if (has_bv and (show_bbox or show_floor)) or True:
+                d_total = 0.0
+                for step in range(256):
+                    p = ro + rd * d_total
+                    
+                    d_bbox = 10000.0
+                    d_floor = 10000.0
+                    d_slice = 10000.0
+                    
+                    if has_bv:
+                        if bv_shape == 0: # Box
+                            if show_bbox: d_bbox = self.sd_box_frame(p - bv_center, bv_bounds, bv_thickness)
+                            if show_floor:
+                                f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
+                                f_b = ti.Vector([bv_bounds.x, 0.1, bv_bounds.z])
+                                d_floor = self.sd_box(p - f_c, f_b)
+                        else: # Cylinder
+                            if show_bbox: d_bbox = self.sd_cylinder_frame(p - bv_center, bv_bounds.y, bv_bounds.x, bv_thickness)
+                            if show_floor:
+                                f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
+                                d_floor = self.sd_cylinder(p - f_c, 0.1, bv_bounds.x)
+                    
+                    # Slice Plane Visualization
+                    slice_hit_idx = -1
+                    for s_i in range(self.num_slices):
+                        if self.slice_state[s_i] != 0 and (self.slice_visuals[s_i] & 1):
+                            plane = self.slice_data[s_i]
+                            n = ti.Vector([plane.x, plane.y, plane.z])
+                            pos = plane.w
+                            d_p = ti.abs(p.dot(n) - pos) - 0.005
+                            if has_bv:
+                                d_clip = 0.0
+                                if bv_shape == 0: d_clip = self.sd_box(p - bv_center, bv_bounds)
+                                else: d_clip = self.sd_cylinder(p - bv_center, bv_bounds.y, bv_bounds.x)
+                                d_p = ti.max(d_p, d_clip)
+                            if d_p < d_slice:
+                                d_slice = d_p
+                                slice_hit_idx = s_i
+
+                    d = ti.min(d_slice, ti.min(d_bbox, d_floor))
+                    
+                    if d < 0.001:
+                        if d_total < t_scene:
+                            col = ti.Vector([0.0, 0.0, 0.0])
+                            alpha = 0.0
+                            if d_slice < d_bbox and d_slice < d_floor:
+                                col = ti.Vector([0.1, 0.5, 0.9])
+                                alpha = 0.2
+                            elif d_bbox < d_floor:
+                                col = bv_bbox_color
+                                alpha = bv_bbox_alpha
+                            else:
+                                col = bv_floor_color
+                                alpha = bv_floor_alpha
+                            final_color = final_color * (1.0 - alpha) + col * alpha
+                        break
+                    
+                    d_total += d
+                    if d_total > t_scene: break
+                    if d_total > 100.0: break
+            
+            self.pixels[I] = final_color
 
 
     @ti.kernel
@@ -656,8 +803,7 @@ class Scene:
                        bv_bbox_color: ti.types.vector(3, ti.f32), bv_floor_color: ti.types.vector(3, ti.f32), bv_thickness: ti.f32,
                        bv_bbox_alpha: ti.f32, bv_floor_alpha: ti.f32,
                        bg_color: ti.types.vector(3, ti.f32), slice_color_in: ti.types.vector(3, ti.f32), slice_color_out: ti.types.vector(3, ti.f32),
-                       use_gradient: ti.i32,
-                       slice_active: ti.i32, slice_pos: ti.f32, slice_normal: ti.types.vector(3, ti.f32), show_slice: ti.i32, show_slice_sdf: ti.i32, slice_sdf_density: ti.f32,
+                       use_gradient: ti.i32, slice_sdf_density: ti.f32,
                        pixel_stride: ti.i32, quality: ti.i32):
         
         # Adaptive Rendering Loop: Iterate over blocks defined by pixel_stride
@@ -713,13 +859,13 @@ class Scene:
                 if d_total > t_limit: break
                 if has_bv and oob_mode == 0 and d_total > t_out_clip: break
                 p = ro + rd * d_total
-                d, mat = self.get_sdf_with_slice(p, scene_fn, slice_active, slice_pos, slice_normal)
+                d, mat = self.get_sdf_with_slice(p, scene_fn)
                 
                 if d < 0.001:
                     t_scene = d_total
                     
                     # Normal calculation (Finite Difference)
-                    n = self.get_normal(p, scene_fn, slice_active, slice_pos, slice_normal)
+                    n = self.get_normal(p, scene_fn)
                     view_dir = (ro - p).normalized()
                     
                     # PBR Lighting
@@ -745,7 +891,7 @@ class Scene:
                                 shadow_steps = 8
                             if self.light_type_field[l_idx] == 1: # Directional Light (Sun)
                                 l_dir = self.light_pos_field[l_idx].normalized()
-                                shadow = self.calc_soft_shadow(p + n * 0.01, l_dir, 0.02, 50.0, shadow_steps, scene_fn, slice_active, slice_pos, slice_normal)
+                                shadow = self.calc_soft_shadow(p + n * 0.01, l_dir, 0.02, 50.0, shadow_steps, scene_fn)
                         
                         diff, spec = self.calculate_lighting(p, n, view_dir, albedo, metallic, roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
                         diffuse_acc += diff * shadow
@@ -768,7 +914,7 @@ class Scene:
 
                         for step_in in range(glass_steps):
                             p_curr = p_in + rd_in * t_in
-                            d, _ = self.get_sdf_with_slice(p_curr, scene_fn, slice_active, slice_pos, slice_normal)
+                            d, _ = self.get_sdf_with_slice(p_curr, scene_fn)
                             
                             if d > -0.001: # Exit
                                 break
@@ -779,7 +925,7 @@ class Scene:
                         p_exit = p_in + rd_in * t_in
                         
                         # 3. Refract Out
-                        n_exit = -self.get_normal(p_exit, scene_fn, slice_active, slice_pos, slice_normal) # Normal points out
+                        n_exit = -self.get_normal(p_exit, scene_fn) # Normal points out
                         rd_out = self.refract(rd_in, n_exit, ior)
                         
                         # 4. Raymarch Scene Behind Glass
@@ -789,11 +935,11 @@ class Scene:
                         
                         for step_out in range(glass_steps):
                             p_out = p_exit + rd_out * t_out
-                            d_out, mat_out = self.get_sdf_with_slice(p_out, scene_fn, slice_active, slice_pos, slice_normal)
+                            d_out, mat_out = self.get_sdf_with_slice(p_out, scene_fn)
                             
                             if d_out < 0.001:
                                 hit_behind = True
-                                n_out = self.get_normal(p_out, scene_fn, slice_active, slice_pos, slice_normal)
+                                n_out = self.get_normal(p_out, scene_fn)
                                 
                                 albedo_out = mat_out.color
                                 if use_gradient: albedo_out = self.get_gradient_color(p_out)
@@ -805,7 +951,7 @@ class Scene:
                                     shadow_out = 1.0
                                     if self.light_type_field[l_idx] == 1:
                                         l_dir = self.light_pos_field[l_idx].normalized()
-                                        shadow_out = self.calc_soft_shadow(p_out + n_out * 0.01, l_dir, 0.02, 50.0, 16.0, scene_fn, slice_active, slice_pos, slice_normal)
+                                        shadow_out = self.calc_soft_shadow(p_out + n_out * 0.01, l_dir, 0.02, 50.0, 16.0, scene_fn)
                                     
                                     diff, spec = self.calculate_lighting(p_out, n_out, -rd_out, albedo_out, mat_out.metallic, mat_out.roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
                                     diff_acc_out += diff * shadow_out
@@ -856,11 +1002,11 @@ class Scene:
 
                             for step_ref in range(reflection_steps):
                                 p_ref = ro_ref + rd_ref * t_ref
-                                d_ref, mat_ref = self.get_sdf_with_slice(p_ref, scene_fn, slice_active, slice_pos, slice_normal)
+                                d_ref, mat_ref = self.get_sdf_with_slice(p_ref, scene_fn)
                                 
                                 if d_ref < 0.001:
                                     hit_ref = True
-                                    n_ref = self.get_normal(p_ref, scene_fn, slice_active, slice_pos, slice_normal)
+                                    n_ref = self.get_normal(p_ref, scene_fn)
                                     l_dir = self.light_pos_field[0].normalized()
                                     diff_ref = ti.max(n_ref.dot(l_dir), 0.0)
                                     col_ref = mat_ref.color * (diff_ref * self.light_intensity_field[0] + 0.1)
@@ -924,7 +1070,7 @@ class Scene:
             # --- Pass 2: Transparent Objects (BBox & Floor) ---
             final_color = scene_color
             
-            if (has_bv and (show_bbox or show_floor)) or (slice_active and show_slice):
+            if (has_bv and (show_bbox or show_floor)) or True: # Always check slices if active
                 d_total = 0.0
                 for step in range(256):
                     p = ro + rd * d_total
@@ -947,18 +1093,23 @@ class Scene:
                                 d_floor = self.sd_cylinder(p - f_c, 0.1, bv_bounds.x)
                     
                     # Slice Plane Visualization
-                    if slice_active and show_slice:
-                        d_plane = ti.abs(p.dot(slice_normal) - slice_pos) - 0.005
-                        if has_bv:
-                            # Clip plane to build volume for cleaner look
-                            d_clip = 0.0
-                            if bv_shape == 0:
-                                d_clip = self.sd_box(p - bv_center, bv_bounds)
-                            else:
-                                d_clip = self.sd_cylinder(p - bv_center, bv_bounds.y, bv_bounds.x)
-                            d_slice = ti.max(d_plane, d_clip)
-                        else:
-                            d_slice = d_plane
+                    slice_hit_idx = -1
+                    for s_i in range(self.num_slices):
+                        if self.slice_state[s_i] != 0 and (self.slice_visuals[s_i] & 1):
+                            plane = self.slice_data[s_i]
+                            n = ti.Vector([plane.x, plane.y, plane.z])
+                            pos = plane.w
+                            d_p = ti.abs(p.dot(n) - pos) - 0.005
+                            
+                            if has_bv:
+                                d_clip = 0.0
+                                if bv_shape == 0: d_clip = self.sd_box(p - bv_center, bv_bounds)
+                                else: d_clip = self.sd_cylinder(p - bv_center, bv_bounds.y, bv_bounds.x)
+                                d_p = ti.max(d_p, d_clip)
+                            
+                            if d_p < d_slice:
+                                d_slice = d_p
+                                slice_hit_idx = s_i
 
                     d = ti.min(d_slice, ti.min(d_bbox, d_floor))
                     
@@ -971,7 +1122,7 @@ class Scene:
                             
                             if d_slice < d_bbox and d_slice < d_floor:
                                 # Slice Plane Hit (Blueish)
-                                if show_slice_sdf:
+                                if (self.slice_visuals[slice_hit_idx] & 2): # Show SDF
                                     val, _ = scene_fn(p)
                                     
                                     # Color Palette
@@ -1235,6 +1386,12 @@ class Scene:
 
     def show(self):
         self.canvas.set_image(self.pixels)
+
+        if self.particle_vertices is not None:
+            self.gui_scene.set_camera(self.camera.cam)
+            self.gui_scene.ambient_light((0.8, 0.8, 0.8))
+            self.gui_scene.particles(self.particle_vertices, radius=0.05, per_vertex_color=self.particle_colors)
+            self.canvas.scene(self.gui_scene)
         
         if self.show_controls:
             gui = self.window.get_gui()
@@ -1260,25 +1417,45 @@ class Scene:
                 if w.button("Toggle Orbit (O)"): self.camera.orbit_mode = not self.camera.orbit_mode
                 
             with gui.sub_window("Slicing", 0.305, 0.0250, 0.25, 0.25) as w:
+                self.selected_slice = w.slider_int("Slice Index", self.selected_slice, 0, self.num_slices - 1)
+                idx = self.selected_slice
+                
+                state = self.slice_state[idx]
+                state_str = "Off"
+                if state == 1: state_str = "Cut"
+                elif state == 2: state_str = "Flip"
+                
+                if w.button(f"State: {state_str}"):
+                    self.slice_state[idx] = (state + 1) % 3
+                    
+                vis = self.slice_visuals[idx]
+                show_plane = (vis & 1) != 0
+                show_sdf = (vis & 2) != 0
+                
+                if w.checkbox("Show Plane", show_plane): self.slice_visuals[idx] |= 1
+                else: self.slice_visuals[idx] &= ~1
+                
+                if w.checkbox("Show SDF", show_sdf): self.slice_visuals[idx] |= 2
+                else: self.slice_visuals[idx] &= ~2
 
-                self.slice_active = w.checkbox("Enable Slice", self.slice_active)
-                self.show_slice = w.checkbox("Show Plane", self.show_slice)
-                self.show_slice_sdf = w.checkbox("Show SDF", self.show_slice_sdf)
-
-                if self.show_slice_sdf:
+                if show_sdf:
                     self.slice_sdf_density = w.slider_float("Density", self.slice_sdf_density, 0.1 * self.slice_sdf_density_nom, 10* self.slice_sdf_density_nom)
-                self.slice_pos = w.slider_float("Offset", self.slice_pos, 0, 2 * self.slice_height_max,)
-
-                if w.button("Reset Slice"):
-                    self.slice_pos = 0.0
-                    self.slice_normal = ti.Vector([0.0, 1.0, 0.0])
+                
+                pos = self.slice_data[idx].w
+                new_pos = w.slider_float("Position", pos, self.default_slice_pos - 10.0, self.default_slice_pos + self.slice_height_max)
 
                 w.text("Normal Direction")
-                nx = w.slider_float("X", self.slice_normal[0], -1.0, 1.0)
-                ny = w.slider_float("Y", self.slice_normal[1], -1.0, 1.0)
-                nz = w.slider_float("Z", self.slice_normal[2], -1.0, 1.0)
-                new_n = ti.Vector([nx, ny, nz])
-                if new_n.norm_sqr() > 0.001: self.slice_normal = new_n.normalized()
+                nx = w.slider_float("X", self.slice_data[idx].x, -1.0, 1.0)
+                ny = w.slider_float("Y", self.slice_data[idx].y, -1.0, 1.0)
+                nz = w.slider_float("Z", self.slice_data[idx].z, -1.0, 1.0)
+                
+                n = ti.Vector([nx, ny, nz])
+                if n.norm_sqr() > 0.001: n = n.normalized()
+                self.slice_data[idx] = ti.Vector([n.x, n.y, n.z, new_pos])
+                
+                if w.button("Reset Slice"):
+                    self.slice_data[idx] = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
+                    self.slice_state[idx] = 0
             
         self.window.show()
 
@@ -1293,13 +1470,13 @@ class Scene:
             self.show_references[None] = 1 - self.show_references[None]
 
     @ti.func
-    def calc_soft_shadow(self, ro, rd, t_min, t_max, k, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
+    def calc_soft_shadow(self, ro, rd, t_min, t_max, k, scene_fn: ti.template()):
         res = 1.0
         t = t_min
         for i in range(64):
             if t >= t_max: break
             
-            d, _ = self.get_sdf_with_slice(ro + rd * t, scene_fn, slice_active, slice_pos, slice_normal)
+            d, _ = self.get_sdf_with_slice(ro + rd * t, scene_fn)
 
             if d < 0.001:
                 res = 0.0
@@ -1309,14 +1486,13 @@ class Scene:
         return res
 
     @ti.func
-    def get_sdf_with_slice(self, p, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
+    def get_sdf_with_slice(self, p, scene_fn: ti.template()):
         d, mat = scene_fn(p)
-        if slice_active:
-            d = ti.max(d, p.dot(slice_normal) - slice_pos)
+        d = self.apply_slicing(d, p)
         return d, mat
 
     @ti.func
-    def get_normal(self, p, scene_fn: ti.template(), slice_active, slice_pos, slice_normal):
+    def get_normal(self, p, scene_fn: ti.template()):
         # Optimization: Tetrahedron technique (4 taps instead of 6)
         k0 = ti.Vector([1.0, -1.0, -1.0])
         k1 = ti.Vector([-1.0, -1.0, 1.0])
@@ -1324,9 +1500,9 @@ class Scene:
         k3 = ti.Vector([1.0, 1.0, 1.0])
         
         h = 0.0005
-        d0, _ = self.get_sdf_with_slice(p + k0 * h, scene_fn, slice_active, slice_pos, slice_normal)
-        d1, _ = self.get_sdf_with_slice(p + k1 * h, scene_fn, slice_active, slice_pos, slice_normal)
-        d2, _ = self.get_sdf_with_slice(p + k2 * h, scene_fn, slice_active, slice_pos, slice_normal)
-        d3, _ = self.get_sdf_with_slice(p + k3 * h, scene_fn, slice_active, slice_pos, slice_normal)
+        d0, _ = self.get_sdf_with_slice(p + k0 * h, scene_fn)
+        d1, _ = self.get_sdf_with_slice(p + k1 * h, scene_fn)
+        d2, _ = self.get_sdf_with_slice(p + k2 * h, scene_fn)
+        d3, _ = self.get_sdf_with_slice(p + k3 * h, scene_fn)
         
         return (k0 * d0 + k1 * d1 + k2 * d2 + k3 * d3).normalized()
