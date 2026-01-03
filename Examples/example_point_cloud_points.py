@@ -59,6 +59,9 @@ pc = PointCloud(grid_res=128,
 # Radius needs to be large enough to cover at least one voxel diagonal (~0.7 units here)
 pc.ingest_points(points_np, colors_np, radius=0.6)
 
+# Propagate SDF
+pc.propagate_sdf()
+
 # Define Build Volume
 bv = BuildVolume(center=[0.0, 0.0, 0.0], size=[60.0, 40.0, 60.0], shape='box')
 
