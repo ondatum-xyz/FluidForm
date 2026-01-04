@@ -30,10 +30,24 @@ renderer = Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_vol
 
 # Boilerplate for the execution loop
 # --- Setup ---
+is_compiled = False
+
 while renderer.window.running:
-    # 1. Handle Inputs using the track_user_inputs wrapper
-    renderer.camera.update(renderer.window, renderer.handle_input)
-    
-    # 2. Render the Scene
-    renderer.render(0.0)
-    renderer.show()
+    if not is_compiled:
+        # 1. Show a simple loading screen (fast, no heavy kernel)
+        renderer.canvas.set_background_color((0.1, 0.1, 0.1))
+        gui = renderer.window.get_gui()
+        with gui.sub_window("Loading", 0.4, 0.4, 0.2, 0.1) as w:
+            w.text("Compiling GPU Kernels...")
+        
+        renderer.window.show()
+        
+        # 2. Trigger the compilation by calling the kernel once
+        # This will freeze the window for 5-10 seconds, but the user sees the text above.
+        renderer.render(0.0) 
+        is_compiled = True
+    else:
+        # 3. Normal high-speed rendering
+        renderer.camera.update(renderer.window, renderer.handle_input)
+        renderer.render(0.0)
+        renderer.show()

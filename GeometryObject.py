@@ -42,6 +42,10 @@ class GeometryObject:
         )
 
         self.SDF: ti.func
+        
+        self.csg_type = 0 # 0: None, 1: Union, 2: Subtraction, 3: Intersection
+        self.csg_other = None
+        self.csg_k = 0.0
 
     @ti.func
     def get_material(self, p: ti.math.vec3) -> Material:
@@ -140,6 +144,9 @@ class GeometryObject:
         return self.smooth_union(self.smooth_intersection(d1, mask, k), self.smooth_intersection(d2, -mask, k), k)
 
     def union(self, other, k=0.0):
+        self.csg_type = 1
+        self.csg_other = other
+        self.csg_k = k
         base_sdf = self.SDF
         other_sdf = other.SDF
         @ti.func
@@ -149,6 +156,9 @@ class GeometryObject:
         return self
 
     def subtraction(self, other, k=0.0):
+        self.csg_type = 2
+        self.csg_other = other
+        self.csg_k = k
         base_sdf = self.SDF
         other_sdf = other.SDF
         @ti.func
@@ -158,6 +168,9 @@ class GeometryObject:
         return self
 
     def intersection(self, other, k=0.0):
+        self.csg_type = 3
+        self.csg_other = other
+        self.csg_k = k
         base_sdf = self.SDF
         other_sdf = other.SDF
         @ti.func
@@ -204,9 +217,46 @@ class GeometryObject:
             amp *= 0.5
         return val
 
+    # --- Surface Modulators ---
+
     @ti.func
     def roughen(self, p: ti.math.vec3, d: ti.f32, scale: ti.f32 = 1.0, magnitude: ti.f32 = 0.1, octaves: int = 4) -> ti.f32:
         return d + self.fbm(p * scale, octaves) * magnitude
+    
+    @ti.func
+    def get_bump_offset(self, p: ti.math.vec3, strength: ti.f32, scale: ti.f32) -> ti.math.vec3:
+        """
+        Calculates a normal perturbation based on a noise gradient.
+        Add this to your existing normal in the render_kernel.
+        """
+        eps = 0.01
+        # Gradient of the noise function
+        nx = self.noise((p + ti.Vector([eps, 0, 0])) * scale) - self.noise((p - ti.Vector([eps, 0, 0])) * scale)
+        ny = self.noise((p + ti.Vector([0, eps, 0])) * scale) - self.noise((p - ti.Vector([0, eps, 0])) * scale)
+        nz = self.noise((p + ti.Vector([0, 0, eps])) * scale) - self.noise((p - ti.Vector([0, 0, eps])) * scale)
+        return ti.Vector([nx, ny, nz]) * (strength / (2.0 * eps))
+
+    @ti.func
+    def pattern_checkered(self, p: ti.math.vec3, scale: ti.f32) -> ti.f32:
+        """Returns 0 or 1 in a 3D grid pattern."""
+        s = ti.floor(p * scale)
+        return ti.math.mod(s.x + s.y + s.z, 2.0)
+
+    @ti.func
+    def pattern_voronoi(self, p: ti.math.vec3):
+        """Standard Voronoi distance for 'hammered metal' or 'cellular' looks."""
+        i = ti.floor(p)
+        f = ti.math.fract(p)
+        min_dist = 1.0
+        for x in range(-1, 2):
+            for y in range(-1, 2):
+                for z in range(-1, 2):
+                    neighbor = ti.Vector([float(x), float(y), float(z)])
+                    point = self.hash13(i + neighbor)
+                    diff = neighbor + point - f
+                    dist = diff.norm()
+                    min_dist = ti.min(min_dist, dist)
+        return min_dist
 
     # --- Transformations ---
     @ti.func
