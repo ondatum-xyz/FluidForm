@@ -1,6 +1,6 @@
 import taichi as ti
 
-from GeometryObject import Gyroid, GeometryObject
+from GeometryObject import Gyroid, GeometryObject, Material
 from Primitives import Box
 from SceneRenderer import Scene, Camera, BuildVolume
 from Library import MaterialsLibrary
@@ -17,54 +17,16 @@ box_2 = Box(center=ti.Vector([12.5, 25.0, 0.0]), bounds=ti.Vector([25.0, 25.0, 2
 # Define Build Volume (e.g., 100x100x100 (x,y,z) printing area)
 rectangular_chamber = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 100.0], shape='box')
 
-# Reference Objects
-gizmo = Gizmo(center=ti.Vector([0.0, 0.0, 0.0]), size=5.0)
-gizmo.material = mat.matte_white
-ref_plane = RefPlane(center=ti.Vector([0.0, 0.0, 0.0]), normal=ti.Vector([0.0, 1.0, 0.0]), clip_center=rectangular_chamber.center_val, clip_size=rectangular_chamber.size_val)
-ref_plane.material = mat.default_grey
-
 # Assign materials
 box_1.material = mat.red_glass
 box_2.material = mat.cyan_glass
 
+# Implement gyroid and "counter" gyroid fluid form scene
+box_1 = box_1.subtraction(gyroid_surf)
+box_2 = box_2.intersection(gyroid_surf)
+
 # Initialize our components
-# We initialize the renderer here so that 'custom_scene' can access 'renderer.show_references'
-renderer = Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=rectangular_chamber, theme="Light", show_controls=True)
-
-# Add critical lighting to the scene
-renderer.set_sun_lighting(direction=(0.5, 0.4, 0.5), color=(1.0, 0.9, 0.8), intensity=5.0)
-
-
-# Coordinate system
-
-@ti.func
-def custom_scene(p):
-    k = 0.005 # Smoothness blending factor
-    
-    # Gyroid Surface
-    g = gyroid_surf.SDF(p)
-
-    # Offset the gyroid surface
-    g = geo.offset(g, -0.005)
-
-    # Intersection of a Box and a Gyroid
-    b1 = box_1.SDF(p)
-    b1 = geo.intersection(b1, g, k)
-    mat1 = box_1.material
-
-    # Subtraction of gyroid from box
-    b2 = box_2.SDF(p)
-    b2 = geo.subtraction(b2, g, k)
-    mat2 = box_2.material
-
-    # Create a plane platform
-    res_d = b1
-    res_mat = mat1
-    if b2 < b1:
-        res_d = b2
-        res_mat = mat2
-        
-    return res_d, res_mat
+renderer = Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=rectangular_chamber, theme="Light", show_controls=True, objects=[box_1, box_2])
 
 # Boilerplate for the execution loop
 # --- Setup ---
@@ -73,6 +35,5 @@ while renderer.window.running:
     renderer.camera.update(renderer.window, renderer.handle_input)
     
     # 2. Render the Scene
-    # We pass the extracted position and target from the GGUI camera
-    renderer.render(0.0, custom_scene)
+    renderer.render(0.0)
     renderer.show()

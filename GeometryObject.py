@@ -81,7 +81,7 @@ class GeometryObject:
     
     # --- Boolean Operations ---
     @ti.func
-    def union(self, d1: ti.f32, d2: ti.f32, k = 0) -> ti.f32:
+    def smooth_union(self, d1: ti.f32, d2: ti.f32, k = 0) -> ti.f32:
         """
         Union (Smooth Min) of two SDFs.
         d1: Signed distance to shape 1
@@ -102,7 +102,7 @@ class GeometryObject:
         return res
 
     @ti.func
-    def subtraction(self, d1: ti.f32, d2: ti.f32, k = 0) -> ti.f32:
+    def smooth_subtraction(self, d1: ti.f32, d2: ti.f32, k = 0) -> ti.f32:
         """
         Subtraction of d2 from d1.
         """
@@ -117,7 +117,7 @@ class GeometryObject:
         return res
 
     @ti.func
-    def intersection(self, d1: ti.f32, d2: ti.f32, k = 0) -> ti.f32:
+    def smooth_intersection(self, d1: ti.f32, d2: ti.f32, k = 0) -> ti.f32:
         """
         Intersection (Smooth Max) of two SDFs.
         """
@@ -137,7 +137,34 @@ class GeometryObject:
         Where mask < 0, d1 is used.
         Where mask > 0, d2 is used.
         """
-        return self.union(self.intersection(d1, mask, k), self.intersection(d2, -mask, k), k)
+        return self.smooth_union(self.smooth_intersection(d1, mask, k), self.smooth_intersection(d2, -mask, k), k)
+
+    def union(self, other, k=0.0):
+        base_sdf = self.SDF
+        other_sdf = other.SDF
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return self.smooth_union(base_sdf(p), other_sdf(p), k)
+        self.SDF = new_sdf
+        return self
+
+    def subtraction(self, other, k=0.0):
+        base_sdf = self.SDF
+        other_sdf = other.SDF
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return self.smooth_subtraction(base_sdf(p), other_sdf(p), k)
+        self.SDF = new_sdf
+        return self
+
+    def intersection(self, other, k=0.0):
+        base_sdf = self.SDF
+        other_sdf = other.SDF
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return self.smooth_intersection(base_sdf(p), other_sdf(p), k)
+        self.SDF = new_sdf
+        return self
 
     # --- Noise & Displacement ---
     @ti.func
