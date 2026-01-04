@@ -1,9 +1,9 @@
 import taichi as ti
 import numpy as np
-from GeometryObject import Material
-from References import References
-from Assets.Themes import themes
-from PointCloud import PointCloud
+from .GeometryObject import Material
+from .References import References
+from .Assets.Themes import themes
+from .PointCloud import PointCloud
 
 ti.init(arch=ti.gpu, offline_cache=True)
 
@@ -356,6 +356,8 @@ class Scene:
             
         self.selected_slice = 0
         self.is_initialized = False
+        self.is_recording = False
+        self.video_manager = None
         self.sync_objects_to_gpu()
 
     def sync_objects_to_gpu(self):
@@ -556,8 +558,12 @@ class Scene:
         if (0.025 <= mx <= 0.025 + 0.25) and (0.025 <= my_from_top <= 0.025 + 0.45):
             return True
             
-        # Slicing Window: x=0.025, y=0.50, w=0.25, h=0.25
-        if (0.025 <= mx <= 0.025 + 0.25) and (0.50 <= my_from_top <= 0.50 + 0.25):
+        # Slicing Window: x=0.305, y=0.025, w=0.25, h=0.25
+        if (0.305 <= mx <= 0.305 + 0.25) and (0.025 <= my_from_top <= 0.025 + 0.25):
+            return True
+            
+        # Video Window: x=0.305, y=0.30, w=0.25, h=0.15
+        if (0.305 <= mx <= 0.305 + 0.25) and (0.30 <= my_from_top <= 0.30 + 0.15):
             return True
             
         return False
@@ -753,9 +759,12 @@ class Scene:
                 dist = plane.w
                 
                 plane_d = p.dot(n) - dist
-                if state == 2: # Flip
-                    plane_d = -plane_d
-                d = ti.max(d, plane_d)
+                if state == 1: # Normal
+                    d = ti.max(d, plane_d)
+                elif state == 2: # Reverse
+                    d = ti.max(d, -plane_d)
+                elif state == 3: # Cut
+                    d = ti.max(d, ti.abs(plane_d) - 0.025)
         return d
 
     @ti.func
@@ -981,7 +990,7 @@ class Scene:
                         # Slice Plane Visualization
                         slice_hit_idx = -1
                         for s_i in range(self.num_slices):
-                            if self.slice_state[s_i] != 0 and (self.slice_visuals[s_i] & 1):
+                            if self.slice_state[s_i] != 0 and (self.slice_visuals[s_i] & 3):
                                 plane = self.slice_data[s_i]
                                 n = ti.Vector([plane.x, plane.y, plane.z])
                                 pos = plane.w
@@ -1002,8 +1011,17 @@ class Scene:
                                 col = ti.Vector([0.0, 0.0, 0.0])
                                 alpha = 0.0
                                 if d_slice < d_bbox and d_slice < d_floor:
-                                    col = ti.Vector([0.1, 0.5, 0.9])
-                                    alpha = 0.2
+                                    if (self.slice_visuals[slice_hit_idx] & 2) != 0:
+                                        sdf_val, _ = self.scene_sdf_with_id(p, show_refs)
+                                        dist = sdf_val * slice_sdf_density
+                                        line_dist = ti.abs(dist - ti.floor(dist + 0.5))
+                                        is_line = 1.0 - ti.math.smoothstep(0.0, 0.1, line_dist)
+                                        base_col = slice_color_in if sdf_val < 0 else slice_color_out
+                                        col = ti.math.mix(base_col, ti.Vector([1.0, 1.0, 1.0]), is_line)
+                                        alpha = 1.0
+                                    else:
+                                        col = ti.Vector([0.1, 0.5, 0.9])
+                                        alpha = 0.2
                                 elif d_bbox < d_floor:
                                     col = bv_bbox_color
                                     alpha = bv_bbox_alpha
@@ -1238,6 +1256,9 @@ class Scene:
 
     def show(self):
         self.canvas.set_image(self.pixels)
+        
+        if self.is_recording and self.video_manager:
+            self.video_manager.write_frame(self.pixels.to_numpy())
 
         if self.particle_vertices is not None:
             self.gui_scene.set_camera(self.camera.cam)
@@ -1275,11 +1296,12 @@ class Scene:
                 
                 state = self.slice_state[idx]
                 state_str = "Off"
-                if state == 1: state_str = "Cut"
-                elif state == 2: state_str = "Flip"
+                if state == 1: state_str = "Normal"
+                elif state == 2: state_str = "Reverse"
+                elif state == 3: state_str = "Cut"
                 
                 if w.button(f"State: {state_str}"):
-                    self.slice_state[idx] = (state + 1) % 3
+                    self.slice_state[idx] = (state + 1) % 4
                     
                 vis = self.slice_visuals[idx]
                 show_plane = (vis & 1) != 0
@@ -1309,6 +1331,16 @@ class Scene:
                 if w.button("Reset Slice"):
                     self.slice_data[idx] = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
                     self.slice_state[idx] = 0
+            
+            with gui.sub_window("Video", 0.305, 0.30, 0.25, 0.15) as w:
+                if not self.is_recording:
+                    if w.button("Start Recording"):
+                        self.video_manager = ti.tools.VideoManager(output_dir="./video_output", framerate=24, automatic_build=False)
+                        self.is_recording = True
+                else:
+                    if w.button("Stop Recording"):
+                        self.is_recording = False
+                        self.video_manager.make_video(gif=True, mp4=True)
             
         self.window.show()
 
