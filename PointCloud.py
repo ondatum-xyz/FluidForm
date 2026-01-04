@@ -1,5 +1,5 @@
 import taichi as ti
-from GeometryObject import GeometryObject, Material
+from .GeometryObject import GeometryObject, Material
 import numpy as np
 
 
