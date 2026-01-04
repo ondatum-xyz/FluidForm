@@ -5,13 +5,11 @@ import taichi as ti
 # Add the parent directory to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from GeometryObject import GeometryObject
 from Primitives import Spline
 from SceneRenderer import Scene, BuildVolume
 from Library import MaterialsLibrary
 
-# Initialize Geometry and Materials
-geo = GeometryObject()
+# Initialize Materials
 mat_lib = MaterialsLibrary()
 
 # --- Simple Pear ---
@@ -30,8 +28,8 @@ pear_spline.material = mat_lib.yellow_glass
 # Trunk
 trunk_points = [[-20.0, 0.0, 0.0], [-20.0, 10.0, 0.0], [-20.0, 20.0, 0.0], [-20.0, 25.0, 5.0]]
 trunk_radii = [4.0, 3.0, 2.0, 0.5]
-trunk = Spline(points=trunk_points, radii=trunk_radii, closed=False)
-trunk.material = mat_lib.green_glass
+tree = Spline(points=trunk_points, radii=trunk_radii, closed=False)
+tree.material = mat_lib.green_glass
 
 # Branch 1
 b1_points = [[-20.0, 10.0, 0.0], [-10.0, 18.0, 5.0]]
@@ -44,6 +42,10 @@ b2_points = [[-20.0, 15.0, 0.0], [-28.0, 22.0, -5.0]]
 b2_radii = [1.2, 0.4]
 branch2 = Spline(points=b2_points, radii=b2_radii, closed=False)
 branch2.material = mat_lib.green_glass
+
+# Union the tree parts
+tree.union(branch1, 1.0)
+tree.union(branch2, 1.0)
 
 # --- Tapering Snake ---
 snake_points = []
@@ -75,35 +77,7 @@ knot_spline.material = mat_lib.orange_glass
 # Define Build Volume
 bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[80.0, 60.0, 80.0], shape='box')
 
-@ti.func
-def scene_fn(p):
-    d_knot = knot_spline.SDF(p)
-    d_pear = pear_spline.SDF(p)
-    d_snake = snake.SDF(p)
-    
-    # Tree Union
-    d_trunk = trunk.SDF(p)
-    d_b1 = branch1.SDF(p)
-    d_b2 = branch2.SDF(p)
-    d_tree = geo.union(d_trunk, geo.union(d_b1, d_b2, 1.0), 1.0)
-    
-    d_min = d_knot
-    mat_min = knot_spline.material
-    
-    if d_pear < d_min:
-        d_min = d_pear
-        mat_min = pear_spline.material
-        
-    if d_snake < d_min:
-        d_min = d_snake
-        mat_min = snake.material
-        
-    if d_tree < d_min:
-        d_min = d_tree
-        mat_min = trunk.material
-
-    return d_min, mat_min
-
+all_objects = [pear_spline, snake, knot_spline, tree]
 
 def main():
     # Initialize Scene
@@ -111,7 +85,8 @@ def main():
         name="Spline Showcase", 
         res=(1280, 720), 
         build_volume=bv, 
-        show_controls=True
+        show_controls=True,
+        objects=all_objects
     )
     
     renderer.camera.cam.position(0, 40, 80)
@@ -119,7 +94,7 @@ def main():
     
     while renderer.window.running:
         renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render(0.0, scene_fn)
+        renderer.render(0.0)
         renderer.show()
 
 if __name__ == "__main__":

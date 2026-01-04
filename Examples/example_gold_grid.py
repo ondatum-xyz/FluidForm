@@ -5,12 +5,11 @@ import taichi as ti
 # Add the parent directory to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from GeometryObject import GeometryObject, Material
+from Primitives import Box
 from SceneRenderer import Scene, BuildVolume
 from Library import MaterialsLibrary
 
-# Initialize Geometry and Materials
-geo = GeometryObject()
+# Initialize Materials
 mat_lib = MaterialsLibrary()
 
 # --- Grid Configuration ---
@@ -26,86 +25,59 @@ start_x = -grid_width / 2.0
 start_z = -grid_depth / 2.0
 start_y = 2.0 # Sits on the floor
 
-# --- Data Fields ---
-num_cubes = rows * cols
-cube_pos = ti.Vector.field(3, dtype=ti.f32, shape=num_cubes)
-cube_bounds = ti.Vector.field(3, dtype=ti.f32, shape=num_cubes)
-cube_roughness = ti.field(dtype=ti.f32, shape=num_cubes)
-cube_metallic = ti.field(dtype=ti.f32, shape=num_cubes)
-
-# Generate Data
+# --- Create Objects ---
+cubes = []
 for y_idx in range(rows):
     for x_idx in range(cols):
-        i = y_idx * cols + x_idx
-        
         # Position
-        cube_pos[i] = ti.Vector([
+        pos = ti.Vector([
             start_x + x_idx * spacing,
             start_y,
             start_z + y_idx * spacing
         ])
-        cube_bounds[i] = cube_size
-        
-        # --- Material Generation ---
-        # Roughness varies on X-axis (0.05 to 0.95)
-        cube_roughness[i] = 0.05 + 0.9 * (x_idx / max(1, cols - 1))
-        
-        # Metallic varies on Z-axis (0.0 to 1.0)
-        cube_metallic[i] = y_idx / max(1, rows - 1)
 
-@ti.func
-def sd_box(p, center, b):
-    d = ti.abs(p - center) - b
-    return ti.Vector([ti.max(d.x, 0), ti.max(d.y, 0), ti.max(d.z, 0)]).norm() + \
-           ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
+        # Create the box
+        box = Box(center=pos, bounds=cube_size)
+
+        # --- Material Generation ---
+        # Base gold material
+        box.material = mat_lib.gold
+
+        # Roughness varies on X-axis (0.05 to 0.95)
+        roughness = 0.05 + 0.9 * (x_idx / max(1, cols - 1))
+        box.material.roughness = roughness
+
+        # Metallic varies on Z-axis (0.0 to 1.0)
+        metallic = y_idx / max(1, rows - 1)
+        box.material.metallic = metallic
+        
+        cubes.append(box)
 
 # Define Build Volume
-bv = BuildVolume(center=[0.0, 10.0, 0.0], 
-                 size=[grid_width + 10.0, 20.0, grid_depth + 10.0], 
+bv = BuildVolume(center=[0.0, 10.0, 0.0],
+                 size=[grid_width + 10.0, 20.0, grid_depth + 10.0],
                  shape='box')
 
-@ti.func
-def scene_fn(p):
-    d_min = 10000.0
-    
-    # Default material (Gold base)
-    mat_min = Material(
-        color=ti.Vector([1.0, 0.78, 0.34]), 
-        alpha=1.0,
-        metallic=1.0,
-        roughness=0.5,
-        ior=1.45
-    )
-    
-    # Iterate through all cubes
-    for i in range(num_cubes):
-        d = sd_box(p, cube_pos[i], cube_bounds[i])
-        if d < d_min:
-            d_min = d
-            mat_min.roughness = cube_roughness[i]
-            mat_min.metallic = cube_metallic[i]
-            
-    return d_min, mat_min
-
 def main():
-    renderer = Scene(   
-        name="Gold Material Grid", 
-        res=(1280, 720), 
-        build_volume=bv, 
+    renderer = Scene(
+        name="Gold Material Grid",
+        res=(1280, 720),
+        build_volume=bv,
         show_controls=True,
-        theme="Dark"
+        theme="Dark",
+        objects=cubes
     )
-    
+
     # Position Camera
     renderer.camera.cam.position(0, 45, 45)
     renderer.camera.cam.lookat(0, 0, 0)
-    
+
     # Adjust lighting to highlight reflections
     renderer.set_sun_lighting(direction=(0.5, 0.8, 0.5), intensity=4.0)
-    
+
     while renderer.window.running:
         renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render(0.0, scene_fn)
+        renderer.render(0.0)
         renderer.show()
 
 if __name__ == "__main__":

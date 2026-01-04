@@ -1,7 +1,9 @@
 import taichi as ti
+import numpy as np
 from GeometryObject import Material
 from References import References
 from Assets.Themes import themes
+from PointCloud import PointCloud
 
 ti.init(arch=ti.gpu, offline_cache=True)
 
@@ -210,6 +212,7 @@ class Scene:
         self.build_volume = build_volume
         self.show_bbox = True
         self.show_floor = True
+        self.show_overlap = False
         self.oob_mode = 1 # 0: Clip, 1: Red, 2: On
         self.background_color = background_color
         self.use_gradient = use_gradient
@@ -359,9 +362,15 @@ class Scene:
         # For each object, compute its AABB
         obj_aabbs = []
         for i, obj in enumerate(self.objects):
+            min_b, max_b = None, None
             if hasattr(obj, 'grid_min') and hasattr(obj, 'grid_max'):
                 min_b = obj.grid_min + obj.center
                 max_b = obj.grid_max + obj.center
+            elif hasattr(obj, 'bounds') and hasattr(obj, 'center'):
+                min_b = obj.center - obj.bounds
+                max_b = obj.center + obj.bounds
+            
+            if min_b is not None and max_b is not None:
                 obj_aabbs.append({'min': min_b, 'max': max_b, 'id': i})
 
         if not obj_aabbs:
@@ -505,7 +514,7 @@ class Scene:
         
         self.window.show()
 
-    def render(self, t, scene_fn=None, camera=None):
+    def render(self, t, camera=None):
         """
         Wrapper function to handle Camera logic before kernel execution.
         """
@@ -547,10 +556,8 @@ class Scene:
             pixel_stride = 4
 
         # Dispatch to the optimized GPU kernel
-        if len(self.nodes) > 0:
-            self._render_kernel_bvh(t, tuple(self.objects), active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None], self.obj_is_ref)
-        elif scene_fn is not None:
-            self._render_kernel_legacy(t, scene_fn, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None])
+        if self.objects:
+            self._render_kernel_bvh(t, tuple(self.objects), active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, self.show_overlap, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None], self.obj_is_ref)
         else:
             self._render_kernel_legacy(t, self._empty_scene_sdf, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None])
 
@@ -574,53 +581,27 @@ class Scene:
         return t_min, t_max
 
     @ti.func
-    def intersect_scene(self, p, objects: ti.template(), obj_is_ref: ti.template(), show_refs: ti.i32):
+    def intersect_scene(self, p, objects: ti.template(), obj_is_ref: ti.template(), show_refs: ti.i32, check_overlap: ti.i32):
         min_dist = 1e10
+        second_min_dist = 1e10
         mat = Material(color=ti.Vector([0.0, 0.0, 0.0]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
         
-        stack = ti.Vector([0] * 32)
-        stack_ptr = 0
-        stack[stack_ptr] = 0
-        stack_ptr += 1
-
-        while stack_ptr > 0:
-            stack_ptr -= 1
-            node_idx = stack[stack_ptr]
-
-            # AABB check
-            mn = self.bvh_min[node_idx]
-            mx = self.bvh_max[node_idx]
-            center = (mn + mx) * 0.5
-            size = (mx - mn) * 0.5
-            dist_to_box = self.sd_box(p - center, size)
-
-            if dist_to_box < min_dist:
-                obj_id = self.bvh_obj_id[node_idx]
-                if obj_id != -1:
-                    # Leaf node
-                    # Check visibility: Render if show_refs is True OR object is not a reference
-                    if show_refs or obj_is_ref[obj_id] == 0:
-                        d = 1e10
-                        temp_mat = mat
-                        for i in ti.static(range(len(objects))):
-                            if i == obj_id:
-                                d = objects[i].SDF(p)
-                                if d < min_dist:
-                                    temp_mat = objects[i].get_material(p)
-
-                        if d < min_dist:
-                            min_dist = d
-                            mat = temp_mat
-                else:
-                    # Internal node
-                    l = self.bvh_left[node_idx]
-                    r = self.bvh_right[node_idx]
-                    if r != -1:
-                        stack[stack_ptr] = r
-                        stack_ptr += 1
-                    if l != -1:
-                        stack[stack_ptr] = l
-                        stack_ptr += 1
+        for i in ti.static(range(len(objects))):
+            # Check visibility: Render if show_refs is True OR object is not a reference
+            if show_refs or obj_is_ref[i] == 0:
+                d = objects[i].SDF(p)
+                if d < min_dist:
+                    second_min_dist = min_dist
+                    min_dist = d
+                    mat = objects[i].get_material(p)
+                elif d < second_min_dist:
+                    second_min_dist = d
+        
+        if check_overlap and second_min_dist < 0.002:
+            mat.color = ti.Vector([1.0, 0.0, 0.0])
+            mat.radiance = ti.Vector([0.5, 0.0, 0.0])
+            mat.emissivity = 0.5
+            mat.alpha = 1.0
 
         return min_dist, mat
 
@@ -651,13 +632,13 @@ class Scene:
         k3 = ti.Vector([1.0, 1.0, 1.0])
         
         h = 0.0005
-        d0, _ = self.intersect_scene(p + k0 * h, objects, obj_is_ref, show_refs)
+        d0, _ = self.intersect_scene(p + k0 * h, objects, obj_is_ref, show_refs, 0)
         d0 = self.apply_slicing(d0, p + k0 * h)
-        d1, _ = self.intersect_scene(p + k1 * h, objects, obj_is_ref, show_refs)
+        d1, _ = self.intersect_scene(p + k1 * h, objects, obj_is_ref, show_refs, 0)
         d1 = self.apply_slicing(d1, p + k1 * h)
-        d2, _ = self.intersect_scene(p + k2 * h, objects, obj_is_ref, show_refs)
+        d2, _ = self.intersect_scene(p + k2 * h, objects, obj_is_ref, show_refs, 0)
         d2 = self.apply_slicing(d2, p + k2 * h)
-        d3, _ = self.intersect_scene(p + k3 * h, objects, obj_is_ref, show_refs)
+        d3, _ = self.intersect_scene(p + k3 * h, objects, obj_is_ref, show_refs, 0)
         d3 = self.apply_slicing(d3, p + k3 * h)
         
         return (k0 * d0 + k1 * d1 + k2 * d2 + k3 * d3).normalized()
@@ -669,6 +650,7 @@ class Scene:
                        oob_mode: ti.i32,
                        show_bbox: ti.i32,
                        show_floor: ti.i32,
+                       show_overlap: ti.i32,
                        has_bv: ti.i32, bv_center: ti.types.vector(3, ti.f32), bv_bounds: ti.types.vector(3, ti.f32), bv_shape: ti.i32,
                        bv_bbox_color: ti.types.vector(3, ti.f32), bv_floor_color: ti.types.vector(3, ti.f32), bv_thickness: ti.f32,
                        bv_bbox_alpha: ti.f32, bv_floor_alpha: ti.f32,
@@ -697,7 +679,7 @@ class Scene:
             d_total = 0.0
             for step in range(max_steps):
                 p = ro + rd * d_total
-                d, mat = self.intersect_scene(p, objects, obj_is_ref, show_refs)
+                d, mat = self.intersect_scene(p, objects, obj_is_ref, show_refs, show_overlap)
                 d = self.apply_slicing(d, p)
                 
                 if d < 0.001:
@@ -707,20 +689,129 @@ class Scene:
                     
                     albedo = mat.color
                     if use_gradient: albedo = self.get_gradient_color(p)
+                    metallic = mat.metallic
+                    roughness = mat.roughness
+                    emission = mat.radiance * mat.emissivity
                     
                     diffuse_acc = ti.Vector([0.0, 0.0, 0.0])
                     specular_acc = ti.Vector([0.0, 0.0, 0.0])
                     
                     for l_idx in range(self.num_lights):
-                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, mat.metallic, mat.roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
-                        diffuse_acc += diff
-                        specular_acc += spec
+                        shadow = 1.0
+                        if quality > 0:
+                            if self.light_type_field[l_idx] == 1:
+                                l_dir = self.light_pos_field[l_idx].normalized()
+                                shadow = self.calc_soft_shadow_objects(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, objects, obj_is_ref, show_refs)
+                        
+                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, metallic, roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
+                        diffuse_acc += diff * shadow
+                        specular_acc += spec * shadow
                     
-                    scene_color = diffuse_acc + specular_acc
+                    if mat.alpha < 0.99 and quality > 0:
+                        # --- Glass Rendering ---
+                        ior = mat.ior
+                        rd_in = self.refract(rd, n, 1.0 / ior)
+                        p_in = p - n * 0.005
+                        t_in = 0.0
+                        glass_steps = 64 if quality > 1 else 32
+                        
+                        for step_in in range(glass_steps):
+                            p_curr = p_in + rd_in * t_in
+                            d_in, _ = self.intersect_scene(p_curr, objects, obj_is_ref, show_refs, 0)
+                            d_in = self.apply_slicing(d_in, p_curr)
+                            if d_in > -0.001: break
+                            t_in -= d_in
+                            if t_in > 100.0: break
+                        
+                        p_exit = p_in + rd_in * t_in
+                        n_exit = -self.get_normal_bvh(p_exit, objects, obj_is_ref, show_refs)
+                        rd_out = self.refract(rd_in, n_exit, ior)
+                        
+                        t_out = 0.05
+                        hit_behind = False
+                        col_behind = ti.Vector([0.0, 0.0, 0.0])
+                        
+                        for step_out in range(glass_steps):
+                            p_out = p_exit + rd_out * t_out
+                            d_out, mat_out = self.intersect_scene(p_out, objects, obj_is_ref, show_refs, 0)
+                            d_out = self.apply_slicing(d_out, p_out)
+                            
+                            if d_out < 0.001:
+                                hit_behind = True
+                                n_out = self.get_normal_bvh(p_out, objects, obj_is_ref, show_refs)
+                                albedo_out = mat_out.color
+                                if use_gradient: albedo_out = self.get_gradient_color(p_out)
+                                
+                                diff_acc_out = ti.Vector([0.0, 0.0, 0.0])
+                                spec_acc_out = ti.Vector([0.0, 0.0, 0.0])
+                                for l_idx in range(self.num_lights):
+                                    shadow_out = 1.0
+                                    if self.light_type_field[l_idx] == 1:
+                                        l_dir = self.light_pos_field[l_idx].normalized()
+                                        shadow_out = self.calc_soft_shadow_objects(p_out + n_out * 0.01, l_dir, 0.02, 50.0, 16.0, objects, obj_is_ref, show_refs)
+                                    diff, spec = self.calculate_lighting(p_out, n_out, -rd_out, albedo_out, mat_out.metallic, mat_out.roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
+                                    diff_acc_out += diff * shadow_out
+                                    spec_acc_out += spec * shadow_out
+                                
+                                col_obj = diff_acc_out + spec_acc_out + albedo_out * 0.1
+                                if mat_out.alpha < 0.99:
+                                    bg_behind = self.get_background(p_out, rd_out, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                                    col_behind = col_obj * mat_out.alpha + bg_behind * (1.0 - mat_out.alpha)
+                                else:
+                                    col_behind = col_obj
+                                break
+                            t_out += d_out
+                            if t_out > 100.0: break
+                            
+                        bg_refracted = col_behind
+                        if not hit_behind:
+                            bg_refracted = self.get_background(p_exit, rd_out, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                            
+                        absorb_coeff = (ti.Vector([1.0, 1.0, 1.0]) - mat.color) * 0.15
+                        transmission = ti.exp(-absorb_coeff * t_in)
+                        F0 = 0.04
+                        F = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
+                        scene_color = specular_acc + bg_refracted * transmission * (1.0 - F) + diffuse_acc * 0.1 + emission
+                    else:
+                        # --- Opaque Rendering ---
+                        if quality > 0:
+                            ref_dir = self.reflect(rd, n)
+                            ro_ref = p + n * 0.002
+                            t_ref = 0.0
+                            hit_ref = False
+                            col_ref = ti.Vector([0.0, 0.0, 0.0])
+                            
+                            reflection_steps = 48 if quality > 1 else 24
+                            for step_ref in range(reflection_steps):
+                                p_ref = ro_ref + ref_dir * t_ref
+                                d_ref, mat_ref = self.intersect_scene(p_ref, objects, obj_is_ref, show_refs, 0)
+                                d_ref = self.apply_slicing(d_ref, p_ref)
+                                if d_ref < 0.001:
+                                    hit_ref = True
+                                    n_ref = self.get_normal_bvh(p_ref, objects, obj_is_ref, show_refs)
+                                    l_dir = self.light_pos_field[0].normalized()
+                                    diff_ref = ti.max(n_ref.dot(l_dir), 0.0)
+                                    col_ref = mat_ref.color * (diff_ref * self.light_intensity_field[0] + 0.1)
+                                    break
+                                t_ref += d_ref
+                                if t_ref > 50.0: break
+                            
+                            if not hit_ref:
+                                col_ref = self.get_background(ro_ref, ref_dir, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                            
+                            F0 = ti.Vector([0.04, 0.04, 0.04])
+                            F0 = ti.math.mix(F0, albedo, metallic)
+                            F_env = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
+                            kD_env = (ti.Vector([1.0, 1.0, 1.0]) - F_env) * (1.0 - metallic)
+                            ambient = bg_color * albedo * 0.2 * kD_env
+                            specular_ambient = col_ref * F_env
+                            scene_color = diffuse_acc + specular_acc + ambient + specular_ambient + emission
+                        else:
+                            scene_color = diffuse_acc + specular_acc + emission
                     break
                 
                 d_total += d
-                if d_total > 100.0:
+                if d_total > 5000.0:
                     break
 
             # --- Pass 2: Transparent Objects (BBox & Floor) ---
@@ -785,7 +876,7 @@ class Scene:
                     
                     d_total += d
                     if d_total > t_scene: break
-                    if d_total > 100.0: break
+                    if d_total > 5000.0: break
             
             self.pixels[I] = final_color
 
@@ -1331,7 +1422,7 @@ class Scene:
                     bg_color = bg_color * (1.0 - alpha) + col * alpha
                     break
                 t_bg += d
-                if t_bg > 200.0: break
+                if t_bg > 5000.0: break
         
         return bg_color
 
@@ -1401,6 +1492,7 @@ class Scene:
                 elif self.oob_mode == 2: oob_text = "OOB: On"
                 
                 if w.button(f"Toggle Out-of-Bounds (B) [{oob_text}]"): self.oob_mode = (self.oob_mode + 1) % 3
+                if w.button(f"Toggle Overlap (V) [{'ON' if self.show_overlap else 'OFF'}]"): self.show_overlap = not self.show_overlap
                 if w.button("Toggle Lines (L)"): self.show_bbox = not self.show_bbox
                 if w.button("Toggle Plate (P)"): self.show_floor = not self.show_floor
                 if w.button(f"Toggle Refs {'[ON]' if self.show_references[None] else '[OFF]'} (G)"): self.show_references[None] = 1 - self.show_references[None]
@@ -1461,6 +1553,8 @@ class Scene:
     def handle_input(self, event):
         if event.key == 'b':
             self.oob_mode = (self.oob_mode + 1) % 3
+        elif event.key == 'v':
+            self.show_overlap = not self.show_overlap
         elif event.key == 'l':
             self.show_bbox = not self.show_bbox
         elif event.key == 'p':
@@ -1476,6 +1570,23 @@ class Scene:
             if t >= t_max: break
             
             d, _ = self.get_sdf_with_slice(ro + rd * t, scene_fn)
+
+            if d < 0.001:
+                res = 0.0
+                break
+            res = ti.min(res, k * d / t)
+            t += d
+        return res
+
+    @ti.func
+    def calc_soft_shadow_objects(self, ro, rd, t_min, t_max, k, objects: ti.template(), obj_is_ref: ti.template(), show_refs: ti.i32):
+        res = 1.0
+        t = t_min
+        for i in range(64):
+            if t >= t_max: break
+            
+            d, _ = self.intersect_scene(ro + rd * t, objects, obj_is_ref, show_refs, 0)
+            d = self.apply_slicing(d, ro + rd * t)
 
             if d < 0.001:
                 res = 0.0

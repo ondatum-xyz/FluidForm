@@ -21,44 +21,29 @@ path_points = [
     [10.0, 10.0, 0.0]
 ]
 
-# 2. Profile: Create a box around an input point
-# Define the center point and box dimensions
-center_point = ti.Vector([0.0, 0.0, 0.0])
-box_size = ti.Vector([2.0, 2.0, 2.0])
+# 2. Profile: A box centered at the origin.
+ref_box = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([2.0, 2.0, 2.0]))
 
-# Create a box around the center point
-ref_box = Box(center=center_point, bounds=box_size)
-
-# 3. Create Sweep
+# 3. Create Sweep object
 box_sweep = Sweep(path_points=path_points, primitive=ref_box, closed=False)
 box_sweep.material = mat_lib.orange_glass
 
-# 4. Create Path Spline (Visualization)
+# 4. Create a spline to visualize the path
 path_spline = Spline(points=path_points, radius=0.15, closed=False, subdivisions=20)
 path_spline.material = mat_lib.matte_white
 
 # Define Build Volume
 bv = BuildVolume(center=[0.0, 15.0, 0.0], size=[30.0, 30.0, 30.0], shape='box')
 
-@ti.func
-def scene_fn(p):
-    d_sweep = box_sweep.SDF(p)
-    d_spline = path_spline.SDF(p)
-    
-    res_d = d_sweep
-    res_mat = box_sweep.material
-    
-    if d_spline < d_sweep:
-        res_d = d_spline
-        res_mat = path_spline.material
-    return res_d, res_mat
+all_objects = [box_sweep, path_spline]
 
 def main():
     renderer = Scene(
         name="Simple Box Sweep", 
         res=(1280, 720), 
         build_volume=bv, 
-        show_controls=True
+        show_controls=True,
+        objects=all_objects
     )
     
     renderer.camera.cam.position(0, 20, 40)
@@ -66,7 +51,7 @@ def main():
     
     while renderer.window.running:
         renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render(0.0, scene_fn)
+        renderer.render(0.0)
         renderer.show()
 
 if __name__ == "__main__":

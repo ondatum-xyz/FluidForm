@@ -7,23 +7,19 @@ import random
 # Add the parent directory to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from GeometryObject import GeometryObject, Material
 from Primitives import Spline
 from SceneRenderer import Scene, BuildVolume
 from Library import MaterialsLibrary
 
 # Initialize Geometry and Materials
-geo = GeometryObject()
 mat_lib = MaterialsLibrary()
 
 # Define a custom wood material
-wood_mat = Material(
-    color=ti.Vector([0.55, 0.27, 0.07]), # Saddle Brown
-    alpha=1.0,
-    metallic=0.0,
-    roughness=0.9,
-    ior=1.45
-)
+wood_mat = mat_lib.default_grey
+wood_mat.color=ti.Vector([0.55, 0.27, 0.07]) # Saddle Brown
+wood_mat.roughness=0.9
+wood_mat.metallic=0.0
+
 
 # --- Procedural Tree Generation ---
 
@@ -122,21 +118,17 @@ generate_branch(root_start, root_dir, length=20.0, radius=3.0, depth=4)
 
 print(f"Generated {len(splines)} branch segments.")
 
+# Combine all splines into a single tree object
+tree = splines[0]
+tree.material = wood_mat
+for i in range(1, len(splines)):
+    splines[i].material = wood_mat
+    tree.union(splines[i], 1.2)
+
+
 # Define Build Volume
 bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[80.0, 60.0, 80.0], shape='box')
 
-# Pre-compute the SDF function for all splines
-def compute_tree_sdf(p):
-    d = 1000.0
-    for i in range(len(splines)):
-        d_branch = splines[i].SDF(p)
-        d = geo.union(d, d_branch, 1.2) # Smooth blending
-    return d
-
-@ti.func
-def scene_fn(p):
-    d = compute_tree_sdf(p)
-    return d, wood_mat
 
 def main():
     renderer = Scene(
@@ -144,7 +136,8 @@ def main():
         res=(1280, 720), 
         build_volume=bv, 
         show_controls=True,
-        theme="Dark"
+        theme="Dark",
+        objects=[tree]
     )
     
     renderer.camera.cam.position(0, 40, 90)
@@ -152,7 +145,7 @@ def main():
     
     while renderer.window.running:
         renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render(0.0, scene_fn)
+        renderer.render(0.0)
         renderer.show()
 
 if __name__ == "__main__":

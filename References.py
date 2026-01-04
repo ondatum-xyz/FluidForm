@@ -122,6 +122,11 @@ class Gizmo(References):
         return d
 
     @ti.func
+    def get_material(self, p: ti.math.vec3) -> Material:
+        _, mat = self.SDF_with_material(p)
+        return mat
+
+    @ti.func
     def SDF_with_material(self, p: ti.math.vec3):
         p_rel = p - self.center
         
