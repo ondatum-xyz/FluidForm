@@ -1,9 +1,9 @@
 import taichi as ti
 import numpy as np
-from .GeometryObject import Material
-from .References import References
-from .Assets.Themes import themes
-from .PointCloud import PointCloud
+from GeometryObject import Material
+from References import References
+from Assets.Themes import themes
+from PointCloud import PointCloud
 
 ti.init(arch=ti.gpu, offline_cache=True)
 
