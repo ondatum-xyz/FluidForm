@@ -53,6 +53,10 @@ for y_idx in range(rows):
         box.material = mat_lib.clear_glass
         box.material.color = color
         box.material.alpha = alpha
+
+        box.scale = 3.0
+        box.magnitude = 0.02
+        box.octaves = 3
         
         cubes.append(box)
 

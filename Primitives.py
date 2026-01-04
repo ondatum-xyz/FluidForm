@@ -221,6 +221,7 @@ class Polyhedron(Primitives):
         self.center = center
         self.orientation = orientation
         self.grid_res = grid_res
+        self.bounds = ti.Vector([0.0, 0.0, 0.0])
 
         # --- Quickhull Implementation for 3D Convex Hull ---
         
@@ -414,6 +415,13 @@ class Polyhedron(Primitives):
             for k in range(3):
                 min_b[k] = min(min_b[k], p[k])
                 max_b[k] = max(max_b[k], p[k])
+        
+        # Calculate bounds for SceneRenderer
+        self.bounds = ti.Vector([
+            max(abs(min_b.x), abs(max_b.x)),
+            max(abs(min_b.y), abs(max_b.y)),
+            max(abs(min_b.z), abs(max_b.z))
+        ])
         
         padding = 1.0
         self.grid_min = min_b - padding
