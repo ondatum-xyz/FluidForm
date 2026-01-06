@@ -19,8 +19,8 @@ class GeometryObject:
 
     def __init__(self, color=(0.7, 0.7, 0.7), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45, diffusivity=1.0, emissivity=0.0, radiance=(0.0, 0.0, 0.0)):
         
-        self.position = ti.math.vec3
-        self.orientation = ti.math.vec4
+        self.position = ti.Vector([0.0, 0.0, 0.0])
+        self.orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
         
         self.material = Material(
             color=ti.Vector(color),
@@ -381,68 +381,3 @@ class GeometryObject:
             emissivity=ti.math.mix(m1.emissivity, m2.emissivity, h),
             radiance=ti.math.mix(m1.radiance, m2.radiance, h)
         )
-    
-@ti.data_oriented
-class Infills(GeometryObject):
-    def __init__(self):
-        pass
-
-@ti.data_oriented
-class Gyroid(Infills):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
-        super().__init__(**kwargs)
-        self.period = period
-        self.thickness = thickness
-        self.center = center
-        self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        
-        freq = 2.0 * ti.math.pi / self.period
-        sp = p_local * freq
-        val = ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
-        return 0.5 * (ti.abs(val) - self.thickness) / freq
-
-@ti.data_oriented
-class SchwarzP(Infills):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
-        super().__init__(**kwargs)
-        self.period = period
-        self.thickness = thickness
-        self.center = center
-        self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        
-        freq = 2.0 * ti.math.pi / self.period
-        sp = p_local * freq
-        val = ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
-        return 0.5 * (ti.abs(val) - self.thickness) / freq
-
-@ti.data_oriented
-class SchwarzD(Infills):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
-        super().__init__(**kwargs)
-        self.period = period
-        self.thickness = thickness
-        self.center = center
-        self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        
-        freq = 2.0 * ti.math.pi / self.period
-        sp = p_local * freq
-        val = ti.sin(sp.x) * ti.sin(sp.y) * ti.sin(sp.z) + \
-              ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z) + \
-              ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z) + \
-              ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z)
-        return 0.5 * (ti.abs(val) - self.thickness) / freq

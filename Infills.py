@@ -1,0 +1,151 @@
+import taichi as ti
+from GeometryObject import GeometryObject
+
+@ti.data_oriented
+class Lattice(GeometryObject):
+    def __init__(self, lattice_type='skeletal', **kwargs):
+        super().__init__(**kwargs)
+        # lattice_type: 'skeletal' (thickened surface/struts) or 'sheet' (solid volume bounded by surface)
+        self.lattice_type = 1 if lattice_type == 'sheet' else 0 
+        self.coord_type = 0 # 0: Cartesian, 1: Cylindrical, 2: Polar
+
+    def set_cartesian(self):
+        self.coord_type = 0
+        return self
+
+    def set_cylindrical(self):
+        self.coord_type = 1
+        return self
+
+    def set_polar(self):
+        self.coord_type = 2
+        return self
+
+    @ti.func
+    def apply_coords(self, p: ti.math.vec3) -> ti.math.vec3:
+        res = p
+        if self.coord_type == 1:
+            r = ti.Vector([p.x, p.z]).norm()
+            theta = ti.atan2(p.z, p.x)
+            res = ti.Vector([r, theta, p.y])
+        elif self.coord_type == 2:
+            r = p.norm()
+            theta = ti.atan2(p.z, p.x)
+            phi = ti.acos(p.y / (r + 1e-6))
+            res = ti.Vector([r, theta, phi])
+        return res
+
+# Alias for backward compatibility
+Infills = Lattice
+
+@ti.data_oriented
+class Gyroid(Lattice):
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period = period
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_mapped = self.apply_coords(p_local)
+        
+        freq = 2.0 * ti.math.pi / self.period
+        sp = p_mapped * freq
+        val = ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
+        
+        d = val
+        if self.lattice_type == 0: # Skeletal
+            d = ti.abs(val) - self.thickness
+        else: # Sheet
+            d = val - self.thickness
+            
+        return 0.5 * d / freq
+
+@ti.data_oriented
+class SchwarzP(Lattice):
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period = period
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_mapped = self.apply_coords(p_local)
+        
+        freq = 2.0 * ti.math.pi / self.period
+        sp = p_mapped * freq
+        val = ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
+        
+        d = val
+        if self.lattice_type == 0: # Skeletal
+            d = ti.abs(val) - self.thickness
+        else: # Sheet
+            d = val - self.thickness # P-surface divides space
+            
+        return 0.5 * d / freq
+
+@ti.data_oriented
+class SchwarzD(Lattice):
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period = period
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_mapped = self.apply_coords(p_local)
+        
+        freq = 2.0 * ti.math.pi / self.period
+        sp = p_mapped * freq
+        val = ti.sin(sp.x) * ti.sin(sp.y) * ti.sin(sp.z) + \
+              ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z) + \
+              ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z) + \
+              ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z)
+              
+        d = val
+        if self.lattice_type == 0: # Skeletal
+            d = ti.abs(val) - self.thickness
+        else: # Sheet
+            d = val - self.thickness
+            
+        return 0.5 * d / freq
+
+@ti.data_oriented
+class GridLattice(Lattice):
+    """
+    A strut-based lattice composed of an infinite grid of connected rods.
+    """
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(lattice_type='skeletal', **kwargs)
+        self.period = period
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_mapped = self.apply_coords(p_local)
+        
+        # Domain repetition
+        q = ti.abs(ti.math.fract(p_mapped / self.period + 0.5) - 0.5) * self.period
+        
+        # Distance to axes (struts)
+        d_x = ti.Vector([q.y, q.z]).norm() - self.thickness
+        d_y = ti.Vector([q.x, q.z]).norm() - self.thickness
+        d_z = ti.Vector([q.x, q.y]).norm() - self.thickness
+        
+        return ti.min(d_x, ti.min(d_y, d_z))
