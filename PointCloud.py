@@ -8,6 +8,7 @@ class PointCloud(GeometryObject):
         super().__init__(color=theme_color, **kwargs)
         self.max_points = max_points
         self.center = ti.Vector(center)
+        self.radius = 1.0
         
         # O(1) Memory Allocation on GPU
         # Positions and Colors stored separately for GPU cache efficiency (SoA)

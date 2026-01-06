@@ -4,6 +4,7 @@ from GeometryObject import Material
 from References import References
 from Assets.Themes import themes
 from PointCloud import PointCloud
+from Field import PointCloudField
 
 ti.init(arch=ti.gpu, offline_cache=True)
 
@@ -220,7 +221,7 @@ class Camera:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Light", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Light", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None):
         
         self.res = res
         self.name = name
@@ -232,6 +233,8 @@ class Scene:
         self.background_color = background_color
         self.use_gradient = use_gradient
         self.objects = objects if objects else []
+        self.field_obj = field
+        self.has_field = field is not None
         
         self.window = ti.ui.Window(name, res=res, fps_limit=60)
         self.canvas = self.window.get_canvas()
@@ -677,6 +680,14 @@ class Scene:
         p_local = self.rotate_vector(p_rel, self.quat_inv(orientation))
         dist = 1e10
         
+        # Field Modulation Logic
+        # We use a convention: if lattice_type >= 10, it means "Field Driven"
+        # We subtract 10 to get the actual lattice type.
+        field_mod = 1.0
+        if ti.static(self.has_field):
+            if params.z >= 10.0:
+                field_mod = ti.math.clamp(self.field_obj.sample(p), 0.1, 2.0)
+        
         if type_id == 0: # Box
             bounds = ti.Vector([params.x, params.y, params.z])
             q = ti.abs(p_local) - bounds
@@ -690,8 +701,9 @@ class Scene:
             dist = ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
         elif type_id == 3: # Gyroid
             period = params.x
-            thickness = params.y
+            thickness = params.y * field_mod
             l_type = params.z # 0: Skeletal, 1: Sheet
+            if l_type >= 10.0: l_type -= 10.0
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
@@ -712,8 +724,9 @@ class Scene:
             dist = 0.5 * d_val / freq
         elif type_id == 4: # SchwarzP
             period = params.x
-            thickness = params.y
+            thickness = params.y * field_mod
             l_type = params.z
+            if l_type >= 10.0: l_type -= 10.0
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
@@ -733,8 +746,9 @@ class Scene:
             dist = 0.5 * d_val / freq
         elif type_id == 5: # SchwarzD
             period = params.x
-            thickness = params.y
+            thickness = params.y * field_mod
             l_type = params.z
+            if l_type >= 10.0: l_type -= 10.0
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
@@ -754,7 +768,7 @@ class Scene:
             dist = 0.5 * d_val / freq
         elif type_id == 6: # GridLattice
             period = params.x
-            thickness = params.y
+            thickness = params.y * field_mod
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
