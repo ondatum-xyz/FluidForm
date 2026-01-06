@@ -307,6 +307,10 @@ class Scene:
         self.active_theme_bbox = ti.Vector([0.8, 0.8, 0.8])
         self.active_theme_slice_in = ti.Vector([1.0, 0.5, 0.0])
         self.active_theme_slice_out = ti.Vector([0.0, 0.5, 1.0])
+        self.active_theme_diffuse = ti.Vector([1.0, 1.0, 1.0])
+        self.active_theme_specular = ti.Vector([1.0, 1.0, 1.0])
+        self.active_theme_diffuse = ti.Vector([1.0, 1.0, 1.0])
+        self.active_theme_specular = ti.Vector([1.0, 1.0, 1.0])
 
         self.current_theme = theme
         self.set_theme(theme)
@@ -548,6 +552,8 @@ class Scene:
             self.active_theme_bbox = ti.Vector(t['bbox_color'])
             self.active_theme_slice_in = ti.Vector(t['slice_in'])
             self.active_theme_slice_out = ti.Vector(t['slice_out'])
+            self.active_theme_diffuse = ti.Vector(t.get('diffuse', [1.0, 1.0, 1.0]))
+            self.active_theme_specular = ti.Vector(t.get('specular', [1.0, 1.0, 1.0]))
             
             for i, light in enumerate(t['lights']):
                 self.light_pos_field[i] = light['pos']
@@ -661,7 +667,7 @@ class Scene:
             pixel_stride = 4
 
         # Dispatch to the optimized GPU kernel (handles both empty and populated scenes)
-        self.render_kernel(t, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, self.show_overlap, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None])
+        self.render_kernel(t, active_camera.pos, active_camera.target, self.oob_mode, self.show_bbox, self.show_floor, self.show_overlap, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.active_theme_diffuse, self.active_theme_specular, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None])
 
     @ti.func
     def quat_inv(self, q):
@@ -945,6 +951,7 @@ class Scene:
                        bv_bbox_color: ti.types.vector(3, ti.f32), bv_floor_color: ti.types.vector(3, ti.f32), bv_thickness: ti.f32,
                        bv_bbox_alpha: ti.f32, bv_floor_alpha: ti.f32,
                        bg_color: ti.types.vector(3, ti.f32), slice_color_in: ti.types.vector(3, ti.f32), slice_color_out: ti.types.vector(3, ti.f32),
+                       theme_diffuse: ti.types.vector(3, ti.f32), theme_specular: ti.types.vector(3, ti.f32),
                        use_gradient: ti.i32, slice_sdf_density: ti.f32,
                        pixel_stride: ti.i32, quality: ti.i32, show_refs: ti.i32):
         for i, j in self.pixels:
@@ -1017,6 +1024,9 @@ class Scene:
                         diffuse_acc += diff * shadow
                         specular_acc += spec * shadow
                     
+                    diffuse_acc *= theme_diffuse
+                    specular_acc *= theme_specular
+                    
                     if mat.alpha < 0.99 and quality > 0:
                         # --- Glass Rendering ---
                         ior = mat.ior
@@ -1066,6 +1076,9 @@ class Scene:
                                     diff, spec = self.calculate_lighting(p_out, n_out, -rd_out, albedo_out, mat_out.metallic, mat_out.roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
                                     diff_acc_out += diff * shadow_out
                                     spec_acc_out += spec * shadow_out
+                                
+                                diff_acc_out *= theme_diffuse
+                                spec_acc_out *= theme_specular
                                 
                                 col_obj = diff_acc_out + spec_acc_out + albedo_out * 0.1
                                 if mat_out.alpha < 0.99:
