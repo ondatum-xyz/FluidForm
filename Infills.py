@@ -20,6 +20,10 @@ class Lattice(GeometryObject):
     def set_polar(self):
         self.coord_type = 2
         return self
+        
+    def set_field_driven(self):
+        self.lattice_type += 10.0
+        return self
 
     @ti.func
     def apply_coords(self, p: ti.math.vec3) -> ti.math.vec3:
