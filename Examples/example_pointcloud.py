@@ -61,7 +61,7 @@ def generate_galaxy(n_points=100000, arms=5, radius=40.0):
 
 # --- Setup ---
 # 1. Create PointCloud Object
-max_pts = 2000
+max_pts = 100000
 pc = PointCloud(max_points=max_pts)
 
 # 2. Generate Data

@@ -153,3 +153,60 @@ class GridLattice(Lattice):
         d_z = ti.Vector([q.x, q.y]).norm() - self.thickness
         
         return ti.min(d_x, ti.min(d_y, d_z))
+
+@ti.data_oriented
+class Lidinoid(Lattice):
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period = period
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_mapped = self.apply_coords(p_local)
+        
+        freq = 2.0 * ti.math.pi / self.period
+        sp = p_mapped * freq
+        
+        sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
+        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
+        
+        val = 0.5 * (sx*cy*cz + cx*sy*cz + cx*cy*sz) - 0.5 * (c2x*c2y + c2y*c2z + c2z*c2x)
+        
+        d = val
+        if self.lattice_type == 0: d = ti.abs(val) - self.thickness
+        else: d = val - self.thickness
+            
+        return 0.5 * d / freq
+
+@ti.data_oriented
+class Neovius(Lattice):
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period = period
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_mapped = self.apply_coords(p_local)
+        
+        freq = 2.0 * ti.math.pi / self.period
+        sp = p_mapped * freq
+        
+        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+        val = 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
+        
+        d = val
+        if self.lattice_type == 0: d = ti.abs(val) - self.thickness
+        else: d = val - self.thickness
+            
+        return 0.25 * d / freq

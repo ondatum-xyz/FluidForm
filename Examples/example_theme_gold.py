@@ -13,7 +13,7 @@ def main():
     # Define a custom theme with specific diffuse/specular multipliers
     # This theme boosts specular highlights significantly to emphasize the metallic gold
     gold_theme = {
-        'bg_color': [0.05, 0.05, 0.08],
+        'bg_color': [0.2, 0.2, 0.25],
         'floor_color': [0.1, 0.1, 0.1],
         'bbox_color': [0.3, 0.3, 0.3],
         'slice_in': [1.0, 0.5, 0.0],
