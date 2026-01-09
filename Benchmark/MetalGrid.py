@@ -1,13 +1,8 @@
-import sys
-import os
 import taichi as ti
 
-# Add the parent directory to the Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from Primitives import Box, Sphere
-from SceneRenderer import Scene, BuildVolume
-from Library import MaterialsLibrary
+from fluidform.Primitives import Box, Sphere
+from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.Library import MaterialsLibrary
 
 # Initialize Materials
 mat_lib = MaterialsLibrary()

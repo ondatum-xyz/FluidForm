@@ -1,6 +1,6 @@
 import taichi as ti
 import numpy as np
-from GeometryObject import GeometryObject, Material
+from .GeometryObject import GeometryObject, Material
 
 @ti.data_oriented
 class PointCloud(GeometryObject):

@@ -1,7 +1,4 @@
 import taichi as ti
-import math
-
-
 
 Material = ti.types.struct(
     color=ti.types.vector(3, ti.f32),

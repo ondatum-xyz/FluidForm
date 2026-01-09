@@ -5,10 +5,10 @@ import taichi as ti
 # Add the parent directory to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from Infills import Lidinoid, Gyroid
-from Primitives import Box, Cylinder
-from SceneRenderer import Scene, BuildVolume
-from Library import MaterialsLibrary
+from fluidform.Infills import Lidinoid, Gyroid
+from fluidform.Primitives import Box, Cylinder
+from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.Library import MaterialsLibrary
 
 def main():
     mat_lib = MaterialsLibrary()
