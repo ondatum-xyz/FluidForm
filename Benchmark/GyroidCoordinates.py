@@ -1,14 +1,9 @@
-import sys
-import os
 import taichi as ti
 
-# Add parent directory to path to allow imports from root
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-
-from Infills import Gyroid
-from Primitives import Box, Cylinder, Sphere
-from SceneRenderer import Scene, BuildVolume
-from Library import MaterialsLibrary
+from fluidform.Infills import Gyroid
+from fluidform.Primitives import Box, Cylinder, Sphere
+from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.Library import MaterialsLibrary
 
 def main():
     # Initialize Materials
@@ -70,7 +65,6 @@ def main():
         name="Gyroid Coordinate Systems",
         res=(1280, 720),
         build_volume=bv,
-        theme="Dark",
         objects=[obj_cart, obj_cyl, obj_sph]
     )
 

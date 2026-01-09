@@ -1,11 +1,11 @@
 import taichi as ti
 
-from GeometryObject import GeometryObject, Material
-from Infills import Gyroid, SchwarzP, GridLattice
-from Primitives import Box
-from SceneRenderer import Scene, Camera, BuildVolume
-from Library import MaterialsLibrary
-from References import Gizmo, RefPlane
+from fluidform.GeometryObject import GeometryObject, Material
+from fluidform.Infills import Gyroid, SchwarzP, GridLattice
+from fluidform.Primitives import Box
+from fluidform.SceneRenderer import Scene, Camera, BuildVolume
+from fluidform.Library import MaterialsLibrary
+from fluidform.References import Gizmo, RefPlane
 
 # Instantiate objects
 geo = GeometryObject()

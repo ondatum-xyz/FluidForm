@@ -5,10 +5,10 @@ import taichi as ti
 # Add the parent directory to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from GeometryObject import GeometryObject
-from Primitives import Box, Sphere, Torus, Cylinder, Cone, Helix, Pyramid, Polyhedron, Capsule
-from SceneRenderer import Scene, BuildVolume
-from Library import MaterialsLibrary
+from fluidform.GeometryObject import GeometryObject
+from fluidform.Primitives import Box, Sphere, Torus, Cylinder, Cone, Helix, Pyramid, Polyhedron, Capsule
+from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.Library import MaterialsLibrary
 
 # Initialize Geometry and Materials
 geo = GeometryObject()

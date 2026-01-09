@@ -1,5 +1,6 @@
 import taichi as ti
-from GeometryObject import GeometryObject, Material
+
+from .GeometryObject import GeometryObject, Material
 
 @ti.data_oriented
 class References(GeometryObject):

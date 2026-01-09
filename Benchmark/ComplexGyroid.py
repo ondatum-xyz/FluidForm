@@ -1,14 +1,9 @@
-import sys
-import os
-
-# Add parent directory to path to allow imports from root
-sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
-
 import taichi as ti
-from Infills import Gyroid
-from Primitives import Box
-from SceneRenderer import Scene, BuildVolume
-from Library import MaterialsLibrary
+
+from fluidform.Infills import Gyroid
+from fluidform.Primitives import Box
+from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.Library import MaterialsLibrary
 
 def main():
     # Define Build Volume parameters (200mm cube)

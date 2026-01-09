@@ -1,13 +1,8 @@
-import sys
-import os
 import taichi as ti
 
-# Add the parent directory to the Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from SceneRenderer import Scene, BuildVolume
-from Library import MaterialsLibrary
-from References import Gizmo, RefPlane, RefLine
+from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.Library import MaterialsLibrary
+from fluidform.References import Gizmo, RefPlane, RefLine
 
 # Instantiate Library
 mat = MaterialsLibrary()

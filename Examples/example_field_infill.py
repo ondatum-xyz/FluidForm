@@ -1,17 +1,12 @@
-import sys
-import os
 import taichi as ti
 import numpy as np
 
-# Add the parent directory to the Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-
-from PointCloud import PointCloud
-from Field import PointCloudField
-from Infills import Gyroid
-from Primitives import Box
-from SceneRenderer import Scene, BuildVolume
-from Library import MaterialsLibrary
+from fluidform.PointCloud import PointCloud
+from fluidform.Field import PointCloudField
+from fluidform.Infills import Gyroid
+from fluidform.Primitives import Box
+from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.Library import MaterialsLibrary
 
 def main():
     # 1. Setup Point Cloud Data

@@ -1,10 +1,10 @@
 import taichi as ti
 import numpy as np
-from GeometryObject import Material
-from References import References
-from Assets.Themes import themes
-from PointCloud import PointCloud
-from Field import PointCloudField
+from .GeometryObject import Material
+from .References import References
+from .Assets.Themes import themes
+from .PointCloud import PointCloud
+from .Field import PointCloudField
 
 ti.init(arch=ti.gpu, offline_cache=True)
 
@@ -371,7 +371,8 @@ class Scene:
         self.num_objects[None] = min(len(self.objects), self.max_objects)
         for i in range(self.num_objects[None]):
             obj = self.objects[i]
-            self.obj_buffer[i].center = ti.Vector([obj.center[0], obj.center[1], obj.center[2]])
+            c = getattr(obj, 'center', ti.Vector([0.0, 0.0, 0.0]))
+            self.obj_buffer[i].center = ti.Vector([c[0], c[1], c[2]])
             if hasattr(obj, 'orientation'):
                 self.obj_buffer[i].orientation = ti.Vector([obj.orientation[0], obj.orientation[1], obj.orientation[2], obj.orientation[3]])
             else:
@@ -393,7 +394,8 @@ class Scene:
             
             if obj.csg_other:
                 aux = obj.csg_other
-                self.obj_buffer[i].aux_center = ti.Vector([aux.center[0], aux.center[1], aux.center[2]])
+                aux_c = getattr(aux, 'center', ti.Vector([0.0, 0.0, 0.0]))
+                self.obj_buffer[i].aux_center = ti.Vector([aux_c[0], aux_c[1], aux_c[2]])
                 if hasattr(aux, 'orientation'):
                      self.obj_buffer[i].aux_orientation = ti.Vector([aux.orientation[0], aux.orientation[1], aux.orientation[2], aux.orientation[3]])
                 else:
@@ -494,8 +496,9 @@ class Scene:
         obj_aabbs = []
         for i, obj in enumerate(self.objects):
             # Ensure we use consistent bounding logic
-            b = obj.bounds if hasattr(obj, 'bounds') else ti.Vector([obj.radius, obj.radius, obj.radius])
-            obj_aabbs.append({'min': obj.center - b, 'max': obj.center + b, 'id': i})
+            c = getattr(obj, 'center', ti.Vector([0.0, 0.0, 0.0]))
+            b = obj.bounds if hasattr(obj, 'bounds') else (ti.Vector([obj.radius, obj.radius, obj.radius]) if hasattr(obj, 'radius') else ti.Vector([0.0, 0.0, 0.0]))
+            obj_aabbs.append({'min': c - b, 'max': c + b, 'id': i})
 
         # Clear and rebuild
         self.temp_nodes = [] 

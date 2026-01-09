@@ -6,8 +6,8 @@ import numpy as np
 # Add the parent directory to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from PointCloud import PointCloud
-from SceneRenderer import Scene, BuildVolume
+from fluidform.PointCloud import PointCloud
+from fluidform.SceneRenderer import Scene, BuildVolume
 
 def generate_galaxy(n_points=100000, arms=5, radius=40.0):
     """
