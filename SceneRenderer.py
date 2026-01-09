@@ -418,6 +418,12 @@ class Scene:
                 elif aux_name == 'GridLattice':
                     self.obj_buffer[i].aux_type_id = 6
                     self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, 0.0, float(aux.coord_type)])
+                elif aux_name == 'Lidinoid':
+                    self.obj_buffer[i].aux_type_id = 7
+                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
+                elif aux_name == 'Neovius':
+                    self.obj_buffer[i].aux_type_id = 8
+                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
             
             name = obj.__class__.__name__
             if name == 'Box':
@@ -441,6 +447,12 @@ class Scene:
             elif name == 'GridLattice':
                 self.obj_buffer[i].type_id = 6
                 self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, 0.0, float(obj.coord_type)])
+            elif name == 'Lidinoid':
+                self.obj_buffer[i].type_id = 7
+                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
+            elif name == 'Neovius':
+                self.obj_buffer[i].type_id = 8
+                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
             else:
                 # Default or fallback
                 self.obj_buffer[i].type_id = -1
@@ -451,32 +463,26 @@ class Scene:
             return
 
         total_particles = 0
-        all_vertices_np = []
-        all_colors_np = []
-
         for pc in self.point_clouds:
-            res = pc.get_active_particles()
-            if res is None: continue
-            
-            # Handle new PointCloud signature (points, colors, count)
-            if len(res) == 3:
-                vertices, colors, count = res
-                if vertices is not None and count > 0:
-                    total_particles += count
-                    # Slice the data to active count
-                    all_vertices_np.append(vertices.to_numpy()[:count])
-                    all_colors_np.append(colors.to_numpy()[:count])
+            _, _, count = pc.get_active_particles()
+            total_particles += count
 
         if total_particles > 0:
-            # Concatenate numpy arrays
-            combined_vertices = np.concatenate(all_vertices_np)
-            combined_colors = np.concatenate(all_colors_np)
-
             self.particle_vertices = ti.Vector.field(3, dtype=ti.f32, shape=total_particles)
             self.particle_colors = ti.Vector.field(3, dtype=ti.f32, shape=total_particles)
             
-            self.particle_vertices.from_numpy(combined_vertices)
-            self.particle_colors.from_numpy(combined_colors)
+            offset = 0
+            for pc in self.point_clouds:
+                points, colors, count = pc.get_active_particles()
+                if points is not None and count > 0:
+                    self._copy_particles(self.particle_vertices, self.particle_colors, points, colors, offset, count)
+                    offset += count
+
+    @ti.kernel
+    def _copy_particles(self, dest_pos: ti.template(), dest_col: ti.template(), src_pos: ti.template(), src_col: ti.template(), offset: ti.i32, count: ti.i32):
+        for i in range(count):
+            dest_pos[offset + i] = src_pos[i]
+            dest_col[offset + i] = src_col[i]
 
     def _build_bvh(self):
         """O(N log N) BVH Construction using Axis-Median Splitting"""
@@ -787,6 +793,54 @@ class Scene:
                 p_local = ti.Vector([r, theta, phi])
             q = ti.abs(ti.math.fract(p_local / period + 0.5) - 0.5) * period
             dist = ti.min(ti.Vector([q.y, q.z]).norm(), ti.min(ti.Vector([q.x, q.z]).norm(), ti.Vector([q.x, q.y]).norm())) - thickness
+        elif type_id == 7: # Lidinoid
+            period = params.x
+            thickness = params.y * field_mod
+            l_type = params.z
+            if l_type >= 10.0: l_type -= 10.0
+            c_type = int(params.w)
+            if c_type == 1:
+                r = ti.Vector([p_local.x, p_local.z]).norm()
+                theta = ti.atan2(p_local.z, p_local.x)
+                p_local = ti.Vector([r, theta, p_local.y])
+            elif c_type == 2:
+                r = p_local.norm()
+                theta = ti.atan2(p_local.z, p_local.x)
+                phi = ti.acos(p_local.y / (r + 1e-6))
+                p_local = ti.Vector([r, theta, phi])
+            freq = 2.0 * ti.math.pi / period
+            sp = p_local * freq
+            sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
+            cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+            c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
+            val = 0.5 * (sx*cy*cz + cx*sy*cz + cx*cy*sz) - 0.5 * (c2x*c2y + c2y*c2z + c2z*c2x)
+            d_val = val
+            if l_type == 0: d_val = ti.abs(val) - thickness
+            else: d_val = val - thickness
+            dist = 0.5 * d_val / freq
+        elif type_id == 8: # Neovius
+            period = params.x
+            thickness = params.y * field_mod
+            l_type = params.z
+            if l_type >= 10.0: l_type -= 10.0
+            c_type = int(params.w)
+            if c_type == 1:
+                r = ti.Vector([p_local.x, p_local.z]).norm()
+                theta = ti.atan2(p_local.z, p_local.x)
+                p_local = ti.Vector([r, theta, p_local.y])
+            elif c_type == 2:
+                r = p_local.norm()
+                theta = ti.atan2(p_local.z, p_local.x)
+                phi = ti.acos(p_local.y / (r + 1e-6))
+                p_local = ti.Vector([r, theta, phi])
+            freq = 2.0 * ti.math.pi / period
+            sp = p_local * freq
+            cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+            val = 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
+            d_val = val
+            if l_type == 0: d_val = ti.abs(val) - thickness
+            else: d_val = val - thickness
+            dist = 0.25 * d_val / freq
 
         return dist
 

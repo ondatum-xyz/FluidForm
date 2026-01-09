@@ -101,6 +101,15 @@ class PointCloudField:
             self.field[I] = val
 
     @ti.func
+    def _safe_fetch(self, idx):
+        val = 0.0
+        if idx.x >= 0 and idx.x < self.res.x and \
+           idx.y >= 0 and idx.y < self.res.y and \
+           idx.z >= 0 and idx.z < self.res.z:
+            val = self.field[idx]
+        return val
+
+    @ti.func
     def sample(self, p):
         # Trilinear interpolation
         uvw = (p - self.bounds_min) / (self.bounds_max - self.bounds_min)
@@ -111,18 +120,9 @@ class PointCloudField:
         frac = pos_grid - base
         base_i = ti.cast(base, ti.i32)
         
-        # Helper to safe fetch with boundary check
-        def safe_fetch(idx):
-            val = 0.0
-            if idx.x >= 0 and idx.x < self.res.x and \
-               idx.y >= 0 and idx.y < self.res.y and \
-               idx.z >= 0 and idx.z < self.res.z:
-                val = self.field[idx]
-            return val
-
-        c00 = ti.math.mix(safe_fetch(base_i), safe_fetch(base_i + ti.Vector([1, 0, 0])), frac.x)
-        c10 = ti.math.mix(safe_fetch(base_i + ti.Vector([0, 1, 0])), safe_fetch(base_i + ti.Vector([1, 1, 0])), frac.x)
-        c01 = ti.math.mix(safe_fetch(base_i + ti.Vector([0, 0, 1])), safe_fetch(base_i + ti.Vector([1, 0, 1])), frac.x)
-        c11 = ti.math.mix(safe_fetch(base_i + ti.Vector([0, 1, 1])), safe_fetch(base_i + ti.Vector([1, 1, 1])), frac.x)
+        c00 = ti.math.mix(self._safe_fetch(base_i), self._safe_fetch(base_i + ti.Vector([1, 0, 0])), frac.x)
+        c10 = ti.math.mix(self._safe_fetch(base_i + ti.Vector([0, 1, 0])), self._safe_fetch(base_i + ti.Vector([1, 1, 0])), frac.x)
+        c01 = ti.math.mix(self._safe_fetch(base_i + ti.Vector([0, 0, 1])), self._safe_fetch(base_i + ti.Vector([1, 0, 1])), frac.x)
+        c11 = ti.math.mix(self._safe_fetch(base_i + ti.Vector([0, 1, 1])), self._safe_fetch(base_i + ti.Vector([1, 1, 1])), frac.x)
         
         return ti.math.mix(ti.math.mix(c00, c10, frac.y), ti.math.mix(c01, c11, frac.y), frac.z)
