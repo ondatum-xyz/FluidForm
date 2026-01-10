@@ -53,3 +53,12 @@ class PointCloud(GeometryObject):
             return None, None, 0
         # Returns a view of the fields up to the current count
         return self.points, self.colors, count
+
+    @ti.func
+    def SDF(self, p):
+        min_dist = 1e10
+        for i in range(self.current_count[None]):
+            dist = (p - self.points[i]).norm() - self.radius
+            min_dist = ti.min(min_dist, dist)
+        return min_dist
+

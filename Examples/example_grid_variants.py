@@ -8,7 +8,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fluidform.Infills import GridLattice
 from fluidform.Primitives import Box, Cylinder, Sphere
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Library import MaterialsLibrary
+from fluidform.Assets.Library import MaterialsLibrary
 
 def main():
     mat_lib = MaterialsLibrary()

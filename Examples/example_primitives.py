@@ -8,7 +8,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from fluidform.GeometryObject import GeometryObject
 from fluidform.Primitives import Box, Sphere, Torus, Cylinder, Cone, Helix, Pyramid, Polyhedron, Capsule
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Library import MaterialsLibrary
+from fluidform.Assets.Library import MaterialsLibrary
 
 # Initialize Geometry and Materials
 geo = GeometryObject()

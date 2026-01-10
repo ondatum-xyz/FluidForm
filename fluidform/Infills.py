@@ -25,6 +25,10 @@ class Lattice(GeometryObject):
         self.lattice_type += 10.0
         return self
 
+    def set_field_type_driven(self):
+        self.lattice_type += 20.0
+        return self
+
     @ti.func
     def apply_coords(self, p: ti.math.vec3) -> ti.math.vec3:
         res = p

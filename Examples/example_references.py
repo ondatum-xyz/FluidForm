@@ -1,7 +1,7 @@
 import taichi as ti
 
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Library import MaterialsLibrary
+from fluidform.Assets.Library import MaterialsLibrary
 from fluidform.References import Gizmo, RefPlane, RefLine
 
 # Instantiate Library

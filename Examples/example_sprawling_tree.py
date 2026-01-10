@@ -3,7 +3,7 @@ import random
 
 from fluidform.Primitives import Spline
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Library import MaterialsLibrary
+from fluidform.Assets.Library import MaterialsLibrary
 
 # Initialize Geometry and Materials
 mat_lib = MaterialsLibrary()

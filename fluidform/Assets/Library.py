@@ -1,5 +1,5 @@
 import taichi as ti
-from .GeometryObject import Material
+from ..GeometryObject import Material
 
 @ti.data_oriented
 class MaterialsLibrary:
@@ -152,6 +152,36 @@ class MaterialsLibrary:
             alpha=1.0,
             metallic=1.0,
             roughness=0.2,
+            ior=1.45
+        )
+    
+    @property
+    def copper(self):
+        return Material(
+            color=ti.Vector([0.95, 0.64, 0.54]), # Copper
+            alpha=1.0,
+            metallic=1.0,
+            roughness=0.2,
+            ior=1.45
+        )
+    
+    @property
+    def aluminum(self):
+        return Material(
+            color=ti.Vector([0.8, 0.82, 0.85]), # Light grey-silver
+            alpha=1.0,
+            metallic=1.0,
+            roughness=0.3,
+            ior=1.45
+        )
+    
+    @property
+    def bronze(self):
+        return Material(
+            color=ti.Vector([0.8, 0.5, 0.2]), # Bronze
+            alpha=1.0,
+            metallic=1.0,
+            roughness=0.25,
             ior=1.45
         )
 

@@ -2,7 +2,7 @@ import taichi as ti
 
 from fluidform.Primitives import Box, Sphere
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Library import MaterialsLibrary
+from fluidform.Assets.Library import MaterialsLibrary
 
 # Initialize Materials
 mat_lib = MaterialsLibrary()

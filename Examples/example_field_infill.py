@@ -6,12 +6,14 @@ from fluidform.Field import PointCloudField
 from fluidform.Infills import Gyroid
 from fluidform.Primitives import Box
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Library import MaterialsLibrary
+from fluidform.Assets.Library import MaterialsLibrary
+
+ti.init(arch=ti.gpu)
 
 def main():
     # 1. Setup Point Cloud Data
     # We create a cloud of points that will define the "density" of our structure
-    max_pts = 5
+    max_pts = 500
     pc = PointCloud(max_points=max_pts, center=(0, 0, 0))
     
     # Generate a random cluster of points in the center (Gaussian distribution)
@@ -74,11 +76,19 @@ def main():
         build_volume=bv,
         field=pc_field, # Pass the field to the renderer for sampling
         show_controls=True,
-        theme="Dark"
+        theme="Classic"
     )
     
     renderer.camera.cam.position(0, 50, 80)
     renderer.camera.cam.lookat(0, 0, 0)
+    
+    # Enable slice visualization for the field
+    renderer.slice_state[0] = 1 # Normal
+    renderer.slice_visuals[0] = 5 # Plane (1) + Field (4)
+    renderer.slice_data[0] = ti.Vector([0.0, 1.0, 0.0, 0.0])
+    
+    # Enable Volumetric Field
+    renderer.show_field_volumetric[None] = 1
     
     while renderer.window.running:
         renderer.camera.update(renderer.window, renderer.handle_input)

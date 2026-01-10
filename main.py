@@ -1,10 +1,12 @@
 import taichi as ti
 
+ti.init(arch=ti.gpu, offline_cache=True)
+
 from fluidform.GeometryObject import GeometryObject, Material
 from fluidform.Infills import Gyroid, SchwarzP, GridLattice
 from fluidform.Primitives import Box
 from fluidform.SceneRenderer import Scene, Camera, BuildVolume
-from fluidform.Library import MaterialsLibrary
+from fluidform.Assets.Library import MaterialsLibrary
 from fluidform.References import Gizmo, RefPlane
 
 # Instantiate objects
@@ -26,7 +28,7 @@ rectangular_chamber = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 1
 
 box_1.material = mat.red_glass
 box_2.material = mat.cyan_glass
-box_3.material = mat.stainless_steel
+box_3.material = mat.copper
 
 # Boolean operations
 box_1 = box_1.intersection(gyroid_sheet) # Intersection with solid sheet
@@ -36,7 +38,10 @@ box_2 = box_2.subtraction(gyroid_sheet) # Union with skeletal lattice
 box_3 = box_3.subtraction(box_1) # Subtract box_1 from box_3
 box_3 = box_3.subtraction(box_2) # Subtract box_2 from box_3
 
-box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=5) # Add surface roughness
+box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=1) # Add surface roughness
+
+# Add fluid points
+# fluid = 
 
 # Initialize our components
 renderer = Scene(name="Implicit Engine",

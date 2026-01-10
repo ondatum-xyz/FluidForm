@@ -3,7 +3,7 @@ import taichi as ti
 from fluidform.Infills import Gyroid
 from fluidform.Primitives import Box
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Library import MaterialsLibrary
+from fluidform.Assets.Library import MaterialsLibrary
 
 def main():
     # Define Build Volume parameters (200mm cube)
