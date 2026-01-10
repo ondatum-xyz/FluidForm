@@ -220,6 +220,15 @@ class GeometryObject:
     def roughen(self, p: ti.math.vec3, d: ti.f32, scale: ti.f32 = 1.0, magnitude: ti.f32 = 0.1, octaves: int = 4) -> ti.f32:
         return d + self.fbm(p * scale, octaves) * magnitude
     
+    def surface_roughen(self, scale: ti.f32 = 1.0, magnitude: ti.f32 = 0.1, octaves: int = 4):
+        base_sdf = self.SDF
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            d = base_sdf(p)
+            return self.roughen(p, d, scale, magnitude, octaves)
+        self.SDF = new_sdf
+        return self
+    
     @ti.func
     def get_bump_offset(self, p: ti.math.vec3, strength: ti.f32, scale: ti.f32) -> ti.math.vec3:
         """

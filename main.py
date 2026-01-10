@@ -12,26 +12,40 @@ geo = GeometryObject()
 mat = MaterialsLibrary()
 
 # 1. Sheet-based Gyroid (Solid volume)
-gyroid_sheet = Gyroid(period=10.0, thickness=0.25, lattice_type='sheet')
+gyroid_sheet = Gyroid(period=10.0, thickness=0.5, lattice_type='sheet')
 
 # 2. Skeletal Schwarz P (Thickened surface)
-schwarz_skeletal = SchwarzP(period=12.0, thickness=1.0, lattice_type='skeletal')
+schwarz_skeletal = SchwarzP(period=10.0, thickness=0.5, lattice_type='skeletal')
 
 box_1 = Box(center=ti.Vector([-12.5, 25.0, 0.0]), bounds=ti.Vector([25.0, 25.0, 25.0]))
 box_2 = Box(center=ti.Vector([12.5, 25.0, 0.0]), bounds=ti.Vector([25.0, 25.0, 25.0]))
+box_3 = Box(center=ti.Vector([0.0, 25.0, 0.0]), bounds=ti.Vector([25.0, 25.0, 25.0]))
 
 # Define Build Volume (e.g., 100x100x100 (x,y,z) printing area)
 rectangular_chamber = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 100.0], shape='box')
 
 box_1.material = mat.red_glass
 box_2.material = mat.cyan_glass
+box_3.material = mat.stainless_steel
 
 # Boolean operations
 box_1 = box_1.intersection(gyroid_sheet) # Intersection with solid sheet
-box_2 = box_2.intersection(schwarz_skeletal) # Intersection with skeletal lattice
+box_2 = box_2.subtraction(gyroid_sheet) # Union with skeletal lattice
+
+#box_3 = box_3.intersection(schwarz_skeletal) # Difference with skeletal lattice
+box_3 = box_3.subtraction(box_1) # Subtract box_1 from box_3
+box_3 = box_3.subtraction(box_2) # Subtract box_2 from box_3
+
+box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=5) # Add surface roughness
 
 # Initialize our components
-renderer = Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=rectangular_chamber, theme="Light", show_controls=True, objects=[box_1, box_2])
+renderer = Scene(name="Implicit Engine",
+                 res=(1280, 720),
+                 camera=None,
+                 build_volume=rectangular_chamber,
+                 theme="Classic", 
+                 show_controls=True,
+                 objects=[box_1, box_2, box_3])
 
 # Boilerplate for the execution loop
 # --- Setup ---
@@ -44,5 +58,5 @@ while renderer.window.running:
     else:
         # 3. Normal high-speed rendering
         renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render(0.0)
+        renderer.render()
         renderer.show()
