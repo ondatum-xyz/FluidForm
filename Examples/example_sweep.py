@@ -7,7 +7,7 @@ sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fluidform.Primitives import Sweep, Spline, Box
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Library import MaterialsLibrary
+from fluidform.Assets.Library import MaterialsLibrary
 
 # Initialize Materials
 mat_lib = MaterialsLibrary()

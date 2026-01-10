@@ -118,6 +118,7 @@ class PointCloudField:
         
         base = ti.floor(pos_grid)
         frac = pos_grid - base
+        frac = frac * frac * (3.0 - 2.0 * frac) # Smoothstep for C1 continuity
         base_i = ti.cast(base, ti.i32)
         
         c00 = ti.math.mix(self._safe_fetch(base_i), self._safe_fetch(base_i + ti.Vector([1, 0, 0])), frac.x)

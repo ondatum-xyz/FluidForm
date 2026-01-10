@@ -5,8 +5,7 @@ from .References import References
 from .Assets.Themes import themes
 from .PointCloud import PointCloud
 from .Field import PointCloudField
-
-ti.init(arch=ti.gpu, offline_cache=True)
+from .FluidSystem import FluidSystem
 
 ObjectData = ti.types.struct(
     type_id=ti.i32,
@@ -241,6 +240,7 @@ class Scene:
         self.gui_scene = self.window.get_scene()
 
         self.point_clouds = [obj for obj in self.objects if isinstance(obj, PointCloud)]
+        self.fluid_systems = [obj for obj in self.objects if isinstance(obj, FluidSystem)]
         self.particle_vertices = None
         self.particle_colors = None
         self._prepare_point_clouds()
@@ -309,8 +309,6 @@ class Scene:
         self.active_theme_slice_out = ti.Vector([0.0, 0.5, 1.0])
         self.active_theme_diffuse = ti.Vector([1.0, 1.0, 1.0])
         self.active_theme_specular = ti.Vector([1.0, 1.0, 1.0])
-        self.active_theme_diffuse = ti.Vector([1.0, 1.0, 1.0])
-        self.active_theme_specular = ti.Vector([1.0, 1.0, 1.0])
 
         self.current_theme = theme
         self.set_theme(theme)
@@ -359,6 +357,27 @@ class Scene:
         self.slice_sdf_density_nom = 60.0 / bbox_max
         self.slice_height_max = b_y
         
+        # --- SDF Caching & Spatial Partitioning ---
+        self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
+        self.use_sdf_cache[None] = 0
+        self.grid_res = ti.Vector([128, 128, 128])
+        self.sdf_grid = ti.field(dtype=ti.f32, shape=self.grid_res)
+        
+        self.grid_bounds_min = ti.Vector([-50.0, -50.0, -50.0])
+        self.grid_bounds_max = ti.Vector([50.0, 50.0, 50.0])
+        if self.build_volume:
+             self.grid_bounds_min = self.build_volume.center_val - self.build_volume.bounds_val
+             self.grid_bounds_max = self.build_volume.center_val + self.build_volume.bounds_val
+        self.grid_size = self.grid_bounds_max - self.grid_bounds_min
+        
+        # --- Volumetric Field Visualization ---
+        self.show_field_volumetric = ti.field(dtype=ti.i32, shape=())
+        self.show_field_volumetric[None] = 0
+        self.field_viz_density = ti.field(dtype=ti.f32, shape=())
+        self.field_viz_density[None] = 0.2
+        self.enable_field_influence = ti.field(dtype=ti.i32, shape=())
+        self.enable_field_influence[None] = 1
+
         # Initialize slices
         for i in range(self.num_slices):
             self.slice_data[i] = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
@@ -371,6 +390,63 @@ class Scene:
         self.video_manager = None
         self.sync_objects_to_gpu()
 
+    @ti.kernel
+    def bake_sdf_grid(self):
+        for I in ti.grouped(self.sdf_grid):
+            uvw = ti.cast(I, ti.f32) / (ti.cast(self.grid_res, ti.f32) - 1.0)
+            pos = self.grid_bounds_min + uvw * self.grid_size
+            dist, _ = self.scene_sdf_with_id(pos, 0) 
+            self.sdf_grid[I] = dist
+
+    @ti.func
+    def _safe_grid_fetch(self, idx):
+        val = 100.0
+        if (idx >= 0).all() and (idx < self.grid_res).all():
+            val = self.sdf_grid[idx]
+        return val
+
+    @ti.func
+    def sample_sdf_grid(self, p):
+        d = 0.0
+        # Check bounds with small margin
+        if (p.x >= self.grid_bounds_min.x and p.x <= self.grid_bounds_max.x and 
+            p.y >= self.grid_bounds_min.y and p.y <= self.grid_bounds_max.y and 
+            p.z >= self.grid_bounds_min.z and p.z <= self.grid_bounds_max.z):
+            
+            uvw = (p - self.grid_bounds_min) / self.grid_size
+            grid_pos = uvw * (ti.cast(self.grid_res, ti.f32) - 1.0)
+            
+            base = ti.floor(grid_pos)
+            frac = grid_pos - base
+            frac = frac * frac * (3.0 - 2.0 * frac) # Smoothstep for C1 continuity
+            base_i = ti.cast(base, ti.i32)
+            
+            c000 = self._safe_grid_fetch(base_i)
+            c100 = self._safe_grid_fetch(base_i + ti.Vector([1, 0, 0]))
+            c010 = self._safe_grid_fetch(base_i + ti.Vector([0, 1, 0]))
+            c110 = self._safe_grid_fetch(base_i + ti.Vector([1, 1, 0]))
+            c001 = self._safe_grid_fetch(base_i + ti.Vector([0, 0, 1]))
+            c101 = self._safe_grid_fetch(base_i + ti.Vector([1, 0, 1]))
+            c011 = self._safe_grid_fetch(base_i + ti.Vector([0, 1, 1]))
+            c111 = self._safe_grid_fetch(base_i + ti.Vector([1, 1, 1]))
+            
+            c00 = ti.math.mix(c000, c100, frac.x)
+            c10 = ti.math.mix(c010, c110, frac.x)
+            c01 = ti.math.mix(c001, c101, frac.x)
+            c11 = ti.math.mix(c011, c111, frac.x)
+            
+            c0 = ti.math.mix(c00, c10, frac.y)
+            c1 = ti.math.mix(c01, c11, frac.y)
+            
+            d = ti.math.mix(c0, c1, frac.z)
+        else:
+            # Distance to bounding box
+            center = (self.grid_bounds_min + self.grid_bounds_max) * 0.5
+            extent = (self.grid_bounds_max - self.grid_bounds_min) * 0.5
+            q = ti.abs(p - center) - extent
+            d = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + 0.1
+        return d
+
     def _get_layout(self):
         # Dynamic layout calculation
         # Arranges windows in a row at the top with consistent spacing
@@ -378,11 +454,14 @@ class Scene:
         y_top = 0.025
         w_std = 0.25
         
-        return {
+        layout = {
             'controls': (gap, y_top, w_std, 0.45),
             'slicing': (gap + w_std + gap, y_top, w_std, 0.25),
             'capture': (gap + 2 * (w_std + gap), y_top, w_std, 0.15)
         }
+        if self.has_field:
+            layout['field'] = (gap + 3 * (w_std + gap), y_top, w_std, 0.20)
+        return layout
 
     def sync_objects_to_gpu(self):
         self.num_objects[None] = min(len(self.objects), self.max_objects)
@@ -684,7 +763,7 @@ class Scene:
 
         # Step 1: Visibility
         self.show_loading("Compiling Visibility Kernel...", 0.1)
-        self.render_visibility(active_camera.pos, active_camera.target, self.oob_mode, has_bv, bv_center, bv_bounds, bv_shape, pixel_stride, self.quality[None], self.show_references[None])
+        self.render_visibility(active_camera.pos, active_camera.target, self.oob_mode, has_bv, bv_center, bv_bounds, pixel_stride, self.quality[None], self.show_references[None])
         
         # Step 2: Shading
         self.show_loading("Compiling Shading Kernel...", 0.5)
@@ -692,53 +771,6 @@ class Scene:
         
         self.show_loading("Compilation Complete!", 1.0)
         self.is_initialized = True
-
-    def render(self, t=0.0, camera=None):
-        """
-        Wrapper function to handle Camera logic before kernel execution.
-        """
-        # Use the internal camera if none is provided
-        active_camera = camera if camera is not None else self.camera
-        
-        # Auto-show loading on first frame to cover JIT compilation time
-        if not self.is_initialized:
-            self.show_loading("Initializing Renderer & Compiling Kernels...")
-            self.is_initialized = True
-        
-        # Prepare Build Volume data
-        has_bv = 0
-        bv_center = ti.Vector([0.0, 0.0, 0.0])
-        bv_bounds = ti.Vector([0.0, 0.0, 0.0])
-        bv_shape = 0
-        bv_bbox_color = ti.Vector([0.0, 0.0, 0.0])
-        bv_floor_color = ti.Vector([0.0, 0.0, 0.0])
-        bv_thickness = 0.25
-        bv_bbox_alpha = 1.0
-        bv_floor_alpha = 1.0
-
-        if self.build_volume is not None:
-            has_bv = 1
-            bv_center = self.build_volume.center_val
-            bv_bounds = self.build_volume.bounds_val
-            bv_shape = self.build_volume.shape_id
-            bv_thickness = self.build_volume.line_thickness
-            bv_bbox_alpha = self.build_volume.bbox_alpha
-            bv_floor_alpha = self.build_volume.floor_alpha
-            
-            # Use Theme colors
-            bv_bbox_color = self.active_theme_bbox
-            bv_floor_color = self.active_theme_floor
-            
-        # Adaptive Rendering: Lower resolution when moving
-        pixel_stride = 1
-        if active_camera.is_moving:
-            pixel_stride = 4
-
-        # 1. Pass 1: Visibility
-        self.render_visibility(active_camera.pos, active_camera.target, self.oob_mode, has_bv, bv_center, bv_bounds, bv_shape, pixel_stride, self.quality[None], self.show_references[None])
-        
-        # 2. Pass 2: Shading
-        self.render_shading(active_camera.pos, active_camera.target, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.active_theme_diffuse, self.active_theme_specular, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None])
 
     @ti.func
     def quat_inv(self, q):
@@ -757,13 +789,28 @@ class Scene:
         p_local = self.rotate_vector(p_rel, self.quat_inv(orientation))
         dist = 1e10
         
-        # Field Modulation Logic
-        # We use a convention: if lattice_type >= 10, it means "Field Driven"
-        # We subtract 10 to get the actual lattice type.
-        field_mod = 1.0
+        # --- Field Logic ---
+        field_val = 0.0
         if ti.static(self.has_field):
-            if params.z >= 10.0:
-                field_mod = ti.math.clamp(self.field_obj.sample(p), 0.1, 2.0)
+            if self.enable_field_influence[None]:
+                field_val = self.field_obj.sample(p)
+
+        # Decode params.z (Lattice Mode)
+        # < 10: Static
+        # 10-19: Field Thickness (Multiplier)
+        # 20-29: Field Type (Blend Skeletal/Sheet)
+        l_mode = params.z
+        thickness_mult = 1.0
+        type_blend = -1.0 # < 0 means no blending
+
+        if l_mode >= 19.5: # 20+
+            l_mode -= 20.0
+            if ti.static(self.has_field) and self.enable_field_influence[None]:
+                type_blend = ti.math.clamp(field_val, 0.0, 1.0)
+        elif l_mode >= 9.5: # 10+
+            l_mode -= 10.0
+            if ti.static(self.has_field) and self.enable_field_influence[None]:
+                thickness_mult = ti.math.clamp(field_val, 0.1, 2.0)
         
         if type_id == 0: # Box
             bounds = ti.Vector([params.x, params.y, params.z])
@@ -778,9 +825,8 @@ class Scene:
             dist = ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
         elif type_id == 3: # Gyroid
             period = params.x
-            thickness = params.y * field_mod
-            l_type = params.z # 0: Skeletal, 1: Sheet
-            if l_type >= 10.0: l_type -= 10.0
+            thickness = params.y * thickness_mult
+            l_type = l_mode # 0: Skeletal, 1: Sheet
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
@@ -796,14 +842,17 @@ class Scene:
             val = ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
             
             d_val = val
-            if l_type == 0: d_val = ti.abs(val) - thickness
-            else: d_val = val - thickness
+            if type_blend >= 0.0:
+                # Blend between Skeletal (abs) and Sheet (raw)
+                d_val = ti.math.mix(ti.abs(val) - thickness, val - thickness, type_blend)
+            else:
+                if l_type < 0.5: d_val = ti.abs(val) - thickness
+                else: d_val = val - thickness
             dist = 0.5 * d_val / freq
         elif type_id == 4: # SchwarzP
             period = params.x
-            thickness = params.y * field_mod
-            l_type = params.z
-            if l_type >= 10.0: l_type -= 10.0
+            thickness = params.y * thickness_mult
+            l_type = l_mode
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
@@ -818,14 +867,16 @@ class Scene:
             sp = p_local * freq
             val = ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
             d_val = val
-            if l_type == 0: d_val = ti.abs(val) - thickness
-            else: d_val = val - thickness
+            if type_blend >= 0.0:
+                d_val = ti.math.mix(ti.abs(val) - thickness, val - thickness, type_blend)
+            else:
+                if l_type < 0.5: d_val = ti.abs(val) - thickness
+                else: d_val = val - thickness
             dist = 0.5 * d_val / freq
         elif type_id == 5: # SchwarzD
             period = params.x
-            thickness = params.y * field_mod
-            l_type = params.z
-            if l_type >= 10.0: l_type -= 10.0
+            thickness = params.y * thickness_mult
+            l_type = l_mode
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
@@ -840,13 +891,16 @@ class Scene:
             sp = p_local * freq
             val = ti.sin(sp.x) * ti.sin(sp.y) * ti.sin(sp.z) + ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z) + ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z) + ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z)
             d_val = val
-            if l_type == 0: d_val = ti.abs(val) - thickness
-            else: d_val = val - thickness
+            if type_blend >= 0.0:
+                d_val = ti.math.mix(ti.abs(val) - thickness, val - thickness, type_blend)
+            else:
+                if l_type < 0.5: d_val = ti.abs(val) - thickness
+                else: d_val = val - thickness
             dist = 0.5 * d_val / freq
         elif type_id == 6: # GridLattice
             period = params.x
-            thickness = params.y * field_mod
-            grid_type = int(params.z)
+            thickness = params.y * thickness_mult
+            grid_type = int(l_mode)
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
@@ -873,9 +927,8 @@ class Scene:
             dist -= thickness
         elif type_id == 7: # Lidinoid
             period = params.x
-            thickness = params.y * field_mod
-            l_type = params.z
-            if l_type >= 10.0: l_type -= 10.0
+            thickness = params.y * thickness_mult
+            l_type = l_mode
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
@@ -893,14 +946,16 @@ class Scene:
             c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
             val = 0.5 * (sx*cy*cz + cx*sy*cz + cx*cy*sz) - 0.5 * (c2x*c2y + c2y*c2z + c2z*c2x)
             d_val = val
-            if l_type == 0: d_val = ti.abs(val) - thickness
-            else: d_val = val - thickness
+            if type_blend >= 0.0:
+                d_val = ti.math.mix(ti.abs(val) - thickness, val - thickness, type_blend)
+            else:
+                if l_type < 0.5: d_val = ti.abs(val) - thickness
+                else: d_val = val - thickness
             dist = 0.5 * d_val / freq
         elif type_id == 8: # Neovius
             period = params.x
-            thickness = params.y * field_mod
-            l_type = params.z
-            if l_type >= 10.0: l_type -= 10.0
+            thickness = params.y * thickness_mult
+            l_type = l_mode
             c_type = int(params.w)
             if c_type == 1:
                 r = ti.Vector([p_local.x, p_local.z]).norm()
@@ -916,8 +971,11 @@ class Scene:
             cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
             val = 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
             d_val = val
-            if l_type == 0: d_val = ti.abs(val) - thickness
-            else: d_val = val - thickness
+            if type_blend >= 0.0:
+                d_val = ti.math.mix(ti.abs(val) - thickness, val - thickness, type_blend)
+            else:
+                if l_type < 0.5: d_val = ti.abs(val) - thickness
+                else: d_val = val - thickness
             dist = 0.25 * d_val / freq
 
         return dist
@@ -998,6 +1056,7 @@ class Scene:
                     d = ti.max(d, ti.abs(plane_d) - 0.025)
         return d
 
+    # --- OPTIMIZATION: Optimized Normal Calculation ---
     @ti.func
     def get_normal_optimized(self, p, obj_idx: ti.i32):
         h = 0.0005
@@ -1058,12 +1117,65 @@ class Scene:
             
         return mn - 5.0, mx + 5.0
 
+    @ti.func
+    def render_field_volume(self, ro, rd, t_max):
+        acc_col = ti.Vector([0.0, 0.0, 0.0])
+        acc_alpha = 0.0
+        
+        if ti.static(self.has_field):
+            if self.show_field_volumetric[None]:
+                # Intersect Box
+                b_min = self.field_obj.bounds_min
+                b_max = self.field_obj.bounds_max
+                t_enter, t_exit = self.intersect_aabb(ro, rd, b_min, b_max)
+                
+                t_start = ti.max(0.0, t_enter)
+                t_end = ti.min(t_max, t_exit)
+                
+                if t_start < t_end:
+                    # Adaptive step size based on field resolution
+                    step_size = self.field_obj.grid_size[0] * 0.5
+                    num_steps = 128
+                    
+                    t = t_start
+                    for _ in range(num_steps):
+                        if t >= t_end: break
+                        
+                        p = ro + rd * t
+                        val = self.field_obj.sample(p)
+                        
+                        if val > 0.05:
+                            density = val * self.field_viz_density[None]
+                            
+                            # Heatmap color
+                            c_low = ti.Vector([0.0, 0.0, 1.0])
+                            c_mid = ti.Vector([0.0, 1.0, 0.0])
+                            c_high = ti.Vector([1.0, 0.0, 0.0])
+                            t_val = ti.math.clamp(val, 0.0, 2.0)
+                            col = ti.Vector([0.0, 0.0, 0.0])
+                            if t_val < 1.0:
+                                col = ti.math.mix(c_low, c_mid, t_val)
+                            else:
+                                col = ti.math.mix(c_mid, c_high, t_val - 1.0)
+                            
+                            a = 1.0 - ti.exp(-density * step_size)
+                            
+                            acc_col += col * a * (1.0 - acc_alpha)
+                            acc_alpha += a * (1.0 - acc_alpha)
+                            
+                            if acc_alpha > 0.98: break
+                            
+                        t += step_size
+                        
+        return acc_col, acc_alpha
+
+    # --- PASS 1: VISIBILITY KERNEL (Lean & Fast) ---
     @ti.kernel
     def render_visibility(self, 
                        cam_pos: ti.types.vector(3, ti.f32), 
                        cam_target: ti.types.vector(3, ti.f32),
                        oob_mode: ti.i32,
-                       has_bv: ti.i32, bv_center: ti.types.vector(3, ti.f32), bv_bounds: ti.types.vector(3, ti.f32), bv_shape: ti.i32,
+                       has_bv: ti.i32, bv_center: ti.types.vector(3, ti.f32), bv_bounds: ti.types.vector(3, ti.f32),
                        pixel_stride: ti.i32, quality: ti.i32, show_refs: ti.i32):
         
         for i, j in self.vis_id:
@@ -1078,7 +1190,7 @@ class Scene:
                 rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
 
                 # Optimization: Limit steps based on movement
-                max_steps = 64
+                max_steps = 128
                 if pixel_stride > 1: max_steps = 64 # Faster when moving
                 elif quality == 2: max_steps = 256
 
@@ -1091,16 +1203,23 @@ class Scene:
                 if t_enter <= t_exit:
                     for step in range(max_steps):
                         p = ro + rd * d_total
-                        d, obj_id = self.scene_sdf_with_id(p, show_refs)
+                        d = 0.0
+                        obj_id = -1
+                        if self.use_sdf_cache[None]:
+                            d = self.sample_sdf_grid(p)
+                        else:
+                            d, obj_id = self.scene_sdf_with_id(p, show_refs)
                         d = self.apply_slicing(d, p)
                         
                         if d < 0.001:
-                            hit_id = obj_id
+                            if self.use_sdf_cache[None]:
+                                _, hit_id = self.scene_sdf_with_id(p, show_refs)
+                            else:
+                                hit_id = obj_id
                             break
                         
                         d_total += d
-                        if d_total > t_exit: break
-                        if d_total > 5000.0: break
+                        if d_total > t_exit or d_total > 5000.0: break
                 
                 # Write to G-Buffer
                 self.vis_id[i, j] = hit_id
@@ -1146,27 +1265,21 @@ class Scene:
                     
                     albedo = mat.color
                     if use_gradient: albedo = self.get_gradient_color(p)
-                    metallic = mat.metallic
-                    roughness = mat.roughness
-                    emission = mat.radiance * mat.emissivity
                     
                     diffuse_acc = ti.Vector([0.0, 0.0, 0.0])
                     specular_acc = ti.Vector([0.0, 0.0, 0.0])
                     
+                    # Light Loop
                     for l_idx in range(self.num_lights):
                         shadow = 1.0
-                        if quality > 0:
-                            if self.light_type_field[l_idx] == 1:
-                                l_dir = self.light_pos_field[l_idx].normalized()
-                                # Shadow Ray optimization: 16-32 steps max
-                                shadow = self.calc_soft_shadow_optimized(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs)
+                        if quality > 0 and self.light_type_field[l_idx] == 1:
+                            l_dir = self.light_pos_field[l_idx].normalized()
+                            # Shadow Ray optimization: 16-32 steps max
+                            shadow = self.calc_soft_shadow_optimized(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs)
                         
-                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, metallic, roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
+                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, mat.metallic, mat.roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
                         diffuse_acc += diff * shadow
                         specular_acc += spec * shadow
-                    
-                    diffuse_acc *= theme_diffuse
-                    specular_acc *= theme_specular
                     
                     if mat.alpha < 0.99 and quality > 0:
                         # --- Glass Rendering ---
@@ -1178,7 +1291,11 @@ class Scene:
                         
                         for step_in in range(glass_steps):
                             p_curr = p_in + rd_in * t_in
-                            d_in, _ = self.scene_sdf_with_id(p_curr, show_refs)
+                            d_in = 0.0
+                            if self.use_sdf_cache[None]:
+                                d_in = self.sample_sdf_grid(p_curr)
+                            else:
+                                d_in, _ = self.scene_sdf_with_id(p_curr, show_refs)
                             d_in = self.apply_slicing(d_in, p_curr)
                             if d_in > -0.001: break
                             t_in -= d_in
@@ -1194,10 +1311,17 @@ class Scene:
                         
                         for step_out in range(glass_steps):
                             p_out = p_exit + rd_out * t_out
-                            d_out, obj_id_out = self.scene_sdf_with_id(p_out, show_refs)
+                            d_out = 0.0
+                            obj_id_out = -1
+                            if self.use_sdf_cache[None]:
+                                d_out = self.sample_sdf_grid(p_out)
+                            else:
+                                d_out, obj_id_out = self.scene_sdf_with_id(p_out, show_refs)
                             d_out = self.apply_slicing(d_out, p_out)
                             
                             if d_out < 0.001:
+                                if self.use_sdf_cache[None]:
+                                    _, obj_id_out = self.scene_sdf_with_id(p_out, show_refs)
                                 hit_behind = True
                                 mat_out = self.get_object_material(obj_id_out, p_out)
                                 n_out = self.get_normal_optimized(p_out, obj_id_out)
@@ -1236,9 +1360,10 @@ class Scene:
                         transmission = ti.exp(-absorb_coeff * t_in)
                         F0 = 0.04
                         F = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
-                        scene_color = specular_acc + bg_refracted * transmission * (1.0 - F) + diffuse_acc * 0.1 + emission
+                        scene_color = (specular_acc * theme_specular) + bg_refracted * transmission * (1.0 - F) + (diffuse_acc * theme_diffuse) * 0.1 + (mat.radiance * mat.emissivity)
                     else:
                         # --- Opaque Rendering ---
+                        emission = mat.radiance * mat.emissivity
                         if quality > 0:
                             ref_dir = self.reflect(rd, n)
                             ro_ref = p + n * 0.002
@@ -1249,10 +1374,17 @@ class Scene:
                             reflection_steps = 48 if quality > 1 else 24
                             for step_ref in range(reflection_steps):
                                 p_ref = ro_ref + ref_dir * t_ref
-                                d_ref, obj_id_ref = self.scene_sdf_with_id(p_ref, show_refs)
+                                d_ref = 0.0
+                                obj_id_ref = -1
+                                if self.use_sdf_cache[None]:
+                                    d_ref = self.sample_sdf_grid(p_ref)
+                                else:
+                                    d_ref, obj_id_ref = self.scene_sdf_with_id(p_ref, show_refs)
                                 d_ref = self.apply_slicing(d_ref, p_ref)
                                 if d_ref < 0.001:
                                     hit_ref = True
+                                    if self.use_sdf_cache[None]:
+                                        _, obj_id_ref = self.scene_sdf_with_id(p_ref, show_refs)
                                     n_ref = self.get_normal_optimized(p_ref, obj_id_ref)
                                     mat_ref = self.get_object_material(obj_id_ref, p_ref)
                                     l_dir = self.light_pos_field[0].normalized()
@@ -1266,24 +1398,27 @@ class Scene:
                                 col_ref = self.get_background(ro_ref, ref_dir, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
                             
                             F0 = ti.Vector([0.04, 0.04, 0.04])
-                            F0 = ti.math.mix(F0, albedo, metallic)
+                            F0 = ti.math.mix(F0, albedo, mat.metallic)
                             F_env = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
-                            kD_env = (ti.Vector([1.0, 1.0, 1.0]) - F_env) * (1.0 - metallic)
+                            kD_env = (ti.Vector([1.0, 1.0, 1.0]) - F_env) * (1.0 - mat.metallic)
                             ambient = bg_color * albedo * 0.2 * kD_env
                             specular_ambient = col_ref * F_env
-                            scene_color = diffuse_acc + specular_acc + ambient + specular_ambient + emission
+                            scene_color = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient + specular_ambient + emission
                         else:
-                            scene_color = diffuse_acc + specular_acc + emission
+                            scene_color = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + emission
+
+                # 3.5 Volumetric Field Overlay
+                vol_col, vol_alpha = self.render_field_volume(ro, rd, t_scene)
+                scene_color = vol_col + scene_color * (1.0 - vol_alpha)
 
                 # 4. Visualization Overlays (BBox/Floor)
                 final_color = scene_color
-                if (has_bv and (show_bbox or show_floor)) or True:
-                    if hit_id == -1: t_scene = 10000.0 # Ensure overlays draw correctly if no geometry hit
+                if (has_bv and (show_bbox or show_floor)):
                     final_color = self.render_overlays(ro, rd, t_scene, scene_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, slice_color_in, slice_color_out, slice_sdf_density, show_refs)
-                
+
                 self.pixels[i, j] = final_color
             else:
-                # Fill sparse pixels
+                # Temporal/Spatial Upscaling for stride
                 self.pixels[i, j] = self.pixels[i - (i % pixel_stride), j - (j % pixel_stride)]
 
     # --- Helper: Render Overlays (Extracted to keep kernel clean) ---
@@ -1319,7 +1454,7 @@ class Scene:
             # Slice Plane Visualization
             slice_hit_idx = -1
             for s_i in range(self.num_slices):
-                if self.slice_state[s_i] != 0 and (self.slice_visuals[s_i] & 3):
+                if self.slice_state[s_i] != 0 and (self.slice_visuals[s_i] & 7):
                     plane = self.slice_data[s_i]
                     n = ti.Vector([plane.x, plane.y, plane.z])
                     pos = plane.w
@@ -1340,7 +1475,22 @@ class Scene:
                     col = ti.Vector([0.0, 0.0, 0.0])
                     alpha = 0.0
                     if d_slice < d_bbox and d_slice < d_floor:
-                        if (self.slice_visuals[slice_hit_idx] & 2) != 0:
+                        rendered_field = 0
+                        if ti.static(self.has_field):
+                            if (self.slice_visuals[slice_hit_idx] & 4) != 0:
+                                rendered_field = 1
+                                val = self.field_obj.sample(p)
+                                # Heatmap: Blue (0) -> Green (1) -> Red (2)
+                                c_low = ti.Vector([0.0, 0.0, 1.0])
+                                c_mid = ti.Vector([0.0, 1.0, 0.0])
+                                c_high = ti.Vector([1.0, 0.0, 0.0])
+                                t_val = ti.math.clamp(val, 0.0, 2.0)
+                                if t_val < 1.0:
+                                    col = ti.math.mix(c_low, c_mid, t_val)
+                                else:
+                                    col = ti.math.mix(c_mid, c_high, t_val - 1.0)
+                                alpha = 0.8
+                        if rendered_field == 0 and (self.slice_visuals[slice_hit_idx] & 2) != 0:
                             sdf_val, _ = self.scene_sdf_with_id(p, show_refs)
                             dist = sdf_val * slice_sdf_density
                             line_dist = ti.abs(dist - ti.floor(dist + 0.5))
@@ -1376,6 +1526,60 @@ class Scene:
             
         return final_color
 
+    # --- OPTIMIZATION: Faster Shadows ---
+    @ti.func
+    def calc_soft_shadow_optimized(self, ro, rd, t_min, t_max, k, show_refs: ti.i32):
+        res = 1.0
+        t = t_min
+        # Reduced steps (32 is usually enough for soft shadows)
+        for i in range(32):
+            if t >= t_max: break
+            d, _ = self.scene_sdf_with_id(ro + rd * t, show_refs)
+            if d < 0.001:
+                res = 0.0
+                break # Early exit
+            res = ti.min(res, k * d / t)
+            t += d # Standard march
+        return res
+
+    def render(self, t=0.0, camera=None):
+        active_camera = camera if camera is not None else self.camera
+        
+        if not self.is_initialized:
+            self.show_loading("Initializing Renderer...")
+            self.is_initialized = True
+        
+        has_bv = 0
+        bv_center = ti.Vector([0.0, 0.0, 0.0])
+        bv_bounds = ti.Vector([0.0, 0.0, 0.0])
+        bv_shape = 0
+        bv_bbox_color = ti.Vector([0.0, 0.0, 0.0])
+        bv_floor_color = ti.Vector([0.0, 0.0, 0.0])
+        bv_thickness = 0.25
+        bv_bbox_alpha = 1.0
+        bv_floor_alpha = 1.0
+
+        if self.build_volume is not None:
+            has_bv = 1
+            bv_center = self.build_volume.center_val
+            bv_bounds = self.build_volume.bounds_val
+            bv_shape = self.build_volume.shape_id
+            bv_thickness = self.build_volume.line_thickness
+            bv_bbox_alpha = self.build_volume.bbox_alpha
+            bv_floor_alpha = self.build_volume.floor_alpha
+            bv_bbox_color = self.active_theme_bbox
+            bv_floor_color = self.active_theme_floor
+
+        pixel_stride = 1
+        if active_camera.is_moving:
+            pixel_stride = 4
+
+        # 1. Pass 1: Visibility
+        self.render_visibility(active_camera.pos, active_camera.target, self.oob_mode, has_bv, bv_center, bv_bounds, pixel_stride, self.quality[None], self.show_references[None])
+        
+        # 2. Pass 2: Shading
+        self.render_shading(active_camera.pos, active_camera.target, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.active_theme_diffuse, self.active_theme_specular, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None])
+    
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
         return F0 + (1.0 - F0) * ti.pow(1.0 - cos_theta, 5.0)
@@ -1587,12 +1791,18 @@ class Scene:
         if self.is_recording and self.video_manager:
             self.video_manager.write_frame(self.pixels.to_numpy())
 
+        self.gui_scene.set_camera(self.camera.cam)
+        self.gui_scene.ambient_light((0.8, 0.8, 0.8))
+
         if self.particle_vertices is not None:
-            self.gui_scene.set_camera(self.camera.cam)
-            self.gui_scene.ambient_light((0.8, 0.8, 0.8))
             radius = self.point_clouds[0].radius if self.point_clouds else 0.1
             self.gui_scene.particles(self.particle_vertices, radius=radius, per_vertex_color=self.particle_colors)
-            self.canvas.scene(self.gui_scene)
+
+        for fs in self.fluid_systems:
+            r = getattr(fs, 'radius', 0.1)
+            self.gui_scene.particles(fs.pos, radius=r, per_vertex_color=fs.colors, index_count=fs.num_particles[None])
+
+        self.canvas.scene(self.gui_scene)
         
         if self.show_controls:
             gui = self.window.get_gui()
@@ -1609,8 +1819,12 @@ class Scene:
                 if w.button(f"Toggle Overlap (V) [{'ON' if self.show_overlap else 'OFF'}]"): self.show_overlap = not self.show_overlap
                 if w.button("Toggle Lines (L)"): self.show_bbox = not self.show_bbox
                 if w.button("Toggle Plate (P)"): self.show_floor = not self.show_floor
-                if w.button(f"Toggle Refs {'[ON]' if self.show_references[None] else '[OFF]'} (G)"): self.show_references[None] = 1 - self.show_references[None]
+                if w.button(f"Toggle Refs {{'[ON]' if self.show_references[None] else '[OFF]'}} (G)"): self.show_references[None] = 1 - self.show_references[None]
                 
+                if w.button(f"Toggle SDF Cache [{'ON' if self.use_sdf_cache[None] else 'OFF'}]"):
+                    self.use_sdf_cache[None] = 1 - self.use_sdf_cache[None]
+                    if self.use_sdf_cache[None]: self.bake_sdf_grid()
+
                 w.text("Quality")
                 quality_text = "Low"
                 if self.quality[None] == 1: quality_text = "Medium"
@@ -1633,8 +1847,7 @@ class Scene:
                 elif state == 2: state_str = "Reverse"
                 elif state == 3: state_str = "Cut"
                 
-                if w.button(f"State: {state_str}"):
-                    self.slice_state[idx] = (state + 1) % 4
+                if w.button(f"State: {state_str}"): self.slice_state[idx] = (state + 1) % 4
                     
                 vis = self.slice_visuals[idx]
                 show_plane = (vis & 1) != 0
@@ -1645,6 +1858,10 @@ class Scene:
                 
                 if w.checkbox("Show SDF", show_sdf): self.slice_visuals[idx] |= 2
                 else: self.slice_visuals[idx] &= ~2
+
+                show_field = (vis & 4) != 0
+                if w.checkbox("Show Field", show_field): self.slice_visuals[idx] |= 4
+                else: self.slice_visuals[idx] &= ~4
 
                 if show_sdf:
                     self.slice_sdf_density = w.slider_float("Density", self.slice_sdf_density, 0.1 * self.slice_sdf_density_nom, 10* self.slice_sdf_density_nom)
@@ -1677,6 +1894,23 @@ class Scene:
                         self.is_recording = False
                         self.video_manager.make_video(gif=True, mp4=True)
             
+            if self.has_field:
+                fx, fy, fw, fh = layout['field']
+                with gui.sub_window("Field Controls", fx, fy, fw, fh) as w:
+                    is_vol = self.show_field_volumetric[None]
+                    if w.checkbox("Show Volumetric", is_vol):
+                        self.show_field_volumetric[None] = 1
+                    else:
+                        self.show_field_volumetric[None] = 0
+                    
+                    self.field_viz_density[None] = w.slider_float("Viz Density", self.field_viz_density[None], 0.01, 2.0)
+
+                    is_active = self.enable_field_influence[None]
+                    if w.checkbox("Apply to Geometry", is_active):
+                        self.enable_field_influence[None] = 1
+                    else:
+                        self.enable_field_influence[None] = 0
+            
         self.window.show()
 
     def handle_input(self, event):
@@ -1698,7 +1932,11 @@ class Scene:
         # Reduced steps (32 is usually enough for soft shadows)
         for i in range(32):
             if t >= t_max: break
-            d, _ = self.scene_sdf_with_id(ro + rd * t, show_refs)
+            d = 0.0
+            if self.use_sdf_cache[None]:
+                d = self.sample_sdf_grid(ro + rd * t)
+            else:
+                d, _ = self.scene_sdf_with_id(ro + rd * t, show_refs)
             if d < 0.001:
                 res = 0.0
                 break # Early exit
