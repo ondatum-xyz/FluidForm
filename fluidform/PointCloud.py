@@ -4,11 +4,11 @@ from .GeometryObject import GeometryObject, Material
 
 @ti.data_oriented
 class PointCloud(GeometryObject):
-    def __init__(self, max_points, center=(0, 0, 0), theme_color=(1, 1, 1), **kwargs):
+    def __init__(self, max_points, center=(0, 0, 0), theme_color=(1, 1, 1), radius=0.1, **kwargs):
         super().__init__(color=theme_color, **kwargs)
         self.max_points = max_points
         self.center = ti.Vector(center)
-        self.radius = 1.0
+        self.radius = radius
         
         # O(1) Memory Allocation on GPU
         # Positions and Colors stored separately for GPU cache efficiency (SoA)

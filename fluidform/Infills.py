@@ -131,12 +131,16 @@ class GridLattice(Lattice):
     """
     A strut-based lattice composed of an infinite grid of connected rods.
     """
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), grid_type='orthogonal', **kwargs):
         super().__init__(lattice_type='skeletal', **kwargs)
         self.period = period
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
+        
+        self.grid_type_id = 0
+        if grid_type == 'diagonal': self.grid_type_id = 1
+        elif grid_type == 'reinforced': self.grid_type_id = 2
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
@@ -145,14 +149,25 @@ class GridLattice(Lattice):
         p_mapped = self.apply_coords(p_local)
         
         # Domain repetition
-        q = ti.abs(ti.math.fract(p_mapped / self.period + 0.5) - 0.5) * self.period
+        q = (ti.math.fract(p_mapped / self.period + 0.5) - 0.5) * self.period
+        qa = ti.abs(q)
+        
+        dist = 1e10
         
         # Distance to axes (struts)
-        d_x = ti.Vector([q.y, q.z]).norm() - self.thickness
-        d_y = ti.Vector([q.x, q.z]).norm() - self.thickness
-        d_z = ti.Vector([q.x, q.y]).norm() - self.thickness
+        if ti.static(self.grid_type_id == 0 or self.grid_type_id == 2):
+            d_ortho = ti.min(ti.Vector([qa.y, qa.z]).norm(), ti.min(ti.Vector([qa.x, qa.z]).norm(), ti.Vector([qa.x, qa.y]).norm()))
+            dist = ti.min(dist, d_ortho)
         
-        return ti.min(d_x, ti.min(d_y, d_z))
+        # Diagonal struts (Center to Corners)
+        if ti.static(self.grid_type_id == 1 or self.grid_type_id == 2):
+            # Segment from (0,0,0) to (0.5, 0.5, 0.5) * period in folded space
+            corner = ti.Vector([0.5, 0.5, 0.5]) * self.period
+            h = ti.math.clamp(qa.dot(corner) / corner.dot(corner), 0.0, 1.0)
+            d_diag = (qa - corner * h).norm()
+            dist = ti.min(dist, d_diag)
+            
+        return dist - self.thickness
 
 @ti.data_oriented
 class Lidinoid(Lattice):
