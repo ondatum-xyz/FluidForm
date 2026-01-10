@@ -11,7 +11,7 @@ from fluidform.Library import MaterialsLibrary
 def main():
     # 1. Setup Point Cloud Data
     # We create a cloud of points that will define the "density" of our structure
-    max_pts = 50000
+    max_pts = 5
     pc = PointCloud(max_points=max_pts, center=(0, 0, 0))
     
     # Generate a random cluster of points in the center (Gaussian distribution)

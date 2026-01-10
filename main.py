@@ -12,7 +12,7 @@ geo = GeometryObject()
 mat = MaterialsLibrary()
 
 # 1. Sheet-based Gyroid (Solid volume)
-gyroid_sheet = Gyroid(period=16.0, thickness=0.2, lattice_type='sheet')
+gyroid_sheet = Gyroid(period=10.0, thickness=0.25, lattice_type='sheet')
 
 # 2. Skeletal Schwarz P (Thickened surface)
 schwarz_skeletal = SchwarzP(period=12.0, thickness=1.0, lattice_type='skeletal')
@@ -39,17 +39,7 @@ is_compiled = False
 
 while renderer.window.running:
     if not is_compiled:
-        # 1. Show a simple loading screen (fast, no heavy kernel)
-        renderer.canvas.set_background_color((0.1, 0.1, 0.1))
-        gui = renderer.window.get_gui()
-        with gui.sub_window("Loading", 0.4, 0.4, 0.2, 0.1) as w:
-            w.text("Compiling GPU Kernels...")
-        
-        renderer.window.show()
-        
-        # 2. Trigger the compilation by calling the kernel once
-        # This will freeze the window for 5-10 seconds, but the user sees the text above.
-        renderer.render(0.0) 
+        renderer.precompile()
         is_compiled = True
     else:
         # 3. Normal high-speed rendering
