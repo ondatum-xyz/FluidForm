@@ -1,8 +1,10 @@
 colorama==0.4.6
 dill==0.4.0
+-e git+https://github.com/GibbinsJosh/FluidForm.git@5cc171e962746ec92b92ca0664a024b1ee4184b0#egg=fluidform
 markdown-it-py==4.0.0
 mdurl==0.1.2
 numpy==2.2.6
 Pygments==2.19.2
 rich==14.2.0
 taichi==1.7.4
+trimesh==4.11.0
