@@ -38,7 +38,7 @@ box_2 = box_2.subtraction(gyroid_sheet) # Union with skeletal lattice
 box_3 = box_3.subtraction(box_1) # Subtract box_1 from box_3
 box_3 = box_3.subtraction(box_2) # Subtract box_2 from box_3
 
-box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=1) # Add surface roughness
+box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=3) # Add surface roughness
 
 # Add fluid points
 # fluid = 

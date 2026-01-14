@@ -49,6 +49,11 @@ class GeometryObject:
         """Returns the material at point p. Can be overridden for spatially varying materials."""
         return self.material
     
+    @ti.func
+    def sample(self, p: ti.math.vec3) -> ti.f32:
+        """Alias for SDF, providing a consistent interface for sampling fields."""
+        return self.SDF(p)
+
 
     @ti.func
     def quat_inv(self, q):

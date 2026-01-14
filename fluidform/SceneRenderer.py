@@ -220,7 +220,7 @@ class Camera:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Light", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Light", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False):
         
         self.res = res
         self.name = name
@@ -235,9 +235,15 @@ class Scene:
         self.field_obj = field
         self.has_field = field is not None
         
-        self.window = ti.ui.Window(name, res=res, fps_limit=60)
-        self.canvas = self.window.get_canvas()
-        self.gui_scene = self.window.get_scene()
+        self.headless = headless
+        if not self.headless:
+            self.window = ti.ui.Window(name, res=res, vsync=True)
+            self.canvas = self.window.get_canvas()
+            self.gui_scene = self.window.get_scene()
+        else:
+            self.window = None
+            self.canvas = None
+            self.gui_scene = None
 
         self.point_clouds = [obj for obj in self.objects if isinstance(obj, PointCloud)]
         self.fluid_systems = [obj for obj in self.objects if isinstance(obj, FluidSystem)]
@@ -388,6 +394,7 @@ class Scene:
         self.is_initialized = False
         self.is_recording = False
         self.video_manager = None
+        self.lines_data = None
         self.sync_objects_to_gpu()
 
     @ti.kernel
@@ -1371,6 +1378,7 @@ class Scene:
                             hit_ref = False
                             col_ref = ti.Vector([0.0, 0.0, 0.0])
                             
+                            ref_alpha_acc = 0.0
                             reflection_steps = 48 if quality > 1 else 24
                             for step_ref in range(reflection_steps):
                                 p_ref = ro_ref + ref_dir * t_ref
@@ -1381,21 +1389,34 @@ class Scene:
                                 else:
                                     d_ref, obj_id_ref = self.scene_sdf_with_id(p_ref, show_refs)
                                 d_ref = self.apply_slicing(d_ref, p_ref)
-                                if d_ref < 0.001:
-                                    hit_ref = True
+                                
+                                if ti.abs(d_ref) < 0.001:
                                     if self.use_sdf_cache[None]:
                                         _, obj_id_ref = self.scene_sdf_with_id(p_ref, show_refs)
-                                    n_ref = self.get_normal_optimized(p_ref, obj_id_ref)
                                     mat_ref = self.get_object_material(obj_id_ref, p_ref)
-                                    l_dir = self.light_pos_field[0].normalized()
-                                    diff_ref = ti.max(n_ref.dot(l_dir), 0.0)
-                                    col_ref = mat_ref.color * (diff_ref * self.light_intensity_field[0] + 0.1)
-                                    break
-                                t_ref += d_ref
+                                    
+                                    if quality == 2 and mat_ref.alpha < 0.99:
+                                        col_ref += mat_ref.color * mat_ref.alpha * (1.0 - ref_alpha_acc)
+                                        ref_alpha_acc += mat_ref.alpha * (1.0 - ref_alpha_acc)
+                                        if ref_alpha_acc > 0.98:
+                                            hit_ref = True
+                                            break
+                                        t_ref += 0.02
+                                        continue
+                                    else:
+                                        hit_ref = True
+                                        n_ref = self.get_normal_optimized(p_ref, obj_id_ref)
+                                        l_dir = self.light_pos_field[0].normalized()
+                                        diff_ref = ti.max(n_ref.dot(l_dir), 0.0)
+                                        col_opaque = mat_ref.color * (diff_ref * self.light_intensity_field[0] + 0.1)
+                                        col_ref += col_opaque * (1.0 - ref_alpha_acc)
+                                        break
+                                t_ref += ti.max(ti.abs(d_ref), 0.002)
                                 if t_ref > 50.0: break
                             
                             if not hit_ref:
-                                col_ref = self.get_background(ro_ref, ref_dir, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                                bg_ref = self.get_background(ro_ref, ref_dir, bg_color, show_bbox, show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha)
+                                col_ref += bg_ref * (1.0 - ref_alpha_acc)
                             
                             F0 = ti.Vector([0.04, 0.04, 0.04])
                             F0 = ti.math.mix(F0, albedo, mat.metallic)
@@ -1471,7 +1492,7 @@ class Scene:
             d = ti.min(d_slice, ti.min(d_bbox, d_floor))
             
             if d < 0.001:
-                if d_total < t_scene:
+                if d_total < t_scene + 0.002:
                     col = ti.Vector([0.0, 0.0, 0.0])
                     alpha = 0.0
                     if d_slice < d_bbox and d_slice < d_floor:
@@ -1571,7 +1592,7 @@ class Scene:
             bv_floor_color = self.active_theme_floor
 
         pixel_stride = 1
-        if active_camera.is_moving:
+        if active_camera.is_moving and self.quality[None] < 2:
             pixel_stride = 4
 
         # 1. Pass 1: Visibility
@@ -1802,6 +1823,9 @@ class Scene:
             r = getattr(fs, 'radius', 0.1)
             self.gui_scene.particles(fs.pos, radius=r, per_vertex_color=fs.colors, index_count=fs.num_particles[None])
 
+        if self.lines_data and self.lines_data['count'] > 0:
+            self.gui_scene.lines(self.lines_data['vertices'], width=self.lines_data['width'], per_vertex_color=self.lines_data['colors'], vertex_count=self.lines_data['count'] * 2)
+
         self.canvas.scene(self.gui_scene)
         
         if self.show_controls:
@@ -1825,11 +1849,13 @@ class Scene:
                     self.use_sdf_cache[None] = 1 - self.use_sdf_cache[None]
                     if self.use_sdf_cache[None]: self.bake_sdf_grid()
 
-                w.text("Quality")
-                quality_text = "Low"
-                if self.quality[None] == 1: quality_text = "Medium"
-                elif self.quality[None] == 2: quality_text = "High"
-                self.quality[None] = w.slider_int(f"Quality Level [{quality_text}]", self.quality[None], 0, 2)
+                q_val = self.quality[None]
+                q_str = "Low"
+                if q_val == 1: q_str = "Medium"
+                elif q_val == 2: q_str = "High"
+                
+                if w.button(f"Quality: {q_str}"):
+                    self.quality[None] = (self.quality[None] + 1) % 3
                 
                 w.text("Camera")
                 if w.button("Reset Camera (R)"): self.camera.reset_camera()
@@ -1913,6 +1939,9 @@ class Scene:
             
         self.window.show()
 
+    def set_lines(self, vertices, colors, count, width=1.0):
+        self.lines_data = {'vertices': vertices, 'colors': colors, 'count': count, 'width': width}
+
     def handle_input(self, event):
         if event.key == 'b':
             self.oob_mode = (self.oob_mode + 1) % 3
@@ -1933,10 +1962,12 @@ class Scene:
         for i in range(32):
             if t >= t_max: break
             d = 0.0
+            p = ro + rd * t
             if self.use_sdf_cache[None]:
-                d = self.sample_sdf_grid(ro + rd * t)
+                d = self.sample_sdf_grid(p)
             else:
-                d, _ = self.scene_sdf_with_id(ro + rd * t, show_refs)
+                d, _ = self.scene_sdf_with_id(p, show_refs)
+            d = self.apply_slicing(d, p)
             if d < 0.001:
                 res = 0.0
                 break # Early exit
