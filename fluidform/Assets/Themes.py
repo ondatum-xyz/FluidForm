@@ -19,6 +19,13 @@ themes = {
         "bbox_color": [0.8, 0.8, 0.8],
         "slice_in": [1.0, 0.4, 0.1],
         "slice_out": [0.1, 0.4, 1.0],
+        "mesh_core": [0.0, 0.8, 0.4],
+        "mesh_boundary": [0.9, 0.3, 0.1],
+        "mesh_inflation": [
+            [0.1, 0.3, 0.7],
+            [0.2, 0.5, 0.9],
+            [0.4, 0.7, 1.0]
+        ],
         "lights": [
             {'pos': [0.5, 0.8, 0.5], 'color': [1.0, 0.92, 0.83], 'intensity': 3.0, 'type': 'directional'},
             {'pos': [-30.0, 50.0, 30.0], 'color': [0.8, 0.8, 1.0], 'intensity': 2500.0},
@@ -71,6 +78,13 @@ themes = {
         "bbox_color": [0.2, 0.18, 0.15],
         "slice_in": [0.8, 0.3, 0.1],
         "slice_out": [0.1, 0.3, 0.8],
+        "mesh_core": [0.0, 0.8, 0.4],
+        "mesh_boundary": [0.9, 0.3, 0.1],
+        "mesh_inflation": [
+            [0.1, 0.3, 0.7],
+            [0.2, 0.5, 0.9],
+            [0.4, 0.7, 1.0]
+        ],
         "lights": [
             {'pos': [0.5, 0.8, 0.5], 'color': [1.0, 0.9, 0.8], 'intensity': 3.5, 'type': 'directional'},
             {'pos': [-30.0, 50.0, 30.0], 'color': [1.0, 0.95, 0.9], 'intensity': 2500.0},

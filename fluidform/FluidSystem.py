@@ -1,55 +1,6 @@
 import taichi as ti
 from .GeometryObject import GeometryObject, Material
-
-@ti.data_oriented
-class SpatialHash:
-    """O(1) Neighbor Search Acceleration."""
-    def __init__(self, max_points, grid_res, grid_spacing):
-        self.grid_res = ti.Vector(grid_res)
-        self.grid_spacing = grid_spacing
-        self.num_cells = self.grid_res.x * self.grid_res.y * self.grid_res.z
-        
-        self.cell_counts = ti.field(dtype=ti.i32, shape=self.num_cells)
-        self.cell_offsets = ti.field(dtype=ti.i32, shape=self.num_cells)
-        self.particle_ids = ti.field(dtype=ti.i32, shape=max_points)
-        self.particle_cell_ids = ti.field(dtype=ti.i32, shape=max_points)
-
-    @ti.func
-    def get_cell_idx(self, pos):
-        # Clamp coordinates to grid bounds
-        coord = ti.cast(pos / self.grid_spacing, ti.i32)
-        coord = ti.math.clamp(coord, 0, self.grid_res - 1)
-        return coord.x + coord.y * self.grid_res.x + coord.z * self.grid_res.x * self.grid_res.y
-
-    @ti.func
-    def get_flattened_idx(self, coord):
-        return coord.x + coord.y * self.grid_res.x + coord.z * self.grid_res.x * self.grid_res.y
-
-    @ti.kernel
-    def build(self, points: ti.template(), count: ti.i32):
-        self.cell_counts.fill(0)
-        # 1. Count
-        for i in range(count):
-            idx = self.get_cell_idx(points[i])
-            self.particle_cell_ids[i] = idx
-            ti.atomic_add(self.cell_counts[idx], 1)
-        
-        # 2. Prefix Sum (Serial is fast enough for grid < 1M)
-        offset = 0
-        ti.loop_config(serialize=True)
-        for i in range(self.num_cells):
-            self.cell_offsets[i] = offset
-            offset += self.cell_counts[i]
-            
-        # 3. Sort
-        for i in range(count):
-            cell_idx = self.particle_cell_ids[i]
-            dest = ti.atomic_add(self.cell_offsets[cell_idx], 1)
-            self.particle_ids[dest] = i
-            
-        # 4. Restore Offsets for Read
-        for i in range(self.num_cells):
-            self.cell_offsets[i] -= self.cell_counts[i]
+from .SpatialHash import SpatialHash
 
 @ti.data_oriented
 class FluidSystem(GeometryObject):
@@ -149,7 +100,7 @@ class FluidSystem(GeometryObject):
                 for k in ti.static(range(-1, 2)):
                     coord = base_coord + ti.Vector([i, j, k])
                     if (coord >= 0).all() and (coord < self.grid.grid_res).all():
-                        idx = self.grid.get_flattened_idx(coord)
+                        idx = self.grid.get_cell_idx(coord)
                         start = self.grid.cell_offsets[idx]
                         count = self.grid.cell_counts[idx]
                         
