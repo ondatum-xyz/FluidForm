@@ -1,5 +1,6 @@
 import taichi as ti
 import math
+import numpy as np
 from .GeometryObject import GeometryObject
 
 @ti.data_oriented
@@ -64,6 +65,29 @@ class Cylinder(Primitives):
         p_rel = p - self.center
         p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
         d = ti.abs(ti.Vector([ti.Vector([p_local.x, p_local.z]).norm(), p_local.y])) - ti.Vector([self.radius, self.height * 0.5])
+        return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
+
+@ti.data_oriented
+class Pipe(Primitives):
+    def __init__(self, height, radius, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.height = height
+        self.radius = radius
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        
+        r = ti.Vector([p_local.x, p_local.z]).norm()
+        r_mid = self.radius - self.thickness * 0.5
+        d_r = ti.abs(r - r_mid) - self.thickness * 0.5
+        d_y = ti.abs(p_local.y) - self.height * 0.5
+        
+        d = ti.Vector([d_r, d_y])
         return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
 
 @ti.data_oriented
@@ -1057,3 +1081,194 @@ class Sweep(Spline):
                             stack_ptr += 1
             
             self.sdf_field[I] = min_dist
+
+@ti.data_oriented
+class LineSegments(Primitives):
+    def __init__(self, vertices, indices, thickness=0.02, grid_res=128, **kwargs):
+        # Default to unlit/flat shading for minimal overhead
+        if 'diffusivity' not in kwargs: kwargs['diffusivity'] = 0.0
+        if 'emissivity' not in kwargs: kwargs['emissivity'] = 1.0
+        if 'roughness' not in kwargs: kwargs['roughness'] = 1.0
+        if 'metallic' not in kwargs: kwargs['metallic'] = 0.0
+        color = kwargs.get('color', (1.0, 1.0, 1.0))
+        if 'radiance' not in kwargs: kwargs['radiance'] = color
+        
+        super().__init__(**kwargs)
+        self.thickness = thickness
+        
+        self.num_segments = len(indices)
+        self.seg_a = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
+        self.seg_b = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
+        
+        # Convert to numpy for processing
+        verts_np = np.array(vertices, dtype=np.float32)
+        inds_np = np.array(indices, dtype=np.int32)
+        
+        seg_a_np = verts_np[inds_np[:, 0]]
+        seg_b_np = verts_np[inds_np[:, 1]]
+        
+        self.seg_a.from_numpy(seg_a_np)
+        self.seg_b.from_numpy(seg_b_np)
+        
+        # Build BVH
+        self._build_bvh(seg_a_np, seg_b_np)
+        
+        # Setup Grid
+        self._setup_grid(seg_a_np, seg_b_np, grid_res)
+        
+        # Bake
+        self.bake_sdf()
+
+    def _build_bvh(self, seg_a, seg_b):
+        mn = np.minimum(seg_a, seg_b)
+        mx = np.maximum(seg_a, seg_b)
+        
+        items = []
+        for i in range(self.num_segments):
+            items.append((ti.Vector([float(mn[i][0]), float(mn[i][1]), float(mn[i][2])]), 
+                          ti.Vector([float(mx[i][0]), float(mx[i][1]), float(mx[i][2])]), 
+                          i))
+
+        self.bvh_nodes = []
+        
+        def build_recursive(items):
+            if not items: return -1
+            
+            node_min = ti.Vector([1e10, 1e10, 1e10])
+            node_max = ti.Vector([-1e10, -1e10, -1e10])
+            
+            for (mn_i, mx_i, _) in items:
+                for k in range(3):
+                    if mn_i[k] < node_min[k]: node_min[k] = mn_i[k]
+                    if mx_i[k] > node_max[k]: node_max[k] = mx_i[k]
+            
+            if len(items) == 1:
+                self.bvh_nodes.append({
+                    'min': node_min, 'max': node_max, 
+                    'left': -1, 'right': -1, 'seg': items[0][2]
+                })
+                return len(self.bvh_nodes) - 1
+            
+            extent = node_max - node_min
+            axis = 0
+            if extent.y > extent.x and extent.y > extent.z: axis = 1
+            if extent.z > extent.x and extent.z > extent.y: axis = 2
+            
+            items.sort(key=lambda x: (x[0][axis] + x[1][axis]) * 0.5)
+            mid = len(items) // 2
+            
+            curr_idx = len(self.bvh_nodes)
+            self.bvh_nodes.append(None)
+            
+            left_idx = build_recursive(items[:mid])
+            right_idx = build_recursive(items[mid:])
+            
+            self.bvh_nodes[curr_idx] = {
+                'min': node_min, 'max': node_max,
+                'left': left_idx, 'right': right_idx, 'seg': -1
+            }
+            return curr_idx
+
+        build_recursive(items)
+        
+        num_nodes = len(self.bvh_nodes)
+        self.bvh_min = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
+        self.bvh_max = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
+        self.bvh_left = ti.field(dtype=ti.i32, shape=num_nodes)
+        self.bvh_right = ti.field(dtype=ti.i32, shape=num_nodes)
+        self.bvh_seg = ti.field(dtype=ti.i32, shape=num_nodes)
+        
+        np_min = np.zeros((num_nodes, 3), dtype=np.float32)
+        np_max = np.zeros((num_nodes, 3), dtype=np.float32)
+        np_left = np.zeros(num_nodes, dtype=np.int32)
+        np_right = np.zeros(num_nodes, dtype=np.int32)
+        np_seg = np.zeros(num_nodes, dtype=np.int32)
+
+        for i, node in enumerate(self.bvh_nodes):
+            np_min[i] = node['min']
+            np_max[i] = node['max']
+            np_left[i] = node['left']
+            np_right[i] = node['right']
+            np_seg[i] = node['seg']
+
+        self.bvh_min.from_numpy(np_min)
+        self.bvh_max.from_numpy(np_max)
+        self.bvh_left.from_numpy(np_left)
+        self.bvh_right.from_numpy(np_right)
+        self.bvh_seg.from_numpy(np_seg)
+
+    def _setup_grid(self, seg_a, seg_b, res):
+        min_b = np.min(np.minimum(seg_a, seg_b), axis=0)
+        max_b = np.max(np.maximum(seg_a, seg_b), axis=0)
+        
+        padding = self.thickness * 2.0 + 2.0
+        self.grid_min = ti.Vector([min_b[0], min_b[1], min_b[2]]) - padding
+        self.grid_max = ti.Vector([max_b[0], max_b[1], max_b[2]]) + padding
+        self.grid_size = self.grid_max - self.grid_min
+        self.inv_grid_size = ti.Vector([1.0 / self.grid_size[0], 1.0 / self.grid_size[1], 1.0 / self.grid_size[2]])
+        self.grid_res = res
+        
+        self.sdf_field = ti.field(dtype=ti.f32, shape=(res, res, res))
+
+    @ti.kernel
+    def bake_sdf(self):
+        for I in ti.grouped(self.sdf_field):
+            uvw = (I + 0.5) / self.grid_res
+            p = self.grid_min + uvw * self.grid_size
+            min_dist = 1e10
+            stack = ti.Vector([0] * 32)
+            stack_ptr = 1
+            stack[0] = 0
+            while stack_ptr > 0:
+                stack_ptr -= 1
+                node_idx = stack[stack_ptr]
+                mn, mx = self.bvh_min[node_idx], self.bvh_max[node_idx]
+                d_box = 0.0
+                for k in ti.static(range(3)):
+                    d_box += ti.max(0.0, mn[k] - p[k])**2 + ti.max(0.0, p[k] - mx[k])**2
+                if d_box < (min_dist + self.thickness)**2:
+                    seg_idx = self.bvh_seg[node_idx]
+                    if seg_idx != -1:
+                        a, b = self.seg_a[seg_idx], self.seg_b[seg_idx]
+                        pa, ba = p - a, b - a
+                        h = ti.math.clamp(pa.dot(ba) / ba.dot(ba), 0.0, 1.0)
+                        dist = (pa - ba * h).norm() - self.thickness
+                        if dist < min_dist: min_dist = dist
+                    else:
+                        l, r = self.bvh_left[node_idx], self.bvh_right[node_idx]
+                        if r != -1: stack[stack_ptr], stack_ptr = r, stack_ptr + 1
+                        if l != -1: stack[stack_ptr], stack_ptr = l, stack_ptr + 1
+            self.sdf_field[I] = min_dist
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_local = (p - self.grid_min) * self.inv_grid_size * self.grid_res
+        d = 0.0
+        if p_local.x >= 0.5 and p_local.x < self.grid_res - 1.5 and \
+           p_local.y >= 0.5 and p_local.y < self.grid_res - 1.5 and \
+           p_local.z >= 0.5 and p_local.z < self.grid_res - 1.5:
+            base = ti.floor(p_local - 0.5)
+            frac = p_local - 0.5 - base
+            base_i = ti.cast(base, ti.i32)
+            c000 = self.sdf_field[base_i]
+            c100 = self.sdf_field[base_i + ti.Vector([1, 0, 0])]
+            c010 = self.sdf_field[base_i + ti.Vector([0, 1, 0])]
+            c110 = self.sdf_field[base_i + ti.Vector([1, 1, 0])]
+            c001 = self.sdf_field[base_i + ti.Vector([0, 0, 1])]
+            c101 = self.sdf_field[base_i + ti.Vector([1, 0, 1])]
+            c011 = self.sdf_field[base_i + ti.Vector([0, 1, 1])]
+            c111 = self.sdf_field[base_i + ti.Vector([1, 1, 1])]
+            c00 = ti.math.mix(c000, c100, frac.x)
+            c10 = ti.math.mix(c010, c110, frac.x)
+            c01 = ti.math.mix(c001, c101, frac.x)
+            c11 = ti.math.mix(c011, c111, frac.x)
+            c0 = ti.math.mix(c00, c10, frac.y)
+            c1 = ti.math.mix(c01, c11, frac.y)
+            d = ti.math.mix(c0, c1, frac.z)
+        else:
+            center = (self.grid_min + self.grid_max) * 0.5
+            extent = (self.grid_max - self.grid_min) * 0.5
+            q = ti.abs(p - center) - extent
+            dist_box = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm()
+            d = dist_box + 1.0
+        return d

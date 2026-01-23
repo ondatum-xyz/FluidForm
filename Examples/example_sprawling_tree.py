@@ -1,145 +1,170 @@
+import sys
+import os
 import taichi as ti
-import random
+import numpy as np
+import math
 
-from fluidform.Primitives import Spline
+from fluidform.Primitives import LineSegments
 from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.Assets.Library import MaterialsLibrary
-
-# Initialize Geometry and Materials
-mat_lib = MaterialsLibrary()
-
-# Define a custom wood material
-wood_mat = mat_lib.default_grey
-wood_mat.color=ti.Vector([0.55, 0.27, 0.07]) # Saddle Brown
-wood_mat.roughness=0.9
-wood_mat.metallic=0.0
-
-
-# --- Procedural Tree Generation ---
-
-def random_vector_in_cone(direction, angle_rad):
-    """Generates a random vector within a cone around 'direction'."""
-    # Create an orthogonal basis
-    direction = direction.normalized()
-    
-    # Find a vector not parallel to direction
-    helper = ti.Vector([1.0, 0.0, 0.0])
-    if abs(direction.dot(helper)) > 0.9:
-        helper = ti.Vector([0.0, 1.0, 0.0])
-        
-    u = direction.cross(helper).normalized()
-    v = direction.cross(u).normalized()
-    
-    # Random polar coordinates
-    phi = random.uniform(0, 2 * ti.math.pi)
-    r = random.uniform(0, ti.math.tan(angle_rad))
-    
-    # Construct perturbation in local basis
-    perturb = u * (r * ti.math.cos(phi)) + v * (r * ti.math.sin(phi))
-    
-    return (direction + perturb).normalized()
-
-splines = []
-
-def generate_branch(start_pos, direction, length, radius, depth):
-    if depth == 0:
-        return
-
-    # Generate control points for this branch
-    points = []
-    radii = []
-    
-    num_segments = 6
-    curr_pos = start_pos
-    curr_dir = direction.normalized()
-    
-    # Curvature parameters: Tendency to droop (gravity)
-    gravity = ti.Vector([0.0, -0.3, 0.0]) * (4 - depth) 
-    
-    points.append([curr_pos.x, curr_pos.y, curr_pos.z])
-    radii.append(radius)
-    
-    segment_len = length / num_segments
-    
-    for i in range(num_segments):
-        # Perturb direction slightly for organic look (random walk)
-        wiggle = ti.Vector([random.uniform(-0.2, 0.2), random.uniform(-0.1, 0.1), random.uniform(-0.2, 0.2)])
-        curr_dir = (curr_dir + wiggle + gravity * 0.05).normalized()
-        
-        curr_pos += curr_dir * segment_len
-        
-        points.append([curr_pos.x, curr_pos.y, curr_pos.z])
-        # Taper radius
-        r = radius * (1.0 - 0.5 * ((i + 1) / num_segments))
-        radii.append(r)
-
-    # Create Spline
-    # Use lower grid resolution for smaller branches to save memory/time
-    res = 64 if depth > 2 else 32
-    s = Spline(points=points, radii=radii, closed=False, subdivisions=10, grid_res=res, adaptive=True)
-    splines.append(s)
-    
-    # Spawn children
-    num_branches = random.randint(1, 2) if depth > 1 else 1
-    
-    for _ in range(num_branches):
-        # Spread out
-        spread_angle = 1.0 # radians, ~60 degrees
-        new_dir = random_vector_in_cone(curr_dir, spread_angle)
-        
-        # Ensure it's not pointing back too much
-        if new_dir.dot(curr_dir) < 0.2:
-            new_dir = (new_dir + curr_dir).normalized()
-            
-        # Flatten out for sprawling look (dampen Y for side branches)
-        if depth <= 3:
-            new_dir.y *= 0.3
-            new_dir = new_dir.normalized()
-            
-        new_len = length * random.uniform(0.6, 0.8)
-        new_rad = radii[-1] * random.uniform(0.7, 0.9) # Start from end radius
-        
-        generate_branch(curr_pos, new_dir, new_len, new_rad, depth - 1)
-
-# Seed for reproducibility
-random.seed(12345)
-
-print("Generating Tree...")
-# Root Trunk
-root_start = ti.Vector([0.0, 0.0, 0.0])
-root_dir = ti.Vector([0.0, 1.0, 0.0])
-generate_branch(root_start, root_dir, length=20.0, radius=3.0, depth=4)
-
-print(f"Generated {len(splines)} branch segments.")
-
-# Combine all splines into a single tree object
-tree = splines[0]
-tree.material = wood_mat
-for i in range(1, len(splines)):
-    splines[i].material = wood_mat
-    tree.union(splines[i], 1.2)
-
-
-# Define Build Volume
-bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[80.0, 60.0, 80.0], shape='box')
-
+from fluidform.GeometryObject import Material
 
 def main():
+    mat_lib = MaterialsLibrary()
+    
+    # Define local emerald material
+    emerald = Material(
+        color=ti.Vector([0.1, 0.7, 0.3]),
+        alpha=0.6,
+        metallic=0.0,
+        roughness=0.1,
+        ior=1.5,
+        diffusivity=0.2,
+        emissivity=0.0,
+        radiance=ti.Vector([0.0, 0.0, 0.0])
+    )
+
+    # Dictionary to store segments by level: level -> list of (start_pos, end_pos)
+    segments_by_level = {}
+
+
+
+    # --- Fractal Generation Parameters ---
+    max_depth = 10
+    trunk_length = 15.0
+    trunk_thickness = 1.5
+    length_decay = 0.75
+    thickness_decay = 0.7
+    branch_angle = np.radians(25)
+    
+    # Dictionary to store segments by level: level -> list of (start_pos, end_pos)
+    segments_by_level = {}
+
+    def rotation_matrix(axis, theta):
+        """
+        Return the rotation matrix associated with counterclockwise rotation about
+        the given axis by theta radians.
+        """
+        axis = axis / np.sqrt(np.dot(axis, axis))
+        a = np.cos(theta / 2.0)
+        b, c, d = -axis * np.sin(theta / 2.0)
+        aa, bb, cc, dd = a * a, b * b, c * c, d * d
+        bc, ad, ac, ab, bd, cd = b * c, a * d, a * c, a * b, b * d, c * d
+        return np.array([[aa + bb - cc - dd, 2 * (bc - ad), 2 * (bd + ac)],
+                         [2 * (bc + ad), aa + cc - bb - dd, 2 * (cd - ab)],
+                         [2 * (bd - ac), 2 * (cd + ab), aa + dd - bb - cc]])
+
+    def generate_tree(start, direction, length, thickness, level):
+        if level >= max_depth:
+            return
+
+        end = start + direction * length
+
+        # Store segment
+        if level not in segments_by_level:
+            segments_by_level[level] = []
+        segments_by_level[level].append((start, end))
+
+        # Calculate coordinate frame for branching
+        # Arbitrary up vector to define a local frame
+        up = np.array([0.0, 1.0, 0.0])
+        if abs(np.dot(direction, up)) > 0.9:
+            up = np.array([0.0, 0.0, 1.0])
+        
+        right = np.cross(direction, up)
+        right /= np.linalg.norm(right)
+        
+        # Symmetric Branching
+        # Generate N branches distributed radially
+        num_branches = 3 if level < 2 else 2
+        
+        # Offset start for children to blend better (overlap)
+        child_start = end - direction * (thickness * 0.5)
+        
+        new_len = length * length_decay
+        new_thick = thickness * thickness_decay
+        
+        for i in range(num_branches):
+            # Rotate around 'right' to pitch out
+            rot = rotation_matrix(right, branch_angle)
+            
+            # Rotate around 'direction' to distribute radially
+            # Add a phase shift based on level to avoid planar look if num_branches=2
+            phase = np.pi / 2.0 if num_branches == 2 else 0.0
+            angle_offset = (i / num_branches) * 2 * np.pi + phase
+            twist = rotation_matrix(direction, angle_offset)
+            
+            new_dir = np.dot(twist, np.dot(rot, direction))
+            
+            generate_tree(child_start, new_dir, new_len, new_thick, level + 1)
+
+    print("Generating Symmetric Fractal Tree...")
+    start_pos = np.array([0.0, 0.0, 0.0])
+    start_dir = np.array([0.0, 1.0, 0.0])
+    generate_tree(start_pos, start_dir, trunk_length, trunk_thickness, 0)
+
+    # --- Create Scene Objects ---
+    scene_objects = []
+    
+    print("Baking SDFs for each level...")
+    for level in sorted(segments_by_level.keys()):
+        segs = segments_by_level[level]
+        
+        vertices = []
+        indices = []
+        idx_counter = 0
+        
+        for start, end in segs:
+            vertices.append(start)
+            vertices.append(end)
+            indices.append([idx_counter, idx_counter + 1])
+            idx_counter += 2
+            
+        # Calculate thickness for this level
+        # Clamp minimum thickness to avoid aliasing artifacts on the grid
+        thickness = max(trunk_thickness * (thickness_decay ** level), 0.12)
+        
+        # Create LineSegments object
+        # We use a higher grid resolution for finer branches to ensure they don't disappear
+        res = 128
+        if level >= 4: res = 256
+        if level >= 7: res = 384
+        
+        lines_obj = LineSegments(vertices=vertices, indices=indices, thickness=thickness, grid_res=res)
+        
+        # All one material: Emerald
+        lines_obj.material = emerald
+        
+        # Make leaves slightly emissive for a magical look
+        if level == max_depth - 1:
+            lines_obj.material.emissivity = 0.2
+            lines_obj.material.radiance = ti.Vector([0.0, 0.3, 0.1])
+
+        scene_objects.append(lines_obj)
+
+    print(f"Tree generated with {len(scene_objects)} layers.")
+
+    # --- Setup Scene ---
+    bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[60.0, 60.0, 60.0])
+    
     renderer = Scene(
-        name="Sprawling Tree Example", 
-        res=(1280, 720), 
-        build_volume=bv, 
+        name="Fractal Tree Example",
+        res=(1280, 720),
+        build_volume=bv,
         show_controls=True,
-        theme="Dark",
-        objects=[tree]
+        objects=scene_objects,
+        theme="Classic"
     )
     
-    renderer.camera.cam.position(0, 40, 90)
+    renderer.camera.cam.position(0, 40, 80)
     renderer.camera.cam.lookat(0, 20, 0)
+    
+    # Lighting
+    renderer.set_sun_lighting(direction=(0.5, 0.8, 0.5), intensity=2.0)
     
     while renderer.window.running:
         renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render(0.0)
+        renderer.render()
         renderer.show()
 
 if __name__ == "__main__":

@@ -7,6 +7,8 @@ from .PointCloud import PointCloud
 from .Field import PointCloudField
 from .FluidSystem import FluidSystem
 
+ti.init(arch=ti.gpu, offline_cache=True)
+
 ObjectData = ti.types.struct(
     type_id=ti.i32,
     center=ti.math.vec3,
@@ -20,6 +22,27 @@ ObjectData = ti.types.struct(
     aux_params=ti.math.vec4,
     aux_center=ti.math.vec3,
     aux_orientation=ti.math.vec4
+)
+
+BVHNodeStruct = ti.types.struct(
+    min=ti.math.vec3,
+    max=ti.math.vec3,
+    left=ti.i32,
+    right=ti.i32,
+    obj_id=ti.i32
+)
+
+LightStruct = ti.types.struct(
+    pos=ti.math.vec3,
+    color=ti.math.vec3,
+    intensity=ti.f32,
+    type=ti.i32
+)
+
+SliceStruct = ti.types.struct(
+    data=ti.math.vec4,
+    state=ti.i32,
+    visuals=ti.i32
 )
 
 @ti.data_oriented
@@ -220,7 +243,7 @@ class Camera:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Light", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False):
         
         self.res = res
         self.name = name
@@ -259,11 +282,7 @@ class Scene:
         self.root_idx = ti.field(dtype=ti.i32, shape=())
         
         self.max_bvh_nodes = self.max_objects * 2
-        self.bvh_min = ti.Vector.field(3, dtype=ti.f32, shape=self.max_bvh_nodes)
-        self.bvh_max = ti.Vector.field(3, dtype=ti.f32, shape=self.max_bvh_nodes)
-        self.bvh_left = ti.field(dtype=ti.i32, shape=self.max_bvh_nodes)
-        self.bvh_right = ti.field(dtype=ti.i32, shape=self.max_bvh_nodes)
-        self.bvh_obj_id = ti.field(dtype=ti.i32, shape=self.max_bvh_nodes)
+        self.bvh_nodes = BVHNodeStruct.field(shape=self.max_bvh_nodes)
 
         # BVH construction moved into Scene
         self.nodes = []
@@ -302,10 +321,7 @@ class Scene:
         
         # --- Lighting Setup ---
         self.num_lights = 3
-        self.light_pos_field = ti.Vector.field(3, dtype=ti.f32, shape=self.num_lights)
-        self.light_color_field = ti.Vector.field(3, dtype=ti.f32, shape=self.num_lights)
-        self.light_intensity_field = ti.field(dtype=ti.f32, shape=self.num_lights)
-        self.light_type_field = ti.field(dtype=ti.i32, shape=self.num_lights) # 0: Point, 1: Directional
+        self.lights = LightStruct.field(shape=self.num_lights)
         
         # Default initialization to prevent AttributeError if theme is missing
         self.active_theme_bg = ti.Vector([0.0, 0.0, 0.0])
@@ -326,11 +342,11 @@ class Scene:
         if lights is not None:
             for i, light in enumerate(lights):
                 if i < self.num_lights:
-                    self.light_pos_field[i] = light['pos']
-                    self.light_color_field[i] = light['color']
-                    self.light_intensity_field[i] = light.get('intensity', 1.0)
+                    self.lights[i].pos = light['pos']
+                    self.lights[i].color = light['color']
+                    self.lights[i].intensity = light.get('intensity', 1.0)
                     l_type = light.get('type', 'point')
-                    self.light_type_field[i] = 1 if l_type == 'directional' else 0
+                    self.lights[i].type = 1 if l_type == 'directional' else 0
 
         self.pixels = ti.Vector.field(3, dtype=ti.f32, shape=res)
         
@@ -344,37 +360,57 @@ class Scene:
             
         # --- Slicing Setup ---
         self.num_slices = 6
-        self.slice_data = ti.Vector.field(4, dtype=ti.f32, shape=self.num_slices) # nx, ny, nz, pos
-        self.slice_state = ti.field(dtype=ti.i32, shape=self.num_slices) # 0: Off, 1: Cut, 2: Flip
-        self.slice_visuals = ti.field(dtype=ti.i32, shape=self.num_slices) # Bit 0: Plane, Bit 1: SDF
+        self.slices = SliceStruct.field(shape=self.num_slices)
         
         self.slice_sdf_density = 10.0
 
-        bbox_max = 50.0
-        b_y = 50.0
-        self.default_slice_pos = 0.0
+        # --- Auto-fit slicing bounds ---
+        scene_min_y = -10.0
+        scene_max_y = 10.0
+        has_bounds = False
+        
+        # 1. Get bounds from objects via BVH root
+        if self.num_bvh_nodes > 0 and self.root_idx[None] != -1:
+            root_node = self.temp_nodes[self.root_idx[None]]
+            scene_min_y = root_node['min'].y
+            scene_max_y = root_node['max'].y
+            has_bounds = True
+
+        # 2. Get bounds from BuildVolume and merge with object bounds
         if self.build_volume:
-            b = self.build_volume.bounds_val
-            c = self.build_volume.center_val
-            bbox_max = max(b[0], b[1], b[2])
-            b_y = b[1]
-            self.default_slice_pos = c.y - b.y
+            bv_min_y = self.build_volume.center_val.y - self.build_volume.bounds_val.y
+            bv_max_y = self.build_volume.center_val.y + self.build_volume.bounds_val.y
+            if has_bounds:
+                scene_min_y = min(scene_min_y, bv_min_y)
+                scene_max_y = max(scene_max_y, bv_max_y)
+            else: # No objects, just use build volume
+                scene_min_y = bv_min_y
+                scene_max_y = bv_max_y
+            has_bounds = True
+
+        # 3. Set slider parameters based on combined scene bounds
+        self.default_slice_pos = scene_min_y
+        self.slice_height_max = scene_max_y - scene_min_y
+        
+        if not has_bounds or self.slice_height_max <= 0:
+            self.default_slice_pos = 0.0
+            self.slice_height_max = 50.0
             
-        self.slice_sdf_density_nom = 60.0 / bbox_max
-        self.slice_height_max = b_y
-        
-        # --- SDF Caching & Spatial Partitioning ---
-        self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
-        self.use_sdf_cache[None] = 0
-        self.grid_res = ti.Vector([128, 128, 128])
-        self.sdf_grid = ti.field(dtype=ti.f32, shape=self.grid_res)
-        
         self.grid_bounds_min = ti.Vector([-50.0, -50.0, -50.0])
         self.grid_bounds_max = ti.Vector([50.0, 50.0, 50.0])
         if self.build_volume:
              self.grid_bounds_min = self.build_volume.center_val - self.build_volume.bounds_val
              self.grid_bounds_max = self.build_volume.center_val + self.build_volume.bounds_val
         self.grid_size = self.grid_bounds_max - self.grid_bounds_min
+        
+        bbox_max = max(self.grid_size.to_numpy()) if self.grid_size.norm() > 0 else 50.0
+        self.slice_sdf_density_nom = 60.0 / bbox_max
+        
+        # --- SDF Caching & Spatial Partitioning ---
+        self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
+        self.use_sdf_cache[None] = 0
+        self.grid_res = ti.Vector([128, 128, 128])
+        self.sdf_grid = ti.field(dtype=ti.f32, shape=self.grid_res)
         
         # --- Volumetric Field Visualization ---
         self.show_field_volumetric = ti.field(dtype=ti.i32, shape=())
@@ -386,9 +422,9 @@ class Scene:
 
         # Initialize slices
         for i in range(self.num_slices):
-            self.slice_data[i] = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
-            self.slice_state[i] = 0
-            self.slice_visuals[i] = 1 # Show Plane by default
+            self.slices[i].data = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
+            self.slices[i].state = 0
+            self.slices[i].visuals = 1 # Show Plane by default
             
         self.selected_slice = 0
         self.is_initialized = False
@@ -529,6 +565,9 @@ class Scene:
                 elif aux_name == 'Neovius':
                     self.obj_buffer[i].aux_type_id = 8
                     self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
+                elif aux_name == 'Pipe':
+                    self.obj_buffer[i].aux_type_id = 14
+                    self.obj_buffer[i].aux_params = ti.Vector([aux.height, aux.radius, aux.thickness, 0.0])
             
             name = obj.__class__.__name__
             if name == 'Box':
@@ -558,6 +597,9 @@ class Scene:
             elif name == 'Neovius':
                 self.obj_buffer[i].type_id = 8
                 self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
+            elif name == 'Pipe':
+                self.obj_buffer[i].type_id = 14
+                self.obj_buffer[i].params = ti.Vector([obj.height, obj.radius, obj.thickness, 0.0])
             else:
                 # Default or fallback
                 self.obj_buffer[i].type_id = -1
@@ -611,11 +653,11 @@ class Scene:
         # Flatten to Taichi fields
         self.num_bvh_nodes = len(self.temp_nodes)
         for i, node in enumerate(self.temp_nodes):
-            self.bvh_min[i] = node['min']
-            self.bvh_max[i] = node['max']
-            self.bvh_left[i] = node['left']
-            self.bvh_right[i] = node['right']
-            self.bvh_obj_id[i] = node['id']
+            self.bvh_nodes[i].min = node['min']
+            self.bvh_nodes[i].max = node['max']
+            self.bvh_nodes[i].left = node['left']
+            self.bvh_nodes[i].right = node['right']
+            self.bvh_nodes[i].obj_id = node['id']
 
     def _build_bvh_recursive(self, items):
         if not items:
@@ -668,11 +710,11 @@ class Scene:
             self.active_theme_specular = ti.Vector(t.get('specular', [1.0, 1.0, 1.0]))
             
             for i, light in enumerate(t['lights']):
-                self.light_pos_field[i] = light['pos']
-                self.light_color_field[i] = light['color']
-                self.light_intensity_field[i] = light['intensity']
+                self.lights[i].pos = light['pos']
+                self.lights[i].color = light['color']
+                self.lights[i].intensity = light['intensity']
                 l_type = light.get('type', 'point')
-                self.light_type_field[i] = 1 if l_type == 'directional' else 0
+                self.lights[i].type = 1 if l_type == 'directional' else 0
 
     def set_sun_lighting(self, direction=(-0.5, 0.8, 0.5), color=(1.0, 0.92, 0.85), intensity=4.5):
         """
@@ -682,22 +724,22 @@ class Scene:
         Light 2 becomes a Ground Bounce.
         """
         # Light 0: Sun
-        self.light_pos_field[0] = ti.Vector(direction).normalized()
-        self.light_color_field[0] = ti.Vector(color)
-        self.light_intensity_field[0] = intensity
-        self.light_type_field[0] = 1 # Directional
+        self.lights[0].pos = ti.Vector(direction).normalized()
+        self.lights[0].color = ti.Vector(color)
+        self.lights[0].intensity = intensity
+        self.lights[0].type = 1 # Directional
         
         # Light 1: Sky Fill (Cool Blue)
-        self.light_pos_field[1] = ti.Vector([0.0, 100.0, 0.0])
-        self.light_color_field[1] = ti.Vector([0.2, 0.5, 0.9])
-        self.light_intensity_field[1] = 1.2
-        self.light_type_field[1] = 0 # Point
+        self.lights[1].pos = ti.Vector([0.0, 100.0, 0.0])
+        self.lights[1].color = ti.Vector([0.2, 0.5, 0.9])
+        self.lights[1].intensity = 1.2
+        self.lights[1].type = 0 # Point
         
         # Light 2: Ground Bounce (Warm Earth)
-        self.light_pos_field[2] = ti.Vector([0.0, -50.0, 0.0])
-        self.light_color_field[2] = ti.Vector([0.7, 0.5, 0.3])
-        self.light_intensity_field[2] = 0.8
-        self.light_type_field[2] = 0 # Point
+        self.lights[2].pos = ti.Vector([0.0, -50.0, 0.0])
+        self.lights[2].color = ti.Vector([0.7, 0.5, 0.3])
+        self.lights[2].intensity = 0.8
+        self.lights[2].type = 0 # Point
 
     def is_mouse_over_ui(self, mouse_pos):
         if not self.show_controls:
@@ -984,6 +1026,16 @@ class Scene:
                 if l_type < 0.5: d_val = ti.abs(val) - thickness
                 else: d_val = val - thickness
             dist = 0.25 * d_val / freq
+        elif type_id == 14: # Pipe
+            height = params.x
+            radius = params.y
+            thickness = params.z
+            r = ti.Vector([p_local.x, p_local.z]).norm()
+            r_mid = radius - thickness * 0.5
+            d_r = ti.abs(r - r_mid) - thickness * 0.5
+            d_y = ti.abs(p_local.y) - height * 0.5
+            d_vec = ti.Vector([d_r, d_y])
+            dist = ti.min(ti.max(d_vec.x, d_vec.y), 0.0) + ti.Vector([ti.max(d_vec.x, 0.0), ti.max(d_vec.y, 0.0)]).norm()
 
         return dist
 
@@ -1048,9 +1100,9 @@ class Scene:
     @ti.func
     def apply_slicing(self, d, p):
         for i in range(self.num_slices):
-            state = self.slice_state[i]
+            state = self.slices[i].state
             if state != 0:
-                plane = self.slice_data[i]
+                plane = self.slices[i].data
                 n = ti.Vector([plane.x, plane.y, plane.z])
                 dist = plane.w
                 
@@ -1070,10 +1122,15 @@ class Scene:
         # Optimization: Parallel computation hint (Taichi compiler often unrolls this)
         k = ti.Matrix([[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]])
         
-        d0 = self.apply_slicing(self.get_object_sdf(obj_idx, p + ti.Vector([k[0,0], k[0,1], k[0,2]]) * h), p)
-        d1 = self.apply_slicing(self.get_object_sdf(obj_idx, p + ti.Vector([k[1,0], k[1,1], k[1,2]]) * h), p)
-        d2 = self.apply_slicing(self.get_object_sdf(obj_idx, p + ti.Vector([k[2,0], k[2,1], k[2,2]]) * h), p)
-        d3 = self.apply_slicing(self.get_object_sdf(obj_idx, p + ti.Vector([k[3,0], k[3,1], k[3,2]]) * h), p)
+        p0 = p + ti.Vector([k[0,0], k[0,1], k[0,2]]) * h
+        p1 = p + ti.Vector([k[1,0], k[1,1], k[1,2]]) * h
+        p2 = p + ti.Vector([k[2,0], k[2,1], k[2,2]]) * h
+        p3 = p + ti.Vector([k[3,0], k[3,1], k[3,2]]) * h
+
+        d0 = self.apply_slicing(self.get_object_sdf(obj_idx, p0), p0)
+        d1 = self.apply_slicing(self.get_object_sdf(obj_idx, p1), p1)
+        d2 = self.apply_slicing(self.get_object_sdf(obj_idx, p2), p2)
+        d3 = self.apply_slicing(self.get_object_sdf(obj_idx, p3), p3)
         
         n = ti.Vector([k[0,0], k[0,1], k[0,2]]) * d0 + \
             ti.Vector([k[1,0], k[1,1], k[1,2]]) * d1 + \
@@ -1114,8 +1171,8 @@ class Scene:
         if self.num_bvh_nodes > 0:
             root = self.root_idx[None]
             if root != -1:
-                mn = ti.min(mn, self.bvh_min[root])
-                mx = ti.max(mx, self.bvh_max[root])
+                mn = ti.min(mn, self.bvh_nodes[root].min)
+                mx = ti.max(mx, self.bvh_nodes[root].max)
                 found = 1
         
         if found == 0:
@@ -1279,12 +1336,12 @@ class Scene:
                     # Light Loop
                     for l_idx in range(self.num_lights):
                         shadow = 1.0
-                        if quality > 0 and self.light_type_field[l_idx] == 1:
-                            l_dir = self.light_pos_field[l_idx].normalized()
+                        if quality > 0 and self.lights[l_idx].type == 1:
+                            l_dir = self.lights[l_idx].pos.normalized()
                             # Shadow Ray optimization: 16-32 steps max
                             shadow = self.calc_soft_shadow_optimized(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs)
                         
-                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, mat.metallic, mat.roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
+                        diff, spec = self.calculate_lighting(p, n, view_dir, albedo, mat.metallic, mat.roughness, self.lights[l_idx].pos, self.lights[l_idx].color, self.lights[l_idx].intensity, self.lights[l_idx].type)
                         diffuse_acc += diff * shadow
                         specular_acc += spec * shadow
                     
@@ -1339,10 +1396,10 @@ class Scene:
                                 spec_acc_out = ti.Vector([0.0, 0.0, 0.0])
                                 for l_idx in range(self.num_lights):
                                     shadow_out = 1.0
-                                    if self.light_type_field[l_idx] == 1:
-                                        l_dir = self.light_pos_field[l_idx].normalized()
+                                    if self.lights[l_idx].type == 1:
+                                        l_dir = self.lights[l_idx].pos.normalized()
                                         shadow_out = self.calc_soft_shadow_optimized(p_out + n_out * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs)
-                                    diff, spec = self.calculate_lighting(p_out, n_out, -rd_out, albedo_out, mat_out.metallic, mat_out.roughness, self.light_pos_field[l_idx], self.light_color_field[l_idx], self.light_intensity_field[l_idx], self.light_type_field[l_idx])
+                                    diff, spec = self.calculate_lighting(p_out, n_out, -rd_out, albedo_out, mat_out.metallic, mat_out.roughness, self.lights[l_idx].pos, self.lights[l_idx].color, self.lights[l_idx].intensity, self.lights[l_idx].type)
                                     diff_acc_out += diff * shadow_out
                                     spec_acc_out += spec * shadow_out
                                 
@@ -1406,9 +1463,9 @@ class Scene:
                                     else:
                                         hit_ref = True
                                         n_ref = self.get_normal_optimized(p_ref, obj_id_ref)
-                                        l_dir = self.light_pos_field[0].normalized()
+                                        l_dir = self.lights[0].pos.normalized()
                                         diff_ref = ti.max(n_ref.dot(l_dir), 0.0)
-                                        col_opaque = mat_ref.color * (diff_ref * self.light_intensity_field[0] + 0.1)
+                                        col_opaque = mat_ref.color * (diff_ref * self.lights[0].intensity + 0.1)
                                         col_ref += col_opaque * (1.0 - ref_alpha_acc)
                                         break
                                 t_ref += ti.max(ti.abs(d_ref), 0.002)
@@ -1475,8 +1532,8 @@ class Scene:
             # Slice Plane Visualization
             slice_hit_idx = -1
             for s_i in range(self.num_slices):
-                if self.slice_state[s_i] != 0 and (self.slice_visuals[s_i] & 7):
-                    plane = self.slice_data[s_i]
+                if self.slices[s_i].state != 0 and (self.slices[s_i].visuals & 7):
+                    plane = self.slices[s_i].data
                     n = ti.Vector([plane.x, plane.y, plane.z])
                     pos = plane.w
                     d_p = ti.abs(p.dot(n) - pos) - 0.005
@@ -1498,7 +1555,7 @@ class Scene:
                     if d_slice < d_bbox and d_slice < d_floor:
                         rendered_field = 0
                         if ti.static(self.has_field):
-                            if (self.slice_visuals[slice_hit_idx] & 4) != 0:
+                            if (self.slices[slice_hit_idx].visuals & 4) != 0:
                                 rendered_field = 1
                                 val = self.field_obj.sample(p)
                                 # Heatmap: Blue (0) -> Green (1) -> Red (2)
@@ -1511,7 +1568,7 @@ class Scene:
                                 else:
                                     col = ti.math.mix(c_mid, c_high, t_val - 1.0)
                                 alpha = 0.8
-                        if rendered_field == 0 and (self.slice_visuals[slice_hit_idx] & 2) != 0:
+                        if rendered_field == 0 and (self.slices[slice_hit_idx].visuals & 2) != 0:
                             sdf_val, _ = self.scene_sdf_with_id(p, show_refs)
                             dist = sdf_val * slice_sdf_density
                             line_dist = ti.abs(dist - ti.floor(dist + 0.5))
@@ -1708,15 +1765,15 @@ class Scene:
         
         # --- Sun Visualization ---
         # If Light 0 is directional (Sun), render it in the sky
-        if self.light_type_field[0] == 1:
-            sun_dir = self.light_pos_field[0].normalized()
+        if self.lights[0].type == 1:
+            sun_dir = self.lights[0].pos.normalized()
             sun_dot = rd.dot(sun_dir)
             
             if sun_dot > 0.9985: # Sun Disk
-                bg_color = self.light_color_field[0] * 5.0
+                bg_color = self.lights[0].color * 5.0
             elif sun_dot > 0.98: # Sun Glow
                 glow = (sun_dot - 0.98) / (0.9985 - 0.98)
-                bg_color += self.light_color_field[0] * glow * 0.5
+                bg_color += self.lights[0].color * glow * 0.5
             
         # Check Floor/BBox intersection
         if has_bv and (show_bbox or show_floor):
@@ -1867,46 +1924,46 @@ class Scene:
                 self.selected_slice = w.slider_int("Slice Index", self.selected_slice, 0, self.num_slices - 1)
                 idx = self.selected_slice
                 
-                state = self.slice_state[idx]
+                state = self.slices[idx].state
                 state_str = "Off"
                 if state == 1: state_str = "Normal"
                 elif state == 2: state_str = "Reverse"
                 elif state == 3: state_str = "Cut"
                 
-                if w.button(f"State: {state_str}"): self.slice_state[idx] = (state + 1) % 4
+                if w.button(f"State: {state_str}"): self.slices[idx].state = (state + 1) % 4
                     
-                vis = self.slice_visuals[idx]
+                vis = self.slices[idx].visuals
                 show_plane = (vis & 1) != 0
                 show_sdf = (vis & 2) != 0
                 
-                if w.checkbox("Show Plane", show_plane): self.slice_visuals[idx] |= 1
-                else: self.slice_visuals[idx] &= ~1
+                if w.checkbox("Show Plane", show_plane): self.slices[idx].visuals |= 1
+                else: self.slices[idx].visuals &= ~1
                 
-                if w.checkbox("Show SDF", show_sdf): self.slice_visuals[idx] |= 2
-                else: self.slice_visuals[idx] &= ~2
+                if w.checkbox("Show SDF", show_sdf): self.slices[idx].visuals |= 2
+                else: self.slices[idx].visuals &= ~2
 
                 show_field = (vis & 4) != 0
-                if w.checkbox("Show Field", show_field): self.slice_visuals[idx] |= 4
-                else: self.slice_visuals[idx] &= ~4
+                if w.checkbox("Show Field", show_field): self.slices[idx].visuals |= 4
+                else: self.slices[idx].visuals &= ~4
 
                 if show_sdf:
                     self.slice_sdf_density = w.slider_float("Density", self.slice_sdf_density, 0.1 * self.slice_sdf_density_nom, 10* self.slice_sdf_density_nom)
                 
-                pos = self.slice_data[idx].w
+                pos = self.slices[idx].data.w
                 new_pos = w.slider_float("Position", pos, self.default_slice_pos - 10.0, self.default_slice_pos + self.slice_height_max)
 
                 w.text("Normal Direction")
-                nx = w.slider_float("X", self.slice_data[idx].x, -1.0, 1.0)
-                ny = w.slider_float("Y", self.slice_data[idx].y, -1.0, 1.0)
-                nz = w.slider_float("Z", self.slice_data[idx].z, -1.0, 1.0)
+                nx = w.slider_float("X", self.slices[idx].data.x, -1.0, 1.0)
+                ny = w.slider_float("Y", self.slices[idx].data.y, -1.0, 1.0)
+                nz = w.slider_float("Z", self.slices[idx].data.z, -1.0, 1.0)
                 
                 n = ti.Vector([nx, ny, nz])
                 if n.norm_sqr() > 0.001: n = n.normalized()
-                self.slice_data[idx] = ti.Vector([n.x, n.y, n.z, new_pos])
+                self.slices[idx].data = ti.Vector([n.x, n.y, n.z, new_pos])
                 
                 if w.button("Reset Slice"):
-                    self.slice_data[idx] = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
-                    self.slice_state[idx] = 0
+                    self.slices[idx].data = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
+                    self.slices[idx].state = 0
             
             # Capture / Video Window
             vx, vy, vw, vh = layout['capture']
