@@ -92,7 +92,7 @@ class MaterialsLibrary:
             color=ti.Vector([0.9, 0.9, 0.9]),
             alpha=1.0,
             metallic=0.0,
-            roughness=0.0,
+            roughness=1.0,
             ior=1.45
         )
         
