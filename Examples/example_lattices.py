@@ -1,9 +1,4 @@
-import sys
-import os
 import taichi as ti
-
-# Add the parent directory to the Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fluidform.Infills import Gyroid, SchwarzP, SchwarzD, GridLattice
 from fluidform.Primitives import Box, Cylinder, Sphere
@@ -78,24 +73,24 @@ bv = BuildVolume(center=[0.0, 20.0, 0.0], size=[80.0, 60.0, 80.0], shape='box')
 
 all_objects = [obj_1, obj_2, obj_3, obj_4, obj_5, obj_6, obj_7, obj_8]
 
-def main():
-    renderer = Scene(
-        name="Lattice Showcase", 
-        res=(1280, 720), 
-        build_volume=bv, 
-        show_controls=True,
-        objects=all_objects
-    )
-    
-    renderer.camera.cam.position(0, 60, 80)
-    renderer.camera.cam.lookat(0, 0, 0)
-    
-    renderer.set_sun_lighting(direction=(0.5, 0.8, 0.5), intensity=3.0)
-    
-    while renderer.window.running:
-        renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render(0.0)
-        renderer.show()
+renderer = Scene(
+    name="Lattice Showcase", 
+    res=(1280, 720), 
+    build_volume=bv, 
+    show_controls=True,
+    objects=all_objects
+)
 
-if __name__ == "__main__":
-    main()
+# Boilerplate for the execution loop
+# --- Setup ---
+is_compiled = False
+
+while renderer.window.running:
+    if not is_compiled:
+        renderer.precompile()
+        is_compiled = True
+    else:
+        # 3. Normal high-speed rendering
+        renderer.camera.update(renderer.window, renderer.handle_input)
+        renderer.render()
+        renderer.show()

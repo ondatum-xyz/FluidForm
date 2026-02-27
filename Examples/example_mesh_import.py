@@ -1,26 +1,20 @@
 import taichi as ti
 import os
-import sys
 
 from fluidform.SceneRenderer import Scene, Camera, BuildVolume
 from fluidform.MeshObject import MeshObject
 from fluidform.GeometryObject import Material
 from fluidform.MarchingCubes import MarchingCubes
 
-# Initialize Taichi
-ti.init(arch=ti.gpu, offline_cache=True)
+# 1. Configuration
+stl_filename = "Examples/Models/Stanford_Bunny_sample.stl"
+mf_filename = "Examples/Models/torus_proc.3mf"
 
-def main():
-    # 1. Configuration
-    stl_filename = "Examples/Models/Stanford_Bunny_sample.stl"
-    mf_filename = "Examples/Models/torus_proc.3mf"
-    
-    # Check if the STL file exists
-    if not os.path.exists(stl_filename):
-        print(f"Error: '{stl_filename}' not found.")
-        print("Please download the Stanford Bunny STL and place it in this directory.")
-        return
-
+# Check if the STL file exists
+if not os.path.exists(stl_filename):
+    print(f"Error: '{stl_filename}' not found.")
+    print("Please download the Stanford Bunny STL and place it in this directory.")
+else:
     print(f"Loading and Voxelizing {stl_filename}...")
     print("This converts the explicit mesh triangles into an Implicit SDF Grid.")
 
@@ -61,24 +55,26 @@ def main():
     print("  [ESC] Quit")
     print("------------------------------------------------")
 
-    # Compile kernels
-    scene.precompile()
+    # Boilerplate for the execution loop
+    # --- Setup ---
+    is_compiled = False
 
-    # 5. Render Loop
     while scene.window.running:
-        # Handle Input
-        if scene.window.get_event(ti.ui.PRESS):
-            if scene.window.event.key == ti.ui.ESCAPE:
-                scene.window.running = False
-            elif scene.window.event.key == 'e':
-                # Demonstrate the Marching Cubes export
-                output_file = "bunny_implicit_export.stl"
-                MarchingCubes.export_sdf_to_stl(scene, output_file, resolution=128)
+        if not is_compiled:
+            scene.precompile()
+            is_compiled = True
+        else:
+            # Handle Input
+            if scene.window.get_event(ti.ui.PRESS):
+                if scene.window.event.key == ti.ui.ESCAPE:
+                    scene.window.running = False
+                elif scene.window.event.key == 'e':
+                    # Demonstrate the Marching Cubes export
+                    output_file = "bunny_implicit_export.stl"
+                    MarchingCubes.export_sdf_to_stl(scene, output_file, resolution=128)
 
-        # Update Camera & Render
-        scene.camera.update(scene.window)
-        scene.render()
-        scene.show()
+            # Update Camera & Render
+            scene.camera.update(scene.window, scene.handle_input)
+            scene.render()
+            scene.show()
 
-if __name__ == "__main__":
-    main()

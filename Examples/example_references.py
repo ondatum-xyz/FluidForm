@@ -32,10 +32,17 @@ renderer = Scene(
     show_controls=True,
     objects=all_objects
 )
-renderer.set_sun_lighting(direction=(0.5, 0.8, 0.5), intensity=3.0)
 
+# Boilerplate for the execution loop
+# --- Setup ---
+is_compiled = False
 
 while renderer.window.running:
-    renderer.camera.update(renderer.window, renderer.handle_input)
-    renderer.render(0.0)
-    renderer.show()
+    if not is_compiled:
+        renderer.precompile()
+        is_compiled = True
+    else:
+        # 3. Normal high-speed rendering
+        renderer.camera.update(renderer.window, renderer.handle_input)
+        renderer.render()
+        renderer.show()
