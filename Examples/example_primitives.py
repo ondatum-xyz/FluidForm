@@ -1,9 +1,4 @@
-import sys
-import os
 import taichi as ti
-
-# Add the parent directory to the Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fluidform.GeometryObject import GeometryObject
 from fluidform.Primitives import Box, Sphere, Torus, Cylinder, Cone, Helix, Pyramid, Polyhedron, Capsule
@@ -60,27 +55,25 @@ capsule.material = mat_lib.matte_white
 # Define Build Volume
 bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[60.0, 50.0, 60.0], shape='box')
 
-def main():
-    # Initialize Scene
-    renderer = Scene(
-        name="Primitives Showcase", 
-        res=(1280, 720),
-        build_volume=bv, 
-        show_controls=True,
-        objects=[sphere, box, torus, cylinder, cone, helix, pyramid, poly, capsule]
-    )
-    
-    # Position Camera to see everything
-    renderer.camera.cam.position(0, 40, 60)
-    renderer.camera.cam.lookat(0, 0, 0)
-    
-    while renderer.window.running:
-        # Handle Input
-        renderer.camera.update(renderer.window, renderer.handle_input)
-        
-        # Render
-        renderer.render(0.0)
-        renderer.show()
+# Initialize Scene
+renderer = Scene(
+    name="Primitives Showcase", 
+    res=(1280, 720),
+    build_volume=bv, 
+    show_controls=True,
+    objects=[sphere, box, torus, cylinder, cone, helix, pyramid, poly, capsule]
+)
 
-if __name__ == "__main__":
-    main()
+# Boilerplate for the execution loop
+# --- Setup ---
+is_compiled = False
+
+while renderer.window.running:
+    if not is_compiled:
+        renderer.precompile()
+        is_compiled = True
+    else:
+        # 3. Normal high-speed rendering
+        renderer.camera.update(renderer.window, renderer.handle_input)
+        renderer.render()
+        renderer.show()

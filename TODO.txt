@@ -1,0 +1,101 @@
+FluidForm – Improvement Roadmap
+================================
+Legend: [ ] pending  [x] done  [-] in progress
+
+--------------------------------------------------------------------------------
+HIGH PRIORITY
+--------------------------------------------------------------------------------
+
+FLUID / PARTICLE VISUALISATION
+  [ ] Wire up FluidSystem into Scene — pass fluid as an argument like objects[]
+  [ ] Render fluid particles as metaballs (SDF union of spheres, smoothstep blend)
+  [ ] Interactive fluid controls in GUI: add particle, reset, pause/step
+  [ ] Fluid–obstacle coupling: sample scene SDF in FluidSystem.step() for collisions
+  [ ] Add fluid example in main.py (water in a gyroid lattice cup)
+
+CONTROLS FREEZE
+  [x] GUI freezes when mouse over the control/slicing/capture menu — moved to separate tkinter OS window (ControlsWindow.py).
+
+IMPROVED EXAMPLES
+  [ ] Work through the example files to identify the best examples
+  [ ] Reduce the number of examples to highlight basic functionality and visually or technically impressive examples.
+  [ ] Divide examples into these catagories in thew folder strucutre.
+  [ ] Overall reduce and clean up the number of examples.
+
+ADAPTIVE GEOMETRY
+  [ ] Adaptive LOD for lattice infills — coarser SDF far from camera, fine near camera
+  [ ] Adaptive hit threshold in render_visibility: tighter epsilon near camera (d < 0.001 * d_total * pixel_radius)
+  [ ] Adaptive BVH rebuild — dirty flag when objects move, avoid full rebuild each frame
+
+EXAMPLES REFRESH
+  [ ] Clean up main.py into a minimal showcase scene
+  [ ] Add an examples/ folder with individual demo scripts:
+        examples/gyroid_box.py       — single gyroid-infilled box
+        examples/schwarz_lattice.py  — skeletal Schwarz P structure
+        examples/boolean_ops.py      — intersection / subtraction / union demo
+        examples/fluid_sim.py        — fluid in a container
+        examples/multi_material.py   — glass + metal + ceramic
+  [ ] Add a README quickstart showing how to run each example
+
+--------------------------------------------------------------------------------
+MEDIUM PRIORITY
+--------------------------------------------------------------------------------
+
+RENDERING IMPROVEMENTS
+  [ ] SSAO (Screen-Space Ambient Occlusion) — sample hemisphere in render_shading
+  [ ] Image-Based Lighting (IBL) — load an HDRI and sample for env specular/diffuse
+  [ ] Temporal Anti-Aliasing (TAA) — accumulate frames when camera is still
+  [ ] Depth of Field — thin-lens model using vis_depth G-buffer
+  [ ] Implement oob_mode clipping in render_visibility GPU kernel
+        (parameter is passed but never used inside the kernel body)
+
+GEOMETRY ADDITIONS
+  [ ] Smooth boolean blend radius per object pair (smooth_union, smooth_subtraction)
+  [ ] Displacement map support — sample a texture/field to offset surface normals
+  [ ] Additional TPMS types: FischerKoch, SplitP, Gyroid-Shell
+  [ ] SDF tiling / instancing — repeat objects in a grid without N copies in BVH
+  [ ] Pipe network builder — connect Pipe primitives at joints automatically
+
+EXPORT / SLICING
+  [ ] STL export resolution control exposed via API (default voxel size argument)
+  [ ] Multi-material STL export — separate mesh per material
+  [ ] Slice-to-PNG export — render cross-section images for layer-by-layer review
+  [ ] STEP / BREP export investigation (via external lib like CadQuery)
+
+--------------------------------------------------------------------------------
+LOWER PRIORITY
+--------------------------------------------------------------------------------
+
+SCENE MANAGEMENT
+  [ ] Scene serialisation to JSON — save/load object list, materials, camera pose
+  [ ] Undo/redo stack for interactive sessions
+  [ ] Live material editor — tweak albedo/roughness/metallic sliders at runtime
+  [ ] Object picker — click pixel → identify hit object_id → highlight in GUI
+
+COMPLETE EXISTING STUBS
+  [ ] Vozelizer.py — finish voxelisation → SDF pipeline (currently orphaned)
+  [ ] Field.py — expose field influence strength in GUI slider
+  [ ] FluidSystem particle→SDF export for printing (freeze a fluid shape)
+
+TECHNICAL DEBT
+  [ ] Delete fluidform/SceneRenderer_Optimizations_Implementation.py (superseded)
+  [ ] Delete fluidform/SceneRenderer_Optimization_Guide.md (superseded)
+  [ ] Delete fluidform/SceneRenderer_Performance_Analysis.md (superseded)
+  [ ] Remove unused "SceneRenderer copy.py" artefact
+  [ ] Add type annotations to GeometryObject public API
+  [ ] Write at least smoke-test unit tests (SDF value checks for Box, Sphere, Gyroid)
+
+--------------------------------------------------------------------------------
+DONE (reference)
+--------------------------------------------------------------------------------
+
+  [x] BVH GPU traversal — stack-based O(log N) SDF evaluation
+  [x] Over-relaxation in sphere tracing (ω = 1.2 when d > 1.0)
+  [x] Shadow optimisation — BVH in calc_soft_shadow_optimized, min step size
+  [x] Metal reflection multi-light fix — calculate_lighting for all lights on hit
+  [x] Reflection back-face normal fix — flip n_ref when n_ref·view_ref < 0
+  [x] Quality=0 metal/glass fix — Fresnel ambient + alpha blend for cheap path
+  [x] Camera clipping fix — removed t_exit hard boundary; increased AABB padding
+  [x] FPS counter + 60 FPS frame limiter
+  [x] Pixel stride fix — quality=2 gets stride during motion too
+  [x] Precompile verbose status — step descriptions + elapsed times in GUI & console

@@ -1,10 +1,5 @@
-import sys
-import os
 import taichi as ti
 import numpy as np
-
-# Add the parent directory to the Python path
-sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fluidform.PointCloud import PointCloud
 from fluidform.SceneRenderer import Scene, BuildVolume
@@ -73,27 +68,29 @@ pc.load_from_numpy(pts, cols)
 bv = BuildVolume(center=[0.0, 0.0, 0.0], size=[100.0, 40.0, 100.0], shape='box')
 bv.bbox_alpha = 0.05 # Subtle bounding box
 
-def main():
-    renderer = Scene(
-        name="PointCloud Galaxy", 
-        res=(1280, 720), 
-        build_volume=bv, 
-        show_controls=True,
-        theme="Dark",
-        objects=[pc]
-    )
-    
-    renderer.camera.cam.position(0, 60, 90)
-    renderer.camera.cam.lookat(0, 0, 0)
-    
-    # Customize scene for space look
-    renderer.show_floor = False
-    renderer.active_theme_bg = ti.Vector([0.01, 0.01, 0.03]) 
-    
-    while renderer.window.running:
-        renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render(0.0)
-        renderer.show()
+renderer = Scene(
+    name="PointCloud Galaxy", 
+    res=(1280, 720), 
+    build_volume=bv, 
+    show_controls=True,
+    theme="Dark",
+    objects=[pc]
+)
 
-if __name__ == "__main__":
-    main()
+# Customize scene for space look
+renderer.show_floor = False
+renderer.active_theme_bg = ti.Vector([0.01, 0.01, 0.03]) 
+
+# Boilerplate for the execution loop
+# --- Setup ---
+is_compiled = False
+
+while renderer.window.running:
+    if not is_compiled:
+        renderer.precompile()
+        is_compiled = True
+    else:
+        # 3. Normal high-speed rendering
+        renderer.camera.update(renderer.window, renderer.handle_input)
+        renderer.render()
+        renderer.show()

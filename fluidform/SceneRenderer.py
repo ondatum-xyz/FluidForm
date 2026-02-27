@@ -1,5 +1,6 @@
 import taichi as ti
 import numpy as np
+import time as _time
 from .GeometryObject import Material
 from .References import References
 from .Assets.Themes import themes
@@ -73,6 +74,7 @@ class Camera:
         self.last_mouse_pos = None
         self.mouse_over_ui_callback = None
         self.is_moving = False
+        self.is_over_ui = False  # True while mouse hovers over any GUI panel
 
     def update(self, window, event_callback=None):
         """
@@ -97,14 +99,17 @@ class Camera:
         curr_mouse_pos = window.get_cursor_pos()
         if curr_mouse_pos is None:
             self.last_mouse_pos = None
+            self.is_over_ui = False
             if self.orbit_mode:
                 self._orbit(0.001, 0.0)
             return
             
         # Check if mouse is over UI (prevent camera movement)
         if self.mouse_over_ui_callback is not None and self.mouse_over_ui_callback(curr_mouse_pos):
+            self.is_over_ui = True
             self.last_mouse_pos = None
             return
+        self.is_over_ui = False
         
         # Check if the mouse is within the window bounds
         if self.orbit_mode:
@@ -260,7 +265,7 @@ class Scene:
         
         self.headless = headless
         if not self.headless:
-            self.window = ti.ui.Window(name, res=res, vsync=True)
+            self.window = ti.ui.Window(name, res=res, vsync=False)
             self.canvas = self.window.get_canvas()
             self.gui_scene = self.window.get_scene()
         else:
@@ -275,6 +280,7 @@ class Scene:
         self._prepare_point_clouds()
         
         self.show_controls = show_controls
+        self._controls_window = None  # Set by _open_controls_window() after full init
         
         self.max_objects = 128
         self.obj_buffer = ObjectData.field(shape=(self.max_objects,))
@@ -300,7 +306,11 @@ class Scene:
         self.show_references[None] = 1 # Default to shown
         
         self.quality = ti.field(dtype=ti.i32, shape=())
-        self.quality[None] = 2 # Default to High
+        self.quality[None] = 1  # Default to Medium
+
+        self._fps = 0.0
+        self._last_frame_time = _time.perf_counter()
+        self.target_fps = 60  # Set to 0 to disable the cap
         
         if camera is None:
             if self.build_volume:
@@ -433,12 +443,15 @@ class Scene:
         self.lines_data = None
         self.sync_objects_to_gpu()
 
+        if self.show_controls and not self.headless:
+            self._open_controls_window()
+
     @ti.kernel
     def bake_sdf_grid(self):
         for I in ti.grouped(self.sdf_grid):
             uvw = ti.cast(I, ti.f32) / (ti.cast(self.grid_res, ti.f32) - 1.0)
             pos = self.grid_bounds_min + uvw * self.grid_size
-            dist, _ = self.scene_sdf_with_id(pos, 0) 
+            dist, _ = self.scene_sdf_with_id_bvh(pos, 0)
             self.sdf_grid[I] = dist
 
     @ti.func
@@ -489,22 +502,6 @@ class Scene:
             q = ti.abs(p - center) - extent
             d = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + 0.1
         return d
-
-    def _get_layout(self):
-        # Dynamic layout calculation
-        # Arranges windows in a row at the top with consistent spacing
-        gap = 0.01
-        y_top = 0.025
-        w_std = 0.25
-        
-        layout = {
-            'controls': (gap, y_top, w_std, 0.45),
-            'slicing': (gap + w_std + gap, y_top, w_std, 0.25),
-            'capture': (gap + 2 * (w_std + gap), y_top, w_std, 0.15)
-        }
-        if self.has_field:
-            layout['field'] = (gap + 3 * (w_std + gap), y_top, w_std, 0.20)
-        return layout
 
     def sync_objects_to_gpu(self):
         self.num_objects[None] = min(len(self.objects), self.max_objects)
@@ -694,8 +691,20 @@ class Scene:
         self.temp_nodes[curr_idx] = {'min': b_min, 'max': b_max, 'left': left_child, 'right': right_child, 'id': -1}
         return curr_idx
 
+    def _open_controls_window(self):
+        """Create (or recreate) the controls window."""
+        from .ControlsWindow import ControlsWindow
+        if self._controls_window and self._controls_window.alive:
+            return
+        self._controls_window = ControlsWindow(self)
+
     def set_control_window(self, visible=True):
         self.show_controls = visible
+        if visible and not self.headless:
+            self._open_controls_window()
+        elif not visible and self._controls_window:
+            self._controls_window.close()
+            self._controls_window = None
         
     def set_theme(self, theme_name):
         if theme_name in self.themes:
@@ -742,42 +751,32 @@ class Scene:
         self.lights[2].type = 0 # Point
 
     def is_mouse_over_ui(self, mouse_pos):
-        if not self.show_controls:
-            return False
-        
-        mx, my = mouse_pos
-        # Taichi GUI mouse coordinates are bottom-left (0,0) to top-right (1,1)
-        # Sub-window coordinates are typically top-left relative
-        my_from_top = 1.0 - my
-        
-        layout = self._get_layout()
-        
-        # Check all windows in layout
-        for name, (x, y, w, h) in layout.items():
-            # Only check visible windows (Video/Capture might be conditional, but here we check all defined)
-            # Note: Capture window is always drawn if show_controls is True in current logic
-            if (x <= mx <= x + w) and (y <= my_from_top <= y + h):
-                return True
-            
+        if self._controls_window and self._controls_window.alive:
+             # Check if mouse is within the controls window rect
+             return self._controls_window.contains(mouse_pos[0], mouse_pos[1])
         return False
 
-    def show_loading(self, message="Loading...", progress=None):
+    def show_loading(self, message="Loading...", progress=None, detail=None, elapsed=None):
         self.canvas.set_background_color((0.1, 0.1, 0.1))
         gui = self.window.get_gui()
-        
+
         # Center the loading window
-        w_w, w_h = 0.5, 0.2
+        w_w, w_h = 0.5, 0.28
         w_x, w_y = (1.0 - w_w) / 2, (1.0 - w_h) / 2
-        
+
         with gui.sub_window("System Status", w_x, w_y, w_w, w_h) as w:
             w.text(message)
+            if detail:
+                w.text(detail)
+            if elapsed is not None:
+                w.text(f"Elapsed: {elapsed:.1f}s")
             if progress is not None:
                 # Visual Progress Bar
                 bar_len = 25
                 filled = int(progress * bar_len)
                 bar = "[" + "=" * filled + " " * (bar_len - filled) + "]"
                 w.text(f"{bar} {int(progress * 100)}%")
-        
+
         self.window.show()
 
     def precompile(self):
@@ -808,17 +807,43 @@ class Scene:
             bv_bbox_color = self.active_theme_bbox
             bv_floor_color = self.active_theme_floor
 
-        pixel_stride = 1 
+        pixel_stride = 1
+        import time
+        t_total = time.time()
 
         # Step 1: Visibility
-        self.show_loading("Compiling Visibility Kernel...", 0.1)
+        self.show_loading(
+            "Compiling Visibility Kernel (1/2)",
+            progress=0.05,
+            detail="Ray marching, BVH traversal, G-buffer write"
+        )
+        print("[FluidForm] Compiling Visibility Kernel (1/2)...", flush=True)
+        t1 = time.time()
         self.render_visibility(active_camera.pos, active_camera.target, self.oob_mode, has_bv, bv_center, bv_bounds, pixel_stride, self.quality[None], self.show_references[None])
-        
+        t1_elapsed = time.time() - t1
+        print(f"[FluidForm] Visibility Kernel ready  ({t1_elapsed:.1f}s)", flush=True)
+
         # Step 2: Shading
-        self.show_loading("Compiling Shading Kernel...", 0.5)
+        self.show_loading(
+            "Compiling Shading Kernel (2/2)  —  largest kernel",
+            progress=0.5,
+            detail="PBR lighting, reflections, glass, shadows (may take 1-3 min)",
+            elapsed=time.time() - t_total
+        )
+        print("[FluidForm] Compiling Shading Kernel (2/2) — PBR, reflections, glass... (may take 1-3 min)", flush=True)
+        t2 = time.time()
         self.render_shading(active_camera.pos, active_camera.target, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.active_theme_diffuse, self.active_theme_specular, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None])
-        
-        self.show_loading("Compilation Complete!", 1.0)
+        t2_elapsed = time.time() - t2
+        t_all = time.time() - t_total
+        print(f"[FluidForm] Shading Kernel ready  ({t2_elapsed:.1f}s)", flush=True)
+        print(f"[FluidForm] All kernels compiled in {t_all:.1f}s total", flush=True)
+
+        self.show_loading(
+            "Compilation Complete!",
+            progress=1.0,
+            detail=f"Visibility: {t1_elapsed:.1f}s  |  Shading: {t2_elapsed:.1f}s",
+            elapsed=t_all
+        )
         self.is_initialized = True
 
     @ti.func
@@ -1140,6 +1165,65 @@ class Scene:
         return n.normalized()
 
     @ti.func
+    def point_to_aabb_distance(self, p: ti.math.vec3, box_min: ti.math.vec3, box_max: ti.math.vec3) -> ti.f32:
+        """Distance from point p to the surface of an AABB (0 if inside)."""
+        dx = ti.max(box_min.x - p.x, p.x - box_max.x, 0.0)
+        dy = ti.max(box_min.y - p.y, p.y - box_max.y, 0.0)
+        dz = ti.max(box_min.z - p.z, p.z - box_max.z, 0.0)
+        return ti.sqrt(dx * dx + dy * dy + dz * dz)
+
+    @ti.func
+    def scene_sdf_with_id_bvh(self, p: ti.math.vec3, show_refs: ti.i32):
+        """
+        BVH-accelerated SDF evaluation using stack-based iterative traversal.
+        Reduces SDF evaluations from O(N) to O(log N) for well-separated objects.
+        Falls back to linear scan when BVH is not built.
+        """
+        min_dist = 1e10
+        target_id = -1
+
+        if self.num_bvh_nodes == 0:
+            min_dist, target_id = self.scene_sdf_with_id(p, show_refs)
+        else:
+            # Fixed-size stack (depth 16 handles up to 2^15 objects; max_objects=128 needs ~7)
+            stack = ti.Vector([0] * 16, dt=ti.i32)
+            stack_ptr = 0
+            stack[0] = self.root_idx[None]
+
+            while stack_ptr >= 0:
+                node_idx = stack[stack_ptr]
+                stack_ptr -= 1
+
+                if node_idx == -1:
+                    continue
+
+                node = self.bvh_nodes[node_idx]
+
+                # Cull subtree: if the closest point on the AABB is already farther
+                # than our current best distance, no geometry inside can be closer.
+                if self.point_to_aabb_distance(p, node.min, node.max) >= min_dist:
+                    continue
+
+                if node.obj_id != -1:
+                    # Leaf node: evaluate this object's full SDF
+                    obj = self.obj_buffer[node.obj_id]
+                    if show_refs or obj.is_ref == 0:
+                        d = self.get_object_sdf(node.obj_id, p)
+                        if d < min_dist:
+                            min_dist = d
+                            target_id = node.obj_id
+                else:
+                    # Internal node: push children for traversal
+                    if node.right != -1 and stack_ptr < 15:
+                        stack_ptr += 1
+                        stack[stack_ptr] = node.right
+                    if node.left != -1 and stack_ptr < 15:
+                        stack_ptr += 1
+                        stack[stack_ptr] = node.left
+
+        return min_dist, target_id
+
+    @ti.func
     def intersect_aabb(self, ro, rd, box_min, box_max):
         t_min = -1e10
         t_max = 1e10
@@ -1179,7 +1263,7 @@ class Scene:
             mn = ti.Vector([-100.0, -100.0, -100.0])
             mx = ti.Vector([100.0, 100.0, 100.0])
             
-        return mn - 5.0, mx + 5.0
+        return mn - 20.0, mx + 20.0
 
     @ti.func
     def render_field_volume(self, ro, rd, t_max):
@@ -1253,10 +1337,13 @@ class Scene:
                 up = right.cross(fwd)
                 rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
 
-                # Optimization: Limit steps based on movement
+                # Limit steps based on quality and movement
+                # Must initialise before conditional branches (Taichi requirement)
                 max_steps = 128
-                if pixel_stride > 1: max_steps = 64 # Faster when moving
-                elif quality == 2: max_steps = 256
+                if pixel_stride > 1:
+                    max_steps = 64   # Motion: reduced steps; stride covers gaps spatially
+                elif quality == 2:
+                    max_steps = 200
 
                 scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
                 t_enter, t_exit = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
@@ -1272,18 +1359,24 @@ class Scene:
                         if self.use_sdf_cache[None]:
                             d = self.sample_sdf_grid(p)
                         else:
-                            d, obj_id = self.scene_sdf_with_id(p, show_refs)
+                            d, obj_id = self.scene_sdf_with_id_bvh(p, show_refs)
                         d = self.apply_slicing(d, p)
-                        
+
                         if d < 0.001:
                             if self.use_sdf_cache[None]:
-                                _, hit_id = self.scene_sdf_with_id(p, show_refs)
+                                _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs)
                             else:
                                 hit_id = obj_id
                             break
-                        
+
+                        # Standard sphere tracing: step exactly d units.
+                        # Over-relaxation was removed — boolean ops and periodic
+                        # implicit functions (gyroid, Schwarz P) produce pseudo-SDFs
+                        # whose values overestimate true surface distance by 2-3x.
+                        # Multiplying an overestimate by 1.2 routinely skips over
+                        # thin lattice walls (~0.5 units), causing close-range clipping.
                         d_total += d
-                        if d_total > t_exit or d_total > 5000.0: break
+                        if d_total > 5000.0: break
                 
                 # Write to G-Buffer
                 self.vis_id[i, j] = hit_id
@@ -1336,10 +1429,13 @@ class Scene:
                     # Light Loop
                     for l_idx in range(self.num_lights):
                         shadow = 1.0
-                        if quality > 0 and self.lights[l_idx].type == 1:
+                        if self.lights[l_idx].type == 1:
                             l_dir = self.lights[l_idx].pos.normalized()
-                            # Shadow Ray optimization: 16-32 steps max
-                            shadow = self.calc_soft_shadow_optimized(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs)
+                            if quality > 0:
+                                shadow = self.calc_soft_shadow_optimized(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs)
+                            else:
+                                # Quality=0: fast binary shadow for the sun gives clear object separation
+                                shadow = self.calc_hard_shadow_q0(p + n * 0.01, l_dir, 0.02, 50.0, show_refs)
                         
                         diff, spec = self.calculate_lighting(p, n, view_dir, albedo, mat.metallic, mat.roughness, self.lights[l_idx].pos, self.lights[l_idx].color, self.lights[l_idx].intensity, self.lights[l_idx].type)
                         diffuse_acc += diff * shadow
@@ -1359,7 +1455,7 @@ class Scene:
                             if self.use_sdf_cache[None]:
                                 d_in = self.sample_sdf_grid(p_curr)
                             else:
-                                d_in, _ = self.scene_sdf_with_id(p_curr, show_refs)
+                                d_in, _ = self.scene_sdf_with_id_bvh(p_curr, show_refs)
                             d_in = self.apply_slicing(d_in, p_curr)
                             if d_in > -0.001: break
                             t_in -= d_in
@@ -1380,12 +1476,12 @@ class Scene:
                             if self.use_sdf_cache[None]:
                                 d_out = self.sample_sdf_grid(p_out)
                             else:
-                                d_out, obj_id_out = self.scene_sdf_with_id(p_out, show_refs)
+                                d_out, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
                             d_out = self.apply_slicing(d_out, p_out)
-                            
+
                             if d_out < 0.001:
                                 if self.use_sdf_cache[None]:
-                                    _, obj_id_out = self.scene_sdf_with_id(p_out, show_refs)
+                                    _, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
                                 hit_behind = True
                                 mat_out = self.get_object_material(obj_id_out, p_out)
                                 n_out = self.get_normal_optimized(p_out, obj_id_out)
@@ -1444,12 +1540,12 @@ class Scene:
                                 if self.use_sdf_cache[None]:
                                     d_ref = self.sample_sdf_grid(p_ref)
                                 else:
-                                    d_ref, obj_id_ref = self.scene_sdf_with_id(p_ref, show_refs)
+                                    d_ref, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
                                 d_ref = self.apply_slicing(d_ref, p_ref)
-                                
+
                                 if ti.abs(d_ref) < 0.001:
                                     if self.use_sdf_cache[None]:
-                                        _, obj_id_ref = self.scene_sdf_with_id(p_ref, show_refs)
+                                        _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
                                     mat_ref = self.get_object_material(obj_id_ref, p_ref)
                                     
                                     if quality == 2 and mat_ref.alpha < 0.99:
@@ -1463,9 +1559,25 @@ class Scene:
                                     else:
                                         hit_ref = True
                                         n_ref = self.get_normal_optimized(p_ref, obj_id_ref)
-                                        l_dir = self.lights[0].pos.normalized()
-                                        diff_ref = ti.max(n_ref.dot(l_dir), 0.0)
-                                        col_opaque = mat_ref.color * (diff_ref * self.lights[0].intensity + 0.1)
+                                        view_ref = (-ref_dir).normalized()
+                                        # CSG inner walls have inverted normals — ensure facing the reflection ray
+                                        if n_ref.dot(view_ref) < 0.0:
+                                            n_ref = -n_ref
+                                        albedo_ref = mat_ref.color
+                                        diff_ref_acc = ti.Vector([0.0, 0.0, 0.0])
+                                        spec_ref_acc = ti.Vector([0.0, 0.0, 0.0])
+                                        for l_idx in range(self.num_lights):
+                                            d_r, s_r = self.calculate_lighting(
+                                                p_ref, n_ref, view_ref, albedo_ref,
+                                                mat_ref.metallic, mat_ref.roughness,
+                                                self.lights[l_idx].pos, self.lights[l_idx].color,
+                                                self.lights[l_idx].intensity, self.lights[l_idx].type
+                                            )
+                                            diff_ref_acc += d_r
+                                            spec_ref_acc += s_r
+                                        col_opaque = (diff_ref_acc * theme_diffuse
+                                                      + spec_ref_acc * theme_specular
+                                                      + albedo_ref * 0.1)
                                         col_ref += col_opaque * (1.0 - ref_alpha_acc)
                                         break
                                 t_ref += ti.max(ti.abs(d_ref), 0.002)
@@ -1483,7 +1595,14 @@ class Scene:
                             specular_ambient = col_ref * F_env
                             scene_color = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient + specular_ambient + emission
                         else:
-                            scene_color = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + emission
+                            # Quality=0: cheap Fresnel ambient (metals look correct) + alpha blend (glass is transparent)
+                            F0_q = ti.math.mix(ti.Vector([0.04, 0.04, 0.04]), albedo, mat.metallic)
+                            F_env_q = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0_q)
+                            kD_env_q = (ti.Vector([1.0, 1.0, 1.0]) - F_env_q) * (1.0 - mat.metallic)
+                            ambient_q = bg_color * albedo * 0.08 * kD_env_q
+                            specular_ambient_q = bg_color * F_env_q * 0.35
+                            lit_col = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient_q + specular_ambient_q + emission
+                            scene_color = lit_col * mat.alpha + bg_color * (1.0 - mat.alpha)
 
                 # 3.5 Volumetric Field Overlay
                 vol_col, vol_alpha = self.render_field_volume(ro, rd, t_scene)
@@ -1569,7 +1688,7 @@ class Scene:
                                     col = ti.math.mix(c_mid, c_high, t_val - 1.0)
                                 alpha = 0.8
                         if rendered_field == 0 and (self.slices[slice_hit_idx].visuals & 2) != 0:
-                            sdf_val, _ = self.scene_sdf_with_id(p, show_refs)
+                            sdf_val, _ = self.scene_sdf_with_id_bvh(p, show_refs)
                             dist = sdf_val * slice_sdf_density
                             line_dist = ti.abs(dist - ti.floor(dist + 0.5))
                             is_line = 1.0 - ti.math.smoothstep(0.0, 0.1, line_dist)
@@ -1609,16 +1728,31 @@ class Scene:
     def calc_soft_shadow_optimized(self, ro, rd, t_min, t_max, k, show_refs: ti.i32):
         res = 1.0
         t = t_min
-        # Reduced steps (32 is usually enough for soft shadows)
         for i in range(32):
             if t >= t_max: break
-            d, _ = self.scene_sdf_with_id(ro + rd * t, show_refs)
+            if res < 0.001: break  # Fully occluded — early exit
+            d, _ = self.scene_sdf_with_id_bvh(ro + rd * t, show_refs)
             if d < 0.001:
                 res = 0.0
-                break # Early exit
+                break
             res = ti.min(res, k * d / t)
-            t += d # Standard march
+            t += ti.max(d, 0.05)  # Minimum step prevents stalling near grazing surfaces
         return res
+
+    @ti.func
+    def calc_hard_shadow_q0(self, ro: ti.math.vec3, rd: ti.math.vec3,
+                            t_min: ti.f32, t_max: ti.f32, show_refs: ti.i32) -> ti.f32:
+        """Binary hard shadow test for quality=0. 12 steps — cheap but clear."""
+        result = 1.0
+        t = t_min
+        for i in range(12):
+            if t >= t_max: break
+            d, _ = self.scene_sdf_with_id_bvh(ro + rd * t, show_refs)
+            if d < 0.001:
+                result = 0.0
+                break
+            t += ti.max(d, 0.05)
+        return result
 
     def render(self, t=0.0, camera=None):
         active_camera = camera if camera is not None else self.camera
@@ -1648,9 +1782,22 @@ class Scene:
             bv_bbox_color = self.active_theme_bbox
             bv_floor_color = self.active_theme_floor
 
+        # FPS tracking
+        now = _time.perf_counter()
+        dt = now - self._last_frame_time
+        self._last_frame_time = now
+        if dt > 0:
+            self._fps = 0.85 * self._fps + 0.15 / dt
+
+        # Pixel stride: reduce pixels during camera motion or UI interaction.
+        # Hovering over panels drops is_moving→False which would trigger full-res
+        # rendering (stride=1), causing GPU stalls that make the window appear frozen.
+        # Keep stride=2 while the mouse is over the GUI so interaction stays fluid.
         pixel_stride = 1
-        if active_camera.is_moving and self.quality[None] < 2:
-            pixel_stride = 4
+        if active_camera.is_moving:
+            pixel_stride = 2 if self.quality[None] == 2 else 4
+        elif active_camera.is_over_ui:
+            pixel_stride = 2
 
         # 1. Pass 1: Visibility
         self.render_visibility(active_camera.pos, active_camera.target, self.oob_mode, has_bv, bv_center, bv_bounds, pixel_stride, self.quality[None], self.show_references[None])
@@ -1884,116 +2031,23 @@ class Scene:
             self.gui_scene.lines(self.lines_data['vertices'], width=self.lines_data['width'], per_vertex_color=self.lines_data['colors'], vertex_count=self.lines_data['count'] * 2)
 
         self.canvas.scene(self.gui_scene)
-        
-        if self.show_controls:
-            gui = self.window.get_gui()
-            layout = self._get_layout()
-            
-            # Controls Window
-            cx, cy, cw, ch = layout['controls']
-            with gui.sub_window("Controls", cx, cy, cw, ch) as w:
-                oob_text = "OOB: Clip"
-                if self.oob_mode == 1: oob_text = "OOB: Red"
-                elif self.oob_mode == 2: oob_text = "OOB: On"
-                
-                if w.button(f"Toggle Out-of-Bounds (B) [{oob_text}]"): self.oob_mode = (self.oob_mode + 1) % 3
-                if w.button(f"Toggle Overlap (V) [{'ON' if self.show_overlap else 'OFF'}]"): self.show_overlap = not self.show_overlap
-                if w.button("Toggle Lines (L)"): self.show_bbox = not self.show_bbox
-                if w.button("Toggle Plate (P)"): self.show_floor = not self.show_floor
-                if w.button(f"Toggle Refs {{'[ON]' if self.show_references[None] else '[OFF]'}} (G)"): self.show_references[None] = 1 - self.show_references[None]
-                
-                if w.button(f"Toggle SDF Cache [{'ON' if self.use_sdf_cache[None] else 'OFF'}]"):
-                    self.use_sdf_cache[None] = 1 - self.use_sdf_cache[None]
-                    if self.use_sdf_cache[None]: self.bake_sdf_grid()
 
-                q_val = self.quality[None]
-                q_str = "Low"
-                if q_val == 1: q_str = "Medium"
-                elif q_val == 2: q_str = "High"
-                
-                if w.button(f"Quality: {q_str}"):
-                    self.quality[None] = (self.quality[None] + 1) % 3
-                
-                w.text("Camera")
-                if w.button("Reset Camera (R)"): self.camera.reset_camera()
-                if w.button("Toggle Orbit (O)"): self.camera.orbit_mode = not self.camera.orbit_mode
-                
-            # Slicing Window
-            sx, sy, sw, sh = layout['slicing']
-            with gui.sub_window("Slicing", sx, sy, sw, sh) as w:
-                self.selected_slice = w.slider_int("Slice Index", self.selected_slice, 0, self.num_slices - 1)
-                idx = self.selected_slice
-                
-                state = self.slices[idx].state
-                state_str = "Off"
-                if state == 1: state_str = "Normal"
-                elif state == 2: state_str = "Reverse"
-                elif state == 3: state_str = "Cut"
-                
-                if w.button(f"State: {state_str}"): self.slices[idx].state = (state + 1) % 4
-                    
-                vis = self.slices[idx].visuals
-                show_plane = (vis & 1) != 0
-                show_sdf = (vis & 2) != 0
-                
-                if w.checkbox("Show Plane", show_plane): self.slices[idx].visuals |= 1
-                else: self.slices[idx].visuals &= ~1
-                
-                if w.checkbox("Show SDF", show_sdf): self.slices[idx].visuals |= 2
-                else: self.slices[idx].visuals &= ~2
+        # Poll the controls window (same thread, non-blocking)
+        # Update BEFORE main window show/sleep to ensure input responsiveness
+        if self._controls_window:
+            if self._controls_window.alive:
+                self._controls_window.update()
+            else:
+                self._controls_window = None
 
-                show_field = (vis & 4) != 0
-                if w.checkbox("Show Field", show_field): self.slices[idx].visuals |= 4
-                else: self.slices[idx].visuals &= ~4
+        # FPS limiter — sleep for any remaining time in the target frame budget
+        if self.target_fps > 0:
+            target_dt = 1.0 / self.target_fps
+            elapsed = _time.perf_counter() - self._last_frame_time
+            sleep_time = target_dt - elapsed
+            if sleep_time > 0.0:
+                _time.sleep(sleep_time)
 
-                if show_sdf:
-                    self.slice_sdf_density = w.slider_float("Density", self.slice_sdf_density, 0.1 * self.slice_sdf_density_nom, 10* self.slice_sdf_density_nom)
-                
-                pos = self.slices[idx].data.w
-                new_pos = w.slider_float("Position", pos, self.default_slice_pos - 10.0, self.default_slice_pos + self.slice_height_max)
-
-                w.text("Normal Direction")
-                nx = w.slider_float("X", self.slices[idx].data.x, -1.0, 1.0)
-                ny = w.slider_float("Y", self.slices[idx].data.y, -1.0, 1.0)
-                nz = w.slider_float("Z", self.slices[idx].data.z, -1.0, 1.0)
-                
-                n = ti.Vector([nx, ny, nz])
-                if n.norm_sqr() > 0.001: n = n.normalized()
-                self.slices[idx].data = ti.Vector([n.x, n.y, n.z, new_pos])
-                
-                if w.button("Reset Slice"):
-                    self.slices[idx].data = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
-                    self.slices[idx].state = 0
-            
-            # Capture / Video Window
-            vx, vy, vw, vh = layout['capture']
-            with gui.sub_window("Capture", vx, vy, vw, vh) as w:
-                if not self.is_recording:
-                    if w.button("Start Recording"):
-                        self.video_manager = ti.tools.VideoManager(output_dir="./video_output", framerate=24, automatic_build=False)
-                        self.is_recording = True
-                else:
-                    if w.button("Stop Recording"):
-                        self.is_recording = False
-                        self.video_manager.make_video(gif=True, mp4=True)
-            
-            if self.has_field:
-                fx, fy, fw, fh = layout['field']
-                with gui.sub_window("Field Controls", fx, fy, fw, fh) as w:
-                    is_vol = self.show_field_volumetric[None]
-                    if w.checkbox("Show Volumetric", is_vol):
-                        self.show_field_volumetric[None] = 1
-                    else:
-                        self.show_field_volumetric[None] = 0
-                    
-                    self.field_viz_density[None] = w.slider_float("Viz Density", self.field_viz_density[None], 0.01, 2.0)
-
-                    is_active = self.enable_field_influence[None]
-                    if w.checkbox("Apply to Geometry", is_active):
-                        self.enable_field_influence[None] = 1
-                    else:
-                        self.enable_field_influence[None] = 0
-            
         self.window.show()
 
     def set_lines(self, vertices, colors, count, width=1.0):
@@ -2010,24 +2064,3 @@ class Scene:
             self.show_floor = not self.show_floor
         elif event.key == 'g':
             self.show_references[None] = 1 - self.show_references[None]
-
-    @ti.func
-    def calc_soft_shadow_optimized(self, ro, rd, t_min, t_max, k, show_refs: ti.i32):
-        res = 1.0
-        t = t_min
-        # Reduced steps (32 is usually enough for soft shadows)
-        for i in range(32):
-            if t >= t_max: break
-            d = 0.0
-            p = ro + rd * t
-            if self.use_sdf_cache[None]:
-                d = self.sample_sdf_grid(p)
-            else:
-                d, _ = self.scene_sdf_with_id(p, show_refs)
-            d = self.apply_slicing(d, p)
-            if d < 0.001:
-                res = 0.0
-                break # Early exit
-            res = ti.min(res, k * d / t)
-            t += d # Standard march
-        return res
