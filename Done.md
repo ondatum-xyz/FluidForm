@@ -100,5 +100,28 @@ Items moved here from TODO.txt once merged/verified.
 - `check_openfoam_version()`: validates `$FOAM_API ≥ 2212`
 - 6 tests (no OF install needed); all pass
 
+## Easy GUI Launch  *(completed 2026-03-17)*
+- **Makefile** (project root): `make gui` (release), `make gui-dev` (debug), `make test`, `make export`, `make rocket`, `make bundle-macos` (.app wrapper for macOS)
+- **run.sh**: `./run.sh [--dev] [subcommand args]` — convenience wrapper, auto-sets `RUST_LOG=info`
+- **rust/.cargo/config.toml**: cargo aliases `cargo gui`, `cargo gui-dev`, `cargo ff-export`, `cargo ff-rocket-design`
+
+## Rocket Engine — Phase 4: OpenFOAM Runner  *(completed 2026-03-17)*
+- **rocket/runner.rs** — `OpenFoamRunner::run()` drives full OF sequence:
+  - blockMesh → snappyHexMesh -overwrite → checkMesh → decomposePar -force → mpirun solver -parallel → reconstructPar
+- **Live residual parser**: `"Solving for <field>"` line-by-line → `ResidualSnapshot { iter, p, ux, uy, uz, t, k, omega }` via `mpsc::Sender`
+- **Convergence watchdog**: kills solver if p hasn't dropped one decade in 500 iterations
+- **MeshQuality**: parse `checkMesh` output; abort if non-ortho > 70° or skew > 4
+- **Resource guard**: `nProcs = min(cpus, cells/50_000)`; estimates RAM; reads sysctl/proc/meminfo
+- 10 tests (no OF install needed); all pass
+
+## Rocket Engine — Phase 5: Post-Processing  *(completed 2026-03-17)*
+- **rocket/postprocess.rs** — `compute_results(case_dir, params, converged) -> EngineResults`
+- Parses `postProcessing/` plain-text tables: exit patch (p, U, T), inlet m_dot
+- Isentropic fallback estimates (Newton solver for Ma_exit) when OF data absent
+- Thrust = ṁUe + (pe − pa)Ae; Isp; C_F = F/(pc·At); c* = pc·At/ṁ
+- Wall heat flux: trapezoidal integration over `wallHeatFlux_nozzleWall.dat`; ΔT_coolant
+- `EngineResults` → serde JSON load/save + `print_summary()` formatted table
+- 7 tests (no OF install); all pass
+
 ## Reference Engine Example
 - `Examples/rocket_engine_1kn.json` — 1 kN GCH₄/LOX reference: r_t=12 mm, ε=20, L*=1.1 m, p_c=2 MPa

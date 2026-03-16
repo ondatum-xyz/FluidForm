@@ -15,6 +15,8 @@ pub mod cooling;
 pub mod engine;
 pub mod nozzle;
 pub mod openfoam_case;
+pub mod postprocess;
+pub mod runner;
 
 pub use engine::{EngineParams, RocketEngine};
 

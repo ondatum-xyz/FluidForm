@@ -208,44 +208,33 @@ PHASE 3 – OPENFOAM CASE GENERATION  (rust/src/rocket/openfoam_case.rs)
 PHASE 4 – RUNNING & MONITORING  (rust/src/rocket/runner.rs)
 ────────────────────────────────────────────────────────────────────────────────
 
-  [ ] OpenFoamRunner: wraps std::process::Command sequence:
-        1. snappyHexMesh -overwrite
-        2. checkMesh → parse log; abort if max non-orthog > 70° or skew > 4
-        3. decomposePar -force
-        4. mpirun -np N rhoCentralFoam -parallel
-        5. reconstructPar
-  [ ] Live residual parser: tail processor log lines; emit ResidualSnapshot
-        { iter: u32, p: f64, U: f64, T: f64 } via mpsc channel to GUI/console
-  [ ] Convergence watchdog: if no 1-decade drop in 500 iterations → abort,
-        write diagnostics, return Err with structured message
-  [ ] Resource guard: nProcs = min(available_cpus, cell_count / 50_000);
-        warn if estimated RAM (cells × 1.5 KB) > 80 % of system RAM
-        (read /proc/meminfo on Linux, sysctl on macOS)
+  [x] OpenFoamRunner: blockMesh → snappyHexMesh -overwrite → checkMesh
+        → decomposePar -force → mpirun -np N <solver> -parallel → reconstructPar
+  [x] Live residual parser: line-by-line "Solving for" parsing; emits
+        ResidualSnapshot { iter, p, ux, uy, uz, t, k, omega } via mpsc Sender
+  [x] Convergence watchdog: 1-decade p-residual drop check every WATCHDOG_ITER=500;
+        kills solver on failure, returns structured Err
+  [x] Resource guard: nProcs = min(available_cpus, cells/50_000);
+        estimates RAM (cells × 1.5 KB); warns if > 80% system RAM;
+        reads sysctl on macOS, /proc/meminfo on Linux
+  [x] MeshQuality: parse checkMesh output; abort if non-ortho > 70° or skew > 4
+  [x] 10 tests (no OF install): time-step parse, residual field parse,
+        checkMesh parse, quality check pass/fail, resource guard bounds
 
 ────────────────────────────────────────────────────────────────────────────────
 PHASE 5 – POST-PROCESSING & PERFORMANCE  (rust/src/rocket/postprocess.rs)
 ────────────────────────────────────────────────────────────────────────────────
 
-  [ ] Parse OpenFOAM postProcessing/ plain text output:
-        - Exit-plane patch: extract p_e, U_e (magnitude), T_e, A_e
-        - Inlet patch: m_dot (from flowRatePatch function object)
-  [ ] Compute performance scalars:
-        thrust_N   = m_dot * U_e + (p_e - p_ambient) * A_e
-        Isp_s      = thrust_N / (m_dot * 9.80665)
-        C_F        = thrust_N / (p_c * A_t)
-        c_star_m_s = p_c * A_t / m_dot
-  [ ] Axial pressure / Mach distribution: sample centreline probe; compare to
-        isentropic relation; detect shock location where Ma jumps
-  [ ] Wall heat flux q_w(x): read T and alphaEff from wall-adjacent cells;
-        q = rho * alphaEff * Cp * |dT/dn|  (finite-diff wall-normal gradient)
-  [ ] Thermal validation:
-        - Integrate q_w over wall → total heat load Q_total
-        - ΔT_coolant = Q_total / (m_dot_cool * Cp_cool)
-        - Flag if T_wall_max > material T_limit (Inconel 1000 K, Cu 600 K)
-  [ ] Write EngineResults JSON:
-        { Isp_s, thrust_N, C_F, c_star, T_wall_max_K, throat_Ma,
-          Q_total_W, dT_coolant_K, converged: bool }
-  [ ] Print formatted design summary table to stdout
+  [x] Parse postProcessing/ exit-patch data (p, U, T) and flowRatePatch (m_dot)
+  [x] Performance scalars: thrust = ṁUe + (pe-pa)Ae; Isp; C_F; c*
+  [x] Isentropic fallback estimates for all exit-plane quantities (no OF needed)
+  [x] Wall heat flux: read wallHeatFlux_nozzleWall.dat; trapezoidal Q integration;
+        ΔT_coolant = Q / (m_dot_cool · Cp_cool); graceful skip if file absent
+  [x] EngineResults JSON: { thrust_n, isp_s, c_f, c_star_m_s, p/u/t_exit,
+        ma_exit, t_wall_max_k, q_total_w, dt_coolant_k, converged }
+  [x] EngineResults::print_summary() — formatted table to stdout
+  [x] 7 tests (no OF install): Ma supersonic, p_e < p_c, V_e > 0,
+        thrust > 0, Isp range, last_numeric_column, JSON roundtrip
 
 ────────────────────────────────────────────────────────────────────────────────
 PHASE 6 – DESIGN ITERATION  (rust/src/rocket/optimise.rs)
@@ -285,12 +274,19 @@ PHASE 7 – INTEGRATION, CLI & EXAMPLES
   [ ] Docker recipe: OpenFOAM 2312 + Rust toolchain + FluidForm in one image
   [ ] Update README.md: quickstart showing `cargo run --release -- optimise`
 
+EASY GUI LAUNCH
+  [x] Makefile (project root): make gui / make gui-dev / make test / make export /
+        make rocket / make bundle-macos (.app wrapper)
+  [x] run.sh (project root): `./run.sh [--dev] [subcommand args]`
+  [x] rust/.cargo/config.toml: cargo aliases gui / gui-dev / ff-export / ff-rocket-design
+
 ────────────────────────────────────────────────────────────────────────────────
 EXTERNAL DEPENDENCIES TO ADD
 ────────────────────────────────────────────────────────────────────────────────
 
-  clap 4          CLI argument parsing (design / mesh / simulate subcommands)
-  egui + egui-wgpu  GUI (replace tkinter ControlsWindow)
+  [x] clap 4          CLI argument parsing
+  [x] egui + egui-wgpu + egui-winit  GUI
+  [x] tempfile        dev-dependency for case-generation tests
   serde_json      already present; used for EngineParams + EngineResults
   (no scipy, trimesh, or cantera — all functionality implemented in Rust)
 

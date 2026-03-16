@@ -1,0 +1,13 @@
+# Cargo aliases — convenience shortcuts for common FluidForm workflows.
+#
+#   cargo gui                   → build + launch the interactive renderer (release)
+#   cargo gui-dev               → same but debug build (faster compile, slower render)
+#   cargo ff-export             → export example scene to output.stl
+#   cargo ff-rocket-design      → run rocket design on the 1 kN reference engine
+#   cargo ff-openfoam           → generate OpenFOAM case from 1 kN params
+
+[alias]
+gui            = "run --release"
+gui-dev        = "run"
+ff-export      = "run --release -- export --stl output.stl --resolution 128"
+ff-rocket-design = "run --release -- rocket design --params ../Examples/rocket_engine_1kn.json"

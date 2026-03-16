@@ -45,7 +45,7 @@ pub enum OFSolver {
 }
 
 impl OFSolver {
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::RhoCentralFoam => "rhoCentralFoam",
             Self::RhoSimpleFoam  => "rhoSimpleFoam",
