@@ -9,6 +9,7 @@
 //!   - `scene.rs`       → High-level scene builder / GPU upload adapter
 
 mod acceleration;
+mod export;
 mod geometry;
 mod renderer;
 mod scene;
