@@ -2,88 +2,345 @@ FluidForm – Improvement Roadmap
 ================================
 Legend: [ ] pending  [x] done  [-] in progress
 
+Primary objective: complete the port from Python/Taichi to Rust/wgpu and
+then build the rocket engine pipeline entirely in Rust.
+
+Ported so far (Rust):
+  [x] geometry/primitives  — all 12 SDF primitives
+  [x] geometry/csg         — union / subtract / intersect + smooth blending
+  [x] geometry/infills     — Gyroid, SchwarzP/D, Lidinoid, Neovius, GridLattice,
+                             VariableDensityGyroid
+  [x] geometry/material    — PBR Material struct, all preset materials
+  [x] acceleration/bvh     — BVH build + SDF query + GPU flat layout
+  [x] acceleration/spatial_hash
+  [x] renderer/camera      — orbit / pan / zoom, GPU uniform upload
+  [x] renderer/gpu_renderer — wgpu compute sphere-tracing pipeline
+  [x] scene                — SceneObject, ObjectBuilder, Light, JSON serde
+  [x] test suite           — 153 unit tests across all ported modules
+
+Still in Python / Taichi (needs porting):
+  MarchingCubes.py   — isosurface extraction to STL    ← port first (blocks export)
+  MeshObject.py      — triangle mesh SDF wrapper
+  Field.py           — scalar field / spatial hash grid
+  FluidSystem.py     — SPH particle fluid simulation
+  PointCloud.py      — point-cloud GPU rendering
+  References.py      — Gizmo and RefPlane scene helpers
+  PolyHexGrid.py     — hex-grid topology helper
+  ControlsWindow.py  — tkinter GUI                     ← replace with egui
+  SceneRenderer.py   — (superseded by gpu_renderer.rs, keep as reference)
+
 --------------------------------------------------------------------------------
-HIGH PRIORITY
+HIGH PRIORITY – COMPLETE RUST TRANSITION
 --------------------------------------------------------------------------------
 
-FLUID / PARTICLE VISUALISATION
-  [ ] Wire up FluidSystem into Scene — pass fluid as an argument like objects[]
-  [ ] Render fluid particles as metaballs (SDF union of spheres, smoothstep blend)
-  [ ] Interactive fluid controls in GUI: add particle, reset, pause/step
-  [ ] Fluid–obstacle coupling: sample scene SDF in FluidSystem.step() for collisions
-  [ ] Add fluid example in main.py (water in a gyroid lattice cup)
+MARCHING CUBES PORT  (blocks STL export and OpenFOAM integration)
+  [ ] Implement rust/src/export/marching_cubes.rs
+        - Uniform grid sampler: evaluate Bvh::sdf() over NxNxNx voxel grid
+        - Standard MC lookup table (256-entry edge / triangle tables)
+        - Output: Vec<[f32;3]> vertices + Vec<[u32;3]> triangle indices
+        - Resolution parameter (default 128³; adaptive option later)
+        - Bounds derived from scene AABB with configurable padding
+  [ ] STL writer: binary STL format from marching-cubes output
+        - write_stl(path, vertices, triangles) → anyhow::Result<()>
+        - Verify output with open-source STL viewer before declaring done
+  [ ] Watertightness checker (pure Rust, no trimesh dependency):
+        - Build half-edge structure; assert every edge has exactly 2 faces
+        - Compute signed volume; assert > 0 (correct orientation)
+        - Return MeshStats { vertex_count, face_count, volume_m3, is_watertight }
+  [ ] Tests: sample a Sphere(1.0) at 64³; assert MeshStats.volume ≈ (4/3)π·r³ ± 1 %
+  [ ] Expose via CLI: `fluidform export --stl output.stl --resolution 128`
 
-CONTROLS FREEZE
-  [x] GUI freezes when mouse over the control/slicing/capture menu — moved to separate tkinter OS window (ControlsWindow.py).
+MESH OBJECT PORT  (rust/src/geometry/mesh.rs)
+  [ ] MeshSdf struct: stores triangle list, builds AABB tree for O(log N) SDF
+        - SDF = minimum signed distance to nearest triangle
+        - Sign from pseudo-normal (area-weighted average of incident triangles)
+  [ ] Load STL → MeshSdf via the existing STL writer in reverse (shared format)
+  [ ] Tests: load sphere.stl exported above; check sdf(origin) ≈ -radius ± mesh error
 
-IMPROVED EXAMPLES
-  [ ] Work through the example files to identify the best examples
-  [ ] Reduce the number of examples to highlight basic functionality and visually or technically impressive examples.
-  [ ] Divide examples into these catagories in thew folder strucutre.
-  [ ] Overall reduce and clean up the number of examples.
+FIELD / SCALAR FIELD  (rust/src/geometry/field.rs)
+  [ ] ScalarField trait: fn evaluate(&self, p: Vec3) -> f32
+  [ ] Built-in fields:
+        - DistanceField: wraps any Box<dyn Sdf>, returns sdf value as scalar
+        - LinearGradient: lerp between two scalars along an axis
+        - RadialGradient: distance from a centre point, normalised to [0,1]
+        - NoiseField: 3-D value noise (simple 3-D hash, no external dep)
+  [ ] FieldDrivenInfill wrapper: replace VariableDensityGyroid closure with
+      Box<dyn ScalarField> so any field can drive any infill density
+  [ ] Tests: LinearGradient returns 0 at start, 1 at end; mid-point = 0.5
 
-ADAPTIVE GEOMETRY
-  [ ] Adaptive LOD for lattice infills — coarser SDF far from camera, fine near camera
-  [ ] Adaptive hit threshold in render_visibility: tighter epsilon near camera (d < 0.001 * d_total * pixel_radius)
-  [ ] Adaptive BVH rebuild — dirty flag when objects move, avoid full rebuild each frame
+FLUID SYSTEM PORT  (rust/src/fluid/)
+  [ ] FluidParticle: position Vec3, velocity Vec3, density f32, pressure f32
+  [ ] SPH kernel: cubic spline W(r, h) and ∇W
+  [ ] FluidSystem::step(dt):
+        - Neighbour search via SpatialHash (already ported)
+        - Density and pressure update (Tait equation of state)
+        - Pressure force, viscosity force, gravity
+        - Boundary: reflect velocity when sdf(p) < 0 (uses scene Bvh)
+  [ ] GPU particle rendering: upload particle positions as GpuParticle buffer;
+      render as metaballs in the sphere-tracing shader (smooth-union of spheres)
+  [ ] Wire into Scene: Scene::add_fluid(FluidSystem) → rendered each frame
+  [ ] Tests: single particle in gravity well settles to y = 0 within 2 s sim time
 
-EXAMPLES REFRESH
-  [ ] Clean up main.py into a minimal showcase scene
-  [ ] Add an examples/ folder with individual demo scripts:
-        examples/gyroid_box.py       — single gyroid-infilled box
-        examples/schwarz_lattice.py  — skeletal Schwarz P structure
-        examples/boolean_ops.py      — intersection / subtraction / union demo
-        examples/fluid_sim.py        — fluid in a container
-        examples/multi_material.py   — glass + metal + ceramic
-  [ ] Add a README quickstart showing how to run each example
+POINT CLOUD PORT  (rust/src/renderer/point_cloud.rs)
+  [ ] GpuPointCloud: Vec<Vec3> positions → wgpu vertex buffer
+  [ ] Render pass: billboarded quads or gl_PointSize sprites in the existing
+      render pipeline (separate render pass after sphere-tracing)
+  [ ] Expose via ObjectBuilder::point_cloud(positions, radius, material)
+
+SCENE HELPERS  (rust/src/scene/helpers.rs)
+  [ ] Gizmo: three thin cylinders (RGB) along X/Y/Z — built from existing prims
+  [ ] RefPlane: Plane + checkerboard material (alternating Material::matte_white /
+      Material::matte_black based on floor(u)+floor(v) parity in material fn)
+  [ ] Both constructors added to ObjectBuilder for one-line scene setup
+
+GUI – REPLACE TKINTER WITH EGUI  (rust/src/ui/)
+  [ ] Add egui + egui-wgpu crates to Cargo.toml
+  [ ] Side-panel with object list (tree view) and selected-object properties
+  [ ] Sliders for: camera FOV, shadow softness, render quality (1/2/4 stride)
+  [ ] Material editor: colour picker, metallic / roughness / ior / alpha sliders
+  [ ] Export button: triggers marching-cubes STL export with progress bar
+  [ ] Fluid controls: play / pause / reset simulation, step-count display
+
+PYTHON CLEANUP  (once Rust port is complete and verified)
+  [ ] Delete fluidform/SceneRenderer.py               (superseded by gpu_renderer.rs)
+  [ ] Delete fluidform/SceneRenderer_Optimizations_Implementation.py
+  [ ] Delete fluidform/SceneRenderer_Optimization_Guide.md
+  [ ] Delete fluidform/SceneRenderer_Performance_Analysis.md
+  [ ] Archive fluidform/ as fluidform_python_archive/ — keep for reference only
+  [ ] Remove taichi, scikit-image, trimesh from requirements.txt once mesh
+      watertightness check is in Rust
+  [ ] Update README.md: mark Python implementation as archived; Rust as primary
+
+--------------------------------------------------------------------------------
+ROCKET ENGINE DESIGN – IMPLICIT GEOMETRY + OPENFOAM VALIDATION  (Rust-native)
+--------------------------------------------------------------------------------
+Goal: parametric liquid-propellant engine authored in the Rust SDF system,
+validated by an OpenFOAM compressible CFD solve, iterated to maximise Isp.
+All geometry, export, case-generation, and result-parsing code is written in
+Rust (or calls OF via std::process::Command); no Python in the hot path.
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 1 – PARAMETRIC ENGINE GEOMETRY  (rust/src/rocket/)
+────────────────────────────────────────────────────────────────────────────────
+
+NOZZLE CONTOUR  (rust/src/rocket/nozzle.rs)
+  [ ] NozzleContour SDF: revolution of a 2-D profile around the Y-axis
+        Inputs: throat_radius r_t, exit_radius r_e, chamber_radius r_c,
+                convergent_half_angle α, divergent profile type
+        Profile types: Conical, Bell (Rao parabola table), TIC (truncated ideal)
+  [ ] Implement lathe SDF pattern: sdf(p) = profile_sdf(Vec2(||p.xz||, p.y))
+  [ ] Correct AABB for full nozzle assembly
+  [ ] Unit tests:
+        - At throat centreline sdf < 0 (inside flow path)
+        - At throat wall sdf = 0 ± mesh_tol
+        - At exit plane ||p.xz|| = r_e → sdf = 0
+
+COMBUSTION CHAMBER  (rust/src/rocket/chamber.rs)
+  [ ] CombustionChamber: cylindrical body radius r_c, length L_c
+        - Smooth-union (k ≈ 5 mm) into convergent nozzle section
+        - L* (characteristic length) parameter auto-sets L_c:
+            L_c = L_star * A_t / A_chamber
+  [ ] InjectorPlate: flat disk with orifice array
+        - Orifice pattern: doublet impinging, triplet, co-axial swirl (enum)
+        - Orifices modelled as instanced Cylinder subtractions
+        - Parameters: orifice_diameter, orifice_count, pattern_radius
+
+COOLING JACKET  (rust/src/rocket/cooling.rs)
+  [ ] RegenerativeCooling: Pipe primitive following nozzle contour profile
+        - Inner wall tracks nozzle outer surface + t_wall offset
+        - Outer wall: inner + t_jacket
+        - Channel infill: VariableDensityGyroid driven by LinearGradient/
+          DistanceField with peak density near throat (highest heat flux)
+  [ ] ManifoldInlet / ManifoldOutlet: Torus + Cylinder at each axial end
+  [ ] FilmCoolingHoles: ring of Cylinder subtractions at specified axial stations
+  [ ] Tests: cooling jacket AABB contains nozzle AABB; inner/outer wall thickness
+      sampled at throat matches t_wall within 0.1 mm
+
+FULL ASSEMBLY  (rust/src/rocket/engine.rs)
+  [ ] RocketEngine struct: holds all sub-geometry as Box<dyn Sdf> tree
+  [ ] EngineParams: Rust struct deriving serde::Serialize/Deserialize
+        { r_t, r_e, r_c, L_star, wall_thickness, jacket_thickness,
+          cooling_density_min, cooling_density_max, film_stations: Vec<f32>,
+          p_c_pa, T_c_K, gamma, R_gas, mass_flow_kg_s }
+  [ ] Load from / save to JSON via serde_json (reuse existing scene serde)
+  [ ] Material presets to add: inconel_718(), copper_alloy(), ablative_liner()
+  [ ] CLI: `fluidform rocket design --params engine.json`
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 2 – GEOMETRY VALIDATION & MESH EXPORT  (rust/src/rocket/validate.rs)
+────────────────────────────────────────────────────────────────────────────────
+
+  [ ] Throat area check: numerically integrate area of sdf=0 ring at y_throat
+        - March 360 radial rays; record zero-crossing radius; area = π r²
+        - Assert within 1 % of π r_t²
+  [ ] Wall thickness monitor: for each axial station sample radial SDF gradient;
+        flag station if t_wall < EngineParams.min_wall_thickness
+  [ ] Flow-path connectivity: seed flood-fill at inlet centre; assert it reaches
+        exit centre (catches accidental SDF sign errors sealing the nozzle)
+  [ ] Export two STL files via marching_cubes module (Phase 1 of Rust transition):
+        fluid_domain.stl  — interior flow path (negated SDF)
+        solid_wall.stl    — structural solid (positive SDF region)
+  [ ] Run MeshStats on both; assert is_watertight; print volume, face count
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 3 – OPENFOAM CASE GENERATION  (rust/src/rocket/openfoam_case.rs)
+────────────────────────────────────────────────────────────────────────────────
+
+  [ ] OpenFoamCase builder: writes full directory tree from EngineParams + STL
+        0/p               totalPressure at inlet, waveTransmissive at exit
+        0/U               pressureInletVelocity / inletOutlet
+        0/T               fixedValue T_c / zeroGradient
+        0/k  0/omega      turbulentIntensityKineticEnergyInlet (5 %, L=0.07 D)
+        constant/thermophysicalProperties   hePsiThermo + perfectGas
+        constant/turbulenceProperties       kOmegaSST
+        system/blockMeshDict                background hex mesh, AABB + 20 %
+        system/snappyHexMeshDict            fluid_domain.stl, 4 refinement levels
+                                            at throat, 5 prism layers y⁺≈1
+        system/controlDict                  rhoCentralFoam, residual convergence
+        system/decomposeParDict             scotch, nProcs from available cores
+  [ ] Solver auto-select: expansion_ratio → isentropic Ma_exit;
+        if Ma_exit > 1 use rhoCentralFoam else rhoSimpleFoam
+  [ ] Sutherland coefficients computed from T_c and molecular weight of products
+        (H₂O, CO₂, CO, H₂ blend; hard-code first pass)
+  [ ] NASA 9-coefficient Cp(T) polynomial written to thermophysical properties
+  [ ] OpenFOAM version probe: parse $FOAM_API env var; error if < 2212
+  [ ] Tests (no OF install required):
+        - Assert all expected files are written
+        - Parse blockMeshDict and confirm vertices enclose engine AABB
+        - Parse snappyHexMeshDict and confirm STL path is correct
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 4 – RUNNING & MONITORING  (rust/src/rocket/runner.rs)
+────────────────────────────────────────────────────────────────────────────────
+
+  [ ] OpenFoamRunner: wraps std::process::Command sequence:
+        1. snappyHexMesh -overwrite
+        2. checkMesh → parse log; abort if max non-orthog > 70° or skew > 4
+        3. decomposePar -force
+        4. mpirun -np N rhoCentralFoam -parallel
+        5. reconstructPar
+  [ ] Live residual parser: tail processor log lines; emit ResidualSnapshot
+        { iter: u32, p: f64, U: f64, T: f64 } via mpsc channel to GUI/console
+  [ ] Convergence watchdog: if no 1-decade drop in 500 iterations → abort,
+        write diagnostics, return Err with structured message
+  [ ] Resource guard: nProcs = min(available_cpus, cell_count / 50_000);
+        warn if estimated RAM (cells × 1.5 KB) > 80 % of system RAM
+        (read /proc/meminfo on Linux, sysctl on macOS)
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 5 – POST-PROCESSING & PERFORMANCE  (rust/src/rocket/postprocess.rs)
+────────────────────────────────────────────────────────────────────────────────
+
+  [ ] Parse OpenFOAM postProcessing/ plain text output:
+        - Exit-plane patch: extract p_e, U_e (magnitude), T_e, A_e
+        - Inlet patch: m_dot (from flowRatePatch function object)
+  [ ] Compute performance scalars:
+        thrust_N   = m_dot * U_e + (p_e - p_ambient) * A_e
+        Isp_s      = thrust_N / (m_dot * 9.80665)
+        C_F        = thrust_N / (p_c * A_t)
+        c_star_m_s = p_c * A_t / m_dot
+  [ ] Axial pressure / Mach distribution: sample centreline probe; compare to
+        isentropic relation; detect shock location where Ma jumps
+  [ ] Wall heat flux q_w(x): read T and alphaEff from wall-adjacent cells;
+        q = rho * alphaEff * Cp * |dT/dn|  (finite-diff wall-normal gradient)
+  [ ] Thermal validation:
+        - Integrate q_w over wall → total heat load Q_total
+        - ΔT_coolant = Q_total / (m_dot_cool * Cp_cool)
+        - Flag if T_wall_max > material T_limit (Inconel 1000 K, Cu 600 K)
+  [ ] Write EngineResults JSON:
+        { Isp_s, thrust_N, C_F, c_star, T_wall_max_K, throat_Ma,
+          Q_total_W, dT_coolant_K, converged: bool }
+  [ ] Print formatted design summary table to stdout
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 6 – DESIGN ITERATION  (rust/src/rocket/optimise.rs)
+────────────────────────────────────────────────────────────────────────────────
+
+  [ ] DesignSpace: list of (param_name, lo, hi) bounds pairs
+  [ ] Nelder-Mead simplex optimiser (implement in ≈ 200 lines Rust; no dep)
+        Objective: maximise Isp subject to:
+          T_wall_max < material_limit
+          min_wall_thickness > structural_min
+          converged == true
+        Infeasible designs return Isp = 0 (penalty method)
+  [ ] Per-evaluation pipeline: rebuild RocketEngine → export STL → generate
+        OF case → run solve → extract EngineResults → return scalar objective
+  [ ] Evaluation cache: hash EngineParams with std::hash; skip OF solve on hit
+  [ ] Convergence plot: write iteration_N, Isp_N to CSV; render as sparkline
+        in egui panel (or write PNG via imageproc crate)
+  [ ] Multi-objective option (Phase 2): NSGA-II skeleton (no external dep)
+        Pareto front: Isp vs total_mass_kg (from geometry volume × density)
+
+────────────────────────────────────────────────────────────────────────────────
+PHASE 7 – INTEGRATION, CLI & EXAMPLES
+────────────────────────────────────────────────────────────────────────────────
+
+  [ ] CLI subcommands in main.rs (clap crate):
+        fluidform design   --params engine.json
+        fluidform mesh     --params engine.json --resolution 128
+        fluidform simulate --case   of_case/
+        fluidform postprocess --case of_case/
+        fluidform optimise --params engine.json --max-evals 50
+  [ ] Example: examples/rocket_engine_1kn.json  — 1 kN GCH₄/LOX engine
+        r_t = 12 mm, expansion_ratio = 20, L_star = 1.1 m, gyroid cooling
+  [ ] Full end-to-end integration test (CI, no OpenFOAM required):
+        - Build geometry, export STL, validate mesh → all pass without OF
+        - Stub runner returns fixed EngineResults JSON
+        - Optimiser runs 3 iterations on stub → Isp increases → pass
+  [ ] Docker recipe: OpenFOAM 2312 + Rust toolchain + FluidForm in one image
+  [ ] Update README.md: quickstart showing `cargo run --release -- optimise`
+
+────────────────────────────────────────────────────────────────────────────────
+EXTERNAL DEPENDENCIES TO ADD
+────────────────────────────────────────────────────────────────────────────────
+
+  clap 4          CLI argument parsing (design / mesh / simulate subcommands)
+  egui + egui-wgpu  GUI (replace tkinter ControlsWindow)
+  serde_json      already present; used for EngineParams + EngineResults
+  (no scipy, trimesh, or cantera — all functionality implemented in Rust)
 
 --------------------------------------------------------------------------------
 MEDIUM PRIORITY
 --------------------------------------------------------------------------------
 
 RENDERING IMPROVEMENTS
-  [ ] SSAO (Screen-Space Ambient Occlusion) — sample hemisphere in render_shading
-  [ ] Image-Based Lighting (IBL) — load an HDRI and sample for env specular/diffuse
+  [ ] SSAO (Screen-Space Ambient Occlusion) — sample hemisphere in WGSL kernel
+  [ ] Image-Based Lighting (IBL) — load HDRI, sample for env specular/diffuse
   [ ] Temporal Anti-Aliasing (TAA) — accumulate frames when camera is still
   [ ] Depth of Field — thin-lens model using vis_depth G-buffer
-  [ ] Implement oob_mode clipping in render_visibility GPU kernel
-        (parameter is passed but never used inside the kernel body)
+  [ ] Fix oob_mode clipping: parameter passed to GPU kernel but never used
 
 GEOMETRY ADDITIONS
-  [ ] Smooth boolean blend radius per object pair (smooth_union, smooth_subtraction)
-  [ ] Displacement map support — sample a texture/field to offset surface normals
-  [ ] Additional TPMS types: FischerKoch, SplitP, Gyroid-Shell
-  [ ] SDF tiling / instancing — repeat objects in a grid without N copies in BVH
-  [ ] Pipe network builder — connect Pipe primitives at joints automatically
+  [ ] SDF tiling / instancing — repeat objects in a grid without N BVH entries
+  [ ] Displacement map support — scalar field offsets surface along normal
+  [ ] Additional TPMS: FischerKoch, SplitP, Gyroid-Shell
+  [ ] Pipe network builder — auto-joint Pipe primitives at endpoints
 
-EXPORT / SLICING
-  [ ] STL export resolution control exposed via API (default voxel size argument)
-  [ ] Multi-material STL export — separate mesh per material
-  [ ] Slice-to-PNG export — render cross-section images for layer-by-layer review
-  [ ] STEP / BREP export investigation (via external lib like CadQuery)
+ADAPTIVE GEOMETRY
+  [ ] Adaptive LOD for lattice infills — coarser SDF far from camera
+  [ ] Adaptive BVH rebuild — dirty flag when objects move, avoid full rebuild
+
+SCENE MANAGEMENT
+  [ ] Scene serialisation to JSON (save/load scene including lights, camera)
+  [ ] Undo/redo stack for interactive sessions
+  [ ] Object picker — click pixel → identify hit object_id → highlight in GUI
 
 --------------------------------------------------------------------------------
 LOWER PRIORITY
 --------------------------------------------------------------------------------
 
-SCENE MANAGEMENT
-  [ ] Scene serialisation to JSON — save/load object list, materials, camera pose
-  [ ] Undo/redo stack for interactive sessions
-  [ ] Live material editor — tweak albedo/roughness/metallic sliders at runtime
-  [ ] Object picker — click pixel → identify hit object_id → highlight in GUI
-
-COMPLETE EXISTING STUBS
-  [ ] Vozelizer.py — finish voxelisation → SDF pipeline (currently orphaned)
-  [ ] Field.py — expose field influence strength in GUI slider
-  [ ] FluidSystem particle→SDF export for printing (freeze a fluid shape)
+EXAMPLES REFRESH
+  [ ] Reduce Python examples/ to 5 canonical demos (before archiving Python):
+        gyroid_box, schwarz_lattice, boolean_ops, fluid_sim, multi_material
+  [ ] Port each demo to Rust (ObjectBuilder scene setup)
+  [ ] Add README quickstart for Rust examples
 
 TECHNICAL DEBT
-  [ ] Delete fluidform/SceneRenderer_Optimizations_Implementation.py (superseded)
-  [ ] Delete fluidform/SceneRenderer_Optimization_Guide.md (superseded)
-  [ ] Delete fluidform/SceneRenderer_Performance_Analysis.md (superseded)
-  [ ] Remove unused "SceneRenderer copy.py" artefact
-  [ ] Add type annotations to GeometryObject public API
-  [ ] Write at least smoke-test unit tests (SDF value checks for Box, Sphere, Gyroid)
+  [ ] Delete fluidform/SceneRenderer_Optimizations_Implementation.py
+  [ ] Delete fluidform/SceneRenderer_Optimization_Guide.md
+  [ ] Delete fluidform/SceneRenderer_Performance_Analysis.md
+  [ ] Add type annotations to Python GeometryObject public API (before archive)
+  [ ] Vozelizer.py — finish or delete (currently orphaned stub)
 
 --------------------------------------------------------------------------------
 DONE (reference)
@@ -91,11 +348,14 @@ DONE (reference)
 
   [x] BVH GPU traversal — stack-based O(log N) SDF evaluation
   [x] Over-relaxation in sphere tracing (ω = 1.2 when d > 1.0)
-  [x] Shadow optimisation — BVH in calc_soft_shadow_optimized, min step size
-  [x] Metal reflection multi-light fix — calculate_lighting for all lights on hit
-  [x] Reflection back-face normal fix — flip n_ref when n_ref·view_ref < 0
-  [x] Quality=0 metal/glass fix — Fresnel ambient + alpha blend for cheap path
-  [x] Camera clipping fix — removed t_exit hard boundary; increased AABB padding
+  [x] Shadow optimisation — BVH in calc_soft_shadow_optimized
+  [x] Metal reflection multi-light fix
+  [x] Reflection back-face normal fix
+  [x] Quality=0 metal/glass fix — Fresnel ambient + alpha blend
+  [x] Camera clipping fix — removed t_exit hard boundary
   [x] FPS counter + 60 FPS frame limiter
-  [x] Pixel stride fix — quality=2 gets stride during motion too
-  [x] Precompile verbose status — step descriptions + elapsed times in GUI & console
+  [x] Pixel stride fix — quality=2 gets stride during motion
+  [x] Precompile verbose status — step descriptions + elapsed times
+  [x] Rust port: primitives, csg, infills, material, bvh, camera, gpu_renderer,
+      scene, spatial_hash
+  [x] Comprehensive test suite — 153 unit tests across all Rust modules
