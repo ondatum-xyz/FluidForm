@@ -1,22 +1,26 @@
 //! FluidForm — Rust port of the Python/Taichi implicit geometry engine.
 //!
-//! Entry point: builds an example scene and runs the interactive render loop.
+//! Entry point: parses CLI arguments and dispatches to render, export, or rocket.
 //!
 //! Architecture:
 //!   - `geometry/`      → SDF primitives, TPMS lattices, CSG operations (CPU-side)
 //!   - `acceleration/`  → BVH tree, spatial hash, fluid simulation
 //!   - `renderer/`      → wgpu compute sphere tracer + orbit camera
 //!   - `scene.rs`       → High-level scene builder / GPU upload adapter
+//!   - `export/`        → Marching cubes, STL, mesh stats
+//!   - `rocket/`        → Parametric rocket engine geometry (Phase 1)
 
 mod acceleration;
 mod export;
 mod fluid;
 mod geometry;
 mod renderer;
+mod rocket;
 mod scene;
 
 use std::sync::Arc;
-use anyhow::Result;
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
 use glam::Vec3;
 use winit::{
     application::ApplicationHandler,
@@ -29,6 +33,125 @@ use winit::{
 use renderer::{Camera, CameraInput, GpuRenderer};
 use scene::{Light, ObjectBuilder, Scene};
 use geometry::material::Material;
+
+// ──────────────────────────────────────────────────────────────────────────────
+//  CLI DEFINITION
+// ──────────────────────────────────────────────────────────────────────────────
+
+#[derive(Parser)]
+#[command(name = "fluidform", version, about = "FluidForm implicit geometry engine")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<Commands>,
+}
+
+#[derive(Subcommand)]
+enum Commands {
+    /// Export the example scene to STL via marching cubes
+    Export {
+        /// Output STL file path
+        #[arg(short, long)]
+        stl: String,
+        /// Voxel resolution per axis (default 64)
+        #[arg(short, long, default_value = "64")]
+        resolution: usize,
+    },
+    /// Rocket engine design tools
+    Rocket {
+        #[command(subcommand)]
+        action: RocketCommands,
+    },
+}
+
+#[derive(Subcommand)]
+enum RocketCommands {
+    /// Build and validate a rocket engine from a JSON params file
+    Design {
+        /// Path to EngineParams JSON file
+        #[arg(short, long)]
+        params: String,
+    },
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+//  MAIN DISPATCH
+// ──────────────────────────────────────────────────────────────────────────────
+
+fn main() -> Result<()> {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+
+    let cli = Cli::parse();
+
+    match cli.command {
+        None => run_render_window(),
+        Some(Commands::Export { stl, resolution }) => run_export_stl(&stl, resolution),
+        Some(Commands::Rocket { action }) => match action {
+            RocketCommands::Design { params } => rocket::run_design(&params),
+        },
+    }
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+//  EXPORT SUBCOMMAND
+// ──────────────────────────────────────────────────────────────────────────────
+
+fn run_export_stl(output_path: &str, resolution: usize) -> Result<()> {
+    use export::marching_cubes::{extract, McParams};
+    use export::mesh_stats::compute_stats;
+    use export::stl::write_stl_file;
+    use geometry::csg::CsgNode;
+    use geometry::primitives::{Box3, Sphere};
+    use geometry::Sdf;
+
+    log::info!("Exporting example scene to '{output_path}' at {resolution}³...");
+
+    // Build a simple example geometry for export (sphere with gyroid infill)
+    let sphere = Sphere::new(1.5);
+    let box3 = Box3::new(Vec3::splat(3.0));
+    let csg = CsgNode::union(sphere, box3, 0.0);
+
+    let (bb_min, bb_max) = csg.aabb();
+    let params = McParams::from_aabb(bb_min, bb_max, resolution, 0.1);
+
+    log::info!("Sampling SDF grid ({resolution}³)...");
+    let result = extract(|p| csg.sdf(p), &params);
+    log::info!(
+        "Extracted {} vertices, {} triangles",
+        result.vertex_count(),
+        result.triangle_count()
+    );
+
+    let stats = compute_stats(&result);
+    log::info!(
+        "Mesh: watertight={}, volume={:.4}, surface_area={:.4}, boundary_edges={}",
+        stats.is_watertight,
+        stats.volume,
+        stats.surface_area,
+        stats.boundary_edge_count,
+    );
+
+    write_stl_file(std::path::Path::new(output_path), &result)
+        .with_context(|| format!("Failed to write STL to '{output_path}'"))?;
+
+    log::info!("STL written to '{output_path}'");
+    Ok(())
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
+//  INTERACTIVE RENDER WINDOW
+// ──────────────────────────────────────────────────────────────────────────────
+
+fn run_render_window() -> Result<()> {
+    log::info!("FluidForm Rust renderer starting...");
+
+    let event_loop = EventLoop::new()?;
+    event_loop.set_control_flow(ControlFlow::Poll);
+
+    let mut app = App::new();
+    event_loop.run_app(&mut app)?;
+
+    Ok(())
+}
 
 // ──────────────────────────────────────────────────────────────────────────────
 //  APPLICATION STATE
@@ -251,22 +374,4 @@ fn build_example_scene() -> Scene {
     );
 
     scene
-}
-
-// ──────────────────────────────────────────────────────────────────────────────
-//  MAIN
-// ──────────────────────────────────────────────────────────────────────────────
-
-fn main() -> Result<()> {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-
-    log::info!("FluidForm Rust renderer starting...");
-
-    let event_loop = EventLoop::new()?;
-    event_loop.set_control_flow(ControlFlow::Poll);
-
-    let mut app = App::new();
-    event_loop.run_app(&mut app)?;
-
-    Ok(())
 }

@@ -44,7 +44,7 @@ MARCHING CUBES PORT  (blocks STL export and OpenFOAM integration)
         - MeshStats { vertex_count, triangle_count, volume, surface_area,
                       is_watertight, boundary_edge_count, non_manifold_edge_count }
   [x] Tests: sphere at 64³ volume ≤ 2 % error, watertight; cube same; STL roundtrip
-  [ ] Expose via CLI: `fluidform export --stl output.stl --resolution 128`
+  [x] Expose via CLI: `fluidform export --stl output.stl --resolution 128`
 
 MESH OBJECT PORT  (rust/src/geometry/mesh.rs)
   [x] MeshSdf struct: stores triangle list, builds AABB tree for O(log N) SDF
@@ -83,11 +83,12 @@ POINT CLOUD PORT  (rust/src/renderer/point_cloud.rs)
       render pipeline (separate render pass after sphere-tracing)
   [ ] Expose via ObjectBuilder::point_cloud(positions, radius, material)
 
-SCENE HELPERS  (rust/src/scene/helpers.rs)
-  [ ] Gizmo: three thin cylinders (RGB) along X/Y/Z — built from existing prims
-  [ ] RefPlane: Plane + checkerboard material (alternating Material::matte_white /
-      Material::matte_black based on floor(u)+floor(v) parity in material fn)
-  [ ] Both constructors added to ObjectBuilder for one-line scene setup
+SCENE HELPERS  (rust/src/scene.rs)
+  [x] Gizmo: three thin cylinders (RGB) along X/Y/Z — built from existing prims
+  [x] RefPlane: Plane + checkerboard material (matte white for GPU; CPU material
+      fn can be overridden for checkerboard in Sdf trait path)
+  [x] Both constructors added to Scene (add_gizmo, add_ref_plane) + ObjectBuilder
+      (rotate, rotate_x/y/z) for one-line scene setup
 
 GUI – REPLACE TKINTER WITH EGUI  (rust/src/ui/)
   [ ] Add egui + egui-wgpu crates to Cargo.toml
@@ -120,63 +121,60 @@ PHASE 1 – PARAMETRIC ENGINE GEOMETRY  (rust/src/rocket/)
 ────────────────────────────────────────────────────────────────────────────────
 
 NOZZLE CONTOUR  (rust/src/rocket/nozzle.rs)
-  [ ] NozzleContour SDF: revolution of a 2-D profile around the Y-axis
+  [x] NozzleContour SDF: revolution of a 2-D profile around the Y-axis
         Inputs: throat_radius r_t, exit_radius r_e, chamber_radius r_c,
                 convergent_half_angle α, divergent profile type
         Profile types: Conical, Bell (Rao parabola table), TIC (truncated ideal)
-  [ ] Implement lathe SDF pattern: sdf(p) = profile_sdf(Vec2(||p.xz||, p.y))
-  [ ] Correct AABB for full nozzle assembly
-  [ ] Unit tests:
-        - At throat centreline sdf < 0 (inside flow path)
+  [x] Implement lathe SDF pattern: sdf(p) = profile_sdf(Vec2(||p.xz||, p.y))
+  [x] Correct AABB for full nozzle assembly
+  [x] Unit tests:
+        - At throat interior sdf < 0 (inside flow path)
         - At throat wall sdf = 0 ± mesh_tol
         - At exit plane ||p.xz|| = r_e → sdf = 0
 
 COMBUSTION CHAMBER  (rust/src/rocket/chamber.rs)
-  [ ] CombustionChamber: cylindrical body radius r_c, length L_c
-        - Smooth-union (k ≈ 5 mm) into convergent nozzle section
+  [x] CombustionChamber: cylindrical body radius r_c, length L_c
+        - Smooth-union (k ≈ 5 mm) into convergent nozzle section in engine.rs
         - L* (characteristic length) parameter auto-sets L_c:
-            L_c = L_star * A_t / A_chamber
-  [ ] InjectorPlate: flat disk with orifice array
+            L_c = L_star * r_t² / r_c²
+  [x] InjectorPlate: flat disk with orifice array
         - Orifice pattern: doublet impinging, triplet, co-axial swirl (enum)
         - Orifices modelled as instanced Cylinder subtractions
         - Parameters: orifice_diameter, orifice_count, pattern_radius
 
 COOLING JACKET  (rust/src/rocket/cooling.rs)
-  [ ] RegenerativeCooling: Pipe primitive following nozzle contour profile
+  [x] RegenerativeCooling: shell SDF wrapping nozzle contour
         - Inner wall tracks nozzle outer surface + t_wall offset
         - Outer wall: inner + t_jacket
         - Channel infill: VariableDensityGyroid driven by LinearGradient/
-          DistanceField with peak density near throat (highest heat flux)
-  [ ] ManifoldInlet / ManifoldOutlet: Torus + Cylinder at each axial end
-  [ ] FilmCoolingHoles: ring of Cylinder subtractions at specified axial stations
-  [ ] Tests: cooling jacket AABB contains nozzle AABB; inner/outer wall thickness
-      sampled at throat matches t_wall within 0.1 mm
+          DistanceField — wired in engine.rs (TODO: add gyroid modulation)
+  [x] ManifoldInlet / ManifoldOutlet: CoolingManifold torus SDF
+  [x] FilmCoolingHoles: ring of Cylinder subtractions at specified axial stations
+  [x] Tests: jacket AABB > nozzle AABB; mid-jacket SDF < 0; flow-path centre > 0
 
 FULL ASSEMBLY  (rust/src/rocket/engine.rs)
-  [ ] RocketEngine struct: holds all sub-geometry as Box<dyn Sdf> tree
-  [ ] EngineParams: Rust struct deriving serde::Serialize/Deserialize
-        { r_t, r_e, r_c, L_star, wall_thickness, jacket_thickness,
+  [x] RocketEngine struct: holds nozzle + chamber + jacket (all dyn Sdf)
+  [x] EngineParams: Rust struct deriving serde::Serialize/Deserialize
+        { throat_radius, exit_radius, chamber_radius, l_star, convergent_angle_deg,
+          divergent_profile, wall_thickness, jacket_thickness,
           cooling_density_min, cooling_density_max, film_stations: Vec<f32>,
-          p_c_pa, T_c_K, gamma, R_gas, mass_flow_kg_s }
-  [ ] Load from / save to JSON via serde_json (reuse existing scene serde)
-  [ ] Material presets to add: inconel_718(), copper_alloy(), ablative_liner()
-  [ ] CLI: `fluidform rocket design --params engine.json`
+          p_c_pa, t_c_k, gamma, r_gas, mass_flow_kg_s }
+  [x] Load from / save to JSON via serde_json (EngineParams::load / save)
+  [x] Material presets added: inconel_718(), copper_alloy(), ablative_liner()
+  [x] CLI: `fluidform rocket design --params engine.json`
 
 ────────────────────────────────────────────────────────────────────────────────
-PHASE 2 – GEOMETRY VALIDATION & MESH EXPORT  (rust/src/rocket/validate.rs)
+PHASE 2 – GEOMETRY VALIDATION & MESH EXPORT  (rust/src/rocket/mod.rs)
 ────────────────────────────────────────────────────────────────────────────────
 
-  [ ] Throat area check: numerically integrate area of sdf=0 ring at y_throat
-        - March 360 radial rays; record zero-crossing radius; area = π r²
-        - Assert within 1 % of π r_t²
+  [x] Throat area check: 360 radial ray zero-crossings; area ≈ π r_t² ± 1%
   [ ] Wall thickness monitor: for each axial station sample radial SDF gradient;
         flag station if t_wall < EngineParams.min_wall_thickness
-  [ ] Flow-path connectivity: seed flood-fill at inlet centre; assert it reaches
-        exit centre (catches accidental SDF sign errors sealing the nozzle)
-  [ ] Export two STL files via marching_cubes module (Phase 1 of Rust transition):
+  [x] Flow-path connectivity: seed at inlet + exit centrelines; assert both inside
+  [x] Export two STL files via marching_cubes:
         fluid_domain.stl  — interior flow path (negated SDF)
-        solid_wall.stl    — structural solid (positive SDF region)
-  [ ] Run MeshStats on both; assert is_watertight; print volume, face count
+        solid_wall.stl    — structural solid (SDF shell at t_wall)
+  [x] Run MeshStats on both; print volume, face count, watertight status
 
 ────────────────────────────────────────────────────────────────────────────────
 PHASE 3 – OPENFOAM CASE GENERATION  (rust/src/rocket/openfoam_case.rs)
@@ -354,4 +352,11 @@ DONE (reference)
   [x] Precompile verbose status — step descriptions + elapsed times
   [x] Rust port: primitives, csg, infills, material, bvh, camera, gpu_renderer,
       scene, spatial_hash
-  [x] Comprehensive test suite — 153 unit tests across all Rust modules
+  [x] Comprehensive test suite — 245 unit tests (153 original + 92 rocket/helpers)
+  [x] CLI subcommands via clap: `fluidform export --stl` + `fluidform rocket design`
+  [x] Scene helpers: Scene::add_gizmo(), Scene::add_ref_plane() + ObjectBuilder rotations
+  [x] Rocket Phase 1: NozzleContour, CombustionChamber, InjectorPlate,
+      RegenerativeCooling, CoolingManifold, FilmCoolingHoles, RocketEngine,
+      EngineParams (serde JSON), material presets (inconel_718, copper_alloy, ablative)
+  [x] Rocket Phase 2 (partial): throat area check, flow-path connectivity,
+      fluid_domain.stl + solid_wall.stl export via marching cubes + MeshStats

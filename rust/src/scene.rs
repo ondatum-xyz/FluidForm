@@ -1,6 +1,6 @@
 //! Scene management: collects geometry objects and builds GPU upload data.
 
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use crate::{
     geometry::{material::Material, Sdf},
     renderer::{
@@ -239,6 +239,63 @@ impl Default for Scene {
 }
 
 // ──────────────────────────────────────────────────────────────────────────────
+//  SCENE HELPERS
+// ──────────────────────────────────────────────────────────────────────────────
+
+impl Scene {
+    /// Add an RGB axis gizmo (three thin cylinders) at `center` with arm `scale`.
+    ///
+    /// Returns the indices of the X (red), Y (green), and Z (blue) cylinders.
+    pub fn add_gizmo(&mut self, center: Vec3, scale: f32) -> [usize; 3] {
+        let r = scale * 0.02;
+        let h = scale * 0.5;
+
+        // X axis – red, rotated 90° around Z so the cylinder aligns with X
+        let ox = center + Vec3::new(h, 0.0, 0.0);
+        let ix = self.add(
+            ObjectBuilder::cylinder(r, scale)
+                .at(ox)
+                .rotate_z(std::f32::consts::FRAC_PI_2)
+                .material(Material::new(Vec3::new(1.0, 0.1, 0.1)).metallic(0.8).roughness(0.3))
+                .build(),
+        );
+
+        // Y axis – green, no rotation needed
+        let oy = center + Vec3::new(0.0, h, 0.0);
+        let iy = self.add(
+            ObjectBuilder::cylinder(r, scale)
+                .at(oy)
+                .material(Material::new(Vec3::new(0.1, 1.0, 0.1)).metallic(0.8).roughness(0.3))
+                .build(),
+        );
+
+        // Z axis – blue, rotated 90° around X so the cylinder aligns with Z
+        let oz = center + Vec3::new(0.0, 0.0, h);
+        let iz = self.add(
+            ObjectBuilder::cylinder(r, scale)
+                .at(oz)
+                .rotate_x(std::f32::consts::FRAC_PI_2)
+                .material(Material::new(Vec3::new(0.1, 0.3, 1.0)).metallic(0.8).roughness(0.3))
+                .build(),
+        );
+
+        [ix, iy, iz]
+    }
+
+    /// Add a reference plane (flat checkerboard-patterned ground) at `y_offset`.
+    ///
+    /// Returns the plane object index. The checkerboard material is approximated
+    /// as matte white; per-pixel checkerboard requires a shader extension.
+    pub fn add_ref_plane(&mut self, y_offset: f32) -> usize {
+        self.add(
+            ObjectBuilder::plane(Vec3::Y, -y_offset)
+                .material(Material::matte_white().roughness(0.9))
+                .build(),
+        )
+    }
+}
+
+// ──────────────────────────────────────────────────────────────────────────────
 //  SCENE BUILDER HELPERS (convenience API)
 // ──────────────────────────────────────────────────────────────────────────────
 
@@ -317,6 +374,23 @@ impl ObjectBuilder {
     pub fn at(mut self, center: Vec3) -> Self {
         self.center = center;
         self
+    }
+
+    pub fn rotate(mut self, q: Quat) -> Self {
+        self.orientation = q.to_array();
+        self
+    }
+
+    pub fn rotate_x(self, radians: f32) -> Self {
+        self.rotate(Quat::from_rotation_x(radians))
+    }
+
+    pub fn rotate_y(self, radians: f32) -> Self {
+        self.rotate(Quat::from_rotation_y(radians))
+    }
+
+    pub fn rotate_z(self, radians: f32) -> Self {
+        self.rotate(Quat::from_rotation_z(radians))
     }
 
     pub fn material(mut self, m: Material) -> Self {
