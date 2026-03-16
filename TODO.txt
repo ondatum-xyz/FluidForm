@@ -91,12 +91,20 @@ SCENE HELPERS  (rust/src/scene.rs)
       (rotate, rotate_x/y/z) for one-line scene setup
 
 GUI – REPLACE TKINTER WITH EGUI  (rust/src/ui/)
-  [ ] Add egui + egui-wgpu crates to Cargo.toml
-  [ ] Side-panel with object list (tree view) and selected-object properties
-  [ ] Sliders for: camera FOV, shadow softness, render quality (1/2/4 stride)
+  [x] Add egui + egui-wgpu + egui-winit crates to Cargo.toml
+  [x] Side-panel with FPS, quality presets, render-quality sliders, visibility toggles
+  [x] Sliders for: max ray steps, over-relaxation, shadow steps
+  [x] Export button: triggers marching-cubes STL export (path field + button)
+  [x] Fluid controls: play / pause / reset simulation, step-count display
+  [x] Slicing tab: enable toggle, position, normal X/Y/Z sliders
   [ ] Material editor: colour picker, metallic / roughness / ior / alpha sliders
-  [ ] Export button: triggers marching-cubes STL export with progress bar
-  [ ] Fluid controls: play / pause / reset simulation, step-count display
+  [ ] Object list tree view + selected-object properties pane
+  [ ] Camera FOV slider wired to renderer
+
+PYTHON MAIN.PY → RUST PORT
+  [x] build_example_scene() in main.rs reproduces Python main.py:
+        box_1 (red glass) + gyroid intersection, box_2 (cyan glass) + gyroid subtraction,
+        box_3 (copper) + box_1 subtraction, build-volume outline 100³, gizmo, ref plane
 
 PYTHON CLEANUP  (once Rust port is complete and verified)
   [ ] Delete fluidform/SceneRenderer.py               (superseded by gpu_renderer.rs)
@@ -168,8 +176,8 @@ PHASE 2 – GEOMETRY VALIDATION & MESH EXPORT  (rust/src/rocket/mod.rs)
 ────────────────────────────────────────────────────────────────────────────────
 
   [x] Throat area check: 360 radial ray zero-crossings; area ≈ π r_t² ± 1%
-  [ ] Wall thickness monitor: for each axial station sample radial SDF gradient;
-        flag station if t_wall < EngineParams.min_wall_thickness
+  [x] Wall thickness monitor: 20 axial stations, binary-search inner/outer wall radii,
+        flag if t_wall < EngineParams.min_wall_thickness; min_wall_thickness field added
   [x] Flow-path connectivity: seed at inlet + exit centrelines; assert both inside
   [x] Export two STL files via marching_cubes:
         fluid_domain.stl  — interior flow path (negated SDF)
@@ -180,28 +188,21 @@ PHASE 2 – GEOMETRY VALIDATION & MESH EXPORT  (rust/src/rocket/mod.rs)
 PHASE 3 – OPENFOAM CASE GENERATION  (rust/src/rocket/openfoam_case.rs)
 ────────────────────────────────────────────────────────────────────────────────
 
-  [ ] OpenFoamCase builder: writes full directory tree from EngineParams + STL
-        0/p               totalPressure at inlet, waveTransmissive at exit
-        0/U               pressureInletVelocity / inletOutlet
-        0/T               fixedValue T_c / zeroGradient
-        0/k  0/omega      turbulentIntensityKineticEnergyInlet (5 %, L=0.07 D)
-        constant/thermophysicalProperties   hePsiThermo + perfectGas
-        constant/turbulenceProperties       kOmegaSST
-        system/blockMeshDict                background hex mesh, AABB + 20 %
-        system/snappyHexMeshDict            fluid_domain.stl, 4 refinement levels
-                                            at throat, 5 prism layers y⁺≈1
-        system/controlDict                  rhoCentralFoam, residual convergence
-        system/decomposeParDict             scotch, nProcs from available cores
-  [ ] Solver auto-select: expansion_ratio → isentropic Ma_exit;
-        if Ma_exit > 1 use rhoCentralFoam else rhoSimpleFoam
-  [ ] Sutherland coefficients computed from T_c and molecular weight of products
-        (H₂O, CO₂, CO, H₂ blend; hard-code first pass)
-  [ ] NASA 9-coefficient Cp(T) polynomial written to thermophysical properties
-  [ ] OpenFOAM version probe: parse $FOAM_API env var; error if < 2212
-  [ ] Tests (no OF install required):
-        - Assert all expected files are written
-        - Parse blockMeshDict and confirm vertices enclose engine AABB
-        - Parse snappyHexMeshDict and confirm STL path is correct
+  [x] OpenFoamCase builder: writes full directory tree from EngineParams + STL
+        0/p  0/U  0/T  0/k  0/omega
+        constant/thermophysicalProperties  (hePsiThermo + perfectGas + Sutherland)
+        constant/turbulenceProperties      (kOmegaSST)
+        system/blockMeshDict   (background hex, AABB + 20 %)
+        system/snappyHexMeshDict (fluid_domain.stl, 4 levels, 5 prism layers)
+        system/controlDict  system/fvSchemes  system/fvSolution
+        system/decomposeParDict  (scotch, nProcs = available CPUs)
+  [x] Solver auto-select: isentropic Newton solver for Ma_exit from area ratio;
+        Ma > 1 → rhoCentralFoam,  Ma ≤ 1 → rhoSimpleFoam
+  [x] Sutherland coefficients As, Ts from T_c + molecular weight (R_specific)
+  [x] Cp/R polynomial written as simplified 2-piece janaf block
+  [x] OpenFOAM version probe: $FOAM_API; error if < 2212; silent if unset
+  [x] 6 tests (no OF required): all files present; blockMeshDict encloses AABB;
+        snappyHexMeshDict contains fluid_domain.stl; version check pass + fail
 
 ────────────────────────────────────────────────────────────────────────────────
 PHASE 4 – RUNNING & MONITORING  (rust/src/rocket/runner.rs)

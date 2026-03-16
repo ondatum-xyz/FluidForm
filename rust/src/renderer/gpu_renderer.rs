@@ -352,14 +352,25 @@ impl GpuRenderer {
         })
     }
 
-    /// Render one frame of the scene.
+    // ── Accessors for external renderers (egui-wgpu) ────────────────────────
+
+    pub fn device(&self) -> &wgpu::Device { &self.device }
+    pub fn queue(&self)  -> &wgpu::Queue  { &self.queue  }
+    pub fn surface_format(&self) -> wgpu::TextureFormat { self.surface_config.format }
+
+    // ────────────────────────────────────────────────────────────────────────
+
+    /// Run the sphere-trace compute pass + blit to the swap-chain texture.
+    ///
+    /// Returns the `SurfaceTexture` **without calling `present()`** so the
+    /// caller can render additional passes (e.g. egui) before presenting.
     pub fn render_frame(
         &self,
         camera_uniform: &GpuCameraUniform,
         scene_uniform: &GpuSceneUniforms,
         objects: &[GpuObject],
         lights: &[GpuLight],
-    ) -> Result<()> {
+    ) -> Result<wgpu::SurfaceTexture> {
         // Upload uniforms/buffers
         let camera_buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Camera UB"),
@@ -487,9 +498,8 @@ impl GpuRenderer {
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
-        surface_texture.present();
 
-        Ok(())
+        Ok(surface_texture)
     }
 
     pub fn resize(&mut self, new_width: u32, new_height: u32) {

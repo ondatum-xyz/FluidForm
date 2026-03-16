@@ -14,6 +14,7 @@ pub mod chamber;
 pub mod cooling;
 pub mod engine;
 pub mod nozzle;
+pub mod openfoam_case;
 
 pub use engine::{EngineParams, RocketEngine};
 
@@ -157,6 +158,9 @@ fn validate_geometry(engine: &RocketEngine, params: &EngineParams) -> Result<()>
         log::info!("  ✓  Throat inner wall position OK");
     }
 
+    // 2b. Wall thickness monitor — sample N axial stations, find inner/outer wall radii
+    wall_thickness_monitor(engine, params);
+
     // 3. Flow-path connectivity: seed at inlet, check reaches exit
     let ch = &engine.chamber;
     let inlet_point = Vec3::new(0.0, ch.y_bottom * 0.9, 0.0);
@@ -190,6 +194,80 @@ fn validate_geometry(engine: &RocketEngine, params: &EngineParams) -> Result<()>
 
     log::info!("──────────────────────────────────────────────────────────────");
     Ok(())
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  WALL THICKNESS MONITOR
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// For each of N axial stations along the nozzle + chamber, locate the inner and
+/// outer wall radii via binary-search zero-crossings of `flow_path_sdf`.  Flag any
+/// station where the measured thickness is below `params.min_wall_thickness`.
+///
+/// Uses the +X radial direction only (symmetric geometry); for asymmetric designs
+/// sample multiple azimuths and take the minimum.
+fn wall_thickness_monitor(engine: &RocketEngine, params: &EngineParams) {
+    let n_stations = 20_usize;
+
+    // Axial range: from chamber bottom to nozzle exit
+    let ch = &engine.chamber;
+    let y_lo = ch.y_bottom;
+    let y_hi = {
+        // Estimate exit y from nozzle AABB
+        let (_, hi) = engine.nozzle.aabb();
+        hi.y
+    };
+    let step = (y_hi - y_lo) / (n_stations as f32 + 1.0);
+
+    let mut any_thin = false;
+    log::info!("  Wall thickness monitor ({n_stations} axial stations, min={:.2} mm):",
+               params.min_wall_thickness * 1e3);
+
+    for i in 1..=n_stations {
+        let y = y_lo + step * (i as f32);
+
+        // Inner wall: first zero crossing of flow_path_sdf going outward from axis
+        let r_inner = find_zero_crossing(
+            |r| engine.flow_path_sdf(Vec3::new(r, y, 0.0)),
+            0.0,
+            params.exit_radius * 3.0,
+            1e-6,
+        );
+
+        // Outer wall: first zero crossing of (sdf - t_wall) going outward from inner
+        // i.e., where sdf = 0 on the exterior surface of the nozzle wall
+        let r_outer = find_zero_crossing(
+            |r| {
+                let d = engine.flow_path_sdf(Vec3::new(r, y, 0.0));
+                // We want where d first goes positive again after being negative
+                // Proxy: nozzle outer surface is where nozzle SDF crosses 0 from outside
+                engine.nozzle.sdf(Vec3::new(r, y, 0.0))
+            },
+            r_inner + 1e-5,
+            params.exit_radius * 3.0,
+            1e-6,
+        );
+
+        let t_meas = (r_outer - r_inner).abs();
+        let flag = if t_meas < params.min_wall_thickness && r_inner > 1e-6 {
+            any_thin = true;
+            " ⚠  THIN"
+        } else {
+            ""
+        };
+
+        log::debug!(
+            "    y={:.1} mm  r_in={:.2} mm  r_out={:.2} mm  t={:.3} mm{}",
+            y * 1e3, r_inner * 1e3, r_outer * 1e3, t_meas * 1e3, flag
+        );
+    }
+
+    if any_thin {
+        log::warn!("  ⚠  Wall thickness monitor: one or more stations below {:.2} mm minimum",
+                   params.min_wall_thickness * 1e3);
+    } else {
+        log::info!("  ✓  All axial stations above minimum wall thickness");
+    }
 }
 
 /// Binary search for the zero crossing of f(x) in [lo, hi].

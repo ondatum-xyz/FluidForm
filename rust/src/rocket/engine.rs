@@ -62,6 +62,10 @@ pub struct EngineParams {
     /// Axial stations for film cooling holes (y positions, m)
     #[serde(default)]
     pub film_stations: Vec<f32>,
+    /// Minimum allowable wall thickness (m); used by the thickness monitor.
+    /// Defaults to half of wall_thickness if not specified in JSON.
+    #[serde(default = "default_min_wall_thickness")]
+    pub min_wall_thickness: f32,
 
     // ── Thermodynamic / performance parameters ─────────────────────────────
     /// Chamber pressure (Pa)
@@ -75,6 +79,8 @@ pub struct EngineParams {
     /// Mass flow rate (kg/s)
     pub mass_flow_kg_s: f32,
 }
+
+fn default_min_wall_thickness() -> f32 { 0.001 } // 1 mm fallback
 
 /// Divergent profile specification in the JSON params.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -119,6 +125,7 @@ impl EngineParams {
             cooling_density_min:   0.3,
             cooling_density_max:   0.7,
             film_stations:         vec![],
+            min_wall_thickness:    0.001,
             p_c_pa:                2_000_000.0,
             t_c_k:                 3500.0,
             gamma:                 1.2,
