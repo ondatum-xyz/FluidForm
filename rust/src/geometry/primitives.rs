@@ -355,3 +355,422 @@ impl Sdf for Octahedron {
         (-s, s)
     }
 }
+
+// ─────────────────────────────── TESTS ─────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    const EPS: f32 = 1e-4;
+
+    fn approx(a: f32, b: f32) -> bool {
+        (a - b).abs() < EPS
+    }
+
+    // ── Sphere ──────────────────────────────────────────────────────────────
+
+    #[test]
+    fn sphere_inside_at_origin() {
+        let s = Sphere::new(1.0);
+        assert!(approx(s.sdf(Vec3::ZERO), -1.0));
+    }
+
+    #[test]
+    fn sphere_on_surface() {
+        let s = Sphere::new(1.0);
+        assert!(approx(s.sdf(Vec3::X), 0.0));
+        assert!(approx(s.sdf(Vec3::Y), 0.0));
+        assert!(approx(s.sdf(Vec3::Z), 0.0));
+        assert!(approx(s.sdf(Vec3::new(-1.0, 0.0, 0.0)), 0.0));
+    }
+
+    #[test]
+    fn sphere_outside() {
+        let s = Sphere::new(1.0);
+        assert!(approx(s.sdf(Vec3::new(2.0, 0.0, 0.0)), 1.0));
+        assert!(approx(s.sdf(Vec3::new(0.0, 3.0, 0.0)), 2.0));
+    }
+
+    #[test]
+    fn sphere_aabb() {
+        let s = Sphere::new(1.5);
+        let (lo, hi) = s.aabb();
+        assert_eq!(lo, Vec3::splat(-1.5));
+        assert_eq!(hi, Vec3::splat(1.5));
+    }
+
+    #[test]
+    fn sphere_sign_convention() {
+        let s = Sphere::new(1.0);
+        assert!(s.sdf(Vec3::ZERO) < 0.0, "interior should be negative");
+        assert!(s.sdf(Vec3::new(2.0, 0.0, 0.0)) > 0.0, "exterior should be positive");
+    }
+
+    // ── Box3 ────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn box3_inside_at_origin() {
+        // cube(2.0) → half_size = 1.0; at origin all q = -1, sdf = -1
+        let b = Box3::cube(2.0);
+        assert!(approx(b.sdf(Vec3::ZERO), -1.0));
+    }
+
+    #[test]
+    fn box3_on_face() {
+        let b = Box3::cube(2.0);
+        // At (1, 0, 0): q = (0, -1, -1); max_element = 0; length(max(q,0)) = 0; sdf = 0
+        assert!(approx(b.sdf(Vec3::X), 0.0));
+    }
+
+    #[test]
+    fn box3_outside_one_axis() {
+        let b = Box3::cube(2.0);
+        // At (2, 0, 0): q = (1, -1, -1); max_element.min(0) = 0; length(max(q,0)) = 1; sdf = 1
+        assert!(approx(b.sdf(Vec3::new(2.0, 0.0, 0.0)), 1.0));
+    }
+
+    #[test]
+    fn box3_outside_corner() {
+        let b = Box3::cube(2.0);
+        // At (2, 2, 0): q = (1, 1, -1); max_element = 1; length(max(q,0)) = sqrt(2); sdf ≈ 1.414
+        let expected = (2.0_f32).sqrt();
+        let got = b.sdf(Vec3::new(2.0, 2.0, 0.0));
+        assert!((got - expected).abs() < EPS, "expected {expected}, got {got}");
+    }
+
+    #[test]
+    fn box3_aabb() {
+        let b = Box3::new(Vec3::new(4.0, 2.0, 6.0));
+        let (lo, hi) = b.aabb();
+        assert_eq!(lo, Vec3::new(-2.0, -1.0, -3.0));
+        assert_eq!(hi, Vec3::new(2.0, 1.0, 3.0));
+    }
+
+    // ── RoundedBox ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn rounded_box_inside_at_origin() {
+        // size=2.0, radius=0.1 → inner half_size = 0.9; at origin sdf = -0.9 - 0.1 = -1.0
+        let rb = RoundedBox::new(Vec3::splat(2.0), 0.1);
+        assert!(approx(rb.sdf(Vec3::ZERO), -1.0));
+    }
+
+    #[test]
+    fn rounded_box_on_face_surface() {
+        // The outer face is at x = half_size.x + radius = 0.9 + 0.1 = 1.0
+        let rb = RoundedBox::new(Vec3::splat(2.0), 0.1);
+        assert!(approx(rb.sdf(Vec3::X), 0.0));
+    }
+
+    #[test]
+    fn rounded_box_aabb() {
+        let rb = RoundedBox::new(Vec3::splat(2.0), 0.1);
+        let (lo, hi) = rb.aabb();
+        assert!(approx(lo.x, -1.0));
+        assert!(approx(hi.x, 1.0));
+    }
+
+    #[test]
+    fn rounded_box_corner_smoother_than_box() {
+        // RoundedBox corner should be farther from surface than a hard box corner
+        let rb = RoundedBox::new(Vec3::splat(2.0), 0.3);
+        let b = Box3::cube(2.0);
+        let corner = Vec3::new(1.5, 1.5, 0.0);
+        // Both outside, but rounded box has a larger distance at corners
+        assert!(b.sdf(corner) < rb.sdf(corner));
+    }
+
+    // ── Torus ───────────────────────────────────────────────────────────────
+
+    #[test]
+    fn torus_on_tube_surface_along_x() {
+        // Torus in XZ plane, major_r=1.0, minor_r=0.3
+        // At (1.3, 0, 0): xz-dist = 1.3, q = (0.3, 0), sdf = 0.3 - 0.3 = 0
+        let t = Torus::new(1.0, 0.3);
+        assert!(approx(t.sdf(Vec3::new(1.3, 0.0, 0.0)), 0.0));
+    }
+
+    #[test]
+    fn torus_inside_tube() {
+        let t = Torus::new(1.0, 0.3);
+        // At center of tube at (1.0, 0, 0): q = (0, 0), sdf = 0 - 0.3 = -0.3
+        assert!(approx(t.sdf(Vec3::new(1.0, 0.0, 0.0)), -0.3));
+    }
+
+    #[test]
+    fn torus_at_world_origin() {
+        let t = Torus::new(1.0, 0.3);
+        // At origin: xz-dist = 0, q = (-1.0, 0), sdf = 1.0 - 0.3 = 0.7
+        assert!(approx(t.sdf(Vec3::ZERO), 0.7));
+    }
+
+    #[test]
+    fn torus_aabb() {
+        let t = Torus::new(1.0, 0.3);
+        let (lo, hi) = t.aabb();
+        assert!(approx(lo.x, -1.3));
+        assert!(approx(hi.x, 1.3));
+        assert!(approx(lo.y, -0.3));
+        assert!(approx(hi.y, 0.3));
+        assert!(approx(lo.z, -1.3));
+        assert!(approx(hi.z, 1.3));
+    }
+
+    // ── Cylinder ────────────────────────────────────────────────────────────
+
+    #[test]
+    fn cylinder_inside_at_origin() {
+        // radius=1, height=2 → half_height=1; at origin: d=(-1,-1), sdf=-1
+        let c = Cylinder::new(1.0, 2.0);
+        assert!(approx(c.sdf(Vec3::ZERO), -1.0));
+    }
+
+    #[test]
+    fn cylinder_on_side_surface() {
+        let c = Cylinder::new(1.0, 2.0);
+        assert!(approx(c.sdf(Vec3::X), 0.0));
+    }
+
+    #[test]
+    fn cylinder_on_top_cap() {
+        let c = Cylinder::new(1.0, 2.0);
+        // At (0,1,0): d = (0-1, 1-1) = (-1, 0); max_element=0; length=0; sdf=0
+        assert!(approx(c.sdf(Vec3::Y), 0.0));
+    }
+
+    #[test]
+    fn cylinder_outside_radial() {
+        let c = Cylinder::new(1.0, 2.0);
+        assert!(approx(c.sdf(Vec3::new(2.0, 0.0, 0.0)), 1.0));
+    }
+
+    #[test]
+    fn cylinder_outside_axial() {
+        let c = Cylinder::new(1.0, 2.0);
+        // At (0, 2, 0): d=(-1, 1); max_element=1.min(0)=0; length(max(d,0))=1; sdf=1
+        assert!(approx(c.sdf(Vec3::new(0.0, 2.0, 0.0)), 1.0));
+    }
+
+    #[test]
+    fn cylinder_aabb() {
+        let c = Cylinder::new(0.5, 4.0);
+        let (lo, hi) = c.aabb();
+        assert!(approx(lo.x, -0.5));
+        assert!(approx(hi.x, 0.5));
+        assert!(approx(lo.y, -2.0));
+        assert!(approx(hi.y, 2.0));
+    }
+
+    // ── Capsule ──────────────────────────────────────────────────────────────
+
+    #[test]
+    fn capsule_inside_cylindrical_section() {
+        // radius=0.5, height=2.0 → half_height=1.0
+        let c = Capsule::new(0.5, 2.0);
+        // At origin: clamp(0,-1,1)=0, Vec3(0,0,0).length()-0.5=-0.5
+        assert!(approx(c.sdf(Vec3::ZERO), -0.5));
+    }
+
+    #[test]
+    fn capsule_on_side_surface() {
+        let c = Capsule::new(0.5, 2.0);
+        assert!(approx(c.sdf(Vec3::new(0.5, 0.0, 0.0)), 0.0));
+    }
+
+    #[test]
+    fn capsule_on_top_hemisphere() {
+        let c = Capsule::new(0.5, 2.0);
+        // At (0, 1.5, 0): y.clamp(-1,1)=1, Vec3(0,0.5,0).length()-0.5=0
+        assert!(approx(c.sdf(Vec3::new(0.0, 1.5, 0.0)), 0.0));
+    }
+
+    #[test]
+    fn capsule_on_bottom_hemisphere() {
+        let c = Capsule::new(0.5, 2.0);
+        assert!(approx(c.sdf(Vec3::new(0.0, -1.5, 0.0)), 0.0));
+    }
+
+    #[test]
+    fn capsule_aabb() {
+        let c = Capsule::new(0.5, 2.0);
+        let (lo, hi) = c.aabb();
+        assert!(approx(lo.x, -0.5));
+        assert!(approx(lo.y, -1.5)); // half_height + radius = 1.5
+        assert!(approx(hi.y, 1.5));
+    }
+
+    // ── Pipe ────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn pipe_on_outer_wall() {
+        // outer_r=1.0, thickness=0.1, height=2 → half_h=1
+        // At (1.05, 0, 0): radial = |1.05-1.0| - 0.05 = 0; axial = -1; sdf = 0
+        let p = Pipe::new(1.0, 0.1, 2.0);
+        assert!(approx(p.sdf(Vec3::new(1.05, 0.0, 0.0)), 0.0));
+    }
+
+    #[test]
+    fn pipe_inside_wall() {
+        let p = Pipe::new(1.0, 0.1, 2.0);
+        // At (1.0, 0, 0): radial = |0| - 0.05 = -0.05; axial = -1; sdf = -0.05
+        assert!(approx(p.sdf(Vec3::new(1.0, 0.0, 0.0)), -0.05));
+    }
+
+    #[test]
+    fn pipe_outside_height() {
+        let p = Pipe::new(1.0, 0.1, 2.0);
+        // At (1.0, 2.0, 0): radial=-0.05, axial=1; max_element=1; length((0,1))=1; sdf=1
+        let v = p.sdf(Vec3::new(1.0, 2.0, 0.0));
+        assert!(v > 0.0);
+    }
+
+    // ── Plane ───────────────────────────────────────────────────────────────
+
+    #[test]
+    fn plane_above() {
+        let p = Plane::new(Vec3::Y, 0.0);
+        assert!(approx(p.sdf(Vec3::new(0.0, 1.0, 0.0)), 1.0));
+    }
+
+    #[test]
+    fn plane_on_surface() {
+        let p = Plane::new(Vec3::Y, 0.0);
+        assert!(approx(p.sdf(Vec3::ZERO), 0.0));
+    }
+
+    #[test]
+    fn plane_below() {
+        let p = Plane::new(Vec3::Y, 0.0);
+        assert!(approx(p.sdf(Vec3::new(0.0, -1.0, 0.0)), -1.0));
+    }
+
+    #[test]
+    fn plane_ground_constructor() {
+        // ground(2.0) → normal=Y, offset=-2; sdf = p.y - 2
+        let p = Plane::ground(2.0);
+        assert!(approx(p.sdf(Vec3::new(0.0, 2.0, 0.0)), 0.0));
+        assert!(approx(p.sdf(Vec3::new(0.0, 3.0, 0.0)), 1.0));
+        assert!(approx(p.sdf(Vec3::new(0.0, 1.0, 0.0)), -1.0));
+    }
+
+    #[test]
+    fn plane_lateral_displacement_irrelevant() {
+        // Moving along the plane should not change the SDF
+        let p = Plane::new(Vec3::Y, 0.0);
+        let d = p.sdf(Vec3::new(0.0, 1.0, 0.0));
+        assert!(approx(p.sdf(Vec3::new(100.0, 1.0, -50.0)), d));
+    }
+
+    // ── Ellipsoid ───────────────────────────────────────────────────────────
+
+    #[test]
+    fn ellipsoid_unit_sphere_on_surface() {
+        // Equal radii → sphere; at (1,0,0): k0=1, k1=1, sdf=1*(1-1)/1=0
+        let e = Ellipsoid::new(1.0, 1.0, 1.0);
+        assert!(approx(e.sdf(Vec3::X), 0.0));
+    }
+
+    #[test]
+    fn ellipsoid_on_surface_x_axis() {
+        // rx=2; at (2,0,0): k0=(2/2)=1, k1=(2/4)=0.5, sdf=1*(1-1)/0.5=0
+        let e = Ellipsoid::new(2.0, 1.0, 1.0);
+        assert!(approx(e.sdf(Vec3::new(2.0, 0.0, 0.0)), 0.0));
+    }
+
+    #[test]
+    fn ellipsoid_outside() {
+        // rx=ry=rz=1 (sphere), point at (2,0,0): k0=2, k1=2, sdf=2*(2-1)/2=1
+        let e = Ellipsoid::new(1.0, 1.0, 1.0);
+        assert!(approx(e.sdf(Vec3::new(2.0, 0.0, 0.0)), 1.0));
+    }
+
+    #[test]
+    fn ellipsoid_aabb() {
+        let e = Ellipsoid::new(2.0, 3.0, 1.0);
+        let (lo, hi) = e.aabb();
+        assert_eq!(lo, Vec3::new(-2.0, -3.0, -1.0));
+        assert_eq!(hi, Vec3::new(2.0, 3.0, 1.0));
+    }
+
+    // ── Link ────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn link_on_surface_at_equator() {
+        // half_len=1.0, r1=0.5, r2=0.1
+        // At (0.6, 0, 0): q=(0.6, max(0-1,0)=0, 0); Vec2(0.6,0).length()-0.5=0.1
+        // Vec2(0.1, 0).length()-0.1=0
+        let l = Link::new(1.0, 0.5, 0.1);
+        assert!(approx(l.sdf(Vec3::new(0.6, 0.0, 0.0)), 0.0));
+    }
+
+    #[test]
+    fn link_inside_tube() {
+        let l = Link::new(1.0, 0.5, 0.1);
+        // At (0.5, 0, 0): inner ring center; Vec2(0,0).length()-0.1=-0.1
+        assert!(approx(l.sdf(Vec3::new(0.5, 0.0, 0.0)), -0.1));
+    }
+
+    // ── Octahedron ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn octahedron_on_vertex() {
+        let o = Octahedron::new(1.0);
+        // At (1,0,0): sum=1, (1-1)*0.5773=0
+        assert!(approx(o.sdf(Vec3::X), 0.0));
+    }
+
+    #[test]
+    fn octahedron_outside() {
+        let o = Octahedron::new(1.0);
+        let expected = (2.0_f32 - 1.0) * 0.577_350_3_f32;
+        assert!(approx(o.sdf(Vec3::new(2.0, 0.0, 0.0)), expected));
+    }
+
+    #[test]
+    fn octahedron_inside() {
+        let o = Octahedron::new(1.0);
+        // At origin: sum=0, sdf = (0-1)*0.5773 < 0
+        assert!(o.sdf(Vec3::ZERO) < 0.0);
+    }
+
+    #[test]
+    fn octahedron_aabb() {
+        let o = Octahedron::new(2.0);
+        let (lo, hi) = o.aabb();
+        assert_eq!(lo, Vec3::splat(-2.0));
+        assert_eq!(hi, Vec3::splat(2.0));
+    }
+
+    // ── Cone ────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn cone_on_slant_surface() {
+        // Cone(r=1, h=2): slant from (0,0) to (1,2) in (radial,y)
+        // Point at xz-dist=0.5, y=1 is ON the slant (t=0.5 along k1)
+        let c = Cone::new(1.0, 2.0);
+        assert!(approx(c.sdf(Vec3::new(0.5, 1.0, 0.0)), 0.0));
+    }
+
+    #[test]
+    fn cone_far_outside() {
+        let c = Cone::new(1.0, 2.0);
+        // Far above apex
+        assert!(c.sdf(Vec3::new(0.0, 10.0, 0.0)) > 0.0);
+    }
+
+    #[test]
+    fn cone_far_outside_radial() {
+        let c = Cone::new(1.0, 2.0);
+        assert!(c.sdf(Vec3::new(10.0, 1.0, 0.0)) > 0.0);
+    }
+
+    #[test]
+    fn cone_aabb() {
+        let c = Cone::new(1.0, 2.0);
+        let (lo, hi) = c.aabb();
+        assert_eq!(lo, Vec3::new(-1.0, 0.0, -1.0));
+        assert_eq!(hi, Vec3::new(1.0, 2.0, 1.0));
+    }
+}

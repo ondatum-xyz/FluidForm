@@ -116,3 +116,135 @@ impl Sdf for GeometryNode {
         }
     }
 }
+
+// ─────────────────────────────── TESTS ─────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::primitives::Sphere;
+    use glam::{Quat, Vec3};
+
+    const EPS: f32 = 1e-4;
+
+    fn approx(a: f32, b: f32) -> bool {
+        (a - b).abs() < EPS
+    }
+
+    // ── world_to_local ───────────────────────────────────────────────────────
+
+    #[test]
+    fn world_to_local_identity_no_translation() {
+        let p = Vec3::new(1.0, 2.0, 3.0);
+        let result = world_to_local(p, Vec3::ZERO, Quat::IDENTITY);
+        assert!(approx(result.x, p.x));
+        assert!(approx(result.y, p.y));
+        assert!(approx(result.z, p.z));
+    }
+
+    #[test]
+    fn world_to_local_with_translation() {
+        let center = Vec3::new(1.0, 2.0, 3.0);
+        let p = Vec3::new(2.0, 4.0, 6.0);
+        let local = world_to_local(p, center, Quat::IDENTITY);
+        // Expected: p - center = (1, 2, 3)
+        assert!(approx(local.x, 1.0));
+        assert!(approx(local.y, 2.0));
+        assert!(approx(local.z, 3.0));
+    }
+
+    #[test]
+    fn world_to_local_90_deg_rotation_around_y() {
+        // world_to_local = q.inverse() * (p - center)
+        // With q = rotation_y(PI/2), q.inverse() = rotation_y(-PI/2)
+        // In glam's convention, rotation_y(-PI/2) maps X → (0, 0, +1)
+        let q = Quat::from_rotation_y(std::f32::consts::FRAC_PI_2);
+        let local = world_to_local(Vec3::X, Vec3::ZERO, q);
+        assert!(approx(local.z, 1.0), "z should be +1, got {}", local.z);
+        assert!(approx(local.x, 0.0), "x should be 0, got {}", local.x);
+    }
+
+    #[test]
+    fn world_to_local_inverse_of_orientation() {
+        // world_to_local then applying q should get back the original
+        let q = Quat::from_rotation_z(0.4);
+        let p = Vec3::new(3.0, 1.0, 0.0);
+        let local = world_to_local(p, Vec3::ZERO, q);
+        let back = q.mul_vec3(local);
+        assert!(approx(back.x, p.x));
+        assert!(approx(back.y, p.y));
+        assert!(approx(back.z, p.z));
+    }
+
+    // ── GeometryNode ─────────────────────────────────────────────────────────
+
+    #[test]
+    fn geometry_node_identity_matches_raw_sdf() {
+        let sphere = Sphere::new(1.0);
+        let node = GeometryNode::new(Sphere::new(1.0), Material::default());
+        let p = Vec3::new(2.0, 0.0, 0.0);
+        assert!(approx(node.sdf(p), sphere.sdf(p)));
+    }
+
+    #[test]
+    fn geometry_node_translated_sphere() {
+        let node = GeometryNode::new(Sphere::new(1.0), Material::default())
+            .at(Vec3::new(3.0, 0.0, 0.0));
+        // Sphere centered at (3,0,0); at (3,0,0): sdf = -1 (inside)
+        assert!(approx(node.sdf(Vec3::new(3.0, 0.0, 0.0)), -1.0));
+        // At (4,0,0): sdf = 0 (on surface)
+        assert!(approx(node.sdf(Vec3::new(4.0, 0.0, 0.0)), 0.0));
+        // At (5,0,0): sdf = 1 (outside)
+        assert!(approx(node.sdf(Vec3::new(5.0, 0.0, 0.0)), 1.0));
+    }
+
+    #[test]
+    fn geometry_node_material_is_preserved() {
+        let mat = Material::copper();
+        let node = GeometryNode::new(Sphere::new(1.0), mat);
+        let got = node.material(Vec3::ZERO);
+        assert!(approx(got.metallic, mat.metallic));
+        assert!(approx(got.roughness, mat.roughness));
+    }
+
+    #[test]
+    fn geometry_node_aabb_shifts_with_center() {
+        let node = GeometryNode::new(Sphere::new(1.0), Material::default())
+            .at(Vec3::new(5.0, 0.0, 0.0));
+        let (lo, hi) = node.aabb();
+        assert!(approx(lo.x, 4.0), "lo.x={}", lo.x);
+        assert!(approx(hi.x, 6.0), "hi.x={}", hi.x);
+    }
+
+    #[test]
+    fn geometry_node_rotated_sphere_aabb_grows() {
+        // GeometryNode rotates the local AABB corners — a rotated cube gives a larger AABB
+        let node_base = GeometryNode::new(Sphere::new(1.0), Material::default());
+        let node_rot = GeometryNode::new(Sphere::new(1.0), Material::default())
+            .rotate(Quat::from_rotation_y(std::f32::consts::FRAC_PI_4)); // 45°
+        let (lo1, _hi1) = node_base.aabb();
+        let (lo2, _hi2) = node_rot.aabb();
+        // A rotated cube-AABB should be ≥ the unrotated one
+        assert!(lo2.x <= lo1.x + EPS, "rotated AABB should be at least as large");
+    }
+
+    // ── Sdf trait: default normal ────────────────────────────────────────────
+
+    #[test]
+    fn sphere_normal_points_outward_at_surface() {
+        let s = Sphere::new(1.0);
+        let p = Vec3::X; // on surface
+        let n = s.normal(p);
+        // Normal at (1,0,0) should be approximately (1,0,0)
+        assert!(approx(n.x, 1.0), "nx={}", n.x);
+        assert!(approx(n.y, 0.0), "ny={}", n.y);
+        assert!(approx(n.z, 0.0), "nz={}", n.z);
+    }
+
+    #[test]
+    fn sphere_normal_is_unit_length() {
+        let s = Sphere::new(1.0);
+        let n = s.normal(Vec3::new(0.7, 0.5, 0.5));
+        assert!(approx(n.length(), 1.0), "normal not normalized: {}", n.length());
+    }
+}

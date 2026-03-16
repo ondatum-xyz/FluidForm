@@ -296,3 +296,206 @@ pub fn flatten_bvh(node: &BvhNode, flat: &mut Vec<GpuBvhNode>) -> i32 {
     }
     idx
 }
+
+// ─────────────────────────────── TESTS ─────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geometry::{primitives::Sphere, Sdf};
+    use glam::Vec3;
+
+    const EPS: f32 = 1e-4;
+
+    fn approx(a: f32, b: f32) -> bool {
+        (a - b).abs() < EPS
+    }
+
+    fn sphere(r: f32) -> Box<dyn Sdf> {
+        Box::new(Sphere::new(r))
+    }
+
+    // ── Aabb ─────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn aabb_center() {
+        let aabb = Aabb::new(Vec3::new(-1.0, -2.0, -3.0), Vec3::new(1.0, 2.0, 3.0));
+        let c = aabb.center();
+        assert!(approx(c.x, 0.0));
+        assert!(approx(c.y, 0.0));
+        assert!(approx(c.z, 0.0));
+    }
+
+    #[test]
+    fn aabb_center_asymmetric() {
+        let aabb = Aabb::new(Vec3::new(1.0, 2.0, 3.0), Vec3::new(3.0, 6.0, 9.0));
+        let c = aabb.center();
+        assert!(approx(c.x, 2.0));
+        assert!(approx(c.y, 4.0));
+        assert!(approx(c.z, 6.0));
+    }
+
+    #[test]
+    fn aabb_half_size() {
+        let aabb = Aabb::new(Vec3::new(-2.0, -4.0, -6.0), Vec3::new(2.0, 4.0, 6.0));
+        let hs = aabb.half_size();
+        assert!(approx(hs.x, 2.0));
+        assert!(approx(hs.y, 4.0));
+        assert!(approx(hs.z, 6.0));
+    }
+
+    #[test]
+    fn aabb_longest_axis_x() {
+        let aabb = Aabb::new(Vec3::ZERO, Vec3::new(3.0, 1.0, 1.0));
+        assert_eq!(aabb.longest_axis(), 0);
+    }
+
+    #[test]
+    fn aabb_longest_axis_y() {
+        let aabb = Aabb::new(Vec3::ZERO, Vec3::new(1.0, 5.0, 2.0));
+        assert_eq!(aabb.longest_axis(), 1);
+    }
+
+    #[test]
+    fn aabb_longest_axis_z() {
+        let aabb = Aabb::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 7.0));
+        assert_eq!(aabb.longest_axis(), 2);
+    }
+
+    #[test]
+    fn aabb_union_combines_both() {
+        let a = Aabb::new(Vec3::new(-1.0, -1.0, -1.0), Vec3::new(1.0, 1.0, 1.0));
+        let b = Aabb::new(Vec3::new(0.0, 0.0, 0.0), Vec3::new(3.0, 3.0, 3.0));
+        let u = a.union(&b);
+        assert!(approx(u.min.x, -1.0));
+        assert!(approx(u.max.x, 3.0));
+    }
+
+    #[test]
+    fn aabb_expand() {
+        let a = Aabb::new(Vec3::ZERO, Vec3::ONE);
+        let e = a.expand(0.5);
+        assert!(approx(e.min.x, -0.5));
+        assert!(approx(e.max.x, 1.5));
+    }
+
+    #[test]
+    fn aabb_sdf_inside_is_negative() {
+        let a = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        assert!(a.sdf(Vec3::ZERO) < 0.0);
+    }
+
+    #[test]
+    fn aabb_sdf_on_face_is_zero() {
+        let a = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        assert!(approx(a.sdf(Vec3::X), 0.0));
+    }
+
+    #[test]
+    fn aabb_sdf_outside_is_positive() {
+        let a = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        assert!(approx(a.sdf(Vec3::new(2.0, 0.0, 0.0)), 1.0));
+    }
+
+    #[test]
+    fn aabb_ray_intersect_hits() {
+        let a = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        let origin = Vec3::new(-3.0, 0.0, 0.0);
+        let inv_dir = Vec3::new(1.0, f32::INFINITY, f32::INFINITY); // ray along +X
+        let result = a.ray_intersect(origin, inv_dir);
+        assert!(result.is_some(), "should hit the AABB");
+    }
+
+    #[test]
+    fn aabb_ray_intersect_misses() {
+        let a = Aabb::new(Vec3::splat(-1.0), Vec3::splat(1.0));
+        // Ray along +X but displaced far in Y — misses
+        let origin = Vec3::new(-3.0, 5.0, 0.0);
+        let inv_dir = Vec3::new(1.0, 0.0, f32::INFINITY);
+        let result = a.ray_intersect(origin, inv_dir);
+        assert!(result.is_none(), "should miss the AABB");
+    }
+
+    #[test]
+    fn aabb_ray_from_inside_hits() {
+        let a = Aabb::new(Vec3::splat(-2.0), Vec3::splat(2.0));
+        let origin = Vec3::ZERO; // inside
+        let inv_dir = Vec3::ONE; // diagonal
+        let result = a.ray_intersect(origin, inv_dir);
+        assert!(result.is_some());
+        let (t_near, _) = result.unwrap();
+        assert!(approx(t_near, 0.0), "t_near should be 0 when inside");
+    }
+
+    // ── Bvh ──────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn bvh_empty_returns_max() {
+        let bvh = Bvh::build(vec![]);
+        assert!(bvh.is_empty());
+        assert_eq!(bvh.sdf(Vec3::ZERO), f32::MAX);
+        assert!(bvh.closest(Vec3::ZERO).is_none());
+    }
+
+    #[test]
+    fn bvh_single_object_sdf_matches() {
+        let bvh = Bvh::build(vec![sphere(1.0)]);
+        assert_eq!(bvh.len(), 1);
+        assert!(approx(bvh.sdf(Vec3::ZERO), -1.0));
+        assert!(approx(bvh.sdf(Vec3::X), 0.0));
+        assert!(approx(bvh.sdf(Vec3::new(2.0, 0.0, 0.0)), 1.0));
+    }
+
+    #[test]
+    fn bvh_single_object_closest() {
+        let bvh = Bvh::build(vec![sphere(1.0)]);
+        let (d, idx) = bvh.closest(Vec3::ZERO).unwrap();
+        assert!(approx(d, -1.0));
+        assert_eq!(idx, 0);
+    }
+
+    #[test]
+    fn bvh_two_spheres_returns_minimum() {
+        // Two spheres at origin with different radii
+        let bvh = Bvh::build(vec![sphere(0.5), sphere(1.0)]);
+        // At origin: min(-0.5, -1.0) = -1.0
+        assert!(approx(bvh.sdf(Vec3::ZERO), -1.0));
+    }
+
+    #[test]
+    fn bvh_closest_identifies_nearest_object() {
+        let bvh = Bvh::build(vec![sphere(0.5), sphere(1.0)]);
+        let (d, idx) = bvh.closest(Vec3::ZERO).unwrap();
+        assert!(approx(d, -1.0));
+        assert_eq!(idx, 1, "larger sphere (idx=1) should be closest at origin");
+    }
+
+    #[test]
+    fn bvh_many_objects() {
+        // Build BVH with 8 spheres of increasing radius
+        let objects: Vec<Box<dyn Sdf>> = (1..=8)
+            .map(|i| sphere(i as f32 * 0.5))
+            .collect();
+        let bvh = Bvh::build(objects);
+        assert_eq!(bvh.len(), 8);
+        // At origin: minimum SDF = -4.0 (largest sphere radius = 4.0)
+        assert!(approx(bvh.sdf(Vec3::ZERO), -4.0));
+    }
+
+    #[test]
+    fn bvh_objects_accessible() {
+        let bvh = Bvh::build(vec![sphere(1.0), sphere(2.0)]);
+        assert_eq!(bvh.objects().len(), 2);
+    }
+
+    #[test]
+    fn bvh_is_empty_and_len() {
+        let empty = Bvh::build(vec![]);
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+
+        let nonempty = Bvh::build(vec![sphere(1.0)]);
+        assert!(!nonempty.is_empty());
+        assert_eq!(nonempty.len(), 1);
+    }
+}

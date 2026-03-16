@@ -145,3 +145,161 @@ impl Material {
         m
     }
 }
+
+// ─────────────────────────────── TESTS ─────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+
+    const EPS: f32 = 1e-5;
+
+    fn approx(a: f32, b: f32) -> bool {
+        (a - b).abs() < EPS
+    }
+
+    // ── Constructor & builder ────────────────────────────────────────────────
+
+    #[test]
+    fn new_sets_color_and_defaults() {
+        let m = Material::new(Vec3::new(1.0, 0.5, 0.0));
+        assert!(approx(m.color[0], 1.0));
+        assert!(approx(m.color[1], 0.5));
+        assert!(approx(m.color[2], 0.0));
+        assert!(approx(m.alpha, 1.0));
+        assert!(approx(m.metallic, 0.0));
+        assert!(approx(m.roughness, 0.5));
+        assert!(approx(m.ior, 1.5));
+        assert!(approx(m.emissivity, 0.0));
+    }
+
+    #[test]
+    fn builder_chain_metallic_roughness() {
+        let m = Material::new(Vec3::ONE).metallic(0.8).roughness(0.1);
+        assert!(approx(m.metallic, 0.8));
+        assert!(approx(m.roughness, 0.1));
+    }
+
+    #[test]
+    fn builder_alpha() {
+        let m = Material::new(Vec3::ONE).alpha(0.5);
+        assert!(approx(m.alpha, 0.5));
+    }
+
+    #[test]
+    fn builder_ior() {
+        let m = Material::new(Vec3::ONE).ior(1.33);
+        assert!(approx(m.ior, 1.33));
+    }
+
+    #[test]
+    fn builder_emissive() {
+        let m = Material::new(Vec3::ONE).emissive(Vec3::new(1.0, 0.8, 0.0), 2.5);
+        assert!(approx(m.radiance[0], 1.0));
+        assert!(approx(m.radiance[1], 0.8));
+        assert!(approx(m.emissivity, 2.5));
+    }
+
+    // ── Default ──────────────────────────────────────────────────────────────
+
+    #[test]
+    fn default_is_matte_white() {
+        let d = Material::default();
+        let w = Material::matte_white();
+        assert!(approx(d.color[0], w.color[0]));
+        assert!(approx(d.metallic, w.metallic));
+        assert!(approx(d.roughness, w.roughness));
+    }
+
+    // ── Preset materials ─────────────────────────────────────────────────────
+
+    #[test]
+    fn matte_white_color_near_white() {
+        let m = Material::matte_white();
+        assert!(m.color[0] > 0.8 && m.color[1] > 0.8 && m.color[2] > 0.8);
+        assert!(approx(m.metallic, 0.0));
+        assert!(approx(m.alpha, 1.0));
+    }
+
+    #[test]
+    fn matte_black_color_near_black() {
+        let m = Material::matte_black();
+        assert!(m.color[0] < 0.1 && m.color[1] < 0.1 && m.color[2] < 0.1);
+        assert!(m.roughness > 0.9);
+    }
+
+    #[test]
+    fn glass_is_transparent() {
+        let m = Material::glass();
+        assert!(m.alpha < 0.5, "glass should be mostly transparent");
+        assert!(approx(m.metallic, 0.0));
+        assert!(m.ior > 1.4, "glass IOR > 1.4");
+    }
+
+    #[test]
+    fn copper_is_metallic() {
+        let m = Material::copper();
+        assert!(approx(m.metallic, 1.0));
+        assert!(m.roughness > 0.0 && m.roughness < 0.5);
+        // Copper tint: more red than blue
+        assert!(m.color[0] > m.color[2]);
+    }
+
+    #[test]
+    fn gold_is_metallic() {
+        let m = Material::gold();
+        assert!(approx(m.metallic, 1.0));
+        // Gold is yellow: red ≈ green > blue
+        assert!(m.color[0] > m.color[2]);
+    }
+
+    #[test]
+    fn stainless_steel_is_metallic() {
+        let m = Material::stainless_steel();
+        assert!(approx(m.metallic, 1.0));
+        // Nearly grey
+        assert!((m.color[0] - m.color[1]).abs() < 0.1);
+    }
+
+    #[test]
+    fn red_glass_is_transparent_and_red() {
+        let m = Material::red_glass();
+        assert!(m.alpha < 0.5);
+        assert!(m.color[0] > m.color[2]); // red > blue
+    }
+
+    #[test]
+    fn vapor_has_low_opacity() {
+        let m = Material::vapor();
+        assert!(m.alpha < 0.3);
+        assert!(approx(m.metallic, 0.0));
+    }
+
+    #[test]
+    fn emissive_white_has_radiance_and_emissivity() {
+        let m = Material::emissive_white(3.0);
+        assert!(approx(m.emissivity, 1.0));
+        assert!(approx(m.radiance[0], 3.0));
+        assert!(approx(m.radiance[1], 3.0));
+        assert!(approx(m.radiance[2], 3.0));
+    }
+
+    // ── GPU layout: Pod/Zeroable (bytemuck) ──────────────────────────────────
+
+    #[test]
+    fn material_pod_cast_roundtrip() {
+        let m = Material::copper();
+        let bytes = bytemuck::bytes_of(&m);
+        let restored: &Material = bytemuck::from_bytes(bytes);
+        assert!(approx(restored.metallic, m.metallic));
+        assert!(approx(restored.color[0], m.color[0]));
+    }
+
+    #[test]
+    fn material_has_expected_size() {
+        // 3(color)+1(alpha)+1(metallic)+1(roughness)+1(ior)+1(diffusivity)+1(emissivity)
+        // +3(radiance)+1(_pad) = 13 f32 = 52 bytes
+        assert_eq!(std::mem::size_of::<Material>(), 52);
+    }
+}

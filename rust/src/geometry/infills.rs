@@ -398,3 +398,295 @@ impl Sdf for VariableDensityGyroid {
         f.abs() - thickness
     }
 }
+
+// ─────────────────────────────── TESTS ─────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use glam::Vec3;
+    use std::f32::consts::PI;
+
+    const EPS: f32 = 1e-4;
+
+    fn approx(a: f32, b: f32) -> bool {
+        (a - b).abs() < EPS
+    }
+
+    // ── Gyroid ───────────────────────────────────────────────────────────────
+
+    #[test]
+    fn gyroid_at_origin_is_on_zero_surface() {
+        // gyroid_fn(0) = sin(0)cos(0)+... = 0; skeletal sdf = |0| - thickness
+        let g = Gyroid::new(2.0 * PI, 0.3);
+        assert!(approx(g.sdf(Vec3::ZERO), -0.3));
+    }
+
+    #[test]
+    fn gyroid_skeletal_thickness_is_half_wall() {
+        // At origin the gyroid function = 0, so we're at its zero-level surface.
+        // skeletal sdf = |0| - t = -t (inside the shell)
+        let thickness = 0.5;
+        let g = Gyroid::new(2.0 * PI, thickness);
+        assert!(approx(g.sdf(Vec3::ZERO), -thickness));
+    }
+
+    #[test]
+    fn gyroid_sheet_at_origin_is_outside() {
+        // Sheet mode: sdf = -|f| + t = t at f=0 (outside the sheet)
+        let g = Gyroid::new(2.0 * PI, 0.3).sheet();
+        assert!(approx(g.sdf(Vec3::ZERO), 0.3));
+    }
+
+    #[test]
+    fn gyroid_known_surface_point() {
+        // With period=2*PI, at (PI/2, 0, 0): f = sin(PI/2)*cos(0) + 0 + 0 = 1
+        let g = Gyroid::new(2.0 * PI, 0.5);
+        let p = Vec3::new(PI / 2.0, 0.0, 0.0);
+        // skeletal: |1| - 0.5 = 0.5
+        assert!(approx(g.sdf(p), 0.5));
+    }
+
+    #[test]
+    fn gyroid_sheet_mode_inverts_sign() {
+        let period = 2.0 * PI;
+        let thickness = 0.3;
+        let p = Vec3::new(PI / 2.0, 0.0, 0.0);
+        let skeletal = Gyroid::new(period, thickness);
+        let sheet = Gyroid::new(period, thickness).sheet();
+        // skeletal and sheet should have opposite signs at the non-zero surface
+        let sv = skeletal.sdf(p);
+        let shv = sheet.sdf(p);
+        assert!(approx(sv, -shv), "sv={sv}, shv={shv}");
+    }
+
+    #[test]
+    fn gyroid_level_shift() {
+        // Non-zero level shifts the surface
+        let g_base = Gyroid::new(2.0 * PI, 0.0);
+        let g_shifted = Gyroid::new(2.0 * PI, 0.0).level(0.5);
+        let p = Vec3::new(PI / 2.0, 0.0, 0.0); // f=1 here
+        // base: |1-0| = 1; shifted: |1-0.5| = 0.5
+        assert!(approx(g_base.sdf(p), 1.0));
+        assert!(approx(g_shifted.sdf(p), 0.5));
+    }
+
+    // ── SchwarzP ─────────────────────────────────────────────────────────────
+
+    #[test]
+    fn schwarzp_at_origin() {
+        // schwarz_fn(0) = cos(0)+cos(0)+cos(0) = 3; skeletal: |3|-t
+        let s = SchwarzP::new(2.0 * PI, 0.5);
+        assert!(approx(s.sdf(Vec3::ZERO), 2.5));
+    }
+
+    #[test]
+    fn schwarzp_on_zero_surface() {
+        // cos(x)+cos(y)+cos(z)=0 somewhere; e.g. at (PI/2, PI/2, PI/2): f=0
+        let s = SchwarzP::new(2.0 * PI, 0.5);
+        let p = Vec3::new(PI / 2.0, PI / 2.0, PI / 2.0);
+        assert!(approx(s.sdf(p), -0.5)); // |0| - 0.5 = -0.5 (inside shell)
+    }
+
+    #[test]
+    fn schwarzp_sheet_at_zero_surface() {
+        let s = SchwarzP::new(2.0 * PI, 0.5).sheet();
+        let p = Vec3::new(PI / 2.0, PI / 2.0, PI / 2.0);
+        assert!(approx(s.sdf(p), 0.5)); // -|0|+0.5 = 0.5
+    }
+
+    #[test]
+    fn schwarzp_has_correct_period() {
+        // SchwarzP is periodic; f(p) == f(p + period*axis)
+        let period = 2.0;
+        let s = SchwarzP::new(period, 0.1);
+        let p = Vec3::new(0.3, 0.7, 1.1);
+        let p_shifted = p + Vec3::new(period, 0.0, 0.0);
+        assert!(approx(s.sdf(p), s.sdf(p_shifted)));
+    }
+
+    // ── SchwarzD ─────────────────────────────────────────────────────────────
+
+    #[test]
+    fn schwarzd_periodicity() {
+        let period = 2.0;
+        let s = SchwarzD::new(period, 0.1);
+        let p = Vec3::new(0.5, 0.3, 0.9);
+        let p_shifted = p + Vec3::new(period, 0.0, 0.0);
+        assert!(approx(s.sdf(p), s.sdf(p_shifted)));
+    }
+
+    #[test]
+    fn schwarzd_sheet_inverts_sign_at_nonzero() {
+        let period = 2.0 * PI;
+        let thickness = 0.1;
+        // At (PI/2, PI/2, PI/2): schwarz_d_fn = sin*sin*sin + sin*cos*cos + cos*sin*cos + cos*cos*sin
+        //   = 1*1*1 + 1*0*0 + 0*1*0 + 0*0*1 = 1
+        let p = Vec3::new(PI / 2.0, PI / 2.0, PI / 2.0);
+        let skeletal = SchwarzD::new(period, thickness);
+        let sheet = SchwarzD::new(period, thickness).sheet();
+        let sv = skeletal.sdf(p);
+        let shv = sheet.sdf(p);
+        assert!(approx(sv, -shv), "sv={sv}, shv={shv}");
+    }
+
+    #[test]
+    fn schwarzd_at_known_surface_point() {
+        // At (PI/2, PI/2, PI/2): f=1 as computed above
+        let s = SchwarzD::new(2.0 * PI, 0.3);
+        let p = Vec3::new(PI / 2.0, PI / 2.0, PI / 2.0);
+        assert!(approx(s.sdf(p), 0.7)); // |1| - 0.3 = 0.7
+    }
+
+    // ── Lidinoid ─────────────────────────────────────────────────────────────
+
+    #[test]
+    fn lidinoid_returns_finite_value() {
+        let l = Lidinoid::new(2.0 * PI, 0.1);
+        let v = l.sdf(Vec3::new(0.5, 0.3, 0.7));
+        assert!(v.is_finite());
+    }
+
+    #[test]
+    fn lidinoid_periodicity() {
+        let period = 2.0;
+        let l = Lidinoid::new(period, 0.1);
+        let p = Vec3::new(0.4, 0.6, 0.2);
+        let p_shifted = p + Vec3::new(period, 0.0, 0.0);
+        assert!(approx(l.sdf(p), l.sdf(p_shifted)));
+    }
+
+    #[test]
+    fn lidinoid_sheet_vs_skeletal() {
+        let period = 2.0 * PI;
+        let p = Vec3::new(0.3, 0.7, 1.1);
+        let sk = Lidinoid::new(period, 0.0).sdf(p);
+        let sh = Lidinoid::new(period, 0.0).sheet().sdf(p);
+        // With zero thickness: skeletal = |f|, sheet = -|f|; they sum to 0
+        assert!(approx(sk + sh, 0.0));
+    }
+
+    // ── Neovius ──────────────────────────────────────────────────────────────
+
+    #[test]
+    fn neovius_at_origin() {
+        // neovius_fn(0) = 3*3 + 4*1*1*1 = 9 + 4 = 13; skeletal: |13| - t
+        let n = Neovius::new(2.0 * PI, 0.5);
+        assert!(approx(n.sdf(Vec3::ZERO), 12.5));
+    }
+
+    #[test]
+    fn neovius_periodicity() {
+        let period = 3.0;
+        let n = Neovius::new(period, 0.1);
+        let p = Vec3::new(0.2, 0.8, 1.3);
+        let p_shifted = p + Vec3::new(period, 0.0, 0.0);
+        assert!(approx(n.sdf(p), n.sdf(p_shifted)));
+    }
+
+    #[test]
+    fn neovius_sheet_inverts_skeletal() {
+        let period = 2.0 * PI;
+        let p = Vec3::new(1.0, 0.5, 0.3);
+        let sk = Neovius::new(period, 0.0).sdf(p);
+        let sh = Neovius::new(period, 0.0).sheet().sdf(p);
+        assert!(approx(sk + sh, 0.0));
+    }
+
+    // ── GridLattice ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn grid_lattice_at_strut_junction() {
+        // cell_size=2, strut_radius=0.3; at (1,1,1): maps to q=(0,0,0); on all 3 axes
+        let g = GridLattice::new(2.0, 0.3);
+        assert!(approx(g.sdf(Vec3::splat(1.0)), -0.3));
+    }
+
+    #[test]
+    fn grid_lattice_on_strut_surface() {
+        // On the X-strut surface: q=(0.5, 0.3, 0) → dist-to-X-axis = sqrt(0.09)=0.3
+        // World point: p=(1.5, 1.3, 1.0) → q=(0.5, 0.3, 0) with cell_size=2
+        // min strut dist = 0.3 (to X-axis), sdf = 0.3 - 0.3 = 0
+        let g = GridLattice::new(2.0, 0.3);
+        let p = Vec3::new(1.5, 1.3, 1.0);
+        assert!(approx(g.sdf(p), 0.0));
+    }
+
+    #[test]
+    fn grid_lattice_far_from_struts_positive() {
+        // Corner of a cell (far from struts)
+        let g = GridLattice::new(2.0, 0.1);
+        // At (0, 0, 0): q=(-1,-1,-1); distance to nearest axis = sqrt(2) ≈ 1.41; sdf > 0
+        let v = g.sdf(Vec3::ZERO);
+        assert!(v > 0.0, "expected positive far from struts, got {v}");
+    }
+
+    #[test]
+    fn grid_lattice_diagonal_has_more_struts() {
+        // Diagonal mode adds face diagonals; a diagonal point should be closer
+        let ortho = GridLattice::new(2.0, 0.1);
+        let diag = GridLattice::new(2.0, 0.1).diagonal();
+        // At (0, 0, 0): diagonal struts may be closer
+        let v_ortho = ortho.sdf(Vec3::ZERO);
+        let v_diag = diag.sdf(Vec3::ZERO);
+        // Diagonal mode can only be equal or closer
+        assert!(v_diag <= v_ortho + EPS, "ortho={v_ortho}, diag={v_diag}");
+    }
+
+    #[test]
+    fn grid_lattice_reinforced_even_denser() {
+        let ortho = GridLattice::new(2.0, 0.1);
+        let reinforced = GridLattice::new(2.0, 0.1).reinforced();
+        let p = Vec3::ZERO;
+        assert!(reinforced.sdf(p) <= ortho.sdf(p) + EPS);
+    }
+
+    // ── VariableDensityGyroid ────────────────────────────────────────────────
+
+    #[test]
+    fn variable_density_gyroid_min_thickness_at_zero_density() {
+        let g = VariableDensityGyroid::new(2.0 * PI, 0.1, 0.5, |_| 0.0);
+        // At origin: f=0; density=0; thickness=min=0.1; sdf=|0|-0.1=-0.1
+        assert!(approx(g.sdf(Vec3::ZERO), -0.1));
+    }
+
+    #[test]
+    fn variable_density_gyroid_max_thickness_at_full_density() {
+        let g = VariableDensityGyroid::new(2.0 * PI, 0.1, 0.5, |_| 1.0);
+        // At origin: thickness=max=0.5; sdf=-0.5
+        assert!(approx(g.sdf(Vec3::ZERO), -0.5));
+    }
+
+    #[test]
+    fn variable_density_gyroid_clamps_density() {
+        // Density > 1.0 should clamp to 1.0
+        let g_clamped = VariableDensityGyroid::new(2.0 * PI, 0.1, 0.5, |_| 2.0);
+        let g_max = VariableDensityGyroid::new(2.0 * PI, 0.1, 0.5, |_| 1.0);
+        assert!(approx(g_clamped.sdf(Vec3::ZERO), g_max.sdf(Vec3::ZERO)));
+    }
+
+    #[test]
+    fn variable_density_gyroid_spatially_varying() {
+        // Density callback is actually used: higher density → thicker → more negative SDF at origin
+        let g_half = VariableDensityGyroid::new(2.0 * PI, 0.0, 1.0, |_| 0.5);
+        // At origin: f=0, density=0.5, thickness=0.5, sdf = |0| - 0.5 = -0.5
+        assert!(approx(g_half.sdf(Vec3::ZERO), -0.5));
+
+        // A spatially-varying function: thin near origin, thick further out
+        let g_var = VariableDensityGyroid::new(2.0 * PI, 0.1, 0.9, |p| {
+            if p.x < 0.5 { 0.0 } else { 1.0 }
+        });
+        // At origin (x<0.5): density=0, thickness=min=0.1, sdf=-0.1
+        assert!(approx(g_var.sdf(Vec3::ZERO), -0.1));
+        // At (1,0,0) (x>=0.5): density=1, thickness=max=0.9; f=sin(1)≈0.841; sdf=0.841-0.9=-0.059
+        let expected = (PI.sin() * 0.0_f32.cos() + 0.0_f32.sin() * 0.0_f32.cos() + 0.0_f32.sin() * PI.cos()).abs() - 0.9;
+        // Compute expected value at x=1 programmatically to avoid hardcoding trig
+        let f_at_x1 = {
+            let q = Vec3::X * (2.0 * PI / (2.0 * PI));
+            q.x.sin() * q.y.cos() + q.y.sin() * q.z.cos() + q.z.sin() * q.x.cos()
+        };
+        let expected_at_x1 = f_at_x1.abs() - 0.9;
+        assert!(approx(g_var.sdf(Vec3::X), expected_at_x1), "expected {expected_at_x1}, got {}", g_var.sdf(Vec3::X));
+        let _ = expected; // suppress unused warning
+    }
+}
