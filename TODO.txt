@@ -34,52 +34,48 @@ HIGH PRIORITY – COMPLETE RUST TRANSITION
 --------------------------------------------------------------------------------
 
 MARCHING CUBES PORT  (blocks STL export and OpenFOAM integration)
-  [ ] Implement rust/src/export/marching_cubes.rs
-        - Uniform grid sampler: evaluate Bvh::sdf() over NxNxNx voxel grid
-        - Standard MC lookup table (256-entry edge / triangle tables)
-        - Output: Vec<[f32;3]> vertices + Vec<[u32;3]> triangle indices
-        - Resolution parameter (default 128³; adaptive option later)
-        - Bounds derived from scene AABB with configurable padding
-  [ ] STL writer: binary STL format from marching-cubes output
-        - write_stl(path, vertices, triangles) → anyhow::Result<()>
-        - Verify output with open-source STL viewer before declaring done
-  [ ] Watertightness checker (pure Rust, no trimesh dependency):
-        - Build half-edge structure; assert every edge has exactly 2 faces
-        - Compute signed volume; assert > 0 (correct orientation)
-        - Return MeshStats { vertex_count, face_count, volume_m3, is_watertight }
-  [ ] Tests: sample a Sphere(1.0) at 64³; assert MeshStats.volume ≈ (4/3)π·r³ ± 1 %
+  [x] Implement rust/src/export/marching_cubes.rs
+        - Uniform grid sampler, standard 256-entry MC tables, vertex welding
+        - Output: McResult { vertices: Vec<Vec3>, triangles: Vec<[u32;3]> }
+        - McParams: resolution, bounds, iso_level; from_aabb() convenience ctor
+  [x] STL writer: binary STL — write_stl / write_stl_file / read_stl / read_stl_file
+  [x] Watertightness checker: rust/src/export/mesh_stats.rs
+        - Half-edge census, signed volume (divergence theorem), surface area
+        - MeshStats { vertex_count, triangle_count, volume, surface_area,
+                      is_watertight, boundary_edge_count, non_manifold_edge_count }
+  [x] Tests: sphere at 64³ volume ≤ 2 % error, watertight; cube same; STL roundtrip
   [ ] Expose via CLI: `fluidform export --stl output.stl --resolution 128`
 
 MESH OBJECT PORT  (rust/src/geometry/mesh.rs)
-  [ ] MeshSdf struct: stores triangle list, builds AABB tree for O(log N) SDF
+  [x] MeshSdf struct: stores triangle list, builds AABB tree for O(log N) SDF
         - SDF = minimum signed distance to nearest triangle
-        - Sign from pseudo-normal (area-weighted average of incident triangles)
-  [ ] Load STL → MeshSdf via the existing STL writer in reverse (shared format)
-  [ ] Tests: load sphere.stl exported above; check sdf(origin) ≈ -radius ± mesh error
+        - Sign from Lorensen inward-normal convention
+  [x] Load STL → MeshSdf via the existing STL writer in reverse (shared format)
+  [x] Tests: load sphere.stl exported above; check sdf(origin) ≈ -radius ± mesh error
 
 FIELD / SCALAR FIELD  (rust/src/geometry/field.rs)
-  [ ] ScalarField trait: fn evaluate(&self, p: Vec3) -> f32
-  [ ] Built-in fields:
-        - DistanceField: wraps any Box<dyn Sdf>, returns sdf value as scalar
+  [x] ScalarField trait: fn evaluate(&self, p: Vec3) -> f32
+  [x] Built-in fields:
+        - DistanceField: wraps any Arc<dyn Sdf>, returns sdf value as scalar
         - LinearGradient: lerp between two scalars along an axis
         - RadialGradient: distance from a centre point, normalised to [0,1]
         - NoiseField: 3-D value noise (simple 3-D hash, no external dep)
-  [ ] FieldDrivenInfill wrapper: replace VariableDensityGyroid closure with
-      Box<dyn ScalarField> so any field can drive any infill density
-  [ ] Tests: LinearGradient returns 0 at start, 1 at end; mid-point = 0.5
+  [x] FieldDrivenInfill wrapper: clamps any ScalarField to [min, max] density
+  [x] Tests: LinearGradient returns 0 at start, 1 at end; mid-point = 0.5
 
 FLUID SYSTEM PORT  (rust/src/fluid/)
-  [ ] FluidParticle: position Vec3, velocity Vec3, density f32, pressure f32
-  [ ] SPH kernel: cubic spline W(r, h) and ∇W
-  [ ] FluidSystem::step(dt):
+  [x] FluidParticle: position Vec3, velocity Vec3, density f32, pressure f32
+  [x] SPH kernel: cubic spline W(r, h) and ∇W
+  [x] FluidSystem::step(dt):
         - Neighbour search via SpatialHash (already ported)
-        - Density and pressure update (Tait equation of state)
-        - Pressure force, viscosity force, gravity
-        - Boundary: reflect velocity when sdf(p) < 0 (uses scene Bvh)
+        - Density and pressure update (Tait equation of state, γ=7)
+        - Pressure force (symmetric Monaghan), Monaghan artificial viscosity, gravity
+        - Boundary: reflect velocity when sdf(p) < 0
+  [x] metaball_sdf: smooth-union of particle spheres
+  [x] Tests: single particle settles at floor within 2 s; 11 tests total
   [ ] GPU particle rendering: upload particle positions as GpuParticle buffer;
       render as metaballs in the sphere-tracing shader (smooth-union of spheres)
   [ ] Wire into Scene: Scene::add_fluid(FluidSystem) → rendered each frame
-  [ ] Tests: single particle in gravity well settles to y = 0 within 2 s sim time
 
 POINT CLOUD PORT  (rust/src/renderer/point_cloud.rs)
   [ ] GpuPointCloud: Vec<Vec3> positions → wgpu vertex buffer

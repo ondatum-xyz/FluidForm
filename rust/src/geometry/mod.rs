@@ -1,6 +1,8 @@
 pub mod csg;
+pub mod field;
 pub mod infills;
 pub mod material;
+pub mod mesh;
 pub mod primitives;
 
 use glam::{Quat, Vec3};

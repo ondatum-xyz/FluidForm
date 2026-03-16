@@ -10,6 +10,7 @@
 
 mod acceleration;
 mod export;
+mod fluid;
 mod geometry;
 mod renderer;
 mod scene;
