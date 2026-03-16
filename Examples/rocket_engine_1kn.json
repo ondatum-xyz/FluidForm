@@ -1,0 +1,21 @@
+{
+  "throat_radius": 0.012,
+  "exit_radius": 0.050,
+  "chamber_radius": 0.040,
+  "l_star": 1.1,
+  "convergent_angle_deg": 35.0,
+  "divergent_profile": {
+    "type": "conical",
+    "half_angle_deg": 15.0
+  },
+  "wall_thickness": 0.002,
+  "jacket_thickness": 0.003,
+  "cooling_density_min": 0.3,
+  "cooling_density_max": 0.7,
+  "film_stations": [],
+  "p_c_pa": 2000000.0,
+  "t_c_k": 3500.0,
+  "gamma": 1.2,
+  "r_gas": 415.0,
+  "mass_flow_kg_s": 0.45
+}
