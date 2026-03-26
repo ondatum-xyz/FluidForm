@@ -1841,12 +1841,12 @@ class Thread(Primitives):
         # Axial clamp
         d_axial = ti.abs(h) - self.half_len
 
-        if ti.static(self.external):
-            d = ti.max(r - r_surf, d_axial)
-        else:
-            d = ti.max(r_surf - r, d_axial)
+        # Radial distance: positive outside the thread surface for external,
+        # positive inside the bore for internal.  Sign is baked in at JIT time.
+        _sign: ti.f32 = ti.static(1.0 if self.external else -1.0)
+        d_radial = _sign * (r - r_surf)
 
-        return d
+        return ti.max(d_radial, d_axial)
 
     # ── Helpers ───────────────────────────────────────────────────────────────
 
