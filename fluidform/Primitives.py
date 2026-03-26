@@ -1272,3 +1272,196 @@ class LineSegments(Primitives):
             dist_box = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm()
             d = dist_box + 1.0
         return d
+
+
+# ---------------------------------------------------------------------------
+# RevolutionSolid — sweep a 2D (r, z) profile around the Y axis
+# ---------------------------------------------------------------------------
+
+@ti.data_oriented
+class RevolutionSolid(Primitives):
+    """
+    Solid of revolution: sweeps a closed 2D polygon [(r, z)] around the Y axis.
+
+    The profile is defined in the r-z half-plane (r ≥ 0).
+    Internally baked to a 3D SDF grid for fast GPU evaluation.
+
+    Coordinate mapping
+    ------------------
+    The axial axis of the profile maps to the world Y axis by default
+    (or overridden by `orientation`).  The profile z-coordinate becomes Y,
+    and r maps to the XZ plane radius.
+
+    Parameters
+    ----------
+    profile : list of (r, z) tuples
+        Closed polygon in the r-z half-plane.  The first and last points
+        are automatically connected.  Units: metres (scene units).
+    center : ti.Vector([x, y, z])
+        World-space origin for the solid (maps to z=0 in the profile).
+    grid_res : int
+        Resolution of the baked SDF grid on the longest axis. Default 64.
+    orientation : ti.Vector([qx, qy, qz, qw])
+        Quaternion orientation of the revolution axis (default identity = Y axis).
+
+    Examples
+    --------
+    >>> profile = [(r, z) for r, z in nozzle.full_profile()]
+    >>> wall = RevolutionSolid(profile=profile,
+    ...                        center=ti.Vector([0, 0, 0]),
+    ...                        grid_res=96)
+    >>> wall.material = mat.Inconel_625
+    """
+
+    def __init__(self,
+                 profile: list,
+                 center=None,
+                 grid_res: int = 64,
+                 orientation=None,
+                 **kwargs):
+        super().__init__(**kwargs)
+
+        if center is None:
+            center = ti.Vector([0.0, 0.0, 0.0])
+        if orientation is None:
+            orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
+
+        self.center = center
+        self.orientation = orientation
+        self.grid_res = grid_res
+
+        # Bake SDF grid on the CPU, then upload to Taichi field
+        self._bake(profile, grid_res)
+
+    # --- Python-side baking --------------------------------------------------
+
+    def _bake(self, profile: list, grid_res: int):
+        """Pre-compute 3D SDF grid by revolving the 2D profile."""
+        rs = np.array([p[0] for p in profile], dtype=np.float32)
+        zs = np.array([p[1] for p in profile], dtype=np.float32)
+
+        # Bounding box in 3D (symmetric in X/Z, bounded in Y by z-range)
+        r_max = float(rs.max()) * 1.05
+        z_min = float(zs.min()) - abs(float(zs.max()) - float(zs.min())) * 0.05
+        z_max = float(zs.max()) + abs(float(zs.max()) - float(zs.min())) * 0.05
+
+        self.grid_min = ti.Vector([-r_max, z_min, -r_max])
+        self.grid_max = ti.Vector([ r_max, z_max,  r_max])
+
+        dx = (2.0 * r_max) / grid_res
+        dy = (z_max - z_min) / grid_res
+        dz = (2.0 * r_max) / grid_res
+        self.grid_size = ti.Vector([dx, dy, dz])
+        self.inv_grid_size = ti.Vector([1.0 / dx, 1.0 / dy, 1.0 / dz])
+
+        # Compute SDF values at each grid vertex
+        nx = grid_res + 1
+        ny = grid_res + 1
+        nz = grid_res + 1
+        sdf_np = np.zeros((nx, ny, nz), dtype=np.float32)
+
+        for ix in range(nx):
+            wx = -r_max + ix * dx
+            for iz in range(nz):
+                wz = -r_max + iz * dz
+                # Radial distance from Y axis
+                r_cyl = math.sqrt(wx * wx + wz * wz)
+                for iy in range(ny):
+                    wy = z_min + iy * dy
+                    sdf_np[ix, iy, iz] = _poly2d_sdf(r_cyl, wy, rs, zs)
+
+        # Upload to Taichi field
+        self.sdf_field = ti.field(dtype=ti.f32, shape=(nx, ny, nz))
+        self.sdf_field.from_numpy(sdf_np)
+        self.valid = True
+
+    # --- GPU evaluation ------------------------------------------------------
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+
+        d = ti.f32(0.0)
+        gmin = self.grid_min
+        gmax = self.grid_max
+
+        within = (p_local.x >= gmin.x and p_local.x <= gmax.x and
+                  p_local.y >= gmin.y and p_local.y <= gmax.y and
+                  p_local.z >= gmin.z and p_local.z <= gmax.z)
+
+        if within:
+            frac = (p_local - gmin) * self.inv_grid_size
+            base_i = ti.cast(ti.floor(frac), ti.i32)
+            frac   = frac - ti.cast(base_i, ti.f32)
+
+            nx = self.sdf_field.shape[0] - 1
+            ny = self.sdf_field.shape[1] - 1
+            nz = self.sdf_field.shape[2] - 1
+            base_i = ti.math.clamp(base_i, 0, ti.Vector([nx - 1, ny - 1, nz - 1]))
+
+            c000 = self.sdf_field[base_i + ti.Vector([0, 0, 0])]
+            c100 = self.sdf_field[base_i + ti.Vector([1, 0, 0])]
+            c010 = self.sdf_field[base_i + ti.Vector([0, 1, 0])]
+            c110 = self.sdf_field[base_i + ti.Vector([1, 1, 0])]
+            c001 = self.sdf_field[base_i + ti.Vector([0, 0, 1])]
+            c101 = self.sdf_field[base_i + ti.Vector([1, 0, 1])]
+            c011 = self.sdf_field[base_i + ti.Vector([0, 1, 1])]
+            c111 = self.sdf_field[base_i + ti.Vector([1, 1, 1])]
+            c00 = ti.math.mix(c000, c100, frac.x)
+            c10 = ti.math.mix(c010, c110, frac.x)
+            c01 = ti.math.mix(c001, c101, frac.x)
+            c11 = ti.math.mix(c011, c111, frac.x)
+            c0  = ti.math.mix(c00,  c10,  frac.y)
+            c1  = ti.math.mix(c01,  c11,  frac.y)
+            d   = ti.math.mix(c0,   c1,   frac.z)
+        else:
+            # Fallback AABB exterior distance
+            gcentre = (gmin + gmax) * 0.5
+            gextent = (gmax - gmin) * 0.5
+            q = ti.abs(p_local - gcentre) - gextent
+            d = ti.Vector([ti.max(q.x, 0.0),
+                           ti.max(q.y, 0.0),
+                           ti.max(q.z, 0.0)]).norm() + 1.0
+        return d
+
+
+def _poly2d_sdf(r: float, z: float, rs: np.ndarray, zs: np.ndarray) -> float:
+    """
+    Signed distance from point (r, z) to a closed 2D polygon in the r-z plane.
+
+    Sign convention: negative inside the polygon, positive outside.
+    Uses winding number for the sign and closest-segment for distance.
+    """
+    n = len(rs)
+    min_dist_sq = float("inf")
+    inside = False
+
+    for i in range(n):
+        j = (i + 1) % n
+        r0, z0 = rs[i], zs[i]
+        r1, z1 = rs[j], zs[j]
+
+        # Closest point on segment
+        dr, dz = r1 - r0, z1 - z0
+        seg_len_sq = dr * dr + dz * dz
+        if seg_len_sq < 1e-20:
+            dist_sq = (r - r0) ** 2 + (z - z0) ** 2
+        else:
+            t = max(0.0, min(1.0, ((r - r0) * dr + (z - z0) * dz) / seg_len_sq))
+            pr = r0 + t * dr
+            pz = z0 + t * dz
+            dist_sq = (r - pr) ** 2 + (z - pz) ** 2
+
+        if dist_sq < min_dist_sq:
+            min_dist_sq = dist_sq
+
+        # Ray casting for winding number (horizontal ray to the right)
+        if z0 <= z < z1 or z1 <= z < z0:
+            t_cross = (z - z0) / (z1 - z0 + 1e-30)
+            r_cross = r0 + t_cross * (r1 - r0)
+            if r < r_cross:
+                inside = not inside
+
+    dist = math.sqrt(min_dist_sq)
+    return -dist if inside else dist

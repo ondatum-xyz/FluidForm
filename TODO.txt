@@ -3,6 +3,99 @@ FluidForm – Improvement Roadmap
 Legend: [ ] pending  [x] done  [-] in progress
 
 --------------------------------------------------------------------------------
+ADVANCED EXAMPLE: 1 kN ROCKET ENGINE  (physics-driven geometry)
+--------------------------------------------------------------------------------
+
+Goal: compute engine parameters from first principles, drive FluidForm geometry,
+render a LOx/Ethanol 1 kN engine with cutaway, cooling channels, and injector.
+
+Dependency graph (implement in order):
+
+  #11 gas_models        ──┬──> #12 isentropic_flow ──┬──> #17 nozzle_design ──┐
+  (foundation)            │                           │                         │
+                          ├──> #13 shock_models       │                         ├──> #19 rocket engine example
+                          │    (over-expansion)       │                         │
+                          ├──> #14 heat_transfer ─────┘                         │
+                          │    (Bartz, regen cooling)                            │
+                          ├──> #15 pipe_hydraulics ─────────────────────────────┤
+                          │    (injector, feed lines)                            │
+                          └──> #16 combustion ──────────────────────────────────┤
+                               (T_c, γ, c*)                                     │
+                                                                                 │
+  #18 RevolutionSolid ────────────────────────────────────────────────────────── ┘
+  (new geometry primitive)
+
+--------------------------------------------------------------------------------
+PHYSICS LAYER  (new: fluidform/Physics/)
+--------------------------------------------------------------------------------
+
+  [ ] #11 Gas models — CaloricallyPerfectGas, Van der Waals, Peng-Robinson EOS
+          Input: γ, M_mol, or species name
+          Output: ρ, a, h, Z (compressibility), Cp, Cv
+          File: fluidform/Physics/gas_models.py
+
+  [ ] #12 Isentropic compressible flow
+          Mach-stagnation ratios, A/A*, choked throat sizing,
+          thrust coefficient CF, Isp, exit velocity, Vandenkerckhove Γ
+          File: fluidform/Physics/isentropic_flow.py
+          Depends: #11
+
+  [ ] #13 Shock models — normal shock, oblique shock, Prandtl-Meyer expansion
+          Rankine-Hugoniot normal shock, θ-β-M oblique shock,
+          Prandtl-Meyer fan, over/under-expanded nozzle regime analysis
+          File: fluidform/Physics/shock_models.py
+          Depends: #11, #12
+
+  [ ] #14 Heat transfer — Bartz correlation, wall conduction, regen cooling
+          Hot-gas h via Bartz, adiabatic wall T, 1D resistance stack,
+          Dittus-Boelter coolant-side h, axial T_wall(z) and q(z) profiles
+          File: fluidform/Physics/heat_transfer.py
+          Depends: #11, #12
+
+  [ ] #15 Pipe hydraulics — Darcy-Weisbach, Moody chart, choked orifice, injector
+          Friction factor (Colebrook-White / Haaland), minor losses,
+          compressible orifice (choked/unchoked), showerhead injector sizing
+          File: fluidform/Physics/pipe_hydraulics.py
+          Depends: #11, #12
+
+  [ ] #16 Combustion thermochemistry — adiabatic T, O/F sweep, propellant library
+          Frozen-equilibrium energy balance, γ_eff, M_mol, c*, Isp vs O/F curve
+          Propellant library: LOx, LH2, Ethanol, Methane, Kerosene, H2O2, MMH, N2O
+          Optional NASA CEA backend via rocketcea
+          File: fluidform/Physics/combustion.py
+          Depends: #11
+
+  [ ] #17 Nozzle design — Rao parabolic bell, conical, full contour generator
+          Rao 80% bell (industry standard), conical, convergent arc,
+          outputs [(r, z)] profile consumed directly by RevolutionSolid
+          File: fluidform/Physics/nozzle_design.py
+          Depends: #11, #12
+
+--------------------------------------------------------------------------------
+NEW GEOMETRY PRIMITIVES
+--------------------------------------------------------------------------------
+
+  [ ] #18 RevolutionSolid — sweep 2D profile [(r,z)] around Z axis
+          Analytic SDF via closest-point-on-polyline in r-z half-plane,
+          or pre-baked to SDF grid (reuse MeshObject infrastructure).
+          Primary consumer: nozzle wall, combustion chamber, injector plate.
+          File: fluidform/Primitives.py (add class)
+          Depends: nothing (standalone geometry primitive)
+
+--------------------------------------------------------------------------------
+ADVANCED EXAMPLES
+--------------------------------------------------------------------------------
+
+  [ ] #19 1 kN LOx/Ethanol rocket engine (capstone example)
+          Full design chain: combustion → isentropic sizing → Rao nozzle →
+          Bartz thermal → Dittus-Boelter regen cooling → injector hydraulics.
+          Geometry: nozzle wall (RevolutionSolid), 16 helical cooling channels
+          (Pipe primitives), injector plate, cutaway section.
+          Printed design summary table in console.
+          File: Examples/advanced_rocket_engine.py
+          Depends: #11–#18
+
+--------------------------------------------------------------------------------
 PERFORMANCE SPRINT  (priority: launch fast, feel snappy)
 --------------------------------------------------------------------------------
 
