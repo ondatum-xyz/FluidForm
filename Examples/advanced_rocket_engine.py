@@ -47,7 +47,10 @@ from fluidform.Physics.combustion import PropellantThermo
 from fluidform.Physics.nozzle_design import NozzleDesign
 from fluidform.Physics.heat_transfer import WALL_MATERIALS
 from fluidform.Physics.pipe_hydraulics import ShowerheadInjector
-from fluidform.Physics.optimization import EngineOptimizer, ETHANOL_COOLANT
+from fluidform.Physics.optimization import (
+    EngineOptimizer, ETHANOL_COOLANT,
+    compare_coolants, print_comparison_table, standard_n2o_ethanol_scenarios,
+)
 
 
 # ============================================================================
@@ -201,6 +204,34 @@ print(f"  r*  = {nd.r_throat*1000:.2f} mm  |  r_e = {nd.r_exit*1000:.1f} mm  |"
       f"  Pc = {P_C/1e6:.2f} MPa")
 print(f"  N2O holes: Ø{d_ox*1000:.2f} mm × 30  |"
       f"  Ethanol holes: Ø{d_fuel*1000:.2f} mm × 30")
+
+
+# ============================================================================
+#  COOLANT COMPARISON  (fuel vs oxidiser vs film cooling)
+# ============================================================================
+
+print("\n  Running coolant comparison study...")
+_scenarios = standard_n2o_ethanol_scenarios(film_etas=[0.10, 0.20])
+_cmp_vars = {
+    "n_channels":        DESIGN.n_channels,
+    "channel_width_mm":  DESIGN.channel_width_mm,
+    "channel_height_mm": DESIGN.channel_height_mm,
+    "wall_thick_mm":     DESIGN.wall_thick_mm,
+    "of_ratio":          DESIGN.of_ratio,
+    "P_chamber_MPa":     DESIGN.P_chamber_MPa,
+}
+_cmp_results = compare_coolants(
+    thrust=THRUST,
+    propellant_key="N2O_Ethanol",
+    wall_material_key=WALL_MATERIAL,
+    scenarios=_scenarios,
+    design_vars=_cmp_vars,
+    expansion_ratio=EXPANSION_RATIO,
+    bounds=BOUNDS,
+    run_optimizer=False,
+)
+print_comparison_table(_scenarios, _cmp_results, WALL_MATERIAL,
+                       title="N2O/Ethanol Coolant Strategy Comparison")
 
 
 # ============================================================================

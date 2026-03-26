@@ -72,13 +72,34 @@ class CoolantProps:
 
 # Common pre-defined coolant fluids
 ETHANOL_COOLANT = CoolantProps(
-    name="Ethanol (cryogenic)",
+    # Ethanol assumed subcooled liquid at ~250 K (slightly above cryo for ethanol bp=-114 °C)
+    # Typical for a fuel-cooled engine drawing from a cold propellant tank.
+    name="Ethanol (cryogenic, 250 K)",
     rho=800.0, mu=4.0e-4, Pr=6.0, k=0.17, T_inlet=250.0,
 )
 
-N2O_LIQUID_COOLANT = CoolantProps(
-    name="N2O (liquid, 20 °C)",
-    rho=1220.0, mu=3.0e-4, Pr=5.5, k=0.09, T_inlet=293.0,
+ETHANOL_AMBIENT_COOLANT = CoolantProps(
+    # Ethanol at ambient temperature — warm test-stand or near-stoichiometric engines.
+    name="Ethanol (ambient, 293 K)",
+    rho=789.0, mu=1.1e-3, Pr=16.0, k=0.167, T_inlet=293.0,
+)
+
+N2O_COOLANT = CoolantProps(
+    # N2O liquid, self-pressurising tank at 20 °C.
+    # Vapour pressure ≈ 50 bar at 20 °C → works as oxidiser-cooled circuit
+    # without a pump for moderate Pc.
+    # Caution: N2O decomposes above ~650 °C — keep wall T < 900 K.
+    # Properties at 20 °C (293 K): rho≈770, mu≈1.5e-4, k≈0.088, Pr≈2.8
+    name="N2O (liquid, 293 K)",
+    rho=770.0, mu=1.5e-4, Pr=2.8, k=0.088, T_inlet=293.0,
+)
+
+N2O_COLD_COOLANT = CoolantProps(
+    # N2O liquid at -40 °C (233 K) — cold soak or pre-cooled feed.
+    # Higher density and viscosity improve Re but raise feed complexity.
+    # Properties at 233 K: rho≈1060, mu≈2.8e-4, k≈0.115, Pr≈4.8
+    name="N2O (cold, 233 K)",
+    rho=1060.0, mu=2.8e-4, Pr=4.8, k=0.115, T_inlet=233.0,
 )
 
 WATER_COOLANT = CoolantProps(
@@ -132,6 +153,11 @@ class DesignPoint:
 
     # --- Wall mass ---
     wall_mass_kg: float = 0.0
+
+    # --- Configuration (for comparison reports) ---
+    coolant_species: str = "fuel"
+    film_eta: float = 0.0
+    coolant_name: str = ""
 
     # --- Objective values (minimisation) ---
     thermal_safety: float = 9.9   # T_wall_peak / T_max  [want < 1]
@@ -217,23 +243,32 @@ class EngineOptimizer:
                  gas_mu: float = 8.0e-5,
                  gas_Pr: float = 0.55,
                  film_cooling_fraction: float = 0.0,
+                 coolant_species: str = "fuel",
                  isp_ref: Optional[float] = None):
         """
         Parameters
         ----------
         film_cooling_fraction : float
-            Fraction of fuel mass flow injected as film coolant along the
-            chamber and nozzle walls.  Reduces the effective adiabatic wall
-            temperature as T_aw_eff = (1-η_f)·T_aw + η_f·T_coolant.
-            Range 0–0.25 (0 = no film cooling, 0.15 = 15% of fuel).
-            Film cooling reduces heat load but also slightly reduces Isp
-            because that fraction of fuel is not burned.
+            Fraction of the *coolant species* mass flow injected as film
+            coolant along the chamber walls.  Reduces effective T_aw as
+            T_aw_eff = (1−η_f)·T_aw + η_f·T_coolant.
+            0 = pure regenerative, 0.15 = 15% film, 1.0 = pure film (no regen).
+        coolant_species : str
+            Which propellant is routed through the cooling channels.
+            "fuel"     — fuel mass flow (ṁ/(1+O/F)).
+                         Lower flow rate but typically better thermal properties
+                         (e.g. cryogenic ethanol: k=0.17 W/m·K).
+            "oxidiser" — oxidiser mass flow (ṁ·O/F/(1+O/F)).
+                         Higher flow rate at O/F=3.5 (3.5× more than fuel).
+                         For N2O: lower k (0.088 W/m·K) but higher Re.
+                         Caution: hot N2O above ~650 °C can decompose.
         """
         self.thrust = thrust
         self.propellant_key = propellant_key
         self.material = WALL_MATERIALS[wall_material_key]
         self.coolant = coolant_props
-        self.film_eta = max(0.0, min(film_cooling_fraction, 0.40))
+        self.film_eta = max(0.0, min(film_cooling_fraction, 1.0))
+        self.coolant_species = coolant_species
         self.epsilon = expansion_ratio
         self.fixed = fixed_vars or {}
         self.gas_mu = gas_mu
@@ -359,10 +394,13 @@ class EngineOptimizer:
         z_inlet = profile[0][1]   # most-negative z (chamber inlet)
         dp.channel_length_m = max(0.05, abs(z_inlet) * 1.5)   # approx. chamber + convergent
 
-        # Coolant mass flow split to fuel side only
-        # Film-cooled fraction reduces regen flow
-        mdot_fuel_total = nd.mass_flow / (1.0 + dp.of_ratio)
-        mdot_regen = mdot_fuel_total * (1.0 - self.film_eta)
+        # Coolant mass flow (fuel or oxidiser circuit)
+        if self.coolant_species == "oxidiser":
+            mdot_coolant_total = nd.mass_flow * dp.of_ratio / (1.0 + dp.of_ratio)
+        else:  # "fuel"
+            mdot_coolant_total = nd.mass_flow / (1.0 + dp.of_ratio)
+        # Film fraction is diverted from the regen circuit (reduces channel flow)
+        mdot_regen = mdot_coolant_total * (1.0 - self.film_eta)
         G = mdot_regen / (n_ch * A_c)   # mass flux per channel, kg/(m²·s)
         Re = G * D_h / self.coolant.mu
         dp.Re_channel = Re
@@ -445,6 +483,11 @@ class EngineOptimizer:
 
         dp.violation = sum(violations)
         dp.feasible = len(violations) == 0
+
+        # Stamp configuration for comparison reports
+        dp.coolant_species = self.coolant_species
+        dp.film_eta = self.film_eta
+        dp.coolant_name = self.coolant.name
 
         return dp
 
@@ -804,3 +847,185 @@ class EngineOptimizer:
             return max(dp.Isp_s, 1.0)
         except Exception:
             return 250.0
+
+
+# ---------------------------------------------------------------------------
+# Coolant comparison study
+# ---------------------------------------------------------------------------
+
+@dataclass
+class CoolantScenario:
+    """One scenario in a coolant comparison study."""
+    label: str                   # short name for tables
+    coolant_props: "CoolantProps"
+    coolant_species: str         # "fuel" | "oxidiser"
+    film_eta: float = 0.0        # fraction used as film coolant
+    description: str = ""
+
+
+def compare_coolants(
+    thrust: float,
+    propellant_key: str,
+    wall_material_key: str,
+    scenarios: "list[CoolantScenario]",
+    design_vars: dict,
+    expansion_ratio: float = 40.0,
+    bounds: Optional[dict] = None,
+    run_optimizer: bool = False,
+    opt_kwargs: Optional[dict] = None,
+) -> "list[DesignPoint]":
+    """
+    Evaluate or optimise multiple coolant scenarios and return results.
+
+    Parameters
+    ----------
+    thrust : float
+        Required thrust, N.
+    propellant_key : str
+        PROPELLANT_PAIRS key.
+    wall_material_key : str
+        WALL_MATERIALS key.
+    scenarios : list[CoolantScenario]
+        Each scenario specifies a coolant fluid, species (fuel/oxidiser),
+        and optional film-cooling fraction.
+    design_vars : dict
+        Design variable values used for a fixed-point evaluation when
+        run_optimizer=False.
+    expansion_ratio : float
+        Nozzle A_e / A*.
+    bounds : dict, optional
+        Optimiser variable bounds (shared across all scenarios).
+    run_optimizer : bool
+        If True, run differential-evolution for each scenario.
+        If False, evaluate each scenario at `design_vars`.
+    opt_kwargs : dict, optional
+        Keyword args forwarded to EngineOptimizer.optimize().
+
+    Returns
+    -------
+    list of DesignPoint, one per scenario (in same order as `scenarios`).
+    """
+    results = []
+    for sc in scenarios:
+        opt = EngineOptimizer(
+            thrust=thrust,
+            propellant_key=propellant_key,
+            wall_material_key=wall_material_key,
+            coolant_props=sc.coolant_props,
+            expansion_ratio=expansion_ratio,
+            bounds=bounds,
+            film_cooling_fraction=sc.film_eta,
+            coolant_species=sc.coolant_species,
+        )
+        if run_optimizer:
+            kw = {"method": "differential_evolution", "popsize": 12,
+                  "maxiter": 200, "seed": 42}
+            if opt_kwargs:
+                kw.update(opt_kwargs)
+            dp = opt.optimize(**kw)
+        else:
+            dp = opt.evaluate(design_vars)
+        results.append(dp)
+    return results
+
+
+def print_comparison_table(
+    scenarios: "list[CoolantScenario]",
+    results: "list[DesignPoint]",
+    wall_material_key: str,
+    title: str = "Coolant Comparison",
+):
+    """
+    Print a formatted side-by-side comparison table.
+
+    Columns: scenario label | coolant | Pc | T_wall | safety | h_c | Re | ΔP | Isp | feasible
+    """
+    mat = WALL_MATERIALS[wall_material_key]
+    bar = "=" * 110
+    print(f"\n{bar}")
+    print(f"  {title}   [wall: {wall_material_key}, T_max = {mat.T_max:.0f} K]")
+    print(bar)
+    hdr = (f"{'Scenario':<26} {'Coolant':<28} {'Pc':>5}"
+           f" {'T_wall':>7} {'Safety':>7} {'h_c':>7}"
+           f" {'Re':>6} {'ΔP/Pc':>6} {'Isp':>6}  Status")
+    print(hdr)
+    print("-" * 110)
+    for sc, dp in zip(scenarios, results):
+        status = "✓ OK" if dp.feasible else f"✗ viol={dp.violation:.2f}"
+        film_str = f" +film{dp.film_eta:.0%}" if dp.film_eta > 0 else ""
+        coolant_label = f"{dp.coolant_name[:20]}{film_str}"
+        row = (f"{sc.label:<26} {coolant_label:<28}"
+               f" {dp.P_chamber_MPa:>5.2f}"
+               f" {dp.T_wall_peak_K:>7.0f}"
+               f" {dp.thermal_safety:>7.3f}"
+               f" {dp.h_coolant_W_m2K:>7.0f}"
+               f" {dp.Re_channel:>6.0f}"
+               f" {dp.dP_ratio*100:>6.1f}%"
+               f" {dp.Isp_s:>6.1f}"
+               f"  {status}")
+        print(row)
+    print(bar)
+
+    # Summary: find best feasible scenario
+    feasible = [(sc, dp) for sc, dp in zip(scenarios, results) if dp.feasible]
+    if feasible:
+        best_sc, best_dp = min(feasible, key=lambda x: x[1].thermal_safety)
+        print(f"\n  Best feasible: [{best_sc.label}]"
+              f"  T_wall={best_dp.T_wall_peak_K:.0f} K"
+              f"  ({(1-best_dp.thermal_safety)*100:.1f}% margin)"
+              f"  Isp={best_dp.Isp_s:.1f} s")
+    else:
+        print(f"\n  No feasible scenario found at these design variables.")
+        best_dp = min(zip(scenarios, results), key=lambda x: x[1].thermal_safety)
+        print(f"  Closest: [{best_dp[0].label}]"
+              f"  T_wall={best_dp[1].T_wall_peak_K:.0f} K"
+              f"  (need {(best_dp[1].thermal_safety-1)*100:.1f}% more margin)")
+
+    # Explain the key trade-offs
+    print(f"\n  Key trade-offs:")
+    print(f"    Fuel coolant   — lower ṁ (÷{1+results[0].of_ratio:.1f} of total),"
+          f" typically better k, lower T_inlet.")
+    print(f"    Oxid. coolant  — higher ṁ (×{results[0].of_ratio:.1f} fuel flow),"
+          f" lower k for N2O, higher Re.")
+    print(f"    Film cooling   — reduces T_aw_eff at cost of Isp (~0.3 s per 1% film).")
+    print(bar + "\n")
+
+
+# Pre-built scenario sets for common comparisons
+def standard_n2o_ethanol_scenarios(
+    film_etas: "list[float]" = None,
+) -> "list[CoolantScenario]":
+    """
+    Returns the standard set of N2O/Ethanol coolant scenarios:
+    - Fuel regen (no film)
+    - Oxidiser regen (no film)
+    - Fuel regen + film (each η in film_etas)
+    - Oxidiser regen + film (each η in film_etas)
+    - Pure film (film only, no regen) using fuel
+    """
+    if film_etas is None:
+        film_etas = [0.10, 0.20]
+
+    scenarios = [
+        CoolantScenario("Fuel regen (no film)",
+                        ETHANOL_COOLANT, "fuel", 0.0,
+                        "Ethanol through regen channels, no film injection"),
+        CoolantScenario("Oxidiser regen (no film)",
+                        N2O_COOLANT, "oxidiser", 0.0,
+                        "N2O through regen channels, no film injection"),
+    ]
+    for eta in film_etas:
+        scenarios += [
+            CoolantScenario(f"Fuel regen + {eta:.0%} film",
+                            ETHANOL_COOLANT, "fuel", eta,
+                            f"Ethanol regen + {eta:.0%} fuel film coolant"),
+            CoolantScenario(f"Oxidiser regen + {eta:.0%} film",
+                            N2O_COOLANT, "oxidiser", eta,
+                            f"N2O regen + {eta:.0%} oxidiser film coolant"),
+        ]
+    scenarios.append(
+        CoolantScenario("Pure film (30% fuel)",
+                        ETHANOL_COOLANT, "fuel", 0.30,
+                        "30% fuel as film only — no regen channels"),
+    )
+    return scenarios
