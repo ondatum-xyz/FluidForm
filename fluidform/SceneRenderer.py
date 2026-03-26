@@ -1009,13 +1009,13 @@ class Scene:
     def _lattice_blend(self, val: ti.f32, thickness: ti.f32,
                        l_type: ti.f32, type_blend: ti.f32) -> ti.f32:
         """Apply skeletal/sheet blending for TPMS lattice types."""
+        d = val - thickness  # default: sheet
         if type_blend >= 0.0:
-            return ti.math.mix(ti.abs(val) - thickness, val - thickness, type_blend)
+            d = ti.math.mix(ti.abs(val) - thickness, val - thickness, type_blend)
         else:
             if l_type < 0.5:
-                return ti.abs(val) - thickness
-            else:
-                return val - thickness
+                d = ti.abs(val) - thickness  # skeletal
+        return d
 
     @ti.func
     def _sdf_box(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
