@@ -33,26 +33,50 @@ from typing import Optional
 class WallMaterial:
     """Structural/thermal properties for a wall layer."""
     name: str
-    k: float          # Thermal conductivity, W/(m·K)
-    rho: float        # Density, kg/m³ (informational)
-    T_max: float      # Maximum service temperature, K
+    k: float            # Thermal conductivity, W/(m·K)
+    rho: float          # Density, kg/m³
+    T_max: float        # Maximum service temperature, K (long-duration)
+    sigma_yield: float  # Yield strength at room temperature, MPa
 
 
 WALL_MATERIALS: dict[str, WallMaterial] = {
+    # --- Copper alloys (regeneratively-cooled chamber standard) ---
+    "CuCrZr": WallMaterial(
+        # Chromium-Zirconium copper (C18150) — industry standard for regen chambers
+        # High conductivity, good creep resistance to ~500 °C
+        name="CuCrZr", k=320.0, rho=8900.0, T_max=773.0, sigma_yield=380.0,
+    ),
     "copper_alloy": WallMaterial(
-        name="copper_alloy", k=380.0, rho=8900.0, T_max=700.0
+        # Generic oxygen-free copper alloy
+        name="copper_alloy", k=380.0, rho=8900.0, T_max=700.0, sigma_yield=250.0,
     ),
+    # --- Aluminium alloys ---
+    "Al6061_T6": WallMaterial(
+        # Aluminium 6061-T6 — lightweight, anneals above ~175 °C (448 K)
+        # Only viable with very aggressive cooling; thin walls required
+        name="Al6061_T6", k=167.0, rho=2700.0, T_max=448.0, sigma_yield=276.0,
+    ),
+    "Al7075_T6": WallMaterial(
+        # Aluminium 7075-T6 — higher strength, worse thermal stability
+        # Service ceiling ~150 °C (423 K) for sustained loads
+        name="Al7075_T6", k=130.0, rho=2810.0, T_max=423.0, sigma_yield=503.0,
+    ),
+    # --- Nickel superalloys ---
     "Inconel_625": WallMaterial(
-        name="Inconel_625", k=12.5, rho=8440.0, T_max=1200.0
+        name="Inconel_625", k=12.5, rho=8440.0, T_max=1200.0, sigma_yield=414.0,
     ),
+    "Inconel_718": WallMaterial(
+        name="Inconel_718", k=11.4, rho=8190.0, T_max=1200.0, sigma_yield=1035.0,
+    ),
+    # --- Stainless / refractory ---
     "stainless_316": WallMaterial(
-        name="stainless_316", k=16.2, rho=8000.0, T_max=1000.0
+        name="stainless_316", k=16.2, rho=8000.0, T_max=1000.0, sigma_yield=290.0,
     ),
     "C103_niobium": WallMaterial(
-        name="C103_niobium", k=52.0, rho=8850.0, T_max=1700.0
+        name="C103_niobium", k=52.0, rho=8850.0, T_max=1700.0, sigma_yield=275.0,
     ),
     "ablative_EPDM": WallMaterial(
-        name="ablative_EPDM", k=0.25, rho=1500.0, T_max=3500.0  # ablates
+        name="ablative_EPDM", k=0.25, rho=1500.0, T_max=3500.0, sigma_yield=10.0,
     ),
 }
 

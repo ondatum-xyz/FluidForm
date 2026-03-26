@@ -104,6 +104,18 @@ PROPELLANT_PAIRS: dict[str, PropellantPair] = {
         T_c_ref=3400.0, of_ref=1.65,  # CEA: ~3400 K at OF=1.65
         LHV_fuel=19.5e6,
     ),
+    "N2O_Ethanol": PropellantPair(
+        # Nitrous oxide + ethanol — popular hybrid/bipropellant for small engines.
+        # N2O self-decomposes exothermically (82 kJ/mol), boosting T_c above
+        # the pure combustion value.
+        # Stoich: C2H6O + 3N2O → 2CO2 + 3H2O + 3N2  (OF = 3*44/46 = 2.87)
+        name="N2O/Ethanol",
+        oxidiser="N2O", fuel="Ethanol",
+        of_stoich=2.87,
+        products={"H2O": 0.42, "CO2": 0.18, "CO": 0.12, "N2": 0.28},
+        T_c_ref=2935.0, of_ref=3.5,   # CEA: ~2935 K at OF=3.5, Pc=30 bar
+        LHV_fuel=26.8e6,
+    ),
 }
 
 
