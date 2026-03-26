@@ -3,6 +3,35 @@ FluidForm – Improvement Roadmap
 Legend: [ ] pending  [x] done  [-] in progress
 
 --------------------------------------------------------------------------------
+PERFORMANCE SPRINT  (priority: launch fast, feel snappy)
+--------------------------------------------------------------------------------
+
+  [ ] #2  Progressive quality rendering — fast first frame + auto-refinement
+          On launch: compile quality=0 only, show first frame immediately.
+          When camera stops: auto-step quality 0 → 1 → 2 after 0.3 s / 1.0 s still.
+          Pixel stride tapers 4 → 2 → 1 as scene settles.
+          Files: SceneRenderer.py — precompile(), render(), run() loop
+
+  [ ] #3  Adaptive LOD for lattice SDF (Gyroid, Schwarz P, TPMS, Grid)
+          Near pixels: full sin/cos evaluation.
+          Mid/far pixels: drop harmonics, then fall back to parent bounding SDF.
+          Extend over-relaxation step scale for far-field lattice rays.
+          Files: SceneRenderer.py render_visibility kernel, Infills.py
+
+  [ ] #4  TAA — temporal frame accumulation when camera is stationary
+          Add pixels_accum buffer; blend new frames in with 1/N weight.
+          Jitter ray origin by sub-pixel Halton offset each frame.
+          Reset on camera move or scene change.
+          16 accumulated frames ≈ quality-2 result at quality-0 cost.
+          Files: SceneRenderer.py — render(), render_visibility
+
+  [ ] #5  BVH dirty flag — skip rebuild when scene hasn't changed
+          Add _bvh_dirty flag; set True on add/remove/move object.
+          _build_bvh() becomes a no-op when clean.
+          Prerequisite for interactive editing and fluid integration.
+          Files: SceneRenderer.py — Scene.__init__, _build_bvh, add/remove/move helpers
+
+--------------------------------------------------------------------------------
 HIGH PRIORITY
 --------------------------------------------------------------------------------
 
