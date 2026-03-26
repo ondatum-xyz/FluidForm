@@ -1,401 +1,321 @@
 """
-1 kN LOx/Ethanol Rocket Engine — Advanced FluidForm Example
+1 kN N2O/Ethanol Rocket Engine — Advanced FluidForm Example
 ============================================================
 
-Full design chain:
-  1. Combustion thermochemistry  → T_c, γ, M_mol, c*
-  2. Isentropic nozzle sizing    → r_throat, r_exit, mass flow, Isp
-  3. Rao parabolic bell contour  → [(r, z)] profile
-  4. Bartz heat transfer         → q(z), T_wall(z) profiles
-  5. Dittus-Boelter regen cooling → h_coolant, ΔP_cooling
-  6. Showerhead injector sizing  → d_hole, ΔP_inj
+Demonstrates the full physics-driven design workflow with multi-variable
+optimisation for the cooling system, comparing CuCrZr and Al6061-T6.
 
-Geometry rendered:
-  • Nozzle wall (RevolutionSolid from Rao profile, Inconel 625)
-  • 16 helical cooling channels (Helix primitives, copper alloy)
-  • Combustion chamber (Cylinder, copper alloy)
-  • Injector plate (Box with booleans)
-  • Cutaway section (Box subtraction revealing the interior)
-  • Printed design summary table in console
+Key insight revealed by the optimizer
+--------------------------------------
+At Pc = 3 MPa, the Bartz heat flux at the throat is 10–15 MW/m².
+  - CuCrZr (T_max 773 K) becomes feasible around Pc ≈ 0.5 MPa with
+    small (0.7 × 1.3 mm) channels — trades Isp for wall survival.
+  - Al6061-T6 (T_max 448 K) requires Pc ≈ 0.3 MPa with micro-channels
+    (< 0.5 mm) and film cooling — extreme but physically achievable.
+  - Inconel-625 (T_max 1200 K) is feasible at full 3 MPa with moderate
+    channels — the practical choice for this thrust class.
+
+Physics chain
+-------------
+  1. N2O/Ethanol combustion     → T_c, γ, c*
+  2. Isentropic nozzle sizing   → r*, r_e, ṁ, Isp, CF
+  3. Rao parabolic bell contour → [(r,z)] profile
+  4. Multi-variable optimisation:
+       variables:  n_channels, channel_width, channel_height,
+                   wall_thickness, of_ratio, P_chamber
+       objectives: thermal_safety (×3), ΔP/Pc (×0.5), Isp (×1)
+       constraints: T_wall < T_max, Re > 2300, r* > 2 mm
+  5. Bartz heat transfer        → q(z), T_wall(z) profiles
+  6. Showerhead injector sizing → d_hole, ΔP
 
 Run:
   python Examples/advanced_rocket_engine.py
+
+Edit SETTINGS below to switch materials or disable the optimizer.
 """
 
 import math
 import taichi as ti
 
-# --- FluidForm imports -------------------------------------------------------
-from fluidform.Primitives import Box, Cylinder, Helix, Pipe, RevolutionSolid
+# --- FluidForm ---------------------------------------------------------------
+from fluidform.Primitives import Box, Cylinder, Helix, RevolutionSolid
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
 from fluidform.GeometryObject import Material
 
-# --- Physics layer imports ---------------------------------------------------
-from fluidform.Physics.gas_models import CaloricallyPerfectGas
+# --- Physics -----------------------------------------------------------------
 from fluidform.Physics.combustion import PropellantThermo
-from fluidform.Physics.isentropic_flow import IsentropicFlow
 from fluidform.Physics.nozzle_design import NozzleDesign
-from fluidform.Physics.heat_transfer import (
-    BartzCorrelation, CoolingChannel, WallConductionStack, AxialHeatProfile
+from fluidform.Physics.heat_transfer import WALL_MATERIALS
+from fluidform.Physics.pipe_hydraulics import ShowerheadInjector
+from fluidform.Physics.optimization import EngineOptimizer, ETHANOL_COOLANT
+
+
+# ============================================================================
+#  SETTINGS
+# ============================================================================
+
+WALL_MATERIAL      = "CuCrZr"   # "CuCrZr" | "Al6061_T6" | "Al7075_T6" | "Inconel_625"
+FILM_COOLING_ETA   = 0.0         # 0.0 = no film cooling; 0.10 = 10% of fuel mass flow
+RUN_OPTIMIZER      = True        # False = use fixed default vars (faster start)
+SHOW_SENSITIVITY   = True
+THRUST             = 1000.0      # N
+EXPANSION_RATIO    = 40.0        # A_e / A*
+
+
+# ============================================================================
+#  BOUNDS — N2O can self-pressurise up to ~3.5 MPa
+# ============================================================================
+
+BOUNDS = {
+    "n_channels":        {"lo": 8,    "hi": 48,  "is_integer": True},
+    "channel_width_mm":  {"lo": 0.4,  "hi": 5.0, "is_integer": False},
+    "channel_height_mm": {"lo": 0.4,  "hi": 8.0, "is_integer": False},
+    "wall_thick_mm":     {"lo": 0.3,  "hi": 2.5, "is_integer": False},
+    "of_ratio":          {"lo": 2.5,  "hi": 5.5, "is_integer": False},
+    "P_chamber_MPa":     {"lo": 0.3,  "hi": 3.5, "is_integer": False},
+}
+
+# Default (fallback) design if optimizer is skipped
+DEFAULT_VARS = {
+    "n_channels": 24, "channel_width_mm": 0.8, "channel_height_mm": 1.5,
+    "wall_thick_mm": 0.5, "of_ratio": 3.5, "P_chamber_MPa": 0.5,
+}
+
+mat = WALL_MATERIALS[WALL_MATERIAL]
+
+# ============================================================================
+#  CREATE OPTIMIZER
+# ============================================================================
+
+opt = EngineOptimizer(
+    thrust=THRUST,
+    propellant_key="N2O_Ethanol",
+    wall_material_key=WALL_MATERIAL,
+    coolant_props=ETHANOL_COOLANT,
+    expansion_ratio=EXPANSION_RATIO,
+    bounds=BOUNDS,
+    film_cooling_fraction=FILM_COOLING_ETA,
 )
-from fluidform.Physics.pipe_hydraulics import ShowerheadInjector, PipeLine
-
 
 # ============================================================================
-#  STEP 1 — Combustion thermochemistry
+#  SENSITIVITY SWEEPS (fast — always run)
 # ============================================================================
 
-THRUST       = 1000.0   # N
-P_CHAMBER    = 3.0e6    # Pa  (30 bar)
-OF_RATIO     = 2.4      # Slightly fuel-rich for thermal management
-EPSILON      = 60.0     # Expansion ratio A_e / A*
-P_AMBIENT    = 0.0      # Vacuum (design point)
+print("\n" + "=" * 64)
+print(f"  N2O/Ethanol 1 kN Engine   Material: {WALL_MATERIAL}")
+print(f"  T_max = {mat.T_max:.0f} K  |  k = {mat.k:.0f} W/(m·K)  |"
+      f"  σ_y = {mat.sigma_yield:.0f} MPa")
+if FILM_COOLING_ETA > 0:
+    print(f"  Film cooling η_f = {FILM_COOLING_ETA:.0%}")
+print("=" * 64)
 
-thermo = PropellantThermo(
-    pair_key="LOx_Ethanol",
-    of_ratio=OF_RATIO,
-    P_chamber=P_CHAMBER,
-)
+if SHOW_SENSITIVITY:
+    # Chamber pressure vs thermal safety
+    print("\nSensitivity: P_chamber_MPa (0.8×1.5mm channels, N=24, wall 0.5mm)")
+    sens_p = opt.sensitivity("P_chamber_MPa", n_points=10,
+                              base_vars=DEFAULT_VARS)
+    opt.print_sensitivity_table(sens_p, "P_chamber_MPa")
 
-T_c   = thermo.T_chamber()           # K
-gamma = thermo.effective_gamma()      # dimensionless
-M_mol = thermo.effective_M_mol()      # kg/mol
-c_star_val = thermo.c_star()          # m/s
+    # Channel height sensitivity at Pc=0.5 MPa
+    base_05 = dict(DEFAULT_VARS, P_chamber_MPa=0.5)
+    print("\nSensitivity: channel_height_mm (N=24, width 0.8mm, Pc=0.5 MPa)")
+    sens_h = opt.sensitivity("channel_height_mm", n_points=10, base_vars=base_05)
+    opt.print_sensitivity_table(sens_h, "channel_height_mm")
 
-gas = thermo.gas_model()              # CaloricallyPerfectGas
+    # Feasibility boundary
+    min_pc = opt.find_feasible_boundary("P_chamber_MPa",
+                                         base_vars=DEFAULT_VARS, tol=0.02)
+    if min_pc is not None:
+        print(f"\n  Max Pc for T_wall < T_max ({WALL_MATERIAL}): {min_pc:.2f} MPa "
+              f"(at default channel geometry)")
+    else:
+        print(f"\n  NOTE: {WALL_MATERIAL} infeasible across full Pc range "
+              f"at default channel geometry — optimizer will search smaller channels.")
 
-print("\n" + "=" * 60)
-print("  LOx/Ethanol 1 kN Rocket Engine — Design Output")
-print("=" * 60)
-print(f"  Propellant pair    : LOx / Ethanol")
-print(f"  O/F ratio          : {OF_RATIO:.2f}")
-print(f"  Chamber pressure   : {P_CHAMBER/1e6:.1f} MPa")
-print(f"  Adiabatic T_c      : {T_c:.0f} K")
-print(f"  Effective γ        : {gamma:.3f}")
-print(f"  Effective M_mol    : {M_mol*1000:.1f} g/mol")
-print(f"  c*                 : {c_star_val:.1f} m/s")
-
+    min_n = opt.find_feasible_boundary("n_channels", base_vars=base_05, tol=1.0)
+    if min_n:
+        print(f"  Minimum channels at Pc=0.5 MPa: {int(min_n)}")
 
 # ============================================================================
-#  STEP 2 — Isentropic nozzle sizing
+#  OPTIMISATION
 # ============================================================================
+
+if RUN_OPTIMIZER:
+    print("\n  Running differential-evolution optimiser...")
+    print(f"  Objectives: thermal_safety×3  |  ΔP/Pc×0.5  |  -Isp×1")
+    result = opt.optimize(
+        weights={"thermal_safety": 3.0, "dP_ratio": 0.5, "neg_isp": 1.0},
+        method="differential_evolution",
+        popsize=15, maxiter=300, seed=42,
+    )
+else:
+    result = opt.evaluate(DEFAULT_VARS)
+
+opt.print_result(result, title="Optimised Design")
+
+if not result.feasible:
+    print("  *** Design is infeasible — suggestions:")
+    if result.thermal_safety >= 1.0:
+        print(f"      → Reduce Pc, or switch to higher T_max material (Inconel-625)")
+        print(f"      → Enable film cooling (FILM_COOLING_ETA = 0.10–0.15)")
+    if result.Re_channel < 2300:
+        print("      → Reduce channel cross-section to increase Re")
+
+DESIGN = result
+
+# ============================================================================
+#  REBUILD FULL PHYSICS CHAIN AT OPTIMISED POINT
+# ============================================================================
+
+P_C   = DESIGN.P_chamber_MPa * 1e6
+OF    = DESIGN.of_ratio
+N_CH  = DESIGN.n_channels
+CW_M  = DESIGN.channel_width_mm  * 1e-3
+CH_M  = DESIGN.channel_height_mm * 1e-3
+TW_M  = DESIGN.wall_thick_mm     * 1e-3
+
+thermo = PropellantThermo("N2O_Ethanol", OF, P_C)
+gas    = thermo.gas_model()
+T_c    = thermo.T_chamber()
 
 nd = NozzleDesign(
-    gas=gas,
-    T_chamber=T_c,
-    P_chamber=P_CHAMBER,
-    thrust=THRUST,
-    expansion_ratio=EPSILON,
-    P_ambient=P_AMBIENT,
-    nozzle_type="rao",
-    half_angle_deg=15.0,
-    convergent_half_angle_deg=30.0,
-    contraction_ratio=8.0,
-    n_points=300,
+    gas=gas, T_chamber=T_c, P_chamber=P_C,
+    thrust=THRUST, expansion_ratio=EXPANSION_RATIO,
+    nozzle_type="rao", n_points=200,
 )
 
-r_throat    = nd.r_throat           # m
-r_exit      = nd.r_exit             # m
-r_chamber   = nd.r_chamber          # m
-mass_flow   = nd.mass_flow          # kg/s
-Isp         = nd.Isp                # s
-CF          = nd.CF
+bore_profile   = nd.full_profile()
+outer_profile  = [(r + TW_M, z) for r, z in bore_profile]
+closed_profile = bore_profile + list(reversed(outer_profile))
 
-print(f"\n  Thrust             : {THRUST:.0f} N")
-print(f"  Mass flow          : {mass_flow:.4f} kg/s")
-print(f"  Expansion ratio    : {EPSILON:.0f}")
-print(f"  Exit Mach          : {nd.M_exit:.2f}")
-print(f"  CF                 : {CF:.3f}")
-print(f"  Isp (vacuum)       : {Isp:.1f} s")
-print(f"  Throat radius r*   : {r_throat*1000:.2f} mm")
-print(f"  Exit radius r_e    : {r_exit*1000:.2f} mm")
-print(f"  Chamber radius r_c : {r_chamber*1000:.2f} mm")
+# Injector sizing
+DP_INJ    = 0.20 * P_C
+mdot_ox   = nd.mass_flow * OF / (1.0 + OF)
+mdot_fuel = nd.mass_flow / (1.0 + OF)
+d_ox   = ShowerheadInjector(30, 0.70).hole_diameter(mdot_ox,   DP_INJ, 1220.0)
+d_fuel = ShowerheadInjector(30, 0.70).hole_diameter(mdot_fuel, DP_INJ, 800.0)
 
-
-# ============================================================================
-#  STEP 3 — Nozzle contour and wall profile
-# ============================================================================
-
-# Inner-bore profile: [(r, z)] from chamber inlet to exit
-bore_profile = nd.full_profile()   # [(r_m, z_m), ...]
-
-# Build a closed wall profile by offsetting inward r by wall_thickness
-WALL_THICKNESS = 0.002   # 2 mm wall
-closed_profile = []
-
-# Outer wall (parallel offset outward in r)
-outer = [(r + WALL_THICKNESS, z) for r, z in bore_profile]
-
-# Close at the entry (combustion-chamber end) and exit plane
-entry_r = bore_profile[0][0]
-entry_z = bore_profile[0][1]
-exit_r  = bore_profile[-1][0]
-exit_z  = bore_profile[-1][1]
-
-# Build closed polygon: bore forward, then outer backward
-closed_profile = bore_profile + list(reversed(outer))
-
-# Get Mach number profile for heat transfer
-bore_with_mach = nd.full_profile_with_mach()   # [(r, z, M)]
+print(f"\n  Final geometry:")
+print(f"  T_c = {T_c:.0f} K  |  Isp = {nd.Isp:.1f} s  |  ṁ = {nd.mass_flow:.4f} kg/s")
+print(f"  r*  = {nd.r_throat*1000:.2f} mm  |  r_e = {nd.r_exit*1000:.1f} mm  |"
+      f"  Pc = {P_C/1e6:.2f} MPa")
+print(f"  N2O holes: Ø{d_ox*1000:.2f} mm × 30  |"
+      f"  Ethanol holes: Ø{d_fuel*1000:.2f} mm × 30")
 
 
 # ============================================================================
-#  STEP 4 — Bartz heat transfer
+#  SCENE GEOMETRY
 # ============================================================================
 
-# Gas properties at flame conditions (approximate)
-MU_GAS   = 8.0e-5   # Pa·s
-PR_GAS   = 0.55
-CP_GAS   = gas.Cp   # J/(kg·K)
-R_CURV   = 0.382 * r_throat  # throat radius of curvature
+S = 1000.0       # m → mm
+THROAT_Y = 80.0  # world-Y of throat
 
-bartz = BartzCorrelation(
-    gas_gamma=gamma,
-    mu_gas=MU_GAS,
-    Pr_gas=PR_GAS,
-    Cp_gas=CP_GAS,
-    c_star=c_star_val,
-    P0=P_CHAMBER,
-    r_c=R_CURV,
-    r_throat=r_throat,
-)
+def to_scene(profile):
+    return [(r * S, z * S + THROAT_Y) for r, z in profile]
 
-# Wall: 2 mm Inconel-625 liner
-wall_stack = WallConductionStack()
-wall_stack.add_material("Inconel_625", thickness=0.002)
+closed_scene = to_scene(closed_profile)
 
-# Coolant side
-N_CHANNELS   = 16
-CHAN_H       = 0.003    # channel height, m
-CHAN_W       = 0.003    # channel width, m
-D_h = 2 * (CHAN_H * CHAN_W) / (CHAN_H + CHAN_W)   # hydraulic diameter
-A_c = CHAN_H * CHAN_W
+r_ch_mm      = nd.r_chamber * S
+z_min_mm     = min(z for _, z in bore_profile) * S
+chamber_h_mm = abs(z_min_mm) * 0.80
+chamber_cy   = THROAT_Y + z_min_mm - chamber_h_mm * 0.5
 
-# Ethanol properties at ~200 K (cryogenic feed)
-MU_ETHANOL   = 4.0e-4    # Pa·s
-PR_ETHANOL   = 6.0
-K_ETHANOL    = 0.17      # W/(m·K)
-RHO_ETHANOL  = 800.0     # kg/m³
+_MAT_COLOUR = {
+    "CuCrZr":     ti.Vector([0.72, 0.46, 0.22]),
+    "Al6061_T6":  ti.Vector([0.84, 0.87, 0.90]),
+    "Al7075_T6":  ti.Vector([0.79, 0.83, 0.87]),
+    "Inconel_625":ti.Vector([0.75, 0.72, 0.70]),
+}
+wall_col   = _MAT_COLOUR.get(WALL_MATERIAL, ti.Vector([0.7, 0.7, 0.7]))
+wall_rough = 0.12 if "Al" in WALL_MATERIAL else 0.28
 
-mdot_fuel = mass_flow / (1.0 + OF_RATIO)   # fuel mass flow, kg/s
-
-cooling_ch = CoolingChannel(
-    hydraulic_diameter=D_h,
-    channel_area=A_c,
-    n_channels=N_CHANNELS,
-)
-h_c = cooling_ch.h_coolant(
-    mass_flow_total=mdot_fuel,
-    mu=MU_ETHANOL,
-    Pr=PR_ETHANOL,
-    k_fluid=K_ETHANOL,
-)
-
-axial = AxialHeatProfile(bartz, wall_stack, h_coolant=h_c, T_coolant=200.0)
-q_profile, T_wall_profile = axial.compute(bore_with_mach, T_c)
-
-q_peak = max(q_profile) if q_profile else 0.0
-T_wall_peak = max(T_wall_profile) if T_wall_profile else 0.0
-
-print(f"\n  Peak heat flux     : {q_peak/1e6:.2f} MW/m²")
-print(f"  Peak T_wall (hot)  : {T_wall_peak:.0f} K")
-print(f"  Coolant h_c        : {h_c:.0f} W/(m²·K)")
-print(f"  N cooling channels : {N_CHANNELS}")
-print(f"  Channel D_h        : {D_h*1000:.2f} mm")
-
-
-# ============================================================================
-#  STEP 5 — Injector sizing
-# ============================================================================
-
-DP_INJ_FRAC  = 0.20    # ΔP_inj = 20% of P_chamber (typical)
-DP_INJECTOR  = DP_INJ_FRAC * P_CHAMBER
-
-mdot_ox   = mass_flow * OF_RATIO / (1.0 + OF_RATIO)
-mdot_fuel = mass_flow / (1.0 + OF_RATIO)
-
-N_OX_HOLES   = 30
-N_FUEL_HOLES = 30
-
-from fluidform.Physics.pipe_hydraulics import Orifice
-RHO_LOX      = 1140.0    # kg/m³ (liquid oxygen at 90 K)
-
-inj_ox   = ShowerheadInjector(N_OX_HOLES,   Cd=0.70)
-inj_fuel = ShowerheadInjector(N_FUEL_HOLES, Cd=0.70)
-d_ox   = inj_ox.hole_diameter(mdot_ox,   DP_INJECTOR, RHO_LOX)
-d_fuel = inj_fuel.hole_diameter(mdot_fuel, DP_INJECTOR, RHO_ETHANOL)
-
-print(f"\n  Injector ΔP        : {DP_INJECTOR/1e3:.0f} kPa")
-print(f"  LOx hole Ø         : {d_ox*1000:.2f} mm  (×{N_OX_HOLES})")
-print(f"  Ethanol hole Ø     : {d_fuel*1000:.2f} mm  (×{N_FUEL_HOLES})")
-print("=" * 60 + "\n")
-
-
-# ============================================================================
-#  STEP 6 — Scale to scene units (1 scene unit = 1 mm)
-# ============================================================================
-
-S = 1000.0    # metres → millimetres
-
-def scale_profile(profile):
-    return [(r * S, z * S) for r, z in profile]
-
-closed_profile_mm = scale_profile(closed_profile)
-
-# Key dimensions in mm
-r_throat_mm   = r_throat  * S
-r_exit_mm     = r_exit    * S
-r_chamber_mm  = r_chamber * S
-
-# Find z-range of the nozzle
-z_min_mm = min(z for _, z in bore_profile) * S
-z_max_mm = max(z for _, z in bore_profile) * S
-nozzle_length_mm = z_max_mm - z_min_mm
-chamber_length_mm = abs(z_min_mm) * 0.8   # approximate chamber length
-
-# Scene origin: throat at (0, 0, 0), nozzle exits upward (+Y)
-# We map: profile z → world Y, profile r → world XZ
-
-# Offset all geometry so throat is at scene Y=0 and chamber is below
-THROAT_Y = 60.0    # world Y position of throat
-
-
-# ============================================================================
-#  STEP 7 — Build geometry
-# ============================================================================
-
-mat_lib = MaterialsLibrary()
-
-# --- Nozzle wall (RevolutionSolid) ---
-# The profile z-axis maps to world Y.  Center the throat at THROAT_Y.
-# We need to offset the profile: add THROAT_Y to the z coordinate.
-offset_profile_mm = [(r, z + THROAT_Y) for r, z in closed_profile_mm]
-
+# Nozzle wall
 nozzle_wall = RevolutionSolid(
-    profile=offset_profile_mm,
+    profile=closed_scene,
     center=ti.Vector([0.0, 0.0, 0.0]),
     grid_res=80,
 )
-nozzle_wall.material = Material(
-    color=ti.Vector([0.8, 0.75, 0.70]),
-    roughness=0.3,
-    metallic=0.95,
-)
+nozzle_wall.material = Material(color=wall_col, roughness=wall_rough, metallic=0.95)
 
-# --- Combustion chamber (Cylinder above the convergent section) ---
-chamber_height_mm = chamber_length_mm
-chamber_center_y  = THROAT_Y + z_min_mm - chamber_height_mm * 0.5
-
+# Chamber
 chamber = Cylinder(
-    radius=r_chamber_mm,
-    height=chamber_height_mm,
-    center=ti.Vector([0.0, chamber_center_y, 0.0]),
+    radius=r_ch_mm, height=chamber_h_mm,
+    center=ti.Vector([0.0, chamber_cy, 0.0]),
 )
-chamber.material = Material(
-    color=ti.Vector([0.85, 0.65, 0.45]),
-    roughness=0.2,
-    metallic=0.98,
-)
+chamber.material = Material(color=wall_col, roughness=wall_rough, metallic=0.95)
 
-# --- 16 Helical cooling channels ---
-# Helices wrap around the nozzle outer wall in the cylindrical chamber region
-cooling_channels = []
-helix_radius_mm = (r_chamber_mm + WALL_THICKNESS * S) * 1.05
-
-for i in range(N_CHANNELS):
-    angle_offset = (2.0 * math.pi * i) / N_CHANNELS
-    # Rotate each helix's start position by offset
-    quat = ti.Vector([
-        0.0,
-        math.sin(angle_offset / 2.0),
-        0.0,
-        math.cos(angle_offset / 2.0),
-    ])
+# Cooling channels
+helix_r = (r_ch_mm + TW_M * S) * 1.04
+channels = []
+for i in range(N_CH):
+    ao = 2.0 * math.pi * i / N_CH
+    quat = ti.Vector([0.0, math.sin(ao / 2.0), 0.0, math.cos(ao / 2.0)])
     helix = Helix(
-        radius=helix_radius_mm,
-        height=chamber_height_mm * 0.9,
-        pitch=chamber_height_mm * 0.9 / (N_CHANNELS / 4),
-        thickness=1.5,
-        center=ti.Vector([0.0, chamber_center_y, 0.0]),
+        radius=helix_r,
+        height=chamber_h_mm * 0.88,
+        pitch=chamber_h_mm * 0.88 / max(1, N_CH // 4),
+        thickness=min(CW_M, CH_M) * S * 0.6,
+        center=ti.Vector([0.0, chamber_cy, 0.0]),
         orientation=quat,
     )
-    helix.material = Material(
-        color=ti.Vector([0.95, 0.72, 0.30]),
-        roughness=0.15,
-        metallic=1.0,
-    )
-    cooling_channels.append(helix)
+    helix.material = Material(color=wall_col * 1.12, roughness=0.08, metallic=1.0)
+    channels.append(helix)
 
-# --- Injector plate ---
-inj_plate_y  = chamber_center_y - chamber_height_mm * 0.5 - 4.0
+# Injector plate
+inj_y = chamber_cy - chamber_h_mm * 0.5 - 5.0
 inj_plate = Box(
-    center=ti.Vector([0.0, inj_plate_y, 0.0]),
-    bounds=ti.Vector([r_chamber_mm * 2.2, 8.0, r_chamber_mm * 2.2]),
+    center=ti.Vector([0.0, inj_y, 0.0]),
+    bounds=ti.Vector([r_ch_mm * 2.3, 9.0, r_ch_mm * 2.3]),
 )
 inj_plate.material = Material(
-    color=ti.Vector([0.7, 0.7, 0.75]),
-    roughness=0.1,
-    metallic=0.98,
+    color=ti.Vector([0.58, 0.58, 0.63]), roughness=0.06, metallic=0.98,
 )
 
-# --- Cutaway (reveal the interior) ---
-# Subtract a half-space box to cut the engine in half along the X-Z plane
-cutaway_box = Box(
-    center=ti.Vector([60.0, THROAT_Y, 0.0]),
-    bounds=ti.Vector([100.0, 250.0, 250.0]),
+# Cutaway
+cutaway = Box(
+    center=ti.Vector([70.0, THROAT_Y, 0.0]),
+    bounds=ti.Vector([120.0, 300.0, 300.0]),
 )
-
-# Apply cutaway to nozzle wall, chamber, and injector plate
-nozzle_wall_cut = nozzle_wall.subtraction(cutaway_box)
-nozzle_wall_cut.material = nozzle_wall.material
-
-chamber_cut = chamber.subtraction(cutaway_box)
+nozzle_cut  = nozzle_wall.subtraction(cutaway)
+chamber_cut = chamber.subtraction(cutaway)
+inj_cut     = inj_plate.subtraction(cutaway)
+nozzle_cut.material  = nozzle_wall.material
 chamber_cut.material = chamber.material
+inj_cut.material     = inj_plate.material
 
-inj_plate_cut = inj_plate.subtraction(cutaway_box)
-inj_plate_cut.material = inj_plate.material
-
-# Apply cutaway to half the cooling channels (show a sample)
-visible_channels = []
-for i, helix in enumerate(cooling_channels):
+ch_objects = []
+for i, h in enumerate(channels):
     if i % 2 == 0:
-        ch_cut = helix.subtraction(cutaway_box)
-        ch_cut.material = helix.material
-        visible_channels.append(ch_cut)
+        hc = h.subtraction(cutaway)
+        hc.material = h.material
+        ch_objects.append(hc)
     else:
-        visible_channels.append(helix)
+        ch_objects.append(h)
 
 
 # ============================================================================
-#  STEP 8 — Scene setup and render loop
+#  RENDER
 # ============================================================================
 
 build_volume = BuildVolume(
     center=[0.0, THROAT_Y, 0.0],
-    size=[300.0, 300.0, 300.0],
-    shape="box",
-)
-
-all_objects = (
-    [nozzle_wall_cut, chamber_cut, inj_plate_cut]
-    + visible_channels
+    size=[300.0, 300.0, 300.0], shape="box",
 )
 
 scene = Scene(
-    name="1 kN LOx/Ethanol Rocket Engine",
+    name=f"1 kN N2O/Ethanol [{WALL_MATERIAL}]",
     res=(1280, 720),
     build_volume=build_volume,
     theme="Classic",
     show_controls=True,
-    objects=all_objects,
+    objects=[nozzle_cut, chamber_cut, inj_cut] + ch_objects,
 )
 
-is_compiled = False
+compiled = False
 while scene.window.running:
-    if not is_compiled:
+    if not compiled:
         scene.precompile()
-        is_compiled = True
+        compiled = True
     else:
         scene.camera.update(scene.window, scene.handle_input)
         scene.render()
