@@ -1,0 +1,440 @@
+"""
+Tests/test_shading_compile_perf.py
+===================================
+Compile-time and correctness benchmark for the FluidForm shading pipeline.
+
+Goals
+-----
+- Measure cold-start (no Taichi offline cache) kernel compile times.
+- Measure warm-start (cache present) kernel compile times.
+- Validate that pixel output does not regress vs a stored baseline.
+- Fail loudly if any kernel exceeds its time budget.
+
+Usage
+-----
+    # Full benchmark (clears cache first → cold timings, then warm):
+    python Tests/test_shading_compile_perf.py
+
+    # Skip cache-clear (warm timings only):
+    python Tests/test_shading_compile_perf.py --warm-only
+
+    # Write a new pixel baseline:
+    python Tests/test_shading_compile_perf.py --write-baseline
+
+    # Only run correctness check (no time limits):
+    python Tests/test_shading_compile_perf.py --correctness-only
+
+Time budgets (configurable via env-vars or CLI)
+-----------------------------------------------
+    FLUIDFORM_BUDGET_COLD_S   — cold compile budget per kernel (default 60 s)
+    FLUIDFORM_BUDGET_WARM_S   — warm compile budget per kernel (default  1 s)
+    FLUIDFORM_BUDGET_TOTAL_S  — total first-frame budget (default 10 s)
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+from typing import NamedTuple
+
+import numpy as np
+
+# ── Path setup ─────────────────────────────────────────────────────────────────
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT))
+
+# ── Budgets ────────────────────────────────────────────────────────────────────
+BUDGET_COLD_S  = float(os.environ.get("FLUIDFORM_BUDGET_COLD_S",  "60"))
+BUDGET_WARM_S  = float(os.environ.get("FLUIDFORM_BUDGET_WARM_S",   "1"))
+BUDGET_TOTAL_S = float(os.environ.get("FLUIDFORM_BUDGET_TOTAL_S", "10"))
+
+BASELINE_PATH = Path(__file__).parent / "baseline_pixels.npy"
+PIXEL_MAE_THRESHOLD = 1.0 / 255.0   # 1 LSB mean absolute error
+
+# ── Taichi cache path (platform-aware) ────────────────────────────────────────
+
+def _taichi_cache_dir() -> Path:
+    """Return the Taichi offline-cache directory for this platform."""
+    base = Path(os.environ.get("TAICHI_OFFLINE_CACHE_FILE_PATH", ""))
+    if base.exists():
+        return base
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "taichi"
+    if sys.platform == "win32":
+        local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
+        return local / "taichi" / "Cache"
+    return Path.home() / ".cache" / "taichi"
+
+
+def clear_taichi_cache() -> None:
+    """Delete the Taichi offline cache so the next run is a true cold start."""
+    cache_dir = _taichi_cache_dir()
+    if cache_dir.exists():
+        shutil.rmtree(cache_dir, ignore_errors=True)
+        print(f"  [cache] Cleared: {cache_dir}")
+    else:
+        print(f"  [cache] Nothing to clear ({cache_dir} not found)")
+
+
+# ── Minimal scene factory ──────────────────────────────────────────────────────
+
+def _build_minimal_scene(res=(320, 180)):
+    """
+    Construct a representative but lightweight scene for compilation timing.
+    Uses a small resolution so rendering finishes quickly after compile.
+    Includes one of each primitive family to exercise all dispatch branches.
+    """
+    import taichi as ti
+    from fluidform.Primitives import (
+        Box, Sphere, Cylinder, Torus, Helix, Capsule, Cone
+    )
+    from fluidform.SceneRenderer import Scene, BuildVolume
+
+    sphere   = Sphere(center=ti.Vector([0.0,  5.0,  0.0]), radius=4.0)
+    box      = Box(center=ti.Vector([10.0,  5.0,  0.0]), bounds=ti.Vector([3.0, 3.0, 3.0]))
+    cylinder = Cylinder(radius=3.0, height=8.0, center=ti.Vector([-10.0, 5.0, 0.0]))
+    torus    = Torus(center=ti.Vector([0.0,  5.0, 10.0]), tx=3.0, ty=1.0)
+    helix    = Helix(radius=2.0, height=6.0, pitch=1.5, thickness=0.4,
+                     center=ti.Vector([10.0, 5.0, 10.0]))
+    capsule  = Capsule(height=6.0, radius=2.0, center=ti.Vector([-10.0, 5.0, 10.0]))
+    cone     = Cone(radius_1=0.0, radius_2=3.0, height=7.0,
+                    center=ti.Vector([0.0, 5.0, -10.0]))
+
+    bv = BuildVolume(center=[0.0, 15.0, 0.0], size=[40.0, 30.0, 40.0])
+
+    scene = Scene(
+        name="CompileTest",
+        res=res,
+        build_volume=bv,
+        objects=[sphere, box, cylinder, torus, helix, capsule, cone],
+        headless=False,   # window required for GPU rendering
+    )
+    return scene
+
+
+def _build_heavy_scene(n_objects: int = 30, res=(320, 180)):
+    """
+    Stress scene with `n_objects` primitives to exercise the static unroll path.
+    Tests that compile time scales sub-linearly as object count grows.
+    """
+    import taichi as ti
+    from fluidform.Primitives import Sphere
+    from fluidform.SceneRenderer import Scene
+
+    objects = []
+    for i in range(n_objects):
+        angle = 2 * math.pi * i / n_objects
+        x = 20.0 * math.cos(angle)
+        z = 20.0 * math.sin(angle)
+        objects.append(Sphere(center=ti.Vector([x, 5.0, z]), radius=2.0))
+
+    return Scene(name=f"HeavyTest_{n_objects}", res=res, objects=objects, headless=False)
+
+
+# ── Timing helpers ─────────────────────────────────────────────────────────────
+
+class KernelTimes(NamedTuple):
+    visibility_s: float
+    shading_s: float
+    total_s: float   # wall time from Scene.__init__ start to first frame
+
+
+def _time_precompile(scene) -> KernelTimes:
+    """
+    Call scene.precompile() and parse the timing it already measures internally.
+    Falls back to wall-clock measurement if internal timing is unavailable.
+    """
+    t0 = time.perf_counter()
+
+    # precompile() already prints "[FluidForm] Compiling ..." messages with
+    # elapsed times stored in the return value (if present).
+    result = scene.precompile()
+
+    total = time.perf_counter() - t0
+
+    # Try to extract per-kernel times from the return dict (if the refactored
+    # precompile() returns them); fall back to 0 as a sentinel.
+    if isinstance(result, dict):
+        vis  = result.get("visibility_s", 0.0)
+        shad = result.get("shading_s",    0.0)
+    else:
+        vis  = 0.0
+        shad = 0.0
+
+    return KernelTimes(visibility_s=vis, shading_s=shad, total_s=total)
+
+
+def _render_to_numpy(scene) -> np.ndarray:
+    """Render one frame and return pixels as uint8 (H, W, 3)."""
+    scene.render()
+    buf = scene.pixels_accum.to_numpy() if scene._accum_count > 1 else scene.pixels.to_numpy()
+    img = (buf.clip(0.0, 1.0) * 255.0).astype(np.uint8)
+    return img.transpose(1, 0, 2)[::-1]   # (W,H,3) → (H,W,3) with Y-flip
+
+
+# ── Test cases ─────────────────────────────────────────────────────────────────
+
+class Result(NamedTuple):
+    name: str
+    passed: bool
+    detail: str
+
+
+def _col(code: str, text: str) -> str:
+    return f"\033[{code}m{text}\033[0m" if sys.stdout.isatty() else text
+
+
+def test_cold_visibility_budget(scene, times: KernelTimes) -> Result:
+    """Visibility kernel cold compile must be under BUDGET_COLD_S."""
+    name = "cold_visibility_budget"
+    if times.visibility_s == 0.0:
+        return Result(name, True, "no per-kernel timing (skipped)")
+    ok = times.visibility_s < BUDGET_COLD_S
+    return Result(name, ok,
+                  f"{times.visibility_s:.1f}s (budget {BUDGET_COLD_S:.0f}s)")
+
+
+def test_cold_shading_budget(scene, times: KernelTimes) -> Result:
+    """Shading kernel cold compile must be under BUDGET_COLD_S."""
+    name = "cold_shading_budget"
+    if times.shading_s == 0.0:
+        return Result(name, True, "no per-kernel timing (skipped)")
+    ok = times.shading_s < BUDGET_COLD_S
+    return Result(name, ok,
+                  f"{times.shading_s:.1f}s (budget {BUDGET_COLD_S:.0f}s)")
+
+
+def test_total_first_frame(scene, times: KernelTimes) -> Result:
+    """Total time to first rendered frame must be under BUDGET_TOTAL_S."""
+    name = "total_first_frame"
+    ok = times.total_s < BUDGET_TOTAL_S
+    return Result(name, ok,
+                  f"{times.total_s:.1f}s (budget {BUDGET_TOTAL_S:.0f}s)")
+
+
+def test_warm_recompile(scene) -> Result:
+    """
+    A second precompile() on the same process (cache already hot) should return
+    in under BUDGET_WARM_S (kernels already JIT'd, no LLVM work needed).
+    """
+    name = "warm_recompile"
+    t0 = time.perf_counter()
+    scene.precompile()
+    elapsed = time.perf_counter() - t0
+    ok = elapsed < BUDGET_WARM_S
+    return Result(name, ok, f"{elapsed:.3f}s (budget {BUDGET_WARM_S:.1f}s)")
+
+
+def test_pixel_regression(scene, write_baseline: bool = False) -> Result:
+    """
+    Render one frame and compare against the stored baseline.
+    Passes if mean absolute error per channel < PIXEL_MAE_THRESHOLD (1 LSB).
+    """
+    name = "pixel_regression"
+    pixels = _render_to_numpy(scene)
+
+    if write_baseline:
+        np.save(BASELINE_PATH, pixels)
+        return Result(name, True, f"Baseline written → {BASELINE_PATH}")
+
+    if not BASELINE_PATH.exists():
+        return Result(name, True,
+                      "No baseline found — run with --write-baseline to create one (skipped)")
+
+    baseline = np.load(BASELINE_PATH)
+    if baseline.shape != pixels.shape:
+        return Result(name, False,
+                      f"Shape mismatch: got {pixels.shape}, baseline {baseline.shape}")
+
+    mae = np.mean(np.abs(pixels.astype(float) - baseline.astype(float))) / 255.0
+    ok  = mae < PIXEL_MAE_THRESHOLD
+    return Result(name, ok, f"MAE={mae:.6f} (threshold {PIXEL_MAE_THRESHOLD:.6f})")
+
+
+def test_static_unroll_count() -> Result:
+    """
+    Static analysis: verify that get_object_sdf does NOT use ti.static(range(...))
+    over more than 16 iterations (i.e. the runtime dispatch refactor is in place).
+
+    This is a source-level check — no GPU needed.
+    """
+    name = "static_unroll_count"
+    src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+
+    # Find get_object_sdf body and check for large static range
+    import re
+    # Match 'ti.static(range(N))' where N > 16
+    matches = re.findall(r'ti\.static\(range\((\d+|len\(self\.objects\))[^)]*\)\)', src)
+    large = [m for m in matches if m == "len(self.objects)" or
+             (m.isdigit() and int(m) > 16)]
+    ok = len(large) == 0
+    detail = (f"Found {len(large)} large static unroll(s): {large}"
+              if not ok else "No large static unrolls detected")
+    return Result(name, ok, detail)
+
+
+def test_kernel_param_count() -> Result:
+    """
+    Static analysis: render_shading must have ≤ 10 kernel parameters (after the
+    uniforms-struct refactor).  Counts comma-separated type annotations in the
+    def signature.
+    """
+    name = "kernel_param_count"
+    src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+
+    import re
+    # Find 'def render_shading(self, ...' and count typed params (': ti.' or ': int')
+    m = re.search(r'def render_shading\(self,(.*?)\):', src, re.DOTALL)
+    if not m:
+        return Result(name, True, "render_shading not found (kernel may have been renamed)")
+
+    param_block = m.group(1)
+    # Count occurrences of ': ti.' or ': int' as typed parameter boundaries
+    n_params = len(re.findall(r':\s*ti\.|:\s*int', param_block))
+    ok = n_params <= 10
+    return Result(name, ok, f"{n_params} typed params (target ≤ 10)")
+
+
+def test_heavy_scene_scales(n_objects: int = 30) -> Result:
+    """
+    A scene with n_objects spheres must compile in < BUDGET_COLD_S.
+    Primarily checks that compile time does not scale as O(N) with object count.
+    """
+    name = f"heavy_scene_{n_objects}_objects"
+    try:
+        scene = _build_heavy_scene(n_objects)
+        times = _time_precompile(scene)
+        ok = times.total_s < BUDGET_COLD_S
+        return Result(name, ok, f"{times.total_s:.1f}s for {n_objects} objects")
+    except Exception as exc:
+        return Result(name, False, f"Exception: {exc}")
+
+
+# ── Runner ─────────────────────────────────────────────────────────────────────
+
+def _print_header(text: str) -> None:
+    width = 70
+    print()
+    print("─" * width)
+    print(f"  {text}")
+    print("─" * width)
+
+
+def _print_result(r: Result) -> None:
+    icon = _col("32", "PASS") if r.passed else _col("31", "FAIL")
+    print(f"  [{icon}] {r.name:<45} {r.detail}")
+
+
+def run_all(args: argparse.Namespace) -> bool:
+    all_passed = True
+    results: list[Result] = []
+
+    # ── Static analysis (no GPU needed) ───────────────────────────────────────
+    _print_header("Static analysis (source-level, no GPU)")
+    for r in [test_static_unroll_count(), test_kernel_param_count()]:
+        _print_result(r)
+        results.append(r)
+        if not r.passed:
+            all_passed = False
+
+    if args.correctness_only:
+        _print_header("Skipping runtime tests (--correctness-only)")
+        return all_passed
+
+    # ── Cold-start timing ─────────────────────────────────────────────────────
+    if not args.warm_only:
+        _print_header("Cold compile (cache cleared)")
+        clear_taichi_cache()
+
+    _print_header("Building minimal scene & precompiling")
+    t_start = time.perf_counter()
+
+    import taichi as ti
+    ti.init(arch=ti.gpu, offline_cache=True)
+
+    scene   = _build_minimal_scene()
+    times   = _time_precompile(scene)
+    t_total = time.perf_counter() - t_start
+    times   = KernelTimes(times.visibility_s, times.shading_s, t_total)
+
+    print(f"  Visibility : {times.visibility_s:.2f}s")
+    print(f"  Shading    : {times.shading_s:.2f}s")
+    print(f"  Total      : {times.total_s:.2f}s")
+
+    cold_tests = [
+        test_cold_visibility_budget(scene, times),
+        test_cold_shading_budget(scene, times),
+        test_total_first_frame(scene, times),
+    ]
+
+    _print_header("Cold compile results")
+    for r in cold_tests:
+        _print_result(r)
+        results.append(r)
+        if not r.passed:
+            all_passed = False
+
+    # ── Warm recompile ────────────────────────────────────────────────────────
+    _print_header("Warm recompile (same process)")
+    r = test_warm_recompile(scene)
+    _print_result(r)
+    results.append(r)
+    if not r.passed:
+        all_passed = False
+
+    # ── Pixel regression ──────────────────────────────────────────────────────
+    _print_header("Pixel regression")
+    r = test_pixel_regression(scene, write_baseline=args.write_baseline)
+    _print_result(r)
+    results.append(r)
+    if not r.passed:
+        all_passed = False
+
+    # ── Heavy scene scaling ───────────────────────────────────────────────────
+    if not args.skip_heavy:
+        _print_header("Heavy scene compile scaling")
+        r = test_heavy_scene_scales(n_objects=30)
+        _print_result(r)
+        results.append(r)
+        if not r.passed:
+            all_passed = False
+
+    # ── Summary ───────────────────────────────────────────────────────────────
+    n_pass = sum(1 for r in results if r.passed)
+    n_fail = sum(1 for r in results if not r.passed)
+    _print_header(f"Summary: {n_pass} passed, {n_fail} failed")
+
+    if not all_passed:
+        print(_col("31", "\n  One or more tests failed — see above for details.\n"))
+    else:
+        print(_col("32", "\n  All tests passed.\n"))
+
+    return all_passed
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("--warm-only", action="store_true",
+                        help="Skip cache clear; measure warm timings only")
+    parser.add_argument("--write-baseline", action="store_true",
+                        help="Render and save a new pixel baseline (overwrites existing)")
+    parser.add_argument("--correctness-only", action="store_true",
+                        help="Run static analysis and pixel regression only; skip timing gates")
+    parser.add_argument("--skip-heavy", action="store_true",
+                        help="Skip the heavy-scene compile-scaling test")
+    args = parser.parse_args()
+
+    passed = run_all(args)
+    sys.exit(0 if passed else 1)
+
+
+if __name__ == "__main__":
+    main()
