@@ -1843,7 +1843,7 @@ class Thread(Primitives):
 
         # Radial distance: positive outside the thread surface for external,
         # positive inside the bore for internal.  Sign is baked in at JIT time.
-        _sign: ti.f32 = ti.static(1.0 if self.external else -1.0)
+        _sign = ti.static(1.0 if self.external else -1.0)
         d_radial = _sign * (r - r_surf)
 
         return ti.max(d_radial, d_axial)
