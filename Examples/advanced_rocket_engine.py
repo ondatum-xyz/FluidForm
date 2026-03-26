@@ -285,7 +285,7 @@ for i in range(N_CH):
         radius=helix_r,
         height=chamber_h_mm * 0.88,
         pitch=chamber_h_mm * 0.88 / max(1, N_CH // 4),
-        thickness=min(CW_M, CH_M) * S * 0.6,
+        thickness=min(CW_M, CH_M) * S * 1.5,
         center=ti.Vector([0.0, chamber_cy, 0.0]),
         orientation=quat,
     )
@@ -304,8 +304,8 @@ inj_plate.material = Material(
 
 # Cutaway
 cutaway = Box(
-    center=ti.Vector([70.0, THROAT_Y, 0.0]),
-    bounds=ti.Vector([120.0, 300.0, 300.0]),
+    center=ti.Vector([100.0, THROAT_Y, 0.0]),
+    bounds=ti.Vector([100.0, 300.0, 300.0]),
 )
 nozzle_cut  = nozzle_wall.subtraction(cutaway)
 chamber_cut = chamber.subtraction(cutaway)
