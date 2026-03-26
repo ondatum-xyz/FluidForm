@@ -2,6 +2,8 @@ import taichi as ti
 import math
 import numpy as np
 from .GeometryObject import GeometryObject
+from dataclasses import dataclass
+from typing import Optional
 
 @ti.data_oriented
 class Primitives(GeometryObject):
@@ -1465,3 +1467,404 @@ def _poly2d_sdf(r: float, z: float, rs: np.ndarray, zs: np.ndarray) -> float:
 
     dist = math.sqrt(min_dist_sq)
     return -dist if inside else dist
+
+# ═══════════════════════════════════════════════════════════════════════════════
+#  Thread  —  comprehensive threaded interface primitive
+# ═══════════════════════════════════════════════════════════════════════════════
+
+@dataclass
+class _ThreadSpec:
+    """Internal record for a single thread standard entry."""
+    nominal_dia_mm: float    # Major diameter at gauge point (mm)
+    pitch_mm: float          # Axial advance per full turn (mm)
+    thread_angle_deg: float  # Full included angle: 60° (ISO/UN/NPT) or 55° (BSP/Whitworth)
+    taper_rate: float        # Radial taper per unit axial length (dimensionless).
+                             # 0 for straight, ~0.03125 for NPT/BSPT (1:32 on radius).
+    description: str = ""
+
+
+def _iso60_depth(pitch: float) -> float:
+    """Thread depth for a 60° ISO/UN thread: 5/8 · (√3/2 · p)."""
+    return (5.0 / 8.0) * (math.sqrt(3.0) / 2.0) * pitch
+
+
+def _whitworth55_depth(pitch: float) -> float:
+    """Thread depth for a 55° Whitworth/BSP thread: H = 0.9605p; depth = 2H/3."""
+    return (2.0 / 3.0) * 0.9605 * pitch
+
+
+def _tpi(tpi: float) -> float:
+    """Convert threads-per-inch to pitch in mm."""
+    return 25.4 / tpi
+
+
+# ── Thread database ────────────────────────────────────────────────────────────
+#
+# Key format:
+#   Metric coarse   "M<dia>"          e.g. "M6", "M10"
+#   Metric fine     "M<dia>x<pitch>"  e.g. "M8x1", "M12x1.5"
+#   Unified coarse  "#<N>-<TPI>"      e.g. "#6-32", "#10-24"
+#   Unified coarse  "<frac>-<TPI>"    e.g. "1/4-20", "3/8-16"
+#   Unified fine    "<size> UNF"      e.g. "1/4-28 UNF", "3/8-24 UNF"
+#   NPT             "<NPS> NPT"       e.g. "1/4 NPT", "1/2 NPT"
+#   BSP parallel    "G<NPS> BSP"      e.g. "G1/4 BSP", "G1/2 BSP"
+#   BSP tapered     "R<NPS> BSPT"     e.g. "R1/4 BSPT", "R1/2 BSPT"
+#   AN aerospace    "AN<dash>"        e.g. "AN4", "AN8" (UNF series)
+#
+# All diameters in millimetres; all pitches in mm/turn.
+# ──────────────────────────────────────────────────────────────────────────────
+
+THREAD_DB: dict = {
+
+    # ── Metric coarse (ISO 261 / ISO 965) ──────────────────────────────────────
+    "M1":      _ThreadSpec(1.0,    0.25,  60, 0.0, "M1 coarse"),
+    "M1.2":    _ThreadSpec(1.2,    0.25,  60, 0.0, "M1.2 coarse"),
+    "M1.4":    _ThreadSpec(1.4,    0.3,   60, 0.0, "M1.4 coarse"),
+    "M1.6":    _ThreadSpec(1.6,    0.35,  60, 0.0, "M1.6 coarse"),
+    "M2":      _ThreadSpec(2.0,    0.4,   60, 0.0, "M2 coarse"),
+    "M2.5":    _ThreadSpec(2.5,    0.45,  60, 0.0, "M2.5 coarse"),
+    "M3":      _ThreadSpec(3.0,    0.5,   60, 0.0, "M3 coarse"),
+    "M3.5":    _ThreadSpec(3.5,    0.6,   60, 0.0, "M3.5 coarse"),
+    "M4":      _ThreadSpec(4.0,    0.7,   60, 0.0, "M4 coarse"),
+    "M5":      _ThreadSpec(5.0,    0.8,   60, 0.0, "M5 coarse"),
+    "M6":      _ThreadSpec(6.0,    1.0,   60, 0.0, "M6 coarse"),
+    "M8":      _ThreadSpec(8.0,    1.25,  60, 0.0, "M8 coarse"),
+    "M10":     _ThreadSpec(10.0,   1.5,   60, 0.0, "M10 coarse"),
+    "M12":     _ThreadSpec(12.0,   1.75,  60, 0.0, "M12 coarse"),
+    "M14":     _ThreadSpec(14.0,   2.0,   60, 0.0, "M14 coarse"),
+    "M16":     _ThreadSpec(16.0,   2.0,   60, 0.0, "M16 coarse"),
+    "M18":     _ThreadSpec(18.0,   2.5,   60, 0.0, "M18 coarse"),
+    "M20":     _ThreadSpec(20.0,   2.5,   60, 0.0, "M20 coarse"),
+    "M22":     _ThreadSpec(22.0,   2.5,   60, 0.0, "M22 coarse"),
+    "M24":     _ThreadSpec(24.0,   3.0,   60, 0.0, "M24 coarse"),
+    "M27":     _ThreadSpec(27.0,   3.0,   60, 0.0, "M27 coarse"),
+    "M30":     _ThreadSpec(30.0,   3.5,   60, 0.0, "M30 coarse"),
+    "M33":     _ThreadSpec(33.0,   3.5,   60, 0.0, "M33 coarse"),
+    "M36":     _ThreadSpec(36.0,   4.0,   60, 0.0, "M36 coarse"),
+    "M42":     _ThreadSpec(42.0,   4.5,   60, 0.0, "M42 coarse"),
+    "M48":     _ThreadSpec(48.0,   5.0,   60, 0.0, "M48 coarse"),
+
+    # ── Metric fine (ISO 261) ───────────────────────────────────────────────────
+    "M3x0.35":   _ThreadSpec(3.0,   0.35,  60, 0.0, "M3 fine"),
+    "M4x0.5":    _ThreadSpec(4.0,   0.5,   60, 0.0, "M4 fine"),
+    "M5x0.5":    _ThreadSpec(5.0,   0.5,   60, 0.0, "M5 fine"),
+    "M6x0.75":   _ThreadSpec(6.0,   0.75,  60, 0.0, "M6 fine"),
+    "M8x1":      _ThreadSpec(8.0,   1.0,   60, 0.0, "M8 fine"),
+    "M10x1":     _ThreadSpec(10.0,  1.0,   60, 0.0, "M10 extra-fine"),
+    "M10x1.25":  _ThreadSpec(10.0,  1.25,  60, 0.0, "M10 fine"),
+    "M12x1.25":  _ThreadSpec(12.0,  1.25,  60, 0.0, "M12 fine"),
+    "M12x1.5":   _ThreadSpec(12.0,  1.5,   60, 0.0, "M12 fine 1.5p"),
+    "M14x1.5":   _ThreadSpec(14.0,  1.5,   60, 0.0, "M14 fine"),
+    "M16x1.5":   _ThreadSpec(16.0,  1.5,   60, 0.0, "M16 fine"),
+    "M18x1.5":   _ThreadSpec(18.0,  1.5,   60, 0.0, "M18 fine"),
+    "M20x1.5":   _ThreadSpec(20.0,  1.5,   60, 0.0, "M20 fine"),
+    "M22x1.5":   _ThreadSpec(22.0,  1.5,   60, 0.0, "M22 fine"),
+    "M24x2":     _ThreadSpec(24.0,  2.0,   60, 0.0, "M24 fine"),
+    "M30x2":     _ThreadSpec(30.0,  2.0,   60, 0.0, "M30 fine"),
+    "M36x3":     _ThreadSpec(36.0,  3.0,   60, 0.0, "M36 fine"),
+
+    # ── UNC — Unified National Coarse (ASME B1.1) ──────────────────────────────
+    "#0-80":    _ThreadSpec(1.524,  _tpi(80),  60, 0.0, "#0-80 UNC (also UNF)"),
+    "#1-64":    _ThreadSpec(1.854,  _tpi(64),  60, 0.0, "#1-64 UNC"),
+    "#2-56":    _ThreadSpec(2.184,  _tpi(56),  60, 0.0, "#2-56 UNC"),
+    "#3-48":    _ThreadSpec(2.515,  _tpi(48),  60, 0.0, "#3-48 UNC"),
+    "#4-40":    _ThreadSpec(2.845,  _tpi(40),  60, 0.0, "#4-40 UNC"),
+    "#5-40":    _ThreadSpec(3.175,  _tpi(40),  60, 0.0, "#5-40 UNC"),
+    "#6-32":    _ThreadSpec(3.505,  _tpi(32),  60, 0.0, "#6-32 UNC"),
+    "#8-32":    _ThreadSpec(4.166,  _tpi(32),  60, 0.0, "#8-32 UNC"),
+    "#10-24":   _ThreadSpec(4.826,  _tpi(24),  60, 0.0, "#10-24 UNC"),
+    "#12-24":   _ThreadSpec(5.486,  _tpi(24),  60, 0.0, "#12-24 UNC"),
+    "1/4-20":   _ThreadSpec(6.35,   _tpi(20),  60, 0.0, "1/4-20 UNC"),
+    "5/16-18":  _ThreadSpec(7.938,  _tpi(18),  60, 0.0, "5/16-18 UNC"),
+    "3/8-16":   _ThreadSpec(9.525,  _tpi(16),  60, 0.0, "3/8-16 UNC"),
+    "7/16-14":  _ThreadSpec(11.112, _tpi(14),  60, 0.0, "7/16-14 UNC"),
+    "1/2-13":   _ThreadSpec(12.7,   _tpi(13),  60, 0.0, "1/2-13 UNC"),
+    "9/16-12":  _ThreadSpec(14.288, _tpi(12),  60, 0.0, "9/16-12 UNC"),
+    "5/8-11":   _ThreadSpec(15.875, _tpi(11),  60, 0.0, "5/8-11 UNC"),
+    "3/4-10":   _ThreadSpec(19.05,  _tpi(10),  60, 0.0, "3/4-10 UNC"),
+    "7/8-9":    _ThreadSpec(22.225, _tpi(9),   60, 0.0, "7/8-9 UNC"),
+    "1-8":      _ThreadSpec(25.4,   _tpi(8),   60, 0.0, "1-8 UNC"),
+    "1 1/4-7":  _ThreadSpec(31.75,  _tpi(7),   60, 0.0, "1 1/4-7 UNC"),
+    "1 1/2-6":  _ThreadSpec(38.1,   _tpi(6),   60, 0.0, "1 1/2-6 UNC"),
+
+    # ── UNF — Unified National Fine (ASME B1.1) ────────────────────────────────
+    "#1-72 UNF":    _ThreadSpec(1.854,  _tpi(72),  60, 0.0, "#1-72 UNF"),
+    "#2-64 UNF":    _ThreadSpec(2.184,  _tpi(64),  60, 0.0, "#2-64 UNF"),
+    "#3-56 UNF":    _ThreadSpec(2.515,  _tpi(56),  60, 0.0, "#3-56 UNF"),
+    "#4-48 UNF":    _ThreadSpec(2.845,  _tpi(48),  60, 0.0, "#4-48 UNF"),
+    "#5-44 UNF":    _ThreadSpec(3.175,  _tpi(44),  60, 0.0, "#5-44 UNF"),
+    "#6-40 UNF":    _ThreadSpec(3.505,  _tpi(40),  60, 0.0, "#6-40 UNF"),
+    "#8-36 UNF":    _ThreadSpec(4.166,  _tpi(36),  60, 0.0, "#8-36 UNF"),
+    "#10-32 UNF":   _ThreadSpec(4.826,  _tpi(32),  60, 0.0, "#10-32 UNF"),
+    "#12-28 UNF":   _ThreadSpec(5.486,  _tpi(28),  60, 0.0, "#12-28 UNF"),
+    "1/4-28 UNF":   _ThreadSpec(6.35,   _tpi(28),  60, 0.0, "1/4-28 UNF"),
+    "5/16-24 UNF":  _ThreadSpec(7.938,  _tpi(24),  60, 0.0, "5/16-24 UNF"),
+    "3/8-24 UNF":   _ThreadSpec(9.525,  _tpi(24),  60, 0.0, "3/8-24 UNF"),
+    "7/16-20 UNF":  _ThreadSpec(11.112, _tpi(20),  60, 0.0, "7/16-20 UNF"),
+    "1/2-20 UNF":   _ThreadSpec(12.7,   _tpi(20),  60, 0.0, "1/2-20 UNF"),
+    "9/16-18 UNF":  _ThreadSpec(14.288, _tpi(18),  60, 0.0, "9/16-18 UNF"),
+    "5/8-18 UNF":   _ThreadSpec(15.875, _tpi(18),  60, 0.0, "5/8-18 UNF"),
+    "3/4-16 UNF":   _ThreadSpec(19.05,  _tpi(16),  60, 0.0, "3/4-16 UNF"),
+    "7/8-14 UNF":   _ThreadSpec(22.225, _tpi(14),  60, 0.0, "7/8-14 UNF"),
+    "1-12 UNF":     _ThreadSpec(25.4,   _tpi(12),  60, 0.0, "1-12 UNF"),
+    "1-14 UNF":     _ThreadSpec(25.4,   _tpi(14),  60, 0.0, "1-14 UNF"),
+
+    # ── NPT — National Pipe Taper (ASME B1.20.1) ──────────────────────────────
+    # Major diameter = OD at the gauge point.
+    # Taper: 3/4 in/ft on diameter = 1/32 in/in on radius = 0.03125 (dimensionless).
+    "1/16 NPT":  _ThreadSpec(6.502,   _tpi(27),   60, 0.03125, "1/16 NPT"),
+    "1/8 NPT":   _ThreadSpec(10.287,  _tpi(27),   60, 0.03125, "1/8 NPT"),
+    "1/4 NPT":   _ThreadSpec(13.716,  _tpi(18),   60, 0.03125, "1/4 NPT"),
+    "3/8 NPT":   _ThreadSpec(17.145,  _tpi(18),   60, 0.03125, "3/8 NPT"),
+    "1/2 NPT":   _ThreadSpec(21.336,  _tpi(14),   60, 0.03125, "1/2 NPT"),
+    "3/4 NPT":   _ThreadSpec(26.670,  _tpi(14),   60, 0.03125, "3/4 NPT"),
+    "1 NPT":     _ThreadSpec(33.401,  _tpi(11.5), 60, 0.03125, "1 NPT"),
+    "1 1/4 NPT": _ThreadSpec(42.164,  _tpi(11.5), 60, 0.03125, "1 1/4 NPT"),
+    "1 1/2 NPT": _ThreadSpec(48.260,  _tpi(11.5), 60, 0.03125, "1 1/2 NPT"),
+    "2 NPT":     _ThreadSpec(60.325,  _tpi(11.5), 60, 0.03125, "2 NPT"),
+    "2 1/2 NPT": _ThreadSpec(73.025,  _tpi(8),    60, 0.03125, "2 1/2 NPT"),
+    "3 NPT":     _ThreadSpec(88.900,  _tpi(8),    60, 0.03125, "3 NPT"),
+
+    # ── BSPP — British Standard Pipe Parallel  G-series (ISO 228 / BS 2779) ────
+    # 55° Whitworth thread form; straight (parallel).
+    "G1/8 BSP":    _ThreadSpec(9.728,   _tpi(28), 55, 0.0,     "G1/8 BSPP"),
+    "G1/4 BSP":    _ThreadSpec(13.157,  _tpi(19), 55, 0.0,     "G1/4 BSPP"),
+    "G3/8 BSP":    _ThreadSpec(16.662,  _tpi(19), 55, 0.0,     "G3/8 BSPP"),
+    "G1/2 BSP":    _ThreadSpec(20.955,  _tpi(14), 55, 0.0,     "G1/2 BSPP"),
+    "G5/8 BSP":    _ThreadSpec(22.911,  _tpi(14), 55, 0.0,     "G5/8 BSPP"),
+    "G3/4 BSP":    _ThreadSpec(26.441,  _tpi(14), 55, 0.0,     "G3/4 BSPP"),
+    "G1 BSP":      _ThreadSpec(33.249,  _tpi(11), 55, 0.0,     "G1 BSPP"),
+    "G1 1/4 BSP":  _ThreadSpec(41.910,  _tpi(11), 55, 0.0,     "G1 1/4 BSPP"),
+    "G1 1/2 BSP":  _ThreadSpec(47.803,  _tpi(11), 55, 0.0,     "G1 1/2 BSPP"),
+    "G2 BSP":      _ThreadSpec(59.614,  _tpi(11), 55, 0.0,     "G2 BSPP"),
+
+    # ── BSPT — British Standard Pipe Taper  R-series (ISO 7 / BS 21) ──────────
+    # 55° Whitworth thread form; taper 1:16 on diameter = 1/32 on radius = 0.03125.
+    "R1/8 BSPT":   _ThreadSpec(9.728,   _tpi(28), 55, 0.03125, "R1/8 BSPT"),
+    "R1/4 BSPT":   _ThreadSpec(13.157,  _tpi(19), 55, 0.03125, "R1/4 BSPT"),
+    "R3/8 BSPT":   _ThreadSpec(16.662,  _tpi(19), 55, 0.03125, "R3/8 BSPT"),
+    "R1/2 BSPT":   _ThreadSpec(20.955,  _tpi(14), 55, 0.03125, "R1/2 BSPT"),
+    "R3/4 BSPT":   _ThreadSpec(26.441,  _tpi(14), 55, 0.03125, "R3/4 BSPT"),
+    "R1 BSPT":     _ThreadSpec(33.249,  _tpi(11), 55, 0.03125, "R1 BSPT"),
+    "R1 1/4 BSPT": _ThreadSpec(41.910,  _tpi(11), 55, 0.03125, "R1 1/4 BSPT"),
+    "R1 1/2 BSPT": _ThreadSpec(47.803,  _tpi(11), 55, 0.03125, "R1 1/2 BSPT"),
+    "R2 BSPT":     _ThreadSpec(59.614,  _tpi(11), 55, 0.03125, "R2 BSPT"),
+
+    # ── AN / MS Aerospace (MIL-DTL-5685 / AS4536) ─────────────────────────────
+    # AN fittings use standard UNF threads; dash number encodes tube OD.
+    # Thread call-out: AN3 = #10-32 UNF, AN4 = 1/4-28 UNF, etc.
+    "AN3":  _ThreadSpec(4.826,  _tpi(32), 60, 0.0, "AN3 (#10-32 UNF)"),
+    "AN4":  _ThreadSpec(6.35,   _tpi(28), 60, 0.0, "AN4 (1/4-28 UNF)"),
+    "AN5":  _ThreadSpec(7.938,  _tpi(24), 60, 0.0, "AN5 (5/16-24 UNF)"),
+    "AN6":  _ThreadSpec(9.525,  _tpi(24), 60, 0.0, "AN6 (3/8-24 UNF)"),
+    "AN8":  _ThreadSpec(12.7,   _tpi(20), 60, 0.0, "AN8 (1/2-20 UNF)"),
+    "AN10": _ThreadSpec(15.875, _tpi(18), 60, 0.0, "AN10 (5/8-18 UNF)"),
+    "AN12": _ThreadSpec(19.05,  _tpi(16), 60, 0.0, "AN12 (3/4-16 UNF)"),
+    "AN16": _ThreadSpec(25.4,   _tpi(12), 60, 0.0, "AN16 (1-12 UNF)"),
+    "AN20": _ThreadSpec(31.75,  _tpi(12), 60, 0.0, "AN20 (1 1/4-12 UNF)"),
+    "AN24": _ThreadSpec(38.1,   _tpi(12), 60, 0.0, "AN24 (1 1/2-12 UNF)"),
+    "AN32": _ThreadSpec(50.8,   _tpi(12), 60, 0.0, "AN32 (2-12 UNF)"),
+}
+
+
+def lookup_thread(designation: str) -> _ThreadSpec:
+    """
+    Return the ``_ThreadSpec`` for *designation*.
+
+    Raises ``KeyError`` with a helpful message listing close matches.
+    """
+    if designation in THREAD_DB:
+        return THREAD_DB[designation]
+    # Suggest similar keys
+    low = designation.lower()
+    close = [k for k in THREAD_DB if low in k.lower() or k.lower() in low]
+    hint  = f"  Did you mean: {close[:5]}" if close else ""
+    raise KeyError(
+        f"Thread designation {designation!r} not found in THREAD_DB.{hint}\n"
+        f"Call list_threads() for a full list."
+    )
+
+
+def list_threads(pattern: str = "") -> list:
+    """
+    Return a sorted list of all thread designations, optionally filtered.
+
+    Example::
+
+        list_threads("NPT")    # all NPT entries
+        list_threads("M")      # all metric entries
+        list_threads("AN")     # all AN aerospace entries
+    """
+    keys = sorted(THREAD_DB.keys())
+    if pattern:
+        keys = [k for k in keys if pattern.upper() in k.upper()]
+    return keys
+
+
+# ── Thread SDF primitive ───────────────────────────────────────────────────────
+
+@ti.data_oriented
+class Thread(Primitives):
+    """
+    Analytically-defined threaded interface geometry.
+
+    Generates an SDF-based helical thread profile suitable for visualisation,
+    CSG boolean operations (cutting internal threads into bosses), and BVH-
+    accelerated ray-marching.
+
+    Supports every standard in ``THREAD_DB``: ISO metric coarse/fine, UNC,
+    UNF, NPT, BSPP (G-series), BSPT (R-series), and AN/MS aerospace.
+
+    The thread axis is the **local Y axis** (world Y by default).  Use
+    ``orientation`` to re-orient.
+
+    Parameters
+    ----------
+    designation : str
+        Thread standard key, e.g. ``"M8"``, ``"1/4-28 UNF"``, ``"AN6"``,
+        ``"1/4 NPT"``, ``"G1/4 BSP"``.  Call ``list_threads()`` for all keys.
+    length : float, optional
+        Axial engagement length in scene units (mm).  Defaults to 5 full turns.
+    external : bool
+        ``True`` (default) for an external thread (boss / male fitting).
+        ``False`` for an internal thread pocket (tapped hole / female fitting).
+        For internal threads the SDF is negated so the solid region is the
+        bore+thread pocket; subtract from a boss using CSG to cut the thread.
+    center : ti.Vector([x, y, z]), optional
+    orientation : ti.Vector([qx, qy, qz, qw]), optional
+
+    Examples
+    --------
+    External M10 thread boss on an injector port::
+
+        thread = Thread("M10", length=12.0)
+        thread.material = mat.stainless_316
+
+    Tapped M10 hole (cut into a flange)::
+
+        flange = Cylinder(radius=20, height=25, center=ti.Vector([0, 0, 0]))
+        tap    = Thread("M10", length=18.0, external=False)
+        flange.subtraction(tap)
+
+    AN-6 (3/8-24 UNF) fuel-line boss::
+
+        boss = Thread("AN6", length=20.0, center=ti.Vector([0, 80, 0]))
+        boss.material = mat.Al6061_T6
+
+    1/4 NPT pressure transducer port (tapered, external)::
+
+        npt_port = Thread("1/4 NPT", length=15.0)
+    """
+
+    def __init__(self,
+                 designation: str,
+                 length: Optional[float] = None,
+                 external: bool = True,
+                 center=None,
+                 orientation=None,
+                 **kwargs):
+        super().__init__(**kwargs)
+
+        spec = lookup_thread(designation)
+
+        # ── Core geometry parameters (Python floats, baked into SDF at JIT) ──
+        self.major_r      = spec.nominal_dia_mm / 2.0
+        self.pitch        = spec.pitch_mm                          # mm/turn
+        self.taper_r      = spec.taper_rate                        # dimensionless
+        self.external     = external
+        self.designation  = designation
+        self.description  = spec.description
+
+        # Thread depth (major_r → minor_r)
+        if spec.thread_angle_deg == 55:
+            depth = _whitworth55_depth(spec.pitch_mm)
+        else:
+            depth = _iso60_depth(spec.pitch_mm)
+        self.thread_depth = depth
+        self.minor_r      = self.major_r - depth
+
+        # Default length = 5 full turns
+        if length is None:
+            length = spec.pitch_mm * 5.0
+        self.half_len = length / 2.0
+        self.length   = length
+
+        # Centre and orientation
+        self.center      = center      if center      is not None else ti.Vector([0.0, 0.0, 0.0])
+        self.orientation = orientation if orientation is not None else ti.Vector([0.0, 0.0, 0.0, 1.0])
+
+        # BVH half-extents (cylinder that bounds the thread, used by _build_bvh)
+        self.bounds = ti.Vector([self.major_r, self.half_len, self.major_r])
+
+    # ── SDF ───────────────────────────────────────────────────────────────────
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        """
+        Signed distance to the threaded surface.
+
+        The SDF models a triangular thread form (simplified ISO 60° / Whitworth
+        55° profile) wound around a cylinder.  The result is an accurate
+        implicit representation suitable for real-time ray-marching and CSG.
+
+        Physics of the helix phase unwrap
+        ----------------------------------
+        For a point at cylindrical coordinates (r, θ, h):
+
+            φ  = θ - (2π / pitch) · h       ← unwrap helix into flat phase
+            φ′ = fmod(φ, 2π) ∈ [−π, π]      ← fold back to one period
+            t  = |φ′| / π ∈ [0, 1]           ← 0 = crest, 1 = root
+            r_surface = major_r − thread_depth · t + taper · h
+
+        For external threads:  d = r − r_surface  (negative inside)
+        For internal threads:  d = r_surface − r  (negative inside bore)
+        Both intersected with axial half-plane to give finite length.
+        """
+        # Transform to local frame (thread axis = local +Y)
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+
+        r = ti.math.sqrt(p_local.x * p_local.x + p_local.z * p_local.z)
+        h = p_local.y
+
+        # Unwrap helix phase and fold into [−π, π]
+        phi  = ti.math.atan2(p_local.z, p_local.x)
+        phi -= (2.0 * math.pi / self.pitch) * h
+        phi  = phi - 2.0 * math.pi * ti.math.floor(phi / (2.0 * math.pi) + 0.5)
+
+        # Thread profile: 0 = crest (r = major_r), 1 = root (r = minor_r)
+        t = ti.abs(phi) / math.pi
+
+        # Surface radius (with axial taper for NPT / BSPT)
+        r_surf = self.major_r + self.taper_r * h - self.thread_depth * t
+
+        # Axial clamp
+        d_axial = ti.abs(h) - self.half_len
+
+        if ti.static(self.external):
+            d = ti.max(r - r_surf, d_axial)
+        else:
+            d = ti.max(r_surf - r, d_axial)
+
+        return d
+
+    # ── Helpers ───────────────────────────────────────────────────────────────
+
+    def print_spec(self):
+        """Print a concise engineering summary of this thread."""
+        bar = "─" * 50
+        print(f"\n{bar}")
+        print(f"  Thread: {self.designation}  ({self.description})")
+        print(bar)
+        print(f"  Major diameter : {self.major_r*2:.3f} mm")
+        print(f"  Minor diameter : {self.minor_r*2:.3f} mm")
+        print(f"  Pitch          : {self.pitch:.4f} mm  "
+              f"({25.4/self.pitch:.2f} TPI)")
+        print(f"  Thread depth   : {self.thread_depth:.4f} mm")
+        taper_str = (f"{self.taper_r:.5f} rad/unit  (tapered)"
+                     if self.taper_r > 0 else "straight")
+        print(f"  Taper          : {taper_str}")
+        print(f"  Engagement len : {self.length:.2f} mm  "
+              f"({self.length/self.pitch:.1f} turns)")
+        print(f"  Type           : {'External (boss)' if self.external else 'Internal (tapped hole)'}")
+        print(bar + "\n")

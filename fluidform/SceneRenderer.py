@@ -1,6 +1,7 @@
 import taichi as ti
 import numpy as np
 import time as _time
+import math as _math
 from .GeometryObject import Material
 from .References import References
 from .Assets.Themes import themes
@@ -48,7 +49,34 @@ SliceStruct = ti.types.struct(
 
 @ti.data_oriented
 class BuildVolume:
-    def __init__(self, center, size, shape='box'):
+    """
+    Defines the usable print volume of a 3D printer or CNC machine.
+
+    Parameters
+    ----------
+    center : sequence of 3 floats
+        World-space centre of the build volume.
+    size : sequence of 3 floats
+        Full extents (width, height, depth) in scene units.
+    shape : str
+        ``'box'`` (default) or ``'cylinder'`` for delta / round-bed printers.
+    build_direction : sequence of 3 floats
+        Unit vector pointing in the layer-stacking direction (i.e. the
+        direction the print head travels away from the bed).
+        Default ``(0, 1, 0)`` — upward along the world Y axis.
+    self_supporting_angle_deg : float
+        Maximum overhang angle (measured from horizontal) that the printer
+        can produce without support material.  Typically 45° for FFF/FDM;
+        lower for resin, higher for SLS.  Default 45°.
+    layer_height : float
+        Nominal layer height in scene units.  Used by PrintabilityAnalyser
+        for support-column spacing estimates.  Default 0.2.
+    """
+
+    def __init__(self, center, size, shape='box',
+                 build_direction=(0, 1, 0),
+                 self_supporting_angle_deg=45.0,
+                 layer_height=0.2):
         self.center_val = ti.Vector(list(center))
         self.size_val = ti.Vector(list(size))
         self.bounds_val = self.size_val * 0.5
@@ -56,6 +84,16 @@ class BuildVolume:
         self.line_thickness = 0.25
         self.bbox_alpha = 0.1
         self.floor_alpha = 0.8
+
+        # --- Build direction ---
+        bd = list(build_direction)
+        mag = _math.sqrt(bd[0]**2 + bd[1]**2 + bd[2]**2)
+        if mag < 1e-9:
+            mag = 1.0
+        self.build_direction = ti.Vector([bd[0]/mag, bd[1]/mag, bd[2]/mag])
+        self.self_supporting_angle = _math.radians(self_supporting_angle_deg)
+        self.self_supporting_angle_deg = float(self_supporting_angle_deg)
+        self.layer_height = float(layer_height)
 
 class Camera:
     def __init__(self, pos=(0, 0, 5), target=(0, 0, 0)):
@@ -256,7 +294,10 @@ class Scene:
         self.show_bbox = True
         self.show_floor = True
         self.show_overlap = False
-        self.oob_mode = 1 # 0: Clip, 1: Red, 2: On
+        self.oob_mode = 1  # 0: Clip, 1: Red, 2: On
+        # Overhang analysis overlay — toggle via scene.show_overhang = True
+        self.show_overhang = False
+        self.overhang_overlay_alpha = 0.75
         self.background_color = background_color
         self.use_gradient = use_gradient
         self.objects = objects if objects else []
@@ -604,6 +645,13 @@ class Scene:
             elif name == 'Pipe':
                 self.obj_buffer[i].type_id = 14
                 self.obj_buffer[i].params = ti.Vector([obj.height, obj.radius, obj.thickness, 0.0])
+            elif name == 'Thread':
+                # type_id 9: [major_r, half_len, pitch, taper_r]
+                # obj.bounds is already set to (major_r, half_len, major_r) for BVH
+                self.obj_buffer[i].type_id = 9
+                self.obj_buffer[i].params  = ti.Vector([
+                    obj.major_r, obj.half_len, obj.pitch, obj.taper_r,
+                ])
             else:
                 # Default or fallback
                 self.obj_buffer[i].type_id = -1
@@ -847,6 +895,12 @@ class Scene:
         t_all = time.time() - t_total
         print(f"[FluidForm] Shading Kernel ready  ({t2_elapsed:.1f}s)", flush=True)
         print(f"[FluidForm] All kernels compiled in {t_all:.1f}s total", flush=True)
+
+        # Precompile overhang overlay kernel (fast — no BVH traversal)
+        self.apply_overhang_overlay(
+            active_camera.pos, active_camera.target,
+            ti.Vector([0.0, 1.0, 0.0]), _math.pi / 4.0, 0.0, pixel_stride,
+        )
 
         self.show_loading(
             "Compilation Complete!",
@@ -1781,6 +1835,113 @@ class Scene:
         for i, j in self.pixels_accum:
             self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - weight) + self.pixels[i, j] * weight
 
+    # ── Printability / Overhang ───────────────────────────────────────────────
+
+    @ti.kernel
+    def fill_printability_grid(self,
+                               out: ti.template(),
+                               gmin: ti.types.vector(3, ti.f32),
+                               cell: ti.types.vector(3, ti.f32)):
+        """
+        Sample the scene SDF at cell centres into *out* (a 3-D ti.field of f32).
+
+        Used by PrintabilityAnalyser to voxelise the scene for overhang
+        detection without requiring Python-level SDF access.
+
+        Parameters
+        ----------
+        out  : ti.field(ti.f32, shape=(N, N, N))
+            Output grid — caller allocates with the desired resolution.
+        gmin : vec3
+            World-space position of the (0,0,0) corner of the grid.
+        cell : vec3
+            Cell size in each axis (grid_extent / resolution).
+        """
+        for i, j, k in out:
+            p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
+            d, _ = self.scene_sdf_with_id_bvh(p, 0)
+            out[i, j, k] = d
+
+    @ti.kernel
+    def apply_overhang_overlay(self,
+                               cam_pos:    ti.types.vector(3, ti.f32),
+                               cam_target: ti.types.vector(3, ti.f32),
+                               build_dir:  ti.types.vector(3, ti.f32),
+                               threshold:  ti.f32,
+                               alpha:      ti.f32,
+                               pixel_stride: ti.i32):
+        """
+        Post-process pass: blend a build-direction overhang colour map over
+        the already-rendered ``self.pixels``.
+
+        Colour coding
+        -------------
+        Green  (0.1, 0.9, 0.25) — self-supporting face (≤ threshold from horizontal)
+        Yellow (1.0, 0.80, 0.05) — face within 10° of the threshold
+        Red    (0.95, 0.1, 0.1)  — overhang face that requires support material
+
+        Parameters
+        ----------
+        cam_pos / cam_target : vec3
+            Camera position and look-at target (must match the shading pass).
+        build_dir : vec3
+            Normalised build direction (e.g. (0,1,0) for upward printing).
+        threshold : float
+            Self-supporting half-angle in **radians** (e.g. π/4 = 45°).
+        alpha : float
+            Blend strength [0, 1].  0 = invisible, 1 = fully overrides PBR.
+        pixel_stride : int
+            Matches the stride used in the shading pass for progressive rendering.
+        """
+        fwd   = (cam_target - cam_pos).normalized()
+        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
+        up    = right.cross(fwd)
+
+        col_ok   = ti.Vector([0.10, 0.90, 0.25])   # green  — self-supporting
+        col_marg = ti.Vector([1.00, 0.80, 0.05])   # yellow — near threshold
+        col_over = ti.Vector([0.95, 0.10, 0.10])   # red    — needs support
+
+        for i, j in self.pixels:
+            if (i % pixel_stride == 0) and (j % pixel_stride == 0):
+                hit_id = self.vis_id[i, j]
+                if hit_id >= 0:
+                    t_hit = self.vis_depth[i, j]
+                    uv = ti.Vector([
+                        (i - 0.5 * self.res[0]) / self.res[1],
+                        (j - 0.5 * self.res[1]) / self.res[1],
+                    ])
+                    rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
+                    p  = cam_pos + rd * t_hit
+                    n  = self.get_normal_optimized(p, hit_id)
+
+                    dot_val    = n.dot(build_dir)
+                    sin_thresh = ti.sin(threshold)
+
+                    if dot_val < -sin_thresh:
+                        # Overhang: scale red intensity with severity past threshold
+                        severity = ti.math.clamp(
+                            (-dot_val - sin_thresh) / ti.max(1.0 - sin_thresh, 1e-4),
+                            0.0, 1.0,
+                        )
+                        ov_col = ti.math.mix(col_marg, col_over, severity)
+                        self.pixels[i, j] = (
+                            self.pixels[i, j] * (1.0 - alpha) + ov_col * alpha
+                        )
+                    elif dot_val < 0.0:
+                        # Marginal: downward but within threshold — light yellow tint
+                        t_marg = -dot_val / ti.max(sin_thresh, 1e-4)
+                        marg_col = ti.math.mix(col_ok, col_marg, t_marg * 0.6)
+                        self.pixels[i, j] = (
+                            self.pixels[i, j] * (1.0 - alpha * 0.5) +
+                            marg_col * (alpha * 0.5)
+                        )
+                    else:
+                        # Upward face — subtle green tint only
+                        self.pixels[i, j] = (
+                            self.pixels[i, j] * (1.0 - alpha * 0.25) +
+                            col_ok * (alpha * 0.25)
+                        )
+
     def render(self, t=0.0, camera=None):
         active_camera = camera if camera is not None else self.camera
 
@@ -1864,6 +2025,16 @@ class Scene:
 
         # 2. Pass 2: Shading
         self.render_shading(active_camera.pos, active_camera.target, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.active_theme_diffuse, self.active_theme_specular, self.use_gradient, self.slice_sdf_density, pixel_stride, effective_quality, self.show_references[None])
+
+        # 3. [Optional] Overhang analysis overlay
+        if self.show_overhang and self.build_volume is not None:
+            self.apply_overhang_overlay(
+                active_camera.pos, active_camera.target,
+                self.build_volume.build_direction,
+                float(self.build_volume.self_supporting_angle),
+                float(self.overhang_overlay_alpha),
+                pixel_stride,
+            )
 
         # --- TAA accumulation ---
         if camera_settled:
