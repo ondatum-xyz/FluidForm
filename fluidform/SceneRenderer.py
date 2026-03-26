@@ -293,6 +293,7 @@ class Scene:
         # BVH construction moved into Scene
         self.nodes = []
         self.num_bvh_nodes = 0
+        self._bvh_dirty = True
         self._build_bvh()
         
         # Identify reference objects for toggling
@@ -311,6 +312,7 @@ class Scene:
         self._fps = 0.0
         self._last_frame_time = _time.perf_counter()
         self.target_fps = 60  # Set to 0 to disable the cap
+        self._still_timer = 0.0  # Seconds the camera has been stationary
         
         if camera is None:
             if self.build_volume:
@@ -359,7 +361,11 @@ class Scene:
                     self.lights[i].type = 1 if l_type == 'directional' else 0
 
         self.pixels = ti.Vector.field(3, dtype=ti.f32, shape=res)
-        
+        # TAA: accumulation buffer blends successive still-camera frames for free AA
+        self.pixels_accum = ti.Vector.field(3, dtype=ti.f32, shape=res)
+        self.taa_jitter = ti.Vector.field(2, dtype=ti.f32, shape=())
+        self._accum_count = 0
+
         # --- OPTIMIZATION: G-Buffers for Deferred Shading ---
         self.vis_id = ti.field(dtype=ti.i32, shape=res)
         self.vis_depth = ti.field(dtype=ti.f32, shape=res)
@@ -504,6 +510,7 @@ class Scene:
         return d
 
     def sync_objects_to_gpu(self):
+        self._bvh_dirty = True
         self.num_objects[None] = min(len(self.objects), self.max_objects)
         for i in range(self.num_objects[None]):
             obj = self.objects[i]
@@ -630,6 +637,8 @@ class Scene:
 
     def _build_bvh(self):
         """O(N log N) BVH Construction using Axis-Median Splitting"""
+        if not self._bvh_dirty:
+            return
         if not self.objects:
             self.num_bvh_nodes = 0
             self.root_idx[None] = -1
@@ -655,6 +664,7 @@ class Scene:
             self.bvh_nodes[i].left = node['left']
             self.bvh_nodes[i].right = node['right']
             self.bvh_nodes[i].obj_id = node['id']
+        self._bvh_dirty = False
 
     def _build_bvh_recursive(self, items):
         if not items:
@@ -1329,7 +1339,9 @@ class Scene:
         for i, j in self.vis_id:
             # Skip pixels based on stride
             if (i % pixel_stride == 0) and (j % pixel_stride == 0):
-                uv = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1], (j - 0.5 * self.res[1]) / self.res[1]])
+                jitter = self.taa_jitter[None]
+                uv = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1] + jitter[0],
+                                 (j - 0.5 * self.res[1]) / self.res[1] + jitter[1]])
                 ro = cam_pos
                 target = cam_target
                 fwd = (target - ro).normalized()
@@ -1375,6 +1387,15 @@ class Scene:
                         # whose values overestimate true surface distance by 2-3x.
                         # Multiplying an overestimate by 1.2 routinely skips over
                         # thin lattice walls (~0.5 units), causing close-range clipping.
+
+                        # Adaptive LOD: enforce a distance-proportional minimum step so
+                        # the marcher doesn't waste iterations on sub-pixel lattice detail.
+                        # 0.15% of current depth keeps features ≥1 pixel across visible.
+                        # Only kicks in beyond ~3 units to leave near-field untouched.
+                        lod_min = d_total * 0.0015
+                        if lod_min > 0.005:
+                            d = ti.max(d, lod_min)
+
                         d_total += d
                         if d_total > 5000.0: break
                 
@@ -1754,9 +1775,18 @@ class Scene:
             t += ti.max(d, 0.05)
         return result
 
+    @ti.kernel
+    def _blend_accum(self, weight: ti.f32):
+        """Blend self.pixels into self.pixels_accum with the given weight (1/N for frame N)."""
+        for i, j in self.pixels_accum:
+            self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - weight) + self.pixels[i, j] * weight
+
     def render(self, t=0.0, camera=None):
         active_camera = camera if camera is not None else self.camera
-        
+
+        # Rebuild BVH if objects changed since last frame (no-op when clean)
+        self._build_bvh()
+
         if not self.is_initialized:
             self.show_loading("Initializing Renderer...")
             self.is_initialized = True
@@ -1789,21 +1819,60 @@ class Scene:
         if dt > 0:
             self._fps = 0.85 * self._fps + 0.15 / dt
 
-        # Pixel stride: reduce pixels during camera motion or UI interaction.
-        # Hovering over panels drops is_moving→False which would trigger full-res
-        # rendering (stride=1), causing GPU stalls that make the window appear frozen.
-        # Keep stride=2 while the mouse is over the GUI so interaction stays fluid.
-        pixel_stride = 1
+        # --- Progressive quality + pixel stride ---
+        # While moving: quality=0, stride=4 for instant response.
+        # Shortly after stopping: step up to q=1 then q=user-setting so the
+        # settled image refines without a visible pop.
+        # Hovering over UI keeps stride=2 to prevent GPU stalls freezing the window.
+        target_quality = self.quality[None]
         if active_camera.is_moving:
-            pixel_stride = 2 if self.quality[None] == 2 else 4
+            self._still_timer = 0.0
+            effective_quality = 0
+            pixel_stride = 4
         elif active_camera.is_over_ui:
+            self._still_timer = 0.0
+            effective_quality = target_quality
             pixel_stride = 2
+        else:
+            self._still_timer += dt
+            if self._still_timer < 0.15:
+                effective_quality = 0
+                pixel_stride = 4
+            elif self._still_timer < 0.5:
+                effective_quality = min(1, target_quality)
+                pixel_stride = 2
+            else:
+                effective_quality = target_quality
+                pixel_stride = 1
+
+        # --- TAA: reset accumulation on motion or quality step-up ---
+        camera_settled = (not active_camera.is_moving and not active_camera.is_over_ui
+                          and self._still_timer >= 0.5)
+        if not camera_settled:
+            self._accum_count = 0
+            self.taa_jitter[None] = ti.Vector([0.0, 0.0])
+        else:
+            # Sub-pixel jitter cycles through a 2×2 Halton pattern
+            _jitter_table = [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)]
+            jitter_idx = self._accum_count % 4
+            jitter_scale = 1.0 / self.res[1]  # One pixel in UV space
+            jx, jy = _jitter_table[jitter_idx]
+            self.taa_jitter[None] = ti.Vector([jx * jitter_scale, jy * jitter_scale])
 
         # 1. Pass 1: Visibility
-        self.render_visibility(active_camera.pos, active_camera.target, self.oob_mode, has_bv, bv_center, bv_bounds, pixel_stride, self.quality[None], self.show_references[None])
-        
+        self.render_visibility(active_camera.pos, active_camera.target, self.oob_mode, has_bv, bv_center, bv_bounds, pixel_stride, effective_quality, self.show_references[None])
+
         # 2. Pass 2: Shading
-        self.render_shading(active_camera.pos, active_camera.target, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.active_theme_diffuse, self.active_theme_specular, self.use_gradient, self.slice_sdf_density, pixel_stride, self.quality[None], self.show_references[None])
+        self.render_shading(active_camera.pos, active_camera.target, self.show_bbox, self.show_floor, has_bv, bv_center, bv_bounds, bv_shape, bv_bbox_color, bv_floor_color, bv_thickness, bv_bbox_alpha, bv_floor_alpha, self.active_theme_bg, self.active_theme_slice_in, self.active_theme_slice_out, self.active_theme_diffuse, self.active_theme_specular, self.use_gradient, self.slice_sdf_density, pixel_stride, effective_quality, self.show_references[None])
+
+        # --- TAA accumulation ---
+        if camera_settled:
+            if self._accum_count == 0:
+                self.pixels_accum.copy_from(self.pixels)
+            else:
+                weight = 1.0 / (self._accum_count + 1)
+                self._blend_accum(weight)
+            self._accum_count = min(self._accum_count + 1, 64)
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
@@ -2011,7 +2080,12 @@ class Scene:
         return ti.min(d_ring, d_strut)
 
     def show(self):
-        self.canvas.set_image(self.pixels)
+        # Use the TAA-accumulated buffer when the camera has settled (>1 frame
+        # accumulated), otherwise show the current frame directly.
+        if self._accum_count > 1:
+            self.canvas.set_image(self.pixels_accum)
+        else:
+            self.canvas.set_image(self.pixels)
         
         if self.is_recording and self.video_manager:
             self.video_manager.write_frame(self.pixels.to_numpy())
