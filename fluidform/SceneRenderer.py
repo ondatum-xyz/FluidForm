@@ -381,6 +381,7 @@ class Scene:
         self._last_frame_time = _time.perf_counter()
         self.target_fps = 60  # Set to 0 to disable the cap
         self._still_timer = 0.0  # Seconds the camera has been stationary
+        self._has_settled_frame = False  # True once pixels_accum holds a valid frame
         
         if camera is None:
             if self.build_volume:
@@ -1490,7 +1491,8 @@ class Scene:
                           cam_pos: ti.types.vector(3, ti.f32),
                           cam_target: ti.types.vector(3, ti.f32),
                           pixel_stride: ti.i32,
-                          show_refs: ti.i32):
+                          show_refs: ti.i32,
+                          has_accum: ti.i32):
         u              = self.uniforms[None]
         bg_color       = u.bg_color
         theme_diffuse  = u.theme_diffuse
@@ -1529,10 +1531,18 @@ class Scene:
                         # scaling, overwhelming the background.  Instead, show a subtle
                         # rim edge and tinted alpha blend — consistent with the q1 glass
                         # appearance and visually stable during camera motion.
-                        ndotv       = ti.max(n.dot(view_dir), 0.0)
-                        rim         = (1.0 - ndotv) ** 4 * 0.20
-                        tint        = albedo * 0.12 + ti.Vector([rim, rim, rim])
-                        scene_color = tint * mat.alpha + bg_color * (1.0 - mat.alpha)
+                        ndotv = ti.max(n.dot(view_dir), 0.0)
+                        rim   = (1.0 - ndotv) ** 4 * 0.20
+                        tint  = albedo * 0.12 + ti.Vector([rim, rim, rim])
+                        # Use the last settled frame as the transmitted scene colour so
+                        # the glass stays transparent during motion rather than graying
+                        # out to bg_color.  pixels_accum is valid even when _accum_count
+                        # has been reset — it simply holds the previous settled render.
+                        if has_accum:
+                            behind = self.pixels_accum[i, j]
+                        else:
+                            behind = bg_color
+                        scene_color = tint * mat.alpha + behind * (1.0 - mat.alpha)
                     else:
                         # --- Opaque: full PBR fast path ---
                         diffuse_acc  = ti.Vector([0.0, 0.0, 0.0])
@@ -2136,6 +2146,7 @@ class Scene:
             self.render_shading_q0(
                 active_camera.pos, active_camera.target,
                 pixel_stride, self.show_references[None],
+                int(self._has_settled_frame),
             )
         else:
             self.render_shading_q1(
@@ -2161,6 +2172,7 @@ class Scene:
                 weight = 1.0 / (self._accum_count + 1)
                 self._blend_accum(weight)
             self._accum_count = min(self._accum_count + 1, 64)
+            self._has_settled_frame = True  # pixels_accum now holds a valid frame
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
