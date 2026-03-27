@@ -73,38 +73,38 @@ def _make_scene(objects: list) -> Scene:
 # Kernel shims — let us query the GPU from Python test code
 # ---------------------------------------------------------------------------
 
-@ti.data_oriented
+_probe_d   = ti.field(dtype=ti.f32, shape=())
+_probe_idx = ti.field(dtype=ti.i32, shape=())
+
+@ti.kernel
+def _eval_single_kernel(scene: ti.template(), obj_idx: int, px: float, py: float, pz: float):
+    p = ti.Vector([px, py, pz])
+    _probe_d[None] = scene.evaluate_single_sdf(obj_idx, p)
+
+@ti.kernel
+def _eval_scene_kernel(scene: ti.template(), px: float, py: float, pz: float):
+    p = ti.Vector([px, py, pz])
+    d, idx = scene.scene_sdf_with_id(p, 1)
+    _probe_d[None]   = d
+    _probe_idx[None] = idx
+
+
 class SDFProbe:
     """
     Wraps a Scene and exposes Python-callable point queries.
-
-    Uses a 1-element result field so Taichi can write back from a kernel.
+    Uses standalone kernels to avoid Taichi's _inside_class stack inspection bug.
     """
 
     def __init__(self, scene: Scene):
         self.scene = scene
-        self._result    = ti.field(dtype=ti.f32, shape=())
-        self._result_id = ti.field(dtype=ti.i32, shape=())
-
-    @ti.kernel
-    def _eval_single(self, obj_idx: ti.i32, px: ti.f32, py: ti.f32, pz: ti.f32):
-        p = ti.Vector([px, py, pz])
-        self._result[None] = self.scene.evaluate_single_sdf(obj_idx, p)
-
-    @ti.kernel
-    def _eval_scene(self, px: ti.f32, py: ti.f32, pz: ti.f32):
-        p = ti.Vector([px, py, pz])
-        d, idx = self.scene.scene_sdf_with_id(p, 1)   # show_refs=1 → see all
-        self._result[None]    = d
-        self._result_id[None] = idx
 
     def single(self, obj_idx: int, point: tuple[float, float, float]) -> float:
-        self._eval_single(obj_idx, *[float(c) for c in point])
-        return float(self._result[None])
+        _eval_single_kernel(self.scene, obj_idx, *[float(c) for c in point])
+        return float(_probe_d[None])
 
     def scene_query(self, point: tuple[float, float, float]) -> tuple[float, int]:
-        self._eval_scene(*[float(c) for c in point])
-        return float(self._result[None]), int(self._result_id[None])
+        _eval_scene_kernel(self.scene, *[float(c) for c in point])
+        return float(_probe_d[None]), int(_probe_idx[None])
 
 
 # ---------------------------------------------------------------------------
@@ -313,31 +313,25 @@ def test_bvh_agrees_with_linear_scan():
     ]
     scene = _make_scene(objects)
 
-    @ti.data_oriented
-    class BVHProbe:
-        def __init__(self, scene: Scene):
-            self.scene = scene
-            self._lin_d  = ti.field(ti.f32, shape=())
-            self._bvh_d  = ti.field(ti.f32, shape=())
-            self._lin_id = ti.field(ti.i32, shape=())
-            self._bvh_id = ti.field(ti.i32, shape=())
+    _bvh_lin_d  = ti.field(ti.f32, shape=())
+    _bvh_bvh_d  = ti.field(ti.f32, shape=())
+    _bvh_lin_id = ti.field(ti.i32, shape=())
+    _bvh_bvh_id = ti.field(ti.i32, shape=())
 
-        @ti.kernel
-        def _query(self, px: ti.f32, py: ti.f32, pz: ti.f32):
-            p = ti.Vector([px, py, pz])
-            d_l, id_l = self.scene.scene_sdf_with_id(p, 1)
-            d_b, id_b = self.scene.scene_sdf_with_id_bvh(p, 1)
-            self._lin_d[None]  = d_l
-            self._bvh_d[None]  = d_b
-            self._lin_id[None] = id_l
-            self._bvh_id[None] = id_b
+    @ti.kernel
+    def _bvh_query_kernel(scene: ti.template(), px: float, py: float, pz: float):
+        p = ti.Vector([px, py, pz])
+        d_l, id_l = scene.scene_sdf_with_id(p, 1)
+        d_b, id_b = scene.scene_sdf_with_id_bvh(p, 1)
+        _bvh_lin_d[None]  = d_l
+        _bvh_bvh_d[None]  = d_b
+        _bvh_lin_id[None] = id_l
+        _bvh_bvh_id[None] = id_b
 
-        def query(self, pt):
-            self._query(*[float(c) for c in pt])
-            return (float(self._lin_d[None]), int(self._lin_id[None]),
-                    float(self._bvh_d[None]), int(self._bvh_id[None]))
-
-    probe = BVHProbe(scene)
+    def _bvh_query(scene, pt):
+        _bvh_query_kernel(scene, *[float(c) for c in pt])
+        return (float(_bvh_lin_d[None]), int(_bvh_lin_id[None]),
+                float(_bvh_bvh_d[None]), int(_bvh_bvh_id[None]))
 
     test_points = [
         (-8, 0, 0), (0, 8, 0), (8, 0, 0), (0, -8, 0),   # near each object
@@ -347,7 +341,7 @@ def test_bvh_agrees_with_linear_scan():
 
     all_agree = True
     for pt in test_points:
-        d_lin, id_lin, d_bvh, id_bvh = probe.query(pt)
+        d_lin, id_lin, d_bvh, id_bvh = _bvh_query(scene, pt)
         dist_agree = abs(d_lin - d_bvh) < 0.05
         id_agree   = (id_lin == id_bvh)
         ok = dist_agree and id_agree

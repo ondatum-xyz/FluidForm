@@ -9,8 +9,6 @@ from .PointCloud import PointCloud
 from .Field import PointCloudField
 from .FluidSystem import FluidSystem
 
-ti.init(arch=ti.gpu, offline_cache=True)
-
 ObjectData = ti.types.struct(
     type_id=ti.i32,
     center=ti.math.vec3,
@@ -941,6 +939,7 @@ class Scene:
         self.render_shading_q0(
             active_camera.pos, active_camera.target,
             pixel_stride, self.show_references[None],
+            int(self._accum_count > 0),
         )
         t2a_elapsed = time.time() - t2a
         print(f"[FluidForm] Shading q0 ready  ({t2a_elapsed:.1f}s)", flush=True)
@@ -1538,10 +1537,9 @@ class Scene:
                         # the glass stays transparent during motion rather than graying
                         # out to bg_color.  pixels_accum is valid even when _accum_count
                         # has been reset — it simply holds the previous settled render.
+                        behind = bg_color
                         if has_accum:
                             behind = self.pixels_accum[i, j]
-                        else:
-                            behind = bg_color
                         scene_color = tint * mat.alpha + behind * (1.0 - mat.alpha)
                     else:
                         # --- Opaque: full PBR fast path ---
@@ -1668,6 +1666,11 @@ class Scene:
                         # fewer steps needed than the precision inner march.
                         glass_steps_out = 48 if quality > 1 else 20
 
+                        # Over-relaxation for outer march: the refracted ray
+                        # only needs to find large opaque geometry behind the
+                        # glass, so we can safely step 1.5x the SDF distance
+                        # when far from any surface (d > 1.0).
+                        last_d_out = 1e10
                         for step_out in range(glass_steps_out):
                             p_out      = p_exit + rd_out * t_out
                             d_out      = 0.0
@@ -1713,7 +1716,13 @@ class Scene:
                                 else:
                                     col_behind = col_obj
                                 break
-                            t_out += d_out
+                            # Over-relax when far from surfaces, bounded by
+                            # previous distance to prevent overshooting.
+                            step_d = d_out
+                            if d_out > 1.0:
+                                step_d = ti.min(d_out * 1.5, last_d_out * 1.5)
+                            last_d_out = d_out
+                            t_out += step_d
                             if t_out > 100.0: break
 
                         bg_refracted = col_behind
@@ -1736,56 +1745,73 @@ class Scene:
                         ref_alpha_acc = 0.0
                         reflection_steps = 32 if quality > 1 else 16
 
-                        for step_ref in range(reflection_steps):
-                            p_ref      = ro_ref + ref_dir * t_ref
-                            d_ref      = 0.0
-                            obj_id_ref = -1
-                            if self.use_sdf_cache[None]:
-                                d_ref = self.sample_sdf_grid(p_ref)
-                            else:
-                                d_ref, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
-                            d_ref = self.apply_slicing(d_ref, p_ref)
+                        # --- Fresnel skip: non-reflective surfaces get no reflection march ---
+                        # For dielectrics (metallic≈0) at normal incidence, F0≈0.04 — the
+                        # reflection contribution is < 5 % of the final colour.  Skip the
+                        # entire march and use the background as the reflection colour.
+                        F0_skip      = ti.Vector([0.04, 0.04, 0.04])
+                        F0_skip      = ti.math.mix(F0_skip, albedo, mat.metallic)
+                        F_skip       = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0_skip)
+                        fresnel_max  = ti.max(F_skip.x, ti.max(F_skip.y, F_skip.z))
+                        skip_reflect = (fresnel_max < 0.06)
 
-                            if ti.abs(d_ref) < 0.001:
+                        # --- Roughness early exit: rough surfaces blur reflections,
+                        # so marching far is wasted.  Cap max travel distance and use
+                        # progressively larger minimum steps. ---
+                        sharpness       = 1.0 - mat.roughness          # 1.0=mirror, 0.0=diffuse
+                        ref_max_dist    = 5.0 + 45.0 * sharpness      # mirror=50, rough=5
+                        rough_step_mult = 0.04 + 0.16 * mat.roughness  # mirror=0.04, rough=0.20
+
+                        if not skip_reflect:
+                            for step_ref in range(reflection_steps):
+                                p_ref      = ro_ref + ref_dir * t_ref
+                                d_ref      = 0.0
+                                obj_id_ref = -1
                                 if self.use_sdf_cache[None]:
-                                    _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
-                                mat_ref = self.get_object_material(obj_id_ref, p_ref)
-
-                                if quality == 2 and mat_ref.alpha < 0.99:
-                                    col_ref       += mat_ref.color * mat_ref.alpha * (1.0 - ref_alpha_acc)
-                                    ref_alpha_acc += mat_ref.alpha * (1.0 - ref_alpha_acc)
-                                    if ref_alpha_acc > 0.98:
-                                        hit_ref = True
-                                        break
-                                    t_ref += 0.02
-                                    continue
+                                    d_ref = self.sample_sdf_grid(p_ref)
                                 else:
-                                    hit_ref  = True
-                                    n_ref    = self.get_normal_optimized(p_ref, obj_id_ref)
-                                    view_ref = (-ref_dir).normalized()
-                                    if n_ref.dot(view_ref) < 0.0:
-                                        n_ref = -n_ref
-                                    albedo_ref   = mat_ref.color
-                                    diff_ref_acc = ti.Vector([0.0, 0.0, 0.0])
-                                    spec_ref_acc = ti.Vector([0.0, 0.0, 0.0])
-                                    for l_idx in range(self.num_lights):
-                                        d_r, s_r = self.calculate_lighting(
-                                            p_ref, n_ref, view_ref, albedo_ref,
-                                            mat_ref.metallic, mat_ref.roughness,
-                                            self.lights[l_idx].pos, self.lights[l_idx].color,
-                                            self.lights[l_idx].intensity, self.lights[l_idx].type)
-                                        diff_ref_acc += d_r
-                                        spec_ref_acc += s_r
-                                    col_opaque = (diff_ref_acc * theme_diffuse
-                                                  + spec_ref_acc * theme_specular
-                                                  + albedo_ref * 0.1)
-                                    col_ref += col_opaque * (1.0 - ref_alpha_acc)
-                                    break
-                            # Rough surfaces produce blurry reflections — larger minimum
-                            # steps are invisible after blur, but halve iteration count.
-                            rough_min = t_ref * mat.roughness * 0.04
-                            t_ref += ti.max(ti.abs(d_ref), ti.max(0.002, rough_min))
-                            if t_ref > 50.0: break
+                                    d_ref, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
+                                d_ref = self.apply_slicing(d_ref, p_ref)
+
+                                if ti.abs(d_ref) < 0.001:
+                                    if self.use_sdf_cache[None]:
+                                        _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
+                                    mat_ref = self.get_object_material(obj_id_ref, p_ref)
+
+                                    if quality == 2 and mat_ref.alpha < 0.99:
+                                        col_ref       += mat_ref.color * mat_ref.alpha * (1.0 - ref_alpha_acc)
+                                        ref_alpha_acc += mat_ref.alpha * (1.0 - ref_alpha_acc)
+                                        if ref_alpha_acc > 0.98:
+                                            hit_ref = True
+                                            break
+                                        t_ref += 0.02
+                                        continue
+                                    else:
+                                        hit_ref  = True
+                                        n_ref    = self.get_normal_optimized(p_ref, obj_id_ref)
+                                        view_ref = (-ref_dir).normalized()
+                                        if n_ref.dot(view_ref) < 0.0:
+                                            n_ref = -n_ref
+                                        albedo_ref   = mat_ref.color
+                                        diff_ref_acc = ti.Vector([0.0, 0.0, 0.0])
+                                        spec_ref_acc = ti.Vector([0.0, 0.0, 0.0])
+                                        for l_idx in range(self.num_lights):
+                                            d_r, s_r = self.calculate_lighting(
+                                                p_ref, n_ref, view_ref, albedo_ref,
+                                                mat_ref.metallic, mat_ref.roughness,
+                                                self.lights[l_idx].pos, self.lights[l_idx].color,
+                                                self.lights[l_idx].intensity, self.lights[l_idx].type)
+                                            diff_ref_acc += d_r
+                                            spec_ref_acc += s_r
+                                        col_opaque = (diff_ref_acc * theme_diffuse
+                                                      + spec_ref_acc * theme_specular
+                                                      + albedo_ref * 0.1)
+                                        col_ref += col_opaque * (1.0 - ref_alpha_acc)
+                                        break
+                                # Rough surfaces: larger minimum steps (blur hides imprecision)
+                                rough_min = t_ref * rough_step_mult
+                                t_ref += ti.max(ti.abs(d_ref), ti.max(0.002, rough_min))
+                                if t_ref > ref_max_dist: break
 
                         if not hit_ref:
                             bg_ref   = self.get_background(ro_ref, ref_dir, bg_color)

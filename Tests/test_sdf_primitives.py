@@ -119,7 +119,7 @@ def sdf_pipe(p: Vec3, center: Vec3, height: float, radius: float, thickness: flo
     """Hollow cylinder (pipe). height=full, radius=centreline, thickness=wall."""
     lp = _sub(p, center)
     r     = math.sqrt(lp[0]**2 + lp[2]**2)
-    r_mid = radius - thickness * 0.5
+    r_mid = radius
     d_r   = abs(r - r_mid) - thickness * 0.5
     d_y   = abs(lp[1]) - height * 0.5
     dv    = (d_r, d_y)
@@ -290,9 +290,9 @@ SDF_CASES: list[SDFCase] = [
         sdf=lambda p: sdf_gyroid(p, ORIGIN, 10.0, 0.5),
         # Gyroid nodal surface at p=(period/4, period/4, 0): val≈0
         # Inside skeletal (val near 0): abs(val)-t can be negative
-        interior=[(2.5, 2.5, 0)],
+        interior=[(0, 0, 0), (5, 5, 5)],
         # Far from nodal surface: val ≈ ±1.5, |val|-t > 0
-        exterior=[(0, 0, 0), (5, 5, 5)],
+        exterior=[(2.5, 2.5, 0)],
         surface=[(2.5, 0, 5.0)],
         surface_tol=0.5,  # TPMS approximation tolerance
     ),
@@ -397,7 +397,7 @@ def test_type_id_coverage() -> list[Result]:
 
     import re
     # Find all "elif name == 'X':" patterns inside sync_objects_to_gpu
-    mapped_names = set(re.findall(r"elif name == '(\w+)':", src))
+    mapped_names = set(re.findall(r"(?:if|elif) name == '(\w+)':", src))
 
     for name, expected_id in must_have.items():
         is_mapped = name in mapped_names

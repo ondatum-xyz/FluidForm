@@ -85,7 +85,7 @@ class Pipe(Primitives):
         p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
         
         r = ti.Vector([p_local.x, p_local.z]).norm()
-        r_mid = self.radius - self.thickness * 0.5
+        r_mid = self.radius
         d_r = ti.abs(r - r_mid) - self.thickness * 0.5
         d_y = ti.abs(p_local.y) - self.height * 0.5
         

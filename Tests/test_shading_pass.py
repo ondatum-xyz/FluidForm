@@ -108,7 +108,7 @@ def _render(scene: Scene,
     cam_t = ti.Vector(list(cam_target))
 
     if quality == 0:
-        scene.render_shading_q0(cam_v, cam_t, 1, 1)
+        scene.render_shading_q0(cam_v, cam_t, 1, 1, 0)   # show_refs=1, has_accum=0
     else:
         scene.render_shading_q1(cam_v, cam_t, 1, quality, 1)
 
