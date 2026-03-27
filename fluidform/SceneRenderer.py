@@ -381,6 +381,7 @@ class Scene:
         self._last_frame_time = _time.perf_counter()
         self.target_fps = 60  # Set to 0 to disable the cap
         self._still_timer = 0.0  # Seconds the camera has been stationary
+        self._has_settled_frame = False  # True once pixels_accum holds a valid frame
         
         if camera is None:
             if self.build_volume:
@@ -1431,8 +1432,8 @@ class Scene:
                 # Limit steps based on quality and movement
                 # Must initialise before conditional branches (Taichi requirement)
                 max_steps = 128
-                if pixel_stride > 1:
-                    max_steps = 64   # Motion: reduced steps; stride covers gaps spatially
+                if pixel_stride >= 4:
+                    max_steps = 64   # Fast drag: reduced steps; large stride covers gaps spatially
                 elif quality == 2:
                     max_steps = 200
 
@@ -1490,7 +1491,8 @@ class Scene:
                           cam_pos: ti.types.vector(3, ti.f32),
                           cam_target: ti.types.vector(3, ti.f32),
                           pixel_stride: ti.i32,
-                          show_refs: ti.i32):
+                          show_refs: ti.i32,
+                          has_accum: ti.i32):
         u              = self.uniforms[None]
         bg_color       = u.bg_color
         theme_diffuse  = u.theme_diffuse
@@ -1529,10 +1531,18 @@ class Scene:
                         # scaling, overwhelming the background.  Instead, show a subtle
                         # rim edge and tinted alpha blend — consistent with the q1 glass
                         # appearance and visually stable during camera motion.
-                        ndotv       = ti.max(n.dot(view_dir), 0.0)
-                        rim         = (1.0 - ndotv) ** 4 * 0.20
-                        tint        = albedo * 0.12 + ti.Vector([rim, rim, rim])
-                        scene_color = tint * mat.alpha + bg_color * (1.0 - mat.alpha)
+                        ndotv = ti.max(n.dot(view_dir), 0.0)
+                        rim   = (1.0 - ndotv) ** 4 * 0.20
+                        tint  = albedo * 0.12 + ti.Vector([rim, rim, rim])
+                        # Use the last settled frame as the transmitted scene colour so
+                        # the glass stays transparent during motion rather than graying
+                        # out to bg_color.  pixels_accum is valid even when _accum_count
+                        # has been reset — it simply holds the previous settled render.
+                        if has_accum:
+                            behind = self.pixels_accum[i, j]
+                        else:
+                            behind = bg_color
+                        scene_color = tint * mat.alpha + behind * (1.0 - mat.alpha)
                     else:
                         # --- Opaque: full PBR fast path ---
                         diffuse_acc  = ti.Vector([0.0, 0.0, 0.0])
@@ -1634,11 +1644,14 @@ class Scene:
 
                         for step_in in range(glass_steps):
                             p_curr = p_in + rd_in * t_in
-                            d_in   = 0.0
+                            # Inner march only needs to know when the ray exits the glass
+                            # object — use its SDF directly instead of a full BVH traversal.
+                            # This removes O(log N) AABB checks per step.
+                            d_in = 0.0
                             if self.use_sdf_cache[None]:
                                 d_in = self.sample_sdf_grid(p_curr)
                             else:
-                                d_in, _ = self.scene_sdf_with_id_bvh(p_curr, show_refs)
+                                d_in = self.get_object_sdf(hit_id, p_curr)
                             d_in = self.apply_slicing(d_in, p_curr)
                             if d_in > -0.001: break
                             t_in -= d_in
@@ -1651,8 +1664,11 @@ class Scene:
                         t_out      = 0.05
                         hit_behind = False
                         col_behind = ti.Vector([0.0, 0.0, 0.0])
+                        # Outer march looks for large opaque objects behind the glass —
+                        # fewer steps needed than the precision inner march.
+                        glass_steps_out = 48 if quality > 1 else 20
 
-                        for step_out in range(glass_steps):
+                        for step_out in range(glass_steps_out):
                             p_out      = p_exit + rd_out * t_out
                             d_out      = 0.0
                             obj_id_out = -1
@@ -1675,7 +1691,9 @@ class Scene:
                                 spec_acc_out = ti.Vector([0.0, 0.0, 0.0])
                                 for l_idx in range(self.num_lights):
                                     shadow_out = 1.0
-                                    if self.lights[l_idx].type == 1:
+                                    # Shadowing transmitted objects is expensive; only do it
+                                    # at max quality — q1 uses unshadowed lighting instead.
+                                    if self.lights[l_idx].type == 1 and quality > 1:
                                         l_dir = self.lights[l_idx].pos.normalized()
                                         shadow_out = self.calc_soft_shadow_optimized(p_out + n_out * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs)
                                     diff, spec = self.calculate_lighting(
@@ -1716,7 +1734,7 @@ class Scene:
                         hit_ref       = False
                         col_ref       = ti.Vector([0.0, 0.0, 0.0])
                         ref_alpha_acc = 0.0
-                        reflection_steps = 48 if quality > 1 else 24
+                        reflection_steps = 32 if quality > 1 else 16
 
                         for step_ref in range(reflection_steps):
                             p_ref      = ro_ref + ref_dir * t_ref
@@ -1763,7 +1781,10 @@ class Scene:
                                                   + albedo_ref * 0.1)
                                     col_ref += col_opaque * (1.0 - ref_alpha_acc)
                                     break
-                            t_ref += ti.max(ti.abs(d_ref), 0.002)
+                            # Rough surfaces produce blurry reflections — larger minimum
+                            # steps are invisible after blur, but halve iteration count.
+                            rough_min = t_ref * mat.roughness * 0.04
+                            t_ref += ti.max(ti.abs(d_ref), ti.max(0.002, rough_min))
                             if t_ref > 50.0: break
 
                         if not hit_ref:
@@ -2080,7 +2101,9 @@ class Scene:
         if active_camera.is_moving:
             self._still_timer = 0.0
             effective_quality = 0
-            pixel_stride = 4
+            # Orbit mode is a slow steady rotation — stride=2 gives a recognisable
+            # preview without going gray.  Fast drag uses stride=4 for responsiveness.
+            pixel_stride = 2 if active_camera.orbit_mode else 4
         elif active_camera.is_over_ui:
             self._still_timer = 0.0
             effective_quality = target_quality
@@ -2104,8 +2127,9 @@ class Scene:
             self._accum_count = 0
             self.taa_jitter[None] = ti.Vector([0.0, 0.0])
         else:
-            # Sub-pixel jitter cycles through a 2×2 Halton pattern
-            _jitter_table = [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)]
+            # Sub-pixel jitter: Y must alternate every frame so the vertical bias
+            # averages to zero after just 2 frames, preventing horizontal banding.
+            _jitter_table = [(-0.25, -0.25), (0.25, 0.25), (-0.25, 0.25), (0.25, -0.25)]
             jitter_idx = self._accum_count % 4
             jitter_scale = 1.0 / self.res[1]  # One pixel in UV space
             jx, jy = _jitter_table[jitter_idx]
@@ -2122,6 +2146,7 @@ class Scene:
             self.render_shading_q0(
                 active_camera.pos, active_camera.target,
                 pixel_stride, self.show_references[None],
+                int(self._has_settled_frame),
             )
         else:
             self.render_shading_q1(
@@ -2147,6 +2172,7 @@ class Scene:
                 weight = 1.0 / (self._accum_count + 1)
                 self._blend_accum(weight)
             self._accum_count = min(self._accum_count + 1, 64)
+            self._has_settled_frame = True  # pixels_accum now holds a valid frame
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
