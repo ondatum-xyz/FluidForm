@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""
+run_tests.py — CLI test runner for the FluidForm renderer test suite.
+
+Executes each test module in its own subprocess so Taichi is initialised
+fresh per suite (avoids arch/cache conflicts between modules).
+
+Usage
+-----
+    # Run all suites
+    python Tests/run_tests.py
+
+    # Run specific suites by name (partial match OK)
+    python Tests/run_tests.py sdf_primitives visibility_pass
+
+    # List available suites
+    python Tests/run_tests.py --list
+
+    # Stop after first failing suite
+    python Tests/run_tests.py --fail-fast
+
+    # Verbose: show full stdout of every suite
+    python Tests/run_tests.py --verbose
+
+Exit code
+---------
+    0 — all suites passed
+    1 — one or more suites failed or timed out
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+# ---------------------------------------------------------------------------
+# Suite registry
+# ---------------------------------------------------------------------------
+
+SUITES: list[dict] = [
+    {
+        "name":    "sdf_primitives",
+        "file":    "test_sdf_primitives.py",
+        "desc":    "Pure-Python SDF sign/distance correctness for all primitive types",
+        "timeout": 60,
+    },
+    {
+        "name":    "scene_sdf",
+        "file":    "test_scene_sdf.py",
+        "desc":    "GPU SDF dispatch, type_id coverage, BVH vs. linear-scan agreement",
+        "timeout": 180,
+    },
+    {
+        "name":    "visibility_pass",
+        "file":    "test_visibility_pass.py",
+        "desc":    "G-buffer correctness: vis_id, vis_depth after ray-march pass",
+        "timeout": 180,
+    },
+    {
+        "name":    "shading_pass",
+        "file":    "test_shading_pass.py",
+        "desc":    "Pixel-level shading: brightness, specular, alpha, emissivity",
+        "timeout": 300,
+    },
+    {
+        "name":    "shading_compile_perf",
+        "file":    "test_shading_compile_perf.py",
+        "desc":    "Shading-kernel compile-time budget and static-analysis checks",
+        "timeout": 600,
+    },
+]
+
+# ---------------------------------------------------------------------------
+# ANSI helpers
+# ---------------------------------------------------------------------------
+
+def _col(code: str, text: str) -> str:
+    if not sys.stdout.isatty():
+        return text
+    return f"\033[{code}m{text}\033[0m"
+
+PASS_STR = _col("32", "PASS")
+FAIL_STR = _col("31", "FAIL")
+SKIP_STR = _col("33", "SKIP")
+TIME_STR = _col("31", "TIMEOUT")
+
+
+# ---------------------------------------------------------------------------
+# Runner
+# ---------------------------------------------------------------------------
+
+def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
+              verbose: bool, timeout: int | None) -> str:
+    """
+    Run one suite in a subprocess.  Returns 'pass', 'fail', or 'timeout'.
+    """
+    script = tests_dir / suite["file"]
+    if not script.exists():
+        print(f"  {SKIP_STR}  {suite['file']} — not found")
+        return "skip"
+
+    env = os.environ.copy()
+    pp  = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = str(repo_root) + (os.pathsep + pp if pp else "")
+
+    t_max = timeout if timeout is not None else suite["timeout"]
+
+    try:
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            capture_output=not verbose,
+            env=env,
+            cwd=str(repo_root),
+            timeout=t_max,
+        )
+    except subprocess.TimeoutExpired:
+        return "timeout"
+
+    if result.returncode == 0:
+        return "pass"
+    else:
+        if not verbose and result.stdout:
+            # Show last 40 lines of output on failure for context
+            lines = result.stdout.decode(errors="replace").splitlines()
+            excerpt = lines[-40:] if len(lines) > 40 else lines
+            print("    ┌─ last output ─────────────────────────────")
+            for ln in excerpt:
+                print(f"    │ {ln}")
+            print("    └───────────────────────────────────────────")
+        return "fail"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument(
+        "suites",
+        nargs="*",
+        metavar="SUITE",
+        help="Suite name(s) to run (default: all).  Partial name matches accepted.",
+    )
+    parser.add_argument(
+        "--list", "-l",
+        action="store_true",
+        help="List available suites and exit.",
+    )
+    parser.add_argument(
+        "--fail-fast", "-x",
+        action="store_true",
+        help="Stop after the first failing suite.",
+    )
+    parser.add_argument(
+        "--verbose", "-v",
+        action="store_true",
+        help="Show full output of each suite (default: show only on failure).",
+    )
+    parser.add_argument(
+        "--timeout",
+        type=int,
+        default=None,
+        metavar="SEC",
+        help="Override per-suite timeout (seconds).",
+    )
+    args = parser.parse_args()
+
+    tests_dir = Path(__file__).resolve().parent
+    repo_root = tests_dir.parent
+
+    if args.list:
+        print("Available test suites:")
+        for s in SUITES:
+            exists = "OK" if (tests_dir / s["file"]).exists() else "MISSING"
+            print(f"  [{exists}]  {s['name']:<25}  {s['desc']}")
+        return 0
+
+    # Filter suites by name
+    if args.suites:
+        targets = []
+        for pattern in args.suites:
+            matched = [s for s in SUITES if pattern.lower() in s["name"].lower()]
+            if not matched:
+                print(f"Warning: no suite matches '{pattern}'", file=sys.stderr)
+            targets.extend(matched)
+        # Deduplicate while preserving order
+        seen: set[str] = set()
+        targets = [s for s in targets if not (s["name"] in seen or seen.add(s["name"]))]
+    else:
+        targets = list(SUITES)
+
+    if not targets:
+        print("No suites to run.")
+        return 1
+
+    # ── Run ──────────────────────────────────────────────────────────────────
+    print("=" * 62)
+    print("FluidForm Renderer Test Suite")
+    print("=" * 62)
+
+    results: list[tuple[str, str, float]] = []   # (name, status, elapsed_s)
+
+    for suite in targets:
+        label = f"[{suite['name']}]"
+        print(f"\n{_col('1', label)}  {suite['desc']}")
+
+        t0     = time.perf_counter()
+        status = run_suite(suite, tests_dir, repo_root, args.verbose, args.timeout)
+        elapsed = time.perf_counter() - t0
+
+        results.append((suite["name"], status, elapsed))
+
+        if status == "pass":
+            print(f"  {PASS_STR}  {elapsed:.1f}s")
+        elif status == "fail":
+            print(f"  {FAIL_STR}  {elapsed:.1f}s")
+            if args.fail_fast:
+                print("\n[run_tests] Stopping after first failure (--fail-fast).")
+                break
+        elif status == "timeout":
+            t_max = args.timeout or suite["timeout"]
+            print(f"  {TIME_STR}  exceeded {t_max}s")
+            if args.fail_fast:
+                break
+        elif status == "skip":
+            print(f"  {SKIP_STR}")
+
+    # ── Summary ──────────────────────────────────────────────────────────────
+    n_pass    = sum(1 for _, s, _ in results if s == "pass")
+    n_fail    = sum(1 for _, s, _ in results if s == "fail")
+    n_timeout = sum(1 for _, s, _ in results if s == "timeout")
+    n_skip    = sum(1 for _, s, _ in results if s == "skip")
+
+    print()
+    print("─" * 62)
+    print(f"Results:  {n_pass} passed  |  {n_fail} failed  |  "
+          f"{n_timeout} timed out  |  {n_skip} skipped")
+    print()
+    print(f"  {'Suite':<25}  {'Status':<10}  Elapsed")
+    print(f"  {'─'*25}  {'─'*10}  ─────────")
+    for name, status, elapsed in results:
+        if status == "pass":
+            status_col = PASS_STR
+        elif status == "fail":
+            status_col = FAIL_STR
+        elif status == "timeout":
+            status_col = TIME_STR
+        else:
+            status_col = SKIP_STR
+        print(f"  {name:<25}  {status_col:<10}  {elapsed:.1f}s")
+    print("─" * 62)
+
+    return 0 if (n_fail == 0 and n_timeout == 0) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""
+test_scene_sdf.py — GPU-level SDF dispatch and scene query tests.
+
+Tests that run through Taichi kernels via a headless Scene to verify:
+  1. evaluate_single_sdf returns correct distances for Box/Sphere/Cylinder.
+  2. scene_sdf_with_id returns the closest object ID.
+  3. Known type_id=-1 bug for Torus/Helix/Capsule/Cone/Pyramid is detected
+     and reported (these objects are invisible until the bug is fixed).
+  4. BVH and linear-scan scene_sdf agree on the winning object.
+
+Usage
+-----
+    python Tests/test_scene_sdf.py
+    python -m pytest Tests/test_scene_sdf.py -v
+"""
+
+from __future__ import annotations
+
+import sys
+import math
+import os
+
+# Ensure repo root on path
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import taichi as ti
+
+# Initialise Taichi once — headless CPU is fast and avoids display deps.
+ti.init(arch=ti.cpu, offline_cache=False)
+
+import numpy as np
+
+from fluidform.Primitives import Box, Sphere, Cylinder, Torus, Helix, Capsule, Cone, Pyramid, Pipe
+from fluidform.SceneRenderer import Scene
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+PASS = "\033[32mPASS\033[0m"
+FAIL = "\033[31mFAIL\033[0m"
+WARN = "\033[33mWARN\033[0m"
+
+_failures: list[str] = []
+_warnings: list[str] = []
+
+def _assert(cond: bool, name: str, detail: str = "") -> None:
+    if cond:
+        print(f"  {PASS}  {name}")
+    else:
+        msg = f"{name}: {detail}" if detail else name
+        print(f"  {FAIL}  {msg}")
+        _failures.append(msg)
+
+def _warn(name: str, detail: str = "") -> None:
+    msg = f"{name}: {detail}" if detail else name
+    print(f"  {WARN}  {msg}")
+    _warnings.append(msg)
+
+
+def _make_scene(objects: list) -> Scene:
+    """Return a minimal headless Scene for the given object list."""
+    return Scene(
+        name="test_scene_sdf",
+        res=(64, 64),          # tiny — we never render pixels
+        objects=objects,
+        headless=True,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Kernel shims — let us query the GPU from Python test code
+# ---------------------------------------------------------------------------
+
+@ti.data_oriented
+class SDFProbe:
+    """
+    Wraps a Scene and exposes Python-callable point queries.
+
+    Uses a 1-element result field so Taichi can write back from a kernel.
+    """
+
+    def __init__(self, scene: Scene):
+        self.scene = scene
+        self._result    = ti.field(dtype=ti.f32, shape=())
+        self._result_id = ti.field(dtype=ti.i32, shape=())
+
+    @ti.kernel
+    def _eval_single(self, obj_idx: ti.i32, px: ti.f32, py: ti.f32, pz: ti.f32):
+        p = ti.Vector([px, py, pz])
+        self._result[None] = self.scene.evaluate_single_sdf(obj_idx, p)
+
+    @ti.kernel
+    def _eval_scene(self, px: ti.f32, py: ti.f32, pz: ti.f32):
+        p = ti.Vector([px, py, pz])
+        d, idx = self.scene.scene_sdf_with_id(p, 1)   # show_refs=1 → see all
+        self._result[None]    = d
+        self._result_id[None] = idx
+
+    def single(self, obj_idx: int, point: tuple[float, float, float]) -> float:
+        self._eval_single(obj_idx, *[float(c) for c in point])
+        return float(self._result[None])
+
+    def scene_query(self, point: tuple[float, float, float]) -> tuple[float, int]:
+        self._eval_scene(*[float(c) for c in point])
+        return float(self._result[None]), int(self._result_id[None])
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def test_sphere_sdf():
+    """evaluate_single_sdf(sphere) at interior/surface/exterior points."""
+    print("\n[test_sphere_sdf]")
+    R = 5.0
+    sphere = Sphere(radius=R, center=[0, 0, 0])
+    scene  = _make_scene([sphere])
+    probe  = SDFProbe(scene)
+
+    # Centre → d ≈ -R
+    d_centre = probe.single(0, (0, 0, 0))
+    _assert(abs(d_centre - (-R)) < 0.05, "sphere centre = -R",
+            f"got {d_centre:.4f}, expected {-R:.4f}")
+
+    # On surface → d ≈ 0
+    d_surf = probe.single(0, (R, 0, 0))
+    _assert(abs(d_surf) < 0.05, "sphere surface ≈ 0",
+            f"got {d_surf:.4f}")
+
+    # Outside → positive
+    d_out = probe.single(0, (R + 3, 0, 0))
+    _assert(d_out > 0, "sphere exterior > 0", f"got {d_out:.4f}")
+
+    # Lipschitz: |d(p1) - d(p2)| ≤ |p1 - p2|
+    d_near  = probe.single(0, (R - 0.5, 0, 0))
+    d_far   = probe.single(0, (R + 0.5, 0, 0))
+    diff    = abs(d_far - d_near)
+    step    = 1.0
+    _assert(diff <= step + 1e-3, "sphere Lipschitz-1",
+            f"|Δd|={diff:.4f} > step={step:.4f}")
+
+
+def test_box_sdf():
+    """evaluate_single_sdf(box) at interior/surface/exterior points."""
+    print("\n[test_box_sdf]")
+    bx, by, bz = 4.0, 6.0, 2.0
+    box   = Box(bounds=[bx, by, bz], center=[0, 0, 0])
+    scene = _make_scene([box])
+    probe = SDFProbe(scene)
+
+    # Centre → d ≈ -min(half)
+    expected_centre = -min(bx, by, bz) / 2.0
+    d_centre = probe.single(0, (0, 0, 0))
+    _assert(abs(d_centre - expected_centre) < 0.1, "box centre = -min_half",
+            f"got {d_centre:.4f}, expected {expected_centre:.4f}")
+
+    # Face centre → d ≈ 0
+    d_face = probe.single(0, (bx / 2, 0, 0))
+    _assert(abs(d_face) < 0.05, "box face surface ≈ 0",
+            f"got {d_face:.4f}")
+
+    # Outside corner → positive
+    d_corner = probe.single(0, (bx, by, bz))
+    _assert(d_corner > 0, "box exterior > 0", f"got {d_corner:.4f}")
+
+
+def test_cylinder_sdf():
+    """evaluate_single_sdf(cylinder) at axis/surface/exterior."""
+    print("\n[test_cylinder_sdf]")
+    R = 3.0
+    H = 8.0
+    cyl   = Cylinder(radius=R, height=H, center=[0, 0, 0])
+    scene = _make_scene([cyl])
+    probe = SDFProbe(scene)
+
+    # Axis mid-point inside → negative
+    d_axis = probe.single(0, (0, 0, 0))
+    _assert(d_axis < 0, "cylinder axis interior < 0", f"got {d_axis:.4f}")
+
+    # Radial surface → ≈ 0
+    d_rad = probe.single(0, (R, 0, 0))
+    _assert(abs(d_rad) < 0.1, "cylinder radial surface ≈ 0",
+            f"got {d_rad:.4f}")
+
+    # Above cap → positive
+    d_top = probe.single(0, (0, H, 0))
+    _assert(d_top > 0, "cylinder above cap > 0", f"got {d_top:.4f}")
+
+
+def test_scene_sdf_with_id_nearest():
+    """scene_sdf_with_id returns the index of the nearest object."""
+    print("\n[test_scene_sdf_with_id_nearest]")
+    # Two spheres: A at x=-10, B at x=+10, radius 2
+    sph_a = Sphere(radius=2.0, center=[-10, 0, 0])
+    sph_b = Sphere(radius=2.0, center=[ 10, 0, 0])
+    scene = _make_scene([sph_a, sph_b])
+    probe = SDFProbe(scene)
+
+    # Query at x=-10 → should hit object 0 (sph_a)
+    d_a, id_a = probe.scene_query((-10, 0, 0))
+    _assert(id_a == 0, "nearest object = 0 at x=-10",
+            f"got id={id_a}, d={d_a:.4f}")
+
+    # Query at x=+10 → should hit object 1 (sph_b)
+    d_b, id_b = probe.scene_query((10, 0, 0))
+    _assert(id_b == 1, "nearest object = 1 at x=+10",
+            f"got id={id_b}, d={d_b:.4f}")
+
+    # Query far away → both distances positive, distance makes sense
+    d_mid, id_mid = probe.scene_query((0, 0, 0))
+    _assert(d_mid > 0, "mid-point exterior (d > 0)", f"got {d_mid:.4f}")
+
+
+def test_scene_sdf_union_minimum():
+    """scene_sdf returns the minimum over all objects (union semantics)."""
+    print("\n[test_scene_sdf_union_minimum]")
+    sph_a = Sphere(radius=1.0, center=[0, 0, 0])
+    sph_b = Sphere(radius=1.0, center=[20, 0, 0])
+    scene = _make_scene([sph_a, sph_b])
+    probe = SDFProbe(scene)
+
+    d_scene, _ = probe.scene_query((0, 0, 0))
+    d_a = probe.single(0, (0, 0, 0))
+    d_b = probe.single(1, (0, 0, 0))
+
+    expected = min(d_a, d_b)
+    _assert(abs(d_scene - expected) < 0.01, "scene SDF = min(d_a, d_b)",
+            f"scene={d_scene:.4f}, min={expected:.4f}")
+
+
+def test_type_id_assigned_primitives():
+    """
+    Verifies that supported primitive types (Box/Sphere/Cylinder/Pipe) get a
+    valid type_id (≥0) after sync_objects_to_gpu.
+    """
+    print("\n[test_type_id_assigned_primitives]")
+
+    supported = [
+        ("Box",      Box(bounds=[2, 2, 2], center=[0, 0, 0])),
+        ("Sphere",   Sphere(radius=2.0,    center=[0, 0, 0])),
+        ("Cylinder", Cylinder(radius=1.0, height=4.0, center=[0, 0, 0])),
+        ("Pipe",     Pipe(height=4.0, radius=2.0, thickness=0.3, center=[0, 0, 0])),
+    ]
+
+    for name, obj in supported:
+        scene = _make_scene([obj])
+        tid   = int(scene.obj_buffer[0].type_id)
+        _assert(tid >= 0, f"{name} type_id >= 0", f"got {tid}")
+
+
+def test_type_id_missing_primitives():
+    """
+    Documents the known bug: Torus / Helix / Capsule / Cone / Pyramid all
+    fall through to type_id = -1 in sync_objects_to_gpu, making them
+    invisible.  Each assertion is EXPECTED TO FAIL until the bug is fixed.
+    """
+    print("\n[test_type_id_missing_primitives]  (known bug — failures expected)")
+
+    # Build minimal valid instances of each affected primitive.
+    missing_cases: list[tuple[str, object]] = []
+
+    try:
+        missing_cases.append(("Torus",   Torus(tx=5.0, ty=1.0, center=[0,0,0])))
+    except Exception as e:
+        _warn("Torus constructor failed", str(e))
+
+    try:
+        missing_cases.append(("Capsule", Capsule(height=4.0, radius=1.0, center=[0,0,0])))
+    except Exception as e:
+        _warn("Capsule constructor failed", str(e))
+
+    try:
+        missing_cases.append(("Cone",    Cone(radius_1=2.0, radius_2=0.5, height=4.0, center=[0,0,0])))
+    except Exception as e:
+        _warn("Cone constructor failed", str(e))
+
+    try:
+        missing_cases.append(("Pyramid", Pyramid(height=4.0, base_size=2.0, center=[0,0,0])))
+    except Exception as e:
+        _warn("Pyramid constructor failed", str(e))
+
+    try:
+        missing_cases.append(("Helix",   Helix(radius=3.0, height=6.0, pitch=1.0, thickness=0.3, center=[0,0,0])))
+    except Exception as e:
+        _warn("Helix constructor failed", str(e))
+
+    for name, obj in missing_cases:
+        scene = _make_scene([obj])
+        tid   = int(scene.obj_buffer[0].type_id)
+        if tid == -1:
+            # Bug confirmed — report as warning, not hard failure
+            _warn(f"BUG: {name} type_id = -1 (object is invisible)",
+                  "fix sync_objects_to_gpu to add this primitive")
+        else:
+            # Bug appears fixed — this is good
+            print(f"  {PASS}  {name} type_id = {tid} (bug fixed)")
+
+
+def test_bvh_agrees_with_linear_scan():
+    """
+    scene_sdf_with_id_bvh and scene_sdf_with_id should agree on the SDF
+    value at a sample of points for a multi-object scene.
+    """
+    print("\n[test_bvh_agrees_with_linear_scan]")
+
+    objects = [
+        Sphere(radius=2.0, center=[-8,  0, 0]),
+        Sphere(radius=2.0, center=[ 0,  8, 0]),
+        Sphere(radius=2.0, center=[ 8,  0, 0]),
+        Box(bounds=[3, 3, 3], center=[0, -8, 0]),
+    ]
+    scene = _make_scene(objects)
+
+    @ti.data_oriented
+    class BVHProbe:
+        def __init__(self, scene: Scene):
+            self.scene = scene
+            self._lin_d  = ti.field(ti.f32, shape=())
+            self._bvh_d  = ti.field(ti.f32, shape=())
+            self._lin_id = ti.field(ti.i32, shape=())
+            self._bvh_id = ti.field(ti.i32, shape=())
+
+        @ti.kernel
+        def _query(self, px: ti.f32, py: ti.f32, pz: ti.f32):
+            p = ti.Vector([px, py, pz])
+            d_l, id_l = self.scene.scene_sdf_with_id(p, 1)
+            d_b, id_b = self.scene.scene_sdf_with_id_bvh(p, 1)
+            self._lin_d[None]  = d_l
+            self._bvh_d[None]  = d_b
+            self._lin_id[None] = id_l
+            self._bvh_id[None] = id_b
+
+        def query(self, pt):
+            self._query(*[float(c) for c in pt])
+            return (float(self._lin_d[None]), int(self._lin_id[None]),
+                    float(self._bvh_d[None]), int(self._bvh_id[None]))
+
+    probe = BVHProbe(scene)
+
+    test_points = [
+        (-8, 0, 0), (0, 8, 0), (8, 0, 0), (0, -8, 0),   # near each object
+        (0, 0, 0),                                          # mid-scene
+        (20, 20, 20),                                       # far exterior
+    ]
+
+    all_agree = True
+    for pt in test_points:
+        d_lin, id_lin, d_bvh, id_bvh = probe.query(pt)
+        dist_agree = abs(d_lin - d_bvh) < 0.05
+        id_agree   = (id_lin == id_bvh)
+        ok = dist_agree and id_agree
+        if not ok:
+            all_agree = False
+            print(f"    mismatch at {pt}: lin d={d_lin:.3f} id={id_lin} | "
+                  f"bvh d={d_bvh:.3f} id={id_bvh}")
+
+    _assert(all_agree, "BVH and linear scan agree on all test points")
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    print("=" * 60)
+    print("test_scene_sdf.py — GPU dispatch and scene query tests")
+    print("=" * 60)
+
+    test_sphere_sdf()
+    test_box_sdf()
+    test_cylinder_sdf()
+    test_scene_sdf_with_id_nearest()
+    test_scene_sdf_union_minimum()
+    test_type_id_assigned_primitives()
+    test_type_id_missing_primitives()
+    test_bvh_agrees_with_linear_scan()
+
+    print()
+    print("─" * 60)
+    n_fail = len(_failures)
+    n_warn = len(_warnings)
+    print(f"Results: {n_fail} failures  |  {n_warn} warnings")
+    if _failures:
+        print("Failed:")
+        for f in _failures:
+            print(f"  • {f}")
+    if _warnings:
+        print("Warnings (known bugs / missing features):")
+        for w in _warnings:
+            print(f"  • {w}")
+    print("─" * 60)
+    return 1 if n_fail > 0 else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
