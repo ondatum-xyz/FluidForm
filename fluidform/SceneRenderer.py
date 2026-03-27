@@ -165,6 +165,7 @@ class Camera:
             self.is_over_ui = False
             if self.orbit_mode:
                 self._orbit(0.001, 0.0)
+                self.is_moving = True
             return
             
         # Check if mouse is over UI (prevent camera movement)
@@ -178,6 +179,7 @@ class Camera:
         if self.orbit_mode:
             # Automatic Orbiting Mode
             self._orbit(0.001, 0.0)  # Constant slow orbit
+            self.is_moving = True
         elif not (0 <= curr_mouse_pos[0] < 1 and 0 <= curr_mouse_pos[1] < 1):
             self.last_mouse_pos = None
             return
