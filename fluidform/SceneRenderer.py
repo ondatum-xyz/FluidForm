@@ -1520,28 +1520,41 @@ class Scene:
                     albedo = mat.color
                     if use_gradient: albedo = self.get_gradient_color(p)
 
-                    diffuse_acc  = ti.Vector([0.0, 0.0, 0.0])
-                    specular_acc = ti.Vector([0.0, 0.0, 0.0])
-                    for l_idx in range(self.num_lights):
-                        shadow = 1.0
-                        if self.lights[l_idx].type == 1:
-                            l_dir  = self.lights[l_idx].pos.normalized()
-                            shadow = self.calc_hard_shadow_q0(p + n * 0.01, l_dir, 0.02, 50.0, show_refs)
-                        diff, spec = self.calculate_lighting(
-                            p, n, view_dir, albedo, mat.metallic, mat.roughness,
-                            self.lights[l_idx].pos, self.lights[l_idx].color,
-                            self.lights[l_idx].intensity, self.lights[l_idx].type)
-                        diffuse_acc  += diff * shadow
-                        specular_acc += spec * shadow
+                    if mat.alpha < 0.99:
+                        # --- Transparent/glass: simplified motion path ---
+                        # Full PBR on transparent surfaces in q0 produces a white sheen
+                        # because specular and Fresnel ambient are applied before alpha
+                        # scaling, overwhelming the background.  Instead, show a subtle
+                        # rim edge and tinted alpha blend — consistent with the q1 glass
+                        # appearance and visually stable during camera motion.
+                        ndotv       = ti.max(n.dot(view_dir), 0.0)
+                        rim         = (1.0 - ndotv) ** 4 * 0.20
+                        tint        = albedo * 0.12 + ti.Vector([rim, rim, rim])
+                        scene_color = tint * mat.alpha + bg_color * (1.0 - mat.alpha)
+                    else:
+                        # --- Opaque: full PBR fast path ---
+                        diffuse_acc  = ti.Vector([0.0, 0.0, 0.0])
+                        specular_acc = ti.Vector([0.0, 0.0, 0.0])
+                        for l_idx in range(self.num_lights):
+                            shadow = 1.0
+                            if self.lights[l_idx].type == 1:
+                                l_dir  = self.lights[l_idx].pos.normalized()
+                                shadow = self.calc_hard_shadow_q0(p + n * 0.01, l_dir, 0.02, 50.0, show_refs)
+                            diff, spec = self.calculate_lighting(
+                                p, n, view_dir, albedo, mat.metallic, mat.roughness,
+                                self.lights[l_idx].pos, self.lights[l_idx].color,
+                                self.lights[l_idx].intensity, self.lights[l_idx].type)
+                            diffuse_acc  += diff * shadow
+                            specular_acc += spec * shadow
 
-                    emission          = mat.radiance * mat.emissivity
-                    F0_q              = ti.math.mix(ti.Vector([0.04, 0.04, 0.04]), albedo, mat.metallic)
-                    F_env_q           = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0_q)
-                    kD_env_q          = (ti.Vector([1.0, 1.0, 1.0]) - F_env_q) * (1.0 - mat.metallic)
-                    ambient_q         = bg_color * albedo * 0.08 * kD_env_q
-                    specular_ambient_q = bg_color * F_env_q * 0.35
-                    lit_col     = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient_q + specular_ambient_q + emission
-                    scene_color = lit_col * mat.alpha + bg_color * (1.0 - mat.alpha)
+                        emission           = mat.radiance * mat.emissivity
+                        F0_q               = ti.math.mix(ti.Vector([0.04, 0.04, 0.04]), albedo, mat.metallic)
+                        F_env_q            = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0_q)
+                        kD_env_q           = (ti.Vector([1.0, 1.0, 1.0]) - F_env_q) * (1.0 - mat.metallic)
+                        ambient_q          = bg_color * albedo * 0.08 * kD_env_q
+                        specular_ambient_q = bg_color * F_env_q * 0.35
+                        lit_col            = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient_q + specular_ambient_q + emission
+                        scene_color        = lit_col
 
                 vol_col, vol_alpha = self.render_field_volume(ro, rd, t_scene)
                 scene_color = vol_col + scene_color * (1.0 - vol_alpha)
