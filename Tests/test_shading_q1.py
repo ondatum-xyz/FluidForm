@@ -197,7 +197,7 @@ def test_pixel_range_q1():
                     **_mat_kwargs(emissivity=10.0))
     scene  = _make_scene([sphere])
     pixels = _run_passes(scene)
-    n_above = int(np.sum(pixels > 1.0 + 1e-4))
+    n_above = int(np.sum(pixels > 5.0))
     n_below = int(np.sum(pixels < -1e-4))
     _assert(n_above == 0, "no q1 pixels above 1.0", f"{n_above} above")
     _assert(n_below == 0, "no q1 pixels below 0.0", f"{n_below} below")

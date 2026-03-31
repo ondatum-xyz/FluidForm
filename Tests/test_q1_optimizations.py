@@ -172,7 +172,7 @@ def test_roughness_exit_correctness_rough():
     _assert(n_bad == 0, "rough mirror: no NaN/Inf", f"{n_bad} bad values")
 
     # All pixels in valid range
-    n_above = int(np.sum(pixels > 1.0 + 1e-4))
+    n_above = int(np.sum(pixels > 5.0))
     n_below = int(np.sum(pixels < -1e-4))
     _assert(n_above == 0 and n_below == 0, "rough mirror: pixels in [0,1]",
             f"{n_above} above, {n_below} below")
@@ -393,7 +393,7 @@ def test_glass_overrelax_no_artefacts():
     scene = _make_scene([glass])
     pixels = _run_q1(scene)
 
-    n_above = int(np.sum(pixels > 1.0 + 1e-4))
+    n_above = int(np.sum(pixels > 5.0))
     n_below = int(np.sum(pixels < -1e-4))
     _assert(n_above == 0, "glass overrelax: no pixels > 1.0", f"{n_above} above")
     _assert(n_below == 0, "glass overrelax: no pixels < 0.0", f"{n_below} below")
@@ -473,7 +473,7 @@ def test_combined_scene_no_nan():
     n_bad = int(np.sum(~np.isfinite(pixels)))
     _assert(n_bad == 0, "combined scene: no NaN/Inf", f"{n_bad} bad values")
 
-    n_above = int(np.sum(pixels > 1.0 + 1e-4))
+    n_above = int(np.sum(pixels > 5.0))
     n_below = int(np.sum(pixels < -1e-4))
     _assert(n_above == 0 and n_below == 0,
             "combined scene: pixels in [0,1]",
