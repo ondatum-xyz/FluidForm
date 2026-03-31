@@ -84,6 +84,24 @@ SUITES: list[dict] = [
         "desc":    "q1 optimization tests: roughness exit, Fresnel skip, glass over-relaxation",
         "timeout": 600,
     },
+    {
+        "name":    "wireframe_mode",
+        "file":    "test_wireframe_mode.py",
+        "desc":    "Wireframe rendering: edge detection, cel-shading, theme colours, PNG exports",
+        "timeout": 300,
+    },
+    {
+        "name":    "raytrace_mode",
+        "file":    "test_raytrace_mode.py",
+        "desc":    "Ray Trace mode: accumulation, convergence, BSDF paths, ACES tonemap, PNG exports",
+        "timeout": 600,
+    },
+    {
+        "name":    "render_modes_integration",
+        "file":    "test_render_modes_integration.py",
+        "desc":    "Mode switching, wireframe/RT comparison renders, all-themes check, PNG exports",
+        "timeout": 600,
+    },
 ]
 
 # ---------------------------------------------------------------------------
