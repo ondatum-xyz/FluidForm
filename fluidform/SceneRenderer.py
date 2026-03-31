@@ -411,6 +411,18 @@ class Scene:
         self.active_theme_diffuse = ti.Vector([1.0, 1.0, 1.0])
         self.active_theme_specular = ti.Vector([1.0, 1.0, 1.0])
 
+        # --- Render Mode ---
+        # 0 = Wireframe (cartoon / lightweight geometry view)
+        # 1 = Ray Trace (progressive path-traced accumulation)
+        self.render_mode = ti.field(dtype=ti.i32, shape=())
+        self.render_mode[None] = 1  # Default: Ray Trace
+
+        # --- Wireframe Style ---
+        self.wf_edge_color = ti.Vector.field(3, dtype=ti.f32, shape=())
+        self.wf_base_color = ti.Vector.field(3, dtype=ti.f32, shape=())
+        self.wf_edge_color[None] = ti.Vector([0.05, 0.05, 0.05])
+        self.wf_base_color[None] = ti.Vector([0.88, 0.88, 0.92])
+
         self.current_theme = theme
         self.set_theme(theme)
         
@@ -436,6 +448,12 @@ class Scene:
         # --- OPTIMIZATION: G-Buffers for Deferred Shading ---
         self.vis_id = ti.field(dtype=ti.i32, shape=res)
         self.vis_depth = ti.field(dtype=ti.f32, shape=res)
+
+        # --- Ray Trace Accumulation ---
+        # Each pixel accumulates summed radiance across samples; divided at display time.
+        self.rt_accum        = ti.Vector.field(3, dtype=ti.f32, shape=res)
+        self.rt_sample_count = ti.field(dtype=ti.i32, shape=res)
+        self._rt_frame_count = 0   # Python-side sample counter (seed + HUD display)
 
         # Initialize background color vector for kernel
         if self.background_color is not None:
@@ -805,7 +823,13 @@ class Scene:
             self.active_theme_slice_out = ti.Vector(t['slice_out'])
             self.active_theme_diffuse = ti.Vector(t.get('diffuse', [1.0, 1.0, 1.0]))
             self.active_theme_specular = ti.Vector(t.get('specular', [1.0, 1.0, 1.0]))
-            
+
+            # Apply wireframe colours if they are defined for this theme
+            if hasattr(self, 'wf_edge_color') and 'wf_edge_color' in t:
+                self.wf_edge_color[None] = ti.Vector(t['wf_edge_color'])
+            if hasattr(self, 'wf_base_color') and 'wf_base_color' in t:
+                self.wf_base_color[None] = ti.Vector(t['wf_base_color'])
+
             for i, light in enumerate(t['lights']):
                 self.lights[i].pos = light['pos']
                 self.lights[i].color = light['color']
@@ -901,6 +925,19 @@ class Scene:
         u[None].use_gradient      = int(self.use_gradient)
         u[None].slice_sdf_density = float(self.slice_sdf_density)
 
+    def set_render_mode(self, mode: int):
+        """Switch rendering mode.  0 = Wireframe, 1 = Ray Trace.
+
+        Resets any in-progress accumulation so the new mode starts clean.
+        """
+        self.render_mode[None]  = mode
+        self._rt_frame_count    = 0
+        self._accum_count       = 0
+        self._has_settled_frame = False
+        if mode == 1:
+            # Pre-clear the RT buffers so the first sample is uncontaminated
+            self._rt_clear()
+
     def precompile(self):
         """Triggers compilation of kernels with a loading screen update."""
         active_camera = self.camera
@@ -910,56 +947,68 @@ class Scene:
         t_total = time.time()
         pixel_stride = 1
 
-        # Step 1: Visibility
+        # Step 1: Visibility kernel (shared by all modes)
         self.show_loading(
-            "Compiling Visibility Kernel (1/2)",
+            "Compiling Visibility Kernel (1/4)",
             progress=0.05,
             detail="Ray marching, BVH traversal, G-buffer write"
         )
-        print("[FluidForm] Compiling Visibility Kernel (1/2)...", flush=True)
+        print("[FluidForm] Compiling Visibility Kernel (1/4)...", flush=True)
         t1 = time.time()
         u = self.uniforms[None]
         self.render_visibility(
             active_camera.pos, active_camera.target,
             self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-            pixel_stride, self.quality[None], self.show_references[None],
+            pixel_stride, 0, self.show_references[None],
         )
         t1_elapsed = time.time() - t1
-        print(f"[FluidForm] Visibility Kernel ready  ({t1_elapsed:.1f}s)", flush=True)
+        print(f"[FluidForm] Visibility ready  ({t1_elapsed:.1f}s)", flush=True)
 
-        # Step 2a: Shading q0 (fast path — compiles in seconds)
+        # Step 2: Shading q0 — used as motion preview in Ray Trace mode
         self.show_loading(
-            "Compiling Shading Kernel — fast path (2/3)",
-            progress=0.35,
-            detail="Quality-0 PBR path (no reflections/glass)",
+            "Compiling Motion Preview Kernel (2/4)",
+            progress=0.25,
+            detail="Fast PBR path for camera-movement preview",
             elapsed=time.time() - t_total
         )
-        print("[FluidForm] Compiling Shading Kernel q0 (2/3)...", flush=True)
-        t2a = time.time()
+        print("[FluidForm] Compiling Motion Preview Kernel (2/4)...", flush=True)
+        t2 = time.time()
         self.render_shading_q0(
             active_camera.pos, active_camera.target,
             pixel_stride, self.show_references[None],
             int(self._accum_count > 0),
         )
-        t2a_elapsed = time.time() - t2a
-        print(f"[FluidForm] Shading q0 ready  ({t2a_elapsed:.1f}s)", flush=True)
+        t2_elapsed = time.time() - t2
+        print(f"[FluidForm] Motion Preview ready  ({t2_elapsed:.1f}s)", flush=True)
 
-        # Step 2b: Shading q1 (full path — reflections + glass)
+        # Step 3: Wireframe kernel — fast edge-detection cel-shading
         self.show_loading(
-            "Compiling Shading Kernel — full path (3/3)",
-            progress=0.6,
-            detail="PBR + soft shadows + reflections + glass",
+            "Compiling Wireframe Kernel (3/4)",
+            progress=0.50,
+            detail="Edge detection + cel-shading, no ray tracing",
             elapsed=time.time() - t_total
         )
-        print("[FluidForm] Compiling Shading Kernel q1 (3/3) — reflections, glass...", flush=True)
-        t2b = time.time()
-        self.render_shading_q1(
-            active_camera.pos, active_camera.target,
-            pixel_stride, self.quality[None], self.show_references[None],
+        print("[FluidForm] Compiling Wireframe Kernel (3/4)...", flush=True)
+        t3 = time.time()
+        self.render_wireframe(active_camera.pos, active_camera.target)
+        t3_elapsed = time.time() - t3
+        print(f"[FluidForm] Wireframe ready  ({t3_elapsed:.1f}s)", flush=True)
+
+        # Step 4: Ray Trace kernels — progressive path tracer + tonemap
+        self.show_loading(
+            "Compiling Ray Trace Kernels (4/4)",
+            progress=0.70,
+            detail="Progressive path tracer + ACES tonemap",
+            elapsed=time.time() - t_total
         )
-        t2b_elapsed = time.time() - t2b
+        print("[FluidForm] Compiling Ray Trace Kernels (4/4)...", flush=True)
+        t4 = time.time()
+        self._rt_clear()
+        self.render_raytrace_sample(active_camera.pos, active_camera.target, 0)
+        self._rt_tonemap()
+        t4_elapsed = time.time() - t4
         t_all = time.time() - t_total
-        print(f"[FluidForm] Shading q1 ready  ({t2b_elapsed:.1f}s)", flush=True)
+        print(f"[FluidForm] Ray Trace ready  ({t4_elapsed:.1f}s)", flush=True)
         print(f"[FluidForm] All kernels compiled in {t_all:.1f}s total", flush=True)
 
         # Precompile overhang overlay (fast — no BVH traversal)
@@ -971,11 +1020,15 @@ class Scene:
         self.show_loading(
             "Compilation Complete!",
             progress=1.0,
-            detail=f"Visibility: {t1_elapsed:.1f}s  |  Shading q0: {t2a_elapsed:.1f}s  |  Shading q1: {t2b_elapsed:.1f}s",
+            detail=(f"Visibility: {t1_elapsed:.1f}s  |  Preview: {t2_elapsed:.1f}s  |  "
+                    f"Wireframe: {t3_elapsed:.1f}s  |  Ray Trace: {t4_elapsed:.1f}s"),
             elapsed=t_all
         )
+        # Clear RT buffers that were dirtied during compilation warm-up
+        self._rt_clear()
+        self._rt_frame_count = 0
         self.is_initialized = True
-        return {"visibility_s": t1_elapsed, "shading_s": t2a_elapsed + t2b_elapsed}
+        return {"visibility_s": t1_elapsed, "wireframe_s": t3_elapsed, "raytrace_s": t4_elapsed}
 
     @ti.func
     def quat_inv(self, q):
@@ -1994,6 +2047,245 @@ class Scene:
         for i, j in self.pixels_accum:
             self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - weight) + self.pixels[i, j] * weight
 
+    # ── Rendering Mode Helpers ────────────────────────────────────────────────
+
+    @ti.func
+    def _aces_tonemap(self, x: ti.math.vec3) -> ti.math.vec3:
+        """ACES filmic tone-mapping curve (Narkowicz 2015 approximation)."""
+        a = 2.51
+        b = 0.03
+        c = 2.43
+        d = 0.59
+        e = 0.14
+        return ti.math.clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0)
+
+    @ti.func
+    def _random_cosine_hemisphere(self, n: ti.math.vec3) -> ti.math.vec3:
+        """Cosine-weighted hemisphere sample around normal n (Malley's method)."""
+        r1 = ti.random()
+        r2 = ti.random()
+        sin_theta = ti.sqrt(r1)
+        cos_theta = ti.sqrt(1.0 - r1)
+        phi = 2.0 * 3.14159265 * r2
+        # Build orthonormal frame around n
+        up = ti.Vector([0.0, 1.0, 0.0])
+        if ti.abs(n.y) > 0.99:
+            up = ti.Vector([1.0, 0.0, 0.0])
+        tangent   = n.cross(up).normalized()
+        bitangent = n.cross(tangent)
+        return (sin_theta * ti.cos(phi) * tangent
+              + sin_theta * ti.sin(phi) * bitangent
+              + cos_theta * n).normalized()
+
+    # ── WIREFRAME MODE ────────────────────────────────────────────────────────
+    # Reads the existing vis_id / vis_depth G-buffers produced by
+    # render_visibility, then does 4-connected edge detection and simple
+    # 3-tone cel-shading.  No shadow rays, no reflections — always instant.
+
+    @ti.kernel
+    def render_wireframe(self,
+                         cam_pos:    ti.types.vector(3, ti.f32),
+                         cam_target: ti.types.vector(3, ti.f32)):
+        u          = self.uniforms[None]
+        bg_color   = u.bg_color
+        edge_color = self.wf_edge_color[None]
+
+        for i, j in self.pixels:
+            uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
+                                (j - 0.5 * self.res[1]) / self.res[1]])
+            fwd   = (cam_target - cam_pos).normalized()
+            right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
+            up_v  = right.cross(fwd)
+            rd    = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
+
+            hit_id = self.vis_id[i, j]
+            t_val  = self.vis_depth[i, j]
+
+            # 4-connected neighbourhood IDs and depths (clamped to valid range)
+            ri = ti.min(i + 1, self.res[0] - 1)
+            li = ti.max(i - 1, 0)
+            uj = ti.min(j + 1, self.res[1] - 1)
+            dj = ti.max(j - 1, 0)
+
+            # Silhouette edge: any neighbour has a different object id
+            is_edge = (hit_id != self.vis_id[ri, j] or
+                       hit_id != self.vis_id[li, j] or
+                       hit_id != self.vis_id[i, uj] or
+                       hit_id != self.vis_id[i, dj])
+
+            # Crease edge: large depth discontinuity on the same surface
+            depth_var = (ti.abs(self.vis_depth[ri, j] - t_val)
+                       + ti.abs(self.vis_depth[li, j] - t_val)
+                       + ti.abs(self.vis_depth[i, uj] - t_val)
+                       + ti.abs(self.vis_depth[i, dj] - t_val))
+            if depth_var > 0.5:
+                is_edge = True
+
+            color = bg_color
+            if hit_id != -1:
+                if is_edge:
+                    color = edge_color
+                else:
+                    p   = cam_pos + rd * t_val
+                    n   = self.get_normal_optimized(p, hit_id)
+                    mat = self.get_object_material(hit_id, p)
+                    # 3-tone cel shading from primary (sun) light direction
+                    sun_dir = self.lights[0].pos.normalized()
+                    n_dot_l = ti.max(n.dot(sun_dir), 0.0)
+                    cel = 0.2
+                    if n_dot_l > 0.6:
+                        cel = 1.0
+                    elif n_dot_l > 0.25:
+                        cel = 0.55
+                    color = mat.color * cel
+
+            self.pixels[i, j] = color
+
+    # ── RAY TRACE MODE ────────────────────────────────────────────────────────
+    # Progressive path tracer.  Each call shoots one sample per pixel and
+    # accumulates into rt_accum / rt_sample_count.  _rt_tonemap() then
+    # averages the buffer and writes an ACES-tonemapped result to pixels_accum.
+    # The image starts noisy on frame 1 and converges toward photorealism over
+    # hundreds of samples (~10 s at 60 fps).
+
+    @ti.kernel
+    def _rt_clear(self):
+        """Zero the RT accumulation buffers (called on camera move or mode switch)."""
+        for i, j in self.rt_accum:
+            self.rt_accum[i, j]        = ti.Vector([0.0, 0.0, 0.0])
+            self.rt_sample_count[i, j] = 0
+
+    @ti.kernel
+    def render_raytrace_sample(self,
+                               cam_pos:    ti.types.vector(3, ti.f32),
+                               cam_target: ti.types.vector(3, ti.f32),
+                               frame_idx:  ti.i32):
+        """Shoot one path-traced sample per pixel and accumulate into rt_accum."""
+        u         = self.uniforms[None]
+        bg_color  = u.bg_color
+        show_refs = self.show_references[None]
+
+        for i, j in self.rt_accum:
+            # Sub-pixel jitter: free anti-aliasing via sample averaging
+            jx = (ti.random() - 0.5) / float(self.res[1])
+            jy = (ti.random() - 0.5) / float(self.res[1])
+
+            uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1] + jx,
+                                (j - 0.5 * self.res[1]) / self.res[1] + jy])
+            ro    = cam_pos
+            fwd   = (cam_target - ro).normalized()
+            right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
+            up_v  = right.cross(fwd)
+            rd    = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
+
+            path_color = ti.Vector([0.0, 0.0, 0.0])
+            throughput = ti.Vector([1.0, 1.0, 1.0])
+
+            for bounce in range(5):
+                # Sphere trace to next surface
+                d_total = 0.005
+                hit_id  = -1
+                for step in range(128):
+                    p_t    = ro + rd * d_total
+                    d, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
+                    d      = self.apply_slicing(d, p_t)
+                    if d < 0.001:
+                        hit_id = obj
+                        break
+                    lod = d_total * 0.0015
+                    if lod > 0.005:
+                        d = ti.max(d, lod)
+                    d_total += d
+                    if d_total > 5000.0:
+                        break
+
+                if hit_id == -1:
+                    # Ray escaped scene — accumulate background sky colour
+                    path_color += throughput * bg_color
+                    break
+
+                p   = ro + rd * d_total
+                n   = self.get_normal_optimized(p, hit_id)
+                mat = self.get_object_material(hit_id, p)
+
+                # Self-emission
+                if mat.emissivity > 0.001:
+                    path_color += throughput * mat.radiance * mat.emissivity * 10.0
+
+                # Next-event estimation: direct lighting from each light source
+                for l_idx in range(self.num_lights):
+                    shadow = 1.0
+                    if self.lights[l_idx].type == 1:
+                        # Directional (sun)
+                        l_dir  = self.lights[l_idx].pos.normalized()
+                        shadow = self.calc_hard_shadow_q0(
+                            p + n * 0.002, l_dir, 0.02, 50.0, show_refs)
+                    else:
+                        # Point light
+                        l_dir  = (self.lights[l_idx].pos - p).normalized()
+                        l_dist = (self.lights[l_idx].pos - p).norm()
+                        shadow = self.calc_hard_shadow_q0(
+                            p + n * 0.002, l_dir, 0.02, l_dist, show_refs)
+                    diff, spec = self.calculate_lighting(
+                        p, n, -rd, mat.color,
+                        mat.metallic, mat.roughness,
+                        self.lights[l_idx].pos, self.lights[l_idx].color,
+                        self.lights[l_idx].intensity, self.lights[l_idx].type)
+                    path_color += throughput * (diff + spec) * shadow
+
+                # Russian roulette: probabilistically terminate dim paths after bounce 2
+                rr_scale = 1.0
+                if bounce >= 2:
+                    rr_p = ti.max(throughput.x, ti.max(throughput.y, throughput.z))
+                    rr_p = ti.max(rr_p, 0.05)
+                    if ti.random() > rr_p:
+                        break
+                    rr_scale = 1.0 / rr_p
+
+                # BSDF scatter — choose new ray direction and update throughput
+                entering = rd.dot(n) < 0.0
+                if mat.alpha < 0.99:
+                    # Glass: Snell refraction, flip normal based on ray side
+                    eta     = 1.0 / mat.ior if entering else mat.ior
+                    n_local = n if entering else -n
+                    rd_new  = self.refract(rd, n_local, eta)
+                    if rd_new.norm_sqr() < 0.01:
+                        rd_new = self.reflect(rd, n_local)
+                    ro = p - n_local * 0.002
+                    rd = rd_new
+                    throughput *= mat.color * mat.alpha + ti.Vector([1.0, 1.0, 1.0]) * (1.0 - mat.alpha)
+                elif mat.metallic > 0.5:
+                    # Metal: mirror reflect with roughness perturbation
+                    rd_r    = self.reflect(rd, n)
+                    perturb = self._random_cosine_hemisphere(n)
+                    rd      = (rd_r + perturb * mat.roughness * 0.5).normalized()
+                    ro      = p + n * 0.002
+                    throughput *= mat.color
+                else:
+                    # Diffuse: cosine-weighted hemisphere scatter
+                    rd = self._random_cosine_hemisphere(n)
+                    ro = p + n * 0.002
+                    throughput *= mat.color
+
+                throughput *= rr_scale
+
+            # Write sample contribution to accumulation buffers
+            self.rt_accum[i, j]        += path_color
+            self.rt_sample_count[i, j] += 1
+
+    @ti.kernel
+    def _rt_tonemap(self):
+        """Average rt_accum by sample count, ACES tonemap, gamma correct → pixels_accum."""
+        for i, j in self.pixels_accum:
+            n   = self.rt_sample_count[i, j]
+            col = ti.Vector([0.0, 0.0, 0.0])
+            if n > 0:
+                col = self.rt_accum[i, j] / float(n)
+            col = self._aces_tonemap(col)
+            # Gamma 2.2 encode
+            col = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
+            self.pixels_accum[i, j] = col
+
     # ── Printability / Overhang ───────────────────────────────────────────────
 
     @ti.kernel
@@ -2118,87 +2410,77 @@ class Scene:
         if dt > 0:
             self._fps = 0.85 * self._fps + 0.15 / dt
 
-        # --- Progressive quality + pixel stride ---
-        # While moving: quality=0, stride=4 for instant response.
-        # Shortly after stopping: step up to q=1 then q=user-setting so the
-        # settled image refines without a visible pop.
-        # Hovering over UI keeps stride=2 to prevent GPU stalls freezing the window.
-        target_quality = self.quality[None]
-        if active_camera.is_moving:
-            self._still_timer = 0.0
-            effective_quality = 0
-            # Orbit mode is a slow steady rotation — stride=2 gives a recognisable
-            # preview without going gray.  Fast drag uses stride=4 for responsiveness.
-            pixel_stride = 2 if active_camera.orbit_mode else 4
-        elif active_camera.is_over_ui:
-            self._still_timer = 0.0
-            effective_quality = target_quality
-            pixel_stride = 2
-        else:
-            self._still_timer += dt
-            if self._still_timer < 0.15:
-                effective_quality = 0
-                pixel_stride = 4
-            elif self._still_timer < 0.5:
-                effective_quality = min(1, target_quality)
-                pixel_stride = 2
-            else:
-                effective_quality = target_quality
-                pixel_stride = 1
+        render_mode    = self.render_mode[None]
+        camera_moving  = active_camera.is_moving or active_camera.is_over_ui
 
-        # --- TAA: reset accumulation on motion or quality step-up ---
-        camera_settled = (not active_camera.is_moving and not active_camera.is_over_ui
-                          and self._still_timer >= 0.5)
-        if not camera_settled:
-            self._accum_count = 0
+        if render_mode == 0:
+            # ── WIREFRAME MODE ────────────────────────────────────────────────
+            # Visibility pass → edge-detection cel-shading.  No TAA, no quality
+            # ramp — always instant at full resolution.
+            self._still_timer    = 0.0
+            self._accum_count    = 0
+            self._rt_frame_count = 0
             self.taa_jitter[None] = ti.Vector([0.0, 0.0])
-        else:
-            # Sub-pixel jitter: Y must alternate every frame so the vertical bias
-            # averages to zero after just 2 frames, preventing horizontal banding.
-            _jitter_table = [(-0.25, -0.25), (0.25, 0.25), (-0.25, 0.25), (0.25, -0.25)]
-            jitter_idx = self._accum_count % 4
-            jitter_scale = 1.0 / self.res[1]  # One pixel in UV space
-            jx, jy = _jitter_table[jitter_idx]
-            self.taa_jitter[None] = ti.Vector([jx * jitter_scale, jy * jitter_scale])
-
-        self.sync_uniforms()
-        u = self.uniforms[None]
-
-        # 1. Pass 1: Visibility
-        self.render_visibility(active_camera.pos, active_camera.target, self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, pixel_stride, effective_quality, self.show_references[None])
-
-        # 2. Pass 2: Shading — dispatch to the appropriate quality kernel
-        if effective_quality == 0:
-            self.render_shading_q0(
+            self.sync_uniforms()
+            u = self.uniforms[None]
+            self.render_visibility(
                 active_camera.pos, active_camera.target,
-                pixel_stride, self.show_references[None],
-                int(self._has_settled_frame),
-            )
-        else:
-            self.render_shading_q1(
-                active_camera.pos, active_camera.target,
-                pixel_stride, effective_quality, self.show_references[None],
-            )
+                self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
+                1, 0, self.show_references[None])
+            self.render_wireframe(active_camera.pos, active_camera.target)
 
-        # 3. [Optional] Overhang analysis overlay
-        if self.show_overhang and self.build_volume is not None:
-            self.apply_overhang_overlay(
-                active_camera.pos, active_camera.target,
-                self.build_volume.build_direction,
-                float(self.build_volume.self_supporting_angle),
-                float(self.overhang_overlay_alpha),
-                pixel_stride,
-            )
+            # Overhang overlay still available in wireframe mode
+            if self.show_overhang and self.build_volume is not None:
+                self.apply_overhang_overlay(
+                    active_camera.pos, active_camera.target,
+                    self.build_volume.build_direction,
+                    float(self.build_volume.self_supporting_angle),
+                    float(self.overhang_overlay_alpha),
+                    1,
+                )
 
-        # --- TAA accumulation ---
-        if camera_settled:
-            if self._accum_count == 0:
-                self.pixels_accum.copy_from(self.pixels)
+        elif render_mode == 1:
+            # ── RAY TRACE MODE ────────────────────────────────────────────────
+            # Moving camera: fast q0 preview at reduced stride.
+            # Settled camera: accumulate one path-traced sample per pixel per
+            # frame; image converges from noisy → photorealistic over ~600 frames
+            # (~10 s at 60 fps).  Accumulation resets instantly on any movement.
+            if camera_moving:
+                # Reset RT accumulation so the next settled phase starts clean
+                if self._rt_frame_count > 0:
+                    self._rt_clear()
+                self._rt_frame_count    = 0
+                self._still_timer       = 0.0
+                self._accum_count       = 0
+                self.taa_jitter[None]   = ti.Vector([0.0, 0.0])
+                self.sync_uniforms()
+                u       = self.uniforms[None]
+                pstride = 2 if active_camera.orbit_mode else 4
+                self.render_visibility(
+                    active_camera.pos, active_camera.target,
+                    self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
+                    pstride, 0, self.show_references[None])
+                self.render_shading_q0(
+                    active_camera.pos, active_camera.target,
+                    pstride, self.show_references[None],
+                    int(self._has_settled_frame))
             else:
-                weight = 1.0 / (self._accum_count + 1)
-                self._blend_accum(weight)
-            self._accum_count = min(self._accum_count + 1, 64)
-            self._has_settled_frame = True  # pixels_accum now holds a valid frame
+                # Camera settled — accumulate path-traced samples
+                self._still_timer += dt
+                self.sync_uniforms()
+                u = self.uniforms[None]
+                self.render_visibility(
+                    active_camera.pos, active_camera.target,
+                    self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
+                    1, 0, self.show_references[None])
+                self.render_raytrace_sample(
+                    active_camera.pos, active_camera.target,
+                    self._rt_frame_count)
+                self._rt_tonemap()
+                self._rt_frame_count   += 1
+                # Signal show() to use pixels_accum (the tonemapped RT buffer)
+                self._accum_count       = 2
+                self._has_settled_frame = True
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):

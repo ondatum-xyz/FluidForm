@@ -68,12 +68,15 @@ class ControlsWindow:
         
         # FPS
         gui.text(f"FPS: {r._fps:.1f}")
-        
-        # Quality
-        gui.text("Quality Preset")
-        if gui.button("Low (0)"): r.quality[None] = 0
-        if gui.button("Medium (1)"): r.quality[None] = 1
-        if gui.button("High (2)"): r.quality[None] = 2
+
+        # Render Mode
+        gui.text("Render Mode")
+        if gui.button("Wireframe"):  r.set_render_mode(0)
+        if gui.button("Ray Trace"):  r.set_render_mode(1)
+        mode_names = ["Wireframe", "Ray Trace"]
+        gui.text(f"Mode: {mode_names[r.render_mode[None]]}")
+        if r.render_mode[None] == 1:
+            gui.text(f"Samples: {r._rt_frame_count}")
         
         # OOB Mode
         gui.text("OOB Mode")
