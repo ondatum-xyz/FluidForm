@@ -52,6 +52,7 @@ from fluidform.Primitives import Box, Cylinder, Helix, Pipe, RevolutionSolid
 from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.GeometryObject import Material
 from fluidform.InjectorPlate import CircularHolePattern, make_injector_plate
+from fluidform.EngineGeometry import EngineGeometry
 from fluidform.MarchingCubes import MarchingCubes
 from fluidform.Printability import PrintabilityAnalyser
 
@@ -257,6 +258,9 @@ print_comparison_table(_scenarios, _cmp_results, WALL_MATERIAL,
 S        = 1000.0   # m → mm scale factor
 THROAT_Y = 80.0     # world-Y of nozzle throat (mm)
 
+# ── Derived geometry dataclass ────────────────────────────────────────────────
+eg = EngineGeometry.from_physics(nd, DESIGN, d_ox, d_fuel, THROAT_Y=THROAT_Y)
+
 def to_scene(profile):
     """Convert (r, z) physics profile [m] to scene (r_mm, y_mm)."""
     return [(r * S, z * S + THROAT_Y) for r, z in profile]
@@ -268,30 +272,16 @@ _MAT_COLOUR = {
     "Al7075_T6":   ti.Vector([0.79, 0.83, 0.87]),
     "Inconel_625": ti.Vector([0.75, 0.72, 0.70]),
 }
-wall_col   = _MAT_COLOUR.get(WALL_MATERIAL, ti.Vector([0.7, 0.7, 0.7]))
-wall_rough = 0.12 if "Al" in WALL_MATERIAL else 0.28
-wall_mat   = Material(color=wall_col, roughness=wall_rough, metallic=0.95)
-flange_mat = Material(color=wall_col * 0.88, roughness=0.18, metallic=0.90)
-inj_mat    = Material(color=ti.Vector([0.58, 0.58, 0.63]),
-                      roughness=0.06, metallic=0.98)
-
-# ── Key dimensions (mm) ──────────────────────────────────────────────────────
-r_ch_mm   = nd.r_chamber * S       # chamber bore radius
-r_exit_mm = nd.r_exit    * S       # nozzle exit radius
-wall_mm   = TW_M * S               # structural wall thickness  (= wall_thick_mm)
-ch_w_mm   = CW_M * S               # cooling-channel width  (mm)
-ch_h_mm   = CH_M * S               # cooling-channel height (mm)
-
-# Y extents of the physics profile
-z_min_mm     = min(z for _, z in bore_profile) * S   # most-upstream profile z (< 0)
-z_max_mm     = max(z for _, z in bore_profile) * S   # nozzle-exit z (> 0)
-
-# Cylindrical chamber section prepended to the convergent nozzle
-chamber_h_mm = abs(z_min_mm) * 0.80
-chamber_cy   = THROAT_Y + z_min_mm - chamber_h_mm * 0.5
+wall_col    = _MAT_COLOUR.get(WALL_MATERIAL, ti.Vector([0.7, 0.7, 0.7]))
+wall_rough  = 0.12 if "Al" in WALL_MATERIAL else 0.28
+wall_mat    = Material(color=wall_col, roughness=wall_rough, metallic=0.95)
+flange_mat  = Material(color=wall_col * 0.88, roughness=0.18, metallic=0.90)
+inj_mat     = Material(color=ti.Vector([0.58, 0.58, 0.63]),
+                       roughness=0.06, metallic=0.98)
+channel_mat = Material(color=wall_col * 1.15, roughness=0.08, metallic=1.0)
 
 # ── 1. NOZZLE WALL (convergent + divergent bell) ──────────────────────────────
-#   RevolutionSolid of closed bore+outer profile → hollow nozzle wall
+#   RevolutionSolid of closed bore+outer profile → hollow nozzle wall.
 bore_scene   = to_scene(bore_profile)
 outer_scene  = to_scene(outer_profile)
 closed_scene = bore_scene + list(reversed(outer_scene))
@@ -303,184 +293,215 @@ nozzle_wall = RevolutionSolid(
 )
 nozzle_wall.material = wall_mat
 
-# ── 2. REGENERATIVELY COOLED CHAMBER WALL ────────────────────────────────────
-#   Build a thick-walled cylinder then subtract helical cooling channels.
-#
-#   Wall cross-section (radial):
-#     inner bore  : 0            → r_ch_mm
-#     structural  : r_ch_mm      → r_ch_mm + wall_mm
-#     channels    : r_ch_mm + wall_mm → r_ch_mm + wall_mm + ch_h_mm
-#     outer jacket: r_ch_mm + wall_mm + ch_h_mm → r_ch_mm + wall_mm + ch_h_mm + wall_mm
-#
-jacket_or   = r_ch_mm + wall_mm + ch_h_mm + wall_mm   # outer jacket radius
+# ── 1b. NOZZLE CONVERGENT COOLING CHANNELS ───────────────────────────────────
+#   Helical channels subtracted from the nozzle wall in the convergent section
+#   (throat + ~70 % of the convergent length).  Fewer channels than the chamber
+#   jacket because the convergent wall is thinner.
+n_nozzle_ch   = max(4, eg.n_channels // 3)
+nozzle_ch_r   = eg.r_throat_mm + eg.wall_mm + eg.ch_h_mm * 0.5
+nozzle_ch_h   = abs(eg.z_min_mm) * 0.70   # 70 % of convergent height
+nozzle_ch_pit = nozzle_ch_h / max(1, n_nozzle_ch // 3)
+nozzle_ch_t   = eg.channel_tube * 0.80    # slightly smaller tube for thinner wall
 
+for i in range(n_nozzle_ch):
+    ao   = 2.0 * math.pi * i / n_nozzle_ch
+    quat = ti.Vector([0.0, math.sin(ao / 2.0), 0.0, math.cos(ao / 2.0)])
+    nch  = Helix(
+        radius=nozzle_ch_r,
+        height=nozzle_ch_h,
+        pitch=nozzle_ch_pit,
+        thickness=nozzle_ch_t,
+        center=ti.Vector([0.0, THROAT_Y + eg.z_min_mm * 0.35, 0.0]),
+        orientation=quat,
+    )
+    nozzle_wall = nozzle_wall.subtraction(nch)
+
+nozzle_wall.material = wall_mat
+
+# ── 2. REGENERATIVELY COOLED CHAMBER WALL ────────────────────────────────────
+#   Thick-walled Cylinder with helical channels subtracted from the jacket.
+#
+#   Radial cross-section:
+#     inner bore  : 0               → r_ch_mm
+#     structural  : r_ch_mm         → r_ch_mm + wall_mm
+#     channels    : r_ch_mm+wall_mm → jacket_or - wall_mm
+#     outer jacket: jacket_or-wall_mm → jacket_or
+#
 chamber_outer = Cylinder(
-    radius=jacket_or,
-    height=chamber_h_mm,
-    center=ti.Vector([0.0, chamber_cy, 0.0]),
+    radius=eg.jacket_or,
+    height=eg.chamber_h_mm,
+    center=ti.Vector([0.0, eg.chamber_cy, 0.0]),
 )
 chamber_bore = Cylinder(
-    radius=r_ch_mm - 0.1,          # tiny undersize → clean union with nozzle bore
-    height=chamber_h_mm + 2.0,     # slightly taller → no end-cap artefacts
-    center=ti.Vector([0.0, chamber_cy, 0.0]),
+    radius=eg.r_ch_mm - 0.1,
+    height=eg.chamber_h_mm + 2.0,
+    center=ti.Vector([0.0, eg.chamber_cy, 0.0]),
 )
 chamber_wall = chamber_outer.subtraction(chamber_bore)
 chamber_wall.material = wall_mat
 
-# Helical cooling channels — subtracted from the chamber jacket
-channel_r     = r_ch_mm + wall_mm + ch_h_mm * 0.5   # channel-centreline radius
-channel_pitch = chamber_h_mm / max(1, N_CH // 4)     # axial pitch per turn
-channel_tube  = min(ch_w_mm, ch_h_mm) * 0.45         # tube radius ≈ half smaller dim
-
-for i in range(N_CH):
-    ao   = 2.0 * math.pi * i / N_CH
+# Helical cooling channels
+for i in range(eg.n_channels):
+    ao   = 2.0 * math.pi * i / eg.n_channels
     quat = ti.Vector([0.0, math.sin(ao / 2.0), 0.0, math.cos(ao / 2.0)])
     ch   = Helix(
-        radius=channel_r,
-        height=chamber_h_mm * 0.94,
-        pitch=channel_pitch,
-        thickness=channel_tube,
-        center=ti.Vector([0.0, chamber_cy, 0.0]),
+        radius=eg.channel_r,
+        height=eg.chamber_h_mm * 0.88,
+        pitch=eg.channel_pitch,
+        thickness=eg.channel_tube,
+        center=ti.Vector([0.0, eg.chamber_cy, 0.0]),
         orientation=quat,
     )
     chamber_wall = chamber_wall.subtraction(ch)
 
-# ── 3. INJECTOR PLATE ────────────────────────────────────────────────────────
-#   Physics-sized orifice pattern: ox on inner ring, fuel on outer ring.
-#   Manifold pockets, central igniter port, and bolt holes included.
-PLATE_THICK = 12.0   # mm
-inj_plate_y  = chamber_cy - chamber_h_mm * 0.5 - PLATE_THICK * 0.5 - 1.5
+# ── 2b. COOLANT MANIFOLD END-CAP RINGS ───────────────────────────────────────
+#   Annular grooves at the top (outlet) and bottom (inlet) of the jacket so
+#   every helical channel is hydraulically connected to the inlet/outlet ports.
+#   The Pipe SDF creates an annular ring: (radius = channel centreline,
+#   thickness = slightly wider than the channel tube).
+manifold_ring_h = eg.channel_tube * 3.0    # groove height — spans channel pitch
+manifold_ring_t = eg.channel_tube * 2.4    # groove radial width
 
-injector_plate = make_injector_plate(
-    center_y      = inj_plate_y,
-    r_chamber_mm  = r_ch_mm,
-    wall_mm       = wall_mm,
-    d_ox_mm       = d_ox   * 1000.0,
-    n_ox          = 30,
-    d_fuel_mm     = d_fuel * 1000.0,
-    n_fuel        = 30,
-    plate_thick_mm= PLATE_THICK,
-    n_bolts       = 8,
+outlet_manifold = Pipe(
+    height=manifold_ring_h,
+    radius=eg.channel_r,
+    thickness=manifold_ring_t,
+    center=ti.Vector([0.0, eg.jacket_top_y, 0.0]),
+)
+inlet_manifold = Pipe(
+    height=manifold_ring_h,
+    radius=eg.channel_r,
+    thickness=manifold_ring_t,
+    center=ti.Vector([0.0, eg.jacket_bot_y, 0.0]),
+)
+chamber_wall = chamber_wall.subtraction(outlet_manifold).subtraction(inlet_manifold)
+
+# ── 3. INJECTOR PLATE ────────────────────────────────────────────────────────
+#   Unlike-doublet pattern: ox holes tilt outward, fuel holes tilt inward,
+#   converging at the impingement height above the plate face.
+IMPINGE_ANGLE = 20.0   # doublet half-angle, degrees
+
+injector_plate, h_imp = make_injector_plate(
+    center_y          = eg.inj_plate_y,
+    r_chamber_mm      = eg.r_ch_mm,
+    wall_mm           = eg.wall_mm,
+    d_ox_mm           = eg.d_ox_mm,
+    n_ox              = eg.n_ox,
+    d_fuel_mm         = eg.d_fuel_mm,
+    n_fuel            = eg.n_fuel,
+    plate_thick_mm    = eg.PLATE_THICK,
+    n_bolts           = 8,
+    impinge_angle_deg = IMPINGE_ANGLE,
 )
 injector_plate.material = inj_mat
 
 # ── 4. CHAMBER–INJECTOR FLANGE ───────────────────────────────────────────────
-#   Annular ring at the upstream end of the chamber wall, with bolt holes.
-inj_flange_y  = chamber_cy - chamber_h_mm * 0.5
-inj_flange_r  = jacket_or + 4.0   # flange outer radius
-INFL_THICK    = 8.0
-
 inj_flange = Cylinder(
-    radius=inj_flange_r,
-    height=INFL_THICK,
-    center=ti.Vector([0.0, inj_flange_y - INFL_THICK * 0.5, 0.0]),
+    radius=eg.inj_flange_r,
+    height=eg.INFL_THICK,
+    center=ti.Vector([0.0, eg.inj_flange_y - eg.INFL_THICK * 0.5, 0.0]),
 )
 inj_flange = inj_flange.subtraction(
     CircularHolePattern(
-        ring_radius=jacket_or + 1.8,
+        ring_radius=eg.jacket_or + 1.8,
         hole_radius=2.5,
-        hole_height=INFL_THICK + 2.0,
+        hole_height=eg.INFL_THICK + 2.0,
         n_holes=8,
-        center=ti.Vector([0.0, inj_flange_y - INFL_THICK * 0.5, 0.0]),
+        center=ti.Vector([0.0, eg.inj_flange_y - eg.INFL_THICK * 0.5, 0.0]),
     )
 )
-# Clear the chamber bore through the flange
 inj_flange = inj_flange.subtraction(
     Cylinder(
-        radius=r_ch_mm - 0.1,
-        height=INFL_THICK + 2.0,
-        center=ti.Vector([0.0, inj_flange_y - INFL_THICK * 0.5, 0.0]),
+        radius=eg.r_ch_mm - 0.1,
+        height=eg.INFL_THICK + 2.0,
+        center=ti.Vector([0.0, eg.inj_flange_y - eg.INFL_THICK * 0.5, 0.0]),
     )
 )
 inj_flange.material = flange_mat
 
 # ── 5. NOZZLE-EXIT FLANGE ────────────────────────────────────────────────────
-exit_y       = z_max_mm + THROAT_Y
-exit_flange_r = r_exit_mm + (r_exit_mm - nd.r_throat * S) * 0.35 + 6.0
-EXFL_THICK   = 8.0
-
 exit_flange = Cylinder(
-    radius=exit_flange_r,
-    height=EXFL_THICK,
-    center=ti.Vector([0.0, exit_y + EXFL_THICK * 0.5, 0.0]),
+    radius=eg.exit_flange_r,
+    height=eg.EXFL_THICK,
+    center=ti.Vector([0.0, eg.exit_y + eg.EXFL_THICK * 0.5, 0.0]),
 )
 exit_flange = exit_flange.subtraction(
     CircularHolePattern(
-        ring_radius=r_exit_mm * 1.15,
+        ring_radius=eg.r_exit_mm * 1.15,
         hole_radius=3.0,
-        hole_height=EXFL_THICK + 2.0,
+        hole_height=eg.EXFL_THICK + 2.0,
         n_holes=6,
-        center=ti.Vector([0.0, exit_y + EXFL_THICK * 0.5, 0.0]),
+        center=ti.Vector([0.0, eg.exit_y + eg.EXFL_THICK * 0.5, 0.0]),
     )
 )
-# Clear the nozzle bore through the flange
 exit_flange = exit_flange.subtraction(
     Cylinder(
-        radius=r_exit_mm + 0.5,
-        height=EXFL_THICK + 2.0,
-        center=ti.Vector([0.0, exit_y + EXFL_THICK * 0.5, 0.0]),
+        radius=eg.r_exit_mm + 0.5,
+        height=eg.EXFL_THICK + 2.0,
+        center=ti.Vector([0.0, eg.exit_y + eg.EXFL_THICK * 0.5, 0.0]),
     )
 )
 exit_flange.material = flange_mat
 
 # ── 6. PROPELLANT INLET PORTS ────────────────────────────────────────────────
-#   Two radial Ø inlet_d tubes tangent to the cooling jacket, offset ±Y so
-#   they connect to the upper (ox) and lower (fuel) ends of the jacket.
-#   Oriented along X (quaternion: 90° rotation around Z).
-inlet_d     = max(5.0, math.sqrt(nd.mass_flow) * 18.0)  # port bore radius, mm
-inlet_tube_r = inlet_d / 2.0
-inlet_tube_h = jacket_or * 2.2                            # tube length (through jacket)
-ROT90_Z = ti.Vector([0.0, 0.0, -math.sqrt(0.5), math.sqrt(0.5)])  # axis along X
-
-ox_port_y   = chamber_cy + chamber_h_mm * 0.25
-fuel_port_y = chamber_cy - chamber_h_mm * 0.25
+#   Radial Cylinder tubes (along X) entering the manifold end-cap grooves.
+ROT90_Z      = ti.Vector([0.0, 0.0, -math.sqrt(0.5), math.sqrt(0.5)])
+inlet_tube_h = eg.jacket_or * 2.2   # tube length spans the jacket diameter
 
 ox_port = Cylinder(
-    radius=inlet_tube_r,
+    radius=eg.inlet_tube_r,
     height=inlet_tube_h,
-    center=ti.Vector([0.0, ox_port_y, 0.0]),
+    center=ti.Vector([0.0, eg.ox_port_y, 0.0]),
     orientation=ROT90_Z,
 )
 ox_port.material = wall_mat
 
 fuel_port = Cylinder(
-    radius=inlet_tube_r,
+    radius=eg.inlet_tube_r,
     height=inlet_tube_h,
-    center=ti.Vector([0.0, fuel_port_y, 0.0]),
+    center=ti.Vector([0.0, eg.fuel_port_y, 0.0]),
     orientation=ROT90_Z,
 )
 fuel_port.material = wall_mat
 
-# Hollow the bores through the chamber wall where the ports connect
+# Hollow bores through the jacket wall at port connection points
 ox_bore = Cylinder(
-    radius=inlet_tube_r - wall_mm * 0.5,
+    radius=eg.inlet_tube_r - eg.wall_mm * 0.5,
     height=inlet_tube_h + 2.0,
-    center=ti.Vector([0.0, ox_port_y, 0.0]),
+    center=ti.Vector([0.0, eg.ox_port_y, 0.0]),
     orientation=ROT90_Z,
 )
 fuel_bore = Cylinder(
-    radius=inlet_tube_r - wall_mm * 0.5,
+    radius=eg.inlet_tube_r - eg.wall_mm * 0.5,
     height=inlet_tube_h + 2.0,
-    center=ti.Vector([0.0, fuel_port_y, 0.0]),
+    center=ti.Vector([0.0, eg.fuel_port_y, 0.0]),
     orientation=ROT90_Z,
 )
 chamber_wall = chamber_wall.subtraction(ox_bore).subtraction(fuel_bore)
 
-print(f"\n  Injector plate: Ø{(r_ch_mm + wall_mm + 4.0)*2:.1f} mm disc, "
-      f"t={PLATE_THICK:.0f} mm")
-print(f"  Ox orifices  : 30 × Ø{d_ox*1000:.2f} mm on r={r_ch_mm*0.38:.1f} mm circle")
-print(f"  Fuel orifices: 30 × Ø{d_fuel*1000:.2f} mm on r={r_ch_mm*0.68:.1f} mm circle")
-print(f"  Cooling jacket: OD={jacket_or*2:.1f} mm, {N_CH} helical channels "
-      f"Ø{channel_tube*2:.2f} mm tube")
-print(f"  Inlet ports  : Ø{inlet_d:.1f} mm  (ox @ Y={ox_port_y:.1f} mm, "
-      f"fuel @ Y={fuel_port_y:.1f} mm)")
+# ── Geometry summary ─────────────────────────────────────────────────────────
+print(f"\n  Injector plate  : Ø{eg.inj_flange_r * 2:.1f} mm disc, "
+      f"t = {eg.PLATE_THICK:.0f} mm")
+print(f"  Ox orifices     : {eg.n_ox} × Ø{eg.d_ox_mm:.2f} mm  "
+      f"(r = {eg.r_ch_mm * 0.38:.1f} mm, tilt +{IMPINGE_ANGLE:.0f}°)")
+print(f"  Fuel orifices   : {eg.n_fuel} × Ø{eg.d_fuel_mm:.2f} mm  "
+      f"(r = {eg.r_ch_mm * 0.68:.1f} mm, tilt -{IMPINGE_ANGLE:.0f}°)")
+print(f"  Impingement ht  : {h_imp:.1f} mm above plate face")
+print(f"  Cooling jacket  : OD = {eg.jacket_or * 2:.1f} mm, "
+      f"{eg.n_channels} helical channels Ø{eg.channel_tube * 2:.2f} mm")
+print(f"  Manifold rings  : r = {eg.channel_r:.1f} mm, "
+      f"h = {manifold_ring_h:.1f} mm (top & bottom)")
+print(f"  Nozzle channels : {n_nozzle_ch} helical, r = {nozzle_ch_r:.1f} mm")
+print(f"  Inlet ports     : Ø{eg.inlet_tube_r * 2:.1f} mm  "
+      f"(ox @ Y = {eg.ox_port_y:.1f}, fuel @ Y = {eg.fuel_port_y:.1f})")
+eg.print_feature_summary()
 
 
 # ============================================================================
 #  STL EXPORT + PRINTABILITY REPORT
 # ============================================================================
 
-# Full assembly list (all solid bodies)
+# Full assembly
 assembly = [
     nozzle_wall,
     chamber_wall,
@@ -492,10 +513,9 @@ assembly = [
 ]
 
 if EXPORT_STL:
-    # Build bounding box around the full engine
-    engine_ymin = inj_plate_y - PLATE_THICK
-    engine_ymax = exit_y + EXFL_THICK + 2.0
-    engine_xmax = max(exit_flange_r, inj_flange_r) + 5.0
+    engine_ymin  = eg.inj_plate_y - eg.PLATE_THICK
+    engine_ymax  = eg.exit_y + eg.EXFL_THICK + 2.0
+    engine_xmax  = max(eg.exit_flange_r, eg.inj_flange_r) + 5.0
 
     export_bv = BuildVolume(
         center=[0.0, (engine_ymin + engine_ymax) * 0.5, 0.0],
@@ -504,20 +524,36 @@ if EXPORT_STL:
         shape="box",
     )
 
+    # ── Full assembly STL ────────────────────────────────────────────────────
     print("\n  Exporting STL …")
-    export_scene = Scene(
-        objects=assembly,
-        build_volume=export_bv,
-        headless=True,
-    )
-
+    export_scene = Scene(objects=assembly, build_volume=export_bv, headless=True)
     stl_path = "rocket_engine_1kN.stl"
     MarchingCubes.export_sdf_to_stl(export_scene, stl_path, resolution=256)
     print(f"  → {stl_path}")
 
-    # Cutaway half for inspection
+    # Watertight validation
+    try:
+        import trimesh
+        mesh = trimesh.load(stl_path)
+        wt   = mesh.is_watertight
+        print(f"  Watertight   : {'✓' if wt else '✗  open edges detected'}")
+        if not wt:
+            trimesh.repair.fix_normals(mesh)
+            trimesh.repair.fill_holes(mesh)
+            if mesh.is_watertight:
+                mesh.export(stl_path)
+                print("  Auto-repaired and re-exported.")
+            else:
+                print("  ⚠  Could not auto-repair — try higher export resolution.")
+        print(f"  Triangles    : {len(mesh.faces):,}  |  "
+              f"Vertices: {len(mesh.vertices):,}")
+    except ImportError:
+        print("  (install trimesh for watertight validation)")
+
+    # ── Cutaway STL for inspection ───────────────────────────────────────────
     cutaway_box = Box(
-        center=ti.Vector([engine_xmax * 0.6, (engine_ymin + engine_ymax) * 0.5, 0.0]),
+        center=ti.Vector([engine_xmax * 0.6,
+                          (engine_ymin + engine_ymax) * 0.5, 0.0]),
         bounds=ti.Vector([engine_xmax * 1.2,
                           (engine_ymax - engine_ymin) * 1.2,
                           engine_xmax * 2.4]),
@@ -528,31 +564,34 @@ if EXPORT_STL:
         c.material = obj.material
         cutaway_assembly.append(c)
 
-    cutaway_scene = Scene(
-        objects=cutaway_assembly,
-        build_volume=export_bv,
-        headless=True,
-    )
+    cutaway_scene = Scene(objects=cutaway_assembly, build_volume=export_bv,
+                          headless=True)
     cut_path = "rocket_engine_1kN_cutaway.stl"
     MarchingCubes.export_sdf_to_stl(cutaway_scene, cut_path, resolution=256)
     print(f"  → {cut_path}")
 
-    # Printability report
+    # ── Printability analysis ────────────────────────────────────────────────
     print("\n  Running printability analysis …")
     analyser = PrintabilityAnalyser(export_scene, build_volume=export_bv,
                                     resolution=64)
-    report = analyser.analyse(build_direction=[0.0, 1.0, 0.0])
-    report.print_summary()
 
-    # Minimum feature-size check
-    min_feature = min(channel_tube * 2, d_ox * 1000, d_fuel * 1000)
-    print(f"  Minimum feature sizes:")
-    print(f"    Throat radius   : {nd.r_throat*1000:.2f} mm")
-    print(f"    Cooling tube Ø  : {channel_tube*2:.2f} mm")
-    print(f"    Ox orifice Ø    : {d_ox*1000:.2f} mm")
-    print(f"    Fuel orifice Ø  : {d_fuel*1000:.2f} mm")
-    print(f"    Smallest feature: {min_feature:.2f} mm  "
-          f"{'✓ printable (≥ 0.4 mm)' if min_feature >= 0.4 else '⚠ below 0.4 mm — check printer resolution'}")
+    # Analyse two build orientations: nozzle-up (+Y) and nozzle-down (−Y)
+    report_up   = analyser.analyse(build_direction=[0.0,  1.0, 0.0])
+    report_down = analyser.analyse(build_direction=[0.0, -1.0, 0.0])
+
+    print("\n  Build direction: nozzle-exit UP   (+Y)")
+    report_up.print_summary()
+    print("  Build direction: nozzle-exit DOWN (−Y)")
+    report_down.print_summary()
+
+    # Recommend the orientation with fewer overhangs
+    best = "nozzle-exit UP  (+Y)" if (report_up.overhang_fraction
+                                       <= report_down.overhang_fraction) \
+           else "nozzle-exit DOWN (−Y)"
+    worst_frac = min(report_up.overhang_fraction, report_down.overhang_fraction)
+    print(f"  → Recommended build orientation: {best}")
+    if worst_frac > 0.20:
+        print("  ⚠  > 20 % overhangs in best orientation — consider SPLIT_BODY design")
 
 
 # ============================================================================
@@ -568,7 +607,7 @@ build_volume = BuildVolume(
     size=[300.0, 300.0, 300.0], shape="box",
 )
 
-# Cutaway half for the interactive viewer
+# Half-section cutaway for the viewer
 cutaway = Box(
     center=ti.Vector([100.0, THROAT_Y, 0.0]),
     bounds=ti.Vector([100.0, 300.0, 300.0]),

@@ -8,7 +8,7 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 
 ---
 
-## Done (this session)
+## Done
 
 - [x] `CircularHolePattern` — O(1) SDF primitive for N holes on a bolt-circle
 - [x] `make_injector_plate()` — ox + fuel orifices, manifold pockets, igniter port, bolt holes
@@ -19,15 +19,24 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 - [x] STL export — full assembly + cutaway via `MarchingCubes` at 256³
 - [x] Printability report — overhang fraction, score, build height via `PrintabilityAnalyser`
 - [x] Minimum feature-size check printed to console
+- [x] **1.1** Angled unlike-doublet orifices — `tilt_deg` on `CircularHolePattern`; ox tilts outward, fuel inward; impingement height `h_imp` printed
+- [x] **2.2** Coolant manifold end-cap rings — `Pipe` annular grooves subtracted at top & bottom of cooling jacket
+- [x] **2.3** Nozzle convergent cooling channels — helical channels subtracted from `RevolutionSolid` nozzle wall
+- [x] **2.4** Min wall thickness check — land-width computed; FDM/SLA thresholds printed in feature table
+- [x] **3.1** Build-direction recommendation — both ±Y orientations analysed; best reported; split-body warning if > 20 %
+- [x] **4.2** Watertight validation — `trimesh` post-export check with auto-repair fallback
+- [x] **6.3** `CircularHolePattern`, `make_injector_plate`, `EngineGeometry` exported from `fluidform/__init__.py`
+- [x] **6.1** Unit tests — `Tests/test_injector_plate.py` (CircularHolePattern, make_injector_plate, EngineGeometry)
+- [x] **6.4** `EngineGeometry` dataclass — consolidates all derived mm-scale dimensions; `from_physics()` factory; `check_wall_thickness()` / `check_feature_sizes()` / `print_feature_summary()`
 
 ---
 
 ## 1 · Injector Head — Geometry Improvements
 
 ### 1.1 Angled (doublet / triplet) orifices
-- [ ] Rotate each orifice `Cylinder` by ±15–30° toward its partner so that
-      the jets impinge at a design point above the plate face.  
-      _Physics input_: impingement half-angle from `ShowerheadInjector.oxidiser_fuel_ratio_check()`
+- [x] `tilt_deg` parameter on `CircularHolePattern`; `impinge_angle_deg` on `make_injector_plate`.
+      Ox holes tilt outward, fuel holes tilt inward; impingement height printed.
+      _Next_: validate with `ShowerheadInjector.oxidiser_fuel_ratio_check()` momentum-flux ratio J.
       momentum-flux ratio J.  
       _Approach_: add an `orientation` quaternion to `CircularHolePattern` (or switch to a
       `Sweep`-based slot per hole pair).
@@ -60,36 +69,25 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
       _Blocker_: `Sweep` needs tested with helical paths; benchmark compile time for N_ch sweeps.
 
 ### 2.2 Manifold end-caps (coolant inlet / outlet rings)
-- [ ] Add annular collector rings at the top and bottom of the cooling jacket
-      so every channel connects to the inlet and outlet manifolds.  
-      _Approach_: two `Pipe` rings (height ≈ channel_height, radius = channel_r)
-      unioned to the jacket at ±chamber_h/2.  
-      Connect to `ox_port` / `fuel_port` via subtract-through.
+- [x] `Pipe` annular grooves subtracted at `jacket_top_y` and `jacket_bot_y`; sized to
+      `channel_tube × 3` height and `channel_tube × 2.4` radial width.
 
 ### 2.3 Extend cooling into the convergent nozzle section
-- [ ] The nozzle RevolutionSolid currently has no internal channels — the
-      throat is the highest heat-flux region and must be cooled.  
-      _Approach_: subtract axial cooling slots from the nozzle RevolutionSolid using
-      `Helix` or `Sweep` objects clipped to the convergent profile height.
+- [x] `n_nozzle_ch = N_ch // 3` helical channels subtracted from the `RevolutionSolid` nozzle
+      wall over the bottom 70 % of the convergent section.
 
 ### 2.4 Minimum wall thickness enforcement
-- [ ] After channel subtraction, the thin land between adjacent channels
-      (`land_width = 2π·r_ch / N_ch − channel_width`) must be ≥ `min_print_wall`.  
-      _Approach_: compute `land_width_mm` from optimised design vars; warn and
-      increase `wall_mm` or reduce `N_ch` if below threshold (e.g. 0.4 mm FDM,
-      0.2 mm SLA).
+- [x] `EngineGeometry.check_wall_thickness()` / `print_feature_summary()` computes land width
+      and checks against FDM (0.4 mm) and SLA (0.2 mm) thresholds; printed after geometry build.
 
 ---
 
 ## 3 · Nozzle Bell — Printability
 
 ### 3.1 Overhang angle check on diverging section
-- [ ] The Rao bell diverges at angles that often exceed the self-supporting limit
-      (≈ 45° for FDM, ≈ 65° for SLA).  
-      _Approach_: parse the `PrintabilityAnalyser` report per-region; highlight the
-      axial range where overhangs exceed the threshold and recommend either:
-      - printing bell upward (nozzle-exit face down), or
-      - splitting into chamber + nozzle sections.
+- [x] Both ±Y build orientations analysed; best reported; warns if > 20 % overhangs
+      remain (suggests split-body).  
+      _Next_: per-region axial breakdown (which Z range exceeds threshold).
 
 ### 3.2 Support-pillar geometry
 - [ ] `PrintabilityAnalyser.support_pillars()` already returns pillar positions —
@@ -114,12 +112,8 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
       to `[128, 512]` and print recommended vs used resolution.
 
 ### 4.2 Watertight mesh validation
-- [ ] After marching cubes, validate the mesh for:
-      - open boundary edges (non-watertight)
-      - degenerate / zero-area triangles
-      - inverted normals  
-      _Approach_: use `trimesh.is_watertight` and `trimesh.fix_normals` post-export;
-      report pass/fail and auto-repair where possible.
+- [x] `trimesh.is_watertight` check after export; `fix_normals` + `fill_holes` auto-repair;
+      triangle/vertex counts printed.
 
 ### 4.3 Multi-material export
 - [ ] Export chamber wall and injector plate as **separate STL files** so the
@@ -164,27 +158,23 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 ## 6 · Code Quality & Tests
 
 ### 6.1 Unit tests for `InjectorPlate.py`
-- [ ] `test_circular_hole_pattern.py`:
-      - SDF value outside all holes is positive
-      - SDF value at a hole centre is `≤ −hole_radius`
-      - N=1 equals a single centred cylinder
-- [ ] `test_make_injector_plate.py`:
-      - Returned object has correct plate radius
-      - Bolt circle is within plate bounds
-      - Smoke test: SDF evaluates without error
+- [x] `Tests/test_injector_plate.py` covers: straight SDF sign/value, N-fold repetition,
+      tilted hole entry, tilt_sin/cos precompute, make_injector_plate returns + h_imp formula,
+      plate centre inside (igniter bore), outer rim solid, zero-angle smoke test, EngineGeometry
+      wall-check thresholds, feature-size flags.
 
 ### 6.2 Export smoke test
 - [ ] CI test: run `advanced_rocket_engine.py --no-render` in headless mode and
       assert that `rocket_engine_1kN.stl` is created and has `> 0` triangles.
+      _Requires headless Taichi GPU in CI — pending environment setup._
 
 ### 6.3 Expose `make_injector_plate` in `fluidform/__init__.py`
-- [ ] Add `from fluidform.InjectorPlate import CircularHolePattern, make_injector_plate`
-      so users can `from fluidform import make_injector_plate` directly.
+- [x] `CircularHolePattern`, `make_injector_plate`, `EngineGeometry` now exported from
+      `fluidform/__init__.py`.
 
 ### 6.4 Parameter dataclass
-- [ ] Introduce an `EngineGeometry` dataclass that holds all derived mm-scale
-      dimensions (r_ch_mm, wall_mm, jacket_or, ch_h_mm, …) so they are not
-      scattered as locals throughout the example script.
+- [x] `fluidform/EngineGeometry.py` — `EngineGeometry` dataclass with `from_physics()` factory,
+      `check_wall_thickness()`, `check_feature_sizes()`, `print_feature_summary()`.
 
 ---
 
@@ -211,15 +201,20 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 
 ## Priority Order
 
-| # | Item | Effort | Impact |
+| # | Item | Effort | Status |
 |---|------|--------|--------|
-| 1 | 2.2 Manifold end-caps | S | required for printable coolant circuit |
-| 2 | 4.2 Watertight validation | S | ensures STL is slicer-ready |
-| 3 | 2.4 Min wall thickness check | S | prevents unprintable geometries |
-| 4 | 3.1 Overhang check + recommendation | M | direct printability gating |
-| 5 | 2.1 Rectangular channels | M | accuracy + visual quality |
-| 6 | 1.1 Angled orifice doublets | M | combustion performance |
-| 7 | 2.3 Nozzle cooling channels | M | thermal completeness |
-| 8 | 6.1–6.2 Tests + CI | M | stability |
-| 9 | 3.3 Split-body design | L | large-engine printability |
-| 10 | 4.3 Multi-material STL | L | advanced print workflow |
+| 1 | 2.2 Manifold end-caps | S | **done** |
+| 2 | 4.2 Watertight validation | S | **done** |
+| 3 | 2.4 Min wall thickness check | S | **done** |
+| 4 | 3.1 Overhang check + recommendation | M | **done** |
+| 5 | 1.1 Angled orifice doublets | M | **done** |
+| 6 | 2.3 Nozzle cooling channels | M | **done** |
+| 7 | 6.1–6.4 Tests, API, dataclass | M | **done** |
+| 8 | 2.1 Rectangular channels (Sweep) | M | pending |
+| 9 | 6.2 CI smoke test (headless STL) | M | pending |
+| 10 | 3.2 Support-pillar geometry | M | pending |
+| 11 | 3.3 Split-body design | L | pending |
+| 12 | 4.1 Adaptive export resolution | S | pending |
+| 13 | 4.3 Multi-material STL | L | pending |
+| 14 | 5.1 Throat insert / liner | M | pending |
+| 15 | 5.2 Pressure-tap ports | S | pending |
