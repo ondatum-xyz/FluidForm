@@ -84,6 +84,12 @@ SUITES: list[dict] = [
         "desc":    "q1 optimization tests: roughness exit, Fresnel skip, glass over-relaxation",
         "timeout": 600,
     },
+    {
+        "name":    "shadow_optimizations",
+        "file":    "test_shadow_optimizations.py",
+        "desc":    "Shadow pipeline: backface skip, quality scaling, over-relaxation, SDF cache",
+        "timeout": 600,
+    },
 ]
 
 # ---------------------------------------------------------------------------
