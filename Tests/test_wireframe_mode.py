@@ -1,27 +1,27 @@
 #!/usr/bin/env python3
 """
-test_wireframe_mode.py — Wireframe rendering mode correctness tests.
+test_wireframe_mode.py — Cartoon (cel-shading) rendering mode correctness tests.
 
-Exercises the render_wireframe() Taichi kernel and its supporting
-infrastructure end-to-end:
+NOTE: The "wireframe" mode was renamed Cartoon and edge-detection was removed.
+      This file retains tests that are still valid; tests that relied on edge
+      pixels being drawn have been moved to Tests/Renderer/test_cartoon_mode.py.
 
-  1.  render_mode field initialises to 1 (Ray Trace) by default
-  2.  set_render_mode(0) switches to Wireframe
-  3.  set_render_mode(1) switches back to Ray Trace
+Tests still exercised here:
+
+  1.  render_mode initialises to 0 (Cartoon) by default
+  2.  set_render_mode(0) switches to Cartoon and resets counters
+  3.  set_render_mode(1) switches to Ray Trace
   4.  render_wireframe() produces no NaN / Inf values
   5.  All pixel values are in [0, 1]
   6.  Background pixels match the configured background colour
-  7.  Interior (non-edge) object pixels are brighter than edge pixels
-  8.  Edge pixels are detected near the object silhouette
-  9.  Two-object scene: edges exist at the boundary between objects
- 10.  Theme wireframe colours are applied when set_theme() is called
- 11.  Cel-shading produces 3 distinct luminance bands on a diffuse sphere
- 12.  PNG exports written to Tests/test_outputs/ for visual inspection
+  7.  Cel-shading produces ≥2 distinct luminance bands on a diffuse sphere
+  8.  Theme wf_edge_color field is updated by set_theme() (field exists)
+  9.  Large multi-object scene renders cleanly
+ 10.  PNG exports written to Tests/test_outputs/ for visual inspection
 
 Usage
 -----
     python Tests/test_wireframe_mode.py
-    python -m pytest Tests/test_wireframe_mode.py -v
 """
 
 from __future__ import annotations
@@ -107,7 +107,6 @@ CAM_POS    = (0.0, 0.0, -25.0)
 CAM_TARGET = (0.0, 0.0,   0.0)
 
 BG_DEFAULT = [0.85, 0.85, 0.90]
-EDGE_COL   = [0.05, 0.05, 0.05]   # default wf_edge_color
 
 
 def _mat(**kw):
@@ -168,16 +167,16 @@ def _vis_id(scene: Scene) -> np.ndarray:
 # ── Test functions ─────────────────────────────────────────────────────────────
 
 def test_render_mode_default():
-    """render_mode initialises to 1 (Ray Trace) by default."""
+    """render_mode initialises to 0 (Cartoon) by default."""
     print("\n[test_render_mode_default]")
     scene = _make_scene([Sphere(radius=3.0, center=[0, 0, 0], **_mat())])
-    _assert(scene.render_mode[None] == 1,
-            "render_mode default is 1 (Ray Trace)",
+    _assert(scene.render_mode[None] == 0,
+            "render_mode default is 0 (Cartoon)",
             f"got {scene.render_mode[None]}")
 
 
 def test_set_render_mode_wireframe():
-    """set_render_mode(0) stores 0 and resets counters."""
+    """set_render_mode(0) stores 0 (Cartoon) and resets counters."""
     print("\n[test_set_render_mode_wireframe]")
     scene = _make_scene([Sphere(radius=3.0, center=[0, 0, 0], **_mat())])
     scene.set_render_mode(0)
@@ -254,121 +253,72 @@ def test_wireframe_background_pixels():
             f"MAE={mae:.4f}, got {miss_col}, expected {bg_np}")
 
 
-def test_wireframe_edges_are_dark():
+def test_wireframe_hit_pixels_non_bg():
     """
-    Pixels on the silhouette of a sphere should be close to the configured
-    edge colour (dark), not the interior shading colour.
+    Hit pixels (vis_id ≥ 0) must not match the background colour —
+    they should have a cel-shaded colour derived from the material.
     """
-    print("\n[test_wireframe_edges_are_dark]")
-    sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.8, 0.5, 0.1)))
-    scene  = _make_scene([sphere])
-    scene.wf_edge_color[None] = ti.Vector([0.02, 0.02, 0.02])
-    pixels = _run_wireframe(scene)
-
-    vis = _vis_id(scene)
-
-    # Find pixels that transition from hit (id≥0) to miss (id<0) — silhouette
-    # Check along a horizontal scan through screen centre.
-    row = pixels[:, CY]          # (W, 3) — horizontal scanline at y=CY
-    vid_row = vis[:, CY]         # (W,)
-
-    # Locate rightmost transition hit→miss
-    edge_x = None
-    for x in range(CX, RES[0] - 1):
-        if vid_row[x] >= 0 and vid_row[x + 1] < 0:
-            edge_x = x
-            break
-    if edge_x is None:
-        for x in range(RES[0] - 1, CX, -1):
-            if vid_row[x] >= 0 and vid_row[x - 1] < 0:
-                edge_x = x
-                break
-
-    if edge_x is None:
-        _assert(False, "edges_are_dark: could not locate sphere silhouette on scanline")
-        return
-
-    edge_lum     = float(np.mean(row[edge_x]))
-    interior_lum = float(np.mean(row[CX]))
-
-    _assert(edge_lum < 0.15,
-            f"silhouette pixel is dark (lum < 0.15)",
-            f"edge lum={edge_lum:.4f} at x={edge_x}")
-    _assert(interior_lum > edge_lum + 0.1,
-            "interior is brighter than silhouette edge",
-            f"interior={interior_lum:.4f}, edge={edge_lum:.4f}")
-
-
-def test_wireframe_interior_vs_edge():
-    """
-    Screen-centre interior pixel should be noticeably brighter than a known
-    edge pixel near the object boundary.
-    """
-    print("\n[test_wireframe_interior_vs_edge]")
-    sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.6, 0.6, 0.8)))
-    scene  = _make_scene([sphere])
-    scene.wf_edge_color[None] = ti.Vector([0.03, 0.03, 0.03])
-    pixels = _run_wireframe(scene)
-
-    vis = _vis_id(scene)
-
-    interior_lum = float(np.mean(pixels[CX, CY]))
-
-    # Find a genuine edge pixel (two neighbours differ in hit/miss status)
-    edge_pixels = []
-    for x in range(1, RES[0] - 1):
-        for y in range(1, RES[1] - 1):
-            ids = [vis[x, y], vis[x+1, y], vis[x-1, y], vis[x, y+1], vis[x, y-1]]
-            if vis[x, y] >= 0 and any(i < 0 for i in ids):
-                edge_pixels.append((x, y))
-
-    if not edge_pixels:
-        _assert(False, "interior_vs_edge: no edge pixels found")
-        return
-
-    edge_lums = [float(np.mean(pixels[ex, ey])) for ex, ey in edge_pixels[:20]]
-    mean_edge_lum = float(np.mean(edge_lums))
-
-    _assert(interior_lum > mean_edge_lum + 0.05,
-            "interior brighter than edge pixels (Δlum > 0.05)",
-            f"interior={interior_lum:.4f}, mean_edge={mean_edge_lum:.4f}")
-
-
-def test_wireframe_two_object_boundary():
-    """
-    With two spheres side by side, edge pixels should exist at the boundary
-    between them (where vis_id transitions between two different hit ids).
-    """
-    print("\n[test_wireframe_two_object_boundary]")
-    left  = Sphere(radius=4.0, center=[-6, 0, 0], **_mat(color=(0.9, 0.1, 0.1)))
-    right = Sphere(radius=4.0, center=[ 6, 0, 0], **_mat(color=(0.1, 0.1, 0.9)))
-    scene = _make_scene([left, right])
-    scene.wf_edge_color[None] = ti.Vector([0.02, 0.02, 0.02])
+    print("\n[test_wireframe_hit_pixels_non_bg]")
+    BG = [0.1, 0.5, 0.9]   # visually distinct from any material colour
+    sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.9, 0.2, 0.1)))
+    scene  = _make_scene([sphere], bg=BG)
     pixels = _run_wireframe(scene)
     vis    = _vis_id(scene)
 
-    # Scan horizontal row at y=CY; look for id0→id1 transitions
-    vid_row = vis[:, CY]
-    boundary_xs = []
-    for x in range(1, RES[0] - 1):
-        if vid_row[x] >= 0 and vid_row[x-1] >= 0 and vid_row[x] != vid_row[x-1]:
-            boundary_xs.append(x)
+    hit = pixels[vis >= 0]
+    if len(hit) == 0:
+        _assert(False, "no hit pixels found"); return
 
-    if not boundary_xs:
-        _assert(False,
-                "two-object boundary: no object-to-object transition found on scanline "
-                "(objects may not overlap on screen — this is geometry dependent)")
-        return
+    bg_np = np.array(BG, dtype=np.float32)
+    diff  = float(np.abs(hit.mean(axis=0) - bg_np).mean())
+    _assert(diff > 0.05,
+            "hit pixels differ from background colour (cel-shaded)",
+            f"diff={diff:.4f}")
 
-    # At least one such pixel should be dark (edge-coloured)
-    for bx in boundary_xs:
-        lum = float(np.mean(pixels[bx, CY]))
-        if lum < 0.15:
-            _assert(True, f"boundary edge pixel is dark at x={bx} (lum={lum:.3f})")
-            return
 
-    _assert(False, "two-object boundary edge pixels not rendered dark",
-            f"boundary x-coords: {boundary_xs[:5]}")
+def test_wireframe_two_objects_distinct():
+    """
+    Two spheres with different material colours must produce distinct mean
+    pixel colours in cartoon mode.
+    """
+    print("\n[test_wireframe_two_objects_distinct]")
+    left  = Sphere(radius=4.0, center=[-9, 0, 0], **_mat(color=(0.9, 0.1, 0.1)))
+    right = Sphere(radius=4.0, center=[ 9, 0, 0], **_mat(color=(0.1, 0.1, 0.9)))
+    scene = _make_scene([left, right])
+    pixels = _run_wireframe(scene)
+    vis    = _vis_id(scene)
+
+    left_px  = pixels[vis == 0]
+    right_px = pixels[vis == 1]
+
+    if len(left_px) == 0 or len(right_px) == 0:
+        _assert(False, "one or both objects not visible"); return
+
+    diff = float(np.abs(left_px.mean(axis=0) - right_px.mean(axis=0)).mean())
+    _assert(diff > 0.10,
+            "two differently-coloured spheres have distinct mean pixel colours",
+            f"colour diff={diff:.4f}")
+
+
+def test_wireframe_no_edge_color_effect():
+    """
+    Changing wf_edge_color must have NO effect on cartoon output —
+    edge detection was removed; the field still exists but is unused.
+    """
+    print("\n[test_wireframe_no_edge_color_effect]")
+    sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.8, 0.5, 0.2)))
+    scene  = _make_scene([sphere])
+
+    scene.wf_edge_color[None] = ti.Vector([0.0, 0.0, 0.0])
+    px_dark = _run_wireframe(scene)
+
+    scene.wf_edge_color[None] = ti.Vector([1.0, 1.0, 1.0])
+    px_bright = _run_wireframe(scene)
+
+    max_diff = float(np.abs(px_dark - px_bright).max())
+    _assert(max_diff < 0.01,
+            "wf_edge_color has no effect on cartoon output (edge detection removed)",
+            f"max diff={max_diff:.4f}")
 
 
 def test_wireframe_cel_shading_bands():
@@ -399,8 +349,10 @@ def test_wireframe_cel_shading_bands():
 
 def test_wireframe_theme_colours():
     """
-    Calling set_theme() should update wf_edge_color to the theme-specific value.
-    The 'Dark' theme uses bright (light cyan) edges, 'Light' uses dark edges.
+    set_theme() must update wf_edge_color to the theme-specific value.
+    The field still exists even though edge detection was removed — themes
+    configure it for potential future use.
+    Dark theme uses bright (light cyan) values; Light theme uses dark values.
     """
     print("\n[test_wireframe_theme_colours]")
     sphere = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
@@ -410,9 +362,10 @@ def test_wireframe_theme_colours():
     scene.set_theme("Light")
     light_edge = np.array(scene.wf_edge_color[None].to_numpy())
 
-    # Dark theme has bright edges; Light theme has dark edges
+    _assert(hasattr(scene, 'wf_edge_color'),
+            "wf_edge_color field exists on scene")
     _assert(float(np.mean(dark_edge)) > float(np.mean(light_edge)),
-            "Dark theme has brighter edge colour than Light theme",
+            "Dark theme has brighter wf_edge_color than Light theme",
             f"Dark={dark_edge}, Light={light_edge}")
 
 
@@ -511,9 +464,9 @@ def main() -> int:
     test_wireframe_no_nan_inf()
     test_wireframe_pixel_range()
     test_wireframe_background_pixels()
-    test_wireframe_edges_are_dark()
-    test_wireframe_interior_vs_edge()
-    test_wireframe_two_object_boundary()
+    test_wireframe_hit_pixels_non_bg()
+    test_wireframe_two_objects_distinct()
+    test_wireframe_no_edge_color_effect()
     test_wireframe_cel_shading_bands()
     test_wireframe_theme_colours()
     test_wireframe_large_scene_no_crash()
