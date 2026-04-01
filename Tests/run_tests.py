@@ -87,7 +87,7 @@ SUITES: list[dict] = [
     {
         "name":    "wireframe_mode",
         "file":    "test_wireframe_mode.py",
-        "desc":    "Wireframe rendering: edge detection, cel-shading, theme colours, PNG exports",
+        "desc":    "Cartoon mode (formerly wireframe): cel-shading, theme colours, PNG exports",
         "timeout": 300,
     },
     {
@@ -99,7 +99,32 @@ SUITES: list[dict] = [
     {
         "name":    "render_modes_integration",
         "file":    "test_render_modes_integration.py",
-        "desc":    "Mode switching, wireframe/RT comparison renders, all-themes check, PNG exports",
+        "desc":    "Mode switching, cartoon/RT comparison renders, all-themes check, PNG exports",
+        "timeout": 600,
+    },
+    # ── Renderer/ sub-suite (post-refactor, comprehensive coverage) ──────────
+    {
+        "name":    "renderer_regression",
+        "file":    "Renderer/test_regression_fixes.py",
+        "desc":    "Regression checks for 5 bugs fixed: startup blocking, RT banding, glass, floor, defaults",
+        "timeout": 600,
+    },
+    {
+        "name":    "renderer_cartoon",
+        "file":    "Renderer/test_cartoon_mode.py",
+        "desc":    "Cartoon mode: cel-shading bands, floor/bbox overlays, themes, determinism, PNGs",
+        "timeout": 300,
+    },
+    {
+        "name":    "renderer_rt_convergence",
+        "file":    "Renderer/test_rt_convergence.py",
+        "desc":    "RT convergence: spatial uniformity, glass transmit, floor, ACES clamp, PNGs",
+        "timeout": 600,
+    },
+    {
+        "name":    "renderer_mode_switching",
+        "file":    "Renderer/test_mode_switching.py",
+        "desc":    "Mode state machine: set_render_mode, _rt_compiled flag, theme coverage, labels",
         "timeout": 600,
     },
 ]

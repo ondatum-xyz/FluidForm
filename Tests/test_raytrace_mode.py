@@ -142,22 +142,19 @@ def _run_samples(scene: Scene,
     """
     Run N RT samples then tonemap.  Returns pixels_accum as (W, H, 3) float32.
     If *reset* is True, clears the accumulation buffers first.
+
+    NOTE: render_visibility is NOT called here — the RT kernel does its own
+    sphere tracing and does not read from the vis_id / vis_depth G-buffer.
     """
     if reset:
         scene._rt_clear()
         scene._rt_frame_count = 0
 
     scene.sync_uniforms()
-    u  = scene.uniforms[None]
     cp = ti.Vector(list(cam_pos))
     ct = ti.Vector(list(cam_target))
 
     for idx in range(n):
-        scene.render_visibility(
-            cp, ct,
-            1, int(u.has_bv), u.bv_center, u.bv_bounds,
-            1, 0, 1,
-        )
         scene.render_raytrace_sample(cp, ct, scene._rt_frame_count)
         scene._rt_frame_count += 1
 
