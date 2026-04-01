@@ -412,10 +412,10 @@ class Scene:
         self.active_theme_specular = ti.Vector([1.0, 1.0, 1.0])
 
         # --- Render Mode ---
-        # 0 = Wireframe (cartoon / lightweight geometry view)
+        # 0 = Cartoon (cel-shaded, no compile delay)
         # 1 = Ray Trace (progressive path-traced accumulation)
         self.render_mode = ti.field(dtype=ti.i32, shape=())
-        self.render_mode[None] = 1  # Default: Ray Trace
+        self.render_mode[None] = 0  # Default: Cartoon (instant startup)
 
         # --- Wireframe Style ---
         self.wf_edge_color = ti.Vector.field(3, dtype=ti.f32, shape=())
@@ -454,6 +454,7 @@ class Scene:
         self.rt_accum        = ti.Vector.field(3, dtype=ti.f32, shape=res)
         self.rt_sample_count = ti.field(dtype=ti.i32, shape=res)
         self._rt_frame_count = 0   # Python-side sample counter (seed + HUD display)
+        self._rt_compiled    = False  # True after first render_raytrace_sample JIT compile
 
         # Initialize background color vector for kernel
         if self.background_color is not None:
@@ -949,11 +950,11 @@ class Scene:
 
         # Step 1: Visibility kernel (shared by all modes)
         self.show_loading(
-            "Compiling Visibility Kernel (1/4)",
+            "Compiling Visibility Kernel (1/3)",
             progress=0.05,
             detail="Ray marching, BVH traversal, G-buffer write"
         )
-        print("[FluidForm] Compiling Visibility Kernel (1/4)...", flush=True)
+        print("[FluidForm] Compiling Visibility Kernel (1/3)...", flush=True)
         t1 = time.time()
         u = self.uniforms[None]
         self.render_visibility(
@@ -966,12 +967,12 @@ class Scene:
 
         # Step 2: Shading q0 — used as motion preview in Ray Trace mode
         self.show_loading(
-            "Compiling Motion Preview Kernel (2/4)",
-            progress=0.25,
+            "Compiling Motion Preview Kernel (2/3)",
+            progress=0.40,
             detail="Fast PBR path for camera-movement preview",
             elapsed=time.time() - t_total
         )
-        print("[FluidForm] Compiling Motion Preview Kernel (2/4)...", flush=True)
+        print("[FluidForm] Compiling Motion Preview Kernel (2/3)...", flush=True)
         t2 = time.time()
         self.render_shading_q0(
             active_camera.pos, active_camera.target,
@@ -981,35 +982,22 @@ class Scene:
         t2_elapsed = time.time() - t2
         print(f"[FluidForm] Motion Preview ready  ({t2_elapsed:.1f}s)", flush=True)
 
-        # Step 3: Wireframe kernel — fast edge-detection cel-shading
+        # Step 3: Cartoon kernel — lightweight cel-shading
         self.show_loading(
-            "Compiling Wireframe Kernel (3/4)",
-            progress=0.50,
-            detail="Edge detection + cel-shading, no ray tracing",
+            "Compiling Cartoon Kernel (3/3)",
+            progress=0.75,
+            detail="3-tone cel-shading, no ray tracing",
             elapsed=time.time() - t_total
         )
-        print("[FluidForm] Compiling Wireframe Kernel (3/4)...", flush=True)
+        print("[FluidForm] Compiling Cartoon Kernel (3/3)...", flush=True)
         t3 = time.time()
         self.render_wireframe(active_camera.pos, active_camera.target)
         t3_elapsed = time.time() - t3
-        print(f"[FluidForm] Wireframe ready  ({t3_elapsed:.1f}s)", flush=True)
+        print(f"[FluidForm] Cartoon ready  ({t3_elapsed:.1f}s)", flush=True)
 
-        # Step 4: Ray Trace kernels — progressive path tracer + tonemap
-        self.show_loading(
-            "Compiling Ray Trace Kernels (4/4)",
-            progress=0.70,
-            detail="Progressive path tracer + ACES tonemap",
-            elapsed=time.time() - t_total
-        )
-        print("[FluidForm] Compiling Ray Trace Kernels (4/4)...", flush=True)
-        t4 = time.time()
-        self._rt_clear()
-        self.render_raytrace_sample(active_camera.pos, active_camera.target, 0)
-        self._rt_tonemap()
-        t4_elapsed = time.time() - t4
         t_all = time.time() - t_total
-        print(f"[FluidForm] Ray Trace ready  ({t4_elapsed:.1f}s)", flush=True)
-        print(f"[FluidForm] All kernels compiled in {t_all:.1f}s total", flush=True)
+        print(f"[FluidForm] Startup kernels compiled in {t_all:.1f}s total", flush=True)
+        print("[FluidForm] Ray Trace kernel will compile on first use.", flush=True)
 
         # Precompile overhang overlay (fast — no BVH traversal)
         self.apply_overhang_overlay(
@@ -1018,17 +1006,15 @@ class Scene:
         )
 
         self.show_loading(
-            "Compilation Complete!",
+            "Ready!",
             progress=1.0,
             detail=(f"Visibility: {t1_elapsed:.1f}s  |  Preview: {t2_elapsed:.1f}s  |  "
-                    f"Wireframe: {t3_elapsed:.1f}s  |  Ray Trace: {t4_elapsed:.1f}s"),
+                    f"Cartoon: {t3_elapsed:.1f}s  |  Ray Trace compiles on first use"),
             elapsed=t_all
         )
-        # Clear RT buffers that were dirtied during compilation warm-up
-        self._rt_clear()
-        self._rt_frame_count = 0
         self.is_initialized = True
-        return {"visibility_s": t1_elapsed, "wireframe_s": t3_elapsed, "raytrace_s": t4_elapsed}
+        self._rt_compiled = False
+        return {"visibility_s": t1_elapsed, "cartoon_s": t3_elapsed}
 
     @ti.func
     def quat_inv(self, q):
@@ -2077,18 +2063,22 @@ class Scene:
               + sin_theta * ti.sin(phi) * bitangent
               + cos_theta * n).normalized()
 
-    # ── WIREFRAME MODE ────────────────────────────────────────────────────────
+    # ── CARTOON MODE ─────────────────────────────────────────────────────────
     # Reads the existing vis_id / vis_depth G-buffers produced by
-    # render_visibility, then does 4-connected edge detection and simple
-    # 3-tone cel-shading.  No shadow rays, no reflections — always instant.
+    # render_visibility, then applies 3-tone cel-shading.  No edge detection,
+    # no shadow rays, no reflections — instant every frame.
+    # Floor/bbox overlays are applied the same way as the q0 shading kernel.
 
     @ti.kernel
     def render_wireframe(self,
                          cam_pos:    ti.types.vector(3, ti.f32),
                          cam_target: ti.types.vector(3, ti.f32)):
-        u          = self.uniforms[None]
-        bg_color   = u.bg_color
-        edge_color = self.wf_edge_color[None]
+        u         = self.uniforms[None]
+        bg_color  = u.bg_color
+        has_bv    = u.has_bv
+        show_bbox = u.show_bbox
+        show_floor = u.show_floor
+        show_refs = self.show_references[None]
 
         for i, j in self.pixels:
             uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
@@ -2101,45 +2091,27 @@ class Scene:
             hit_id = self.vis_id[i, j]
             t_val  = self.vis_depth[i, j]
 
-            # 4-connected neighbourhood IDs and depths (clamped to valid range)
-            ri = ti.min(i + 1, self.res[0] - 1)
-            li = ti.max(i - 1, 0)
-            uj = ti.min(j + 1, self.res[1] - 1)
-            dj = ti.max(j - 1, 0)
-
-            # Silhouette edge: any neighbour has a different object id
-            is_edge = (hit_id != self.vis_id[ri, j] or
-                       hit_id != self.vis_id[li, j] or
-                       hit_id != self.vis_id[i, uj] or
-                       hit_id != self.vis_id[i, dj])
-
-            # Crease edge: large depth discontinuity on the same surface
-            depth_var = (ti.abs(self.vis_depth[ri, j] - t_val)
-                       + ti.abs(self.vis_depth[li, j] - t_val)
-                       + ti.abs(self.vis_depth[i, uj] - t_val)
-                       + ti.abs(self.vis_depth[i, dj] - t_val))
-            if depth_var > 0.5:
-                is_edge = True
-
-            color = bg_color
+            scene_color = bg_color
             if hit_id != -1:
-                if is_edge:
-                    color = edge_color
-                else:
-                    p   = cam_pos + rd * t_val
-                    n   = self.get_normal_optimized(p, hit_id)
-                    mat = self.get_object_material(hit_id, p)
-                    # 3-tone cel shading from primary (sun) light direction
-                    sun_dir = self.lights[0].pos.normalized()
-                    n_dot_l = ti.max(n.dot(sun_dir), 0.0)
-                    cel = 0.2
-                    if n_dot_l > 0.6:
-                        cel = 1.0
-                    elif n_dot_l > 0.25:
-                        cel = 0.55
-                    color = mat.color * cel
+                p   = cam_pos + rd * t_val
+                n   = self.get_normal_optimized(p, hit_id)
+                mat = self.get_object_material(hit_id, p)
+                # 3-tone cel shading from primary (sun) light direction
+                sun_dir = self.lights[0].pos.normalized()
+                n_dot_l = ti.max(n.dot(sun_dir), 0.0)
+                cel = 0.2
+                if n_dot_l > 0.6:
+                    cel = 1.0
+                elif n_dot_l > 0.25:
+                    cel = 0.55
+                scene_color = mat.color * cel
 
-            self.pixels[i, j] = color
+            # Apply floor / bbox overlays (same logic as q0 shading kernel)
+            final_color = scene_color
+            if has_bv and (show_bbox or show_floor):
+                final_color = self.render_overlays(cam_pos, rd, t_val, scene_color, show_refs)
+
+            self.pixels[i, j] = final_color
 
     # ── RAY TRACE MODE ────────────────────────────────────────────────────────
     # Progressive path tracer.  Each call shoots one sample per pixel and
@@ -2164,6 +2136,12 @@ class Scene:
         u         = self.uniforms[None]
         bg_color  = u.bg_color
         show_refs = self.show_references[None]
+        has_bv    = u.has_bv
+        bv_center = u.bv_center
+        bv_bounds = u.bv_bounds
+
+        # Pre-compute scene AABB for efficient primary-ray start
+        scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
 
         for i, j in self.rt_accum:
             # Sub-pixel jitter: free anti-aliasing via sample averaging
@@ -2182,26 +2160,29 @@ class Scene:
             throughput = ti.Vector([1.0, 1.0, 1.0])
 
             for bounce in range(5):
-                # Sphere trace to next surface
-                d_total = 0.005
-                hit_id  = -1
-                for step in range(128):
+                # Sphere trace to next surface.
+                # Primary rays start at the scene AABB boundary (matching render_visibility)
+                # so step budget isn't wasted traversing empty space before the scene.
+                # Secondary rays start slightly offset from the hit surface.
+                t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
+                d_total = ti.max(t_enter, 0.005)
+
+                hit_id = -1
+                for step in range(256):
                     p_t    = ro + rd * d_total
                     d, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
                     d      = self.apply_slicing(d, p_t)
                     if d < 0.001:
                         hit_id = obj
                         break
-                    lod = d_total * 0.0015
-                    if lod > 0.005:
-                        d = ti.max(d, lod)
+                    # No LOD acceleration — it causes banding on complex geometry
                     d_total += d
                     if d_total > 5000.0:
                         break
 
                 if hit_id == -1:
-                    # Ray escaped scene — accumulate background sky colour
-                    path_color += throughput * bg_color
+                    # Ray escaped — use get_background so floor/bbox appears correctly
+                    path_color += throughput * self.get_background(ro, rd, bg_color)
                     break
 
                 p   = ro + rd * d_total
@@ -2212,26 +2193,26 @@ class Scene:
                 if mat.emissivity > 0.001:
                     path_color += throughput * mat.radiance * mat.emissivity * 10.0
 
-                # Next-event estimation: direct lighting from each light source
+                # Direct lighting via simple Lambertian + shadow ray
+                # (Using calculate_lighting with throughput * albedo would double-count
+                #  albedo on subsequent bounces, so we apply a simple NdotL model here)
+                view_dir = (-rd).normalized()
                 for l_idx in range(self.num_lights):
-                    shadow = 1.0
                     if self.lights[l_idx].type == 1:
-                        # Directional (sun)
                         l_dir  = self.lights[l_idx].pos.normalized()
-                        shadow = self.calc_hard_shadow_q0(
-                            p + n * 0.002, l_dir, 0.02, 50.0, show_refs)
+                        shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, 50.0, show_refs)
                     else:
-                        # Point light
                         l_dir  = (self.lights[l_idx].pos - p).normalized()
                         l_dist = (self.lights[l_idx].pos - p).norm()
-                        shadow = self.calc_hard_shadow_q0(
-                            p + n * 0.002, l_dir, 0.02, l_dist, show_refs)
-                    diff, spec = self.calculate_lighting(
-                        p, n, -rd, mat.color,
-                        mat.metallic, mat.roughness,
-                        self.lights[l_idx].pos, self.lights[l_idx].color,
-                        self.lights[l_idx].intensity, self.lights[l_idx].type)
-                    path_color += throughput * (diff + spec) * shadow
+                        shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, l_dist, show_refs)
+                    n_dot_l = ti.max(n.dot(l_dir), 0.0)
+                    # Diffuse Lambertian: albedo / pi * radiance * NdotL
+                    radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
+                    if self.lights[l_idx].type == 0:  # point: inverse-square falloff
+                        dist2 = ti.max((self.lights[l_idx].pos - p).norm_sqr(), 0.0001)
+                        radiance = radiance / dist2
+                    direct = (mat.color / 3.14159) * radiance * n_dot_l * shadow
+                    path_color += throughput * direct
 
                 # Russian roulette: probabilistically terminate dim paths after bounce 2
                 rr_scale = 1.0
@@ -2243,28 +2224,33 @@ class Scene:
                     rr_scale = 1.0 / rr_p
 
                 # BSDF scatter — choose new ray direction and update throughput
-                entering = rd.dot(n) < 0.0
                 if mat.alpha < 0.99:
-                    # Glass: Snell refraction, flip normal based on ray side
-                    eta     = 1.0 / mat.ior if entering else mat.ior
-                    n_local = n if entering else -n
-                    rd_new  = self.refract(rd, n_local, eta)
-                    if rd_new.norm_sqr() < 0.01:
+                    # Glass: Snell refraction.  Determine entering/exiting from
+                    # sign of rd·n (outward normal).  Use a generous offset so the
+                    # refracted ray starts well clear of the surface and doesn't
+                    # immediately re-hit it from inside.
+                    entering = rd.dot(n) < 0.0
+                    eta      = 1.0 / mat.ior if entering else mat.ior
+                    n_local  = n if entering else -n
+                    rd_new   = self.refract(rd, n_local, eta)
+                    if rd_new.norm_sqr() < 0.01:   # TIR fallback
                         rd_new = self.reflect(rd, n_local)
-                    ro = p - n_local * 0.002
+                    # Offset along the refracted direction to clear the surface
+                    ro = p + rd_new * 0.02
                     rd = rd_new
-                    throughput *= mat.color * mat.alpha + ti.Vector([1.0, 1.0, 1.0]) * (1.0 - mat.alpha)
+                    throughput *= mat.color   # glass tint only
                 elif mat.metallic > 0.5:
                     # Metal: mirror reflect with roughness perturbation
                     rd_r    = self.reflect(rd, n)
                     perturb = self._random_cosine_hemisphere(n)
                     rd      = (rd_r + perturb * mat.roughness * 0.5).normalized()
-                    ro      = p + n * 0.002
+                    ro      = p + n * 0.005
                     throughput *= mat.color
                 else:
                     # Diffuse: cosine-weighted hemisphere scatter
+                    # Weight = albedo/pi * cos / (cos/pi) = albedo — already applied
                     rd = self._random_cosine_hemisphere(n)
-                    ro = p + n * 0.002
+                    ro = p + n * 0.005
                     throughput *= mat.color
 
                 throughput *= rr_scale
@@ -2441,6 +2427,24 @@ class Scene:
 
         elif render_mode == 1:
             # ── RAY TRACE MODE ────────────────────────────────────────────────
+            # On the first switch to RT mode the kernel hasn't been compiled yet.
+            # Trigger a one-time JIT compile with a loading screen so the user
+            # sees progress rather than a silent freeze.
+            if not self._rt_compiled:
+                self.show_loading(
+                    "Compiling Ray Trace Kernel (one-time)…",
+                    progress=0.0,
+                    detail="Progressive path tracer + ACES tonemap — takes ~30-60 s"
+                )
+                self._rt_clear()
+                self.render_raytrace_sample(active_camera.pos, active_camera.target, 0)
+                self._rt_tonemap()
+                self._rt_clear()
+                self._rt_frame_count = 0
+                self._rt_compiled    = True
+                self.show_loading("Ray Trace ready!", progress=1.0)
+                return  # skip this frame — show loading screen instead
+
             # Moving camera: fast q0 preview at reduced stride.
             # Settled camera: accumulate one path-traced sample per pixel per
             # frame; image converges from noisy → photorealistic over ~600 frames
@@ -2465,14 +2469,11 @@ class Scene:
                     pstride, self.show_references[None],
                     int(self._has_settled_frame))
             else:
-                # Camera settled — accumulate path-traced samples
+                # Camera settled — accumulate path-traced samples.
+                # No separate render_visibility call needed: the RT kernel
+                # does its own sphere tracing and the G-buffer isn't used.
                 self._still_timer += dt
                 self.sync_uniforms()
-                u = self.uniforms[None]
-                self.render_visibility(
-                    active_camera.pos, active_camera.target,
-                    self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-                    1, 0, self.show_references[None])
                 self.render_raytrace_sample(
                     active_camera.pos, active_camera.target,
                     self._rt_frame_count)
