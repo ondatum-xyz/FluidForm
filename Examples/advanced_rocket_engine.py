@@ -51,8 +51,9 @@ import taichi as ti
 from fluidform.Primitives import Box, Cylinder, Helix, Pipe, RevolutionSolid
 from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.GeometryObject import Material
-from fluidform.InjectorPlate import CircularHolePattern, make_injector_plate
+from fluidform.InjectorPlate import CircularHolePattern, AxialChannelPattern, make_injector_plate
 from fluidform.EngineGeometry import EngineGeometry
+from fluidform.BuildPlate import BuildPlate
 from fluidform.MarchingCubes import MarchingCubes
 from fluidform.Printability import PrintabilityAnalyser
 
@@ -77,6 +78,8 @@ RUN_OPTIMIZER      = True        # False = use fixed default vars (faster start)
 SHOW_SENSITIVITY   = True
 THRUST             = 1000.0      # N
 EXPANSION_RATIO    = 40.0        # A_e / A*
+PRINT_TECHNOLOGY   = "FDM"       # "FDM" | "SLA" | "SLM" | "SLS"
+BUILD_DIRECTION    = [0, 1, 0]   # [0,1,0] = nozzle-exit up; [0,-1,0] = injector up
 
 EXPORT_STL         = "--no-export" not in sys.argv   # export rocket_engine_1kN.stl
 SHOW_RENDER        = "--no-render" not in sys.argv   # open the interactive viewer
@@ -258,8 +261,21 @@ print_comparison_table(_scenarios, _cmp_results, WALL_MATERIAL,
 S        = 1000.0   # m → mm scale factor
 THROAT_Y = 80.0     # world-Y of nozzle throat (mm)
 
+# ── Build plate — drives cooling-channel geometry optimisation ────────────────
+#   The engine is nominally 300 mm tall; build volume sized generously.
+build_plate = BuildPlate(
+    center          = [0.0, THROAT_Y, 0.0],
+    size            = [300.0, 400.0, 300.0],
+    build_direction = BUILD_DIRECTION,
+    technology      = PRINT_TECHNOLOGY,
+    engine_axis     = [0.0, 1.0, 0.0],
+)
+print(f"\n  Print setup     : {build_plate.summary()}")
+
 # ── Derived geometry dataclass ────────────────────────────────────────────────
-eg = EngineGeometry.from_physics(nd, DESIGN, d_ox, d_fuel, THROAT_Y=THROAT_Y)
+eg = EngineGeometry.from_physics(
+    nd, DESIGN, d_ox, d_fuel, THROAT_Y=THROAT_Y, build_plate=build_plate
+)
 
 def to_scene(profile):
     """Convert (r, z) physics profile [m] to scene (r_mm, y_mm)."""
@@ -340,19 +356,30 @@ chamber_bore = Cylinder(
 chamber_wall = chamber_outer.subtraction(chamber_bore)
 chamber_wall.material = wall_mat
 
-# Helical cooling channels
-for i in range(eg.n_channels):
-    ao   = 2.0 * math.pi * i / eg.n_channels
-    quat = ti.Vector([0.0, math.sin(ao / 2.0), 0.0, math.cos(ao / 2.0)])
-    ch   = Helix(
-        radius=eg.channel_r,
-        height=eg.chamber_h_mm * 0.88,
-        pitch=eg.channel_pitch,
-        thickness=eg.channel_tube,
-        center=ti.Vector([0.0, eg.chamber_cy, 0.0]),
-        orientation=quat,
+# Cooling channels — helical (default) or axial (build-direction fallback)
+if eg.use_axial_channels:
+    # Build direction makes helices unprintable → straight axial channels
+    axial_ch = AxialChannelPattern(
+        ring_radius    = eg.channel_r,
+        channel_radius = eg.channel_tube,
+        channel_height = eg.chamber_h_mm * 0.88,
+        n_channels     = eg.n_channels,
+        center         = ti.Vector([0.0, eg.chamber_cy, 0.0]),
     )
-    chamber_wall = chamber_wall.subtraction(ch)
+    chamber_wall = chamber_wall.subtraction(axial_ch)
+else:
+    for i in range(eg.n_channels):
+        ao   = 2.0 * math.pi * i / eg.n_channels
+        quat = ti.Vector([0.0, math.sin(ao / 2.0), 0.0, math.cos(ao / 2.0)])
+        ch   = Helix(
+            radius=eg.channel_r,
+            height=eg.chamber_h_mm * 0.88,
+            pitch=eg.channel_pitch,
+            thickness=eg.channel_tube,
+            center=ti.Vector([0.0, eg.chamber_cy, 0.0]),
+            orientation=quat,
+        )
+        chamber_wall = chamber_wall.subtraction(ch)
 
 # ── 2b. COOLANT MANIFOLD END-CAP RINGS ───────────────────────────────────────
 #   Annular grooves at the top (outlet) and bottom (inlet) of the jacket so
@@ -487,8 +514,11 @@ print(f"  Ox orifices     : {eg.n_ox} × Ø{eg.d_ox_mm:.2f} mm  "
 print(f"  Fuel orifices   : {eg.n_fuel} × Ø{eg.d_fuel_mm:.2f} mm  "
       f"(r = {eg.r_ch_mm * 0.68:.1f} mm, tilt -{IMPINGE_ANGLE:.0f}°)")
 print(f"  Impingement ht  : {h_imp:.1f} mm above plate face")
+_ch_type = "axial" if eg.use_axial_channels else f"helical α={eg.channel_pitch_angle_deg:.1f}°"
 print(f"  Cooling jacket  : OD = {eg.jacket_or * 2:.1f} mm, "
-      f"{eg.n_channels} helical channels Ø{eg.channel_tube * 2:.2f} mm")
+      f"{eg.n_channels} {_ch_type} channels Ø{eg.channel_tube * 2:.2f} mm")
+if eg.channel_adjustment_note:
+    print(f"  Channel note    : {eg.channel_adjustment_note}")
 print(f"  Manifold rings  : r = {eg.channel_r:.1f} mm, "
       f"h = {manifold_ring_h:.1f} mm (top & bottom)")
 print(f"  Nozzle channels : {n_nozzle_ch} helical, r = {nozzle_ch_r:.1f} mm")

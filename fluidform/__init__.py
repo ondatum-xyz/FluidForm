@@ -1,2 +1,3 @@
-from fluidform.InjectorPlate import CircularHolePattern, make_injector_plate
+from fluidform.InjectorPlate import CircularHolePattern, AxialChannelPattern, make_injector_plate
 from fluidform.EngineGeometry import EngineGeometry
+from fluidform.BuildPlate import BuildPlate

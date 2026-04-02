@@ -9,6 +9,11 @@ CircularHolePattern
     orifices (``tilt_deg != 0``).  Uses domain repetition (pattern_circular) for
     O(1) SDF evaluation regardless of hole count.
 
+AxialChannelPattern
+    SDF primitive: N evenly-spaced straight cylinders (along Y) on a bolt-circle.
+    Used in place of helical channels when the build direction makes helices
+    unprintable without supports.  Also O(1) via domain repetition.
+
 Functions
 ---------
 make_injector_plate(center_y, r_chamber_mm, wall_mm, d_ox_mm, n_ox,
@@ -137,6 +142,80 @@ class CircularHolePattern(Primitives):
                       + ti.Vector([ti.max(radial, 0.0), ti.max(axial, 0.0)]).norm())
 
         return result
+
+
+# ---------------------------------------------------------------------------
+# AxialChannelPattern
+# ---------------------------------------------------------------------------
+
+@ti.data_oriented
+class AxialChannelPattern(Primitives):
+    """
+    SDF for N identical straight cylindrical channels aligned along the Y-axis,
+    evenly spaced on a bolt-circle of radius ``ring_radius``.
+
+    This is used as a build-direction-aware fallback when helical cooling
+    channels cannot be made self-supporting (e.g. the engine is printed
+    perpendicular to its axis, or the build direction demands a pitch angle
+    ≥ 90°).  Axial channels are always self-supporting in any build direction
+    that has a non-zero component along the engine axis.
+
+    Like ``CircularHolePattern``, domain repetition (pattern_circular) gives
+    O(1) SDF evaluation regardless of channel count.
+
+    Parameters
+    ----------
+    ring_radius : float
+        Radial distance from Y-axis to each channel centreline (mm).
+    channel_radius : float
+        Radius of each cylindrical channel void (mm).
+    channel_height : float
+        Length of each channel along Y (mm).
+    n_channels : int
+        Number of channels.
+    center : ti.Vector
+        World-space centre of the pattern (mm).
+    orientation : ti.Vector
+        Orientation quaternion (default: identity).
+    """
+
+    def __init__(
+        self,
+        ring_radius: float,
+        channel_radius: float,
+        channel_height: float,
+        n_channels: int,
+        center=ti.Vector([0.0, 0.0, 0.0]),
+        orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+        **kwargs,
+    ):
+        super().__init__(**kwargs)
+        self.ring_radius    = float(ring_radius)
+        self.channel_radius = float(channel_radius)
+        self.channel_height = float(channel_height)
+        self.n_channels     = int(n_channels)
+        self.center         = center
+        self.orientation    = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+
+        # Fold into canonical sector (canonical channel on +X side of ring)
+        p_rep = self.pattern_circular(p_local, float(self.n_channels))
+
+        # Shift: canonical channel axis sits at (ring_radius, y, 0)
+        p_ch = ti.Vector([p_rep.x - self.ring_radius, p_rep.y, p_rep.z])
+
+        # Standard finite-cylinder SDF (axis along Y)
+        r_xz = ti.Vector([p_ch.x, p_ch.z]).norm()
+        d = ti.abs(ti.Vector([r_xz, p_ch.y])) - ti.Vector(
+            [self.channel_radius, self.channel_height * 0.5]
+        )
+        return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector(
+            [ti.max(d.x, 0.0), ti.max(d.y, 0.0)]
+        ).norm()
 
 
 # ---------------------------------------------------------------------------

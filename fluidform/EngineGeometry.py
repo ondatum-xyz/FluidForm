@@ -79,6 +79,13 @@ class EngineGeometry:
     INFL_THICK:   float = 8.0
     EXFL_THICK:   float = 8.0
 
+    # ── Build-direction adaptation ─────────────────────────────────────────────
+    build_plate:             Optional[Any] = None   # BuildPlate instance, if provided
+    use_axial_channels:      bool          = False  # True → use AxialChannelPattern
+    channel_n_turns:         float         = 1.0    # helix turns per channel
+    channel_pitch_angle_deg: float         = 0.0   # helix pitch angle from horizontal
+    channel_adjustment_note: str           = ""    # human-readable optimisation note
+
     # ── Factory ───────────────────────────────────────────────────────────────
 
     @classmethod
@@ -94,6 +101,7 @@ class EngineGeometry:
         PLATE_THICK: float = 12.0,
         INFL_THICK: float = 8.0,
         EXFL_THICK: float = 8.0,
+        build_plate=None,   # optional BuildPlate for cooling-channel optimisation
     ) -> "EngineGeometry":
         S = 1000.0   # m → mm
 
@@ -121,6 +129,26 @@ class EngineGeometry:
         chamber_cy    = THROAT_Y + z_min_mm - chamber_h_mm * 0.5
         channel_pitch = chamber_h_mm / channel_pitch_turns
         channel_tube  = min(ch_w_mm, ch_h_mm) * 0.45
+
+        # ── Build-direction cooling-channel optimisation ──────────────────────
+        use_axial_channels      = False
+        channel_n_turns         = float(channel_pitch_turns)
+        channel_pitch_angle_deg = math.degrees(
+            math.atan2(channel_pitch, 2.0 * math.pi * (r_ch_mm + wall_mm + ch_h_mm * 0.5))
+        )
+        channel_adjustment_note = ""
+
+        if build_plate is not None:
+            _bp = build_plate.optimal_channel_params(
+                channel_radius  = r_ch_mm + wall_mm + ch_h_mm * 0.5,
+                chamber_height  = chamber_h_mm,
+                n_channels      = n_ch,
+            )
+            channel_pitch           = _bp["pitch"]
+            channel_n_turns         = _bp["n_turns"]
+            channel_pitch_angle_deg = _bp["pitch_angle_deg"]
+            use_axial_channels      = _bp["use_axial"]
+            channel_adjustment_note = _bp["adjustment_note"]
 
         # Land width (circumferential gap between adjacent channel tubes)
         land_width_mm = (2.0 * math.pi * channel_r / n_ch) - (channel_tube * 2.0)
@@ -161,6 +189,11 @@ class EngineGeometry:
             inlet_tube_r=inlet_tube_r, ox_port_y=ox_port_y,
             fuel_port_y=fuel_port_y, inj_flange_r=inj_flange_r,
             INFL_THICK=INFL_THICK, EXFL_THICK=EXFL_THICK,
+            build_plate=build_plate,
+            use_axial_channels=use_axial_channels,
+            channel_n_turns=channel_n_turns,
+            channel_pitch_angle_deg=channel_pitch_angle_deg,
+            channel_adjustment_note=channel_adjustment_note,
         )
 
     # ── Printability pre-checks ───────────────────────────────────────────────
