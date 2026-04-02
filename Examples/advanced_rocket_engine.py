@@ -60,12 +60,16 @@ from fluidform.Printability import PrintabilityAnalyser
 # --- Physics -----------------------------------------------------------------
 from fluidform.Physics.combustion import PropellantThermo
 from fluidform.Physics.nozzle_design import NozzleDesign
-from fluidform.Physics.heat_transfer import WALL_MATERIALS
+from fluidform.Physics.heat_transfer import WALL_MATERIALS, BartzCorrelation
 from fluidform.Physics.pipe_hydraulics import ShowerheadInjector
 from fluidform.Physics.optimization import (
     EngineOptimizer, ETHANOL_COOLANT,
     compare_coolants, print_comparison_table, standard_n2o_ethanol_scenarios,
 )
+from fluidform.Physics.channel_cfd import (
+    HelicalChannelFlow, CoolingCircuit, ETHANOL_PROPS, CoolantProps,
+)
+from fluidform.Physics.openfoam_export import OpenFOAMExport
 
 
 # ============================================================================
@@ -82,6 +86,8 @@ PRINT_TECHNOLOGY   = "FDM"       # "FDM" | "SLA" | "SLM" | "SLS"
 BUILD_DIRECTION    = [0, 1, 0]   # [0,1,0] = nozzle-exit up; [0,-1,0] = injector up
 CHANNEL_SHAPE      = "rectangular"  # "circular" = original Helix; "rectangular" = RectangularHelix
 SPLIT_BODY         = True        # True → export Part A (nozzle) + Part B (chamber) separately
+RUN_CFD            = True        # True → run 1-D channel CFD + pressure-drop verification
+EXPORT_OPENFOAM    = True        # True → write OpenFOAM case dir for 3-D CFD validation
 
 EXPORT_STL         = "--no-export" not in sys.argv   # export rocket_engine_1kN.stl
 SHOW_RENDER        = "--no-render" not in sys.argv   # open the interactive viewer
@@ -596,6 +602,93 @@ print(f"  Inlet ports     : Ø{eg.inlet_tube_r * 2:.1f} mm  "
 print(f"  Pressure taps   : 3× Ø{TAP_DIAMETER:.1f} mm radial  "
       f"(head, half-L*, throat)")
 eg.print_feature_summary()
+
+
+# ============================================================================
+#  CHANNEL CFD — 1-D pressure-drop and heat-transfer verification
+# ============================================================================
+
+if RUN_CFD:
+    print("\n" + "=" * 64)
+    print("  Channel CFD — 1-D FVM Pressure-Drop Verification")
+    print("=" * 64)
+
+    # ── Build channel flow model from EngineGeometry ─────────────────────────
+    # Coolant is ethanol (fuel-cooled); use the total fuel mass flow.
+    mdot_coolant = mdot_fuel   # kg/s
+
+    _ch_flow = HelicalChannelFlow(
+        helix_radius    = eg.channel_r     * 1e-3,   # mm → m
+        ch_w            = eg.ch_w_mm       * 1e-3,
+        ch_h            = eg.ch_h_mm       * 1e-3,
+        pitch           = eg.channel_pitch * 1e-3,
+        n_turns         = eg.channel_n_turns,
+        n_channels      = eg.n_channels,
+        props           = ETHANOL_PROPS,
+        n_cells         = 300,
+    )
+
+    _circuit = CoolingCircuit(
+        channel         = _ch_flow,
+        manifold_radius = eg.channel_r    * 1e-3,
+        manifold_tube_r = eg.channel_tube * 1e-3,
+    )
+
+    # Bartz peak heat flux at the throat; mean channel flux ≈ 35% of peak.
+    # Gas properties for combustion products (N2O/Ethanol ~typical values).
+    _GAS_MU = 8.0e-5   # Pa·s  (dynamic viscosity at combustion conditions)
+    _GAS_PR = 0.55     # Prandtl number
+    _c_star  = nd.c_star
+    _bartz   = BartzCorrelation(
+        gas_gamma  = gas.gamma,
+        mu_gas     = _GAS_MU,
+        Pr_gas     = _GAS_PR,
+        Cp_gas     = gas.Cp,
+        c_star     = _c_star,
+        P0         = P_C,
+        r_c        = 0.382 * nd.r_throat,
+        r_throat   = nd.r_throat,
+    )
+    _q_throat = _bartz.heat_flux(local_radius=nd.r_throat, local_mach=1.0,
+                                  T0=T_c, T_wall=600.0)
+    _q_mean   = _q_throat * 0.35
+
+    print(f"\n  Bartz throat heat flux : {_q_throat / 1e6:.2f} MW/m²")
+    print(f"  Mean channel heat flux : {_q_mean / 1e6:.2f} MW/m²  (used for 1-D CFD)")
+    print(f"  Coolant                : {ETHANOL_PROPS.name}")
+    print(f"  Total coolant flow     : {mdot_coolant * 1e3:.3f} g/s  "
+          f"({eg.n_channels} channels × "
+          f"{mdot_coolant / eg.n_channels * 1e3:.4f} g/s each)")
+    print(f"  Channel path length    : {_ch_flow.path_length * 1e3:.1f} mm")
+    print(f"  D_h                    : {_ch_flow.D_h * 1e3:.3f} mm")
+
+    _T_inlet = 293.15          # 20 °C inlet temperature
+    _P_inlet = P_C * 1.25      # coolant supply pressure
+
+    _result  = _circuit.solve(total_mass_flow=mdot_coolant,
+                               T_inlet=_T_inlet, P_inlet=_P_inlet,
+                               heat_flux_profile=_q_mean)
+    _result.print_summary()
+
+    print("  Design pressure budget:")
+    _circuit.print_budget(_result, P_C)
+    _budget = _result.verify(P_C, dp_fraction_target=0.20)
+    if not _budget["ok"]:
+        print(f"  ⚠  ΔP/Pc exceeds 20% target by "
+              f"{abs(_budget['margin_kPa']):.1f} kPa — "
+              f"consider increasing n_channels or reducing channel length")
+
+    # ── OpenFOAM case export ─────────────────────────────────────────────────
+    if EXPORT_OPENFOAM:
+        print("\n  Writing OpenFOAM verification case …")
+        _of = OpenFOAMExport(
+            channel=_ch_flow, total_mass_flow=mdot_coolant,
+            T_inlet=_T_inlet, P_inlet=_P_inlet,
+            heat_flux=float(_q_throat),
+            n_cells_axial=200, n_cells_cross=10,
+        )
+        _of.write("of_channel_case")
+        print("  Run with:  cd of_channel_case && bash run.sh")
 
 
 # ============================================================================

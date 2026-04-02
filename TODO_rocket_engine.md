@@ -79,6 +79,36 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 
 ---
 
+## 8 · CFD Verification
+
+### 8.1 1-D channel flow solver (ChannelCFD)
+- [x] `fluidform/Physics/channel_cfd.py` — `HelicalChannelFlow` 1-D FVM solver:
+      - Petukhov–Filonenko friction factor (laminar/turbulent/transition)
+      - Ito (1959) / Mishra & Gupta (1979) Dean-number helical correction: `f_helix/f_straight = 1 + 0.033(log₁₀ De)⁴`
+      - Gnielinski Nusselt + Kalb & Seader (1974) helical enhancement
+      - 1-D FVM along arc length: coupled P(s) and T(s) profiles
+      - `CoolingCircuit` adds manifold minor losses (entry K=0.5, exit K=1.0, annulus)
+      - `ChannelResult.verify()` checks ΔP/Pc against 20% design target
+      - Integrated into `advanced_rocket_engine.py` after geometry build
+
+### 8.2 OpenFOAM case generator
+- [x] `fluidform/Physics/openfoam_export.py` — `OpenFOAMExport`:
+      - Writes complete `simpleFoam` (steady RANS k-ε) case for a single channel
+      - `blockMeshDict`: hex mesh, Nx²×Nz cells, rectangular cross-section
+      - Boundary conditions: inlet U/T/k/ε, outlet p, wall heat flux via `externalWallHeatFluxTemperature`
+      - `transportProperties`, `turbulenceProperties`, `controlDict`, `fvSchemes`, `fvSolution`
+      - `run.sh` + `README.txt` with cross-validation guidance
+      - `EXPORT_OPENFOAM = True` flag in example; writes to `of_channel_case/`
+
+### 8.3 Next CFD steps (pending)
+- [ ] Helical geometry in blockMesh using `m4` macro or `blockMesh` grading — replaces equivalent-straight-duct approximation
+- [ ] Compare OpenFOAM ΔP vs 1-D result; calibrate Dean correction for specific aspect ratio
+- [ ] Conjugate heat transfer: add wall solid region + Bartz gas-side BC to OpenFOAM case
+- [ ] `paraview_postprocess.py` — extract P/T profiles from OpenFOAM time-step data for comparison plots
+- [ ] Extend 1-D solver to two-phase (boiling) coolant using quality-dependent properties
+
+---
+
 ## 4 · STL Export Quality
 
 ### 4.4 STEP / BREP export investigation
@@ -157,6 +187,9 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 | 13 | 3.3 Split-body design | L | **done** |
 | 14 | 2.1 Rectangular channels (RectangularHelix) | M | **done** |
 | 15 | 5.1 Throat insert / liner | M | **done** |
-| 16 | 6.2 CI smoke test (headless STL) | M | pending |
-| 17 | 1.2 Propellant manifold volumes | M | pending |
-| 18 | 5.4 Film-cooling annulus | S | pending |
+| 16 | 8.1 ChannelCFD 1-D FVM solver | M | **done** |
+| 17 | 8.2 OpenFOAM case generator | M | **done** |
+| 18 | 6.2 CI smoke test (headless STL) | M | pending |
+| 19 | 8.3 Helical blockMesh / CHT | L | pending |
+| 20 | 1.2 Propellant manifold volumes | M | pending |
+| 21 | 5.4 Film-cooling annulus | S | pending |
