@@ -506,6 +506,31 @@ fuel_bore = Cylinder(
 )
 chamber_wall = chamber_wall.subtraction(ox_bore).subtraction(fuel_bore)
 
+# ── 7. PRESSURE-TAP INSTRUMENTATION PORTS ────────────────────────────────────
+#   Three Ø1.5 mm radial bores through the chamber wall at physics-significant
+#   axial stations: head-end (combustion stability), half-L* (Pc reference),
+#   and throat-entrance (heat-flux measurement).  Each port is a single Cylinder
+#   aligned along X (using ROT90_Z).  They are subtracted from chamber_wall only
+#   (not the jacket manifold grooves) to avoid opening the coolant circuit.
+TAP_DIAMETER   = 1.5        # mm
+tap_r          = TAP_DIAMETER * 0.5
+tap_len        = eg.jacket_or * 2.4   # spans the full jacket OD with margin
+
+_tap_stations = [
+    ("head-end",    eg.chamber_cy + eg.chamber_h_mm * 0.40),
+    ("half-L*",     eg.chamber_cy),
+    ("throat-ent",  eg.chamber_cy - eg.chamber_h_mm * 0.38),
+]
+
+for _tap_name, _tap_y in _tap_stations:
+    _tap = Cylinder(
+        radius=tap_r,
+        height=tap_len,
+        center=ti.Vector([0.0, _tap_y, 0.0]),
+        orientation=ROT90_Z,
+    )
+    chamber_wall = chamber_wall.subtraction(_tap)
+
 # ── Geometry summary ─────────────────────────────────────────────────────────
 print(f"\n  Injector plate  : Ø{eg.inj_flange_r * 2:.1f} mm disc, "
       f"t = {eg.PLATE_THICK:.0f} mm")
@@ -524,6 +549,8 @@ print(f"  Manifold rings  : r = {eg.channel_r:.1f} mm, "
 print(f"  Nozzle channels : {n_nozzle_ch} helical, r = {nozzle_ch_r:.1f} mm")
 print(f"  Inlet ports     : Ø{eg.inlet_tube_r * 2:.1f} mm  "
       f"(ox @ Y = {eg.ox_port_y:.1f}, fuel @ Y = {eg.fuel_port_y:.1f})")
+print(f"  Pressure taps   : 3× Ø{TAP_DIAMETER:.1f} mm radial  "
+      f"(head, half-L*, throat)")
 eg.print_feature_summary()
 
 
@@ -547,6 +574,20 @@ if EXPORT_STL:
     engine_ymax  = eg.exit_y + eg.EXFL_THICK + 2.0
     engine_xmax  = max(eg.exit_flange_r, eg.inj_flange_r) + 5.0
 
+    # ── Adaptive export resolution ────────────────────────────────────────────
+    #   Ensure the smallest printable feature is covered by ≥ 3 voxels.
+    #   Resolution is clamped to [128, 512] to keep export times reasonable.
+    min_feature_mm  = max(0.3, min(eg.d_ox_mm, eg.d_fuel_mm,
+                                    eg.channel_tube * 2.0, eg.land_width_mm))
+    engine_extent   = max(engine_xmax * 2.2, engine_ymax - engine_ymin)
+    target_res      = int(engine_extent / (min_feature_mm / 3.0))
+    export_res      = max(128, min(512, target_res))
+    voxel_mm        = engine_extent / export_res
+    print(f"\n  Adaptive resolution : {export_res}³ voxels")
+    print(f"  Min feature size    : {min_feature_mm:.2f} mm  "
+          f"→ {engine_extent / export_res:.2f} mm/voxel  "
+          f"({export_res / (engine_extent / min_feature_mm):.1f}× Nyquist)")
+
     export_bv = BuildVolume(
         center=[0.0, (engine_ymin + engine_ymax) * 0.5, 0.0],
         size=[engine_xmax * 2.2, (engine_ymax - engine_ymin) * 1.1,
@@ -558,7 +599,7 @@ if EXPORT_STL:
     print("\n  Exporting STL …")
     export_scene = Scene(objects=assembly, build_volume=export_bv, headless=True)
     stl_path = "rocket_engine_1kN.stl"
-    MarchingCubes.export_sdf_to_stl(export_scene, stl_path, resolution=256)
+    MarchingCubes.export_sdf_to_stl(export_scene, stl_path, resolution=export_res)
     print(f"  → {stl_path}")
 
     # Watertight validation
@@ -597,7 +638,7 @@ if EXPORT_STL:
     cutaway_scene = Scene(objects=cutaway_assembly, build_volume=export_bv,
                           headless=True)
     cut_path = "rocket_engine_1kN_cutaway.stl"
-    MarchingCubes.export_sdf_to_stl(cutaway_scene, cut_path, resolution=256)
+    MarchingCubes.export_sdf_to_stl(cutaway_scene, cut_path, resolution=export_res)
     print(f"  → {cut_path}")
 
     # ── Printability analysis ────────────────────────────────────────────────
@@ -615,13 +656,64 @@ if EXPORT_STL:
     report_down.print_summary()
 
     # Recommend the orientation with fewer overhangs
-    best = "nozzle-exit UP  (+Y)" if (report_up.overhang_fraction
-                                       <= report_down.overhang_fraction) \
-           else "nozzle-exit DOWN (−Y)"
-    worst_frac = min(report_up.overhang_fraction, report_down.overhang_fraction)
-    print(f"  → Recommended build orientation: {best}")
-    if worst_frac > 0.20:
+    if report_up.overhang_fraction <= report_down.overhang_fraction:
+        best_label  = "nozzle-exit UP  (+Y)"
+        best_dir    = [0.0,  1.0, 0.0]
+        best_report = report_up
+    else:
+        best_label  = "nozzle-exit DOWN (−Y)"
+        best_dir    = [0.0, -1.0, 0.0]
+        best_report = report_down
+
+    print(f"  → Recommended build orientation: {best_label}")
+    if best_report.overhang_fraction > 0.20:
         print("  ⚠  > 20 % overhangs in best orientation — consider SPLIT_BODY design")
+
+    # ── Support-pillar geometry ───────────────────────────────────────────────
+    #   Re-run analyse for the chosen direction so support_pillars() uses the
+    #   correct overhang voxel map, then generate minimal vertical support pillars.
+    analyser.analyse(build_direction=best_dir)
+    support_pillars = analyser.support_pillars()
+
+    if support_pillars:
+        print(f"\n  Support pillars : {len(support_pillars)} generated  "
+              f"(r = {analyser._cell[0] * 1.5:.1f} mm each)")
+
+        # Export "with supports" STL — useful for slicer pre-processing
+        supported_assembly = assembly + support_pillars
+        sup_scene  = Scene(objects=supported_assembly, build_volume=export_bv,
+                           headless=True)
+        sup_path   = "rocket_engine_1kN_supported.stl"
+        MarchingCubes.export_sdf_to_stl(sup_scene, sup_path, resolution=export_res)
+        print(f"  → {sup_path}  (assembly + auto-supports)")
+    else:
+        print("\n  Support pillars : none required — geometry is self-supporting")
+
+    # ── Multi-material STL export ─────────────────────────────────────────────
+    #   Export each sub-assembly as a separate STL file so slicers can assign
+    #   different materials (e.g. copper alloy for the chamber, stainless for
+    #   the injector plate, generic PETG for flanges in an FDM context).
+    #
+    #   Sub-assembly groups:
+    #     chamber_wall  → <material>_chamber.stl   (regen-cooled jacket)
+    #     nozzle_wall   → <material>_nozzle.stl    (convergent+divergent bell)
+    #     injector_plate→ injector_plate.stl        (stainless-steel orifice disc)
+    #     flanges       → flanges.stl               (both flanges + inlet ports)
+    print("\n  Multi-material sub-assembly export …")
+    _mat_tag = WALL_MATERIAL.lower().replace("-", "")
+
+    _sub_assemblies = [
+        (f"rocket_engine_1kN_{_mat_tag}_chamber.stl",  [chamber_wall]),
+        (f"rocket_engine_1kN_{_mat_tag}_nozzle.stl",   [nozzle_wall]),
+        ("rocket_engine_1kN_injector_plate.stl",        [injector_plate]),
+        ("rocket_engine_1kN_flanges.stl",               [inj_flange, exit_flange,
+                                                          ox_port, fuel_port]),
+    ]
+
+    for _sub_path, _sub_objs in _sub_assemblies:
+        _sub_scene = Scene(objects=_sub_objs, build_volume=export_bv, headless=True)
+        MarchingCubes.export_sdf_to_stl(_sub_scene, _sub_path, resolution=export_res)
+        print(f"  → {_sub_path}")
 
 
 # ============================================================================

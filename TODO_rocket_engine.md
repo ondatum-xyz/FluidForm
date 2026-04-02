@@ -25,21 +25,19 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 - [x] **2.4** Min wall thickness check — land-width computed; FDM/SLA thresholds printed in feature table
 - [x] **3.1** Build-direction recommendation — both ±Y orientations analysed; best reported; split-body warning if > 20 %
 - [x] **4.2** Watertight validation — `trimesh` post-export check with auto-repair fallback
-- [x] **6.3** `CircularHolePattern`, `make_injector_plate`, `EngineGeometry` exported from `fluidform/__init__.py`
+- [x] **6.3** `CircularHolePattern`, `make_injector_plate`, `EngineGeometry`, `BuildPlate`, `AxialChannelPattern` exported from `fluidform/__init__.py`
 - [x] **6.1** Unit tests — `Tests/test_injector_plate.py` (CircularHolePattern, make_injector_plate, EngineGeometry)
 - [x] **6.4** `EngineGeometry` dataclass — consolidates all derived mm-scale dimensions; `from_physics()` factory; `check_wall_thickness()` / `check_feature_sizes()` / `print_feature_summary()`
+- [x] **BuildPlate** — extends `BuildVolume` with `build_direction` vector; `optimal_channel_params()` adapts helix pitch or switches to `AxialChannelPattern`; TECHNOLOGY_PRESETS for FDM/SLA/SLM/SLS
+- [x] **AxialChannelPattern** — O(1) straight-channel SDF fallback for builds perpendicular to engine axis
+- [x] **4.1** Adaptive export resolution — min feature size → required voxel count; clamped to [128, 512]; printed before export
+- [x] **5.2** Pressure-tap instrumentation ports — 3× Ø1.5 mm radial bores at head-end, half-L*, throat-entrance
+- [x] **3.2** Support-pillar geometry — `PrintabilityAnalyser.support_pillars()` integrated; pillars added to "with supports" STL export
+- [x] **4.3** Multi-material STL export — separate STL files for nozzle wall, chamber wall, injector plate, flanges
 
 ---
 
 ## 1 · Injector Head — Geometry Improvements
-
-### 1.1 Angled (doublet / triplet) orifices
-- [x] `tilt_deg` parameter on `CircularHolePattern`; `impinge_angle_deg` on `make_injector_plate`.
-      Ox holes tilt outward, fuel holes tilt inward; impingement height printed.
-      _Next_: validate with `ShowerheadInjector.oxidiser_fuel_ratio_check()` momentum-flux ratio J.
-      momentum-flux ratio J.  
-      _Approach_: add an `orientation` quaternion to `CircularHolePattern` (or switch to a
-      `Sweep`-based slot per hole pair).
 
 ### 1.2 Separate propellant manifold volumes
 - [ ] Replace the shallow `Pipe` pocket with a proper manifold cavity:  
@@ -68,31 +66,9 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
       _Approach_: `Sweep(path_points=helix_spine, primitive=Box(w, h, 1))` for each channel.  
       _Blocker_: `Sweep` needs tested with helical paths; benchmark compile time for N_ch sweeps.
 
-### 2.2 Manifold end-caps (coolant inlet / outlet rings)
-- [x] `Pipe` annular grooves subtracted at `jacket_top_y` and `jacket_bot_y`; sized to
-      `channel_tube × 3` height and `channel_tube × 2.4` radial width.
-
-### 2.3 Extend cooling into the convergent nozzle section
-- [x] `n_nozzle_ch = N_ch // 3` helical channels subtracted from the `RevolutionSolid` nozzle
-      wall over the bottom 70 % of the convergent section.
-
-### 2.4 Minimum wall thickness enforcement
-- [x] `EngineGeometry.check_wall_thickness()` / `print_feature_summary()` computes land width
-      and checks against FDM (0.4 mm) and SLA (0.2 mm) thresholds; printed after geometry build.
-
 ---
 
 ## 3 · Nozzle Bell — Printability
-
-### 3.1 Overhang angle check on diverging section
-- [x] Both ±Y build orientations analysed; best reported; warns if > 20 % overhangs
-      remain (suggests split-body).  
-      _Next_: per-region axial breakdown (which Z range exceeds threshold).
-
-### 3.2 Support-pillar geometry
-- [ ] `PrintabilityAnalyser.support_pillars()` already returns pillar positions —
-      union those `Cylinder` pillars into the assembly so they export to STL
-      and are visible in the cutaway render.
 
 ### 3.3 Split-body design for assembly
 - [ ] For long engines (length > 150 mm) the assembly may exceed typical build volumes.  
@@ -104,23 +80,6 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 ---
 
 ## 4 · STL Export Quality
-
-### 4.1 Adaptive export resolution
-- [ ] At 256³ the smallest features (orifice Ø < 0.5 mm, channel Ø < 0.4 mm)
-      may alias.  
-      _Approach_: compute `required_voxels = engine_bbox / min_feature_size`; clamp
-      to `[128, 512]` and print recommended vs used resolution.
-
-### 4.2 Watertight mesh validation
-- [x] `trimesh.is_watertight` check after export; `fix_normals` + `fill_holes` auto-repair;
-      triangle/vertex counts printed.
-
-### 4.3 Multi-material export
-- [ ] Export chamber wall and injector plate as **separate STL files** so the
-      slicer can assign different materials (e.g. copper alloy filament for wall,
-      stainless for injector plate).  
-      _Approach_: call `MarchingCubes.export_sdf_to_stl` once per sub-assembly
-      using `headless=True` scenes containing only that part.
 
 ### 4.4 STEP / BREP export investigation
 - [ ] For downstream CAD integration, investigate exporting via `cadquery` or
@@ -135,12 +94,6 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 - [ ] High-conductivity throat liner (e.g. Tungsten, C/C composite) sized by
       Bartz peak flux.  Geometry: a separate `RevolutionSolid` at the throat
       section with a distinct material colour in the render.
-
-### 5.2 Pressure-tap ports
-- [ ] Add N instrumentation ports (Ø 1–2 mm) along the chamber wall at physics
-      design points: chamber head-end, 0.5× L*, throat.  
-      _Approach_: `CircularHolePattern(n_holes=1, ...)` offset to each axial station,
-      subtracted radially through the jacket wall.
 
 ### 5.3 Feed-line hydraulic sizing
 - [ ] Use `PipeLine` to size the ox and fuel feed lines end-to-end:
@@ -157,24 +110,10 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 
 ## 6 · Code Quality & Tests
 
-### 6.1 Unit tests for `InjectorPlate.py`
-- [x] `Tests/test_injector_plate.py` covers: straight SDF sign/value, N-fold repetition,
-      tilted hole entry, tilt_sin/cos precompute, make_injector_plate returns + h_imp formula,
-      plate centre inside (igniter bore), outer rim solid, zero-angle smoke test, EngineGeometry
-      wall-check thresholds, feature-size flags.
-
 ### 6.2 Export smoke test
 - [ ] CI test: run `advanced_rocket_engine.py --no-render` in headless mode and
       assert that `rocket_engine_1kN.stl` is created and has `> 0` triangles.
       _Requires headless Taichi GPU in CI — pending environment setup._
-
-### 6.3 Expose `make_injector_plate` in `fluidform/__init__.py`
-- [x] `CircularHolePattern`, `make_injector_plate`, `EngineGeometry` now exported from
-      `fluidform/__init__.py`.
-
-### 6.4 Parameter dataclass
-- [x] `fluidform/EngineGeometry.py` — `EngineGeometry` dataclass with `from_physics()` factory,
-      `check_wall_thickness()`, `check_feature_sizes()`, `print_feature_summary()`.
 
 ---
 
@@ -210,11 +149,12 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 | 5 | 1.1 Angled orifice doublets | M | **done** |
 | 6 | 2.3 Nozzle cooling channels | M | **done** |
 | 7 | 6.1–6.4 Tests, API, dataclass | M | **done** |
-| 8 | 2.1 Rectangular channels (Sweep) | M | pending |
-| 9 | 6.2 CI smoke test (headless STL) | M | pending |
-| 10 | 3.2 Support-pillar geometry | M | pending |
-| 11 | 3.3 Split-body design | L | pending |
-| 12 | 4.1 Adaptive export resolution | S | pending |
-| 13 | 4.3 Multi-material STL | L | pending |
-| 14 | 5.1 Throat insert / liner | M | pending |
-| 15 | 5.2 Pressure-tap ports | S | pending |
+| 8 | BuildPlate + AxialChannelPattern | M | **done** |
+| 9 | 4.1 Adaptive export resolution | S | **done** |
+| 10 | 5.2 Pressure-tap ports | S | **done** |
+| 11 | 3.2 Support-pillar geometry | M | **done** |
+| 12 | 4.3 Multi-material STL | M | **done** |
+| 13 | 3.3 Split-body design | L | pending |
+| 14 | 2.1 Rectangular channels (Sweep) | M | pending |
+| 15 | 5.1 Throat insert / liner | M | pending |
+| 16 | 6.2 CI smoke test (headless STL) | M | pending |
