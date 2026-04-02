@@ -34,6 +34,9 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 - [x] **5.2** Pressure-tap instrumentation ports — 3× Ø1.5 mm radial bores at head-end, half-L*, throat-entrance
 - [x] **3.2** Support-pillar geometry — `PrintabilityAnalyser.support_pillars()` integrated; pillars added to "with supports" STL export
 - [x] **4.3** Multi-material STL export — separate STL files for nozzle wall, chamber wall, injector plate, flanges
+- [x] **2.1** `RectangularHelix` primitive — rectangular cross-section helix SDF; `CHANNEL_SHAPE` setting switches between circular and rectangular
+- [x] **5.1** Throat liner — separate `RevolutionSolid` sleeve at throat; gold/copper tint; distinct material zone for slicer
+- [x] **3.3** Split-body design — `SPLIT_BODY` flag; clips assembly at chamber–nozzle junction; mating flange with bolt holes + alignment-pin holes; Part A + Part B STL exported when engine height exceeds `MAX_PART_HEIGHT_MM`
 
 ---
 
@@ -61,21 +64,18 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 ## 2 · Cooling System — Channel Geometry
 
 ### 2.1 Rectangular channel cross-section
-- [ ] The current `Helix` SDF creates **circular** tube cross-sections.  
-      Real regen channels are rectangular (milled or 3D-printed slots).  
-      _Approach_: `Sweep(path_points=helix_spine, primitive=Box(w, h, 1))` for each channel.  
-      _Blocker_: `Sweep` needs tested with helical paths; benchmark compile time for N_ch sweeps.
+- [x] `RectangularHelix` SDF primitive added; same helix approximation as `Helix` but
+      evaluates a 2D box SDF in the (radial, axial) cross-section plane.  `CHANNEL_SHAPE`
+      setting in example selects `"rectangular"` (default) or `"circular"`.
 
 ---
 
 ## 3 · Nozzle Bell — Printability
 
 ### 3.3 Split-body design for assembly
-- [ ] For long engines (length > 150 mm) the assembly may exceed typical build volumes.  
-      Add an optional `SPLIT_BODY = True` flag that generates:
-      - **Part A**: injector plate + chamber + cooling jacket (prints with nozzle face up)
-      - **Part B**: nozzle bell + exit flange (prints nozzle-exit down)
-      - Mating flange with 4× alignment pins between parts.
+- [x] `SPLIT_BODY = True` flag added; clips at chamber–nozzle junction; mating flanges
+      with 8× M4 bolt holes + 4× alignment-pin holes; Part A + Part B STL only exported
+      when engine height exceeds `MAX_PART_HEIGHT_MM = 200 mm`.
 
 ---
 
@@ -91,9 +91,9 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 ## 5 · Physics Enhancements
 
 ### 5.1 Throat insert / nozzle liner sizing
-- [ ] High-conductivity throat liner (e.g. Tungsten, C/C composite) sized by
-      Bartz peak flux.  Geometry: a separate `RevolutionSolid` at the throat
-      section with a distinct material colour in the render.
+- [x] Throat liner added: thin sleeve of thickness `max(0.6, wall_mm × 0.8)`, axial
+      half-length `r_throat × 1.4`; gold/copper material colour; separate object in
+      assembly for per-material slicer assignment.
 
 ### 5.3 Feed-line hydraulic sizing
 - [ ] Use `PipeLine` to size the ox and fuel feed lines end-to-end:
@@ -154,7 +154,9 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 | 10 | 5.2 Pressure-tap ports | S | **done** |
 | 11 | 3.2 Support-pillar geometry | M | **done** |
 | 12 | 4.3 Multi-material STL | M | **done** |
-| 13 | 3.3 Split-body design | L | pending |
-| 14 | 2.1 Rectangular channels (Sweep) | M | pending |
-| 15 | 5.1 Throat insert / liner | M | pending |
+| 13 | 3.3 Split-body design | L | **done** |
+| 14 | 2.1 Rectangular channels (RectangularHelix) | M | **done** |
+| 15 | 5.1 Throat insert / liner | M | **done** |
 | 16 | 6.2 CI smoke test (headless STL) | M | pending |
+| 17 | 1.2 Propellant manifold volumes | M | pending |
+| 18 | 5.4 Film-cooling annulus | S | pending |

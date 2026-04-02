@@ -48,7 +48,7 @@ import sys
 import taichi as ti
 
 # --- FluidForm ---------------------------------------------------------------
-from fluidform.Primitives import Box, Cylinder, Helix, Pipe, RevolutionSolid
+from fluidform.Primitives import Box, Cylinder, Helix, RectangularHelix, Pipe, RevolutionSolid
 from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.GeometryObject import Material
 from fluidform.InjectorPlate import CircularHolePattern, AxialChannelPattern, make_injector_plate
@@ -80,6 +80,8 @@ THRUST             = 1000.0      # N
 EXPANSION_RATIO    = 40.0        # A_e / A*
 PRINT_TECHNOLOGY   = "FDM"       # "FDM" | "SLA" | "SLM" | "SLS"
 BUILD_DIRECTION    = [0, 1, 0]   # [0,1,0] = nozzle-exit up; [0,-1,0] = injector up
+CHANNEL_SHAPE      = "rectangular"  # "circular" = original Helix; "rectangular" = RectangularHelix
+SPLIT_BODY         = True        # True → export Part A (nozzle) + Part B (chamber) separately
 
 EXPORT_STL         = "--no-export" not in sys.argv   # export rocket_engine_1kN.stl
 SHOW_RENDER        = "--no-render" not in sys.argv   # open the interactive viewer
@@ -334,6 +336,36 @@ for i in range(n_nozzle_ch):
 
 nozzle_wall.material = wall_mat
 
+# ── 1c. THROAT LINER ──────────────────────────────────────────────────────────
+#   A high-conductivity insert seated at the throat to absorb the peak Bartz
+#   heat flux.  Sized as a thin sleeve: liner_t_mm on the hot-gas side only.
+#   The liner extends ±liner_half_h mm from the throat (THROAT_Y).
+#   It is a separate geometry object so slicers can assign a different material
+#   (e.g. copper alloy in a metal AM context).
+#
+#   Outer radius = r_throat_mm (mates with nozzle-wall bore)
+#   Inner radius = r_throat_mm − liner_t_mm (exposed to hot gas)
+liner_t_mm    = max(0.6, eg.wall_mm * 0.8)          # liner wall thickness
+liner_half_h  = eg.r_throat_mm * 1.4                # axial half-length
+liner_mat     = Material(
+    color     = ti.Vector([0.85, 0.72, 0.35]),       # gold/copper tint
+    roughness = 0.08,
+    metallic  = 1.0,
+)
+
+throat_liner_outer = Cylinder(
+    radius = eg.r_throat_mm,
+    height = liner_half_h * 2.0,
+    center = ti.Vector([0.0, THROAT_Y, 0.0]),
+)
+throat_liner_bore = Cylinder(
+    radius = eg.r_throat_mm - liner_t_mm,
+    height = liner_half_h * 2.0 + 2.0,
+    center = ti.Vector([0.0, THROAT_Y, 0.0]),
+)
+throat_liner = throat_liner_outer.subtraction(throat_liner_bore)
+throat_liner.material = liner_mat
+
 # ── 2. REGENERATIVELY COOLED CHAMBER WALL ────────────────────────────────────
 #   Thick-walled Cylinder with helical channels subtracted from the jacket.
 #
@@ -357,6 +389,7 @@ chamber_wall = chamber_outer.subtraction(chamber_bore)
 chamber_wall.material = wall_mat
 
 # Cooling channels — helical (default) or axial (build-direction fallback)
+# CHANNEL_SHAPE selects circular (Helix) or rectangular (RectangularHelix) cross-section.
 if eg.use_axial_channels:
     # Build direction makes helices unprintable → straight axial channels
     axial_ch = AxialChannelPattern(
@@ -371,14 +404,25 @@ else:
     for i in range(eg.n_channels):
         ao   = 2.0 * math.pi * i / eg.n_channels
         quat = ti.Vector([0.0, math.sin(ao / 2.0), 0.0, math.cos(ao / 2.0)])
-        ch   = Helix(
-            radius=eg.channel_r,
-            height=eg.chamber_h_mm * 0.88,
-            pitch=eg.channel_pitch,
-            thickness=eg.channel_tube,
-            center=ti.Vector([0.0, eg.chamber_cy, 0.0]),
-            orientation=quat,
-        )
+        if CHANNEL_SHAPE == "rectangular":
+            ch = RectangularHelix(
+                radius    = eg.channel_r,
+                height    = eg.chamber_h_mm * 0.88,
+                pitch     = eg.channel_pitch,
+                ch_radial = eg.ch_h_mm * 0.5,   # full radial depth, halved for SDF
+                ch_axial  = eg.ch_w_mm * 0.5,   # full tangential width, halved for SDF
+                center    = ti.Vector([0.0, eg.chamber_cy, 0.0]),
+                orientation = quat,
+            )
+        else:
+            ch = Helix(
+                radius    = eg.channel_r,
+                height    = eg.chamber_h_mm * 0.88,
+                pitch     = eg.channel_pitch,
+                thickness = eg.channel_tube,
+                center    = ti.Vector([0.0, eg.chamber_cy, 0.0]),
+                orientation = quat,
+            )
         chamber_wall = chamber_wall.subtraction(ch)
 
 # ── 2b. COOLANT MANIFOLD END-CAP RINGS ───────────────────────────────────────
@@ -561,6 +605,7 @@ eg.print_feature_summary()
 # Full assembly
 assembly = [
     nozzle_wall,
+    throat_liner,
     chamber_wall,
     injector_plate,
     inj_flange,
@@ -714,6 +759,111 @@ if EXPORT_STL:
         _sub_scene = Scene(objects=_sub_objs, build_volume=export_bv, headless=True)
         MarchingCubes.export_sdf_to_stl(_sub_scene, _sub_path, resolution=export_res)
         print(f"  → {_sub_path}")
+
+    # ── Split-body design ─────────────────────────────────────────────────────
+    #   When SPLIT_BODY is True and the engine exceeds MAX_PART_HEIGHT_MM, the
+    #   assembly is cut at the chamber–nozzle junction (just above the throat)
+    #   into two parts that fit in a standard build volume:
+    #
+    #   Part A (nozzle bell):  everything above split_y — prints nozzle-exit down
+    #   Part B (chamber body): everything at or below split_y — prints injector up
+    #
+    #   A pair of mating flange rings with alignment-pin holes is added at the
+    #   split face so the parts can be bolted together after printing.
+    MAX_PART_HEIGHT_MM = 200.0   # threshold: split only if engine is taller
+    engine_height = engine_ymax - engine_ymin
+
+    if SPLIT_BODY and engine_height > MAX_PART_HEIGHT_MM:
+        # Split just above the throat — the natural structural division
+        split_y  = THROAT_Y + eg.z_min_mm * 0.05   # 5 % above convergent start
+        half_dim = max(engine_xmax, 200.0) * 1.5
+
+        # Clip boxes: "above" selects Part A, "below" selects Part B
+        above_box = Box(
+            center = ti.Vector([0.0, split_y + half_dim, 0.0]),
+            bounds = ti.Vector([half_dim * 2, half_dim, half_dim * 2]),
+        )
+        below_box = Box(
+            center = ti.Vector([0.0, split_y - half_dim, 0.0]),
+            bounds = ti.Vector([half_dim * 2, half_dim, half_dim * 2]),
+        )
+
+        # Mating flange ring added to both parts at the split face
+        split_flange_r = eg.jacket_or + 6.0
+        split_flange_h = 8.0
+        _pin_r         = 1.5   # alignment-pin hole radius
+
+        def _make_split_flange(face_y, above: bool):
+            cy = face_y + (split_flange_h * 0.5 if above else -split_flange_h * 0.5)
+            fl = Cylinder(radius=split_flange_r, height=split_flange_h,
+                          center=ti.Vector([0.0, cy, 0.0]))
+            fl = fl.subtraction(Cylinder(
+                radius=eg.r_ch_mm - 0.1, height=split_flange_h + 2.0,
+                center=ti.Vector([0.0, cy, 0.0]),
+            ))
+            fl = fl.subtraction(CircularHolePattern(
+                ring_radius=split_flange_r * 0.84, hole_radius=2.2,
+                hole_height=split_flange_h + 2.0, n_holes=8,
+                center=ti.Vector([0.0, cy, 0.0]),
+            ))
+            # Alignment pin holes (offset 22.5° from bolt holes)
+            fl = fl.subtraction(CircularHolePattern(
+                ring_radius=split_flange_r * 0.84, hole_radius=_pin_r,
+                hole_height=split_flange_h + 2.0, n_holes=4,
+                tilt_deg=0.0,
+                center=ti.Vector([0.0, cy, 0.0]),
+                orientation=ti.Vector([0.0, math.sin(math.pi / 16),
+                                       0.0, math.cos(math.pi / 16)]),
+            ))
+            fl.material = flange_mat
+            return fl
+
+        flange_A = _make_split_flange(split_y, above=True)
+        flange_B = _make_split_flange(split_y, above=False)
+
+        # Build Part A and Part B by intersecting each assembly object
+        part_a_objs = [flange_A]
+        part_b_objs = [flange_B]
+        for obj in assembly:
+            a = obj.intersection(above_box)
+            a.material = obj.material
+            part_a_objs.append(a)
+            b = obj.intersection(below_box)
+            b.material = obj.material
+            part_b_objs.append(b)
+
+        # Part A build volume (nozzle bell half)
+        a_height = engine_ymax - split_y
+        bv_a = BuildVolume(
+            center=[0.0, split_y + a_height * 0.5, 0.0],
+            size=[engine_xmax * 2.2, a_height * 1.1, engine_xmax * 2.2],
+            shape="box",
+        )
+        # Part B build volume (chamber half)
+        b_height = split_y - engine_ymin
+        bv_b = BuildVolume(
+            center=[0.0, engine_ymin + b_height * 0.5, 0.0],
+            size=[engine_xmax * 2.2, b_height * 1.1, engine_xmax * 2.2],
+            shape="box",
+        )
+
+        print(f"\n  Split-body export  (engine height {engine_height:.0f} mm "
+              f"> {MAX_PART_HEIGHT_MM:.0f} mm threshold)")
+        print(f"  Split plane        Y = {split_y:.1f} mm")
+        print(f"  Part A height      {a_height:.0f} mm  (nozzle bell)")
+        print(f"  Part B height      {b_height:.0f} mm  (chamber body)")
+
+        sc_a = Scene(objects=part_a_objs, build_volume=bv_a, headless=True)
+        sc_b = Scene(objects=part_b_objs, build_volume=bv_b, headless=True)
+        path_a = "rocket_engine_1kN_partA_nozzle.stl"
+        path_b = "rocket_engine_1kN_partB_chamber.stl"
+        MarchingCubes.export_sdf_to_stl(sc_a, path_a, resolution=export_res)
+        print(f"  → {path_a}")
+        MarchingCubes.export_sdf_to_stl(sc_b, path_b, resolution=export_res)
+        print(f"  → {path_b}")
+    elif SPLIT_BODY:
+        print(f"\n  Split-body: engine height {engine_height:.0f} mm ≤ "
+              f"{MAX_PART_HEIGHT_MM:.0f} mm — no split needed")
 
 
 # ============================================================================

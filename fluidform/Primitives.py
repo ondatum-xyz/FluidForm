@@ -173,8 +173,83 @@ class Helix(Primitives):
         
         y_dist = p_local.y - (angle + k * 2.0 * math.pi) * self.pitch / (2.0 * math.pi)
         d_helix = ti.Vector([len_xz - self.radius, y_dist]).norm() - self.thickness
-        
+
         return ti.max(d_helix, d_clip)
+
+
+@ti.data_oriented
+class RectangularHelix(Primitives):
+    """
+    Helical channel with a **rectangular** cross-section.
+
+    Uses the same single-turn helix distance approximation as ``Helix``, but
+    evaluates a 2D box SDF in the (radial, axial) cross-section plane instead
+    of a circle.  This produces channels whose cross-section is ``ch_radial``
+    wide in the radial direction and ``ch_axial`` tall in the helix-tangent
+    axial direction — matching real milled or 3D-printed regen slots.
+
+    Parameters
+    ----------
+    radius : float
+        Helix centreline radius (mm).
+    height : float
+        Total axial extent of the helix (mm).
+    pitch : float
+        Axial distance per full revolution (mm).
+    ch_radial : float
+        Channel half-width in the radial direction (mm).  Corresponds to
+        half of ``channel_height_mm`` from the physics design.
+    ch_axial : float
+        Channel half-height in the tangential/axial direction (mm).
+        Corresponds to half of ``channel_width_mm`` from the physics design.
+    center, orientation
+        World-space position and quaternion orientation.
+    """
+
+    def __init__(
+        self,
+        radius: float,
+        height: float,
+        pitch: float,
+        ch_radial: float,
+        ch_axial: float,
+        center=ti.Vector([0.0, 0.0, 0.0]),
+        orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+        **kwargs,
+    ):
+        super().__init__(**kwargs)
+        self.radius    = float(radius)
+        self.height    = float(height)
+        self.pitch     = float(pitch)
+        self.ch_radial = float(ch_radial)
+        self.ch_axial  = float(ch_axial)
+        self.center    = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+
+        # Height clip
+        d_clip = ti.abs(p_local.y) - self.height * 0.5
+
+        # Helix distance approximation (same as Helix)
+        angle   = ti.atan2(p_local.z, p_local.x)
+        len_xz  = ti.Vector([p_local.x, p_local.z]).norm()
+
+        val    = p_local.y / self.pitch - angle / (2.0 * math.pi)
+        k      = ti.floor(val + 0.5)
+        y_dist = p_local.y - (angle + k * 2.0 * math.pi) * self.pitch / (2.0 * math.pi)
+
+        # Rectangular cross-section SDF in (radial offset, axial offset) space
+        d2 = ti.abs(ti.Vector([len_xz - self.radius, y_dist])) \
+             - ti.Vector([self.ch_radial, self.ch_axial])
+        d_rect = (ti.min(ti.max(d2.x, d2.y), 0.0)
+                  + ti.Vector([ti.max(d2.x, 0.0), ti.max(d2.y, 0.0)]).norm())
+
+        return ti.max(d_rect, d_clip)
+
 
 @ti.data_oriented
 class Pyramid(Primitives):
