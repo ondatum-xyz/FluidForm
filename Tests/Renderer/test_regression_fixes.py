@@ -4,14 +4,14 @@ test_regression_fixes.py — Regression tests for bugs fixed in the rendering mo
 
 Specifically verifies that the following issues do NOT recur:
 
-  1.  Default render mode is Cartoon (0), not Ray Trace (1)   [startup blocking fix]
+  1.  Default render mode is Standard (0), not Ray Trace (1)   [startup blocking fix]
   2.  _rt_compiled is False immediately after init             [lazy-compile fix]
   3.  precompile() returns a dict without 'raytrace_s' key    [RT not compiled at startup]
-  4.  Cartoon mode renders the build-plate floor               [floor/bbox overlay fix]
+  4.  Standard mode renders the build-plate floor               [floor/bbox overlay fix]
   5.  RT mode renders the build-plate floor via get_background [floor miss-ray fix]
   6.  RT primary rays start at AABB boundary — no step-budget
       exhaustion stripes on complex geometry                   [AABB start fix]
-  7.  Changing wf_edge_color has no effect in Cartoon mode     [edge-detect removed fix]
+  7.  Changing wf_edge_color has no effect in Standard mode     [edge-detect removed fix]
   8.  Glass sphere transmits light in RT mode                  [glass offset fix]
   9.  LOD stepping removed — no forced step-size floor in RT   [banding fix]
  10.  set_render_mode resets _rt_compiled only to False         [state machine fix]
@@ -120,12 +120,12 @@ def _ct():
     return ti.Vector(list(CAM_TARGET))
 
 
-def _run_cartoon(scene: Scene) -> np.ndarray:
+def _run_standard(scene: Scene) -> np.ndarray:
     scene.sync_uniforms()
     u = scene.uniforms[None]
     scene.render_visibility(_cp(), _ct(), 1, int(u.has_bv),
                             u.bv_center, u.bv_bounds, 1, 0, 1)
-    scene.render_wireframe(_cp(), _ct())
+    scene.render_standard(_cp(), _ct())
     return scene.pixels.to_numpy()
 
 
@@ -142,12 +142,12 @@ def _run_rt(scene: Scene, n: int = 5) -> np.ndarray:
 
 # ── Regression tests ──────────────────────────────────────────────────────────
 
-def test_default_mode_is_cartoon():
-    """render_mode must default to 0 (Cartoon) so the app shows immediately."""
-    print("\n[test_default_mode_is_cartoon]")
+def test_default_mode_is_standard():
+    """render_mode must default to 0 (Standard) so the app shows immediately."""
+    print("\n[test_default_mode_is_standard]")
     scene = _make_scene([Sphere(radius=3.0, center=[0, 0, 0], **_mat())])
     _assert(scene.render_mode[None] == 0,
-            "render_mode default is 0 (Cartoon)",
+            "render_mode default is 0 (Standard)",
             f"got {scene.render_mode[None]}")
 
 
@@ -162,7 +162,7 @@ def test_rt_not_compiled_after_init():
 
 def test_precompile_no_raytrace_step():
     """
-    precompile() must return a dict with 'visibility_s' and 'cartoon_s' but
+    precompile() must return a dict with 'visibility_s' and 'standard_s' but
     NOT 'raytrace_s' — the RT kernel is no longer compiled at startup.
     """
     print("\n[test_precompile_no_raytrace_step]")
@@ -170,7 +170,7 @@ def test_precompile_no_raytrace_step():
     result = scene.precompile()
     _assert(isinstance(result, dict), "precompile() returns a dict")
     _assert("visibility_s" in result, "precompile dict contains 'visibility_s'")
-    _assert("cartoon_s" in result, "precompile dict contains 'cartoon_s'")
+    _assert("standard_s" in result, "precompile dict contains 'standard_s'")
     _assert("raytrace_s" not in result,
             "precompile dict does NOT contain 'raytrace_s' (RT not compiled at startup)",
             f"unexpected keys: {list(result.keys())}")
@@ -178,36 +178,36 @@ def test_precompile_no_raytrace_step():
             "_rt_compiled still False after precompile()")
 
 
-def test_wf_edge_color_has_no_effect_in_cartoon():
+def test_wf_edge_color_has_no_effect_in_standard():
     """
-    Cartoon mode uses cel-shading only — wf_edge_color should have no
+    Standard mode uses cel-shading only — wf_edge_color should have no
     measurable effect on rendered output (edge detection was removed).
     """
-    print("\n[test_wf_edge_color_has_no_effect_in_cartoon]")
+    print("\n[test_wf_edge_color_has_no_effect_in_standard]")
     sphere = Sphere(radius=5.0, center=[0, 0, 0],
                     **_mat(color=(0.8, 0.4, 0.1)))
     scene = _make_scene([sphere])
 
     # Render with dark edge color
     scene.wf_edge_color[None] = ti.Vector([0.0, 0.0, 0.0])
-    pixels_dark = _run_cartoon(scene)
+    pixels_dark = _run_standard(scene)
 
     # Render with bright edge color
     scene.wf_edge_color[None] = ti.Vector([1.0, 1.0, 1.0])
-    pixels_bright = _run_cartoon(scene)
+    pixels_bright = _run_standard(scene)
 
     diff = float(np.abs(pixels_dark - pixels_bright).max())
     _assert(diff < 0.01,
-            "wf_edge_color change produces no output difference in cartoon mode",
+            "wf_edge_color change produces no output difference in standard mode",
             f"max pixel diff={diff:.4f} (expected <0.01)")
 
 
-def test_cartoon_floor_with_build_volume():
+def test_standard_floor_with_build_volume():
     """
-    With a build volume and show_floor=True, cartoon mode must render the
+    With a build volume and show_floor=True, standard mode must render the
     build plate — the render_overlays fix ensures floor/bbox appear.
     """
-    print("\n[test_cartoon_floor_with_build_volume]")
+    print("\n[test_standard_floor_with_build_volume]")
     try:
         bv = BuildVolume(center=[0, 0, 0], size=[20, 20, 20])
     except Exception:
@@ -220,7 +220,7 @@ def test_cartoon_floor_with_build_volume():
     scene.show_floor = True
     scene.show_bbox  = False
 
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
 
     # The floor is a flat plane at the bottom of the build volume.
     # Check the bottom quarter of the image: it should NOT be pure background.
@@ -229,10 +229,10 @@ def test_cartoon_floor_with_build_volume():
     # Mean absolute deviation from background colour across bottom strip
     mad = float(np.abs(bottom_quarter.mean(axis=(0, 1)) - bg_np).mean())
     _assert(mad > 0.02,
-            "floor/build plate visible in cartoon mode (bottom strip differs from bg)",
+            "floor/build plate visible in standard mode (bottom strip differs from bg)",
             f"MAD from bg={mad:.4f} (expected >0.02)")
 
-    _save_png(pixels, "regression_cartoon_floor.png")
+    _save_png(pixels, "regression_standard_floor.png")
 
 
 def test_rt_floor_visible():
@@ -367,13 +367,13 @@ def test_rt_compiled_flag_lifecycle():
             "_rt_compiled stays True after mode toggle (kernel cache retained)")
 
 
-def test_rt_accum_not_zeroed_by_mode_switch_to_cartoon():
+def test_rt_accum_not_zeroed_by_mode_switch_to_standard():
     """
-    Switching to Cartoon and back to RT correctly resets rt_frame_count
+    Switching to Standard and back to RT correctly resets rt_frame_count
     and _accum_count but does NOT corrupt rt_accum prematurely
     (the next clear happens inside render() on mode switch).
     """
-    print("\n[test_rt_accum_not_zeroed_by_mode_switch_to_cartoon]")
+    print("\n[test_rt_accum_not_zeroed_by_mode_switch_to_standard]")
     sphere = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
     scene  = _make_scene([sphere])
 
@@ -381,7 +381,7 @@ def test_rt_accum_not_zeroed_by_mode_switch_to_cartoon():
     _run_rt(scene, n=3)
     count_before = int(scene.rt_sample_count.to_numpy().mean())
 
-    # Switch to Cartoon — should reset Python-side counters
+    # Switch to Standard — should reset Python-side counters
     scene.set_render_mode(0)
     _assert(scene._rt_frame_count == 0,
             "set_render_mode(0) resets _rt_frame_count to 0")
@@ -394,30 +394,30 @@ def test_rt_accum_not_zeroed_by_mode_switch_to_cartoon():
             "set_render_mode(1) resets _rt_frame_count to 0")
 
 
-def test_cartoon_is_deterministic():
+def test_standard_is_deterministic():
     """
-    Two consecutive cartoon renders of the same scene must produce
+    Two consecutive standard renders of the same scene must produce
     bit-identical pixel buffers (no temporal noise, no random sampling).
     """
-    print("\n[test_cartoon_is_deterministic]")
+    print("\n[test_standard_is_deterministic]")
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.5, 0.7, 0.9)))
     scene  = _make_scene([sphere])
 
-    px1 = _run_cartoon(scene)
-    px2 = _run_cartoon(scene)
+    px1 = _run_standard(scene)
+    px2 = _run_standard(scene)
 
     max_diff = float(np.abs(px1 - px2).max())
     _assert(max_diff == 0.0,
-            "cartoon renders are bitwise identical",
+            "standard renders are bitwise identical",
             f"max diff={max_diff}")
 
 
-def test_cartoon_pixel_range():
-    """All cartoon pixel values must be in [0, 1]."""
-    print("\n[test_cartoon_pixel_range]")
+def test_standard_pixel_range():
+    """All standard pixel values must be in [0, 1]."""
+    print("\n[test_standard_pixel_range]")
     sphere = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
     scene  = _make_scene([sphere])
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
 
     bad_high = int(np.sum(pixels > 1.0 + 1e-4))
     bad_low  = int(np.sum(pixels < 0.0 - 1e-4))
@@ -425,15 +425,15 @@ def test_cartoon_pixel_range():
     _assert(bad_low  == 0, "no pixels < 0.0", f"{bad_low} violations")
 
 
-def test_cartoon_no_nan_inf():
-    """Cartoon pixel buffer must contain only finite values."""
-    print("\n[test_cartoon_no_nan_inf]")
+def test_standard_no_nan_inf():
+    """Standard pixel buffer must contain only finite values."""
+    print("\n[test_standard_no_nan_inf]")
     sphere = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
     scene  = _make_scene([sphere])
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
 
     n_bad = int(np.sum(~np.isfinite(pixels)))
-    _assert(n_bad == 0, "no NaN/Inf in cartoon pixel buffer",
+    _assert(n_bad == 0, "no NaN/Inf in standard pixel buffer",
             f"found {n_bad} bad values")
 
 
@@ -445,19 +445,19 @@ def main() -> int:
     print(f"Output directory: {OUT_DIR}")
     print("=" * 64)
 
-    test_default_mode_is_cartoon()
+    test_default_mode_is_standard()
     test_rt_not_compiled_after_init()
     test_precompile_no_raytrace_step()
-    test_wf_edge_color_has_no_effect_in_cartoon()
-    test_cartoon_floor_with_build_volume()
+    test_wf_edge_color_has_no_effect_in_standard()
+    test_standard_floor_with_build_volume()
     test_rt_floor_visible()
     test_rt_no_step_budget_banding()
     test_glass_transmits_background_in_rt()
     test_rt_compiled_flag_lifecycle()
-    test_rt_accum_not_zeroed_by_mode_switch_to_cartoon()
-    test_cartoon_is_deterministic()
-    test_cartoon_pixel_range()
-    test_cartoon_no_nan_inf()
+    test_rt_accum_not_zeroed_by_mode_switch_to_standard()
+    test_standard_is_deterministic()
+    test_standard_pixel_range()
+    test_standard_no_nan_inf()
 
     print()
     print("─" * 64)

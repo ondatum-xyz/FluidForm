@@ -128,6 +128,10 @@ PERFORMANCE SPRINT  (priority: launch fast, feel snappy)
 HIGH PRIORITY
 --------------------------------------------------------------------------------
 
+Remove the recording mode from the controls.
+
+Add background ray tracer com,pilation without interuptring the main thread.
+
 FLUID / PARTICLE VISUALISATION
   [ ] Wire up FluidSystem into Scene — pass fluid as an argument like objects[]
   [ ] Render fluid particles as metaballs (SDF union of spheres, smoothstep blend)
@@ -222,14 +226,15 @@ DONE (reference)
   [x] FPS counter + 60 FPS frame limiter
   [x] Pixel stride fix — quality=2 gets stride during motion too
   [x] Precompile verbose status — step descriptions + elapsed times in GUI & console
-  [x] Cartoon rendering mode — cel-shading with 3-band tone quantisation (n·l → 0.2/0.55/1.0);
-        replaces quality 0/1/2 presets as the default fast mode; no edge-detection pass
+  [x] Standard rendering mode — cel-shading with 3-band tone quantisation (n·l → 0.2/0.55/1.0);
+        glass objects get lightweight Fresnel rim + alpha blend; replaces quality 0/1/2 presets
+        as the default fast mode; no edge-detection pass
   [x] Ray Trace rendering mode — unidirectional path tracer with 5-bounce throughput,
         AABB-bounded ray start (fixes step-budget stripe artefacts), Lambertian direct
         lighting, cosine-weighted hemisphere sampling, ACES tonemapping
   [x] Lazy RT compilation — first use of Ray Trace mode triggers a one-time JIT compile
-        with a loading screen; precompile() covers Cartoon only (no startup freeze)
-  [x] Build plate / floor visible in both modes — render_overlays() called in Cartoon
+        with a loading screen; precompile() covers Standard only (no startup freeze)
+  [x] Build plate / floor visible in both modes — render_overlays() called in Standard
         kernel; get_background() used for RT missed rays
   [x] Glass refraction fix in RT — origin offset along refracted direction (rd*0.02)
         prevents self-re-intersection inside glass geometry
@@ -238,6 +243,6 @@ DONE (reference)
   [x] RevolutionSolid primitive — analytic SDF for 2D profile swept around an axis (#18)
   [x] 1 kN rocket engine example — full physics-driven design chain with multi-variable
         cooling optimisation and FluidForm geometry (#19)
-  [x] Renderer test suite — Tests/Renderer/ with regression, cartoon, RT convergence,
-        and mode-switching test files (56 tests); updated existing wireframe/RT/integration
+  [x] Renderer test suite — Tests/Renderer/ with regression, standard, RT convergence,
+        and mode-switching test files (57 tests); updated existing wireframe/RT/integration
         tests; all suites registered in run_tests.py

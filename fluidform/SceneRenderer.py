@@ -412,10 +412,10 @@ class Scene:
         self.active_theme_specular = ti.Vector([1.0, 1.0, 1.0])
 
         # --- Render Mode ---
-        # 0 = Cartoon (cel-shaded, no compile delay)
+        # 0 = Standard (cel-shaded, no compile delay)
         # 1 = Ray Trace (progressive path-traced accumulation)
         self.render_mode = ti.field(dtype=ti.i32, shape=())
-        self.render_mode[None] = 0  # Default: Cartoon (instant startup)
+        self.render_mode[None] = 0  # Default: Standard (instant startup)
 
         # --- Wireframe Style ---
         self.wf_edge_color = ti.Vector.field(3, dtype=ti.f32, shape=())
@@ -927,7 +927,7 @@ class Scene:
         u[None].slice_sdf_density = float(self.slice_sdf_density)
 
     def set_render_mode(self, mode: int):
-        """Switch rendering mode.  0 = Wireframe, 1 = Ray Trace.
+        """Switch rendering mode.  0 = Standard, 1 = Ray Trace.
 
         Resets any in-progress accumulation so the new mode starts clean.
         """
@@ -982,18 +982,18 @@ class Scene:
         t2_elapsed = time.time() - t2
         print(f"[FluidForm] Motion Preview ready  ({t2_elapsed:.1f}s)", flush=True)
 
-        # Step 3: Cartoon kernel — lightweight cel-shading
+        # Step 3: Standard kernel — lightweight cel-shading
         self.show_loading(
-            "Compiling Cartoon Kernel (3/3)",
+            "Compiling Standard Kernel (3/3)",
             progress=0.75,
             detail="3-tone cel-shading, no ray tracing",
             elapsed=time.time() - t_total
         )
-        print("[FluidForm] Compiling Cartoon Kernel (3/3)...", flush=True)
+        print("[FluidForm] Compiling Standard Kernel (3/3)...", flush=True)
         t3 = time.time()
-        self.render_wireframe(active_camera.pos, active_camera.target)
+        self.render_standard(active_camera.pos, active_camera.target)
         t3_elapsed = time.time() - t3
-        print(f"[FluidForm] Cartoon ready  ({t3_elapsed:.1f}s)", flush=True)
+        print(f"[FluidForm] Standard ready  ({t3_elapsed:.1f}s)", flush=True)
 
         t_all = time.time() - t_total
         print(f"[FluidForm] Startup kernels compiled in {t_all:.1f}s total", flush=True)
@@ -1009,12 +1009,12 @@ class Scene:
             "Ready!",
             progress=1.0,
             detail=(f"Visibility: {t1_elapsed:.1f}s  |  Preview: {t2_elapsed:.1f}s  |  "
-                    f"Cartoon: {t3_elapsed:.1f}s  |  Ray Trace compiles on first use"),
+                    f"Standard: {t3_elapsed:.1f}s  |  Ray Trace compiles on first use"),
             elapsed=t_all
         )
         self.is_initialized = True
         self._rt_compiled = False
-        return {"visibility_s": t1_elapsed, "cartoon_s": t3_elapsed}
+        return {"visibility_s": t1_elapsed, "standard_s": t3_elapsed}
 
     @ti.func
     def quat_inv(self, q):
@@ -2063,16 +2063,17 @@ class Scene:
               + sin_theta * ti.sin(phi) * bitangent
               + cos_theta * n).normalized()
 
-    # ── CARTOON MODE ─────────────────────────────────────────────────────────
+    # ── STANDARD MODE ─────────────────────────────────────────────────────────
     # Reads the existing vis_id / vis_depth G-buffers produced by
-    # render_visibility, then applies 3-tone cel-shading.  No edge detection,
-    # no shadow rays, no reflections — instant every frame.
+    # render_visibility, then applies 3-tone cel-shading.  Glass objects get
+    # a lightweight rim-highlight + alpha blend instead of full refraction.
+    # No shadow rays, no reflections — instant every frame.
     # Floor/bbox overlays are applied the same way as the q0 shading kernel.
 
     @ti.kernel
-    def render_wireframe(self,
-                         cam_pos:    ti.types.vector(3, ti.f32),
-                         cam_target: ti.types.vector(3, ti.f32)):
+    def render_standard(self,
+                        cam_pos:    ti.types.vector(3, ti.f32),
+                        cam_target: ti.types.vector(3, ti.f32)):
         u         = self.uniforms[None]
         bg_color  = u.bg_color
         has_bv    = u.has_bv
@@ -2096,15 +2097,25 @@ class Scene:
                 p   = cam_pos + rd * t_val
                 n   = self.get_normal_optimized(p, hit_id)
                 mat = self.get_object_material(hit_id, p)
-                # 3-tone cel shading from primary (sun) light direction
-                sun_dir = self.lights[0].pos.normalized()
-                n_dot_l = ti.max(n.dot(sun_dir), 0.0)
-                cel = 0.2
-                if n_dot_l > 0.6:
-                    cel = 1.0
-                elif n_dot_l > 0.25:
-                    cel = 0.55
-                scene_color = mat.color * cel
+
+                if mat.alpha < 0.99:
+                    # Lightweight transparency: Fresnel rim highlight + alpha
+                    # blend against background.  No refraction rays — instant.
+                    view_dir = (cam_pos - p).normalized()
+                    ndotv    = ti.max(n.dot(view_dir), 0.0)
+                    rim      = (1.0 - ndotv) ** 4 * 0.20
+                    tint     = mat.color * 0.12 + ti.Vector([rim, rim, rim])
+                    scene_color = tint * mat.alpha + bg_color * (1.0 - mat.alpha)
+                else:
+                    # 3-tone cel shading from primary (sun) light direction
+                    sun_dir = self.lights[0].pos.normalized()
+                    n_dot_l = ti.max(n.dot(sun_dir), 0.0)
+                    cel = 0.2
+                    if n_dot_l > 0.6:
+                        cel = 1.0
+                    elif n_dot_l > 0.25:
+                        cel = 0.55
+                    scene_color = mat.color * cel
 
             # Apply floor / bbox overlays (same logic as q0 shading kernel)
             final_color = scene_color
@@ -2198,6 +2209,8 @@ class Scene:
                 #  albedo on subsequent bounces, so we apply a simple NdotL model here)
                 view_dir = (-rd).normalized()
                 for l_idx in range(self.num_lights):
+                    l_dir  = ti.Vector([0.0, 0.0, 1.0])  # pre-declare: Taichi requires type to be known before if/else
+                    shadow = 1.0
                     if self.lights[l_idx].type == 1:
                         l_dir  = self.lights[l_idx].pos.normalized()
                         shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, 50.0, show_refs)
@@ -2400,9 +2413,9 @@ class Scene:
         camera_moving  = active_camera.is_moving or active_camera.is_over_ui
 
         if render_mode == 0:
-            # ── WIREFRAME MODE ────────────────────────────────────────────────
-            # Visibility pass → edge-detection cel-shading.  No TAA, no quality
-            # ramp — always instant at full resolution.
+            # ── STANDARD MODE ─────────────────────────────────────────────────
+            # Visibility pass → cel-shading.  No TAA, no quality ramp —
+            # always instant at full resolution.
             self._still_timer    = 0.0
             self._accum_count    = 0
             self._rt_frame_count = 0
@@ -2413,7 +2426,7 @@ class Scene:
                 active_camera.pos, active_camera.target,
                 self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
                 1, 0, self.show_references[None])
-            self.render_wireframe(active_camera.pos, active_camera.target)
+            self.render_standard(active_camera.pos, active_camera.target)
 
             # Overhang overlay still available in wireframe mode
             if self.show_overhang and self.build_volume is not None:

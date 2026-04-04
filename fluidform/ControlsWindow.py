@@ -71,9 +71,9 @@ class ControlsWindow:
 
         # Render Mode
         gui.text("Render Mode")
-        if gui.button("Cartoon"):   r.set_render_mode(0)
+        if gui.button("Standard"):   r.set_render_mode(0)
         if gui.button("Ray Trace"): r.set_render_mode(1)
-        mode_names = ["Cartoon", "Ray Trace"]
+        mode_names = ["Standard", "Ray Trace"]
         gui.text(f"Mode: {mode_names[r.render_mode[None]]}")
         if r.render_mode[None] == 1:
             if not r._rt_compiled:

@@ -2,20 +2,20 @@
 """
 test_mode_switching.py — Render mode switching and state-machine tests.
 
-Verifies the Cartoon ↔ Ray Trace state machine:
+Verifies the Standard ↔ Ray Trace state machine:
 
   1.  set_render_mode(0) stores 0, resets counters
   2.  set_render_mode(1) stores 1, resets counters
   3.  _rt_compiled starts False; survives mode toggles once set
-  4.  Cartoon and RT produce distinct images of the same scene
-  5.  Cartoon render is identical after RT→Cartoon toggle
-  6.  RT accumulation counter resets cleanly on Cartoon→RT toggle
-  7.  All six themes render cleanly in Cartoon mode
+  4.  Standard and RT produce distinct images of the same scene
+  5.  Standard render is identical after RT→Standard toggle
+  6.  RT accumulation counter resets cleanly on Standard→RT toggle
+  7.  All six themes render cleanly in Standard mode
   8.  All six themes render cleanly in RT mode (basic sample)
-  9.  mode_names in ControlsWindow match the Cartoon/Ray Trace labels
+  9.  mode_names in ControlsWindow match the Standard/Ray Trace labels
  10.  Large scene (5 objects) renders in both modes without NaN/Inf
  11.  Mode switch mid-accumulation: rt_frame_count resets to 0
- 12.  PNG exports — side-by-side cartoon vs RT for Dark + Cyberpunk themes
+ 12.  PNG exports — side-by-side standard vs RT for Dark + Cyberpunk themes
 
 Usage
 -----
@@ -115,12 +115,12 @@ def _ct():
     return ti.Vector(list(CAM_TARGET))
 
 
-def _render_cartoon(scene: Scene) -> np.ndarray:
+def _render_standard(scene: Scene) -> np.ndarray:
     scene.sync_uniforms()
     u = scene.uniforms[None]
     scene.render_visibility(_cp(), _ct(), 1, int(u.has_bv),
                             u.bv_center, u.bv_bounds, 1, 0, 1)
-    scene.render_wireframe(_cp(), _ct())
+    scene.render_standard(_cp(), _ct())
     return scene.pixels.to_numpy()
 
 
@@ -137,9 +137,9 @@ def _render_rt(scene: Scene, n: int = 5) -> np.ndarray:
 
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
-def test_set_render_mode_cartoon():
+def test_set_render_mode_standard():
     """set_render_mode(0) must store 0 and reset counters."""
-    print("\n[test_set_render_mode_cartoon]")
+    print("\n[test_set_render_mode_standard]")
     scene = _make_scene([Sphere(radius=3.0, center=[0, 0, 0], **_mat())])
     scene.set_render_mode(0)
     _assert(scene.render_mode[None] == 0,
@@ -174,46 +174,46 @@ def test_rt_compiled_flag_not_reset_on_toggle():
 
     # Simulate first RT sample having run
     scene._rt_compiled = True
-    scene.set_render_mode(0)   # switch to Cartoon
-    _assert(scene._rt_compiled, "_rt_compiled still True after switch to Cartoon")
+    scene.set_render_mode(0)   # switch to Standard
+    _assert(scene._rt_compiled, "_rt_compiled still True after switch to Standard")
 
     scene.set_render_mode(1)   # switch back to RT
     _assert(scene._rt_compiled, "_rt_compiled still True after switch back to RT")
 
 
 def test_modes_produce_distinct_images():
-    """Cartoon and RT must produce visually different images of the same scene."""
+    """Standard and RT must produce visually different images of the same scene."""
     print("\n[test_modes_produce_distinct_images]")
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.7, 0.4, 0.2)))
     scene  = _make_scene([sphere])
 
-    px_cartoon = _render_cartoon(scene)
-    px_rt      = _render_rt(scene, n=5)
+    px_standard = _render_standard(scene)
+    px_rt       = _render_rt(scene, n=5)
 
-    diff = float(np.abs(px_cartoon - px_rt).mean())
+    diff = float(np.abs(px_standard - px_rt).mean())
     _assert(diff > 0.01,
-            "Cartoon and RT produce distinct images (mean diff > 0.01)",
+            "Standard and RT produce distinct images (mean diff > 0.01)",
             f"mean diff={diff:.4f}")
 
 
-def test_cartoon_identical_after_rt_toggle():
-    """Cartoon render must be bitwise identical before and after an RT→Cartoon toggle."""
-    print("\n[test_cartoon_identical_after_rt_toggle]")
+def test_standard_identical_after_rt_toggle():
+    """Standard render must be bitwise identical before and after an RT→Standard toggle."""
+    print("\n[test_standard_identical_after_rt_toggle]")
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.5, 0.7, 0.9)))
     scene  = _make_scene([sphere])
 
     scene.set_render_mode(0)
-    px_before = _render_cartoon(scene)
+    px_before = _render_standard(scene)
 
-    # Toggle to RT, accumulate a few samples, then back to Cartoon
+    # Toggle to RT, accumulate a few samples, then back to Standard
     scene.set_render_mode(1)
     _render_rt(scene, n=3)
     scene.set_render_mode(0)
-    px_after = _render_cartoon(scene)
+    px_after = _render_standard(scene)
 
     max_diff = float(np.abs(px_before - px_after).max())
     _assert(max_diff == 0.0,
-            "cartoon output identical before and after RT→Cartoon toggle",
+            "standard output identical before and after RT→Standard toggle",
             f"max diff={max_diff}")
 
 
@@ -234,7 +234,7 @@ def test_rt_counter_resets_cleanly():
     scene.set_render_mode(0)
     scene.set_render_mode(1)
     _assert(scene._rt_frame_count == 0,
-            "rt_frame_count resets to 0 after Cartoon→RT toggle")
+            "rt_frame_count resets to 0 after Standard→RT toggle")
     _assert(scene._accum_count == 0, "_accum_count resets to 0")
 
 
@@ -248,22 +248,22 @@ def test_mid_accumulation_switch():
     count_mid = int(scene.rt_sample_count.to_numpy().mean())
     _assert(count_mid == 10, f"sample count = 10 mid-accumulation")
 
-    scene.set_render_mode(0)    # switch to Cartoon
+    scene.set_render_mode(0)    # switch to Standard
     scene.set_render_mode(1)    # back to RT
     # After set_render_mode the Python counter is 0
     _assert(scene._rt_frame_count == 0,
             "rt_frame_count == 0 after mid-accumulation mode switch")
 
 
-def test_all_themes_cartoon():
-    """All six themes must render cartoon mode without NaN/Inf."""
-    print("\n[test_all_themes_cartoon]")
+def test_all_themes_standard():
+    """All six themes must render standard mode without NaN/Inf."""
+    print("\n[test_all_themes_standard]")
     sphere = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
     for theme in ["Light", "Dark", "Cyberpunk", "Modern", "Retro", "Classic"]:
         scene  = _make_scene([sphere], theme=theme)
-        pixels = _render_cartoon(scene)
+        pixels = _render_standard(scene)
         n_bad  = int(np.sum(~np.isfinite(pixels)))
-        _assert(n_bad == 0, f"Cartoon/{theme}: no NaN/Inf", f"{n_bad} bad values")
+        _assert(n_bad == 0, f"Standard/{theme}: no NaN/Inf", f"{n_bad} bad values")
 
 
 def test_all_themes_rt():
@@ -289,10 +289,10 @@ def test_large_scene_both_modes():
     ]
     scene = _make_scene(objects)
 
-    px_c = _render_cartoon(scene)
+    px_c = _render_standard(scene)
     px_r = _render_rt(scene, n=3)
 
-    for px, label in [(px_c, "Cartoon"), (px_r, "RT")]:
+    for px, label in [(px_c, "Standard"), (px_r, "RT")]:
         n_bad = int(np.sum(~np.isfinite(px)))
         _assert(n_bad == 0, f"large scene / {label}: no NaN/Inf",
                 f"{n_bad} bad values")
@@ -300,16 +300,19 @@ def test_large_scene_both_modes():
 
 def test_controls_window_labels():
     """
-    ControlsWindow must use "Cartoon" and "Ray Trace" button labels
-    (not the old "Wireframe" label).
+    ControlsWindow must use "Standard" and "Ray Trace" button labels
+    (not the old "Cartoon" or "Wireframe" labels).
     """
     print("\n[test_controls_window_labels]")
     try:
         import inspect
         from fluidform.ControlsWindow import ControlsWindow
         src = inspect.getsource(ControlsWindow)
-        _assert('"Cartoon"' in src or "'Cartoon'" in src,
-                "ControlsWindow source contains 'Cartoon' button label")
+        _assert('"Standard"' in src or "'Standard'" in src,
+                "ControlsWindow source contains 'Standard' button label")
+        _assert('"Cartoon"' not in src and "'Cartoon'" not in src,
+                "ControlsWindow source does NOT contain old 'Cartoon' label",
+                "found 'Cartoon' in source")
         _assert('"Wireframe"' not in src and "'Wireframe'" not in src,
                 "ControlsWindow source does NOT contain old 'Wireframe' label",
                 "found 'Wireframe' in source")
@@ -320,7 +323,7 @@ def test_controls_window_labels():
 # ── PNG exports ───────────────────────────────────────────────────────────────
 
 def export_comparison_pngs():
-    """Export side-by-side Cartoon vs RT renders for visual comparison."""
+    """Export side-by-side Standard vs RT renders for visual comparison."""
     print("\n[export_comparison_pngs]")
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.4, 0.6, 0.9)))
 
@@ -328,8 +331,8 @@ def export_comparison_pngs():
                       ("Cyberpunk", [0.05, 0.0, 0.1])]:
         scene = _make_scene([sphere], bg=bg, theme=theme)
 
-        px_cartoon = _render_cartoon(scene)
-        _save_png(px_cartoon, f"compare_{theme.lower()}_cartoon.png")
+        px_standard = _render_standard(scene)
+        _save_png(px_standard, f"compare_{theme.lower()}_standard.png")
 
         for n in [1, 5, 20]:
             px_rt = _render_rt(scene, n=n)
@@ -346,14 +349,14 @@ def main() -> int:
     print(f"Output directory: {OUT_DIR}")
     print("=" * 64)
 
-    test_set_render_mode_cartoon()
+    test_set_render_mode_standard()
     test_set_render_mode_raytrace()
     test_rt_compiled_flag_not_reset_on_toggle()
     test_modes_produce_distinct_images()
-    test_cartoon_identical_after_rt_toggle()
+    test_standard_identical_after_rt_toggle()
     test_rt_counter_resets_cleanly()
     test_mid_accumulation_switch()
-    test_all_themes_cartoon()
+    test_all_themes_standard()
     test_all_themes_rt()
     test_large_scene_both_modes()
     test_controls_window_labels()

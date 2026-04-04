@@ -113,13 +113,13 @@ The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers
 
 ```
 precompile()
-  └── Warms JIT for: render_visibility, render_wireframe (Cartoon kernel)
+  └── Warms JIT for: render_visibility, render_standard (Standard kernel)
       Does NOT compile render_raytrace_sample (lazy, on first RT use)
 
 render()  [called each frame]
-  ├── Cartoon mode (render_mode == 0):
+  ├── Standard mode (render_mode == 0):
   │     render_visibility()          # sphere trace → vis_id, vis_depth
-  │     render_wireframe()           # cel-shade vis results + render_overlays()
+  │     render_standard()            # cel-shade vis results + render_overlays()
   │     _blend_accum() / TAA
   └── Ray Trace mode (render_mode == 1):
         [first use] render_raytrace_sample()   # JIT compile + 1 warm sample
@@ -129,8 +129,8 @@ render()  [called each frame]
 
 **Rendering Modes**
 
-*Cartoon* (`render_wireframe` kernel):
-- Single-pass: reads `vis_id`/`vis_depth` from visibility, computes `n·l`, quantises to 3 bands (0.2 / 0.55 / 1.0), calls `render_overlays()` for floor/bbox.
+*Standard* (`render_standard` kernel):
+- Single-pass: reads `vis_id`/`vis_depth` from visibility. Glass objects (alpha < 0.99) get a Fresnel rim highlight + alpha blend against background; opaque objects get `n·l` quantised to 3 bands (0.2 / 0.55 / 1.0). Calls `render_overlays()` for floor/bbox.
 - Default mode on startup.
 
 *Ray Trace* (`render_raytrace_sample` kernel):
@@ -158,7 +158,7 @@ render()  [called each frame]
 ### `fluidform/ControlsWindow.py`
 
 A separate `tkinter` OS window (avoids Taichi GUI freeze when mouse enters the panel). Exposes:
-- Rendering mode toggle: **Cartoon** / **Ray Trace**
+- Rendering mode toggle: **Standard** / **Ray Trace**
 - Slice plane X/Y/Z controls
 - Build volume / floor / bbox visibility toggles
 - SDF cache controls
@@ -212,13 +212,13 @@ Tests/
 ├── test_q1_optimizations.py          # q1 performance regression
 ├── test_shading_compile_perf.py      # Precompile timing
 ├── test_raytrace_mode.py             # RT kernel — basic hit/miss/convergence
-├── test_wireframe_mode.py            # Cartoon mode correctness
+├── test_wireframe_mode.py            # Standard mode correctness
 ├── test_render_modes_integration.py  # Mode switching integration
 └── Renderer/
     ├── test_regression_fixes.py      # Regression tests for the 5 fixed bugs
-    ├── test_cartoon_mode.py          # Cartoon cel-shading, floor, bbox, no edges
+    ├── test_standard_mode.py         # Standard cel-shading, floor, bbox, glass transparency
     ├── test_rt_convergence.py        # RT path tracer — convergence, floor, glass, banding
-    └── test_mode_switching.py        # Cartoon↔RT switching, UI labels, lazy compile
+    └── test_mode_switching.py        # Standard↔RT switching, UI labels, lazy compile
 ```
 
 `run_tests.py` runs each suite in a subprocess with a configurable timeout. Results are aggregated and printed with per-suite pass/fail counts.

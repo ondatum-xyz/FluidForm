@@ -156,7 +156,7 @@ def _run_wireframe(scene: Scene,
         0,                  # quality
         1,                  # show_refs
     )
-    scene.render_wireframe(cp, ct)
+    scene.render_standard(cp, ct)
     return scene.pixels.to_numpy()
 
 

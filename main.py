@@ -1,5 +1,5 @@
 import taichi as ti
-ti.init(arch=ti.gpu, offline_cache=True)
+ti.init(arch=ti.gpu)
 
 from fluidform.GeometryObject import GeometryObject, Material
 from fluidform.Infills import Gyroid, SchwarzP, GridLattice
