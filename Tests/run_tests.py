@@ -99,7 +99,7 @@ SUITES: list[dict] = [
     {
         "name":    "render_modes_integration",
         "file":    "test_render_modes_integration.py",
-        "desc":    "Mode switching, cartoon/RT comparison renders, all-themes check, PNG exports",
+        "desc":    "Mode switching, standard/RT comparison renders, all-themes check, PNG exports",
         "timeout": 600,
     },
     # ── Renderer/ sub-suite (post-refactor, comprehensive coverage) ──────────
@@ -110,9 +110,9 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
-        "name":    "renderer_cartoon",
-        "file":    "Renderer/test_cartoon_mode.py",
-        "desc":    "Cartoon mode: cel-shading bands, floor/bbox overlays, themes, determinism, PNGs",
+        "name":    "renderer_standard",
+        "file":    "Renderer/test_standard_mode.py",
+        "desc":    "Standard mode: cel-shading bands, floor/bbox overlays, glass transparency, themes, determinism, PNGs",
         "timeout": 300,
     },
     {

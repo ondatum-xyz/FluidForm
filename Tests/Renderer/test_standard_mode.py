@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-test_cartoon_mode.py — Comprehensive cartoon (cel-shading) rendering mode tests.
+test_standard_mode.py — Comprehensive standard (cel-shading) rendering mode tests.
 
-Tests the render_wireframe() kernel after the edge-detection removal:
+Tests the render_standard() kernel after the edge-detection removal:
 
   1.  Pixel values are in [0, 1] with no NaN/Inf
   2.  Hit pixels are cel-shaded (not background colour)
@@ -18,11 +18,12 @@ Tests the render_wireframe() kernel after the edge-detection removal:
  12.  Two adjacent objects produce distinct mean colours
  13.  Render is deterministic (bitwise identical on consecutive calls)
  14.  Large multi-object scene renders cleanly
- 15.  PNG exports for visual inspection
+ 15.  Glass objects render with lightweight transparency (rim + alpha blend)
+ 16.  PNG exports for visual inspection
 
 Usage
 -----
-    python Tests/Renderer/test_cartoon_mode.py
+    python Tests/Renderer/test_standard_mode.py
 """
 
 from __future__ import annotations
@@ -102,7 +103,7 @@ def _mat(**kw):
 def _make_scene(objects: list, bg=None, theme: str = "Light",
                 build_volume=None) -> Scene:
     return Scene(
-        name="test_cartoon",
+        name="test_standard",
         res=RES,
         objects=objects,
         background_color=bg if bg is not None else BG_LIGHT,
@@ -120,13 +121,13 @@ def _ct():
     return ti.Vector(list(CAM_TARGET))
 
 
-def _run_cartoon(scene: Scene) -> np.ndarray:
-    """visibility → render_wireframe → return pixels as (W,H,3) float32."""
+def _run_standard(scene: Scene) -> np.ndarray:
+    """visibility → render_standard → return pixels as (W,H,3) float32."""
     scene.sync_uniforms()
     u = scene.uniforms[None]
     scene.render_visibility(_cp(), _ct(), 1, int(u.has_bv),
                             u.bv_center, u.bv_bounds, 1, 0, 1)
-    scene.render_wireframe(_cp(), _ct())
+    scene.render_standard(_cp(), _ct())
     return scene.pixels.to_numpy()
 
 
@@ -140,7 +141,7 @@ def test_pixel_range():
     """All pixel values must be in [0, 1]."""
     print("\n[test_pixel_range]")
     scene  = _make_scene([Sphere(radius=4.0, center=[0, 0, 0], **_mat())])
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     bad_hi = int(np.sum(pixels > 1.0 + 1e-4))
     bad_lo = int(np.sum(pixels < 0.0 - 1e-4))
     _assert(bad_hi == 0, "no pixels > 1.0", f"{bad_hi} violations")
@@ -151,7 +152,7 @@ def test_no_nan_inf():
     """Pixel buffer must contain only finite values."""
     print("\n[test_no_nan_inf]")
     scene  = _make_scene([Sphere(radius=4.0, center=[0, 0, 0], **_mat())])
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     n_bad  = int(np.sum(~np.isfinite(pixels)))
     _assert(n_bad == 0, "no NaN/Inf", f"found {n_bad} bad values")
 
@@ -162,7 +163,7 @@ def test_hit_pixels_not_background():
     BG = [0.2, 0.7, 0.4]
     scene  = _make_scene([Sphere(radius=5.0, center=[0, 0, 0],
                                  **_mat(color=(0.9, 0.1, 0.1)))], bg=BG)
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     vis    = _vis(scene)
 
     hit = pixels[vis >= 0]
@@ -170,7 +171,6 @@ def test_hit_pixels_not_background():
         _assert(False, "no hit pixels found")
         return
     bg_np = np.array(BG, dtype=np.float32)
-    # Mean colour of hit pixels should differ from background
     diff  = float(np.abs(hit.mean(axis=0) - bg_np).mean())
     _assert(diff > 0.05,
             "hit pixel mean colour differs from background",
@@ -181,12 +181,11 @@ def test_background_pixels_match_bg_colour():
     """Miss pixels must match the configured background colour (MAE < 0.05)."""
     print("\n[test_background_pixels_match_bg_colour]")
     BG = [0.3, 0.5, 0.8]
-    # Small sphere so plenty of background is visible
     scene  = _make_scene([Sphere(radius=1.5, center=[0, 0, 0], **_mat())],
                          bg=BG, build_volume=None)
     scene.show_floor = False
     scene.show_bbox  = False
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     vis    = _vis(scene)
 
     miss = pixels[vis < 0]
@@ -207,14 +206,13 @@ def test_cel_shading_bands_present():
     print("\n[test_cel_shading_bands_present]")
     scene  = _make_scene([Sphere(radius=6.0, center=[0, 0, 0],
                                  **_mat(color=(1.0, 1.0, 1.0)))])
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     vis    = _vis(scene)
 
     hit_lum = pixels[vis >= 0].mean(axis=1)
     if len(hit_lum) == 0:
         _assert(False, "no hit pixels")
         return
-    # Round to 2 dp to cluster the three discrete bands
     bands = np.unique(hit_lum.round(2))
     _assert(len(bands) >= 2,
             f"≥2 luminance bands present (got {len(bands)})",
@@ -229,7 +227,7 @@ def test_cel_tone_values():
     print("\n[test_cel_tone_values]")
     scene  = _make_scene([Sphere(radius=6.0, center=[0, 0, 0],
                                  **_mat(color=(1.0, 1.0, 1.0)))])
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     vis    = _vis(scene)
 
     hit_lum = pixels[vis >= 0].mean(axis=1)
@@ -252,21 +250,18 @@ def test_no_edge_color_applied():
     edge detection was removed; edges are no longer drawn.
     """
     print("\n[test_no_edge_color_applied]")
-    # Distinctive edge colour that would be obvious if rendered
-    EDGE = [0.0, 1.0, 0.0]   # bright green
+    EDGE = [0.0, 1.0, 0.0]
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.8, 0.1, 0.1)))
     scene  = _make_scene([sphere])
     scene.wf_edge_color[None] = ti.Vector(EDGE)
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     vis    = _vis(scene)
 
-    # Find pixels on the object (vis >= 0)
     hit_px = pixels[vis >= 0]
     if len(hit_px) == 0:
         _assert(False, "no hit pixels"); return
 
     edge_np = np.array(EDGE, dtype=np.float32)
-    # Any pixel within 0.1 of the edge colour (green)?
     close_to_edge = np.abs(hit_px - edge_np).max(axis=1) < 0.1
     count = int(close_to_edge.sum())
     _assert(count == 0,
@@ -280,7 +275,7 @@ def test_metallic_object_renders():
     sphere = Sphere(radius=4.0, center=[0, 0, 0],
                     **_mat(color=(0.9, 0.7, 0.1), metallic=1.0))
     scene  = _make_scene([sphere])
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     vis    = _vis(scene)
 
     hit = pixels[vis >= 0]
@@ -299,13 +294,13 @@ def test_all_themes_no_crash():
     sphere = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
     for theme in themes:
         scene  = _make_scene([sphere], theme=theme)
-        pixels = _run_cartoon(scene)
+        pixels = _run_standard(scene)
         n_bad  = int(np.sum(~np.isfinite(pixels)))
         _assert(n_bad == 0, f"theme '{theme}': no NaN/Inf")
 
 
 def test_floor_visible_with_build_volume():
-    """Build-plate floor must be visible in cartoon mode when show_floor=True."""
+    """Build-plate floor must be visible in standard mode when show_floor=True."""
     print("\n[test_floor_visible_with_build_volume]")
     try:
         from fluidform.SceneObjects import BuildVolume
@@ -319,12 +314,11 @@ def test_floor_visible_with_build_volume():
     scene.show_floor = True
     scene.show_bbox  = False
 
-    pixels_floor_on  = _run_cartoon(scene)
+    pixels_floor_on  = _run_standard(scene)
 
     scene.show_floor = False
-    pixels_floor_off = _run_cartoon(scene)
+    pixels_floor_off = _run_standard(scene)
 
-    # Bottom quarter of the image; floor-on should differ from floor-off
     bottom = slice(None), slice(0, RES[1] // 4)
     diff = float(np.abs(pixels_floor_on[bottom] - pixels_floor_off[bottom]).mean())
     _assert(diff > 0.01,
@@ -347,10 +341,10 @@ def test_bbox_visible_with_build_volume():
     scene.show_floor = False
 
     scene.show_bbox = True
-    px_bbox_on  = _run_cartoon(scene)
+    px_bbox_on  = _run_standard(scene)
 
     scene.show_bbox = False
-    px_bbox_off = _run_cartoon(scene)
+    px_bbox_off = _run_standard(scene)
 
     diff = float(np.abs(px_bbox_on - px_bbox_off).mean())
     _assert(diff > 0.001,
@@ -364,7 +358,7 @@ def test_two_objects_distinct_colours():
     left  = Sphere(radius=4.0, center=[-9, 0, 0], **_mat(color=(0.9, 0.1, 0.1)))
     right = Sphere(radius=4.0, center=[ 9, 0, 0], **_mat(color=(0.1, 0.1, 0.9)))
     scene = _make_scene([left, right])
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     vis    = _vis(scene)
 
     left_px  = pixels[vis == 0]
@@ -384,8 +378,8 @@ def test_deterministic():
     print("\n[test_deterministic]")
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.4, 0.6, 0.9)))
     scene  = _make_scene([sphere])
-    px1 = _run_cartoon(scene)
-    px2 = _run_cartoon(scene)
+    px1 = _run_standard(scene)
+    px2 = _run_standard(scene)
     max_diff = float(np.abs(px1 - px2).max())
     _assert(max_diff == 0.0, "bitwise identical consecutive renders",
             f"max diff={max_diff}")
@@ -402,17 +396,48 @@ def test_large_scene_no_crash():
         Box(bounds=[3, 3, 3], center=[ 5, -4, 0], **_mat(color=(0.1, 0.6, 1.0))),
     ]
     scene  = _make_scene(objects)
-    pixels = _run_cartoon(scene)
+    pixels = _run_standard(scene)
     n_bad  = int(np.sum(~np.isfinite(pixels)))
     _assert(n_bad == 0, "multi-object scene: no NaN/Inf")
     _assert(pixels.shape == (RES[0], RES[1], 3), "pixel buffer shape correct")
 
 
+def test_glass_transparency():
+    """
+    Glass sphere (alpha=0.1) must render as mostly-transparent: hit pixels
+    should be closer to background colour than the glass tint colour.
+    """
+    print("\n[test_glass_transparency]")
+    BG = [0.85, 0.85, 0.90]
+    glass = Sphere(radius=5.0, center=[0, 0, 0],
+                   **_mat(color=(0.1, 0.8, 0.8), alpha=0.1, ior=1.5))
+    scene  = _make_scene([glass], bg=BG)
+    pixels = _run_standard(scene)
+    vis    = _vis(scene)
+
+    hit = pixels[vis >= 0]
+    if len(hit) == 0:
+        _assert(False, "no glass pixels found"); return
+
+    bg_np    = np.array(BG,           dtype=np.float32)
+    tint_np  = np.array([0.1, 0.8, 0.8], dtype=np.float32)
+    mean_hit = hit.mean(axis=0)
+
+    dist_bg   = float(np.abs(mean_hit - bg_np).mean())
+    dist_tint = float(np.abs(mean_hit - tint_np).mean())
+
+    _assert(dist_bg < dist_tint,
+            "glass hit pixels closer to background than to glass tint (transparent)",
+            f"dist_bg={dist_bg:.4f}, dist_tint={dist_tint:.4f}")
+    n_bad = int(np.sum(~np.isfinite(pixels)))
+    _assert(n_bad == 0, "no NaN/Inf on glass object")
+
+
 # ── PNG exports ───────────────────────────────────────────────────────────────
 
-def export_cartoon_pngs():
-    """Export cartoon renders across themes and object types."""
-    print("\n[export_cartoon_pngs]")
+def export_standard_pngs():
+    """Export standard renders across themes and object types."""
+    print("\n[export_standard_pngs]")
 
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.4, 0.6, 0.9)))
 
@@ -423,8 +448,8 @@ def export_cartoon_pngs():
                       ("Retro",     [0.1, 0.05, 0.0]),
                       ("Classic",   [0.78, 0.74, 0.70])]:
         scene  = _make_scene([sphere], bg=bg, theme=theme)
-        pixels = _run_cartoon(scene)
-        _save_png(pixels, f"cartoon_{theme.lower()}_sphere.png")
+        pixels = _run_standard(scene)
+        _save_png(pixels, f"standard_{theme.lower()}_sphere.png")
 
     # Multi-object
     objs = [
@@ -434,22 +459,28 @@ def export_cartoon_pngs():
         Box(bounds=[3, 2, 3], center=[0, -6, 0], **_mat(color=(0.9, 0.7, 0.2))),
     ]
     scene = _make_scene(objs, theme="Modern")
-    _save_png(_run_cartoon(scene), "cartoon_multi_object.png")
+    _save_png(_run_standard(scene), "standard_multi_object.png")
 
     # Metallic
     metal = Sphere(radius=5.0, center=[0, 0, 0],
                    **_mat(color=(0.9, 0.7, 0.2), metallic=1.0, roughness=0.1))
     scene = _make_scene([metal], theme="Classic")
-    _save_png(_run_cartoon(scene), "cartoon_metallic_sphere.png")
+    _save_png(_run_standard(scene), "standard_metallic_sphere.png")
 
-    _assert(True, "all cartoon PNGs exported")
+    # Glass
+    glass = Sphere(radius=5.0, center=[0, 0, 0],
+                   **_mat(color=(0.6, 0.9, 1.0), alpha=0.1, ior=1.5))
+    scene = _make_scene([glass], theme="Light")
+    _save_png(_run_standard(scene), "standard_glass_sphere.png")
+
+    _assert(True, "all standard PNGs exported")
 
 
 # ── Main ─────────────────────────────────────────────────────────────────────
 
 def main() -> int:
     print("=" * 64)
-    print("test_cartoon_mode.py — Cartoon cel-shading mode correctness")
+    print("test_standard_mode.py — Standard cel-shading mode correctness")
     print(f"Output directory: {OUT_DIR}")
     print("=" * 64)
 
@@ -467,7 +498,8 @@ def main() -> int:
     test_two_objects_distinct_colours()
     test_deterministic()
     test_large_scene_no_crash()
-    export_cartoon_pngs()
+    test_glass_transparency()
+    export_standard_pngs()
 
     print()
     print("─" * 64)
