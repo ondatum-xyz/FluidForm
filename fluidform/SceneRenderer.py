@@ -2099,13 +2099,26 @@ class Scene:
                 mat = self.get_object_material(hit_id, p)
 
                 if mat.alpha < 0.99:
-                    # Lightweight transparency: Fresnel rim highlight + alpha
-                    # blend against background.  No refraction rays — instant.
+                    # Glass: Fresnel-weighted blend between tinted transmission
+                    # and glass colour, plus a Blinn-Phong specular highlight.
+                    # No refraction ray-march — instant, but looks physical.
                     view_dir = (cam_pos - p).normalized()
                     ndotv    = ti.max(n.dot(view_dir), 0.0)
-                    rim      = (1.0 - ndotv) ** 4 * 0.20
-                    tint     = mat.color * 0.12 + ti.Vector([rim, rim, rim])
-                    scene_color = tint * mat.alpha + bg_color * (1.0 - mat.alpha)
+                    ior      = ti.max(mat.ior, 1.01)
+                    r0       = (1.0 - ior) / (1.0 + ior)
+                    r0       = r0 * r0
+                    fresnel  = r0 + (1.0 - r0) * ti.pow(1.0 - ndotv, 5.0)
+                    # Blinn-Phong highlight scaled by Fresnel reflectance —
+                    # glass reflects ~4% head-on, more at grazing angles.
+                    sun_dir  = self.lights[0].pos.normalized()
+                    h        = (view_dir + sun_dir).normalized()
+                    spec_val = ti.pow(ti.max(n.dot(h), 0.0), 64.0) * fresnel
+                    spec_col = self.lights[0].color * spec_val
+                    # Background tinted by glass colour (approximate transmission)
+                    transmit = bg_color * mat.color
+                    # Fresnel + alpha drive how opaque/reflective the glass looks
+                    blend    = ti.min(fresnel + mat.alpha * (1.0 - fresnel), 1.0)
+                    scene_color = transmit * (1.0 - blend) + mat.color * 0.5 * blend + spec_col
                 else:
                     # 3-tone cel shading from primary (sun) light direction
                     sun_dir = self.lights[0].pos.normalized()
@@ -2116,6 +2129,13 @@ class Scene:
                     elif n_dot_l > 0.25:
                         cel = 0.55
                     scene_color = mat.color * cel
+
+                # Silhouette fade: at extreme grazing angles the normal
+                # estimation straddles the surface edge, producing noisy
+                # colours.  Smoothly blend to background to clean the edge.
+                edge_ndotv = ti.max(n.dot((cam_pos - p).normalized()), 0.0)
+                edge_alpha = ti.math.clamp(edge_ndotv / 0.1, 0.0, 1.0)
+                scene_color = bg_color * (1.0 - edge_alpha) + scene_color * edge_alpha
 
             # Apply floor / bbox overlays (same logic as q0 shading kernel)
             final_color = scene_color
@@ -2204,28 +2224,51 @@ class Scene:
                 if mat.emissivity > 0.001:
                     path_color += throughput * mat.radiance * mat.emissivity * 10.0
 
-                # Direct lighting via simple Lambertian + shadow ray
-                # (Using calculate_lighting with throughput * albedo would double-count
-                #  albedo on subsequent bounces, so we apply a simple NdotL model here)
+                # Direct lighting — opaque surfaces only.
+                # Glass is lit by the environment via the transmitted/reflected path;
+                # applying Lambertian here makes it look like a diffuse fog.
+                # Metals use Cook-Torrance specular instead of Lambertian.
                 view_dir = (-rd).normalized()
-                for l_idx in range(self.num_lights):
-                    l_dir  = ti.Vector([0.0, 0.0, 1.0])  # pre-declare: Taichi requires type to be known before if/else
-                    shadow = 1.0
-                    if self.lights[l_idx].type == 1:
-                        l_dir  = self.lights[l_idx].pos.normalized()
-                        shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, 50.0, show_refs)
-                    else:
-                        l_dir  = (self.lights[l_idx].pos - p).normalized()
-                        l_dist = (self.lights[l_idx].pos - p).norm()
-                        shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, l_dist, show_refs)
-                    n_dot_l = ti.max(n.dot(l_dir), 0.0)
-                    # Diffuse Lambertian: albedo / pi * radiance * NdotL
-                    radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
-                    if self.lights[l_idx].type == 0:  # point: inverse-square falloff
-                        dist2 = ti.max((self.lights[l_idx].pos - p).norm_sqr(), 0.0001)
-                        radiance = radiance / dist2
-                    direct = (mat.color / 3.14159) * radiance * n_dot_l * shadow
-                    path_color += throughput * direct
+                n_dot_v  = ti.max(n.dot(view_dir), 0.0001)
+
+                if mat.alpha >= 0.99:
+                    for l_idx in range(self.num_lights):
+                        l_dir  = ti.Vector([0.0, 0.0, 1.0])
+                        shadow = 1.0
+                        if self.lights[l_idx].type == 1:
+                            l_dir  = self.lights[l_idx].pos.normalized()
+                            shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, 50.0, show_refs)
+                        else:
+                            l_dir  = (self.lights[l_idx].pos - p).normalized()
+                            l_dist = (self.lights[l_idx].pos - p).norm()
+                            shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, l_dist, show_refs)
+                        n_dot_l  = ti.max(n.dot(l_dir), 0.0)
+                        radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
+                        if self.lights[l_idx].type == 0:
+                            dist2    = ti.max((self.lights[l_idx].pos - p).norm_sqr(), 0.0001)
+                            radiance = radiance / dist2
+                        direct = ti.Vector([0.0, 0.0, 0.0])
+                        if mat.metallic > 0.5:
+                            # Cook-Torrance specular: D*F*G / (4 n_dot_v n_dot_l)
+                            # n_dot_l appears in numerator and denominator so it cancels,
+                            # but clamp the denominator to avoid division by zero.
+                            h      = (view_dir + l_dir).normalized()
+                            D      = self.distribution_ggx(n, h, ti.max(mat.roughness, 0.05))
+                            G      = self.geometry_smith(n, view_dir, l_dir, mat.roughness)
+                            F_ct   = self.fresnel_schlick(ti.max(view_dir.dot(h), 0.0), mat.color)
+                            denom  = 4.0 * n_dot_v * ti.max(n_dot_l, 0.001)
+                            direct = F_ct * D * G * n_dot_l * radiance * shadow / denom
+                        else:
+                            # Diffuse: Lambertian
+                            direct = (mat.color / 3.14159) * radiance * n_dot_l * shadow
+                        path_color += throughput * direct
+                    # Metals have no diffuse — without an environment map, areas that
+                    # don't reflect a light source would be pitch black.  Add a small
+                    # ambient reflectance using the background colour as a stand-in IBL.
+                    if mat.metallic > 0.5:
+                        F_env   = self.fresnel_schlick(n_dot_v, mat.color)
+                        ambient = bg_color * F_env * 0.15
+                        path_color += throughput * ambient
 
                 # Russian roulette: probabilistically terminate dim paths after bounce 2
                 rr_scale = 1.0
@@ -2238,30 +2281,45 @@ class Scene:
 
                 # BSDF scatter — choose new ray direction and update throughput
                 if mat.alpha < 0.99:
-                    # Glass: Snell refraction.  Determine entering/exiting from
-                    # sign of rd·n (outward normal).  Use a generous offset so the
-                    # refracted ray starts well clear of the surface and doesn't
-                    # immediately re-hit it from inside.
+                    # Glass: Fresnel-split — probabilistically reflect or refract.
+                    # Schlick Fresnel gives the reflection probability; refraction uses
+                    # Snell's law with entering/exiting determined by sign of rd·n.
+                    # Pre-declare n_local/eta so Taichi can infer types before the if.
                     entering = rd.dot(n) < 0.0
-                    eta      = 1.0 / mat.ior if entering else mat.ior
-                    n_local  = n if entering else -n
-                    rd_new   = self.refract(rd, n_local, eta)
-                    if rd_new.norm_sqr() < 0.01:   # TIR fallback
-                        rd_new = self.reflect(rd, n_local)
-                    # Offset along the refracted direction to clear the surface
-                    ro = p + rd_new * 0.02
-                    rd = rd_new
-                    throughput *= mat.color   # glass tint only
+                    n_local  = ti.Vector([0.0, 1.0, 0.0])
+                    eta      = mat.ior
+                    if entering:
+                        n_local = n
+                        eta     = 1.0 / mat.ior
+                    else:
+                        n_local = -n
+                    cos_i     = ti.abs(rd.dot(n_local))
+                    r0_g      = (1.0 - mat.ior) / (1.0 + mat.ior)
+                    r0_g      = r0_g * r0_g
+                    fresnel_R = r0_g + (1.0 - r0_g) * ti.pow(1.0 - cos_i, 5.0)
+                    rd_refr   = self.refract(rd, n_local, eta)
+                    # Total internal reflection or Fresnel-driven specular reflection
+                    if rd_refr.norm_sqr() < 0.01 or ti.random() < fresnel_R:
+                        rd = self.reflect(rd, n_local)
+                        ro = p + n_local * 0.005
+                    else:
+                        ro = p + rd_refr * 0.02
+                        rd = rd_refr
+                        # Only tint on refraction exit — applying mat.color on every
+                        # glass interaction (enter+exit) squares the tint and makes
+                        # glass nearly opaque.
+                        if not entering:
+                            throughput *= mat.color
                 elif mat.metallic > 0.5:
-                    # Metal: mirror reflect with roughness perturbation
+                    # Metal: GGX-roughness-perturbed mirror reflection.
+                    # roughness² maps perceptual roughness to the linear α used in GGX.
                     rd_r    = self.reflect(rd, n)
                     perturb = self._random_cosine_hemisphere(n)
-                    rd      = (rd_r + perturb * mat.roughness * 0.5).normalized()
+                    rd      = (rd_r + perturb * mat.roughness * mat.roughness).normalized()
                     ro      = p + n * 0.005
                     throughput *= mat.color
                 else:
                     # Diffuse: cosine-weighted hemisphere scatter
-                    # Weight = albedo/pi * cos / (cos/pi) = albedo — already applied
                     rd = self._random_cosine_hemisphere(n)
                     ro = p + n * 0.005
                     throughput *= mat.color
