@@ -388,6 +388,7 @@ class Scene:
         self.target_fps = 60  # Set to 0 to disable the cap
         self._still_timer = 0.0  # Seconds the camera has been stationary
         self._has_settled_frame = False  # True once pixels_accum holds a valid frame
+        self._sdf_cache_baked = False   # True once SDF grid is baked for glass paths
         
         if camera is None:
             if self.build_volume:
@@ -651,7 +652,7 @@ class Scene:
                 aux_name = aux.__class__.__name__
                 if aux_name == 'Box':
                     self.obj_buffer[i].aux_type_id = 0
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.bounds.x, aux.bounds.y, aux.bounds.z, 0.0])
+                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), 0.0])
                 elif aux_name == 'Sphere':
                     self.obj_buffer[i].aux_type_id = 1
                     self.obj_buffer[i].aux_params = ti.Vector([aux.radius, 0.0, 0.0, 0.0])
@@ -680,7 +681,7 @@ class Scene:
             name = obj.__class__.__name__
             if name == 'Box':
                 self.obj_buffer[i].type_id = 0
-                self.obj_buffer[i].params = ti.Vector([obj.bounds.x, obj.bounds.y, obj.bounds.z, 0.0])
+                self.obj_buffer[i].params = ti.Vector([float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), 0.0])
             elif name == 'Sphere':
                 self.obj_buffer[i].type_id = 1
                 self.obj_buffer[i].params = ti.Vector([obj.radius, 0.0, 0.0, 0.0])
@@ -755,11 +756,22 @@ class Scene:
             self.root_idx[None] = -1
             return
 
+        def _to_vec3(v):
+            if isinstance(v, ti.Vector):
+                return v
+            return ti.Vector([float(v[0]), float(v[1]), float(v[2])])
+
         obj_aabbs = []
         for i, obj in enumerate(self.objects):
             # Ensure we use consistent bounding logic
-            c = getattr(obj, 'center', ti.Vector([0.0, 0.0, 0.0]))
-            b = obj.bounds if hasattr(obj, 'bounds') else (ti.Vector([obj.radius, obj.radius, obj.radius]) if hasattr(obj, 'radius') else ti.Vector([0.0, 0.0, 0.0]))
+            c = _to_vec3(getattr(obj, 'center', [0.0, 0.0, 0.0]))
+            if hasattr(obj, 'bounds'):
+                b = _to_vec3(obj.bounds)
+            elif hasattr(obj, 'radius'):
+                r = float(obj.radius)
+                b = ti.Vector([r, r, r])
+            else:
+                b = ti.Vector([0.0, 0.0, 0.0])
             obj_aabbs.append({'min': c - b, 'max': c + b, 'id': i})
 
         # Clear and rebuild
@@ -1579,21 +1591,15 @@ class Scene:
 
                     if mat.alpha < 0.99:
                         # --- Transparent/glass: simplified motion path ---
-                        # Full PBR on transparent surfaces in q0 produces a white sheen
-                        # because specular and Fresnel ambient are applied before alpha
-                        # scaling, overwhelming the background.  Instead, show a subtle
-                        # rim edge and tinted alpha blend — consistent with the q1 glass
-                        # appearance and visually stable during camera motion.
+                        # Show a subtle rim edge and tinted alpha blend over the
+                        # last settled frame.  pixels_accum always holds the most
+                        # recent settled render (even after _accum_count resets to
+                        # 0 on motion), so we use it unconditionally once it has
+                        # been populated at least once (_has_settled_frame).
                         ndotv = ti.max(n.dot(view_dir), 0.0)
                         rim   = (1.0 - ndotv) ** 4 * 0.20
                         tint  = albedo * 0.12 + ti.Vector([rim, rim, rim])
-                        # Use the last settled frame as the transmitted scene colour so
-                        # the glass stays transparent during motion rather than graying
-                        # out to bg_color.  pixels_accum is valid even when _accum_count
-                        # has been reset — it simply holds the previous settled render.
-                        behind = bg_color
-                        if has_accum:
-                            behind = self.pixels_accum[i, j]
+                        behind = self.pixels_accum[i, j] if has_accum else bg_color
                         scene_color = tint * mat.alpha + behind * (1.0 - mat.alpha)
                     else:
                         # --- Opaque: full PBR fast path ---
@@ -1603,7 +1609,10 @@ class Scene:
                             shadow = 1.0
                             if self.lights[l_idx].type == 1:
                                 l_dir  = self.lights[l_idx].pos.normalized()
-                                shadow = self.calc_hard_shadow_q0(p + n * 0.01, l_dir, 0.02, 50.0, show_refs)
+                                if n.dot(l_dir) > 0.0 and l_idx == 0:
+                                    shadow = self.calc_hard_shadow_q0(p + n * 0.01, l_dir, 0.02, 50.0, show_refs)
+                                elif n.dot(l_dir) <= 0.0:
+                                    shadow = 0.0
                             diff, spec = self.calculate_lighting(
                                 p, n, view_dir, albedo, mat.metallic, mat.roughness,
                                 self.lights[l_idx].pos, self.lights[l_idx].color,
@@ -1678,7 +1687,14 @@ class Scene:
                         shadow = 1.0
                         if self.lights[l_idx].type == 1:
                             l_dir  = self.lights[l_idx].pos.normalized()
-                            shadow = self.calc_soft_shadow_optimized(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs)
+                            # Backface skip: surface facing away from light is
+                            # in geometric shadow — no march needed.
+                            # Primary light only: secondary/fill lights rarely
+                            # cast visible shadows, skip the expensive march.
+                            if n.dot(l_dir) > 0.0 and l_idx == 0:
+                                shadow = self.calc_soft_shadow_optimized(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs, quality)
+                            elif n.dot(l_dir) <= 0.0:
+                                shadow = 0.0
                         diff, spec = self.calculate_lighting(
                             p, n, view_dir, albedo, mat.metallic, mat.roughness,
                             self.lights[l_idx].pos, self.lights[l_idx].color,
@@ -1748,11 +1764,14 @@ class Scene:
                                 spec_acc_out = ti.Vector([0.0, 0.0, 0.0])
                                 for l_idx in range(self.num_lights):
                                     shadow_out = 1.0
-                                    # Shadowing transmitted objects is expensive; only do it
-                                    # at max quality — q1 uses unshadowed lighting instead.
-                                    if self.lights[l_idx].type == 1 and quality > 1:
+                                    # Shadowing transmitted objects: only at max quality,
+                                    # only primary light, only front-facing surfaces.
+                                    if self.lights[l_idx].type == 1:
                                         l_dir = self.lights[l_idx].pos.normalized()
-                                        shadow_out = self.calc_soft_shadow_optimized(p_out + n_out * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs)
+                                        if n_out.dot(l_dir) <= 0.0:
+                                            shadow_out = 0.0
+                                        elif quality > 1 and l_idx == 0:
+                                            shadow_out = self.calc_soft_shadow_optimized(p_out + n_out * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs, quality)
                                     diff, spec = self.calculate_lighting(
                                         p_out, n_out, -rd_out, albedo_out,
                                         mat_out.metallic, mat_out.roughness,
@@ -2021,18 +2040,28 @@ class Scene:
 
     # --- OPTIMIZATION: Faster Shadows ---
     @ti.func
-    def calc_soft_shadow_optimized(self, ro, rd, t_min, t_max, k, show_refs: ti.i32):
+    def calc_soft_shadow_optimized(self, ro, rd, t_min, t_max, k, show_refs: ti.i32, quality: ti.i32):
         res = 1.0
         t = t_min
+        last_d = 1e10
+        # Quality-scaled step budget: q1 gets 16 steps, q2 gets 32.
+        # The loop compiles to the max (32) but early-exits via quality check.
         for i in range(32):
             if t >= t_max: break
             if res < 0.001: break  # Fully occluded — early exit
+            if i >= 16 and quality <= 1: break  # Quality-scaled step limit
             d, _ = self.scene_sdf_with_id_bvh(ro + rd * t, show_refs)
             if d < 0.001:
                 res = 0.0
                 break
             res = ti.min(res, k * d / t)
-            t += ti.max(d, 0.05)  # Minimum step prevents stalling near grazing surfaces
+            # Over-relaxation: step 1.5x when far from surfaces,
+            # bounded by previous distance to prevent overshooting.
+            step = ti.max(d, 0.05)
+            if d > 1.0:
+                step = ti.min(d * 1.5, last_d * 1.5)
+            last_d = d
+            t += step
         return res
 
     @ti.func
