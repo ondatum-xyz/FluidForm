@@ -85,9 +85,46 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
-        "name":    "shadow_optimizations",
-        "file":    "test_shadow_optimizations.py",
-        "desc":    "Shadow pipeline: backface skip, quality scaling, over-relaxation, SDF cache",
+        "name":    "wireframe_mode",
+        "file":    "test_wireframe_mode.py",
+        "desc":    "Cartoon mode (formerly wireframe): cel-shading, theme colours, PNG exports",
+        "timeout": 300,
+    },
+    {
+        "name":    "raytrace_mode",
+        "file":    "test_raytrace_mode.py",
+        "desc":    "Ray Trace mode: accumulation, convergence, BSDF paths, ACES tonemap, PNG exports",
+        "timeout": 600,
+    },
+    {
+        "name":    "render_modes_integration",
+        "file":    "test_render_modes_integration.py",
+        "desc":    "Mode switching, standard/RT comparison renders, all-themes check, PNG exports",
+        "timeout": 600,
+    },
+    # ── Renderer/ sub-suite (post-refactor, comprehensive coverage) ──────────
+    {
+        "name":    "renderer_regression",
+        "file":    "Renderer/test_regression_fixes.py",
+        "desc":    "Regression checks for 5 bugs fixed: startup blocking, RT banding, glass, floor, defaults",
+        "timeout": 600,
+    },
+    {
+        "name":    "renderer_standard",
+        "file":    "Renderer/test_standard_mode.py",
+        "desc":    "Standard mode: cel-shading bands, floor/bbox overlays, glass transparency, themes, determinism, PNGs",
+        "timeout": 300,
+    },
+    {
+        "name":    "renderer_rt_convergence",
+        "file":    "Renderer/test_rt_convergence.py",
+        "desc":    "RT convergence: spatial uniformity, glass transmit, floor, ACES clamp, PNGs",
+        "timeout": 600,
+    },
+    {
+        "name":    "renderer_mode_switching",
+        "file":    "Renderer/test_mode_switching.py",
+        "desc":    "Mode state machine: set_render_mode, _rt_compiled flag, theme coverage, labels",
         "timeout": 600,
     },
 ]

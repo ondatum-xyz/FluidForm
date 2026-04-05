@@ -1,71 +1,50 @@
 FluidForm – Improvement Roadmap
+Once items are complete, review the TODO list, move fully completed projects to DONE.md.
+Update ARCHITECTURE.md. Review and update TODO.md.
 ================================
 Legend: [ ] pending  [x] done  [-] in progress
-
---------------------------------------------------------------------------------
-ADVANCED EXAMPLE: 1 kN ROCKET ENGINE  (physics-driven geometry)
---------------------------------------------------------------------------------
-
-Goal: compute engine parameters from first principles, drive FluidForm geometry,
-render a LOx/Ethanol 1 kN engine with cutaway, cooling channels, and injector.
-
-Dependency graph (implement in order):
-
-  #11 gas_models        ──┬──> #12 isentropic_flow ──┬──> #17 nozzle_design ──┐
-  (foundation)            │                           │                         │
-                          ├──> #13 shock_models       │                         ├──> #19 rocket engine example
-                          │    (over-expansion)       │                         │
-                          ├──> #14 heat_transfer ─────┘                         │
-                          │    (Bartz, regen cooling)                            │
-                          ├──> #15 pipe_hydraulics ─────────────────────────────┤
-                          │    (injector, feed lines)                            │
-                          └──> #16 combustion ──────────────────────────────────┤
-                               (T_c, γ, c*)                                     │
-                                                                                 │
-  #18 RevolutionSolid ────────────────────────────────────────────────────────── ┘
-  (new geometry primitive)
 
 --------------------------------------------------------------------------------
 PHYSICS LAYER  (new: fluidform/Physics/)
 --------------------------------------------------------------------------------
 
-  [ ] #11 Gas models — CaloricallyPerfectGas, Van der Waals, Peng-Robinson EOS
+  [x] #11 Gas models — CaloricallyPerfectGas, Van der Waals, Peng-Robinson EOS
           Input: γ, M_mol, or species name
           Output: ρ, a, h, Z (compressibility), Cp, Cv
           File: fluidform/Physics/gas_models.py
 
-  [ ] #12 Isentropic compressible flow
+  [x] #12 Isentropic compressible flow
           Mach-stagnation ratios, A/A*, choked throat sizing,
           thrust coefficient CF, Isp, exit velocity, Vandenkerckhove Γ
           File: fluidform/Physics/isentropic_flow.py
           Depends: #11
 
-  [ ] #13 Shock models — normal shock, oblique shock, Prandtl-Meyer expansion
+  [x] #13 Shock models — normal shock, oblique shock, Prandtl-Meyer expansion
           Rankine-Hugoniot normal shock, θ-β-M oblique shock,
           Prandtl-Meyer fan, over/under-expanded nozzle regime analysis
           File: fluidform/Physics/shock_models.py
           Depends: #11, #12
 
-  [ ] #14 Heat transfer — Bartz correlation, wall conduction, regen cooling
+  [x] #14 Heat transfer — Bartz correlation, wall conduction, regen cooling
           Hot-gas h via Bartz, adiabatic wall T, 1D resistance stack,
           Dittus-Boelter coolant-side h, axial T_wall(z) and q(z) profiles
           File: fluidform/Physics/heat_transfer.py
           Depends: #11, #12
 
-  [ ] #15 Pipe hydraulics — Darcy-Weisbach, Moody chart, choked orifice, injector
+  [x] #15 Pipe hydraulics — Darcy-Weisbach, Moody chart, choked orifice, injector
           Friction factor (Colebrook-White / Haaland), minor losses,
           compressible orifice (choked/unchoked), showerhead injector sizing
           File: fluidform/Physics/pipe_hydraulics.py
           Depends: #11, #12
 
-  [ ] #16 Combustion thermochemistry — adiabatic T, O/F sweep, propellant library
+  [x] #16 Combustion thermochemistry — adiabatic T, O/F sweep, propellant library
           Frozen-equilibrium energy balance, γ_eff, M_mol, c*, Isp vs O/F curve
           Propellant library: LOx, LH2, Ethanol, Methane, Kerosene, H2O2, MMH, N2O
           Optional NASA CEA backend via rocketcea
           File: fluidform/Physics/combustion.py
           Depends: #11
 
-  [ ] #17 Nozzle design — Rao parabolic bell, conical, full contour generator
+  [x] #17 Nozzle design — Rao parabolic bell, conical, full contour generator
           Rao 80% bell (industry standard), conical, convergent arc,
           outputs [(r, z)] profile consumed directly by RevolutionSolid
           File: fluidform/Physics/nozzle_design.py
@@ -75,23 +54,23 @@ PHYSICS LAYER  (new: fluidform/Physics/)
 NEW GEOMETRY PRIMITIVES
 --------------------------------------------------------------------------------
 
-  [ ] #18 RevolutionSolid — sweep 2D profile [(r,z)] around Z axis
+  [x] #18 RevolutionSolid — sweep 2D profile [(r,z)] around Z axis
           Analytic SDF via closest-point-on-polyline in r-z half-plane,
           or pre-baked to SDF grid (reuse MeshObject infrastructure).
           Primary consumer: nozzle wall, combustion chamber, injector plate.
-          File: fluidform/Primitives.py (add class)
+          File: fluidform/Primitives.py
           Depends: nothing (standalone geometry primitive)
 
 --------------------------------------------------------------------------------
 ADVANCED EXAMPLES
 --------------------------------------------------------------------------------
 
-  [ ] #19 1 kN LOx/Ethanol rocket engine (capstone example)
+  [x] #19 1 kN N2O/Ethanol rocket engine (capstone example)
           Full design chain: combustion → isentropic sizing → Rao nozzle →
-          Bartz thermal → Dittus-Boelter regen cooling → injector hydraulics.
-          Geometry: nozzle wall (RevolutionSolid), 16 helical cooling channels
-          (Pipe primitives), injector plate, cutaway section.
-          Printed design summary table in console.
+          Bartz thermal → multi-variable cooling optimisation → injector hydraulics.
+          Geometry: nozzle wall (RevolutionSolid), helical cooling channels
+          (Helix primitives), injector plate, cutaway section.
+          Printed design summary with material trade-off analysis.
           File: Examples/advanced_rocket_engine.py
           Depends: #11–#18
 
@@ -128,6 +107,13 @@ PERFORMANCE SPRINT  (priority: launch fast, feel snappy)
 HIGH PRIORITY
 --------------------------------------------------------------------------------
 
+SDF updates:
+Implement useful SDF's from:
+https://iquilezles.org/articles/distfunctions2d/
+https://iquilezles.org/articles/distfunctions/
+
+Implement voxeliser
+
 FLUID / PARTICLE VISUALISATION
   [ ] Wire up FluidSystem into Scene — pass fluid as an argument like objects[]
   [ ] Render fluid particles as metaballs (SDF union of spheres, smoothstep blend)
@@ -147,7 +133,6 @@ IMPROVED EXAMPLES
 ADAPTIVE GEOMETRY
   [ ] Adaptive LOD for lattice infills — coarser SDF far from camera, fine near camera
   [ ] Adaptive hit threshold in render_visibility: tighter epsilon near camera (d < 0.001 * d_total * pixel_radius)
-  [ ] Adaptive BVH rebuild — dirty flag when objects move, avoid full rebuild each frame
 
 EXAMPLES REFRESH
   [ ] Clean up main.py into a minimal showcase scene
@@ -166,10 +151,12 @@ MEDIUM PRIORITY
 RENDERING IMPROVEMENTS
   [ ] SSAO (Screen-Space Ambient Occlusion) — sample hemisphere in render_shading
   [ ] Image-Based Lighting (IBL) — load an HDRI and sample for env specular/diffuse
-  [ ] Temporal Anti-Aliasing (TAA) — accumulate frames when camera is still
   [ ] Depth of Field — thin-lens model using vis_depth G-buffer
   [ ] Implement oob_mode clipping in render_visibility GPU kernel
         (parameter is passed but never used inside the kernel body)
+  [ ] RT mode: multi-importance sampling (MIS) — balance BSDF and light sampling
+  [ ] RT mode: volumetric scattering — fog / participating media for glass objects
+  [ ] RT mode: denoiser — OIDN or SVGF temporal denoiser for faster convergence
 
 GEOMETRY ADDITIONS
   [ ] Smooth boolean blend radius per object pair (smooth_union, smooth_subtraction)
@@ -211,6 +198,17 @@ TECHNICAL DEBT
 DONE (reference)
 --------------------------------------------------------------------------------
 
+  [x] Remove recording mode — Capture tab and video_manager removed from controls
+  [x] SDF slice visualisation without build volume — clip slice to BVH scene AABB;
+        fix slice_sdf_density_nom to scale from object extents not grid_bounds
+  [x] RT compilation at startup — precompile() now compiles RT as step 4/4;
+        switching to Ray Trace is instant with no mid-session freeze
+  [x] RT orbit preview — hold last path-traced frame during camera movement instead
+        of strided raster (eliminated jagged gaps from stride=4 rendering)
+  [x] RT glass BSDF fix — 8 bounces (was 5), RR from bounce 3 (was 2),
+        refraction offset 0.001 (was 0.02); glass now transparent not metallic
+  [x] RT metal BSDF fix — Fresnel-weighted throughput fresnel_schlick(cos_i, F0)
+        replaces raw albedo; correct energy-conserving conductor response
   [x] BVH GPU traversal — stack-based O(log N) SDF evaluation
   [x] Over-relaxation in sphere tracing (ω = 1.2 when d > 1.0)
   [x] Shadow optimisation — BVH in calc_soft_shadow_optimized, min step size
@@ -221,3 +219,23 @@ DONE (reference)
   [x] FPS counter + 60 FPS frame limiter
   [x] Pixel stride fix — quality=2 gets stride during motion too
   [x] Precompile verbose status — step descriptions + elapsed times in GUI & console
+  [x] Standard rendering mode — cel-shading with 3-band tone quantisation (n·l → 0.2/0.55/1.0);
+        glass objects get lightweight Fresnel rim + alpha blend; replaces quality 0/1/2 presets
+        as the default fast mode; no edge-detection pass
+  [x] Ray Trace rendering mode — unidirectional path tracer with 5-bounce throughput,
+        AABB-bounded ray start (fixes step-budget stripe artefacts), Lambertian direct
+        lighting, cosine-weighted hemisphere sampling, ACES tonemapping
+  [x] Lazy RT compilation — first use of Ray Trace mode triggers a one-time JIT compile
+        with a loading screen; precompile() covers Standard only (no startup freeze)
+  [x] Build plate / floor visible in both modes — render_overlays() called in Standard
+        kernel; get_background() used for RT missed rays
+  [x] Glass refraction fix in RT — origin offset along refracted direction (rd*0.02)
+        prevents self-re-intersection inside glass geometry
+  [x] Physics layer — fluidform/Physics/: gas_models, isentropic_flow, shock_models,
+        heat_transfer, pipe_hydraulics, combustion, nozzle_design, optimization (#11–#17)
+  [x] RevolutionSolid primitive — analytic SDF for 2D profile swept around an axis (#18)
+  [x] 1 kN rocket engine example — full physics-driven design chain with multi-variable
+        cooling optimisation and FluidForm geometry (#19)
+  [x] Renderer test suite — Tests/Renderer/ with regression, standard, RT convergence,
+        and mode-switching test files (57 tests); updated existing wireframe/RT/integration
+        tests; all suites registered in run_tests.py
