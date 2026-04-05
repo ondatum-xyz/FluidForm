@@ -155,7 +155,7 @@ def _run_samples(scene: Scene,
     ct = ti.Vector(list(cam_target))
 
     for idx in range(n):
-        scene.render_raytrace_sample(cp, ct, scene._rt_frame_count)
+        scene.render_raytrace_sample(cp, ct, scene._rt_frame_count, 1)
         scene._rt_frame_count += 1
 
     scene._rt_tonemap()

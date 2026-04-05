@@ -6,36 +6,31 @@ from fluidform.Primitives import Box
 from fluidform.Assets.Library import MaterialsLibrary
 
 # Create Fluid System
-# Max particles 50k
 fluid = FluidSystem(max_particles=50000, radius=0.15)
 
-# Spawn a block of fluid
-print("Spawning Fluid...")
-# Spawning 20k particles in a cube shape
-fluid.spawn_cube(count=50000, center=ti.Vector([0.0, 15.0, 0.0]), size=10.0)
+# Spawn a block of fluid above the container
+fluid.spawn_cube(count=50000, center=ti.Vector([0.0, 30.0, 0.0]), size=10.0)
 
-# Create a container box (visual only)
-# The physics bounds are currently hardcoded in FluidSystem.py to +/- 20 in X/Z and 0 in Y
-# We create a glass box to visualize these boundaries
+# Glass container — visual only (physics boundary hardcoded in FluidSystem to ±20 X/Z, Y≥0)
 container = Box(center=ti.Vector([0.0, 10.0, 0.0]), bounds=ti.Vector([20.0, 10.0, 20.0]))
 mat_lib = MaterialsLibrary()
 container.material = mat_lib.clear_glass
 
-# Define Build Volume
+# Physics obstacle: particles bounce off the container walls
+fluid.obstacle = container
+
 bv = BuildVolume(center=[0.0, 10.0, 0.0], size=[40.0, 20.0, 40.0], shape='box')
 
-# Initialize Scene
-# We pass the fluid object. SceneRenderer detects it's a FluidSystem and handles it.
+# Physics steps automatically each frame inside renderer.render().
+# Control with: renderer.fluid_paused = True/False, renderer.fluid_speed = 0.5
 renderer = Scene(
-    name="Fluid System Example", 
-    res=(1280, 720), 
-    build_volume=bv, 
+    name="Fluid System Example",
+    res=(1280, 720),
+    build_volume=bv,
     show_controls=True,
     objects=[fluid, container]
 )
 
-# Boilerplate for the execution loop
-# --- Setup ---
 is_compiled = False
 
 while renderer.window.running:
@@ -43,7 +38,6 @@ while renderer.window.running:
         renderer.precompile()
         is_compiled = True
     else:
-        # 3. Normal high-speed rendering
         renderer.camera.update(renderer.window, renderer.handle_input)
         renderer.render()
         renderer.show()

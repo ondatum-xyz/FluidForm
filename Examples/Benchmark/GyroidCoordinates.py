@@ -65,6 +65,7 @@ def main():
         name="Gyroid Coordinate Systems",
         res=(1280, 720),
         build_volume=bv,
+        show_controls=True,
         objects=[obj_cart, obj_cyl, obj_sph]
     )
 

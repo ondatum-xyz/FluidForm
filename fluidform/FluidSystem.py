@@ -23,7 +23,12 @@ class FluidSystem(GeometryObject):
         self.num_particles[None] = 0
         
         # Init Spatial Hash (spacing = 1.0)
-        self.grid = SpatialHash(max_particles, domain_size, 1.0) 
+        self.grid = SpatialHash(max_particles, domain_size, 1.0)
+
+        # Optional obstacle geometry object (any GeometryObject with .SDF(p)).
+        # When set, particles collide with the obstacle's SDF surface each step.
+        # Set before adding to a Scene: fluid.obstacle = my_box
+        self.obstacle = None
 
     @ti.kernel
     def spawn_cube(self, count: int, center: ti.math.vec3, size: ti.f32):
@@ -82,7 +87,9 @@ class FluidSystem(GeometryObject):
                         self.vel[i] = vt * 0.9 - vn * 0.3
 
     def update(self, dt, obstacle=None):
-        self.step_physics(dt, obstacle, obstacle is not None)
+        # If no explicit obstacle is passed, fall back to self.obstacle
+        obs = obstacle if obstacle is not None else self.obstacle
+        self.step_physics(dt, obs, obs is not None)
         self.grid.build(self.pos, self.num_particles[None])
     
     @ti.func
