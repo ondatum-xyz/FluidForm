@@ -352,6 +352,9 @@ class Scene:
         self.particle_vertices = None
         self.particle_colors = None
         self._prepare_point_clouds()
+        # Fluid simulation controls
+        self.fluid_paused = False   # pause/resume physics stepping
+        self.fluid_speed  = 1.0    # time-scale multiplier (0.1 = slow-mo, 2.0 = fast)
         
         self.show_controls = show_controls
         self._controls_window = None  # Set by _open_controls_window() after full init
@@ -462,7 +465,9 @@ class Scene:
         # Each pixel accumulates summed radiance across samples; divided at display time.
         self.rt_accum        = ti.Vector.field(3, dtype=ti.f32, shape=res)
         self.rt_sample_count = ti.field(dtype=ti.i32, shape=res)
-        self._rt_frame_count = 0   # Python-side sample counter (seed + HUD display)
+        self._rt_frame_count = 0   # total samples accumulated (all strides combined)
+        self._rt_stride      = 4   # current refinement stride: 4 → 2 → 1
+        self._rt_phase_count = 0   # frames rendered at the current stride
         self._rt_compiled    = False  # True after first render_raytrace_sample JIT compile
 
         # Initialize background color vector for kernel
@@ -959,6 +964,8 @@ class Scene:
         """
         self.render_mode[None]  = mode
         self._rt_frame_count    = 0
+        self._rt_stride         = 4
+        self._rt_phase_count    = 0
         self._accum_count       = 0
         self._has_settled_frame = False
         if mode == 1:
@@ -1506,6 +1513,7 @@ class Scene:
                 t_enter, t_exit = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
 
                 d_total = ti.max(0.0, t_enter)
+                d_scene = 0.0  # depth traveled since entering the scene AABB
                 hit_id = -1
 
                 if t_enter <= t_exit:
@@ -1526,22 +1534,16 @@ class Scene:
                                 hit_id = obj_id
                             break
 
-                        # Standard sphere tracing: step exactly d units.
-                        # Over-relaxation was removed — boolean ops and periodic
-                        # implicit functions (gyroid, Schwarz P) produce pseudo-SDFs
-                        # whose values overestimate true surface distance by 2-3x.
-                        # Multiplying an overestimate by 1.2 routinely skips over
-                        # thin lattice walls (~0.5 units), causing close-range clipping.
-
-                        # Adaptive LOD: enforce a distance-proportional minimum step so
-                        # the marcher doesn't waste iterations on sub-pixel lattice detail.
-                        # 0.15% of current depth keeps features ≥1 pixel across visible.
-                        # Only kicks in beyond ~3 units to leave near-field untouched.
-                        lod_min = d_total * 0.0015
+                        # Adaptive LOD: minimum step proportional to within-scene depth.
+                        # Using d_scene (not d_total) avoids inflating lod_min with the
+                        # empty-space camera→AABB traversal, which caused a radial artifact
+                        # on dense gyroids where the inflated lod_min exceeded feature size.
+                        lod_min = d_scene * 0.0015
                         if lod_min > 0.005:
                             d = ti.max(d, lod_min)
 
                         d_total += d
+                        d_scene += d
                         if d_total > 5000.0: break
                 
                 # Write to G-Buffer
@@ -2250,8 +2252,18 @@ class Scene:
     def render_raytrace_sample(self,
                                cam_pos:    ti.types.vector(3, ti.f32),
                                cam_target: ti.types.vector(3, ti.f32),
-                               frame_idx:  ti.i32):
-        """Shoot one path-traced sample per pixel and accumulate into rt_accum."""
+                               frame_idx:  ti.i32,
+                               stride:     ti.i32):
+        """Shoot one path-traced sample per pixel and accumulate into rt_accum.
+
+        stride controls progressive refinement:
+          4 → only every 4th pixel is computed (blocky preview, fast)
+          2 → every 2nd pixel
+          1 → full resolution (all pixels)
+        Samples accumulate monotonically across stride phases — no buffer clear
+        on stride transition.  Display is handled by _rt_fill_blocks (stride>1)
+        or _rt_tonemap (stride=1).
+        """
         u         = self.uniforms[None]
         bg_color  = u.bg_color
         show_refs = self.show_references[None]
@@ -2263,6 +2275,8 @@ class Scene:
         scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
 
         for i, j in self.rt_accum:
+            if (i % stride != 0) or (j % stride != 0):
+                continue
             # Sub-pixel jitter: free anti-aliasing via sample averaging
             jx = (ti.random() - 0.5) / float(self.res[1])
             jy = (ti.random() - 0.5) / float(self.res[1])
@@ -2450,6 +2464,29 @@ class Scene:
             col = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
             self.pixels_accum[i, j] = col
 
+    @ti.kernel
+    def _rt_fill_blocks(self, stride: ti.i32):
+        """Block nearest-neighbour upsample for coarse-pass display (stride > 1).
+
+        Each pixel reads from the nearest stride-aligned source pixel in rt_accum,
+        tonemaps it, and writes to pixels_accum.  Called in place of _rt_tonemap
+        while the progressive refinement is still in the stride > 1 phase.
+        """
+        for i, j in self.pixels_accum:
+            # Nearest stride-aligned source pixel
+            si = (i // stride) * stride
+            sj = (j // stride) * stride
+            # Clamp to buffer bounds
+            si = ti.min(si, self.res[0] - 1)
+            sj = ti.min(sj, self.res[1] - 1)
+            n   = self.rt_sample_count[si, sj]
+            col = ti.Vector([0.0, 0.0, 0.0])
+            if n > 0:
+                col = self.rt_accum[si, sj] / float(n)
+            col = self._aces_tonemap(col)
+            col = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
+            self.pixels_accum[i, j] = col
+
     # ── Printability / Overhang ───────────────────────────────────────────────
 
     @ti.kernel
@@ -2615,6 +2652,13 @@ class Scene:
         if dt > 0:
             self._fps = 0.85 * self._fps + 0.15 / dt
 
+        # Step fluid physics — clamp dt to 1/30 s to prevent instability on
+        # slow frames (e.g. during first-compile).
+        if self.fluid_systems and not self.fluid_paused:
+            physics_dt = min(dt, 1.0 / 30.0) * self.fluid_speed
+            for fs in self.fluid_systems:
+                fs.update(physics_dt)
+
         render_mode    = self.render_mode[None]
         camera_moving  = active_camera.is_moving or active_camera.is_over_ui
 
@@ -2657,35 +2701,30 @@ class Scene:
                     detail="Progressive path tracer + ACES tonemap — takes ~30-60 s"
                 )
                 self._rt_clear()
-                self.render_raytrace_sample(active_camera.pos, active_camera.target, 0)
+                self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1)
                 self._rt_tonemap()
                 self._rt_clear()
                 self._rt_frame_count = 0
+                self._rt_stride      = 4
+                self._rt_phase_count = 0
                 self._rt_compiled    = True
                 self.show_loading("Ray Trace ready!", progress=1.0)
                 return  # skip this frame — show loading screen instead
 
-            # Moving camera: fast q0 preview at reduced stride.
-            # Settled camera: accumulate one path-traced sample per pixel per
-            # frame; image converges from noisy → photorealistic over ~600 frames
-            # (~10 s at 60 fps).  Accumulation resets instantly on any movement.
+            # Moving camera: hold the last settled frame (clean and stable).
+            # When no settled frame exists yet, fall back to the fast rasteriser.
             if camera_moving:
-                # Reset RT accumulation so the next settled phase starts clean
-                if self._rt_frame_count > 0:
+                if self._rt_frame_count > 0 or self._rt_phase_count > 0:
                     self._rt_clear()
-                self._rt_frame_count    = 0
-                self._still_timer       = 0.0
-                self.taa_jitter[None]   = ti.Vector([0.0, 0.0])
+                self._rt_frame_count = 0
+                self._rt_stride      = 4
+                self._rt_phase_count = 0
+                self._still_timer    = 0.0
+                self.taa_jitter[None] = ti.Vector([0.0, 0.0])
                 self.sync_uniforms()
                 if self._has_settled_frame:
-                    # Hold the last clean path-traced frame during orbit.
-                    # Strided raster only fills 1/4–1/16 of pixels per frame,
-                    # leaving gaps filled with stale values — this causes the
-                    # jagged / messy preview the user sees while panning.
-                    # Displaying the frozen pixels_accum is cleaner and stable.
                     self._accum_count = 2
                 else:
-                    # No RT frame yet — fall back to fast rasterised preview
                     self._accum_count = 0
                     u       = self.uniforms[None]
                     pstride = 2 if active_camera.orbit_mode else 4
@@ -2697,17 +2736,33 @@ class Scene:
                         active_camera.pos, active_camera.target,
                         pstride, self.show_references[None], 0)
             else:
-                # Camera settled — accumulate path-traced samples.
-                # No separate render_visibility call needed: the RT kernel
-                # does its own sphere tracing and the G-buffer isn't used.
+                # ── Progressive refinement ─────────────────────────────────────
+                # Phase 0  stride=4  – blocky but immediate (~4 frames)
+                # Phase 1  stride=2  – softer blocks, more detail (~4 frames)
+                # Phase 2  stride=1  – full resolution, continuous accumulation
+                #
+                # Samples accumulate monotonically across phases; no buffer clear
+                # on stride transition so earlier samples contribute to the final
+                # image.  Display switches from block-fill to per-pixel tonemap
+                # once stride reaches 1.
+                _FRAMES_PER_STRIDE = 4
+
                 self._still_timer += dt
                 self.sync_uniforms()
                 self.render_raytrace_sample(
                     active_camera.pos, active_camera.target,
-                    self._rt_frame_count)
-                self._rt_tonemap()
-                self._rt_frame_count   += 1
-                # Signal show() to use pixels_accum (the tonemapped RT buffer)
+                    self._rt_frame_count, self._rt_stride)
+                self._rt_frame_count  += 1
+                self._rt_phase_count  += 1
+
+                if self._rt_stride > 1:
+                    self._rt_fill_blocks(self._rt_stride)
+                    if self._rt_phase_count >= _FRAMES_PER_STRIDE:
+                        self._rt_stride      = self._rt_stride // 2
+                        self._rt_phase_count = 0
+                else:
+                    self._rt_tonemap()
+
                 self._accum_count       = 2
                 self._has_settled_frame = True
     

@@ -127,6 +127,12 @@ SUITES: list[dict] = [
         "desc":    "Mode state machine: set_render_mode, _rt_compiled flag, theme coverage, labels",
         "timeout": 600,
     },
+    {
+        "name":    "sphere_tracer_lod",
+        "file":    "test_sphere_tracer_lod.py",
+        "desc":    "LOD/radial-artifact diagnostic: depth variance, radial uniformity, near/far camera, step exhaustion, benchmark regression",
+        "timeout": 600,
+    },
 ]
 
 # ---------------------------------------------------------------------------

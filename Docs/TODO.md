@@ -108,18 +108,20 @@ HIGH PRIORITY
 --------------------------------------------------------------------------------
 
 SDF updates:
-Implement useful SDF's from:
-https://iquilezles.org/articles/distfunctions2d/
-https://iquilezles.org/articles/distfunctions/
+  [x] Implement useful SDF's (RoundedBox, Ellipsoid, HexPrism, Octahedron, RoundedCylinder, Link) from iquilezles.org
+  [ ] Further IQ primitives: Triangular prism, Cone, Solid angle, Cut sphere, Cut hollow sphere
 
-Implement voxeliser
+  [x] Implement Voxeliser — fluidform/Voxelizer.py: GPU kernel, to_csv(), to_numpy_rgba(), show()
 
 FLUID / PARTICLE VISUALISATION
-  [ ] Wire up FluidSystem into Scene — pass fluid as an argument like objects[]
-  [ ] Render fluid particles as metaballs (SDF union of spheres, smoothstep blend)
-  [ ] Interactive fluid controls in GUI: add particle, reset, pause/step
-  [ ] Fluid–obstacle coupling: sample scene SDF in FluidSystem.step() for collisions
-  [ ] Add fluid example in main.py (water in a gyroid lattice cup)
+  [x] Wire up FluidSystem into Scene — pass fluid as objects[]; detected as FluidSystem, rendered via gui_scene.particles()
+  [x] Render fluid particles as metaballs (SDF smooth-union in FluidSystem.SDF via spatial hash 3×3×3 neighbourhood)
+  [x] Auto-step fluid physics in render() loop — Scene.render() calls fs.update(dt) each frame;
+        clamped to 1/30 s; controlled via renderer.fluid_paused and renderer.fluid_speed
+  [x] Fluid–obstacle coupling — set fluid.obstacle = geometry_obj; render() passes it to step_physics()
+  [ ] Interactive fluid controls in GUI: spawn particles at runtime, reset, pause/step buttons
+  [ ] Fluid metaball SDF integration into ray march pipeline
+        (currently particles rendered as billboards only; FluidSystem.SDF() exists but unused in render)
 
 CONTROLS FREEZE
   [x] GUI freezes when mouse over the control/slicing/capture menu — moved to separate tkinter OS window (ControlsWindow.py).
@@ -182,15 +184,15 @@ SCENE MANAGEMENT
   [ ] Object picker — click pixel → identify hit object_id → highlight in GUI
 
 COMPLETE EXISTING STUBS
-  [ ] Vozelizer.py — finish voxelisation → SDF pipeline (currently orphaned)
+  [x] Vozelizer.py — replaced by Voxelizer.py (full GPU voxeliser with CSV/numpy export)
   [ ] Field.py — expose field influence strength in GUI slider
   [ ] FluidSystem particle→SDF export for printing (freeze a fluid shape)
 
 TECHNICAL DEBT
-  [ ] Delete fluidform/SceneRenderer_Optimizations_Implementation.py (superseded)
-  [ ] Delete fluidform/SceneRenderer_Optimization_Guide.md (superseded)
-  [ ] Delete fluidform/SceneRenderer_Performance_Analysis.md (superseded)
-  [ ] Remove unused "SceneRenderer copy.py" artefact
+  [x] Delete fluidform/SceneRenderer_Optimizations_Implementation.py (superseded)
+  [x] Delete fluidform/SceneRenderer_Optimization_Guide.md (superseded)
+  [x] Delete fluidform/SceneRenderer_Performance_Analysis.md (superseded)
+  [x] Remove unused "SceneRenderer copy.py" artefact (not found — already gone)
   [ ] Add type annotations to GeometryObject public API
   [ ] Write at least smoke-test unit tests (SDF value checks for Box, Sphere, Gyroid)
 

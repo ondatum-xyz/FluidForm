@@ -36,6 +36,7 @@ def main():
         res=(1920, 1080),
         build_volume=build_vol,
         theme="Dark",
+        show_controls=True,
         objects=[benchmark_obj]
     )
 

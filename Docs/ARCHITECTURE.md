@@ -16,6 +16,8 @@ The library is structured in four layers:
 │  Geometry Objects  (Primitives, Infills, MeshObject,│
 │                     GeometryObject, References)     │
 │  Physics Layer     (fluidform/Physics/)             │
+│  Fluid Simulation  (FluidSystem.py)                 │
+│  Voxelizer         (Voxelizer.py)                   │
 ├─────────────────────────────────────────────────────┤
 │  Taichi GPU backend  (CUDA / Metal / Vulkan)        │
 └─────────────────────────────────────────────────────┘
@@ -32,17 +34,25 @@ The SDF of every object is a `@ti.func` method that takes a world-space point `p
 ```
 union(a, b)        = min(a, b)
 subtraction(a, b)  = max(a, -b)
-intersection(a, b) = max(a, b)
-smooth_union(a, b) = smin(a, b, k)  # polynomial smooth-min
+intersection(a, b) = max(a, b)       ← conservative, not exact
+smooth_union(a, b) = smin(a, b, k)   ← polynomial smooth-min
 ```
+
+> **Note on intersection:** `max(d1, d2)` is a valid conservative lower-bound for sphere tracing but not an exact SDF. It tends to underestimate the true surface distance when one SDF is large, causing the tracer to approach the surface more slowly than optimal.
 
 ### BVH Acceleration
 
 Objects are organised into an Axis-Aligned Bounding Box Hierarchy (BVH). During sphere tracing, the BVH is traversed first to find the nearest candidate objects, then only those SDFs are evaluated. This reduces per-step cost from O(N) to O(log N).
 
+BVH is rebuilt (median-split, O(N log N)) whenever objects are added/removed/moved. Guarded by `_bvh_dirty` flag — no-op on clean frames.
+
 ### Sphere Tracing (Ray Marching)
 
-All rendering uses sphere tracing: advance the ray by `d = SDF(p)` at each step. Because `d` is a true lower-bound distance, the ray cannot overshoot a surface. Convergence criterion: `d < ε` (typically 0.001 world units).
+All rendering uses sphere tracing: advance the ray by `d = SDF(p)` at each step. Because `d` is a conservative lower bound, the ray cannot overshoot a surface. Convergence criterion: `d < 0.001` world units (configurable).
+
+**Adaptive LOD:** An optional minimum step `lod_min = d_scene × 0.0015` kicks in once the ray has travelled > 3 units inside the scene AABB (`d_scene` = depth since AABB entry, **not** camera-to-scene distance). This prevents spending excessive iterations on sub-pixel lattice detail deep in the scene while preserving feature resolution near the entry.
+
+> **Important:** `d_scene` (within-scene depth) is used, **not** `d_total` (camera-to-hit distance). Using `d_total` was the cause of a radial shading artifact on large scenes (the inflated min-step exceeded gyroid feature size at grazing angles).
 
 ---
 
@@ -61,7 +71,7 @@ All built-in geometry primitives — each implements `SDF(p)` in the local frame
 
 | Class | Description |
 |-------|-------------|
-| `Box` | Axis-aligned box with rounded edges |
+| `Box` | Axis-aligned box |
 | `Sphere` | Exact sphere SDF |
 | `Cylinder` | Finite cylinder |
 | `Pipe` | Hollow cylinder (shell) |
@@ -76,10 +86,16 @@ All built-in geometry primitives — each implements `SDF(p)` in the local frame
 | `LineSegments` | Skeleton of line segments (fractal trees, wires) |
 | `RevolutionSolid` | 2D (r, z) profile swept around the Z axis |
 | `Thread` | Parametric screw thread |
+| `RoundedBox` | Box with uniform corner/edge rounding (IQ) |
+| `Ellipsoid` | Per-axis radii, approximate SDF (IQ) |
+| `HexPrism` | Regular hexagonal prism (IQ) |
+| `Octahedron` | Vertex-to-centre scale, exact SDF (IQ) |
+| `RoundedCylinder` | Cylinder with rounded edges (IQ) |
+| `Link` | Chain-link primitive (IQ) |
 
 ### `fluidform/Infills.py`
 
-TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skeletal` (strut network) and `sheet` (thin shell) modes, with optional coordinate warping:
+TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skeletal` (strut network) and `sheet` (solid volume) modes, with optional coordinate warping:
 
 | Class | Formula |
 |-------|---------|
@@ -91,6 +107,7 @@ TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skel
 | `GridLattice` | Orthogonal / diagonal / reinforced grid |
 
 Coordinate modes: Cartesian (default), cylindrical, polar.
+`lattice_type` is stored as a numeric code (0 = skeletal, 1 = sheet); field-driven blending and thickness modulation are encoded in `params.z` with offsets (+10, +20).
 
 ### `fluidform/SceneRenderer.py`
 
@@ -102,8 +119,10 @@ The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers
 | `pixels` | RGB output, written by render kernels |
 | `vis_id[i,j]` | Object hit ID from visibility pass |
 | `vis_depth[i,j]` | Ray depth `t` from visibility pass |
-| `pixels_accum` | Accumulation buffer for TAA / RT |
-| `objects_gpu[]` | Packed object data (type, transform, params, material) |
+| `pixels_accum` | Accumulation buffer for TAA / RT progressive refinement |
+| `rt_accum` | Running HDR radiance sum per pixel (RT mode) |
+| `rt_sample_count` | Per-pixel sample count for RT averaging |
+| `obj_buffer[]` | Packed object data (type, transform, params, material) |
 | `bvh_nodes[]` | AABB BVH tree nodes |
 | `sdf_grid` | Voxel SDF grid for mesh imports |
 | `lights[]` | Light positions, colours, intensities |
@@ -113,47 +132,86 @@ The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers
 
 ```
 precompile()
-  └── Warms JIT for: render_visibility, render_standard (Standard kernel)
+  └── Warms JIT for: render_visibility, render_shading_q0, render_standard_opaque/glass
       Does NOT compile render_raytrace_sample (lazy, on first RT use)
 
 render()  [called each frame]
   ├── Standard mode (render_mode == 0):
   │     render_visibility()          # sphere trace → vis_id, vis_depth
-  │     render_standard()            # cel-shade vis results + render_overlays()
-  │     _blend_accum() / TAA
+  │     render_standard_opaque()     # 3-band cel-shading for opaque objects
+  │     render_standard_glass()      # Fresnel rim + alpha blend for glass
+  │     apply_overhang_overlay()     # optional overhang colouring
+  │
   └── Ray Trace mode (render_mode == 1):
-        [first use] render_raytrace_sample()   # JIT compile + 1 warm sample
-        render_raytrace_sample()               # accumulate 1 path-trace sample
-        _rt_tonemap()                          # ACES tonemap accum → pixels
+        [first use] render_raytrace_sample(stride=1)  # JIT compile trigger
+        ── Progressive refinement sequence on camera settle ──
+        Phase 0: render_raytrace_sample(stride=4) × 4 frames
+                 _rt_fill_blocks(4)   # 4×4 block nearest-neighbour upsample
+        Phase 1: render_raytrace_sample(stride=2) × 4 frames
+                 _rt_fill_blocks(2)   # 2×2 block upsample
+        Phase 2+: render_raytrace_sample(stride=1) continuously
+                 _rt_tonemap()        # ACES + γ2.2 → pixels_accum
+
+Fluid physics (if FluidSystem objects present, not paused):
+  fs.update(min(dt, 1/30) × fluid_speed)   # called at top of render()
 ```
 
 **Rendering Modes**
 
-*Standard* (`render_standard` kernel):
-- Single-pass: reads `vis_id`/`vis_depth` from visibility. Glass objects (alpha < 0.99) get a Fresnel rim highlight + alpha blend against background; opaque objects get `n·l` quantised to 3 bands (0.2 / 0.55 / 1.0). Calls `render_overlays()` for floor/bbox.
-- Default mode on startup.
+*Standard* (`render_standard_opaque` / `render_standard_glass` kernels):
+- Reads `vis_id`/`vis_depth` from visibility pass.
+- Opaque: N·L quantised to 3 bands (0.2 / 0.55 / 1.0) — cel-shading.
+- Glass (alpha < 0.99): Fresnel rim highlight + alpha blend against background.
+- Overlays: floor grid, build-volume bbox via `render_overlays()`.
 
 *Ray Trace* (`render_raytrace_sample` kernel):
-- Unidirectional path tracer, 5 bounces, 256 sphere-trace steps per bounce.
-- Ray origin starts at AABB scene boundary (not camera origin) to avoid step-budget exhaustion.
-- Lambertian direct lighting with soft shadow ray per light.
-- Glass: refracted direction offset by `rd*0.02` to clear the entry surface.
-- Cosine-weighted hemisphere sampling for diffuse indirect bounces.
-- Accumulates into `rt_accum`; `_rt_tonemap` applies ACES and writes `pixels`.
+- Unidirectional path tracer, 8 bounces, 256 sphere-trace steps per bounce.
+- `stride` parameter: only pixels at `(i%stride==0, j%stride==0)` are computed per frame. Progressive refinement: stride 4 → 2 → 1.
+- Ray origin starts at AABB scene boundary (avoids step-budget exhaustion in empty space).
+- Glass: hit condition `|d| < 0.001`; step `max(|d|, 0.001)` for forward progress inside medium; refraction origin offset along inward normal (`-n × 0.002`).
+- Metal: throughput uses `fresnel_schlick(cos_i, mat.color)` where colour is F0.
+- Moving camera: holds last settled `pixels_accum` frame as preview.
+- Accumulates into `rt_accum`; `_rt_tonemap` applies ACES and γ-encodes into `pixels_accum`.
 
 **Key `@ti.func` helpers**
 
 | Function | Purpose |
 |----------|---------|
-| `scene_sdf_with_id_bvh(p, show_refs)` | Full scene SDF via BVH traversal |
-| `get_normal_optimized(p, obj_idx)` | Central-difference normal with object-local step |
-| `render_overlays(ro, rd, t_scene, color, show_refs)` | Composite floor / bounding-box |
+| `scene_sdf_with_id_bvh(p, show_refs)` | Full scene SDF via BVH traversal (O(log N)) |
+| `scene_sdf_with_id(p, show_refs)` | Linear scan fallback when BVH not built |
+| `evaluate_single_sdf(obj_idx, p)` | Single-object SDF with CSG dispatch |
+| `evaluate_primitive(type_id, p, …)` | Data-driven dispatch for known type IDs |
+| `get_normal_optimized(p, obj_idx)` | 4-tap tetrahedral gradient (h = 0.0005) |
+| `render_overlays(ro, rd, t_scene, …)` | Composite floor / bounding-box |
 | `get_background(ro, rd, bg_color)` | Floor/bbox intersection for RT missed rays |
 | `calc_soft_shadow_optimized(ro, rd, …)` | BVH-accelerated penumbra shadow |
 | `intersect_aabb(ro, rd, mn, mx)` | Slab-method AABB ray intersection |
+| `_rt_fill_blocks(stride)` | Block nearest-neighbour tonemap for coarse RT display |
+| `_rt_tonemap()` | Average rt_accum, ACES tonemap, γ2.2 → pixels_accum |
 | `refract(I, N, eta)` | Snell's law refraction direction |
 | `fresnel_schlick(cos_theta, F0)` | Schlick Fresnel approximation |
 | `distribution_ggx / geometry_smith` | GGX microfacet BRDF terms |
+
+**Type ID Mapping** (`sync_objects_to_gpu`, `evaluate_primitive`)
+
+| ID | Type |
+|----|------|
+| 0 | Box |
+| 1 | Sphere |
+| 2 | Cylinder |
+| 3 | Gyroid |
+| 4 | SchwarzP |
+| 5 | SchwarzD |
+| 6 | GridLattice |
+| 7 | Lidinoid |
+| 8 | Neovius |
+| 9 | Thread |
+| 14 | Pipe |
+| -1 | Fallback (MeshObject, FluidSystem, References — not ray-march rendered) |
+
+**Fluid simulation controls** (Python-side, on Scene):
+- `fluid_paused: bool` — pause/resume automatic physics stepping
+- `fluid_speed: float` — time-scale multiplier (0.1 = slow-mo, 2.0 = fast)
 
 ### `fluidform/ControlsWindow.py`
 
@@ -162,7 +220,6 @@ A separate `tkinter` OS window (avoids Taichi GUI freeze when mouse enters the p
 - Slice plane X/Y/Z controls
 - Build volume / floor / bbox visibility toggles
 - SDF cache controls
-- Video capture
 
 ### `fluidform/MeshObject.py`
 
@@ -172,9 +229,21 @@ Converts STL/3MF meshes to a voxel SDF grid via `trimesh` + signed distance baki
 
 Exports any scene's SDF back to a polygon mesh (STL) using marching cubes. Useful for 3D-printing workflow: design in implicit form → export to slicer.
 
+### `fluidform/Voxelizer.py`
+
+GPU kernel converts any FluidForm scene to a solid-fill voxel grid. API:
+- `voxelize()` → returns `(solid, obj_ids, colors)` numpy arrays
+- `to_csv(path)` → exports solid voxels as `x,y,z,r,g,b` CSV
+- `to_numpy_rgba()` → returns `(N,N,N,4)` uint8 RGBA array
+- `show()` → interactive rotating 3D point-cloud viewer
+
 ### `fluidform/FluidSystem.py`
 
-FLIP/PIC particle fluid simulation on the GPU. Outputs particle positions/colours for rendering as metaballs (smooth-union of spheres via SDF). Not yet integrated into the main BVH scene.
+FLIP/PIC-inspired particle fluid simulation on the GPU. Rendered as billboard particles via `gui_scene.particles()` (not ray-marched). Key API:
+- `spawn_cube(count, center, size)` — spawn particles
+- `obstacle = geometry_obj` — set SDF collision obstacle
+- `update(dt)` — step physics (called automatically by `Scene.render()`)
+- `SDF(p)` — metaball SDF via spatial hash (available but not wired into render pipeline)
 
 ### `fluidform/Field.py` / `fluidform/PointCloud.py`
 
@@ -203,25 +272,40 @@ A standalone compressible-flow / thermodynamics library. No Taichi dependency �
 
 ```
 Tests/
-├── run_tests.py                      # Test runner — subprocess per suite with timeout
-├── test_sdf_primitives.py            # SDF value correctness for all primitives
-├── test_scene_sdf.py                 # BVH traversal, CSG composition
-├── test_visibility_pass.py           # render_visibility kernel
-├── test_shading_pass.py              # Shading q0/q1 kernels
-├── test_shading_q1.py                # q1-specific tone/shadow tests
-├── test_q1_optimizations.py          # q1 performance regression
-├── test_shading_compile_perf.py      # Precompile timing
-├── test_raytrace_mode.py             # RT kernel — basic hit/miss/convergence
-├── test_wireframe_mode.py            # Standard mode correctness
-├── test_render_modes_integration.py  # Mode switching integration
+├── run_tests.py                        # Test runner — subprocess per suite with timeout
+├── test_sdf_primitives.py              # SDF value correctness for all primitives
+├── test_scene_sdf.py                   # BVH traversal, CSG composition
+├── test_visibility_pass.py             # render_visibility kernel
+├── test_shading_pass.py                # Shading q0/q1 kernels
+├── test_shading_q1.py                  # q1-specific tone/shadow tests
+├── test_q1_optimizations.py            # q1 performance regression
+├── test_shading_compile_perf.py        # Precompile timing
+├── test_raytrace_mode.py               # RT kernel — basic hit/miss/convergence
+├── test_wireframe_mode.py              # Standard mode correctness
+├── test_render_modes_integration.py    # Mode switching integration
+├── test_sphere_tracer_lod.py           # LOD & radial-artifact diagnostics (A–G)
 └── Renderer/
-    ├── test_regression_fixes.py      # Regression tests for the 5 fixed bugs
-    ├── test_standard_mode.py         # Standard cel-shading, floor, bbox, glass transparency
-    ├── test_rt_convergence.py        # RT path tracer — convergence, floor, glass, banding
-    └── test_mode_switching.py        # Standard↔RT switching, UI labels, lazy compile
+    ├── test_regression_fixes.py        # Regression tests for fixed bugs
+    ├── test_standard_mode.py           # Standard cel-shading, floor, bbox, glass
+    ├── test_rt_convergence.py          # RT path tracer — convergence, floor, glass, banding
+    └── test_mode_switching.py          # Standard↔RT switching, labels, lazy compile
 ```
 
-`run_tests.py` runs each suite in a subprocess with a configurable timeout. Results are aggregated and printed with per-suite pass/fail counts.
+`run_tests.py` runs each suite in a subprocess with a configurable timeout.
+
+### LOD Diagnostic Suite (`test_sphere_tracer_lod.py`)
+
+Seven test sections (A–G) that isolate the radial artifact and solid-cube issues:
+
+| Section | What it tests |
+|---------|--------------|
+| A | Intersection CSG SDF values at known probe points |
+| B | Depth variance for 50mm and 200mm Box∩Gyroid (solid = std ≈ 0) |
+| C | Radial uniformity of hit rate across image rings |
+| D | Near vs far camera: depth-std ratio diagnoses `d_total` vs `d_scene` LOD bug |
+| E | Step exhaustion rate (vis_id == -1 inside scene AABB) |
+| F | Normal/shading variation on gyroid vs plain box |
+| G | Full ComplexGyroid benchmark regression (200mm, period=8) |
 
 ---
 
@@ -231,12 +315,12 @@ Tests/
 box = Box(center=..., bounds=...)    # 1. Python object — stores params
 box.material = mat.copper            # 2. Set material
 scene = Scene(objects=[box])         # 3. Scene.__init__ calls sync_objects_to_gpu()
-                                     #    → packs GeometryObject fields into objects_gpu[]
+                                     #    → packs GeometryObject fields into obj_buffer[]
                                      #    → _build_bvh() constructs AABB tree
 scene.precompile()                   # 4. JIT-compiles Taichi kernels (first run only)
-scene.render()                       # 5. GPU kernels read objects_gpu[] / bvh_nodes[]
+scene.render()                       # 5. GPU kernels read obj_buffer[] / bvh_nodes[]
                                      #    evaluate SDF, shade, write pixels[]
-scene.show()                         # 6. Taichi window blit pixels[] to screen
+scene.show()                         # 6. Taichi window blits pixels[] to screen
 ```
 
 ---
@@ -248,6 +332,7 @@ scene.show()                         # 6. Taichi window blit pixels[] to screen
 1. Subclass `Primitives` in `Primitives.py`.
 2. Implement `@ti.func SDF(self, p) -> ti.f32` in the object's local frame.
 3. Register the type ID in `SceneRenderer.evaluate_primitive()`.
+4. Add `sync_objects_to_gpu` entry for the new type ID.
 
 ### Add a new rendering mode
 

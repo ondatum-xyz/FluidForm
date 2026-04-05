@@ -1,6 +1,9 @@
 shader_cache
 *.pyc
-__pycache__/
+
 .vscode/
 .DS_Store
 .idea/
+
+test_outputs/
+__pycache__/
