@@ -156,7 +156,8 @@ def _run_wireframe(scene: Scene,
         0,                  # quality
         1,                  # show_refs
     )
-    scene.render_standard(cp, ct)
+    scene.render_standard_opaque(cp, ct)
+    scene.render_standard_glass(cp, ct)
     return scene.pixels.to_numpy()
 
 

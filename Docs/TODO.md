@@ -1,29 +1,8 @@
 FluidForm – Improvement Roadmap
+Once items are complete, review the TODO list, move fully completed projects to DONE.md.
+Update ARCHITECTURE.md. Review and update TODO.md.
 ================================
 Legend: [ ] pending  [x] done  [-] in progress
-
---------------------------------------------------------------------------------
-ADVANCED EXAMPLE: 1 kN ROCKET ENGINE  (physics-driven geometry)
---------------------------------------------------------------------------------
-
-Goal: compute engine parameters from first principles, drive FluidForm geometry,
-render a LOx/Ethanol 1 kN engine with cutaway, cooling channels, and injector.
-
-Dependency graph (implement in order):
-
-  #11 gas_models        ──┬──> #12 isentropic_flow ──┬──> #17 nozzle_design ──┐
-  (foundation)            │                           │                         │
-                          ├──> #13 shock_models       │                         ├──> #19 rocket engine example
-                          │    (over-expansion)       │                         │
-                          ├──> #14 heat_transfer ─────┘                         │
-                          │    (Bartz, regen cooling)                            │
-                          ├──> #15 pipe_hydraulics ─────────────────────────────┤
-                          │    (injector, feed lines)                            │
-                          └──> #16 combustion ──────────────────────────────────┤
-                               (T_c, γ, c*)                                     │
-                                                                                 │
-  #18 RevolutionSolid ────────────────────────────────────────────────────────── ┘
-  (new geometry primitive)
 
 --------------------------------------------------------------------------------
 PHYSICS LAYER  (new: fluidform/Physics/)
@@ -128,9 +107,12 @@ PERFORMANCE SPRINT  (priority: launch fast, feel snappy)
 HIGH PRIORITY
 --------------------------------------------------------------------------------
 
-Remove the recording mode from the controls.
+SDF updates:
+Implement useful SDF's from:
+https://iquilezles.org/articles/distfunctions2d/
+https://iquilezles.org/articles/distfunctions/
 
-Add background ray tracer com,pilation without interuptring the main thread.
+Implement voxeliser
 
 FLUID / PARTICLE VISUALISATION
   [ ] Wire up FluidSystem into Scene — pass fluid as an argument like objects[]
@@ -216,6 +198,17 @@ TECHNICAL DEBT
 DONE (reference)
 --------------------------------------------------------------------------------
 
+  [x] Remove recording mode — Capture tab and video_manager removed from controls
+  [x] SDF slice visualisation without build volume — clip slice to BVH scene AABB;
+        fix slice_sdf_density_nom to scale from object extents not grid_bounds
+  [x] RT compilation at startup — precompile() now compiles RT as step 4/4;
+        switching to Ray Trace is instant with no mid-session freeze
+  [x] RT orbit preview — hold last path-traced frame during camera movement instead
+        of strided raster (eliminated jagged gaps from stride=4 rendering)
+  [x] RT glass BSDF fix — 8 bounces (was 5), RR from bounce 3 (was 2),
+        refraction offset 0.001 (was 0.02); glass now transparent not metallic
+  [x] RT metal BSDF fix — Fresnel-weighted throughput fresnel_schlick(cos_i, F0)
+        replaces raw albedo; correct energy-conserving conductor response
   [x] BVH GPU traversal — stack-based O(log N) SDF evaluation
   [x] Over-relaxation in sphere tracing (ω = 1.2 when d > 1.0)
   [x] Shadow optimisation — BVH in calc_soft_shadow_optimized, min step size
