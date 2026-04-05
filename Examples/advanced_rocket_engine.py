@@ -71,6 +71,7 @@ from fluidform.Physics.channel_cfd import (
 )
 from fluidform.Physics.openfoam_export import OpenFOAMExport
 from fluidform.Physics.channel_optimizer import AdaptiveChannelOptimizer
+from fluidform.Physics.flange_design import BoltedFlangeDesign, FlangeSpec
 
 
 # ============================================================================
@@ -309,7 +310,8 @@ print(f"\n  Print setup     : {build_plate.summary()}")
 
 # ── Derived geometry dataclass ────────────────────────────────────────────────
 eg = EngineGeometry.from_physics(
-    nd, DESIGN, d_ox, d_fuel, THROAT_Y=THROAT_Y, build_plate=build_plate
+    nd, DESIGN, d_ox, d_fuel, THROAT_Y=THROAT_Y, build_plate=build_plate,
+    thrust_N=THRUST, wall_material=WALL_MATERIAL,
 )
 
 def to_scene(profile):
@@ -549,51 +551,129 @@ injector_plate, h_imp = make_injector_plate(
 )
 injector_plate.material = inj_mat
 
+# ── Flange design reporting ───────────────────────────────────────────────────
+print("\n" + "=" * 64)
+print("  Bolted Flange Design")
+print("=" * 64)
+if eg.inj_flange_spec:
+    BoltedFlangeDesign.print_summary(eg.inj_flange_spec)
+if eg.exit_flange_spec:
+    BoltedFlangeDesign.print_summary(eg.exit_flange_spec)
+
+# Helper: build a SDF flange body from a FlangeSpec (or fallback values).
+# face_y      — sealing-face world-Y (where O-ring seats and bolts are accessible)
+# thickness   — flange axial thickness
+# above_face  — True if flange grows in +Y from face_y; False for −Y
+def _build_flange_sdf(spec: "FlangeSpec | None",
+                      bore_r_mm: float,
+                      outer_r_mm: float,
+                      thickness: float,
+                      face_y: float,
+                      above_face: bool = False,
+                      fallback_bc_r: float = 0.0,
+                      fallback_n_bolts: int = 8,
+                      fallback_bolt_r: float = 2.5):
+    """Build flange Cylinder with bolt holes, counterbores, O-ring groove, and pin holes."""
+    cy     = face_y + (thickness * 0.5 if above_face else -thickness * 0.5)
+    seal_y = face_y   # O-ring seats on the sealing face
+    cb_face_y = face_y + (thickness if above_face else -thickness)  # opposite (outer) face
+
+    fl = Cylinder(
+        radius=outer_r_mm,
+        height=thickness,
+        center=ti.Vector([0.0, cy, 0.0]),
+    )
+    # Bore clearance
+    fl = fl.subtraction(Cylinder(
+        radius=bore_r_mm - 0.1,
+        height=thickness + 2.0,
+        center=ti.Vector([0.0, cy, 0.0]),
+    ))
+
+    if spec is not None:
+        bc_r    = spec.bolt_circle_r_mm
+        bh_r    = spec.bolt_d_mm * 0.60    # through-hole clearance radius (1.2× nominal/2)
+        cb_r    = spec.counterbore_d_mm * 0.5
+        cb_h    = spec.counterbore_depth_mm
+        n_b     = spec.N_bolts
+        n_p     = spec.N_pins
+        pin_r   = spec.pin_d_mm * 0.5
+        pin_off = math.pi / n_b            # pins at mid-arc between bolt holes
+        gr_r    = spec.oring_groove_r_mm
+        gr_d    = spec.oring_groove_d_mm
+        gr_w    = spec.oring_groove_w_mm
+    else:
+        bc_r    = fallback_bc_r
+        bh_r    = fallback_bolt_r
+        cb_r    = fallback_bolt_r * 1.6
+        cb_h    = fallback_bolt_r * 2.0
+        n_b     = fallback_n_bolts
+        n_p     = max(2, n_b // 4)
+        pin_r   = 1.5
+        pin_off = math.pi / n_b
+        gr_r    = bore_r_mm + 1.5
+        gr_d    = 1.3
+        gr_w    = 2.7
+
+    # Through bolt holes
+    fl = fl.subtraction(CircularHolePattern(
+        ring_radius=bc_r, hole_radius=bh_r,
+        hole_height=thickness + 2.0, n_holes=n_b,
+        center=ti.Vector([0.0, cy, 0.0]),
+    ))
+    # Counterbores on outer (accessible) face
+    cb_sign = -1.0 if above_face else 1.0   # counterbores cut inward from outer face
+    fl = fl.subtraction(CircularHolePattern(
+        ring_radius=bc_r, hole_radius=cb_r,
+        hole_height=cb_h + 1.0, n_holes=n_b,
+        center=ti.Vector([0.0, cb_face_y + cb_sign * cb_h * 0.5, 0.0]),
+    ))
+    # Alignment pin holes (offset by half bolt pitch)
+    fl = fl.subtraction(CircularHolePattern(
+        ring_radius=bc_r, hole_radius=pin_r,
+        hole_height=thickness + 2.0, n_holes=n_p,
+        center=ti.Vector([0.0, cy, 0.0]),
+        orientation=ti.Vector([0.0, math.sin(pin_off * 0.5), 0.0,
+                                math.cos(pin_off * 0.5)]),
+    ))
+    # O-ring groove (face seal) on the sealing face
+    gr_sign = -1.0 if above_face else 1.0   # groove cuts inward from sealing face
+    fl = fl.subtraction(Pipe(
+        height    = gr_d + 1.0,
+        radius    = gr_r,
+        thickness = gr_w,
+        center    = ti.Vector([0.0, seal_y + gr_sign * gr_d * 0.5, 0.0]),
+    ))
+    return fl
+
+
 # ── 4. CHAMBER–INJECTOR FLANGE ───────────────────────────────────────────────
-inj_flange = Cylinder(
-    radius=eg.inj_flange_r,
-    height=eg.INFL_THICK,
-    center=ti.Vector([0.0, eg.inj_flange_y - eg.INFL_THICK * 0.5, 0.0]),
-)
-inj_flange = inj_flange.subtraction(
-    CircularHolePattern(
-        ring_radius=eg.jacket_or + 1.8,
-        hole_radius=2.5,
-        hole_height=eg.INFL_THICK + 2.0,
-        n_holes=8,
-        center=ti.Vector([0.0, eg.inj_flange_y - eg.INFL_THICK * 0.5, 0.0]),
-    )
-)
-inj_flange = inj_flange.subtraction(
-    Cylinder(
-        radius=eg.r_ch_mm - 0.1,
-        height=eg.INFL_THICK + 2.0,
-        center=ti.Vector([0.0, eg.inj_flange_y - eg.INFL_THICK * 0.5, 0.0]),
-    )
+#   Sealing face at inj_flange_y (top of flange); flange body hangs below.
+inj_flange = _build_flange_sdf(
+    spec         = eg.inj_flange_spec,
+    bore_r_mm    = eg.r_ch_mm,
+    outer_r_mm   = eg.inj_flange_r,
+    thickness    = eg.INFL_THICK,
+    face_y       = eg.inj_flange_y,
+    above_face   = False,          # flange extends below the sealing face
+    fallback_bc_r    = eg.jacket_or + 1.8,
+    fallback_n_bolts = 8,
+    fallback_bolt_r  = 2.5,
 )
 inj_flange.material = flange_mat
 
 # ── 5. NOZZLE-EXIT FLANGE ────────────────────────────────────────────────────
-exit_flange = Cylinder(
-    radius=eg.exit_flange_r,
-    height=eg.EXFL_THICK,
-    center=ti.Vector([0.0, eg.exit_y + eg.EXFL_THICK * 0.5, 0.0]),
-)
-exit_flange = exit_flange.subtraction(
-    CircularHolePattern(
-        ring_radius=eg.r_exit_mm * 1.15,
-        hole_radius=3.0,
-        hole_height=eg.EXFL_THICK + 2.0,
-        n_holes=6,
-        center=ti.Vector([0.0, eg.exit_y + eg.EXFL_THICK * 0.5, 0.0]),
-    )
-)
-exit_flange = exit_flange.subtraction(
-    Cylinder(
-        radius=eg.r_exit_mm + 0.5,
-        height=eg.EXFL_THICK + 2.0,
-        center=ti.Vector([0.0, eg.exit_y + eg.EXFL_THICK * 0.5, 0.0]),
-    )
+#   Sealing face at exit_y (nozzle exit plane); flange body extends above (+Y).
+exit_flange = _build_flange_sdf(
+    spec         = eg.exit_flange_spec,
+    bore_r_mm    = eg.r_exit_mm,
+    outer_r_mm   = eg.exit_flange_r,
+    thickness    = eg.EXFL_THICK,
+    face_y       = eg.exit_y,
+    above_face   = True,           # flange extends above the exit plane
+    fallback_bc_r    = eg.r_exit_mm * 1.15,
+    fallback_n_bolts = 6,
+    fallback_bolt_r  = 3.0,
 )
 exit_flange.material = flange_mat
 
@@ -659,6 +739,8 @@ for _tap_name, _tap_y in _tap_stations:
     chamber_wall = chamber_wall.subtraction(_tap)
 
 # ── Geometry summary ─────────────────────────────────────────────────────────
+_if = eg.inj_flange_spec
+_ef = eg.exit_flange_spec
 print(f"\n  Injector plate  : Ø{eg.inj_flange_r * 2:.1f} mm disc, "
       f"t = {eg.PLATE_THICK:.0f} mm")
 print(f"  Ox orifices     : {eg.n_ox} × Ø{eg.d_ox_mm:.2f} mm  "
@@ -683,6 +765,16 @@ print(f"  Inlet ports     : Ø{eg.inlet_tube_r * 2:.1f} mm  "
       f"(ox @ Y = {eg.ox_port_y:.1f}, fuel @ Y = {eg.fuel_port_y:.1f})")
 print(f"  Pressure taps   : 3× Ø{TAP_DIAMETER:.1f} mm radial  "
       f"(head, half-L*, throat)")
+if _if:
+    print(f"  Inj flange      : Ø{eg.inj_flange_r * 2:.1f} mm  "
+          f"t = {eg.INFL_THICK:.1f} mm  "
+          f"{_if.N_bolts}× {_if.bolt_label}  BC r = {_if.bolt_circle_r_mm:.1f} mm  "
+          f"O-ring CS = {_if.oring_cs_mm:.2f} mm")
+if _ef:
+    print(f"  Exit flange     : Ø{eg.exit_flange_r * 2:.1f} mm  "
+          f"t = {eg.EXFL_THICK:.1f} mm  "
+          f"{_ef.N_bolts}× {_ef.bolt_label}  BC r = {_ef.bolt_circle_r_mm:.1f} mm  "
+          f"SF = {_ef.SF_achieved:.1f}×")
 eg.print_feature_summary()
 
 
@@ -963,38 +1055,33 @@ if EXPORT_STL:
             bounds = ti.Vector([half_dim * 2, half_dim, half_dim * 2]),
         )
 
-        # Mating flange ring added to both parts at the split face
-        split_flange_r = eg.jacket_or + 6.0
-        split_flange_h = 8.0
-        _pin_r         = 1.5   # alignment-pin hole radius
+        # Physics-size the split-body mating flange (bore = chamber radius, P = P_c)
+        _split_fd      = BoltedFlangeDesign(
+            bore_r_mm       = eg.r_ch_mm,
+            P_seal_Pa       = P_C,
+            label           = "split-body junction",
+            flange_material = WALL_MATERIAL,
+        )
+        _split_spec    = _split_fd.design()
+        BoltedFlangeDesign.print_summary(_split_spec)
+
+        split_flange_r = _split_spec.flange_od_mm * 0.5
+        split_flange_h = _split_spec.flange_t_mm
 
         def _make_split_flange(face_y, above: bool):
-            cy = face_y + (split_flange_h * 0.5 if above else -split_flange_h * 0.5)
-            fl = Cylinder(radius=split_flange_r, height=split_flange_h,
-                          center=ti.Vector([0.0, cy, 0.0]))
-            fl = fl.subtraction(Cylinder(
-                radius=eg.r_ch_mm - 0.1, height=split_flange_h + 2.0,
-                center=ti.Vector([0.0, cy, 0.0]),
-            ))
-            fl = fl.subtraction(CircularHolePattern(
-                ring_radius=split_flange_r * 0.84, hole_radius=2.2,
-                hole_height=split_flange_h + 2.0, n_holes=8,
-                center=ti.Vector([0.0, cy, 0.0]),
-            ))
-            # Alignment pin holes (offset 22.5° from bolt holes)
-            fl = fl.subtraction(CircularHolePattern(
-                ring_radius=split_flange_r * 0.84, hole_radius=_pin_r,
-                hole_height=split_flange_h + 2.0, n_holes=4,
-                tilt_deg=0.0,
-                center=ti.Vector([0.0, cy, 0.0]),
-                orientation=ti.Vector([0.0, math.sin(math.pi / 16),
-                                       0.0, math.cos(math.pi / 16)]),
-            ))
-            fl.material = flange_mat
-            return fl
+            return _build_flange_sdf(
+                spec         = _split_spec,
+                bore_r_mm    = eg.r_ch_mm,
+                outer_r_mm   = split_flange_r,
+                thickness    = split_flange_h,
+                face_y       = face_y,
+                above_face   = above,
+            )
 
         flange_A = _make_split_flange(split_y, above=True)
+        flange_A.material = flange_mat
         flange_B = _make_split_flange(split_y, above=False)
+        flange_B.material = flange_mat
 
         # Build Part A and Part B by intersecting each assembly object
         part_a_objs = [flange_A]

@@ -50,14 +50,31 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
       to the plate, then inlet bore subtracted.
 
 ### 1.3 Face seal groove
-- [ ] Add a shallow O-ring groove on the chamber-facing side of the plate
-      for metal-to-metal seal (per AS568 / MS29512 cross-section).  
-      _Approach_: `Torus(tx=seal_r, ty=groove_depth/2)` subtracted from plate face.
+- [x] O-ring face-seal grooves added to **all** bolted interfaces (injector, exit, split-body)
+      via `Pipe` SDF subtraction.  Groove dimensions sized from AS568 / ISO 3601
+      cross-section table based on bore diameter.  Integrated through `BoltedFlangeDesign`.
 
 ### 1.4 Spark-igniter counterbore
 - [ ] Replace the simple through-bore with a stepped counterbore:  
       large-diameter recess (fits igniter body) + smaller through-hole (thread minor Ø).  
       _Approach_: two coaxial `Cylinder` subtractions of different radii and depths.
+
+### 1.5 Physics-based bolted-flange design
+- [x] `fluidform/Physics/flange_design.py` — `BoltedFlangeDesign`:
+      - Pressure end force F = P_c × π × r_bore²  (+  optional thrust / external load)
+      - Metric M-series bolt sizing (M2–M12): minimum size achieving SF ≥ 3× at A2-70 SS
+      - N_bolts rounded to multiple of 4 with max_bolt_pitch_deg constraint (default 60°)
+      - Bolt circle, flange OD, and flange thickness from ring-plate bending analysis
+      - O-ring groove: AS568 face-seal geometry (CS selected by bore Ø, depth/width per standard)
+      - Counterbore: ISO 6580 cap-screw head dimensions (1.08× head AF, +0.5 mm)
+      - Alignment pins sized at d_bolt/3 (round to 0.5 mm), N/4 count, at half-pitch offset
+      - `FlangeSpec` dataclass; `print_summary()` report
+      - Wired into `EngineGeometry.from_physics(thrust_N, wall_material)`:
+        injector-end + nozzle-exit specs computed; `inj_flange_r`, `exit_flange_r`,
+        `INFL_THICK`, `EXFL_THICK` all physics-derived
+      - `advanced_rocket_engine.py`: `_build_flange_sdf()` helper; injector, exit, and
+        split-body flanges rebuilt from `FlangeSpec`; O-ring groove and counterbores
+        subtracted as SDF primitives
 
 ---
 
@@ -202,7 +219,8 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 | 16 | 8.1 ChannelCFD 1-D FVM solver | M | **done** |
 | 17 | 8.2 OpenFOAM case generator | M | **done** |
 | 18 | 2.5 Adaptive channels (channel_optimizer) | L | **done** |
-| 19 | 6.2 CI smoke test (headless STL) | M | pending |
+| 19 | 1.5 Physics-based bolted flanges | L | **done** |
+| 20 | 6.2 CI smoke test (headless STL) | M | pending |
 | 19 | 8.3 Helical blockMesh / CHT | L | pending |
 | 20 | 1.2 Propellant manifold volumes | M | pending |
 | 21 | 5.4 Film-cooling annulus | S | pending |

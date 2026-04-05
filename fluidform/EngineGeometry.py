@@ -9,7 +9,7 @@ consumed by the geometry builders, plus printability pre-checks.
 from __future__ import annotations
 import math
 import dataclasses
-from typing import Optional
+from typing import Optional, Any
 
 
 # Printability thresholds (mm) for common technologies
@@ -79,6 +79,10 @@ class EngineGeometry:
     INFL_THICK:   float = 8.0
     EXFL_THICK:   float = 8.0
 
+    # ── Flange design specs (optional — set by from_physics when P_chamber available) ─
+    inj_flange_spec:  Optional[Any] = None   # FlangeSpec for chamber-injector joint
+    exit_flange_spec: Optional[Any] = None   # FlangeSpec for nozzle-exit joint
+
     # ── Build-direction adaptation ─────────────────────────────────────────────
     build_plate:             Optional[Any] = None   # BuildPlate instance, if provided
     use_axial_channels:      bool          = False  # True → use AxialChannelPattern
@@ -91,17 +95,19 @@ class EngineGeometry:
     @classmethod
     def from_physics(
         cls,
-        nd,                 # NozzleDesign instance
-        design,             # OptimisationResult
-        d_ox: float,        # oxidiser orifice diameter, m
-        d_fuel: float,      # fuel orifice diameter, m
+        nd,                    # NozzleDesign instance
+        design,                # OptimisationResult
+        d_ox: float,           # oxidiser orifice diameter, m
+        d_fuel: float,         # fuel orifice diameter, m
         n_ox: int = 30,
         n_fuel: int = 30,
         THROAT_Y: float = 80.0,
         PLATE_THICK: float = 12.0,
         INFL_THICK: float = 8.0,
         EXFL_THICK: float = 8.0,
-        build_plate=None,   # optional BuildPlate for cooling-channel optimisation
+        build_plate=None,      # optional BuildPlate for cooling-channel optimisation
+        thrust_N: float = 0.0, # design thrust (N) — used for exit-flange sizing
+        wall_material: str = "CuCrZr",  # flange material key for flange_design
     ) -> "EngineGeometry":
         S = 1000.0   # m → mm
 
@@ -170,7 +176,38 @@ class EngineGeometry:
         ox_port_y    = chamber_cy + chamber_h_mm * 0.25
         fuel_port_y  = chamber_cy - chamber_h_mm * 0.25
 
-        inj_flange_r = jacket_or + 4.0
+        inj_flange_r = jacket_or + 4.0   # fallback; overridden by flange_design below
+
+        # ── Physics-based flange sizing ───────────────────────────────────────
+        _inj_flange_spec  = None
+        _exit_flange_spec = None
+        try:
+            from fluidform.Physics.flange_design import BoltedFlangeDesign
+            P_c = design.P_chamber_MPa * 1e6
+
+            _inj_fd = BoltedFlangeDesign(
+                bore_r_mm       = r_ch_mm,
+                P_seal_Pa       = P_c,
+                label           = "injector-end",
+                flange_material = wall_material,
+            )
+            _inj_flange_spec = _inj_fd.design()
+            inj_flange_r = _inj_flange_spec.flange_od_mm * 0.5
+            INFL_THICK   = _inj_flange_spec.flange_t_mm
+
+            # Exit flange: exit pressure ≈ 1 atm (sea-level nozzle), plus thrust
+            _exit_fd = BoltedFlangeDesign(
+                bore_r_mm       = r_exit_mm,
+                P_seal_Pa       = 101325.0,
+                label           = "nozzle-exit",
+                flange_material = wall_material,
+                F_external_N    = thrust_N,
+            )
+            _exit_flange_spec  = _exit_fd.design()
+            exit_flange_r      = _exit_flange_spec.flange_od_mm * 0.5
+            EXFL_THICK         = _exit_flange_spec.flange_t_mm
+        except Exception:
+            pass   # fall back to hardcoded values if Physics not available
 
         return cls(
             r_ch_mm=r_ch_mm, r_throat_mm=r_throat_mm, r_exit_mm=r_exit_mm,
@@ -189,6 +226,8 @@ class EngineGeometry:
             inlet_tube_r=inlet_tube_r, ox_port_y=ox_port_y,
             fuel_port_y=fuel_port_y, inj_flange_r=inj_flange_r,
             INFL_THICK=INFL_THICK, EXFL_THICK=EXFL_THICK,
+            inj_flange_spec=_inj_flange_spec,
+            exit_flange_spec=_exit_flange_spec,
             build_plate=build_plate,
             use_axial_channels=use_axial_channels,
             channel_n_turns=channel_n_turns,
