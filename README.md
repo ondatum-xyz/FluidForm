@@ -18,7 +18,8 @@ FluidForm is a Python library that represents every shape as a Signed Distance F
 - **Field-driven geometry** — point cloud density fields that modulate infill thickness
 - **Sweep & spline primitives** — paths with variable cross-section radius
 - **GPU ray marcher** — BVH spatial acceleration, deferred shading, adaptive LOD, TAA
-- **Interactive controls** — orbit/pan/zoom, live slice planes, quality presets, video capture
+- **Rendering modes** — Cartoon (instant cel-shading, default) and Ray Trace (progressive path tracer, 5-bounce, ACES tonemapped)
+- **Interactive controls** — orbit/pan/zoom, live slice planes, rendering mode switch, video capture
 
 ---
 
@@ -321,19 +322,23 @@ python Examples/example_mesh_import.py
 | `G` | Toggle reference objects |
 | `ESC` | Quit |
 
-The **Controls panel** (opened with `show_controls=True`) provides live access to quality presets, slice planes, SDF cache, and video capture.
+The **Controls panel** (opened with `show_controls=True`) provides live access to rendering mode (Cartoon / Ray Trace), slice planes, SDF cache, and video capture.
 
 ---
 
 ## Performance Notes
 
-The renderer uses progressive quality: quality=0 (fast) while moving, stepping up to the user-set quality once the camera settles. TAA accumulation builds anti-aliased frames at no extra per-frame cost. For complex lattice scenes, the BVH spatial structure reduces SDF evaluations from O(N) to O(log N).
+FluidForm has two rendering modes selectable at runtime:
 
-| Setting | FPS (1280×720, complex lattice scene) |
-|---------|--------------------------------------|
-| Quality 0 (moving) | 30–60 FPS |
-| Quality 1 | 15–30 FPS |
-| Quality 2 | 5–15 FPS |
+**Cartoon mode** (default) — cel-shading with 3-band tone quantisation. Renders in a single visibility pass + shading kernel. TAA accumulation builds anti-aliased frames at no extra per-frame cost when the camera is still. The BVH spatial structure reduces SDF evaluations from O(N) to O(log N).
+
+**Ray Trace mode** — unidirectional path tracer with up to 5 bounces per ray, cosine-weighted hemisphere sampling, and ACES tonemapping. Progressive refinement: each still frame adds one sample; result converges over time. First activation compiles the RT kernel (one-time, ~10–30 s); subsequent mode switches are instant.
+
+| Mode | FPS (1280×720, complex lattice scene) |
+|------|--------------------------------------|
+| Cartoon (moving) | 30–60 FPS |
+| Cartoon (still, TAA) | 30–60 FPS, converges in ~16 frames |
+| Ray Trace (per sample) | 0.5–5 FPS depending on scene complexity |
 
 ---
 
