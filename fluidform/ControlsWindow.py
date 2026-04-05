@@ -15,7 +15,7 @@ class ControlsWindow:
         self.rect = (0.02, 0.02, 0.25, 0.6) # x, y, w, h
         
         self.current_tab = "Controls"
-        self.tabs = ["Controls", "Slicing", "Capture"]
+        self.tabs = ["Controls", "Slicing"]
         if self.renderer.has_field:
             self.tabs.append("Field")
         
@@ -58,8 +58,6 @@ class ControlsWindow:
                 self._draw_controls(w)
             elif self.current_tab == "Slicing":
                 self._draw_slicing(w)
-            elif self.current_tab == "Capture":
-                self._draw_capture(w)
             elif self.current_tab == "Field":
                 self._draw_field(w)
 
@@ -174,20 +172,6 @@ class ControlsWindow:
         if gui.button("Reset Slice"):
             r.slices[idx].data = ti.Vector([0.0, 1.0, 0.0, r.default_slice_pos])
             r.slices[idx].state = 0
-
-    def _draw_capture(self, gui):
-        r = self.renderer
-        gui.text("Video Capture")
-        
-        label = "Stop Recording" if r.is_recording else "Start Recording"
-        if gui.button(label):
-            if not r.is_recording:
-                r.video_manager = ti.tools.VideoManager(
-                    output_dir="./video_output", framerate=24, automatic_build=False)
-                r.is_recording = True
-            else:
-                r.is_recording = False
-                r.video_manager.make_video(gif=True, mp4=True)
 
     def _draw_field(self, gui):
         r = self.renderer

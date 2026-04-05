@@ -1868,3 +1868,208 @@ class Thread(Primitives):
               f"({self.length/self.pitch:.1f} turns)")
         print(f"  Type           : {'External (boss)' if self.external else 'Internal (tapped hole)'}")
         print(bar + "\n")
+
+
+# ===========================================================================
+# IQ-inspired SDF primitives  (iquilezles.org/articles/distfunctions)
+# ===========================================================================
+
+@ti.data_oriented
+class RoundedBox(Primitives):
+    """Box with uniformly rounded edges and corners.
+
+    Parameters
+    ----------
+    center : ti.Vector([x, y, z])
+    bounds : ti.Vector([hx, hy, hz])  — half-extents (before rounding)
+    radius : float                     — edge/corner rounding radius
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, bounds, radius=1.0,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.bounds      = bounds
+        self.radius      = float(radius)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        q = ti.abs(p_local) - self.bounds + self.radius
+        return (ti.Vector([ti.max(q.x, 0.0),
+                           ti.max(q.y, 0.0),
+                           ti.max(q.z, 0.0)]).norm()
+                + ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0)
+                - self.radius)
+
+
+@ti.data_oriented
+class Ellipsoid(Primitives):
+    """Axis-aligned ellipsoid (approximate exact SDF — IQ sdEllipsoid).
+
+    Parameters
+    ----------
+    center : ti.Vector([x, y, z])
+    radii  : ti.Vector([rx, ry, rz])  — per-axis radii
+    """
+    def __init__(self, center, radii, **kwargs):
+        super().__init__(**kwargs)
+        self.center = center
+        self.radii  = radii
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        r  = self.radii
+        q  = p - self.center
+        k0 = (q / r).norm()
+        k1 = (q / (r * r)).norm()
+        return k0 * (k0 - 1.0) / k1
+
+
+@ti.data_oriented
+class HexPrism(Primitives):
+    """Regular hexagonal prism standing upright along Y (IQ sdHexPrism).
+
+    Parameters
+    ----------
+    center : ti.Vector([x, y, z])
+    radius : float  — circumradius (centre to vertex)
+    height : float  — total height along Y
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, radius, height,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.radius      = float(radius)
+        self.height      = float(height)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        # Hex in XZ plane, prism along Y
+        kx = -0.8660254  # -sqrt(3)/2
+        ky =  0.5
+        kz =  0.57735027  # 1/sqrt(3)
+        qx = ti.abs(p_local.x)
+        qz = ti.abs(p_local.z)
+        dot_val   = ti.min(kx * qx + ky * qz, 0.0)
+        qx        = qx - 2.0 * dot_val * kx
+        qz        = qz - 2.0 * dot_val * ky
+        r         = self.radius
+        dx        = ti.Vector([qx - ti.math.clamp(qx, -kz * r, kz * r),
+                               qz - r]).norm() * (1.0 if qz - r > 0.0 else -1.0)
+        dy        = ti.abs(p_local.y) - self.height * 0.5
+        return ti.min(ti.max(dx, dy), 0.0) + ti.Vector([ti.max(dx, 0.0),
+                                                         ti.max(dy, 0.0)]).norm()
+
+
+@ti.data_oriented
+class Octahedron(Primitives):
+    """Regular octahedron (exact SDF — IQ sdOctahedron).
+
+    Parameters
+    ----------
+    center : ti.Vector([x, y, z])
+    size   : float  — half-extent along each axis (vertex distance from centre)
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, size,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.size        = float(size)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        q  = ti.abs(p_local)
+        s  = self.size
+        m  = q.x + q.y + q.z - s
+        # Closest region selection
+        qr = ti.Vector([0.0, 0.0, 0.0])
+        if 3.0 * q.x < m:
+            qr = ti.Vector([q.x, q.y, q.z])
+        elif 3.0 * q.y < m:
+            qr = ti.Vector([q.y, q.z, q.x])
+        elif 3.0 * q.z < m:
+            qr = ti.Vector([q.z, q.x, q.y])
+        else:
+            return m * 0.57735027  # inside: uniform distance
+        k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
+        return ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
+
+
+@ti.data_oriented
+class RoundedCylinder(Primitives):
+    """Cylinder with rounded top/bottom edges (IQ sdRoundedCylinder).
+
+    Parameters
+    ----------
+    center      : ti.Vector([x, y, z])
+    radius      : float  — cylinder radius
+    rounding    : float  — edge rounding radius (< radius)
+    height      : float  — total height
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, radius, rounding, height,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.radius      = float(radius)
+        self.rounding    = float(rounding)
+        self.height      = float(height)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        ra = self.radius
+        rb = self.rounding
+        h  = self.height * 0.5
+        d  = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm() - 2.0 * ra + rb,
+                        ti.abs(p_local.y) - h])
+        return (ti.min(ti.max(d.x, d.y), 0.0)
+                + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
+                - rb)
+
+
+@ti.data_oriented
+class Link(Primitives):
+    """Chain link — a torus bent into a U shape (IQ sdLink).
+
+    Parameters
+    ----------
+    center      : ti.Vector([x, y, z])
+    length      : float  — half-length of the straight section
+    ring_radius : float  — radius of the torus ring centreline
+    tube_radius : float  — radius of the tube cross-section
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, length, ring_radius, tube_radius,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.length      = float(length)
+        self.ring_r      = float(ring_radius)
+        self.tube_r      = float(tube_radius)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        le = self.length
+        q  = ti.Vector([p_local.x,
+                        ti.max(ti.abs(p_local.y) - le, 0.0),
+                        p_local.z])
+        return (ti.Vector([ti.Vector([q.x, q.y]).norm() - self.ring_r,
+                           q.z]).norm()
+                - self.tube_r)

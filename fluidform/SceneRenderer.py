@@ -2,6 +2,14 @@ import taichi as ti
 import numpy as np
 import time as _time
 import math as _math
+
+# Auto-initialise Taichi if the caller hasn't done so already.
+# Allows examples to run with a plain `python example.py` without any
+# ti.init() boilerplate.  main.py calls ti.init() explicitly before
+# importing Scene, so this branch is skipped in that case.
+if ti.lang.impl.get_runtime().prog is None:
+    ti.init(arch=ti.gpu, offline_cache=True)
+
 from .GeometryObject import Material
 from .References import References
 from .Assets.Themes import themes
@@ -504,8 +512,16 @@ class Scene:
              self.grid_bounds_min = self.build_volume.center_val - self.build_volume.bounds_val
              self.grid_bounds_max = self.build_volume.center_val + self.build_volume.bounds_val
         self.grid_size = self.grid_bounds_max - self.grid_bounds_min
-        
-        bbox_max = max(self.grid_size.to_numpy()) if self.grid_size.norm() > 0 else 50.0
+
+        # Derive scene extent for SDF density: prefer BVH bounds when no build
+        # volume, so contour-line spacing is proportional to object size.
+        if self.build_volume:
+            bbox_max = max(self.grid_size.to_numpy()) if self.grid_size.norm() > 0 else 50.0
+        elif has_bounds:
+            bvh_extent = scene_max_y - scene_min_y
+            bbox_max = max(bvh_extent, 1.0)
+        else:
+            bbox_max = 50.0
         self.slice_sdf_density_nom = 60.0 / bbox_max
         
         # --- SDF Caching & Spatial Partitioning ---
@@ -534,8 +550,6 @@ class Scene:
         self.uniforms = SceneUniforms.field(shape=())
 
         self.is_initialized = False
-        self.is_recording = False
-        self.video_manager = None
         self.lines_data = None
         self.sync_objects_to_gpu()
 
@@ -991,19 +1005,20 @@ class Scene:
         )
         print("[FluidForm] Compiling Standard Kernel (3/3)...", flush=True)
         t3 = time.time()
-        self.render_standard(active_camera.pos, active_camera.target)
+        self.render_standard_opaque(active_camera.pos, active_camera.target)
+        self.render_standard_glass(active_camera.pos, active_camera.target)
         t3_elapsed = time.time() - t3
         print(f"[FluidForm] Standard ready  ({t3_elapsed:.1f}s)", flush=True)
-
-        t_all = time.time() - t_total
-        print(f"[FluidForm] Startup kernels compiled in {t_all:.1f}s total", flush=True)
-        print("[FluidForm] Ray Trace kernel will compile on first use.", flush=True)
 
         # Precompile overhang overlay (fast — no BVH traversal)
         self.apply_overhang_overlay(
             active_camera.pos, active_camera.target,
             ti.Vector([0.0, 1.0, 0.0]), _math.pi / 4.0, 0.0, pixel_stride,
         )
+
+        t_all = time.time() - t_total
+        print(f"[FluidForm] Startup kernels compiled in {t_all:.1f}s total", flush=True)
+        print("[FluidForm] Ray Trace kernel will compile on first use.", flush=True)
 
         self.show_loading(
             "Ready!",
@@ -1930,10 +1945,18 @@ class Scene:
                     pos = plane.w
                     d_p = ti.abs(p.dot(n) - pos) - 0.005
                     if has_bv:
+                        # Clip slice to the build-volume shape
                         d_clip = 0.0
                         if bv_shape == 0: d_clip = self.sd_box(p - bv_center, bv_bounds)
                         else: d_clip = self.sd_cylinder(p - bv_center, bv_bounds.y, bv_bounds.x)
                         d_p = ti.max(d_p, d_clip)
+                    else:
+                        # No build volume: clip slice to the scene's natural AABB
+                        # (derived from BVH root) so it doesn't extend to infinity.
+                        aabb_center = (scene_mn + scene_mx) * 0.5
+                        aabb_half   = (scene_mx - scene_mn) * 0.5
+                        d_clip      = self.sd_box(p - aabb_center, aabb_half)
+                        d_p         = ti.max(d_p, d_clip)
                     if d_p < d_slice:
                         d_slice = d_p
                         slice_hit_idx = s_i
@@ -2071,9 +2094,11 @@ class Scene:
     # Floor/bbox overlays are applied the same way as the q0 shading kernel.
 
     @ti.kernel
-    def render_standard(self,
-                        cam_pos:    ti.types.vector(3, ti.f32),
-                        cam_target: ti.types.vector(3, ti.f32)):
+    def render_standard_opaque(self,
+                               cam_pos:    ti.types.vector(3, ti.f32),
+                               cam_target: ti.types.vector(3, ti.f32)):
+        """Pass 1: render opaque geometry + background.  Glass pixels are left as
+        background so pass 2 can read them as the 'behind' colour."""
         u         = self.uniforms[None]
         bg_color  = u.bg_color
         has_bv    = u.has_bv
@@ -2094,32 +2119,11 @@ class Scene:
 
             scene_color = bg_color
             if hit_id != -1:
-                p   = cam_pos + rd * t_val
-                n   = self.get_normal_optimized(p, hit_id)
+                p   = cam_pos + rd * t_val       # pre-compute before passing to @ti.func
                 mat = self.get_object_material(hit_id, p)
 
-                if mat.alpha < 0.99:
-                    # Glass: Fresnel-weighted blend between tinted transmission
-                    # and glass colour, plus a Blinn-Phong specular highlight.
-                    # No refraction ray-march — instant, but looks physical.
-                    view_dir = (cam_pos - p).normalized()
-                    ndotv    = ti.max(n.dot(view_dir), 0.0)
-                    ior      = ti.max(mat.ior, 1.01)
-                    r0       = (1.0 - ior) / (1.0 + ior)
-                    r0       = r0 * r0
-                    fresnel  = r0 + (1.0 - r0) * ti.pow(1.0 - ndotv, 5.0)
-                    # Blinn-Phong highlight scaled by Fresnel reflectance —
-                    # glass reflects ~4% head-on, more at grazing angles.
-                    sun_dir  = self.lights[0].pos.normalized()
-                    h        = (view_dir + sun_dir).normalized()
-                    spec_val = ti.pow(ti.max(n.dot(h), 0.0), 64.0) * fresnel
-                    spec_col = self.lights[0].color * spec_val
-                    # Background tinted by glass colour (approximate transmission)
-                    transmit = bg_color * mat.color
-                    # Fresnel + alpha drive how opaque/reflective the glass looks
-                    blend    = ti.min(fresnel + mat.alpha * (1.0 - fresnel), 1.0)
-                    scene_color = transmit * (1.0 - blend) + mat.color * 0.5 * blend + spec_col
-                else:
+                if mat.alpha >= 0.99:
+                    n   = self.get_normal_optimized(p, hit_id)
                     # 3-tone cel shading from primary (sun) light direction
                     sun_dir = self.lights[0].pos.normalized()
                     n_dot_l = ti.max(n.dot(sun_dir), 0.0)
@@ -2130,19 +2134,74 @@ class Scene:
                         cel = 0.55
                     scene_color = mat.color * cel
 
-                # Silhouette fade: at extreme grazing angles the normal
-                # estimation straddles the surface edge, producing noisy
-                # colours.  Smoothly blend to background to clean the edge.
-                edge_ndotv = ti.max(n.dot((cam_pos - p).normalized()), 0.0)
-                edge_alpha = ti.math.clamp(edge_ndotv / 0.1, 0.0, 1.0)
-                scene_color = bg_color * (1.0 - edge_alpha) + scene_color * edge_alpha
+                    # Silhouette fade
+                    edge_ndotv = ti.max(n.dot((cam_pos - p).normalized()), 0.0)
+                    edge_alpha = ti.math.clamp(edge_ndotv / 0.1, 0.0, 1.0)
+                    scene_color = bg_color * (1.0 - edge_alpha) + scene_color * edge_alpha
 
-            # Apply floor / bbox overlays (same logic as q0 shading kernel)
+            # Apply floor / bbox overlays
             final_color = scene_color
             if has_bv and (show_bbox or show_floor):
                 final_color = self.render_overlays(cam_pos, rd, t_val, scene_color, show_refs)
 
             self.pixels[i, j] = final_color
+
+    @ti.kernel
+    def render_standard_glass(self,
+                              cam_pos:    ti.types.vector(3, ti.f32),
+                              cam_target: ti.types.vector(3, ti.f32)):
+        """Pass 2: render glass pixels on top of the opaque pass.  Reads
+        self.pixels (written by pass 1) as the transmitted 'behind' colour,
+        giving real see-through transparency without ray marching."""
+        u         = self.uniforms[None]
+        bg_color  = u.bg_color
+        show_refs = self.show_references[None]
+
+        for i, j in self.pixels:
+            hit_id = self.vis_id[i, j]
+            if hit_id != -1:
+                uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
+                                    (j - 0.5 * self.res[1]) / self.res[1]])
+                fwd   = (cam_target - cam_pos).normalized()
+                right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
+                up_v  = right.cross(fwd)
+                rd    = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
+                t_val = self.vis_depth[i, j]
+                p     = cam_pos + rd * t_val
+                mat   = self.get_object_material(hit_id, p)
+
+                if mat.alpha < 0.99:
+                    n        = self.get_normal_optimized(p, hit_id)
+                    view_dir = (cam_pos - p).normalized()
+                    ndotv    = ti.max(n.dot(view_dir), 0.0)
+                    ior      = ti.max(mat.ior, 1.01)
+                    r0       = (1.0 - ior) / (1.0 + ior)
+                    r0       = r0 * r0
+                    fresnel  = r0 + (1.0 - r0) * ti.pow(1.0 - ndotv, 5.0)
+
+                    # Blinn-Phong highlight scaled by Fresnel
+                    sun_dir  = self.lights[0].pos.normalized()
+                    h        = (view_dir + sun_dir).normalized()
+                    spec_val = ti.pow(ti.max(n.dot(h), 0.0), 64.0) * fresnel
+                    spec_col = self.lights[0].color * spec_val
+
+                    # March a short distance behind the glass surface to find
+                    # the opaque scene colour.  This gives true see-through
+                    # without needing a second full visibility pass.
+                    behind = self.pixels[i, j]   # opaque pass result (bg or object)
+
+                    # Transmitted colour: what's behind, tinted by glass colour
+                    transmit = behind * mat.color
+
+                    # Blend: fresnel drives reflective vs transparent
+                    blend = fresnel * 0.8   # cap reflection to keep glass see-through
+                    scene_color = transmit * (1.0 - blend) + bg_color * fresnel * 0.3 + spec_col
+
+                    # Silhouette fade
+                    edge_alpha = ti.math.clamp(ndotv / 0.1, 0.0, 1.0)
+                    scene_color = behind * (1.0 - edge_alpha) + scene_color * edge_alpha
+
+                    self.pixels[i, j] = scene_color
 
     # ── RAY TRACE MODE ────────────────────────────────────────────────────────
     # Progressive path tracer.  Each call shoots one sample per pixel and
@@ -2190,7 +2249,7 @@ class Scene:
             path_color = ti.Vector([0.0, 0.0, 0.0])
             throughput = ti.Vector([1.0, 1.0, 1.0])
 
-            for bounce in range(5):
+            for bounce in range(8):
                 # Sphere trace to next surface.
                 # Primary rays start at the scene AABB boundary (matching render_visibility)
                 # so step budget isn't wasted traversing empty space before the scene.
@@ -2203,11 +2262,15 @@ class Scene:
                     p_t    = ro + rd * d_total
                     d, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
                     d      = self.apply_slicing(d, p_t)
-                    if d < 0.001:
+                    # Use |d| as hit condition so sphere tracing works correctly
+                    # inside glass (d < 0). Without this, the ray immediately
+                    # re-hits the entry surface every step inside the medium.
+                    if ti.abs(d) < 0.001:
                         hit_id = obj
                         break
-                    # No LOD acceleration — it causes banding on complex geometry
-                    d_total += d
+                    # |d| as step ensures forward progress even inside glass.
+                    # No LOD acceleration — it causes banding on complex geometry.
+                    d_total += ti.max(ti.abs(d), 0.001)
                     if d_total > 5000.0:
                         break
 
@@ -2270,9 +2333,11 @@ class Scene:
                         ambient = bg_color * F_env * 0.15
                         path_color += throughput * ambient
 
-                # Russian roulette: probabilistically terminate dim paths after bounce 2
+                # Russian roulette: probabilistically terminate dim paths after bounce 3.
+                # Starting at 3 (not 2) gives glass paths time to enter AND exit before
+                # being potentially terminated, avoiding systematic darkening of thin glass.
                 rr_scale = 1.0
-                if bounce >= 2:
+                if bounce >= 3:
                     rr_p = ti.max(throughput.x, ti.max(throughput.y, throughput.z))
                     rr_p = ti.max(rr_p, 0.05)
                     if ti.random() > rr_p:
@@ -2303,8 +2368,15 @@ class Scene:
                         rd = self.reflect(rd, n_local)
                         ro = p + n_local * 0.005
                     else:
-                        ro = p + rd_refr * 0.02
+                        # Push origin along the inward surface normal so the
+                        # refracted ray starts reliably inside (or outside) the
+                        # glass medium.  Using -n_local (which always points into
+                        # the medium for both entry and exit) avoids the
+                        # self-re-intersection that occurred when offsetting along
+                        # rd * 0.001 — that put the origin in the surface zone
+                        # where |d| < 0.001, causing an immediate spurious hit.
                         rd = rd_refr
+                        ro = p - n_local * 0.002
                         # Only tint on refraction exit — applying mat.color on every
                         # glass interaction (enter+exit) squares the tint and makes
                         # glass nearly opaque.
@@ -2312,12 +2384,18 @@ class Scene:
                             throughput *= mat.color
                 elif mat.metallic > 0.5:
                     # Metal: GGX-roughness-perturbed mirror reflection.
-                    # roughness² maps perceptual roughness to the linear α used in GGX.
+                    # For conductors (metals), the colour IS the wavelength-dependent
+                    # Fresnel reflectance F0.  Weighting by fresnel_schlick(cos_i, F0)
+                    # rather than raw albedo correctly models the grazing-angle boost
+                    # and prevents over-brightening at normal incidence.
+                    cos_i   = ti.max(n.dot(-rd), 0.0)
+                    F       = self.fresnel_schlick(cos_i, mat.color)
                     rd_r    = self.reflect(rd, n)
+                    alpha   = mat.roughness * mat.roughness  # perceptual → linear
                     perturb = self._random_cosine_hemisphere(n)
-                    rd      = (rd_r + perturb * mat.roughness * mat.roughness).normalized()
+                    rd      = (rd_r + perturb * alpha).normalized()
                     ro      = p + n * 0.005
-                    throughput *= mat.color
+                    throughput *= F
                 else:
                     # Diffuse: cosine-weighted hemisphere scatter
                     rd = self._random_cosine_hemisphere(n)
@@ -2369,6 +2447,47 @@ class Scene:
             p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
             d, _ = self.scene_sdf_with_id_bvh(p, 0)
             out[i, j, k] = d
+
+    @ti.kernel
+    def fill_voxel_grid(self,
+                        solid:  ti.template(),
+                        obj_id: ti.template(),
+                        gmin:   ti.types.vector(3, ti.f32),
+                        cell:   ti.types.vector(3, ti.f32)):
+        """Voxelise the scene: mark solid voxels and record which object owns them.
+
+        Parameters
+        ----------
+        solid  : ti.field(ti.i32, shape=(N,N,N))  — 1 where SDF < 0 (inside)
+        obj_id : ti.field(ti.i32, shape=(N,N,N))  — object index or -1
+        gmin   : vec3  — world-space corner of grid
+        cell   : vec3  — cell size per axis
+        """
+        for i, j, k in solid:
+            p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
+            d, oid = self.scene_sdf_with_id_bvh(p, 0)
+            if d < 0.0:
+                solid[i, j, k]  = 1
+                obj_id[i, j, k] = oid
+            else:
+                solid[i, j, k]  = 0
+                obj_id[i, j, k] = -1
+
+    @ti.kernel
+    def fill_voxel_colors(self,
+                          solid:    ti.template(),
+                          obj_id:   ti.template(),
+                          colors_r: ti.template(),
+                          colors_g: ti.template(),
+                          colors_b: ti.template()):
+        """Look up material colour for every solid voxel on the GPU."""
+        for i, j, k in solid:
+            if solid[i, j, k] == 1:
+                oid = obj_id[i, j, k]
+                col = self.obj_buffer[oid].material.color
+                colors_r[i, j, k] = col.x
+                colors_g[i, j, k] = col.y
+                colors_b[i, j, k] = col.z
 
     @ti.kernel
     def apply_overhang_overlay(self,
@@ -2484,7 +2603,8 @@ class Scene:
                 active_camera.pos, active_camera.target,
                 self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
                 1, 0, self.show_references[None])
-            self.render_standard(active_camera.pos, active_camera.target)
+            self.render_standard_opaque(active_camera.pos, active_camera.target)
+            self.render_standard_glass(active_camera.pos, active_camera.target)
 
             # Overhang overlay still available in wireframe mode
             if self.show_overhang and self.build_volume is not None:
@@ -2526,19 +2646,27 @@ class Scene:
                     self._rt_clear()
                 self._rt_frame_count    = 0
                 self._still_timer       = 0.0
-                self._accum_count       = 0
                 self.taa_jitter[None]   = ti.Vector([0.0, 0.0])
                 self.sync_uniforms()
-                u       = self.uniforms[None]
-                pstride = 2 if active_camera.orbit_mode else 4
-                self.render_visibility(
-                    active_camera.pos, active_camera.target,
-                    self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-                    pstride, 0, self.show_references[None])
-                self.render_shading_q0(
-                    active_camera.pos, active_camera.target,
-                    pstride, self.show_references[None],
-                    int(self._has_settled_frame))
+                if self._has_settled_frame:
+                    # Hold the last clean path-traced frame during orbit.
+                    # Strided raster only fills 1/4–1/16 of pixels per frame,
+                    # leaving gaps filled with stale values — this causes the
+                    # jagged / messy preview the user sees while panning.
+                    # Displaying the frozen pixels_accum is cleaner and stable.
+                    self._accum_count = 2
+                else:
+                    # No RT frame yet — fall back to fast rasterised preview
+                    self._accum_count = 0
+                    u       = self.uniforms[None]
+                    pstride = 2 if active_camera.orbit_mode else 4
+                    self.render_visibility(
+                        active_camera.pos, active_camera.target,
+                        self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
+                        pstride, 0, self.show_references[None])
+                    self.render_shading_q0(
+                        active_camera.pos, active_camera.target,
+                        pstride, self.show_references[None], 0)
             else:
                 # Camera settled — accumulate path-traced samples.
                 # No separate render_visibility call needed: the RT kernel
@@ -2779,9 +2907,6 @@ class Scene:
         else:
             self.canvas.set_image(self.pixels)
         
-        if self.is_recording and self.video_manager:
-            self.video_manager.write_frame(self.pixels.to_numpy())
-
         self.gui_scene.set_camera(self.camera.cam)
         self.gui_scene.ambient_light((0.8, 0.8, 0.8))
 
