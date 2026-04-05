@@ -70,6 +70,7 @@ from fluidform.Physics.channel_cfd import (
     HelicalChannelFlow, CoolingCircuit, ETHANOL_PROPS, CoolantProps,
 )
 from fluidform.Physics.openfoam_export import OpenFOAMExport
+from fluidform.Physics.channel_optimizer import AdaptiveChannelOptimizer
 
 
 # ============================================================================
@@ -85,6 +86,7 @@ EXPANSION_RATIO    = 40.0        # A_e / A*
 PRINT_TECHNOLOGY   = "FDM"       # "FDM" | "SLA" | "SLM" | "SLS"
 BUILD_DIRECTION    = [0, 1, 0]   # [0,1,0] = nozzle-exit up; [0,-1,0] = injector up
 CHANNEL_SHAPE      = "rectangular"  # "circular" = original Helix; "rectangular" = RectangularHelix
+ADAPTIVE_CHANNELS  = True        # True → vary channel width/pitch/turns per axial zone (physics-driven)
 SPLIT_BODY         = True        # True → export Part A (nozzle) + Part B (chamber) separately
 RUN_CFD            = True        # True → run 1-D channel CFD + pressure-drop verification
 EXPORT_OPENFOAM    = True        # True → write OpenFOAM case dir for 3-D CFD validation
@@ -263,6 +265,31 @@ print_comparison_table(_scenarios, _cmp_results, WALL_MATERIAL,
 
 
 # ============================================================================
+#  BARTZ + COOLANT SETUP  — shared by adaptive channels AND 1-D CFD
+# ============================================================================
+#  These are constructed here (outside the RUN_CFD guard) so that
+#  AdaptiveChannelOptimizer can reference them during geometry build.
+
+_GAS_MU      = 8.0e-5   # Pa·s  combustion-product dynamic viscosity
+_GAS_PR      = 0.55      # Prandtl number at combustion conditions
+mdot_coolant = mdot_fuel  # ethanol fuel-cooled circuit
+
+_bartz = BartzCorrelation(
+    gas_gamma = gas.gamma,
+    mu_gas    = _GAS_MU,
+    Pr_gas    = _GAS_PR,
+    Cp_gas    = gas.Cp,
+    c_star    = nd.c_star,
+    P0        = P_C,
+    r_c       = 0.382 * nd.r_throat,
+    r_throat  = nd.r_throat,
+)
+
+_T_inlet = 293.15          # 20 °C coolant inlet
+_P_inlet = P_C * 1.25      # coolant supply pressure
+
+
+# ============================================================================
 #  SCENE GEOMETRY  — comprehensive printable engine assembly
 # ============================================================================
 
@@ -394,8 +421,9 @@ chamber_bore = Cylinder(
 chamber_wall = chamber_outer.subtraction(chamber_bore)
 chamber_wall.material = wall_mat
 
-# Cooling channels — helical (default) or axial (build-direction fallback)
+# Cooling channels — helical (default) or axial (build-direction fallback).
 # CHANNEL_SHAPE selects circular (Helix) or rectangular (RectangularHelix) cross-section.
+# ADAPTIVE_CHANNELS uses physics-driven per-zone geometry optimisation.
 if eg.use_axial_channels:
     # Build direction makes helices unprintable → straight axial channels
     axial_ch = AxialChannelPattern(
@@ -406,7 +434,56 @@ if eg.use_axial_channels:
         center         = ti.Vector([0.0, eg.chamber_cy, 0.0]),
     )
     chamber_wall = chamber_wall.subtraction(axial_ch)
+
+elif ADAPTIVE_CHANNELS:
+    # ── Physics-driven adaptive channels ─────────────────────────────────────
+    #   Vary channel width, pitch angle and turns-per-zone to match the local
+    #   Bartz heat flux in each axial band.  Zones nearer the throat get
+    #   narrower channels (higher h_c) and tighter winding.
+    _optimizer = AdaptiveChannelOptimizer(
+        bartz             = _bartz,
+        profile_with_mach = nd.full_profile_with_mach(),
+        T0                = T_c,
+        T_wall_max        = mat.T_max,
+        T_coolant_inlet   = _T_inlet,
+        mdot_coolant      = mdot_coolant,
+        n_channels        = eg.n_channels,
+        helix_radius_m    = eg.channel_r * 1e-3,
+        ch_h_m            = eg.ch_h_mm  * 1e-3,
+        THROAT_Y_mm       = THROAT_Y,
+        n_zones           = 5,
+        n_turns_total     = eg.channel_n_turns,
+        props             = ETHANOL_PROPS,
+        min_feature_m     = 4e-4,
+        min_wall_m        = 4e-4,
+        min_pitch_angle_deg = build_plate.helix_min_pitch_angle_deg(),
+    )
+    _zones     = _optimizer.compute_zones(eg.jacket_bot_y, eg.jacket_top_y)
+    AdaptiveChannelOptimizer.print_zone_table(_zones)
+    _zone_params = AdaptiveChannelOptimizer.to_sdf_params(_zones)
+
+    # Build one RectangularHelix per channel per zone.
+    # Phase offset for channel i in zone j:
+    #   ao = 2π·i/N_ch + phase_start_rad_j
+    # This ensures adjacent-zone segments connect seamlessly.
+    for zp in _zone_params:
+        N = zp["n_channels"]
+        for i in range(N):
+            ao   = 2.0 * math.pi * i / N + zp["phase_start"]
+            quat = ti.Vector([0.0, math.sin(ao / 2.0), 0.0, math.cos(ao / 2.0)])
+            ch = RectangularHelix(
+                radius    = zp["helix_radius"],
+                height    = zp["height"],
+                pitch     = zp["pitch"],
+                ch_radial = zp["ch_h"] * 0.5,   # SDF half-extents
+                ch_axial  = zp["ch_w"] * 0.5,
+                center    = ti.Vector([0.0, zp["center_y"], 0.0]),
+                orientation = quat,
+            )
+            chamber_wall = chamber_wall.subtraction(ch)
+
 else:
+    # ── Uniform single-geometry channels ─────────────────────────────────────
     for i in range(eg.n_channels):
         ao   = 2.0 * math.pi * i / eg.n_channels
         quat = ti.Vector([0.0, math.sin(ao / 2.0), 0.0, math.cos(ao / 2.0)])
@@ -415,8 +492,8 @@ else:
                 radius    = eg.channel_r,
                 height    = eg.chamber_h_mm * 0.88,
                 pitch     = eg.channel_pitch,
-                ch_radial = eg.ch_h_mm * 0.5,   # full radial depth, halved for SDF
-                ch_axial  = eg.ch_w_mm * 0.5,   # full tangential width, halved for SDF
+                ch_radial = eg.ch_h_mm * 0.5,
+                ch_axial  = eg.ch_w_mm * 0.5,
                 center    = ti.Vector([0.0, eg.chamber_cy, 0.0]),
                 orientation = quat,
             )
@@ -589,9 +666,14 @@ print(f"  Ox orifices     : {eg.n_ox} × Ø{eg.d_ox_mm:.2f} mm  "
 print(f"  Fuel orifices   : {eg.n_fuel} × Ø{eg.d_fuel_mm:.2f} mm  "
       f"(r = {eg.r_ch_mm * 0.68:.1f} mm, tilt -{IMPINGE_ANGLE:.0f}°)")
 print(f"  Impingement ht  : {h_imp:.1f} mm above plate face")
-_ch_type = "axial" if eg.use_axial_channels else f"helical α={eg.channel_pitch_angle_deg:.1f}°"
+if eg.use_axial_channels:
+    _ch_type = "axial"
+elif ADAPTIVE_CHANNELS:
+    _ch_type = f"adaptive helical ({len(_zone_params)} zones)"
+else:
+    _ch_type = f"helical α={eg.channel_pitch_angle_deg:.1f}°"
 print(f"  Cooling jacket  : OD = {eg.jacket_or * 2:.1f} mm, "
-      f"{eg.n_channels} {_ch_type} channels Ø{eg.channel_tube * 2:.2f} mm")
+      f"{eg.n_channels} {_ch_type} channels")
 if eg.channel_adjustment_note:
     print(f"  Channel note    : {eg.channel_adjustment_note}")
 print(f"  Manifold rings  : r = {eg.channel_r:.1f} mm, "
@@ -613,16 +695,29 @@ if RUN_CFD:
     print("  Channel CFD — 1-D FVM Pressure-Drop Verification")
     print("=" * 64)
 
-    # ── Build channel flow model from EngineGeometry ─────────────────────────
-    # Coolant is ethanol (fuel-cooled); use the total fuel mass flow.
-    mdot_coolant = mdot_fuel   # kg/s
+    # _bartz, mdot_coolant, _T_inlet, _P_inlet already built above.
+    # Use representative geometry for the 1-D channel solver.
+    # When ADAPTIVE_CHANNELS is active, use the throat-zone geometry (highest flux);
+    # otherwise use the global optimiser geometry.
+    if ADAPTIVE_CHANNELS and '_zones' in dir():
+        # Find the zone closest to the throat for representative sizing
+        _throat_zone = min(_zones, key=lambda z: abs(z.center_y_mm - THROAT_Y))
+        _cfd_ch_w    = _throat_zone.ch_w_mm  * 1e-3
+        _cfd_ch_h    = _throat_zone.ch_h_mm  * 1e-3
+        _cfd_pitch   = _throat_zone.pitch_mm * 1e-3
+        _cfd_turns   = _throat_zone.n_turns
+    else:
+        _cfd_ch_w   = eg.ch_w_mm       * 1e-3
+        _cfd_ch_h   = eg.ch_h_mm       * 1e-3
+        _cfd_pitch  = eg.channel_pitch  * 1e-3
+        _cfd_turns  = eg.channel_n_turns
 
     _ch_flow = HelicalChannelFlow(
-        helix_radius    = eg.channel_r     * 1e-3,   # mm → m
-        ch_w            = eg.ch_w_mm       * 1e-3,
-        ch_h            = eg.ch_h_mm       * 1e-3,
-        pitch           = eg.channel_pitch * 1e-3,
-        n_turns         = eg.channel_n_turns,
+        helix_radius    = eg.channel_r    * 1e-3,   # mm → m
+        ch_w            = _cfd_ch_w,
+        ch_h            = _cfd_ch_h,
+        pitch           = _cfd_pitch,
+        n_turns         = _cfd_turns,
         n_channels      = eg.n_channels,
         props           = ETHANOL_PROPS,
         n_cells         = 300,
@@ -635,20 +730,6 @@ if RUN_CFD:
     )
 
     # Bartz peak heat flux at the throat; mean channel flux ≈ 35% of peak.
-    # Gas properties for combustion products (N2O/Ethanol ~typical values).
-    _GAS_MU = 8.0e-5   # Pa·s  (dynamic viscosity at combustion conditions)
-    _GAS_PR = 0.55     # Prandtl number
-    _c_star  = nd.c_star
-    _bartz   = BartzCorrelation(
-        gas_gamma  = gas.gamma,
-        mu_gas     = _GAS_MU,
-        Pr_gas     = _GAS_PR,
-        Cp_gas     = gas.Cp,
-        c_star     = _c_star,
-        P0         = P_C,
-        r_c        = 0.382 * nd.r_throat,
-        r_throat   = nd.r_throat,
-    )
     _q_throat = _bartz.heat_flux(local_radius=nd.r_throat, local_mach=1.0,
                                   T0=T_c, T_wall=600.0)
     _q_mean   = _q_throat * 0.35
@@ -661,9 +742,10 @@ if RUN_CFD:
           f"{mdot_coolant / eg.n_channels * 1e3:.4f} g/s each)")
     print(f"  Channel path length    : {_ch_flow.path_length * 1e3:.1f} mm")
     print(f"  D_h                    : {_ch_flow.D_h * 1e3:.3f} mm")
-
-    _T_inlet = 293.15          # 20 °C inlet temperature
-    _P_inlet = P_C * 1.25      # coolant supply pressure
+    if ADAPTIVE_CHANNELS and '_throat_zone' in dir():
+        print(f"  CFD representative zone: {_throat_zone.label}  "
+              f"ch_w={_throat_zone.ch_w_mm:.3f} mm  "
+              f"pitch={_throat_zone.pitch_mm:.1f} mm")
 
     _result  = _circuit.solve(total_mass_flow=mdot_coolant,
                                T_inlet=_T_inlet, P_inlet=_P_inlet,

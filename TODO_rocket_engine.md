@@ -68,6 +68,18 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
       evaluates a 2D box SDF in the (radial, axial) cross-section plane.  `CHANNEL_SHAPE`
       setting in example selects `"rectangular"` (default) or `"circular"`.
 
+### 2.5 Physics-driven adaptive channels
+- [x] `fluidform/Physics/channel_optimizer.py` — `AdaptiveChannelOptimizer`:
+      - Divides cooled region into N axial zones (default 5)
+      - Per-zone binary search on `ch_w` to match local Bartz `h_c_req = q̄/(T_wall_max − T̄_cool)`
+        exploiting `h_c ∝ ch_w^{−1.8}` for fixed depth + channel count
+      - Turns allocated proportionally to heat flux — tighter winding near the throat
+      - Constraints: `ch_w ≥ min_feature`, land width `≥ min_wall`, pitch angle `≥ BuildPlate.helix_min_pitch_angle_deg()`
+      - Phase continuity: `phase_start_rad = 2π × Σ(n_turns_k for k < j)` per zone
+      - `ChannelZoneSpec` dataclass; `print_zone_table()` report; `to_sdf_params()` for SDF builder
+      - `ADAPTIVE_CHANNELS = True` setting in `advanced_rocket_engine.py` activates zone-based loop
+      - 1-D CFD section picks representative throat-zone geometry when `ADAPTIVE_CHANNELS` is active
+
 ---
 
 ## 3 · Nozzle Bell — Printability
@@ -189,7 +201,8 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 | 15 | 5.1 Throat insert / liner | M | **done** |
 | 16 | 8.1 ChannelCFD 1-D FVM solver | M | **done** |
 | 17 | 8.2 OpenFOAM case generator | M | **done** |
-| 18 | 6.2 CI smoke test (headless STL) | M | pending |
+| 18 | 2.5 Adaptive channels (channel_optimizer) | L | **done** |
+| 19 | 6.2 CI smoke test (headless STL) | M | pending |
 | 19 | 8.3 Helical blockMesh / CHT | L | pending |
 | 20 | 1.2 Propellant manifold volumes | M | pending |
 | 21 | 5.4 Film-cooling annulus | S | pending |
