@@ -59,6 +59,21 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
       large-diameter recess (fits igniter body) + smaller through-hole (thread minor Ø).  
       _Approach_: two coaxial `Cylinder` subtractions of different radii and depths.
 
+### 1.6 TVC gimbal mounting features
+- [x] `fluidform/Physics/gimbal_design.py` — `GimbalMountDesign`:
+      - Inner trunnion pin sizing: double-shear at SF ≥ 3× (Von Mises τ_y = σ_y/√3)
+      - Trunnion boss: outer Ø ≥ 3× pin, reach beyond jacket OD = 1 boss-diameter minimum
+      - Actuator force from moment balance: F_act = F_thrust × sin(α) × L_cm / r_lug
+      - Actuator lug pin sizing: single-shear, snapped to standard series
+      - Outer gimbal ring: ID = jacket OD + clearance, wall = 3× pin, height = boss + 4 mm
+      - `GimbalSpec` dataclass; `print_summary()` report
+      - `GIMBAL_MOUNT = True` / `GIMBAL_ANGLE_DEG = 7.5` settings
+      - `advanced_rocket_engine.py` integration:
+          - 2× inner trunnion bosses (X and Z axes) unioned to chamber wall, bore subtracted
+          - 4× actuator lugs (at 45°/135°/225°/315°) unioned with vertical clevis-pin bores
+          - Outer gimbal ring (Pipe + bearing pockets + outer trunnion stubs) as separate assembly object
+          - `_radial_quat()` helper computes correct quaternion for any radial angle
+
 ### 1.5 Physics-based bolted-flange design
 - [x] `fluidform/Physics/flange_design.py` — `BoltedFlangeDesign`:
       - Pressure end force F = P_c × π × r_bore²  (+  optional thrust / external load)
@@ -220,6 +235,7 @@ Legend: `[ ]` pending · `[-]` in progress · `[x]` done
 | 17 | 8.2 OpenFOAM case generator | M | **done** |
 | 18 | 2.5 Adaptive channels (channel_optimizer) | L | **done** |
 | 19 | 1.5 Physics-based bolted flanges | L | **done** |
+| 20 | 1.6 TVC gimbal mounting           | L | **done** |
 | 20 | 6.2 CI smoke test (headless STL) | M | pending |
 | 19 | 8.3 Helical blockMesh / CHT | L | pending |
 | 20 | 1.2 Propellant manifold volumes | M | pending |

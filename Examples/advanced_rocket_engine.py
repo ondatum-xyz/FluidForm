@@ -72,6 +72,7 @@ from fluidform.Physics.channel_cfd import (
 from fluidform.Physics.openfoam_export import OpenFOAMExport
 from fluidform.Physics.channel_optimizer import AdaptiveChannelOptimizer
 from fluidform.Physics.flange_design import BoltedFlangeDesign, FlangeSpec
+from fluidform.Physics.gimbal_design import GimbalMountDesign, GimbalSpec
 
 
 # ============================================================================
@@ -89,6 +90,8 @@ BUILD_DIRECTION    = [0, 1, 0]   # [0,1,0] = nozzle-exit up; [0,-1,0] = injector
 CHANNEL_SHAPE      = "rectangular"  # "circular" = original Helix; "rectangular" = RectangularHelix
 ADAPTIVE_CHANNELS  = True        # True → vary channel width/pitch/turns per axial zone (physics-driven)
 SPLIT_BODY         = True        # True → export Part A (nozzle) + Part B (chamber) separately
+GIMBAL_MOUNT       = True        # True → add TVC gimbal trunnions, lugs and outer ring
+GIMBAL_ANGLE_DEG   = 7.5         # max gimbal half-angle, degrees
 RUN_CFD            = True        # True → run 1-D channel CFD + pressure-drop verification
 EXPORT_OPENFOAM    = True        # True → write OpenFOAM case dir for 3-D CFD validation
 
@@ -289,6 +292,11 @@ _bartz = BartzCorrelation(
 _T_inlet = 293.15          # 20 °C coolant inlet
 _P_inlet = P_C * 1.25      # coolant supply pressure
 
+# ── Gimbal mount design ───────────────────────────────────────────────────────
+#   Computed before geometry so gimbal_y and trunnion dimensions are available
+#   when building the chamber wall SDF.  The gimbal plane is placed at the
+#   upper chamber (≈ engine CG), and L_cm uses the full engine axial extent.
+_gimbal_spec = None   # will be set after eg is defined (needs eg.jacket_or)
 
 # ============================================================================
 #  SCENE GEOMETRY  — comprehensive printable engine assembly
@@ -313,6 +321,20 @@ eg = EngineGeometry.from_physics(
     nd, DESIGN, d_ox, d_fuel, THROAT_Y=THROAT_Y, build_plate=build_plate,
     thrust_N=THRUST, wall_material=WALL_MATERIAL,
 )
+
+# Gimbal spec — needs eg.jacket_or and geometry extents
+if GIMBAL_MOUNT:
+    _gimbal_y_mm  = eg.chamber_cy + eg.chamber_h_mm * 0.25  # upper chamber (~CG)
+    _L_cm_mm      = abs(eg.exit_y - _gimbal_y_mm)           # pivot-to-nozzle-exit
+    _gimbal_spec  = GimbalMountDesign(
+        jacket_or_mm         = eg.jacket_or,
+        thrust_N             = THRUST,
+        gimbal_angle_deg     = GIMBAL_ANGLE_DEG,
+        gimbal_y_mm          = _gimbal_y_mm,
+        engine_cg_to_exit_mm = _L_cm_mm,
+        housing_material     = WALL_MATERIAL,
+    ).design()
+    GimbalMountDesign.print_summary(_gimbal_spec)
 
 def to_scene(profile):
     """Convert (r, z) physics profile [m] to scene (r_mm, y_mm)."""
@@ -531,6 +553,126 @@ inlet_manifold = Pipe(
     center=ti.Vector([0.0, eg.jacket_bot_y, 0.0]),
 )
 chamber_wall = chamber_wall.subtraction(outlet_manifold).subtraction(inlet_manifold)
+
+# ── 2c. GIMBAL MOUNT — trunnion bosses and actuator lugs ─────────────────────
+#   Universal-joint arrangement:
+#     Inner trunnion 1 : along X-axis  (pitch pivot)
+#     Inner trunnion 2 : along Z-axis  (yaw pivot)
+#     Actuator lugs   : 4× at 45°/135°/225°/315°  (push-rod attachments)
+#     Outer ring      : separate assembly object
+#
+#   Geometry approach:
+#     Trunnion boss = full-span Cylinder along X or Z, unioned to chamber wall.
+#     Lug boss      = small Cylinder (axis along Y) outside jacket OD, unioned.
+#     Bores are subtracted after each union so they cut cleanly through the solid.
+
+if GIMBAL_MOUNT and _gimbal_spec is not None:
+    gs = _gimbal_spec
+
+    # Orientation quaternions for radial cylinders
+    # ROT90_Z already defined (along X); define along Z:
+    ROT90_X_fwd = ti.Vector([math.sqrt(0.5), 0.0, 0.0, math.sqrt(0.5)])  # Y→Z
+
+    def _radial_quat(angle_deg: float):
+        """Quaternion that orients a Y-axis cylinder radially at angle_deg in XZ."""
+        t  = math.radians(angle_deg)
+        # Axis = cross(Ŷ, radial) = [sin(t), 0, -cos(t)]; rotate 90° about it
+        s  = math.sqrt(0.5)  # sin/cos of 45°
+        ax = math.sin(t);  az = -math.cos(t)
+        return ti.Vector([ax * s, 0.0, az * s, s])
+
+    # — Inner trunnion bosses (×2, X and Z axes) ——————————————————————————————
+    _trun_r    = gs.trunnion_boss_od_mm * 0.5
+    _trun_len  = gs.trunnion_pin_l_mm
+    _bore_r    = gs.trunnion_pin_d_mm  * 0.5
+
+    for _trun_quat in (ROT90_Z, ROT90_X_fwd):
+        _boss = Cylinder(
+            radius=_trun_r, height=_trun_len,
+            center=ti.Vector([0.0, gs.gimbal_y_mm, 0.0]),
+            orientation=_trun_quat,
+        )
+        _bore = Cylinder(
+            radius=_bore_r, height=_trun_len + 2.0,
+            center=ti.Vector([0.0, gs.gimbal_y_mm, 0.0]),
+            orientation=_trun_quat,
+        )
+        _trunnion = _boss.subtraction(_bore)
+        chamber_wall = chamber_wall.union(_trunnion)
+
+    # — Actuator attachment lugs (×4 at 45°, 135°, 225°, 315°) ———————————————
+    #   Each lug is a short cylinder (axis along Y) positioned at the jacket
+    #   surface, extending outward by lug_d so it provides a graspable tab.
+    #   A small Y-axis bore through the lug takes the actuator clevis pin.
+    _lug_r     = gs.lug_d_mm * 0.5
+    _lug_h     = gs.trunnion_boss_h_mm       # same collar height as trunnion boss
+    _lug_cx_r  = eg.jacket_or + _lug_r       # lug centre radius from engine axis
+    _lug_bore  = gs.lug_pin_d_mm * 0.5
+
+    for _lug_angle in (45.0, 135.0, 225.0, 315.0):
+        _at = math.radians(_lug_angle)
+        _cx = _lug_cx_r * math.cos(_at)
+        _cz = _lug_cx_r * math.sin(_at)
+        _lug_ctr = ti.Vector([_cx, gs.gimbal_y_mm, _cz])
+
+        _lug_body = Cylinder(radius=_lug_r, height=_lug_h, center=_lug_ctr)
+        _lug_pin  = Cylinder(radius=_lug_bore, height=_lug_h + 2.0, center=_lug_ctr)
+        _lug_obj  = _lug_body.subtraction(_lug_pin)
+        chamber_wall = chamber_wall.union(_lug_obj)
+
+    # — Outer gimbal ring (separate assembly object) ——————————————————————————
+    #   Annular ring with:
+    #     • Bearing pockets for inner trunnion pins (subtracted from ring ID face)
+    #     • Outer trunnion stubs at X+90°=Z and Z+90°=-X for vehicle attachment
+    _ring_ir   = gs.ring_id_mm   * 0.5
+    _ring_or   = gs.ring_od_mm   * 0.5
+    _ring_h    = gs.ring_h_mm
+    _ring_wall = gs.ring_wall_mm
+
+    gimbal_ring = Pipe(
+        height    = _ring_h,
+        radius    = (_ring_ir + _ring_or) * 0.5,
+        thickness = _ring_or - _ring_ir,
+        center    = ti.Vector([0.0, gs.gimbal_y_mm, 0.0]),
+    )
+
+    # Bearing pockets for inner trunnion pins — shallow recesses in ring ID
+    _bearing_pocket_r = _bore_r + 0.1   # slip-fit on pin (+0.1 mm clearance)
+    _bp_reach         = _ring_ir + _ring_wall * 0.4  # pocket depth into ring wall
+
+    for _bp_quat in (ROT90_Z, ROT90_X_fwd):
+        _bp = Cylinder(
+            radius = _bearing_pocket_r,
+            height = _ring_h + 2.0,
+            center = ti.Vector([0.0, gs.gimbal_y_mm, 0.0]),
+            orientation = _bp_quat,
+        )
+        gimbal_ring = gimbal_ring.subtraction(_bp)
+
+    # Outer trunnion stubs (90° from inner, attach ring to vehicle)
+    _outer_t_r   = gs.outer_trunnion_d_mm * 0.5
+    _outer_t_len = _ring_or * 2.0 + gs.trunnion_reach_mm * 2.0
+
+    # Outer trunnions orthogonal to inner: if inner are X and Z, outer are X+90=Z_neg and Z+90=X
+    # Use angles 90° offset: inner X(0°)→outer Z(90°), inner Z(90°)→outer -X(180°/270°)
+    # For simplicity: outer trunnion along same axes but shorter stubs  beyond ring OD
+    for _ot_angle in (0.0, 90.0):    # at 0° and 90° = along Z-axis and X-axis
+        _ot = math.radians(_ot_angle + 90.0)   # offset 90° from inner trunnions
+        _ot_cx = (_ring_or + _outer_t_r) * math.cos(_ot)
+        _ot_cz = (_ring_or + _outer_t_r) * math.sin(_ot)
+        _ot_body = Cylinder(
+            radius = _outer_t_r * 2.0,    # outer boss diameter
+            height = _outer_t_r * 4.0,    # stub length
+            center = ti.Vector([_ot_cx, gs.gimbal_y_mm, _ot_cz]),
+        )
+        _ot_bore = Cylinder(
+            radius = _outer_t_r,
+            height = _outer_t_r * 4.0 + 2.0,
+            center = ti.Vector([_ot_cx, gs.gimbal_y_mm, _ot_cz]),
+        )
+        gimbal_ring = gimbal_ring.union(_ot_body.subtraction(_ot_bore))
+
+    gimbal_ring.material = flange_mat
 
 # ── 3. INJECTOR PLATE ────────────────────────────────────────────────────────
 #   Unlike-doublet pattern: ox holes tilt outward, fuel holes tilt inward,
@@ -775,6 +917,12 @@ if _ef:
           f"t = {eg.EXFL_THICK:.1f} mm  "
           f"{_ef.N_bolts}× {_ef.bolt_label}  BC r = {_ef.bolt_circle_r_mm:.1f} mm  "
           f"SF = {_ef.SF_achieved:.1f}×")
+if GIMBAL_MOUNT and _gimbal_spec is not None:
+    _gs = _gimbal_spec
+    print(f"  Gimbal mount    : Y = {_gs.gimbal_y_mm:.1f} mm  ±{_gs.gimbal_angle_max_deg:.1f}°  "
+          f"pin Ø{_gs.trunnion_pin_d_mm:.1f} mm  boss Ø{_gs.trunnion_boss_od_mm:.1f} mm  "
+          f"ring ID/OD {_gs.ring_id_mm:.0f}/{_gs.ring_od_mm:.0f} mm  "
+          f"F_act = {_gs.F_actuator_N:.0f} N")
 eg.print_feature_summary()
 
 
@@ -880,6 +1028,8 @@ assembly = [
     ox_port,
     fuel_port,
 ]
+if GIMBAL_MOUNT and _gimbal_spec is not None:
+    assembly.append(gimbal_ring)
 
 if EXPORT_STL:
     engine_ymin  = eg.inj_plate_y - eg.PLATE_THICK
