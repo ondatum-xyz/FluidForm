@@ -1,3 +1,22 @@
+"""
+Primitive Gallery
+=================
+A reference gallery of all built-in SDF primitives, each shown with a
+distinct material to highlight geometry and shading:
+
+  Box · Sphere · Torus · Cylinder · Cone · Helix · Pyramid · Polyhedron · Capsule
+
+All primitives support:
+  - Arbitrary position and orientation (quaternion)
+  - CSG boolean operations (union, subtraction, intersection, smooth blend)
+  - Full PBR materials in Ray Trace mode
+
+This is the recommended starting point for new users.
+
+Run:
+    python Examples/example_primitives.py
+"""
+
 import taichi as ti
 
 from fluidform.GeometryObject import GeometryObject

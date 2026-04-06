@@ -2073,3 +2073,286 @@ class Link(Primitives):
         return (ti.Vector([ti.Vector([q.x, q.y]).norm() - self.ring_r,
                            q.z]).norm()
                 - self.tube_r)
+
+
+@ti.data_oriented
+class TriangularPrism(Primitives):
+    """Equilateral triangular prism along Z axis (IQ sdTriPrism).
+
+    Parameters
+    ----------
+    center      : ti.Vector([x, y, z])
+    base_radius : float  — circumradius of the equilateral triangle cross-section
+    height      : float  — total length along Z
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, base_radius, height,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.base_radius = float(base_radius)
+        self.height      = float(height)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        hx = self.base_radius       # circumradius  → IQ h.x
+        hy = self.height * 0.5     # half-length along Z → IQ h.y
+        q  = ti.abs(p_local)
+        return ti.max(q.z - hy,
+                      ti.max(q.x * 0.866025 + p_local.y * 0.5, -p_local.y) - hx * 0.5)
+
+
+@ti.data_oriented
+class CutSphere(Primitives):
+    """Sphere with a flat planar cap (IQ sdCutSphere).
+
+    The cut plane is horizontal at y = cut_height (in local space).
+    cut_height = 0 gives a hemisphere; cut_height > 0 gives a small cap;
+    cut_height < 0 gives more than a hemisphere.
+    Requires abs(cut_height) < radius.
+
+    Parameters
+    ----------
+    center     : ti.Vector([x, y, z])
+    radius     : float  — sphere radius
+    cut_height : float  — y-coordinate of the cut plane (|cut_height| < radius)
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, radius, cut_height,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.radius      = float(radius)
+        self.cut_height  = float(cut_height)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        r  = self.radius
+        h  = self.cut_height
+        w  = ti.sqrt(r * r - h * h)   # radius of the cut circle
+        qx = ti.Vector([p_local.x, p_local.z]).norm()
+        qy = p_local.y
+        s  = (h - r) * qx * qx + w * w * (h + r - 2.0 * qy)
+        result = 0.0
+        if s < 0.0:
+            result = ti.sqrt(qx * qx + qy * qy) - r
+        elif qx < w:
+            result = h - qy
+        else:
+            result = ti.sqrt((qx - w) * (qx - w) + (qy - h) * (qy - h))
+        return result
+
+
+@ti.data_oriented
+class CutHollowSphere(Primitives):
+    """Hollow spherical shell with a top opening (IQ sdCutHollowSphere).
+
+    Parameters
+    ----------
+    center     : ti.Vector([x, y, z])
+    radius     : float  — sphere radius
+    cut_height : float  — height of the cut plane (cut_height > -radius)
+    thickness  : float  — shell wall thickness
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, radius, cut_height, thickness,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.radius      = float(radius)
+        self.cut_height  = float(cut_height)
+        self.thickness   = float(thickness)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        r  = self.radius
+        h  = self.cut_height
+        t  = self.thickness
+        w  = ti.sqrt(r * r - h * h)   # radius of the cut circle
+        qx = ti.Vector([p_local.x, p_local.z]).norm()
+        qy = p_local.y
+        result = 0.0
+        if h * qx < w * qy:
+            dx = qx - w
+            dy = qy - h
+            result = ti.sqrt(dx * dx + dy * dy) - t
+        else:
+            result = ti.abs(ti.sqrt(qx * qx + qy * qy) - r) - t
+        return result
+
+
+@ti.data_oriented
+class SolidAngle(Primitives):
+    """Cone-capped sphere sector — a pac-man wedge from a sphere (IQ sdSolidAngle).
+
+    Parameters
+    ----------
+    center     : ti.Vector([x, y, z])
+    radius     : float  — sphere radius
+    half_angle : float  — half opening angle in radians (e.g. math.pi/4 for 45°)
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, radius, half_angle,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.radius      = float(radius)
+        self.half_angle  = float(half_angle)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        ra  = self.radius
+        ang = self.half_angle
+        cx  = ti.sin(ang)   # c = (sin, cos)
+        cy  = ti.cos(ang)
+        qx  = ti.Vector([p_local.x, p_local.z]).norm()
+        qy  = p_local.y
+        l   = ti.sqrt(qx * qx + qy * qy) - ra
+        # clamp dot(q, c) to [0, ra]
+        dot_qc = ti.math.clamp(qx * cx + qy * cy, 0.0, ra)
+        mx  = qx - cx * dot_qc
+        my  = qy - cy * dot_qc
+        m   = ti.sqrt(mx * mx + my * my)
+        sgn = 1.0 if (cy * qx - cx * qy) > 0.0 else -1.0
+        return ti.max(l, m * sgn)
+
+
+# ── IQ Set 3 ──────────────────────────────────────────────────────────────────
+
+@ti.data_oriented
+class RoundCone(Primitives):
+    """Tapered round cone — a capsule with different end radii (IQ sdRoundCone).
+
+    The axis runs along +Y.  The base disc (radius ``r1``) sits at y = -height/2
+    and the apex disc (radius ``r2``) sits at y = +height/2.  When ``r2 == 0``
+    it is a pointed cone; when ``r1 == r2`` it becomes a capsule.
+
+    Parameters
+    ----------
+    center      : ti.Vector([x, y, z])
+    r1          : float — base radius (bottom, y = -height/2)
+    r2          : float — apex radius (top,  y = +height/2)
+    height      : float — total height
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, r1, r2, height,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.r1          = float(r1)
+        self.r2          = float(r2)
+        self.height      = float(height)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        r1, r2, h = self.r1, self.r2, self.height
+        # Shift so base at y=0, apex at y=h
+        py = p_local.y + h * 0.5
+        b  = (r1 - r2) / h
+        a  = ti.sqrt(ti.max(1.0 - b * b, 0.0))
+        qx = ti.Vector([p_local.x, p_local.z]).norm()
+        qy = py
+        k  = qx * (-b) + qy * a
+        dist = 0.0
+        if k < 0.0:
+            dist = ti.sqrt(qx * qx + qy * qy) - r1
+        elif k > a * h:
+            dist = ti.sqrt(qx * qx + (qy - h) * (qy - h)) - r2
+        else:
+            dist = qx * a + qy * b - r1
+        return dist
+
+
+@ti.data_oriented
+class DeathStar(Primitives):
+    """Sphere with a spherical hollow carved from one side (IQ sdDeathStar).
+
+    The main sphere has radius ``ra`` centred at the origin.  A second sphere of
+    radius ``rb`` is positioned at (``d``, 0, 0) and subtracted from it, leaving
+    a circular crater.  The classic Star-Wars silhouette effect.
+
+    Parameters
+    ----------
+    center      : ti.Vector([x, y, z])
+    ra          : float — outer sphere radius
+    rb          : float — cutting sphere radius  (must be < ra + d)
+    d           : float — distance from centre to cutting sphere centre
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, ra, rb, d,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.ra          = float(ra)
+        self.rb          = float(rb)
+        self.d           = float(d)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        ra, rb, d = self.ra, self.rb, self.d
+        a  = (ra * ra - rb * rb + d * d) / (2.0 * d)
+        b  = ti.sqrt(ti.max(ra * ra - a * a, 0.0))
+        px = p_local.x
+        py = ti.Vector([p_local.y, p_local.z]).norm()
+        dist = 0.0
+        if px * b - py * a > d * ti.max(b - py, 0.0):
+            dist = ti.sqrt((px - a) * (px - a) + (py - b) * (py - b))
+        else:
+            d1 = ti.sqrt(px * px + py * py) - ra
+            d2 = ti.sqrt((px - d) * (px - d) + py * py) - rb
+            dist = ti.max(d1, -d2)
+        return dist
+
+
+@ti.data_oriented
+class Vesica(Primitives):
+    """Vesica piscis — lens shape formed by the intersection of two offset spheres
+    (IQ sdVesica), rotationally symmetric about the Y axis.
+
+    Parameters
+    ----------
+    center      : ti.Vector([x, y, z])
+    r           : float — radius of each constituent sphere
+    d           : float — half-distance between sphere centres (d < r required)
+    orientation : quaternion (xyzw)
+    """
+    def __init__(self, center, r, d,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+        super().__init__(**kwargs)
+        self.center      = center
+        self.r           = float(r)
+        self.d           = float(d)
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        r, d = self.r, self.d
+        b  = ti.sqrt(ti.max(r * r - d * d, 0.0))
+        qx = ti.Vector([p_local.x, p_local.z]).norm()
+        qy = p_local.y
+        dist = 0.0
+        if (qy - b) * d > qx * b:
+            dist = ti.sqrt(qx * qx + (qy - b) * (qy - b))
+        else:
+            dist = ti.sqrt((qx + d) * (qx + d) + qy * qy) - r
+        return dist

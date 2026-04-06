@@ -227,5 +227,139 @@ class Neovius(Lattice):
         d = val
         if self.lattice_type == 0: d = ti.abs(val) - self.thickness
         else: d = val - self.thickness
-            
+
         return 0.25 * d / freq
+
+
+# ── Additional TPMS types ─────────────────────────────────────────────────────
+
+@ti.data_oriented
+class FischerKoch(Lattice):
+    """Fischer–Koch S surface — a triply periodic minimal surface with
+    six-fold local symmetry.  Formula (level-set approximation):
+
+        cos(2x)·sin(y)·cos(z) + cos(x)·cos(2y)·sin(z) + sin(x)·cos(y)·cos(2z) = t
+
+    Parameters match the other Lattice classes: ``period``, ``thickness``,
+    ``lattice_type`` ('skeletal' or 'sheet'), optional ``center`` / ``orientation``.
+    """
+    def __init__(self, period, thickness,
+                 center=ti.Vector([0.0, 0.0, 0.0]),
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period      = period
+        self.thickness   = thickness
+        self.center      = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_mapped = self.apply_coords(p_local)
+
+        freq = 2.0 * ti.math.pi / self.period
+        sp   = p_mapped * freq
+
+        sx, sy, sz   = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
+        cx, cy, cz   = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
+
+        val = c2x*sy*cz + cx*c2y*sz + sx*cy*c2z
+
+        d = val
+        if self.lattice_type == 0:
+            d = ti.abs(val) - self.thickness
+        else:
+            d = val - self.thickness
+
+        return 0.5 * d / freq
+
+
+@ti.data_oriented
+class SplitP(Lattice):
+    """Split-P (or Split Schwarz-P) surface — a TPMS formed by alternating
+    Schwarz-P cells that 'split' the channel topology.  Level-set:
+
+        cos(x+y) + cos(x-y) + cos(y+z) + cos(y-z) + cos(z+x) + cos(z-x) = t
+
+    Parameters match the other Lattice classes.
+    """
+    def __init__(self, period, thickness,
+                 center=ti.Vector([0.0, 0.0, 0.0]),
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period      = period
+        self.thickness   = thickness
+        self.center      = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_mapped = self.apply_coords(p_local)
+
+        freq = 2.0 * ti.math.pi / self.period
+        sp   = p_mapped * freq
+
+        val = (ti.cos(sp.x + sp.y) + ti.cos(sp.x - sp.y) +
+               ti.cos(sp.y + sp.z) + ti.cos(sp.y - sp.z) +
+               ti.cos(sp.z + sp.x) + ti.cos(sp.z - sp.x))
+
+        d = val
+        if self.lattice_type == 0:
+            d = ti.abs(val) - self.thickness
+        else:
+            d = val - self.thickness
+
+        return 0.5 * d / freq
+
+
+@ti.data_oriented
+class GyroidShell(Lattice):
+    """Gyroid-Shell — a solid-shell variant of the Gyroid where material fills
+    a symmetric slab around the gyroid iso-surface rather than the skeletal
+    strut network.  Equivalent to ``Gyroid(lattice_type='sheet')`` but with
+    an explicit two-sided thickness clamp that keeps the shell centred on the
+    zero-crossing regardless of the sign convention.
+
+        |sin(x)cos(y) + sin(y)cos(z) + sin(z)cos(x)| < thickness/2
+
+    The result is a constant-wall-thickness membrane — ideal for thin-walled
+    lattice structures in 3D printing.
+
+    Parameters match the other Lattice classes.  ``lattice_type`` is ignored
+    (always shell behaviour).
+    """
+    def __init__(self, period, thickness,
+                 center=ti.Vector([0.0, 0.0, 0.0]),
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 **kwargs):
+        # Force skeletal mode — SDF is overridden with symmetric shell logic
+        super().__init__(lattice_type='skeletal', **kwargs)
+        self.period      = period
+        self.thickness   = thickness
+        self.center      = center
+        self.orientation = orientation
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_rel   = p - self.center
+        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_mapped = self.apply_coords(p_local)
+
+        freq = 2.0 * ti.math.pi / self.period
+        sp   = p_mapped * freq
+
+        val = (ti.sin(sp.x) * ti.cos(sp.y) +
+               ti.sin(sp.y) * ti.cos(sp.z) +
+               ti.sin(sp.z) * ti.cos(sp.x))
+
+        # Symmetric two-sided shell: |val| - half_thickness
+        half_t = self.thickness * 0.5
+        d = ti.abs(val) - half_t
+
+        return 0.5 * d / freq

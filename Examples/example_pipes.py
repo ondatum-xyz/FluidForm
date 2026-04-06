@@ -1,3 +1,20 @@
+"""
+Pipes, Splines & Sweeps
+========================
+Demonstrates the three path-based geometry primitives:
+
+  Pipe   — hollow cylindrical tube; constant or tapered wall thickness
+  Spline — variable-radius tube swept along a smooth Catmull-Rom spline
+  Sweep  — arbitrary 2D cross-section profile extruded along a 3D path
+
+Together these cover the typical engineering workflow: routing ducts and
+hydraulic lines (Pipe), organic fairings and connectors (Spline), and
+custom aerofoil or structural extrusions (Sweep).
+
+Run:
+    python Examples/example_pipes.py
+"""
+
 import taichi as ti
 import math
 
@@ -87,7 +104,7 @@ renderer = Scene(
     res=(1280, 720),
     build_volume=bv,
     show_controls=True,
-    objects=[straight_pipe, swept_pipe, csg_pipe],
+    objects=[trunk, branch],
     theme="Classic"
 )
 

@@ -1,3 +1,22 @@
+"""
+Procedural Tree — Recursive SDF Branching
+==========================================
+Generates a complex branching tree structure entirely from SDF primitives
+using recursive growth rules — no mesh, no triangles.
+
+Each branch is a tapered LineSegment; branching angle, taper ratio, and
+segment length decay are all parameterised. The result is a dense fractal
+canopy rendered in real time via sphere tracing.
+
+Highlights:
+  - Hundreds of individual SDF primitives composed into a single scene
+  - BVH acceleration keeps frame rate interactive despite scene complexity
+  - Demonstrates the scalability of implicit geometry vs polygon meshes
+
+Run:
+    python Examples/example_sprawling_tree.py
+"""
+
 import sys
 import os
 import taichi as ti

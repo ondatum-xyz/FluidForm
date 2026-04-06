@@ -92,6 +92,14 @@ All built-in geometry primitives — each implements `SDF(p)` in the local frame
 | `Octahedron` | Vertex-to-centre scale, exact SDF (IQ) |
 | `RoundedCylinder` | Cylinder with rounded edges (IQ) |
 | `Link` | Chain-link primitive (IQ) |
+| `Cone` | Truncated cone, exact SDF (IQ sdCappedCone) |
+| `TriangularPrism` | Equilateral triangular prism (IQ sdTriPrism) |
+| `CutSphere` | Sphere with a flat planar cap (IQ sdCutSphere) |
+| `CutHollowSphere` | Open hollow spherical bowl with wall thickness (IQ sdCutHollowSphere) |
+| `SolidAngle` | Cone-capped sphere sector / wedge (IQ sdSolidAngle) |
+| `RoundCone` | Tapered round cone — capsule with different end radii (IQ sdRoundCone) |
+| `DeathStar` | Sphere with spherical hollow carved from one side (IQ sdDeathStar) |
+| `Vesica` | Lens / vesica piscis from two offset spheres (IQ sdVesica) |
 
 ### `fluidform/Infills.py`
 
@@ -105,6 +113,9 @@ TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skel
 | `Lidinoid` | Lidinoid minimal surface |
 | `Neovius` | Neovius surface |
 | `GridLattice` | Orthogonal / diagonal / reinforced grid |
+| `FischerKoch` | Fischer–Koch S surface (six-fold symmetry TPMS) |
+| `SplitP` | Split-P surface (alternating Schwarz-P topology) |
+| `GyroidShell` | Symmetric two-sided gyroid membrane (constant wall thickness) |
 
 Coordinate modes: Cartesian (default), cylindrical, polar.
 `lattice_type` is stored as a numeric code (0 = skeletal, 1 = sheet); field-driven blending and thickness modulation are encoded in `params.z` with offsets (+10, +20).
@@ -170,7 +181,8 @@ Fluid physics (if FluidSystem objects present, not paused):
 - Ray origin starts at AABB scene boundary (avoids step-budget exhaustion in empty space).
 - Glass: hit condition `|d| < 0.001`; step `max(|d|, 0.001)` for forward progress inside medium; refraction origin offset along inward normal (`-n × 0.002`).
 - Metal: throughput uses `fresnel_schlick(cos_i, mat.color)` where colour is F0.
-- Moving camera: holds last settled `pixels_accum` frame as preview.
+- **Orbit mode**: renders one fresh single-sample RT frame per orbit step (noisy but live). Progressive accumulation restarts when orbit stops.
+- **Pan/zoom**: holds last settled `pixels_accum` frame as preview; falls back to fast rasteriser if no settled frame exists yet.
 - Accumulates into `rt_accum`; `_rt_tonemap` applies ACES and γ-encodes into `pixels_accum`.
 
 **Key `@ti.func` helpers**
@@ -194,20 +206,41 @@ Fluid physics (if FluidSystem objects present, not paused):
 
 **Type ID Mapping** (`sync_objects_to_gpu`, `evaluate_primitive`)
 
-| ID | Type |
-|----|------|
-| 0 | Box |
-| 1 | Sphere |
-| 2 | Cylinder |
-| 3 | Gyroid |
-| 4 | SchwarzP |
-| 5 | SchwarzD |
-| 6 | GridLattice |
-| 7 | Lidinoid |
-| 8 | Neovius |
-| 9 | Thread |
-| 14 | Pipe |
-| -1 | Fallback (MeshObject, FluidSystem, References — not ray-march rendered) |
+| ID | Type | params layout |
+|----|------|---------------|
+| 0 | Box | [hx, hy, hz, 0] |
+| 1 | Sphere | [radius, 0, 0, 0] |
+| 2 | Cylinder | [radius, height, 0, 0] |
+| 3 | Gyroid | [period, thickness, lattice_type, coord_type] |
+| 4 | SchwarzP | [period, thickness, lattice_type, coord_type] |
+| 5 | SchwarzD | [period, thickness, lattice_type, coord_type] |
+| 6 | GridLattice | [period, thickness, grid_type_id, coord_type] |
+| 7 | Lidinoid | [period, thickness, lattice_type, coord_type] |
+| 8 | Neovius | [period, thickness, lattice_type, coord_type] |
+| 9 | Thread | [major_r, half_len, pitch, taper_r] |
+| 10 | Torus | [tx (major r), ty (tube r), 0, 0] |
+| 11 | Capsule | [height, radius, 0, 0] |
+| 12 | Cone | [r_bottom, r_top, height, 0] |
+| 13 | Helix | [radius, height, pitch, thickness] |
+| 14 | Pipe | [height, radius, thickness, 0] |
+| 15 | Pyramid | [height, base_size, 0, 0] |
+| 16 | RoundedBox | [hx, hy, hz, corner_radius] |
+| 17 | Ellipsoid | [rx, ry, rz, 0] |
+| 18 | HexPrism | [radius, height, 0, 0] |
+| 19 | Octahedron | [size, 0, 0, 0] |
+| 20 | RoundedCylinder | [radius, rounding, height, 0] |
+| 21 | Link | [half_length, ring_r, tube_r, 0] |
+| 22 | TriangularPrism | [base_radius, height, 0, 0] |
+| 23 | CutSphere | [radius, cut_height, 0, 0] |
+| 24 | CutHollowSphere | [radius, cut_height, thickness, 0] |
+| 25 | SolidAngle | [radius, half_angle, 0, 0] |
+| 26 | RoundCone | [r1 (base), r2 (apex), height, 0] |
+| 27 | DeathStar | [ra (outer r), rb (cut r), d (separation), 0] |
+| 28 | Vesica | [r (sphere r), d (half-separation), 0, 0] |
+| 29 | FischerKoch | [period, thickness, lattice_type, coord_type] |
+| 30 | SplitP | [period, thickness, lattice_type, coord_type] |
+| 31 | GyroidShell | [period, thickness, 0, coord_type] |
+| -1 | Fallback | MeshObject, FluidSystem, References — billboard/grid only |
 
 **Fluid simulation controls** (Python-side, on Scene):
 - `fluid_paused: bool` — pause/resume automatic physics stepping

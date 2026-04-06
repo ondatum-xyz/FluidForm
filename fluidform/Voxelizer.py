@@ -9,9 +9,10 @@ Usage
     from fluidform.Voxelizer import SceneVoxelizer
 
     vox = SceneVoxelizer(scene, resolution=128)
-    result = vox.voxelize()          # GPU voxelisation
-    vox.show()                       # interactive 3-D viewer
-    vox.to_csv("output.csv")         # x,y,z,r,g,b export
+    result = vox.voxelize()                           # GPU voxelisation
+    vox.show()                                        # interactive 3-D viewer
+    vox.to_csv("output.csv")                          # x,y,z,r,g,b export
+    vox.to_slice_png("slices/", axis='z')             # layer-by-layer PNGs
 """
 
 import taichi as ti
@@ -158,6 +159,81 @@ class SceneVoxelizer:
         rgba[..., :3] = (np.clip(self.colors, 0.0, 1.0) * 255).astype(np.uint8)
         rgba[..., 3]  = (self.solid * 255).astype(np.uint8)
         return rgba
+
+    def to_slice_png(self, output_dir: str, axis: str = 'z',
+                     resolution: int = None, colormap: str = 'material') -> list:
+        """Export cross-section PNG images for each layer along an axis.
+
+        Generates one PNG per slice (layer), suitable for layer-by-layer review
+        or slicing software that accepts image stacks.
+
+        Parameters
+        ----------
+        output_dir : str   — directory to write images into (created if absent).
+        axis       : str   — slice axis: ``'x'``, ``'y'``, or ``'z'`` (default).
+        resolution : int   — 2-D image resolution in pixels; defaults to the
+                             voxelizer's grid ``resolution``.
+        colormap   : str   — ``'material'`` (per-object RGB) or
+                             ``'solid'`` (white=solid, black=void).
+
+        Returns
+        -------
+        list[str] — sorted list of written PNG file paths.
+        """
+        try:
+            from PIL import Image
+        except ImportError:
+            raise ImportError(
+                "Pillow is required for PNG export: pip install Pillow"
+            )
+        import os
+
+        if self.solid is None:
+            raise RuntimeError("Call voxelize() first")
+
+        os.makedirs(output_dir, exist_ok=True)
+        N = self.resolution
+        res = resolution or N
+
+        axis_map = {'x': 0, 'y': 1, 'z': 2}
+        if axis not in axis_map:
+            raise ValueError(f"axis must be 'x', 'y' or 'z', got '{axis}'")
+        ax = axis_map[axis]
+        n_slices = self.solid.shape[ax]
+
+        written = []
+        for layer_idx in range(n_slices):
+            # Extract 2-D slice
+            sl = [slice(None)] * 3
+            sl[ax] = layer_idx
+            sl_tuple = tuple(sl)
+
+            solid_layer = self.solid[sl_tuple]   # (N, N) bool
+            color_layer = self.colors[sl_tuple]  # (N, N, 3) float32
+
+            # Build RGBA image
+            if colormap == 'material':
+                rgb = (np.clip(color_layer, 0.0, 1.0) * 255).astype(np.uint8)
+                alpha = (solid_layer * 255).astype(np.uint8)
+                img_arr = np.dstack([rgb, alpha])           # (N, N, 4)
+            else:  # 'solid'
+                grey = (solid_layer * 255).astype(np.uint8)
+                img_arr = np.dstack([grey, grey, grey])      # (N, N, 3)
+
+            # Resize if requested
+            pil_img = Image.fromarray(img_arr)
+            if res != N:
+                pil_img = pil_img.resize((res, res), Image.NEAREST)
+
+            # Flip Y so slice 0 is at the bottom of the image
+            pil_img = pil_img.transpose(Image.FLIP_TOP_BOTTOM)
+
+            path = os.path.join(output_dir, f"slice_{axis}{layer_idx:04d}.png")
+            pil_img.save(path)
+            written.append(path)
+
+        print(f"[Voxelizer] Wrote {len(written)} slice PNGs to '{output_dir}/'")
+        return written
 
     def to_csv(self, path: str):
         """Write solid voxels as ``x,y,z,r,g,b`` CSV (world-space centres)."""

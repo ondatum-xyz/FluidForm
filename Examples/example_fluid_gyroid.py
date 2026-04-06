@@ -1,3 +1,20 @@
+"""
+Fluid Through a Gyroid
+======================
+Combines real-time particle fluid simulation with gyroid lattice geometry.
+
+Fluid particles are spawned above a gyroid-infilled box and fall through its
+tortuous channels under gravity. The gyroid acts as both a visual object and
+a collision obstacle — set via fluid.obstacle so step_physics() enforces the
+SDF boundary automatically each frame.
+
+Physics step automatically inside Scene.render(); use fluid_paused and
+fluid_speed to control the simulation from the controls window.
+
+Run:
+    python Examples/example_fluid_gyroid.py
+"""
+
 import taichi as ti
 
 from fluidform.FluidSystem import FluidSystem
