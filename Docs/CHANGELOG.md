@@ -13,6 +13,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
   object and the GPU `obj_buffer` are both correct after undo/redo.
 
 ### Testing
+- **`Tests/test_physics.py`** — 14 pure-Python tests covering all Physics modules:
+  `IsentropicFlow` (area_ratio at throat = 1.0, P/P0 at M=2 ≈ 0.1278),
+  `NormalShock` (M2 ≈ 0.5774 and P2/P1 = 4.5 at M=2),
+  `PrandtlMeyerExpansion` (ν(M=2) ≈ 26.38°),
+  `CaloricallyPerfectGas` (speed of sound, air at 300 K ≈ 347 m/s),
+  `VanDerWaals` (repulsion dominates at high density),
+  `friction_factor` (laminar f = 64/Re exact),
+  `Orifice` (choked mass-flow monotone in P0),
+  `NozzleDesign` Rao contour geometry checks,
+  `BartzCorrelation` (h_g ∝ P0^0.8).
+  Registered as `physics` (15 s timeout) in `run_tests.py`.
 - **`Tests/test_undo_stack.py`** — 14 pure-Python tests covering: depth growth, oldest-eviction on overflow,
   undo on single-entry stack, undo→redo round-trip, push-after-undo truncates redo history,
   `can_undo`/`can_redo` at all border cases.  Registered as `undo_stack` (10 s timeout) in `run_tests.py`.

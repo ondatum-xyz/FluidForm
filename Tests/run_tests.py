@@ -49,6 +49,12 @@ SUITES: list[dict] = [
         "timeout": 10,
     },
     {
+        "name":    "physics",
+        "file":    "test_physics.py",
+        "desc":    "Pure-Python Physics module tests: isentropic flow, shock, gas models, pipe hydraulics, nozzle, Bartz",
+        "timeout": 15,
+    },
+    {
         "name":    "sdf_primitives",
         "file":    "test_sdf_primitives.py",
         "desc":    "Pure-Python SDF sign/distance correctness for all primitive types",

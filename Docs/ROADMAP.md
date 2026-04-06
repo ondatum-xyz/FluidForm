@@ -87,7 +87,7 @@ Effort annotations: S = hours, M = days, L = week+.
 See TESTING.md for the full test implementation plan and priority queue.
 
 - **[x] `Tests/test_undo_stack.py`** (S) — pure Python UndoStack unit tests
-- **[ ] `Tests/test_physics.py`** (S) — analytic formula correctness for Physics/
+- **[x] `Tests/test_physics.py`** (S) — analytic formula correctness for Physics/
 - **[ ] `Tests/test_scene_undo.py`** (M) — Scene-level undo/redo integration (after BUG-01 fix)
 - **[ ] `Tests/test_scene_io.py`** (M) — SceneIO round-trip tests
 - **[ ] `Tests/test_ssao.py`** (M) — SSAO kernel pixel correctness
