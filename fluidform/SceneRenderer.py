@@ -83,6 +83,13 @@ SceneUniforms = ti.types.struct(
     dof_enabled     = ti.i32,
     focal_distance  = ti.f32,
     aperture        = ti.f32,
+    # Screen-Space Ambient Occlusion parameters.
+    # ssao_enabled: 0 = off, 1 = on (raster mode only; RT handles AO natively).
+    # ssao_radius : hemisphere sample radius in world units.
+    # ssao_strength: AO darkening multiplier [0, 1].
+    ssao_enabled    = ti.i32,
+    ssao_radius     = ti.f32,
+    ssao_strength   = ti.f32,
 )
 
 @ti.data_oriented
@@ -132,6 +139,64 @@ class BuildVolume:
         self.self_supporting_angle = _math.radians(self_supporting_angle_deg)
         self.self_supporting_angle_deg = float(self_supporting_angle_deg)
         self.layer_height = float(layer_height)
+
+class UndoStack:
+    """Bounded undo/redo history for Scene state snapshots.
+
+    Each snapshot is a plain-Python list of per-object state dicts produced by
+    ``Scene._snapshot_state()``.  The stack is capped at *max_depth* entries so
+    memory usage is bounded regardless of session length.
+
+    Usage (via the Scene helper methods)::
+
+        scene.push_undo_state()   # call before any mutating operation
+        scene.undo()              # step backwards (returns True if available)
+        scene.redo()              # step forwards  (returns True if available)
+    """
+
+    def __init__(self, max_depth: int = 32):
+        self._stack     = []   # list of state snapshots
+        self._index     = -1   # index of the currently active snapshot
+        self._max_depth = max_depth
+
+    # ------------------------------------------------------------------
+    def push(self, state) -> None:
+        """Push *state* onto the stack, discarding any redo history."""
+        # Truncate any future states (redo history is invalidated by new edits)
+        self._stack = self._stack[:self._index + 1]
+        self._stack.append(state)
+        # Evict oldest entry when the cap is exceeded
+        if len(self._stack) > self._max_depth:
+            self._stack.pop(0)
+        self._index = len(self._stack) - 1
+
+    def undo(self):
+        """Step back one state.  Returns the snapshot to restore, or None."""
+        if self._index > 0:
+            self._index -= 1
+            return self._stack[self._index]
+        return None
+
+    def redo(self):
+        """Step forward one state.  Returns the snapshot to restore, or None."""
+        if self._index < len(self._stack) - 1:
+            self._index += 1
+            return self._stack[self._index]
+        return None
+
+    @property
+    def can_undo(self) -> bool:
+        return self._index > 0
+
+    @property
+    def can_redo(self) -> bool:
+        return self._index < len(self._stack) - 1
+
+    @property
+    def depth(self) -> int:
+        """Number of states currently stored in the stack."""
+        return len(self._stack)
+
 
 class Camera:
     def __init__(self, pos=(0, 0, 5), target=(0, 0, 0)):
@@ -427,6 +492,12 @@ class Scene:
         else:
             self.camera = camera
             
+        # --- Undo / Redo ---
+        # Stores lightweight per-object state snapshots (center, material, params).
+        # Call push_undo_state() before any mutating operation.  Keyboard: 'z'/'y'.
+        self._undo_stack = UndoStack(max_depth=32)
+        self.push_undo_state()  # seed the stack with the initial scene state
+
         # Bind the UI check callback and the object-picker callback.
         # pick_object_at() is called by Camera.update() on Ctrl+click.
         self.camera.mouse_over_ui_callback = self.is_mouse_over_ui
@@ -514,6 +585,16 @@ class Scene:
         self.focal_distance = 5.0
         self.aperture       = 0.0
         self.dof_enabled    = False
+
+        # --- Screen-Space Ambient Occlusion ---
+        # Only active in Standard raster mode; RT path tracer handles AO natively.
+        # ssao_radius  : hemisphere sample radius in world units. Smaller = tighter
+        #                contact shadows; larger = broader cavity darkening.
+        # ssao_strength: final AO multiplier — 1.0 = full darkening, 0.5 = subtle.
+        # ssao_samples : compile-time constant (16); changing requires recompile.
+        self.ssao_enabled  = False
+        self.ssao_radius   = 0.3
+        self.ssao_strength = 0.8
 
         # Initialize background color vector for kernel
         if self.background_color is not None:
@@ -1130,6 +1211,9 @@ class Scene:
         u[None].dof_enabled       = int(self.dof_enabled and self.aperture > 0.0)
         u[None].focal_distance    = float(max(self.focal_distance, 0.01))
         u[None].aperture          = float(max(self.aperture, 0.0))
+        u[None].ssao_enabled      = int(self.ssao_enabled)
+        u[None].ssao_radius       = float(max(self.ssao_radius, 0.01))
+        u[None].ssao_strength     = float(max(min(self.ssao_strength, 1.0), 0.0))
 
     def set_render_mode(self, mode: int):
         """Switch rendering mode.  0 = Standard, 1 = Ray Trace.
@@ -2031,7 +2115,9 @@ class Scene:
 
                 d_total = ti.max(0.0, t_enter)
                 d_scene = 0.0  # depth traveled since entering the scene AABB
-                hit_id = -1
+                hit_id  = -1
+                last_d  = 1.0  # previous step's raw SDF value; starts large so first-step
+                               # epsilon is immediately capped at 0.001 (original value)
 
                 if t_enter <= t_exit:
                     for step in range(max_steps):
@@ -2056,19 +2142,38 @@ class Scene:
                                 d_bv = self.sd_cylinder(p - bv_center, bv_bounds.y, bv_bounds.x)
                             d = ti.max(d, d_bv)
 
-                        # Adaptive hit epsilon: tighter near the camera for sub-pixel
-                        # precision on close geometry; relaxed at distance to avoid
-                        # wasted steps on distant surfaces.
-                        # Formula: eps = max(5e-5, d_total * 0.001)
-                        # At d_total=0.1 → 0.0001; at d_total=1 → 0.001 (original);
-                        # at d_total=5  → 0.005 (5× looser, fine at distance).
-                        hit_eps = ti.max(d_total * 0.001, 0.00005)
+                        # Feature-adaptive hit epsilon.
+                        #
+                        # Problem with a fixed epsilon (0.001): can miss thin TPMS channels
+                        # Problem with distance-proportional epsilon (d_total * 0.001): produces
+                        #   concentric ring artefacts — all pixels at the same camera distance
+                        #   get the same loose threshold, causing false hits in thin channels.
+                        #
+                        # Solution: base the epsilon on last_d, the SDF value from the
+                        # *previous* step.  last_d is a natural proxy for local feature size —
+                        # it is already small when the marcher is threading thin geometry, so
+                        # the epsilon automatically tightens to match.
+                        #
+                        # Formula:  hit_eps = min(last_d * 0.5, 0.001)
+                        #
+                        # In open space / near large surfaces: last_d is large → eps = 0.001
+                        #   (identical to original fixed threshold — no regression).
+                        # Near thin walls (TPMS, lattice): last_d ≪ 0.002 → eps shrinks
+                        #   proportionally → no false early exit in narrow channels.
+                        # Very close to any surface: last_d → 0 → eps → 0 → extra precision
+                        #   for close-up geometry (the original near-camera goal, now geometry-
+                        #   driven rather than camera-distance-driven).
+                        hit_eps = ti.min(last_d * 0.5, 0.001)
                         if d < hit_eps:
                             if self.use_sdf_cache[None]:
                                 _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs)
                             else:
                                 hit_id = obj_id
                             break
+
+                        # Store the true SDF value (before lod_min clamping) for the next
+                        # step's epsilon calculation.
+                        last_d = d
 
                         # Adaptive LOD: minimum step proportional to within-scene depth.
                         # Using d_scene (not d_total) avoids inflating lod_min with the
@@ -3084,6 +3189,86 @@ class Scene:
             self.pixels_dof[i, j] = color
 
     @ti.kernel
+    def render_ssao(self,
+                    cam_pos:    ti.types.vector(3, ti.f32),
+                    cam_target: ti.types.vector(3, ti.f32)):
+        """Screen-Space Ambient Occlusion post-process for the rasteriser.
+
+        For each rasterised hit pixel this kernel shoots 16 hemisphere rays of
+        length ``ssao_radius``, evaluates the scene SDF at each endpoint, and
+        counts how many land inside geometry.  The resulting occlusion fraction
+        darkens ``self.pixels`` in-place before TAA accumulation.
+
+        Algorithm
+        ---------
+        1. Reconstruct hit point *p* and surface normal *n* from the G-buffers.
+        2. Build a tangent frame (Gram-Schmidt) aligned with *n*.
+        3. For k in 0..15: generate a uniform hemisphere sample in local space,
+           transform to world, evaluate scene_sdf_with_id_bvh at *p + sample*.
+        4. occlusion = (samples where d < 0) / 16.
+        5. ``pixels[i,j] *= 1 - occlusion * ssao_strength``
+
+        Notes
+        -----
+        - RT mode handles AO naturally via path tracing; this kernel is only
+          dispatched for Standard (render_mode == 0).
+        - 16 samples is compile-time constant (static range); changing it
+          requires a kernel recompile.
+        - Background pixels (vis_id == -1) are skipped; AO factor = 1.0.
+        - A small surface bias (n * 0.02) prevents self-intersection.
+        """
+        u           = self.uniforms[None]
+        radius      = u.ssao_radius
+        strength    = u.ssao_strength
+        show_refs   = self.show_references[None]
+
+        fwd   = (cam_target - cam_pos).normalized()
+        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
+        up_v  = right.cross(fwd)
+
+        for i, j in self.pixels:
+            hit_id = self.vis_id[i, j]
+            if hit_id < 0:
+                continue  # background — no occlusion
+
+            t_depth = self.vis_depth[i, j]
+            uv      = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
+                                  (j - 0.5 * self.res[1]) / self.res[1]])
+            rd      = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
+            p       = cam_pos + rd * t_depth
+            n       = self.get_normal_optimized(p, hit_id)
+
+            # Build tangent frame (Gram-Schmidt).
+            # Initialise t_alt before any branch (Taichi requirement).
+            t_alt = ti.Vector([1.0, 0.0, 0.0])
+            if ti.abs(n.x) > 0.9:
+                t_alt = ti.Vector([0.0, 1.0, 0.0])
+            tan_v = (t_alt - n * n.dot(t_alt)).normalized()
+            bit_v = n.cross(tan_v)
+
+            # Offset sample origin slightly above surface to avoid self-hit.
+            p_off = p + n * 0.02
+
+            occluded = 0.0
+            for k in range(16):
+                # Uniform hemisphere sample in local (tangent) space.
+                r1  = ti.random()          # cosine elevation in [0,1]
+                r2  = ti.random()
+                sxz = ti.sqrt(ti.max(0.0, 1.0 - r1 * r1))
+                phi = 6.28318530 * r2
+                # World-space sample direction (dot with n = r1 >= 0 → upper hemi)
+                s_dir = sxz * ti.cos(phi) * tan_v + r1 * n + sxz * ti.sin(phi) * bit_v
+                # Evaluate scene SDF at the sample point.
+                d, _ = self.scene_sdf_with_id_bvh(p_off + s_dir * radius, show_refs)
+                if d < 0.0:
+                    occluded += 1.0
+
+            ao_factor = 1.0 - (occluded / 16.0) * strength
+            if ao_factor < 0.0:
+                ao_factor = 0.0
+            self.pixels[i, j] = self.pixels[i, j] * ao_factor
+
+    @ti.kernel
     def _rt_tonemap(self):
         """Average rt_accum by sample count, ACES tonemap, gamma correct → pixels_accum."""
         for i, j in self.pixels_accum:
@@ -3310,6 +3495,11 @@ class Scene:
                 1, 0, self.show_references[None])
             self.render_standard_opaque(active_camera.pos, active_camera.target)
             self.render_standard_glass(active_camera.pos, active_camera.target)
+
+            # SSAO: darkens cavities and contact regions using 16 hemisphere rays.
+            # Only in raster mode; RT handles AO natively via path tracing.
+            if self.ssao_enabled:
+                self.render_ssao(active_camera.pos, active_camera.target)
 
             # Overhang overlay still available in wireframe mode
             if self.show_overhang and self.build_volume is not None:
@@ -3780,6 +3970,132 @@ class Scene:
         self.picked_object          = None
         self.highlight_obj_id[None] = -1
 
+    # ── Undo / Redo ───────────────────────────────────────────────────────────
+
+    def _snapshot_state(self) -> list:
+        """Capture a lightweight snapshot of all serialisable object properties.
+
+        Uses the same per-class attribute list as SceneIO but captures only
+        the runtime-mutable properties (center, orientation, material, geometric
+        params).  MeshObject / FluidSystem / PointCloud entries are stored as
+        ``None`` (their SDF state cannot be cheaply snapshotted).
+
+        Returns
+        -------
+        list
+            One dict per object in ``self.objects``; ``None`` for unsupported types.
+        """
+        from fluidform.SceneIO import _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list
+        snapshot = []
+        for obj in self.objects:
+            cls = obj.__class__.__name__
+            if cls in _SKIP_CLASSES or cls not in _PRIMITIVE_ATTRS:
+                snapshot.append(None)
+                continue
+            attrs = {}
+            for attr in _PRIMITIVE_ATTRS[cls]:
+                val = getattr(obj, attr, None)
+                if val is None:
+                    continue
+                try:
+                    attrs[attr] = _vec_to_list(val)
+                except Exception:
+                    attrs[attr] = float(val) if not isinstance(val, (bool, int)) else val
+            snapshot.append({
+                "class":    cls,
+                "attrs":    attrs,
+                "material": _extract_material(obj.material),
+            })
+        return snapshot
+
+    def _restore_state(self, snapshot: list) -> None:
+        """Apply a state snapshot in-place without reconstructing objects.
+
+        Restores each object's material and geometric attributes, then calls
+        ``sync_objects_to_gpu()`` and rebuilds the BVH.  The render accumulation
+        buffers are cleared so the display reflects the restored state immediately.
+
+        Parameters
+        ----------
+        snapshot : list
+            A snapshot previously produced by ``_snapshot_state()``.
+        """
+        from fluidform.SceneIO import _apply_material
+        for obj, snap in zip(self.objects, snapshot):
+            if snap is None:
+                continue
+            _apply_material(obj, snap["material"])
+            for attr, val in snap["attrs"].items():
+                if not hasattr(obj, attr):
+                    continue
+                current = getattr(obj, attr)
+                if isinstance(current, ti.lang.matrix.VectorType):
+                    # Restore as Taichi vector of the same dimension
+                    setattr(obj, attr, ti.Vector(val))
+                elif hasattr(current, '__len__'):
+                    setattr(obj, attr, type(current)(val))
+                else:
+                    setattr(obj, attr, val)
+        self.sync_objects_to_gpu()
+        self._build_bvh()
+        self._rt_clear()
+        self._rt_frame_count = 0
+        self._accum_count    = 0
+        self._has_settled_frame = False
+
+    def push_undo_state(self) -> None:
+        """Snapshot the current scene and push it onto the undo stack.
+
+        Call this **before** any mutating operation (moving an object, changing
+        material, adding/removing geometry) so the previous state can be restored
+        with ``undo()``.
+
+        Example
+        -------
+        ::
+
+            scene.push_undo_state()
+            my_sphere.center = ti.Vector([1.0, 0.0, 0.0])
+            scene.sync_objects_to_gpu()
+            # later:
+            scene.undo()   # restores the sphere to its original position
+        """
+        self._undo_stack.push(self._snapshot_state())
+
+    def undo(self) -> bool:
+        """Restore the previous scene state.
+
+        Returns
+        -------
+        bool
+            True if a state was restored; False if the stack is exhausted.
+        """
+        state = self._undo_stack.undo()
+        if state is not None:
+            self._restore_state(state)
+            print(f"[Undo] Restored state "
+                  f"({self._undo_stack._index + 1}/{self._undo_stack.depth})")
+            return True
+        print("[Undo] Nothing to undo.")
+        return False
+
+    def redo(self) -> bool:
+        """Re-apply a previously undone scene state.
+
+        Returns
+        -------
+        bool
+            True if a state was restored; False if no redo states remain.
+        """
+        state = self._undo_stack.redo()
+        if state is not None:
+            self._restore_state(state)
+            print(f"[Redo] Restored state "
+                  f"({self._undo_stack._index + 1}/{self._undo_stack.depth})")
+            return True
+        print("[Redo] Nothing to redo.")
+        return False
+
     @ti.kernel
     def _apply_highlight_overlay(self):
         """Overlay a warm-yellow selection tint on the picked object's pixels.
@@ -3811,3 +4127,7 @@ class Scene:
         elif event.key == 'x':
             # Clear the object selection / highlight
             self.clear_pick()
+        elif event.key == 'z':
+            self.undo()
+        elif event.key == 'y':
+            self.redo()

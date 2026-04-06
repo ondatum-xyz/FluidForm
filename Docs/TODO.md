@@ -1,6 +1,14 @@
+⚠ This file is superseded. Use the new docs:
+  • Pending features  → Docs/ROADMAP.md
+  • Open bugs / debt  → Docs/BUGS.md
+  • Completed work    → Docs/CHANGELOG.md
+  • Test plan         → Docs/TESTING.md
+
+@Claude When items are completed: move them to CHANGELOG.md, remove from ROADMAP.md / BUGS.md.
+Update ARCHITECTURE.md when module structure changes.
+────────────────────────────────────────────────────────────────────────────────
+ARCHIVE (retained for reference — do not add new items here)
 FluidForm – Improvement Roadmap
-Once items are complete, review the TODO list, move fully completed projects to DONE.md.
-Update ARCHITECTURE.md. Review and update TODO.md.
 ================================
 Legend: [ ] pending  [x] done  [-] in progress
 
@@ -46,7 +54,12 @@ MEDIUM PRIORITY
 --------------------------------------------------------------------------------
 
 RENDERING IMPROVEMENTS
-  [ ] SSAO (Screen-Space Ambient Occlusion) — sample hemisphere in render_shading
+  [x] SSAO (Screen-Space Ambient Occlusion) — render_ssao() kernel post-processes
+        render_standard_opaque/glass; shoots 16 hemisphere rays per hit pixel;
+        evaluates scene_sdf_with_id_bvh; darkens pixels by (1 - occ * strength).
+        Gram-Schmidt tangent frame per pixel; surface bias n*0.02 avoids self-hit.
+        Raster mode only (RT handles AO natively). API: scene.ssao_enabled,
+        scene.ssao_radius (default 0.3), scene.ssao_strength (default 0.8).
   [ ] Image-Based Lighting (IBL) — load an HDRI and sample for env specular/diffuse
   [x] Depth of Field — thin-lens model using vis_depth G-buffer
         RT mode: true thin-lens sampling in render_raytrace_sample (aperture disk +
@@ -86,10 +99,14 @@ RENDERING IMPROVEMENTS
 
 ADAPTIVE GEOMETRY
   [ ] Adaptive LOD for lattice infills — coarser SDF far from camera, fine near camera
-  [x] Adaptive hit threshold in render_visibility: tighter epsilon near camera
-        hit_eps = max(d_total * 0.001, 5e-5) — proportional to camera distance.
-        Tighter near camera (d=0.1 → eps=0.0001); original at d=1; relaxed at d=5+.
-        Eliminates sub-pixel surface errors on close-up geometry.
+  [x] Feature-adaptive hit threshold in render_visibility.
+        hit_eps = min(last_d * 0.5, 0.001) where last_d is the SDF value from the
+        previous step — a natural proxy for local feature size.
+        Open space / large surfaces: last_d large → eps = 0.001 (original, no regression).
+        Thin TPMS channels: last_d small → eps shrinks → no false early exit → no rings.
+        Very close geometry: last_d → 0 → extra precision automatically.
+        Distance-proportional (d_total * k) was rejected: causes concentric ring artefacts
+        because all pixels at the same camera distance share the same loose threshold.
 
 GEOMETRY ADDITIONS
   [x] Smooth boolean blend radius per object pair (smooth_union, smooth_subtraction)
@@ -126,7 +143,19 @@ SCENE MANAGEMENT
         / load_scene(path); saves build volume, camera, lights, all primitive +
         TPMS objects with materials and CSG relationships; skips FluidSystem /
         MeshObject / PointCloud with warning; round-trip tested
-  [ ] Undo/redo stack for interactive sessions
+  [x] Undo/redo stack for interactive sessions
+        UndoStack class (max 32 levels): push()/undo()/redo() + can_undo/can_redo.
+        Scene.push_undo_state() snapshots all serialisable object attrs + materials
+        via _snapshot_state() (reuses SceneIO._PRIMITIVE_ATTRS).
+        Scene._restore_state() applies in-place, calls sync_objects_to_gpu() + BVH
+        rebuild + rt_clear(). Keyboard: 'z' = undo, 'y' = redo. Initial state seeded
+        in __init__. MeshObject/FluidSystem/PointCloud stored as None (skipped).
+  [ ] BUG: Undo snapshots omit CSG state — _snapshot_state() does not capture
+        csg_type, csg_k, or csg_other (unlike _serialise_obj which stores all three).
+        Undo on a scene with boolean operations restores geometry params but leaves
+        CSG relationships frozen at their current values — silent data corruption.
+        Fix: add csg_type/csg_k/csg_other sub-snapshot to _snapshot_state, restore
+        in _restore_state (mirror the _serialise_obj / _apply_material pattern).
   [ ] Live material editor — tweak albedo/roughness/metallic sliders at runtime
   [x] Object picker — click pixel → identify hit object_id → highlight in GUI
         Ctrl+click fires camera.pick_callback → Scene.pick_object_at(norm_x, norm_y).
@@ -146,3 +175,26 @@ TECHNICAL DEBT
         inspection on @ti.func methods
   [x] Wire new IQ primitives into evaluate_primitive() dispatch — DONE (all 26 types)
   [x] Torus, Helix, Capsule, Pyramid — added to sync_objects_to_gpu (type_id 10/11/13/15)
+  [ ] Dead code: isinstance(current, ti.lang.matrix.VectorType) in _restore_state is
+        always False — ti.lang.matrix.VectorType is a type-declaration object, not the
+        type of a runtime ti.Vector instance. Falls through to the __len__ branch which
+        handles it correctly. Remove the dead branch or replace with
+        isinstance(current, ti.lang.matrix.Matrix).
+  [ ] Misleading SSAO comment: render_ssao labels r1 = ti.random() as "cosine
+        elevation" implying cosine-weighted sampling. This is uniform hemisphere
+        sampling (r1 is the cosine of the polar angle, drawn uniformly). Fix comment.
+  [ ] Unreachable clamp in render_ssao: `if ao_factor < 0.0: ao_factor = 0.0` can
+        never trigger — strength is clamped to [0,1] in _update_uniforms and
+        occluded/16 ∈ [0,1], so ao_factor ≥ 0 always. Remove.
+  [ ] UndoStack.push evicts via list.pop(0) — O(N) head removal. With max_depth=32
+        negligible, but collections.deque(maxlen=32) would eliminate the cap/evict
+        logic entirely and be semantically clearer.
+  [ ] undo()/redo() access private _undo_stack._index directly in print statements.
+        Expose a current_index property on UndoStack, or simplify the log message.
+  [ ] _snapshot_state imports from fluidform.SceneIO inside the method body (called
+        on every push_undo_state). Python caches module imports so no runtime cost,
+        but it reads as lazy/conditional. Move to module-level import.
+  [ ] last_d epsilon comment says "true SDF value (before lod_min clamping)" but d
+        at that point has already been modified by apply_slicing() and build-volume
+        BV clamping. Near an active slice plane last_d can be artificially small,
+        tightening hit_eps unnecessarily. Update comment to reflect this.

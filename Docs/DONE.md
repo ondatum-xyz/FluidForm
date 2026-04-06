@@ -1,6 +1,8 @@
+⚠ This file is superseded. Completed work is now tracked in Docs/CHANGELOG.md.
+────────────────────────────────────────────────────────────────────────────────
+ARCHIVE (retained for reference)
 FluidForm – Completed Work
 ==========================
-Items moved here from TODO.md once fully implemented and verified.
 
 --------------------------------------------------------------------------------
 RENDERING
