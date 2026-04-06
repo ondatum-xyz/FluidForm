@@ -6,6 +6,21 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## April 2026
 
+### Bug Fixes
+- **[BUG-01] CSG state now captured in undo snapshots** — `_snapshot_state()` in `SceneRenderer` now records
+  `csg_type`, `csg_k`, and a full snapshot of `csg_other` (class, attrs, material), mirroring `SceneIO._serialise_obj()`.
+  `_restore_state()` reconstructs `csg_other` via `_make_obj()` and re-applies the CSG operation so the Python-side
+  object and the GPU `obj_buffer` are both correct after undo/redo.
+
+### Testing
+- **`Tests/test_undo_stack.py`** — 14 pure-Python tests covering: depth growth, oldest-eviction on overflow,
+  undo on single-entry stack, undo→redo round-trip, push-after-undo truncates redo history,
+  `can_undo`/`can_redo` at all border cases.  Registered as `undo_stack` (10 s timeout) in `run_tests.py`.
+
+### Refactoring
+- **`UndoStack` extracted to `fluidform/undo_stack.py`** — no Taichi dependency; pure-Python test suites
+  can now import it directly without triggering `ti.init`.
+
 ### Scene Management
 - **Undo/redo stack** — `UndoStack` class (max 32 levels): `push()`/`undo()`/`redo()` + `can_undo`/`can_redo`.
   `Scene.push_undo_state()` snapshots all serialisable object attrs + materials via `_snapshot_state()`.

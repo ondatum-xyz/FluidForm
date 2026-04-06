@@ -43,6 +43,12 @@ from pathlib import Path
 
 SUITES: list[dict] = [
     {
+        "name":    "undo_stack",
+        "file":    "test_undo_stack.py",
+        "desc":    "Pure-Python UndoStack unit tests: push, eviction, undo/redo, can_undo/can_redo",
+        "timeout": 10,
+    },
+    {
         "name":    "sdf_primitives",
         "file":    "test_sdf_primitives.py",
         "desc":    "Pure-Python SDF sign/distance correctness for all primitive types",

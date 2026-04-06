@@ -16,6 +16,7 @@ from .Assets.Themes import themes
 from .PointCloud import PointCloud
 from .Field import PointCloudField
 from .FluidSystem import FluidSystem
+from .undo_stack import UndoStack
 
 ObjectData = ti.types.struct(
     type_id=ti.i32,
@@ -139,64 +140,6 @@ class BuildVolume:
         self.self_supporting_angle = _math.radians(self_supporting_angle_deg)
         self.self_supporting_angle_deg = float(self_supporting_angle_deg)
         self.layer_height = float(layer_height)
-
-class UndoStack:
-    """Bounded undo/redo history for Scene state snapshots.
-
-    Each snapshot is a plain-Python list of per-object state dicts produced by
-    ``Scene._snapshot_state()``.  The stack is capped at *max_depth* entries so
-    memory usage is bounded regardless of session length.
-
-    Usage (via the Scene helper methods)::
-
-        scene.push_undo_state()   # call before any mutating operation
-        scene.undo()              # step backwards (returns True if available)
-        scene.redo()              # step forwards  (returns True if available)
-    """
-
-    def __init__(self, max_depth: int = 32):
-        self._stack     = []   # list of state snapshots
-        self._index     = -1   # index of the currently active snapshot
-        self._max_depth = max_depth
-
-    # ------------------------------------------------------------------
-    def push(self, state) -> None:
-        """Push *state* onto the stack, discarding any redo history."""
-        # Truncate any future states (redo history is invalidated by new edits)
-        self._stack = self._stack[:self._index + 1]
-        self._stack.append(state)
-        # Evict oldest entry when the cap is exceeded
-        if len(self._stack) > self._max_depth:
-            self._stack.pop(0)
-        self._index = len(self._stack) - 1
-
-    def undo(self):
-        """Step back one state.  Returns the snapshot to restore, or None."""
-        if self._index > 0:
-            self._index -= 1
-            return self._stack[self._index]
-        return None
-
-    def redo(self):
-        """Step forward one state.  Returns the snapshot to restore, or None."""
-        if self._index < len(self._stack) - 1:
-            self._index += 1
-            return self._stack[self._index]
-        return None
-
-    @property
-    def can_undo(self) -> bool:
-        return self._index > 0
-
-    @property
-    def can_redo(self) -> bool:
-        return self._index < len(self._stack) - 1
-
-    @property
-    def depth(self) -> int:
-        """Number of states currently stored in the stack."""
-        return len(self._stack)
-
 
 class Camera:
     def __init__(self, pos=(0, 0, 5), target=(0, 0, 0)):
@@ -4001,10 +3944,32 @@ class Scene:
                     attrs[attr] = _vec_to_list(val)
                 except Exception:
                     attrs[attr] = float(val) if not isinstance(val, (bool, int)) else val
+            # Capture CSG state (mirrors _serialise_obj in SceneIO)
+            csg_other_snap = None
+            if obj.csg_other is not None:
+                other = obj.csg_other
+                other_cls = other.__class__.__name__
+                other_attrs = {}
+                for attr in _PRIMITIVE_ATTRS.get(other_cls, []):
+                    val = getattr(other, attr, None)
+                    if val is None:
+                        continue
+                    try:
+                        other_attrs[attr] = _vec_to_list(val)
+                    except Exception:
+                        other_attrs[attr] = float(val) if not isinstance(val, (bool, int)) else val
+                csg_other_snap = {
+                    "class":    other_cls,
+                    "attrs":    other_attrs,
+                    "material": _extract_material(other.material),
+                }
             snapshot.append({
                 "class":    cls,
                 "attrs":    attrs,
                 "material": _extract_material(obj.material),
+                "csg_type": obj.csg_type,
+                "csg_k":    float(obj.csg_k),
+                "csg_other": csg_other_snap,
             })
         return snapshot
 
@@ -4020,7 +3985,7 @@ class Scene:
         snapshot : list
             A snapshot previously produced by ``_snapshot_state()``.
         """
-        from fluidform.SceneIO import _apply_material
+        from fluidform.SceneIO import _apply_material, _make_obj
         for obj, snap in zip(self.objects, snapshot):
             if snap is None:
                 continue
@@ -4036,6 +4001,25 @@ class Scene:
                     setattr(obj, attr, type(current)(val))
                 else:
                     setattr(obj, attr, val)
+            # Restore CSG state
+            csg_type = snap.get("csg_type", 0)
+            csg_k    = snap.get("csg_k", 0.0)
+            other_snap = snap.get("csg_other")
+            if csg_type != 0 and other_snap is not None:
+                other = _make_obj(other_snap["class"], other_snap["attrs"])
+                if other is not None:
+                    _apply_material(other, other_snap["material"])
+                    if csg_type == 1:
+                        obj.union(other, k=csg_k)
+                    elif csg_type == 2:
+                        obj.subtraction(other, k=csg_k)
+                    elif csg_type == 3:
+                        obj.intersection(other, k=csg_k)
+            else:
+                # No CSG in snapshot — clear any active CSG relationship
+                obj.csg_type  = 0
+                obj.csg_other = None
+                obj.csg_k     = 0.0
         self.sync_objects_to_gpu()
         self._build_bvh()
         self._rt_clear()

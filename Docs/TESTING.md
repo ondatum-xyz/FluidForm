@@ -51,6 +51,7 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` �
 | `renderer_rt_convergence` | `Renderer/test_rt_convergence.py` | RT convergence; floor, glass, banding | CPU |
 | `renderer_mode_switching` | `Renderer/test_mode_switching.py` | Standard ↔ RT state transitions | CPU |
 | `sphere_tracer_lod` | `test_sphere_tracer_lod.py` | LOD diagnostic A–G; radial artifact regression | CPU |
+| `undo_stack` | `test_undo_stack.py` | UndoStack: push/eviction/undo/redo/can_undo/can_redo border cases | No |
 
 **Strong coverage:** rendering pipeline (q0/q1/q2), shadow optimisations, RT convergence, SDF primitive correctness, compilation performance.
 
