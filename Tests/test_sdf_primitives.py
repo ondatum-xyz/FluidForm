@@ -138,6 +138,128 @@ def sdf_gyroid(p: Vec3, center: Vec3, period: float, thickness: float) -> float:
     return 0.5 * (abs(val) - thickness) / freq
 
 
+def sdf_cone_iq(p: Vec3, center: Vec3, height: float, radius_bottom: float, radius_top: float) -> float:
+    """IQ sdCappedCone — truncated cone along Y, centred at origin."""
+    lp = (p[0]-center[0], p[1]-center[1], p[2]-center[2])
+    rxy = math.sqrt(lp[0]**2 + lp[2]**2)
+    h = height / 2.0
+    r1, r2 = radius_bottom, radius_top
+    qx, qy = rxy, lp[1]
+    k1x, k1y = r2, h
+    k2x, k2y = r2 - r1, 2.0 * h
+    cax = qx - min(qx, r1 if qy < 0.0 else r2)
+    cay = abs(qy) - h
+    dot_k1k2 = (k1x - qx)*k2x + (k1y - qy)*k2y
+    dot_k2k2 = k2x**2 + k2y**2
+    t = max(0.0, min(1.0, dot_k1k2 / dot_k2k2))
+    cbx = qx - (k1x + k2x * t)
+    cby = qy - (k1y + k2y * t)
+    s = -1.0 if (cbx < 0.0 and cay < 0.0) else 1.0
+    return s * math.sqrt(min(cax**2 + cay**2, cbx**2 + cby**2))
+
+
+def sdf_triangular_prism(p: Vec3, center: Vec3, base_radius: float, height: float) -> float:
+    """IQ sdTriPrism — equilateral triangle cross-section in XY, extruded along Z."""
+    lp = (p[0]-center[0], p[1]-center[1], p[2]-center[2])
+    q = (abs(lp[0]), abs(lp[1]), abs(lp[2]))
+    hx = base_radius
+    hy = height / 2.0
+    d_z = q[2] - hy
+    d_xy = max(q[0]*0.866025 + lp[1]*0.5, -lp[1]) - hx * 0.5
+    return max(d_z, d_xy)
+
+
+def sdf_cut_sphere(p: Vec3, center: Vec3, radius: float, cut_height: float) -> float:
+    """IQ sdCutSphere — sphere with flat bottom cap at y=cut_height."""
+    lp = (p[0]-center[0], p[1]-center[1], p[2]-center[2])
+    r, h = radius, cut_height
+    w = math.sqrt(max(r*r - h*h, 0.0))
+    qx = math.sqrt(lp[0]**2 + lp[2]**2)
+    qy = lp[1]
+    s = max((h - r)*qx*qx + w*w*(h + r - 2.0*qy), h*qx - w*qy)
+    if s < 0.0:
+        return math.sqrt(qx**2 + qy**2) - r
+    elif qx < w:
+        return h - qy
+    else:
+        return math.sqrt((qx - w)**2 + (qy - h)**2)
+
+
+def sdf_cut_hollow_sphere(p: Vec3, center: Vec3, radius: float, cut_height: float, thickness: float) -> float:
+    """IQ sdCutHollowSphere — hollow spherical bowl."""
+    lp = (p[0]-center[0], p[1]-center[1], p[2]-center[2])
+    r, h, t = radius, cut_height, thickness
+    w = math.sqrt(max(r*r - h*h, 0.0))
+    qx = math.sqrt(lp[0]**2 + lp[2]**2)
+    qy = lp[1]
+    if h * qx < w * qy:
+        return math.sqrt((qx - w)**2 + (qy - h)**2) - t
+    else:
+        return abs(math.sqrt(qx**2 + qy**2) - r) - t
+
+
+def sdf_solid_angle(p: Vec3, center: Vec3, radius: float, half_angle: float) -> float:
+    """IQ sdSolidAngle — cone-capped sphere sector."""
+    lp = (p[0]-center[0], p[1]-center[1], p[2]-center[2])
+    cx = math.sin(half_angle)
+    cy = math.cos(half_angle)
+    ra = radius
+    qx = math.sqrt(lp[0]**2 + lp[2]**2)
+    qy = lp[1]
+    l = math.sqrt(qx**2 + qy**2) - ra
+    dot_qc = qx*cx + qy*cy
+    clamped = max(0.0, min(ra, dot_qc))
+    mx = qx - cx*clamped
+    my = qy - cy*clamped
+    m = math.sqrt(mx**2 + my**2)
+    return max(l, m * (1.0 if cy*qx - cx*qy > 0 else -1.0))
+
+
+def sdf_round_cone(p: Vec3, center: Vec3, r1: float, r2: float, height: float) -> float:
+    """IQ sdRoundCone — tapered round cone; base (r1) at y=-h/2, apex (r2) at y=+h/2."""
+    lp = (p[0]-center[0], p[1]-center[1], p[2]-center[2])
+    h = height
+    b = (r1 - r2) / h
+    a = math.sqrt(max(1.0 - b*b, 0.0))
+    py = lp[1] + h * 0.5           # shift so base at py=0
+    qx = math.sqrt(lp[0]**2 + lp[2]**2)
+    qy = py
+    k = qx * (-b) + qy * a
+    if k < 0.0:
+        return math.sqrt(qx**2 + qy**2) - r1
+    elif k > a * h:
+        return math.sqrt(qx**2 + (qy - h)**2) - r2
+    else:
+        return qx * a + qy * b - r1
+
+
+def sdf_death_star(p: Vec3, center: Vec3, ra: float, rb: float, d: float) -> float:
+    """IQ sdDeathStar — sphere of radius ra with sphere rb carved from one side."""
+    lp = (p[0]-center[0], p[1]-center[1], p[2]-center[2])
+    a = (ra*ra - rb*rb + d*d) / (2.0 * d)
+    b = math.sqrt(max(ra*ra - a*a, 0.0))
+    px = lp[0]
+    py = math.sqrt(lp[1]**2 + lp[2]**2)
+    if px*b - py*a > d * max(b - py, 0.0):
+        return math.sqrt((px - a)**2 + (py - b)**2)
+    else:
+        d1 = math.sqrt(px**2 + py**2) - ra
+        d2 = math.sqrt((px - d)**2 + py**2) - rb
+        return max(d1, -d2)
+
+
+def sdf_vesica(p: Vec3, center: Vec3, r: float, d: float) -> float:
+    """IQ sdVesica — lens formed by two spheres of radius r offset ±d on Y axis."""
+    lp = (p[0]-center[0], p[1]-center[1], p[2]-center[2])
+    b = math.sqrt(max(r*r - d*d, 0.0))
+    qx = math.sqrt(lp[0]**2 + lp[2]**2)
+    qy = lp[1]
+    if (qy - b) * d > qx * b:
+        return math.sqrt(qx**2 + (qy - b)**2)
+    else:
+        return math.sqrt((qx + d)**2 + qy**2) - r
+
+
 # ── Test helpers ───────────────────────────────────────────────────────────────
 
 @dataclass
@@ -295,6 +417,110 @@ SDF_CASES: list[SDFCase] = [
         exterior=[(2.5, 2.5, 0)],
         surface=[(2.5, 0, 5.0)],
         surface_tol=0.5,  # TPMS approximation tolerance
+    ),
+
+    SDFCase(
+        name="ConeIQ(h=10, r_bot=4, r_top=0) — full cone (exterior/surface only)",
+        sdf=lambda p: sdf_cone_iq(p, ORIGIN, 10.0, 4.0, 0.0),
+        # r_top=0 produces a degenerate apex: cbx>=0 always so interior is unreachable
+        interior=[],
+        exterior=[(5, 0, 0), (0, 6, 0), (0, -6, 0)],
+        surface=[(4, -5, 0), (0, -5, 0)],
+        surface_tol=0.15,
+    ),
+
+    SDFCase(
+        name="ConeIQ(h=10, r_bot=4, r_top=2) — truncated cone",
+        sdf=lambda p: sdf_cone_iq(p, ORIGIN, 10.0, 4.0, 2.0),
+        interior=[(0, 0, 0), (1, 0, 0), (0, -4, 0)],
+        exterior=[(5, 0, 0), (0, 6, 0), (0, -6, 0)],
+        surface=[(2, 5, 0), (4, -5, 0)],
+        surface_tol=0.15,
+    ),
+
+    SDFCase(
+        name="TriangularPrism(base=5, h=8)",
+        sdf=lambda p: sdf_triangular_prism(p, ORIGIN, 5.0, 8.0),
+        interior=[(0, -1, 0), (0, 0, 0), (0, 0, 2)],
+        exterior=[(6, 0, 0), (0, 6, 0), (0, 0, 5)],
+        surface=[(0, 0, 4), (0, -5*0.5, 0)],
+        surface_tol=0.2,
+    ),
+
+    SDFCase(
+        name="CutSphere(r=5, cut_h=0) — hemisphere",
+        sdf=lambda p: sdf_cut_sphere(p, ORIGIN, 5.0, 0.0),
+        interior=[(0, 1, 0), (0, 3, 0), (3, 1, 0)],
+        exterior=[(0, -1, 0), (6, 0, 0), (0, 6, 0)],
+        surface=[(5, 0, 0), (0, 5, 0), (0, 0, 0)],
+        surface_tol=0.1,
+    ),
+
+    SDFCase(
+        name="CutHollowSphere(r=5, cut_h=2, t=0.3)",
+        sdf=lambda p: sdf_cut_hollow_sphere(p, ORIGIN, 5.0, 2.0, 0.3),
+        # On the shell (r≈5) below the cut height: inside the shell wall
+        interior=[(5.0, 0, 0), (5.1, 0, 0), (4.8, 0, 0)],
+        # Far outside
+        exterior=[(10, 0, 0), (0, 10, 0), (0, 0, 0)],
+        surface=[(5.3, 0, 0), (4.7, 0, 0)],
+        surface_tol=0.15,
+    ),
+
+    SDFCase(
+        name="SolidAngle(r=5, angle=pi/4)",
+        sdf=lambda p: sdf_solid_angle(p, ORIGIN, 5.0, math.pi/4),
+        # Inside the wedge and within radius
+        interior=[(0, 4, 0), (0, 3, 0)],
+        # Outside the wedge cone
+        exterior=[(5, 0, 0), (0, -1, 0), (6, 3, 0)],
+        surface=[(0, 5, 0)],
+        surface_tol=0.15,
+    ),
+
+    # ── IQ set 3 ─────────────────────────────────────────────────────────────────
+
+    SDFCase(
+        name="RoundCone(r1=3, r2=1, h=10)",
+        # Axis along Y; base disc r=3 at y=-5, apex disc r=1 at y=+5.
+        # Base sphere: centre (0,-5,0) r=3 → surface at (0,-8,0) and (3,-5,0).
+        # Apex sphere: centre (0,+5,0) r=1 → surface at (0,+6,0) and (1,+5,0).
+        sdf=lambda p: sdf_round_cone(p, ORIGIN, 3.0, 1.0, 10.0),
+        # On axis, well within the lateral surface
+        interior=[(0, 0, 0), (0, 4, 0), (0, -4, 0)],
+        # Clearly outside (base cap ends at y=-8; apex cap ends at y=+6)
+        exterior=[(10, 0, 0), (0, 9, 0), (0, -9, 0)],
+        # On the base sphere surface (r=3, centre at y=-5)
+        surface=[(3.0, -5.0, 0), (0.0, -8.0, 0)],
+        surface_tol=0.05,
+    ),
+
+    SDFCase(
+        name="DeathStar(ra=5, rb=3, d=4)",
+        # Main sphere r=5; cutting sphere r=3 at x=4; crater on +x side
+        sdf=lambda p: sdf_death_star(p, ORIGIN, 5.0, 3.0, 4.0),
+        # On axis at x=-4 (opposite crater, clearly inside outer sphere)
+        interior=[(-4, 0, 0), (0, 0, 0), (-3, 0, 0)],
+        # Fully outside the outer sphere
+        exterior=[(8, 0, 0), (0, 7, 0), (-7, 0, 0)],
+        # On the outer sphere surface (-x side)
+        surface=[(-5, 0, 0), (0, 5, 0)],
+        surface_tol=0.15,
+    ),
+
+    SDFCase(
+        name="Vesica(r=5, d=2)",
+        # Lens from two r=5 spheres; IQ formula: one sphere at (qx=-d,qy=0),
+        # equatorial rim at qx = r-d = 3; top/bottom tips at qy = ±b = ±sqrt(21)≈4.58.
+        sdf=lambda p: sdf_vesica(p, ORIGIN, 5.0, 2.0),
+        # Centre of the lens — clearly inside (d ≈ -3)
+        interior=[(0, 0, 0), (0, 1, 0), (0, -1, 0)],
+        # Far outside
+        exterior=[(0, 6, 0), (0, -6, 0), (6, 0, 0)],
+        # Equatorial rim: qx = r - d = 3, qy = 0 → d = 0
+        # Top tip: qx = 0, qy = sqrt(r²-d²) = sqrt(21) ≈ 4.583 → d = 0
+        surface=[(3.0, 0, 0), (0, 4.583, 0)],
+        surface_tol=0.05,
     ),
 
 ]

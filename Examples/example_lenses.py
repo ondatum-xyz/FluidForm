@@ -1,3 +1,22 @@
+"""
+Optical Lenses — CSG Boolean Operations
+========================================
+Showcases SDF boolean operations (intersection, subtraction) by constructing
+realistic optical lens profiles entirely from sphere primitives.
+
+Lens types demonstrated:
+  Biconvex      — intersection of two spheres (converging)
+  Biconcave     — box minus two spheres (diverging)
+  Plano-convex  — one flat face, one curved (single sphere intersection)
+  Meniscus      — convex front / concave rear (two offset spheres)
+
+All lenses use clear glass (IOR 1.52, roughness 0.0). Switch to Ray Trace
+mode to see physically correct refraction paths through each lens type.
+
+Run:
+    python Examples/example_lenses.py
+"""
+
 import taichi as ti
 
 from fluidform.Primitives import Sphere, Box, Cylinder

@@ -1,3 +1,24 @@
+"""
+Heat Exchanger — TPMS Lattice Core
+====================================
+Models an additively-manufactured heat exchanger using Lidinoid and Gyroid
+TPMS lattices as the internal surface structures.
+
+TPMS lattices are ideal for heat exchangers: they maximise surface area,
+distribute flow uniformly, and can be printed without support in metal.
+This example shows the geometry design step of that workflow.
+
+Scene layout:
+  Centre — Lidinoid skeletal core (copper, high SA/volume ratio)
+  Left   — Gyroid sheet section (stainless steel, closed-channel flow path)
+  Right  — Solid outer housing cylinder with cutaway
+
+Switch to Ray Trace mode to appreciate the copper specularity.
+
+Run:
+    python Examples/example_heat_exchanger.py
+"""
+
 import taichi as ti
 
 from fluidform.Infills import Lidinoid, Gyroid

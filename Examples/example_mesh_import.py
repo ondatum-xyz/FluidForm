@@ -1,3 +1,25 @@
+"""
+Mesh Import & Round-Trip Workflow
+==================================
+Demonstrates importing existing STL / 3MF files into the FluidForm SDF
+pipeline and exporting the result back to a polygon mesh.
+
+Workflow:
+  1. Load STL (Stanford Bunny) and 3MF (torus) via MeshObject — voxelises
+     the mesh into a 128³ SDF grid, enabling ray-march rendering and CSG.
+  2. Apply boolean operations on the imported SDF (e.g. intersect with
+     a lattice or subtract a cavity).
+  3. Export the combined scene SDF back to STL via MarchingCubes — ready
+     for slicing and 3D printing.
+
+Requires model files in Examples/Models/:
+    Stanford_Bunny_sample.stl
+    torus_proc.3mf
+
+Run:
+    python Examples/example_mesh_import.py
+"""
+
 import taichi as ti
 import os
 

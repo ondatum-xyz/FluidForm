@@ -1,3 +1,19 @@
+"""
+Field-Driven Infill
+===================
+Demonstrates spatially-varying lattice infill density using a point cloud field.
+
+A PointCloudField bakes a Gaussian RBF density from a set of 3D points into a
+voxel grid. That density field is then used to modulate the thickness of a
+Gyroid infill — thin near field sources, thick away from them.
+
+Practical use: reinforce 3D-printed parts only where stress concentrators or
+attachment points demand it, with smooth transitions to open lattice regions.
+
+Run:
+    python Examples/example_field_infill.py
+"""
+
 import taichi as ti
 import numpy as np
 
@@ -75,11 +91,6 @@ renderer = Scene(
     show_controls=True,
     theme="Classic"
 )
-
-# Enable slice visualization for the field
-renderer.slice_state[0] = 1 # Normal
-renderer.slice_visuals[0] = 5 # Plane (1) + Field (4)
-renderer.slice_data[0] = ti.Vector([0.0, 1.0, 0.0, 0.0])
 
 # Enable Volumetric Field
 renderer.show_field_volumetric[None] = 1

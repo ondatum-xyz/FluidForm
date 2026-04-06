@@ -1,3 +1,19 @@
+"""
+TPMS Lattice Showcase
+=====================
+Demonstrates all Triply Periodic Minimal Surface (TPMS) infill types in both
+skeletal (strut network) and sheet (solid volume) modes:
+
+  Row 1 — Skeletal TPMS  : Gyroid · Schwarz P · Schwarz D
+  Row 2 — Sheet TPMS     : Gyroid · Schwarz P · Schwarz D · Grid
+
+Each lattice is intersected with a box or cylinder and given a distinct
+material. Switch to Ray Trace mode to see full PBR reflections and refractions.
+
+Run:
+    python Examples/example_lattices.py
+"""
+
 import taichi as ti
 
 from fluidform.Infills import Gyroid, SchwarzP, SchwarzD, GridLattice

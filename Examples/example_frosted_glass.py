@@ -1,3 +1,20 @@
+"""
+Glass & Material Showcase
+=========================
+Demonstrates the full range of glass and opaque material options:
+
+  Clear glass  — zero roughness, IOR 1.5, near-perfect refraction
+  Frosted glass — elevated roughness scatters transmitted light
+  Coloured glass — tinted with absorption (red, blue, green)
+  Metal         — copper, gold, brushed aluminium (fully metallic F0)
+
+Best viewed in Ray Trace mode (R key or controls window) where refraction
+and reflection are path-traced with 8 bounces.
+
+Run:
+    python Examples/example_frosted_glass.py
+"""
+
 import taichi as ti
 
 from fluidform.Primitives import Sphere, Box, Cylinder

@@ -1,4 +1,10 @@
+from typing import Optional, Tuple, TYPE_CHECKING
 import taichi as ti
+
+if TYPE_CHECKING:
+    # Only used by type checkers (mypy, pyright) — never evaluated at runtime,
+    # so no conflict with Taichi's eager annotation inspection on @ti.func.
+    from fluidform.GeometryObject import GeometryObject as _GeometryObjectHint
 
 Material = ti.types.struct(
     color=ti.types.vector(3, ti.f32),
@@ -14,7 +20,17 @@ Material = ti.types.struct(
 @ti.data_oriented
 class GeometryObject:
 
-    def __init__(self, color=(0.7, 0.7, 0.7), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45, diffusivity=1.0, emissivity=0.0, radiance=(0.0, 0.0, 0.0)):
+    def __init__(
+        self,
+        color: Tuple[float, float, float] = (0.7, 0.7, 0.7),
+        alpha: float = 1.0,
+        metallic: float = 0.0,
+        roughness: float = 0.5,
+        ior: float = 1.45,
+        diffusivity: float = 1.0,
+        emissivity: float = 0.0,
+        radiance: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+    ) -> None:
         
         self.position = ti.Vector([0.0, 0.0, 0.0])
         self.orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
@@ -145,7 +161,14 @@ class GeometryObject:
         """
         return self.smooth_union(self.smooth_intersection(d1, mask, k), self.smooth_intersection(d2, -mask, k), k)
 
-    def union(self, other, k=0.0):
+    def union(self, other: "GeometryObject", k: float = 0.0) -> "GeometryObject":
+        """Return self modified to be the smooth union of self and *other*.
+
+        Parameters
+        ----------
+        other : GeometryObject — the shape to merge with.
+        k     : float — blend radius; 0 = hard union.
+        """
         self.csg_type = 1
         self.csg_other = other
         self.csg_k = k
@@ -157,7 +180,14 @@ class GeometryObject:
         self.SDF = new_sdf
         return self
 
-    def subtraction(self, other, k=0.0):
+    def subtraction(self, other: "GeometryObject", k: float = 0.0) -> "GeometryObject":
+        """Return self modified to subtract *other* from self.
+
+        Parameters
+        ----------
+        other : GeometryObject — the shape to cut away.
+        k     : float — blend radius; 0 = hard subtraction.
+        """
         self.csg_type = 2
         self.csg_other = other
         self.csg_k = k
@@ -169,7 +199,14 @@ class GeometryObject:
         self.SDF = new_sdf
         return self
 
-    def intersection(self, other, k=0.0):
+    def intersection(self, other: "GeometryObject", k: float = 0.0) -> "GeometryObject":
+        """Return self modified to be the smooth intersection of self and *other*.
+
+        Parameters
+        ----------
+        other : GeometryObject — the shape to intersect with.
+        k     : float — blend radius; 0 = hard intersection.
+        """
         self.csg_type = 3
         self.csg_other = other
         self.csg_k = k
@@ -225,7 +262,15 @@ class GeometryObject:
     def roughen(self, p: ti.math.vec3, d: ti.f32, scale: ti.f32 = 1.0, magnitude: ti.f32 = 0.1, octaves: int = 4) -> ti.f32:
         return d + self.fbm(p * scale, octaves) * magnitude
     
-    def surface_roughen(self, scale: ti.f32 = 1.0, magnitude: ti.f32 = 0.1, octaves: int = 4):
+    def surface_roughen(self, scale: float = 1.0, magnitude: float = 0.1, octaves: int = 4) -> "GeometryObject":
+        """Apply procedural fBm roughness displacement to the surface.
+
+        Parameters
+        ----------
+        scale     : float — spatial frequency of the noise.
+        magnitude : float — peak displacement amplitude (world units).
+        octaves   : int   — number of noise octaves; higher = finer detail.
+        """
         base_sdf = self.SDF
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
@@ -392,3 +437,74 @@ class GeometryObject:
             emissivity=ti.math.mix(m1.emissivity, m2.emissivity, h),
             radiance=ti.math.mix(m1.radiance, m2.radiance, h)
         )
+
+    # ── Domain Repetition / Instancing ────────────────────────────────────────
+
+    def tile(self, period_x: float = None, period_y: float = None,
+             period_z: float = None,
+             count_x: int = None, count_y: int = None,
+             count_z: int = None) -> "GeometryObject":
+        """Tile (instance) this object infinitely or a finite number of times
+        using domain repetition — one BVH entry, infinite copies.
+
+        Domain repetition folds space so that a single SDF evaluation covers
+        all copies.  This is O(1) regardless of how many tiles are requested —
+        far cheaper than adding N separate objects to the scene.
+
+        Parameters
+        ----------
+        period_x / y / z : float or None
+            Repetition spacing along each axis.  ``None`` means no repetition
+            along that axis (the original extent is preserved).
+        count_x / y / z  : int or None
+            Maximum number of tiles in each direction (centred on the original
+            object).  ``None`` means infinite repetition.  Requires the
+            corresponding ``period_*`` to be set.
+
+        Returns
+        -------
+        self — the original object with its SDF replaced.
+
+        Examples
+        --------
+        # Infinite 10×10×10 grid of spheres (one BVH node):
+        sphere = Sphere(center=[0,0,0], radius=2)
+        sphere.tile(period_x=10, period_y=10, period_z=10)
+
+        # 5 columns of cylinders spaced 8mm apart in X, unlimited in Z:
+        cyl.tile(period_x=8, count_x=5, period_z=8)
+        """
+        px = float(period_x) if period_x is not None else 0.0
+        py = float(period_y) if period_y is not None else 0.0
+        pz = float(period_z) if period_z is not None else 0.0
+        cx = int(count_x) // 2 if count_x is not None else -1   # -1 = infinite
+        cy = int(count_y) // 2 if count_y is not None else -1
+        cz = int(count_z) // 2 if count_z is not None else -1
+
+        base_sdf = self.SDF
+
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            q = p
+            if px > 0.0:
+                rx = ti.math.fract(p.x / px + 0.5) - 0.5
+                if cx >= 0:
+                    rx = p.x / px
+                    rx = rx - ti.math.clamp(ti.round(rx), float(-cx), float(cx))
+                q = ti.Vector([rx * px, q.y, q.z])
+            if py > 0.0:
+                ry = ti.math.fract(p.y / py + 0.5) - 0.5
+                if cy >= 0:
+                    ry = p.y / py
+                    ry = ry - ti.math.clamp(ti.round(ry), float(-cy), float(cy))
+                q = ti.Vector([q.x, ry * py, q.z])
+            if pz > 0.0:
+                rz = ti.math.fract(p.z / pz + 0.5) - 0.5
+                if cz >= 0:
+                    rz = p.z / pz
+                    rz = rz - ti.math.clamp(ti.round(rz), float(-cz), float(cz))
+                q = ti.Vector([q.x, q.y, rz * pz])
+            return base_sdf(q)
+
+        self.SDF = new_sdf
+        return self
