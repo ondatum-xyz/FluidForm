@@ -303,40 +303,40 @@ A standalone compressible-flow / thermodynamics library. No Taichi dependency �
 
 ## Test Structure
 
+See **`Docs/TESTING.md`** for the full guide: how to run suites, coverage map, gap analysis, and implementation queue for new tests.
+
 ```
 Tests/
-├── run_tests.py                        # Test runner — subprocess per suite with timeout
-├── test_sdf_primitives.py              # SDF value correctness for all primitives
-├── test_scene_sdf.py                   # BVH traversal, CSG composition
-├── test_visibility_pass.py             # render_visibility kernel
-├── test_shading_pass.py                # Shading q0/q1 kernels
-├── test_shading_q1.py                  # q1-specific tone/shadow tests
+├── run_tests.py                        # CLI runner — subprocess per suite with timeout
+├── test_sdf_primitives.py              # SDF value correctness for all 28+ primitive types
+├── test_scene_sdf.py                   # BVH vs linear scan; CSG composition
+├── test_visibility_pass.py             # render_visibility G-buffer
+├── test_shading_pass.py                # Shading q0 pixel correctness
+├── test_shading_q1.py                  # q1 tone / shadow / glass
 ├── test_q1_optimizations.py            # q1 performance regression
-├── test_shading_compile_perf.py        # Precompile timing
-├── test_raytrace_mode.py               # RT kernel — basic hit/miss/convergence
+├── test_shading_compile_perf.py        # Cold/warm JIT compile budget
+├── test_raytrace_mode.py               # RT hit/miss/convergence/accumulation
 ├── test_wireframe_mode.py              # Standard mode correctness
 ├── test_render_modes_integration.py    # Mode switching integration
 ├── test_sphere_tracer_lod.py           # LOD & radial-artifact diagnostics (A–G)
 └── Renderer/
-    ├── test_regression_fixes.py        # Regression tests for fixed bugs
+    ├── test_regression_fixes.py        # Bug-fix regression suite
     ├── test_standard_mode.py           # Standard cel-shading, floor, bbox, glass
-    ├── test_rt_convergence.py          # RT path tracer — convergence, floor, glass, banding
-    └── test_mode_switching.py          # Standard↔RT switching, labels, lazy compile
+    ├── test_rt_convergence.py          # RT path tracer — convergence, floor, glass
+    └── test_mode_switching.py          # Standard↔RT state transitions
 ```
 
-`run_tests.py` runs each suite in a subprocess with a configurable timeout.
+`run_tests.py` runs each suite in a fresh subprocess (one `ti.init` per suite) with a configurable timeout.
 
 ### LOD Diagnostic Suite (`test_sphere_tracer_lod.py`)
-
-Seven test sections (A–G) that isolate the radial artifact and solid-cube issues:
 
 | Section | What it tests |
 |---------|--------------|
 | A | Intersection CSG SDF values at known probe points |
-| B | Depth variance for 50mm and 200mm Box∩Gyroid (solid = std ≈ 0) |
+| B | Depth variance for 50mm and 200mm Box∩Gyroid |
 | C | Radial uniformity of hit rate across image rings |
-| D | Near vs far camera: depth-std ratio diagnoses `d_total` vs `d_scene` LOD bug |
-| E | Step exhaustion rate (vis_id == -1 inside scene AABB) |
+| D | Near vs far camera: depth-std ratio diagnoses LOD artifact |
+| E | Step exhaustion rate (`vis_id == -1` inside scene AABB) |
 | F | Normal/shading variation on gyroid vs plain box |
 | G | Full ComplexGyroid benchmark regression (200mm, period=8) |
 

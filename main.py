@@ -40,7 +40,7 @@ box_3 = box_3.subtraction(box_2) # Subtract box_2 from box_3
 # Surface roughening
 box_1 = box_1.surface_roughen(scale=0.1, magnitude=0.1, octaves=3)
 box_2 = box_2.surface_roughen(scale=0.1, magnitude=0.1, octaves=3)
-box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=3)
+#box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=10)
 
 # Add fluid points
 # TODO: Implement fluid point generation within the void spaces of the lattice structures

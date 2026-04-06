@@ -1,0 +1,117 @@
+# FluidForm — Changelog
+
+Most recent work at the top. Dates are approximate (derived from git log).
+
+---
+
+## April 2026
+
+### Scene Management
+- **Undo/redo stack** — `UndoStack` class (max 32 levels): `push()`/`undo()`/`redo()` + `can_undo`/`can_redo`.
+  `Scene.push_undo_state()` snapshots all serialisable object attrs + materials via `_snapshot_state()`.
+  `_restore_state()` applies in-place, calls `sync_objects_to_gpu()` + BVH rebuild + `rt_clear()`.
+  Keyboard: `z` = undo, `y` = redo. Initial state seeded in `__init__`.
+  MeshObject/FluidSystem/PointCloud stored as None (skipped). ⚠ CSG state not yet captured — see BUGS.md BUG-01.
+
+- **Object picker** — Ctrl+click fires `pick_callback` → `Scene.pick_object_at(norm_x, norm_y)`.
+  Reads `vis_id` G-buffer; identifies matching `self.objects[obj_id]`; prints info.
+  GPU highlight: `_apply_highlight_overlay()` reads `pixels_accum` → `pixels_dof` with warm-yellow 50% tint.
+  Press `x` to deselect. API: `scene.picked_object`, `scene.picked_object_id`, `scene.clear_pick()`.
+
+### Rendering
+- **SSAO** — `render_ssao()` kernel post-processes `render_standard_opaque`/`glass`;
+  16 hemisphere rays per hit pixel; Gram-Schmidt tangent frame; surface bias `n * 0.02`;
+  raster mode only (RT handles AO natively).
+  API: `scene.ssao_enabled`, `scene.ssao_radius` (default 0.3), `scene.ssao_strength` (default 0.8).
+
+- **Feature-adaptive hit threshold** — `hit_eps = min(last_d * 0.5, 0.001)` where `last_d` is
+  the SDF value from the previous step. Fixes concentric ring artefacts on thin TPMS channels
+  that the earlier distance-proportional (`d_total * k`) formula introduced.
+
+- **RT adaptive sampling** — Welford online variance per RGB channel (`rt_m2` field).
+  `_rt_mark_converged()` scanned every 8 full-res frames; pixels below `rt_adaptive_threshold`
+  (default 0.001) skipped in `render_raytrace_sample`. All buffers zeroed in `_rt_clear()`.
+  Expected 3–10× throughput gain on scenes with large uniform regions.
+
+- **Depth of Field** — thin-lens model + screen-space CoC.
+  RT: per-sample aperture-disk jitter; ray converged to `focal_distance` from camera. Physically accurate.
+  Raster: `_apply_dof_blur()` Vogel-disk 16-sample CoC gather → `pixels_dof`.
+  API: `scene.dof_enabled`, `scene.focal_distance`, `scene.aperture`.
+
+- **SDF slice without build volume** — clips to BVH scene AABB when no build volume is present.
+
+- **Remove recording mode** — Capture tab and `video_manager` removed from `ControlsWindow`.
+
+### Geometry
+- **IQ set 3** — `RoundCone` (type_id 26), `DeathStar` (27), `Vesica` (28).
+  Python classes in `Primitives.py`; GPU helpers + evaluate_primitive dispatch; 189 smoke tests pass.
+
+- **Additional TPMS types** — `FischerKoch` (29), `SplitP` (30), `GyroidShell` (31).
+  Python classes in `fluidform/Infills.py`; GPU helpers + dispatch; coord_type fully supported.
+
+- **SDF domain repetition / tiling** — `GeometryObject.tile(period_x, period_y, period_z, ...)`.
+  Domain repetition via fract/clamp fold at compile time. O(1) GPU cost for any copy count.
+
+### Export / Slicing
+- **Slice-to-PNG export** — `SceneVoxelizer.to_slice_png(output_dir, axis, resolution, colormap)`.
+  One PNG per layer; `material` (RGBA per-object colour) or `solid` (greyscale mask) modes.
+
+- **Multi-material STL export** — `MarchingCubes.export_multi_material_stl(scene, base_filename, resolution)`.
+  Groups objects by material colour; one STL per group.
+
+- **STL export resolution control** — `resolution` kwarg on `export_sdf_to_stl` documented:
+  64 = draft, 128 = standard, 256 = high, 512 = very high.
+
+### Scene I/O
+- **Scene serialisation to JSON** — `fluidform/SceneIO.py`: `save_scene()` + `load_scene()`.
+  Serialises all primitives, materials, CSG trees, build volume, camera, lights.
+  FluidSystem / MeshObject / PointCloud skipped with warning. Round-trip tested.
+
+### Technical Debt
+- `oob_mode` clipping in `render_visibility` — clips geometry to build volume via max() against BV exterior SDF.
+- Type annotations on `GeometryObject` public API.
+- Deleted `Vozelizer.py` orphan (replaced by `Voxelizer.py`).
+- `ti.lang.matrix` compatibility fixes for `_sdf_pyramid`, `_sdf_octahedron`, `_sdf_cut_hollow_sphere`.
+
+---
+
+## February–March 2026
+
+### Rendering
+- **RT glass BSDF fix** — 8 bounces (was 5), refraction offset `0.001`; glass is transparent not metallic.
+- **RT metal BSDF fix** — `fresnel_schlick(cos_i, F0)` throughput; correct energy-conserving conductor.
+- **Lazy RT compilation** — first use of Ray Trace triggers one-time JIT; precompile() covers Standard only.
+- **Orbit preview** — holds last settled `pixels_accum` frame during pan/zoom (no strided raster gaps).
+- **RT orbit mode fix** — orbit renders one fresh single-sample RT frame per step; accumulation restarts on stop.
+- **Progressive RT refinement** — stride 4 → 2 → 1; `_rt_fill_blocks()` during coarse phases.
+- **TAA** — temporal frame accumulation when camera is stationary.
+- **Adaptive LOD (d_scene fix)** — `lod_min` uses `d_scene` (within-scene depth), not `d_total`; prevents radial artifact.
+
+### Performance
+- **BVH GPU traversal** — stack-based O(log N) SDF evaluation via `bvh_nodes[]`.
+- **Over-relaxation** — 1.2× step multiplier when `d > 1.0`.
+- **Shadow optimisation** — BVH in `calc_soft_shadow_optimized`, min step size.
+- **BVH dirty flag** — `_build_bvh()` is no-op on clean frames.
+
+### Geometry
+- **IQ set 1** — `RoundedBox`, `Ellipsoid`, `HexPrism`, `Octahedron`, `RoundedCylinder`, `Link`.
+- **IQ set 2** — `Cone` (sdCappedCone), `TriangularPrism`, `CutSphere`, `CutHollowSphere`, `SolidAngle`.
+- **Full type_id dispatch** — all 26 primitive types mapped in `sync_objects_to_gpu` + `evaluate_primitive`.
+
+### Scene Management
+- **Dynamic scene example** — `example_dynamic_spheres.py`.
+
+---
+
+## 2025
+
+### Core Engine
+- **Standard rendering mode** — cel-shading with 3-band tone quantisation.
+- **Ray Trace rendering mode** — unidirectional path tracer, 8 bounces, ACES tonemapping.
+- **FluidSystem** — FLIP/PIC particle fluid; billboard rendering; obstacle coupling.
+- **Voxelizer** — GPU kernel → solid voxel grid; `to_csv()`, `to_numpy_rgba()`, `show()`.
+- **RevolutionSolid** — analytic SDF for 2D (r,z) profile swept around Z axis.
+- **Physics layer** — `gas_models`, `isentropic_flow`, `shock_models`, `heat_transfer`,
+  `pipe_hydraulics`, `combustion`, `nozzle_design`, `optimization`.
+- **Controls freeze fix** — GUI moved to separate tkinter `ControlsWindow`.
+- **Examples consolidated** — 21 → 13 curated; `Examples/README.md` written.
