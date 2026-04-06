@@ -108,6 +108,22 @@ concentrators, thins it elsewhere.
 
 ---
 
+---
+
+## ShapeKernel
+
+The `ShapeKernel/` subfolder contains FluidForm recreations of the
+[LEAP71 ShapeKernel](https://github.com/leap71/LEAP71_ShapeKernel/tree/main/Examples)
+example set — 17 examples covering primitives, surface modulation, lattice infills,
+and implicit geometry. See `ShapeKernel/README.md` for the full correspondence table.
+
+```bash
+python Examples/ShapeKernel/example_gyroid_sphere.py
+python Examples/ShapeKernel/example_smooth_offset.py
+```
+
+---
+
 ## Benchmarks
 
 The `Benchmark/` subfolder contains performance-regression scenes used by
