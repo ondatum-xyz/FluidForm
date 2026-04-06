@@ -7,15 +7,7 @@ adding a regression test, and moving the entry to CHANGELOG.md.
 
 ## Critical
 
-**[BUG-01] Undo snapshots omit CSG state**
-`SceneRenderer._snapshot_state()` does not capture `csg_type`, `csg_k`, or `csg_other`.
-Compare with `SceneIO._serialise_obj()` which stores all three.
-An undo on any scene with boolean operations restores geometry params but leaves
-CSG relationships frozen at their post-mutation values — silent data corruption.
-
-*Fix:* add `csg_type`/`csg_k`/`csg_other` sub-snapshot to `_snapshot_state`;
-restore in `_restore_state` (mirror the `_serialise_obj` / `_apply_material` pattern in SceneIO.py).
-*Regression test:* `Tests/test_scene_undo.py` — CSG state round-trip case.
+*(No critical bugs outstanding.)*
 
 ---
 
