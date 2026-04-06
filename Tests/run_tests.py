@@ -139,6 +139,12 @@ SUITES: list[dict] = [
         "desc":    "LOD/radial-artifact diagnostic: depth variance, radial uniformity, near/far camera, step exhaustion, benchmark regression",
         "timeout": 600,
     },
+    {
+        "name":    "scene_undo",
+        "file":    "test_scene_undo.py",
+        "desc":    "Undo/redo integration: geometry, CSG state (BUG-01 regression), material, RT reset, pixel diff",
+        "timeout": 120,
+    },
 ]
 
 # ---------------------------------------------------------------------------

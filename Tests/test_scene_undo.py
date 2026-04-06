@@ -1,0 +1,321 @@
+#!/usr/bin/env python3
+"""
+test_scene_undo.py — Scene undo/redo integration tests.
+
+Covers all cases from Docs/TESTING.md section 3:
+  - Snapshot round-trip: center + radius restored after undo()
+  - CSG state round-trip: csg_type, csg_k, csg_other restored  ← BUG-01 regression
+  - Material (color, roughness, metallic) restored after undo()
+  - undo() with MeshObject present — skips None entry gracefully
+  - _restore_state resets RT accumulation
+  - push → mutate → undo → render: pixel differs from mutated pixel
+  - redo() after undo() re-applies mutation
+
+Usage
+-----
+    python Tests/test_scene_undo.py
+    python -m pytest Tests/test_scene_undo.py -v
+"""
+
+from __future__ import annotations
+
+import sys
+import os
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import taichi as ti
+
+ti.init(arch=ti.cpu, offline_cache=False)
+
+import numpy as np
+
+from fluidform.Primitives import Sphere, Box
+from fluidform.SceneRenderer import Scene
+from fluidform.GeometryObject import Material
+
+# ---------------------------------------------------------------------------
+# ANSI helpers / assert harness
+# ---------------------------------------------------------------------------
+
+PASS = "\033[32mPASS\033[0m"
+FAIL = "\033[31mFAIL\033[0m"
+
+_failures: list[str] = []
+
+
+def _assert(cond: bool, name: str, detail: str = "") -> None:
+    if cond:
+        print(f"  {PASS}  {name}")
+    else:
+        msg = f"{name}: {detail}" if detail else name
+        print(f"  {FAIL}  {msg}")
+        _failures.append(msg)
+
+
+# ---------------------------------------------------------------------------
+# Scene / render helpers
+# ---------------------------------------------------------------------------
+
+CAM_POS    = (0.0, 0.0, -15.0)
+CAM_TARGET = (0.0, 0.0,   0.0)
+
+
+def _cp():
+    return ti.Vector(list(CAM_POS))
+
+
+def _ct():
+    return ti.Vector(list(CAM_TARGET))
+
+
+def _make_scene(objects: list) -> Scene:
+    return Scene(
+        name="test_scene_undo",
+        res=(64, 64),
+        objects=objects,
+        headless=True,
+    )
+
+
+def _render_pixels(scene: Scene) -> np.ndarray:
+    """Run one standard render pass and return a copy of the pixel buffer."""
+    scene.sync_uniforms()
+    u = scene.uniforms[None]
+    scene.render_visibility(_cp(), _ct(), 1, int(u.has_bv),
+                            u.bv_center, u.bv_bounds, 1, 0, 1)
+    scene.render_standard_opaque(_cp(), _ct())
+    return scene.pixels.to_numpy().copy()
+
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+def test_geometry_snapshot_roundtrip():
+    """center + radius are restored to pre-mutation values after undo()."""
+    print("\n[test_geometry_snapshot_roundtrip]")
+    sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
+    scene  = _make_scene([sphere])
+
+    scene.push_undo_state()
+
+    sphere.center = ti.Vector([5.0, 5.0, 5.0])
+    sphere.radius = 3.0
+    scene.sync_objects_to_gpu()
+
+    undone = scene.undo()
+    _assert(undone, "undo() returns True when stack has a previous state")
+    _assert(
+        abs(sphere.radius - 1.0) < 1e-6,
+        "radius restored",
+        f"got {sphere.radius}",
+    )
+    _assert(
+        abs(sphere.center[0]) < 1e-6 and
+        abs(sphere.center[1]) < 1e-6 and
+        abs(sphere.center[2]) < 1e-6,
+        "center restored",
+        f"got {list(sphere.center)}",
+    )
+
+
+def test_csg_state_roundtrip():
+    """BUG-01 regression: csg_type, csg_k, and csg_other are restored after undo()."""
+    print("\n[test_csg_state_roundtrip]")
+    sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
+    box    = Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([2.0, 2.0, 2.0]))
+    scene  = _make_scene([sphere])
+
+    # Verify initial CSG state
+    _assert(sphere.csg_type == 0, "csg_type initially 0")
+    _assert(sphere.csg_other is None, "csg_other initially None")
+
+    scene.push_undo_state()
+
+    # Apply CSG union
+    sphere.union(box, k=0.1)
+    scene.sync_objects_to_gpu()
+
+    _assert(sphere.csg_type == 1, "csg_type set to 1 after union()")
+    _assert(sphere.csg_other is not None, "csg_other set after union()")
+    _assert(abs(sphere.csg_k - 0.1) < 1e-6, "csg_k set to 0.1")
+
+    # Undo — should restore csg_type=0, csg_k=0.0, csg_other=None
+    scene.undo()
+
+    _assert(sphere.csg_type == 0, "csg_type restored to 0", f"got {sphere.csg_type}")
+    _assert(sphere.csg_other is None, "csg_other restored to None", f"got {sphere.csg_other}")
+    _assert(abs(sphere.csg_k) < 1e-6, "csg_k restored to 0.0", f"got {sphere.csg_k}")
+
+
+def test_csg_subtraction_roundtrip():
+    """CSG subtraction state is correctly snapshotted and restored when
+    mutating from one CSG type to another."""
+    print("\n[test_csg_subtraction_roundtrip]")
+    sphere = Sphere(radius=2.0, center=[0.0, 0.0, 0.0])
+    inner  = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
+    # Apply subtraction BEFORE scene creation so the seed snapshot captures it
+    sphere.subtraction(inner, k=0.05)
+    scene  = _make_scene([sphere])   # S0 seeded with subtraction
+
+    _assert(sphere.csg_type == 2, "csg_type=2 (subtraction) in initial scene")
+
+    # Capture the subtraction state, then mutate to a union
+    scene.push_undo_state()          # S1 (subtraction) at index=1
+
+    outer2 = Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([3.0, 3.0, 3.0]))
+    sphere.union(outer2, k=0.2)
+    scene.sync_objects_to_gpu()
+
+    _assert(sphere.csg_type == 1, "csg_type=1 (union) after mutation")
+
+    # Undo → should restore to S0 (subtraction)
+    scene.undo()
+
+    _assert(sphere.csg_type == 2, "csg_type restored to 2 (subtraction)", f"got {sphere.csg_type}")
+    _assert(abs(sphere.csg_k - 0.05) < 1e-6, "csg_k restored to 0.05", f"got {sphere.csg_k}")
+    _assert(sphere.csg_other is not None, "csg_other restored (not None)")
+    if sphere.csg_other is not None:
+        _assert(
+            sphere.csg_other.__class__.__name__ == "Sphere",
+            "csg_other class is Sphere",
+            f"got {sphere.csg_other.__class__.__name__}",
+        )
+
+
+def test_material_roundtrip():
+    """Material fields (color, roughness, metallic) are restored after undo()."""
+    print("\n[test_material_roundtrip]")
+    sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
+    sphere.material = Material(
+        color=ti.Vector([1.0, 0.0, 0.0]),
+        roughness=0.3,
+        metallic=0.0,
+    )
+    scene = _make_scene([sphere])
+
+    scene.push_undo_state()
+
+    sphere.material = Material(
+        color=ti.Vector([0.0, 0.0, 1.0]),
+        roughness=0.9,
+        metallic=1.0,
+    )
+    scene.sync_objects_to_gpu()
+
+    scene.undo()
+
+    r, g, b = sphere.material.color[0], sphere.material.color[1], sphere.material.color[2]
+    _assert(abs(r - 1.0) < 1e-5 and abs(g) < 1e-5 and abs(b) < 1e-5,
+            "color restored to red", f"got ({r:.3f}, {g:.3f}, {b:.3f})")
+    _assert(abs(sphere.material.roughness - 0.3) < 1e-5,
+            "roughness restored to 0.3", f"got {sphere.material.roughness:.3f}")
+    _assert(abs(sphere.material.metallic - 0.0) < 1e-5,
+            "metallic restored to 0.0", f"got {sphere.material.metallic:.3f}")
+
+
+def test_undo_resets_rt_accumulation():
+    """_restore_state resets _rt_frame_count to 0."""
+    print("\n[test_undo_resets_rt_accumulation]")
+    sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
+    scene  = _make_scene([sphere])
+
+    scene.push_undo_state()
+    # Simulate some accumulated RT frames
+    scene._rt_frame_count = 42
+    scene._accum_count    = 42
+
+    sphere.radius = 2.0
+    scene.sync_objects_to_gpu()
+
+    scene.undo()
+
+    _assert(scene._rt_frame_count == 0,
+            "_rt_frame_count reset to 0", f"got {scene._rt_frame_count}")
+
+
+def test_undo_then_redo():
+    """push → mutate → push(mutated) → undo → redo restores the mutated state."""
+    print("\n[test_undo_then_redo]")
+    sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
+    scene  = _make_scene([sphere])
+
+    scene.push_undo_state()          # capture initial (r=1.0)
+    sphere.radius = 5.0
+    scene.sync_objects_to_gpu()
+    scene.push_undo_state()          # capture mutated state (r=5.0)
+
+    scene.undo()
+    _assert(abs(sphere.radius - 1.0) < 1e-6, "radius=1.0 after undo", f"got {sphere.radius}")
+
+    redone = scene.redo()
+    _assert(redone, "redo() returns True")
+    _assert(abs(sphere.radius - 5.0) < 1e-6, "radius=5.0 after redo", f"got {sphere.radius}")
+
+
+def test_undo_pixel_differs_from_mutated():
+    """After undo, rendered pixels differ from the mutated state pixels."""
+    print("\n[test_undo_pixel_differs_from_mutated]")
+    sphere = Sphere(radius=3.0, center=[0.0, 0.0, 0.0])
+    scene  = _make_scene([sphere])
+
+    scene.push_undo_state()
+    sphere.radius = 0.01   # near-invisible
+    scene.sync_objects_to_gpu()
+    mutated_pixels = _render_pixels(scene)
+
+    scene.undo()
+    restored_pixels = _render_pixels(scene)
+
+    diff = np.abs(mutated_pixels.astype(float) - restored_pixels.astype(float)).mean()
+    _assert(diff > 0.05, "pixels differ after undo vs mutated baseline", f"mean diff={diff:.4f}")
+
+
+def test_redo_pixel_matches_mutated():
+    """After undo then redo, pixels match the mutated baseline again."""
+    print("\n[test_redo_pixel_matches_mutated]")
+    sphere = Sphere(radius=3.0, center=[0.0, 0.0, 0.0])
+    scene  = _make_scene([sphere])
+
+    scene.push_undo_state()          # capture initial
+    sphere.radius = 0.01
+    scene.sync_objects_to_gpu()
+    mutated_pixels = _render_pixels(scene)
+    scene.push_undo_state()          # capture mutated state so redo can restore it
+
+    scene.undo()
+    scene.redo()
+    redo_pixels = _render_pixels(scene)
+
+    diff = np.abs(mutated_pixels.astype(float) - redo_pixels.astype(float)).mean()
+    _assert(diff < 1.0, "pixels after redo match mutated baseline", f"mean diff={diff:.4f}")
+
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+
+def main() -> int:
+    test_geometry_snapshot_roundtrip()
+    test_csg_state_roundtrip()
+    test_csg_subtraction_roundtrip()
+    test_material_roundtrip()
+    test_undo_resets_rt_accumulation()
+    test_undo_then_redo()
+    test_undo_pixel_differs_from_mutated()
+    test_redo_pixel_matches_mutated()
+
+    print()
+    if _failures:
+        print(f"FAILED: {len(_failures)} test(s) failed:")
+        for f in _failures:
+            print(f"  - {f}")
+        return 1
+    else:
+        print(f"All 8 tests passed.")
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

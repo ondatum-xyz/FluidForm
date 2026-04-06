@@ -16,6 +16,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
 - **`Tests/test_undo_stack.py`** — 14 pure-Python tests covering: depth growth, oldest-eviction on overflow,
   undo on single-entry stack, undo→redo round-trip, push-after-undo truncates redo history,
   `can_undo`/`can_redo` at all border cases.  Registered as `undo_stack` (10 s timeout) in `run_tests.py`.
+- **`Tests/test_scene_undo.py`** (suite `scene_undo`, 120 s timeout) — 8 Scene integration tests:
+  geometry round-trip, CSG state round-trip (BUG-01 regression), material restore, RT accumulation
+  reset, undo/redo pixel sanity. All pass on CPU Taichi.
 
 ### Refactoring
 - **`UndoStack` extracted to `fluidform/undo_stack.py`** — no Taichi dependency; pure-Python test suites
@@ -26,7 +29,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `Scene.push_undo_state()` snapshots all serialisable object attrs + materials via `_snapshot_state()`.
   `_restore_state()` applies in-place, calls `sync_objects_to_gpu()` + BVH rebuild + `rt_clear()`.
   Keyboard: `z` = undo, `y` = redo. Initial state seeded in `__init__`.
-  MeshObject/FluidSystem/PointCloud stored as None (skipped). ⚠ CSG state not yet captured — see BUGS.md BUG-01.
+  MeshObject/FluidSystem/PointCloud stored as None (skipped). CSG state captured — see BUG-01 fix above.
 
 - **Object picker** — Ctrl+click fires `pick_callback` → `Scene.pick_object_at(norm_x, norm_y)`.
   Reads `vis_id` G-buffer; identifies matching `self.objects[obj_id]`; prints info.
