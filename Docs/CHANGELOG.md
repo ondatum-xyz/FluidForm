@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## April 2026
 
+### Testing
+- **`Tests/test_export.py`** (suite `export`, 180 s timeout) — 5 CPU-Taichi tests covering the export pipeline:
+  watertight STL check (`trimesh.is_watertight`) for a sphere at res=32,
+  volume accuracy within 5% of analytic (4/3)πr³,
+  `export_multi_material_stl` with two distinct-colour objects → 2 STL files created,
+  `to_slice_png` along z-axis → exactly N PNG files in output directory,
+  `to_numpy_rgba` → shape (N,N,N,4) dtype uint8 with alpha∈{0,255}.
+  Registered as `export` (180 s timeout) in `run_tests.py`.
+
 ### Bug Fixes
 - **[BUG-01] CSG state now captured in undo snapshots** — `_snapshot_state()` in `SceneRenderer` now records
   `csg_type`, `csg_k`, and a full snapshot of `csg_other` (class, attrs, material), mirroring `SceneIO._serialise_obj()`.
