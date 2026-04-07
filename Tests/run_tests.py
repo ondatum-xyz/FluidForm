@@ -169,6 +169,12 @@ SUITES: list[dict] = [
         "desc":    "MarchingCubes/Voxelizer: watertight STL, volume accuracy, multi-material, slice PNGs, to_numpy_rgba",
         "timeout": 180,
     },
+    {
+        "name":    "pipe_network",
+        "file":    "test_pipe_network.py",
+        "desc":    "PipeNetworkBuilder: segment geometry, joint placement, orientation quaternions, error paths",
+        "timeout": 60,
+    },
 ]
 
 # ---------------------------------------------------------------------------

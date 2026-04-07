@@ -6,6 +6,25 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## April 2026
 
+### Features
+- **Pipe network builder** (`fluidform/PipeNetwork.py`) — `PipeNetworkBuilder` class that takes
+  a list of 3D nodes and edges and auto-generates oriented `Pipe` segments plus `Sphere` joints.
+  Pure-Python geometry layer (`_compute_specs()`) computes heights, midpoint centers, and orientation
+  quaternions (Y-axis → edge direction) without requiring `ti.init()`.
+  `build()` wraps specs into Taichi `Pipe`/`Sphere` objects for scene use.
+  `_direction_to_quat()` handles all degenerate cases (Y-aligned, Y-anti-aligned, arbitrary direction).
+  Marked `[x]` in ROADMAP.md.
+
+### Testing
+- **`Tests/test_pipe_network.py`** (suite `pipe_network`, 60 s timeout) — 38 pure-Python tests:
+  builder state (add_node/add_edge/clear/counts), error paths (wall_thickness validation,
+  IndexError for bad edges, ValueError for self-loops, ValueError for non-3D positions),
+  single-segment geometry (height, center, mean_radius, thickness, orientation),
+  3-node chain (2 segments, 1 joint at shared node, orientation maps Y→+Y),
+  triangle (3 segments, 3 joints, all heights and centers correct),
+  `_direction_to_quat` (identity, 180° X, +X, +Z, diagonal, unnormalised, unit-norm guarantee,
+  near-zero raises).
+
 ### Bug Fixes and Technical Debt (BUGS.md cleared)
 - **[BUG-02]** Removed dead `isinstance(current, ti.lang.matrix.VectorType)` branch in
   `_restore_state` — the check was always `False` at runtime; the `__len__` branch below it
