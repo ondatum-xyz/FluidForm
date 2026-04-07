@@ -57,6 +57,7 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 | `physics` | `test_physics.py` | Analytic formula correctness: isentropic flow, normal shock, Prandtl-Meyer, gas models, pipe friction, orifice, nozzle contour, Bartz | No |
 | `ssao` | `test_ssao.py` | SSAO kernel: disabled baseline, darkens-only, background unchanged, strength=0 no-op, contact shadow, no NaN/Inf | CPU |
 | `export` | `test_export.py` | MarchingCubes/Voxelizer: watertight STL, volume accuracy, multi-material STL, slice PNGs, to_numpy_rgba shape/dtype | CPU |
+| `pipe_network` | `test_pipe_network.py` | PipeNetworkBuilder: segment geometry (height/center/orientation), joint placement, `_direction_to_quat`, error paths | No |
 
 **Strong coverage:** rendering pipeline (q0/q1/q2), shadow optimisations, RT convergence, SDF primitive correctness, compilation performance.
 

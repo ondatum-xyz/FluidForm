@@ -58,7 +58,7 @@ Effort annotations: S = hours, M = days, L = week+.
   Sample a field/texture to perturb surface normals.
   Requires texture infrastructure not yet present.
 
-- **[ ] Pipe network builder** (S)
+- **[x] Pipe network builder** (S)
   Python-side utility to auto-connect `Pipe` primitives at joints.
   No GPU work required.
 
