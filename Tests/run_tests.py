@@ -157,6 +157,12 @@ SUITES: list[dict] = [
         "desc":    "SceneIO round-trip: primitive attrs, CSG, materials, build volume, camera, lights, skip classes, JSON validity",
         "timeout": 120,
     },
+    {
+        "name":    "ssao",
+        "file":    "test_ssao.py",
+        "desc":    "SSAO kernel: disabled baseline, darkens-only, background unchanged, strength=0 no-op, contact shadow, no NaN/Inf",
+        "timeout": 120,
+    },
 ]
 
 # ---------------------------------------------------------------------------

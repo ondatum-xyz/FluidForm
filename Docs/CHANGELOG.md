@@ -13,6 +13,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
   object and the GPU `obj_buffer` are both correct after undo/redo.
 
 ### Testing
+- **`Tests/test_ssao.py`** (suite `ssao`, 120 s timeout) — 6 CPU-Taichi tests covering the SSAO post-process kernel:
+  disabled baseline (pixels unchanged when SSAO off), darkens-only (all hit pixels ≤ baseline after SSAO pass),
+  background pixels unchanged (vis_id < 0 pixels not modified), strength=0 no-op (ao_factor=1 → identical to baseline),
+  contact-shadow visibility (sphere-near-floor scene: hit-pixel mean luminance measurably lower after SSAO),
+  and no NaN/Inf in pixel buffer after pass.
+  Registered as `ssao` (120 s timeout) in `run_tests.py`.
+  Also fixed ROADMAP.md: marked `test_scene_undo.py` as `[x]` (had been implemented but not checked off).
 - **`Tests/test_scene_io.py`** (suite `scene_io`, 120 s timeout) — 9 CPU-Taichi tests covering the SceneIO
   round-trip pipeline: primitive attrs (Sphere center/radius, Box center/bounds), CSG relationships
   (`csg_type`, `csg_k`, `csg_other` class), all 8 material fields (color, alpha, metallic, roughness,

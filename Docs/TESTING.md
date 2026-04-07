@@ -55,6 +55,7 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 | `scene_undo` | `test_scene_undo.py` | Undo/redo: geometry, CSG state (BUG-01 regression), material, RT reset, pixel diff | CPU |
 | `scene_io` | `test_scene_io.py` | SceneIO round-trip: primitive attrs, CSG, all 8 material fields, skip classes (warn), build volume, camera, lights, unknown-class graceful skip, JSON validity | CPU |
 | `physics` | `test_physics.py` | Analytic formula correctness: isentropic flow, normal shock, Prandtl-Meyer, gas models, pipe friction, orifice, nozzle contour, Bartz | No |
+| `ssao` | `test_ssao.py` | SSAO kernel: disabled baseline, darkens-only, background unchanged, strength=0 no-op, contact shadow, no NaN/Inf | CPU |
 
 **Strong coverage:** rendering pipeline (q0/q1/q2), shadow optimisations, RT convergence, SDF primitive correctness, compilation performance.
 
