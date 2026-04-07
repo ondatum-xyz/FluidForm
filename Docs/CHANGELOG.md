@@ -6,6 +6,32 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## April 2026
 
+### Bug Fixes and Technical Debt (BUGS.md cleared)
+- **[BUG-02]** Removed dead `isinstance(current, ti.lang.matrix.VectorType)` branch in
+  `_restore_state` — the check was always `False` at runtime; the `__len__` branch below it
+  handled the ti.Vector case correctly. Dead branch eliminated.
+- **[BUG-03]** Fixed misleading comment on `r1 = ti.random()` in `render_ssao`: was labelled
+  "cosine elevation" (implying cosine-weighted sampling); corrected to "uniform in [0,1]; used
+  as cosine of polar angle → uniform hemisphere sampling". Sampling behaviour unchanged.
+- **[BUG-04]** Removed unreachable `if ao_factor < 0.0: ao_factor = 0.0` guard in
+  `render_ssao`. With `strength ∈ [0,1]` and `occluded/16 ∈ [0,1]`, `ao_factor` is always
+  `≥ 0`. Dead branch eliminated.
+- **[BUG-05]** Updated inaccurate `last_d` comment in `render_visibility`: was "true SDF value
+  (before lod_min clamping)" — but `d` has already been modified by `apply_slicing()` and the
+  build-volume BV `ti.max(d, d_bv)` clamp at that point. Comment now accurately lists all
+  modifiers applied before the assignment.
+- **[TD-01]** `UndoStack._stack` changed from `list` to `collections.deque(maxlen=max_depth)`.
+  Eviction on `push()` is now O(1) (deque auto-evicts left on append) instead of O(N)
+  `list.pop(0)`. Manual cap/evict logic removed.
+- **[TD-02]** Added `current_index` property to `UndoStack`; replaced all
+  `self._undo_stack._index` accesses in `Scene.undo()` / `Scene.redo()` with
+  `self._undo_stack.current_index`. Encapsulation restored.
+- **[TD-03]** Moved `from fluidform.SceneIO import ...` from inside `_snapshot_state()` and
+  `_restore_state()` method bodies to module-level in `SceneRenderer.py`. Import was cached by
+  Python so no runtime cost, but the in-method form read as conditional/lazy.
+
+
+
 ### Testing
 - **`Tests/test_export.py`** (suite `export`, 180 s timeout) — 5 CPU-Taichi tests covering the export pipeline:
   watertight STL check (`trimesh.is_watertight`) for a sphere at res=32,
