@@ -17,6 +17,10 @@ from .PointCloud import PointCloud
 from .Field import PointCloudField
 from .FluidSystem import FluidSystem
 from .undo_stack import UndoStack
+from fluidform.SceneIO import (
+    _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
+    _apply_material, _make_obj,
+)
 
 ObjectData = ti.types.struct(
     type_id=ti.i32,
@@ -2114,8 +2118,12 @@ class Scene:
                                 hit_id = obj_id
                             break
 
-                        # Store the true SDF value (before lod_min clamping) for the next
-                        # step's epsilon calculation.
+                        # Store d for the next step's epsilon calculation.
+                        # Note: d here has already been modified by apply_slicing() and the
+                        # build-volume BV clamp (ti.max(d, d_bv)), so near an active slice
+                        # plane last_d can be artificially small — tightening hit_eps
+                        # conservatively but not harmfully.  The clamping by lod_min happens
+                        # below and is NOT stored; last_d always reflects the pre-LOD value.
                         last_d = d
 
                         # Adaptive LOD: minimum step proportional to within-scene depth.
@@ -3195,7 +3203,7 @@ class Scene:
             occluded = 0.0
             for k in range(16):
                 # Uniform hemisphere sample in local (tangent) space.
-                r1  = ti.random()          # cosine elevation in [0,1]
+                r1  = ti.random()          # uniform in [0,1]; used as cosine of polar angle → uniform hemisphere sampling
                 r2  = ti.random()
                 sxz = ti.sqrt(ti.max(0.0, 1.0 - r1 * r1))
                 phi = 6.28318530 * r2
@@ -3207,8 +3215,6 @@ class Scene:
                     occluded += 1.0
 
             ao_factor = 1.0 - (occluded / 16.0) * strength
-            if ao_factor < 0.0:
-                ao_factor = 0.0
             self.pixels[i, j] = self.pixels[i, j] * ao_factor
 
     @ti.kernel
@@ -3928,7 +3934,6 @@ class Scene:
         list
             One dict per object in ``self.objects``; ``None`` for unsupported types.
         """
-        from fluidform.SceneIO import _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list
         snapshot = []
         for obj in self.objects:
             cls = obj.__class__.__name__
@@ -3985,7 +3990,6 @@ class Scene:
         snapshot : list
             A snapshot previously produced by ``_snapshot_state()``.
         """
-        from fluidform.SceneIO import _apply_material, _make_obj
         for obj, snap in zip(self.objects, snapshot):
             if snap is None:
                 continue
@@ -3994,10 +3998,7 @@ class Scene:
                 if not hasattr(obj, attr):
                     continue
                 current = getattr(obj, attr)
-                if isinstance(current, ti.lang.matrix.VectorType):
-                    # Restore as Taichi vector of the same dimension
-                    setattr(obj, attr, ti.Vector(val))
-                elif hasattr(current, '__len__'):
+                if hasattr(current, '__len__'):
                     setattr(obj, attr, type(current)(val))
                 else:
                     setattr(obj, attr, val)
@@ -4058,7 +4059,7 @@ class Scene:
         if state is not None:
             self._restore_state(state)
             print(f"[Undo] Restored state "
-                  f"({self._undo_stack._index + 1}/{self._undo_stack.depth})")
+                  f"({self._undo_stack.current_index + 1}/{self._undo_stack.depth})")
             return True
         print("[Undo] Nothing to undo.")
         return False
@@ -4075,7 +4076,7 @@ class Scene:
         if state is not None:
             self._restore_state(state)
             print(f"[Redo] Restored state "
-                  f"({self._undo_stack._index + 1}/{self._undo_stack.depth})")
+                  f"({self._undo_stack.current_index + 1}/{self._undo_stack.depth})")
             return True
         print("[Redo] Nothing to redo.")
         return False
