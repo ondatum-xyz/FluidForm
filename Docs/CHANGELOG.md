@@ -13,6 +13,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
   object and the GPU `obj_buffer` are both correct after undo/redo.
 
 ### Testing
+- **`Tests/test_scene_io.py`** (suite `scene_io`, 120 s timeout) — 9 CPU-Taichi tests covering the SceneIO
+  round-trip pipeline: primitive attrs (Sphere center/radius, Box center/bounds), CSG relationships
+  (`csg_type`, `csg_k`, `csg_other` class), all 8 material fields (color, alpha, metallic, roughness,
+  ior, diffusivity, emissivity, radiance), skip-class `UserWarning` for MeshObject/FluidSystem/PointCloud,
+  build volume / camera / lights field equality after round-trip, `sync_objects_to_gpu()` smoke test,
+  graceful skip for unknown class names, and JSON validity.
+  Registered as `scene_io` (120 s timeout) in `run_tests.py`.
 - **`Tests/test_physics.py`** — 14 pure-Python tests covering all Physics modules:
   `IsentropicFlow` (area_ratio at throat = 1.0, P/P0 at M=2 ≈ 0.1278),
   `NormalShock` (M2 ≈ 0.5774 and P2/P1 = 4.5 at M=2),

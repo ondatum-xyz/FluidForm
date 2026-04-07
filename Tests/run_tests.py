@@ -151,6 +151,12 @@ SUITES: list[dict] = [
         "desc":    "Undo/redo integration: geometry, CSG state (BUG-01 regression), material, RT reset, pixel diff",
         "timeout": 120,
     },
+    {
+        "name":    "scene_io",
+        "file":    "test_scene_io.py",
+        "desc":    "SceneIO round-trip: primitive attrs, CSG, materials, build volume, camera, lights, skip classes, JSON validity",
+        "timeout": 120,
+    },
 ]
 
 # ---------------------------------------------------------------------------
