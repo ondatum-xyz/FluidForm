@@ -91,6 +91,6 @@ See TESTING.md for the full test implementation plan and priority queue.
 - **[x] `Tests/test_scene_undo.py`** (M) — Scene-level undo/redo integration (after BUG-01 fix)
 - **[x] `Tests/test_scene_io.py`** (M) — SceneIO round-trip tests
 - **[x] `Tests/test_ssao.py`** (M) — SSAO kernel pixel correctness
-- **[ ] `Tests/test_export.py`** (M) — MarchingCubes / Voxelizer export tests
+- **[x] `Tests/test_export.py`** (M) — MarchingCubes / Voxelizer export tests
 - **[ ] CI workflow** (S) — GitHub Actions for pure-Python suites (no GPU needed)
 - **[ ] Gyroid ring-artifact regression in `test_sphere_tracer_lod.py`** (S) — Section H
