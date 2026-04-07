@@ -142,7 +142,7 @@ SUITES: list[dict] = [
     {
         "name":    "sphere_tracer_lod",
         "file":    "test_sphere_tracer_lod.py",
-        "desc":    "LOD/radial-artifact diagnostic: depth variance, radial uniformity, near/far camera, step exhaustion, benchmark regression",
+        "desc":    "LOD/radial-artifact diagnostic: depth variance, radial uniformity, near/far camera, step exhaustion, benchmark regression, close-camera ring-artifact regression (Section H)",
         "timeout": 600,
     },
     {

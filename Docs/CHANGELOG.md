@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## April 2026
 
+### Testing
+- **`Tests/test_sphere_tracer_lod.py` — Section H: Gyroid ring-artifact regression**
+  Added `test_gyroid_ring_artifact_close_camera()` (Section H) to the existing LOD diagnostic suite.
+  Tests the `last_d`-based `hit_eps = min(last_d * 0.5, 0.001)` fix against close-camera ring artifacts.
+  Renders a `Box ∩ Gyroid(period=5)` with the camera 3 units from the front face (the highest-stress
+  configuration for the adaptive epsilon).
+  H1: per-ring mean luminance deviation from overall mean must be < 25% (no concentric brightness banding).
+  H2: ring artifact score (std of per-ring luminance means / overall luminance std) must be < 0.50
+  (empirically the fixed `eps=0.001` approach exceeded 0.70 on this scene; the `last_d` fix achieves ~0.30).
+  Marked `[x]` in ROADMAP.md.
+
 ### Features
 - **Pipe network builder** (`fluidform/PipeNetwork.py`) — `PipeNetworkBuilder` class that takes
   a list of 3D nodes and edges and auto-generates oriented `Pipe` segments plus `Sphere` joints.
