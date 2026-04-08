@@ -18,6 +18,7 @@ class ControlsWindow:
         self.tabs = ["Controls", "Slicing"]
         if self.renderer.has_field:
             self.tabs.append("Field")
+        self.tabs.append("Material")
         
         self.visible = True
 
@@ -60,6 +61,8 @@ class ControlsWindow:
                 self._draw_slicing(w)
             elif self.current_tab == "Field":
                 self._draw_field(w)
+            elif self.current_tab == "Material":
+                self._draw_material(w)
 
     def _draw_controls(self, gui):
         r = self.renderer
@@ -196,3 +199,66 @@ class ControlsWindow:
         strength = float(r.field_influence_strength[None])
         new_strength = gui.slider_float("Influence Strength", strength, 0.0, 2.0)
         r.field_influence_strength[None] = new_strength
+
+    def _draw_material(self, gui):
+        from fluidform.GeometryObject import Material
+        r = self.renderer
+
+        obj = r.picked_object
+        if obj is None:
+            gui.text("No object selected.")
+            gui.text("Ctrl+Click to select.")
+            return
+
+        gui.text(f"[{r.picked_object_id}] {obj.__class__.__name__}")
+        gui.text("---")
+
+        mat = obj.material
+        cr          = float(mat.color[0])
+        cg          = float(mat.color[1])
+        cb          = float(mat.color[2])
+        alpha       = float(mat.alpha)
+        metallic    = float(mat.metallic)
+        roughness   = float(mat.roughness)
+        ior         = float(mat.ior)
+        diffusivity = float(mat.diffusivity)
+        emissivity  = float(mat.emissivity)
+        rr          = float(mat.radiance[0])
+        rg          = float(mat.radiance[1])
+        rb          = float(mat.radiance[2])
+
+        gui.text("Color")
+        new_cr  = gui.slider_float("Color R",    cr,          0.0, 1.0)
+        new_cg  = gui.slider_float("Color G",    cg,          0.0, 1.0)
+        new_cb  = gui.slider_float("Color B",    cb,          0.0, 1.0)
+        new_alpha       = gui.slider_float("Alpha",       alpha,       0.0, 1.0)
+        new_metallic    = gui.slider_float("Metallic",    metallic,    0.0, 1.0)
+        new_roughness   = gui.slider_float("Roughness",   roughness,   0.0, 1.0)
+        new_ior         = gui.slider_float("IOR",         ior,         1.0, 3.0)
+        new_diffusivity = gui.slider_float("Diffusivity", diffusivity, 0.0, 1.0)
+        new_emissivity  = gui.slider_float("Emissivity",  emissivity,  0.0, 1.0)
+        gui.text("Radiance")
+        new_rr  = gui.slider_float("Rad R",      rr,          0.0, 5.0)
+        new_rg  = gui.slider_float("Rad G",      rg,          0.0, 5.0)
+        new_rb  = gui.slider_float("Rad B",      rb,          0.0, 5.0)
+
+        changed = (
+            new_cr != cr or new_cg != cg or new_cb != cb
+            or new_alpha != alpha or new_metallic != metallic
+            or new_roughness != roughness or new_ior != ior
+            or new_diffusivity != diffusivity or new_emissivity != emissivity
+            or new_rr != rr or new_rg != rg or new_rb != rb
+        )
+        if changed:
+            obj.material = Material(
+                color       = ti.Vector([new_cr, new_cg, new_cb]),
+                alpha       = new_alpha,
+                metallic    = new_metallic,
+                roughness   = new_roughness,
+                ior         = new_ior,
+                diffusivity = new_diffusivity,
+                emissivity  = new_emissivity,
+                radiance    = ti.Vector([new_rr, new_rg, new_rb]),
+            )
+            r.sync_objects_to_gpu()
+            r._rt_clear()

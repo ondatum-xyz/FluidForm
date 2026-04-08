@@ -7,6 +7,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 ## April 2026
 
 ### Scene Management
+- **Live material editor** — `ControlsWindow` gains a **Material** tab (always visible, after
+  Controls / Slicing / Field).  When an object is Ctrl+Click-selected, the tab displays 12
+  sliders covering all 8 `Material` fields: Color R/G/B, Alpha, Metallic, Roughness, IOR,
+  Diffusivity, Emissivity, and Radiance R/G/B.  Any slider change immediately calls
+  `obj.material = Material(…)`, `sync_objects_to_gpu()`, and `_rt_clear()` so both the
+  raster and RT render paths see the updated material without restarting.  When no object is
+  selected the tab shows "Ctrl+Click to select."  Marked `[x]` in ROADMAP.md.
+
 - **Field.py — influence strength GUI slider** — `SceneRenderer` gains a `field_influence_strength`
   scalar field (default 1.0).  In `evaluate_single_sdf` the sampled field value is multiplied by
   this scalar before being clamped and applied as `thickness_mult` / `type_blend` for TPMS lattices.
