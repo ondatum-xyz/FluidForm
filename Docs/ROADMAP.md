@@ -73,7 +73,7 @@ Effort annotations: S = hours, M = days, L = week+.
 
 ## Scene Management
 
-- **[ ] Live material editor** (S)
+- **[x] Live material editor** (S)
   Sliders in ControlsWindow that write directly to `obj_buffer[i].material` and
   call `sync_objects_to_gpu()`. Straightforward GUI plumbing.
 
