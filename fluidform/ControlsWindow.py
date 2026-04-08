@@ -192,3 +192,7 @@ class ControlsWindow:
             r.enable_field_influence[None] = 1
         else:
             r.enable_field_influence[None] = 0
+
+        strength = float(r.field_influence_strength[None])
+        new_strength = gui.slider_float("Influence Strength", strength, 0.0, 2.0)
+        r.field_influence_strength[None] = new_strength

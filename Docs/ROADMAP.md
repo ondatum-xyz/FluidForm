@@ -77,7 +77,7 @@ Effort annotations: S = hours, M = days, L = week+.
   Sliders in ControlsWindow that write directly to `obj_buffer[i].material` and
   call `sync_objects_to_gpu()`. Straightforward GUI plumbing.
 
-- **[ ] Field.py — expose influence strength in GUI slider** (S)
+- **[x] Field.py — expose influence strength in GUI slider** (S)
   Single slider in ControlsWindow for `PointCloudField` influence weight.
 
 ---
