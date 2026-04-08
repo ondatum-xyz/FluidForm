@@ -4,6 +4,36 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (session close)
+
+### Queue Clear
+
+All items in the priority queue (BUGS.md, TESTING.md sections 1–7, ROADMAP.md S-effort features)
+are complete as of this session.  No actionable S-effort work remains.
+
+**What would logically be next (medium effort, M-items from ROADMAP.md):**
+
+1. **RT mode: dynamic scene support** — Add a `scene_dirty` flag so `sync_objects_to_gpu()`
+   triggers a fast 1–4 spp low-res RT frame for immediate feedback rather than wiping
+   accumulation entirely.  Also needed: per-frame animation path (fixed 4 spp, no reset).
+   This unblocks interactive editing in RT mode.
+
+2. **Adaptive LOD for lattice infills** — Increase effective TPMS period at camera distance
+   so gyroid/Schwarz evaluations are cheaper for far geometry.  `lod_min` partially handles
+   this; a proper version would scale `period` based on ray depth.
+
+3. **Fluid metaball SDF in ray march pipeline** — Wire `FluidSystem.SDF()` into
+   `render_visibility` so fluids render as a smooth SDF surface rather than billboards.
+   Requires a BVH rebuild strategy for dynamic particle counts.
+
+4. **Fluid particle→SDF export** — Freeze a fluid shape to a static SDF field for
+   STL / marching-cubes export (needed for 3D-printable fluid shapes).
+
+5. **STEP / BREP export** — Investigate CadQuery bridge; likely requires marching cubes
+   as an intermediate step.
+
+---
+
 ## April 2026
 
 ### Fluid Simulation
