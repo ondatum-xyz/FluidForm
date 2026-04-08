@@ -13,13 +13,20 @@ class ControlsWindow:
     def __init__(self, renderer):
         self.renderer = renderer
         self.rect = (0.02, 0.02, 0.25, 0.6) # x, y, w, h
-        
+
         self.current_tab = "Controls"
         self.tabs = ["Controls", "Slicing"]
         if self.renderer.has_field:
             self.tabs.append("Field")
         self.tabs.append("Material")
-        
+        if self.renderer.fluid_systems:
+            self.tabs.append("Fluid")
+
+        # Fluid spawn parameters (persistent UI state)
+        self._fluid_spawn_count = 200
+        self._fluid_spawn_height = 5.0
+        self._fluid_spawn_size  = 2.0
+
         self.visible = True
 
     @property
@@ -63,6 +70,8 @@ class ControlsWindow:
                 self._draw_field(w)
             elif self.current_tab == "Material":
                 self._draw_material(w)
+            elif self.current_tab == "Fluid":
+                self._draw_fluid(w)
 
     def _draw_controls(self, gui):
         r = self.renderer
@@ -262,3 +271,36 @@ class ControlsWindow:
             )
             r.sync_objects_to_gpu()
             r._rt_clear()
+
+    def _draw_fluid(self, gui):
+        r = self.renderer
+
+        # --- Physics controls ---
+        gui.text("Physics")
+        r.fluid_paused = gui.checkbox("Paused", r.fluid_paused)
+
+        if r.fluid_paused:
+            if gui.button("Step"):
+                dt = (1.0 / 30.0) * r.fluid_speed
+                for fs in r.fluid_systems:
+                    fs.update(dt)
+
+        new_speed = gui.slider_float("Speed", r.fluid_speed, 0.1, 3.0)
+        r.fluid_speed = new_speed
+
+        gui.text("--------------------------------")
+
+        # --- Spawn controls ---
+        gui.text("Spawn Controls")
+        self._fluid_spawn_count  = gui.slider_int(  "Count",  self._fluid_spawn_count,  50, 1000)
+        self._fluid_spawn_height = gui.slider_float("Height", self._fluid_spawn_height, 1.0, 15.0)
+        self._fluid_spawn_size   = gui.slider_float("Size",   self._fluid_spawn_size,   0.5,  5.0)
+
+        if gui.button("Spawn Particles"):
+            center = ti.Vector([0.0, self._fluid_spawn_height, 0.0])
+            for fs in r.fluid_systems:
+                fs.spawn_cube(self._fluid_spawn_count, center, self._fluid_spawn_size)
+
+        if gui.button("Reset Particles"):
+            for fs in r.fluid_systems:
+                fs.reset()

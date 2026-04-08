@@ -86,6 +86,10 @@ class FluidSystem(GeometryObject):
                         # Restitution 0.3, Friction 0.1
                         self.vel[i] = vt * 0.9 - vn * 0.3
 
+    def reset(self):
+        """Remove all particles from the simulation."""
+        self.num_particles[None] = 0
+
     def update(self, dt, obstacle=None):
         # If no explicit obstacle is passed, fall back to self.obstacle
         obs = obstacle if obstacle is not None else self.obstacle

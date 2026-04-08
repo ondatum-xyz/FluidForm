@@ -7,7 +7,7 @@ Effort annotations: S = hours, M = days, L = week+.
 
 ## Fluid Simulation
 
-- **[ ] Interactive fluid controls in GUI** (S)
+- **[x] Interactive fluid controls in GUI** (S)
   Spawn particles at runtime, reset, pause/step buttons in ControlsWindow.
   Physics is already implemented — this is purely UI wiring.
 

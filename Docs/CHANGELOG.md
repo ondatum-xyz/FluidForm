@@ -6,6 +6,20 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## April 2026
 
+### Fluid Simulation
+- **Interactive fluid controls in GUI** — `ControlsWindow` gains a **Fluid** tab (visible only when
+  at least one `FluidSystem` is present in the scene).  The tab provides:
+  - **Paused** checkbox — pause/resume automatic physics stepping (`fluid_paused`).
+  - **Step** button (shown only when paused) — advances all fluid systems by one physics frame
+    (`dt = 1/30 s × fluid_speed`) without unpausing.
+  - **Speed** slider `[0.1, 3.0]` — writes `fluid_speed` for real-time slow-motion / fast-forward.
+  - **Spawn Controls** — Count `[50, 1000]`, Height `[1.0, 15.0]`, Size `[0.5, 5.0]` sliders
+    followed by a **Spawn Particles** button that calls `fs.spawn_cube(count, [0, height, 0], size)`
+    on every fluid system.
+  - **Reset Particles** button — calls `fs.reset()` on every fluid system (sets `num_particles = 0`).
+  `FluidSystem` gains a `reset()` method that zeroes the particle count.
+  Marked `[x]` in ROADMAP.md.
+
 ### Scene Management
 - **Live material editor** — `ControlsWindow` gains a **Material** tab (always visible, after
   Controls / Slicing / Field).  When an object is Ctrl+Click-selected, the tab displays 12
