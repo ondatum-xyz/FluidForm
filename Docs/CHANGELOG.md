@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## April 2026
 
+### Infrastructure
+- **CI workflow** (`.github/workflows/unit-tests.yml`) — GitHub Actions job that runs the three
+  pure-Python test suites (`test_undo_stack.py`, `test_physics.py`, `test_pipe_network.py`) on
+  every push and pull-request to `main`.  Installs only `numpy` and `scipy` (no Taichi, no GPU
+  required); completes in well under 60 s.  GPU-dependent suites remain local-only given the
+  hardware requirement and 60–180 s JIT compile times.
+  Marked `[x]` in ROADMAP.md.
+
 ### Testing
 - **`Tests/test_sphere_tracer_lod.py` — Section H: Gyroid ring-artifact regression**
   Added `test_gyroid_ring_artifact_close_camera()` (Section H) to the existing LOD diagnostic suite.
