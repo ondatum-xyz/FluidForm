@@ -616,6 +616,8 @@ class Scene:
         self.field_viz_density[None] = 0.2
         self.enable_field_influence = ti.field(dtype=ti.i32, shape=())
         self.enable_field_influence[None] = 1
+        self.field_influence_strength = ti.field(dtype=ti.f32, shape=())
+        self.field_influence_strength[None] = 1.0
 
         # Initialize slices
         for i in range(self.num_slices):
@@ -1704,7 +1706,7 @@ class Scene:
         field_val = 0.0
         if ti.static(self.has_field):
             if self.enable_field_influence[None]:
-                field_val = self.field_obj.sample(p)
+                field_val = self.field_obj.sample(p) * self.field_influence_strength[None]
 
         l_mode         = params.z
         thickness_mult = 1.0

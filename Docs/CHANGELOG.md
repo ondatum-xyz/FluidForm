@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## April 2026
 
+### Scene Management
+- **Field.py — influence strength GUI slider** — `SceneRenderer` gains a `field_influence_strength`
+  scalar field (default 1.0).  In `evaluate_single_sdf` the sampled field value is multiplied by
+  this scalar before being clamped and applied as `thickness_mult` / `type_blend` for TPMS lattices.
+  `ControlsWindow._draw_field()` now renders an **Influence Strength** slider `[0.0, 2.0]` that
+  writes to `field_influence_strength[None]` each frame.  Setting the slider to 0 suppresses all
+  field-driven thickness / blending variation; values above 1.0 amplify the effect.
+  Marked `[x]` in ROADMAP.md.
+
 ### Infrastructure
 - **CI workflow** (`.github/workflows/unit-tests.yml`) — GitHub Actions job that runs the three
   pure-Python test suites (`test_undo_stack.py`, `test_physics.py`, `test_pipe_network.py`) on
