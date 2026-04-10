@@ -209,6 +209,18 @@ class ControlsWindow:
         new_strength = gui.slider_float("Influence Strength", strength, 0.0, 2.0)
         r.field_influence_strength[None] = new_strength
 
+    @staticmethod
+    def _f32_eq(a: float, b: float) -> bool:
+        """Compare two floats with f32 epsilon tolerance.
+
+        Taichi GGUI sliders return values with float32 precision.  Reading
+        material properties from Python gives float64.  A direct ``!=``
+        comparison can return True every frame even when no slider has moved
+        (due to the f32→f64 round-trip), causing a spurious sync_objects_to_gpu
+        call and full BVH rebuild on every render() call.
+        """
+        return abs(a - b) < 1e-6
+
     def _draw_material(self, gui):
         from fluidform.GeometryObject import Material
         r = self.renderer
@@ -251,12 +263,13 @@ class ControlsWindow:
         new_rg  = gui.slider_float("Rad G",      rg,          0.0, 5.0)
         new_rb  = gui.slider_float("Rad B",      rb,          0.0, 5.0)
 
+        eq = self._f32_eq
         changed = (
-            new_cr != cr or new_cg != cg or new_cb != cb
-            or new_alpha != alpha or new_metallic != metallic
-            or new_roughness != roughness or new_ior != ior
-            or new_diffusivity != diffusivity or new_emissivity != emissivity
-            or new_rr != rr or new_rg != rg or new_rb != rb
+            not eq(new_cr, cr) or not eq(new_cg, cg) or not eq(new_cb, cb)
+            or not eq(new_alpha, alpha) or not eq(new_metallic, metallic)
+            or not eq(new_roughness, roughness) or not eq(new_ior, ior)
+            or not eq(new_diffusivity, diffusivity) or not eq(new_emissivity, emissivity)
+            or not eq(new_rr, rr) or not eq(new_rg, rg) or not eq(new_rb, rb)
         )
         if changed:
             obj.material = Material(

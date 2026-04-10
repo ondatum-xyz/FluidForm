@@ -1259,22 +1259,6 @@ class Scene:
             ti.Vector([0.0, 1.0, 0.0]), _math.pi / 4.0, 0.0, pixel_stride,
         )
 
-        # Taichi 1.7 with offline_cache=True compiles all @ti.kernel ASTs when
-        # any kernel first triggers JIT.  Kernels with ti.template() parameters
-        # fail this pass because Taichi cannot iterate over a placeholder Expr.
-        # Force concrete specialisation here with minimal 1×1×1 scratch fields.
-        _grid_f32 = ti.field(ti.f32, shape=(1, 1, 1))
-        _solid    = ti.field(ti.i32, shape=(1, 1, 1))
-        _obj_id   = ti.field(ti.i32, shape=(1, 1, 1))
-        _col_r    = ti.field(ti.f32, shape=(1, 1, 1))
-        _col_g    = ti.field(ti.f32, shape=(1, 1, 1))
-        _col_b    = ti.field(ti.f32, shape=(1, 1, 1))
-        _zero3    = ti.Vector([0.0, 0.0, 0.0])
-        _one3     = ti.Vector([1.0, 1.0, 1.0])
-        self.fill_printability_grid(_grid_f32, _zero3, _one3)
-        self.fill_voxel_grid(_solid, _obj_id, _zero3, _one3)
-        self.fill_voxel_colors(_solid, _obj_id, _col_r, _col_g, _col_b)
-
         t_all = time.time() - t_total
         print(f"[FluidForm] Startup kernels compiled in {t_all:.1f}s total", flush=True)
         print("[FluidForm] Ray Trace kernel will compile on first use.", flush=True)
@@ -3292,9 +3276,10 @@ class Scene:
 
     @ti.kernel
     def fill_printability_grid(self,
-                               out: ti.template(),
+                               out:  ti.template(),
                                gmin: ti.types.vector(3, ti.f32),
-                               cell: ti.types.vector(3, ti.f32)):
+                               cell: ti.types.vector(3, ti.f32),
+                               nx: ti.i32, ny: ti.i32, nz: ti.i32):
         """
         Sample the scene SDF at cell centres into *out* (a 3-D ti.field of f32).
 
@@ -3303,14 +3288,17 @@ class Scene:
 
         Parameters
         ----------
-        out  : ti.field(ti.f32, shape=(N, N, N))
+        out        : ti.field(ti.f32, shape=(N, N, N))
             Output grid — caller allocates with the desired resolution.
-        gmin : vec3
-            World-space position of the (0,0,0) corner of the grid.
-        cell : vec3
-            Cell size in each axis (grid_extent / resolution).
+        gmin       : vec3   — world-space position of the (0,0,0) corner of the grid.
+        cell       : vec3   — cell size in each axis (grid_extent / resolution).
+        nx, ny, nz : int    — grid dimensions (must match out.shape).
+
+        Note: explicit nx/ny/nz are used instead of a struct-for loop so that
+        Taichi can compile this kernel without a concrete field type (Taichi 1.7
+        eager compilation fails on struct-for over a ti.template() placeholder).
         """
-        for i, j, k in out:
+        for i, j, k in ti.ndrange(nx, ny, nz):
             p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
             d, _ = self.scene_sdf_with_id_bvh(p, 0)
             out[i, j, k] = d
@@ -3320,17 +3308,21 @@ class Scene:
                         solid:  ti.template(),
                         obj_id: ti.template(),
                         gmin:   ti.types.vector(3, ti.f32),
-                        cell:   ti.types.vector(3, ti.f32)):
+                        cell:   ti.types.vector(3, ti.f32),
+                        nx: ti.i32, ny: ti.i32, nz: ti.i32):
         """Voxelise the scene: mark solid voxels and record which object owns them.
 
         Parameters
         ----------
-        solid  : ti.field(ti.i32, shape=(N,N,N))  — 1 where SDF < 0 (inside)
-        obj_id : ti.field(ti.i32, shape=(N,N,N))  — object index or -1
-        gmin   : vec3  — world-space corner of grid
-        cell   : vec3  — cell size per axis
+        solid, obj_id : ti.field(ti.i32, shape=(N,N,N))
+        gmin          : vec3  — world-space corner of grid
+        cell          : vec3  — cell size per axis
+        nx, ny, nz    : int   — grid dimensions (must match field shape)
+
+        Note: explicit nx/ny/nz replace the struct-for so Taichi can compile
+        this kernel without a concrete field type (Taichi 1.7 compatibility).
         """
-        for i, j, k in solid:
+        for i, j, k in ti.ndrange(nx, ny, nz):
             p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
             d, oid = self.scene_sdf_with_id_bvh(p, 0)
             if d < 0.0:
@@ -3346,9 +3338,14 @@ class Scene:
                           obj_id:   ti.template(),
                           colors_r: ti.template(),
                           colors_g: ti.template(),
-                          colors_b: ti.template()):
-        """Look up material colour for every solid voxel on the GPU."""
-        for i, j, k in solid:
+                          colors_b: ti.template(),
+                          nx: ti.i32, ny: ti.i32, nz: ti.i32):
+        """Look up material colour for every solid voxel on the GPU.
+
+        Note: explicit nx/ny/nz replace the struct-for so Taichi can compile
+        this kernel without a concrete field type (Taichi 1.7 compatibility).
+        """
+        for i, j, k in ti.ndrange(nx, ny, nz):
             if solid[i, j, k] == 1:
                 oid = obj_id[i, j, k]
                 col = self.obj_buffer[oid].material.color
