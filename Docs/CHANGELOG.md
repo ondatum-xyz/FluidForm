@@ -4,6 +4,26 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (performance fixes)
+
+### Performance Regression Fixes
+
+- **6fps → 60fps (frame-rate regression)** — `_draw_material` used direct `!=` comparison between
+  Taichi GGUI slider values (f32) and Python material floats (f64).  The f32→f64 round-trip made
+  `changed` True every frame even with no slider movement, triggering `sync_objects_to_gpu()` +
+  `_rt_clear()` (GPU kernel zeroing 4 full-resolution accumulation buffers) + `_build_bvh()` on
+  every render tick.  Fixed with `_f32_eq()` static helper (1e-6 epsilon) used for all 12 slider
+  comparisons in `_draw_material`.
+
+- **Compile-time regression** — `precompile()` warmup block forced eager compilation of
+  `fill_voxel_grid` and `fill_printability_grid` (both call `scene_sdf_with_id_bvh`, the most
+  expensive kernel) via 1×1×1 scratch fields.  Fixed by replacing struct-for over `ti.template()`
+  with `ti.ndrange(nx, ny, nz)` with explicit dimension args; Taichi 1.7 can compile without a
+  concrete field type, making the warmup block unnecessary.  Callers (`Voxelizer`, `Printability`)
+  updated to pass explicit dimensions.
+
+---
+
 ## April 2026 (session close)
 
 ### Queue Clear
