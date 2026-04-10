@@ -17,7 +17,7 @@ from .PointCloud import PointCloud
 from .Field import PointCloudField
 from .FluidSystem import FluidSystem
 from .undo_stack import UndoStack
-from fluidform.SceneIO import (
+from .SceneIO import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
 )
@@ -345,7 +345,7 @@ class Camera:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False):
         
         self.res = res
         self.name = name
@@ -523,6 +523,9 @@ class Scene:
         # Variance threshold below which a pixel is considered converged.
         # Lower = more aggressive early-out; higher = fewer pixels skipped.
         self.rt_adaptive_threshold = 0.001
+
+        if rt_enabled:
+            self.set_render_mode(1)
 
         # --- Depth of Field ---
         # focal_distance : world-space distance from camera to the sharp plane.
@@ -1179,6 +1182,20 @@ class Scene:
             # Pre-clear the RT buffers so the first sample is uncontaminated
             self._rt_clear()
 
+    @property
+    def rt_enabled(self) -> bool:
+        """``True`` when the scene is in Ray Trace mode, ``False`` for Standard.
+
+        Setting this property is equivalent to calling ``set_render_mode(1)`` or
+        ``set_render_mode(0)`` — accumulators are reset and RT buffers are cleared
+        automatically.
+        """
+        return self.render_mode[None] == 1
+
+    @rt_enabled.setter
+    def rt_enabled(self, value: bool) -> None:
+        self.set_render_mode(1 if value else 0)
+
     def precompile(self):
         """Triggers compilation of kernels with a loading screen update."""
         active_camera = self.camera
@@ -1241,6 +1258,22 @@ class Scene:
             active_camera.pos, active_camera.target,
             ti.Vector([0.0, 1.0, 0.0]), _math.pi / 4.0, 0.0, pixel_stride,
         )
+
+        # Taichi 1.7 with offline_cache=True compiles all @ti.kernel ASTs when
+        # any kernel first triggers JIT.  Kernels with ti.template() parameters
+        # fail this pass because Taichi cannot iterate over a placeholder Expr.
+        # Force concrete specialisation here with minimal 1×1×1 scratch fields.
+        _grid_f32 = ti.field(ti.f32, shape=(1, 1, 1))
+        _solid    = ti.field(ti.i32, shape=(1, 1, 1))
+        _obj_id   = ti.field(ti.i32, shape=(1, 1, 1))
+        _col_r    = ti.field(ti.f32, shape=(1, 1, 1))
+        _col_g    = ti.field(ti.f32, shape=(1, 1, 1))
+        _col_b    = ti.field(ti.f32, shape=(1, 1, 1))
+        _zero3    = ti.Vector([0.0, 0.0, 0.0])
+        _one3     = ti.Vector([1.0, 1.0, 1.0])
+        self.fill_printability_grid(_grid_f32, _zero3, _one3)
+        self.fill_voxel_grid(_solid, _obj_id, _zero3, _one3)
+        self.fill_voxel_colors(_solid, _obj_id, _col_r, _col_g, _col_b)
 
         t_all = time.time() - t_total
         print(f"[FluidForm] Startup kernels compiled in {t_all:.1f}s total", flush=True)

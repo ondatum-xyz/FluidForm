@@ -52,9 +52,9 @@ torus_3.material = mat.bronze
 # 4. Link — chain-link (rectangular cross-section ring with rounded corners)
 link = Link(
     center=ti.Vector([30.0, 5.0, 0.0]),
-    length=4.0,    # half-length of the straight section
-    ring_r=3.0,    # ring radius
-    tube_r=0.8,    # tube cross-section radius
+    length=4.0,         # half-length of the straight section
+    ring_radius=3.0,    # ring radius
+    tube_radius=0.8,    # tube cross-section radius
 )
 link.material = mat.stainless_steel
 

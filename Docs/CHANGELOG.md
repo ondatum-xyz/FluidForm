@@ -141,6 +141,41 @@ are complete as of this session.  No actionable S-effort work remains.
   Registered as `export` (180 s timeout) in `run_tests.py`.
 
 ### Bug Fixes
+- **`TaichiCompilationError` in `precompile()` on Taichi 1.7 with `offline_cache=True`** —
+  Taichi 1.7 eagerly AST-checks *all* `@ti.kernel` methods when the first kernel triggers JIT.
+  The three `ti.template()` kernels (`fill_printability_grid`, `fill_voxel_grid`,
+  `fill_voxel_colors`) failed because Taichi cannot struct-for-loop over a placeholder `Expr`.
+  Fixed by calling each template kernel with minimal 1×1×1 scratch fields at the end of
+  `precompile()`, giving Taichi the concrete type specialisation it needs to compile and cache them.
+
+### Rendering
+- **`rt_enabled` flag on `Scene`** — `Scene(rt_enabled=True)` starts in Ray Trace mode instead of Standard.
+  Backed by a property that reads/writes `render_mode[None]` directly, so it stays in sync with
+  `set_render_mode()` and the ControlsWindow toggle. Setter delegates to `set_render_mode()` for
+  correct accumulator reset and RT buffer clear. Defaults to `False`; fully backward-compatible.
+
+### Infrastructure
+- **`precompile.py`** — standalone script that warms the Taichi offline cache for ALL kernels
+  (visibility, motion preview, Standard, **and** Ray Trace). Run once after install, Taichi upgrade,
+  or any `@ti.kernel`/`@ti.func` change. Subsequent runs start in milliseconds.
+
+### Technical Debt Cleared
+- **BUG-02** — Removed dead `isinstance(current, ti.lang.matrix.VectorType)` branch in `_restore_state`.
+  The check was always `False`; the `__len__` branch below handled all cases correctly.
+- **BUG-03** — Fixed misleading comment on `r1 = ti.random()` in `render_ssao`.
+  Now correctly describes uniform hemisphere sampling (not cosine-weighted).
+- **BUG-04** — Removed unreachable `if ao_factor < 0.0` clamp in `render_ssao`.
+  `strength ∈ [0,1]` and `occluded/16 ∈ [0,1]` guarantee `ao_factor ≥ 0` always.
+- **BUG-05** — Updated `last_d` comment in `render_visibility` to note that `d` has
+  already been modified by `apply_slicing()` and the build-volume BV clamp before assignment.
+- **TD-01** — `UndoStack` now uses `collections.deque(maxlen=32)` instead of a plain list.
+  Eliminates the manual `pop(0)` eviction and cap logic.
+- **TD-02** — Added `current_index` property to `UndoStack`; `undo()`/`redo()` print
+  statements in `SceneRenderer` now use `current_index` instead of `_undo_stack._index`.
+- **TD-03** — Moved `from fluidform.SceneIO import ...` from inside `_snapshot_state`/`_restore_state`
+  method bodies to module-level imports in `SceneRenderer.py`.
+
+### Bug Fixes
 - **[BUG-01] CSG state now captured in undo snapshots** — `_snapshot_state()` in `SceneRenderer` now records
   `csg_type`, `csg_k`, and a full snapshot of `csg_other` (class, attrs, material), mirroring `SceneIO._serialise_obj()`.
   `_restore_state()` reconstructs `csg_other` via `_make_obj()` and re-applies the CSG operation so the Python-side
