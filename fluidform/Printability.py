@@ -245,7 +245,10 @@ class PrintabilityAnalyser:
             bd = self._build_dir_np.copy()
 
         # Fill the SDF grid via Scene kernel (no Python-level SDF access needed)
-        self._scene.fill_printability_grid(self._sdf, self._gmin_v, self._cell_v)
+        self._scene.fill_printability_grid(
+            self._sdf, self._gmin_v, self._cell_v,
+            self._RES, self._RES, self._RES,
+        )
 
         # Classify surface normals
         self._classify(self._RES, ti.math.vec3(*bd.tolist()), float(self._threshold))

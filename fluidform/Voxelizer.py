@@ -114,10 +114,11 @@ class SceneVoxelizer:
         import time
         t0 = time.time()
 
-        scene.fill_voxel_grid(self._solid, self._obj_id, gmin_v, cell_v)
+        scene.fill_voxel_grid(self._solid, self._obj_id, gmin_v, cell_v, N, N, N)
         scene.fill_voxel_colors(
             self._solid, self._obj_id,
             self._colors_r, self._colors_g, self._colors_b,
+            N, N, N,
         )
         ti.sync()
 
