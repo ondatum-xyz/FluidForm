@@ -621,7 +621,9 @@ class Scene:
         self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
         self.use_sdf_cache[None] = 0
         self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
-        self._auto_grid = True    # Phase 2: auto-enable grid when all objects bakeable
+        self._auto_grid = False   # Analytic SDF is the default render path;
+                                  # grid activates on-demand when RISC operators
+                                  # are called (offset/shell/smoothen/etc.).
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
