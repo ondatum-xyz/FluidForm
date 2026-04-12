@@ -6,6 +6,7 @@ from .GeometryObject import GeometryObject, Material
 class PointCloud(GeometryObject):
     def __init__(self, max_points, center=(0, 0, 0), theme_color=(1, 1, 1), radius=0.1, **kwargs):
         super().__init__(color=theme_color, **kwargs)
+        self.bakeable = False  # mutable point set
         self.max_points = max_points
         self.center = ti.Vector(center)
         self.radius = radius

@@ -705,6 +705,14 @@ class Scene:
             d = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + 0.1
         return d
 
+    @property
+    def has_analytic_objects(self) -> bool:
+        """True when any scene object is non-bakeable (fluids, references,
+        fine-period TPMS, meshes). Phase 2 uses this to decide whether the
+        render inner loop needs the analytic BVH fallback on top of the
+        voxel grid sample."""
+        return any(not getattr(obj, 'bakeable', True) for obj in self.objects)
+
     def sync_objects_to_gpu(self):
         self._bvh_dirty = True
         self.num_objects[None] = min(len(self.objects), self.max_objects)
@@ -1722,6 +1730,29 @@ class Scene:
             dist = ti.sqrt(qx * qx + (qy - b) * (qy - b))
         return dist
 
+    # ──────────────────────────────────────────────────────────────────────
+    # RISC dispatch catalog  (see Docs/ROADMAP.md → RISC Optimisation Overhaul)
+    # ──────────────────────────────────────────────────────────────────────
+    # The four functions below are the canonical SDF call sites used by every
+    # render kernel. Future phases will progressively replace them with a
+    # baked narrow-band voxel sample, until only `bake_scene_to_grid` still
+    # calls `evaluate_primitive`.
+    #
+    #   evaluate_primitive(type_id, p, center, orientation, params)
+    #       Leaf primitive dispatch — the 32-way if/elif that inlines every
+    #       `_sdf_*` body. To be confined to bake-time in Phase 6.
+    #
+    #   evaluate_single_sdf(obj_idx, p)
+    #       One object including its 2-operand CSG. Phase 4 will lift the
+    #       2-operand cap into a flat csg_nodes[] tree.
+    #
+    #   scene_sdf_with_id(p, show_refs)
+    #       O(N) linear scan over obj_buffer. Used as the BVH fallback.
+    #
+    #   scene_sdf_with_id_bvh(p, show_refs)
+    #       Canonical scene query — stack-based BVH traversal, falls through
+    #       to the linear scan when no BVH is built.
+    # ──────────────────────────────────────────────────────────────────────
     @ti.func
     def evaluate_primitive(self, type_id, p, center, orientation, params):
         p_local = self.rotate_vector(p - center, self.quat_inv(orientation))

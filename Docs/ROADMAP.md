@@ -17,24 +17,22 @@ drops ~50–70%; runtime hot loop shrinks to one memory lookup per step; a
 minimal universal operator set (offset / shell / smoothen / boolean /
 filter / query) becomes available on the Python API.
 
-### Phase 1 — Foundation (S)
+### Phase 1 — Foundation (S) ✅
 
-- **[ ] Audit remaining `ti.static` unrolls** (S)
-  Grep for `ti.static` over object lists anywhere in `SceneRenderer.py`.
-  Goal: confirm no kernel compile-cost scales with `len(scene.objects)`.
-  `scene_sdf_with_id` / `get_object_sdf` already data-driven — audit the
-  rest (shadow, SSAO, DOF, RT, voxelizer).
+- **[x] Audit remaining `ti.static` unrolls** (S)
+  Confirmed: only benign `ti.static(self.has_field)` (Python bool gate) and
+  `ti.static(range(3))` remain. No object-count unrolls in any kernel.
 
-- **[ ] Rename the kernel catalog** (S)
-  Formalise the RISC kernel names in `SceneRenderer.py`:
-  `bake_scene_to_grid`, `apply_offset`, `apply_shell`, `apply_gaussian`,
-  `render_visibility`, `render_shading`, `ray_cast`, `closest_point`.
-  No behaviour change — pure rename for discoverability.
+- **[x] RISC dispatch catalog** (S)
+  Added a block comment above `evaluate_primitive` in `SceneRenderer.py`
+  documenting the four canonical SDF call sites and their future trajectory.
+  Names kept stable — `test_shading_compile_perf.py` greps for them.
 
-- **[ ] Add `bakeable` flag on `GeometryObject`** (S)
-  Default `True`; override to `False` in `Infills.*`, `FluidSystem`,
-  `References`. Used by Phase 2 to partition the scene into voxel vs
-  analytic subsets. Zero runtime effect until Phase 2 ships.
+- **[x] Add `bakeable` flag on `GeometryObject`** (S)
+  Default `True`; overridden to `False` in `FluidSystem`, `References`,
+  `MeshObject`, `PointCloud`. `Lattice` uses a `@property` that returns
+  `period >= BAKEABLE_MIN_PERIOD` (2 mm). `has_analytic_objects` property
+  added to `SceneRenderer` for Phase 2.
 
 ### Phase 2 — Voxel bake path becomes primary (M)
 
