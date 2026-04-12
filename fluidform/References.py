@@ -10,6 +10,7 @@ class References(GeometryObject):
     """
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self.bakeable = False  # visual guides, not baked geometry
 
 @ti.data_oriented
 class RefPlane(References):

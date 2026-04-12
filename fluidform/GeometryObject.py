@@ -55,7 +55,15 @@ class GeometryObject:
         )
 
         self.SDF: ti.func
-        
+
+        # RISC overhaul (Phase 1): bakeable=True means this object's analytic
+        # SDF can be sampled into a voxel narrow-band grid at scene-prep time,
+        # so the render inner loop never has to dispatch on its type. Subclasses
+        # that depend on per-frame Python state (fluids, references) or that
+        # have features finer than the bake grid (sub-voxel TPMS) override this
+        # to False and force the analytic BVH fallback.
+        self.bakeable = True
+
         self.csg_type = 0 # 0: None, 1: Union, 2: Subtraction, 3: Intersection
         self.csg_other = None
         self.csg_k = 0.0

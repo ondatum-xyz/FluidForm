@@ -3,11 +3,32 @@ from .GeometryObject import GeometryObject
 
 @ti.data_oriented
 class Lattice(GeometryObject):
+    # TPMS periods finer than this (mm) cannot be resolved by the scene's
+    # narrow-band bake grid, so they fall back to analytic evaluation. Phase 2
+    # may make this resolution-aware once the grid resolution is known here.
+    BAKEABLE_MIN_PERIOD = 2.0
+
     def __init__(self, lattice_type='skeletal', **kwargs):
         super().__init__(**kwargs)
         # lattice_type: 'skeletal' (thickened surface/struts) or 'sheet' (solid volume bounded by surface)
-        self.lattice_type = 1 if lattice_type == 'sheet' else 0 
+        self.lattice_type = 1 if lattice_type == 'sheet' else 0
         self.coord_type = 0 # 0: Cartesian, 1: Cylindrical, 2: Polar
+        # Lattices set `period` in subclass __init__; bakeable is recomputed
+        # on demand from that period (see property below).
+
+    @property
+    def bakeable(self) -> bool:
+        period = getattr(self, 'period', None)
+        if period is None:
+            return True
+        return period >= Lattice.BAKEABLE_MIN_PERIOD
+
+    @bakeable.setter
+    def bakeable(self, value: bool) -> None:
+        # Base GeometryObject.__init__ writes self.bakeable = True before
+        # subclasses set `period`. Swallow that write — the property is the
+        # source of truth for lattices.
+        pass
 
     def set_cartesian(self):
         self.coord_type = 0

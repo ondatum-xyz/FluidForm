@@ -8,10 +8,14 @@ class MeshObject(GeometryObject):
     def __init__(self, mesh_path, grid_res=64, **kwargs):
         material = kwargs.pop('material', None)
         super().__init__(**kwargs)
-        
+        # MeshObject owns its own voxel grid and bypasses evaluate_primitive
+        # via the type_id=-1 fallback. Phase 2 will unify it with the
+        # scene-level narrow-band grid; until then, keep on the analytic path.
+        self.bakeable = False
+
         if material is not None:
             self.material = material
-        
+
         # 1. Load vertices/indices using trimesh
         self.mesh = trimesh.load(mesh_path)
         if isinstance(self.mesh, trimesh.Scene):

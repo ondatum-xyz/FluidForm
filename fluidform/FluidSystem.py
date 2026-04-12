@@ -5,7 +5,8 @@ from .SpatialHash import SpatialHash
 @ti.data_oriented
 class FluidSystem(GeometryObject):
     def __init__(self, max_particles=100000, domain_size=(64,64,64), radius=0.15):
-        super().__init__() 
+        super().__init__()
+        self.bakeable = False  # particle state changes every frame
         # Water-like material
         self.material = Material(
             color=ti.Vector([0.1, 0.6, 0.9]),
