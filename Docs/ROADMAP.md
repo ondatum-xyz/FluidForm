@@ -34,28 +34,25 @@ filter / query) becomes available on the Python API.
   `period >= BAKEABLE_MIN_PERIOD` (2 mm). `has_analytic_objects` property
   added to `SceneRenderer` for Phase 2.
 
-### Phase 2 — Voxel bake path becomes primary (M)
+### Phase 2 — Voxel bake path becomes primary (M) 🔧
 
 - **[ ] Narrow-band sparse `sdf_grid`** (M)
-  Replace dense `ti.field(f32, shape=(128,128,128))` with a `ti.root.pointer`
-  block-sparse tree (8³ blocks). Allocate only near the surface
-  (|d| < ~3 voxels). Target resolution 256³ effective, 512³ feasible.
-  Memory drops from 64 MB dense → ~20 MB typical sparse.
+  Replace dense grid with `ti.root.pointer` block-sparse tree.
+  Currently 256³ dense (64 MB). Sparse needed for 512³+.
 
-- **[ ] Automatic grid invalidation** (S)
-  Extend `_bvh_dirty` → `_grid_dirty`. `sync_objects_to_gpu()` sets both.
-  `render()` rebakes lazily on the first clean frame after dirty.
+- **[x] Automatic grid invalidation** (S)
+  `_grid_dirty` paired with `_bvh_dirty`. `sync_objects_to_gpu()` sets both.
+  `_ensure_grid_clean()` rebakes lazily at the start of `render()`.
 
-- **[ ] Dual-path visibility kernel** (M)
-  `render_visibility` samples `sdf_grid` first; adds analytic BVH layer
-  only when `has_analytic_layer == True` (i.e. scene contains
-  non-bakeable objects). When all objects are bakeable, the inner loop
-  shrinks to `sample_sdf_grid(p)` + step advance — no dispatch, no tree.
+- **[x] Dual-path visibility + auto-enable** (M)
+  `sync_objects_to_gpu` now auto-enables `use_sdf_cache` when all objects
+  are bakeable (`_auto_grid` flag). `has_analytic_layer` GPU field tells
+  kernels whether to keep the BVH path alive. Grid bumped to 256³.
 
-- **[ ] Port RT path tracer to voxel field** (M)
-  `render_raytrace_sample` currently calls `scene_sdf_with_id_bvh` per step.
-  Switch to `sample_sdf_grid` with analytic fallback. Glass/refraction
-  continues to work because the grid stores signed distance, not occupancy.
+- **[x] Port RT path tracer, shadows, and SSAO to voxel field** (M)
+  `render_raytrace_sample` sphere-trace loop, `calc_soft_shadow_optimized`,
+  `calc_hard_shadow_q0`, and SSAO hemisphere test all branch on
+  `use_sdf_cache` → `sample_sdf_grid` with analytic fallback.
 
 - **[ ] Benchmark: voxel vs analytic** (S)
   Add `Tests/bench_risc_voxel_path.py` — runs `ComplexGyroid`,

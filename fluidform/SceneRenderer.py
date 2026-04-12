@@ -614,10 +614,19 @@ class Scene:
             bbox_max = 50.0
         self.slice_sdf_density_nom = 60.0 / bbox_max
         
-        # --- SDF Caching & Spatial Partitioning ---
+        # --- SDF Voxel Grid (RISC Phase 2) ---
+        # The grid caches the scene's SDF so render kernels can replace
+        # per-step analytic dispatch with a single trilinear sample.
+        # `_grid_dirty` tracks staleness; `render()` auto-rebakes lazily.
         self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
         self.use_sdf_cache[None] = 0
-        self.grid_res = ti.Vector([128, 128, 128])
+        self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
+        self._auto_grid = True    # Phase 2: auto-enable grid when all objects bakeable
+        # GPU-side flag: 1 when the scene contains non-bakeable objects that
+        # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
+        self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
+        self.has_analytic_layer[None] = 0
+        self.grid_res = (256, 256, 256)
         self.sdf_grid = ti.field(dtype=ti.f32, shape=self.grid_res)
         
         # --- Volumetric Field Visualization ---
@@ -650,35 +659,53 @@ class Scene:
 
     @ti.kernel
     def bake_sdf_grid(self):
+        """Bake scene SDF into the voxel grid. Called lazily by render()
+        when `_grid_dirty` is set and `use_sdf_cache` is enabled."""
+        res_f = ti.Vector([float(self.sdf_grid.shape[0]),
+                           float(self.sdf_grid.shape[1]),
+                           float(self.sdf_grid.shape[2])])
         for I in ti.grouped(self.sdf_grid):
-            uvw = ti.cast(I, ti.f32) / (ti.cast(self.grid_res, ti.f32) - 1.0)
+            uvw = ti.cast(I, ti.f32) / (res_f - 1.0)
             pos = self.grid_bounds_min + uvw * self.grid_size
             dist, _ = self.scene_sdf_with_id_bvh(pos, 0)
             self.sdf_grid[I] = dist
 
+    def _ensure_grid_clean(self):
+        """Rebake the SDF grid if stale. Called at the start of render()."""
+        if self._grid_dirty and self.use_sdf_cache[None]:
+            self._build_bvh()          # grid samples via BVH, so ensure that's fresh
+            self.bake_sdf_grid()
+            self._grid_dirty = False
+
     @ti.func
     def _safe_grid_fetch(self, idx):
         val = 100.0
-        if (idx >= 0).all() and (idx < self.grid_res).all():
+        if (idx.x >= 0 and idx.y >= 0 and idx.z >= 0 and
+            idx.x < self.sdf_grid.shape[0] and
+            idx.y < self.sdf_grid.shape[1] and
+            idx.z < self.sdf_grid.shape[2]):
             val = self.sdf_grid[idx]
         return val
 
     @ti.func
     def sample_sdf_grid(self, p):
         d = 0.0
-        # Check bounds with small margin
-        if (p.x >= self.grid_bounds_min.x and p.x <= self.grid_bounds_max.x and 
-            p.y >= self.grid_bounds_min.y and p.y <= self.grid_bounds_max.y and 
+        # Check bounds
+        if (p.x >= self.grid_bounds_min.x and p.x <= self.grid_bounds_max.x and
+            p.y >= self.grid_bounds_min.y and p.y <= self.grid_bounds_max.y and
             p.z >= self.grid_bounds_min.z and p.z <= self.grid_bounds_max.z):
-            
+
+            res_f = ti.Vector([float(self.sdf_grid.shape[0]),
+                               float(self.sdf_grid.shape[1]),
+                               float(self.sdf_grid.shape[2])])
             uvw = (p - self.grid_bounds_min) / self.grid_size
-            grid_pos = uvw * (ti.cast(self.grid_res, ti.f32) - 1.0)
-            
+            grid_pos = uvw * (res_f - 1.0)
+
             base = ti.floor(grid_pos)
             frac = grid_pos - base
-            frac = frac * frac * (3.0 - 2.0 * frac) # Smoothstep for C1 continuity
+            frac = frac * frac * (3.0 - 2.0 * frac)  # Smoothstep for C1 continuity
             base_i = ti.cast(base, ti.i32)
-            
+
             c000 = self._safe_grid_fetch(base_i)
             c100 = self._safe_grid_fetch(base_i + ti.Vector([1, 0, 0]))
             c010 = self._safe_grid_fetch(base_i + ti.Vector([0, 1, 0]))
@@ -687,15 +714,15 @@ class Scene:
             c101 = self._safe_grid_fetch(base_i + ti.Vector([1, 0, 1]))
             c011 = self._safe_grid_fetch(base_i + ti.Vector([0, 1, 1]))
             c111 = self._safe_grid_fetch(base_i + ti.Vector([1, 1, 1]))
-            
+
             c00 = ti.math.mix(c000, c100, frac.x)
             c10 = ti.math.mix(c010, c110, frac.x)
             c01 = ti.math.mix(c001, c101, frac.x)
             c11 = ti.math.mix(c011, c111, frac.x)
-            
+
             c0 = ti.math.mix(c00, c10, frac.y)
             c1 = ti.math.mix(c01, c11, frac.y)
-            
+
             d = ti.math.mix(c0, c1, frac.z)
         else:
             # Distance to bounding box
@@ -715,6 +742,7 @@ class Scene:
 
     def sync_objects_to_gpu(self):
         self._bvh_dirty = True
+        self._grid_dirty = True
         self.num_objects[None] = min(len(self.objects), self.max_objects)
         for i in range(self.num_objects[None]):
             obj = self.objects[i]
@@ -945,6 +973,19 @@ class Scene:
                 # Default or fallback
                 self.obj_buffer[i].type_id = -1
                 self.obj_buffer[i].params = ti.Vector([0.0, 0.0, 0.0, 0.0])
+
+        # RISC Phase 2: auto-manage the voxel grid cache.
+        # When all objects are bakeable, auto-enable the grid so the render
+        # inner loop uses trilinear samples instead of analytic dispatch.
+        # When non-bakeable objects exist, disable auto-grid and set the
+        # analytic layer flag so kernels know to keep the BVH path alive.
+        has_analytic = self.has_analytic_objects
+        self.has_analytic_layer[None] = 1 if has_analytic else 0
+        if self._auto_grid:
+            if has_analytic:
+                self.use_sdf_cache[None] = 0
+            else:
+                self.use_sdf_cache[None] = 1
 
     def _prepare_point_clouds(self):
         if not self.point_clouds:
@@ -2702,7 +2743,12 @@ class Scene:
             if t >= t_max: break
             if res < 0.001: break  # Fully occluded — early exit
             if i >= 16 and quality <= 1: break  # Quality-scaled step limit
-            d, _ = self.scene_sdf_with_id_bvh(ro + rd * t, show_refs)
+            p_shadow = ro + rd * t
+            d = 0.0
+            if self.use_sdf_cache[None]:
+                d = self.sample_sdf_grid(p_shadow)
+            else:
+                d, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
             if d < 0.001:
                 res = 0.0
                 break
@@ -2724,7 +2770,12 @@ class Scene:
         t = t_min
         for i in range(12):
             if t >= t_max: break
-            d, _ = self.scene_sdf_with_id_bvh(ro + rd * t, show_refs)
+            p_shadow = ro + rd * t
+            d = 0.0
+            if self.use_sdf_cache[None]:
+                d = self.sample_sdf_grid(p_shadow)
+            else:
+                d, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
             if d < 0.001:
                 result = 0.0
                 break
@@ -2998,13 +3049,20 @@ class Scene:
 
                 hit_id = -1
                 for step in range(256):
-                    p_t    = ro + rd * d_total
-                    d, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
-                    d      = self.apply_slicing(d, p_t)
+                    p_t = ro + rd * d_total
+                    d   = 0.0
+                    obj = -1
+                    if self.use_sdf_cache[None]:
+                        d = self.sample_sdf_grid(p_t)
+                    else:
+                        d, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
+                    d = self.apply_slicing(d, p_t)
                     # Use |d| as hit condition so sphere tracing works correctly
                     # inside glass (d < 0). Without this, the ray immediately
                     # re-hits the entry surface every step inside the medium.
                     if ti.abs(d) < 0.001:
+                        if self.use_sdf_cache[None]:
+                            _, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
                         hit_id = obj
                         break
                     # |d| as step ensures forward progress even inside glass.
@@ -3268,7 +3326,12 @@ class Scene:
                 # World-space sample direction (dot with n = r1 >= 0 → upper hemi)
                 s_dir = sxz * ti.cos(phi) * tan_v + r1 * n + sxz * ti.sin(phi) * bit_v
                 # Evaluate scene SDF at the sample point.
-                d, _ = self.scene_sdf_with_id_bvh(p_off + s_dir * radius, show_refs)
+                p_ao = p_off + s_dir * radius
+                d = 0.0
+                if self.use_sdf_cache[None]:
+                    d = self.sample_sdf_grid(p_ao)
+                else:
+                    d, _ = self.scene_sdf_with_id_bvh(p_ao, show_refs)
                 if d < 0.0:
                     occluded += 1.0
 
@@ -3477,6 +3540,8 @@ class Scene:
 
         # Rebuild BVH if objects changed since last frame (no-op when clean)
         self._build_bvh()
+        # Rebake SDF grid if stale and cache is active (no-op when clean or off)
+        self._ensure_grid_clean()
 
         if not self.is_initialized:
             self.show_loading("Initializing Renderer...")
