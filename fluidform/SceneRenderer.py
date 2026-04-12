@@ -732,6 +732,350 @@ class Scene:
             d = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + 0.1
         return d
 
+    # ──────────────────────────────────────────────────────────────────────
+    # RISC voxel operators  (Phase 3)
+    # ──────────────────────────────────────────────────────────────────────
+    # All operators require a baked grid (`_ensure_grid_clean()` is called
+    # automatically). Each mutates `sdf_grid` in-place via a scratch copy
+    # where needed (filters, booleans). The Python API methods ensure the
+    # grid is clean before operating and mark it NOT dirty afterwards
+    # (the grid IS the source of truth post-op).
+
+    def _require_grid(self):
+        """Ensure the grid is baked and cache is active."""
+        if not self.use_sdf_cache[None]:
+            self.use_sdf_cache[None] = 1
+            self._grid_dirty = True
+        self._ensure_grid_clean()
+
+    # --- Offset / Shell / Smoothen / Fillet ---
+
+    @ti.kernel
+    def _grid_offset(self, amount: ti.f32):
+        """Shift the isosurface by `amount` mm. Positive = grow, negative = shrink."""
+        for I in ti.grouped(self.sdf_grid):
+            self.sdf_grid[I] -= amount
+
+    def offset(self, mm: float):
+        """Grow (positive) or shrink (negative) the baked surface by `mm`."""
+        self._require_grid()
+        self._grid_offset(mm)
+        return self
+
+    def shell(self, thickness: float):
+        """Hollow the geometry to a wall of `thickness` mm."""
+        self._require_grid()
+        self._grid_shell(thickness)
+        return self
+
+    @ti.kernel
+    def _grid_shell(self, thickness: ti.f32):
+        half_t = thickness * 0.5
+        for I in ti.grouped(self.sdf_grid):
+            self.sdf_grid[I] = ti.abs(self.sdf_grid[I]) - half_t
+
+    def smoothen(self, mm: float):
+        """Remove features smaller than `mm` via double-offset (PicoGK pattern).
+        Positive mm rounds convex features; negative rounds concave."""
+        self._require_grid()
+        self._grid_offset(mm)
+        self._grid_offset(-mm)
+        return self
+
+    def fillet(self, radius: float):
+        """Round convex edges via triple-offset: -r, +2r, -r."""
+        self._require_grid()
+        self._grid_offset(-radius)
+        self._grid_offset(2.0 * radius)
+        self._grid_offset(-radius)
+        return self
+
+    def double_offset(self, mm: float):
+        """Alias for smoothen — PicoGK naming."""
+        return self.smoothen(mm)
+
+    def triple_offset(self, r: float):
+        """Alias for fillet — PicoGK naming."""
+        return self.fillet(r)
+
+    # --- Boolean operations (field-level) ---
+
+    def bool_add(self, other: 'Scene'):
+        """Union: keep the closer surface from either scene's grid."""
+        self._require_grid()
+        other._require_grid()
+        self._grid_bool_min(other.sdf_grid)
+        return self
+
+    def bool_subtract(self, other: 'Scene'):
+        """Subtraction: carve `other` from `self`."""
+        self._require_grid()
+        other._require_grid()
+        self._grid_bool_subtract(other.sdf_grid)
+        return self
+
+    def bool_intersect(self, other: 'Scene'):
+        """Intersection: keep only the overlap region."""
+        self._require_grid()
+        other._require_grid()
+        self._grid_bool_max(other.sdf_grid)
+        return self
+
+    @ti.kernel
+    def _grid_bool_min(self, other_grid: ti.template()):
+        """Union: min(self, other)."""
+        for I in ti.grouped(self.sdf_grid):
+            self.sdf_grid[I] = ti.min(self.sdf_grid[I], other_grid[I])
+
+    @ti.kernel
+    def _grid_bool_subtract(self, other_grid: ti.template()):
+        """Subtraction: max(self, -other)."""
+        for I in ti.grouped(self.sdf_grid):
+            self.sdf_grid[I] = ti.max(self.sdf_grid[I], -other_grid[I])
+
+    @ti.kernel
+    def _grid_bool_max(self, other_grid: ti.template()):
+        """Intersection: max(self, other)."""
+        for I in ti.grouped(self.sdf_grid):
+            self.sdf_grid[I] = ti.max(self.sdf_grid[I], other_grid[I])
+
+    # --- Spatial filters (Gaussian, Mean, Median) ---
+
+    def gaussian(self, sigma: float = 1.0):
+        """3D Gaussian blur (separable) on the SDF grid.
+        `sigma` is in voxels (not mm). Kernel radius = ceil(3*sigma)."""
+        self._require_grid()
+        r = int(max(1, round(3.0 * sigma)))
+        # Build 1D kernel weights
+        import math
+        weights = [math.exp(-0.5 * (x / sigma) ** 2) for x in range(-r, r + 1)]
+        s = sum(weights)
+        weights = [w / s for w in weights]
+        kernel_field = ti.field(dtype=ti.f32, shape=len(weights))
+        for k, w in enumerate(weights):
+            kernel_field[k] = w
+
+        # Separable: blur along each axis in turn using a scratch grid
+        scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
+        for axis in range(3):
+            self._gaussian_pass(scratch, kernel_field, r, axis)
+            self._copy_grid(scratch)
+        return self
+
+    @ti.kernel
+    def _gaussian_pass(self, dst: ti.template(), kernel: ti.template(),
+                       radius: ti.i32, axis: ti.i32):
+        for I in ti.grouped(self.sdf_grid):
+            acc = 0.0
+            for k in range(-radius, radius + 1):
+                idx = I
+                if axis == 0:   idx = ti.Vector([I[0] + k, I[1], I[2]])
+                elif axis == 1: idx = ti.Vector([I[0], I[1] + k, I[2]])
+                else:           idx = ti.Vector([I[0], I[1], I[2] + k])
+                val = self._safe_grid_fetch(idx)
+                acc += val * kernel[k + radius]
+            dst[I] = acc
+
+    @ti.kernel
+    def _copy_grid(self, src: ti.template()):
+        for I in ti.grouped(self.sdf_grid):
+            self.sdf_grid[I] = src[I]
+
+    def mean(self, radius: int = 1):
+        """3D box-average filter. `radius` is in voxels."""
+        self._require_grid()
+        scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
+        self._mean_filter(scratch, radius)
+        self._copy_grid(scratch)
+        return self
+
+    @ti.kernel
+    def _mean_filter(self, dst: ti.template(), r: ti.i32):
+        for I in ti.grouped(self.sdf_grid):
+            acc = 0.0
+            count = 0.0
+            for di in range(-r, r + 1):
+                for dj in range(-r, r + 1):
+                    for dk in range(-r, r + 1):
+                        idx = ti.Vector([I[0] + di, I[1] + dj, I[2] + dk])
+                        acc += self._safe_grid_fetch(idx)
+                        count += 1.0
+            dst[I] = acc / count
+
+    def median(self, radius: int = 1):
+        """3D median filter. `radius` is in voxels. Small radii only (1-2)
+        due to O(n³) kernel per voxel."""
+        self._require_grid()
+        scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
+        self._median_filter(scratch, radius)
+        self._copy_grid(scratch)
+        return self
+
+    @ti.kernel
+    def _median_filter(self, dst: ti.template(), r: ti.i32):
+        for I in ti.grouped(self.sdf_grid):
+            # For small kernels, insertion-sort into a fixed-size buffer.
+            # Max window: radius=2 → 5³=125 elements. Use 125 as compile-time max.
+            buf = ti.Vector([0.0] * 125)
+            n = 0
+            for di in range(-r, r + 1):
+                for dj in range(-r, r + 1):
+                    for dk in range(-r, r + 1):
+                        idx = ti.Vector([I[0] + di, I[1] + dj, I[2] + dk])
+                        val = self._safe_grid_fetch(idx)
+                        # Insertion sort
+                        pos = n
+                        while pos > 0 and buf[pos - 1] > val:
+                            buf[pos] = buf[pos - 1]
+                            pos -= 1
+                        buf[pos] = val
+                        n += 1
+            dst[I] = buf[n // 2]
+
+    # ──────────────────────────────────────────────────────────────────────
+    # RISC query API  (Phase 5)
+    # ──────────────────────────────────────────────────────────────────────
+    # Public Python methods backed by the voxel grid (when available) or
+    # the analytic BVH fallback. Return plain Python values (not Taichi
+    # fields) so they're easy to use in scripts and tools.
+
+    def ray_cast(self, origin, direction, max_dist: float = 5000.0):
+        """Cast a ray into the scene and return (hit, point, normal, obj_id).
+
+        Parameters
+        ----------
+        origin    : 3-tuple or ti.Vector — ray origin in world space.
+        direction : 3-tuple or ti.Vector — ray direction (will be normalised).
+        max_dist  : float — maximum travel distance.
+
+        Returns
+        -------
+        dict with keys:
+          hit    : bool  — True if a surface was reached.
+          point  : tuple — (x, y, z) hit position.
+          normal : tuple — (nx, ny, nz) surface normal at hit.
+          obj_id : int   — index into self.objects (-1 if miss).
+          depth  : float — distance from origin to hit.
+        """
+        self._build_bvh()
+        self._ensure_grid_clean()
+        o = ti.Vector([float(origin[0]), float(origin[1]), float(origin[2])])
+        d = ti.Vector([float(direction[0]), float(direction[1]), float(direction[2])]).normalized()
+        result = ti.Vector.field(3, dtype=ti.f32, shape=3)  # [hit_point, normal, (obj_id, depth, hit)]
+        self._ray_cast_kernel(o, d, max_dist, result)
+        hp = result[0].to_numpy()
+        n  = result[1].to_numpy()
+        meta = result[2].to_numpy()
+        hit = meta[2] > 0.5
+        return {
+            'hit': hit,
+            'point': tuple(hp) if hit else None,
+            'normal': tuple(n) if hit else None,
+            'obj_id': int(meta[0]) if hit else -1,
+            'depth': float(meta[1]),
+        }
+
+    @ti.kernel
+    def _ray_cast_kernel(self, ro: ti.math.vec3, rd: ti.math.vec3,
+                         max_dist: ti.f32, result: ti.template()):
+        t = 0.005
+        hit_id = -1
+        for step in range(256):
+            p = ro + rd * t
+            d = 0.0
+            obj = -1
+            if self.use_sdf_cache[None]:
+                d = self.sample_sdf_grid(p)
+            else:
+                d, obj = self.scene_sdf_with_id_bvh(p, 0)
+            if ti.abs(d) < 0.001:
+                if self.use_sdf_cache[None]:
+                    _, obj = self.scene_sdf_with_id_bvh(p, 0)
+                hit_id = obj
+                break
+            t += ti.max(ti.abs(d), 0.001)
+            if t > max_dist:
+                break
+        hit = 1.0 if hit_id >= 0 else 0.0
+        p_hit = ro + rd * t
+        # Compute normal at hit
+        n = ti.Vector([0.0, 1.0, 0.0])
+        if hit_id >= 0:
+            n = self.get_normal_optimized(p_hit, hit_id)
+        result[0] = p_hit
+        result[1] = n
+        result[2] = ti.Vector([float(hit_id), t, hit])
+
+    def closest_point(self, point):
+        """Find the closest surface point to `point`.
+
+        Parameters
+        ----------
+        point : 3-tuple or ti.Vector — query position in world space.
+
+        Returns
+        -------
+        dict with keys:
+          point  : tuple — (x, y, z) closest surface point.
+          normal : tuple — (nx, ny, nz) surface normal at that point.
+          dist   : float — signed distance from query to surface.
+          obj_id : int   — index into self.objects.
+        """
+        self._build_bvh()
+        self._ensure_grid_clean()
+        p = ti.Vector([float(point[0]), float(point[1]), float(point[2])])
+        result = ti.Vector.field(3, dtype=ti.f32, shape=3)  # [closest_pt, normal, (obj_id, dist, 0)]
+        self._closest_point_kernel(p, result)
+        cp = result[0].to_numpy()
+        n  = result[1].to_numpy()
+        meta = result[2].to_numpy()
+        return {
+            'point': tuple(cp),
+            'normal': tuple(n),
+            'dist': float(meta[1]),
+            'obj_id': int(meta[0]),
+        }
+
+    @ti.kernel
+    def _closest_point_kernel(self, p: ti.math.vec3, result: ti.template()):
+        d, obj_id = self.scene_sdf_with_id_bvh(p, 0)
+        n = ti.Vector([0.0, 1.0, 0.0])
+        if obj_id >= 0:
+            n = self.get_normal_optimized(p, obj_id)
+        # Project from p along -n by distance d to reach surface
+        cp = p - n * d
+        result[0] = cp
+        result[1] = n
+        result[2] = ti.Vector([float(obj_id), d, 0.0])
+
+    def surface_normal(self, point):
+        """Compute the surface normal at `point`.
+
+        Parameters
+        ----------
+        point : 3-tuple or ti.Vector — position in world space (ideally on
+                or near a surface).
+
+        Returns
+        -------
+        tuple — (nx, ny, nz) normalised surface normal.
+        """
+        self._build_bvh()
+        p = ti.Vector([float(point[0]), float(point[1]), float(point[2])])
+        result = ti.Vector.field(3, dtype=ti.f32, shape=2)  # [normal, (obj_id, 0, 0)]
+        self._surface_normal_kernel(p, result)
+        n = result[0].to_numpy()
+        return tuple(n)
+
+    @ti.kernel
+    def _surface_normal_kernel(self, p: ti.math.vec3, result: ti.template()):
+        _, obj_id = self.scene_sdf_with_id_bvh(p, 0)
+        n = ti.Vector([0.0, 1.0, 0.0])
+        if obj_id >= 0:
+            n = self.get_normal_optimized(p, obj_id)
+        result[0] = n
+        result[1] = ti.Vector([float(obj_id), 0.0, 0.0])
+
     @property
     def has_analytic_objects(self) -> bool:
         """True when any scene object is non-bakeable (fluids, references,
