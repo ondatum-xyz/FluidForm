@@ -345,7 +345,7 @@ class Camera:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False):
         
         self.res = res
         self.name = name
@@ -364,6 +364,10 @@ class Scene:
         self.has_field = field is not None
         
         self.headless = headless
+        # When True, Ctrl+Click object picking and the Material editor tab are
+        # available.  Disabled by default to avoid any per-frame overhead from
+        # highlight rendering and to keep the UI minimal for programmatic use.
+        self.material_selection = material_selection
         if not self.headless:
             self.window = ti.ui.Window(name, res=res, vsync=False)
             self.canvas = self.window.get_canvas()
@@ -445,10 +449,14 @@ class Scene:
         self._undo_stack = UndoStack(max_depth=32)
         self.push_undo_state()  # seed the stack with the initial scene state
 
-        # Bind the UI check callback and the object-picker callback.
-        # pick_object_at() is called by Camera.update() on Ctrl+click.
+        # Bind the UI-overlap check unconditionally (needed by pan/orbit to avoid
+        # camera moves while the cursor is over the controls panel).
+        # The object-picker callback is only wired when material_selection=True;
+        # leaving it None disables Ctrl+Click picking entirely, which avoids any
+        # per-frame highlight-overlay cost on scenes where editing is not needed.
         self.camera.mouse_over_ui_callback = self.is_mouse_over_ui
-        self.camera.pick_callback          = self.pick_object_at
+        if self.material_selection:
+            self.camera.pick_callback = self.pick_object_at
             
         # --- Themes Setup ---
         self.themes = themes

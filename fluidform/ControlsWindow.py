@@ -18,7 +18,10 @@ class ControlsWindow:
         self.tabs = ["Controls", "Slicing"]
         if self.renderer.has_field:
             self.tabs.append("Field")
-        self.tabs.append("Material")
+        # Material editor tab is opt-in: requires material_selection=True on the
+        # Scene so that the object picker is also active (tab is useless without it).
+        if getattr(self.renderer, "material_selection", False):
+            self.tabs.append("Material")
         if self.renderer.fluid_systems:
             self.tabs.append("Fluid")
 
