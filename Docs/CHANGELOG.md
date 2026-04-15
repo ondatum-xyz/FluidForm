@@ -4,6 +4,38 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (RISC Phase 11 — Fluid Metaball SDF in Render Pipeline)
+
+### RISC Phase 11 — FluidSystem wired into analytic SDF path
+
+`FluidSystem` objects were previously invisible to the renderer — `type_id = -1`
+caused `evaluate_primitive` to return `1e10` (no-op hit).  Phase 11 routes all
+fluid systems through `type_id = 32` and a real metaball SDF evaluation.
+
+**Key changes:**
+
+- `sync_objects_to_gpu()` — added `FluidSystem` branch: `type_id = 32`,
+  `params.x = fluid_idx` (index into `self.fluid_systems`), `params.y = radius`.
+
+- `evaluate_primitive()` — `type_id == 32` handler unrolls `self.fluid_systems`
+  via `ti.static(range(...))` and dispatches `fluid.SDF(p)` for the matching
+  index.  The SDF is evaluated in world space (particle positions are absolute).
+
+- `_build_bvh()` — `FluidSystem` AABB computed from live `pos` data padded by
+  `radius + 0.35` (smooth-union influence reach).  Empty-particle fallback uses
+  a 1³ placeholder so the BVH node always exists.
+
+- `render()` — sets `_bvh_dirty = True` after each fluid physics step so the
+  particle-cloud AABB is recomputed every frame.  Existing `_build_bvh()` call
+  at the top of `render()` then rebuilds with fresh positions.
+
+- Tests: `Tests/test_fluid_sdf.py` Section H (H1–H5). Registered in
+  `run_tests.py` as the `fluid_sdf` suite.
+
+ROADMAP Phase 11 ✅.
+
+---
+
 ## April 2026 (RISC Phase 10 — Adaptive LOD for Lattice Infills)
 
 ### RISC Phase 10 — Adaptive LOD period scaling

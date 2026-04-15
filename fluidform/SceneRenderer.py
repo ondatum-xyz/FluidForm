@@ -1485,6 +1485,13 @@ class Scene:
             elif name == 'Vesica':
                 self.obj_buffer[i].type_id = 28
                 self.obj_buffer[i].params = ti.Vector([float(obj.r), float(obj.d), 0.0, 0.0])
+            elif name == 'FluidSystem':
+                # Phase 11: Fluid metaball SDF — type_id 32.
+                # params.x = index into self.fluid_systems (for ti.static unroll dispatch)
+                # params.y = particle radius (informational; AABB inflation reference)
+                fluid_idx = self.fluid_systems.index(obj)
+                self.obj_buffer[i].type_id = 32
+                self.obj_buffer[i].params = ti.Vector([float(fluid_idx), float(obj.radius), 0.0, 0.0])
             else:
                 # Default or fallback
                 self.obj_buffer[i].type_id = -1
@@ -1543,6 +1550,27 @@ class Scene:
 
         obj_aabbs = []
         for i, obj in enumerate(self.objects):
+            # Phase 11: FluidSystem AABB from live particle positions.
+            if isinstance(obj, FluidSystem):
+                n = int(obj.num_particles[None])
+                # metaball smooth-union reach ≈ radius + smoothing k (0.35)
+                inflate = float(obj.radius) + 0.35
+                if n > 0:
+                    import numpy as np
+                    pos_np = obj.pos.to_numpy()[:n]
+                    pmin = pos_np.min(axis=0) - inflate
+                    pmax = pos_np.max(axis=0) + inflate
+                    obj_aabbs.append({
+                        'min': ti.Vector([float(pmin[0]), float(pmin[1]), float(pmin[2])]),
+                        'max': ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])]),
+                        'id': i,
+                    })
+                else:
+                    # No particles yet — small placeholder so the BVH node exists
+                    obj_aabbs.append({'min': ti.Vector([-1.0, -1.0, -1.0]),
+                                      'max': ti.Vector([1.0, 1.0, 1.0]), 'id': i})
+                continue
+
             # Ensure we use consistent bounding logic
             c = _to_vec3(getattr(obj, 'center', [0.0, 0.0, 0.0]))
             if hasattr(obj, 'bounds'):
@@ -2412,6 +2440,18 @@ class Scene:
             dist = self._sdf_splitp(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 31:
             dist = self._sdf_gyroidshell(p_local, lod_params, thickness_mult)
+        elif type_id == 32:
+            # Phase 11: Fluid metaball SDF.
+            # Particle positions are in world space, so query with the original
+            # world-space point p (not p_local, which would subtract the fluid
+            # center — kept at [0,0,0] so they are equal, but explicit is safer).
+            # params.x holds the fluid system index stored at sync time.
+            # ti.static unrolls the loop at compile time so each branch is a
+            # direct method call with no runtime overhead.
+            if ti.static(len(self.fluid_systems) > 0):
+                for fi in ti.static(range(len(self.fluid_systems))):
+                    if int(params.x) == fi:
+                        dist = self.fluid_systems[fi].SDF(p)
 
         return dist
 
@@ -4080,6 +4120,9 @@ class Scene:
             physics_dt = min(dt, 1.0 / 30.0) * self.fluid_speed
             for fs in self.fluid_systems:
                 fs.update(physics_dt)
+            # Phase 11: particle positions changed — BVH AABBs must be rebuilt
+            # next frame so the fluid AABB tracks the new particle cloud.
+            self._bvh_dirty = True
 
         render_mode    = self.render_mode[None]
         camera_moving  = active_camera.is_moving or active_camera.is_over_ui

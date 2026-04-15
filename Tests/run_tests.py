@@ -175,6 +175,12 @@ SUITES: list[dict] = [
         "desc":    "PipeNetworkBuilder: segment geometry, joint placement, orientation quaternions, error paths",
         "timeout": 60,
     },
+    {
+        "name":    "fluid_sdf",
+        "file":    "test_fluid_sdf.py",
+        "desc":    "Phase 11 fluid SDF: type_id assignment, metaball SDF sign, BVH AABB tracking, per-frame dirty flag, visibility hit",
+        "timeout": 180,
+    },
 ]
 
 # ---------------------------------------------------------------------------

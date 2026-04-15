@@ -228,32 +228,33 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   Non-bakeable Gyroid (period=3 mm) in a bounding box; prints LOD scale table;
   live LOD controls in-window.
 
-### Phase 11 — Fluid Metaball SDF in Render Pipeline (M)
+### Phase 11 — Fluid Metaball SDF in Render Pipeline (M) ✅
 
-> **Status: Planned.** `FluidSystem.SDF()` exists (spatial-hash metaball field)
-> but is not wired into `render_visibility` or the RT path.
+> **Status: Complete.**  `FluidSystem.SDF()` is wired into the analytic
+> `has_analytic_layer` render path via `type_id = 32`.  Per-frame BVH
+> AABB tracking and spatial-hash rebuild are handled automatically.
 
-- **[ ] Wire `FluidSystem.SDF` into `has_analytic_layer` path** (M)
-  `FluidSystem` is already `bakeable=False`. The `has_analytic_layer` kernel path
-  calls `scene_sdf_with_id_bvh` which evaluates `evaluate_single_sdf` for all
-  non-bakeable objects. Currently `FluidSystem` has `type_id = -1` which returns
-  `dist = 1e10` — a no-op hit. Replace this with a call to the metaball spatial
-  hash: `dist = fluid.eval_metaball_sdf(p)`. The spatial hash is rebuilt each
-  frame (particle positions change) before `sync_objects_to_gpu`.
+- **[x] Wire `FluidSystem.SDF` into `has_analytic_layer` path** (M)
+  `type_id = 32` assigned in `sync_objects_to_gpu()`.  `params.x` stores
+  the fluid system index so `evaluate_primitive` can dispatch via a
+  `ti.static` unroll over `self.fluid_systems`.  The `type_id == -1`
+  fallback no longer applies to `FluidSystem`.
 
-- **[ ] Per-frame spatial-hash rebuild** (S)
-  `FluidSystem.update()` already steps particles. Add `fs.rebuild_sdf_hash()`
-  called at the top of `Scene.render()` after fluid update, before `_build_bvh()`.
-  The hash has O(N_particles) build time and O(1) query time per ray step.
+- **[x] Per-frame spatial-hash rebuild** (S)
+  `FluidSystem.update()` already calls `self.grid.build(...)` on each
+  physics step.  `Scene.render()` calls `fs.update(physics_dt)` every
+  frame; the hash is therefore always current before the render kernels run.
 
-- **[ ] BVH AABB for FluidSystem** (S)
-  Compute a tight AABB over all active particles (padded by metaball radius).
-  Include this AABB in the BVH so the broad-phase BVH prunes ray-fluid tests when
-  the ray is far from any particle.
+- **[x] BVH AABB for FluidSystem** (S)
+  `_build_bvh()` detects `FluidSystem` instances and computes a tight
+  world-space AABB from live `pos` data padded by `radius + 0.35`
+  (smooth-union reach).  `render()` sets `_bvh_dirty = True` after each
+  fluid update so the AABB is rebuilt every frame.
 
-- **[ ] Test** (S)
-  `Tests/test_fluid_sdf.py` — render a sphere dropped into a pool; verify
-  `vis_id[cx, cy]` identifies the fluid object (not `-1`) at the fluid surface.
+- **[x] Test** (S)
+  `Tests/test_fluid_sdf.py` — five tests (H1–H5): type_id assignment,
+  SDF sign at particle centre, AABB coverage, per-frame dirty flag, and
+  visibility-pass fluid hit detection.  Registered in `run_tests.py`.
 
 ### Phase 12 — Fluid Particle → SDF Export (M)
 
