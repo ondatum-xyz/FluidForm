@@ -564,6 +564,26 @@ class Scene:
         self.ssao_radius   = 0.3
         self.ssao_strength = 0.8
 
+        # --- Phase 10: Adaptive LOD for lattice infills ---
+        # When a ray has traveled > lod_near world units from the camera, the
+        # effective TPMS period is coarsened:
+        #   p_eff = period × (1 + lod_factor × max(d_total - lod_near, 0) / lod_far)
+        # This lets the sphere tracer take larger steps through fine lattices at
+        # distance, where channels are sub-pixel and full resolution is wasted.
+        # lod_enabled : master switch (default on).
+        # lod_factor  : scale of the period increase — 0.5 doubles the period at
+        #               d_total = lod_near + lod_far (50+50 = 100 mm by default).
+        # lod_near    : onset distance in world units (default 5 mm).
+        # lod_far     : distance over which the full lod_factor is applied (default 50 mm).
+        self.lod_enabled = ti.field(dtype=ti.i32, shape=())
+        self.lod_enabled[None] = 1
+        self.lod_factor  = ti.field(dtype=ti.f32, shape=())
+        self.lod_factor[None]  = 0.5
+        self.lod_near    = ti.field(dtype=ti.f32, shape=())
+        self.lod_near[None]    = 5.0
+        self.lod_far     = ti.field(dtype=ti.f32, shape=())
+        self.lod_far[None]     = 50.0
+
         # Initialize background color vector for kernel
         if self.background_color is not None:
             self.active_theme_bg = ti.Vector(self.background_color)
@@ -712,7 +732,7 @@ class Scene:
         for bi, bj, bk in ti.ndrange(n_blocks, n_blocks, n_blocks):
             uvw = (ti.Vector([float(bi), float(bj), float(bk)]) + 0.5) / res_f
             pos = self.grid_bounds_min + uvw * self.grid_size
-            dist, _ = self.scene_sdf_with_id_bvh(pos, 0)
+            dist, _ = self.scene_sdf_with_id_bvh(pos, 0, 0.0)
             self.sdf_coarse[bi, bj, bk] = dist
 
     @ti.kernel
@@ -735,7 +755,7 @@ class Scene:
             if ti.abs(self.sdf_coarse[bi, bj, bk]) < narrow_band:
                 uvw = ti.Vector([float(i), float(j), float(k)]) / (res_f - 1.0)
                 pos = self.grid_bounds_min + uvw * self.grid_size
-                dist, _ = self.scene_sdf_with_id_bvh(pos, 0)
+                dist, _ = self.scene_sdf_with_id_bvh(pos, 0, 0.0)
                 self.sdf_grid[i, j, k] = dist
 
     def bake_sdf_grid(self):
@@ -1136,10 +1156,10 @@ class Scene:
             # when non-bakeable objects (refs/meshes) are present.
             d = self.sample_sdf_grid(p)
             if self.has_analytic_layer[None]:
-                d_a, _ = self.scene_sdf_with_id_bvh(p, 0)
+                d_a, _ = self.scene_sdf_with_id_bvh(p, 0, t)   # LOD at current march distance
                 d = ti.min(d, d_a)
             if ti.abs(d) < 0.001:
-                _, hit_id = self.scene_sdf_with_id_bvh(p, 0)
+                _, hit_id = self.scene_sdf_with_id_bvh(p, 0, t)
                 break
             t += ti.max(ti.abs(d), 0.001)
             if t > max_dist:
@@ -1186,7 +1206,7 @@ class Scene:
 
     @ti.kernel
     def _closest_point_kernel(self, p: ti.math.vec3, result: ti.template()):
-        d, obj_id = self.scene_sdf_with_id_bvh(p, 0)
+        d, obj_id = self.scene_sdf_with_id_bvh(p, 0, 0.0)
         n = ti.Vector([0.0, 1.0, 0.0])
         if obj_id >= 0:
             n = self.get_normal_optimized(p, obj_id)
@@ -1217,7 +1237,7 @@ class Scene:
 
     @ti.kernel
     def _surface_normal_kernel(self, p: ti.math.vec3, result: ti.template()):
-        _, obj_id = self.scene_sdf_with_id_bvh(p, 0)
+        _, obj_id = self.scene_sdf_with_id_bvh(p, 0, 0.0)
         n = ti.Vector([0.0, 1.0, 0.0])
         if obj_id >= 0:
             n = self.get_normal_optimized(p, obj_id)
@@ -2289,7 +2309,14 @@ class Scene:
     #       to the linear scan when no BVH is built.
     # ──────────────────────────────────────────────────────────────────────
     @ti.func
-    def evaluate_primitive(self, type_id, p, center, orientation, params):
+    def evaluate_primitive(self, type_id, p, center, orientation, params, d_total: ti.f32):
+        """Evaluate the signed-distance function for a single primitive.
+
+        d_total : total ray distance from the camera to the query point.
+                  Pass 0.0 to disable adaptive LOD (baking, shadow rays, normals).
+                  Phase 10: non-zero d_total coarsens the effective period of TPMS
+                  lattice types proportionally to camera distance.
+        """
         p_local = self.rotate_vector(p - center, self.quat_inv(orientation))
         dist    = 1e10
 
@@ -2312,6 +2339,17 @@ class Scene:
             if ti.static(self.has_field) and self.enable_field_influence[None]:
                 thickness_mult = ti.math.clamp(field_val, 0.1, 2.0)
 
+        # --- Phase 10: Adaptive LOD period scaling for TPMS lattices ---
+        # Compute a coarser effective period at camera distance so the sphere
+        # tracer can take larger steps through sub-pixel lattice channels.
+        # The convention d_total == 0 disables LOD (baking, secondary rays).
+        period_lod = params.x
+        if self.lod_enabled[None] and d_total > 0.0:
+            ramp = ti.max(d_total - self.lod_near[None], 0.0) / ti.max(self.lod_far[None], 1e-4)
+            period_lod = params.x * (1.0 + self.lod_factor[None] * ramp)
+        # lod_params has the coarsened period in .x; .y/.z/.w unchanged.
+        lod_params = ti.Vector([period_lod, params.y, params.z, params.w])
+
         if type_id == 0:
             dist = self._sdf_box(p_local, params)
         elif type_id == 1:
@@ -2319,17 +2357,17 @@ class Scene:
         elif type_id == 2:
             dist = self._sdf_cylinder(p_local, params)
         elif type_id == 3:
-            dist = self._sdf_gyroid(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_gyroid(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 4:
-            dist = self._sdf_schwarzp(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_schwarzp(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 5:
-            dist = self._sdf_schwarzd(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_schwarzd(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 6:
-            dist = self._sdf_gridlattice(p_local, params, thickness_mult, l_mode)
+            dist = self._sdf_gridlattice(p_local, lod_params, thickness_mult, l_mode)
         elif type_id == 7:
-            dist = self._sdf_lidinoid(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_lidinoid(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 8:
-            dist = self._sdf_neovius(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_neovius(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 14:
             dist = self._sdf_pipe(p_local, params)
         elif type_id == 10:
@@ -2369,21 +2407,21 @@ class Scene:
         elif type_id == 28:
             dist = self._sdf_vesica(p_local, params)
         elif type_id == 29:
-            dist = self._sdf_fischerkoch(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_fischerkoch(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 30:
-            dist = self._sdf_splitp(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_splitp(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 31:
-            dist = self._sdf_gyroidshell(p_local, params, thickness_mult)
+            dist = self._sdf_gyroidshell(p_local, lod_params, thickness_mult)
 
         return dist
 
     @ti.func
-    def evaluate_single_sdf(self, obj_idx, p):
+    def evaluate_single_sdf(self, obj_idx, p, d_total: ti.f32):
         obj = self.obj_buffer[obj_idx]
-        d1 = self.evaluate_primitive(obj.type_id, p, obj.center, obj.orientation, obj.params)
-        
+        d1 = self.evaluate_primitive(obj.type_id, p, obj.center, obj.orientation, obj.params, d_total)
+
         if obj.csg_mode != 0:
-            d2 = self.evaluate_primitive(obj.aux_type_id, p, obj.aux_center, obj.aux_orientation, obj.aux_params)
+            d2 = self.evaluate_primitive(obj.aux_type_id, p, obj.aux_center, obj.aux_orientation, obj.aux_params, d_total)
             k = obj.csg_k
             if obj.csg_mode == 1: # Union
                 h = ti.math.clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0) if k > 0 else 0.0
@@ -2404,22 +2442,23 @@ class Scene:
         return d1
 
     @ti.func
-    def get_object_sdf(self, obj_idx: ti.i32, p: ti.math.vec3):
+    def get_object_sdf(self, obj_idx: ti.i32, p: ti.math.vec3, d_total: ti.f32):
         # Runtime dispatch via obj_buffer — eliminates ti.static unroll over N objects.
-        return self.evaluate_single_sdf(obj_idx, p)
+        # d_total: pass 0.0 to disable Phase 10 LOD (normals, baking, shadow rays).
+        return self.evaluate_single_sdf(obj_idx, p, d_total)
 
     @ti.func
     def get_object_material(self, obj_idx: ti.i32, p: ti.math.vec3):
         return self.obj_buffer[obj_idx].material
 
     @ti.func
-    def scene_sdf_with_id(self, p, show_refs: ti.i32):
+    def scene_sdf_with_id(self, p, show_refs: ti.i32, d_total: ti.f32):
         """Linear scan using runtime obj_buffer dispatch — no ti.static unrolling."""
         min_dist  = 1e10
         target_id = -1
         for i in range(self.num_objects[None]):
             if show_refs or self.obj_buffer[i].is_ref == 0:
-                d = self.evaluate_single_sdf(i, p)
+                d = self.evaluate_single_sdf(i, p, d_total)
                 if d < min_dist:
                     min_dist  = d
                     target_id = i
@@ -2455,10 +2494,11 @@ class Scene:
         p2 = p + ti.Vector([k[2,0], k[2,1], k[2,2]]) * h
         p3 = p + ti.Vector([k[3,0], k[3,1], k[3,2]]) * h
 
-        d0 = self.apply_slicing(self.get_object_sdf(obj_idx, p0), p0)
-        d1 = self.apply_slicing(self.get_object_sdf(obj_idx, p1), p1)
-        d2 = self.apply_slicing(self.get_object_sdf(obj_idx, p2), p2)
-        d3 = self.apply_slicing(self.get_object_sdf(obj_idx, p3), p3)
+        # d_total=0.0: normals always use full-resolution SDF regardless of LOD.
+        d0 = self.apply_slicing(self.get_object_sdf(obj_idx, p0, 0.0), p0)
+        d1 = self.apply_slicing(self.get_object_sdf(obj_idx, p1, 0.0), p1)
+        d2 = self.apply_slicing(self.get_object_sdf(obj_idx, p2, 0.0), p2)
+        d3 = self.apply_slicing(self.get_object_sdf(obj_idx, p3, 0.0), p3)
         
         n = ti.Vector([k[0,0], k[0,1], k[0,2]]) * d0 + \
             ti.Vector([k[1,0], k[1,1], k[1,2]]) * d1 + \
@@ -2476,17 +2516,20 @@ class Scene:
         return ti.sqrt(dx * dx + dy * dy + dz * dz)
 
     @ti.func
-    def scene_sdf_with_id_bvh(self, p: ti.math.vec3, show_refs: ti.i32):
-        """
-        BVH-accelerated SDF evaluation using stack-based iterative traversal.
+    def scene_sdf_with_id_bvh(self, p: ti.math.vec3, show_refs: ti.i32, d_total: ti.f32):
+        """BVH-accelerated SDF evaluation — stack-based iterative traversal.
+
         Reduces SDF evaluations from O(N) to O(log N) for well-separated objects.
         Falls back to linear scan when BVH is not built.
+
+        d_total : total ray distance from camera; forwarded to evaluate_primitive
+                  for Phase 10 adaptive LOD.  Pass 0.0 to disable LOD.
         """
         min_dist = 1e10
         target_id = -1
 
         if self.num_bvh_nodes == 0:
-            min_dist, target_id = self.scene_sdf_with_id(p, show_refs)
+            min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total)
         else:
             # Fixed-size stack (depth 16 handles up to 2^15 objects; max_objects=128 needs ~7)
             stack = ti.Vector([0] * 16, dt=ti.i32)
@@ -2511,7 +2554,7 @@ class Scene:
                     # Leaf node: evaluate this object's full SDF
                     obj = self.obj_buffer[node.obj_id]
                     if show_refs or obj.is_ref == 0:
-                        d = self.get_object_sdf(node.obj_id, p)
+                        d = self.get_object_sdf(node.obj_id, p, d_total)
                         if d < min_dist:
                             min_dist = d
                             target_id = node.obj_id
@@ -2666,7 +2709,7 @@ class Scene:
                         d = self.sample_sdf_grid(p)
                         obj_id = -1
                         if self.has_analytic_layer[None]:
-                            d_a, obj_id = self.scene_sdf_with_id_bvh(p, show_refs)
+                            d_a, obj_id = self.scene_sdf_with_id_bvh(p, show_refs, d_total)
                             d = ti.min(d, d_a)
                         d = self.apply_slicing(d, p)
 
@@ -2705,8 +2748,8 @@ class Scene:
                         #   driven rather than camera-distance-driven).
                         hit_eps = ti.min(last_d * 0.5, 0.001)
                         if d < hit_eps:
-                            # Always resolve object ID via BVH at hit time.
-                            _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs)
+                            # Always resolve object ID via BVH at hit time (LOD=0: exact ID).
+                            _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
                             break
 
                         # Store d for the next step's epsilon calculation.
@@ -2926,12 +2969,12 @@ class Scene:
                             d_out      = self.sample_sdf_grid(p_out)
                             obj_id_out = -1
                             if self.has_analytic_layer[None]:
-                                d_out_a, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
+                                d_out_a, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs, 0.0)
                                 d_out = ti.min(d_out, d_out_a)
                             d_out = self.apply_slicing(d_out, p_out)
 
                             if d_out < 0.001:
-                                _, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
+                                _, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs, 0.0)
                                 hit_behind = True
                                 mat_out    = self.get_object_material(obj_id_out, p_out)
                                 n_out      = self.get_normal_optimized(p_out, obj_id_out)
@@ -3019,12 +3062,12 @@ class Scene:
                                 d_ref      = self.sample_sdf_grid(p_ref)
                                 obj_id_ref = -1
                                 if self.has_analytic_layer[None]:
-                                    d_ref_a, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
+                                    d_ref_a, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs, 0.0)
                                     d_ref = ti.min(d_ref, d_ref_a)
                                 d_ref = self.apply_slicing(d_ref, p_ref)
 
                                 if ti.abs(d_ref) < 0.001:
-                                    _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
+                                    _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs, 0.0)
                                     mat_ref = self.get_object_material(obj_id_ref, p_ref)
 
                                     if quality == 2 and mat_ref.alpha < 0.99:
@@ -3179,7 +3222,7 @@ class Scene:
                                     col = ti.math.mix(c_mid, c_high, t_val - 1.0)
                                 alpha = 0.8
                         if rendered_field == 0 and (self.slices[slice_hit_idx].visuals & 2) != 0:
-                            sdf_val, _ = self.scene_sdf_with_id_bvh(p, show_refs)
+                            sdf_val, _ = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
                             dist = sdf_val * slice_sdf_density
                             line_dist = ti.abs(dist - ti.floor(dist + 0.5))
                             is_line = 1.0 - ti.math.smoothstep(0.0, 0.1, line_dist)
@@ -3229,7 +3272,7 @@ class Scene:
             p_shadow = ro + rd * t
             d = self.sample_sdf_grid(p_shadow)
             if self.has_analytic_layer[None]:
-                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
+                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs, 0.0)
                 d = ti.min(d, d_a)
             if d < 0.001:
                 res = 0.0
@@ -3255,7 +3298,7 @@ class Scene:
             p_shadow = ro + rd * t
             d = self.sample_sdf_grid(p_shadow)
             if self.has_analytic_layer[None]:
-                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
+                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs, 0.0)
                 d = ti.min(d, d_a)
             if d < 0.001:
                 result = 0.0
@@ -3534,14 +3577,14 @@ class Scene:
                     d   = self.sample_sdf_grid(p_t)
                     obj = -1
                     if self.has_analytic_layer[None]:
-                        d_a, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
+                        d_a, obj = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
                         d = ti.min(d, d_a)
                     d = self.apply_slicing(d, p_t)
                     # Use |d| as hit condition so sphere tracing works correctly
                     # inside glass (d < 0). Without this, the ray immediately
                     # re-hits the entry surface every step inside the medium.
                     if ti.abs(d) < 0.001:
-                        _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs)
+                        _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
                         break
                     # |d| as step ensures forward progress even inside glass.
                     # No LOD acceleration — it causes banding on complex geometry.
@@ -3807,7 +3850,7 @@ class Scene:
                 p_ao = p_off + s_dir * radius
                 d = self.sample_sdf_grid(p_ao)
                 if self.has_analytic_layer[None]:
-                    d_a, _ = self.scene_sdf_with_id_bvh(p_ao, show_refs)
+                    d_a, _ = self.scene_sdf_with_id_bvh(p_ao, show_refs, 0.0)
                     d = ti.min(d, d_a)
                 if d < 0.0:
                     occluded += 1.0
@@ -3879,7 +3922,7 @@ class Scene:
         """
         for i, j, k in ti.ndrange(nx, ny, nz):
             p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
-            d, _ = self.scene_sdf_with_id_bvh(p, 0)
+            d, _ = self.scene_sdf_with_id_bvh(p, 0, 0.0)
             out[i, j, k] = d
 
     @ti.kernel
@@ -3903,7 +3946,7 @@ class Scene:
         """
         for i, j, k in ti.ndrange(nx, ny, nz):
             p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
-            d, oid = self.scene_sdf_with_id_bvh(p, 0)
+            d, oid = self.scene_sdf_with_id_bvh(p, 0, 0.0)
             if d < 0.0:
                 solid[i, j, k]  = 1
                 obj_id[i, j, k] = oid

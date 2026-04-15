@@ -4,9 +4,12 @@ from .GeometryObject import GeometryObject
 @ti.data_oriented
 class Lattice(GeometryObject):
     # TPMS periods finer than this (mm) cannot be resolved by the scene's
-    # narrow-band bake grid, so they fall back to analytic evaluation. Phase 2
-    # may make this resolution-aware once the grid resolution is known here.
-    BAKEABLE_MIN_PERIOD = 2.0
+    # narrow-band bake grid, so they fall back to analytic evaluation.
+    # Phase 10: raised from 2.0 → 4.0 mm.  With adaptive LOD the effective
+    # baked period at grid scale is period × lod_factor, so a 4 mm lattice
+    # contributes period×0.5 = 2 mm minimum detail — still above the grid
+    # voxel size for a 256³ / 100 mm build volume (~0.4 mm/voxel).
+    BAKEABLE_MIN_PERIOD = 4.0
 
     def __init__(self, lattice_type='skeletal', **kwargs):
         super().__init__(**kwargs)

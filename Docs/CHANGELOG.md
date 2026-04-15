@@ -4,6 +4,46 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (RISC Phase 10 — Adaptive LOD for Lattice Infills)
+
+### RISC Phase 10 — Adaptive LOD period scaling
+
+Fine TPMS lattices (period < 4 mm) render via the analytic BVH path (non-bakeable
+after the Phase 10 threshold increase). At camera distances beyond `lod_near`,
+sub-pixel lattice channels waste sphere-march steps on detail the renderer cannot
+resolve. Phase 10 coarsens the effective period proportionally to `d_total` so the
+tracer takes larger steps at distance.
+
+**Formula** (in `evaluate_primitive`, lattice type IDs 3–8 and 29–31):
+```
+p_eff = period × (1 + lod_factor × max(d_total − lod_near, 0) / lod_far)
+lod_params = [p_eff, params.y, params.z, params.w]
+```
+With defaults (factor=0.5, near=5 mm, far=50 mm), the effective period is 1.5×
+at 55 mm and 2.0× at 105 mm from the camera.
+
+**Key changes:**
+
+- `d_total: ti.f32` threaded through the five-function SDF call chain
+  (`scene_sdf_with_id_bvh → get_object_sdf → evaluate_single_sdf → evaluate_primitive`).
+  Convention: `0.0` = no LOD (baking, shadow/AO/secondary rays, API kernels);
+  positive value = live primary march with LOD active.
+
+- Four Taichi scalar fields in `SceneRenderer.__init__`: `lod_enabled`, `lod_factor`,
+  `lod_near`, `lod_far`.
+
+- `BAKEABLE_MIN_PERIOD` raised 2 mm → 4 mm in `Infills.py`. Lattices with
+  period ∈ [2, 4) mm that were previously baked now use the analytic LOD path.
+
+- `ControlsWindow`: "Lattice LOD" group in the Controls tab with checkbox and
+  Factor/Near/Far sliders.
+
+- Tests: `test_sphere_tracer_lod.py` Section G (G1–G5). Example: `Examples/example_lod.py`.
+
+ROADMAP Phase 10 ✅.
+
+---
+
 ## April 2026 (RISC Phase 9 — Narrow-Band Sparse SDF Grid)
 
 ### RISC Phase 9 — Narrow-Band Sparse SDF Grid
