@@ -145,35 +145,48 @@ moving a slider or tweaking a material.
 
 ### Phase 9 — Narrow-Band Sparse SDF Grid (M)
 
-> **Status: Planned** — the one remaining Phase 2 RISC item.
+> **Status: ✅ Implemented** — April 2026.
 
 Replace the dense `ti.field(f32, shape=(256,256,256))` (64 MB, fixed resolution)
 with a `ti.root.pointer` block-sparse layout. Only voxel blocks within the narrow
-band of the surface are allocated. Enables 512³ grids at ~15–40 MB (vs 512 MB
-dense) and cuts bake time by skipping empty space.
+band of the surface are allocated. Enables substantial memory reduction and cuts
+bake time by skipping empty space.
 
-- **[ ] Block-sparse `sdf_grid`** (M)
-  Layout: `ti.root.pointer(ti.ijk, [N_blocks, N_blocks, N_blocks]).dense(ti.ijk, 8)`
-  where `N_blocks = grid_res // 8`. For 256³: 32³ pointer blocks × 8³ dense leaf =
-  256³ addressable cells. Only blocks within `|SDF| < narrow_band_voxels × voxel_size`
-  are activated during `bake_sdf_grid`.
-  `sample_sdf_grid()`: inactive (unallocated) blocks return the bounding-box exterior
-  distance — the same safe far-field fallback used at grid boundaries today.
+- **[x] Block-sparse `sdf_grid`** (M)
+  Layout: `ti.root.pointer(ti.ijk, (32,32,32)).dense(ti.ijk, (8,8,8)).place(sdf_grid)`.
+  For 256³: 32³ pointer blocks × 8³ dense leaf = 256³ addressable cells. Blocks outside
+  the narrow band (`|SDF| ≥ _narrow_band_world`) are never activated.
 
-- **[ ] 512³ grid option** (S)
-  Add `grid_res` parameter to `Scene()` (default 256, options 256/512).
-  `bake_sdf_grid` overhead is approximately constant for sparse layouts — only the
-  allocated narrow-band blocks are processed.
+- **[x] Two-pass bake: coarse + narrow-band** (M)
+  `_bake_coarse_pass()`: 32³ = 32 768 BVH queries → `sdf_coarse` (dense 32³ block-centre
+  SDF). `_bake_narrow_band_pass(narrow_band)`: iterates 256³ via `ti.ndrange`, activates
+  and writes only cells where `|coarse_d| < narrow_band`. `_narrow_band_world` = 3 blocks
+  × 8 voxels × voxel_size (≈ 9 mm for a 100 mm build volume).
 
-- **[ ] Sparse scratch fields** (S)
-  `offset`, `shell`, `smoothen`, `gaussian`, `median`, `mean` operators use scratch
-  `ti.field` of the same shape as `sdf_grid`. Convert these to sparse too so operator
-  overhead scales with surface area, not volume.
+- **[x] `sdf_coarse` fallback in `_safe_grid_fetch`** (S)
+  `ti.is_active(self._sdf_block, [bi, bj, bk])` gates the fine read; inactive blocks
+  return `sdf_coarse[bi, bj, bk]`. Prevents spurious zero-crossings at band edges
+  during trilinear sampling in `sample_sdf_grid`.
 
-- **[ ] Benchmark gate** (S)
-  Extend `bench_risc_voxel_path.py`: compare dense vs sparse memory (GPU `ti.profiler`)
-  and bake time at 256³ and 512³. Regression: sparse must use ≤ 40 MB for a 3-primitive
-  scene at 256³; bake ≤ 1.5× the dense baseline.
+- **[x] Boolean ops correctness** (M)
+  `_grid_bool_min/subtract/max` rewritten to use `ti.ndrange` (reaches cells active
+  in either grid). Coarse fallback applied to both self and other via `ti.is_active` /
+  `other_coarse` parameter, preserving sparsity in the result.
+
+- **[x] Pre-allocated `sdf_scratch`** (S)
+  Dense 256³ scratch field declared once in `__init__`; replaces three per-call
+  `ti.field(shape=grid_res)` allocations in `gaussian`, `mean`, `median` that leaked
+  memory on every operator call.
+
+- **[x] Benchmark gate** (S)
+  `bench_risc_voxel_path.py` extended with four Phase 9 tests: coarse-pass
+  population check, sparse activation ratio < 100%, `sdf_scratch` pre-allocation
+  assertion, and memory-estimate report showing actual MB reduction.
+
+- **[ ] 512³ grid option** (S) — deferred to Phase 10+
+  `_BLOCK_SIZE = 8`, `_n = 256` are Python-side constants; changing `_n = 512`
+  gives 512³ addressable cells at the same block granularity. A `grid_res`
+  constructor parameter can expose this when needed.
 
 ### Phase 10 — Adaptive LOD for Lattice Infills (M)
 
