@@ -621,9 +621,8 @@ class Scene:
         self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
         self.use_sdf_cache[None] = 0
         self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
-        self._auto_grid = False   # Analytic SDF is the default render path;
-                                  # grid activates on-demand when RISC operators
-                                  # are called (offset/shell/smoothen/etc.).
+        # Phase 6: grid is now the primary render path; _auto_grid is unused.
+        self._auto_grid = False   # retained for API compat; no longer consulted.
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
@@ -673,7 +672,12 @@ class Scene:
             self.sdf_grid[I] = dist
 
     def _ensure_grid_clean(self):
-        """Rebake the SDF grid if stale. Called at the start of render()."""
+        """Rebake the SDF grid if stale. Called at the start of render().
+
+        Phase 6: use_sdf_cache is set to 1 whenever the scene contains bakeable
+        objects (see sync_objects_to_gpu), so this guard is equivalent to
+        "scene has bakeable objects".  Pure analytic scenes skip the bake.
+        """
         if self._grid_dirty and self.use_sdf_cache[None]:
             self._build_bvh()          # grid samples via BVH, so ensure that's fresh
             self.bake_sdf_grid()
@@ -984,16 +988,14 @@ class Scene:
         hit_id = -1
         for step in range(256):
             p = ro + rd * t
-            d = 0.0
-            obj = -1
-            if self.use_sdf_cache[None]:
-                d = self.sample_sdf_grid(p)
-            else:
-                d, obj = self.scene_sdf_with_id_bvh(p, 0)
+            # Phase 6: grid is the primary SDF source; BVH supplements only
+            # when non-bakeable objects (refs/meshes) are present.
+            d = self.sample_sdf_grid(p)
+            if self.has_analytic_layer[None]:
+                d_a, _ = self.scene_sdf_with_id_bvh(p, 0)
+                d = ti.min(d, d_a)
             if ti.abs(d) < 0.001:
-                if self.use_sdf_cache[None]:
-                    _, obj = self.scene_sdf_with_id_bvh(p, 0)
-                hit_id = obj
+                _, hit_id = self.scene_sdf_with_id_bvh(p, 0)
                 break
             t += ti.max(ti.abs(d), 0.001)
             if t > max_dist:
@@ -1320,18 +1322,16 @@ class Scene:
                 self.obj_buffer[i].type_id = -1
                 self.obj_buffer[i].params = ti.Vector([0.0, 0.0, 0.0, 0.0])
 
-        # RISC Phase 2: auto-manage the voxel grid cache.
-        # When all objects are bakeable, auto-enable the grid so the render
-        # inner loop uses trilinear samples instead of analytic dispatch.
-        # When non-bakeable objects exist, disable auto-grid and set the
-        # analytic layer flag so kernels know to keep the BVH path alive.
+        # RISC Phase 6: grid is the primary render path for all scenes that
+        # contain at least one bakeable object.  has_analytic_layer tells render
+        # kernels whether to supplement the grid sample with the analytic BVH
+        # (needed when non-bakeable refs/meshes/fluids are present).
+        # Scenes composed entirely of non-bakeable objects (edge case) keep
+        # use_sdf_cache=0 so _ensure_grid_clean skips the unnecessary bake.
         has_analytic = self.has_analytic_objects
         self.has_analytic_layer[None] = 1 if has_analytic else 0
-        if self._auto_grid:
-            if has_analytic:
-                self.use_sdf_cache[None] = 0
-            else:
-                self.use_sdf_cache[None] = 1
+        has_bakeable = any(getattr(obj, 'bakeable', True) for obj in self.objects)
+        self.use_sdf_cache[None] = 1 if has_bakeable else 0
 
     def _prepare_point_clouds(self):
         if not self.point_clouds:
@@ -2514,12 +2514,12 @@ class Scene:
                 if t_enter <= t_exit:
                     for step in range(max_steps):
                         p = ro + rd * d_total
-                        d = 0.0
+                        # Phase 6: unconditional grid sample; BVH only for analytic layer.
+                        d = self.sample_sdf_grid(p)
                         obj_id = -1
-                        if self.use_sdf_cache[None]:
-                            d = self.sample_sdf_grid(p)
-                        else:
-                            d, obj_id = self.scene_sdf_with_id_bvh(p, show_refs)
+                        if self.has_analytic_layer[None]:
+                            d_a, obj_id = self.scene_sdf_with_id_bvh(p, show_refs)
+                            d = ti.min(d, d_a)
                         d = self.apply_slicing(d, p)
 
                         # oob_mode == 0 (Clip): exclude geometry outside the build volume.
@@ -2557,10 +2557,8 @@ class Scene:
                         #   driven rather than camera-distance-driven).
                         hit_eps = ti.min(last_d * 0.5, 0.001)
                         if d < hit_eps:
-                            if self.use_sdf_cache[None]:
-                                _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs)
-                            else:
-                                hit_id = obj_id
+                            # Always resolve object ID via BVH at hit time.
+                            _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs)
                             break
 
                         # Store d for the next step's epsilon calculation.
@@ -2752,13 +2750,8 @@ class Scene:
                         for step_in in range(glass_steps):
                             p_curr = p_in + rd_in * t_in
                             # Inner march only needs to know when the ray exits the glass
-                            # object — use its SDF directly instead of a full BVH traversal.
-                            # This removes O(log N) AABB checks per step.
-                            d_in = 0.0
-                            if self.use_sdf_cache[None]:
-                                d_in = self.sample_sdf_grid(p_curr)
-                            else:
-                                d_in = self.get_object_sdf(hit_id, p_curr)
+                            # object — grid sample is sufficient (bakeable glass is in grid).
+                            d_in = self.sample_sdf_grid(p_curr)
                             d_in = self.apply_slicing(d_in, p_curr)
                             if d_in > -0.001: break
                             t_in -= d_in
@@ -2782,17 +2775,15 @@ class Scene:
                         last_d_out = 1e10
                         for step_out in range(glass_steps_out):
                             p_out      = p_exit + rd_out * t_out
-                            d_out      = 0.0
+                            d_out      = self.sample_sdf_grid(p_out)
                             obj_id_out = -1
-                            if self.use_sdf_cache[None]:
-                                d_out = self.sample_sdf_grid(p_out)
-                            else:
-                                d_out, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
+                            if self.has_analytic_layer[None]:
+                                d_out_a, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
+                                d_out = ti.min(d_out, d_out_a)
                             d_out = self.apply_slicing(d_out, p_out)
 
                             if d_out < 0.001:
-                                if self.use_sdf_cache[None]:
-                                    _, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
+                                _, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
                                 hit_behind = True
                                 mat_out    = self.get_object_material(obj_id_out, p_out)
                                 n_out      = self.get_normal_optimized(p_out, obj_id_out)
@@ -2877,17 +2868,15 @@ class Scene:
                         if not skip_reflect:
                             for step_ref in range(reflection_steps):
                                 p_ref      = ro_ref + ref_dir * t_ref
-                                d_ref      = 0.0
+                                d_ref      = self.sample_sdf_grid(p_ref)
                                 obj_id_ref = -1
-                                if self.use_sdf_cache[None]:
-                                    d_ref = self.sample_sdf_grid(p_ref)
-                                else:
-                                    d_ref, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
+                                if self.has_analytic_layer[None]:
+                                    d_ref_a, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
+                                    d_ref = ti.min(d_ref, d_ref_a)
                                 d_ref = self.apply_slicing(d_ref, p_ref)
 
                                 if ti.abs(d_ref) < 0.001:
-                                    if self.use_sdf_cache[None]:
-                                        _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
+                                    _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
                                     mat_ref = self.get_object_material(obj_id_ref, p_ref)
 
                                     if quality == 2 and mat_ref.alpha < 0.99:
@@ -3090,11 +3079,10 @@ class Scene:
             if res < 0.001: break  # Fully occluded — early exit
             if i >= 16 and quality <= 1: break  # Quality-scaled step limit
             p_shadow = ro + rd * t
-            d = 0.0
-            if self.use_sdf_cache[None]:
-                d = self.sample_sdf_grid(p_shadow)
-            else:
-                d, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
+            d = self.sample_sdf_grid(p_shadow)
+            if self.has_analytic_layer[None]:
+                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
+                d = ti.min(d, d_a)
             if d < 0.001:
                 res = 0.0
                 break
@@ -3117,11 +3105,10 @@ class Scene:
         for i in range(12):
             if t >= t_max: break
             p_shadow = ro + rd * t
-            d = 0.0
-            if self.use_sdf_cache[None]:
-                d = self.sample_sdf_grid(p_shadow)
-            else:
-                d, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
+            d = self.sample_sdf_grid(p_shadow)
+            if self.has_analytic_layer[None]:
+                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
+                d = ti.min(d, d_a)
             if d < 0.001:
                 result = 0.0
                 break
@@ -3396,20 +3383,17 @@ class Scene:
                 hit_id = -1
                 for step in range(256):
                     p_t = ro + rd * d_total
-                    d   = 0.0
+                    d   = self.sample_sdf_grid(p_t)
                     obj = -1
-                    if self.use_sdf_cache[None]:
-                        d = self.sample_sdf_grid(p_t)
-                    else:
-                        d, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
+                    if self.has_analytic_layer[None]:
+                        d_a, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
+                        d = ti.min(d, d_a)
                     d = self.apply_slicing(d, p_t)
                     # Use |d| as hit condition so sphere tracing works correctly
                     # inside glass (d < 0). Without this, the ray immediately
                     # re-hits the entry surface every step inside the medium.
                     if ti.abs(d) < 0.001:
-                        if self.use_sdf_cache[None]:
-                            _, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
-                        hit_id = obj
+                        _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs)
                         break
                     # |d| as step ensures forward progress even inside glass.
                     # No LOD acceleration — it causes banding on complex geometry.
@@ -3673,11 +3657,10 @@ class Scene:
                 s_dir = sxz * ti.cos(phi) * tan_v + r1 * n + sxz * ti.sin(phi) * bit_v
                 # Evaluate scene SDF at the sample point.
                 p_ao = p_off + s_dir * radius
-                d = 0.0
-                if self.use_sdf_cache[None]:
-                    d = self.sample_sdf_grid(p_ao)
-                else:
-                    d, _ = self.scene_sdf_with_id_bvh(p_ao, show_refs)
+                d = self.sample_sdf_grid(p_ao)
+                if self.has_analytic_layer[None]:
+                    d_a, _ = self.scene_sdf_with_id_bvh(p_ao, show_refs)
+                    d = ti.min(d, d_a)
                 if d < 0.0:
                     occluded += 1.0
 
