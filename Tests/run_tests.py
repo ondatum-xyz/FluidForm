@@ -181,6 +181,12 @@ SUITES: list[dict] = [
         "desc":    "Phase 11 fluid SDF: type_id assignment, metaball SDF sign, BVH AABB tracking, per-frame dirty flag, visibility hit",
         "timeout": 180,
     },
+    {
+        "name":    "fluid_export",
+        "file":    "test_fluid_export.py",
+        "desc":    "Phase 12 fluid export: freeze_fluid no-particle None, spherical cluster mesh, volume tolerance, STL file write, Phase 10 signature regression",
+        "timeout": 300,
+    },
 ]
 
 # ---------------------------------------------------------------------------

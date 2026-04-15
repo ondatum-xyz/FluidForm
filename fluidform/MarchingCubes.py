@@ -42,7 +42,7 @@ class MarchingCubes:
             for I in ti.grouped(temp_grid):
                 uvw = ti.cast(I, ti.f32) / (resolution - 1.0)
                 pos = b_min + uvw * (b_max - b_min)
-                d, _ = scene.scene_sdf_with_id(pos, 0)
+                d, _ = scene.scene_sdf_with_id(pos, 0, 0.0)
                 temp_grid[I] = d
 
         sample_scene(ti.Vector(bounds_min), ti.Vector(bounds_max))
@@ -120,7 +120,7 @@ class MarchingCubes:
             for I in ti.grouped(temp_grid):
                 uvw = ti.cast(I, ti.f32) / (resolution - 1.0)
                 pos = b_min + uvw * (b_max - b_min)
-                d   = scene.get_object_sdf(obj_idx, pos)
+                d   = scene.get_object_sdf(obj_idx, pos, 0.0)
                 temp_grid[I] = d
 
         size = bounds_max - bounds_min
