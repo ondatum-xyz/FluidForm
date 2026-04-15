@@ -532,6 +532,16 @@ class Scene:
         # Lower = more aggressive early-out; higher = fewer pixels skipped.
         self.rt_adaptive_threshold = 0.001
 
+        # Phase 8: RT dynamic scene support.
+        # _scene_dirty is set by sync_objects_to_gpu() when objects change.
+        # render() consumes the flag once to restart progressive accumulation
+        # gracefully (stride=4) instead of calling _rt_clear() mid-frame.
+        # _anim_mode activates when objects change on consecutive frames so the
+        # renderer stays at stride=4 (live preview) until the scene settles.
+        self._scene_dirty      = False
+        self._anim_mode        = False   # True while objects change every frame
+        self._anim_dirty_count = 0       # consecutive frames with _scene_dirty
+
         if rt_enabled:
             self.set_render_mode(1)
 
@@ -1089,8 +1099,12 @@ class Scene:
         return any(not getattr(obj, 'bakeable', True) for obj in self.objects)
 
     def sync_objects_to_gpu(self):
-        self._bvh_dirty = True
+        self._bvh_dirty  = True
         self._grid_dirty = True
+        # Phase 8: signal render() to restart RT accumulation gracefully.
+        # render() will clear buffers and reset to stride=4 on the next frame
+        # rather than clearing here (which would wipe samples mid-composite).
+        self._scene_dirty = True
         self.num_objects[None] = min(len(self.objects), self.max_objects)
         for i in range(self.num_objects[None]):
             obj = self.objects[i]
@@ -3947,6 +3961,29 @@ class Scene:
                 self.show_loading("Ray Trace ready!", progress=1.0)
                 return  # skip this frame — show loading screen instead
 
+            # ── Phase 8: scene-change handling ─────────────────────────────────
+            # sync_objects_to_gpu() sets _scene_dirty instead of calling
+            # _rt_clear() directly.  We consume the flag here, once per frame,
+            # so the restart happens at a clean frame boundary.
+            #
+            # _anim_mode: when the scene changes on ≥ 2 consecutive frames
+            # (e.g. live fluid or animated parameters), stay at stride=4 so the
+            # display updates every frame.  Progressive accumulation resumes the
+            # first frame the scene is stable.
+            if self._scene_dirty:
+                self._anim_dirty_count += 1
+                self._anim_mode  = self._anim_dirty_count >= 2
+                self._scene_dirty = False
+                # Hard restart: discard stale samples from the previous geometry.
+                self._rt_clear()
+                self._rt_frame_count    = 0
+                self._rt_stride         = 4
+                self._rt_phase_count    = 0
+                self._has_settled_frame = False
+            else:
+                self._anim_dirty_count = 0
+                self._anim_mode        = False
+
             # Moving camera handling.
             if camera_moving:
                 if active_camera.orbit_mode:
@@ -4002,6 +4039,14 @@ class Scene:
                 # on stride transition so earlier samples contribute to the final
                 # image.  Display switches from block-fill to per-pixel tonemap
                 # once stride reaches 1.
+                #
+                # Phase 8 animation mode: when _anim_mode is active (objects
+                # change every frame) the stride is pinned to 4 — we render one
+                # fresh sample per frame and tonemap immediately.  This gives a
+                # live-preview quality identical to orbit mode while the scene
+                # is in motion.  Once _scene_dirty stops firing (_anim_mode
+                # cleared above), the next frame drops back into normal
+                # progressive refinement from stride=4.
                 _FRAMES_PER_STRIDE = 4
 
                 self._still_timer += dt
@@ -4012,20 +4057,24 @@ class Scene:
                 self._rt_frame_count  += 1
                 self._rt_phase_count  += 1
 
-                if self._rt_stride > 1:
+                if self._anim_mode:
+                    # Live animation: single-sample preview, do not advance stride.
+                    self._rt_fill_blocks(self._rt_stride)
+                    self._accum_count = 2
+                elif self._rt_stride > 1:
                     self._rt_fill_blocks(self._rt_stride)
                     if self._rt_phase_count >= _FRAMES_PER_STRIDE:
                         self._rt_stride      = self._rt_stride // 2
                         self._rt_phase_count = 0
+                    self._accum_count = 2
                 else:
                     # At full resolution: scan for converged pixels every 8 frames.
                     # This keeps the convergence check cheap (O(res²) but rare).
                     if self._rt_frame_count % 8 == 0:
                         self._rt_mark_converged(self.rt_adaptive_threshold)
                     self._rt_tonemap()
-
-                self._accum_count       = 2
-                self._has_settled_frame = True
+                    self._accum_count       = 2
+                    self._has_settled_frame = True
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
