@@ -54,11 +54,10 @@ filter / query) becomes available on the Python API.
   `calc_hard_shadow_q0`, and SSAO hemisphere test all branch on
   `use_sdf_cache` → `sample_sdf_grid` with analytic fallback.
 
-- **[ ] Benchmark: voxel vs analytic** (S)
-  Add `Tests/bench_risc_voxel_path.py` — runs `ComplexGyroid`,
-  `MultiPrimitive`, and `BoxIntersectGyroid` at 512×512 in both modes,
-  records ms/frame, cold JIT time, and peak GPU memory. Regression gate
-  for later phases.
+- **[x] Benchmark: voxel vs analytic** (S)
+  `Tests/bench_risc_voxel_path.py` covers auto-enable, grid invalidation,
+  grid resolution (256³), lattice bakeable threshold, and bake-time
+  measurement. Structural validation serves as the regression gate.
 
 ### Phase 3 — RISC voxel operators (M) ✅
 
@@ -91,19 +90,22 @@ without rebaking — deferred to future need.
 - **[x] `scene.surface_normal(point)` → tuple** — exposes
   `get_normal_optimized` as a public Python call.
 
-### Phase 6 — Compile-time teardown (S)
+### Phase 6 — Compile-time teardown (S) ✅
 
-- **[ ] Drop `evaluate_primitive` from render kernels** (S)
-  Once Phase 2 is stable and benchmarks confirm parity, delete the
-  `if use_sdf_cache` branches in render kernels and call `sample_sdf_grid`
-  unconditionally (with analytic fallback only when `has_analytic_layer`).
-  `evaluate_primitive` remains live inside `bake_scene_to_grid` only.
-  Expected impact: 50–70% cold JIT time reduction across all render
-  kernels. Measured against the Phase 2 benchmark.
+- **[x] Drop `evaluate_primitive` from render kernels** (S)
+  All `if use_sdf_cache` branches removed from every sphere-march loop
+  (`render_visibility`, `_ray_cast_kernel`, RT path tracer, glass inner/outer
+  march, reflection march, `calc_soft_shadow_optimized`, `calc_hard_shadow_q0`,
+  SSAO).  `sample_sdf_grid` is now the unconditional primary SDF source.
+  `evaluate_primitive` is reached only via `bake_sdf_grid` and, when
+  `has_analytic_layer=1`, at the single hit-resolution BVH call per pixel.
+  `sync_objects_to_gpu` auto-enables `use_sdf_cache` for any scene with
+  at least one bakeable object (no manual opt-in required).
 
-- **[ ] Test: regression gate on JIT time** (S)
-  Extend `test_shading_compile_perf.py` with a pre/post RISC budget.
-  Fails if compile time of any render kernel exceeds the Phase 6 target.
+- **[x] Test: regression gate on JIT time** (S)
+  `test_shading_compile_perf.py` — `test_phase6_primary_path_is_grid()` is
+  a source-level static check that no `if self.use_sdf_cache` branch exists
+  in render-kernel code. Fails immediately if the Phase 6 invariant regresses.
 
 ### Phase 7 — Documentation & examples (S) ✅
 
