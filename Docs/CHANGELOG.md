@@ -4,6 +4,52 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (RISC Phase 9 — Narrow-Band Sparse SDF Grid)
+
+### RISC Phase 9 — Narrow-Band Sparse SDF Grid
+
+Replaced the dense 256³ SDF grid (64 MB, allocated unconditionally) with a
+`ti.root.pointer` block-sparse layout. Only the ~5–30% of 8³-voxel blocks that
+fall within the narrow band of the surface are activated, giving large memory
+savings and a significantly faster bake for complex geometry.
+
+**Key changes in `SceneRenderer.py`:**
+
+- `sdf_grid` is now a sparse Taichi field:
+  `ti.root.pointer(ti.ijk, (32,32,32)).dense(ti.ijk, (8,8,8)).place(sdf_grid)`.
+  Addressable space is still 256³; only surface-adjacent blocks are resident.
+
+- **Two-pass bake**: `bake_sdf_grid()` now calls `_sdf_block.deactivate_all()`,
+  then `_bake_coarse_pass()` (32³ BVH queries → `sdf_coarse` dense field), then
+  `_bake_narrow_band_pass(narrow_band)` (activates and fills cells where
+  `|coarse SDF| < _narrow_band_world`). `_ensure_grid_clean` calls `bake_sdf_grid`
+  unchanged.
+
+- **`sdf_coarse`**: new dense 32³ field holding block-centre SDF values.
+  Used to gate activation during baking and as a fallback for inactive blocks
+  during rendering.
+
+- **`_safe_grid_fetch` updated**: `ti.is_active(self._sdf_block, [bi,bj,bk])`
+  guards fine reads; inactive blocks fall back to `sdf_coarse[bi,bj,bk]`,
+  preventing spurious zero-crossings at band edges.
+
+- **Boolean ops correctness**: `_grid_bool_min/subtract/max` switched from
+  `ti.grouped` to `ti.ndrange` and updated to use coarse-grid fallback for both
+  grids, preserving sparsity in the result via a narrow-band write gate.
+
+- **Pre-allocated `sdf_scratch`**: dense 256³ scratch declared once in `__init__`,
+  removing three per-call `ti.field` allocations in `gaussian`, `mean`, `median`
+  that silently leaked memory with every operator invocation.
+
+**Tests added to `bench_risc_voxel_path.py`**: `test_phase9_coarse_populated`,
+`test_phase9_sparse_activation_ratio`, `test_phase9_sdf_scratch_prealloc`,
+`bench_phase9_memory_estimate`. `test_grid_resolution` updated to use
+`scene.grid_res` (sparse fields have no `.shape`).
+
+ROADMAP Phase 9 ✅.
+
+---
+
 ## April 2026 (RISC Phases 6 & 8)
 
 ### RISC Phase 6 — Compile-time teardown

@@ -637,8 +637,37 @@ class Scene:
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
         self.has_analytic_layer[None] = 0
-        self.grid_res = (256, 256, 256)
-        self.sdf_grid = ti.field(dtype=ti.f32, shape=self.grid_res)
+
+        # Phase 9: Narrow-band sparse SDF grid.
+        # Dense 256³ (64 MB) replaced by a ti.root.pointer block-sparse layout:
+        #   32³ pointer blocks, each 8³ dense cells → 256³ addressable voxels.
+        # Only blocks whose block-centre |SDF| < _narrow_band_world are activated
+        # during baking, saving ~60-90 % memory for typical geometry.
+        # sdf_coarse  : dense 32³ block-centre SDF; fallback for inactive blocks
+        #               and the coarse-pass used to gate the narrow-band activation.
+        # sdf_scratch : pre-allocated dense 256³; used by filter ops (replaces
+        #               per-call ti.field allocations that leaked memory).
+        self._BLOCK_SIZE = 8
+        _n = 256
+        self.grid_res = (_n, _n, _n)
+        _n_blocks = _n // self._BLOCK_SIZE   # 32
+
+        self.sdf_grid = ti.field(dtype=ti.f32)
+        self._sdf_block = (
+            ti.root
+            .pointer(ti.ijk, (_n_blocks, _n_blocks, _n_blocks))
+            .dense(ti.ijk, (self._BLOCK_SIZE,) * 3)
+        )
+        self._sdf_block.place(self.sdf_grid)
+
+        self.sdf_coarse  = ti.field(dtype=ti.f32, shape=(_n_blocks, _n_blocks, _n_blocks))
+        self.sdf_scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
+
+        # World-space half-width of the narrow activation band.
+        # 3 blocks × 8 voxels × voxel_size_mm  (≈ 9 mm for a 100 mm build volume).
+        _grid_extents = self.grid_size.to_numpy()
+        _voxel_size   = float(max(_grid_extents)) / _n
+        self._narrow_band_world = 3.0 * self._BLOCK_SIZE * _voxel_size
         
         # --- Volumetric Field Visualization ---
         self.show_field_volumetric = ti.field(dtype=ti.i32, shape=())
@@ -668,18 +697,57 @@ class Scene:
         if self.show_controls and not self.headless:
             self._open_controls_window()
 
+    # ── Phase 9: two-pass narrow-band sparse bake ────────────────────────────
+
     @ti.kernel
-    def bake_sdf_grid(self):
-        """Bake scene SDF into the voxel grid. Called lazily by render()
-        when `_grid_dirty` is set and `use_sdf_cache` is enabled."""
-        res_f = ti.Vector([float(self.sdf_grid.shape[0]),
-                           float(self.sdf_grid.shape[1]),
-                           float(self.sdf_grid.shape[2])])
-        for I in ti.grouped(self.sdf_grid):
-            uvw = ti.cast(I, ti.f32) / (res_f - 1.0)
+    def _bake_coarse_pass(self):
+        """Pass 1 of 2: BVH query at each 32³ block centre → sdf_coarse.
+
+        32³ = 32 768 BVH queries; fast. The result gates the narrow-band pass:
+        blocks whose |coarse SDF| ≥ _narrow_band_world are far from the surface
+        and do not need fine voxels.
+        """
+        n_blocks = self.grid_res[0] // self._BLOCK_SIZE  # 32
+        res_f    = float(n_blocks)
+        for bi, bj, bk in ti.ndrange(n_blocks, n_blocks, n_blocks):
+            uvw = (ti.Vector([float(bi), float(bj), float(bk)]) + 0.5) / res_f
             pos = self.grid_bounds_min + uvw * self.grid_size
             dist, _ = self.scene_sdf_with_id_bvh(pos, 0)
-            self.sdf_grid[I] = dist
+            self.sdf_coarse[bi, bj, bk] = dist
+
+    @ti.kernel
+    def _bake_narrow_band_pass(self, narrow_band: ti.f32):
+        """Pass 2 of 2: fine BVH query only for cells within the narrow band.
+
+        Iterates the full 256³ grid via ti.ndrange; cells in blocks whose
+        coarse SDF is outside the band are skipped.  Writing to a cell
+        automatically activates its parent pointer block (Taichi sparse write
+        semantics).  Cells in inactive blocks are read as sdf_coarse fallback
+        by _safe_grid_fetch.
+        """
+        res_f = ti.Vector([float(self.grid_res[0]),
+                           float(self.grid_res[1]),
+                           float(self.grid_res[2])])
+        for i, j, k in ti.ndrange(self.grid_res[0], self.grid_res[1], self.grid_res[2]):
+            bi = i // self._BLOCK_SIZE
+            bj = j // self._BLOCK_SIZE
+            bk = k // self._BLOCK_SIZE
+            if ti.abs(self.sdf_coarse[bi, bj, bk]) < narrow_band:
+                uvw = ti.Vector([float(i), float(j), float(k)]) / (res_f - 1.0)
+                pos = self.grid_bounds_min + uvw * self.grid_size
+                dist, _ = self.scene_sdf_with_id_bvh(pos, 0)
+                self.sdf_grid[i, j, k] = dist
+
+    def bake_sdf_grid(self):
+        """Public API: (re)bake the sparse SDF grid from scratch.
+
+        Deactivates all blocks, runs the coarse pass, then the narrow-band fine
+        pass.  Callers should ensure the BVH is up to date first
+        (``_build_bvh()`` is called by ``_ensure_grid_clean``).
+        """
+        self._sdf_block.deactivate_all()
+        self._bake_coarse_pass()
+        self._bake_narrow_band_pass(self._narrow_band_world)
 
     def _ensure_grid_clean(self):
         """Rebake the SDF grid if stale. Called at the start of render().
@@ -687,6 +755,7 @@ class Scene:
         Phase 6: use_sdf_cache is set to 1 whenever the scene contains bakeable
         objects (see sync_objects_to_gpu), so this guard is equivalent to
         "scene has bakeable objects".  Pure analytic scenes skip the bake.
+        Phase 9: deactivate_all() resets sparsity before the two-pass bake.
         """
         if self._grid_dirty and self.use_sdf_cache[None]:
             self._build_bvh()          # grid samples via BVH, so ensure that's fresh
@@ -695,12 +764,25 @@ class Scene:
 
     @ti.func
     def _safe_grid_fetch(self, idx):
+        """Trilinear neighbour fetch with sparse-block and bounds guard.
+
+        Phase 9: if the cell's parent block is not active (i.e. it lies outside
+        the narrow band), return the block-centre value from sdf_coarse instead
+        of the Taichi default-zero for inactive sparse cells.  This prevents
+        spurious zero-crossings at narrow-band edges during trilinear sampling.
+        """
         val = 100.0
         if (idx.x >= 0 and idx.y >= 0 and idx.z >= 0 and
-            idx.x < self.sdf_grid.shape[0] and
-            idx.y < self.sdf_grid.shape[1] and
-            idx.z < self.sdf_grid.shape[2]):
-            val = self.sdf_grid[idx]
+                idx.x < self.grid_res[0] and
+                idx.y < self.grid_res[1] and
+                idx.z < self.grid_res[2]):
+            bi = idx.x // self._BLOCK_SIZE
+            bj = idx.y // self._BLOCK_SIZE
+            bk = idx.z // self._BLOCK_SIZE
+            if ti.is_active(self._sdf_block, [bi, bj, bk]):
+                val = self.sdf_grid[idx]
+            else:
+                val = self.sdf_coarse[bi, bj, bk]
         return val
 
     @ti.func
@@ -711,9 +793,9 @@ class Scene:
             p.y >= self.grid_bounds_min.y and p.y <= self.grid_bounds_max.y and
             p.z >= self.grid_bounds_min.z and p.z <= self.grid_bounds_max.z):
 
-            res_f = ti.Vector([float(self.sdf_grid.shape[0]),
-                               float(self.sdf_grid.shape[1]),
-                               float(self.sdf_grid.shape[2])])
+            res_f = ti.Vector([float(self.grid_res[0]),
+                               float(self.grid_res[1]),
+                               float(self.grid_res[2])])
             uvw = (p - self.grid_bounds_min) / self.grid_size
             grid_pos = uvw * (res_f - 1.0)
 
@@ -820,40 +902,95 @@ class Scene:
         """Union: keep the closer surface from either scene's grid."""
         self._require_grid()
         other._require_grid()
-        self._grid_bool_min(other.sdf_grid)
+        self._grid_bool_min(other.sdf_grid, other.sdf_coarse, self._narrow_band_world)
         return self
 
     def bool_subtract(self, other: 'Scene'):
         """Subtraction: carve `other` from `self`."""
         self._require_grid()
         other._require_grid()
-        self._grid_bool_subtract(other.sdf_grid)
+        self._grid_bool_subtract(other.sdf_grid, other.sdf_coarse, self._narrow_band_world)
         return self
 
     def bool_intersect(self, other: 'Scene'):
         """Intersection: keep only the overlap region."""
         self._require_grid()
         other._require_grid()
-        self._grid_bool_max(other.sdf_grid)
+        self._grid_bool_max(other.sdf_grid, other.sdf_coarse, self._narrow_band_world)
         return self
 
     @ti.kernel
-    def _grid_bool_min(self, other_grid: ti.template()):
-        """Union: min(self, other)."""
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.min(self.sdf_grid[I], other_grid[I])
+    def _grid_bool_min(self, other_grid: ti.template(),
+                       other_coarse: ti.template(), narrow_band: ti.f32):
+        """Union: min(self, other) over the full 256³ domain.
+
+        Phase 9: uses ti.ndrange (not ti.grouped) so cells active in `other`
+        but not yet in `self` are reached.  Coarse-grid fallback ensures
+        inactive sparse blocks return their block-centre SDF rather than the
+        Taichi default 0.  Only cells with |result| < narrow_band are written,
+        preserving sparsity in the result.
+        """
+        for i, j, k in ti.ndrange(self.grid_res[0], self.grid_res[1], self.grid_res[2]):
+            bi = i // self._BLOCK_SIZE
+            bj = j // self._BLOCK_SIZE
+            bk = k // self._BLOCK_SIZE
+            sv = 0.0
+            if ti.is_active(self._sdf_block, [bi, bj, bk]):
+                sv = self.sdf_grid[i, j, k]
+            else:
+                sv = self.sdf_coarse[bi, bj, bk]
+            ov = 0.0
+            if ti.abs(other_coarse[bi, bj, bk]) < narrow_band:
+                ov = other_grid[i, j, k]   # block guaranteed active from narrow-band bake
+            else:
+                ov = other_coarse[bi, bj, bk]
+            result = ti.min(sv, ov)
+            if ti.abs(result) < narrow_band:
+                self.sdf_grid[i, j, k] = result
 
     @ti.kernel
-    def _grid_bool_subtract(self, other_grid: ti.template()):
-        """Subtraction: max(self, -other)."""
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.max(self.sdf_grid[I], -other_grid[I])
+    def _grid_bool_subtract(self, other_grid: ti.template(),
+                            other_coarse: ti.template(), narrow_band: ti.f32):
+        """Subtraction: max(self, -other) with sparse coarse fallback."""
+        for i, j, k in ti.ndrange(self.grid_res[0], self.grid_res[1], self.grid_res[2]):
+            bi = i // self._BLOCK_SIZE
+            bj = j // self._BLOCK_SIZE
+            bk = k // self._BLOCK_SIZE
+            sv = 0.0
+            if ti.is_active(self._sdf_block, [bi, bj, bk]):
+                sv = self.sdf_grid[i, j, k]
+            else:
+                sv = self.sdf_coarse[bi, bj, bk]
+            ov = 0.0
+            if ti.abs(other_coarse[bi, bj, bk]) < narrow_band:
+                ov = other_grid[i, j, k]
+            else:
+                ov = other_coarse[bi, bj, bk]
+            result = ti.max(sv, -ov)
+            if ti.abs(result) < narrow_band:
+                self.sdf_grid[i, j, k] = result
 
     @ti.kernel
-    def _grid_bool_max(self, other_grid: ti.template()):
-        """Intersection: max(self, other)."""
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.max(self.sdf_grid[I], other_grid[I])
+    def _grid_bool_max(self, other_grid: ti.template(),
+                       other_coarse: ti.template(), narrow_band: ti.f32):
+        """Intersection: max(self, other) with sparse coarse fallback."""
+        for i, j, k in ti.ndrange(self.grid_res[0], self.grid_res[1], self.grid_res[2]):
+            bi = i // self._BLOCK_SIZE
+            bj = j // self._BLOCK_SIZE
+            bk = k // self._BLOCK_SIZE
+            sv = 0.0
+            if ti.is_active(self._sdf_block, [bi, bj, bk]):
+                sv = self.sdf_grid[i, j, k]
+            else:
+                sv = self.sdf_coarse[bi, bj, bk]
+            ov = 0.0
+            if ti.abs(other_coarse[bi, bj, bk]) < narrow_band:
+                ov = other_grid[i, j, k]
+            else:
+                ov = other_coarse[bi, bj, bk]
+            result = ti.max(sv, ov)
+            if ti.abs(result) < narrow_band:
+                self.sdf_grid[i, j, k] = result
 
     # --- Spatial filters (Gaussian, Mean, Median) ---
 
@@ -871,11 +1008,10 @@ class Scene:
         for k, w in enumerate(weights):
             kernel_field[k] = w
 
-        # Separable: blur along each axis in turn using a scratch grid
-        scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
+        # Separable: blur along each axis in turn using the pre-allocated scratch
         for axis in range(3):
-            self._gaussian_pass(scratch, kernel_field, r, axis)
-            self._copy_grid(scratch)
+            self._gaussian_pass(self.sdf_scratch, kernel_field, r, axis)
+            self._copy_grid(self.sdf_scratch)
         return self
 
     @ti.kernel
@@ -900,9 +1036,8 @@ class Scene:
     def mean(self, radius: int = 1):
         """3D box-average filter. `radius` is in voxels."""
         self._require_grid()
-        scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
-        self._mean_filter(scratch, radius)
-        self._copy_grid(scratch)
+        self._mean_filter(self.sdf_scratch, radius)
+        self._copy_grid(self.sdf_scratch)
         return self
 
     @ti.kernel
@@ -922,9 +1057,8 @@ class Scene:
         """3D median filter. `radius` is in voxels. Small radii only (1-2)
         due to O(n³) kernel per voxel."""
         self._require_grid()
-        scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
-        self._median_filter(scratch, radius)
-        self._copy_grid(scratch)
+        self._median_filter(self.sdf_scratch, radius)
+        self._copy_grid(self.sdf_scratch)
         return self
 
     @ti.kernel
