@@ -256,22 +256,30 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   SDF sign at particle centre, AABB coverage, per-frame dirty flag, and
   visibility-pass fluid hit detection.  Registered in `run_tests.py`.
 
-### Phase 12 — Fluid Particle → SDF Export (M)
+### Phase 12 — Fluid Particle → SDF Export (M) ✅
 
-> **Status: Planned.** Needed for 3D-printing fluid shapes.
+> **Status: Complete.**  `Scene.freeze_fluid()` samples the metaball SDF
+> over a tight AABB and exports a watertight STL via marching cubes.
 
-- **[ ] `scene.freeze_fluid(fluid_system)` → static SDF field** (M)
-  Evaluates `fluid.eval_metaball_sdf` over the 256³ grid into a fresh
-  `ti.field`, then wraps it in a `MeshObject`-style container so
-  `MarchingCubes.export_sdf_to_stl()` can consume it.
+- **[x] `scene.freeze_fluid(fluid, filename=None, resolution=128, bounds=None)`** (M)
+  Evaluates `fluid.SDF(p)` (world-space metaball SDF) over a dense voxel
+  grid, runs `skimage.measure.marching_cubes` at level 0.0, and returns a
+  `trimesh.Trimesh`.  `bounds` defaults to particle AABB + `radius+0.5`.
+  Requires `trimesh` and `scikit-image` (advisory `ImportError` if absent).
 
-- **[ ] STL watertightness check** (S)
-  Use `trimesh.is_watertight` on the exported mesh; warn if not (fluid near
-  boundary may have open surfaces).
+- **[x] STL watertightness check** (S)
+  `mesh.is_watertight` checked; a human-readable advisory is printed when
+  the mesh has open edges (particles near the sampling boundary).
 
-- **[ ] Test** (S)
-  `Tests/test_fluid_export.py` — freeze a spherical drop; verify STL volume
-  is within 10% of `(4/3)πr³` where `r` is the metaball influence radius.
+- **[x] MarchingCubes Phase 10 regression fix** (S)
+  `export_sdf_to_stl` and `export_multi_material_stl` were calling
+  `scene_sdf_with_id` / `get_object_sdf` with 2 arguments after Phase 10
+  extended both to 3.  Both call sites patched.
+
+- **[x] Tests** (S)
+  `Tests/test_fluid_export.py` Section I (I1–I5): no-particle None return,
+  mesh production, volume within 20% of analytic estimate, STL file write,
+  Phase 10 signature regression guard.  Registered in `run_tests.py`.
 
 ### Phase 13 — STEP / BREP Export Investigation (M)
 

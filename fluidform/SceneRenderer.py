@@ -1534,6 +1534,114 @@ class Scene:
             dest_pos[offset + i] = src_pos[i]
             dest_col[offset + i] = src_col[i]
 
+    # ── Phase 12: Fluid Particle → SDF Export ────────────────────────────────
+
+    def freeze_fluid(self, fluid_system, filename=None, resolution=128, bounds=None):
+        """Freeze a FluidSystem's current particle state into a static STL mesh.
+
+        Evaluates `fluid_system.SDF(p)` over a dense voxel grid, extracts the
+        isosurface at level 0 via marching cubes, and optionally writes an STL.
+
+        Parameters
+        ----------
+        fluid_system : FluidSystem
+            The fluid object whose current particle positions will be frozen.
+            The spatial hash must have been built at least once (i.e. the
+            simulation must have started).  Call ``fluid_system.grid.build(...)``
+            beforehand if needed.
+        filename : str or None
+            Output STL path.  Pass ``None`` to skip writing (mesh is returned).
+        resolution : int
+            Voxel grid resolution per axis (default 128).  Higher values give
+            finer surface detail at O(resolution³) cost.
+        bounds : tuple((x0,y0,z0),(x1,y1,z1)) or None
+            World-space bounding box for the sampling domain.  When ``None``,
+            computed automatically from the current particle positions padded
+            by ``radius + 0.5`` (smooth-union reach).
+
+        Returns
+        -------
+        trimesh.Trimesh or None
+            The extracted mesh on success.  Returns ``None`` when no
+            particles are active or no isosurface is found.
+        """
+        import numpy as np
+        try:
+            import trimesh as _trimesh
+            from skimage import measure as _measure
+        except ImportError as exc:
+            raise ImportError(
+                "freeze_fluid requires 'trimesh' and 'scikit-image'.  "
+                "Install them with: pip install trimesh scikit-image"
+            ) from exc
+
+        n = int(fluid_system.num_particles[None])
+        if n == 0:
+            print("[freeze_fluid] No active particles — nothing to freeze.")
+            return None
+
+        # ── Determine sampling bounds ─────────────────────────────────────
+        if bounds is not None:
+            b_min = np.array(bounds[0], dtype=np.float32)
+            b_max = np.array(bounds[1], dtype=np.float32)
+        else:
+            pos_np   = fluid_system.pos.to_numpy()[:n]
+            inflate  = float(fluid_system.radius) + 0.5
+            b_min    = pos_np.min(axis=0) - inflate
+            b_max    = pos_np.max(axis=0) + inflate
+
+        print(f"[freeze_fluid] Sampling {n} particles at resolution={resolution}³ …")
+
+        # ── Sample fluid SDF into a temp grid ────────────────────────────
+        temp_grid = ti.field(dtype=ti.f32,
+                             shape=(resolution, resolution, resolution))
+
+        @ti.kernel
+        def _sample_fluid_grid(b_min_v: ti.types.vector(3, ti.f32),
+                               b_max_v: ti.types.vector(3, ti.f32)):
+            for I in ti.grouped(temp_grid):
+                uvw = ti.cast(I, ti.f32) / (resolution - 1.0)
+                pos = b_min_v + uvw * (b_max_v - b_min_v)
+                temp_grid[I] = fluid_system.SDF(pos)
+
+        _sample_fluid_grid(ti.Vector(b_min.tolist()),
+                           ti.Vector(b_max.tolist()))
+        ti.sync()
+
+        grid_data = temp_grid.to_numpy()
+
+        # ── Marching cubes at the zero isocontour ─────────────────────────
+        try:
+            verts, faces, normals, _ = _measure.marching_cubes(
+                grid_data, level=0.0)
+        except ValueError:
+            print("[freeze_fluid] No isosurface found at level 0.0.")
+            return None
+
+        # Transform vertex indices back to world space
+        size = b_max - b_min
+        step = size / (resolution - 1)
+        verts_world = verts * step + b_min
+
+        mesh = _trimesh.Trimesh(vertices=verts_world, faces=faces,
+                                vertex_normals=normals)
+
+        # ── Watertightness advisory ───────────────────────────────────────
+        if not mesh.is_watertight:
+            print("[freeze_fluid] WARNING: exported mesh is not watertight. "
+                  "Particles near the sampling boundary may create open edges. "
+                  "Consider enlarging the sampling bounds.")
+
+        n_tris = len(faces)
+        if filename:
+            mesh.export(filename)
+            print(f"[freeze_fluid] Exported {n_tris:,} triangles → {filename}")
+        else:
+            print(f"[freeze_fluid] Mesh ready ({n_tris:,} triangles). "
+                  "Pass filename= to write STL.")
+
+        return mesh
+
     def _build_bvh(self):
         """O(N log N) BVH Construction using Axis-Median Splitting"""
         if not self._bvh_dirty:

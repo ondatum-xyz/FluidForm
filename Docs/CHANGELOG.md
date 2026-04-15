@@ -4,6 +4,45 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (RISC Phase 12 — Fluid Particle → SDF Export)
+
+### RISC Phase 12 — `Scene.freeze_fluid()` and `MarchingCubes` Phase 10 fixes
+
+**`Scene.freeze_fluid(fluid, filename=None, resolution=128, bounds=None)`**
+
+Snapshots a `FluidSystem`'s current particle cloud into a static STL mesh
+by evaluating `fluid.SDF(p)` over a dense voxel grid and extracting the
+zero isosurface with marching cubes.
+
+- Bounds default to tight world-space AABB from live particle positions,
+  padded by `radius + 0.5` (smooth-union influence reach).
+- Watertightness advisory printed when the mesh has open edges (particles
+  clipped at the sampling boundary).
+- Returns the `trimesh.Trimesh` object regardless of whether `filename`
+  was supplied; the caller can post-process or inspect the mesh directly.
+- Requires `trimesh` and `scikit-image`; raises `ImportError` with
+  an install hint if either is absent.
+
+**MarchingCubes Phase 10 regression fix**
+
+`MarchingCubes.export_sdf_to_stl` and `export_multi_material_stl` were
+calling `scene_sdf_with_id(pos, 0)` and `get_object_sdf(obj_idx, pos)`
+with two arguments after Phase 10 extended both signatures to three
+(`d_total: ti.f32`).  Both call sites now pass `0.0` as the third
+argument (LOD disabled for exports).
+
+**Key changes:**
+
+- `fluidform/SceneRenderer.py`: `Scene.freeze_fluid()` method added
+  after `_copy_particles`.
+- `fluidform/MarchingCubes.py`: two call sites patched with `d_total=0.0`.
+- Tests: `Tests/test_fluid_export.py` Section I (I1–I5).  Registered in
+  `run_tests.py` as the `fluid_export` suite.
+
+ROADMAP Phase 12 ✅.
+
+---
+
 ## April 2026 (RISC Phase 11 — Fluid Metaball SDF in Render Pipeline)
 
 ### RISC Phase 11 — FluidSystem wired into analytic SDF path
