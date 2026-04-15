@@ -385,8 +385,9 @@ scene.show()                         # 6. Taichi window blits pixels[] to screen
 
 Inspired by [PicoGK](https://github.com/leap71/PicoGK) and the RISC-for-geometry
 argument in Lissner/Kayser, *[The Power of Reduced Instruction Sets](https://jlk.ae/2023/12/06/the-power-of-reduced-instruction-sets/)*.
-Phases 1–5 are implemented; Phase 6 (compile-time teardown) and sparse grid
-upgrade are pending. Full tracker in `ROADMAP.md` → *RISC Optimisation Overhaul*.
+Phases 1–7 are fully implemented (including Phase 6 compile-time teardown).
+The one remaining RISC item is the sparse grid upgrade (Phase 2 outstanding).
+Full tracker in `ROADMAP.md` → *RISC Optimisation Overhaul*.
 
 ### Motivation
 
@@ -414,11 +415,13 @@ tiny universal operator set on that field. Per-primitive code runs **once**,
 at bake time, into the grid. Rendering reads trilinear samples from the grid —
 one memory lookup, no dispatch.
 
-As of Phase 2, the grid is the **primary** render path. `sync_objects_to_gpu`
-auto-enables `use_sdf_cache` when all objects are bakeable. The render loop
-reads trilinear samples; the BVH fallback is added only when `has_analytic_layer`
-is set (non-bakeable objects present). Grid invalidation (`_grid_dirty`) is
-paired with `_bvh_dirty` and rebaked lazily at render start.
+As of Phase 6, the grid is the **unconditional** primary render path.
+`sync_objects_to_gpu` always sets `use_sdf_cache=1` for any scene that contains
+at least one bakeable object. The sphere-march inner loop calls `sample_sdf_grid`
+with no branch; `scene_sdf_with_id_bvh` is only reached inside
+`if has_analytic_layer` (non-bakeable objects) or once per pixel at hit time.
+Grid invalidation (`_grid_dirty`) is paired with `_bvh_dirty` and rebaked lazily
+at render start.
 
 ### The RISC Instruction Set
 
@@ -445,8 +448,9 @@ All operations act on `sdf_grid` — a 256³ dense SDF grid (sparse upgrade pend
 | | `as_mesh(res)` | — | Marching cubes (existing `MarchingCubes.py`) |
 
 All render kernels (visibility, shading, RT path tracer, soft/hard shadows,
-SSAO) now branch on `use_sdf_cache`: grid trilinear sample when available,
-BVH analytic fallback when non-bakeable objects are present.
+SSAO) call `sample_sdf_grid` unconditionally as the primary SDF source.
+`scene_sdf_with_id_bvh` is reached only under `has_analytic_layer` (non-bakeable
+objects present) or at per-pixel hit-ID resolution time (Phase 6).
 
 ### Storage
 
@@ -455,7 +459,7 @@ A future upgrade to `ti.root.pointer` block-sparse (8³ blocks) would reduce
 this to ~15–40 MB and make 512³ feasible. The dense 256³ grid is sufficient
 for current scene complexity.
 
-### Dual-path dispatch (analytic fallback retained)
+### Analytic fallback for non-bakeable objects
 
 Some geometry must stay analytic to preserve fidelity:
 
@@ -468,17 +472,19 @@ primitives, `False` for `Infills.*` and `FluidSystem`). The render path
 becomes:
 
 ```
-sphere_trace step:
-  d_grid = sample_sdf_grid(p)              # fast path (O(1) memory lookup)
-  if scene.has_analytic_layer:
-    d_analytic = scene_sdf_with_id_bvh(p)  # only non-bakeable objects
-    d = min(d_grid, d_analytic)
-  else:
-    d = d_grid
+sphere_trace step (Phase 6 — unconditional grid):
+  d = sample_sdf_grid(p)                   # always: O(1) trilinear lookup
+  if has_analytic_layer:                   # only when refs/meshes/fluids present
+    d_a, _ = scene_sdf_with_id_bvh(p)     # BVH for non-bakeable contribution
+    d = min(d, d_a)
+
+on hit:
+  _, hit_id = scene_sdf_with_id_bvh(p)    # one BVH call per pixel for obj ID
 ```
 
-When no non-bakeable objects exist, the analytic BVH traversal is dropped
-entirely — the hot loop shrinks to a trilinear sample and a step advance.
+When no non-bakeable objects exist (`has_analytic_layer=0`), the BVH path in
+the inner loop is compiled away — the hot loop is just a trilinear sample and
+a step advance.
 
 ### Invalidation
 
@@ -488,16 +494,18 @@ and `use_sdf_cache` is enabled, it rebuilds the BVH then rebakes the grid.
 First-frame bake cost is paid once (~15s for 256³ with 3 objects on Metal);
 steady-state cost is zero because the flag stays clean while the camera moves.
 
-### Compile-time win
+### Compile-time win (Phase 6)
 
-The `evaluate_primitive` if/elif chain stops being on the hot path. It is
-called **only** by `bake_sdf_grid` — one kernel, compiled once. Every other
-kernel (`render_visibility`, `render_standard_opaque`, `render_raytrace_sample`,
-`calc_soft_shadow_optimized`, `render_ssao`, `_dof_blur`, `render_voxelize`)
-reads from `sdf_grid` and no longer inlines the 30-way dispatch.
+The `evaluate_primitive` if/elif chain is no longer on the hot path of any
+render kernel. `evaluate_primitive` is now called **only** by `bake_sdf_grid`
+(compiled once) and via the `has_analytic_layer` conditional path and per-pixel
+hit-ID resolution (each called at most once per pixel, not per march step).
 
-Estimated impact: ~50–70% reduction in cold JIT time across the kernel set.
-Adding a new primitive only recompiles the bake kernel.
+Every render kernel's inner sphere-march loop now compiles to a single
+trilinear sample (`sample_sdf_grid`) plus step-advance — the 32-way dispatch
+no longer bloats the inner loop IR. Adding a new primitive only recompiles the
+bake kernel. Static regression gate in `test_shading_compile_perf.py` ensures
+the invariant holds (`test_phase6_primary_path_is_grid`).
 
 ### CSG composition
 

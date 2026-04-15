@@ -4,6 +4,52 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (RISC Phases 6 & 8)
+
+### RISC Phase 6 — Compile-time teardown
+
+All 13 `if self.use_sdf_cache` dual-path branches removed from render kernels.
+`sample_sdf_grid` is now the unconditional primary SDF source in every
+sphere-march inner loop. `scene_sdf_with_id_bvh` (and `evaluate_primitive`'s
+32-way dispatch) is reached only inside `if has_analytic_layer` (non-bakeable
+objects) or at per-pixel hit-ID resolution time — not on the hot per-step path.
+
+`sync_objects_to_gpu` automatically sets `use_sdf_cache=1` for any scene with at
+least one bakeable object; the `_auto_grid` flag is retained for API compatibility
+but is no longer consulted. Static regression gate
+`test_phase6_primary_path_is_grid` in `test_shading_compile_perf.py` fails if an
+`if self.use_sdf_cache` branch reappears in render-kernel code.
+
+ROADMAP Phase 6 ✅. ARCHITECTURE.md updated throughout.
+
+### Phase 8 — RT Dynamic Scene Support
+
+Previously, any `sync_objects_to_gpu()` call during RT mode cleared all
+accumulated path-traced samples immediately, causing visible flashes when
+editing materials, moving objects, or stepping the undo stack.
+
+- `sync_objects_to_gpu()` now sets `_scene_dirty = True` instead of calling
+  `_rt_clear()`. `render()` consumes the flag at the start of the RT path: it
+  clears buffers and resets to stride=4, then begins a clean accumulation cycle
+  from that frame boundary.
+
+- **Animation mode** (`_anim_mode`): when `_scene_dirty` fires on two or more
+  consecutive frames (live fluid, animated sliders), `_anim_mode` is set. The
+  renderer pins at stride=4 and re-renders one single-sample frame per tick —
+  identical to orbit preview quality — until the scene stabilises. Progressive
+  refinement resumes automatically on the first static frame.
+
+- `ControlsWindow._draw_material()`: removed direct `r._rt_clear()` call. The
+  flag mechanism now handles the restart, so material slider edits produce a
+  graceful coarse-then-sharp re-accumulation rather than an instant full wipe.
+
+- `_restore_state()` (undo/redo) retains its explicit `_rt_clear()` — hard state
+  changes should immediately discard stale geometry.
+
+ROADMAP Phase 8 ✅ (partial — temporal reprojection deferred to Phase 15).
+
+---
+
 ## April 2026 (performance fixes)
 
 ### Performance Regression Fixes

@@ -118,6 +118,195 @@ without rebaking — deferred to future need.
   Demonstrates `offset`, `smoothen`, `shell`, chained operators,
   `ray_cast`, `closest_point`, `surface_normal` on a 3-primitive scene.
 
+### Phase 8 — RT Dynamic Scene Support (M)
+
+> **Status: ✅ Implemented** — see notes below.
+
+Interactive editing in RT mode currently triggers a hard `_rt_clear()` on every
+`sync_objects_to_gpu()` call, wiping all accumulated samples and restarting
+progressive refinement from scratch. This causes jarring visual flashes when
+moving a slider or tweaking a material.
+
+- **[x] `_scene_dirty` flag and animation mode** (S)
+  `sync_objects_to_gpu()` sets `_scene_dirty = True` instead of directly calling
+  `_rt_clear()`. `render()` consumes the flag once at the start of the RT path:
+  clears buffers, resets to stride=4, and begins a new accumulation cycle.
+  `_restore_state()` (undo/redo) retains its explicit `_rt_clear()` — hard state
+  changes should immediately reflect the restored geometry.
+  `ControlsWindow._draw_material()` removes its direct `_rt_clear()` call; the
+  flag mechanism handles restart gracefully.
+
+- **[x] Per-frame animation path** (S)
+  When objects change every frame (live fluid, animated parameters), `render()`
+  detects repeated `_scene_dirty` flags and caps at stride=4 (1 sample/frame,
+  no accumulation between frames). Progressive accumulation resumes the moment
+  the scene is stable for ≥ 1 frame. Flag: `_anim_mode` (bool, auto-set when
+  `_scene_dirty` fires on ≥ 2 consecutive frames).
+
+### Phase 9 — Narrow-Band Sparse SDF Grid (M)
+
+> **Status: Planned** — the one remaining Phase 2 RISC item.
+
+Replace the dense `ti.field(f32, shape=(256,256,256))` (64 MB, fixed resolution)
+with a `ti.root.pointer` block-sparse layout. Only voxel blocks within the narrow
+band of the surface are allocated. Enables 512³ grids at ~15–40 MB (vs 512 MB
+dense) and cuts bake time by skipping empty space.
+
+- **[ ] Block-sparse `sdf_grid`** (M)
+  Layout: `ti.root.pointer(ti.ijk, [N_blocks, N_blocks, N_blocks]).dense(ti.ijk, 8)`
+  where `N_blocks = grid_res // 8`. For 256³: 32³ pointer blocks × 8³ dense leaf =
+  256³ addressable cells. Only blocks within `|SDF| < narrow_band_voxels × voxel_size`
+  are activated during `bake_sdf_grid`.
+  `sample_sdf_grid()`: inactive (unallocated) blocks return the bounding-box exterior
+  distance — the same safe far-field fallback used at grid boundaries today.
+
+- **[ ] 512³ grid option** (S)
+  Add `grid_res` parameter to `Scene()` (default 256, options 256/512).
+  `bake_sdf_grid` overhead is approximately constant for sparse layouts — only the
+  allocated narrow-band blocks are processed.
+
+- **[ ] Sparse scratch fields** (S)
+  `offset`, `shell`, `smoothen`, `gaussian`, `median`, `mean` operators use scratch
+  `ti.field` of the same shape as `sdf_grid`. Convert these to sparse too so operator
+  overhead scales with surface area, not volume.
+
+- **[ ] Benchmark gate** (S)
+  Extend `bench_risc_voxel_path.py`: compare dense vs sparse memory (GPU `ti.profiler`)
+  and bake time at 256³ and 512³. Regression: sparse must use ≤ 40 MB for a 3-primitive
+  scene at 256³; bake ≤ 1.5× the dense baseline.
+
+### Phase 10 — Adaptive LOD for Lattice Infills (M)
+
+> **Status: Planned.**
+
+TPMS lattices (Gyroid, SchwarzP, etc.) have uniform `period` throughout the volume.
+Far from the camera, sub-pixel lattice channels waste march steps on detail the
+renderer can't resolve. `lod_min` partially addresses this via a minimum step
+proportional to `d_scene`; a proper LOD would scale the effective lattice period
+at distance.
+
+- **[ ] Camera-distance `lod_period` scaling** (M)
+  In `evaluate_primitive` (for lattice type IDs 3–8, 29–31): compute an effective
+  period `p_eff = period × (1 + lod_factor × max(d_total - lod_near, 0) / lod_far)`.
+  `lod_factor`, `lod_near`, `lod_far` are per-scene scalars; defaults: 0.5, 5.0, 50.0.
+  This effectively coarsens the lattice for rays > `lod_near` units from camera,
+  saving march iterations on lattice cells smaller than one pixel at that depth.
+
+- **[ ] Period-aware `bakeable` threshold** (S)
+  Current `BAKEABLE_MIN_PERIOD = 2 mm`. With adaptive LOD, effective baked period
+  at the grid scale is `period × lod_factor`; increase the threshold to
+  `4 mm` and note the trade-off in docs.
+
+- **[ ] Test** (S)
+  Extend `test_sphere_tracer_lod.py` Section G: measure ms/frame for a
+  `BoxIntersectGyroid(period=3mm)` at default vs LOD settings. Regression: LOD
+  must not increase step-exhaustion rate (miss rate) by more than 5%.
+
+### Phase 11 — Fluid Metaball SDF in Render Pipeline (M)
+
+> **Status: Planned.** `FluidSystem.SDF()` exists (spatial-hash metaball field)
+> but is not wired into `render_visibility` or the RT path.
+
+- **[ ] Wire `FluidSystem.SDF` into `has_analytic_layer` path** (M)
+  `FluidSystem` is already `bakeable=False`. The `has_analytic_layer` kernel path
+  calls `scene_sdf_with_id_bvh` which evaluates `evaluate_single_sdf` for all
+  non-bakeable objects. Currently `FluidSystem` has `type_id = -1` which returns
+  `dist = 1e10` — a no-op hit. Replace this with a call to the metaball spatial
+  hash: `dist = fluid.eval_metaball_sdf(p)`. The spatial hash is rebuilt each
+  frame (particle positions change) before `sync_objects_to_gpu`.
+
+- **[ ] Per-frame spatial-hash rebuild** (S)
+  `FluidSystem.update()` already steps particles. Add `fs.rebuild_sdf_hash()`
+  called at the top of `Scene.render()` after fluid update, before `_build_bvh()`.
+  The hash has O(N_particles) build time and O(1) query time per ray step.
+
+- **[ ] BVH AABB for FluidSystem** (S)
+  Compute a tight AABB over all active particles (padded by metaball radius).
+  Include this AABB in the BVH so the broad-phase BVH prunes ray-fluid tests when
+  the ray is far from any particle.
+
+- **[ ] Test** (S)
+  `Tests/test_fluid_sdf.py` — render a sphere dropped into a pool; verify
+  `vis_id[cx, cy]` identifies the fluid object (not `-1`) at the fluid surface.
+
+### Phase 12 — Fluid Particle → SDF Export (M)
+
+> **Status: Planned.** Needed for 3D-printing fluid shapes.
+
+- **[ ] `scene.freeze_fluid(fluid_system)` → static SDF field** (M)
+  Evaluates `fluid.eval_metaball_sdf` over the 256³ grid into a fresh
+  `ti.field`, then wraps it in a `MeshObject`-style container so
+  `MarchingCubes.export_sdf_to_stl()` can consume it.
+
+- **[ ] STL watertightness check** (S)
+  Use `trimesh.is_watertight` on the exported mesh; warn if not (fluid near
+  boundary may have open surfaces).
+
+- **[ ] Test** (S)
+  `Tests/test_fluid_export.py` — freeze a spherical drop; verify STL volume
+  is within 10% of `(4/3)πr³` where `r` is the metaball influence radius.
+
+### Phase 13 — STEP / BREP Export Investigation (M)
+
+> **Status: Planned.** CadQuery bridge for CAD-native output.
+
+- **[ ] CadQuery compatibility check** (S)
+  Determine whether `cadquery.importers.importStep` + `cadquery.Assembly` can
+  consume a marching-cubes mesh (via `trimesh → STEP`). Document the result.
+
+- **[ ] `scene.export_step(path, resolution=128)` if viable** (M)
+  Pipeline: `MarchingCubes → trimesh mesh → cadquery shell → STEP`.
+  Accuracy note: BREP surfaces from voxel meshes are tessellated, not smooth;
+  document this limitation clearly.
+
+- **[ ] `scene.export_step(path)` via analytic primitive extraction** (L)
+  Long-term: for scenes composed only of standard primitives (Box, Sphere,
+  Cylinder, Cone), generate exact BREP faces directly from `obj_buffer[]`
+  parameters without marching cubes. This gives true CAD quality output for
+  simple scenes.
+
+### Phase 14 — Image-Based Lighting (L)
+
+> **Status: Planned.** Requires texture infrastructure not yet present.
+
+- **[ ] HDRI texture field** (M)
+  `ti.field(dtype=ti.Vector.field(3), shape=(H, W))` loaded from `.hdr`/`.exr`
+  via `imageio` or `OpenEXR`. Spherical equirectangular mapping: `(θ, φ) →
+  pixel (u, v)`.
+
+- **[ ] RT missed-ray environment sampling** (S)
+  In `render_raytrace_sample`, replace `get_background(ro, rd, bg_color)` for
+  missed rays with `sample_hdri(rd)` when an HDRI is loaded. Background colour
+  fallback when no HDRI.
+
+- **[ ] Rasteriser ambient term** (S)
+  `render_standard_opaque`: replace constant `ambient * 0.3` with
+  `sample_hdri(n) * 0.3` for IBL diffuse approximation.
+
+- **[ ] Importance sampling** (L)
+  Build a 2D CDF from the luminance map; sample the HDRI with MIS weight for RT
+  convergence on bright light sources (sun, studio panels).
+
+### Phase 15 — RT Path Tracer Quality (L)
+
+> **Status: Planned.** Three independent improvements; can be implemented separately.
+
+- **[ ] Multi-Importance Sampling (MIS)** (L)
+  Balance BSDF sampling and analytic light sampling using the power heuristic
+  (Veach 1997). Required for scenes with small/bright lights where BSDF-only
+  sampling converges slowly.
+
+- **[ ] Volumetric scattering** (L)
+  Participating media (fog, glass interiors) via delta tracking inside the
+  glass sphere-trace loop. Phase function: Henyey-Greenstein.
+
+- **[ ] Temporal denoiser** (M)
+  Accumulate with exponential moving average (α = 0.1 motion, α = 0.05 static).
+  Feeds into the existing `pixels_accum` display buffer. Optional OIDN wrapper
+  (`oidn.FilterType.RT`) for offline/export quality.
+
+---
+
 ### What stays untouched
 
 - Taichi as the GPU runtime.
@@ -147,12 +336,7 @@ without rebaking — deferred to future need.
 
 ## Rendering
 
-- **[ ] RT mode: dynamic scene support** (M)
-  Any `sync_objects_to_gpu()` call currently clears RT accumulation entirely.
-  Approach: `scene_dirty` flag + single low-sample RT frame (1–4 spp, stride=4)
-  for immediate feedback, then progressive accumulation while the scene is static.
-  For per-frame animations: fixed low budget (4 spp), no reset between frames.
-  Long-term: temporal reprojection to reuse samples from the previous frame.
+- **[x] RT mode: dynamic scene support** (M) — see Phase 8.
 
 - **[ ] Image-Based Lighting (IBL)** (L)
   Load an HDRI, sample for environment specular/diffuse.

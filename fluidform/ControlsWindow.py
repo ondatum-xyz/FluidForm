@@ -286,7 +286,9 @@ class ControlsWindow:
                 radiance    = ti.Vector([new_rr, new_rg, new_rb]),
             )
             r.sync_objects_to_gpu()
-            r._rt_clear()
+            # _rt_clear() no longer called here: sync_objects_to_gpu sets
+            # _scene_dirty, and render() restarts accumulation gracefully on
+            # the next frame (Phase 8 RT dynamic scene support).
 
     def _draw_fluid(self, gui):
         r = self.renderer
