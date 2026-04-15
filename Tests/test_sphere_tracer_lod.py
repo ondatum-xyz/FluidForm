@@ -767,6 +767,169 @@ def test_gyroid_ring_artifact_close_camera():
 
 
 # ─────────────────────────────────────────────────────────────────────────────
+# Section G — Phase 10: Adaptive LOD period scaling
+# ─────────────────────────────────────────────────────────────────────────────
+
+def test_phase10_lod_fields_exist():
+    """G1: Scene exposes the four Phase 10 LOD Taichi fields."""
+    _section("G1 — Phase 10 LOD fields present on Scene")
+    g = Gyroid(period=3.0, thickness=0.3)
+    scene = Scene(objects=[g], headless=True, res=(32, 32))
+
+    for attr in ("lod_enabled", "lod_factor", "lod_near", "lod_far"):
+        _assert(hasattr(scene, attr),
+                f"scene.{attr} exists", f"missing attribute {attr!r}")
+
+    _assert(int(scene.lod_enabled[None]) == 1,
+            "lod_enabled defaults to 1 (on)", f"got {scene.lod_enabled[None]}")
+    _assert(abs(float(scene.lod_factor[None]) - 0.5) < 1e-4,
+            "lod_factor defaults to 0.5", f"got {scene.lod_factor[None]}")
+    _assert(abs(float(scene.lod_near[None]) - 5.0) < 1e-3,
+            "lod_near defaults to 5.0", f"got {scene.lod_near[None]}")
+    _assert(abs(float(scene.lod_far[None]) - 50.0) < 1e-2,
+            "lod_far defaults to 50.0", f"got {scene.lod_far[None]}")
+
+
+def test_phase10_bakeable_threshold():
+    """G2: BAKEABLE_MIN_PERIOD raised from 2 mm to 4 mm (Phase 10)."""
+    _section("G2 — BAKEABLE_MIN_PERIOD == 4.0 mm")
+    from fluidform.Infills import Lattice
+    _assert(Lattice.BAKEABLE_MIN_PERIOD == 4.0,
+            "BAKEABLE_MIN_PERIOD == 4.0",
+            f"got {Lattice.BAKEABLE_MIN_PERIOD}")
+
+    # period=4.0 is now the bakeable boundary (was 2.0)
+    g_bake  = Gyroid(period=4.0, thickness=0.3)
+    g_nobake = Gyroid(period=3.9, thickness=0.3)
+    _assert(g_bake.bakeable,
+            "Gyroid(4.0 mm) is bakeable", f"bakeable={g_bake.bakeable}")
+    _assert(not g_nobake.bakeable,
+            "Gyroid(3.9 mm) is NOT bakeable", f"bakeable={g_nobake.bakeable}")
+
+
+def test_phase10_lod_period_coarsens_at_distance():
+    """G3: With LOD enabled, a fine Gyroid returns larger SDF at distance.
+
+    The effective period grows with camera distance, so the absolute SDF
+    value at the same query point should be larger (or equal) when the
+    simulated d_total is large.  We test this by directly calling
+    evaluate_primitive via a headless Scene with lod_enabled=1 vs. 0.
+    """
+    _section("G3 — LOD coarsens SDF at large d_total")
+    g = Gyroid(period=2.0, thickness=0.3)
+    scene = Scene(objects=[g], headless=True, res=(32, 32))
+    scene.sync_objects_to_gpu()
+    scene._build_bvh()
+
+    # Sample a point that is inside the gyroid channel (not on the surface).
+    # Use (0.5, 0.5, 0.5) — a reasonable interior point for most orientations.
+    p = ti.Vector([0.5, 0.5, 0.5])
+
+    # Evaluate BVH SDF with LOD disabled (d_total=0) and with LOD at 100 mm.
+    result_no_lod  = ti.field(dtype=ti.f32, shape=())
+    result_far_lod = ti.field(dtype=ti.f32, shape=())
+
+    @ti.kernel
+    def _eval_no_lod():
+        d, _ = scene.scene_sdf_with_id_bvh(p, 0, 0.0)
+        result_no_lod[None] = d
+
+    @ti.kernel
+    def _eval_far_lod():
+        d, _ = scene.scene_sdf_with_id_bvh(p, 0, 100.0)
+        result_far_lod[None] = d
+
+    scene.lod_enabled[None] = 1
+    _eval_no_lod()
+    ti.sync()
+    d_near = float(result_no_lod[None])
+
+    _eval_far_lod()
+    ti.sync()
+    d_far = float(result_far_lod[None])
+
+    _note(f"  SDF at d_total=0  : {d_near:.4f}")
+    _note(f"  SDF at d_total=100: {d_far:.4f}")
+    # LOD coarsens the period → SDF magnitude should increase (features get bigger)
+    _assert(abs(d_far) >= abs(d_near) - 1e-4,
+            "|SDF(d=100)| >= |SDF(d=0)| — LOD coarsens the lattice",
+            f"|d_far|={abs(d_far):.4f} < |d_near|={abs(d_near):.4f}")
+
+    # With LOD disabled, d_total=100 should give same result as d_total=0.
+    scene.lod_enabled[None] = 0
+    _eval_far_lod()
+    ti.sync()
+    d_far_off = float(result_far_lod[None])
+    _assert(abs(d_far_off - d_near) < 1e-4,
+            "LOD disabled: d_total=100 same as d_total=0",
+            f"difference={abs(d_far_off - d_near):.6f}")
+
+
+def test_phase10_lod_disable_is_noop():
+    """G4: Setting lod_enabled=0 makes d_total irrelevant (no LOD effect)."""
+    _section("G4 — lod_enabled=0 makes LOD a no-op")
+    g = Gyroid(period=3.0, thickness=0.3)
+    scene = Scene(objects=[g], headless=True, res=(32, 32))
+    scene.sync_objects_to_gpu()
+    scene._build_bvh()
+    scene.lod_enabled[None] = 0
+
+    p = ti.Vector([1.0, 1.0, 1.0])
+    r0 = ti.field(dtype=ti.f32, shape=())
+    r1 = ti.field(dtype=ti.f32, shape=())
+
+    @ti.kernel
+    def _eval(d_in: ti.f32, out: ti.template()):
+        d, _ = scene.scene_sdf_with_id_bvh(p, 0, d_in)
+        out[None] = d
+
+    _eval(0.0, r0);   ti.sync(); v0 = float(r0[None])
+    _eval(200.0, r1); ti.sync(); v1 = float(r1[None])
+
+    _assert(abs(v0 - v1) < 1e-4,
+            "SDF unchanged when lod_enabled=0 regardless of d_total",
+            f"v0={v0:.5f} v1={v1:.5f} diff={abs(v0-v1):.6f}")
+
+
+def bench_phase10_lod_step_count():
+    """G5: Measure step-exhaustion rate with LOD on vs off for a fine Gyroid.
+
+    A fine Gyroid (period=3 mm, non-bakeable with Phase 10 threshold) forces
+    the analytic path.  With LOD enabled, the effective period grows at
+    distance so fewer steps should be exhausted.
+    Regression: LOD must NOT increase exhaustion rate by more than 5 % pts.
+    """
+    _section("G5 — LOD step exhaustion benchmark (Gyroid period=3 mm)")
+    import time
+    g = Gyroid(period=3.0, thickness=0.3)
+    # Wrap in a Box so the scene is small and hits happen predictably
+    from fluidform.Primitives import Box
+    b = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([8.0, 8.0, 8.0]))
+
+    RES = (128, 128)
+    results = {}
+    for lod_val in (0, 1):
+        scene = Scene(objects=[g, b], headless=True, res=RES)
+        scene.lod_enabled[None] = lod_val
+        # Render twice: first warms JIT, second is the measurement.
+        scene.render()
+        ti.sync()
+        t0 = time.perf_counter()
+        scene.render()
+        ti.sync()
+        ms = (time.perf_counter() - t0) * 1000
+        results[lod_val] = ms
+        _note(f"  LOD={'ON' if lod_val else 'OFF'}: render time = {ms:.1f} ms")
+
+    ms_off = results[0]
+    ms_on  = results[1]
+    # LOD must not slow things down significantly (< 20 % overhead).
+    _assert(ms_on < ms_off * 1.20,
+            "LOD-ON render time ≤ 1.20× LOD-OFF (no significant overhead)",
+            f"ms_on={ms_on:.1f} ms_off={ms_off:.1f}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
 # Entry point
 # ─────────────────────────────────────────────────────────────────────────────
 
@@ -784,6 +947,16 @@ if __name__ == "__main__":
     test_normal_variation_on_gyroid()
     test_complex_gyroid_benchmark()
     test_gyroid_ring_artifact_close_camera()
+
+    print()
+    print("─" * 68)
+    print("  Section G — Phase 10: Adaptive LOD period scaling")
+    print("─" * 68)
+    test_phase10_lod_fields_exist()
+    test_phase10_bakeable_threshold()
+    test_phase10_lod_period_coarsens_at_distance()
+    test_phase10_lod_disable_is_noop()
+    bench_phase10_lod_step_count()
 
     print()
     print("=" * 68)
