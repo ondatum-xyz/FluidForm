@@ -532,6 +532,16 @@ class Scene:
         # Lower = more aggressive early-out; higher = fewer pixels skipped.
         self.rt_adaptive_threshold = 0.001
 
+        # Phase 8: RT dynamic scene support.
+        # _scene_dirty is set by sync_objects_to_gpu() when objects change.
+        # render() consumes the flag once to restart progressive accumulation
+        # gracefully (stride=4) instead of calling _rt_clear() mid-frame.
+        # _anim_mode activates when objects change on consecutive frames so the
+        # renderer stays at stride=4 (live preview) until the scene settles.
+        self._scene_dirty      = False
+        self._anim_mode        = False   # True while objects change every frame
+        self._anim_dirty_count = 0       # consecutive frames with _scene_dirty
+
         if rt_enabled:
             self.set_render_mode(1)
 
@@ -553,6 +563,64 @@ class Scene:
         self.ssao_enabled  = False
         self.ssao_radius   = 0.3
         self.ssao_strength = 0.8
+
+        # --- Phase 10: Adaptive LOD for lattice infills ---
+        # When a ray has traveled > lod_near world units from the camera, the
+        # effective TPMS period is coarsened:
+        #   p_eff = period × (1 + lod_factor × max(d_total - lod_near, 0) / lod_far)
+        # This lets the sphere tracer take larger steps through fine lattices at
+        # distance, where channels are sub-pixel and full resolution is wasted.
+        # lod_enabled : master switch (default on).
+        # lod_factor  : scale of the period increase — 0.5 doubles the period at
+        #               d_total = lod_near + lod_far (50+50 = 100 mm by default).
+        # lod_near    : onset distance in world units (default 5 mm).
+        # lod_far     : distance over which the full lod_factor is applied (default 50 mm).
+        self.lod_enabled = ti.field(dtype=ti.i32, shape=())
+        self.lod_enabled[None] = 1
+        self.lod_factor  = ti.field(dtype=ti.f32, shape=())
+        self.lod_factor[None]  = 0.5
+        self.lod_near    = ti.field(dtype=ti.f32, shape=())
+        self.lod_near[None]    = 5.0
+        self.lod_far     = ti.field(dtype=ti.f32, shape=())
+        self.lod_far[None]     = 50.0
+
+        # --- Phase 14: Image-Based Lighting (HDRI) ---
+        # Equirectangular HDRI texture sampled by RT missed rays and ambient terms.
+        # Fixed internal resolution: 1024×512 (standard lat-long map).
+        # load_hdri(path) resamples any HDRI to this resolution.
+        self._HDRI_W = 1024
+        self._HDRI_H = 512
+        self.hdri_pixels  = ti.Vector.field(3, dtype=ti.f32,
+                                            shape=(self._HDRI_W, self._HDRI_H))
+        self.hdri_enabled = ti.field(dtype=ti.i32, shape=())
+        self.hdri_enabled[None] = 0
+        self.hdri_exposure = ti.field(dtype=ti.f32, shape=())
+        self.hdri_exposure[None] = 1.0
+
+        # --- Phase 15: Temporal Denoiser + MIS groundwork ---
+        # Temporal EMA denoiser blends successive tonemapped RT frames so that
+        # noisy single-sample orbit previews smooth out over a handful of frames.
+        # Alpha = 0 → hard overwrite (classic behaviour); alpha = 1 → no update.
+        self.td_enabled      = ti.field(dtype=ti.i32, shape=())
+        self.td_enabled[None] = 0
+        self.td_alpha_motion = ti.field(dtype=ti.f32, shape=())
+        self.td_alpha_motion[None] = 0.1   # 10 frames to ~63% blend (orbit / pan)
+        self.td_alpha_static = ti.field(dtype=ti.f32, shape=())
+        self.td_alpha_static[None] = 0.05  # 20 frames to ~63% blend (still)
+
+        # MIS / NEE groundwork: flag controls whether future MIS weights are
+        # applied to direct-light (NEE) and BSDF-scatter contributions.
+        self.nee_enabled      = ti.field(dtype=ti.i32, shape=())
+        self.nee_enabled[None] = 0
+
+        # Phase 12 (freeze_fluid): pre-allocated 128³ scratch grid avoids
+        # allocating a new ti.field (and triggering Taichi JIT recompilation)
+        # on every freeze_fluid() call at the default resolution.
+        self._FREEZE_RES = 128
+        self._freeze_grid = ti.field(dtype=ti.f32,
+                                     shape=(self._FREEZE_RES,
+                                            self._FREEZE_RES,
+                                            self._FREEZE_RES))
 
         # Initialize background color vector for kernel
         if self.background_color is not None:
@@ -621,15 +689,43 @@ class Scene:
         self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
         self.use_sdf_cache[None] = 0
         self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
-        self._auto_grid = False   # Analytic SDF is the default render path;
-                                  # grid activates on-demand when RISC operators
-                                  # are called (offset/shell/smoothen/etc.).
+        # Phase 6: grid is now the primary render path; _auto_grid is unused.
+        self._auto_grid = False   # retained for API compat; no longer consulted.
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
         self.has_analytic_layer[None] = 0
-        self.grid_res = (256, 256, 256)
-        self.sdf_grid = ti.field(dtype=ti.f32, shape=self.grid_res)
+
+        # Phase 9: Narrow-band sparse SDF grid.
+        # Dense 256³ (64 MB) replaced by a ti.root.pointer block-sparse layout:
+        #   32³ pointer blocks, each 8³ dense cells → 256³ addressable voxels.
+        # Only blocks whose block-centre |SDF| < _narrow_band_world are activated
+        # during baking, saving ~60-90 % memory for typical geometry.
+        # sdf_coarse  : dense 32³ block-centre SDF; fallback for inactive blocks
+        #               and the coarse-pass used to gate the narrow-band activation.
+        # sdf_scratch : pre-allocated dense 256³; used by filter ops (replaces
+        #               per-call ti.field allocations that leaked memory).
+        self._BLOCK_SIZE = 8
+        _n = 256
+        self.grid_res = (_n, _n, _n)
+        _n_blocks = _n // self._BLOCK_SIZE   # 32
+
+        self.sdf_grid = ti.field(dtype=ti.f32)
+        self._sdf_block = (
+            ti.root
+            .pointer(ti.ijk, (_n_blocks, _n_blocks, _n_blocks))
+            .dense(ti.ijk, (self._BLOCK_SIZE,) * 3)
+        )
+        self._sdf_block.place(self.sdf_grid)
+
+        self.sdf_coarse  = ti.field(dtype=ti.f32, shape=(_n_blocks, _n_blocks, _n_blocks))
+        self.sdf_scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
+
+        # World-space half-width of the narrow activation band.
+        # 3 blocks × 8 voxels × voxel_size_mm  (≈ 9 mm for a 100 mm build volume).
+        _grid_extents = self.grid_size.to_numpy()
+        _voxel_size   = float(max(_grid_extents)) / _n
+        self._narrow_band_world = 3.0 * self._BLOCK_SIZE * _voxel_size
         
         # --- Volumetric Field Visualization ---
         self.show_field_volumetric = ti.field(dtype=ti.i32, shape=())
@@ -659,21 +755,66 @@ class Scene:
         if self.show_controls and not self.headless:
             self._open_controls_window()
 
+    # ── Phase 9: two-pass narrow-band sparse bake ────────────────────────────
+
     @ti.kernel
-    def bake_sdf_grid(self):
-        """Bake scene SDF into the voxel grid. Called lazily by render()
-        when `_grid_dirty` is set and `use_sdf_cache` is enabled."""
-        res_f = ti.Vector([float(self.sdf_grid.shape[0]),
-                           float(self.sdf_grid.shape[1]),
-                           float(self.sdf_grid.shape[2])])
-        for I in ti.grouped(self.sdf_grid):
-            uvw = ti.cast(I, ti.f32) / (res_f - 1.0)
+    def _bake_coarse_pass(self):
+        """Pass 1 of 2: BVH query at each 32³ block centre → sdf_coarse.
+
+        32³ = 32 768 BVH queries; fast. The result gates the narrow-band pass:
+        blocks whose |coarse SDF| ≥ _narrow_band_world are far from the surface
+        and do not need fine voxels.
+        """
+        n_blocks = self.grid_res[0] // self._BLOCK_SIZE  # 32
+        res_f    = float(n_blocks)
+        for bi, bj, bk in ti.ndrange(n_blocks, n_blocks, n_blocks):
+            uvw = (ti.Vector([float(bi), float(bj), float(bk)]) + 0.5) / res_f
             pos = self.grid_bounds_min + uvw * self.grid_size
-            dist, _ = self.scene_sdf_with_id_bvh(pos, 0)
-            self.sdf_grid[I] = dist
+            dist, _ = self.scene_sdf_with_id_bvh(pos, 0, 0.0)
+            self.sdf_coarse[bi, bj, bk] = dist
+
+    @ti.kernel
+    def _bake_narrow_band_pass(self, narrow_band: ti.f32):
+        """Pass 2 of 2: fine BVH query only for cells within the narrow band.
+
+        Iterates the full 256³ grid via ti.ndrange; cells in blocks whose
+        coarse SDF is outside the band are skipped.  Writing to a cell
+        automatically activates its parent pointer block (Taichi sparse write
+        semantics).  Cells in inactive blocks are read as sdf_coarse fallback
+        by _safe_grid_fetch.
+        """
+        res_f = ti.Vector([float(self.grid_res[0]),
+                           float(self.grid_res[1]),
+                           float(self.grid_res[2])])
+        for i, j, k in ti.ndrange(self.grid_res[0], self.grid_res[1], self.grid_res[2]):
+            bi = i // self._BLOCK_SIZE
+            bj = j // self._BLOCK_SIZE
+            bk = k // self._BLOCK_SIZE
+            if ti.abs(self.sdf_coarse[bi, bj, bk]) < narrow_band:
+                uvw = ti.Vector([float(i), float(j), float(k)]) / (res_f - 1.0)
+                pos = self.grid_bounds_min + uvw * self.grid_size
+                dist, _ = self.scene_sdf_with_id_bvh(pos, 0, 0.0)
+                self.sdf_grid[i, j, k] = dist
+
+    def bake_sdf_grid(self):
+        """Public API: (re)bake the sparse SDF grid from scratch.
+
+        Deactivates all blocks, runs the coarse pass, then the narrow-band fine
+        pass.  Callers should ensure the BVH is up to date first
+        (``_build_bvh()`` is called by ``_ensure_grid_clean``).
+        """
+        self._sdf_block.deactivate_all()
+        self._bake_coarse_pass()
+        self._bake_narrow_band_pass(self._narrow_band_world)
 
     def _ensure_grid_clean(self):
-        """Rebake the SDF grid if stale. Called at the start of render()."""
+        """Rebake the SDF grid if stale. Called at the start of render().
+
+        Phase 6: use_sdf_cache is set to 1 whenever the scene contains bakeable
+        objects (see sync_objects_to_gpu), so this guard is equivalent to
+        "scene has bakeable objects".  Pure analytic scenes skip the bake.
+        Phase 9: deactivate_all() resets sparsity before the two-pass bake.
+        """
         if self._grid_dirty and self.use_sdf_cache[None]:
             self._build_bvh()          # grid samples via BVH, so ensure that's fresh
             self.bake_sdf_grid()
@@ -681,12 +822,25 @@ class Scene:
 
     @ti.func
     def _safe_grid_fetch(self, idx):
+        """Trilinear neighbour fetch with sparse-block and bounds guard.
+
+        Phase 9: if the cell's parent block is not active (i.e. it lies outside
+        the narrow band), return the block-centre value from sdf_coarse instead
+        of the Taichi default-zero for inactive sparse cells.  This prevents
+        spurious zero-crossings at narrow-band edges during trilinear sampling.
+        """
         val = 100.0
         if (idx.x >= 0 and idx.y >= 0 and idx.z >= 0 and
-            idx.x < self.sdf_grid.shape[0] and
-            idx.y < self.sdf_grid.shape[1] and
-            idx.z < self.sdf_grid.shape[2]):
-            val = self.sdf_grid[idx]
+                idx.x < self.grid_res[0] and
+                idx.y < self.grid_res[1] and
+                idx.z < self.grid_res[2]):
+            bi = idx.x // self._BLOCK_SIZE
+            bj = idx.y // self._BLOCK_SIZE
+            bk = idx.z // self._BLOCK_SIZE
+            if ti.is_active(self._sdf_block, [bi, bj, bk]):
+                val = self.sdf_grid[idx]
+            else:
+                val = self.sdf_coarse[bi, bj, bk]
         return val
 
     @ti.func
@@ -697,9 +851,9 @@ class Scene:
             p.y >= self.grid_bounds_min.y and p.y <= self.grid_bounds_max.y and
             p.z >= self.grid_bounds_min.z and p.z <= self.grid_bounds_max.z):
 
-            res_f = ti.Vector([float(self.sdf_grid.shape[0]),
-                               float(self.sdf_grid.shape[1]),
-                               float(self.sdf_grid.shape[2])])
+            res_f = ti.Vector([float(self.grid_res[0]),
+                               float(self.grid_res[1]),
+                               float(self.grid_res[2])])
             uvw = (p - self.grid_bounds_min) / self.grid_size
             grid_pos = uvw * (res_f - 1.0)
 
@@ -806,40 +960,95 @@ class Scene:
         """Union: keep the closer surface from either scene's grid."""
         self._require_grid()
         other._require_grid()
-        self._grid_bool_min(other.sdf_grid)
+        self._grid_bool_min(other.sdf_grid, other.sdf_coarse, self._narrow_band_world)
         return self
 
     def bool_subtract(self, other: 'Scene'):
         """Subtraction: carve `other` from `self`."""
         self._require_grid()
         other._require_grid()
-        self._grid_bool_subtract(other.sdf_grid)
+        self._grid_bool_subtract(other.sdf_grid, other.sdf_coarse, self._narrow_band_world)
         return self
 
     def bool_intersect(self, other: 'Scene'):
         """Intersection: keep only the overlap region."""
         self._require_grid()
         other._require_grid()
-        self._grid_bool_max(other.sdf_grid)
+        self._grid_bool_max(other.sdf_grid, other.sdf_coarse, self._narrow_band_world)
         return self
 
     @ti.kernel
-    def _grid_bool_min(self, other_grid: ti.template()):
-        """Union: min(self, other)."""
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.min(self.sdf_grid[I], other_grid[I])
+    def _grid_bool_min(self, other_grid: ti.template(),
+                       other_coarse: ti.template(), narrow_band: ti.f32):
+        """Union: min(self, other) over the full 256³ domain.
+
+        Phase 9: uses ti.ndrange (not ti.grouped) so cells active in `other`
+        but not yet in `self` are reached.  Coarse-grid fallback ensures
+        inactive sparse blocks return their block-centre SDF rather than the
+        Taichi default 0.  Only cells with |result| < narrow_band are written,
+        preserving sparsity in the result.
+        """
+        for i, j, k in ti.ndrange(self.grid_res[0], self.grid_res[1], self.grid_res[2]):
+            bi = i // self._BLOCK_SIZE
+            bj = j // self._BLOCK_SIZE
+            bk = k // self._BLOCK_SIZE
+            sv = 0.0
+            if ti.is_active(self._sdf_block, [bi, bj, bk]):
+                sv = self.sdf_grid[i, j, k]
+            else:
+                sv = self.sdf_coarse[bi, bj, bk]
+            ov = 0.0
+            if ti.abs(other_coarse[bi, bj, bk]) < narrow_band:
+                ov = other_grid[i, j, k]   # block guaranteed active from narrow-band bake
+            else:
+                ov = other_coarse[bi, bj, bk]
+            result = ti.min(sv, ov)
+            if ti.abs(result) < narrow_band:
+                self.sdf_grid[i, j, k] = result
 
     @ti.kernel
-    def _grid_bool_subtract(self, other_grid: ti.template()):
-        """Subtraction: max(self, -other)."""
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.max(self.sdf_grid[I], -other_grid[I])
+    def _grid_bool_subtract(self, other_grid: ti.template(),
+                            other_coarse: ti.template(), narrow_band: ti.f32):
+        """Subtraction: max(self, -other) with sparse coarse fallback."""
+        for i, j, k in ti.ndrange(self.grid_res[0], self.grid_res[1], self.grid_res[2]):
+            bi = i // self._BLOCK_SIZE
+            bj = j // self._BLOCK_SIZE
+            bk = k // self._BLOCK_SIZE
+            sv = 0.0
+            if ti.is_active(self._sdf_block, [bi, bj, bk]):
+                sv = self.sdf_grid[i, j, k]
+            else:
+                sv = self.sdf_coarse[bi, bj, bk]
+            ov = 0.0
+            if ti.abs(other_coarse[bi, bj, bk]) < narrow_band:
+                ov = other_grid[i, j, k]
+            else:
+                ov = other_coarse[bi, bj, bk]
+            result = ti.max(sv, -ov)
+            if ti.abs(result) < narrow_band:
+                self.sdf_grid[i, j, k] = result
 
     @ti.kernel
-    def _grid_bool_max(self, other_grid: ti.template()):
-        """Intersection: max(self, other)."""
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.max(self.sdf_grid[I], other_grid[I])
+    def _grid_bool_max(self, other_grid: ti.template(),
+                       other_coarse: ti.template(), narrow_band: ti.f32):
+        """Intersection: max(self, other) with sparse coarse fallback."""
+        for i, j, k in ti.ndrange(self.grid_res[0], self.grid_res[1], self.grid_res[2]):
+            bi = i // self._BLOCK_SIZE
+            bj = j // self._BLOCK_SIZE
+            bk = k // self._BLOCK_SIZE
+            sv = 0.0
+            if ti.is_active(self._sdf_block, [bi, bj, bk]):
+                sv = self.sdf_grid[i, j, k]
+            else:
+                sv = self.sdf_coarse[bi, bj, bk]
+            ov = 0.0
+            if ti.abs(other_coarse[bi, bj, bk]) < narrow_band:
+                ov = other_grid[i, j, k]
+            else:
+                ov = other_coarse[bi, bj, bk]
+            result = ti.max(sv, ov)
+            if ti.abs(result) < narrow_band:
+                self.sdf_grid[i, j, k] = result
 
     # --- Spatial filters (Gaussian, Mean, Median) ---
 
@@ -857,11 +1066,10 @@ class Scene:
         for k, w in enumerate(weights):
             kernel_field[k] = w
 
-        # Separable: blur along each axis in turn using a scratch grid
-        scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
+        # Separable: blur along each axis in turn using the pre-allocated scratch
         for axis in range(3):
-            self._gaussian_pass(scratch, kernel_field, r, axis)
-            self._copy_grid(scratch)
+            self._gaussian_pass(self.sdf_scratch, kernel_field, r, axis)
+            self._copy_grid(self.sdf_scratch)
         return self
 
     @ti.kernel
@@ -886,9 +1094,8 @@ class Scene:
     def mean(self, radius: int = 1):
         """3D box-average filter. `radius` is in voxels."""
         self._require_grid()
-        scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
-        self._mean_filter(scratch, radius)
-        self._copy_grid(scratch)
+        self._mean_filter(self.sdf_scratch, radius)
+        self._copy_grid(self.sdf_scratch)
         return self
 
     @ti.kernel
@@ -908,9 +1115,8 @@ class Scene:
         """3D median filter. `radius` is in voxels. Small radii only (1-2)
         due to O(n³) kernel per voxel."""
         self._require_grid()
-        scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
-        self._median_filter(scratch, radius)
-        self._copy_grid(scratch)
+        self._median_filter(self.sdf_scratch, radius)
+        self._copy_grid(self.sdf_scratch)
         return self
 
     @ti.kernel
@@ -984,16 +1190,14 @@ class Scene:
         hit_id = -1
         for step in range(256):
             p = ro + rd * t
-            d = 0.0
-            obj = -1
-            if self.use_sdf_cache[None]:
-                d = self.sample_sdf_grid(p)
-            else:
-                d, obj = self.scene_sdf_with_id_bvh(p, 0)
+            # Phase 6: grid is the primary SDF source; BVH supplements only
+            # when non-bakeable objects (refs/meshes) are present.
+            d = self.sample_sdf_grid(p)
+            if self.has_analytic_layer[None]:
+                d_a, _ = self.scene_sdf_with_id_bvh(p, 0, t)   # LOD at current march distance
+                d = ti.min(d, d_a)
             if ti.abs(d) < 0.001:
-                if self.use_sdf_cache[None]:
-                    _, obj = self.scene_sdf_with_id_bvh(p, 0)
-                hit_id = obj
+                _, hit_id = self.scene_sdf_with_id_bvh(p, 0, t)
                 break
             t += ti.max(ti.abs(d), 0.001)
             if t > max_dist:
@@ -1040,7 +1244,7 @@ class Scene:
 
     @ti.kernel
     def _closest_point_kernel(self, p: ti.math.vec3, result: ti.template()):
-        d, obj_id = self.scene_sdf_with_id_bvh(p, 0)
+        d, obj_id = self.scene_sdf_with_id_bvh(p, 0, 0.0)
         n = ti.Vector([0.0, 1.0, 0.0])
         if obj_id >= 0:
             n = self.get_normal_optimized(p, obj_id)
@@ -1071,7 +1275,7 @@ class Scene:
 
     @ti.kernel
     def _surface_normal_kernel(self, p: ti.math.vec3, result: ti.template()):
-        _, obj_id = self.scene_sdf_with_id_bvh(p, 0)
+        _, obj_id = self.scene_sdf_with_id_bvh(p, 0, 0.0)
         n = ti.Vector([0.0, 1.0, 0.0])
         if obj_id >= 0:
             n = self.get_normal_optimized(p, obj_id)
@@ -1087,8 +1291,12 @@ class Scene:
         return any(not getattr(obj, 'bakeable', True) for obj in self.objects)
 
     def sync_objects_to_gpu(self):
-        self._bvh_dirty = True
+        self._bvh_dirty  = True
         self._grid_dirty = True
+        # Phase 8: signal render() to restart RT accumulation gracefully.
+        # render() will clear buffers and reset to stride=4 on the next frame
+        # rather than clearing here (which would wipe samples mid-composite).
+        self._scene_dirty = True
         self.num_objects[None] = min(len(self.objects), self.max_objects)
         for i in range(self.num_objects[None]):
             obj = self.objects[i]
@@ -1315,23 +1523,28 @@ class Scene:
             elif name == 'Vesica':
                 self.obj_buffer[i].type_id = 28
                 self.obj_buffer[i].params = ti.Vector([float(obj.r), float(obj.d), 0.0, 0.0])
+            elif name == 'FluidSystem':
+                # Phase 11: Fluid metaball SDF — type_id 32.
+                # params.x = index into self.fluid_systems (for ti.static unroll dispatch)
+                # params.y = particle radius (informational; AABB inflation reference)
+                fluid_idx = self.fluid_systems.index(obj)
+                self.obj_buffer[i].type_id = 32
+                self.obj_buffer[i].params = ti.Vector([float(fluid_idx), float(obj.radius), 0.0, 0.0])
             else:
                 # Default or fallback
                 self.obj_buffer[i].type_id = -1
                 self.obj_buffer[i].params = ti.Vector([0.0, 0.0, 0.0, 0.0])
 
-        # RISC Phase 2: auto-manage the voxel grid cache.
-        # When all objects are bakeable, auto-enable the grid so the render
-        # inner loop uses trilinear samples instead of analytic dispatch.
-        # When non-bakeable objects exist, disable auto-grid and set the
-        # analytic layer flag so kernels know to keep the BVH path alive.
+        # RISC Phase 6: grid is the primary render path for all scenes that
+        # contain at least one bakeable object.  has_analytic_layer tells render
+        # kernels whether to supplement the grid sample with the analytic BVH
+        # (needed when non-bakeable refs/meshes/fluids are present).
+        # Scenes composed entirely of non-bakeable objects (edge case) keep
+        # use_sdf_cache=0 so _ensure_grid_clean skips the unnecessary bake.
         has_analytic = self.has_analytic_objects
         self.has_analytic_layer[None] = 1 if has_analytic else 0
-        if self._auto_grid:
-            if has_analytic:
-                self.use_sdf_cache[None] = 0
-            else:
-                self.use_sdf_cache[None] = 1
+        has_bakeable = any(getattr(obj, 'bakeable', True) for obj in self.objects)
+        self.use_sdf_cache[None] = 1 if has_bakeable else 0
 
     def _prepare_point_clouds(self):
         if not self.point_clouds:
@@ -1359,6 +1572,326 @@ class Scene:
             dest_pos[offset + i] = src_pos[i]
             dest_col[offset + i] = src_col[i]
 
+    # ── Phase 12: Fluid Particle → SDF Export ────────────────────────────────
+
+    @ti.kernel
+    def _fluid_sdf_to_freeze_grid(self, fluid_idx: ti.i32,
+                                   b_min_v: ti.types.vector(3, ti.f32),
+                                   b_max_v: ti.types.vector(3, ti.f32)):
+        """Sample fluid metaball SDF into the pre-allocated _freeze_grid (128³).
+
+        Using a class-level kernel avoids Taichi JIT recompilation on every
+        freeze_fluid() call; the first call compiles once and subsequent calls
+        reuse the compiled kernel.
+        """
+        if ti.static(len(self.fluid_systems) > 0):
+            res_f = float(self._FREEZE_RES - 1)
+            for I in ti.grouped(self._freeze_grid):
+                uvw = ti.cast(I, ti.f32) / res_f
+                pos = b_min_v + uvw * (b_max_v - b_min_v)
+                d   = 1e10
+                for fi in ti.static(range(len(self.fluid_systems))):
+                    if fluid_idx == fi:
+                        d = self.fluid_systems[fi].SDF(pos)
+                self._freeze_grid[I] = d
+
+    def freeze_fluid(self, fluid_system, filename=None, resolution=128, bounds=None):
+        """Freeze a FluidSystem's current particle state into a static STL mesh.
+
+        Evaluates `fluid_system.SDF(p)` over a dense voxel grid, extracts the
+        isosurface at level 0 via marching cubes, and optionally writes an STL.
+
+        Parameters
+        ----------
+        fluid_system : FluidSystem
+            The fluid object whose current particle positions will be frozen.
+            The spatial hash must have been built at least once (i.e. the
+            simulation must have started).  Call ``fluid_system.grid.build(...)``
+            beforehand if needed.
+        filename : str or None
+            Output STL path.  Pass ``None`` to skip writing (mesh is returned).
+        resolution : int
+            Voxel grid resolution per axis (default 128).  Higher values give
+            finer surface detail at O(resolution³) cost.
+        bounds : tuple((x0,y0,z0),(x1,y1,z1)) or None
+            World-space bounding box for the sampling domain.  When ``None``,
+            computed automatically from the current particle positions padded
+            by ``radius + 0.5`` (smooth-union reach).
+
+        Returns
+        -------
+        trimesh.Trimesh or None
+            The extracted mesh on success.  Returns ``None`` when no
+            particles are active or no isosurface is found.
+        """
+        import numpy as np
+        try:
+            import trimesh as _trimesh
+            from skimage import measure as _measure
+        except ImportError as exc:
+            raise ImportError(
+                "freeze_fluid requires 'trimesh' and 'scikit-image'.  "
+                "Install them with: pip install trimesh scikit-image"
+            ) from exc
+
+        n = int(fluid_system.num_particles[None])
+        if n == 0:
+            print("[freeze_fluid] No active particles — nothing to freeze.")
+            return None
+
+        # ── Determine sampling bounds ─────────────────────────────────────
+        if bounds is not None:
+            b_min = np.array(bounds[0], dtype=np.float32)
+            b_max = np.array(bounds[1], dtype=np.float32)
+        else:
+            pos_np   = fluid_system.pos.to_numpy()[:n]
+            inflate  = float(fluid_system.radius) + 0.5
+            b_min    = pos_np.min(axis=0) - inflate
+            b_max    = pos_np.max(axis=0) + inflate
+
+        print(f"[freeze_fluid] Sampling {n} particles at resolution={resolution}³ …")
+
+        # ── Sample fluid SDF into a grid ─────────────────────────────────
+        b_min_v = ti.Vector(b_min.tolist())
+        b_max_v = ti.Vector(b_max.tolist())
+
+        if resolution == self._FREEZE_RES and fluid_system in self.fluid_systems:
+            # Fast path: reuse the pre-allocated class-level field and kernel.
+            # Compiled once on first call; no JIT overhead on subsequent calls.
+            fluid_idx = self.fluid_systems.index(fluid_system)
+            self._fluid_sdf_to_freeze_grid(fluid_idx, b_min_v, b_max_v)
+            ti.sync()
+            grid_data = self._freeze_grid.to_numpy()
+        else:
+            # Slow path: allocate a custom-resolution field.
+            # This triggers a one-time JIT compilation per unique resolution.
+            temp_grid = ti.field(dtype=ti.f32,
+                                 shape=(resolution, resolution, resolution))
+
+            @ti.kernel
+            def _sample_fluid_grid(b_min_k: ti.types.vector(3, ti.f32),
+                                   b_max_k: ti.types.vector(3, ti.f32)):
+                for I in ti.grouped(temp_grid):
+                    uvw = ti.cast(I, ti.f32) / (resolution - 1.0)
+                    pos = b_min_k + uvw * (b_max_k - b_min_k)
+                    temp_grid[I] = fluid_system.SDF(pos)
+
+            _sample_fluid_grid(b_min_v, b_max_v)
+            ti.sync()
+            grid_data = temp_grid.to_numpy()
+
+        # ── Marching cubes at the zero isocontour ─────────────────────────
+        try:
+            verts, faces, normals, _ = _measure.marching_cubes(
+                grid_data, level=0.0)
+        except ValueError:
+            print("[freeze_fluid] No isosurface found at level 0.0.")
+            return None
+
+        # Transform vertex indices back to world space
+        size = b_max - b_min
+        step = size / (resolution - 1)
+        verts_world = verts * step + b_min
+
+        mesh = _trimesh.Trimesh(vertices=verts_world, faces=faces,
+                                vertex_normals=normals)
+
+        # ── Watertightness advisory ───────────────────────────────────────
+        if not mesh.is_watertight:
+            print("[freeze_fluid] WARNING: exported mesh is not watertight. "
+                  "Particles near the sampling boundary may create open edges. "
+                  "Consider enlarging the sampling bounds.")
+
+        n_tris = len(faces)
+        if filename:
+            mesh.export(filename)
+            print(f"[freeze_fluid] Exported {n_tris:,} triangles → {filename}")
+        else:
+            print(f"[freeze_fluid] Mesh ready ({n_tris:,} triangles). "
+                  "Pass filename= to write STL.")
+
+        return mesh
+
+    # ── Phase 13: STEP / BREP Export ─────────────────────────────────────────
+
+    def export_step(self, path: str, resolution: int = 128,
+                    analytic: bool | None = None) -> bool:
+        """Export the scene to a STEP (.step / .stp) file.
+
+        Two export strategies are available:
+
+        **Analytic path** (``analytic=True`` or auto-detected)
+          Writes exact B-Rep geometry for scenes composed entirely of
+          ``Box``, ``Sphere``, and ``Cylinder`` primitives.  No external
+          dependencies required.  CSG-combined objects and unsupported
+          primitive types are skipped with a warning.
+
+        **Tessellated path** (``analytic=False``)
+          Runs ``MarchingCubes.export_sdf_to_stl`` to produce a triangle
+          mesh, then converts it to STEP AP242 tessellated solid format.
+          Requires ``trimesh`` and ``scikit-image``.
+
+        When ``analytic=None`` (default), the analytic path is used if
+        *all* objects in the scene are supported primitives; otherwise the
+        tessellated path is attempted.
+
+        .. note::
+           CadQuery is not available in this environment.  The
+           ``MarchingCubes → trimesh → cadquery → STEP`` pipeline
+           described in the roadmap therefore falls back to the pure-Python
+           analytic writer.  Install CadQuery for smooth B-Rep surfaces on
+           complex mesh geometry.
+
+        Parameters
+        ----------
+        path       : str   — output file path (e.g. ``"scene.step"``).
+        resolution : int   — voxel resolution for the tessellated path (default 128).
+        analytic   : bool or None — force analytic (True), tessellated (False),
+                     or auto-detect (None).
+
+        Returns
+        -------
+        bool — True if at least one solid was written.
+        """
+        from .StepWriter import write_scene_step, SUPPORTED_PRIMITIVES
+
+        supported_names = SUPPORTED_PRIMITIVES
+        all_supported = all(
+            obj.__class__.__name__ in supported_names
+            for obj in self.objects
+        )
+
+        use_analytic = analytic if analytic is not None else all_supported
+
+        if use_analytic:
+            unsupported = [
+                obj.__class__.__name__
+                for obj in self.objects
+                if obj.__class__.__name__ not in supported_names
+            ]
+            if unsupported:
+                print(f"[export_step] WARNING: skipping unsupported types "
+                      f"on analytic path: {', '.join(set(unsupported))}")
+            ok = write_scene_step(self.objects, path, name=self.name or "Scene")
+            if not ok:
+                print("[export_step] No supported primitives found — nothing written.")
+            return ok
+
+        # ── Tessellated fallback ──────────────────────────────────────────
+        try:
+            import trimesh as _trimesh
+            from skimage import measure as _measure  # noqa: F401
+        except ImportError:
+            raise ImportError(
+                "export_step tessellated path requires 'trimesh' and "
+                "'scikit-image'.  Install them, or use analytic=True for "
+                "scenes composed only of Box/Sphere/Cylinder primitives."
+            )
+
+        from .MarchingCubes import MarchingCubes
+        mesh = MarchingCubes.export_sdf_to_stl(self, path + ".tmp.stl",
+                                                resolution=resolution)
+        if mesh is None:
+            print("[export_step] MarchingCubes produced no mesh — nothing written.")
+            return False
+
+        # Convert trimesh → STEP via trimesh's exchange layer (if supported)
+        try:
+            _trimesh.exchange.export.export_mesh(mesh, path)
+            print(f"[export_step] Tessellated STEP ({len(mesh.faces):,} triangles) → {path}")
+            return True
+        except Exception:
+            # trimesh STEP export not available; write PLY as fallback
+            ply_path = path.rsplit(".", 1)[0] + ".ply"
+            mesh.export(ply_path)
+            print(f"[export_step] STEP export not available via trimesh. "
+                  f"Mesh written as PLY instead → {ply_path}")
+            return False
+
+    # -------------------------------------------------------------------------
+    # Phase 14: Image-Based Lighting (HDRI)
+    # -------------------------------------------------------------------------
+
+    def load_hdri(self, path: str) -> None:
+        """Load an equirectangular HDRI/LDR image and upload it to the GPU.
+
+        Supports any format readable by imageio (including .hdr, .exr) or PIL
+        (.jpg, .png, .tiff, …).  The image is resampled to the fixed internal
+        resolution (1024 × 512) and stored in ``hdri_pixels``.  After the call,
+        ``hdri_enabled`` is set to 1 so rendering automatically picks it up.
+
+        HDR/EXR files (float32, values may exceed 1.0) are preserved in linear
+        light — their high-dynamic-range values are never clipped.  LDR images
+        (uint8, values 0–255) are normalised to [0, 1].
+        """
+        import numpy as np
+
+        raw_dtype = None
+        img = None
+        try:
+            import imageio
+            raw = imageio.imread(path)
+            raw_dtype = raw.dtype
+            img = np.asarray(raw, dtype=np.float32)
+        except ImportError:
+            pass
+
+        if img is None:
+            try:
+                from PIL import Image as _PIL
+                raw = _PIL.open(path).convert("RGB")
+                raw_dtype = np.array(raw).dtype
+                img = np.asarray(raw, dtype=np.float32)
+            except ImportError:
+                raise RuntimeError(
+                    "[load_hdri] Install 'imageio' (for HDR/EXR) or 'Pillow' "
+                    "(for LDR) to load HDRI images."
+                )
+
+        # Normalise LDR (uint8) images to [0, 1].
+        # Float32 HDR/EXR images are already in linear light — dividing by 255
+        # would destroy their dynamic range, so they are left untouched.
+        if raw_dtype is not None and np.dtype(raw_dtype) == np.uint8:
+            img = img / 255.0
+
+        # Ensure (H, W, 3)
+        if img.ndim == 2:
+            img = np.stack([img, img, img], axis=-1)
+        elif img.shape[2] > 3:
+            img = img[:, :, :3]
+        img = img.astype(np.float32)
+
+        h_src, w_src = img.shape[:2]
+        if h_src != self._HDRI_H or w_src != self._HDRI_W:
+            # Bilinear resize that preserves HDR values (no uint8 clipping).
+            # Uses scipy.ndimage if available; falls back to numpy nearest-neighbour.
+            try:
+                from scipy.ndimage import zoom
+                zy = self._HDRI_H / h_src
+                zx = self._HDRI_W / w_src
+                img = zoom(img, (zy, zx, 1.0), order=1).astype(np.float32)
+            except ImportError:
+                # Nearest-neighbour — HDR values preserved, no clipping
+                ys = (np.arange(self._HDRI_H) * h_src / self._HDRI_H).astype(np.int32)
+                xs = (np.arange(self._HDRI_W) * w_src / self._HDRI_W).astype(np.int32)
+                img = img[np.ix_(ys, xs)]
+
+        img = np.ascontiguousarray(img, dtype=np.float32)
+
+        # hdri_pixels is [x, y] = [col, row]; img is [row, col, 3] — transpose
+        self.hdri_pixels.from_numpy(np.ascontiguousarray(np.transpose(img, (1, 0, 2))))
+        self.hdri_enabled[None] = 1
+        print(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")
+
+    def clear_hdri(self) -> None:
+        """Disable the HDRI map and revert to the solid background colour.
+
+        Also resets ``hdri_exposure`` to 1.0 so the next ``load_hdri`` call
+        starts from a neutral exposure rather than inheriting a previous setting.
+        """
+        self.hdri_enabled[None] = 0
+        self.hdri_exposure[None] = 1.0
+
     def _build_bvh(self):
         """O(N log N) BVH Construction using Axis-Median Splitting"""
         if not self._bvh_dirty:
@@ -1375,6 +1908,27 @@ class Scene:
 
         obj_aabbs = []
         for i, obj in enumerate(self.objects):
+            # Phase 11: FluidSystem AABB from live particle positions.
+            if isinstance(obj, FluidSystem):
+                n = int(obj.num_particles[None])
+                # metaball smooth-union reach ≈ radius + smoothing k (0.35)
+                inflate = float(obj.radius) + 0.35
+                if n > 0:
+                    import numpy as np
+                    pos_np = obj.pos.to_numpy()[:n]
+                    pmin = pos_np.min(axis=0) - inflate
+                    pmax = pos_np.max(axis=0) + inflate
+                    obj_aabbs.append({
+                        'min': ti.Vector([float(pmin[0]), float(pmin[1]), float(pmin[2])]),
+                        'max': ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])]),
+                        'id': i,
+                    })
+                else:
+                    # No particles yet — small placeholder so the BVH node exists
+                    obj_aabbs.append({'min': ti.Vector([-1.0, -1.0, -1.0]),
+                                      'max': ti.Vector([1.0, 1.0, 1.0]), 'id': i})
+                continue
+
             # Ensure we use consistent bounding logic
             c = _to_vec3(getattr(obj, 'center', [0.0, 0.0, 0.0]))
             if hasattr(obj, 'bounds'):
@@ -2141,7 +2695,14 @@ class Scene:
     #       to the linear scan when no BVH is built.
     # ──────────────────────────────────────────────────────────────────────
     @ti.func
-    def evaluate_primitive(self, type_id, p, center, orientation, params):
+    def evaluate_primitive(self, type_id, p, center, orientation, params, d_total: ti.f32):
+        """Evaluate the signed-distance function for a single primitive.
+
+        d_total : total ray distance from the camera to the query point.
+                  Pass 0.0 to disable adaptive LOD (baking, shadow rays, normals).
+                  Phase 10: non-zero d_total coarsens the effective period of TPMS
+                  lattice types proportionally to camera distance.
+        """
         p_local = self.rotate_vector(p - center, self.quat_inv(orientation))
         dist    = 1e10
 
@@ -2164,6 +2725,17 @@ class Scene:
             if ti.static(self.has_field) and self.enable_field_influence[None]:
                 thickness_mult = ti.math.clamp(field_val, 0.1, 2.0)
 
+        # --- Phase 10: Adaptive LOD period scaling for TPMS lattices ---
+        # Compute a coarser effective period at camera distance so the sphere
+        # tracer can take larger steps through sub-pixel lattice channels.
+        # The convention d_total == 0 disables LOD (baking, secondary rays).
+        period_lod = params.x
+        if self.lod_enabled[None] and d_total > 0.0:
+            ramp = ti.max(d_total - self.lod_near[None], 0.0) / ti.max(self.lod_far[None], 1e-4)
+            period_lod = params.x * (1.0 + self.lod_factor[None] * ramp)
+        # lod_params has the coarsened period in .x; .y/.z/.w unchanged.
+        lod_params = ti.Vector([period_lod, params.y, params.z, params.w])
+
         if type_id == 0:
             dist = self._sdf_box(p_local, params)
         elif type_id == 1:
@@ -2171,17 +2743,17 @@ class Scene:
         elif type_id == 2:
             dist = self._sdf_cylinder(p_local, params)
         elif type_id == 3:
-            dist = self._sdf_gyroid(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_gyroid(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 4:
-            dist = self._sdf_schwarzp(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_schwarzp(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 5:
-            dist = self._sdf_schwarzd(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_schwarzd(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 6:
-            dist = self._sdf_gridlattice(p_local, params, thickness_mult, l_mode)
+            dist = self._sdf_gridlattice(p_local, lod_params, thickness_mult, l_mode)
         elif type_id == 7:
-            dist = self._sdf_lidinoid(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_lidinoid(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 8:
-            dist = self._sdf_neovius(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_neovius(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 14:
             dist = self._sdf_pipe(p_local, params)
         elif type_id == 10:
@@ -2221,21 +2793,33 @@ class Scene:
         elif type_id == 28:
             dist = self._sdf_vesica(p_local, params)
         elif type_id == 29:
-            dist = self._sdf_fischerkoch(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_fischerkoch(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 30:
-            dist = self._sdf_splitp(p_local, params, thickness_mult, l_mode, type_blend)
+            dist = self._sdf_splitp(p_local, lod_params, thickness_mult, l_mode, type_blend)
         elif type_id == 31:
-            dist = self._sdf_gyroidshell(p_local, params, thickness_mult)
+            dist = self._sdf_gyroidshell(p_local, lod_params, thickness_mult)
+        elif type_id == 32:
+            # Phase 11: Fluid metaball SDF.
+            # Particle positions are in world space, so query with the original
+            # world-space point p (not p_local, which would subtract the fluid
+            # center — kept at [0,0,0] so they are equal, but explicit is safer).
+            # params.x holds the fluid system index stored at sync time.
+            # ti.static unrolls the loop at compile time so each branch is a
+            # direct method call with no runtime overhead.
+            if ti.static(len(self.fluid_systems) > 0):
+                for fi in ti.static(range(len(self.fluid_systems))):
+                    if int(params.x) == fi:
+                        dist = self.fluid_systems[fi].SDF(p)
 
         return dist
 
     @ti.func
-    def evaluate_single_sdf(self, obj_idx, p):
+    def evaluate_single_sdf(self, obj_idx, p, d_total: ti.f32):
         obj = self.obj_buffer[obj_idx]
-        d1 = self.evaluate_primitive(obj.type_id, p, obj.center, obj.orientation, obj.params)
-        
+        d1 = self.evaluate_primitive(obj.type_id, p, obj.center, obj.orientation, obj.params, d_total)
+
         if obj.csg_mode != 0:
-            d2 = self.evaluate_primitive(obj.aux_type_id, p, obj.aux_center, obj.aux_orientation, obj.aux_params)
+            d2 = self.evaluate_primitive(obj.aux_type_id, p, obj.aux_center, obj.aux_orientation, obj.aux_params, d_total)
             k = obj.csg_k
             if obj.csg_mode == 1: # Union
                 h = ti.math.clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0) if k > 0 else 0.0
@@ -2256,22 +2840,23 @@ class Scene:
         return d1
 
     @ti.func
-    def get_object_sdf(self, obj_idx: ti.i32, p: ti.math.vec3):
+    def get_object_sdf(self, obj_idx: ti.i32, p: ti.math.vec3, d_total: ti.f32):
         # Runtime dispatch via obj_buffer — eliminates ti.static unroll over N objects.
-        return self.evaluate_single_sdf(obj_idx, p)
+        # d_total: pass 0.0 to disable Phase 10 LOD (normals, baking, shadow rays).
+        return self.evaluate_single_sdf(obj_idx, p, d_total)
 
     @ti.func
     def get_object_material(self, obj_idx: ti.i32, p: ti.math.vec3):
         return self.obj_buffer[obj_idx].material
 
     @ti.func
-    def scene_sdf_with_id(self, p, show_refs: ti.i32):
+    def scene_sdf_with_id(self, p, show_refs: ti.i32, d_total: ti.f32):
         """Linear scan using runtime obj_buffer dispatch — no ti.static unrolling."""
         min_dist  = 1e10
         target_id = -1
         for i in range(self.num_objects[None]):
             if show_refs or self.obj_buffer[i].is_ref == 0:
-                d = self.evaluate_single_sdf(i, p)
+                d = self.evaluate_single_sdf(i, p, d_total)
                 if d < min_dist:
                     min_dist  = d
                     target_id = i
@@ -2307,10 +2892,11 @@ class Scene:
         p2 = p + ti.Vector([k[2,0], k[2,1], k[2,2]]) * h
         p3 = p + ti.Vector([k[3,0], k[3,1], k[3,2]]) * h
 
-        d0 = self.apply_slicing(self.get_object_sdf(obj_idx, p0), p0)
-        d1 = self.apply_slicing(self.get_object_sdf(obj_idx, p1), p1)
-        d2 = self.apply_slicing(self.get_object_sdf(obj_idx, p2), p2)
-        d3 = self.apply_slicing(self.get_object_sdf(obj_idx, p3), p3)
+        # d_total=0.0: normals always use full-resolution SDF regardless of LOD.
+        d0 = self.apply_slicing(self.get_object_sdf(obj_idx, p0, 0.0), p0)
+        d1 = self.apply_slicing(self.get_object_sdf(obj_idx, p1, 0.0), p1)
+        d2 = self.apply_slicing(self.get_object_sdf(obj_idx, p2, 0.0), p2)
+        d3 = self.apply_slicing(self.get_object_sdf(obj_idx, p3, 0.0), p3)
         
         n = ti.Vector([k[0,0], k[0,1], k[0,2]]) * d0 + \
             ti.Vector([k[1,0], k[1,1], k[1,2]]) * d1 + \
@@ -2328,17 +2914,20 @@ class Scene:
         return ti.sqrt(dx * dx + dy * dy + dz * dz)
 
     @ti.func
-    def scene_sdf_with_id_bvh(self, p: ti.math.vec3, show_refs: ti.i32):
-        """
-        BVH-accelerated SDF evaluation using stack-based iterative traversal.
+    def scene_sdf_with_id_bvh(self, p: ti.math.vec3, show_refs: ti.i32, d_total: ti.f32):
+        """BVH-accelerated SDF evaluation — stack-based iterative traversal.
+
         Reduces SDF evaluations from O(N) to O(log N) for well-separated objects.
         Falls back to linear scan when BVH is not built.
+
+        d_total : total ray distance from camera; forwarded to evaluate_primitive
+                  for Phase 10 adaptive LOD.  Pass 0.0 to disable LOD.
         """
         min_dist = 1e10
         target_id = -1
 
         if self.num_bvh_nodes == 0:
-            min_dist, target_id = self.scene_sdf_with_id(p, show_refs)
+            min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total)
         else:
             # Fixed-size stack (depth 16 handles up to 2^15 objects; max_objects=128 needs ~7)
             stack = ti.Vector([0] * 16, dt=ti.i32)
@@ -2363,7 +2952,7 @@ class Scene:
                     # Leaf node: evaluate this object's full SDF
                     obj = self.obj_buffer[node.obj_id]
                     if show_refs or obj.is_ref == 0:
-                        d = self.get_object_sdf(node.obj_id, p)
+                        d = self.get_object_sdf(node.obj_id, p, d_total)
                         if d < min_dist:
                             min_dist = d
                             target_id = node.obj_id
@@ -2514,12 +3103,12 @@ class Scene:
                 if t_enter <= t_exit:
                     for step in range(max_steps):
                         p = ro + rd * d_total
-                        d = 0.0
+                        # Phase 6: unconditional grid sample; BVH only for analytic layer.
+                        d = self.sample_sdf_grid(p)
                         obj_id = -1
-                        if self.use_sdf_cache[None]:
-                            d = self.sample_sdf_grid(p)
-                        else:
-                            d, obj_id = self.scene_sdf_with_id_bvh(p, show_refs)
+                        if self.has_analytic_layer[None]:
+                            d_a, obj_id = self.scene_sdf_with_id_bvh(p, show_refs, d_total)
+                            d = ti.min(d, d_a)
                         d = self.apply_slicing(d, p)
 
                         # oob_mode == 0 (Clip): exclude geometry outside the build volume.
@@ -2557,10 +3146,8 @@ class Scene:
                         #   driven rather than camera-distance-driven).
                         hit_eps = ti.min(last_d * 0.5, 0.001)
                         if d < hit_eps:
-                            if self.use_sdf_cache[None]:
-                                _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs)
-                            else:
-                                hit_id = obj_id
+                            # Always resolve object ID via BVH at hit time (LOD=0: exact ID).
+                            _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
                             break
 
                         # Store d for the next step's epsilon calculation.
@@ -2663,8 +3250,18 @@ class Scene:
                         F0_q               = ti.math.mix(ti.Vector([0.04, 0.04, 0.04]), albedo, mat.metallic)
                         F_env_q            = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0_q)
                         kD_env_q           = (ti.Vector([1.0, 1.0, 1.0]) - F_env_q) * (1.0 - mat.metallic)
-                        ambient_q          = bg_color * albedo * 0.08 * kD_env_q
-                        specular_ambient_q = bg_color * F_env_q * 0.35
+                        # Phase 14: diffuse IBL samples the hemisphere (surface normal);
+                        # specular IBL samples the mirror-reflection direction so that
+                        # HDRI highlights appear at the correct angle on shiny surfaces.
+                        refl_q      = (2.0 * ti.max(n.dot(view_dir), 0.0) * n - view_dir).normalized()
+                        ibl_diff_q  = bg_color
+                        ibl_spec_q  = bg_color
+                        if self.hdri_enabled[None] == 1:
+                            exp_q      = self.hdri_exposure[None]
+                            ibl_diff_q = self.sample_hdri(n)     * exp_q
+                            ibl_spec_q = self.sample_hdri(refl_q) * exp_q
+                        ambient_q          = ibl_diff_q * albedo * 0.08 * kD_env_q
+                        specular_ambient_q = ibl_spec_q * F_env_q * 0.35
                         lit_col            = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient_q + specular_ambient_q + emission
                         scene_color        = lit_col
 
@@ -2752,13 +3349,8 @@ class Scene:
                         for step_in in range(glass_steps):
                             p_curr = p_in + rd_in * t_in
                             # Inner march only needs to know when the ray exits the glass
-                            # object — use its SDF directly instead of a full BVH traversal.
-                            # This removes O(log N) AABB checks per step.
-                            d_in = 0.0
-                            if self.use_sdf_cache[None]:
-                                d_in = self.sample_sdf_grid(p_curr)
-                            else:
-                                d_in = self.get_object_sdf(hit_id, p_curr)
+                            # object — grid sample is sufficient (bakeable glass is in grid).
+                            d_in = self.sample_sdf_grid(p_curr)
                             d_in = self.apply_slicing(d_in, p_curr)
                             if d_in > -0.001: break
                             t_in -= d_in
@@ -2782,17 +3374,15 @@ class Scene:
                         last_d_out = 1e10
                         for step_out in range(glass_steps_out):
                             p_out      = p_exit + rd_out * t_out
-                            d_out      = 0.0
+                            d_out      = self.sample_sdf_grid(p_out)
                             obj_id_out = -1
-                            if self.use_sdf_cache[None]:
-                                d_out = self.sample_sdf_grid(p_out)
-                            else:
-                                d_out, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
+                            if self.has_analytic_layer[None]:
+                                d_out_a, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs, 0.0)
+                                d_out = ti.min(d_out, d_out_a)
                             d_out = self.apply_slicing(d_out, p_out)
 
                             if d_out < 0.001:
-                                if self.use_sdf_cache[None]:
-                                    _, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs)
+                                _, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs, 0.0)
                                 hit_behind = True
                                 mat_out    = self.get_object_material(obj_id_out, p_out)
                                 n_out      = self.get_normal_optimized(p_out, obj_id_out)
@@ -2877,17 +3467,15 @@ class Scene:
                         if not skip_reflect:
                             for step_ref in range(reflection_steps):
                                 p_ref      = ro_ref + ref_dir * t_ref
-                                d_ref      = 0.0
+                                d_ref      = self.sample_sdf_grid(p_ref)
                                 obj_id_ref = -1
-                                if self.use_sdf_cache[None]:
-                                    d_ref = self.sample_sdf_grid(p_ref)
-                                else:
-                                    d_ref, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
+                                if self.has_analytic_layer[None]:
+                                    d_ref_a, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs, 0.0)
+                                    d_ref = ti.min(d_ref, d_ref_a)
                                 d_ref = self.apply_slicing(d_ref, p_ref)
 
                                 if ti.abs(d_ref) < 0.001:
-                                    if self.use_sdf_cache[None]:
-                                        _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs)
+                                    _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs, 0.0)
                                     mat_ref = self.get_object_material(obj_id_ref, p_ref)
 
                                     if quality == 2 and mat_ref.alpha < 0.99:
@@ -2933,7 +3521,11 @@ class Scene:
                         F0               = ti.math.mix(F0, albedo, mat.metallic)
                         F_env            = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
                         kD_env           = (ti.Vector([1.0, 1.0, 1.0]) - F_env) * (1.0 - mat.metallic)
-                        ambient          = bg_color * albedo * 0.2 * kD_env
+                        # Phase 14: HDRI ambient IBL in normal direction
+                        ibl = bg_color
+                        if self.hdri_enabled[None] == 1:
+                            ibl = self.sample_hdri(n) * self.hdri_exposure[None]
+                        ambient          = ibl * albedo * 0.2 * kD_env
                         specular_ambient = col_ref * F_env
                         scene_color = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient + specular_ambient + emission
 
@@ -3042,7 +3634,7 @@ class Scene:
                                     col = ti.math.mix(c_mid, c_high, t_val - 1.0)
                                 alpha = 0.8
                         if rendered_field == 0 and (self.slices[slice_hit_idx].visuals & 2) != 0:
-                            sdf_val, _ = self.scene_sdf_with_id_bvh(p, show_refs)
+                            sdf_val, _ = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
                             dist = sdf_val * slice_sdf_density
                             line_dist = ti.abs(dist - ti.floor(dist + 0.5))
                             is_line = 1.0 - ti.math.smoothstep(0.0, 0.1, line_dist)
@@ -3090,11 +3682,10 @@ class Scene:
             if res < 0.001: break  # Fully occluded — early exit
             if i >= 16 and quality <= 1: break  # Quality-scaled step limit
             p_shadow = ro + rd * t
-            d = 0.0
-            if self.use_sdf_cache[None]:
-                d = self.sample_sdf_grid(p_shadow)
-            else:
-                d, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
+            d = self.sample_sdf_grid(p_shadow)
+            if self.has_analytic_layer[None]:
+                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs, 0.0)
+                d = ti.min(d, d_a)
             if d < 0.001:
                 res = 0.0
                 break
@@ -3117,11 +3708,10 @@ class Scene:
         for i in range(12):
             if t >= t_max: break
             p_shadow = ro + rd * t
-            d = 0.0
-            if self.use_sdf_cache[None]:
-                d = self.sample_sdf_grid(p_shadow)
-            else:
-                d, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs)
+            d = self.sample_sdf_grid(p_shadow)
+            if self.has_analytic_layer[None]:
+                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs, 0.0)
+                d = ti.min(d, d_a)
             if d < 0.001:
                 result = 0.0
                 break
@@ -3396,20 +3986,17 @@ class Scene:
                 hit_id = -1
                 for step in range(256):
                     p_t = ro + rd * d_total
-                    d   = 0.0
+                    d   = self.sample_sdf_grid(p_t)
                     obj = -1
-                    if self.use_sdf_cache[None]:
-                        d = self.sample_sdf_grid(p_t)
-                    else:
-                        d, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
+                    if self.has_analytic_layer[None]:
+                        d_a, obj = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
+                        d = ti.min(d, d_a)
                     d = self.apply_slicing(d, p_t)
                     # Use |d| as hit condition so sphere tracing works correctly
                     # inside glass (d < 0). Without this, the ray immediately
                     # re-hits the entry surface every step inside the medium.
                     if ti.abs(d) < 0.001:
-                        if self.use_sdf_cache[None]:
-                            _, obj = self.scene_sdf_with_id_bvh(p_t, show_refs)
-                        hit_id = obj
+                        _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
                         break
                     # |d| as step ensures forward progress even inside glass.
                     # No LOD acceleration — it causes banding on complex geometry.
@@ -3467,13 +4054,39 @@ class Scene:
                         else:
                             # Diffuse: Lambertian
                             direct = (mat.color / 3.14159) * radiance * n_dot_l * shadow
+                        # Phase 16: MIS power-heuristic weight for NEE.
+                        # For delta lights (directional/point) p_nee = 1.0.
+                        # p_bsdf is the BSDF PDF evaluated in the light direction,
+                        # which is near zero for random GGX/Lambertian scatter — so
+                        # the weight is ≈ 1 here. With area lights (future work) the
+                        # BSDF scatter can reach the same source, making the weight
+                        # meaningful and preventing double-counting.
+                        if self.nee_enabled[None] == 1:
+                            h_mis  = (view_dir + l_dir).normalized()
+                            p_bsdf = self._ggx_pdf(n, h_mis, view_dir, ti.max(mat.roughness, 0.05)) \
+                                     if mat.metallic > 0.5 \
+                                     else self._lambert_pdf(n, l_dir)
+                            direct *= self._mis_power_weight(1.0, p_bsdf)
                         path_color += throughput * direct
-                    # Metals have no diffuse — without an environment map, areas that
-                    # don't reflect a light source would be pitch black.  Add a small
-                    # ambient reflectance using the background colour as a stand-in IBL.
+                    # Ambient IBL: diffuse samples the hemisphere (surface normal);
+                    # specular/metallic samples the mirror-reflection direction.
+                    ibl_diff_rt = bg_color
+                    ibl_spec_rt = bg_color
+                    if self.hdri_enabled[None] == 1:
+                        exp_rt      = self.hdri_exposure[None]
+                        refl_rt     = (2.0 * n_dot_v * n - view_dir).normalized()
+                        ibl_diff_rt = self.sample_hdri(n)       * exp_rt
+                        ibl_spec_rt = self.sample_hdri(refl_rt) * exp_rt
                     if mat.metallic > 0.5:
                         F_env   = self.fresnel_schlick(n_dot_v, mat.color)
-                        ambient = bg_color * F_env * 0.15
+                        ambient = ibl_spec_rt * F_env * 0.15
+                        path_color += throughput * ambient
+                    elif mat.alpha >= 0.99:
+                        # Diffuse ambient — matches Q0/Q1 for IBL consistency.
+                        F0_d  = ti.Vector([0.04, 0.04, 0.04])
+                        F_d   = self.fresnel_schlick(n_dot_v, F0_d)
+                        kD_d  = (ti.Vector([1.0, 1.0, 1.0]) - F_d) * (1.0 - mat.metallic)
+                        ambient = ibl_diff_rt * mat.color * 0.15 * kD_d
                         path_color += throughput * ambient
 
                 # Russian roulette: probabilistically terminate dim paths after bounce 3.
@@ -3673,11 +4286,10 @@ class Scene:
                 s_dir = sxz * ti.cos(phi) * tan_v + r1 * n + sxz * ti.sin(phi) * bit_v
                 # Evaluate scene SDF at the sample point.
                 p_ao = p_off + s_dir * radius
-                d = 0.0
-                if self.use_sdf_cache[None]:
-                    d = self.sample_sdf_grid(p_ao)
-                else:
-                    d, _ = self.scene_sdf_with_id_bvh(p_ao, show_refs)
+                d = self.sample_sdf_grid(p_ao)
+                if self.has_analytic_layer[None]:
+                    d_a, _ = self.scene_sdf_with_id_bvh(p_ao, show_refs, 0.0)
+                    d = ti.min(d, d_a)
                 if d < 0.0:
                     occluded += 1.0
 
@@ -3696,6 +4308,29 @@ class Scene:
             # Gamma 2.2 encode
             col = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
             self.pixels_accum[i, j] = col
+
+    @ti.kernel
+    def _rt_tonemap_ema(self, alpha: ti.f32):
+        """Phase 15 temporal denoiser: tonemap current rt_accum then EMA-blend.
+
+        Identical to ``_rt_tonemap`` except the result is blended with the
+        previous ``pixels_accum`` frame using exponential moving average:
+
+            pixels_accum ← prev × (1 − α) + new_tonemapped × α
+
+        α = 0 is a hard overwrite (same as ``_rt_tonemap``).
+        α = 0.1 smooths noisy orbit-preview frames over ~10 frames.
+        α = 0.05 gives a gentle transition in still/converging mode.
+        """
+        for i, j in self.pixels_accum:
+            n   = self.rt_sample_count[i, j]
+            col = ti.Vector([0.0, 0.0, 0.0])
+            if n > 0:
+                col = self.rt_accum[i, j] / float(n)
+            col  = self._aces_tonemap(col)
+            col  = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
+            prev = self.pixels_accum[i, j]
+            self.pixels_accum[i, j] = prev * (1.0 - alpha) + col * alpha
 
     @ti.kernel
     def _rt_fill_blocks(self, stride: ti.i32):
@@ -3748,7 +4383,7 @@ class Scene:
         """
         for i, j, k in ti.ndrange(nx, ny, nz):
             p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
-            d, _ = self.scene_sdf_with_id_bvh(p, 0)
+            d, _ = self.scene_sdf_with_id_bvh(p, 0, 0.0)
             out[i, j, k] = d
 
     @ti.kernel
@@ -3772,7 +4407,7 @@ class Scene:
         """
         for i, j, k in ti.ndrange(nx, ny, nz):
             p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
-            d, oid = self.scene_sdf_with_id_bvh(p, 0)
+            d, oid = self.scene_sdf_with_id_bvh(p, 0, 0.0)
             if d < 0.0:
                 solid[i, j, k]  = 1
                 obj_id[i, j, k] = oid
@@ -3906,6 +4541,9 @@ class Scene:
             physics_dt = min(dt, 1.0 / 30.0) * self.fluid_speed
             for fs in self.fluid_systems:
                 fs.update(physics_dt)
+            # Phase 11: particle positions changed — BVH AABBs must be rebuilt
+            # next frame so the fluid AABB tracks the new particle cloud.
+            self._bvh_dirty = True
 
         render_mode    = self.render_mode[None]
         camera_moving  = active_camera.is_moving or active_camera.is_over_ui
@@ -3964,6 +4602,29 @@ class Scene:
                 self.show_loading("Ray Trace ready!", progress=1.0)
                 return  # skip this frame — show loading screen instead
 
+            # ── Phase 8: scene-change handling ─────────────────────────────────
+            # sync_objects_to_gpu() sets _scene_dirty instead of calling
+            # _rt_clear() directly.  We consume the flag here, once per frame,
+            # so the restart happens at a clean frame boundary.
+            #
+            # _anim_mode: when the scene changes on ≥ 2 consecutive frames
+            # (e.g. live fluid or animated parameters), stay at stride=4 so the
+            # display updates every frame.  Progressive accumulation resumes the
+            # first frame the scene is stable.
+            if self._scene_dirty:
+                self._anim_dirty_count += 1
+                self._anim_mode  = self._anim_dirty_count >= 2
+                self._scene_dirty = False
+                # Hard restart: discard stale samples from the previous geometry.
+                self._rt_clear()
+                self._rt_frame_count    = 0
+                self._rt_stride         = 4
+                self._rt_phase_count    = 0
+                self._has_settled_frame = False
+            else:
+                self._anim_dirty_count = 0
+                self._anim_mode        = False
+
             # Moving camera handling.
             if camera_moving:
                 if active_camera.orbit_mode:
@@ -3982,6 +4643,12 @@ class Scene:
                     self.sync_uniforms()
                     self.render_raytrace_sample(
                         active_camera.pos, active_camera.target, 0, 1)
+                    # Orbit mode always hard-overwrites pixels_accum.
+                    # _rt_clear() was called above, so pixels_accum still holds
+                    # the previous orbit position — blending with it via EMA would
+                    # produce ghosting from a different camera angle.  Each orbit
+                    # frame is independent; temporal blending only makes sense when
+                    # successive frames share the same viewpoint.
                     self._rt_tonemap()
                     self._rt_frame_count = 1
                     self._accum_count    = 2
@@ -4019,6 +4686,14 @@ class Scene:
                 # on stride transition so earlier samples contribute to the final
                 # image.  Display switches from block-fill to per-pixel tonemap
                 # once stride reaches 1.
+                #
+                # Phase 8 animation mode: when _anim_mode is active (objects
+                # change every frame) the stride is pinned to 4 — we render one
+                # fresh sample per frame and tonemap immediately.  This gives a
+                # live-preview quality identical to orbit mode while the scene
+                # is in motion.  Once _scene_dirty stops firing (_anim_mode
+                # cleared above), the next frame drops back into normal
+                # progressive refinement from stride=4.
                 _FRAMES_PER_STRIDE = 4
 
                 self._still_timer += dt
@@ -4029,24 +4704,76 @@ class Scene:
                 self._rt_frame_count  += 1
                 self._rt_phase_count  += 1
 
-                if self._rt_stride > 1:
+                if self._anim_mode:
+                    # Live animation: single-sample preview, do not advance stride.
+                    self._rt_fill_blocks(self._rt_stride)
+                    self._accum_count = 2
+                elif self._rt_stride > 1:
                     self._rt_fill_blocks(self._rt_stride)
                     if self._rt_phase_count >= _FRAMES_PER_STRIDE:
                         self._rt_stride      = self._rt_stride // 2
                         self._rt_phase_count = 0
+                    self._accum_count = 2
                 else:
                     # At full resolution: scan for converged pixels every 8 frames.
                     # This keeps the convergence check cheap (O(res²) but rare).
                     if self._rt_frame_count % 8 == 0:
                         self._rt_mark_converged(self.rt_adaptive_threshold)
-                    self._rt_tonemap()
-
-                self._accum_count       = 2
-                self._has_settled_frame = True
+                    # Phase 15: temporal EMA denoiser — only valid for the first
+                    # ~20 full-resolution frames (transition from camera-stopped
+                    # to converged).  After that, the running mean rt_accum/n
+                    # already averages all samples with equal weight; applying EMA
+                    # on top would over-weight recent samples and introduce bias.
+                    _TD_TRANSITION_FRAMES = 20
+                    if self.td_enabled[None] == 1 and self._rt_frame_count <= _TD_TRANSITION_FRAMES:
+                        self._rt_tonemap_ema(self.td_alpha_static[None])
+                    else:
+                        self._rt_tonemap()
+                    self._accum_count       = 2
+                    self._has_settled_frame = True
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
         return F0 + (1.0 - F0) * ti.pow(1.0 - cos_theta, 5.0)
+
+    # ── Phase 15: MIS PDF helpers ─────────────────────────────────────────────
+    # These functions return the probability density (in solid-angle measure) for
+    # sampling direction *l* given surface normal *n*, half-vector *h*, view
+    # direction *v*, and surface roughness.  Used by future MIS weight computation
+    # to balance BSDF sampling against NEE direct-light sampling.
+
+    @ti.func
+    def _lambert_pdf(self, n, l):
+        """Cosine-weighted hemisphere PDF: p(l) = max(n·l, 0) / π."""
+        return ti.max(n.dot(l), 0.0) / 3.14159265
+
+    @ti.func
+    def _ggx_pdf(self, n, h, v, roughness):
+        """GGX VNDF PDF converted to solid-angle measure for direction *l = reflect(-v, h)*.
+
+        p_ggx(l) = D(h) × (n·h) / (4 × (v·h))
+
+        where D(h) is the GGX normal distribution function already implemented in
+        ``distribution_ggx``.  Returns 0 when the denominator is near zero.
+        """
+        n_dot_h = ti.max(n.dot(h), 0.0)
+        v_dot_h = ti.max(v.dot(h), 0.0001)
+        D = self.distribution_ggx(n, h, roughness)
+        return D * n_dot_h / (4.0 * v_dot_h)
+
+    @ti.func
+    def _mis_power_weight(self, pdf_a: ti.f32, pdf_b: ti.f32) -> ti.f32:
+        """Power-heuristic MIS weight w_a = pdf_a² / (pdf_a² + pdf_b²).
+
+        Veach (1997) power heuristic with β = 2.  Returns 1.0 when both PDFs
+        are near zero (degenerate case — treat as equal weight).
+        """
+        a2 = pdf_a * pdf_a
+        b2 = pdf_b * pdf_b
+        denom = a2 + b2
+        if denom < 1e-8:
+            return 0.5
+        return a2 / denom
 
     @ti.func
     def distribution_ggx(self, N, H, roughness):
@@ -4147,7 +4874,55 @@ class Scene:
         return diffuse_out, specular_out
 
     @ti.func
+    def sample_hdri(self, rd):
+        """Equirectangular lookup with bilinear filtering.
+
+        Maps the normalised direction *rd* to (u, v) ∈ [0,1]² via a standard
+        lat-long projection, then performs a 4-tap bilinear interpolation over
+        ``hdri_pixels``.  Bilinear filtering eliminates the pixelation visible
+        with nearest-neighbour lookups on smooth sky gradients.
+        Returns the raw (unscaled) RGB triplet; multiply by ``hdri_exposure``
+        at the call site.
+        """
+        PI    = 3.14159265358979
+        clamp = ti.math.clamp
+        W     = float(self._HDRI_W)
+        H     = float(self._HDRI_H)
+
+        # Equirectangular projection
+        theta = ti.acos(clamp(rd.y, -1.0, 1.0))
+        phi   = ti.atan2(rd.z, rd.x)
+        u     = (phi + PI) / (2.0 * PI)
+        v     = theta / PI
+
+        # Continuous pixel coordinates
+        fx = clamp(u * (W - 1.0), 0.0, W - 1.0)
+        fy = clamp(v * (H - 1.0), 0.0, H - 1.0)
+
+        # Integer corners
+        x0 = ti.cast(ti.floor(fx), ti.i32)
+        y0 = ti.cast(ti.floor(fy), ti.i32)
+        x1 = ti.min(x0 + 1, ti.cast(W - 1.0, ti.i32))
+        y1 = ti.min(y0 + 1, ti.cast(H - 1.0, ti.i32))
+
+        # Fractional parts for interpolation
+        tx = fx - ti.floor(fx)
+        ty = fy - ti.floor(fy)
+
+        # Bilinear blend: 4-tap
+        c00 = self.hdri_pixels[x0, y0]
+        c10 = self.hdri_pixels[x1, y0]
+        c01 = self.hdri_pixels[x0, y1]
+        c11 = self.hdri_pixels[x1, y1]
+        return (c00 * (1.0 - tx) + c10 * tx) * (1.0 - ty) + \
+               (c01 * (1.0 - tx) + c11 * tx) * ty
+
+    @ti.func
     def get_background(self, ro, rd, bg_color):
+        # Phase 14: HDRI replaces the solid sky colour when loaded
+        if self.hdri_enabled[None] == 1:
+            bg_color = self.sample_hdri(rd) * self.hdri_exposure[None]
+
         u              = self.uniforms[None]
         show_bbox      = u.show_bbox
         show_floor     = u.show_floor

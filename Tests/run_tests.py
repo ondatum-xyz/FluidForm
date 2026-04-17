@@ -175,6 +175,42 @@ SUITES: list[dict] = [
         "desc":    "PipeNetworkBuilder: segment geometry, joint placement, orientation quaternions, error paths",
         "timeout": 60,
     },
+    {
+        "name":    "fluid_sdf",
+        "file":    "test_fluid_sdf.py",
+        "desc":    "Phase 11 fluid SDF: type_id assignment, metaball SDF sign, BVH AABB tracking, per-frame dirty flag, visibility hit",
+        "timeout": 180,
+    },
+    {
+        "name":    "fluid_export",
+        "file":    "test_fluid_export.py",
+        "desc":    "Phase 12 fluid export: freeze_fluid no-particle None, spherical cluster mesh, volume tolerance, STL file write, Phase 10 signature regression",
+        "timeout": 300,
+    },
+    {
+        "name":    "step_export",
+        "file":    "test_step_export.py",
+        "desc":    "Phase 13 STEP/BREP export: ISO-10303-21 header, Box/Sphere/Cylinder entities, multi-solid, unsupported skip, CadQuery investigation",
+        "timeout": 60,
+    },
+    {
+        "name":    "ibl",
+        "file":    "test_ibl.py",
+        "desc":    "Phase 14 IBL/HDRI: field declarations, load_hdri, clear_hdri, sample_hdri projection, get_background override, ambient wiring in all render kernels",
+        "timeout": 30,
+    },
+    {
+        "name":    "rt_quality",
+        "file":    "test_rt_quality.py",
+        "desc":    "Phase 15 RT quality: temporal EMA denoiser fields/kernel/wiring, _lambert_pdf, _ggx_pdf, _mis_power_weight MIS groundwork",
+        "timeout": 30,
+    },
+    {
+        "name":    "nee_mis",
+        "file":    "test_nee_mis.py",
+        "desc":    "Phase 16 NEE/MIS: nee_enabled gate, _ggx_pdf/_lambert_pdf/_mis_power_weight wired into RT direct-lighting, zero overhead when disabled",
+        "timeout": 30,
+    },
 ]
 
 # ---------------------------------------------------------------------------
