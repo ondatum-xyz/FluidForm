@@ -187,6 +187,18 @@ SUITES: list[dict] = [
         "desc":    "Phase 12 fluid export: freeze_fluid no-particle None, spherical cluster mesh, volume tolerance, STL file write, Phase 10 signature regression",
         "timeout": 300,
     },
+    {
+        "name":    "step_export",
+        "file":    "test_step_export.py",
+        "desc":    "Phase 13 STEP/BREP export: ISO-10303-21 header, Box/Sphere/Cylinder entities, multi-solid, unsupported skip, CadQuery investigation",
+        "timeout": 60,
+    },
+    {
+        "name":    "ibl",
+        "file":    "test_ibl.py",
+        "desc":    "Phase 14 IBL/HDRI: field declarations, load_hdri, clear_hdri, sample_hdri projection, get_background override, ambient wiring in all render kernels",
+        "timeout": 30,
+    },
 ]
 
 # ---------------------------------------------------------------------------

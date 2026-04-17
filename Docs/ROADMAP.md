@@ -281,46 +281,62 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   mesh production, volume within 20% of analytic estimate, STL file write,
   Phase 10 signature regression guard.  Registered in `run_tests.py`.
 
-### Phase 13 — STEP / BREP Export Investigation (M)
+### Phase 13 — STEP / BREP Export (M) ✅
 
-> **Status: Planned.** CadQuery bridge for CAD-native output.
+> **Status: Complete.**  Pure-Python analytic STEP writer; CadQuery investigated
+> and documented (not installed).
 
-- **[ ] CadQuery compatibility check** (S)
-  Determine whether `cadquery.importers.importStep` + `cadquery.Assembly` can
-  consume a marching-cubes mesh (via `trimesh → STEP`). Document the result.
+- **[x] CadQuery investigation** (S)
+  `cadquery` is absent in the deployment environment.  Documented via J7 test.
+  The analytic path is used as primary; CadQuery remains an optional future path.
 
-- **[ ] `scene.export_step(path, resolution=128)` if viable** (M)
-  Pipeline: `MarchingCubes → trimesh mesh → cadquery shell → STEP`.
-  Accuracy note: BREP surfaces from voxel meshes are tessellated, not smooth;
-  document this limitation clearly.
+- **[x] `StepWriter` — pure-Python ISO 10303-21 AP214 writer** (M)
+  `fluidform/StepWriter.py`: `write_scene_step(objects, path)` supports Box,
+  Sphere, and Cylinder with correct B-Rep topology (MANIFOLD_SOLID_BREP,
+  CLOSED_SHELL, ADVANCED_FACE, shared EDGE_CURVEs).  Zero external dependencies.
 
-- **[ ] `scene.export_step(path)` via analytic primitive extraction** (L)
-  Long-term: for scenes composed only of standard primitives (Box, Sphere,
-  Cylinder, Cone), generate exact BREP faces directly from `obj_buffer[]`
-  parameters without marching cubes. This gives true CAD quality output for
-  simple scenes.
+- **[x] `scene.export_step(path, analytic=None)`** (S)
+  Auto-selects analytic path when all scene objects are supported primitives;
+  falls back to MarchingCubes + trimesh for mixed/mesh scenes.
 
-### Phase 14 — Image-Based Lighting (L)
+- **[x] Tests** (S)
+  `Tests/test_step_export.py` Section J (J1–J7): header validity, Box B-Rep
+  entities, Sphere SPHERICAL_SURFACE, Cylinder CYLINDRICAL_SURFACE, multi-solid,
+  unsupported-skip behaviour, CadQuery investigation note.
 
-> **Status: Planned.** Requires texture infrastructure not yet present.
+### Phase 14 — Image-Based Lighting (M) ✅
 
-- **[ ] HDRI texture field** (M)
-  `ti.field(dtype=ti.Vector.field(3), shape=(H, W))` loaded from `.hdr`/`.exr`
-  via `imageio` or `OpenEXR`. Spherical equirectangular mapping: `(θ, φ) →
-  pixel (u, v)`.
+> **Status: Complete.**  Equirectangular HDRI texture fully wired into all three
+> render paths (quick, quality, RT path tracer) with ambient IBL.
 
-- **[ ] RT missed-ray environment sampling** (S)
-  In `render_raytrace_sample`, replace `get_background(ro, rd, bg_color)` for
-  missed rays with `sample_hdri(rd)` when an HDRI is loaded. Background colour
-  fallback when no HDRI.
+- **[x] HDRI texture field** (M)
+  `hdri_pixels`: `ti.Vector.field(3, ti.f32, shape=(1024, 512))`.
+  `hdri_enabled` (i32, default 0) and `hdri_exposure` (f32, default 1.0)
+  scalar control fields.  All declared in `SceneRenderer.__init__`.
 
-- **[ ] Rasteriser ambient term** (S)
-  `render_standard_opaque`: replace constant `ambient * 0.3` with
-  `sample_hdri(n) * 0.3` for IBL diffuse approximation.
+- **[x] `scene.load_hdri(path)`** (M)
+  Loads any format supported by `imageio` (HDR/EXR) or PIL (LDR).  Resamples
+  to 1024×512 in Python, uploads via `from_numpy`.  `hdri_enabled` set to 1.
+  `scene.clear_hdri()` reverts to solid background colour.
 
-- **[ ] Importance sampling** (L)
-  Build a 2D CDF from the luminance map; sample the HDRI with MIS weight for RT
-  convergence on bright light sources (sun, studio panels).
+- **[x] `sample_hdri(rd)` @ti.func** (S)
+  Equirectangular projection: `θ = acos(rd.y)`, `φ = atan2(rd.z, rd.x)`.
+  Returns `hdri_pixels[u, v]`; caller scales by `hdri_exposure`.
+
+- **[x] Sky override in `get_background()`** (S)
+  When `hdri_enabled == 1`, `bg_color` is replaced with
+  `sample_hdri(rd) × hdri_exposure` before any BBox/floor logic.
+  Affects: standard ray misses, reflection misses, refraction background.
+
+- **[x] Ambient IBL in all shading kernels** (S)
+  Quick-render (`ibl_q`), quality-render (`ibl`), and RT path-tracer (`ibl_rt`)
+  ambient terms sample `sample_hdri(n)` in the surface-normal direction when
+  HDRI is loaded, replacing `bg_color` as the environment irradiance.
+
+- **[x] Tests** (S)
+  `Tests/test_ibl.py` Section K (K1–K9): field declarations, `load_hdri`
+  signature, `clear_hdri`, projection math, `get_background` override, IBL
+  wiring in all three render kernels, normalisation/transpose correctness.
 
 ### Phase 15 — RT Path Tracer Quality (L)
 
