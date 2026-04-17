@@ -613,6 +613,15 @@ class Scene:
         self.nee_enabled      = ti.field(dtype=ti.i32, shape=())
         self.nee_enabled[None] = 0
 
+        # Phase 12 (freeze_fluid): pre-allocated 128³ scratch grid avoids
+        # allocating a new ti.field (and triggering Taichi JIT recompilation)
+        # on every freeze_fluid() call at the default resolution.
+        self._FREEZE_RES = 128
+        self._freeze_grid = ti.field(dtype=ti.f32,
+                                     shape=(self._FREEZE_RES,
+                                            self._FREEZE_RES,
+                                            self._FREEZE_RES))
+
         # Initialize background color vector for kernel
         if self.background_color is not None:
             self.active_theme_bg = ti.Vector(self.background_color)
@@ -1565,6 +1574,27 @@ class Scene:
 
     # ── Phase 12: Fluid Particle → SDF Export ────────────────────────────────
 
+    @ti.kernel
+    def _fluid_sdf_to_freeze_grid(self, fluid_idx: ti.i32,
+                                   b_min_v: ti.types.vector(3, ti.f32),
+                                   b_max_v: ti.types.vector(3, ti.f32)):
+        """Sample fluid metaball SDF into the pre-allocated _freeze_grid (128³).
+
+        Using a class-level kernel avoids Taichi JIT recompilation on every
+        freeze_fluid() call; the first call compiles once and subsequent calls
+        reuse the compiled kernel.
+        """
+        if ti.static(len(self.fluid_systems) > 0):
+            res_f = float(self._FREEZE_RES - 1)
+            for I in ti.grouped(self._freeze_grid):
+                uvw = ti.cast(I, ti.f32) / res_f
+                pos = b_min_v + uvw * (b_max_v - b_min_v)
+                d   = 1e10
+                for fi in ti.static(range(len(self.fluid_systems))):
+                    if fluid_idx == fi:
+                        d = self.fluid_systems[fi].SDF(pos)
+                self._freeze_grid[I] = d
+
     def freeze_fluid(self, fluid_system, filename=None, resolution=128, bounds=None):
         """Freeze a FluidSystem's current particle state into a static STL mesh.
 
@@ -1621,23 +1651,34 @@ class Scene:
 
         print(f"[freeze_fluid] Sampling {n} particles at resolution={resolution}³ …")
 
-        # ── Sample fluid SDF into a temp grid ────────────────────────────
-        temp_grid = ti.field(dtype=ti.f32,
-                             shape=(resolution, resolution, resolution))
+        # ── Sample fluid SDF into a grid ─────────────────────────────────
+        b_min_v = ti.Vector(b_min.tolist())
+        b_max_v = ti.Vector(b_max.tolist())
 
-        @ti.kernel
-        def _sample_fluid_grid(b_min_v: ti.types.vector(3, ti.f32),
-                               b_max_v: ti.types.vector(3, ti.f32)):
-            for I in ti.grouped(temp_grid):
-                uvw = ti.cast(I, ti.f32) / (resolution - 1.0)
-                pos = b_min_v + uvw * (b_max_v - b_min_v)
-                temp_grid[I] = fluid_system.SDF(pos)
+        if resolution == self._FREEZE_RES and fluid_system in self.fluid_systems:
+            # Fast path: reuse the pre-allocated class-level field and kernel.
+            # Compiled once on first call; no JIT overhead on subsequent calls.
+            fluid_idx = self.fluid_systems.index(fluid_system)
+            self._fluid_sdf_to_freeze_grid(fluid_idx, b_min_v, b_max_v)
+            ti.sync()
+            grid_data = self._freeze_grid.to_numpy()
+        else:
+            # Slow path: allocate a custom-resolution field.
+            # This triggers a one-time JIT compilation per unique resolution.
+            temp_grid = ti.field(dtype=ti.f32,
+                                 shape=(resolution, resolution, resolution))
 
-        _sample_fluid_grid(ti.Vector(b_min.tolist()),
-                           ti.Vector(b_max.tolist()))
-        ti.sync()
+            @ti.kernel
+            def _sample_fluid_grid(b_min_k: ti.types.vector(3, ti.f32),
+                                   b_max_k: ti.types.vector(3, ti.f32)):
+                for I in ti.grouped(temp_grid):
+                    uvw = ti.cast(I, ti.f32) / (resolution - 1.0)
+                    pos = b_min_k + uvw * (b_max_k - b_min_k)
+                    temp_grid[I] = fluid_system.SDF(pos)
 
-        grid_data = temp_grid.to_numpy()
+            _sample_fluid_grid(b_min_v, b_max_v)
+            ti.sync()
+            grid_data = temp_grid.to_numpy()
 
         # ── Marching cubes at the zero isocontour ─────────────────────────
         try:
@@ -1778,28 +1819,39 @@ class Scene:
         (.jpg, .png, .tiff, …).  The image is resampled to the fixed internal
         resolution (1024 × 512) and stored in ``hdri_pixels``.  After the call,
         ``hdri_enabled`` is set to 1 so rendering automatically picks it up.
+
+        HDR/EXR files (float32, values may exceed 1.0) are preserved in linear
+        light — their high-dynamic-range values are never clipped.  LDR images
+        (uint8, values 0–255) are normalised to [0, 1].
         """
         import numpy as np
 
+        raw_dtype = None
         img = None
         try:
             import imageio
-            img = np.asarray(imageio.imread(path), dtype=np.float32)
+            raw = imageio.imread(path)
+            raw_dtype = raw.dtype
+            img = np.asarray(raw, dtype=np.float32)
         except ImportError:
             pass
 
         if img is None:
             try:
                 from PIL import Image as _PIL
-                img = np.asarray(_PIL.open(path).convert("RGB"), dtype=np.float32)
+                raw = _PIL.open(path).convert("RGB")
+                raw_dtype = np.array(raw).dtype
+                img = np.asarray(raw, dtype=np.float32)
             except ImportError:
                 raise RuntimeError(
                     "[load_hdri] Install 'imageio' (for HDR/EXR) or 'Pillow' "
                     "(for LDR) to load HDRI images."
                 )
 
-        # Normalize: uint8 or large values → [0, 1]
-        if img.dtype == np.uint8 or img.max() > 2.0:
+        # Normalise LDR (uint8) images to [0, 1].
+        # Float32 HDR/EXR images are already in linear light — dividing by 255
+        # would destroy their dynamic range, so they are left untouched.
+        if raw_dtype is not None and np.dtype(raw_dtype) == np.uint8:
             img = img / 255.0
 
         # Ensure (H, W, 3)
@@ -1807,30 +1859,38 @@ class Scene:
             img = np.stack([img, img, img], axis=-1)
         elif img.shape[2] > 3:
             img = img[:, :, :3]
+        img = img.astype(np.float32)
 
         h_src, w_src = img.shape[:2]
         if h_src != self._HDRI_H or w_src != self._HDRI_W:
+            # Bilinear resize that preserves HDR values (no uint8 clipping).
+            # Uses scipy.ndimage if available; falls back to numpy nearest-neighbour.
             try:
-                from PIL import Image as _PIL
-                arr8 = np.clip(img * 255, 0, 255).astype(np.uint8)
-                pil  = _PIL.fromarray(arr8).resize((self._HDRI_W, self._HDRI_H))
-                img  = np.asarray(pil, dtype=np.float32) / 255.0
+                from scipy.ndimage import zoom
+                zy = self._HDRI_H / h_src
+                zx = self._HDRI_W / w_src
+                img = zoom(img, (zy, zx, 1.0), order=1).astype(np.float32)
             except ImportError:
-                # Nearest-neighbour fallback
+                # Nearest-neighbour — HDR values preserved, no clipping
                 ys = (np.arange(self._HDRI_H) * h_src / self._HDRI_H).astype(np.int32)
                 xs = (np.arange(self._HDRI_W) * w_src / self._HDRI_W).astype(np.int32)
                 img = img[np.ix_(ys, xs)]
 
-        # hdri_pixels is [x, y] = [col, row]; img is [row, col, 3]
-        self.hdri_pixels.from_numpy(
-            np.ascontiguousarray(np.transpose(img, (1, 0, 2)))
-        )
+        img = np.ascontiguousarray(img, dtype=np.float32)
+
+        # hdri_pixels is [x, y] = [col, row]; img is [row, col, 3] — transpose
+        self.hdri_pixels.from_numpy(np.ascontiguousarray(np.transpose(img, (1, 0, 2))))
         self.hdri_enabled[None] = 1
         print(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")
 
     def clear_hdri(self) -> None:
-        """Disable the HDRI map and revert to the solid background colour."""
+        """Disable the HDRI map and revert to the solid background colour.
+
+        Also resets ``hdri_exposure`` to 1.0 so the next ``load_hdri`` call
+        starts from a neutral exposure rather than inheriting a previous setting.
+        """
         self.hdri_enabled[None] = 0
+        self.hdri_exposure[None] = 1.0
 
     def _build_bvh(self):
         """O(N log N) BVH Construction using Axis-Median Splitting"""
@@ -3190,12 +3250,18 @@ class Scene:
                         F0_q               = ti.math.mix(ti.Vector([0.04, 0.04, 0.04]), albedo, mat.metallic)
                         F_env_q            = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0_q)
                         kD_env_q           = (ti.Vector([1.0, 1.0, 1.0]) - F_env_q) * (1.0 - mat.metallic)
-                        # Phase 14: sample HDRI in the surface-normal direction for ambient IBL
-                        ibl_q = bg_color
+                        # Phase 14: diffuse IBL samples the hemisphere (surface normal);
+                        # specular IBL samples the mirror-reflection direction so that
+                        # HDRI highlights appear at the correct angle on shiny surfaces.
+                        refl_q      = (2.0 * ti.max(n.dot(view_dir), 0.0) * n - view_dir).normalized()
+                        ibl_diff_q  = bg_color
+                        ibl_spec_q  = bg_color
                         if self.hdri_enabled[None] == 1:
-                            ibl_q = self.sample_hdri(n) * self.hdri_exposure[None]
-                        ambient_q          = ibl_q * albedo * 0.08 * kD_env_q
-                        specular_ambient_q = ibl_q * F_env_q * 0.35
+                            exp_q      = self.hdri_exposure[None]
+                            ibl_diff_q = self.sample_hdri(n)     * exp_q
+                            ibl_spec_q = self.sample_hdri(refl_q) * exp_q
+                        ambient_q          = ibl_diff_q * albedo * 0.08 * kD_env_q
+                        specular_ambient_q = ibl_spec_q * F_env_q * 0.35
                         lit_col            = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient_q + specular_ambient_q + emission
                         scene_color        = lit_col
 
@@ -4002,16 +4068,25 @@ class Scene:
                                      else self._lambert_pdf(n, l_dir)
                             direct *= self._mis_power_weight(1.0, p_bsdf)
                         path_color += throughput * direct
-                    # Metals have no diffuse — without an environment map, areas that
-                    # don't reflect a light source would be pitch black.  Add a small
-                    # ambient reflectance using the background colour as a stand-in IBL.
+                    # Ambient IBL: diffuse samples the hemisphere (surface normal);
+                    # specular/metallic samples the mirror-reflection direction.
+                    ibl_diff_rt = bg_color
+                    ibl_spec_rt = bg_color
+                    if self.hdri_enabled[None] == 1:
+                        exp_rt      = self.hdri_exposure[None]
+                        refl_rt     = (2.0 * n_dot_v * n - view_dir).normalized()
+                        ibl_diff_rt = self.sample_hdri(n)       * exp_rt
+                        ibl_spec_rt = self.sample_hdri(refl_rt) * exp_rt
                     if mat.metallic > 0.5:
                         F_env   = self.fresnel_schlick(n_dot_v, mat.color)
-                        # Phase 14: HDRI env sample in normal direction when loaded
-                        ibl_rt = bg_color
-                        if self.hdri_enabled[None] == 1:
-                            ibl_rt = self.sample_hdri(n) * self.hdri_exposure[None]
-                        ambient = ibl_rt * F_env * 0.15
+                        ambient = ibl_spec_rt * F_env * 0.15
+                        path_color += throughput * ambient
+                    elif mat.alpha >= 0.99:
+                        # Diffuse ambient — matches Q0/Q1 for IBL consistency.
+                        F0_d  = ti.Vector([0.04, 0.04, 0.04])
+                        F_d   = self.fresnel_schlick(n_dot_v, F0_d)
+                        kD_d  = (ti.Vector([1.0, 1.0, 1.0]) - F_d) * (1.0 - mat.metallic)
+                        ambient = ibl_diff_rt * mat.color * 0.15 * kD_d
                         path_color += throughput * ambient
 
                 # Russian roulette: probabilistically terminate dim paths after bounce 3.
@@ -4568,11 +4643,13 @@ class Scene:
                     self.sync_uniforms()
                     self.render_raytrace_sample(
                         active_camera.pos, active_camera.target, 0, 1)
-                    # Phase 15: temporal EMA denoiser smooths orbit previews
-                    if self.td_enabled[None] == 1:
-                        self._rt_tonemap_ema(self.td_alpha_motion[None])
-                    else:
-                        self._rt_tonemap()
+                    # Orbit mode always hard-overwrites pixels_accum.
+                    # _rt_clear() was called above, so pixels_accum still holds
+                    # the previous orbit position — blending with it via EMA would
+                    # produce ghosting from a different camera angle.  Each orbit
+                    # frame is independent; temporal blending only makes sense when
+                    # successive frames share the same viewpoint.
+                    self._rt_tonemap()
                     self._rt_frame_count = 1
                     self._accum_count    = 2
                 else:
@@ -4642,8 +4719,13 @@ class Scene:
                     # This keeps the convergence check cheap (O(res²) but rare).
                     if self._rt_frame_count % 8 == 0:
                         self._rt_mark_converged(self.rt_adaptive_threshold)
-                    # Phase 15: temporal EMA denoiser in static mode
-                    if self.td_enabled[None] == 1:
+                    # Phase 15: temporal EMA denoiser — only valid for the first
+                    # ~20 full-resolution frames (transition from camera-stopped
+                    # to converged).  After that, the running mean rt_accum/n
+                    # already averages all samples with equal weight; applying EMA
+                    # on top would over-weight recent samples and introduce bias.
+                    _TD_TRANSITION_FRAMES = 20
+                    if self.td_enabled[None] == 1 and self._rt_frame_count <= _TD_TRANSITION_FRAMES:
                         self._rt_tonemap_ema(self.td_alpha_static[None])
                     else:
                         self._rt_tonemap()
@@ -4793,26 +4875,47 @@ class Scene:
 
     @ti.func
     def sample_hdri(self, rd):
-        """Equirectangular lookup into the HDRI texture.
+        """Equirectangular lookup with bilinear filtering.
 
-        Maps the normalised direction *rd* to (u, v) ∈ [0,1]² using a
-        standard lat-long projection, then bilinearly samples ``hdri_pixels``.
+        Maps the normalised direction *rd* to (u, v) ∈ [0,1]² via a standard
+        lat-long projection, then performs a 4-tap bilinear interpolation over
+        ``hdri_pixels``.  Bilinear filtering eliminates the pixelation visible
+        with nearest-neighbour lookups on smooth sky gradients.
         Returns the raw (unscaled) RGB triplet; multiply by ``hdri_exposure``
         at the call site.
         """
         PI    = 3.14159265358979
         clamp = ti.math.clamp
-        # polar angle from +Y: 0 at top, π at bottom
+        W     = float(self._HDRI_W)
+        H     = float(self._HDRI_H)
+
+        # Equirectangular projection
         theta = ti.acos(clamp(rd.y, -1.0, 1.0))
-        # azimuth in [-π, π], shifted to [0, 1]
         phi   = ti.atan2(rd.z, rd.x)
         u     = (phi + PI) / (2.0 * PI)
         v     = theta / PI
 
-        # Pixel coordinates with clamping
-        px = ti.cast(clamp(u * (self._HDRI_W - 1), 0.0, float(self._HDRI_W  - 1)), ti.i32)
-        py = ti.cast(clamp(v * (self._HDRI_H - 1), 0.0, float(self._HDRI_H - 1)), ti.i32)
-        return self.hdri_pixels[px, py]
+        # Continuous pixel coordinates
+        fx = clamp(u * (W - 1.0), 0.0, W - 1.0)
+        fy = clamp(v * (H - 1.0), 0.0, H - 1.0)
+
+        # Integer corners
+        x0 = ti.cast(ti.floor(fx), ti.i32)
+        y0 = ti.cast(ti.floor(fy), ti.i32)
+        x1 = ti.min(x0 + 1, ti.cast(W - 1.0, ti.i32))
+        y1 = ti.min(y0 + 1, ti.cast(H - 1.0, ti.i32))
+
+        # Fractional parts for interpolation
+        tx = fx - ti.floor(fx)
+        ty = fy - ti.floor(fy)
+
+        # Bilinear blend: 4-tap
+        c00 = self.hdri_pixels[x0, y0]
+        c10 = self.hdri_pixels[x1, y0]
+        c01 = self.hdri_pixels[x0, y1]
+        c11 = self.hdri_pixels[x1, y1]
+        return (c00 * (1.0 - tx) + c10 * tx) * (1.0 - ty) + \
+               (c01 * (1.0 - tx) + c11 * tx) * ty
 
     @ti.func
     def get_background(self, ro, rd, bg_color):

@@ -133,8 +133,6 @@ class _StepFile:
         self._lines.append(
             f"#{sol_unit}=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());")
 
-        uncert_val  = self.e("LENGTH_MEASURE_WITH_UNIT",
-                             f"LENGTH_MEASURE(1.E-7),#{len_unit}")
         uncert      = self.e("UNCERTAINTY_MEASURE_WITH_UNIT",
                              f"LENGTH_MEASURE(1.E-7),#{len_unit},"
                              f"'DISTANCE_ACCURACY_VALUE','Maximum model space distance'")

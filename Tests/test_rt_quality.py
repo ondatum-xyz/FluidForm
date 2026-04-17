@@ -13,7 +13,7 @@ L2  _rt_tonemap_ema() @ti.kernel exists and uses EMA blend formula
 L3  _lambert_pdf() @ti.func exists and returns cos(θ)/π
 L4  _ggx_pdf() @ti.func exists and calls distribution_ggx
 L5  _mis_power_weight() @ti.func exists and uses power heuristic (a²+b²)
-L6  Orbit-mode render path calls _rt_tonemap_ema when td_enabled == 1
+L6  Orbit-mode render path uses _rt_tonemap() — NOT EMA (BUG-3 ghosting fix)
 L7  Static full-resolution render path calls _rt_tonemap_ema when td_enabled == 1
 L8  _rt_tonemap_ema alpha-zero case is equivalent to hard overwrite
     (source-level check: the formula prev*(1-alpha) + col*alpha with alpha=0 → col)
@@ -168,12 +168,22 @@ def test_l5_mis_power_weight():
 
 
 def test_l6_orbit_mode_wiring():
-    """L6 — Orbit-mode render path uses _rt_tonemap_ema when td_enabled."""
-    print("\nL6  Orbit mode temporal denoiser wiring")
+    """L6 — Orbit-mode render path uses _rt_tonemap() (NOT EMA) to prevent ghosting.
+
+    BUG-3 fix: orbit frames clear rt_accum then shoot one new sample. The
+    previous pixels_accum corresponds to a different camera angle; blending
+    with EMA would produce ghosting.  Hard overwrite via _rt_tonemap() is
+    therefore mandatory in the orbit path.
+    """
+    print("\nL6  Orbit mode temporal denoiser wiring (BUG-3: hard overwrite only)")
     _assert("td_enabled[None] == 1" in _SR_SRC,
             "td_enabled gate present in render loop")
-    _assert("_rt_tonemap_ema(self.td_alpha_motion[None])" in _SR_SRC,
-            "Orbit path calls _rt_tonemap_ema with td_alpha_motion")
+    # Orbit path must NOT apply EMA (different camera angle each frame)
+    _assert("_rt_tonemap_ema(self.td_alpha_motion[None])" not in _SR_SRC,
+            "Orbit path does NOT call _rt_tonemap_ema (BUG-3 ghosting fix)")
+    # Orbit path must use hard overwrite
+    _assert("_rt_tonemap()" in _SR_SRC,
+            "Orbit path calls _rt_tonemap() (hard overwrite)")
 
 
 def test_l7_static_mode_wiring():
