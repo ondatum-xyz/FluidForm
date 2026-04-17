@@ -4,6 +4,53 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (RISC Phase 16 — NEE / MIS Integration)
+
+### RISC Phase 16 — Power-heuristic MIS weights in RT direct-lighting loop
+
+Completes the NEE / MIS groundwork from Phase 15 by wiring the PDF helpers
+and power heuristic into `render_raytrace_sample` behind the `nee_enabled`
+flag.
+
+**How it works**
+
+At each bounce in the RT kernel, direct lighting is computed for every light
+source (`direct += ...`).  When `nee_enabled == 1`, the contribution is
+scaled by the Veach power-heuristic MIS weight before accumulation:
+
+```
+h_mis  = normalize(view_dir + l_dir)
+p_bsdf = _ggx_pdf(n, h_mis, view_dir, roughness)   # metallic
+       | _lambert_pdf(n, l_dir)                      # diffuse
+w_nee  = _mis_power_weight(1.0, p_bsdf)             # p_nee = 1 for delta lights
+direct *= w_nee
+```
+
+For delta lights (directional / point), `p_nee = 1.0` and the BSDF PDF
+`p_bsdf` is typically small (random BSDF scatter rarely aligns with a
+specific direction), so `w_nee ≈ 1` and existing renders are unaffected.
+The weight becomes meaningful when area lights are added (Phase 17): both
+NEE and BSDF scatter can reach the same area source, and the power heuristic
+prevents double-counting.
+
+**Zero overhead when disabled**
+
+`nee_enabled` defaults to 0; the MIS block is inside a conditional branch
+so no PDF computations run in the default render path.
+
+**Key changes:**
+
+- `fluidform/SceneRenderer.py`: MIS weight block in `render_raytrace_sample`
+  direct-lighting loop (after `direct` is computed, before accumulation).
+- Tests: `Tests/test_nee_mis.py` Section M (M1–M7). Registered as `nee_mis`
+  suite in `run_tests.py`.
+- `Docs/ROADMAP.md`: Phase 16 ✅; stale Rendering/Fluid/Export roadmap
+  entries updated to reflect Phases 10–16 completions.
+
+ROADMAP Phase 16 ✅.
+
+---
+
 ## April 2026 (RISC Phase 15 — RT Path Tracer Quality)
 
 ### RISC Phase 15 — Temporal EMA denoiser + MIS infrastructure

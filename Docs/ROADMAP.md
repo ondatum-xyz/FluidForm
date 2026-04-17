@@ -362,16 +362,40 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 - **[x] Tests** (S)
   `Tests/test_rt_quality.py` Section L (L1–L9): all pass.
 
-- **[ ] Full NEE integration** (L) — deferred to Phase 16
-  Apply `_mis_power_weight` to direct (NEE) and BSDF-scatter contributions.
-  Requires threading `p_bsdf` through the scatter loop and `p_nee` through
-  the direct-light loop — deferred until the NEE flag is turned on.
+- **[x] Full NEE integration** (L) — Phase 16
+  `nee_enabled` flag (i32, 0) gates MIS weight application.  When enabled,
+  each direct-light contribution is scaled by `_mis_power_weight(1.0, p_bsdf)`
+  where `p_bsdf` is `_ggx_pdf` (metallic) or `_lambert_pdf` (diffuse).
+  Zero overhead when disabled. See Phase 16 entry below.
 
 - **[ ] Volumetric scattering** (L) — deferred
   Participating media (fog, glass interiors) via delta tracking.
 
 - **[ ] OIDN wrapper** (L) — deferred
   Optional offline quality pass using OpenImageDenoise.
+
+### Phase 16 — Full NEE / MIS Integration (M) ✅
+
+> **Status: Complete.**  MIS power-heuristic weights applied to the RT
+> direct-lighting loop when `nee_enabled == 1`.
+
+- **[x] MIS weight on direct lighting** (M)
+  Inside `render_raytrace_sample`, after computing `direct` for each light:
+  when `nee_enabled == 1`, compute `p_bsdf = _ggx_pdf(...)` (metallic) or
+  `_lambert_pdf(...)` (diffuse), then `direct *= _mis_power_weight(1.0, p_bsdf)`.
+  For delta lights `p_nee = 1.0`; the weight is ≈ 1 now but will become
+  significant when area lights are added (both sampling strategies compete).
+
+- **[x] Zero overhead when disabled** (S)
+  The MIS block is wrapped in `if self.nee_enabled[None] == 1` so the default
+  `nee_enabled = 0` path takes no additional GPU work.
+
+- **[x] Tests** (S)
+  `Tests/test_nee_mis.py` Section M (M1–M7). Registered as `nee_mis` suite.
+
+- **[ ] Area light NEE sampling** (L) — deferred to Phase 17
+  Sample random points on emissive scene objects; apply balance-heuristic
+  weight against BSDF PDF to prevent double-counting with the scatter path.
 
 ---
 
@@ -388,60 +412,45 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 
 - **[x] Interactive fluid controls in GUI** (S)
   Spawn particles at runtime, reset, pause/step buttons in ControlsWindow.
-  Physics is already implemented — this is purely UI wiring.
 
-- **[ ] Fluid metaball SDF in ray march pipeline** (M)
-  `FluidSystem.SDF()` exists but is not wired into `render_visibility`.
-  Currently fluids render as billboards only.
-  Main challenge: dynamic particle count changes between frames; BVH rebuild
-  strategy needed.
+- **[x] Fluid metaball SDF in ray march pipeline** (M) — Phase 11
+  `type_id = 32` in `evaluate_primitive`; BVH AABB rebuilt from live particle
+  positions every frame via `_bvh_dirty`.
 
-- **[ ] Fluid particle→SDF export for 3D printing** (M)
-  Freeze a fluid shape to a static SDF for STL export.
-  Needs marching cubes over the metaball field.
+- **[x] Fluid particle→SDF export for 3D printing** (M) — Phase 12
+  `Scene.freeze_fluid()` runs marching cubes over the metaball SDF → STL.
 
 ---
 
 ## Rendering
 
-- **[x] RT mode: dynamic scene support** (M) — see Phase 8.
-
-- **[ ] Image-Based Lighting (IBL)** (L)
-  Load an HDRI, sample for environment specular/diffuse.
-  Requires: texture field, spherical mapping, integration into raster + RT shading paths.
-
-- **[ ] RT mode: Multi-Importance Sampling (MIS)** (L)
-  Balance BSDF and light sampling for faster convergence on small/bright lights.
+- **[x] RT mode: dynamic scene support** (M) — Phase 8.
+- **[x] Image-Based Lighting (IBL)** (L) — Phase 14. HDRI equirectangular texture.
+- **[x] RT mode: Multi-Importance Sampling (MIS)** (L) — Phase 16. Power heuristic.
+- **[x] RT mode: denoiser** (M) — Phase 15. Temporal EMA denoiser.
+- **[x] Adaptive LOD for lattice infills** (M) — Phase 10. Period scaling at distance.
 
 - **[ ] RT mode: volumetric scattering** (L)
   Fog / participating media for glass objects.
 
-- **[ ] RT mode: denoiser** (L)
-  OIDN or SVGF temporal denoiser for faster perceptual convergence.
-
-- **[ ] Adaptive LOD for lattice infills** (M)
-  Coarser SDF evaluation far from camera, fine near camera.
-  `lod_min` min-step partially handles this; a proper version would increase
-  effective TPMS period at distance.
+- **[ ] Displacement map support** (L)
+  Sample a texture/field to perturb surface normals or SDF.
+  Texture infrastructure now present via Phase 14 HDRI field — feasible.
 
 ---
 
 ## Geometry
 
-- **[ ] Displacement map support** (L)
-  Sample a field/texture to perturb surface normals.
-  Requires texture infrastructure not yet present.
-
 - **[x] Pipe network builder** (S)
   Python-side utility to auto-connect `Pipe` primitives at joints.
-  No GPU work required.
 
 ---
 
 ## Export
 
-- **[ ] STEP / BREP export investigation** (M)
-  Investigate via CadQuery; may require marching cubes as an intermediate step.
+- **[x] STEP / BREP export** (M) — Phase 13.
+  Pure-Python ISO 10303-21 AP214 writer (Box, Sphere, Cylinder).
+  `Scene.export_step()` with analytic and tessellated paths.
 
 ---
 

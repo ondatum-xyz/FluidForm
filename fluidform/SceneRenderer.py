@@ -3988,6 +3988,19 @@ class Scene:
                         else:
                             # Diffuse: Lambertian
                             direct = (mat.color / 3.14159) * radiance * n_dot_l * shadow
+                        # Phase 16: MIS power-heuristic weight for NEE.
+                        # For delta lights (directional/point) p_nee = 1.0.
+                        # p_bsdf is the BSDF PDF evaluated in the light direction,
+                        # which is near zero for random GGX/Lambertian scatter — so
+                        # the weight is ≈ 1 here. With area lights (future work) the
+                        # BSDF scatter can reach the same source, making the weight
+                        # meaningful and preventing double-counting.
+                        if self.nee_enabled[None] == 1:
+                            h_mis  = (view_dir + l_dir).normalized()
+                            p_bsdf = self._ggx_pdf(n, h_mis, view_dir, ti.max(mat.roughness, 0.05)) \
+                                     if mat.metallic > 0.5 \
+                                     else self._lambert_pdf(n, l_dir)
+                            direct *= self._mis_power_weight(1.0, p_bsdf)
                         path_color += throughput * direct
                     # Metals have no diffuse — without an environment map, areas that
                     # don't reflect a light source would be pitch black.  Add a small
