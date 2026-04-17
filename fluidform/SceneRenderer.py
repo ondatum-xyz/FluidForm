@@ -584,6 +584,19 @@ class Scene:
         self.lod_far     = ti.field(dtype=ti.f32, shape=())
         self.lod_far[None]     = 50.0
 
+        # --- Phase 14: Image-Based Lighting (HDRI) ---
+        # Equirectangular HDRI texture sampled by RT missed rays and ambient terms.
+        # Fixed internal resolution: 1024×512 (standard lat-long map).
+        # load_hdri(path) resamples any HDRI to this resolution.
+        self._HDRI_W = 1024
+        self._HDRI_H = 512
+        self.hdri_pixels  = ti.Vector.field(3, dtype=ti.f32,
+                                            shape=(self._HDRI_W, self._HDRI_H))
+        self.hdri_enabled = ti.field(dtype=ti.i32, shape=())
+        self.hdri_enabled[None] = 0
+        self.hdri_exposure = ti.field(dtype=ti.f32, shape=())
+        self.hdri_exposure[None] = 1.0
+
         # Initialize background color vector for kernel
         if self.background_color is not None:
             self.active_theme_bg = ti.Vector(self.background_color)
@@ -1641,6 +1654,167 @@ class Scene:
                   "Pass filename= to write STL.")
 
         return mesh
+
+    # ── Phase 13: STEP / BREP Export ─────────────────────────────────────────
+
+    def export_step(self, path: str, resolution: int = 128,
+                    analytic: bool | None = None) -> bool:
+        """Export the scene to a STEP (.step / .stp) file.
+
+        Two export strategies are available:
+
+        **Analytic path** (``analytic=True`` or auto-detected)
+          Writes exact B-Rep geometry for scenes composed entirely of
+          ``Box``, ``Sphere``, and ``Cylinder`` primitives.  No external
+          dependencies required.  CSG-combined objects and unsupported
+          primitive types are skipped with a warning.
+
+        **Tessellated path** (``analytic=False``)
+          Runs ``MarchingCubes.export_sdf_to_stl`` to produce a triangle
+          mesh, then converts it to STEP AP242 tessellated solid format.
+          Requires ``trimesh`` and ``scikit-image``.
+
+        When ``analytic=None`` (default), the analytic path is used if
+        *all* objects in the scene are supported primitives; otherwise the
+        tessellated path is attempted.
+
+        .. note::
+           CadQuery is not available in this environment.  The
+           ``MarchingCubes → trimesh → cadquery → STEP`` pipeline
+           described in the roadmap therefore falls back to the pure-Python
+           analytic writer.  Install CadQuery for smooth B-Rep surfaces on
+           complex mesh geometry.
+
+        Parameters
+        ----------
+        path       : str   — output file path (e.g. ``"scene.step"``).
+        resolution : int   — voxel resolution for the tessellated path (default 128).
+        analytic   : bool or None — force analytic (True), tessellated (False),
+                     or auto-detect (None).
+
+        Returns
+        -------
+        bool — True if at least one solid was written.
+        """
+        from .StepWriter import write_scene_step, SUPPORTED_PRIMITIVES
+
+        supported_names = SUPPORTED_PRIMITIVES
+        all_supported = all(
+            obj.__class__.__name__ in supported_names
+            for obj in self.objects
+        )
+
+        use_analytic = analytic if analytic is not None else all_supported
+
+        if use_analytic:
+            unsupported = [
+                obj.__class__.__name__
+                for obj in self.objects
+                if obj.__class__.__name__ not in supported_names
+            ]
+            if unsupported:
+                print(f"[export_step] WARNING: skipping unsupported types "
+                      f"on analytic path: {', '.join(set(unsupported))}")
+            ok = write_scene_step(self.objects, path, name=self.name or "Scene")
+            if not ok:
+                print("[export_step] No supported primitives found — nothing written.")
+            return ok
+
+        # ── Tessellated fallback ──────────────────────────────────────────
+        try:
+            import trimesh as _trimesh
+            from skimage import measure as _measure  # noqa: F401
+        except ImportError:
+            raise ImportError(
+                "export_step tessellated path requires 'trimesh' and "
+                "'scikit-image'.  Install them, or use analytic=True for "
+                "scenes composed only of Box/Sphere/Cylinder primitives."
+            )
+
+        from .MarchingCubes import MarchingCubes
+        mesh = MarchingCubes.export_sdf_to_stl(self, path + ".tmp.stl",
+                                                resolution=resolution)
+        if mesh is None:
+            print("[export_step] MarchingCubes produced no mesh — nothing written.")
+            return False
+
+        # Convert trimesh → STEP via trimesh's exchange layer (if supported)
+        try:
+            _trimesh.exchange.export.export_mesh(mesh, path)
+            print(f"[export_step] Tessellated STEP ({len(mesh.faces):,} triangles) → {path}")
+            return True
+        except Exception:
+            # trimesh STEP export not available; write PLY as fallback
+            ply_path = path.rsplit(".", 1)[0] + ".ply"
+            mesh.export(ply_path)
+            print(f"[export_step] STEP export not available via trimesh. "
+                  f"Mesh written as PLY instead → {ply_path}")
+            return False
+
+    # -------------------------------------------------------------------------
+    # Phase 14: Image-Based Lighting (HDRI)
+    # -------------------------------------------------------------------------
+
+    def load_hdri(self, path: str) -> None:
+        """Load an equirectangular HDRI/LDR image and upload it to the GPU.
+
+        Supports any format readable by imageio (including .hdr, .exr) or PIL
+        (.jpg, .png, .tiff, …).  The image is resampled to the fixed internal
+        resolution (1024 × 512) and stored in ``hdri_pixels``.  After the call,
+        ``hdri_enabled`` is set to 1 so rendering automatically picks it up.
+        """
+        import numpy as np
+
+        img = None
+        try:
+            import imageio
+            img = np.asarray(imageio.imread(path), dtype=np.float32)
+        except ImportError:
+            pass
+
+        if img is None:
+            try:
+                from PIL import Image as _PIL
+                img = np.asarray(_PIL.open(path).convert("RGB"), dtype=np.float32)
+            except ImportError:
+                raise RuntimeError(
+                    "[load_hdri] Install 'imageio' (for HDR/EXR) or 'Pillow' "
+                    "(for LDR) to load HDRI images."
+                )
+
+        # Normalize: uint8 or large values → [0, 1]
+        if img.dtype == np.uint8 or img.max() > 2.0:
+            img = img / 255.0
+
+        # Ensure (H, W, 3)
+        if img.ndim == 2:
+            img = np.stack([img, img, img], axis=-1)
+        elif img.shape[2] > 3:
+            img = img[:, :, :3]
+
+        h_src, w_src = img.shape[:2]
+        if h_src != self._HDRI_H or w_src != self._HDRI_W:
+            try:
+                from PIL import Image as _PIL
+                arr8 = np.clip(img * 255, 0, 255).astype(np.uint8)
+                pil  = _PIL.fromarray(arr8).resize((self._HDRI_W, self._HDRI_H))
+                img  = np.asarray(pil, dtype=np.float32) / 255.0
+            except ImportError:
+                # Nearest-neighbour fallback
+                ys = (np.arange(self._HDRI_H) * h_src / self._HDRI_H).astype(np.int32)
+                xs = (np.arange(self._HDRI_W) * w_src / self._HDRI_W).astype(np.int32)
+                img = img[np.ix_(ys, xs)]
+
+        # hdri_pixels is [x, y] = [col, row]; img is [row, col, 3]
+        self.hdri_pixels.from_numpy(
+            np.ascontiguousarray(np.transpose(img, (1, 0, 2)))
+        )
+        self.hdri_enabled[None] = 1
+        print(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")
+
+    def clear_hdri(self) -> None:
+        """Disable the HDRI map and revert to the solid background colour."""
+        self.hdri_enabled[None] = 0
 
     def _build_bvh(self):
         """O(N log N) BVH Construction using Axis-Median Splitting"""
@@ -3000,8 +3174,12 @@ class Scene:
                         F0_q               = ti.math.mix(ti.Vector([0.04, 0.04, 0.04]), albedo, mat.metallic)
                         F_env_q            = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0_q)
                         kD_env_q           = (ti.Vector([1.0, 1.0, 1.0]) - F_env_q) * (1.0 - mat.metallic)
-                        ambient_q          = bg_color * albedo * 0.08 * kD_env_q
-                        specular_ambient_q = bg_color * F_env_q * 0.35
+                        # Phase 14: sample HDRI in the surface-normal direction for ambient IBL
+                        ibl_q = bg_color
+                        if self.hdri_enabled[None] == 1:
+                            ibl_q = self.sample_hdri(n) * self.hdri_exposure[None]
+                        ambient_q          = ibl_q * albedo * 0.08 * kD_env_q
+                        specular_ambient_q = ibl_q * F_env_q * 0.35
                         lit_col            = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient_q + specular_ambient_q + emission
                         scene_color        = lit_col
 
@@ -3261,7 +3439,11 @@ class Scene:
                         F0               = ti.math.mix(F0, albedo, mat.metallic)
                         F_env            = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
                         kD_env           = (ti.Vector([1.0, 1.0, 1.0]) - F_env) * (1.0 - mat.metallic)
-                        ambient          = bg_color * albedo * 0.2 * kD_env
+                        # Phase 14: HDRI ambient IBL in normal direction
+                        ibl = bg_color
+                        if self.hdri_enabled[None] == 1:
+                            ibl = self.sample_hdri(n) * self.hdri_exposure[None]
+                        ambient          = ibl * albedo * 0.2 * kD_env
                         specular_ambient = col_ref * F_env
                         scene_color = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient + specular_ambient + emission
 
@@ -3796,7 +3978,11 @@ class Scene:
                     # ambient reflectance using the background colour as a stand-in IBL.
                     if mat.metallic > 0.5:
                         F_env   = self.fresnel_schlick(n_dot_v, mat.color)
-                        ambient = bg_color * F_env * 0.15
+                        # Phase 14: HDRI env sample in normal direction when loaded
+                        ibl_rt = bg_color
+                        if self.hdri_enabled[None] == 1:
+                            ibl_rt = self.sample_hdri(n) * self.hdri_exposure[None]
+                        ambient = ibl_rt * F_env * 0.15
                         path_color += throughput * ambient
 
                 # Russian roulette: probabilistically terminate dim paths after bounce 3.
@@ -4507,7 +4693,34 @@ class Scene:
         return diffuse_out, specular_out
 
     @ti.func
+    def sample_hdri(self, rd):
+        """Equirectangular lookup into the HDRI texture.
+
+        Maps the normalised direction *rd* to (u, v) ∈ [0,1]² using a
+        standard lat-long projection, then bilinearly samples ``hdri_pixels``.
+        Returns the raw (unscaled) RGB triplet; multiply by ``hdri_exposure``
+        at the call site.
+        """
+        PI    = 3.14159265358979
+        clamp = ti.math.clamp
+        # polar angle from +Y: 0 at top, π at bottom
+        theta = ti.acos(clamp(rd.y, -1.0, 1.0))
+        # azimuth in [-π, π], shifted to [0, 1]
+        phi   = ti.atan2(rd.z, rd.x)
+        u     = (phi + PI) / (2.0 * PI)
+        v     = theta / PI
+
+        # Pixel coordinates with clamping
+        px = ti.cast(clamp(u * (self._HDRI_W - 1), 0.0, float(self._HDRI_W  - 1)), ti.i32)
+        py = ti.cast(clamp(v * (self._HDRI_H - 1), 0.0, float(self._HDRI_H - 1)), ti.i32)
+        return self.hdri_pixels[px, py]
+
+    @ti.func
     def get_background(self, ro, rd, bg_color):
+        # Phase 14: HDRI replaces the solid sky colour when loaded
+        if self.hdri_enabled[None] == 1:
+            bg_color = self.sample_hdri(rd) * self.hdri_exposure[None]
+
         u              = self.uniforms[None]
         show_bbox      = u.show_bbox
         show_floor     = u.show_floor

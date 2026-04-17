@@ -1,0 +1,448 @@
+"""StepWriter — Pure-Python ISO 10303-21 AP214 STEP file writer.
+
+Supports exact B-Rep geometry for Box, Sphere, and Cylinder primitives.
+No external dependencies required.
+
+Investigation note (Phase 13):
+  CadQuery is not available in this environment.  The mesh-based path
+  (MarchingCubes → trimesh → cadquery → STEP) therefore falls back to this
+  pure-Python analytic writer for scenes composed of the supported
+  primitive types.  For unsupported or CSG-composed geometry the caller
+  should use MarchingCubes.export_sdf_to_stl() and convert externally.
+"""
+
+from __future__ import annotations
+import math
+import datetime
+from typing import List, Tuple
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Helpers
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _f(v: float) -> str:
+    """Format a float for STEP (up to 10 significant figures, no trailing zeros)."""
+    s = f"{v:.10g}"
+    return s if s else "0."
+
+
+def _refs(*ids: int) -> str:
+    return ",".join(f"#{i}" for i in ids)
+
+
+def _list_refs(ids) -> str:
+    return f"({_refs(*ids)})"
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Core entity accumulator
+# ─────────────────────────────────────────────────────────────────────────────
+
+class _StepFile:
+    """Accumulates STEP DATA section entities with auto-incrementing IDs."""
+
+    def __init__(self):
+        self._lines: List[str] = []
+        self._id = 0
+
+    # ── raw entity writer ──────────────────────────────────────────────────
+    def e(self, type_name: str, args: str) -> int:
+        self._id += 1
+        self._lines.append(f"#{self._id}={type_name}({args});")
+        return self._id
+
+    # ── geometry primitives ───────────────────────────────────────────────
+    def pt(self, x, y, z) -> int:
+        return self.e("CARTESIAN_POINT", f"'',({_f(x)},{_f(y)},{_f(z)})")
+
+    def dir(self, x, y, z) -> int:
+        return self.e("DIRECTION", f"'',({_f(x)},{_f(y)},{_f(z)})")
+
+    def vec(self, d: int, mag: float) -> int:
+        return self.e("VECTOR", f"'',#{d},{_f(mag)}")
+
+    def line(self, p: int, v: int) -> int:
+        return self.e("LINE", f"'',#{p},#{v}")
+
+    def circle(self, a2: int, r: float) -> int:
+        return self.e("CIRCLE", f"'',#{a2},{_f(r)}")
+
+    def vertex(self, p: int) -> int:
+        return self.e("VERTEX_POINT", f"'',#{p}")
+
+    def edge_curve(self, v1: int, v2: int, c: int) -> int:
+        return self.e("EDGE_CURVE", f"'',#{v1},#{v2},#{c},.T.")
+
+    def oriented_edge(self, e: int, sense: bool) -> int:
+        s = ".T." if sense else ".F."
+        return self.e("ORIENTED_EDGE", f"'',*,*,#{e},{s}")
+
+    def edge_loop(self, oes: List[int]) -> int:
+        return self.e("EDGE_LOOP", f"'',{_list_refs(oes)}")
+
+    def face_outer_bound(self, loop: int) -> int:
+        return self.e("FACE_OUTER_BOUND", f"'',#{loop},.T.")
+
+    def axis2(self, pt: int, axis: int, ref: int) -> int:
+        return self.e("AXIS2_PLACEMENT_3D", f"'',#{pt},#{axis},#{ref}")
+
+    def plane(self, a2: int) -> int:
+        return self.e("PLANE", f"'',#{a2}")
+
+    def spherical_surface(self, a2: int, r: float) -> int:
+        return self.e("SPHERICAL_SURFACE", f"'',#{a2},{_f(r)}")
+
+    def cylindrical_surface(self, a2: int, r: float) -> int:
+        return self.e("CYLINDRICAL_SURFACE", f"'',#{a2},{_f(r)}")
+
+    def conical_surface(self, a2: int, r: float, half_ang: float) -> int:
+        return self.e("CONICAL_SURFACE", f"'',#{a2},{_f(r)},{_f(half_ang)}")
+
+    def advanced_face(self, bounds: List[int], surf: int, sense: bool) -> int:
+        s = ".T." if sense else ".F."
+        return self.e("ADVANCED_FACE", f"'',{_list_refs(bounds)},#{surf},{s}")
+
+    def closed_shell(self, faces: List[int]) -> int:
+        return self.e("CLOSED_SHELL", f"'',{_list_refs(faces)}")
+
+    def manifold_solid(self, shell: int) -> int:
+        return self.e("MANIFOLD_SOLID_BREP", f"'solid',#{shell}")
+
+    # ── representation units (AP214 mandatory boilerplate) ─────────────────
+    def write_units(self) -> Tuple[int, int]:
+        """Write SI millimetre + radian units context. Returns (rep_ctx_id, length_unit_id)."""
+        len_unit = self.e(
+            "(NAMED_UNIT(*)SI_UNIT($,.MILLI.)LENGTH_UNIT())", "")
+        # Remove the "()" wrapper — STEP complex entities have no args
+        # Undo the previous line and write it correctly:
+        self._lines.pop()
+        self._id -= 1
+        len_unit = self._id + 1
+        self._id += 1
+        self._lines.append(
+            f"#{len_unit}=(NAMED_UNIT(*)SI_UNIT($,.MILLI.)LENGTH_UNIT());")
+
+        ang_unit = self._id + 1
+        self._id += 1
+        self._lines.append(
+            f"#{ang_unit}=(NAMED_UNIT(*)SI_UNIT($,.RADIAN.)PLANE_ANGLE_UNIT());")
+
+        sol_unit = self._id + 1
+        self._id += 1
+        self._lines.append(
+            f"#{sol_unit}=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());")
+
+        uncert_val  = self.e("LENGTH_MEASURE_WITH_UNIT",
+                             f"LENGTH_MEASURE(1.E-7),#{len_unit}")
+        uncert      = self.e("UNCERTAINTY_MEASURE_WITH_UNIT",
+                             f"LENGTH_MEASURE(1.E-7),#{len_unit},"
+                             f"'DISTANCE_ACCURACY_VALUE','Maximum model space distance'")
+
+        rep_ctx = self._id + 1
+        self._id += 1
+        self._lines.append(
+            f"#{rep_ctx}=(GEOMETRIC_REPRESENTATION_CONTEXT(3)"
+            f"GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#{uncert}))"
+            f"GLOBAL_UNIT_ASSIGNED_CONTEXT((#{len_unit},#{ang_unit},#{sol_unit}))"
+            f"REPRESENTATION_CONTEXT('Context #1','3D Context with UNIT and UNCERTAINTY'));")
+
+        return rep_ctx, len_unit
+
+    def data_section(self) -> str:
+        return "\n".join(self._lines)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Primitive B-Rep builders
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _build_box(sf: _StepFile, cx, cy, cz, hx, hy, hz) -> int:
+    """Build a box BREP centered at (cx,cy,cz) with half-extents (hx,hy,hz).
+    Returns MANIFOLD_SOLID_BREP entity id."""
+    x0, x1 = cx - hx, cx + hx
+    y0, y1 = cy - hy, cy + hy
+    z0, z1 = cz - hz, cz + hz
+
+    # 8 corners: v[i] = (xi, yi, zi) using binary encoding
+    corners = [
+        (x0, y0, z0), (x1, y0, z0), (x1, y1, z0), (x0, y1, z0),  # bottom
+        (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1),  # top
+    ]
+    cp = [sf.pt(*c) for c in corners]
+    vp = [sf.vertex(p) for p in cp]
+
+    # 12 edges: (start_vertex_idx, end_vertex_idx)
+    edge_def: List[Tuple[int, int]] = [
+        (0, 1), (1, 2), (2, 3), (3, 0),  # bottom ring
+        (4, 5), (5, 6), (6, 7), (7, 4),  # top ring
+        (0, 4), (1, 5), (2, 6), (3, 7),  # verticals
+    ]
+    ec_ids = []
+    for i, j in edge_def:
+        dx = corners[j][0] - corners[i][0]
+        dy = corners[j][1] - corners[i][1]
+        dz = corners[j][2] - corners[i][2]
+        L  = math.sqrt(dx*dx + dy*dy + dz*dz)
+        p  = sf.pt(*corners[i])
+        d  = sf.dir(dx/L, dy/L, dz/L)
+        v  = sf.vec(d, L)
+        li = sf.line(p, v)
+        ec_ids.append(sf.edge_curve(vp[i], vp[j], li))
+
+    # edge_map: (i,j) → (ec_id, forward_sense)
+    edge_map = {}
+    for k, (i, j) in enumerate(edge_def):
+        edge_map[(i, j)] = (ec_ids[k], True)
+        edge_map[(j, i)] = (ec_ids[k], False)
+
+    def _plane_face(loop_verts, normal, ref_dir) -> int:
+        oes = []
+        for a in range(len(loop_verts)):
+            vi = loop_verts[a]
+            vj = loop_verts[(a + 1) % len(loop_verts)]
+            eid, sense = edge_map[(vi, vj)]
+            oes.append(sf.oriented_edge(eid, sense))
+        lp  = sf.edge_loop(oes)
+        fob = sf.face_outer_bound(lp)
+        mx  = sum(corners[v][0] for v in loop_verts) / len(loop_verts)
+        my  = sum(corners[v][1] for v in loop_verts) / len(loop_verts)
+        mz  = sum(corners[v][2] for v in loop_verts) / len(loop_verts)
+        fpt = sf.pt(mx, my, mz)
+        fn  = sf.dir(*normal)
+        fr  = sf.dir(*ref_dir)
+        a2  = sf.axis2(fpt, fn, fr)
+        pl  = sf.plane(a2)
+        return sf.advanced_face([fob], pl, True)
+
+    # 6 faces — winding verified by right-hand rule (outward normals)
+    f_bot   = _plane_face([0, 3, 2, 1], (0, 0, -1), (1, 0, 0))
+    f_top   = _plane_face([4, 5, 6, 7], (0, 0,  1), (1, 0, 0))
+    f_front = _plane_face([0, 1, 5, 4], (0, -1, 0), (1, 0, 0))
+    f_back  = _plane_face([2, 3, 7, 6], (0,  1, 0), (1, 0, 0))
+    f_left  = _plane_face([0, 4, 7, 3], (-1, 0, 0), (0, 1, 0))
+    f_right = _plane_face([1, 2, 6, 5], ( 1, 0, 0), (0, 1, 0))
+
+    shell = sf.closed_shell([f_bot, f_top, f_front, f_back, f_left, f_right])
+    return sf.manifold_solid(shell)
+
+
+def _build_sphere(sf: _StepFile, cx, cy, cz, r) -> int:
+    """Build a sphere BREP. Returns MANIFOLD_SOLID_BREP entity id."""
+    # Two hemispheres sharing an equator circle edge.
+    # Seam vertex at (cx+r, cy, cz).
+    seam_pt = sf.pt(cx + r, cy, cz)
+    seam_v  = sf.vertex(seam_pt)
+
+    # Sphere surface (both hemispheres reference the same SPHERICAL_SURFACE)
+    sph_pt  = sf.pt(cx, cy, cz)
+    sph_ax  = sf.dir(0, 0, 1)
+    sph_ref = sf.dir(1, 0, 0)
+    sph_a2  = sf.axis2(sph_pt, sph_ax, sph_ref)
+    sph_srf = sf.spherical_surface(sph_a2, r)
+
+    # Equator circle (at z=cz, full circle, seam at +x)
+    eq_pt  = sf.pt(cx, cy, cz)
+    eq_ax  = sf.dir(0, 0, 1)
+    eq_ref = sf.dir(1, 0, 0)
+    eq_a2  = sf.axis2(eq_pt, eq_ax, eq_ref)
+    eq_c   = sf.circle(eq_a2, r)
+    eq_ec  = sf.edge_curve(seam_v, seam_v, eq_c)  # degenerate full-circle edge
+
+    # North hemisphere (z ≥ cz) — equator loop forward (.T.)
+    n_oe   = sf.oriented_edge(eq_ec, True)
+    n_loop = sf.edge_loop([n_oe])
+    n_fob  = sf.face_outer_bound(n_loop)
+    n_face = sf.advanced_face([n_fob], sph_srf, True)
+
+    # South hemisphere (z ≤ cz) — equator loop reversed (.F.)
+    s_oe   = sf.oriented_edge(eq_ec, False)
+    s_loop = sf.edge_loop([s_oe])
+    s_fob  = sf.face_outer_bound(s_loop)
+    s_face = sf.advanced_face([s_fob], sph_srf, False)
+
+    shell = sf.closed_shell([n_face, s_face])
+    return sf.manifold_solid(shell)
+
+
+def _build_cylinder(sf: _StepFile, cx, cy, cz, r, h) -> int:
+    """Build a cylinder BREP centred at (cx,cy,cz), axis +z, height h.
+    Returns MANIFOLD_SOLID_BREP entity id."""
+    z_bot = cz - h / 2.0
+    z_top = cz + h / 2.0
+
+    # Seam vertices on the +x side of the cylinder
+    bot_pt = sf.pt(cx + r, cy, z_bot)
+    top_pt = sf.pt(cx + r, cy, z_top)
+    bot_v  = sf.vertex(bot_pt)
+    top_v  = sf.vertex(top_pt)
+
+    # Bottom circle (z = z_bot, axis -z for outward normal downward)
+    bc_pt  = sf.pt(cx, cy, z_bot)
+    bc_ax  = sf.dir(0, 0, -1)
+    bc_ref = sf.dir(1, 0, 0)
+    bc_a2  = sf.axis2(bc_pt, bc_ax, bc_ref)
+    bc_c   = sf.circle(bc_a2, r)
+    bot_ec = sf.edge_curve(bot_v, bot_v, bc_c)   # full-circle edge
+
+    # Top circle (z = z_top, axis +z for outward normal upward)
+    tc_pt  = sf.pt(cx, cy, z_top)
+    tc_ax  = sf.dir(0, 0, 1)
+    tc_ref = sf.dir(1, 0, 0)
+    tc_a2  = sf.axis2(tc_pt, tc_ax, tc_ref)
+    tc_c   = sf.circle(tc_a2, r)
+    top_ec = sf.edge_curve(top_v, top_v, tc_c)   # full-circle edge
+
+    # Seam line (straight edge on the +x meridian from bottom to top)
+    sl_pt  = sf.pt(cx + r, cy, z_bot)
+    sl_dir = sf.dir(0, 0, 1)
+    sl_mag = sf.vec(sl_dir, h)
+    sl_ln  = sf.line(sl_pt, sl_mag)
+    seam_ec = sf.edge_curve(bot_v, top_v, sl_ln)
+
+    # Cylindrical surface (axis +z, ref +x)
+    cs_pt  = sf.pt(cx, cy, cz)
+    cs_ax  = sf.dir(0, 0, 1)
+    cs_ref = sf.dir(1, 0, 0)
+    cs_a2  = sf.axis2(cs_pt, cs_ax, cs_ref)
+    cyl_srf = sf.cylindrical_surface(cs_a2, r)
+
+    # ── Bottom cap face (normal -z, outward) ──
+    # Equator circle axis is -z → forward direction is CW from above = CCW from below ✓
+    b_oe   = sf.oriented_edge(bot_ec, True)
+    b_loop = sf.edge_loop([b_oe])
+    b_fob  = sf.face_outer_bound(b_loop)
+    bot_face = sf.advanced_face([b_fob], sf.plane(bc_a2), True)
+
+    # ── Top cap face (normal +z, outward) ──
+    t_oe   = sf.oriented_edge(top_ec, True)
+    t_loop = sf.edge_loop([t_oe])
+    t_fob  = sf.face_outer_bound(t_loop)
+    top_face = sf.advanced_face([t_fob], sf.plane(tc_a2), True)
+
+    # ── Cylindrical side face ──
+    # EDGE_LOOP: seam down (.F.) → bottom circle (.T.) → seam up (.T.) → top circle reversed (.F.)
+    # Cross-product check at seam going down × bottom-circle +y direction → +x (outward) ✓
+    oe_seam_down  = sf.oriented_edge(seam_ec, False)   # v_top → v_bot
+    oe_bot_fwd    = sf.oriented_edge(bot_ec,  True)    # v_bot → v_bot (full circle)
+    oe_seam_up    = sf.oriented_edge(seam_ec, True)    # v_bot → v_top
+    oe_top_rev    = sf.oriented_edge(top_ec,  False)   # v_top → v_top (full circle reversed)
+    side_loop = sf.edge_loop([oe_seam_down, oe_bot_fwd, oe_seam_up, oe_top_rev])
+    side_fob  = sf.face_outer_bound(side_loop)
+    side_face = sf.advanced_face([side_fob], cyl_srf, True)
+
+    shell = sf.closed_shell([bot_face, top_face, side_face])
+    return sf.manifold_solid(shell)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Public API
+# ─────────────────────────────────────────────────────────────────────────────
+
+#: Primitive class names that this writer handles analytically.
+SUPPORTED_PRIMITIVES = frozenset({"Box", "Sphere", "Cylinder"})
+
+
+def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene") -> bool:
+    """Write a minimal AP214 STEP file for a list of FluidForm geometry objects.
+
+    Only ``Box``, ``Sphere``, and ``Cylinder`` primitives are supported.
+    Other object types are silently skipped.
+
+    Parameters
+    ----------
+    objects : list of GeometryObject
+        Scene objects to export (only supported types are written).
+    path    : str
+        Output ``.step`` / ``.stp`` file path.
+    name    : str
+        Scene name embedded in the file header.
+
+    Returns
+    -------
+    bool
+        True if at least one solid was written, False if no supported objects.
+    """
+    sf = _StepFile()
+
+    # ── Mandatory AP214 product/context boilerplate ─────────────────────────
+    rep_ctx, _len_unit = sf.write_units()
+
+    app_ctx = sf.e("APPLICATION_CONTEXT",
+                   "'core data for automotive mechanical design processes'")
+    app_proto = sf.e("APPLICATION_PROTOCOL_DEFINITION",
+                     f"'INTERNATIONAL STANDARD','automotive_design',2000,#{app_ctx}")
+
+    # We'll collect manifold solid ids, then wire them into the product
+    solid_ids: List[int] = []
+    solid_labels: List[str] = []
+
+    for obj in objects:
+        cls = obj.__class__.__name__
+        if cls not in SUPPORTED_PRIMITIVES:
+            continue
+
+        c = obj.center
+        cx, cy, cz = float(c[0]), float(c[1]), float(c[2])
+
+        if cls == "Box":
+            b = obj.bounds
+            sid = _build_box(sf, cx, cy, cz,
+                             float(b[0]), float(b[1]), float(b[2]))
+        elif cls == "Sphere":
+            sid = _build_sphere(sf, cx, cy, cz, float(obj.radius))
+        elif cls == "Cylinder":
+            sid = _build_cylinder(sf, cx, cy, cz,
+                                  float(obj.radius), float(obj.height))
+        else:
+            continue
+
+        solid_ids.append(sid)
+        solid_labels.append(cls)
+
+    if not solid_ids:
+        return False
+
+    # ── ADVANCED_BREP_SHAPE_REPRESENTATION collecting all solids ────────────
+    shape_ref_ids = solid_ids  # each MANIFOLD_SOLID_BREP is a shape item
+    shape_rep = sf.e("ADVANCED_BREP_SHAPE_REPRESENTATION",
+                     f"'{name}',{_list_refs(shape_ref_ids)},#{rep_ctx}")
+
+    prod_name = _repr_safe(name)
+    prod      = sf.e("PRODUCT", f"'{prod_name}','{prod_name}','{prod_name}',(#{app_ctx})")
+    prod_ctx  = sf.e("PRODUCT_CONTEXT", f"'',#{app_ctx},'mechanical'")
+    pdf       = sf.e("PRODUCT_DEFINITION_FORMATION", f"'','',#{prod}")
+    pdc       = sf.e("PRODUCT_DEFINITION_CONTEXT", f"'',#{app_ctx},'design'")
+    pd        = sf.e("PRODUCT_DEFINITION", f"'design','',#{pdf},#{pdc}")
+    pds       = sf.e("PRODUCT_DEFINITION_SHAPE", f"'','',#{pd}")
+    sdr       = sf.e("SHAPE_DEFINITION_REPRESENTATION", f"#{pds},#{shape_rep}")
+
+    # ── Serialise ────────────────────────────────────────────────────────────
+    now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
+    header = (
+        "ISO-10303-21;\n"
+        "HEADER;\n"
+        f"FILE_DESCRIPTION(('{name}'),'2;1');\n"
+        f"FILE_NAME('{path}','{now}',('FluidForm'),(''),"
+        f"'FluidForm StepWriter','','');\n"
+        "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\n"
+        "ENDSEC;\n"
+        "DATA;\n"
+    )
+    footer = "ENDSEC;\nEND-ISO-10303-21;\n"
+
+    with open(path, "w", encoding="ascii") as fh:
+        fh.write(header)
+        fh.write(sf.data_section())
+        fh.write("\n")
+        fh.write(footer)
+
+    n = len(solid_ids)
+    kinds = ", ".join(solid_labels)
+    print(f"[StepWriter] Wrote {n} solid(s) ({kinds}) → {path}")
+    return True
+
+
+def _repr_safe(s: str) -> str:
+    """Escape single quotes for STEP string literals."""
+    return s.replace("'", "''")

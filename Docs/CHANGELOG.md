@@ -4,6 +4,115 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (RISC Phase 14 — Image-Based Lighting / HDRI)
+
+### RISC Phase 14 — HDRI equirectangular environment lighting
+
+Adds a 1024×512 GPU texture field to `SceneRenderer`, a Python-side loader,
+and wires HDRI sampling into every shading path so the environment map acts as
+both the sky background and the ambient light source.
+
+**New fields in `SceneRenderer.__init__`**
+
+- `hdri_pixels` — `ti.Vector.field(3, ti.f32, shape=(1024, 512))`: equirectangular
+  colour data, uploaded once at `load_hdri()` time, persistent across frames.
+- `hdri_enabled` — `ti.field(ti.i32)`, default 0; gates all HDRI code paths so
+  scenes without an HDRI have zero overhead.
+- `hdri_exposure` — `ti.field(ti.f32)`, default 1.0; uniform scale applied at
+  every sampling point for EV adjustment.
+
+**`scene.load_hdri(path)`**
+
+Python-side loader that accepts any format supported by `imageio` (`.hdr`,
+`.exr`, `.png`, `.jpg`) or PIL.  Resamples the image to 1024×512 and bulk-uploads
+via `hdri_pixels.from_numpy(np.transpose(img, (1, 0, 2)))` (transposed so that
+the field's `[x, y]` indexing maps to `[col, row]`).  Sets `hdri_enabled = 1`.
+
+`scene.clear_hdri()` sets `hdri_enabled = 0` to revert to the solid background.
+
+**`sample_hdri(rd)` @ti.func**
+
+Standard equirectangular mapping: `θ = acos(clamp(rd.y, −1, 1))`,
+`φ = atan2(rd.z, rd.x)`, mapped to `u ∈ [0,1]` and `v ∈ [0,1]`.  Pixel
+coordinates clamped to field bounds.
+
+**Sky override in `get_background()`**
+
+At the top of `get_background()`, when `hdri_enabled == 1`, `bg_color` is
+replaced with `sample_hdri(rd) × hdri_exposure` before any BBox/floor overlay
+logic.  Covers all ray misses from standard, quality, and RT kernels.
+
+**Ambient IBL wiring — three render paths**
+
+| Kernel | Old | New (HDRI enabled) |
+|---|---|---|
+| Quick-render (`_render_shading_q0_kernel`) | `bg_color × albedo × 0.08` | `ibl_q × albedo × 0.08` |
+| Quality-render (`_render_shading_q1_kernel`) | `bg_color × albedo × 0.2` | `ibl × albedo × 0.2` |
+| RT path tracer (`render_raytrace_sample`) | `bg_color × F_env × 0.15` | `ibl_rt × F_env × 0.15` |
+
+`ibl_*` is set to `sample_hdri(n) × hdri_exposure` (surface-normal direction) when
+enabled, falling back to `bg_color` otherwise — so the HDRI doubles as both sky
+and environment irradiance with no extra branches in the hot march loop.
+
+**Key changes:**
+
+- `fluidform/SceneRenderer.py`: HDRI fields in `__init__`; `load_hdri()`,
+  `clear_hdri()` methods; `sample_hdri()` @ti.func; `get_background()` sky
+  override; ambient IBL in Q0, Q1, and RT kernels.
+- Tests: `Tests/test_ibl.py` Section K (K1–K9). Registered as `ibl` suite
+  in `run_tests.py`.
+
+ROADMAP Phase 14 ✅.
+
+---
+
+## April 2026 (RISC Phase 13 — STEP / BREP Export)
+
+### RISC Phase 13 — Pure-Python analytic STEP writer
+
+Adds `fluidform/StepWriter.py` and `Scene.export_step()` to produce ISO
+10303-21 (AP214) STEP files from analytic primitive scenes, with zero
+external dependencies.
+
+**`fluidform/StepWriter.py`**
+
+Implements `write_scene_step(objects, path, name="Scene")` and the
+`_StepFile` helper class.  Each primitive type uses exact B-Rep geometry:
+
+- **Box** — 8 shared `CARTESIAN_POINT` / `VERTEX_POINT`, 12 shared
+  `EDGE_CURVE` (via an `edge_map` keyed on vertex pairs to avoid duplicates),
+  6 `ADVANCED_FACE` with CCW-winding `PLANE` surfaces.
+- **Sphere** — single `SPHERICAL_SURFACE`, shared equator `CIRCLE` edge,
+  2 hemisphere `ADVANCED_FACE` (north `.T.`, south `.F.`).
+- **Cylinder** — bottom/top `CIRCLE` edges, seam `LINE` edge traversed both
+  forward and reversed in the side EDGE_LOOP, `CYLINDRICAL_SURFACE`.
+
+`SUPPORTED_PRIMITIVES = frozenset({"Box", "Sphere", "Cylinder"})`.
+Unsupported types (FluidSystem, MeshObject, …) are silently skipped;
+`write_scene_step` returns `True` when ≥ 1 solid was written, `False`
+if nothing was produced.
+
+**`Scene.export_step(path, resolution=128, analytic=None)`**
+
+Auto-selects the analytic path when all scene objects are in
+`SUPPORTED_PRIMITIVES` (`analytic=None` default).  Falls back to
+MarchingCubes + trimesh for mixed or mesh-heavy scenes.
+
+**CadQuery investigation** — `cadquery` is absent from the deployment
+environment; the pure-Python analytic writer is used as the primary path.
+J7 in the test suite documents this and asserts the analytic primitives set.
+
+**Key changes:**
+
+- `fluidform/StepWriter.py`: new file.
+- `fluidform/SceneRenderer.py`: `Scene.export_step()` method.
+- Tests: `Tests/test_step_export.py` Section J (J1–J7). Registered as
+  `step_export` suite in `run_tests.py`.
+
+ROADMAP Phase 13 ✅.
+
+---
+
 ## April 2026 (RISC Phase 12 — Fluid Particle → SDF Export)
 
 ### RISC Phase 12 — `Scene.freeze_fluid()` and `MarchingCubes` Phase 10 fixes
