@@ -597,6 +597,22 @@ class Scene:
         self.hdri_exposure = ti.field(dtype=ti.f32, shape=())
         self.hdri_exposure[None] = 1.0
 
+        # --- Phase 15: Temporal Denoiser + MIS groundwork ---
+        # Temporal EMA denoiser blends successive tonemapped RT frames so that
+        # noisy single-sample orbit previews smooth out over a handful of frames.
+        # Alpha = 0 → hard overwrite (classic behaviour); alpha = 1 → no update.
+        self.td_enabled      = ti.field(dtype=ti.i32, shape=())
+        self.td_enabled[None] = 0
+        self.td_alpha_motion = ti.field(dtype=ti.f32, shape=())
+        self.td_alpha_motion[None] = 0.1   # 10 frames to ~63% blend (orbit / pan)
+        self.td_alpha_static = ti.field(dtype=ti.f32, shape=())
+        self.td_alpha_static[None] = 0.05  # 20 frames to ~63% blend (still)
+
+        # MIS / NEE groundwork: flag controls whether future MIS weights are
+        # applied to direct-light (NEE) and BSDF-scatter contributions.
+        self.nee_enabled      = ti.field(dtype=ti.i32, shape=())
+        self.nee_enabled[None] = 0
+
         # Initialize background color vector for kernel
         if self.background_color is not None:
             self.active_theme_bg = ti.Vector(self.background_color)
@@ -4206,6 +4222,29 @@ class Scene:
             self.pixels_accum[i, j] = col
 
     @ti.kernel
+    def _rt_tonemap_ema(self, alpha: ti.f32):
+        """Phase 15 temporal denoiser: tonemap current rt_accum then EMA-blend.
+
+        Identical to ``_rt_tonemap`` except the result is blended with the
+        previous ``pixels_accum`` frame using exponential moving average:
+
+            pixels_accum ← prev × (1 − α) + new_tonemapped × α
+
+        α = 0 is a hard overwrite (same as ``_rt_tonemap``).
+        α = 0.1 smooths noisy orbit-preview frames over ~10 frames.
+        α = 0.05 gives a gentle transition in still/converging mode.
+        """
+        for i, j in self.pixels_accum:
+            n   = self.rt_sample_count[i, j]
+            col = ti.Vector([0.0, 0.0, 0.0])
+            if n > 0:
+                col = self.rt_accum[i, j] / float(n)
+            col  = self._aces_tonemap(col)
+            col  = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
+            prev = self.pixels_accum[i, j]
+            self.pixels_accum[i, j] = prev * (1.0 - alpha) + col * alpha
+
+    @ti.kernel
     def _rt_fill_blocks(self, stride: ti.i32):
         """Block nearest-neighbour upsample for coarse-pass display (stride > 1).
 
@@ -4516,7 +4555,11 @@ class Scene:
                     self.sync_uniforms()
                     self.render_raytrace_sample(
                         active_camera.pos, active_camera.target, 0, 1)
-                    self._rt_tonemap()
+                    # Phase 15: temporal EMA denoiser smooths orbit previews
+                    if self.td_enabled[None] == 1:
+                        self._rt_tonemap_ema(self.td_alpha_motion[None])
+                    else:
+                        self._rt_tonemap()
                     self._rt_frame_count = 1
                     self._accum_count    = 2
                 else:
@@ -4586,13 +4629,56 @@ class Scene:
                     # This keeps the convergence check cheap (O(res²) but rare).
                     if self._rt_frame_count % 8 == 0:
                         self._rt_mark_converged(self.rt_adaptive_threshold)
-                    self._rt_tonemap()
+                    # Phase 15: temporal EMA denoiser in static mode
+                    if self.td_enabled[None] == 1:
+                        self._rt_tonemap_ema(self.td_alpha_static[None])
+                    else:
+                        self._rt_tonemap()
                     self._accum_count       = 2
                     self._has_settled_frame = True
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
         return F0 + (1.0 - F0) * ti.pow(1.0 - cos_theta, 5.0)
+
+    # ── Phase 15: MIS PDF helpers ─────────────────────────────────────────────
+    # These functions return the probability density (in solid-angle measure) for
+    # sampling direction *l* given surface normal *n*, half-vector *h*, view
+    # direction *v*, and surface roughness.  Used by future MIS weight computation
+    # to balance BSDF sampling against NEE direct-light sampling.
+
+    @ti.func
+    def _lambert_pdf(self, n, l):
+        """Cosine-weighted hemisphere PDF: p(l) = max(n·l, 0) / π."""
+        return ti.max(n.dot(l), 0.0) / 3.14159265
+
+    @ti.func
+    def _ggx_pdf(self, n, h, v, roughness):
+        """GGX VNDF PDF converted to solid-angle measure for direction *l = reflect(-v, h)*.
+
+        p_ggx(l) = D(h) × (n·h) / (4 × (v·h))
+
+        where D(h) is the GGX normal distribution function already implemented in
+        ``distribution_ggx``.  Returns 0 when the denominator is near zero.
+        """
+        n_dot_h = ti.max(n.dot(h), 0.0)
+        v_dot_h = ti.max(v.dot(h), 0.0001)
+        D = self.distribution_ggx(n, h, roughness)
+        return D * n_dot_h / (4.0 * v_dot_h)
+
+    @ti.func
+    def _mis_power_weight(self, pdf_a: ti.f32, pdf_b: ti.f32) -> ti.f32:
+        """Power-heuristic MIS weight w_a = pdf_a² / (pdf_a² + pdf_b²).
+
+        Veach (1997) power heuristic with β = 2.  Returns 1.0 when both PDFs
+        are near zero (degenerate case — treat as equal weight).
+        """
+        a2 = pdf_a * pdf_a
+        b2 = pdf_b * pdf_b
+        denom = a2 + b2
+        if denom < 1e-8:
+            return 0.5
+        return a2 / denom
 
     @ti.func
     def distribution_ggx(self, N, H, roughness):

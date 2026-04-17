@@ -199,6 +199,12 @@ SUITES: list[dict] = [
         "desc":    "Phase 14 IBL/HDRI: field declarations, load_hdri, clear_hdri, sample_hdri projection, get_background override, ambient wiring in all render kernels",
         "timeout": 30,
     },
+    {
+        "name":    "rt_quality",
+        "file":    "test_rt_quality.py",
+        "desc":    "Phase 15 RT quality: temporal EMA denoiser fields/kernel/wiring, _lambert_pdf, _ggx_pdf, _mis_power_weight MIS groundwork",
+        "timeout": 30,
+    },
 ]
 
 # ---------------------------------------------------------------------------
