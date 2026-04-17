@@ -119,6 +119,18 @@ class ControlsWindow:
             if new_cache:
                 r.bake_sdf_grid()
                 
+        # Phase 10: Adaptive LOD
+        gui.text("Lattice LOD")
+        lod_on = bool(r.lod_enabled[None])
+        if gui.checkbox("LOD Enabled", lod_on):
+            r.lod_enabled[None] = 1
+        else:
+            r.lod_enabled[None] = 0
+        if lod_on:
+            r.lod_factor[None] = gui.slider_float("LOD Factor", float(r.lod_factor[None]), 0.0, 2.0)
+            r.lod_near[None]   = gui.slider_float("LOD Near",   float(r.lod_near[None]),   0.0, 50.0)
+            r.lod_far[None]    = gui.slider_float("LOD Far",    float(r.lod_far[None]),     1.0, 200.0)
+
         # Camera
         gui.text("Camera")
         if gui.button("Reset Camera"):
@@ -286,7 +298,9 @@ class ControlsWindow:
                 radiance    = ti.Vector([new_rr, new_rg, new_rb]),
             )
             r.sync_objects_to_gpu()
-            r._rt_clear()
+            # _rt_clear() no longer called here: sync_objects_to_gpu sets
+            # _scene_dirty, and render() restarts accumulation gracefully on
+            # the next frame (Phase 8 RT dynamic scene support).
 
     def _draw_fluid(self, gui):
         r = self.renderer

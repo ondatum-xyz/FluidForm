@@ -278,6 +278,39 @@ def test_static_unroll_count() -> Result:
     return Result(name, ok, detail)
 
 
+def test_phase6_primary_path_is_grid() -> Result:
+    """
+    Phase 6 static check: render kernels must not branch on ``use_sdf_cache``.
+
+    After Phase 6, ``sample_sdf_grid`` is called unconditionally in every
+    sphere-march loop; ``scene_sdf_with_id_bvh`` is only reached under
+    ``has_analytic_layer`` (non-bakeable objects) or at hit-resolution time.
+    ``use_sdf_cache`` may still appear in setup/control methods
+    (_ensure_grid_clean, _require_grid, sync_objects_to_gpu, __init__)
+    but must not be used as a branch condition inside @ti.kernel / @ti.func
+    bodies.
+
+    Regression gate: fail if any non-comment code line contains
+    ``if self.use_sdf_cache`` (the old dual-path pattern).
+    """
+    name = "phase6_primary_path_is_grid"
+    src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+
+    bad_lines = [
+        line.strip()
+        for line in src.splitlines()
+        if "if self.use_sdf_cache" in line and not line.strip().startswith("#")
+    ]
+    ok = len(bad_lines) == 0
+    detail = (
+        f"Found {len(bad_lines)} 'if self.use_sdf_cache' branch(es) — "
+        "Phase 6 requires unconditional sample_sdf_grid in march loops"
+        if not ok
+        else "No use_sdf_cache branches in render kernels (Phase 6 satisfied)"
+    )
+    return Result(name, ok, detail)
+
+
 def test_kernel_param_count() -> Result:
     """
     Static analysis: render_shading must have ≤ 10 kernel parameters (after the
@@ -336,7 +369,11 @@ def run_all(args: argparse.Namespace) -> bool:
 
     # ── Static analysis (no GPU needed) ───────────────────────────────────────
     _print_header("Static analysis (source-level, no GPU)")
-    for r in [test_static_unroll_count(), test_kernel_param_count()]:
+    for r in [
+        test_static_unroll_count(),
+        test_kernel_param_count(),
+        test_phase6_primary_path_is_grid(),
+    ]:
         _print_result(r)
         results.append(r)
         if not r.passed:

@@ -4,6 +4,428 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (RISC Phase 16 — NEE / MIS Integration)
+
+### RISC Phase 16 — Power-heuristic MIS weights in RT direct-lighting loop
+
+Completes the NEE / MIS groundwork from Phase 15 by wiring the PDF helpers
+and power heuristic into `render_raytrace_sample` behind the `nee_enabled`
+flag.
+
+**How it works**
+
+At each bounce in the RT kernel, direct lighting is computed for every light
+source (`direct += ...`).  When `nee_enabled == 1`, the contribution is
+scaled by the Veach power-heuristic MIS weight before accumulation:
+
+```
+h_mis  = normalize(view_dir + l_dir)
+p_bsdf = _ggx_pdf(n, h_mis, view_dir, roughness)   # metallic
+       | _lambert_pdf(n, l_dir)                      # diffuse
+w_nee  = _mis_power_weight(1.0, p_bsdf)             # p_nee = 1 for delta lights
+direct *= w_nee
+```
+
+For delta lights (directional / point), `p_nee = 1.0` and the BSDF PDF
+`p_bsdf` is typically small (random BSDF scatter rarely aligns with a
+specific direction), so `w_nee ≈ 1` and existing renders are unaffected.
+The weight becomes meaningful when area lights are added (Phase 17): both
+NEE and BSDF scatter can reach the same area source, and the power heuristic
+prevents double-counting.
+
+**Zero overhead when disabled**
+
+`nee_enabled` defaults to 0; the MIS block is inside a conditional branch
+so no PDF computations run in the default render path.
+
+**Key changes:**
+
+- `fluidform/SceneRenderer.py`: MIS weight block in `render_raytrace_sample`
+  direct-lighting loop (after `direct` is computed, before accumulation).
+- Tests: `Tests/test_nee_mis.py` Section M (M1–M7). Registered as `nee_mis`
+  suite in `run_tests.py`.
+- `Docs/ROADMAP.md`: Phase 16 ✅; stale Rendering/Fluid/Export roadmap
+  entries updated to reflect Phases 10–16 completions.
+
+ROADMAP Phase 16 ✅.
+
+---
+
+## April 2026 (RISC Phase 15 — RT Path Tracer Quality)
+
+### RISC Phase 15 — Temporal EMA denoiser + MIS infrastructure
+
+Two independent additions to the RT path tracer: a temporal denoiser that
+smooths noisy single-sample previews, and the MIS PDF utilities needed for
+full Next-Event Estimation in Phase 16.
+
+**Temporal EMA denoiser**
+
+New scalar control fields:
+
+- `td_enabled` — i32, default 0 (denoiser off; existing behaviour unchanged)
+- `td_alpha_motion` — f32, default 0.1 (orbit-mode EMA: ~10 frames to 63%)
+- `td_alpha_static` — f32, default 0.05 (still-mode EMA: ~20 frames)
+
+New kernel `_rt_tonemap_ema(alpha)`:
+
+```
+pixels_accum ← pixels_accum_prev × (1 − α) + new_tonemapped × α
+```
+
+Same ACES tonemap + γ2.2 pipeline as the existing `_rt_tonemap()`; the only
+difference is the final EMA write instead of a hard overwrite.  The kernel is
+called in two places in the RT render loop:
+
+- **Orbit mode**: replaces `_rt_tonemap()` when `td_enabled == 1`, using
+  `td_alpha_motion`.  Noisy single-sample orbit previews blur smoothly into a
+  running history instead of flickering.
+- **Static full-resolution mode**: replaces `_rt_tonemap()` when `td_enabled == 1`,
+  using `td_alpha_static`.  Provides a smooth transition when the camera stops
+  after motion (history of old, still-converging frames fades out gradually).
+
+`td_enabled == 0` (default) → both code paths use the original `_rt_tonemap()`.
+No overhead for scenes that do not enable the denoiser.
+
+**MIS groundwork — PDF helpers**
+
+Three new `@ti.func` methods for use by future MIS weight computation:
+
+- `_lambert_pdf(n, l)` — cosine-weighted hemisphere PDF: `p = max(n·l, 0) / π`
+- `_ggx_pdf(n, h, v, roughness)` — GGX VNDF PDF in solid-angle measure:
+  `p = D(h) × (n·h) / (4 × (v·h))`, where `D` reuses the existing
+  `distribution_ggx` function.
+- `_mis_power_weight(pdf_a, pdf_b)` — Veach (1997) power heuristic (β = 2):
+  `w = pdf_a² / (pdf_a² + pdf_b²)`; returns 0.5 for the degenerate zero case.
+
+`nee_enabled` field (i32, default 0) is reserved for the Phase 16 activation
+switch; the PDF helpers are present and tested, but MIS weights are not yet
+applied to the direct-lighting loop (NEE integration is a Phase 16 task).
+
+**Key changes:**
+
+- `fluidform/SceneRenderer.py`: `td_*` and `nee_enabled` fields in `__init__`;
+  `_rt_tonemap_ema()` kernel; `_lambert_pdf()`, `_ggx_pdf()`, `_mis_power_weight()`
+  @ti.func helpers; temporal blend calls in orbit + static render paths.
+- Tests: `Tests/test_rt_quality.py` Section L (L1–L9). Registered as `rt_quality`
+  suite in `run_tests.py`.
+
+ROADMAP Phase 15 ✅.
+
+---
+
+## April 2026 (RISC Phase 14 — Image-Based Lighting / HDRI)
+
+### RISC Phase 14 — HDRI equirectangular environment lighting
+
+Adds a 1024×512 GPU texture field to `SceneRenderer`, a Python-side loader,
+and wires HDRI sampling into every shading path so the environment map acts as
+both the sky background and the ambient light source.
+
+**New fields in `SceneRenderer.__init__`**
+
+- `hdri_pixels` — `ti.Vector.field(3, ti.f32, shape=(1024, 512))`: equirectangular
+  colour data, uploaded once at `load_hdri()` time, persistent across frames.
+- `hdri_enabled` — `ti.field(ti.i32)`, default 0; gates all HDRI code paths so
+  scenes without an HDRI have zero overhead.
+- `hdri_exposure` — `ti.field(ti.f32)`, default 1.0; uniform scale applied at
+  every sampling point for EV adjustment.
+
+**`scene.load_hdri(path)`**
+
+Python-side loader that accepts any format supported by `imageio` (`.hdr`,
+`.exr`, `.png`, `.jpg`) or PIL.  Resamples the image to 1024×512 and bulk-uploads
+via `hdri_pixels.from_numpy(np.transpose(img, (1, 0, 2)))` (transposed so that
+the field's `[x, y]` indexing maps to `[col, row]`).  Sets `hdri_enabled = 1`.
+
+`scene.clear_hdri()` sets `hdri_enabled = 0` to revert to the solid background.
+
+**`sample_hdri(rd)` @ti.func**
+
+Standard equirectangular mapping: `θ = acos(clamp(rd.y, −1, 1))`,
+`φ = atan2(rd.z, rd.x)`, mapped to `u ∈ [0,1]` and `v ∈ [0,1]`.  Pixel
+coordinates clamped to field bounds.
+
+**Sky override in `get_background()`**
+
+At the top of `get_background()`, when `hdri_enabled == 1`, `bg_color` is
+replaced with `sample_hdri(rd) × hdri_exposure` before any BBox/floor overlay
+logic.  Covers all ray misses from standard, quality, and RT kernels.
+
+**Ambient IBL wiring — three render paths**
+
+| Kernel | Old | New (HDRI enabled) |
+|---|---|---|
+| Quick-render (`_render_shading_q0_kernel`) | `bg_color × albedo × 0.08` | `ibl_q × albedo × 0.08` |
+| Quality-render (`_render_shading_q1_kernel`) | `bg_color × albedo × 0.2` | `ibl × albedo × 0.2` |
+| RT path tracer (`render_raytrace_sample`) | `bg_color × F_env × 0.15` | `ibl_rt × F_env × 0.15` |
+
+`ibl_*` is set to `sample_hdri(n) × hdri_exposure` (surface-normal direction) when
+enabled, falling back to `bg_color` otherwise — so the HDRI doubles as both sky
+and environment irradiance with no extra branches in the hot march loop.
+
+**Key changes:**
+
+- `fluidform/SceneRenderer.py`: HDRI fields in `__init__`; `load_hdri()`,
+  `clear_hdri()` methods; `sample_hdri()` @ti.func; `get_background()` sky
+  override; ambient IBL in Q0, Q1, and RT kernels.
+- Tests: `Tests/test_ibl.py` Section K (K1–K9). Registered as `ibl` suite
+  in `run_tests.py`.
+
+ROADMAP Phase 14 ✅.
+
+---
+
+## April 2026 (RISC Phase 13 — STEP / BREP Export)
+
+### RISC Phase 13 — Pure-Python analytic STEP writer
+
+Adds `fluidform/StepWriter.py` and `Scene.export_step()` to produce ISO
+10303-21 (AP214) STEP files from analytic primitive scenes, with zero
+external dependencies.
+
+**`fluidform/StepWriter.py`**
+
+Implements `write_scene_step(objects, path, name="Scene")` and the
+`_StepFile` helper class.  Each primitive type uses exact B-Rep geometry:
+
+- **Box** — 8 shared `CARTESIAN_POINT` / `VERTEX_POINT`, 12 shared
+  `EDGE_CURVE` (via an `edge_map` keyed on vertex pairs to avoid duplicates),
+  6 `ADVANCED_FACE` with CCW-winding `PLANE` surfaces.
+- **Sphere** — single `SPHERICAL_SURFACE`, shared equator `CIRCLE` edge,
+  2 hemisphere `ADVANCED_FACE` (north `.T.`, south `.F.`).
+- **Cylinder** — bottom/top `CIRCLE` edges, seam `LINE` edge traversed both
+  forward and reversed in the side EDGE_LOOP, `CYLINDRICAL_SURFACE`.
+
+`SUPPORTED_PRIMITIVES = frozenset({"Box", "Sphere", "Cylinder"})`.
+Unsupported types (FluidSystem, MeshObject, …) are silently skipped;
+`write_scene_step` returns `True` when ≥ 1 solid was written, `False`
+if nothing was produced.
+
+**`Scene.export_step(path, resolution=128, analytic=None)`**
+
+Auto-selects the analytic path when all scene objects are in
+`SUPPORTED_PRIMITIVES` (`analytic=None` default).  Falls back to
+MarchingCubes + trimesh for mixed or mesh-heavy scenes.
+
+**CadQuery investigation** — `cadquery` is absent from the deployment
+environment; the pure-Python analytic writer is used as the primary path.
+J7 in the test suite documents this and asserts the analytic primitives set.
+
+**Key changes:**
+
+- `fluidform/StepWriter.py`: new file.
+- `fluidform/SceneRenderer.py`: `Scene.export_step()` method.
+- Tests: `Tests/test_step_export.py` Section J (J1–J7). Registered as
+  `step_export` suite in `run_tests.py`.
+
+ROADMAP Phase 13 ✅.
+
+---
+
+## April 2026 (RISC Phase 12 — Fluid Particle → SDF Export)
+
+### RISC Phase 12 — `Scene.freeze_fluid()` and `MarchingCubes` Phase 10 fixes
+
+**`Scene.freeze_fluid(fluid, filename=None, resolution=128, bounds=None)`**
+
+Snapshots a `FluidSystem`'s current particle cloud into a static STL mesh
+by evaluating `fluid.SDF(p)` over a dense voxel grid and extracting the
+zero isosurface with marching cubes.
+
+- Bounds default to tight world-space AABB from live particle positions,
+  padded by `radius + 0.5` (smooth-union influence reach).
+- Watertightness advisory printed when the mesh has open edges (particles
+  clipped at the sampling boundary).
+- Returns the `trimesh.Trimesh` object regardless of whether `filename`
+  was supplied; the caller can post-process or inspect the mesh directly.
+- Requires `trimesh` and `scikit-image`; raises `ImportError` with
+  an install hint if either is absent.
+
+**MarchingCubes Phase 10 regression fix**
+
+`MarchingCubes.export_sdf_to_stl` and `export_multi_material_stl` were
+calling `scene_sdf_with_id(pos, 0)` and `get_object_sdf(obj_idx, pos)`
+with two arguments after Phase 10 extended both signatures to three
+(`d_total: ti.f32`).  Both call sites now pass `0.0` as the third
+argument (LOD disabled for exports).
+
+**Key changes:**
+
+- `fluidform/SceneRenderer.py`: `Scene.freeze_fluid()` method added
+  after `_copy_particles`.
+- `fluidform/MarchingCubes.py`: two call sites patched with `d_total=0.0`.
+- Tests: `Tests/test_fluid_export.py` Section I (I1–I5).  Registered in
+  `run_tests.py` as the `fluid_export` suite.
+
+ROADMAP Phase 12 ✅.
+
+---
+
+## April 2026 (RISC Phase 11 — Fluid Metaball SDF in Render Pipeline)
+
+### RISC Phase 11 — FluidSystem wired into analytic SDF path
+
+`FluidSystem` objects were previously invisible to the renderer — `type_id = -1`
+caused `evaluate_primitive` to return `1e10` (no-op hit).  Phase 11 routes all
+fluid systems through `type_id = 32` and a real metaball SDF evaluation.
+
+**Key changes:**
+
+- `sync_objects_to_gpu()` — added `FluidSystem` branch: `type_id = 32`,
+  `params.x = fluid_idx` (index into `self.fluid_systems`), `params.y = radius`.
+
+- `evaluate_primitive()` — `type_id == 32` handler unrolls `self.fluid_systems`
+  via `ti.static(range(...))` and dispatches `fluid.SDF(p)` for the matching
+  index.  The SDF is evaluated in world space (particle positions are absolute).
+
+- `_build_bvh()` — `FluidSystem` AABB computed from live `pos` data padded by
+  `radius + 0.35` (smooth-union influence reach).  Empty-particle fallback uses
+  a 1³ placeholder so the BVH node always exists.
+
+- `render()` — sets `_bvh_dirty = True` after each fluid physics step so the
+  particle-cloud AABB is recomputed every frame.  Existing `_build_bvh()` call
+  at the top of `render()` then rebuilds with fresh positions.
+
+- Tests: `Tests/test_fluid_sdf.py` Section H (H1–H5). Registered in
+  `run_tests.py` as the `fluid_sdf` suite.
+
+ROADMAP Phase 11 ✅.
+
+---
+
+## April 2026 (RISC Phase 10 — Adaptive LOD for Lattice Infills)
+
+### RISC Phase 10 — Adaptive LOD period scaling
+
+Fine TPMS lattices (period < 4 mm) render via the analytic BVH path (non-bakeable
+after the Phase 10 threshold increase). At camera distances beyond `lod_near`,
+sub-pixel lattice channels waste sphere-march steps on detail the renderer cannot
+resolve. Phase 10 coarsens the effective period proportionally to `d_total` so the
+tracer takes larger steps at distance.
+
+**Formula** (in `evaluate_primitive`, lattice type IDs 3–8 and 29–31):
+```
+p_eff = period × (1 + lod_factor × max(d_total − lod_near, 0) / lod_far)
+lod_params = [p_eff, params.y, params.z, params.w]
+```
+With defaults (factor=0.5, near=5 mm, far=50 mm), the effective period is 1.5×
+at 55 mm and 2.0× at 105 mm from the camera.
+
+**Key changes:**
+
+- `d_total: ti.f32` threaded through the five-function SDF call chain
+  (`scene_sdf_with_id_bvh → get_object_sdf → evaluate_single_sdf → evaluate_primitive`).
+  Convention: `0.0` = no LOD (baking, shadow/AO/secondary rays, API kernels);
+  positive value = live primary march with LOD active.
+
+- Four Taichi scalar fields in `SceneRenderer.__init__`: `lod_enabled`, `lod_factor`,
+  `lod_near`, `lod_far`.
+
+- `BAKEABLE_MIN_PERIOD` raised 2 mm → 4 mm in `Infills.py`. Lattices with
+  period ∈ [2, 4) mm that were previously baked now use the analytic LOD path.
+
+- `ControlsWindow`: "Lattice LOD" group in the Controls tab with checkbox and
+  Factor/Near/Far sliders.
+
+- Tests: `test_sphere_tracer_lod.py` Section G (G1–G5). Example: `Examples/example_lod.py`.
+
+ROADMAP Phase 10 ✅.
+
+---
+
+## April 2026 (RISC Phase 9 — Narrow-Band Sparse SDF Grid)
+
+### RISC Phase 9 — Narrow-Band Sparse SDF Grid
+
+Replaced the dense 256³ SDF grid (64 MB, allocated unconditionally) with a
+`ti.root.pointer` block-sparse layout. Only the ~5–30% of 8³-voxel blocks that
+fall within the narrow band of the surface are activated, giving large memory
+savings and a significantly faster bake for complex geometry.
+
+**Key changes in `SceneRenderer.py`:**
+
+- `sdf_grid` is now a sparse Taichi field:
+  `ti.root.pointer(ti.ijk, (32,32,32)).dense(ti.ijk, (8,8,8)).place(sdf_grid)`.
+  Addressable space is still 256³; only surface-adjacent blocks are resident.
+
+- **Two-pass bake**: `bake_sdf_grid()` now calls `_sdf_block.deactivate_all()`,
+  then `_bake_coarse_pass()` (32³ BVH queries → `sdf_coarse` dense field), then
+  `_bake_narrow_band_pass(narrow_band)` (activates and fills cells where
+  `|coarse SDF| < _narrow_band_world`). `_ensure_grid_clean` calls `bake_sdf_grid`
+  unchanged.
+
+- **`sdf_coarse`**: new dense 32³ field holding block-centre SDF values.
+  Used to gate activation during baking and as a fallback for inactive blocks
+  during rendering.
+
+- **`_safe_grid_fetch` updated**: `ti.is_active(self._sdf_block, [bi,bj,bk])`
+  guards fine reads; inactive blocks fall back to `sdf_coarse[bi,bj,bk]`,
+  preventing spurious zero-crossings at band edges.
+
+- **Boolean ops correctness**: `_grid_bool_min/subtract/max` switched from
+  `ti.grouped` to `ti.ndrange` and updated to use coarse-grid fallback for both
+  grids, preserving sparsity in the result via a narrow-band write gate.
+
+- **Pre-allocated `sdf_scratch`**: dense 256³ scratch declared once in `__init__`,
+  removing three per-call `ti.field` allocations in `gaussian`, `mean`, `median`
+  that silently leaked memory with every operator invocation.
+
+**Tests added to `bench_risc_voxel_path.py`**: `test_phase9_coarse_populated`,
+`test_phase9_sparse_activation_ratio`, `test_phase9_sdf_scratch_prealloc`,
+`bench_phase9_memory_estimate`. `test_grid_resolution` updated to use
+`scene.grid_res` (sparse fields have no `.shape`).
+
+ROADMAP Phase 9 ✅.
+
+---
+
+## April 2026 (RISC Phases 6 & 8)
+
+### RISC Phase 6 — Compile-time teardown
+
+All 13 `if self.use_sdf_cache` dual-path branches removed from render kernels.
+`sample_sdf_grid` is now the unconditional primary SDF source in every
+sphere-march inner loop. `scene_sdf_with_id_bvh` (and `evaluate_primitive`'s
+32-way dispatch) is reached only inside `if has_analytic_layer` (non-bakeable
+objects) or at per-pixel hit-ID resolution time — not on the hot per-step path.
+
+`sync_objects_to_gpu` automatically sets `use_sdf_cache=1` for any scene with at
+least one bakeable object; the `_auto_grid` flag is retained for API compatibility
+but is no longer consulted. Static regression gate
+`test_phase6_primary_path_is_grid` in `test_shading_compile_perf.py` fails if an
+`if self.use_sdf_cache` branch reappears in render-kernel code.
+
+ROADMAP Phase 6 ✅. ARCHITECTURE.md updated throughout.
+
+### Phase 8 — RT Dynamic Scene Support
+
+Previously, any `sync_objects_to_gpu()` call during RT mode cleared all
+accumulated path-traced samples immediately, causing visible flashes when
+editing materials, moving objects, or stepping the undo stack.
+
+- `sync_objects_to_gpu()` now sets `_scene_dirty = True` instead of calling
+  `_rt_clear()`. `render()` consumes the flag at the start of the RT path: it
+  clears buffers and resets to stride=4, then begins a clean accumulation cycle
+  from that frame boundary.
+
+- **Animation mode** (`_anim_mode`): when `_scene_dirty` fires on two or more
+  consecutive frames (live fluid, animated sliders), `_anim_mode` is set. The
+  renderer pins at stride=4 and re-renders one single-sample frame per tick —
+  identical to orbit preview quality — until the scene stabilises. Progressive
+  refinement resumes automatically on the first static frame.
+
+- `ControlsWindow._draw_material()`: removed direct `r._rt_clear()` call. The
+  flag mechanism now handles the restart, so material slider edits produce a
+  graceful coarse-then-sharp re-accumulation rather than an instant full wipe.
+
+- `_restore_state()` (undo/redo) retains its explicit `_rt_clear()` — hard state
+  changes should immediately discard stale geometry.
+
+ROADMAP Phase 8 ✅ (partial — temporal reprojection deferred to Phase 15).
+
+---
+
 ## April 2026 (performance fixes)
 
 ### Performance Regression Fixes
