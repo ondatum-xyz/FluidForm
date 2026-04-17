@@ -144,32 +144,38 @@ def test_k5_get_background_hdri():
 
 
 def test_k6_quick_render_ambient_ibl():
-    """K6 — Quick-render ambient uses HDRI IBL branch (ibl_q)."""
+    """K6 — Quick-render ambient uses split HDRI IBL (diff/spec directions)."""
     print("\nK6  Quick-render ambient IBL wiring")
-    # The quick-render kernel is _render_shading_q0_kernel; search all source
-    _assert("ibl_q" in _SR_SRC,
-            "ibl_q variable present (quick-render IBL ambient branch)")
-    _assert(_SR_SRC.count("ibl_q") >= 2,
-            "ibl_q assigned and used (at least 2 occurrences)",
-            f"count={_SR_SRC.count('ibl_q')}")
+    # OPT-5: Q0 kernel now uses ibl_diff_q (normal) and ibl_spec_q (reflection)
+    _assert("ibl_diff_q" in _SR_SRC,
+            "ibl_diff_q variable present (Q0 diffuse IBL)")
+    _assert("ibl_spec_q" in _SR_SRC,
+            "ibl_spec_q variable present (Q0 specular IBL at reflection dir)")
+    _assert("refl_q" in _SR_SRC,
+            "refl_q reflection direction computed for specular IBL in Q0")
 
 
 def test_k7_quality_render_ambient_ibl():
-    """K7 — Quality-render ambient uses HDRI IBL branch (ibl)."""
-    print("\nK7  Quality-render ambient IBL wiring")
+    """K7 — Quality-render ambient uses HDRI IBL (ibl); RT uses split ibl_diff/spec_rt."""
+    print("\nK7  Quality-render and RT ambient IBL wiring")
     _assert("ibl = bg_color" in _SR_SRC or "ibl=bg_color" in _SR_SRC,
-            "ibl variable initialised to bg_color fallback")
-    _assert(_SR_SRC.count("ibl_rt") >= 2 or "ibl_rt" in _SR_SRC,
-            "ibl_rt variable present (RT path-tracer IBL branch)")
+            "ibl variable initialised to bg_color fallback (Q1 kernel)")
+    # RT path now uses ibl_diff_rt / ibl_spec_rt (OPT-5 split)
+    _assert("ibl_diff_rt" in _SR_SRC,
+            "ibl_diff_rt variable present (RT diffuse IBL)")
+    _assert("ibl_spec_rt" in _SR_SRC,
+            "ibl_spec_rt variable present (RT specular IBL at reflection dir)")
 
 
 def test_k8_rt_pathtracer_ambient_ibl():
-    """K8 — RT path-tracer ambient uses HDRI IBL branch (ibl_rt)."""
+    """K8 — RT path-tracer ambient uses ibl_spec_rt for metallic, ibl_diff_rt for diffuse."""
     print("\nK8  RT path-tracer ambient IBL wiring")
-    _assert("ibl_rt" in _SR_SRC,
-            "ibl_rt variable present in RT kernel")
-    _assert("ibl_rt * F_env * 0.15" in _SR_SRC,
-            "RT ambient uses ibl_rt * F_env * 0.15 formula")
+    _assert("ibl_spec_rt" in _SR_SRC,
+            "ibl_spec_rt present in RT kernel (metallic specular env)")
+    _assert("ibl_spec_rt * F_env * 0.15" in _SR_SRC,
+            "RT metallic ambient uses ibl_spec_rt * F_env * 0.15")
+    _assert("ibl_diff_rt * mat.color * 0.15" in _SR_SRC,
+            "RT diffuse ambient uses ibl_diff_rt (normal-direction sample)")
 
 
 def test_k9_load_hdri_from_png():
