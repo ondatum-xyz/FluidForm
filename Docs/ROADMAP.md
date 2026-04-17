@@ -338,23 +338,40 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   signature, `clear_hdri`, projection math, `get_background` override, IBL
   wiring in all three render kernels, normalisation/transpose correctness.
 
-### Phase 15 — RT Path Tracer Quality (L)
+### Phase 15 — RT Path Tracer Quality (M) ✅
 
-> **Status: Planned.** Three independent improvements; can be implemented separately.
+> **Status: Complete.** Temporal EMA denoiser + MIS infrastructure.
 
-- **[ ] Multi-Importance Sampling (MIS)** (L)
-  Balance BSDF sampling and analytic light sampling using the power heuristic
-  (Veach 1997). Required for scenes with small/bright lights where BSDF-only
-  sampling converges slowly.
+- **[x] Temporal EMA denoiser** (M)
+  `td_enabled` (i32, 0), `td_alpha_motion` (f32, 0.1), `td_alpha_static` (f32, 0.05)
+  scalar control fields.  `_rt_tonemap_ema(alpha)` @ti.kernel blends the newly
+  tonemapped frame with the previous `pixels_accum` via:
+  `pixels_accum ← prev × (1 − α) + new × α`.
+  Orbit mode uses `td_alpha_motion` (faster fade: ~10 frames to settle).
+  Static full-resolution uses `td_alpha_static` (gentle 20-frame blend).
+  Both fall back to the original `_rt_tonemap()` overwrite when `td_enabled == 0`.
 
-- **[ ] Volumetric scattering** (L)
-  Participating media (fog, glass interiors) via delta tracking inside the
-  glass sphere-trace loop. Phase function: Henyey-Greenstein.
+- **[x] MIS groundwork: PDF helpers + power heuristic** (M)
+  `_lambert_pdf(n, l)` — cosine-weighted hemisphere: `p = max(n·l, 0) / π`.
+  `_ggx_pdf(n, h, v, roughness)` — GGX VNDF PDF via existing `distribution_ggx`:
+  `p = D(h) × (n·h) / (4 × (v·h))`.
+  `_mis_power_weight(pdf_a, pdf_b)` — Veach (1997) power heuristic β=2:
+  `w = pdf_a² / (pdf_a² + pdf_b²)`.
+  `nee_enabled` (i32, 0) flag reserved for future NEE/MIS activation.
 
-- **[ ] Temporal denoiser** (M)
-  Accumulate with exponential moving average (α = 0.1 motion, α = 0.05 static).
-  Feeds into the existing `pixels_accum` display buffer. Optional OIDN wrapper
-  (`oidn.FilterType.RT`) for offline/export quality.
+- **[x] Tests** (S)
+  `Tests/test_rt_quality.py` Section L (L1–L9): all pass.
+
+- **[ ] Full NEE integration** (L) — deferred to Phase 16
+  Apply `_mis_power_weight` to direct (NEE) and BSDF-scatter contributions.
+  Requires threading `p_bsdf` through the scatter loop and `p_nee` through
+  the direct-light loop — deferred until the NEE flag is turned on.
+
+- **[ ] Volumetric scattering** (L) — deferred
+  Participating media (fog, glass interiors) via delta tracking.
+
+- **[ ] OIDN wrapper** (L) — deferred
+  Optional offline quality pass using OpenImageDenoise.
 
 ---
 

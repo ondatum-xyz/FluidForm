@@ -4,6 +4,69 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (RISC Phase 15 — RT Path Tracer Quality)
+
+### RISC Phase 15 — Temporal EMA denoiser + MIS infrastructure
+
+Two independent additions to the RT path tracer: a temporal denoiser that
+smooths noisy single-sample previews, and the MIS PDF utilities needed for
+full Next-Event Estimation in Phase 16.
+
+**Temporal EMA denoiser**
+
+New scalar control fields:
+
+- `td_enabled` — i32, default 0 (denoiser off; existing behaviour unchanged)
+- `td_alpha_motion` — f32, default 0.1 (orbit-mode EMA: ~10 frames to 63%)
+- `td_alpha_static` — f32, default 0.05 (still-mode EMA: ~20 frames)
+
+New kernel `_rt_tonemap_ema(alpha)`:
+
+```
+pixels_accum ← pixels_accum_prev × (1 − α) + new_tonemapped × α
+```
+
+Same ACES tonemap + γ2.2 pipeline as the existing `_rt_tonemap()`; the only
+difference is the final EMA write instead of a hard overwrite.  The kernel is
+called in two places in the RT render loop:
+
+- **Orbit mode**: replaces `_rt_tonemap()` when `td_enabled == 1`, using
+  `td_alpha_motion`.  Noisy single-sample orbit previews blur smoothly into a
+  running history instead of flickering.
+- **Static full-resolution mode**: replaces `_rt_tonemap()` when `td_enabled == 1`,
+  using `td_alpha_static`.  Provides a smooth transition when the camera stops
+  after motion (history of old, still-converging frames fades out gradually).
+
+`td_enabled == 0` (default) → both code paths use the original `_rt_tonemap()`.
+No overhead for scenes that do not enable the denoiser.
+
+**MIS groundwork — PDF helpers**
+
+Three new `@ti.func` methods for use by future MIS weight computation:
+
+- `_lambert_pdf(n, l)` — cosine-weighted hemisphere PDF: `p = max(n·l, 0) / π`
+- `_ggx_pdf(n, h, v, roughness)` — GGX VNDF PDF in solid-angle measure:
+  `p = D(h) × (n·h) / (4 × (v·h))`, where `D` reuses the existing
+  `distribution_ggx` function.
+- `_mis_power_weight(pdf_a, pdf_b)` — Veach (1997) power heuristic (β = 2):
+  `w = pdf_a² / (pdf_a² + pdf_b²)`; returns 0.5 for the degenerate zero case.
+
+`nee_enabled` field (i32, default 0) is reserved for the Phase 16 activation
+switch; the PDF helpers are present and tested, but MIS weights are not yet
+applied to the direct-lighting loop (NEE integration is a Phase 16 task).
+
+**Key changes:**
+
+- `fluidform/SceneRenderer.py`: `td_*` and `nee_enabled` fields in `__init__`;
+  `_rt_tonemap_ema()` kernel; `_lambert_pdf()`, `_ggx_pdf()`, `_mis_power_weight()`
+  @ti.func helpers; temporal blend calls in orbit + static render paths.
+- Tests: `Tests/test_rt_quality.py` Section L (L1–L9). Registered as `rt_quality`
+  suite in `run_tests.py`.
+
+ROADMAP Phase 15 ✅.
+
+---
+
 ## April 2026 (RISC Phase 14 — Image-Based Lighting / HDRI)
 
 ### RISC Phase 14 — HDRI equirectangular environment lighting
