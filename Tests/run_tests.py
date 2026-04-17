@@ -205,6 +205,12 @@ SUITES: list[dict] = [
         "desc":    "Phase 15 RT quality: temporal EMA denoiser fields/kernel/wiring, _lambert_pdf, _ggx_pdf, _mis_power_weight MIS groundwork",
         "timeout": 30,
     },
+    {
+        "name":    "nee_mis",
+        "file":    "test_nee_mis.py",
+        "desc":    "Phase 16 NEE/MIS: nee_enabled gate, _ggx_pdf/_lambert_pdf/_mis_power_weight wired into RT direct-lighting, zero overhead when disabled",
+        "timeout": 30,
+    },
 ]
 
 # ---------------------------------------------------------------------------
