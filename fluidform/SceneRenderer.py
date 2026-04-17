@@ -4762,20 +4762,19 @@ class Scene:
         Returns the raw (unscaled) RGB triplet; multiply by ``hdri_exposure``
         at the call site.
         """
-        PI    = 3.14159265358979
-        clamp = ti.math.clamp
-        W     = float(self._HDRI_W)
-        H     = float(self._HDRI_H)
+        PI = 3.14159265358979
+        W  = float(self._HDRI_W)
+        H  = float(self._HDRI_H)
 
         # Equirectangular projection
-        theta = ti.acos(clamp(rd.y, -1.0, 1.0))
+        theta = ti.acos(ti.math.clamp(rd.y, -1.0, 1.0))
         phi   = ti.atan2(rd.z, rd.x)
         u     = (phi + PI) / (2.0 * PI)
         v     = theta / PI
 
         # Continuous pixel coordinates
-        fx = clamp(u * (W - 1.0), 0.0, W - 1.0)
-        fy = clamp(v * (H - 1.0), 0.0, H - 1.0)
+        fx = ti.math.clamp(u * (W - 1.0), 0.0, W - 1.0)
+        fy = ti.math.clamp(v * (H - 1.0), 0.0, H - 1.0)
 
         # Integer corners
         x0 = ti.cast(ti.floor(fx), ti.i32)
