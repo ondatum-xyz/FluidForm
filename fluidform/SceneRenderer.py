@@ -4646,12 +4646,10 @@ class Scene:
         Veach (1997) power heuristic with β = 2.  Returns 1.0 when both PDFs
         are near zero (degenerate case — treat as equal weight).
         """
-        a2 = pdf_a * pdf_a
-        b2 = pdf_b * pdf_b
+        a2    = pdf_a * pdf_a
+        b2    = pdf_b * pdf_b
         denom = a2 + b2
-        if denom < 1e-8:
-            return 0.5
-        return a2 / denom
+        return 0.5 if denom < 1e-8 else a2 / denom
 
     @ti.func
     def distribution_ggx(self, N, H, roughness):
