@@ -2910,7 +2910,13 @@ class Scene:
                        oob_mode: ti.i32,
                        has_bv: ti.i32, bv_center: ti.types.vector(3, ti.f32), bv_bounds: ti.types.vector(3, ti.f32),
                        pixel_stride: ti.i32, quality: ti.i32, show_refs: ti.i32):
-        
+
+        # Hoist per-frame flags out of the per-pixel / per-step inner loops.
+        # Each `ti.field[None]` read is a GPU memory load; reading once per frame
+        # saves noticeable latency inside the max_steps=128–200 sphere-trace loop.
+        has_analytic = self.has_analytic_layer[None]
+        use_grid     = self.use_sdf_cache[None]
+
         for i, j in self.vis_id:
             # Skip pixels based on stride
             if (i % pixel_stride == 0) and (j % pixel_stride == 0):
@@ -2941,15 +2947,20 @@ class Scene:
                 last_d  = 1.0  # previous step's raw SDF value; starts large so first-step
                                # epsilon is immediately capped at 0.001 (original value)
 
+                last_obj_id = -1
                 if t_enter <= t_exit:
                     for step in range(max_steps):
                         p = ro + rd * d_total
-                        # Phase 6: unconditional grid sample; BVH only for analytic layer.
-                        d = self.sample_sdf_grid(p)
-                        obj_id = -1
-                        if self.has_analytic_layer[None]:
-                            d_a, obj_id = self.scene_sdf_with_id_bvh(p, show_refs, d_total)
-                            d = ti.min(d, d_a)
+                        # Skip grid sample when cache disabled — avoids eight
+                        # texture reads per step on analytic-only scenes.
+                        d = 1e10
+                        if use_grid == 1:
+                            d = self.sample_sdf_grid(p)
+                        if has_analytic == 1:
+                            d_a, obj_a = self.scene_sdf_with_id_bvh(p, show_refs, d_total)
+                            if d_a < d:
+                                d = d_a
+                                last_obj_id = obj_a
                         d = self.apply_slicing(d, p)
 
                         # oob_mode == 0 (Clip): exclude geometry outside the build volume.
@@ -2987,8 +2998,13 @@ class Scene:
                         #   driven rather than camera-distance-driven).
                         hit_eps = ti.min(last_d * 0.5, 0.001)
                         if d < hit_eps:
-                            # Always resolve object ID via BVH at hit time (LOD=0: exact ID).
-                            _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
+                            # Reuse the obj_id captured during the analytic step
+                            # rather than re-traversing the BVH. Falls back to a
+                            # one-shot BVH query when the hit came from the grid
+                            # (no analytic obj_id was captured this step).
+                            hit_id = last_obj_id
+                            if hit_id == -1:
+                                _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
                             break
 
                         # Store d for the next step's epsilon calculation.
@@ -3780,6 +3796,7 @@ class Scene:
         # per pixel.  Reading once per frame is identical (flags don't change
         # mid-frame) and saves noticeable latency inside the hot loop.
         has_analytic = self.has_analytic_layer[None]
+        use_grid     = self.use_sdf_cache[None]
         nee_on       = self.nee_enabled[None]
         hdri_on      = self.hdri_enabled[None]
         hdri_exp     = self.hdri_exposure[None]
@@ -3819,18 +3836,28 @@ class Scene:
                 d_total = ti.max(t_enter, 0.005)
 
                 hit_id = -1
+                last_obj_id = -1
                 for step in range(256):
                     p_t = ro + rd * d_total
-                    d   = self.sample_sdf_grid(p_t)
+                    d = 1e10
+                    if use_grid == 1:
+                        d = self.sample_sdf_grid(p_t)
                     if has_analytic == 1:
-                        d_a, _ = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
-                        d = ti.min(d, d_a)
+                        d_a, obj_a = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
+                        if d_a < d:
+                            d = d_a
+                            last_obj_id = obj_a
                     d = self.apply_slicing(d, p_t)
                     # Use |d| as hit condition so sphere tracing works correctly
                     # inside glass (d < 0). Without this, the ray immediately
                     # re-hits the entry surface every step inside the medium.
                     if ti.abs(d) < 0.001:
-                        _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
+                        hit_id = last_obj_id
+                        # Grid-only hit (no analytic objects touched this step) —
+                        # resolve obj_id from a one-shot BVH query so material
+                        # fetch and normals pick the right object.
+                        if hit_id == -1:
+                            _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
                         break
                     # |d| as step ensures forward progress even inside glass.
                     # No LOD acceleration — it causes banding on complex geometry.
