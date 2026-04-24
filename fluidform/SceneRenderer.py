@@ -81,13 +81,6 @@ SceneUniforms = ti.types.struct(
     theme_specular  = ti.math.vec3,
     use_gradient    = ti.i32,
     slice_sdf_density = ti.f32,
-    # Depth-of-Field parameters (thin-lens model).
-    # dof_enabled: 0 = off, 1 = on.
-    # focal_distance: world-space distance from camera to the in-focus plane.
-    # aperture: lens radius in world units — larger = shallower depth of field.
-    dof_enabled     = ti.i32,
-    focal_distance  = ti.f32,
-    aperture        = ti.f32,
     # Screen-Space Ambient Occlusion parameters.
     # ssao_enabled: 0 = off, 1 = on (raster mode only; RT handles AO natively).
     # ssao_radius : hemisphere sample radius in world units.
@@ -500,9 +493,9 @@ class Scene:
         self.pixels_accum = ti.Vector.field(3, dtype=ti.f32, shape=res)
         self.taa_jitter = ti.Vector.field(2, dtype=ti.f32, shape=())
         self._accum_count = 0
-        # Depth-of-Field: scratch buffer stores the CoC-blurred result for display.
-        # Only written by _apply_dof_blur(); displayed in show() when dof_enabled.
-        self.pixels_dof = ti.Vector.field(3, dtype=ti.f32, shape=res)
+        # Scratch buffer for overlays composited on top of pixels_accum
+        # (currently: picked-object highlight). Written by _apply_highlight_overlay.
+        self.pixels_overlay = ti.Vector.field(3, dtype=ti.f32, shape=res)
 
         # --- OPTIMIZATION: G-Buffers for Deferred Shading ---
         self.vis_id = ti.field(dtype=ti.i32, shape=res)
@@ -537,15 +530,6 @@ class Scene:
 
         if rt_enabled:
             self.set_render_mode(1)
-
-        # --- Depth of Field ---
-        # focal_distance : world-space distance from camera to the sharp plane.
-        # aperture       : lens radius in world units (0 = pinhole / DoF off).
-        # dof_enabled    : set True to activate.  RT mode uses true thin-lens
-        #                  sampling; raster mode applies a screen-space CoC blur.
-        self.focal_distance = 5.0
-        self.aperture       = 0.0
-        self.dof_enabled    = False
 
         # --- Screen-Space Ambient Occlusion ---
         # Only active in Standard raster mode; RT path tracer handles AO natively.
@@ -1977,9 +1961,6 @@ class Scene:
         u[None].theme_specular    = self.active_theme_specular
         u[None].use_gradient      = int(self.use_gradient)
         u[None].slice_sdf_density = float(self.slice_sdf_density)
-        u[None].dof_enabled       = int(self.dof_enabled and self.aperture > 0.0)
-        u[None].focal_distance    = float(max(self.focal_distance, 0.01))
-        u[None].aperture          = float(max(self.aperture, 0.0))
         u[None].ssao_enabled      = int(self.ssao_enabled)
         u[None].ssao_radius       = float(max(self.ssao_radius, 0.01))
         u[None].ssao_strength     = float(max(min(self.ssao_strength, 1.0), 0.0))
@@ -3816,22 +3797,6 @@ class Scene:
             up_v  = right.cross(fwd)
             rd    = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
 
-            # Thin-lens Depth of Field.
-            # Sample a random point on the lens aperture disk; redirect the ray
-            # so that all lens samples converge at the same focal point.
-            # When aperture == 0 this degenerates to a pinhole (no DoF).
-            u_uniforms = self.uniforms[None]
-            if u_uniforms.dof_enabled == 1:
-                focal_d     = u_uniforms.focal_distance
-                lens_r      = u_uniforms.aperture
-                focal_pt    = ro + rd * focal_d
-                lens_angle  = ti.random() * 6.28318530
-                lens_radius = ti.sqrt(ti.random()) * lens_r
-                lens_off    = right * (lens_radius * ti.cos(lens_angle)) \
-                            + up_v  * (lens_radius * ti.sin(lens_angle))
-                ro = ro + lens_off
-                rd = (focal_pt - ro).normalized()
-
             path_color = ti.Vector([0.0, 0.0, 0.0])
             throughput = ti.Vector([1.0, 1.0, 1.0])
 
@@ -4032,47 +3997,6 @@ class Scene:
                 delta    = path_color - mean_old
                 delta2   = path_color - mean_new
                 self.rt_m2[i, j] += delta * delta2
-
-    @ti.kernel
-    def _apply_dof_blur(self):
-        """Screen-space Depth-of-Field post-process for the rasteriser.
-
-        Reads ``pixels_accum`` and the ``vis_depth`` G-buffer, computes the
-        circle-of-confusion (CoC) radius per pixel, gathers from a 16-sample
-        Vogel disk, and writes the blurred result into ``pixels_dof`` for display.
-
-        Physics
-        -------
-        CoC_world = aperture * |depth - focal_distance| / focal_distance
-        CoC_px    = CoC_world * res_y  (approximate, assumes 1-unit FOV at focal plane)
-
-        The RT mode uses real thin-lens sampling instead (see render_raytrace_sample),
-        so this kernel is only dispatched when render_mode == 0 (rasteriser).
-        """
-        u          = self.uniforms[None]
-        focal_dist = u.focal_distance
-        aperture   = u.aperture
-        n_samples  = 16
-        for i, j in self.pixels_accum:
-            depth = self.vis_depth[i, j]
-            color = self.pixels_accum[i, j]
-            if depth > 0.001 and aperture > 0.0:
-                blur_world = aperture * ti.abs(depth - focal_dist) / ti.max(focal_dist, 0.001)
-                blur_px    = ti.min(blur_world * float(self.res[1]), 20.0)
-                if blur_px > 0.5:
-                    total = ti.Vector([0.0, 0.0, 0.0])
-                    for k in range(n_samples):
-                        # Vogel-disk sample: uniform area coverage, low discrepancy
-                        t = ti.cast(k, ti.f32)
-                        r = ti.sqrt((t + 0.5) / float(n_samples)) * blur_px
-                        a = t * 2.3998277  # golden angle ≈ 137.508° in radians
-                        dx = ti.cast(r * ti.cos(a), ti.i32)
-                        dy = ti.cast(r * ti.sin(a), ti.i32)
-                        si = ti.min(ti.max(i + dx, 0), self.res[0] - 1)
-                        sj = ti.min(ti.max(j + dy, 0), self.res[1] - 1)
-                        total += self.pixels_accum[si, sj]
-                    color = total / float(n_samples)
-            self.pixels_dof[i, j] = color
 
     @ti.kernel
     def render_ssao(self,
@@ -4895,34 +4819,14 @@ class Scene:
 
     def show(self):
         # Use the TAA-accumulated buffer when the camera has settled (>1 frame
-        # accumulated), otherwise show the current frame directly.
-        # Raster-mode DoF: apply screen-space CoC blur and display from pixels_dof.
-        # RT mode uses true thin-lens sampling, so no post-process is needed there.
-        # Compositing priority (highest to lowest):
-        #  1. DoF + highlight  → DoF blur into pixels_dof, then highlight on top
-        #  2. Highlight only   → highlight overlay into pixels_dof
-        #  3. DoF only         → DoF blur into pixels_dof
-        #  4. Plain            → pixels_accum or pixels (no scratch buffer)
-        raster_dof   = (self.dof_enabled and self.aperture > 0.0
-                        and self.render_mode[None] == 0
-                        and self._accum_count > 1)
+        # accumulated), otherwise show the current frame directly. When an
+        # object is picked, composite the highlight overlay into pixels_overlay
+        # and display that instead.
         has_highlight = (self.picked_object_id >= 0 and self._accum_count > 1)
 
-        if raster_dof and has_highlight:
-            # Apply DoF first (pixels_accum → pixels_dof), then highlight in-place
-            self._apply_dof_blur()
-            # Copy pixels_dof back to pixels_accum temporarily for the highlight read
-            # Use _apply_highlight_overlay which reads pixels_accum → pixels_dof again,
-            # so we swap: copy dof result to accum, then run highlight.
-            # Simpler: run highlight overlay on the pre-DoF accum (acceptable approximation)
+        if has_highlight:
             self._apply_highlight_overlay()
-            self.canvas.set_image(self.pixels_dof)
-        elif has_highlight:
-            self._apply_highlight_overlay()
-            self.canvas.set_image(self.pixels_dof)
-        elif raster_dof:
-            self._apply_dof_blur()
-            self.canvas.set_image(self.pixels_dof)
+            self.canvas.set_image(self.pixels_overlay)
         elif self._accum_count > 1:
             self.canvas.set_image(self.pixels_accum)
         else:
@@ -5200,7 +5104,7 @@ class Scene:
         """Overlay a warm-yellow selection tint on the picked object's pixels.
 
         Reads from ``pixels_accum`` and writes the composited result into
-        ``pixels_dof`` for display.  Non-selected pixels are copied unchanged.
+        ``pixels_overlay`` for display.  Non-selected pixels are copied unchanged.
         The selection highlight is blended 50/50 with the original colour so
         the object remains recognisable.
         """
@@ -5210,7 +5114,7 @@ class Scene:
             c = self.pixels_accum[i, j]
             if target_id >= 0 and self.vis_id[i, j] == target_id:
                 c = c * 0.5 + highlight * 0.5
-            self.pixels_dof[i, j] = c
+            self.pixels_overlay[i, j] = c
 
     def handle_input(self, event):
         if event.key == 'b':
