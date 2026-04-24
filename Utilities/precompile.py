@@ -77,7 +77,9 @@ def main() -> int:
     cam = renderer.camera
     print("[FluidForm] Compiling Ray Trace Kernel (4/4)…", flush=True)
     t4 = time.time()
-    renderer.render_raytrace_sample(cam.pos, cam.target, ti.i32(0), ti.i32(1))
+    # Pass plain Python ints — Taichi auto-converts to ti.i32 at the kernel
+    # boundary.  ti.i32(0) is a type cast, illegal outside @ti.kernel/@ti.func.
+    renderer.render_raytrace_sample(cam.pos, cam.target, 0, 1)
     renderer._rt_tonemap()
     renderer._rt_clear()
     renderer._rt_compiled = True
