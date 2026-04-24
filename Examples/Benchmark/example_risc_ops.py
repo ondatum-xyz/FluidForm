@@ -17,7 +17,7 @@ Also demonstrates the Query API:
     scene.surface_normal(point)
 
 Run:
-    python Examples/example_risc_ops.py
+    python Examples/Benchmark/example_risc_ops.py
 """
 
 import taichi as ti

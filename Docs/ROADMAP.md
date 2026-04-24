@@ -66,8 +66,8 @@ kernels over `sdf_grid`. Each ensures the grid is baked before operating.
 
 - **[x] `scene.offset(mm)`** — single-pass `sdf_grid[I] -= mm`
 - **[x] `scene.shell(thickness)`** — `|d| - t/2`
-- **[x] `scene.smoothen(mm)` / `double_offset`** — PicoGK double-offset
-- **[x] `scene.fillet(radius)` / `triple_offset`** — PicoGK triple-offset
+- **[x] `scene.smoothen(mm)`** — PicoGK double-offset
+- **[x] `scene.fillet(radius)`** — PicoGK triple-offset
 - **[x] `scene.gaussian(sigma)` / `mean(r)` / `median(r)`** — separable
   3D Gaussian, box-average, and insertion-sort median filters
 - **[x] `scene.bool_add/subtract/intersect(other)`** — field-level booleans
@@ -114,7 +114,7 @@ without rebaking — deferred to future need.
   Storage, invalidation, instruction set table, and PicoGK correspondence
   all reflect the current state.
 
-- **[x] New example: `Examples/example_risc_ops.py`** (S)
+- **[x] New example: `Examples/Benchmark/example_risc_ops.py`** (S)
   Demonstrates `offset`, `smoothen`, `shell`, chained operators,
   `ray_cast`, `closest_point`, `surface_normal` on a 3-primitive scene.
 
@@ -224,7 +224,7 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   G4: lod_enabled=0 makes d_total irrelevant (no-op). G5: render time with LOD ≤
   1.20× render time without LOD (no significant overhead regression).
 
-- **[x] Example: `Examples/example_lod.py`** (S)
+- **[x] Example: `Examples/Benchmark/example_lod.py`** (S)
   Non-bakeable Gyroid (period=3 mm) in a bounding box; prints LOD scale table;
   live LOD controls in-window.
 

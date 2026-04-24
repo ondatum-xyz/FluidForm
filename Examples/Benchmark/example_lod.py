@@ -24,7 +24,7 @@ distance, showing noisy miss-pixels (step-budget exhaustion).  With LOD *on*
 those channels are smoothly coarsened and render with fewer march steps.
 
 Run:
-    python Examples/example_lod.py
+    python Examples/Benchmark/example_lod.py
 """
 
 import taichi as ti
