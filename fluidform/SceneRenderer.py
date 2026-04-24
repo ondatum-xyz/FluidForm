@@ -3774,6 +3774,16 @@ class Scene:
         bv_center = u.bv_center
         bv_bounds = u.bv_bounds
 
+        # Hoist per-frame scalar flags out of the per-pixel / per-bounce /
+        # per-step loops.  Each `ti.field[None]` read is a GPU memory load; in
+        # the inner sphere-trace loop it was re-read up to 256 times per bounce
+        # per pixel.  Reading once per frame is identical (flags don't change
+        # mid-frame) and saves noticeable latency inside the hot loop.
+        has_analytic = self.has_analytic_layer[None]
+        nee_on       = self.nee_enabled[None]
+        hdri_on      = self.hdri_enabled[None]
+        hdri_exp     = self.hdri_exposure[None]
+
         # Pre-compute scene AABB for efficient primary-ray start
         scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
 
@@ -3812,9 +3822,8 @@ class Scene:
                 for step in range(256):
                     p_t = ro + rd * d_total
                     d   = self.sample_sdf_grid(p_t)
-                    obj = -1
-                    if self.has_analytic_layer[None]:
-                        d_a, obj = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
+                    if has_analytic == 1:
+                        d_a, _ = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
                         d = ti.min(d, d_a)
                     d = self.apply_slicing(d, p_t)
                     # Use |d| as hit condition so sphere tracing works correctly
@@ -3886,7 +3895,7 @@ class Scene:
                         # the weight is ≈ 1 here. With area lights (future work) the
                         # BSDF scatter can reach the same source, making the weight
                         # meaningful and preventing double-counting.
-                        if self.nee_enabled[None] == 1:
+                        if nee_on == 1:
                             h_mis  = (view_dir + l_dir).normalized()
                             p_bsdf = self._ggx_pdf(n, h_mis, view_dir, ti.max(mat.roughness, 0.05)) \
                                      if mat.metallic > 0.5 \
@@ -3897,11 +3906,10 @@ class Scene:
                     # specular/metallic samples the mirror-reflection direction.
                     ibl_diff_rt = bg_color
                     ibl_spec_rt = bg_color
-                    if self.hdri_enabled[None] == 1:
-                        exp_rt      = self.hdri_exposure[None]
+                    if hdri_on == 1:
                         refl_rt     = (2.0 * n_dot_v * n - view_dir).normalized()
-                        ibl_diff_rt = self.sample_hdri(n)       * exp_rt
-                        ibl_spec_rt = self.sample_hdri(refl_rt) * exp_rt
+                        ibl_diff_rt = self.sample_hdri(n)       * hdri_exp
+                        ibl_spec_rt = self.sample_hdri(refl_rt) * hdri_exp
                     if mat.metallic > 0.5:
                         F_env   = self.fresnel_schlick(n_dot_v, mat.color)
                         ambient = ibl_spec_rt * F_env * 0.15
@@ -3950,14 +3958,14 @@ class Scene:
                         ro = p + n_local * 0.005
                     else:
                         # Push origin along the inward surface normal so the
-                        # refracted ray starts reliably inside (or outside) the
-                        # glass medium.  Using -n_local (which always points into
-                        # the medium for both entry and exit) avoids the
-                        # self-re-intersection that occurred when offsetting along
-                        # rd * 0.001 — that put the origin in the surface zone
-                        # where |d| < 0.001, causing an immediate spurious hit.
+                        # refracted ray starts reliably past the interface.
+                        # `-n_local` always points into the medium on entry and
+                        # out of it on exit; offset magnitude matches the other
+                        # BSDF branches (reflect / diffuse = 0.005) so the ray
+                        # clears the `|d| < 0.001` hit band instead of sitting
+                        # inside it and self-intersecting on the next step.
                         rd = rd_refr
-                        ro = p - n_local * 0.002
+                        ro = p - n_local * 0.005
                         # Only tint on refraction exit — applying mat.color on every
                         # glass interaction (enter+exit) squares the tint and makes
                         # glass nearly opaque.
