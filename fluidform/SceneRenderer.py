@@ -2051,11 +2051,9 @@ class Scene:
         t3_elapsed = time.time() - t3
         print(f"[FluidForm] Standard ready  ({t3_elapsed:.1f}s)", flush=True)
 
-        # Precompile overhang overlay (fast — no BVH traversal)
-        self.apply_overhang_overlay(
-            active_camera.pos, active_camera.target,
-            ti.Vector([0.0, 1.0, 0.0]), _math.pi / 4.0, 0.0, pixel_stride,
-        )
+        # Overhang overlay JIT-compiles on first use — only paid when
+        # show_overhang is toggled AND a build volume is set, which most
+        # scenes never do.  Skipping it here trims startup by a few seconds.
 
         t_all = time.time() - t_total
         print(f"[FluidForm] Startup kernels compiled in {t_all:.1f}s total", flush=True)
