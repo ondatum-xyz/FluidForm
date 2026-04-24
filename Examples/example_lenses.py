@@ -1,17 +1,21 @@
 """
 Optical Lenses — CSG Boolean Operations
 ========================================
-Showcases SDF boolean operations (intersection, subtraction) by constructing
-realistic optical lens profiles entirely from sphere primitives.
+Lens profiles built entirely from SDF boolean operations (intersection,
+subtraction) — plus a second row of related specialty shapes (Ball lens,
+Vesica piscis, dome, bowl) constructed the same way.
 
-Lens types demonstrated:
-  Biconvex      — intersection of two spheres (converging)
-  Biconcave     — box minus two spheres (diverging)
-  Plano-convex  — one flat face, one curved (single sphere intersection)
-  Meniscus      — convex front / concave rear (two offset spheres)
+Layout (2 rows x 4 columns):
 
-All lenses use clear glass (IOR 1.52, roughness 0.0). Switch to Ray Trace
-mode to see physically correct refraction paths through each lens type.
+  Row 1 — Classic CSG lenses (optical axis along z):
+      Biconvex · Biconcave · Plano-convex · Meniscus
+  Row 2 — Specialty variants:
+      Ball lens · Vesica piscis · CutSphere dome · CutHollowSphere bowl
+
+A red background sphere sits behind the gallery so you can see real
+refraction through each lens — in Ray Trace mode (IOR 1.52, roughness 0.0)
+the image of the red sphere inverts / shifts / smears characteristically
+per lens type.
 
 Run:
     python Examples/example_lenses.py
@@ -19,76 +23,119 @@ Run:
 
 import taichi as ti
 
-from fluidform.Primitives import Sphere, Box, Cylinder
+from fluidform.Primitives import (
+    Sphere, Box, Cylinder, CutSphere, CutHollowSphere,
+)
 from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.Assets.Library import MaterialsLibrary
 
 mat_lib = MaterialsLibrary()
-glass_mat = mat_lib.clear_glass
-glass_mat.roughness = 0.0 # Make it perfectly smooth for clear refraction
 
-# --- 1. Biconvex Lens ---
-# Created by the intersection of two spheres.
-convex_center = ti.Vector([-30.0, 10.0, 0.0])
-sphere1 = Sphere(center=convex_center + ti.Vector([0.0, 0.0, -8.0]), radius=15.0)
-sphere2 = Sphere(center=convex_center + ti.Vector([0.0, 0.0, 8.0]), radius=15.0)
+# Clear glass variant — zero roughness for perfectly crisp refraction
+glass = mat_lib.clear_glass
+glass.roughness = 0.0
 
-convex_lens = sphere1.intersection(sphere2)
-convex_lens.material = glass_mat
+Y = 8.0   # gallery height
+# Row z positions — row 1 back (negative z), row 2 front (positive z)
+Z_ROW_1 = -12.0
+Z_ROW_2 =  12.0
 
-# --- 2. Biconcave Lens ---
-# Created by subtracting two spheres from a cylinder.
-concave_center = ti.Vector([0.0, 10.0, 0.0])
-# Rotate cylinder 90 deg around X to align with Z-axis (Optical Axis)
-# Quaternion (x,y,z,w) for 90 deg X: (sin(45), 0, 0, cos(45)) -> (0.707, 0.0, 0.0, 0.707)
-lens_body = Cylinder(radius=8.0, height=10.0, center=concave_center, orientation=ti.Vector([0.707, 0.0, 0.0, 0.707]))
+# ── Row 1 — Classic CSG lenses (optical axis along +z) ──────────────────────
 
-# Spheres to cut out the concave shape
-# Offset must be > radius to leave material in the center (16 - 15 = 1.0 gap per side)
-cutter1 = Sphere(center=concave_center + ti.Vector([0.0, 0.0, -16.0]), radius=15.0)
-cutter2 = Sphere(center=concave_center + ti.Vector([0.0, 0.0, 16.0]), radius=15.0)
+# 1. Biconvex — intersection of two spheres offset along the optical axis.
+_bi_c = ti.Vector([-30.0, Y, Z_ROW_1])
+_bi_a = Sphere(center=_bi_c + ti.Vector([0.0, 0.0, -6.0]), radius=8.0)
+_bi_b = Sphere(center=_bi_c + ti.Vector([0.0, 0.0,  6.0]), radius=8.0)
+biconvex = _bi_a.intersection(_bi_b, k=0.0)
+biconvex.material = glass
 
-concave_lens = lens_body.subtraction(cutter1).subtraction(cutter2)
-concave_lens.material = glass_mat
+# 2. Biconcave — cylinder body with two spherical cuts front + back.
+_bc_c = ti.Vector([-10.0, Y, Z_ROW_1])
+# Cylinder oriented with its axis along z (rotate 90° about X).
+_bc_body = Cylinder(
+    center=_bc_c, radius=5.0, height=4.0,
+    orientation=ti.Vector([0.707, 0.0, 0.0, 0.707]),
+)
+_bc_cut_front = Sphere(center=_bc_c + ti.Vector([0.0, 0.0, -8.0]), radius=7.5)
+_bc_cut_back  = Sphere(center=_bc_c + ti.Vector([0.0, 0.0,  8.0]), radius=7.5)
+biconcave = _bc_body.subtraction(_bc_cut_front, k=0.0).subtraction(_bc_cut_back, k=0.0)
+biconcave.material = glass
 
-# --- 3. Plano-Convex Lens ---
-# Created by intersecting a sphere with a box (plane).
-plano_center = ti.Vector([30.0, 10.0, 0.0])
-sphere_plano = Sphere(center=plano_center + ti.Vector([0.0, 0.0, -5.0]), radius=15.0)
-plane_cutter = Box(center=plano_center + ti.Vector([0.0, 0.0, 7.5]), bounds=ti.Vector([10.0, 10.0, 7.5]))
+# 3. Plano-convex — sphere intersected with a flat-backed box.
+_pc_c = ti.Vector([10.0, Y, Z_ROW_1])
+_pc_sphere = Sphere(center=_pc_c + ti.Vector([0.0, 0.0, -4.0]), radius=8.0)
+_pc_plane  = Box(center=_pc_c + ti.Vector([0.0, 0.0, 2.0]),
+                 bounds=ti.Vector([6.0, 6.0, 4.0]))
+plano_convex = _pc_sphere.intersection(_pc_plane, k=0.0)
+plano_convex.material = glass
 
-plano_convex_lens = sphere_plano.intersection(plane_cutter)
-plano_convex_lens.material = glass_mat
+# 4. Meniscus — convex front, concave rear (sphere minus an offset cutter).
+#    The cutter's centre is on the +z side, radius larger than the body, so
+#    subtracting it carves a concave dish into the lens's back face.
+_me_c = ti.Vector([30.0, Y, Z_ROW_1])
+_me_body   = Sphere(center=_me_c + ti.Vector([0.0, 0.0, -3.0]), radius=6.0)
+_me_cutter = Sphere(center=_me_c + ti.Vector([0.0, 0.0, 10.0]), radius=12.0)
+meniscus = _me_body.subtraction(_me_cutter, k=0.0)
+meniscus.material = glass
 
-# --- 4. Background Sphere ---
-# A red sphere placed behind the lenses to demonstrate refraction.
-bg_sphere = Sphere(center=ti.Vector([0.0, 10.0, -40.0]), radius=10.0)
+# ── Row 2 — Specialty variants ──────────────────────────────────────────────
+
+# 5. Ball lens — a plain sphere; used in fibre-optic coupling / endoscopy.
+ball = Sphere(center=ti.Vector([-30.0, Y, Z_ROW_2]), radius=4.0)
+ball.material = glass
+
+# 6. Vesica piscis — a very thin biconvex lens (deeper sphere overlap).
+_v_c = ti.Vector([-10.0, Y, Z_ROW_2])
+_v_a = Sphere(center=_v_c + ti.Vector([0.0, 0.0, -3.0]), radius=6.0)
+_v_b = Sphere(center=_v_c + ti.Vector([0.0, 0.0,  3.0]), radius=6.0)
+vesica = _v_a.intersection(_v_b, k=0.0)
+vesica.material = mat_lib.cyan_glass
+
+# 7. CutSphere — sphere with a flat cap (a single-primitive plano-convex dome).
+dome = CutSphere(
+    center=ti.Vector([10.0, Y, Z_ROW_2]),
+    radius=5.0,
+    cut_height=2.0,
+)
+dome.material = mat_lib.blue_glass
+
+# 8. CutHollowSphere — thin-walled bowl / meniscus shell.
+bowl = CutHollowSphere(
+    center=ti.Vector([30.0, Y, Z_ROW_2]),
+    radius=5.0,
+    cut_height=1.0,
+    thickness=0.4,
+)
+bowl.material = mat_lib.orange_glass
+
+# ── Background — a red sphere behind the gallery so refraction is visible ──
+bg_sphere = Sphere(center=ti.Vector([0.0, Y, -45.0]), radius=10.0)
 bg_sphere.material = mat_lib.default_grey
-bg_sphere.material.color = ti.Vector([0.9, 0.1, 0.1]) # Bright Red
+bg_sphere.material.color = ti.Vector([0.9, 0.1, 0.1])   # bright red
 bg_sphere.material.roughness = 0.2
 
-# --- Setup Scene ---
-bv = BuildVolume(center=[0.0, 10.0, 0.0], size=[100.0, 75.0, 75.0])
+# ── Scene ───────────────────────────────────────────────────────────────────
+bv = BuildVolume(center=[0.0, Y, 0.0], size=[100.0, 50.0, 60.0])
 
 renderer = Scene(
     name="Glass Lenses Showcase",
     res=(1280, 720),
     build_volume=bv,
     show_controls=True,
-    objects=[convex_lens, concave_lens, plano_convex_lens, bg_sphere],
-    theme="Classic"
+    objects=[
+        biconvex, biconcave, plano_convex, meniscus,
+        ball, vesica, dome, bowl,
+        bg_sphere,
+    ],
+    theme="Classic",
 )
 
-# Boilerplate for the execution loop
-# --- Setup ---
 is_compiled = False
-
 while renderer.window.running:
     if not is_compiled:
         renderer.precompile()
         is_compiled = True
     else:
-        # 3. Normal high-speed rendering
         renderer.camera.update(renderer.window, renderer.handle_input)
         renderer.render()
         renderer.show()
