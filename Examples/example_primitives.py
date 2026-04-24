@@ -1,15 +1,21 @@
 """
 Primitive Gallery
 =================
-A reference gallery of all built-in SDF primitives, each shown with a
-distinct material to highlight geometry and shading:
+A reference gallery of every built-in SDF primitive, plus the most common
+modifier and CSG combinations, each shown with a distinct material so the
+geometry and shading are easy to tell apart.
 
-  Box · Sphere · Torus · Cylinder · Cone · Helix · Pyramid · Polyhedron · Capsule
+Layout (4 rows x 5 columns, back to front):
 
-All primitives support:
-  - Arbitrary position and orientation (quaternion)
-  - CSG boolean operations (union, subtraction, intersection, smooth blend)
-  - Full PBR materials in Ray Trace mode
+  Row 1 — Core:       Sphere · Box · Cylinder · Torus · Capsule
+  Row 2 — Rounded:    Ellipsoid · Octahedron · RoundedBox · RoundedCylinder · Link
+  Row 3 — Curves:     Cone · Helix · Pyramid · Polyhedron · CutSphere
+  Row 4 — Modifiers:  SolidAngle · surface_roughen · hollow (subtraction)
+                      · smooth union · organic blob (nested smooth unions)
+
+All primitives support arbitrary position and orientation (quaternion),
+CSG boolean operations (union / subtraction / intersection, optionally with
+a smooth blend radius `k`), and full PBR materials in Ray Trace mode.
 
 This is the recommended starting point for new users.
 
@@ -17,82 +23,174 @@ Run:
     python Examples/example_primitives.py
 """
 
+import math
+
 import taichi as ti
 
 from fluidform.GeometryObject import GeometryObject
-from fluidform.Primitives import Box, Sphere, Torus, Cylinder, Cone, Helix, Pyramid, Polyhedron, Capsule
+from fluidform.Primitives import (
+    Box, Sphere, Torus, Cylinder, Cone, Helix, Pyramid, Polyhedron, Capsule,
+    Ellipsoid, Octahedron, RoundedBox, RoundedCylinder, Link,
+    CutSphere, SolidAngle,
+)
 from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.Assets.Library import MaterialsLibrary
 
-# Initialize Geometry and Materials
 geo = GeometryObject()
-mat_lib = MaterialsLibrary()
+mat = MaterialsLibrary()
 
-# --- Define Primitives ---
+# Grid: x ∈ {-40, -20, 0, 20, 40}, z ∈ {-30, -10, 10, 30}, y = 5
+Y = 5.0
 
-# Row 1 (Back)
-sphere = Sphere(center=ti.Vector([-20.0, 5.0, -20.0]), radius=4.0)
-sphere.material = mat_lib.red_glass
+# ── Row 1 — Core primitives (glass materials) ────────────────────────────────
+sphere   = Sphere  (center=ti.Vector([-40.0, Y, -30.0]), radius=4.0)
+sphere.material = mat.red_glass
 
-box = Box(center=ti.Vector([0.0, 5.0, -20.0]), bounds=ti.Vector([3.5, 3.5, 3.5]))
-box.material = mat_lib.green_glass
+box      = Box     (center=ti.Vector([-20.0, Y, -30.0]), bounds=ti.Vector([3.5, 3.5, 3.5]))
+box.material = mat.green_glass
 
-torus = Torus(center=ti.Vector([20.0, 5.0, -20.0]), tx=3.0, ty=1.0)
-torus.material = mat_lib.blue_glass
+cylinder = Cylinder(center=ti.Vector([  0.0, Y, -30.0]), radius=3.0, height=8.0)
+cylinder.material = mat.yellow_glass
 
-# Row 2 (Middle)
-cylinder = Cylinder(radius=3.0, height=8.0, center=ti.Vector([-20.0, 5.0, 0.0]))
-cylinder.material = mat_lib.yellow_glass
+torus    = Torus   (center=ti.Vector([ 20.0, Y, -30.0]), tx=3.0, ty=1.0)
+torus.material = mat.blue_glass
 
-cone = Cone(radius_1=0.0, radius_2=4.0, height=8.0, center=ti.Vector([0.0, 5.0, 0.0]))
-cone.material = mat_lib.purple_glass
+capsule  = Capsule (center=ti.Vector([ 40.0, Y, -30.0]), height=6.0, radius=2.0)
+capsule.material = mat.matte_white
 
-helix = Helix(radius=3.0, height=8.0, pitch=2.0, thickness=0.5, center=ti.Vector([20.0, 5.0, 0.0]))
-helix.material = mat_lib.cyan_glass
+# ── Row 2 — Rounded / ellipsoidal variants ───────────────────────────────────
+ellipsoid = Ellipsoid(
+    center=ti.Vector([-40.0, Y, -10.0]),
+    radii=ti.Vector([3.0, 5.0, 3.0]),   # stretched vertically
+)
+ellipsoid.material = mat.copper
 
-# Row 3 (Front)
-pyramid = Pyramid(height=8.0, base_size=4.0, center=ti.Vector([-20.0, 5.0, 20.0]))
-pyramid.material = mat_lib.orange_glass
+octahedron = Octahedron(
+    center=ti.Vector([-20.0, Y, -10.0]),
+    size=5.0,
+)
+octahedron.material = mat.stainless_steel
 
-# Polyhedron (Tetrahedron)
-# Define vertices for a tetrahedron
-points = [
-    [ 4.0,  4.0,  4.0],
-    [-4.0, -4.0,  4.0],
-    [-4.0,  4.0, -4.0],
-    [ 4.0, -4.0, -4.0]
+rounded_box = RoundedBox(
+    center=ti.Vector([  0.0, Y, -10.0]),
+    bounds=ti.Vector([3.5, 3.5, 3.5]),
+    radius=1.2,                           # edge/corner rounding
+)
+rounded_box.material = mat.gold
+
+rounded_cyl = RoundedCylinder(
+    center=ti.Vector([ 20.0, Y, -10.0]),
+    radius=3.0,
+    height=8.0,
+    rounding=1.0,                         # radius of the edge fillet
+)
+rounded_cyl.material = mat.bronze
+
+link = Link(
+    center=ti.Vector([ 40.0, Y, -10.0]),
+    length=2.5,                           # half-length of the straight section
+    ring_radius=2.5,                      # major radius
+    tube_radius=0.8,                      # cross-section radius
+)
+link.material = mat.stainless_steel
+
+# ── Row 3 — Curves, polyhedra, cuts ──────────────────────────────────────────
+cone = Cone(
+    center=ti.Vector([-40.0, Y, 10.0]),
+    radius_1=0.0, radius_2=4.0, height=8.0,
+)
+cone.material = mat.purple_glass
+
+helix = Helix(
+    center=ti.Vector([-20.0, Y, 10.0]),
+    radius=3.0, height=8.0, pitch=2.0, thickness=0.5,
+)
+helix.material = mat.cyan_glass
+
+pyramid = Pyramid(
+    center=ti.Vector([  0.0, Y, 10.0]),
+    height=8.0, base_size=4.0,
+)
+pyramid.material = mat.orange_glass
+
+# Tetrahedron via Polyhedron (explicit vertices)
+_tet_pts = [
+    [ 2.0,  2.0,  2.0],
+    [-2.0, -2.0,  2.0],
+    [-2.0,  2.0, -2.0],
+    [ 2.0, -2.0, -2.0],
 ]
-# Scale down
-scaled_points = [[p[0]*0.5, p[1]*0.5, p[2]*0.5] for p in points]
+poly = Polyhedron(center=ti.Vector([ 20.0, Y, 10.0]), points=_tet_pts)
+poly.material = mat.clear_glass
 
-poly = Polyhedron(points=scaled_points, center=ti.Vector([0.0, 5.0, 20.0]))
-poly.material = mat_lib.clear_glass
+# CutSphere — sphere with a flat slice removed
+cut_sphere = CutSphere(
+    center=ti.Vector([ 40.0, Y, 10.0]),
+    radius=4.0,
+    cut_height=-1.5,                      # plane position; negative = cut below equator
+)
+cut_sphere.material = mat.gold
 
-capsule = Capsule(height=6.0, radius=2.0, center=ti.Vector([20.0, 5.0, 20.0]))
-capsule.material = mat_lib.matte_white
+# ── Row 4 — Modifiers & CSG showcases (metals) ───────────────────────────────
 
-# Define Build Volume
-bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[60.0, 50.0, 60.0], shape='box')
+# SolidAngle — a spherical wedge (cone of a sphere)
+solid_angle = SolidAngle(
+    center=ti.Vector([-40.0, Y, 30.0]),
+    radius=5.0,
+    half_angle=math.radians(50.0),
+)
+solid_angle.material = mat.platinum
 
-# Initialize Scene
+# surface_roughen — procedural noise pushed into a sphere's surface
+roughened = Sphere(center=ti.Vector([-20.0, Y, 30.0]), radius=4.0)
+roughened = roughened.surface_roughen(scale=0.25, magnitude=0.6, octaves=3)
+roughened.material = mat.copper
+
+# Hollow cylinder — outer − inner via CSG subtraction. Inner is slightly
+# taller than outer so the caps cut cleanly without a thin film on top/bottom.
+_hollow_outer = Cylinder(center=ti.Vector([0.0, Y, 30.0]), radius=3.0, height=8.0)
+_hollow_inner = Cylinder(center=ti.Vector([0.0, Y, 30.0]), radius=2.0, height=9.0)
+hollow = _hollow_outer.subtraction(_hollow_inner)
+hollow.material = mat.stainless_steel
+
+# Smooth union — two boxes joined with a blend radius k (k=0 is a hard crease)
+_blend_a = Box(center=ti.Vector([20.0, Y - 1.5, 30.0]), bounds=ti.Vector([3.5, 2.5, 2.5]))
+_blend_b = Box(center=ti.Vector([20.0, Y + 2.5, 30.0]), bounds=ti.Vector([2.0, 1.8, 2.0]))
+smooth_union = _blend_a.union(_blend_b, k=2.5)
+smooth_union.material = mat.gold
+
+# Organic blob — three spheres with a large smooth-union blend radius
+_blob_c  = ti.Vector([40.0, Y + 1.0, 30.0])
+_blob_a  = Sphere(center=_blob_c,                                     radius=3.5)
+_blob_b  = Sphere(center=_blob_c + ti.Vector([ 2.5,  3.0, 0.0]),      radius=2.3)
+_blob_cc = Sphere(center=_blob_c + ti.Vector([-2.5,  2.6, 0.8]),      radius=2.0)
+blob = _blob_a.union(_blob_b, k=4.0).union(_blob_cc, k=4.0)
+blob.material = mat.bronze
+
+# ── Scene ────────────────────────────────────────────────────────────────────
+bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[100.0, 50.0, 80.0], shape='box')
+
+objects = [
+    sphere, box, cylinder, torus, capsule,
+    ellipsoid, octahedron, rounded_box, rounded_cyl, link,
+    cone, helix, pyramid, poly, cut_sphere,
+    solid_angle, roughened, hollow, smooth_union, blob,
+]
+
 renderer = Scene(
-    name="Primitives Showcase", 
+    name="Primitives Showcase",
     res=(1280, 720),
-    build_volume=bv, 
+    build_volume=bv,
     show_controls=True,
-    objects=[sphere, box, torus, cylinder, cone, helix, pyramid, poly, capsule]
+    objects=objects,
 )
 
-# Boilerplate for the execution loop
-# --- Setup ---
 is_compiled = False
-
 while renderer.window.running:
     if not is_compiled:
         renderer.precompile()
         is_compiled = True
     else:
-        # 3. Normal high-speed rendering
         renderer.camera.update(renderer.window, renderer.handle_input)
         renderer.render()
         renderer.show()

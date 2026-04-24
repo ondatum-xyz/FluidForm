@@ -169,13 +169,15 @@ class GeometryObject:
         """
         return self.smooth_union(self.smooth_intersection(d1, mask, k), self.smooth_intersection(d2, -mask, k), k)
 
-    def union(self, other: "GeometryObject", k: float = 0.0) -> "GeometryObject":
+    def union(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
         """Return self modified to be the smooth union of self and *other*.
 
         Parameters
         ----------
         other : GeometryObject — the shape to merge with.
-        k     : float — blend radius; 0 = hard union.
+        k     : float — blend radius. Defaults to 0.1 (a small visible fillet);
+                pass 0 for the hard min(d1, d2) fallback, or a larger value for
+                a more pronounced blend.
         """
         self.csg_type = 1
         self.csg_other = other
@@ -188,13 +190,16 @@ class GeometryObject:
         self.SDF = new_sdf
         return self
 
-    def subtraction(self, other: "GeometryObject", k: float = 0.0) -> "GeometryObject":
+    def subtraction(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
         """Return self modified to subtract *other* from self.
 
         Parameters
         ----------
         other : GeometryObject — the shape to cut away.
-        k     : float — blend radius; 0 = hard subtraction.
+        k     : float — blend radius. Defaults to 0.1 (a small visible fillet)
+                to avoid shading artifacts along the cut surface where the two
+                SDFs are exactly coincident; pass 0 for the pure max(d1,-d2)
+                fallback, or a larger value for a more pronounced fillet.
         """
         self.csg_type = 2
         self.csg_other = other
@@ -207,13 +212,15 @@ class GeometryObject:
         self.SDF = new_sdf
         return self
 
-    def intersection(self, other: "GeometryObject", k: float = 0.0) -> "GeometryObject":
+    def intersection(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
         """Return self modified to be the smooth intersection of self and *other*.
 
         Parameters
         ----------
         other : GeometryObject — the shape to intersect with.
-        k     : float — blend radius; 0 = hard intersection.
+        k     : float — blend radius. Defaults to 0.1 (a small visible fillet);
+                pass 0 for the hard max(d1, d2) fallback, or a larger value for
+                a more pronounced blend.
         """
         self.csg_type = 3
         self.csg_other = other

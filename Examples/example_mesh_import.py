@@ -1,102 +1,112 @@
 """
 Mesh Import & Round-Trip Workflow
 ==================================
-Demonstrates importing existing STL / 3MF files into the FluidForm SDF
-pipeline and exporting the result back to a polygon mesh.
+End-to-end implicit geometry pipeline using an imported polygon mesh:
 
-Workflow:
-  1. Load STL (Stanford Bunny) and 3MF (torus) via MeshObject — voxelises
-     the mesh into a 128³ SDF grid, enabling ray-march rendering and CSG.
-  2. Apply boolean operations on the imported SDF (e.g. intersect with
-     a lattice or subtract a cavity).
-  3. Export the combined scene SDF back to STL via MarchingCubes — ready
-     for slicing and 3D printing.
+  1. Load STL (Stanford Bunny) via MeshObject — trimesh reads the triangle
+     soup, then voxelises it into a 128³ signed-distance grid. From this
+     point the mesh is a first-class SDF: ray-march rendering, CSG boolean
+     operations, and lattice intersection all work transparently.
+  2. Combine with an SDF primitive — the bunny is smooth-unioned with a
+     Sphere (k=3.0 blend) to demonstrate mesh + primitive CSG.
+  3. Overhang analysis — press 'H' to toggle the heat-map overlay that
+     flags faces steeper than the self-supporting angle (red = needs
+     support structures in FDM/SLM printing).
+  4. Export back to STL — press 'E' and Marching Cubes extracts a polygon
+     mesh from the current scene SDF, ready for slicing.
 
-Requires model files in Examples/Models/:
-    Stanford_Bunny_sample.stl
-    torus_proc.3mf
+Requires model file:
+    Examples/Models/Stanford_Bunny_sample.stl
 
 Run:
     python Examples/example_mesh_import.py
 """
 
-import taichi as ti
 import os
 
-from fluidform.SceneRenderer import Scene, Camera, BuildVolume
+import taichi as ti
+
+from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.MeshObject import MeshObject
 from fluidform.GeometryObject import Material
+from fluidform.Primitives import Sphere
 from fluidform.MarchingCubes import MarchingCubes
 
-# 1. Configuration
-stl_filename = "Examples/Models/Stanford_Bunny_sample.stl"
-mf_filename = "Examples/Models/torus_proc.3mf"
+STL_PATH = "Examples/Models/Stanford_Bunny_sample.stl"
 
-# Check if the STL file exists
-if not os.path.exists(stl_filename):
-    print(f"Error: '{stl_filename}' not found.")
-    print("Please download the Stanford Bunny STL and place it in this directory.")
-else:
-    print(f"Loading and Voxelizing {stl_filename}...")
-    print("This converts the explicit mesh triangles into an Implicit SDF Grid.")
-
-    # 2. Create the MeshObject
-    # The MeshObject automatically handles loading the STL and baking the SDF.
-    bunny = MeshObject(
-        mesh_path=stl_filename,
-        grid_res=128,  # Resolution of the voxel grid (e.g., 64, 128, 256)
-        material=Material(
-            color=[0.85, 0.75, 0.65], # Ceramic-like color
-            roughness=0.2,
-            metallic=0.0,
-            ior=1.45 # Slight porcelain look
-        )
+if not os.path.exists(STL_PATH):
+    raise FileNotFoundError(
+        f"Mesh file not found: {STL_PATH}\n"
+        "Place any STL in Examples/Models/ and update STL_PATH."
     )
-    
-    # 3. Initialize Scene
 
-    # Define Build Volume (e.g., 100x100x100 (x,y,z) printing area)
-    rectangular_chamber = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 100.0], shape='box')
+print(f"Loading and voxelising {STL_PATH} ...")
+print("(converts the explicit mesh triangles into an implicit SDF grid)")
 
-    scene = Scene(
-        name="Implicit Bunny Viewer",
-        res=(1280, 720),
-        objects=[bunny],
-        build_volume=rectangular_chamber,
-        theme="Classic",
-        show_controls=True
-    )
-    
-    print("Scene Initialized.")
-    print("------------------------------------------------")
-    print(" Controls:")
-    print("  [LMB] Orbit Camera")
-    print("  [RMB] Zoom")
-    print("  [MMB] Pan")
-    print("  [E]   Export current Implicit SDF back to STL")
-    print("  [ESC] Quit")
-    print("------------------------------------------------")
+# ── Load the mesh as an SDF ─────────────────────────────────────────────────
+bunny = MeshObject(
+    mesh_path=STL_PATH,
+    grid_res=128,
+    material=Material(
+        color=ti.Vector([0.85, 0.75, 0.65]),
+        alpha=1.0,
+        metallic=0.0,
+        roughness=0.2,
+        ior=1.45,
+        diffusivity=1.0,
+        emissivity=0.0,
+        radiance=ti.Vector([0.0, 0.0, 0.0]),
+    ),
+)
 
-    # Boilerplate for the execution loop
-    # --- Setup ---
-    is_compiled = False
+# ── Mesh + primitive CSG demo ───────────────────────────────────────────────
+# The Stanford Bunny sits in roughly (x: -23..84, y: -42..45, z: 5..113).
+# Drop a sphere on its back to show a mesh SDF unions seamlessly with any
+# primitive SDF — the smooth-union blend (k=3) fillets the join.
+_back_sphere = Sphere(center=ti.Vector([30.0, 45.0, 59.0]), radius=18.0)
+bunny = bunny.union(_back_sphere, k=3.0)
 
-    while scene.window.running:
-        if not is_compiled:
-            scene.precompile()
-            is_compiled = True
-        else:
-            # Handle Input
-            if scene.window.get_event(ti.ui.PRESS):
-                if scene.window.event.key == ti.ui.ESCAPE:
-                    scene.window.running = False
-                elif scene.window.event.key == 'e':
-                    # Demonstrate the Marching Cubes export
-                    output_file = "bunny_implicit_export.stl"
-                    MarchingCubes.export_sdf_to_stl(scene, output_file, resolution=128)
+# ── Scene ───────────────────────────────────────────────────────────────────
+chamber = BuildVolume(center=[30.0, 0.0, 59.0], size=[140.0, 140.0, 140.0], shape='box')
 
-            # Update Camera & Render
-            scene.camera.update(scene.window, scene.handle_input)
-            scene.render()
-            scene.show()
+scene = Scene(
+    name="Mesh Import — Stanford Bunny",
+    res=(1280, 720),
+    objects=[bunny],
+    build_volume=chamber,
+    theme="Classic",
+    show_controls=True,
+)
 
+print("Scene initialised.")
+print("------------------------------------------------")
+print(" Controls:")
+print("  [LMB] Orbit Camera")
+print("  [RMB] Zoom")
+print("  [MMB] Pan")
+print("  [H]   Toggle overhang overlay (red = unsupported faces)")
+print("  [E]   Export current scene SDF back to STL")
+print("  [ESC] Quit")
+print("------------------------------------------------")
+
+is_compiled = False
+
+while scene.window.running:
+    if not is_compiled:
+        scene.precompile()
+        is_compiled = True
+    else:
+        if scene.window.get_event(ti.ui.PRESS):
+            key = scene.window.event.key
+            if key == ti.ui.ESCAPE:
+                scene.window.running = False
+            elif key == 'h':
+                scene.show_overhang = not scene.show_overhang
+                print(f"Overhang overlay: {'ON' if scene.show_overhang else 'OFF'}")
+            elif key == 'e':
+                output_file = "bunny_implicit_export.stl"
+                MarchingCubes.export_sdf_to_stl(scene, output_file, resolution=128)
+
+        scene.camera.update(scene.window, scene.handle_input)
+        scene.render()
+        scene.show()

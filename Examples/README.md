@@ -13,54 +13,46 @@ python Examples/<example_name>.py
 
 ### `example_primitives.py`
 **Primitive Gallery** — reference scene with every built-in SDF primitive
-(Box, Sphere, Torus, Cylinder, Cone, Helix, Pyramid, Polyhedron, Capsule)
-each given a distinct material. Start here.
+laid out in a 4×5 grid: core shapes (Sphere, Box, Cylinder, Torus, Capsule),
+rounded / ellipsoidal variants (Ellipsoid, Octahedron, RoundedBox,
+RoundedCylinder, Link), curves and cuts (Cone, Helix, Pyramid, Polyhedron,
+CutSphere), and modifier / CSG showcases (SolidAngle, surface_roughen,
+hollow via subtraction, smooth union, organic blob from nested smooth
+unions). Start here.
 
 ---
 
 ## Geometry & Modelling
 
 ### `example_lattices.py`
-**TPMS Lattice Showcase** — all Triply Periodic Minimal Surface infill types
-(Gyroid, Schwarz P, Schwarz D) in skeletal and sheet modes. Ideal for
-understanding lattice infill design for 3D printing.
+**TPMS Lattice Showcase** — every built-in TPMS infill (Gyroid, Schwarz P,
+Schwarz D, GridLattice, Fischer–Koch, Split-P, GyroidShell) in a 4×4 grid:
+skeletal strut networks, sheet labyrinths, and constant-thickness shell
+membranes. Covers novel containers (sphere / torus / pipe ∩ gyroid),
+coordinate warping (cylindrical + polar gyroid), and an explicit node +
+beam lattice alongside for comparison. Ideal for AM lattice infill design.
 
 ### `example_lenses.py`
-**Optical Lenses** — biconvex, biconcave, plano-convex, and meniscus lenses
-built entirely from sphere boolean operations. Best in Ray Trace mode.
+**Optical Lenses** — 8-lens gallery built from SDF CSG. Row 1: classic
+lenses (biconvex, biconcave, plano-convex, meniscus) oriented on a shared
+optical axis; Row 2: specialty shapes (ball, vesica piscis, CutSphere dome,
+CutHollowSphere bowl). A red background sphere sits behind the gallery so
+refraction is visible per lens. Best in Ray Trace mode.
 
 ### `example_pipes.py`
-**Pipes, Splines & Sweeps** — hollow tubes (Pipe), variable-radius organic
-curves (Spline), and arbitrary profile extrusions (Sweep). Covers typical
-engineering routing and fairing workflows.
+**Pipes, Segments, Splines & Sweeps** — 3×3 gallery of every tube / path
+primitive. Row 1: basic pipes (straight, tilted, spherical end-cap). Row 2:
+angular segments (half-pipe, quarter-pipe, thick-walled quarter) built from
+`Pipe ∩ Box`. Row 3: path-based (Helix coil, branching Sweep trunk joined
+with a smooth-union weld, variable-radius hollow Spline). Covers typical
+engineering routing, welded assemblies, and organic fairing workflows.
 
 ### `example_mesh_import.py`
-**Mesh Import Round-Trip** — loads STL/3MF files, converts to SDF via
-voxelisation, applies boolean operations, and exports back to STL via
-Marching Cubes. Full implicit-to-mesh pipeline.
-
----
-
-## Materials & Rendering
-
-### `example_frosted_glass.py`
-**Glass & Materials** — full material range: clear glass, frosted glass,
-coloured glass, copper, gold, brushed aluminium. Best in Ray Trace mode for
-path-traced refraction and reflection.
-
----
-
-## Engineering Applications
-
-### `example_heat_exchanger.py`
-**Heat Exchanger Core** — Lidinoid and Gyroid TPMS lattices as internal
-surface structures in a heat exchanger housing. Demonstrates why TPMS is
-ideal for high-surface-area thermal devices.
-
-### `example_threads.py`
-**Thread Standards** — comprehensive showcase of ISO, UNC, UNF, NPT, BSP,
-and AN thread primitives with a practical rocket engine assembly demo.
-Includes thread mating, clearance fits, and cross-section views.
+**Mesh Import Round-Trip** — loads the Stanford Bunny STL, voxelises it
+into a 128³ SDF grid, demonstrates mesh + primitive CSG (bunny ∪ Sphere
+with a k=3 fillet), and exports the combined SDF back to STL via Marching
+Cubes (press `E`). Press `H` to toggle an overhang-angle heat-map overlay
+(red = faces that would need support structures in FDM/SLM printing).
 
 ---
 
@@ -73,55 +65,6 @@ They counter-rotate so they sweep past each other frame by frame, driven by
 direct attribute mutation + `sync_objects_to_gpu()` each frame. A clear
 side-by-side showcase of solid vs lattice geometry in motion.
 
-## Simulation
-
-### `example_fluid_gyroid.py`
-**Fluid Through a Gyroid** — real-time particle fluid simulation with a
-gyroid lattice as both visual geometry and SDF collision obstacle. Physics
-steps automatically inside the render loop.
-
----
-
-## Creative & Procedural
-
-### `example_sprawling_tree.py`
-**Procedural Tree** — recursive fractal branching tree built from hundreds
-of tapered LineSegment SDFs. Demonstrates BVH scalability on complex scenes.
-
-### `example_pointcloud.py`
-**Galaxy Point Cloud** — 100 k+ point spiral galaxy rendered as a live
-point cloud. Shows the PointCloud primitive for scientific visualisation.
-
----
-
-## Tools & Export
-
-### `example_voxelizer.py`
-**Voxelizer** — converts a multi-object SDF scene to a solid voxel grid,
-prints fill statistics, exports a `x,y,z,r,g,b` CSV, and opens an
-interactive rotating 3D point-cloud viewer.
-
-### `example_field_infill.py`
-**Field-Driven Infill** — spatially-varying lattice density driven by a
-PointCloudField (Gaussian RBF). Thickens the infill near stress
-concentrators, thins it elsewhere.
-
----
-
----
-
-## ShapeKernel
-
-The `ShapeKernel/` subfolder contains FluidForm recreations of the
-[LEAP71 ShapeKernel](https://github.com/leap71/LEAP71_ShapeKernel/tree/main/Examples)
-example set — 17 examples covering primitives, surface modulation, lattice infills,
-and implicit geometry. See `ShapeKernel/README.md` for the full correspondence table.
-
-```bash
-python Examples/ShapeKernel/example_gyroid_sphere.py
-python Examples/ShapeKernel/example_smooth_offset.py
-```
-
 ---
 
 ## Benchmarks
@@ -131,6 +74,9 @@ the test suite — not intended as user examples.
 
 ## Archive
 
-The `Archive/` subfolder contains older examples superseded by the above
-(grid_variants, sweep, spline, references, image_import, mesh_generation,
-mesh_polycore, fluid_system). They still run but are not actively maintained.
+The `Archive/` subfolder contains older / specialised examples that still
+run but are not part of the curated gallery: materials (`frosted_glass`),
+engineering applications (`heat_exchanger`, `threads`), simulation
+(`fluid_gyroid`), creative/procedural (`sprawling_tree`, `pointcloud`),
+tools & export (`voxelizer`, `field_infill`, `lod`, `risc_ops`), plus
+earlier variants superseded by the curated examples above.
