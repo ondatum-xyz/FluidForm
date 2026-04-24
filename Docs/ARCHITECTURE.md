@@ -434,8 +434,6 @@ All operations act on `sdf_grid` — a 256³ dense SDF grid (sparse upgrade pend
 | | `bool_subtract(other)` | ✅ | max(a, -b) |
 | | `bool_intersect(other)` | ✅ | max(a, b) |
 | **Offset** | `offset(mm)` | ✅ | Dilate (+) or erode (−) |
-| | `double_offset(mm)` | ✅ | Smoothen — double-offset pattern |
-| | `triple_offset(r)` | ✅ | Fillet — triple-offset pattern |
 | | `shell(thickness)` | ✅ | Hollow shell |
 | | `fillet(r)` | ✅ | Round convex edges |
 | | `smoothen(mm)` | ✅ | Remove features smaller than `mm` |

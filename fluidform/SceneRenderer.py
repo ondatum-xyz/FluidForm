@@ -403,13 +403,6 @@ class Scene:
         self._bvh_dirty = True
         self._build_bvh()
         
-        # Identify reference objects for toggling
-        num_objs = len(self.objects)
-        self.obj_is_ref = ti.field(dtype=ti.i32, shape=num_objs if num_objs > 0 else 1)
-        if num_objs > 0:
-            for i, obj in enumerate(self.objects):
-                self.obj_is_ref[i] = 1 if isinstance(obj, References) else 0
-        
         self.show_references = ti.field(dtype=ti.i32, shape=())
         self.show_references[None] = 1 # Default to shown
 
@@ -689,8 +682,6 @@ class Scene:
         self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
         self.use_sdf_cache[None] = 0
         self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
-        # Phase 6: grid is now the primary render path; _auto_grid is unused.
-        self._auto_grid = False   # retained for API compat; no longer consulted.
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
@@ -698,8 +689,7 @@ class Scene:
 
         # SDF voxel grid — dense 256³ (RISC Phase 2/3 operators).
         # ti.root.pointer (sparse) is not supported on Metal/CPU backends,
-        # so we use a plain dense field.  Grid is opt-in only (_auto_grid=False);
-        # it activates when RISC operators (offset, shell, etc.) are called.
+        # so we use a plain dense field.
         # sdf_scratch: pre-allocated 256³ temp buffer for filter ops.
         _n = 256
         self.grid_res = (_n, _n, _n)
@@ -878,14 +868,6 @@ class Scene:
         self._grid_offset(2.0 * radius)
         self._grid_offset(-radius)
         return self
-
-    def double_offset(self, mm: float):
-        """Alias for smoothen — PicoGK naming."""
-        return self.smoothen(mm)
-
-    def triple_offset(self, r: float):
-        """Alias for fillet — PicoGK naming."""
-        return self.fillet(r)
 
     # --- Boolean operations (field-level) ---
 
