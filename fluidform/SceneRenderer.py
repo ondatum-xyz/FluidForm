@@ -2003,13 +2003,15 @@ class Scene:
         t_total = time.time()
         pixel_stride = 1
 
+        print("[FluidForm] Warming kernel cache — first run only, future starts are instant.", flush=True)
+
         # Step 1: Visibility kernel (shared by all modes)
         self.show_loading(
-            "Compiling Visibility Kernel (1/3)",
+            "Compiling Visibility kernel (1/3)",
             progress=0.05,
             detail="Ray marching, BVH traversal, G-buffer write"
         )
-        print("[FluidForm] Compiling Visibility Kernel (1/3)...", flush=True)
+        print("[FluidForm] (1/3) Visibility     compiling…", flush=True)
         t1 = time.time()
         u = self.uniforms[None]
         self.render_visibility(
@@ -2018,16 +2020,16 @@ class Scene:
             pixel_stride, 0, self.show_references[None],
         )
         t1_elapsed = time.time() - t1
-        print(f"[FluidForm] Visibility ready  ({t1_elapsed:.1f}s)", flush=True)
+        print(f"[FluidForm] (1/3) Visibility     ready ({t1_elapsed:.1f}s)", flush=True)
 
         # Step 2: Shading q0 — used as motion preview in Ray Trace mode
         self.show_loading(
-            "Compiling Motion Preview Kernel (2/3)",
+            "Compiling Motion Preview kernel (2/3)",
             progress=0.40,
-            detail="Fast PBR path for camera-movement preview",
+            detail="Fast PBR path used during camera movement in RT mode",
             elapsed=time.time() - t_total
         )
-        print("[FluidForm] Compiling Motion Preview Kernel (2/3)...", flush=True)
+        print("[FluidForm] (2/3) Motion Preview compiling…", flush=True)
         t2 = time.time()
         self.render_shading_q0(
             active_camera.pos, active_camera.target,
@@ -2035,35 +2037,34 @@ class Scene:
             int(self._accum_count > 0),
         )
         t2_elapsed = time.time() - t2
-        print(f"[FluidForm] Motion Preview ready  ({t2_elapsed:.1f}s)", flush=True)
+        print(f"[FluidForm] (2/3) Motion Preview ready ({t2_elapsed:.1f}s)", flush=True)
 
         # Step 3: Standard kernel — lightweight cel-shading
         self.show_loading(
-            "Compiling Standard Kernel (3/3)",
+            "Compiling Standard kernel (3/3)",
             progress=0.75,
-            detail="3-tone cel-shading, no ray tracing",
+            detail="3-tone cel-shading (default mode, ignores PBR)",
             elapsed=time.time() - t_total
         )
-        print("[FluidForm] Compiling Standard Kernel (3/3)...", flush=True)
+        print("[FluidForm] (3/3) Standard       compiling…", flush=True)
         t3 = time.time()
         self.render_standard_opaque(active_camera.pos, active_camera.target)
         self.render_standard_glass(active_camera.pos, active_camera.target)
         t3_elapsed = time.time() - t3
-        print(f"[FluidForm] Standard ready  ({t3_elapsed:.1f}s)", flush=True)
+        print(f"[FluidForm] (3/3) Standard       ready ({t3_elapsed:.1f}s)", flush=True)
 
         # Overhang overlay JIT-compiles on first use — only paid when
         # show_overhang is toggled AND a build volume is set, which most
         # scenes never do.  Skipping it here trims startup by a few seconds.
 
         t_all = time.time() - t_total
-        print(f"[FluidForm] Startup kernels compiled in {t_all:.1f}s total", flush=True)
-        print("[FluidForm] Ray Trace kernel will compile on first use.", flush=True)
+        print(f"[FluidForm] Startup ready in {t_all:.1f}s — Ray Trace kernel compiles on first toggle into RT mode.", flush=True)
 
         self.show_loading(
             "Ready!",
             progress=1.0,
-            detail=(f"Visibility: {t1_elapsed:.1f}s  |  Preview: {t2_elapsed:.1f}s  |  "
-                    f"Standard: {t3_elapsed:.1f}s  |  Ray Trace compiles on first use"),
+            detail=(f"Visibility {t1_elapsed:.1f}s · Preview {t2_elapsed:.1f}s · "
+                    f"Standard {t3_elapsed:.1f}s · Ray Trace compiles on first RT toggle"),
             elapsed=t_all
         )
         self.is_initialized = True
@@ -2653,8 +2654,13 @@ class Scene:
         return dist
 
     @ti.func
-    def evaluate_single_sdf(self, obj_idx, p, d_total: ti.f32):
-        obj = self.obj_buffer[obj_idx]
+    def _eval_obj_sdf(self, obj, p, d_total: ti.f32):
+        """Evaluate a single object's SDF given a pre-fetched ObjectData struct.
+
+        Split from evaluate_single_sdf so callers that need to evaluate the same
+        object at multiple points (e.g. the normal stencil) can fetch the
+        obj_buffer entry once instead of N times.
+        """
         d1 = self.evaluate_primitive(obj.type_id, p, obj.center, obj.orientation, obj.params, d_total)
 
         if obj.csg_mode != 0:
@@ -2677,6 +2683,11 @@ class Scene:
                 else:
                     d1 = ti.max(d1, d2)
         return d1
+
+    @ti.func
+    def evaluate_single_sdf(self, obj_idx, p, d_total: ti.f32):
+        obj = self.obj_buffer[obj_idx]
+        return self._eval_obj_sdf(obj, p, d_total)
 
     @ti.func
     def get_object_sdf(self, obj_idx: ti.i32, p: ti.math.vec3, d_total: ti.f32):
@@ -2722,26 +2733,53 @@ class Scene:
     # --- OPTIMIZATION: Optimized Normal Calculation ---
     @ti.func
     def get_normal_optimized(self, p, obj_idx: ti.i32):
+        # Hoist the obj_buffer fetch: the 4 stencil samples all evaluate the
+        # same object, so fetching the struct once avoids 3 redundant field
+        # reads per normal.
+        obj = self.obj_buffer[obj_idx]
         h = 0.0005
-        # Optimization: Parallel computation hint (Taichi compiler often unrolls this)
         k = ti.Matrix([[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]])
-        
+
         p0 = p + ti.Vector([k[0,0], k[0,1], k[0,2]]) * h
         p1 = p + ti.Vector([k[1,0], k[1,1], k[1,2]]) * h
         p2 = p + ti.Vector([k[2,0], k[2,1], k[2,2]]) * h
         p3 = p + ti.Vector([k[3,0], k[3,1], k[3,2]]) * h
 
         # d_total=0.0: normals always use full-resolution SDF regardless of LOD.
-        d0 = self.apply_slicing(self.get_object_sdf(obj_idx, p0, 0.0), p0)
-        d1 = self.apply_slicing(self.get_object_sdf(obj_idx, p1, 0.0), p1)
-        d2 = self.apply_slicing(self.get_object_sdf(obj_idx, p2, 0.0), p2)
-        d3 = self.apply_slicing(self.get_object_sdf(obj_idx, p3, 0.0), p3)
-        
+        d0 = self.apply_slicing(self._eval_obj_sdf(obj, p0, 0.0), p0)
+        d1 = self.apply_slicing(self._eval_obj_sdf(obj, p1, 0.0), p1)
+        d2 = self.apply_slicing(self._eval_obj_sdf(obj, p2, 0.0), p2)
+        d3 = self.apply_slicing(self._eval_obj_sdf(obj, p3, 0.0), p3)
+
         n = ti.Vector([k[0,0], k[0,1], k[0,2]]) * d0 + \
             ti.Vector([k[1,0], k[1,1], k[1,2]]) * d1 + \
             ti.Vector([k[2,0], k[2,1], k[2,2]]) * d2 + \
             ti.Vector([k[3,0], k[3,1], k[3,2]]) * d3
-            
+
+        return n.normalized()
+
+    @ti.func
+    def get_normal_forward_diff(self, p, obj_idx: ti.i32, d_center: ti.f32):
+        """Forward-difference normal — 3 SDF evals + caller-supplied center.
+
+        25 % cheaper than the symmetric tetra stencil (3 evals vs 4).  Caller
+        must pass the scene SDF at `p` captured from the sphere-trace that
+        landed the hit; passing `0.0` when the true value is non-zero injects
+        a `d_center / h` bias along (1,1,1) that distorts the normal badly.
+        Only valid at surface hits where d_center == apply_slicing(obj SDF).
+        """
+        obj = self.obj_buffer[obj_idx]
+        h = 0.0005
+
+        p0 = p + ti.Vector([h, 0.0, 0.0])
+        p1 = p + ti.Vector([0.0, h, 0.0])
+        p2 = p + ti.Vector([0.0, 0.0, h])
+
+        d0 = self.apply_slicing(self._eval_obj_sdf(obj, p0, 0.0), p0)
+        d1 = self.apply_slicing(self._eval_obj_sdf(obj, p1, 0.0), p1)
+        d2 = self.apply_slicing(self._eval_obj_sdf(obj, p2, 0.0), p2)
+
+        n = ti.Vector([d0 - d_center, d1 - d_center, d2 - d_center])
         return n.normalized()
 
     @ti.func
@@ -3115,8 +3153,16 @@ class Scene:
                             exp_q      = self.hdri_exposure[None]
                             ibl_diff_q = self.sample_hdri(n)     * exp_q
                             ibl_spec_q = self.sample_hdri(refl_q) * exp_q
+                        # Roughness-aware specular IBL: blur the mirror sample
+                        # toward the diffuse (normal-direction) sample as the
+                        # surface roughens.  Without this, even matte metals
+                        # picked up a perfectly sharp environment reflection
+                        # via F_env (which equals mat.color for conductors),
+                        # making every metal look like polished chrome.
+                        sharpness_q        = (1.0 - mat.roughness) * (1.0 - mat.roughness)
+                        ibl_blur_q         = ti.math.mix(ibl_diff_q, ibl_spec_q, sharpness_q)
                         ambient_q          = ibl_diff_q * albedo * 0.08 * kD_env_q
-                        specular_ambient_q = ibl_spec_q * F_env_q * 0.35
+                        specular_ambient_q = ibl_blur_q * F_env_q * 0.35
                         lit_col            = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient_q + specular_ambient_q + emission
                         scene_color        = lit_col
 
@@ -3835,6 +3881,7 @@ class Scene:
 
                 hit_id = -1
                 last_obj_id = -1
+                d_hit = 0.0
                 for step in range(256):
                     p_t = ro + rd * d_total
                     d = 1e10
@@ -3851,6 +3898,7 @@ class Scene:
                     # re-hits the entry surface every step inside the medium.
                     if ti.abs(d) < 0.001:
                         hit_id = last_obj_id
+                        d_hit  = d
                         # Grid-only hit (no analytic objects touched this step) —
                         # resolve obj_id from a one-shot BVH query so material
                         # fetch and normals pick the right object.
@@ -3869,7 +3917,11 @@ class Scene:
                     break
 
                 p   = ro + rd * d_total
-                n   = self.get_normal_optimized(p, hit_id)
+                # Forward-diff normal: reuses d_hit from the sphere-trace exit
+                # (3 SDF evals instead of 4 for the symmetric tetra).  Safe
+                # because at the hit the hit object's SDF equals the scene
+                # minimum SDF, which is what d_hit captured.
+                n   = self.get_normal_forward_diff(p, hit_id, d_hit)
                 mat = self.get_object_material(hit_id, p)
 
                 # Self-emission
@@ -3997,17 +4049,24 @@ class Scene:
                         if not entering:
                             throughput *= mat.color
                 elif mat.metallic > 0.5:
-                    # Metal: GGX-roughness-perturbed mirror reflection.
-                    # For conductors (metals), the colour IS the wavelength-dependent
-                    # Fresnel reflectance F0.  Weighting by fresnel_schlick(cos_i, F0)
-                    # rather than raw albedo correctly models the grazing-angle boost
-                    # and prevents over-brightening at normal incidence.
+                    # Metal: linear-roughness blend between mirror reflection
+                    # and cosine-weighted hemisphere scatter.
+                    #
+                    # For conductors (metals) the colour IS the wavelength-
+                    # dependent Fresnel reflectance F0, so throughput uses
+                    # fresnel_schlick(cos_i, mat.color) rather than raw albedo.
+                    #
+                    # Prior versions used `(rd_r + perturb * roughness²).normalized()`
+                    # which gave α ≈ 0.04 at roughness 0.2 — a near-chrome scatter
+                    # that made every metal look like a polished mirror.  Linear
+                    # α (0 → mirror, 1 → Lambertian) is perceptually uniform and
+                    # makes mid-roughness metals actually look matte.
                     cos_i   = ti.max(n.dot(-rd), 0.0)
                     F       = self.fresnel_schlick(cos_i, mat.color)
                     rd_r    = self.reflect(rd, n)
-                    alpha   = mat.roughness * mat.roughness  # perceptual → linear
+                    alpha   = mat.roughness
                     perturb = self._random_cosine_hemisphere(n)
-                    rd      = (rd_r + perturb * alpha).normalized()
+                    rd      = ((1.0 - alpha) * rd_r + alpha * perturb).normalized()
                     ro      = p + n * 0.005
                     throughput *= F
                 else:

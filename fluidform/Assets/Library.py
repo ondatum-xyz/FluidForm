@@ -107,11 +107,13 @@ class MaterialsLibrary:
 
     @property
     def copper(self):
+        # Patinated, aged copper — desaturated from the rosy chrome preset and
+        # noticeably rough so it reads as "dull metal" rather than mirror.
         return Material(
-            color=ti.Vector([0.96, 0.55, 0.35]), # Rich Orange
+            color=ti.Vector([0.78, 0.50, 0.36]),
             alpha=1.0,
             metallic=1.0,
-            roughness=0.2,
+            roughness=0.55,
             ior=1.45
         )
 
@@ -121,7 +123,7 @@ class MaterialsLibrary:
             color=ti.Vector([0.75, 0.75, 0.75]),
             alpha=1.0,
             metallic=1.0,
-            roughness=0.3,
+            roughness=0.22,
             ior=1.45
         )
 
@@ -131,7 +133,7 @@ class MaterialsLibrary:
             color=ti.Vector([0.85, 0.85, 0.88]),
             alpha=1.0,
             metallic=1.0,
-            roughness=0.1,
+            roughness=0.12,
             ior=1.45
         )
 
@@ -141,47 +143,38 @@ class MaterialsLibrary:
             color=ti.Vector([0.05, 0.05, 0.05]),
             alpha=1.0,
             metallic=0.9,
-            roughness=0.4,
+            roughness=0.35,
             ior=1.45
         )
 
     @property
     def gold(self):
         return Material(
-            color=ti.Vector([1.0, 0.78, 0.34]), # Gold
+            color=ti.Vector([1.0, 0.78, 0.34]),
             alpha=1.0,
             metallic=1.0,
-            roughness=0.2,
+            roughness=0.22,
             ior=1.45
         )
-    
-    @property
-    def copper(self):
-        return Material(
-            color=ti.Vector([0.95, 0.64, 0.54]), # Copper
-            alpha=1.0,
-            metallic=1.0,
-            roughness=0.2,
-            ior=1.45
-        )
-    
+
     @property
     def aluminum(self):
         return Material(
-            color=ti.Vector([0.8, 0.82, 0.85]), # Light grey-silver
+            color=ti.Vector([0.8, 0.82, 0.85]),
             alpha=1.0,
             metallic=1.0,
-            roughness=0.3,
+            roughness=0.28,
             ior=1.45
         )
-    
+
     @property
     def bronze(self):
+        # Aged bronze — noticeably matte.
         return Material(
-            color=ti.Vector([0.8, 0.5, 0.2]), # Bronze
+            color=ti.Vector([0.72, 0.48, 0.22]),
             alpha=1.0,
             metallic=1.0,
-            roughness=0.25,
+            roughness=0.50,
             ior=1.45
         )
 

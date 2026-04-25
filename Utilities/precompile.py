@@ -75,7 +75,7 @@ def main() -> int:
     # -----------------------------------------------------------------------
     renderer.sync_uniforms()
     cam = renderer.camera
-    print("[FluidForm] Compiling Ray Trace Kernel (4/4)…", flush=True)
+    print("[FluidForm] (4/4) Ray Trace      compiling…", flush=True)
     t4 = time.time()
     # Pass plain Python ints — Taichi auto-converts to ti.i32 at the kernel
     # boundary.  ti.i32(0) is a type cast, illegal outside @ti.kernel/@ti.func.
@@ -84,11 +84,10 @@ def main() -> int:
     renderer._rt_clear()
     renderer._rt_compiled = True
     t4_elapsed = time.time() - t4
-    print(f"[FluidForm] Ray Trace ready  ({t4_elapsed:.1f}s)", flush=True)
+    print(f"[FluidForm] (4/4) Ray Trace      ready ({t4_elapsed:.1f}s)", flush=True)
 
     t_total = time.time() - t_start
-    print(f"[FluidForm] All kernels compiled in {t_total:.1f}s total.")
-    print("[FluidForm] Cache is warm — future runs will start instantly.")
+    print(f"[FluidForm] All 4 kernels compiled in {t_total:.1f}s — cache is warm, future runs will start instantly.")
 
     # Let the process exit cleanly so Taichi flushes the cache to disk.
     return 0

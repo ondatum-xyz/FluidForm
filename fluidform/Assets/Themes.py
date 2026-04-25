@@ -104,9 +104,16 @@ themes = {
         "wf_edge_color": [0.15, 0.12, 0.10],
         "wf_base_color": [0.78, 0.74, 0.70],
         "lights": [
-            {'pos': [0.5, 0.8, 0.5], 'color': [1.0, 0.9, 0.8], 'intensity': 3.5, 'type': 'directional'},
-            {'pos': [-30.0, 50.0, 30.0], 'color': [1.0, 0.95, 0.9], 'intensity': 2500.0},
-            {'pos': [0.0, 100.0, -50.0], 'color': [0.9, 0.9, 1.0], 'intensity': 2500.0}
+            # Warm directional key — slightly softer than the prior 3.5 so the
+            # softer matte metals don't blow out under midday-sun intensity.
+            {'pos': [0.5, 0.8, 0.5], 'color': [1.0, 0.9, 0.8], 'intensity': 3.0, 'type': 'directional'},
+            # Cool-leaning fill — introduces warm/cool contrast so forms model
+            # properly against the warm parchment background.  Prior fill was
+            # warm-on-warm, which flattened shapes.
+            {'pos': [-30.0, 50.0, 30.0], 'color': [0.85, 0.9, 1.0], 'intensity': 1800.0},
+            # Cool rim from behind — boosted to give metals a crisp silhouette
+            # now that their body highlights are dimmer under the new BSDF.
+            {'pos': [0.0, 100.0, -50.0], 'color': [0.85, 0.9, 1.0], 'intensity': 2800.0}
         ]
     }
 }

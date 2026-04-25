@@ -38,9 +38,9 @@ box_3 = box_3.subtraction(box_1) # Subtract box_1 from box_3
 box_3 = box_3.subtraction(box_2) # Subtract box_2 from box_3
 
 # Surface roughening
-box_1 = box_1.surface_roughen(scale=0.1, magnitude=0.1, octaves=3)
-box_2 = box_2.surface_roughen(scale=0.1, magnitude=0.1, octaves=3)
-box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=3)
+# box_1 = box_1.surface_roughen(scale=0.1, magnitude=0.1, octaves=3)
+# box_2 = box_2.surface_roughen(scale=0.1, magnitude=0.1, octaves=3)
+# box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=3)
 
 # Add fluid points
 # TODO: Implement fluid point generation within the void spaces of the lattice structures
@@ -50,9 +50,14 @@ renderer = Scene(name="Implicit Engine",
                  res=(1280, 720),
                  camera=None,
                  build_volume=rectangular_chamber,
-                 theme="Classic", 
+                 theme="Classic",
                  show_controls=True,
                  objects=[box_1, box_2, box_3])
+
+# Default to physically-based Ray Trace mode so metallic / roughness on copper,
+# bronze, etc. actually drive the look.  Standard mode is cel-shading and
+# ignores PBR material parameters — switch to it via the controls UI.
+renderer.rt_enabled = True
 
 # Boilerplate for the execution loop
 # --- Setup ---
