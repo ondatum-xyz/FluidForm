@@ -38,6 +38,30 @@ _TYPE_ID_MAP = {
     'FluidSystem': 32,
 }
 
+
+def _compute_scene_type_info(objects):
+    """Derive evaluate_primitive's compile-time gating info from an object list.
+
+    Returns (used_type_ids, has_csg). used_type_ids always includes the
+    staple primitives {0, 1, 2} (Box/Sphere/Cylinder) so a scene can gain one
+    for debugging without invalidating the kernel cache. Shared by
+    Scene.__init__ and Scene.replace_objects so the two stay in lock-step.
+    """
+    used_ids = {0, 1, 2}
+    has_csg = False
+    for o in objects:
+        tid = _TYPE_ID_MAP.get(o.__class__.__name__)
+        if tid is not None:
+            used_ids.add(tid)
+        aux = getattr(o, 'csg_other', None)
+        if aux is not None:
+            aux_tid = _TYPE_ID_MAP.get(aux.__class__.__name__)
+            if aux_tid is not None:
+                used_ids.add(aux_tid)
+        if getattr(o, 'csg_type', 0) != 0:
+            has_csg = True
+    return frozenset(used_ids), has_csg
+
 ObjectData = ti.types.struct(
     type_id=ti.i32,
     center=ti.math.vec3,
@@ -384,24 +408,7 @@ class Scene:
         # handful of primitive types.  Trade-off: changing scene composition
         # (new type, adding CSG, adding active slices) invalidates the offline
         # kernel cache and triggers a recompile.
-        used_ids = set()
-        has_csg = False
-        for o in self.objects:
-            tid = _TYPE_ID_MAP.get(o.__class__.__name__)
-            if tid is not None:
-                used_ids.add(tid)
-            aux = getattr(o, 'csg_other', None)
-            if aux is not None:
-                aux_tid = _TYPE_ID_MAP.get(aux.__class__.__name__)
-                if aux_tid is not None:
-                    used_ids.add(aux_tid)
-            if getattr(o, 'csg_type', 0) != 0:
-                has_csg = True
-        # Always keep the staple primitives compiled — cheap, and lets users
-        # add a Box/Sphere/Cylinder for debugging without invalidating cache.
-        used_ids.update({0, 1, 2})
-        self.used_type_ids = frozenset(used_ids)
-        self.has_csg = has_csg
+        self.used_type_ids, self.has_csg = _compute_scene_type_info(self.objects)
         # Slicing is a runtime UI feature so we leave it always-compiled by
         # default.  Set Scene(..., enable_slicing=False) for a pure-geometry
         # scene to drop the apply_slicing() body.
@@ -1346,22 +1353,12 @@ class Scene:
         and the BVH rebuild.  If a new primitive type appears the next render
         kernel call will recompile (used_type_ids is a ti.static frozenset).
         """
-        new_ids = {0, 1, 2}
-        for o in new_objects:
-            tid = _TYPE_ID_MAP.get(o.__class__.__name__)
-            if tid is not None:
-                new_ids.add(tid)
-            aux = getattr(o, 'csg_other', None)
-            if aux is not None:
-                aux_tid = _TYPE_ID_MAP.get(aux.__class__.__name__)
-                if aux_tid is not None:
-                    new_ids.add(aux_tid)
-        new_ids = frozenset(new_ids)
+        new_ids, has_csg = _compute_scene_type_info(new_objects)
         if new_ids != self.used_type_ids:
             print(f"[FluidForm] used_type_ids changed {sorted(self.used_type_ids)} → "
                   f"{sorted(new_ids)} — kernels will recompile.", flush=True)
             self.used_type_ids = new_ids
-        self.has_csg = any(getattr(o, 'csg_type', 0) != 0 for o in new_objects)
+        self.has_csg = has_csg
         self.objects = list(new_objects)
         self.point_clouds = [o for o in self.objects if isinstance(o, PointCloud)]
         self.fluid_systems = [o for o in self.objects if isinstance(o, FluidSystem)]
@@ -3266,6 +3263,58 @@ class Scene:
         return t_min, t_max
 
     @ti.func
+    def _primary_ray_dir(self, cam_pos, cam_target, i, j):
+        """Camera-space primary ray direction through pixel (i, j).
+
+        Shared by every one-ray-per-pixel kernel shot from the pinhole
+        camera (motion-preview RT, god-rays sky mask, ...) so the projection
+        math — including the 1.5x FOV constant — stays in one place.
+        """
+        uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
+                            (j - 0.5 * self.res[1]) / self.res[1]])
+        fwd   = (cam_target - cam_pos).normalized()
+        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
+        up_v  = right.cross(fwd)
+        return (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
+
+    @ti.func
+    def _trace_primary_hit(self, ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid):
+        """128-step sphere trace from the scene AABB entry to the first surface.
+
+        Returns (hit_id, d_total, d_hit); hit_id == -1 means the ray escaped
+        to the background. Used by the cheap motion-preview kernel and the
+        god-rays sky mask — both want only a primary hit/miss and don't need
+        the full bounce/shading logic of render_raytrace_sample.
+        """
+        t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
+        d_total = ti.max(t_enter, 0.005)
+
+        hit_id      = -1
+        last_obj_id = -1
+        d_hit       = 0.0
+        for step in range(128):
+            p_t = ro + rd * d_total
+            d = 1e10
+            if use_grid == 1:
+                d = self.sample_sdf_grid(p_t)
+            if has_analytic == 1 or use_grid == 0:
+                d_a, obj_a = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
+                if d_a < d:
+                    d = d_a
+                    last_obj_id = obj_a
+            d = self.apply_slicing(d, p_t)
+            if ti.abs(d) < 0.001:
+                hit_id = last_obj_id
+                d_hit  = d
+                if hit_id == -1:
+                    _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
+                break
+            d_total += ti.max(ti.abs(d), 0.001)
+            if d_total > 5000.0:
+                break
+        return hit_id, d_total, d_hit
+
+    @ti.func
     def get_scene_bounds(self, has_bv, bv_center, bv_bounds):
         mn = ti.Vector([1e10, 1e10, 1e10])
         mx = ti.Vector([-1e10, -1e10, -1e10])
@@ -4593,40 +4642,11 @@ class Scene:
             # writes a single sample per frame and overwrites — random jitter
             # would just flicker pixel-to-pixel between frames since there's
             # no temporal accumulation to average it out.
-            uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
-                                (j - 0.5 * self.res[1]) / self.res[1]])
-            ro    = cam_pos
-            fwd   = (cam_target - ro).normalized()
-            right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-            up_v  = right.cross(fwd)
-            rd    = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
+            ro = cam_pos
+            rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
 
-            t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
-            d_total = ti.max(t_enter, 0.005)
-
-            hit_id      = -1
-            last_obj_id = -1
-            d_hit       = 0.0
-            for step in range(128):
-                p_t = ro + rd * d_total
-                d = 1e10
-                if use_grid == 1:
-                    d = self.sample_sdf_grid(p_t)
-                if has_analytic == 1 or use_grid == 0:
-                    d_a, obj_a = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
-                    if d_a < d:
-                        d = d_a
-                        last_obj_id = obj_a
-                d = self.apply_slicing(d, p_t)
-                if ti.abs(d) < 0.001:
-                    hit_id = last_obj_id
-                    d_hit  = d
-                    if hit_id == -1:
-                        _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
-                    break
-                d_total += ti.max(ti.abs(d), 0.001)
-                if d_total > 5000.0:
-                    break
+            hit_id, d_total, d_hit = self._trace_primary_hit(
+                ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid)
 
             color = ti.Vector([0.0, 0.0, 0.0])
             if hit_id == -1:
@@ -4839,33 +4859,10 @@ class Scene:
         scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
 
         for i, j in self.sky_mask:
-            uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
-                                (j - 0.5 * self.res[1]) / self.res[1]])
-            fwd   = (cam_target - cam_pos).normalized()
-            right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-            up_v  = right.cross(fwd)
-            rd    = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
-
-            t_enter, _ = self.intersect_aabb(cam_pos, rd, scene_mn, scene_mx)
-            d_total = ti.max(t_enter, 0.005)
-            hit = 0
-            for step in range(128):
-                p = cam_pos + rd * d_total
-                d = 1e10
-                if use_grid == 1:
-                    d = self.sample_sdf_grid(p)
-                if has_analytic == 1 or use_grid == 0:
-                    d_a, _ = self.scene_sdf_with_id_bvh(p, show_refs, d_total)
-                    if d_a < d:
-                        d = d_a
-                d = self.apply_slicing(d, p)
-                if ti.abs(d) < 0.001:
-                    hit = 1
-                    break
-                d_total += ti.max(ti.abs(d), 0.001)
-                if d_total > 5000.0:
-                    break
-            self.sky_mask[i, j] = 1.0 - float(hit)
+            rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
+            hit_id, _, _ = self._trace_primary_hit(
+                cam_pos, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid)
+            self.sky_mask[i, j] = 1.0 if hit_id == -1 else 0.0
 
     @ti.kernel
     def _apply_god_rays(self, cam_pos: ti.types.vector(3, ti.f32),

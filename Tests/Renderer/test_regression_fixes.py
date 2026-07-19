@@ -135,7 +135,7 @@ def _run_rt(scene: Scene, n: int = 5) -> np.ndarray:
     scene._rt_frame_count = 0
     scene.sync_uniforms()
     for idx in range(n):
-        scene.render_raytrace_sample(_cp(), _ct(), scene._rt_frame_count, 1)
+        scene.render_raytrace_sample(_cp(), _ct(), scene._rt_frame_count, 1, scene.rt_max_bounces)
         scene._rt_frame_count += 1
     scene._rt_tonemap()
     return scene.pixels_accum.to_numpy()
@@ -356,7 +356,7 @@ def test_rt_compiled_flag_lifecycle():
 
     # First RT sample triggers JIT compile — _rt_compiled should become True
     scene._rt_clear()
-    scene.render_raytrace_sample(_cp(), _ct(), 0, 1)
+    scene.render_raytrace_sample(_cp(), _ct(), 0, 1, scene.rt_max_bounces)
     scene._rt_compiled = True    # simulate what render() would set
     _assert(scene._rt_compiled,
             "_rt_compiled=True after first render_raytrace_sample")

@@ -136,7 +136,7 @@ def _render_rt(scene: Scene, n: int,
     for idx in range(n):
         scene.render_visibility(cp, ct, 1, int(u.has_bv),
                                 u.bv_center, u.bv_bounds, 1, 0, 1)
-        scene.render_raytrace_sample(cp, ct, scene._rt_frame_count, 1)
+        scene.render_raytrace_sample(cp, ct, scene._rt_frame_count, 1, scene.rt_max_bounces)
         scene._rt_frame_count += 1
     scene._rt_tonemap()
     return scene.pixels_accum.to_numpy()
