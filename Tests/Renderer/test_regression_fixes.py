@@ -88,7 +88,7 @@ CAM_TARGET = (0.0, 0.0,   0.0)
 BG_DARK  = [0.02, 0.02, 0.04]
 BG_LIGHT = [0.85, 0.85, 0.90]
 
-from fluidform.SceneObjects import BuildVolume   # noqa: E402
+from fluidform.SceneRenderer import BuildVolume   # noqa: E402
 
 
 def _mat(**kw):
