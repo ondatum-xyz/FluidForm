@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 """
-bench_risc_voxel_path.py — RISC Phase 2 & 9 benchmark: voxel grid path.
+bench_risc_voxel_path.py — RISC Phase 2 benchmark: voxel grid path.
 
-Measures rendering time and memory efficiency for the SDF bake pipeline.
-Verifies grid auto-enable logic, invalidation, and (Phase 9) narrow-band
-sparse activation.
+Measures rendering time and memory footprint for the SDF bake pipeline, and
+verifies grid auto-enable / invalidation logic.
+
+Note on Phase 9: a narrow-band sparse `sdf_grid` (`ti.root.pointer` block
+layout, `sdf_coarse`/`_narrow_band_world`/`_BLOCK_SIZE`) was implemented in
+`29fc373` and reverted in `a1a52f8` because `ti.root.pointer` SNodes aren't
+supported on Metal or CPU Taichi backends, which are real deployment targets
+here. `sdf_grid` is a plain dense `ti.field(f32, shape=(256,256,256))` today.
+The Phase-9-specific tests that referenced the removed sparse attributes have
+been dropped from this file; see `Docs/ROADMAP.md` Phase 18 for the status
+correction and Phase 17 for baseline timing recorded against the dense grid.
 
 Usage:
     python Tests/bench_risc_voxel_path.py
@@ -42,18 +50,28 @@ def test_auto_enable_all_bakeable():
     print("  PASS")
 
 
-def test_auto_disable_with_non_bakeable():
-    """Scene with non-bakeable object should disable the voxel grid."""
-    print("\n[test_auto_disable_with_non_bakeable]")
+def test_dual_path_with_non_bakeable():
+    """Scene mixing a bakeable object with a non-bakeable one should run both
+    the grid AND the analytic BVH fallback, not disable the grid.
+
+    `sync_objects_to_gpu` (SceneRenderer.py:1611-1619) auto-enables
+    `use_sdf_cache` whenever the scene has *at least one* bakeable object
+    (here, the Box) — it does not require *all* objects to be bakeable.
+    `has_analytic_layer` separately tells render kernels to also consult the
+    BVH for the non-bakeable RefPlane. This dual-path design is what Phase 19
+    in Docs/ROADMAP.md targets: kernels currently pay for both the grid
+    sample and a full exact BVH query wherever has_analytic_layer is set.
+    """
+    print("\n[test_dual_path_with_non_bakeable]")
     from fluidform.References import RefPlane
     b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
     ref = RefPlane()
     scene = Scene(objects=[b, ref], headless=True, res=(64, 64))
 
-    assert scene.use_sdf_cache[None] == 0, \
-        f"Expected use_sdf_cache=0 with RefPlane, got {scene.use_sdf_cache[None]}"
+    assert scene.use_sdf_cache[None] == 1, \
+        f"Expected use_sdf_cache=1 (Box is bakeable), got {scene.use_sdf_cache[None]}"
     assert scene.has_analytic_layer[None] == 1, \
-        f"Expected has_analytic_layer=1, got {scene.has_analytic_layer[None]}"
+        f"Expected has_analytic_layer=1 (RefPlane is not bakeable), got {scene.has_analytic_layer[None]}"
     print("  PASS")
 
 
@@ -78,36 +96,37 @@ def test_grid_invalidation():
 
 
 def test_grid_resolution():
-    """Addressable grid should be 256³ (Phase 2 upgrade from 128³)."""
+    """Grid should be a dense 256³ field (Phase 2 upgrade from 128³)."""
     print("\n[test_grid_resolution]")
     b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
     scene = Scene(objects=[b], headless=True, res=(64, 64))
 
-    # Phase 9: sdf_grid is now sparse — use scene.grid_res for addressable size.
     assert scene.grid_res == (256, 256, 256), \
         f"Expected 256³ addressable grid, got {scene.grid_res}"
-    # sdf_coarse should be 32³ (grid_res[0] // _BLOCK_SIZE)
-    n_blocks = scene.grid_res[0] // scene._BLOCK_SIZE
-    assert scene.sdf_coarse.shape == (n_blocks, n_blocks, n_blocks), \
-        f"Expected ({n_blocks}³) coarse grid, got {scene.sdf_coarse.shape}"
+    assert scene.sdf_grid.shape == scene.grid_res, \
+        f"Expected sdf_grid.shape == grid_res, got {scene.sdf_grid.shape}"
     print("  PASS")
 
 
 def test_lattice_bakeable_threshold():
     """Coarse TPMS should be bakeable; fine TPMS should not."""
     print("\n[test_lattice_bakeable_threshold]")
+    # BAKEABLE_MIN_PERIOD raised 2mm -> 4mm in Infills.py (Phase 10: a 4mm
+    # lattice still contributes >= 2mm of detail at LOD's default 0.5 factor,
+    # above the 256^3 grid's voxel size). Boundary case below must match the
+    # current threshold, not the pre-Phase-10 value.
     g_coarse = Gyroid(period=5.0, thickness=0.3)
     g_fine = Gyroid(period=1.0, thickness=0.1)
-    g_edge = Gyroid(period=2.0, thickness=0.2)
+    g_edge = Gyroid(period=4.0, thickness=0.2)
 
     assert g_coarse.bakeable, "Gyroid(5mm) should be bakeable"
     assert not g_fine.bakeable, "Gyroid(1mm) should NOT be bakeable"
-    assert g_edge.bakeable, "Gyroid(2mm) should be bakeable (boundary)"
+    assert g_edge.bakeable, "Gyroid(4mm) should be bakeable (boundary)"
     print("  PASS")
 
 
 def bench_bake_time():
-    """Benchmark: time to bake a multi-primitive scene (Phase 9 two-pass)."""
+    """Benchmark: time to bake a multi-primitive scene (dense 256³ pass)."""
     print("\n[bench_bake_time]")
     objects = [
         Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([10, 10, 10])),
@@ -119,67 +138,25 @@ def bench_bake_time():
     # Warm up BVH
     scene._build_bvh()
 
-    # Bench bake (Phase 9: coarse pass + narrow-band pass)
     t0 = time.perf_counter()
     scene.bake_sdf_grid()
     ti.sync()
     t1 = time.perf_counter()
     bake_ms = (t1 - t0) * 1000
 
-    print(f"  Bake time (256³ sparse, 3 objects): {bake_ms:.1f} ms")
+    print(f"  Bake time (256³ dense, 3 objects): {bake_ms:.1f} ms")
     # Sanity: bake should complete in under 30s on any GPU
     assert bake_ms < 30000, f"Bake took too long: {bake_ms:.1f} ms"
     print("  PASS")
 
 
-# ── Phase 9 tests ─────────────────────────────────────────────────────────────
+def test_sdf_scratch_prealloc():
+    """sdf_scratch should be pre-allocated at grid_res, not per-call.
 
-def test_phase9_coarse_populated():
-    """After bake, sdf_coarse should have non-trivial values (not all zero)."""
-    print("\n[test_phase9_coarse_populated]")
-    s = Sphere(center=ti.Vector([0, 0, 0]), radius=8.0)
-    scene = Scene(objects=[s], headless=True, res=(64, 64))
-    scene._ensure_grid_clean()
-
-    # Read coarse grid back to CPU
-    coarse_np = scene.sdf_coarse.to_numpy()
-    n_nonzero = int((coarse_np != 0.0).sum())
-    total = coarse_np.size
-    print(f"  Non-zero coarse cells: {n_nonzero}/{total} "
-          f"({100.0*n_nonzero/total:.1f}%)")
-    assert n_nonzero > 0, "sdf_coarse is all zeros — coarse pass did not run"
-    print("  PASS")
-
-
-def test_phase9_sparse_activation_ratio():
-    """Narrow-band sparse bake should activate far fewer than 100% of blocks.
-
-    For a sphere occupying ~1/3 of the build volume, expect ≤70% block activation
-    (narrow-band vs dense).  Typical result is 5–30% for simple geometry.
+    Guards against the memory leak this fixed: gaussian()/mean()/median()
+    used to allocate a fresh `ti.field(shape=grid_res)` on every call.
     """
-    print("\n[test_phase9_sparse_activation_ratio]")
-    s = Sphere(center=ti.Vector([0, 0, 0]), radius=10.0)
-    scene = Scene(objects=[s], headless=True, res=(64, 64))
-    scene._ensure_grid_clean()
-
-    # Count active blocks by checking sdf_coarse values against narrow band
-    coarse_np = scene.sdf_coarse.to_numpy()
-    narrow = scene._narrow_band_world
-    n_blocks_total = coarse_np.size
-    n_active = int((abs(coarse_np) < narrow).sum())
-    ratio = n_active / n_blocks_total
-    print(f"  Active blocks: {n_active}/{n_blocks_total} ({100.0*ratio:.1f}%)")
-    print(f"  Narrow band: {narrow:.2f} mm")
-    # Should not activate everything (dense would be 100%)
-    assert ratio < 1.0, "All blocks activated — sparse bake not working"
-    # Should activate something near the surface
-    assert n_active > 0, "No blocks activated — narrow band too narrow"
-    print("  PASS")
-
-
-def test_phase9_sdf_scratch_prealloc():
-    """sdf_scratch should be pre-allocated at 256³, not per-call."""
-    print("\n[test_phase9_sdf_scratch_prealloc]")
+    print("\n[test_sdf_scratch_prealloc]")
     b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
     scene = Scene(objects=[b], headless=True, res=(64, 64))
     assert hasattr(scene, 'sdf_scratch'), "scene.sdf_scratch not found"
@@ -188,60 +165,48 @@ def test_phase9_sdf_scratch_prealloc():
     print(f"  sdf_scratch shape: {scene.sdf_scratch.shape}  PASS")
 
 
-def bench_phase9_memory_estimate():
-    """Estimate and report sparse vs dense memory usage after bake."""
-    print("\n[bench_phase9_memory_estimate]")
-    objects = [
-        Sphere(center=ti.Vector([0, 0, 0]), radius=10.0),
-    ]
+def bench_grid_memory_footprint():
+    """Report the dense grid's actual memory footprint.
+
+    Informational — also catches an accidental resolution change, since
+    dense_bytes is a hard invariant of grid_res today (no sparse layout to
+    reduce it; see the module docstring for why).
+    """
+    print("\n[bench_grid_memory_footprint]")
+    objects = [Sphere(center=ti.Vector([0, 0, 0]), radius=10.0)]
     scene = Scene(objects=objects, headless=True, res=(128, 128))
     scene._ensure_grid_clean()
 
-    coarse_np = scene.sdf_coarse.to_numpy()
-    narrow = scene._narrow_band_world
-    n_active_blocks = int((abs(coarse_np) < narrow).sum())
-    block_size = scene._BLOCK_SIZE
+    n = scene.grid_res[0]
+    dense_bytes = (n ** 3) * 4          # sdf_grid: f32
+    scratch_bytes = (n ** 3) * 4        # sdf_scratch: f32, same shape
+    total_bytes = dense_bytes + scratch_bytes
 
-    # Each activated block: 8³ f32 cells = 512 bytes
-    sparse_bytes = n_active_blocks * (block_size ** 3) * 4
-    # sdf_coarse: 32³ × f32
-    n_blocks = scene.grid_res[0] // block_size
-    coarse_bytes = (n_blocks ** 3) * 4
-    # Dense equivalent: 256³ × f32
-    dense_bytes = (scene.grid_res[0] ** 3) * 4
-
-    total_bytes = sparse_bytes + coarse_bytes
-    reduction = 100.0 * (1.0 - total_bytes / dense_bytes)
-
-    print(f"  Dense grid:         {dense_bytes / 1e6:.1f} MB")
-    print(f"  Sparse fine cells:  {sparse_bytes / 1e6:.2f} MB  "
-          f"({n_active_blocks} active blocks)")
-    print(f"  Coarse grid:        {coarse_bytes / 1e6:.2f} MB")
-    print(f"  Total sparse:       {total_bytes / 1e6:.2f} MB  "
-          f"({reduction:.1f}% reduction)")
-    assert total_bytes < dense_bytes, "Sparse should use less memory than dense"
+    print(f"  sdf_grid:     {dense_bytes / 1e6:.1f} MB  ({n}³ f32)")
+    print(f"  sdf_scratch:  {scratch_bytes / 1e6:.1f} MB  ({n}³ f32)")
+    print(f"  Total:        {total_bytes / 1e6:.1f} MB")
+    assert dense_bytes == 256**3 * 4, \
+        f"Expected 256³ f32 grid (64MB), got {n}³ ({dense_bytes/1e6:.1f}MB) — grid_res changed?"
     print("  PASS")
 
 
 if __name__ == "__main__":
     print("=" * 60)
-    print("RISC Phase 2 & 9 — Voxel Path Benchmark & Validation")
+    print("RISC Phase 2 — Voxel Path Benchmark & Validation")
     print("=" * 60)
 
     test_auto_enable_all_bakeable()
-    test_auto_disable_with_non_bakeable()
+    test_dual_path_with_non_bakeable()
     test_grid_invalidation()
     test_grid_resolution()
     test_lattice_bakeable_threshold()
     bench_bake_time()
 
     print()
-    print("── Phase 9: Narrow-Band Sparse Grid ─────────────────────────")
-    test_phase9_coarse_populated()
-    test_phase9_sparse_activation_ratio()
-    test_phase9_sdf_scratch_prealloc()
-    bench_phase9_memory_estimate()
+    print("── Grid storage invariants ──────────────────────────────────")
+    test_sdf_scratch_prealloc()
+    bench_grid_memory_footprint()
 
     print("\n" + "=" * 60)
-    print("All Phase 2 & 9 tests passed.")
+    print("All Phase 2 tests passed.")
     print("=" * 60)
