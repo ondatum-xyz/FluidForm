@@ -119,6 +119,17 @@ class ControlsWindow:
             if new_cache:
                 r.bake_sdf_grid()
                 
+        # Skylight (diffuse ambient fill)
+        gui.text("Skylight")
+        sky_on = bool(r.skylight_enabled[None])
+        new_sky = gui.checkbox("Skylight Enabled", sky_on)
+        if new_sky != sky_on:
+            r.skylight_enabled[None] = int(new_sky)
+        if new_sky:
+            r.skylight_intensity[None] = gui.slider_float(
+                "Skylight Intensity",
+                float(r.skylight_intensity[None]), 0.0, 2.0)
+
         # Phase 10: Adaptive LOD
         gui.text("Lattice LOD")
         lod_on = bool(r.lod_enabled[None])

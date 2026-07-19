@@ -30,8 +30,9 @@ class MarchingCubes:
             bounds_min = c - b
             bounds_max = c + b
         elif hasattr(scene, 'grid_bounds_min'):
-            bounds_min = scene.grid_bounds_min.to_numpy()
-            bounds_max = scene.grid_bounds_max.to_numpy()
+            # grid_bounds are now ti.Vector.field(shape=()) — index with [None]
+            bounds_min = scene.grid_bounds_min[None].to_numpy()
+            bounds_max = scene.grid_bounds_max[None].to_numpy()
 
         # Sample scene SDF into a temporary Taichi field
         temp_grid = ti.field(dtype=ti.f32, shape=(resolution, resolution, resolution))
