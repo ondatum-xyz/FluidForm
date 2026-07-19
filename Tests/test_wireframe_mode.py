@@ -127,7 +127,7 @@ def _mat(**kw):
 def _make_scene(objects: list,
                 bg: list | None = None,
                 theme: str = "Light") -> Scene:
-    return Scene(
+    scene = Scene(
         name="test_wireframe",
         res=RES,
         objects=objects,
@@ -135,6 +135,15 @@ def _make_scene(objects: list,
         headless=True,
         theme=theme,
     )
+    # These tests call render_visibility() directly and never run the
+    # per-frame _ensure_grid_clean() bake step, so the SDF cache grid stays
+    # all-zero. With the cache left on (Standard mode's default), a scene of
+    # only bakeable primitives skips the analytic fallback entirely and every
+    # pixel false-hits at d=0 on the *first* march step — same degenerate
+    # position/normal for the whole frame. Force the always-correct analytic
+    # path so tests see genuine per-pixel geometry.
+    scene.use_sdf_cache[None] = 0
+    return scene
 
 
 def _run_wireframe(scene: Scene,
