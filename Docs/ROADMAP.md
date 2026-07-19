@@ -399,20 +399,61 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 
 ### Phase 17 — Baseline profiling (prerequisite for everything below) (S)
 
-> **Status: Planned.** Every phase below is a hypothesis, not a measured
-> bottleneck — none of it has been profiled yet. This phase is a gate: run it
-> first and let the numbers reorder or cut the phases that follow.
+> **Status: ✅ Done.** Numbers below measured on the CPU Taichi backend (no
+> GPU available in this environment — Taichi's `adaptive_arch_select` fell
+> back to `x64` after CUDA/Vulkan/OpenGL init all failed). Absolute times
+> don't represent production GPU numbers, but the *relative* deltas between
+> scenarios (extra work scaling with non-bakeable object count, rebuild cost
+> scaling with total object count) hold regardless of backend, since they
+> come from algorithmic differences, not backend-specific constants.
 
-- **[ ] Run and read `Tests/bench_risc_voxel_path.py` and
-  `Tests/test_sphere_tracer_lod.py`** (S)
-  Both already exist and measure bake time, grid resolution behaviour, and
-  LOD render-time overhead. Record current numbers as the baseline before
-  touching anything.
-- **[ ] Per-scene-type timing pass** (S)
-  Time `_bake_dense_pass`, `render_ssao`, and a fluid-present frame
-  (`_build_bvh` cost) independently on a representative analytic scene, a
-  scene with one non-bakeable object, and a fluid scene. Confirms *which*
-  of Phases 18-20 actually matter before investing in them, and by how much.
+- **[x] Run `Tests/bench_risc_voxel_path.py` and `Tests/test_sphere_tracer_lod.py`** (S)
+  **Both are currently broken** and could not produce numbers as-is:
+  - `bench_risc_voxel_path.py`: 5 of ~8 checks raise `AttributeError` —
+    `scene.sdf_coarse`, `scene._narrow_band_world`, `scene._BLOCK_SIZE` were
+    all removed when the sparse grid was reverted (`a1a52f8`), but the Phase 9
+    tests added in `29fc373` were never removed alongside it. Separately,
+    `test_auto_disable_with_non_bakeable` asserts `use_sdf_cache == 0` for a
+    scene containing a `RefPlane` — that was Phase 2's original ("all objects
+    bakeable") semantics; the actual code (`SceneRenderer.py:1611-1619`)
+    intentionally moved to "at least one bakeable object" + `has_analytic_layer`
+    dual-path since, so the test asserts a design the code deliberately left
+    behind rather than a regression.
+  - `test_sphere_tracer_lod.py`: fails immediately with `TaichiSyntaxError` —
+    `evaluate_single_sdf` now requires a `d_total` argument the test's `_probe`
+    helper doesn't pass.
+  - Both are real housekeeping debt (they can't currently gate any future
+    change) but fixing them was out of scope for this profiling pass; a
+    standalone script was used instead to get numbers.
+
+- **[x] Per-scene-type timing pass** (S) — `/tmp/.../profile_phase17.py`,
+  5-8 warm repeats per measurement, first (JIT-compile-inclusive) call
+  discarded:
+
+  | Measurement | Result |
+  |---|---|
+  | Bake time, 3 primitives | 199 ms |
+  | Bake time, 20 primitives | 908 ms (scales ~linearly with object count) |
+  | SSAO, all-bakeable scene (166,633 hit px) | 188 ms |
+  | SSAO, + 1 non-bakeable `RefPlane` (166,722 hit px — same workload) | 205 ms (**+9%** from the extra analytic BVH query per AO sample) |
+  | `_build_bvh` rebuild, 2 objects | 1.2 ms |
+  | `_build_bvh` rebuild, 10 objects | 6.4 ms |
+  | `_build_bvh` rebuild, 50 objects | 31.3 ms |
+  | `_build_bvh` rebuild, 200 objects | 122 ms |
+
+  **This reorders the plan.** `_build_bvh` cost scales ~linearly with total
+  object count (it's a pure-Python recursive sort/split, not GPU work), and
+  `SceneRenderer.py:5131-5137` reruns it unconditionally on *every frame* a
+  `FluidSystem` is present and unpaused — regardless of how many other
+  objects actually moved. At 50 static objects (a plausible print-bed-plus-
+  fixtures scene) that's already 31 ms/frame of pure rebuild overhead against
+  a 33 ms budget for 30 fps, before any rendering happens. **Phase 20 (BVH
+  refit) is the highest-measured-impact change in this plan**, ahead of
+  Phase 19 — promoted below. Phase 19's AO/shadow fallback overhead is real
+  (+9% measured here) but smaller and scoped to scenes with non-bakeable
+  objects; Phase 21's bake-time cost only matters for interactive-editing
+  responsiveness, not the steady-state render loop, so it stays lowest
+  priority of the three.
 
 ---
 
@@ -442,10 +483,11 @@ yet. Revisit only if 512³ becomes an actual requirement.
 
 ### Phase 19 — Drop the redundant analytic BVH query in AO / shadows (S)
 
-> **Status: Planned. Highest expected ROI of this plan** — cheap, localized,
-> and backed by a concrete, already-identified waste rather than a
-> theoretical one. Promote ahead of everything else once Phase 17 confirms
-> it matters for the project's actual scene mix.
+> **Status: Planned.** Phase 17 measured a real **+9%** SSAO cost from this
+> fallback (188 ms → 205 ms, same hit-pixel count, one non-bakeable object
+> added). Real, but scoped to scenes with non-bakeable objects and smaller
+> in absolute terms than Phase 20's finding — implement second, after
+> Phase 20.
 
 `render_ssao` (`SceneRenderer.py:4717-4796`), `calc_soft_shadow_optimized`
 (`SceneRenderer.py:4041-4067`), and `calc_hard_shadow_q0`
@@ -476,7 +518,12 @@ default.
 
 ### Phase 20 — Incremental BVH refit for per-frame fluid scenes (S)
 
-> **Status: Planned.**
+> **Status: Planned. Highest measured impact in this plan** — Phase 17 found
+> `_build_bvh` cost scales ~linearly with total object count (1.2 ms at 2
+> objects → 31.3 ms at 50 → 122 ms at 200), and it reruns unconditionally
+> every frame a `FluidSystem` is present. 31 ms/frame against a 33 ms budget
+> for 30 fps, on a scene with only 50 static objects, before any rendering
+> happens. Implement this first.
 
 `_build_bvh` (`SceneRenderer.py:2044-2105`) is a full Python-side
 O(N log N) rebuild — recursive sort-and-split over every scene object,
@@ -496,9 +543,11 @@ in the scene gets re-sorted and re-split needlessly each frame too.
 
 ### Phase 21 — Coarse-pass bake speedup (backend-agnostic) (M)
 
-> **Status: Planned.** Lower priority than Phases 19-20 — confirm with
-> Phase 17 profiling that bake time (not per-frame render cost) is actually
-> the bottleneck for representative scenes before investing here.
+> **Status: Planned.** Phase 17 confirmed non-trivial bake cost (199 ms at 3
+> primitives, 908 ms at 20, scaling ~linearly with object count) — real, but
+> bake only runs on scene edits, not the per-frame render loop, so it affects
+> interactive-editing responsiveness rather than steady-state frame rate.
+> Lowest priority of Phases 19-21 for that reason.
 
 `_bake_dense_pass` (`SceneRenderer.py:867-878`) runs a full BVH query for
 every one of 256³ = 16.7M cells on every bake, regardless of storage layout.
@@ -628,3 +677,16 @@ See TESTING.md for the full test implementation plan and priority queue.
 - **[x] `Tests/test_export.py`** (M) — MarchingCubes / Voxelizer export tests
 - **[x] CI workflow** (S) — GitHub Actions for pure-Python suites (no GPU needed)
 - **[x] Gyroid ring-artifact regression in `test_sphere_tracer_lod.py`** (S) — Section H
+
+- **[ ] Fix `Tests/bench_risc_voxel_path.py` post sparse-grid revert** (S)
+  Found during Phase 17 profiling: 5 of ~8 checks raise `AttributeError` on
+  `scene.sdf_coarse` / `scene._narrow_band_world` / `scene._BLOCK_SIZE`,
+  removed when the sparse grid was reverted (`a1a52f8`) but never cleaned out
+  of the Phase 9 tests added in `29fc373`. `test_auto_disable_with_non_bakeable`
+  also asserts pre-dual-path semantics the code intentionally moved away from
+  (`SceneRenderer.py:1611-1619`). The suite currently can't gate any future
+  change to the bake path.
+- **[ ] Fix `Tests/test_sphere_tracer_lod.py` `evaluate_single_sdf` call** (S)
+  `_probe()`'s call is missing the `d_total` argument the function has
+  required since Phase 10 — fails immediately with `TaichiSyntaxError` before
+  any of the LOD diagnostic sections run.
