@@ -42,40 +42,14 @@ box_2.material = mat.cyan_glass
 box_3.material = mat.copper
 
 # Boolean operations — exactly one op per object (see comment above).
-box_1 = box_1.intersection(gyroid_sheet) # Intersection with solid sheet
-box_2 = box_2.subtraction(gyroid_sheet) # Subtract the lattice, leaving its voids
-box_3 = box_3.intersection(gyroid_sheet) # Intersection with skeletal lattice
+box_1 = box_1.intersection(gyroid_sheet) 
+box_2 = box_2.intersection(gyroid_sheet) 
+box_3 = box_3.subtraction(gyroid_sheet) 
 
 # Surface roughening
 # box_1 = box_1.surface_roughen(scale=0.1, magnitude=0.1, octaves=3)
 # box_2 = box_2.surface_roughen(scale=0.1, magnitude=0.1, octaves=3)
 # box_3 = box_3.surface_roughen(scale=0.25, magnitude=0.25, octaves=3)
-
-# Add fluid points
-# TODO: Implement fluid point generation within the void spaces of the lattice structures
-
-# Golden Hour's key light points toward (0.7, 0.25, 0.35) (see Themes.py) —
-# the default auto-framed camera (straight down -Z) faces away from it, which
-# would leave the sun and god rays entirely out of frame. This camera instead
-# sits on the opposite side of the scene from the sun (mirroring its X/Z) and
-# looks back across it, so the sun sits high in the background behind the
-# objects (backlit/rim look) instead of behind the camera. Elevation (Y) is
-# picked independently rather than scaled along the sun direction — doing
-# that naively (cam.y = target.y - sun_dir.y * distance) puts the camera
-# below the y=0 build plate at any distance long enough to frame the whole
-# scene, since sun_dir.y is small relative to its X/Z components.
-_sun_dir = (0.7, 0.25, 0.35)
-_sun_mag = math.sqrt(_sun_dir[0]**2 + _sun_dir[2]**2)  # horizontal-only
-_sun_dir_xz = (_sun_dir[0] / _sun_mag, _sun_dir[2] / _sun_mag)
-_cam_target = (0.0, 25.0, 0.0)
-_cam_horiz_dist = 145.0
-_cam_height = 55.0
-hero_camera = Camera(
-    pos=(_cam_target[0] - _sun_dir_xz[0] * _cam_horiz_dist,
-         _cam_height,
-         _cam_target[2] - _sun_dir_xz[1] * _cam_horiz_dist),
-    target=_cam_target,
-)
 
 # Initialize our components
 renderer = Scene(name="Implicit Engine",
@@ -90,11 +64,6 @@ renderer = Scene(name="Implicit Engine",
 # bronze, etc. actually drive the look.  Standard mode is cel-shading and
 # ignores PBR material parameters — switch to it via the controls UI.
 renderer.rt_enabled = True
-
-# Skylight is now theme-owned (see Themes.py "Golden Hour" -> skylight_color/
-# skylight_intensity) — set_theme() applies it automatically, so no explicit
-# override is needed here. Call renderer.set_skylight(...) if a scene needs
-# to deviate from the theme's default.
 
 # Boilerplate for the execution loop
 # --- Setup ---
