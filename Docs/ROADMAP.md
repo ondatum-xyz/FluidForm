@@ -678,15 +678,35 @@ See TESTING.md for the full test implementation plan and priority queue.
 - **[x] CI workflow** (S) — GitHub Actions for pure-Python suites (no GPU needed)
 - **[x] Gyroid ring-artifact regression in `test_sphere_tracer_lod.py`** (S) — Section H
 
-- **[ ] Fix `Tests/bench_risc_voxel_path.py` post sparse-grid revert** (S)
-  Found during Phase 17 profiling: 5 of ~8 checks raise `AttributeError` on
+- **[x] Fix `Tests/bench_risc_voxel_path.py` post sparse-grid revert** (S)
+  Found during Phase 17 profiling: 5 of ~8 checks raised `AttributeError` on
   `scene.sdf_coarse` / `scene._narrow_band_world` / `scene._BLOCK_SIZE`,
   removed when the sparse grid was reverted (`a1a52f8`) but never cleaned out
-  of the Phase 9 tests added in `29fc373`. `test_auto_disable_with_non_bakeable`
-  also asserts pre-dual-path semantics the code intentionally moved away from
-  (`SceneRenderer.py:1611-1619`). The suite currently can't gate any future
-  change to the bake path.
-- **[ ] Fix `Tests/test_sphere_tracer_lod.py` `evaluate_single_sdf` call** (S)
-  `_probe()`'s call is missing the `d_total` argument the function has
-  required since Phase 10 — fails immediately with `TaichiSyntaxError` before
-  any of the LOD diagnostic sections run.
+  of the Phase 9 tests added in `29fc373`. Dropped those, rewrote
+  `test_auto_disable_with_non_bakeable` → `test_dual_path_with_non_bakeable`
+  to match the actual dual-path semantics (`SceneRenderer.py:1611-1619`), and
+  fixed `test_lattice_bakeable_threshold`'s boundary probe (2mm → 4mm,
+  matching Phase 10's `BAKEABLE_MIN_PERIOD` change it never picked up). All
+  checks pass now.
+- **[x] Fix `Tests/test_sphere_tracer_lod.py` `evaluate_single_sdf` call** (S)
+  Fixed the missing `d_total` argument. While fixing, also found and fixed:
+  a missing `_section()` helper (five Phase 10 tests called it, never
+  defined); `from __future__ import annotations` silently breaking Taichi
+  kernel introspection for one locally-scoped `@ti.kernel` with typed args
+  (stringified annotations aren't resolved by Taichi's `extract_arguments`) —
+  removed, not needed on this project's Python 3.10+ baseline; a genuine CSG
+  chain-depth bug in `test_step_exhaustion_rate` reusing the same mutable
+  `Box` across two independent `.intersection()` calls; and a stale
+  `lod_enabled` default assumption (deliberately flipped 1→0 in `7c8cc9d`
+  since the grid-cache path doesn't apply LOD scaling). Full suite passes
+  end-to-end now, verified via `Tests/run_tests.py sphere_tracer_lod`.
+
+> **Note:** while re-running the broader suite to confirm no regressions,
+> 8 other suites (`scene_sdf`, `visibility_pass`, `shading_pass`, `ssao`,
+> `export`, `fluid_export`, `fluid_sdf`, `scene_undo`) failed with the same
+> `from __future__ import annotations` root cause as above — all 31 of the
+> 37 files under `Tests/` carry that import. CI (`.github/workflows/unit-tests.yml`)
+> only runs the 3 pure-Python suites (`undo_stack`, `physics`, `pipe_network`),
+> so none of the GPU/Taichi suites are gated and this had gone unnoticed.
+> Left unfixed here — out of scope for "fix the benchmark harness" — but
+> worth a dedicated pass given the scope (potentially most of the suite).
