@@ -131,7 +131,7 @@ def _run_samples(scene: Scene, n: int, reset: bool = True) -> np.ndarray:
         scene._rt_frame_count = 0
     scene.sync_uniforms()
     for _ in range(n):
-        scene.render_raytrace_sample(_cp(), _ct(), scene._rt_frame_count, 1)
+        scene.render_raytrace_sample(_cp(), _ct(), scene._rt_frame_count, 1, scene.rt_max_bounces)
         scene._rt_frame_count += 1
     scene._rt_tonemap()
     return scene.pixels_accum.to_numpy()
