@@ -44,7 +44,7 @@ box_3.material = mat.copper
 # Boolean operations — exactly one op per object (see comment above).
 box_1 = box_1.intersection(gyroid_sheet) # Intersection with solid sheet
 box_2 = box_2.subtraction(gyroid_sheet) # Subtract the lattice, leaving its voids
-box_3 = box_3.intersection(schwarz_skeletal) # Intersection with skeletal lattice
+box_3 = box_3.intersection(gyroid_sheet) # Intersection with skeletal lattice
 
 # Surface roughening
 # box_1 = box_1.surface_roughen(scale=0.1, magnitude=0.1, octaves=3)
@@ -82,7 +82,7 @@ renderer = Scene(name="Implicit Engine",
                  res=(1280, 720),
                  camera=hero_camera,
                  build_volume=rectangular_chamber,
-                 theme="Golden Hour",
+                 theme="Classic",
                  show_controls=True,
                  objects=[box_1, box_2, box_3])
 
@@ -95,19 +95,6 @@ renderer.rt_enabled = True
 # skylight_intensity) — set_theme() applies it automatically, so no explicit
 # override is needed here. Call renderer.set_skylight(...) if a scene needs
 # to deviate from the theme's default.
-
-# God rays: radial light shafts from Light 0 (the sun), only visible when
-# Light 0 is directional and facing the camera, and only rendered on the
-# still/converging RT path (skipped during camera motion for interactivity).
-# Tuned to a soft accent rather than an overpowering blown-out sky.
-renderer.set_god_rays(
-    color=(1.0, 0.85, 0.6),
-    intensity=0.35,
-    decay=0.96,
-    weight=0.6,
-    num_samples=48,
-    enabled=True,
-)
 
 # Boilerplate for the execution loop
 # --- Setup ---
