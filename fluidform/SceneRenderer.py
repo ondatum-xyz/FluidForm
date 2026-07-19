@@ -4169,11 +4169,6 @@ class Scene:
                         cel = 0.55
                     scene_color = mat.color * cel
 
-                    # Silhouette fade
-                    edge_ndotv = ti.max(n.dot((cam_pos - p).normalized()), 0.0)
-                    edge_alpha = ti.math.clamp(edge_ndotv / 0.1, 0.0, 1.0)
-                    scene_color = bg_color * (1.0 - edge_alpha) + scene_color * edge_alpha
-
             # Apply floor / bbox overlays
             final_color = scene_color
             if has_bv and (show_bbox or show_floor):
@@ -4225,16 +4220,18 @@ class Scene:
                     # without needing a second full visibility pass.
                     behind = self.pixels[i, j]   # opaque pass result (bg or object)
 
-                    # Transmitted colour: what's behind, tinted by glass colour
-                    transmit = behind * mat.color
+                    # Transmitted colour: what's behind, tinted by glass colour.
+                    # mat.alpha drives how strongly the tint is applied — low
+                    # alpha (near-invisible glass) should barely tint `behind`,
+                    # high alpha (near-opaque glass) should tint it fully.
+                    transmit = behind * ((1.0 - mat.alpha) + mat.color * mat.alpha)
 
-                    # Blend: fresnel drives reflective vs transparent
+                    # Blend: fresnel drives reflective vs transparent. transmit
+                    # and the bg reflection term share the same (1-blend)/blend
+                    # weights so energy is conserved at grazing angles instead
+                    # of the surface just going dark.
                     blend = fresnel * 0.8   # cap reflection to keep glass see-through
-                    scene_color = transmit * (1.0 - blend) + bg_color * fresnel * 0.3 + spec_col
-
-                    # Silhouette fade
-                    edge_alpha = ti.math.clamp(ndotv / 0.1, 0.0, 1.0)
-                    scene_color = behind * (1.0 - edge_alpha) + scene_color * edge_alpha
+                    scene_color = transmit * (1.0 - blend) + bg_color * blend + spec_col
 
                     self.pixels[i, j] = scene_color
 
