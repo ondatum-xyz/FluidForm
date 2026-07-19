@@ -119,7 +119,8 @@ def _render_wireframe(scene: Scene,
     ct = ti.Vector(list(cam_target))
     scene.render_visibility(cp, ct, 1, int(u.has_bv),
                             u.bv_center, u.bv_bounds, 1, 0, 1)
-    scene.render_wireframe(cp, ct)
+    scene.render_standard_opaque(cp, ct)
+    scene.render_standard_glass(cp, ct)
     return scene.pixels.to_numpy()
 
 
