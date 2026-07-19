@@ -397,6 +397,159 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   Sample random points on emissive scene objects; apply balance-heuristic
   weight against BSDF PDF to prevent double-counting with the scatter path.
 
+### Phase 17 — SDF tree optimisation: correct Phase 9 drift + portable narrow-band grid (M)
+
+> **Status: Planned.**
+
+**Documentation fix first.** Phase 9 above is marked ✅ Implemented, but commit
+`a1a52f8` ("fix(renderer): restore PBR shading as default, drop sparse grid")
+reverted the `ti.root.pointer` block-sparse layout entirely — `SceneRenderer.py`
+today declares a plain dense `ti.field(f32, shape=(256,256,256))`
+(`SceneRenderer.py:827-834`) with an inline comment explaining why: Taichi's
+`ti.root.pointer` SNodes are not supported on Metal or CPU backends, and those
+are real deployment targets for this project. The Phase 9 section's checkboxes
+should be amended to note the revert and the backend constraint, rather than
+left claiming a state the code no longer has.
+
+- **[ ] Amend Phase 9 status line** (S)
+  Replace "✅ Implemented — April 2026" with a note pointing at `a1a52f8` and
+  the Metal/CPU limitation, so future readers don't plan on top of sparse
+  storage that isn't there.
+
+- **[ ] Backend-conditional sparse grid** (M)
+  Gate the block-sparse layout on `ti.lang.impl.current_cfg().arch` at
+  `Scene.__init__` time: `ti.root.pointer(...).dense(...).place(sdf_grid)` when
+  `arch in (ti.cuda, ti.vulkan)`, dense `ti.field` fallback otherwise (today's
+  behaviour, unconditionally). Reintroduces Phase 9's memory/bake-time win on
+  the backends that actually support it instead of leaving it off the table
+  entirely. `_safe_grid_fetch`'s `ti.is_active` coarse-fallback logic from the
+  reverted `29fc373` commit is a reasonable starting point to resurrect behind
+  the new conditional.
+
+- **[ ] Bake-time-only narrow band (no sparse memory required)** (M)
+  Independent of the above and works on every backend: keep `sdf_grid` fully
+  dense, but stop paying a full BVH query (`scene_sdf_with_id_bvh`) for every
+  one of the 256³ = 16.7M cells in `_bake_dense_pass`
+  (`SceneRenderer.py:867-878`). Bake a coarse 32³ pass first (32,768 BVH
+  queries), then in the fine pass use the coarse cell's value ± the local
+  Lipschitz bound (see Phase 18) to decide whether a fine cell can possibly be
+  within the narrow band; skip the exact query and write the coarse-derived
+  estimate when it can't. Cuts bake time on every architecture without
+  touching the storage layout or `test_phase6_primary_path_is_grid`'s
+  invariants.
+
+---
+
+### Phase 18 — Lipschitz-bound-aware CSG pruning (M)
+
+> **Status: Planned.** Addresses "heavy nested operations" in the closure-chained
+> CSG trees (`GeometryObject.union/subtraction/intersection`,
+> `GeometryObject.py:215-280`) and the flat GPU `csg_mode` operators
+> (`SceneRenderer.py:3046-3091`).
+
+Union of exact SDFs stays 1-Lipschitz (`min(d1,d2)`), but `smooth_subtraction`
+and `smooth_intersection` (`GeometryObject.py:135-161`) use
+`max(d1,-d2)`/`max(d1,d2)`, which is a **conservative, non-exact** bound — it
+under-estimates the true distance to the surface in the blended region. Sphere
+tracing against a non-exact bound either takes smaller, safer steps than
+necessary everywhere (slow), or risks overshooting thin features if a caller
+assumes exactness. This is exactly the "Lipschitz pruning" opportunity called
+out for CSG trees: use per-node Lipschitz bounds to safely skip or coarsen
+work.
+
+- **[ ] BVH-node Lipschitz-bound early-out for bake and shading queries** (M)
+  `scene_sdf_with_id_bvh` (`SceneRenderer.py:3194-3245`) already culls subtrees
+  via `point_to_aabb_distance(p, node.min, node.max) >= min_dist`
+  (`SceneRenderer.py:3225`) — that's a Lipschitz-1 bound on *union* branches
+  today. Extend the node metadata with a per-node Lipschitz constant (1.0 for
+  pure-union subtrees, a computed multiplier — e.g. `max(1, k_blend factor)`
+  — for any subtree containing a `subtraction`/`intersection`/smooth-blend
+  operator) so the culling test stays valid (rather than silently
+  approximate) for non-union subtrees too, instead of applying a Lipschitz-1
+  assumption uniformly regardless of operator mix.
+
+- **[ ] Per-object safe step multiplier for subtract/intersect CSG** (S)
+  In `evaluate_single_sdf`/`_eval_obj_sdf` (`SceneRenderer.py:3046-3091`),
+  when `csg_mode` is subtraction (2) or intersection (3), apply a documented
+  conservative step-scale (e.g. multiply the returned step by a fixed
+  `<1.0` factor, mirroring the over-relaxation guard already used in
+  `calc_soft_shadow_optimized`, `SceneRenderer.py:4062-4064`) so the march
+  loop's existing step logic doesn't have to assume every object it visits is
+  an exact field.
+
+- **[ ] Cheaper per-frame BVH refresh for the fluid layer** (S)
+  `_build_bvh` (`SceneRenderer.py:2044-2105`) is a full Python-side
+  O(N log N) rebuild across *every* scene object, re-run whenever
+  `_bvh_dirty` is set — which happens every frame a `FluidSystem` is present,
+  since its particle AABB changes continuously (`SceneRenderer.py:2060-2079`).
+  For the common case (fluid object's bounds changed, nothing else moved),
+  update that one leaf's AABB and refit ancestor bounds in place instead of
+  re-running `_build_bvh_recursive`'s full sort-and-split over the whole
+  object list every frame.
+
+---
+
+### Phase 19 — Low-frequency "coarse map()" for AO and soft shadows (S)
+
+> **Status: Planned.** Matches the "Smooth Map Approximation" LoD technique:
+> occlusion is low-frequency, so it doesn't need the same SDF precision as
+> primary visibility.
+
+`render_ssao` (`SceneRenderer.py:4717-4796`), `calc_soft_shadow_optimized`
+(`SceneRenderer.py:4041-4067`), and `calc_hard_shadow_q0`
+(`SceneRenderer.py:4069-4086`) all currently pay for a full exact
+`scene_sdf_with_id_bvh` query *in addition to* the `sample_sdf_grid` lookup on
+every single step/sample whenever `has_analytic_layer` is set
+(`SceneRenderer.py:4789-4791`, `4053-4055`, `4079-4081`) — 16 such pairs per
+pixel for SSAO alone. None of these effects need per-primitive analytic
+accuracy; they only need to know roughly how occluded a region is.
+
+- **[ ] Drop the analytic BVH fallback from SSAO** (S)
+  Use `sample_sdf_grid` alone in `render_ssao`'s hemisphere loop. The grid
+  already captures every bakeable object; any error from a non-bakeable object
+  missing from the grid is sub-pixel in an already-low-frequency occlusion
+  term, unlike primary visibility where missing an object is a visible hole.
+
+- **[ ] Optional coarse AO/shadow grid** (M)
+  Bake a small (e.g. 64³) box-filtered downsample of `sdf_grid` once per
+  scene bake (reuses the coarse-pass machinery proposed in Phase 17) and point
+  `render_ssao`/`calc_soft_shadow_optimized`/`calc_hard_shadow_q0` at it
+  instead of the full-resolution grid. Fewer cache lines touched per sample,
+  and it naturally low-pass-filters high-frequency surface detail that
+  occlusion tests don't need to resolve anyway.
+
+- **[ ] Tests** (S)
+  Extend `Tests/test_ssao.py` with a case asserting AO output is visually
+  unchanged (within tolerance) after removing the analytic fallback, and add a
+  timing assertion analogous to `test_sphere_tracer_lod.py`'s "≤1.20× baseline"
+  pattern.
+
+---
+
+### Phase 20 — Neural / learned SDF compression (XL, stretch — only if a concrete need arises)
+
+> **Status: Not started; no current driver.** FluidForm has no neural implicit
+> representation anywhere in the codebase today (grepped for
+> `neural|autoencoder|torch|onnx|latent` — zero hits). It's a pure analytic-CSG
+> + dense-voxel-cache renderer. Sparse Neural Compression and convolutional
+> autoencoders are real techniques, but adopting them here means introducing a
+> new ML dependency (torch/ONNX) this project doesn't otherwise need, so this
+> phase should stay dormant until there's an actual forcing function — e.g.
+> shipping baked scenes as compact files, or out-of-core builds larger than a
+> 256³/512³ dense grid can hold.
+
+- **[ ] Cheaper near-term alternative: quantized/CSR on-disk grid encoding** (M)
+  Before reaching for a neural approach, compress the existing dense 256³ f32
+  grid (64 MB) for storage/transfer: int16 quantization relative to voxel
+  size, plus run-length or CSR encoding of the narrow band from Phase 17.
+  Solves the "small file size" half of the motivation without a new ML
+  dependency.
+- **[ ] Convolutional autoencoder over narrow-band blocks** (L)
+  Only if the above isn't sufficient: train an offline autoencoder over
+  8³/16³ blocks of the narrow-band grid (from Phase 17), decode on load.
+  Disproportionate to current needs — flag as future R&D, not a near-term
+  optimization.
+
 ---
 
 ### What stays untouched
