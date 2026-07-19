@@ -169,6 +169,49 @@ class GeometryObject:
         """
         return self.smooth_union(self.smooth_intersection(d1, mask, k), self.smooth_intersection(d2, -mask, k), k)
 
+    _CSG_OP_NAMES = {0: "none", 1: "union", 2: "subtraction", 3: "intersection"}
+
+    def _check_csg_chain_depth(self, op_name: str, other: "GeometryObject") -> None:
+        """Guard against silently-dropped CSG operations.
+
+        The GPU scene representation (``obj_buffer`` in SceneRenderer) stores,
+        per object, exactly one base primitive + one "aux" operand + one CSG
+        mode — it does not encode an arbitrary boolean tree. ``union`` /
+        ``subtraction`` / ``intersection`` below overwrite ``self.csg_type`` /
+        ``self.csg_other`` / ``self.csg_k`` in place, so chaining a second
+        operation onto an already-composed object (e.g.
+        ``a.intersection(b).subtraction(c)``) silently discards the first
+        operation once synced to the GPU — only the *last* call in the chain
+        is ever rendered. Likewise, passing an *other* that is itself already
+        CSG-composed only bakes its bare base primitive into the aux slot,
+        discarding whatever it was combined with.
+
+        Rather than rendering the wrong geometry with no indication anything
+        is wrong, raise immediately so the mistake is caught at scene-build
+        time instead of showing up as a visual bug.
+        """
+        if self.csg_type != 0:
+            prior = self._CSG_OP_NAMES[self.csg_type]
+            raise ValueError(
+                f"Cannot chain {op_name}() onto an object that already has a "
+                f"pending {prior}() — the GPU scene format only stores one "
+                f"CSG operation per object, so this second call would "
+                f"silently overwrite and discard the {prior}() and its "
+                f"operand once synced to the renderer. Combine into a single "
+                f"boolean op, or keep intermediate results as separate scene "
+                f"objects instead of re-chaining onto the same instance."
+            )
+        if getattr(other, 'csg_type', 0) != 0:
+            other_op = self._CSG_OP_NAMES[other.csg_type]
+            raise ValueError(
+                f"Cannot {op_name}() with an operand that is itself already "
+                f"CSG-composed (a pending {other_op}()) — the GPU aux slot "
+                f"only stores the operand's bare base primitive, so its own "
+                f"{other_op}() would be silently dropped once synced to the "
+                f"renderer. Flatten the operand to a single boolean op first, "
+                f"or restructure the composition order."
+            )
+
     def union(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
         """Return self modified to be the smooth union of self and *other*.
 
@@ -179,6 +222,7 @@ class GeometryObject:
                 pass 0 for the hard min(d1, d2) fallback, or a larger value for
                 a more pronounced blend.
         """
+        self._check_csg_chain_depth("union", other)
         self.csg_type = 1
         self.csg_other = other
         self.csg_k = k
@@ -201,6 +245,7 @@ class GeometryObject:
                 SDFs are exactly coincident; pass 0 for the pure max(d1,-d2)
                 fallback, or a larger value for a more pronounced fillet.
         """
+        self._check_csg_chain_depth("subtraction", other)
         self.csg_type = 2
         self.csg_other = other
         self.csg_k = k
@@ -222,6 +267,7 @@ class GeometryObject:
                 pass 0 for the hard max(d1, d2) fallback, or a larger value for
                 a more pronounced blend.
         """
+        self._check_csg_chain_depth("intersection", other)
         self.csg_type = 3
         self.csg_other = other
         self.csg_k = k
