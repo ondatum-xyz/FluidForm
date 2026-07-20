@@ -701,12 +701,28 @@ See TESTING.md for the full test implementation plan and priority queue.
   since the grid-cache path doesn't apply LOD scaling). Full suite passes
   end-to-end now, verified via `Tests/run_tests.py sphere_tracer_lod`.
 
-> **Note:** while re-running the broader suite to confirm no regressions,
-> 8 other suites (`scene_sdf`, `visibility_pass`, `shading_pass`, `ssao`,
-> `export`, `fluid_export`, `fluid_sdf`, `scene_undo`) failed with the same
-> `from __future__ import annotations` root cause as above — all 31 of the
-> 37 files under `Tests/` carry that import. CI (`.github/workflows/unit-tests.yml`)
-> only runs the 3 pure-Python suites (`undo_stack`, `physics`, `pipe_network`),
-> so none of the GPU/Taichi suites are gated and this had gone unnoticed.
-> Left unfixed here — out of scope for "fix the benchmark harness" — but
-> worth a dedicated pass given the scope (potentially most of the suite).
+- **[x] Fix the 8 other suites broken by the same `from __future__ import annotations` bug** (M)
+  `scene_sdf`, `visibility_pass`, `shading_pass`, `ssao`, `export`,
+  `fluid_export`, `fluid_sdf`, `scene_undo` all failed with the same root
+  cause as the two harnesses above — removed the import from each (not
+  needed on this project's Python 3.10+ baseline; still present in 23 more
+  `Tests/` files that don't happen to define a locally-scoped `@ti.kernel`
+  with typed args, so weren't triggering the bug). Fixing each surfaced
+  further issues, most notably: five test files (`visibility_pass`,
+  `shading_pass`, `ssao`, `scene_undo`, `fluid_sdf`) called
+  `render_visibility` directly without baking the SDF grid first — since
+  Phase 6 the grid is the unconditional primary SDF source, and an unbaked
+  (all-zero) grid reads as "on the surface" everywhere, producing false
+  hits regardless of actual geometry; and a real bug in
+  `SceneRenderer._restore_state` (`SceneRenderer.py:5852-5864`) — it
+  rebuilds an object's CSG composition via `union()`/`subtraction()`/
+  `intersection()` without resetting `csg_type` first, so `undo()` crashed
+  via `_check_csg_chain_depth` whenever the live object's CSG type differed
+  from the snapshot being restored (e.g. try union, don't like it, undo
+  back to an earlier subtraction) — a real, user-reachable regression from
+  the chain-depth guard added in `7c8cc9d`, now fixed. All 8 suites verified
+  passing end-to-end via `Tests/run_tests.py`.
+  CI (`.github/workflows/unit-tests.yml`) still only runs the 3 pure-Python
+  suites (`undo_stack`, `physics`, `pipe_network`) — none of the GPU/Taichi
+  suites are gated, which is how this drift went unnoticed for as long as
+  it did. Worth considering a CPU-backend Taichi CI job as follow-up.
