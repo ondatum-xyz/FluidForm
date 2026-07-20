@@ -16,8 +16,6 @@ Usage
     python -m pytest Tests/test_ssao.py -v
 """
 
-from __future__ import annotations
-
 import sys
 import os
 
@@ -83,6 +81,11 @@ def _make_contact_scene() -> Scene:
 
 def _render_standard(scene: Scene) -> np.ndarray:
     """Run visibility + standard-opaque pass; return copy of pixels buffer."""
+    # render_visibility's primary SDF source is the baked sdf_grid (RISC
+    # Phase 6) unconditionally. render() bakes lazily before every frame;
+    # calling render_visibility directly (as this white-box test does) skips
+    # that, leaving sdf_grid at its all-zero initial state.
+    scene._ensure_grid_clean()
     scene.sync_uniforms()
     u = scene.uniforms[None]
     scene.render_visibility(

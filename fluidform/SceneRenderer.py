@@ -5849,7 +5849,19 @@ class Scene:
                     setattr(obj, attr, type(current)(val))
                 else:
                     setattr(obj, attr, val)
-            # Restore CSG state
+            # Restore CSG state. Reset first: obj.csg_type may currently hold
+            # a *different* pending op than the one being restored (e.g. undo
+            # after the user tried union, didn't like it, and the snapshot
+            # being restored is an earlier subtraction) — union/subtraction/
+            # intersection() below raise via _check_csg_chain_depth if called
+            # on an object that already has a pending CSG op, since that
+            # guard exists to catch exactly this "re-chain onto an already-
+            # composed object" pattern in user code. Here it's not a mistake,
+            # it's the restore mechanism deliberately rebuilding a known
+            # target state, so clear the current op first.
+            obj.csg_type  = 0
+            obj.csg_other = None
+            obj.csg_k     = 0.0
             csg_type = snap.get("csg_type", 0)
             csg_k    = snap.get("csg_k", 0.0)
             other_snap = snap.get("csg_other")
