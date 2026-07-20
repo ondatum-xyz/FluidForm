@@ -82,19 +82,9 @@ def _make_contact_scene() -> Scene:
 
 
 def _render_standard(scene: Scene) -> np.ndarray:
-    """Run visibility + standard-opaque pass; return copy of pixels buffer."""
-    scene.sync_uniforms()
-    u = scene.uniforms[None]
-    scene.render_visibility(
-        _cp(), _ct(),
-        1,                 # oob_mode
-        int(u.has_bv),     # has_bv
-        u.bv_center, u.bv_bounds,
-        1,                 # pixel_stride
-        0,                 # quality
-        1,                 # show_refs
-    )
-    scene.render_standard_opaque(_cp(), _ct())
+    """Run the raster pipeline (visibility + quality-tier shading); return
+    a copy of the pixels buffer."""
+    scene.render_raster(_cp(), _ct(), 1)
     return scene.pixels.to_numpy().copy()
 
 

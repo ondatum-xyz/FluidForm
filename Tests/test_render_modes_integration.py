@@ -6,12 +6,12 @@ Tests the higher-level render mode machinery that sits above the individual
 kernels: mode switching, set_render_mode(), PNG export at different sample
 milestones, and side-by-side mode comparison renders.
 
-  1.  Switching from Wireframe → Ray Trace resets all accumulation state
-  2.  Switching from Ray Trace → Wireframe resets all accumulation state
-  3.  Wireframe and Ray Trace produce visually distinct results for the
+  1.  Switching from Raster → Ray Trace resets all accumulation state
+  2.  Switching from Ray Trace → Raster resets all accumulation state
+  3.  Raster and Ray Trace produce visually distinct results for the
       same scene (their pixel mean values differ)
-  4.  Wireframe output is pixel-stable across two consecutive renders
-      (same inputs → deterministic edge detection)
+  4.  Raster output is pixel-stable across two consecutive renders
+      (same inputs → deterministic shading)
   5.  RT sample counter increments correctly across set_render_mode calls
   6.  All six built-in themes render wireframe without errors or NaN
   7.  PNG side-by-side exports: wireframe vs. ray-trace (1 samp) vs.
@@ -113,14 +113,13 @@ def _make_scene(objects: list, bg=None, theme: str = "Dark") -> Scene:
 
 def _render_wireframe(scene: Scene,
                       cam_pos=CAM_POS, cam_target=CAM_TARGET) -> np.ndarray:
-    scene.sync_uniforms()
-    u  = scene.uniforms[None]
+    """Renders raster mode (render_mode=0) at its current raster_quality
+    tier. Named _render_wireframe/pix_wf for historical reasons (this used
+    to dispatch cel-shading); the mode-switching behaviour under test is
+    unchanged by which raster tier is active."""
     cp = ti.Vector(list(cam_pos))
     ct = ti.Vector(list(cam_target))
-    scene.render_visibility(cp, ct, 1, int(u.has_bv),
-                            u.bv_center, u.bv_bounds, 1, 0, 1)
-    scene.render_standard_opaque(cp, ct)
-    scene.render_standard_glass(cp, ct)
+    scene.render_raster(cp, ct, 1)
     return scene.pixels.to_numpy()
 
 
