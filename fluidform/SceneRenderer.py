@@ -452,6 +452,16 @@ class Scene:
         self.nodes = []
         self.num_bvh_nodes = 0
         self._bvh_dirty = True
+        # Phase 20: _bvh_dirty alone means "needs some update" (refit or
+        # rebuild); _bvh_topology_dirty means the object set/bounds actually
+        # changed and a full sort-and-split rebuild is required. Only a
+        # FluidSystem's particle AABB changing (render()'s physics-step path)
+        # sets _bvh_dirty without _bvh_topology_dirty, which permits a cheap
+        # bottom-up refit instead. _bvh_parent/_bvh_leaf_of_obj are populated
+        # by a full rebuild and consumed by the refit path.
+        self._bvh_topology_dirty = True
+        self._bvh_parent = None
+        self._bvh_leaf_of_obj = {}
         self._build_bvh()
         
         self.show_references = ti.field(dtype=ti.i32, shape=())
@@ -1366,6 +1376,7 @@ class Scene:
 
     def sync_objects_to_gpu(self):
         self._bvh_dirty  = True
+        self._bvh_topology_dirty = True  # Phase 20: object set/bounds changed, force a full rebuild
         self._grid_dirty = True
         # Phase 8: signal render() to restart RT accumulation gracefully.
         # render() will clear buffers and reset to stride=4 on the next frame
@@ -2042,12 +2053,22 @@ class Scene:
         self._godray_dirty = True
 
     def _build_bvh(self):
-        """O(N log N) BVH Construction using Axis-Median Splitting"""
+        """O(N log N) BVH Construction using Axis-Median Splitting.
+
+        Phase 20: when only FluidSystem particle positions changed since the
+        last full rebuild (_bvh_topology_dirty is False), refits bounds
+        bottom-up in place instead — see _can_refit()/_refit_bvh().
+        """
         if not self._bvh_dirty:
             return
         if not self.objects:
             self.num_bvh_nodes = 0
             self.root_idx[None] = -1
+            return
+
+        if self._can_refit():
+            self._refit_bvh()
+            self._bvh_dirty = False
             return
 
         def _to_vec3(v):
@@ -2090,10 +2111,10 @@ class Scene:
             obj_aabbs.append({'min': c - b, 'max': c + b, 'id': i})
 
         # Clear and rebuild
-        self.temp_nodes = [] 
+        self.temp_nodes = []
         root_idx = self._build_bvh_recursive(obj_aabbs)
         self.root_idx[None] = root_idx
-        
+
         # Flatten to Taichi fields
         self.num_bvh_nodes = len(self.temp_nodes)
         for i, node in enumerate(self.temp_nodes):
@@ -2102,7 +2123,23 @@ class Scene:
             self.bvh_nodes[i].left = node['left']
             self.bvh_nodes[i].right = node['right']
             self.bvh_nodes[i].obj_id = node['id']
+
+        # Phase 20: cache parent pointers + leaf-node-per-object lookup so a
+        # future fluid-only frame can refit instead of rebuilding. The node
+        # struct itself carries no parent field (GPU side never needs one);
+        # this is Python-side bookkeeping only, rebuilt every full rebuild.
+        self._bvh_parent = [-1] * len(self.temp_nodes)
+        self._bvh_leaf_of_obj = {}
+        for i, node in enumerate(self.temp_nodes):
+            if node['left'] >= 0:
+                self._bvh_parent[node['left']] = i
+            if node['right'] >= 0:
+                self._bvh_parent[node['right']] = i
+            if node['id'] >= 0:
+                self._bvh_leaf_of_obj[node['id']] = i
+
         self._bvh_dirty = False
+        self._bvh_topology_dirty = False
 
     def _build_bvh_recursive(self, items):
         if not items:
@@ -2138,6 +2175,60 @@ class Scene:
         # Create Internal Node
         self.temp_nodes[curr_idx] = {'min': b_min, 'max': b_max, 'left': left_child, 'right': right_child, 'id': -1}
         return curr_idx
+
+    def _can_refit(self):
+        """Phase 20: True when a bottom-up refit is valid in place of a full
+        rebuild — topology unchanged since the last full rebuild, a parent
+        map exists for the current tree, and at least one FluidSystem leaf
+        is present to refit from."""
+        return (
+            not self._bvh_topology_dirty
+            and self._bvh_parent is not None
+            and len(self._bvh_parent) == self.num_bvh_nodes
+            and bool(self.fluid_systems)
+        )
+
+    def _refit_bvh(self):
+        """Phase 20: recompute bounds bottom-up from each FluidSystem's leaf
+        to the root, skipping the sort/split rebuild entirely. Only valid
+        when nothing but FluidSystem particle positions changed since the
+        last full rebuild (enforced by _can_refit() / _bvh_topology_dirty)."""
+        for i, obj in enumerate(self.objects):
+            if not isinstance(obj, FluidSystem):
+                continue
+            leaf_idx = self._bvh_leaf_of_obj.get(i)
+            if leaf_idx is None:
+                continue
+
+            n = int(obj.num_particles[None])
+            inflate = float(obj.radius) + 0.35
+            if n > 0:
+                pos_np = obj.pos.to_numpy()[:n]
+                pmin = pos_np.min(axis=0) - inflate
+                pmax = pos_np.max(axis=0) + inflate
+            else:
+                pmin = np.array([-1.0, -1.0, -1.0])
+                pmax = np.array([1.0, 1.0, 1.0])
+            self.bvh_nodes[leaf_idx].min = ti.Vector([float(pmin[0]), float(pmin[1]), float(pmin[2])])
+            self.bvh_nodes[leaf_idx].max = ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])])
+
+            # Walk to the root, recomputing each ancestor as the union of its
+            # two children's current bounds. Chains from different fluid
+            # leaves may share a suffix (a common ancestor) — that's fine,
+            # each leaf's walk always reaches the root last-write-correct.
+            node_idx = self._bvh_parent[leaf_idx]
+            while node_idx != -1:
+                left = self.bvh_nodes[node_idx].left
+                right = self.bvh_nodes[node_idx].right
+                lmin, lmax = self.bvh_nodes[left].min, self.bvh_nodes[left].max
+                rmin, rmax = self.bvh_nodes[right].min, self.bvh_nodes[right].max
+                self.bvh_nodes[node_idx].min = ti.Vector([
+                    min(lmin[0], rmin[0]), min(lmin[1], rmin[1]), min(lmin[2], rmin[2])
+                ])
+                self.bvh_nodes[node_idx].max = ti.Vector([
+                    max(lmax[0], rmax[0]), max(lmax[1], rmax[1]), max(lmax[2], rmax[2])
+                ])
+                node_idx = self._bvh_parent[node_idx]
 
     def _open_controls_window(self):
         """Create (or recreate) the controls window."""
