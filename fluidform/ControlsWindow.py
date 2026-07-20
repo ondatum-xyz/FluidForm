@@ -82,12 +82,15 @@ class ControlsWindow:
         # FPS
         gui.text(f"FPS: {r._fps:.1f}")
 
-        # Render Mode
-        gui.text("Render Mode")
-        if gui.button("Standard"):   r.set_render_mode(0)
-        if gui.button("Ray Trace"): r.set_render_mode(1)
-        mode_names = ["Standard", "Ray Trace"]
-        gui.text(f"Mode: {mode_names[r.render_mode[None]]}")
+        # Render Quality — single slider from instant single-surface shading
+        # up to the full progressive multi-bounce path tracer.
+        gui.text("Render Quality")
+        tier_names = ["Single Surface", "Reflections", "High Detail", "Ray Traced"]
+        current_tier = 3 if r.render_mode[None] == 1 else int(r.raster_quality[None])
+        new_tier = gui.slider_int("Quality", current_tier, 0, 3)
+        if new_tier != current_tier:
+            r.set_render_tier(new_tier)
+        gui.text(f"Tier: {tier_names[current_tier]}")
         if r.render_mode[None] == 1:
             if not r._rt_compiled:
                 gui.text("RT: compiling on first use...")

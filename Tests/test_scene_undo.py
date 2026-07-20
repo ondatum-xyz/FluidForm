@@ -79,12 +79,8 @@ def _make_scene(objects: list) -> Scene:
 
 
 def _render_pixels(scene: Scene) -> np.ndarray:
-    """Run one standard render pass and return a copy of the pixel buffer."""
-    scene.sync_uniforms()
-    u = scene.uniforms[None]
-    scene.render_visibility(_cp(), _ct(), 1, int(u.has_bv),
-                            u.bv_center, u.bv_bounds, 1, 0, 1)
-    scene.render_standard_opaque(_cp(), _ct())
+    """Run one raster render pass and return a copy of the pixel buffer."""
+    scene.render_raster(_cp(), _ct(), 1)
     return scene.pixels.to_numpy().copy()
 
 

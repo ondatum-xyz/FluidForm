@@ -143,14 +143,14 @@ The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers
 
 ```
 precompile()
-  └── Warms JIT for: render_visibility, render_shading_q0, render_standard_opaque/glass
+  └── Warms JIT for: render_visibility, render_shading_q0, render_shading_q1
       Does NOT compile render_raytrace_sample (lazy, on first RT use)
 
 render()  [called each frame]
-  ├── Standard mode (render_mode == 0):
+  ├── Raster mode (render_mode == 0) — see raster_quality / set_render_tier():
   │     render_visibility()          # sphere trace → vis_id, vis_depth
-  │     render_standard_opaque()     # 3-band cel-shading for opaque objects
-  │     render_standard_glass()      # Fresnel rim + alpha blend for glass
+  │     render_shading_q0()          # tier 0 "Single Surface": direct light + hard shadow
+  │     render_shading_q1()          # tiers 1-2 "Reflections"/"High Detail": + reflections, glass, soft shadow
   │     apply_overhang_overlay()     # optional overhang colouring
   │
   └── Ray Trace mode (render_mode == 1):
@@ -169,10 +169,20 @@ Fluid physics (if FluidSystem objects present, not paused):
 
 **Rendering Modes**
 
-*Standard* (`render_standard_opaque` / `render_standard_glass` kernels):
+*Raster* (`render_shading_q0` / `render_shading_q1` kernels, dispatched by
+`render_raster()` per `raster_quality`; replaced the old cel-shaded
+"Standard" mode — see `Docs/CHANGELOG.md`):
 - Reads `vis_id`/`vis_depth` from visibility pass.
-- Opaque: N·L quantised to 3 bands (0.2 / 0.55 / 1.0) — cel-shading.
-- Glass (alpha < 0.99): Fresnel rim highlight + alpha blend against background.
+- Tier 0 (Single Surface, `render_shading_q0`): full PBR direct lighting
+  (Lambertian/Cook-Torrance) + hard shadow from light 0 + IBL ambient — no
+  reflections, no glass refraction. Instant, no compile delay.
+- Tiers 1-2 (Reflections / High Detail, `render_shading_q1`, `quality=1`/`2`):
+  same direct lighting plus a single-bounce reflection march and real glass
+  refraction (inner/outer march, Fresnel-weighted), soft shadow. `quality`
+  only changes step budgets, not the algorithm.
+- All raster tiers share the same lighting math as `render_raytrace_sample`
+  (see `calculate_lighting`), so raster and Ray Trace colours agree instead
+  of diverging the way cel-shading did.
 - Overlays: floor grid, build-volume bbox via `render_overlays()`.
 
 *Ray Trace* (`render_raytrace_sample` kernel):
@@ -316,14 +326,13 @@ Tests/
 ├── test_q1_optimizations.py            # q1 performance regression
 ├── test_shading_compile_perf.py        # Cold/warm JIT compile budget
 ├── test_raytrace_mode.py               # RT hit/miss/convergence/accumulation
-├── test_wireframe_mode.py              # Standard mode correctness
+├── test_render_quality_tiers.py        # Unified raster_quality/RT slider, q0/q1/RT agreement
 ├── test_render_modes_integration.py    # Mode switching integration
 ├── test_sphere_tracer_lod.py           # LOD & radial-artifact diagnostics (A–G)
 └── Renderer/
     ├── test_regression_fixes.py        # Bug-fix regression suite
-    ├── test_standard_mode.py           # Standard cel-shading, floor, bbox, glass
     ├── test_rt_convergence.py          # RT path tracer — convergence, floor, glass
-    └── test_mode_switching.py          # Standard↔RT state transitions
+    └── test_mode_switching.py          # Raster↔RT state transitions
 ```
 
 `run_tests.py` runs each suite in a fresh subprocess (one `ti.init` per suite) with a configurable timeout.

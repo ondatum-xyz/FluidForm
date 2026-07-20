@@ -121,12 +121,7 @@ def _ct():
 
 
 def _run_standard(scene: Scene) -> np.ndarray:
-    scene.sync_uniforms()
-    u = scene.uniforms[None]
-    scene.render_visibility(_cp(), _ct(), 1, int(u.has_bv),
-                            u.bv_center, u.bv_bounds, 1, 0, 1)
-    scene.render_standard_opaque(_cp(), _ct())
-    scene.render_standard_glass(_cp(), _ct())
+    scene.render_raster(_cp(), _ct(), 1)
     return scene.pixels.to_numpy()
 
 

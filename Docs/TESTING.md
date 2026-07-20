@@ -43,13 +43,12 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` �
 | `shading_compile_perf` | `test_shading_compile_perf.py` | Cold/warm JIT compile budget | GPU |
 | `shading_q1` | `test_shading_q1.py` | Full q1 shading; glass, reflections, shadows | CPU |
 | `q1_optimizations` | `test_q1_optimizations.py` | Roughness early-exit, Fresnel skip, glass OR | CPU |
-| `wireframe_mode` | `test_wireframe_mode.py` | Cel-shading / cartoon mode; theme variants | CPU |
 | `raytrace_mode` | `test_raytrace_mode.py` | RT hit/miss/convergence; accumulation | CPU |
+| `render_quality_tiers` | `test_render_quality_tiers.py` | Unified raster_quality/RT slider; q0/q1/RT agreement; cache defaults | CPU |
 | `render_modes_integration` | `test_render_modes_integration.py` | Mode switching; determinism | CPU |
 | `renderer_regression` | `Renderer/test_regression_fixes.py` | Bug-fix regressions | CPU |
-| `renderer_standard` | `Renderer/test_standard_mode.py` | Standard cel-shading; floor, bbox, glass | CPU |
 | `renderer_rt_convergence` | `Renderer/test_rt_convergence.py` | RT convergence; floor, glass, banding | CPU |
-| `renderer_mode_switching` | `Renderer/test_mode_switching.py` | Standard ↔ RT state transitions | CPU |
+| `renderer_mode_switching` | `Renderer/test_mode_switching.py` | Raster ↔ RT state transitions | CPU |
 | `sphere_tracer_lod` | `test_sphere_tracer_lod.py` | LOD diagnostic A–G; radial artifact regression | CPU |
 | `undo_stack` | `test_undo_stack.py` | UndoStack: push/eviction/undo/redo/can_undo/can_redo border cases | No |
 | `scene_undo` | `test_scene_undo.py` | Undo/redo: geometry, CSG state (BUG-01 regression), material, RT reset, pixel diff | CPU |
