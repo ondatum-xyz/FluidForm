@@ -278,35 +278,64 @@ def test_static_unroll_count() -> Result:
     return Result(name, ok, detail)
 
 
-def test_phase6_primary_path_is_grid() -> Result:
+def test_phase6_grid_flag_is_hoisted() -> Result:
     """
-    Phase 6 static check: render kernels must not branch on ``use_sdf_cache``.
+    Regression gate for the grid/analytic dual path's hot-loop cost.
 
-    After Phase 6, ``sample_sdf_grid`` is called unconditionally in every
-    sphere-march loop; ``scene_sdf_with_id_bvh`` is only reached under
-    ``has_analytic_layer`` (non-bakeable objects) or at hit-resolution time.
-    ``use_sdf_cache`` may still appear in setup/control methods
-    (_ensure_grid_clean, _require_grid, sync_objects_to_gpu, __init__)
-    but must not be used as a branch condition inside @ti.kernel / @ti.func
-    bodies.
+    Phase 6 originally made the grid the unconditional primary path with no
+    branch at all. That was superseded (commit 9168564, documented in
+    SceneRenderer.py's per-kernel "Hoist per-frame flags..." comments, e.g.
+    ~line 3402): render kernels branch per-step on `use_grid`, a plain local
+    variable read from `self.use_sdf_cache[None]` exactly once per kernel
+    invocation, specifically to skip the grid's 8 texture reads/step on
+    analytic-only scenes. That's a deliberate, reasonable trade-off, not a
+    regression — the actual invariant worth gating is that
+    `self.use_sdf_cache[None]` (a Taichi field global-memory read) is never
+    read more than once inside any single kernel/func body. Reading it again
+    inside the per-step sphere-march loop, instead of reusing the hoisted
+    local, would reintroduce the per-iteration memory-load cost the hoist was
+    added to avoid.
 
-    Regression gate: fail if any non-comment code line contains
-    ``if self.use_sdf_cache`` (the old dual-path pattern).
+    Regression gate: fail if any @ti.kernel / @ti.func body in
+    SceneRenderer.py contains more than one occurrence of
+    `self.use_sdf_cache[None]`. Plain Python setup/control methods
+    (_ensure_grid_clean, _require_grid, sync_objects_to_gpu, __init__) are
+    exempt — they aren't hot loops, so re-reading the field there costs
+    nothing measurable.
     """
-    name = "phase6_primary_path_is_grid"
+    name = "phase6_grid_flag_is_hoisted"
     src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
 
-    bad_lines = [
-        line.strip()
-        for line in src.splitlines()
-        if "if self.use_sdf_cache" in line and not line.strip().startswith("#")
-    ]
-    ok = len(bad_lines) == 0
+    import re
+    # Split into per-method chunks on 4-space-indented `def` lines (all
+    # kernels/funcs in Scene live at this indent level), tracking whether
+    # each is preceded by @ti.kernel / @ti.func.
+    def_matches = list(re.finditer(r"^    def (\w+)\(", src, re.MULTILINE))
+    chunk_bounds = [m.start() for m in def_matches] + [len(src)]
+
+    offenders = []
+    for m, start, end in zip(def_matches, chunk_bounds, chunk_bounds[1:]):
+        method_name = m.group(1)
+        preceding = src[:start]
+        prev_lines = [l for l in preceding.splitlines()[-3:]]
+        is_kernel_or_func = any(
+            l.strip() in ("@ti.kernel", "@ti.func") for l in prev_lines
+        )
+        if not is_kernel_or_func:
+            continue
+        chunk = src[start:end]
+        count = chunk.count("self.use_sdf_cache[None]")
+        if count > 1:
+            offenders.append((method_name, count))
+
+    ok = len(offenders) == 0
     detail = (
-        f"Found {len(bad_lines)} 'if self.use_sdf_cache' branch(es) — "
-        "Phase 6 requires unconditional sample_sdf_grid in march loops"
+        f"self.use_sdf_cache[None] read more than once in: "
+        f"{', '.join(f'{n} ({c}x)' for n, c in offenders)} — hoist to a "
+        "local var once per kernel instead"
         if not ok
-        else "No use_sdf_cache branches in render kernels (Phase 6 satisfied)"
+        else "use_sdf_cache[None] is read at most once per kernel/func body "
+             "(hoisted-flag invariant holds)"
     )
     return Result(name, ok, detail)
 
@@ -372,7 +401,7 @@ def run_all(args: argparse.Namespace) -> bool:
     for r in [
         test_static_unroll_count(),
         test_kernel_param_count(),
-        test_phase6_primary_path_is_grid(),
+        test_phase6_grid_flag_is_hoisted(),
     ]:
         _print_result(r)
         results.append(r)

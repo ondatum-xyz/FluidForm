@@ -4,6 +4,46 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## April 2026 (Phase 9 revert + RT perf package)
+
+### Sparse SDF grid reverted
+
+Commit `a1a52f8` ("fix(renderer): restore PBR shading as default, drop sparse
+grid") reverted RISC Phase 9's `ti.root.pointer` block-sparse `sdf_grid`
+(see the Phase 9 entry further down for what was tried). Reason: pointer
+SNodes are unsupported on the Metal and CPU backends this project ships on.
+`sdf_grid` is a plain dense `ti.field(f32, shape=(256,256,256))` again;
+`sdf_coarse`, `_narrow_band_world`, `_BLOCK_SIZE`, `_sdf_block` no longer
+exist. This entry was added retroactively — the revert previously had no
+CHANGELOG record of its own.
+
+### RT perf tuning (commit `7c8cc9d`, previously undocumented)
+
+Four RT-mode perf changes landed alongside a glass/CSG/theme correctness fix
+but were never written up here — they were only visible via inline code
+comments tagged "Apr 2026 perf package":
+
+- **`rt_max_bounces` 8 → 3** (`SceneRenderer.py:603-610`). Beyond bounce 3,
+  paths are almost always already Russian-roulette-killed and contribution
+  is noise-dominated; ~2× speedup. Trade-off: glass with >3 surface
+  crossings loses some inner reflections.
+- **Russian-roulette kill threshold 3 → 1** (`SceneRenderer.py:4488-4495`),
+  to match the reduced bounce budget — RR now kicks in from bounce 1 rather
+  than bounce 3, relying on the 0.05 `rr_p` floor to keep glass paths alive.
+- **`render_raytrace_motion`** (`SceneRenderer.py:4593` on): a stripped-down
+  RT kernel used while the camera is panning/orbiting/zooming — 1 bounce, no
+  NEE/shadow rays, HDRI-only direct lighting, so the live preview stays
+  interactive.
+- **Stride-aware motion mode** (`SceneRenderer.py:5227` on): camera-move
+  frames render `render_raytrace_motion` at half-res (stride 2, ~4× fewer
+  pixels), upscaled via `_rt_fill_blocks`. Tuned by feel per an inline
+  comment ("bump to 2 if the user reports it dipping below ~20 FPS on heavy
+  scenes") rather than measurement — a good candidate for profiler-backed
+  verification once `ti.profiler` is wired up (see the performance session
+  brief).
+
+---
+
 ## April 2026 (RISC Phase 16 — NEE / MIS Integration)
 
 ### RISC Phase 16 — Power-heuristic MIS weights in RT direct-lighting loop
@@ -336,6 +376,11 @@ ROADMAP Phase 10 ✅.
 
 ## April 2026 (RISC Phase 9 — Narrow-Band Sparse SDF Grid)
 
+> **⛔ Reverted** by commit `a1a52f8` — see the "Phase 9 revert + RT perf
+> package" entry at the top of this file. Kept below as a historical record
+> of what was implemented and why it didn't ship; none of this reflects
+> current code.
+
 ### RISC Phase 9 — Narrow-Band Sparse SDF Grid
 
 Replaced the dense 256³ SDF grid (64 MB, allocated unconditionally) with a
@@ -376,7 +421,7 @@ savings and a significantly faster bake for complex geometry.
 `bench_phase9_memory_estimate`. `test_grid_resolution` updated to use
 `scene.grid_res` (sparse fields have no `.shape`).
 
-ROADMAP Phase 9 ✅.
+ROADMAP Phase 9 — reverted, see above.
 
 ---
 
