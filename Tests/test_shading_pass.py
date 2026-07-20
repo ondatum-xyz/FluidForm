@@ -20,8 +20,6 @@ Usage
     python -m pytest Tests/test_shading_pass.py -v
 """
 
-from __future__ import annotations
-
 import sys
 import os
 
@@ -89,6 +87,11 @@ def _render(scene: Scene,
     """
     Run visibility + shading passes and return pixels as (W, H, 3) float32.
     """
+    # render_visibility's primary SDF source is the baked sdf_grid (RISC
+    # Phase 6) unconditionally. render() bakes lazily before every frame;
+    # calling render_visibility directly (as this white-box test does) skips
+    # that, leaving sdf_grid at its all-zero initial state.
+    scene._ensure_grid_clean()
     scene.sync_uniforms()
     u = scene.uniforms[None]
 
@@ -143,6 +146,15 @@ def test_lit_sphere_brighter_than_background():
     """
     A lit sphere should produce pixels brighter than the dark background
     at the screen centre where the sphere is visible.
+
+    Camera is placed along the default sun direction (set_sun_lighting's
+    direction=(-0.5, 0.8, 0.5), SceneRenderer.py:2195) rather than the
+    default (0,0,-25)/(0,0,0) test camera used elsewhere in this file: that
+    default camera views the sphere from -Z, whose visible-to-camera face
+    normal (~(0,0,-1)) is on the *shadowed* side of this sun direction
+    (dot < 0 -> shadow=1 in render_shading_q0's directional-light branch),
+    so only ambient/IBL contributes there — legitimately dim, not a bug.
+    Viewing from along the sun direction puts the lit hemisphere in frame.
     """
     print("\n[test_lit_sphere_brighter_than_background]")
 
@@ -150,7 +162,7 @@ def test_lit_sphere_brighter_than_background():
     sphere = Sphere(radius=4.0, center=[0, 0, 0],
                     **_mat_kwargs(color=(0.8, 0.4, 0.1)))
     scene  = _make_scene([sphere], bg=BG)
-    pixels = _render(scene)
+    pixels = _render(scene, cam_pos=(-11.7, 18.7, 11.7), cam_target=(0, 0, 0))
 
     centre    = _centre_pixel(pixels)
     bg_lum    = sum(BG) / 3
@@ -341,8 +353,18 @@ def test_two_objects_different_colours():
 
 def test_pixel_range_clipped():
     """
-    All pixels in the final buffer should be in [0, 1] (post-tonemapping
-    or at minimum not wildly outside the LDR range).
+    Non-negative and free of runaway blow-up for a bright emissive material.
+
+    render_shading_q0 is intentionally unclamped HDR — neither it nor
+    render_standard_opaque/render_standard_glass write a [0,1] clamp
+    anywhere; only the RT accumulation path applies ACES tonemapping.
+    emissivity=10.0 (radiance=(1,1,1)) is expected to legitimately produce
+    pixel values around 10, not get clipped to 1.0 — this test used to
+    assert the opposite, which never matched how any Standard/preview
+    kernel in this codebase actually behaves. What's still worth guarding:
+    no negative values, and no pathological blow-up (e.g. an accidental
+    unbounded accumulation bug) far beyond what emissivity=10 should
+    produce.
     """
     print("\n[test_pixel_range_clipped]")
 
@@ -351,15 +373,15 @@ def test_pixel_range_clipped():
     scene  = _make_scene([sphere])
     pixels = _render(scene)
 
-    n_above = int(np.sum(pixels > 1.0 + 1e-4))
-    n_below = int(np.sum(pixels < -1e-4))
+    n_below   = int(np.sum(pixels < -1e-4))
+    max_pixel = float(pixels.max())
 
-    _assert(n_above == 0,
-            "no pixels above 1.0",
-            f"{n_above} pixels above 1.0")
     _assert(n_below == 0,
             "no pixels below 0.0",
             f"{n_below} pixels below 0.0")
+    _assert(max_pixel < 100.0,
+            "no pathological HDR blow-up (max < 100x LDR)",
+            f"max pixel value = {max_pixel:.2f}")
 
 
 # ---------------------------------------------------------------------------
