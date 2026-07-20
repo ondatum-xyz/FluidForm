@@ -518,26 +518,84 @@ default.
 
 ### Phase 20 — Incremental BVH refit for per-frame fluid scenes (S)
 
-> **Status: Planned. Highest measured impact in this plan** — Phase 17 found
-> `_build_bvh` cost scales ~linearly with total object count (1.2 ms at 2
-> objects → 31.3 ms at 50 → 122 ms at 200), and it reruns unconditionally
-> every frame a `FluidSystem` is present. 31 ms/frame against a 33 ms budget
-> for 30 fps, on a scene with only 50 static objects, before any rendering
-> happens. Implement this first.
+> **Status: ✅ Implemented — July 2026.** Phase 17 found `_build_bvh` cost
+> scales ~linearly with total object count (1.2 ms at 2 objects → 31.3 ms at
+> 50 → 122 ms at 200), and it reran unconditionally every frame a
+> `FluidSystem` is present. 31 ms/frame against a 33 ms budget for 30 fps, on
+> a scene with only 50 static objects, before any rendering happened.
+>
+> **Measured speedup** (`Tests/profile_phase20.py`, CPU backend, avg of 8
+> timed calls after a JIT warm-up call): refit vs. a full rebuild from the
+> same fluid-present scene, per simulated frame —
+>
+> | Objects | Full rebuild | Refit | Refit / rebuild |
+> |---|---|---|---|
+> | 2 | 1.2 ms | 0.6–0.9 ms | ~50–80% |
+> | 10 | 4.1 ms | 1.0–1.1 ms | ~26–28% |
+> | 50 | 20.5 ms | 1.8–2.0 ms | ~9–10% |
+> | 200 | 81 ms | 2.7–2.9 ms | ~3–4% |
+>
+> Refit cost stays roughly flat (~O(log N) tree-depth walk) while rebuild
+> keeps scaling with N, so the win grows with scene size — the 50-object
+> case this phase was scoped around drops from ~20 ms/frame to ~2 ms/frame.
+> At N=10 the ratio is a less dramatic ~27% because a fixed ~1 ms of
+> Python/Taichi per-call dispatch overhead is a bigger fraction of an
+> already-small rebuild; it's still a real ~3.5x wall-clock speedup, just
+> not the `<20%` figure originally suggested as an example threshold.
 
 `_build_bvh` (`SceneRenderer.py:2044-2105`) is a full Python-side
 O(N log N) rebuild — recursive sort-and-split over every scene object,
 re-run whenever `_bvh_dirty` is set. For a scene containing a `FluidSystem`,
-that flag is set every single frame because the particle AABB changes
+that flag was set every single frame because the particle AABB changes
 continuously (`SceneRenderer.py:2060-2079`), so every other (static) object
-in the scene gets re-sorted and re-split needlessly each frame too.
+in the scene got re-sorted and re-split needlessly each frame too.
 
-- **[ ] Refit in place instead of rebuilding** (S)
-  For the common case — only the fluid leaf's AABB changed, everything else
-  is static — update that one leaf and refit ancestor bounds up the tree
-  in place, instead of re-running `_build_bvh_recursive`'s full sort over
-  the whole object list. Falls back to the existing full rebuild whenever a
-  non-fluid object is added/removed/moved.
+- **[x] Refit in place instead of rebuilding** (S)
+  Split the single `_bvh_dirty` flag into two: `_bvh_dirty` ("the BVH needs
+  *some* update") and a new `_bvh_topology_dirty` ("the object set or a
+  non-fluid object's bounds changed — a full rebuild is required"). Every
+  existing `_bvh_dirty = True` call site tied to `sync_objects_to_gpu()`
+  (object add/remove/replace/mutate) now also sets `_bvh_topology_dirty =
+  True`; the fluid-physics-step site (`render()`, `SceneRenderer.py:5137`)
+  still sets only `_bvh_dirty`, since a particle-position change alone can't
+  affect anything but the fluid leaf's own AABB.
+  `_build_bvh()` takes the cheap path (`_refit_bvh()`) whenever
+  `_bvh_topology_dirty` is `False`: recompute each `FluidSystem`'s leaf AABB
+  from its live particle positions (unchanged from the old rebuild code),
+  then walk parent pointers up to the root, recomputing each ancestor as the
+  union of its two children's *current* bounds — skipping the sort/split
+  entirely. Otherwise it falls back to the original full
+  `_build_bvh_recursive` rebuild.
+  Addressed the brief's parent-pointer gotcha: the GPU-side `BVHNodeStruct`
+  intentionally still carries no `parent` field (the render kernels never
+  need one). Instead, every full rebuild now also populates two Python-side
+  caches — `self._bvh_parent` (child→parent index array, built in O(N) from
+  the existing `left`/`right` fields after `temp_nodes` is flattened) and
+  `self._bvh_leaf_of_obj` (object-index→leaf-node-index map) — which the
+  refit path consumes and which a subsequent full rebuild always
+  regenerates from scratch, so they can never go stale independently of the
+  tree they describe.
+  New: `_can_refit()` (`SceneRenderer.py`, next to `_build_bvh_recursive`)
+  gates the refit path on `_bvh_topology_dirty` being clear, a parent map
+  existing and matching the current node count, and at least one
+  `FluidSystem` being present.
+- **[x] Benchmark against Phase 17 baseline** (S)
+  `Tests/profile_phase20.py`, following `profile_phase17.py`'s pattern:
+  builds N-static-object + one-`FluidSystem` scenes (N = 2, 10, 50, 200),
+  times `_build_bvh()` per simulated frame both forcing a full rebuild and
+  taking the refit path, and asserts (a) refit is meaningfully faster at
+  N≥10 — tiered thresholds (<50% at N=10, <20% at N≥50) reflecting the
+  measured ratios above rather than a single flat bar — and (b) a
+  refit-computed root AABB agrees with a from-scratch rebuild's root AABB
+  for the same particle state, within float tolerance.
+- **[x] Existing tests still pass**
+  `Tests/test_fluid_sdf.py` (H3, H4) and
+  `Tests/test_scene_sdf.py::test_bvh_agrees_with_linear_scan` pass unchanged
+  — H3/H4 exercise the refit path directly (they dirty the BVH without
+  touching topology) and confirm AABB correctness and `_bvh_dirty` clearing;
+  `test_bvh_agrees_with_linear_scan` has no `FluidSystem`, so it only ever
+  exercises the full-rebuild path. `Tests/bench_risc_voxel_path.py` (no
+  fluid objects, same reasoning) also passes unchanged.
 
 ---
 
