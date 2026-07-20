@@ -59,18 +59,7 @@ renderer = Scene(name="Implicit Engine",
 # tiers (Single Surface / Reflections / High Detail) are instant, PBR-lit
 # raster passes — switch via the Render Quality slider in the controls UI,
 # or renderer.set_render_tier(0-3).
-renderer.rt_enabled = True
+renderer.rt_enabled = False
 
-# Boilerplate for the execution loop
-# --- Setup ---
-is_compiled = False
-
-while renderer.window.running:
-    if not is_compiled:
-        renderer.precompile()
-        is_compiled = True
-    else:
-        # 3. Normal high-speed rendering
-        renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render()
-        renderer.show()
+# Initialize our components
+renderer.start()
