@@ -657,3 +657,59 @@ class GeometryObject:
             return base_sdf(self.pattern_circular(p, count_))
         self.SDF = new_sdf
         return self
+
+    # ── Surfaces (visualization-only, zero-thickness) ──────────────────────────
+    #
+    # Every SDF operator above produces a *solid*: a well-defined inside and
+    # outside. Sphere tracing doesn't actually require that — it only cares
+    # about the marched distance, not its sign — so `abs(d(p))` is a valid
+    # field to march against even though it has no "inside" at all. Its zero
+    # crossing is the same surface `d(p)` describes, but approached from
+    # either side gives a positive distance: a double-sided, zero-thickness
+    # surface, useful for visualizing a boundary or a TPMS level-set without
+    # committing to a solid interpretation of it.
+    #
+    # This is not a new trick — Infills.py's `skeletal` lattice mode and
+    # GyroidShell already do exactly this internally (`abs(val) - thickness`)
+    # for TPMS strut/shell networks. `as_surface()` / `thicken()` generalise
+    # it to any object's SDF.
+
+    def as_surface(self) -> "GeometryObject":
+        """Turn this object's boundary into a double-sided, zero-thickness
+        surface for visualization: `d'(p) = |d(p)|`.
+
+        Has no "inside" — not manufacturable on its own. Chain `.thicken(t)`
+        afterward to convert it back into a printable solid shell.
+
+        Forces `material.alpha = 1.0` if it wasn't already opaque: glass/
+        refraction shading assumes a well-defined inside to refract into,
+        which a surface with no volume can't provide.
+        """
+        if self.material.alpha < 1.0:
+            print(f"[FluidForm] as_surface(): forcing alpha 1.0 -> was "
+                  f"{self.material.alpha:.2f} — a zero-thickness surface has "
+                  f"no 'inside' for glass/refraction shading to use.")
+            self.material.alpha = 1.0
+        base_sdf = self.SDF
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return ti.abs(base_sdf(p))
+        self.SDF = new_sdf
+        return self
+
+    def thicken(self, thickness: float) -> "GeometryObject":
+        """Convert a surface into a printable solid shell of the given
+        thickness, symmetric around the original zero-crossing:
+        `d'(p) = |d(p)| - thickness / 2`.
+
+        Works whether or not `as_surface()` was called first — `abs(abs(d))
+        == abs(d)` — so `thicken(t)` alone is equivalent to
+        `as_surface().thicken(t)`.
+        """
+        base_sdf = self.SDF
+        half_t = float(thickness) * 0.5
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return ti.abs(base_sdf(p)) - half_t
+        self.SDF = new_sdf
+        return self
