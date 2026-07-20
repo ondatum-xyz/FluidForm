@@ -59,10 +59,22 @@ PIXEL_MAE_THRESHOLD = 1.0 / 255.0   # 1 LSB mean absolute error
 # ── Taichi cache path (platform-aware) ────────────────────────────────────────
 
 def _taichi_cache_dir() -> Path:
-    """Return the Taichi offline-cache directory for this platform."""
-    base = Path(os.environ.get("TAICHI_OFFLINE_CACHE_FILE_PATH", ""))
-    if base.exists():
-        return base
+    """Return the Taichi offline-cache directory for this platform.
+
+    BUG HISTORY: this used to do
+        base = Path(os.environ.get("TAICHI_OFFLINE_CACHE_FILE_PATH", ""))
+        if base.exists(): return base
+    When the env var is unset, `Path("")` == `Path(".")`, which always
+    `.exists()` — so this silently returned the *current working directory*.
+    `clear_taichi_cache()` then ran `shutil.rmtree()` on it, deleting an
+    entire project checkout when the suite was run from the repo root
+    without that env var set. Only trust the env var when it is non-empty.
+    """
+    env_value = os.environ.get("TAICHI_OFFLINE_CACHE_FILE_PATH", "")
+    if env_value:
+        base = Path(env_value)
+        if base.exists():
+            return base
     if sys.platform == "darwin":
         return Path.home() / "Library" / "Caches" / "taichi"
     if sys.platform == "win32":
@@ -73,7 +85,16 @@ def _taichi_cache_dir() -> Path:
 
 def clear_taichi_cache() -> None:
     """Delete the Taichi offline cache so the next run is a true cold start."""
-    cache_dir = _taichi_cache_dir()
+    cache_dir = _taichi_cache_dir().resolve()
+
+    # Safety net: refuse to delete anything that contains, is contained by,
+    # or equals this repo. A future bug in _taichi_cache_dir() resolving to
+    # cwd (or a repo ancestor) must not be able to repeat the incident above.
+    repo_root = Path(__file__).resolve().parent.parent
+    if cache_dir == repo_root or repo_root in cache_dir.parents or cache_dir in repo_root.parents:
+        print(f"  [cache] Refusing to delete suspicious cache path: {cache_dir}")
+        return
+
     if cache_dir.exists():
         shutil.rmtree(cache_dir, ignore_errors=True)
         print(f"  [cache] Cleared: {cache_dir}")

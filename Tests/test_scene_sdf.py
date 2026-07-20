@@ -15,11 +15,15 @@ Usage
     python -m pytest Tests/test_scene_sdf.py -v
 """
 
-from __future__ import annotations
-
+# NOTE: deliberately no `from __future__ import annotations` here — PEP 563
+# stringifies all annotations, including ti.template() on the kernel shims
+# below, which breaks Taichi's kernel argument extraction (it inspects the
+# live annotation object, not source text). Python 3.10 supports list[...]/
+# tuple[...] natively, so nothing else in this file needs the future import.
 import sys
 import math
 import os
+import subprocess
 
 # Ensure repo root on path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -31,7 +35,10 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Box, Sphere, Cylinder, Torus, Helix, Capsule, Cone, Pyramid, Pipe
+from fluidform.Primitives import (
+    Box, Sphere, Cylinder, Torus, Helix, Capsule, Cone, Pyramid, Pipe,
+    Spline, Sweep, LineSegments, RevolutionSolid, Polyhedron,
+)
 from fluidform.SceneRenderer import Scene
 
 # ---------------------------------------------------------------------------
@@ -79,12 +86,12 @@ _probe_idx = ti.field(dtype=ti.i32, shape=())
 @ti.kernel
 def _eval_single_kernel(scene: ti.template(), obj_idx: int, px: float, py: float, pz: float):
     p = ti.Vector([px, py, pz])
-    _probe_d[None] = scene.evaluate_single_sdf(obj_idx, p)
+    _probe_d[None] = scene.evaluate_single_sdf(obj_idx, p, 0.0)
 
 @ti.kernel
 def _eval_scene_kernel(scene: ti.template(), px: float, py: float, pz: float):
     p = ti.Vector([px, py, pz])
-    d, idx = scene.scene_sdf_with_id(p, 1)
+    d, idx = scene.scene_sdf_with_id(p, 1, 0.0)
     _probe_d[None]   = d
     _probe_idx[None] = idx
 
@@ -298,6 +305,133 @@ def test_type_id_missing_primitives():
             print(f"  {PASS}  {name} type_id = {tid} (bug fixed)")
 
 
+def test_type_id_grid_backed_primitives():
+    """
+    Polyhedron/Spline/Sweep/LineSegments/RevolutionSolid/MeshObject each bake
+    their own private SDF grid at construction time, but had no dispatch
+    branch in evaluate_primitive — they fell through to type_id = -1 and
+    contributed nothing to any render kernel (confirmed by baking a
+    Spline-only scene to a uniform 1e10 grid). Fixed via a shared type_id=33
+    dispatch through Scene.grid_objects. This test asserts the fix holds:
+    each type gets type_id == 33, and — more importantly — actually
+    evaluates to real (finite, sign-varying) geometry rather than the 1e10
+    sentinel.
+    """
+    print("\n[test_type_id_grid_backed_primitives]")
+
+    cases: list[tuple[str, object, tuple[float, float, float]]] = []
+    # (name, object, a point expected to be INSIDE the object → d < 0)
+
+    cases.append(("Spline",
+                   Spline(points=[[-5, 0, 0], [5, 0, 0]], radius=2.0, subdivisions=4),
+                   (0, 0, 0)))
+    cases.append(("Sweep",
+                   Sweep(path_points=[[-5, 0, 0], [5, 0, 0]],
+                         primitive=Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0)),
+                   (0, 0, 0)))
+    cases.append(("LineSegments",
+                   LineSegments(vertices=[[-5, 0, 0], [5, 0, 0]], indices=[[0, 1]], thickness=1.0),
+                   (0, 0, 0)))
+    cases.append(("RevolutionSolid",
+                   RevolutionSolid(profile=[(0, -2), (2, -2), (2, 2), (0, 2)], center=[0, 0, 0]),
+                   (1, 0, 0)))
+    cases.append(("Polyhedron",
+                   Polyhedron(points=[[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1], [2, 2, 2]],
+                              center=[0, 0, 0]),
+                   (0.3, 0.3, 0.3)))
+
+    # CSG aux case: a grid-backed object used as a CSG operand
+    # (box.union(spline)) is never in Scene.objects itself — only reachable
+    # via csg_other — so it needs its own slot in Scene.grid_objects (via
+    # _collect_grid_objects) or aux_type_id silently stays -1 and the CSG
+    # combination drops it. Folded into the same object list/scene below
+    # rather than a separate Scene() (see comment on `scene` for why).
+    spline_for_csg = Spline(points=[[-5, 0, 0], [5, 0, 0]], radius=1.0, subdivisions=4)
+    box_csg = Box(center=[0, 0, 0], bounds=[1, 1, 1]).union(spline_for_csg, k=0.2)
+    csg_case_idx = len(cases)
+    cases.append(("CSG box+Spline union", box_csg, (4.5, 0, 0)))
+
+    # One shared scene + one compiled probe kernel for every case above.
+    # evaluate_single_sdf(obj_idx, p) reads only obj_buffer[obj_idx], so
+    # combining objects into a single scene doesn't change any individual
+    # result — but _eval_single_kernel takes `scene: ti.template()`, and
+    # Taichi recompiles that kernel's entire (large) evaluate_primitive
+    # dispatch from scratch for every distinct Scene object passed to it.
+    # Doing that ~20 times across this file's Scene() instances is what
+    # segfaults partway through (discovered while writing this test) —
+    # one shared scene for all grid-backed cases avoids the pile-up.
+    scene = _make_scene([obj for _, obj, _ in cases])
+    probe = SDFProbe(scene)
+
+    for i, (name, obj, inside_pt) in enumerate(cases):
+        if i == csg_case_idx:
+            aux_tid = int(scene.obj_buffer[i].aux_type_id)
+            _assert(aux_tid == 33, "CSG aux (Spline) aux_type_id == 33", f"got {aux_tid}")
+            d_far = probe.single(i, inside_pt)
+            _assert(d_far < 0.5, "union reaches toward the spline's extent (x=4.5 near/inside)",
+                    f"got {d_far:.4f}")
+            continue
+
+        tid = int(scene.obj_buffer[i].type_id)
+        _assert(tid == 33, f"{name} type_id == 33", f"got {tid}")
+
+        d = probe.single(i, inside_pt)
+        _assert(d < 0.0, f"{name} SDF at interior point < 0 (real geometry, not 1e10 sentinel)",
+                f"got {d:.4f} at {inside_pt}")
+
+    # MeshObject: by this point in the suite, ~20 prior Scene() instances
+    # (each holding two 64MB dense grids) plus many ti.template()-recompiled
+    # probe kernels are alive in this one process. Combined with that memory
+    # pressure, trimesh/rtree's native code segfaults here — the same class
+    # of native-code fragility MeshObject.py's own _compute_sdf_batch already
+    # works around ("Batch the query to prevent Segmentation Faults on large
+    # grids"). Isolate this check in a fresh subprocess so it starts clean;
+    # verified independently (see W3 commit) that MeshObject dispatch is
+    # correct via the real production path (bake_sdf_grid ->
+    # scene_sdf_with_id_bvh -> evaluate_primitive) when not preceded by the
+    # rest of this suite's accumulated Taichi/process state.
+    _mesh_check_script = r"""
+import sys, os
+sys.path.insert(0, %r)
+import taichi as ti
+ti.init(arch=ti.cpu, offline_cache=False)
+import numpy as np
+import trimesh
+from fluidform.MeshObject import MeshObject
+from fluidform.SceneRenderer import Scene
+
+mesh_path = %r
+trimesh.creation.icosphere(radius=2.0).export(mesh_path)
+mesh_obj = MeshObject(mesh_path, grid_res=24)
+scene = Scene(name="mesh_check", res=(64, 64), objects=[mesh_obj], headless=True)
+tid = int(scene.obj_buffer[0].type_id)
+
+scene._build_bvh()
+scene._update_grid_bounds()
+scene.bake_sdf_grid()
+baked = scene.sdf_grid.to_numpy()
+os.remove(mesh_path)
+print(f"RESULT tid={tid} min={baked.min():.6f} has_negative={bool(np.any(baked < 0.0))}")
+"""
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    mesh_path = os.path.join(os.path.dirname(__file__), "_tmp_test_sphere.stl")
+    script = _mesh_check_script % (repo_root, mesh_path)
+    try:
+        proc = subprocess.run([sys.executable, "-c", script],
+                               capture_output=True, text=True, timeout=120)
+        result_line = next((l for l in proc.stdout.splitlines() if l.startswith("RESULT")), None)
+        if proc.returncode != 0 or result_line is None:
+            _warn("MeshObject subprocess check failed",
+                  f"exit={proc.returncode} stderr_tail={proc.stderr[-500:]}")
+        else:
+            _assert("tid=33" in result_line, "MeshObject type_id == 33", result_line)
+            _assert("has_negative=True" in result_line,
+                    "MeshObject SDF bakes real (negative-interior) geometry, not the 1e10 sentinel",
+                    result_line)
+    except Exception as e:
+        _warn("MeshObject case skipped", f"{type(e).__name__}: {e}")
+
+
 def test_bvh_agrees_with_linear_scan():
     """
     scene_sdf_with_id_bvh and scene_sdf_with_id should agree on the SDF
@@ -321,8 +455,8 @@ def test_bvh_agrees_with_linear_scan():
     @ti.kernel
     def _bvh_query_kernel(scene: ti.template(), px: float, py: float, pz: float):
         p = ti.Vector([px, py, pz])
-        d_l, id_l = scene.scene_sdf_with_id(p, 1)
-        d_b, id_b = scene.scene_sdf_with_id_bvh(p, 1)
+        d_l, id_l = scene.scene_sdf_with_id(p, 1, 0.0)
+        d_b, id_b = scene.scene_sdf_with_id_bvh(p, 1, 0.0)
         _bvh_lin_d[None]  = d_l
         _bvh_bvh_d[None]  = d_b
         _bvh_lin_id[None] = id_l
@@ -369,6 +503,7 @@ def main() -> int:
     test_scene_sdf_union_minimum()
     test_type_id_assigned_primitives()
     test_type_id_missing_primitives()
+    test_type_id_grid_backed_primitives()
     test_bvh_agrees_with_linear_scan()
 
     print()

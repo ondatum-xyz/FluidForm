@@ -31,7 +31,7 @@ class MeshObject(GeometryObject):
         self.grid_size = self.bounds_max - self.bounds_min
         
         self.res = grid_res
-        self.sdf_grid = ti.field(dtype=ti.f32, shape=(grid_res, grid_res, grid_res))
+        self.mesh_sdf_grid = ti.field(dtype=ti.f32, shape=(grid_res, grid_res, grid_res))
         
         # Pre-compute the SDF grid
         self.voxelize_mesh()
@@ -95,7 +95,7 @@ class MeshObject(GeometryObject):
         full_grid = np.full((self.res, self.res, self.res), 100.0, dtype=np.float32)
         full_grid[mask] = sdf_band
         
-        self.sdf_grid.from_numpy(full_grid)
+        self.mesh_sdf_grid.from_numpy(full_grid)
 
     def _voxelize_dense(self):
         # Generate grid points in world space
@@ -112,7 +112,7 @@ class MeshObject(GeometryObject):
         
         # Reshape and upload to GPU
         sdf_reshaped = sdf.reshape((self.res, self.res, self.res))
-        self.sdf_grid.from_numpy(sdf_reshaped.astype(np.float32))
+        self.mesh_sdf_grid.from_numpy(sdf_reshaped.astype(np.float32))
 
     def _compute_sdf_batch(self, points):
         
@@ -159,14 +159,14 @@ class MeshObject(GeometryObject):
             # Clamp indices to avoid OOB
             base_i = ti.math.clamp(base_i, 0, self.res - 2)
             
-            c000 = self.sdf_grid[base_i]
-            c100 = self.sdf_grid[base_i + ti.Vector([1, 0, 0])]
-            c010 = self.sdf_grid[base_i + ti.Vector([0, 1, 0])]
-            c110 = self.sdf_grid[base_i + ti.Vector([1, 1, 0])]
-            c001 = self.sdf_grid[base_i + ti.Vector([0, 0, 1])]
-            c101 = self.sdf_grid[base_i + ti.Vector([1, 0, 1])]
-            c011 = self.sdf_grid[base_i + ti.Vector([0, 1, 1])]
-            c111 = self.sdf_grid[base_i + ti.Vector([1, 1, 1])]
+            c000 = self.mesh_sdf_grid[base_i]
+            c100 = self.mesh_sdf_grid[base_i + ti.Vector([1, 0, 0])]
+            c010 = self.mesh_sdf_grid[base_i + ti.Vector([0, 1, 0])]
+            c110 = self.mesh_sdf_grid[base_i + ti.Vector([1, 1, 0])]
+            c001 = self.mesh_sdf_grid[base_i + ti.Vector([0, 0, 1])]
+            c101 = self.mesh_sdf_grid[base_i + ti.Vector([1, 0, 1])]
+            c011 = self.mesh_sdf_grid[base_i + ti.Vector([0, 1, 1])]
+            c111 = self.mesh_sdf_grid[base_i + ti.Vector([1, 1, 1])]
             
             c00 = ti.math.mix(c000, c100, frac.x)
             c10 = ti.math.mix(c010, c110, frac.x)
