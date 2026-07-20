@@ -261,7 +261,7 @@ def test_step_budget_dense_gyroid():
         _save_image(depth_img, f"lod_depth_{label}.png")
 
         # Render the full shaded image
-        scene.render_standard_opaque(scene.camera.pos, scene.camera.target)
+        scene.render_shading_q0(scene.camera.pos, scene.camera.target, 1, 1, 0)
         _save_image(scene.pixels.to_numpy(), f"lod_shaded_{label}.png")
 
 
@@ -523,7 +523,7 @@ def test_normal_variation_on_gyroid():
         cam_pos=(0, 60, 90), cam_target=(0, 25, 0),
     )
     ids_g, depth_g = _render_gbuffer(scene_gyr)
-    scene_gyr.render_standard_opaque(scene_gyr.camera.pos, scene_gyr.camera.target)
+    scene_gyr.render_shading_q0(scene_gyr.camera.pos, scene_gyr.camera.target, 1, 1, 0)
     pix_gyr = scene_gyr.pixels.to_numpy()  # (W, H, 3)
 
     # Only look at pixels that hit something
@@ -540,7 +540,7 @@ def test_normal_variation_on_gyroid():
         cam_pos=(0, 60, 90), cam_target=(0, 25, 0),
     )
     ids_b, _ = _render_gbuffer(scene_box)
-    scene_box.render_standard_opaque(scene_box.camera.pos, scene_box.camera.target)
+    scene_box.render_shading_q0(scene_box.camera.pos, scene_box.camera.target, 1, 1, 0)
     pix_box = scene_box.pixels.to_numpy()
 
     hit_mask_b = ids_b >= 0
@@ -631,7 +631,7 @@ def test_complex_gyroid_benchmark():
     _save_image(depth, "lod_benchmark_depth.png")
 
     # Render shaded version
-    scene.render_standard_opaque(scene.camera.pos, scene.camera.target)
+    scene.render_shading_q0(scene.camera.pos, scene.camera.target, 1, 1, 0)
     _save_image(scene.pixels.to_numpy(), "lod_benchmark_shaded.png")
 
 
@@ -687,7 +687,7 @@ def test_gyroid_ring_artifact_close_camera():
         cam_pos=(0, half, cam_z), cam_target=(0, half, 0),
     )
     ids, depth = _render_gbuffer(scene)
-    scene.render_standard_opaque(scene.camera.pos, scene.camera.target)
+    scene.render_shading_q0(scene.camera.pos, scene.camera.target, 1, 1, 0)
     pix = scene.pixels.to_numpy()   # (W, H, 3)
 
     # Radial coordinate: 0 = screen centre, 1 = corner
