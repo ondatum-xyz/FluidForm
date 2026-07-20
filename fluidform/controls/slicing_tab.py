@@ -1,0 +1,66 @@
+"""Slicing tab — slice selection, state, visuals, plane parameters."""
+
+import taichi as ti
+
+from .widgets import section
+
+
+def draw(gui, renderer, state):
+    r = renderer
+
+    gui.text("Slice Selection")
+    r.selected_slice = gui.slider_int("Index", r.selected_slice, 0, r.num_slices - 1)
+
+    idx = r.selected_slice
+
+    states = ["Off", "Normal", "Reverse", "Cut"]
+    curr_state = r.slices[idx].state
+    if gui.button(f"State: {states[curr_state]}"):
+        r.slices[idx].state = (curr_state + 1) % 4
+
+    if section(gui, state, "slice_visuals", "Visuals"):
+        vis = r.slices[idx].visuals
+        v_plane = bool(vis & 1)
+        v_sdf = bool(vis & 2)
+        v_field = bool(vis & 4)
+
+        if gui.checkbox("Show Plane", v_plane): vis |= 1
+        else: vis &= ~1
+
+        if gui.checkbox("Show SDF", v_sdf): vis |= 2
+        else: vis &= ~2
+
+        if gui.checkbox("Show Field", v_field): vis |= 4
+        else: vis &= ~4
+
+        r.slices[idx].visuals = vis
+
+    if section(gui, state, "slice_parameters", "Parameters"):
+        r.slice_sdf_density = gui.slider_float("SDF Density", r.slice_sdf_density,
+                                                    r.slice_sdf_density_nom * 0.1,
+                                                    r.slice_sdf_density_nom * 10.0)
+
+        # Data vector: [nx, ny, nz, pos]
+        d = r.slices[idx].data
+        pos = d.w
+        nx, ny, nz = d.x, d.y, d.z
+
+        new_pos = gui.slider_float("Position", pos,
+                                        r.default_slice_pos - 10.0,
+                                        r.default_slice_pos + r.slice_height_max)
+
+        gui.text("Normal Direction")
+        nx = gui.slider_float("X", nx, -1.0, 1.0)
+        ny = gui.slider_float("Y", ny, -1.0, 1.0)
+        nz = gui.slider_float("Z", nz, -1.0, 1.0)
+
+        # Normalize
+        n = ti.Vector([nx, ny, nz])
+        if n.norm_sqr() > 0.001:
+            n = n.normalized()
+
+        r.slices[idx].data = ti.Vector([n.x, n.y, n.z, new_pos])
+
+        if gui.button("Reset Slice"):
+            r.slices[idx].data = ti.Vector([0.0, 1.0, 0.0, r.default_slice_pos])
+            r.slices[idx].state = 0

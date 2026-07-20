@@ -36,7 +36,91 @@ _TYPE_ID_MAP = {
     'SolidAngle': 25, 'RoundCone': 26, 'DeathStar': 27, 'Vesica': 28,
     'FischerKoch': 29, 'SplitP': 30, 'GyroidShell': 31,
     'FluidSystem': 32,
+    'Polyhedron': 33, 'Spline': 33, 'Sweep': 33, 'LineSegments': 33,
+    'RevolutionSolid': 33, 'MeshObject': 33,
 }
+
+# Classes that bake their own private SDF grid at construction time (Python-
+# side, via trimesh/quickhull/Catmull-Rom baking) rather than being evaluated
+# through evaluate_primitive's per-type analytic branches. They all share
+# type_id 33: params.x is an index into Scene.grid_objects, resolved via a
+# ti.static-unrolled loop (same pattern as FluidSystem/type_id 32) that calls
+# the object's own `SDF(p)` — its private grid lookup — directly.
+_GRID_BACKED_TYPE_NAMES = {
+    'Polyhedron', 'Spline', 'Sweep', 'LineSegments', 'RevolutionSolid', 'MeshObject',
+}
+
+
+def _is_grid_backed(obj) -> bool:
+    """True for objects that must be dispatched via type_id=33 rather than
+    an analytic type_id branch: the six classes above, OR any object whose
+    `SDF` has been replaced by one of GeometryObject's closure-based
+    operators (`tile`, `surface_roughen`, `apply_twist`/`apply_bend`/...,
+    `as_surface`/`thicken`).
+
+    Every one of those operators does `self.SDF = new_sdf`, which — because
+    no primitive class ever assigns `self.SDF` itself (they all define it as
+    a class-level @ti.func method) — shows up as `'SDF' in vars(obj)` only
+    once an instance has been wrapped. Detecting this matters: analytic
+    type_ids (0-31) are dispatched in evaluate_primitive via a hardcoded
+    formula reading `params` from obj_buffer — they never call the Python
+    object's own `.SDF()` at all, so a plain analytic dispatch silently
+    ignores any closure-based wrapping applied to it (confirmed empirically:
+    a twisted Box baked byte-identical to a plain Box before this check
+    existed). Routing wrapped objects through type_id=33's `.SDF(p)` call
+    instead makes the wrapping actually take effect on the GPU.
+
+    Deliberately EXCLUDES `union`/`subtraction`/`intersection`: those also
+    reassign `self.SDF`, but CSG already has its own correct, efficient
+    GPU-native representation (`obj.csg_type`/`csg_other`, blended in
+    `_eval_obj_sdf` via two evaluate_primitive calls on `type_id`/
+    `aux_type_id`). Routing a CSG object through type_id=33 as well would
+    double-apply the blend — once inside the closure (which itself already
+    computes the full union/subtraction/intersection), once again via
+    `csg_mode` on top of that — silently producing wrong geometry, on top of
+    inlining a full closure chain per CSG object that balloons compile time.
+    A valid CSG aux operand can never itself be further CSG-composed (see
+    `_check_csg_chain_depth`), so this guard is a no-op for aux objects and
+    only matters for the main slot.
+    """
+    if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES:
+        return True
+    if getattr(obj, 'csg_type', 0) != 0:
+        return False
+    return 'SDF' in vars(obj)
+
+
+def _quat_rotate_np(q, v):
+    """Rotate a numpy vec3 `v` by quaternion `q` = [x, y, z, w] (numpy, CPU-side).
+
+    Mirrors GeometryObject.rotate_vector's @ti.func formula exactly, for use
+    in _build_bvh's Python-side AABB computation (no Taichi kernel needed).
+    """
+    q_xyz = q[:3]
+    uv = np.cross(q_xyz, v)
+    uuv = np.cross(q_xyz, uv)
+    return v + 2.0 * (q[3] * uv + uuv)
+
+
+def _collect_grid_objects(objects):
+    """Grid-backed objects reachable from a scene's object list, including
+    CSG aux operands (e.g. `box.union(spline)` — `spline` never appears in
+    `self.objects` itself, only as `box.csg_other`, but still needs a slot
+    in evaluate_primitive's grid_objects dispatch list). Order must match
+    between sync_objects_to_gpu's index assignment and this collector, so
+    both Scene.__init__ and Scene.replace_objects call this single function.
+    """
+    result = []
+    seen = set()
+    for obj in objects:
+        if _is_grid_backed(obj) and id(obj) not in seen:
+            result.append(obj)
+            seen.add(id(obj))
+        aux = getattr(obj, 'csg_other', None)
+        if aux is not None and _is_grid_backed(aux) and id(aux) not in seen:
+            result.append(aux)
+            seen.add(id(aux))
+    return result
 
 
 def _compute_scene_type_info(objects):
@@ -50,14 +134,23 @@ def _compute_scene_type_info(objects):
     used_ids = {0, 1, 2}
     has_csg = False
     for o in objects:
-        tid = _TYPE_ID_MAP.get(o.__class__.__name__)
-        if tid is not None:
-            used_ids.add(tid)
+        # A closure-wrapped object (tile/twist/as_surface/... — see
+        # _is_grid_backed) dispatches via type_id=33 regardless of its
+        # class's normal _TYPE_ID_MAP entry, so check that first.
+        if _is_grid_backed(o):
+            used_ids.add(33)
+        else:
+            tid = _TYPE_ID_MAP.get(o.__class__.__name__)
+            if tid is not None:
+                used_ids.add(tid)
         aux = getattr(o, 'csg_other', None)
         if aux is not None:
-            aux_tid = _TYPE_ID_MAP.get(aux.__class__.__name__)
-            if aux_tid is not None:
-                used_ids.add(aux_tid)
+            if _is_grid_backed(aux):
+                used_ids.add(33)
+            else:
+                aux_tid = _TYPE_ID_MAP.get(aux.__class__.__name__)
+                if aux_tid is not None:
+                    used_ids.add(aux_tid)
         if getattr(o, 'csg_type', 0) != 0:
             has_csg = True
     return frozenset(used_ids), has_csg
@@ -430,6 +523,7 @@ class Scene:
 
         self.point_clouds = [obj for obj in self.objects if isinstance(obj, PointCloud)]
         self.fluid_systems = [obj for obj in self.objects if isinstance(obj, FluidSystem)]
+        self.grid_objects = _collect_grid_objects(self.objects)
         self.particle_vertices = None
         self.particle_colors = None
         self._prepare_point_clouds()
@@ -1372,6 +1466,7 @@ class Scene:
         self.objects = list(new_objects)
         self.point_clouds = [o for o in self.objects if isinstance(o, PointCloud)]
         self.fluid_systems = [o for o in self.objects if isinstance(o, FluidSystem)]
+        self.grid_objects = _collect_grid_objects(self.objects)
         self.sync_objects_to_gpu()
 
     def sync_objects_to_gpu(self):
@@ -1415,7 +1510,14 @@ class Scene:
                      self.obj_buffer[i].aux_orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
                 
                 aux_name = aux.__class__.__name__
-                if aux_name == 'Box':
+                if _is_grid_backed(aux):
+                    # Grid-backed class, or a closure-wrapped object (tile/
+                    # twist/as_surface/... — see _is_grid_backed) — dispatch
+                    # via type_id=33 instead of any analytic branch below.
+                    aux_grid_idx = self.grid_objects.index(aux)
+                    self.obj_buffer[i].aux_type_id = 33
+                    self.obj_buffer[i].aux_params = ti.Vector([float(aux_grid_idx), 0.0, 0.0, 0.0])
+                elif aux_name == 'Box':
                     self.obj_buffer[i].aux_type_id = 0
                     self.obj_buffer[i].aux_params = ti.Vector([float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), 0.0])
                 elif aux_name == 'Sphere':
@@ -1507,7 +1609,12 @@ class Scene:
                     self.obj_buffer[i].aux_params = ti.Vector([float(aux.r), float(aux.d), 0.0, 0.0])
 
             name = obj.__class__.__name__
-            if name == 'Box':
+            if _is_grid_backed(obj):
+                # See the aux branch above for why this check comes first.
+                grid_idx = self.grid_objects.index(obj)
+                self.obj_buffer[i].type_id = 33
+                self.obj_buffer[i].params = ti.Vector([float(grid_idx), 0.0, 0.0, 0.0])
+            elif name == 'Box':
                 self.obj_buffer[i].type_id = 0
                 self.obj_buffer[i].params = ti.Vector([float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), 0.0])
             elif name == 'Sphere':
@@ -2073,7 +2180,6 @@ class Scene:
                 # metaball smooth-union reach ≈ radius + smoothing k (0.35)
                 inflate = float(obj.radius) + 0.35
                 if n > 0:
-                    import numpy as np
                     pos_np = obj.pos.to_numpy()[:n]
                     pmin = pos_np.min(axis=0) - inflate
                     pmax = pos_np.max(axis=0) + inflate
@@ -2086,6 +2192,48 @@ class Scene:
                     # No particles yet — small placeholder so the BVH node exists
                     obj_aabbs.append({'min': ti.Vector([-1.0, -1.0, -1.0]),
                                       'max': ti.Vector([1.0, 1.0, 1.0]), 'id': i})
+                continue
+
+            # Grid-backed primitives (Polyhedron/Spline/Sweep/LineSegments/
+            # RevolutionSolid/MeshObject): the generic center+bounds/radius
+            # fallback below is wrong for these — none of them set `bounds`
+            # or a representative `radius`, and Spline in particular has no
+            # `center` at all, so the fallback silently degenerated to
+            # center=[0,0,0] with a near-zero box, dropping most of the
+            # object outside the BVH's culling region. Use each object's own
+            # baked grid_min/grid_max (world-space already for Spline/Sweep/
+            # LineSegments/MeshObject; local-frame for Polyhedron/
+            # RevolutionSolid, which apply center+orientation at SDF-eval
+            # time — bounded conservatively there via a circumscribing
+            # sphere so an arbitrary rotation can't escape the AABB).
+            if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES:
+                gmin = getattr(obj, 'grid_min', None)
+                gmax = getattr(obj, 'grid_max', None)
+                if gmin is None:
+                    gmin, gmax = obj.bounds_min, obj.bounds_max
+                gmin_np = np.array([float(gmin[0]), float(gmin[1]), float(gmin[2])])
+                gmax_np = np.array([float(gmax[0]), float(gmax[1]), float(gmax[2])])
+                center = getattr(obj, 'center', None)
+                if center is None:
+                    wmin, wmax = gmin_np, gmax_np
+                else:
+                    c = np.array([float(center[0]), float(center[1]), float(center[2])])
+                    local_mid = (gmin_np + gmax_np) * 0.5
+                    local_half_radius = float(np.linalg.norm((gmax_np - gmin_np) * 0.5))
+                    orientation = getattr(obj, 'orientation', None)
+                    if orientation is not None:
+                        q = np.array([float(orientation[0]), float(orientation[1]),
+                                      float(orientation[2]), float(orientation[3])])
+                        world_mid = c + _quat_rotate_np(q, local_mid)
+                    else:
+                        world_mid = c + local_mid
+                    wmin = world_mid - local_half_radius
+                    wmax = world_mid + local_half_radius
+                obj_aabbs.append({
+                    'min': ti.Vector([float(wmin[0]), float(wmin[1]), float(wmin[2])]),
+                    'max': ti.Vector([float(wmax[0]), float(wmax[1]), float(wmax[2])]),
+                    'id': i,
+                })
                 continue
 
             # Ensure we use consistent bounding logic
@@ -2497,6 +2645,40 @@ class Scene:
         self.is_initialized = True
         self._rt_compiled = False
         return {"visibility_s": t1_elapsed, "standard_s": t3_elapsed}
+
+    def start(self):
+        """Run the standard interactive render loop until the window closes.
+
+        Equivalent to the boilerplate every example repeats:
+
+            is_compiled = False
+            while renderer.window.running:
+                if not is_compiled:
+                    renderer.precompile()
+                    is_compiled = True
+                else:
+                    renderer.camera.update(renderer.window, renderer.handle_input)
+                    renderer.render()
+                    renderer.show()
+
+        so a script can just call `renderer.start()` instead.
+        """
+        if self.headless or self.window is None:
+            raise RuntimeError(
+                "Scene.start() drives a live GGUI window loop — it can't run "
+                "on a headless Scene (no window was created). Call "
+                "precompile()/render() directly instead, or construct the "
+                "Scene with headless=False."
+            )
+        is_compiled = False
+        while self.window.running:
+            if not is_compiled:
+                self.precompile()
+                is_compiled = True
+            else:
+                self.camera.update(self.window, self.handle_input)
+                self.render()
+                self.show()
 
     @ti.func
     def quat_inv(self, q):
@@ -3114,6 +3296,19 @@ class Scene:
                     if int(params.x) == fi:
                         dist = self.fluid_systems[fi].SDF(p)
 
+        if ti.static(33 in self.used_type_ids) and type_id == 33:
+            # Polyhedron/Spline/Sweep/LineSegments/RevolutionSolid/MeshObject —
+            # each bakes its own private SDF grid at construction time and
+            # implements its own center/orientation handling internally (or,
+            # for Spline/Sweep/LineSegments, takes world-space points directly
+            # with no center at all) — so query with the original world-space
+            # point p, not p_local. params.x holds the index into
+            # self.grid_objects assigned at sync time.
+            if ti.static(len(self.grid_objects) > 0):
+                for gi in ti.static(range(len(self.grid_objects))):
+                    if int(params.x) == gi:
+                        dist = self.grid_objects[gi].SDF(p)
+
         return dist
 
     @ti.func
@@ -3639,17 +3834,38 @@ class Scene:
                     if use_gradient: albedo = self.get_gradient_color(p)
 
                     if mat.alpha < 0.99:
-                        # --- Transparent/glass: simplified motion path ---
-                        # Show a subtle rim edge and tinted alpha blend over the
-                        # last settled frame.  pixels_accum always holds the most
-                        # recent settled render (even after _accum_count resets to
-                        # 0 on motion), so we use it unconditionally once it has
-                        # been populated at least once (_has_settled_frame).
-                        ndotv = ti.max(n.dot(view_dir), 0.0)
-                        rim   = (1.0 - ndotv) ** 4 * 0.20
-                        tint  = albedo * 0.12 + ti.Vector([rim, rim, rim])
-                        behind = self.pixels_accum[i, j] if has_accum else bg_color
-                        scene_color = tint * mat.alpha + behind * (1.0 - mat.alpha)
+                        # --- Transparent/glass: simplified single-surface path ---
+                        # No true refraction at this tier (see render_shading_q1
+                        # for that) — just a lit, tinted shell blended toward
+                        # whatever is "behind" it.
+                        #
+                        # `behind` used to be pixels_accum-or-bg_color, on the
+                        # assumption pixels_accum holds a settled frame worth
+                        # blending toward. In practice render()'s raster branch
+                        # zeroes _accum_count (and render_raster()/precompile()
+                        # hardcode has_accum=0) on every single raster frame —
+                        # pixels_accum only ever has real content right after
+                        # leaving RT mode. So in the common case (starting in, or
+                        # staying in, Single Surface tier) `behind` was always
+                        # bg_color, and the old tint (albedo * 0.12, i.e. ≤12%
+                        # of colour) at a typical glass alpha (~0.1-0.3) meant
+                        # scene_color came out >90% background colour — reading
+                        # as flat dull grey instead of tinted glass.
+                        #
+                        # Fix: light the tint (so it isn't a flat dim albedo
+                        # multiply) and floor the blend weight so low-alpha
+                        # glass still reads as its own colour instead of nearly
+                        # vanishing into the backdrop.
+                        ndotv     = ti.max(n.dot(view_dir), 0.0)
+                        rim       = (1.0 - ndotv) ** 4 * 0.35
+                        key_dir   = ti.Vector([0.4, 0.8, 0.3]).normalized()
+                        if ti.static(self.num_lights > 0):
+                            key_dir = self.lights[0].pos.normalized()
+                        ndotl     = ti.max(n.dot(key_dir), 0.0)
+                        lit_shell = albedo * (0.5 + 0.5 * ndotl) + ti.Vector([rim, rim, rim])
+                        behind    = self.pixels_accum[i, j] if has_accum else bg_color
+                        vis_w       = ti.max(mat.alpha, 0.55)
+                        scene_color = lit_shell * vis_w + behind * (1.0 - vis_w)
                     else:
                         # --- Opaque: full PBR fast path ---
                         diffuse_acc  = ti.Vector([0.0, 0.0, 0.0])

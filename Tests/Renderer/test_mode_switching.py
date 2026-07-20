@@ -303,20 +303,20 @@ def test_controls_window_labels():
     print("\n[test_controls_window_labels]")
     try:
         import inspect
-        from fluidform.ControlsWindow import ControlsWindow
-        src = inspect.getsource(ControlsWindow)
+        from fluidform.controls import render_tab
+        src = inspect.getsource(render_tab)
         _assert('"Single Surface"' in src,
-                "ControlsWindow source contains 'Single Surface' tier label")
+                "render_tab source contains 'Single Surface' tier label")
         _assert('"Ray Traced"' in src,
-                "ControlsWindow source contains 'Ray Traced' tier label")
+                "render_tab source contains 'Ray Traced' tier label")
         _assert('"Cartoon"' not in src and "'Cartoon'" not in src,
-                "ControlsWindow source does NOT contain old 'Cartoon' label",
+                "render_tab source does NOT contain old 'Cartoon' label",
                 "found 'Cartoon' in source")
         _assert('"Wireframe"' not in src and "'Wireframe'" not in src,
-                "ControlsWindow source does NOT contain old 'Wireframe' label",
+                "render_tab source does NOT contain old 'Wireframe' label",
                 "found 'Wireframe' in source")
     except ImportError as e:
-        _assert(False, f"ControlsWindow import failed: {e}")
+        _assert(False, f"render_tab import failed: {e}")
 
 
 # ── PNG exports ───────────────────────────────────────────────────────────────

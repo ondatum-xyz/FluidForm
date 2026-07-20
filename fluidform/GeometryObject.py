@@ -1,3 +1,4 @@
+import math
 from typing import Optional, Tuple, TYPE_CHECKING
 import taichi as ti
 
@@ -567,5 +568,148 @@ class GeometryObject:
                 q = ti.Vector([q.x, q.y, rz * pz])
             return base_sdf(q)
 
+        self.SDF = new_sdf
+        return self
+
+    # ── Python wrappers for domain-warp @ti.func operators ─────────────────────
+    # The @ti.func versions above (twist/bend/shear/pattern_*) are only
+    # reachable from hand-written SDF closures — there was no way to call them
+    # from user code, unlike tile()/surface_roughen(). These wrap the same
+    # operators as SDF-closure transforms (mirrors tile()'s pattern) under an
+    # `apply_` prefix so they don't shadow the @ti.func of the same name.
+
+    def apply_twist(self, k: float, axis: int = 1) -> "GeometryObject":
+        """Twist space along an axis before evaluating the SDF.
+
+        Parameters
+        ----------
+        k    : float — twist rate (radians per world unit along the axis).
+        axis : int   — 0=X, 1=Y (default), 2=Z.
+        """
+        base_sdf = self.SDF
+        k_ = float(k)
+        axis_ = int(axis)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.twist(p, k_, axis_))
+        self.SDF = new_sdf
+        return self
+
+    def apply_bend(self, k: float) -> "GeometryObject":
+        """Bend space along the Y axis before evaluating the SDF.
+
+        Parameters
+        ----------
+        k : float — curvature (1/radius of the bend); 0 leaves the shape flat.
+        """
+        base_sdf = self.SDF
+        k_ = float(k)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.bend(p, k_))
+        self.SDF = new_sdf
+        return self
+
+    def apply_shear(self, k_xy: float = 0.0, k_xz: float = 0.0, k_yx: float = 0.0,
+                     k_yz: float = 0.0, k_zx: float = 0.0, k_zy: float = 0.0) -> "GeometryObject":
+        """Shear space before evaluating the SDF. Each k_ab offsets axis a by
+        k_ab * (coordinate b)."""
+        base_sdf = self.SDF
+        a, b, c, d, e, f = float(k_xy), float(k_xz), float(k_yx), float(k_yz), float(k_zx), float(k_zy)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.shear(p, a, b, c, d, e, f))
+        self.SDF = new_sdf
+        return self
+
+    def apply_pattern_linear(self, direction: Tuple[float, float, float],
+                              spacing: float, count: int) -> "GeometryObject":
+        """Repeat this object along a direction vector, `count` copies spaced
+        `spacing` apart (finite — unlike tile(), which repeats infinitely)."""
+        base_sdf = self.SDF
+        dir_v = ti.Vector([float(direction[0]), float(direction[1]), float(direction[2])])
+        spacing_ = float(spacing)
+        count_ = int(count)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.pattern_linear(p, dir_v, spacing_, count_))
+        self.SDF = new_sdf
+        return self
+
+    def apply_pattern_grid(self, spacing: Tuple[float, float, float],
+                            count: Tuple[int, int, int]) -> "GeometryObject":
+        """Repeat this object on a finite rectangular grid."""
+        base_sdf = self.SDF
+        spacing_v = ti.Vector([float(spacing[0]), float(spacing[1]), float(spacing[2])])
+        count_v = ti.Vector([float(count[0]), float(count[1]), float(count[2])])
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.pattern_grid(p, spacing_v, count_v))
+        self.SDF = new_sdf
+        return self
+
+    def apply_pattern_circular(self, count: int) -> "GeometryObject":
+        """Repeat this object `count` times around the Y axis."""
+        base_sdf = self.SDF
+        count_ = float(count)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.pattern_circular(p, count_))
+        self.SDF = new_sdf
+        return self
+
+    # ── Surfaces (visualization-only, zero-thickness) ──────────────────────────
+    #
+    # Every SDF operator above produces a *solid*: a well-defined inside and
+    # outside. Sphere tracing doesn't actually require that — it only cares
+    # about the marched distance, not its sign — so `abs(d(p))` is a valid
+    # field to march against even though it has no "inside" at all. Its zero
+    # crossing is the same surface `d(p)` describes, but approached from
+    # either side gives a positive distance: a double-sided, zero-thickness
+    # surface, useful for visualizing a boundary or a TPMS level-set without
+    # committing to a solid interpretation of it.
+    #
+    # This is not a new trick — Infills.py's `skeletal` lattice mode and
+    # GyroidShell already do exactly this internally (`abs(val) - thickness`)
+    # for TPMS strut/shell networks. `as_surface()` / `thicken()` generalise
+    # it to any object's SDF.
+
+    def as_surface(self) -> "GeometryObject":
+        """Turn this object's boundary into a double-sided, zero-thickness
+        surface for visualization: `d'(p) = |d(p)|`.
+
+        Has no "inside" — not manufacturable on its own. Chain `.thicken(t)`
+        afterward to convert it back into a printable solid shell.
+
+        Forces `material.alpha = 1.0` if it wasn't already opaque: glass/
+        refraction shading assumes a well-defined inside to refract into,
+        which a surface with no volume can't provide.
+        """
+        if self.material.alpha < 1.0:
+            print(f"[FluidForm] as_surface(): forcing alpha 1.0 -> was "
+                  f"{self.material.alpha:.2f} — a zero-thickness surface has "
+                  f"no 'inside' for glass/refraction shading to use.")
+            self.material.alpha = 1.0
+        base_sdf = self.SDF
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return ti.abs(base_sdf(p))
+        self.SDF = new_sdf
+        return self
+
+    def thicken(self, thickness: float) -> "GeometryObject":
+        """Convert a surface into a printable solid shell of the given
+        thickness, symmetric around the original zero-crossing:
+        `d'(p) = |d(p)| - thickness / 2`.
+
+        Works whether or not `as_surface()` was called first — `abs(abs(d))
+        == abs(d)` — so `thicken(t)` alone is equivalent to
+        `as_surface().thicken(t)`.
+        """
+        base_sdf = self.SDF
+        half_t = float(thickness) * 0.5
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return ti.abs(base_sdf(p)) - half_t
         self.SDF = new_sdf
         return self
