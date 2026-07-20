@@ -1,0 +1,67 @@
+"""Material tab — live material editor for the picked object."""
+
+import taichi as ti
+
+from .widgets import f32_eq
+
+
+def draw(gui, renderer, state):
+    from fluidform.GeometryObject import Material
+    r = renderer
+
+    obj = r.picked_object
+    if obj is None:
+        gui.text("No object selected.")
+        gui.text("Ctrl+Click to select.")
+        return
+
+    gui.text(f"[{r.picked_object_id}] {obj.__class__.__name__}")
+    gui.text("---")
+
+    mat = obj.material
+    cr          = float(mat.color[0])
+    cg          = float(mat.color[1])
+    cb          = float(mat.color[2])
+    alpha       = float(mat.alpha)
+    metallic    = float(mat.metallic)
+    roughness   = float(mat.roughness)
+    ior         = float(mat.ior)
+    diffusivity = float(mat.diffusivity)
+    emissivity  = float(mat.emissivity)
+    rr          = float(mat.radiance[0])
+    rg          = float(mat.radiance[1])
+    rb          = float(mat.radiance[2])
+
+    gui.text("Color")
+    new_cr, new_cg, new_cb = gui.color_edit_3("Color", (cr, cg, cb))
+    new_alpha       = gui.slider_float("Alpha",       alpha,       0.0, 1.0)
+    new_metallic    = gui.slider_float("Metallic",    metallic,    0.0, 1.0)
+    new_roughness   = gui.slider_float("Roughness",   roughness,   0.0, 1.0)
+    new_ior         = gui.slider_float("IOR",         ior,         1.0, 3.0)
+    new_diffusivity = gui.slider_float("Diffusivity", diffusivity, 0.0, 1.0)
+    new_emissivity  = gui.slider_float("Emissivity",  emissivity,  0.0, 1.0)
+    gui.text("Radiance")
+    new_rr, new_rg, new_rb = gui.color_edit_3("Radiance", (rr, rg, rb))
+
+    changed = (
+        not f32_eq(new_cr, cr) or not f32_eq(new_cg, cg) or not f32_eq(new_cb, cb)
+        or not f32_eq(new_alpha, alpha) or not f32_eq(new_metallic, metallic)
+        or not f32_eq(new_roughness, roughness) or not f32_eq(new_ior, ior)
+        or not f32_eq(new_diffusivity, diffusivity) or not f32_eq(new_emissivity, emissivity)
+        or not f32_eq(new_rr, rr) or not f32_eq(new_rg, rg) or not f32_eq(new_rb, rb)
+    )
+    if changed:
+        obj.material = Material(
+            color       = ti.Vector([new_cr, new_cg, new_cb]),
+            alpha       = new_alpha,
+            metallic    = new_metallic,
+            roughness   = new_roughness,
+            ior         = new_ior,
+            diffusivity = new_diffusivity,
+            emissivity  = new_emissivity,
+            radiance    = ti.Vector([new_rr, new_rg, new_rb]),
+        )
+        r.sync_objects_to_gpu()
+        # _rt_clear() no longer called here: sync_objects_to_gpu sets
+        # _scene_dirty, and render() restarts accumulation gracefully on
+        # the next frame (Phase 8 RT dynamic scene support).
