@@ -1,3 +1,4 @@
+import math
 from typing import Optional, Tuple, TYPE_CHECKING
 import taichi as ti
 
@@ -567,5 +568,92 @@ class GeometryObject:
                 q = ti.Vector([q.x, q.y, rz * pz])
             return base_sdf(q)
 
+        self.SDF = new_sdf
+        return self
+
+    # ── Python wrappers for domain-warp @ti.func operators ─────────────────────
+    # The @ti.func versions above (twist/bend/shear/pattern_*) are only
+    # reachable from hand-written SDF closures — there was no way to call them
+    # from user code, unlike tile()/surface_roughen(). These wrap the same
+    # operators as SDF-closure transforms (mirrors tile()'s pattern) under an
+    # `apply_` prefix so they don't shadow the @ti.func of the same name.
+
+    def apply_twist(self, k: float, axis: int = 1) -> "GeometryObject":
+        """Twist space along an axis before evaluating the SDF.
+
+        Parameters
+        ----------
+        k    : float — twist rate (radians per world unit along the axis).
+        axis : int   — 0=X, 1=Y (default), 2=Z.
+        """
+        base_sdf = self.SDF
+        k_ = float(k)
+        axis_ = int(axis)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.twist(p, k_, axis_))
+        self.SDF = new_sdf
+        return self
+
+    def apply_bend(self, k: float) -> "GeometryObject":
+        """Bend space along the Y axis before evaluating the SDF.
+
+        Parameters
+        ----------
+        k : float — curvature (1/radius of the bend); 0 leaves the shape flat.
+        """
+        base_sdf = self.SDF
+        k_ = float(k)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.bend(p, k_))
+        self.SDF = new_sdf
+        return self
+
+    def apply_shear(self, k_xy: float = 0.0, k_xz: float = 0.0, k_yx: float = 0.0,
+                     k_yz: float = 0.0, k_zx: float = 0.0, k_zy: float = 0.0) -> "GeometryObject":
+        """Shear space before evaluating the SDF. Each k_ab offsets axis a by
+        k_ab * (coordinate b)."""
+        base_sdf = self.SDF
+        a, b, c, d, e, f = float(k_xy), float(k_xz), float(k_yx), float(k_yz), float(k_zx), float(k_zy)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.shear(p, a, b, c, d, e, f))
+        self.SDF = new_sdf
+        return self
+
+    def apply_pattern_linear(self, direction: Tuple[float, float, float],
+                              spacing: float, count: int) -> "GeometryObject":
+        """Repeat this object along a direction vector, `count` copies spaced
+        `spacing` apart (finite — unlike tile(), which repeats infinitely)."""
+        base_sdf = self.SDF
+        dir_v = ti.Vector([float(direction[0]), float(direction[1]), float(direction[2])])
+        spacing_ = float(spacing)
+        count_ = int(count)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.pattern_linear(p, dir_v, spacing_, count_))
+        self.SDF = new_sdf
+        return self
+
+    def apply_pattern_grid(self, spacing: Tuple[float, float, float],
+                            count: Tuple[int, int, int]) -> "GeometryObject":
+        """Repeat this object on a finite rectangular grid."""
+        base_sdf = self.SDF
+        spacing_v = ti.Vector([float(spacing[0]), float(spacing[1]), float(spacing[2])])
+        count_v = ti.Vector([float(count[0]), float(count[1]), float(count[2])])
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.pattern_grid(p, spacing_v, count_v))
+        self.SDF = new_sdf
+        return self
+
+    def apply_pattern_circular(self, count: int) -> "GeometryObject":
+        """Repeat this object `count` times around the Y axis."""
+        base_sdf = self.SDF
+        count_ = float(count)
+        @ti.func
+        def new_sdf(p: ti.math.vec3) -> ti.f32:
+            return base_sdf(self.pattern_circular(p, count_))
         self.SDF = new_sdf
         return self
