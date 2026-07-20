@@ -445,10 +445,18 @@ All operations act on `sdf_grid` — a 256³ dense SDF grid (sparse upgrade pend
 | | `surface_normal(p)` | ✅ | Gradient at `p` (tetrahedron stencil) |
 | | `as_mesh(res)` | — | Marching cubes (existing `MarchingCubes.py`) |
 
-All render kernels (visibility, shading, RT path tracer, soft/hard shadows,
-SSAO) call `sample_sdf_grid` unconditionally as the primary SDF source.
-`scene_sdf_with_id_bvh` is reached only under `has_analytic_layer` (non-bakeable
-objects present) or at per-pixel hit-ID resolution time (Phase 6).
+Render kernels (visibility, shading, RT path tracer, soft/hard shadows, SSAO)
+treat the grid as the primary SDF source, but the call is not unconditional:
+each kernel hoists `use_grid = self.use_sdf_cache[None]` once per invocation
+(a Taichi field read is a GPU memory load, so it's read once rather than
+per-step) and branches `if use_grid == 1: d = self.sample_sdf_grid(p)`
+(commit `9168564`, SceneRenderer.py:3298, 3445, 4365) — this skips 8 texture
+reads/step on analytic-only scenes where the cache is off. `scene_sdf_with_id_bvh`
+runs when `has_analytic_layer` is set (non-bakeable objects present) *or*
+`use_grid == 0`, and always at per-pixel hit-ID resolution time (Phase 6).
+For scenes mixing bakeable and non-bakeable objects, both paths run every
+step — see the performance session brief (`Docs/PERFORMANCE_SESSION_BRIEF.md`
+§4) for the case this makes worth an early-exit optimization.
 
 ### Storage
 
@@ -461,7 +469,10 @@ for current scene complexity.
 
 Some geometry must stay analytic to preserve fidelity:
 
-- **TPMS infills** at fine periods (< ~2 mm) — baking would need 1024³+ grids.
+- **TPMS infills** at fine periods (< `Lattice.BAKEABLE_MIN_PERIOD`, currently
+  4 mm — raised from 2 mm in Phase 10 to account for adaptive LOD halving the
+  effective baked period; see `fluidform/Infills.py`) — baking would need
+  1024³+ grids.
 - **Fluids** — particle positions change every frame.
 - **References** — interactively edited, bake budget too high per frame.
 
