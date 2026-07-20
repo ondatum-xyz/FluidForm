@@ -67,8 +67,8 @@ class TestScene(unittest.TestCase):
         self.assertTrue(self.scene.headless)
         self.assertEqual(self.scene.res, (100, 100))
         self.assertIsNotNone(self.scene.camera)
-        # Check default quality
-        self.assertEqual(self.scene.quality[None], 2)
+        # Check default render-quality tier (0 = Single Surface)
+        self.assertEqual(self.scene.raster_quality[None], 0)
 
     def test_add_objects_and_sync(self):
         # Create a dummy object
