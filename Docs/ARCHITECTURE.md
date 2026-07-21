@@ -120,99 +120,24 @@ TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skel
 Coordinate modes: Cartesian (default), cylindrical, polar.
 `lattice_type` is stored as a numeric code (0 = skeletal, 1 = sheet); field-driven blending and thickness modulation are encoded in `params.z` with offsets (+10, +20).
 
-### Reachability audit (Jul 2026)
+### Primitive dispatch gates
 
-A `GeometryObject` subclass only actually renders if it clears two
-independent gates in `SceneRenderer.py`: it needs a `type_id` entry in
-`_TYPE_ID_MAP` (or the shared grid-backed `type_id=33`, see below) so
-`evaluate_primitive`'s dispatch reaches it, and — for the six classes that
-bake their own private SDF grid — it needs a slot in `Scene.grid_objects`.
-
-**Before this audit, six classes silently failed the first gate**:
-`Polyhedron`, `Spline`, `Sweep`, `LineSegments`, `RevolutionSolid`, and
-`MeshObject` were absent from `_TYPE_ID_MAP`, so every instance got
-`type_id = -1`, which has no branch in `evaluate_primitive` — it fell
-through to the function's default `dist = 1e10` sentinel. Confirmed
-empirically: baking a scene containing only a `Spline` produced a uniform
-`1e10` grid (no geometry at all), regardless of the object's own
-`bakeable` flag, which only gates whether an object is *included* in the
-grid bake, not whether the bake dispatch recognises its type. Fixed by
-giving all six a shared `type_id = 33`, resolved via a `ti.static`-unrolled
-loop over `Scene.grid_objects` that calls each object's own `SDF(p)` —
-the same pattern Phase 11 used for `FluidSystem`/`type_id=32`, generalised.
-`Scene.grid_objects` also has to include CSG aux operands
-(`box.union(spline)` — `spline` is reachable only via `box.csg_other`, never
-via `Scene.objects` directly), handled by `_collect_grid_objects()`.
-`_build_bvh`'s scene-level AABB computation needed the same fix: its
-generic `center + bounds/radius` fallback silently produced near-zero
-bounding boxes for these types (`Spline` in particular has no `.center`
-attribute at all, defaulting to `[0,0,0]`), so even after the dispatch fix
-they'd have been wrongly BVH-culled outside a couple of world units of the
-origin.
-
-Full inventory, including classes that were already correctly wired:
-
-| Class | Python API | `type_id` | Bakeable | Tests | Examples |
-|---|---|---|---|---|---|
-| `Box` | ✅ | 0 | ✅ | 18 files | 31 files |
-| `Sphere` | ✅ | 1 | ✅ | 18 files | 29 files |
-| `Cylinder` | ✅ | 2 | ✅ | 5 files | 14 files |
-| `Gyroid` | ✅ | 3 | period-gated | 4 files | 13 files |
-| `SchwarzP` | ✅ | 4 | period-gated | 0 | 4 files |
-| `SchwarzD` | ✅ | 5 | period-gated | 0 | 2 files |
-| `GridLattice` | ✅ | 6 | ✅ | 0 | 5 files |
-| `Lidinoid` | ✅ | 7 | period-gated | 0 | 1 file |
-| `Neovius` | ✅ | 8 | period-gated | 0 | 0 — untested, no example |
-| `Thread` | ✅ | 9 | ✅ | 0 | 1 file |
-| `Torus` | ✅ | 10 | ✅ | 3 files | 5 files |
-| `Capsule` | ✅ | 11 | ✅ | 3 files | 4 files |
-| `Cone` | ✅ | 12 | ✅ | 3 files | 2 files |
-| `Helix` | ✅ | 13 | ✅ | 2 files | 6 files |
-| `Pipe` | ✅ | 14 | ✅ | 2 files | 7 files |
-| `Pyramid` | ✅ | 15 | ✅ | 1 file | 2 files |
-| `RoundedBox` | ✅ | 16 | ✅ | 0 | 4 files |
-| `Ellipsoid` | ✅ | 17 | ✅ | 0 | 3 files |
-| `HexPrism` | ✅ | 18 | ✅ | 0 | 0 — untested, no example |
-| `Octahedron` | ✅ | 19 | ✅ | 0 | 3 files |
-| `RoundedCylinder` | ✅ | 20 | ✅ | 0 | 3 files |
-| `Link` | ✅ | 21 | ✅ | 0 | 3 files |
-| `TriangularPrism` | ✅ | 22 | ✅ | 1 file | 0 |
-| `CutSphere` | ✅ | 23 | ✅ | 1 file | 6 files |
-| `CutHollowSphere` | ✅ | 24 | ✅ | 1 file | 3 files |
-| `SolidAngle` | ✅ | 25 | ✅ | 1 file | 3 files |
-| `RoundCone` | ✅ | 26 | ✅ | 1 file | 0 |
-| `DeathStar` | ✅ | 27 | ✅ | 1 file | 0 |
-| `Vesica` | ✅ | 28 | ✅ | 1 file | 0 |
-| `FischerKoch` | ✅ | 29 | period-gated | 0 | 3 files |
-| `SplitP` | ✅ | 30 | period-gated | 0 | 3 files |
-| `GyroidShell` | ✅ | 31 | period-gated | 0 | 3 files |
-| `FluidSystem` | ✅ | 32 | ❌ (per-frame) | 3 files | 2 files |
-| `Polyhedron` | ✅ | 33 *(fixed)* | ✅ | 1 file | 2 files |
-| `Spline` | ✅ | 33 *(fixed)* | ✅ | 1 file | 4 files |
-| `Sweep` | ✅ | 33 *(fixed)* | ✅ | 1 file | 3 files |
-| `LineSegments` | ✅ | 33 *(fixed)* | ✅ | 1 file | 2 files |
-| `RevolutionSolid` | ✅ | 33 *(fixed)* | ✅ | 1 file | 0 |
-| `MeshObject` | ✅ | 33 *(fixed)* | ❌ (own grid) | 1 file | 5 files |
-| `References` | ✅ | n/a — `is_ref` flag, excluded from SDF unless `show_refs` | ❌ | 0 | 0 |
-| `PointCloud` | ✅ | n/a — field sampling only, not an SDF primitive | ❌ | 0 | 2 files |
-
-Other gaps this audit surfaced, not yet acted on:
-- `HexPrism` and `Neovius` have neither a test nor an example anywhere in
-  the repo — correctness has never been exercised at all, only compiled.
-- `RoundCone`, `DeathStar`, `Vesica`, `TriangularPrism` have a unit test
-  (`test_sdf_primitives.py`'s analytic-math suite) but no example scene.
-- `test_scene_sdf.py::test_box_sdf` fails against current `Box` bounds
-  semantics (expects half-extent interpretation; `Box` now behaves as
-  something else) — pre-existing, unrelated to the type_id=33 fix,
-  not yet root-caused.
-- `MeshObject` requires `rtree` (native spatial-index bindings); it was
-  missing from `requirements.txt` despite being declared in
-  `setup.cfg`'s `install_requires` — fixed alongside this audit.
-- The space-warp `@ti.func` operators on `GeometryObject`
-  (`twist`/`bend`/`shear`/`pattern_linear`/`pattern_grid`/`pattern_circular`)
-  had no Python-callable wrapper — unlike `tile()`/`surface_roughen()`,
-  there was no way to invoke them from user code at all. Fixed via
-  `apply_twist()` etc.
+A `GeometryObject` subclass only renders if it clears two independent
+gates in `SceneRenderer.py`: it needs a `type_id` entry in `_TYPE_ID_MAP`
+(see the *Type ID Mapping* table below) so `evaluate_primitive`'s dispatch
+reaches it, and — for the six classes that bake their own private SDF grid
+(`Polyhedron`, `Spline`, `Sweep`, `LineSegments`, `RevolutionSolid`,
+`MeshObject`) — a slot in `Scene.grid_objects` as well. Those six share one
+`type_id` (33), resolved via a `ti.static`-unrolled loop over
+`Scene.grid_objects` that calls each object's own `SDF(p)` — the private
+grid built at construction time (quickhull planes, Catmull-Rom spine
+segments, trimesh voxelization, …) rather than an analytic formula. The
+same pattern is used for `FluidSystem` (`type_id=32`). `Scene.grid_objects`
+also includes CSG aux operands (`box.union(spline)` — `spline` is reachable
+only via `box.csg_other`, never `Scene.objects` directly), and each such
+object's world-space AABB for the scene BVH comes from its own
+`grid_min`/`grid_max` rather than the generic `center + bounds/radius`
+fallback (several of these types have no `.center` attribute at all).
 
 ### `fluidform/SceneRenderer.py`
 
@@ -229,7 +154,7 @@ The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers
 | `rt_sample_count` | Per-pixel sample count for RT averaging |
 | `obj_buffer[]` | Packed object data (type, transform, params, material) |
 | `bvh_nodes[]` | AABB BVH tree nodes |
-| `sdf_grid` | Voxel SDF grid for mesh imports |
+| `sdf_grid` | Baked voxel SDF grid — primary render path for bakeable objects (see *RISC Optimisation Overhaul* below) |
 | `lights[]` | Light positions, colours, intensities |
 | `uniforms` | Per-frame scalar uniforms (camera, flags, bv params) |
 
@@ -350,13 +275,28 @@ Fluid physics (if FluidSystem objects present, not paused):
 - `fluid_paused: bool` — pause/resume automatic physics stepping
 - `fluid_speed: float` — time-scale multiplier (0.1 = slow-mo, 2.0 = fast)
 
-### `fluidform/ControlsWindow.py`
+### `fluidform/controls/` (re-exported as `ControlsWindow`)
 
-A separate `tkinter` OS window (avoids Taichi GUI freeze when mouse enters the panel). Exposes:
-- Rendering mode toggle: **Standard** / **Ray Trace**
-- Slice plane X/Y/Z controls
-- Build volume / floor / bbox visibility toggles
-- SDF cache controls
+A Taichi GGUI `sub_window` panel drawn inside the same `ti.ui.Window` as the
+3D viewport — not a separate OS window. (A separate `tkinter` window was
+tried once and reverted: it conflicted with the single-threaded GPU render
+loop.) `ControlsWindow.py` is a thin re-export shim; the implementation is
+`window.py` (tab dispatch, collapsible-section state) plus one
+`draw(gui, renderer, state)` function per tab:
+
+| Tab | Contents |
+|-----|----------|
+| `render_tab.py` | Render-quality tier slider (Single Surface / Reflections / High Detail / Ray Traced), SDF cache toggle |
+| `lighting_tab.py` | Skylight/SSAO/HDRI/god rays, wireframe colours, theme, per-light editing |
+| `slicing_tab.py` | Slice plane X/Y/Z, build volume / floor / bbox visibility |
+| `field_tab.py` | Shown only when the scene has a `PointCloudField` |
+| `material_tab.py` | Opt-in (`material_selection=True`); per-object material editing |
+| `fluid_tab.py` | Shown only when the scene has `FluidSystem` objects |
+
+`widgets.py` holds shared helpers (`section()` collapsible groups,
+`cycle_button()`, `f32_eq()`). GGUI's sub-window API only exposes
+text/checkbox/slider_int/slider_float/color_edit_3/button — no dropdown,
+text input, or file picker — so controls are built from those primitives.
 
 ### `fluidform/MeshObject.py`
 
@@ -475,7 +415,7 @@ scene.show()                         # 6. Taichi window blits pixels[] to screen
 1. Write a new `@ti.kernel render_<mode>(self, cam_pos, cam_target)` in `SceneRenderer.py`.
 2. Assign a new `render_mode` integer constant.
 3. Add the dispatch branch in `render()`.
-4. Add a button in `ControlsWindow.py`.
+4. Add a control in the relevant `fluidform/controls/*_tab.py`.
 
 ### Add a new physics module
 
@@ -488,9 +428,10 @@ scene.show()                         # 6. Taichi window blits pixels[] to screen
 
 Inspired by [PicoGK](https://github.com/leap71/PicoGK) and the RISC-for-geometry
 argument in Lissner/Kayser, *[The Power of Reduced Instruction Sets](https://jlk.ae/2023/12/06/the-power-of-reduced-instruction-sets/)*.
-Phases 1–7 are fully implemented (including Phase 6 compile-time teardown).
-The one remaining RISC item is the sparse grid upgrade (Phase 2 outstanding).
-Full tracker in `ROADMAP.md` → *RISC Optimisation Overhaul*.
+Phases 1–8 and 10–16 are implemented, including Phase 6's compile-time
+teardown (below). Phase 9 (sparse grid) was implemented and then reverted —
+see *Storage* below. Full tracker and phase-by-phase status in
+`ROADMAP.md` → *RISC Optimisation Overhaul*.
 
 ### Motivation
 
@@ -528,7 +469,8 @@ at render start.
 
 ### The RISC Instruction Set
 
-All operations act on `sdf_grid` — a 256³ dense SDF grid (sparse upgrade pending).
+All operations act on `sdf_grid` — a 256³ dense SDF grid (see *Storage* below
+for why it's dense rather than sparse).
 
 | Category | Op | Status | Purpose |
 |----------|-----|--------|---------|
@@ -558,15 +500,19 @@ reads/step on analytic-only scenes where the cache is off. `scene_sdf_with_id_bv
 runs when `has_analytic_layer` is set (non-bakeable objects present) *or*
 `use_grid == 0`, and always at per-pixel hit-ID resolution time (Phase 6).
 For scenes mixing bakeable and non-bakeable objects, both paths run every
-step — see the performance session brief (`Docs/PERFORMANCE_SESSION_BRIEF.md`
-§4) for the case this makes worth an early-exit optimization.
+step — see `Docs/ROADMAP.md` (Phase 19) for the case this makes worth an
+early-exit optimization.
 
 ### Storage
 
-Current `sdf_grid` is a dense `ti.field(f32, shape=(256,256,256))` — 64 MB.
-A future upgrade to `ti.root.pointer` block-sparse (8³ blocks) would reduce
-this to ~15–40 MB and make 512³ feasible. The dense 256³ grid is sufficient
-for current scene complexity.
+`sdf_grid` is a dense `ti.field(f32, shape=(256,256,256))` — 64 MB. A
+block-sparse `ti.root.pointer` layout (8³ blocks) was implemented (Phase 9)
+to cut this to ~15–40 MB and make 512³ feasible, then **reverted**
+(commit `a1a52f8`): `ti.root.pointer` SNodes aren't supported on the Metal
+or CPU backends this project actually ships on. See `Docs/ROADMAP.md`
+Phase 9 for the full status and what a Metal/CPU-compatible retry would
+need to look like. The dense 256³ grid is sufficient for current scene
+complexity.
 
 ### Analytic fallback for non-bakeable objects
 
