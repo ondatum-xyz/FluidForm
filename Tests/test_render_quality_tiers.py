@@ -8,23 +8,25 @@ The old "Standard" render mode used 3-tone cel-shading (render_standard_opaque
 Ray Trace path tracer's PBR shading for the same material — the same albedo
 under the same light looked different depending on which mode was active.
 
-That's replaced by a single render-quality dial with four tiers, all sharing
-the same PBR lighting math as the RT path tracer:
+That's replaced by a single render-quality dial with three tiers:
 
-  0 = Single Surface — q0: direct light + hard shadow, no reflections
-  1 = Reflections     — q1, quality=1: single-bounce reflections + glass
-  2 = High Detail     — q1, quality=2: same, higher step budget
-  3 = Ray Traced      — full progressive multi-bounce path tracer
+  0 = Single Surface — q0: direct light + hard shadow, no reflections.
+      Shares the RT path tracer's PBR lighting math.
+  1 = Reflections     — render_raytrace_motion: single-bounce reflections +
+      glass, HDRI-only lighting, no shadow rays. This is the same kernel
+      used for the RT camera-movement preview, so tier 1 looks identical
+      whether the camera is moving or still.
+  2 = Ray Traced      — full progressive multi-bounce path tracer
 
 Sections
 --------
   A. set_render_tier() / raster_quality state machine
-  B. Tier 0-2 raster output: finite, in-range, no crashes
+  B. Tier 0-2 output: finite, in-range, no crashes
   C. Tiers visually differ where expected (reflections appear at tier ≥ 1)
   D. Tier 0 (raster) and RT direct lighting agree on a plain diffuse surface
      — the actual regression guard for the cel-shading/RT colour mismatch
   E. SDF-cache default follows the tier (on for tier 0, off for tier ≥ 1)
-  F. PNG exports — all four tiers side by side
+  F. PNG exports — all three tiers side by side
 
 Usage
 -----
@@ -112,13 +114,14 @@ def _make_scene(objects: list, bg=None) -> Scene:
     )
 
 
-# render_shading_q1 (tiers 1-2) has a very slow cold JIT compile on the CPU
-# backend (~150s measured) — and Taichi kernels are compiled per bound Scene
-# instance, not shared globally. All tests that actually render (as opposed
-# to just checking Python-side state) share ONE Scene, created lazily on
-# first use, and swap geometry via replace_objects()/active_theme_bg instead
-# of constructing a fresh Scene each time. This keeps the whole suite's q0/q1
-# compile cost to one payment instead of one per test.
+# q0 and the RT kernels (render_raytrace_motion for tier 1, render_raytrace_sample
+# for tier 2) have very slow cold JIT compiles on the CPU backend — and Taichi
+# kernels are compiled per bound Scene instance, not shared globally. All tests
+# that actually render (as opposed to just checking Python-side state) share ONE
+# Scene, created lazily on first use, and swap geometry via
+# replace_objects()/active_theme_bg instead of constructing a fresh Scene each
+# time. This keeps the whole suite's compile cost to one payment instead of one
+# per test.
 _shared_scene: Scene | None = None
 
 
@@ -144,7 +147,7 @@ def _ct():
 
 def _render_tier(scene: Scene, tier: int) -> np.ndarray:
     scene.set_render_tier(tier)
-    if tier == 3:
+    if tier == 2:
         # RT tier: a handful of progressive samples (no accumulation needed
         # for these sanity checks, just a representative frame).
         for i in range(5):
@@ -155,6 +158,9 @@ def _render_tier(scene: Scene, tier: int) -> np.ndarray:
         scene._rt_tonemap()
         return scene.pixels_accum.to_numpy().copy()
     scene.render_raster(_cp(), _ct(), 1)
+    if tier == 1:
+        # Reflections tier writes into pixels_accum via the RT motion kernel.
+        return scene.pixels_accum.to_numpy().copy()
     return scene.pixels.to_numpy().copy()
 
 
@@ -173,26 +179,26 @@ def test_set_render_tier_levels():
     print("\n[test_set_render_tier_levels]")
     scene = _make_scene([Sphere(radius=4.0, center=[0, 0, 0], **_mat())])
 
-    for tier in (0, 1, 2):
+    for tier in (0, 1):
         scene.set_render_tier(tier)
         _assert(int(scene.render_mode[None]) == 0,
                 f"tier {tier}: render_mode stays 0 (raster)")
         _assert(int(scene.raster_quality[None]) == tier,
                 f"tier {tier}: raster_quality == {tier}", f"got {int(scene.raster_quality[None])}")
 
-    scene.set_render_tier(3)
+    scene.set_render_tier(2)
     _assert(int(scene.render_mode[None]) == 1,
-            "tier 3: render_mode switches to 1 (Ray Trace)")
+            "tier 2: render_mode switches to 1 (Ray Trace)")
 
     # Out-of-range values clamp rather than raising.
     scene.set_render_tier(99)
-    _assert(int(scene.render_mode[None]) == 1, "tier 99 clamps to 3 (Ray Trace)")
+    _assert(int(scene.render_mode[None]) == 1, "tier 99 clamps to 2 (Ray Trace)")
     scene.set_render_tier(-5)
     _assert(int(scene.render_mode[None]) == 0 and int(scene.raster_quality[None]) == 0,
             "tier -5 clamps to 0 (Single Surface)")
 
 
-# ── B. Tier 0-2 raster output: finite, in-range, no crashes ─────────────────
+# ── B. Tier 0-2 output: finite, in-range, no crashes ─────────────────────────
 
 def test_all_raster_tiers_render_cleanly():
     print("\n[test_all_raster_tiers_render_cleanly]")
@@ -239,26 +245,6 @@ def test_reflections_appear_from_tier_1():
             f"got {diff:.4f}")
 
 
-def test_tier1_and_tier2_are_similar():
-    """Tiers 1 and 2 share the same algorithm (q1), differing only in step
-    budget — outputs should be close, not wildly different."""
-    print("\n[test_tier1_and_tier2_are_similar]")
-    scene = _get_shared_scene()
-    objects = [
-        Box(bounds=[3, 3, 0.5], center=[0, 0, 5],
-            **_mat(color=(0.9, 0.9, 0.9), metallic=1.0, roughness=0.1)),
-        Sphere(radius=2.5, center=[6, 0, -2], **_mat(color=(0.1, 0.6, 1.0))),
-    ]
-    _set_scene(scene, objects)
-    pix1 = _render_tier(scene, 1)
-    pix2 = _render_tier(scene, 2)
-
-    diff = float(np.mean(np.abs(pix1.astype(np.float64) - pix2.astype(np.float64))))
-    _assert(diff < 0.05,
-            "tier 1 vs. tier 2 mean pixel difference < 0.05 (same algorithm)",
-            f"got {diff:.4f}")
-
-
 # ── D. Tier 0 (raster) and RT direct lighting agree ──────────────────────────
 
 def test_single_surface_matches_raytrace_direct_lighting():
@@ -298,7 +284,7 @@ def test_single_surface_matches_raytrace_direct_lighting():
 
     pix_raster = _render_tier(scene, 0)
     ids = scene.vis_id.to_numpy()
-    pix_rt = _render_tier(scene, 3)
+    pix_rt = _render_tier(scene, 2)
 
     scene.hdri_enabled[None] = prev_hdri
 
@@ -334,9 +320,9 @@ def test_cache_default_follows_tier():
             "tier 1 (Reflections): SDF cache defaults OFF",
             f"got {int(scene.use_sdf_cache[None])}")
 
-    scene.set_render_tier(3)
+    scene.set_render_tier(2)
     _assert(int(scene.use_sdf_cache[None]) == 0,
-            "tier 3 (Ray Traced): SDF cache defaults OFF",
+            "tier 2 (Ray Traced): SDF cache defaults OFF",
             f"got {int(scene.use_sdf_cache[None])}")
 
 
@@ -354,7 +340,7 @@ def export_tier_comparison_pngs():
             **_mat(color=(0.6, 0.6, 0.6), roughness=0.7)),
     ]
     _set_scene(scene, objects)
-    tier_names = ["single_surface", "reflections", "high_detail", "raytraced"]
+    tier_names = ["single_surface", "reflections", "raytraced"]
     for tier, name in enumerate(tier_names):
         pix = _render_tier(scene, tier)
         _save_png(pix, f"quality_tier_{tier}_{name}.png")
@@ -374,7 +360,6 @@ def main() -> int:
     test_set_render_tier_levels()
     test_all_raster_tiers_render_cleanly()
     test_reflections_appear_from_tier_1()
-    test_tier1_and_tier2_are_similar()
     test_single_surface_matches_raytrace_direct_lighting()
     test_cache_default_follows_tier()
     export_tier_comparison_pngs()

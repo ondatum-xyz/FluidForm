@@ -99,7 +99,7 @@ SUITES: list[dict] = [
     {
         "name":    "render_quality_tiers",
         "file":    "test_render_quality_tiers.py",
-        "desc":    "Unified render-quality slider (raster_quality/set_render_tier): tier state machine, q0/q1/RT agreement, cache defaults, PNG exports",
+        "desc":    "Unified render-quality slider (raster_quality/set_render_tier): tier state machine, q0/RT agreement, cache defaults, PNG exports",
         "timeout": 600,
     },
     {

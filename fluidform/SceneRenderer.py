@@ -474,6 +474,12 @@ class Camera:
     @property
     def target(self): return self.cam.curr_lookat
 
+_STARTUP_BANNER = r""" ____  __    __  __  ____  ____  ____  _____  ____  __  __
+( ___)(  )  (  )(  )(_  _)(  _ \( ___)(  _  )(  _ \(  \/  )
+ )__)  )(__  )(__)(  _)(_  )(_) ))__)  )(_)(  )   / )    (
+(__)  (____)(______)(____)(____/(__)  (_____)(_)\_)(_/\/\_)"""
+
+
 @ti.data_oriented
 class Scene:
     def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True):
@@ -513,6 +519,10 @@ class Scene:
         # highlight rendering and to keep the UI minimal for programmatic use.
         self.material_selection = material_selection
         if not self.headless:
+            # Startup banner — terminal fonts are monospace, so this FIGlet
+            # block lettering (unlike GGUI's proportional Go-Regular font,
+            # see ControlsWindow/show_loading) renders exactly as laid out.
+            print(_STARTUP_BANNER, flush=True)
             self.window = ti.ui.Window(name, res=res, vsync=False)
             self.canvas = self.window.get_canvas()
             self.gui_scene = self.window.get_scene()
@@ -573,12 +583,14 @@ class Scene:
         # --- Unified render-quality tier (raster single-surface → RT) ---
         # 0 = Single Surface — q0: no reflections, direct light + hard
         #     shadow. Instant, no compile delay (was: cel-shaded Standard).
-        # 1 = Reflections    — q1, quality=1: single-bounce reflections +
-        #     glass, soft shadow, cheaper step budget.
-        # 2 = High Detail    — q1, quality=2: same, higher step budget.
-        # 3 = Ray Traced     — full progressive multi-bounce path tracer
+        # 1 = Reflections    — render_raytrace_motion: single-bounce
+        #     reflections + glass, HDRI-only lighting, no shadow rays. The
+        #     same kernel used for the RT camera-movement preview, so this
+        #     tier looks identical whether the camera is moving or still.
+        #     Precompiled at startup so there's no first-use hitch.
+        # 2 = Ray Traced     — full progressive multi-bounce path tracer
         #     (render_mode=1: one-time JIT compile + accumulation).
-        # Levels 0-2 stay on render_mode=0 (instant raster); level 3
+        # Levels 0-1 stay on render_mode=0 (instant raster); level 2
         # switches render_mode to 1. See set_render_tier().
         self.raster_quality = ti.field(dtype=ti.i32, shape=())
         self.raster_quality[None] = 0  # Default: Single Surface (instant)
@@ -700,11 +712,20 @@ class Scene:
         # Each pixel accumulates summed radiance across samples; divided at display time.
         self.rt_accum        = ti.Vector.field(3, dtype=ti.f32, shape=res)
         self.rt_sample_count = ti.field(dtype=ti.i32, shape=res)
-        # Adaptive sampling: Welford online variance + convergence mask.
-        # rt_m2[i,j]        — running M2 per RGB channel (Welford algorithm).
-        # rt_converged[i,j] — 1 once the pixel's variance drops below threshold.
+        # Adaptive sampling: Welford online variance + tile-aggregated convergence mask.
+        # rt_m2[i,j]             — running M2 per RGB channel (Welford algorithm).
+        # rt_tile_converged[a,b] — 1 once every pixel in the NxN tile (a,b) has
+        #   settled. Aggregated to tile granularity (rather than per-pixel) so a
+        #   converged tile's pixels stay warp-aligned: a scattered per-pixel mask
+        #   still forces every GPU warp touching a noisy pixel to run the full
+        #   path-trace for its entire lane group, so per-pixel skipping saved
+        #   little real time. Whole tiles converging together let entire warps
+        #   exit early.
         self.rt_m2           = ti.Vector.field(3, dtype=ti.f32, shape=res)
-        self.rt_converged    = ti.field(dtype=ti.i32, shape=res)
+        self.rt_tile         = 8  # NxN block size for tile-aggregated convergence
+        self._rt_tile_res    = ((res[0] + self.rt_tile - 1) // self.rt_tile,
+                                 (res[1] + self.rt_tile - 1) // self.rt_tile)
+        self.rt_tile_converged = ti.field(dtype=ti.i32, shape=self._rt_tile_res)
         self._rt_frame_count = 0   # total samples accumulated (all strides combined)
         self._rt_stride      = 4   # current refinement stride: 4 → 2 → 1
         self._rt_phase_count = 0   # frames rendered at the current stride
@@ -2547,7 +2568,7 @@ class Scene:
         Single Surface (raster tier 0, no reflections) → cache ON:
             trilinear-smoothed iso-surfaces look fine for direct lighting
             only, and the cache is a big perf win for dense lattices.
-        Reflections / High Detail (raster tier ≥ 1) / Ray Trace → cache OFF:
+        Reflections (raster tier 1) / Ray Trace → cache OFF:
             every reflection/refraction ray amplifies the trilinear-rounded
             box edges and lattice ripples, producing visibly fuzzy surfaces.
             The analytic path renders crisp microfacets.
@@ -2591,31 +2612,35 @@ class Scene:
             self._rt_clear()
 
     def set_render_tier(self, tier: int):
-        """Set the unified render-quality slider (0-3):
+        """Set the unified render-quality slider (0-2):
 
           0 = Single Surface — instant, no reflections (direct light + hard
               shadow only). Replaces the old cel-shaded Standard mode.
-          1 = Reflections    — instant, single-bounce reflections + glass,
-              soft shadow, cheaper step budget.
-          2 = High Detail    — instant, same as 1 with a higher step budget.
-          3 = Ray Traced     — progressive multi-bounce path tracer: one-time
+          1 = Reflections    — the RT camera-movement preview kernel
+              (render_raytrace_motion): single-bounce reflections + glass,
+              HDRI-only lighting, no shadow rays. Looks identical whether
+              the camera is moving or still, since it's the same kernel.
+          2 = Ray Traced     — progressive multi-bounce path tracer: one-time
               JIT compile + accumulation, same as the old standalone Ray
               Trace mode.
 
-        Tiers 0-2 stay on render_mode=0 (raster, no compile delay); tier 3
-        switches to render_mode=1. This is the one control meant to be
-        exposed as a single slider in the UI — see ControlsWindow.
+        Tiers 0-1 stay on render_mode=0 (raster, no compile delay — tier 1's
+        kernel is warmed during precompile()); tier 2 switches to
+        render_mode=1. This is the one control meant to be exposed as a
+        single slider in the UI — see ControlsWindow.
         """
-        tier = max(0, min(3, int(tier)))
-        if tier == 3:
+        tier = max(0, min(2, int(tier)))
+        if tier == 2:
             self.set_render_mode(1)
         else:
             self.raster_quality[None] = tier
             self.set_render_mode(0)
 
     def render_raster(self, cam_pos, cam_target, pixel_stride=1):
-        """Visibility pass + quality-tier shading (raster tiers 0-2 — see
-        raster_quality / set_render_tier). Writes self.pixels.
+        """Visibility pass + quality-tier shading (raster tiers 0-1 — see
+        raster_quality / set_render_tier). Writes self.pixels for tier 0;
+        for tier 1 it dispatches the RT motion-preview kernel straight into
+        pixels_accum instead (see render() for the display-buffer switch).
 
         Shared by render()'s raster branch and by tests/tools that need a
         raster frame without driving render()'s full per-frame state
@@ -2630,6 +2655,9 @@ class Scene:
         self._ensure_grid_clean()
         self.sync_uniforms()
         u = self.uniforms[None]
+        # Visibility G-buffer is still needed at tier 1 for object picking
+        # (pick_object_at reads vis_id) even though the motion kernel below
+        # does its own independent primary-ray trace for shading.
         self.render_visibility(
             cam_pos, cam_target,
             self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
@@ -2639,8 +2667,8 @@ class Scene:
             self.render_shading_q0(
                 cam_pos, cam_target, pixel_stride, self.show_references[None], 0)
         else:
-            self.render_shading_q1(
-                cam_pos, cam_target, pixel_stride, tier, self.show_references[None])
+            self.render_raytrace_motion(cam_pos, cam_target, pixel_stride)
+            self._rt_tonemap()
 
     @property
     def rt_enabled(self) -> bool:
@@ -2701,21 +2729,20 @@ class Scene:
         t2_elapsed = time.time() - t2
         print(f"[FluidForm] (2/3) Single Surface ready ({t2_elapsed:.1f}s)", flush=True)
 
-        # Step 3: Shading q1 — raster tiers 1-2 (Reflections / High Detail).
-        # `quality` is a runtime int, not a compile-time constant, so one
-        # call compiles the kernel for both tier 1 and tier 2.
+        # Step 3: RT motion-preview kernel — raster tier 1 (Reflections).
+        # This is the same kernel used for the RT camera-movement preview
+        # (render_raytrace_motion); warming it here means tier 1 has no
+        # first-use hitch even though it's an RT kernel under the hood.
         self.show_loading(
             "Compiling Reflections kernel (3/3)",
             progress=0.75,
-            detail="Single-bounce reflections + glass, soft shadow",
+            detail="RT motion-preview: single-bounce reflections + glass, HDRI-only",
             elapsed=time.time() - t_total
         )
         print("[FluidForm] (3/3) Reflections    compiling…", flush=True)
         t3 = time.time()
-        self.render_shading_q1(
-            active_camera.pos, active_camera.target,
-            pixel_stride, 1, self.show_references[None],
-        )
+        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride)
+        self._rt_tonemap()
         t3_elapsed = time.time() - t3
         print(f"[FluidForm] (3/3) Reflections    ready ({t3_elapsed:.1f}s)", flush=True)
 
@@ -3926,9 +3953,9 @@ class Scene:
 
                     if mat.alpha < 0.99:
                         # --- Transparent/glass: simplified single-surface path ---
-                        # No true refraction at this tier (see render_shading_q1
-                        # for that) — just a lit, tinted shell blended toward
-                        # whatever is "behind" it.
+                        # No true refraction at this tier (see the RT motion-preview
+                        # kernel, render_raytrace_motion, used for tier 1) — just a
+                        # lit, tinted shell blended toward whatever is "behind" it.
                         #
                         # `behind` used to be pixels_accum-or-bg_color, on the
                         # assumption pixels_accum holds a settled frame worth
@@ -4025,281 +4052,6 @@ class Scene:
                 # construction), q0/q1's unclamped diffuse+specular+ambient
                 # sum can exceed 1.0 for bright materials/lights, and gamma
                 # alone only compresses that toward 1.0, it doesn't clip it.
-                final_color = ti.math.clamp(final_color, 0.0, 1.0)
-                final_color = ti.pow(final_color, 1.0 / 2.2)
-
-                self.pixels[i, j] = final_color
-            else:
-                self.pixels[i, j] = self.pixels[i - (i % pixel_stride), j - (j % pixel_stride)]
-
-    # --- PASS 2b: SHADING KERNEL — Quality 1/2 (reflections + glass) ---
-    # This is raster_quality tiers 1 ("Reflections", quality=1) and 2 ("High
-    # Detail", quality=2) — same kernel, quality is a runtime int so one
-    # compile covers both. Compiled independently from q0 so tier 0 stays
-    # usable immediately while this compiles on first use.
-    @ti.kernel
-    def render_shading_q1(self,
-                          cam_pos: ti.types.vector(3, ti.f32),
-                          cam_target: ti.types.vector(3, ti.f32),
-                          pixel_stride: ti.i32,
-                          quality: ti.i32,
-                          show_refs: ti.i32):
-        u              = self.uniforms[None]
-        bg_color       = u.bg_color
-        theme_diffuse  = u.theme_diffuse
-        theme_specular = u.theme_specular
-        show_bbox      = u.show_bbox
-        show_floor     = u.show_floor
-        has_bv         = u.has_bv
-        use_gradient   = u.use_gradient
-
-        for i, j in self.pixels:
-            if (i % pixel_stride == 0) and (j % pixel_stride == 0):
-                uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1], (j - 0.5 * self.res[1]) / self.res[1]])
-                ro    = cam_pos
-                fwd   = (cam_target - ro).normalized()
-                right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-                up    = right.cross(fwd)
-                rd    = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
-
-                hit_id      = self.vis_id[i, j]
-                t_scene     = self.vis_depth[i, j]
-                scene_color = bg_color
-
-                if hit_id != -1:
-                    p        = ro + rd * t_scene
-                    n        = self.get_normal_optimized(p, hit_id)
-                    mat      = self.get_object_material(hit_id, p)
-                    view_dir = (ro - p).normalized()
-
-                    albedo = mat.color
-                    if use_gradient: albedo = self.get_gradient_color(p)
-
-                    diffuse_acc  = ti.Vector([0.0, 0.0, 0.0])
-                    specular_acc = ti.Vector([0.0, 0.0, 0.0])
-                    for l_idx in range(self.num_lights):
-                        shadow = 1.0
-                        if self.lights[l_idx].type == 1:
-                            l_dir  = self.lights[l_idx].pos.normalized()
-                            # Backface skip: surface facing away from light is
-                            # in geometric shadow — no march needed.
-                            # Primary light only: secondary/fill lights rarely
-                            # cast visible shadows, skip the expensive march.
-                            if n.dot(l_dir) > 0.0 and l_idx == 0:
-                                shadow = self.calc_soft_shadow_optimized(p + n * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs, quality)
-                            elif n.dot(l_dir) <= 0.0:
-                                shadow = 0.0
-                        diff, spec = self.calculate_lighting(
-                            p, n, view_dir, albedo, mat.metallic, mat.roughness,
-                            self.lights[l_idx].pos, self.lights[l_idx].color,
-                            self.lights[l_idx].intensity, self.lights[l_idx].type)
-                        diffuse_acc  += diff * shadow
-                        specular_acc += spec * shadow
-
-                    if mat.alpha < 0.99:
-                        # --- Glass Rendering ---
-                        ior         = mat.ior
-                        rd_in       = self.refract(rd, n, 1.0 / ior)
-                        p_in        = p - n * 0.005
-                        t_in        = 0.0
-                        glass_steps = 64 if quality > 1 else 32
-
-                        for step_in in range(glass_steps):
-                            p_curr = p_in + rd_in * t_in
-                            # Inner march only needs to know when the ray exits the glass
-                            # object — grid sample is sufficient (bakeable glass is in grid).
-                            d_in = self.sample_sdf_grid(p_curr)
-                            d_in = self.apply_slicing(d_in, p_curr)
-                            if d_in > -0.001: break
-                            t_in -= d_in
-                            if t_in > 100.0: break
-
-                        p_exit = p_in + rd_in * t_in
-                        n_exit = -self.get_normal_optimized(p_exit, hit_id)
-                        rd_out = self.refract(rd_in, n_exit, ior)
-
-                        t_out      = 0.05
-                        hit_behind = False
-                        col_behind = ti.Vector([0.0, 0.0, 0.0])
-                        # Outer march looks for large opaque objects behind the glass —
-                        # fewer steps needed than the precision inner march.
-                        glass_steps_out = 48 if quality > 1 else 20
-
-                        # Over-relaxation for outer march: the refracted ray
-                        # only needs to find large opaque geometry behind the
-                        # glass, so we can safely step 1.5x the SDF distance
-                        # when far from any surface (d > 1.0).
-                        last_d_out = 1e10
-                        for step_out in range(glass_steps_out):
-                            p_out      = p_exit + rd_out * t_out
-                            d_out      = self.sample_sdf_grid(p_out)
-                            obj_id_out = -1
-                            if self.has_analytic_layer[None]:
-                                d_out_a, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs, 0.0)
-                                d_out = ti.min(d_out, d_out_a)
-                            d_out = self.apply_slicing(d_out, p_out)
-
-                            if d_out < 0.001:
-                                _, obj_id_out = self.scene_sdf_with_id_bvh(p_out, show_refs, 0.0)
-                                hit_behind = True
-                                mat_out    = self.get_object_material(obj_id_out, p_out)
-                                n_out      = self.get_normal_optimized(p_out, obj_id_out)
-                                albedo_out = mat_out.color
-                                if use_gradient: albedo_out = self.get_gradient_color(p_out)
-
-                                diff_acc_out = ti.Vector([0.0, 0.0, 0.0])
-                                spec_acc_out = ti.Vector([0.0, 0.0, 0.0])
-                                for l_idx in range(self.num_lights):
-                                    shadow_out = 1.0
-                                    # Shadowing transmitted objects: only at max quality,
-                                    # only primary light, only front-facing surfaces.
-                                    if self.lights[l_idx].type == 1:
-                                        l_dir = self.lights[l_idx].pos.normalized()
-                                        if n_out.dot(l_dir) <= 0.0:
-                                            shadow_out = 0.0
-                                        elif quality > 1 and l_idx == 0:
-                                            shadow_out = self.calc_soft_shadow_optimized(p_out + n_out * 0.01, l_dir, 0.02, 50.0, 16.0, show_refs, quality)
-                                    diff, spec = self.calculate_lighting(
-                                        p_out, n_out, -rd_out, albedo_out,
-                                        mat_out.metallic, mat_out.roughness,
-                                        self.lights[l_idx].pos, self.lights[l_idx].color,
-                                        self.lights[l_idx].intensity, self.lights[l_idx].type)
-                                    diff_acc_out += diff * shadow_out
-                                    spec_acc_out += spec * shadow_out
-
-                                diff_acc_out *= theme_diffuse
-                                spec_acc_out *= theme_specular
-                                col_obj = diff_acc_out + spec_acc_out + albedo_out * 0.1
-                                if mat_out.alpha < 0.99:
-                                    bg_behind  = self.get_background(p_out, rd_out, bg_color)
-                                    col_behind = col_obj * mat_out.alpha + bg_behind * (1.0 - mat_out.alpha)
-                                else:
-                                    col_behind = col_obj
-                                break
-                            # Over-relax when far from surfaces, bounded by
-                            # previous distance to prevent overshooting.
-                            step_d = d_out
-                            if d_out > 1.0:
-                                step_d = ti.min(d_out * 1.5, last_d_out * 1.5)
-                            last_d_out = d_out
-                            t_out += step_d
-                            if t_out > 100.0: break
-
-                        bg_refracted = col_behind
-                        if not hit_behind:
-                            bg_refracted = self.get_background(p_exit, rd_out, bg_color)
-
-                        absorb_coeff = (ti.Vector([1.0, 1.0, 1.0]) - mat.color) * 0.15
-                        transmission = ti.exp(-absorb_coeff * t_in)
-                        F0           = 0.04
-                        F            = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
-                        scene_color  = (specular_acc * theme_specular) + bg_refracted * transmission * (1.0 - F) + (diffuse_acc * theme_diffuse) * 0.1 + (mat.radiance * mat.emissivity)
-                    else:
-                        # --- Opaque Rendering with Reflections ---
-                        emission      = mat.radiance * mat.emissivity
-                        ref_dir       = self.reflect(rd, n)
-                        ro_ref        = p + n * 0.002
-                        t_ref         = 0.0
-                        hit_ref       = False
-                        col_ref       = ti.Vector([0.0, 0.0, 0.0])
-                        ref_alpha_acc = 0.0
-                        reflection_steps = 32 if quality > 1 else 16
-
-                        # --- Fresnel skip: non-reflective surfaces get no reflection march ---
-                        # For dielectrics (metallic≈0) at normal incidence, F0≈0.04 — the
-                        # reflection contribution is < 5 % of the final colour.  Skip the
-                        # entire march and use the background as the reflection colour.
-                        F0_skip      = ti.Vector([0.04, 0.04, 0.04])
-                        F0_skip      = ti.math.mix(F0_skip, albedo, mat.metallic)
-                        F_skip       = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0_skip)
-                        fresnel_max  = ti.max(F_skip.x, ti.max(F_skip.y, F_skip.z))
-                        skip_reflect = (fresnel_max < 0.06)
-
-                        # --- Roughness early exit: rough surfaces blur reflections,
-                        # so marching far is wasted.  Cap max travel distance and use
-                        # progressively larger minimum steps. ---
-                        sharpness       = 1.0 - mat.roughness          # 1.0=mirror, 0.0=diffuse
-                        ref_max_dist    = 5.0 + 45.0 * sharpness      # mirror=50, rough=5
-                        rough_step_mult = 0.04 + 0.16 * mat.roughness  # mirror=0.04, rough=0.20
-
-                        if not skip_reflect:
-                            for step_ref in range(reflection_steps):
-                                p_ref      = ro_ref + ref_dir * t_ref
-                                d_ref      = self.sample_sdf_grid(p_ref)
-                                obj_id_ref = -1
-                                if self.has_analytic_layer[None]:
-                                    d_ref_a, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs, 0.0)
-                                    d_ref = ti.min(d_ref, d_ref_a)
-                                d_ref = self.apply_slicing(d_ref, p_ref)
-
-                                if ti.abs(d_ref) < 0.001:
-                                    _, obj_id_ref = self.scene_sdf_with_id_bvh(p_ref, show_refs, 0.0)
-                                    mat_ref = self.get_object_material(obj_id_ref, p_ref)
-
-                                    if quality == 2 and mat_ref.alpha < 0.99:
-                                        col_ref       += mat_ref.color * mat_ref.alpha * (1.0 - ref_alpha_acc)
-                                        ref_alpha_acc += mat_ref.alpha * (1.0 - ref_alpha_acc)
-                                        if ref_alpha_acc > 0.98:
-                                            hit_ref = True
-                                            break
-                                        t_ref += 0.02
-                                        continue
-                                    else:
-                                        hit_ref  = True
-                                        n_ref    = self.get_normal_optimized(p_ref, obj_id_ref)
-                                        view_ref = (-ref_dir).normalized()
-                                        if n_ref.dot(view_ref) < 0.0:
-                                            n_ref = -n_ref
-                                        albedo_ref   = mat_ref.color
-                                        diff_ref_acc = ti.Vector([0.0, 0.0, 0.0])
-                                        spec_ref_acc = ti.Vector([0.0, 0.0, 0.0])
-                                        for l_idx in range(self.num_lights):
-                                            d_r, s_r = self.calculate_lighting(
-                                                p_ref, n_ref, view_ref, albedo_ref,
-                                                mat_ref.metallic, mat_ref.roughness,
-                                                self.lights[l_idx].pos, self.lights[l_idx].color,
-                                                self.lights[l_idx].intensity, self.lights[l_idx].type)
-                                            diff_ref_acc += d_r
-                                            spec_ref_acc += s_r
-                                        col_opaque = (diff_ref_acc * theme_diffuse
-                                                      + spec_ref_acc * theme_specular
-                                                      + albedo_ref * 0.1)
-                                        col_ref += col_opaque * (1.0 - ref_alpha_acc)
-                                        break
-                                # Rough surfaces: larger minimum steps (blur hides imprecision)
-                                rough_min = t_ref * rough_step_mult
-                                t_ref += ti.max(ti.abs(d_ref), ti.max(0.002, rough_min))
-                                if t_ref > ref_max_dist: break
-
-                        if not hit_ref:
-                            bg_ref   = self.get_background(ro_ref, ref_dir, bg_color)
-                            col_ref += bg_ref * (1.0 - ref_alpha_acc)
-
-                        F0               = ti.Vector([0.04, 0.04, 0.04])
-                        F0               = ti.math.mix(F0, albedo, mat.metallic)
-                        F_env            = self.fresnel_schlick(ti.max(n.dot(view_dir), 0.0), F0)
-                        kD_env           = (ti.Vector([1.0, 1.0, 1.0]) - F_env) * (1.0 - mat.metallic)
-                        # Phase 14: HDRI ambient IBL in normal direction
-                        ibl = bg_color
-                        if self.hdri_enabled[None] == 1:
-                            ibl = self.sample_hdri(n) * self.hdri_exposure[None]
-                        # Skylight: stack a constant diffuse fill on top so
-                        # HDRI-off / dark-bg scenes don't fall to black.
-                        if u.skylight_enabled == 1:
-                            ibl = ibl + u.skylight_color * u.skylight_intensity
-                        ambient          = ibl * albedo * 0.2 * kD_env
-                        specular_ambient = col_ref * F_env
-                        scene_color = (diffuse_acc * theme_diffuse) + (specular_acc * theme_specular) + ambient + specular_ambient + emission
-
-                vol_col, vol_alpha = self.render_field_volume(ro, rd, t_scene)
-                scene_color = vol_col + scene_color * (1.0 - vol_alpha)
-
-                final_color = scene_color
-                if has_bv and (show_bbox or show_floor):
-                    final_color = self.render_overlays(ro, rd, t_scene, scene_color, show_refs)
-
-                # Clamp + gamma 2.2 display encoding — see render_shading_q0
-                # for why the clamp matters here.
                 final_color = ti.math.clamp(final_color, 0.0, 1.0)
                 final_color = ti.pow(final_color, 1.0 / 2.2)
 
@@ -4436,35 +4188,6 @@ class Scene:
             
         return final_color
 
-    # --- OPTIMIZATION: Faster Shadows ---
-    @ti.func
-    def calc_soft_shadow_optimized(self, ro, rd, t_min, t_max, k, show_refs: ti.i32, quality: ti.i32):
-        res = 1.0
-        t = t_min
-        last_d = 1e10
-        # Quality-scaled step budget: q1 gets 16 steps, q2 gets 32.
-        # The loop compiles to the max (32) but early-exits via quality check.
-        for i in range(32):
-            if t >= t_max: break
-            if res < 0.001: break  # Fully occluded — early exit
-            if i >= 16 and quality <= 1: break  # Quality-scaled step limit
-            p_shadow = ro + rd * t
-            d = self.sample_sdf_grid(p_shadow)
-            if self.has_analytic_layer[None]:
-                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs, 0.0)
-                d = ti.min(d, d_a)
-            if d < 0.001:
-                res = 0.0
-                break
-            res = ti.min(res, k * d / t)
-            # Over-relaxation: step 1.5x when far from surfaces,
-            # bounded by previous distance to prevent overshooting.
-            step = ti.max(d, 0.05)
-            if d > 1.0:
-                step = ti.min(d * 1.5, last_d * 1.5)
-            last_d = d
-            t += step
-        return res
 
     @ti.func
     def calc_hard_shadow_q0(self, ro: ti.math.vec3, rd: ti.math.vec3,
@@ -4535,30 +4258,46 @@ class Scene:
             self.rt_accum[i, j]        = ti.Vector([0.0, 0.0, 0.0])
             self.rt_sample_count[i, j] = 0
             self.rt_m2[i, j]           = ti.Vector([0.0, 0.0, 0.0])
-            self.rt_converged[i, j]    = 0
+        for a, b in self.rt_tile_converged:
+            self.rt_tile_converged[a, b] = 0
 
     @ti.kernel
     def _rt_mark_converged(self, threshold: ti.f32):
-        """Mark pixels as converged when per-channel variance falls below threshold.
+        """Mark a tile converged once every pixel in it has settled.
 
-        Uses Welford's M2 / (n-1) to compute the unbiased sample variance per
-        RGB channel.  Once all three channels are below *threshold*, the pixel is
-        flagged and skipped in future render_raytrace_sample calls.
+        For each NxN tile (rt_tile), scans its pixels and takes the per-channel
+        Welford variance M2/(n-1) of the noisiest one. A tile is flagged
+        converged — and skipped whole in future render_raytrace_sample calls —
+        only once every pixel in it has at least 8 samples and that worst-case
+        variance is below *threshold*. Aggregating to tile granularity (instead
+        of per-pixel) keeps convergence decisions warp-aligned: a lone noisy
+        pixel no longer forces every other pixel sharing its GPU warp to keep
+        paying full path-trace cost.
 
-        Convergence requires at least 8 samples so the variance estimate is
-        meaningful.  Only called at full resolution (stride == 1) in the render
-        loop every 8 frames.
-
-        Expected gain: 3–10× throughput on scenes with large uniform regions
-        (background, flat walls, ground plane) once most pixels have settled.
+        Only called at full resolution (stride == 1) in the render loop every
+        8 frames.
         """
-        for i, j in self.rt_accum:
-            n = self.rt_sample_count[i, j]
-            if n > 8 and self.rt_converged[i, j] == 0:
-                variance = self.rt_m2[i, j] / float(n - 1)
-                max_var  = ti.max(variance.x, ti.max(variance.y, variance.z))
-                if max_var < threshold:
-                    self.rt_converged[i, j] = 1
+        tile = self.rt_tile
+        for a, b in self.rt_tile_converged:
+            if self.rt_tile_converged[a, b] == 1:
+                continue
+            i0 = a * tile
+            j0 = b * tile
+            tile_max_var = 0.0
+            settled = 1
+            for di, dj in ti.ndrange(tile, tile):
+                i = i0 + di
+                j = j0 + dj
+                if i < self.res[0] and j < self.res[1]:
+                    n = self.rt_sample_count[i, j]
+                    if n <= 8:
+                        settled = 0
+                    else:
+                        variance = self.rt_m2[i, j] / float(n - 1)
+                        v = ti.max(variance.x, ti.max(variance.y, variance.z))
+                        tile_max_var = ti.max(tile_max_var, v)
+            if settled == 1 and tile_max_var < threshold:
+                self.rt_tile_converged[a, b] = 1
 
     @ti.kernel
     def render_raytrace_sample(self,
@@ -4599,14 +4338,15 @@ class Scene:
 
         # Pre-compute scene AABB for efficient primary-ray start
         scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
+        tile = self.rt_tile
 
         for i, j in self.rt_accum:
             if (i % stride != 0) or (j % stride != 0):
                 continue
-            # Adaptive sampling: skip pixels that have already converged.
+            # Adaptive sampling: skip pixels whose tile has already converged.
             # Only active at full resolution (stride == 1) to avoid skipping
             # pixels during the coarse block-preview phases.
-            if stride == 1 and self.rt_converged[i, j] == 1:
+            if stride == 1 and self.rt_tile_converged[i // tile, j // tile] == 1:
                 continue
             # Sub-pixel jitter: free anti-aliasing via sample averaging
             jx = (ti.random() - 0.5) / float(self.res[1])
@@ -4997,7 +4737,6 @@ class Scene:
             self.rt_accum[i, j]        = color
             self.rt_sample_count[i, j] = 1
             self.rt_m2[i, j]           = ti.Vector([0.0, 0.0, 0.0])
-            self.rt_converged[i, j]    = 0
 
     @ti.kernel
     def render_ssao(self,
@@ -5427,30 +5166,41 @@ class Scene:
 
         if render_mode == 0:
             # ── RASTER MODE ────────────────────────────────────────────────────
-            # Visibility pass → quality-tier PBR shading (raster_quality:
-            # 0 = Single Surface, 1 = Reflections, 2 = High Detail — see
-            # render_raster / set_render_tier). No TAA, no accumulation —
-            # always instant at full resolution, no compile delay.
+            # Visibility pass → quality-tier shading (raster_quality:
+            # 0 = Single Surface, 1 = Reflections — see render_raster /
+            # set_render_tier). No progressive accumulation — always instant
+            # at full resolution, no compile delay (tier 1's RT kernel is
+            # warmed at startup by precompile()).
             self._still_timer    = 0.0
-            self._accum_count    = 0
             self._rt_frame_count = 0
             self.taa_jitter[None] = ti.Vector([0.0, 0.0])
             self.render_raster(active_camera.pos, active_camera.target, 1)
 
-            # SSAO: darkens cavities and contact regions using 16 hemisphere rays.
-            # Only in raster mode; RT handles AO natively via path tracing.
-            if self.ssao_enabled:
-                self.render_ssao(active_camera.pos, active_camera.target)
+            tier = int(self.raster_quality[None])
+            if tier == 1:
+                # Reflections tier is the RT motion-preview kernel — already
+                # tonemapped into pixels_accum by render_raster(). Bump
+                # _accum_count so show() displays pixels_accum instead of
+                # pixels (which render_raster() didn't touch at this tier).
+                self._accum_count = 2
+            else:
+                self._accum_count = 0
 
-            # Overhang overlay still available in raster mode
-            if self.show_overhang and self.build_volume is not None:
-                self.apply_overhang_overlay(
-                    active_camera.pos, active_camera.target,
-                    self.build_volume.build_direction,
-                    float(self.build_volume.self_supporting_angle),
-                    float(self.overhang_overlay_alpha),
-                    1,
-                )
+                # SSAO: darkens cavities and contact regions using 16 hemisphere
+                # rays. Only for Single Surface — RT-based tiers (Reflections,
+                # Ray Traced) get their AO from the path tracer itself.
+                if self.ssao_enabled:
+                    self.render_ssao(active_camera.pos, active_camera.target)
+
+                # Overhang overlay still available in raster mode
+                if self.show_overhang and self.build_volume is not None:
+                    self.apply_overhang_overlay(
+                        active_camera.pos, active_camera.target,
+                        self.build_volume.build_direction,
+                        float(self.build_volume.self_supporting_angle),
+                        float(self.overhang_overlay_alpha),
+                        1,
+                    )
 
         elif render_mode == 1:
             # ── RAY TRACE MODE ────────────────────────────────────────────────
