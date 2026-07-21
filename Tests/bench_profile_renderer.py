@@ -3,8 +3,8 @@
 bench_profile_renderer.py — per-kernel timing harness for SceneRenderer.
 
 Every "expensive" / "optimization" comment in SceneRenderer.py is currently
-reasoning-based, not measured (see Docs/PERFORMANCE_SESSION_BRIEF.md §5).
-This script gives future perf work a real baseline to compare against.
+reasoning-based, not measured. This script gives future perf work a real
+baseline to compare against.
 
 Primary signal: wall-clock `time.perf_counter()` around each render call,
 bracketed by `ti.sync()`. This works on every backend and is what's reported
