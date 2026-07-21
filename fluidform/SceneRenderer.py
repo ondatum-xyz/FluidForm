@@ -5072,12 +5072,12 @@ class Scene:
                 # camera positions.
                 #
                 # Sub-area supersampling: render_raytrace_sample jitters each
-                # sample's sub-pixel offset (jx/jy), so calling it twice at
+                # sample's sub-pixel offset (jx/jy), so calling it 4 times at
                 # the same (unmoving-this-frame) camera position and
-                # averaging both via the normal rt_accum/_rt_tonemap path
-                # denoises the frame like 2 spp supersampling — no cross-frame
-                # ghosting, since both samples share this frame's camera pose.
-                # Costs ~2× the ray budget per moving frame.
+                # averaging all of them via the normal rt_accum/_rt_tonemap
+                # path denoises the frame like 4 spp supersampling — no
+                # cross-frame ghosting, since all samples share this frame's
+                # camera pose. Costs ~4× the ray budget per moving frame.
                 self._rt_clear()
                 self._rt_frame_count    = 0
                 self._rt_stride         = 4
@@ -5087,7 +5087,7 @@ class Scene:
                 self._godray_dirty      = True
                 self.taa_jitter[None]   = ti.Vector([0.0, 0.0])
                 self.sync_uniforms()
-                _MOTION_SUPERSAMPLES = 2
+                _MOTION_SUPERSAMPLES = 4
                 for _ in range(_MOTION_SUPERSAMPLES):
                     self.render_raytrace_sample(
                         active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
