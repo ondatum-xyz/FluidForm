@@ -19,8 +19,6 @@ Run:
     python -m pytest Tests/test_fluid_sdf.py -v -s
 """
 
-from __future__ import annotations
-
 import sys
 from pathlib import Path
 
@@ -239,7 +237,14 @@ def test_h5_visibility_pass_hits_fluid():
     scene._bvh_dirty = True
     scene._build_bvh()
 
-    # Run visibility pass
+    # Run visibility pass. render_visibility's primary SDF source is the
+    # baked sdf_grid (RISC Phase 6) unconditionally, even when
+    # has_analytic_layer=1 supplements it with the BVH for non-bakeable
+    # objects like this FluidSystem. Without baking first, sdf_grid is all
+    # zero -> reads as "on the surface" everywhere -> every ray falsely
+    # hits at t~0, where the nearest *bakeable* object (not the distant
+    # fluid) wins hit-id resolution.
+    scene._ensure_grid_clean()
     scene.sync_uniforms()
     u = scene.uniforms[None]
     scene.render_visibility(

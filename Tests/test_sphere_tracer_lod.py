@@ -28,8 +28,6 @@ Usage
     python -m pytest Tests/test_sphere_tracer_lod.py -v -s
 """
 
-from __future__ import annotations
-
 import sys
 from pathlib import Path
 
@@ -65,6 +63,10 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 def _note(name: str, detail: str = "") -> None:
     msg = f"{name}" + (f": {detail}" if detail else "")
     print(f"  {NOTE}  {msg}")
+
+
+def _section(title: str) -> None:
+    print(f"\n── {title} ──" + "─" * max(0, 60 - len(title)))
 
 
 def _save_image(arr: np.ndarray, filename: str) -> None:
@@ -156,14 +158,16 @@ def test_intersection_sdf_values():
 
     @ti.kernel
     def _probe():
+        # d_total=0.0 disables Phase 10 LOD period-scaling (see SceneRenderer.py
+        # convention: 0.0 used in bake passes, shadow rays, normals, API calls).
         # Probe 0: centre of box, arbitrary position — could be in pore or solid
-        result_field[0] = scene.evaluate_single_sdf(0, ti.Vector([0.0, 0.0, 0.0]))
+        result_field[0] = scene.evaluate_single_sdf(0, ti.Vector([0.0, 0.0, 0.0]), 0.0)
         # Probe 1: well outside the box (x = 30, > half-extent 20)
-        result_field[1] = scene.evaluate_single_sdf(0, ti.Vector([30.0, 0.0, 0.0]))
+        result_field[1] = scene.evaluate_single_sdf(0, ti.Vector([30.0, 0.0, 0.0]), 0.0)
         # Probe 2: just outside box boundary
-        result_field[2] = scene.evaluate_single_sdf(0, ti.Vector([21.0, 0.0, 0.0]))
+        result_field[2] = scene.evaluate_single_sdf(0, ti.Vector([21.0, 0.0, 0.0]), 0.0)
         # Probe 3: another interior point
-        result_field[3] = scene.evaluate_single_sdf(0, ti.Vector([4.0, 0.0, 0.0]))
+        result_field[3] = scene.evaluate_single_sdf(0, ti.Vector([4.0, 0.0, 0.0]), 0.0)
 
     scene.sync_uniforms()
     _probe()
@@ -477,8 +481,14 @@ def test_step_exhaustion_rate():
             f"miss rate = {miss_rate*100:.1f}%")
 
     # E2: denser gyroid (period=6) — finer features, should still resolve
+    # Fresh Box: union/subtraction/intersection mutate `self` in place, so
+    # reusing `box` (already composed with `gyr` above) would silently chain
+    # a second intersection on top of the first (box∩gyr∩gyr6) instead of
+    # testing box∩gyr6 in isolation — `_check_csg_chain_depth` now catches
+    # this rather than letting it through.
+    box6 = Box(center=center, bounds=ti.Vector([25.0, 25.0, 25.0]))
     gyr6 = Gyroid(period=6.0, thickness=1.0, center=center)
-    obj6 = box.intersection(gyr6)
+    obj6 = box6.intersection(gyr6)
     scene6 = _make_scene(
         [obj6], bv_size=60.0, res=res,
         cam_pos=(0, 50, 80.0), cam_target=(0, 25, 0),
@@ -780,8 +790,12 @@ def test_phase10_lod_fields_exist():
         _assert(hasattr(scene, attr),
                 f"scene.{attr} exists", f"missing attribute {attr!r}")
 
-    _assert(int(scene.lod_enabled[None]) == 1,
-            "lod_enabled defaults to 1 (on)", f"got {scene.lod_enabled[None]}")
+    # Default flipped 1 -> 0 in 7c8cc9d ("Fix RT glass/CSG/theme correctness
+    # bugs..."): the grid-cache path doesn't apply LOD period scaling, so
+    # defaulting it on made cached vs. analytic lattice rendering visually
+    # inconsistent. LOD is opt-in via the controls panel since then.
+    _assert(int(scene.lod_enabled[None]) == 0,
+            "lod_enabled defaults to 0 (off)", f"got {scene.lod_enabled[None]}")
     _assert(abs(float(scene.lod_factor[None]) - 0.5) < 1e-4,
             "lod_factor defaults to 0.5", f"got {scene.lod_factor[None]}")
     _assert(abs(float(scene.lod_near[None]) - 5.0) < 1e-3,

@@ -16,8 +16,6 @@ Usage
     python -m pytest Tests/test_ssao.py -v
 """
 
-from __future__ import annotations
-
 import sys
 import os
 
@@ -83,7 +81,14 @@ def _make_contact_scene() -> Scene:
 
 def _render_standard(scene: Scene) -> np.ndarray:
     """Run the raster pipeline (visibility + quality-tier shading); return
-    a copy of the pixels buffer."""
+    a copy of the pixels buffer.
+
+    render_raster() rebuilds the BVH and rebakes the SDF cache grid itself
+    when stale, so this white-box test doesn't need to call
+    _ensure_grid_clean() before it (unlike calling render_visibility()
+    directly, which reads sdf_grid unconditionally and would see an
+    all-zero grid on the first frame otherwise).
+    """
     scene.render_raster(_cp(), _ct(), 1)
     return scene.pixels.to_numpy().copy()
 

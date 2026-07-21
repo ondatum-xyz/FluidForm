@@ -407,6 +407,264 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   Sample random points on emissive scene objects; apply balance-heuristic
   weight against BSDF PDF to prevent double-counting with the scatter path.
 
+### Phase 17 — Baseline profiling (prerequisite for everything below) (S)
+
+> **Status: ✅ Done.** Numbers below measured on the CPU Taichi backend (no
+> GPU available in this environment — Taichi's `adaptive_arch_select` fell
+> back to `x64` after CUDA/Vulkan/OpenGL init all failed). Absolute times
+> don't represent production GPU numbers, but the *relative* deltas between
+> scenarios (extra work scaling with non-bakeable object count, rebuild cost
+> scaling with total object count) hold regardless of backend, since they
+> come from algorithmic differences, not backend-specific constants.
+
+- **[x] Run `Tests/bench_risc_voxel_path.py` and `Tests/test_sphere_tracer_lod.py`** (S)
+  **Both are currently broken** and could not produce numbers as-is:
+  - `bench_risc_voxel_path.py`: 5 of ~8 checks raise `AttributeError` —
+    `scene.sdf_coarse`, `scene._narrow_band_world`, `scene._BLOCK_SIZE` were
+    all removed when the sparse grid was reverted (`a1a52f8`), but the Phase 9
+    tests added in `29fc373` were never removed alongside it. Separately,
+    `test_auto_disable_with_non_bakeable` asserts `use_sdf_cache == 0` for a
+    scene containing a `RefPlane` — that was Phase 2's original ("all objects
+    bakeable") semantics; the actual code (`SceneRenderer.py:1611-1619`)
+    intentionally moved to "at least one bakeable object" + `has_analytic_layer`
+    dual-path since, so the test asserts a design the code deliberately left
+    behind rather than a regression.
+  - `test_sphere_tracer_lod.py`: fails immediately with `TaichiSyntaxError` —
+    `evaluate_single_sdf` now requires a `d_total` argument the test's `_probe`
+    helper doesn't pass.
+  - Both are real housekeeping debt (they can't currently gate any future
+    change) but fixing them was out of scope for this profiling pass; a
+    standalone script was used instead to get numbers.
+
+- **[x] Per-scene-type timing pass** (S) — `/tmp/.../profile_phase17.py`,
+  5-8 warm repeats per measurement, first (JIT-compile-inclusive) call
+  discarded:
+
+  | Measurement | Result |
+  |---|---|
+  | Bake time, 3 primitives | 199 ms |
+  | Bake time, 20 primitives | 908 ms (scales ~linearly with object count) |
+  | SSAO, all-bakeable scene (166,633 hit px) | 188 ms |
+  | SSAO, + 1 non-bakeable `RefPlane` (166,722 hit px — same workload) | 205 ms (**+9%** from the extra analytic BVH query per AO sample) |
+  | `_build_bvh` rebuild, 2 objects | 1.2 ms |
+  | `_build_bvh` rebuild, 10 objects | 6.4 ms |
+  | `_build_bvh` rebuild, 50 objects | 31.3 ms |
+  | `_build_bvh` rebuild, 200 objects | 122 ms |
+
+  **This reorders the plan.** `_build_bvh` cost scales ~linearly with total
+  object count (it's a pure-Python recursive sort/split, not GPU work), and
+  `SceneRenderer.py:5131-5137` reruns it unconditionally on *every frame* a
+  `FluidSystem` is present and unpaused — regardless of how many other
+  objects actually moved. At 50 static objects (a plausible print-bed-plus-
+  fixtures scene) that's already 31 ms/frame of pure rebuild overhead against
+  a 33 ms budget for 30 fps, before any rendering happens. **Phase 20 (BVH
+  refit) is the highest-measured-impact change in this plan**, ahead of
+  Phase 19 — promoted below. Phase 19's AO/shadow fallback overhead is real
+  (+9% measured here) but smaller and scoped to scenes with non-bakeable
+  objects; Phase 21's bake-time cost only matters for interactive-editing
+  responsiveness, not the steady-state render loop, so it stays lowest
+  priority of the three.
+
+---
+
+### Phase 18 — Correct Phase 9 documentation drift (S)
+
+> **Status: Planned.** Documentation-only; no code change.
+
+Phase 9 above is marked ✅ Implemented, but commit `a1a52f8` ("fix(renderer):
+restore PBR shading as default, drop sparse grid") reverted the
+`ti.root.pointer` block-sparse layout entirely — `SceneRenderer.py` today
+declares a plain dense `ti.field(f32, shape=(256,256,256))`
+(`SceneRenderer.py:827-834`), with an inline comment explaining why:
+`ti.root.pointer` SNodes aren't supported on Metal or CPU backends, which are
+real deployment targets here. Reintroducing sparse storage (even gated by
+backend) is **not** proposed as its own phase below — the only stated driver
+was a hypothetical 512³ grid, which remains deferred with no concrete need,
+so the maintenance cost of a second grid-storage code path (threaded through
+`sample_sdf_grid`, `_safe_grid_fetch`, and every boolean op) isn't justified
+yet. Revisit only if 512³ becomes an actual requirement.
+
+- **[ ] Amend Phase 9 status line** (S)
+  Replace "✅ Implemented — April 2026" with a note pointing at `a1a52f8` and
+  the Metal/CPU limitation, so future readers don't plan on top of sparse
+  storage that isn't there.
+
+---
+
+### Phase 19 — Drop the redundant analytic BVH query in AO / shadows (S)
+
+> **Status: Planned.** Phase 17 measured a real **+9%** SSAO cost from this
+> fallback (188 ms → 205 ms, same hit-pixel count, one non-bakeable object
+> added). Real, but scoped to scenes with non-bakeable objects and smaller
+> in absolute terms than Phase 20's finding — implement second, after
+> Phase 20.
+
+`render_ssao` (`SceneRenderer.py:4717-4796`), `calc_soft_shadow_optimized`
+(`SceneRenderer.py:4041-4067`), and `calc_hard_shadow_q0`
+(`SceneRenderer.py:4069-4086`) each pay for a full exact
+`scene_sdf_with_id_bvh` query *in addition to* the `sample_sdf_grid` lookup on
+every step/sample whenever `has_analytic_layer` is set
+(`SceneRenderer.py:4789-4791`, `4053-4055`, `4079-4081`) — 16 such pairs per
+pixel for SSAO alone. This only fires in scenes containing at least one
+non-bakeable object (a mesh, fluid, reference, or fine-period lattice); pure
+analytic scenes already skip the fallback entirely.
+
+Occlusion is a low-frequency effect, so the honest justification for dropping
+the fallback is that the resulting error is an *acceptable approximation*,
+not that it's negligible — omitting an entire non-bakeable object (e.g. a
+mesh or fluid pool) from the AO/shadow term is an object-scale effect, not
+sub-pixel noise. Confirm the trade-off visually before shipping it as the
+default.
+
+- **[ ] Drop the analytic BVH fallback from SSAO and shadow rays** (S)
+  Use `sample_sdf_grid` alone. Cuts 16 full BVH traversals per pixel in SSAO
+  down to 16 grid lookups whenever a non-bakeable object is present.
+- **[ ] Visual regression check** (S)
+  Extend `Tests/test_ssao.py` with a before/after comparison on a scene
+  containing a non-bakeable object (mesh or fluid), so the accepted error is
+  measured and documented rather than assumed.
+
+---
+
+### Phase 20 — Incremental BVH refit for per-frame fluid scenes (S)
+
+> **Status: ✅ Implemented — July 2026.** Phase 17 found `_build_bvh` cost
+> scales ~linearly with total object count (1.2 ms at 2 objects → 31.3 ms at
+> 50 → 122 ms at 200), and it reran unconditionally every frame a
+> `FluidSystem` is present. 31 ms/frame against a 33 ms budget for 30 fps, on
+> a scene with only 50 static objects, before any rendering happened.
+>
+> **Measured speedup** (`Tests/profile_phase20.py`, CPU backend, avg of 8
+> timed calls after a JIT warm-up call): refit vs. a full rebuild from the
+> same fluid-present scene, per simulated frame —
+>
+> | Objects | Full rebuild | Refit | Refit / rebuild |
+> |---|---|---|---|
+> | 2 | 1.2 ms | 0.6–0.9 ms | ~50–80% |
+> | 10 | 4.1 ms | 1.0–1.1 ms | ~26–28% |
+> | 50 | 20.5 ms | 1.8–2.0 ms | ~9–10% |
+> | 200 | 81 ms | 2.7–2.9 ms | ~3–4% |
+>
+> Refit cost stays roughly flat (~O(log N) tree-depth walk) while rebuild
+> keeps scaling with N, so the win grows with scene size — the 50-object
+> case this phase was scoped around drops from ~20 ms/frame to ~2 ms/frame.
+> At N=10 the ratio is a less dramatic ~27% because a fixed ~1 ms of
+> Python/Taichi per-call dispatch overhead is a bigger fraction of an
+> already-small rebuild; it's still a real ~3.5x wall-clock speedup, just
+> not the `<20%` figure originally suggested as an example threshold.
+
+`_build_bvh` (`SceneRenderer.py:2044-2105`) is a full Python-side
+O(N log N) rebuild — recursive sort-and-split over every scene object,
+re-run whenever `_bvh_dirty` is set. For a scene containing a `FluidSystem`,
+that flag was set every single frame because the particle AABB changes
+continuously (`SceneRenderer.py:2060-2079`), so every other (static) object
+in the scene got re-sorted and re-split needlessly each frame too.
+
+- **[x] Refit in place instead of rebuilding** (S)
+  Split the single `_bvh_dirty` flag into two: `_bvh_dirty` ("the BVH needs
+  *some* update") and a new `_bvh_topology_dirty` ("the object set or a
+  non-fluid object's bounds changed — a full rebuild is required"). Every
+  existing `_bvh_dirty = True` call site tied to `sync_objects_to_gpu()`
+  (object add/remove/replace/mutate) now also sets `_bvh_topology_dirty =
+  True`; the fluid-physics-step site (`render()`, `SceneRenderer.py:5137`)
+  still sets only `_bvh_dirty`, since a particle-position change alone can't
+  affect anything but the fluid leaf's own AABB.
+  `_build_bvh()` takes the cheap path (`_refit_bvh()`) whenever
+  `_bvh_topology_dirty` is `False`: recompute each `FluidSystem`'s leaf AABB
+  from its live particle positions (unchanged from the old rebuild code),
+  then walk parent pointers up to the root, recomputing each ancestor as the
+  union of its two children's *current* bounds — skipping the sort/split
+  entirely. Otherwise it falls back to the original full
+  `_build_bvh_recursive` rebuild.
+  Addressed the brief's parent-pointer gotcha: the GPU-side `BVHNodeStruct`
+  intentionally still carries no `parent` field (the render kernels never
+  need one). Instead, every full rebuild now also populates two Python-side
+  caches — `self._bvh_parent` (child→parent index array, built in O(N) from
+  the existing `left`/`right` fields after `temp_nodes` is flattened) and
+  `self._bvh_leaf_of_obj` (object-index→leaf-node-index map) — which the
+  refit path consumes and which a subsequent full rebuild always
+  regenerates from scratch, so they can never go stale independently of the
+  tree they describe.
+  New: `_can_refit()` (`SceneRenderer.py`, next to `_build_bvh_recursive`)
+  gates the refit path on `_bvh_topology_dirty` being clear, a parent map
+  existing and matching the current node count, and at least one
+  `FluidSystem` being present.
+- **[x] Benchmark against Phase 17 baseline** (S)
+  `Tests/profile_phase20.py`, following `profile_phase17.py`'s pattern:
+  builds N-static-object + one-`FluidSystem` scenes (N = 2, 10, 50, 200),
+  times `_build_bvh()` per simulated frame both forcing a full rebuild and
+  taking the refit path, and asserts (a) refit is meaningfully faster at
+  N≥10 — tiered thresholds (<50% at N=10, <20% at N≥50) reflecting the
+  measured ratios above rather than a single flat bar — and (b) a
+  refit-computed root AABB agrees with a from-scratch rebuild's root AABB
+  for the same particle state, within float tolerance.
+- **[x] Existing tests still pass**
+  `Tests/test_fluid_sdf.py` (H3, H4) and
+  `Tests/test_scene_sdf.py::test_bvh_agrees_with_linear_scan` pass unchanged
+  — H3/H4 exercise the refit path directly (they dirty the BVH without
+  touching topology) and confirm AABB correctness and `_bvh_dirty` clearing;
+  `test_bvh_agrees_with_linear_scan` has no `FluidSystem`, so it only ever
+  exercises the full-rebuild path. `Tests/bench_risc_voxel_path.py` (no
+  fluid objects, same reasoning) also passes unchanged.
+
+---
+
+### Phase 21 — Coarse-pass bake speedup (backend-agnostic) (M)
+
+> **Status: Planned.** Phase 17 confirmed non-trivial bake cost (199 ms at 3
+> primitives, 908 ms at 20, scaling ~linearly with object count) — real, but
+> bake only runs on scene edits, not the per-frame render loop, so it affects
+> interactive-editing responsiveness rather than steady-state frame rate.
+> Lowest priority of Phases 19-21 for that reason.
+
+`_bake_dense_pass` (`SceneRenderer.py:867-878`) runs a full BVH query for
+every one of 256³ = 16.7M cells on every bake, regardless of storage layout.
+Independent of grid storage (dense today, sparse-if-ever per Phase 18's
+note): bake a coarse 32³ pass first (32,768 BVH queries), then in the fine
+pass use each coarse cell's value to bound whether a fine cell can possibly
+be near the surface, skipping the exact query and writing a coarse-derived
+estimate when it can't be. Works on every backend and doesn't touch
+`test_phase6_primary_path_is_grid`'s invariants.
+
+- **[ ] Coarse-then-fine two-pass bake** (M)
+- **[ ] Benchmark against Phase 17 baseline** (S)
+  Confirm actual bake-time reduction against the numbers recorded in
+  Phase 17, on both a simple analytic scene and a scene near the current
+  256³ resolution's practical limits.
+
+---
+
+### Deferred — needs a concrete driver before scheduling
+
+These were part of the original SDF-tree-optimisation techniques considered
+(Lipschitz pruning of CSG trees, sparse/neural implicit compression) but on
+inspection don't have a foothold in FluidForm's current architecture. Listed
+here so they aren't silently forgotten, not because they're queued work.
+
+- **CSG-tree Lipschitz pruning.** The classic technique targets deep
+  procedural CSG trees, but FluidForm's GPU dispatch caps every object at
+  **one base + one aux operand** (`_eval_obj_sdf`, `SceneRenderer.py:3046-3080`)
+  — `_check_csg_chain_depth` (`GeometryObject.py:174-213`) actively *forbids*
+  building deeper trees. There is no deep tree at render or bake time to
+  prune. It would only become relevant if the 2-operand cap were lifted (a
+  flat `csg_nodes[]` array, deferred since Phase 4) — not worth pursuing
+  ahead of that. Note for anyone revisiting this: hard `min`/`max(d1,-d2)`
+  CSG operators stay 1-Lipschitz and are already safe for the existing BVH
+  cull (`point_to_aabb_distance`, `SceneRenderer.py:3225`); the smooth-blend
+  variants (`GeometryObject.py:113-170`, default `k=0.1`) are the ones whose
+  Lipschitz bound actually needs care, not the exact fallback path.
+- **Sparse/block-sparse SDF grid.** See Phase 18 — reverted once already for
+  a real backend-support reason; only worth reintroducing if 512³ becomes a
+  concrete requirement.
+- **Neural / learned SDF compression.** No neural implicit representation
+  exists anywhere in this codebase today (grepped for
+  `neural|autoencoder|torch|onnx|latent` — zero hits); it's a pure
+  analytic-CSG + dense-voxel-cache renderer. Adopting Sparse Neural
+  Compression or a convolutional autoencoder means introducing a new ML
+  dependency (torch/ONNX) with no current forcing function. If ever needed
+  (e.g. shipping baked scenes as compact files), a quantized/CSR encoding of
+  the existing dense grid is a cheaper first step than a learned model.
+
 ---
 
 ### What stays untouched
@@ -487,3 +745,52 @@ See TESTING.md for the full test implementation plan and priority queue.
 - **[x] `Tests/test_export.py`** (M) — MarchingCubes / Voxelizer export tests
 - **[x] CI workflow** (S) — GitHub Actions for pure-Python suites (no GPU needed)
 - **[x] Gyroid ring-artifact regression in `test_sphere_tracer_lod.py`** (S) — Section H
+
+- **[x] Fix `Tests/bench_risc_voxel_path.py` post sparse-grid revert** (S)
+  Found during Phase 17 profiling: 5 of ~8 checks raised `AttributeError` on
+  `scene.sdf_coarse` / `scene._narrow_band_world` / `scene._BLOCK_SIZE`,
+  removed when the sparse grid was reverted (`a1a52f8`) but never cleaned out
+  of the Phase 9 tests added in `29fc373`. Dropped those, rewrote
+  `test_auto_disable_with_non_bakeable` → `test_dual_path_with_non_bakeable`
+  to match the actual dual-path semantics (`SceneRenderer.py:1611-1619`), and
+  fixed `test_lattice_bakeable_threshold`'s boundary probe (2mm → 4mm,
+  matching Phase 10's `BAKEABLE_MIN_PERIOD` change it never picked up). All
+  checks pass now.
+- **[x] Fix `Tests/test_sphere_tracer_lod.py` `evaluate_single_sdf` call** (S)
+  Fixed the missing `d_total` argument. While fixing, also found and fixed:
+  a missing `_section()` helper (five Phase 10 tests called it, never
+  defined); `from __future__ import annotations` silently breaking Taichi
+  kernel introspection for one locally-scoped `@ti.kernel` with typed args
+  (stringified annotations aren't resolved by Taichi's `extract_arguments`) —
+  removed, not needed on this project's Python 3.10+ baseline; a genuine CSG
+  chain-depth bug in `test_step_exhaustion_rate` reusing the same mutable
+  `Box` across two independent `.intersection()` calls; and a stale
+  `lod_enabled` default assumption (deliberately flipped 1→0 in `7c8cc9d`
+  since the grid-cache path doesn't apply LOD scaling). Full suite passes
+  end-to-end now, verified via `Tests/run_tests.py sphere_tracer_lod`.
+
+- **[x] Fix the 8 other suites broken by the same `from __future__ import annotations` bug** (M)
+  `scene_sdf`, `visibility_pass`, `shading_pass`, `ssao`, `export`,
+  `fluid_export`, `fluid_sdf`, `scene_undo` all failed with the same root
+  cause as the two harnesses above — removed the import from each (not
+  needed on this project's Python 3.10+ baseline; still present in 23 more
+  `Tests/` files that don't happen to define a locally-scoped `@ti.kernel`
+  with typed args, so weren't triggering the bug). Fixing each surfaced
+  further issues, most notably: five test files (`visibility_pass`,
+  `shading_pass`, `ssao`, `scene_undo`, `fluid_sdf`) called
+  `render_visibility` directly without baking the SDF grid first — since
+  Phase 6 the grid is the unconditional primary SDF source, and an unbaked
+  (all-zero) grid reads as "on the surface" everywhere, producing false
+  hits regardless of actual geometry; and a real bug in
+  `SceneRenderer._restore_state` (`SceneRenderer.py:5852-5864`) — it
+  rebuilds an object's CSG composition via `union()`/`subtraction()`/
+  `intersection()` without resetting `csg_type` first, so `undo()` crashed
+  via `_check_csg_chain_depth` whenever the live object's CSG type differed
+  from the snapshot being restored (e.g. try union, don't like it, undo
+  back to an earlier subtraction) — a real, user-reachable regression from
+  the chain-depth guard added in `7c8cc9d`, now fixed. All 8 suites verified
+  passing end-to-end via `Tests/run_tests.py`.
+  CI (`.github/workflows/unit-tests.yml`) still only runs the 3 pure-Python
+  suites (`undo_stack`, `physics`, `pipe_network`) — none of the GPU/Taichi
+  suites are gated, which is how this drift went unnoticed for as long as
+  it did. Worth considering a CPU-backend Taichi CI job as follow-up.

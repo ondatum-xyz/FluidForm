@@ -15,8 +15,6 @@ Usage
     python -m pytest Tests/test_export.py -v
 """
 
-from __future__ import annotations
-
 import math
 import os
 import sys
@@ -34,7 +32,7 @@ import trimesh
 from fluidform.GeometryObject import Material
 from fluidform.MarchingCubes import MarchingCubes
 from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.Voxelizer import SceneVoxelizer
 
 # ---------------------------------------------------------------------------
@@ -61,11 +59,12 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 # ---------------------------------------------------------------------------
 
 
-def _make_scene(objects: list) -> Scene:
+def _make_scene(objects: list, build_volume=None) -> Scene:
     return Scene(
         name="test_export",
         res=(64, 64),
         objects=objects,
+        build_volume=build_volume,
         headless=True,
     )
 
@@ -115,6 +114,16 @@ def test_sphere_stl_volume():
     sphere = Sphere(center=[0.0, 0.0, 0.0], radius=radius)
     scene = _make_scene([sphere])
     scene.precompile()
+    # export_sdf_to_stl samples scene.grid_bounds_min/max when no build_volume
+    # is set (MarchingCubes.py:32-35) — those default to the ±50mm fallback
+    # (SceneRenderer.py:788-789) until _update_grid_bounds() tightens them to
+    # the BVH AABB, which only happens inside _ensure_grid_clean() (called by
+    # render(), not precompile() or export_sdf_to_stl itself). Without it, a
+    # 10mm-diameter sphere gets sampled across a 100mm span at resolution=32
+    # (~3.2mm/voxel — only ~3 voxels across the whole object), which is coarse
+    # enough to produce a large marching-cubes volume error unrelated to the
+    # export function's actual accuracy at a sane sampling density.
+    scene._ensure_grid_clean()
 
     fd, path = tempfile.mkstemp(suffix=".stl")
     os.close(fd)
@@ -148,7 +157,14 @@ def test_multi_material_stl_two_files():
     box = Box(center=[3.0, 0.0, 0.0], bounds=ti.Vector([2.0, 2.0, 2.0]))
     box.material = Material(color=ti.Vector([0.0, 0.0, 1.0]))  # blue
 
-    scene = _make_scene([sphere, box])
+    # export_multi_material_stl only ever samples scene.build_volume when set,
+    # else a hardcoded +/-50mm box (MarchingCubes.py:97-103) — no grid_bounds
+    # fallback at all, unlike export_sdf_to_stl. Combined object extent here is
+    # only ~11mm across (x in [-6,5]); at resolution=24 over a 100mm default
+    # span that's under 3 voxels per object, too coarse for either isosurface
+    # to be found. A real caller would size build_volume to their part.
+    bv = BuildVolume(center=[0.0, 0.0, 0.0], size=[16.0, 8.0, 8.0], shape='box')
+    scene = _make_scene([sphere, box], build_volume=bv)
     scene.precompile()
 
     with tempfile.TemporaryDirectory() as tmpdir:

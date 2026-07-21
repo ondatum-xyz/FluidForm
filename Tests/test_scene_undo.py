@@ -17,8 +17,6 @@ Usage
     python -m pytest Tests/test_scene_undo.py -v
 """
 
-from __future__ import annotations
-
 import sys
 import os
 
@@ -79,7 +77,14 @@ def _make_scene(objects: list) -> Scene:
 
 
 def _render_pixels(scene: Scene) -> np.ndarray:
-    """Run one raster render pass and return a copy of the pixel buffer."""
+    """Run one raster render pass and return a copy of the pixel buffer.
+
+    render_raster() rebuilds the BVH and rebakes the SDF cache grid itself
+    when stale, so this white-box test doesn't need to call
+    _ensure_grid_clean() before it (unlike calling render_visibility()
+    directly, which reads sdf_grid unconditionally and would see an
+    all-zero grid on the first frame otherwise).
+    """
     scene.render_raster(_cp(), _ct(), 1)
     return scene.pixels.to_numpy().copy()
 
@@ -157,9 +162,17 @@ def test_csg_subtraction_roundtrip():
 
     _assert(sphere.csg_type == 2, "csg_type=2 (subtraction) in initial scene")
 
-    # Capture the subtraction state, then mutate to a union
+    # Capture the subtraction state, then mutate to a union.
+    # _check_csg_chain_depth (GeometryObject.py:174-213) forbids re-chaining
+    # a second CSG op directly onto an already-composed object — that guard
+    # exists to catch silent state loss in user code. Simulating "the user
+    # changed the composition type" for this test means clearing the current
+    # op first, same as _restore_state now does internally when undo needs
+    # to rebuild a different target composition on the same object.
     scene.push_undo_state()          # S1 (subtraction) at index=1
 
+    sphere.csg_type  = 0
+    sphere.csg_other = None
     outer2 = Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([3.0, 3.0, 3.0]))
     sphere.union(outer2, k=0.2)
     scene.sync_objects_to_gpu()
