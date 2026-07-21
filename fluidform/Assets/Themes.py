@@ -13,9 +13,6 @@ themes = {
             [0.2, 0.5, 0.9],
             [0.4, 0.7, 1.0]
         ],
-        # Wireframe: bright cyan-white edges on near-black background
-        "wf_edge_color": [0.75, 0.90, 1.0],
-        "wf_base_color": [0.10, 0.14, 0.20],
         # Kept low and cool-neutral so it doesn't wash out the dark aesthetic.
         "skylight_color": [0.25, 0.28, 0.38],
         "skylight_intensity": 0.15,
@@ -43,9 +40,6 @@ themes = {
             [0.2, 0.5, 0.9],
             [0.4, 0.7, 1.0]
         ],
-        # Wireframe: dark charcoal edges on warm parchment background
-        "wf_edge_color": [0.15, 0.12, 0.10],
-        "wf_base_color": [0.78, 0.74, 0.70],
         # Warm white ambient fill, matching bg_color — this used to default
         # to a hardcoded cool grey (0.55, 0.62, 0.72) regardless of theme,
         # which is what actually made the background read cold/grey even
@@ -95,9 +89,6 @@ themes = {
             [0.2, 0.5, 0.9],
             [0.4, 0.7, 1.0]
         ],
-        # Wireframe: dark amber edges on warm golden background
-        "wf_edge_color": [0.2, 0.12, 0.06],
-        "wf_base_color": [0.42, 0.3, 0.2],
         # Warm, muted dusk ambient — matches the theme's bg/floor tones
         # rather than the constructor's cool-grey default.
         "skylight_color": [0.6, 0.45, 0.32],

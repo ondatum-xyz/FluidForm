@@ -13,12 +13,11 @@ milestones, and side-by-side mode comparison renders.
   4.  Raster output is pixel-stable across two consecutive renders
       (same inputs → deterministic shading)
   5.  RT sample counter increments correctly across set_render_mode calls
-  6.  All six built-in themes render wireframe without errors or NaN
+  6.  All built-in themes render wireframe without errors or NaN
   7.  PNG side-by-side exports: wireframe vs. ray-trace (1 samp) vs.
       ray-trace (20 samps) for the same scene
   8.  Large scene (5 objects) renders in both modes without exception
   9.  Mode switch mid-accumulation produces clean restart (no ghost samples)
- 10.  wf_edge_color and wf_base_color exposed cleanly on Scene instance
 
 Usage
 -----
@@ -40,6 +39,7 @@ import numpy as np
 
 from fluidform.Primitives import Box, Sphere
 from fluidform.SceneRenderer import Scene
+from fluidform.Assets.Themes import themes as _THEMES
 
 # ── Output directory ───────────────────────────────────────────────────────────
 OUT_DIR = Path(__file__).parent / "test_outputs"
@@ -252,9 +252,8 @@ def test_all_themes_wireframe():
     """
     print("\n[test_all_themes_wireframe]")
     sphere = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
-    themes = ["Light", "Dark", "Cyberpunk", "Modern", "Retro", "Classic"]
 
-    for theme in themes:
+    for theme in _THEMES:
         scene  = _make_scene([sphere], theme=theme)
         pixels = _render_wireframe(scene)
         n_bad  = int(np.sum(~np.isfinite(pixels)))
@@ -279,7 +278,7 @@ def test_large_scene_both_modes():
         Box(bounds=[2.5, 3, 2], center=[-6,  0, -5],
             **_mat(color=(0.5, 0.9, 0.9), alpha=0.2, ior=1.5)),
     ]
-    scene = _make_scene(objects, theme="Modern")
+    scene = _make_scene(objects, theme="Classic")
 
     # Wireframe
     pix_wf = _render_wireframe(scene)
@@ -323,40 +322,6 @@ def test_mode_switch_mid_accumulation():
             f"got {count_after_switch}")
 
 
-def test_wireframe_fields_exposed():
-    """
-    wf_edge_color and wf_base_color should be directly settable on the
-    Scene instance and reflected in the kernel output.
-    """
-    print("\n[test_wireframe_fields_exposed]")
-    sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat())
-    scene  = _make_scene([sphere])
-
-    # Set a distinctive edge colour
-    scene.wf_edge_color[None] = ti.Vector([1.0, 0.0, 0.0])   # pure red edges
-    pixels = _render_wireframe(scene)
-    vis    = scene.vis_id.to_numpy()
-
-    # Find a silhouette edge pixel
-    edge_pixels = []
-    for x in range(1, RES[0] - 1):
-        for y in range(1, RES[1] - 1):
-            if vis[x, y] >= 0 and any(
-                    vis[x2, y2] < 0
-                    for x2, y2 in [(x+1,y),(x-1,y),(x,y+1),(x,y-1)]):
-                edge_pixels.append((x, y))
-
-    if not edge_pixels:
-        _assert(False, "wireframe_fields: no edge pixels found on sphere silhouette")
-        return
-
-    # At least one edge pixel should have a high R channel (red edge colour)
-    max_r = max(float(pixels[ex, ey, 0]) for ex, ey in edge_pixels[:30])
-    _assert(max_r > 0.5,
-            "custom red edge colour applied (max R > 0.5 on edge pixels)",
-            f"max R channel on edges = {max_r:.4f}")
-
-
 # ── PNG side-by-side comparison exports ────────────────────────────────────────
 
 def export_comparison_pngs():
@@ -367,13 +332,13 @@ def export_comparison_pngs():
       - raytrace_s005.png  (5 samples — improving)
       - raytrace_s020.png  (20 samples — converging)
 
-    Repeated for two themes (Dark + Cyberpunk) so the visual contrast
-    between wireframe style and photorealism is easy to see.
+    Repeated for every built-in theme so the visual contrast between
+    wireframe style and photorealism is easy to see.
     """
     print("\n[export_comparison_pngs]")
 
-    for theme, bg in [("Dark", [0.03, 0.03, 0.06]),
-                      ("Cyberpunk", [0.05, 0.0, 0.1])]:
+    for theme in _THEMES:
+        bg = _THEMES[theme]['bg_color']
         objects = [
             Sphere(radius=4.0, center=[-5, 1, 0],
                    **_mat(color=(0.9, 0.3, 0.1), roughness=0.4)),
@@ -383,7 +348,7 @@ def export_comparison_pngs():
                 **_mat(color=(0.6, 0.6, 0.6), roughness=0.7)),
         ]
         scene = _make_scene(objects, bg=bg, theme=theme)
-        slug  = theme.lower()
+        slug  = theme.lower().replace(' ', '_')
 
         # Wireframe
         pix_wf = _render_wireframe(scene)
@@ -413,7 +378,6 @@ def main() -> int:
     test_all_themes_wireframe()
     test_large_scene_both_modes()
     test_mode_switch_mid_accumulation()
-    test_wireframe_fields_exposed()
     export_comparison_pngs()
 
     print()

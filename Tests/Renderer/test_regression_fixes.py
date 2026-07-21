@@ -11,10 +11,9 @@ Specifically verifies that the following issues do NOT recur:
   5.  RT mode renders the build-plate floor via get_background [floor miss-ray fix]
   6.  RT primary rays start at AABB boundary — no step-budget
       exhaustion stripes on complex geometry                   [AABB start fix]
-  7.  Changing wf_edge_color has no effect in Standard mode     [edge-detect removed fix]
-  8.  Glass sphere transmits light in RT mode                  [glass offset fix]
-  9.  LOD stepping removed — no forced step-size floor in RT   [banding fix]
- 10.  set_render_mode resets _rt_compiled only to False         [state machine fix]
+  7.  Glass sphere transmits light in RT mode                  [glass offset fix]
+  8.  LOD stepping removed — no forced step-size floor in RT   [banding fix]
+  9.  set_render_mode resets _rt_compiled only to False         [state machine fix]
 
 Usage
 -----
@@ -172,30 +171,6 @@ def test_precompile_no_raytrace_step():
             f"unexpected keys: {list(result.keys())}")
     _assert(not scene._rt_compiled,
             "_rt_compiled still False after precompile()")
-
-
-def test_wf_edge_color_has_no_effect_in_standard():
-    """
-    Standard mode uses cel-shading only — wf_edge_color should have no
-    measurable effect on rendered output (edge detection was removed).
-    """
-    print("\n[test_wf_edge_color_has_no_effect_in_standard]")
-    sphere = Sphere(radius=5.0, center=[0, 0, 0],
-                    **_mat(color=(0.8, 0.4, 0.1)))
-    scene = _make_scene([sphere])
-
-    # Render with dark edge color
-    scene.wf_edge_color[None] = ti.Vector([0.0, 0.0, 0.0])
-    pixels_dark = _run_standard(scene)
-
-    # Render with bright edge color
-    scene.wf_edge_color[None] = ti.Vector([1.0, 1.0, 1.0])
-    pixels_bright = _run_standard(scene)
-
-    diff = float(np.abs(pixels_dark - pixels_bright).max())
-    _assert(diff < 0.01,
-            "wf_edge_color change produces no output difference in standard mode",
-            f"max pixel diff={diff:.4f} (expected <0.01)")
 
 
 def test_standard_floor_with_build_volume():
@@ -444,7 +419,6 @@ def main() -> int:
     test_default_mode_is_standard()
     test_rt_not_compiled_after_init()
     test_precompile_no_raytrace_step()
-    test_wf_edge_color_has_no_effect_in_standard()
     test_standard_floor_with_build_volume()
     test_rt_floor_visible()
     test_rt_no_step_budget_banding()
