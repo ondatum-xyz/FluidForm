@@ -18,8 +18,6 @@ Usage
     python -m pytest Tests/test_visibility_pass.py -v
 """
 
-from __future__ import annotations
-
 import sys
 import os
 
@@ -65,6 +63,15 @@ def _run_visibility(scene: Scene,
                     cam_target: tuple[float, float, float],
                     quality: int = 0) -> None:
     """Call render_visibility with sensible defaults and sync uniforms."""
+    # render_visibility's primary SDF source is the baked sdf_grid
+    # (RISC Phase 6), unconditionally — the analytic BVH is only a
+    # supplementary fallback. render() bakes lazily via _ensure_grid_clean()
+    # before every frame; calling render_visibility directly (as this
+    # white-box test does) skips that, leaving sdf_grid at its all-zero
+    # initial state — which reads as "on the surface" everywhere, producing
+    # an instant false hit on the very first march step regardless of the
+    # actual scene geometry or camera direction.
+    scene._ensure_grid_clean()
     scene.sync_uniforms()
     u = scene.uniforms[None]
     scene.render_visibility(

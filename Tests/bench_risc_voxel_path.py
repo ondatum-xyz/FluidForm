@@ -2,9 +2,18 @@
 """
 bench_risc_voxel_path.py — RISC Phase 2 & 6 benchmark: voxel grid path.
 
-Measures rendering time for the SDF bake pipeline. Verifies grid auto-enable
-logic (including the Phase 6 mixed bakeable+analytic dual path) and grid
-invalidation.
+Measures rendering time and memory footprint for the SDF bake pipeline.
+Verifies grid auto-enable logic (including the Phase 6 mixed
+bakeable+analytic dual path) and grid invalidation.
+
+Note on Phase 9: a narrow-band sparse `sdf_grid` (`ti.root.pointer` block
+layout, `sdf_coarse`/`_narrow_band_world`/`_BLOCK_SIZE`) was implemented in
+`29fc373` and reverted in `a1a52f8` because `ti.root.pointer` SNodes aren't
+supported on Metal or CPU Taichi backends, which are real deployment targets
+here. `sdf_grid` is a plain dense `ti.field(f32, shape=(256,256,256))` today.
+The Phase-9-specific tests that referenced the removed sparse attributes have
+been dropped from this file; see `Docs/ROADMAP.md` Phase 18 for the status
+correction and Phase 17 for baseline timing recorded against the dense grid.
 
 Usage:
     python Tests/bench_risc_voxel_path.py
@@ -47,10 +56,14 @@ def test_mixed_bakeable_and_analytic():
     path: grid stays on for the bakeable object, has_analytic_layer flags the
     kernels to also run the BVH analytic path for the non-bakeable one.
 
-    RISC Phase 6 made the grid the primary path for any scene containing at
-    least one bakeable object (`_default_cache_for_mode`, SceneRenderer.py)
-    rather than disabling the cache outright when any non-bakeable object is
-    present — that's the current, intentional behavior this test checks.
+    `sync_objects_to_gpu` (SceneRenderer.py:1611-1619) auto-enables
+    `use_sdf_cache` whenever the scene has *at least one* bakeable object
+    (here, the Box) — it does not require *all* objects to be bakeable.
+    RISC Phase 6 made the grid the primary path for any such scene rather
+    than disabling the cache outright when any non-bakeable object is
+    present. This dual-path design is what Phase 19 in Docs/ROADMAP.md
+    targets: kernels currently pay for both the grid sample and a full exact
+    BVH query wherever has_analytic_layer is set.
     """
     print("\n[test_mixed_bakeable_and_analytic]")
     from fluidform.References import RefPlane
@@ -75,7 +88,7 @@ def test_auto_disable_all_non_bakeable():
     assert scene.use_sdf_cache[None] == 0, \
         f"Expected use_sdf_cache=0 with only non-bakeable objects, got {scene.use_sdf_cache[None]}"
     assert scene.has_analytic_layer[None] == 1, \
-        f"Expected has_analytic_layer=1, got {scene.has_analytic_layer[None]}"
+        f"Expected has_analytic_layer=1 (RefPlane is not bakeable), got {scene.has_analytic_layer[None]}"
     print("  PASS")
 
 
@@ -141,7 +154,7 @@ def test_lattice_bakeable_threshold():
 
 
 def bench_bake_time():
-    """Benchmark: time to bake a multi-primitive scene (dense 256³ grid)."""
+    """Benchmark: time to bake a multi-primitive scene (dense 256³ pass)."""
     print("\n[bench_bake_time]")
     objects = [
         Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([10, 10, 10])),
@@ -153,7 +166,6 @@ def bench_bake_time():
     # Warm up BVH
     scene._build_bvh()
 
-    # Bench bake (Phase 9: coarse pass + narrow-band pass)
     t0 = time.perf_counter()
     scene.bake_sdf_grid()
     ti.sync()
@@ -170,11 +182,15 @@ def bench_bake_time():
 # Phase 9's narrow-band sparse grid (sdf_coarse/_narrow_band_world/_BLOCK_SIZE)
 # was reverted in a1a52f8 (pointer SNodes unsupported on Metal/CPU backends).
 # The tests that measured sparse activation/memory savings no longer apply —
-# only the scratch-buffer prealloc check below still holds against the
-# current plain-dense 256³ implementation.
+# only the scratch-buffer prealloc check and memory-footprint report below
+# still hold against the current plain-dense 256³ implementation.
 
 def test_sdf_scratch_prealloc():
-    """sdf_scratch should be pre-allocated at 256³, not per-call."""
+    """sdf_scratch should be pre-allocated at grid_res, not per-call.
+
+    Guards against the memory leak this fixed: gaussian()/mean()/median()
+    used to allocate a fresh `ti.field(shape=grid_res)` on every call.
+    """
     print("\n[test_sdf_scratch_prealloc]")
     b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
     scene = Scene(objects=[b], headless=True, res=(64, 64))
@@ -182,6 +198,31 @@ def test_sdf_scratch_prealloc():
     assert scene.sdf_scratch.shape == scene.grid_res, \
         f"sdf_scratch shape {scene.sdf_scratch.shape} != grid_res {scene.grid_res}"
     print(f"  sdf_scratch shape: {scene.sdf_scratch.shape}  PASS")
+
+
+def bench_grid_memory_footprint():
+    """Report the dense grid's actual memory footprint.
+
+    Informational — also catches an accidental resolution change, since
+    dense_bytes is a hard invariant of grid_res today (no sparse layout to
+    reduce it; see the module docstring for why).
+    """
+    print("\n[bench_grid_memory_footprint]")
+    objects = [Sphere(center=ti.Vector([0, 0, 0]), radius=10.0)]
+    scene = Scene(objects=objects, headless=True, res=(128, 128))
+    scene._ensure_grid_clean()
+
+    n = scene.grid_res[0]
+    dense_bytes = (n ** 3) * 4          # sdf_grid: f32
+    scratch_bytes = (n ** 3) * 4        # sdf_scratch: f32, same shape
+    total_bytes = dense_bytes + scratch_bytes
+
+    print(f"  sdf_grid:     {dense_bytes / 1e6:.1f} MB  ({n}³ f32)")
+    print(f"  sdf_scratch:  {scratch_bytes / 1e6:.1f} MB  ({n}³ f32)")
+    print(f"  Total:        {total_bytes / 1e6:.1f} MB")
+    assert dense_bytes == 256**3 * 4, \
+        f"Expected 256³ f32 grid (64MB), got {n}³ ({dense_bytes/1e6:.1f}MB) — grid_res changed?"
+    print("  PASS")
 
 
 if __name__ == "__main__":
@@ -195,8 +236,12 @@ if __name__ == "__main__":
     test_grid_invalidation()
     test_grid_resolution()
     test_lattice_bakeable_threshold()
-    test_sdf_scratch_prealloc()
     bench_bake_time()
+
+    print()
+    print("── Grid storage invariants ──────────────────────────────────")
+    test_sdf_scratch_prealloc()
+    bench_grid_memory_footprint()
 
     print("\n" + "=" * 60)
     print("All tests passed.")

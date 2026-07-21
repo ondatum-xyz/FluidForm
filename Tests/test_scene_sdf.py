@@ -86,6 +86,7 @@ _probe_idx = ti.field(dtype=ti.i32, shape=())
 @ti.kernel
 def _eval_single_kernel(scene: ti.template(), obj_idx: int, px: float, py: float, pz: float):
     p = ti.Vector([px, py, pz])
+    # d_total=0.0 disables Phase 10 LOD period-scaling for this probe.
     _probe_d[None] = scene.evaluate_single_sdf(obj_idx, p, 0.0)
 
 @ti.kernel
@@ -150,26 +151,31 @@ def test_sphere_sdf():
 
 
 def test_box_sdf():
-    """evaluate_single_sdf(box) at interior/surface/exterior points."""
+    """evaluate_single_sdf(box) at interior/surface/exterior points.
+
+    `bounds` is the box's half-extent (Box.SDF: `d = |p_local| - bounds`,
+    matching every other Box(bounds=...) usage across the codebase — e.g.
+    `_build_bvh`'s `c - b` / `c + b` AABB construction) — not a full extent.
+    """
     print("\n[test_box_sdf]")
-    bx, by, bz = 4.0, 6.0, 2.0
-    box   = Box(bounds=[bx, by, bz], center=[0, 0, 0])
+    hx, hy, hz = 4.0, 6.0, 2.0   # half-extents
+    box   = Box(bounds=[hx, hy, hz], center=[0, 0, 0])
     scene = _make_scene([box])
     probe = SDFProbe(scene)
 
-    # Centre → d ≈ -min(half)
-    expected_centre = -min(bx, by, bz) / 2.0
+    # Centre → d ≈ -min(half-extent)
+    expected_centre = -min(hx, hy, hz)
     d_centre = probe.single(0, (0, 0, 0))
     _assert(abs(d_centre - expected_centre) < 0.1, "box centre = -min_half",
             f"got {d_centre:.4f}, expected {expected_centre:.4f}")
 
     # Face centre → d ≈ 0
-    d_face = probe.single(0, (bx / 2, 0, 0))
+    d_face = probe.single(0, (hx, 0, 0))
     _assert(abs(d_face) < 0.05, "box face surface ≈ 0",
             f"got {d_face:.4f}")
 
-    # Outside corner → positive
-    d_corner = probe.single(0, (bx, by, bz))
+    # Outside corner (beyond every half-extent) → positive
+    d_corner = probe.single(0, (hx * 1.5, hy * 1.5, hz * 1.5))
     _assert(d_corner > 0, "box exterior > 0", f"got {d_corner:.4f}")
 
 
