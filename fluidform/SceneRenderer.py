@@ -355,18 +355,19 @@ class Camera:
             is_shift = window.is_pressed(ti.ui.SHIFT)
             is_ctrl = window.is_pressed(ti.ui.CTRL)
             
+            has_delta = dx != 0.0 or dy != 0.0
             if window.is_pressed(ti.ui.LMB):
                 if is_shift:
                     self._pan(dx, dy)
                 else:
                     self._orbit(-dx, -dy)
-                self.is_moving = True
+                self.is_moving = has_delta
             elif window.is_pressed(ti.ui.MMB):
                 self._pan(dx, dy)
-                self.is_moving = True
+                self.is_moving = has_delta
             elif window.is_pressed(ti.ui.RMB):
                 self._zoom(-dy * 5.0)
-                self.is_moving = True
+                self.is_moving = has_delta
 
          # Update last mouse position for next frame                     
         self.last_mouse_pos = curr_mouse_pos
@@ -4948,7 +4949,11 @@ class Scene:
             self._bvh_dirty = True
 
         render_mode    = self.render_mode[None]
-        camera_moving  = active_camera.is_moving or active_camera.is_over_ui
+        # Camera.update() already suppresses orbit/pan/zoom while the mouse is
+        # over a GUI panel (is_over_ui), so it never contributes real motion —
+        # don't also treat it as movement here, or hovering the controls
+        # window alone would clear the RT accumulation buffer every frame.
+        camera_moving  = active_camera.is_moving
 
         if render_mode == 0:
             # ── RASTER MODE ────────────────────────────────────────────────────
@@ -5034,88 +5039,107 @@ class Scene:
                 self._anim_dirty_count = 0
                 self._anim_mode        = False
 
-            # ── Progressive refinement ─────────────────────────────────────────
-            # Phase 0  stride=4  – blocky but immediate (~4 frames)
-            # Phase 1  stride=2  – softer blocks, more detail (~4 frames)
-            # Phase 2  stride=1  – full resolution, continuous accumulation
-            #
-            # Samples accumulate monotonically across phases; no buffer clear
-            # on stride transition so earlier samples contribute to the final
-            # image.  Display switches from block-fill to per-pixel tonemap
-            # once stride reaches 1.
-            #
-            # Camera movement no longer resets/short-circuits this — the full
-            # path tracer keeps accumulating through camera motion instead of
-            # falling back to the cheap motion-preview kernel. Frames shot
-            # from different camera positions blend into a motion-blur-like
-            # smear that sharpens once the camera settles, rather than a flat
-            # instant swap to HDRI-only single-bounce shading. God rays are
-            # camera-dependent, so still mark them dirty every frame the
-            # camera is moving even though the RT buffers aren't cleared.
             if camera_moving:
-                self._godray_dirty = True
-            #
-            # Phase 8 animation mode: when _anim_mode is active (objects
-            # change every frame) the stride is pinned to 4 — we render one
-            # fresh sample per frame and tonemap immediately.  This gives a
-            # live-preview quality identical to orbit mode while the scene
-            # is in motion.  Once _scene_dirty stops firing (_anim_mode
-            # cleared above), the next frame drops back into normal
-            # progressive refinement from stride=4.
-            _FRAMES_PER_STRIDE = 4
-
-            self._still_timer += dt
-            self.sync_uniforms()
-            self.render_raytrace_sample(
-                active_camera.pos, active_camera.target,
-                self._rt_frame_count, self._rt_stride,
-                self.rt_max_bounces)
-            self._rt_frame_count  += 1
-            self._rt_phase_count  += 1
-
-            if self._anim_mode:
-                # Live animation: single-sample preview, do not advance stride.
-                self._rt_fill_blocks(self._rt_stride)
-                self._accum_count = 2
-            elif self._rt_stride > 1:
-                self._rt_fill_blocks(self._rt_stride)
-                if self._rt_phase_count >= _FRAMES_PER_STRIDE:
-                    self._rt_stride      = self._rt_stride // 2
-                    self._rt_phase_count = 0
-                self._accum_count = 2
+                # Clear accumulation and re-render fresh full-quality samples
+                # from the current camera position every frame while moving —
+                # no separate cheap motion kernel, no accumulation blur across
+                # camera positions.
+                #
+                # Sub-area supersampling: render_raytrace_sample jitters each
+                # sample's sub-pixel offset (jx/jy), so calling it twice at
+                # the same (unmoving-this-frame) camera position and
+                # averaging both via the normal rt_accum/_rt_tonemap path
+                # denoises the frame like 2 spp supersampling — no cross-frame
+                # ghosting, since both samples share this frame's camera pose.
+                # Costs ~2× the ray budget per moving frame.
+                self._rt_clear()
+                self._rt_frame_count    = 0
+                self._rt_stride         = 4
+                self._rt_phase_count    = 0
+                self._still_timer       = 0.0
+                self._has_settled_frame = False
+                self._godray_dirty      = True
+                self.taa_jitter[None]   = ti.Vector([0.0, 0.0])
+                self.sync_uniforms()
+                _MOTION_SUPERSAMPLES = 2
+                for _ in range(_MOTION_SUPERSAMPLES):
+                    self.render_raytrace_sample(
+                        active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
+                self._rt_tonemap()
+                self._rt_frame_count = _MOTION_SUPERSAMPLES
+                self._accum_count    = 2
             else:
-                # At full resolution: scan for converged pixels every 8 frames.
-                # This keeps the convergence check cheap (O(res²) but rare).
-                if self._rt_frame_count % 8 == 0:
-                    self._rt_mark_converged(self.rt_adaptive_threshold)
-                # Phase 15: temporal EMA denoiser — only valid for the first
-                # ~20 full-resolution frames (transition from camera-stopped
-                # to converged).  After that, the running mean rt_accum/n
-                # already averages all samples with equal weight; applying EMA
-                # on top would over-weight recent samples and introduce bias.
-                _TD_TRANSITION_FRAMES = 20
-                if self.td_enabled[None] == 1 and self._rt_frame_count <= _TD_TRANSITION_FRAMES:
-                    self._rt_tonemap_ema(self.td_alpha_static[None])
-                else:
-                    self._rt_tonemap()
-                self._accum_count       = 2
-                self._has_settled_frame = True
+                # ── Progressive refinement ─────────────────────────────────────────
+                # Phase 0  stride=4  – blocky but immediate (~4 frames)
+                # Phase 1  stride=2  – softer blocks, more detail (~4 frames)
+                # Phase 2  stride=1  – full resolution, continuous accumulation
+                #
+                # Samples accumulate monotonically across phases; no buffer clear
+                # on stride transition so earlier samples contribute to the final
+                # image.  Display switches from block-fill to per-pixel tonemap
+                # once stride reaches 1.
+                #
+                # Phase 8 animation mode: when _anim_mode is active (objects
+                # change every frame) the stride is pinned to 4 — we render one
+                # fresh sample per frame and tonemap immediately.  This gives a
+                # live-preview quality identical to orbit mode while the scene
+                # is in motion.  Once _scene_dirty stops firing (_anim_mode
+                # cleared above), the next frame drops back into normal
+                # progressive refinement from stride=4.
+                _FRAMES_PER_STRIDE = 4
 
-                # God rays: only at full resolution (stride==1), and only
-                # when Light 0 is a directional "sun" — reads from the
-                # cached godray_buffer, recomputing it only when dirty
-                # (camera/scene changed since the last settle).
-                if self.god_rays_enabled and self.lights[0].type == 1:
-                    if self._godray_dirty:
-                        self._compute_sky_mask(active_camera.pos, active_camera.target)
-                        sun_dir = self.lights[0].pos.normalized()
-                        self._apply_god_rays(
-                            active_camera.pos, active_camera.target, sun_dir,
-                            ti.Vector(list(self.god_rays_color)),
-                            self.god_rays_intensity, self.god_rays_decay,
-                            self.god_rays_weight, self.god_rays_num_samples)
-                        self._godray_dirty = False
-                    self._composite_godrays()
+                self._still_timer += dt
+                self.sync_uniforms()
+                self.render_raytrace_sample(
+                    active_camera.pos, active_camera.target,
+                    self._rt_frame_count, self._rt_stride,
+                    self.rt_max_bounces)
+                self._rt_frame_count  += 1
+                self._rt_phase_count  += 1
+
+                if self._anim_mode:
+                    # Live animation: single-sample preview, do not advance stride.
+                    self._rt_fill_blocks(self._rt_stride)
+                    self._accum_count = 2
+                elif self._rt_stride > 1:
+                    self._rt_fill_blocks(self._rt_stride)
+                    if self._rt_phase_count >= _FRAMES_PER_STRIDE:
+                        self._rt_stride      = self._rt_stride // 2
+                        self._rt_phase_count = 0
+                    self._accum_count = 2
+                else:
+                    # At full resolution: scan for converged pixels every 8 frames.
+                    # This keeps the convergence check cheap (O(res²) but rare).
+                    if self._rt_frame_count % 8 == 0:
+                        self._rt_mark_converged(self.rt_adaptive_threshold)
+                    # Phase 15: temporal EMA denoiser — only valid for the first
+                    # ~20 full-resolution frames (transition from camera-stopped
+                    # to converged).  After that, the running mean rt_accum/n
+                    # already averages all samples with equal weight; applying EMA
+                    # on top would over-weight recent samples and introduce bias.
+                    _TD_TRANSITION_FRAMES = 20
+                    if self.td_enabled[None] == 1 and self._rt_frame_count <= _TD_TRANSITION_FRAMES:
+                        self._rt_tonemap_ema(self.td_alpha_static[None])
+                    else:
+                        self._rt_tonemap()
+                    self._accum_count       = 2
+                    self._has_settled_frame = True
+
+                    # God rays: only at full resolution (stride==1), and only
+                    # when Light 0 is a directional "sun" — reads from the
+                    # cached godray_buffer, recomputing it only when dirty
+                    # (camera/scene changed since the last settle).
+                    if self.god_rays_enabled and self.lights[0].type == 1:
+                        if self._godray_dirty:
+                            self._compute_sky_mask(active_camera.pos, active_camera.target)
+                            sun_dir = self.lights[0].pos.normalized()
+                            self._apply_god_rays(
+                                active_camera.pos, active_camera.target, sun_dir,
+                                ti.Vector(list(self.god_rays_color)),
+                                self.god_rays_intensity, self.god_rays_decay,
+                                self.god_rays_weight, self.god_rays_num_samples)
+                            self._godray_dirty = False
+                        self._composite_godrays()
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
