@@ -11,9 +11,9 @@ def draw(gui, renderer, state):
     if section(gui, state, "render_quality", "Render Quality"):
         # Render Quality — single slider from instant single-surface shading
         # up to the full progressive multi-bounce path tracer.
-        tier_names = ["Single Surface", "Reflections", "High Detail", "Ray Traced"]
-        current_tier = 3 if r.render_mode[None] == 1 else int(r.raster_quality[None])
-        new_tier = gui.slider_int("Quality", current_tier, 0, 3)
+        tier_names = ["Single Surface", "Reflections", "Ray Traced"]
+        current_tier = 2 if r.render_mode[None] == 1 else int(r.raster_quality[None])
+        new_tier = gui.slider_int("Quality", current_tier, 0, 2)
         if new_tier != current_tier:
             r.set_render_tier(new_tier)
         gui.text(f"Tier: {tier_names[current_tier]}")
