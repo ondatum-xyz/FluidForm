@@ -55,11 +55,5 @@ renderer = Scene(name="Implicit Engine",
                  show_controls=True,
                  objects=[box_1, box_2, box_3])
 
-# Default to the full progressive Ray Trace tier (multi-bounce GI). Lower
-# tiers (Single Surface / Reflections / High Detail) are instant, PBR-lit
-# raster passes — switch via the Render Quality slider in the controls UI,
-# or renderer.set_render_tier(0-3).
-renderer.rt_enabled = False
-
 # Initialize our components
 renderer.start()
