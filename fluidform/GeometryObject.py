@@ -105,10 +105,20 @@ class GeometryObject:
         return p * scale
     
     @ti.func
-    def position(self, p: ti.math.vec3, position: ti.math.vec3, orientation: ti.math.vec4) -> ti.math.vec3:
-        p_translated = self.translate(p, position)
-        p_rotated = self.rotate(p_translated, orientation)
-        return p_rotated
+    def to_local(self, p, center, orientation):
+        """Transform a world-space point into this object's local frame
+        (inverse-translate then inverse-rotate). Shared by every primitive
+        and lattice SDF instead of each re-deriving this inline.
+
+        Deliberately left untyped, like rotate_vector()/quat_inv() below:
+        `center`/`orientation` are Python-level ti.Vector object attributes
+        (compile-time constants), not traced kernel values, and typing this
+        signature as ti.math.vec3/vec4 makes Taichi reject them with a
+        MatrixType mismatch even though the values are structurally
+        identical. This is almost certainly why position() (to_local's
+        original name, previously typed the same way) went unused despite
+        implementing the exact transform every primitive re-derives inline."""
+        return self.rotate_vector(p - center, self.quat_inv(orientation))
     
     # --- Boolean Operations ---
     @ti.func

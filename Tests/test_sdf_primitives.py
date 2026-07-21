@@ -592,7 +592,13 @@ def test_type_id_coverage() -> list[Result]:
     """
     Verify that every primitive class in Primitives.py has a corresponding
     type_id mapping in sync_objects_to_gpu.  This catches the known bug where
-    Torus, Helix, Capsule, Cone, and Pyramid fall through to type_id=-1.
+    Torus, Helix, Cone, and Pyramid fall through to type_id=-1.
+
+    Capsule is deliberately absent from `must_have`: it's mathematically a
+    RoundCone with r1 == r2, so Primitives.Capsule is now a thin factory that
+    returns a RoundCone instance rather than its own class — sync_objects_to_gpu
+    never sees the name 'Capsule' at runtime, by design, not by omission.
+    See test_capsule_is_roundcone_factory below.
     """
     results = []
 
@@ -616,7 +622,6 @@ def test_type_id_coverage() -> list[Result]:
         # These currently fall through to type_id=-1 → KNOWN BUGS:
         "Torus": None,
         "Helix": None,
-        "Capsule": None,
         "Cone": None,
         "Pyramid": None,
     }
@@ -642,6 +647,47 @@ def test_type_id_coverage() -> list[Result]:
                 "mapped (fixed!)" if is_mapped
                 else "not mapped — objects of this type will be invisible"
             ))
+
+    return results
+
+
+def test_capsule_is_roundcone_factory() -> list[Result]:
+    """
+    Capsule(height, radius) is mathematically a RoundCone with r1 == r2 (same
+    formula, numerically verified identical at the caps/midsection/endpoints
+    when this merge was made). Primitives.Capsule is now a thin factory
+    function returning a RoundCone instance instead of duplicating the SDF —
+    check via source text (this file stays Taichi-free) that no separate
+    `class Capsule` has crept back in and that the factory still delegates
+    to RoundCone.
+    """
+    results = []
+    primitives_path = Path(__file__).resolve().parents[1] / "fluidform" / "Primitives.py"
+    src = primitives_path.read_text()
+
+    no_capsule_class = "class Capsule(" not in src
+    results.append(Result(
+        "Primitives.py has no duplicate 'class Capsule'",
+        no_capsule_class,
+        "ok — Capsule is not its own primitive class" if no_capsule_class
+        else "FOUND a 'class Capsule' — redundant duplicate SDF has returned"
+    ))
+
+    has_factory = "def Capsule(" in src
+    results.append(Result(
+        "Primitives.py defines a Capsule(...) factory function",
+        has_factory,
+        "ok" if has_factory else "MISSING — Capsule(...) constructor no longer available"
+    ))
+
+    import re
+    factory_match = re.search(r"def Capsule\([\s\S]*?return (.*)", src)
+    delegates_to_roundcone = bool(factory_match and "RoundCone(" in factory_match.group(1))
+    results.append(Result(
+        "Capsule(...) factory delegates to RoundCone(...)",
+        delegates_to_roundcone,
+        "ok" if delegates_to_roundcone else "factory no longer returns a RoundCone"
+    ))
 
     return results
 
@@ -705,6 +751,7 @@ def run_all() -> tuple[list[Result], list[Result]]:
     all_results.extend(test_sdf_sign_consistency())
     all_results.extend(test_sdf_negation_at_centre())
     all_results.extend(test_type_id_coverage())
+    all_results.extend(test_capsule_is_roundcone_factory())
     all_results.extend(test_sdf_csgo_mode_signs())
 
     passed = [r for r in all_results if r.passed]

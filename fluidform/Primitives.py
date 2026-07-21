@@ -20,8 +20,7 @@ class Box(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         d = ti.abs(p_local) - self.bounds
         return ti.Vector([ti.max(d.x, 0), ti.max(d.y, 0), ti.max(d.z, 0)]).norm() + \
                ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
@@ -48,8 +47,7 @@ class Torus(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         q = ti.math.vec2(ti.math.vec2(p_local.x, p_local.z).norm() - self.tx, p_local.y)
         return q.norm() - self.ty
     
@@ -64,8 +62,7 @@ class Cylinder(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         d = ti.abs(ti.Vector([ti.Vector([p_local.x, p_local.z]).norm(), p_local.y])) - ti.Vector([self.radius, self.height * 0.5])
         return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
 
@@ -81,8 +78,7 @@ class Pipe(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         
         r = ti.Vector([p_local.x, p_local.z]).norm()
         r_mid = self.radius
@@ -92,27 +88,26 @@ class Pipe(Primitives):
         d = ti.Vector([d_r, d_y])
         return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
 
-@ti.data_oriented
-class Capsule(Primitives):
-    def __init__(self, height, radius, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
-        super().__init__(**kwargs)
-        self.height = height
-        self.radius = radius
-        self.center = center
-        self.orientation = orientation
+def Capsule(height, radius, center=ti.Vector([0.0, 0.0, 0.0]),
+            orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+    """Capsule (cylinder capped with hemispheres), along the local Y axis.
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        
-        a = ti.Vector([0.0, -self.height * 0.5, 0.0])
-        b = ti.Vector([0.0, self.height * 0.5, 0.0])
-        
-        pa = p_local - a
-        ba = b - a
-        h = ti.math.clamp(pa.dot(ba) / (ba.dot(ba) + 1e-8), 0.0, 1.0)
-        return (pa - ba * h).norm() - self.radius
+    A capsule is mathematically a RoundCone with equal end radii
+    (r1 == r2 == radius) — same formula, numerically verified identical
+    across the caps, the cylindrical midsection, and the endpoints. Kept as
+    a thin factory under this name (rather than a duplicate SDF/type_id) so
+    the ergonomic constructor stays available without the redundant
+    implementation; the object it returns is a RoundCone instance.
+
+    Parameters
+    ----------
+    height      : float — distance between the two hemisphere centres
+    radius      : float — capsule radius
+    center      : ti.Vector([x, y, z])
+    orientation : quaternion (xyzw)
+    """
+    return RoundCone(center=center, r1=radius, r2=radius, height=height,
+                      orientation=orientation, **kwargs)
 
 @ti.data_oriented
 class Cone(Primitives):
@@ -126,8 +121,7 @@ class Cone(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         q = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm(), p_local.y])
         
         h = self.h * 0.5
@@ -157,8 +151,7 @@ class Helix(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         
         # Clip to height
         d_clip = ti.abs(p_local.y) - self.height * 0.5
@@ -187,8 +180,7 @@ class Pyramid(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         
         # Scale to unit pyramid then scale back? Or implement direct math.
         # Standard Pyramid SDF (base size 1, height h)
@@ -475,8 +467,7 @@ class Polyhedron(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
 
         # Map world position to grid coordinates
         p_grid = (p_local - self.grid_min) * self.inv_grid_size * self.grid_res
@@ -1381,8 +1372,7 @@ class RevolutionSolid(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
 
         d = ti.f32(0.0)
         gmin = self.grid_min
@@ -1821,8 +1811,7 @@ class Thread(Primitives):
         Both intersected with axial half-plane to give finite length.
         """
         # Transform to local frame (thread axis = local +Y)
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
 
         r = ti.math.sqrt(p_local.x * p_local.x + p_local.z * p_local.z)
         h = p_local.y
@@ -1895,8 +1884,7 @@ class RoundedBox(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         q = ti.abs(p_local) - self.bounds + self.radius
         return (ti.Vector([ti.max(q.x, 0.0),
                            ti.max(q.y, 0.0),
@@ -1907,22 +1895,26 @@ class RoundedBox(Primitives):
 
 @ti.data_oriented
 class Ellipsoid(Primitives):
-    """Axis-aligned ellipsoid (approximate exact SDF — IQ sdEllipsoid).
+    """Ellipsoid (approximate exact SDF — IQ sdEllipsoid).
 
     Parameters
     ----------
     center : ti.Vector([x, y, z])
-    radii  : ti.Vector([rx, ry, rz])  — per-axis radii
+    radii  : ti.Vector([rx, ry, rz])  — per-axis radii, along the local axes
+             before `orientation` is applied
+    orientation : quaternion (xyzw)
     """
-    def __init__(self, center, radii, **kwargs):
+    def __init__(self, center, radii,
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
         super().__init__(**kwargs)
-        self.center = center
-        self.radii  = radii
+        self.center      = center
+        self.radii       = radii
+        self.orientation = orientation
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
+        q  = self.to_local(p, self.center, self.orientation)
         r  = self.radii
-        q  = p - self.center
         k0 = (q / r).norm()
         k1 = (q / (r * r)).norm()
         return k0 * (k0 - 1.0) / k1
@@ -1949,8 +1941,7 @@ class HexPrism(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         # Hex in XZ plane, prism along Y
         kx = -0.8660254  # -sqrt(3)/2
         ky =  0.5
@@ -1987,8 +1978,7 @@ class Octahedron(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         q  = ti.abs(p_local)
         s  = self.size
         m  = q.x + q.y + q.z - s
@@ -2029,8 +2019,7 @@ class RoundedCylinder(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         ra = self.radius
         rb = self.rounding
         h  = self.height * 0.5
@@ -2064,8 +2053,7 @@ class Link(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         le = self.length
         q  = ti.Vector([p_local.x,
                         ti.max(ti.abs(p_local.y) - le, 0.0),
@@ -2096,8 +2084,7 @@ class TriangularPrism(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         hx = self.base_radius       # circumradius  → IQ h.x
         hy = self.height * 0.5     # half-length along Z → IQ h.y
         q  = ti.abs(p_local)
@@ -2131,8 +2118,7 @@ class CutSphere(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         r  = self.radius
         h  = self.cut_height
         w  = ti.sqrt(r * r - h * h)   # radius of the cut circle
@@ -2172,8 +2158,7 @@ class CutHollowSphere(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         r  = self.radius
         h  = self.cut_height
         t  = self.thickness
@@ -2211,8 +2196,7 @@ class SolidAngle(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         ra  = self.radius
         ang = self.half_angle
         cx  = ti.sin(ang)   # c = (sin, cos)
@@ -2258,8 +2242,7 @@ class RoundCone(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         r1, r2, h = self.r1, self.r2, self.height
         # Shift so base at y=0, apex at y=h
         py = p_local.y + h * 0.5
@@ -2305,8 +2288,7 @@ class DeathStar(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         ra, rb, d = self.ra, self.rb, self.d
         a  = (ra * ra - rb * rb + d * d) / (2.0 * d)
         b  = ti.sqrt(ti.max(ra * ra - a * a, 0.0))
@@ -2344,8 +2326,7 @@ class Vesica(Primitives):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         r, d = self.r, self.d
         b  = ti.sqrt(ti.max(r * r - d * d, 0.0))
         qx = ti.Vector([p_local.x, p_local.z]).norm()

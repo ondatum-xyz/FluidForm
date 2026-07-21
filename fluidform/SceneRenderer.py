@@ -25,11 +25,18 @@ from .SceneIO import (
 # Class-name → type_id mapping used by evaluate_primitive's compile-time
 # branch gating.  Mirror of the dispatch table in sync_objects_to_gpu — keep
 # the two in lock-step.  See _collect_used_type_ids() for usage.
+# type_id 11 is permanently retired: Capsule used to be its own analytic
+# primitive, but it's mathematically a RoundCone with r1 == r2, so
+# Primitives.Capsule is now a thin factory that returns a RoundCone (type_id
+# 26) instead — no Python object is ever named 'Capsule' at runtime anymore.
+# Old saved scenes with "class": "Capsule" still load fine (SceneIO's loader
+# calls the factory, which hands back a RoundCone), so the gap is left
+# unused rather than renumbering every subsequent id.
 _TYPE_ID_MAP = {
     'Box': 0, 'Sphere': 1, 'Cylinder': 2,
     'Gyroid': 3, 'SchwarzP': 4, 'SchwarzD': 5, 'GridLattice': 6,
     'Lidinoid': 7, 'Neovius': 8, 'Thread': 9, 'Torus': 10,
-    'Capsule': 11, 'Cone': 12, 'Helix': 13, 'Pipe': 14,
+    'Cone': 12, 'Helix': 13, 'Pipe': 14,
     'Pyramid': 15, 'RoundedBox': 16, 'Ellipsoid': 17, 'HexPrism': 18,
     'Octahedron': 19, 'RoundedCylinder': 20, 'Link': 21,
     'TriangularPrism': 22, 'CutSphere': 23, 'CutHollowSphere': 24,
@@ -1580,9 +1587,6 @@ class Scene:
                 elif aux_name == 'Torus':
                     self.obj_buffer[i].aux_type_id = 10
                     self.obj_buffer[i].aux_params = ti.Vector([float(aux.tx), float(aux.ty), 0.0, 0.0])
-                elif aux_name == 'Capsule':
-                    self.obj_buffer[i].aux_type_id = 11
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.height), float(aux.radius), 0.0, 0.0])
                 elif aux_name == 'Cone':
                     self.obj_buffer[i].aux_type_id = 12
                     self.obj_buffer[i].aux_params = ti.Vector([float(aux.r1), float(aux.r2), float(aux.h), 0.0])
@@ -1687,9 +1691,6 @@ class Scene:
             elif name == 'Torus':
                 self.obj_buffer[i].type_id = 10
                 self.obj_buffer[i].params = ti.Vector([float(obj.tx), float(obj.ty), 0.0, 0.0])
-            elif name == 'Capsule':
-                self.obj_buffer[i].type_id = 11
-                self.obj_buffer[i].params = ti.Vector([float(obj.height), float(obj.radius), 0.0, 0.0])
             elif name == 'Cone':
                 self.obj_buffer[i].type_id = 12
                 self.obj_buffer[i].params = ti.Vector([float(obj.r1), float(obj.r2), float(obj.h), 0.0])
@@ -2908,13 +2909,6 @@ class Scene:
         return q.norm() - params.y
 
     @ti.func
-    def _sdf_capsule(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [height, radius, 0, 0]
-        h = params.x * 0.5
-        py = ti.math.clamp(p_local.y, -h, h)
-        return ti.Vector([p_local.x, p_local.y - py, p_local.z]).norm() - params.y
-
-    @ti.func
     def _sdf_cone(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
         # params: [r1 (bottom), r2 (top), height, 0]  — IQ sdCappedCone
         r1, r2, h_full = params.x, params.y, params.z
@@ -3266,9 +3260,6 @@ class Scene:
         if ti.static(10 in self.used_type_ids):
             if type_id == 10:
                 dist = self._sdf_torus(p_local, params)
-        if ti.static(11 in self.used_type_ids):
-            if type_id == 11:
-                dist = self._sdf_capsule(p_local, params)
         if ti.static(12 in self.used_type_ids):
             if type_id == 12:
                 dist = self._sdf_cone(p_local, params)
