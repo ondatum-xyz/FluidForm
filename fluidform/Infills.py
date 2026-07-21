@@ -11,6 +11,11 @@ class Lattice(GeometryObject):
     # voxel size for a 256³ / 100 mm build volume (~0.4 mm/voxel).
     BAKEABLE_MIN_PERIOD = 4.0
 
+    # Normalisation constant in the shared TPMS SDF() below (val -> distance
+    # scaling). 0.5 is correct for every 3-term level-set formula; Neovius'
+    # 4-term formula has steeper gradients and overrides this to 0.25.
+    _norm_const = 0.5
+
     def __init__(self, lattice_type='skeletal', **kwargs):
         super().__init__(**kwargs)
         # lattice_type: 'skeletal' (thickened surface/struts) or 'sheet' (solid volume bounded by surface)
@@ -44,7 +49,7 @@ class Lattice(GeometryObject):
     def set_polar(self):
         self.coord_type = 2
         return self
-        
+
     def set_field_driven(self):
         self.lattice_type += 10.0
         return self
@@ -67,6 +72,34 @@ class Lattice(GeometryObject):
             res = ti.Vector([r, theta, phi])
         return res
 
+    @ti.func
+    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
+        """Raw TPMS level-set value at scaled, mapped local coordinates.
+
+        Every concrete TPMS subclass overrides this with its own trig
+        formula; SDF() below turns the shared value into a signed distance
+        so the period scaling / skeletal-vs-sheet thickening logic only
+        exists once instead of once per surface type.
+        """
+        return 0.0
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_local = self.to_local(p, self.center, self.orientation)
+        p_mapped = self.apply_coords(p_local)
+
+        freq = 2.0 * ti.math.pi / self.period
+        sp = p_mapped * freq
+        val = self._level_set(sp)
+
+        d = val
+        if self.lattice_type == 0: # Skeletal
+            d = ti.abs(val) - self.thickness
+        else: # Sheet
+            d = val - self.thickness
+
+        return self._norm_const * d / freq
+
 # Alias for backward compatibility
 Infills = Lattice
 
@@ -80,22 +113,8 @@ class Gyroid(Lattice):
         self.orientation = orientation
 
     @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        p_mapped = self.apply_coords(p_local)
-        
-        freq = 2.0 * ti.math.pi / self.period
-        sp = p_mapped * freq
-        val = ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
-        
-        d = val
-        if self.lattice_type == 0: # Skeletal
-            d = ti.abs(val) - self.thickness
-        else: # Sheet
-            d = val - self.thickness
-            
-        return 0.5 * d / freq
+    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
+        return ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
 
 @ti.data_oriented
 class SchwarzP(Lattice):
@@ -107,22 +126,8 @@ class SchwarzP(Lattice):
         self.orientation = orientation
 
     @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        p_mapped = self.apply_coords(p_local)
-        
-        freq = 2.0 * ti.math.pi / self.period
-        sp = p_mapped * freq
-        val = ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
-        
-        d = val
-        if self.lattice_type == 0: # Skeletal
-            d = ti.abs(val) - self.thickness
-        else: # Sheet
-            d = val - self.thickness # P-surface divides space
-            
-        return 0.5 * d / freq
+    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
+        return ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
 
 @ti.data_oriented
 class SchwarzD(Lattice):
@@ -134,30 +139,20 @@ class SchwarzD(Lattice):
         self.orientation = orientation
 
     @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        p_mapped = self.apply_coords(p_local)
-        
-        freq = 2.0 * ti.math.pi / self.period
-        sp = p_mapped * freq
-        val = ti.sin(sp.x) * ti.sin(sp.y) * ti.sin(sp.z) + \
-              ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z) + \
-              ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z) + \
-              ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z)
-              
-        d = val
-        if self.lattice_type == 0: # Skeletal
-            d = ti.abs(val) - self.thickness
-        else: # Sheet
-            d = val - self.thickness
-            
-        return 0.5 * d / freq
+    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
+        return (ti.sin(sp.x) * ti.sin(sp.y) * ti.sin(sp.z) +
+                ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z) +
+                ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z) +
+                ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z))
 
 @ti.data_oriented
 class GridLattice(Lattice):
     """
     A strut-based lattice composed of an infinite grid of connected rods.
+
+    Not a TPMS level-set surface (no `_level_set` override) — the strut
+    distance field needs its own domain-repetition + segment-distance SDF,
+    so this overrides SDF() directly instead of using Lattice's template.
     """
     def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), grid_type='orthogonal', **kwargs):
         super().__init__(lattice_type='skeletal', **kwargs)
@@ -165,28 +160,27 @@ class GridLattice(Lattice):
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
-        
+
         self.grid_type_id = 0
         if grid_type == 'diagonal': self.grid_type_id = 1
         elif grid_type == 'reinforced': self.grid_type_id = 2
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         p_mapped = self.apply_coords(p_local)
-        
+
         # Domain repetition
         q = (ti.math.fract(p_mapped / self.period + 0.5) - 0.5) * self.period
         qa = ti.abs(q)
-        
+
         dist = 1e10
-        
+
         # Distance to axes (struts)
         if ti.static(self.grid_type_id == 0 or self.grid_type_id == 2):
             d_ortho = ti.min(ti.Vector([qa.y, qa.z]).norm(), ti.min(ti.Vector([qa.x, qa.z]).norm(), ti.Vector([qa.x, qa.y]).norm()))
             dist = ti.min(dist, d_ortho)
-        
+
         # Diagonal struts (Center to Corners)
         if ti.static(self.grid_type_id == 1 or self.grid_type_id == 2):
             # Segment from (0,0,0) to (0.5, 0.5, 0.5) * period in folded space
@@ -194,7 +188,7 @@ class GridLattice(Lattice):
             h = ti.math.clamp(qa.dot(corner) / corner.dot(corner), 0.0, 1.0)
             d_diag = (qa - corner * h).norm()
             dist = ti.min(dist, d_diag)
-            
+
         return dist - self.thickness
 
 @ti.data_oriented
@@ -207,28 +201,16 @@ class Lidinoid(Lattice):
         self.orientation = orientation
 
     @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        p_mapped = self.apply_coords(p_local)
-        
-        freq = 2.0 * ti.math.pi / self.period
-        sp = p_mapped * freq
-        
+    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
         sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
         cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
         c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
-        
-        val = 0.5 * (sx*cy*cz + cx*sy*cz + cx*cy*sz) - 0.5 * (c2x*c2y + c2y*c2z + c2z*c2x)
-        
-        d = val
-        if self.lattice_type == 0: d = ti.abs(val) - self.thickness
-        else: d = val - self.thickness
-            
-        return 0.5 * d / freq
+        return 0.5 * (sx*cy*cz + cx*sy*cz + cx*cy*sz) - 0.5 * (c2x*c2y + c2y*c2z + c2z*c2x)
 
 @ti.data_oriented
 class Neovius(Lattice):
+    _norm_const = 0.25
+
     def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
@@ -237,22 +219,9 @@ class Neovius(Lattice):
         self.orientation = orientation
 
     @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        p_mapped = self.apply_coords(p_local)
-        
-        freq = 2.0 * ti.math.pi / self.period
-        sp = p_mapped * freq
-        
+    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
         cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
-        val = 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
-        
-        d = val
-        if self.lattice_type == 0: d = ti.abs(val) - self.thickness
-        else: d = val - self.thickness
-
-        return 0.25 * d / freq
+        return 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
 
 
 # ── Additional TPMS types ─────────────────────────────────────────────────────
@@ -278,27 +247,11 @@ class FischerKoch(Lattice):
         self.orientation = orientation
 
     @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        p_mapped = self.apply_coords(p_local)
-
-        freq = 2.0 * ti.math.pi / self.period
-        sp   = p_mapped * freq
-
+    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
         sx, sy, sz   = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
         cx, cy, cz   = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
         c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
-
-        val = c2x*sy*cz + cx*c2y*sz + sx*cy*c2z
-
-        d = val
-        if self.lattice_type == 0:
-            d = ti.abs(val) - self.thickness
-        else:
-            d = val - self.thickness
-
-        return 0.5 * d / freq
+        return c2x*sy*cz + cx*c2y*sz + sx*cy*c2z
 
 
 @ti.data_oriented
@@ -321,29 +274,14 @@ class SplitP(Lattice):
         self.orientation = orientation
 
     @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
-        p_mapped = self.apply_coords(p_local)
-
-        freq = 2.0 * ti.math.pi / self.period
-        sp   = p_mapped * freq
-
-        val = (ti.cos(sp.x + sp.y) + ti.cos(sp.x - sp.y) +
-               ti.cos(sp.y + sp.z) + ti.cos(sp.y - sp.z) +
-               ti.cos(sp.z + sp.x) + ti.cos(sp.z - sp.x))
-
-        d = val
-        if self.lattice_type == 0:
-            d = ti.abs(val) - self.thickness
-        else:
-            d = val - self.thickness
-
-        return 0.5 * d / freq
+    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
+        return (ti.cos(sp.x + sp.y) + ti.cos(sp.x - sp.y) +
+                ti.cos(sp.y + sp.z) + ti.cos(sp.y - sp.z) +
+                ti.cos(sp.z + sp.x) + ti.cos(sp.z - sp.x))
 
 
 @ti.data_oriented
-class GyroidShell(Lattice):
+class GyroidShell(Gyroid):
     """Gyroid-Shell — a solid-shell variant of the Gyroid where material fills
     a symmetric slab around the gyroid iso-surface rather than the skeletal
     strut network.  Equivalent to ``Gyroid(lattice_type='sheet')`` but with
@@ -356,34 +294,30 @@ class GyroidShell(Lattice):
     lattice structures in 3D printing.
 
     Parameters match the other Lattice classes.  ``lattice_type`` is ignored
-    (always shell behaviour).
+    (always shell behaviour). Subclasses Gyroid to reuse its ``_level_set``
+    trig formula; overrides SDF() because the shell's symmetric two-sided
+    thickness clamp is a different combination step than the base template's
+    skeletal/sheet switch.
     """
     def __init__(self, period, thickness,
                  center=ti.Vector([0.0, 0.0, 0.0]),
                  orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
                  **kwargs):
         # Force skeletal mode — SDF is overridden with symmetric shell logic
-        super().__init__(lattice_type='skeletal', **kwargs)
-        self.period      = period
-        self.thickness   = thickness
-        self.center      = center
-        self.orientation = orientation
+        super().__init__(period, thickness, center=center, orientation=orientation,
+                          lattice_type='skeletal', **kwargs)
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_rel   = p - self.center
-        p_local = self.rotate_vector(p_rel, self.quat_inv(self.orientation))
+        p_local = self.to_local(p, self.center, self.orientation)
         p_mapped = self.apply_coords(p_local)
 
         freq = 2.0 * ti.math.pi / self.period
         sp   = p_mapped * freq
-
-        val = (ti.sin(sp.x) * ti.cos(sp.y) +
-               ti.sin(sp.y) * ti.cos(sp.z) +
-               ti.sin(sp.z) * ti.cos(sp.x))
+        val  = self._level_set(sp)
 
         # Symmetric two-sided shell: |val| - half_thickness
         half_t = self.thickness * 0.5
         d = ti.abs(val) - half_t
 
-        return 0.5 * d / freq
+        return self._norm_const * d / freq
