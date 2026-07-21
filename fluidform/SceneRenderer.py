@@ -4091,12 +4091,14 @@ class Scene:
         on stride transition.  Display is handled by _rt_fill_blocks (stride>1)
         or _rt_tonemap (stride=1).
         """
-        u         = self.uniforms[None]
-        bg_color  = u.bg_color
-        show_refs = self.show_references[None]
-        has_bv    = u.has_bv
-        bv_center = u.bv_center
-        bv_bounds = u.bv_bounds
+        u          = self.uniforms[None]
+        bg_color   = u.bg_color
+        show_refs  = self.show_references[None]
+        has_bv     = u.has_bv
+        bv_center  = u.bv_center
+        bv_bounds  = u.bv_bounds
+        show_bbox  = u.show_bbox
+        show_floor = u.show_floor
 
         # Hoist per-frame scalar flags out of the per-pixel / per-bounce /
         # per-step loops.  Each `ti.field[None]` read is a GPU memory load; in
@@ -4134,6 +4136,15 @@ class Scene:
             right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
             up_v  = right.cross(fwd)
             rd    = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
+
+            # Primary ray snapshot for the build-volume bbox/floor overlay,
+            # composited once after the full path is traced (see below) —
+            # ro/rd get overwritten per-bounce for reflection/refraction, so
+            # this is captured before the loop touches them.
+            ro0            = ro
+            rd0            = rd
+            primary_hit_id = -1
+            d_total0       = 0.0
 
             path_color = ti.Vector([0.0, 0.0, 0.0])
             throughput = ti.Vector([1.0, 1.0, 1.0])
@@ -4191,6 +4202,10 @@ class Scene:
                     d_total += ti.max(ti.abs(d), 0.001)
                     if d_total > 5000.0:
                         break
+
+                if bounce == 0:
+                    primary_hit_id = hit_id
+                    d_total0       = d_total
 
                 if hit_id == -1:
                     # Ray escaped — use get_background so floor/bbox appears correctly
@@ -4376,6 +4391,17 @@ class Scene:
                 # against a lattice infill — approximate it with the
                 # background/environment along the current ray direction.
                 path_color += throughput * self.get_background(ro, rd, bg_color)
+
+            # Build-volume bbox/floor overlay in front of a hit object.
+            # get_background() already composites bbox/floor when the primary
+            # ray escapes the scene (primary_hit_id == -1), so only handle the
+            # opposite case here: the primary ray hit real geometry, but the
+            # bbox/floor may sit nearer the camera than that hit and should
+            # occlude it. Without this, the wireframe never draws over any
+            # pixel that resolves to an object, regardless of which is
+            # actually closer.
+            if has_bv and (show_bbox or show_floor) and primary_hit_id != -1:
+                path_color = self.render_overlays(ro0, rd0, d_total0, path_color, show_refs)
 
             # Write sample contribution to accumulation buffers.
             # Welford online variance: track M2 = Σ(x - mean_prev)(x - mean_new)
