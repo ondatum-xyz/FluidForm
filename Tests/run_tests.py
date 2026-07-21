@@ -85,21 +85,9 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
-        "name":    "shading_q1",
-        "file":    "test_shading_q1.py",
-        "desc":    "q1 kernel: reflections, glass, soft shadows — correctness, profiling & regression",
-        "timeout": 600,
-    },
-    {
-        "name":    "q1_optimizations",
-        "file":    "test_q1_optimizations.py",
-        "desc":    "q1 optimization tests: roughness exit, Fresnel skip, glass over-relaxation",
-        "timeout": 600,
-    },
-    {
         "name":    "render_quality_tiers",
         "file":    "test_render_quality_tiers.py",
-        "desc":    "Unified render-quality slider (raster_quality/set_render_tier): tier state machine, q0/RT agreement, cache defaults, PNG exports",
+        "desc":    "Unified render-quality slider (set_render_tier): tier state machine, cache defaults, PNG exports",
         "timeout": 600,
     },
     {

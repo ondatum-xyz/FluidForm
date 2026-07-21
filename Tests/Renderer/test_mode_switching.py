@@ -117,7 +117,7 @@ def _ct():
 
 def _render_standard(scene: Scene) -> np.ndarray:
     scene.render_raster(_cp(), _ct(), 1)
-    return scene.pixels.to_numpy()
+    return scene.pixels_accum.to_numpy()
 
 
 def _render_rt(scene: Scene, n: int = 5) -> np.ndarray:
@@ -305,8 +305,8 @@ def test_controls_window_labels():
         import inspect
         from fluidform.controls import render_tab
         src = inspect.getsource(render_tab)
-        _assert('"Single Surface"' in src,
-                "render_tab source contains 'Single Surface' tier label")
+        _assert('"Reflections"' in src,
+                "render_tab source contains 'Reflections' tier label")
         _assert('"Ray Traced"' in src,
                 "render_tab source contains 'Ray Traced' tier label")
         _assert('"Cartoon"' not in src and "'Cartoon'" not in src,

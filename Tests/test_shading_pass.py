@@ -80,42 +80,47 @@ def _make_scene(objects: list, bg=(0.05, 0.05, 0.05)) -> Scene:
     )
 
 
+SAMPLES = 8  # accumulated path-tracer samples per test render — enough to
+             # average out per-sample noise for these coarse brightness/
+             # specular/alpha assertions without costing much wall time.
+
+
 def _render(scene: Scene,
             cam_pos:    tuple[float, float, float] = (0, 0, -25),
-            cam_target: tuple[float, float, float] = (0, 0,   0),
-            quality: int = 0) -> np.ndarray:
+            cam_target: tuple[float, float, float] = (0, 0,   0)) -> np.ndarray:
     """
-    Run visibility + shading passes and return pixels as (W, H, 3) float32.
+    Run the full path tracer for a few accumulated samples and return the
+    tonemapped pixel buffer as (W, H, 3) float32.
+
+    render_shading_q0 (direct light + hard shadow, no reflections — the old
+    "Single Surface" raster tier) was removed; render_raytrace_sample is now
+    the only kernel in this codebase that shades opaque surfaces from the
+    scene's directional/point lights with real shadow rays, so it's the
+    closest equivalent for exercising that physics. Unlike q0's raw
+    unclamped HDR write into self.pixels, output here goes through
+    _rt_tonemap()'s ACES curve + gamma into pixels_accum.
     """
-    # render_visibility's primary SDF source is the baked sdf_grid (RISC
-    # Phase 6) unconditionally. render() bakes lazily before every frame;
-    # calling render_visibility directly (as this white-box test does) skips
-    # that, leaving sdf_grid at its all-zero initial state.
+    cam_v = ti.Vector(list(cam_pos))
+    cam_t = ti.Vector(list(cam_target))
+
+    # sync_uniforms() must run before any shading kernel — it populates
+    # self.uniforms[None] (bg_color, lights, ...) from the scene's Python-side
+    # state; without it the kernels read stale/zero-initialized uniforms.
     scene._ensure_grid_clean()
     scene.sync_uniforms()
     u = scene.uniforms[None]
 
+    # vis_id / vis_depth (used by several tests below to mask hit vs. miss
+    # pixels) come from the separate visibility G-buffer pass.
     scene.render_visibility(
-        ti.Vector(list(cam_pos)),
-        ti.Vector(list(cam_target)),
-        1,                # oob_mode
-        int(u.has_bv),
-        u.bv_center,
-        u.bv_bounds,
-        1,                # pixel_stride
-        quality,
-        1,                # show_refs
-    )
+        cam_v, cam_t, 1, int(u.has_bv), u.bv_center, u.bv_bounds, 1, 0, 1)
 
-    cam_v = ti.Vector(list(cam_pos))
-    cam_t = ti.Vector(list(cam_target))
+    scene._rt_clear()
+    for frame_idx in range(SAMPLES):
+        scene.render_raytrace_sample(cam_v, cam_t, frame_idx, 1, 3)
+    scene._rt_tonemap()
 
-    if quality == 0:
-        scene.render_shading_q0(cam_v, cam_t, 1, 1, 0)   # show_refs=1, has_accum=0
-    else:
-        scene.render_shading_q1(cam_v, cam_t, 1, quality, 1)
-
-    return scene.pixels.to_numpy()       # (W, H, 3) float32
+    return scene.pixels_accum.to_numpy()       # (W, H, 3) float32
 
 
 def _centre_pixel(pixels: np.ndarray) -> np.ndarray:
@@ -124,6 +129,15 @@ def _centre_pixel(pixels: np.ndarray) -> np.ndarray:
 
 def _mean_brightness(pixels: np.ndarray) -> float:
     return float(np.mean(pixels))
+
+
+def _aces_tonemap_gamma(x: np.ndarray) -> np.ndarray:
+    """Mirrors Scene._aces_tonemap + the gamma 2.2 encode in _rt_tonemap(),
+    so raw linear colours (e.g. a background_color constant) can be compared
+    against the tonemapped pixels _render() now returns."""
+    a, b, c, d, e = 2.51, 0.03, 2.43, 0.59, 0.14
+    aces = np.clip((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0)
+    return np.power(np.maximum(aces, 0.0), 1.0 / 2.2)
 
 
 # ---------------------------------------------------------------------------
@@ -152,9 +166,10 @@ def test_lit_sphere_brighter_than_background():
     default (0,0,-25)/(0,0,0) test camera used elsewhere in this file: that
     default camera views the sphere from -Z, whose visible-to-camera face
     normal (~(0,0,-1)) is on the *shadowed* side of this sun direction
-    (dot < 0 -> shadow=1 in render_shading_q0's directional-light branch),
-    so only ambient/IBL contributes there — legitimately dim, not a bug.
-    Viewing from along the sun direction puts the lit hemisphere in frame.
+    (dot < 0 -> shadow=1 in render_raytrace_sample's directional-light
+    branch), so only ambient/IBL contributes there — legitimately dim, not
+    a bug. Viewing from along the sun direction puts the lit hemisphere in
+    frame.
     """
     print("\n[test_lit_sphere_brighter_than_background]")
 
@@ -176,7 +191,9 @@ def test_lit_sphere_brighter_than_background():
 def test_background_pixels_match_bg_color():
     """
     Pixels that are definitely background (no object in that area) should be
-    close to the specified background colour.
+    close to the specified background colour, once that colour is put
+    through the same ACES + gamma tonemap _rt_tonemap() applies to every
+    pixel (including background/miss pixels) before writing pixels_accum.
     """
     print("\n[test_background_pixels_match_bg_color]")
 
@@ -196,7 +213,7 @@ def test_background_pixels_match_bg_color():
 
     miss_pixels = pixels[miss_mask]   # (N, 3)
     mean_bg     = miss_pixels.mean(axis=0)
-    bg_np       = np.array(BG, dtype=np.float32)
+    bg_np       = _aces_tonemap_gamma(np.array(BG, dtype=np.float32))
     mae         = float(np.mean(np.abs(mean_bg - bg_np)))
 
     _assert(mae < 0.1,
@@ -208,12 +225,20 @@ def test_light_side_brighter_than_shadow_side():
     """
     The hemisphere of the sphere facing the light should be brighter
     than the hemisphere facing away.
+
+    Skylight (an always-on, direction-independent ambient fill — see
+    self.skylight_enabled defaulting to 1) is disabled for this render:
+    render_raytrace_sample's multi-bounce GI means the "shadow" side still
+    picks up substantial indirect light from the sky dome, which — on top
+    of a uniform skylight term — swamps the directional sun signal this
+    test is isolating.
     """
     print("\n[test_light_side_brighter_than_shadow_side]")
 
     sphere = Sphere(radius=5.0, center=[0, 0, 0],
                     **_mat_kwargs(color=(0.8, 0.8, 0.8), roughness=0.8))
     scene  = _make_scene([sphere])
+    scene.skylight_enabled[None] = 0
 
     # Default sun lighting should be roughly from above-right.
     # We compare top-half vs bottom-half of the hit pixels as a proxy.
@@ -294,9 +319,8 @@ def test_transparent_sphere_blends_with_background():
 
 def test_emissive_object_always_bright():
     """
-    An emissive object should appear bright even without any light reaching it.
-    We disable lighting contribution by checking the raw q0 path; the emissive
-    term is additive and independent of shadow.
+    An emissive object should appear bright even without any light reaching it —
+    the emissive term is additive and independent of shadow.
     """
     print("\n[test_emissive_object_always_bright]")
 
@@ -353,18 +377,16 @@ def test_two_objects_different_colours():
 
 def test_pixel_range_clipped():
     """
-    Non-negative and free of runaway blow-up for a bright emissive material.
+    Non-negative and bounded for a bright emissive material.
 
-    render_shading_q0 is intentionally unclamped HDR — neither it nor
-    render_standard_opaque/render_standard_glass write a [0,1] clamp
-    anywhere; only the RT accumulation path applies ACES tonemapping.
-    emissivity=10.0 (radiance=(1,1,1)) is expected to legitimately produce
-    pixel values around 10, not get clipped to 1.0 — this test used to
-    assert the opposite, which never matched how any Standard/preview
-    kernel in this codebase actually behaves. What's still worth guarding:
-    no negative values, and no pathological blow-up (e.g. an accidental
-    unbounded accumulation bug) far beyond what emissivity=10 should
-    produce.
+    _render() now goes through _rt_tonemap(), which applies an ACES filmic
+    curve (asymptotically bounded toward 1.0) followed by gamma 2.2 encode
+    before writing pixels_accum — unlike the old render_shading_q0, which
+    wrote raw unclamped HDR straight to self.pixels. So a bright emissive
+    material (emissivity=10.0) is expected to land close to 1.0, not blow
+    out to ~10. What's worth guarding: no negative values, and nothing
+    wildly outside the tonemapped range (an accidental bypass of the ACES
+    curve, or an unbounded accumulation bug).
     """
     print("\n[test_pixel_range_clipped]")
 
@@ -379,8 +401,8 @@ def test_pixel_range_clipped():
     _assert(n_below == 0,
             "no pixels below 0.0",
             f"{n_below} pixels below 0.0")
-    _assert(max_pixel < 100.0,
-            "no pathological HDR blow-up (max < 100x LDR)",
+    _assert(max_pixel < 2.0,
+            "ACES-tonemapped output stays bounded (max < 2.0)",
             f"max pixel value = {max_pixel:.2f}")
 
 

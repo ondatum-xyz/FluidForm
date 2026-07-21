@@ -1,23 +1,4 @@
 themes = {
-    "Light": {
-        "bg_color": [0.9, 0.9, 0.95],
-        "sky_color": [0.4, 0.7, 1.0],
-        "floor_color": [0.6, 0.6, 0.6],
-        "bbox_color": [0.1, 0.1, 0.1],
-        "slice_in": [1.0, 0.4, 0.1],
-        "slice_out": [0.1, 0.4, 1.0],
-        # Wireframe: dark ink edges on near-white background
-        "wf_edge_color": [0.05, 0.05, 0.08],
-        "wf_base_color": [0.88, 0.88, 0.92],
-        # Bright, airy daylight fill — matches the cool blue sky_color.
-        "skylight_color": [0.75, 0.85, 1.0],
-        "skylight_intensity": 0.4,
-        "lights": [
-            {'pos': [50.0, 80.0, 50.0], 'color': [1.0, 0.92, 0.83], 'intensity': 6000.0},
-            {'pos': [-30.0, 50.0, 30.0], 'color': [0.8, 0.8, 1.0], 'intensity': 2500.0},
-            {'pos': [0.0, 100.0, -50.0], 'color': [1.0, 1.0, 1.0], 'intensity': 3000.0}
-        ]
-    },
     "Dark": {
         "bg_color": [0.05, 0.05, 0.08],
         "sky_color": [0.02, 0.02, 0.05],
@@ -42,63 +23,6 @@ themes = {
             {'pos': [0.5, 0.8, 0.5], 'color': [1.0, 0.92, 0.83], 'intensity': 3.0, 'type': 'directional'},
             {'pos': [-30.0, 50.0, 30.0], 'color': [0.8, 0.8, 1.0], 'intensity': 2500.0},
             {'pos': [0.0, 100.0, -50.0], 'color': [1.0, 1.0, 1.0], 'intensity': 3000.0}
-        ]
-    },
-    "Cyberpunk": {
-        "bg_color": [0.05, 0.0, 0.1],
-        "sky_color": [0.1, 0.0, 0.2],
-        "floor_color": [0.1, 0.0, 0.15],
-        "bbox_color": [0.0, 1.0, 0.8], # Cyan
-        "slice_in": [1.0, 0.0, 0.5],   # Neon Pink
-        "slice_out": [0.5, 0.0, 1.0],  # Purple
-        # Wireframe: neon cyan edges on deep-purple background
-        "wf_edge_color": [0.0, 1.0, 0.8],
-        "wf_base_color": [0.08, 0.0, 0.14],
-        # Moody neon-purple ambient instead of a neutral grey fill.
-        "skylight_color": [0.45, 0.1, 0.55],
-        "skylight_intensity": 0.25,
-        "lights": [
-            {'pos': [50.0, 80.0, 50.0], 'color': [1.0, 0.0, 1.0], 'intensity': 8000.0},   # Magenta
-            {'pos': [-30.0, 50.0, 30.0], 'color': [0.0, 1.0, 1.0], 'intensity': 8000.0},  # Cyan
-            {'pos': [0.0, 100.0, -50.0], 'color': [0.5, 0.5, 1.0], 'intensity': 8000.0} # Blue
-        ]
-    },
-    "Modern": {
-        "bg_color": [0.15, 0.16, 0.20],
-        "sky_color": [0.1, 0.1, 0.15],
-        "floor_color": [0.25, 0.26, 0.30],
-        "bbox_color": [0.9, 0.9, 0.95],
-        "slice_in": [1.0, 0.2, 0.5],
-        "slice_out": [0.2, 0.8, 1.0],
-        # Wireframe: soft white edges on dark slate background
-        "wf_edge_color": [0.85, 0.85, 0.92],
-        "wf_base_color": [0.18, 0.19, 0.24],
-        # Cool neutral slate, matching the dark-slate background.
-        "skylight_color": [0.5, 0.55, 0.65],
-        "skylight_intensity": 0.3,
-        "lights": [
-            {'pos': [50.0, 80.0, 50.0], 'color': [0.83, 0.83, 1.0], 'intensity': 6000.0},
-            {'pos': [-30.0, 50.0, 30.0], 'color': [0.67, 0.67, 1.0], 'intensity': 3000.0},
-            {'pos': [0.0, 100.0, -50.0], 'color': [1.0, 1.0, 1.0], 'intensity': 3000.0}
-        ]
-    },
-    "Retro": {
-        "bg_color": [0.1, 0.05, 0.0],
-        "sky_color": [0.2, 0.1, 0.0],
-        "floor_color": [0.3, 0.2, 0.1],
-        "bbox_color": [1.0, 0.6, 0.2],
-        "slice_in": [1.0, 0.8, 0.0],
-        "slice_out": [0.0, 0.8, 0.2],
-        # Wireframe: warm amber edges on dark sepia background
-        "wf_edge_color": [1.0, 0.65, 0.15],
-        "wf_base_color": [0.12, 0.07, 0.02],
-        # Warm amber ambient, matching the sepia background.
-        "skylight_color": [0.85, 0.5, 0.2],
-        "skylight_intensity": 0.3,
-        "lights": [
-            {'pos': [50.0, 80.0, 50.0], 'color': [1.0, 0.67, 0.33], 'intensity': 6000.0},
-            {'pos': [-30.0, 50.0, 30.0], 'color': [0.5, 1.0, 0.5], 'intensity': 2000.0},
-            {'pos': [0.0, 100.0, -50.0], 'color': [1.0, 1.0, 1.0], 'intensity': 2000.0}
         ]
     },
     "Classic": {
@@ -191,36 +115,6 @@ themes = {
             # that's the "back light" that makes a scene feel cold/overlit
             # from behind. Warmed up and dropped to a subtle amber edge.
             {'pos': [0.0, 40.0, -50.0], 'color': [1.0, 0.55, 0.3], 'intensity': 350.0}
-        ]
-    },
-    "Backrooms": {
-        # Liminal-space aesthetic: damp yellow wallpaper, stained carpet, no
-        # windows/sky. Lighting is flat and oppressive rather than moody —
-        # the backrooms look is famously overlit, buzzing fluorescent panels
-        # with almost no shadow contrast, not a single dramatic source.
-        # All 3 lights are point ('type' omitted = point, not directional),
-        # so get_background()'s sun-disk/glow never fires — correct for an
-        # enclosed space with no sun to speak of.
-        "bg_color": [0.62, 0.56, 0.24],
-        "sky_color": [0.5, 0.46, 0.26],   # dingy dropped ceiling, not a sky
-        "floor_color": [0.5, 0.44, 0.2],  # damp, stained carpet
-        "bbox_color": [0.12, 0.11, 0.04],
-        "slice_in": [0.9, 0.75, 0.1],
-        "slice_out": [0.15, 0.35, 0.25],
-        # Wireframe: grimy dark edges on sickly yellow wallpaper
-        "wf_edge_color": [0.08, 0.07, 0.03],
-        "wf_base_color": [0.55, 0.5, 0.22],
-        # Sickly fluorescent wash — high intensity and flat rather than a
-        # soft accent, matching the shadowless overlit backrooms look.
-        "skylight_color": [0.75, 0.78, 0.35],
-        "skylight_intensity": 0.55,
-        "lights": [
-            # Buzzing ceiling fluorescent directly overhead.
-            {'pos': [0.0, 100.0, 0.0], 'color': [0.95, 0.98, 0.75], 'intensity': 5000.0},
-            # Second/third panel offset to keep shadows shallow and even —
-            # endless rows of identical fixtures, not one dramatic key light.
-            {'pos': [40.0, 90.0, 40.0], 'color': [0.9, 0.92, 0.7], 'intensity': 3000.0},
-            {'pos': [-40.0, 90.0, -40.0], 'color': [0.85, 0.95, 0.7], 'intensity': 2500.0}
         ]
     }
 }

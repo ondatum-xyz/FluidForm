@@ -113,14 +113,15 @@ def _make_scene(objects: list, bg=None, theme: str = "Dark") -> Scene:
 
 def _render_wireframe(scene: Scene,
                       cam_pos=CAM_POS, cam_target=CAM_TARGET) -> np.ndarray:
-    """Renders raster mode (render_mode=0) at its current raster_quality
-    tier. Named _render_wireframe/pix_wf for historical reasons (this used
-    to dispatch cel-shading); the mode-switching behaviour under test is
-    unchanged by which raster tier is active."""
+    """Renders raster mode (render_mode=0). Named _render_wireframe/pix_wf
+    for historical reasons (this used to dispatch cel-shading); the
+    mode-switching behaviour under test is unchanged by which kernel shades
+    the raster tier. render_raster() tonemaps into pixels_accum (the RT
+    motion-preview kernel), not self.pixels."""
     cp = ti.Vector(list(cam_pos))
     ct = ti.Vector(list(cam_target))
     scene.render_raster(cp, ct, 1)
-    return scene.pixels.to_numpy()
+    return scene.pixels_accum.to_numpy()
 
 
 def _render_rt(scene: Scene, n: int,
@@ -177,8 +178,15 @@ def test_switch_rt_to_wf_resets_state():
 
 def test_modes_produce_distinct_images():
     """
-    Wireframe and Ray Trace renders of the same scene should produce
-    meaningfully different pixel buffers (different mean brightness).
+    Wireframe (raster) and Ray Trace renders of the same scene should
+    produce different pixel buffers (different mean brightness).
+
+    The raster tier is now render_raytrace_motion (HDRI/skylight-only, no
+    shadow rays, single bounce) rather than the old cel-shaded Standard
+    kernel, so it's visually much closer to the full path tracer than
+    before — the gap this guards against is a raster/RT dispatch bug
+    collapsing to the same kernel entirely (Δmean ≈ 0), not a specific
+    magnitude of visual difference.
     """
     print("\n[test_modes_produce_distinct_images]")
     sphere = Sphere(radius=5.0, center=[0, 0, 0],
@@ -191,8 +199,8 @@ def test_modes_produce_distinct_images():
     mean_wf = float(np.mean(pix_wf))
     mean_rt = float(np.mean(pix_rt))
 
-    _assert(abs(mean_wf - mean_rt) > 0.01,
-            "wireframe and ray-trace pixel means differ (|Δmean| > 0.01)",
+    _assert(abs(mean_wf - mean_rt) > 0.003,
+            "wireframe and ray-trace pixel means differ (|Δmean| > 0.003)",
             f"wf={mean_wf:.4f}, rt={mean_rt:.4f}")
 
 

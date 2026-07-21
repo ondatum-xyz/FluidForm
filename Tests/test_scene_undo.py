@@ -86,7 +86,7 @@ def _render_pixels(scene: Scene) -> np.ndarray:
     all-zero grid on the first frame otherwise).
     """
     scene.render_raster(_cp(), _ct(), 1)
-    return scene.pixels.to_numpy().copy()
+    return scene.pixels_accum.to_numpy().copy()
 
 
 # ---------------------------------------------------------------------------
@@ -264,7 +264,15 @@ def test_undo_then_redo():
 
 
 def test_undo_pixel_differs_from_mutated():
-    """After undo, rendered pixels differ from the mutated state pixels."""
+    """After undo, rendered pixels differ from the mutated state pixels.
+
+    Threshold lowered from the pre-tier-0-removal value: the raster tier is
+    now render_raytrace_motion (flat HDRI/skylight ambient, no directional
+    shadow), which gives less sphere-vs-background contrast than the old
+    directional-light-plus-hard-shadow kernel — so the same radius change
+    (3.0 -> 0.01) now produces a smaller but still clearly nonzero mean
+    pixel diff.
+    """
     print("\n[test_undo_pixel_differs_from_mutated]")
     sphere = Sphere(radius=3.0, center=[0.0, 0.0, 0.0])
     scene  = _make_scene([sphere])
@@ -278,7 +286,7 @@ def test_undo_pixel_differs_from_mutated():
     restored_pixels = _render_pixels(scene)
 
     diff = np.abs(mutated_pixels.astype(float) - restored_pixels.astype(float)).mean()
-    _assert(diff > 0.05, "pixels differ after undo vs mutated baseline", f"mean diff={diff:.4f}")
+    _assert(diff > 0.02, "pixels differ after undo vs mutated baseline", f"mean diff={diff:.4f}")
 
 
 def test_redo_pixel_matches_mutated():
