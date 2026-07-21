@@ -145,7 +145,17 @@ moving a slider or tweaking a material.
 
 ### Phase 9 — Narrow-Band Sparse SDF Grid (M)
 
-> **Status: ✅ Implemented** — April 2026.
+> **Status: ⛔ Reverted** — commit `a1a52f8` ("fix(renderer): restore PBR shading
+> as default, drop sparse grid"), April 2026. Reason: `ti.root.pointer` SNodes
+> are unsupported on the Metal and CPU backends — the two backends this project
+> actually ships on. `SceneRenderer.py` currently has none of the fields this
+> section describes (`sdf_coarse`, `_narrow_band_world`, `_BLOCK_SIZE`,
+> `_sdf_block` — zero grep hits) and uses a plain dense
+> `ti.field(f32, shape=(256,256,256))` again. The checklist below is kept as a
+> historical record of what was tried; do not treat it as describing current
+> code. If sparse storage is revisited, it needs a mechanism that works on
+> Metal/CPU (e.g. a coarse dense occupancy mask alongside the dense field, or
+> CPU-side bounds-only baking), not a retry of the same SNode approach.
 
 Replace the dense `ti.field(f32, shape=(256,256,256))` (64 MB, fixed resolution)
 with a `ti.root.pointer` block-sparse layout. Only voxel blocks within the narrow

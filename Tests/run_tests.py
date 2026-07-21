@@ -97,10 +97,10 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
-        "name":    "wireframe_mode",
-        "file":    "test_wireframe_mode.py",
-        "desc":    "Cartoon mode (formerly wireframe): cel-shading, theme colours, PNG exports",
-        "timeout": 300,
+        "name":    "render_quality_tiers",
+        "file":    "test_render_quality_tiers.py",
+        "desc":    "Unified render-quality slider (raster_quality/set_render_tier): tier state machine, q0/q1/RT agreement, cache defaults, PNG exports",
+        "timeout": 600,
     },
     {
         "name":    "raytrace_mode",
@@ -120,12 +120,6 @@ SUITES: list[dict] = [
         "file":    "Renderer/test_regression_fixes.py",
         "desc":    "Regression checks for 5 bugs fixed: startup blocking, RT banding, glass, floor, defaults",
         "timeout": 600,
-    },
-    {
-        "name":    "renderer_standard",
-        "file":    "Renderer/test_standard_mode.py",
-        "desc":    "Standard mode: cel-shading bands, floor/bbox overlays, glass transparency, themes, determinism, PNGs",
-        "timeout": 300,
     },
     {
         "name":    "renderer_rt_convergence",

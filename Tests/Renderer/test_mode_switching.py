@@ -12,7 +12,7 @@ Verifies the Standard ↔ Ray Trace state machine:
   6.  RT accumulation counter resets cleanly on Standard→RT toggle
   7.  All six themes render cleanly in Standard mode
   8.  All six themes render cleanly in RT mode (basic sample)
-  9.  mode_names in ControlsWindow match the Standard/Ray Trace labels
+  9.  ControlsWindow's render-quality slider uses current tier labels
  10.  Large scene (5 objects) renders in both modes without NaN/Inf
  11.  Mode switch mid-accumulation: rt_frame_count resets to 0
  12.  PNG exports — side-by-side standard vs RT for Dark + Cyberpunk themes
@@ -116,12 +116,7 @@ def _ct():
 
 
 def _render_standard(scene: Scene) -> np.ndarray:
-    scene.sync_uniforms()
-    u = scene.uniforms[None]
-    scene.render_visibility(_cp(), _ct(), 1, int(u.has_bv),
-                            u.bv_center, u.bv_bounds, 1, 0, 1)
-    scene.render_standard_opaque(_cp(), _ct())
-    scene.render_standard_glass(_cp(), _ct())
+    scene.render_raster(_cp(), _ct(), 1)
     return scene.pixels.to_numpy()
 
 
@@ -301,24 +296,27 @@ def test_large_scene_both_modes():
 
 def test_controls_window_labels():
     """
-    ControlsWindow must use "Standard" and "Ray Trace" button labels
-    (not the old "Cartoon" or "Wireframe" labels).
+    ControlsWindow must expose the render-quality slider with the current
+    tier labels (not the old "Standard"/"Ray Trace" mode buttons, nor the
+    even older "Cartoon"/"Wireframe" labels).
     """
     print("\n[test_controls_window_labels]")
     try:
         import inspect
-        from fluidform.ControlsWindow import ControlsWindow
-        src = inspect.getsource(ControlsWindow)
-        _assert('"Standard"' in src or "'Standard'" in src,
-                "ControlsWindow source contains 'Standard' button label")
+        from fluidform.controls import render_tab
+        src = inspect.getsource(render_tab)
+        _assert('"Single Surface"' in src,
+                "render_tab source contains 'Single Surface' tier label")
+        _assert('"Ray Traced"' in src,
+                "render_tab source contains 'Ray Traced' tier label")
         _assert('"Cartoon"' not in src and "'Cartoon'" not in src,
-                "ControlsWindow source does NOT contain old 'Cartoon' label",
+                "render_tab source does NOT contain old 'Cartoon' label",
                 "found 'Cartoon' in source")
         _assert('"Wireframe"' not in src and "'Wireframe'" not in src,
-                "ControlsWindow source does NOT contain old 'Wireframe' label",
+                "render_tab source does NOT contain old 'Wireframe' label",
                 "found 'Wireframe' in source")
     except ImportError as e:
-        _assert(False, f"ControlsWindow import failed: {e}")
+        _assert(False, f"render_tab import failed: {e}")
 
 
 # ── PNG exports ───────────────────────────────────────────────────────────────

@@ -77,19 +77,15 @@ def _make_scene(objects: list) -> Scene:
 
 
 def _render_pixels(scene: Scene) -> np.ndarray:
-    """Run one standard render pass and return a copy of the pixel buffer."""
-    # render_visibility's primary SDF source is the baked sdf_grid (RISC
-    # Phase 6) unconditionally. render() bakes lazily before every frame;
-    # calling render_visibility directly (as this white-box test does) skips
-    # that, leaving sdf_grid at its all-zero initial state — every pixel
-    # would read as an instant hit regardless of actual geometry, making any
-    # two renders here spuriously identical.
-    scene._ensure_grid_clean()
-    scene.sync_uniforms()
-    u = scene.uniforms[None]
-    scene.render_visibility(_cp(), _ct(), 1, int(u.has_bv),
-                            u.bv_center, u.bv_bounds, 1, 0, 1)
-    scene.render_standard_opaque(_cp(), _ct())
+    """Run one raster render pass and return a copy of the pixel buffer.
+
+    render_raster() rebuilds the BVH and rebakes the SDF cache grid itself
+    when stale, so this white-box test doesn't need to call
+    _ensure_grid_clean() before it (unlike calling render_visibility()
+    directly, which reads sdf_grid unconditionally and would see an
+    all-zero grid on the first frame otherwise).
+    """
+    scene.render_raster(_cp(), _ct(), 1)
     return scene.pixels.to_numpy().copy()
 
 

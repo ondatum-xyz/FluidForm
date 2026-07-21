@@ -84,7 +84,7 @@ All built-in geometry primitives — each implements `SDF(p)` in the local frame
 | `Spline` | Variable-radius swept spline |
 | `Sweep` | Arbitrary 2D profile along a 3D path |
 | `LineSegments` | Skeleton of line segments (fractal trees, wires) |
-| `RevolutionSolid` | 2D (r, z) profile swept around the Z axis |
+| `RevolutionSolid` | 2D (r, z) profile swept around the Y axis (default; `orientation` can override) |
 | `Thread` | Parametric screw thread |
 | `RoundedBox` | Box with uniform corner/edge rounding (IQ) |
 | `Ellipsoid` | Per-axis radii, approximate SDF (IQ) |
@@ -120,6 +120,100 @@ TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skel
 Coordinate modes: Cartesian (default), cylindrical, polar.
 `lattice_type` is stored as a numeric code (0 = skeletal, 1 = sheet); field-driven blending and thickness modulation are encoded in `params.z` with offsets (+10, +20).
 
+### Reachability audit (Jul 2026)
+
+A `GeometryObject` subclass only actually renders if it clears two
+independent gates in `SceneRenderer.py`: it needs a `type_id` entry in
+`_TYPE_ID_MAP` (or the shared grid-backed `type_id=33`, see below) so
+`evaluate_primitive`'s dispatch reaches it, and — for the six classes that
+bake their own private SDF grid — it needs a slot in `Scene.grid_objects`.
+
+**Before this audit, six classes silently failed the first gate**:
+`Polyhedron`, `Spline`, `Sweep`, `LineSegments`, `RevolutionSolid`, and
+`MeshObject` were absent from `_TYPE_ID_MAP`, so every instance got
+`type_id = -1`, which has no branch in `evaluate_primitive` — it fell
+through to the function's default `dist = 1e10` sentinel. Confirmed
+empirically: baking a scene containing only a `Spline` produced a uniform
+`1e10` grid (no geometry at all), regardless of the object's own
+`bakeable` flag, which only gates whether an object is *included* in the
+grid bake, not whether the bake dispatch recognises its type. Fixed by
+giving all six a shared `type_id = 33`, resolved via a `ti.static`-unrolled
+loop over `Scene.grid_objects` that calls each object's own `SDF(p)` —
+the same pattern Phase 11 used for `FluidSystem`/`type_id=32`, generalised.
+`Scene.grid_objects` also has to include CSG aux operands
+(`box.union(spline)` — `spline` is reachable only via `box.csg_other`, never
+via `Scene.objects` directly), handled by `_collect_grid_objects()`.
+`_build_bvh`'s scene-level AABB computation needed the same fix: its
+generic `center + bounds/radius` fallback silently produced near-zero
+bounding boxes for these types (`Spline` in particular has no `.center`
+attribute at all, defaulting to `[0,0,0]`), so even after the dispatch fix
+they'd have been wrongly BVH-culled outside a couple of world units of the
+origin.
+
+Full inventory, including classes that were already correctly wired:
+
+| Class | Python API | `type_id` | Bakeable | Tests | Examples |
+|---|---|---|---|---|---|
+| `Box` | ✅ | 0 | ✅ | 18 files | 31 files |
+| `Sphere` | ✅ | 1 | ✅ | 18 files | 29 files |
+| `Cylinder` | ✅ | 2 | ✅ | 5 files | 14 files |
+| `Gyroid` | ✅ | 3 | period-gated | 4 files | 13 files |
+| `SchwarzP` | ✅ | 4 | period-gated | 0 | 4 files |
+| `SchwarzD` | ✅ | 5 | period-gated | 0 | 2 files |
+| `GridLattice` | ✅ | 6 | ✅ | 0 | 5 files |
+| `Lidinoid` | ✅ | 7 | period-gated | 0 | 1 file |
+| `Neovius` | ✅ | 8 | period-gated | 0 | 0 — untested, no example |
+| `Thread` | ✅ | 9 | ✅ | 0 | 1 file |
+| `Torus` | ✅ | 10 | ✅ | 3 files | 5 files |
+| `Capsule` | ✅ | 11 | ✅ | 3 files | 4 files |
+| `Cone` | ✅ | 12 | ✅ | 3 files | 2 files |
+| `Helix` | ✅ | 13 | ✅ | 2 files | 6 files |
+| `Pipe` | ✅ | 14 | ✅ | 2 files | 7 files |
+| `Pyramid` | ✅ | 15 | ✅ | 1 file | 2 files |
+| `RoundedBox` | ✅ | 16 | ✅ | 0 | 4 files |
+| `Ellipsoid` | ✅ | 17 | ✅ | 0 | 3 files |
+| `HexPrism` | ✅ | 18 | ✅ | 0 | 0 — untested, no example |
+| `Octahedron` | ✅ | 19 | ✅ | 0 | 3 files |
+| `RoundedCylinder` | ✅ | 20 | ✅ | 0 | 3 files |
+| `Link` | ✅ | 21 | ✅ | 0 | 3 files |
+| `TriangularPrism` | ✅ | 22 | ✅ | 1 file | 0 |
+| `CutSphere` | ✅ | 23 | ✅ | 1 file | 6 files |
+| `CutHollowSphere` | ✅ | 24 | ✅ | 1 file | 3 files |
+| `SolidAngle` | ✅ | 25 | ✅ | 1 file | 3 files |
+| `RoundCone` | ✅ | 26 | ✅ | 1 file | 0 |
+| `DeathStar` | ✅ | 27 | ✅ | 1 file | 0 |
+| `Vesica` | ✅ | 28 | ✅ | 1 file | 0 |
+| `FischerKoch` | ✅ | 29 | period-gated | 0 | 3 files |
+| `SplitP` | ✅ | 30 | period-gated | 0 | 3 files |
+| `GyroidShell` | ✅ | 31 | period-gated | 0 | 3 files |
+| `FluidSystem` | ✅ | 32 | ❌ (per-frame) | 3 files | 2 files |
+| `Polyhedron` | ✅ | 33 *(fixed)* | ✅ | 1 file | 2 files |
+| `Spline` | ✅ | 33 *(fixed)* | ✅ | 1 file | 4 files |
+| `Sweep` | ✅ | 33 *(fixed)* | ✅ | 1 file | 3 files |
+| `LineSegments` | ✅ | 33 *(fixed)* | ✅ | 1 file | 2 files |
+| `RevolutionSolid` | ✅ | 33 *(fixed)* | ✅ | 1 file | 0 |
+| `MeshObject` | ✅ | 33 *(fixed)* | ❌ (own grid) | 1 file | 5 files |
+| `References` | ✅ | n/a — `is_ref` flag, excluded from SDF unless `show_refs` | ❌ | 0 | 0 |
+| `PointCloud` | ✅ | n/a — field sampling only, not an SDF primitive | ❌ | 0 | 2 files |
+
+Other gaps this audit surfaced, not yet acted on:
+- `HexPrism` and `Neovius` have neither a test nor an example anywhere in
+  the repo — correctness has never been exercised at all, only compiled.
+- `RoundCone`, `DeathStar`, `Vesica`, `TriangularPrism` have a unit test
+  (`test_sdf_primitives.py`'s analytic-math suite) but no example scene.
+- `test_scene_sdf.py::test_box_sdf` fails against current `Box` bounds
+  semantics (expects half-extent interpretation; `Box` now behaves as
+  something else) — pre-existing, unrelated to the type_id=33 fix,
+  not yet root-caused.
+- `MeshObject` requires `rtree` (native spatial-index bindings); it was
+  missing from `requirements.txt` despite being declared in
+  `setup.cfg`'s `install_requires` — fixed alongside this audit.
+- The space-warp `@ti.func` operators on `GeometryObject`
+  (`twist`/`bend`/`shear`/`pattern_linear`/`pattern_grid`/`pattern_circular`)
+  had no Python-callable wrapper — unlike `tile()`/`surface_roughen()`,
+  there was no way to invoke them from user code at all. Fixed via
+  `apply_twist()` etc.
+
 ### `fluidform/SceneRenderer.py`
 
 The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers and Taichi kernels. It owns:
@@ -143,14 +237,14 @@ The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers
 
 ```
 precompile()
-  └── Warms JIT for: render_visibility, render_shading_q0, render_standard_opaque/glass
+  └── Warms JIT for: render_visibility, render_shading_q0, render_shading_q1
       Does NOT compile render_raytrace_sample (lazy, on first RT use)
 
 render()  [called each frame]
-  ├── Standard mode (render_mode == 0):
+  ├── Raster mode (render_mode == 0) — see raster_quality / set_render_tier():
   │     render_visibility()          # sphere trace → vis_id, vis_depth
-  │     render_standard_opaque()     # 3-band cel-shading for opaque objects
-  │     render_standard_glass()      # Fresnel rim + alpha blend for glass
+  │     render_shading_q0()          # tier 0 "Single Surface": direct light + hard shadow
+  │     render_shading_q1()          # tiers 1-2 "Reflections"/"High Detail": + reflections, glass, soft shadow
   │     apply_overhang_overlay()     # optional overhang colouring
   │
   └── Ray Trace mode (render_mode == 1):
@@ -169,10 +263,20 @@ Fluid physics (if FluidSystem objects present, not paused):
 
 **Rendering Modes**
 
-*Standard* (`render_standard_opaque` / `render_standard_glass` kernels):
+*Raster* (`render_shading_q0` / `render_shading_q1` kernels, dispatched by
+`render_raster()` per `raster_quality`; replaced the old cel-shaded
+"Standard" mode — see `Docs/CHANGELOG.md`):
 - Reads `vis_id`/`vis_depth` from visibility pass.
-- Opaque: N·L quantised to 3 bands (0.2 / 0.55 / 1.0) — cel-shading.
-- Glass (alpha < 0.99): Fresnel rim highlight + alpha blend against background.
+- Tier 0 (Single Surface, `render_shading_q0`): full PBR direct lighting
+  (Lambertian/Cook-Torrance) + hard shadow from light 0 + IBL ambient — no
+  reflections, no glass refraction. Instant, no compile delay.
+- Tiers 1-2 (Reflections / High Detail, `render_shading_q1`, `quality=1`/`2`):
+  same direct lighting plus a single-bounce reflection march and real glass
+  refraction (inner/outer march, Fresnel-weighted), soft shadow. `quality`
+  only changes step budgets, not the algorithm.
+- All raster tiers share the same lighting math as `render_raytrace_sample`
+  (see `calculate_lighting`), so raster and Ray Trace colours agree instead
+  of diverging the way cel-shading did.
 - Overlays: floor grid, build-volume bbox via `render_overlays()`.
 
 *Ray Trace* (`render_raytrace_sample` kernel):
@@ -316,14 +420,13 @@ Tests/
 ├── test_q1_optimizations.py            # q1 performance regression
 ├── test_shading_compile_perf.py        # Cold/warm JIT compile budget
 ├── test_raytrace_mode.py               # RT hit/miss/convergence/accumulation
-├── test_wireframe_mode.py              # Standard mode correctness
+├── test_render_quality_tiers.py        # Unified raster_quality/RT slider, q0/q1/RT agreement
 ├── test_render_modes_integration.py    # Mode switching integration
 ├── test_sphere_tracer_lod.py           # LOD & radial-artifact diagnostics (A–G)
 └── Renderer/
     ├── test_regression_fixes.py        # Bug-fix regression suite
-    ├── test_standard_mode.py           # Standard cel-shading, floor, bbox, glass
     ├── test_rt_convergence.py          # RT path tracer — convergence, floor, glass
-    └── test_mode_switching.py          # Standard↔RT state transitions
+    └── test_mode_switching.py          # Raster↔RT state transitions
 ```
 
 `run_tests.py` runs each suite in a fresh subprocess (one `ti.init` per suite) with a configurable timeout.
@@ -445,10 +548,18 @@ All operations act on `sdf_grid` — a 256³ dense SDF grid (sparse upgrade pend
 | | `surface_normal(p)` | ✅ | Gradient at `p` (tetrahedron stencil) |
 | | `as_mesh(res)` | — | Marching cubes (existing `MarchingCubes.py`) |
 
-All render kernels (visibility, shading, RT path tracer, soft/hard shadows,
-SSAO) call `sample_sdf_grid` unconditionally as the primary SDF source.
-`scene_sdf_with_id_bvh` is reached only under `has_analytic_layer` (non-bakeable
-objects present) or at per-pixel hit-ID resolution time (Phase 6).
+Render kernels (visibility, shading, RT path tracer, soft/hard shadows, SSAO)
+treat the grid as the primary SDF source, but the call is not unconditional:
+each kernel hoists `use_grid = self.use_sdf_cache[None]` once per invocation
+(a Taichi field read is a GPU memory load, so it's read once rather than
+per-step) and branches `if use_grid == 1: d = self.sample_sdf_grid(p)`
+(commit `9168564`, SceneRenderer.py:3298, 3445, 4365) — this skips 8 texture
+reads/step on analytic-only scenes where the cache is off. `scene_sdf_with_id_bvh`
+runs when `has_analytic_layer` is set (non-bakeable objects present) *or*
+`use_grid == 0`, and always at per-pixel hit-ID resolution time (Phase 6).
+For scenes mixing bakeable and non-bakeable objects, both paths run every
+step — see the performance session brief (`Docs/PERFORMANCE_SESSION_BRIEF.md`
+§4) for the case this makes worth an early-exit optimization.
 
 ### Storage
 
@@ -461,7 +572,10 @@ for current scene complexity.
 
 Some geometry must stay analytic to preserve fidelity:
 
-- **TPMS infills** at fine periods (< ~2 mm) — baking would need 1024³+ grids.
+- **TPMS infills** at fine periods (< `Lattice.BAKEABLE_MIN_PERIOD`, currently
+  4 mm — raised from 2 mm in Phase 10 to account for adaptive LOD halving the
+  effective baked period; see `fluidform/Infills.py`) — baking would need
+  1024³+ grids.
 - **Fluids** — particle positions change every frame.
 - **References** — interactively edited, bake budget too high per frame.
 
@@ -483,6 +597,27 @@ on hit:
 When no non-bakeable objects exist (`has_analytic_layer=0`), the BVH path in
 the inner loop is compiled away — the hot loop is just a trilinear sample and
 a step advance.
+
+### Grid-backed primitives (type_id = 33)
+
+Distinct from the `bakeable` flag above: `Polyhedron`, `Spline`, `Sweep`,
+`LineSegments`, `RevolutionSolid`, and `MeshObject` all stay `bakeable=True`
+(they participate in the scene's dense 256³ bake normally) but each *also*
+maintains its own private baked SDF grid, built at construction time in
+Python (quickhull planes for `Polyhedron`, Catmull-Rom spine segments for
+`Spline`/`Sweep`, trimesh voxelization for `MeshObject`, etc.) — the scene
+grid samples *that* grid rather than an analytic formula. They share one
+`type_id` (33) rather than each getting its own slot in the 30-way dispatch;
+`evaluate_primitive`'s `type_id==33` branch resolves `params.x` (an index
+into `Scene.grid_objects`, assigned in `sync_objects_to_gpu`) through a
+`ti.static`-unrolled loop and calls that object's own `SDF(p)` directly —
+identical in shape to the `FluidSystem`/`type_id=32` branch from Phase 11.
+CSG aux operands need the same slot (`_collect_grid_objects()` walks
+`csg_other` as well as `Scene.objects`), and each object's world-space AABB
+for the scene BVH comes from its own `grid_min`/`grid_max` (or
+`bounds_min`/`bounds_max` for `MeshObject`) rather than the generic
+`center + bounds/radius` fallback, which doesn't apply to these types (see
+the reachability audit above for why this was previously broken).
 
 ### Invalidation
 
