@@ -1,5 +1,23 @@
 """Shared widget helpers for the ControlsWindow tabs."""
 
+# One accent color per tab, used to color-code navigation and headers so the
+# active tab is identifiable at a glance (GGUI's sub_window API has no panel/
+# widget styling hooks — text() is the only widget that accepts a color).
+TAB_COLORS = {
+    "Render":   (0.40, 0.70, 1.00),  # blue
+    "Lighting": (1.00, 0.80, 0.30),  # amber
+    "Slicing":  (0.45, 0.90, 0.55),  # green
+    "Field":    (0.75, 0.55, 1.00),  # violet
+    "Material": (1.00, 0.55, 0.35),  # orange
+    "Fluid":    (0.35, 0.85, 0.95),  # cyan
+}
+_DEFAULT_TAB_COLOR = (0.85, 0.85, 0.85)
+
+
+def tab_color(tab_name: str) -> tuple:
+    """Accent color for a tab, falling back to light gray if unassigned."""
+    return TAB_COLORS.get(tab_name, _DEFAULT_TAB_COLOR)
+
 
 def section(gui, state: dict, key: str, label: str, default_open: bool = True) -> bool:
     """Draw a collapsible section header; returns whether to draw its body.

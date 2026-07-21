@@ -533,7 +533,7 @@ class Scene:
         
         self.show_controls = show_controls
         self._controls_window = None  # Set by _open_controls_window() after full init
-        
+
         self.max_objects = 128
         self.obj_buffer = ObjectData.field(shape=(self.max_objects,))
         self.num_objects = ti.field(dtype=ti.i32, shape=())
