@@ -8,7 +8,7 @@ loop.
 """
 
 from . import field_tab, fluid_tab, lighting_tab, material_tab, render_tab, slicing_tab
-from .widgets import f32_eq
+from .widgets import f32_eq, tab_color
 
 
 class ControlsWindow:
@@ -47,10 +47,18 @@ class ControlsWindow:
         self.visible = False
 
     def contains(self, x, y):
-        """Check if coordinates (0..1) are inside the control window."""
+        """Check if coordinates (0..1) are inside the control window.
+
+        `x, y` come from Window.get_cursor_pos(), which is bottom-left
+        origin with +y up. `self.rect` is in gui.sub_window's coordinate
+        space (x, y, w, h), where (x, y) is the top-left corner with +y
+        down. Flip y before comparing so the hit-test matches where the
+        panel is actually drawn.
+        """
         if not self.visible: return False
         rx, ry, rw, rh = self.rect
-        return (rx <= x <= rx + rw) and (ry <= y <= ry + rh)
+        top_down_y = 1.0 - y
+        return (rx <= x <= rx + rw) and (ry <= top_down_y <= ry + rh)
 
     def update(self):
         """Draw and update the controls window. Must be called once per frame."""
@@ -64,9 +72,12 @@ class ControlsWindow:
             for tab_name in self.tabs:
                 if w.button(tab_name):
                     self.current_tab = tab_name
+                if tab_name == self.current_tab:
+                    w.text("   ^ active", color=tab_color(tab_name))
 
-            w.text(f"Current: {self.current_tab}")
-            w.text("--------------------------------")
+            active_color = tab_color(self.current_tab)
+            w.text(f"Current: {self.current_tab}", color=active_color)
+            w.text("--------------------------------", color=active_color)
 
             if self.current_tab == "Render":
                 render_tab.draw(w, self.renderer, self._section_open)
