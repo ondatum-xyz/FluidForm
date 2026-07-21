@@ -128,6 +128,26 @@ def _render_gbuffer(scene: Scene, pixel_stride: int = 1):
     return ids, depth
 
 
+def _render_shaded(scene: Scene, samples: int = 8) -> np.ndarray:
+    """Shade the current camera view; return pixels_accum as (W, H, 3) float32.
+
+    render_shading_q0 (direct light + hard shadow, no reflections — the old
+    "Single Surface" raster tier) was removed; render_raytrace_sample is the
+    only remaining kernel that shades opaque surfaces from the scene's
+    directional lights with real shadow rays, so several assertions below
+    (multi-face brightness variation, ring-artifact luminance uniformity)
+    need it rather than the HDRI/skylight-only raster preview kernel.
+    A handful of accumulated samples keeps path-tracer noise from dominating
+    these per-pixel/per-ring comparisons.
+    """
+    cam_v, cam_t = scene.camera.pos, scene.camera.target
+    scene._rt_clear()
+    for frame_idx in range(samples):
+        scene.render_raytrace_sample(cam_v, cam_t, frame_idx, 1, 3)
+    scene._rt_tonemap()
+    return scene.pixels_accum.to_numpy()
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # SECTION A — Intersection CSG SDF sanity
 # Does `max(box_sdf, gyroid_sdf)` give correct values at known points?
@@ -265,8 +285,7 @@ def test_step_budget_dense_gyroid():
         _save_image(depth_img, f"lod_depth_{label}.png")
 
         # Render the full shaded image
-        scene.render_shading_q0(scene.camera.pos, scene.camera.target, 1, 1, 0)
-        _save_image(scene.pixels.to_numpy(), f"lod_shaded_{label}.png")
+        _save_image(_render_shaded(scene), f"lod_shaded_{label}.png")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -532,9 +551,13 @@ def test_normal_variation_on_gyroid():
         [obj_gyr], bv_size=60.0, res=(160, 120),
         cam_pos=(0, 60, 90), cam_target=(0, 25, 0),
     )
+    # Skylight is an always-on, direction-independent ambient fill (see
+    # self.skylight_enabled defaulting to 1). It's disabled for this
+    # normal-variation check so the directional sun signal this test relies
+    # on isn't swamped by uniform bounced ambient light.
+    scene_gyr.skylight_enabled[None] = 0
     ids_g, depth_g = _render_gbuffer(scene_gyr)
-    scene_gyr.render_shading_q0(scene_gyr.camera.pos, scene_gyr.camera.target, 1, 1, 0)
-    pix_gyr = scene_gyr.pixels.to_numpy()  # (W, H, 3)
+    pix_gyr = _render_shaded(scene_gyr)  # (W, H, 3)
 
     # Only look at pixels that hit something
     hit_mask = ids_g >= 0
@@ -549,9 +572,9 @@ def test_normal_variation_on_gyroid():
         [box_only], bv_size=60.0, res=(160, 120),
         cam_pos=(0, 60, 90), cam_target=(0, 25, 0),
     )
+    scene_box.skylight_enabled[None] = 0
     ids_b, _ = _render_gbuffer(scene_box)
-    scene_box.render_shading_q0(scene_box.camera.pos, scene_box.camera.target, 1, 1, 0)
-    pix_box = scene_box.pixels.to_numpy()
+    pix_box = _render_shaded(scene_box)
 
     hit_mask_b = ids_b >= 0
     if hit_mask_b.any():
@@ -641,8 +664,7 @@ def test_complex_gyroid_benchmark():
     _save_image(depth, "lod_benchmark_depth.png")
 
     # Render shaded version
-    scene.render_shading_q0(scene.camera.pos, scene.camera.target, 1, 1, 0)
-    _save_image(scene.pixels.to_numpy(), "lod_benchmark_shaded.png")
+    _save_image(_render_shaded(scene), "lod_benchmark_shaded.png")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -697,8 +719,7 @@ def test_gyroid_ring_artifact_close_camera():
         cam_pos=(0, half, cam_z), cam_target=(0, half, 0),
     )
     ids, depth = _render_gbuffer(scene)
-    scene.render_shading_q0(scene.camera.pos, scene.camera.target, 1, 1, 0)
-    pix = scene.pixels.to_numpy()   # (W, H, 3)
+    pix = _render_shaded(scene)   # (W, H, 3)
 
     # Radial coordinate: 0 = screen centre, 1 = corner
     cx, cy = W / 2.0, H / 2.0

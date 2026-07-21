@@ -122,7 +122,7 @@ def _ct():
 
 def _run_standard(scene: Scene) -> np.ndarray:
     scene.render_raster(_cp(), _ct(), 1)
-    return scene.pixels.to_numpy()
+    return scene.pixels_accum.to_numpy()
 
 
 def _run_rt(scene: Scene, n: int = 5) -> np.ndarray:

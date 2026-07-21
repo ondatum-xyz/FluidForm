@@ -80,8 +80,8 @@ def _make_contact_scene() -> Scene:
 
 
 def _render_standard(scene: Scene) -> np.ndarray:
-    """Run the raster pipeline (visibility + quality-tier shading); return
-    a copy of the pixels buffer.
+    """Run the raster pipeline (visibility + RT motion-preview shading);
+    return a copy of the tonemapped pixels_accum buffer.
 
     render_raster() rebuilds the BVH and rebakes the SDF cache grid itself
     when stale, so this white-box test doesn't need to call
@@ -90,7 +90,7 @@ def _render_standard(scene: Scene) -> np.ndarray:
     all-zero grid on the first frame otherwise).
     """
     scene.render_raster(_cp(), _ct(), 1)
-    return scene.pixels.to_numpy().copy()
+    return scene.pixels_accum.to_numpy().copy()
 
 
 # ---------------------------------------------------------------------------
@@ -107,7 +107,7 @@ def test_ssao_disabled_pixels_unchanged():
     baseline = _render_standard(scene)
     # Do NOT call render_ssao — scene.ssao_enabled is False.
     # Pixels should be identical (no darkening at all).
-    pixels_after = scene.pixels.to_numpy()
+    pixels_after = scene.pixels_accum.to_numpy()
 
     _assert(
         np.array_equal(baseline, pixels_after),
@@ -128,7 +128,7 @@ def test_ssao_only_darkens():
 
     scene.sync_uniforms()
     scene.render_ssao(_cp(), _ct())
-    pixels_ao = scene.pixels.to_numpy()
+    pixels_ao = scene.pixels_accum.to_numpy()
 
     # SSAO multiplies pixels by ao_factor ∈ [0,1]; it can only darken.
     _assert(
@@ -156,7 +156,7 @@ def test_background_pixels_unchanged():
 
     scene.sync_uniforms()
     scene.render_ssao(_cp(), _ct())
-    pixels_ao = scene.pixels.to_numpy()
+    pixels_ao = scene.pixels_accum.to_numpy()
 
     # Background pixels must be identical before and after.
     bg_baseline = baseline[bg_mask]
@@ -180,7 +180,7 @@ def test_ssao_strength_zero_no_darkening():
 
     scene.sync_uniforms()
     scene.render_ssao(_cp(), _ct())
-    pixels_ao = scene.pixels.to_numpy()
+    pixels_ao = scene.pixels_accum.to_numpy()
 
     _assert(
         np.allclose(baseline, pixels_ao, atol=1e-5),
@@ -201,7 +201,7 @@ def test_contact_region_darker_at_max_strength():
 
     scene.sync_uniforms()
     scene.render_ssao(_cp(), _ct())
-    pixels_ao = scene.pixels.to_numpy()   # shape (W, H, 3)
+    pixels_ao = scene.pixels_accum.to_numpy()   # shape (W, H, 3)
 
     # The contact region is near the image centre (sphere sits at y=0.6, floor at y=0).
     # Compute mean luminance reduction across all hit pixels.
@@ -234,7 +234,7 @@ def test_no_nan_inf_after_ssao():
 
     scene.sync_uniforms()
     scene.render_ssao(_cp(), _ct())
-    pixels = scene.pixels.to_numpy()
+    pixels = scene.pixels_accum.to_numpy()
 
     _assert(
         np.all(np.isfinite(pixels)),

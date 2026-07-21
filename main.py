@@ -49,7 +49,7 @@ box_3 = box_3.subtraction(gyroid_sheet)
 
 # Initialize our components
 renderer = Scene(name="Implicit Engine",
-                 res=(1280, 720),
+                 res=(2*1280, 2*720),
                  build_volume=rectangular_chamber,
                  theme="Classic",
                  show_controls=True,
