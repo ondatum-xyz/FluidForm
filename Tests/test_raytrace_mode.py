@@ -502,7 +502,7 @@ def export_raytrace_pngs():
     # ── Scene 3: glass sphere on bright background ─────────────────────────────
     glass = Sphere(radius=5.0, center=[0, 0, 0],
                    **_mat(color=(0.9, 0.9, 1.0), alpha=0.1, ior=1.5, metallic=0.0))
-    scene_g = _make_scene([glass], bg=[0.5, 0.5, 0.6], theme="Light")
+    scene_g = _make_scene([glass], bg=[0.5, 0.5, 0.6], theme="Classic")
 
     for n, tag in [(1, "001"), (5, "005"), (20, "020")]:
         pix = _run_samples(scene_g, n=n, reset=True)

@@ -1,4 +1,4 @@
-"""Lighting tab — skylight, SSAO, HDRI, god rays, wireframe colors, theme, lights."""
+"""Lighting tab — skylight, SSAO, HDRI, god rays, theme, lights."""
 
 from .widgets import section, cycle_button
 
@@ -43,22 +43,13 @@ def draw(gui, renderer, state):
             r.god_rays_weight = gui.slider_float("Weight", r.god_rays_weight, 0.0, 1.0)
             r.god_rays_num_samples = gui.slider_int("Samples", r.god_rays_num_samples, 8, 128)
 
-    if section(gui, state, "wireframe_colors", "Wireframe Colors", default_open=False):
-        ec = r.wf_edge_color[None]
-        new_ec = gui.color_edit_3("Edge Color", (float(ec[0]), float(ec[1]), float(ec[2])))
-        r.wf_edge_color[None] = [new_ec[0], new_ec[1], new_ec[2]]
-
-        bc = r.wf_base_color[None]
-        new_bc = gui.color_edit_3("Base Color", (float(bc[0]), float(bc[1]), float(bc[2])))
-        r.wf_base_color[None] = [new_bc[0], new_bc[1], new_bc[2]]
-
     if section(gui, state, "theme", "Theme", default_open=False):
         theme_names = sorted(r.themes.keys())
         current_idx = theme_names.index(r.current_theme) if r.current_theme in theme_names else 0
         new_idx = cycle_button(gui, current_idx, theme_names, prefix="Theme: ")
         if new_idx != current_idx:
             r.set_theme(theme_names[new_idx])
-        gui.text("(switching theme resets wireframe/skylight/light colors)")
+        gui.text("(switching theme resets skylight/light colors)")
 
     if section(gui, state, "lights", "Lights", default_open=False):
         type_names = ["Point", "Directional"]

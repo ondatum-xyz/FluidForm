@@ -10,12 +10,12 @@ Verifies the Standard ↔ Ray Trace state machine:
   4.  Standard and RT produce distinct images of the same scene
   5.  Standard render is identical after RT→Standard toggle
   6.  RT accumulation counter resets cleanly on Standard→RT toggle
-  7.  All six themes render cleanly in Standard mode
-  8.  All six themes render cleanly in RT mode (basic sample)
+  7.  All built-in themes render cleanly in Standard mode
+  8.  All built-in themes render cleanly in RT mode (basic sample)
   9.  ControlsWindow's render-quality slider uses current tier labels
  10.  Large scene (5 objects) renders in both modes without NaN/Inf
  11.  Mode switch mid-accumulation: rt_frame_count resets to 0
- 12.  PNG exports — side-by-side standard vs RT for Dark + Cyberpunk themes
+ 12.  PNG exports — side-by-side standard vs RT for each built-in theme
 
 Usage
 -----
@@ -36,6 +36,7 @@ import numpy as np
 
 from fluidform.Primitives import Box, Sphere
 from fluidform.SceneRenderer import Scene
+from fluidform.Assets.Themes import themes as _THEMES
 
 # ── Output dir ────────────────────────────────────────────────────────────────
 OUT_DIR = Path(__file__).parent.parent / "test_outputs"
@@ -178,7 +179,15 @@ def test_rt_compiled_flag_not_reset_on_toggle():
 
 
 def test_modes_produce_distinct_images():
-    """Standard and RT must produce visually different images of the same scene."""
+    """Standard and RT must produce visually different images of the same scene.
+
+    Threshold lowered from the pre-tier-0-removal value: Standard is now
+    render_raytrace_motion (flat HDRI/skylight ambient, no shadow rays)
+    rather than the old cel-shaded kernel, so it's visually much closer to
+    the full path tracer than before — this guards against a raster/RT
+    dispatch bug collapsing to the same kernel entirely (diff ~= 0), not a
+    specific magnitude of visual difference.
+    """
     print("\n[test_modes_produce_distinct_images]")
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.7, 0.4, 0.2)))
     scene  = _make_scene([sphere])
@@ -187,8 +196,8 @@ def test_modes_produce_distinct_images():
     px_rt       = _render_rt(scene, n=5)
 
     diff = float(np.abs(px_standard - px_rt).mean())
-    _assert(diff > 0.01,
-            "Standard and RT produce distinct images (mean diff > 0.01)",
+    _assert(diff > 0.003,
+            "Standard and RT produce distinct images (mean diff > 0.003)",
             f"mean diff={diff:.4f}")
 
 
@@ -252,10 +261,10 @@ def test_mid_accumulation_switch():
 
 
 def test_all_themes_standard():
-    """All six themes must render standard mode without NaN/Inf."""
+    """All built-in themes must render standard mode without NaN/Inf."""
     print("\n[test_all_themes_standard]")
     sphere = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
-    for theme in ["Light", "Dark", "Cyberpunk", "Modern", "Retro", "Classic"]:
+    for theme in _THEMES:
         scene  = _make_scene([sphere], theme=theme)
         pixels = _render_standard(scene)
         n_bad  = int(np.sum(~np.isfinite(pixels)))
@@ -263,10 +272,10 @@ def test_all_themes_standard():
 
 
 def test_all_themes_rt():
-    """All six themes must produce finite pixel values in RT mode."""
+    """All built-in themes must produce finite pixel values in RT mode."""
     print("\n[test_all_themes_rt]")
     sphere = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
-    for theme in ["Light", "Dark", "Cyberpunk", "Modern", "Retro", "Classic"]:
+    for theme in _THEMES:
         scene  = _make_scene([sphere], theme=theme)
         pixels = _render_rt(scene, n=2)
         n_bad  = int(np.sum(~np.isfinite(pixels)))
@@ -326,16 +335,16 @@ def export_comparison_pngs():
     print("\n[export_comparison_pngs]")
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.4, 0.6, 0.9)))
 
-    for theme, bg in [("Dark",     BG_DARK),
-                      ("Cyberpunk", [0.05, 0.0, 0.1])]:
-        scene = _make_scene([sphere], bg=bg, theme=theme)
+    for theme in _THEMES:
+        scene = _make_scene([sphere], bg=_THEMES[theme]['bg_color'], theme=theme)
+        slug  = theme.lower().replace(' ', '_')
 
         px_standard = _render_standard(scene)
-        _save_png(px_standard, f"compare_{theme.lower()}_standard.png")
+        _save_png(px_standard, f"compare_{slug}_standard.png")
 
         for n in [1, 5, 20]:
             px_rt = _render_rt(scene, n=n)
-            _save_png(px_rt, f"compare_{theme.lower()}_rt_s{n:03d}.png")
+            _save_png(px_rt, f"compare_{slug}_rt_s{n:03d}.png")
 
     _assert(True, "comparison PNGs exported")
 
