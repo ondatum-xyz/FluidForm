@@ -303,7 +303,7 @@ class TestControlsWindowMaterialTab(unittest.TestCase):
 
         self.assertIn("Material", tabs)
         # Verify relative order
-        self.assertLess(tabs.index("Controls"),  tabs.index("Slicing"))
+        self.assertLess(tabs.index("Render"),    tabs.index("Slicing"))
         self.assertLess(tabs.index("Slicing"),   tabs.index("Field"))
         self.assertLess(tabs.index("Field"),     tabs.index("Material"))
         self.assertLess(tabs.index("Material"),  tabs.index("Fluid"))

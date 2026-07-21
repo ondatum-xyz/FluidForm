@@ -55,21 +55,5 @@ renderer = Scene(name="Implicit Engine",
                  show_controls=True,
                  objects=[box_1, box_2, box_3])
 
-# Default to physically-based Ray Trace mode so metallic / roughness on copper,
-# bronze, etc. actually drive the look.  Standard mode is cel-shading and
-# ignores PBR material parameters — switch to it via the controls UI.
-renderer.rt_enabled = True
-
-# Boilerplate for the execution loop
-# --- Setup ---
-is_compiled = False
-
-while renderer.window.running:
-    if not is_compiled:
-        renderer.precompile()
-        is_compiled = True
-    else:
-        # 3. Normal high-speed rendering
-        renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render()
-        renderer.show()
+# Initialize our components
+renderer.start()
