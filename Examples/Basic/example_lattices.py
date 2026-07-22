@@ -22,7 +22,7 @@ alongside the TPMS versions for comparison.
 Best viewed in Ray Trace mode for full PBR reflection/refraction.
 
 Run:
-    python Examples/example_lattices.py
+    python Examples/Basic/example_lattices.py
 """
 
 import math

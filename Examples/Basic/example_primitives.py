@@ -20,7 +20,7 @@ a smooth blend radius `k`), and full PBR materials in Ray Trace mode.
 This is the recommended starting point for new users.
 
 Run:
-    python Examples/example_primitives.py
+    python Examples/Basic/example_primitives.py
 """
 
 import math
@@ -159,13 +159,21 @@ _blend_b = Box(center=ti.Vector([20.0, Y + 2.5, 30.0]), bounds=ti.Vector([2.0, 1
 smooth_union = _blend_a.union(_blend_b, k=2.5)
 smooth_union.material = mat.gold
 
-# Organic blob — three spheres with a large smooth-union blend radius
+# Organic blob — three spheres with a large smooth-union blend radius.
+# The GPU scene format stores only one CSG op per object (see
+# GeometryObject._check_csg_chain_depth), so a third smooth-union can't
+# chain onto the first. The two closest spheres get the one smooth-union op;
+# the third is added as its own scene object and joined by the renderer's
+# ordinary hard union across objects — it overlaps heavily with the blended
+# pair, so the seam reads as part of the same organic mass.
 _blob_c  = ti.Vector([40.0, Y + 1.0, 30.0])
 _blob_a  = Sphere(center=_blob_c,                                     radius=3.5)
 _blob_b  = Sphere(center=_blob_c + ti.Vector([ 2.5,  3.0, 0.0]),      radius=2.3)
 _blob_cc = Sphere(center=_blob_c + ti.Vector([-2.5,  2.6, 0.8]),      radius=2.0)
-blob = _blob_a.union(_blob_b, k=4.0).union(_blob_cc, k=4.0)
+blob = _blob_a.union(_blob_b, k=4.0)
 blob.material = mat.bronze
+blob_cc = _blob_cc
+blob_cc.material = mat.bronze
 
 # ── Scene ────────────────────────────────────────────────────────────────────
 bv = BuildVolume(center=[0.0, 25.0, 0.0], size=[100.0, 50.0, 80.0], shape='box')
@@ -174,7 +182,7 @@ objects = [
     sphere, box, cylinder, torus, capsule,
     ellipsoid, octahedron, rounded_box, rounded_cyl, link,
     cone, helix, pyramid, poly, cut_sphere,
-    solid_angle, roughened, hollow, smooth_union, blob,
+    solid_angle, roughened, hollow, smooth_union, blob, blob_cc,
 ]
 
 renderer = Scene(
@@ -185,12 +193,4 @@ renderer = Scene(
     objects=objects,
 )
 
-is_compiled = False
-while renderer.window.running:
-    if not is_compiled:
-        renderer.precompile()
-        is_compiled = True
-    else:
-        renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render()
-        renderer.show()
+renderer.start()

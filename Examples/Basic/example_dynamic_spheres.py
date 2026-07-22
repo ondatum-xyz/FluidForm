@@ -22,7 +22,7 @@ Controls (standard):
   R         — switch to Ray Trace mode
 
 Run:
-    python Examples/example_dynamic_spheres.py
+    python Examples/Basic/example_dynamic_spheres.py
 """
 
 import math

@@ -8,7 +8,7 @@ Vesica piscis, dome, bowl) constructed the same way.
 Layout (2 rows x 4 columns):
 
   Row 1 — Classic CSG lenses (optical axis along z):
-      Biconvex · Biconcave · Plano-convex · Meniscus
+      Biconvex · Plano-Concave · Plano-Convex · Meniscus
   Row 2 — Specialty variants:
       Ball lens · Vesica piscis · CutSphere dome · CutHollowSphere bowl
 
@@ -18,7 +18,7 @@ the image of the red sphere inverts / shifts / smears characteristically
 per lens type.
 
 Run:
-    python Examples/example_lenses.py
+    python Examples/Advanced/example_lenses.py
 """
 
 import taichi as ti
@@ -49,17 +49,24 @@ _bi_b = Sphere(center=_bi_c + ti.Vector([0.0, 0.0,  6.0]), radius=8.0)
 biconvex = _bi_a.intersection(_bi_b, k=0.0)
 biconvex.material = glass
 
-# 2. Biconcave — cylinder body with two spherical cuts front + back.
-_bc_c = ti.Vector([-10.0, Y, Z_ROW_1])
+# 2. Plano-concave — cylinder body, flat front face, one spherical cut into
+#    the back face. A true double-concave "biconcave" lens needs a flat
+#    body plus two independent spherical cutters on opposite faces — three
+#    shapes combined with two boolean ops — but the GPU scene format stores
+#    only one CSG op per object (see GeometryObject._check_csg_chain_depth),
+#    and a single cutter centred on the lens axis would drill straight
+#    through rather than leaving the thin solid web a real biconcave lens
+#    needs at its centre. This is the closest lens actually representable
+#    in one op.
+_pcv_c = ti.Vector([-10.0, Y, Z_ROW_1])
 # Cylinder oriented with its axis along z (rotate 90° about X).
-_bc_body = Cylinder(
-    center=_bc_c, radius=5.0, height=4.0,
+_pcv_body = Cylinder(
+    center=_pcv_c, radius=5.0, height=4.0,
     orientation=ti.Vector([0.707, 0.0, 0.0, 0.707]),
 )
-_bc_cut_front = Sphere(center=_bc_c + ti.Vector([0.0, 0.0, -8.0]), radius=7.5)
-_bc_cut_back  = Sphere(center=_bc_c + ti.Vector([0.0, 0.0,  8.0]), radius=7.5)
-biconcave = _bc_body.subtraction(_bc_cut_front, k=0.0).subtraction(_bc_cut_back, k=0.0)
-biconcave.material = glass
+_pcv_cutter = Sphere(center=_pcv_c + ti.Vector([0.0, 0.0, 8.0]), radius=7.5)
+plano_concave = _pcv_body.subtraction(_pcv_cutter, k=0.0)
+plano_concave.material = glass
 
 # 3. Plano-convex — sphere intersected with a flat-backed box.
 _pc_c = ti.Vector([10.0, Y, Z_ROW_1])
@@ -123,7 +130,7 @@ renderer = Scene(
     build_volume=bv,
     show_controls=True,
     objects=[
-        biconvex, biconcave, plano_convex, meniscus,
+        biconvex, plano_concave, plano_convex, meniscus,
         ball, vesica, dome, bowl,
         bg_sphere,
     ],

@@ -1,17 +1,19 @@
 # FluidForm Examples
 
-Curated set of examples showcasing FluidForm's capabilities.
+Curated set of examples showcasing FluidForm's capabilities, split into two tiers.
 Run any example from the project root:
 
 ```bash
-python Examples/<example_name>.py
+python Examples/<Basic|Advanced>/<example_name>.py
 ```
 
 ---
 
-## Getting Started
+## Basic — functionality reference
 
-### `example_primitives.py`
+One script per capability area. Start here to see what FluidForm can do.
+
+### `Basic/example_primitives.py`
 **Primitive Gallery** — reference scene with every built-in SDF primitive
 laid out in a 4×5 grid: core shapes (Sphere, Box, Cylinder, Torus, Capsule),
 rounded / ellipsoidal variants (Ellipsoid, Octahedron, RoundedBox,
@@ -20,11 +22,7 @@ CutSphere), and modifier / CSG showcases (SolidAngle, surface_roughen,
 hollow via subtraction, smooth union, organic blob from nested smooth
 unions). Start here.
 
----
-
-## Geometry & Modelling
-
-### `example_lattices.py`
+### `Basic/example_lattices.py`
 **TPMS Lattice Showcase** — every built-in TPMS infill (Gyroid, Schwarz P,
 Schwarz D, GridLattice, Fischer–Koch, Split-P, GyroidShell) in a 4×4 grid:
 skeletal strut networks, sheet labyrinths, and constant-thickness shell
@@ -32,14 +30,7 @@ membranes. Covers novel containers (sphere / torus / pipe ∩ gyroid),
 coordinate warping (cylindrical + polar gyroid), and an explicit node +
 beam lattice alongside for comparison. Ideal for AM lattice infill design.
 
-### `example_lenses.py`
-**Optical Lenses** — 8-lens gallery built from SDF CSG. Row 1: classic
-lenses (biconvex, biconcave, plano-convex, meniscus) oriented on a shared
-optical axis; Row 2: specialty shapes (ball, vesica piscis, CutSphere dome,
-CutHollowSphere bowl). A red background sphere sits behind the gallery so
-refraction is visible per lens. Best in Ray Trace mode.
-
-### `example_pipes.py`
+### `Basic/example_pipes.py`
 **Pipes, Segments, Splines & Sweeps** — 3×3 gallery of every tube / path
 primitive. Row 1: basic pipes (straight, tilted, spherical end-cap). Row 2:
 angular segments (half-pipe, quarter-pipe, thick-walled quarter) built from
@@ -47,23 +38,103 @@ angular segments (half-pipe, quarter-pipe, thick-walled quarter) built from
 with a smooth-union weld, variable-radius hollow Spline). Covers typical
 engineering routing, welded assemblies, and organic fairing workflows.
 
-### `example_mesh_import.py`
+### `Basic/example_mesh_import.py`
 **Mesh Import Round-Trip** — loads the Stanford Bunny STL, voxelises it
 into a 128³ SDF grid, demonstrates mesh + primitive CSG (bunny ∪ Sphere
 with a k=3 fillet), and exports the combined SDF back to STL via Marching
 Cubes (press `E`). Press `H` to toggle an overhang-angle heat-map overlay
 (red = faces that would need support structures in FDM/SLM printing).
 
----
-
-## Dynamic Scenes
-
-### `example_dynamic_spheres.py`
+### `Basic/example_dynamic_spheres.py`
 **Solid vs Gyroidal Spheres** — two spheres orbit a common centre in real time.
 One is solid gold; the other is a gyroid-infilled sphere (Gyroid ∩ Sphere).
 They counter-rotate so they sweep past each other frame by frame, driven by
 direct attribute mutation + `sync_objects_to_gpu()` each frame. A clear
 side-by-side showcase of solid vs lattice geometry in motion.
+
+### `Basic/example_references.py`
+**Reference Geometry** — Gizmos, reference planes, and reference lines
+clipped to the build chamber. Useful for annotating scenes with axes,
+datum planes, and dimension lines during engineering design work.
+
+### `Basic/example_sphere_merge_controls.py`
+**Interactive Sphere Merge — Second Control Window** — a top-right GGUI panel,
+separate from the main FluidForm controls window, drives two spheres'
+radii, their separation, and a CSG smooth-union blend radius (`k`) live.
+Drag them together to watch the smooth-union merge happen in real time.
+Demonstrates driving arbitrary example-specific variables from a dedicated
+`gui.sub_window` panel rather than the built-in controls tabs.
+
+---
+
+## Advanced — engineering design & beauty
+
+Complex, polished showcases — the kind of scenes worth a screenshot.
+
+### `Advanced/example_heat_exchanger.py`
+**Lidinoid Heat Exchanger** — an additively-manufactured heat exchanger core
+using a Lidinoid TPMS lattice for maximum surface area, with a cutaway
+stainless housing revealing the interior. Switch to Ray Trace mode for the
+copper specularity.
+
+### `Advanced/example_injector_head.py`
+**Rocket Injector Head** — Thread primitive across every supported standard
+(ISO metric, UNC/UNF, NPT, BSP, AN aerospace), CSG-tapped bores, and a full
+rocket engine injector head assembly with fuel/oxidiser inlets, an
+instrumentation port, and structural mounting bosses.
+
+### `Advanced/example_procedural_tree.py`
+**Procedural Fractal Tree** — a 10-level recursive branching structure built
+entirely from tapered `LineSegments` primitives, no mesh required. Emissive
+emerald-glass leaves give the canopy a bioluminescent glow. Demonstrates BVH
+acceleration holding interactive frame rates across hundreds of primitives.
+
+### `Advanced/example_glass_materials.py`
+**Glass & Material Showcase** — clear, frosted, tinted, and metallic
+materials side by side. Procedural fractal displacement (`surface_roughen`)
+creates frosted/ice-like glass with no texture maps. Best viewed in Ray
+Trace mode where refraction and reflection are path-traced with 8 bounces.
+
+### `Advanced/example_lenses.py`
+**Optical Lenses** — 8-lens gallery built from SDF CSG. Row 1: classic
+lenses (biconvex, plano-concave, plano-convex, meniscus); Row 2: specialty
+shapes (ball, vesica piscis, CutSphere dome, CutHollowSphere bowl). A red
+background sphere sits behind the gallery so refraction is visible per lens.
+
+### `Advanced/example_field_infill.py`
+**Field-Driven Infill** — a `PointCloudField` bakes a Gaussian RBF density
+from 3D points into a voxel grid, which then modulates Gyroid infill
+thickness — thin near field sources, thick away from them. Practical use:
+reinforce printed parts only where stress concentrators demand it.
+
+### `Advanced/example_fluid_system.py`
+**Particle Fluid Simulation** — real-time SPH-style fluid poured into a
+glass container, with the container acting as an SDF collision boundary.
+
+### `Advanced/example_fluid_gyroid.py`
+**Fluid Through a Gyroid** — fluid particles fall through a gyroid-infilled
+box under gravity, the gyroid acting as both visual geometry and a physics
+obstacle — a striking demo of TPMS surface area and flow characteristics.
+
+### `Advanced/example_pointcloud.py`
+**Point Cloud Galaxy** — a 100k-point procedural spiral galaxy rendered via
+the `PointCloud` system, showcasing point-based rendering at scale.
+
+### `Advanced/example_voxelizer.py`
+**Voxelizer Showcase** — converts a full multi-object scene (gyroid lattice,
+sphere, torus column) into a solid-fill voxel grid on the GPU, with an
+interactive rotating point-cloud viewer and CSV export.
+
+### `Advanced/example_polyhex_meshing.py`
+**PolyHex Volume Meshing** — converts an implicit SDF into a hybrid
+hex/polyhedral volume mesh, with hex cells filling the solid core and
+boundary voxels classified as poly cells, rendered as a wireframe.
+
+### `Advanced/example_reference_image.py`
+**Reference Image Overlay** — loads a reference image as a picture-in-picture
+overlay composited into the rendered view, with pan/zoom/opacity controls
+in the "Reference" controls tab — useful for tracing profiles or matching
+materials against a source image while modelling.
 
 ---
 
@@ -71,12 +142,3 @@ side-by-side showcase of solid vs lattice geometry in motion.
 
 The `Benchmark/` subfolder contains performance-regression scenes used by
 the test suite — not intended as user examples.
-
-## Archive
-
-The `Archive/` subfolder contains older / specialised examples that still
-run but are not part of the curated gallery: materials (`frosted_glass`),
-engineering applications (`heat_exchanger`, `threads`), simulation
-(`fluid_gyroid`), creative/procedural (`sprawling_tree`, `pointcloud`),
-tools & export (`voxelizer`, `field_infill`, `lod`, `risc_ops`), plus
-earlier variants superseded by the curated examples above.

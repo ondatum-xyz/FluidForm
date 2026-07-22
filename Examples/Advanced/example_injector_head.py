@@ -1,6 +1,6 @@
 """
-example_threads.py
-==================
+Rocket Injector Head — Thread Primitive Showcase
+=================================================
 Showcase of the Thread primitive across all supported standards.
 
 Three sections are presented side-by-side in the same scene:
@@ -25,6 +25,9 @@ Three sections are presented side-by-side in the same scene:
 Console output:
   print_spec() is called for a representative selection of threads.
   list_threads() examples are printed for each family.
+
+Run:
+    python Examples/Advanced/example_injector_head.py
 """
 
 import math
@@ -367,7 +370,7 @@ bv = BuildVolume(
 )
 
 renderer = Scene(
-    name="Thread Primitive Showcase",
+    name="Rocket Injector Head — Thread Showcase",
     res=(1280, 720),
     build_volume=bv,
     show_controls=True,

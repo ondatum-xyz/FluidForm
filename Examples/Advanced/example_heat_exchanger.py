@@ -16,7 +16,7 @@ Scene layout:
 Switch to Ray Trace mode to appreciate the copper specularity.
 
 Run:
-    python Examples/example_heat_exchanger.py
+    python Examples/Advanced/example_heat_exchanger.py
 """
 
 import taichi as ti
@@ -46,15 +46,26 @@ exchanger_core = core_box.intersection(lattice)
 exchanger_core.material = mat_lib.copper # Copper is standard for heat exchangers
 
 # --- Housing / Cutaway ---
-# Create a housing box, but cut a corner out to reveal the inside
+# Create a housing box with a cutaway corner that reveals the inside.
+# The scene format only stores one CSG operation per object (see
+# GeometryObject._check_csg_chain_depth), so the interior cavity and the
+# corner cutaway can't be two separate subtractions chained together. Instead
+# a single cavity box does both jobs at once: it keeps a 1-unit wall on the
+# "far" side of each axis (matching the original hollow shell) but is
+# oversized on the "near" (+X, +Y, +Z) side so it pokes straight through the
+# outer shell there, opening up that corner in one subtraction.
 housing_outer = Box(center=ti.Vector([0.0, 20.0, 0.0]), bounds=core_bounds + ti.Vector([1.0, 1.0, 1.0]))
-housing_inner = Box(center=ti.Vector([0.0, 20.0, 0.0]), bounds=core_bounds)
-housing_shell = housing_outer.subtraction(housing_inner)
 
-# Cutout shape (a box at the corner)
-cutout = Box(center=ti.Vector([15.0, 30.0, 15.0]), bounds=ti.Vector([10.0, 15.0, 10.0]))
+_wall = 1.0
+_notch = 6.0  # how far the cavity pokes past the outer shell at the open corner
+_outer_bounds = core_bounds + ti.Vector([1.0, 1.0, 1.0])
+_outer_min = ti.Vector([0.0, 20.0, 0.0]) - _outer_bounds
+_outer_max = ti.Vector([0.0, 20.0, 0.0]) + _outer_bounds
+_cavity_min = _outer_min + ti.Vector([_wall, _wall, _wall])
+_cavity_max = _outer_max + ti.Vector([_notch, _notch, _notch])
+housing_cavity = Box(center=(_cavity_min + _cavity_max) / 2.0, bounds=(_cavity_max - _cavity_min) / 2.0)
 
-housing = housing_shell.subtraction(cutout)
+housing = housing_outer.subtraction(housing_cavity)
 housing.material = mat_lib.stainless_steel
 
 # --- Setup Scene ---

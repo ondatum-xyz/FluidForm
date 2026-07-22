@@ -1,3 +1,15 @@
+"""
+PolyHex Volume Meshing
+=======================
+Converts an implicit SDF into a hybrid hex/polyhedral volume mesh via
+PolyHexGrid: hex cells fill the solid core, boundary voxels are classified
+as poly cells, and the result is rendered as a wireframe so the cell
+topology is visible.
+
+Run:
+    python Examples/Advanced/example_polyhex_meshing.py
+"""
+
 import taichi as ti
 import os
 import numpy as np

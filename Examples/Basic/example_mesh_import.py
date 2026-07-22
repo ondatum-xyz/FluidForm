@@ -19,7 +19,7 @@ Requires model file:
     Examples/Models/Stanford_Bunny_sample.stl
 
 Run:
-    python Examples/example_mesh_import.py
+    python Examples/Basic/example_mesh_import.py
 """
 
 import os
