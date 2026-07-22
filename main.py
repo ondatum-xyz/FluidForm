@@ -1,8 +1,6 @@
 import taichi as ti
 ti.init(arch=ti.gpu, offline_cache=True)
 
-import math
-
 from fluidform.GeometryObject import GeometryObject, Material
 from fluidform.Infills import Gyroid, SchwarzP, GridLattice
 from fluidform.Primitives import Box
@@ -49,7 +47,7 @@ box_3 = box_3.subtraction(gyroid_sheet)
 
 # Initialize our components
 renderer = Scene(name="Implicit Engine",
-                 res=(2*1280, 2*720),
+                 res=(1280, 720),
                  build_volume=rectangular_chamber,
                  theme="Classic",
                  show_controls=True,

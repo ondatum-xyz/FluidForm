@@ -169,6 +169,7 @@ ObjectData = ti.types.struct(
     params=ti.math.vec4,
     material=Material,
     is_ref=ti.i32,
+    is_enabled=ti.i32,
     csg_mode=ti.i32,
     csg_k=ti.f32,
     aux_type_id=ti.i32,
@@ -990,6 +991,9 @@ class Scene:
 
         self.is_initialized = False
         self.lines_data = None
+        # Accumulating boot-sequence log for show_loading() — list of
+        # {"message", "detail", "progress"} dicts, newest last.
+        self._boot_log = []
         self.sync_objects_to_gpu()
 
         if self.show_controls and not self.headless:
@@ -1526,7 +1530,8 @@ class Scene:
             self.obj_buffer[i].material.emissivity = obj.material.emissivity
             self.obj_buffer[i].material.radiance = ti.Vector([obj.material.radiance[0], obj.material.radiance[1], obj.material.radiance[2]])
             self.obj_buffer[i].is_ref = 1 if isinstance(obj, References) else 0
-            
+            self.obj_buffer[i].is_enabled = 1 if getattr(obj, 'enabled', True) else 0
+
             # CSG Sync
             self.obj_buffer[i].csg_mode = obj.csg_type
             self.obj_buffer[i].csg_k = obj.csg_k
@@ -1765,25 +1770,40 @@ class Scene:
         # analytic path's crisp microfacets are preferred, so cache stays off.
         self.use_sdf_cache[None] = 0
 
+        # PointCloud objects render via gui_scene.particles(...) — a separate
+        # draw path that never touches obj_buffer/evaluate_primitive, so the
+        # is_enabled flag set above has no effect on them by itself. Rebuild
+        # the concatenated particle buffer (filtering out disabled clouds)
+        # every sync so toggling one live actually hides its points.
+        self._prepare_point_clouds()
+
     def _prepare_point_clouds(self):
         if not self.point_clouds:
             return
 
+        active_clouds = [pc for pc in self.point_clouds if getattr(pc, 'enabled', True)]
+
         total_particles = 0
-        for pc in self.point_clouds:
+        for pc in active_clouds:
             _, _, count = pc.get_active_particles()
             total_particles += count
 
         if total_particles > 0:
             self.particle_vertices = ti.Vector.field(3, dtype=ti.f32, shape=total_particles)
             self.particle_colors = ti.Vector.field(3, dtype=ti.f32, shape=total_particles)
-            
+
             offset = 0
-            for pc in self.point_clouds:
+            for pc in active_clouds:
                 points, colors, count = pc.get_active_particles()
                 if points is not None and count > 0:
                     self._copy_particles(self.particle_vertices, self.particle_colors, points, colors, offset, count)
                     offset += count
+        else:
+            # All point clouds disabled (or none had active particles) —
+            # clear any stale buffer from a previous sync so gui_scene.particles
+            # (gated on `self.particle_vertices is not None`) stops drawing.
+            self.particle_vertices = None
+            self.particle_colors = None
 
     @ti.kernel
     def _copy_particles(self, dest_pos: ti.template(), dest_col: ti.template(), src_pos: ti.template(), src_col: ti.template(), offset: ti.i32, count: ti.i32):
@@ -2483,25 +2503,39 @@ class Scene:
             # and friends call this unconditionally regardless of mode, so this
             # must no-op rather than raise on self.canvas/self.window being None.
             return
-        self.canvas.set_background_color((0.1, 0.1, 0.1))
+        from .controls.widgets import progress_bar, ACCENT, DONE_GREEN, DIM_GREY
+
+        # Every real call site starts a new boot sequence at progress=None or
+        # 0.0 and ends it at 1.0 (precompile()'s 3 stages, the one-time RT
+        # kernel compile's 2 calls, the one-shot "Initializing Renderer..."
+        # flash) — so a fresh/near-zero progress value is our cue to start
+        # accumulating a new log rather than appending to the old one.
+        if progress is None or progress <= 0.0:
+            self._boot_log = []
+        self._boot_log.append({"message": message, "detail": detail, "progress": progress})
+
+        self.canvas.set_background_color((0.08, 0.08, 0.08))
         gui = self.window.get_gui()
 
         # Center the loading window
-        w_w, w_h = 0.5, 0.28
+        w_w, w_h = 0.5, 0.4
         w_x, w_y = (1.0 - w_w) / 2, (1.0 - w_h) / 2
 
         with gui.sub_window("System Status", w_x, w_y, w_w, w_h) as w:
-            w.text(message)
-            if detail:
-                w.text(detail)
-            if elapsed is not None:
-                w.text(f"Elapsed: {elapsed:.1f}s")
-            if progress is not None:
-                # Visual Progress Bar
-                bar_len = 25
-                filled = int(progress * bar_len)
-                bar = "[" + "=" * filled + " " * (bar_len - filled) + "]"
-                w.text(f"{bar} {int(progress * 100)}%")
+            for i, entry in enumerate(self._boot_log):
+                is_last = i == len(self._boot_log) - 1
+                if not is_last:
+                    w.text(f"✓ {entry['message']}", color=DONE_GREEN)
+                else:
+                    w.text(f"› {entry['message']}", color=ACCENT)
+                    if entry["detail"]:
+                        w.text(entry["detail"], color=DIM_GREY)
+                    if entry["progress"] is not None:
+                        bar_len = 25
+                        filled = int(entry["progress"] * bar_len)
+                        w.text(f"{progress_bar(filled, bar_len)} {int(entry['progress'] * 100)}%", color=ACCENT)
+                    if elapsed is not None:
+                        w.text(f"Elapsed: {elapsed:.1f}s", color=DIM_GREY)
 
         self.window.show()
 
@@ -3353,32 +3387,39 @@ class Scene:
         object at multiple points (e.g. the normal stencil) can fetch the
         obj_buffer entry once instead of N times.
         """
-        d1 = self.evaluate_primitive(obj.type_id, p, obj.center, obj.orientation, obj.params, d_total)
+        d1 = 1e10
+        # Live enable/disable toggle: a disabled object reports "no hit"
+        # everywhere. Every SDF query in the renderer (visibility, shadows,
+        # reflections/glass, the SDF-cache bake, voxel export) funnels
+        # through this one function, so this single check hides the object
+        # uniformly across all of them.
+        if obj.is_enabled != 0:
+            d1 = self.evaluate_primitive(obj.type_id, p, obj.center, obj.orientation, obj.params, d_total)
 
-        # Compile-time gate (Apr 2026): if no object in the scene was
-        # constructed with a CSG operation the entire block — including the
-        # second evaluate_primitive() call which would otherwise inline the
-        # whole 33-branch dispatch a second time — is dead-code eliminated.
-        if ti.static(self.has_csg):
-            if obj.csg_mode != 0:
-                d2 = self.evaluate_primitive(obj.aux_type_id, p, obj.aux_center, obj.aux_orientation, obj.aux_params, d_total)
-                k = obj.csg_k
-                if obj.csg_mode == 1: # Union
-                    h = ti.math.clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0) if k > 0 else 0.0
-                    if k > 0: d1 = ti.math.mix(d2, d1, h) - k * h * (1.0 - h)
-                    else: d1 = ti.min(d1, d2)
-                elif obj.csg_mode == 2: # Subtraction
-                    if k > 0:
-                        h = ti.math.clamp(0.5 - 0.5 * (d1 + d2) / k, 0.0, 1.0)
-                        d1 = ti.math.mix(d1, -d2, h) + k * h * (1.0 - h)
-                    else:
-                        d1 = ti.max(d1, -d2)
-                elif obj.csg_mode == 3: # Intersection
-                    if k > 0:
-                        h = ti.math.clamp(0.5 - 0.5 * (d2 - d1) / k, 0.0, 1.0)
-                        d1 = ti.math.mix(d2, d1, h) + k * h * (1.0 - h)
-                    else:
-                        d1 = ti.max(d1, d2)
+            # Compile-time gate (Apr 2026): if no object in the scene was
+            # constructed with a CSG operation the entire block — including the
+            # second evaluate_primitive() call which would otherwise inline the
+            # whole 33-branch dispatch a second time — is dead-code eliminated.
+            if ti.static(self.has_csg):
+                if obj.csg_mode != 0:
+                    d2 = self.evaluate_primitive(obj.aux_type_id, p, obj.aux_center, obj.aux_orientation, obj.aux_params, d_total)
+                    k = obj.csg_k
+                    if obj.csg_mode == 1: # Union
+                        h = ti.math.clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0) if k > 0 else 0.0
+                        if k > 0: d1 = ti.math.mix(d2, d1, h) - k * h * (1.0 - h)
+                        else: d1 = ti.min(d1, d2)
+                    elif obj.csg_mode == 2: # Subtraction
+                        if k > 0:
+                            h = ti.math.clamp(0.5 - 0.5 * (d1 + d2) / k, 0.0, 1.0)
+                            d1 = ti.math.mix(d1, -d2, h) + k * h * (1.0 - h)
+                        else:
+                            d1 = ti.max(d1, -d2)
+                    elif obj.csg_mode == 3: # Intersection
+                        if k > 0:
+                            h = ti.math.clamp(0.5 - 0.5 * (d2 - d1) / k, 0.0, 1.0)
+                            d1 = ti.math.mix(d2, d1, h) + k * h * (1.0 - h)
+                        else:
+                            d1 = ti.max(d1, d2)
         return d1
 
     @ti.func
