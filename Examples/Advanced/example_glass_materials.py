@@ -12,7 +12,7 @@ Best viewed in Ray Trace mode (R key or controls window) where refraction
 and reflection are path-traced with 8 bounces.
 
 Run:
-    python Examples/example_frosted_glass.py
+    python Examples/Advanced/example_glass_materials.py
 """
 
 import taichi as ti
@@ -64,7 +64,7 @@ bg_bar_2.material.color = ti.Vector([0.2, 1.0, 0.2]) # Green Bar
 bv = BuildVolume(center=[0.0, 20.0, 0.0], size=[80.0, 60.0, 80.0])
 
 renderer = Scene(
-    name="Frosted Glass Example",
+    name="Glass Materials Showcase",
     res=(1280, 720),
     build_volume=bv,
     show_controls=True,

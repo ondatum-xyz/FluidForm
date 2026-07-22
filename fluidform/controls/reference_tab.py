@@ -1,0 +1,41 @@
+"""Reference tab — pan/zoom/opacity controls for the reference image overlay
+loaded via Scene.import_reference_image(). Composited into the display
+buffer each frame (see SceneRenderer._composite_reference_image) rather than
+a separate GGUI window — Taichi GGUI (1.7.4) has no image-display widget.
+"""
+
+from .widgets import f32_eq
+
+
+def draw(gui, renderer, state):
+    r = renderer
+
+    if r.ref_image_pixels is None:
+        gui.text("No reference image loaded.")
+        gui.text("Call scene.import_reference_image(path)")
+        return
+
+    gui.text(f"{r.ref_image_w}x{r.ref_image_h} image")
+
+    r.show_ref_image = gui.checkbox("Show overlay", r.show_ref_image)
+
+    new_scale = gui.slider_float("Scale", r.ref_image_scale, 0.2, 3.0)
+    if not f32_eq(new_scale, r.ref_image_scale):
+        r.ref_image_scale = new_scale
+
+    new_opacity = gui.slider_float("Opacity", r.ref_image_opacity, 0.0, 1.0)
+    if not f32_eq(new_opacity, r.ref_image_opacity):
+        r.ref_image_opacity = new_opacity
+
+    off_x, off_y = r.ref_image_offset
+    new_off_x = gui.slider_float("Pan X", off_x, 0.0, float(r.res[0]))
+    new_off_y = gui.slider_float("Pan Y", off_y, 0.0, float(r.res[1]))
+    if not f32_eq(new_off_x, off_x) or not f32_eq(new_off_y, off_y):
+        r.ref_image_offset = [new_off_x, new_off_y]
+
+    if gui.button("Reset placement"):
+        r.ref_image_scale = 1.0
+        r.ref_image_offset = [0.0, 0.0]
+
+    if gui.button("Clear image"):
+        r.clear_reference_image()

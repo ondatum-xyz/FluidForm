@@ -26,7 +26,7 @@ Typical engineering uses:
   * Helix for springs, worm drives, heat-exchanger coils
 
 Run:
-    python Examples/example_pipes.py
+    python Examples/Basic/example_pipes.py
 """
 
 import math

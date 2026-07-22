@@ -12,7 +12,7 @@ Physics step automatically inside Scene.render(); use fluid_paused and
 fluid_speed to control the simulation from the controls window.
 
 Run:
-    python Examples/example_fluid_gyroid.py
+    python Examples/Advanced/example_fluid_gyroid.py
 """
 # TODO: Make more impressive with a prerssure driven inlet outlet flow setup driving the fluid through the gyroid, rather than just gravity. Creating a heat exchanger style setup with hot fluid entering from one side and cold fluid exiting the other would be a great demo of the gyroid's high surface area and flow characteristics.
 # 

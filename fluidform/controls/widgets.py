@@ -11,6 +11,7 @@ TAB_COLORS = {
     "Lighting": (1.00, 0.80, 0.30),  # soft amber
     "Slicing":  (0.45, 0.90, 0.55),  # soft green
     "Object":   (0.95, 0.75, 0.85),  # soft pink
+    "Reference": (0.65, 0.95, 0.80),  # soft mint
     "Field":    (0.75, 0.55, 1.00),  # soft violet
     "Material": (1.00, 0.55, 0.35),  # soft orange
     "Fluid":    (0.35, 0.85, 0.95),  # soft cyan

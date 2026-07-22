@@ -74,7 +74,7 @@ while scene.window.running:
 ### TPMS Lattice Showcase
 *8 lattice types — skeletal and sheet modes, glass and metal materials, cylindrical and polar coordinate warping.*
 
-<!-- screenshot: Examples/example_lattices.py -->
+<!-- screenshot: Examples/Basic/example_lattices.py -->
 
 ```python
 from fluidform.Infills import Gyroid, SchwarzP, SchwarzD, GridLattice
@@ -94,7 +94,7 @@ obj_cyl.material = mat.orange_glass
 ```
 
 ```
-python Examples/example_lattices.py
+python Examples/Basic/example_lattices.py
 ```
 
 ---
@@ -102,7 +102,7 @@ python Examples/example_lattices.py
 ### Lidinoid Heat Exchanger
 *Cutaway housing reveals a Lidinoid TPMS core — the same workflow used for metal AM heat exchanger design.*
 
-<!-- screenshot: Examples/example_heat_exchanger.py -->
+<!-- screenshot: Examples/Advanced/example_heat_exchanger.py -->
 
 ```python
 from fluidform.Infills import Lidinoid
@@ -121,15 +121,15 @@ housing.material = mat.stainless_steel
 ```
 
 ```
-python Examples/example_heat_exchanger.py
+python Examples/Advanced/example_heat_exchanger.py
 ```
 
 ---
 
-### Glass Optics — Biconvex, Biconcave & Plano-Convex Lenses
+### Glass Optics — Biconvex, Plano-Concave & Plano-Convex Lenses
 *CSG boolean operations build physically accurate lens shapes. The ray marcher renders refraction through each geometry type.*
 
-<!-- screenshot: Examples/example_lenses.py -->
+<!-- screenshot: Examples/Advanced/example_lenses.py -->
 
 ```python
 # Biconvex lens — intersection of two offset spheres
@@ -138,15 +138,17 @@ sphere2      = Sphere(center=center + ti.Vector([0, 0,  8]), radius=15.0)
 convex_lens  = sphere1.intersection(sphere2)
 convex_lens.material = mat.clear_glass
 
-# Biconcave lens — subtract two spheres from a cylinder
+# Plano-concave lens — subtract one sphere from a cylinder (the GPU scene
+# format stores only one CSG op per object, so a symmetric double-concave
+# cut needs a different construction — see example_lenses.py)
 lens_body    = Cylinder(radius=8.0, height=10.0, center=center,
                         orientation=ti.Vector([0.707, 0, 0, 0.707]))
-concave_lens = lens_body.subtraction(cutter1).subtraction(cutter2)
+concave_lens = lens_body.subtraction(cutter)
 concave_lens.material = mat.clear_glass
 ```
 
 ```
-python Examples/example_lenses.py
+python Examples/Advanced/example_lenses.py
 ```
 
 ---
@@ -154,7 +156,7 @@ python Examples/example_lenses.py
 ### Frosted Glass & Surface Roughening
 *Procedural fractal displacement applied at render time — no texture maps needed. Roughness scales from clear to heavily frosted.*
 
-<!-- screenshot: Examples/example_frosted_glass.py -->
+<!-- screenshot: Examples/Advanced/example_glass_materials.py -->
 
 ```python
 # Clear control sphere
@@ -173,7 +175,7 @@ box_frost.material.color = ti.Vector([0.7, 0.85, 1.0])  # Ice tint
 ```
 
 ```
-python Examples/example_frosted_glass.py
+python Examples/Advanced/example_glass_materials.py
 ```
 
 ---
@@ -181,7 +183,7 @@ python Examples/example_frosted_glass.py
 ### Swept Pipes & Variable-Radius Splines
 *Three pipe construction methods: straight primitive, smooth-union branching sweep, and a helical variable-radius spline pipe.*
 
-<!-- screenshot: Examples/example_pipes.py -->
+<!-- screenshot: Examples/Basic/example_pipes.py -->
 
 ```python
 from fluidform.Primitives import Pipe, Spline, Sweep
@@ -200,7 +202,7 @@ csg_pipe.material = mat.blue_glass
 ```
 
 ```
-python Examples/example_pipes.py
+python Examples/Basic/example_pipes.py
 ```
 
 ---
@@ -208,7 +210,7 @@ python Examples/example_pipes.py
 ### Procedural Fractal Tree
 *10-level recursive branching geometry built from `LineSegments` primitives. Leaves use emissive emerald glass for a bioluminescent look.*
 
-<!-- screenshot: Examples/example_sprawling_tree.py -->
+<!-- screenshot: Examples/Advanced/example_procedural_tree.py -->
 
 ```python
 # Each tree level is a separate LineSegments object with its own thickness
@@ -224,7 +226,7 @@ if level == max_depth - 1:
 ```
 
 ```
-python Examples/example_sprawling_tree.py
+python Examples/Advanced/example_procedural_tree.py
 ```
 
 ---
@@ -232,7 +234,7 @@ python Examples/example_sprawling_tree.py
 ### Field-Driven Infill
 *A point cloud density field drives the strut thickness of a Gyroid infill — dense regions get thicker walls, sparse regions get thinner. Volumetric field visualisation and live slice planes included.*
 
-<!-- screenshot: Examples/example_field_infill.py -->
+<!-- screenshot: Examples/Advanced/example_field_infill.py -->
 
 ```python
 from fluidform.PointCloud import PointCloud
@@ -252,7 +254,7 @@ obj.material = mat.platinum
 ```
 
 ```
-python Examples/example_field_infill.py
+python Examples/Advanced/example_field_infill.py
 ```
 
 ---
@@ -260,7 +262,7 @@ python Examples/example_field_infill.py
 ### Mesh Import → Implicit SDF
 *STL and 3MF meshes are voxelised into an SDF grid, then rendered with the same ray marcher and PBR materials as native implicit geometry. Export back to STL via marching cubes.*
 
-<!-- screenshot: Examples/example_mesh_import.py -->
+<!-- screenshot: Examples/Basic/example_mesh_import.py -->
 
 ```python
 from fluidform.MeshObject import MeshObject
@@ -277,34 +279,47 @@ MarchingCubes.export_sdf_to_stl(scene, "bunny_export.stl", resolution=128)
 ```
 
 ```
-python Examples/example_mesh_import.py
+python Examples/Basic/example_mesh_import.py
 ```
 
 ---
 
 ## All Examples
 
+`Examples/` is split into two tiers — see [Examples/README.md](Examples/README.md) for full descriptions.
+
 | File | What it demonstrates |
 |------|----------------------|
 | `main.py` | Boolean ops — glass + copper + gyroid sheet |
-| `example_lattices.py` | All TPMS types, skeletal/sheet, cylindrical/polar warping |
-| `example_heat_exchanger.py` | Lidinoid core in cutaway housing |
-| `example_lenses.py` | CSG optical lenses, glass refraction |
-| `example_frosted_glass.py` | Surface roughening, frosted glass materials |
-| `example_pipes.py` | Straight pipe, sweep branching, helical spline |
-| `example_sprawling_tree.py` | Procedural fractal tree, emissive glass |
-| `example_field_infill.py` | Point cloud field → variable-density infill |
-| `example_mesh_import.py` | STL/3MF import, marching cubes export |
+
+### Basic — functionality reference (`Examples/Basic/`)
+
+| File | What it demonstrates |
+|------|----------------------|
 | `example_primitives.py` | All built-in primitives with glass materials |
-| `example_grid_variants.py` | GridLattice orthogonal / diagonal / reinforced |
-| `example_fluid_system.py` | Particle fluid simulation |
-| `example_sweep.py` | Sweep primitive along arbitrary paths |
-| `example_spline.py` | Variable-radius spline geometry |
-| `example_pointcloud.py` | Point cloud rendering and field sampling |
+| `example_lattices.py` | All TPMS types, skeletal/sheet, cylindrical/polar warping |
+| `example_pipes.py` | Straight pipe, sweep branching, helical spline |
+| `example_mesh_import.py` | STL/3MF import, marching cubes export |
+| `example_dynamic_spheres.py` | Real-time GPU sync — solid vs gyroidal spheres in motion |
 | `example_references.py` | Reference planes and gizmos |
-| `example_image_import.py` | Image-based SDF displacement |
-| `example_mesh_generation.py` | Procedural mesh generation pipeline |
-| `example_mesh_polycore.py` | Polycore mesh processing |
+| `example_sphere_merge_controls.py` | Second GGUI panel driving a live CSG smooth-union merge |
+
+### Advanced — engineering design & beauty (`Examples/Advanced/`)
+
+| File | What it demonstrates |
+|------|----------------------|
+| `example_heat_exchanger.py` | Lidinoid core in cutaway housing |
+| `example_injector_head.py` | Rocket injector head — Thread primitive across all standards |
+| `example_procedural_tree.py` | Procedural fractal tree, emissive glass |
+| `example_glass_materials.py` | Surface roughening, frosted/tinted glass materials |
+| `example_lenses.py` | CSG optical lenses, glass refraction |
+| `example_field_infill.py` | Point cloud field → variable-density infill |
+| `example_fluid_system.py` | Particle fluid simulation |
+| `example_fluid_gyroid.py` | Fluid particles flowing through a gyroid lattice |
+| `example_pointcloud.py` | Point cloud rendering and field sampling |
+| `example_voxelizer.py` | Scene → solid voxel grid, GPU voxelisation |
+| `example_polyhex_meshing.py` | Implicit SDF → hex/polyhedral volume mesh |
+| `example_reference_image.py` | Reference image overlay for tracing/matching |
 
 ---
 

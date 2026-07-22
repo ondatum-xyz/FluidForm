@@ -701,8 +701,21 @@ class Scene:
         self.taa_jitter = ti.Vector.field(2, dtype=ti.f32, shape=())
         self._accum_count = 0
         # Scratch buffer for overlays composited on top of pixels_accum
-        # (currently: picked-object highlight). Written by _apply_highlight_overlay.
+        # (currently: picked-object highlight, reference image). Written by
+        # _apply_highlight_overlay / _composite_reference_image.
         self.pixels_overlay = ti.Vector.field(3, dtype=ti.f32, shape=res)
+
+        # --- Reference image overlay (import_reference_image) ---
+        # A picture-in-picture overlay for tracing profiles / matching
+        # materials against a source image while modelling. None until
+        # import_reference_image() is called.
+        self.ref_image_pixels  = None  # ti.Vector.ndarray(4, f32, shape=(h, w)), RGBA in [0, 1]
+        self.ref_image_w       = 0
+        self.ref_image_h       = 0
+        self.show_ref_image    = False
+        self.ref_image_scale   = 1.0
+        self.ref_image_opacity = 0.9
+        self.ref_image_offset  = [0.0, 0.0]  # pixels, from the bottom-left margin
 
         # --- OPTIMIZATION: G-Buffers for Deferred Shading ---
         self.vis_id = ti.field(dtype=ti.i32, shape=res)
@@ -2121,6 +2134,117 @@ class Scene:
         self.hdri_pixels.from_numpy(np.ascontiguousarray(np.transpose(img, (1, 0, 2))))
         self.hdri_enabled[None] = 1
         print(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")
+
+    # -------------------------------------------------------------------------
+    # Reference image overlay
+    # -------------------------------------------------------------------------
+
+    def import_reference_image(self, path: str) -> None:
+        """Load an image and display it as a picture-in-picture overlay on
+        top of the rendered view — useful for tracing a profile or matching
+        a material against a source image while modelling.
+
+        Adjust placement with ``ref_image_scale`` (size), ``ref_image_offset``
+        (``[x, y]`` pixels from the bottom-left margin) and ``ref_image_opacity``
+        (blend strength), or via the "Reference" tab in the controls window.
+        Toggle visibility with ``show_ref_image``.
+
+        Note: Taichi GGUI (1.7.4) has no widget for displaying an arbitrary
+        image in a sub-window, so this composites the image directly into
+        the display buffer each frame (see ``_composite_reference_image``)
+        rather than opening a separate floating window.
+        """
+        import os
+        import numpy as np
+
+        print(f"Importing reference image from: {path}")
+        if not os.path.exists(path):
+            print(f"Error: Image file not found at {path}")
+            return
+
+        img = None
+        try:
+            import imageio
+            raw = imageio.imread(path)
+            img = np.asarray(raw, dtype=np.float32)
+            if np.asarray(raw).dtype == np.uint8:
+                img = img / 255.0
+        except ImportError:
+            pass
+
+        if img is None:
+            try:
+                from PIL import Image as _PIL
+                raw = _PIL.open(path).convert("RGBA")
+                img = np.asarray(raw, dtype=np.float32) / 255.0
+            except ImportError:
+                print("[import_reference_image] Install 'imageio' or 'Pillow' to load images.")
+                return
+            except Exception as e:
+                print(f"Failed to load image: {e}")
+                return
+
+        # Ensure (H, W, 4) RGBA in [0, 1]
+        if img.ndim == 2:
+            img = np.stack([img, img, img], axis=-1)
+        h, w, c = img.shape
+        if c == 1:
+            img = np.repeat(img, 3, axis=-1)
+            c = 3
+        if c == 3:
+            img = np.dstack((img, np.ones((h, w), dtype=np.float32)))
+        elif c > 4:
+            img = img[:, :, :4]
+        img = np.ascontiguousarray(img, dtype=np.float32)
+
+        self.ref_image_pixels = ti.Vector.ndarray(4, dtype=ti.f32, shape=(h, w))
+        self.ref_image_pixels.from_numpy(img)
+        self.ref_image_h = h
+        self.ref_image_w = w
+        self.ref_image_scale = 1.0
+        self.ref_image_offset = [0.0, 0.0]
+        self.show_ref_image = True
+        print(f"Imported reference image: {path} ({w}×{h})")
+
+    def clear_reference_image(self) -> None:
+        """Remove the loaded reference image and hide the overlay."""
+        self.ref_image_pixels = None
+        self.ref_image_w = 0
+        self.ref_image_h = 0
+        self.show_ref_image = False
+
+    @ti.kernel
+    def _composite_reference_image(self, src: ti.template(),
+                                    img: ti.types.ndarray(dtype=ti.math.vec4, ndim=2),
+                                    img_h: ti.i32, img_w: ti.i32,
+                                    scale: ti.f32, off_x: ti.f32, off_y: ti.f32,
+                                    opacity: ti.f32):
+        """Blit ``img`` as a picture-in-picture box into ``pixels_overlay``,
+        reading its base colour from ``src``. The box sits in the bottom-left
+        corner, sized to a fraction of the viewport height (scaled by
+        ``scale``) with the image's own aspect ratio, and panned by
+        ``(off_x, off_y)`` pixels. ``opacity`` blends with per-pixel alpha.
+        """
+        res_y = ti.cast(self.res[1], ti.f32)
+        box_h = res_y * 0.35 * scale
+        box_w = box_h * ti.cast(img_w, ti.f32) / ti.cast(img_h, ti.f32)
+        margin = 24.0
+        x0 = margin + off_x
+        y0 = margin + off_y
+        for i, j in self.pixels_overlay:
+            c = src[i, j]
+            fx = ti.cast(i, ti.f32) + 0.5
+            fy = ti.cast(j, ti.f32) + 0.5
+            if fx >= x0 and fx < x0 + box_w and fy >= y0 and fy < y0 + box_h:
+                u = (fx - x0) / box_w
+                v = (fy - y0) / box_h
+                sx = ti.min(ti.cast(u * ti.cast(img_w, ti.f32), ti.i32), img_w - 1)
+                sy = ti.min(ti.cast((1.0 - v) * ti.cast(img_h, ti.f32), ti.i32), img_h - 1)
+                src_px = img[sy, sx]
+                img_col = ti.Vector([src_px.x, src_px.y, src_px.z])
+                a = opacity * src_px.w
+                c = c * (1.0 - a) + img_col * a
+            self.pixels_overlay[i, j] = c
 
     def clear_hdri(self) -> None:
         """Disable the HDRI map and revert to the solid background colour.
@@ -5529,12 +5653,22 @@ class Scene:
 
         if has_highlight:
             self._apply_highlight_overlay()
-            self.canvas.set_image(self.pixels_overlay)
+            display_buf = self.pixels_overlay
         elif self._accum_count > 1:
-            self.canvas.set_image(self.pixels_accum)
+            display_buf = self.pixels_accum
         else:
-            self.canvas.set_image(self.pixels)
-        
+            display_buf = self.pixels
+
+        if self.show_ref_image and self.ref_image_pixels is not None:
+            self._composite_reference_image(
+                display_buf, self.ref_image_pixels, self.ref_image_h, self.ref_image_w,
+                self.ref_image_scale, self.ref_image_offset[0], self.ref_image_offset[1],
+                self.ref_image_opacity,
+            )
+            display_buf = self.pixels_overlay
+
+        self.canvas.set_image(display_buf)
+
         self.gui_scene.set_camera(self.camera.cam)
         self.gui_scene.ambient_light((0.8, 0.8, 0.8))
 

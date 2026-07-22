@@ -33,16 +33,5 @@ renderer = Scene(
     objects=all_objects
 )
 
-# Boilerplate for the execution loop
-# --- Setup ---
-is_compiled = False
-
-while renderer.window.running:
-    if not is_compiled:
-        renderer.precompile()
-        is_compiled = True
-    else:
-        # 3. Normal high-speed rendering
-        renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render()
-        renderer.show()
+# Default execution loop
+renderer.start()
