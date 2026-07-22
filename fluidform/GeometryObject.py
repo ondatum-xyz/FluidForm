@@ -69,6 +69,26 @@ class GeometryObject:
         self.csg_other = None
         self.csg_k = 0.0
 
+        # Live scene visibility toggle (runtime-only — not persisted by
+        # SceneIO). When False, this object is skipped by every SDF query
+        # (visibility, shadows, reflections/glass, the SDF-cache bake, and
+        # voxel export all funnel through Scene._eval_obj_sdf, so a single
+        # flag there covers all of them) without removing it from the scene.
+        # Call scene.sync_objects_to_gpu() after changing this for it to
+        # take effect, same as any other live object edit.
+        self.enabled = True
+
+    def enable(self) -> "GeometryObject":
+        """Make this object visible again. Call scene.sync_objects_to_gpu() afterward."""
+        self.enabled = True
+        return self
+
+    def disable(self) -> "GeometryObject":
+        """Hide this object from the scene without removing it. Call
+        scene.sync_objects_to_gpu() afterward."""
+        self.enabled = False
+        return self
+
     @ti.func
     def get_material(self, p: ti.math.vec3) -> Material:
         """Returns the material at point p. Can be overridden for spatially varying materials."""

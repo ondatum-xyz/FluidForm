@@ -7,7 +7,7 @@ reverted it due to library conflicts with the single-threaded GPU render
 loop.
 """
 
-from . import field_tab, fluid_tab, lighting_tab, material_tab, render_tab, slicing_tab
+from . import field_tab, fluid_tab, lighting_tab, material_tab, object_tab, render_tab, slicing_tab
 from .widgets import f32_eq, tab_color
 
 
@@ -21,7 +21,7 @@ class ControlsWindow:
         self.rect = (0.02, 0.02, 0.25, 0.6) # x, y, w, h
 
         self.current_tab = "Render"
-        self.tabs = ["Render", "Lighting", "Slicing"]
+        self.tabs = ["Render", "Lighting", "Slicing", "Object"]
         if self.renderer.has_field:
             self.tabs.append("Field")
         # Material editor tab is opt-in: requires material_selection=True on the
@@ -77,7 +77,7 @@ class ControlsWindow:
 
             active_color = tab_color(self.current_tab)
             w.text(f"Current: {self.current_tab}", color=active_color)
-            w.text("--------------------------------", color=active_color)
+            w.text("─" * 40, color=active_color)
 
             if self.current_tab == "Render":
                 render_tab.draw(w, self.renderer, self._section_open)
@@ -85,6 +85,8 @@ class ControlsWindow:
                 lighting_tab.draw(w, self.renderer, self._section_open)
             elif self.current_tab == "Slicing":
                 slicing_tab.draw(w, self.renderer, self._section_open)
+            elif self.current_tab == "Object":
+                object_tab.draw(w, self.renderer, self._section_open)
             elif self.current_tab == "Field":
                 field_tab.draw(w, self.renderer, self._section_open)
             elif self.current_tab == "Material":
