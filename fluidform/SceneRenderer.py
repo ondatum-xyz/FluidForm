@@ -489,6 +489,36 @@ _STARTUP_BANNER = r""" ____  __    __  __  ____  ____  ____  _____  ____  __  __
 (__)  (____)(______)(____)(____/(__)  (_____)(_)\_)(_/\/\_)"""
 
 
+class _Vec4ComponentProxy:
+    """Python-side view onto one component of a `ti.Vector.field(4, ...)`.
+
+    Lets a single consolidated vec4 uniform (e.g. `Scene.lod_uniform`, see
+    issue #41) keep presenting itself as four independent `ti.field(shape=())`
+    attributes to external code. Supports exactly the `field[None]` /
+    `field[None] = value` pattern used throughout this codebase (GUI
+    controls, Tests, Examples) — it is not a general-purpose field
+    replacement (no `.to_numpy()`, `.fill()`, etc.).
+
+    Read-modify-write on `__setitem__`: Taichi's Python-side `vec_field[None]`
+    getter returns a detached snapshot, so mutating it in place would not
+    write back to the GPU field. Fetch, mutate the one component, then
+    reassign the whole vector.
+    """
+    __slots__ = ("_vec_field", "_idx")
+
+    def __init__(self, vec_field, idx):
+        self._vec_field = vec_field
+        self._idx = idx
+
+    def __getitem__(self, key):
+        return self._vec_field[None][self._idx]
+
+    def __setitem__(self, key, value):
+        v = self._vec_field[None]
+        v[self._idx] = value
+        self._vec_field[None] = v
+
+
 @ti.data_oriented
 class Scene:
     def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True):
@@ -560,6 +590,11 @@ class Scene:
         
         self.max_bvh_nodes = self.max_objects * 2
         self.bvh_nodes = BVHNodeStruct.field(shape=self.max_bvh_nodes)
+
+        # Phase 22 (#40): scratch field for GPU-side FluidSystem particle
+        # AABB reduction — read back is 2 vec3s (24 bytes) instead of a full
+        # obj.pos.to_numpy() transfer of the entire max_particles buffer.
+        self._fluid_aabb = ti.Vector.field(3, ti.f32, shape=2)
 
         # BVH construction moved into Scene
         self.nodes = []
@@ -808,14 +843,28 @@ class Scene:
         # cached paths visually consistent.  Users with extremely dense
         # lattices that bog down sphere-tracing can opt in via the LOD
         # checkbox in the controls panel.
-        self.lod_enabled = ti.field(dtype=ti.i32, shape=())
-        self.lod_enabled[None] = 0
-        self.lod_factor  = ti.field(dtype=ti.f32, shape=())
-        self.lod_factor[None]  = 0.5
-        self.lod_near    = ti.field(dtype=ti.f32, shape=())
-        self.lod_near[None]    = 5.0
-        self.lod_far     = ti.field(dtype=ti.f32, shape=())
-        self.lod_far[None]     = 50.0
+        #
+        # Issue #41 (Jul 2026): these four scalars used to be four separate
+        # ti.field(shape=()) globals, each read individually inside
+        # evaluate_primitive() -- a @ti.func called at *every* BVH leaf on
+        # *every* march step, i.e. the hottest call path in the renderer.
+        # That's 4 GPU uniform loads per primitive evaluation for values that
+        # never change mid-frame. Consolidated into one vec4 uniform
+        # (`lod_uniform`, layout [enabled, near, far, factor]) so the hot path
+        # does a single vector load instead. `lod_enabled`/`lod_near`/
+        # `lod_far`/`lod_factor` are kept as thin proxy attributes below so
+        # every existing external reader/writer (GUI controls in
+        # controls/render_tab.py, Tests/test_sphere_tracer_lod.py,
+        # Examples/Benchmark/example_lod.py) keeps working unmodified --
+        # they all only ever use the `field[None]` get/set pattern, which the
+        # proxy supports. Defaults are unchanged: enabled=0, near=5.0,
+        # far=50.0, factor=0.5.
+        self.lod_uniform = ti.Vector.field(4, dtype=ti.f32, shape=())
+        self.lod_uniform[None] = ti.Vector([0.0, 5.0, 50.0, 0.5])
+        self.lod_enabled = _Vec4ComponentProxy(self.lod_uniform, 0)
+        self.lod_near    = _Vec4ComponentProxy(self.lod_uniform, 1)
+        self.lod_far     = _Vec4ComponentProxy(self.lod_uniform, 2)
+        self.lod_factor  = _Vec4ComponentProxy(self.lod_uniform, 3)
 
         # --- Phase 14: Image-Based Lighting (HDRI) ---
         # Equirectangular HDRI texture sampled by RT missed rays and ambient terms.
@@ -932,6 +981,12 @@ class Scene:
         self.grid_bounds_min = ti.Vector.field(3, dtype=ti.f32, shape=())
         self.grid_bounds_max = ti.Vector.field(3, dtype=ti.f32, shape=())
         self.grid_size       = ti.Vector.field(3, dtype=ti.f32, shape=())
+
+        # Pre-allocated result buffer for ray_cast()/_ray_cast_kernel().
+        # Allocating a fresh ti.Vector.field on every call is expensive once
+        # Taichi has materialized (field allocation isn't a cheap op) and
+        # accumulates across repeated ray_cast() calls; reuse one field.
+        self._ray_cast_result = ti.Vector.field(3, dtype=ti.f32, shape=3)
 
         # Initial values: full build volume (or ±50 fallback).  Overwritten by
         # _update_grid_bounds() right before the first bake.
@@ -1376,7 +1431,7 @@ class Scene:
         self._ensure_grid_clean()
         o = ti.Vector([float(origin[0]), float(origin[1]), float(origin[2])])
         d = ti.Vector([float(direction[0]), float(direction[1]), float(direction[2])]).normalized()
-        result = ti.Vector.field(3, dtype=ti.f32, shape=3)  # [hit_point, normal, (obj_id, depth, hit)]
+        result = self._ray_cast_result  # [hit_point, normal, (obj_id, depth, hit)] — pre-allocated in __init__
         self._ray_cast_kernel(o, d, max_dist, result)
         hp = result[0].to_numpy()
         n  = result[1].to_numpy()
@@ -1393,22 +1448,38 @@ class Scene:
     @ti.kernel
     def _ray_cast_kernel(self, ro: ti.math.vec3, rd: ti.math.vec3,
                          max_dist: ti.f32, result: ti.template()):
+        # Hoisted once per kernel launch (flags don't change mid-march).
+        # Mirrors the fallback used by render_visibility / render_raytrace_sample /
+        # _trace_primary_hit: the grid is only sampled when it's actually been
+        # baked (use_grid == 1); otherwise (or when non-bakeable objects are
+        # present) fall back to / supplement with the analytic BVH query.
+        has_analytic = self.has_analytic_layer[None]
+        use_grid     = self.use_sdf_cache[None]
         t = 0.005
         hit_id = -1
-        for step in range(256):
-            p = ro + rd * t
-            # Phase 6: grid is the primary SDF source; BVH supplements only
-            # when non-bakeable objects (refs/meshes) are present.
-            d = self.sample_sdf_grid(p)
-            if self.has_analytic_layer[None]:
-                d_a, _ = self.scene_sdf_with_id_bvh(p, 0, t)   # LOD at current march distance
-                d = ti.min(d, d_a)
-            if ti.abs(d) < 0.001:
-                _, hit_id = self.scene_sdf_with_id_bvh(p, 0, t)
-                break
-            t += ti.max(ti.abs(d), 0.001)
-            if t > max_dist:
-                break
+        # Pre-existing (unrelated to the grid-fallback fix above): a
+        # range-for that is the single top-level loop of a @ti.kernel is
+        # Taichi's "outermost loop" and gets auto-parallelized, which
+        # disallows `break` inside it — every call into this kernel raised
+        # TaichiSyntaxError: "Cannot break in the outermost loop" regardless
+        # of the grid/analytic logic. Nesting it inside a trivial range(1)
+        # loop keeps the march serial (as a single-ray query needs) while
+        # still permitting the early-exit `break`s below.
+        for _single_ray in range(1):
+            for step in range(256):
+                p = ro + rd * t
+                d = 1e10
+                if use_grid == 1:
+                    d = self.sample_sdf_grid(p)
+                if has_analytic == 1 or use_grid == 0:
+                    d_a, _ = self.scene_sdf_with_id_bvh(p, 0, t)   # LOD at current march distance
+                    d = ti.min(d, d_a)
+                if ti.abs(d) < 0.001:
+                    _, hit_id = self.scene_sdf_with_id_bvh(p, 0, t)
+                    break
+                t += ti.max(ti.abs(d), 0.001)
+                if t > max_dist:
+                    break
         hit = 1.0 if hit_id >= 0 else 0.0
         p_hit = ro + rd * t
         # Compute normal at hit
@@ -1524,250 +1595,291 @@ class Scene:
         # render() will clear buffers and reset to stride=4 on the next frame
         # rather than clearing here (which would wipe samples mid-composite).
         self._scene_dirty = True
-        self.num_objects[None] = min(len(self.objects), self.max_objects)
-        for i in range(self.num_objects[None]):
+        n = min(len(self.objects), self.max_objects)
+        self.num_objects[None] = n
+
+        # Phase 21 (#38): stage every per-object field into NumPy arrays here —
+        # pure Python/CPU work, no device round-trips — and upload them all to
+        # obj_buffer with a single bulk kernel launch (_upload_obj_buffer)
+        # after this loop. This replaces what used to be ~20-30 individual
+        # Python-scope Taichi field writes per object (self.obj_buffer[i].x =
+        # ...), each of which is its own device round-trip: ~1000-1500 round
+        # trips per sync at 50 objects, now a single kernel launch.
+        # type_id/aux_type_id default to -1 (matches the previous "no match ->
+        # -1" fallback below); everything else defaults to zero.
+        a_type_id         = np.full(n, -1, dtype=np.int32)
+        a_center           = np.zeros((n, 3), dtype=np.float32)
+        a_orientation       = np.zeros((n, 4), dtype=np.float32)
+        a_params            = np.zeros((n, 4), dtype=np.float32)
+        a_mat_color         = np.zeros((n, 3), dtype=np.float32)
+        a_mat_alpha         = np.zeros(n, dtype=np.float32)
+        a_mat_metallic      = np.zeros(n, dtype=np.float32)
+        a_mat_roughness     = np.zeros(n, dtype=np.float32)
+        a_mat_ior           = np.zeros(n, dtype=np.float32)
+        a_mat_diffusivity   = np.zeros(n, dtype=np.float32)
+        a_mat_emissivity    = np.zeros(n, dtype=np.float32)
+        a_mat_radiance      = np.zeros((n, 3), dtype=np.float32)
+        a_is_ref            = np.zeros(n, dtype=np.int32)
+        a_is_enabled        = np.zeros(n, dtype=np.int32)
+        a_csg_mode          = np.zeros(n, dtype=np.int32)
+        a_csg_k             = np.zeros(n, dtype=np.float32)
+        a_aux_type_id       = np.full(n, -1, dtype=np.int32)
+        a_aux_params        = np.zeros((n, 4), dtype=np.float32)
+        a_aux_center        = np.zeros((n, 3), dtype=np.float32)
+        a_aux_orientation   = np.zeros((n, 4), dtype=np.float32)
+
+        for i in range(n):
             obj = self.objects[i]
             c = getattr(obj, 'center', ti.Vector([0.0, 0.0, 0.0]))
-            self.obj_buffer[i].center = ti.Vector([c[0], c[1], c[2]])
+            a_center[i] = (float(c[0]), float(c[1]), float(c[2]))
             if hasattr(obj, 'orientation'):
-                self.obj_buffer[i].orientation = ti.Vector([obj.orientation[0], obj.orientation[1], obj.orientation[2], obj.orientation[3]])
+                a_orientation[i] = (float(obj.orientation[0]), float(obj.orientation[1]), float(obj.orientation[2]), float(obj.orientation[3]))
             else:
-                self.obj_buffer[i].orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
-            
-            self.obj_buffer[i].material.color = ti.Vector([obj.material.color[0], obj.material.color[1], obj.material.color[2]])
-            self.obj_buffer[i].material.alpha = obj.material.alpha
-            self.obj_buffer[i].material.metallic = obj.material.metallic
-            self.obj_buffer[i].material.roughness = obj.material.roughness
-            self.obj_buffer[i].material.ior = obj.material.ior
-            self.obj_buffer[i].material.diffusivity = obj.material.diffusivity
-            self.obj_buffer[i].material.emissivity = obj.material.emissivity
-            self.obj_buffer[i].material.radiance = ti.Vector([obj.material.radiance[0], obj.material.radiance[1], obj.material.radiance[2]])
-            self.obj_buffer[i].is_ref = 1 if isinstance(obj, References) else 0
-            self.obj_buffer[i].is_enabled = 1 if getattr(obj, 'enabled', True) else 0
+                a_orientation[i] = (0.0, 0.0, 0.0, 1.0)
+
+            a_mat_color[i]       = (float(obj.material.color[0]), float(obj.material.color[1]), float(obj.material.color[2]))
+            a_mat_alpha[i]       = float(obj.material.alpha)
+            a_mat_metallic[i]    = float(obj.material.metallic)
+            a_mat_roughness[i]   = float(obj.material.roughness)
+            a_mat_ior[i]         = float(obj.material.ior)
+            a_mat_diffusivity[i] = float(obj.material.diffusivity)
+            a_mat_emissivity[i]  = float(obj.material.emissivity)
+            a_mat_radiance[i]    = (float(obj.material.radiance[0]), float(obj.material.radiance[1]), float(obj.material.radiance[2]))
+            a_is_ref[i]     = 1 if isinstance(obj, References) else 0
+            a_is_enabled[i] = 1 if getattr(obj, 'enabled', True) else 0
 
             # CSG Sync
-            self.obj_buffer[i].csg_mode = obj.csg_type
-            self.obj_buffer[i].csg_k = obj.csg_k
-            
+            a_csg_mode[i] = obj.csg_type
+            a_csg_k[i]    = obj.csg_k
+
             if obj.csg_other:
                 aux = obj.csg_other
                 aux_c = getattr(aux, 'center', ti.Vector([0.0, 0.0, 0.0]))
-                self.obj_buffer[i].aux_center = ti.Vector([aux_c[0], aux_c[1], aux_c[2]])
+                a_aux_center[i] = (float(aux_c[0]), float(aux_c[1]), float(aux_c[2]))
                 if hasattr(aux, 'orientation'):
-                     self.obj_buffer[i].aux_orientation = ti.Vector([aux.orientation[0], aux.orientation[1], aux.orientation[2], aux.orientation[3]])
+                     a_aux_orientation[i] = (float(aux.orientation[0]), float(aux.orientation[1]), float(aux.orientation[2]), float(aux.orientation[3]))
                 else:
-                     self.obj_buffer[i].aux_orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
-                
+                     a_aux_orientation[i] = (0.0, 0.0, 0.0, 1.0)
+
                 aux_name = aux.__class__.__name__
                 if _is_grid_backed(aux):
                     # Grid-backed class, or a closure-wrapped object (tile/
                     # twist/as_surface/... — see _is_grid_backed) — dispatch
                     # via type_id=33 instead of any analytic branch below.
                     aux_grid_idx = self.grid_objects.index(aux)
-                    self.obj_buffer[i].aux_type_id = 33
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux_grid_idx), 0.0, 0.0, 0.0])
+                    a_aux_type_id[i] = 33
+                    a_aux_params[i] = (float(aux_grid_idx), 0.0, 0.0, 0.0)
                 elif aux_name == 'Box':
-                    self.obj_buffer[i].aux_type_id = 0
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), 0.0])
+                    a_aux_type_id[i] = 0
+                    a_aux_params[i] = (float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), 0.0)
                 elif aux_name == 'Sphere':
-                    self.obj_buffer[i].aux_type_id = 1
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.radius, 0.0, 0.0, 0.0])
+                    a_aux_type_id[i] = 1
+                    a_aux_params[i] = (aux.radius, 0.0, 0.0, 0.0)
                 elif aux_name == 'Gyroid':
-                    self.obj_buffer[i].aux_type_id = 3
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
+                    a_aux_type_id[i] = 3
+                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
                 elif aux_name == 'SchwarzP':
-                    self.obj_buffer[i].aux_type_id = 4
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
+                    a_aux_type_id[i] = 4
+                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
                 elif aux_name == 'SchwarzD':
-                    self.obj_buffer[i].aux_type_id = 5
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
+                    a_aux_type_id[i] = 5
+                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
                 elif aux_name == 'GridLattice':
-                    self.obj_buffer[i].aux_type_id = 6
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.grid_type_id), float(aux.coord_type)])
+                    a_aux_type_id[i] = 6
+                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.grid_type_id), float(aux.coord_type))
                 elif aux_name == 'Lidinoid':
-                    self.obj_buffer[i].aux_type_id = 7
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
+                    a_aux_type_id[i] = 7
+                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
                 elif aux_name == 'Neovius':
-                    self.obj_buffer[i].aux_type_id = 8
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
+                    a_aux_type_id[i] = 8
+                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
                 elif aux_name == 'FischerKoch':
-                    self.obj_buffer[i].aux_type_id = 29
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
+                    a_aux_type_id[i] = 29
+                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
                 elif aux_name == 'SplitP':
-                    self.obj_buffer[i].aux_type_id = 30
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type)])
+                    a_aux_type_id[i] = 30
+                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
                 elif aux_name == 'GyroidShell':
-                    self.obj_buffer[i].aux_type_id = 31
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.period, aux.thickness, 0.0, float(aux.coord_type)])
+                    a_aux_type_id[i] = 31
+                    a_aux_params[i] = (aux.period, aux.thickness, 0.0, float(aux.coord_type))
                 elif aux_name == 'Pipe':
-                    self.obj_buffer[i].aux_type_id = 14
-                    self.obj_buffer[i].aux_params = ti.Vector([aux.height, aux.radius, aux.thickness, 0.0])
+                    a_aux_type_id[i] = 14
+                    a_aux_params[i] = (aux.height, aux.radius, aux.thickness, 0.0)
                 elif aux_name == 'Torus':
-                    self.obj_buffer[i].aux_type_id = 10
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.tx), float(aux.ty), 0.0, 0.0])
+                    a_aux_type_id[i] = 10
+                    a_aux_params[i] = (float(aux.tx), float(aux.ty), 0.0, 0.0)
                 elif aux_name == 'Cone':
-                    self.obj_buffer[i].aux_type_id = 12
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.r1), float(aux.r2), float(aux.h), 0.0])
+                    a_aux_type_id[i] = 12
+                    a_aux_params[i] = (float(aux.r1), float(aux.r2), float(aux.h), 0.0)
                 elif aux_name == 'Helix':
-                    self.obj_buffer[i].aux_type_id = 13
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.radius), float(aux.height), float(aux.pitch), float(aux.thickness)])
+                    a_aux_type_id[i] = 13
+                    a_aux_params[i] = (float(aux.radius), float(aux.height), float(aux.pitch), float(aux.thickness))
                 elif aux_name == 'Pyramid':
-                    self.obj_buffer[i].aux_type_id = 15
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.h), float(aux.base), 0.0, 0.0])
+                    a_aux_type_id[i] = 15
+                    a_aux_params[i] = (float(aux.h), float(aux.base), 0.0, 0.0)
                 elif aux_name == 'RoundedBox':
-                    self.obj_buffer[i].aux_type_id = 16
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), float(aux.radius)])
+                    a_aux_type_id[i] = 16
+                    a_aux_params[i] = (float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), float(aux.radius))
                 elif aux_name == 'Ellipsoid':
-                    self.obj_buffer[i].aux_type_id = 17
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.radii[0]), float(aux.radii[1]), float(aux.radii[2]), 0.0])
+                    a_aux_type_id[i] = 17
+                    a_aux_params[i] = (float(aux.radii[0]), float(aux.radii[1]), float(aux.radii[2]), 0.0)
                 elif aux_name == 'HexPrism':
-                    self.obj_buffer[i].aux_type_id = 18
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.radius), float(aux.height), 0.0, 0.0])
+                    a_aux_type_id[i] = 18
+                    a_aux_params[i] = (float(aux.radius), float(aux.height), 0.0, 0.0)
                 elif aux_name == 'Octahedron':
-                    self.obj_buffer[i].aux_type_id = 19
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.size), 0.0, 0.0, 0.0])
+                    a_aux_type_id[i] = 19
+                    a_aux_params[i] = (float(aux.size), 0.0, 0.0, 0.0)
                 elif aux_name == 'RoundedCylinder':
-                    self.obj_buffer[i].aux_type_id = 20
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.radius), float(aux.rounding), float(aux.height), 0.0])
+                    a_aux_type_id[i] = 20
+                    a_aux_params[i] = (float(aux.radius), float(aux.rounding), float(aux.height), 0.0)
                 elif aux_name == 'Link':
-                    self.obj_buffer[i].aux_type_id = 21
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.length), float(aux.ring_r), float(aux.tube_r), 0.0])
+                    a_aux_type_id[i] = 21
+                    a_aux_params[i] = (float(aux.length), float(aux.ring_r), float(aux.tube_r), 0.0)
                 elif aux_name == 'TriangularPrism':
-                    self.obj_buffer[i].aux_type_id = 22
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.base_radius), float(aux.height), 0.0, 0.0])
+                    a_aux_type_id[i] = 22
+                    a_aux_params[i] = (float(aux.base_radius), float(aux.height), 0.0, 0.0)
                 elif aux_name == 'CutSphere':
-                    self.obj_buffer[i].aux_type_id = 23
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.radius), float(aux.cut_height), 0.0, 0.0])
+                    a_aux_type_id[i] = 23
+                    a_aux_params[i] = (float(aux.radius), float(aux.cut_height), 0.0, 0.0)
                 elif aux_name == 'CutHollowSphere':
-                    self.obj_buffer[i].aux_type_id = 24
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.radius), float(aux.cut_height), float(aux.thickness), 0.0])
+                    a_aux_type_id[i] = 24
+                    a_aux_params[i] = (float(aux.radius), float(aux.cut_height), float(aux.thickness), 0.0)
                 elif aux_name == 'SolidAngle':
-                    self.obj_buffer[i].aux_type_id = 25
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.radius), float(aux.half_angle), 0.0, 0.0])
+                    a_aux_type_id[i] = 25
+                    a_aux_params[i] = (float(aux.radius), float(aux.half_angle), 0.0, 0.0)
                 elif aux_name == 'RoundCone':
-                    self.obj_buffer[i].aux_type_id = 26
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.r1), float(aux.r2), float(aux.height), 0.0])
+                    a_aux_type_id[i] = 26
+                    a_aux_params[i] = (float(aux.r1), float(aux.r2), float(aux.height), 0.0)
                 elif aux_name == 'DeathStar':
-                    self.obj_buffer[i].aux_type_id = 27
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.ra), float(aux.rb), float(aux.d), 0.0])
+                    a_aux_type_id[i] = 27
+                    a_aux_params[i] = (float(aux.ra), float(aux.rb), float(aux.d), 0.0)
                 elif aux_name == 'Vesica':
-                    self.obj_buffer[i].aux_type_id = 28
-                    self.obj_buffer[i].aux_params = ti.Vector([float(aux.r), float(aux.d), 0.0, 0.0])
+                    a_aux_type_id[i] = 28
+                    a_aux_params[i] = (float(aux.r), float(aux.d), 0.0, 0.0)
 
             name = obj.__class__.__name__
             if _is_grid_backed(obj):
                 # See the aux branch above for why this check comes first.
                 grid_idx = self.grid_objects.index(obj)
-                self.obj_buffer[i].type_id = 33
-                self.obj_buffer[i].params = ti.Vector([float(grid_idx), 0.0, 0.0, 0.0])
+                a_type_id[i] = 33
+                a_params[i] = (float(grid_idx), 0.0, 0.0, 0.0)
             elif name == 'Box':
-                self.obj_buffer[i].type_id = 0
-                self.obj_buffer[i].params = ti.Vector([float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), 0.0])
+                a_type_id[i] = 0
+                a_params[i] = (float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), 0.0)
             elif name == 'Sphere':
-                self.obj_buffer[i].type_id = 1
-                self.obj_buffer[i].params = ti.Vector([obj.radius, 0.0, 0.0, 0.0])
+                a_type_id[i] = 1
+                a_params[i] = (obj.radius, 0.0, 0.0, 0.0)
             elif name == 'Cylinder':
-                self.obj_buffer[i].type_id = 2
-                self.obj_buffer[i].params = ti.Vector([obj.radius, obj.height, 0.0, 0.0])
+                a_type_id[i] = 2
+                a_params[i] = (obj.radius, obj.height, 0.0, 0.0)
             elif name == 'Gyroid':
-                self.obj_buffer[i].type_id = 3
-                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
+                a_type_id[i] = 3
+                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
             elif name == 'SchwarzP':
-                self.obj_buffer[i].type_id = 4
-                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
+                a_type_id[i] = 4
+                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
             elif name == 'SchwarzD':
-                self.obj_buffer[i].type_id = 5
-                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
+                a_type_id[i] = 5
+                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
             elif name == 'GridLattice':
-                self.obj_buffer[i].type_id = 6
-                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.grid_type_id), float(obj.coord_type)])
+                a_type_id[i] = 6
+                a_params[i] = (obj.period, obj.thickness, float(obj.grid_type_id), float(obj.coord_type))
             elif name == 'Lidinoid':
-                self.obj_buffer[i].type_id = 7
-                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
+                a_type_id[i] = 7
+                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
             elif name == 'Neovius':
-                self.obj_buffer[i].type_id = 8
-                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
+                a_type_id[i] = 8
+                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
             elif name == 'FischerKoch':
-                self.obj_buffer[i].type_id = 29
-                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
+                a_type_id[i] = 29
+                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
             elif name == 'SplitP':
-                self.obj_buffer[i].type_id = 30
-                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type)])
+                a_type_id[i] = 30
+                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
             elif name == 'GyroidShell':
-                self.obj_buffer[i].type_id = 31
-                self.obj_buffer[i].params = ti.Vector([obj.period, obj.thickness, 0.0, float(obj.coord_type)])
+                a_type_id[i] = 31
+                a_params[i] = (obj.period, obj.thickness, 0.0, float(obj.coord_type))
             elif name == 'Pipe':
-                self.obj_buffer[i].type_id = 14
-                self.obj_buffer[i].params = ti.Vector([obj.height, obj.radius, obj.thickness, 0.0])
+                a_type_id[i] = 14
+                a_params[i] = (obj.height, obj.radius, obj.thickness, 0.0)
             elif name == 'Thread':
                 # type_id 9: [major_r, half_len, pitch, taper_r]
                 # obj.bounds is already set to (major_r, half_len, major_r) for BVH
-                self.obj_buffer[i].type_id = 9
-                self.obj_buffer[i].params  = ti.Vector([
-                    obj.major_r, obj.half_len, obj.pitch, obj.taper_r,
-                ])
+                a_type_id[i] = 9
+                a_params[i]  = (obj.major_r, obj.half_len, obj.pitch, obj.taper_r)
             elif name == 'Torus':
-                self.obj_buffer[i].type_id = 10
-                self.obj_buffer[i].params = ti.Vector([float(obj.tx), float(obj.ty), 0.0, 0.0])
+                a_type_id[i] = 10
+                a_params[i] = (float(obj.tx), float(obj.ty), 0.0, 0.0)
             elif name == 'Cone':
-                self.obj_buffer[i].type_id = 12
-                self.obj_buffer[i].params = ti.Vector([float(obj.r1), float(obj.r2), float(obj.h), 0.0])
+                a_type_id[i] = 12
+                a_params[i] = (float(obj.r1), float(obj.r2), float(obj.h), 0.0)
             elif name == 'Helix':
-                self.obj_buffer[i].type_id = 13
-                self.obj_buffer[i].params = ti.Vector([float(obj.radius), float(obj.height), float(obj.pitch), float(obj.thickness)])
+                a_type_id[i] = 13
+                a_params[i] = (float(obj.radius), float(obj.height), float(obj.pitch), float(obj.thickness))
             elif name == 'Pyramid':
-                self.obj_buffer[i].type_id = 15
-                self.obj_buffer[i].params = ti.Vector([float(obj.h), float(obj.base), 0.0, 0.0])
+                a_type_id[i] = 15
+                a_params[i] = (float(obj.h), float(obj.base), 0.0, 0.0)
             elif name == 'RoundedBox':
-                self.obj_buffer[i].type_id = 16
-                self.obj_buffer[i].params = ti.Vector([float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), float(obj.radius)])
+                a_type_id[i] = 16
+                a_params[i] = (float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), float(obj.radius))
             elif name == 'Ellipsoid':
-                self.obj_buffer[i].type_id = 17
-                self.obj_buffer[i].params = ti.Vector([float(obj.radii[0]), float(obj.radii[1]), float(obj.radii[2]), 0.0])
+                a_type_id[i] = 17
+                a_params[i] = (float(obj.radii[0]), float(obj.radii[1]), float(obj.radii[2]), 0.0)
             elif name == 'HexPrism':
-                self.obj_buffer[i].type_id = 18
-                self.obj_buffer[i].params = ti.Vector([float(obj.radius), float(obj.height), 0.0, 0.0])
+                a_type_id[i] = 18
+                a_params[i] = (float(obj.radius), float(obj.height), 0.0, 0.0)
             elif name == 'Octahedron':
-                self.obj_buffer[i].type_id = 19
-                self.obj_buffer[i].params = ti.Vector([float(obj.size), 0.0, 0.0, 0.0])
+                a_type_id[i] = 19
+                a_params[i] = (float(obj.size), 0.0, 0.0, 0.0)
             elif name == 'RoundedCylinder':
-                self.obj_buffer[i].type_id = 20
-                self.obj_buffer[i].params = ti.Vector([float(obj.radius), float(obj.rounding), float(obj.height), 0.0])
+                a_type_id[i] = 20
+                a_params[i] = (float(obj.radius), float(obj.rounding), float(obj.height), 0.0)
             elif name == 'Link':
-                self.obj_buffer[i].type_id = 21
-                self.obj_buffer[i].params = ti.Vector([float(obj.length), float(obj.ring_r), float(obj.tube_r), 0.0])
+                a_type_id[i] = 21
+                a_params[i] = (float(obj.length), float(obj.ring_r), float(obj.tube_r), 0.0)
             elif name == 'TriangularPrism':
-                self.obj_buffer[i].type_id = 22
-                self.obj_buffer[i].params = ti.Vector([float(obj.base_radius), float(obj.height), 0.0, 0.0])
+                a_type_id[i] = 22
+                a_params[i] = (float(obj.base_radius), float(obj.height), 0.0, 0.0)
             elif name == 'CutSphere':
-                self.obj_buffer[i].type_id = 23
-                self.obj_buffer[i].params = ti.Vector([float(obj.radius), float(obj.cut_height), 0.0, 0.0])
+                a_type_id[i] = 23
+                a_params[i] = (float(obj.radius), float(obj.cut_height), 0.0, 0.0)
             elif name == 'CutHollowSphere':
-                self.obj_buffer[i].type_id = 24
-                self.obj_buffer[i].params = ti.Vector([float(obj.radius), float(obj.cut_height), float(obj.thickness), 0.0])
+                a_type_id[i] = 24
+                a_params[i] = (float(obj.radius), float(obj.cut_height), float(obj.thickness), 0.0)
             elif name == 'SolidAngle':
-                self.obj_buffer[i].type_id = 25
-                self.obj_buffer[i].params = ti.Vector([float(obj.radius), float(obj.half_angle), 0.0, 0.0])
+                a_type_id[i] = 25
+                a_params[i] = (float(obj.radius), float(obj.half_angle), 0.0, 0.0)
             elif name == 'RoundCone':
-                self.obj_buffer[i].type_id = 26
-                self.obj_buffer[i].params = ti.Vector([float(obj.r1), float(obj.r2), float(obj.height), 0.0])
+                a_type_id[i] = 26
+                a_params[i] = (float(obj.r1), float(obj.r2), float(obj.height), 0.0)
             elif name == 'DeathStar':
-                self.obj_buffer[i].type_id = 27
-                self.obj_buffer[i].params = ti.Vector([float(obj.ra), float(obj.rb), float(obj.d), 0.0])
+                a_type_id[i] = 27
+                a_params[i] = (float(obj.ra), float(obj.rb), float(obj.d), 0.0)
             elif name == 'Vesica':
-                self.obj_buffer[i].type_id = 28
-                self.obj_buffer[i].params = ti.Vector([float(obj.r), float(obj.d), 0.0, 0.0])
+                a_type_id[i] = 28
+                a_params[i] = (float(obj.r), float(obj.d), 0.0, 0.0)
             elif name == 'FluidSystem':
                 # Phase 11: Fluid metaball SDF — type_id 32.
                 # params.x = index into self.fluid_systems (for ti.static unroll dispatch)
                 # params.y = particle radius (informational; AABB inflation reference)
                 fluid_idx = self.fluid_systems.index(obj)
-                self.obj_buffer[i].type_id = 32
-                self.obj_buffer[i].params = ti.Vector([float(fluid_idx), float(obj.radius), 0.0, 0.0])
+                a_type_id[i] = 32
+                a_params[i] = (float(fluid_idx), float(obj.radius), 0.0, 0.0)
             else:
                 # Default or fallback
-                self.obj_buffer[i].type_id = -1
-                self.obj_buffer[i].params = ti.Vector([0.0, 0.0, 0.0, 0.0])
+                a_type_id[i] = -1
+                a_params[i] = (0.0, 0.0, 0.0, 0.0)
+
+        # Single bulk kernel launch replaces the O(N * fields) Python-scope
+        # writes this loop used to do directly against obj_buffer.
+        if n > 0:
+            self._upload_obj_buffer(
+                n, a_type_id, a_center, a_orientation, a_params,
+                a_mat_color, a_mat_alpha, a_mat_metallic, a_mat_roughness,
+                a_mat_ior, a_mat_diffusivity, a_mat_emissivity, a_mat_radiance,
+                a_is_ref, a_is_enabled, a_csg_mode, a_csg_k,
+                a_aux_type_id, a_aux_params, a_aux_center, a_aux_orientation,
+            )
 
         # RISC Phase 6: grid is the primary render path for all scenes that
         # contain at least one bakeable object.  has_analytic_layer tells render
@@ -1789,6 +1901,127 @@ class Scene:
         # the concatenated particle buffer (filtering out disabled clouds)
         # every sync so toggling one live actually hides its points.
         self._prepare_point_clouds()
+
+    @ti.kernel
+    def _upload_obj_buffer(
+        self,
+        n: ti.i32,
+        type_id: ti.types.ndarray(),
+        center: ti.types.ndarray(),
+        orientation: ti.types.ndarray(),
+        params: ti.types.ndarray(),
+        mat_color: ti.types.ndarray(),
+        mat_alpha: ti.types.ndarray(),
+        mat_metallic: ti.types.ndarray(),
+        mat_roughness: ti.types.ndarray(),
+        mat_ior: ti.types.ndarray(),
+        mat_diffusivity: ti.types.ndarray(),
+        mat_emissivity: ti.types.ndarray(),
+        mat_radiance: ti.types.ndarray(),
+        is_ref: ti.types.ndarray(),
+        is_enabled: ti.types.ndarray(),
+        csg_mode: ti.types.ndarray(),
+        csg_k: ti.types.ndarray(),
+        aux_type_id: ti.types.ndarray(),
+        aux_params: ti.types.ndarray(),
+        aux_center: ti.types.ndarray(),
+        aux_orientation: ti.types.ndarray(),
+    ):
+        """Phase 21 (#38): bulk-scatter staged NumPy object data into
+        obj_buffer with one kernel launch, instead of O(N * fields)
+        Python-scope field writes (each its own device round-trip)."""
+        for i in range(n):
+            self.obj_buffer[i].type_id = type_id[i]
+            self.obj_buffer[i].center = ti.Vector([center[i, 0], center[i, 1], center[i, 2]])
+            self.obj_buffer[i].orientation = ti.Vector([orientation[i, 0], orientation[i, 1], orientation[i, 2], orientation[i, 3]])
+            self.obj_buffer[i].params = ti.Vector([params[i, 0], params[i, 1], params[i, 2], params[i, 3]])
+            self.obj_buffer[i].material.color = ti.Vector([mat_color[i, 0], mat_color[i, 1], mat_color[i, 2]])
+            self.obj_buffer[i].material.alpha = mat_alpha[i]
+            self.obj_buffer[i].material.metallic = mat_metallic[i]
+            self.obj_buffer[i].material.roughness = mat_roughness[i]
+            self.obj_buffer[i].material.ior = mat_ior[i]
+            self.obj_buffer[i].material.diffusivity = mat_diffusivity[i]
+            self.obj_buffer[i].material.emissivity = mat_emissivity[i]
+            self.obj_buffer[i].material.radiance = ti.Vector([mat_radiance[i, 0], mat_radiance[i, 1], mat_radiance[i, 2]])
+            self.obj_buffer[i].is_ref = is_ref[i]
+            self.obj_buffer[i].is_enabled = is_enabled[i]
+            self.obj_buffer[i].csg_mode = csg_mode[i]
+            self.obj_buffer[i].csg_k = csg_k[i]
+            self.obj_buffer[i].aux_type_id = aux_type_id[i]
+            self.obj_buffer[i].aux_params = ti.Vector([aux_params[i, 0], aux_params[i, 1], aux_params[i, 2], aux_params[i, 3]])
+            self.obj_buffer[i].aux_center = ti.Vector([aux_center[i, 0], aux_center[i, 1], aux_center[i, 2]])
+            self.obj_buffer[i].aux_orientation = ti.Vector([aux_orientation[i, 0], aux_orientation[i, 1], aux_orientation[i, 2], aux_orientation[i, 3]])
+
+    def sync_materials(self):
+        """Phase 21 (#38): cheap material-only sync for live editing (Material
+        tab slider drags). Bulk-uploads just the `material` struct fields via
+        a single kernel launch — unlike sync_objects_to_gpu() it does NOT
+        touch type_id/params/center/csg/aux_* (geometry/topology), and
+        crucially does NOT set _bvh_dirty / _bvh_topology_dirty / _grid_dirty:
+        a material edit never moves geometry, so neither the BVH (bounds
+        unchanged) nor the RISC SDF-cache grid (which stores distances only,
+        never material) need to be rebuilt.
+
+        It DOES set _scene_dirty so the RT path tracer restarts accumulation
+        on the next frame — the new color/roughness/etc. must show up in the
+        path-traced image (see the _scene_dirty comment in
+        sync_objects_to_gpu for why this is handled as a flag rather than
+        clearing accumulation buffers here).
+        """
+        self._scene_dirty = True
+        n = min(len(self.objects), self.max_objects)
+        if n == 0:
+            return
+
+        a_mat_color       = np.zeros((n, 3), dtype=np.float32)
+        a_mat_alpha        = np.zeros(n, dtype=np.float32)
+        a_mat_metallic     = np.zeros(n, dtype=np.float32)
+        a_mat_roughness    = np.zeros(n, dtype=np.float32)
+        a_mat_ior          = np.zeros(n, dtype=np.float32)
+        a_mat_diffusivity  = np.zeros(n, dtype=np.float32)
+        a_mat_emissivity   = np.zeros(n, dtype=np.float32)
+        a_mat_radiance     = np.zeros((n, 3), dtype=np.float32)
+
+        for i in range(n):
+            obj = self.objects[i]
+            a_mat_color[i]       = (float(obj.material.color[0]), float(obj.material.color[1]), float(obj.material.color[2]))
+            a_mat_alpha[i]       = float(obj.material.alpha)
+            a_mat_metallic[i]    = float(obj.material.metallic)
+            a_mat_roughness[i]   = float(obj.material.roughness)
+            a_mat_ior[i]         = float(obj.material.ior)
+            a_mat_diffusivity[i] = float(obj.material.diffusivity)
+            a_mat_emissivity[i]  = float(obj.material.emissivity)
+            a_mat_radiance[i]    = (float(obj.material.radiance[0]), float(obj.material.radiance[1]), float(obj.material.radiance[2]))
+
+        self._upload_materials(
+            n, a_mat_color, a_mat_alpha, a_mat_metallic, a_mat_roughness,
+            a_mat_ior, a_mat_diffusivity, a_mat_emissivity, a_mat_radiance,
+        )
+
+    @ti.kernel
+    def _upload_materials(
+        self,
+        n: ti.i32,
+        mat_color: ti.types.ndarray(),
+        mat_alpha: ti.types.ndarray(),
+        mat_metallic: ti.types.ndarray(),
+        mat_roughness: ti.types.ndarray(),
+        mat_ior: ti.types.ndarray(),
+        mat_diffusivity: ti.types.ndarray(),
+        mat_emissivity: ti.types.ndarray(),
+        mat_radiance: ti.types.ndarray(),
+    ):
+        """Phase 21 (#38): bulk-scatter only the material struct fields into
+        obj_buffer — the cheap path used by sync_materials()."""
+        for i in range(n):
+            self.obj_buffer[i].material.color = ti.Vector([mat_color[i, 0], mat_color[i, 1], mat_color[i, 2]])
+            self.obj_buffer[i].material.alpha = mat_alpha[i]
+            self.obj_buffer[i].material.metallic = mat_metallic[i]
+            self.obj_buffer[i].material.roughness = mat_roughness[i]
+            self.obj_buffer[i].material.ior = mat_ior[i]
+            self.obj_buffer[i].material.diffusivity = mat_diffusivity[i]
+            self.obj_buffer[i].material.emissivity = mat_emissivity[i]
+            self.obj_buffer[i].material.radiance = ti.Vector([mat_radiance[i, 0], mat_radiance[i, 1], mat_radiance[i, 2]])
 
     def _prepare_point_clouds(self):
         if not self.point_clouds:
@@ -2324,6 +2557,44 @@ class Scene:
         # Any parameter change invalidates the cached buffer.
         self._godray_dirty = True
 
+    @ti.kernel
+    def _reduce_particle_aabb(self, pos: ti.template(), n: ti.i32):
+        """Phase 22 (#40): GPU-side min/max reduction over live particles.
+        Component-wise ti.atomic_min/max on a Vector.field element is
+        supported by Taichi 1.7.4 (verified standalone). Caller must only
+        invoke this when n > 0 — with n == 0 the loop body never runs and
+        _fluid_aabb is left at its 1e10/-1e10 sentinel init, which would be
+        a degenerate (min > max) box if read back as-is."""
+        self._fluid_aabb[0] = ti.Vector([1e10, 1e10, 1e10])
+        self._fluid_aabb[1] = ti.Vector([-1e10, -1e10, -1e10])
+        for i in range(n):
+            ti.atomic_min(self._fluid_aabb[0], pos[i])
+            ti.atomic_max(self._fluid_aabb[1], pos[i])
+
+    def _compute_fluid_aabb(self, obj):
+        """Phase 22 (#40): FluidSystem particle AABB via GPU reduction
+        (_reduce_particle_aabb) instead of obj.pos.to_numpy()[:n], which
+        copied the entire max_particles buffer GPU->CPU (with a forced
+        device sync) every frame the fluid is unpaused, only to slice it
+        down to the live n particles and reduce to 6 floats on the CPU.
+        Read-back here is 2 vec3s (24 bytes). Returns (pmin, pmax) tuples
+        already inflated by the metaball smooth-union reach, matching the
+        old NumPy computation's semantics (including the n == 0 placeholder
+        box fallback)."""
+        n = int(obj.num_particles[None])
+        # metaball smooth-union reach ≈ radius + smoothing k (0.35)
+        inflate = float(obj.radius) + 0.35
+        if n > 0:
+            self._reduce_particle_aabb(obj.pos, n)
+            raw_min = self._fluid_aabb[0]
+            raw_max = self._fluid_aabb[1]
+            pmin = (raw_min[0] - inflate, raw_min[1] - inflate, raw_min[2] - inflate)
+            pmax = (raw_max[0] + inflate, raw_max[1] + inflate, raw_max[2] + inflate)
+        else:
+            pmin = (-1.0, -1.0, -1.0)
+            pmax = (1.0, 1.0, 1.0)
+        return pmin, pmax
+
     def _build_bvh(self):
         """O(N log N) BVH Construction using Axis-Median Splitting.
 
@@ -2352,22 +2623,12 @@ class Scene:
         for i, obj in enumerate(self.objects):
             # Phase 11: FluidSystem AABB from live particle positions.
             if isinstance(obj, FluidSystem):
-                n = int(obj.num_particles[None])
-                # metaball smooth-union reach ≈ radius + smoothing k (0.35)
-                inflate = float(obj.radius) + 0.35
-                if n > 0:
-                    pos_np = obj.pos.to_numpy()[:n]
-                    pmin = pos_np.min(axis=0) - inflate
-                    pmax = pos_np.max(axis=0) + inflate
-                    obj_aabbs.append({
-                        'min': ti.Vector([float(pmin[0]), float(pmin[1]), float(pmin[2])]),
-                        'max': ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])]),
-                        'id': i,
-                    })
-                else:
-                    # No particles yet — small placeholder so the BVH node exists
-                    obj_aabbs.append({'min': ti.Vector([-1.0, -1.0, -1.0]),
-                                      'max': ti.Vector([1.0, 1.0, 1.0]), 'id': i})
+                pmin, pmax = self._compute_fluid_aabb(obj)
+                obj_aabbs.append({
+                    'min': ti.Vector([float(pmin[0]), float(pmin[1]), float(pmin[2])]),
+                    'max': ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])]),
+                    'id': i,
+                })
                 continue
 
             # Grid-backed primitives (Polyhedron/Spline/Sweep/LineSegments/
@@ -2428,14 +2689,27 @@ class Scene:
         root_idx = self._build_bvh_recursive(obj_aabbs)
         self.root_idx[None] = root_idx
 
-        # Flatten to Taichi fields
+        # Flatten to Taichi fields — Phase 21 (#38): stage into NumPy arrays
+        # here (pure Python/CPU work) and upload with a single bulk kernel
+        # launch below, instead of 5 Python-scope Taichi field writes per
+        # node (each its own device round-trip — up to ~255 nodes per full
+        # rebuild, i.e. up to ~1275 round-trips before this change).
         self.num_bvh_nodes = len(self.temp_nodes)
-        for i, node in enumerate(self.temp_nodes):
-            self.bvh_nodes[i].min = node['min']
-            self.bvh_nodes[i].max = node['max']
-            self.bvh_nodes[i].left = node['left']
-            self.bvh_nodes[i].right = node['right']
-            self.bvh_nodes[i].obj_id = node['id']
+        nb = self.num_bvh_nodes
+        if nb > 0:
+            b_min_arr    = np.zeros((nb, 3), dtype=np.float32)
+            b_max_arr    = np.zeros((nb, 3), dtype=np.float32)
+            b_left_arr   = np.zeros(nb, dtype=np.int32)
+            b_right_arr  = np.zeros(nb, dtype=np.int32)
+            b_obj_id_arr = np.zeros(nb, dtype=np.int32)
+            for i, node in enumerate(self.temp_nodes):
+                nmin, nmax = node['min'], node['max']
+                b_min_arr[i]    = (float(nmin[0]), float(nmin[1]), float(nmin[2]))
+                b_max_arr[i]    = (float(nmax[0]), float(nmax[1]), float(nmax[2]))
+                b_left_arr[i]   = node['left']
+                b_right_arr[i]  = node['right']
+                b_obj_id_arr[i] = node['id']
+            self._upload_bvh_nodes(nb, b_min_arr, b_max_arr, b_left_arr, b_right_arr, b_obj_id_arr)
 
         # Phase 20: cache parent pointers + leaf-node-per-object lookup so a
         # future fluid-only frame can refit instead of rebuilding. The node
@@ -2453,6 +2727,26 @@ class Scene:
 
         self._bvh_dirty = False
         self._bvh_topology_dirty = False
+
+    @ti.kernel
+    def _upload_bvh_nodes(
+        self,
+        n: ti.i32,
+        bmin: ti.types.ndarray(),
+        bmax: ti.types.ndarray(),
+        left: ti.types.ndarray(),
+        right: ti.types.ndarray(),
+        obj_id: ti.types.ndarray(),
+    ):
+        """Phase 21 (#38): bulk-scatter the flattened BVH node arrays into
+        bvh_nodes with one kernel launch, instead of 5 Python-scope field
+        writes per node."""
+        for i in range(n):
+            self.bvh_nodes[i].min = ti.Vector([bmin[i, 0], bmin[i, 1], bmin[i, 2]])
+            self.bvh_nodes[i].max = ti.Vector([bmax[i, 0], bmax[i, 1], bmax[i, 2]])
+            self.bvh_nodes[i].left = left[i]
+            self.bvh_nodes[i].right = right[i]
+            self.bvh_nodes[i].obj_id = obj_id[i]
 
     def _build_bvh_recursive(self, items):
         if not items:
@@ -2513,15 +2807,7 @@ class Scene:
             if leaf_idx is None:
                 continue
 
-            n = int(obj.num_particles[None])
-            inflate = float(obj.radius) + 0.35
-            if n > 0:
-                pos_np = obj.pos.to_numpy()[:n]
-                pmin = pos_np.min(axis=0) - inflate
-                pmax = pos_np.max(axis=0) + inflate
-            else:
-                pmin = np.array([-1.0, -1.0, -1.0])
-                pmax = np.array([1.0, 1.0, 1.0])
+            pmin, pmax = self._compute_fluid_aabb(obj)
             self.bvh_nodes[leaf_idx].min = ti.Vector([float(pmin[0]), float(pmin[1]), float(pmin[2])])
             self.bvh_nodes[leaf_idx].max = ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])])
 
@@ -2913,6 +3199,32 @@ class Scene:
         return out
 
     @ti.func
+    def _coord_safety_factor(self, p_mapped: ti.math.vec3, c_type: ti.i32) -> ti.f32:
+        """Conservative distance-scale correction near a cylindrical/polar origin.
+
+        _apply_coord_transform() maps (x,y,z) -> (r, theta, ...); theta is an
+        angle, so a fixed change in theta corresponds to a physical
+        (Cartesian) arc length of only r*dtheta. Each _sdf_* TPMS function
+        below assumes the level-set's Cartesian gradient magnitude is ~freq
+        (true for the untransformed Cartesian mapping, where every mapped
+        axis is already a Euclidean length), but for the angular axis the
+        true gradient is ~freq/r. As r -> 0 that blows up while the formula
+        keeps dividing by the constant freq, so the reported "distance"
+        becomes a large overestimate close to the axis/center — the sphere
+        tracer overshoots and steps clean through lattice walls there,
+        rendering the core as falsely solid regardless of thickness (see
+        Examples/Basic/example_lattices.py Row 4's cylindrical/polar Gyroid).
+        Scaling the divisor by max(1, 1/r) keeps the estimate conservative
+        (never overshoots) at the cost of smaller/slower steps very close to
+        the axis; it does not move the zero-level surface itself.
+        """
+        safety = 1.0
+        if c_type == 1 or c_type == 2:
+            r = p_mapped.x
+            safety = ti.max(1.0, 1.0 / ti.max(r, 1e-3))
+        return safety
+
+    @ti.func
     def _lattice_blend(self, val: ti.f32, thickness: ti.f32,
                        l_type: ti.f32, type_blend: ti.f32) -> ti.f32:
         """Apply skeletal/sheet blending for TPMS lattice types."""
@@ -2943,31 +3255,34 @@ class Scene:
     def _sdf_gyroid(self, p_local: ti.math.vec3, params: ti.math.vec4,
                     thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
+        safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         val  = ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / freq
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
 
     @ti.func
     def _sdf_schwarzp(self, p_local: ti.math.vec3, params: ti.math.vec4,
                       thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
+        safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         val  = ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / freq
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
 
     @ti.func
     def _sdf_schwarzd(self, p_local: ti.math.vec3, params: ti.math.vec4,
                       thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
+        safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         val  = (ti.sin(sp.x) * ti.sin(sp.y) * ti.sin(sp.z)
                 + ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z)
                 + ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z)
                 + ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z))
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / freq
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
 
     @ti.func
     def _sdf_gridlattice(self, p_local: ti.math.vec3, params: ti.math.vec4,
@@ -2992,6 +3307,7 @@ class Scene:
     def _sdf_lidinoid(self, p_local: ti.math.vec3, params: ti.math.vec4,
                       thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
+        safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
@@ -3000,48 +3316,52 @@ class Scene:
         c2y = ti.cos(2.0 * sp.y)
         c2z = ti.cos(2.0 * sp.z)
         val = 0.5 * (sx*cy*cz + cx*sy*cz + cx*cy*sz) - 0.5 * (c2x*c2y + c2y*c2z + c2z*c2x)
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / freq
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
 
     @ti.func
     def _sdf_neovius(self, p_local: ti.math.vec3, params: ti.math.vec4,
                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
+        safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
         val = 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
-        return 0.25 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / freq
+        return 0.25 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
 
     @ti.func
     def _sdf_fischerkoch(self, p_local: ti.math.vec3, params: ti.math.vec4,
                          thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
         # Fischer–Koch S surface. params: [period, thickness, lattice_type, coord_type]
         p_local = self._apply_coord_transform(p_local, int(params.w))
+        safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         sx, sy, sz   = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
         cx, cy, cz   = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
         c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
         val = c2x*sy*cz + cx*c2y*sz + sx*cy*c2z
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / freq
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
 
     @ti.func
     def _sdf_splitp(self, p_local: ti.math.vec3, params: ti.math.vec4,
                     thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
         # Split-P surface. params: [period, thickness, lattice_type, coord_type]
         p_local = self._apply_coord_transform(p_local, int(params.w))
+        safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         val = (ti.cos(sp.x + sp.y) + ti.cos(sp.x - sp.y) +
                ti.cos(sp.y + sp.z) + ti.cos(sp.y - sp.z) +
                ti.cos(sp.z + sp.x) + ti.cos(sp.z - sp.x))
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / freq
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
 
     @ti.func
     def _sdf_gyroidshell(self, p_local: ti.math.vec3, params: ti.math.vec4,
                          thickness_mult: ti.f32) -> ti.f32:
         # Gyroid-Shell: symmetric two-sided membrane. params: [period, thickness, 0, coord_type]
         p_local = self._apply_coord_transform(p_local, int(params.w))
+        safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         val  = (ti.sin(sp.x) * ti.cos(sp.y) +
@@ -3049,7 +3369,7 @@ class Scene:
                 ti.sin(sp.z) * ti.cos(sp.x))
         half_t = params.y * thickness_mult * 0.5
         d = ti.abs(val) - half_t
-        return 0.5 * d / freq
+        return 0.5 * d / (freq * safety)
 
     @ti.func
     def _sdf_pipe(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
@@ -3374,9 +3694,15 @@ class Scene:
         # tracer can take larger steps through sub-pixel lattice channels.
         # The convention d_total == 0 disables LOD (baking, secondary rays).
         period_lod = params.x
-        if self.lod_enabled[None] and d_total > 0.0:
-            ramp = ti.max(d_total - self.lod_near[None], 0.0) / ti.max(self.lod_far[None], 1e-4)
-            period_lod = params.x * (1.0 + self.lod_factor[None] * ramp)
+        # Issue #41: single vec4 load (enabled, near, far, factor) instead of
+        # four separate scalar `[None]` reads -- this func is called at every
+        # BVH leaf on every march step. `lod.x` compared against 0.5 stands
+        # in for the old i32 `lod_enabled[None]` truthiness check (values are
+        # only ever written as exactly 0.0 or 1.0, see _Vec4ComponentProxy).
+        lod = self.lod_uniform[None]
+        if lod.x > 0.5 and d_total > 0.0:
+            ramp = ti.max(d_total - lod.y, 0.0) / ti.max(lod.z, 1e-4)
+            period_lod = params.x * (1.0 + lod.w * ramp)
         # lod_params has the coarsened period in .x; .y/.z/.w unchanged.
         lod_params = ti.Vector([period_lod, params.y, params.z, params.w])
 
@@ -3696,7 +4022,7 @@ class Scene:
                     # Leaf node: evaluate this object's full SDF
                     obj = self.obj_buffer[node.obj_id]
                     if show_refs or obj.is_ref == 0:
-                        d = self.get_object_sdf(node.obj_id, p, d_total)
+                        d = self._eval_obj_sdf(obj, p, d_total)
                         if d < min_dist:
                             min_dist = d
                             target_id = node.obj_id
@@ -3871,11 +4197,17 @@ class Scene:
         # saves noticeable latency inside the max_steps=128–200 sphere-trace loop.
         has_analytic = self.has_analytic_layer[None]
         use_grid     = self.use_sdf_cache[None]
+        jitter       = self.taa_jitter[None]
+
+        # Issue #41: scene_mn/scene_mx and taa_jitter were being recomputed /
+        # re-read once per pixel even though neither changes within a frame
+        # (mirrors the same hoist already done in render_raytrace_sample —
+        # see its prologue comment above `scene_mn, scene_mx = ...` there).
+        scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
 
         for i, j in self.vis_id:
             # Skip pixels based on stride
             if (i % pixel_stride == 0) and (j % pixel_stride == 0):
-                jitter = self.taa_jitter[None]
                 uv = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1] + jitter[0],
                                  (j - 0.5 * self.res[1]) / self.res[1] + jitter[1]])
                 ro = cam_pos
@@ -3893,7 +4225,6 @@ class Scene:
                 elif quality == 2:
                     max_steps = 200
 
-                scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
                 t_enter, t_exit = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
 
                 d_total = ti.max(0.0, t_enter)
@@ -4122,15 +4453,26 @@ class Scene:
 
     @ti.func
     def calc_hard_shadow_q0(self, ro: ti.math.vec3, rd: ti.math.vec3,
-                            t_min: ti.f32, t_max: ti.f32, show_refs: ti.i32) -> ti.f32:
-        """Binary hard shadow test used by the full path tracer's direct-lighting term. 12 steps — cheap but clear."""
+                            t_min: ti.f32, t_max: ti.f32, show_refs: ti.i32,
+                            has_analytic: ti.i32, use_grid: ti.i32) -> ti.f32:
+        """Binary hard shadow test used by the full path tracer's direct-lighting term. 12 steps — cheap but clear.
+
+        has_analytic/use_grid are hoisted by the caller (render_raytrace_sample
+        already holds them in registers) rather than re-read from the field
+        on every one of the 12 steps. Mirrors the fallback used by
+        render_visibility / _trace_primary_hit / _ray_cast_kernel: only sample
+        the grid when it has actually been baked (use_grid == 1); fall back to
+        / supplement with the analytic BVH query otherwise.
+        """
         result = 1.0
         t = t_min
         for i in range(12):
             if t >= t_max: break
             p_shadow = ro + rd * t
-            d = self.sample_sdf_grid(p_shadow)
-            if self.has_analytic_layer[None]:
+            d = 1e10
+            if use_grid == 1:
+                d = self.sample_sdf_grid(p_shadow)
+            if has_analytic == 1 or use_grid == 0:
                 d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs, 0.0)
                 d = ti.min(d, d_a)
             if d < 0.001:
@@ -4394,11 +4736,11 @@ class Scene:
                         shadow = 1.0
                         if self.lights[l_idx].type == 1:
                             l_dir  = self.lights[l_idx].pos.normalized()
-                            shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, 50.0, show_refs)
+                            shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, 50.0, show_refs, has_analytic, use_grid)
                         else:
                             l_dir  = (self.lights[l_idx].pos - p).normalized()
                             l_dist = (self.lights[l_idx].pos - p).norm()
-                            shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, l_dist, show_refs)
+                            shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, l_dist, show_refs, has_analytic, use_grid)
                         n_dot_l  = ti.max(n.dot(l_dir), 0.0)
                         radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
                         if self.lights[l_idx].type == 0:

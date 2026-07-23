@@ -84,9 +84,35 @@ class Lattice(GeometryObject):
         return 0.0
 
     @ti.func
+    def _coord_safety_factor(self, p_mapped: ti.math.vec3) -> ti.f32:
+        """Conservative distance-scale correction near a cylindrical/polar origin.
+
+        apply_coords() maps (x,y,z) -> (r, theta, ...); theta is an angle, so
+        a fixed change in theta corresponds to a *physical* (Cartesian) arc
+        length of only r*dtheta. The plain SDF below assumes the level-set's
+        Cartesian gradient magnitude is ~freq (true for the Cartesian
+        mapping, where every mapped axis is already a Euclidean length), but
+        for the angular axis the true gradient is ~freq/r. As r -> 0 that
+        blows up while the formula keeps dividing by the constant freq, so
+        the reported "distance" becomes a large overestimate close to the
+        axis/center — the sphere tracer overshoots and steps clean through
+        lattice walls there, rendering the core as falsely solid regardless
+        of thickness (see Examples/Basic/example_lattices.py Row 4).
+        Scaling the divisor by max(1, 1/r) keeps the estimate conservative
+        (never overshoots) at the cost of smaller/slower steps very close to
+        the axis; it does not move the zero-level surface itself.
+        """
+        safety = 1.0
+        if self.coord_type == 1 or self.coord_type == 2:
+            r = p_mapped.x
+            safety = ti.max(1.0, 1.0 / ti.max(r, 1e-3))
+        return safety
+
+    @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
         p_local = self.to_local(p, self.center, self.orientation)
         p_mapped = self.apply_coords(p_local)
+        safety = self._coord_safety_factor(p_mapped)
 
         freq = 2.0 * ti.math.pi / self.period
         sp = p_mapped * freq
@@ -98,7 +124,7 @@ class Lattice(GeometryObject):
         else: # Sheet
             d = val - self.thickness
 
-        return self._norm_const * d / freq
+        return self._norm_const * d / (freq * safety)
 
 # Alias for backward compatibility
 Infills = Lattice
@@ -311,6 +337,7 @@ class GyroidShell(Gyroid):
     def SDF(self, p: ti.math.vec3) -> ti.f32:
         p_local = self.to_local(p, self.center, self.orientation)
         p_mapped = self.apply_coords(p_local)
+        safety = self._coord_safety_factor(p_mapped)
 
         freq = 2.0 * ti.math.pi / self.period
         sp   = p_mapped * freq
@@ -320,4 +347,4 @@ class GyroidShell(Gyroid):
         half_t = self.thickness * 0.5
         d = ti.abs(val) - half_t
 
-        return self._norm_const * d / freq
+        return self._norm_const * d / (freq * safety)

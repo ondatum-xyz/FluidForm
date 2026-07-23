@@ -193,6 +193,12 @@ SUITES: list[dict] = [
         "desc":    "Phase 16 NEE/MIS: nee_enabled gate, _ggx_pdf/_lambert_pdf/_mis_power_weight wired into RT direct-lighting, zero overhead when disabled",
         "timeout": 30,
     },
+    {
+        "name":    "shadow_grid_fallback",
+        "file":    "test_shadow_grid_fallback.py",
+        "desc":    "Issue #37 regression: calc_hard_shadow_q0 and _ray_cast_kernel fall back to the analytic BVH on all-bakeable (unbaked-grid) scenes instead of silently zeroing shadows / false-hitting at t~=0.005",
+        "timeout": 60,
+    },
 ]
 
 # ---------------------------------------------------------------------------
