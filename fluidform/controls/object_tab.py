@@ -30,4 +30,17 @@ def draw(gui, renderer, state):
                     r.highlight_obj_id[None] = i
 
     if changed:
+        # Issue #38: enable/disable itself doesn't move bounds (is_enabled is
+        # only referenced inside _eval_obj_sdf's per-sample gate, never by
+        # _build_bvh — see SceneRenderer.py), so on paper this looks like
+        # another candidate for a sync_materials()-style cheap path. But it
+        # also has to invalidate the RISC SDF-cache grid: _bake_dense_pass
+        # bakes distances through the same is_enabled-gated evaluation path,
+        # so a stale grid from an earlier offset()/shell()/etc. call would
+        # keep showing a toggled object in its old state unless _grid_dirty
+        # is set (sync_objects_to_gpu sets it unconditionally; a cheap path
+        # would have to remember to as well). Full sync_objects_to_gpu()
+        # already benefits from the Phase 21 bulk-upload rewrite (a single
+        # kernel launch instead of O(N*fields) round-trips), so the toggle
+        # keeps using it rather than risk a stale cached grid.
         r.sync_objects_to_gpu()

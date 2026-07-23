@@ -61,7 +61,9 @@ def draw(gui, renderer, state):
             emissivity  = new_emissivity,
             radiance    = ti.Vector([new_rr, new_rg, new_rb]),
         )
-        r.sync_objects_to_gpu()
-        # _rt_clear() no longer called here: sync_objects_to_gpu sets
-        # _scene_dirty, and render() restarts accumulation gracefully on
+        # Phase 21 (#38): material-only edit — cheap path bulk-uploads just
+        # the material struct fields and skips BVH/grid invalidation (no
+        # bounds changed). _rt_clear() is not called here: sync_materials()
+        # sets _scene_dirty, and render() restarts accumulation gracefully on
         # the next frame (Phase 8 RT dynamic scene support).
+        r.sync_materials()

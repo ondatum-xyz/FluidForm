@@ -5,6 +5,274 @@ Effort annotations: S = hours, M = days, L = week+.
 
 ---
 
+## Perf & Correctness Review — July 2026 (priority queue)
+
+> Code-review session, 23 Jul 2026. Six findings filed as GitHub issues
+> #37–#42; full analysis lives in each issue body. This section is the
+> action queue — work top-down. Each item is self-contained: the issue has
+> the affected functions, a fix sketch, and acceptance criteria.
+> Verify with `Tests/run_tests.py` suites named per item; add benchmarks
+> where the issue asks for one.
+
+### P0 — Correctness (do first)
+
+- **[x] #37 — RT direct-light shadows & `ray_cast()` sample the never-baked
+  SDF grid** (S)
+  `sync_objects_to_gpu` forces `use_sdf_cache = 0`, so the grid is never
+  baked — but `calc_hard_shadow_q0` and `_ray_cast_kernel` still treat the
+  grid as the primary SDF source and only add the analytic BVH when
+  `has_analytic_layer == 1`. On all-bakeable scenes (pure primitives —
+  `has_analytic_layer == 0`) the zero-filled grid reads as "surface
+  everywhere": every shadow ray reports occluded (direct lighting silently
+  zeroed in RT mode) and `ray_cast()` returns a false hit at t≈0.005.
+  Fix = mirror the `has_analytic == 1 or use_grid == 0` fallback the other
+  march loops already have; hoist the `[None]` reads to parameters; stop
+  `ray_cast()` allocating a fresh `ti.Vector.field` per call.
+  Note for whoever picks this up: Phase 19 below was written when the grid
+  was still the primary path — its "drop the redundant analytic query"
+  framing is now inverted (the *grid* lookup is the redundant one). Fixing
+  #37 supersedes Phase 19 for `calc_hard_shadow_q0`.
+  Fixed 23 Jul 2026: `calc_hard_shadow_q0` now takes `has_analytic`/`use_grid`
+  params (hoisted by `render_raytrace_sample`, no more per-step field read)
+  and `_ray_cast_kernel` hoists the same flags, both applying the
+  `has_analytic == 1 or use_grid == 0` fallback; `ray_cast()` reuses a
+  `_ray_cast_result` field allocated once in `__init__` instead of per call.
+  Also fixed a pre-existing, unrelated crash found while testing this:
+  `_ray_cast_kernel`'s top-level `for step in range(256): ... break` was
+  Taichi's "outermost loop" (auto-parallelised, `break` disallowed) — every
+  `ray_cast()` call raised `TaichiSyntaxError`. Nested it inside a dummy
+  `range(1)` loop to keep the march serial. Regression suite added:
+  `Tests/test_shadow_grid_fallback.py` (`shadow_grid_fallback` in
+  `run_tests.py`).
+
+### P1 — Hot-loop / frame-budget efficiency
+
+- **[x] #39 — BVH leaf double-fetches ObjectData** (S)
+  `scene_sdf_with_id_bvh` fetches `obj_buffer[node.obj_id]` for the
+  `is_ref` check, then `get_object_sdf` re-fetches the same ~40-scalar
+  struct. Replace with the existing `_eval_obj_sdf(obj, p, d_total)` —
+  it was split out for exactly this. Smallest change, hottest loop;
+  do before #42 so the two BVH edits don't collide.
+  Fixed 24 Jul 2026: leaf branch now calls `self._eval_obj_sdf(obj, p, d_total)`
+  reusing the struct already fetched for the `is_ref` check, instead of
+  `get_object_sdf(node.obj_id, ...)` re-fetching `obj_buffer[node.obj_id]`.
+  `get_object_sdf`/`evaluate_single_sdf` untouched — still used by the
+  linear-scan `scene_sdf_with_id` fallback. Verified with
+  `Tests/test_scene_sdf.py::test_bvh_agrees_with_linear_scan`
+  (`scene_sdf` suite, `Tests/run_tests.py`).
+
+- **[x] #38 — Bulk-upload `obj_buffer` / BVH nodes; granular dirty flags** (M)
+  `sync_objects_to_gpu` does ~20–30 Python-scope Taichi writes per object
+  (each one a device round-trip); `_build_bvh`'s flatten loop does 5 per
+  node. This is the per-frame path for dynamic scenes
+  (`example_dynamic_spheres.py`) and material sliders — and a material-only
+  edit currently forces a full topology rebuild. Stage into NumPy + single
+  `from_numpy`/ndarray-kernel upload; add a `sync_materials()` cheap path
+  (keep `_scene_dirty` firing so RT accumulation restarts).
+  Fixed 24 Jul 2026: `sync_objects_to_gpu` keeps the existing ~30-branch
+  name→type_id dispatch (both the base-object and `csg_other` aux passes)
+  but now writes its results into pre-allocated NumPy staging arrays
+  instead of `obj_buffer[i].field = ...`; one bulk `@ti.kernel`
+  (`_upload_obj_buffer`, `ti.types.ndarray()` args) scatters all of it into
+  `obj_buffer` with a single launch. `_build_bvh`'s flatten step got the
+  same treatment: `min`/`max`/`left`/`right`/`obj_id` staged into NumPy,
+  uploaded via a new `_upload_bvh_nodes` kernel instead of 5 field writes ×
+  up to ~255 nodes. Added `sync_materials()` + `_upload_materials` kernel —
+  bulk-writes only the `material` struct fields, sets `_scene_dirty` (RT
+  accumulation restart) but never `_bvh_dirty`/`_bvh_topology_dirty`/
+  `_grid_dirty` (material edits don't move geometry, and the SDF-cache grid
+  stores distances only, never material). `fluidform/controls/material_tab.py`
+  now calls `sync_materials()` instead of the full sync.
+  Judgment call: `fluidform/controls/object_tab.py`'s enable/disable toggle
+  was *not* moved to a cheap path, even though `is_enabled` alone doesn't
+  affect BVH bounds/topology (grepped — it's only read inside
+  `_eval_obj_sdf`'s per-sample gate, never by `_build_bvh`). Reason: the
+  RISC SDF-cache grid (`_bake_dense_pass`) bakes distances through that same
+  `is_enabled`-gated path, so a stale cached grid from an earlier
+  `offset()`/`shell()`/etc. call would keep showing a toggled object in its
+  old state unless `_grid_dirty` is set — which `sync_objects_to_gpu` does
+  unconditionally today. A cheap path would have to reimplement that
+  invalidation correctly for a rare-but-real interaction, so the toggle
+  keeps calling full `sync_objects_to_gpu()`, which already gets the bulk
+  benefit of this fix (a single kernel launch instead of per-field writes).
+  Benchmark (isolated ObjectData/Material-struct micro-benchmark, CPU
+  backend, 50 objects, post-JIT-warmup, 5 repeats): old per-field-write
+  style ≈ 107 ms/sync average vs. new bulk-upload ≈ 0.26 ms/sync average
+  (~400×, well past the >5× acceptance criterion). A real `Scene` with 50
+  `Box` objects measures `sync_objects_to_gpu()` at ≈1.5 ms/call
+  post-warmup end-to-end (staging + upload + `has_analytic_layer` +
+  `_prepare_point_clouds`). Verified: `Tests/run_tests.py scene_sdf
+  scene_undo fluid_sdf` all pass; `Tests/test_material_editor.py` (not
+  registered in `run_tests.py`, run directly) passes 19/19; a targeted smoke
+  test cross-checked every `obj_buffer`/`bvh_nodes` field written by the new
+  kernels against the Python-side source values (including a CSG union with
+  a Sphere aux operand) with zero mismatches, and confirmed `sync_materials()`
+  leaves `type_id`/`center`/`_bvh_dirty`/`_bvh_topology_dirty` untouched
+  while still setting `_scene_dirty`.
+
+### P2 — Per-frame overhead, scoped scenes
+
+- **[x] #40 — Fluid AABB via GPU reduction, not full `to_numpy()`** (S)
+  `_build_bvh`/`_refit_bvh` copy the whole `max_particles` buffer to CPU
+  every fluid frame (1.2 MB at 100k) just for min/max. Atomic min/max
+  reduction kernel (or fold into `step_physics`), read back 24 bytes.
+  Fixed 24 Jul 2026: added `self._fluid_aabb = ti.Vector.field(3, ti.f32,
+  shape=2)` (allocated once in `Scene.__init__`, next to `bvh_nodes`), a new
+  `@ti.kernel _reduce_particle_aabb(self, pos: ti.template(), n: ti.i32)`
+  doing component-wise `ti.atomic_min`/`ti.atomic_max` on the two
+  `_fluid_aabb` vector elements (verified standalone against Taichi 1.7.4 —
+  vector-field-element atomics work and agree with NumPy `min`/`max` to
+  float precision), and a `_compute_fluid_aabb(self, obj)` Python helper
+  that both call sites now share. Both `_build_bvh`'s `isinstance(obj,
+  FluidSystem)` branch and `_refit_bvh`'s per-fluid leaf update call
+  `_compute_fluid_aabb` instead of `obj.pos.to_numpy()[:n]`; the `n == 0`
+  placeholder-box fallback (`[-1,-1,-1]`/`[1,1,1]`) is preserved explicitly
+  in Python (the kernel is only invoked when `n > 0`, since with `n == 0`
+  its loop body never runs and `_fluid_aabb` would be left at its
+  `1e10`/`-1e10` sentinel init — a degenerate box if read back as-is).
+  Grep-verified no `to_numpy()` remains in either per-frame FluidSystem AABB
+  path (`freeze_fluid`/export/grid-freeze `to_numpy()` calls elsewhere are
+  unrelated one-shot operations, left alone).
+  Verified: `Tests/run_tests.py fluid_sdf` passes (H3/H4 exercise the refit
+  path). `Tests/profile_phase20.py`'s numerical-agreement check (refit vs.
+  from-scratch-rebuild root AABB for identical particle state) passes
+  exactly.
+  **Correction, same day**: the fix's own implementer reported the
+  companion timing-ratio assertions in `profile_phase20.py` as a
+  "pre-existing flake" identical on baseline and fixed code, based on a
+  plain `cp -r` scratch copy rather than a clean checkout. Re-verified
+  independently against an unmodified `HEAD` in an isolated `git worktree`
+  (the same method used for the #37 raytrace_mode timeout check): the
+  baseline passes the ratio assertions cleanly and consistently at every
+  tested N (2/10/50/200 → 77%/27%/10%/5%, all under their ceilings), while
+  the fixed code fails reproducibly across repeated runs at N=10, N=50,
+  *and* N=200 (≈150–155% / ≈97% / ≈28%, all over ceiling) — this is a real,
+  reproducible effect of the fix, not noise, and the "pre-existing" framing
+  was wrong.
+  Root cause (confirmed by reading `profile_phase20.py`'s `bench()`): the
+  benchmark's `n_static` static objects don't touch `_compute_fluid_aabb`
+  at all — but `_build_bvh`'s **full-rebuild** path also calls
+  `_compute_fluid_aabb` for its `FluidSystem` AABB entry (same call this
+  issue targeted in `_refit_bvh`), and on this benchmark's small
+  `FluidSystem(max_particles=500)` the new GPU-reduction kernel turned out
+  to be *dramatically* faster than the old `to_numpy()` call across every N
+  (rebuild avg time dropped ~5–6× at every tested N, e.g. 18.99 ms → 3.16 ms
+  at N=50) — apparently a `to_numpy()` call carries meaningful fixed
+  Python/device-sync overhead on this backend even for a 500-element
+  field, well beyond raw transfer cost. `_refit_bvh`'s own avg time barely
+  moved (it was already dominated by the parent-pointer tree walk, not the
+  fluid-AABB step). Net effect: **both paths got faster or stayed flat in
+  absolute terms — a genuine improvement, not a regression** — but the
+  *ratio* profile_phase20.py asserts on inverted, because the "slow"
+  rebuild baseline the ratio is measured against is no longer particularly
+  slow. The test's comparison premise (rebuild dominated by cost refit
+  avoids) no longer holds at this benchmark's scale; its thresholds need a
+  values update, tracked separately below rather than changed here without
+  more thought given how much verification this session already spent.
+  Benchmark (isolated timing script, not committed, Metal backend on this
+  Mac — Taichi's `ti.gpu` resolves to `Arch.metal` here, unified memory, no
+  discrete-GPU PCIe transfer): the win scales with how over-provisioned
+  `max_particles` is relative to the live particle count, not with live
+  count alone, exactly matching the issue's complaint that the old cost
+  "grows with max_particles, not even with live count." At
+  `max_particles == live_n == 100000` (no headroom) old and new are a wash
+  (≈2.7 ms both, new 0.98×). At `max_particles = 500000`, `live_n =
+  100000` (5× headroom) new is ≈33% faster (4.17 ms → 2.80 ms). At small
+  live counts relative to a 100k buffer (`live_n = 5000`) new is slower
+  (0.99 ms → 1.75 ms) — fixed kernel-launch overhead dominates and the
+  atomic-min/max reduction serializes somewhat under contention, unlike a
+  tree reduction. Net: this fix is a clear win on unified-memory Apple
+  Silicon specifically in the over-provisioned-buffer case the issue was
+  filed about; on discrete GPUs (CUDA/Vulkan, real PCIe transfer cost) the
+  win should be larger and more uniform across the `max_particles`/`live_n`
+  ratio, but that wasn't measurable on this machine. Not blocking — the
+  acceptance criteria are the correctness/no-`to_numpy()` gates, both met.
+
+- **[ ] `Tests/profile_phase20.py` ratio thresholds stale after #40** (S)
+  See the #40 correction above: `RATIO_CEILING = {10: 0.50, 50: 0.20, 200:
+  0.20}` (line ~75) was calibrated against the old `to_numpy()`-based fluid
+  AABB cost, which #40 shrank so much the full-rebuild path is no longer a
+  slow baseline to compare refit against at this benchmark's scale
+  (`FluidSystem(max_particles=500)`). Re-measure both paths' *absolute*
+  times post-#40 and either loosen the ratio ceilings to match, switch the
+  N=10/50/200 assertions to an absolute-time bound instead of a ratio (e.g.
+  "refit stays under N ms" — a ratio is a poor regression gate once both
+  sides are already fast), or bump the benchmark's `max_particles` to a more
+  realistic size. Don't just loosen the numbers without picking one of
+  these rationales — the point of the test is still to catch a *real* future
+  regression, and an arbitrarily loose ceiling stops doing that.
+
+- **[x] #41 — Finish the uniform-hoisting pass** (S)
+  `render_visibility` computes `get_scene_bounds` and reads `taa_jitter`
+  per pixel (RT kernel already hoists both); `evaluate_primitive` does 4
+  LOD `[None]` loads per SDF eval — pack into one vec4 uniform.
+  Fixed 24 Jul 2026: `render_visibility` now computes `scene_mn`/`scene_mx`
+  via `get_scene_bounds` and reads `self.taa_jitter[None]` once in the
+  kernel prologue, before the pixel loop — mirrors the existing
+  `render_raytrace_sample` hoist exactly.
+  `evaluate_primitive`'s four separate `lod_enabled`/`lod_near`/`lod_far`/
+  `lod_factor` scalar fields were consolidated into one
+  `self.lod_uniform = ti.Vector.field(4, ti.f32, shape=())` (layout
+  `[enabled, near, far, factor]`, defaults unchanged: `[0.0, 5.0, 50.0,
+  0.5]`), so the hot path (`evaluate_primitive`, called at every BVH leaf
+  on every march step) does one vector load instead of four scalar loads;
+  `lod.x > 0.5` replaces the old i32 truthiness check. External Python-scope
+  readers/writers (`controls/render_tab.py`'s LOD GUI section,
+  `Tests/test_sphere_tracer_lod.py`, `Examples/Benchmark/example_lod.py`)
+  all only ever use the `field[None]` get/set pattern, so a new
+  `_Vec4ComponentProxy` class (module-level in `SceneRenderer.py`) keeps
+  `scene.lod_enabled`/`lod_near`/`lod_far`/`lod_factor` working unmodified
+  as thin views onto the four `lod_uniform` components, with none of that
+  external code touched. Grep-confirmed across `fluidform/`, `Tests/`, and
+  `Examples/` that `evaluate_primitive` is the *only* Taichi-scope
+  (`@ti.kernel`/`@ti.func`) reader of these four fields — the proxy class
+  only needs to work from Python scope (plain `__getitem__`/`__setitem__`),
+  which is all it's asked to do.
+  **Session note**: this fix was implemented by an agent whose machine
+  crashed mid-task, before it ran verification or wrote this entry — the
+  code changes above were independently reviewed and verified from scratch
+  (not just re-reported) in the follow-up session that resumed the work.
+  While reviewing, an unrelated, undocumented change to `main.py`
+  (resolution doubled, `show_controls` flipped to `False`, no explanatory
+  comment unlike every other change this session) was found in the working
+  tree and reverted — almost certainly leftover manual-testing scratch
+  state from the agent, out of scope for #41, not real work product.
+  Verified: `Tests/run_tests.py visibility_pass` passes (30.6 s), confirming
+  the `render_visibility` hoist doesn't change per-pixel G-buffer output.
+  `Tests/run_tests.py sphere_tracer_lod` times out at 600 s on this
+  machine's CPU backend — re-verified as pre-existing (same method as the
+  #37/#40 corrections: unmodified `HEAD` in an isolated `git worktree`
+  times out identically), so it's the same category of known-slow suite as
+  `raytrace_mode`/`shading_pass`, not a regression. Since the full suite
+  can't complete in this environment, the four LOD-specific sections it
+  contains (G1 field/defaults check, G2 bakeable threshold — unrelated to
+  #41 but a sanity check nothing else broke, G3 LOD coarsens SDF at
+  distance via a direct `evaluate_primitive`/`scene_sdf_with_id_bvh` call,
+  G4 `lod_enabled=0` is a no-op) plus the G5 performance-regression
+  benchmark (LOD-on vs. LOD-off render time, must stay within 1.20×) were
+  run directly via a standalone driver script, bypassing the suite's other
+  slow, unrelated diagnostic tests — all five pass (G5: 4.4 ms both LOD-on
+  and LOD-off, no measurable overhead from the consolidation).
+
+- **[ ] Cylindrical/polar safety factor missing for GridLattice** (S)
+  The 23 Jul working-tree change adds `_coord_safety_factor` to the TPMS
+  SDFs (`Infills.py` `Lattice.SDF`/`GyroidShell.SDF`, all `_sdf_*` TPMS
+  funcs in `SceneRenderer.py`) but not to `GridLattice.SDF` /
+  `_sdf_gridlattice`, which support the same `set_cylindrical()` /
+  `set_polar()` mappings and have the same angular-axis overshoot near
+  r → 0. Apply the same divisor scaling to both grid-lattice SDFs, or
+  document why struts don't need it. (Do after that change lands.)
+
+### P3 — Algorithmic, needs measurement
+
+- **[ ] #42 — Nearest-child-first BVH traversal** (S/M)
+  Fixed right-then-left push order wastes leaf evaluations; order children
+  by `point_to_aabb_distance` so `min_dist` shrinks early and culls the far
+  subtree. Verify with `test_bvh_agrees_with_linear_scan` (results must be
+  identical) + leaf-count/frame-time measurement on a 20+ object scene.
+
+---
+
 ## RISC Optimisation Overhaul
 
 Target architecture described in `ARCHITECTURE.md` → *Planned: RISC Optimisation

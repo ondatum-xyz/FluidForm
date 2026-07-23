@@ -48,18 +48,23 @@ def _box_at(x, z):
     return c, Box(center=c, bounds=BOX_BOUNDS)
 
 # ── Row 1 — Skeletal core TPMS (thickened struts) ───────────────────────────
+# thickness must stay well under each surface's level-set amplitude or the
+# "skeletal" |val| - thickness carve never goes positive and the box renders
+# as fully solid. Amplitudes: Gyroid max|val|=1.5, SchwarzD max|val|=sqrt(2)
+# ~=1.414, SchwarzP max|val|=3.0 — the old thickness=1.5 met or exceeded the
+# first two (100% solid fill) and left SchwarzP at ~76% solid.
 c, container = _box_at(-30.0, -30.0)
-gyroid_skel = Gyroid(period=10.0, thickness=1.5, center=c, lattice_type='skeletal')
+gyroid_skel = Gyroid(period=10.0, thickness=0.6, center=c, lattice_type='skeletal')
 row1_gyroid = container.intersection(gyroid_skel)
 row1_gyroid.material = mat_lib.copper
 
 c, container = _box_at(-10.0, -30.0)
-schwarz_p_skel = SchwarzP(period=10.0, thickness=1.5, center=c, lattice_type='skeletal')
+schwarz_p_skel = SchwarzP(period=10.0, thickness=0.7, center=c, lattice_type='skeletal')
 row1_schwarz_p = container.intersection(schwarz_p_skel)
 row1_schwarz_p.material = mat_lib.stainless_steel
 
 c, container = _box_at(10.0, -30.0)
-schwarz_d_skel = SchwarzD(period=10.0, thickness=1.5, center=c, lattice_type='skeletal')
+schwarz_d_skel = SchwarzD(period=10.0, thickness=0.5, center=c, lattice_type='skeletal')
 row1_schwarz_d = container.intersection(schwarz_d_skel)
 row1_schwarz_d.material = mat_lib.gold
 
@@ -109,7 +114,7 @@ row3_sphere_gyroid.material = mat_lib.cyan_glass
 c = ti.Vector([10.0, Y, 10.0])
 torus_container = Torus(center=c, tx=5.5, ty=2.0)
 row3_torus_gyroid = torus_container.intersection(
-    Gyroid(period=5.0, thickness=0.8, center=c, lattice_type='skeletal')
+    Gyroid(period=5.0, thickness=0.5, center=c, lattice_type='skeletal')
 )
 row3_torus_gyroid.material = mat_lib.copper
 
@@ -117,7 +122,7 @@ row3_torus_gyroid.material = mat_lib.copper
 c = ti.Vector([30.0, Y, 10.0])
 pipe_container = Pipe(center=c, height=12.0, radius=5.0, thickness=3.0)
 row3_pipe_gyroid = pipe_container.intersection(
-    Gyroid(period=5.0, thickness=0.8, center=c, lattice_type='skeletal')
+    Gyroid(period=5.0, thickness=0.5, center=c, lattice_type='skeletal')
 )
 row3_pipe_gyroid.material = mat_lib.gold
 
@@ -126,7 +131,7 @@ row3_pipe_gyroid.material = mat_lib.gold
 # Cylindrical Gyroid — Gyroid axes mapped to (radius, angle, height)
 c = ti.Vector([-30.0, Y, 30.0])
 cyl_container_1 = Cylinder(center=c, radius=7.0, height=14.0)
-cyl_gyroid = Gyroid(period=4.0, thickness=1.0, center=c).set_cylindrical()
+cyl_gyroid = Gyroid(period=4.0, thickness=0.5, center=c).set_cylindrical()
 row4_cyl_gyroid = cyl_container_1.intersection(cyl_gyroid)
 row4_cyl_gyroid.material = mat_lib.orange_glass
 
@@ -140,7 +145,7 @@ row4_cyl_shell.material = mat_lib.platinum
 # Polar Gyroid — Gyroid in spherical coordinates (onion-like concentric shells)
 c = ti.Vector([10.0, Y, 30.0])
 polar_sphere = Sphere(center=c, radius=7.0)
-polar_gyroid = Gyroid(period=3.0, thickness=1.0, center=c).set_polar()
+polar_gyroid = Gyroid(period=3.0, thickness=0.5, center=c).set_polar()
 row4_polar_gyroid = polar_sphere.intersection(polar_gyroid)
 row4_polar_gyroid.material = mat_lib.yellow_glass
 
