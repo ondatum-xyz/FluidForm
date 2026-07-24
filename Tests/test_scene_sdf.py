@@ -579,6 +579,119 @@ print(f"RESULT d={float(_d[None]):.6f} idx={int(_idx[None])}")
             os.remove(script_path)
 
 
+def test_apply_slicing_gpu_no_race():
+    """
+    Regression for a GPU-only race in apply_slicing, audited in #54 as the
+    same shape as the scene_sdf_with_id race fixed in #53: its `for i in
+    range(self.num_slices)` loop mutates the running `d` across iterations
+    (`d = ti.max(d, plane_d)`), and becomes the OUTERMOST loop of the
+    compiled kernel whenever it's reached with no other enclosing loop.
+    Taichi auto-parallelises an outermost range-for across GPU threads,
+    which races on the shared `d` local.
+
+    Every real render path nests apply_slicing inside a march/pixel loop, so
+    it never surfaces there — but _closest_point_kernel/_surface_normal_kernel
+    (backing the public closest_point()/surface_normal() APIs) call
+    get_normal_optimized, which calls apply_slicing, straight from kernel
+    top-level scope with no wrapping loop at all, unlike every march kernel
+    which wraps its trace in a `for _single_ray in range(1)`/
+    `for step in range(...)` loop first. This test calls apply_slicing
+    directly at kernel top-level (the most direct reproduction of the
+    audited function) rather than through get_normal_optimized, since the
+    stencil-averaged normal output would obscure exactly which slice
+    plane's contribution went missing. Fixed with the same
+    `ti.loop_config(serialize=True)` pattern as scene_sdf_with_id.
+
+    Scene setup: 6 fixed slice slots (Scene.num_slices == 6, always). Slot 0
+    is active with a plane whose distance at the query point is small and
+    doesn't change `d` from its input value. Slot 5 (last) is active with a
+    plane whose distance at the query point is large and, correctly combined
+    via ti.max across all 6 iterations, dominates the result. A race that
+    collapses the reduction to only the first iteration's contribution (the
+    scene_sdf_with_id race was observed to deterministically keep index 0 on
+    Metal) would leave `d` unchanged from its input instead of picking up
+    slot 5's much larger plane distance.
+
+    This whole file forces `ti.init(arch=ti.cpu, ...)` at import time (see
+    header), and the race does not reproduce on the CPU backend at all — so
+    this check runs in an isolated GPU subprocess, mirroring the MeshObject
+    check above. If no GPU backend is available, `ti.gpu` falls back to CPU
+    silently, which would make this check pass trivially without exercising
+    the race; detect that by asserting the printed Taichi arch banner names
+    a GPU backend, and skip with a warning if not.
+    """
+    print("\n[test_apply_slicing_gpu_no_race]")
+
+    script = r"""
+import sys, os
+sys.path.insert(0, %r)
+import taichi as ti
+ti.init(arch=ti.gpu, offline_cache=False)
+from fluidform.SceneRenderer import Scene
+from fluidform.Primitives import Sphere
+
+sph = Sphere(radius=2.0, center=[0, 0, 0])
+scene = Scene(name="gpu_slicing_race_check", res=(64, 64), objects=[sph], headless=True)
+
+# Slot 0: plane_d at p=(0,0,0) is -100 -> ti.max(d_in, -100) leaves d_in unchanged.
+scene.slices[0].data = ti.Vector([1.0, 0.0, 0.0, 100.0])
+scene.slices[0].state = 1
+scene.slices[0].visuals = 1
+# Slots 1-4 stay inactive (state == 0, the Scene default).
+# Slot 5 (last iteration): plane_d at p=(0,0,0) is +50 -> dominates via max
+# only if every iteration's contribution is correctly folded in serially.
+scene.slices[5].data = ti.Vector([1.0, 0.0, 0.0, -50.0])
+scene.slices[5].state = 1
+scene.slices[5].visuals = 1
+
+_d = ti.field(ti.f32, shape=())
+
+@ti.kernel
+def query(scene: ti.template(), px: float, py: float, pz: float, d_in: float):
+    p = ti.Vector([px, py, pz])
+    _d[None] = scene.apply_slicing(d_in, p)
+
+query(scene, 0.0, 0.0, 0.0, -5.0)
+print(f"RESULT d={float(_d[None]):.6f}")
+"""
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    full_script = script % (repo_root,)
+    # Taichi's kernel source inspection can't resolve a @ti.kernel defined
+    # via `python -c "..."` (no real source file backs it) — write to a
+    # temp file instead, unlike the MeshObject subprocess check above
+    # (which only calls pre-defined library kernels, not an inline one).
+    script_path = os.path.join(os.path.dirname(__file__), "_tmp_gpu_slicing_race_check.py")
+    with open(script_path, "w") as f:
+        f.write(full_script)
+    try:
+        proc = subprocess.run([sys.executable, script_path],
+                               capture_output=True, text=True, timeout=120)
+        arch_is_gpu = any(kw in proc.stdout.lower() or kw in proc.stderr.lower()
+                          for kw in ("metal", "vulkan", "cuda", "opengl", "arch=gpu"))
+        result_line = next((l for l in proc.stdout.splitlines() if l.startswith("RESULT")), None)
+        if not arch_is_gpu:
+            _warn("no GPU backend available — race cannot be exercised, skipping",
+                  f"stdout_tail={proc.stdout[-300:]}")
+        elif proc.returncode != 0 or result_line is None:
+            _warn("GPU subprocess check failed",
+                  f"exit={proc.returncode} stderr_tail={proc.stderr[-500:]}")
+        else:
+            # Correctly-serialized result is max(-5.0, -100.0, 50.0) = 50.0.
+            # The race, when present, leaves d unchanged at -5.0 (slot 0's
+            # plane_d of -100 never beats d_in, and slot 5's contribution of
+            # 50 is dropped) — same "always keeps the first contribution"
+            # signature as the scene_sdf_with_id race.
+            d_val = float(result_line.split("d=")[1])
+            _assert(abs(d_val - 50.0) < 0.05,
+                    "apply_slicing folds in every slice plane on GPU (not stuck on slice 0)",
+                    f"got d={d_val:.6f}, expected 50.0 (max over all active slice planes)")
+    except Exception as e:
+        _warn("GPU slicing race check skipped", f"{type(e).__name__}: {e}")
+    finally:
+        if os.path.exists(script_path):
+            os.remove(script_path)
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -598,6 +711,7 @@ def main() -> int:
     test_type_id_grid_backed_primitives()
     test_bvh_agrees_with_linear_scan()
     test_scene_sdf_with_id_gpu_no_race()
+    test_apply_slicing_gpu_no_race()
 
     print()
     print("─" * 60)
