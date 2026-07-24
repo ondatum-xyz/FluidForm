@@ -265,11 +265,46 @@ Effort annotations: S = hours, M = days, L = week+.
 
 ### P3 — Algorithmic, needs measurement
 
-- **[ ] #42 — Nearest-child-first BVH traversal** (S/M)
+- **[x] #42 — Nearest-child-first BVH traversal** (S/M)
   Fixed right-then-left push order wastes leaf evaluations; order children
   by `point_to_aabb_distance` so `min_dist` shrinks early and culls the far
   subtree. Verify with `test_bvh_agrees_with_linear_scan` (results must be
   identical) + leaf-count/frame-time measurement on a 20+ object scene.
+  Fixed 24 Jul 2026: `scene_sdf_with_id_bvh`'s internal-node branch now
+  computes `point_to_aabb_distance` to both `node.left` and `node.right`
+  (missing `-1` children get a `1e10` sentinel so they never win the "near"
+  comparison), picks `near`/`far` from that, and pushes `far` then `near` so
+  `near` pops first off the LIFO stack — `-1` skip and `stack_ptr < 15`
+  bounds-check semantics are unchanged, only push order and which variable
+  ("near"/"far" vs. "left"/"right") feeds it.
+  Verified: `Tests/test_scene_sdf.py::test_bvh_agrees_with_linear_scan`
+  passes (`scene_sdf` suite in `Tests/run_tests.py`, 0 failures) — traversal
+  order changes cost, not the reported minimum, as expected. Diff read
+  directly (not taken on the implementing subagent's self-report) and
+  confirmed it touches only the internal-node push logic in
+  `scene_sdf_with_id_bvh`; no other traversal (shadows, raymarch, RT) or
+  helper (`get_object_sdf`, `_eval_obj_sdf`, `scene_sdf_with_id`) modified.
+  Perf measured directly (not just asserted) with a standalone benchmark
+  against an isolated `git worktree` at the unmodified `be45e52` baseline:
+  27-object well-separated scatter scene (mixed Sphere/Box, 3×3×3 grid,
+  12-unit spacing), 20,000 random-point `scene_sdf_with_id_bvh` queries per
+  trial, 5 trials each, repeated twice for stability. Baseline ≈1.2–1.3 ms
+  avg per 20k-query batch; fixed ≈0.6–0.7 ms avg — a consistent ~45%
+  reduction, matching the issue's expected-impact reasoning (fewer wasted
+  TPMS/CSG leaf evaluations on the pre-cull-known-far subtree).
+  Full `Tests/run_tests.py` also run on the fixed code: `scene_sdf`,
+  `visibility_pass`, `fluid_sdf`, `scene_undo`, `shadow_grid_fallback` (the
+  #37 regression suite) all pass. 4 suites failed (`ibl`, `nee_mis`,
+  `shading_compile_perf`, `export`) and 5 timed out (`shading_pass`,
+  `raytrace_mode`, `renderer_rt_convergence`, `renderer_mode_switching`,
+  `sphere_tracer_lod`) — all confirmed pre-existing and unrelated by
+  re-running the same suites against the unmodified `be45e52` worktree,
+  where they fail/time out identically (the `ibl`/`nee_mis` failures are
+  stale static source-text assertions checking for exact variable names
+  unrelated to BVH code; the RT-suite timeouts match the already-established
+  "RT compile is slow on this CPU backend" finding from the #37 fix, now
+  additionally confirmed for `renderer_rt_convergence` and
+  `renderer_mode_switching` specifically, which hadn't been checked before).
 
 ---
 

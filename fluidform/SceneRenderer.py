@@ -4027,13 +4027,24 @@ class Scene:
                             min_dist = d
                             target_id = node.obj_id
                 else:
-                    # Internal node: push children for traversal
-                    if node.right != -1 and stack_ptr < 15:
+                    # Internal node: push farther child first so nearer pops first (tighter min_dist sooner)
+                    d_l = 1e10  # sentinel: -1 child must never win the near comparison
+                    if node.left != -1:
+                        d_l = self.point_to_aabb_distance(p, self.bvh_nodes[node.left].min, self.bvh_nodes[node.left].max)
+                    d_r = 1e10
+                    if node.right != -1:
+                        d_r = self.point_to_aabb_distance(p, self.bvh_nodes[node.right].min, self.bvh_nodes[node.right].max)
+
+                    near, far = node.left, node.right
+                    if d_r < d_l:
+                        near, far = node.right, node.left
+
+                    if far != -1 and stack_ptr < 15:
                         stack_ptr += 1
-                        stack[stack_ptr] = node.right
-                    if node.left != -1 and stack_ptr < 15:
+                        stack[stack_ptr] = far
+                    if near != -1 and stack_ptr < 15:
                         stack_ptr += 1
-                        stack[stack_ptr] = node.left
+                        stack[stack_ptr] = near
 
         return min_dist, target_id
 
