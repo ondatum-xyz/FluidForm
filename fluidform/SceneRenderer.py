@@ -3987,7 +3987,21 @@ class Scene:
         # entire 6-iteration loop disappears, removing ~6× plane-eval inlines
         # from every kernel that calls apply_slicing.  Slice state itself is
         # still UI-toggleable at runtime when enabled.
+        #
+        # `ti.loop_config(serialize=True)` is required here for the same
+        # reason as scene_sdf_with_id (#53): this range-for mutates the
+        # running `d` across iterations, and becomes the outermost loop of
+        # the compiled kernel whenever apply_slicing (directly, or via
+        # get_normal_optimized/get_normal_forward_diff) is called with no
+        # enclosing loop. That path is live today: _closest_point_kernel
+        # and _surface_normal_kernel (used by the public closest_point()/
+        # surface_normal() APIs) call get_normal_optimized straight from
+        # kernel top-level scope with no wrapping loop, unlike every render
+        # path which nests it inside a march/pixel loop. On GPU backends
+        # this races the `d` accumulation across slice planes, silently
+        # collapsing multi-plane slicing to a single plane's contribution.
         if ti.static(self.has_slices):
+            ti.loop_config(serialize=True)
             for i in range(self.num_slices):
                 state = self.slices[i].state
                 if state != 0:
