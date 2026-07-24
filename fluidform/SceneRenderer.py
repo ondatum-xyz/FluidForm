@@ -885,7 +885,14 @@ class Scene:
         self.hdri_pixels  = ti.Vector.field(3, dtype=ti.f32,
                                             shape=(self._HDRI_W, self._HDRI_H))
         self.hdri_enabled = ti.field(dtype=ti.i32, shape=())
-        self.hdri_enabled[None] = 1
+        # Off until load_hdri() actually populates hdri_pixels. This defaulted
+        # to 1 for a while (7c8cc9d) with no explanation and no default bake —
+        # get_background()/the ambient IBL terms in every render kernel read
+        # hdri_enabled and, when it's 1, sample hdri_pixels unconditionally
+        # (see sample_hdri()); with no HDRI ever loaded that field is all
+        # zeros, so bg_color and the sky gradient were silently discarded and
+        # replaced with black on every scene that never calls load_hdri().
+        self.hdri_enabled[None] = 0
         self.hdri_exposure = ti.field(dtype=ti.f32, shape=())
         self.hdri_exposure[None] = 1.0
 
