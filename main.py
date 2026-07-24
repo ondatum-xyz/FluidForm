@@ -31,6 +31,10 @@ box_3 = Box(center=ti.Vector([0.0, 25.0, 0.0]), bounds=ti.Vector([12.5, 25.0, 25
 # Define Build Volume (e.g., 100x100x100 (x,y,z) printing area)
 rectangular_chamber = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 100.0], shape='box')
 
+# Camera looking straight down the -Z axis (position and target share x=0, y=50,
+# differing only in z), with Y as up — Camera.up() is hardcoded to (0, 1, 0).
+camera = Camera(pos=(200.0, 100.0, 200.0), target=(0.0, 50.0, 0.0))
+
 box_1.material = mat.red_glass
 box_2.material = mat.cyan_glass
 box_3.material = mat.copper
@@ -48,10 +52,12 @@ box_3 = box_3.subtraction(gyroid_sheet)
 # Initialize our components
 renderer = Scene(name="Implicit Engine",
                  res=(1280, 720),
+                 camera=camera,
                  build_volume=rectangular_chamber,
                  theme="Classic",
-                 show_controls=True,
-                 objects=[box_1, box_2, box_3])
+                 show_controls=False,
+                 objects=[box_1, box_2, box_3],
+                 rt_enabled=True)
 
 # Initialize our components
 renderer.start()
