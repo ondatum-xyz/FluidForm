@@ -493,6 +493,92 @@ def test_bvh_agrees_with_linear_scan():
     _assert(all_agree, "BVH and linear scan agree on all test points")
 
 
+def test_scene_sdf_with_id_gpu_no_race():
+    """
+    Regression for a GPU-only bug: scene_sdf_with_id's `for i in
+    range(self.num_objects[None])` becomes the OUTERMOST loop of the
+    compiled kernel whenever it's called with no other enclosing loop (any
+    direct query — object picking, tooling, this test — unlike every real
+    render path, which always calls it nested inside a march/pixel loop).
+    Taichi auto-parallelises an outermost range-for across GPU threads,
+    which races on the shared `min_dist`/`target_id` locals; on the Metal
+    backend this was observed to deterministically keep object 0 and drop
+    every other object regardless of true distance or object ordering
+    (mixed grid+analytic, or plain analytic-only — not CSG- or
+    grid-dispatch-specific as first suspected). scene_sdf_with_id_bvh's
+    while-loop is never auto-parallelised and was unaffected — the fix
+    is `ti.loop_config(serialize=True)` immediately before the for loop.
+
+    This whole file forces `ti.init(arch=ti.cpu, ...)` at import time (see
+    header), and the race does not reproduce on the CPU backend at all — so
+    this check runs in an isolated GPU subprocess, mirroring the MeshObject
+    check above. If no GPU backend is available, `ti.gpu` falls back to
+    CPU silently, which would make this check pass trivially without
+    actually exercising the race; detect that by asserting the printed
+    Taichi arch banner names a GPU backend, and skip with a warning if not.
+    """
+    print("\n[test_scene_sdf_with_id_gpu_no_race]")
+
+    script = r"""
+import sys, os
+sys.path.insert(0, %r)
+import taichi as ti
+ti.init(arch=ti.gpu, offline_cache=False)
+from fluidform.SceneRenderer import Scene
+from fluidform.Primitives import Sphere
+
+sph_a = Sphere(radius=2.0, center=[-10, 0, 0])
+sph_b = Sphere(radius=2.0, center=[ 10, 0, 0])
+scene = Scene(name="gpu_race_check", res=(64, 64), objects=[sph_a, sph_b], headless=True)
+
+_d = ti.field(ti.f32, shape=())
+_idx = ti.field(ti.i32, shape=())
+
+@ti.kernel
+def query(scene: ti.template(), px: float, py: float, pz: float):
+    p = ti.Vector([px, py, pz])
+    d, idx = scene.scene_sdf_with_id(p, 1, 0.0)
+    _d[None] = d
+    _idx[None] = idx
+
+query(scene, 10.0, 0.0, 0.0)
+print(f"RESULT d={float(_d[None]):.6f} idx={int(_idx[None])}")
+"""
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+    full_script = script % (repo_root,)
+    # Taichi's kernel source inspection can't resolve a @ti.kernel defined
+    # via `python -c "..."` (no real source file backs it) — write to a
+    # temp file instead, unlike the MeshObject subprocess check above
+    # (which only calls pre-defined library kernels, not an inline one).
+    script_path = os.path.join(os.path.dirname(__file__), "_tmp_gpu_race_check.py")
+    with open(script_path, "w") as f:
+        f.write(full_script)
+    try:
+        proc = subprocess.run([sys.executable, script_path],
+                               capture_output=True, text=True, timeout=120)
+        arch_is_gpu = any(kw in proc.stdout.lower() or kw in proc.stderr.lower()
+                          for kw in ("metal", "vulkan", "cuda", "opengl", "arch=gpu"))
+        result_line = next((l for l in proc.stdout.splitlines() if l.startswith("RESULT")), None)
+        if not arch_is_gpu:
+            _warn("no GPU backend available — race cannot be exercised, skipping",
+                  f"stdout_tail={proc.stdout[-300:]}")
+        elif proc.returncode != 0 or result_line is None:
+            _warn("GPU subprocess check failed",
+                  f"exit={proc.returncode} stderr_tail={proc.stderr[-500:]}")
+        else:
+            # Query point (10,0,0) is inside sph_b (id=1, d≈-2) and far
+            # outside sph_a (id=0, d≈18). The race, when present, always
+            # reports id=0's distance regardless of which object truly wins.
+            _assert("idx=1" in result_line,
+                    "scene_sdf_with_id picks the nearer object on GPU (not stuck on object 0)",
+                    result_line)
+    except Exception as e:
+        _warn("GPU race check skipped", f"{type(e).__name__}: {e}")
+    finally:
+        if os.path.exists(script_path):
+            os.remove(script_path)
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -511,6 +597,7 @@ def main() -> int:
     test_type_id_missing_primitives()
     test_type_id_grid_backed_primitives()
     test_bvh_agrees_with_linear_scan()
+    test_scene_sdf_with_id_gpu_no_race()
 
     print()
     print("─" * 60)

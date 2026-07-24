@@ -3954,9 +3954,25 @@ class Scene:
 
     @ti.func
     def scene_sdf_with_id(self, p, show_refs: ti.i32, d_total: ti.f32):
-        """Linear scan using runtime obj_buffer dispatch — no ti.static unrolling."""
+        """Linear scan using runtime obj_buffer dispatch — no ti.static unrolling.
+
+        `ti.loop_config(serialize=True)` is required here: Taichi auto-
+        parallelises a range-for across GPU threads whenever it ends up as
+        the outermost loop of the compiled kernel — which happens whenever
+        this @ti.func is called with no other enclosing loop (e.g. every
+        real render path, which always calls this nested inside a march/
+        pixel loop, never hit it; but any direct call — object picking,
+        tests, tooling — does). Parallel threads then race on the shared
+        `min_dist`/`target_id` locals, so on GPU backends the "min" update
+        below silently loses every object but the one whichever thread
+        wins the race last happens to have (observed: always index 0 on
+        Metal). Forcing serial execution makes the reduction well-defined
+        regardless of call-site nesting, matching scene_sdf_with_id_bvh's
+        while-loop (never auto-parallelised) which was unaffected.
+        """
         min_dist  = 1e10
         target_id = -1
+        ti.loop_config(serialize=True)
         for i in range(self.num_objects[None]):
             if show_refs or self.obj_buffer[i].is_ref == 0:
                 d = self.evaluate_single_sdf(i, p, d_total)
