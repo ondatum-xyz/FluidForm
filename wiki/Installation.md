@@ -1,0 +1,34 @@
+# Installation
+
+## Requirements
+
+- Python 3.9+
+- A GPU with a CUDA, Metal (macOS), or Vulkan backend. [Taichi](https://taichi-lang.org/) auto-selects the best available backend at startup — you don't configure this yourself.
+
+## Install
+
+```bash
+git clone https://github.com/GibbinsJosh/FluidForm.git
+cd FluidForm
+pip install -e .
+```
+
+This installs FluidForm in editable mode using `pyproject.toml`/`setup.cfg`, plus its dependencies (`requirements.txt`) — notably `taichi`, `numpy`, `trimesh`, `scikit-image` (marching cubes), and `Pillow` (voxel slice export).
+
+## Verify it works
+
+```bash
+python main.py
+```
+
+This runs the demo scene at the top of the README — three boxes (red glass, copper, cyan glass) each intersected or subtracted with a Gyroid sheet lattice, in a build volume. If a window opens and you can orbit the camera with the left mouse button, the install is good.
+
+## First-run compile time
+
+Taichi JIT-compiles kernels the first time they run. `Scene` calls `ti.init(arch=ti.gpu, offline_cache=True)` automatically if Taichi hasn't been initialised yet, and `offline_cache=True` means the compiled kernels are cached to disk — the **first** run after a fresh install (or after editing `fluidform/` source) is slow; subsequent runs are fast. Switching into Ray Trace mode compiles its own kernel on demand the first time you use it (see [Rendering Modes](Rendering-Modes)).
+
+## Troubleshooting
+
+- **No window appears / crashes on startup** — your GPU driver likely doesn't expose a backend Taichi can use. Check `ti.init()` output in the terminal for the backend it picked.
+- **Slow first frame** — expected; see "First-run compile time" above.
+- **`ModuleNotFoundError` for `trimesh`/`skimage`/`PIL`** — only needed for mesh import ([Mesh Import & Export](Mesh-Import-and-Export)) and voxel slice export ([Fields & Point Clouds](Fields-and-Point-Clouds)); install via `requirements.txt` if you hit these.
