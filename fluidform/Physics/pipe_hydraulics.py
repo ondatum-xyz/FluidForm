@@ -12,6 +12,10 @@ Orifice
 ShowerheadInjector
     Sizing of a showerhead (multiple-orifice) injector plate:
     computes hole diameter and pressure drop for a given Cd and ΔP.
+SwirlInjector
+    Simplex swirl-atomizer element sizing (geometric characteristic,
+    discharge coefficient, tangential port sizing) -- the building block
+    for a coaxial-swirl injector element.
 """
 
 from __future__ import annotations
@@ -391,3 +395,109 @@ class ShowerheadInjector:
 
     def __repr__(self) -> str:
         return f"ShowerheadInjector(N={self.N}, Cd={self.Cd:.2f})"
+
+
+# ---------------------------------------------------------------------------
+# Swirl injector — simplex atomizer element (coaxial-swirl building block)
+# ---------------------------------------------------------------------------
+
+class SwirlInjector:
+    """
+    Simplex swirl-atomizer injector element (single propellant stream).
+
+    A swirl injector feeds ``n_ports`` tangential inlet ports into a
+    central swirl chamber; the resulting angular momentum produces a
+    conical hollow spray with a free gas/vapour core, giving finer
+    atomization than a plain orifice at the same pressure drop -- at the
+    cost of a lower discharge coefficient. Pairing an oxidiser-side swirl
+    element with a surrounding fuel-side swirl annulus (each independently
+    sized by this class) gives the classic "coaxial swirl" injector element
+    used on many LOx/hydrocarbon and LOx/alcohol engines.
+
+    Geometric characteristic
+    -------------------------
+        A = (R_in * R_exit) / (n_ports * r_port**2)
+
+    R_in    : radius from the injector axis to the tangential port
+              centreline, m
+    R_exit  : swirl chamber / exit orifice radius, m
+    n_ports : number of tangential inlet ports
+    r_port  : radius of each tangential inlet port, m
+
+    Discharge coefficient approximation
+    -------------------------------------
+        Cd ~= 1 / sqrt(A)
+
+    This is a first-order engineering approximation to the classical ideal
+    (inviscid) swirl-atomizer theory (Bazarov; see Yang, Habiballah & Popp,
+    "Liquid Rocket Thrust Chambers", AIAA, ch. on injectors), reasonably
+    accurate over the A ~ 1.5-4 range typical of rocket propellant
+    injectors. It is NOT a replacement for cold-flow test data, the full
+    transcendental swirl-flow solution, or CFD -- use for preliminary
+    sizing only.
+
+    Examples
+    --------
+    >>> inj, Cd = SwirlInjector.design_for_mass_flow(
+    ...     mass_flow=0.2, dP=4e5, rho=1141.0, n_ports=3, swirl_number=2.5)
+    >>> inj.mass_flow(rho=1141.0, dP=4e5)   # should recover ~0.2 kg/s
+    """
+
+    def __init__(self, R_in: float, R_exit: float, n_ports: int, r_port: float):
+        self.R_in = R_in
+        self.R_exit = R_exit
+        self.n_ports = n_ports
+        self.r_port = r_port
+        self.A = (R_in * R_exit) / (n_ports * r_port ** 2)
+        self.Cd = 1.0 / math.sqrt(self.A)
+
+    def exit_area(self) -> float:
+        """Exit orifice area, m^2."""
+        return math.pi * self.R_exit ** 2
+
+    def mass_flow(self, rho: float, dP: float) -> float:
+        """
+        Mass flow through the swirl element, kg/s.
+
+        ṁ = Cd . A_exit . sqrt(2 . rho . dP)
+        """
+        return self.Cd * self.exit_area() * math.sqrt(2.0 * rho * dP)
+
+    @classmethod
+    def design_for_mass_flow(cls, mass_flow: float, dP: float, rho: float,
+                              n_ports: int = 3, swirl_number: float = 2.5,
+                              R_in_to_R_exit: float = 1.6) -> tuple["SwirlInjector", float]:
+        """
+        Size a swirl injector element for a target mass flow and pressure drop.
+
+        Parameters
+        ----------
+        mass_flow : float
+            Target mass flow through this element, kg/s.
+        dP : float
+            Injector pressure drop, Pa.
+        rho : float
+            Propellant density, kg/m^3.
+        n_ports : int
+            Number of tangential inlet ports (typically 2-6).
+        swirl_number : float
+            Target geometric characteristic A (~1.5-4 typical; higher =
+            finer atomization, lower Cd, more dP for a given flow).
+        R_in_to_R_exit : float
+            Ratio of tangential-port centreline radius to exit radius
+            (typical range 1.2-2.0).
+
+        Returns
+        -------
+        (SwirlInjector, Cd) : the sized element and its discharge coefficient.
+        """
+        Cd = 1.0 / math.sqrt(swirl_number)
+        A_exit = mass_flow / (Cd * math.sqrt(2.0 * rho * dP))
+        R_exit = math.sqrt(A_exit / math.pi)
+        R_in = R_exit * R_in_to_R_exit
+        r_port = math.sqrt(R_in * R_exit / (n_ports * swirl_number))
+        return cls(R_in, R_exit, n_ports, r_port), Cd
+
+    def __repr__(self) -> str:
+        return (f"SwirlInjector(A={self.A:.2f}, Cd={self.Cd:.2f}, "
+                f"R_exit={self.R_exit*1000:.2f} mm, n_ports={self.n_ports})")
