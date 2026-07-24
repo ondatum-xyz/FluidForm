@@ -212,7 +212,18 @@ def _col(code: str, text: str) -> str:
     return f"\033[{code}m{text}\033[0m" if sys.stdout.isatty() else text
 
 
-def test_cold_visibility_budget(scene, times: KernelTimes) -> Result:
+# NOTE: the five `check_*` functions below take a `scene`/`times` arg that is
+# never a pytest fixture — they're plain helpers invoked directly by run_all()
+# for the standalone-script usage documented at the top of this file. They
+# used to be named `test_*`, which made pytest try to collect them as tests
+# and inject `scene`/`times` as fixtures that don't exist, erroring every
+# collection with "fixture 'scene' not found". Renaming them off the `test_`
+# prefix stops pytest from collecting them at all; the fixture-free checks
+# below (test_static_unroll_count, test_kernel_param_count,
+# test_phase6_grid_flag_is_hoisted, test_heavy_scene_scales) keep the `test_`
+# prefix and remain real pytest tests.
+
+def check_cold_visibility_budget(scene, times: KernelTimes) -> Result:
     """Visibility kernel cold compile must be under BUDGET_COLD_S."""
     name = "cold_visibility_budget"
     if times.visibility_s == 0.0:
@@ -222,7 +233,7 @@ def test_cold_visibility_budget(scene, times: KernelTimes) -> Result:
                   f"{times.visibility_s:.1f}s (budget {BUDGET_COLD_S:.0f}s)")
 
 
-def test_cold_shading_budget(scene, times: KernelTimes) -> Result:
+def check_cold_shading_budget(scene, times: KernelTimes) -> Result:
     """Shading kernel cold compile must be under BUDGET_COLD_S."""
     name = "cold_shading_budget"
     if times.shading_s == 0.0:
@@ -232,7 +243,7 @@ def test_cold_shading_budget(scene, times: KernelTimes) -> Result:
                   f"{times.shading_s:.1f}s (budget {BUDGET_COLD_S:.0f}s)")
 
 
-def test_total_first_frame(scene, times: KernelTimes) -> Result:
+def check_total_first_frame(scene, times: KernelTimes) -> Result:
     """Total time to first rendered frame must be under BUDGET_TOTAL_S."""
     name = "total_first_frame"
     ok = times.total_s < BUDGET_TOTAL_S
@@ -240,7 +251,7 @@ def test_total_first_frame(scene, times: KernelTimes) -> Result:
                   f"{times.total_s:.1f}s (budget {BUDGET_TOTAL_S:.0f}s)")
 
 
-def test_warm_recompile(scene) -> Result:
+def check_warm_recompile(scene) -> Result:
     """
     A second precompile() on the same process (cache already hot) should return
     in under BUDGET_WARM_S (kernels already JIT'd, no LLVM work needed).
@@ -253,7 +264,7 @@ def test_warm_recompile(scene) -> Result:
     return Result(name, ok, f"{elapsed:.3f}s (budget {BUDGET_WARM_S:.1f}s)")
 
 
-def test_pixel_regression(scene, write_baseline: bool = False) -> Result:
+def check_pixel_regression(scene, write_baseline: bool = False) -> Result:
     """
     Render one frame and compare against the stored baseline.
     Passes if mean absolute error per channel < PIXEL_MAE_THRESHOLD (1 LSB).
@@ -365,24 +376,47 @@ def test_phase6_grid_flag_is_hoisted() -> Result:
 
 def test_kernel_param_count() -> Result:
     """
-    Static analysis: render_shading must have ≤ 10 kernel parameters (after the
-    uniforms-struct refactor).  Counts comma-separated type annotations in the
-    def signature.
+    Static analysis: the hot render kernels must have ≤ 10 kernel parameters
+    each (the uniforms-struct refactor's target).  Counts typed annotations
+    in each def signature.
+
+    The old monolithic render_shading kernel this check originally targeted
+    was removed when the raster shading pipeline (render_shading_q0/q1) was
+    replaced by the RT-based renderer. The kernels precompile() now warms —
+    render_visibility and render_raytrace_motion — plus render_raytrace_sample
+    (the full-quality RT kernel) are the current equivalent hot paths, so
+    unlike the old version of this check, a missing kernel is a *failure*
+    (likely renamed again) rather than a silent pass.
     """
     name = "kernel_param_count"
     src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
 
     import re
-    # Find 'def render_shading(self, ...' and count typed params (': ti.' or ': int')
-    m = re.search(r'def render_shading\(self,(.*?)\):', src, re.DOTALL)
-    if not m:
-        return Result(name, True, "render_shading not found (kernel may have been renamed)")
+    kernels = ["render_visibility", "render_raytrace_motion", "render_raytrace_sample"]
+    missing = []
+    offenders = []
+    counts = []
+    for kernel in kernels:
+        m = re.search(rf'def {kernel}\(self,(.*?)\):', src, re.DOTALL)
+        if not m:
+            missing.append(kernel)
+            continue
+        param_block = m.group(1)
+        # Count occurrences of ': ti.' or ': int' as typed parameter boundaries
+        n_params = len(re.findall(r':\s*ti\.|:\s*int', param_block))
+        counts.append(f"{kernel}={n_params}")
+        if n_params > 10:
+            offenders.append((kernel, n_params))
 
-    param_block = m.group(1)
-    # Count occurrences of ': ti.' or ': int' as typed parameter boundaries
-    n_params = len(re.findall(r':\s*ti\.|:\s*int', param_block))
-    ok = n_params <= 10
-    return Result(name, ok, f"{n_params} typed params (target ≤ 10)")
+    ok = not missing and not offenders
+    if missing:
+        detail = f"kernel(s) not found (renamed again?): {', '.join(missing)}"
+    elif offenders:
+        detail = (f"exceeds ≤10 param budget: "
+                  f"{', '.join(f'{k} ({n})' for k, n in offenders)}")
+    else:
+        detail = f"all ≤ 10 typed params ({', '.join(counts)})"
+    return Result(name, ok, detail)
 
 
 def test_heavy_scene_scales(n_objects: int = 30) -> Result:
@@ -456,9 +490,9 @@ def run_all(args: argparse.Namespace) -> bool:
     print(f"  Total      : {times.total_s:.2f}s")
 
     cold_tests = [
-        test_cold_visibility_budget(scene, times),
-        test_cold_shading_budget(scene, times),
-        test_total_first_frame(scene, times),
+        check_cold_visibility_budget(scene, times),
+        check_cold_shading_budget(scene, times),
+        check_total_first_frame(scene, times),
     ]
 
     _print_header("Cold compile results")
@@ -470,7 +504,7 @@ def run_all(args: argparse.Namespace) -> bool:
 
     # ── Warm recompile ────────────────────────────────────────────────────────
     _print_header("Warm recompile (same process)")
-    r = test_warm_recompile(scene)
+    r = check_warm_recompile(scene)
     _print_result(r)
     results.append(r)
     if not r.passed:
@@ -478,7 +512,7 @@ def run_all(args: argparse.Namespace) -> bool:
 
     # ── Pixel regression ──────────────────────────────────────────────────────
     _print_header("Pixel regression")
-    r = test_pixel_regression(scene, write_baseline=args.write_baseline)
+    r = check_pixel_regression(scene, write_baseline=args.write_baseline)
     _print_result(r)
     results.append(r)
     if not r.passed:
