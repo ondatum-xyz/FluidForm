@@ -73,10 +73,6 @@ def build_scene(res: tuple[int, int]) -> Scene:
     # by Scene.__init__ — a warm underlight at (0, -50, 0) among them — so the
     # glass reads as under-lit against a black void instead of washed out by
     # a bright backdrop.
-    scene.show_bbox = False
-    scene.show_floor = False
-    scene.active_theme_bg = ti.Vector([0.0, 0.0, 0.0])
-    scene.active_theme_sky = ti.Vector([0.0, 0.0, 0.0])
     scene.skylight_enabled[None] = 0
 
     return scene
