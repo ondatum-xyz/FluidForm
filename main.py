@@ -55,7 +55,7 @@ renderer = Scene(name="Implicit Engine",
                  camera=camera,
                  build_volume=rectangular_chamber,
                  theme="Classic",
-                 show_controls=False,
+                 show_controls=True,
                  objects=[box_1, box_2, box_3],
                  rt_enabled=True)
 
