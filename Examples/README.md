@@ -57,14 +57,6 @@ side-by-side showcase of solid vs lattice geometry in motion.
 clipped to the build chamber. Useful for annotating scenes with axes,
 datum planes, and dimension lines during engineering design work.
 
-### `Basic/example_sphere_merge_controls.py`
-**Interactive Sphere Merge — Second Control Window** — a top-right GGUI panel,
-separate from the main FluidForm controls window, drives two spheres'
-radii, their separation, and a CSG smooth-union blend radius (`k`) live.
-Drag them together to watch the smooth-union merge happen in real time.
-Demonstrates driving arbitrary example-specific variables from a dedicated
-`gui.sub_window` panel rather than the built-in controls tabs.
-
 ---
 
 ## Advanced — engineering design & beauty
