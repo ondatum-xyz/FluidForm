@@ -181,6 +181,7 @@ class GridLattice(Lattice):
     so this overrides SDF() directly instead of using Lattice's template.
     """
     def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), grid_type='orthogonal', **kwargs):
+        kwargs.pop('lattice_type', None)
         super().__init__(lattice_type='skeletal', **kwargs)
         self.period = period
         self.thickness = thickness

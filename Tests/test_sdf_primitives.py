@@ -692,6 +692,37 @@ def test_capsule_is_roundcone_factory() -> list[Result]:
     return results
 
 
+def test_grid_lattice_accepts_lattice_type_kwarg() -> list[Result]:
+    """
+    Regression test for issue #28: GridLattice(..., lattice_type='skeletal')
+    used to crash with `TypeError: got multiple values for keyword argument
+    'lattice_type'` because GridLattice.__init__ hardcoded
+    `lattice_type='skeletal'` into super().__init__(**kwargs) without popping
+    a caller-supplied `lattice_type` out of kwargs first. GridLattice is
+    always skeletal (strut-based, not a TPMS level-set) so any caller-passed
+    value must be discarded rather than colliding. Checked via source text
+    (this file stays Taichi-free) rather than instantiating directly.
+    """
+    results = []
+    infills_path = Path(__file__).resolve().parents[1] / "fluidform" / "Infills.py"
+    src = infills_path.read_text()
+
+    import re
+    match = re.search(r"class GridLattice\(Lattice\):[\s\S]*?def __init__\(([\s\S]*?)\n(?:    def |\Z)", src)
+    init_body = match.group(0) if match else ""
+
+    pops_lattice_type = "kwargs.pop('lattice_type'" in init_body or 'kwargs.pop("lattice_type"' in init_body
+    results.append(Result(
+        "GridLattice.__init__ pops 'lattice_type' from kwargs before delegating",
+        pops_lattice_type,
+        "ok — caller-supplied lattice_type is discarded, no collision" if pops_lattice_type
+        else "MISSING — GridLattice(..., lattice_type='skeletal') will crash with "
+             "TypeError: got multiple values for keyword argument 'lattice_type'"
+    ))
+
+    return results
+
+
 def test_sdf_csgo_mode_signs() -> list[Result]:
     """
     CSG operations must preserve sign convention:
@@ -752,6 +783,7 @@ def run_all() -> tuple[list[Result], list[Result]]:
     all_results.extend(test_sdf_negation_at_centre())
     all_results.extend(test_type_id_coverage())
     all_results.extend(test_capsule_is_roundcone_factory())
+    all_results.extend(test_grid_lattice_accepts_lattice_type_kwarg())
     all_results.extend(test_sdf_csgo_mode_signs())
 
     passed = [r for r in all_results if r.passed]
