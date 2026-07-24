@@ -2,7 +2,7 @@
 
 import taichi as ti
 
-from .widgets import section
+from .widgets import section, f32_eq
 
 
 def draw(gui, renderer, state):
@@ -17,6 +17,10 @@ def draw(gui, renderer, state):
     curr_state = r.slices[idx].state
     if gui.button(f"State: {states[curr_state]}"):
         r.slices[idx].state = (curr_state + 1) % 4
+        # Slice state is read every march step in both raster and RT modes;
+        # RT progressively accumulates, so a stale in-flight sample would
+        # otherwise blend pre-toggle and post-toggle geometry (issue #7).
+        r._scene_dirty = True
 
     if section(gui, state, "slice_visuals", "Visuals"):
         vis = r.slices[idx].visuals
@@ -33,7 +37,9 @@ def draw(gui, renderer, state):
         if gui.checkbox("Show Field", v_field): vis |= 4
         else: vis &= ~4
 
-        r.slices[idx].visuals = vis
+        if vis != r.slices[idx].visuals:
+            r.slices[idx].visuals = vis
+            r._scene_dirty = True
 
     if section(gui, state, "slice_parameters", "Parameters"):
         r.slice_sdf_density = gui.slider_float("SDF Density", r.slice_sdf_density,
@@ -50,17 +56,21 @@ def draw(gui, renderer, state):
                                         r.default_slice_pos + r.slice_height_max)
 
         gui.text("Normal Direction")
-        nx = gui.slider_float("X", nx, -1.0, 1.0)
-        ny = gui.slider_float("Y", ny, -1.0, 1.0)
-        nz = gui.slider_float("Z", nz, -1.0, 1.0)
+        new_nx = gui.slider_float("X", nx, -1.0, 1.0)
+        new_ny = gui.slider_float("Y", ny, -1.0, 1.0)
+        new_nz = gui.slider_float("Z", nz, -1.0, 1.0)
 
         # Normalize
-        n = ti.Vector([nx, ny, nz])
+        n = ti.Vector([new_nx, new_ny, new_nz])
         if n.norm_sqr() > 0.001:
             n = n.normalized()
 
-        r.slices[idx].data = ti.Vector([n.x, n.y, n.z, new_pos])
+        if (not f32_eq(new_pos, pos) or not f32_eq(new_nx, nx)
+                or not f32_eq(new_ny, ny) or not f32_eq(new_nz, nz)):
+            r.slices[idx].data = ti.Vector([n.x, n.y, n.z, new_pos])
+            r._scene_dirty = True
 
         if gui.button("Reset Slice"):
             r.slices[idx].data = ti.Vector([0.0, 1.0, 0.0, r.default_slice_pos])
             r.slices[idx].state = 0
+            r._scene_dirty = True

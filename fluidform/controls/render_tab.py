@@ -45,6 +45,10 @@ def draw(gui, renderer, state):
             r.use_sdf_cache[None] = int(new_cache)
             if new_cache:
                 r.bake_sdf_grid()
+            # Grid vs. analytic SDF evaluation is read every march step; RT
+            # mode accumulates progressively, so without this a toggle mid-
+            # session blends pre-toggle and post-toggle samples (issue #7).
+            r._scene_dirty = True
 
     if section(gui, state, "lattice_lod", "Lattice LOD", default_open=False):
         lod_on = bool(r.lod_enabled[None])
