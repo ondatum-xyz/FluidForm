@@ -7,9 +7,10 @@ refraction and reflections, and writes a PNG per theme to this directory.
 No window is opened — `Scene(headless=True)` never creates a `ti.ui.Window`,
 so this runs on any machine with a GPU compute backend, display or not.
 
-The Dark render is written as a transparent RGBA cutout (see TRANSPARENT
-below) — no backdrop, floor, or bounding box — so it sits cleanly on a page
-in either light or dark viewer theme instead of showing a solid rectangle.
+Both renders are opaque, showing their own theme's background — Light uses
+the Classic theme's light background, Dark uses the Dark theme's actual
+dark background, floor and bounding box (see TRANSPARENT below for the
+now-unused cutout path, kept in case a future render wants it).
 
 Usage:
     python Renders/generate_renders.py
@@ -44,11 +45,12 @@ THEMES = {
 }
 
 # Renders that get a transparent cutout (no backdrop, no floor/bbox) instead
-# of a filled background — so they sit cleanly on a page in either light or
-# dark viewer theme instead of showing a stark solid-color rectangle.
+# of a filled background. Neither showcase render uses this any more — both
+# should show their own theme's actual background — but the capability is
+# kept available per-name for future renders that might want it.
 TRANSPARENT = {
     "Light": False,
-    "Dark": True,
+    "Dark": False,
 }
 
 
