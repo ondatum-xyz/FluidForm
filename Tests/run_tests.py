@@ -94,7 +94,11 @@ SUITES: list[dict] = [
         "name":    "raytrace_mode",
         "file":    "test_raytrace_mode.py",
         "desc":    "Ray Trace mode: accumulation, convergence, BSDF paths, ACES tonemap, PNG exports",
-        "timeout": 600,
+        # ti.init(arch=ti.cpu, offline_cache=False) forces a full cold JIT
+        # compile of the SceneRenderer kernel surface on every run — measured
+        # ~1000-1050s standalone (#45), well past the old 600s budget even
+        # though every assertion passes.
+        "timeout": 1800,
     },
     {
         "name":    "render_modes_integration",
@@ -113,13 +117,17 @@ SUITES: list[dict] = [
         "name":    "renderer_rt_convergence",
         "file":    "Renderer/test_rt_convergence.py",
         "desc":    "RT convergence: spatial uniformity, glass transmit, floor, ACES clamp, PNGs",
-        "timeout": 600,
+        # See raytrace_mode above (#45) — same ti.init(arch=ti.cpu,
+        # offline_cache=False) cold-JIT cost.
+        "timeout": 1800,
     },
     {
         "name":    "renderer_mode_switching",
         "file":    "Renderer/test_mode_switching.py",
         "desc":    "Mode state machine: set_render_mode, _rt_compiled flag, theme coverage, labels",
-        "timeout": 600,
+        # See raytrace_mode above (#45) — same ti.init(arch=ti.cpu,
+        # offline_cache=False) cold-JIT cost.
+        "timeout": 1800,
     },
     {
         "name":    "sphere_tracer_lod",
