@@ -75,6 +75,11 @@ def build_scene(res: tuple[int, int]) -> Scene:
     # a bright backdrop.
     scene.skylight_enabled[None] = 0
 
+    # HDRI Enabled (Lighting tab setting) — no texture has been loaded via
+    # load_hdri(), so hdri_pixels is still all zeros; this just switches the
+    # background/IBL source from the sky gradient to that (black) texture.
+    scene.hdri_enabled[None] = 1
+
     return scene
 
 
