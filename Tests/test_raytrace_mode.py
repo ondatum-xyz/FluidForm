@@ -143,16 +143,30 @@ def _run_samples(scene: Scene,
     Run N RT samples then tonemap.  Returns pixels_accum as (W, H, 3) float32.
     If *reset* is True, clears the accumulation buffers first.
 
-    NOTE: render_visibility is NOT called here — the RT kernel does its own
-    sphere tracing and does not read from the vis_id / vis_depth G-buffer.
+    The RT kernel itself does its own sphere tracing and never touches
+    vis_id / vis_depth, so it doesn't need a visibility pass to render. But
+    several tests read scene.vis_id afterwards as a hit/miss mask (see e.g.
+    test_rt_object_visible_after_convergence) — without populating it first
+    it stays at its Taichi zero-init default, which is indistinguishable
+    from a valid hit id, so every pixel silently reads as "hit". One
+    render_visibility() call here (matching the same camera) gives an
+    accurate G-buffer for masking, at a single frame's cost rather than
+    once per RT sample.
     """
     if reset:
         scene._rt_clear()
         scene._rt_frame_count = 0
 
     scene.sync_uniforms()
+    u  = scene.uniforms[None]
     cp = ti.Vector(list(cam_pos))
     ct = ti.Vector(list(cam_target))
+
+    scene.render_visibility(
+        cp, ct,
+        1, int(u.has_bv), u.bv_center, u.bv_bounds,
+        1, 0, 1,
+    )
 
     for idx in range(n):
         scene.render_raytrace_sample(cp, ct, scene._rt_frame_count, 1, scene.rt_max_bounces)
@@ -164,6 +178,60 @@ def _run_samples(scene: Scene,
 
 def _sample_count(scene: Scene) -> np.ndarray:
     return scene.rt_sample_count.to_numpy()   # (W, H) int32
+
+
+def _aces_tonemap_np(x: np.ndarray) -> np.ndarray:
+    """Numpy replica of Scene._aces_tonemap — must match SceneRenderer.py exactly."""
+    a, b, c, d, e = 2.51, 0.03, 2.43, 0.59, 0.14
+    return np.clip((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0)
+
+
+def _expected_miss_color(scene: Scene, miss_mask: np.ndarray,
+                          cam_pos, cam_target) -> np.ndarray:
+    """Predict the tonemapped colour miss pixels should converge to.
+
+    get_background() (SceneRenderer.py) doesn't just return bg_color — it
+    blends toward a zenith colour by ray elevation and adds a skylight
+    ambient fill on top (both intentional, documented features). Comparing
+    a rendered, ACES+gamma tonemapped pixel directly against the raw linear
+    bg_color ignores both and is off by roughly a stop even when the
+    renderer is doing exactly what it's designed to do. This replicates the
+    same linear-space math (sky gradient + skylight; no HDRI/sun-glow/
+    build-volume — none apply to these tests) per missed ray direction,
+    then applies the identical ACES + gamma-2.2 encode _rt_tonemap() uses.
+    """
+    cam_pos    = np.array(cam_pos, dtype=np.float64)
+    cam_target = np.array(cam_target, dtype=np.float64)
+    W, H = RES
+
+    fwd   = cam_target - cam_pos
+    fwd   = fwd / np.linalg.norm(fwd)
+    right = np.cross(fwd, np.array([0.0, 1.0, 0.0]))
+    right = right / np.linalg.norm(right)
+    up_v  = np.cross(right, fwd)
+
+    ii, jj = np.meshgrid(np.arange(W), np.arange(H), indexing="ij")
+    uv_x = (ii - 0.5 * W) / H
+    uv_y = (jj - 0.5 * H) / H
+    rd = (uv_x[..., None] * right + uv_y[..., None] * up_v + 1.5 * fwd)
+    rd = rd / np.linalg.norm(rd, axis=-1, keepdims=True)
+
+    bg_color = np.array(scene.active_theme_bg.to_numpy(), dtype=np.float64)
+    col = np.broadcast_to(bg_color, rd.shape).copy()
+
+    if int(scene.hdri_enabled[None]) == 0:
+        sky_t = np.clip(rd[..., 1], 0.0, 1.0) ** 0.6
+        sky_zenith = np.array(scene.active_theme_sky.to_numpy(), dtype=np.float64)
+        col = col * (1.0 - sky_t[..., None]) + sky_zenith * sky_t[..., None]
+
+    if int(scene.skylight_enabled[None]) == 1:
+        skylight_color     = np.array(scene.skylight_color[None].to_numpy(), dtype=np.float64)
+        skylight_intensity = float(scene.skylight_intensity[None])
+        col = col + skylight_color * skylight_intensity
+
+    expected_linear = col[miss_mask].mean(axis=0)
+    tonemapped = _aces_tonemap_np(expected_linear)
+    return np.power(np.maximum(tonemapped, 0.0), 1.0 / 2.2)
 
 
 def _rt_accum(scene: Scene) -> np.ndarray:
@@ -325,15 +393,21 @@ def test_rt_object_visible_after_convergence():
 
 def test_rt_background_pixels():
     """
-    Miss pixels should tonemap close to the configured background colour.
-    (Background radiance contributes bg_color each bounce that misses.)
+    Miss pixels should tonemap close to the renderer's own predicted
+    background (bg_color + sky gradient + skylight, ACES+gamma tonemapped —
+    see _expected_miss_color), not the raw linear bg_color. Comparing
+    against raw bg_color conflates the deliberate skylight/gradient design
+    (get_background()) with gamma encoding (pow(x, 1/2.2) alone turns a
+    linear ~0.06 into a displayed ~0.28), so it was failing even when the
+    renderer was doing exactly what it's designed to do.
     """
     print("\n[test_rt_background_pixels]")
     BG_C = [0.02, 0.02, 0.04]
+    cam_pos = (0, 0, -60)
     # Tiny sphere so most pixels are background
     sphere = Sphere(radius=0.5, center=[0, 0, 0], **_mat())
     scene  = _make_scene([sphere], bg=BG_C)
-    pixels = _run_samples(scene, n=10, reset=True, cam_pos=(0, 0, -60))
+    pixels = _run_samples(scene, n=10, reset=True, cam_pos=cam_pos)
 
     vis  = scene.vis_id.to_numpy()
     miss = vis < 0
@@ -341,14 +415,12 @@ def test_rt_background_pixels():
         _assert(False, "background_pixels: no miss pixels")
         return
 
-    bg_np    = np.array(BG_C, dtype=np.float32)
+    expected = _expected_miss_color(scene, miss, cam_pos, CAM_TARGET)
     miss_col = pixels[miss].mean(axis=0)
-    mae      = float(np.abs(miss_col - bg_np).mean())
-    # After ACES tonemapping the background is compressed slightly; allow
-    # a generous tolerance of 0.05.
-    _assert(mae < 0.05,
-            "miss pixels close to background colour after tonemap (MAE < 0.05)",
-            f"MAE={mae:.4f}, got {miss_col}, expected {bg_np}")
+    mae      = float(np.abs(miss_col - expected).mean())
+    _assert(mae < 0.03,
+            "miss pixels converge to the renderer's predicted background (MAE < 0.03)",
+            f"MAE={mae:.4f}, got {miss_col}, expected {expected}")
 
 
 def test_rt_aces_clamps_hdr():

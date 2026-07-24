@@ -156,6 +156,61 @@ def _vis_id(scene: Scene, cam_pos=None, cam_target=None) -> np.ndarray:
     return scene.vis_id.to_numpy()
 
 
+def _aces_tonemap_np(x: np.ndarray) -> np.ndarray:
+    """Numpy replica of Scene._aces_tonemap — must match SceneRenderer.py exactly."""
+    a, b, c, d, e = 2.51, 0.03, 2.43, 0.59, 0.14
+    return np.clip((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0)
+
+
+def _expected_miss_color(scene: Scene, miss_mask: np.ndarray,
+                          cam_pos=None, cam_target=None) -> np.ndarray:
+    """Predict the tonemapped colour miss pixels should converge to.
+
+    get_background() (SceneRenderer.py) doesn't just return bg_color — it
+    blends toward a zenith colour by ray elevation and adds a skylight
+    ambient fill on top (both intentional, documented features — see
+    get_background's own comments). Comparing a rendered, ACES+gamma
+    tonemapped pixel directly against the raw linear bg_color ignores both
+    of those and is off by roughly a stop even before any renderer bug.
+    This replicates the same linear-space math (sky gradient + skylight,
+    no HDRI/sun-glow/build-volume — none apply to these tests) per missed
+    ray direction, then applies the identical ACES + gamma-2.2 encode
+    _rt_tonemap() uses, so the comparison is apples-to-apples.
+    """
+    cam_pos    = np.array(cam_pos if cam_pos is not None else CAM_POS, dtype=np.float64)
+    cam_target = np.array(cam_target if cam_target is not None else CAM_TARGET, dtype=np.float64)
+    W, H = RES
+
+    fwd   = cam_target - cam_pos
+    fwd   = fwd / np.linalg.norm(fwd)
+    right = np.cross(fwd, np.array([0.0, 1.0, 0.0]))
+    right = right / np.linalg.norm(right)
+    up_v  = np.cross(right, fwd)
+
+    ii, jj = np.meshgrid(np.arange(W), np.arange(H), indexing="ij")
+    uv_x = (ii - 0.5 * W) / H
+    uv_y = (jj - 0.5 * H) / H
+    rd = (uv_x[..., None] * right + uv_y[..., None] * up_v + 1.5 * fwd)
+    rd = rd / np.linalg.norm(rd, axis=-1, keepdims=True)
+
+    bg_color = np.array(scene.active_theme_bg.to_numpy(), dtype=np.float64)
+    col = np.broadcast_to(bg_color, rd.shape).copy()
+
+    if int(scene.hdri_enabled[None]) == 0:
+        sky_t = np.clip(rd[..., 1], 0.0, 1.0) ** 0.6
+        sky_zenith = np.array(scene.active_theme_sky.to_numpy(), dtype=np.float64)
+        col = col * (1.0 - sky_t[..., None]) + sky_zenith * sky_t[..., None]
+
+    if int(scene.skylight_enabled[None]) == 1:
+        skylight_color     = np.array(scene.skylight_color[None].to_numpy(), dtype=np.float64)
+        skylight_intensity = float(scene.skylight_intensity[None])
+        col = col + skylight_color * skylight_intensity
+
+    expected_linear = col[miss_mask].mean(axis=0)
+    tonemapped = _aces_tonemap_np(expected_linear)
+    return np.power(np.maximum(tonemapped, 0.0), 1.0 / 2.2)
+
+
 # ── Tests ─────────────────────────────────────────────────────────────────────
 
 def test_rt_clear_zeroes_buffers():
@@ -293,7 +348,15 @@ def test_variance_decreases_with_samples():
 
 
 def test_background_pixels_converge():
-    """Miss pixels must converge close to bg_color (MAE < 0.10 after 10 samp)."""
+    """Miss pixels must converge close to the renderer's own predicted
+    background (bg_color + sky gradient + skylight, ACES+gamma tonemapped —
+    see _expected_miss_color), not the raw linear bg_color.  Comparing
+    against raw bg_color conflates two independent things: the deliberate
+    skylight/gradient design (see get_background()) and gamma encoding
+    (pow(x, 1/2.2) alone turns a linear ~0.06 into a displayed ~0.28), so it
+    was failing even when the renderer was doing exactly what it's designed
+    to do.
+    """
     print("\n[test_background_pixels_converge]")
     BG_COL = [0.02, 0.02, 0.04]
     # Tiny sphere so most rays miss it
@@ -303,15 +366,16 @@ def test_background_pixels_converge():
     pixels = _run_samples(scene, n=10)
     vis    = _vis_id(scene)   # use G-buffer for ground-truth miss mask
 
-    miss_px = pixels[vis < 0]
+    miss_mask = vis < 0
+    miss_px = pixels[miss_mask]
     if len(miss_px) == 0:
         _assert(False, "no miss pixels found"); return
 
-    bg_np = np.array(BG_COL, dtype=np.float32)
-    mae   = float(np.abs(miss_px.mean(axis=0) - bg_np).mean())
-    _assert(mae < 0.10,
-            "miss pixels converge to bg_color (MAE < 0.10)",
-            f"MAE={mae:.4f}, got {miss_px.mean(axis=0)}")
+    expected = _expected_miss_color(scene, miss_mask)
+    mae = float(np.abs(miss_px.mean(axis=0) - expected).mean())
+    _assert(mae < 0.03,
+            "miss pixels converge to the renderer's predicted background (MAE < 0.03)",
+            f"MAE={mae:.4f}, got {miss_px.mean(axis=0)}, expected {expected}")
 
 
 def test_object_brighter_than_background():
@@ -367,7 +431,7 @@ def test_floor_visible_in_rt():
     """Build plate floor must appear in RT mode via the get_background fix."""
     print("\n[test_floor_visible_in_rt]")
     try:
-        from fluidform.SceneObjects import BuildVolume
+        from fluidform.SceneRenderer import BuildVolume
         bv = BuildVolume(center=[0, 0, 0], size=[20, 20, 20])
     except Exception as e:
         _assert(False, f"BuildVolume failed: {e}"); return
