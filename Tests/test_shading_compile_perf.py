@@ -133,7 +133,9 @@ def _build_minimal_scene(res=(320, 180)):
         res=res,
         build_volume=bv,
         objects=[sphere, box, cylinder, torus, helix, capsule, cone],
-        headless=False,   # window required for GPU rendering
+        headless=True,   # precompile()/show_loading() no-op cleanly headless;
+                         # a real window isn't needed to time kernel compiles
+                         # and creating one here crashed WindowServer once already
     )
     return scene
 
@@ -154,7 +156,7 @@ def _build_heavy_scene(n_objects: int = 30, res=(320, 180)):
         z = 20.0 * math.sin(angle)
         objects.append(Sphere(center=ti.Vector([x, 5.0, z]), radius=2.0))
 
-    return Scene(name=f"HeavyTest_{n_objects}", res=res, objects=objects, headless=False)
+    return Scene(name=f"HeavyTest_{n_objects}", res=res, objects=objects, headless=True)
 
 
 # ── Timing helpers ─────────────────────────────────────────────────────────────
