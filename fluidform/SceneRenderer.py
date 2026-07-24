@@ -1597,6 +1597,33 @@ class Scene:
         self.grid_objects = _collect_grid_objects(self.objects)
         self.sync_objects_to_gpu()
 
+    def add_object(self, obj):
+        """Append an object to the scene and sync it to the GPU.
+
+        Raises ValueError at capacity — sync_objects_to_gpu() would otherwise
+        silently truncate the extra object rather than upload it.
+        """
+        if len(self.objects) >= self.max_objects:
+            raise ValueError(f"Scene is full (max {self.max_objects} objects)")
+        self.replace_objects(self.objects + [obj])
+
+    def remove_object(self, index: int):
+        """Remove the object at `index` and sync the scene to the GPU."""
+        new_objects = list(self.objects)
+        new_objects.pop(index)
+        self.replace_objects(new_objects)
+        if self.picked_object_id == index:
+            self.picked_object_id = -1
+            self.picked_object = None
+        elif self.picked_object_id > index:
+            self.picked_object_id -= 1
+
+    def replace_object(self, index: int, obj):
+        """Swap the object at `index` for `obj` and sync the scene to the GPU."""
+        new_objects = list(self.objects)
+        new_objects[index] = obj
+        self.replace_objects(new_objects)
+
     def sync_objects_to_gpu(self):
         self._bvh_dirty  = True
         self._bvh_topology_dirty = True  # Phase 20: object set/bounds changed, force a full rebuild
