@@ -8,89 +8,51 @@ Effort annotations: S = hours, M = days, L = week+.
 
 ---
 
-## Issue #28 — Handoff for follow-up session (S)
+## Issue #28 — GridLattice crashes on explicit `lattice_type` kwarg (S) [x]
 
-`GridLattice(..., lattice_type='skeletal')` crashes:
+`GridLattice(..., lattice_type='skeletal')` crashed:
 `TypeError: got multiple values for keyword argument 'lattice_type'`.
 
-**Root cause** (confirmed 24 Jul 2026 by reproducing directly — see snippet
-below): `fluidform/Infills.py`'s `GridLattice.__init__` (~line 183) hardcodes
-
-```python
-def __init__(self, period, thickness, center=..., orientation=..., grid_type='orthogonal', **kwargs):
-    super().__init__(lattice_type='skeletal', **kwargs)
-```
-
-`lattice_type` is not a named parameter of `GridLattice.__init__`, so a
-caller passing it explicitly (e.g. `GridLattice(period=4.0, thickness=0.5,
-center=pos_3, lattice_type='skeletal')`, as in the original issue's
-traceback) has it land in `**kwargs`, colliding with the hardcoded
-`lattice_type='skeletal'` already passed to `super().__init__()`.
-
+**Root cause**: `fluidform/Infills.py`'s `GridLattice.__init__` (~line 183)
+hardcoded `super().__init__(lattice_type='skeletal', **kwargs)` without
+`lattice_type` being one of its own named parameters, so a caller passing
+it explicitly landed in `**kwargs` and collided with the hardcoded value.
 Every other `Lattice` subclass (`Gyroid`, `SchwarzP`, `SchwarzD`,
-`Lidinoid`, `Neovius`, `FischerKoch`, `SplitP`) exposes `lattice_type` as an
-explicit named parameter with a `'skeletal'` default and forwards it
-(`super().__init__(lattice_type=lattice_type, **kwargs)`) — safe, no
-collision. `GridLattice` is the only outlier (checked all subclasses in
-`Infills.py` to confirm this, 24 Jul 2026).
+`Lidinoid`, `Neovius`, `FischerKoch`, `SplitP`) exposes `lattice_type` as a
+named parameter and forwards it safely; `GridLattice` was the only
+outlier.
 
-**Reproduction** (verified working 24 Jul 2026):
-```python
-from fluidform.Infills import GridLattice
-import taichi as ti
-ti.init(arch=ti.cpu)
-GridLattice(period=4.0, thickness=0.5, center=[0,0,0], lattice_type='skeletal')
-# TypeError: fluidform.Infills.Lattice.__init__() got multiple values for keyword argument 'lattice_type'
-```
-Note: the original issue's reproducer script
-(`Examples/Basics/example_lattice_pipe.py`, plural "Basics") no longer
-exists — renamed/merged/removed during the "Reorganize Examples into
-Basic/Advanced tiers" commit (7aee56b). The bug is unrelated to that reorg
-and is still fully live; use the snippet above rather than hunting for the
-old example file.
+**Fixed** 24 Jul 2026 (commit 7cda293): `GridLattice.__init__` now does
+`kwargs.pop('lattice_type', None)` before calling
+`super().__init__(lattice_type='skeletal', **kwargs)`, discarding any
+caller-supplied value rather than colliding with it — `GridLattice` is
+always skeletal (strut-based, not a TPMS level-set) so the value it
+receives from a caller was never going to be used anyway.
 
-**Fix sketch**: `GridLattice` is always skeletal (strut-based, not a TPMS
-level-set — see its own class docstring). It shouldn't accept a
-caller-supplied `lattice_type` at all. Simplest fix:
-```python
-def __init__(self, period, thickness, center=..., orientation=..., grid_type='orthogonal', **kwargs):
-    kwargs.pop('lattice_type', None)
-    super().__init__(lattice_type='skeletal', **kwargs)
-```
+Not conflated with the separate, still-open "Cylindrical/polar safety
+factor missing for GridLattice" item in the P2 section further down this
+file — that's a different bug (coordinate-mapping overshoot near r → 0).
 
-**Do NOT conflate with**: the separate, already-tracked "Cylindrical/polar
-safety factor missing for GridLattice" follow-up further down this file
-(P2 section) — that's a different bug (coordinate-mapping overshoot near
-r → 0), not the duplicate-kwarg crash. Fix only the crash under #28.
+Verified: reproduced the crash directly (`GridLattice(period=4.0,
+thickness=0.5, center=[0,0,0], lattice_type='skeletal')` under
+`ti.init(arch=ti.cpu)`) before the fix, confirmed no exception after.
+`grep -rn "GridLattice" Tests/` covers `Tests/test_sdf_primitives.py` and
+`Tests/goldens/scenes.py` — added a source-text regression test,
+`test_grid_lattice_accepts_lattice_type_kwarg`, to
+`Tests/test_sdf_primitives.py` (Taichi-free, consistent with that file's
+existing convention) asserting the `kwargs.pop` guard is present; checked
+it fails against the pre-fix code and passes against the fix. Full
+`Tests/test_sdf_primitives.py` suite: 192 passed. `Tests/goldens/scenes.py`
+also exercises `GridLattice` (no `lattice_type=` kwarg, so it wasn't
+hitting this bug) — its golden test was already failing on this repo
+before this fix, for an unrelated pre-existing reason
+(`AttributeError: 'Scene' object has no attribute 'render_shading_q1'`,
+confirmed present on `main` prior to this commit too — not caused by or
+related to this change).
 
-**Verification standard** (same methodology used for #37–#42 — don't skip):
-- Confirm the repro snippet above raises no exception after the fix.
-- `grep -rn "GridLattice" Tests/` currently only turns up
-  `Tests/test_sdf_primitives.py` and `Tests/goldens/scenes.py` — check both
-  still pass, and check whether either exercises the `lattice_type=` kwarg
-  path specifically (if not, consider adding one assertion for it, but
-  don't over-build a new suite for a one-line fix).
-- Use `.venv/bin/python` for all test runs.
-- Independently re-verify the diff yourself rather than trusting a
-  subagent's self-report (this caught a real inaccuracy earlier in this
-  same backlog pass, on issue #40).
-
-**Constraints**:
-- Do not touch physics/rocket-engine code or issues (#11–19) — explicitly
-  out of scope for this backlog pass.
-- Do not push to `origin/main` without asking first.
-- Never leave a git worktree behind if one is used for verification.
-- Close issue #28 with a comment matching the style of the #37–#42 and
-  #6/#8/#31/#32 closes already on this repo (root cause, fix, verification
-  performed) once fixed and confirmed.
-
-Context for whoever picks this up: as of 24 Jul 2026, local commit
-`da60731` (fix for #42) sits un-pushed on top of `be45e52` on `main` — not
-related to #28, just informational so a fresh session isn't surprised by
-local-vs-origin state. The remaining open, in-scope issues after #28 are
-#7, #9, #10, #20, #21, #26 (physics/rocket issues #11–19 are explicitly
-out of scope; see the July 2026 review below for the now-closed #37–#42
-batch).
+The remaining open, in-scope issues are #7, #9, #10, #20, #21, #26
+(physics/rocket issues #11–19 are explicitly out of scope; see the July
+2026 review below for the #37–#42 batch).
 
 ---
 
