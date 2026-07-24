@@ -774,6 +774,16 @@ class Scene:
         self._rt_tile_res    = ((res[0] + self.rt_tile - 1) // self.rt_tile,
                                  (res[1] + self.rt_tile - 1) // self.rt_tile)
         self.rt_tile_converged = ti.field(dtype=ti.i32, shape=self._rt_tile_res)
+        # Global convergence tracking: rt_converged_count is bumped once per
+        # tile the first time it settles (see _rt_mark_converged), so
+        # checking "has the whole frame converged" is an O(1) scalar
+        # readback instead of a full tile-buffer scan. render() uses
+        # _rt_fully_converged to skip re-sampling/tonemapping/god-ray work
+        # once nothing left to do would change the displayed image.
+        self.rt_converged_count = ti.field(dtype=ti.i32, shape=())
+        self.rt_converged_count[None] = 0
+        self._rt_total_tiles    = int(self._rt_tile_res[0] * self._rt_tile_res[1])
+        self._rt_fully_converged = False
         self._rt_frame_count = 0   # total samples accumulated (all strides combined)
         self._rt_stride      = 4   # current refinement stride: 4 → 2 → 1
         self._rt_phase_count = 0   # frames rendered at the current stride
@@ -3012,7 +3022,7 @@ class Scene:
             self.use_sdf_cache[None] = 0
         if mode == 1:
             # Pre-clear the RT buffers so the first sample is uncontaminated
-            self._rt_clear()
+            self._rt_clear_full()
 
     def set_render_tier(self, tier: int):
         """Set the render-quality dial (0-1):
@@ -3159,6 +3169,11 @@ class Scene:
                 "Scene with headless=False."
             )
         is_compiled = False
+        # Idle cadence once render() has nothing left to compute (see
+        # _rt_idle()) — input is still polled at this rate every loop
+        # iteration, just no longer at an uncapped busy-spin (vsync=False
+        # means this loop otherwise runs as fast as the OS will schedule it).
+        _IDLE_SLEEP_S = 1.0 / 30.0
         while self.window.running:
             if not is_compiled:
                 self.precompile()
@@ -3167,6 +3182,22 @@ class Scene:
                 self.camera.update(self.window, self.handle_input)
                 self.render()
                 self.show()
+                if self._rt_idle():
+                    _time.sleep(_IDLE_SLEEP_S)
+
+    def _rt_idle(self) -> bool:
+        """True when this frame hit the RT idle fast path in render().
+
+        Mirrors the ``idle`` condition in render()'s render_mode == 1
+        branch. start() uses this to stop busy-spinning the CPU loop once
+        there is genuinely nothing left to compute until the camera moves
+        or a control panel edit changes something.
+        """
+        return (int(self.render_mode[None]) == 1
+                and self._rt_fully_converged
+                and self._rt_stride == 1
+                and not self.camera.is_moving
+                and not self.camera.is_over_ui)
 
     @ti.func
     def quat_inv(self, q):
@@ -4544,6 +4575,18 @@ class Scene:
             self.rt_m2[i, j]           = ti.Vector([0.0, 0.0, 0.0])
         for a, b in self.rt_tile_converged:
             self.rt_tile_converged[a, b] = 0
+        self.rt_converged_count[None] = 0
+
+    def _rt_clear_full(self):
+        """_rt_clear() plus the Python-side convergence flag it can't reach.
+
+        Every call site that restarts RT accumulation (mode switch, scene
+        edit, camera movement, undo/redo) needs _rt_fully_converged reset
+        too, or the idle fast path in render() would wrongly keep treating
+        the freshly-cleared buffers as already converged.
+        """
+        self._rt_clear()
+        self._rt_fully_converged = False
 
     @ti.kernel
     def _rt_mark_converged(self, threshold: ti.f32):
@@ -4582,6 +4625,10 @@ class Scene:
                         tile_max_var = ti.max(tile_max_var, v)
             if settled == 1 and tile_max_var < threshold:
                 self.rt_tile_converged[a, b] = 1
+                # Augmented assignment on a global field inside a parallel
+                # range-for is auto-atomic in Taichi — safe across the
+                # threads converging different tiles in the same call.
+                self.rt_converged_count[None] += 1
 
     @ti.kernel
     def render_raytrace_sample(self,
@@ -5534,13 +5581,13 @@ class Scene:
                     progress=0.0,
                     detail="Progressive path tracer + ACES tonemap — takes ~30-60 s"
                 )
-                self._rt_clear()
+                self._rt_clear_full()
                 self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
                 # Also warm the motion-preview kernel so the first orbit/pan
                 # doesn't hitch waiting for JIT compilation.
                 self.render_raytrace_motion(active_camera.pos, active_camera.target, 2)
                 self._rt_tonemap()
-                self._rt_clear()
+                self._rt_clear_full()
                 self._rt_frame_count = 0
                 self._rt_stride      = 4
                 self._rt_phase_count = 0
@@ -5564,7 +5611,7 @@ class Scene:
                 self._anim_mode  = self._anim_dirty_count >= 2
                 self._scene_dirty = False
                 # Hard restart: discard stale samples from the previous geometry.
-                self._rt_clear()
+                self._rt_clear_full()
                 self._rt_frame_count    = 0
                 self._rt_stride         = 4
                 self._rt_phase_count    = 0
@@ -5587,7 +5634,7 @@ class Scene:
                 # denoises the frame like 2 spp supersampling — no cross-frame
                 # ghosting, since both samples share this frame's camera pose.
                 # Costs ~2× the ray budget per moving frame.
-                self._rt_clear()
+                self._rt_clear_full()
                 self._rt_frame_count    = 0
                 self._rt_stride         = 4
                 self._rt_phase_count    = 0
@@ -5604,77 +5651,107 @@ class Scene:
                 self._rt_frame_count = _MOTION_SUPERSAMPLES
                 self._accum_count    = 2
             else:
-                # ── Progressive refinement ─────────────────────────────────────────
-                # Phase 0  stride=4  – blocky but immediate (~4 frames)
-                # Phase 1  stride=2  – softer blocks, more detail (~4 frames)
-                # Phase 2  stride=1  – full resolution, continuous accumulation
+                # ── Idle fast path ──────────────────────────────────────────────
+                # Once every tile has converged at full resolution, pixels_accum
+                # already holds the final image (tonemap + god rays composited
+                # in on the frame that finished it) — sampling/tonemapping/
+                # compositing again would touch every pixel for zero visual
+                # change. Skip the whole pass so the GPU/CPU go idle between
+                # displayed frames instead of re-doing settled work every frame;
+                # show() just redisplays what's already sitting in pixels_accum.
                 #
-                # Samples accumulate monotonically across phases; no buffer clear
-                # on stride transition so earlier samples contribute to the final
-                # image.  Display switches from block-fill to per-pixel tonemap
-                # once stride reaches 1.
-                #
-                # Phase 8 animation mode: when _anim_mode is active (objects
-                # change every frame) the stride is pinned to 4 — we render one
-                # fresh sample per frame and tonemap immediately.  This gives a
-                # live-preview quality identical to orbit mode while the scene
-                # is in motion.  Once _scene_dirty stops firing (_anim_mode
-                # cleared above), the next frame drops back into normal
-                # progressive refinement from stride=4.
-                _FRAMES_PER_STRIDE = 4
-
-                self._still_timer += dt
-                self.sync_uniforms()
-                self.render_raytrace_sample(
-                    active_camera.pos, active_camera.target,
-                    self._rt_frame_count, self._rt_stride,
-                    self.rt_max_bounces)
-                self._rt_frame_count  += 1
-                self._rt_phase_count  += 1
-
-                if self._anim_mode:
-                    # Live animation: single-sample preview, do not advance stride.
-                    self._rt_fill_blocks(self._rt_stride)
-                    self._accum_count = 2
-                elif self._rt_stride > 1:
-                    self._rt_fill_blocks(self._rt_stride)
-                    if self._rt_phase_count >= _FRAMES_PER_STRIDE:
-                        self._rt_stride      = self._rt_stride // 2
-                        self._rt_phase_count = 0
-                    self._accum_count = 2
+                # is_over_ui is the correctness guard: the Lighting/Render/
+                # Slicing/... tabs write straight into renderer fields
+                # (skylight, god rays, SSAO, theme, lights, slice planes, ...)
+                # with no dirty-flag of their own — sync_uniforms()/the render
+                # kernels just pick up whatever is currently in those fields.
+                # Any such edit requires the mouse to be over the controls
+                # panel to register at all (see Camera.is_over_ui), so gating
+                # the skip on "mouse not over panel" guarantees a change never
+                # goes unrendered — worst case we render one extra idle frame
+                # right as the mouse leaves the panel.
+                idle = (self._rt_stride == 1 and self._rt_fully_converged
+                        and not active_camera.is_over_ui)
+                if idle:
+                    pass
                 else:
-                    # At full resolution: scan for converged pixels every 8 frames.
-                    # This keeps the convergence check cheap (O(res²) but rare).
-                    if self._rt_frame_count % 8 == 0:
-                        self._rt_mark_converged(self.rt_adaptive_threshold)
-                    # Phase 15: temporal EMA denoiser — only valid for the first
-                    # ~20 full-resolution frames (transition from camera-stopped
-                    # to converged).  After that, the running mean rt_accum/n
-                    # already averages all samples with equal weight; applying EMA
-                    # on top would over-weight recent samples and introduce bias.
-                    _TD_TRANSITION_FRAMES = 20
-                    if self.td_enabled[None] == 1 and self._rt_frame_count <= _TD_TRANSITION_FRAMES:
-                        self._rt_tonemap_ema(self.td_alpha_static[None])
-                    else:
-                        self._rt_tonemap()
-                    self._accum_count       = 2
-                    self._has_settled_frame = True
+                    # ── Progressive refinement ─────────────────────────────────────────
+                    # Phase 0  stride=4  – blocky but immediate (~4 frames)
+                    # Phase 1  stride=2  – softer blocks, more detail (~4 frames)
+                    # Phase 2  stride=1  – full resolution, continuous accumulation
+                    #
+                    # Samples accumulate monotonically across phases; no buffer clear
+                    # on stride transition so earlier samples contribute to the final
+                    # image.  Display switches from block-fill to per-pixel tonemap
+                    # once stride reaches 1.
+                    #
+                    # Phase 8 animation mode: when _anim_mode is active (objects
+                    # change every frame) the stride is pinned to 4 — we render one
+                    # fresh sample per frame and tonemap immediately.  This gives a
+                    # live-preview quality identical to orbit mode while the scene
+                    # is in motion.  Once _scene_dirty stops firing (_anim_mode
+                    # cleared above), the next frame drops back into normal
+                    # progressive refinement from stride=4.
+                    _FRAMES_PER_STRIDE = 4
 
-                    # God rays: only at full resolution (stride==1), and only
-                    # when Light 0 is a directional "sun" — reads from the
-                    # cached godray_buffer, recomputing it only when dirty
-                    # (camera/scene changed since the last settle).
-                    if self.god_rays_enabled and self.lights[0].type == 1:
-                        if self._godray_dirty:
-                            self._compute_sky_mask(active_camera.pos, active_camera.target)
-                            sun_dir = self.lights[0].pos.normalized()
-                            self._apply_god_rays(
-                                active_camera.pos, active_camera.target, sun_dir,
-                                ti.Vector(list(self.god_rays_color)),
-                                self.god_rays_intensity, self.god_rays_decay,
-                                self.god_rays_weight, self.god_rays_num_samples)
-                            self._godray_dirty = False
-                        self._composite_godrays()
+                    self._still_timer += dt
+                    self.sync_uniforms()
+                    self.render_raytrace_sample(
+                        active_camera.pos, active_camera.target,
+                        self._rt_frame_count, self._rt_stride,
+                        self.rt_max_bounces)
+                    self._rt_frame_count  += 1
+                    self._rt_phase_count  += 1
+
+                    if self._anim_mode:
+                        # Live animation: single-sample preview, do not advance stride.
+                        self._rt_fill_blocks(self._rt_stride)
+                        self._accum_count = 2
+                    elif self._rt_stride > 1:
+                        self._rt_fill_blocks(self._rt_stride)
+                        if self._rt_phase_count >= _FRAMES_PER_STRIDE:
+                            self._rt_stride      = self._rt_stride // 2
+                            self._rt_phase_count = 0
+                        self._accum_count = 2
+                    else:
+                        # At full resolution: scan for converged pixels every 8 frames.
+                        # This keeps the convergence check cheap (O(res²) but rare).
+                        if self._rt_frame_count % 8 == 0:
+                            self._rt_mark_converged(self.rt_adaptive_threshold)
+                            # Global convergence: rt_converged_count is bumped once
+                            # per tile the first time it settles (see
+                            # _rt_mark_converged), so this is an O(1) scalar
+                            # readback rather than a full tile-buffer scan.
+                            self._rt_fully_converged = (
+                                self.rt_converged_count[None] >= self._rt_total_tiles)
+                        # Phase 15: temporal EMA denoiser — only valid for the first
+                        # ~20 full-resolution frames (transition from camera-stopped
+                        # to converged).  After that, the running mean rt_accum/n
+                        # already averages all samples with equal weight; applying EMA
+                        # on top would over-weight recent samples and introduce bias.
+                        _TD_TRANSITION_FRAMES = 20
+                        if self.td_enabled[None] == 1 and self._rt_frame_count <= _TD_TRANSITION_FRAMES:
+                            self._rt_tonemap_ema(self.td_alpha_static[None])
+                        else:
+                            self._rt_tonemap()
+                        self._accum_count       = 2
+                        self._has_settled_frame = True
+
+                        # God rays: only at full resolution (stride==1), and only
+                        # when Light 0 is a directional "sun" — reads from the
+                        # cached godray_buffer, recomputing it only when dirty
+                        # (camera/scene changed since the last settle).
+                        if self.god_rays_enabled and self.lights[0].type == 1:
+                            if self._godray_dirty:
+                                self._compute_sky_mask(active_camera.pos, active_camera.target)
+                                sun_dir = self.lights[0].pos.normalized()
+                                self._apply_god_rays(
+                                    active_camera.pos, active_camera.target, sun_dir,
+                                    ti.Vector(list(self.god_rays_color)),
+                                    self.god_rays_intensity, self.god_rays_decay,
+                                    self.god_rays_weight, self.god_rays_num_samples)
+                                self._godray_dirty = False
+                            self._composite_godrays()
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
@@ -6258,7 +6335,7 @@ class Scene:
                 obj.csg_k     = 0.0
         self.sync_objects_to_gpu()
         self._build_bvh()
-        self._rt_clear()
+        self._rt_clear_full()
         self._rt_frame_count = 0
         self._accum_count    = 0
         self._has_settled_frame = False
