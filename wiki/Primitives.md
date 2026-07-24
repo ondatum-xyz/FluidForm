@@ -1,0 +1,60 @@
+# Primitives
+
+All classes below live in `fluidform/Primitives.py` and subclass `GeometryObject` (see [Core Concepts](Core-Concepts)). Every constructor accepts `**kwargs` for material params (`color`, `alpha`, `metallic`, `roughness`, `ior`, `diffusivity`, `emissivity`, `radiance`) on top of the geometry params listed. Unless noted, every shape also takes `orientation=<identity quaternion>` for rotation.
+
+See `Examples/Basic/example_primitives.py` for a reference gallery containing every shape below in one scene.
+
+## Core shapes
+
+| Class | Signature | Notes |
+|---|---|---|
+| `Box` | `(center, bounds, orientation=identity, **kwargs)` | `bounds` = half-extents |
+| `Sphere` | `(center, radius, **kwargs)` | No `orientation` — spheres are rotationally symmetric |
+| `Cylinder` | `(radius, height, center=(0,0,0), orientation=identity, **kwargs)` | |
+| `Torus` | `(center, tx, ty, orientation=identity, **kwargs)` | `tx` = major radius, `ty` = tube radius |
+| `Capsule` | `(height, radius, center=(0,0,0), orientation=identity, **kwargs)` | A factory function, not a class — returns a `RoundCone` with equal end radii |
+| `RoundCone` | `(center, r1, r2, height, orientation=identity, **kwargs)` | Tapered capsule; `r1` = base radius, `r2` = apex radius |
+| `Cone` | `(radius_1, radius_2, height, center=(0,0,0), orientation=identity, **kwargs)` | |
+| `Pyramid` | `(height, base_size, center=(0,0,0), orientation=identity, **kwargs)` | Approximate SDF (convex bound), not exact |
+
+## Rounded & faceted variants
+
+| Class | Signature |
+|---|---|
+| `RoundedBox` | `(center, bounds, radius=1.0, orientation=identity, **kwargs)` |
+| `RoundedCylinder` | `(center, radius, rounding, height, orientation=identity, **kwargs)` |
+| `Ellipsoid` | `(center, radii, orientation=identity, **kwargs)` — `radii` is a per-axis vector |
+| `Octahedron` | `(center, size, orientation=identity, **kwargs)` |
+| `HexPrism` | `(center, radius, height, orientation=identity, **kwargs)` |
+| `TriangularPrism` | `(center, base_radius, height, orientation=identity, **kwargs)` |
+| `Link` | `(center, length, ring_radius, tube_radius, orientation=identity, **kwargs)` — a chain link (bent torus) |
+
+## Cuts & wedges
+
+| Class | Signature |
+|---|---|
+| `CutSphere` | `(center, radius, cut_height, orientation=identity, **kwargs)` |
+| `CutHollowSphere` | `(center, radius, cut_height, thickness, orientation=identity, **kwargs)` |
+| `SolidAngle` | `(center, radius, half_angle, orientation=identity, **kwargs)` — a "pac-man" sphere wedge |
+| `DeathStar` | `(center, ra, rb, d, orientation=identity, **kwargs)` |
+| `Vesica` | `(center, r, d, orientation=identity, **kwargs)` — lens shape, symmetric about Y |
+
+## Tubes, paths & sweeps
+
+| Class | Signature | Notes |
+|---|---|---|
+| `Pipe` | `(height, radius, thickness, center=(0,0,0), orientation=identity, **kwargs)` | Hollow tube |
+| `Helix` | `(radius, height, pitch, thickness, center=(0,0,0), orientation=identity, **kwargs)` | |
+| `Spline` | `(points, radius=0.1, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=False, tolerance=0.01, **kwargs)` | Catmull-Rom spline tube, baked to a `grid_res³` SDF grid via BVH. `radii` overrides `radius` for a variable-radius pipe |
+| `Sweep` | `(path_points, primitive, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=True, tolerance=0.05, **kwargs)` | Subclass of `Spline` — sweeps an arbitrary cross-section (a `Box`/`Sphere`/`Cylinder` instance) along a path, instead of a circular tube |
+| `LineSegments` | `(vertices, indices, thickness=0.02, grid_res=128, **kwargs)` | Unlit/flat-shaded by default (good for wireframes, procedural trees — see `example_procedural_tree.py`) |
+| `RevolutionSolid` | `(profile, center=None, grid_res=64, orientation=None, **kwargs)` | Revolves a closed 2D `[(r, z)]` polygon around the local Y axis |
+| `Polyhedron` | `(points, center=(0,0,0), orientation=identity, grid_res=32, **kwargs)` | Builds a convex hull (Quickhull) from a point set, baked to an SDF grid |
+
+## Threads
+
+`Thread(designation, length=None, external=True, center=None, orientation=None, **kwargs)` — an analytic threaded-interface SDF covering ISO metric, UNC/UNF, NPT, BSPP/BSPT, and AN/MS aerospace standards. `designation` is a string like `"M8"`, `"1/4-28 UNF"`, `"1/4 NPT"`, `"G1/4 BSP"`, or `"AN6"`. `length` defaults to 5 full turns if omitted. `external=False` cuts an internal/tapped pocket instead of an external screw. Use `list_threads(pattern="")` to enumerate every supported designation, `lookup_thread(designation)` for the raw spec, and `thread.print_spec()` to dump the resolved dimensions. See `Examples/Advanced/example_injector_head.py` for threads used across every standard in one assembly.
+
+## Building shapes up
+
+Every primitive above is a single `GeometryObject`. To combine them — booleans, smooth blends, twist/bend, tiling, patterns — see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms). To texture a surface, see `surface_roughen()` on the same page. To turn any of the above into printable lattice infill instead of a solid, see [Infills & Lattices](Infills-and-Lattices).
