@@ -8,7 +8,11 @@ these goldens passing (within tolerance) before it commits.
 
 Design notes
 ------------
-* Render path: PBR deferred (visibility → shading_q1), quality=1.
+* Render path: visibility → render_raytrace_sample (RT path tracer),
+  accumulated over a few samples and tonemapped via _rt_tonemap(). The old
+  raster render_shading_q1 kernel this used to call was removed along with
+  the rest of the render_shading_q0/q1 pipeline (see test_shading_pass.py's
+  `_render()`, which this mirrors).
 * Resolution: 256x256 — small enough to keep PNGs tiny (~2–4 KB each on
   disk), large enough to expose per-primitive shading drift.
 * Determinism: ti.init(arch=ti.cpu, offline_cache=True) ONCE per pytest
@@ -67,10 +71,15 @@ class SceneSpec:
 
 # ── Rendering ──────────────────────────────────────────────────────────────────
 
+GOLDEN_RT_SAMPLES = 8  # accumulated path-tracer samples — matches
+                       # test_shading_pass.py's SAMPLES, enough to average
+                       # out per-sample noise without costing much wall time.
+
+
 def render_scene(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.ndarray:
     """
-    Build the scene, run visibility + shading_q1, return the pixel buffer as
-    float32 (W, H, 3) in [0, 1].
+    Build the scene, run visibility + the RT path tracer, return the
+    tonemapped pixel buffer as float32 (W, H, 3) in [0, 1].
 
     Caller must have already called ti.init(arch=ti.cpu). Intended to be
     invoked many times inside a single Taichi session — each call creates a
@@ -89,6 +98,7 @@ def render_scene(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.nda
         headless=True,
     )
 
+    scene._ensure_grid_clean()
     scene.sync_uniforms()
     u = scene.uniforms[None]
 
@@ -106,9 +116,13 @@ def render_scene(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.nda
         1,                # quality (high)
         1,                # show_refs
     )
-    scene.render_shading_q1(cam_v, cam_t, 1, 1, 1)
 
-    return scene.pixels.to_numpy().astype(np.float32)
+    scene._rt_clear()
+    for frame_idx in range(GOLDEN_RT_SAMPLES):
+        scene.render_raytrace_sample(cam_v, cam_t, frame_idx, 1, 3)
+    scene._rt_tonemap()
+
+    return scene.pixels_accum.to_numpy().astype(np.float32)
 
 
 # ── Golden I/O ─────────────────────────────────────────────────────────────────
