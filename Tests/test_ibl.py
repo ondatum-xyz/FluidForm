@@ -13,8 +13,8 @@ K2  load_hdri() method exists with correct signature
 K3  clear_hdri() method exists
 K4  sample_hdri() @ti.func exists and references atan2 + acos projection
 K5  get_background() applies HDRI sky override when hdri_enabled == 1
-K6  Quick-render ambient uses HDRI IBL (ibl_q branch)
-K7  Quality-render ambient uses HDRI IBL (ibl branch)
+K6  Raster/motion-preview tier ambient uses HDRI IBL (ibl_diff/ibl_spec branch)
+K7  RT quality tier ambient uses HDRI IBL (ibl_diff_rt/ibl_spec_rt branch)
 K8  RT path-tracer ambient uses HDRI IBL (ibl_rt branch)
 K9  load_hdri() constructs a valid HDRI texture from a synthetic PNG
 
@@ -144,27 +144,33 @@ def test_k5_get_background_hdri():
 
 
 def test_k6_quick_render_ambient_ibl():
-    """K6 — Quick-render ambient uses split HDRI IBL (diff/spec directions)."""
-    print("\nK6  Quick-render ambient IBL wiring")
-    # OPT-5: Q0 kernel now uses ibl_diff_q (normal) and ibl_spec_q (reflection)
-    _assert("ibl_diff_q" in _SR_SRC,
-            "ibl_diff_q variable present (Q0 diffuse IBL)")
-    _assert("ibl_spec_q" in _SR_SRC,
-            "ibl_spec_q variable present (Q0 specular IBL at reflection dir)")
-    _assert("refl_q" in _SR_SRC,
-            "refl_q reflection direction computed for specular IBL in Q0")
+    """K6 — Raster/motion-preview tier (render_raytrace_motion) ambient uses
+    split HDRI IBL (diff/spec directions), falling back to bg_color when
+    HDRI is off."""
+    print("\nK6  Raster/motion-preview tier ambient IBL wiring")
+    # The old Q0 raster-shading kernel was consolidated into
+    # render_raytrace_motion (the raster tier's single-bounce motion-preview
+    # kernel); its ambient IBL variables are unsuffixed ibl_diff/ibl_spec,
+    # not the historical ibl_diff_q/ibl_spec_q/refl_q names.
+    _assert("ibl_diff = bg_color" in _SR_SRC,
+            "ibl_diff initialised to bg_color fallback (raster diffuse IBL)")
+    _assert("ibl_spec = bg_color" in _SR_SRC,
+            "ibl_spec initialised to bg_color fallback (raster specular IBL)")
+    _assert("refl_dir" in _SR_SRC and "sample_hdri(refl_dir)" in _SR_SRC,
+            "refl_dir reflection direction sampled for specular IBL in raster tier")
 
 
 def test_k7_quality_render_ambient_ibl():
-    """K7 — Quality-render ambient uses HDRI IBL (ibl); RT uses split ibl_diff/spec_rt."""
-    print("\nK7  Quality-render and RT ambient IBL wiring")
-    _assert("ibl = bg_color" in _SR_SRC or "ibl=bg_color" in _SR_SRC,
-            "ibl variable initialised to bg_color fallback (Q1 kernel)")
-    # RT path now uses ibl_diff_rt / ibl_spec_rt (OPT-5 split)
-    _assert("ibl_diff_rt" in _SR_SRC,
-            "ibl_diff_rt variable present (RT diffuse IBL)")
-    _assert("ibl_spec_rt" in _SR_SRC,
-            "ibl_spec_rt variable present (RT specular IBL at reflection dir)")
+    """K7 — RT quality tier (render_raytrace_sample) ambient uses split
+    ibl_diff_rt/ibl_spec_rt, falling back to bg_color when HDRI is off."""
+    print("\nK7  RT quality tier ambient IBL wiring")
+    # The old Q1 raster-shading kernel was consolidated into the RT path
+    # tracer (render_raytrace_sample); there is no standalone "ibl" variable
+    # anymore, only the diffuse/specular split below.
+    _assert("ibl_diff_rt = bg_color" in _SR_SRC,
+            "ibl_diff_rt initialised to bg_color fallback (RT diffuse IBL)")
+    _assert("ibl_spec_rt = bg_color" in _SR_SRC,
+            "ibl_spec_rt initialised to bg_color fallback (RT specular IBL)")
 
 
 def test_k8_rt_pathtracer_ambient_ibl():
