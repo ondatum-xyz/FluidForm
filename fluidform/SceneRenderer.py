@@ -521,7 +521,7 @@ class _Vec4ComponentProxy:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=False, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True):
         
         self.res = res
         self.name = name
@@ -4900,12 +4900,17 @@ class Scene:
                     # specular/metallic samples the mirror-reflection direction.
                     # Skylight (sky_col) is stacked on top so HDRI-off scenes
                     # still receive a soft diffuse fill instead of going black.
+                    refl_rt     = (2.0 * n_dot_v * n - view_dir).normalized()
                     ibl_diff_rt = bg_color
                     ibl_spec_rt = bg_color
                     if hdri_on == 1:
-                        refl_rt     = (2.0 * n_dot_v * n - view_dir).normalized()
                         ibl_diff_rt = self.sample_hdri(n)       * hdri_exp
                         ibl_spec_rt = self.sample_hdri(refl_rt) * hdri_exp
+                    else:
+                        # Direction-dependent horizon/zenith fallback instead of
+                        # a flat bg_color — see _ambient_env_sample.
+                        ibl_diff_rt = self._ambient_env_sample(n,       bg_color, u.sky_zenith_color, u.use_gradient)
+                        ibl_spec_rt = self._ambient_env_sample(refl_rt, bg_color, u.sky_zenith_color, u.use_gradient)
                     if sky_on == 1:
                         ibl_diff_rt = ibl_diff_rt + sky_col
                         ibl_spec_rt = ibl_spec_rt + sky_col * 0.5
@@ -5106,12 +5111,20 @@ class Scene:
                 n_dot_v  = ti.max(n.dot(view_dir), 0.0001)
 
                 # Environment vectors
+                refl_dir = (2.0 * n_dot_v * n - view_dir).normalized()
                 ibl_diff = bg_color
                 ibl_spec = bg_color
-                refl_dir = (2.0 * n_dot_v * n - view_dir).normalized()
                 if hdri_on == 1:
                     ibl_diff = self.sample_hdri(n)        * hdri_exp
                     ibl_spec = self.sample_hdri(refl_dir) * hdri_exp
+                else:
+                    # Direction-dependent horizon/zenith fallback instead of a
+                    # flat bg_color — see _ambient_env_sample. This is the
+                    # kernel behind the default "Reflections" raster tier, so
+                    # a flat, non-directional ambient here is what actually
+                    # made bright/flat themes (Classic) look washed-out.
+                    ibl_diff = self._ambient_env_sample(n,        bg_color, u.sky_zenith_color, u.use_gradient)
+                    ibl_spec = self._ambient_env_sample(refl_dir, bg_color, u.sky_zenith_color, u.use_gradient)
 
                 # Self-emission
                 if mat.emissivity > 0.001:
@@ -6000,6 +6013,27 @@ class Scene:
                (c01 * (1.0 - tx) + c11 * tx) * ty
 
     @ti.func
+    def _ambient_env_sample(self, dir, bg_color, sky_zenith_color, use_gradient):
+        """Direction-dependent horizon/zenith fallback for ambient IBL when
+        no HDRI is loaded.
+
+        Without this, the ambient/reflection terms in render_raytrace_sample
+        and render_raytrace_motion used a single flat bg_color for every
+        surface normal and reflection direction — invisible for dark themes,
+        but a strong flattening "wash" for bright ones (Classic's near-white
+        [0.92, 0.88, 0.8] bg_color in particular), since every pixel picked
+        up the same near-full-strength, non-directional ambient regardless
+        of its orientation. This mirrors the horizon/zenith blend below so
+        the ambient light a surface receives agrees with the sky visible
+        behind it.
+        """
+        result = bg_color
+        if use_gradient == 1:
+            sky_t  = ti.pow(ti.math.clamp(dir.y, 0.0, 1.0), 0.6)
+            result = bg_color * (1.0 - sky_t) + sky_zenith_color * sky_t
+        return result
+
+    @ti.func
     def get_background(self, ro, rd, bg_color):
         # Phase 14: HDRI replaces the solid sky colour when loaded
         if self.hdri_enabled[None] == 1:
@@ -6011,8 +6045,7 @@ class Scene:
         # sky rather than one flat wash colour applied everywhere. Skipped
         # when HDRI is active — it already supplies full directional sky data.
         if self.hdri_enabled[None] == 0:
-            sky_t = ti.pow(ti.math.clamp(rd.y, 0.0, 1.0), 0.6)
-            bg_color = bg_color * (1.0 - sky_t) + u.sky_zenith_color * sky_t
+            bg_color = self._ambient_env_sample(rd, bg_color, u.sky_zenith_color, u.use_gradient)
         # Skylight: brighten the empty sky so it doesn't read as a black void.
         # Without this, the skylight only lit surfaces while the background
         # stayed black, making the scene look like geometry floating in space.
