@@ -86,9 +86,10 @@ def _is_grid_backed(obj) -> bool:
     computes the full union/subtraction/intersection), once again via
     `csg_mode` on top of that — silently producing wrong geometry, on top of
     inlining a full closure chain per CSG object that balloons compile time.
-    A valid CSG aux operand can never itself be further CSG-composed (see
-    `_check_csg_chain_depth`), so this guard is a no-op for aux objects and
-    only matters for the main slot.
+    A CSG aux operand that is itself further CSG-composed gets caught by
+    `sync_objects_to_gpu`'s `_csg_sync_error` check before it ever reaches
+    here (see `GeometryObject._record_csg_sync_hazard`), so this guard is a
+    no-op for aux objects and only matters for the main slot.
     """
     if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES:
         return True
@@ -1693,6 +1694,20 @@ class Scene:
             a_is_enabled[i] = 1 if getattr(obj, 'enabled', True) else 0
 
             # CSG Sync
+            #
+            # obj_buffer stores exactly one base primitive + one aux operand
+            # + one CSG mode per object, so a boolean tree deeper than one
+            # op (or an aux operand that is itself CSG-composed) can't be
+            # encoded here and would silently render wrong. Composing such
+            # an object's .SDF closure (GeometryObject.union/subtraction/
+            # intersection) flags this via self._csg_sync_error rather than
+            # raising at composition time, since deep .SDF composition is
+            # itself correct and used directly by callers that never sync
+            # to a Scene. This is where that deferred check actually fires.
+            sync_error = getattr(obj, '_csg_sync_error', None)
+            if sync_error:
+                raise ValueError(sync_error)
+
             a_csg_mode[i] = obj.csg_type
             a_csg_k[i]    = obj.csg_k
 
@@ -6388,12 +6403,13 @@ class Scene:
             # a *different* pending op than the one being restored (e.g. undo
             # after the user tried union, didn't like it, and the snapshot
             # being restored is an earlier subtraction) — union/subtraction/
-            # intersection() below raise via _check_csg_chain_depth if called
-            # on an object that already has a pending CSG op, since that
-            # guard exists to catch exactly this "re-chain onto an already-
-            # composed object" pattern in user code. Here it's not a mistake,
-            # it's the restore mechanism deliberately rebuilding a known
-            # target state, so clear the current op first.
+            # intersection() below flag _csg_sync_error (raised later at
+            # sync_objects_to_gpu, see GeometryObject._record_csg_sync_hazard)
+            # if called on an object that already has a pending CSG op, since
+            # that guard exists to catch exactly this "re-chain onto an
+            # already-composed object" pattern in user code. Here it's not a
+            # mistake, it's the restore mechanism deliberately rebuilding a
+            # known target state, so clear the current op first.
             #
             # union/subtraction/intersection() also reassign an *instance*
             # `self.SDF` closure over the object's original class-level SDF
@@ -6412,6 +6428,7 @@ class Scene:
             obj.csg_type  = 0
             obj.csg_other = None
             obj.csg_k     = 0.0
+            obj._csg_sync_error = None
             csg_type = snap.get("csg_type", 0)
             csg_k    = snap.get("csg_k", 0.0)
             other_snap = snap.get("csg_other")
