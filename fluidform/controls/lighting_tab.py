@@ -1,5 +1,7 @@
 """Lighting tab — skylight, SSAO, HDRI, god rays, theme, lights."""
 
+import taichi as ti
+
 from .widgets import section, cycle_button
 
 
@@ -23,6 +25,25 @@ def draw(gui, renderer, state):
         if r.ssao_enabled:
             r.ssao_radius = gui.slider_float("SSAO Radius", r.ssao_radius, 0.05, 1.0)
             r.ssao_strength = gui.slider_float("SSAO Strength", r.ssao_strength, 0.0, 1.5)
+
+    if section(gui, state, "background", "Background", default_open=False):
+        if bool(r.hdri_enabled[None]):
+            gui.text("(HDRI is enabled — overrides the colors below)")
+        grad_on = bool(r.use_gradient)
+        new_grad = gui.checkbox("Sky Gradient", grad_on)
+        if new_grad != grad_on:
+            r.use_gradient = new_grad
+        bg = r.active_theme_bg
+        new_bg = gui.color_edit_3(
+            "Horizon Color", (float(bg[0]), float(bg[1]), float(bg[2])))
+        if (new_bg[0], new_bg[1], new_bg[2]) != (bg[0], bg[1], bg[2]):
+            r.active_theme_bg = ti.Vector([new_bg[0], new_bg[1], new_bg[2]])
+        if new_grad:
+            sky = r.active_theme_sky
+            new_sky = gui.color_edit_3(
+                "Zenith Color", (float(sky[0]), float(sky[1]), float(sky[2])))
+            if (new_sky[0], new_sky[1], new_sky[2]) != (sky[0], sky[1], sky[2]):
+                r.active_theme_sky = ti.Vector([new_sky[0], new_sky[1], new_sky[2]])
 
     if section(gui, state, "hdri", "HDRI", default_open=False):
         hdri_on = bool(r.hdri_enabled[None])
