@@ -1,5 +1,5 @@
 import math
-from typing import Optional, Tuple, TYPE_CHECKING
+from typing import Any, Dict, Optional, Tuple, TYPE_CHECKING
 import taichi as ti
 
 if TYPE_CHECKING:
@@ -21,6 +21,20 @@ Material = ti.types.struct(
 @ti.data_oriented
 class GeometryObject:
 
+    # RISC/direct-SDF dispatch: False for every stock analytic primitive
+    # (Box, Sphere, Cylinder, ...), which are dispatched on the GPU by
+    # reading `params` out of `obj_buffer` via a hardcoded type_id switch —
+    # `evaluate_primitive` never calls their Python `.SDF`. Subclasses whose
+    # `.SDF` is the *only* correct way to evaluate them (a custom analytic
+    # primitive with a class-level `@ti.func SDF`, e.g. a native-Taichi-loop
+    # primitive baking arbitrarily many stations/points) set this True to
+    # request the same `type_id=33` direct-`.SDF(p)` dispatch that
+    # Polyhedron/Spline/Sweep/LineSegments/RevolutionSolid/MeshObject and
+    # closure-wrapped objects already get (see SceneRenderer._is_grid_backed
+    # and _collect_grid_objects) — the object's own `grid_min`/`grid_max`
+    # (or `bounds_min`/`bounds_max`) must be set for a correct BVH AABB.
+    direct_sdf = False
+
     def __init__(
         self,
         color: Tuple[float, float, float] = (0.7, 0.7, 0.7),
@@ -31,10 +45,19 @@ class GeometryObject:
         diffusivity: float = 1.0,
         emissivity: float = 0.0,
         radiance: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        name: Optional[str] = None,
+        info: Optional[Dict[str, Any]] = None,
     ) -> None:
-        
+
         self.position = ti.Vector([0.0, 0.0, 0.0])
         self.orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
+
+        # Identity for interrogation / picking. Purely a Python-side label —
+        # never uploaded to the GPU obj_buffer, never read by any kernel.
+        # `name=None` falls back to the class name via `display_name`, so
+        # every object is describable even if the caller never sets one.
+        self.name = name
+        self.info: Dict[str, Any] = dict(info) if info else {}
         
         self.material = Material(
             color=ti.Vector(color),
@@ -68,6 +91,12 @@ class GeometryObject:
         self.csg_type = 0 # 0: None, 1: Union, 2: Subtraction, 3: Intersection
         self.csg_other = None
         self.csg_k = 0.0
+        # Set by _record_csg_sync_hazard when a union()/subtraction()/
+        # intersection() call composes something the GPU obj_buffer can't
+        # represent (a chained second op, or a composed operand). Sticky —
+        # SceneRenderer.sync_objects_to_gpu raises this if it ever encounters
+        # a flagged object; direct .SDF sampling never checks it.
+        self._csg_sync_error = None
 
         # Live scene visibility toggle (runtime-only — not persisted by
         # SceneIO). When False, this object is skipped by every SDF query
@@ -77,6 +106,21 @@ class GeometryObject:
         # Call scene.sync_objects_to_gpu() after changing this for it to
         # take effect, same as any other live object edit.
         self.enabled = True
+
+    @property
+    def display_name(self) -> str:
+        """Human-readable identity for picking/HUD/panel display: the
+        explicit `name` if one was given, else the class name."""
+        return self.name or self.__class__.__name__
+
+    def describe(self) -> Dict[str, Any]:
+        """Key/value parameters shown in the pick HUD and available for
+        scripted interrogation. Default implementation just returns the
+        `info` dict passed at construction (or set later); subclasses that
+        carry richer construction data (e.g. a station-based primitive)
+        should override this to report derived quantities (length, taper
+        range, etc.) computed from that data."""
+        return dict(self.info)
 
     def enable(self) -> "GeometryObject":
         """Make this object visible again. Call scene.sync_objects_to_gpu() afterward."""
@@ -202,8 +246,8 @@ class GeometryObject:
 
     _CSG_OP_NAMES = {0: "none", 1: "union", 2: "subtraction", 3: "intersection"}
 
-    def _check_csg_chain_depth(self, op_name: str, other: "GeometryObject") -> None:
-        """Guard against silently-dropped CSG operations.
+    def _record_csg_sync_hazard(self, op_name: str, other: "GeometryObject") -> None:
+        """Flag CSG compositions that the GPU scene format cannot represent.
 
         The GPU scene representation (``obj_buffer`` in SceneRenderer) stores,
         per object, exactly one base primitive + one "aux" operand + one CSG
@@ -211,36 +255,49 @@ class GeometryObject:
         ``subtraction`` / ``intersection`` below overwrite ``self.csg_type`` /
         ``self.csg_other`` / ``self.csg_k`` in place, so chaining a second
         operation onto an already-composed object (e.g.
-        ``a.intersection(b).subtraction(c)``) silently discards the first
-        operation once synced to the GPU — only the *last* call in the chain
-        is ever rendered. Likewise, passing an *other* that is itself already
-        CSG-composed only bakes its bare base primitive into the aux slot,
-        discarding whatever it was combined with.
+        ``a.intersection(b).subtraction(c)``) would silently discard the
+        first operation once synced to the GPU — only the *last* call in the
+        chain would ever be rendered. Likewise, passing an *other* that is
+        itself already CSG-composed only bakes its bare base primitive into
+        the aux slot, discarding whatever it was combined with.
 
-        Rather than rendering the wrong geometry with no indication anything
-        is wrong, raise immediately so the mistake is caught at scene-build
-        time instead of showing up as a visual bug.
+        This only matters for objects that actually reach the GPU scene
+        buffer (``Scene.sync_objects_to_gpu``); composing the ``.SDF``
+        closure directly (as ``union``/``subtraction``/``intersection`` do
+        below, and as callers who sample ``.SDF`` themselves rely on) stays
+        correct to arbitrary depth. So rather than raising here at
+        composition time — which would also reject perfectly valid deep
+        ``.SDF`` compositions that are never synced to a ``Scene`` — this
+        just records the hazard; ``SceneRenderer.sync_objects_to_gpu`` raises
+        if it actually encounters a flagged object.
         """
         if self.csg_type != 0:
             prior = self._CSG_OP_NAMES[self.csg_type]
-            raise ValueError(
-                f"Cannot chain {op_name}() onto an object that already has a "
-                f"pending {prior}() — the GPU scene format only stores one "
-                f"CSG operation per object, so this second call would "
-                f"silently overwrite and discard the {prior}() and its "
-                f"operand once synced to the renderer. Combine into a single "
-                f"boolean op, or keep intermediate results as separate scene "
-                f"objects instead of re-chaining onto the same instance."
+            self._csg_sync_error = (
+                f"Cannot sync an object to the GPU scene that chained "
+                f"{op_name}() onto an already-pending {prior}() — the GPU "
+                f"scene format only stores one CSG operation per object, so "
+                f"this second call would silently overwrite and discard the "
+                f"{prior}() and its operand once synced to the renderer. "
+                f"Combine into a single boolean op, or keep intermediate "
+                f"results as separate scene objects instead of re-chaining "
+                f"onto the same instance. (Sampling this object's composed "
+                f".SDF directly, without adding it to a Scene, is unaffected "
+                f"and remains correct.)"
             )
+            return
         if getattr(other, 'csg_type', 0) != 0:
             other_op = self._CSG_OP_NAMES[other.csg_type]
-            raise ValueError(
-                f"Cannot {op_name}() with an operand that is itself already "
-                f"CSG-composed (a pending {other_op}()) — the GPU aux slot "
-                f"only stores the operand's bare base primitive, so its own "
-                f"{other_op}() would be silently dropped once synced to the "
-                f"renderer. Flatten the operand to a single boolean op first, "
-                f"or restructure the composition order."
+            self._csg_sync_error = (
+                f"Cannot sync an object to the GPU scene that {op_name}()'d "
+                f"with an operand that is itself already CSG-composed (a "
+                f"pending {other_op}()) — the GPU aux slot only stores the "
+                f"operand's bare base primitive, so its own {other_op}() "
+                f"would be silently dropped once synced to the renderer. "
+                f"Flatten the operand to a single boolean op first, or "
+                f"restructure the composition order. (Sampling this "
+                f"object's composed .SDF directly, without adding it to a "
+                f"Scene, is unaffected and remains correct.)"
             )
 
     def union(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
@@ -253,7 +310,7 @@ class GeometryObject:
                 pass 0 for the hard min(d1, d2) fallback, or a larger value for
                 a more pronounced blend.
         """
-        self._check_csg_chain_depth("union", other)
+        self._record_csg_sync_hazard("union", other)
         self.csg_type = 1
         self.csg_other = other
         self.csg_k = k
@@ -276,7 +333,7 @@ class GeometryObject:
                 SDFs are exactly coincident; pass 0 for the pure max(d1,-d2)
                 fallback, or a larger value for a more pronounced fillet.
         """
-        self._check_csg_chain_depth("subtraction", other)
+        self._record_csg_sync_hazard("subtraction", other)
         self.csg_type = 2
         self.csg_other = other
         self.csg_k = k
@@ -298,7 +355,7 @@ class GeometryObject:
                 pass 0 for the hard max(d1, d2) fallback, or a larger value for
                 a more pronounced blend.
         """
-        self._check_csg_chain_depth("intersection", other)
+        self._record_csg_sync_hazard("intersection", other)
         self.csg_type = 3
         self.csg_other = other
         self.csg_k = k
