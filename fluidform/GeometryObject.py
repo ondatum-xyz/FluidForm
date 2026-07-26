@@ -1,5 +1,5 @@
 import math
-from typing import Optional, Tuple, TYPE_CHECKING
+from typing import Any, Dict, Optional, Tuple, TYPE_CHECKING
 import taichi as ti
 
 if TYPE_CHECKING:
@@ -21,6 +21,20 @@ Material = ti.types.struct(
 @ti.data_oriented
 class GeometryObject:
 
+    # RISC/direct-SDF dispatch: False for every stock analytic primitive
+    # (Box, Sphere, Cylinder, ...), which are dispatched on the GPU by
+    # reading `params` out of `obj_buffer` via a hardcoded type_id switch —
+    # `evaluate_primitive` never calls their Python `.SDF`. Subclasses whose
+    # `.SDF` is the *only* correct way to evaluate them (a custom analytic
+    # primitive with a class-level `@ti.func SDF`, e.g. a native-Taichi-loop
+    # primitive baking arbitrarily many stations/points) set this True to
+    # request the same `type_id=33` direct-`.SDF(p)` dispatch that
+    # Polyhedron/Spline/Sweep/LineSegments/RevolutionSolid/MeshObject and
+    # closure-wrapped objects already get (see SceneRenderer._is_grid_backed
+    # and _collect_grid_objects) — the object's own `grid_min`/`grid_max`
+    # (or `bounds_min`/`bounds_max`) must be set for a correct BVH AABB.
+    direct_sdf = False
+
     def __init__(
         self,
         color: Tuple[float, float, float] = (0.7, 0.7, 0.7),
@@ -31,10 +45,19 @@ class GeometryObject:
         diffusivity: float = 1.0,
         emissivity: float = 0.0,
         radiance: Tuple[float, float, float] = (0.0, 0.0, 0.0),
+        name: Optional[str] = None,
+        info: Optional[Dict[str, Any]] = None,
     ) -> None:
-        
+
         self.position = ti.Vector([0.0, 0.0, 0.0])
         self.orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
+
+        # Identity for interrogation / picking. Purely a Python-side label —
+        # never uploaded to the GPU obj_buffer, never read by any kernel.
+        # `name=None` falls back to the class name via `display_name`, so
+        # every object is describable even if the caller never sets one.
+        self.name = name
+        self.info: Dict[str, Any] = dict(info) if info else {}
         
         self.material = Material(
             color=ti.Vector(color),
@@ -83,6 +106,21 @@ class GeometryObject:
         # Call scene.sync_objects_to_gpu() after changing this for it to
         # take effect, same as any other live object edit.
         self.enabled = True
+
+    @property
+    def display_name(self) -> str:
+        """Human-readable identity for picking/HUD/panel display: the
+        explicit `name` if one was given, else the class name."""
+        return self.name or self.__class__.__name__
+
+    def describe(self) -> Dict[str, Any]:
+        """Key/value parameters shown in the pick HUD and available for
+        scripted interrogation. Default implementation just returns the
+        `info` dict passed at construction (or set later); subclasses that
+        carry richer construction data (e.g. a station-based primitive)
+        should override this to report derived quantities (length, taper
+        range, etc.) computed from that data."""
+        return dict(self.info)
 
     def enable(self) -> "GeometryObject":
         """Make this object visible again. Call scene.sync_objects_to_gpu() afterward."""

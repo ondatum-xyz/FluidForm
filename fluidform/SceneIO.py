@@ -159,6 +159,8 @@ def _serialise_obj(obj) -> Optional[Dict[str, Any]]:
         "csg_type": obj.csg_type,
         "csg_k":    float(obj.csg_k),
     }
+    if getattr(obj, "name", None):
+        record["name"] = obj.name
 
     # CSG child reference — stored by index; resolved during load
     if obj.csg_other is not None:
@@ -483,6 +485,9 @@ def _deserialise_obj(rec: Dict[str, Any]):
     obj = _make_obj(rec["class"], rec.get("attrs", {}))
     if obj is None:
         return None
+
+    if rec.get("name"):
+        obj.name = rec["name"]
 
     _apply_material(obj, rec["material"])
 
