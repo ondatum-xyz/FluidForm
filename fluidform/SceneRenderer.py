@@ -2,6 +2,7 @@ import taichi as ti
 import numpy as np
 import time as _time
 import math as _math
+import warnings as _warnings
 
 # Auto-initialise Taichi if the caller hasn't done so already.
 # Allows examples to run with a plain `python example.py` without any
@@ -147,7 +148,47 @@ def _collect_grid_objects(objects):
         if aux is not None and _is_grid_backed(aux) and id(aux) not in seen:
             result.append(aux)
             seen.add(id(aux))
+    # Issue #59 (finding 5): evaluate_primitive dispatches grid-backed
+    # objects through a ti.static-unrolled loop over this list, so kernel
+    # code size grows linearly with its length. Taichi's own SyntaxWarning
+    # fires past 32 unrolled iterations, and in practice compile time climbs
+    # from seconds into the tens of minutes somewhere past ~32-40 entries.
+    if len(result) > 32:
+        _warnings.warn(
+            f"[FluidForm] Scene has {len(result)} grid-backed/direct_sdf objects; "
+            "each is ti.static-unrolled into every render kernel, and beyond "
+            "~32 compile time grows sharply (possibly to tens of minutes). "
+            "Consider merging objects (e.g. one primitive evaluating many "
+            "stations in a runtime loop) or reducing the number of distinct "
+            "grid-backed objects per scene.",
+            stacklevel=3,
+        )
     return result
+
+
+def _estimate_sdf_cost(obj):
+    """Relative per-call SDF evaluation cost, used to weight the SAH BVH
+    split (issue #59).
+
+    An object can advertise an explicit ``sdf_cost_hint`` (float, roughly
+    "how many standard-primitive SDF calls is one call to me worth" — a
+    station-loop primitive would report its station count). Without a hint:
+    grid-backed / ``direct_sdf`` / closure-wrapped objects (the type_id=33
+    dispatch path, whose SDFs are runtime loops or grid fetches rather than
+    a handful of FLOPs) and fluids get a conservative default; standard
+    analytic primitives cost 1.
+    """
+    hint = getattr(obj, 'sdf_cost_hint', None)
+    if hint is not None:
+        try:
+            return max(float(hint), 1.0)
+        except (TypeError, ValueError):
+            pass
+    if isinstance(obj, FluidSystem):
+        return 8.0
+    if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or _is_grid_backed(obj):
+        return 4.0
+    return 1.0
 
 
 def _compute_scene_type_info(objects):
@@ -541,7 +582,7 @@ class _Vec4ComponentProxy:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False):
         
         self.res = res
         self.name = name
@@ -1058,6 +1099,12 @@ class Scene:
         # `_grid_dirty` tracks staleness; `render()` auto-rebakes lazily.
         self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
         self.use_sdf_cache[None] = 0
+        # Issue #59: Python-side persistent preference behind use_sdf_cache.
+        # The GPU flag is re-derived from this on every sync_objects_to_gpu()
+        # and set_render_mode() call, so an opt-in (Scene(sdf_cache=True),
+        # the scene.sdf_cache property, or the controls checkbox) survives
+        # scene edits and tier switches instead of being stomped back to 0.
+        self._sdf_cache_pref = bool(sdf_cache)
         self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
@@ -1188,6 +1235,44 @@ class Scene:
             self.bake_sdf_grid()
             self._grid_dirty = False
 
+    @property
+    def sdf_cache(self) -> bool:
+        """Whether render kernels sample the baked 256³ SDF grid instead of
+        evaluating the analytic BVH live at every sphere-trace step.
+
+        Off by default: the grid's trilinear filtering softens sharp edges,
+        which reflection/refraction rays amplify into visible fuzz, so the
+        crisp analytic path is preferred for typical few-object scenes of
+        standard primitives.
+
+        Issue #59: turn this ON for scenes of many expensive loop-based
+        custom primitives (each analytic call is O(n_stations), and heavily
+        overlapping AABBs defeat BVH pruning) — every march step becomes a
+        single O(1) trilinear grid sample, at the cost of the softened
+        surface. The setting persists across scene edits and render-tier
+        switches; also settable at construction via ``Scene(sdf_cache=True)``
+        or interactively via the controls panel's SDF Cache checkbox.
+
+        Note: disabling discards any voxel-op results (offset/shell/
+        smoothen/booleans) whose geometry lives only in the grid.
+        """
+        return bool(self._sdf_cache_pref)
+
+    @sdf_cache.setter
+    def sdf_cache(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._sdf_cache_pref and bool(self.use_sdf_cache[None]) == value:
+            return
+        self._sdf_cache_pref = value
+        self.use_sdf_cache[None] = 1 if value else 0
+        # Grid vs. analytic SDF evaluation is read every march step; RT mode
+        # accumulates progressively, so restart accumulation rather than
+        # blending pre-toggle and post-toggle samples (issue #7). The bake
+        # itself happens lazily via _ensure_grid_clean() on the next frame
+        # (_grid_dirty is still True from the last sync unless the grid was
+        # already baked, in which case no rebake is needed).
+        self._scene_dirty = True
+
     @ti.func
     def _safe_grid_fetch(self, idx):
         """Bounds-guarded grid fetch. Returns 100.0 for out-of-bounds."""
@@ -1260,10 +1345,18 @@ class Scene:
     # (the grid IS the source of truth post-op).
 
     def _require_grid(self):
-        """Ensure the grid is baked and cache is active."""
+        """Ensure the grid is baked and cache is active.
+
+        Also pins the persistent sdf_cache preference on (issue #59): the
+        grid is the source of truth after a voxel op, and before this a
+        subsequent sync_objects_to_gpu() would silently flip use_sdf_cache
+        back to 0, rendering the pre-op analytic geometry as if the op
+        never happened.
+        """
         if not self.use_sdf_cache[None]:
             self.use_sdf_cache[None] = 1
             self._grid_dirty = True
+        self._sdf_cache_pref = True
         self._ensure_grid_clean()
 
     # --- Offset / Shell / Smoothen / Fillet ---
@@ -1959,19 +2052,22 @@ class Scene:
                 a_aux_type_id, a_aux_params, a_aux_center, a_aux_orientation,
             )
 
-        # RISC Phase 6: grid is the primary render path for all scenes that
-        # contain at least one bakeable object.  has_analytic_layer tells render
-        # kernels whether to supplement the grid sample with the analytic BVH
-        # (needed when non-bakeable refs/meshes/fluids are present).
-        # Scenes composed entirely of non-bakeable objects (edge case) keep
-        # use_sdf_cache=0 so _ensure_grid_clean skips the unnecessary bake.
+        # has_analytic_layer tells render kernels whether to supplement the
+        # grid sample with the analytic BVH (needed when non-bakeable
+        # refs/meshes/fluids are present).
         has_analytic = self.has_analytic_objects
         self.has_analytic_layer[None] = 1 if has_analytic else 0
-        # Both remaining tiers (raster Reflections, RT) trace reflection/
-        # refraction rays, which amplify the SDF cache's trilinear-rounded
-        # box edges and lattice ripples into visibly fuzzy surfaces — the
-        # analytic path's crisp microfacets are preferred, so cache stays off.
-        self.use_sdf_cache[None] = 0
+        # Default OFF: both render tiers trace reflection/refraction rays,
+        # which amplify the SDF cache's trilinear-rounded box edges and
+        # lattice ripples into visibly fuzzy surfaces — the analytic path's
+        # crisp microfacets are preferred for typical few-object scenes.
+        # Issue #59: but this is a preference, not a hardcoded 0 — scenes
+        # with many expensive loop-based custom primitives opt in via
+        # Scene(sdf_cache=True) / scene.sdf_cache = True / the controls
+        # checkbox to turn every march step into an O(1) grid sample, and
+        # that choice must survive scene edits. _grid_dirty was set above,
+        # so _ensure_grid_clean() rebakes lazily on the next frame.
+        self.use_sdf_cache[None] = 1 if self._sdf_cache_pref else 0
 
         # PointCloud objects render via gui_scene.particles(...) — a separate
         # draw path that never touches obj_buffer/evaluate_primitive, so the
@@ -2674,7 +2770,10 @@ class Scene:
         return pmin, pmax
 
     def _build_bvh(self):
-        """O(N log N) BVH Construction using Axis-Median Splitting.
+        """BVH construction via cost-weighted sweep SAH (issue #59), with a
+        longest-axis-median fallback for depth-capped/degenerate splits —
+        see _build_bvh_recursive. N ≤ max_objects=128, so the O(N² log N)
+        worst-case sweep is sub-millisecond Python work per full rebuild.
 
         Phase 20: when only FluidSystem particle positions changed since the
         last full rebuild (_bvh_topology_dirty is False), refits bounds
@@ -2699,6 +2798,8 @@ class Scene:
 
         obj_aabbs = []
         for i, obj in enumerate(self.objects):
+            # Issue #59: per-object evaluation-cost weight for the SAH split.
+            cost_w = _estimate_sdf_cost(obj)
             # Phase 11: FluidSystem AABB from live particle positions.
             if isinstance(obj, FluidSystem):
                 pmin, pmax = self._compute_fluid_aabb(obj)
@@ -2706,6 +2807,7 @@ class Scene:
                     'min': ti.Vector([float(pmin[0]), float(pmin[1]), float(pmin[2])]),
                     'max': ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])]),
                     'id': i,
+                    'cost': cost_w,
                 })
                 continue
 
@@ -2768,6 +2870,7 @@ class Scene:
                     'min': ti.Vector([float(wmin[0]), float(wmin[1]), float(wmin[2])]),
                     'max': ti.Vector([float(wmax[0]), float(wmax[1]), float(wmax[2])]),
                     'id': i,
+                    'cost': cost_w,
                 })
                 continue
 
@@ -2780,7 +2883,7 @@ class Scene:
                 b = ti.Vector([r, r, r])
             else:
                 b = ti.Vector([0.0, 0.0, 0.0])
-            obj_aabbs.append({'min': c - b, 'max': c + b, 'id': i})
+            obj_aabbs.append({'min': c - b, 'max': c + b, 'id': i, 'cost': cost_w})
 
         # Clear and rebuild
         self.temp_nodes = []
@@ -2846,10 +2949,10 @@ class Scene:
             self.bvh_nodes[i].right = right[i]
             self.bvh_nodes[i].obj_id = obj_id[i]
 
-    def _build_bvh_recursive(self, items):
+    def _build_bvh_recursive(self, items, depth=0):
         if not items:
             return -1
-            
+
         n = len(items)
         # Calculate Bounding Box of all items in this branch
         b_min = ti.Vector([min(i['min'].x for i in items), min(i['min'].y for i in items), min(i['min'].z for i in items)])
@@ -2861,21 +2964,88 @@ class Scene:
             self.temp_nodes.append(node)
             return len(self.temp_nodes) - 1
 
-        # Optimization: Split along the longest axis to keep nodes cubic (minimizes overlap)
-        extent = b_max - b_min
-        axis = 0
-        if extent.y > extent.x and extent.y > extent.z: axis = 1
-        elif extent.z > extent.x: axis = 2
-        
-        items.sort(key=lambda x: x['min'][axis])
-        mid = n // 2
+        # ── Cost-weighted sweep SAH (issue #59) ──────────────────────────
+        # The old axis-median split can't tell a good partition from a bad
+        # one when AABBs overlap heavily, and it treated an 86-station
+        # polyline the same as a sphere. Sweep every axis (objects sorted
+        # by AABB centroid) minimising
+        #     SA(L)·W(L) + SA(R)·W(R)
+        # where SA is child surface area and W the summed per-object
+        # evaluation cost (_estimate_sdf_cost) — separating an expensive
+        # loop primitive from cheap ones is worth more than separating two
+        # cheap ones. Near-ties break toward the most balanced split, so
+        # degenerate scenes (e.g. 16 fully-overlapping helical channels,
+        # where every split costs the same) keep the old median behaviour
+        # instead of degrading into a 1-vs-(n-1) chain. Past depth 8 the
+        # split is forced to the median: the GPU traversal stack
+        # (scene_sdf_with_id_bvh) is 16 deep and silently drops the far
+        # child on overflow, and 8 + log2(max_objects=128) = 15 keeps every
+        # reachable tree inside it.
+        def _sa(mn, mx):
+            dx = max(mx[0] - mn[0], 0.0)
+            dy = max(mx[1] - mn[1], 0.0)
+            dz = max(mx[2] - mn[2], 0.0)
+            return 2.0 * (dx * dy + dy * dz + dz * dx)
+
+        best_cost    = float('inf')
+        best_balance = float('inf')
+        best_split   = -1
+        best_sorted  = None
+
+        if depth < 8:
+            inf = float('inf')
+            for axis in range(3):
+                srt = sorted(items, key=lambda it: float(it['min'][axis]) + float(it['max'][axis]))
+                # Suffix sweep: bounds/weight of srt[i:] for every i.
+                right_sa = [0.0] * (n + 1)
+                right_w  = [0.0] * (n + 1)
+                mn = [inf, inf, inf]
+                mx = [-inf, -inf, -inf]
+                w = 0.0
+                for i in range(n - 1, 0, -1):
+                    it = srt[i]
+                    for k in range(3):
+                        mn[k] = min(mn[k], float(it['min'][k]))
+                        mx[k] = max(mx[k], float(it['max'][k]))
+                    w += it['cost']
+                    right_sa[i] = _sa(mn, mx)
+                    right_w[i]  = w
+                # Prefix sweep: evaluate split i ⇒ left = srt[:i], right = srt[i:].
+                mn = [inf, inf, inf]
+                mx = [-inf, -inf, -inf]
+                w = 0.0
+                for i in range(1, n):
+                    it = srt[i - 1]
+                    for k in range(3):
+                        mn[k] = min(mn[k], float(it['min'][k]))
+                        mx[k] = max(mx[k], float(it['max'][k]))
+                    w += it['cost']
+                    cost = _sa(mn, mx) * w + right_sa[i] * right_w[i]
+                    balance = abs(2 * i - n)
+                    # Relative tolerance so "equal cost, more balanced" wins.
+                    if (cost < best_cost * (1.0 - 1e-6) - 1e-12 or
+                            (cost <= best_cost * (1.0 + 1e-6) + 1e-12 and balance < best_balance)):
+                        best_cost    = cost
+                        best_balance = balance
+                        best_split   = i
+                        best_sorted  = srt
+
+        if best_sorted is None:
+            # Depth-capped (or degenerate) fallback: longest-axis median,
+            # exactly the pre-#59 behaviour.
+            extent = b_max - b_min
+            axis = 0
+            if extent.y > extent.x and extent.y > extent.z: axis = 1
+            elif extent.z > extent.x: axis = 2
+            best_sorted = sorted(items, key=lambda x: float(x['min'][axis]))
+            best_split = n // 2
 
         curr_idx = len(self.temp_nodes)
         self.temp_nodes.append({}) # Placeholder
-        
+
         # Recurse
-        left_child = self._build_bvh_recursive(items[:mid])
-        right_child = self._build_bvh_recursive(items[mid:])
+        left_child = self._build_bvh_recursive(best_sorted[:best_split], depth + 1)
+        right_child = self._build_bvh_recursive(best_sorted[best_split:], depth + 1)
 
         # Create Internal Node
         self.temp_nodes[curr_idx] = {'min': b_min, 'max': b_max, 'left': left_child, 'right': right_child, 'id': -1}
@@ -3092,9 +3262,9 @@ class Scene:
         """Switch rendering mode.  0 = raster (Reflections tier), 1 = Ray Trace.
 
         Resets any in-progress accumulation so the new mode starts clean.
-        The SDF cache always defaults off on a mode switch (see
-        sync_objects_to_gpu) — both tiers trace reflection/refraction rays.
-        Users can still override via the controls panel after the switch.
+        The SDF cache is re-derived from the persistent scene.sdf_cache
+        preference (issue #59) — off by default, but an explicit opt-in
+        survives the mode switch instead of being silently reset.
 
         Most callers want set_render_tier(0-1) instead — tier and render_mode
         are the same value now, but set_render_tier is the descriptive public
@@ -3107,7 +3277,7 @@ class Scene:
         self._accum_count       = 0
         self._has_settled_frame = False
         if hasattr(self, 'use_sdf_cache'):
-            self.use_sdf_cache[None] = 0
+            self.use_sdf_cache[None] = 1 if getattr(self, '_sdf_cache_pref', False) else 0
         if mode == 1:
             # Pre-clear the RT buffers so the first sample is uncontaminated
             self._rt_clear_full()
