@@ -42,13 +42,10 @@ def draw(gui, renderer, state):
         use_cache = bool(r.use_sdf_cache[None])
         new_cache = gui.checkbox("SDF Cache", use_cache)
         if new_cache != use_cache:
-            r.use_sdf_cache[None] = int(new_cache)
-            if new_cache:
-                r.bake_sdf_grid()
-            # Grid vs. analytic SDF evaluation is read every march step; RT
-            # mode accumulates progressively, so without this a toggle mid-
-            # session blends pre-toggle and post-toggle samples (issue #7).
-            r._scene_dirty = True
+            # Issue #59: go through the persistent property so the choice
+            # survives scene edits and render-tier switches (it also resets
+            # RT accumulation — issue #7 — and triggers a lazy rebake).
+            r.sdf_cache = new_cache
 
     if section(gui, state, "lattice_lod", "Lattice LOD", default_open=False):
         lod_on = bool(r.lod_enabled[None])
