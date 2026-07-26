@@ -172,6 +172,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "issue59_sdf_cache_sah",
+        "file":    "test_issue59_sdf_cache_sah.py",
+        "desc":    "Issue #59: persistent sdf_cache preference across sync/tier switch, cost-weighted SAH BVH invariants (depth ≤ GPU stack, tie-break balance), >32 grid-object unroll warning",
+        "timeout": 120,
+    },
+    {
         "name":    "fluid_sdf",
         "file":    "test_fluid_sdf.py",
         "desc":    "Phase 11 fluid SDF: type_id assignment, metaball SDF sign, BVH AABB tracking, per-frame dirty flag, visibility hit",
