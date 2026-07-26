@@ -15,7 +15,7 @@ def draw(gui, renderer, state):
         gui.text("Ctrl+Click to select.")
         return
 
-    gui.text(f"[{r.picked_object_id}] {obj.__class__.__name__}")
+    gui.text(f"[{r.picked_object_id}] {getattr(obj, 'display_name', obj.__class__.__name__)}")
     gui.text("---")
 
     mat = obj.material

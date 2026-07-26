@@ -60,13 +60,25 @@ _GRID_BACKED_TYPE_NAMES = {
 
 def _is_grid_backed(obj) -> bool:
     """True for objects that must be dispatched via type_id=33 rather than
-    an analytic type_id branch: the six classes above, OR any object whose
-    `SDF` has been replaced by one of GeometryObject's closure-based
-    operators (`tile`, `surface_roughen`, `apply_twist`/`apply_bend`/...,
-    `as_surface`/`thicken`).
+    an analytic type_id branch: the six classes above, any object that
+    opts in via `direct_sdf = True` (see below), OR any object whose `SDF`
+    has been replaced by one of GeometryObject's closure-based operators
+    (`tile`, `surface_roughen`, `apply_twist`/`apply_bend`/..., `as_surface`/
+    `thicken`).
 
-    Every one of those operators does `self.SDF = new_sdf`, which — because
-    no primitive class ever assigns `self.SDF` itself (they all define it as
+    `direct_sdf` (a class or instance attribute, default False on
+    GeometryObject) is the duck-typed escape hatch for third-party analytic
+    primitives outside this module's whitelist: a class with its own
+    class-level `@ti.func SDF` (not an instance-level closure) that wants
+    the same direct-`.SDF(p)` dispatch this project's six grid classes get,
+    without being renamed into `_GRID_BACKED_TYPE_NAMES` (which this module
+    would have no way to know about) or faked into looking like a
+    closure-wrapped object. Such an object must still set its own
+    `grid_min`/`grid_max` (or `bounds_min`/`bounds_max`) for `_build_bvh` to
+    compute a correct AABB — see the grid-backed branch there.
+
+    Every closure operator does `self.SDF = new_sdf`, which — because no
+    primitive class ever assigns `self.SDF` itself (they all define it as
     a class-level @ti.func method) — shows up as `'SDF' in vars(obj)` only
     once an instance has been wrapped. Detecting this matters: analytic
     type_ids (0-31) are dispatched in evaluate_primitive via a hardcoded
@@ -86,11 +98,19 @@ def _is_grid_backed(obj) -> bool:
     computes the full union/subtraction/intersection), once again via
     `csg_mode` on top of that — silently producing wrong geometry, on top of
     inlining a full closure chain per CSG object that balloons compile time.
-    A valid CSG aux operand can never itself be further CSG-composed (see
-    `_check_csg_chain_depth`), so this guard is a no-op for aux objects and
-    only matters for the main slot.
+    A CSG aux operand that is itself further CSG-composed gets caught by
+    `sync_objects_to_gpu`'s `_csg_sync_error` check before it ever reaches
+    here (see `GeometryObject._record_csg_sync_hazard`), so this guard is a
+    no-op for aux objects and only matters for the main slot. `direct_sdf`
+    objects are subject to the same CSG-on-GPU caveat as the six grid
+    classes: a *single* GPU-side CSG op against a `direct_sdf` main object
+    would double-apply for the same reason, so callers should not
+    boolean-compose `direct_sdf` scene objects — this function doesn't (and
+    can't) prevent that, it only handles dispatch.
     """
     if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES:
+        return True
+    if getattr(obj, 'direct_sdf', False):
         return True
     if getattr(obj, 'csg_type', 0) != 0:
         return False
@@ -1693,6 +1713,20 @@ class Scene:
             a_is_enabled[i] = 1 if getattr(obj, 'enabled', True) else 0
 
             # CSG Sync
+            #
+            # obj_buffer stores exactly one base primitive + one aux operand
+            # + one CSG mode per object, so a boolean tree deeper than one
+            # op (or an aux operand that is itself CSG-composed) can't be
+            # encoded here and would silently render wrong. Composing such
+            # an object's .SDF closure (GeometryObject.union/subtraction/
+            # intersection) flags this via self._csg_sync_error rather than
+            # raising at composition time, since deep .SDF composition is
+            # itself correct and used directly by callers that never sync
+            # to a Scene. This is where that deferred check actually fires.
+            sync_error = getattr(obj, '_csg_sync_error', None)
+            if sync_error:
+                raise ValueError(sync_error)
+
             a_csg_mode[i] = obj.csg_type
             a_csg_k[i]    = obj.csg_k
 
@@ -2676,7 +2710,9 @@ class Scene:
                 continue
 
             # Grid-backed primitives (Polyhedron/Spline/Sweep/LineSegments/
-            # RevolutionSolid/MeshObject): the generic center+bounds/radius
+            # RevolutionSolid/MeshObject, any `direct_sdf=True` object, or a
+            # closure-wrapped object routed through the same type_id=33
+            # path — see `_is_grid_backed`): the generic center+bounds/radius
             # fallback below is wrong for these — none of them set `bounds`
             # or a representative `radius`, and Spline in particular has no
             # `center` at all, so the fallback silently degenerated to
@@ -2687,11 +2723,29 @@ class Scene:
             # RevolutionSolid, which apply center+orientation at SDF-eval
             # time — bounded conservatively there via a circumscribing
             # sphere so an arbitrary rotation can't escape the AABB).
-            if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES:
+            if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or _is_grid_backed(obj):
                 gmin = getattr(obj, 'grid_min', None)
                 gmax = getattr(obj, 'grid_max', None)
                 if gmin is None:
-                    gmin, gmax = obj.bounds_min, obj.bounds_max
+                    gmin = getattr(obj, 'bounds_min', None)
+                    gmax = getattr(obj, 'bounds_max', None)
+                if gmin is None:
+                    # No AABB hint at all (e.g. a bare closure-wrapped object
+                    # that never set grid_min/bounds_min) — fall back to the
+                    # scene's build volume if one exists, else a large
+                    # sentinel box, rather than the degenerate near-zero box
+                    # this branch exists to avoid in the first place.
+                    bv = getattr(self, 'build_volume', None)
+                    bv_size = getattr(bv, 'size_val', None) if bv is not None else None
+                    bv_center = getattr(bv, 'center_val', None) if bv is not None else None
+                    if bv_size is not None:
+                        half = np.array([float(bv_size[0]), float(bv_size[1]), float(bv_size[2])]) * 0.5
+                        cen = (np.array([float(bv_center[0]), float(bv_center[1]), float(bv_center[2])])
+                               if bv_center is not None else np.zeros(3))
+                    else:
+                        half = np.array([1.0e4, 1.0e4, 1.0e4])
+                        cen = np.zeros(3)
+                    gmin, gmax = (cen - half).tolist(), (cen + half).tolist()
                 gmin_np = np.array([float(gmin[0]), float(gmin[1]), float(gmin[2])])
                 gmax_np = np.array([float(gmax[0]), float(gmax[1]), float(gmax[2])])
                 center = getattr(obj, 'center', None)
@@ -6220,6 +6274,8 @@ class Scene:
             else:
                 self._controls_window = None
 
+        self._draw_pick_hud()
+
         # FPS limiter — sleep for any remaining time in the target frame budget
         if self.target_fps > 0:
             target_dt = 1.0 / self.target_fps
@@ -6232,6 +6288,44 @@ class Scene:
 
     def set_lines(self, vertices, colors, count, width=1.0):
         self.lines_data = {'vertices': vertices, 'colors': colors, 'count': count, 'width': width}
+
+    def _draw_pick_hud(self):
+        """Draw a small "Selection" panel showing the currently picked
+        object's identity and `describe()` parameters.
+
+        Independent of the main controls window (`_controls_window`) and its
+        `show_controls` flag — Ctrl+click picking works whenever
+        `material_selection=True`, so the HUD should be visible under the
+        same condition rather than requiring the full controls panel to be
+        open too. Drawn top-right so it never overlaps the controls
+        window's top-left rect.
+        """
+        if self.headless or self.window is None:
+            return
+        if not getattr(self, 'material_selection', False):
+            return
+        obj = self.picked_object
+        if obj is None:
+            return
+
+        name = getattr(obj, 'display_name', None) or type(obj).__name__
+        describe = getattr(obj, 'describe', None)
+        info = describe() if callable(describe) else {}
+
+        gui = self.window.get_gui()
+        h = min(0.30, 0.08 + 0.03 * (len(info) + 2))
+        with gui.sub_window("Selection", 0.72, 0.02, 0.26, h) as w:
+            w.text(f"[{self.picked_object_id}] {name}")
+            w.text(type(obj).__name__)
+            enabled = bool(getattr(obj, 'enabled', True))
+            w.text(f"enabled: {enabled}")
+            if info:
+                w.text("─" * 30)
+                for k, v in list(info.items())[:12]:
+                    if isinstance(v, float):
+                        w.text(f"{k}: {v:.4g}")
+                    else:
+                        w.text(f"{k}: {v}")
 
     def pick_object_at(self, norm_x: float, norm_y: float):
         """Identify the scene object under a normalised screen-space cursor position.
@@ -6287,8 +6381,18 @@ class Scene:
             c = getattr(obj, 'center', None)
             if c is not None:
                 cx, cy, cz = float(c[0]), float(c[1]), float(c[2])
-            print(f"[Picker] ({px}, {py}) → object {obj_id}: "
-                  f"{type(obj).__name__}  centre=({cx:.2f}, {cy:.2f}, {cz:.2f})")
+            name = getattr(obj, 'display_name', None) or type(obj).__name__
+            info_str = ""
+            describe = getattr(obj, 'describe', None)
+            if callable(describe):
+                info = describe()
+                if info:
+                    info_str = "  " + ", ".join(
+                        f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}"
+                        for k, v in info.items()
+                    )
+            print(f"[Picker] ({px}, {py}) → object {obj_id}: {name} "
+                  f"({type(obj).__name__})  centre=({cx:.2f}, {cy:.2f}, {cz:.2f}){info_str}")
             return obj
 
         self.picked_object = None
@@ -6388,12 +6492,13 @@ class Scene:
             # a *different* pending op than the one being restored (e.g. undo
             # after the user tried union, didn't like it, and the snapshot
             # being restored is an earlier subtraction) — union/subtraction/
-            # intersection() below raise via _check_csg_chain_depth if called
-            # on an object that already has a pending CSG op, since that
-            # guard exists to catch exactly this "re-chain onto an already-
-            # composed object" pattern in user code. Here it's not a mistake,
-            # it's the restore mechanism deliberately rebuilding a known
-            # target state, so clear the current op first.
+            # intersection() below flag _csg_sync_error (raised later at
+            # sync_objects_to_gpu, see GeometryObject._record_csg_sync_hazard)
+            # if called on an object that already has a pending CSG op, since
+            # that guard exists to catch exactly this "re-chain onto an
+            # already-composed object" pattern in user code. Here it's not a
+            # mistake, it's the restore mechanism deliberately rebuilding a
+            # known target state, so clear the current op first.
             #
             # union/subtraction/intersection() also reassign an *instance*
             # `self.SDF` closure over the object's original class-level SDF
@@ -6412,6 +6517,7 @@ class Scene:
             obj.csg_type  = 0
             obj.csg_other = None
             obj.csg_k     = 0.0
+            obj._csg_sync_error = None
             csg_type = snap.get("csg_type", 0)
             csg_k    = snap.get("csg_k", 0.0)
             other_snap = snap.get("csg_other")

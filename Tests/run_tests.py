@@ -166,6 +166,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "direct_sdf_objects",
+        "file":    "test_direct_sdf_objects.py",
+        "desc":    "direct_sdf duck-typed dispatch protocol (type_id=33, BVH AABB, queries) + name/describe() identity + SceneIO round-trip",
+        "timeout": 60,
+    },
+    {
         "name":    "fluid_sdf",
         "file":    "test_fluid_sdf.py",
         "desc":    "Phase 11 fluid SDF: type_id assignment, metaball SDF sign, BVH AABB tracking, per-frame dirty flag, visibility hit",
