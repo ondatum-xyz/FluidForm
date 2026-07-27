@@ -123,10 +123,11 @@ def _mat(**kw):
 
 def _make_scene(objects: list,
                 bg: list | None = None,
-                theme: str = "Dark") -> Scene:
+                theme: str = "Dark",
+                res: tuple | None = None) -> Scene:
     return Scene(
         name="test_raytrace",
-        res=RES,
+        res=res if res is not None else RES,
         objects=objects,
         background_color=bg if bg is not None else BG,
         headless=True,
@@ -443,32 +444,58 @@ def test_rt_aces_clamps_hdr():
 
 def test_rt_convergence_reduces_variance():
     """
-    Pixel variance should be lower after 30 samples than after 1 sample
-    (Monte Carlo noise reduces as 1/√N).
+    Genuine Monte Carlo convergence check (issue #47).
+
+    The original version of this test compared *spatial* variance (across
+    pixels of a single frame) at 1 vs. 30 samples and expected it to shrink.
+    That's wrong: spatial variance across a shaded sphere's surface is
+    dominated by real signal (Lambertian falloff, specular highlights) that
+    doesn't shrink with more samples — only the per-pixel *noise* does.
+    With signal >> noise even at N=1, the two spatial-variance measurements
+    were statistically indistinguishable, so the test failed independent of
+    any renderer bug.
+
+    This version instead re-renders a small fixed patch from scratch several
+    times (each render draws fresh `ti.random()` noise — `_rt_clear` doesn't
+    reset the RNG stream) and compares the *trial-to-trial* variance of the
+    patch's mean linear radiance at low vs. high samples-per-render. That
+    directly measures the Var(mean) ~ sigma^2/N shrinkage Monte Carlo
+    predicts, independent of spatial signal variance. A small low-res scene
+    keeps the O(trials * samples) cost down.
     """
     print("\n[test_rt_convergence_reduces_variance]")
+    small_res = (24, 24)
     sphere = Sphere(radius=5.0, center=[0, 0, 0],
                     **_mat(color=(0.6, 0.6, 0.8), roughness=0.5))
-    scene  = _make_scene([sphere])
+    scene = _make_scene([sphere], res=small_res)
 
-    vis = scene.vis_id.to_numpy()   # not populated yet; run once quickly
-    _run_samples(scene, n=1, reset=True)   # populates vis_id as a side-effect
-    vis = scene.vis_id.to_numpy()
+    cx, cy = small_res[0] // 2, small_res[1] // 2
+    patch = (slice(cx - 2, cx + 3), slice(cy - 2, cy + 3))  # 5x5 centre patch
 
-    pix_1 = _run_samples(scene, n=1, reset=True)
-    pix_30 = _run_samples(scene, n=30, reset=True)
+    def _trial_patch_mean(n: int) -> float:
+        scene._rt_clear()
+        scene._rt_frame_count = 0
+        scene.sync_uniforms()
+        cp = ti.Vector(list(CAM_POS))
+        ct = ti.Vector(list(CAM_TARGET))
+        for _ in range(n):
+            scene.render_raytrace_sample(cp, ct, scene._rt_frame_count, 1, scene.rt_max_bounces)
+            scene._rt_frame_count += 1
+        accum  = scene.rt_accum.to_numpy()
+        counts = np.maximum(scene.rt_sample_count.to_numpy(), 1)
+        linear = accum / counts[..., None]
+        return float(linear[patch].mean())
 
-    hit = vis >= 0
-    if hit.sum() == 0:
-        _assert(False, "convergence test: sphere not visible")
-        return
+    N_TRIALS = 12
+    means_1 = [_trial_patch_mean(1) for _ in range(N_TRIALS)]
+    means_8 = [_trial_patch_mean(8) for _ in range(N_TRIALS)]
 
-    var_1  = float(np.var(pix_1[hit]))
-    var_30 = float(np.var(pix_30[hit]))
+    var_1 = float(np.var(means_1))
+    var_8 = float(np.var(means_8))
 
-    _assert(var_30 < var_1,
-            f"variance decreases with more samples: var(1)={var_1:.4f} > var(30)={var_30:.4f}",
-            f"var_1={var_1:.6f}, var_30={var_30:.6f}")
+    _assert(var_8 < var_1,
+            f"trial-to-trial MC variance of patch mean shrinks with more samples/render",
+            f"var(N=1)={var_1:.6f}, var(N=8)={var_8:.6f} over {N_TRIALS} trials each")
 
 
 def test_rt_diffuse_vs_metallic():

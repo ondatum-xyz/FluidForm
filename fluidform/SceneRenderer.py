@@ -956,6 +956,10 @@ class Scene:
         self.hdri_enabled[None] = 0
         self.hdri_exposure = ti.field(dtype=ti.f32, shape=())
         self.hdri_exposure[None] = 1.0
+        # Python-side flag so the Controls UI can warn when HDRI is enabled
+        # but load_hdri() was never called (issue #50) — hdri_pixels being
+        # all-zero is otherwise indistinguishable from a loaded black image.
+        self._hdri_loaded = False
 
         # ── God rays (screen-space volumetric light scattering) ────────────
         # Radial streaks from Light 0's screen-space position, masked by
@@ -2540,6 +2544,7 @@ class Scene:
         # hdri_pixels is [x, y] = [col, row]; img is [row, col, 3] — transpose
         self.hdri_pixels.from_numpy(np.ascontiguousarray(np.transpose(img, (1, 0, 2))))
         self.hdri_enabled[None] = 1
+        self._hdri_loaded = True
         print(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")
 
     # -------------------------------------------------------------------------
