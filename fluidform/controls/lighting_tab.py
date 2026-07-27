@@ -19,6 +19,7 @@ def draw(gui, renderer, state):
             c = r.skylight_color[None]
             new_c = gui.color_edit_3("Skylight Color", (float(c[0]), float(c[1]), float(c[2])))
             r.skylight_color[None] = [new_c[0], new_c[1], new_c[2]]
+            gui.text("(adds on top of Background/HDRI below, not gated by it)")
 
     if section(gui, state, "ssao", "SSAO", default_open=False):
         r.ssao_enabled = gui.checkbox("SSAO Enabled", r.ssao_enabled)
@@ -54,6 +55,9 @@ def draw(gui, renderer, state):
             r.hdri_exposure[None] = gui.slider_float(
                 "HDRI Exposure", float(r.hdri_exposure[None]), 0.0, 4.0)
             gui.text("(load_hdri(path) is code-only — no file picker)")
+            if not r._hdri_loaded:
+                gui.text("(no HDRI image loaded — background/reflections")
+                gui.text(" will be black until load_hdri(path) is called)")
 
     if section(gui, state, "god_rays", "God Rays", default_open=False):
         r.god_rays_enabled = gui.checkbox("God Rays Enabled", r.god_rays_enabled)

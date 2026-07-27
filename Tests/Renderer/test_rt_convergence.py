@@ -100,10 +100,10 @@ def _mat(**kw):
 
 
 def _make_scene(objects: list, bg=None, theme: str = "Dark",
-                build_volume=None) -> Scene:
+                build_volume=None, res: tuple | None = None) -> Scene:
     return Scene(
         name="test_rt",
-        res=RES,
+        res=res if res is not None else RES,
         objects=objects,
         background_color=bg if bg is not None else BG,
         headless=True,
@@ -332,19 +332,55 @@ def test_spatial_variance_uniform():
 
 
 def test_variance_decreases_with_samples():
-    """Per-pixel variance decreases as sample count increases."""
+    """
+    Genuine Monte Carlo convergence check (issue #47).
+
+    Comparing *spatial* variance across pixels of a single accumulated frame
+    (the original version of this test) doesn't work: a shaded sphere's
+    surface has real spatial variance (Lambertian falloff, specular
+    highlights) that doesn't shrink with more samples, only the per-pixel
+    *noise* does — and at 1 vs. 10 samples the noise is already a small
+    fraction of that signal variance, making the two measurements
+    statistically indistinguishable regardless of renderer correctness.
+
+    Instead, re-render a small fixed patch from scratch several times (each
+    call draws fresh `ti.random()` noise since `_rt_clear` doesn't reset the
+    RNG stream) and compare the *trial-to-trial* variance of the patch's
+    mean linear radiance at low vs. high samples-per-render — this directly
+    measures the Var(mean) ~ sigma^2/N shrinkage Monte Carlo predicts,
+    independent of spatial signal variance. A small low-res scene keeps the
+    O(trials * samples) cost down.
+    """
     print("\n[test_variance_decreases_with_samples]")
+    small_res = (24, 24)
     sphere = Sphere(radius=5.0, center=[0, 0, 0], **_mat(color=(0.7, 0.5, 0.3)))
-    scene  = _make_scene([sphere])
+    scene  = _make_scene([sphere], res=small_res)
 
-    px1  = _run_samples(scene, n=1,  reset=True)
-    px10 = _run_samples(scene, n=10, reset=True)
+    cx, cy = small_res[0] // 2, small_res[1] // 2
+    patch = (slice(cx - 2, cx + 3), slice(cy - 2, cy + 3))  # 5x5 centre patch
 
-    var1  = float(np.var(px1))
-    var10 = float(np.var(px10))
-    _assert(var10 < var1,
-            "variance(10 samples) < variance(1 sample)",
-            f"var1={var1:.5f}, var10={var10:.5f}")
+    def _trial_patch_mean(n: int) -> float:
+        scene._rt_clear()
+        scene._rt_frame_count = 0
+        scene.sync_uniforms()
+        for _ in range(n):
+            scene.render_raytrace_sample(_cp(), _ct(), scene._rt_frame_count, 1, scene.rt_max_bounces)
+            scene._rt_frame_count += 1
+        accum  = scene.rt_accum.to_numpy()
+        counts = np.maximum(scene.rt_sample_count.to_numpy(), 1)
+        linear = accum / counts[..., None]
+        return float(linear[patch].mean())
+
+    N_TRIALS = 12
+    means_1 = [_trial_patch_mean(1) for _ in range(N_TRIALS)]
+    means_8 = [_trial_patch_mean(8) for _ in range(N_TRIALS)]
+
+    var_1 = float(np.var(means_1))
+    var_8 = float(np.var(means_8))
+
+    _assert(var_8 < var_1,
+            "trial-to-trial MC variance of patch mean shrinks with more samples/render",
+            f"var(N=1)={var_1:.6f}, var(N=8)={var_8:.6f} over {N_TRIALS} trials each")
 
 
 def test_background_pixels_converge():
