@@ -368,13 +368,24 @@ def test_rt_object_visible_after_convergence():
     """
     After enough samples the object should be visible — mean pixel value
     over hit pixels should exceed background mean by a meaningful margin.
+
+    Uses a dedicated camera position rather than the module default CAM_POS
+    (0,0,-25). All three "Dark" theme lights (directional pointing toward
+    +x+y+z, and point lights on the +z / near-overhead side — see
+    fluidform/Assets/Themes.py) graze or miss the hemisphere CAM_POS looks
+    at entirely, so that view is lit only by ambient/skylight and is
+    indistinguishable from (or even dimmer than) the background — verified
+    by direct measurement, not renderer noise. This camera instead looks
+    from roughly the lights' direction so the visible hemisphere gets real
+    direct light (issue #46).
     """
     print("\n[test_rt_object_visible_after_convergence]")
     BG_C = [0.01, 0.01, 0.01]
+    LIT_CAM_POS = (15.0, 20.0, 15.0)
     sphere = Sphere(radius=5.0, center=[0, 0, 0],
                     **_mat(color=(0.8, 0.5, 0.2), roughness=0.6))
     scene  = _make_scene([sphere], bg=BG_C)
-    pixels = _run_samples(scene, n=20, reset=True)
+    pixels = _run_samples(scene, n=20, cam_pos=LIT_CAM_POS, reset=True)
 
     vis    = scene.vis_id.to_numpy()
     hit    = vis >= 0
