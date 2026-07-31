@@ -4021,8 +4021,18 @@ class Scene:
         if ti.min(qy, -qx * m2 - qy * 0.5) <= 0.0:
             d2 = ti.min(a, bv)
 
-        # Inside/outside sign — avoid ti.sign() which doesn't exist in Taichi
-        val = ti.max(qy, -py)
+        # Inside/outside sign — avoid ti.sign() which doesn't exist in Taichi.
+        # Issue #72: this was `ti.max(qy, -py)`, a transcription bug against
+        # the IQ reference (`sign(max(q.z, -p.y))` — sign uses q.z, not
+        # q.y). qy is one of the two candidate squared-distance terms (`a`/
+        # `bv` above), not a signed quantity the outside test can use on its
+        # own; using it here let far-exterior points where qy happens to be
+        # very negative (e.g. straight out along the base's ridge
+        # direction) get classified as "inside", returning a large-
+        # magnitude *negative* distance instead of the correct positive
+        # one — magnitude was already numerically correct (sqrt term
+        # matches the true Euclidean distance), only the sign was wrong.
+        val = ti.max(qz, -py)
         sign_val = 1.0
         if val < 0.0:
             sign_val = -1.0
