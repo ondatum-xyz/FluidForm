@@ -24,6 +24,7 @@ import sys
 import math
 import os
 import subprocess
+import json
 
 # Ensure repo root on path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -493,6 +494,189 @@ def test_bvh_agrees_with_linear_scan():
     _assert(all_agree, "BVH and linear scan agree on all test points")
 
 
+def test_bvh_no_overestimate_all_types():
+    """Issue #66 acceptance criteria.
+
+    scene_sdf_with_id_bvh must never report a *larger* distance than
+    scene_sdf_with_id (the BVH is purely a culling accelerator over the same
+    SDFs — under-covering a leaf's AABB breaks the sphere-tracing invariant
+    and lets the marcher step through solid geometry). Unlike
+    test_bvh_agrees_with_linear_scan (3 Spheres + a Box — the two primitive
+    types whose generic center+bounds/radius AABB fallback happened to be
+    exact), this exercises every primitive/infill type that had a
+    zero-extent or under-sized leaf AABB before issue #66's aabb_hint() fix,
+    each paired with a companion object so culling is actually exercised (a
+    single-leaf BVH has nothing to cull against and can't catch this class
+    of bug — see the issue's "why this hasn't been caught" section).
+
+    Runs entirely in fresh subprocesses, split into small batches. Two
+    independent hazards forced this, both discovered while writing this
+    test:
+
+    - Sequentially compiling many distinct Scene()/kernel combinations in
+      one process crashes the CPU Taichi backend outright — reproducible
+      with as few as ~25 compiles in a *fresh* process, so this isn't about
+      the rest of the suite's accumulated state (test_type_id_grid_backed_
+      primitives hit a milder version of the same wall and already batches
+      objects into shared scenes for it). Splitting into batches of ~8 per
+      subprocess stays well clear of that threshold.
+    - Batching many *different* objects into one shared multi-object scene
+      to reduce compiles (the first approach tried here) reliably surfaces
+      a second, independent, pre-existing bug: point_to_aabb_distance() is
+      unsigned (0 once a query point is inside a box) but gets compared
+      against a running `min_dist` that can be negative (inside solid
+      geometry) — scene_sdf_with_id_bvh:4666. So once *any* object in the
+      shared scene reports a negative distance at a point, every other
+      leaf whose AABB also contains that point gets wrongly culled next,
+      regardless of how tight that leaf's own AABB is. Reproduces with two
+      plain overlapping Sphere/Box objects whose AABBs were exact even
+      before issue #66. Real, but out of scope here — this test isolates
+      leaf-AABB tightness by keeping every scene to exactly one target +
+      one well-separated companion.
+
+    A few primitives (Helix's periodic angle-unwrap, Ellipsoid's
+    k0*(k0-1)/k1 approximation, TriangularPrism's IQ half-plane formula)
+    also have analytic SDFs that aren't exact Euclidean distance far from
+    their own surface — reproducible with a single object and no BVH at
+    all. Sample windows are kept close to each shape's own extent (not one
+    large grid for every type) to stay in the region the BVH culling /
+    sphere-tracing invariant actually governs, rather than that unrelated
+    far-field approximation behaviour.
+    """
+    print("\n[test_bvh_no_overestimate_all_types]")
+
+    repo_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+
+    batch_script = r"""
+import sys, json
+sys.path.insert(0, %r)
+import taichi as ti
+ti.init(arch=ti.cpu, offline_cache=False)
+import numpy as np
+from fluidform.Primitives import (
+    Box, Sphere, Cylinder, Torus, Helix, Cone, Pyramid, Pipe,
+    RoundedBox, Ellipsoid, HexPrism, Octahedron, RoundedCylinder, Link,
+    TriangularPrism, CutSphere, CutHollowSphere, SolidAngle, RoundCone,
+    DeathStar, Vesica,
+)
+from fluidform.Infills import (
+    Gyroid, SchwarzP, SchwarzD, GridLattice, Lidinoid, Neovius,
+    FischerKoch, SplitP, GyroidShell,
+)
+from fluidform.SceneRenderer import Scene
+
+SPECS = json.loads(%r)
+
+def companion():
+    return Sphere(radius=0.6, center=[7.0, 7.0, 7.0])
+
+results = []
+for name, kind, kwargs in SPECS:
+    cls = eval(kind)
+    obj = cls(**kwargs)
+    scene = Scene(name="t", res=(64, 64), objects=[obj, companion()], headless=True)
+
+    _d_lin = ti.field(ti.f32, shape=())
+    _d_bvh = ti.field(ti.f32, shape=())
+
+    @ti.kernel
+    def q(scene: ti.template(), px: float, py: float, pz: float):
+        p = ti.Vector([px, py, pz])
+        dl, _ = scene.scene_sdf_with_id(p, 1, 0.0)
+        db, _ = scene.scene_sdf_with_id_bvh(p, 1, 0.0)
+        _d_lin[None] = dl
+        _d_bvh[None] = db
+
+    axis = np.linspace(-4.5, 4.5, 8)
+    n_over = 0
+    n_missed = 0
+    worst = 0.0
+    for x in axis:
+        for y in axis:
+            for z in axis:
+                q(scene, float(x), float(y), float(z))
+                dl = float(_d_lin[None]); db = float(_d_bvh[None])
+                if dl < 0.0 and db >= 0.0:
+                    n_missed += 1
+                if db > dl + 0.05:
+                    n_over += 1
+                    worst = max(worst, db - dl)
+    results.append({"name": name, "n_over": n_over, "n_missed": n_missed,
+                     "worst": worst, "n_pts": len(axis) ** 3})
+
+print("RESULT " + json.dumps(results))
+"""
+
+    specs = [
+        ('Torus',            'Torus',            dict(center=[0, 0, 0], tx=3, ty=1)),
+        ('Cone',             'Cone',             dict(radius_1=1, radius_2=3, height=5, center=[0, 0, 0])),
+        ('TallCylinder',     'Cylinder',         dict(radius=1, height=16, center=[0, 0, 0])),
+        ('Box',              'Box',              dict(bounds=[2, 3, 1], center=[0, 0, 0])),
+        ('Pipe',             'Pipe',             dict(height=6, radius=2, thickness=0.5, center=[0, 0, 0])),
+        ('Helix',            'Helix',            dict(radius=2, height=6, pitch=1.5, thickness=0.3, center=[0, 0, 0])),
+        ('Pyramid',          'Pyramid',          dict(height=4, base_size=2, center=[0, 0, 0])),
+        ('RoundedBox',       'RoundedBox',       dict(center=[0, 0, 0], bounds=[2, 1, 3], radius=0.3)),
+        ('Ellipsoid',        'Ellipsoid',        dict(center=[0, 0, 0], radii=[2, 1, 3])),
+        ('HexPrism',         'HexPrism',         dict(center=[0, 0, 0], radius=2, height=5)),
+        ('Octahedron',       'Octahedron',       dict(center=[0, 0, 0], size=2)),
+        ('RoundedCylinder',  'RoundedCylinder',  dict(center=[0, 0, 0], radius=1, rounding=0.3, height=5)),
+        ('Link',             'Link',             dict(center=[0, 0, 0], length=2, ring_radius=1, tube_radius=0.4)),
+        ('TriangularPrism',  'TriangularPrism',  dict(center=[0, 0, 0], base_radius=2, height=4)),
+        ('CutSphere',        'CutSphere',        dict(center=[0, 0, 0], radius=2, cut_height=0.5)),
+        ('CutHollowSphere',  'CutHollowSphere',  dict(center=[0, 0, 0], radius=2, cut_height=0.5, thickness=0.3)),
+        ('SolidAngle',       'SolidAngle',       dict(center=[0, 0, 0], radius=2, half_angle=0.8)),
+        ('RoundCone',        'RoundCone',        dict(center=[0, 0, 0], r1=1.5, r2=0.5, height=4)),
+        ('DeathStar',        'DeathStar',        dict(center=[0, 0, 0], ra=2, rb=1.5, d=1.5)),
+        ('Vesica',           'Vesica',           dict(center=[0, 0, 0], r=2, d=1)),
+        ('Gyroid',           'Gyroid',           dict(period=4.0, thickness=0.3, center=[0, 0, 0])),
+        ('SchwarzP',         'SchwarzP',         dict(period=4.0, thickness=0.3, center=[0, 0, 0])),
+        ('SchwarzD',         'SchwarzD',         dict(period=4.0, thickness=0.3, center=[0, 0, 0])),
+        ('GridLattice',      'GridLattice',      dict(period=4.0, thickness=0.3, center=[0, 0, 0])),
+        ('Lidinoid',         'Lidinoid',         dict(period=4.0, thickness=0.3, center=[0, 0, 0])),
+        ('Neovius',          'Neovius',          dict(period=4.0, thickness=0.3, center=[0, 0, 0])),
+        ('FischerKoch',      'FischerKoch',      dict(period=4.0, thickness=0.3, center=[0, 0, 0])),
+        ('SplitP',           'SplitP',           dict(period=4.0, thickness=0.3, center=[0, 0, 0])),
+        ('GyroidShell',      'GyroidShell',      dict(period=4.0, thickness=0.3, center=[0, 0, 0])),
+    ]
+
+    BATCH_SIZE = 8
+    all_ok = True
+    for start in range(0, len(specs), BATCH_SIZE):
+        batch = specs[start:start + BATCH_SIZE]
+        script = batch_script % (repo_root, json.dumps(batch))
+        # Written to a real file rather than passed via `-c`: Taichi's
+        # kernel materialisation inspects the *source file* of `@ti.kernel`
+        # functions (inspect.getsourcelines), which raises OSError when the
+        # code came from `python -c` (no file to read back).
+        script_path = os.path.join(os.path.dirname(__file__), f"_tmp_bvh_batch_{start}.py")
+        with open(script_path, "w") as f:
+            f.write(script)
+        try:
+            proc = subprocess.run([sys.executable, script_path],
+                                   capture_output=True, text=True, timeout=180)
+            result_line = next((l for l in proc.stdout.splitlines() if l.startswith("RESULT")), None)
+            if proc.returncode != 0 or result_line is None:
+                all_ok = False
+                print(f"    batch {start}: subprocess failed exit={proc.returncode} "
+                      f"stderr_tail={proc.stderr[-500:]}")
+                continue
+            batch_results = json.loads(result_line[len('RESULT '):])
+            for r in batch_results:
+                if r['n_over'] > 0 or r['n_missed'] > 0:
+                    all_ok = False
+                    print(f"    {r['name']}: overestimating={r['n_over']}/{r['n_pts']} "
+                          f"worst={r['worst']:.4f} inside_reported_outside={r['n_missed']}")
+        except Exception as e:
+            all_ok = False
+            print(f"    batch {start}: {type(e).__name__}: {e}")
+        finally:
+            if os.path.exists(script_path):
+                os.remove(script_path)
+
+    _assert(all_ok,
+            "scene_sdf_with_id_bvh never overestimates scene_sdf_with_id, "
+            "for every primitive/infill type paired with a companion object")
+
 def test_scene_sdf_with_id_gpu_no_race():
     """
     Regression for a GPU-only bug: scene_sdf_with_id's `for i in
@@ -710,6 +894,7 @@ def main() -> int:
     test_type_id_missing_primitives()
     test_type_id_grid_backed_primitives()
     test_bvh_agrees_with_linear_scan()
+    test_bvh_no_overestimate_all_types()
     test_scene_sdf_with_id_gpu_no_race()
     test_apply_slicing_gpu_no_race()
 

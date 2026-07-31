@@ -130,6 +130,32 @@ def _quat_rotate_np(q, v):
     return v + 2.0 * (q[3] * uv + uuv)
 
 
+def _world_aabb_from_local(center, orientation, local_min, local_max):
+    """Rotate+translate a conservative local-frame box (as returned by
+    GeometryObject.aabb_hint()) by `center`/`orientation` into a world-space
+    axis-aligned box.
+
+    Transforms all 8 corners (rather than e.g. a circumscribing-sphere
+    shortcut) so the box stays exactly conservative — no looser than it has
+    to be — under an arbitrary rotation, which matters for BVH SAH quality.
+    """
+    c = np.array([float(center[0]), float(center[1]), float(center[2])])
+    lo = np.array([float(local_min[0]), float(local_min[1]), float(local_min[2])])
+    hi = np.array([float(local_max[0]), float(local_max[1]), float(local_max[2])])
+    if orientation is None:
+        return c + lo, c + hi
+    q = np.array([float(orientation[0]), float(orientation[1]),
+                  float(orientation[2]), float(orientation[3])])
+    corners = np.array([
+        [lo[0] if bx == 0 else hi[0],
+         lo[1] if by == 0 else hi[1],
+         lo[2] if bz == 0 else hi[2]]
+        for bx in (0, 1) for by in (0, 1) for bz in (0, 1)
+    ])
+    world_corners = c + np.array([_quat_rotate_np(q, corner) for corner in corners])
+    return world_corners.min(axis=0), world_corners.max(axis=0)
+
+
 def _collect_grid_objects(objects):
     """Grid-backed objects reachable from a scene's object list, including
     CSG aux operands (e.g. `box.union(spline)` — `spline` never appears in
@@ -2873,6 +2899,24 @@ class Scene:
             pmax = (1.0, 1.0, 1.0)
         return pmin, pmax
 
+    def _unbounded_fallback_aabb_np(self):
+        """Sentinel world-space (min, max) numpy arrays for a BVH leaf with
+        no finite bound — the scene's build volume if one exists, else a
+        large sentinel box. Used for objects with no grid AABB at all and
+        for GeometryObject.aabb_hint() returning None (unbounded — TPMS
+        lattices, or a type with no derived bound yet; see issue #66)."""
+        bv = getattr(self, 'build_volume', None)
+        bv_size = getattr(bv, 'size_val', None) if bv is not None else None
+        bv_center = getattr(bv, 'center_val', None) if bv is not None else None
+        if bv_size is not None:
+            half = np.array([float(bv_size[0]), float(bv_size[1]), float(bv_size[2])]) * 0.5
+            cen = (np.array([float(bv_center[0]), float(bv_center[1]), float(bv_center[2])])
+                   if bv_center is not None else np.zeros(3))
+        else:
+            half = np.array([1.0e4, 1.0e4, 1.0e4])
+            cen = np.zeros(3)
+        return cen - half, cen + half
+
     def _build_bvh(self):
         """BVH construction via cost-weighted sweep SAH (issue #59), with a
         longest-axis-median fallback for depth-capped/degenerate splits —
@@ -2899,11 +2943,6 @@ class Scene:
             self._refit_bvh()
             self._bvh_dirty = False
             return
-
-        def _to_vec3(v):
-            if isinstance(v, ti.Vector):
-                return v
-            return ti.Vector([float(v[0]), float(v[1]), float(v[2])])
 
         obj_aabbs = []
         for i, obj in enumerate(self.objects):
@@ -2946,17 +2985,8 @@ class Scene:
                     # scene's build volume if one exists, else a large
                     # sentinel box, rather than the degenerate near-zero box
                     # this branch exists to avoid in the first place.
-                    bv = getattr(self, 'build_volume', None)
-                    bv_size = getattr(bv, 'size_val', None) if bv is not None else None
-                    bv_center = getattr(bv, 'center_val', None) if bv is not None else None
-                    if bv_size is not None:
-                        half = np.array([float(bv_size[0]), float(bv_size[1]), float(bv_size[2])]) * 0.5
-                        cen = (np.array([float(bv_center[0]), float(bv_center[1]), float(bv_center[2])])
-                               if bv_center is not None else np.zeros(3))
-                    else:
-                        half = np.array([1.0e4, 1.0e4, 1.0e4])
-                        cen = np.zeros(3)
-                    gmin, gmax = (cen - half).tolist(), (cen + half).tolist()
+                    fb_min, fb_max = self._unbounded_fallback_aabb_np()
+                    gmin, gmax = fb_min.tolist(), fb_max.tolist()
                 gmin_np = np.array([float(gmin[0]), float(gmin[1]), float(gmin[2])])
                 gmax_np = np.array([float(gmax[0]), float(gmax[1]), float(gmax[2])])
                 center = getattr(obj, 'center', None)
@@ -2983,16 +3013,27 @@ class Scene:
                 })
                 continue
 
-            # Ensure we use consistent bounding logic
-            c = _to_vec3(getattr(obj, 'center', [0.0, 0.0, 0.0]))
-            if hasattr(obj, 'bounds'):
-                b = _to_vec3(obj.bounds)
-            elif hasattr(obj, 'radius'):
-                r = float(obj.radius)
-                b = ti.Vector([r, r, r])
+            # Issue #66: GeometryObject.aabb_hint() is the single source of
+            # truth for a leaf's conservative bound — every concrete
+            # analytic primitive overrides it with a derived box; the
+            # default (None) means genuinely unbounded (TPMS lattices) or
+            # not-yet-bounded, and must never be culled, so it gets the same
+            # large-sentinel/build-volume fallback as the grid-backed branch
+            # above rather than degenerating to a zero-size point.
+            center = getattr(obj, 'center', [0.0, 0.0, 0.0])
+            orientation = getattr(obj, 'orientation', None)
+            hint = obj.aabb_hint()
+            if hint is None:
+                wmin, wmax = self._unbounded_fallback_aabb_np()
             else:
-                b = ti.Vector([0.0, 0.0, 0.0])
-            obj_aabbs.append({'min': c - b, 'max': c + b, 'id': i, 'cost': cost_w})
+                local_min, local_max = hint
+                wmin, wmax = _world_aabb_from_local(center, orientation, local_min, local_max)
+            obj_aabbs.append({
+                'min': ti.Vector([float(wmin[0]), float(wmin[1]), float(wmin[2])]),
+                'max': ti.Vector([float(wmax[0]), float(wmax[1]), float(wmax[2])]),
+                'id': i,
+                'cost': cost_w,
+            })
 
         # Clear and rebuild
         self.temp_nodes = []

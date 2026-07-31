@@ -25,6 +25,11 @@ class Box(Primitives):
         return ti.Vector([ti.max(d.x, 0), ti.max(d.y, 0), ti.max(d.z, 0)]).norm() + \
                ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
 
+    def aabb_hint(self):
+        b = self.bounds
+        return ((-float(b[0]), -float(b[1]), -float(b[2])),
+                (float(b[0]), float(b[1]), float(b[2])))
+
 @ti.data_oriented
 class Sphere(Primitives):
     def __init__(self, center, radius, **kwargs):
@@ -35,6 +40,10 @@ class Sphere(Primitives):
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
         return (p - self.center).norm() - self.radius
+
+    def aabb_hint(self):
+        r = float(self.radius)
+        return ((-r, -r, -r), (r, r, r))
 
 @ti.data_oriented
 class Torus(Primitives):
@@ -50,7 +59,12 @@ class Torus(Primitives):
         p_local = self.to_local(p, self.center, self.orientation)
         q = ti.math.vec2(ti.math.vec2(p_local.x, p_local.z).norm() - self.tx, p_local.y)
         return q.norm() - self.ty
-    
+
+    def aabb_hint(self):
+        rr = float(self.tx) + float(self.ty)
+        ty = float(self.ty)
+        return ((-rr, -ty, -rr), (rr, ty, rr))
+
 @ti.data_oriented
 class Cylinder(Primitives):
     def __init__(self, radius, height, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
@@ -66,6 +80,11 @@ class Cylinder(Primitives):
         d = ti.abs(ti.Vector([ti.Vector([p_local.x, p_local.z]).norm(), p_local.y])) - ti.Vector([self.radius, self.height * 0.5])
         return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
 
+    def aabb_hint(self):
+        r = float(self.radius)
+        hh = float(self.height) * 0.5
+        return ((-r, -hh, -r), (r, hh, r))
+
 @ti.data_oriented
 class Pipe(Primitives):
     def __init__(self, height, radius, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
@@ -79,14 +98,19 @@ class Pipe(Primitives):
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
         p_local = self.to_local(p, self.center, self.orientation)
-        
+
         r = ti.Vector([p_local.x, p_local.z]).norm()
         r_mid = self.radius
         d_r = ti.abs(r - r_mid) - self.thickness * 0.5
         d_y = ti.abs(p_local.y) - self.height * 0.5
-        
+
         d = ti.Vector([d_r, d_y])
         return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
+
+    def aabb_hint(self):
+        r = float(self.radius) + float(self.thickness) * 0.5
+        hh = float(self.height) * 0.5
+        return ((-r, -hh, -r), (r, hh, r))
 
 def Capsule(height, radius, center=ti.Vector([0.0, 0.0, 0.0]),
             orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
@@ -138,6 +162,11 @@ class Cone(Primitives):
         s = -1.0 if (cb.x < 0.0 and ca.y < 0.0) else 1.0
         return s * ti.sqrt(ti.min(ca.norm_sqr(), cb.norm_sqr()))
 
+    def aabb_hint(self):
+        rr = max(float(self.r1), float(self.r2))
+        hh = float(self.h) * 0.5
+        return ((-rr, -hh, -rr), (rr, hh, rr))
+
 @ti.data_oriented
 class Helix(Primitives):
     def __init__(self, radius, height, pitch, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
@@ -166,8 +195,13 @@ class Helix(Primitives):
         
         y_dist = p_local.y - (angle + k * 2.0 * math.pi) * self.pitch / (2.0 * math.pi)
         d_helix = ti.Vector([len_xz - self.radius, y_dist]).norm() - self.thickness
-        
+
         return ti.max(d_helix, d_clip)
+
+    def aabb_hint(self):
+        r = float(self.radius) + float(self.thickness)
+        hh = float(self.height) * 0.5
+        return ((-r, -hh, -r), (r, hh, r))
 
 @ti.data_oriented
 class Pyramid(Primitives):
@@ -229,8 +263,15 @@ class Pyramid(Primitives):
         
         # Also clip height at top?
         d_top = py - self.h
-        
+
         return ti.max(d_base, ti.max(d_side, d_top))
+
+    def aabb_hint(self):
+        # Widest cross-section (base, y = -h/2 in local space) is a square
+        # of half-width `base` on each side; y ranges [-h/2, h/2].
+        base = float(self.base)
+        hh = float(self.h) * 0.5
+        return ((-base, -hh, -base), (base, hh, base))
 
 @ti.data_oriented
 class Polyhedron(Primitives):
@@ -1786,6 +1827,11 @@ class Thread(Primitives):
         # BVH half-extents (cylinder that bounds the thread, used by _build_bvh)
         self.bounds = ti.Vector([self.major_r, self.half_len, self.major_r])
 
+    def aabb_hint(self):
+        b = self.bounds
+        return ((-float(b[0]), -float(b[1]), -float(b[2])),
+                (float(b[0]), float(b[1]), float(b[2])))
+
     # ── SDF ───────────────────────────────────────────────────────────────────
 
     @ti.func
@@ -1892,6 +1938,11 @@ class RoundedBox(Primitives):
                 + ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0)
                 - self.radius)
 
+    def aabb_hint(self):
+        b = self.bounds
+        return ((-float(b[0]), -float(b[1]), -float(b[2])),
+                (float(b[0]), float(b[1]), float(b[2])))
+
 
 @ti.data_oriented
 class Ellipsoid(Primitives):
@@ -1918,6 +1969,11 @@ class Ellipsoid(Primitives):
         k0 = (q / r).norm()
         k1 = (q / (r * r)).norm()
         return k0 * (k0 - 1.0) / k1
+
+    def aabb_hint(self):
+        r = self.radii
+        return ((-float(r[0]), -float(r[1]), -float(r[2])),
+                (float(r[0]), float(r[1]), float(r[2])))
 
 
 @ti.data_oriented
@@ -1958,6 +2014,13 @@ class HexPrism(Primitives):
         return ti.min(ti.max(dx, dy), 0.0) + ti.Vector([ti.max(dx, 0.0),
                                                          ti.max(dy, 0.0)]).norm()
 
+    def aabb_hint(self):
+        # Circumradius bounds the hexagon within a square of the same
+        # half-width on each axis.
+        r = float(self.radius)
+        hh = float(self.height) * 0.5
+        return ((-r, -hh, -r), (r, hh, r))
+
 
 @ti.data_oriented
 class Octahedron(Primitives):
@@ -1995,6 +2058,10 @@ class Octahedron(Primitives):
         k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
         return ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
 
+    def aabb_hint(self):
+        s = float(self.size)
+        return ((-s, -s, -s), (s, s, s))
+
 
 @ti.data_oriented
 class RoundedCylinder(Primitives):
@@ -2029,6 +2096,15 @@ class RoundedCylinder(Primitives):
                 + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
                 - rb)
 
+    def aabb_hint(self):
+        # The SDF's zero-crossing on the flat side wall is at radial
+        # distance 2*radius (not `radius` — see derivation in issue #66),
+        # verified by setting the d.x>0/d.y<0 branch of the formula above
+        # to zero: length(xz) - 2*radius + rounding - rounding == 0.
+        rr = 2.0 * float(self.radius)
+        hh = float(self.height) * 0.5 + float(self.rounding)
+        return ((-rr, -hh, -rr), (rr, hh, rr))
+
 
 @ti.data_oriented
 class Link(Primitives):
@@ -2062,6 +2138,12 @@ class Link(Primitives):
                            q.z]).norm()
                 - self.tube_r)
 
+    def aabb_hint(self):
+        xy = float(self.ring_r) + float(self.tube_r)
+        yy = float(self.length) + float(self.ring_r) + float(self.tube_r)
+        z = float(self.tube_r)
+        return ((-xy, -yy, -z), (xy, yy, z))
+
 
 @ti.data_oriented
 class TriangularPrism(Primitives):
@@ -2090,6 +2172,14 @@ class TriangularPrism(Primitives):
         q  = ti.abs(p_local)
         return ti.max(q.z - hy,
                       ti.max(q.x * 0.866025 + p_local.y * 0.5, -p_local.y) - hx * 0.5)
+
+    def aabb_hint(self):
+        # Interior constraints (q.x*0.866025 + y*0.5 <= hx*0.5, y >= -hx*0.5)
+        # give y in [-hx/2, hx] and |x| up to hx*sqrt(3)/2 ~= 0.866*hx; use
+        # the full hx as the x bound for a simple, safely conservative box.
+        hx = float(self.base_radius)
+        hy = float(self.height) * 0.5
+        return ((-hx, -0.5 * hx, -hy), (hx, hx, hy))
 
 
 @ti.data_oriented
@@ -2134,6 +2224,10 @@ class CutSphere(Primitives):
             result = ti.sqrt((qx - w) * (qx - w) + (qy - h) * (qy - h))
         return result
 
+    def aabb_hint(self):
+        r = float(self.radius)
+        return ((-r, -r, -r), (r, r, r))
+
 
 @ti.data_oriented
 class CutHollowSphere(Primitives):
@@ -2174,6 +2268,13 @@ class CutHollowSphere(Primitives):
             result = ti.abs(ti.sqrt(qx * qx + qy * qy) - r) - t
         return result
 
+    def aabb_hint(self):
+        # The `else` branch's outer-wall zero-crossing is at radius r+t
+        # (sqrt(qx^2+qy^2) == r+t), not just r — the shell thickness bulges
+        # outward past the nominal sphere radius.
+        rr = float(self.radius) + float(self.thickness)
+        return ((-rr, -rr, -rr), (rr, rr, rr))
+
 
 @ti.data_oriented
 class SolidAngle(Primitives):
@@ -2211,6 +2312,10 @@ class SolidAngle(Primitives):
         m   = ti.sqrt(mx * mx + my * my)
         sgn = 1.0 if (cy * qx - cx * qy) > 0.0 else -1.0
         return ti.max(l, m * sgn)
+
+    def aabb_hint(self):
+        r = float(self.radius)
+        return ((-r, -r, -r), (r, r, r))
 
 
 # ── IQ Set 3 ──────────────────────────────────────────────────────────────────
@@ -2260,6 +2365,11 @@ class RoundCone(Primitives):
             dist = qx * a + qy * b - r1
         return dist
 
+    def aabb_hint(self):
+        rr = max(float(self.r1), float(self.r2))
+        hh = float(self.height) * 0.5
+        return ((-rr, -hh - float(self.r1), -rr), (rr, hh + float(self.r2), rr))
+
 
 @ti.data_oriented
 class DeathStar(Primitives):
@@ -2303,6 +2413,12 @@ class DeathStar(Primitives):
             dist = ti.max(d1, -d2)
         return dist
 
+    def aabb_hint(self):
+        # Subtracting the second sphere only removes material, so the
+        # result is always a subset of the outer sphere of radius `ra`.
+        ra = float(self.ra)
+        return ((-ra, -ra, -ra), (ra, ra, ra))
+
 
 @ti.data_oriented
 class Vesica(Primitives):
@@ -2337,3 +2453,11 @@ class Vesica(Primitives):
         else:
             dist = ti.sqrt((qx + d) * (qx + d) + qy * qy) - r
         return dist
+
+    def aabb_hint(self):
+        # Intersection of two spheres of radius r centred at y=+-d: subset
+        # of either sphere, so x/z in [-r, r] and y in [-(r-d), r-d].
+        r = float(self.r)
+        d = float(self.d)
+        yy = max(r - d, 0.0)
+        return ((-r, -yy, -r), (r, yy, r))
