@@ -677,6 +677,43 @@ print("RESULT " + json.dumps(results))
             "scene_sdf_with_id_bvh never overestimates scene_sdf_with_id, "
             "for every primitive/infill type paired with a companion object")
 
+
+def test_pyramid_sdf_far_field_sign():
+    """Issue #72 regression test.
+
+    `_sdf_pyramid` (SceneRenderer.py — the type_id=15 GPU dispatch path
+    used by every Pyramid added to a Scene) computed its inside/outside
+    sign as `ti.max(qy, -py)`, a transcription bug against the IQ
+    reference formula's `sign(max(q.z, -p.y))`. `qy` is one of the two
+    candidate squared-distance terms, not a signed outside test on its own
+    — using it classified far-exterior points (e.g. straight out along the
+    base's ridge direction) as "inside", returning a large-magnitude
+    *negative* distance instead of the correct positive one, even though
+    the magnitude itself was already numerically correct.
+
+    Sampled via evaluate_single_sdf (the real dispatch path scene_sdf_with_id
+    and scene_sdf_with_id_bvh both funnel through — not Pyramid.SDF() in
+    Primitives.py, which is a separate, rarely-exercised closure path).
+    """
+    print("\n[test_pyramid_sdf_far_field_sign]")
+
+    pyramid = Pyramid(height=4, base_size=2, center=[0, 0, 0])
+    scene = _make_scene([pyramid])
+    probe = SDFProbe(scene)
+
+    all_ok = True
+    for dist in (10.0, 60.0, 120.0, 220.0):
+        d = probe.single(0, (dist, 0.0, 0.0))
+        ok = d > 0.0
+        if not ok:
+            all_ok = False
+        print(f"    x={dist:.0f}: d={d:.4f}" + ("" if ok else "  <-- should be positive"))
+
+    _assert(all_ok,
+            "Pyramid SDF reports positive (exterior) distance far outside the shape, "
+            "not a large-magnitude false-negative")
+
+
 def test_scene_sdf_with_id_gpu_no_race():
     """
     Regression for a GPU-only bug: scene_sdf_with_id's `for i in
@@ -895,6 +932,7 @@ def main() -> int:
     test_type_id_grid_backed_primitives()
     test_bvh_agrees_with_linear_scan()
     test_bvh_no_overestimate_all_types()
+    test_pyramid_sdf_far_field_sign()
     test_scene_sdf_with_id_gpu_no_race()
     test_apply_slicing_gpu_no_race()
 
