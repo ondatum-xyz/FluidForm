@@ -887,6 +887,44 @@ class Scene:
         self.vis_id = ti.field(dtype=ti.i32, shape=res)
         self.vis_depth = ti.field(dtype=ti.f32, shape=res)
 
+        # --- Auto-relaxed sphere tracing (issue #67) ---
+        # Runtime toggle, not a ti.static flag, so relaxation ON and OFF share
+        # a single compiled kernel — the A/B has to be measurable without a
+        # recompile between configs (same method as the #65 Phase 0 bench).
+        self.relax_enabled = ti.field(dtype=ti.i32, shape=())
+        self.relax_enabled[None] = 1
+        # Ceiling on the relaxation factor, kept as a field (not a Python
+        # constant) so Tests/bench_issue67_relaxed_tracing.py can sweep it
+        # without a recompile per configuration. The paper's family works in
+        # [1, 2); the lower ceiling here buys margin against the non-exact
+        # SDFs this renderer has (TPMS level sets, smooth-min CSG), whose
+        # overestimated distances weaken the overlap test's guarantee. The
+        # sweep showed 1.9 buys ~5pp more step reduction while landing closer
+        # to that boundary on CSG scenes — not a good trade for an
+        # acceleration whose whole value is being exact.
+        self.relax_omega_max = ti.field(dtype=ti.f32, shape=())
+        self.relax_omega_max[None] = 1.6
+        # Shrink factor on the overlap test's assumed-empty region. The test
+        # is only as good as the SDF's conservatism, and several of this
+        # renderer's are not conservative: CSG intersection/subtraction use
+        # max(dA, ±dB), a known distance *over*estimator, so an unbounding
+        # ball can contain surface the test believes is empty.
+        #
+        # Defaults to 1.0 — the paper's unmodified condition. A margin was
+        # measured and does not buy correctness: on a subtraction-heavy scene
+        # the one tunneling pixel only clears at 0.8, by which point the TPMS
+        # scene needs *more* steps than plain tracing (+11.9%). A percentage
+        # margin cannot cover an arbitrary overestimate, so paying for one
+        # everywhere buys nothing. Exposed as a knob rather than inlined so a
+        # scene that does show artifacts on heavy subtraction can trade steps
+        # for margin; see Tests/bench_issue67_relaxed_tracing.py --sweep.
+        self.relax_safety = ti.field(dtype=ti.f32, shape=())
+        self.relax_safety[None] = 1.0
+        # Per-pixel sphere-trace step count for the visibility pass. Step counts
+        # are deterministic where wall-clock timing on this project is not
+        # (see #65 Phase A/B), so this is the primary acceptance measurement.
+        self.vis_steps = ti.field(dtype=ti.i32, shape=res)
+
         # --- Ray Trace Accumulation ---
         # Each pixel accumulates summed radiance across samples; divided at display time.
         self.rt_accum        = ti.Vector.field(3, dtype=ti.f32, shape=res)
@@ -1400,6 +1438,49 @@ class Scene:
         # cleanly if it was on).
         self._bvh_dirty = True
         self._bvh_topology_dirty = True
+        self._scene_dirty = True
+
+    @property
+    def relaxed_tracing(self) -> bool:
+        """Whether the visibility pass uses auto-relaxed sphere tracing
+        (issue #67, Bán & Valasek 2023) instead of plain sphere tracing.
+
+        On by default. Each march step advances by ``omega * d`` rather than
+        ``d``, with ``omega`` adapted from the field's observed local
+        behaviour along the ray and clamped to [1, ``relax_omega_max``]. An
+        unbounding-sphere overlap test catches overshoot and redoes that step
+        unrelaxed. Measured at 14-23% fewer steps per pixel across sparse,
+        CSG and TPMS scenes (Tests/bench_issue67_relaxed_tracing.py).
+
+        Exact only to the extent the SDFs are conservative. The overlap test
+        assumes an unbounding ball of radius ``d`` is empty, which holds for
+        a true distance field but not for this renderer's CSG
+        intersection/subtraction (``max(dA, ±dB)`` over-estimates) or its
+        TPMS level sets. Measured consequence: on a subtraction-heavy test
+        scene one pixel in ~7000 tunnels to the second surface along its ray.
+        Plain tracing is exposed to the same non-conservative bounds and has
+        its own counterpart failure — it drops rays exactly tangent to a box
+        edge, 54 pixels on the sparse test scene, where relaxation is the one
+        that gets them right. Neither mode is a strict superset of the other.
+
+        Turning it off restores bit-identical pre-#67 stepping (``omega``
+        pinned to 1 makes the step reduce to ``max(d, lod_min)``), which is
+        the baseline the A/B benchmark compares against. Only the
+        standard-mode visibility march is affected — the shadow and RT loops
+        still trace unrelaxed.
+        """
+        return bool(self.relax_enabled[None])
+
+    @relaxed_tracing.setter
+    def relaxed_tracing(self, value: bool) -> None:
+        value = bool(value)
+        if value == bool(self.relax_enabled[None]):
+            return
+        self.relax_enabled[None] = 1 if value else 0
+        # Runtime flag on an already-compiled kernel — no recompile, but RT
+        # accumulation blends samples across frames, so restart it rather
+        # than mixing pre- and post-toggle marches (same reasoning as
+        # sdf_cache's setter).
         self._scene_dirty = True
 
     @ti.func
@@ -4878,6 +4959,9 @@ class Scene:
         has_analytic = self.has_analytic_layer[None]
         use_grid     = self.use_sdf_cache[None]
         jitter       = self.taa_jitter[None]
+        relax        = self.relax_enabled[None]
+        omega_max    = self.relax_omega_max[None]
+        relax_safety = self.relax_safety[None]
 
         # Issue #41: scene_mn/scene_mx and taa_jitter were being recomputed /
         # re-read once per pixel even though neither changes within a frame
@@ -4914,8 +4998,24 @@ class Scene:
                                # epsilon is immediately capped at 0.001 (original value)
 
                 last_obj_id = -1
+
+                # --- Auto-relaxed sphere tracing state (issue #67) ---
+                # Bán & Valasek 2023: advance by omega * d instead of d, with
+                # omega adapted from the field's observed local behaviour along
+                # this ray, and an unbounding-sphere overlap test that catches
+                # overshoot and redoes the step unrelaxed — the rewind happens
+                # before the hit test ever sees the sample. The intent is to
+                # change step *count* only; see the `relaxed_tracing` property
+                # for where that holds and where the renderer's non-conservative
+                # CSG bounds break it.
+                omega     = 1.0  # current relaxation factor, in [1, relax_omega_max]
+                prev_d    = 0.0  # SDF value at the point we last stepped from
+                prev_step = 0.0  # advance actually made from that point
+                prev_base = 0.0  # advance plain (unrelaxed) tracing would have made
+                steps_taken = 0
                 if t_enter <= t_exit:
                     for step in range(max_steps):
+                        steps_taken += 1
                         p = ro + rd * d_total
                         # Skip grid sample when cache disabled — avoids eight
                         # texture reads per step on analytic-only scenes.
@@ -4966,40 +5066,97 @@ class Scene:
                         # Very close to any surface: last_d → 0 → eps → 0 → extra precision
                         #   for close-up geometry (the original near-camera goal, now geometry-
                         #   driven rather than camera-distance-driven).
-                        hit_eps = ti.min(last_d * 0.5, 0.001)
-                        if d < hit_eps:
-                            # Reuse the obj_id captured during the analytic step
-                            # rather than re-traversing the BVH. Falls back to a
-                            # one-shot BVH query when the hit came from the grid
-                            # (no analytic obj_id was captured this step).
-                            hit_id = last_obj_id
-                            if hit_id == -1:
-                                _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
-                            break
+                        # --- Overshoot check (issue #67) ---
+                        # The unbounding spheres of consecutive samples must
+                        # overlap: the step taken from the previous point must
+                        # not exceed prev_d + d. This is the safety condition
+                        # shared by the whole relaxed-tracing family, and it is
+                        # what keeps the acceleration exact wherever the SDF is
+                        # a true lower bound on distance.
+                        #
+                        # Only relaxation-driven steps are checked. When the
+                        # step was set by the lod_min floor (prev_step ==
+                        # prev_base) it is the pre-existing LOD approximation
+                        # overstepping, not relaxation — rewinding there would
+                        # fight the LOD scheme and change baseline behaviour.
+                        overshot = 0
+                        if relax == 1:
+                            if prev_step > prev_base and \
+                                    prev_step > (prev_d + d) * relax_safety:
+                                overshot = 1
 
-                        # Store d for the next step's epsilon calculation.
-                        # Note: d here has already been modified by apply_slicing() and the
-                        # build-volume BV clamp (ti.max(d, d_bv)), so near an active slice
-                        # plane last_d can be artificially small — tightening hit_eps
-                        # conservatively but not harmfully.  The clamping by lod_min happens
-                        # below and is NOT stored; last_d always reflects the pre-LOD value.
-                        last_d = d
+                        if overshot == 1:
+                            # Rewind to where plain tracing would have landed and
+                            # re-sample there next iteration. The hit test is
+                            # deliberately skipped: this sample sits past the
+                            # unbounding sphere and cannot be trusted.
+                            back = prev_step - prev_base
+                            d_total -= back
+                            d_scene -= back
+                            prev_step = prev_base
+                            omega = 1.0
+                        else:
+                            hit_eps = ti.min(last_d * 0.5, 0.001)
+                            if d < hit_eps:
+                                # Reuse the obj_id captured during the analytic step
+                                # rather than re-traversing the BVH. Falls back to a
+                                # one-shot BVH query when the hit came from the grid
+                                # (no analytic obj_id was captured this step).
+                                hit_id = last_obj_id
+                                if hit_id == -1:
+                                    _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
+                                break
 
-                        # Adaptive LOD: minimum step proportional to within-scene depth.
-                        # Using d_scene (not d_total) avoids inflating lod_min with the
-                        # empty-space camera→AABB traversal, which caused a radial artifact
-                        # on dense gyroids where the inflated lod_min exceeded feature size.
-                        lod_min = d_scene * 0.0015
-                        if lod_min > 0.005:
-                            d = ti.max(d, lod_min)
+                            # Store d for the next step's epsilon calculation.
+                            # Note: d here has already been modified by apply_slicing() and the
+                            # build-volume BV clamp (ti.max(d, d_bv)), so near an active slice
+                            # plane last_d can be artificially small — tightening hit_eps
+                            # conservatively but not harmfully.  The clamping by lod_min happens
+                            # below and is NOT stored; last_d always reflects the pre-LOD value.
+                            # Issue #67: this must stay the *raw* SDF, never the
+                            # relaxed advance, or hit_eps silently loosens near
+                            # thin TPMS walls — the exact false-hit problem the
+                            # comment block above exists to prevent.
+                            last_d = d
 
-                        d_total += d
-                        d_scene += d
-                        if d_total > 5000.0: break
-                
+                            # Adapt omega from the step just completed: the largest
+                            # factor that would have kept the two unbounding spheres
+                            # overlapping is 1 + d / prev_d. Exponential averaging
+                            # damps it so a single roomy step cannot swing the
+                            # marcher straight into an overshoot.
+                            if relax == 1 and prev_d > 1e-6:
+                                omega_obs = 1.0 + d / prev_d
+                                omega = 0.65 * omega + 0.35 * omega_obs
+                                omega = ti.min(ti.max(omega, 1.0), omega_max)
+
+                            # Adaptive LOD: minimum step proportional to within-scene depth.
+                            # Using d_scene (not d_total) avoids inflating lod_min with the
+                            # empty-space camera→AABB traversal, which caused a radial artifact
+                            # on dense gyroids where the inflated lod_min exceeded feature size.
+                            lod_min = d_scene * 0.0015
+                            d_base = d
+                            if lod_min > 0.005:
+                                d_base = ti.max(d, lod_min)
+
+                            # Relaxation and the LOD floor solve different problems
+                            # (shortening pathological near-surface steps vs.
+                            # coarsening far-field ones) and compose as a max.
+                            # omega was derived from the un-clamped d above, so the
+                            # slope estimate never sees a value it didn't produce.
+                            d_step = ti.max(omega * d, d_base)
+
+                            prev_d    = d
+                            prev_base = d_base
+                            prev_step = d_step
+
+                            d_total += d_step
+                            d_scene += d_step
+                            if d_total > 5000.0: break
+
                 # Write to G-Buffer
                 self.vis_id[i, j] = hit_id
                 self.vis_depth[i, j] = d_total
+                self.vis_steps[i, j] = steps_taken
 
     # --- Helper: Render Overlays (Extracted to keep kernel clean) ---
     @ti.func
