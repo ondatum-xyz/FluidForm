@@ -264,7 +264,24 @@ class Pyramid(Primitives):
         # Also clip height at top?
         d_top = py - self.h
 
-        return ti.max(d_base, ti.max(d_side, d_top))
+        d_approx = ti.max(d_base, ti.max(d_side, d_top))
+
+        # Issue #72: d_side is the signed distance to an *infinite* plane —
+        # unbounded as px/pz/py grow, so far outside the pyramid this whole
+        # max() combination can report an arbitrarily large-magnitude
+        # negative ("deeply inside") value instead of a small positive one.
+        # Intersecting with the pyramid's own enclosing box SDF caps that:
+        # since the box contains the pyramid, distance(p, box) <=
+        # distance(p, pyramid) for every p outside the box, so this can
+        # only correct d_approx *toward* a safe (non-overestimating) value,
+        # never introduce a new error near the true surface where d_approx
+        # already dominates the max().
+        b = ti.Vector([self.base, self.h * 0.5, self.base])
+        q = ti.abs(p_local) - b
+        d_box = (ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm()
+                 + ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0))
+
+        return ti.max(d_approx, d_box)
 
     def aabb_hint(self):
         # Widest cross-section (base, y = -h/2 in local space) is a square
