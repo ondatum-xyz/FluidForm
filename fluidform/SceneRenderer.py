@@ -1140,7 +1140,15 @@ class Scene:
         else:
             bbox_max = 50.0
         self.slice_sdf_density_nom = 60.0 / bbox_max
-        
+        # Issue #26: slice_sdf_density was hardcoded to 10.0 above regardless
+        # of scene scale, while slice_sdf_density_nom (scene-size-aware) was
+        # only ever used to bound the UI slider's range -- a scene much
+        # larger or smaller than the constant's implicit assumption got a
+        # badly mismatched initial density (contour lines far too dense or
+        # sparse relative to feature size) until a user manually touched the
+        # slider. Apply the nominal value as the actual starting density.
+        self.slice_sdf_density = self.slice_sdf_density_nom
+
         # --- SDF Voxel Grid (RISC Phase 2) ---
         # The grid caches the scene's SDF so render kernels can replace
         # per-step analytic dispatch with a single trilinear sample.
@@ -5026,7 +5034,29 @@ class Scene:
                                 alpha = 0.8
                         if rendered_field == 0 and (self.slices[slice_hit_idx].visuals & 2) != 0:
                             sdf_val, _ = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
-                            dist = sdf_val * slice_sdf_density
+                            # Issue #26: ring-thresholding sdf_val*density against
+                            # integer multiples of 1/density treats sdf_val as an
+                            # exact Euclidean distance (|grad|==1 everywhere). Many
+                            # scene SDFs aren't exact away from their own surface --
+                            # TPMS infills (Gyroid etc.) approximate distance from a
+                            # raw trig field, and min()-based unions have a
+                            # discontinuous *gradient* (value stays continuous)
+                            # wherever the nearest object switches. Both effects
+                            # inflate |grad sdf| near thin/high-curvature features,
+                            # so a fixed density crams many rings into a tiny
+                            # world-space span there -- the jagged, irregularly
+                            # spaced contours reported in #26. Dividing by the
+                            # local gradient magnitude re-normalizes sdf_val to an
+                            # approximate true distance before ring-thresholding,
+                            # so ring spacing tracks world-space distance instead
+                            # of raw (feature-dependent) SDF units.
+                            h = 0.001
+                            gx, _ = self.scene_sdf_with_id_bvh(p + ti.Vector([h, 0.0, 0.0]), show_refs, 0.0)
+                            gy, _ = self.scene_sdf_with_id_bvh(p + ti.Vector([0.0, h, 0.0]), show_refs, 0.0)
+                            gz, _ = self.scene_sdf_with_id_bvh(p + ti.Vector([0.0, 0.0, h]), show_refs, 0.0)
+                            grad_mag = ti.Vector([gx - sdf_val, gy - sdf_val, gz - sdf_val]).norm() / h
+                            true_dist = sdf_val / ti.max(grad_mag, 0.25)
+                            dist = true_dist * slice_sdf_density
                             line_dist = ti.abs(dist - ti.floor(dist + 0.5))
                             is_line = 1.0 - ti.math.smoothstep(0.0, 0.1, line_dist)
                             base_col = slice_color_in if sdf_val < 0 else slice_color_out
