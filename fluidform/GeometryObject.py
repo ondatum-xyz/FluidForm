@@ -107,6 +107,26 @@ class GeometryObject:
         # take effect, same as any other live object edit.
         self.enabled = True
 
+    def aabb_hint(self) -> Optional[Tuple[Tuple[float, float, float], Tuple[float, float, float]]]:
+        """Conservative local-frame bounding box for BVH leaf construction:
+        ``((min_x, min_y, min_z), (max_x, max_y, max_z))``, expressed before
+        `center`/`orientation` are applied (SceneRenderer._build_bvh rotates
+        and translates it into world space).
+
+        Default is ``None``, meaning *unbounded* — the caller must never cull
+        this leaf. This is the fail-safe default (see issue #66): a subclass
+        that doesn't override this is either genuinely space-filling (a TPMS
+        lattice — no finite box is correct) or simply hasn't had a bound
+        derived for it yet. Either way, treating it as boundable-but-wrong
+        (e.g. defaulting to a zero-size point) silently breaks the
+        sphere-tracing invariant (BVH distance must never exceed the true
+        SDF distance) and lets the marcher step through solid geometry.
+        Every concrete analytic primitive with a finite extent overrides
+        this with its own conservative box; infinite/periodic types (the
+        TPMS lattices in Infills.py) intentionally leave it as None.
+        """
+        return None
+
     @property
     def display_name(self) -> str:
         """Human-readable identity for picking/HUD/panel display: the
