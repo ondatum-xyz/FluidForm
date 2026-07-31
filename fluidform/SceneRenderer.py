@@ -4673,7 +4673,18 @@ class Scene:
 
                 # Cull subtree: if the closest point on the AABB is already farther
                 # than our current best distance, no geometry inside can be closer.
-                if self.point_to_aabb_distance(p, node.min, node.max) >= min_dist:
+                #
+                # Issue #71: point_to_aabb_distance is unsigned (0 whenever p is
+                # inside the box), but min_dist can be negative (p already found
+                # inside some other object's solid interior). Comparing those
+                # directly — d_box >= min_dist — would cull this leaf as soon as
+                # ANY earlier object reports a negative distance, even though a
+                # box-distance of 0 means p is inside THIS leaf's AABB too and its
+                # object could report an arbitrarily more negative distance still.
+                # Only the d_box > 0 (p strictly outside the box) case is a valid
+                # lower bound to cull against; d_box == 0 must always be visited.
+                d_box = self.point_to_aabb_distance(p, node.min, node.max)
+                if d_box > 0.0 and d_box >= min_dist:
                     continue
 
                 if node.obj_id != -1:
