@@ -1007,6 +1007,31 @@ here so they aren't silently forgotten, not because they're queued work.
   cull (`point_to_aabb_distance`, `SceneRenderer.py:3225`); the smooth-blend
   variants (`GeometryObject.py:113-170`, default `k=0.1`) are the ones whose
   Lipschitz bound actually needs care, not the exact fallback path.
+- **Segment tracing (Galin, Guérin, Paris & Peytavie, Eurographics 2020).**
+  Evaluated against [SDF·EVAL](https://sdfeval-xyu6xdje.manus.space/)'s survey
+  — the strongest result in the "fewer steps" family, computing the Lipschitz
+  bound locally over a candidate ray segment rather than assuming the global
+  bound of 1, permitting an order of magnitude fewer field queries on
+  procedural BlobTree models. Its cost is generality: it requires analytic
+  knowledge of the construction tree and a per-primitive local-bound
+  derivation. FluidForm's primitives are all analytic, so the *representation*
+  is there, but no per-type local-bound infrastructure exists (`_estimate_sdf_cost`,
+  `SceneRenderer.py:169`, tracks per-type *cost*, not per-type *Lipschitz
+  bound over a segment*), and deriving one correctly per primitive is
+  substantial work with an uncertain payoff against the BVH culling already
+  in place. Filed #67 (auto-relaxed sphere tracing) as the cheaper item in
+  the same research family instead — worth revisiting segment tracing only if
+  #67 lands and still leaves a step-count problem on procedural/looped
+  primitive scenes specifically.
+- **Hardware ray tracing over baked SDF grids** (Söderlund, Evans,
+  Akenine-Möller, JCGT 2022, via the same survey). Abandons sphere tracing
+  entirely in favour of a hardware BVH over non-empty voxels (RTX cores) with
+  an analytic cubic solve per hit voxel. Doesn't port: Taichi doesn't expose
+  hardware ray-tracing BVH acceleration (no RTX API surface), and FluidForm's
+  own sparse-grid attempt was already reverted once (Phase 18, see below) for
+  an unrelated backend-support reason. Would only become relevant alongside a
+  from-scratch hardware-RT backend, which is a different project than this
+  renderer today.
 - **Sparse/block-sparse SDF grid.** See Phase 18 — reverted once already for
   a real backend-support reason; only worth reintroducing if 512³ becomes a
   concrete requirement.
