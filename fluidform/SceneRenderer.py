@@ -582,7 +582,7 @@ class _Vec4ComponentProxy:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False):
         
         self.res = res
         self.name = name
@@ -671,6 +671,50 @@ class Scene:
         self._bvh_topology_dirty = True
         self._bvh_parent = None
         self._bvh_leaf_of_obj = {}
+
+        # --- Issue #65 Phase C: per-cell candidate lists ---------------------
+        # Off by default, like sdf_cache — an exact-but-experimental alternate
+        # accelerator to scene_sdf_with_id_bvh's per-sample BVH walk. Where the
+        # BVH culls per query by AABB, this culls per *region* by actual SDF
+        # proximity, which is where the BVH is weakest: objects like Spline/
+        # Sweep/Helix/LineSegments have AABBs enclosing far more volume than
+        # their geometry, so many BVH leaves get visited (and each pays a full
+        # evaluate_primitive dispatch) for objects that are nowhere near a
+        # given query point. Candidate lists are built once at BVH-rebuild
+        # time by sampling each object's actual SDF at each cell's centre
+        # (Lipschitz-1 bound for exact analytic primitives; TPMS lattices,
+        # type_id=33 grid-backed/closure objects, and CSG-composed objects are
+        # marked "always include" rather than trusting an unverified Lipschitz
+        # constant — see _cell_always_include). Correctness: a cell's omitted
+        # object has no surface inside it, so distance from any point in the
+        # cell to that surface is at least the distance to the cell's own
+        # boundary — the query path returns min(candidates, boundary distance)
+        # and therefore never overestimates, keeping sphere tracing sound; it
+        # can only underestimate (costing steps), never break the invariant.
+        # Dim/cap are internal tuning constants, not part of the public API.
+        self.cell_lists_dim = 12
+        self.cell_lists_cap = 16
+        D = self.cell_lists_dim
+        self.cell_domain_min = ti.Vector.field(3, dtype=ti.f32, shape=())
+        self.cell_domain_max = ti.Vector.field(3, dtype=ti.f32, shape=())
+        self.cell_step       = ti.Vector.field(3, dtype=ti.f32, shape=())
+        self.cell_count      = ti.field(dtype=ti.i32, shape=(D, D, D))
+        self.cell_overflow   = ti.field(dtype=ti.i32, shape=(D, D, D))
+        self.cell_candidates = ti.field(dtype=ti.i32, shape=(D, D, D, self.cell_lists_cap))
+        self.use_cell_lists  = ti.field(dtype=ti.i32, shape=())
+        self.use_cell_lists[None] = 0
+        self._cell_lists_pref = bool(cell_lists)
+        self._warned_cell_lists_fluid = False
+        # _build_cell_lists' kernel calls into evaluate_primitive, which
+        # touches scene-state fields (e.g. enable_field_influence) not
+        # allocated until later in __init__ — this bootstrap _build_bvh()
+        # call happens before that. Gate the actual candidate-list build out
+        # until __init__ finishes (set True just after sync_objects_to_gpu()
+        # below); every later _build_bvh() call (the only ones that matter —
+        # render()/precompile()/ray_cast()/etc. all call it after a Scene is
+        # fully constructed) runs with this True.
+        self._cell_lists_ready = False
+
         self._build_bvh()
         
         self.show_references = ti.field(dtype=ti.i32, shape=())
@@ -1150,7 +1194,17 @@ class Scene:
         # Accumulating boot-sequence log for show_loading() — list of
         # {"message", "detail", "progress"} dicts, newest last.
         self._boot_log = []
+        self._cell_lists_ready = True
         self.sync_objects_to_gpu()
+        if self._cell_lists_pref:
+            # sync_objects_to_gpu() marks the BVH dirty but doesn't rebuild
+            # it — normally harmless (the next real _build_bvh() call picks
+            # it up before any query can observe staleness), but candidate
+            # lists were skipped during the bootstrap _build_bvh() above
+            # (state _build_cell_lists' kernel depends on wasn't allocated
+            # yet), so an opted-in scene needs one more real rebuild here to
+            # actually populate them before Scene() returns.
+            self._build_bvh()
 
         if self.show_controls and not self.headless:
             self._open_controls_window()
@@ -1275,6 +1329,43 @@ class Scene:
         # itself happens lazily via _ensure_grid_clean() on the next frame
         # (_grid_dirty is still True from the last sync unless the grid was
         # already baked, in which case no rebake is needed).
+        self._scene_dirty = True
+
+    @property
+    def cell_lists(self) -> bool:
+        """Whether scene_sdf_with_id_bvh accelerates via per-cell candidate
+        lists (issue #65 Phase C) instead of relying purely on the BVH's
+        per-sample AABB culling.
+
+        Off by default. Unlike sdf_cache, this is exact (no trilinear
+        rounding) — it changes which objects get evaluated per query, never
+        the returned distance's fidelity — so there's no visual-quality
+        tradeoff to opt into. It's off by default anyway because it doesn't
+        help every scene: TPMS-lattice-heavy scenes get ~no benefit (lattices
+        are marked "always include" in every cell, since they're genuinely
+        space-filling — see _cell_always_include), and it does not refit like
+        the BVH does, so a scene with a FluidSystem disables it automatically
+        (see _build_cell_lists). Best case is scenes with several objects
+        whose BVH leaf AABBs are much larger than their actual geometry
+        (Spline/Sweep/Helix/LineSegments/RevolutionSolid), especially when
+        those AABBs overlap.
+        """
+        return bool(self._cell_lists_pref)
+
+    @cell_lists.setter
+    def cell_lists(self, value: bool) -> None:
+        value = bool(value)
+        if value == self._cell_lists_pref:
+            return
+        self._cell_lists_pref = value
+        # Candidate lists are rebuilt lazily inside _build_bvh's full-rebuild
+        # branch, not eagerly here — force that branch to run next time by
+        # marking the BVH dirty (cheap: _build_bvh no-ops if nothing else
+        # changed, but this guarantees _build_cell_lists() gets called at
+        # least once with the new preference, including turning it back off
+        # cleanly if it was on).
+        self._bvh_dirty = True
+        self._bvh_topology_dirty = True
         self._scene_dirty = True
 
     @ti.func
@@ -2789,6 +2880,11 @@ class Scene:
         if not self.objects:
             self.num_bvh_nodes = 0
             self.root_idx[None] = -1
+            # Scene just emptied out — a stale use_cell_lists=1 from a prior
+            # non-empty build would otherwise leave the query path trusting a
+            # cell_domain/candidate table that no longer corresponds to any
+            # object in obj_buffer.
+            self.use_cell_lists[None] = 0
             return
 
         if self._can_refit():
@@ -2933,6 +3029,132 @@ class Scene:
 
         self._bvh_dirty = False
         self._bvh_topology_dirty = False
+
+        self._build_cell_lists()
+
+    def _build_cell_lists(self):
+        """Issue #65 Phase C: (re)build the per-cell candidate lists over the
+        just-rebuilt BVH's root AABB. Called only from the full-rebuild branch
+        of _build_bvh (never the fluid refit branch), so it always sees a
+        fresh obj_buffer/BVH before any query can observe it — same ordering
+        guarantee _build_bvh itself already relies on (every render/query
+        entry point calls _build_bvh before issuing SDF queries).
+        """
+        if not self._cell_lists_ready:
+            # __init__'s bootstrap _build_bvh() call — scene state the build
+            # kernel depends on isn't allocated yet. use_cell_lists is
+            # already 0 at this point; leave it and let the next real
+            # _build_bvh() (guaranteed to happen after __init__ finishes,
+            # before any query) do the actual build.
+            return
+        if not self._cell_lists_pref:
+            self.use_cell_lists[None] = 0
+            return
+        if self.num_bvh_nodes == 0 or self.root_idx[None] < 0:
+            self.use_cell_lists[None] = 0
+            return
+        if self.fluid_systems:
+            # Candidate membership can't track per-frame particle motion (no
+            # refit, unlike the BVH's Phase 20 path) — opt out rather than
+            # serve stale or silently-wrong lists. Matches this issue's own
+            # "dynamic scenes may be net-negative" caveat.
+            if not self._warned_cell_lists_fluid:
+                _warnings.warn(
+                    "[FluidForm] cell_lists is enabled but the scene contains "
+                    "a FluidSystem; per-cell candidate lists cannot track "
+                    "per-frame particle motion, so cell_lists is disabled "
+                    "for this scene.",
+                    stacklevel=3,
+                )
+                self._warned_cell_lists_fluid = True
+            self.use_cell_lists[None] = 0
+            return
+
+        root = self.temp_nodes[self.root_idx[None]]
+        b_min, b_max = root['min'], root['max']
+        extent = b_max - b_min
+        max_extent = max(float(extent.x), float(extent.y), float(extent.z))
+        if max_extent < 1e-4:
+            # Degenerate AABB (e.g. a single TPMS object's BVH root can report
+            # a zero-extent box) — no safe cell size exists here. This is
+            # exactly the failure mode that sank issue #65's Phase B
+            # occupancy grid; opt out rather than divide by ~0.
+            self.use_cell_lists[None] = 0
+            return
+
+        inflate = max_extent * 0.02
+        inflate_v = ti.Vector([inflate, inflate, inflate])
+        b_min = b_min - inflate_v
+        b_max = b_max + inflate_v
+        D = self.cell_lists_dim
+        raw_step = (b_max - b_min) / float(D)
+        step = ti.Vector([
+            max(float(raw_step.x), 1e-4),
+            max(float(raw_step.y), 1e-4),
+            max(float(raw_step.z), 1e-4),
+        ])
+
+        self.cell_domain_min[None] = b_min
+        self.cell_domain_max[None] = b_max
+        self.cell_step[None] = step
+
+        n = int(self.num_objects[None])
+        self._build_cell_lists_kernel(n)
+        self.use_cell_lists[None] = 1
+
+    @ti.func
+    def _cell_always_include(self, type_id: ti.i32, csg_mode: ti.i32) -> ti.i32:
+        """True when an object's cell membership can't be trusted to a
+        Lipschitz-1 SDF-sampling test, so it's included in every cell rather
+        than risk a false exclusion:
+
+        - CSG-composed objects (smooth min/max blending can locally raise the
+          effective Lipschitz constant above 1 near the blend region).
+        - TPMS lattices (Gyroid=3, SchwarzP=4, SchwarzD=5, GridLattice=6,
+          Lidinoid=7, Neovius=8, FischerKoch=29, SplitP=30, GyroidShell=31) —
+          genuinely space-filling, so "always include" is also just correct,
+          not merely conservative.
+        - type_id=33 (grid-backed/direct_sdf/closure-wrapped objects) — no
+          general Lipschitz guarantee for an arbitrary closure chain
+          (apply_twist/apply_bend/tile/...) or a baked grid's own gradient.
+        """
+        result = 0
+        if csg_mode != 0:
+            result = 1
+        elif (type_id == 3 or type_id == 4 or type_id == 5 or type_id == 6 or
+              type_id == 7 or type_id == 8 or type_id == 29 or type_id == 30 or
+              type_id == 31 or type_id == 33):
+            result = 1
+        return result
+
+    @ti.kernel
+    def _build_cell_lists_kernel(self, n: ti.i32):
+        dmin = self.cell_domain_min[None]
+        step = self.cell_step[None]
+        cap = self.cell_lists_cap
+        for i, j, k in ti.ndrange(self.cell_lists_dim, self.cell_lists_dim, self.cell_lists_dim):
+            cell_min = dmin + ti.Vector([float(i), float(j), float(k)]) * step
+            cell_max = cell_min + step
+            center = (cell_min + cell_max) * 0.5
+            half_diag = (cell_max - cell_min).norm() * 0.5
+            cnt = 0
+            overflow = 0
+            for oi in range(n):
+                obj = self.obj_buffer[oi]
+                if obj.is_enabled != 0:
+                    include = self._cell_always_include(obj.type_id, obj.csg_mode)
+                    if include == 0:
+                        d = self._eval_obj_sdf(obj, center, 0.0)
+                        if d <= half_diag:
+                            include = 1
+                    if include != 0:
+                        if cnt < cap:
+                            self.cell_candidates[i, j, k, cnt] = oi
+                        else:
+                            overflow = 1
+                        cnt += 1
+            self.cell_count[i, j, k] = ti.min(cnt, cap)
+            self.cell_overflow[i, j, k] = overflow
 
     @ti.kernel
     def _upload_bvh_nodes(
@@ -4319,8 +4541,61 @@ class Scene:
         """
         min_dist = 1e10
         target_id = -1
+        used_cell_path = 0
 
-        if self.num_bvh_nodes == 0:
+        # Issue #65 Phase C: opt-in per-cell candidate lists. Off by default
+        # (use_cell_lists[None] == 0), in which case this whole block is a
+        # single false branch read and falls straight through to the
+        # unmodified BVH walk below.
+        if self.use_cell_lists[None] != 0:
+            dmin = self.cell_domain_min[None]
+            dmax = self.cell_domain_max[None]
+            if (p.x >= dmin.x and p.x <= dmax.x and
+                    p.y >= dmin.y and p.y <= dmax.y and
+                    p.z >= dmin.z and p.z <= dmax.z):
+                step = self.cell_step[None]
+                D = self.cell_lists_dim
+                ci = ti.min(ti.cast((p.x - dmin.x) / step.x, ti.i32), D - 1)
+                cj = ti.min(ti.cast((p.y - dmin.y) / step.y, ti.i32), D - 1)
+                ck = ti.min(ti.cast((p.z - dmin.z) / step.z, ti.i32), D - 1)
+                if self.cell_overflow[ci, cj, ck] == 0:
+                    cell_min = dmin + ti.Vector([float(ci), float(cj), float(ck)]) * step
+                    cell_max = cell_min + step
+                    # Correctness floor: any object NOT in this cell's
+                    # candidate list has no surface inside the cell, so the
+                    # true distance from p to that object's surface is at
+                    # least the distance from p to the cell's own boundary.
+                    boundary_dist = ti.min(
+                        ti.min(p.x - cell_min.x, cell_max.x - p.x),
+                        ti.min(
+                            ti.min(p.y - cell_min.y, cell_max.y - p.y),
+                            ti.min(p.z - cell_min.z, cell_max.z - p.z),
+                        ),
+                    )
+                    min_dist = boundary_dist
+                    cnt = self.cell_count[ci, cj, ck]
+                    # ti.loop_config(serialize=True) required here for the
+                    # same reason as scene_sdf_with_id (#53): this range-for
+                    # mutates the running min_dist/target_id across
+                    # iterations and becomes the outermost loop of the
+                    # compiled kernel whenever this @ti.func is called with
+                    # no other enclosing loop (object picking, tests,
+                    # ray_cast) — Taichi would otherwise auto-parallelise it
+                    # across GPU threads and race the reduction.
+                    ti.loop_config(serialize=True)
+                    for s in range(cnt):
+                        oid = self.cell_candidates[ci, cj, ck, s]
+                        obj = self.obj_buffer[oid]
+                        if show_refs or obj.is_ref == 0:
+                            d = self._eval_obj_sdf(obj, p, d_total)
+                            if d < min_dist:
+                                min_dist = d
+                                target_id = oid
+                    used_cell_path = 1
+
+        if used_cell_path != 0:
+            pass
+        elif self.num_bvh_nodes == 0:
             min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total)
         else:
             # Fixed-size stack (depth 16 handles up to 2^15 objects; max_objects=128 needs ~7)
