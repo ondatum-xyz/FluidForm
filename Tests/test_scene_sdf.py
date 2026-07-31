@@ -714,6 +714,67 @@ def test_pyramid_sdf_far_field_sign():
             "not a large-magnitude false-negative")
 
 
+def test_bvh_overlapping_aabb_no_overestimate():
+    """Issue #71 regression test.
+
+    scene_sdf_with_id_bvh's cull check compared an unsigned AABB distance
+    (0 whenever the query point is inside the box) against a running
+    `min_dist` that can be negative (the point is inside solid geometry).
+    Once any object reported a negative distance, every other leaf whose
+    AABB also contained the point got wrongly culled next, regardless of
+    how tight that leaf's own AABB was — independent of issue #66's
+    leaf-tightness bug, and reproducible even with exact AABBs.
+
+    Two ordinary *overlapping* objects (Box/Sphere both have exact AABBs
+    unaffected by #66) are enough to trigger it: sample points inside their
+    shared AABB region and assert the BVH result never overestimates the
+    linear-scan ground truth.
+    """
+    print("\n[test_bvh_overlapping_aabb_no_overestimate]")
+
+    objects = [
+        Box(bounds=[3, 3, 3], center=[0, 0, 0]),
+        Sphere(radius=3.0, center=[1, 1, 1]),
+    ]
+    scene = _make_scene(objects)
+
+    _d_lin = ti.field(ti.f32, shape=())
+    _d_bvh = ti.field(ti.f32, shape=())
+
+    @ti.kernel
+    def _q(scene: ti.template(), px: float, py: float, pz: float):
+        p = ti.Vector([px, py, pz])
+        dl, _ = scene.scene_sdf_with_id(p, 1, 0.0)
+        db, _ = scene.scene_sdf_with_id_bvh(p, 1, 0.0)
+        _d_lin[None] = dl
+        _d_bvh[None] = db
+
+    eps = 0.05
+    n_over = 0
+    n_missed = 0
+    worst = 0.0
+    axis = np.linspace(-4.0, 4.0, 10)
+    for x in axis:
+        for y in axis:
+            for z in axis:
+                _q(scene, float(x), float(y), float(z))
+                d_lin = float(_d_lin[None])
+                d_bvh = float(_d_bvh[None])
+                if d_lin < 0.0 and d_bvh >= 0.0:
+                    n_missed += 1
+                if d_bvh > d_lin + eps:
+                    n_over += 1
+                    worst = max(worst, d_bvh - d_lin)
+
+    if n_over > 0 or n_missed > 0:
+        print(f"    overestimating={n_over}/{len(axis) ** 3} worst={worst:.4f} "
+              f"inside_reported_outside={n_missed}")
+
+    _assert(n_over == 0 and n_missed == 0,
+            "scene_sdf_with_id_bvh never overestimates scene_sdf_with_id "
+            "for overlapping objects with exact AABBs")
+
+
 def test_scene_sdf_with_id_gpu_no_race():
     """
     Regression for a GPU-only bug: scene_sdf_with_id's `for i in
@@ -933,6 +994,7 @@ def main() -> int:
     test_bvh_agrees_with_linear_scan()
     test_bvh_no_overestimate_all_types()
     test_pyramid_sdf_far_field_sign()
+    test_bvh_overlapping_aabb_no_overestimate()
     test_scene_sdf_with_id_gpu_no_race()
     test_apply_slicing_gpu_no_race()
 
