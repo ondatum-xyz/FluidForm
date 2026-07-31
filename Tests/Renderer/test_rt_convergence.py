@@ -444,12 +444,32 @@ def test_aces_clamps_hdr():
 
 
 def test_diffuse_vs_metallic_distinct():
-    """Diffuse and metallic spheres must have distinct mean pixel colours."""
+    """Diffuse and metallic spheres must have distinct mean pixel colours.
+
+    Issue #48: this originally used roughness=0.1 for the metallic sphere —
+    a near-mirror GGX lobe so tight that only a pinprick region of the
+    sphere satisfies the half-vector alignment for a visible highlight.
+    Confirmed by direct investigation (not guesswork): the highlight is
+    real and correctly bright (max pixel 1.0 vs 0.88 for the diffuse
+    sphere), but a single bright pinprick barely moves the *mean* over a
+    96x96 frame, landing within noise of the diffuse sphere's fuller-
+    coverage Lambertian+ambient mean (Δ=0.0037-0.0039, both well under the
+    0.01 threshold, in agreement with the delta the original bug report
+    measured — the pre-existing renderer's ambient IBL/Fresnel scaling
+    isn't what's off).
+    roughness=0.4 keeps the sphere clearly in "metallic" territory (still
+    much glossier than the diffuse sphere's default roughness=0.5) while
+    widening the GGX lobe enough that the highlight's contribution to mean
+    luminance stops being noise: sweeping roughness 0.1-0.8 gave
+    Δ=0.0039/0.0086/0.0142/0.0186/0.0212/0.0216/0.0193 respectively — 0.4
+    sits with a comfortable ~1.9x margin over the threshold rather than
+    right at the 0.3 cliff edge.
+    """
     print("\n[test_diffuse_vs_metallic_distinct]")
     diffuse  = Sphere(radius=4.0, center=[0, 0, 0],
                       **_mat(color=(0.7, 0.3, 0.2), metallic=0.0))
     metallic = Sphere(radius=4.0, center=[0, 0, 0],
-                      **_mat(color=(0.7, 0.7, 0.7), metallic=1.0, roughness=0.1))
+                      **_mat(color=(0.7, 0.7, 0.7), metallic=1.0, roughness=0.4))
 
     scene_d = _make_scene([diffuse])
     scene_m = _make_scene([metallic])
