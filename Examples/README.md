@@ -64,10 +64,14 @@ datum planes, and dimension lines during engineering design work.
 Complex, polished showcases — the kind of scenes worth a screenshot.
 
 ### `Advanced/example_heat_exchanger.py`
-**Cinematic Counterflow Heat Exchanger** — red and cyan glass serpentine
-circuits make opposing passes through a copper Gyroid heat-transfer core.
-Product-style ports, emissive thermal markers, and a dark ray-traced
-presentation make the hot/cold counterflow relationship clear at a glance.
+**Cinematic Gyroid Heat Exchanger** — a single Gyroid TPMS field carves one
+block into a red-glass hot channel labyrinth, a cyan-glass cool channel
+labyrinth, and the copper membrane between them (`Lattice`'s `invert` flag
+carves the second, complementary labyrinth of the same surface). Hot flows
+through along Z, cool flows through along the perpendicular X — a crossflow
+arrangement that gives each fluid its own pair of ports. Product-style
+ports, emissive thermal markers, and a dark ray-traced presentation make
+the non-mixing dual-domain relationship clear at a glance.
 
 ### `Advanced/example_injector_head.py`
 **Rocket Injector Head** — Thread primitive across every supported standard

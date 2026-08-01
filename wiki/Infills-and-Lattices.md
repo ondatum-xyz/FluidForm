@@ -28,14 +28,14 @@ set_field_type_driven()  # lattice_type += 20
 
 ## TPMS surfaces
 
-All take `(period, thickness, center=(0,0,0), orientation=identity, lattice_type='skeletal', **kwargs)` unless noted:
+All take `(period, thickness, center=(0,0,0), orientation=identity, lattice_type='skeletal', invert=False, **kwargs)` unless noted:
 
 | Class | Surface |
 |---|---|
-| `Gyroid` | `sin(x)cos(y) + sin(y)cos(z) + sin(z)cos(x)` — the best-known TPMS, good stiffness-to-weight, self-supporting |
+| `Gyroid` | `sin(x)cos(y) + sin(y)cos(z) + sin(z)cos(x)` — the best-known TPMS, good stiffness-to-weight, self-supporting; balanced (see `invert` below), used as a two-fluid heat-exchanger partition in `Examples/Advanced/example_heat_exchanger.py` |
 | `SchwarzP` | `cos(x) + cos(y) + cos(z)` — cubic symmetry, larger flat regions than Gyroid |
 | `SchwarzD` | Diamond surface — four-term sin/cos product sum |
-| `Lidinoid` | Lidinoid level-set — high surface area, good for heat exchangers (see `Examples/Advanced/example_heat_exchanger.py`) |
+| `Lidinoid` | Lidinoid level-set — high surface area, good for heat exchangers |
 | `Neovius` | `3(cos x + cos y + cos z) + 4·cos x·cos y·cos z` — steeper gradient than the 3-term surfaces (overrides an internal normalisation constant to compensate) |
 | `FischerKoch` | Fischer–Koch S surface |
 | `SplitP` | Split Schwarz-P surface |
@@ -60,8 +60,25 @@ Not a TPMS level-set — an explicit strut lattice. `grid_type`:
 - **Skeletal** gives you a strut network — lower relative density, good for lightweighting, but each strut needs to be printable (self-supporting angle, minimum wall thickness for your process).
 - **Sheet** gives you a solid labyrinthine volume — higher relative density, but a continuous connected solid with no isolated struts, often easier to print reliably and better for containment (e.g. filtering, heat exchange channels where you need a sealed wall).
 
+## Splitting a volume in two: `invert`
+
+A *balanced* TPMS (`Gyroid`, `SchwarzP`, `SchwarzD`) divides space into two
+congruent, mutually non-mixing labyrinths on either side of its zero level
+set. `Lattice(..., invert=True)` negates the level-set value before
+thresholding, carving the *other* labyrinth of the same surface instead of
+the one `invert=False` carves.
+
+Pairing a `'sheet'` lattice with its `invert=True` twin — both using the
+same negative `thickness` (a half-wall margin) — and a `'skeletal'` lattice
+of the same field at a positive `thickness` gives you a clean three-way
+partition: two non-overlapping fluid channel networks and the thin
+skeletal wall separating them everywhere they meet. This is how a real
+TPMS heat-exchanger core works, and is exactly what
+`Examples/Advanced/example_heat_exchanger.py` builds — three `Box`
+intersections against the same `Gyroid` field, one per region.
+
 ## See also
 
 - [Boolean CSG & Transforms](Boolean-CSG-and-Transforms) — confining a lattice to a container shape, smoothing seams
 - [Fields & Point Clouds](Fields-and-Point-Clouds) — variable-density infill via `set_field_driven()`
-- [Examples](Examples) — `example_lattices.py` (every TPMS type, skeletal/sheet, cylindrical/polar) and `example_heat_exchanger.py` (Lidinoid core in a cutaway housing)
+- [Examples](Examples) — `example_lattices.py` (every TPMS type, skeletal/sheet, cylindrical/polar) and `example_heat_exchanger.py` (Gyroid-partitioned crossflow heat exchanger)
