@@ -31,7 +31,7 @@ Complex, polished showcases.
 
 | File | What it demonstrates |
 |---|---|
-| `example_heat_exchanger.py` | Lidinoid TPMS core in a cutaway stainless housing — an AM heat-exchanger design workflow |
+| `example_heat_exchanger.py` | A single Gyroid field carves one block into non-mixing hot/cool channel labyrinths plus the copper membrane between them — a true TPMS-partitioned crossflow heat exchanger |
 | `example_injector_head.py` | `Thread` across every supported standard (ISO metric, UNC/UNF, NPT, BSP, AN), CSG-tapped bores, a full rocket injector head assembly |
 | `example_procedural_tree.py` | 10-level recursive fractal tree from tapered `LineSegments`, emissive glass leaves, BVH holding frame rate across hundreds of primitives |
 | `example_glass_materials.py` | Clear/frosted/tinted/metallic materials side by side; `surface_roughen()` for frosted/iced glass with no texture maps |

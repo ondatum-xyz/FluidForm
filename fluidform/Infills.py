@@ -16,11 +16,22 @@ class Lattice(GeometryObject):
     # 4-term formula has steeper gradients and overrides this to 0.25.
     _norm_const = 0.5
 
-    def __init__(self, lattice_type='skeletal', **kwargs):
+    def __init__(self, lattice_type='skeletal', invert=False, **kwargs):
         super().__init__(**kwargs)
         # lattice_type: 'skeletal' (thickened surface/struts) or 'sheet' (solid volume bounded by surface)
         self.lattice_type = 1 if lattice_type == 'sheet' else 0
         self.coord_type = 0 # 0: Cartesian, 1: Cylindrical, 2: Polar
+        # invert: negate the level-set value before thresholding. A balanced
+        # TPMS (Gyroid, SchwarzP, SchwarzD) partitions space into two
+        # complementary labyrinths on either side of val == 0; a 'sheet'
+        # lattice with invert=False carves the val < thickness side, and
+        # invert=True carves the val > -thickness side — the other
+        # labyrinth of the same surface. Pairing the two (with a shared
+        # negative thickness, e.g. -wall_half) yields two non-mixing
+        # channel networks separated by a thin skeletal wall of the same
+        # surface, which is how TPMS heat-exchanger cores split one volume
+        # into two fluid domains.
+        self.invert = 1 if invert else 0
         # Lattices set `period` in subclass __init__; bakeable is recomputed
         # on demand from that period (see property below).
 
@@ -117,6 +128,8 @@ class Lattice(GeometryObject):
         freq = 2.0 * ti.math.pi / self.period
         sp = p_mapped * freq
         val = self._level_set(sp)
+        if self.invert:
+            val = -val
 
         d = val
         if self.lattice_type == 0: # Skeletal
