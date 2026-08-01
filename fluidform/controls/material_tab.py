@@ -2,7 +2,7 @@
 
 import taichi as ti
 
-from .widgets import f32_eq
+from .widgets import f32_eq, hint
 
 
 def draw(gui, renderer, state):
@@ -12,7 +12,8 @@ def draw(gui, renderer, state):
     obj = r.picked_object
     if obj is None:
         gui.text("No object selected.")
-        gui.text("Ctrl+Click to select.")
+        gui.text("Ctrl+Click an object, or use the Object tab's")
+        gui.text("\"Select for Material tab\" button.")
         return
 
     gui.text(f"[{r.picked_object_id}] {getattr(obj, 'display_name', obj.__class__.__name__)}")
@@ -26,7 +27,6 @@ def draw(gui, renderer, state):
     metallic    = float(mat.metallic)
     roughness   = float(mat.roughness)
     ior         = float(mat.ior)
-    diffusivity = float(mat.diffusivity)
     emissivity  = float(mat.emissivity)
     rr          = float(mat.radiance[0])
     rg          = float(mat.radiance[1])
@@ -38,16 +38,19 @@ def draw(gui, renderer, state):
     new_metallic    = gui.slider_float("Metallic",    metallic,    0.0, 1.0)
     new_roughness   = gui.slider_float("Roughness",   roughness,   0.0, 1.0)
     new_ior         = gui.slider_float("IOR",         ior,         1.0, 3.0)
-    new_diffusivity = gui.slider_float("Diffusivity", diffusivity, 0.0, 1.0)
+    if new_alpha >= 0.99:
+        hint(gui, "(IOR only affects refraction — Alpha is opaque, so it's a no-op)")
     new_emissivity  = gui.slider_float("Emissivity",  emissivity,  0.0, 1.0)
     gui.text("Radiance")
     new_rr, new_rg, new_rb = gui.color_edit_3("Radiance", (rr, rg, rb))
+    if new_emissivity <= 0.001:
+        hint(gui, "(Radiance only contributes when Emissivity > 0)")
 
     changed = (
         not f32_eq(new_cr, cr) or not f32_eq(new_cg, cg) or not f32_eq(new_cb, cb)
         or not f32_eq(new_alpha, alpha) or not f32_eq(new_metallic, metallic)
         or not f32_eq(new_roughness, roughness) or not f32_eq(new_ior, ior)
-        or not f32_eq(new_diffusivity, diffusivity) or not f32_eq(new_emissivity, emissivity)
+        or not f32_eq(new_emissivity, emissivity)
         or not f32_eq(new_rr, rr) or not f32_eq(new_rg, rg) or not f32_eq(new_rb, rb)
     )
     if changed:
@@ -57,7 +60,7 @@ def draw(gui, renderer, state):
             metallic    = new_metallic,
             roughness   = new_roughness,
             ior         = new_ior,
-            diffusivity = new_diffusivity,
+            diffusivity = mat.diffusivity,
             emissivity  = new_emissivity,
             radiance    = ti.Vector([new_rr, new_rg, new_rb]),
         )

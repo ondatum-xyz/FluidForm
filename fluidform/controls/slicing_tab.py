@@ -2,7 +2,7 @@
 
 import taichi as ti
 
-from .widgets import section, f32_eq
+from .widgets import section, f32_eq, hint
 
 
 def draw(gui, renderer, state):
@@ -22,11 +22,14 @@ def draw(gui, renderer, state):
         # otherwise blend pre-toggle and post-toggle geometry (issue #7).
         r._scene_dirty = True
 
+    if curr_state == 0:
+        hint(gui, "(State is Off — Visuals/Parameters below have no visible effect")
+        hint(gui, " until State is Normal/Reverse/Cut)")
+
     if section(gui, state, "slice_visuals", "Visuals"):
         vis = r.slices[idx].visuals
         v_plane = bool(vis & 1)
         v_sdf = bool(vis & 2)
-        v_field = bool(vis & 4)
 
         if gui.checkbox("Show Plane", v_plane): vis |= 1
         else: vis &= ~1
@@ -34,8 +37,10 @@ def draw(gui, renderer, state):
         if gui.checkbox("Show SDF", v_sdf): vis |= 2
         else: vis &= ~2
 
-        if gui.checkbox("Show Field", v_field): vis |= 4
-        else: vis &= ~4
+        if r.has_field:
+            v_field = bool(vis & 4)
+            if gui.checkbox("Show Field", v_field): vis |= 4
+            else: vis &= ~4
 
         if vis != r.slices[idx].visuals:
             r.slices[idx].visuals = vis
@@ -45,6 +50,8 @@ def draw(gui, renderer, state):
         r.slice_sdf_density = gui.slider_float("SDF Density", r.slice_sdf_density,
                                                     r.slice_sdf_density_nom * 0.1,
                                                     r.slice_sdf_density_nom * 10.0)
+        if not bool(r.slices[idx].visuals & 2):
+            hint(gui, "(SDF Density only affects the Show SDF visual, currently off)")
 
         # Data vector: [nx, ny, nz, pos]
         d = r.slices[idx].data
