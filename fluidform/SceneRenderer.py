@@ -6853,12 +6853,15 @@ class Scene:
         # when HDRI is active — it already supplies full directional sky data.
         if self.hdri_enabled[None] == 0:
             bg_color = self._ambient_env_sample(rd, bg_color, u.sky_zenith_color, u.use_gradient)
-        # Skylight: brighten the empty sky so it doesn't read as a black void.
-        # Without this, the skylight only lit surfaces while the background
-        # stayed black, making the scene look like geometry floating in space.
-        # Stack on top of HDRI/bg_color so it's always visible regardless of
-        # which environment mode the user is in.
-        if u.skylight_enabled == 1:
+        # Skylight normally brightens the empty sky so the background agrees
+        # with the ambient surface fill.  An all-black theme/background is an
+        # explicit request for a black void, so keep that void black while the
+        # same skylight still illuminates glass and metal at hit points.
+        has_visible_environment = (
+            u.bg_color.norm_sqr() > 1e-8 or
+            u.sky_zenith_color.norm_sqr() > 1e-8
+        )
+        if u.skylight_enabled == 1 and has_visible_environment:
             bg_color = bg_color + u.skylight_color * u.skylight_intensity
         show_bbox      = u.show_bbox
         show_floor     = u.show_floor
