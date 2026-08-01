@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Generate the FluidForm showcase renders in this folder, headlessly.
+"""Generate the FluidForm heat-exchanger showcase renders headlessly.
 
-Renders main.py's boolean-CSG demo scene (red/cyan glass + copper boxes,
-gyroid sheet infill) once per theme, in Ray Traced mode for full glass
-refraction and reflections, and writes a PNG per theme to this directory.
+Renders main.py's counterflow heat exchanger (red-glass hot circuit,
+cyan-glass cool circuit, copper Gyroid core) once per theme, in Ray Traced
+mode for full glass refraction and reflections, and writes a PNG per theme to
+this directory.
 No window is opened — `Scene(headless=True)` never creates a `ti.ui.Window`,
 so this runs on any machine with a GPU compute backend, display or not.
 
@@ -29,10 +30,8 @@ ti.init(arch=ti.gpu, offline_cache=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fluidform.Primitives import Box
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene, Camera, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
+from Examples.Advanced.example_heat_exchanger import build_counterflow_heat_exchanger_scene
+from fluidform.SceneRenderer import Scene
 
 OUTPUT_DIR = Path(__file__).parent
 
@@ -55,29 +54,14 @@ TRANSPARENT = {
 
 
 def build_scene(theme: str, res: tuple[int, int], transparent: bool = False) -> Scene:
-    """The main.py demo scene: three boxes, one gyroid sheet, three materials."""
-    mat = MaterialsLibrary()
-
-    gyroid_sheet = Gyroid(period=10.0, thickness=0.5, lattice_type='sheet')
-
-    box_1 = Box(center=ti.Vector([-25.0, 25.0, 0.0]), bounds=ti.Vector([12.5, 25.0, 25.0]))
-    box_2 = Box(center=ti.Vector([25.0, 25.0, 0.0]), bounds=ti.Vector([12.5, 25.0, 25.0]))
-    box_3 = Box(center=ti.Vector([0.0, 25.0, 0.0]), bounds=ti.Vector([12.5, 25.0, 25.0]))
-
-    box_1.material = mat.red_glass
-    box_2.material = mat.cyan_glass
-    box_3.material = mat.copper
-
-    box_1 = box_1.intersection(gyroid_sheet)
-    box_2 = box_2.intersection(gyroid_sheet)
-    box_3 = box_3.subtraction(gyroid_sheet)
-
-    build_volume = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 100.0], shape='box')
-    camera = Camera(pos=(200.0, 100.0, 200.0), target=(0.0, 50.0, 0.0))
-
-    scene = Scene(name="Implicit Engine", res=res, camera=camera,
-                  build_volume=build_volume, theme=theme, show_controls=False,
-                  objects=[box_1, box_2, box_3], rt_enabled=True, headless=True)
+    """The same counterflow exchanger built by main.py, without a window."""
+    scene = build_counterflow_heat_exchanger_scene(
+        name="Counterflow Heat Exchanger",
+        res=res,
+        theme=theme,
+        show_controls=False,
+        headless=True,
+    )
     if transparent:
         scene.show_bbox = False
         scene.show_floor = False

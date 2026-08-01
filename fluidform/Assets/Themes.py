@@ -1,7 +1,10 @@
 themes = {
     "Dark": {
-        "bg_color": [0.05, 0.05, 0.08],
-        "sky_color": [0.02, 0.02, 0.05],
+        # A true black backdrop gives transparent and emissive materials a
+        # clean product-visualisation silhouette.  The renderer preserves
+        # surface skylight while treating an all-black environment as intent.
+        "bg_color": [0.0, 0.0, 0.0],
+        "sky_color": [0.0, 0.0, 0.0],
         "floor_color": [0.5, 0.5, 0.5],
         "bbox_color": [0.8, 0.8, 0.8],
         "slice_in": [1.0, 0.4, 0.1],

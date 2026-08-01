@@ -64,10 +64,10 @@ datum planes, and dimension lines during engineering design work.
 Complex, polished showcases — the kind of scenes worth a screenshot.
 
 ### `Advanced/example_heat_exchanger.py`
-**Lidinoid Heat Exchanger** — an additively-manufactured heat exchanger core
-using a Lidinoid TPMS lattice for maximum surface area, with a cutaway
-stainless housing revealing the interior. Switch to Ray Trace mode for the
-copper specularity.
+**Cinematic Counterflow Heat Exchanger** — red and cyan glass serpentine
+circuits make opposing passes through a copper Gyroid heat-transfer core.
+Product-style ports, emissive thermal markers, and a dark ray-traced
+presentation make the hot/cold counterflow relationship clear at a glance.
 
 ### `Advanced/example_injector_head.py`
 **Rocket Injector Head** — Thread primitive across every supported standard
