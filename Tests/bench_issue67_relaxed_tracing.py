@@ -126,24 +126,7 @@ def _march(scene, cam_pos, relax: bool, omega_max: float = 1.6):
             scene.vis_steps.to_numpy())
 
 
-def run(name: str, res: int, omega_max: float = 1.6,
-        _cache: dict = {}) -> dict:
-    from fluidform.SceneRenderer import Scene
-
-    # One Scene per named scene, reused across sweep configurations — the
-    # relaxation knobs are runtime fields, so nothing needs rebuilding.
-    if name not in _cache:
-        objects, cam_pos = SCENES[name]()
-        scene = Scene(name=f"bench67_{name}", res=(res, res), objects=objects,
-                      background_color=[0.05, 0.05, 0.05], headless=True)
-        scene._ensure_grid_clean()
-        _cache[name] = (scene, cam_pos)
-    scene, cam_pos = _cache[name]
-
-    id_off, depth_off, steps_off = _march(scene, cam_pos, relax=False)
-    id_on,  depth_on,  steps_on = _march(scene, cam_pos, relax=True,
-                                         omega_max=omega_max)
-
+def _compare(id_off, depth_off, steps_off, id_on, depth_on, steps_on, name) -> dict:
     hit_off = id_off >= 0
     hit_on = id_on >= 0
 
@@ -176,6 +159,62 @@ def run(name: str, res: int, omega_max: float = 1.6,
     )
 
 
+def run(name: str, res: int, omega_max: float = 1.6,
+        _cache: dict = {}) -> dict:
+    from fluidform.SceneRenderer import Scene
+
+    # One Scene per named scene, reused across sweep configurations — the
+    # relaxation knobs are runtime fields, so nothing needs rebuilding.
+    if name not in _cache:
+        objects, cam_pos = SCENES[name]()
+        scene = Scene(name=f"bench67_{name}", res=(res, res), objects=objects,
+                      background_color=[0.05, 0.05, 0.05], headless=True)
+        scene._ensure_grid_clean()
+        _cache[name] = (scene, cam_pos)
+    scene, cam_pos = _cache[name]
+
+    id_off, depth_off, steps_off = _march(scene, cam_pos, relax=False)
+    id_on,  depth_on,  steps_on = _march(scene, cam_pos, relax=True,
+                                         omega_max=omega_max)
+    return _compare(id_off, depth_off, steps_off, id_on, depth_on, steps_on, name)
+
+
+def run_golden_spec(spec, res: int, omega_max: float = 1.6,
+                     _cache: dict = {}) -> dict:
+    """Same measurement as `run()`, but against a Tests/goldens/scenes.py
+    SceneSpec — the project's actual golden-image scene registry, not this
+    module's own hand-picked sparse/csg/tpms set. Uses the spec's own
+    cam_pos/cam_target rather than assuming a fixed camera."""
+    from fluidform.SceneRenderer import Scene
+    import taichi as ti
+
+    if spec.name not in _cache:
+        objects, bg = spec.build()
+        scene = Scene(name=f"bench67_golden_{spec.name}", res=(res, res),
+                      objects=objects, background_color=list(bg), headless=True)
+        scene._ensure_grid_clean()
+        _cache[spec.name] = scene
+    scene = _cache[spec.name]
+
+    def _march_spec(relax: bool, om: float):
+        scene.relaxed_tracing = relax
+        scene.relax_omega_max[None] = om
+        scene.sync_uniforms()
+        u = scene.uniforms[None]
+        scene.render_visibility(
+            ti.Vector(list(spec.cam_pos)),
+            ti.Vector(list(spec.cam_target)),
+            1, int(u.has_bv), u.bv_center, u.bv_bounds, 1, 1, 1,
+        )
+        ti.sync()
+        return (scene.vis_id.to_numpy(), scene.vis_depth.to_numpy(),
+                scene.vis_steps.to_numpy())
+
+    id_off, depth_off, steps_off = _march_spec(False, omega_max)
+    id_on,  depth_on,  steps_on  = _march_spec(True, omega_max)
+    return _compare(id_off, depth_off, steps_off, id_on, depth_on, steps_on, spec.name)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--res", type=int, default=256)
@@ -183,10 +222,51 @@ def main() -> int:
     ap.add_argument("--omega-max", type=float, default=1.6)
     ap.add_argument("--sweep", action="store_true",
                     help="sweep omega_max instead of running one config")
+    ap.add_argument("--goldens", action="store_true",
+                    help="run against Tests/goldens/scenes.py's SCENES "
+                         "registry instead of this module's sparse/csg/tpms "
+                         "set — the project's actual golden-image scene "
+                         "coverage, per issue #67's acceptance criteria")
     args = ap.parse_args()
 
     import taichi as ti
     ti.init(arch=ti.gpu, offline_cache=True, random_seed=0)
+
+    if args.goldens:
+        from Tests.goldens.scenes import SCENES as GOLDEN_SCENES
+        print()
+        print(f"issue #67 — auto-relaxed sphere tracing vs. "
+              f"Tests/goldens/scenes.py's SCENES @ {args.res}x{args.res}")
+        print("=" * 100)
+        print(f"{'scene':<24} {'steps OFF':>10} {'steps ON':>9} {'delta':>8} "
+              f"{'id diff':>8} {'tunneled':>9} {'depth dmax':>11}")
+        print("-" * 100)
+        rows = []
+        for spec in GOLDEN_SCENES:
+            if spec.skip:
+                print(f"{spec.name:<24} SKIPPED — {spec.skip}")
+                continue
+            try:
+                r = run_golden_spec(spec, args.res, omega_max=args.omega_max)
+            except Exception as e:
+                print(f"{spec.name:<24} ERROR — {type(e).__name__}: {e}")
+                continue
+            rows.append(r)
+            pct = 100.0 * (r["steps_on"] - r["steps_off"]) / max(r["steps_off"], 1e-9)
+            print(f"{r['name']:<24} {r['steps_off']:>10.2f} {r['steps_on']:>9.2f} "
+                  f"{pct:>7.1f}% {r['id_mismatch']:>8} {r['tunneled']:>9} "
+                  f"{r['depth_max_delta']:>11.2e}")
+        print("-" * 100)
+        if rows:
+            mean_off = sum(r["steps_off"] for r in rows) / len(rows)
+            mean_on = sum(r["steps_on"] for r in rows) / len(rows)
+            print(f"scenes measured: {len(rows)}/{len(GOLDEN_SCENES)}  "
+                  f"mean steps/px OFF={mean_off:.2f} ON={mean_on:.2f} "
+                  f"({100.0*(mean_on-mean_off)/mean_off:+.1f}%)")
+            print(f"total id mismatches: {sum(r['id_mismatch'] for r in rows)}  "
+                  f"total tunneled: {sum(r['tunneled'] for r in rows)}  "
+                  f"over {sum(r['pixels'] for r in rows)} pixels")
+        return 0
 
     if args.sweep:
         print()

@@ -12,7 +12,8 @@ What these tests pin down:
    in Tests/bench_issue67_relaxed_tracing.py a fair comparison, so it is
    asserted structurally against the source rather than only behaviourally.
 
-2. **Step count actually drops.** The headline claim. Measured, not assumed.
+2. **Step count actually drops** on scenes without a non-conservative bound.
+   The headline claim. Measured, not assumed.
 
 3. **`last_d` stays the raw SDF.** #67 calls this out as the main
    correctness risk: `hit_eps` is derived from `last_d`, so storing the
@@ -26,6 +27,24 @@ What these tests pin down:
    tangent rays it is plain tracing that is wrong), so the gate is a small
    fraction of the frame rather than exact equality, which would be
    asserting something untrue.
+
+5. **CSG intersection/subtraction steps unrelaxed.** Follow-up finding: the
+   golden-scene bench (`--goldens`) surfaced genuine tunneling on
+   `infill_gyroid` — relaxation skipped the true nearest wall entirely and
+   reported the second one, 6.4 units deep, not the sub-0.05 grazing noise
+   covered by point 4. Root cause: `intersection`/`subtraction` combine
+   children via `max(dA, dB)` / `max(dA, -dB)`, a distance *over*-estimator,
+   which voids the overlap test's "unbounding ball is empty" guarantee. The
+   fix steps any object whose CSG mode is Subtraction or Intersection
+   unrelaxed (`step_omega = 1.0`) rather than trying to bound the
+   over-estimate — verified this restores exactness (0 mismatches, 0.00e+00
+   depth delta) on every infill/lattice scene in
+   Tests/goldens/scenes.py, at the cost of the step-count win on those
+   scenes specifically (they were the majority of the original win's
+   headline TPMS number). `csg`/`tpms` in this module's own SCENES are both
+   *entirely* built from Subtraction/Intersection objects, so they now
+   correctly show **zero** step reduction and **zero** drift — that's the
+   guard working, not a regression.
 """
 from __future__ import annotations
 
@@ -71,21 +90,28 @@ def marched():
 # ── 1. Relaxation off reduces to the pre-#67 step expression ──────────────────
 
 def test_relaxation_off_reduces_to_plain_tracing():
-    """omega is pinned to 1 when disabled, so `max(omega * d, d_base)`
-    collapses to `d_base` — the pre-#67 `max(d, lod_min)`."""
+    """omega is pinned to 1 when disabled, so `max(step_omega * d, d_base)`
+    collapses to `d_base` — the pre-#67 `max(d, lod_min)`.
+
+    step_omega itself can also be forced to 1 by the CSG guard even when
+    relax==1 (see test_csg_intersection_subtraction_steps_unrelaxed), but
+    that's an independent path — this test only needs omega, which the CSG
+    guard never touches, to stay pinned at 1 for the whole march whenever
+    the global relax flag is off.
+    """
     src = (_REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
 
     # The omega update is the only place omega leaves 1.0, and it is gated
     # on relax == 1. If that guard is ever dropped, "off" stops being a
     # faithful baseline and the whole A/B becomes meaningless.
-    assert "if relax == 1 and prev_d > 1e-6:" in src, (
+    assert "if relax == 1 and csg_risky == 0 and prev_d > 1e-6:" in src, (
         "omega update is no longer gated on the relax flag — with the guard "
         "gone, relaxed_tracing=False would not reproduce plain tracing and "
         "the bench's A/B comparison would be measuring two relaxed configs"
     )
-    assert "d_step = ti.max(omega * d, d_base)" in src, (
+    assert "d_step = ti.max(step_omega * d, d_base)" in src, (
         "step advance no longer composes relaxation with the LOD floor as a "
-        "max; with omega pinned to 1 this is what must reduce to d_base"
+        "max; with step_omega pinned to 1 this is what must reduce to d_base"
     )
 
 
@@ -104,9 +130,17 @@ def test_relaxed_tracing_property_round_trips():
     assert scene.relax_enabled[None] == 1
 
 
-# ── 2. The acceleration actually accelerates ──────────────────────────────────
+# ── 2. The acceleration actually accelerates (where it's allowed to) ──────────
 
-@pytest.mark.parametrize("name", list(SCENES))
+# `csg` and `tpms` are entirely built from Subtraction/Intersection objects
+# (see Tests/bench_issue67_relaxed_tracing.py), so the CSG guard steps every
+# single sample unrelaxed on those two — correctly zero reduction, not a
+# mechanism failure. Only `sparse` (no CSG at all) is a fair test of "does
+# relaxation still accelerate the scenes it's allowed to touch".
+_UNGUARDED_SCENES = [n for n in SCENES if n not in ("csg", "tpms")]
+
+
+@pytest.mark.parametrize("name", _UNGUARDED_SCENES)
 def test_step_count_drops(marched, name):
     (_, _, steps_off), (_, _, steps_on) = marched[name]
     mean_off, mean_on = steps_off.mean(), steps_on.mean()
@@ -114,14 +148,68 @@ def test_step_count_drops(marched, name):
         f"{name}: relaxation did not reduce step count "
         f"({mean_on:.2f} vs {mean_off:.2f} steps/px)"
     )
-    # Measured reductions at 192x192 were sparse -23%, csg -21%, tpms -14%.
-    # Gate well below the weakest of those so the test flags a mechanism
-    # that has stopped working, not ordinary scene-to-scene variation.
+    # Measured reduction on the sparse scene (no CSG) was -23% at 192x192.
+    # Gate well below that so the test flags a mechanism that has stopped
+    # working, not ordinary scene-to-scene variation.
     reduction = 1.0 - mean_on / mean_off
     assert reduction > 0.05, (
         f"{name}: step reduction {reduction:.1%} is far below the measured "
-        f"14-23% — relaxation is probably falling back to unrelaxed steps "
-        f"on nearly every step (check the overshoot rewind condition)"
+        f"~23% — relaxation is probably falling back to unrelaxed steps "
+        f"on nearly every step (check the overshoot rewind condition, or "
+        f"whether the CSG guard is misfiring on non-CSG objects)"
+    )
+
+
+def test_csg_intersection_subtraction_steps_unrelaxed(marched):
+    """The follow-up fix: on scenes built entirely from Subtraction/
+    Intersection objects, relaxation must now be a hard no-op — same step
+    count, same hit_id, same depth, bit for bit — not just "close enough".
+
+    This is the guard earning its keep: it trades away the step-count win
+    on exactly the objects where relaxing was proven unsafe (ground-truthed
+    tunneling on Tests/goldens/scenes.py's infill_gyroid), in exchange for
+    genuine exactness there instead of the small-but-nonzero drift the
+    unguarded mechanism had.
+    """
+    for name in ("csg", "tpms"):
+        (id_off, depth_off, steps_off), (id_on, depth_on, steps_on) = marched[name]
+        assert np.array_equal(steps_off, steps_on), (
+            f"{name}: step counts differ ({steps_off.mean():.3f} vs "
+            f"{steps_on.mean():.3f} mean) — the CSG guard should force "
+            f"every step unrelaxed on a scene built entirely from "
+            f"Subtraction/Intersection objects"
+        )
+        assert np.array_equal(id_off, id_on), (
+            f"{name}: hit_id differs between relax on/off despite the CSG "
+            f"guard — expected bit-identical output"
+        )
+        assert np.allclose(depth_off, depth_on), (
+            f"{name}: vis_depth differs between relax on/off despite the "
+            f"CSG guard — expected bit-identical output"
+        )
+
+
+def test_csg_guard_source_present():
+    """Structural check for the guard itself (belt-and-suspenders with the
+    behavioural test above — this one fails fast with a specific line
+    reference if the guard is edited away, rather than a generic mismatch)."""
+    src = (_REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+    vis = src.split("def render_visibility(")[1].split("\n    @ti.")[0]
+
+    assert "step_obj_id" in vis, (
+        "step_obj_id tracking is gone — the CSG guard needs to know which "
+        "object this step's distance came from, and last_obj_id alone isn't "
+        "safe to reuse (it can be stale when the grid wins a step)"
+    )
+    assert "cm == 2 or cm == 3" in vis, (
+        "the Subtraction(2)/Intersection(3) check is gone — these are the "
+        "two CSG modes that combine via a non-conservative max(), the root "
+        "cause of the ground-truthed infill_gyroid tunneling"
+    )
+    assert "step_omega = 1.0 if csg_risky == 1 else omega" in vis, (
+        "the per-step unrelaxed override is gone — without it, CSG "
+        "intersection/subtraction objects go back to relaxing based on a "
+        "distance bound that isn't a true lower bound"
     )
 
 
@@ -185,19 +273,15 @@ def test_depth_agrees_where_both_hit(marched, name):
     """On pixels both configs resolve to the same object, the reported depth
     must match closely.
 
-    Gated on a high percentile rather than the max, because the max is not
-    zero and asserting otherwise would be asserting something untrue. At
-    128x128 each scene has at most one outlier pixel; the csg one was traced
-    to genuine tunneling through a `max(dA, -dB)` subtraction bound, which
-    over-estimates distance and so voids the overlap test's guarantee (a
-    pre-existing property of the CSG bound, not of relaxation — plain
-    tracing is exposed to it too, it just doesn't trip on that pixel).
-    A safety margin was measured against this and rejected; see
-    `relax_safety`'s comment in SceneRenderer.py.
-
-    The bulk of the distribution is what this pins: p99.9 measured at
-    0.026 (csg) and 0.020 (tpms), i.e. within the 1e-3 hit band's reach
-    times a few steps.
+    `csg` and `tpms` are now bit-identical (see
+    test_csg_intersection_subtraction_steps_unrelaxed) since the CSG guard
+    steps every sample on those scenes unrelaxed — this test's real content
+    is `sparse`, the one scene here without a Subtraction/Intersection
+    object, where grazing-tangent silhouette noise (not tunneling) is the
+    expected small residual. Gated on a high percentile rather than the max
+    for the same reason: asserting the max is exactly zero would be
+    asserting something the tangent-ray cases in the bench docstring show
+    isn't true.
     """
     (id_off, depth_off, _), (id_on, depth_on, _) = marched[name]
     same = (id_off == id_on) & (id_off >= 0)

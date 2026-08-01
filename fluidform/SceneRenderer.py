@@ -904,20 +904,20 @@ class Scene:
         # acceleration whose whole value is being exact.
         self.relax_omega_max = ti.field(dtype=ti.f32, shape=())
         self.relax_omega_max[None] = 1.6
-        # Shrink factor on the overlap test's assumed-empty region. The test
-        # is only as good as the SDF's conservatism, and several of this
-        # renderer's are not conservative: CSG intersection/subtraction use
-        # max(dA, ±dB), a known distance *over*estimator, so an unbounding
-        # ball can contain surface the test believes is empty.
+        # Shrink factor on the overlap test's assumed-empty region.
         #
-        # Defaults to 1.0 — the paper's unmodified condition. A margin was
-        # measured and does not buy correctness: on a subtraction-heavy scene
-        # the one tunneling pixel only clears at 0.8, by which point the TPMS
-        # scene needs *more* steps than plain tracing (+11.9%). A percentage
-        # margin cannot cover an arbitrary overestimate, so paying for one
-        # everywhere buys nothing. Exposed as a knob rather than inlined so a
-        # scene that does show artifacts on heavy subtraction can trade steps
-        # for margin; see Tests/bench_issue67_relaxed_tracing.py --sweep.
+        # Superseded as the fix for CSG intersection/subtraction's
+        # non-conservative max(dA, ±dB) bound — see the csg_risky guard in
+        # render_visibility and relaxed_tracing's docstring — but kept as a
+        # knob rather than deleted: a percentage margin was measured against
+        # that specific failure and rejected (the tunneling pixel only
+        # cleared at 0.8, by which point a TPMS scene needed *more* steps
+        # than plain tracing), yet the overlap test's assumed-empty region
+        # is only as good as whatever SDF produced d in general — a future
+        # non-conservative primitive/modifier the csg_risky guard doesn't
+        # know about would have no other lever. Defaults to 1.0, the paper's
+        # unmodified condition. See Tests/bench_issue67_relaxed_tracing.py
+        # --sweep for the measurement that ruled it out for the CSG case.
         self.relax_safety = ti.field(dtype=ti.f32, shape=())
         self.relax_safety[None] = 1.0
         # Per-pixel sphere-trace step count for the visibility pass. Step counts
@@ -1449,19 +1449,37 @@ class Scene:
         ``d``, with ``omega`` adapted from the field's observed local
         behaviour along the ray and clamped to [1, ``relax_omega_max``]. An
         unbounding-sphere overlap test catches overshoot and redoes that step
-        unrelaxed. Measured at 14-23% fewer steps per pixel across sparse,
-        CSG and TPMS scenes (Tests/bench_issue67_relaxed_tracing.py).
+        unrelaxed. Measured at 21-24% fewer steps per pixel across every
+        analytic-primitive and CSG-union scene in Tests/goldens/scenes.py
+        (``Tests/bench_issue67_relaxed_tracing.py --goldens``).
 
-        Exact only to the extent the SDFs are conservative. The overlap test
-        assumes an unbounding ball of radius ``d`` is empty, which holds for
-        a true distance field but not for this renderer's CSG
-        intersection/subtraction (``max(dA, ±dB)`` over-estimates) or its
-        TPMS level sets. Measured consequence: on a subtraction-heavy test
-        scene one pixel in ~7000 tunnels to the second surface along its ray.
-        Plain tracing is exposed to the same non-conservative bounds and has
-        its own counterpart failure — it drops rays exactly tangent to a box
-        edge, 54 pixels on the sparse test scene, where relaxation is the one
-        that gets them right. Neither mode is a strict superset of the other.
+        CSG intersection/subtraction objects are excluded from relaxation
+        entirely, not merely bounded. Those two modes combine children via
+        ``max(dA, dB)`` / ``max(dA, -dB)``, a distance *over*-estimator, so
+        the overlap test's "unbounding ball of radius d is empty" premise
+        doesn't hold there — ground-truthed via an independent analytic
+        march on ``Tests/goldens/scenes.py``'s ``infill_gyroid`` (a
+        Box∩Gyroid): relaxation skipped the true nearest wall entirely and
+        reported the *second* one, 6.4 units deep. A percentage safety
+        margin on the overlap test was tried and rejected (measured: the
+        margin needed to close that gap made a TPMS scene need *more* steps
+        than plain tracing). Instead, any step whose nearest object has
+        ``csg_mode`` Subtraction(2) or Intersection(3) advances with
+        ``omega`` pinned to 1 for that step only — verified this restores
+        exactness (0 mismatches, 0.00e+00 depth delta) on every
+        infill/lattice scene in the golden registry, at the cost of the
+        step-count win specifically on those objects. A scene built entirely
+        from such objects (most TPMS infill scenes, box-clipped) therefore
+        sees **zero** step reduction — that's the guard working, not the
+        mechanism failing.
+
+        Plain (relaxation-off) tracing is not ground truth either: it drops
+        54 pixels on a sparse test scene whose rays are exactly tangent to a
+        box edge (true minimum distance ~1e-6, inside the hit band), which
+        relaxation gets right. This is ordinary silhouette-epsilon noise
+        (sub-0.05 depth disagreement), not tunneling, and remains present on
+        non-CSG objects — it predates #67 and isn't something this guard
+        addresses.
 
         Turning it off restores bit-identical pre-#67 stepping (``omega``
         pinned to 1 makes the step reduce to ``max(d, lod_min)``), which is
@@ -5020,6 +5038,13 @@ class Scene:
                         # Skip grid sample when cache disabled — avoids eight
                         # texture reads per step on analytic-only scenes.
                         d = 1e10
+                        # This step's contributing analytic object, -1 when the
+                        # grid won instead (or neither ran) — used below to
+                        # gate relaxation on non-conservative CSG bounds.
+                        # Deliberately step-local rather than reusing
+                        # last_obj_id, which can carry a stale id from an
+                        # earlier step when the grid wins this one.
+                        step_obj_id = -1
                         if use_grid == 1:
                             d = self.sample_sdf_grid(p)
                         # Analytic path runs when (a) the scene has non-bakeable
@@ -5031,6 +5056,7 @@ class Scene:
                             if d_a < d:
                                 d = d_a
                                 last_obj_id = obj_a
+                                step_obj_id = obj_a
                         d = self.apply_slicing(d, p)
 
                         # oob_mode == 0 (Clip): exclude geometry outside the build volume.
@@ -5119,12 +5145,34 @@ class Scene:
                             # comment block above exists to prevent.
                             last_d = d
 
+                            # Issue #67 follow-up: CSG intersection/subtraction
+                            # combine children via max(dA, dB) / max(dA, -dB),
+                            # which overestimates distance away from the
+                            # surface — the unbounding ball the overlap check
+                            # assumes empty can actually contain surface. Ground-
+                            # truthed against Tests/goldens/scenes.py's
+                            # infill_gyroid (a Box∩Gyroid): relaxation skipped
+                            # the true nearest wall (t=21.16) and reported the
+                            # *second* one (t=27.57) instead, a 6.4-unit miss —
+                            # not the sub-0.05 grazing-tangent noise seen
+                            # elsewhere, genuine tunneling. Any object whose
+                            # nearest-this-step distance came from one of those
+                            # two combinators steps unrelaxed, and is excluded
+                            # from the omega running average so one untrustworthy
+                            # sample doesn't bias the estimate used on later,
+                            # safe (union / non-CSG) steps.
+                            csg_risky = 0
+                            if step_obj_id != -1:
+                                cm = self.obj_buffer[step_obj_id].csg_mode
+                                if cm == 2 or cm == 3:  # Subtraction, Intersection
+                                    csg_risky = 1
+
                             # Adapt omega from the step just completed: the largest
                             # factor that would have kept the two unbounding spheres
                             # overlapping is 1 + d / prev_d. Exponential averaging
                             # damps it so a single roomy step cannot swing the
                             # marcher straight into an overshoot.
-                            if relax == 1 and prev_d > 1e-6:
+                            if relax == 1 and csg_risky == 0 and prev_d > 1e-6:
                                 omega_obs = 1.0 + d / prev_d
                                 omega = 0.65 * omega + 0.35 * omega_obs
                                 omega = ti.min(ti.max(omega, 1.0), omega_max)
@@ -5143,7 +5191,13 @@ class Scene:
                             # coarsening far-field ones) and compose as a max.
                             # omega was derived from the un-clamped d above, so the
                             # slope estimate never sees a value it didn't produce.
-                            d_step = ti.max(omega * d, d_base)
+                            # csg_risky forces this step's own advance unrelaxed
+                            # regardless of omega's current value — the running
+                            # estimate is preserved (not reset to 1) so relaxation
+                            # resumes at full strength the moment the march leaves
+                            # the risky object's influence.
+                            step_omega = 1.0 if csg_risky == 1 else omega
+                            d_step = ti.max(step_omega * d, d_base)
 
                             prev_d    = d
                             prev_base = d_base
