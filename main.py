@@ -7,14 +7,14 @@ perpendicular X.
 """
 import taichi as ti
 
-ti.init(arch=ti.gpu, offline_cache=False, device_memory_fraction=0.9)
+ti.init(arch=ti.gpu, offline_cache=True)
 
 from Examples.Advanced.example_heat_exchanger import build_gyroid_heat_exchanger_scene
 
 renderer = build_gyroid_heat_exchanger_scene(
     name="Gyroid Heat Exchanger",
     res=(1280, 720),
-    theme="Dark",
+    theme="Light",
     show_controls=True,
 )
 renderer.start()
