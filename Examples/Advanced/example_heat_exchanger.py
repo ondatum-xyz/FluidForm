@@ -174,7 +174,7 @@ def build_gyroid_heat_exchanger_scene(
         theme=theme,
         show_controls=show_controls,
         objects=build_gyroid_heat_exchanger_objects(),
-        rt_enabled=True,
+        rt_enabled=False,
         headless=headless,
     )
 
