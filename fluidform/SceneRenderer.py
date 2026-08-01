@@ -5305,7 +5305,6 @@ class Scene:
                                     col = ti.math.mix(c_mid, c_high, t_val - 1.0)
                                 alpha = 0.8
                         if rendered_field == 0 and (self.slices[slice_hit_idx].visuals & 2) != 0:
-                            sdf_val, _ = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
                             # Issue #26: ring-thresholding sdf_val*density against
                             # integer multiples of 1/density treats sdf_val as an
                             # exact Euclidean distance (|grad|==1 everywhere). Many
@@ -5322,10 +5321,50 @@ class Scene:
                             # approximate true distance before ring-thresholding,
                             # so ring spacing tracks world-space distance instead
                             # of raw (feature-dependent) SDF units.
+                            #
+                            # Issue #77: the centre sample and the three
+                            # forward-difference samples are gathered by a
+                            # 4-trip runtime loop rather than four separate
+                            # calls.  Taichi inlines a @ti.func at every
+                            # *textual* call site, so four calls put four
+                            # copies of scene_sdf_with_id_bvh -- each one a
+                            # full BVH walk wrapping three evaluate_primitive
+                            # dispatches -- into every kernel that reaches
+                            # render_overlays.  Measured on a 1-sphere scene
+                            # (arch=ti.metal, offline_cache=False), that made
+                            # this block 33 s of render_raytrace_motion's
+                            # 44 s cold compile.  One call site inside a loop
+                            # is one copy; the arithmetic is unchanged.
                             h = 0.001
-                            gx, _ = self.scene_sdf_with_id_bvh(p + ti.Vector([h, 0.0, 0.0]), show_refs, 0.0)
-                            gy, _ = self.scene_sdf_with_id_bvh(p + ti.Vector([0.0, h, 0.0]), show_refs, 0.0)
-                            gz, _ = self.scene_sdf_with_id_bvh(p + ti.Vector([0.0, 0.0, h]), show_refs, 0.0)
+                            sdf_val = 0.0
+                            gx = 0.0
+                            gy = 0.0
+                            gz = 0.0
+                            # serialize=True for the same reason as
+                            # scene_sdf_with_id (#53): this loop carries
+                            # sdf_val/gx/gy/gz across iterations, and Taichi
+                            # parallelises a range-for that ends up outermost.
+                            # render_overlays is always called from inside a
+                            # per-pixel loop today, but the guard costs
+                            # nothing and keeps that from being load-bearing.
+                            ti.loop_config(serialize=True)
+                            for g_k in range(4):
+                                off = ti.Vector([0.0, 0.0, 0.0])
+                                if g_k == 1:
+                                    off = ti.Vector([h, 0.0, 0.0])
+                                elif g_k == 2:
+                                    off = ti.Vector([0.0, h, 0.0])
+                                elif g_k == 3:
+                                    off = ti.Vector([0.0, 0.0, h])
+                                d_g, _ = self.scene_sdf_with_id_bvh(p + off, show_refs, 0.0)
+                                if g_k == 0:
+                                    sdf_val = d_g
+                                elif g_k == 1:
+                                    gx = d_g
+                                elif g_k == 2:
+                                    gy = d_g
+                                else:
+                                    gz = d_g
                             grad_mag = ti.Vector([gx - sdf_val, gy - sdf_val, gz - sdf_val]).norm() / h
                             true_dist = sdf_val / ti.max(grad_mag, 0.25)
                             dist = true_dist * slice_sdf_density
