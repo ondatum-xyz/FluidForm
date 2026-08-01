@@ -5674,7 +5674,15 @@ class Scene:
 
                 if hit_id == -1:
                     # Ray escaped — use get_background so floor/bbox appears correctly
-                    path_color += throughput * self.get_background(ro, rd, bg_color)
+                    # on the primary ray (bounce 0) regardless of sky_on, since the
+                    # backdrop itself is cosmetic, not ambient light. But a scattered
+                    # GI bounce (bounce >= 1) escaping to the same background is
+                    # exactly the ambient/sky fill issue #78 gates on sky_on above —
+                    # without this, disabling skylight only removed the analytic
+                    # ambient shortcut while genuine path-traced bounces kept
+                    # re-adding the same near-uniform sky colour as GI.
+                    if bounce == 0 or sky_on == 1:
+                        path_color += throughput * self.get_background(ro, rd, bg_color)
                     terminated = 1
                     break
 
@@ -5745,31 +5753,43 @@ class Scene:
                     # specular/metallic samples the mirror-reflection direction.
                     # Skylight (sky_col) is stacked on top so HDRI-off scenes
                     # still receive a soft diffuse fill instead of going black.
-                    refl_rt     = (2.0 * n_dot_v * n - view_dir).normalized()
-                    ibl_diff_rt = bg_color
-                    ibl_spec_rt = bg_color
-                    if hdri_on == 1:
-                        ibl_diff_rt = self.sample_hdri(n)       * hdri_exp
-                        ibl_spec_rt = self.sample_hdri(refl_rt) * hdri_exp
-                    else:
-                        # Direction-dependent horizon/zenith fallback instead of
-                        # a flat bg_color — see _ambient_env_sample.
-                        ibl_diff_rt = self._ambient_env_sample(n,       bg_color, u.sky_zenith_color, u.use_gradient)
-                        ibl_spec_rt = self._ambient_env_sample(refl_rt, bg_color, u.sky_zenith_color, u.use_gradient)
+                    #
+                    # Issue #78: this whole block (including the bg_color-based
+                    # fallback, not just sky_col) is gated on sky_on. It used to
+                    # run unconditionally, so "disabling skylight" only ever
+                    # removed the sky_col top-up — the bg_color ambient/IBL
+                    # floor stayed on regardless. For bright, flat-background
+                    # themes (Classic's near-white bg_color/sky_zenith_color)
+                    # that floor is nearly identical across every surface
+                    # normal, and once direct lighting is present too it
+                    # washes out the real per-face contrast direct lighting
+                    # produces — exactly what test_normal_variation_on_gyroid's
+                    # skylight_enabled=0 setup assumed this flag would prevent.
                     if sky_on == 1:
+                        refl_rt     = (2.0 * n_dot_v * n - view_dir).normalized()
+                        ibl_diff_rt = bg_color
+                        ibl_spec_rt = bg_color
+                        if hdri_on == 1:
+                            ibl_diff_rt = self.sample_hdri(n)       * hdri_exp
+                            ibl_spec_rt = self.sample_hdri(refl_rt) * hdri_exp
+                        else:
+                            # Direction-dependent horizon/zenith fallback instead of
+                            # a flat bg_color — see _ambient_env_sample.
+                            ibl_diff_rt = self._ambient_env_sample(n,       bg_color, u.sky_zenith_color, u.use_gradient)
+                            ibl_spec_rt = self._ambient_env_sample(refl_rt, bg_color, u.sky_zenith_color, u.use_gradient)
                         ibl_diff_rt = ibl_diff_rt + sky_col
                         ibl_spec_rt = ibl_spec_rt + sky_col * 0.5
-                    if mat.metallic > 0.5:
-                        F_env   = self.fresnel_schlick(n_dot_v, mat.color)
-                        ambient = ibl_spec_rt * F_env * 0.15
-                        path_color += throughput * ambient
-                    elif mat.alpha >= 0.99:
-                        # Diffuse ambient — matches Q0/Q1 for IBL consistency.
-                        F0_d  = ti.Vector([0.04, 0.04, 0.04])
-                        F_d   = self.fresnel_schlick(n_dot_v, F0_d)
-                        kD_d  = (ti.Vector([1.0, 1.0, 1.0]) - F_d) * (1.0 - mat.metallic)
-                        ambient = ibl_diff_rt * mat.color * 0.15 * kD_d
-                        path_color += throughput * ambient
+                        if mat.metallic > 0.5:
+                            F_env   = self.fresnel_schlick(n_dot_v, mat.color)
+                            ambient = ibl_spec_rt * F_env * 0.15
+                            path_color += throughput * ambient
+                        elif mat.alpha >= 0.99:
+                            # Diffuse ambient — matches Q0/Q1 for IBL consistency.
+                            F0_d  = ti.Vector([0.04, 0.04, 0.04])
+                            F_d   = self.fresnel_schlick(n_dot_v, F0_d)
+                            kD_d  = (ti.Vector([1.0, 1.0, 1.0]) - F_d) * (1.0 - mat.metallic)
+                            ambient = ibl_diff_rt * mat.color * 0.15 * kD_d
+                            path_color += throughput * ambient
 
                 # Russian roulette: probabilistically terminate dim paths.
                 # Threshold lowered from 3 → 1 (Apr 2026 perf package) to match
