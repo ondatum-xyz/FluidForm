@@ -4636,21 +4636,30 @@ class Scene:
         h = 0.0005
         k = ti.Matrix([[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]])
 
-        p0 = p + ti.Vector([k[0,0], k[0,1], k[0,2]]) * h
-        p1 = p + ti.Vector([k[1,0], k[1,1], k[1,2]]) * h
-        p2 = p + ti.Vector([k[2,0], k[2,1], k[2,2]]) * h
-        p3 = p + ti.Vector([k[3,0], k[3,1], k[3,2]]) * h
-
-        # d_total=0.0: normals always use full-resolution SDF regardless of LOD.
-        d0 = self.apply_slicing(self._eval_obj_sdf(obj, p0, 0.0), p0)
-        d1 = self.apply_slicing(self._eval_obj_sdf(obj, p1, 0.0), p1)
-        d2 = self.apply_slicing(self._eval_obj_sdf(obj, p2, 0.0), p2)
-        d3 = self.apply_slicing(self._eval_obj_sdf(obj, p3, 0.0), p3)
-
-        n = ti.Vector([k[0,0], k[0,1], k[0,2]]) * d0 + \
-            ti.Vector([k[1,0], k[1,1], k[1,2]]) * d1 + \
-            ti.Vector([k[2,0], k[2,1], k[2,2]]) * d2 + \
-            ti.Vector([k[3,0], k[3,1], k[3,2]]) * d3
+        # Issue #61: a runtime loop over the 4 stencil taps instead of 4
+        # separately-written calls — the previous form gave the compiler 4
+        # independent call sites to `_eval_obj_sdf`, each inlining the full
+        # evaluate_primitive() dispatch tree (one branch per type ID plus
+        # the grid_objects/fluid_systems ti.static unrolls), quadrupling
+        # this function's contribution to compiled IR size at every one of
+        # its ~5 call sites project-wide. That duplication is what pushed a
+        # large downstream scene over a Taichi-internal AST-transformer
+        # crash threshold in the Reflections-tier kernel. A real (non-
+        # ti.static) loop compiles the body once; `serialize=True` is
+        # required because two call sites (_closest_point_kernel,
+        # _surface_normal_kernel) invoke this with no enclosing pixel loop,
+        # so on GPU backends this loop would otherwise become the kernel's
+        # outermost loop and get auto-parallelised, racing the `n`
+        # accumulation across threads (same hazard documented on
+        # apply_slicing above).
+        n = ti.Vector([0.0, 0.0, 0.0])
+        ti.loop_config(serialize=True)
+        for s in range(4):
+            tap = ti.Vector([k[s, 0], k[s, 1], k[s, 2]])
+            p_s = p + tap * h
+            # d_total=0.0: normals always use full-resolution SDF regardless of LOD.
+            d_s = self.apply_slicing(self._eval_obj_sdf(obj, p_s, 0.0), p_s)
+            n += tap * d_s
 
         return n.normalized()
 
@@ -4667,15 +4676,21 @@ class Scene:
         obj = self.obj_buffer[obj_idx]
         h = 0.0005
 
-        p0 = p + ti.Vector([h, 0.0, 0.0])
-        p1 = p + ti.Vector([0.0, h, 0.0])
-        p2 = p + ti.Vector([0.0, 0.0, h])
-
-        d0 = self.apply_slicing(self._eval_obj_sdf(obj, p0, 0.0), p0)
-        d1 = self.apply_slicing(self._eval_obj_sdf(obj, p1, 0.0), p1)
-        d2 = self.apply_slicing(self._eval_obj_sdf(obj, p2, 0.0), p2)
-
-        n = ti.Vector([d0 - d_center, d1 - d_center, d2 - d_center])
+        # Issue #61: see get_normal_optimized above for why this is a
+        # serialized runtime loop rather than 3 separately-written calls —
+        # each unrolled call site duplicated the full evaluate_primitive()
+        # dispatch tree, and this function alone has 2 call sites project-
+        # wide (both inside per-pixel loops, so no outermost-loop hazard
+        # here in practice, but serialize=True costs nothing and keeps the
+        # pattern uniform with get_normal_optimized).
+        n = ti.Vector([0.0, 0.0, 0.0])
+        ti.loop_config(serialize=True)
+        for axis in range(3):
+            offset = ti.Vector([0.0, 0.0, 0.0])
+            offset[axis] = h
+            p_ax = p + offset
+            d_ax = self.apply_slicing(self._eval_obj_sdf(obj, p_ax, 0.0), p_ax)
+            n[axis] = d_ax - d_center
         return n.normalized()
 
     @ti.func
