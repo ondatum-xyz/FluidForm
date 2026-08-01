@@ -133,7 +133,14 @@ SUITES: list[dict] = [
         "name":    "sphere_tracer_lod",
         "file":    "test_sphere_tracer_lod.py",
         "desc":    "LOD/radial-artifact diagnostic: depth variance, radial uniformity, near/far camera, step exhaustion, benchmark regression, close-camera ring-artifact regression (Section H)",
-        "timeout": 600,
+        # Fourth suite with the same ti.init(arch=ti.cpu, offline_cache=False)
+        # cold-JIT cost #45 raised the other three for; it was missed in that
+        # pass. Measured ~50 min standalone — it builds a fresh Scene per
+        # diagnostic section, so it pays the cold compile repeatedly rather
+        # than once, which is why it needs a larger budget than the other
+        # three. Reported TIMEOUT at 600s while every assertion in it was
+        # actually running to completion.
+        "timeout": 3600,
     },
     {
         "name":    "scene_undo",

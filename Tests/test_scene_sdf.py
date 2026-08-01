@@ -439,6 +439,29 @@ print(f"RESULT tid={tid} min={baked.min():.6f} has_negative={bool(np.any(baked <
         _warn("MeshObject case skipped", f"{type(e).__name__}: {e}")
 
 
+def _nearest_is_tied(objects, pt, tol=1e-4):
+    """True when two or more of `objects` are equally the nearest to `pt`.
+
+    Computed on the Python side, independently of either GPU query path, so
+    it can arbitrate a disagreement between them rather than inheriting
+    whichever one is under test. Only handles the Sphere and Box this test
+    builds its scene from.
+    """
+    p = np.asarray([float(c) for c in pt])
+    dists = []
+    for obj in objects:
+        c = np.asarray([float(v) for v in obj.center])
+        if hasattr(obj, "radius"):
+            dists.append(float(np.linalg.norm(p - c) - float(obj.radius)))
+        else:
+            b = np.asarray([float(v) for v in obj.bounds])
+            q = np.abs(p - c) - b
+            dists.append(float(np.linalg.norm(np.maximum(q, 0.0))
+                               + min(max(q[0], max(q[1], q[2])), 0.0)))
+    dists.sort()
+    return len(dists) > 1 and abs(dists[1] - dists[0]) < tol
+
+
 def test_bvh_agrees_with_linear_scan():
     """
     scene_sdf_with_id_bvh and scene_sdf_with_id should agree on the SDF
@@ -478,18 +501,32 @@ def test_bvh_agrees_with_linear_scan():
         (-8, 0, 0), (0, 8, 0), (8, 0, 0), (0, -8, 0),   # near each object
         (0, 0, 0),                                          # mid-scene
         (20, 20, 20),                                       # far exterior
+        (21, 20, 19),                                       # far exterior, off-axis
     ]
 
+    # (20, 20, 20) is equidistant from two of the spheres by construction:
+    # to (0, 8, 0) the offset is (20, 12, 20) and to (8, 0, 0) it is
+    # (12, 20, 20) — the same components permuted, so both report
+    # sqrt(944) - 2 = 28.7246. Which id comes back is then decided purely by
+    # visit order (the linear scan's strict `<` keeps the first, the BVH
+    # keeps whichever subtree it descends first), and neither answer is more
+    # correct than the other. Requiring a single id there asserted something
+    # the scene does not determine, so a tie counts as agreement and the
+    # off-axis point above carries the "same nearest object" check instead.
     all_agree = True
     for pt in test_points:
         d_lin, id_lin, d_bvh, id_bvh = _bvh_query(scene, pt)
         dist_agree = abs(d_lin - d_bvh) < 0.05
-        id_agree   = (id_lin == id_bvh)
+        tied      = _nearest_is_tied(objects, pt)
+        id_agree  = (id_lin == id_bvh) or tied
         ok = dist_agree and id_agree
         if not ok:
             all_agree = False
             print(f"    mismatch at {pt}: lin d={d_lin:.3f} id={id_lin} | "
                   f"bvh d={d_bvh:.3f} id={id_bvh}")
+        elif tied and id_lin != id_bvh:
+            print(f"    tie at {pt} (d={d_lin:.4f}): ids {id_lin} and "
+                  f"{id_bvh} are both nearest — accepted")
 
     _assert(all_agree, "BVH and linear scan agree on all test points")
 
