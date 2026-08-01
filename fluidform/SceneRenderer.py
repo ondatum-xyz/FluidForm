@@ -615,7 +615,6 @@ class Scene:
         self.build_volume = build_volume
         self.show_bbox = True
         self.show_floor = True
-        self.show_overlap = False
         self.oob_mode = 1  # 0: Clip, 1: Red, 2: On
         # Overhang analysis overlay — toggle via scene.show_overhang = True
         self.show_overhang = False
@@ -7372,8 +7371,6 @@ class Scene:
     def handle_input(self, event):
         if event.key == 'b':
             self.oob_mode = (self.oob_mode + 1) % 3
-        elif event.key == 'v':
-            self.show_overlap = not self.show_overlap
         elif event.key == 'l':
             self.show_bbox = not self.show_bbox
         elif event.key == 'p':

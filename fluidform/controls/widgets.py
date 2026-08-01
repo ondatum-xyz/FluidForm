@@ -61,6 +61,28 @@ def cycle_button(gui, current_index: int, options: list, prefix: str = "") -> in
     return current_index
 
 
+def hint(gui, *lines: str) -> None:
+    """Draw one or more dim status/context lines below a control.
+
+    Use for cross-section or cross-tab prerequisites, where hiding the
+    dependent control would make it vanish mysteriously (issue #51) — the
+    control stays visible, but the reader is told why it's currently inert.
+    """
+    for line in lines:
+        gui.text(line, color=DIM_GREY)
+
+
+def requires(gui, ok: bool, message: str) -> bool:
+    """Draw a hint when a prerequisite is unmet; returns ``ok`` unchanged.
+
+    Lets call sites read ``if requires(gui, some_flag, "..."):`` to both
+    surface the dependency and gate follow-on logic in one line.
+    """
+    if not ok:
+        hint(gui, message)
+    return ok
+
+
 def f32_eq(a: float, b: float) -> bool:
     """Compare two floats with f32 epsilon tolerance.
 

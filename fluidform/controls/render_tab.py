@@ -1,6 +1,6 @@
 """Render tab — quality, OOB mode, visibility, SDF cache, LOD, camera."""
 
-from .widgets import section
+from .widgets import section, hint
 
 
 def draw(gui, renderer, state):
@@ -22,15 +22,22 @@ def draw(gui, renderer, state):
                 gui.text("RT: compiling on first use...")
             else:
                 gui.text(f"Samples: {r._rt_frame_count}")
+        # SSAO (Lighting tab) only runs in Reflections; God Rays (Lighting
+        # tab) only runs in Ray Traced — see SceneRenderer.render().
+        if current_tier == 0:
+            hint(gui, "(SSAO active here; God Rays inactive in Reflections)")
+        else:
+            hint(gui, "(God Rays active here; SSAO inactive in Ray Traced)")
 
     if section(gui, state, "oob_visibility", "OOB & Visibility"):
         modes = ["Clip", "Red", "On"]
         if gui.button(f"Mode: {modes[r.oob_mode]}"):
             r.oob_mode = (r.oob_mode + 1) % 3
 
-        r.show_overlap = gui.checkbox("Show Overlap", r.show_overlap)
         r.show_bbox = gui.checkbox("Show BBox", r.show_bbox)
         r.show_floor = gui.checkbox("Show Floor", r.show_floor)
+        if r.build_volume is None:
+            hint(gui, "(no build volume in this scene — both are no-ops)")
 
         refs = bool(r.show_references[None])
         if gui.checkbox("Show References", refs):
@@ -46,6 +53,8 @@ def draw(gui, renderer, state):
             # survives scene edits and render-tier switches (it also resets
             # RT accumulation — issue #7 — and triggers a lazy rebake).
             r.sdf_cache = new_cache
+        if new_cache and bool(r.lod_enabled[None]):
+            hint(gui, "(bake uses d_total=0, which disables Lattice LOD below)")
 
     if section(gui, state, "lattice_lod", "Lattice LOD", default_open=False):
         lod_on = bool(r.lod_enabled[None])
@@ -57,6 +66,8 @@ def draw(gui, renderer, state):
             r.lod_factor[None] = gui.slider_float("LOD Factor", float(r.lod_factor[None]), 0.0, 2.0)
             r.lod_near[None] = gui.slider_float("LOD Near", float(r.lod_near[None]), 0.0, 50.0)
             r.lod_far[None] = gui.slider_float("LOD Far", float(r.lod_far[None]), 1.0, 200.0)
+            if bool(r.use_sdf_cache[None]):
+                hint(gui, "(SDF Cache is on above — LOD has no visible effect)")
 
     if section(gui, state, "camera", "Camera"):
         if gui.button("Reset Camera"):
