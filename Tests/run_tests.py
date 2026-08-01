@@ -226,6 +226,80 @@ SUITES: list[dict] = [
         "desc":    "Issue #37 regression: calc_hard_shadow_q0 and _ray_cast_kernel fall back to the analytic BVH on all-bakeable (unbaked-grid) scenes instead of silently zeroing shadows / false-hitting at t~=0.005",
         "timeout": 60,
     },
+    # ── Issue-regression suites added after the initial registry pass ────────
+    # These existed as runnable test files but were never added here, so
+    # `run_tests.py` (each suite in its own subprocess — the whole point is
+    # to avoid exactly the cross-file Taichi/Metal-backend crash you get
+    # from running multiple GPU-backed test files in one process/pytest
+    # session) never covered them. Timeouts below are ~3x the measured
+    # standalone runtime at the time each was added.
+    {
+        "name":    "scene_object_helpers",
+        "file":    "test_scene_object_helpers.py",
+        "desc":    "Issue #9: Scene.add_object/remove_object/replace_object helpers wrapping sync_objects_to_gpu()",
+        "timeout": 90,
+    },
+    {
+        "name":    "controls_scene_dirty",
+        "file":    "test_controls_scene_dirty.py",
+        "desc":    "Issue #7 regression: slice + SDF-cache controls mark _scene_dirty so RT accumulation restarts cleanly",
+        "timeout": 30,
+    },
+    {
+        "name":    "csg_sync_hazard",
+        "file":    "test_csg_sync_hazard.py",
+        "desc":    "Deep CSG chains stay valid for direct .SDF sampling, only rejected once actually synced to a GPU Scene",
+        "timeout": 30,
+    },
+    {
+        "name":    "issue26_slice_contour_gradient",
+        "file":    "test_issue26_slice_contour_gradient.py",
+        "desc":    "Issue #26 regression: SDF contour artifacts on thin geometry at the slice plane (render_overlays gradient renormalisation)",
+        "timeout": 180,
+    },
+    {
+        "name":    "issue50_hdri_skylight_ui",
+        "file":    "test_issue50_hdri_skylight_ui.py",
+        "desc":    "Issue #50 regression: HDRI/Skylight Lighting-tab clarity (load_hdri flag, warn-when-unloaded, stacking hint)",
+        "timeout": 30,
+    },
+    {
+        "name":    "issue51_control_dependencies",
+        "file":    "test_issue51_control_dependencies.py",
+        "desc":    "Issue #51 regression: Controls window hidden-interaction audit across all tabs",
+        "timeout": 45,
+    },
+    {
+        "name":    "issue61_precompile_ir_dedup",
+        "file":    "test_issue61_precompile_ir_dedup.py",
+        "desc":    "Issue #61 regression: get_normal_optimized/get_normal_forward_diff single-call-site dedup (Taichi-internal precompile() crash mitigation)",
+        "timeout": 30,
+    },
+    {
+        "name":    "issue65_phase_c_cell_lists",
+        "file":    "test_issue65_phase_c_cell_lists.py",
+        "desc":    "Issue #65 Phase C: per-cell candidate lists never overestimate ground-truth SDF, disabled for fluid/empty scenes",
+        "timeout": 60,
+    },
+    {
+        "name":    "issue67_relaxed_tracing",
+        "file":    "test_issue67_relaxed_tracing.py",
+        "desc":    "Issue #67 regression: auto-relaxed sphere tracing depth agreement vs. unrelaxed baseline (pytest-parametrized, no __main__)",
+        "timeout": 30,
+        "runner":  "pytest",
+    },
+    {
+        "name":    "issue77_overlay_compile",
+        "file":    "test_issue77_overlay_compile.py",
+        "desc":    "Issue #77 regression: quality-0 (\"Reflections\") kernel cold-compile cost after collapsing 4x inline scene_sdf_with_id_bvh to one call site",
+        "timeout": 90,
+    },
+    {
+        "name":    "material_editor",
+        "file":    "test_material_editor.py",
+        "desc":    "Material editor / f32-epsilon fix: _f32_eq correctness, controls-window Material tab presence and ordering",
+        "timeout": 30,
+    },
 ]
 
 # ---------------------------------------------------------------------------
@@ -263,9 +337,17 @@ def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
 
     t_max = timeout if timeout is not None else suite["timeout"]
 
+    # Most suites are plain scripts with a `__main__` block. A few (e.g.
+    # pytest.mark.parametrize-based files with no __main__) need to be run
+    # under pytest itself to actually execute their tests.
+    if suite.get("runner") == "pytest":
+        cmd = [sys.executable, "-m", "pytest", str(script), "-q"]
+    else:
+        cmd = [sys.executable, str(script)]
+
     try:
         result = subprocess.run(
-            [sys.executable, str(script)],
+            cmd,
             capture_output=not verbose,
             env=env,
             cwd=str(repo_root),

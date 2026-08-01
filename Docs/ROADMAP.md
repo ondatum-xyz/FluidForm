@@ -56,6 +56,85 @@ The remaining open, in-scope issues are #7, #9, #10, #20, #21, #26
 
 ---
 
+## Issue #61 — `Scene.precompile()` crashes with a Taichi-internal
+`IndexError` past a grid-backed object-count threshold (M) [x]
+
+`Scene.precompile()` crashed with `taichi.lang.exception.TaichiCompilationError`
+wrapping `IndexError: list index out of range` inside Taichi's own
+`ast_transformer.py:transform_as_kernel` while JIT-compiling the
+Reflections-tier `render_raytrace_motion` kernel — but only once a scene's
+object count crossed a threshold (the reporter's repro: ~36 total objects,
+~21 grid-backed). The Visibility pass always compiled fine first; only
+Reflections crashed at the same object count.
+
+**Root cause**: not a FluidForm-authored argpack (`grep -rn
+"argpack\|ArgPackType" fluidform/` returns nothing — `ArgPackType` only
+appears inside Taichi's own compiler), so this is a genuine Taichi
+internal bug, not something patchable from this codebase. It is,
+however, a real and reproducible *compile-complexity threshold* effect,
+consistent with the diagnosis already on file for issue #20 (T3–T5:
+`ti.static` unrolls and inlined-`@ti.func` duplication blow up compiled
+IR size). `get_normal_optimized` (4-tap tetrahedron stencil) and
+`get_normal_forward_diff` (3-tap forward-difference stencil) were each
+written as N separately-authored calls to `_eval_obj_sdf`, which inlines
+`evaluate_primitive` — a dispatch tree with one branch per registered
+type ID plus per-object `ti.static` unrolls over
+`grid_objects`/`fluid_systems`. Since `@ti.func` always inlines at the
+call site in Taichi 1.7.4, each tap duplicated the *entire* dispatch
+tree. With 5 call sites for `get_normal_optimized` and 2 for
+`get_normal_forward_diff` project-wide, this contributed roughly
+`(4-1)*5 + (3-1)*2 = 19` redundant copies of the full per-object
+dispatch tree to compiled kernel IR — a real, quantifiable, reducible
+source of the compile-complexity pressure that empirically triggers the
+Taichi-side crash.
+
+**Fixed** 1 Aug 2026: collapsed each stencil to a single serialized
+runtime loop (`ti.loop_config(serialize=True)` + `for s in range(N)`),
+so `_eval_obj_sdf`/`evaluate_primitive` compiles once per stencil
+regardless of tap count, instead of once per tap. `serialize=True` is
+required, not cosmetic: two call sites (`_closest_point_kernel`,
+`_surface_normal_kernel`) invoke `get_normal_optimized` directly from
+kernel top-level scope with no enclosing pixel loop, so an unserialized
+range-for would become the kernel's outermost loop and get
+auto-parallelised across GPU threads, racing the shared normal
+accumulator — the same hazard already documented on `apply_slicing`
+(see comment there re: issue #53).
+
+**Not a complete fix for the underlying Taichi bug** — this reduces one
+concrete, measured source of IR duplication in the exact call path named
+in the crash traceback, and is a genuine win for every kernel that calls
+either normal stencil (all render paths), but the crash is
+threshold-triggered, so a sufficiently large/complex scene could still
+hit it. If it recurs, the next place to look is the same one
+`evaluate_primitive`'s dispatch tree that issue #20 (T3/T5) already
+targets for a broader IR-size reduction.
+
+Verified: reproduced the pre-fix source structure (4 and 3 separate
+`_eval_obj_sdf` call sites) via `git stash`, confirmed the new
+regression test fails against it and passes against the fix. Numeric
+regression check: `Scene.surface_normal()` / `Scene.closest_point()`
+give bit-identical output pre- and post-fix on a sphere + box scene
+(direct comparison script, not just tolerance-based). New test:
+`Tests/test_issue61_precompile_ir_dedup.py` (4 tests: source-structure
+single-call-site + serialize guard for both stencils, plus numeric
+surface-normal/closest-point correctness). Also ran
+`Tests/test_scene_sdf.py` (14 passed), `Tests/test_direct_sdf_objects.py`
+(14 passed), `Tests/test_issue77_overlay_compile.py` (2 passed), and
+`Tests/test_raytrace_mode.py` (14 passed, exercises
+`render_raytrace_motion`/`render_raytrace_sample` directly) individually
+— all green. Note: running multiple GPU-backed test files together in
+one `pytest` invocation crashes this sandbox's Metal backend
+independently of this change (reproduced identically on unmodified
+`main`); run affected files individually.
+
+Did not attempt to reproduce the reporter's original 36-object/~900s-compile
+scene — no access to the downstream Lander project referenced in the
+issue, and reproducing a ~15 minute compile-time crash from scratch was
+out of scope for this pass. If the crash recurs on a real scene after
+this fix, that is the next concrete data point needed.
+
+---
+
 ## Perf & Correctness Review — July 2026 (priority queue)
 
 > Code-review session, 23 Jul 2026. Six findings filed as GitHub issues
