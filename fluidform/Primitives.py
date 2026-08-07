@@ -744,7 +744,7 @@ class Spline(Primitives):
             if p_last[k] > max_b[k]: max_b[k] = p_last[k]
 
         # Add padding for the radius + some margin for the SDF field
-        padding = radius * 2.0 + 2.0
+        padding = self.radius * 2.0 + 2.0
         self.grid_min = min_b - padding
         self.grid_max = max_b + padding
         self.grid_size = self.grid_max - self.grid_min
