@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate the FluidForm heat-exchanger showcase renders headlessly.
+"""Generate the FluidForm crossflow heat exchanger showcase renders headlessly.
 
-Renders main.py's Gyroid heat exchanger (red-glass hot channel network,
-cyan-glass cool channel network, copper Gyroid membrane) once per theme, in
+Renders main.py's crossflow heat exchanger (two flow paths crossing through
+a widened central section, with all four ports parallel) once per theme, in
 Ray Traced mode for full glass refraction and reflections, and writes a PNG
 per theme to this directory.
 No window is opened — `Scene(headless=True)` never creates a `ti.ui.Window`,
@@ -30,7 +30,7 @@ ti.init(arch=ti.gpu, offline_cache=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from Examples.Advanced.example_heat_exchanger import build_gyroid_heat_exchanger_scene
+from main import build_heat_exchanger_scene
 from fluidform.SceneRenderer import Scene
 
 OUTPUT_DIR = Path(__file__).parent
@@ -54,9 +54,9 @@ TRANSPARENT = {
 
 
 def build_scene(theme: str, res: tuple[int, int], transparent: bool = False) -> Scene:
-    """The same Gyroid exchanger built by main.py, without a window."""
-    scene = build_gyroid_heat_exchanger_scene(
-        name="Gyroid Heat Exchanger",
+    """The same crossflow heat exchanger built by main.py, without a window."""
+    scene = build_heat_exchanger_scene(
+        name="Crossflow Heat Exchanger",
         res=res,
         theme=theme,
         show_controls=False,
