@@ -75,8 +75,19 @@ def _taichi_cache_dir() -> Path:
         base = Path(env_value)
         if base.exists():
             return base
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Caches" / "taichi"
+
+    # Ask Taichi where it actually caches rather than guessing per-platform.
+    # The hardcoded darwin guess (~/Library/Caches/taichi) was wrong for
+    # Taichi 1.7.4, which uses ~/.cache/taichi/ticache on macOS — so every
+    # "cold" run silently measured a warm cache and passed its budget.
+    try:
+        from taichi.lang import impl
+        configured = impl.default_cfg().offline_cache_file_path
+        if configured:
+            return Path(configured)
+    except Exception:
+        pass
+
     if sys.platform == "win32":
         local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local"))
         return local / "taichi" / "Cache"
