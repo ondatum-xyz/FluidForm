@@ -1114,6 +1114,37 @@ here so they aren't silently forgotten, not because they're queued work.
 - **Sparse/block-sparse SDF grid.** See Phase 18 — reverted once already for
   a real backend-support reason; only worth reintroducing if 512³ becomes a
   concrete requirement.
+- **Cone/patch marching with patch interpolation** (#68 spike, Aug 2026).
+  The survey's headline variant — march one representative ray per pixel
+  patch and *interpolate* the rest — is a dead end for this renderer, and the
+  reason is the project's core use case. Measured on real `vis_steps`/`vis_id`
+  G-buffer output at 256²: patches that are not internally uniform (where
+  interpolation corrupts pixels) are 5.1% of pixels at 4×4 and 12.3% at 8×8 on
+  a gyroid, 5.8%/13.7% on a tiled intersection — i.e. exactly the thin-wall
+  TPMS silhouettes the `hit_eps`/`lod_min` machinery
+  (`SceneRenderer.py:5139`, `:5198`) was built to protect. Trading that for
+  speed inverts the renderer's stated priority.
+  The survey's 3–4×-fewer-samples figure also does not transfer: it comes
+  from a **CPU** tech report where cost ≈ sample count. `render_visibility`
+  is a GPU kernel (one thread per pixel, `SceneRenderer.py:5004`) where a
+  SIMD-group's cost is the *max* over its 32 lanes, not the sum. Measured
+  sum-of-samples overstates wall-clock by ~22× (sphere: 725,623 samples vs
+  32,522 warp-max units), and lane utilisation is already 61–72% across
+  sparse/CSG/TPMS scenes — there is far less divergence headroom than the
+  sample-count framing implies.
+  The one variant that survives is **conservative**: share only the
+  empty-space prefix (one cone march advances a patch to where the cone first
+  touches geometry, then every pixel marches per-pixel from there). That is
+  bit-exact — zero fidelity risk — and models at 1.67–2.47× on the visibility
+  pass under the warp-aware model (vs 3.4–10× under the misleading
+  sample-count model). Not scheduled: that estimate is still optimistic (it
+  ignores the cone march's own steps, which are strictly more conservative
+  than a ray's, plus a second kernel launch and G-buffer round trip), it
+  overlaps `pixel_stride` (`SceneRenderer.py:5006`) which already
+  coarsens motion frames, and it improves only the raster visibility pass
+  while RT mode is dominated by `render_raytrace_sample`. Revisit only with a
+  concrete complaint about settled-frame raster latency specifically.
+  Repro scripts for both models are in the #68 thread.
 - **Neural / learned SDF compression.** No neural implicit representation
   exists anywhere in this codebase today (grepped for
   `neural|autoencoder|torch|onnx|latent` — zero hits); it's a pure
