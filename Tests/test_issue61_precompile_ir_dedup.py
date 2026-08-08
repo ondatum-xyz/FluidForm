@@ -7,7 +7,7 @@ Background
 ----------
 Issue #61: `Scene.precompile()` crashed with a Taichi-internal
 `IndexError` in `ast_transformer.transform_as_kernel` while compiling the
-Reflections-tier `render_raytrace_motion` kernel, but only once a scene's
+Direct-tier `render_raytrace_motion` kernel, but only once a scene's
 object count crossed a threshold (~36 total / ~21 grid-backed objects in
 the reporter's repro). Root-cause investigation found no FluidForm-side
 argpack usage at all — the crash is internal to Taichi's kernel-argument

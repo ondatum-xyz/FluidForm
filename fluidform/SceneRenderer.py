@@ -765,12 +765,13 @@ class Scene:
         self.picked_object_id = -1
         self.picked_object    = None
 
-        # --- Unified render-quality tier (raster reflections → RT) ---
-        # 0 = Reflections — render_raytrace_motion: single-bounce
-        #     reflections + glass, HDRI-only lighting, no shadow rays. The
-        #     same kernel used for the RT camera-movement preview, so this
-        #     tier looks identical whether the camera is moving or still.
-        #     Precompiled at startup so there's no first-use hitch.
+        # --- Unified render-quality tier (raster direct-lit → RT) ---
+        # 0 = Direct — render_raytrace_motion: unshadowed direct lighting
+        #     from the scene's lights + weak ambient IBL, glass stays
+        #     reflection/refraction-driven. The same kernel used for the RT
+        #     camera-movement preview, so this tier looks identical whether
+        #     the camera is moving or still. Precompiled at startup so
+        #     there's no first-use hitch.
         # 1 = Ray Traced  — full progressive multi-bounce path tracer
         #     (render_mode=1: one-time JIT compile + accumulation).
         # Tier and render_mode are the same value now that Single Surface
@@ -850,6 +851,19 @@ class Scene:
         self.skylight_color[None]   = ti.Vector([0.55, 0.62, 0.72])
         self.skylight_intensity       = ti.field(dtype=ti.f32, shape=())
         self.skylight_intensity[None] = 0.40
+
+        # ── Quality-0 (Direct tier) direct-light trim ───────────────────────
+        # render_raytrace_motion (the tier-0 kernel) now evaluates the same
+        # scene lights the path tracer does, unshadowed. These scale direct
+        # light and ambient-IBL contribution independently so a scene tuned
+        # for the path tracer's weights can be trimmed for the raster tier
+        # without touching light intensities themselves.
+        # Plain Python floats, not ti.field — passed as kernel scalar args
+        # (see rt_max_bounces for the same pattern) rather than given their
+        # own GPU-side field, since a scene never needs to read these back
+        # on the GPU.
+        self.q0_light_scale   = 1.0
+        self.q0_ambient_scale = 1.0
 
         self.current_theme = theme
         self.set_theme(theme)
@@ -3677,7 +3691,7 @@ class Scene:
         u[None].skylight_intensity = float(self.skylight_intensity[None])
 
     def set_render_mode(self, mode: int):
-        """Switch rendering mode.  0 = raster (Reflections tier), 1 = Ray Trace.
+        """Switch rendering mode.  0 = raster (Direct tier), 1 = Ray Trace.
 
         Resets any in-progress accumulation so the new mode starts clean.
         The SDF cache is re-derived from the persistent scene.sdf_cache
@@ -3703,8 +3717,9 @@ class Scene:
     def set_render_tier(self, tier: int):
         """Set the render-quality dial (0-1):
 
-          0 = Reflections — instant raster preview (render_raytrace_motion):
-              single-bounce reflections + glass, HDRI-only lighting. No
+          0 = Direct — instant raster preview (render_raytrace_motion):
+              unshadowed direct lighting from the scene's lights + weak
+              ambient IBL, glass stays reflection/refraction-driven. No
               compile delay — kernel warmed by precompile().
           1 = Ray Traced  — progressive multi-bounce path tracer: one-time
               JIT compile + accumulation, same as the old standalone Ray
@@ -3717,7 +3732,7 @@ class Scene:
 
     def render_raster(self, cam_pos, cam_target, pixel_stride=1):
         """Visibility pass + RT motion-preview shading (raster mode — the
-        sole raster tier, "Reflections"; see set_render_tier). Dispatches
+        sole raster tier, "Direct"; see set_render_tier). Dispatches
         the RT motion-preview kernel straight into pixels_accum.
 
         Shared by render()'s raster branch and by tests/tools that need a
@@ -3751,7 +3766,8 @@ class Scene:
                 self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
                 pixel_stride, 0, self.show_references[None])
             self._vis_gbuffer_valid = True
-        self.render_raytrace_motion(cam_pos, cam_target, pixel_stride)
+        self.render_raytrace_motion(cam_pos, cam_target, pixel_stride,
+                                    self.q0_light_scale, self.q0_ambient_scale)
         if self._overlays_active():
             self.composite_overlays(cam_pos, cam_target, pixel_stride,
                                     self._overlay_needs_sdf())
@@ -3898,7 +3914,7 @@ class Scene:
         With ``Scene(preview=True)`` (the default) the flat-shaded preview
         kernel compiles and displays first — geometry appears in ~1-2s and
         stays on screen as the backdrop to the loading panel while the full
-        Visibility/Reflections kernels compile behind it.
+        Visibility/Direct kernels compile behind it.
         """
         active_camera = self.camera
         self.sync_uniforms()
@@ -3943,19 +3959,20 @@ class Scene:
             print("[FluidForm] (1/2) Visibility     skipped — no picking/SSAO/overhang "
                   "consumer (compiles on first use)", flush=True)
 
-        # Step 2: RT motion-preview kernel — the sole raster tier (Reflections).
+        # Step 2: RT motion-preview kernel — the sole raster tier (Direct).
         # This is the same kernel used for the RT camera-movement preview
         # (render_raytrace_motion); warming it here means the tier has no
         # first-use hitch even though it's an RT kernel under the hood.
         self.show_loading(
-            "Compiling Reflections kernel (2/2)",
+            "Compiling Direct kernel (2/2)",
             progress=0.50,
-            detail="RT motion-preview: single-bounce reflections + glass, HDRI-only",
+            detail="RT motion-preview: unshadowed direct lighting + glass",
             elapsed=time.time() - t_total
         )
-        print("[FluidForm] (2/2) Reflections    compiling…", flush=True)
+        print("[FluidForm] (2/2) Direct         compiling…", flush=True)
         t3 = time.time()
-        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride)
+        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride,
+                                    self.q0_light_scale, self.q0_ambient_scale)
         # Issue #81: the overlay composite is its own kernel now. Warm the
         # instance this scene will actually dispatch (cheap — it only marches
         # the bbox/floor/slice SDFs, no scene geometry) so a build-volume
@@ -3966,7 +3983,7 @@ class Scene:
                                     pixel_stride, self._overlay_needs_sdf())
         self._rt_tonemap()
         t3_elapsed = time.time() - t3
-        print(f"[FluidForm] (2/2) Reflections    ready ({t3_elapsed:.1f}s)", flush=True)
+        print(f"[FluidForm] (2/2) Direct         ready ({t3_elapsed:.1f}s)", flush=True)
 
         # Overhang overlay JIT-compiles on first use — only paid when
         # show_overhang is toggled AND a build volume is set, which most
@@ -3976,7 +3993,7 @@ class Scene:
         print(f"[FluidForm] Startup ready in {t_all:.1f}s — Ray Trace kernel compiles on first toggle into RT mode.", flush=True)
 
         detail = (f"Visibility {t1_elapsed:.1f}s · "
-                  f"Reflections {t3_elapsed:.1f}s · Ray Trace compiles on first RT toggle")
+                  f"Direct {t3_elapsed:.1f}s · Ray Trace compiles on first RT toggle")
         self.show_loading("Ready!", progress=1.0, detail=detail, elapsed=t_all)
         self.is_initialized = True
         self._rt_compiled = False
@@ -4850,7 +4867,7 @@ class Scene:
         # this function's contribution to compiled IR size at every one of
         # its ~5 call sites project-wide. That duplication is what pushed a
         # large downstream scene over a Taichi-internal AST-transformer
-        # crash threshold in the Reflections-tier kernel. A real (non-
+        # crash threshold in the Direct-tier kernel. A real (non-
         # ti.static) loop compiles the body once; `serialize=True` is
         # required because two call sites (_closest_point_kernel,
         # _surface_normal_kernel) invoke this with no enclosing pixel loop,
@@ -6258,9 +6275,11 @@ class Scene:
 
     @ti.kernel
     def render_raytrace_motion(self,
-                               cam_pos:    ti.types.vector(3, ti.f32),
-                               cam_target: ti.types.vector(3, ti.f32),
-                               stride:     ti.i32):
+                               cam_pos:         ti.types.vector(3, ti.f32),
+                               cam_target:      ti.types.vector(3, ti.f32),
+                               stride:          ti.i32,
+                               q0_light_scale:  ti.f32,
+                               q0_ambient_scale: ti.f32):
         """Motion-preview path tracer (Apr 2026 perf package, item #1).
 
         Stripped-down version of ``render_raytrace_sample`` used while the
@@ -6268,9 +6287,17 @@ class Scene:
         preview at interactive frame rates.  The cuts vs. the quality kernel:
 
         * **Bounce budget**: 1 (just the primary hit) instead of 3–8.
-        * **No NEE / no shadow rays**: lighting is HDRI-only via
-          ``sample_hdri(n)`` / ``sample_hdri(reflection)`` plus emission.
-          A 1-bounce diffuse term still picks up environment fill.
+        * **No NEE / no shadow rays**: opaque surfaces are lit directly by
+          the scene's own lights (unshadowed Lambertian / Cook-Torrance,
+          mirroring ``render_raytrace_sample``'s bounce-0 term) plus a
+          0.15-weighted ambient IBL term (``sample_hdri`` or the
+          horizon/zenith fallback) so the tier is self-lit rather than
+          reflection-driven, while still reading close to the full path
+          tracer. Glass has no diffuse response so it stays fully
+          environment-driven. Adding real shadow rays here would inline
+          ``scene_sdf_with_id_bvh`` into this kernel — exactly the cold-
+          compile cost issues #81/#82 removed — so this tier stays
+          unshadowed by design.
         * **Sphere-trace step budget**: 128 instead of 256.
         * **No accumulation, no Welford**: the sample is written straight
           into ``rt_accum`` with sample_count = 1 so ``_rt_tonemap`` /
@@ -6333,9 +6360,11 @@ class Scene:
                 else:
                     # Direction-dependent horizon/zenith fallback instead of a
                     # flat bg_color — see _ambient_env_sample. This is the
-                    # kernel behind the default "Reflections" raster tier, so
-                    # a flat, non-directional ambient here is what actually
-                    # made bright/flat themes (Classic) look washed-out.
+                    # kernel behind the default "Direct" raster tier; a flat,
+                    # non-directional, full-strength ambient here is what used
+                    # to make bright/flat themes (Classic) look washed-out
+                    # before direct lighting + the 0.15 ambient weight below
+                    # replaced it as the dominant term.
                     ibl_diff = self._ambient_env_sample(n,        bg_color, u.sky_zenith_color, u.use_gradient)
                     ibl_spec = self._ambient_env_sample(refl_dir, bg_color, u.sky_zenith_color, u.use_gradient)
 
@@ -6361,6 +6390,8 @@ class Scene:
                     # surface — for a motion preview, showing the glass shape
                     # tinted by mat.color is more useful than a physically-
                     # correct see-through that may resolve to a dark sky.
+                    # Left environment-driven (unlike the opaque branch below)
+                    # since glass has no diffuse response of its own.
                     cos_i = ti.abs(rd.dot(n))
                     r0_g  = (1.0 - mat.ior) / (1.0 + mat.ior)
                     r0_g  = r0_g * r0_g
@@ -6371,16 +6402,51 @@ class Scene:
                     if hdri_on == 1:
                         trans = self.sample_hdri(rd) * hdri_exp
                     color += F * ibl_spec + (1.0 - F) * (trans + sky_diff) * mat.color
-                elif mat.metallic > 0.5:
-                    F_env  = self.fresnel_schlick(n_dot_v, mat.color)
-                    color += ibl_spec * F_env
                 else:
-                    # Diffuse: hemisphere irradiance ≈ ibl_diff, modulated by albedo.
-                    # Add a faint specular sheen so smooth dielectrics still pop.
-                    F0_d = ti.Vector([0.04, 0.04, 0.04])
-                    F_d  = self.fresnel_schlick(n_dot_v, F0_d)
-                    kD   = ti.Vector([1.0, 1.0, 1.0]) - F_d
-                    color += ibl_diff * mat.color * kD + ibl_spec * F_d * 0.25
+                    # Opaque: direct lighting from the scene's own lights —
+                    # self-lit, matching render_raytrace_sample's bounce-0
+                    # direct term (Lambertian / Cook-Torrance), just without
+                    # shadow rays. calc_hard_shadow_q0 would inline the full
+                    # scene_sdf_with_id_bvh + primitive dispatch tree into
+                    # this kernel — the exact cost issues #81/#82 fought to
+                    # remove from tier 0's cold compile — so this stays
+                    # unshadowed rather than paying that back.
+                    for l_idx in range(self.num_lights):
+                        l_dir = ti.Vector([0.0, 0.0, 1.0])
+                        if self.lights[l_idx].type == 1:
+                            l_dir = self.lights[l_idx].pos.normalized()
+                        else:
+                            l_dir = (self.lights[l_idx].pos - p).normalized()
+                        n_dot_l  = ti.max(n.dot(l_dir), 0.0)
+                        radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
+                        if self.lights[l_idx].type == 0:
+                            dist2    = ti.max((self.lights[l_idx].pos - p).norm_sqr(), 0.0001)
+                            radiance = radiance / dist2
+                        direct = ti.Vector([0.0, 0.0, 0.0])
+                        if mat.metallic > 0.5:
+                            h      = (view_dir + l_dir).normalized()
+                            D      = self.distribution_ggx(n, h, ti.max(mat.roughness, 0.05))
+                            G      = self.geometry_smith(n, view_dir, l_dir, mat.roughness)
+                            F_ct   = self.fresnel_schlick(ti.max(view_dir.dot(h), 0.0), mat.color)
+                            denom  = 4.0 * n_dot_v * ti.max(n_dot_l, 0.001)
+                            direct = F_ct * D * G * n_dot_l * radiance / denom
+                        else:
+                            direct = (mat.color / 3.14159) * radiance * n_dot_l
+                        color += direct * q0_light_scale
+
+                    # Ambient IBL — weighted to match render_raytrace_sample's
+                    # bounce-0 ambient term (0.15) instead of the old
+                    # full-strength wash, and gated on sky_on like tier 1
+                    # (issue #78) rather than always-on.
+                    if sky_on == 1:
+                        if mat.metallic > 0.5:
+                            F_env = self.fresnel_schlick(n_dot_v, mat.color)
+                            color += ibl_spec * F_env * 0.15 * q0_ambient_scale
+                        else:
+                            F0_d = ti.Vector([0.04, 0.04, 0.04])
+                            F_d  = self.fresnel_schlick(n_dot_v, F0_d)
+                            kD   = ti.Vector([1.0, 1.0, 1.0]) - F_d
+                            color += ibl_diff * mat.color * kD * 0.15 * q0_ambient_scale
 
             # Single-sample write — overwrite, do not accumulate.
             self.rt_accum[i, j]        = color
@@ -6934,7 +7000,7 @@ class Scene:
         if render_mode == 0:
             # ── RASTER MODE ────────────────────────────────────────────────────
             # Visibility pass → RT motion-preview shading (the sole raster
-            # tier, "Reflections" — see render_raster / set_render_tier). No
+            # tier, "Direct" — see render_raster / set_render_tier). No
             # progressive accumulation — always instant at full resolution,
             # no compile delay (the RT kernel is warmed at startup by
             # precompile()).
@@ -6979,7 +7045,8 @@ class Scene:
                 self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
                 # Also warm the motion-preview kernel so the first orbit/pan
                 # doesn't hitch waiting for JIT compilation.
-                self.render_raytrace_motion(active_camera.pos, active_camera.target, 2)
+                self.render_raytrace_motion(active_camera.pos, active_camera.target, 2,
+                                            self.q0_light_scale, self.q0_ambient_scale)
                 self._rt_tonemap()
                 self._rt_clear_full()
                 self._rt_frame_count = 0

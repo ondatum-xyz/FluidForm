@@ -314,8 +314,8 @@ def test_controls_window_labels():
         import inspect
         from fluidform.controls import render_tab
         src = inspect.getsource(render_tab)
-        _assert('"Reflections"' in src,
-                "render_tab source contains 'Reflections' tier label")
+        _assert('"Direct"' in src,
+                "render_tab source contains 'Direct' tier label")
         _assert('"Ray Traced"' in src,
                 "render_tab source contains 'Ray Traced' tier label")
         _assert('"Cartoon"' not in src and "'Cartoon'" not in src,
