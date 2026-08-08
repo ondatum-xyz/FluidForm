@@ -4,6 +4,136 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## August 2026 (tier-0 cold compile: 14.4 s → 4.8 s)
+
+Reported symptom: the SDF tree builds in under a second but the visualiser
+takes minutes before any geometry is visible, and dropping render quality to 0
+doesn't help. Quality was never the lever — it changes trace *parameters*,
+while startup cost is Taichi JIT compiling the kernel graph, which must finish
+before a single pixel appears.
+
+### What actually drives compile time
+
+Profiling this repo (Metal, cold cache) showed it does **not** scale with
+object count — the issue #61/#82 runtime `obj_buffer` dispatch already
+flattened that:
+
+| Scene | Cold compile |
+|---|---|
+| 30 identical spheres | 6.0 s |
+| 250 identical spheres | 5.9 s (flat) |
+| 19 *distinct* primitive types | 14.2 s |
+
+It scales with **distinct primitive types**, because Taichi inlines every
+`@ti.func` at its call site: each type adds a branch to `evaluate_primitive`,
+which is inlined at ~16 sites across the render kernels. CSG doubles it;
+grid-backed objects add a `ti.static` unroll each.
+
+### Fix 1 — don't compile a kernel nothing reads (~7 s)
+
+Tier 0 dispatched **two** full kernels: `render_visibility` and
+`render_raytrace_motion`. Only the second produces the image — the first fills
+the `vis_id`/`vis_depth` G-buffer, whose only consumers are object picking
+(`material_selection`), SSAO (`ssao_enabled`) and the overhang overlay
+(`show_overhang`). **All three default to off**, so on a default scene tier 0
+compiled a ~7 s kernel, and re-traced the entire scene every frame, to fill a
+buffer nothing read.
+
+`Scene._needs_visibility()` now gates both the per-frame dispatch and the
+`precompile()` warm. Skipping the *call* is what saves the compile: Taichi
+traces a kernel on first invocation, so an uncalled kernel is never built.
+Enabling any consumer compiles it then — the same lazy contract
+`render_raytrace_sample` already has for RT mode. `pick_object_at` populates
+the G-buffer on demand, so the public API stays correct however the Scene was
+configured; the on-demand buffer was verified bit-identical to the always-on
+one.
+
+This is also a runtime win: tier 0 now does one primary trace per frame, not
+two.
+
+### Fix 2 — `ti.static`-gate the SDF-grid path (~2.3 s)
+
+`use_grid` is a runtime field read, so Taichi built `sample_sdf_grid` — a 256³
+trilinear fetch, 8 texture reads plus bounds handling — into
+`_trace_primary_hit`'s IR even on scenes that never take the branch.
+`sdf_cache` is off by default, so this was dead weight. `_sdf_cache_pref` is a
+Python bool, so `ti.static` erases it entirely; the inner runtime `use_grid`
+test stays for scenes that do opt in. Same pattern as #82's B1/B2.
+
+The analytic block deliberately keeps a **single** textual call site (via a
+`run_analytic` flag) — writing the two cases as separate `if`/`else` bodies
+would inline `scene_sdf_with_id_bvh`, and the whole dispatch tree with it,
+twice. That is exactly the cost #81's resolve-trip and #61's normal-stencil
+loops were added to remove.
+
+### Results
+
+Same-session A/B on the 19-distinct-type scene, cold cache, two runs each:
+
+| | Visibility | Reflections | Total |
+|---|---|---|---|
+| before | 7.44 / 7.28 s | 6.96 / 7.05 s | **14.46 / 14.40 s** |
+| after | skipped | 7.42 / 7.04 s → 4.72 s with fix 2 | **4.77 s** |
+
+**14.4 s → 4.8 s (3.0×).** The minimal scene's total first frame went 9.1 s →
+2.9 s. Output is **bit-identical** to the previous renderer with the SDF cache
+both off and on (`max_abs_diff == 0.0`).
+
+### Two negative results — do not rebuild these
+
+Both were measured before being built, which is why neither was built.
+
+**Material-feature gating saves nothing.** Hard-gating the glass, metallic,
+emissive and HDRI branches out of `render_raytrace_motion` measured 6.99 s vs
+7.04 s. The reflections kernel's cost is its sphere trace, not its shading. As
+an optimisation it would have added real risk — materials are runtime-editable
+and kernels bake at first trace — for no measurable gain.
+
+**Removing the resolve-trip saves nothing.** With the grid statically off,
+`_trace_primary_hit`'s resolve trip is provably dead (`resolving = 1` only
+fires on a grid-only hit, which cannot occur when the analytic path always
+runs), so `ti.static`-gating it away looked like free money. Measured 5.00 s vs
+5.08 s — no change. The remaining ~1.3 s gap to a minimal flat-shaded kernel is
+diffuse, spread across many small helpers, with no single lever worth pulling.
+
+### On the flat-shaded preview kernel (built, measured, removed)
+
+A minimal preview kernel — 2 SDF inline sites, plain 96-step trace, Lambert
+shading, no reflections/shadows/HDRI — was built first and measured 2.8 s
+against the then-14.2 s pipeline. It was removed rather than shipped, because
+once the two fixes above landed *inside* tier 0, the two kernels had the same
+shape (2 inline sites each) and the preview measured only 3.52 s against tier
+0's 4.72–5.16 s. Using it as a splash pass costs **8.61 s total** — nearly
+double the time to a fully interactive lit view, since both compiles are paid.
+
+Its value was diagnostic, not functional: it isolated the cost as structural
+(inline sites and dead machinery) rather than shading-related, which is what
+pointed at both fixes above. Recorded here so the idea is not re-proposed as a
+"fast preview mode" without the measurements that rule it out.
+
+### `Scene(verbose=True)` — compile-cost breakdown
+
+None of the above is visible from a scene script, so `compile_profile()` /
+`print_compile_profile()` report it directly: distinct types (with the class
+names behind each type_id, including CSG aux operands that never appear in
+`scene.objects`), CSG, grid-backed and fluid object counts, slicing,
+sdf_cache/cell_lists, BVH size, and derived inlined-branch totals. Printed at
+the top of `precompile()` when the Scene was built with `verbose=True`.
+
+Every row is a compile-time constant baked at first kernel trace — Taichi's
+kernel cache key comes from template arguments only, so changing these later
+does not recompile (pre-existing behaviour, see issue #82).
+
+### Tests
+
+`test_tier0_compile_type_diversity` gates the 19-type scene at 9 s (measured
+4.7 s; 14.4 s if either fix regresses). `test_visibility_gate_matches_consumers`
+is a source-level check that no new G-buffer reader appears without
+`_needs_visibility()` being updated — a correctness bug no timing test would
+catch. `FLUIDFORM_BUDGET_TOTAL_S` stays at 10 s, now with ~3x headroom.
+
+---
+
 ## April 2026 (Phase 9 revert + RT perf package)
 
 ### Sparse SDF grid reverted

@@ -26,9 +26,9 @@ Usage
 
 Time budgets (configurable via env-vars or CLI)
 -----------------------------------------------
-    FLUIDFORM_BUDGET_COLD_S   — cold compile budget per kernel (default 15 s)
-    FLUIDFORM_BUDGET_WARM_S   — warm compile budget per kernel (default  1 s)
-    FLUIDFORM_BUDGET_TOTAL_S  — total first-frame budget (default 10 s)
+    FLUIDFORM_BUDGET_COLD_S    — cold compile budget per kernel (default 15 s)
+    FLUIDFORM_BUDGET_WARM_S    — warm compile budget per kernel (default  1 s)
+    FLUIDFORM_BUDGET_TOTAL_S   — total first-frame budget      (default 10 s)
 """
 
 from __future__ import annotations
@@ -56,6 +56,11 @@ sys.path.insert(0, str(REPO_ROOT))
 # more slack.
 BUDGET_COLD_S  = float(os.environ.get("FLUIDFORM_BUDGET_COLD_S",  "15"))
 BUDGET_WARM_S  = float(os.environ.get("FLUIDFORM_BUDGET_WARM_S",   "1"))
+# Time to an interactive tier-0 view. Aug 2026 took this from 14.4 s to 4.8 s
+# on the 19-distinct-type scene by (a) not warming render_visibility when
+# nothing consumes its G-buffer and (b) ti.static-gating the SDF-grid path out
+# of _trace_primary_hit when sdf_cache is off. 10 s keeps ~2x headroom on the
+# minimal scene while still failing if either gate regresses.
 BUDGET_TOTAL_S = float(os.environ.get("FLUIDFORM_BUDGET_TOTAL_S", "10"))
 
 BASELINE_PATH = Path(__file__).parent / "baseline_pixels.npy"
@@ -175,12 +180,59 @@ def _build_heavy_scene(n_objects: int = 30, res=(320, 180)):
     return Scene(name=f"HeavyTest_{n_objects}", res=res, objects=objects, headless=True)
 
 
+def _build_many_type_scene(res=(320, 180)):
+    """One object of every analytic primitive type — the case that actually
+    costs compile time.
+
+    Compile time is driven by distinct *types*, not object count: each type in
+    `used_type_ids` adds a branch to `evaluate_primitive`, which Taichi inlines
+    at every one of `Scene._SDF_INLINE_SITES` call sites. Measured on this
+    repo: 250 identical spheres compile in 5.9 s (flat vs 30 spheres at 6.0 s),
+    while these 19 distinct types take 14.2 s. `_build_heavy_scene` above
+    exercises object-count scaling; this exercises the axis that matters.
+    """
+    import taichi as ti
+    from fluidform.Primitives import (
+        Box, Sphere, Cylinder, Torus, Helix, Capsule, Cone, Pipe, Pyramid,
+        RoundedBox, Ellipsoid, HexPrism, Octahedron, RoundedCylinder, Link,
+        TriangularPrism, CutSphere, CutHollowSphere, SolidAngle,
+    )
+    from fluidform.SceneRenderer import Scene
+
+    def c(i):
+        return ti.Vector([i * 3.0 - 27.0, 5.0, 0.0])
+
+    objects = [
+        Box(center=c(0), bounds=ti.Vector([2.0, 2.0, 2.0])),
+        Sphere(center=c(1), radius=2.0),
+        Cylinder(center=c(2), radius=2.0, height=4.0),
+        Torus(center=c(3), tx=2.0, ty=0.5),
+        Helix(center=c(4), radius=2.0, height=4.0, pitch=1.0, thickness=0.3),
+        Capsule(center=c(5), height=4.0, radius=1.0),
+        Cone(center=c(6), radius_1=0.0, radius_2=2.0, height=4.0),
+        Pipe(center=c(7), height=4.0, radius=2.0, thickness=0.3),
+        Pyramid(center=c(8), height=4.0, base_size=2.0),
+        RoundedBox(center=c(9), bounds=ti.Vector([2.0, 2.0, 2.0]), radius=0.3),
+        Ellipsoid(center=c(10), radii=ti.Vector([2.0, 1.5, 1.0])),
+        HexPrism(center=c(11), radius=2.0, height=4.0),
+        Octahedron(center=c(12), size=2.0),
+        RoundedCylinder(center=c(13), radius=2.0, rounding=0.3, height=4.0),
+        Link(center=c(14), length=2.0, ring_radius=1.0, tube_radius=0.3),
+        TriangularPrism(center=c(15), base_radius=2.0, height=4.0),
+        CutSphere(center=c(16), radius=2.0, cut_height=0.5),
+        CutHollowSphere(center=c(17), radius=2.0, cut_height=0.5, thickness=0.2),
+        SolidAngle(center=c(18), radius=2.0, half_angle=0.5),
+    ]
+    return Scene(name="ManyTypeTest", res=res, objects=objects, headless=True)
+
+
 # ── Timing helpers ─────────────────────────────────────────────────────────────
 
 class KernelTimes(NamedTuple):
     visibility_s: float
     shading_s: float
     total_s: float   # wall time from Scene.__init__ start to first frame
+
 
 
 def _time_precompile(scene) -> KernelTimes:
@@ -265,6 +317,9 @@ def check_total_first_frame(scene, times: KernelTimes) -> Result:
     ok = times.total_s < BUDGET_TOTAL_S
     return Result(name, ok,
                   f"{times.total_s:.1f}s (budget {BUDGET_TOTAL_S:.0f}s)")
+
+
+
 
 
 def check_warm_recompile(scene) -> Result:
@@ -450,6 +505,75 @@ def test_heavy_scene_scales(n_objects: int = 30) -> Result:
         return Result(name, False, f"Exception: {exc}")
 
 
+def test_tier0_compile_scales_with_type_diversity() -> Result:
+    """Tier 0 must stay quick to compile as distinct primitive types grow.
+
+    Distinct types — not object count — are what drive compile time: each type
+    adds a branch to `evaluate_primitive`, which Taichi inlines at every call
+    site. Measured on this 19-type scene: 14.4 s before the Aug 2026 gates,
+    4.8 s after, from two changes that this test is the regression guard for:
+
+      * `render_visibility` is not warmed when nothing consumes its G-buffer
+        (see Scene._needs_visibility) — it contributes nothing to the raster
+        image, so on a default scene it was ~7 s for a buffer no one read.
+      * the SDF-grid path is `ti.static`-gated out of `_trace_primary_hit`
+        when `sdf_cache` is off — `sample_sdf_grid` is a 256³ trilinear fetch
+        that was compiled into every scene regardless (~2.3 s).
+
+    Gate at 9 s: comfortably above the ~4.8 s measured, far below the 14.4 s
+    that either gate regressing would restore.
+    """
+    name = "tier0_compile_type_diversity"
+    budget = float(os.environ.get("FLUIDFORM_BUDGET_TIER0_S", "9"))
+    try:
+        scene = _build_many_type_scene()
+        n_types = len(scene.used_type_ids)
+        times = _time_precompile(scene)
+        ok = times.total_s < budget
+        return Result(name, ok,
+                      f"{times.total_s:.1f}s for {n_types} distinct types "
+                      f"(budget {budget:.0f}s; was 14.4s pre-gates)")
+    except Exception as exc:
+        return Result(name, False, f"Exception: {exc}")
+
+
+def test_visibility_gate_matches_consumers() -> Result:
+    """`_needs_visibility()` must track exactly the G-buffer's consumers.
+
+    The gate is only safe because picking, SSAO and the overhang overlay are
+    the sole readers of vis_id/vis_depth. If a new consumer is added without
+    updating the predicate, it silently reads a G-buffer that render_raster
+    never filled — a correctness bug that no timing test would catch.
+    """
+    name = "visibility_gate_matches_consumers"
+    src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+
+    import re
+    # Readers of the G-buffer, excluding the writes in render_visibility itself
+    # and the field declarations.
+    readers = set()
+    for m in re.finditer(r"self\.(vis_id|vis_depth)\[([^\]]+)\]", src):
+        line_start = src.rfind("\n", 0, m.start()) + 1
+        line = src[line_start:src.find("\n", m.start())]
+        if "=" in line and line.split("=")[0].strip().endswith("]"):
+            continue  # a write
+        # find enclosing def
+        preceding = src[:m.start()]
+        d = list(re.finditer(r"^    def (\w+)\(", preceding, re.MULTILINE))
+        if d:
+            readers.add(d[-1].group(1))
+
+    known = {"render_visibility", "render_ssao", "apply_overhang_overlay",
+             "pick_object_at", "_apply_highlight_overlay"}
+    unexpected = readers - known
+    ok = not unexpected
+    detail = (f"unexpected G-buffer reader(s): {sorted(unexpected)} — update "
+              "_needs_visibility() or they will read an unfilled buffer"
+              if unexpected else
+              f"readers all accounted for ({len(readers)} found)")
+    return Result(name, ok, detail)
+
+
 # ── Runner ─────────────────────────────────────────────────────────────────────
 
 def _print_header(text: str) -> None:
@@ -475,6 +599,7 @@ def run_all(args: argparse.Namespace) -> bool:
         test_static_unroll_count(),
         test_kernel_param_count(),
         test_phase6_grid_flag_is_hoisted(),
+        test_visibility_gate_matches_consumers(),
     ]:
         _print_result(r)
         results.append(r)
@@ -499,6 +624,8 @@ def run_all(args: argparse.Namespace) -> bool:
     scene   = _build_minimal_scene()
     times   = _time_precompile(scene)
     t_total = time.perf_counter() - t_start
+    # Replace total_s with wall time measured from before ti.init/Scene
+    # construction, keeping the per-kernel times _time_precompile parsed.
     times   = KernelTimes(times.visibility_s, times.shading_s, t_total)
 
     print(f"  Visibility : {times.visibility_s:.2f}s")
@@ -537,11 +664,14 @@ def run_all(args: argparse.Namespace) -> bool:
     # ── Heavy scene scaling ───────────────────────────────────────────────────
     if not args.skip_heavy:
         _print_header("Heavy scene compile scaling")
-        r = test_heavy_scene_scales(n_objects=30)
-        _print_result(r)
-        results.append(r)
-        if not r.passed:
-            all_passed = False
+        for r in [
+            test_heavy_scene_scales(n_objects=30),
+            test_tier0_compile_scales_with_type_diversity(),
+        ]:
+            _print_result(r)
+            results.append(r)
+            if not r.passed:
+                all_passed = False
 
     # ── Summary ───────────────────────────────────────────────────────────────
     n_pass = sum(1 for r in results if r.passed)

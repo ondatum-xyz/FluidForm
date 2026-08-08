@@ -608,8 +608,19 @@ class _Vec4ComponentProxy:
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False):
-        
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False, verbose=False):
+        # verbose : print the compile-cost breakdown (compile_profile()) at the
+        #           top of precompile(). Compile time is driven by *kernel*
+        #           complexity — distinct primitive types, CSG, grid-backed
+        #           objects — not by object count or render quality, and none
+        #           of those are visible from the scene script. See
+        #           compile_profile() for what each row costs.
+        self.verbose = bool(verbose)
+        # True when vis_id/vis_depth hold data for the current frame's camera.
+        # render_raster only fills them when _needs_visibility(); pick_object_at
+        # populates them on demand when it doesn't.
+        self._vis_gbuffer_valid = False
+
         self.res = res
         self.name = name
         self.build_volume = build_volume
@@ -3722,13 +3733,24 @@ class Scene:
         self._ensure_grid_clean()
         self.sync_uniforms()
         u = self.uniforms[None]
-        # Visibility G-buffer is needed for object picking (pick_object_at
-        # reads vis_id) even though the motion kernel below does its own
-        # independent primary-ray trace for shading.
-        self.render_visibility(
-            cam_pos, cam_target,
-            self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-            pixel_stride, 0, self.show_references[None])
+        # The visibility G-buffer feeds picking / SSAO / the overhang overlay,
+        # never the raster image itself — render_raytrace_motion below does its
+        # own independent primary-ray trace for shading. All three consumers
+        # default to off (material_selection=False, ssao_enabled=False,
+        # show_overhang=False), so on a default scene this pass used to fill a
+        # buffer nothing read: a full second sphere-trace of the scene every
+        # frame, and ~half of tier 0's cold compile, for nothing.
+        #
+        # Skipping the *call* is what saves the compile: Taichi traces a kernel
+        # on first invocation, so a kernel that is never called is never built.
+        # Enabling any consumer later compiles it then — a one-time hitch, the
+        # same lazy contract render_raytrace_sample already has for RT mode.
+        if self._needs_visibility():
+            self.render_visibility(
+                cam_pos, cam_target,
+                self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
+                pixel_stride, 0, self.show_references[None])
+            self._vis_gbuffer_valid = True
         self.render_raytrace_motion(cam_pos, cam_target, pixel_stride)
         if self._overlays_active():
             self.composite_overlays(cam_pos, cam_target, pixel_stride,
@@ -3749,10 +3771,140 @@ class Scene:
     def rt_enabled(self, value: bool) -> None:
         self.set_render_mode(1 if value else 0)
 
+    # Number of textual call sites at which `_eval_obj_sdf` (and with it the
+    # whole `evaluate_primitive` dispatch tree) is inlined across the render
+    # kernels. Taichi inlines every `@ti.func` at its call site, so one extra
+    # *type* in `used_type_ids` adds a branch at each of these — which is why
+    # compile time tracks type diversity, not object count. Measured on a
+    # 19-type scene: 14.2s vs 6.0s for 250 objects of one type.
+    _SDF_INLINE_SITES = 16
+
+    def compile_profile(self) -> dict:
+        """Source-of-truth breakdown of what this scene's compile time is made of.
+
+        Returns a dict (also printed by ``precompile()`` when the Scene was
+        built with ``verbose=True``). Every row is a compile-time constant
+        baked at first kernel trace — changing any of them after that point
+        does NOT recompile (Taichi's kernel cache key is derived from template
+        arguments only), so this reflects what the kernels were, or will be,
+        traced with.
+
+        The three rows that actually cost seconds:
+
+        ``types``       distinct primitive type_ids gating branches in
+                        ``evaluate_primitive``. Each is inlined at
+                        ``_SDF_INLINE_SITES`` call sites, so this is the
+                        dominant term.
+        ``csg``         when True, ``_eval_obj_sdf`` inlines the dispatch tree
+                        a *second* time (for the aux operand) at every site —
+                        roughly doubling the per-type cost.
+        ``grid_objects`` type_id=33 objects, each ``ti.static``-unrolled into
+                        every kernel. Compile time climbs sharply past ~32
+                        (see ``_collect_grid_objects``).
+        """
+        id_to_name = {}
+        for name, tid in _TYPE_ID_MAP.items():
+            id_to_name.setdefault(tid, []).append(name)
+
+        # Mirror _compute_scene_type_info's walk, including CSG aux operands:
+        # a `box.intersection(gyroid)` puts Gyroid in used_type_ids without it
+        # ever appearing in self.objects, and naming it "Gyroid" rather than
+        # falling back to the type_id name table matters most at type_id 33,
+        # where that table lists all six grid-backed classes at once.
+        present = {}
+
+        def _note(obj):
+            if _is_grid_backed(obj):
+                present.setdefault(33, set()).add(obj.__class__.__name__)
+            else:
+                tid = _TYPE_ID_MAP.get(obj.__class__.__name__)
+                if tid is not None:
+                    present.setdefault(tid, set()).add(obj.__class__.__name__)
+
+        for o in self.objects:
+            _note(o)
+            aux = getattr(o, 'csg_other', None)
+            if aux is not None:
+                _note(aux)
+
+        type_rows = []
+        for tid in sorted(self.used_type_ids):
+            names = sorted(present.get(tid, ()))
+            if names:
+                label = ", ".join(names)
+            elif tid in (0, 1, 2):
+                # Always-on staples — forced into used_type_ids by
+                # _compute_scene_type_info so a scene can gain a Box/Sphere/
+                # Cylinder for debugging without invalidating the cache.
+                label = f"{id_to_name.get(tid, ['?'])[0]} (staple, unused)"
+            else:
+                label = "/".join(id_to_name.get(tid, ["?"]))
+            type_rows.append((tid, label))
+
+        profile = {
+            "objects":       len(self.objects),
+            "types":         type_rows,
+            "n_types":       len(self.used_type_ids),
+            "csg":           bool(self.has_csg),
+            "grid_objects":  len(self.grid_objects),
+            "fluid_systems": len(self.fluid_systems),
+            "slicing":       bool(self.has_slices),
+            "sdf_cache":     bool(getattr(self, "_sdf_cache_pref", False)),
+            "cell_lists":    bool(self._cell_lists_pref),
+            "bvh_nodes":     self.num_bvh_nodes,
+            "inline_sites":  self._SDF_INLINE_SITES,
+        }
+        # Rough relative units, not seconds: each type costs one branch per
+        # inline site, doubled when CSG is on; each grid object is a full
+        # ti.static unroll (empirically far more expensive per entry than an
+        # analytic branch, hence the weight).
+        profile["dispatch_branches"] = (
+            profile["n_types"] * self._SDF_INLINE_SITES * (2 if profile["csg"] else 1)
+        )
+        profile["static_unrolls"] = (
+            profile["grid_objects"] + profile["fluid_systems"]
+        ) * self._SDF_INLINE_SITES
+        return profile
+
+    def print_compile_profile(self) -> dict:
+        """Print ``compile_profile()`` as a readable table. Returns the dict."""
+        p = self.compile_profile()
+        print("[FluidForm] ── Compile-cost profile ─────────────────────────────", flush=True)
+        print(f"[FluidForm]   objects            {p['objects']}"
+              f"   (does NOT drive compile time — runtime obj_buffer dispatch)", flush=True)
+        print(f"[FluidForm]   distinct types     {p['n_types']}"
+              f"   ← dominant cost: {p['dispatch_branches']} inlined dispatch branches", flush=True)
+        for tid, label in p["types"]:
+            print(f"[FluidForm]       id {tid:<3} {label}", flush=True)
+        print(f"[FluidForm]   CSG in use         {p['csg']}"
+              f"{'   ← doubles the per-type cost above' if p['csg'] else ''}", flush=True)
+        print(f"[FluidForm]   grid-backed objs   {p['grid_objects']}"
+              f"{'   ← ti.static unrolled; sharp climb past 32' if p['grid_objects'] > 16 else ''}",
+              flush=True)
+        print(f"[FluidForm]   fluid systems      {p['fluid_systems']}", flush=True)
+        if p["static_unrolls"]:
+            print(f"[FluidForm]   → static unrolls   {p['static_unrolls']}"
+                  f"   (grid+fluid objects × inline sites)", flush=True)
+        print(f"[FluidForm]   slicing compiled   {p['slicing']}"
+              f"{'   (Scene(enable_slicing=False) drops it)' if p['slicing'] else ''}", flush=True)
+        print(f"[FluidForm]   sdf_cache / cells  {p['sdf_cache']} / {p['cell_lists']}", flush=True)
+        print(f"[FluidForm]   BVH nodes          {p['bvh_nodes']}", flush=True)
+        print("[FluidForm] ─────────────────────────────────────────────────────", flush=True)
+        return p
+
     def precompile(self):
-        """Triggers compilation of kernels with a loading screen update."""
+        """Triggers compilation of kernels with a loading screen update.
+
+        With ``Scene(preview=True)`` (the default) the flat-shaded preview
+        kernel compiles and displays first — geometry appears in ~1-2s and
+        stays on screen as the backdrop to the loading panel while the full
+        Visibility/Reflections kernels compile behind it.
+        """
         active_camera = self.camera
         self.sync_uniforms()
+
+        if self.verbose:
+            self.print_compile_profile()
 
         import time
         t_total = time.time()
@@ -3760,22 +3912,36 @@ class Scene:
 
         print("[FluidForm] Warming kernel cache — first run only, future starts are instant.", flush=True)
 
-        # Step 1: Visibility kernel (shared by all modes)
-        self.show_loading(
-            "Compiling Visibility kernel (1/2)",
-            progress=0.10,
-            detail="Ray marching, BVH traversal, G-buffer write"
-        )
-        print("[FluidForm] (1/2) Visibility     compiling…", flush=True)
-        t1 = time.time()
-        u = self.uniforms[None]
-        self.render_visibility(
-            active_camera.pos, active_camera.target,
-            self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-            pixel_stride, 0, self.show_references[None],
-        )
-        t1_elapsed = time.time() - t1
-        print(f"[FluidForm] (1/2) Visibility     ready ({t1_elapsed:.1f}s)", flush=True)
+        # Step 1: Visibility kernel — G-buffer for picking / SSAO / overhang.
+        #
+        # Only warmed when something actually consumes that G-buffer (see
+        # _needs_visibility). It contributes nothing to the raster image —
+        # render_raytrace_motion traces its own primary rays — so on a default
+        # scene warming it bought a buffer no one read, at roughly half of
+        # tier 0's cold compile. Enabling picking/SSAO/overhang later compiles
+        # it on first use instead.
+        t1_elapsed = 0.0
+        if self._needs_visibility():
+            self.show_loading(
+                "Compiling Visibility kernel (1/2)",
+                progress=0.10,
+                detail="Ray marching, BVH traversal, G-buffer write",
+                elapsed=time.time() - t_total
+            )
+            print("[FluidForm] (1/2) Visibility     compiling…", flush=True)
+            t1 = time.time()
+            u = self.uniforms[None]
+            self.render_visibility(
+                active_camera.pos, active_camera.target,
+                self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
+                pixel_stride, 0, self.show_references[None],
+            )
+            self._vis_gbuffer_valid = True
+            t1_elapsed = time.time() - t1
+            print(f"[FluidForm] (1/2) Visibility     ready ({t1_elapsed:.1f}s)", flush=True)
+        else:
+            print("[FluidForm] (1/2) Visibility     skipped — no picking/SSAO/overhang "
+                  "consumer (compiles on first use)", flush=True)
 
         # Step 2: RT motion-preview kernel — the sole raster tier (Reflections).
         # This is the same kernel used for the RT camera-movement preview
@@ -3809,13 +3975,9 @@ class Scene:
         t_all = time.time() - t_total
         print(f"[FluidForm] Startup ready in {t_all:.1f}s — Ray Trace kernel compiles on first toggle into RT mode.", flush=True)
 
-        self.show_loading(
-            "Ready!",
-            progress=1.0,
-            detail=(f"Visibility {t1_elapsed:.1f}s · "
-                    f"Reflections {t3_elapsed:.1f}s · Ray Trace compiles on first RT toggle"),
-            elapsed=t_all
-        )
+        detail = (f"Visibility {t1_elapsed:.1f}s · "
+                  f"Reflections {t3_elapsed:.1f}s · Ray Trace compiles on first RT toggle")
+        self.show_loading("Ready!", progress=1.0, detail=detail, elapsed=t_all)
         self.is_initialized = True
         self._rt_compiled = False
         return {"visibility_s": t1_elapsed, "standard_s": t3_elapsed}
@@ -4966,9 +5128,30 @@ class Scene:
                 break
             p_t = ro + rd * d_total
             d = 1e10
-            if use_grid == 1 and resolving == 0:
-                d = self.sample_sdf_grid(p_t)
-            if has_analytic == 1 or use_grid == 0 or resolving == 1:
+            # Issue #82 pattern, applied to the grid path: `use_grid` is a
+            # runtime field read, so Taichi builds `sample_sdf_grid` — a 256³
+            # trilinear fetch, 8 texture reads plus bounds handling — into
+            # this kernel's IR even on the scenes that never take the branch.
+            # `sdf_cache` is off by default, so that was pure dead weight:
+            # measured 2.3 s of render_raytrace_motion's 7.0 s cold compile.
+            # `_sdf_cache_pref` is a Python bool, so ti.static erases the whole
+            # thing; the inner runtime `use_grid` test stays for scenes that
+            # do opt in, where the grid can still be toggled per frame.
+            #
+            # `run_analytic` exists so the analytic block below keeps a SINGLE
+            # textual call site. Writing the two cases as separate `if/else`
+            # bodies would inline `scene_sdf_with_id_bvh` — and with it the
+            # entire primitive dispatch tree — twice, which is the exact cost
+            # #81's resolve-trip and #61's normal-stencil loops were added to
+            # remove. Same trap, one line away.
+            run_analytic = 1
+            if ti.static(self._sdf_cache_pref):
+                if use_grid == 1 and resolving == 0:
+                    d = self.sample_sdf_grid(p_t)
+                run_analytic = 0
+                if has_analytic == 1 or use_grid == 0 or resolving == 1:
+                    run_analytic = 1
+            if run_analytic == 1:
                 # LOD distance is 0.0 on the resolve trip: the id lookup wants
                 # the full-resolution SDF, matching the old `..., 0.0)` call.
                 lod_d = d_total
@@ -5075,7 +5258,7 @@ class Scene:
 
     # --- PASS 1: VISIBILITY KERNEL (Lean & Fast) ---
     @ti.kernel
-    def render_visibility(self, 
+    def render_visibility(self,
                        cam_pos: ti.types.vector(3, ti.f32), 
                        cam_target: ti.types.vector(3, ti.f32),
                        oob_mode: ti.i32,
@@ -6258,6 +6441,30 @@ class Scene:
                 cam_pos, rd, self.rt_primary_depth[i, j],
                 self.rt_accum[i, j], show_refs, with_sdf)
 
+    def _needs_visibility(self) -> bool:
+        """True when something will actually read the visibility G-buffer.
+
+        The raster image never does — render_raytrace_motion traces its own
+        primary rays. The only consumers of ``vis_id``/``vis_depth`` are:
+
+          * ``pick_object_at``       (gated on ``material_selection``)
+          * ``render_ssao``          (gated on ``ssao_enabled``)
+          * ``apply_overhang_overlay`` (gated on ``show_overhang`` + a build volume)
+
+        All three default to off, so the common case skips the pass entirely —
+        saving both a full per-frame sphere-trace and, because an uncalled
+        Taichi kernel is never traced, roughly half of tier 0's cold compile.
+
+        Deliberately permissive: it returns True whenever a consumer *could*
+        run this frame, not only when one definitely will, so the G-buffer is
+        never stale for something that reads it.
+        """
+        return bool(
+            getattr(self, 'material_selection', False)
+            or self.ssao_enabled
+            or (self.show_overhang and self.build_volume is not None)
+        )
+
     def _overlays_active(self) -> bool:
         """True when composite_overlays would draw anything.
 
@@ -6693,6 +6900,12 @@ class Scene:
         if not self.is_initialized:
             self.show_loading("Initializing Renderer...")
             self.is_initialized = True
+
+        # The G-buffer describes the previous frame's camera/scene until this
+        # frame's visibility pass (if any) refills it. Clearing here keeps
+        # pick_object_at's on-demand refill honest instead of letting it read
+        # a frame-old buffer.
+        self._vis_gbuffer_valid = False
         
         # FPS tracking
         now = _time.perf_counter()
@@ -7416,6 +7629,24 @@ class Scene:
         py = int(norm_y * self.res[1])
         px = max(0, min(px, self.res[0] - 1))
         py = max(0, min(py, self.res[1] - 1))
+
+        # render_raster only runs the visibility pass when something consumes
+        # its G-buffer (see _needs_visibility). Picking is one of those
+        # consumers, but only when material_selection was enabled — a caller
+        # reaching this method directly on a scene without it would otherwise
+        # read a G-buffer that was never written. Populate it on demand so the
+        # public API stays correct however the Scene was configured; this is
+        # a one-off cost per pick, not a per-frame one.
+        if not self._vis_gbuffer_valid:
+            self._build_bvh()
+            self._ensure_grid_clean()
+            self.sync_uniforms()
+            u = self.uniforms[None]
+            self.render_visibility(
+                self.camera.pos, self.camera.target,
+                self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
+                1, 0, self.show_references[None])
+            self._vis_gbuffer_valid = True
 
         obj_id = int(self.vis_id[px, py])
         self.picked_object_id       = obj_id

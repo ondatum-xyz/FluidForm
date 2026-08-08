@@ -162,8 +162,16 @@ The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers
 
 ```
 precompile()
-  └── Warms JIT for: render_visibility, render_shading_q0, render_shading_q1
+  ├── render_visibility()      # ONLY when _needs_visibility() — i.e. picking,
+  │                            # SSAO or the overhang overlay is on. All three
+  │                            # default off, so this is usually skipped and
+  │                            # compiles lazily on first use instead.
+  └── render_raytrace_motion() # tier 0's actual image
       Does NOT compile render_raytrace_sample (lazy, on first RT use)
+
+NOTE: the render_shading_q0/q1 kernels this block used to name no longer exist
+— the raster shading pipeline was replaced by the RT-based renderer. The rest
+of this section may carry similar drift and needs a separate pass.
 
 render()  [called each frame]
   ├── Raster mode (render_mode == 0) — see raster_quality / set_render_tier():
