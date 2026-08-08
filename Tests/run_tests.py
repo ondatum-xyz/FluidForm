@@ -291,7 +291,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue77_overlay_compile",
         "file":    "test_issue77_overlay_compile.py",
-        "desc":    "Issue #77 regression: quality-0 (\"Reflections\") kernel cold-compile cost after collapsing 4x inline scene_sdf_with_id_bvh to one call site",
+        "desc":    "Issue #77 regression: quality-0 (\"Direct\") kernel cold-compile cost after collapsing 4x inline scene_sdf_with_id_bvh to one call site",
         "timeout": 90,
     },
     {

@@ -4,11 +4,11 @@ test_render_quality_tiers.py — Unified render-quality slider (set_render_tier)
 
 The dial has two tiers, identical to render_mode:
 
-  0 = Reflections — render_raytrace_motion: single-bounce reflections +
-      glass, HDRI-only lighting, no shadow rays. This is the same kernel
-      used for the RT camera-movement preview, so tier 0 looks identical
-      whether the camera is moving or still. render_mode stays 0 (raster,
-      no compile delay).
+  0 = Direct — render_raytrace_motion: unshadowed direct lighting from the
+      scene's lights + weak (0.15) ambient IBL; glass stays
+      reflection/refraction-driven. This is the same kernel used for the RT
+      camera-movement preview, so tier 0 looks identical whether the camera
+      is moving or still. render_mode stays 0 (raster, no compile delay).
   1 = Ray Traced   — full progressive multi-bounce path tracer.
       render_mode switches to 1.
 
@@ -153,7 +153,7 @@ def _render_tier(scene: Scene, tier: int) -> np.ndarray:
             scene.render_raytrace_sample(_cp(), _ct(), i, 1, scene.rt_max_bounces)
         scene._rt_tonemap()
         return scene.pixels_accum.to_numpy().copy()
-    # Reflections tier: raster mode, writes into pixels_accum via the RT
+    # Direct tier: raster mode, writes into pixels_accum via the RT
     # motion-preview kernel.
     scene.render_raster(_cp(), _ct(), 1)
     return scene.pixels_accum.to_numpy().copy()
@@ -161,11 +161,11 @@ def _render_tier(scene: Scene, tier: int) -> np.ndarray:
 
 # ── A. set_render_tier() state machine ───────────────────────────────────────
 
-def test_default_tier_is_reflections():
-    print("\n[test_default_tier_is_reflections]")
+def test_default_tier_is_direct():
+    print("\n[test_default_tier_is_direct]")
     scene = _make_scene([Sphere(radius=4.0, center=[0, 0, 0], **_mat())])
     _assert(int(scene.render_mode[None]) == 0,
-            "render_mode defaults to 0 (raster, Reflections tier)")
+            "render_mode defaults to 0 (raster, Direct tier)")
 
 
 def test_set_render_tier_levels():
@@ -174,7 +174,7 @@ def test_set_render_tier_levels():
 
     scene.set_render_tier(0)
     _assert(int(scene.render_mode[None]) == 0,
-            "tier 0: render_mode stays 0 (raster, Reflections)")
+            "tier 0: render_mode stays 0 (raster, Direct)")
 
     scene.set_render_tier(1)
     _assert(int(scene.render_mode[None]) == 1,
@@ -184,7 +184,7 @@ def test_set_render_tier_levels():
     scene.set_render_tier(99)
     _assert(int(scene.render_mode[None]) == 1, "tier 99 clamps to 1 (Ray Trace)")
     scene.set_render_tier(-5)
-    _assert(int(scene.render_mode[None]) == 0, "tier -5 clamps to 0 (Reflections)")
+    _assert(int(scene.render_mode[None]) == 0, "tier -5 clamps to 0 (Direct)")
 
 
 # ── B. Tier 0-1 output: finite, in-range, no crashes ─────────────────────────
@@ -215,7 +215,7 @@ def test_cache_default_off_for_all_tiers():
 
     scene.set_render_tier(0)
     _assert(int(scene.use_sdf_cache[None]) == 0,
-            "tier 0 (Reflections): SDF cache defaults OFF",
+            "tier 0 (Direct): SDF cache defaults OFF",
             f"got {int(scene.use_sdf_cache[None])}")
 
     scene.set_render_tier(1)
@@ -238,7 +238,7 @@ def export_tier_comparison_pngs():
             **_mat(color=(0.6, 0.6, 0.6), roughness=0.7)),
     ]
     _set_scene(scene, objects)
-    tier_names = ["reflections", "raytraced"]
+    tier_names = ["direct", "raytraced"]
     for tier, name in enumerate(tier_names):
         pix = _render_tier(scene, tier)
         _save_png(pix, f"quality_tier_{tier}_{name}.png")
@@ -254,7 +254,7 @@ def main() -> int:
     print(f"Output directory: {OUT_DIR}")
     print("=" * 66)
 
-    test_default_tier_is_reflections()
+    test_default_tier_is_direct()
     test_set_render_tier_levels()
     test_all_tiers_render_cleanly()
     test_cache_default_off_for_all_tiers()

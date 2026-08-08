@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 test_issue77_overlay_compile.py — Issue #77 regression: the quality-0
-("Reflections") kernel's cold-compile cost.
+("Direct") kernel's cold-compile cost.
 
 Background
 ----------

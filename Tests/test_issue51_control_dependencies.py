@@ -173,7 +173,7 @@ def test_render_tab_quality_tier_hint():
     gui = FakeGui()
     render_tab.draw(gui, r, _open("render_quality"))
     _assert(any("SSAO active" in t for t in gui.texts),
-            "Reflections tier names what's active/inactive", f"texts={gui.texts}")
+            "Direct tier names what's active/inactive", f"texts={gui.texts}")
 
 
 # ── lighting_tab hints + reorder ────────────────────────────────────────────
@@ -185,14 +185,14 @@ def test_lighting_tab_ssao_tier_hint():
     gui = FakeGui()
     gui.override("SSAO Enabled", True)
     lighting_tab.draw(gui, r, _open("ssao"))
-    _assert(any("only runs in Reflections" in t for t in gui.texts),
-            "SSAO hints it's inactive outside Reflections", f"texts={gui.texts}")
+    _assert(any("only runs in Direct" in t for t in gui.texts),
+            "SSAO hints it's inactive outside Direct", f"texts={gui.texts}")
 
 
 def test_lighting_tab_god_rays_tier_and_light_type_hints():
     print("\n[test_lighting_tab_god_rays_tier_and_light_type_hints]")
     r = _make_scene()
-    r.render_mode[None] = 0  # Reflections
+    r.render_mode[None] = 0  # Direct
     r.lights[0].type = 0     # Point, not Directional
     gui = FakeGui()
     gui.override("God Rays Enabled", True)

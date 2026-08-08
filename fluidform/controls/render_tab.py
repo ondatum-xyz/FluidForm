@@ -11,7 +11,7 @@ def draw(gui, renderer, state):
     if section(gui, state, "render_quality", "Render Quality"):
         # Render Quality — single slider from the instant raster preview
         # up to the full progressive multi-bounce path tracer.
-        tier_names = ["Reflections", "Ray Traced"]
+        tier_names = ["Direct", "Ray Traced"]
         current_tier = int(r.render_mode[None])
         new_tier = gui.slider_int("Quality", current_tier, 0, 1)
         if new_tier != current_tier:
@@ -22,10 +22,14 @@ def draw(gui, renderer, state):
                 gui.text("RT: compiling on first use...")
             else:
                 gui.text(f"Samples: {r._rt_frame_count}")
-        # SSAO (Lighting tab) only runs in Reflections; God Rays (Lighting
+        # SSAO (Lighting tab) only runs in Direct; God Rays (Lighting
         # tab) only runs in Ray Traced — see SceneRenderer.render().
         if current_tier == 0:
-            hint(gui, "(SSAO active here; God Rays inactive in Reflections)")
+            hint(gui, "(SSAO active here; God Rays inactive in Direct)")
+            r.q0_light_scale = gui.slider_float(
+                "Direct Light", float(r.q0_light_scale), 0.0, 2.0)
+            r.q0_ambient_scale = gui.slider_float(
+                "Ambient", float(r.q0_ambient_scale), 0.0, 2.0)
         else:
             hint(gui, "(God Rays active here; SSAO inactive in Ray Traced)")
 

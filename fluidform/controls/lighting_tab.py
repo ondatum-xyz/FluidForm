@@ -61,9 +61,9 @@ def draw(gui, renderer, state):
         if r.ssao_enabled:
             r.ssao_radius = gui.slider_float("SSAO Radius", r.ssao_radius, 0.05, 1.0)
             r.ssao_strength = gui.slider_float("SSAO Strength", r.ssao_strength, 0.0, 1.5)
-            # SSAO only runs in Reflections — see SceneRenderer.render().
+            # SSAO only runs in Direct — see SceneRenderer.render().
             if int(r.render_mode[None]) != 0:
-                hint(gui, "(Quality is Ray Traced — SSAO only runs in Reflections)")
+                hint(gui, "(Quality is Ray Traced — SSAO only runs in Direct)")
 
     if section(gui, state, "god_rays", "God Rays", default_open=False):
         r.god_rays_enabled = gui.checkbox("God Rays Enabled", r.god_rays_enabled)
@@ -76,7 +76,7 @@ def draw(gui, renderer, state):
             # God rays only run in Ray Traced, on Light 0 when it's
             # Directional — see SceneRenderer.render().
             if int(r.render_mode[None]) != 1:
-                hint(gui, "(Quality is Reflections — God Rays only run in Ray Traced)")
+                hint(gui, "(Quality is Direct — God Rays only run in Ray Traced)")
             if r.num_lights == 0 or int(r.lights[0].type) != 1:
                 hint(gui, "(requires Light 0 = Directional — see Lights below)")
 

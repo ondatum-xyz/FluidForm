@@ -14,7 +14,7 @@ call pattern), not Ray Traced mode: this scene is all opaque metal (copper,
 stainless, aluminium), so there is no glass refraction to justify RT's
 multi-bounce path tracer, whose kernel alone took ~10 minutes to compile
 for this object count. The raster tier's own kernel (Visibility +
-single-bounce Reflections) is what precompile() actually warms and is far
+Direct) is what precompile() actually warms and is far
 cheaper, and a single render_raster() call already produces a
 full-quality, tonemapped frame (no sample-accumulation loop needed).
 
