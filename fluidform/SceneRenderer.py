@@ -1446,6 +1446,21 @@ class Scene:
         self._bvh_dirty = True
         self._bvh_topology_dirty = True
         self._scene_dirty = True
+        # Issue #82 B2: scene_sdf_with_id_bvh gates the whole candidate-list
+        # block on ti.static(self._cell_lists_pref). Taichi's kernel cache
+        # key is (func, instance_id, autodiff_mode) derived from TEMPLATE
+        # ARGUMENTS only (kernel_impl.py) — this._cell_lists_pref is a plain
+        # instance attribute, not a template arg, so flipping it here does
+        # NOT invalidate or recompile any kernel that already traced
+        # scene_sdf_with_id_bvh with the old value baked in. If render() has
+        # already run once, this flip is a silent no-op for every
+        # already-compiled kernel; it only takes effect if set before the
+        # first render/precompile() call. Same contract as used_type_ids and
+        # has_csg — see replace_objects().
+        print(f"[FluidForm] cell_lists set to {value} — this only takes effect "
+              f"if no kernel using scene_sdf_with_id_bvh has compiled yet "
+              f"(ti.static bakes it at first trace; flipping it later is a "
+              f"silent no-op on already-compiled kernels).", flush=True)
 
     @property
     def relaxed_tracing(self) -> bool:
@@ -1937,13 +1952,23 @@ class Scene:
         """Swap the scene's object list and re-upload to GPU.
 
         Cheap when the *set* of primitive types is unchanged — only obj_buffer
-        and the BVH rebuild.  If a new primitive type appears the next render
-        kernel call will recompile (used_type_ids is a ti.static frozenset).
+        and the BVH rebuild. If a new primitive type appears, that does NOT
+        by itself force a recompile: used_type_ids is a plain instance
+        attribute wrapped in ti.static(N in self.used_type_ids) at each
+        dispatch site, and Taichi's kernel cache key is derived from template
+        arguments only, not instance attributes (kernel_impl.py). So a kernel
+        that already traced with the old used_type_ids keeps that baked
+        frozenset; a primitive type added afterward will not get a dispatch
+        branch until the process starts fresh (or the kernel is re-templated
+        with used_type_ids as an explicit ti.template() arg, which it is
+        not). Same contract as cell_lists — see its setter.
         """
         new_ids, has_csg = _compute_scene_type_info(new_objects)
         if new_ids != self.used_type_ids:
             print(f"[FluidForm] used_type_ids changed {sorted(self.used_type_ids)} → "
-                  f"{sorted(new_ids)} — kernels will recompile.", flush=True)
+                  f"{sorted(new_ids)} — new types will not be renderable by "
+                  f"already-compiled kernels in this process (ti.static bakes "
+                  f"used_type_ids at first trace).", flush=True)
             self.used_type_ids = new_ids
         self.has_csg = has_csg
         self.objects = list(new_objects)
@@ -4738,55 +4763,78 @@ class Scene:
         # (use_cell_lists[None] == 0), in which case this whole block is a
         # single false branch read and falls straight through to the
         # unmodified BVH walk below.
-        if self.use_cell_lists[None] != 0:
-            dmin = self.cell_domain_min[None]
-            dmax = self.cell_domain_max[None]
-            if (p.x >= dmin.x and p.x <= dmax.x and
-                    p.y >= dmin.y and p.y <= dmax.y and
-                    p.z >= dmin.z and p.z <= dmax.z):
-                step = self.cell_step[None]
-                D = self.cell_lists_dim
-                ci = ti.min(ti.cast((p.x - dmin.x) / step.x, ti.i32), D - 1)
-                cj = ti.min(ti.cast((p.y - dmin.y) / step.y, ti.i32), D - 1)
-                ck = ti.min(ti.cast((p.z - dmin.z) / step.z, ti.i32), D - 1)
-                if self.cell_overflow[ci, cj, ck] == 0:
-                    cell_min = dmin + ti.Vector([float(ci), float(cj), float(ck)]) * step
-                    cell_max = cell_min + step
-                    # Correctness floor: any object NOT in this cell's
-                    # candidate list has no surface inside the cell, so the
-                    # true distance from p to that object's surface is at
-                    # least the distance from p to the cell's own boundary.
-                    boundary_dist = ti.min(
-                        ti.min(p.x - cell_min.x, cell_max.x - p.x),
-                        ti.min(
-                            ti.min(p.y - cell_min.y, cell_max.y - p.y),
-                            ti.min(p.z - cell_min.z, cell_max.z - p.z),
-                        ),
-                    )
-                    min_dist = boundary_dist
-                    cnt = self.cell_count[ci, cj, ck]
-                    # ti.loop_config(serialize=True) required here for the
-                    # same reason as scene_sdf_with_id (#53): this range-for
-                    # mutates the running min_dist/target_id across
-                    # iterations and becomes the outermost loop of the
-                    # compiled kernel whenever this @ti.func is called with
-                    # no other enclosing loop (object picking, tests,
-                    # ray_cast) — Taichi would otherwise auto-parallelise it
-                    # across GPU threads and race the reduction.
-                    ti.loop_config(serialize=True)
-                    for s in range(cnt):
-                        oid = self.cell_candidates[ci, cj, ck, s]
-                        obj = self.obj_buffer[oid]
-                        if show_refs or obj.is_ref == 0:
-                            d = self._eval_obj_sdf(obj, p, d_total)
-                            if d < min_dist:
-                                min_dist = d
-                                target_id = oid
-                    used_cell_path = 1
+        #
+        # Issue #82 B2: _cell_lists_pref is fixed at Scene construction (the
+        # cell_lists setter warns it cannot change a kernel already traced —
+        # see the setter below), so ti.static(self._cell_lists_pref) is a
+        # legitimate compile-time gate, unlike the runtime use_cell_lists[None]
+        # check it wraps (which still must stay, since _build_cell_lists can
+        # dynamically disable cell lists for fluid scenes, degenerate AABBs,
+        # or a missing BVH even when the pref is on). Without this outer
+        # ti.static, every one of scene_sdf_with_id_bvh's 16 call sites paid
+        # to compile this whole candidate-loop block — including its own
+        # copy of _eval_obj_sdf — even though it is dead in every scene that
+        # doesn't opt in (the large majority).
+        if ti.static(self._cell_lists_pref):
+            if self.use_cell_lists[None] != 0:
+                dmin = self.cell_domain_min[None]
+                dmax = self.cell_domain_max[None]
+                if (p.x >= dmin.x and p.x <= dmax.x and
+                        p.y >= dmin.y and p.y <= dmax.y and
+                        p.z >= dmin.z and p.z <= dmax.z):
+                    step = self.cell_step[None]
+                    D = self.cell_lists_dim
+                    ci = ti.min(ti.cast((p.x - dmin.x) / step.x, ti.i32), D - 1)
+                    cj = ti.min(ti.cast((p.y - dmin.y) / step.y, ti.i32), D - 1)
+                    ck = ti.min(ti.cast((p.z - dmin.z) / step.z, ti.i32), D - 1)
+                    if self.cell_overflow[ci, cj, ck] == 0:
+                        cell_min = dmin + ti.Vector([float(ci), float(cj), float(ck)]) * step
+                        cell_max = cell_min + step
+                        # Correctness floor: any object NOT in this cell's
+                        # candidate list has no surface inside the cell, so the
+                        # true distance from p to that object's surface is at
+                        # least the distance from p to the cell's own boundary.
+                        boundary_dist = ti.min(
+                            ti.min(p.x - cell_min.x, cell_max.x - p.x),
+                            ti.min(
+                                ti.min(p.y - cell_min.y, cell_max.y - p.y),
+                                ti.min(p.z - cell_min.z, cell_max.z - p.z),
+                            ),
+                        )
+                        min_dist = boundary_dist
+                        cnt = self.cell_count[ci, cj, ck]
+                        # ti.loop_config(serialize=True) required here for the
+                        # same reason as scene_sdf_with_id (#53): this range-for
+                        # mutates the running min_dist/target_id across
+                        # iterations and becomes the outermost loop of the
+                        # compiled kernel whenever this @ti.func is called with
+                        # no other enclosing loop (object picking, tests,
+                        # ray_cast) — Taichi would otherwise auto-parallelise it
+                        # across GPU threads and race the reduction.
+                        ti.loop_config(serialize=True)
+                        for s in range(cnt):
+                            oid = self.cell_candidates[ci, cj, ck, s]
+                            obj = self.obj_buffer[oid]
+                            if show_refs or obj.is_ref == 0:
+                                d = self._eval_obj_sdf(obj, p, d_total)
+                                if d < min_dist:
+                                    min_dist = d
+                                    target_id = oid
+                        used_cell_path = 1
 
         if used_cell_path != 0:
             pass
-        elif self.num_bvh_nodes == 0:
+        elif ti.static(self.num_bvh_nodes == 0):
+            # Issue #82 B1: num_bvh_nodes is a baked Python int, so this
+            # condition was already a compile-time constant — but without
+            # ti.static, Taichi's build_If still traces BOTH branches into
+            # the frontend IR (see ast_transformer.py build_If: only a
+            # literal ti.static(...) wrapper makes a branch compile-time).
+            # That meant every one of scene_sdf_with_id_bvh's 16 call sites
+            # was paying to compile a full second copy of _eval_obj_sdf
+            # (linear-scan fallback) that can never execute once a BVH
+            # exists. ti.static here drops that dead copy from the IR
+            # entirely in the (default) BVH-present case.
             min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total)
         else:
             # Fixed-size stack (depth 16 handles up to 2^15 objects; max_objects=128 needs ~7)
