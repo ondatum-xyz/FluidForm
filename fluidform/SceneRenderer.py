@@ -938,6 +938,14 @@ class Scene:
         #   little real time. Whole tiles converging together let entire warps
         #   exit early.
         self.rt_m2           = ti.Vector.field(3, dtype=ti.f32, shape=res)
+        # Primary-ray hit distance written by render_raytrace_motion, read by
+        # composite_overlays (issue #81). The build-volume/slice overlay used
+        # to be composited inside the motion kernel, which pulled a full copy
+        # of render_overlays — and with it a third copy of the BVH walk — into
+        # the tier-0 kernel's IR (13.4 s of a 25.2 s cold compile). Running it
+        # as a separate pass over rt_accum needs only the depth the motion
+        # kernel already computed, so the overlay is pixel-identical.
+        self.rt_primary_depth = ti.field(dtype=ti.f32, shape=res)
         self.rt_tile         = 8  # NxN block size for tile-aggregated convergence
         self._rt_tile_res    = ((res[0] + self.rt_tile - 1) // self.rt_tile,
                                  (res[1] + self.rt_tile - 1) // self.rt_tile)
@@ -3697,6 +3705,9 @@ class Scene:
             self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
             pixel_stride, 0, self.show_references[None])
         self.render_raytrace_motion(cam_pos, cam_target, pixel_stride)
+        if self._overlays_active():
+            self.composite_overlays(cam_pos, cam_target, pixel_stride,
+                                    self._overlay_needs_sdf())
         self._rt_tonemap()
 
     @property
@@ -3754,6 +3765,14 @@ class Scene:
         print("[FluidForm] (2/2) Reflections    compiling…", flush=True)
         t3 = time.time()
         self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride)
+        # Issue #81: the overlay composite is its own kernel now. Warm the
+        # instance this scene will actually dispatch (cheap — it only marches
+        # the bbox/floor/slice SDFs, no scene geometry) so a build-volume
+        # scene doesn't trade the old inline cost for a first-frame hitch.
+        # Scenes without a build volume compile nothing here.
+        if self._overlays_active():
+            self.composite_overlays(active_camera.pos, active_camera.target,
+                                    pixel_stride, self._overlay_needs_sdf())
         self._rt_tonemap()
         t3_elapsed = time.time() - t3
         print(f"[FluidForm] (2/2) Reflections    ready ({t3_elapsed:.1f}s)", flush=True)
@@ -4878,22 +4897,52 @@ class Scene:
         hit_id      = -1
         last_obj_id = -1
         d_hit       = 0.0
-        for step in range(128):
+        # Issue #81: 0 while marching, 1 for the single extra trip that
+        # resolves the object id after a grid-only hit.  That resolve used to
+        # be a second, separately-written `scene_sdf_with_id_bvh` call after
+        # the hit test — and Taichi inlines a @ti.func at every *textual* call
+        # site, so it put a second full copy of the BVH walk (plus its linear
+        # `scene_sdf_with_id` fallback, plus the whole primitive dispatch tree)
+        # into every kernel reaching this function.  Measured on the minimal
+        # scene: 9.8 s of render_raytrace_motion's 25.2 s cold compile, and
+        # 5.2 s of render_visibility's 8.7 s.  Re-entering the loop body in a
+        # resolve state reuses the one call site below; the arithmetic is
+        # unchanged.  Same fix as #77 (render_overlays) and #61 (normals).
+        # Loop trips are 128 + 1 so a hit on the final march step still gets
+        # its resolve trip.
+        resolving   = 0
+        for step in range(129):
+            # The 129th trip exists only to resolve an id; marching still gets
+            # exactly the documented 128 steps, so ray hit/miss is unchanged.
+            if resolving == 0 and step == 128:
+                break
             p_t = ro + rd * d_total
             d = 1e10
-            if use_grid == 1:
+            if use_grid == 1 and resolving == 0:
                 d = self.sample_sdf_grid(p_t)
-            if has_analytic == 1 or use_grid == 0:
-                d_a, obj_a = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
-                if d_a < d:
+            if has_analytic == 1 or use_grid == 0 or resolving == 1:
+                # LOD distance is 0.0 on the resolve trip: the id lookup wants
+                # the full-resolution SDF, matching the old `..., 0.0)` call.
+                lod_d = d_total
+                if resolving == 1:
+                    lod_d = 0.0
+                d_a, obj_a = self.scene_sdf_with_id_bvh(p_t, show_refs, lod_d)
+                if resolving == 1:
+                    hit_id = obj_a
+                elif d_a < d:
                     d = d_a
                     last_obj_id = obj_a
+            if resolving == 1:
+                break
             d = self.apply_slicing(d, p_t)
             if ti.abs(d) < 0.001:
                 hit_id = last_obj_id
                 d_hit  = d
                 if hit_id == -1:
-                    _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
+                    # Grid-only hit — resolve the id from the same p_t on the
+                    # next trip instead of calling the SDF a second time here.
+                    resolving = 1
+                    continue
                 break
             d_total += ti.max(ti.abs(d), 0.001)
             if d_total > 5000.0:
@@ -5045,6 +5094,10 @@ class Scene:
                 prev_step = 0.0  # advance actually made from that point
                 prev_base = 0.0  # advance plain (unrelaxed) tracing would have made
                 steps_taken = 0
+                # Issue #81: this loop deliberately keeps its own separate
+                # `scene_sdf_with_id_bvh` id-recovery call below (does NOT use
+                # the single-call-site "resolve trip" pattern applied to
+                # _trace_primary_hit) — see the comment on that call for why.
                 if t_enter <= t_exit:
                     for step in range(max_steps):
                         steps_taken += 1
@@ -5142,6 +5195,29 @@ class Scene:
                                 # rather than re-traversing the BVH. Falls back to a
                                 # one-shot BVH query when the hit came from the grid
                                 # (no analytic obj_id was captured this step).
+                                #
+                                # Issue #81: unlike _trace_primary_hit, this
+                                # fallback stays a second textual call site
+                                # rather than a re-entrant "resolve trip"
+                                # through the loop body. Folding it into the
+                                # loop (as tried first) left every ordinary
+                                # marching step carrying the resolve-trip's
+                                # extra branches/live variables, and this
+                                # loop's LOD/relaxation state (omega, prev_d,
+                                # prev_step, prev_base, csg_risky) is heavy
+                                # enough that the added register pressure
+                                # showed up as a measured 2-3x slowdown under
+                                # GPU memory pressure (Tests/test_sphere_tracer_lod.py's
+                                # G5 benchmark, reproducible only after many
+                                # prior Scene() instances in one process) even
+                                # though per-pixel step counts were identical
+                                # before/after. _trace_primary_hit's loop has
+                                # no such state and shows no such cost, so it
+                                # keeps the resolve-trip form. The one-shot
+                                # query here only ever fires on a genuine
+                                # grid-only hit (rare — most scenes are either
+                                # all-analytic or all-grid), so paying for a
+                                # second call site is the safer trade.
                                 hit_id = last_obj_id
                                 if hit_id == -1:
                                     _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
@@ -5228,7 +5304,22 @@ class Scene:
 
     # --- Helper: Render Overlays (Extracted to keep kernel clean) ---
     @ti.func
-    def render_overlays(self, ro, rd, t_scene, bg_col, show_refs):
+    def render_overlays(self, ro, rd, t_scene, bg_col, show_refs,
+                        with_sdf: ti.template()):
+        """Build-volume bbox/floor + slice-plane overlay for one ray.
+
+        ``with_sdf`` is a compile-time (``ti.template``) switch, not a runtime
+        flag — issue #81. The slice "SDF contour" visual (``visuals & 2``) is
+        the only part of this function that touches scene geometry, and its
+        one ``scene_sdf_with_id_bvh`` call site drags a full BVH walk plus the
+        linear ``scene_sdf_with_id`` fallback plus the primitive dispatch tree
+        into the caller's IR. Almost no scene has that visual enabled, yet
+        every scene paid for compiling it. Passing ``False`` compiles the
+        overlay without that block; the caller is responsible for passing
+        ``True`` only when some slice actually has the bit set (see
+        ``_overlay_needs_sdf``), which makes the two specialisations
+        behaviourally identical in the cases each is used for.
+        """
         u           = self.uniforms[None]
         show_bbox   = u.show_bbox
         show_floor  = u.show_floor
@@ -5319,76 +5410,86 @@ class Scene:
                                 else:
                                     col = ti.math.mix(c_mid, c_high, t_val - 1.0)
                                 alpha = 0.8
-                        if rendered_field == 0 and (self.slices[slice_hit_idx].visuals & 2) != 0:
-                            # Issue #26: ring-thresholding sdf_val*density against
-                            # integer multiples of 1/density treats sdf_val as an
-                            # exact Euclidean distance (|grad|==1 everywhere). Many
-                            # scene SDFs aren't exact away from their own surface --
-                            # TPMS infills (Gyroid etc.) approximate distance from a
-                            # raw trig field, and min()-based unions have a
-                            # discontinuous *gradient* (value stays continuous)
-                            # wherever the nearest object switches. Both effects
-                            # inflate |grad sdf| near thin/high-curvature features,
-                            # so a fixed density crams many rings into a tiny
-                            # world-space span there -- the jagged, irregularly
-                            # spaced contours reported in #26. Dividing by the
-                            # local gradient magnitude re-normalizes sdf_val to an
-                            # approximate true distance before ring-thresholding,
-                            # so ring spacing tracks world-space distance instead
-                            # of raw (feature-dependent) SDF units.
-                            #
-                            # Issue #77: the centre sample and the three
-                            # forward-difference samples are gathered by a
-                            # 4-trip runtime loop rather than four separate
-                            # calls.  Taichi inlines a @ti.func at every
-                            # *textual* call site, so four calls put four
-                            # copies of scene_sdf_with_id_bvh -- each one a
-                            # full BVH walk wrapping three evaluate_primitive
-                            # dispatches -- into every kernel that reaches
-                            # render_overlays.  Measured on a 1-sphere scene
-                            # (arch=ti.metal, offline_cache=False), that made
-                            # this block 33 s of render_raytrace_motion's
-                            # 44 s cold compile.  One call site inside a loop
-                            # is one copy; the arithmetic is unchanged.
-                            h = 0.001
-                            sdf_val = 0.0
-                            gx = 0.0
-                            gy = 0.0
-                            gz = 0.0
-                            # serialize=True for the same reason as
-                            # scene_sdf_with_id (#53): this loop carries
-                            # sdf_val/gx/gy/gz across iterations, and Taichi
-                            # parallelises a range-for that ends up outermost.
-                            # render_overlays is always called from inside a
-                            # per-pixel loop today, but the guard costs
-                            # nothing and keeps that from being load-bearing.
-                            ti.loop_config(serialize=True)
-                            for g_k in range(4):
-                                off = ti.Vector([0.0, 0.0, 0.0])
-                                if g_k == 1:
-                                    off = ti.Vector([h, 0.0, 0.0])
-                                elif g_k == 2:
-                                    off = ti.Vector([0.0, h, 0.0])
-                                elif g_k == 3:
-                                    off = ti.Vector([0.0, 0.0, h])
-                                d_g, _ = self.scene_sdf_with_id_bvh(p + off, show_refs, 0.0)
-                                if g_k == 0:
-                                    sdf_val = d_g
-                                elif g_k == 1:
-                                    gx = d_g
-                                elif g_k == 2:
-                                    gy = d_g
-                                else:
-                                    gz = d_g
-                            grad_mag = ti.Vector([gx - sdf_val, gy - sdf_val, gz - sdf_val]).norm() / h
-                            true_dist = sdf_val / ti.max(grad_mag, 0.25)
-                            dist = true_dist * slice_sdf_density
-                            line_dist = ti.abs(dist - ti.floor(dist + 0.5))
-                            is_line = 1.0 - ti.math.smoothstep(0.0, 0.1, line_dist)
-                            base_col = slice_color_in if sdf_val < 0 else slice_color_out
-                            col = ti.math.mix(base_col, ti.Vector([1.0, 1.0, 1.0]), is_line)
-                            alpha = 1.0
-                        else:
+                        # Issue #81: `took_sdf` replaces what used to be the
+                        # if/else pairing below, so the expensive branch can be
+                        # dropped from the IR entirely by `with_sdf` while the
+                        # fallback still fires in exactly the same cases (every
+                        # case the SDF branch does not handle — including
+                        # rendered_field == 1, which has always fallen through
+                        # to the flat blue).
+                        took_sdf = 0
+                        if ti.static(with_sdf):
+                            if rendered_field == 0 and (self.slices[slice_hit_idx].visuals & 2) != 0:
+                                # Issue #26: ring-thresholding sdf_val*density against
+                                # integer multiples of 1/density treats sdf_val as an
+                                # exact Euclidean distance (|grad|==1 everywhere). Many
+                                # scene SDFs aren't exact away from their own surface --
+                                # TPMS infills (Gyroid etc.) approximate distance from a
+                                # raw trig field, and min()-based unions have a
+                                # discontinuous *gradient* (value stays continuous)
+                                # wherever the nearest object switches. Both effects
+                                # inflate |grad sdf| near thin/high-curvature features,
+                                # so a fixed density crams many rings into a tiny
+                                # world-space span there -- the jagged, irregularly
+                                # spaced contours reported in #26. Dividing by the
+                                # local gradient magnitude re-normalizes sdf_val to an
+                                # approximate true distance before ring-thresholding,
+                                # so ring spacing tracks world-space distance instead
+                                # of raw (feature-dependent) SDF units.
+                                #
+                                # Issue #77: the centre sample and the three
+                                # forward-difference samples are gathered by a
+                                # 4-trip runtime loop rather than four separate
+                                # calls.  Taichi inlines a @ti.func at every
+                                # *textual* call site, so four calls put four
+                                # copies of scene_sdf_with_id_bvh -- each one a
+                                # full BVH walk wrapping three evaluate_primitive
+                                # dispatches -- into every kernel that reaches
+                                # render_overlays.  Measured on a 1-sphere scene
+                                # (arch=ti.metal, offline_cache=False), that made
+                                # this block 33 s of render_raytrace_motion's
+                                # 44 s cold compile.  One call site inside a loop
+                                # is one copy; the arithmetic is unchanged.
+                                h = 0.001
+                                sdf_val = 0.0
+                                gx = 0.0
+                                gy = 0.0
+                                gz = 0.0
+                                # serialize=True for the same reason as
+                                # scene_sdf_with_id (#53): this loop carries
+                                # sdf_val/gx/gy/gz across iterations, and Taichi
+                                # parallelises a range-for that ends up outermost.
+                                # render_overlays is always called from inside a
+                                # per-pixel loop today, but the guard costs
+                                # nothing and keeps that from being load-bearing.
+                                ti.loop_config(serialize=True)
+                                for g_k in range(4):
+                                    off = ti.Vector([0.0, 0.0, 0.0])
+                                    if g_k == 1:
+                                        off = ti.Vector([h, 0.0, 0.0])
+                                    elif g_k == 2:
+                                        off = ti.Vector([0.0, h, 0.0])
+                                    elif g_k == 3:
+                                        off = ti.Vector([0.0, 0.0, h])
+                                    d_g, _ = self.scene_sdf_with_id_bvh(p + off, show_refs, 0.0)
+                                    if g_k == 0:
+                                        sdf_val = d_g
+                                    elif g_k == 1:
+                                        gx = d_g
+                                    elif g_k == 2:
+                                        gy = d_g
+                                    else:
+                                        gz = d_g
+                                grad_mag = ti.Vector([gx - sdf_val, gy - sdf_val, gz - sdf_val]).norm() / h
+                                true_dist = sdf_val / ti.max(grad_mag, 0.25)
+                                dist = true_dist * slice_sdf_density
+                                line_dist = ti.abs(dist - ti.floor(dist + 0.5))
+                                is_line = 1.0 - ti.math.smoothstep(0.0, 0.1, line_dist)
+                                base_col = slice_color_in if sdf_val < 0 else slice_color_out
+                                col = ti.math.mix(base_col, ti.Vector([1.0, 1.0, 1.0]), is_line)
+                                alpha = 1.0
+                                took_sdf = 1
+                        if took_sdf == 0:
                             col = ti.Vector([0.1, 0.5, 0.9])
                             alpha = 0.2
                     elif d_bbox < d_floor:
@@ -5906,7 +6007,10 @@ class Scene:
             # pixel that resolves to an object, regardless of which is
             # actually closer.
             if has_bv and (show_bbox or show_floor) and primary_hit_id != -1:
-                path_color = self.render_overlays(ro0, rd0, d_total0, path_color, show_refs)
+                # with_sdf=True: the path tracer keeps the full overlay inline
+                # (issue #81 only moved the tier-0 raster path out), so slice
+                # SDF-contour shading stays available in Ray Trace mode.
+                path_color = self.render_overlays(ro0, rd0, d_total0, path_color, show_refs, True)
 
             # Write sample contribution to accumulation buffers.
             # Welford online variance: track M2 = Σ(x - mean_prev)(x - mean_new)
@@ -5953,8 +6057,6 @@ class Scene:
         has_bv    = u.has_bv
         bv_center = u.bv_center
         bv_bounds = u.bv_bounds
-        show_bbox  = u.show_bbox
-        show_floor = u.show_floor
 
         has_analytic = self.has_analytic_layer[None]
         use_grid     = self.use_sdf_cache[None]
@@ -6049,15 +6151,89 @@ class Scene:
                     kD   = ti.Vector([1.0, 1.0, 1.0]) - F_d
                     color += ibl_diff * mat.color * kD + ibl_spec * F_d * 0.25
 
-            # Build-volume bbox/floor + slice-plane overlay — composited the
-            # same way render_shading_q0 used to (see render_overlays).
-            if has_bv and (show_bbox or show_floor):
-                color = self.render_overlays(ro, rd, d_total, color, show_refs)
-
             # Single-sample write — overwrite, do not accumulate.
             self.rt_accum[i, j]        = color
             self.rt_sample_count[i, j] = 1
             self.rt_m2[i, j]           = ti.Vector([0.0, 0.0, 0.0])
+            # Build-volume bbox/floor + slice-plane overlay is composited by
+            # composite_overlays() as a separate pass (issue #81) — stash the
+            # primary hit distance it needs for the occlusion test. Inlining
+            # render_overlays here cost 13.4 s of this kernel's cold compile.
+            self.rt_primary_depth[i, j] = d_total
+
+    @ti.kernel
+    def composite_overlays(self,
+                           cam_pos:    ti.types.vector(3, ti.f32),
+                           cam_target: ti.types.vector(3, ti.f32),
+                           stride:     ti.i32,
+                           with_sdf:   ti.template()):
+        """Composite the build-volume bbox/floor + slice overlay onto rt_accum.
+
+        Issue #81: this used to run inline at the end of
+        ``render_raytrace_motion``.  Taichi inlines a ``@ti.func`` at every
+        textual call site, so that put a whole copy of ``render_overlays`` —
+        including its ``scene_sdf_with_id_bvh`` call for the slice SDF-contour
+        shading, i.e. a full BVH walk plus the linear ``scene_sdf_with_id``
+        fallback plus the primitive dispatch tree — into the tier-0 kernel.
+        Measured on the minimal scene, that was 13.4 s of a 25.2 s cold
+        compile, paid by every user on first launch whether or not their scene
+        has a build volume at all.
+
+        As a separate pass the cost is paid only when there is something to
+        draw (``_overlays_active`` gates the dispatch) and only on the first
+        frame that draws it.  The result is pixel-identical: the overlay ray
+        is rebuilt with the same ``_primary_ray_dir`` the motion kernel used
+        (the motion kernel deliberately does not jitter — see its docstring),
+        and the occlusion depth is the same ``d_total`` the motion kernel
+        stashed in ``rt_primary_depth``.
+
+        Note this runs *before* ``_rt_tonemap`` / ``_rt_fill_blocks``, matching
+        where the inline composite sat in the pipeline.
+
+        ``with_sdf`` is a ``ti.template`` so Taichi compiles a separate,
+        much cheaper instance for the overwhelmingly common case of no slice
+        having SDF-contour shading enabled — see ``render_overlays``. The
+        expensive instance is only ever compiled if a user turns that visual
+        on, and then only once.
+
+        The full path tracer (``render_raytrace_sample``) keeps its inline
+        call: it composites per-sample with sub-pixel jitter, so its overlay
+        edges are anti-aliased by accumulation and a single unjittered post
+        pass would not reproduce them.
+        """
+        show_refs = self.show_references[None]
+        for i, j in self.rt_accum:
+            if (i % stride != 0) or (j % stride != 0):
+                continue
+            rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
+            self.rt_accum[i, j] = self.render_overlays(
+                cam_pos, rd, self.rt_primary_depth[i, j],
+                self.rt_accum[i, j], show_refs, with_sdf)
+
+    def _overlays_active(self) -> bool:
+        """True when composite_overlays would draw anything.
+
+        Mirrors the ``has_bv and (show_bbox or show_floor)`` gate that used to
+        sit inside render_raytrace_motion, so gating the dispatch on it is
+        behaviour-preserving. Slice visuals are drawn by render_overlays too,
+        but only ever reached under that same build-volume condition, so this
+        is not a new restriction.
+        """
+        u = self.uniforms[None]
+        return bool(u.has_bv) and bool(u.show_bbox or u.show_floor)
+
+    def _overlay_needs_sdf(self) -> bool:
+        """True when some active slice has the SDF-contour visual (bit 1) set.
+
+        Selects which ``composite_overlays`` template instance to dispatch.
+        Reading six slice structs per frame is the same order of cost the
+        slicing controls tab already pays; it only happens on frames where
+        ``_overlays_active()`` is already True.
+        """
+        for i in range(self.num_slices):
+            if int(self.slices[i].state) != 0 and (int(self.slices[i].visuals) & 2) != 0:
+                return True
+        return False
 
     @ti.kernel
     def render_ssao(self,
