@@ -26,7 +26,7 @@ Usage
 
 Time budgets (configurable via env-vars or CLI)
 -----------------------------------------------
-    FLUIDFORM_BUDGET_COLD_S   — cold compile budget per kernel (default 60 s)
+    FLUIDFORM_BUDGET_COLD_S   — cold compile budget per kernel (default 15 s)
     FLUIDFORM_BUDGET_WARM_S   — warm compile budget per kernel (default  1 s)
     FLUIDFORM_BUDGET_TOTAL_S  — total first-frame budget (default 10 s)
 """
@@ -49,7 +49,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT))
 
 # ── Budgets ────────────────────────────────────────────────────────────────────
-BUDGET_COLD_S  = float(os.environ.get("FLUIDFORM_BUDGET_COLD_S",  "60"))
+# Issue #82: was 60 s, which stopped being a meaningful guard once B1/B2
+# dropped the visibility kernel's cold compile to ~4 s — a 15x-loose budget
+# can't catch a regression. 15 s keeps ~4x headroom for slower/loaded machines
+# while still failing on a real blow-up. Override via the env-var if CI needs
+# more slack.
+BUDGET_COLD_S  = float(os.environ.get("FLUIDFORM_BUDGET_COLD_S",  "15"))
 BUDGET_WARM_S  = float(os.environ.get("FLUIDFORM_BUDGET_WARM_S",   "1"))
 BUDGET_TOTAL_S = float(os.environ.get("FLUIDFORM_BUDGET_TOTAL_S", "10"))
 
