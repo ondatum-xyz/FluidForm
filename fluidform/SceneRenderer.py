@@ -6246,6 +6246,18 @@ class Scene:
                 # background/environment along the current ray direction.
                 path_color += throughput * self.get_background(ro, rd, bg_color)
 
+            # PointCloudField volumetric visualization (issue #85): composited
+            # over the primary ray only (ro0/rd0, captured before bounces),
+            # bounded to the field's own AABB and clipped at the primary hit
+            # so it never paints in front of geometry closer than the field.
+            # `ti.static(self.has_field)` erases this whole block at compile
+            # time for scenes with no field, so it costs nothing there.
+            if ti.static(self.has_field):
+                if self.show_field_volumetric[None]:
+                    field_t_max = d_total0 if primary_hit_id != -1 else 1e10
+                    f_col, f_alpha = self.render_field_volume(ro0, rd0, field_t_max)
+                    path_color = path_color * (1.0 - f_alpha) + f_col
+
             # Build-volume bbox/floor overlay in front of a hit object.
             # get_background() already composites bbox/floor when the primary
             # ray escapes the scene (primary_hit_id == -1), so only handle the
@@ -6447,6 +6459,16 @@ class Scene:
                             F_d  = self.fresnel_schlick(n_dot_v, F0_d)
                             kD   = ti.Vector([1.0, 1.0, 1.0]) - F_d
                             color += ibl_diff * mat.color * kD * 0.15 * q0_ambient_scale
+
+            # PointCloudField volumetric visualization (issue #85) — same
+            # treatment as render_raytrace_sample's primary-ray composite,
+            # just against this kernel's single (non-bounced) ray. Erased at
+            # compile time for scenes with no field.
+            if ti.static(self.has_field):
+                if self.show_field_volumetric[None]:
+                    field_t_max = d_total if hit_id != -1 else 1e10
+                    f_col, f_alpha = self.render_field_volume(ro, rd, field_t_max)
+                    color = color * (1.0 - f_alpha) + f_col
 
             # Single-sample write — overwrite, do not accumulate.
             self.rt_accum[i, j]        = color
