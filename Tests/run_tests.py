@@ -312,6 +312,13 @@ SUITES: list[dict] = [
         "desc":    "Material editor / f32-epsilon fix: _f32_eq correctness, controls-window Material tab presence and ordering",
         "timeout": 30,
     },
+    {
+        "name":    "issue86_mesh_import_sdf",
+        "file":    "test_issue86_mesh_import_sdf.py",
+        "desc":    "Issue #86 regression: .stl/.3mf import SDF sign, conservative out-of-band fill, GPU-vs-CPU backend agreement",
+        "timeout": 120,
+        "runner":  "pytest",
+    },
 ]
 
 # ---------------------------------------------------------------------------
