@@ -80,9 +80,29 @@ class PointCloud(GeometryObject):
 
     @ti.func
     def SDF(self, p):
-        min_dist = 1e10
+        # A plain running ti.min (or GeometryObject.smooth_union applied
+        # iteratively, one point at a time) is not just non-smooth at the
+        # Voronoi ridges between points -- it's *order-dependent*: pairwise
+        # smin(smin(smin(d1,d2),d3),d4)... isn't the same surface as a true
+        # N-way smooth minimum, and get_normal_forward_diff estimates
+        # normals from a fixed-epsilon finite difference of whatever this
+        # returns. Empirically (issue #85 follow-up), that produced flat,
+        # unshaded-looking spheres for points that even *looked* isolated
+        # on screen -- with this distribution's center-biased point density,
+        # most points are still near several others in actual 3D depth, so
+        # the running-min accumulator kept hitting fresh non-smooth
+        # transitions as the loop progressed through them.
+        #
+        # exponential smooth-min (LogSumExp) is a true, order-independent
+        # N-ary smooth minimum -- every point's distance contributes to one
+        # symmetric sum, not a left-to-right chain -- so it doesn't have
+        # that failure mode regardless of point count or density. k is
+        # scaled off radius so the blend stays proportional whatever radius
+        # a caller picks.
+        k = self.radius * 0.5
+        sum_exp = 0.0
         for i in range(self.current_count[None]):
             dist = (p - self.points[i]).norm() - self.radius
-            min_dist = ti.min(min_dist, dist)
-        return min_dist
+            sum_exp += ti.exp(-dist / k)
+        return -k * ti.log(sum_exp)
 
