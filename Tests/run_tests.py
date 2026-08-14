@@ -5,6 +5,18 @@ run_tests.py — CLI test runner for the FluidForm renderer test suite.
 Executes each test module in its own subprocess so Taichi is initialised
 fresh per suite (avoids arch/cache conflicts between modules).
 
+This isolation isn't just convenience: it's the only reliable way to run the
+full suite. Taichi 1.7.4 has no field-destruction API, so every `Scene()`
+built in a process leaves its GPU allocations live until the process exits;
+run enough of them in one process (i.e. `pytest Tests/` invoked directly
+across multiple Taichi-touching modules) and it eventually segfaults inside
+a kernel launch (issue #83). `pytest-forked` was tried as a fix and made
+things worse -- os.fork() after a Metal GPU context is initialised
+deadlocks silently instead. This script's subprocess-per-suite model (real
+processes via `subprocess.run`, not fork) is the correct full-suite entry
+point; `Tests/conftest.py` warns if a plain `pytest` invocation spans
+multiple Taichi-touching modules, but can't prevent the crash.
+
 Usage
 -----
     # Run all suites
