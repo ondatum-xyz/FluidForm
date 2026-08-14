@@ -4,7 +4,7 @@ import numpy as np
 from fluidform.PointCloud import PointCloud
 from fluidform.SceneRenderer import Scene, BuildVolume
 
-def generate_galaxy(n_points=100000, arms=5, radius=40.0):
+def generate_galaxy(n_points=10000, arms=5, radius=40.0):
     """
     Generates a spiral galaxy point cloud using NumPy.
     """
@@ -66,7 +66,7 @@ def generate_galaxy(n_points=100000, arms=5, radius=40.0):
 # predates issue #85, when PointCloud wasn't wired into the GPU dispatch
 # tables at all and silently rendered nothing regardless of point count.
 # Capped here for interactive framerates; raise it if you don't mind a slideshow.
-max_pts = 400
+max_pts = 500
 # Default radius (0.1) reads as near-invisible dust across this galaxy's
 # ~45-unit spread; sized up so 400 points still read as a cloud, not dots.
 pc = PointCloud(max_points=max_pts, theme_color=(1.0, 0.9, 0.75), radius=1.5)
