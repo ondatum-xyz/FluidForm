@@ -369,8 +369,34 @@ SCENES: List[SceneSpec] = [
     SceneSpec("mod_tile",            _mod_tile),
 
     # Non-bakeable
+    # Framed on the bunny's own centre, not the origin. The mesh sits at
+    # x -23..84, y -42..46, z 5..113 -- centre ~(30, 2, 59) -- so the previous
+    # cam_pos=(0,0,-2.5) / target=(0,0,0) put the camera 2.5 units off a
+    # 108-unit model and filled the frame with one flat surface patch. That
+    # made the reference image unreadable by a human: under issue #86 the
+    # bunny's surface was perforated with holes, and the close-up looked
+    # like a flat orange field both before and after the fix. The old
+    # framing still *detected* #86 (MAE 0.066 vs tol 0.030 -- it was the one
+    # failure in the suite); what it could not do was let anyone eyeball a
+    # failure and judge whether the new render was better or worse, which is
+    # exactly the call you have to make when deciding whether to regenerate.
+    #
+    # Note the tradeoff: the wider view is mostly background, and background
+    # pixels are identical either way, so the same #86 breakage now scores
+    # MAE 0.043 rather than 0.066. Still comfortably over tolerance, but the
+    # margin is smaller -- this reframe buys legibility, not sensitivity.
+    # Don't loosen _TOL_MESH_MAE without re-checking that number.
+    #
+    # Distance is set from the ray construction in render_visibility:
+    # `rd = uv.x*right + uv.y*up + 1.5*fwd` with uv spanning +/-0.5 gives a
+    # half-angle of atan(0.5/1.5), so an object of half-extent R needs a
+    # camera distance of at least 3R to fit. 215 against the bunny's ~88
+    # bounding-sphere radius fills the frame without clipping the silhouette.
+    # The view is side-on (world up is +Y, the bunny's own up axis is Z, so
+    # it reads lying on its side -- legibility is the goal here, not pose).
     SceneSpec("mesh_bunny", _mesh_bunny,
-              cam_pos=(0.0, 0.0, -2.5),
+              cam_pos=(-184.7, 36.9, 59.2),
+              cam_target=(30.3, 1.9, 59.2),
               tol_mae=_TOL_MESH_MAE,  tol_max=_TOL_MESH_MAX),
     SceneSpec("fluid_cube", _fluid_cube,
               cam_pos=(0.0, 0.0, -20.0),
