@@ -56,10 +56,31 @@ def generate_galaxy(n_points=100000, arms=5, radius=40.0):
 
 # --- Setup ---
 # 1. Create PointCloud Object
-max_pts = 100000
-pc = PointCloud(max_points=max_pts)
+#
+# PointCloud.SDF (fluidform/PointCloud.py) is a per-point linear scan with no
+# spatial acceleration structure (unlike FluidSystem, which buckets particles
+# into a SpatialHash so its metaball SDF only checks nearby ones) -- every ray
+# march step queries the distance to *every* point. Measured on this machine:
+# ~5.7 fps at 500 points / 640x360, ~0.1 fps at 20,000. The 100,000-point
+# galaxy this example used to ask for was never actually reachable -- it also
+# predates issue #85, when PointCloud wasn't wired into the GPU dispatch
+# tables at all and silently rendered nothing regardless of point count.
+# Capped here for interactive framerates; raise it if you don't mind a slideshow.
+max_pts = 400
+# Default radius (0.1) reads as near-invisible dust across this galaxy's
+# ~45-unit spread; sized up so 400 points still read as a cloud, not dots.
+pc = PointCloud(max_points=max_pts, theme_color=(1.0, 0.9, 0.75), radius=1.5)
 
 # 2. Generate Data
+#
+# generate_galaxy's per-point color gradient (warm center -> blue edge) is
+# computed and uploaded below, but the SDF-based renderer has no per-point
+# color path -- type_id=33 dispatch (see SceneRenderer._is_grid_backed) shades
+# the whole object from its single `material.color` (set via theme_color
+# above), the same as every other primitive. `cols` only feeds the colors
+# field GGUI's direct particle-draw path would use, which this project's
+# RT/raster pipeline never calls for PointCloud. Kept anyway since load_from_numpy
+# accepts it for free and a per-point color path may exist someday.
 print(f"Generating Galaxy with {max_pts} points...")
 pts, cols = generate_galaxy(n_points=max_pts, radius=45.0)
 pc.load_from_numpy(pts, cols)
