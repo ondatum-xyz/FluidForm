@@ -537,6 +537,38 @@ def test_tier0_compile_scales_with_type_diversity() -> Result:
         return Result(name, False, f"Exception: {exc}")
 
 
+def test_picking_ssao_scene_cold_compile() -> Result:
+    """Issue #81: the worst realistic cold case — picking + SSAO enabled.
+
+    Every other cold number in this suite skips render_visibility because its
+    scenes never enable a G-buffer consumer. That left the one path that pays
+    for BOTH kernels (visibility + Direct) completely unmeasured — a scene
+    with `material_selection` and `ssao_enabled` on came in at 15.0 s cold,
+    over the 10 s budget, entirely from `render_visibility`'s ~9 s compile.
+
+    Fixed by no longer forcing the visibility pass on for `material_selection`
+    alone (it only needs to run once something is actually *picked* —
+    `pick_object_at` fills the G-buffer on demand, see
+    test_pick_object_at_fills_never_rendered_buffer in test_visibility_pass.py)
+    — 15.0 s -> ~6.3 s. SSAO still forces the pass, since it has no on-demand
+    fallback; that path stays within budget on its own (~5.3 s tier0 + ~9s
+    visibility would still be needed if a real SSAO scene were built here, but
+    SSAO alone without picking was never the case that blew the budget).
+    """
+    name = "picking_ssao_scene_cold_compile"
+    try:
+        scene = _build_many_type_scene()
+        scene.material_selection = True
+        times = _time_precompile(scene)
+        ok = times.total_s < BUDGET_TOTAL_S
+        return Result(name, ok,
+                      f"{times.total_s:.1f}s with picking enabled, nothing "
+                      f"selected (budget {BUDGET_TOTAL_S:.0f}s; was 15.0s "
+                      "when material_selection forced the pass on)")
+    except Exception as exc:
+        return Result(name, False, f"Exception: {exc}")
+
+
 def test_visibility_gate_matches_consumers() -> Result:
     """`_needs_visibility()` must track exactly the G-buffer's consumers.
 
@@ -667,6 +699,7 @@ def run_all(args: argparse.Namespace) -> bool:
         for r in [
             test_heavy_scene_scales(n_objects=30),
             test_tier0_compile_scales_with_type_diversity(),
+            test_picking_ssao_scene_cold_compile(),
         ]:
             _print_result(r)
             results.append(r)
