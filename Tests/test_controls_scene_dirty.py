@@ -149,7 +149,7 @@ def test_render_tab_sdf_cache_toggle_marks_dirty():
     r = _make_scene()
     r._scene_dirty = False
     gui = FakeGui()
-    gui.override("SDF Cache", True)
+    gui.override("Enabled", True)
     state = {"sdf_cache": True}
 
     render_tab.draw(gui, r, state)

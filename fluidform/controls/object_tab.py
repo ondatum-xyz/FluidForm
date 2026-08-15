@@ -1,6 +1,6 @@
 """Object tab — live per-object enable/disable toggles."""
 
-from .widgets import section
+from .widgets import section, readout, FORM
 
 
 def draw(gui, renderer, state):
@@ -10,21 +10,23 @@ def draw(gui, renderer, state):
         gui.text("Scene has no objects.")
         return
 
-    gui.text(f"{len(r.objects)} object(s)")
-    gui.text("---")
+    readout(gui, f"{len(r.objects)} object(s)")
 
     changed = False
     for i, obj in enumerate(r.objects):
         title = f"[{i}] {getattr(obj, 'display_name', obj.__class__.__name__)}"
         if section(gui, state, f"object_{i}", title, default_open=False):
             was_enabled = bool(getattr(obj, 'enabled', True))
-            now_enabled = gui.checkbox(f"[{i}] Enabled", was_enabled)
+            now_enabled = gui.checkbox("Enabled", was_enabled)
             if now_enabled != was_enabled:
                 obj.enabled = now_enabled
                 changed = True
 
             if getattr(r, "material_selection", False):
-                if gui.button(f"[{i}] Select for Material tab"):
+                is_picked = getattr(r, "picked_object_id", None) == i
+                if is_picked:
+                    gui.text("Selected for Material tab", color=FORM)
+                elif gui.button("Select for Material tab"):
                     r.picked_object_id = i
                     r.picked_object = obj
                     r.highlight_obj_id[None] = i

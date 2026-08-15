@@ -4,7 +4,7 @@ buffer each frame (see SceneRenderer._composite_reference_image) rather than
 a separate GGUI window — Taichi GGUI (1.7.4) has no image-display widget.
 """
 
-from .widgets import f32_eq, hint
+from .widgets import f32_eq, hint, readout, DANGER
 
 
 def draw(gui, renderer, state):
@@ -15,11 +15,11 @@ def draw(gui, renderer, state):
         gui.text("Call scene.import_reference_image(path)")
         return
 
-    gui.text(f"{r.ref_image_w}x{r.ref_image_h} image")
+    readout(gui, f"{r.ref_image_w}x{r.ref_image_h} image")
 
     r.show_ref_image = gui.checkbox("Show overlay", r.show_ref_image)
     if not r.show_ref_image:
-        hint(gui, "(Show overlay is off — Scale/Opacity/Pan below have no visible effect)")
+        hint(gui, "Show overlay is off — Scale/Opacity/Pan below have no effect", caution=True)
 
     new_scale = gui.slider_float("Scale", r.ref_image_scale, 0.2, 3.0)
     if not f32_eq(new_scale, r.ref_image_scale):
@@ -39,5 +39,6 @@ def draw(gui, renderer, state):
         r.ref_image_scale = 1.0
         r.ref_image_offset = [0.0, 0.0]
 
+    gui.text("Discards the loaded reference image", color=DANGER)
     if gui.button("Clear image"):
         r.clear_reference_image()

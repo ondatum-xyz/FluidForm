@@ -8,7 +8,7 @@ loop.
 """
 
 from . import field_tab, fluid_tab, lighting_tab, material_tab, object_tab, reference_tab, render_tab, slicing_tab
-from .widgets import f32_eq, tab_color
+from .widgets import f32_eq, FAINT
 
 
 class ControlsWindow:
@@ -68,16 +68,15 @@ class ControlsWindow:
         gui = self.renderer.window.get_gui()
 
         with gui.sub_window("FluidForm Controls", *self.rect) as w:
-            w.text("Navigation")
+            # button() can't take a color, so the active tab is marked by the
+            # ● glyph (see Docs/BRAND.md §3/§5) rather than a duplicate,
+            # separately-colored text line — one row per tab, not two.
             for tab_name in self.tabs:
-                if w.button(tab_name):
+                is_active = tab_name == self.current_tab
+                if w.button(f"{'●' if is_active else '·'} {tab_name}"):
                     self.current_tab = tab_name
-                if tab_name == self.current_tab:
-                    w.text("   ^ active", color=tab_color(tab_name))
 
-            active_color = tab_color(self.current_tab)
-            w.text(f"Current: {self.current_tab}", color=active_color)
-            w.text("─" * 40, color=active_color)
+            w.text("─" * 40, color=FAINT)
 
             if self.current_tab == "Render":
                 render_tab.draw(w, self.renderer, self._section_open)

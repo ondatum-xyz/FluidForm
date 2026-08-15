@@ -118,11 +118,13 @@ def test_hdri_section_warns_when_not_loaded():
     r = _make_scene()
     r.hdri_enabled[None] = 1
     gui = FakeGui()
-    state = {"hdri": True}  # force the (default_open=False) HDRI section open
+    # HDRI now lives inside the (default_open=False) Advanced group
+    # (Docs/BRAND.md §6) — force both it and Advanced open.
+    state = {"advanced": True, "hdri": True}
 
     lighting_tab.draw(gui, r, state)
 
-    warned = any("no HDRI image loaded" in t for t in gui.texts)
+    warned = any("No HDRI image loaded" in t for t in gui.texts)
     _assert(warned, "HDRI section warns when enabled with no texture loaded",
             f"texts={gui.texts}")
 
@@ -133,11 +135,11 @@ def test_hdri_section_silent_once_loaded():
     r.hdri_enabled[None] = 1
     r._hdri_loaded = True
     gui = FakeGui()
-    state = {"hdri": True}
+    state = {"advanced": True, "hdri": True}
 
     lighting_tab.draw(gui, r, state)
 
-    warned = any("no HDRI image loaded" in t for t in gui.texts)
+    warned = any("No HDRI image loaded" in t for t in gui.texts)
     _assert(not warned, "no warning once an HDRI texture has been loaded",
             f"texts={gui.texts}")
 
