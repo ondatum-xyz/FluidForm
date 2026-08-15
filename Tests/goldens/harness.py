@@ -15,13 +15,20 @@ Design notes
   `_render()`, which this mirrors).
 * Resolution: 256x256 — small enough to keep PNGs tiny (~2–4 KB each on
   disk), large enough to expose per-primitive shading drift.
-* Determinism: ti.init(arch=ti.cpu, offline_cache=True) ONCE per pytest
-  session (see conftest). The renderer has a large JIT surface so cold
-  first run is slow (~5–10 min); offline cache makes reruns fast.
-* All scenes render in one Taichi runtime. Field allocations accumulate
-  across Scene() instances (Taichi cannot free fields), but each scene only
-  adds a bounded number; ~33 scenes fit comfortably — the existing
-  test_shading_pass.py already creates 9 Scenes in one runtime.
+* Determinism: ti.init(arch=ti.gpu, offline_cache=True, random_seed=0) ONCE
+  per pytest session (see test_goldens.py's _taichi_init fixture). The
+  renderer has a large JIT surface so cold first run is slow (~5–10 min);
+  offline cache makes reruns fast. random_seed=0 fixes the RNG *seed*, not
+  its runtime *stream position* — see SceneSpec.order_sensitive below.
+* All scenes render in one Taichi runtime, in SCENES' declared order. Field
+  allocations accumulate across Scene() instances (Taichi cannot free
+  fields), but each scene only adds a bounded number; ~33 scenes fit
+  comfortably — the existing test_shading_pass.py already creates 9 Scenes
+  in one runtime. The shared runtime also means every scene's RT sampling
+  draws from one continuous ti.random() stream — harmless for scenes whose
+  tolerance absorbs it, but SceneSpec.order_sensitive scenes must be
+  compared (and regenerated) as part of the full, unfiltered suite so they
+  always reach the same stream position; see the comment on that field.
 * No HDRI, no TAA accumulation, single frame, fixed camera + default
   directional light. Tolerance: per-pixel RGB MAE and max-abs-diff.
 * Goldens live as PNG under Tests/goldens/images/<scene>.png, committed.
@@ -67,6 +74,14 @@ class SceneSpec:
     # Reason string → test is marked skipped. Use for scenes that can't run
     # in the current environment (e.g. missing mesh files).
     skip: Optional[str] = None
+    # True for scenes whose RT-sampled pixels are sensitive to Taichi's
+    # ti.random() stream position — which depends on how many random draws
+    # every earlier scene in SCENES made this session, since offline_cache
+    # and ti.init(random_seed=0) fix compile output and the *seed*, not the
+    # runtime stream position. Their golden is only valid when captured (and
+    # compared) as part of the full, unfiltered suite — see the "isolation
+    # trap" note in test_golden()'s --regen-goldens branch below.
+    order_sensitive: bool = False
 
 
 # ── Rendering ──────────────────────────────────────────────────────────────────

@@ -302,14 +302,31 @@ def _composite() -> Tuple[list, Vec3]:
 # which phases read them (Phase 2 = first two primitives; Phase 7 = infills).
 
 # Mesh and fluid scenes get looser tolerances: voxelisation + particle
-# rendering has slightly more numerical noise than analytic SDFs. mesh_bunny
-# in particular showed run-to-run drift (MAE up to ~0.024, max ~0.17) even
-# with ti.init(random_seed=0) fixed in conftest -- likely because the RT
-# path tracer's per-pixel ti.random() stream position at the time
-# mesh_bunny renders depends on how many random draws every earlier scene
-# in SCENES made, and that count isn't itself guaranteed deterministic
-# across GPU driver/scheduling variations. Widened rather than chased
-# further here; see issue tracker if this needs root-causing.
+# rendering has slightly more numerical noise than analytic SDFs.
+#
+# mesh_bunny is also order_sensitive=True (root-caused, not just widened):
+# ti.init(random_seed=0) fixes the RNG *seed*, not the runtime *stream
+# position* -- every ti.random() draw in every earlier scene's RT sampling
+# (jitter, Russian roulette, Fresnel) this session advances one shared
+# global stream, so mesh_bunny's own per-pixel jitter depends on exactly
+# how many scenes rendered before it. Confirmed by direct repro: a single
+# unrelated prelude scene before mesh_bunny in the same session was enough
+# to blow max_abs from 0.153 to 0.286 (tol 0.20) -- matching the magnitude
+# of the real full-suite failure this test previously had (MAE 0.0088, max
+# 0.306). box/infill_gyroid/csg_subtract_intersect were confirmed to have
+# the identical dependency (their goldens fail in isolation too), so this
+# is inherent to the shared-session design, not unique to mesh_bunny.
+#
+# The fix isn't chasing the RNG itself -- it's a generation-methodology bug.
+# mesh_bunny.png had been regenerated via an isolated `-k mesh_bunny` run
+# (zero prior draws), while every other golden -- including the two other
+# scenes just named -- was captured as part of a full, unfiltered suite run
+# (see the "Verified stable across three independent full-suite runs" note
+# in the commit that first generated these PNGs). That made mesh_bunny.png
+# the one inconsistent asset: correct in isolation, wrong in the suite it
+# actually ships as part of. Regenerating it via the full suite (not `-k`)
+# fixed it with no code change to the renderer or harness. See test_golden's
+# --regen-goldens branch for the guard that stops this from recurring.
 #
 # fluid_cube's particle *positions* are seeded deterministically (see
 # _fluid_cube below), but a handful of silhouette-edge pixels still flip
@@ -397,7 +414,8 @@ SCENES: List[SceneSpec] = [
     SceneSpec("mesh_bunny", _mesh_bunny,
               cam_pos=(-184.7, 36.9, 59.2),
               cam_target=(30.3, 1.9, 59.2),
-              tol_mae=_TOL_MESH_MAE,  tol_max=_TOL_MESH_MAX),
+              tol_mae=_TOL_MESH_MAE,  tol_max=_TOL_MESH_MAX,
+              order_sensitive=True),
     SceneSpec("fluid_cube", _fluid_cube,
               cam_pos=(0.0, 0.0, -20.0),
               tol_mae=_TOL_FLUID_MAE, tol_max=_TOL_FLUID_MAX),
