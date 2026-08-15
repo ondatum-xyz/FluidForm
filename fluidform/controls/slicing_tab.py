@@ -2,16 +2,17 @@
 
 import taichi as ti
 
-from .widgets import section, f32_eq, hint
+from .widgets import section, f32_eq, hint, heading, FORM, DANGER
 
 
 def draw(gui, renderer, state):
     r = renderer
 
-    gui.text("Slice Selection")
+    heading(gui, "Slice Selection")
     r.selected_slice = gui.slider_int("Index", r.selected_slice, 0, r.num_slices - 1)
 
     idx = r.selected_slice
+    gui.text(f"Editing slice {idx}", color=FORM)
 
     states = ["Off", "Normal", "Reverse", "Cut"]
     curr_state = r.slices[idx].state
@@ -23,8 +24,8 @@ def draw(gui, renderer, state):
         r._scene_dirty = True
 
     if curr_state == 0:
-        hint(gui, "(State is Off — Visuals/Parameters below have no visible effect")
-        hint(gui, " until State is Normal/Reverse/Cut)")
+        hint(gui, "State is Off — Visuals/Parameters below have no effect",
+             "until State is Normal/Reverse/Cut", caution=True)
 
     if section(gui, state, "slice_visuals", "Visuals"):
         vis = r.slices[idx].visuals
@@ -51,7 +52,7 @@ def draw(gui, renderer, state):
                                                     r.slice_sdf_density_nom * 0.1,
                                                     r.slice_sdf_density_nom * 10.0)
         if not bool(r.slices[idx].visuals & 2):
-            hint(gui, "(SDF Density only affects the Show SDF visual, currently off)")
+            hint(gui, "SDF Density only affects the Show SDF visual, currently off", caution=True)
 
         # Data vector: [nx, ny, nz, pos]
         d = r.slices[idx].data
@@ -62,7 +63,7 @@ def draw(gui, renderer, state):
                                         r.default_slice_pos - 10.0,
                                         r.default_slice_pos + r.slice_height_max)
 
-        gui.text("Normal Direction")
+        heading(gui, "Normal Direction")
         new_nx = gui.slider_float("X", nx, -1.0, 1.0)
         new_ny = gui.slider_float("Y", ny, -1.0, 1.0)
         new_nz = gui.slider_float("Z", nz, -1.0, 1.0)
@@ -77,6 +78,7 @@ def draw(gui, renderer, state):
             r.slices[idx].data = ti.Vector([n.x, n.y, n.z, new_pos])
             r._scene_dirty = True
 
+        gui.text("Resets position, normal and state", color=DANGER)
         if gui.button("Reset Slice"):
             r.slices[idx].data = ti.Vector([0.0, 1.0, 0.0, r.default_slice_pos])
             r.slices[idx].state = 0

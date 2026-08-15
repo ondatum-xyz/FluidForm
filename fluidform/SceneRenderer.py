@@ -3613,7 +3613,7 @@ class Scene:
             # and friends call this unconditionally regardless of mode, so this
             # must no-op rather than raise on self.canvas/self.window being None.
             return
-        from .controls.widgets import progress_bar, ACCENT, DONE_GREEN, DIM_GREY
+        from .controls.widgets import progress_bar, FLUX, POSITIVE, FAINT
 
         # Every real call site starts a new boot sequence at progress=None or
         # 0.0 and ends it at 1.0 (precompile()'s 3 stages, the one-time RT
@@ -3635,17 +3635,17 @@ class Scene:
             for i, entry in enumerate(self._boot_log):
                 is_last = i == len(self._boot_log) - 1
                 if not is_last:
-                    w.text(f"✓ {entry['message']}", color=DONE_GREEN)
+                    w.text(f"✓ {entry['message']}", color=POSITIVE)
                 else:
-                    w.text(f"› {entry['message']}", color=ACCENT)
+                    w.text(f"› {entry['message']}", color=FLUX)
                     if entry["detail"]:
-                        w.text(entry["detail"], color=DIM_GREY)
+                        w.text(entry["detail"], color=FAINT)
                     if entry["progress"] is not None:
                         bar_len = 25
                         filled = int(entry["progress"] * bar_len)
-                        w.text(f"{progress_bar(filled, bar_len)} {int(entry['progress'] * 100)}%", color=ACCENT)
+                        w.text(f"{progress_bar(filled, bar_len)} {int(entry['progress'] * 100)}%", color=FLUX)
                     if elapsed is not None:
-                        w.text(f"Elapsed: {elapsed:.1f}s", color=DIM_GREY)
+                        w.text(f"Elapsed: {elapsed:.1f}s", color=FAINT)
 
         self.window.show()
 

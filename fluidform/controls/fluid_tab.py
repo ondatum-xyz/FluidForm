@@ -2,7 +2,7 @@
 
 import taichi as ti
 
-from .widgets import section
+from .widgets import section, DANGER
 
 
 def draw(gui, renderer, state, spawn_state):
@@ -29,6 +29,7 @@ def draw(gui, renderer, state, spawn_state):
             for fs in r.fluid_systems:
                 fs.spawn_cube(spawn_state["count"], center, spawn_state["size"])
 
+        gui.text("Removes all spawned particles", color=DANGER)
         if gui.button("Reset Particles"):
             for fs in r.fluid_systems:
                 fs.reset()

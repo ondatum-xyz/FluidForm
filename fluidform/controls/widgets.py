@@ -1,35 +1,25 @@
-"""Shared widget helpers for the ControlsWindow tabs."""
+"""Shared widget helpers for the ControlsWindow tabs.
 
-# One accent color per tab, used to color-code navigation and headers so the
-# active tab is identifiable at a glance (GGUI's sub_window API has no panel/
-# widget styling hooks — text() is the only widget that accepts a color).
-# Soft, desaturated hues — GGUI is built on Dear ImGui, whose stock dark
-# theme favors muted color with a single blue accent for active/interactive
-# elements rather than a saturated per-item palette.
-TAB_COLORS = {
-    "Render":   (0.40, 0.70, 1.00),  # soft blue
-    "Lighting": (1.00, 0.80, 0.30),  # soft amber
-    "Slicing":  (0.45, 0.90, 0.55),  # soft green
-    "Object":   (0.95, 0.75, 0.85),  # soft pink
-    "Reference": (0.65, 0.95, 0.80),  # soft mint
-    "Field":    (0.75, 0.55, 1.00),  # soft violet
-    "Material": (1.00, 0.55, 0.35),  # soft orange
-    "Fluid":    (0.35, 0.85, 0.95),  # soft cyan
-}
-_DEFAULT_TAB_COLOR = (0.85, 0.85, 0.85)
+Color tokens follow Docs/BRAND.md: one accent (FLUX), one held-selection
+color (FORM), a three-step neutral ramp, and three semantic status colors.
+GGUI's sub_window API has no panel/widget styling hooks — text() is the only
+widget that accepts a color — so these are the entire styling surface.
+Colour means state, never category: no per-tab hues.
+"""
 
-# Dear ImGui's default "grab"/"checkmark" accent — used for active/in-progress
-# state on chrome that isn't tab-specific (e.g. the loading screen).
-ACCENT = (0.35, 0.65, 0.95)
-# Muted success color for completed boot-log lines — kept soft rather than a
-# neon green so it reads as status text, not a game HUD.
-DONE_GREEN = (0.45, 0.75, 0.50)
-DIM_GREY   = (0.55, 0.55, 0.55)
+# Brand — the two halves of "FluidForm".
+FLUX = (0.24, 0.78, 0.82)  # cyan-teal: active/live/interactive state
+FORM = (0.95, 0.68, 0.28)  # warm amber: a held selection (picked object, slice)
 
+# Neutral ramp
+INK   = (0.93, 0.94, 0.95)  # primary text: headings, panel labels
+MUTED = (0.62, 0.65, 0.68)  # secondary text: readouts, counts, units
+FAINT = (0.42, 0.45, 0.48)  # tertiary: hints, prerequisite notes, rules
 
-def tab_color(tab_name: str) -> tuple:
-    """Accent color for a tab, falling back to light gray if unassigned."""
-    return TAB_COLORS.get(tab_name, _DEFAULT_TAB_COLOR)
+# Semantic
+POSITIVE = (0.45, 0.78, 0.54)  # completed (boot-log done lines)
+CAUTION  = (0.95, 0.72, 0.34)  # control visible but currently has no effect
+DANGER   = (0.89, 0.42, 0.37)  # precedes a destructive action
 
 
 def section(gui, state: dict, key: str, label: str, default_open: bool = True) -> bool:
@@ -48,6 +38,16 @@ def section(gui, state: dict, key: str, label: str, default_open: bool = True) -
     return open_now
 
 
+def heading(gui, text: str) -> None:
+    """Draw a primary-emphasis text line (INK)."""
+    gui.text(text, color=INK)
+
+
+def readout(gui, text: str) -> None:
+    """Draw a secondary readout line (MUTED) — counts, tiers, samples."""
+    gui.text(text, color=MUTED)
+
+
 def progress_bar(filled: int, total: int) -> str:
     """Render a plain ASCII progress bar: ``[====     ]``."""
     filled = max(0, min(filled, total))
@@ -61,25 +61,28 @@ def cycle_button(gui, current_index: int, options: list, prefix: str = "") -> in
     return current_index
 
 
-def hint(gui, *lines: str) -> None:
-    """Draw one or more dim status/context lines below a control.
+def hint(gui, *lines: str, caution: bool = False) -> None:
+    """Draw one or more ``· ``-prefixed status/context lines below a control.
 
     Use for cross-section or cross-tab prerequisites, where hiding the
     dependent control would make it vanish mysteriously (issue #51) — the
     control stays visible, but the reader is told why it's currently inert.
+    Per Docs/BRAND.md: FAINT for ordinary context, CAUTION when the line
+    explains that a currently-visible control has no effect right now.
     """
+    color = CAUTION if caution else FAINT
     for line in lines:
-        gui.text(line, color=DIM_GREY)
+        gui.text(f"· {line}", color=color)
 
 
 def requires(gui, ok: bool, message: str) -> bool:
-    """Draw a hint when a prerequisite is unmet; returns ``ok`` unchanged.
+    """Draw a caution hint when a prerequisite is unmet; returns ``ok`` unchanged.
 
     Lets call sites read ``if requires(gui, some_flag, "..."):`` to both
     surface the dependency and gate follow-on logic in one line.
     """
     if not ok:
-        hint(gui, message)
+        hint(gui, message, caution=True)
     return ok
 
 

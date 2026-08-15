@@ -129,7 +129,7 @@ def test_render_tab_bbox_floor_hint_without_build_volume():
     r = _make_scene()
     gui = FakeGui()
     render_tab.draw(gui, r, _open("render_quality", "oob_visibility"))
-    _assert(any("no build volume" in t for t in gui.texts),
+    _assert(any("No build volume" in t for t in gui.texts),
             "hints that BBox/Floor are no-ops with no build volume", f"texts={gui.texts}")
 
 
@@ -139,7 +139,7 @@ def test_render_tab_no_bbox_floor_hint_with_build_volume():
     r.build_volume = BuildVolume(center=(0, 0, 0), size=(10, 10, 10))
     gui = FakeGui()
     render_tab.draw(gui, r, _open("render_quality", "oob_visibility"))
-    _assert(not any("no build volume" in t for t in gui.texts),
+    _assert(not any("No build volume" in t for t in gui.texts),
             "no hint once a build volume is present", f"texts={gui.texts}")
 
 
@@ -182,9 +182,25 @@ def test_lighting_tab_ssao_tier_hint():
     print("\n[test_lighting_tab_ssao_tier_hint]")
     r = _make_scene()
     r.render_mode[None] = 1  # Ray Traced
+
+    # Reuses this test's Scene (rather than creating another) to also check
+    # the Basic/Advanced split (Docs/BRAND.md §6): with Advanced collapsed,
+    # the "advanced" section body — and everything nested in it, including
+    # the "hdri" section() call itself — never runs, so no widget carrying
+    # "HDRI" in its label is drawn. The section() header button is the one
+    # unconditional signal that would exist if the nested section had even
+    # been reached.
+    collapsed_gui = FakeGui()
+    lighting_tab.draw(collapsed_gui, r, _open("theme", "background", "key_light", "ambient"))
+    _assert("▸ Advanced" in collapsed_gui.widget_labels,
+            "Advanced group header is drawn (collapsed)", f"labels={collapsed_gui.widget_labels}")
+    _assert(not any("HDRI" in lbl for lbl in collapsed_gui.widget_labels),
+            "Advanced controls (e.g. HDRI) stay hidden until Advanced is opened",
+            f"labels={collapsed_gui.widget_labels}")
+
     gui = FakeGui()
-    gui.override("SSAO Enabled", True)
-    lighting_tab.draw(gui, r, _open("ssao"))
+    gui.override("Enabled", True)
+    lighting_tab.draw(gui, r, _open("advanced", "ssao"))
     _assert(any("only runs in Direct" in t for t in gui.texts),
             "SSAO hints it's inactive outside Direct", f"texts={gui.texts}")
 
@@ -195,12 +211,12 @@ def test_lighting_tab_god_rays_tier_and_light_type_hints():
     r.render_mode[None] = 0  # Direct
     r.lights[0].type = 0     # Point, not Directional
     gui = FakeGui()
-    gui.override("God Rays Enabled", True)
-    lighting_tab.draw(gui, r, _open("god_rays"))
+    gui.override("Enabled", True)
+    lighting_tab.draw(gui, r, _open("advanced", "god_rays"))
     _assert(any("only run in Ray Traced" in t for t in gui.texts),
             "God Rays hints it's inactive outside Ray Traced", f"texts={gui.texts}")
-    _assert(any("Light 0 = Directional" in t for t in gui.texts),
-            "God Rays hints Light 0 must be Directional", f"texts={gui.texts}")
+    _assert(any("Requires Key Light = Directional" in t for t in gui.texts),
+            "God Rays hints Key Light must be Directional", f"texts={gui.texts}")
 
 
 def test_lighting_tab_god_rays_no_hints_when_satisfied():
@@ -209,23 +225,36 @@ def test_lighting_tab_god_rays_no_hints_when_satisfied():
     r.render_mode[None] = 1  # Ray Traced
     r.lights[0].type = 1     # Directional
     gui = FakeGui()
-    gui.override("God Rays Enabled", True)
-    lighting_tab.draw(gui, r, _open("god_rays"))
-    _assert(not any("only run in Ray Traced" in t or "Light 0 = Directional" in t for t in gui.texts),
+    gui.override("Enabled", True)
+    lighting_tab.draw(gui, r, _open("advanced", "god_rays"))
+    _assert(not any("only run in Ray Traced" in t or "Requires Key Light" in t for t in gui.texts),
             "no God Rays hints once tier and light type are both satisfied", f"texts={gui.texts}")
 
 
-def test_lighting_tab_reorder_background_before_skylight():
-    print("\n[test_lighting_tab_reorder_background_before_skylight]")
-    # Structural check: section() calls appear in source order
-    # Background -> HDRI -> Skylight (issue #51 ask #3).
+def test_lighting_tab_basic_advanced_order():
+    print("\n[test_lighting_tab_basic_advanced_order]")
+    # Structural check (Docs/BRAND.md §6, supersedes issue #51's flat
+    # Background -> HDRI -> Skylight ordering): Basic sections (Theme,
+    # Background, Key Light, Ambient) precede the collapsed Advanced group,
+    # and HDRI/SSAO/God Rays/per-light editing all live inside it. Pure
+    # source inspection — no Scene needed (the runtime "Advanced starts
+    # collapsed" check lives in test_lighting_tab_ssao_tier_hint, reusing
+    # that test's Scene rather than adding another one — issue #83).
     import inspect
     src = inspect.getsource(lighting_tab.draw)
+    theme_pos = src.index('"theme"')
     bg_pos = src.index('"background"')
+    key_light_pos = src.index('"key_light"')
+    ambient_pos = src.index('"ambient"')
+    advanced_pos = src.index('"advanced"')
     hdri_pos = src.index('"hdri"')
-    sky_pos = src.index('"skylight"')
-    _assert(bg_pos < hdri_pos < sky_pos,
-            "sections ordered Background -> HDRI -> Skylight")
+    ssao_pos = src.index('"ssao"')
+    god_rays_pos = src.index('"god_rays"')
+    all_lights_pos = src.index('"all_lights"')
+    _assert(theme_pos < bg_pos < key_light_pos < ambient_pos < advanced_pos,
+            "Basic sections ordered Theme -> Background -> Key Light -> Ambient")
+    _assert(advanced_pos < hdri_pos < ssao_pos < god_rays_pos < all_lights_pos,
+            "HDRI/SSAO/God Rays/All Lights all nested inside Advanced")
 
 
 # ── slicing_tab hints ────────────────────────────────────────────────────────
@@ -347,7 +376,7 @@ def main() -> int:
     test_lighting_tab_ssao_tier_hint()
     test_lighting_tab_god_rays_tier_and_light_type_hints()
     test_lighting_tab_god_rays_no_hints_when_satisfied()
-    test_lighting_tab_reorder_background_before_skylight()
+    test_lighting_tab_basic_advanced_order()
     test_slicing_tab_state_off_hint()
     test_slicing_tab_no_state_hint_when_active()
     test_slicing_tab_show_field_hidden_without_field()
