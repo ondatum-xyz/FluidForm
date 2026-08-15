@@ -3934,8 +3934,8 @@ class Scene:
         # _needs_visibility). It contributes nothing to the raster image —
         # render_raytrace_motion traces its own primary rays — so on a default
         # scene warming it bought a buffer no one read, at roughly half of
-        # tier 0's cold compile. Enabling picking/SSAO/overhang later compiles
-        # it on first use instead.
+        # tier 0's cold compile. Enabling SSAO/overhang later, or making the
+        # first selection, compiles it on first use instead.
         t1_elapsed = 0.0
         if self._needs_visibility():
             self.show_loading(
@@ -3956,7 +3956,7 @@ class Scene:
             t1_elapsed = time.time() - t1
             print(f"[FluidForm] (1/2) Visibility     ready ({t1_elapsed:.1f}s)", flush=True)
         else:
-            print("[FluidForm] (1/2) Visibility     skipped — no picking/SSAO/overhang "
+            print("[FluidForm] (1/2) Visibility     skipped — no SSAO/overhang/selection "
                   "consumer (compiles on first use)", flush=True)
 
         # Step 2: RT motion-preview kernel — the sole raster tier (Direct).
@@ -6533,24 +6533,37 @@ class Scene:
         """True when something will actually read the visibility G-buffer.
 
         The raster image never does — render_raytrace_motion traces its own
-        primary rays. The only consumers of ``vis_id``/``vis_depth`` are:
+        primary rays. The only *per-frame* consumers of ``vis_id``/``vis_depth``
+        are:
 
-          * ``pick_object_at``       (gated on ``material_selection``)
-          * ``render_ssao``          (gated on ``ssao_enabled``)
+          * ``render_ssao``            (gated on ``ssao_enabled``)
           * ``apply_overhang_overlay`` (gated on ``show_overhang`` + a build volume)
+          * ``_apply_highlight_overlay`` — only once something is selected;
+            with no selection its per-pixel test can never fire (the same
+            ``picked_object_id >= 0`` gate the display path already applies).
 
-        All three default to off, so the common case skips the pass entirely —
-        saving both a full per-frame sphere-trace and, because an uncalled
-        Taichi kernel is never traced, roughly half of tier 0's cold compile.
+        All default to off, so the common case skips the pass entirely — saving
+        both a full per-frame sphere-trace and, because an uncalled Taichi
+        kernel is never traced, roughly half of tier 0's cold compile.
 
-        Deliberately permissive: it returns True whenever a consumer *could*
-        run this frame, not only when one definitely will, so the G-buffer is
-        never stale for something that reads it.
+        Issue #81: this used to return True for ``material_selection`` alone,
+        i.e. whenever picking was *enabled* rather than whenever anything was
+        actually *picked*. That cost such scenes twice over — 9.0 s of cold
+        compile warmed at startup (measured, 19-distinct-type scene: 15.0 s
+        total vs 5.5 s with the pass skipped) plus a full-resolution
+        sphere-trace every frame that nothing read. Picking does not need the
+        pass to run speculatively: ``pick_object_at`` populates the G-buffer on
+        demand. So the gate is now the selection itself, and the compile is
+        deferred to the first click that needs it.
+
+        Deliberately permissive within that: it returns True whenever a
+        consumer *could* run this frame, not only when one definitely will, so
+        the G-buffer is never stale for something that reads it.
         """
         return bool(
-            getattr(self, 'material_selection', False)
-            or self.ssao_enabled
+            self.ssao_enabled
             or (self.show_overhang and self.build_volume is not None)
+            or self.picked_object_id >= 0
         )
 
     def _overlays_active(self) -> bool:
@@ -7720,13 +7733,19 @@ class Scene:
         py = max(0, min(py, self.res[1] - 1))
 
         # render_raster only runs the visibility pass when something consumes
-        # its G-buffer (see _needs_visibility). Picking is one of those
-        # consumers, but only when material_selection was enabled — a caller
-        # reaching this method directly on a scene without it would otherwise
-        # read a G-buffer that was never written. Populate it on demand so the
-        # public API stays correct however the Scene was configured; this is
-        # a one-off cost per pick, not a per-frame one.
-        if not self._vis_gbuffer_valid:
+        # its G-buffer (see _needs_visibility). Picking is not one of those
+        # per-frame consumers (issue #81) — until something is selected the
+        # pass does not run at all, so a caller reaching this method would
+        # otherwise read a G-buffer that was never written, or one left over
+        # from an older camera position.
+        #
+        # ``_vis_gbuffer_valid`` alone is not enough to tell those apart: it
+        # stays True from the last frame that *did* render the pass, even after
+        # the camera has since moved with the pass switched off (e.g. after
+        # clear_pick, or a pick that hit the background). Only trust the buffer
+        # when the per-frame pass is actively keeping it current; otherwise
+        # refill. This is a one-off cost per pick, not a per-frame one.
+        if not (self._needs_visibility() and self._vis_gbuffer_valid):
             self._build_bvh()
             self._ensure_grid_clean()
             self.sync_uniforms()

@@ -29,7 +29,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 
 from fluidform.Primitives import Box, Sphere, Cylinder
-from fluidform.SceneRenderer import Scene
+from fluidform.SceneRenderer import Scene, Camera
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -282,6 +282,82 @@ def test_large_object_hit_coverage():
             f"coverage = {hit_frac:.1%}")
 
 
+def test_needs_visibility_not_forced_by_material_selection():
+    """Issue #81: enabling picking alone must not force the per-frame pass.
+
+    material_selection=True used to make _needs_visibility() return True
+    unconditionally, warming render_visibility's ~9s cold compile at startup
+    and re-running the full sphere-trace every frame even with nothing
+    selected. The pass should only be needed once something is actually
+    picked (or SSAO/overhang is on).
+    """
+    print("\n[test_needs_visibility_not_forced_by_material_selection]")
+
+    sphere = Sphere(radius=1.0, center=[0, 0, 0])
+    scene  = _make_scene([sphere])
+    scene.material_selection = True
+
+    _assert(scene._needs_visibility() is False,
+            "picking enabled with nothing selected does not need the pass",
+            f"got {scene._needs_visibility()}")
+
+    scene.picked_object_id = 0
+    _assert(scene._needs_visibility() is True,
+            "an active selection does need the pass",
+            f"got {scene._needs_visibility()}")
+
+
+def test_pick_object_at_fills_never_rendered_buffer():
+    """pick_object_at must self-heal when render_visibility never ran.
+
+    With picking no longer forcing the per-frame pass (issue #81), a scene
+    can reach pick_object_at with _vis_gbuffer_valid still False. The pick
+    must still resolve correctly rather than reading an all-zero G-buffer.
+    """
+    print("\n[test_pick_object_at_fills_never_rendered_buffer]")
+
+    sphere = Sphere(radius=1.0, center=[0, 0, 0])
+    scene  = _make_scene([sphere])
+    scene.material_selection = True
+    scene.camera = Camera(pos=(0, 0, -5), target=(0, 0, 0))
+
+    _assert(scene._vis_gbuffer_valid is False,
+            "G-buffer starts unrendered", f"got {scene._vis_gbuffer_valid}")
+
+    picked = scene.pick_object_at(0.5, 0.5)
+    _assert(picked is sphere, "on-demand fill picks the sphere at centre",
+            f"got {picked}")
+
+
+def test_pick_object_at_refills_stale_buffer():
+    """A camera move after a selection is cleared must not leave a stale hit.
+
+    Once nothing is selected, _needs_visibility() goes back to False and the
+    per-frame pass stops updating vis_id — so a later pick must not trust a
+    G-buffer left over from an earlier camera position.
+    """
+    print("\n[test_pick_object_at_refills_stale_buffer]")
+
+    sphere = Sphere(radius=1.0, center=[0, 0, 0])
+    scene  = _make_scene([sphere])
+    scene.material_selection = True
+
+    # First pick, aimed at the sphere: renders + validates the buffer.
+    scene.camera = Camera(pos=(0, 0, -5), target=(0, 0, 0))
+    scene.pick_object_at(0.5, 0.5)
+    scene._vis_gbuffer_valid = True   # simulate a frame that kept it current
+
+    # Selection cleared -> pass stops running; camera moves away from the
+    # sphere entirely, so a stale buffer would still report the old hit.
+    scene.picked_object_id       = -1
+    scene.highlight_obj_id[None] = -1
+    scene.camera = Camera(pos=(0, 0, -5), target=(0, 5, 0))
+
+    picked = scene.pick_object_at(0.5, 0.5)
+    _assert(picked is None, "stale buffer is refilled, no longer hits the sphere",
+            f"got {picked}")
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -299,6 +375,9 @@ def main() -> int:
     test_gbuffer_fully_written()
     test_box_hit()
     test_large_object_hit_coverage()
+    test_needs_visibility_not_forced_by_material_selection()
+    test_pick_object_at_fills_never_rendered_buffer()
+    test_pick_object_at_refills_stale_buffer()
 
     print()
     print("─" * 60)
