@@ -147,7 +147,7 @@ _spline_inner = Spline(points=_sp_path, radii=_sp_r_inner)
 hollow_spline = _spline_outer.subtraction(_spline_inner, k=0.0)
 hollow_spline.material = mat_lib.blue_glass
 
-# ── Scene ───────────────────────────────────────────────────────────────────
+# Scene
 bv = BuildVolume(center=[0.0, 15.0, 0.0], size=[100.0, 60.0, 70.0])
 
 objects = [
@@ -156,7 +156,7 @@ objects = [
     helix, branching, hollow_spline,
 ]
 
-renderer = Scene(
+scene = Scene(
     name="Pipes, Segments, Splines & Sweeps",
     res=(1280, 720),
     build_volume=bv,
@@ -165,12 +165,4 @@ renderer = Scene(
     theme="Classic",
 )
 
-is_compiled = False
-while renderer.window.running:
-    if not is_compiled:
-        renderer.precompile()
-        is_compiled = True
-    else:
-        renderer.camera.update(renderer.window, renderer.handle_input)
-        renderer.render()
-        renderer.show()
+scene.start()

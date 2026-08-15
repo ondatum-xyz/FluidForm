@@ -78,35 +78,4 @@ scene = Scene(
     show_controls=True,
 )
 
-print("Scene initialised.")
-print("------------------------------------------------")
-print(" Controls:")
-print("  [LMB] Orbit Camera")
-print("  [RMB] Zoom")
-print("  [MMB] Pan")
-print("  [H]   Toggle overhang overlay (red = unsupported faces)")
-print("  [E]   Export current scene SDF back to STL")
-print("  [ESC] Quit")
-print("------------------------------------------------")
-
-is_compiled = False
-
-while scene.window.running:
-    if not is_compiled:
-        scene.precompile()
-        is_compiled = True
-    else:
-        if scene.window.get_event(ti.ui.PRESS):
-            key = scene.window.event.key
-            if key == ti.ui.ESCAPE:
-                scene.window.running = False
-            elif key == 'h':
-                scene.show_overhang = not scene.show_overhang
-                print(f"Overhang overlay: {'ON' if scene.show_overhang else 'OFF'}")
-            elif key == 'e':
-                output_file = "bunny_implicit_export.stl"
-                MarchingCubes.export_sdf_to_stl(scene, output_file, resolution=128)
-
-        scene.camera.update(scene.window, scene.handle_input)
-        scene.render()
-        scene.show()
+scene.start()
