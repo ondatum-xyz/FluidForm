@@ -2,7 +2,7 @@
 
 import taichi as ti
 
-from .widgets import f32_eq, hint, FORM
+from .widgets import f32_eq, hint, heading, FORM
 
 
 def draw(gui, renderer, state):
@@ -11,9 +11,9 @@ def draw(gui, renderer, state):
 
     obj = r.picked_object
     if obj is None:
-        gui.text("No object selected.")
-        gui.text("Ctrl+Click an object, or use the Object tab's")
-        gui.text("\"Select for Material tab\" button.")
+        heading(gui, "No object selected.")
+        hint(gui, "Ctrl+Click an object, or use the Object tab's",
+             "\"Select for Material tab\" button.")
         return
 
     gui.text(f"[{r.picked_object_id}] {getattr(obj, 'display_name', obj.__class__.__name__)}", color=FORM)
@@ -31,7 +31,7 @@ def draw(gui, renderer, state):
     rg          = float(mat.radiance[1])
     rb          = float(mat.radiance[2])
 
-    gui.text("Color")
+    heading(gui, "Color")
     new_cr, new_cg, new_cb = gui.color_edit_3("Color", (cr, cg, cb))
     new_alpha       = gui.slider_float("Alpha",       alpha,       0.0, 1.0)
     new_metallic    = gui.slider_float("Metallic",    metallic,    0.0, 1.0)
@@ -40,7 +40,7 @@ def draw(gui, renderer, state):
     if new_alpha >= 0.99:
         hint(gui, "IOR only affects refraction — Alpha is opaque, so it's a no-op", caution=True)
     new_emissivity  = gui.slider_float("Emissivity",  emissivity,  0.0, 1.0)
-    gui.text("Radiance")
+    heading(gui, "Radiance")
     new_rr, new_rg, new_rb = gui.color_edit_3("Radiance", (rr, rg, rb))
     if new_emissivity <= 0.001:
         hint(gui, "Radiance only contributes when Emissivity > 0", caution=True)

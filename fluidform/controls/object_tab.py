@@ -1,13 +1,13 @@
 """Object tab — live per-object enable/disable toggles."""
 
-from .widgets import section, readout, FORM
+from .widgets import section, heading, readout, FORM
 
 
 def draw(gui, renderer, state):
     r = renderer
 
     if not r.objects:
-        gui.text("Scene has no objects.")
+        heading(gui, "Scene has no objects.")
         return
 
     readout(gui, f"{len(r.objects)} object(s)")
