@@ -179,6 +179,12 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "issue92_export_bounds",
+        "file":    "test_issue92_export_bounds.py",
+        "desc":    "Issue #92 regression: export_sdf_to_stl/export_multi_material_stl use tight BVH bounds (not the ±50 fallback) when no build_volume is set",
+        "timeout": 60,
+    },
+    {
         "name":    "pipe_network",
         "file":    "test_pipe_network.py",
         "desc":    "PipeNetworkBuilder: segment geometry, joint placement, orientation quaternions, error paths",
