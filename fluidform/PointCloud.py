@@ -23,8 +23,23 @@ class PointCloud(GeometryObject):
         # the scene's build volume or a large sentinel box -- still correct,
         # just a looser BVH cull. load_from_numpy (below) tightens this to the
         # actual point extents when points are loaded that way.
-        self.bounds_min = (float(center[0]) - radius, float(center[1]) - radius, float(center[2]) - radius)
-        self.bounds_max = (float(center[0]) + radius, float(center[1]) + radius, float(center[2]) + radius)
+        #
+        # LOCAL, not world (issue #90): _build_bvh's grid-backed branch reads
+        # bounds_min/max as world-space only for objects with no `center`
+        # attribute at all (Spline/Sweep/LineSegments/MeshObject, whose SDF
+        # never applies a center offset). Any object that HAS `center` gets
+        # it re-added there, on the assumption its SDF applies center/
+        # orientation at eval time the same way Polyhedron/RevolutionSolid
+        # do. PointCloud has `center` but its SDF does NOT apply it --
+        # add_points()/load_from_numpy() bake center into self.points at
+        # insertion time, so the SDF queries world-space points directly.
+        # Storing world-space bounds here made _build_bvh add center a
+        # second time, offsetting every leaf AABB by `center` and (for
+        # center far from the origin) placing every point outside its own
+        # bounding box. Store local (centered on the origin) so _build_bvh's
+        # single re-offset lands correctly.
+        self.bounds_min = (-radius, -radius, -radius)
+        self.bounds_max = (radius, radius, radius)
 
         # O(1) Memory Allocation on GPU
         # Positions and Colors stored separately for GPU cache efficiency (SoA)
@@ -65,8 +80,12 @@ class PointCloud(GeometryObject):
         if num_new > 0:
             # Tighten the BVH AABB hint to the actual point extents (padded
             # by radius) now that we have them on the CPU side anyway.
-            lo = pts.min(axis=0) - self.radius
-            hi = pts.max(axis=0) + self.radius
+            # `pts` is world-space (see __init__'s comment on why bounds must
+            # be stored LOCAL to `center`, issue #90) -- subtract center back
+            # out so _build_bvh's single re-offset by center lands correctly.
+            c = np.array([float(self.center[0]), float(self.center[1]), float(self.center[2])])
+            lo = pts.min(axis=0) - self.radius - c
+            hi = pts.max(axis=0) + self.radius - c
             self.bounds_min = (float(lo[0]), float(lo[1]), float(lo[2]))
             self.bounds_max = (float(hi[0]), float(hi[1]), float(hi[2]))
 

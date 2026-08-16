@@ -325,6 +325,12 @@ SUITES: list[dict] = [
         "desc":    "Issue #89 regression: References (Gizmo/RefPlane/RefLine) direct_sdf dispatch, BVH bounds, ray_cast, headless render, per-axis Gizmo materials",
         "timeout": 60,
     },
+    {
+        "name":    "issue90_pointcloud_aabb",
+        "file":    "test_issue90_pointcloud_aabb.py",
+        "desc":    "Issue #90 regression: PointCloud BVH leaf AABB no longer double-counts center (load_from_numpy + add_points paths)",
+        "timeout": 60,
+    },
 ]
 
 # ---------------------------------------------------------------------------
