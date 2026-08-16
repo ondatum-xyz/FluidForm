@@ -319,6 +319,12 @@ SUITES: list[dict] = [
         "timeout": 120,
         "runner":  "pytest",
     },
+    {
+        "name":    "issue89_references_render",
+        "file":    "test_issue89_references_render.py",
+        "desc":    "Issue #89 regression: References (Gizmo/RefPlane/RefLine) direct_sdf dispatch, BVH bounds, ray_cast, headless render, per-axis Gizmo materials",
+        "timeout": 60,
+    },
 ]
 
 # ---------------------------------------------------------------------------
