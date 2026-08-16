@@ -7727,20 +7727,26 @@ class Scene:
         describe = getattr(obj, 'describe', None)
         info = describe() if callable(describe) else {}
 
+        # Docs/BRAND.md §2: FORM marks a held selection (this HUD's whole
+        # reason for existing), MUTED/FAINT are the readout/rule tokens
+        # every tab already uses — this sub_window was missed in the
+        # original #87 pass since it isn't drawn from controls/.
+        from .controls.widgets import FORM, MUTED, FAINT
+
         gui = self.window.get_gui()
         h = min(0.30, 0.08 + 0.03 * (len(info) + 2))
         with gui.sub_window("Selection", 0.72, 0.02, 0.26, h) as w:
-            w.text(f"[{self.picked_object_id}] {name}")
-            w.text(type(obj).__name__)
+            w.text(f"[{self.picked_object_id}] {name}", color=FORM)
+            w.text(type(obj).__name__, color=MUTED)
             enabled = bool(getattr(obj, 'enabled', True))
-            w.text(f"enabled: {enabled}")
+            w.text(f"Enabled: {enabled}", color=MUTED)
             if info:
-                w.text("─" * 30)
+                w.text("─" * 30, color=FAINT)
                 for k, v in list(info.items())[:12]:
                     if isinstance(v, float):
-                        w.text(f"{k}: {v:.4g}")
+                        w.text(f"{k}: {v:.4g}", color=MUTED)
                     else:
-                        w.text(f"{k}: {v}")
+                        w.text(f"{k}: {v}", color=MUTED)
 
     def pick_object_at(self, norm_x: float, norm_y: float):
         """Identify the scene object under a normalised screen-space cursor position.

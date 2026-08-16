@@ -1,11 +1,19 @@
 # FluidForm Brand Guide — Controls UI
 
-**Status: DRAFT — proposed under issue #87, pending approval. Not yet implemented.**
+**Status: implemented (issue #87).** A separate painted-chrome pass outside the
+panel (rounded card, header wordmark, viewport vignette) was built, verified,
+and then reverted — see the issue's comments. It made the panel materially
+more invasive (more screen footprint, a dimmed viewport) for a tool whose
+whole point is looking at the geometry, not the chrome. The technique
+(`canvas.set_image` runs before the GUI, so pixels outside the panel are
+freely paintable) is sound and left documented in the issue for reuse, but
+this guide's scope stays inside the panel, where GGUI's four levers apply.
 
-Scope: the in-viewport controls panel (`fluidform/controls/`) and the boot/loading
-overlay (`SceneRenderer._draw_loading_screen`). This is not a guide for rendered
-output — scene look is governed by `fluidform/Assets/Themes.py`, which is a
-separate concern and unchanged by this document.
+Scope: the in-viewport controls panel (`fluidform/controls/`), the selection
+HUD (`SceneRenderer._draw_pick_hud`), and the boot/loading overlay
+(`SceneRenderer.show_loading`). This is not a guide for rendered output —
+scene look is governed by `fluidform/Assets/Themes.py`, which is a separate
+concern and unchanged by this document.
 
 ---
 
@@ -196,6 +204,18 @@ re-coloured to `CAUTION`, since they are precisely the "visible but inert" case.
 
 ## 7. Rollout
 
-The token and grammar rules apply to all nine tab modules, not just lighting.
-Proposed order: `widgets.py` tokens → `window.py` nav → `lighting_tab.py`
-restructure → remaining tabs for label/hint conformance → loading screen.
+The token and grammar rules apply to every `w.text()`/`gui.text()` call site
+across the controls panel, the selection HUD, and the loading screen — not
+just the tabs. Landed in this order: `widgets.py` tokens → `window.py` nav →
+`lighting_tab.py` restructure → remaining eight tabs for label/hint
+conformance → loading screen → (later pass) selection HUD + a handful of
+uncoloured `text()` calls the first tab pass missed (`object_tab.py`'s empty
+state, `reference_tab.py`'s empty state, `material_tab.py`'s "No object
+selected" state and its "Color"/"Radiance" subheadings).
+
+"Uncoloured `text()` is not permitted" (§2) is the rule most likely to
+regress silently — a new call site compiles and renders fine in whatever
+ImGui's own default text colour is, so nothing fails, it just quietly stops
+being on-brand. `grep -n '\.text(' fluidform/controls/*.py | grep -v 'color='`
+catches it in the tabs; the same pattern over `SceneRenderer.py` catches
+other `sub_window` call sites like the selection HUD.

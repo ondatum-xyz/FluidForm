@@ -4,15 +4,15 @@ buffer each frame (see SceneRenderer._composite_reference_image) rather than
 a separate GGUI window — Taichi GGUI (1.7.4) has no image-display widget.
 """
 
-from .widgets import f32_eq, hint, readout, DANGER
+from .widgets import f32_eq, hint, heading, readout, DANGER
 
 
 def draw(gui, renderer, state):
     r = renderer
 
     if r.ref_image_pixels is None:
-        gui.text("No reference image loaded.")
-        gui.text("Call scene.import_reference_image(path)")
+        heading(gui, "No reference image loaded.")
+        hint(gui, "Call scene.import_reference_image(path)")
         return
 
     readout(gui, f"{r.ref_image_w}x{r.ref_image_h} image")
