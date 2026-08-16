@@ -8,6 +8,15 @@ class References(GeometryObject):
     Base class for reference geometries used in CAD-like workflows.
     These objects are typically used for visual guides and spatial reference.
     """
+    # SceneRenderer's `_is_grid_backed` duck-typed escape hatch (issue #85,
+    # same fix as PointCloud.py:13): every References subclass defines its
+    # `SDF` at class level (not per-instance), so `_is_grid_backed` couldn't
+    # detect it and `sync_objects_to_gpu` left type_id at its pre-filled -1 --
+    # dispatched nowhere, so RefPlane/RefLine/Gizmo never rendered (issue #89)
+    # regardless of scene or camera state. This opts them into the same
+    # type_id=33 direct-SDF dispatch grid-backed objects use.
+    direct_sdf = True
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.bakeable = False  # visual guides, not baked geometry
@@ -27,6 +36,24 @@ class RefPlane(References):
         self.clip_size = clip_size
         self.has_clip = clip_size is not None
         self.has_clip_center = clip_center is not None
+
+        # BVH bound (SceneRenderer._build_bvh, grid-backed branch): RefPlane
+        # HAS a `center` attribute, so bounds_min/bounds_max here are read as
+        # LOCAL (re-offset by center + circumscribed-sphere expansion), not
+        # world space. Only set them when clipped -- an unclipped plane is a
+        # genuinely infinite slab, and the sentinel/build-volume fallback
+        # (used when no bounds attrs are present at all) is the correct,
+        # honest answer for that case, not something to fake a box for.
+        if self.has_clip:
+            c = self.center
+            if self.has_clip_center:
+                c = self.clip_center
+            cc = [float(c[0]), float(c[1]), float(c[2])]
+            ctr = [float(self.center[0]), float(self.center[1]), float(self.center[2])]
+            half = [float(self.clip_size[0]) * 0.5, float(self.clip_size[1]) * 0.5, float(self.clip_size[2]) * 0.5]
+            local_center = [cc[i] - ctr[i] for i in range(3)]
+            self.bounds_min = (local_center[0] - half[0], local_center[1] - half[1], local_center[2] - half[2])
+            self.bounds_max = (local_center[0] + half[0], local_center[1] + half[1], local_center[2] + half[2])
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
@@ -64,6 +91,16 @@ class RefLine(References):
         self.end = end
         self.thickness = thickness
 
+        # BVH bound: RefLine has NO `center` attribute, so
+        # SceneRenderer._build_bvh's grid-backed branch reads bounds_min/max
+        # directly as WORLD space (not re-offset) -- this is the exact
+        # capsule AABB, not a local-frame box.
+        sx, sy, sz = float(start[0]), float(start[1]), float(start[2])
+        ex, ey, ez = float(end[0]), float(end[1]), float(end[2])
+        t = float(thickness)
+        self.bounds_min = (min(sx, ex) - t, min(sy, ey) - t, min(sz, ez) - t)
+        self.bounds_max = (max(sx, ex) + t, max(sy, ey) + t, max(sz, ez) + t)
+
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
         pa = p - self.start
@@ -87,6 +124,20 @@ class Gizmo(References):
         self.mat_y = Material(color=ti.Vector([0.1, 0.8, 0.1]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
         self.mat_z = Material(color=ti.Vector([0.1, 0.1, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
         self.mat_origin = Material(color=ti.Vector([0.9, 0.9, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
+
+        # BVH bound: Gizmo HAS a `center` attribute, so
+        # SceneRenderer._build_bvh's grid-backed branch reads bounds_min/max
+        # as LOCAL (re-offset by center + circumscribed-sphere expansion).
+        # -2.5*thickness..size+10*thickness per axis conservatively covers
+        # the origin sphere (radius 2*thickness) and each arrow tip. The
+        # 10*thickness/2.5*thickness constants MUST match arrow_h/arrow_r
+        # derived inside SDF_with_material below -- keep them in sync.
+        t = float(thickness)
+        s = float(size)
+        lo = -2.5 * t
+        hi = s + 10.0 * t
+        self.bounds_min = (lo, lo, lo)
+        self.bounds_max = (hi, hi, hi)
 
     @ti.func
     def sd_arrow(self, p, axis, base, h, r):
@@ -135,7 +186,7 @@ class Gizmo(References):
         # Origin Sphere
         d_origin = p_rel.norm() - self.thickness * 2.0
         
-        # Arrow Params
+        # Arrow Params -- kept in sync with bounds_min/bounds_max in __init__.
         arrow_h = self.thickness * 10.0
         arrow_r = self.thickness * 2.5
         

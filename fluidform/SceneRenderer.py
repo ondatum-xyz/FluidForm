@@ -11,7 +11,7 @@ import warnings as _warnings
 if ti.lang.impl.get_runtime().prog is None:
     ti.init(arch=ti.gpu, offline_cache=True)
 
-from .GeometryObject import Material
+from .GeometryObject import Material, GeometryObject
 from .References import References
 from .Assets.Themes import themes
 from .PointCloud import PointCloud
@@ -190,6 +190,21 @@ def _collect_grid_objects(objects):
             stacklevel=3,
         )
     return result
+
+
+def _grid_objects_have_custom_material(grid_objects):
+    """Per-entry bool: does this grid_objects[i] override get_material(p)?
+
+    Issue #89: get_object_material's type_id==33 dispatch needs to skip any
+    grid object that does NOT define its own get_material (MeshObject/
+    Spline/etc. — GeometryObject.get_material has never been called from a
+    kernel and comparing `type(obj).get_material is not
+    GeometryObject.get_material` directly inside `ti.static(...)` fails to
+    compile ("is not" unsupported in Taichi scope even under ti.static), so
+    this comparison is done here in plain Python and the resulting bool list
+    is what the kernel's ti.static() actually indexes.
+    """
+    return [type(obj).get_material is not GeometryObject.get_material for obj in grid_objects]
 
 
 def _estimate_sdf_cost(obj):
@@ -670,6 +685,7 @@ class Scene:
         self.point_clouds = [obj for obj in self.objects if isinstance(obj, PointCloud)]
         self.fluid_systems = [obj for obj in self.objects if isinstance(obj, FluidSystem)]
         self.grid_objects = _collect_grid_objects(self.objects)
+        self._grid_objects_have_custom_material = _grid_objects_have_custom_material(self.grid_objects)
         self.particle_vertices = None
         self.particle_colors = None
         self._prepare_point_clouds()
@@ -1860,6 +1876,12 @@ class Scene:
         # present) fall back to / supplement with the analytic BVH query.
         has_analytic = self.has_analytic_layer[None]
         use_grid     = self.use_sdf_cache[None]
+        # Issue #89: this was hardcoded to 0 (references always excluded),
+        # which made ray_cast() unable to ever hit a RefPlane/RefLine/Gizmo
+        # even once they became a real, renderable part of the scene — every
+        # other kernel (render_raster/render_raytrace_sample/render_overlays/
+        # etc.) reads this same toggle instead of hardcoding it off.
+        show_refs = self.show_references[None]
         t = 0.005
         hit_id = -1
         # Pre-existing (unrelated to the grid-fallback fix above): a
@@ -1877,10 +1899,10 @@ class Scene:
                 if use_grid == 1:
                     d = self.sample_sdf_grid(p)
                 if has_analytic == 1 or use_grid == 0:
-                    d_a, _ = self.scene_sdf_with_id_bvh(p, 0, t)   # LOD at current march distance
+                    d_a, _ = self.scene_sdf_with_id_bvh(p, show_refs, t)   # LOD at current march distance
                     d = ti.min(d, d_a)
                 if ti.abs(d) < 0.001:
-                    _, hit_id = self.scene_sdf_with_id_bvh(p, 0, t)
+                    _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, t)
                     break
                 t += ti.max(ti.abs(d), 0.001)
                 if t > max_dist:
@@ -2000,6 +2022,7 @@ class Scene:
         self.point_clouds = [o for o in self.objects if isinstance(o, PointCloud)]
         self.fluid_systems = [o for o in self.objects if isinstance(o, FluidSystem)]
         self.grid_objects = _collect_grid_objects(self.objects)
+        self._grid_objects_have_custom_material = _grid_objects_have_custom_material(self.grid_objects)
         self.sync_objects_to_gpu()
 
     def add_object(self, obj):
@@ -4781,7 +4804,31 @@ class Scene:
 
     @ti.func
     def get_object_material(self, obj_idx: ti.i32, p: ti.math.vec3):
-        return self.obj_buffer[obj_idx].material
+        mat = self.obj_buffer[obj_idx].material
+        # Issue #89: Gizmo overrides get_material(p) at class level to return
+        # per-axis red/green/blue, but that was dead code -- this function
+        # ignored p and always returned the flat obj_buffer material. Mirror
+        # evaluate_primitive's type_id==33 grid_objects dispatch here so
+        # spatially-varying materials actually reach the shader. The
+        # ti.static override check skips any grid object that does NOT
+        # define its own get_material (MeshObject/Spline/etc.), so those
+        # generate zero extra code and are behaviourally unchanged.
+        if ti.static(33 in self.used_type_ids):
+            if self.obj_buffer[obj_idx].type_id == 33:
+                if ti.static(len(self.grid_objects) > 0):
+                    for gi in ti.static(range(len(self.grid_objects))):
+                        # `_grid_objects_have_custom_material[gi]` is a plain
+                        # Python bool computed outside the kernel (see
+                        # `_grid_objects_have_custom_material`) -- comparing
+                        # `type(obj).get_material is not
+                        # GeometryObject.get_material` directly inside
+                        # ti.static() does not compile ("is not" unsupported
+                        # in Taichi scope), so that comparison is precomputed
+                        # in Python and only the resulting bool is indexed here.
+                        if ti.static(self._grid_objects_have_custom_material[gi]):
+                            if int(self.obj_buffer[obj_idx].params.x) == gi:
+                                mat = self.grid_objects[gi].get_material(p)
+        return mat
 
     @ti.func
     def scene_sdf_with_id(self, p, show_refs: ti.i32, d_total: ti.f32):
