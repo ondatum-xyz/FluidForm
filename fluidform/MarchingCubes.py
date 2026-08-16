@@ -29,10 +29,33 @@ class MarchingCubes:
             b = scene.build_volume.bounds_val.to_numpy()
             bounds_min = c - b
             bounds_max = c + b
-        elif hasattr(scene, 'grid_bounds_min'):
-            # grid_bounds are now ti.Vector.field(shape=()) — index with [None]
-            bounds_min = scene.grid_bounds_min[None].to_numpy()
-            bounds_max = scene.grid_bounds_max[None].to_numpy()
+        else:
+            # Issue #92: this used to fall back to scene.grid_bounds_min/max,
+            # which only get tightened from the ±50 default as a side effect
+            # of the SDF-cache bake (Scene._ensure_grid_clean) — opt-in and
+            # off by default (#59). A typical scene with no build volume and
+            # the cache never touched therefore sampled the full ±50 span
+            # regardless of actual object size (e.g. a 10mm sphere at
+            # resolution=32 landed ~3 voxels across, ~26% volume error).
+            # Compute a tight bound straight from the BVH root instead,
+            # matching Voxelizer._compute_bounds's already-correct approach
+            # — this also avoids mutating scene.grid_bounds_* (which the SDF
+            # cache / slice UI treat as persistent renderer state) as a side
+            # effect of an export call.
+            scene._build_bvh()  # no-op if the BVH is already current
+            if scene.num_bvh_nodes > 0 and int(scene.root_idx[None]) >= 0:
+                root = scene.bvh_nodes[int(scene.root_idx[None])]
+                bounds_min = np.array([float(root.min.x), float(root.min.y), float(root.min.z)])
+                bounds_max = np.array([float(root.max.x), float(root.max.y), float(root.max.z)])
+                # 5% padding (matches Voxelizer's default) so the sampled
+                # grid extends past the surface — marching_cubes needs a
+                # positive (outside) neighbour past the last true-surface
+                # voxel to interpolate the zero-crossing; a grid clipped
+                # exactly to the geometry's own AABB can flatten or drop
+                # the mesh at its own extremities.
+                pad = (bounds_max - bounds_min) * 0.05
+                bounds_min = bounds_min - pad
+                bounds_max = bounds_max + pad
 
         # Sample scene SDF into a temporary Taichi field
         temp_grid = ti.field(dtype=ti.f32, shape=(resolution, resolution, resolution))
@@ -101,6 +124,19 @@ class MarchingCubes:
             b = scene.build_volume.bounds_val.to_numpy()
             bounds_min = c - b
             bounds_max = c + b
+        else:
+            # Issue #92: unlike export_sdf_to_stl this never even attempted
+            # a grid_bounds fallback — any scene with no build_volume always
+            # sampled the ±50 default regardless of geometry size. Same fix
+            # as export_sdf_to_stl: tight BVH-root bound + 5% padding.
+            scene._build_bvh()  # no-op if the BVH is already current
+            if scene.num_bvh_nodes > 0 and int(scene.root_idx[None]) >= 0:
+                root = scene.bvh_nodes[int(scene.root_idx[None])]
+                bounds_min = np.array([float(root.min.x), float(root.min.y), float(root.min.z)])
+                bounds_max = np.array([float(root.max.x), float(root.max.y), float(root.max.z)])
+                pad = (bounds_max - bounds_min) * 0.05
+                bounds_min = bounds_min - pad
+                bounds_max = bounds_max + pad
 
         # Group objects by material colour (RGB rounded to 2 dp) as a proxy
         # for material identity — objects with the same colour go into one mesh.
