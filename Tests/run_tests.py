@@ -185,6 +185,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "issue94_snode_tree_budget",
+        "file":    "test_issue94_snode_tree_budget.py",
+        "desc":    "Issue #94 regression: Spline/Polyhedron/LineSegments each cost 1 Taichi SNode tree (not 2/2/3) against Metal's ~31-buffer-per-kernel cap",
+        "timeout": 60,
+    },
+    {
         "name":    "pipe_network",
         "file":    "test_pipe_network.py",
         "desc":    "PipeNetworkBuilder: segment geometry, joint placement, orientation quaternions, error paths",

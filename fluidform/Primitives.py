@@ -479,6 +479,14 @@ class Polyhedron(Primitives):
         self.num_planes = len(planes_n)
         self.plane_normals = ti.Vector.field(3, dtype=ti.f32, shape=self.num_planes)
         self.plane_dists = ti.field(dtype=ti.f32, shape=self.num_planes)
+        # Allocated here rather than beside bake_sdf() below -- same
+        # placement constraint as Spline (issue #94): the Python-scope
+        # writes just below materialize every pending field as one SNode
+        # tree, and on Metal each tree costs a buffer binding against a hard
+        # ~30 cap. Allocating sdf_field after those writes made it a second
+        # tree, halving how many Polyhedra a scene can hold (~14 -> ~29 with
+        # this ordering). self.grid_res is set at the top of __init__.
+        self.sdf_field = ti.field(dtype=ti.f32, shape=(self.grid_res, self.grid_res, self.grid_res))
 
         for i in range(self.num_planes):
             self.plane_normals[i] = planes_n[i]
@@ -507,7 +515,7 @@ class Polyhedron(Primitives):
                                         1.0 / self.grid_size[1] if self.grid_size[1] > 1e-6 else 0.0,
                                         1.0 / self.grid_size[2] if self.grid_size[2] > 1e-6 else 0.0])
         
-        self.sdf_field = ti.field(dtype=ti.f32, shape=(self.grid_res, self.grid_res, self.grid_res))
+        # (sdf_field allocated above, before the plane-field writes -- #94.)
         self.bake_sdf()
 
     @ti.kernel
@@ -713,6 +721,25 @@ class Spline(Primitives):
         self.seg_r_a = ti.field(dtype=ti.f32, shape=self.num_segments)
         self.seg_r_b = ti.field(dtype=ti.f32, shape=self.num_segments)
 
+        # Allocated HERE, not next to bake_sdf() below, and this placement is
+        # load-bearing (issue #94). Taichi accumulates ti.field() calls into
+        # one pending FieldsBuilder and materializes it as a single SNode
+        # tree at the next kernel launch *or Python-scope field access*. On
+        # Metal each SNode tree costs one buffer binding in every kernel that
+        # samples the scene, and the hard cap is ~30 -- past it, compilation
+        # fails inside generated Metal source with "'buffer' attribute
+        # parameter is out of bounds", naming nothing in this codebase.
+        #
+        # _build_bvh() below writes its fields from Python scope, which
+        # materializes everything pending. Allocating sdf_field after that
+        # (where it reads more naturally, beside its bake) put it in a
+        # second tree, costing 2 trees per Spline and capping a scene at
+        # ~14 Splines. Allocating it before that first write folds it into
+        # the same tree as the segment/BVH fields: 1 tree, ~29 Splines.
+        # Only grid_res is needed here; grid_min/size are computed below and
+        # consumed by bake_sdf(), which runs after both.
+        self.sdf_field = ti.field(dtype=ti.f32, shape=(grid_res, grid_res, grid_res))
+
         # --- BVH Construction ---
         self._build_bvh(spine_points)
 
@@ -751,9 +778,9 @@ class Spline(Primitives):
         self.inv_grid_size = ti.Vector([1.0 / self.grid_size[0], 1.0 / self.grid_size[1], 1.0 / self.grid_size[2]])
         self.grid_res = grid_res
         
-        # 2. Allocate 3D Field
-        self.sdf_field = ti.field(dtype=ti.f32, shape=(grid_res, grid_res, grid_res))
-        
+        # 2. (sdf_field was allocated above, before _build_bvh's Python-scope
+        #     writes materialize the pending FieldsBuilder -- see issue #94.)
+
         # 3. Bake the SDF
         self.bake_sdf()
 
@@ -1157,16 +1184,34 @@ class LineSegments(Primitives):
         
         seg_a_np = verts_np[inds_np[:, 0]]
         seg_b_np = verts_np[inds_np[:, 1]]
-        
+
+        # Ordering here is load-bearing (issue #94). Taichi materializes all
+        # pending ti.field()s as ONE SNode tree at the next kernel launch or
+        # Python-scope field access -- and from_numpy() is a kernel launch.
+        # On Metal every SNode tree costs a buffer binding in each kernel
+        # that samples the scene, against a hard ~30 cap; past it,
+        # compilation dies inside generated Metal source with "'buffer'
+        # attribute parameter is out of bounds", naming nothing in this
+        # codebase.
+        #
+        # This used to read alloc -> upload -> _build_bvh(alloc+upload) ->
+        # _setup_grid(alloc) -> bake, i.e. THREE interleaved
+        # allocate/materialize rounds and so 3 trees per instance -- the
+        # worst of the grid-backed primitives, capping a scene at ~9
+        # LineSegments. Doing every allocation first and only then uploading
+        # folds them into one tree (~29 instances). _setup_grid is pure
+        # numpy + one allocation and touches no field, so it is safe to run
+        # before the uploads; _build_bvh allocates and uploads internally,
+        # so it must come last of the three.
+        self._setup_grid(seg_a_np, seg_b_np, grid_res)
+
+        # Build BVH (allocates its own fields, then uploads -- this upload is
+        # what materializes seg_a/seg_b/sdf_field/bvh_* together).
+        self._build_bvh(seg_a_np, seg_b_np)
+
         self.seg_a.from_numpy(seg_a_np)
         self.seg_b.from_numpy(seg_b_np)
-        
-        # Build BVH
-        self._build_bvh(seg_a_np, seg_b_np)
-        
-        # Setup Grid
-        self._setup_grid(seg_a_np, seg_b_np, grid_res)
-        
+
         # Bake
         self.bake_sdf()
 
