@@ -189,7 +189,80 @@ def _collect_grid_objects(objects):
             "grid-backed objects per scene.",
             stacklevel=3,
         )
+    _warn_if_near_metal_buffer_limit(result)
     return result
+
+
+# Metal binds one buffer per SNode tree that a kernel actually references and
+# caps compute-kernel bindings at 31 (indices 0-30). evaluate_primitive's
+# type_id=33 branch ti.static-unrolls over every grid-backed object, so ONE
+# scene-sampling kernel references all of their fields at once -- their
+# distinct SNode trees all count against that single budget, on top of the
+# Scene's own fields in the same kernel.
+#
+# Calibrated on this repo (Taichi 1.7.4, arch=ti.metal, Apple Silicon), with
+# a headless Scene sampling N one-tree Splines: 21 grid trees compiles, 22
+# fails. The exact ceiling shifts with how many of the Scene's own trees a
+# given kernel touches, so warn well below it.
+_METAL_GRID_TREE_WARN_AT = 16
+
+
+def _grid_object_snode_trees(grid_objects):
+    """Distinct SNode tree ids spanned by grid-backed objects' Taichi fields.
+
+    This -- not the field count -- is what consumes Metal buffer bindings
+    (issue #94). Taichi accumulates ti.field() calls into one pending
+    FieldsBuilder and materializes them as a SINGLE tree at the next kernel
+    launch or Python-scope field access, so a primitive that allocates ten
+    fields up front and then bakes costs one binding, while one that
+    interleaves allocate/bake/allocate/bake costs one per round.
+    """
+    tree_ids = set()
+    for obj in grid_objects:
+        for value in vars(obj).values():
+            snode = getattr(value, "snode", None)
+            if snode is None:
+                continue
+            try:
+                tree_ids.add(snode.ptr.get_snode_tree_id())
+            except Exception:
+                # Diagnostics must never break a render: any Taichi version
+                # without this accessor just means no warning.
+                continue
+    return tree_ids
+
+
+def _warn_if_near_metal_buffer_limit(grid_objects):
+    """Warn before a scene trips Metal's ~31-buffer-per-kernel cap (#94).
+
+    Without this the failure surfaces as a Metal compile error naming
+    nothing in this codebase ("'buffer' attribute parameter is out of
+    bounds: must be between 0 and 30", then "computeFunction must not be
+    nil"), pointing into generated shader source rather than at the scene
+    construction that caused it.
+    """
+    try:
+        if ti.lang.impl.current_cfg().arch != ti.metal:
+            return  # the cap is a Metal API limit; other backends differ
+        n_trees = len(_grid_object_snode_trees(grid_objects))
+    except Exception:
+        return
+    if n_trees >= _METAL_GRID_TREE_WARN_AT:
+        _warnings.warn(
+            f"[FluidForm] This scene's {len(grid_objects)} grid-backed/direct_sdf "
+            f"object(s) span {n_trees} Taichi SNode trees. Metal binds one buffer "
+            f"per tree referenced by a kernel and allows at most 31, and the "
+            f"scene-sampling kernel references all of them at once -- past ~22 "
+            f"(measured) compilation fails inside generated Metal source with "
+            f"\"'buffer' attribute parameter is out of bounds\", which names "
+            f"nothing in your code. Note this counts SNode TREES, not fields: a "
+            f"primitive that allocates all its ti.field()s before its first "
+            f"kernel launch / Python-scope field write costs ONE tree no matter "
+            f"how many fields it has, while one that interleaves allocate-and-bake "
+            f"costs one per round. Allocating up front, or merging many instances "
+            f"into a single array-style primitive, both reduce this.",
+            stacklevel=4,
+        )
 
 
 def _grid_objects_have_custom_material(grid_objects):
