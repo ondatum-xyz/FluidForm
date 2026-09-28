@@ -256,6 +256,12 @@ SUITES: list[dict] = [
         "desc":    "Issue #37 regression: calc_hard_shadow_q0 and _ray_cast_kernel fall back to the analytic BVH on all-bakeable (unbaked-grid) scenes instead of silently zeroing shadows / false-hitting at t~=0.005",
         "timeout": 60,
     },
+    {
+        "name":    "ray_bvh",
+        "file":    "test_ray_bvh.py",
+        "desc":    "Ray-aware BVH query (scene_sdf_ray_bvh): leaf boxes bound CSG/TPMS objects, and ray-query marches hit the same object at the same depth as a brute-force linear-scan march",
+        "timeout": 300,
+    },
     # ── Issue-regression suites added after the initial registry pass ────────
     # These existed as runnable test files but were never added here, so
     # `run_tests.py` (each suite in its own subprocess — the whole point is
