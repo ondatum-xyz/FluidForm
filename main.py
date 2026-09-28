@@ -63,9 +63,9 @@ from fluidform.SceneRenderer import BuildVolume, Camera, Scene
 # ── Materials ────────────────────────────────────────────────────────────────
 # Opaque, softly glossy fluids, so the two labyrinths read as two clearly
 # separate volumes through the clear glass wall between them.
-HOT_FLUID = dict(color=(0.93, 0.55, 0.60), roughness=0.35)
-COLD_FLUID = dict(color=(0.50, 0.72, 0.93), roughness=0.35)
-HOUSING = dict(color=(0.52, 0.72, 0.45), roughness=0.55)
+HOT_FLUID = dict(color=(0.80, 0.22, 0.30), roughness=0.5)
+COLD_FLUID = dict(color=(0.16, 0.42, 0.85), roughness=0.5)
+HOUSING = dict(color=(0.30, 0.55, 0.28), roughness=0.6)
 
 
 def _material(color, roughness, metallic=0.0) -> Material:
@@ -419,9 +419,11 @@ def build_heat_exchanger_scene(
         size=[span * 2.2, y0 * 2.0 + 4.0, (part.plenum_r + part.wall) * 3.0],
         shape="box",
     )
+    # Three-quarter view from the cut-away side, slightly above, looking
+    # into the core.
     camera = Camera(
-        pos=(-span * 0.35, y0 + span * 0.5, span * 1.45),
-        target=(0.0, y0 * 0.95, 0.0),
+        pos=(span * 0.32, y0 + span * 0.5, span * 1.42),
+        target=(0.0, y0 * 0.92, 0.0),
     )
     return Scene(
         name=name,

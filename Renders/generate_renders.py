@@ -52,8 +52,23 @@ TRANSPARENT = {
     "Dark": False,
 }
 
+# Showcase-only lighting trims per render, applied on top of the theme. The
+# Classic theme's warm-white studio backdrop doubles as ambient light, and
+# at full strength it washes the saturated fluid colours out to pastels
+# after ACES; a dimmer key/fill/rim and skylight keep them reading.
+# Dark's lighting is already right as-is.
+LIGHT_SCALE = {
+    "Light": 0.7,
+    "Dark": 1.0,
+}
+SKYLIGHT_INTENSITY = {
+    "Light": 0.25,
+    "Dark": None,  # keep the theme's own
+}
 
-def build_scene(theme: str, res: tuple[int, int], transparent: bool = False) -> Scene:
+
+def build_scene(theme: str, res: tuple[int, int], transparent: bool = False,
+                light_scale: float = 1.0, skylight: float | None = None) -> Scene:
     """The same gyroid heat exchanger built by main.py, without a window."""
     scene = build_heat_exchanger_scene(
         name="Gyroid Heat Exchanger",
@@ -66,8 +81,12 @@ def build_scene(theme: str, res: tuple[int, int], transparent: bool = False) -> 
     # renders use the path tracer (glass wall refraction, soft reflections),
     # which render_high_quality() below accumulates to convergence.
     scene.rt_enabled = True
+    scene.show_bbox = False  # the wireframe build box only clutters a hero shot
+    for i in range(3):
+        scene.lights[i].intensity = scene.lights[i].intensity * light_scale
+    if skylight is not None:
+        scene.set_skylight(intensity=skylight)
     if transparent:
-        scene.show_bbox = False
         scene.show_floor = False
     return scene
 
@@ -133,7 +152,8 @@ def _render_one(name: str, res: tuple[int, int], samples: int, max_seconds: floa
     transparent = TRANSPARENT[name]
     print(f"[{name}] rendering ({res[0]}x{res[1]}, theme={THEMES[name]!r}"
           f"{', transparent cutout' if transparent else ''})…")
-    scene = build_scene(THEMES[name], res=res, transparent=transparent)
+    scene = build_scene(THEMES[name], res=res, transparent=transparent,
+                        light_scale=LIGHT_SCALE[name], skylight=SKYLIGHT_INTENSITY[name])
     pixels = render_high_quality(scene, min_samples=samples, max_seconds=max_seconds)
     alpha = compute_alpha_mask(scene) if transparent else None
     save_png(pixels, OUTPUT_DIR / f"{name}.png", alpha=alpha)
