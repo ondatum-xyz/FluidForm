@@ -191,6 +191,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "lattice_invert_gpu",
+        "file":    "test_lattice_invert_gpu.py",
+        "desc":    "Lattice.invert reaches the GPU: inverted/non-inverted sheet TPMS are disjoint via the scene path, main and CSG aux slots",
+        "timeout": 600,
+    },
+    {
         "name":    "pipe_network",
         "file":    "test_pipe_network.py",
         "desc":    "PipeNetworkBuilder: segment geometry, joint placement, orientation quaternions, error paths",
