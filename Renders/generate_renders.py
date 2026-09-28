@@ -62,6 +62,10 @@ def build_scene(theme: str, res: tuple[int, int], transparent: bool = False) -> 
         show_controls=False,
         headless=True,
     )
+    # main.py builds its scene in the instant raster tier; the showcase
+    # renders use the path tracer (glass wall refraction, soft reflections),
+    # which render_high_quality() below accumulates to convergence.
+    scene.rt_enabled = True
     if transparent:
         scene.show_bbox = False
         scene.show_floor = False

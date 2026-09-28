@@ -1,10 +1,10 @@
 # FluidForm
 
 <p align="center">
-  <img width="49%" alt="FluidForm — boolean CSG with glass, copper and gyroid infill, light theme" src="Renders/Light.png" />
-  <img width="49%" alt="FluidForm — boolean CSG with glass, copper and gyroid infill, dark theme" src="Renders/Dark.png" />
+  <img width="49%" alt="FluidForm — gyroid TPMS heat exchanger with hot and cold fluid labyrinths, a glass wall and a cut-away housing, light theme" src="Renders/Light.png" />
+  <img width="49%" alt="FluidForm — gyroid TPMS heat exchanger with hot and cold fluid labyrinths, a glass wall and a cut-away housing, dark theme" src="Renders/Dark.png" />
 </p>
-<p align="center"><em>The scene above is <a href="main.py">main.py</a>, rendered in FluidForm's Light and Dark themes via <a href="Renders/generate_renders.py">Renders/generate_renders.py</a>.</em></p>
+<p align="center"><em>The scene above is <a href="main.py">main.py</a>, a graded-gyroid counterflow heat exchanger, path traced in FluidForm's Light and Dark themes via <a href="Renders/generate_renders.py">Renders/generate_renders.py</a>.</em></p>
 
 **GPU-accelerated implicit geometry for 3D printing and visualisation.**
 

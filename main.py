@@ -98,6 +98,7 @@ class _Spec:
     cold_pipe_end: float  # |y| where the cold fluid pipes end
     period: float       # fine gyroid period (bulk of the core)
     level: float        # wall half-thickness, in gyroid level-set units
+    edge_round: float   # fluid channel edge rounding at the core surface (mm)
     cutaway: bool
 
     @property
@@ -107,7 +108,7 @@ class _Spec:
 
 
 def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
-          cell_size, wall_level, housing_wall, cutaway) -> _Spec:
+          cell_size, wall_level, housing_wall, edge_round, cutaway) -> _Spec:
     half_len = length / 2.0
     plenum_r = diameter / 2.0
     hot_r = plenum_r * hot_port_ratio
@@ -132,6 +133,7 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
         cold_pipe_end=boss_top + cold_r * 1.5,
         period=cell_size,
         level=wall_level,
+        edge_round=edge_round,
         cutaway=cutaway,
     )
 
@@ -145,6 +147,13 @@ _HOT, _COLD, _WALL, _HOUSING = range(4)
 def _smoothstep(e0: ti.f32, e1: ti.f32, x: ti.f32) -> ti.f32:
     t = ti.math.clamp((x - e0) / (e1 - e0), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
+
+
+@ti.func
+def _smooth_max(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
+    """Polynomial smooth max: max(a, b) with its crease rounded over ~k."""
+    h = ti.max(k - ti.abs(a - b), 0.0) / k
+    return ti.max(a, b) + h * h * k * 0.25
 
 
 @ti.func
@@ -179,6 +188,7 @@ class HeatExchangerPart(GeometryObject):
         self.cold_z, self.cold_mouth_y = s.cold_z, s.cold_mouth_y
         self.boss_top, self.cold_pipe_end = s.boss_top, s.cold_pipe_end
         self.level, self.cutaway = s.level, 1 if s.cutaway else 0
+        self.edge_round = max(s.edge_round, 1e-3)
 
         # Core envelope: sin² ramp from the waist out to the plenums, then
         # an elliptical dome from the plenum down onto the hot port.
@@ -305,14 +315,17 @@ class HeatExchangerPart(GeometryObject):
         else:
             v = self._field(q)
             # Fluids stop a hair short of the housing so their surfaces
-            # don't z-fight with its inner wall.
+            # don't z-fight with its inner wall, and their channel edges are
+            # rounded inward there (cosmetic: the glass wall stays flush
+            # with the housing, so the seal is unchanged). This gives the
+            # core its sculpted look instead of a flat cut.
             env_f = env + 0.02
             if ti.static(self.part == _HOT):
-                d = ti.max((v + self.level) * self.inv_lipschitz, env_f)
+                d = _smooth_max((v + self.level) * self.inv_lipschitz, env_f, self.edge_round)
                 d = ti.min(d, self._hot_port(q, self.hot_r * 0.98,
                                              self.half_len - self.hot_r, self.hot_pipe_end))
             elif ti.static(self.part == _COLD):
-                d = ti.max((self.level - v) * self.inv_lipschitz, env_f)
+                d = _smooth_max((self.level - v) * self.inv_lipschitz, env_f, self.edge_round)
                 d = ti.min(d, self._cold_port(q, self.cold_r * 0.98,
                                               self.cold_mouth_y - self.cold_r, self.cold_pipe_end))
             else:  # wall
@@ -329,6 +342,7 @@ def build_heat_exchanger_objects(
     cell_size: float = 7.0,
     wall_level: float = 0.3,
     housing_wall: float = 2.0,
+    edge_round: float = 1.2,
     show_wall: bool = True,
     cutaway: bool = True,
 ):
@@ -352,6 +366,8 @@ def build_heat_exchanger_objects(
                       cell: printable, and thicker than the renderer's bake
                       voxel.
     housing_wall    : housing wall thickness in mm.
+    edge_round      : how far (mm) the fluid channels' edges round inward
+                      where they meet the core surface. Purely cosmetic.
     show_wall       : include the gyroid wall, rendered as clear glass.
     cutaway         : cut the housing in half lengthways (the -Z half stays)
                       so the core is visible.
@@ -360,7 +376,7 @@ def build_heat_exchanger_objects(
     cold pipe, on the print bed at Y = 0.
     """
     spec = _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
-                 cell_size, wall_level, housing_wall, cutaway)
+                 cell_size, wall_level, housing_wall, edge_round, cutaway)
 
     hot = HeatExchangerPart(_HOT, spec, name="Hot fluid", info={"role": "Hot circuit"})
     hot.material = _material(**HOT_FLUID)
