@@ -374,8 +374,23 @@ BVHNodeStruct = ti.types.struct(
     max=ti.math.vec3,
     left=ti.i32,
     right=ti.i32,
-    obj_id=ti.i32
+    obj_id=ti.i32,
+    # Bit 0 (BVH_FLAG_UNBOUNDED): the box is NOT a guaranteed bound on the
+    # surface of everything below this node (a TPMS lattice or other
+    # aabb_hint()==None object on its fallback box, a FluidSystem, ...).
+    # scene_sdf_ray_bvh must never ray-cull such a node — it falls back to
+    # the point-distance cull scene_sdf_with_id_bvh has always used.
+    flags=ti.i32
 )
+
+BVH_FLAG_UNBOUNDED = 1
+
+# Activation tolerance for scene_sdf_ray_bvh: a box is treated as "ray is
+# inside it" from RAY_BVH_TOL before its entry to RAY_BVH_TOL past its exit.
+# Must stay strictly greater than every march loop's hit epsilon (0.001):
+# the empty-space bound the query returns for a box still ahead of the ray
+# is always >= this, so it can never be mistaken for a surface hit.
+RAY_BVH_TOL = 0.002
 
 LightStruct = ti.types.struct(
     pos=ti.math.vec3,
@@ -3224,83 +3239,39 @@ class Scene:
                     'max': ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])]),
                     'id': i,
                     'cost': cost_w,
+                    # The inflate in _compute_fluid_aabb is a heuristic reach
+                    # for a chain of smooth-min metaballs, not a proven bound —
+                    # fine for the point cull, not for ray culling.
+                    'unbounded': True,
                 })
                 continue
 
-            # Grid-backed primitives (Polyhedron/Spline/Sweep/LineSegments/
-            # RevolutionSolid/MeshObject, any `direct_sdf=True` object, or a
-            # closure-wrapped object routed through the same type_id=33
-            # path — see `_is_grid_backed`): the generic center+bounds/radius
-            # fallback below is wrong for these — none of them set `bounds`
-            # or a representative `radius`, and Spline in particular has no
-            # `center` at all, so the fallback silently degenerated to
-            # center=[0,0,0] with a near-zero box, dropping most of the
-            # object outside the BVH's culling region. Use each object's own
-            # baked grid_min/grid_max (world-space already for Spline/Sweep/
-            # LineSegments/MeshObject; local-frame for Polyhedron/
-            # RevolutionSolid, which apply center+orientation at SDF-eval
-            # time — bounded conservatively there via a circumscribing
-            # sphere so an arbitrary rotation can't escape the AABB).
-            if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or _is_grid_backed(obj):
-                gmin = getattr(obj, 'grid_min', None)
-                gmax = getattr(obj, 'grid_max', None)
-                if gmin is None:
-                    gmin = getattr(obj, 'bounds_min', None)
-                    gmax = getattr(obj, 'bounds_max', None)
-                if gmin is None:
-                    # No AABB hint at all (e.g. a bare closure-wrapped object
-                    # that never set grid_min/bounds_min) — fall back to the
-                    # scene's build volume if one exists, else a large
-                    # sentinel box, rather than the degenerate near-zero box
-                    # this branch exists to avoid in the first place.
-                    fb_min, fb_max = self._unbounded_fallback_aabb_np()
-                    gmin, gmax = fb_min.tolist(), fb_max.tolist()
-                gmin_np = np.array([float(gmin[0]), float(gmin[1]), float(gmin[2])])
-                gmax_np = np.array([float(gmax[0]), float(gmax[1]), float(gmax[2])])
-                center = getattr(obj, 'center', None)
-                if center is None:
-                    wmin, wmax = gmin_np, gmax_np
-                else:
-                    c = np.array([float(center[0]), float(center[1]), float(center[2])])
-                    local_mid = (gmin_np + gmax_np) * 0.5
-                    local_half_radius = float(np.linalg.norm((gmax_np - gmin_np) * 0.5))
-                    orientation = getattr(obj, 'orientation', None)
-                    if orientation is not None:
-                        q = np.array([float(orientation[0]), float(orientation[1]),
-                                      float(orientation[2]), float(orientation[3])])
-                        world_mid = c + _quat_rotate_np(q, local_mid)
-                    else:
-                        world_mid = c + local_mid
-                    wmin = world_mid - local_half_radius
-                    wmax = world_mid + local_half_radius
-                obj_aabbs.append({
-                    'min': ti.Vector([float(wmin[0]), float(wmin[1]), float(wmin[2])]),
-                    'max': ti.Vector([float(wmax[0]), float(wmax[1]), float(wmax[2])]),
-                    'id': i,
-                    'cost': cost_w,
-                })
-                continue
+            wmin, wmax, unbounded = self._object_world_aabb(obj)
 
-            # Issue #66: GeometryObject.aabb_hint() is the single source of
-            # truth for a leaf's conservative bound — every concrete
-            # analytic primitive overrides it with a derived box; the
-            # default (None) means genuinely unbounded (TPMS lattices) or
-            # not-yet-bounded, and must never be culled, so it gets the same
-            # large-sentinel/build-volume fallback as the grid-backed branch
-            # above rather than degenerating to a zero-size point.
-            center = getattr(obj, 'center', [0.0, 0.0, 0.0])
-            orientation = getattr(obj, 'orientation', None)
-            hint = obj.aabb_hint()
-            if hint is None:
-                wmin, wmax = self._unbounded_fallback_aabb_np()
-            else:
-                local_min, local_max = hint
-                wmin, wmax = _world_aabb_from_local(center, orientation, local_min, local_max)
+            # CSG: the GPU evaluates base ∘ aux (see _eval_obj_sdf), so the
+            # leaf box has to bound the *combined* surface, not just the base
+            # primitive's. Union can reach anywhere either operand reaches,
+            # plus up to k/4 of smooth-min bulge; subtraction/intersection can
+            # only shrink the base, and an intersection with an unbounded
+            # base (Gyroid.intersection(Box)) is bounded by the other operand.
+            aux = getattr(obj, 'csg_other', None)
+            csg = getattr(obj, 'csg_type', 0)
+            if aux is not None and csg != 0:
+                amin, amax, a_unb = self._object_world_aabb(aux)
+                if csg == 1:
+                    pad = max(float(getattr(obj, 'csg_k', 0.0)), 0.0) * 0.25
+                    wmin = np.minimum(wmin, amin) - pad
+                    wmax = np.maximum(wmax, amax) + pad
+                    unbounded = unbounded or a_unb
+                elif csg == 3 and unbounded and not a_unb:
+                    wmin, wmax, unbounded = amin, amax, False
+
             obj_aabbs.append({
                 'min': ti.Vector([float(wmin[0]), float(wmin[1]), float(wmin[2])]),
                 'max': ti.Vector([float(wmax[0]), float(wmax[1]), float(wmax[2])]),
                 'id': i,
                 'cost': cost_w,
+                'unbounded': bool(unbounded),
             })
 
         # Clear and rebuild
@@ -3321,6 +3292,7 @@ class Scene:
             b_left_arr   = np.zeros(nb, dtype=np.int32)
             b_right_arr  = np.zeros(nb, dtype=np.int32)
             b_obj_id_arr = np.zeros(nb, dtype=np.int32)
+            b_flags_arr  = np.zeros(nb, dtype=np.int32)
             for i, node in enumerate(self.temp_nodes):
                 nmin, nmax = node['min'], node['max']
                 b_min_arr[i]    = (float(nmin[0]), float(nmin[1]), float(nmin[2]))
@@ -3328,7 +3300,9 @@ class Scene:
                 b_left_arr[i]   = node['left']
                 b_right_arr[i]  = node['right']
                 b_obj_id_arr[i] = node['id']
-            self._upload_bvh_nodes(nb, b_min_arr, b_max_arr, b_left_arr, b_right_arr, b_obj_id_arr)
+                b_flags_arr[i]  = BVH_FLAG_UNBOUNDED if node['unbounded'] else 0
+            self._upload_bvh_nodes(nb, b_min_arr, b_max_arr, b_left_arr, b_right_arr,
+                                   b_obj_id_arr, b_flags_arr)
 
         # Phase 20: cache parent pointers + leaf-node-per-object lookup so a
         # future fluid-only frame can refit instead of rebuilding. The node
@@ -3348,6 +3322,91 @@ class Scene:
         self._bvh_topology_dirty = False
 
         self._build_cell_lists()
+
+    def _object_world_aabb(self, obj):
+        """World-space (min, max, unbounded) for one non-fluid object's own
+        primitive — CSG operands are combined by the caller (_build_bvh).
+
+        ``unbounded`` is True whenever the box is a stand-in rather than a
+        guaranteed bound on the object's surface: aabb_hint() returned None
+        (TPMS lattices), a grid-backed object with no grid AABB, or a
+        closure-wrapped object (tile/twist/roughen/thicken can all move the
+        surface outside the pre-wrap box). The box itself is still what the
+        point-distance BVH cull has always used; scene_sdf_ray_bvh just
+        refuses to ray-cull through it.
+        """
+        # Closure operators reassign the instance's SDF (see _is_grid_backed);
+        # CSG does too but is tracked separately via csg_type.
+        wrapped = ('SDF' in vars(obj)) and getattr(obj, 'csg_type', 0) == 0
+
+        # Grid-backed primitives (Polyhedron/Spline/Sweep/LineSegments/
+        # RevolutionSolid/MeshObject, any `direct_sdf=True` object, or a
+        # closure-wrapped object routed through the same type_id=33
+        # path — see `_is_grid_backed`): the generic center+bounds/radius
+        # fallback below is wrong for these — none of them set `bounds`
+        # or a representative `radius`, and Spline in particular has no
+        # `center` at all, so the fallback silently degenerated to
+        # center=[0,0,0] with a near-zero box, dropping most of the
+        # object outside the BVH's culling region. Use each object's own
+        # baked grid_min/grid_max (world-space already for Spline/Sweep/
+        # LineSegments/MeshObject; local-frame for Polyhedron/
+        # RevolutionSolid, which apply center+orientation at SDF-eval
+        # time — bounded conservatively there via a circumscribing
+        # sphere so an arbitrary rotation can't escape the AABB).
+        if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or _is_grid_backed(obj):
+            unbounded = wrapped
+            gmin = getattr(obj, 'grid_min', None)
+            gmax = getattr(obj, 'grid_max', None)
+            if gmin is None:
+                gmin = getattr(obj, 'bounds_min', None)
+                gmax = getattr(obj, 'bounds_max', None)
+            if gmin is None:
+                # No AABB hint at all (e.g. a bare closure-wrapped object
+                # that never set grid_min/bounds_min) — fall back to the
+                # scene's build volume if one exists, else a large
+                # sentinel box, rather than the degenerate near-zero box
+                # this branch exists to avoid in the first place.
+                fb_min, fb_max = self._unbounded_fallback_aabb_np()
+                gmin, gmax = fb_min.tolist(), fb_max.tolist()
+                unbounded = True
+            gmin_np = np.array([float(gmin[0]), float(gmin[1]), float(gmin[2])])
+            gmax_np = np.array([float(gmax[0]), float(gmax[1]), float(gmax[2])])
+            center = getattr(obj, 'center', None)
+            if center is None:
+                wmin, wmax = gmin_np, gmax_np
+            else:
+                c = np.array([float(center[0]), float(center[1]), float(center[2])])
+                local_mid = (gmin_np + gmax_np) * 0.5
+                local_half_radius = float(np.linalg.norm((gmax_np - gmin_np) * 0.5))
+                orientation = getattr(obj, 'orientation', None)
+                if orientation is not None:
+                    q = np.array([float(orientation[0]), float(orientation[1]),
+                                  float(orientation[2]), float(orientation[3])])
+                    world_mid = c + _quat_rotate_np(q, local_mid)
+                else:
+                    world_mid = c + local_mid
+                wmin = world_mid - local_half_radius
+                wmax = world_mid + local_half_radius
+            return np.asarray(wmin, dtype=np.float64), np.asarray(wmax, dtype=np.float64), unbounded
+
+        # Issue #66: GeometryObject.aabb_hint() is the single source of
+        # truth for a leaf's conservative bound — every concrete
+        # analytic primitive overrides it with a derived box; the
+        # default (None) means genuinely unbounded (TPMS lattices) or
+        # not-yet-bounded, and must never be culled, so it gets the same
+        # large-sentinel/build-volume fallback as the grid-backed branch
+        # above rather than degenerating to a zero-size point.
+        center = getattr(obj, 'center', [0.0, 0.0, 0.0])
+        orientation = getattr(obj, 'orientation', None)
+        hint = obj.aabb_hint()
+        if hint is None:
+            wmin, wmax = self._unbounded_fallback_aabb_np()
+            unbounded = True
+        else:
+            local_min, local_max = hint
+            wmin, wmax = _world_aabb_from_local(center, orientation, local_min, local_max)
+            unbounded = wrapped
+        return np.asarray(wmin, dtype=np.float64), np.asarray(wmax, dtype=np.float64), unbounded
 
     def _build_cell_lists(self):
         """Issue #65 Phase C: (re)build the per-cell candidate lists over the
@@ -3482,6 +3541,7 @@ class Scene:
         left: ti.types.ndarray(),
         right: ti.types.ndarray(),
         obj_id: ti.types.ndarray(),
+        flags: ti.types.ndarray(),
     ):
         """Phase 21 (#38): bulk-scatter the flattened BVH node arrays into
         bvh_nodes with one kernel launch, instead of 5 Python-scope field
@@ -3492,6 +3552,7 @@ class Scene:
             self.bvh_nodes[i].left = left[i]
             self.bvh_nodes[i].right = right[i]
             self.bvh_nodes[i].obj_id = obj_id[i]
+            self.bvh_nodes[i].flags = flags[i]
 
     def _build_bvh_recursive(self, items, depth=0):
         if not items:
@@ -3504,7 +3565,8 @@ class Scene:
 
         if n == 1:
             # Create Leaf
-            node = {'min': b_min, 'max': b_max, 'left': -1, 'right': -1, 'id': items[0]['id']}
+            node = {'min': b_min, 'max': b_max, 'left': -1, 'right': -1, 'id': items[0]['id'],
+                    'unbounded': items[0].get('unbounded', True)}
             self.temp_nodes.append(node)
             return len(self.temp_nodes) - 1
 
@@ -3592,7 +3654,8 @@ class Scene:
         right_child = self._build_bvh_recursive(best_sorted[best_split:], depth + 1)
 
         # Create Internal Node
-        self.temp_nodes[curr_idx] = {'min': b_min, 'max': b_max, 'left': left_child, 'right': right_child, 'id': -1}
+        self.temp_nodes[curr_idx] = {'min': b_min, 'max': b_max, 'left': left_child, 'right': right_child, 'id': -1,
+                                     'unbounded': any(it.get('unbounded', True) for it in items)}
         return curr_idx
 
     def _can_refit(self):
@@ -5233,6 +5296,127 @@ class Scene:
         return min_dist, target_id
 
     @ti.func
+    def _ray_inv_dir(self, rd):
+        """1/rd with zero components nudged to ±1e-8, so _ray_box's slab
+        test never computes 0 * inf = NaN for an axis-parallel ray."""
+        inv = ti.Vector([0.0, 0.0, 0.0])
+        for k in ti.static(range(3)):
+            c = rd[k]
+            if ti.abs(c) < 1e-8:
+                c = 1e-8 if c >= 0.0 else -1e-8
+            inv[k] = 1.0 / c
+        return inv
+
+    @ti.func
+    def _ray_box(self, ro, inv_rd, box_min, box_max):
+        """Slab test: (t_enter, t_exit) of the ray ro + t·rd against an AABB.
+        t_enter > t_exit means the ray misses the box entirely."""
+        t0 = (box_min - ro) * inv_rd
+        t1 = (box_max - ro) * inv_rd
+        tlo = ti.min(t0, t1)
+        thi = ti.max(t0, t1)
+        return ti.max(tlo.x, ti.max(tlo.y, tlo.z)), ti.min(thi.x, ti.min(thi.y, thi.z))
+
+    @ti.func
+    def scene_sdf_ray_bvh(self, p: ti.math.vec3, ro: ti.math.vec3, inv_rd: ti.math.vec3,
+                          t: ti.f32, show_refs: ti.i32, d_total: ti.f32):
+        """Ray-aware scene query for sphere tracing: scene_sdf_with_id_bvh,
+        but told which ray p = ro + t·rd lies on.
+
+        A point query has to assume the next surface could be in any
+        direction, so every object near p costs an SDF evaluation and every
+        object merely *passing close to* the ray shortens the step (the
+        classic grazing-ray crawl). A marcher only needs a lower bound on the
+        distance to the first surface *along its own ray*, and a BVH box that
+        bounds its contents' surfaces gives that almost for free:
+
+          * ray misses the box, or already left it  → nothing inside can
+            ever be hit: drop the whole subtree, no bound needed;
+          * box entry still ahead (t_enter > t)     → nothing inside can be
+            hit before t_enter: bound the subtree by t_enter - t, don't
+            descend;
+          * ray is currently inside the box         → descend exactly as the
+            point query does.
+
+        So each step only evaluates objects whose box contains the ray's
+        current point, and the gap to the next box is crossed in one step
+        instead of many. Returns (distance, object_id) like
+        scene_sdf_with_id_bvh; object_id is -1 when the returned bound came
+        from a box ahead rather than an evaluated object. Such bounds are
+        always >= RAY_BVH_TOL, above every loop's hit epsilon, so they can
+        never register as a hit.
+
+        The value is a bound along the ray only, NOT a sphere radius: callers
+        must not feed it to anything that assumes an isotropic SDF (normals,
+        AO, relaxed-tracing overlap tests). Nodes flagged BVH_FLAG_UNBOUNDED
+        are never ray-culled (see BVHNodeStruct.flags).
+        """
+        min_dist = 1e10
+        target_id = -1
+        if ti.static(self.num_bvh_nodes == 0):
+            # Same compile-time fallback as scene_sdf_with_id_bvh (issue #82
+            # B1) — no BVH means no boxes to cull the ray against.
+            min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total)
+        else:
+            tol = RAY_BVH_TOL
+            stack = ti.Vector([0] * 16, dt=ti.i32)
+            stack_ptr = 0
+            stack[0] = self.root_idx[None]
+
+            while stack_ptr >= 0:
+                node_idx = stack[stack_ptr]
+                stack_ptr -= 1
+
+                if node_idx == -1:
+                    continue
+
+                node = self.bvh_nodes[node_idx]
+
+                # Point-distance cull, unchanged from scene_sdf_with_id_bvh
+                # (including the issue #71 sign guard).
+                d_box = self.point_to_aabb_distance(p, node.min, node.max)
+                if d_box > 0.0 and d_box >= min_dist:
+                    continue
+
+                descend = 1
+                if (node.flags & BVH_FLAG_UNBOUNDED) == 0:
+                    te, tx = self._ray_box(ro, inv_rd, node.min, node.max)
+                    if te > tx or tx < t - tol:
+                        descend = 0
+                    elif te > t + tol:
+                        min_dist = ti.min(min_dist, te - t)
+                        descend = 0
+
+                if descend == 1:
+                    if node.obj_id != -1:
+                        obj = self.obj_buffer[node.obj_id]
+                        if show_refs or obj.is_ref == 0:
+                            d = self._eval_obj_sdf(obj, p, d_total)
+                            if d < min_dist:
+                                min_dist = d
+                                target_id = node.obj_id
+                    else:
+                        d_l = 1e10
+                        if node.left != -1:
+                            d_l = self.point_to_aabb_distance(p, self.bvh_nodes[node.left].min, self.bvh_nodes[node.left].max)
+                        d_r = 1e10
+                        if node.right != -1:
+                            d_r = self.point_to_aabb_distance(p, self.bvh_nodes[node.right].min, self.bvh_nodes[node.right].max)
+
+                        near, far = node.left, node.right
+                        if d_r < d_l:
+                            near, far = node.right, node.left
+
+                        if far != -1 and stack_ptr < 15:
+                            stack_ptr += 1
+                            stack[stack_ptr] = far
+                        if near != -1 and stack_ptr < 15:
+                            stack_ptr += 1
+                            stack[stack_ptr] = near
+
+        return min_dist, target_id
+
+    @ti.func
     def intersect_aabb(self, ro, rd, box_min, box_max):
         t_min = -1e10
         t_max = 1e10
@@ -5276,6 +5460,7 @@ class Scene:
         """
         t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
         d_total = ti.max(t_enter, 0.005)
+        inv_rd  = self._ray_inv_dir(rd)
 
         hit_id      = -1
         last_obj_id = -1
@@ -5330,7 +5515,10 @@ class Scene:
                 lod_d = d_total
                 if resolving == 1:
                     lod_d = 0.0
-                d_a, obj_a = self.scene_sdf_with_id_bvh(p_t, show_refs, lod_d)
+                # Ray-aware query: skips BVH boxes this ray never enters.
+                # On the resolve trip p_t sits on the hit surface, so the hit
+                # object's box contains it and the id comes back as before.
+                d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, lod_d)
                 if resolving == 1:
                     hit_id = obj_a
                 elif d_a < d:
@@ -5937,6 +6125,7 @@ class Scene:
         """
         result = 1.0
         t = t_min
+        inv_rd = self._ray_inv_dir(rd)
         for i in range(12):
             if t >= t_max: break
             p_shadow = ro + rd * t
@@ -5944,7 +6133,7 @@ class Scene:
             if use_grid == 1:
                 d = self.sample_sdf_grid(p_shadow)
             if has_analytic == 1 or use_grid == 0:
-                d_a, _ = self.scene_sdf_with_id_bvh(p_shadow, show_refs, 0.0)
+                d_a, _ = self.scene_sdf_ray_bvh(p_shadow, ro, inv_rd, t, show_refs, 0.0)
                 d = ti.min(d, d_a)
             if d < 0.001:
                 result = 0.0
@@ -6152,6 +6341,7 @@ class Scene:
                 # Secondary rays start slightly offset from the hit surface.
                 t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
                 d_total = ti.max(t_enter, 0.005)
+                inv_rd  = self._ray_inv_dir(rd)
 
                 hit_id = -1
                 last_obj_id = -1
@@ -6165,7 +6355,7 @@ class Scene:
                     # off via the controls panel the analytic path must run even
                     # for all-bakeable scenes, otherwise the trace never hits.
                     if has_analytic == 1 or use_grid == 0:
-                        d_a, obj_a = self.scene_sdf_with_id_bvh(p_t, show_refs, d_total)
+                        d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, d_total)
                         if d_a < d:
                             d = d_a
                             last_obj_id = obj_a
