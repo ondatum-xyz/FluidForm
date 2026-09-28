@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generate the FluidForm crossflow heat exchanger showcase renders headlessly.
+"""Generate the FluidForm gyroid heat exchanger showcase renders headlessly.
 
-Renders main.py's crossflow heat exchanger (two flow paths crossing through
-a widened central section, with all four ports parallel) once per theme, in
+Renders main.py's gyroid (TPMS) heat exchanger (two interlocked gyroid
+fluid labyrinths inside a cut-away housing) once per theme, in
 Ray Traced mode for full glass refraction and reflections, and writes a PNG
 per theme to this directory.
 No window is opened — `Scene(headless=True)` never creates a `ti.ui.Window`,
@@ -54,9 +54,9 @@ TRANSPARENT = {
 
 
 def build_scene(theme: str, res: tuple[int, int], transparent: bool = False) -> Scene:
-    """The same crossflow heat exchanger built by main.py, without a window."""
+    """The same gyroid heat exchanger built by main.py, without a window."""
     scene = build_heat_exchanger_scene(
-        name="Crossflow Heat Exchanger",
+        name="Gyroid Heat Exchanger",
         res=res,
         theme=theme,
         show_controls=False,
