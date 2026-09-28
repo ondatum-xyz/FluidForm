@@ -118,6 +118,22 @@ def _is_grid_backed(obj) -> bool:
     return 'SDF' in vars(obj)
 
 
+# Offset added to a TPMS lattice's packed `lattice_type` param (params.z)
+# when `Lattice.invert` is set. evaluate_primitive strips it before the
+# field-driven +10/+20 modes are decoded and flips the level set's sign.
+_LATTICE_INVERT_OFFSET = 100.0
+
+
+def _lattice_mode_param(obj) -> float:
+    """params.z for a TPMS lattice: lattice_type (+10/+20 field modes),
+    plus _LATTICE_INVERT_OFFSET when the lattice is inverted, so the GPU
+    evaluates the same labyrinth as `Lattice.SDF`."""
+    mode = float(obj.lattice_type)
+    if getattr(obj, 'invert', 0):
+        mode += _LATTICE_INVERT_OFFSET
+    return mode
+
+
 def _quat_rotate_np(q, v):
     """Rotate a numpy vec3 `v` by quaternion `q` = [x, y, z, w] (numpy, CPU-side).
 
@@ -2229,28 +2245,28 @@ class Scene:
                     a_aux_params[i] = (aux.radius, 0.0, 0.0, 0.0)
                 elif aux_name == 'Gyroid':
                     a_aux_type_id[i] = 3
-                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
+                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
                 elif aux_name == 'SchwarzP':
                     a_aux_type_id[i] = 4
-                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
+                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
                 elif aux_name == 'SchwarzD':
                     a_aux_type_id[i] = 5
-                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
+                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
                 elif aux_name == 'GridLattice':
                     a_aux_type_id[i] = 6
                     a_aux_params[i] = (aux.period, aux.thickness, float(aux.grid_type_id), float(aux.coord_type))
                 elif aux_name == 'Lidinoid':
                     a_aux_type_id[i] = 7
-                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
+                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
                 elif aux_name == 'Neovius':
                     a_aux_type_id[i] = 8
-                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
+                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
                 elif aux_name == 'FischerKoch':
                     a_aux_type_id[i] = 29
-                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
+                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
                 elif aux_name == 'SplitP':
                     a_aux_type_id[i] = 30
-                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.lattice_type), float(aux.coord_type))
+                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
                 elif aux_name == 'GyroidShell':
                     a_aux_type_id[i] = 31
                     a_aux_params[i] = (aux.period, aux.thickness, 0.0, float(aux.coord_type))
@@ -2326,28 +2342,28 @@ class Scene:
                 a_params[i] = (obj.radius, obj.height, 0.0, 0.0)
             elif name == 'Gyroid':
                 a_type_id[i] = 3
-                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
+                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
             elif name == 'SchwarzP':
                 a_type_id[i] = 4
-                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
+                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
             elif name == 'SchwarzD':
                 a_type_id[i] = 5
-                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
+                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
             elif name == 'GridLattice':
                 a_type_id[i] = 6
                 a_params[i] = (obj.period, obj.thickness, float(obj.grid_type_id), float(obj.coord_type))
             elif name == 'Lidinoid':
                 a_type_id[i] = 7
-                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
+                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
             elif name == 'Neovius':
                 a_type_id[i] = 8
-                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
+                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
             elif name == 'FischerKoch':
                 a_type_id[i] = 29
-                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
+                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
             elif name == 'SplitP':
                 a_type_id[i] = 30
-                a_params[i] = (obj.period, obj.thickness, float(obj.lattice_type), float(obj.coord_type))
+                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
             elif name == 'GyroidShell':
                 a_type_id[i] = 31
                 a_params[i] = (obj.period, obj.thickness, 0.0, float(obj.coord_type))
@@ -4207,9 +4223,15 @@ class Scene:
         return safety
 
     @ti.func
-    def _lattice_blend(self, val: ti.f32, thickness: ti.f32,
-                       l_type: ti.f32, type_blend: ti.f32) -> ti.f32:
-        """Apply skeletal/sheet blending for TPMS lattice types."""
+    def _lattice_blend(self, val_raw: ti.f32, thickness: ti.f32,
+                       l_type: ti.f32, type_blend: ti.f32, val_sign: ti.f32) -> ti.f32:
+        """Apply skeletal/sheet blending for TPMS lattice types.
+
+        `val_sign` is -1 for an inverted lattice (`Lattice.invert`): the
+        level set is negated before thresholding, selecting the other
+        labyrinth, exactly as `Lattice.SDF` does on the CPU side.
+        """
+        val = val_raw * val_sign
         d = val - thickness  # default: sheet
         if type_blend >= 0.0:
             d = ti.math.mix(ti.abs(val) - thickness, val - thickness, type_blend)
@@ -4235,27 +4257,30 @@ class Scene:
 
     @ti.func
     def _sdf_gyroid(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                    thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
+                    thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
+                    val_sign: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
         safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         val  = ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_schwarzp(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
+                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
+                    val_sign: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
         safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         val  = ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_schwarzd(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
+                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
+                    val_sign: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
         safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
@@ -4264,7 +4289,7 @@ class Scene:
                 + ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z)
                 + ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z)
                 + ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z))
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_gridlattice(self, p_local: ti.math.vec3, params: ti.math.vec4,
@@ -4287,7 +4312,8 @@ class Scene:
 
     @ti.func
     def _sdf_lidinoid(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
+                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
+                    val_sign: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
         safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
@@ -4298,22 +4324,24 @@ class Scene:
         c2y = ti.cos(2.0 * sp.y)
         c2z = ti.cos(2.0 * sp.z)
         val = 0.5 * (sx*cy*cz + cx*sy*cz + cx*cy*sz) - 0.5 * (c2x*c2y + c2y*c2z + c2z*c2x)
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_neovius(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                     thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
+                     thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
+                    val_sign: ti.f32) -> ti.f32:
         p_local = self._apply_coord_transform(p_local, int(params.w))
         safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
         cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
         val = 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
-        return 0.25 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
+        return 0.25 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_fischerkoch(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                         thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
+                         thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
+                    val_sign: ti.f32) -> ti.f32:
         # Fischer–Koch S surface. params: [period, thickness, lattice_type, coord_type]
         p_local = self._apply_coord_transform(p_local, int(params.w))
         safety = self._coord_safety_factor(p_local, int(params.w))
@@ -4323,11 +4351,12 @@ class Scene:
         cx, cy, cz   = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
         c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
         val = c2x*sy*cz + cx*c2y*sz + sx*cy*c2z
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_splitp(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                    thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32) -> ti.f32:
+                    thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
+                    val_sign: ti.f32) -> ti.f32:
         # Split-P surface. params: [period, thickness, lattice_type, coord_type]
         p_local = self._apply_coord_transform(p_local, int(params.w))
         safety = self._coord_safety_factor(p_local, int(params.w))
@@ -4336,7 +4365,7 @@ class Scene:
         val = (ti.cos(sp.x + sp.y) + ti.cos(sp.x - sp.y) +
                ti.cos(sp.y + sp.z) + ti.cos(sp.y - sp.z) +
                ti.cos(sp.z + sp.x) + ti.cos(sp.z - sp.x))
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend) / (freq * safety)
+        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_gyroidshell(self, p_local: ti.math.vec3, params: ti.math.vec4,
@@ -4671,6 +4700,13 @@ class Scene:
         l_mode         = params.z
         thickness_mult = 1.0
         type_blend     = -1.0
+        val_sign       = 1.0
+
+        # Lattice.invert rides on params.z as a +_LATTICE_INVERT_OFFSET
+        # (see _lattice_mode_param); strip it before the field modes below.
+        if l_mode >= _LATTICE_INVERT_OFFSET - 0.5:
+            l_mode -= _LATTICE_INVERT_OFFSET
+            val_sign = -1.0
 
         if l_mode >= 19.5:
             l_mode -= 20.0
@@ -4714,22 +4750,22 @@ class Scene:
                 dist = self._sdf_cylinder(p_local, params)
         if ti.static(3 in self.used_type_ids):
             if type_id == 3:
-                dist = self._sdf_gyroid(p_local, lod_params, thickness_mult, l_mode, type_blend)
+                dist = self._sdf_gyroid(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(4 in self.used_type_ids):
             if type_id == 4:
-                dist = self._sdf_schwarzp(p_local, lod_params, thickness_mult, l_mode, type_blend)
+                dist = self._sdf_schwarzp(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(5 in self.used_type_ids):
             if type_id == 5:
-                dist = self._sdf_schwarzd(p_local, lod_params, thickness_mult, l_mode, type_blend)
+                dist = self._sdf_schwarzd(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(6 in self.used_type_ids):
             if type_id == 6:
                 dist = self._sdf_gridlattice(p_local, lod_params, thickness_mult, l_mode)
         if ti.static(7 in self.used_type_ids):
             if type_id == 7:
-                dist = self._sdf_lidinoid(p_local, lod_params, thickness_mult, l_mode, type_blend)
+                dist = self._sdf_lidinoid(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(8 in self.used_type_ids):
             if type_id == 8:
-                dist = self._sdf_neovius(p_local, lod_params, thickness_mult, l_mode, type_blend)
+                dist = self._sdf_neovius(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(14 in self.used_type_ids):
             if type_id == 14:
                 dist = self._sdf_pipe(p_local, params)
@@ -4786,10 +4822,10 @@ class Scene:
                 dist = self._sdf_vesica(p_local, params)
         if ti.static(29 in self.used_type_ids):
             if type_id == 29:
-                dist = self._sdf_fischerkoch(p_local, lod_params, thickness_mult, l_mode, type_blend)
+                dist = self._sdf_fischerkoch(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(30 in self.used_type_ids):
             if type_id == 30:
-                dist = self._sdf_splitp(p_local, lod_params, thickness_mult, l_mode, type_blend)
+                dist = self._sdf_splitp(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(31 in self.used_type_ids):
             if type_id == 31:
                 dist = self._sdf_gyroidshell(p_local, lod_params, thickness_mult)
