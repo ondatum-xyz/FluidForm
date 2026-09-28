@@ -61,7 +61,7 @@ from fluidform.SceneRenderer import BuildVolume, Camera, Scene
 
 # ── Materials ────────────────────────────────────────────────────────────────
 # The fluids are red (hot) and blue (cold) glass, either side of a clear
-# glass wall. The housing is an opaque matte green.
+# glass wall. The housing and its port fittings are copper.
 #
 # IORs are deliberately low. The renderer treats every object boundary as
 # glass-to-air, so each of the hundreds of fluid/wall interfaces in the core
@@ -71,7 +71,10 @@ from fluidform.SceneRenderer import BuildVolume, Camera, Scene
 HOT_GLASS = dict(color=(0.85, 0.08, 0.08), ior=1.33)
 COLD_GLASS = dict(color=(0.08, 0.22, 0.90), ior=1.33)
 WALL_GLASS = dict(color=(0.95, 0.95, 0.95), ior=1.15)
-HOUSING = dict(color=(0.30, 0.55, 0.28), roughness=0.6)
+# Polished copper. Richer and glossier than MaterialsLibrary().copper (an
+# aged, matte finish), which the path tracer's bright studio lighting washes
+# out to a pale peach.
+COPPER = dict(color=(0.86, 0.45, 0.28), roughness=0.3)
 
 
 def _glass(color, ior) -> Material:
@@ -79,11 +82,6 @@ def _glass(color, ior) -> Material:
     # is applied once per exit.
     return Material(color=ti.Vector(list(color)), alpha=0.3, metallic=0.0,
                     roughness=0.0, ior=ior)
-
-
-def _material(color, roughness, metallic=0.0) -> Material:
-    return Material(color=ti.Vector(list(color)), alpha=1.0, metallic=metallic,
-                    roughness=roughness, ior=1.45)
 
 
 # Normalised axial position of the plenums (the core's widest point) as a
@@ -129,7 +127,10 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
     # Tangential: the port's outer bore wall lines up with the plenum's
     # inner wall, so the incoming jet runs along the circumference.
     cold_z = plenum_r - cold_r
-    boss_top = plenum_r + housing_wall + cold_r * 2.0
+    # Port fittings: a thick-walled boss out of the housing ending in a hex
+    # nut, like a compression / union fitting, sized off each port's bore.
+    boss_top = plenum_r + housing_wall + cold_r * 2.8
+    collar_end = half_len + hot_r * 1.9
     return _Spec(
         half_len=half_len,
         plenum_r=plenum_r,
@@ -138,8 +139,8 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
         cold_r=cold_r,
         wall=housing_wall,
         xp=half_len * _PLENUM_U,
-        collar_end=half_len + hot_r * 1.2,
-        hot_pipe_end=half_len + hot_r * 3.7,
+        collar_end=collar_end,
+        hot_pipe_end=collar_end + hot_r * 1.8,
         cold_z=cold_z,
         cold_mouth_y=math.sqrt(max(plenum_r ** 2 - cold_z ** 2, 0.0)),
         boss_top=boss_top,
@@ -167,6 +168,19 @@ def _smooth_max(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
     """Polynomial smooth max: max(a, b) with its crease rounded over ~k."""
     h = ti.max(k - ti.abs(a - b), 0.0) / k
     return ti.max(a, b) + h * h * k * 0.25
+
+
+@ti.func
+def _hex_prism(u: ti.f32, v: ti.f32, axial: ti.f32, apothem: ti.f32, half_len: ti.f32) -> ti.f32:
+    """SDF of a hexagonal prism (a nut) from its cross-section coordinates
+    (u, v), its axial offset from the prism's middle, its apothem (half the
+    width across flats) and half its length."""
+    k = ti.Vector([-0.8660254, 0.5, 0.57735])
+    c = ti.abs(ti.Vector([u, v]))
+    c -= 2.0 * ti.min(k.x * c.x + k.y * c.y, 0.0) * ti.Vector([k.x, k.y])
+    edge = ti.math.clamp(c.x, -k.z * apothem, k.z * apothem)
+    d_r = (c - ti.Vector([edge, apothem])).norm() * ti.math.sign(c.y - apothem)
+    return _capped_cylinder(d_r, ti.abs(axial) - half_len)
 
 
 @ti.func
@@ -201,6 +215,12 @@ class HeatExchangerPart(GeometryObject):
         self.cold_z, self.cold_mouth_y = s.cold_z, s.cold_mouth_y
         self.boss_top, self.cold_pipe_end = s.boss_top, s.cold_pipe_end
         self.level, self.cutaway = s.level, 1 if s.cutaway else 0
+        # Fittings: boss wall and hex-nut size per port.
+        self.fit_wall = 1.6 * s.wall
+        self.hot_nut_apothem = s.hot_r + self.fit_wall + 1.2 * s.wall
+        self.hot_nut_half = 0.45 * s.hot_r
+        self.cold_nut_apothem = s.cold_r + self.fit_wall + 1.2 * s.wall
+        self.cold_nut_half = 0.55 * s.cold_r
         self.edge_round = max(s.edge_round, 1e-3)
 
         # Core envelope: sin² ramp from the waist out to the plenums, then
@@ -233,7 +253,13 @@ class HeatExchangerPart(GeometryObject):
         # Local-frame AABB for the BVH (re-offset by `center` there).
         rx = s.hot_pipe_end if part != _HOUSING else s.collar_end
         ry = s.cold_pipe_end if part != _HOUSING else s.boss_top
-        rz = s.plenum_r + s.wall
+        # The cold-port nut is the part's furthest reach in Z (its corners
+        # sit at apothem / cos 30° from the port axis).
+        rz = max(s.plenum_r + s.wall, s.hot_r + 4.0 * s.wall,
+                 s.cold_z + (self.cold_nut_apothem / 0.8660254) + 0.5)
+        if part == _HOUSING:
+            rx += 0.5
+            ry += 0.5
         if part in (_HOT, _WALL):
             ry = s.plenum_r + s.wall
         self.bounds_min = (-rx, -ry, -rz)
@@ -286,6 +312,18 @@ class HeatExchangerPart(GeometryObject):
         return _capped_cylinder(d_r, d_x)
 
     @ti.func
+    def _hot_nut(self, q: ti.math.vec3) -> ti.f32:
+        mid = self.collar_end - self.hot_nut_half
+        return _hex_prism(q.y, q.z, ti.abs(q.x) - mid, self.hot_nut_apothem, self.hot_nut_half)
+
+    @ti.func
+    def _cold_nut(self, q: ti.math.vec3) -> ti.f32:
+        f = self._fold_cold(q)
+        mid = self.boss_top - self.cold_nut_half
+        return _hex_prism(f.x - self.xp, f.z - self.cold_z, f.y - mid,
+                          self.cold_nut_apothem, self.cold_nut_half)
+
+    @ti.func
     def _gyroid(self, q: ti.math.vec3, freq: ti.f32) -> ti.f32:
         s = q * freq
         return (ti.sin(s.x) * ti.cos(s.y) + ti.sin(s.y) * ti.cos(s.z)
@@ -322,13 +360,25 @@ class HeatExchangerPart(GeometryObject):
                 self._hot_port(q, self.hot_r, 0.0, self.collar_end + 1.0),
                 self._cold_port(q, self.cold_r, self.cold_mouth_y - self.cold_r,
                                 self.boss_top + 1.0)))
-            solid = ti.min(env - self.wall, ti.min(
-                self._hot_port(q, self.hot_r + self.wall, 0.0, self.collar_end),
-                self._cold_port(q, self.cold_r + self.wall,
-                                self.cold_mouth_y - self.cold_r - self.wall, self.boss_top)))
+            fittings = ti.min(
+                ti.min(self._hot_port(q, self.hot_r + self.fit_wall, 0.0, self.collar_end),
+                       self._hot_nut(q)),
+                ti.min(self._cold_port(q, self.cold_r + self.fit_wall,
+                                       self.cold_mouth_y - self.cold_r - self.fit_wall,
+                                       self.boss_top),
+                       self._cold_nut(q)))
+            solid = ti.min(env - self.wall, fittings)
             d = ti.max(solid, -cavity)
             if ti.static(self.cutaway):
-                d = ti.max(d, q.z)  # keep the -Z half (away from the camera)
+                # Keep the -Z half (away from the camera). The tangential
+                # cold ports sit wholly in the +Z half, so their fittings
+                # are instead sectioned through their own axis: inside a
+                # column around each one, keep z < cold_z.
+                column = self._cold_port(
+                    q, self.cold_nut_apothem / 0.8660254 + 1.0,
+                    self.cold_mouth_y - self.cold_r - self.fit_wall - 1.0, self.boss_top + 1.0)
+                keep = ti.min(q.z, ti.max(q.z - self.cold_z, column))
+                d = ti.max(d, keep)
         else:
             v = self._field(q)
             # Fluids stop a hair short of the housing so their surfaces
@@ -400,7 +450,8 @@ def build_heat_exchanger_objects(
     cold = HeatExchangerPart(_COLD, spec, name="Cold fluid", info={"role": "Cold circuit"})
     cold.material = _glass(**COLD_GLASS)
     housing = HeatExchangerPart(_HOUSING, spec, name="Housing", info={"role": "Housing"})
-    housing.material = _material(**HOUSING)
+    housing.material = Material(color=ti.Vector(list(COPPER["color"])), alpha=1.0,
+                                metallic=1.0, roughness=COPPER["roughness"], ior=1.45)
     objects = [hot, cold, housing]
 
     if show_wall:
@@ -439,8 +490,8 @@ def build_heat_exchanger_scene(
     # Three-quarter view from the cut-away side, slightly above, looking
     # into the core.
     camera = Camera(
-        pos=(span * 0.40, y0 + span * 0.62, span * 1.78),
-        target=(0.0, y0 * 0.92, 0.0),
+        pos=(span * 0.42, y0 + span * 0.62, span * 1.9),
+        target=(0.0, y0 * 1.0, 0.0),
     )
     return Scene(
         name=name,
