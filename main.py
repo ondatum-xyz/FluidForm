@@ -7,7 +7,7 @@ thin wall and you get two separate fluid networks with a huge shared wetted
 area between them. That's why gyroid cores are used in additively
 manufactured heat exchangers.
 
-    * Hot circuit (pink)  — enters axially at the left, leaves axially at
+    * Hot circuit (red)   — enters axially at the left, leaves axially at
                             the right, through the `field < -t` labyrinth.
     * Cold circuit (blue) — enters through a tangential port on top of the
                             right-hand plenum and leaves through a tangential
@@ -56,16 +56,29 @@ import taichi as ti
 # Renders/generate_renders.py, which must make its own `ti.init()` call
 # before any Taichi-touching import. Callers that only import the builder
 # functions must call `ti.init(...)` themselves first.
-from fluidform.Assets.Library import MaterialsLibrary
 from fluidform.GeometryObject import GeometryObject, Material
 from fluidform.SceneRenderer import BuildVolume, Camera, Scene
 
 # ── Materials ────────────────────────────────────────────────────────────────
-# Opaque, softly glossy fluids, so the two labyrinths read as two clearly
-# separate volumes through the clear glass wall between them.
-HOT_FLUID = dict(color=(0.80, 0.22, 0.30), roughness=0.5)
-COLD_FLUID = dict(color=(0.16, 0.42, 0.85), roughness=0.5)
+# The fluids are red (hot) and blue (cold) glass, either side of a clear
+# glass wall. The housing is an opaque matte green.
+#
+# IORs are deliberately low. The renderer treats every object boundary as
+# glass-to-air, so each of the hundreds of fluid/wall interfaces in the core
+# would bend light like a full glass surface and scramble the lattice into
+# noise. A water-like fluid IOR and a near-1 wall keep the lattice legible
+# through the glass.
+HOT_GLASS = dict(color=(0.85, 0.08, 0.08), ior=1.33)
+COLD_GLASS = dict(color=(0.08, 0.22, 0.90), ior=1.33)
+WALL_GLASS = dict(color=(0.95, 0.95, 0.95), ior=1.15)
 HOUSING = dict(color=(0.30, 0.55, 0.28), roughness=0.6)
+
+
+def _glass(color, ior) -> Material:
+    # Any alpha < 0.99 selects the path tracer's dielectric BSDF; the tint
+    # is applied once per exit.
+    return Material(color=ti.Vector(list(color)), alpha=0.3, metallic=0.0,
+                    roughness=0.0, ior=ior)
 
 
 def _material(color, roughness, metallic=0.0) -> Material:
@@ -383,9 +396,9 @@ def build_heat_exchanger_objects(
                  cell_size, wall_level, housing_wall, edge_round, cutaway)
 
     hot = HeatExchangerPart(_HOT, spec, name="Hot fluid", info={"role": "Hot circuit"})
-    hot.material = _material(**HOT_FLUID)
+    hot.material = _glass(**HOT_GLASS)
     cold = HeatExchangerPart(_COLD, spec, name="Cold fluid", info={"role": "Cold circuit"})
-    cold.material = _material(**COLD_FLUID)
+    cold.material = _glass(**COLD_GLASS)
     housing = HeatExchangerPart(_HOUSING, spec, name="Housing", info={"role": "Housing"})
     housing.material = _material(**HOUSING)
     objects = [hot, cold, housing]
@@ -393,7 +406,7 @@ def build_heat_exchanger_objects(
     if show_wall:
         wall = HeatExchangerPart(_WALL, spec, name="Gyroid wall",
                                  info={"role": "Heat-transfer surface"})
-        wall.material = MaterialsLibrary().clear_glass
+        wall.material = _glass(**WALL_GLASS)
         objects.append(wall)
     return objects
 
@@ -426,7 +439,7 @@ def build_heat_exchanger_scene(
     # Three-quarter view from the cut-away side, slightly above, looking
     # into the core.
     camera = Camera(
-        pos=(span * 0.32, y0 + span * 0.5, span * 1.42),
+        pos=(span * 0.40, y0 + span * 0.62, span * 1.78),
         target=(0.0, y0 * 0.92, 0.0),
     )
     return Scene(
