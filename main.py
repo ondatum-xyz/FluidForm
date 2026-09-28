@@ -281,9 +281,13 @@ class HeatExchangerPart(GeometryObject):
     @ti.func
     def _field(self, q: ti.math.vec3) -> ti.f32:
         """The partition field: < -level hot, > +level cold, else wall."""
-        f = self._fold_cold(q)
-        cold_mouth = ti.Vector([self.xp, self.cold_mouth_y, self.cold_z])
-        d_cold = (f - cold_mouth).norm()
+        # Distance to the nearer cold mouth, measured to both explicitly.
+        # (Not via _fold_cold: that flips x as well as y, so it's
+        # discontinuous across y = 0, which is harmless for the port
+        # cylinders far from that plane but would tear the field there.)
+        d_cold = ti.min(
+            (q - ti.Vector([self.xp, self.cold_mouth_y, self.cold_z])).norm(),
+            (q - ti.Vector([-self.xp, -self.cold_mouth_y, self.cold_z])).norm())
         d_hot = (ti.Vector([ti.abs(q.x), q.y, q.z])
                  - ti.Vector([self.half_len, 0.0, 0.0])).norm()
 
