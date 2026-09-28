@@ -1,41 +1,54 @@
 """Interactive FluidForm gyroid (TPMS) heat exchanger.
 
-A counterflow heat exchanger whose core is a single gyroid minimal surface.
+A counterflow heat exchanger whose core is one graded gyroid minimal surface.
 A balanced TPMS splits space into two interpenetrating, never-touching
 labyrinths, one on either side of the surface. Thicken the surface into a
 thin wall and you get two separate fluid networks with a huge shared wetted
 area between them. That's why gyroid cores are used in additively
 manufactured heat exchangers.
 
-    * Hot circuit (red)   — enters axially at the left, leaves axially at
-                            the right, through the gyroid's `val < -t`
-                            labyrinth.
-    * Cold circuit (blue) — enters radially from the top over the right-hand
-                            plenum, leaves radially through the bottom over
-                            the left-hand plenum, through the complementary
-                            `val > +t` labyrinth, so it runs against the hot
-                            stream: counterflow.
-    * Wall                — the `|val| <= t` membrane between them, i.e. the
-                            printed metal part. Hidden by default, so the view
-                            shows the two fluid volumes as in a CFD
-                            cut-away. Pass `show_wall=True` to see it.
-    * Housing (green)     — a waisted barrel with swollen end plenums, cut in
-                            half lengthways to reveal the core.
+    * Hot circuit (pink)  — enters axially at the left, leaves axially at
+                            the right, through the `field < -t` labyrinth.
+    * Cold circuit (blue) — enters through a tangential port on top of the
+                            right-hand plenum and leaves through a tangential
+                            port under the left-hand plenum. It uses the
+                            `field > +t` labyrinth and runs against the hot
+                            stream: counterflow. The tangential entry swirls
+                            the cold stream around the plenum, so it spreads
+                            around the circumference.
+    * Wall (clear glass)  — the `|field| <= t` membrane between them: the
+                            printed heat-transfer surface.
+    * Housing (green)     — a watertight waisted-barrel shell with swollen
+                            end plenums, hot-port collars and cold-port
+                            bosses. By default it's cut in half lengthways so
+                            the core shows through. The cut is a closed solid
+                            face, not an open rim.
 
-The core, housing and gyroid all come from stock FluidForm parts
-(`RevolutionSolid`, `Gyroid`/`GyroidShell`, `Cylinder`, `Box`). The two fluid
-domains are one `Gyroid(lattice_type='sheet')` each. They share the same
-negative `thickness` and differ only in `invert`, so they're exact
-complements of each other on either side of the wall. See `Lattice.invert` in
-fluidform/Infills.py.
+One scalar field drives all three core parts. Because the hot, cold and
+wall domains are thresholds of the same field, they always tile the core
+exactly, whatever the field does, so the two fluids can never mix:
+
+    field = mix(gyroid(cell_size), gyroid(2 * cell_size), grade) + ownership
+
+* grade — 0 in the bulk of the core, easing to 1 around each cold port.
+  There the lattice doubles its cell size, a sparser, lower-resistance zone
+  that spreads the incoming cold stream across the core's cross-section
+  before it reaches the fine heat-transfer cells.
+* ownership — a smooth bias that pushes the field fully positive (cold)
+  around each cold port mouth and fully negative (hot) around each hot port
+  mouth. Each port therefore opens into its own fluid only. The other
+  labyrinth is capped off by the wall there, so each port works as a manifold.
+
+The core, wall and housing are small `direct_sdf` primitives defined here.
+They are evaluated analytically (no baked grid) and don't need the scene's
+one-boolean-op-per-object CSG slot at all.
 
 Run:
     python main.py
 """
 
-from __future__ import annotations
-
 import math
+from dataclasses import dataclass
 
 import taichi as ti
 
@@ -43,20 +56,16 @@ import taichi as ti
 # Renders/generate_renders.py, which must make its own `ti.init()` call
 # before any Taichi-touching import. Callers that only import the builder
 # functions must call `ti.init(...)` themselves first.
-from fluidform.GeometryObject import Material
-from fluidform.Infills import Gyroid, GyroidShell
-from fluidform.PipeNetwork import _direction_to_quat
-from fluidform.Primitives import Box, Cylinder, RevolutionSolid
+from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.GeometryObject import GeometryObject, Material
 from fluidform.SceneRenderer import BuildVolume, Camera, Scene
 
 # ── Materials ────────────────────────────────────────────────────────────────
-# Opaque, softly glossy colours instead of the glass presets. A dense gyroid
-# rendered as refractive glass turns into visual noise, and the goal is to
-# read the two labyrinths as two clearly separate volumes.
+# Opaque, softly glossy fluids, so the two labyrinths read as two clearly
+# separate volumes through the clear glass wall between them.
 HOT_FLUID = dict(color=(0.93, 0.55, 0.60), roughness=0.35)
 COLD_FLUID = dict(color=(0.50, 0.72, 0.93), roughness=0.35)
 HOUSING = dict(color=(0.52, 0.72, 0.45), roughness=0.55)
-WALL = dict(color=(0.78, 0.50, 0.36), roughness=0.45, metallic=1.0)
 
 
 def _material(color, roughness, metallic=0.0) -> Material:
@@ -64,53 +73,251 @@ def _material(color, roughness, metallic=0.0) -> Material:
                     roughness=roughness, ior=1.45)
 
 
-# ── Geometry proportions (fractions of the core half-length / radii) ─────────
-# The core's radius profile along the axis. It's widest at the two plenums
-# (|u| = _PLENUM_U), pinches in to the waist at the centre, and closes with an
-# elliptical dome onto the hot port at each end (|u| = 1).
+# Normalised axial position of the plenums (the core's widest point) as a
+# fraction of the core half-length. The cold ports sit over them.
 _PLENUM_U = 0.62
-# Axial samples per half of the revolution profile. RevolutionSolid bakes on
-# the CPU in pure Python with cost ∝ grid points × profile points, so this and
-# _PROFILE_GRID_RES are kept just high enough for a smooth silhouette.
-_PROFILE_SAMPLES = 18
-_PROFILE_GRID_RES = 56
-# How far the housing's end collars run along the hot ports, as a multiple
-# of the hot port's radius.
-_COLLAR_FACTOR = 1.2
 
 
-def _core_radius(u: float, waist_r: float, plenum_r: float, port_r: float) -> float:
-    """Inner radius of the core at normalised axial position `u` ∈ [-1, 1]."""
-    a = abs(u)
-    if a <= _PLENUM_U:
-        s = math.sin(0.5 * math.pi * a / _PLENUM_U)
-        return waist_r + (plenum_r - waist_r) * s * s
-    # Quarter-ellipse dome from the plenum down to the hot port.
-    s = (a - _PLENUM_U) / (1.0 - _PLENUM_U)
-    return port_r + (plenum_r - port_r) * math.sqrt(max(1.0 - s * s, 0.0))
+@dataclass(frozen=True)
+class _Spec:
+    """Every derived dimension, in local coordinates (flow axis = local X,
+    origin at the core centre). World position = local + (0, y0, 0)."""
+
+    half_len: float     # core half-length (plenum dome tip to tip)
+    plenum_r: float     # core inner radius at the plenums
+    waist_r: float      # core inner radius at the centre waist
+    hot_r: float        # hot port bore radius
+    cold_r: float       # cold port bore radius
+    wall: float         # housing wall thickness
+    xp: float           # |x| of the plenums / cold ports
+    collar_end: float   # |x| where the housing's hot-port collars end
+    hot_pipe_end: float  # |x| where the hot fluid pipes end
+    cold_z: float       # z offset of the tangential cold ports
+    cold_mouth_y: float  # |y| where a cold port's axis meets the core wall
+    boss_top: float     # |y| where the housing's cold-port bosses end
+    cold_pipe_end: float  # |y| where the cold fluid pipes end
+    period: float       # fine gyroid period (bulk of the core)
+    level: float        # wall half-thickness, in gyroid level-set units
+    cutaway: bool
+
+    @property
+    def y0(self) -> float:
+        # Stand the part on the bottom cold pipe's end, on the print bed.
+        return self.cold_pipe_end
 
 
-def _axial_stations(half_len: float) -> list[float]:
-    """Axial sample positions, clustered towards the domed ends.
-
-    The dome drops steeply to the port radius over the last few percent of
-    the length, so an evenly spaced sampling would round it off.
-    """
-    n = _PROFILE_SAMPLES
-    out = []
-    for i in range(-n, n + 1):
-        t = i / n
-        # sin() easing: dense near |t| = 1, sparse near the waist.
-        out.append(half_len * math.sin(0.5 * math.pi * t))
-    return out
-
-
-def _dims(length: float, diameter: float, waist_ratio: float, hot_port_ratio: float):
+def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
+          cell_size, wall_level, housing_wall, cutaway) -> _Spec:
     half_len = length / 2.0
     plenum_r = diameter / 2.0
-    waist_r = plenum_r * waist_ratio
-    port_r = plenum_r * hot_port_ratio
-    return half_len, plenum_r, waist_r, port_r
+    hot_r = plenum_r * hot_port_ratio
+    cold_r = plenum_r * cold_port_ratio
+    # Tangential: the port's outer bore wall lines up with the plenum's
+    # inner wall, so the incoming jet runs along the circumference.
+    cold_z = plenum_r - cold_r
+    boss_top = plenum_r + housing_wall + cold_r * 2.0
+    return _Spec(
+        half_len=half_len,
+        plenum_r=plenum_r,
+        waist_r=plenum_r * waist_ratio,
+        hot_r=hot_r,
+        cold_r=cold_r,
+        wall=housing_wall,
+        xp=half_len * _PLENUM_U,
+        collar_end=half_len + hot_r * 1.2,
+        hot_pipe_end=half_len + hot_r * 3.7,
+        cold_z=cold_z,
+        cold_mouth_y=math.sqrt(max(plenum_r ** 2 - cold_z ** 2, 0.0)),
+        boss_top=boss_top,
+        cold_pipe_end=boss_top + cold_r * 1.5,
+        period=cell_size,
+        level=wall_level,
+        cutaway=cutaway,
+    )
+
+
+# ── Analytic heat-exchanger parts ────────────────────────────────────────────
+
+_HOT, _COLD, _WALL, _HOUSING = range(4)
+
+
+@ti.func
+def _smoothstep(e0: ti.f32, e1: ti.f32, x: ti.f32) -> ti.f32:
+    t = ti.math.clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+@ti.func
+def _capped_cylinder(d_radial: ti.f32, d_axial: ti.f32) -> ti.f32:
+    """Exact SDF of a finite cylinder from its two slab distances."""
+    return (ti.min(ti.max(d_radial, d_axial), 0.0)
+            + ti.Vector([ti.max(d_radial, 0.0), ti.max(d_axial, 0.0)]).norm())
+
+
+@ti.data_oriented
+class HeatExchangerPart(GeometryObject):
+    """One part of the gyroid heat exchanger: hot fluid, cold fluid, wall or
+    housing, selected by `part`.
+
+    `direct_sdf = True` opts into the renderer's direct `.SDF(p)` dispatch
+    (see `SceneRenderer._is_grid_backed`). Every dimension is a plain Python
+    float, so it's folded into the kernel as a compile-time constant.
+    """
+
+    direct_sdf = True
+
+    def __init__(self, part: int, spec: _Spec, **kwargs):
+        super().__init__(**kwargs)
+        s = spec
+        self.part = part
+        self.center = ti.Vector([0.0, s.y0, 0.0])
+
+        # Geometry constants, copied flat for the @ti.func bodies.
+        self.half_len, self.plenum_r, self.waist_r = s.half_len, s.plenum_r, s.waist_r
+        self.hot_r, self.cold_r, self.wall = s.hot_r, s.cold_r, s.wall
+        self.xp, self.collar_end, self.hot_pipe_end = s.xp, s.collar_end, s.hot_pipe_end
+        self.cold_z, self.cold_mouth_y = s.cold_z, s.cold_mouth_y
+        self.boss_top, self.cold_pipe_end = s.boss_top, s.cold_pipe_end
+        self.level, self.cutaway = s.level, 1 if s.cutaway else 0
+
+        # Core envelope: sin² ramp from the waist out to the plenums, then
+        # an elliptical dome from the plenum down onto the hot port.
+        self.dome_a = s.half_len - s.xp
+        self.dome_b = s.plenum_r - s.hot_r
+        slope = (s.plenum_r - s.waist_r) * math.pi / (2.0 * s.xp)
+        self.mid_lipschitz = 1.0 / math.sqrt(1.0 + slope * slope)
+
+        # Graded gyroid: fine cells in the bulk, twice the size around the
+        # cold ports, blended over [grade_in, grade_out] from the mouth.
+        self.freq = 2.0 * math.pi / s.period
+        self.grade_in, self.grade_out = 0.45 * s.plenum_r, 1.35 * s.plenum_r
+
+        # Ownership bias. BIAS > max|gyroid| (1.5) + level, so inside the
+        # inner radius the field is pinned fully to one fluid.
+        self.bias = 1.6 + s.level
+        self.cold_own_in, self.cold_own_out = 1.1 * s.cold_r, 2.4 * s.cold_r
+        self.hot_own_in, self.hot_own_out = 0.9 * s.hot_r, 2.0 * s.hot_r
+
+        # Field → distance scale: a conservative Lipschitz bound. Gyroid
+        # gradient ≤ ~2·freq; each smoothstep term adds its peak slope
+        # (1.5 / width) times its amplitude.
+        lip = (2.0 * self.freq
+               + 1.5 * 3.0 / (self.grade_out - self.grade_in)
+               + 1.5 * self.bias / (self.cold_own_out - self.cold_own_in)
+               + 1.5 * self.bias / (self.hot_own_out - self.hot_own_in))
+        self.inv_lipschitz = 1.0 / lip
+
+        # Local-frame AABB for the BVH (re-offset by `center` there).
+        rx = s.hot_pipe_end if part != _HOUSING else s.collar_end
+        ry = s.cold_pipe_end if part != _HOUSING else s.boss_top
+        rz = s.plenum_r + s.wall
+        if part in (_HOT, _WALL):
+            ry = s.plenum_r + s.wall
+        self.bounds_min = (-rx, -ry, -rz)
+        self.bounds_max = (rx, ry, rz)
+
+    # --- building blocks -------------------------------------------------
+
+    @ti.func
+    def _envelope(self, q: ti.math.vec3) -> ti.f32:
+        """Signed distance (conservative) to the core's inner surface."""
+        ax = ti.abs(q.x)
+        rho = ti.Vector([q.y, q.z]).norm()
+        d = 0.0
+        if ax <= self.xp:
+            s = ti.sin(0.5 * ti.math.pi * ax / self.xp)
+            r = self.waist_r + (self.plenum_r - self.waist_r) * s * s
+            d = (rho - r) * self.mid_lipschitz
+        else:
+            # Quarter-ellipse dome centred on (x = xp, rho = hot_r). Clamping
+            # rho at hot_r extends it into a flat end face across the port.
+            e = ti.Vector([(ax - self.xp) / self.dome_a,
+                           ti.max(rho - self.hot_r, 0.0) / self.dome_b])
+            d = (e.norm() - 1.0) * ti.min(self.dome_a, self.dome_b)
+        return d
+
+    @ti.func
+    def _fold_cold(self, q: ti.math.vec3) -> ti.math.vec3:
+        """Map the bottom-left cold outlet onto the top-right cold inlet.
+
+        The two cold ports are point-symmetric about the core's axis in
+        (x, y), with the same tangential z offset, so one port's formulas
+        serve both.
+        """
+        f = q
+        if q.y < 0.0:
+            f = ti.Vector([-q.x, -q.y, q.z])
+        return f
+
+    @ti.func
+    def _cold_port(self, q: ti.math.vec3, radius: ti.f32, y_lo: ti.f32, y_hi: ti.f32) -> ti.f32:
+        f = self._fold_cold(q)
+        d_r = ti.Vector([f.x - self.xp, f.z - self.cold_z]).norm() - radius
+        d_y = ti.abs(f.y - 0.5 * (y_lo + y_hi)) - 0.5 * (y_hi - y_lo)
+        return _capped_cylinder(d_r, d_y)
+
+    @ti.func
+    def _hot_port(self, q: ti.math.vec3, radius: ti.f32, x_lo: ti.f32, x_hi: ti.f32) -> ti.f32:
+        d_r = ti.Vector([q.y, q.z]).norm() - radius
+        d_x = ti.abs(ti.abs(q.x) - 0.5 * (x_lo + x_hi)) - 0.5 * (x_hi - x_lo)
+        return _capped_cylinder(d_r, d_x)
+
+    @ti.func
+    def _gyroid(self, q: ti.math.vec3, freq: ti.f32) -> ti.f32:
+        s = q * freq
+        return (ti.sin(s.x) * ti.cos(s.y) + ti.sin(s.y) * ti.cos(s.z)
+                + ti.sin(s.z) * ti.cos(s.x))
+
+    @ti.func
+    def _field(self, q: ti.math.vec3) -> ti.f32:
+        """The partition field: < -level hot, > +level cold, else wall."""
+        f = self._fold_cold(q)
+        cold_mouth = ti.Vector([self.xp, self.cold_mouth_y, self.cold_z])
+        d_cold = (f - cold_mouth).norm()
+        d_hot = (ti.Vector([ti.abs(q.x), q.y, q.z])
+                 - ti.Vector([self.half_len, 0.0, 0.0])).norm()
+
+        grade = 1.0 - _smoothstep(self.grade_in, self.grade_out, d_cold)
+        val = ti.math.mix(self._gyroid(q, self.freq), self._gyroid(q, 0.5 * self.freq), grade)
+        val += self.bias * (1.0 - _smoothstep(self.cold_own_in, self.cold_own_out, d_cold))
+        val -= self.bias * (1.0 - _smoothstep(self.hot_own_in, self.hot_own_out, d_hot))
+        return val
+
+    # --- the part itself -------------------------------------------------
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        q = p - self.center
+        env = self._envelope(q)
+        d = 0.0
+        if ti.static(self.part == _HOUSING):
+            cavity = ti.min(env, ti.min(
+                self._hot_port(q, self.hot_r, 0.0, self.collar_end + 1.0),
+                self._cold_port(q, self.cold_r, self.cold_mouth_y - self.cold_r,
+                                self.boss_top + 1.0)))
+            solid = ti.min(env - self.wall, ti.min(
+                self._hot_port(q, self.hot_r + self.wall, 0.0, self.collar_end),
+                self._cold_port(q, self.cold_r + self.wall,
+                                self.cold_mouth_y - self.cold_r - self.wall, self.boss_top)))
+            d = ti.max(solid, -cavity)
+            if ti.static(self.cutaway):
+                d = ti.max(d, q.z)  # keep the -Z half (away from the camera)
+        else:
+            v = self._field(q)
+            # Fluids stop a hair short of the housing so their surfaces
+            # don't z-fight with its inner wall.
+            env_f = env + 0.02
+            if ti.static(self.part == _HOT):
+                d = ti.max((v + self.level) * self.inv_lipschitz, env_f)
+                d = ti.min(d, self._hot_port(q, self.hot_r * 0.98,
+                                             self.half_len - self.hot_r, self.hot_pipe_end))
+            elif ti.static(self.part == _COLD):
+                d = ti.max((self.level - v) * self.inv_lipschitz, env_f)
+                d = ti.min(d, self._cold_port(q, self.cold_r * 0.98,
+                                              self.cold_mouth_y - self.cold_r, self.cold_pipe_end))
+            else:  # wall
+                d = ti.max((ti.abs(v) - self.level) * self.inv_lipschitz, env_f)
+        return d
 
 
 def build_heat_exchanger_objects(
@@ -120,142 +327,54 @@ def build_heat_exchanger_objects(
     hot_port_ratio: float = 0.36,
     cold_port_ratio: float = 0.24,
     cell_size: float = 7.0,
-    wall_level: float = 0.18,
+    wall_level: float = 0.3,
     housing_wall: float = 2.0,
-    show_wall: bool = False,
+    show_wall: bool = True,
     cutaway: bool = True,
 ):
-    """Build the gyroid core, housing and ports.
+    """Build the graded gyroid core, its wall, the housing and the ports.
 
     Parameters
     ----------
-    length          : core length along the flow axis (X), plenum to plenum,
-                      excluding the hot-port collars.
+    length          : core length along the flow axis (X), dome tip to dome
+                      tip, excluding the hot-port collars.
     diameter        : core inner diameter at the plenums (the widest point).
     waist_ratio     : core diameter at the centre waist / `diameter`.
     hot_port_ratio  : axial hot-port diameter / `diameter`.
-    cold_port_ratio : radial cold-port diameter / `diameter`.
-    cell_size       : gyroid unit-cell period in mm. Smaller cells give more
-                      wetted area and a higher pressure drop. Stay at or
-                      above `Lattice.BAKEABLE_MIN_PERIOD` (4 mm) to keep the
-                      baked, fast render path.
+    cold_port_ratio : tangential cold-port diameter / `diameter`.
+    cell_size       : gyroid unit-cell period in mm in the heat-transfer
+                      bulk. Around the cold ports it grades up to twice this.
+                      Smaller cells give more wetted area and a higher
+                      pressure drop.
     wall_level      : half-thickness of the separating wall, in gyroid
-                      level-set units. The level set spans roughly ±1.5, and
-                      0.18 gives a wall about 7% of a cell thick. Larger
-                      values give a thicker wall and narrower channels.
+                      level-set units (the level set spans about ±1.5). The
+                      default 0.3 gives roughly a 0.6 mm wall at a 7 mm
+                      cell: printable, and thicker than the renderer's bake
+                      voxel.
     housing_wall    : housing wall thickness in mm.
-    show_wall       : add the printable gyroid wall (copper) between the two
-                      fluid domains.
+    show_wall       : include the gyroid wall, rendered as clear glass.
     cutaway         : cut the housing in half lengthways (the -Z half stays)
                       so the core is visible.
 
-    The flow axis is world X. The part stands on its bottom cold port, so the
-    bottom of that port sits on the print bed at Y = 0.
-
-    One CSG operation per scene object: the GPU scene format stores a single
-    boolean op per object (see GeometryObject._record_csg_sync_hazard). Each
-    fluid domain spends its one op on `core ∩ gyroid`, and the housing
-    spends its one op on the cut-away. The ports are separate, uncomposed
-    objects, and overlapping objects render and voxelise as one solid.
+    The flow axis is world X. The part stands on the end of its bottom
+    cold pipe, on the print bed at Y = 0.
     """
-    half_len, plenum_r, waist_r, hot_r = _dims(length, diameter, waist_ratio, hot_port_ratio)
-    cold_r = plenum_r * cold_port_ratio
-    collar = hot_r * _COLLAR_FACTOR
-    shell_r = plenum_r + housing_wall          # housing outer radius at the plenums
-    port_reach = shell_r + cold_r * 3.0        # cold ports stick this far out of the axis
-    y0 = port_reach                            # axis height: bottom port rests on the bed
-    center = ti.Vector([0.0, y0, 0.0])
-    axis_q = ti.Vector(_direction_to_quat([1.0, 0.0, 0.0]))  # local +Y → world +X
+    spec = _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
+                 cell_size, wall_level, housing_wall, cutaway)
 
-    # ── Core envelope ────────────────────────────────────────────────────
-    # RevolutionSolid revolves an (r, z) polygon about its local Y axis; the
-    # orientation turns that onto world X. Its profile z is the axial
-    # coordinate.
-    stations = _axial_stations(half_len)
-    inner = [(_core_radius(z / half_len, waist_r, plenum_r, hot_r), z) for z in stations]
-    core_profile = [(0.0, -half_len)] + inner + [(0.0, half_len)]
-
-    # A fresh container per fluid domain: `.intersection()` mutates its
-    # receiver, and each receiver gets exactly one op.
-    def _core():
-        return RevolutionSolid(profile=core_profile, center=center,
-                               orientation=axis_q, grid_res=_PROFILE_GRID_RES)
-
-    # ── Gyroid fluid domains ─────────────────────────────────────────────
-    # Sheet mode keeps `val < thickness`. With thickness = -wall_level:
-    #   invert=False → val < -t  (hot labyrinth)
-    #   invert=True  → val > +t  (cold labyrinth)
-    # and GyroidShell(thickness=2t) keeps |val| <= t, the wall between them.
-    # All three share one center, so their cells line up exactly.
-    def _gyroid(invert: bool) -> Gyroid:
-        return Gyroid(period=cell_size, thickness=-wall_level, center=center,
-                      lattice_type='sheet', invert=invert)
-
-    # k=0: hard intersection. A blend radius would round off the gyroid
-    # where it meets the envelope and open a gap between the domains there.
-    hot = _core().intersection(_gyroid(False), k=0.0)
-    hot.name, hot.info = "Hot fluid", {"role": "Hot circuit"}
+    hot = HeatExchangerPart(_HOT, spec, name="Hot fluid", info={"role": "Hot circuit"})
     hot.material = _material(**HOT_FLUID)
-
-    cold = _core().intersection(_gyroid(True), k=0.0)
-    cold.name, cold.info = "Cold fluid", {"role": "Cold circuit"}
+    cold = HeatExchangerPart(_COLD, spec, name="Cold fluid", info={"role": "Cold circuit"})
     cold.material = _material(**COLD_FLUID)
-
-    objects = [hot, cold]
+    housing = HeatExchangerPart(_HOUSING, spec, name="Housing", info={"role": "Housing"})
+    housing.material = _material(**HOUSING)
+    objects = [hot, cold, housing]
 
     if show_wall:
-        wall = _core().intersection(
-            GyroidShell(period=cell_size, thickness=2.0 * wall_level, center=center), k=0.0)
-        wall.name, wall.info = "Gyroid wall", {"role": "Heat-transfer surface"}
-        wall.material = _material(**WALL)
+        wall = HeatExchangerPart(_WALL, spec, name="Gyroid wall",
+                                 info={"role": "Heat-transfer surface"})
+        wall.material = MaterialsLibrary().clear_glass
         objects.append(wall)
-
-    # ── Housing ──────────────────────────────────────────────────────────
-    # One closed profile, outer contour out and inner contour back, so the
-    # hollow shell costs no CSG op (the same trick as
-    # Examples/Advanced/advanced_rocket_engine.py). The ends run out as
-    # collars around the hot ports.
-    z_end = half_len + collar
-    outer = ([(hot_r + housing_wall, -z_end)]
-             + [(r + housing_wall, z) for r, z in inner]
-             + [(hot_r + housing_wall, z_end)])
-    inner_back = [(hot_r, z_end)] + list(reversed(inner)) + [(hot_r, -z_end)]
-    housing = RevolutionSolid(profile=outer + inner_back, center=center,
-                              orientation=axis_q, grid_res=_PROFILE_GRID_RES + 16)
-    housing.name, housing.info = "Housing", {"role": "Housing"}
-    housing.material = _material(**HOUSING)
-    if cutaway:
-        big = z_end + shell_r
-        # Removes the +Z half (the side facing the default camera).
-        housing.subtraction(Box(center=ti.Vector([0.0, y0, big * 0.5]),
-                                bounds=ti.Vector([big, big, big * 0.5])), k=0.0)
-    objects.append(housing)
-
-    # ── Ports ────────────────────────────────────────────────────────────
-    # Hot: axial, through the collars, sunk a little into the dome so it
-    # merges with the hot labyrinth's fingers there.
-    x_in, x_out = half_len - hot_r * 0.4, z_end + hot_r * 2.5
-    for sign, label in ((-1.0, "Hot inlet"), (1.0, "Hot outlet")):
-        port = Cylinder(radius=hot_r, height=x_out - x_in,
-                        center=ti.Vector([sign * (x_in + x_out) * 0.5, y0, 0.0]),
-                        orientation=axis_q, name=label, info={"role": "Hot circuit"})
-        port.material = _material(**HOT_FLUID)
-        objects.append(port)
-
-    # Cold: radial, over the plenums. Cold enters over the hot outlet's
-    # plenum and leaves over the hot inlet's, so the two run counterflow.
-    # Each port reaches down into the core by ~a cell so it taps the cold
-    # labyrinth.
-    plenum_x = half_len * _PLENUM_U
-    reach_in = plenum_r - cell_size
-    cold_len = port_reach - reach_in
-    for x, side, label in ((plenum_x, 1.0, "Cold inlet"), (-plenum_x, -1.0, "Cold outlet")):
-        y = y0 + side * (reach_in + cold_len * 0.5)
-        port = Cylinder(radius=cold_r, height=cold_len, center=ti.Vector([x, y, 0.0]),
-                        name=label, info={"role": "Cold circuit"})
-        port.material = _material(**COLD_FLUID)
-        objects.append(port)
-
     return objects
 
 
@@ -274,20 +393,18 @@ def build_heat_exchanger_scene(
 
     Extra keyword arguments are forwarded to `build_heat_exchanger_objects`.
     """
-    length = geometry.get("length", 100.0)
-    diameter = geometry.get("diameter", 48.0)
-    half_len = length / 2.0
-    radius = diameter / 2.0
-    y0 = radius + geometry.get("housing_wall", 2.0) + radius * geometry.get("cold_port_ratio", 0.24) * 3.0
-    span = half_len * 1.35
+    objects = build_heat_exchanger_objects(**geometry)
+    part = objects[0]
+    y0 = float(part.center[1])
+    span = part.hot_pipe_end
 
     build_volume = BuildVolume(
         center=[0.0, y0, 0.0],
-        size=[length * 1.6, y0 * 2.0 + 4.0, diameter * 1.8],
+        size=[span * 2.2, y0 * 2.0 + 4.0, (part.plenum_r + part.wall) * 3.0],
         shape="box",
     )
     camera = Camera(
-        pos=(-span * 0.35, y0 + span * 0.55, span * 1.55),
+        pos=(-span * 0.35, y0 + span * 0.5, span * 1.45),
         target=(0.0, y0 * 0.95, 0.0),
     )
     return Scene(
@@ -297,7 +414,7 @@ def build_heat_exchanger_scene(
         build_volume=build_volume,
         theme=theme,
         show_controls=show_controls,
-        objects=build_heat_exchanger_objects(**geometry),
+        objects=objects,
         rt_enabled=False,
         headless=headless,
     )
