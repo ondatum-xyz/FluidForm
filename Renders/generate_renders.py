@@ -66,9 +66,66 @@ SKYLIGHT_INTENSITY = {
     "Dark": None,  # keep the theme's own
 }
 
+# Softbox strips in the procedural studio environment (see
+# studio_environment()), per render: overall radiance of the strips.
+# Glass shows whatever it refracts and reflects, so it needs bright shapes
+# to pick up; a plain backdrop leaves it washed out (Light) or black (Dark).
+STUDIO_STRIPS = {
+    "Light": 2.5,
+    "Dark": 5.0,
+}
+
+
+def studio_environment(scene: Scene, theme: str, strip_radiance: float) -> None:
+    """Upload a procedural equirectangular "studio" as the scene's HDRI.
+
+    The environment is the theme's own background colour everywhere the
+    camera looks directly (so each render keeps its theme's backdrop), plus
+    soft-edged light strips overhead and behind the camera, out of shot,
+    for the glass to refract and reflect. It's written straight into
+    `hdri_pixels` as linear float, so the strips can be brighter than 1.0,
+    which no LDR file on disk could express.
+    """
+    from fluidform.Assets.Themes import themes
+
+    H, W = scene._HDRI_H, scene._HDRI_W
+    # Pixel centres -> direction, matching Scene.sample_hdri's lat-long mapping.
+    theta = (np.arange(H) + 0.5) / H * np.pi              # 0 = straight up (+Y)
+    phi = (np.arange(W) + 0.5) / W * 2.0 * np.pi - np.pi   # atan2(z, x)
+    th, ph = np.meshgrid(theta, phi, indexing="ij")
+
+    def band(x, lo, hi, soft):
+        """1 inside [lo, hi], smooth falloff over `soft` either side."""
+        return (np.clip((x - lo + soft) / soft, 0, 1) * np.clip((hi + soft - x) / soft, 0, 1))
+
+    def phi_dist(a):
+        return np.abs((ph - a + np.pi) % (2.0 * np.pi) - np.pi)
+
+    deg = np.pi / 180.0
+    # Overhead: two long parallel softboxes running along the flow axis (X).
+    top = sum(band(th, 8 * deg, 38 * deg, 4 * deg) * band(phi_dist(a), 0, 9 * deg, 3 * deg)
+              for a in (np.pi / 2, -np.pi / 2))
+    # Behind the camera (+Z, phi = +90°): three tall vertical strips.
+    back = sum(band(th, 50 * deg, 105 * deg, 5 * deg) * band(phi_dist(a), 0, 5 * deg, 2 * deg)
+               for a in (55 * deg, 90 * deg, 125 * deg))
+    # Either side of the part (±X, 90° off the view axis, so out of shot):
+    # broad panels that give the glass lattice something to refract when
+    # seen side-on.
+    sides = sum(band(th, 45 * deg, 110 * deg, 6 * deg) * band(phi_dist(a), 0, 14 * deg, 5 * deg)
+                for a in (0.0, np.pi))
+    strips = np.clip(top + back + sides, 0.0, 1.0)[..., None] * strip_radiance
+
+    base = np.array(themes[theme]["bg_color"], dtype=np.float32)
+    env = base[None, None, :] + strips * np.array([1.0, 0.98, 0.95], dtype=np.float32)
+    # hdri_pixels is [x, y] = [col, row]; env is [row, col, 3].
+    scene.hdri_pixels.from_numpy(np.ascontiguousarray(env.transpose(1, 0, 2), dtype=np.float32))
+    scene.hdri_enabled[None] = 1
+    scene._hdri_loaded = True
+
 
 def build_scene(theme: str, res: tuple[int, int], transparent: bool = False,
-                light_scale: float = 1.0, skylight: float | None = None) -> Scene:
+                light_scale: float = 1.0, skylight: float | None = None,
+                strip_radiance: float | None = None) -> Scene:
     """The same gyroid heat exchanger built by main.py, without a window."""
     scene = build_heat_exchanger_scene(
         name="Gyroid Heat Exchanger",
@@ -86,6 +143,8 @@ def build_scene(theme: str, res: tuple[int, int], transparent: bool = False,
         scene.lights[i].intensity = scene.lights[i].intensity * light_scale
     if skylight is not None:
         scene.set_skylight(intensity=skylight)
+    if strip_radiance is not None:
+        studio_environment(scene, theme, strip_radiance)
     if transparent:
         scene.show_floor = False
     return scene
@@ -153,7 +212,8 @@ def _render_one(name: str, res: tuple[int, int], samples: int, max_seconds: floa
     print(f"[{name}] rendering ({res[0]}x{res[1]}, theme={THEMES[name]!r}"
           f"{', transparent cutout' if transparent else ''})…")
     scene = build_scene(THEMES[name], res=res, transparent=transparent,
-                        light_scale=LIGHT_SCALE[name], skylight=SKYLIGHT_INTENSITY[name])
+                        light_scale=LIGHT_SCALE[name], skylight=SKYLIGHT_INTENSITY[name],
+                        strip_radiance=STUDIO_STRIPS[name])
     pixels = render_high_quality(scene, min_samples=samples, max_seconds=max_seconds)
     alpha = compute_alpha_mask(scene) if transparent else None
     save_png(pixels, OUTPUT_DIR / f"{name}.png", alpha=alpha)
