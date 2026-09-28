@@ -105,9 +105,11 @@ def studio_environment(scene: Scene, theme: str, strip_radiance: float) -> None:
     # Overhead: two long parallel softboxes running along the flow axis (X).
     top = sum(band(th, 8 * deg, 38 * deg, 4 * deg) * band(phi_dist(a), 0, 9 * deg, 3 * deg)
               for a in (np.pi / 2, -np.pi / 2))
-    # Behind the camera (+Z, phi = +90°): three tall vertical strips.
+    # Behind the camera (+Z, phi = +90°): two tall vertical strips, angled
+    # off the view axis so camera-facing flats (the cut-away's section
+    # faces) don't mirror them straight back as a white wash.
     back = sum(band(th, 50 * deg, 105 * deg, 5 * deg) * band(phi_dist(a), 0, 5 * deg, 2 * deg)
-               for a in (55 * deg, 90 * deg, 125 * deg))
+               for a in (50 * deg, 130 * deg))
     # Either side of the part (±X, 90° off the view axis, so out of shot):
     # broad panels that give the glass lattice something to refract when
     # seen side-on.
@@ -116,7 +118,14 @@ def studio_environment(scene: Scene, theme: str, strip_radiance: float) -> None:
     strips = np.clip(top + back + sides, 0.0, 1.0)[..., None] * strip_radiance
 
     base = np.array(themes[theme]["bg_color"], dtype=np.float32)
-    env = base[None, None, :] + strips * np.array([1.0, 0.98, 0.95], dtype=np.float32)
+    # The theme's backdrop only needs to fill the half of the sky the camera
+    # can see (-Z). Behind the camera (+Z) it fades to a dim studio grey, so
+    # metal has dark surroundings to reflect and reads as copper rather than
+    # a pale mirror of a white room.
+    behind = np.clip(np.sin(ph) / np.sin(25 * deg), 0.0, 1.0)[..., None]   # 1 once > 25° into +Z
+    dim = np.minimum(base, 0.12)
+    env = (base * (1.0 - behind) + dim * behind
+           + strips * np.array([1.0, 0.98, 0.95], dtype=np.float32))
     # hdri_pixels is [x, y] = [col, row]; env is [row, col, 3].
     scene.hdri_pixels.from_numpy(np.ascontiguousarray(env.transpose(1, 0, 2), dtype=np.float32))
     scene.hdri_enabled[None] = 1
