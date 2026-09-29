@@ -392,6 +392,13 @@ BVH_FLAG_UNBOUNDED = 1
 # is always >= this, so it can never be mistaken for a surface hit.
 RAY_BVH_TOL = 0.002
 
+# Primary-ray tile culling: pixels are grouped into TILE_SIZE² screen tiles,
+# each holding up to TILE_CAP BVH leaves whose box can intersect the tile's
+# view frustum. A tile that overflows marks itself -1 and its rays fall back
+# to the full BVH walk.
+TILE_SIZE = 8
+TILE_CAP = 32
+
 LightStruct = ti.types.struct(
     pos=ti.math.vec3,
     color=ti.math.vec3,
@@ -807,6 +814,20 @@ class Scene:
         
         self.max_bvh_nodes = self.max_objects * 2
         self.bvh_nodes = BVHNodeStruct.field(shape=self.max_bvh_nodes)
+
+        # Per-screen-tile primary-ray candidate lists (see _build_tile_lists /
+        # scene_sdf_ray_bvh's `tile` argument). Rebuilt at the top of every
+        # primary-ray kernel from the current camera, so they never go stale.
+        self.tile_size = TILE_SIZE
+        self.tile_cap  = TILE_CAP
+        self.tile_dims = ((res[0] + TILE_SIZE - 1) // TILE_SIZE,
+                          (res[1] + TILE_SIZE - 1) // TILE_SIZE)
+        self.tile_count = ti.field(ti.i32, shape=self.tile_dims)
+        # Runtime copy of num_bvh_nodes: that Python int is baked into
+        # kernels at first trace, so a loop bound over live nodes must read
+        # this instead or it would go stale after objects are added.
+        self.bvh_node_count = ti.field(ti.i32, shape=())
+        self.tile_list  = ti.field(ti.i32, shape=self.tile_dims + (TILE_CAP,))
 
         # Phase 22 (#40): scratch field for GPU-side FluidSystem particle
         # AABB reduction — read back is 2 vec3s (24 bytes) instead of a full
@@ -3214,6 +3235,7 @@ class Scene:
             return
         if not self.objects:
             self.num_bvh_nodes = 0
+            self.bvh_node_count[None] = 0
             self.root_idx[None] = -1
             # Scene just emptied out — a stale use_cell_lists=1 from a prior
             # non-empty build would otherwise leave the query path trusting a
@@ -3286,6 +3308,7 @@ class Scene:
         # rebuild, i.e. up to ~1275 round-trips before this change).
         self.num_bvh_nodes = len(self.temp_nodes)
         nb = self.num_bvh_nodes
+        self.bvh_node_count[None] = nb
         if nb > 0:
             b_min_arr    = np.zeros((nb, 3), dtype=np.float32)
             b_max_arr    = np.zeros((nb, 3), dtype=np.float32)
@@ -5319,7 +5342,8 @@ class Scene:
 
     @ti.func
     def scene_sdf_ray_bvh(self, p: ti.math.vec3, ro: ti.math.vec3, inv_rd: ti.math.vec3,
-                          t: ti.f32, show_refs: ti.i32, d_total: ti.f32):
+                          t: ti.f32, show_refs: ti.i32, d_total: ti.f32,
+                          tile_i: ti.i32, tile_j: ti.i32):
         """Ray-aware scene query for sphere tracing: scene_sdf_with_id_bvh,
         but told which ray p = ro + t·rd lies on.
 
@@ -5350,6 +5374,13 @@ class Scene:
         must not feed it to anything that assumes an isotropic SDF (normals,
         AO, relaxed-tracing overlap tests). Nodes flagged BVH_FLAG_UNBOUNDED
         are never ray-culled (see BVHNodeStruct.flags).
+
+        tile_i/tile_j: the screen tile a *primary* ray belongs to, or -1 for
+        any other ray. With a tile, candidates come from that tile's
+        precomputed leaf list (_build_tile_lists) instead of a root-down BVH
+        walk: no stack, no divergent traversal, and every pixel of the tile
+        reads the same short list. Both sources feed one loop so the object
+        evaluation below is inlined once, not twice (compile time, #61/#81).
         """
         min_dist = 1e10
         target_id = -1
@@ -5359,13 +5390,29 @@ class Scene:
             min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total)
         else:
             tol = RAY_BVH_TOL
+            use_list = 0
+            cnt = 0
+            if tile_i >= 0:
+                cnt = self.tile_count[tile_i, tile_j]
+                if cnt >= 0:  # -1 = tile overflowed its list → BVH walk
+                    use_list = 1
             stack = ti.Vector([0] * 16, dt=ti.i32)
             stack_ptr = 0
             stack[0] = self.root_idx[None]
+            s = 0
 
-            while stack_ptr >= 0:
-                node_idx = stack[stack_ptr]
-                stack_ptr -= 1
+            while True:
+                node_idx = -1
+                if use_list == 1:
+                    if s >= cnt:
+                        break
+                    node_idx = self.tile_list[tile_i, tile_j, s]
+                    s += 1
+                else:
+                    if stack_ptr < 0:
+                        break
+                    node_idx = stack[stack_ptr]
+                    stack_ptr -= 1
 
                 if node_idx == -1:
                     continue
@@ -5417,6 +5464,68 @@ class Scene:
         return min_dist, target_id
 
     @ti.func
+    def _build_tile_lists(self, cam_pos, cam_target, margin_px: ti.f32):
+        """Fill tile_count/tile_list with, per TILE_SIZE² screen tile, every
+        BVH leaf whose box can intersect that tile's view frustum.
+
+        Must be called at kernel top level, before the pixel loop: its
+        struct-for then runs as its own offloaded task ahead of the pixels.
+
+        The frustum is the pinhole pyramid through the tile's four corner
+        rays (same projection as _primary_ray_dir), widened by 1 + margin_px
+        pixels so sub-pixel jitter can't carry a ray outside it. A box is
+        dropped only when it lies entirely behind one of the four side planes
+        or the camera plane — the standard conservative p-vertex test, so a
+        list can hold a few extras but never miss a box a ray passes through.
+        Unbounded leaves (BVH_FLAG_UNBOUNDED) are always kept. A tile with
+        more than TILE_CAP survivors stores -1 and its rays walk the BVH.
+        """
+        fwd   = (cam_target - cam_pos).normalized()
+        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
+        up_v  = right.cross(fwd)
+        W = float(self.res[0])
+        H = float(self.res[1])
+        m = 1.0 + margin_px
+        n_nodes = self.bvh_node_count[None]
+        for tx, ty in self.tile_count:
+            u0 = (float(tx * TILE_SIZE) - m - 0.5 * W) / H
+            u1 = (float(tx * TILE_SIZE + TILE_SIZE - 1) + m - 0.5 * W) / H
+            v0 = (float(ty * TILE_SIZE) - m - 0.5 * H) / H
+            v1 = (float(ty * TILE_SIZE + TILE_SIZE - 1) + m - 0.5 * H) / H
+            d00 = u0 * right + v0 * up_v + 1.5 * fwd
+            d10 = u1 * right + v0 * up_v + 1.5 * fwd
+            d11 = u1 * right + v1 * up_v + 1.5 * fwd
+            d01 = u0 * right + v1 * up_v + 1.5 * fwd
+            inner = d00 + d10 + d11 + d01
+            planes = ti.Matrix.rows([d00.cross(d10), d10.cross(d11),
+                                     d11.cross(d01), d01.cross(d00), fwd])
+            for k in ti.static(range(4)):
+                if planes[k, 0] * inner.x + planes[k, 1] * inner.y + planes[k, 2] * inner.z < 0.0:
+                    for c in ti.static(range(3)):
+                        planes[k, c] = -planes[k, c]
+
+            cnt = 0
+            overflow = 0
+            for k in range(n_nodes):
+                node = self.bvh_nodes[k]
+                if node.obj_id != -1:
+                    keep = 1
+                    if (node.flags & BVH_FLAG_UNBOUNDED) == 0:
+                        for pl in ti.static(range(5)):
+                            n = ti.Vector([planes[pl, 0], planes[pl, 1], planes[pl, 2]])
+                            # p-vertex: the box corner furthest along n.
+                            pv = ti.select(n > 0.0, node.max, node.min)
+                            if n.dot(pv - cam_pos) < 0.0:
+                                keep = 0
+                    if keep == 1:
+                        if cnt < TILE_CAP:
+                            self.tile_list[tx, ty, cnt] = k
+                            cnt += 1
+                        else:
+                            overflow = 1
+            self.tile_count[tx, ty] = -1 if overflow == 1 else cnt
+
+    @ti.func
     def intersect_aabb(self, ro, rd, box_min, box_max):
         t_min = -1e10
         t_max = 1e10
@@ -5450,7 +5559,8 @@ class Scene:
         return (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
 
     @ti.func
-    def _trace_primary_hit(self, ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid):
+    def _trace_primary_hit(self, ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
+                           tile_i, tile_j):
         """128-step sphere trace from the scene AABB entry to the first surface.
 
         Returns (hit_id, d_total, d_hit); hit_id == -1 means the ray escaped
@@ -5518,7 +5628,7 @@ class Scene:
                 # Ray-aware query: skips BVH boxes this ray never enters.
                 # On the resolve trip p_t sits on the hit surface, so the hit
                 # object's box contains it and the id comes back as before.
-                d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, lod_d)
+                d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, lod_d, tile_i, tile_j)
                 if resolving == 1:
                     hit_id = obj_a
                 elif d_a < d:
@@ -6133,7 +6243,7 @@ class Scene:
             if use_grid == 1:
                 d = self.sample_sdf_grid(p_shadow)
             if has_analytic == 1 or use_grid == 0:
-                d_a, _ = self.scene_sdf_ray_bvh(p_shadow, ro, inv_rd, t, show_refs, 0.0)
+                d_a, _ = self.scene_sdf_ray_bvh(p_shadow, ro, inv_rd, t, show_refs, 0.0, -1, -1)
                 d = ti.min(d, d_a)
             if d < 0.001:
                 result = 0.0
@@ -6291,6 +6401,11 @@ class Scene:
         scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
         tile = self.rt_tile
 
+        # Primary-ray tile lists for this camera (first offloaded task — see
+        # render_raytrace_motion). The ±0.5 px sub-pixel jitter below stays
+        # inside the builder's built-in 1 px frustum margin.
+        self._build_tile_lists(cam_pos, cam_target, 0.0)
+
         for i, j in self.rt_accum:
             if (i % stride != 0) or (j % stride != 0):
                 continue
@@ -6342,6 +6457,13 @@ class Scene:
                 t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
                 d_total = ti.max(t_enter, 0.005)
                 inv_rd  = self._ray_inv_dir(rd)
+                # Only the camera ray (bounce 0) lies inside its pixel's tile
+                # frustum; reflected/refracted/scattered rays walk the BVH.
+                tile_i = -1
+                tile_j = -1
+                if bounce == 0:
+                    tile_i = i // TILE_SIZE
+                    tile_j = j // TILE_SIZE
 
                 hit_id = -1
                 last_obj_id = -1
@@ -6355,7 +6477,7 @@ class Scene:
                     # off via the controls panel the analytic path must run even
                     # for all-bakeable scenes, otherwise the trace never hits.
                     if has_analytic == 1 or use_grid == 0:
-                        d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, d_total)
+                        d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, d_total, tile_i, tile_j)
                         if d_a < d:
                             d = d_a
                             last_obj_id = obj_a
@@ -6683,6 +6805,11 @@ class Scene:
 
         scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
 
+        # First offloaded task of this kernel: refresh the per-tile candidate
+        # lists for this camera. Taichi runs top-level loops in order, so the
+        # pixel loop below always sees lists built for the current frame.
+        self._build_tile_lists(cam_pos, cam_target, 0.0)
+
         for i, j in self.rt_accum:
             if (i % stride != 0) or (j % stride != 0):
                 continue
@@ -6695,7 +6822,8 @@ class Scene:
             rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
 
             hit_id, d_total, d_hit = self._trace_primary_hit(
-                ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid)
+                ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
+                i // TILE_SIZE, j // TILE_SIZE)
 
             color = ti.Vector([0.0, 0.0, 0.0])
             if hit_id == -1:
@@ -7085,7 +7213,7 @@ class Scene:
         for i, j in self.sky_mask:
             rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
             hit_id, _, _ = self._trace_primary_hit(
-                cam_pos, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid)
+                cam_pos, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid, -1, -1)
             self.sky_mask[i, j] = 1.0 if hit_id == -1 else 0.0
 
     @ti.kernel
