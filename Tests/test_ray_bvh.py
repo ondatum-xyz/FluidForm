@@ -38,7 +38,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 from fluidform.Infills import Gyroid
 from fluidform.Primitives import Box, Capsule, Cylinder, Sphere, Torus
-from fluidform.SceneRenderer import BVH_FLAG_UNBOUNDED, Scene
+from fluidform.SceneRenderer import BVH_FLAG_UNBOUNDED, TILE_SIZE, Scene
 
 N_RAYS = 24 * 24
 MAX_STEPS = 400
@@ -65,7 +65,7 @@ def _march_kernel(scene: ti.template()):
                 if ti.static(mode == 0):
                     d, oid = scene.scene_sdf_with_id(p, 1, 0.0)
                 else:
-                    d, oid = scene.scene_sdf_ray_bvh(p, ro, inv_rd, t, 1, 0.0)
+                    d, oid = scene.scene_sdf_ray_bvh(p, ro, inv_rd, t, 1, 0.0, -1, -1)
                 if ti.abs(d) < 0.001:
                     hit = oid
                     break
@@ -74,6 +74,41 @@ def _march_kernel(scene: ti.template()):
                     break
             _hit_t[mode, r] = t
             _hit_id[mode, r] = hit
+
+
+RES = (64, 64)
+_tile_t = ti.field(ti.f32, shape=(2,) + RES)
+_tile_id = ti.field(ti.i32, shape=(2,) + RES)
+
+
+@ti.kernel
+def _tile_kernel(scene: ti.template(), cp: ti.types.vector(3, ti.f32),
+                 ct: ti.types.vector(3, ti.f32)):
+    # Same order as the render kernels: lists first, then the pixel loop.
+    scene._build_tile_lists(cp, ct, 0.0)
+    for i, j in ti.ndrange(RES[0], RES[1]):
+        rd = scene._primary_ray_dir(cp, ct, i, j)
+        inv_rd = scene._ray_inv_dir(rd)
+        for mode in ti.static(range(2)):
+            t = 0.005
+            hit = -1
+            for _s in range(MAX_STEPS):
+                p = cp + rd * t
+                d = 1e10
+                oid = -1
+                if ti.static(mode == 0):
+                    d, oid = scene.scene_sdf_with_id(p, 1, 0.0)
+                else:
+                    d, oid = scene.scene_sdf_ray_bvh(p, cp, inv_rd, t, 1, 0.0,
+                                                     i // TILE_SIZE, j // TILE_SIZE)
+                if ti.abs(d) < 0.001:
+                    hit = oid
+                    break
+                t += ti.max(ti.abs(d), 0.001)
+                if t > 500.0:
+                    break
+            _tile_t[mode, i, j] = t
+            _tile_id[mode, i, j] = hit
 
 
 def _march(scene, cam, target, fov=0.9):
@@ -98,10 +133,21 @@ def _march(scene, cam, target, fov=0.9):
 
 def _check_agreement(scene, cam, target, label, fov=0.9):
     t, ids = _march(scene, cam, target, fov)
+    _compare(t, ids, N_RAYS, label)
+    # Same camera through the screen-tile candidate lists (primary rays).
+    _tile_kernel(scene, ti.Vector([float(c) for c in cam]),
+                 ti.Vector([float(c) for c in target]))
+    n_px = RES[0] * RES[1]
+    _compare(_tile_t.to_numpy().reshape(2, n_px), _tile_id.to_numpy().reshape(2, n_px),
+             n_px, label + "/tiles", min_hits=1)
+
+
+def _compare(t, ids, n_rays, label, min_hits=None):
+    N_RAYS = n_rays
     hits_ref = ids[0] >= 0
     hits_ray = ids[1] >= 0
     print(f"  {label}: {hits_ref.sum()} / {N_RAYS} rays hit")
-    assert hits_ref.sum() > N_RAYS // 10, f"{label}: fan barely hits anything ({hits_ref.sum()})"
+    assert hits_ref.sum() > (N_RAYS // 10 if min_hits is None else min_hits), f"{label}: fan barely hits anything ({hits_ref.sum()})"
     # A ray grazing a silhouette can land either side of the 0.001 hit band
     # under two different (both valid) step sequences — allow a sliver of
     # disagreement, but nothing like a missing object.
@@ -114,8 +160,12 @@ def _check_agreement(scene, cam, target, label, fov=0.9):
     # nearly tangent to the surface that band is 0.001/sin(angle) long along
     # the ray, so a few grazing rays legitimately differ by a centimetre-ish.
     # A skipped surface would show up as a whole-object depth jump instead.
-    assert np.percentile(dt, 95) < 0.005 and dt.max() < 0.05, \
-        f"{label}: hit depth differs by p95={np.percentile(dt, 95):.4f} max={dt.max():.4f}"
+    # TPMS walls are not exact distance fields, so larger steps also land at
+    # a slightly different point of the hit band; bound the worst case
+    # relative to hit distance (0.2% ≈ a fraction of a pixel at any depth).
+    rel = dt / np.maximum(t[0][both], 1.0)
+    assert np.percentile(dt, 95) < 0.005 and rel.max() < 0.002, \
+        f"{label}: hit depth differs by p95={np.percentile(dt, 95):.4f} max_rel={rel.max():.5f}"
 
 
 def _leaf_nodes(scene):
@@ -147,7 +197,7 @@ def test_ray_query_matches_linear_scan():
                 .union(Sphere(center=[-20, 7, 0], radius=2.0), k=0.5))
     objs.append(Gyroid(period=3.0, thickness=0.4, center=[20, 0, 0], lattice_type='sheet')
                 .intersection(Box(center=[20, 0, 0], bounds=[4, 4, 4])))
-    scene = Scene(name="test_ray_bvh", res=(32, 32), objects=objs, headless=True)
+    scene = Scene(name="test_ray_bvh", res=RES, objects=objs, headless=True)
 
     _check_agreement(scene, [25, 18, -45], [0, 0, 0], "scatter/front", fov=0.35)
     _check_agreement(scene, [-35, 10, 5], [-20, 3, 0], "csg-union")
@@ -170,7 +220,7 @@ def test_ray_query_matches_linear_scan():
 def test_unbounded_lattice_never_ray_culled():
     g = Gyroid(period=4.0, thickness=0.5, center=[0, 0, 0], lattice_type='sheet')
     s = Sphere(center=[0, 0, 0], radius=3.0)
-    scene = Scene(name="test_ray_bvh_unb", res=(32, 32), objects=[g, s], headless=True)
+    scene = Scene(name="test_ray_bvh_unb", res=RES, objects=[g, s], headless=True)
     scene._build_bvh()
     leaves = _leaf_nodes(scene)
     assert leaves[0]['unbounded'], "bare TPMS lattice must be flagged unbounded"
