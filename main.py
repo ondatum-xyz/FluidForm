@@ -442,13 +442,26 @@ class HeatExchangerPart(GeometryObject):
 
         # Cold ownership. The full-cold zone is each cold port's bore, down
         # to the equator, plus a distributor ring round the plenum it drops
-        # into tangentially: a torus hugging the plenum wall, reaching a
-        # little past it. Its tube is slim (a short bridge across the ring's
-        # ceiling when printed), so the hot stream still has about a hot
-        # port's worth of cross-section to pass through the plenum.
+        # into: a slim torus hugging the plenum wall. The ring is centred a
+        # little below the barrel's axis (`ring_drop`), so it reaches the
+        # wall round the plenum's lower half, where the wall beside it is a
+        # side wall or floor, but sits 0.8 port radii in from it round the
+        # top, where the wall is a ceiling. There, gyroid wall still spans
+        # between ring and housing and props that ceiling up; a concentric
+        # ring touching it left a ~10 mm strip of ceiling with no lattice
+        # under it, an unsupported overhang when printed. (Insetting the
+        # whole ring, or giving it a diamond "self-supporting" section, was
+        # measured too: the wall membranes' own overhang follows the gyroid
+        # either way, and both narrow the hot passage.) The tube is slim so
+        # the hot stream still has most of a hot port's cross-section to
+        # pass through the plenum.
         self.bore_own_r = 1.35 * s.cold_r
-        self.ring_ax, self.ring_ar = 0.6 * s.cold_r, 0.6 * s.cold_r
-        self.ring_rho = s.plenum_r - 0.5 * self.ring_ar
+        self.ring_ax, self.ring_ar = 0.55 * s.cold_r, 0.55 * s.cold_r
+        top_inset = 0.8 * s.cold_r
+        # Outer edge: top_inset in from the wall at the top, a quarter tube
+        # past it at the bottom.
+        self.ring_drop = 0.5 * top_inset + 0.25 * self.ring_ar
+        self.ring_rho = s.plenum_r + 0.25 * self.ring_ar - 0.5 * top_inset - self.ring_ar
         self.cold_fade = 0.75 * s.cold_r
 
         # Graded gyroid: fine cells in the bulk, twice the size around the
@@ -631,7 +644,7 @@ class HeatExchangerPart(GeometryObject):
     def _cold_zone(self, q: ti.math.vec3) -> ti.f32:
         """Conservative distance outside the full-cold ownership zones: each
         cold bore (down to the equator) and its distributor ring."""
-        rho = ti.Vector([q.y, q.z]).norm()
+        rho = ti.Vector([q.y + self.ring_drop, q.z]).norm()
         e = ti.Vector([(ti.abs(q.x) - self.xp) / self.ring_ax, (rho - self.ring_rho) / self.ring_ar])
         d_ring = (e.norm() - 1.0) * ti.min(self.ring_ax, self.ring_ar)
         d_bore = 1e9

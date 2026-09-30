@@ -28,6 +28,8 @@ H9  Hot and cold circuits each connect port to port, and the hot stream's
     (needs scipy; skipped without it)
 H10 Every part's SDF is continuous across the x = 0 plane, between the
     two cold ports' frames
+H11 The housing's ceiling over each cold distributor ring is propped by
+    gyroid wall (the ring doesn't touch the plenum wall round the top)
 
 Run:
     python Tests/run_tests.py heat_exchanger
@@ -182,7 +184,9 @@ def test_h5_distributor_ring_all_round():
     for sx in (1, -1):
         # (Not right at the housing: the fluid rounds off within edge_round of it.)
         for rho in (P.ring_rho - 2.0, P.ring_rho):
-            pts = np.stack([np.full_like(ang, sx * P.xp), rho * np.sin(ang), rho * np.cos(ang)], 1)
+            # The ring is centred a little below the barrel's axis.
+            pts = np.stack([np.full_like(ang, sx * P.xp), rho * np.sin(ang) - P.ring_drop,
+                            rho * np.cos(ang)], 1)
             o = sample(pts)
             _assert(o[:, _COLD].max() < 0,
                     f"plenum x={sx * P.xp:+.0f}: ring at rho={rho:.1f} is cold all round",
@@ -258,6 +262,29 @@ def test_h10_continuous_across_mirror_plane():
         _assert(jump[k] < 0.01, f"{obj.name}: SDF continuous across x = 0", f"jump {jump[k]:.4f}")
 
 
+def test_h11_plenum_ceiling_propped():
+    # Round the top of each plenum the housing's inner surface is a ceiling.
+    # Gyroid wall must reach up to it (it's what props it up when printed);
+    # a cold distributor ring touching it there would leave a strip with no
+    # wall under it. Sample the ceiling patch over each ring (within 40° of
+    # the top) and count the points with wall material within 2 mm below.
+    # Plain fine lattice gives ~66%, a ring touching the ceiling 0%.
+    rng = np.random.default_rng(5)
+    n = 4000
+    for sx in (1, -1):
+        x = sx * (P.xp + rng.uniform(-6, 6, n))
+        phi = rng.uniform(-np.radians(40), np.radians(40), n)
+        r0 = P.plenum_r - 0.3
+        propped = np.zeros(n, bool)
+        for drop in np.linspace(0.0, 2.0, 11):
+            o = sample(np.stack([x, r0 * np.cos(phi) - drop, r0 * np.sin(phi)], 1))
+            propped |= o[:, _WALL] < 0
+        inside = sample(np.stack([x, r0 * np.cos(phi), r0 * np.sin(phi)], 1))[:, _HOUSING] > 0
+        frac = propped[inside].mean()
+        _assert(frac > 0.15, f"plenum x={sx * P.xp:+.0f}: ceiling over the ring is propped by gyroid wall",
+                f"{frac * 100:.0f}% of it has wall within 2 mm below")
+
+
 def test_h9_circuits_connected():
     try:
         from scipy import ndimage
@@ -308,6 +335,7 @@ if __name__ == "__main__":
     test_h8_parts_inside_their_bounds()
     test_h9_circuits_connected()
     test_h10_continuous_across_mirror_plane()
+    test_h11_plenum_ceiling_propped()
 
     print()
     if _failures:
