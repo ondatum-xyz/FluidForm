@@ -6796,11 +6796,32 @@ class Scene:
                     r0_g      = r0_g * r0_g
                     fresnel_R = r0_g + (1.0 - r0_g) * ti.pow(1.0 - cos_i, 5.0)
                     rd_refr   = self.refract(rd, n_local, eta)
+                    # Metal-coated glass: `metallic` on a glass material is the
+                    # coverage of a thin metal coat (e.g. copper-mirrored
+                    # glass). Reflectance blends from the dielectric Fresnel
+                    # towards the metal's, whose F0 is mat.color, so
+                    # reflections take the coat's colour; what isn't
+                    # reflected is transmitted as before. Path choice uses the
+                    # brightest channel and the throughput is reweighted, so
+                    # the estimate stays unbiased. metallic = 0 reduces exactly
+                    # to plain glass (refl/P == 1, (1-refl)/(1-P) == 1).
+                    refl_rgb = (1.0 - mat.metallic) * fresnel_R \
+                        + mat.metallic * self.fresnel_schlick(cos_i, mat.color)
+                    refl_P   = ti.max(refl_rgb.x, ti.max(refl_rgb.y, refl_rgb.z))
+                    # Drawn unconditionally, as the previous `tir or ti.random()
+                    # < fresnel_R` did (Taichi's `or` doesn't short-circuit), so
+                    # plain-glass scenes keep the same random sequence.
+                    u_refl = ti.random()
                     # Total internal reflection or Fresnel-driven specular reflection
-                    if rd_refr.norm_sqr() < 0.01 or ti.random() < fresnel_R:
+                    if rd_refr.norm_sqr() < 0.01:
                         rd = self.reflect(rd, n_local)
                         ro = p + n_local * 0.005
+                    elif u_refl < refl_P:
+                        rd = self.reflect(rd, n_local)
+                        ro = p + n_local * 0.005
+                        throughput *= refl_rgb / ti.max(refl_P, 1e-6)
                     else:
+                        throughput *= (1.0 - refl_rgb) / ti.max(1.0 - refl_P, 1e-6)
                         # Push origin along the inward surface normal so the
                         # refracted ray starts reliably past the interface.
                         # `-n_local` always points into the medium on entry and
@@ -7021,12 +7042,16 @@ class Scene:
                     r0_g  = (1.0 - mat.ior) / (1.0 + mat.ior)
                     r0_g  = r0_g * r0_g
                     F     = r0_g + (1.0 - r0_g) * ti.pow(1.0 - cos_i, 5.0)
+                    # Metal-coated glass (see render_raytrace_sample): metallic
+                    # blends the reflectance towards the coat's, F0 = mat.color.
+                    F_rgb = (1.0 - mat.metallic) * F \
+                        + mat.metallic * self.fresnel_schlick(cos_i, mat.color)
                     # Transmission term picks up environment behind the
                     # surface (sample_hdri along rd) plus skylight ambient.
                     trans = bg_color
                     if hdri_on == 1:
                         trans = self.sample_hdri(rd) * hdri_exp
-                    color += F * ibl_spec + (1.0 - F) * (trans + sky_diff) * mat.color
+                    color += F_rgb * ibl_spec + (1.0 - F_rgb) * (trans + sky_diff) * mat.color
                 else:
                     # Opaque: direct lighting from the scene's own lights —
                     # self-lit, matching render_raytrace_sample's bounce-0
