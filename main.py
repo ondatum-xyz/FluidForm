@@ -932,7 +932,7 @@ def build_heat_exchanger_scene(
     # down into the core: it takes in both cold ports and the whole base
     # flange, with its front bolt lugs.
     camera = Camera(
-        pos=(span * 0.95, y0 + span * 1.15, span * 1.72),
+        pos=(span * 1.06, y0 + span * 1.29, span * 1.93),
         target=(0.0, y0 - 5.0, 0.0),
     )
     return Scene(
