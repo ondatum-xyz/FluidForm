@@ -806,13 +806,23 @@ class Scene:
         self._grid_objects_have_custom_material = _grid_objects_have_custom_material(self.grid_objects)
         self.particle_vertices = None
         self.particle_colors = None
-        self._prepare_point_clouds()
+        self._after_alloc(self._prepare_point_clouds)
         # Fluid simulation controls
         self.fluid_paused = False   # pause/resume physics stepping
         self.fluid_speed  = 1.0    # time-scale multiplier (0.1 = slow-mo, 2.0 = fast)
         
         self.show_controls = show_controls
         self._controls_window = None  # Set by _open_controls_window() after full init
+
+        # Issue #83 / #94: every Python-scope write to a Taichi field
+        # materialises all fields allocated so far into a new SNode tree.
+        # Writing each field's default right after allocating it split a
+        # Scene into 26 trees — which both hits Taichi's per-process tree
+        # cap after ~20 Scene()s (the exit-139 crash in the long RT test
+        # suites) and eats into Metal's 31-buffers-per-kernel budget. So
+        # __init__ queues those writes (_init_set / _after_alloc) and replays
+        # them in order at _flush_init(), after the fields they touch exist.
+        self._init_queue = []
 
         self.max_objects = 128
         self.obj_buffer = ObjectData.field(shape=(self.max_objects,))
@@ -886,7 +896,7 @@ class Scene:
         self.cell_overflow   = ti.field(dtype=ti.i32, shape=(D, D, D))
         self.cell_candidates = ti.field(dtype=ti.i32, shape=(D, D, D, self.cell_lists_cap))
         self.use_cell_lists  = ti.field(dtype=ti.i32, shape=())
-        self.use_cell_lists[None] = 0
+        self._init_set(self.use_cell_lists, 0)
         self._cell_lists_pref = bool(cell_lists)
         self._warned_cell_lists_fluid = False
         # _build_cell_lists' kernel calls into evaluate_primitive, which
@@ -899,17 +909,17 @@ class Scene:
         # fully constructed) runs with this True.
         self._cell_lists_ready = False
 
-        self._build_bvh()
+        self._after_alloc(self._build_bvh)
         
         self.show_references = ti.field(dtype=ti.i32, shape=())
-        self.show_references[None] = 1 # Default to shown
+        self._init_set(self.show_references, 1) # Default to shown
 
         # Object Picker — Ctrl+click to identify and highlight a scene object.
         # highlight_obj_id: GPU field read by _apply_highlight_overlay; -1 = no selection.
         # picked_object_id: Python int (index into self.objects), -1 = none.
         # picked_object   : the GeometryObject instance last clicked, or None.
         self.highlight_obj_id = ti.field(dtype=ti.i32, shape=())
-        self.highlight_obj_id[None] = -1
+        self._init_set(self.highlight_obj_id, -1)
         self.picked_object_id = -1
         self.picked_object    = None
 
@@ -980,7 +990,7 @@ class Scene:
         # 0 = Standard (cel-shaded, no compile delay)
         # 1 = Ray Trace (progressive path-traced accumulation)
         self.render_mode = ti.field(dtype=ti.i32, shape=())
-        self.render_mode[None] = 0  # Default: Standard (instant startup)
+        self._init_set(self.render_mode, 0)  # Default: Standard (instant startup)
 
         # ── Skylight (constant diffuse ambient) ────────────────────────────
         # A soft, omnidirectional fill that's always present regardless of
@@ -994,11 +1004,11 @@ class Scene:
         # theme, fighting every warm theme's palette (e.g. Classic's warm
         # background reading cold once the skylight was added on top).
         self.skylight_enabled       = ti.field(dtype=ti.i32, shape=())
-        self.skylight_enabled[None] = 1
+        self._init_set(self.skylight_enabled, 1)
         self.skylight_color         = ti.Vector.field(3, dtype=ti.f32, shape=())
-        self.skylight_color[None]   = ti.Vector([0.55, 0.62, 0.72])
+        self._init_set(self.skylight_color, ti.Vector([0.55, 0.62, 0.72]))
         self.skylight_intensity       = ti.field(dtype=ti.f32, shape=())
-        self.skylight_intensity[None] = 0.40
+        self._init_set(self.skylight_intensity, 0.40)
 
         # ── Quality-0 (Direct tier) direct-light trim ───────────────────────
         # render_raytrace_motion (the tier-0 kernel) now evaluates the same
@@ -1014,7 +1024,7 @@ class Scene:
         self.q0_ambient_scale = 1.0
 
         self.current_theme = theme
-        self.set_theme(theme)
+        self._after_alloc(self.set_theme, theme)
         # Note: set_theme() above already populates all 3 lights from the
         # theme's 'lights' list — do NOT also call set_sun_lighting() here.
         # It used to run unconditionally after set_theme() and silently
@@ -1025,13 +1035,15 @@ class Scene:
 
         # Override lights if provided explicitly in init
         if lights is not None:
-            for i, light in enumerate(lights):
-                if i < self.num_lights:
-                    self.lights[i].pos = light['pos']
-                    self.lights[i].color = light['color']
-                    self.lights[i].intensity = light.get('intensity', 1.0)
-                    l_type = light.get('type', 'point')
-                    self.lights[i].type = 1 if l_type == 'directional' else 0
+            def _override_lights():
+                for i, light in enumerate(lights):
+                    if i < self.num_lights:
+                        self.lights[i].pos = light['pos']
+                        self.lights[i].color = light['color']
+                        self.lights[i].intensity = light.get('intensity', 1.0)
+                        l_type = light.get('type', 'point')
+                        self.lights[i].type = 1 if l_type == 'directional' else 0
+            self._after_alloc(_override_lights)
 
         self.pixels = ti.Vector.field(3, dtype=ti.f32, shape=res)
         # TAA: accumulation buffer blends successive still-camera frames for free AA
@@ -1064,7 +1076,7 @@ class Scene:
         # a single compiled kernel — the A/B has to be measurable without a
         # recompile between configs (same method as the #65 Phase 0 bench).
         self.relax_enabled = ti.field(dtype=ti.i32, shape=())
-        self.relax_enabled[None] = 1
+        self._init_set(self.relax_enabled, 1)
         # Ceiling on the relaxation factor, kept as a field (not a Python
         # constant) so Tests/bench_issue67_relaxed_tracing.py can sweep it
         # without a recompile per configuration. The paper's family works in
@@ -1075,7 +1087,7 @@ class Scene:
         # to that boundary on CSG scenes — not a good trade for an
         # acceleration whose whole value is being exact.
         self.relax_omega_max = ti.field(dtype=ti.f32, shape=())
-        self.relax_omega_max[None] = 1.6
+        self._init_set(self.relax_omega_max, 1.6)
         # Shrink factor on the overlap test's assumed-empty region.
         #
         # Superseded as the fix for CSG intersection/subtraction's
@@ -1091,7 +1103,7 @@ class Scene:
         # unmodified condition. See Tests/bench_issue67_relaxed_tracing.py
         # --sweep for the measurement that ruled it out for the CSG case.
         self.relax_safety = ti.field(dtype=ti.f32, shape=())
-        self.relax_safety[None] = 1.0
+        self._init_set(self.relax_safety, 1.0)
         # Per-pixel sphere-trace step count for the visibility pass. Step counts
         # are deterministic where wall-clock timing on this project is not
         # (see #65 Phase A/B), so this is the primary acceptance measurement.
@@ -1130,7 +1142,7 @@ class Scene:
         # _rt_fully_converged to skip re-sampling/tonemapping/god-ray work
         # once nothing left to do would change the displayed image.
         self.rt_converged_count = ti.field(dtype=ti.i32, shape=())
-        self.rt_converged_count[None] = 0
+        self._init_set(self.rt_converged_count, 0)
         self._rt_total_tiles    = int(self._rt_tile_res[0] * self._rt_tile_res[1])
         self._rt_fully_converged = False
         self._rt_frame_count = 0   # total samples accumulated (all strides combined)
@@ -1169,7 +1181,7 @@ class Scene:
         self._anim_dirty_count = 0       # consecutive frames with _scene_dirty
 
         if rt_enabled:
-            self.set_render_mode(1)
+            self._after_alloc(self.set_render_mode, 1)
 
         # --- Screen-Space Ambient Occlusion ---
         # Only active in Standard raster mode; RT path tracer handles AO natively.
@@ -1219,7 +1231,7 @@ class Scene:
         # proxy supports. Defaults are unchanged: enabled=0, near=5.0,
         # far=50.0, factor=0.5.
         self.lod_uniform = ti.Vector.field(4, dtype=ti.f32, shape=())
-        self.lod_uniform[None] = ti.Vector([0.0, 5.0, 50.0, 0.5])
+        self._init_set(self.lod_uniform, ti.Vector([0.0, 5.0, 50.0, 0.5]))
         self.lod_enabled = _Vec4ComponentProxy(self.lod_uniform, 0)
         self.lod_near    = _Vec4ComponentProxy(self.lod_uniform, 1)
         self.lod_far     = _Vec4ComponentProxy(self.lod_uniform, 2)
@@ -1241,9 +1253,9 @@ class Scene:
         # (see sample_hdri()); with no HDRI ever loaded that field is all
         # zeros, so bg_color and the sky gradient were silently discarded and
         # replaced with black on every scene that never calls load_hdri().
-        self.hdri_enabled[None] = 0
+        self._init_set(self.hdri_enabled, 0)
         self.hdri_exposure = ti.field(dtype=ti.f32, shape=())
-        self.hdri_exposure[None] = 1.0
+        self._init_set(self.hdri_exposure, 1.0)
         # Python-side flag so the Controls UI can warn when HDRI is enabled
         # but load_hdri() was never called (issue #50) — hdri_pixels being
         # all-zero is otherwise indistinguishable from a loaded black image.
@@ -1278,16 +1290,16 @@ class Scene:
         # noisy single-sample orbit previews smooth out over a handful of frames.
         # Alpha = 0 → hard overwrite (classic behaviour); alpha = 1 → no update.
         self.td_enabled      = ti.field(dtype=ti.i32, shape=())
-        self.td_enabled[None] = 0
+        self._init_set(self.td_enabled, 0)
         self.td_alpha_motion = ti.field(dtype=ti.f32, shape=())
-        self.td_alpha_motion[None] = 0.1   # 10 frames to ~63% blend (orbit / pan)
+        self._init_set(self.td_alpha_motion, 0.1)   # 10 frames to ~63% blend (orbit / pan)
         self.td_alpha_static = ti.field(dtype=ti.f32, shape=())
-        self.td_alpha_static[None] = 0.05  # 20 frames to ~63% blend (still)
+        self._init_set(self.td_alpha_static, 0.05)  # 20 frames to ~63% blend (still)
 
         # MIS / NEE groundwork: flag controls whether future MIS weights are
         # applied to direct-light (NEE) and BSDF-scatter contributions.
         self.nee_enabled      = ti.field(dtype=ti.i32, shape=())
-        self.nee_enabled[None] = 0
+        self._init_set(self.nee_enabled, 0)
 
         # Phase 12 (freeze_fluid): pre-allocated 128³ scratch grid avoids
         # allocating a new ti.field (and triggering Taichi JIT recompilation)
@@ -1300,13 +1312,19 @@ class Scene:
 
         # Initialize background color vector for kernel
         if self.background_color is not None:
-            self.active_theme_bg = ti.Vector(self.background_color)
+            # Queued, not assigned: it must land after the queued set_theme()
+            # above, which sets active_theme_bg from the theme.
+            self._after_alloc(setattr, self, 'active_theme_bg', ti.Vector(self.background_color))
             
         # --- Slicing Setup ---
         self.num_slices = 6
         self.slices = SliceStruct.field(shape=self.num_slices)
         
         self.slice_sdf_density = 10.0
+
+        # The slice auto-fit below reads the bootstrap BVH, so replay the
+        # queued writes now: everything allocated so far lands in one tree.
+        self._flush_init(final=False)
 
         # --- Auto-fit slicing bounds ---
         scene_min_y = -10.0
@@ -1365,9 +1383,9 @@ class Scene:
         if self.build_volume:
              _gmin = self.build_volume.center_val - self.build_volume.bounds_val
              _gmax = self.build_volume.center_val + self.build_volume.bounds_val
-        self.grid_bounds_min[None] = _gmin
-        self.grid_bounds_max[None] = _gmax
-        self.grid_size[None]       = _gmax - _gmin
+        self._init_set(self.grid_bounds_min, _gmin)
+        self._init_set(self.grid_bounds_max, _gmax)
+        self._init_set(self.grid_size, _gmax - _gmin)
         # Stash the build-volume bounds for _update_grid_bounds() to clamp
         # against (we never want the grid to extend outside the build volume).
         self._grid_bv_min = _gmin
@@ -1398,7 +1416,7 @@ class Scene:
         # per-step analytic dispatch with a single trilinear sample.
         # `_grid_dirty` tracks staleness; `render()` auto-rebakes lazily.
         self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
-        self.use_sdf_cache[None] = 0
+        self._init_set(self.use_sdf_cache, 0)
         # Issue #59: Python-side persistent preference behind use_sdf_cache.
         # The GPU flag is re-derived from this on every sync_objects_to_gpu()
         # and set_render_mode() call, so an opt-in (Scene(sdf_cache=True),
@@ -1409,7 +1427,7 @@ class Scene:
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
-        self.has_analytic_layer[None] = 0
+        self._init_set(self.has_analytic_layer, 0)
 
         # SDF voxel grid — dense 256³ (RISC Phase 2/3 operators).
         # ti.root.pointer (sparse) is not supported on Metal/CPU backends,
@@ -1422,19 +1440,21 @@ class Scene:
         
         # --- Volumetric Field Visualization ---
         self.show_field_volumetric = ti.field(dtype=ti.i32, shape=())
-        self.show_field_volumetric[None] = 0
+        self._init_set(self.show_field_volumetric, 0)
         self.field_viz_density = ti.field(dtype=ti.f32, shape=())
-        self.field_viz_density[None] = 0.2
+        self._init_set(self.field_viz_density, 0.2)
         self.enable_field_influence = ti.field(dtype=ti.i32, shape=())
-        self.enable_field_influence[None] = 1
+        self._init_set(self.enable_field_influence, 1)
         self.field_influence_strength = ti.field(dtype=ti.f32, shape=())
-        self.field_influence_strength[None] = 1.0
+        self._init_set(self.field_influence_strength, 1.0)
 
         # Initialize slices
-        for i in range(self.num_slices):
-            self.slices[i].data = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
-            self.slices[i].state = 0
-            self.slices[i].visuals = 1 # Show Plane by default
+        def _init_slices():
+            for i in range(self.num_slices):
+                self.slices[i].data = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
+                self.slices[i].state = 0
+                self.slices[i].visuals = 1 # Show Plane by default
+        self._after_alloc(_init_slices)
             
         self.selected_slice = 0
 
@@ -1446,6 +1466,8 @@ class Scene:
         # Accumulating boot-sequence log for show_loading() — list of
         # {"message", "detail", "progress"} dicts, newest last.
         self._boot_log = []
+        # Fields allocated since the first flush become the second tree.
+        self._flush_init(final=True)
         self._cell_lists_ready = True
         self.sync_objects_to_gpu()
         if self._cell_lists_pref:
@@ -1460,6 +1482,28 @@ class Scene:
 
         if self.show_controls and not self.headless:
             self._open_controls_window()
+
+    def _after_alloc(self, fn, *args):
+        """Run fn(*args) now, or — while Scene.__init__ is still allocating
+        fields — queue it for _flush_init() (see the note at the top of
+        __init__ on SNode-tree batching)."""
+        if getattr(self, '_init_queue', None) is not None:
+            self._init_queue.append((fn, args))
+        else:
+            fn(*args)
+
+    def _init_set(self, field, value):
+        """`field[None] = value`, deferred the same way as _after_alloc."""
+        self._after_alloc(field.__setitem__, None, value)
+
+    def _flush_init(self, final: bool):
+        """Replay queued init writes in their original order. With
+        final=False the queue stays active for the rest of __init__."""
+        queue, self._init_queue = self._init_queue, None
+        for fn, args in queue:
+            fn(*args)
+        if not final:
+            self._init_queue = []
 
     # ── SDF grid baking ───────────────────────────────────────────────────────
 

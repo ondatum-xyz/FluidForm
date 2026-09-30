@@ -24,6 +24,7 @@ Run:
 from __future__ import annotations
 
 import ast
+import re
 import sys
 from pathlib import Path
 
@@ -45,6 +46,15 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 
 _SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "SceneRenderer.py"
 _SR_SRC  = _SR_PATH.read_text(encoding="utf-8")
+
+def _sets_default(src: str, field: str, value: str) -> bool:
+    """True if *src* initialises `field` to `value`, in either the direct
+    form (`field[None] = value`) or the deferred Scene.__init__ form
+    (`self._init_set(self.field, value)`, see _flush_init in SceneRenderer.py)."""
+    v = re.escape(value)
+    return bool(re.search(rf"\b{field}\[None\]\s*=\s*{v}(?![\w.])", src)
+                or re.search(rf"_init_set\(self\.{field},\s*{v}\)", src))
+
 _TREE    = ast.parse(_SR_SRC)
 
 
@@ -63,6 +73,24 @@ def _src_of(name: str) -> str:
     return "\n".join(lines[node.lineno - 1: node.end_lineno])
 
 
+def _nee_gate_pos(src: str) -> int:
+    """Index of the `== 1` gate on nee_enabled inside *src*, or -1.
+
+    Accepts the direct form (`if self.nee_enabled[None] == 1:`) and the
+    hoisted form render_raytrace_sample uses since issue #41, where the flag
+    is read once per frame into a local (`nee_on = self.nee_enabled[None]`)
+    and the loop tests that local (`if nee_on == 1:`).
+    """
+    direct = src.find("nee_enabled[None] == 1")
+    if direct != -1:
+        return direct
+    m = re.search(r"(\w+)\s*=\s*self\.nee_enabled\[None\]", src)
+    if m is None:
+        return -1
+    gate = re.search(rf"if\s+{re.escape(m.group(1))}\s*==\s*1\s*:", src[m.end():])
+    return -1 if gate is None else m.end() + gate.start()
+
+
 # ---------------------------------------------------------------------------
 
 def test_m1_nee_field():
@@ -70,7 +98,7 @@ def test_m1_nee_field():
     print("\nM1  nee_enabled field")
     _assert("nee_enabled" in _SR_SRC,
             "nee_enabled field present in SceneRenderer")
-    _assert("nee_enabled[None] = 0" in _SR_SRC,
+    _assert(_sets_default(_SR_SRC, "nee_enabled", "0"),
             "nee_enabled initialised to 0 (MIS off by default)")
 
 
@@ -79,7 +107,7 @@ def test_m2_nee_gate_in_rt_kernel():
     print("\nM2  MIS gate in render_raytrace_sample")
     src = _src_of("render_raytrace_sample")
     _assert(bool(src), "render_raytrace_sample function found")
-    _assert("nee_enabled[None] == 1" in src,
+    _assert(_nee_gate_pos(src) != -1,
             "render_raytrace_sample checks nee_enabled == 1")
 
 
@@ -125,10 +153,13 @@ def test_m7_zero_overhead_when_disabled():
     src = _src_of("render_raytrace_sample")
     _assert("path_color += throughput * direct" in src,
             "Unweighted direct accumulation present (nee_enabled=0 path)")
-    # The MIS block is inside 'if self.nee_enabled[None] == 1'
-    # so it only runs when the flag is set — verified by M2.
-    _assert(_SR_SRC.count("nee_enabled[None] == 1") >= 1,
-            "nee_enabled gate exists so disabled path has no overhead")
+    # The MIS weight must sit behind the gate, so the disabled path never
+    # computes it: the gate has to come before the _mis_power_weight call.
+    gate = _nee_gate_pos(src)
+    mis = src.find("_mis_power_weight(")
+    _assert(gate != -1 and mis > gate,
+            "nee_enabled gate exists so disabled path has no overhead",
+            f"gate at {gate}, _mis_power_weight at {mis}")
 
 
 # ---------------------------------------------------------------------------
