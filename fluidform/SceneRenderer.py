@@ -399,6 +399,13 @@ RAY_BVH_TOL = 0.002
 TILE_SIZE = 8
 TILE_CAP = 32
 
+# Per-ray candidate lists for secondary (bounce/shadow) rays: the BVH leaves a
+# ray's segment passes through, collected once when the ray starts. Kept small
+# because the list lives in registers for the whole march; a ray crossing more
+# boxes than this falls back to the per-step BVH walk.
+RAY_LIST_CAP = 8
+RAY_LIST_MIN_NODES = 7   # i.e. at least 4 leaves
+
 LightStruct = ti.types.struct(
     pos=ti.math.vec3,
     color=ti.math.vec3,
@@ -5343,7 +5350,8 @@ class Scene:
     @ti.func
     def scene_sdf_ray_bvh(self, p: ti.math.vec3, ro: ti.math.vec3, inv_rd: ti.math.vec3,
                           t: ti.f32, show_refs: ti.i32, d_total: ti.f32,
-                          tile_i: ti.i32, tile_j: ti.i32):
+                          tile_i: ti.i32, tile_j: ti.i32, ray_list, ray_cnt: ti.i32,
+                          with_ray_list: ti.template()):
         """Ray-aware scene query for sphere tracing: scene_sdf_with_id_bvh,
         but told which ray p = ro + t·rd lies on.
 
@@ -5381,6 +5389,13 @@ class Scene:
         walk: no stack, no divergent traversal, and every pixel of the tile
         reads the same short list. Both sources feed one loop so the object
         evaluation below is inlined once, not twice (compile time, #61/#81).
+
+        ray_list/ray_cnt: the same idea for any other ray — the leaves
+        _collect_ray_leaves found along this ray's segment, held in a local
+        vector. ray_cnt = -1 (no list, or it overflowed) means walk the BVH.
+        A tile takes precedence when both are given. with_ray_list is a
+        compile-time switch: pass False from kernels that never build per-ray
+        lists (the display/motion kernel) so they don't compile that branch.
         """
         min_dist = 1e10
         target_id = -1
@@ -5396,6 +5411,10 @@ class Scene:
                 cnt = self.tile_count[tile_i, tile_j]
                 if cnt >= 0:  # -1 = tile overflowed its list → BVH walk
                     use_list = 1
+            if ti.static(with_ray_list):
+                if use_list == 0 and ray_cnt >= 0:
+                    cnt = ray_cnt
+                    use_list = 2
             stack = ti.Vector([0] * 16, dt=ti.i32)
             stack_ptr = 0
             stack[0] = self.root_idx[None]
@@ -5403,10 +5422,16 @@ class Scene:
 
             while True:
                 node_idx = -1
-                if use_list == 1:
+                if use_list != 0:
                     if s >= cnt:
                         break
-                    node_idx = self.tile_list[tile_i, tile_j, s]
+                    if ti.static(with_ray_list):
+                        if use_list == 1:
+                            node_idx = self.tile_list[tile_i, tile_j, s]
+                        else:
+                            node_idx = ray_list[s]
+                    else:
+                        node_idx = self.tile_list[tile_i, tile_j, s]
                     s += 1
                 else:
                     if stack_ptr < 0:
@@ -5462,6 +5487,63 @@ class Scene:
                             stack[stack_ptr] = near
 
         return min_dist, target_id
+
+    @ti.func
+    def _no_ray_list(self):
+        """(list, count) meaning "no per-ray list": scene_sdf_ray_bvh walks
+        the BVH (or uses the tile list, if one is given)."""
+        return ti.Vector([-1] * RAY_LIST_CAP, dt=ti.i32), -1
+
+    @ti.func
+    def _collect_ray_leaves(self, ro, inv_rd, t_min: ti.f32, t_max: ti.f32):
+        """One ray-vs-BVH traversal: the leaves whose box the segment
+        [t_min, t_max] of ro + t·rd passes through (unbounded leaves always
+        count). Returns (list, count) for scene_sdf_ray_bvh; count is -1 when
+        more than RAY_LIST_CAP leaves qualify, sending that ray back to the
+        per-step BVH walk. Costs one traversal per ray instead of one per
+        march step, and no SDF evaluations."""
+        lst = ti.Vector([-1] * RAY_LIST_CAP, dt=ti.i32)
+        cnt = -1
+        # Compile-time gate: a tree this small is walked in a couple of node
+        # visits anyway, and the list only costs registers. num_bvh_nodes is
+        # the count baked at first trace; if the scene later grows past the
+        # threshold without a recompile, rays simply keep walking the BVH
+        # (cnt stays -1) — slower, never wrong.
+        if ti.static(self.num_bvh_nodes >= RAY_LIST_MIN_NODES):
+            cnt = 0
+            tol = RAY_BVH_TOL
+            stack = ti.Vector([0] * 16, dt=ti.i32)
+            sp = 0
+            stack[0] = self.root_idx[None]
+            while sp >= 0:
+                idx = stack[sp]
+                sp -= 1
+                if idx == -1:
+                    continue
+                node = self.bvh_nodes[idx]
+                crosses = 1
+                if (node.flags & BVH_FLAG_UNBOUNDED) == 0:
+                    te, tx = self._ray_box(ro, inv_rd, node.min, node.max)
+                    if te > tx or tx < t_min - tol or te > t_max + tol:
+                        crosses = 0
+                if crosses == 1:
+                    if node.obj_id != -1:
+                        if cnt < RAY_LIST_CAP:
+                            lst[cnt] = idx
+                        cnt += 1
+                    else:
+                        # Same 16-deep stack and silent-drop-on-overflow as
+                        # scene_sdf_with_id_bvh; _build_bvh_recursive keeps
+                        # every tree within it.
+                        if node.right != -1 and sp < 15:
+                            sp += 1
+                            stack[sp] = node.right
+                        if node.left != -1 and sp < 15:
+                            sp += 1
+                            stack[sp] = node.left
+        if cnt > RAY_LIST_CAP:
+            cnt = -1
+        return lst, cnt
 
     @ti.func
     def _build_tile_lists(self, cam_pos, cam_target, margin_px: ti.f32):
@@ -5571,6 +5653,7 @@ class Scene:
         t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
         d_total = ti.max(t_enter, 0.005)
         inv_rd  = self._ray_inv_dir(rd)
+        no_list, no_cnt = self._no_ray_list()
 
         hit_id      = -1
         last_obj_id = -1
@@ -5628,7 +5711,8 @@ class Scene:
                 # Ray-aware query: skips BVH boxes this ray never enters.
                 # On the resolve trip p_t sits on the hit surface, so the hit
                 # object's box contains it and the id comes back as before.
-                d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, lod_d, tile_i, tile_j)
+                d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, lod_d, tile_i, tile_j,
+                                                    no_list, no_cnt, False)
                 if resolving == 1:
                     hit_id = obj_a
                 elif d_a < d:
@@ -6236,6 +6320,9 @@ class Scene:
         result = 1.0
         t = t_min
         inv_rd = self._ray_inv_dir(rd)
+        # Shadow rays have a known segment, so the per-ray list is exact and
+        # usually holds just the one or two occluder candidates.
+        r_list, r_cnt = self._collect_ray_leaves(ro, inv_rd, t_min, t_max)
         for i in range(12):
             if t >= t_max: break
             p_shadow = ro + rd * t
@@ -6243,7 +6330,8 @@ class Scene:
             if use_grid == 1:
                 d = self.sample_sdf_grid(p_shadow)
             if has_analytic == 1 or use_grid == 0:
-                d_a, _ = self.scene_sdf_ray_bvh(p_shadow, ro, inv_rd, t, show_refs, 0.0, -1, -1)
+                d_a, _ = self.scene_sdf_ray_bvh(p_shadow, ro, inv_rd, t, show_refs, 0.0, -1, -1,
+                                               r_list, r_cnt, True)
                 d = ti.min(d, d_a)
             if d < 0.001:
                 result = 0.0
@@ -6461,9 +6549,12 @@ class Scene:
                 # frustum; reflected/refracted/scattered rays walk the BVH.
                 tile_i = -1
                 tile_j = -1
+                r_list, r_cnt = self._no_ray_list()
                 if bounce == 0:
                     tile_i = i // TILE_SIZE
                     tile_j = j // TILE_SIZE
+                else:
+                    r_list, r_cnt = self._collect_ray_leaves(ro, inv_rd, d_total, 5000.0)
 
                 hit_id = -1
                 last_obj_id = -1
@@ -6477,7 +6568,8 @@ class Scene:
                     # off via the controls panel the analytic path must run even
                     # for all-bakeable scenes, otherwise the trace never hits.
                     if has_analytic == 1 or use_grid == 0:
-                        d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, d_total, tile_i, tile_j)
+                        d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, d_total, tile_i, tile_j,
+                                                            r_list, r_cnt, True)
                         if d_a < d:
                             d = d_a
                             last_obj_id = obj_a
@@ -6539,15 +6631,18 @@ class Scene:
 
                 if mat.alpha >= 0.99:
                     for l_idx in range(self.num_lights):
-                        l_dir  = ti.Vector([0.0, 0.0, 1.0])
-                        shadow = 1.0
+                        l_dir   = ti.Vector([0.0, 0.0, 1.0])
+                        sh_tmax = 50.0
                         if self.lights[l_idx].type == 1:
-                            l_dir  = self.lights[l_idx].pos.normalized()
-                            shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, 50.0, show_refs, has_analytic, use_grid)
+                            l_dir = self.lights[l_idx].pos.normalized()
                         else:
-                            l_dir  = (self.lights[l_idx].pos - p).normalized()
-                            l_dist = (self.lights[l_idx].pos - p).norm()
-                            shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, l_dist, show_refs, has_analytic, use_grid)
+                            l_dir   = (self.lights[l_idx].pos - p).normalized()
+                            sh_tmax = (self.lights[l_idx].pos - p).norm()
+                        # One call site for both light types: Taichi inlines
+                        # every @ti.func call, and the shadow march carries a
+                        # full BVH query + object-SDF dispatch, so two textual
+                        # calls compiled all of that twice (same fix as #61/#81).
+                        shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, sh_tmax, show_refs, has_analytic, use_grid)
                         n_dot_l  = ti.max(n.dot(l_dir), 0.0)
                         radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
                         if self.lights[l_idx].type == 0:
