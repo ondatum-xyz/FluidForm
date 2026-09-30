@@ -200,7 +200,15 @@ def test_background_pixels_match_bg_color():
     BG = (0.3, 0.1, 0.6)
     # Sphere very small — only hits a few central pixels
     sphere = Sphere(radius=0.5, center=[0, 0, 0], **_mat_kwargs())
-    scene  = _make_scene([sphere], bg=BG)
+    # Isolate the pass-through: by default a miss shows a horizon->zenith
+    # gradient towards the theme's sky colour (use_gradient) with the
+    # skylight colour added on top (skylight_enabled), so it is *meant* to
+    # differ from the flat background colour. Both features postdate this
+    # test, which had been timing out before reaching this check, so the
+    # mismatch went unnoticed (identical MAE=0.22 on origin/main).
+    scene  = Scene(name="test_shading", res=RES, objects=[sphere],
+                   background_color=list(BG), use_gradient=False, headless=True)
+    scene.skylight_enabled[None] = 0
     pixels = _render(scene, cam_pos=(0, 0, -50))
 
     vis_id_arr = scene.vis_id.to_numpy()
