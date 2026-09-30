@@ -1,0 +1,283 @@
+#!/usr/bin/env python3
+"""
+test_heat_exchanger_geometry.py — main.py's gyroid heat exchanger geometry
+==========================================================================
+Samples the four analytic parts built by `main.build_heat_exchanger_objects()`
+(hot fluid, cold fluid, housing, gyroid wall) in a small Taichi kernel and
+checks the properties the design depends on. Built uncut (cutaway=False),
+the way it prints.
+
+H1  Along each cold port's axis, from the pipe end down to the plenum's
+    equator, the cold fluid is continuous (no gap at the mouth) and never
+    meets the hot fluid, the wall or the housing's solid
+H2  The same holds along lines near each cold bore's wall, above the mouth
+H3  Along each hot port's axis, the hot fluid is continuous and clear of
+    the cold fluid and the housing
+H4  Hot and cold fluid never overlap, and neither overlaps the wall or the
+    housing (random sampling, denser round the ports)
+H5  Each cold port's distributor ring is fully cold all round its plenum
+H6  Each bolt hole passes cleanly through the flange, with a solid lug
+    round it and a clear washer seat and bolt column above it
+H7  The flange underside is flat on the print bed (Y = 0), nothing below
+H8  Every part's SDF stays inside the bounds it reports (else the BVH
+    culls it)
+H9  Hot and cold circuits each connect port to port, and the hot stream's
+    narrowest cross-section through the core is close to its port's
+    (needs scipy; skipped without it)
+
+Run:
+    python Tests/run_tests.py heat_exchanger
+    python Tests/test_heat_exchanger_geometry.py
+"""
+
+import math
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import taichi as ti
+ti.init(arch=ti.cpu, offline_cache=False)
+
+import numpy as np
+
+import main as hx
+
+PASS = "\033[32mPASS\033[0m"
+FAIL = "\033[31mFAIL\033[0m"
+_failures: list[str] = []
+
+
+def _assert(cond: bool, name: str, detail: str = "") -> None:
+    if cond:
+        print(f"  {PASS}  {name}")
+    else:
+        msg = f"{name}" + (f": {detail}" if detail else "")
+        print(f"  {FAIL}  {msg}")
+        _failures.append(msg)
+
+
+# ---------------------------------------------------------------------------
+# Fixture: the part, and a kernel that evaluates every SDF at once.
+# ---------------------------------------------------------------------------
+
+_HOT, _COLD, _HOUSING, _WALL = 0, 1, 2, 3
+OBJS = hx.build_heat_exchanger_objects(cutaway=False)
+HOT, COLD, HOUSING, WALL = OBJS
+P = HOT  # every part carries the same dimensions
+
+
+@ti.kernel
+def _eval(pts: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
+          out: ti.types.ndarray(dtype=ti.f32, ndim=2)):
+    for i in range(pts.shape[0]):
+        p = pts[i]
+        out[i, 0] = HOT.SDF(p)
+        out[i, 1] = COLD.SDF(p)
+        out[i, 2] = HOUSING.SDF(p)
+        out[i, 3] = WALL.SDF(p)
+
+
+def sample(local) -> np.ndarray:
+    """SDFs (hot, cold, housing, wall) at points given in the part's local
+    frame (origin at the core centre)."""
+    local = np.asarray(local, np.float32).reshape(-1, 3)
+    world = local + np.array([0.0, P.y0, 0.0], np.float32)
+    out = np.zeros((len(world), 4), np.float32)
+    _eval(world, out)
+    return out
+
+
+def _line(a, b, n):
+    t = np.linspace(0.0, 1.0, n)[:, None]
+    return np.asarray(a) * (1 - t) + np.asarray(b) * t
+
+
+# ---------------------------------------------------------------------------
+# Ports
+# ---------------------------------------------------------------------------
+
+def test_h1_cold_axis_continuous():
+    for sx in (1, -1):
+        pts = _line((sx * P.xp, P.cold_pipe_end - 0.5, P.cold_z), (sx * P.xp, 0.0, P.cold_z), 2000)
+        o = sample(pts)
+        _assert(o[:, _COLD].max() < 0, f"cold axis x={sx * P.xp:+.0f}: cold fluid continuous",
+                f"max cold SDF {o[:, _COLD].max():.4f}")
+        clear = min(o[:, _HOT].min(), o[:, _HOUSING].min(), o[:, _WALL].min())
+        _assert(clear > 0, f"cold axis x={sx * P.xp:+.0f}: clear of hot / housing / wall",
+                f"min other SDF {clear:.4f}")
+
+
+def test_h2_cold_bore_wall_lines():
+    bad = []
+    for sx in (1, -1):
+        for ang in np.linspace(0, 2 * np.pi, 16, endpoint=False):
+            dx, dz = 0.9 * P.cold_r * math.cos(ang), 0.9 * P.cold_r * math.sin(ang)
+            pts = _line((sx * P.xp + dx, P.cold_pipe_end - 0.5, P.cold_z + dz),
+                        (sx * P.xp + dx, P.cold_mouth_y, P.cold_z + dz), 400)
+            o = sample(pts)
+            if o[:, _COLD].max() >= 0 or o[:, _HOUSING].min() <= 0 or o[:, _HOT].min() <= 0:
+                bad.append(f"x{sx:+d} ang {ang:.2f}")
+    _assert(not bad, "cold bores: lines near the bore wall stay cold, clear of housing / hot",
+            ", ".join(bad))
+
+
+def test_h3_hot_axis_continuous():
+    for sx in (1, -1):
+        pts = _line((sx * (P.hot_pipe_end - 0.5), 0, 0), (sx * (P.half_len - 3.0), 0, 0), 800)
+        o = sample(pts)
+        _assert(o[:, _HOT].max() < 0, f"hot axis {sx:+d}: hot fluid continuous",
+                f"max hot SDF {o[:, _HOT].max():.4f}")
+        clear = min(o[:, _COLD].min(), o[:, _HOUSING].min())
+        _assert(clear > 0, f"hot axis {sx:+d}: clear of cold / housing", f"min {clear:.4f}")
+
+
+# ---------------------------------------------------------------------------
+# Partition
+# ---------------------------------------------------------------------------
+
+def test_h4_no_overlaps():
+    rng = np.random.default_rng(0)
+    lo = np.array([-P.hot_pipe_end, P.base_top - P.flange_t, -40.0])
+    hi = np.array([P.hot_pipe_end, P.cold_pipe_end, 40.0])
+    batches = [rng.uniform(lo, hi, (400_000, 3)) for _ in range(3)]
+    for sx in (1, -1):
+        batches.append(np.array([sx * P.xp, 8.0, 0.7 * P.cold_z]) + rng.uniform(-16, 16, (400_000, 3)))
+        batches.append(np.array([sx * P.half_len, 0.0, 0.0]) + rng.uniform(-14, 14, (300_000, 3)))
+    counts = dict(hot_cold=0, hot_wall=0, cold_wall=0, fluid_housing=0)
+    for pts in batches:
+        o = sample(pts)
+        neg = o < 0
+        counts["hot_cold"] += int((neg[:, _HOT] & neg[:, _COLD]).sum())
+        counts["hot_wall"] += int((neg[:, _HOT] & neg[:, _WALL]).sum())
+        counts["cold_wall"] += int((neg[:, _COLD] & neg[:, _WALL]).sum())
+        counts["fluid_housing"] += int(((neg[:, _HOT] | neg[:, _COLD] | neg[:, _WALL])
+                                        & neg[:, _HOUSING]).sum())
+    for k, v in counts.items():
+        _assert(v == 0, f"no {k.replace('_', '/')} overlap", f"{v} samples")
+
+
+def test_h5_distributor_ring_all_round():
+    ang = np.linspace(0, 2 * np.pi, 720, endpoint=False)
+    for sx in (1, -1):
+        # (Not right at the housing: the fluid rounds off within edge_round of it.)
+        for rho in (P.ring_rho - 2.0, P.ring_rho):
+            pts = np.stack([np.full_like(ang, sx * P.xp), rho * np.sin(ang), rho * np.cos(ang)], 1)
+            o = sample(pts)
+            _assert(o[:, _COLD].max() < 0,
+                    f"plenum x={sx * P.xp:+.0f}: ring at rho={rho:.1f} is cold all round",
+                    f"cold on {np.mean(o[:, _COLD] < 0) * 100:.0f}% of the circumference")
+
+
+# ---------------------------------------------------------------------------
+# Mounting base
+# ---------------------------------------------------------------------------
+
+def test_h6_bolt_holes():
+    for sx in (1, -1):
+        for sz in (1, -1):
+            cx, cz = sx * P.bolt_x, sz * P.bolt_z
+            tag = f"bolt hole ({cx:+.1f}, {cz:+.1f})"
+            axis = _line((cx, P.base_top - P.flange_t - 1.0, cz), (cx, P.base_top + 60.0, cz), 400)
+            _assert(sample(axis).min() > 0, f"{tag}: clear through flange and above")
+            ring = [(cx + (P.bolt_r + 0.6) * math.cos(a), P.base_top - 0.5 * P.flange_t,
+                     cz + (P.bolt_r + 0.6) * math.sin(a)) for a in np.linspace(0, 2 * np.pi, 24)]
+            _assert(sample(ring)[:, _HOUSING].max() < 0, f"{tag}: solid lug round the hole")
+            # Washer seat (Ø = 2 × hole) and the column above it, for the
+            # bolt head and a tool.
+            seat = [(cx + r * math.cos(a), P.base_top + y, cz + r * math.sin(a))
+                    for r in np.linspace(0, 2 * P.bolt_r, 6)
+                    for a in np.linspace(0, 2 * np.pi, 24)
+                    for y in (0.3, 5.0, 15.0, 40.0, 60.0)]
+            _assert(sample(seat).min() > 0, f"{tag}: washer seat and bolt column clear")
+
+
+def test_h7_flat_on_bed():
+    bed = P.base_top - P.flange_t  # local y of the print bed
+    _assert(abs(bed + P.y0) < 1e-4, "flange underside is at world Y = 0",
+            f"bed at world Y = {bed + P.y0:.4f}")
+    g = np.stack(np.meshgrid(np.linspace(-80, 80, 321), np.linspace(-45, 45, 181)), -1).reshape(-1, 2)
+    on = sample(np.stack([g[:, 0], np.full(len(g), bed + 0.05), g[:, 1]], 1))[:, _HOUSING] < 0
+    below = sample(np.stack([g[:, 0], np.full(len(g), bed - 0.05), g[:, 1]], 1)).min()
+    _assert(on.sum() > 1000, "flange has a contact patch on the bed", f"{on.sum()} cells")
+    _assert(below > 0, "nothing below the bed", f"min SDF {below:.4f}")
+    # Flat: wherever the flange sits, the housing's SDF at the bed plane
+    # is ~0 (surface), never positive (a gap) or deep (a step).
+    at = sample(np.stack([g[on, 0], np.full(int(on.sum()), bed), g[on, 1]], 1))[:, _HOUSING]
+    _assert(np.abs(at).max() < 0.06, "flange underside is one flat plane",
+            f"max |SDF| on the bed plane {np.abs(at).max():.4f}")
+
+
+# ---------------------------------------------------------------------------
+# Bounds and connectivity
+# ---------------------------------------------------------------------------
+
+def test_h8_parts_inside_their_bounds():
+    rng = np.random.default_rng(1)
+    pts = rng.uniform([-110, -50, -60], [110, 90, 60], (1_500_000, 3)).astype(np.float32)
+    o = sample(pts)
+    for k, obj in enumerate(OBJS):
+        outside = np.any((pts < np.array(obj.bounds_min)) | (pts > np.array(obj.bounds_max)), 1)
+        n = int((outside & (o[:, k] < 0)).sum())
+        _assert(n == 0, f"{obj.name}: inside its reported bounds", f"{n} solid samples outside")
+
+
+def test_h9_circuits_connected():
+    try:
+        from scipy import ndimage
+    except ImportError:
+        print("  SKIP  circuit connectivity (scipy not installed)")
+        return
+    st = 0.5
+    xs = np.arange(-P.hot_pipe_end + 1, P.hot_pipe_end - 1, st)
+    ys = np.arange(-27, P.cold_pipe_end - 1, st)
+    zs = np.arange(-27, 27, st)
+    X, Y, Z = np.meshgrid(xs, ys, zs, indexing="ij")
+    o = sample(np.stack([X.ravel(), Y.ravel(), Z.ravel()], 1))
+    iy0, iz0 = np.argmin(abs(ys)), np.argmin(abs(zs))
+
+    lab, _ = ndimage.label((o[:, _HOT] < 0).reshape(X.shape))
+    a, b = lab[1, iy0, iz0], lab[-2, iy0, iz0]
+    _assert(a > 0 and a == b, "hot circuit connects inlet to outlet")
+    area = (lab == a).sum(axis=(1, 2)) * st * st
+    throat = area[abs(xs) < P.half_len].min()
+    port = math.pi * (0.98 * P.hot_r) ** 2
+    _assert(throat > 0.75 * port, "hot stream's narrowest core cross-section ≥ 75% of its port's",
+            f"{throat:.0f} mm² vs port {port:.0f} mm²")
+
+    lab, _ = ndimage.label((o[:, _COLD] < 0).reshape(X.shape))
+    iy = np.argmin(abs(ys - (P.cold_pipe_end - 2)))
+    iz = np.argmin(abs(zs - P.cold_z))
+    a = lab[np.argmin(abs(xs - P.xp)), iy, iz]
+    b = lab[np.argmin(abs(xs + P.xp)), iy, iz]
+    _assert(a > 0 and a == b, "cold circuit connects inlet to outlet")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Entry point
+# ─────────────────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    print("=" * 60)
+    print("Gyroid heat exchanger geometry tests")
+    print("=" * 60)
+
+    test_h1_cold_axis_continuous()
+    test_h2_cold_bore_wall_lines()
+    test_h3_hot_axis_continuous()
+    test_h4_no_overlaps()
+    test_h5_distributor_ring_all_round()
+    test_h6_bolt_holes()
+    test_h7_flat_on_bed()
+    test_h8_parts_inside_their_bounds()
+    test_h9_circuits_connected()
+
+    print()
+    if _failures:
+        print(f"FAILED  {len(_failures)} test(s):")
+        for f in _failures:
+            print(f"  - {f}")
+        sys.exit(1)
+    else:
+        print("All heat exchanger geometry tests passed.")
+        sys.exit(0)

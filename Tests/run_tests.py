@@ -355,6 +355,12 @@ SUITES: list[dict] = [
         "desc":    "Issue #90 regression: PointCloud BVH leaf AABB no longer double-counts center (load_from_numpy + add_points paths)",
         "timeout": 60,
     },
+    {
+        "name":    "heat_exchanger_geometry",
+        "file":    "test_heat_exchanger_geometry.py",
+        "desc":    "main.py gyroid heat exchanger: port continuity, hot/cold/wall/housing partition, distributor rings, bolt holes, flat bed, bounds, circuit connectivity",
+        "timeout": 600,
+    },
 ]
 
 # ---------------------------------------------------------------------------

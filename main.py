@@ -11,18 +11,32 @@ manufactured heat exchangers.
                             the right, through the `field < -t` labyrinth.
     * Cold circuit (blue) — enters through a tangential port on top of the
                             right-hand plenum and leaves through a tangential
-                            port under the left-hand plenum. It uses the
+                            port on top of the left-hand plenum. It uses the
                             `field > +t` labyrinth and runs against the hot
-                            stream: counterflow. The tangential entry swirls
-                            the cold stream around the plenum, so it spreads
-                            around the circumference.
+                            stream: counterflow. Each tangential port drops
+                            into an open distributor ring (a volute) around
+                            its plenum's circumference, so the cold stream
+                            swirls round and feeds cold channels all the way
+                            round the plenum, not just those under the port.
     * Wall (copper glass) — the `|field| <= t` membrane between them: the
                             printed heat-transfer surface.
-    * Housing (green)     — a watertight waisted-barrel shell with swollen
-                            end plenums, hot-port collars and cold-port
-                            bosses. By default it's cut in half lengthways so
-                            the core shows through. The cut is a closed solid
-                            face, not an open rim.
+    * Housing (copper)    — a watertight waisted-barrel shell with swollen
+                            end plenums and port fittings (a boss ending in
+                            a chamfered hex nut). Underneath, it's a
+                            printable cradle: the barrel, domes and hot-port
+                            collars have teardrop undersides whose 50° keels
+                            widen into saddle feet under the plenums and run
+                            down, via a thin rib, to a flat bolt-down base
+                            flange that sits on the print bed. By default
+                            it's cut in half lengthways so the core shows
+                            through. The cut is a closed solid face, not an
+                            open rim.
+
+The part prints the way it stands: base flange on the bed, both cold ports
+pointing up. Every exterior surface is at least `self_supporting_deg + 5°`
+from horizontal. The only downward-facing flats are short internal bridges:
+the hot bores' truncated teardrop roofs, the distributor rings' ceilings,
+and the gyroid's own channel ceilings, where the wall caps a channel.
 
 One scalar field drives all three core parts. Because the hot, cold and
 wall domains are thresholds of the same field, they always tile the core
@@ -30,14 +44,17 @@ exactly, whatever the field does, so the two fluids can never mix:
 
     field = mix(gyroid(cell_size), gyroid(2 * cell_size), grade) + ownership
 
-* grade — 0 in the bulk of the core, easing to 1 around each cold port.
-  There the lattice doubles its cell size, a sparser, lower-resistance zone
-  that spreads the incoming cold stream across the core's cross-section
-  before it reaches the fine heat-transfer cells.
+* grade — 0 in the bulk of the core, easing to 1 around each cold port's
+  distributor ring. There the lattice doubles its cell size, a sparser,
+  lower-resistance zone that spreads the incoming cold stream across the
+  plenum's cross-section before it reaches the fine heat-transfer cells.
 * ownership — a smooth bias that pushes the field fully positive (cold)
-  around each cold port mouth and fully negative (hot) around each hot port
-  mouth. Each port therefore opens into its own fluid only. The other
-  labyrinth is capped off by the wall there, so each port works as a manifold.
+  inside each cold port's bore and distributor ring, and fully negative
+  (hot) around each hot port mouth. Each port therefore opens into its own
+  fluid only. The other labyrinth is capped off by the wall there, so each
+  port works as a manifold. The ports' bores are joined to the core with
+  smooth fillets, sized from the port radius, so they merge into it without
+  a seam.
 
 The core, wall and housing are small `direct_sdf` primitives defined here.
 They are evaluated analytically (no baked grid) and don't need the scene's
@@ -94,11 +111,17 @@ def _glass(color, ior, metallic=0.0) -> Material:
 # fraction of the core half-length. The cold ports sit over them.
 _PLENUM_U = 0.62
 
+# Printed slopes are designed this much steeper than the build volume's
+# self-supporting angle, so none of them sits right on the threshold.
+_OVERHANG_MARGIN_DEG = 5.0
+_COS30 = 0.8660254
+
 
 @dataclass(frozen=True)
 class _Spec:
-    """Every derived dimension, in local coordinates (flow axis = local X,
-    origin at the core centre). World position = local + (0, y0, 0)."""
+    """Every derived dimension, in mm, in local coordinates (flow axis =
+    local X, +Y = up = the build direction, origin at the core centre).
+    World position = local + (0, y0, 0)."""
 
     half_len: float     # core half-length (plenum dome tip to tip)
     plenum_r: float     # core inner radius at the plenums
@@ -107,12 +130,40 @@ class _Spec:
     cold_r: float       # cold port bore radius
     wall: float         # housing wall thickness
     xp: float           # |x| of the plenums / cold ports
-    collar_end: float   # |x| where the housing's hot-port collars end
+    # Printed overhangs: every downward-facing exterior slope is at least
+    # `print_angle` from horizontal (radians).
+    print_angle: float
+    # Port fittings: a boss of `fit_wall` round each bore, then a hex nut
+    # whose faces are chamfered down to the boss, then a short spigot.
+    fit_wall: float
+    spigot: float
+    hot_nut_apothem: float
+    hot_nut_half: float
+    hot_nut_mid: float  # |x| of the hot nut's middle
+    hot_chamfer: float  # hot nut chamfer slope: radius gained per mm axially
+    collar_end: float   # |x| where the hot-port fittings (spigot) end
     hot_pipe_end: float  # |x| where the hot fluid pipes end
+    hot_roof: float     # y of the flat top of the hot bores' teardrop roof
+    cold_nut_apothem: float
+    cold_nut_half: float
+    cold_nut_mid: float  # y of the cold nut's middle
+    cold_chamfer: float  # cold nut chamfer slope: radius gained per mm axially
     cold_z: float       # z offset of the tangential cold ports
-    cold_mouth_y: float  # |y| where a cold port's axis meets the core wall
-    boss_top: float     # |y| where the housing's cold-port bosses end
-    cold_pipe_end: float  # |y| where the cold fluid pipes end
+    cold_mouth_y: float  # y where a cold port's axis meets the core wall
+    boss_end: float     # y where the cold-port fittings (spigot) end
+    flare_y: float      # y of the apex of the cone that props each cold boss
+    cold_pipe_end: float  # y where the cold fluid pipes end
+    # Mounting base: an H-shaped flange (a spine under the part, a bolt bar
+    # under each plenum) whose top face is `base_top` and whose underside
+    # is the print bed.
+    base_top: float
+    flange_t: float
+    spine_half: float   # spine half-width in z (it runs |x| <= collar_end)
+    rib_half: float     # keel rib half-width in z
+    bolt_x: float       # |x| of the bolt holes
+    bolt_z: float       # |z| of the bolt holes
+    bolt_r: float       # bolt clearance-hole radius
+    lug_r: float        # radius of the flat lug round each hole
     period: float       # fine gyroid period (bulk of the core)
     level: float        # wall half-thickness, in gyroid level-set units
     edge_round: float   # fluid channel edge rounding at the core surface (mm)
@@ -120,37 +171,97 @@ class _Spec:
 
     @property
     def y0(self) -> float:
-        # Stand the part on the bottom cold pipe's end, on the print bed.
-        return self.cold_pipe_end
+        # Stand the part on the underside of its base flange, on the print bed.
+        return self.flange_t - self.base_top
 
 
 def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
-          cell_size, wall_level, housing_wall, edge_round, cutaway) -> _Spec:
+          cell_size, wall_level, housing_wall, edge_round, cutaway,
+          bolt_hole_d, bolt_pitch, flange_thickness, self_supporting_deg) -> _Spec:
     half_len = length / 2.0
     plenum_r = diameter / 2.0
     hot_r = plenum_r * hot_port_ratio
     cold_r = plenum_r * cold_port_ratio
+    wall = housing_wall
+    xp = half_len * _PLENUM_U
+    angle = math.radians(self_supporting_deg + _OVERHANG_MARGIN_DEG)
+    steep = math.tan(angle)  # rise per unit run of a slope at `angle`
     # Tangential: the port's outer bore wall lines up with the plenum's
     # inner wall, so the incoming jet runs along the circumference.
     cold_z = plenum_r - cold_r
-    # Port fittings: a thick-walled boss out of the housing ending in a hex
-    # nut, like a compression / union fitting, sized off each port's bore.
-    boss_top = plenum_r + housing_wall + cold_r * 2.8
-    collar_end = half_len + hot_r * 1.9
+
+    # Fittings: a thick-walled boss out of the housing ending in a hex nut,
+    # like a compression / union fitting, sized off each port's bore. The
+    # nut's flats stand 1.2 walls proud of the boss, and both its faces are
+    # chamfered down to the boss. The chamfer is as shallow as printing
+    # allows: on the hot nuts (axis horizontal) its underside is a cone
+    # generator, which needs radius/axial >= tan(angle); on the cold nuts
+    # (axis vertical) the underside chamfer itself is the overhang, which
+    # needs radius/axial <= 1/tan(angle). Each nut is as long as its two
+    # chamfers plus a quarter-bore band of full hex between them.
+    fit_wall = 1.6 * wall
+    spigot = fit_wall
+
+    def nut(port_r, slope):
+        boss_r = port_r + fit_wall
+        apothem = boss_r + 1.2 * wall
+        chamfer_len = (apothem / _COS30 - boss_r) / slope
+        return apothem, chamfer_len + 0.25 * port_r
+
+    hot_apothem, hot_half = nut(hot_r, steep)
+    cold_apothem, cold_half = nut(cold_r, 1.0 / steep)
+    collar_end = half_len + hot_r * 2.4
+    cold_nut_top = plenum_r + wall + cold_r * 2.8
+    boss_end = cold_nut_top + spigot
+
+    # Base: its top sits two walls under the plenums' outer skin; the
+    # barrel's teardrop keel is truncated there into a saddle foot.
+    base_top = -(plenum_r + wall + 2.0 * wall)
+    # Foot half-width at the base under the plenum (the keel's widest).
+    foot_half = (plenum_r + wall + base_top * math.cos(angle)) / math.sin(angle)
+    # Bolt holes: by default one either side of each saddle foot, with
+    # room for a washer (Ø ≈ 2 × hole) clear of the plenum overhead.
+    bolt_r = bolt_hole_d / 2.0
+    washer_r = bolt_hole_d
+    if bolt_pitch is None:
+        bolt_pitch = (2.0 * xp, 2.0 * (plenum_r + wall + washer_r + 2.0))
     return _Spec(
         half_len=half_len,
         plenum_r=plenum_r,
         waist_r=plenum_r * waist_ratio,
         hot_r=hot_r,
         cold_r=cold_r,
-        wall=housing_wall,
-        xp=half_len * _PLENUM_U,
+        wall=wall,
+        xp=xp,
+        print_angle=angle,
+        fit_wall=fit_wall,
+        spigot=spigot,
+        hot_nut_apothem=hot_apothem,
+        hot_nut_half=hot_half,
+        hot_nut_mid=collar_end - spigot - hot_half,
+        hot_chamfer=steep,
         collar_end=collar_end,
         hot_pipe_end=collar_end + hot_r * 1.8,
+        # Keep a full wall of collar over the roof's flat.
+        hot_roof=hot_r + fit_wall - wall,
+        cold_nut_apothem=cold_apothem,
+        cold_nut_half=cold_half,
+        cold_nut_mid=cold_nut_top - cold_half,
+        cold_chamfer=1.0 / steep,
         cold_z=cold_z,
         cold_mouth_y=math.sqrt(max(plenum_r ** 2 - cold_z ** 2, 0.0)),
-        boss_top=boss_top,
-        cold_pipe_end=boss_top + cold_r * 1.5,
+        boss_end=boss_end,
+        # The prop cone reaches the housing's outer skin at the equator.
+        flare_y=-(plenum_r + wall - cold_z) * steep,
+        cold_pipe_end=boss_end + cold_r * 1.5,
+        base_top=base_top,
+        flange_t=flange_thickness,
+        spine_half=foot_half + wall,
+        rib_half=wall,
+        bolt_x=bolt_pitch[0] / 2.0,
+        bolt_z=bolt_pitch[1] / 2.0,
+        bolt_r=bolt_r,
+        lug_r=washer_r + 0.5 * wall,
         period=cell_size,
         level=wall_level,
         edge_round=edge_round,
@@ -177,10 +288,47 @@ def _smooth_max(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
 
 
 @ti.func
+def _smooth_min(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
+    """Polynomial smooth min: a union filleted over ~k. It's never more than
+    min(a, b), so it only ever adds material near the joint."""
+    h = ti.max(k - ti.abs(a - b), 0.0) / k
+    return ti.min(a, b) - h * h * k * 0.25
+
+
+@ti.func
+def _teardrop_r(y: ti.f32, z: ti.f32, c: ti.f32, s: ti.f32) -> ti.f32:
+    """Teardrop "radius" in a (y, z) cross-section: plain distance from the
+    axis above, but below the tangent points at angle `acos(c)` off the
+    bottom (c, s = cos, sin of it) it's the distance along the tangent
+    lines' normal. `_teardrop_r <= R` is a disc of radius R with a V keel of
+    faces at that angle from horizontal hanging under it, apex R / c below
+    the axis. Lipschitz 1, like a radius. Pass -y for a pointed roof."""
+    r = ti.Vector([y, z]).norm()
+    t = r
+    if -y > r * c:
+        t = ti.abs(z) * s - y * c
+    return t
+
+
+@ti.func
+def _capped_cylinder(d_radial: ti.f32, d_axial: ti.f32) -> ti.f32:
+    """Exact SDF of a finite cylinder from its two slab distances."""
+    return (ti.min(ti.max(d_radial, d_axial), 0.0)
+            + ti.Vector([ti.max(d_radial, 0.0), ti.max(d_axial, 0.0)]).norm())
+
+
+@ti.func
+def _slab(x: ti.f32, lo: ti.f32, hi: ti.f32) -> ti.f32:
+    """Signed distance to the slab lo <= x <= hi."""
+    return ti.abs(x - 0.5 * (lo + hi)) - 0.5 * (hi - lo)
+
+
+@ti.func
 def _hex_prism(u: ti.f32, v: ti.f32, axial: ti.f32, apothem: ti.f32, half_len: ti.f32) -> ti.f32:
     """SDF of a hexagonal prism (a nut) from its cross-section coordinates
     (u, v), its axial offset from the prism's middle, its apothem (half the
-    width across flats) and half its length."""
+    width across flats) and half its length. The flats face ±v; corners
+    point along ±u."""
     k = ti.Vector([-0.8660254, 0.5, 0.57735])
     c = ti.abs(ti.Vector([u, v]))
     c -= 2.0 * ti.min(k.x * c.x + k.y * c.y, 0.0) * ti.Vector([k.x, k.y])
@@ -190,10 +338,14 @@ def _hex_prism(u: ti.f32, v: ti.f32, axial: ti.f32, apothem: ti.f32, half_len: t
 
 
 @ti.func
-def _capped_cylinder(d_radial: ti.f32, d_axial: ti.f32) -> ti.f32:
-    """Exact SDF of a finite cylinder from its two slab distances."""
-    return (ti.min(ti.max(d_radial, d_axial), 0.0)
-            + ti.Vector([ti.max(d_radial, 0.0), ti.max(d_axial, 0.0)]).norm())
+def _chamfered_nut(u: ti.f32, v: ti.f32, axial: ti.f32, apothem: ti.f32, half_len: ti.f32,
+                   boss_r: ti.f32, slope: ti.f32) -> ti.f32:
+    """A `_hex_prism` nut with both faces chamfered down to its boss: a
+    double cone, radius `boss_r` at each face growing by `slope` per unit
+    inward, trims its flats and corners."""
+    r = ti.Vector([u, v]).norm()
+    cone = (r - boss_r - (half_len - ti.abs(axial)) * slope) / ti.sqrt(1.0 + slope * slope)
+    return ti.max(_hex_prism(u, v, axial, apothem, half_len), cone)
 
 
 @ti.data_oriented
@@ -212,6 +364,7 @@ class HeatExchangerPart(GeometryObject):
         super().__init__(**kwargs)
         s = spec
         self.part = part
+        self.y0 = s.y0
         self.center = ti.Vector([0.0, s.y0, 0.0])
 
         # Geometry constants, copied flat for the @ti.func bodies.
@@ -219,15 +372,33 @@ class HeatExchangerPart(GeometryObject):
         self.hot_r, self.cold_r, self.wall = s.hot_r, s.cold_r, s.wall
         self.xp, self.collar_end, self.hot_pipe_end = s.xp, s.collar_end, s.hot_pipe_end
         self.cold_z, self.cold_mouth_y = s.cold_z, s.cold_mouth_y
-        self.boss_top, self.cold_pipe_end = s.boss_top, s.cold_pipe_end
+        self.boss_end, self.cold_pipe_end = s.boss_end, s.cold_pipe_end
         self.level, self.cutaway = s.level, 1 if s.cutaway else 0
-        # Fittings: boss wall and hex-nut size per port.
-        self.fit_wall = 1.6 * s.wall
-        self.hot_nut_apothem = s.hot_r + self.fit_wall + 1.2 * s.wall
-        self.hot_nut_half = 0.45 * s.hot_r
-        self.cold_nut_apothem = s.cold_r + self.fit_wall + 1.2 * s.wall
-        self.cold_nut_half = 0.55 * s.cold_r
         self.edge_round = max(s.edge_round, 1e-3)
+        # Fittings.
+        self.hot_boss_r, self.cold_boss_r = s.hot_r + s.fit_wall, s.cold_r + s.fit_wall
+        self.hot_nut_apothem, self.hot_nut_half = s.hot_nut_apothem, s.hot_nut_half
+        self.hot_nut_mid, self.hot_chamfer = s.hot_nut_mid, s.hot_chamfer
+        self.cold_nut_apothem, self.cold_nut_half = s.cold_nut_apothem, s.cold_nut_half
+        self.cold_nut_mid, self.cold_chamfer = s.cold_nut_mid, s.cold_chamfer
+        self.hot_roof, self.flare_y = s.hot_roof, s.flare_y
+        # Printed overhang angle: its cos / sin for the teardrop keels, and
+        # 1/tan for the cold bosses' prop cones.
+        self.keel_c, self.keel_s = math.cos(s.print_angle), math.sin(s.print_angle)
+        self.flare_k = 1.0 / math.tan(s.print_angle)
+        # Base flange.
+        self.base_top, self.flange_t = s.base_top, s.flange_t
+        self.spine_half, self.rib_half = s.spine_half, s.rib_half
+        self.bolt_x, self.bolt_z, self.bolt_r, self.lug_r = s.bolt_x, s.bolt_z, s.bolt_r, s.lug_r
+        # The rib's end: its underside leaves the flange at `foot_end` and
+        # rises at the print angle to the hot collar's keel apex (hot_boss_r
+        # / cos below the axis) at the fitting's end.
+        self.rib_rise = math.tan(s.print_angle)
+        self.foot_end = s.collar_end + (s.base_top + self.hot_boss_r / self.keel_c) / self.rib_rise
+
+        # Mouth fillets: each port's bore blends into the core over a
+        # fraction of its radius.
+        self.cold_blend, self.hot_blend = 0.4 * s.cold_r, 0.4 * s.hot_r
 
         # Core envelope: sin² ramp from the waist out to the plenums, then
         # an elliptical dome from the plenum down onto the hot port.
@@ -236,48 +407,58 @@ class HeatExchangerPart(GeometryObject):
         slope = (s.plenum_r - s.waist_r) * math.pi / (2.0 * s.xp)
         self.mid_lipschitz = 1.0 / math.sqrt(1.0 + slope * slope)
 
+        # Cold ownership. The full-cold zone is each cold port's bore, down
+        # to the equator, plus a distributor ring round the plenum it drops
+        # into tangentially: a torus hugging the plenum wall, reaching a
+        # little past it. Its tube is slim (a short bridge across the ring's
+        # ceiling when printed), so the hot stream still has about a hot
+        # port's worth of cross-section to pass through the plenum.
+        self.bore_own_r = 1.35 * s.cold_r
+        self.ring_ax, self.ring_ar = 0.6 * s.cold_r, 0.6 * s.cold_r
+        self.ring_rho = s.plenum_r - 0.5 * self.ring_ar
+        self.cold_fade = 0.75 * s.cold_r
+
         # Graded gyroid: fine cells in the bulk, twice the size around the
-        # cold ports, blended over [grade_in, grade_out] from the mouth.
+        # cold ownership zones, blended over [grade_in, grade_out] from them.
         self.freq = 2.0 * math.pi / s.period
-        self.grade_in, self.grade_out = 0.45 * s.plenum_r, 1.35 * s.plenum_r
+        self.grade_in, self.grade_out = 0.25 * s.plenum_r, 0.7 * s.plenum_r
 
         # Ownership bias. BIAS > max|gyroid| (1.5) + level, so inside the
-        # inner radius the field is pinned fully to one fluid.
+        # full zones the field is pinned fully to one fluid. The hot zone
+        # holds the hot pipe's end, roof and mouth fillet included.
         self.bias = 1.6 + s.level
-        self.cold_own_in, self.cold_own_out = 1.1 * s.cold_r, 2.4 * s.cold_r
-        self.hot_own_in, self.hot_own_out = 0.9 * s.hot_r, 2.0 * s.hot_r
+        self.hot_own_in, self.hot_own_out = 1.3 * s.hot_r, 2.3 * s.hot_r
 
         # Field → distance scale: a conservative Lipschitz bound. Gyroid
         # gradient ≤ ~2·freq; each smoothstep term adds its peak slope
         # (1.5 / width) times its amplitude.
         lip = (2.0 * self.freq
                + 1.5 * 3.0 / (self.grade_out - self.grade_in)
-               + 1.5 * self.bias / (self.cold_own_out - self.cold_own_in)
+               + 1.5 * self.bias / self.cold_fade
                + 1.5 * self.bias / (self.hot_own_out - self.hot_own_in))
         self.inv_lipschitz = 1.0 / lip
 
         # Local-frame AABB for the BVH (re-offset by `center` there).
-        rx = s.hot_pipe_end if part != _HOUSING else s.collar_end
-        ry = s.cold_pipe_end if part != _HOUSING else s.boss_top
-        # The cold-port nut is the part's furthest reach in Z (its corners
-        # sit at apothem / cos 30° from the port axis).
-        rz = max(s.plenum_r + s.wall, s.hot_r + 4.0 * s.wall,
-                 s.cold_z + (self.cold_nut_apothem / 0.8660254) + 0.5)
+        core_r = s.plenum_r + s.wall
+        cold_reach = s.cold_z + s.cold_nut_apothem / _COS30 + 0.5
         if part == _HOUSING:
-            rx += 0.5
-            ry += 0.5
-        if part in (_HOT, _WALL):
-            ry = s.plenum_r + s.wall
-        self.bounds_min = (-rx, -ry, -rz)
-        self.bounds_max = (rx, ry, rz)
+            lo = (-max(s.collar_end, s.bolt_x + self.lug_r),
+                  s.base_top - s.flange_t,
+                  -max(core_r, s.hot_nut_apothem, s.bolt_z + self.lug_r, s.spine_half))
+            hi = (-lo[0], s.boss_end, max(-lo[2], cold_reach))
+            self.bounds_min = tuple(v - 0.5 for v in lo)
+            self.bounds_max = tuple(v + 0.5 for v in hi)
+        else:
+            top = s.cold_pipe_end if part == _COLD else core_r
+            self.bounds_min = (-s.hot_pipe_end, -core_r, -core_r)
+            self.bounds_max = (s.hot_pipe_end, top, max(core_r, cold_reach))
 
     # --- building blocks -------------------------------------------------
 
     @ti.func
-    def _envelope(self, q: ti.math.vec3) -> ti.f32:
-        """Signed distance (conservative) to the core's inner surface."""
-        ax = ti.abs(q.x)
-        rho = ti.Vector([q.y, q.z]).norm()
+    def _profile(self, ax: ti.f32, rho: ti.f32) -> ti.f32:
+        """Signed distance (conservative) to the core's inner surface, from
+        the axial distance |x| and a radius `rho`."""
         d = 0.0
         if ax <= self.xp:
             s = ti.sin(0.5 * ti.math.pi * ax / self.xp)
@@ -292,42 +473,104 @@ class HeatExchangerPart(GeometryObject):
         return d
 
     @ti.func
-    def _fold_cold(self, q: ti.math.vec3) -> ti.math.vec3:
-        """Map the bottom-left cold outlet onto the top-right cold inlet.
+    def _envelope(self, q: ti.math.vec3) -> ti.f32:
+        return self._profile(ti.abs(q.x), ti.Vector([q.y, q.z]).norm())
 
-        The two cold ports are point-symmetric about the core's axis in
-        (x, y), with the same tangential z offset, so one port's formulas
-        serve both.
+    @ti.func
+    def _keel_r(self, y: ti.f32, z: ti.f32) -> ti.f32:
+        """Teardrop radius with a printable keel underneath."""
+        return _teardrop_r(y, z, self.keel_c, self.keel_s)
+
+    @ti.func
+    def _fold_cold(self, q: ti.math.vec3) -> ti.math.vec3:
+        """Map the top-left cold outlet onto the top-right cold inlet.
+
+        The two cold ports are mirror images across x = 0, with the same
+        height and tangential z offset, so one port's formulas serve both.
+        The fold is |x|, so it's continuous across the mirror plane.
         """
-        f = q
-        if q.y < 0.0:
-            f = ti.Vector([-q.x, -q.y, q.z])
-        return f
+        return ti.Vector([ti.abs(q.x), q.y, q.z])
 
     @ti.func
     def _cold_port(self, q: ti.math.vec3, radius: ti.f32, y_lo: ti.f32, y_hi: ti.f32) -> ti.f32:
         f = self._fold_cold(q)
         d_r = ti.Vector([f.x - self.xp, f.z - self.cold_z]).norm() - radius
-        d_y = ti.abs(f.y - 0.5 * (y_lo + y_hi)) - 0.5 * (y_hi - y_lo)
-        return _capped_cylinder(d_r, d_y)
+        return _capped_cylinder(d_r, _slab(f.y, y_lo, y_hi))
 
     @ti.func
     def _hot_port(self, q: ti.math.vec3, radius: ti.f32, x_lo: ti.f32, x_hi: ti.f32) -> ti.f32:
         d_r = ti.Vector([q.y, q.z]).norm() - radius
-        d_x = ti.abs(ti.abs(q.x) - 0.5 * (x_lo + x_hi)) - 0.5 * (x_hi - x_lo)
-        return _capped_cylinder(d_r, d_x)
+        return _capped_cylinder(d_r, _slab(ti.abs(q.x), x_lo, x_hi))
+
+    @ti.func
+    def _hot_bore(self, q: ti.math.vec3, radius: ti.f32, roof: ti.f32, x_lo: ti.f32, x_hi: ti.f32) -> ti.f32:
+        """A hot port bore with a printable truncated-teardrop roof."""
+        d_r = ti.max(self._keel_r(-q.y, q.z) - radius, q.y - roof)
+        return _capped_cylinder(d_r, _slab(ti.abs(q.x), x_lo, x_hi))
 
     @ti.func
     def _hot_nut(self, q: ti.math.vec3) -> ti.f32:
-        mid = self.collar_end - self.hot_nut_half
-        return _hex_prism(q.y, q.z, ti.abs(q.x) - mid, self.hot_nut_apothem, self.hot_nut_half)
+        # u = y: a corner points straight down. A hex's faces either side
+        # of a corner are only 30° from horizontal, so below its two side
+        # corners the nut carries a keel of print-angle faces, which lands
+        # on the rib. The chamfer cones, steep enough to print on this
+        # horizontal axis, trim the keel's ends like the rest of the nut.
+        u, v, axial = q.y, q.z, ti.abs(q.x) - self.hot_nut_mid
+        a = self.hot_nut_apothem
+        side_y = -0.5 * a / _COS30  # height of the two lower side corners
+        keel = ti.max(ti.max(ti.abs(v) * self.keel_s - u * self.keel_c
+                             - (a * self.keel_s - side_y * self.keel_c), u - side_y),
+                      ti.abs(axial) - self.hot_nut_half)
+        nut = _chamfered_nut(u, v, axial, a, self.hot_nut_half, self.hot_boss_r, self.hot_chamfer)
+        r = ti.Vector([u, v]).norm()
+        s = self.hot_chamfer
+        cone = (r - self.hot_boss_r - (self.hot_nut_half - ti.abs(axial)) * s) / ti.sqrt(1.0 + s * s)
+        return ti.min(nut, ti.max(keel, cone))
 
     @ti.func
     def _cold_nut(self, q: ti.math.vec3) -> ti.f32:
         f = self._fold_cold(q)
-        mid = self.boss_top - self.cold_nut_half
-        return _hex_prism(f.x - self.xp, f.z - self.cold_z, f.y - mid,
-                          self.cold_nut_apothem, self.cold_nut_half)
+        return _chamfered_nut(f.x - self.xp, f.z - self.cold_z, f.y - self.cold_nut_mid,
+                              self.cold_nut_apothem, self.cold_nut_half, self.cold_boss_r,
+                              self.cold_chamfer)
+
+    @ti.func
+    def _cold_boss(self, q: ti.math.vec3) -> ti.f32:
+        """The cold port's boss, propped from below by a cone at the print
+        angle that grows out of the plenum wall: the tangential boss
+        overhangs the plenum, so a flat-bottomed one would need support."""
+        f = self._fold_cold(q)
+        r = ti.Vector([f.x - self.xp, f.z - self.cold_z]).norm()
+        cone = (r - (f.y - self.flare_y) * self.flare_k) / ti.sqrt(1.0 + self.flare_k * self.flare_k)
+        return ti.max(ti.max(r - self.cold_boss_r, cone), f.y - self.boss_end)
+
+    @ti.func
+    def _base(self, q: ti.math.vec3) -> ti.f32:
+        """The bolt-down flange and the keel rib that joins it to the part.
+
+        In plan the flange is an H: a spine under the whole part plus a bar
+        under each plenum, ending in a round lug at each bolt hole, all
+        blended together with fillets. Its underside is the print bed.
+        """
+        ax, az = ti.abs(q.x), ti.abs(q.z)
+        spine = ti.Vector([ti.max(ax - self.foot_end + self.spine_half, 0.0),
+                           az]).norm() - self.spine_half
+        bar = ti.Vector([ax - self.bolt_x, ti.max(az - self.bolt_z, 0.0)]).norm() - self.lug_r
+        plan = _smooth_min(spine, bar, self.lug_r)
+        flange = _capped_cylinder(plan, _slab(q.y, self.base_top - self.flange_t, self.base_top))
+        hole = _capped_cylinder(ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm() - self.bolt_r,
+                                _slab(q.y, self.base_top - self.flange_t - 1.0, self.base_top + 1.0))
+        flange = ti.max(flange, -hole)
+        # A rib under the keels from end to end: where a keel's apex is
+        # above the base (the waist, domes, collars and nuts) it carries it
+        # down to the flange. Its top is buried inside the part. Past
+        # `foot_end` its underside rises at the print angle to meet the hot
+        # collars' keel apex at the fitting's end.
+        rib = ti.max(ti.max(az - self.rib_half, ax - self.collar_end),
+                     _slab(q.y, self.base_top - 0.5 * self.flange_t, 0.0))
+        rib = ti.max(rib, (self.base_top + (ax - self.foot_end) * self.rib_rise - q.y)
+                     / ti.sqrt(1.0 + self.rib_rise * self.rib_rise))
+        return ti.min(flange, rib)
 
     @ti.func
     def _gyroid(self, q: ti.math.vec3, freq: ti.f32) -> ti.f32:
@@ -336,21 +579,26 @@ class HeatExchangerPart(GeometryObject):
                 + ti.sin(s.z) * ti.cos(s.x))
 
     @ti.func
+    def _cold_zone(self, q: ti.math.vec3) -> ti.f32:
+        """Conservative distance outside the full-cold ownership zones: each
+        cold bore (down to the equator) and its distributor ring."""
+        f = self._fold_cold(q)
+        rho = ti.Vector([f.y, f.z]).norm()
+        e = ti.Vector([(f.x - self.xp) / self.ring_ax, (rho - self.ring_rho) / self.ring_ar])
+        d_ring = (e.norm() - 1.0) * ti.min(self.ring_ax, self.ring_ar)
+        d_bore = ti.Vector([f.x - self.xp, ti.max(-f.y, 0.0), f.z - self.cold_z]).norm() - self.bore_own_r
+        return ti.max(ti.min(d_ring, d_bore), 0.0)
+
+    @ti.func
     def _field(self, q: ti.math.vec3) -> ti.f32:
         """The partition field: < -level hot, > +level cold, else wall."""
-        # Distance to the nearer cold mouth, measured to both explicitly.
-        # (Not via _fold_cold: that flips x as well as y, so it's
-        # discontinuous across y = 0, which is harmless for the port
-        # cylinders far from that plane but would tear the field there.)
-        d_cold = ti.min(
-            (q - ti.Vector([self.xp, self.cold_mouth_y, self.cold_z])).norm(),
-            (q - ti.Vector([-self.xp, -self.cold_mouth_y, self.cold_z])).norm())
+        d_cold = self._cold_zone(q)
         d_hot = (ti.Vector([ti.abs(q.x), q.y, q.z])
                  - ti.Vector([self.half_len, 0.0, 0.0])).norm()
 
         grade = 1.0 - _smoothstep(self.grade_in, self.grade_out, d_cold)
         val = ti.math.mix(self._gyroid(q, self.freq), self._gyroid(q, 0.5 * self.freq), grade)
-        val += self.bias * (1.0 - _smoothstep(self.cold_own_in, self.cold_own_out, d_cold))
+        val += self.bias * (1.0 - _smoothstep(0.0, self.cold_fade, d_cold))
         val -= self.bias * (1.0 - _smoothstep(self.hot_own_in, self.hot_own_out, d_hot))
         return val
 
@@ -362,18 +610,24 @@ class HeatExchangerPart(GeometryObject):
         env = self._envelope(q)
         d = 0.0
         if ti.static(self.part == _HOUSING):
-            cavity = ti.min(env, ti.min(
-                self._hot_port(q, self.hot_r, 0.0, self.collar_end + 1.0),
-                self._cold_port(q, self.cold_r, self.cold_mouth_y - self.cold_r,
-                                self.boss_top + 1.0)))
-            fittings = ti.min(
-                ti.min(self._hot_port(q, self.hot_r + self.fit_wall, 0.0, self.collar_end),
-                       self._hot_nut(q)),
-                ti.min(self._cold_port(q, self.cold_r + self.fit_wall,
-                                       self.cold_mouth_y - self.cold_r - self.fit_wall,
-                                       self.boss_top),
-                       self._cold_nut(q)))
-            solid = ti.min(env - self.wall, fittings)
+            # The core plus both ports' bores, each filleted into it. The
+            # cold bores run down to the equator, where their outer wall
+            # meets the plenum wall tangentially.
+            cavity = _smooth_min(
+                _smooth_min(env, self._cold_port(q, self.cold_r, 0.0, self.boss_end + 1.0),
+                            self.cold_blend),
+                self._hot_bore(q, self.hot_r, self.hot_roof, 0.0, self.collar_end + 1.0),
+                self.hot_blend)
+            # Barrel, domes and hot collars all get a teardrop keel; the
+            # barrel's is cut off at the base, where it forms the saddle
+            # feet under the plenums.
+            ax = ti.abs(q.x)
+            keel = self._keel_r(q.y, q.z)
+            body = ti.max(self._profile(ax, keel) - self.wall, self.base_top - q.y)
+            collar = _capped_cylinder(keel - self.hot_boss_r, _slab(ax, 0.0, self.collar_end))
+            fittings = ti.min(ti.min(collar, self._hot_nut(q)),
+                              ti.min(self._cold_boss(q), self._cold_nut(q)))
+            solid = ti.min(ti.min(body, fittings), self._base(q))
             d = ti.max(solid, -cavity)
             if ti.static(self.cutaway):
                 # Keep the -Z half (away from the camera). The tangential
@@ -381,8 +635,9 @@ class HeatExchangerPart(GeometryObject):
                 # are instead sectioned through their own axis: inside a
                 # column around each one, keep z < cold_z.
                 column = self._cold_port(
-                    q, self.cold_nut_apothem / 0.8660254 + 1.0,
-                    self.cold_mouth_y - self.cold_r - self.fit_wall - 1.0, self.boss_top + 1.0)
+                    q, self.cold_nut_apothem / _COS30 + 1.0,
+                    self.cold_mouth_y - self.cold_boss_r - 1.0,
+                    self.boss_end + 1.0)
                 keep = ti.min(q.z, ti.max(q.z - self.cold_z, column))
                 d = ti.max(d, keep)
         else:
@@ -395,12 +650,17 @@ class HeatExchangerPart(GeometryObject):
             env_f = env + 0.02
             if ti.static(self.part == _HOT):
                 d = _smooth_max((v + self.level) * self.inv_lipschitz, env_f, self.edge_round)
-                d = ti.min(d, self._hot_port(q, self.hot_r * 0.98,
-                                             self.half_len - self.hot_r, self.hot_pipe_end))
+                # A round pipe from the dome's end face (within the hot
+                # ownership zone) out through the fitting. It sits in the
+                # bore's round part; the bore's teardrop roof above it is
+                # only there for printing.
+                pipe = self._hot_port(q, self.hot_r * 0.98, self.half_len - 0.05 * self.hot_r,
+                                      self.hot_pipe_end)
+                d = _smooth_min(d, pipe, self.hot_blend)
             elif ti.static(self.part == _COLD):
                 d = _smooth_max((self.level - v) * self.inv_lipschitz, env_f, self.edge_round)
-                d = ti.min(d, self._cold_port(q, self.cold_r * 0.98,
-                                              self.cold_mouth_y - self.cold_r, self.cold_pipe_end))
+                d = _smooth_min(d, self._cold_port(q, self.cold_r * 0.98, 0.0, self.cold_pipe_end),
+                                self.cold_blend)
             else:  # wall
                 d = ti.max((ti.abs(v) - self.level) * self.inv_lipschitz, env_f)
         return d
@@ -416,10 +676,16 @@ def build_heat_exchanger_objects(
     wall_level: float = 0.3,
     housing_wall: float = 2.0,
     edge_round: float = 1.2,
+    bolt_hole_d: float = 5.5,
+    bolt_pitch: tuple[float, float] | None = None,
+    flange_thickness: float = 5.0,
+    self_supporting_deg: float = 45.0,
     show_wall: bool = True,
     cutaway: bool = True,
 ):
     """Build the graded gyroid core, its wall, the housing and the ports.
+
+    All dimensions are in mm.
 
     Parameters
     ----------
@@ -441,15 +707,25 @@ def build_heat_exchanger_objects(
     housing_wall    : housing wall thickness in mm.
     edge_round      : how far (mm) the fluid channels' edges round inward
                       where they meet the core surface. Purely cosmetic.
+    bolt_hole_d     : mounting-bolt clearance hole diameter. The default
+                      5.5 mm is M5 clearance; each hole sits in a flat lug
+                      with room for a washer of about twice this diameter.
+    bolt_pitch      : (along X, along Z) centre-to-centre spacing of the four
+                      bolt holes. Default: one hole either side of each
+                      plenum's saddle foot, clear of the barrel overhead.
+    flange_thickness: thickness of the base flange.
+    self_supporting_deg: the printer's self-supporting overhang angle from
+                      horizontal. Exterior slopes are designed 5° steeper.
     show_wall       : include the gyroid wall, rendered as copper-coated glass.
     cutaway         : cut the housing in half lengthways (the -Z half stays)
                       so the core is visible.
 
-    The flow axis is world X. The part stands on the end of its bottom
-    cold pipe, on the print bed at Y = 0.
+    The flow axis is world X. The part stands on its base flange, on the
+    print bed at Y = 0, with both cold ports pointing up (+Y).
     """
     spec = _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
-                 cell_size, wall_level, housing_wall, edge_round, cutaway)
+                 cell_size, wall_level, housing_wall, edge_round, cutaway,
+                 bolt_hole_d, bolt_pitch, flange_thickness, self_supporting_deg)
 
     hot = HeatExchangerPart(_HOT, spec, name="Hot fluid", info={"role": "Hot circuit"})
     hot.material = _glass(**HOT_GLASS)
@@ -485,13 +761,17 @@ def build_heat_exchanger_scene(
     """
     objects = build_heat_exchanger_objects(**geometry)
     part = objects[0]
-    y0 = float(part.center[1])
+    y0 = part.y0
     span = part.hot_pipe_end
+    top = y0 + part.cold_pipe_end
+    housing = next(o for o in objects if o.part == _HOUSING)
 
     build_volume = BuildVolume(
-        center=[0.0, y0, 0.0],
-        size=[span * 2.2, y0 * 2.0 + 4.0, (part.plenum_r + part.wall) * 3.0],
+        center=[0.0, top * 0.5 + 1.0, 0.0],
+        size=[span * 2.2, top + 4.0, max((part.plenum_r + part.wall) * 3.0,
+                                         2.0 * housing.bounds_max[2] + 4.0)],
         shape="box",
+        self_supporting_angle_deg=geometry.get("self_supporting_deg", 45.0),
     )
     # Three-quarter view from the cut-away side, slightly above, looking
     # into the core.
