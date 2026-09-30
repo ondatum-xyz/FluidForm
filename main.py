@@ -31,8 +31,8 @@ manufactured heat exchangers.
                             down, via a thin rib, to a flat bolt-down base
                             flange that sits on the print bed. By default
                             it's cut in half lengthways so the core shows
-                            through. The cut is a closed solid face, not an
-                            open rim.
+                            through (the base flange stays whole). The cut is
+                            a closed solid face, not an open rim.
 
 The part prints the way it stands: base flange on the bed, both cold ports
 pointing up. Every exterior surface is at least `self_supporting_deg + 5°`
@@ -590,12 +590,12 @@ class HeatExchangerPart(GeometryObject):
         return d
 
     @ti.func
-    def _base(self, q: ti.math.vec3) -> ti.f32:
-        """The bolt-down flange and the keel rib that joins it to the part.
+    def _flange(self, q: ti.math.vec3) -> ti.f32:
+        """The bolt-down base flange.
 
-        In plan the flange is an H: a spine under the whole part plus a bar
-        under each plenum, ending in a round lug at each bolt hole, all
-        blended together with fillets. Its underside is the print bed.
+        In plan it's an H: a spine under the whole part plus a bar under
+        each plenum, ending in a round lug at each bolt hole, all blended
+        together with fillets. Its underside is the print bed.
         """
         ax, az = ti.abs(q.x), ti.abs(q.z)
         spine = ti.Vector([ti.max(ax - self.foot_end + self.spine_half, 0.0),
@@ -605,17 +605,21 @@ class HeatExchangerPart(GeometryObject):
         flange = _capped_cylinder(plan, _slab(q.y, self.base_top - self.flange_t, self.base_top))
         hole = _capped_cylinder(ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm() - self.bolt_r,
                                 _slab(q.y, self.base_top - self.flange_t - 1.0, self.base_top + 1.0))
-        flange = ti.max(flange, -hole)
-        # A rib under the keels from end to end: where a keel's apex is
-        # above the base (the waist, domes, collars and nuts) it carries it
-        # down to the flange. Its top is buried inside the part. Past
-        # `foot_end` its underside rises at the print angle to meet the hot
-        # collars' keel apex at the fitting's end.
+        return ti.max(flange, -hole)
+
+    @ti.func
+    def _rib(self, q: ti.math.vec3) -> ti.f32:
+        """A rib under the keels from end to end: where a keel's apex is
+        above the base (the waist, domes, collars and nuts) it carries it
+        down to the flange. Its top is buried inside the part. Past
+        `foot_end` its underside rises at the print angle to meet the hot
+        fitting's lowest point at its end."""
+        ax, az = ti.abs(q.x), ti.abs(q.z)
         rib = ti.max(ti.max(az - self.rib_half, ax - self.collar_end),
                      _slab(q.y, self.base_top - 0.5 * self.flange_t, 0.0))
         rib = ti.max(rib, (self.base_top + (ax - self.foot_end) * self.rib_rise - q.y)
                      / ti.sqrt(1.0 + self.rib_rise * self.rib_rise))
-        return ti.min(flange, rib)
+        return rib
 
     @ti.func
     def _gyroid(self, q: ti.math.vec3, freq: ti.f32) -> ti.f32:
@@ -674,8 +678,9 @@ class HeatExchangerPart(GeometryObject):
             collar = _capped_cylinder(keel - self.hot_boss_r, _slab(ax, 0.0, self.collar_end))
             body = _smooth_min(body, self._cold_boss(q), self.boss_blend)
             fittings = ti.min(ti.min(collar, self._hot_nut(q)), self._cold_nut(q))
-            solid = ti.min(ti.min(body, fittings), self._base(q))
+            solid = ti.min(ti.min(body, fittings), self._rib(q))
             d = ti.max(solid, -cavity)
+            flange = self._flange(q)
             if ti.static(self.cutaway):
                 # Keep the -Z half (away from the camera). The tangential
                 # cold ports sit off the cut, one in each half, so their
@@ -691,6 +696,10 @@ class HeatExchangerPart(GeometryObject):
                 keep = ti.min(q.z, ti.max(q.z - self.cold_z, front))
                 keep = ti.max(keep, -ti.max(back, -self.cold_z - q.z))
                 d = ti.max(d, keep)
+            # The base flange stays whole even in the cutaway: it's under
+            # everything, so it hides nothing, and it shows the part
+            # standing on its full bolt-down base, lugs and all.
+            d = ti.min(d, flange)
         else:
             v = self._field(q)
             # Fluids stop a hair short of the housing so their surfaces
@@ -828,11 +837,12 @@ def build_heat_exchanger_scene(
         shape="box",
         self_supporting_angle_deg=geometry.get("self_supporting_deg", 45.0),
     )
-    # Three-quarter view from the cut-away side, slightly above, looking
-    # into the core.
+    # Three-quarter view from the cut-away side and well above, looking
+    # down into the core: it takes in both cold ports and the whole base
+    # flange, with its front bolt lugs.
     camera = Camera(
-        pos=(span * 0.42, y0 + span * 0.62, span * 1.9),
-        target=(0.0, y0 * 1.0, 0.0),
+        pos=(span * 0.95, y0 + span * 1.15, span * 1.72),
+        target=(0.0, y0 - 5.0, 0.0),
     )
     return Scene(
         name=name,
