@@ -16,7 +16,7 @@ manufactured heat exchangers.
                             stream: counterflow. The tangential entry swirls
                             the cold stream around the plenum, so it spreads
                             around the circumference.
-    * Wall (clear glass)  — the `|field| <= t` membrane between them: the
+    * Wall (copper glass) — the `|field| <= t` membrane between them: the
                             printed heat-transfer surface.
     * Housing (green)     — a watertight waisted-barrel shell with swollen
                             end plenums, hot-port collars and cold-port
@@ -60,8 +60,8 @@ from fluidform.GeometryObject import GeometryObject, Material
 from fluidform.SceneRenderer import BuildVolume, Camera, Scene
 
 # ── Materials ────────────────────────────────────────────────────────────────
-# The fluids are red (hot) and blue (cold) glass, either side of a clear
-# glass wall. The housing and its port fittings are copper.
+# The fluids are red (hot) and blue (cold) glass, either side of a
+# copper-coated glass wall. The housing and its port fittings are copper.
 #
 # IORs are deliberately low. The renderer treats every object boundary as
 # glass-to-air, so each of the hundreds of fluid/wall interfaces in the core
@@ -70,17 +70,23 @@ from fluidform.SceneRenderer import BuildVolume, Camera, Scene
 # through the glass.
 HOT_GLASS = dict(color=(0.85, 0.08, 0.08), ior=1.33)
 COLD_GLASS = dict(color=(0.08, 0.22, 0.90), ior=1.33)
-WALL_GLASS = dict(color=(0.95, 0.95, 0.95), ior=1.15)
+# Copper-coated glass: `metallic` is the coat's coverage. A tint alone
+# barely shows on a wall this thin (few bounces, and an IOR near 1 reflects
+# ~0.5%), so the copper comes mostly from the coat's tinted reflections;
+# 0.35 keeps the core see-through.
+WALL_GLASS = dict(color=(0.88, 0.46, 0.26), ior=1.15, metallic=0.35)
 # Polished copper. Richer and glossier than MaterialsLibrary().copper (an
 # aged, matte finish), which the path tracer's bright studio lighting washes
 # out to a pale peach.
 COPPER = dict(color=(0.86, 0.45, 0.28), roughness=0.3)
 
 
-def _glass(color, ior) -> Material:
+def _glass(color, ior, metallic=0.0) -> Material:
     # Any alpha < 0.99 selects the path tracer's dielectric BSDF; the tint
-    # is applied once per exit.
-    return Material(color=ti.Vector(list(color)), alpha=0.3, metallic=0.0,
+    # is applied once per exit. On glass, `metallic` is the coverage of a
+    # thin metal coat whose reflections take `color` (see the glass branch
+    # of render_raytrace_sample).
+    return Material(color=ti.Vector(list(color)), alpha=0.3, metallic=metallic,
                     roughness=0.0, ior=ior)
 
 
@@ -435,7 +441,7 @@ def build_heat_exchanger_objects(
     housing_wall    : housing wall thickness in mm.
     edge_round      : how far (mm) the fluid channels' edges round inward
                       where they meet the core surface. Purely cosmetic.
-    show_wall       : include the gyroid wall, rendered as clear glass.
+    show_wall       : include the gyroid wall, rendered as copper-coated glass.
     cutaway         : cut the housing in half lengthways (the -Z half stays)
                       so the core is visible.
 
