@@ -942,19 +942,29 @@ def bench_phase10_lod_step_count():
     b = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([8.0, 8.0, 8.0]))
 
     RES = (128, 128)
-    results = {}
+    scenes = {}
     for lod_val in (0, 1):
         scene = Scene(objects=[g, b], headless=True, res=RES)
         scene.lod_enabled[None] = lod_val
-        # Render twice: first warms JIT, second is the measurement.
-        scene.render()
+        scene.render()  # warm the JIT
         ti.sync()
-        t0 = time.perf_counter()
-        scene.render()
-        ti.sync()
-        ms = (time.perf_counter() - t0) * 1000
-        results[lod_val] = ms
-        _note(f"  LOD={'ON' if lod_val else 'OFF'}: render time = {ms:.1f} ms")
+        scenes[lod_val] = scene
+
+    # One ~10 ms frame per setting, timed back to back, swung 0.75x-1.41x on
+    # identical code under background load (Sep 2026), since OFF and ON never
+    # saw the same load. Alternate the two settings frame by frame instead and
+    # compare medians, so load drift hits both equally.
+    samples = {0: [], 1: []}
+    for _ in range(20):
+        for lod_val in (0, 1):
+            t0 = time.perf_counter()
+            scenes[lod_val].render()
+            ti.sync()
+            samples[lod_val].append((time.perf_counter() - t0) * 1000)
+    results = {k: float(np.median(v)) for k, v in samples.items()}
+    for lod_val in (0, 1):
+        _note(f"  LOD={'ON' if lod_val else 'OFF'}: median render time = "
+              f"{results[lod_val]:.1f} ms (20 interleaved frames)")
 
     ms_off = results[0]
     ms_on  = results[1]

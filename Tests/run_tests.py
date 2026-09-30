@@ -88,7 +88,7 @@ SUITES: list[dict] = [
         "name":    "shading_pass",
         "file":    "test_shading_pass.py",
         "desc":    "Pixel-level shading: brightness, specular, alpha, emissivity",
-        "timeout": 300,
+        "timeout": 1200,  # measured 766s under load; 300s was never enough to finish (Sep 2026)
     },
     {
         "name":    "shading_compile_perf",
@@ -110,13 +110,13 @@ SUITES: list[dict] = [
         # compile of the SceneRenderer kernel surface on every run — measured
         # ~1000-1050s standalone (#45), well past the old 600s budget even
         # though every assertion passes.
-        "timeout": 1800,
+        "timeout": 3600,  # 1740s uncapped under load once the exit-139 crash was fixed and it ran to the end (Sep 2026)
     },
     {
         "name":    "render_modes_integration",
         "file":    "test_render_modes_integration.py",
         "desc":    "Mode switching, standard/RT comparison renders, all-themes check, PNG exports",
-        "timeout": 600,
+        "timeout": 1200,  # measured 657-749s on unmodified main under load (Sep 2026)
     },
     # ── Renderer/ sub-suite (post-refactor, comprehensive coverage) ──────────
     {
@@ -131,7 +131,7 @@ SUITES: list[dict] = [
         "desc":    "RT convergence: spatial uniformity, glass transmit, floor, ACES clamp, PNGs",
         # See raytrace_mode above (#45) — same ti.init(arch=ti.cpu,
         # offline_cache=False) cold-JIT cost.
-        "timeout": 1800,
+        "timeout": 3600,  # 1685s uncapped under load once it ran to the end (Sep 2026)
     },
     {
         "name":    "renderer_mode_switching",

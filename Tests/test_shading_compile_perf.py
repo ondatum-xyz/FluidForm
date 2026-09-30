@@ -28,7 +28,8 @@ Time budgets (configurable via env-vars or CLI)
 -----------------------------------------------
     FLUIDFORM_BUDGET_COLD_S    — cold compile budget per kernel (default 15 s)
     FLUIDFORM_BUDGET_WARM_S    — warm compile budget per kernel (default  1 s)
-    FLUIDFORM_BUDGET_TOTAL_S   — total first-frame budget      (default 10 s)
+    FLUIDFORM_BUDGET_TOTAL_RATIO — first-frame time / reference compile (default 8.5)
+    FLUIDFORM_BUDGET_TIER0_RATIO — 19-type tier-0 compile / reference   (default 12.5)
 """
 
 from __future__ import annotations
@@ -59,9 +60,20 @@ BUDGET_WARM_S  = float(os.environ.get("FLUIDFORM_BUDGET_WARM_S",   "1"))
 # Time to an interactive tier-0 view. Aug 2026 took this from 14.4 s to 4.8 s
 # on the 19-distinct-type scene by (a) not warming render_visibility when
 # nothing consumes its G-buffer and (b) ti.static-gating the SDF-grid path out
-# of _trace_primary_hit when sdf_cache is off. 10 s keeps ~2x headroom on the
-# minimal scene while still failing if either gate regresses.
-BUDGET_TOTAL_S = float(os.environ.get("FLUIDFORM_BUDGET_TOTAL_S", "10"))
+# of _trace_primary_hit when sdf_cache is off. Those checks were a 10 s / 9 s
+# wall-clock budget until Sep 2026; they are now ratios, below.
+
+# The two type-diversity checks below are budgeted as a *ratio* to a fixed
+# reference compile (Tests/_compile_reference.py), not in seconds: absolute
+# budgets failed on unmodified code whenever the machine was under background
+# load. Calibrated Sep 2026 (Metal, heavy background load): 7.0-10.0x
+# normally, 14.4-20.3x with SSAO forcing render_visibility back on (the
+# issue #81 regression). 12.5x sits between the two.
+BUDGET_TIER0_RATIO = float(os.environ.get("FLUIDFORM_BUDGET_TIER0_RATIO", "12.5"))
+# Same idea for total_first_frame on the minimal scene (ti.init to first
+# precompiled frame): 5.2-6.2x normally, 11.2-12.0x with the visibility pass
+# forced back on, identically on origin/main and after the Sep 2026 perf work.
+BUDGET_TOTAL_RATIO = float(os.environ.get("FLUIDFORM_BUDGET_TOTAL_RATIO", "8.5"))
 
 BASELINE_PATH = Path(__file__).parent / "baseline_pixels.npy"
 PIXEL_MAE_THRESHOLD = 1.0 / 255.0   # 1 LSB mean absolute error
@@ -312,11 +324,16 @@ def check_cold_shading_budget(scene, times: KernelTimes) -> Result:
 
 
 def check_total_first_frame(scene, times: KernelTimes) -> Result:
-    """Total time to first rendered frame must be under BUDGET_TOTAL_S."""
+    """Time to first rendered frame, relative to a reference compile, must be
+    under BUDGET_TOTAL_RATIO (see _compile_reference.py for why a ratio)."""
+    from Tests._compile_reference import reference_compile_s
     name = "total_first_frame"
-    ok = times.total_s < BUDGET_TOTAL_S
+    ref_s = 0.5 * (reference_compile_s() + reference_compile_s())
+    ratio = times.total_s / ref_s
+    ok = ratio < BUDGET_TOTAL_RATIO
     return Result(name, ok,
-                  f"{times.total_s:.1f}s (budget {BUDGET_TOTAL_S:.0f}s)")
+                  f"{ratio:.1f}x reference ({times.total_s:.1f}s vs {ref_s:.2f}s; "
+                  f"budget {BUDGET_TOTAL_RATIO:.1f}x)")
 
 
 
@@ -524,15 +541,17 @@ def test_tier0_compile_scales_with_type_diversity() -> Result:
     that either gate regressing would restore.
     """
     name = "tier0_compile_type_diversity"
-    budget = float(os.environ.get("FLUIDFORM_BUDGET_TIER0_S", "9"))
     try:
+        from Tests._compile_reference import timed_against_reference
         scene = _build_many_type_scene()
         n_types = len(scene.used_type_ids)
-        times = _time_precompile(scene)
-        ok = times.total_s < budget
+        total_s, ref_s = timed_against_reference(scene.precompile)
+        ratio = total_s / ref_s
+        ok = ratio < BUDGET_TIER0_RATIO
         return Result(name, ok,
-                      f"{times.total_s:.1f}s for {n_types} distinct types "
-                      f"(budget {budget:.0f}s; was 14.4s pre-gates)")
+                      f"{ratio:.1f}x reference ({total_s:.1f}s vs {ref_s:.2f}s) "
+                      f"for {n_types} distinct types (budget {BUDGET_TIER0_RATIO:.1f}x; "
+                      f"4.8s idle when set, 14.4s pre-gates)")
     except Exception as exc:
         return Result(name, False, f"Exception: {exc}")
 
@@ -557,14 +576,17 @@ def test_picking_ssao_scene_cold_compile() -> Result:
     """
     name = "picking_ssao_scene_cold_compile"
     try:
+        from Tests._compile_reference import timed_against_reference
         scene = _build_many_type_scene()
         scene.material_selection = True
-        times = _time_precompile(scene)
-        ok = times.total_s < BUDGET_TOTAL_S
+        total_s, ref_s = timed_against_reference(scene.precompile)
+        ratio = total_s / ref_s
+        ok = ratio < BUDGET_TIER0_RATIO
         return Result(name, ok,
-                      f"{times.total_s:.1f}s with picking enabled, nothing "
-                      f"selected (budget {BUDGET_TOTAL_S:.0f}s; was 15.0s "
-                      "when material_selection forced the pass on)")
+                      f"{ratio:.1f}x reference ({total_s:.1f}s vs {ref_s:.2f}s) "
+                      f"with picking enabled, nothing selected (budget "
+                      f"{BUDGET_TIER0_RATIO:.1f}x; forcing the visibility pass "
+                      "back on measures 14-20x)")
     except Exception as exc:
         return Result(name, False, f"Exception: {exc}")
 
