@@ -10,8 +10,10 @@ manufactured heat exchangers.
     * Hot circuit (red)   — enters axially at the left, leaves axially at
                             the right, through the `field < -t` labyrinth.
     * Cold circuit (blue) — enters through a tangential port on top of the
-                            right-hand plenum and leaves through a tangential
-                            port on top of the left-hand plenum. It uses the
+                            right-hand plenum, at the front, and leaves
+                            through a tangential port on top of the left-hand
+                            plenum, at the back: seen from above, the two
+                            sit diagonally opposite. It uses the
                             `field > +t` labyrinth and runs against the hot
                             stream: counterflow. Each tangential port drops
                             into an open distributor ring (a volute) around
@@ -148,7 +150,7 @@ class _Spec:
     cold_nut_half: float
     cold_nut_mid: float  # y of the cold nut's middle
     cold_chamfer: float  # cold nut chamfer slope: radius gained per mm axially
-    cold_z: float       # z offset of the tangential cold ports
+    cold_z: float       # |z| offset of the tangential cold ports (+z inlet, -z outlet)
     cold_mouth_y: float  # y where a cold port's axis meets the core wall
     boss_end: float     # y where the cold-port fittings (spigot) end
     flare_y: float      # y of the apex of the cone that props each cold boss
@@ -253,7 +255,9 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
         boss_end=boss_end,
         # The prop cone reaches the housing's outer skin at the equator.
         flare_y=-(plenum_r + wall - cold_z) * steep,
-        cold_pipe_end=boss_end + cold_r * 1.5,
+        # Flush with the fitting's end (a hair inside, so the two faces
+        # don't z-fight).
+        cold_pipe_end=boss_end - 0.02,
         base_top=base_top,
         flange_t=flange_thickness,
         spine_half=foot_half + wall,
@@ -438,20 +442,19 @@ class HeatExchangerPart(GeometryObject):
                + 1.5 * self.bias / (self.hot_own_out - self.hot_own_in))
         self.inv_lipschitz = 1.0 / lip
 
-        # Local-frame AABB for the BVH (re-offset by `center` there).
+        # Local-frame AABB for the BVH (re-offset by `center` there). The
+        # cold ports sit one each side in z, so the box is symmetric in z.
         core_r = s.plenum_r + s.wall
         cold_reach = s.cold_z + s.cold_nut_apothem / _COS30 + 0.5
         if part == _HOUSING:
-            lo = (-max(s.collar_end, s.bolt_x + self.lug_r),
-                  s.base_top - s.flange_t,
-                  -max(core_r, s.hot_nut_apothem, s.bolt_z + self.lug_r, s.spine_half))
-            hi = (-lo[0], s.boss_end, max(-lo[2], cold_reach))
-            self.bounds_min = tuple(v - 0.5 for v in lo)
-            self.bounds_max = tuple(v + 0.5 for v in hi)
+            rz = max(core_r, s.hot_nut_apothem, s.bolt_z + self.lug_r, s.spine_half, cold_reach)
+            self.bounds_min = (-max(s.collar_end, s.bolt_x + self.lug_r) - 0.5,
+                               s.base_top - s.flange_t - 0.5, -rz - 0.5)
+            self.bounds_max = (-self.bounds_min[0], s.boss_end + 0.5, rz + 0.5)
         else:
             top = s.cold_pipe_end if part == _COLD else core_r
             self.bounds_min = (-s.hot_pipe_end, -core_r, -core_r)
-            self.bounds_max = (s.hot_pipe_end, top, max(core_r, cold_reach))
+            self.bounds_max = (s.hot_pipe_end, top, core_r)
 
     # --- building blocks -------------------------------------------------
 
@@ -482,20 +485,28 @@ class HeatExchangerPart(GeometryObject):
         return _teardrop_r(y, z, self.keel_c, self.keel_s)
 
     @ti.func
-    def _fold_cold(self, q: ti.math.vec3) -> ti.math.vec3:
-        """Map the top-left cold outlet onto the top-right cold inlet.
+    def _cold_local(self, q: ti.math.vec3, side: ti.f32) -> ti.math.vec3:
+        """`q` in one cold port's frame: origin on its axis at y = 0, with
+        its tangential offset along +z. side = 1 is the front-right inlet;
+        side = -1 the back-left outlet.
 
-        The two cold ports are mirror images across x = 0, with the same
-        height and tangential z offset, so one port's formulas serve both.
-        The fold is |x|, so it's continuous across the mirror plane.
+        Seen from above, the two cold ports sit diagonally opposite: the
+        outlet is the inlet turned 180° about the vertical (Y) axis. So one
+        port's formulas serve both, evaluated in each port's frame and
+        combined with min. (Not by folding space onto one port: a fold
+        switching sides at x = 0 would measure the far port from points
+        nearer the other one, overestimating the distance.)
         """
-        return ti.Vector([ti.abs(q.x), q.y, q.z])
+        return ti.Vector([side * q.x - self.xp, q.y, side * q.z - self.cold_z])
+
+    @ti.func
+    def _cold_port_at(self, u: ti.math.vec3, radius: ti.f32, y_lo: ti.f32, y_hi: ti.f32) -> ti.f32:
+        return _capped_cylinder(ti.Vector([u.x, u.z]).norm() - radius, _slab(u.y, y_lo, y_hi))
 
     @ti.func
     def _cold_port(self, q: ti.math.vec3, radius: ti.f32, y_lo: ti.f32, y_hi: ti.f32) -> ti.f32:
-        f = self._fold_cold(q)
-        d_r = ti.Vector([f.x - self.xp, f.z - self.cold_z]).norm() - radius
-        return _capped_cylinder(d_r, _slab(f.y, y_lo, y_hi))
+        return ti.min(self._cold_port_at(self._cold_local(q, 1.0), radius, y_lo, y_hi),
+                      self._cold_port_at(self._cold_local(q, -1.0), radius, y_lo, y_hi))
 
     @ti.func
     def _hot_port(self, q: ti.math.vec3, radius: ti.f32, x_lo: ti.f32, x_hi: ti.f32) -> ti.f32:
@@ -529,20 +540,25 @@ class HeatExchangerPart(GeometryObject):
 
     @ti.func
     def _cold_nut(self, q: ti.math.vec3) -> ti.f32:
-        f = self._fold_cold(q)
-        return _chamfered_nut(f.x - self.xp, f.z - self.cold_z, f.y - self.cold_nut_mid,
-                              self.cold_nut_apothem, self.cold_nut_half, self.cold_boss_r,
-                              self.cold_chamfer)
+        d = 1e9
+        for k in ti.static(range(2)):
+            u = self._cold_local(q, 1.0 - 2.0 * k)
+            d = ti.min(d, _chamfered_nut(u.x, u.z, u.y - self.cold_nut_mid, self.cold_nut_apothem,
+                                         self.cold_nut_half, self.cold_boss_r, self.cold_chamfer))
+        return d
 
     @ti.func
     def _cold_boss(self, q: ti.math.vec3) -> ti.f32:
-        """The cold port's boss, propped from below by a cone at the print
-        angle that grows out of the plenum wall: the tangential boss
+        """The cold ports' bosses, each propped from below by a cone at the
+        print angle that grows out of the plenum wall: the tangential boss
         overhangs the plenum, so a flat-bottomed one would need support."""
-        f = self._fold_cold(q)
-        r = ti.Vector([f.x - self.xp, f.z - self.cold_z]).norm()
-        cone = (r - (f.y - self.flare_y) * self.flare_k) / ti.sqrt(1.0 + self.flare_k * self.flare_k)
-        return ti.max(ti.max(r - self.cold_boss_r, cone), f.y - self.boss_end)
+        d = 1e9
+        for k in ti.static(range(2)):
+            u = self._cold_local(q, 1.0 - 2.0 * k)
+            r = ti.Vector([u.x, u.z]).norm()
+            cone = (r - (u.y - self.flare_y) * self.flare_k) / ti.sqrt(1.0 + self.flare_k * self.flare_k)
+            d = ti.min(d, ti.max(ti.max(r - self.cold_boss_r, cone), u.y - self.boss_end))
+        return d
 
     @ti.func
     def _base(self, q: ti.math.vec3) -> ti.f32:
@@ -582,11 +598,13 @@ class HeatExchangerPart(GeometryObject):
     def _cold_zone(self, q: ti.math.vec3) -> ti.f32:
         """Conservative distance outside the full-cold ownership zones: each
         cold bore (down to the equator) and its distributor ring."""
-        f = self._fold_cold(q)
-        rho = ti.Vector([f.y, f.z]).norm()
-        e = ti.Vector([(f.x - self.xp) / self.ring_ax, (rho - self.ring_rho) / self.ring_ar])
+        rho = ti.Vector([q.y, q.z]).norm()
+        e = ti.Vector([(ti.abs(q.x) - self.xp) / self.ring_ax, (rho - self.ring_rho) / self.ring_ar])
         d_ring = (e.norm() - 1.0) * ti.min(self.ring_ax, self.ring_ar)
-        d_bore = ti.Vector([f.x - self.xp, ti.max(-f.y, 0.0), f.z - self.cold_z]).norm() - self.bore_own_r
+        d_bore = 1e9
+        for k in ti.static(range(2)):
+            u = self._cold_local(q, 1.0 - 2.0 * k)
+            d_bore = ti.min(d_bore, ti.Vector([u.x, ti.max(-u.y, 0.0), u.z]).norm() - self.bore_own_r)
         return ti.max(ti.min(d_ring, d_bore), 0.0)
 
     @ti.func
@@ -631,14 +649,18 @@ class HeatExchangerPart(GeometryObject):
             d = ti.max(solid, -cavity)
             if ti.static(self.cutaway):
                 # Keep the -Z half (away from the camera). The tangential
-                # cold ports sit wholly in the +Z half, so their fittings
-                # are instead sectioned through their own axis: inside a
-                # column around each one, keep z < cold_z.
-                column = self._cold_port(
-                    q, self.cold_nut_apothem / _COS30 + 1.0,
-                    self.cold_mouth_y - self.cold_boss_r - 1.0,
-                    self.boss_end + 1.0)
-                keep = ti.min(q.z, ti.max(q.z - self.cold_z, column))
+                # cold ports sit off the cut, one in each half, so their
+                # fittings are instead sectioned through their own axis:
+                # inside a column around each one, the section steps out to
+                # the port's axis (z = +cold_z, the front inlet, whose back
+                # half is kept) or back to it (z = -cold_z, the rear outlet,
+                # whose front half is cut away to show its bore).
+                col_r = self.cold_nut_apothem / _COS30 + 1.0
+                col_lo, col_hi = self.cold_mouth_y - self.cold_boss_r - 1.0, self.boss_end + 1.0
+                front = self._cold_port_at(self._cold_local(q, 1.0), col_r, col_lo, col_hi)
+                back = self._cold_port_at(self._cold_local(q, -1.0), col_r, col_lo, col_hi)
+                keep = ti.min(q.z, ti.max(q.z - self.cold_z, front))
+                keep = ti.max(keep, -ti.max(back, -self.cold_z - q.z))
                 d = ti.max(d, keep)
         else:
             v = self._field(q)
