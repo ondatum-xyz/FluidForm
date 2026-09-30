@@ -11,13 +11,14 @@ H1  Along each cold port's axis (the inlet at +x/+z, the outlet diagonally
     opposite at -x/-z), from the pipe end down to the plenum's
     equator, the cold fluid is continuous (no gap at the mouth) and never
     meets the hot fluid, the wall or the housing's solid
-H1b Seen from above, each cold boss is no wider than the barrel
+H1b Seen from above, each cold boss is no wider than the body (the header ridge)
 H2  The same holds along lines near each cold bore's wall, above the mouth
 H3  Along each hot port's axis, the hot fluid is continuous and clear of
     the cold fluid and the housing
 H4  Hot and cold fluid never overlap, and neither overlaps the wall or the
     housing (random sampling, denser round the ports)
-H5  Each cold port's distributor ring is fully cold all round its plenum
+H5  Each cold header (the collar round each plenum) is open cold channel
+    all the way round
 H6  Each bolt hole passes cleanly through the flange, with a solid lug
     round it, a clear washer seat and headroom for a nut above it
 H7  The flange underside is flat on the print bed (Y = 0), nothing below
@@ -28,8 +29,8 @@ H9  Hot and cold circuits each connect port to port, and the hot stream's
     (needs scipy; skipped without it)
 H10 Every part's SDF is continuous across the x = 0 plane, between the
     two cold ports' frames
-H11 The housing's ceiling over each cold distributor ring is propped by
-    gyroid wall (the ring doesn't touch the plenum wall round the top)
+H11 Round the top of each plenum, the cold header's ceiling (the housing,
+    with no gyroid wall under it) is steep enough to print unsupported
 
 Run:
     python Tests/run_tests.py heat_exchanger
@@ -116,10 +117,10 @@ def test_h1_cold_axis_continuous():
 
 def test_h1b_cold_boss_within_barrel():
     # Seen from above, each cold boss (fillet included) is no wider than the
-    # barrel: nothing of the housing below the nut lies beyond the plenum's
-    # outer skin in z, bar the fillet's slight bulge (under an eighth of the
+    # body: nothing of the housing below the nut lies beyond the header's
+    # ridge in z, bar the fillet's slight bulge (under an eighth of the
     # fillet, by design) where boss and barrel run nearly parallel.
-    edge = P.plenum_r + P.wall + P.boss_blend / 8.0
+    edge = P.reach + P.boss_blend / 8.0
     nut_bottom = P.cold_nut_mid - P.cold_nut_half
     for sx in (1, -1):
         xs, ys = np.meshgrid(np.linspace(P.xp - 12, P.xp + 12, 49), np.linspace(-5, nut_bottom, 60))
@@ -179,17 +180,17 @@ def test_h4_no_overlaps():
         _assert(v == 0, f"no {k.replace('_', '/')} overlap", f"{v} samples")
 
 
-def test_h5_distributor_ring_all_round():
+def test_h5_header_cold_all_round():
+    # Each cold header (the pointed collar round each plenum) is open cold
+    # channel all the way round.
     ang = np.linspace(0, 2 * np.pi, 720, endpoint=False)
     for sx in (1, -1):
         # (Not right at the housing: the fluid rounds off within edge_round of it.)
-        for rho in (P.ring_rho - 2.0, P.ring_rho):
-            # The ring is centred a little below the barrel's axis.
-            pts = np.stack([np.full_like(ang, sx * P.xp), rho * np.sin(ang) - P.ring_drop,
-                            rho * np.cos(ang)], 1)
+        for rho in (P.plenum_r + 0.2 * P.header_h, P.plenum_r + 0.45 * P.header_h):
+            pts = np.stack([np.full_like(ang, sx * P.xp), rho * np.sin(ang), rho * np.cos(ang)], 1)
             o = sample(pts)
             _assert(o[:, _COLD].max() < 0,
-                    f"plenum x={sx * P.xp:+.0f}: ring at rho={rho:.1f} is cold all round",
+                    f"header x={sx * P.xp:+.0f}: channel at rho={rho:.1f} is cold all round",
                     f"cold on {np.mean(o[:, _COLD] < 0) * 100:.0f}% of the circumference")
 
 
@@ -262,27 +263,35 @@ def test_h10_continuous_across_mirror_plane():
         _assert(jump[k] < 0.01, f"{obj.name}: SDF continuous across x = 0", f"jump {jump[k]:.4f}")
 
 
-def test_h11_plenum_ceiling_propped():
-    # Round the top of each plenum the housing's inner surface is a ceiling.
-    # Gyroid wall must reach up to it (it's what props it up when printed);
-    # a cold distributor ring touching it there would leave a strip with no
-    # wall under it. Sample the ceiling patch over each ring (within 40° of
-    # the top) and count the points with wall material within 2 mm below.
-    # Plain fine lattice gives ~66%, a ring touching the ceiling 0%.
+def test_h11_header_self_supporting():
+    # Round the top of each plenum, the housing's inner surface over the
+    # cold header is its ceiling, and the header is open channel with no
+    # gyroid wall to prop it: it must be steep enough to print on its own.
+    # Sample the housing's surface there and check its downward-facing
+    # normals stay within the self-supporting angle (45° from horizontal).
     rng = np.random.default_rng(5)
-    n = 4000
+    n = 200_000
+    lim = math.sin(math.radians(45.0))
     for sx in (1, -1):
-        x = sx * (P.xp + rng.uniform(-6, 6, n))
+        a = rng.uniform(-1.2, 1.2, n) * P.header_h
+        # The header proper: from just above its mouth in the core's
+        # surface (the core's own ceiling round the mouth is propped by the
+        # gyroid wall, like the rest of it) out past its ridge.
+        rho = P.plenum_r + rng.uniform(0.1, 1.3, n) * P.header_h
         phi = rng.uniform(-np.radians(40), np.radians(40), n)
-        r0 = P.plenum_r - 0.3
-        propped = np.zeros(n, bool)
-        for drop in np.linspace(0.0, 2.0, 11):
-            o = sample(np.stack([x, r0 * np.cos(phi) - drop, r0 * np.sin(phi)], 1))
-            propped |= o[:, _WALL] < 0
-        inside = sample(np.stack([x, r0 * np.cos(phi), r0 * np.sin(phi)], 1))[:, _HOUSING] > 0
-        frac = propped[inside].mean()
-        _assert(frac > 0.15, f"plenum x={sx * P.xp:+.0f}: ceiling over the ring is propped by gyroid wall",
-                f"{frac * 100:.0f}% of it has wall within 2 mm below")
+        pts = np.stack([sx * P.xp + a, rho * np.cos(phi), rho * np.sin(phi)], 1)
+        d = sample(pts)[:, _HOUSING]
+        near = np.abs(d) < 0.05
+        p0 = pts[near]
+        e = 0.02
+        g = np.stack([sample(p0 + np.array(off))[:, _HOUSING] - sample(p0 - np.array(off))[:, _HOUSING]
+                      for off in ((e, 0, 0), (0, e, 0), (0, 0, e))], 1)
+        g /= np.linalg.norm(g, axis=1, keepdims=True) + 1e-12
+        # The housing SDF's gradient points out of the solid, into the
+        # header: a ceiling where it points down.
+        frac = np.mean(g[:, 1] < -lim)
+        _assert(frac < 0.02, f"header x={sx * P.xp:+.0f}: ceiling self-supporting",
+                f"{frac * 100:.1f}% of {len(p0)} surface samples overhang past 45°")
 
 
 def test_h9_circuits_connected():
@@ -329,13 +338,13 @@ if __name__ == "__main__":
     test_h2_cold_bore_wall_lines()
     test_h3_hot_axis_continuous()
     test_h4_no_overlaps()
-    test_h5_distributor_ring_all_round()
+    test_h5_header_cold_all_round()
     test_h6_bolt_holes()
     test_h7_flat_on_bed()
     test_h8_parts_inside_their_bounds()
     test_h9_circuits_connected()
     test_h10_continuous_across_mirror_plane()
-    test_h11_plenum_ceiling_propped()
+    test_h11_header_self_supporting()
 
     print()
     if _failures:
