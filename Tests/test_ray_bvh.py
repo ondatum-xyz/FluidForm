@@ -55,6 +55,10 @@ def _march_kernel(scene: ti.template()):
     for r in range(N_RAYS):
         rd = _rd[r]
         inv_rd = scene._ray_inv_dir(rd)
+        # Per-ray leaf list, as bounce/shadow rays use it. Every fan here
+        # crosses at most a handful of boxes, so this mostly exercises the
+        # list path rather than its BVH-walk overflow fallback.
+        r_list, r_cnt = scene._collect_ray_leaves(ro, inv_rd, 0.005, 500.0)
         for mode in ti.static(range(2)):
             t = 0.005
             hit = -1
@@ -65,7 +69,8 @@ def _march_kernel(scene: ti.template()):
                 if ti.static(mode == 0):
                     d, oid = scene.scene_sdf_with_id(p, 1, 0.0)
                 else:
-                    d, oid = scene.scene_sdf_ray_bvh(p, ro, inv_rd, t, 1, 0.0, -1, -1)
+                    d, oid = scene.scene_sdf_ray_bvh(p, ro, inv_rd, t, 1, 0.0, -1, -1,
+                                                     r_list, r_cnt, True)
                 if ti.abs(d) < 0.001:
                     hit = oid
                     break
@@ -99,8 +104,9 @@ def _tile_kernel(scene: ti.template(), cp: ti.types.vector(3, ti.f32),
                 if ti.static(mode == 0):
                     d, oid = scene.scene_sdf_with_id(p, 1, 0.0)
                 else:
+                    no_l, no_c = scene._no_ray_list()
                     d, oid = scene.scene_sdf_ray_bvh(p, cp, inv_rd, t, 1, 0.0,
-                                                     i // TILE_SIZE, j // TILE_SIZE)
+                                                     i // TILE_SIZE, j // TILE_SIZE, no_l, no_c, False)
                 if ti.abs(d) < 0.001:
                     hit = oid
                     break
