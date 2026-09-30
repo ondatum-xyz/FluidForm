@@ -225,15 +225,15 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
     # ridge only pulls it in).
     reach = plenum_r + header_h + wall / math.cos(header_angle)
     # Each port's boss (cold) or collar (hot) is blended into the body with
-    # a small fillet.
-    boss_blend = wall
+    # a fillet, sized off the cold bore.
+    boss_blend = 0.75 * cold_r
     # Tangential: the port's axis sits on the header's root, the core's
     # surface, so the bore drops down the side of the plenum half into the
     # header and half into the core. It's pulled in only if the boss would
     # otherwise stand proud of the header's ridge: its outer face stays
     # half a fillet inside it. (Where the two run nearly parallel, a smooth
-    # union bulges by (k/4)(1 - gap/k)²; this gap keeps that under an
-    # eighth of the fillet, flush to print tolerance.)
+    # union bulges by (k/6)(1 - gap/k)³; this gap keeps that under a
+    # fiftieth of the fillet, flush to print tolerance.)
     cold_z = min(plenum_r, reach - (cold_r + fit_wall) - 0.5 * boss_blend)
 
     def nut(port_r, slope):
@@ -329,17 +329,21 @@ def _smoothstep(e0: ti.f32, e1: ti.f32, x: ti.f32) -> ti.f32:
 
 @ti.func
 def _smooth_max(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
-    """Polynomial smooth max: max(a, b) with its crease rounded over ~k."""
+    """Cubic smooth max: max(a, b) with its crease rounded over ~k. Like
+    `_smooth_min`, curvature-continuous."""
     h = ti.max(k - ti.abs(a - b), 0.0) / k
-    return ti.max(a, b) + h * h * k * 0.25
+    return ti.max(a, b) + h * h * h * k / 6.0
 
 
 @ti.func
 def _smooth_min(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
-    """Polynomial smooth min: a union filleted over ~k. It's never more than
-    min(a, b), so it only ever adds material near the joint."""
+    """Cubic smooth min: a union filleted over ~k. It's never more than
+    min(a, b), so it only ever adds material near the joint. Cubic, so the
+    fillet meets both surfaces with matching curvature, not just slope: on
+    polished copper a slope-only (quadratic) fillet shows a kink in the
+    reflections where it starts."""
     h = ti.max(k - ti.abs(a - b), 0.0) / k
-    return ti.min(a, b) - h * h * k * 0.25
+    return ti.min(a, b) - h * h * h * k / 6.0
 
 
 @ti.func
@@ -473,12 +477,13 @@ class HeatExchangerPart(GeometryObject):
         # header_angle, so its flanks are at header_angle from horizontal
         # where the header runs over the top (and under the bottom) of the
         # core. Its outer half stands proud of the core; the inner half is
-        # inside it. Outside, the header is filleted onto the barrel over
-        # `header_blend`, and its ridge is rounded over `header_round`.
+        # inside it. Outside, the header is filleted onto the barrel and
+        # domes over `header_blend` (wide, so the collar flows into them),
+        # and its ridge is rounded over `header_round`.
         self.header_h, self.reach = s.header_h, s.reach
         self.header_cos, self.header_sin = math.sin(s.header_angle), math.cos(s.header_angle)
-        self.header_blend = 0.6 * s.header_h * math.tan(0.5 * math.pi - s.header_angle)
-        self.header_round = 0.5 * s.header_h
+        self.header_blend = 1.5 * s.header_h
+        self.header_round = s.header_h
 
         # Cold ownership. The full-cold zone is each cold port's bore, down
         # to the equator, and each header, plus a thin layer of the core
@@ -526,16 +531,25 @@ class HeatExchangerPart(GeometryObject):
     # --- building blocks -------------------------------------------------
 
     @ti.func
-    def _header(self, ax: ti.f32, rho: ti.f32, round_ridge: ti.f32) -> ti.f32:
+    def _header(self, ax: ti.f32, rho: ti.f32, smooth: ti.f32) -> ti.f32:
         """Signed distance to a cold header's rhombic section (see __init__),
-        from the axial distance |x| and a radius `rho`. With round_ridge > 0
-        the ridge (where the flanks meet) is rounded over about that width."""
+        from the axial distance |x| and a radius `rho`.
+
+        With smooth = 0 it's crisp (the cavity: its apex stays pointed). With
+        smooth = 1 it's for the outer skin: the ridge is rounded over
+        `header_round`, and the flanks move out by the depth the rounding
+        takes off, so the rounding only adds to the wall there. The
+        section's side corners (on the core's surface, inside the body)
+        are rounded too, so they can't crease the wide outer fillet.
+        """
         a = (ax - self.xp) * self.header_cos
-        b = ti.abs(rho - self.plenum_r) * self.header_sin
+        b = (rho - self.plenum_r) * self.header_sin
         flanks = ti.abs(a)
-        if round_ridge > 0.0:
-            flanks = _smooth_max(a, -a, round_ridge)
-        return flanks + b - self.header_h * self.header_sin
+        sides = ti.abs(b)
+        if smooth > 0.0:
+            flanks = _smooth_max(a, -a, self.header_round) - self.header_round / 6.0
+            sides = _smooth_max(b, -b, self.header_blend)
+        return flanks + sides - self.header_h * self.header_sin
 
     @ti.func
     def _profile(self, ax: ti.f32, rho: ti.f32) -> ti.f32:
@@ -552,13 +566,12 @@ class HeatExchangerPart(GeometryObject):
         """As `_profile`, but with each header filleted onto the barrel and
         its ridge rounded: the housing's outer skin is this minus a wall.
         The fillet only adds material to the concave outer corner, so the
-        wall there is never thinner than a wall. Rounding the ridge takes
-        material off (at most header_round / 4 of the offset), but only
-        from the solid ridge the flanks' wall offsets leave there. Round
-        the top, both face up; round the bottom, they're inside the keel.
+        wall there is never thinner than a wall, and nor does rounding the
+        ridge thin it (see `_header`). Round the top, both face up; round
+        the bottom, they're inside the keel.
         (Inside, the header's apex stays pointed: rounded, it'd be a flat
         ceiling.)"""
-        return _smooth_min(self._core_profile(ax, rho), self._header(ax, rho, self.header_round),
+        return _smooth_min(self._core_profile(ax, rho), self._header(ax, rho, 1.0),
                            self.header_blend)
 
     @ti.func
@@ -659,7 +672,9 @@ class HeatExchangerPart(GeometryObject):
             u = self._cold_local(q, 1.0 - 2.0 * k)
             r = ti.Vector([u.x, u.z]).norm()
             cone = (r - (u.y - self.flare_y) * self.flare_k) / ti.sqrt(1.0 + self.flare_k * self.flare_k)
-            d = ti.min(d, ti.max(ti.max(r - self.cold_boss_r, cone), u.y - self.boss_end))
+            # The crease where the boss meets its prop cone is rounded off.
+            d = ti.min(d, ti.max(_smooth_max(r - self.cold_boss_r, cone, self.boss_blend),
+                                 u.y - self.boss_end))
         return d
 
     @ti.func
