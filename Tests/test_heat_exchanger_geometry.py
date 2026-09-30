@@ -271,7 +271,9 @@ def test_h11_header_self_supporting():
     # normals stay within the self-supporting angle (45° from horizontal).
     rng = np.random.default_rng(5)
     n = 200_000
-    lim = math.sin(math.radians(45.0))
+    # The flanks are designed at the self-supporting angle exactly (45°),
+    # so allow 1° for the finite-difference normals.
+    lim = math.sin(math.radians(46.0))
     for sx in (1, -1):
         a = rng.uniform(-1.2, 1.2, n) * P.header_h
         # The header proper: from just above its mouth in the core's
