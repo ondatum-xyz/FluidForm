@@ -232,12 +232,17 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
     base_top = -(plenum_r + wall + 2.0 * wall)
     # Foot half-width at the base under the plenum (the keel's widest).
     foot_half = (plenum_r + wall + base_top * math.cos(angle)) / math.sin(angle)
-    # Bolt holes: by default one either side of each saddle foot, with
-    # room for a washer (Ø ≈ 2 × hole) clear of the plenum overhead.
+    # Bolt holes: by default one either side of each saddle foot, each in
+    # a flat lug with room for a washer (Ø ≈ 2 × hole). The lugs reach only
+    # a washer radius + 1.5 mm past the barrel's widest point, which puts
+    # each hole's axis just outside the barrel: the plenum overhangs its
+    # washer seat, so the part is bolted down from beneath (bolt up through
+    # the mounting plate, washer and nut on the lug, ~16 mm headroom).
     bolt_r = bolt_hole_d / 2.0
     washer_r = bolt_hole_d
+    lug_r = washer_r + 0.5 * wall
     if bolt_pitch is None:
-        bolt_pitch = (2.0 * xp, 2.0 * (plenum_r + wall + washer_r + 2.0))
+        bolt_pitch = (2.0 * xp, 2.0 * (plenum_r + wall + washer_r + 1.5 - lug_r))
     return _Spec(
         half_len=half_len,
         plenum_r=plenum_r,
@@ -275,7 +280,7 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
         bolt_x=bolt_pitch[0] / 2.0,
         bolt_z=bolt_pitch[1] / 2.0,
         bolt_r=bolt_r,
-        lug_r=washer_r + 0.5 * wall,
+        lug_r=lug_r,
         period=cell_size,
         level=wall_level,
         edge_round=edge_round,
@@ -758,7 +763,11 @@ def build_heat_exchanger_objects(
                       with room for a washer of about twice this diameter.
     bolt_pitch      : (along X, along Z) centre-to-centre spacing of the four
                       bolt holes. Default: one hole either side of each
-                      plenum's saddle foot, clear of the barrel overhead.
+                      plenum's saddle foot, just outside the barrel's widest
+                      point. The plenum overhangs the washer seats, so bolt
+                      up from beneath with a nut on each lug; a wider pitch
+                      (Z pitch of about 62 mm) clears the barrel for bolts
+                      dropped in from above.
     flange_thickness: thickness of the base flange.
     self_supporting_deg: the printer's self-supporting overhang angle from
                       horizontal. Exterior slopes are designed 5° steeper.

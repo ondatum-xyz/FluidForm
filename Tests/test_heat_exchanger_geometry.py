@@ -19,7 +19,7 @@ H4  Hot and cold fluid never overlap, and neither overlaps the wall or the
     housing (random sampling, denser round the ports)
 H5  Each cold port's distributor ring is fully cold all round its plenum
 H6  Each bolt hole passes cleanly through the flange, with a solid lug
-    round it and a clear washer seat and bolt column above it
+    round it, a clear washer seat and headroom for a nut above it
 H7  The flange underside is flat on the print bed (Y = 0), nothing below
 H8  Every part's SDF stays inside the bounds it reports (else the BVH
     culls it)
@@ -198,18 +198,21 @@ def test_h6_bolt_holes():
         for sz in (1, -1):
             cx, cz = sx * P.bolt_x, sz * P.bolt_z
             tag = f"bolt hole ({cx:+.1f}, {cz:+.1f})"
-            axis = _line((cx, P.base_top - P.flange_t - 1.0, cz), (cx, P.base_top + 60.0, cz), 400)
+            # Through the flange and 20 mm on up, for the bolt's tail above
+            # its nut (the cold nuts overhang some holes far higher up).
+            axis = _line((cx, P.base_top - P.flange_t - 1.0, cz), (cx, P.base_top + 20.0, cz), 400)
             _assert(sample(axis).min() > 0, f"{tag}: clear through flange and above")
             ring = [(cx + (P.bolt_r + 0.6) * math.cos(a), P.base_top - 0.5 * P.flange_t,
                      cz + (P.bolt_r + 0.6) * math.sin(a)) for a in np.linspace(0, 2 * np.pi, 24)]
             _assert(sample(ring)[:, _HOUSING].max() < 0, f"{tag}: solid lug round the hole")
-            # Washer seat (Ø = 2 × hole) and the column above it, for the
-            # bolt head and a tool.
+            # Washer seat (Ø = 2 × hole) with headroom for a washer and nut
+            # (the part bolts down from beneath; the plenum overhangs the
+            # seat higher up).
             seat = [(cx + r * math.cos(a), P.base_top + y, cz + r * math.sin(a))
                     for r in np.linspace(0, 2 * P.bolt_r, 6)
                     for a in np.linspace(0, 2 * np.pi, 24)
-                    for y in (0.3, 5.0, 15.0, 40.0, 60.0)]
-            _assert(sample(seat).min() > 0, f"{tag}: washer seat and bolt column clear")
+                    for y in (0.3, 4.0, 8.0, 12.0)]
+            _assert(sample(seat).min() > 0, f"{tag}: washer seat and nut headroom clear")
 
 
 def test_h7_flat_on_bed():
