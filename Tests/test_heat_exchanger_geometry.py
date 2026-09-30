@@ -7,9 +7,11 @@ Samples the four analytic parts built by `main.build_heat_exchanger_objects()`
 checks the properties the design depends on. Built uncut (cutaway=False),
 the way it prints.
 
-H1  Along each cold port's axis, from the pipe end down to the plenum's
+H1  Along each cold port's axis (the inlet at +x/+z, the outlet diagonally
+    opposite at -x/-z), from the pipe end down to the plenum's
     equator, the cold fluid is continuous (no gap at the mouth) and never
     meets the hot fluid, the wall or the housing's solid
+H1b Each cold pipe ends flush with its fitting's end, not beyond it
 H2  The same holds along lines near each cold bore's wall, above the mouth
 H3  Along each hot port's axis, the hot fluid is continuous and clear of
     the cold fluid and the housing
@@ -24,6 +26,8 @@ H8  Every part's SDF stays inside the bounds it reports (else the BVH
 H9  Hot and cold circuits each connect port to port, and the hot stream's
     narrowest cross-section through the core is close to its port's
     (needs scipy; skipped without it)
+H10 Every part's SDF is continuous across the x = 0 plane, between the
+    two cold ports' frames
 
 Run:
     python Tests/run_tests.py heat_exchanger
@@ -99,7 +103,7 @@ def _line(a, b, n):
 
 def test_h1_cold_axis_continuous():
     for sx in (1, -1):
-        pts = _line((sx * P.xp, P.cold_pipe_end - 0.5, P.cold_z), (sx * P.xp, 0.0, P.cold_z), 2000)
+        pts = _line((sx * P.xp, P.cold_pipe_end - 0.1, sx * P.cold_z), (sx * P.xp, 0.0, sx * P.cold_z), 2000)
         o = sample(pts)
         _assert(o[:, _COLD].max() < 0, f"cold axis x={sx * P.xp:+.0f}: cold fluid continuous",
                 f"max cold SDF {o[:, _COLD].max():.4f}")
@@ -108,13 +112,21 @@ def test_h1_cold_axis_continuous():
                 f"min other SDF {clear:.4f}")
 
 
+def test_h1b_cold_pipe_flush():
+    for sx in (1, -1):
+        above = sample([(sx * P.xp, P.boss_end + 0.1, sx * P.cold_z)])[0, _COLD]
+        _assert(above > 0 and P.cold_pipe_end <= P.boss_end,
+                f"cold pipe x={sx * P.xp:+.0f} ends flush with its fitting, not beyond it",
+                f"cold SDF 0.1 mm above the fitting {above:.3f}")
+
+
 def test_h2_cold_bore_wall_lines():
     bad = []
     for sx in (1, -1):
         for ang in np.linspace(0, 2 * np.pi, 16, endpoint=False):
             dx, dz = 0.9 * P.cold_r * math.cos(ang), 0.9 * P.cold_r * math.sin(ang)
-            pts = _line((sx * P.xp + dx, P.cold_pipe_end - 0.5, P.cold_z + dz),
-                        (sx * P.xp + dx, P.cold_mouth_y, P.cold_z + dz), 400)
+            pts = _line((sx * P.xp + dx, P.cold_pipe_end - 0.1, sx * P.cold_z + dz),
+                        (sx * P.xp + dx, P.cold_mouth_y, sx * P.cold_z + dz), 400)
             o = sample(pts)
             if o[:, _COLD].max() >= 0 or o[:, _HOUSING].min() <= 0 or o[:, _HOT].min() <= 0:
                 bad.append(f"x{sx:+d} ang {ang:.2f}")
@@ -142,7 +154,7 @@ def test_h4_no_overlaps():
     hi = np.array([P.hot_pipe_end, P.cold_pipe_end, 40.0])
     batches = [rng.uniform(lo, hi, (400_000, 3)) for _ in range(3)]
     for sx in (1, -1):
-        batches.append(np.array([sx * P.xp, 8.0, 0.7 * P.cold_z]) + rng.uniform(-16, 16, (400_000, 3)))
+        batches.append(np.array([sx * P.xp, 8.0, sx * 0.7 * P.cold_z]) + rng.uniform(-16, 16, (400_000, 3)))
         batches.append(np.array([sx * P.half_len, 0.0, 0.0]) + rng.uniform(-14, 14, (300_000, 3)))
     counts = dict(hot_cold=0, hot_wall=0, cold_wall=0, fluid_housing=0)
     for pts in batches:
@@ -222,6 +234,19 @@ def test_h8_parts_inside_their_bounds():
         _assert(n == 0, f"{obj.name}: inside its reported bounds", f"{n} solid samples outside")
 
 
+def test_h10_continuous_across_mirror_plane():
+    # The two cold ports are one port's formulas evaluated in two frames;
+    # the result must be a true union, not a fold that jumps at x = 0 (a
+    # jump there overestimates distance, and rays step through ports).
+    rng = np.random.default_rng(3)
+    yz = rng.uniform([-35, -40], [60, 40], (300_000, 2))
+    a = sample(np.c_[np.full(len(yz), 1e-3), yz])
+    b = sample(np.c_[np.full(len(yz), -1e-3), yz])
+    jump = np.abs(a - b).max(0)
+    for k, obj in enumerate(OBJS):
+        _assert(jump[k] < 0.01, f"{obj.name}: SDF continuous across x = 0", f"jump {jump[k]:.4f}")
+
+
 def test_h9_circuits_connected():
     try:
         from scipy import ndimage
@@ -247,9 +272,8 @@ def test_h9_circuits_connected():
 
     lab, _ = ndimage.label((o[:, _COLD] < 0).reshape(X.shape))
     iy = np.argmin(abs(ys - (P.cold_pipe_end - 2)))
-    iz = np.argmin(abs(zs - P.cold_z))
-    a = lab[np.argmin(abs(xs - P.xp)), iy, iz]
-    b = lab[np.argmin(abs(xs + P.xp)), iy, iz]
+    a = lab[np.argmin(abs(xs - P.xp)), iy, np.argmin(abs(zs - P.cold_z))]
+    b = lab[np.argmin(abs(xs + P.xp)), iy, np.argmin(abs(zs + P.cold_z))]
     _assert(a > 0 and a == b, "cold circuit connects inlet to outlet")
 
 
@@ -263,6 +287,7 @@ if __name__ == "__main__":
     print("=" * 60)
 
     test_h1_cold_axis_continuous()
+    test_h1b_cold_pipe_flush()
     test_h2_cold_bore_wall_lines()
     test_h3_hot_axis_continuous()
     test_h4_no_overlaps()
@@ -271,6 +296,7 @@ if __name__ == "__main__":
     test_h7_flat_on_bed()
     test_h8_parts_inside_their_bounds()
     test_h9_circuits_connected()
+    test_h10_continuous_across_mirror_plane()
 
     print()
     if _failures:
