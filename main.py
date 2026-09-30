@@ -136,23 +136,23 @@ class _Spec:
     # `print_angle` from horizontal (radians).
     print_angle: float
     # Port fittings: a boss of `fit_wall` round each bore, then a hex nut
-    # whose faces are chamfered down to the boss, then a short spigot.
+    # whose inner face is chamfered down to the boss. The nut ends it.
     fit_wall: float
-    spigot: float
     hot_nut_apothem: float
     hot_nut_half: float
     hot_nut_mid: float  # |x| of the hot nut's middle
     hot_chamfer: float  # hot nut chamfer slope: radius gained per mm axially
-    collar_end: float   # |x| where the hot-port fittings (spigot) end
+    collar_end: float   # |x| where the hot-port fittings (nut's outer face) end
     hot_pipe_end: float  # |x| where the hot fluid pipes end
     hot_roof: float     # y of the flat top of the hot bores' teardrop roof
     cold_nut_apothem: float
     cold_nut_half: float
     cold_nut_mid: float  # y of the cold nut's middle
     cold_chamfer: float  # cold nut chamfer slope: radius gained per mm axially
+    boss_blend: float   # fillet width where each cold boss meets the barrel
     cold_z: float       # |z| offset of the tangential cold ports (+z inlet, -z outlet)
     cold_mouth_y: float  # y where a cold port's axis meets the core wall
-    boss_end: float     # y where the cold-port fittings (spigot) end
+    boss_end: float     # y where the cold-port fittings (nut's top face) end
     flare_y: float      # y of the apex of the cone that props each cold boss
     cold_pipe_end: float  # y where the cold fluid pipes end
     # Mounting base: an H-shaped flange (a spine under the part, a bolt bar
@@ -188,33 +188,44 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
     xp = half_len * _PLENUM_U
     angle = math.radians(self_supporting_deg + _OVERHANG_MARGIN_DEG)
     steep = math.tan(angle)  # rise per unit run of a slope at `angle`
-    # Tangential: the port's outer bore wall lines up with the plenum's
-    # inner wall, so the incoming jet runs along the circumference.
-    cold_z = plenum_r - cold_r
-
-    # Fittings: a thick-walled boss out of the housing ending in a hex nut,
-    # like a compression / union fitting, sized off each port's bore. The
-    # nut's flats stand 1.2 walls proud of the boss, and both its faces are
+    # Fittings: a short thick-walled boss out of the housing, ending in a
+    # hex nut, like a compression / union fitting, sized off each port's
+    # bore. The nut's flats stand 1.2 walls proud of the boss. Its outer
+    # face is the fitting's end; its inner face (towards the body) is
     # chamfered down to the boss. The chamfer is as shallow as printing
     # allows: on the hot nuts (axis horizontal) its underside is a cone
     # generator, which needs radius/axial >= tan(angle); on the cold nuts
     # (axis vertical) the underside chamfer itself is the overhang, which
-    # needs radius/axial <= 1/tan(angle). Each nut is as long as its two
-    # chamfers plus a quarter-bore band of full hex between them.
+    # needs radius/axial <= 1/tan(angle). Each nut is as long as its
+    # chamfer plus a band of full hex of 0.35 bore radii. Between nut and
+    # body the boss shows for half a bore radius.
     fit_wall = 1.6 * wall
-    spigot = fit_wall
+    # Each cold boss is blended into the barrel with a small fillet.
+    boss_blend = wall
+    # Near-tangential: the port sits as far out as it can without its boss
+    # standing proud of the barrel. The boss's outer face is half a fillet
+    # inside the plenum's outer skin at its widest. (Where the two run
+    # nearly parallel, a smooth union bulges by (k/4)(1 - gap/k)²; this gap
+    # keeps that under an eighth of the fillet, flush to print tolerance.)
+    # The bore's outer wall then runs just inside the plenum wall, so the
+    # incoming jet still runs along the circumference.
+    cold_z = plenum_r + wall - (cold_r + fit_wall) - 0.5 * boss_blend
 
     def nut(port_r, slope):
         boss_r = port_r + fit_wall
         apothem = boss_r + 1.2 * wall
         chamfer_len = (apothem / _COS30 - boss_r) / slope
-        return apothem, chamfer_len + 0.25 * port_r
+        return apothem, 0.5 * (chamfer_len + 0.35 * port_r)
 
     hot_apothem, hot_half = nut(hot_r, steep)
     cold_apothem, cold_half = nut(cold_r, 1.0 / steep)
-    collar_end = half_len + hot_r * 2.4
-    cold_nut_top = plenum_r + wall + cold_r * 2.8
-    boss_end = cold_nut_top + spigot
+    # Hot nut: starts half a bore radius past the dome's outer end face.
+    collar_end = half_len + wall + 0.5 * hot_r + 2.0 * hot_half
+    # Cold nut: starts half a bore radius above the highest point of the
+    # plenum under its boss (the boss's inboard edge).
+    boss_top_of_plenum = math.sqrt(max((plenum_r + wall) ** 2
+                                       - (cold_z - cold_r - fit_wall) ** 2, 0.0))
+    boss_end = boss_top_of_plenum + 0.5 * cold_r + 2.0 * cold_half
 
     # Base: its top sits two walls under the plenums' outer skin; the
     # barrel's teardrop keel is truncated there into a saddle foot.
@@ -237,10 +248,9 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
         xp=xp,
         print_angle=angle,
         fit_wall=fit_wall,
-        spigot=spigot,
         hot_nut_apothem=hot_apothem,
         hot_nut_half=hot_half,
-        hot_nut_mid=collar_end - spigot - hot_half,
+        hot_nut_mid=collar_end - hot_half,
         hot_chamfer=steep,
         collar_end=collar_end,
         hot_pipe_end=collar_end + hot_r * 1.8,
@@ -248,16 +258,16 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
         hot_roof=hot_r + fit_wall - wall,
         cold_nut_apothem=cold_apothem,
         cold_nut_half=cold_half,
-        cold_nut_mid=cold_nut_top - cold_half,
+        cold_nut_mid=boss_end - cold_half,
         cold_chamfer=1.0 / steep,
+        boss_blend=boss_blend,
         cold_z=cold_z,
         cold_mouth_y=math.sqrt(max(plenum_r ** 2 - cold_z ** 2, 0.0)),
         boss_end=boss_end,
-        # The prop cone reaches the housing's outer skin at the equator.
+        # The prop cone reaches the housing's outer skin at the equator, so
+        # it's buried in the plenum wall until the boss clears the barrel.
         flare_y=-(plenum_r + wall - cold_z) * steep,
-        # Flush with the fitting's end (a hair inside, so the two faces
-        # don't z-fight).
-        cold_pipe_end=boss_end - 0.02,
+        cold_pipe_end=boss_end + cold_r * 1.5,
         base_top=base_top,
         flange_t=flange_thickness,
         spine_half=foot_half + wall,
@@ -342,14 +352,21 @@ def _hex_prism(u: ti.f32, v: ti.f32, axial: ti.f32, apothem: ti.f32, half_len: t
 
 
 @ti.func
+def _nut_chamfer(r: ti.f32, axial: ti.f32, half_len: ti.f32, boss_r: ti.f32, slope: ti.f32) -> ti.f32:
+    """The cone that chamfers a nut's inner face (axial = -half_len; axial
+    grows outward, away from the body) down to its boss: radius `boss_r`
+    at that face, growing by `slope` per unit outward."""
+    return (r - boss_r - (axial + half_len) * slope) / ti.sqrt(1.0 + slope * slope)
+
+
+@ti.func
 def _chamfered_nut(u: ti.f32, v: ti.f32, axial: ti.f32, apothem: ti.f32, half_len: ti.f32,
                    boss_r: ti.f32, slope: ti.f32) -> ti.f32:
-    """A `_hex_prism` nut with both faces chamfered down to its boss: a
-    double cone, radius `boss_r` at each face growing by `slope` per unit
-    inward, trims its flats and corners."""
+    """A `_hex_prism` nut whose inner face is chamfered down to its boss
+    by `_nut_chamfer`. Its outer face stays flat: it's the fitting's end."""
     r = ti.Vector([u, v]).norm()
-    cone = (r - boss_r - (half_len - ti.abs(axial)) * slope) / ti.sqrt(1.0 + slope * slope)
-    return ti.max(_hex_prism(u, v, axial, apothem, half_len), cone)
+    return ti.max(_hex_prism(u, v, axial, apothem, half_len),
+                  _nut_chamfer(r, axial, half_len, boss_r, slope))
 
 
 @ti.data_oriented
@@ -386,6 +403,7 @@ class HeatExchangerPart(GeometryObject):
         self.cold_nut_apothem, self.cold_nut_half = s.cold_nut_apothem, s.cold_nut_half
         self.cold_nut_mid, self.cold_chamfer = s.cold_nut_mid, s.cold_chamfer
         self.hot_roof, self.flare_y = s.hot_roof, s.flare_y
+        self.boss_blend = s.boss_blend
         # Printed overhang angle: its cos / sin for the teardrop keels, and
         # 1/tan for the cold bosses' prop cones.
         self.keel_c, self.keel_s = math.cos(s.print_angle), math.sin(s.print_angle)
@@ -395,10 +413,16 @@ class HeatExchangerPart(GeometryObject):
         self.spine_half, self.rib_half = s.spine_half, s.rib_half
         self.bolt_x, self.bolt_z, self.bolt_r, self.lug_r = s.bolt_x, s.bolt_z, s.bolt_r, s.lug_r
         # The rib's end: its underside leaves the flange at `foot_end` and
-        # rises at the print angle to the hot collar's keel apex (hot_boss_r
-        # / cos below the axis) at the fitting's end.
+        # rises at the print angle to the hot fitting's lowest point, at its
+        # outer end: the collar keel's apex, or the nut keel's (its faces
+        # pass through the nut's lower side corners) as far as the nut's
+        # chamfer cone lets it reach there, whichever is lower.
         self.rib_rise = math.tan(s.print_angle)
-        self.foot_end = s.collar_end + (s.base_top + self.hot_boss_r / self.keel_c) / self.rib_rise
+        a = s.hot_nut_apothem
+        nut_reach = min(0.5 * a / _COS30 + a * self.rib_rise,
+                        self.hot_boss_r + 2.0 * s.hot_nut_half * s.hot_chamfer)
+        fitting_low = min(-self.hot_boss_r / self.keel_c, -nut_reach)
+        self.foot_end = s.collar_end - (fitting_low - s.base_top) / self.rib_rise
 
         # Mouth fillets: each port's bore blends into the core over a
         # fraction of its radius.
@@ -524,8 +548,9 @@ class HeatExchangerPart(GeometryObject):
         # u = y: a corner points straight down. A hex's faces either side
         # of a corner are only 30° from horizontal, so below its two side
         # corners the nut carries a keel of print-angle faces, which lands
-        # on the rib. The chamfer cones, steep enough to print on this
-        # horizontal axis, trim the keel's ends like the rest of the nut.
+        # on the rib. The inner chamfer cone, steep enough to print on this
+        # horizontal axis, trims the keel's inner end like the rest of the
+        # nut; its outer end is flat, flush with the nut's outer face.
         u, v, axial = q.y, q.z, ti.abs(q.x) - self.hot_nut_mid
         a = self.hot_nut_apothem
         side_y = -0.5 * a / _COS30  # height of the two lower side corners
@@ -533,9 +558,8 @@ class HeatExchangerPart(GeometryObject):
                              - (a * self.keel_s - side_y * self.keel_c), u - side_y),
                       ti.abs(axial) - self.hot_nut_half)
         nut = _chamfered_nut(u, v, axial, a, self.hot_nut_half, self.hot_boss_r, self.hot_chamfer)
-        r = ti.Vector([u, v]).norm()
-        s = self.hot_chamfer
-        cone = (r - self.hot_boss_r - (self.hot_nut_half - ti.abs(axial)) * s) / ti.sqrt(1.0 + s * s)
+        cone = _nut_chamfer(ti.Vector([u, v]).norm(), axial, self.hot_nut_half,
+                            self.hot_boss_r, self.hot_chamfer)
         return ti.min(nut, ti.max(keel, cone))
 
     @ti.func
@@ -643,8 +667,8 @@ class HeatExchangerPart(GeometryObject):
             keel = self._keel_r(q.y, q.z)
             body = ti.max(self._profile(ax, keel) - self.wall, self.base_top - q.y)
             collar = _capped_cylinder(keel - self.hot_boss_r, _slab(ax, 0.0, self.collar_end))
-            fittings = ti.min(ti.min(collar, self._hot_nut(q)),
-                              ti.min(self._cold_boss(q), self._cold_nut(q)))
+            body = _smooth_min(body, self._cold_boss(q), self.boss_blend)
+            fittings = ti.min(ti.min(collar, self._hot_nut(q)), self._cold_nut(q))
             solid = ti.min(ti.min(body, fittings), self._base(q))
             d = ti.max(solid, -cavity)
             if ti.static(self.cutaway):
