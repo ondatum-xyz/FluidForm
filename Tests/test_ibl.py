@@ -25,6 +25,7 @@ Run:
 
 from __future__ import annotations
 
+import re
 import ast
 import inspect
 import sys
@@ -57,6 +58,15 @@ def _note(name: str, detail: str = "") -> None:
 # ---------------------------------------------------------------------------
 _SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "SceneRenderer.py"
 _SR_SRC  = _SR_PATH.read_text(encoding="utf-8")
+
+def _sets_default(src: str, field: str, value: str) -> bool:
+    """True if *src* initialises `field` to `value`, in either the direct
+    form (`field[None] = value`) or the deferred Scene.__init__ form
+    (`self._init_set(self.field, value)`, see _flush_init in SceneRenderer.py)."""
+    v = re.escape(value)
+    return bool(re.search(rf"\b{field}\[None\]\s*=\s*{v}(?![\w.])", src)
+                or re.search(rf"_init_set\(self\.{field},\s*{v}\)", src))
+
 _SR_TREE = ast.parse(_SR_SRC)
 
 
@@ -85,9 +95,9 @@ def test_k1_init_fields():
     _assert("hdri_pixels" in _SR_SRC, "hdri_pixels field declared in __init__")
     _assert("hdri_enabled" in _SR_SRC, "hdri_enabled field declared in __init__")
     _assert("hdri_exposure" in _SR_SRC, "hdri_exposure field declared in __init__")
-    _assert("hdri_enabled[None] = 0" in _SR_SRC,
+    _assert(_sets_default(_SR_SRC, "hdri_enabled", "0"),
             "hdri_enabled initialised to 0 (disabled by default)")
-    _assert("hdri_exposure[None] = 1.0" in _SR_SRC,
+    _assert(_sets_default(_SR_SRC, "hdri_exposure", "1.0"),
             "hdri_exposure initialised to 1.0")
 
 

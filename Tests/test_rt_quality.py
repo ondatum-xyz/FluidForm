@@ -27,6 +27,7 @@ Run:
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -50,6 +51,15 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 # ---------------------------------------------------------------------------
 _SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "SceneRenderer.py"
 _SR_SRC  = _SR_PATH.read_text(encoding="utf-8")
+
+def _sets_default(src: str, field: str, value: str) -> bool:
+    """True if *src* initialises `field` to `value`, in either the direct
+    form (`field[None] = value`) or the deferred Scene.__init__ form
+    (`self._init_set(self.field, value)`, see _flush_init in SceneRenderer.py)."""
+    v = re.escape(value)
+    return bool(re.search(rf"\b{field}\[None\]\s*=\s*{v}(?![\w.])", src)
+                or re.search(rf"_init_set\(self\.{field},\s*{v}\)", src))
+
 
 import ast as _ast
 
@@ -84,13 +94,13 @@ def test_l1_init_fields():
             "td_alpha_static field declared")
     _assert("nee_enabled" in _SR_SRC,
             "nee_enabled field declared")
-    _assert("td_enabled[None] = 0" in _SR_SRC,
+    _assert(_sets_default(_SR_SRC, "td_enabled", "0"),
             "td_enabled initialised to 0 (disabled by default)")
-    _assert("nee_enabled[None] = 0" in _SR_SRC,
+    _assert(_sets_default(_SR_SRC, "nee_enabled", "0"),
             "nee_enabled initialised to 0 (disabled by default)")
-    _assert("td_alpha_motion[None] = 0.1" in _SR_SRC,
+    _assert(_sets_default(_SR_SRC, "td_alpha_motion", "0.1"),
             "td_alpha_motion default 0.1")
-    _assert("td_alpha_static[None] = 0.05" in _SR_SRC,
+    _assert(_sets_default(_SR_SRC, "td_alpha_static", "0.05"),
             "td_alpha_static default 0.05")
 
 
@@ -210,8 +220,8 @@ def test_l8_alpha_zero_is_overwrite():
 def test_l9_alpha_defaults():
     """L9 — Motion alpha (0.1) > static alpha (0.05): faster fade during motion."""
     print("\nL9  Alpha defaults: motion (0.1) > static (0.05)")
-    motion_present = "td_alpha_motion[None] = 0.1" in _SR_SRC
-    static_present = "td_alpha_static[None] = 0.05" in _SR_SRC
+    motion_present = _sets_default(_SR_SRC, "td_alpha_motion", "0.1")
+    static_present = _sets_default(_SR_SRC, "td_alpha_static", "0.05")
     _assert(motion_present and static_present,
             "Both alpha defaults present in source")
     _assert(0.1 > 0.05, "Motion alpha 0.1 > static alpha 0.05 (motion fades faster)")
