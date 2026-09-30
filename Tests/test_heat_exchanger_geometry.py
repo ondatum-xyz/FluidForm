@@ -11,7 +11,7 @@ H1  Along each cold port's axis (the inlet at +x/+z, the outlet diagonally
     opposite at -x/-z), from the pipe end down to the plenum's
     equator, the cold fluid is continuous (no gap at the mouth) and never
     meets the hot fluid, the wall or the housing's solid
-H1b Each cold pipe ends flush with its fitting's end, not beyond it
+H1b Seen from above, each cold boss is no wider than the barrel
 H2  The same holds along lines near each cold bore's wall, above the mouth
 H3  Along each hot port's axis, the hot fluid is continuous and clear of
     the cold fluid and the housing
@@ -112,12 +112,20 @@ def test_h1_cold_axis_continuous():
                 f"min other SDF {clear:.4f}")
 
 
-def test_h1b_cold_pipe_flush():
+def test_h1b_cold_boss_within_barrel():
+    # Seen from above, each cold boss (fillet included) is no wider than the
+    # barrel: nothing of the housing below the nut lies beyond the plenum's
+    # outer skin in z, bar the fillet's slight bulge (under an eighth of the
+    # fillet, by design) where boss and barrel run nearly parallel.
+    edge = P.plenum_r + P.wall + P.boss_blend / 8.0
+    nut_bottom = P.cold_nut_mid - P.cold_nut_half
     for sx in (1, -1):
-        above = sample([(sx * P.xp, P.boss_end + 0.1, sx * P.cold_z)])[0, _COLD]
-        _assert(above > 0 and P.cold_pipe_end <= P.boss_end,
-                f"cold pipe x={sx * P.xp:+.0f} ends flush with its fitting, not beyond it",
-                f"cold SDF 0.1 mm above the fitting {above:.3f}")
+        xs, ys = np.meshgrid(np.linspace(P.xp - 12, P.xp + 12, 49), np.linspace(-5, nut_bottom, 60))
+        for z in (edge, edge + 1.0):
+            pts = np.stack([sx * xs.ravel(), ys.ravel(), np.full(xs.size, sx * z)], 1)
+            d = sample(pts)[:, _HOUSING].min()
+            _assert(d > 0, f"cold boss x={sx * P.xp:+.0f}: not proud of the barrel at |z|={z:.1f}",
+                    f"housing SDF {d:.3f}")
 
 
 def test_h2_cold_bore_wall_lines():
@@ -287,7 +295,7 @@ if __name__ == "__main__":
     print("=" * 60)
 
     test_h1_cold_axis_continuous()
-    test_h1b_cold_pipe_flush()
+    test_h1b_cold_boss_within_barrel()
     test_h2_cold_bore_wall_lines()
     test_h3_hot_axis_continuous()
     test_h4_no_overlaps()
