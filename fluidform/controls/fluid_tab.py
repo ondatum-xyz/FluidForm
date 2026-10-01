@@ -2,7 +2,7 @@
 
 import taichi as ti
 
-from .widgets import section, DANGER
+from .widgets import section, slider, slider_int, DANGER
 
 
 def draw(gui, renderer, state, spawn_state):
@@ -17,12 +17,12 @@ def draw(gui, renderer, state, spawn_state):
                 for fs in r.fluid_systems:
                     fs.update(dt)
 
-        r.fluid_speed = gui.slider_float("Speed", r.fluid_speed, 0.1, 3.0)
+        r.fluid_speed = slider(gui, "Speed", r.fluid_speed, 0.1, 3.0, unit="×")
 
     if section(gui, state, "fluid_spawn", "Spawn Controls"):
         spawn_state["count"] = gui.slider_int("Count", spawn_state["count"], 50, 1000)
-        spawn_state["height"] = gui.slider_float("Height", spawn_state["height"], 1.0, 15.0)
-        spawn_state["size"] = gui.slider_float("Size", spawn_state["size"], 0.5, 5.0)
+        spawn_state["height"] = slider(gui, "Height", spawn_state["height"], 1.0, 15.0, unit="mm")
+        spawn_state["size"] = slider(gui, "Size", spawn_state["size"], 0.5, 5.0, unit="mm")
 
         if gui.button("Spawn Particles"):
             center = ti.Vector([0.0, spawn_state["height"], 0.0])

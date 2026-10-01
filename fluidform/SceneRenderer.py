@@ -520,6 +520,10 @@ class Camera:
         # Internal state for smooth transitions
         self.last_mouse_pos = None
         self.mouse_over_ui_callback = None
+        # Offered every PRESS event before the camera acts on it; returning
+        # True consumes it (the controls panel uses this for clicks on the
+        # panel and for typing into numeric fields).
+        self.ui_event_filter = None
         self.pick_callback = None  # Called on Ctrl+click: pick_callback(norm_x, norm_y)
         self.is_moving = False
         self.is_over_ui = False  # True while mouse hovers over any GUI panel
@@ -535,6 +539,8 @@ class Camera:
         
         # 1. Handle "One-Shot" Events (Press)
         for event in window.get_events(ti.ui.PRESS):
+            if self.ui_event_filter is not None and self.ui_event_filter(event):
+                continue
             if event.key == ti.ui.ESCAPE:
                 window.running = False
             elif event.key == 'r':
@@ -813,6 +819,8 @@ class Scene:
         
         self.show_controls = show_controls
         self._controls_window = None  # Set by _open_controls_window() after full init
+        self._ui_ctx = None           # Shared custom-UI drawing state (controls panel, pick HUD)
+        self._pick_hud = None
 
         # Issue #83 / #94: every Python-scope write to a Taichi field
         # materialises all fields allocated so far into a new SNode tree.
@@ -3880,8 +3888,6 @@ class Scene:
             # and friends call this unconditionally regardless of mode, so this
             # must no-op rather than raise on self.canvas/self.window being None.
             return
-        from .controls.widgets import progress_bar, FLUX, POSITIVE, FAINT
-
         # Every real call site starts a new boot sequence at progress=None or
         # 0.0 and ends it at 1.0 (precompile()'s 3 stages, the one-time RT
         # kernel compile's 2 calls, the one-shot "Initializing Renderer..."
@@ -3891,29 +3897,13 @@ class Scene:
             self._boot_log = []
         self._boot_log.append({"message": message, "detail": detail, "progress": progress})
 
-        self.canvas.set_background_color((0.08, 0.08, 0.08))
-        gui = self.window.get_gui()
-
-        # Center the loading window
-        w_w, w_h = 0.5, 0.4
-        w_x, w_y = (1.0 - w_w) / 2, (1.0 - w_h) / 2
-
-        with gui.sub_window("System Status", w_x, w_y, w_w, w_h) as w:
-            for i, entry in enumerate(self._boot_log):
-                is_last = i == len(self._boot_log) - 1
-                if not is_last:
-                    w.text(f"✓ {entry['message']}", color=POSITIVE)
-                else:
-                    w.text(f"› {entry['message']}", color=FLUX)
-                    if entry["detail"]:
-                        w.text(entry["detail"], color=FAINT)
-                    if entry["progress"] is not None:
-                        bar_len = 25
-                        filled = int(entry["progress"] * bar_len)
-                        w.text(f"{progress_bar(filled, bar_len)} {int(entry['progress'] * 100)}%", color=FLUX)
-                    if elapsed is not None:
-                        w.text(f"Elapsed: {elapsed:.1f}s", color=FAINT)
-
+        # Drawn on the CPU (controls/loading.py): this screen is up while
+        # kernels compile, so it must not need a kernel of its own.
+        from taichi.ui.utils import get_field_info
+        from .controls import loading
+        ctx = self._ui_context()
+        self._loading_frame = loading.render(self.res, ctx.fonts, self._boot_log, elapsed, ctx.scale)
+        self.canvas.canvas.set_image(get_field_info(self._loading_frame))
         self.window.show()
 
     def sync_uniforms(self):
@@ -4255,6 +4245,15 @@ class Scene:
         # Overhang overlay JIT-compiles on first use — only paid when
         # show_overhang is toggled AND a build volume is set, which most
         # scenes never do.  Skipping it here trims startup by a few seconds.
+
+        # Controls panel / selection HUD kernels: one rasteriser plus the
+        # display conversion with the panel blended in (per display buffer).
+        if self.show_controls or getattr(self, 'material_selection', False):
+            t4 = time.time()
+            ov = self._ui_context().overlay
+            ov.warmup()
+            ov.warmup_present(self.canvas, self.pixels)
+            print(f"[FluidForm] Controls UI      ready ({time.time() - t4:.1f}s)", flush=True)
 
         t_all = time.time() - t_total
         print(f"[FluidForm] Startup ready in {t_all:.1f}s — Ray Trace kernel compiles on first toggle into RT mode.", flush=True)
@@ -8272,7 +8271,19 @@ class Scene:
             )
             display_buf = self.pixels_overlay
 
-        self.canvas.set_image(display_buf)
+        # Controls panel and selection HUD build (and, only when their content
+        # changed, rasterise) into the shared UI overlay, which is blended in
+        # during the display conversion set_image would run anyway.
+        if self._controls_window:
+            if self._controls_window.alive:
+                self._controls_window.update()
+            else:
+                self._controls_window = None
+        self._draw_pick_hud()
+        if self._ui_ctx is not None and self._ui_ctx.overlay.visible:
+            self._ui_ctx.overlay.present(self.canvas, display_buf)
+        else:
+            self.canvas.set_image(display_buf)
 
         self.gui_scene.set_camera(self.camera.cam)
         self.gui_scene.ambient_light((0.8, 0.8, 0.8))
@@ -8290,16 +8301,6 @@ class Scene:
 
         self.canvas.scene(self.gui_scene)
 
-        # Poll the controls window (same thread, non-blocking)
-        # Update BEFORE main window show/sleep to ensure input responsiveness
-        if self._controls_window:
-            if self._controls_window.alive:
-                self._controls_window.update()
-            else:
-                self._controls_window = None
-
-        self._draw_pick_hud()
-
         # FPS limiter — sleep for any remaining time in the target frame budget
         if self.target_fps > 0:
             target_dt = 1.0 / self.target_fps
@@ -8313,49 +8314,34 @@ class Scene:
     def set_lines(self, vertices, colors, count, width=1.0):
         self.lines_data = {'vertices': vertices, 'colors': colors, 'count': count, 'width': width}
 
+    def _ui_context(self):
+        """Shared drawing state for the controls panel and selection HUD."""
+        if self._ui_ctx is None:
+            from .controls.context import UIContext
+            self._ui_ctx = UIContext(self.res)
+        return self._ui_ctx
+
     def _draw_pick_hud(self):
-        """Draw a small "Selection" panel showing the currently picked
-        object's identity and `describe()` parameters.
+        """Show a small "Selection" card with the picked object's identity
+        and `describe()` parameters (controls/hud.py).
 
         Independent of the main controls window (`_controls_window`) and its
         `show_controls` flag — Ctrl+click picking works whenever
         `material_selection=True`, so the HUD should be visible under the
         same condition rather than requiring the full controls panel to be
         open too. Drawn top-right so it never overlaps the controls
-        window's top-left rect.
+        panel's top-left rect.
         """
         if self.headless or self.window is None:
             return
         if not getattr(self, 'material_selection', False):
             return
-        obj = self.picked_object
-        if obj is None:
-            return
-
-        name = getattr(obj, 'display_name', None) or type(obj).__name__
-        describe = getattr(obj, 'describe', None)
-        info = describe() if callable(describe) else {}
-
-        # Docs/BRAND.md §2: FORM marks a held selection (this HUD's whole
-        # reason for existing), MUTED/FAINT are the readout/rule tokens
-        # every tab already uses — this sub_window was missed in the
-        # original #87 pass since it isn't drawn from controls/.
-        from .controls.widgets import FORM, MUTED, FAINT
-
-        gui = self.window.get_gui()
-        h = min(0.30, 0.08 + 0.03 * (len(info) + 2))
-        with gui.sub_window("Selection", 0.72, 0.02, 0.26, h) as w:
-            w.text(f"[{self.picked_object_id}] {name}", color=FORM)
-            w.text(type(obj).__name__, color=MUTED)
-            enabled = bool(getattr(obj, 'enabled', True))
-            w.text(f"Enabled: {enabled}", color=MUTED)
-            if info:
-                w.text("─" * 30, color=FAINT)
-                for k, v in list(info.items())[:12]:
-                    if isinstance(v, float):
-                        w.text(f"{k}: {v:.4g}", color=MUTED)
-                    else:
-                        w.text(f"{k}: {v}", color=MUTED)
+        if self._pick_hud is None:
+            if self.picked_object is None:
+                return
+            from .controls.hud import PickHUD
+            self._pick_hud = PickHUD(self._ui_context())
+        self._pick_hud.update(self)
 
     def pick_object_at(self, norm_x: float, norm_y: float):
         """Identify the scene object under a normalised screen-space cursor position.

@@ -282,6 +282,12 @@ SUITES: list[dict] = [
         "timeout": 30,
     },
     {
+        "name":    "controls_panel",
+        "file":    "test_controls_panel.py",
+        "desc":    "Custom-drawn controls panel: widget input, time-based animation, idle skipping, band binning, present bit-exactness",
+        "timeout": 60,
+    },
+    {
         "name":    "csg_sync_hazard",
         "file":    "test_csg_sync_hazard.py",
         "desc":    "Deep CSG chains stay valid for direct .SDF sampling, only rejected once actually synced to a GPU Scene",

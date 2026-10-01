@@ -1,23 +1,20 @@
 """Render tab — quality, OOB mode, visibility, SDF cache, LOD, camera."""
 
-from .widgets import section, hint, readout
+from .widgets import section, hint, readout, cycle_button, slider
 
 
 def draw(gui, renderer, state):
     r = renderer
+    tier_names = ["Direct", "Ray Traced"]
+    current_tier = int(r.render_mode[None])
 
-    readout(gui, f"FPS: {r._fps:.1f}")
-
-    if section(gui, state, "render_quality", "Render Quality"):
-        # Render Quality — single slider from the instant raster preview
-        # up to the full progressive multi-bounce path tracer.
-        tier_names = ["Direct", "Ray Traced"]
-        current_tier = int(r.render_mode[None])
-        new_tier = gui.slider_int("Quality", current_tier, 0, 1)
+    if section(gui, state, "render_quality", "Render Quality", summary=tier_names[current_tier]):
+        # Render Quality — from the instant raster preview up to the full
+        # progressive multi-bounce path tracer.
+        new_tier = cycle_button(gui, current_tier, tier_names, prefix="Quality: ")
         if new_tier != current_tier:
             r.set_render_tier(new_tier)
-        readout(gui, f"Tier: {tier_names[current_tier]}")
-        if r.render_mode[None] == 1:
+        if current_tier == 1:
             if not r._rt_compiled:
                 readout(gui, "RT: compiling on first use...")
             else:
@@ -26,17 +23,14 @@ def draw(gui, renderer, state):
         # tab) only runs in Ray Traced — see SceneRenderer.render().
         if current_tier == 0:
             hint(gui, "SSAO active here; God Rays inactive in Direct")
-            r.q0_light_scale = gui.slider_float(
-                "Direct Light", float(r.q0_light_scale), 0.0, 2.0)
-            r.q0_ambient_scale = gui.slider_float(
-                "Ambient", float(r.q0_ambient_scale), 0.0, 2.0)
+            r.q0_light_scale = slider(gui, "Direct Light", float(r.q0_light_scale), 0.0, 2.0, unit="×")
+            r.q0_ambient_scale = slider(gui, "Ambient", float(r.q0_ambient_scale), 0.0, 2.0, unit="×")
         else:
             hint(gui, "God Rays active here; SSAO inactive in Ray Traced")
 
-    if section(gui, state, "oob_visibility", "OOB & Visibility"):
-        modes = ["Clip", "Red", "On"]
-        if gui.button(f"Mode: {modes[r.oob_mode]}"):
-            r.oob_mode = (r.oob_mode + 1) % 3
+    modes = ["Clip", "Red", "On"]
+    if section(gui, state, "oob_visibility", "OOB & Visibility", summary=f"OOB {modes[r.oob_mode]}"):
+        r.oob_mode = cycle_button(gui, r.oob_mode, modes, prefix="Mode: ")
 
         r.show_bbox = gui.checkbox("Show BBox", r.show_bbox)
         r.show_floor = gui.checkbox("Show Floor", r.show_floor)
@@ -44,13 +38,12 @@ def draw(gui, renderer, state):
             hint(gui, "No build volume in this scene — both are no-ops", caution=True)
 
         refs = bool(r.show_references[None])
-        if gui.checkbox("Show References", refs):
-            r.show_references[None] = 1
-        else:
-            r.show_references[None] = 0
+        new_refs = gui.checkbox("Show References", refs)
+        if new_refs != refs:
+            r.show_references[None] = int(new_refs)
 
-    if section(gui, state, "sdf_cache", "SDF Cache", default_open=False):
-        use_cache = bool(r.use_sdf_cache[None])
+    use_cache = bool(r.use_sdf_cache[None])
+    if section(gui, state, "sdf_cache", "SDF Cache", default_open=False, summary="On" if use_cache else "Off"):
         new_cache = gui.checkbox("Enabled", use_cache)
         if new_cache != use_cache:
             # Issue #59: go through the persistent property so the choice
@@ -60,20 +53,24 @@ def draw(gui, renderer, state):
         if new_cache and bool(r.lod_enabled[None]):
             hint(gui, "Bake uses d_total=0, which disables Lattice LOD below", caution=True)
 
-    if section(gui, state, "lattice_lod", "Lattice LOD", default_open=False):
-        lod_on = bool(r.lod_enabled[None])
-        if gui.checkbox("Enabled", lod_on):
-            r.lod_enabled[None] = 1
-        else:
-            r.lod_enabled[None] = 0
-        if lod_on:
-            r.lod_factor[None] = gui.slider_float("Factor", float(r.lod_factor[None]), 0.0, 2.0)
-            r.lod_near[None] = gui.slider_float("Near", float(r.lod_near[None]), 0.0, 50.0)
-            r.lod_far[None] = gui.slider_float("Far", float(r.lod_far[None]), 1.0, 200.0)
+    lod_on = bool(r.lod_enabled[None])
+    if section(gui, state, "lattice_lod", "Lattice LOD", default_open=False, summary="On" if lod_on else "Off"):
+        new_lod = gui.checkbox("Enabled", lod_on)
+        if new_lod != lod_on:
+            r.lod_enabled[None] = int(new_lod)
+        if new_lod:
+            for field, label, lo, hi, unit in ((r.lod_factor, "Factor", 0.0, 2.0, ""),
+                                               (r.lod_near, "Near", 0.0, 50.0, "mm"),
+                                               (r.lod_far, "Far", 1.0, 200.0, "mm")):
+                old = float(field[None])
+                new = slider(gui, label, old, lo, hi, unit=unit)
+                if new != old:
+                    field[None] = new
             if bool(r.use_sdf_cache[None]):
                 hint(gui, "SDF Cache is on above — LOD has no visible effect", caution=True)
 
-    if section(gui, state, "camera", "Camera"):
+    orbit = bool(r.camera.orbit_mode)
+    if section(gui, state, "camera", "Camera", summary="Orbiting" if orbit else None):
+        r.camera.orbit_mode = gui.checkbox("Auto-Orbit", r.camera.orbit_mode)
         if gui.button("Reset Camera"):
             r.camera.reset_camera()
-        r.camera.orbit_mode = gui.checkbox("Auto-Orbit", r.camera.orbit_mode)
