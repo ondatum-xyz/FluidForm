@@ -32,8 +32,6 @@ Usage
     scene.sync_objects_to_gpu()
 """
 
-from __future__ import annotations
-
 import math
 import dataclasses
 from typing import List, Optional, Tuple
@@ -214,9 +212,11 @@ class PrintabilityAnalyser:
                     sin_t = ti.sin(threshold)
 
                     if dot < -sin_t:
-                        # Overhang — store excess angle in radians
+                        # Overhang — store excess angle in radians: how far the
+                        # normal sits inside the unsupported cone around -build_dir
+                        # (0 at the limit, pi/2 - threshold for a flat ceiling).
                         clamped = ti.min(1.0, ti.max(-1.0, -dot))
-                        excess  = ti.acos(clamped) - (ti.static(math.pi) * 0.5 - threshold)
+                        excess  = (ti.static(math.pi) * 0.5 - threshold) - ti.acos(clamped)
                         self._state[i, j, k] = 2
                         self._angle[i, j, k] = excess
                     else:
