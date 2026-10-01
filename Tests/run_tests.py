@@ -362,6 +362,12 @@ SUITES: list[dict] = [
         "timeout": 120,
     },
     {
+        "name":    "issue96_step_export_reporting",
+        "file":    "test_issue96_step_export_reporting.py",
+        "desc":    "Issue #96 regression: STEP writer names skipped objects, strict mode, CSG-modified primitives rejected, orientation applied, Cylinder along local y",
+        "timeout": 60,
+    },
+    {
         "name":    "heat_exchanger_geometry",
         "file":    "test_heat_exchanger_geometry.py",
         "desc":    "main.py gyroid heat exchanger: port continuity, hot/cold/wall/housing partition, distributor rings, bolt holes, flat bed, bounds, circuit connectivity",

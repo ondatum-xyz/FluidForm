@@ -14,7 +14,7 @@ Investigation note (Phase 13):
 from __future__ import annotations
 import math
 import datetime
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -35,6 +35,36 @@ def _list_refs(ids) -> str:
     return f"({_refs(*ids)})"
 
 
+Mat3 = Tuple[Tuple[float, float, float], ...]
+
+
+def _quat_matrix(q) -> Mat3:
+    """Rotation matrix of quaternion (x, y, z, w) — the same active rotation
+    GeometryObject.rotate_vector applies (local → world)."""
+    x, y, z, w = (float(q[0]), float(q[1]), float(q[2]), float(q[3]))
+    n = math.sqrt(x*x + y*y + z*z + w*w) or 1.0
+    x, y, z, w = x/n, y/n, z/n, w/n
+    return ((1 - 2*(y*y + z*z), 2*(x*y - z*w),     2*(x*z + y*w)),
+            (2*(x*y + z*w),     1 - 2*(x*x + z*z), 2*(y*z - x*w)),
+            (2*(x*z - y*w),     2*(y*z + x*w),     1 - 2*(x*x + y*y)))
+
+
+def _mat_mul(a: Mat3, b: Mat3) -> Mat3:
+    return tuple(tuple(sum(a[i][k] * b[k][j] for k in range(3)) for j in range(3))
+                 for i in range(3))
+
+
+def _mat_vec(m: Mat3, x, y, z) -> Tuple[float, float, float]:
+    return (m[0][0]*x + m[0][1]*y + m[0][2]*z,
+            m[1][0]*x + m[1][1]*y + m[1][2]*z,
+            m[2][0]*x + m[2][1]*y + m[2][2]*z)
+
+
+#: The cylinder builder extrudes along +z; FluidForm's Cylinder extrudes along
+#: local +y. Rotating -90° about x maps (x, y, z) → (x, z, -y), i.e. +z → +y.
+_Z_TO_Y: Mat3 = ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, -1.0, 0.0))
+
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Core entity accumulator
 # ─────────────────────────────────────────────────────────────────────────────
@@ -45,6 +75,13 @@ class _StepFile:
     def __init__(self):
         self._lines: List[str] = []
         self._id = 0
+        self.set_frame()
+
+    # ── placement: builders emit object-local coordinates, pt()/dir() map
+    # them into world space (rotate, then translate to the object's centre) ──
+    def set_frame(self, center=(0.0, 0.0, 0.0), rot: Optional[Mat3] = None) -> None:
+        self._origin = tuple(float(c) for c in center)
+        self._rot = rot
 
     # ── raw entity writer ──────────────────────────────────────────────────
     def e(self, type_name: str, args: str) -> int:
@@ -54,9 +91,15 @@ class _StepFile:
 
     # ── geometry primitives ───────────────────────────────────────────────
     def pt(self, x, y, z) -> int:
+        if self._rot is not None:
+            x, y, z = _mat_vec(self._rot, x, y, z)
+        ox, oy, oz = self._origin
+        x, y, z = x + ox, y + oy, z + oz
         return self.e("CARTESIAN_POINT", f"'',({_f(x)},{_f(y)},{_f(z)})")
 
     def dir(self, x, y, z) -> int:
+        if self._rot is not None:
+            x, y, z = _mat_vec(self._rot, x, y, z)
         return self.e("DIRECTION", f"'',({_f(x)},{_f(y)},{_f(z)})")
 
     def vec(self, d: int, mag: float) -> int:
@@ -341,26 +384,70 @@ def _build_cylinder(sf: _StepFile, cx, cy, cz, r, h) -> int:
 SUPPORTED_PRIMITIVES = frozenset({"Box", "Sphere", "Cylinder"})
 
 
-def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene") -> bool:
+def step_unsupported_reason(obj) -> Optional[str]:
+    """Why *obj* cannot be written exactly as a STEP solid, or None if it can.
+
+    A supported class is not enough: union/subtraction/intersection, the
+    apply_* deformations, tile() and surface_roughen() all rewrite the
+    object's SDF in place (an instance-level ``SDF`` attribute) without
+    changing its class, and writing the bare primitive would drop them.
+    """
+    cls = obj.__class__.__name__
+    if cls not in SUPPORTED_PRIMITIVES:
+        return "unsupported type"
+    if "SDF" in vars(obj):
+        return "modified by CSG/deformation"
+    return None
+
+
+def _label(obj) -> str:
+    cls = obj.__class__.__name__
+    name = getattr(obj, "name", None)
+    return f"{cls} '{name}'" if name else cls
+
+
+def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene",
+                     strict: bool = False) -> bool:
     """Write a minimal AP214 STEP file for a list of FluidForm geometry objects.
 
-    Only ``Box``, ``Sphere``, and ``Cylinder`` primitives are supported.
-    Other object types are silently skipped.
+    Only unmodified ``Box``, ``Sphere``, and ``Cylinder`` primitives are
+    written (centre and orientation applied). Anything else — other types, or
+    a supported primitive modified by CSG/deformation (see
+    ``step_unsupported_reason``) — is skipped and named in a
+    ``[StepWriter] SKIPPED`` line. Disabled objects are left out, as in the
+    renderer.
 
     Parameters
     ----------
     objects : list of GeometryObject
-        Scene objects to export (only supported types are written).
+        Scene objects to export.
     path    : str
         Output ``.step`` / ``.stp`` file path.
     name    : str
         Scene name embedded in the file header.
+    strict  : bool
+        If True, raise ``ValueError`` instead of writing a partial file when
+        any enabled object would be skipped.
 
     Returns
     -------
     bool
-        True if at least one solid was written, False if no supported objects.
+        True if at least one solid was written, False if nothing writable.
+        True does not mean every object was written — use ``strict=True``
+        or check ``step_unsupported_reason`` up front for that.
     """
+    reasons = [(o, step_unsupported_reason(o)) for o in objects
+               if getattr(o, "enabled", True)]
+    skipped = [(o, r) for o, r in reasons if r is not None]
+    writable = [o for o, r in reasons if r is None]
+    if skipped:
+        listing = ", ".join(f"{_label(o)} ({r})" for o, r in skipped)
+        if strict:
+            raise ValueError(
+                f"write_scene_step(strict=True): {len(skipped)} object(s) "
+                f"cannot be written exactly: {listing}")
+        print(f"[StepWriter] SKIPPED {len(skipped)} object(s): {listing}")
+
     sf = _StepFile()
 
     # ── Mandatory AP214 product/context boilerplate ─────────────────────────
@@ -375,28 +462,28 @@ def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene") ->
     solid_ids: List[int] = []
     solid_labels: List[str] = []
 
-    for obj in objects:
+    for obj in writable:
         cls = obj.__class__.__name__
-        if cls not in SUPPORTED_PRIMITIVES:
-            continue
+        q = getattr(obj, "orientation", None)
+        rot = _quat_matrix(q) if q is not None else None
+        if cls == "Cylinder":
+            rot = _mat_mul(rot, _Z_TO_Y) if rot is not None else _Z_TO_Y
+        sf.set_frame(obj.center, rot)
 
-        c = obj.center
-        cx, cy, cz = float(c[0]), float(c[1]), float(c[2])
-
+        # Builders work in the object's local frame; set_frame places it.
         if cls == "Box":
             b = obj.bounds
-            sid = _build_box(sf, cx, cy, cz,
+            sid = _build_box(sf, 0.0, 0.0, 0.0,
                              float(b[0]), float(b[1]), float(b[2]))
         elif cls == "Sphere":
-            sid = _build_sphere(sf, cx, cy, cz, float(obj.radius))
-        elif cls == "Cylinder":
-            sid = _build_cylinder(sf, cx, cy, cz,
+            sid = _build_sphere(sf, 0.0, 0.0, 0.0, float(obj.radius))
+        else:  # Cylinder
+            sid = _build_cylinder(sf, 0.0, 0.0, 0.0,
                                   float(obj.radius), float(obj.height))
-        else:
-            continue
 
         solid_ids.append(sid)
         solid_labels.append(cls)
+    sf.set_frame()
 
     if not solid_ids:
         return False

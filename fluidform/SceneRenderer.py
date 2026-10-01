@@ -1424,6 +1424,11 @@ class Scene:
         # scene edits and tier switches instead of being stomped back to 0.
         self._sdf_cache_pref = bool(sdf_cache)
         self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
+        # Grid-level edits (shell/offset/booleans/filters) applied since the
+        # last bake, in order. They live only in sdf_grid: a rebake from the
+        # objects discards them, and no export path reads the grid, so
+        # export_step warns while this is non-empty.
+        self._grid_edits = []
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
@@ -1588,6 +1593,7 @@ class Scene:
             self._update_grid_bounds() # tighten grid to BVH AABB before bake
             self.bake_sdf_grid()
             self._grid_dirty = False
+            self._grid_edits = []
 
     @property
     def sdf_cache(self) -> bool:
@@ -1811,8 +1817,12 @@ class Scene:
     # grid is clean before operating and mark it NOT dirty afterwards
     # (the grid IS the source of truth post-op).
 
-    def _require_grid(self):
+    def _require_grid(self, edit=None):
         """Ensure the grid is baked and cache is active.
+
+        `edit` names the grid op about to run (recorded in _grid_edits after
+        the bake, so a rebake here doesn't wipe it); None for a scene whose
+        grid is only read, like the `other` operand of a boolean.
 
         Also pins the persistent sdf_cache preference on (issue #59): the
         grid is the source of truth after a voxel op, and before this a
@@ -1825,6 +1835,8 @@ class Scene:
             self._grid_dirty = True
         self._sdf_cache_pref = True
         self._ensure_grid_clean()
+        if edit is not None:
+            self._grid_edits.append(edit)
 
     # --- Offset / Shell / Smoothen / Fillet ---
 
@@ -1836,13 +1848,13 @@ class Scene:
 
     def offset(self, mm: float):
         """Grow (positive) or shrink (negative) the baked surface by `mm`."""
-        self._require_grid()
+        self._require_grid("offset")
         self._grid_offset(mm)
         return self
 
     def shell(self, thickness: float):
         """Hollow the geometry to a wall of `thickness` mm."""
-        self._require_grid()
+        self._require_grid("shell")
         self._grid_shell(thickness)
         return self
 
@@ -1855,14 +1867,14 @@ class Scene:
     def smoothen(self, mm: float):
         """Remove features smaller than `mm` via double-offset (PicoGK pattern).
         Positive mm rounds convex features; negative rounds concave."""
-        self._require_grid()
+        self._require_grid("smoothen")
         self._grid_offset(mm)
         self._grid_offset(-mm)
         return self
 
     def fillet(self, radius: float):
         """Round convex edges via triple-offset: -r, +2r, -r."""
-        self._require_grid()
+        self._require_grid("fillet")
         self._grid_offset(-radius)
         self._grid_offset(2.0 * radius)
         self._grid_offset(-radius)
@@ -1872,21 +1884,21 @@ class Scene:
 
     def bool_add(self, other: 'Scene'):
         """Union: keep the closer surface from either scene's grid."""
-        self._require_grid()
+        self._require_grid("bool_add")
         other._require_grid()
         self._grid_bool_min(other.sdf_grid)
         return self
 
     def bool_subtract(self, other: 'Scene'):
         """Subtraction: carve `other` from `self`."""
-        self._require_grid()
+        self._require_grid("bool_subtract")
         other._require_grid()
         self._grid_bool_subtract(other.sdf_grid)
         return self
 
     def bool_intersect(self, other: 'Scene'):
         """Intersection: keep only the overlap region."""
-        self._require_grid()
+        self._require_grid("bool_intersect")
         other._require_grid()
         self._grid_bool_max(other.sdf_grid)
         return self
@@ -1914,7 +1926,7 @@ class Scene:
     def gaussian(self, sigma: float = 1.0):
         """3D Gaussian blur (separable) on the SDF grid.
         `sigma` is in voxels (not mm). Kernel radius = ceil(3*sigma)."""
-        self._require_grid()
+        self._require_grid("gaussian")
         r = int(max(1, round(3.0 * sigma)))
         # Build 1D kernel weights
         import math
@@ -1952,7 +1964,7 @@ class Scene:
 
     def mean(self, radius: int = 1):
         """3D box-average filter. `radius` is in voxels."""
-        self._require_grid()
+        self._require_grid("mean")
         self._mean_filter(self.sdf_scratch, radius)
         self._copy_grid(self.sdf_scratch)
         return self
@@ -1973,7 +1985,7 @@ class Scene:
     def median(self, radius: int = 1):
         """3D median filter. `radius` is in voxels. Small radii only (1-2)
         due to O(n³) kernel per voxel."""
-        self._require_grid()
+        self._require_grid("median")
         self._median_filter(self.sdf_scratch, radius)
         self._copy_grid(self.sdf_scratch)
         return self
@@ -2864,10 +2876,15 @@ class Scene:
         Two export strategies are available:
 
         **Analytic path** (``analytic=True`` or auto-detected)
-          Writes exact B-Rep geometry for scenes composed entirely of
-          ``Box``, ``Sphere``, and ``Cylinder`` primitives.  No external
-          dependencies required.  CSG-combined objects and unsupported
-          primitive types are skipped with a warning.
+          Writes exact B-Rep geometry (centre and orientation applied) for
+          scenes composed entirely of unmodified ``Box``, ``Sphere``, and
+          ``Cylinder`` primitives.  No external dependencies required.
+          CSG-combined/deformed objects and unsupported primitive types are
+          skipped and named in a ``[StepWriter] SKIPPED`` line.
+
+        Neither path reads the baked SDF grid, so grid-level edits
+        (``shell``, ``offset``, ``bool_*``, filters …) are not exported;
+        a warning names them when any are pending.
 
         **Tessellated path** (``analytic=False``)
           Runs ``MarchingCubes.export_sdf_to_stl`` to produce a triangle
@@ -2896,25 +2913,26 @@ class Scene:
         -------
         bool — True if at least one solid was written.
         """
-        from .StepWriter import write_scene_step, SUPPORTED_PRIMITIVES
+        from .StepWriter import write_scene_step, step_unsupported_reason
 
-        supported_names = SUPPORTED_PRIMITIVES
+        if self._grid_edits:
+            # Both paths below evaluate the objects (analytic B-Rep, or
+            # MarchingCubes over scene_sdf_with_id); neither reads sdf_grid.
+            print(f"[export_step] WARNING: grid edits "
+                  f"({', '.join(dict.fromkeys(self._grid_edits))}) are not "
+                  f"exported — the file holds the geometry from before them.")
+
+        # Class name alone isn't enough: a Box with a subtraction() is still
+        # a Box, but the analytic writer can only emit the bare primitive.
         all_supported = all(
-            obj.__class__.__name__ in supported_names
-            for obj in self.objects
+            step_unsupported_reason(obj) is None
+            for obj in self.objects if getattr(obj, "enabled", True)
         )
 
         use_analytic = analytic if analytic is not None else all_supported
 
         if use_analytic:
-            unsupported = [
-                obj.__class__.__name__
-                for obj in self.objects
-                if obj.__class__.__name__ not in supported_names
-            ]
-            if unsupported:
-                print(f"[export_step] WARNING: skipping unsupported types "
-                      f"on analytic path: {', '.join(set(unsupported))}")
+            # write_scene_step names anything it skips.
             ok = write_scene_step(self.objects, path, name=self.name or "Scene")
             if not ok:
                 print("[export_step] No supported primitives found — nothing written.")
