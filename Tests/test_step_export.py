@@ -13,7 +13,7 @@ J2  Box STEP file contains expected geometry entities (MANIFOLD_SOLID_BREP,
 J3  Sphere STEP file contains SPHERICAL_SURFACE entity
 J4  Cylinder STEP file contains CYLINDRICAL_SURFACE entity
 J5  Scene.export_step() auto-selects analytic path for all-primitive scene
-J6  Scene.export_step() with analytic=True skips unsupported types gracefully
+J6  Unsupported types are skipped (and named — see test_issue96_*); supported ones still written
 J7  CadQuery investigation note: document availability (expected absent)
 
 Run:
@@ -176,7 +176,7 @@ def test_j5_multi_solid():
 
 def test_j6_unsupported_skipped():
     """J6 — Unsupported types are skipped; supported types still written."""
-    print("\nJ6  Unsupported objects silently skipped")
+    print("\nJ6  Unsupported objects skipped")
     with tempfile.TemporaryDirectory() as d:
         path = str(Path(d) / "partial.step")
         ok = write_scene_step([Box(), FluidSystem(), Sphere()], path)
