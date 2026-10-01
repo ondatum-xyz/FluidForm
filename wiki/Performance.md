@@ -17,10 +17,6 @@ A fast **refit** path (`_refit_bvh()`) updates node bounds without a full rebuil
 
 A 256³ voxel grid (`sdf_grid`) that can hold a baked SDF for faster-but-fuzzier evaluation than the exact analytic path. In practice it's **off by default and rarely engaged** — `sync_objects_to_gpu()` forces `use_sdf_cache[None] = 0` on every sync because the analytic path is preferred (grid trilinear interpolation visibly fuzzes reflections and fine lattice detail). It only activates for voxel-requiring operations (`offset`/`shell`/`smoothen`/certain booleans via `_require_grid`) or if you explicitly enable **SDF Cache** in the Render tab. Baked objects (`MeshObject`, `Spline`/`Sweep`/`Polyhedron`/`RevolutionSolid`) always use their own dedicated bake grid regardless of this global toggle — this only affects whether *analytic* primitives additionally get grid-cached.
 
-## Lattice LOD
-
-The **Lattice LOD** controls (Render tab) reduce TPMS evaluation cost with camera distance — a Factor scaling how aggressively detail drops off, and Near/Far distances defining the falloff range. Useful on scenes with dense fine-period lattices where full-resolution evaluation at every pixel, at every distance, isn't visually necessary.
-
 ## Compile-time costs, not runtime
 
 `ti.init(arch=ti.gpu, offline_cache=True)` runs automatically the first time `Scene` needs it. `offline_cache=True` persists compiled kernels to disk, so the **first** run after installing or editing `fluidform/` source is slow (full JIT compile), and every run after that is fast. Switching into Ray Trace mode compiles that kernel on first use too — a one-time cost per process, not per frame. See [Installation](Installation) and [Rendering Modes](Rendering-Modes).

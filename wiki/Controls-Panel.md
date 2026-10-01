@@ -28,28 +28,19 @@ The panel always shows **Render**, **Lighting**, **Slicing**, **Object**, and **
 
 ## Render
 
-- **Render Quality** — a Direct / Ray Traced choice driving `set_render_tier` (see [Rendering Modes](Rendering-Modes)), the accumulated sample count in Ray Traced mode, and Direct Light / Ambient scale sliders in Direct mode.
+- **Render Quality** — a Direct / Ray Traced choice driving `set_render_tier` (see [Rendering Modes](Rendering-Modes)), and the accumulated sample count in Ray Traced mode.
 - **OOB & Visibility** — a Clip / Red / On choice for out-of-bounds geometry, plus Show BBox, Show Floor and Show References toggles.
 - **SDF Cache** — a checkbox that triggers `bake_sdf_grid()` when enabled.
-- **Lattice LOD** — LOD Enabled checkbox, LOD Factor (0–2), Near (0–50 mm) and Far (1–200 mm) distance sliders.
-- **Camera** — Auto-Orbit toggle, Reset Camera button.
+- **Camera** — preset views (Front, Back, Left, Right, Top, Bottom, Iso), the Auto-Orbit toggle and Reset Camera. A preset keeps the current target and zoom, and the view the camera is in is highlighted. Top looks straight down with the front (+Z) of the part toward the bottom of the screen. From code: `scene.camera.set_view("Top")`.
 
 ## Lighting
 
-Basic sections:
-
-- **Theme** — a choice over the scene's themes (`renderer.themes`). Switching theme resets the sky and light colours.
-- **Background** — Sky Gradient toggle, Horizon and Zenith colours.
+- **Theme** — a choice over the scene's themes (`renderer.themes`). The theme sets the background, the fill and rim lights and the ambient colour; switching it resets them.
 - **Key Light** — Light 0's colour, intensity (0–10) and type (Point / Directional).
 - **Ambient** — skylight Enabled toggle and intensity (0–2).
+- **HDRI** — enabled toggle and exposure (0–4). Only shown once an HDRI has been loaded with `load_hdri(path)`; the panel has no file picker.
 
-**Advanced** is collapsed by default:
-
-- **HDRI** — enabled toggle and exposure (0–4). Loading an HDRI file (`load_hdri(path)`) is code-only; the panel has no file picker.
-- **SSAO** — enabled toggle, radius (0.05–1.0) and strength (0–1.5). Runs in Direct only.
-- **God Rays** — enabled toggle, colour, intensity (0–2), decay (0.8–0.999), weight (0–1) and samples (8–128). Runs in Ray Traced only, and needs a directional Key Light.
-- **Ambient Color** — the skylight colour.
-- **All Lights** — one sub-section per light: colour, intensity and type.
+Theme-owned settings that aren't in the panel can still be changed from code: `scene.lights[i]` for the other lights, `set_skylight(color=...)` for the ambient colour, and `scene.active_theme_bg` / `active_theme_sky` with `use_gradient` for the background.
 
 ## Slicing
 

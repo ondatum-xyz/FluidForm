@@ -67,8 +67,8 @@ BUDGET_WARM_S  = float(os.environ.get("FLUIDFORM_BUDGET_WARM_S",   "1"))
 # reference compile (Tests/_compile_reference.py), not in seconds: absolute
 # budgets failed on unmodified code whenever the machine was under background
 # load. Calibrated Sep 2026 (Metal, heavy background load): 7.0-10.0x
-# normally, 14.4-20.3x with SSAO forcing render_visibility back on (the
-# issue #81 regression). 12.5x sits between the two.
+# normally, 14.4-20.3x with render_visibility forced back on (the issue #81
+# regression). 12.5x sits between the two.
 BUDGET_TIER0_RATIO = float(os.environ.get("FLUIDFORM_BUDGET_TIER0_RATIO", "12.5"))
 # Same idea for total_first_frame on the minimal scene (ti.init to first
 # precompiled frame): 5.2-6.2x normally, 11.2-12.0x with the visibility pass
@@ -556,25 +556,22 @@ def test_tier0_compile_scales_with_type_diversity() -> Result:
         return Result(name, False, f"Exception: {exc}")
 
 
-def test_picking_ssao_scene_cold_compile() -> Result:
-    """Issue #81: the worst realistic cold case — picking + SSAO enabled.
+def test_picking_scene_cold_compile() -> Result:
+    """Issue #81: the worst realistic cold case — a picking-enabled scene.
 
     Every other cold number in this suite skips render_visibility because its
-    scenes never enable a G-buffer consumer. That left the one path that pays
-    for BOTH kernels (visibility + Direct) completely unmeasured — a scene
-    with `material_selection` and `ssao_enabled` on came in at 15.0 s cold,
-    over the 10 s budget, entirely from `render_visibility`'s ~9 s compile.
+    scenes never enable a G-buffer consumer. A scene with `material_selection`
+    on used to come in at 15.0 s cold, over the 10 s budget, entirely from
+    `render_visibility`'s ~9 s compile.
 
     Fixed by no longer forcing the visibility pass on for `material_selection`
     alone (it only needs to run once something is actually *picked* —
     `pick_object_at` fills the G-buffer on demand, see
     test_pick_object_at_fills_never_rendered_buffer in test_visibility_pass.py)
-    — 15.0 s -> ~6.3 s. SSAO still forces the pass, since it has no on-demand
-    fallback; that path stays within budget on its own (~5.3 s tier0 + ~9s
-    visibility would still be needed if a real SSAO scene were built here, but
-    SSAO alone without picking was never the case that blew the budget).
+    — 15.0 s -> ~6.3 s. (Until October 2026 this test was named for SSAO too;
+    SSAO has since been removed.)
     """
-    name = "picking_ssao_scene_cold_compile"
+    name = "picking_scene_cold_compile"
     try:
         from Tests._compile_reference import timed_against_reference
         scene = _build_many_type_scene()
@@ -594,7 +591,7 @@ def test_picking_ssao_scene_cold_compile() -> Result:
 def test_visibility_gate_matches_consumers() -> Result:
     """`_needs_visibility()` must track exactly the G-buffer's consumers.
 
-    The gate is only safe because picking, SSAO and the overhang overlay are
+    The gate is only safe because picking and the overhang overlay are
     the sole readers of vis_id/vis_depth. If a new consumer is added without
     updating the predicate, it silently reads a G-buffer that render_raster
     never filled — a correctness bug that no timing test would catch.
@@ -617,7 +614,7 @@ def test_visibility_gate_matches_consumers() -> Result:
         if d:
             readers.add(d[-1].group(1))
 
-    known = {"render_visibility", "render_ssao", "apply_overhang_overlay",
+    known = {"render_visibility", "apply_overhang_overlay",
              "pick_object_at", "_apply_highlight_overlay"}
     unexpected = readers - known
     ok = not unexpected
@@ -721,7 +718,7 @@ def run_all(args: argparse.Namespace) -> bool:
         for r in [
             test_heavy_scene_scales(n_objects=30),
             test_tier0_compile_scales_with_type_diversity(),
-            test_picking_ssao_scene_cold_compile(),
+            test_picking_scene_cold_compile(),
         ]:
             _print_result(r)
             results.append(r)

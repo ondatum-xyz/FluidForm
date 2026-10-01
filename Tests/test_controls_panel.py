@@ -311,6 +311,55 @@ def test_idle_panel_stops_drawing():
     _assert(not cw.contains(0.9, 0.5), "contains() is False away from the panel")
 
 
+# ── camera views ───────────────────────────────────────────────────────────
+
+class _NoInputWindow:
+    def get_events(self, tag=None):
+        return []
+
+    def get_cursor_pos(self):
+        return None
+
+    def is_pressed(self, *keys):
+        return False
+
+
+def test_camera_preset_views():
+    print("\n[test_camera_preset_views]")
+    from fluidform.SceneRenderer import Camera
+    cam = Camera(pos=(10.0, 20.0, 30.0), target=(1.0, 2.0, 3.0))
+    dist0 = float(np.linalg.norm(np.array([9.0, 18.0, 27.0])))
+    ok = True
+    for name, v in Camera.VIEWS.items():
+        cam.set_view(name)
+        pos = np.array(list(cam.cam.curr_position), float)
+        tgt = np.array(list(cam.cam.curr_lookat), float)
+        rel = pos - tgt
+        d = np.array(v) / np.linalg.norm(v)
+        if (abs(np.linalg.norm(rel) - dist0) > 1e-3 or np.linalg.norm(rel / np.linalg.norm(rel) - d) > 1e-4
+                or np.linalg.norm(tgt - [1, 2, 3]) > 1e-5 or cam.current_view() != name):
+            ok = False
+            print("   ", name, rel, cam.current_view())
+    _assert(ok, "each view keeps target and distance, and current_view() names it")
+
+    cam.set_view("Top")
+    cam._orbit(0.0, 0.0)
+    _assert(cam.current_view() == "Top", "a zero orbit drag doesn't pull Top out to the 0.1 rad clamp")
+    cam._orbit(0.0, -0.05)
+    _assert(cam.current_view() is None, "tilting away leaves the preset")
+
+    w = _NoInputWindow()
+    cam.update(w)
+    cam.set_view("Front")
+    cam.update(w)
+    _assert(cam.is_moving, "a preset jump counts as camera motion on the next update (restarts RT)")
+    cam.update(w)
+    _assert(not cam.is_moving, "...for exactly one update")
+    cam.reset_camera()
+    cam.update(w)
+    _assert(cam.is_moving, "Reset Camera does too")
+
+
 # ── drawing ────────────────────────────────────────────────────────────────
 
 def test_band_binning_matches_brute_force():
@@ -382,6 +431,7 @@ if __name__ == "__main__":
     test_segmented_and_section()
     test_color_picker_returns_identity_and_edits()
     test_animation_is_time_based()
+    test_camera_preset_views()
     test_idle_panel_stops_drawing()
     test_band_binning_matches_brute_force()
     test_present_bit_identical_and_raster()

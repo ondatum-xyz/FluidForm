@@ -17,8 +17,8 @@ fluidform/controls/lighting_tab.py.
 This test drives the real lighting_tab.draw() against a real headless Scene
 with a minimal fake `gui` that also records text() calls, and checks:
   - _hdri_loaded defaults to False and load_hdri() sets it True
-  - the HDRI section warns when enabled with no texture loaded
-  - the warning disappears once a texture has actually been loaded
+  - the HDRI section is left out until a texture has been loaded (it used
+    to show with a warning; October 2026 hides it instead)
   - the Skylight section clarifies that it stacks on top of Background/HDRI
 
 Usage
@@ -68,6 +68,7 @@ class FakeGui:
     def __init__(self):
         self._overrides: dict[str, object] = {}
         self.texts: list[str] = []
+        self.labels: list[str] = []
 
     def override(self, label: str, value):
         self._overrides[label] = value
@@ -76,15 +77,19 @@ class FakeGui:
         self.texts.append(msg)
 
     def button(self, label):
+        self.labels.append(label)
         return False
 
     def checkbox(self, label, value):
+        self.labels.append(label)
         return self._overrides.get(label, value)
 
     def slider_int(self, label, value, lo, hi):
+        self.labels.append(label)
         return self._overrides.get(label, value)
 
     def slider_float(self, label, value, lo, hi):
+        self.labels.append(label)
         return self._overrides.get(label, value)
 
     def color_edit_3(self, label, value):
@@ -113,35 +118,28 @@ def test_load_hdri_sets_loaded_flag():
         os.unlink(path)
 
 
-def test_hdri_section_warns_when_not_loaded():
-    print("\n[test_hdri_section_warns_when_not_loaded]")
+def test_hdri_section_hidden_until_loaded():
+    """Before load_hdri() the HDRI toggle could only blacken the background,
+    so the Lighting tab leaves the section out until a texture is loaded."""
+    print("\n[test_hdri_section_hidden_until_loaded]")
     r = _make_scene()
-    r.hdri_enabled[None] = 1
     gui = FakeGui()
-    # HDRI now lives inside the (default_open=False) Advanced group
-    # (Docs/BRAND.md §6) — force both it and Advanced open.
-    state = {"advanced": True, "hdri": True}
-
-    lighting_tab.draw(gui, r, state)
-
-    warned = any("No HDRI image loaded" in t for t in gui.texts)
-    _assert(warned, "HDRI section warns when enabled with no texture loaded",
-            f"texts={gui.texts}")
+    lighting_tab.draw(gui, r, {"hdri": True})
+    _assert(not any("HDRI" in l for l in gui.labels),
+            "no HDRI section before load_hdri()", f"labels={gui.labels}")
 
 
-def test_hdri_section_silent_once_loaded():
-    print("\n[test_hdri_section_silent_once_loaded]")
+def test_hdri_section_shown_once_loaded():
+    print("\n[test_hdri_section_shown_once_loaded]")
     r = _make_scene()
     r.hdri_enabled[None] = 1
     r._hdri_loaded = True
     gui = FakeGui()
-    state = {"advanced": True, "hdri": True}
-
-    lighting_tab.draw(gui, r, state)
-
-    warned = any("No HDRI image loaded" in t for t in gui.texts)
-    _assert(not warned, "no warning once an HDRI texture has been loaded",
-            f"texts={gui.texts}")
+    lighting_tab.draw(gui, r, {"hdri": True})
+    _assert(any("HDRI" in l for l in gui.labels), "HDRI section drawn once loaded",
+            f"labels={gui.labels}")
+    _assert("Exposure" in gui.labels, "Exposure slider drawn when HDRI is enabled",
+            f"labels={gui.labels}")
 
 
 def test_skylight_section_clarifies_stacking():
@@ -161,8 +159,8 @@ def test_skylight_section_clarifies_stacking():
 def main() -> int:
     test_hdri_loaded_flag_defaults_false()
     test_load_hdri_sets_loaded_flag()
-    test_hdri_section_warns_when_not_loaded()
-    test_hdri_section_silent_once_loaded()
+    test_hdri_section_hidden_until_loaded()
+    test_hdri_section_shown_once_loaded()
     test_skylight_section_clarifies_stacking()
 
     print()

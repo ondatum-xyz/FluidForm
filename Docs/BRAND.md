@@ -178,34 +178,22 @@ bar stays — it is a readout, not decoration.
 
 ---
 
-## 6. Lighting tab restructure (issue #87, goal 1)
+## 6. Lighting tab
 
-Applying §5 to `lighting_tab.py`, which today presents seven peer sections
-(Background, HDRI, Skylight, SSAO, God Rays, Theme, Lights) with no ranking.
+Issue #87 first split the tab into Basic sections plus a collapsed
+`▸ Advanced` group. October 2026 cut it to the controls that shape almost
+every scene:
 
-**Basic — always visible:**
+1. `Theme` (open) — the one control that changes the whole look in a click.
+2. `Key Light` (open) — Light 0 only: Color, Intensity, Type.
+3. `Ambient` (open) — skylight Enabled + Intensity.
+4. `HDRI` — Enabled + Exposure, drawn only once `load_hdri(path)` has run.
 
-1. `Theme` (open) — cycle button. First because it is the one control that
-   changes the entire look in a click.
-2. `Background` (open) — Sky Gradient, Horizon Color, Zenith Color.
-3. `Key Light` (open) — Light 0 only: Color, Intensity, Type.
-4. `Ambient` (open) — skylight Enabled + Intensity.
-
-**`▸ Advanced` — collapsed by default:**
-
-5. `HDRI` — enable, exposure, load hint.
-6. `SSAO` — enable, radius, strength.
-7. `God Rays` — enable, colour, intensity, decay, weight, samples.
-8. `Ambient Color` — the skylight colour picker.
-9. `All Lights` — full per-light editing for every light including Light 0.
-
-Behaviour is preserved exactly — no control is removed and no default changes.
-Light 0 is reachable from both `Key Light` and `All Lights`; they read and write
-the same `r.lights[0]`, so they stay consistent by construction.
-
-Existing prerequisite hints (SSAO is Direct-only, God Rays are Ray-Traced-only
-and need a directional Light 0, HDRI overrides Background) are kept and
-re-coloured to `CAUTION`, since they are precisely the "visible but inert" case.
+Removed from the renderer entirely: SSAO and God Rays (and Lattice LOD and the
+Direct-tier light/ambient scales on the Render tab). Removed from the panel but
+still owned by the theme and settable from code: the background colours and
+sky gradient, the ambient colour, and per-light editing of the fill and rim
+lights.
 
 ---
 

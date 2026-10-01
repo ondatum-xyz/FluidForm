@@ -162,8 +162,8 @@ The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers
 
 ```
 precompile()
-  ├── render_visibility()      # ONLY when _needs_visibility() — i.e. picking,
-  │                            # SSAO or the overhang overlay is on. All three
+  ├── render_visibility()      # ONLY when _needs_visibility() — i.e. something
+  │                            # is picked or the overhang overlay is on. Both
   │                            # default off, so this is usually skipped and
   │                            # compiles lazily on first use instead.
   └── render_raytrace_motion() # tier 0's actual image
@@ -497,7 +497,7 @@ for why it's dense rather than sparse).
 | | `surface_normal(p)` | ✅ | Gradient at `p` (tetrahedron stencil) |
 | | `as_mesh(res)` | — | Marching cubes (existing `MarchingCubes.py`) |
 
-Render kernels (visibility, shading, RT path tracer, soft/hard shadows, SSAO)
+Render kernels (visibility, shading, RT path tracer, soft/hard shadows)
 treat the grid as the primary SDF source, but the call is not unconditional:
 each kernel hoists `use_grid = self.use_sdf_cache[None]` once per invocation
 (a Taichi field read is a GPU memory load, so it's read once rather than
@@ -526,8 +526,7 @@ complexity.
 Some geometry must stay analytic to preserve fidelity:
 
 - **TPMS infills** at fine periods (< `Lattice.BAKEABLE_MIN_PERIOD`, currently
-  4 mm — raised from 2 mm in Phase 10 to account for adaptive LOD halving the
-  effective baked period; see `fluidform/Infills.py`) — baking would need
+  4 mm, raised from 2 mm in Phase 10; see `fluidform/Infills.py`) — baking would need
   1024³+ grids.
 - **Fluids** — particle positions change every frame.
 - **References** — interactively edited, bake budget too high per frame.
