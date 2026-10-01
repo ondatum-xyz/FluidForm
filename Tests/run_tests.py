@@ -356,6 +356,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "issue95_module_imports",
+        "file":    "test_issue95_module_imports.py",
+        "desc":    "Issue #95 regression: every fluidform module imports, no PEP 563 alongside Taichi kernels, PrintabilityAnalyser overhang fraction/angle on a sphere",
+        "timeout": 120,
+    },
+    {
         "name":    "heat_exchanger_geometry",
         "file":    "test_heat_exchanger_geometry.py",
         "desc":    "main.py gyroid heat exchanger: port continuity, hot/cold/wall/housing partition, distributor rings, bolt holes, flat bed, bounds, circuit connectivity",
