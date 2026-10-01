@@ -1,6 +1,25 @@
 # Controls Panel
 
-FluidForm ships a built-in GGUI panel (`fluidform/controls/`) so you can tune a scene without editing code and re-running. Turn it on with `Scene(show_controls=True, ...)`.
+FluidForm ships a built-in controls panel (`fluidform/controls/`) so you can tune a scene without editing code and re-running. Turn it on with `Scene(show_controls=True, ...)`.
+
+The panel is drawn by FluidForm itself inside the render window, with rounded cards, animated sections and live numeric readouts. It works the same way on macOS (Metal), Windows and Linux.
+
+## Using the panel
+
+| Action | How |
+|---|---|
+| Change a value precisely | Click the number on the right of a slider (or a colour channel), type, then press **Return**. **Escape** cancels the edit. Values outside the slider range are clamped. |
+| Drag a slider | Drag anywhere on the track. Hold **Shift** for 10× finer control. |
+| Nudge a slider | Hover it and press **←** / **→** (1 % of its range; hold **Shift** for 0.1 %). |
+| Pick a colour | Click the swatch to open the picker: drag in the square for saturation and brightness, and along the bar for hue. |
+| Open or close a section | Click its header. While a section is collapsed, its header shows a one-line summary of its state. |
+| Move the panel | Drag its header. |
+| Collapse the panel | Click the round chevron button at the top right. |
+| Scroll a tall tab | Drag the rail on the right, or press **↑** / **↓** while hovering the panel. |
+
+The header shows the live frame rate and frame time, or the sample count in Ray Traced mode. While a value is being typed, keystrokes go to the panel: **R** won't reset the camera, and **Escape** won't close the window.
+
+With `material_selection=True`, a small **Selection** card at the top right shows the picked object's identity and its `describe()` values, whether or not the controls panel is open.
 
 The panel always shows **Render**, **Lighting**, **Slicing**, **Object**, and **Reference** tabs, plus these conditionally:
 - **Field** — only if the scene has a field (`field=` was passed to `Scene`)
@@ -9,26 +28,34 @@ The panel always shows **Render**, **Lighting**, **Slicing**, **Object**, and **
 
 ## Render
 
-- **Render Quality** — the Quality slider driving `set_render_tier` (0 = Reflections, 1 = Ray Traced — see [Rendering Modes](Rendering-Modes)); shows the current tier name and, in Ray Traced mode, the accumulated sample count.
-- **OOB & Visibility** — a Mode button cycling Clip / Red / On for out-of-bounds geometry, plus checkboxes for Show Overlap, Show BBox, Show Floor, Show References.
+- **Render Quality** — a Direct / Ray Traced choice driving `set_render_tier` (see [Rendering Modes](Rendering-Modes)), the accumulated sample count in Ray Traced mode, and Direct Light / Ambient scale sliders in Direct mode.
+- **OOB & Visibility** — a Clip / Red / On choice for out-of-bounds geometry, plus Show BBox, Show Floor and Show References toggles.
 - **SDF Cache** — a checkbox that triggers `bake_sdf_grid()` when enabled.
-- **Lattice LOD** — LOD Enabled checkbox, LOD Factor (0–2), Near (0–50) and Far (1–200) distance sliders.
-- **Camera** — Reset Camera button, Auto-Orbit checkbox.
+- **Lattice LOD** — LOD Enabled checkbox, LOD Factor (0–2), Near (0–50 mm) and Far (1–200 mm) distance sliders.
+- **Camera** — Auto-Orbit toggle, Reset Camera button.
 
 ## Lighting
 
-- **Skylight** — enabled checkbox, intensity slider (0–2), color picker.
-- **SSAO** — enabled checkbox, radius (0.05–1.0), strength (0–1.5).
-- **HDRI** — enabled checkbox, exposure (0–4). Loading a new HDRI file (`load_hdri(path)`) is code-only — there's no file picker in the panel.
-- **God Rays** — enabled checkbox, color, intensity (0–2), decay (0.8–0.999), weight (0–1), samples (8–128).
-- **Theme** — a cycle button over the scene's available themes (`renderer.themes`).
-- **Lights** — one collapsible sub-section per light (default `num_lights=3`): color, intensity (0–10), type (Point/Directional cycle).
+Basic sections:
+
+- **Theme** — a choice over the scene's themes (`renderer.themes`). Switching theme resets the sky and light colours.
+- **Background** — Sky Gradient toggle, Horizon and Zenith colours.
+- **Key Light** — Light 0's colour, intensity (0–10) and type (Point / Directional).
+- **Ambient** — skylight Enabled toggle and intensity (0–2).
+
+**Advanced** is collapsed by default:
+
+- **HDRI** — enabled toggle and exposure (0–4). Loading an HDRI file (`load_hdri(path)`) is code-only; the panel has no file picker.
+- **SSAO** — enabled toggle, radius (0.05–1.0) and strength (0–1.5). Runs in Direct only.
+- **God Rays** — enabled toggle, colour, intensity (0–2), decay (0.8–0.999), weight (0–1) and samples (8–128). Runs in Ray Traced only, and needs a directional Key Light.
+- **Ambient Color** — the skylight colour.
+- **All Lights** — one sub-section per light: colour, intensity and type.
 
 ## Slicing
 
-- Slice Index slider (0..`num_slices - 1`), and a State button cycling Off / Normal / Reverse / Cut.
+- Slice Index slider (0..`num_slices - 1`), and a State choice: Off / Normal / Reverse / Cut.
 - **Visuals** — Show Plane / Show SDF / Show Field checkboxes (bitmask).
-- **Parameters** — SDF Density slider, Position slider, Normal Direction X/Y/Z sliders (-1 to 1, auto-normalized), Reset Slice button.
+- **Parameters** — SDF Density slider, Position slider (mm), Normal Direction X/Y/Z sliders (-1 to 1, auto-normalized), Reset Slice button.
 
 The slice plane clips to the scene's `BuildVolume` AABB when one is present, or to the BVH-computed scene bounds otherwise.
 
@@ -55,4 +82,4 @@ A live editor for whatever object is currently picked (`renderer.picked_object`)
 
 ## Second, independent GGUI panels
 
-The controls panel is one `gui.sub_window`, but nothing stops you from drawing your own alongside it for scene-specific parameters (a radius, a blend `k`, an animation speed) that don't belong in the built-in tabs — see the Taichi GGUI `gui.sub_window` API. Note that Taichi GGUI's sub-window API only exposes text/checkbox/slider_int/slider_float/color_edit_3/button — there's no image-display widget and no dropdown/file-picker, which is why HDRI/reference-image loading above is code-only.
+Your own Taichi GGUI `gui.sub_window` panels still work alongside the built-in one, which is useful for scene-specific parameters (a radius, a blend `k`, an animation speed) that don't belong in the built-in tabs. GGUI windows draw on top of the FluidForm panel and use ImGui's default styling. GGUI's widget set is limited to text, checkbox, slider_int, slider_float, color_edit_3 and button.

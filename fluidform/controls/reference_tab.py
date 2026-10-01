@@ -4,7 +4,7 @@ buffer each frame (see SceneRenderer._composite_reference_image) rather than
 a separate GGUI window — Taichi GGUI (1.7.4) has no image-display widget.
 """
 
-from .widgets import f32_eq, hint, heading, readout, DANGER
+from .widgets import f32_eq, hint, heading, readout, slider, DANGER
 
 
 def draw(gui, renderer, state):
@@ -21,7 +21,7 @@ def draw(gui, renderer, state):
     if not r.show_ref_image:
         hint(gui, "Show overlay is off — Scale/Opacity/Pan below have no effect", caution=True)
 
-    new_scale = gui.slider_float("Scale", r.ref_image_scale, 0.2, 3.0)
+    new_scale = slider(gui, "Scale", r.ref_image_scale, 0.2, 3.0, unit="×")
     if not f32_eq(new_scale, r.ref_image_scale):
         r.ref_image_scale = new_scale
 
@@ -30,8 +30,8 @@ def draw(gui, renderer, state):
         r.ref_image_opacity = new_opacity
 
     off_x, off_y = r.ref_image_offset
-    new_off_x = gui.slider_float("Pan X", off_x, 0.0, float(r.res[0]))
-    new_off_y = gui.slider_float("Pan Y", off_y, 0.0, float(r.res[1]))
+    new_off_x = slider(gui, "Pan X", off_x, 0.0, float(r.res[0]), unit="px")
+    new_off_y = slider(gui, "Pan Y", off_y, 0.0, float(r.res[1]), unit="px")
     if not f32_eq(new_off_x, off_x) or not f32_eq(new_off_y, off_y):
         r.ref_image_offset = [new_off_x, new_off_y]
 

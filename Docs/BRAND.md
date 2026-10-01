@@ -1,46 +1,52 @@
 # FluidForm Brand Guide — Controls UI
 
-**Status: implemented (issue #87).** A separate painted-chrome pass outside the
-panel (rounded card, header wordmark, viewport vignette) was built, verified,
-and then reverted — see the issue's comments. It made the panel materially
-more invasive (more screen footprint, a dimmed viewport) for a tool whose
-whole point is looking at the geometry, not the chrome. The technique
-(`canvas.set_image` runs before the GUI, so pixels outside the panel are
-freely paintable) is sound and left documented in the issue for reuse, but
-this guide's scope stays inside the panel, where GGUI's four levers apply.
+**Status: implemented (issue #87), then redrawn (October 2026).** The panel
+is no longer built from Taichi GGUI widgets. FluidForm draws it itself
+(`fluidform/controls/panel.py` and `canvas.py`), so the levers this guide
+originally listed as unavailable now exist: type (IBM Plex Sans and Mono,
+bundled under `fluidform/Assets/Fonts`, OFL), spacing, rounded surfaces, and
+motion. The tokens, glyph vocabulary, grammar and ordering rules below still
+apply unchanged. §0 records how the medium changed.
 
 Scope: the in-viewport controls panel (`fluidform/controls/`), the selection
-HUD (`SceneRenderer._draw_pick_hud`), and the boot/loading overlay
-(`SceneRenderer.show_loading`). This is not a guide for rendered output —
-scene look is governed by `fluidform/Assets/Themes.py`, which is a separate
-concern and unchanged by this document.
+HUD (`controls/hud.py`), and the boot/loading screen (`controls/loading.py`).
+This is not a guide for rendered output: scene look is governed by
+`fluidform/Assets/Themes.py`, a separate concern.
 
 ---
 
 ## 0. What the medium allows
 
-The controls panel is drawn with Taichi GGUI's `sub_window` immediate-mode API.
-Confirmed against the installed Taichi 1.7.4, `ti.ui.Gui` exposes exactly:
+Taichi GGUI's `sub_window` API (`text / checkbox / slider_int / slider_float /
+color_edit_3 / button`) exposes no styling. ImGui is linked statically into
+Taichi with no exported symbols, so even `GetStyle()` is unreachable. The
+panel therefore renders its own primitives (SDF rounded rects, capsules,
+colour ramps, and FreeType text from a string atlas) into an overlay layer
+that is blended in during the display conversion. That adds:
 
-```
-begin  button  checkbox  color_edit_3  end  slider_float  slider_int  sub_window  text
-```
+- **Type.** Plex Sans for labels and titles, Plex Mono (tabular) for every
+  numeric value. Styles are listed in `style.TEXT_STYLES`.
+- **Surfaces.** A translucent panel (`PANEL_BG`) with one card per top-level
+  section (`CARD_BG`). Controls are low-alpha white lifts on top
+  (`CONTROL_BG`, `TRACK`, `SEG_PILL`). Hierarchy comes from lift, not hue.
+- **Shape.** Panel radius 14, cards 10, and pill-shaped controls (buttons,
+  segmented choices, toggles, slider tracks, the tab bar).
+- **Motion.** Critically damped springs (`anim.py`) that run on wall time,
+  never on frame count: 250 ms for layout (section expand, tab and segment
+  pills, panel height), faster for state and hover. Nothing animates while
+  idle, and nothing loops except the caret in a numeric field being edited.
 
-`text(text, color=None)` is the **only** method that takes a colour. There is no
-font selection, no size, no weight, no padding, no background, no border, no
-alignment, no widget theming, no dropdown, no text input, and no image widget.
-A prior tkinter-based panel was reverted over conflicts with the single-threaded
-GPU render loop, so switching toolkits is out of scope.
+Engineering-tool rules that override decoration:
 
-Therefore this guide defines four levers, and only four:
-
-1. **Colour** — applied to `text()` lines.
-2. **Glyphs** — the Unicode markers that carry state and hierarchy.
-3. **Grammar** — how labels, values and hints are worded and cased.
-4. **Order** — what appears first, what is collapsed by default.
-
-Anything a brand guide would normally say about type, spacing, or chrome is
-unavailable and is deliberately omitted rather than aspirationally written down.
+- Every numeric value is visible and editable: click it to type, Return
+  commits, Escape cancels. A unit sits beside the number wherever the
+  renderer defines one (`mm`, `×`, `px`).
+- A collapsed section shows its state as a one-line summary on its header,
+  so collapsing a section never hides state.
+- Uncoloured text is still not permitted (see §2). In the custom panel the
+  colour also selects the line's treatment: `MUTED "Label: value"` becomes a
+  two-column readout, `· ` lines become wrapped hints, `INK` becomes a
+  heading, and `DANGER` tints the next button.
 
 ---
 
@@ -159,11 +165,12 @@ bar stays — it is a readout, not decoration.
 
 ## 5. Layout & order
 
-- Panel rect stays `(0.02, 0.02, 0.25, 0.6)`.
-- Tab nav is one line per tab: `● Render` when active, `  Render` when not.
-  This replaces the current button-plus-trailing-`^ active`-line pair, halving
-  the vertical space nav consumes and removing a redundant `Current:` readout.
-- One `─` rule only, directly under the nav block, in `FAINT`.
+- The panel opens at `(0.02, 0.02)`.
+- Tab nav is a pill bar under the header. A FLUX pill slides to the active
+  tab, and the bar wraps to two rows when the tabs don't fit.
+- The panel is 320 px wide at 720 lines (scaled with buffer height), grows to
+  at most 90 % of the window height, then scrolls. It can be moved by its
+  header and collapsed with its chevron.
 - Within a tab, order sections by how often they are touched, not by pipeline
   position. Frequently-used sections default open; the rest default collapsed.
 - Any tab with more than four sections gets an `▸ Advanced` group at the bottom,

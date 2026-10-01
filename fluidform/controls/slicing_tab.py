@@ -2,7 +2,7 @@
 
 import taichi as ti
 
-from .widgets import section, f32_eq, hint, heading, FORM, DANGER
+from .widgets import section, f32_eq, hint, heading, cycle_button, slider, FORM, DANGER
 
 
 def draw(gui, renderer, state):
@@ -16,8 +16,9 @@ def draw(gui, renderer, state):
 
     states = ["Off", "Normal", "Reverse", "Cut"]
     curr_state = r.slices[idx].state
-    if gui.button(f"State: {states[curr_state]}"):
-        r.slices[idx].state = (curr_state + 1) % 4
+    new_state = cycle_button(gui, curr_state, states, prefix="State: ")
+    if new_state != curr_state:
+        r.slices[idx].state = new_state
         # Slice state is read every march step in both raster and RT modes;
         # RT progressively accumulates, so a stale in-flight sample would
         # otherwise blend pre-toggle and post-toggle geometry (issue #7).
@@ -27,7 +28,7 @@ def draw(gui, renderer, state):
         hint(gui, "State is Off — Visuals/Parameters below have no effect",
              "until State is Normal/Reverse/Cut", caution=True)
 
-    if section(gui, state, "slice_visuals", "Visuals"):
+    if section(gui, state, "slice_visuals", "Visuals", level=0):
         vis = r.slices[idx].visuals
         v_plane = bool(vis & 1)
         v_sdf = bool(vis & 2)
@@ -59,9 +60,9 @@ def draw(gui, renderer, state):
         pos = d.w
         nx, ny, nz = d.x, d.y, d.z
 
-        new_pos = gui.slider_float("Position", pos,
-                                        r.default_slice_pos - 10.0,
-                                        r.default_slice_pos + r.slice_height_max)
+        new_pos = slider(gui, "Position", pos,
+                         r.default_slice_pos - 10.0,
+                         r.default_slice_pos + r.slice_height_max, unit="mm")
 
         heading(gui, "Normal Direction")
         new_nx = gui.slider_float("X", nx, -1.0, 1.0)

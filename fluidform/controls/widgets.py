@@ -1,35 +1,37 @@
 """Shared widget helpers for the ControlsWindow tabs.
 
-Color tokens follow Docs/BRAND.md: one accent (FLUX), one held-selection
-color (FORM), a three-step neutral ramp, and three semantic status colors.
-GGUI's sub_window API has no panel/widget styling hooks — text() is the only
-widget that accepts a color — so these are the entire styling surface.
-Colour means state, never category: no per-tab hues.
+Tabs call these helpers instead of the raw gui methods where the custom
+panel (``panel.Panel``, ``gui.native == True``) has a richer control than
+GGUI's basic set — sections with summaries, segmented choices, wrapped
+hints, sliders with units. Against any other ``gui`` (Taichi GGUI, or the
+fakes in Tests/) each helper falls back to exactly the plain calls and
+labels it always made, so the GGUI path and its tests are unchanged.
+
+Colour tokens follow Docs/BRAND.md and live in ``style.py``: one accent
+(FLUX), one held-selection colour (FORM), a three-step neutral ramp, and
+three semantic status colours. Colour means state, never category.
 """
 
-# Brand — the two halves of "FluidForm".
-FLUX = (0.24, 0.78, 0.82)  # cyan-teal: active/live/interactive state
-FORM = (0.95, 0.68, 0.28)  # warm amber: a held selection (picked object, slice)
-
-# Neutral ramp
-INK   = (0.93, 0.94, 0.95)  # primary text: headings, panel labels
-MUTED = (0.62, 0.65, 0.68)  # secondary text: readouts, counts, units
-FAINT = (0.42, 0.45, 0.48)  # tertiary: hints, prerequisite notes, rules
-
-# Semantic
-POSITIVE = (0.45, 0.78, 0.54)  # completed (boot-log done lines)
-CAUTION  = (0.95, 0.72, 0.34)  # control visible but currently has no effect
-DANGER   = (0.89, 0.42, 0.37)  # precedes a destructive action
+from .style import FLUX, FORM, INK, MUTED, FAINT, POSITIVE, CAUTION, DANGER  # noqa: F401
 
 
-def section(gui, state: dict, key: str, label: str, default_open: bool = True) -> bool:
+def is_native(gui) -> bool:
+    return getattr(gui, "native", False) is True
+
+
+def section(gui, state: dict, key: str, label: str, default_open: bool = True,
+            level: int = 0, summary: str = None) -> bool:
     """Draw a collapsible section header; returns whether to draw its body.
 
     ``state`` is the caller's persistent per-frame dict (survives across
-    frames the same way ``current_tab`` does), keyed by ``key``. Uses Dear
-    ImGui's own disclosure-triangle convention (▾ expanded / ▸ collapsed)
-    rather than a bracketed marker.
+    frames the same way ``current_tab`` does), keyed by ``key``. ``level``
+    nests a section inside the previous one; ``summary`` is shown on the
+    header while the section is collapsed so closing it never hides state.
+    The GGUI fallback uses Dear ImGui's disclosure-triangle convention
+    (▾ expanded / ▸ collapsed).
     """
+    if is_native(gui):
+        return gui.section(state, key, label, default_open, level, summary)
     open_now = state.get(key, default_open)
     marker = "▾" if open_now else "▸"
     if gui.button(f"{marker} {label}"):
@@ -44,7 +46,7 @@ def heading(gui, text: str) -> None:
 
 
 def readout(gui, text: str) -> None:
-    """Draw a secondary readout line (MUTED) — counts, tiers, samples."""
+    """Draw a secondary ``Label: value`` readout line (MUTED)."""
     gui.text(text, color=MUTED)
 
 
@@ -55,21 +57,45 @@ def progress_bar(filled: int, total: int) -> str:
 
 
 def cycle_button(gui, current_index: int, options: list, prefix: str = "") -> int:
-    """Draw a button that cycles through ``options`` on each click."""
+    """Pick one of ``options``; returns the new index.
+
+    Native: a segmented control labelled ``prefix`` (minus its colon).
+    GGUI: a button labelled ``{prefix}{current}`` that cycles on each click.
+    """
+    if is_native(gui):
+        return gui.segmented(prefix.rstrip().rstrip(":"), current_index, options)
     if gui.button(f"{prefix}{options[current_index]}"):
         return (current_index + 1) % len(options)
     return current_index
 
 
+def slider(gui, label: str, value: float, lo: float, hi: float, unit: str = "", digits: int = None) -> float:
+    """``slider_float`` that shows ``unit`` beside the value in the custom panel."""
+    if is_native(gui):
+        return gui.slider_float(label, value, lo, hi, unit=unit, digits=digits)
+    return gui.slider_float(label, value, lo, hi)
+
+
+def slider_int(gui, label: str, value: int, lo: int, hi: int, unit: str = "") -> int:
+    if is_native(gui):
+        return gui.slider_int(label, value, lo, hi, unit=unit)
+    return gui.slider_int(label, value, lo, hi)
+
+
 def hint(gui, *lines: str, caution: bool = False) -> None:
-    """Draw one or more ``· ``-prefixed status/context lines below a control.
+    """Draw a status/context note below a control.
 
     Use for cross-section or cross-tab prerequisites, where hiding the
     dependent control would make it vanish mysteriously (issue #51) — the
     control stays visible, but the reader is told why it's currently inert.
     Per Docs/BRAND.md: FAINT for ordinary context, CAUTION when the line
     explains that a currently-visible control has no effect right now.
+    ``lines`` are joined and word-wrapped by the custom panel; GGUI draws
+    one ``· ``-prefixed line each.
     """
+    if is_native(gui):
+        gui.hint(list(lines), caution=caution)
+        return
     color = CAUTION if caution else FAINT
     for line in lines:
         gui.text(f"· {line}", color=color)

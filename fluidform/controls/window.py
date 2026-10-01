@@ -1,24 +1,34 @@
-"""ControlsWindow — Taichi GGUI-based controls panel for FluidForm.
+"""ControlsWindow — the in-viewport controls panel for FluidForm.
 
-Uses Taichi's built-in GGUI immediate-mode sub_window API (drawn inside the
-same ti.ui.Window as the 3D viewport) rather than a separate OS-level
-toolkit — this project previously tried a separate tkinter window and
-reverted it due to library conflicts with the single-threaded GPU render
-loop.
+The panel is drawn by FluidForm itself (``panel.Panel``: SDF shapes and
+FreeType text rasterised into an overlay layer, composited during the
+display conversion — see ``canvas.py``) rather than with Taichi GGUI
+widgets, which expose no styling at all. It stays in the same window and
+the same process: a separate OS-level toolkit was tried once (tkinter) and
+reverted over conflicts with the single-threaded GPU render loop.
+
+Cost model: the tab code only runs when something could have changed —
+pointer/keyboard activity over the panel, an animation in flight, or an
+idle poll every ``style.IDLE_POLL_S`` for live readouts. The layer is
+re-rasterised only when the drawn content actually differs. Otherwise a
+frame costs a few cheap input queries plus the fused present.
 """
 
+import time
+
 from . import field_tab, fluid_tab, lighting_tab, material_tab, object_tab, reference_tab, render_tab, slicing_tab
-from .widgets import f32_eq, FAINT
+from . import style as S
+from .widgets import f32_eq
 
 
 class ControlsWindow:
-    """Taichi GGUI controls window, updated from the main render thread."""
+    """Controls panel, updated from the main render thread once per frame."""
 
     _f32_eq = staticmethod(f32_eq)
 
     def __init__(self, renderer):
         self.renderer = renderer
-        self.rect = (0.02, 0.02, 0.25, 0.6) # x, y, w, h
+        self.rect = (0.02, 0.02, 0.25, 0.6)  # x, y, w, h (fractions, y down) — kept current
 
         self.current_tab = "Render"
         self.tabs = ["Render", "Lighting", "Slicing", "Object", "Reference"]
@@ -39,58 +49,204 @@ class ControlsWindow:
 
         self.visible = True
 
+        # Drawing state is created lazily on the first update(), so a
+        # ControlsWindow can be built against a renderer with no window.
+        self.panel = None
+        self._ctx = None
+        self._keys = []
+        self._press_events = 0
+        self._prev_down = False
+        self._prev_shift = False
+        self._prev_mouse = None
+        self._was_over = False
+        self._last_pass = -1.0
+        self._force = True
+        self._atlas_gen = None
+        self.pass_count = 0  # tab-draw passes run (perf tests)
+
     @property
     def alive(self):
         return self.visible
 
     def close(self):
         self.visible = False
+        if self._ctx is not None:
+            self._ctx.overlay.remove("panel")
+        cam = getattr(self.renderer, "camera", None)
+        if cam is not None and getattr(cam, "ui_event_filter", None) == self._on_event:
+            cam.ui_event_filter = None
+
+    # ------------------------------------------------------------------
+    # geometry / hit-testing (window-normalised, as the camera reports it)
+    # ------------------------------------------------------------------
+    def _to_px(self, x, y):
+        W, H = self.renderer.res
+        return x * W, (1.0 - y) * H
 
     def contains(self, x, y):
-        """Check if coordinates (0..1) are inside the control window.
+        """Check if coordinates (0..1) are inside the control panel.
 
         `x, y` come from Window.get_cursor_pos(), which is bottom-left
-        origin with +y up. `self.rect` is in gui.sub_window's coordinate
-        space (x, y, w, h), where (x, y) is the top-left corner with +y
-        down. Flip y before comparing so the hit-test matches where the
-        panel is actually drawn.
+        origin with +y up. The panel is laid out top-down in buffer pixels,
+        so flip y before comparing. A drag that started on the panel keeps
+        "containing" the cursor until release, so a slider pulled past the
+        panel edge doesn't start orbiting the camera.
         """
-        if not self.visible: return False
-        rx, ry, rw, rh = self.rect
-        top_down_y = 1.0 - y
-        return (rx <= x <= rx + rw) and (ry <= top_down_y <= ry + rh)
+        if not self.visible:
+            return False
+        if self.panel is None:
+            rx, ry, rw, rh = self.rect
+            top_down_y = 1.0 - y
+            return (rx <= x <= rx + rw) and (ry <= top_down_y <= ry + rh)
+        if self.panel.capture():
+            return True
+        return self.panel.contains(*self._to_px(x, y))
+
+    # ------------------------------------------------------------------
+    # input
+    # ------------------------------------------------------------------
+    def _on_event(self, event):
+        """Camera.update() offers each PRESS event here first; True consumes it.
+
+        LMB presses over the panel are consumed so Ctrl+click picking never
+        fires through it. While a numeric field is being edited every key is
+        ours (so typing 'r' doesn't reset the camera and Escape cancels the
+        edit instead of closing the window).
+        """
+        import taichi as ti
+        if not self.visible or self.panel is None:
+            return False
+        key = event.key
+        if key == ti.ui.LMB:
+            pos = self.renderer.window.get_cursor_pos()
+            if pos is not None and self.contains(pos[0], pos[1]):
+                self._press_events += 1
+                return True
+            return False
+        if key in (ti.ui.MMB, ti.ui.RMB):
+            return False
+        if self.panel.wants_keyboard:
+            self._keys.append(key)
+            return True
+        if key in (ti.ui.LEFT, ti.ui.RIGHT) and self.panel.hot_kind == "slider":
+            self._keys.append(key)
+            return True
+        if key in (ti.ui.UP, ti.ui.DOWN) and self._was_over:
+            self._keys.append(key)
+            return True
+        return False
+
+    def _poll_input(self):
+        import taichi as ti
+        from .panel import Input
+        w = self.renderer.window
+        pos = w.get_cursor_pos()
+        mx = my = None
+        if pos is not None:
+            mx, my = self._to_px(pos[0], pos[1])
+        down = bool(w.is_pressed(ti.ui.LMB))
+        fast = self._press_events
+        self._press_events = 0
+        pressed = (down and not self._prev_down) or fast > 0
+        released = (not down) and (self._prev_down or fast > 0)
+        shift = bool(w.is_pressed(ti.ui.SHIFT))
+        moved = (mx, my) != self._prev_mouse
+        keys, self._keys = self._keys, []
+        inp = Input(mx, my, down, pressed, released, shift, keys, moved)
+        changed_mods = shift != self._prev_shift
+        self._prev_down, self._prev_shift, self._prev_mouse = down, shift, (mx, my)
+        return inp, changed_mods
+
+    # ------------------------------------------------------------------
+    # per-frame update
+    # ------------------------------------------------------------------
+    def _ensure_panel(self):
+        if self.panel is not None:
+            return
+        from .anim import Animator
+        from .panel import Panel
+        self._ctx = self.renderer._ui_context()
+        c = self._ctx
+        self.panel = Panel(c.fonts, c.atlas, c.metrics, Animator())
+        W, H = self.renderer.res
+        self.panel.pos = (self.rect[0] * W, self.rect[1] * H)
+        cam = getattr(self.renderer, "camera", None)
+        if cam is not None:
+            cam.ui_event_filter = self._on_event
 
     def update(self):
-        """Draw and update the controls window. Must be called once per frame."""
+        """Draw and update the controls panel. Must be called once per frame."""
         if not self.visible:
             return
+        self._ensure_panel()
+        inp, changed_mods = self._poll_input()
+        now = time.perf_counter()
+        p = self.panel
+        over = inp.mx is not None and (p.contains(inp.mx, inp.my) or p.capture())
+        activity = (inp.keys or inp.pressed or inp.released
+                    or (inp.moved and (over or self._was_over))
+                    or (changed_mods and p.capture()))
+        self._was_over = over
+        if self._atlas_gen != self._ctx.atlas.generation:
+            self._force = True
+        if not (activity or self._force or p.animating or now - self._last_pass >= S.IDLE_POLL_S):
+            return
+        self._force = False
+        self._last_pass = now
+        self._run_pass(inp, now)
 
-        gui = self.renderer.window.get_gui()
+    def _stats(self):
+        r = self.renderer
+        fps = float(getattr(r, "_fps", 0.0) or 0.0)
+        parts = [f"{fps:4.1f} fps"]
+        try:
+            if int(r.render_mode[None]) == 1:
+                parts.append(f"{int(r._rt_frame_count)} spp")
+            elif fps > 0:
+                parts.append(f"{1000.0 / fps:4.1f} ms")
+        except Exception:
+            pass
+        return "  ".join(parts)
 
-        with gui.sub_window("FluidForm Controls", *self.rect) as w:
-            # button() can't take a color, so the active tab is marked by the
-            # ● glyph (see Docs/BRAND.md §3/§5) rather than a duplicate,
-            # separately-colored text line — one row per tab, not two.
-            for tab_name in self.tabs:
-                is_active = tab_name == self.current_tab
-                if w.button(f"{'●' if is_active else '·'} {tab_name}"):
-                    self.current_tab = tab_name
+    def _run_pass(self, inp, now):
+        p = self.panel
+        W, H = self.renderer.res
+        m = self._ctx.metrics
+        x, y = p.pos
+        max_h = max(min(0.9 * H, 0.98 * H - y), 120.0 * m.scale)
+        for k in inp.keys:
+            if k in ("Up", "Down") and not p.wants_keyboard:
+                p.scroll_by((-1 if k == "Up" else 1) * 48 * m.scale)
+        p.begin(inp, now, x, y, max_h, (W, H))
+        p.header(self._stats())
+        new_tab = p.tab_bar(self.tabs, self.current_tab)
+        if p.begin_content(fade_key=self.current_tab):
+            self._draw_tab(p)
+        prims, bbox = p.end()
+        self._atlas_gen = self._ctx.atlas.generation
+        if new_tab != self.current_tab:
+            self.current_tab = new_tab
+            self._force = True
+        self._ctx.overlay.submit("panel", prims, bbox)
+        x0, y0, x1, y1 = p.rect
+        self.rect = (x0 / W, y0 / H, (x1 - x0) / W, (y1 - y0) / H)
+        self.pass_count += 1
 
-            w.text("─" * 40, color=FAINT)
-
-            if self.current_tab == "Render":
-                render_tab.draw(w, self.renderer, self._section_open)
-            elif self.current_tab == "Lighting":
-                lighting_tab.draw(w, self.renderer, self._section_open)
-            elif self.current_tab == "Slicing":
-                slicing_tab.draw(w, self.renderer, self._section_open)
-            elif self.current_tab == "Object":
-                object_tab.draw(w, self.renderer, self._section_open)
-            elif self.current_tab == "Reference":
-                reference_tab.draw(w, self.renderer, self._section_open)
-            elif self.current_tab == "Field":
-                field_tab.draw(w, self.renderer, self._section_open)
-            elif self.current_tab == "Material":
-                material_tab.draw(w, self.renderer, self._section_open)
-            elif self.current_tab == "Fluid":
-                fluid_tab.draw(w, self.renderer, self._section_open, self._fluid_spawn_state)
+    def _draw_tab(self, w):
+        tab = self.current_tab
+        if tab == "Render":
+            render_tab.draw(w, self.renderer, self._section_open)
+        elif tab == "Lighting":
+            lighting_tab.draw(w, self.renderer, self._section_open)
+        elif tab == "Slicing":
+            slicing_tab.draw(w, self.renderer, self._section_open)
+        elif tab == "Object":
+            object_tab.draw(w, self.renderer, self._section_open)
+        elif tab == "Reference":
+            reference_tab.draw(w, self.renderer, self._section_open)
+        elif tab == "Field":
+            field_tab.draw(w, self.renderer, self._section_open)
+        elif tab == "Material":
+            material_tab.draw(w, self.renderer, self._section_open)
+        elif tab == "Fluid":
+            fluid_tab.draw(w, self.renderer, self._section_open, self._fluid_spawn_state)

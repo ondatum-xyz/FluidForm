@@ -11,7 +11,7 @@ The library is structured in four layers:
 │  Examples / User Scripts                            │
 ├─────────────────────────────────────────────────────┤
 │  Scene / Renderer  (SceneRenderer.py)               │
-│  Controls UI       (ControlsWindow.py)              │
+│  Controls UI       (controls/, custom-drawn)        │
 ├─────────────────────────────────────────────────────┤
 │  Geometry Objects  (Primitives, Infills, MeshObject,│
 │                     GeometryObject, References)     │
@@ -285,26 +285,25 @@ Fluid physics (if FluidSystem objects present, not paused):
 
 ### `fluidform/controls/` (re-exported as `ControlsWindow`)
 
-A Taichi GGUI `sub_window` panel drawn inside the same `ti.ui.Window` as the
-3D viewport — not a separate OS window. (A separate `tkinter` window was
-tried once and reverted: it conflicted with the single-threaded GPU render
-loop.) `ControlsWindow.py` is a thin re-export shim; the implementation is
-`window.py` (tab dispatch, collapsible-section state) plus one
-`draw(gui, renderer, state)` function per tab:
+An in-viewport panel that FluidForm draws itself. It is not built from Taichi GGUI widgets, which expose no styling hooks (ImGui is linked statically into Taichi with no exported symbols), and it is not a separate OS window: a `tkinter` window was tried once and reverted because it conflicted with the single-threaded GPU render loop. `ControlsWindow.py` is a thin re-export shim.
 
-| Tab | Contents |
+| Module | Role |
 |-----|----------|
-| `render_tab.py` | Render-quality tier slider (Single Surface / Reflections / High Detail / Ray Traced), SDF cache toggle |
-| `lighting_tab.py` | Skylight/SSAO/HDRI/god rays, wireframe colours, theme, per-light editing |
-| `slicing_tab.py` | Slice plane X/Y/Z, build volume / floor / bbox visibility |
-| `field_tab.py` | Shown only when the scene has a `PointCloudField` |
-| `material_tab.py` | Opt-in (`material_selection=True`); per-object material editing |
-| `fluid_tab.py` | Shown only when the scene has `FluidSystem` objects |
+| `window.py` | `ControlsWindow`: tab list, input polling, the camera event filter, and the decision to redraw |
+| `panel.py` | `Panel`: an immediate-mode GUI with GGUI's call surface (`text/checkbox/slider_*/color_edit_3/button`) plus `section/segmented/hint` |
+| `widgets.py` | Helpers the tabs call. They use the native panel widgets when `gui.native`, otherwise they make the plain GGUI calls (which is what the tests' fake GUIs use) |
+| `canvas.py` | `DrawList` (SDF rects, capsules, colour ramps, text quads), CPU band binning, and the `_raster` / `_present` kernels in `UIOverlay` |
+| `text.py` | IBM Plex (`Assets/Fonts`, OFL) via Pillow/FreeType; whole strings are cached in one 8-bit atlas |
+| `anim.py` | Critically damped springs stepped in closed form, so motion depends on wall time rather than frame rate |
+| `style.py` | Colour tokens (Docs/BRAND.md), metrics, motion constants |
+| `hud.py` / `loading.py` | The selection card, and the boot screen (drawn on the CPU because it shows while kernels compile) |
+| `*_tab.py` | One `draw(gui, renderer, state)` per tab |
 
-`widgets.py` holds shared helpers (`section()` collapsible groups,
-`cycle_button()`, `f32_eq()`). GGUI's sub-window API only exposes
-text/checkbox/slider_int/slider_float/color_edit_3/button — no dropdown,
-text input, or file picker — so controls are built from those primitives.
+**Per-frame cost.** Tab code runs only when needed: pointer or keyboard activity over the panel, an animation in flight, or an idle poll every 250 ms for live readouts. The layer is re-rasterised only when the primitives actually changed, and only over the panel's bounding box. `UIOverlay.present` replaces `canvas.set_image`: it performs the same f32→RGBA8 conversion Taichi runs inside `set_image` (bit-identical outside the panel) and blends the panel layer in the same pass. An idle panel therefore costs a bounds test per pixel plus one layer read inside the panel, and never touches the accumulation buffers. A scene without the panel or the HUD keeps the plain `set_image` path and compiles nothing extra.
+
+**Input.** `Camera.ui_event_filter` sees every PRESS event first. The panel consumes LMB presses over itself, so Ctrl+click picking never fires through it, and consumes every key while a numeric field is being edited. Mouse state is polled with `is_pressed`. `ti.ui.Window` reports no wheel events, so a tall tab scrolls with a rail or the ↑/↓ keys.
+
+**Limitations.** The panel is drawn into the render-resolution buffer, so on a HiDPI display that upsamples the buffer, its text is only as sharp as the buffer. Geometry that GGUI draws with `canvas.scene` (fluid particles, debug lines) is composited after the image, so it can draw over the panel.
 
 ### `fluidform/MeshObject.py`
 

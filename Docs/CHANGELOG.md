@@ -4,6 +4,40 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## October 2026 (custom-drawn controls panel)
+
+The controls panel, selection HUD and loading screen are now drawn by
+FluidForm instead of with Taichi GGUI widgets. GGUI exposes no styling (ImGui
+is linked statically into Taichi, with no exported symbols), so the panel
+renders its own SDF shapes and FreeType text (IBM Plex, bundled) into an
+overlay layer. That layer is blended in during the f32→RGBA8 conversion
+`canvas.set_image` already performs. Same window, same process, every backend.
+
+- **Look:** rounded translucent panel, section cards, pill-shaped controls,
+  segmented choices in place of cycle buttons, an inline HSV colour picker,
+  and spring animations that run on wall time.
+- **Precision:** click any value to type it, Shift-drag for fine control,
+  ←/→ to nudge, units next to the numbers, and section summaries while
+  collapsed.
+- **Cost (1280×720, sphere scene, Metal, median frame):**
+
+  | Panel state | Old GGUI panel | New panel |
+  |---|---|---|
+  | Hidden | 19.2 ms | 19.3 ms |
+  | Visible, Render tab | 20.2 ms | 19.3 ms |
+  | Visible, Lighting tab | 22.5 ms | 19.3 ms |
+
+  The old panel re-read Taichi fields every frame. The new one runs its tab
+  code only on input, during an animation, or on a 4 Hz idle poll.
+- **Cold compile:** +0.13 s precompile and +0.04 s over the first frames, only
+  for scenes with `show_controls` or `material_selection`. Other scenes
+  compile nothing new.
+- The public API is unchanged: `Scene(show_controls=True)`, the tab set, and
+  `ControlsWindow`. Tabs keep their `draw(gui, renderer, state)` shape, and
+  `widgets.py` falls back to plain GGUI calls for non-native GUIs.
+
+---
+
 ## August 2026 (tier-0 cold compile: 14.4 s → 4.8 s)
 
 Reported symptom: the SDF tree builds in under a second but the visualiser

@@ -75,7 +75,7 @@ For everything else — the full primitive and lattice catalogue, materials, mes
 | **Import / export** | STL, OBJ, 3MF, glTF → SDF voxel grid; SDF → STL / multi-material STL via marching cubes |
 | **Simulation** | Point-cloud density fields that drive infill thickness; SPH-style particle fluid with SDF collision |
 | **Rendering** | GPU ray marcher, BVH acceleration, two modes — instant raster and a progressive multi-bounce path tracer |
-| **UI** | Built-in GGUI controls panel (rendering, lighting, slicing, per-object, materials, fields, fluid) — no code changes needed to tweak a scene |
+| **UI** | Built-in controls panel (rendering, lighting, slicing, per-object, materials, fields, fluid) with typed numeric entry and live readouts — no code changes needed to tweak a scene |
 
 See the [Wiki Home](https://github.com/GibbinsJosh/FluidForm/wiki) page for a full tour, or jump straight to [Examples](Examples/README.md) for 20+ runnable scenes.
 

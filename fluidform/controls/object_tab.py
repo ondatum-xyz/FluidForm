@@ -15,8 +15,9 @@ def draw(gui, renderer, state):
     changed = False
     for i, obj in enumerate(r.objects):
         title = f"[{i}] {getattr(obj, 'display_name', obj.__class__.__name__)}"
-        if section(gui, state, f"object_{i}", title, default_open=False):
-            was_enabled = bool(getattr(obj, 'enabled', True))
+        was_enabled = bool(getattr(obj, 'enabled', True))
+        if section(gui, state, f"object_{i}", title, default_open=False,
+                   summary="On" if was_enabled else "Off"):
             now_enabled = gui.checkbox("Enabled", was_enabled)
             if now_enabled != was_enabled:
                 obj.enabled = now_enabled
