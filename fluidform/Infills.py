@@ -5,10 +5,8 @@ from .GeometryObject import GeometryObject
 class Lattice(GeometryObject):
     # TPMS periods finer than this (mm) cannot be resolved by the scene's
     # narrow-band bake grid, so they fall back to analytic evaluation.
-    # Phase 10: raised from 2.0 → 4.0 mm.  With adaptive LOD the effective
-    # baked period at grid scale is period × lod_factor, so a 4 mm lattice
-    # contributes period×0.5 = 2 mm minimum detail — still above the grid
-    # voxel size for a 256³ / 100 mm build volume (~0.4 mm/voxel).
+    # Phase 10 raised it from 2.0 to 4.0 mm, keeping about ten 256³-grid voxels
+    # per period over a 100 mm build volume (~0.4 mm/voxel).
     BAKEABLE_MIN_PERIOD = 4.0
 
     # Normalisation constant in the shared TPMS SDF() below (val -> distance

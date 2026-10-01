@@ -69,6 +69,20 @@ def cycle_button(gui, current_index: int, options: list, prefix: str = "") -> in
     return current_index
 
 
+def button_row(gui, labels, cols=4, active=None):
+    """A row (or grid) of action buttons; returns the clicked label or None.
+
+    Native: equal pills, ``active`` drawn selected. GGUI: one button each.
+    """
+    if is_native(gui):
+        return gui.button_row(list(labels), cols=cols, active=active)
+    clicked = None
+    for label in labels:
+        if gui.button(label):
+            clicked = label
+    return clicked
+
+
 def slider(gui, label: str, value: float, lo: float, hi: float, unit: str = "", digits: int = None) -> float:
     """``slider_float`` that shows ``unit`` beside the value in the custom panel."""
     if is_native(gui):

@@ -33,8 +33,8 @@ The **Render** tab in the controls panel exposes this as a single Quality contro
 | Reflections | Real-time at interactive frame rates even on complex lattice scenes; no compile wait |
 | Ray Traced | Starts near-black/noisy, progressively converges over seconds while the camera is still; drops back to a lower sample count the moment the camera moves again |
 
-BVH spatial acceleration (`_build_bvh()`) and the SDF cache grid both apply to whichever mode is active — see [Performance](Performance) for the details that affect both tiers (BVH, SDF caching, lattice LOD).
+BVH spatial acceleration (`_build_bvh()`) and the SDF cache grid both apply to whichever mode is active — see [Performance](Performance) for the details that affect both tiers (BVH, SDF caching).
 
 ## Other render-quality controls
 
-Independent of the Reflections/Ray Traced dial, the **Render** and **Lighting** tabs expose out-of-bounds visualisation, the SDF cache toggle, lattice LOD, skylight, SSAO, HDRI exposure, god rays, and theme — all covered in [Controls Panel](Controls-Panel).
+Independent of the Reflections/Ray Traced dial, the **Render** and **Lighting** tabs expose out-of-bounds visualisation, the SDF cache toggle, theme, key light, ambient light, and (once an HDRI is loaded) HDRI exposure — all covered in [Controls Panel](Controls-Panel).

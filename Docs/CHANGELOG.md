@@ -4,6 +4,34 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## October 2026 (non-core controls and features removed)
+
+Cut the panel to the controls almost every scene needs, and removed the
+features behind the least useful ones from the renderer.
+
+- **Removed features:** God Rays (`set_god_rays()`, the sky-mask/radial-blur
+  kernels and two full-resolution buffers), adaptive lattice LOD
+  (`lod_enabled/near/far/factor`, `lod_uniform`), SSAO (`ssao_*`,
+  `render_ssao`) and the Direct-tier `q0_light_scale` / `q0_ambient_scale`
+  trims. The SDF functions keep their trailing `d_total` argument (now
+  ignored) so `MarchingCubes` and user kernels keep their signatures.
+  `Examples/Benchmark/example_lod.py` and the `ssao` suite are deleted.
+- **Panel only** (still set by the theme, and settable from code): background
+  colours and sky gradient, ambient colour, and per-light editing of the fill
+  and rim lights. The Lighting tab is now Theme, Key Light, Ambient, plus HDRI
+  once `load_hdri()` has been called.
+- **Camera views:** the Camera section gains Front / Back / Left / Right /
+  Top / Bottom / Iso presets (`Camera.set_view(name)`, `Camera.VIEWS`). They
+  keep the current target and zoom, and the active one is highlighted.
+  Preset jumps and Reset Camera now restart Ray Trace accumulation; before,
+  a click in the panel never counted as camera motion, so old and new
+  viewpoints blended.
+- **Cold compile** (Box ∩ Gyroid scene, cache off, 3 interleaved runs each):
+  Direct 5.28 s → 4.81 s (−9 %), Ray Trace 65.2 s → 60.4 s (−7 %). The
+  per-leaf LOD branch was inlined into every SDF evaluation site.
+
+---
+
 ## October 2026 (custom-drawn controls panel)
 
 The controls panel, selection HUD and loading screen are now drawn by

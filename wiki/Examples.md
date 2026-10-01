@@ -46,7 +46,7 @@ Complex, polished showcases.
 
 ## Benchmark
 
-`Examples/Benchmark/` holds performance-regression scenes used by the test suite (`ComplexGyroid.py`, `GlassGrid.py`, `GyroidCoordinates.py`, `MetalGrid.py`, `example_lod.py`, `example_risc_ops.py`, `UnitTest_scene_renderer.py`) — not written as user-facing examples, but useful references for stress-testing a scene or reproducing a specific performance scenario.
+`Examples/Benchmark/` holds performance-regression scenes used by the test suite (`ComplexGyroid.py`, `GlassGrid.py`, `GyroidCoordinates.py`, `MetalGrid.py`, `example_risc_ops.py`, `UnitTest_scene_renderer.py`) — not written as user-facing examples, but useful references for stress-testing a scene or reproducing a specific performance scenario.
 
 ## Models
 

@@ -167,12 +167,6 @@ SUITES: list[dict] = [
         "timeout": 120,
     },
     {
-        "name":    "ssao",
-        "file":    "test_ssao.py",
-        "desc":    "SSAO kernel: disabled baseline, darkens-only, background unchanged, strength=0 no-op, contact shadow, no NaN/Inf",
-        "timeout": 120,
-    },
-    {
         "name":    "export",
         "file":    "test_export.py",
         "desc":    "MarchingCubes/Voxelizer: watertight STL, volume accuracy, multi-material, slice PNGs, to_numpy_rgba",

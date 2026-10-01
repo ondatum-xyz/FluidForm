@@ -443,13 +443,6 @@ SceneUniforms = ti.types.struct(
     theme_specular  = ti.math.vec3,
     use_gradient    = ti.i32,
     slice_sdf_density = ti.f32,
-    # Screen-Space Ambient Occlusion parameters.
-    # ssao_enabled: 0 = off, 1 = on (raster mode only; RT handles AO natively).
-    # ssao_radius : hemisphere sample radius in world units.
-    # ssao_strength: AO darkening multiplier [0, 1].
-    ssao_enabled    = ti.i32,
-    ssao_radius     = ti.f32,
-    ssao_strength   = ti.f32,
     # Skylight: constant diffuse ambient fill independent of HDRI/bg_color.
     skylight_enabled   = ti.i32,
     skylight_color     = ti.math.vec3,
@@ -527,6 +520,7 @@ class Camera:
         self.pick_callback = None  # Called on Ctrl+click: pick_callback(norm_x, norm_y)
         self.is_moving = False
         self.is_over_ui = False  # True while mouse hovers over any GUI panel
+        self._jumped = False     # set by set_view()/reset_camera(); read by update()
 
     def update(self, window, event_callback=None):
         """
@@ -535,7 +529,11 @@ class Camera:
         - Orbit: LMB
         - Pan: MMB or Shift + LMB
         """
-        self.is_moving = False
+        # A jump requested between updates (a preset view, Reset Camera —
+        # usually clicked in the controls panel, where nothing else counts as
+        # motion) still has to restart RT accumulation this frame.
+        self.is_moving = self._jumped
+        self._jumped = False
         
         # 1. Handle "One-Shot" Events (Press)
         for event in window.get_events(ti.ui.PRESS):
@@ -683,7 +681,12 @@ class Camera:
         
         # 3. Numerical Stability: Clamp phi to prevent flipping at poles
         # This prevents the "Gimbal Lock" or jumping artifacts
-        phi = max(0.1, min(ti.math.pi - 0.1, phi))
+        # A preset Top/Bottom view (set_view) sits closer to the pole than
+        # this clamp; don't yank it out to 0.1 rad on the first drag.
+        phi_old = ti.math.acos(rel_pos.y / radius)
+        lo = min(0.1, phi_old)
+        hi = max(ti.math.pi - 0.1, phi_old)
+        phi = max(lo, min(hi, phi))
         
         # 4. Reconstruct Cartesian position
         new_rel_pos = ti.math.vec3(
@@ -697,11 +700,54 @@ class Camera:
         # 5. Update the GGUI camera
         self.cam.position(new_pos.x, new_pos.y, new_pos.z)
 
+    # Preset views: direction from the target to the camera (+Y up, front
+    # faces +Z). Top/Bottom sit 0.001 rad off the pole: the render kernels
+    # build the camera basis from a fixed world-up of +Y, which is degenerate
+    # exactly on the axis. Their screen-up is -Z / +Z, so the front of the
+    # part is at the bottom of the Top view, as in most CAD tools.
+    VIEWS = {
+        "Front":  (0.0, 0.0, 1.0),
+        "Back":   (0.0, 0.0, -1.0),
+        "Left":   (-1.0, 0.0, 0.0),
+        "Right":  (1.0, 0.0, 0.0),
+        "Top":    (0.0, 1.0, 0.001),
+        "Bottom": (0.0, -1.0, 0.001),
+        "Iso":    (1.0, 0.8164966, 1.0),  # 35.26° elevation: the true isometric angle
+    }
+
+    def set_view(self, name):
+        """Snap to a preset view around the current target, keeping the
+        current distance (zoom). ``name`` is a key of ``Camera.VIEWS``."""
+        d = ti.math.vec3(self.VIEWS[name]).normalized()
+        pos = ti.math.vec3(list(self.cam.curr_position))
+        target = ti.math.vec3(list(self.cam.curr_lookat))
+        dist = max((pos - target).norm(), 0.01)
+        new_pos = target + d * dist
+        self.orbit_mode = False
+        self.cam.position(new_pos.x, new_pos.y, new_pos.z)
+        self.cam.lookat(target.x, target.y, target.z)
+        self.cam.up(0, 1, 0)
+        self._jumped = True
+
+    def current_view(self, tol=0.002):
+        """Name of the preset view the camera is at, or None."""
+        pos = ti.math.vec3(list(self.cam.curr_position))
+        target = ti.math.vec3(list(self.cam.curr_lookat))
+        rel = pos - target
+        if rel.norm() < 1e-6:
+            return None
+        rel = rel.normalized()
+        for name, v in self.VIEWS.items():
+            if (rel - ti.math.vec3(v).normalized()).norm() < tol:
+                return name
+        return None
+
     def reset_camera(self):
         self.cam.position(self.default_pos.x, self.default_pos.y, self.default_pos.z)
         self.cam.lookat(self.default_target.x, self.default_target.y, self.default_target.z)
         self.cam.up(0, 1, 0)
         self.cam.fov(60)
+        self._jumped = True
 
     @property
     def pos(self): return self.cam.curr_position
@@ -714,35 +760,6 @@ _STARTUP_BANNER = r""" ____  __    __  __  ____  ____  ____  _____  ____  __  __
  )__)  )(__  )(__)(  _)(_  )(_) ))__)  )(_)(  )   / )    (
 (__)  (____)(______)(____)(____/(__)  (_____)(_)\_)(_/\/\_)"""
 
-
-class _Vec4ComponentProxy:
-    """Python-side view onto one component of a `ti.Vector.field(4, ...)`.
-
-    Lets a single consolidated vec4 uniform (e.g. `Scene.lod_uniform`, see
-    issue #41) keep presenting itself as four independent `ti.field(shape=())`
-    attributes to external code. Supports exactly the `field[None]` /
-    `field[None] = value` pattern used throughout this codebase (GUI
-    controls, Tests, Examples) — it is not a general-purpose field
-    replacement (no `.to_numpy()`, `.fill()`, etc.).
-
-    Read-modify-write on `__setitem__`: Taichi's Python-side `vec_field[None]`
-    getter returns a detached snapshot, so mutating it in place would not
-    write back to the GPU field. Fetch, mutate the one component, then
-    reassign the whole vector.
-    """
-    __slots__ = ("_vec_field", "_idx")
-
-    def __init__(self, vec_field, idx):
-        self._vec_field = vec_field
-        self._idx = idx
-
-    def __getitem__(self, key):
-        return self._vec_field[None][self._idx]
-
-    def __setitem__(self, key, value):
-        v = self._vec_field[None]
-        v[self._idx] = value
-        self._vec_field[None] = v
 
 
 @ti.data_oriented
@@ -1018,19 +1035,6 @@ class Scene:
         self.skylight_intensity       = ti.field(dtype=ti.f32, shape=())
         self._init_set(self.skylight_intensity, 0.40)
 
-        # ── Quality-0 (Direct tier) direct-light trim ───────────────────────
-        # render_raytrace_motion (the tier-0 kernel) now evaluates the same
-        # scene lights the path tracer does, unshadowed. These scale direct
-        # light and ambient-IBL contribution independently so a scene tuned
-        # for the path tracer's weights can be trimmed for the raster tier
-        # without touching light intensities themselves.
-        # Plain Python floats, not ti.field — passed as kernel scalar args
-        # (see rt_max_bounces for the same pattern) rather than given their
-        # own GPU-side field, since a scene never needs to read these back
-        # on the GPU.
-        self.q0_light_scale   = 1.0
-        self.q0_ambient_scale = 1.0
-
         self.current_theme = theme
         self._after_alloc(self.set_theme, theme)
         # Note: set_theme() above already populates all 3 lights from the
@@ -1147,7 +1151,7 @@ class Scene:
         # tile the first time it settles (see _rt_mark_converged), so
         # checking "has the whole frame converged" is an O(1) scalar
         # readback instead of a full tile-buffer scan. render() uses
-        # _rt_fully_converged to skip re-sampling/tonemapping/god-ray work
+        # _rt_fully_converged to skip re-sampling/tonemapping work
         # once nothing left to do would change the displayed image.
         self.rt_converged_count = ti.field(dtype=ti.i32, shape=())
         self._init_set(self.rt_converged_count, 0)
@@ -1191,60 +1195,6 @@ class Scene:
         if rt_enabled:
             self._after_alloc(self.set_render_mode, 1)
 
-        # --- Screen-Space Ambient Occlusion ---
-        # Only active in Standard raster mode; RT path tracer handles AO natively.
-        # ssao_radius  : hemisphere sample radius in world units. Smaller = tighter
-        #                contact shadows; larger = broader cavity darkening.
-        # ssao_strength: final AO multiplier — 1.0 = full darkening, 0.5 = subtle.
-        # ssao_samples : compile-time constant (16); changing requires recompile.
-        self.ssao_enabled  = False
-        self.ssao_radius   = 0.3
-        self.ssao_strength = 0.8
-
-        # --- Phase 10: Adaptive LOD for lattice infills ---
-        # When a ray has traveled > lod_near world units from the camera, the
-        # effective TPMS period is coarsened:
-        #   p_eff = period × (1 + lod_factor × max(d_total - lod_near, 0) / lod_far)
-        # This lets the sphere tracer take larger steps through fine lattices at
-        # distance, where channels are sub-pixel and full resolution is wasted.
-        #
-        # lod_enabled : master switch (default OFF — see below).
-        # lod_factor  : scale of the period increase — 0.5 doubles the period at
-        #               d_total = lod_near + lod_far (50+50 = 100 mm by default).
-        # lod_near    : onset distance in world units (default 5 mm).
-        # lod_far     : distance over which the full lod_factor is applied (default 50 mm).
-        #
-        # WHY OFF BY DEFAULT (Apr 2026): the SDF cache bake uses `d_total=0.0`
-        # (LOD disabled), so when the cache is on the user sees full-resolution
-        # lattices.  Toggling the cache off re-enabled LOD and visibly changed
-        # the geometry — distorting the lattice period by 1.75× at typical
-        # 80 mm view distances.  Defaulting LOD off keeps the analytic and
-        # cached paths visually consistent.  Users with extremely dense
-        # lattices that bog down sphere-tracing can opt in via the LOD
-        # checkbox in the controls panel.
-        #
-        # Issue #41 (Jul 2026): these four scalars used to be four separate
-        # ti.field(shape=()) globals, each read individually inside
-        # evaluate_primitive() -- a @ti.func called at *every* BVH leaf on
-        # *every* march step, i.e. the hottest call path in the renderer.
-        # That's 4 GPU uniform loads per primitive evaluation for values that
-        # never change mid-frame. Consolidated into one vec4 uniform
-        # (`lod_uniform`, layout [enabled, near, far, factor]) so the hot path
-        # does a single vector load instead. `lod_enabled`/`lod_near`/
-        # `lod_far`/`lod_factor` are kept as thin proxy attributes below so
-        # every existing external reader/writer (GUI controls in
-        # controls/render_tab.py, Tests/test_sphere_tracer_lod.py,
-        # Examples/Benchmark/example_lod.py) keeps working unmodified --
-        # they all only ever use the `field[None]` get/set pattern, which the
-        # proxy supports. Defaults are unchanged: enabled=0, near=5.0,
-        # far=50.0, factor=0.5.
-        self.lod_uniform = ti.Vector.field(4, dtype=ti.f32, shape=())
-        self._init_set(self.lod_uniform, ti.Vector([0.0, 5.0, 50.0, 0.5]))
-        self.lod_enabled = _Vec4ComponentProxy(self.lod_uniform, 0)
-        self.lod_near    = _Vec4ComponentProxy(self.lod_uniform, 1)
-        self.lod_far     = _Vec4ComponentProxy(self.lod_uniform, 2)
-        self.lod_factor  = _Vec4ComponentProxy(self.lod_uniform, 3)
-
         # --- Phase 14: Image-Based Lighting (HDRI) ---
         # Equirectangular HDRI texture sampled by RT missed rays and ambient terms.
         # Fixed internal resolution: 1024×512 (standard lat-long map).
@@ -1268,30 +1218,6 @@ class Scene:
         # but load_hdri() was never called (issue #50) — hdri_pixels being
         # all-zero is otherwise indistinguishable from a loaded black image.
         self._hdri_loaded = False
-
-        # ── God rays (screen-space volumetric light scattering) ────────────
-        # Radial streaks from Light 0's screen-space position, masked by
-        # whether each sample sees sky (unoccluded) or geometry — the classic
-        # Sousa/Kawase "volumetric light scattering" post-process. Off by
-        # default; opt in with set_god_rays(). Only meaningful when Light 0
-        # is directional (a "sun") and only rendered for the still RT path
-        # (skipped during camera motion to keep orbiting interactive).
-        self.god_rays_enabled     = False
-        self.god_rays_color       = (1.0, 0.85, 0.6)
-        self.god_rays_intensity   = 0.5
-        self.god_rays_decay       = 0.97
-        self.god_rays_weight      = 0.6
-        self.god_rays_num_samples = 48
-        # sky_mask: 1.0 where the primary ray reaches the background (sky),
-        # 0.0 where it hits geometry — the occlusion mask the radial blur
-        # samples. godray_buffer: cached result of the (relatively expensive)
-        # radial blur, re-added into pixels_accum every displayed frame
-        # without recomputing it, and only refreshed when _godray_dirty is
-        # set (camera/scene changed — see the render() call sites of
-        # _rt_clear()).
-        self.sky_mask       = ti.field(dtype=ti.f32, shape=res)
-        self.godray_buffer  = ti.Vector.field(3, dtype=ti.f32, shape=res)
-        self._godray_dirty  = True
 
         # --- Phase 15: Temporal Denoiser + MIS groundwork ---
         # Temporal EMA denoiser blends successive tonemapped RT frames so that
@@ -2095,7 +2021,7 @@ class Scene:
                 if use_grid == 1:
                     d = self.sample_sdf_grid(p)
                 if has_analytic == 1 or use_grid == 0:
-                    d_a, _ = self.scene_sdf_with_id_bvh(p, show_refs, t)   # LOD at current march distance
+                    d_a, _ = self.scene_sdf_with_id_bvh(p, show_refs, t)
                     d = ti.min(d, d_a)
                 if ti.abs(d) < 0.001:
                     _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, t)
@@ -3202,46 +3128,6 @@ class Scene:
         if enabled is not None:
             self.skylight_enabled[None] = 1 if enabled else 0
 
-    def set_god_rays(self, color=None, intensity=None, decay=None,
-                      weight=None, num_samples=None, enabled=None) -> None:
-        """Configure screen-space god rays (radial light shafts from Light 0).
-
-        Only visible when Light 0 is directional (a "sun") and facing the
-        camera, and only rendered for the still/converging RT path — camera
-        motion uses the cheap motion-preview kernel and skips this pass
-        entirely to stay interactive.
-
-        Parameters
-        ----------
-        color : sequence of 3 floats, optional
-            Tint of the light shafts. Default ``(1.0, 0.85, 0.6)``.
-        intensity : float, optional
-            Overall strength multiplier. Default 0.5.
-        decay : float, optional
-            Per-sample falloff along each ray, in (0, 1). Closer to 1 = longer
-            shafts. Default 0.97.
-        weight : float, optional
-            Per-sample contribution before decay. Default 0.6.
-        num_samples : int, optional
-            Samples per pixel along the radial streak. Default 48.
-        enabled : bool, optional
-            Hard on/off switch. Default off.
-        """
-        if color is not None:
-            self.god_rays_color = (float(color[0]), float(color[1]), float(color[2]))
-        if intensity is not None:
-            self.god_rays_intensity = float(max(intensity, 0.0))
-        if decay is not None:
-            self.god_rays_decay = float(decay)
-        if weight is not None:
-            self.god_rays_weight = float(weight)
-        if num_samples is not None:
-            self.god_rays_num_samples = int(num_samples)
-        if enabled is not None:
-            self.god_rays_enabled = bool(enabled)
-        # Any parameter change invalidates the cached buffer.
-        self._godray_dirty = True
-
     @ti.kernel
     def _reduce_particle_aabb(self, pos: ti.template(), n: ti.i32):
         """Phase 22 (#40): GPU-side min/max reduction over live particles.
@@ -3940,9 +3826,6 @@ class Scene:
         u[None].theme_specular    = self.active_theme_specular
         u[None].use_gradient      = int(self.use_gradient)
         u[None].slice_sdf_density = float(self.slice_sdf_density)
-        u[None].ssao_enabled      = int(self.ssao_enabled)
-        u[None].ssao_radius       = float(max(self.ssao_radius, 0.01))
-        u[None].ssao_strength     = float(max(min(self.ssao_strength, 1.0), 0.0))
         u[None].skylight_enabled   = int(self.skylight_enabled[None])
         u[None].skylight_color     = self.skylight_color[None]
         u[None].skylight_intensity = float(self.skylight_intensity[None])
@@ -4005,11 +3888,10 @@ class Scene:
         self._ensure_grid_clean()
         self.sync_uniforms()
         u = self.uniforms[None]
-        # The visibility G-buffer feeds picking / SSAO / the overhang overlay,
+        # The visibility G-buffer feeds picking and the overhang overlay,
         # never the raster image itself — render_raytrace_motion below does its
-        # own independent primary-ray trace for shading. All three consumers
-        # default to off (material_selection=False, ssao_enabled=False,
-        # show_overhang=False), so on a default scene this pass used to fill a
+        # own independent primary-ray trace for shading. Both consumers
+        # default to off (nothing picked, show_overhang=False), so on a default scene this pass used to fill a
         # buffer nothing read: a full second sphere-trace of the scene every
         # frame, and ~half of tier 0's cold compile, for nothing.
         #
@@ -4023,8 +3905,7 @@ class Scene:
                 self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
                 pixel_stride, 0, self.show_references[None])
             self._vis_gbuffer_valid = True
-        self.render_raytrace_motion(cam_pos, cam_target, pixel_stride,
-                                    self.q0_light_scale, self.q0_ambient_scale)
+        self.render_raytrace_motion(cam_pos, cam_target, pixel_stride)
         if self._overlays_active():
             self.composite_overlays(cam_pos, cam_target, pixel_stride,
                                     self._overlay_needs_sdf())
@@ -4185,13 +4066,13 @@ class Scene:
 
         print("[FluidForm] Warming kernel cache — first run only, future starts are instant.", flush=True)
 
-        # Step 1: Visibility kernel — G-buffer for picking / SSAO / overhang.
+        # Step 1: Visibility kernel — G-buffer for picking / overhang.
         #
         # Only warmed when something actually consumes that G-buffer (see
         # _needs_visibility). It contributes nothing to the raster image —
         # render_raytrace_motion traces its own primary rays — so on a default
         # scene warming it bought a buffer no one read, at roughly half of
-        # tier 0's cold compile. Enabling SSAO/overhang later, or making the
+        # tier 0's cold compile. Enabling the overhang overlay later, or making the
         # first selection, compiles it on first use instead.
         t1_elapsed = 0.0
         if self._needs_visibility():
@@ -4213,7 +4094,7 @@ class Scene:
             t1_elapsed = time.time() - t1
             print(f"[FluidForm] (1/2) Visibility     ready ({t1_elapsed:.1f}s)", flush=True)
         else:
-            print("[FluidForm] (1/2) Visibility     skipped — no SSAO/overhang/selection "
+            print("[FluidForm] (1/2) Visibility     skipped — no overhang/selection "
                   "consumer (compiles on first use)", flush=True)
 
         # Step 2: RT motion-preview kernel — the sole raster tier (Direct).
@@ -4228,8 +4109,7 @@ class Scene:
         )
         print("[FluidForm] (2/2) Direct         compiling…", flush=True)
         t3 = time.time()
-        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride,
-                                    self.q0_light_scale, self.q0_ambient_scale)
+        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride)
         # Issue #81: the overlay composite is its own kernel now. Warm the
         # instance this scene will actually dispatch (cheap — it only marches
         # the bbox/floor/slice SDFs, no scene geometry) so a build-volume
@@ -4837,10 +4717,9 @@ class Scene:
     def evaluate_primitive(self, type_id, p, center, orientation, params, d_total: ti.f32):
         """Evaluate the signed-distance function for a single primitive.
 
-        d_total : total ray distance from the camera to the query point.
-                  Pass 0.0 to disable adaptive LOD (baking, shadow rays, normals).
-                  Phase 10: non-zero d_total coarsens the effective period of TPMS
-                  lattice types proportionally to camera distance.
+        d_total : ignored. It drove the adaptive lattice LOD, removed in
+                  October 2026; the argument stays so existing callers
+                  (MarchingCubes, user kernels) keep their signatures.
         """
         p_local = self.rotate_vector(p - center, self.quat_inv(orientation))
         dist    = 1e10
@@ -4871,23 +4750,6 @@ class Scene:
             if ti.static(self.has_field) and self.enable_field_influence[None]:
                 thickness_mult = ti.math.clamp(field_val, 0.1, 2.0)
 
-        # --- Phase 10: Adaptive LOD period scaling for TPMS lattices ---
-        # Compute a coarser effective period at camera distance so the sphere
-        # tracer can take larger steps through sub-pixel lattice channels.
-        # The convention d_total == 0 disables LOD (baking, secondary rays).
-        period_lod = params.x
-        # Issue #41: single vec4 load (enabled, near, far, factor) instead of
-        # four separate scalar `[None]` reads -- this func is called at every
-        # BVH leaf on every march step. `lod.x` compared against 0.5 stands
-        # in for the old i32 `lod_enabled[None]` truthiness check (values are
-        # only ever written as exactly 0.0 or 1.0, see _Vec4ComponentProxy).
-        lod = self.lod_uniform[None]
-        if lod.x > 0.5 and d_total > 0.0:
-            ramp = ti.max(d_total - lod.y, 0.0) / ti.max(lod.z, 1e-4)
-            period_lod = params.x * (1.0 + lod.w * ramp)
-        # lod_params has the coarsened period in .x; .y/.z/.w unchanged.
-        lod_params = ti.Vector([period_lod, params.y, params.z, params.w])
-
         # Per-type compile-time gating (Apr 2026).  Each branch is wrapped in
         # `ti.static(N in self.used_type_ids)` so types absent from the scene
         # are dead-code eliminated when evaluate_primitive is inlined.  Saves
@@ -4904,22 +4766,22 @@ class Scene:
                 dist = self._sdf_cylinder(p_local, params)
         if ti.static(3 in self.used_type_ids):
             if type_id == 3:
-                dist = self._sdf_gyroid(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
+                dist = self._sdf_gyroid(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(4 in self.used_type_ids):
             if type_id == 4:
-                dist = self._sdf_schwarzp(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
+                dist = self._sdf_schwarzp(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(5 in self.used_type_ids):
             if type_id == 5:
-                dist = self._sdf_schwarzd(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
+                dist = self._sdf_schwarzd(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(6 in self.used_type_ids):
             if type_id == 6:
-                dist = self._sdf_gridlattice(p_local, lod_params, thickness_mult, l_mode)
+                dist = self._sdf_gridlattice(p_local, params, thickness_mult, l_mode)
         if ti.static(7 in self.used_type_ids):
             if type_id == 7:
-                dist = self._sdf_lidinoid(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
+                dist = self._sdf_lidinoid(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(8 in self.used_type_ids):
             if type_id == 8:
-                dist = self._sdf_neovius(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
+                dist = self._sdf_neovius(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(14 in self.used_type_ids):
             if type_id == 14:
                 dist = self._sdf_pipe(p_local, params)
@@ -4976,13 +4838,13 @@ class Scene:
                 dist = self._sdf_vesica(p_local, params)
         if ti.static(29 in self.used_type_ids):
             if type_id == 29:
-                dist = self._sdf_fischerkoch(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
+                dist = self._sdf_fischerkoch(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(30 in self.used_type_ids):
             if type_id == 30:
-                dist = self._sdf_splitp(p_local, lod_params, thickness_mult, l_mode, type_blend, val_sign)
+                dist = self._sdf_splitp(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
         if ti.static(31 in self.used_type_ids):
             if type_id == 31:
-                dist = self._sdf_gyroidshell(p_local, lod_params, thickness_mult)
+                dist = self._sdf_gyroidshell(p_local, params, thickness_mult)
         if ti.static(32 in self.used_type_ids) and type_id == 32:
             # Phase 11: Fluid metaball SDF.
             # Particle positions are in world space, so query with the original
@@ -5062,7 +4924,7 @@ class Scene:
     @ti.func
     def get_object_sdf(self, obj_idx: ti.i32, p: ti.math.vec3, d_total: ti.f32):
         # Runtime dispatch via obj_buffer — eliminates ti.static unroll over N objects.
-        # d_total: pass 0.0 to disable Phase 10 LOD (normals, baking, shadow rays).
+        # d_total: ignored (see evaluate_primitive).
         return self.evaluate_single_sdf(obj_idx, p, d_total)
 
     @ti.func
@@ -5190,7 +5052,6 @@ class Scene:
         for s in range(4):
             tap = ti.Vector([k[s, 0], k[s, 1], k[s, 2]])
             p_s = p + tap * h
-            # d_total=0.0: normals always use full-resolution SDF regardless of LOD.
             d_s = self.apply_slicing(self._eval_obj_sdf(obj, p_s, 0.0), p_s)
             n += tap * d_s
 
@@ -5241,8 +5102,7 @@ class Scene:
         Reduces SDF evaluations from O(N) to O(log N) for well-separated objects.
         Falls back to linear scan when BVH is not built.
 
-        d_total : total ray distance from camera; forwarded to evaluate_primitive
-                  for Phase 10 adaptive LOD.  Pass 0.0 to disable LOD.
+        d_total : ignored (see evaluate_primitive).
         """
         min_dist = 1e10
         target_id = -1
@@ -5691,7 +5551,7 @@ class Scene:
         """Camera-space primary ray direction through pixel (i, j).
 
         Shared by every one-ray-per-pixel kernel shot from the pinhole
-        camera (motion-preview RT, god-rays sky mask, ...) so the projection
+        camera (motion-preview RT, ...) so the projection
         math — including the 1.5x FOV constant — stays in one place.
         """
         uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
@@ -5707,8 +5567,8 @@ class Scene:
         """128-step sphere trace from the scene AABB entry to the first surface.
 
         Returns (hit_id, d_total, d_hit); hit_id == -1 means the ray escaped
-        to the background. Used by the cheap motion-preview kernel and the
-        god-rays sky mask — both want only a primary hit/miss and don't need
+        to the background. Used by the cheap motion-preview kernel, which
+        wants only a primary hit/miss and doesn't need
         the full bounce/shading logic of render_raytrace_sample.
         """
         t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
@@ -5764,15 +5624,10 @@ class Scene:
                 if has_analytic == 1 or use_grid == 0 or resolving == 1:
                     run_analytic = 1
             if run_analytic == 1:
-                # LOD distance is 0.0 on the resolve trip: the id lookup wants
-                # the full-resolution SDF, matching the old `..., 0.0)` call.
-                lod_d = d_total
-                if resolving == 1:
-                    lod_d = 0.0
                 # Ray-aware query: skips BVH boxes this ray never enters.
                 # On the resolve trip p_t sits on the hit surface, so the hit
                 # object's box contains it and the id comes back as before.
-                d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, lod_d, tile_i, tile_j,
+                d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, 0.0, tile_i, tile_j,
                                                     no_list, no_cnt, False)
                 if resolving == 1:
                     hit_id = obj_a
@@ -6934,9 +6789,7 @@ class Scene:
     def render_raytrace_motion(self,
                                cam_pos:         ti.types.vector(3, ti.f32),
                                cam_target:      ti.types.vector(3, ti.f32),
-                               stride:          ti.i32,
-                               q0_light_scale:  ti.f32,
-                               q0_ambient_scale: ti.f32):
+                               stride:          ti.i32):
         """Motion-preview path tracer (Apr 2026 perf package, item #1).
 
         Stripped-down version of ``render_raytrace_sample`` used while the
@@ -7099,7 +6952,7 @@ class Scene:
                             direct = F_ct * D * G * n_dot_l * radiance / denom
                         else:
                             direct = (mat.color / 3.14159) * radiance * n_dot_l
-                        color += direct * q0_light_scale
+                        color += direct
 
                     # Ambient IBL — weighted to match render_raytrace_sample's
                     # bounce-0 ambient term (0.15) instead of the old
@@ -7108,12 +6961,12 @@ class Scene:
                     if sky_on == 1:
                         if mat.metallic > 0.5:
                             F_env = self.fresnel_schlick(n_dot_v, mat.color)
-                            color += ibl_spec * F_env * 0.15 * q0_ambient_scale
+                            color += ibl_spec * F_env * 0.15
                         else:
                             F0_d = ti.Vector([0.04, 0.04, 0.04])
                             F_d  = self.fresnel_schlick(n_dot_v, F0_d)
                             kD   = ti.Vector([1.0, 1.0, 1.0]) - F_d
-                            color += ibl_diff * mat.color * kD * 0.15 * q0_ambient_scale
+                            color += ibl_diff * mat.color * kD * 0.15
 
             # PointCloudField volumetric visualization (issue #85) — same
             # treatment as render_raytrace_sample's primary-ray composite,
@@ -7191,7 +7044,6 @@ class Scene:
         primary rays. The only *per-frame* consumers of ``vis_id``/``vis_depth``
         are:
 
-          * ``render_ssao``            (gated on ``ssao_enabled``)
           * ``apply_overhang_overlay`` (gated on ``show_overhang`` + a build volume)
           * ``_apply_highlight_overlay`` — only once something is selected;
             with no selection its per-pixel test can never fire (the same
@@ -7216,8 +7068,7 @@ class Scene:
         the G-buffer is never stale for something that reads it.
         """
         return bool(
-            self.ssao_enabled
-            or (self.show_overhang and self.build_volume is not None)
+            (self.show_overhang and self.build_volume is not None)
             or self.picked_object_id >= 0
         )
 
@@ -7245,91 +7096,6 @@ class Scene:
             if int(self.slices[i].state) != 0 and (int(self.slices[i].visuals) & 2) != 0:
                 return True
         return False
-
-    @ti.kernel
-    def render_ssao(self,
-                    cam_pos:    ti.types.vector(3, ti.f32),
-                    cam_target: ti.types.vector(3, ti.f32)):
-        """Screen-Space Ambient Occlusion post-process for the raster tier.
-
-        For each rasterised hit pixel this kernel shoots 16 hemisphere rays of
-        length ``ssao_radius``, evaluates the scene SDF at each endpoint, and
-        counts how many land inside geometry.  The resulting occlusion fraction
-        darkens ``pixels_accum`` in-place — the raster tier (render_raytrace_motion)
-        tonemaps into ``pixels_accum``, not ``self.pixels``.
-
-        Algorithm
-        ---------
-        1. Reconstruct hit point *p* and surface normal *n* from the G-buffers.
-        2. Build a tangent frame (Gram-Schmidt) aligned with *n*.
-        3. For k in 0..15: generate a uniform hemisphere sample in local space,
-           transform to world, evaluate scene_sdf_with_id_bvh at *p + sample*.
-        4. occlusion = (samples where d < 0) / 16.
-        5. ``pixels_accum[i,j] *= 1 - occlusion * ssao_strength``
-
-        Notes
-        -----
-        - Full Ray Trace mode gets real geometric AO from path tracing; this
-          kernel is only dispatched for raster mode (render_mode == 0), whose
-          single-bounce motion-preview kernel has no occlusion of its own.
-        - 16 samples is compile-time constant (static range); changing it
-          requires a kernel recompile.
-        - Background pixels (vis_id == -1) are skipped; AO factor = 1.0.
-        - A small surface bias (n * 0.02) prevents self-intersection.
-        """
-        u           = self.uniforms[None]
-        radius      = u.ssao_radius
-        strength    = u.ssao_strength
-        show_refs   = self.show_references[None]
-
-        fwd   = (cam_target - cam_pos).normalized()
-        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-        up_v  = right.cross(fwd)
-
-        for i, j in self.pixels_accum:
-            hit_id = self.vis_id[i, j]
-            if hit_id < 0:
-                continue  # background — no occlusion
-
-            t_depth = self.vis_depth[i, j]
-            uv      = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
-                                  (j - 0.5 * self.res[1]) / self.res[1]])
-            rd      = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
-            p       = cam_pos + rd * t_depth
-            n       = self.get_normal_optimized(p, hit_id)
-
-            # Build tangent frame (Gram-Schmidt).
-            # Initialise t_alt before any branch (Taichi requirement).
-            t_alt = ti.Vector([1.0, 0.0, 0.0])
-            if ti.abs(n.x) > 0.9:
-                t_alt = ti.Vector([0.0, 1.0, 0.0])
-            tan_v = (t_alt - n * n.dot(t_alt)).normalized()
-            bit_v = n.cross(tan_v)
-
-            # Offset sample origin slightly above surface to avoid self-hit.
-            p_off = p + n * 0.02
-
-            occluded = 0.0
-            for k in range(16):
-                # Uniform hemisphere sample in local (tangent) space.
-                r1  = ti.random()          # uniform in [0,1]; used as cosine of polar angle → uniform hemisphere sampling
-                r2  = ti.random()
-                sxz = ti.sqrt(ti.max(0.0, 1.0 - r1 * r1))
-                phi = 6.28318530 * r2
-                # World-space sample direction (dot with n = r1 >= 0 → upper hemi)
-                s_dir = sxz * ti.cos(phi) * tan_v + r1 * n + sxz * ti.sin(phi) * bit_v
-                # Evaluate scene SDF at the sample point via the analytic/BVH
-                # path — the raster tier defaults use_sdf_cache off (see
-                # sync_objects_to_gpu), so the grid is no longer guaranteed to
-                # be baked; relying on sample_sdf_grid here would silently
-                # read stale/zero values and never detect occlusion.
-                p_ao = p_off + s_dir * radius
-                d, _ = self.scene_sdf_with_id_bvh(p_ao, show_refs, 0.0)
-                if d < 0.0:
-                    occluded += 1.0
-
-            ao_factor = 1.0 - (occluded / 16.0) * strength
-            self.pixels_accum[i, j] = self.pixels_accum[i, j] * ao_factor
 
     @ti.kernel
     def _rt_tonemap(self):
@@ -7366,98 +7132,6 @@ class Scene:
             col  = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
             prev = self.pixels_accum[i, j]
             self.pixels_accum[i, j] = prev * (1.0 - alpha) + col * alpha
-
-    # ── God rays ─────────────────────────────────────────────────────────────
-    # Screen-space volumetric light scattering (Sousa/Kawase technique):
-    # 1. _compute_sky_mask marks which pixels see sky vs. geometry.
-    # 2. _apply_god_rays radially samples that mask toward Light 0's
-    #    screen-space position, brighter where the streak stays unoccluded,
-    #    caching the result in godray_buffer.
-    # 3. _composite_godrays adds the cached buffer into pixels_accum — cheap,
-    #    safe to run every displayed frame even though steps 1-2 only run
-    #    once per settled camera position (see render()'s _godray_dirty use).
-
-    @ti.kernel
-    def _compute_sky_mask(self, cam_pos: ti.types.vector(3, ti.f32),
-                          cam_target: ti.types.vector(3, ti.f32)):
-        """Cheap primary-ray hit/miss mask: 1.0 = sky, 0.0 = hit geometry."""
-        u            = self.uniforms[None]
-        has_bv       = u.has_bv
-        bv_center    = u.bv_center
-        bv_bounds    = u.bv_bounds
-        show_refs    = self.show_references[None]
-        has_analytic = self.has_analytic_layer[None]
-        use_grid     = self.use_sdf_cache[None]
-
-        scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
-
-        for i, j in self.sky_mask:
-            rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
-            hit_id, _, _ = self._trace_primary_hit(
-                cam_pos, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid, -1, -1)
-            self.sky_mask[i, j] = 1.0 if hit_id == -1 else 0.0
-
-    @ti.kernel
-    def _apply_god_rays(self, cam_pos: ti.types.vector(3, ti.f32),
-                        cam_target: ti.types.vector(3, ti.f32),
-                        light_dir: ti.types.vector(3, ti.f32),
-                        light_color: ti.types.vector(3, ti.f32),
-                        intensity: ti.f32, decay: ti.f32, weight: ti.f32,
-                        num_samples: ti.i32):
-        """Radially sample sky_mask toward the light's screen-space position.
-
-        Writes (overwrites) godray_buffer; the caller composites it into
-        pixels_accum separately so the expensive radial sampling itself only
-        needs to run once per settled camera/scene state.
-        """
-        fwd   = (cam_target - cam_pos).normalized()
-        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-        up_v  = right.cross(fwd)
-
-        # Scalar setup must happen before the struct-for below — Taichi
-        # requires the field iteration to be a top-level loop, not nested
-        # inside an `if`, so the "light behind camera" case is instead
-        # handled per-pixel via the `valid` flag inside the loop body.
-        l_dot_fwd = light_dir.dot(fwd)
-        valid  = 1 if l_dot_fwd > 0.001 else 0
-        k      = 1.5 / l_dot_fwd if valid == 1 else 0.0
-        sun_px = k * light_dir.dot(right) * self.res[1] + 0.5 * self.res[0]
-        sun_py = k * light_dir.dot(up_v)  * self.res[1] + 0.5 * self.res[1]
-
-        # Normalise by the geometric series' max possible sum (all samples
-        # unoccluded) so `accum` lands in [0, 1] regardless of num_samples/
-        # decay/weight — otherwise e.g. weight=0.6, decay=0.97, samples=64
-        # sums to ~17x before `intensity` is even applied, blowing out to
-        # white over any large clear-sky area.
-        series_sum = weight * (1.0 - ti.pow(decay, float(num_samples))) / (1.0 - decay)
-
-        for i, j in self.godray_buffer:
-            if valid == 1:
-                px = float(i)
-                py = float(j)
-                step_x = (sun_px - px) / float(num_samples)
-                step_y = (sun_py - py) / float(num_samples)
-                sx = px
-                sy = py
-                illum = 1.0
-                accum = 0.0
-                for s in range(num_samples):
-                    sx += step_x
-                    sy += step_y
-                    ix = ti.cast(sx, ti.i32)
-                    iy = ti.cast(sy, ti.i32)
-                    if 0 <= ix < self.res[0] and 0 <= iy < self.res[1]:
-                        accum += self.sky_mask[ix, iy] * illum * weight
-                    illum *= decay
-                self.godray_buffer[i, j] = light_color * (accum / series_sum) * intensity
-            else:
-                # Light behind the camera — no shafts to cast.
-                self.godray_buffer[i, j] = ti.Vector([0.0, 0.0, 0.0])
-
-    @ti.kernel
-    def _composite_godrays(self):
-        for i, j in self.pixels_accum:
-            self.pixels_accum[i, j] += self.godray_buffer[i, j]
 
     @ti.kernel
     def _rt_fill_blocks(self, stride: ti.i32):
@@ -7703,13 +7377,6 @@ class Scene:
             # _accum_count so show() displays pixels_accum instead of pixels.
             self._accum_count = 2
 
-            # SSAO: darkens cavities and contact regions using 16 hemisphere
-            # rays. The motion-preview kernel has no real geometric AO of its
-            # own (single-bounce HDRI fill only), so this is a genuine
-            # contact-shadow enhancement rather than a redundant pass.
-            if self.ssao_enabled:
-                self.render_ssao(active_camera.pos, active_camera.target)
-
             # Overhang overlay still available in raster mode
             if self.show_overhang and self.build_volume is not None:
                 self.apply_overhang_overlay(
@@ -7735,14 +7402,12 @@ class Scene:
                 self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
                 # Also warm the motion-preview kernel so the first orbit/pan
                 # doesn't hitch waiting for JIT compilation.
-                self.render_raytrace_motion(active_camera.pos, active_camera.target, 2,
-                                            self.q0_light_scale, self.q0_ambient_scale)
+                self.render_raytrace_motion(active_camera.pos, active_camera.target, 2)
                 self._rt_tonemap()
                 self._rt_clear_full()
                 self._rt_frame_count = 0
                 self._rt_stride      = 4
                 self._rt_phase_count = 0
-                self._godray_dirty   = True
                 self._rt_compiled    = True
                 self._rt_motion_compiled = True
                 self.show_loading("Ray Trace ready!", progress=1.0)
@@ -7767,7 +7432,6 @@ class Scene:
                 self._rt_stride         = 4
                 self._rt_phase_count    = 0
                 self._has_settled_frame = False
-                self._godray_dirty      = True
             else:
                 self._anim_dirty_count = 0
                 self._anim_mode        = False
@@ -7791,7 +7455,6 @@ class Scene:
                 self._rt_phase_count    = 0
                 self._still_timer       = 0.0
                 self._has_settled_frame = False
-                self._godray_dirty      = True
                 self.taa_jitter[None]   = ti.Vector([0.0, 0.0])
                 self.sync_uniforms()
                 _MOTION_SUPERSAMPLES = 2
@@ -7804,7 +7467,7 @@ class Scene:
             else:
                 # ── Idle fast path ──────────────────────────────────────────────
                 # Once every tile has converged at full resolution, pixels_accum
-                # already holds the final image (tonemap + god rays composited
+                # already holds the final image (tonemap composited
                 # in on the frame that finished it) — sampling/tonemapping/
                 # compositing again would touch every pixel for zero visual
                 # change. Skip the whole pass so the GPU/CPU go idle between
@@ -7813,7 +7476,7 @@ class Scene:
                 #
                 # is_over_ui is the correctness guard: the Lighting/Render/
                 # Slicing/... tabs write straight into renderer fields
-                # (skylight, god rays, SSAO, theme, lights, slice planes, ...)
+                # (skylight, theme, lights, slice planes, ...)
                 # with no dirty-flag of their own — sync_uniforms()/the render
                 # kernels just pick up whatever is currently in those fields.
                 # Any such edit requires the mouse to be over the controls
@@ -7888,21 +7551,6 @@ class Scene:
                         self._accum_count       = 2
                         self._has_settled_frame = True
 
-                        # God rays: only at full resolution (stride==1), and only
-                        # when Light 0 is a directional "sun" — reads from the
-                        # cached godray_buffer, recomputing it only when dirty
-                        # (camera/scene changed since the last settle).
-                        if self.god_rays_enabled and self.lights[0].type == 1:
-                            if self._godray_dirty:
-                                self._compute_sky_mask(active_camera.pos, active_camera.target)
-                                sun_dir = self.lights[0].pos.normalized()
-                                self._apply_god_rays(
-                                    active_camera.pos, active_camera.target, sun_dir,
-                                    ti.Vector(list(self.god_rays_color)),
-                                    self.god_rays_intensity, self.god_rays_decay,
-                                    self.god_rays_weight, self.god_rays_num_samples)
-                                self._godray_dirty = False
-                            self._composite_godrays()
     
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):

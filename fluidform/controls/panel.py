@@ -538,6 +538,44 @@ class Panel:
         self._text((x0 + x1) * 0.5, y + m.row_h * 0.5, label, "strong", fg, align="c", max_w=x1 - x0 - 16)
         return clicked
 
+    def button_row(self, labels, cols=4, active=None):
+        """A grid of equal pill buttons; returns the clicked label or None.
+
+        ``active`` (a label) is drawn selected, like a segmented choice, to
+        show a state the buttons last produced — e.g. the current view.
+        """
+        m, dl = self.m, self.dl
+        x0, x1 = self._x0(), self._x1()
+        gap = 4 * m.scale
+        bw = (x1 - x0 - gap * (cols - 1)) / cols
+        clicked_label = None
+        rows = (len(labels) + cols - 1) // cols
+        for r in range(rows):
+            y = self._advance(m.row_h)
+            for c in range(cols):
+                i = r * cols + c
+                if i >= len(labels):
+                    break
+                label = labels[i]
+                bx0 = x0 + c * (bw + gap)
+                wid = self._id(label, "rowbtn")
+                hov, _, clicked = self._behavior(wid, (bx0, y, bx0 + bw, y + m.row_h))
+                if clicked:
+                    clicked_label = label
+                h = self._hover_anim(wid, hov)
+                sel = self.anim.value(("rowsel", wid), 1.0 if label == active else 0.0,
+                                      self.now, S.OMEGA_STATE)
+                p = self.anim.value(("press", wid), 1.0 if (self.active == wid and self.inp.down) else 0.0,
+                                    self.now, S.OMEGA_HOVER, eps=0.01)
+                inset = 1.2 * m.scale * p
+                bg = S.mix(S.mix(S.CONTROL_BG, S.CONTROL_HOT, h), S.FLUX + (0.30,), sel)
+                dl.rect(bx0 + inset, y + inset, bx0 + bw - inset, y + m.row_h - inset,
+                        self._col(bg), radius=m.row_h * 0.5)
+                fg = S.mix(S.mix(S.MUTED, S.INK, h), S.INK, sel)
+                self._text(bx0 + bw * 0.5, y + m.row_h * 0.5, label, "tab", fg, align="c",
+                           max_w=bw - 8 * m.scale)
+        return clicked_label
+
     def checkbox(self, label, value):
         m, dl = self.m, self.dl
         y = self._advance(m.row_h)
