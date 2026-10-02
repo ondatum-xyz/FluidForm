@@ -1,6 +1,17 @@
-"""Render tab — quality, OOB mode, visibility, SDF cache, camera."""
+"""Render tab — quality, OOB mode, visibility, printability, SDF cache, camera."""
 
-from .widgets import section, hint, readout, cycle_button, button_row
+import math
+
+import taichi as ti
+
+from .widgets import section, hint, readout, cycle_button, button_row, item_row, legend, slider, f32_eq
+
+# Build directions the Printability section offers (GGUI has no dropdown).
+_AXES = [("+Y", (0.0, 1.0, 0.0)), ("-Y", (0.0, -1.0, 0.0)),
+         ("+X", (1.0, 0.0, 0.0)), ("-X", (-1.0, 0.0, 0.0)),
+         ("+Z", (0.0, 0.0, 1.0)), ("-Z", (0.0, 0.0, -1.0))]
+# The overhang overlay's colours (SceneRenderer.apply_overhang_overlay).
+_OK, _NEAR, _OVER = (0.10, 0.90, 0.25), (1.00, 0.80, 0.05), (0.95, 0.10, 0.10)
 
 
 def draw(gui, renderer, state):
@@ -34,6 +45,8 @@ def draw(gui, renderer, state):
         if new_refs != refs:
             r.show_references[None] = int(new_refs)
 
+    _printability(gui, r, state)
+
     use_cache = bool(r.use_sdf_cache[None])
     if section(gui, state, "sdf_cache", "SDF Cache", default_open=False, summary="On" if use_cache else "Off"):
         new_cache = gui.checkbox("Enabled", use_cache)
@@ -55,3 +68,65 @@ def draw(gui, renderer, state):
         cam.orbit_mode = gui.checkbox("Auto-Orbit", cam.orbit_mode)
         if gui.button("Reset Camera"):
             cam.reset_camera()
+
+
+def _printability(gui, r, state):
+    """Overhang analysis: the build-direction overlay and its settings.
+
+    The overlay is drawn by the Direct tier only, and needs a build volume
+    (it supplies the build direction and the self-supporting angle). Both
+    prerequisites stay visible as hints rather than hiding the toggle
+    (issue #51)."""
+    bv = r.build_volume
+    on = bool(r.show_overhang)
+    if not section(gui, state, "printability", "Printability", default_open=bv is not None,
+                   summary="Overhangs on" if on else "Overhangs off"):
+        return
+    rt = int(r.render_mode[None]) == 1
+    new_on = gui.checkbox("Show Overhangs", on)
+    if new_on != on:
+        r.show_overhang = new_on
+        if new_on and rt and bv is not None:
+            r.set_render_tier(0)  # the overlay exists in Direct only
+            rt = False
+    if bv is None:
+        hint(gui, "No build volume in this scene, so there's nothing to check against", caution=True)
+        return
+    if rt:
+        hint(gui, "Overhangs show in Direct quality only", caution=on)
+
+    deg = float(bv.self_supporting_angle_deg)
+    new_deg = slider(gui, "Max Overhang", deg, 20.0, 70.0, unit="°", digits=0)
+    if not f32_eq(new_deg, deg):
+        bv.self_supporting_angle_deg = float(new_deg)
+        bv.self_supporting_angle = math.radians(float(new_deg))
+    hint(gui, "From vertical: a face leaning further than this past vertical needs support")
+
+    alpha = float(r.overhang_overlay_alpha)
+    new_alpha = slider(gui, "Opacity", alpha, 0.1, 1.0)
+    if not f32_eq(new_alpha, alpha):
+        r.overhang_overlay_alpha = float(new_alpha)
+
+    d = bv.build_direction
+    current = max(range(len(_AXES)), key=lambda k: sum(a * b for a, b in zip(_AXES[k][1], (d[0], d[1], d[2]))))
+    picked = cycle_button(gui, current, [name for name, _ in _AXES], prefix="Build Direction: ")
+    if picked != current:
+        bv.build_direction = ti.Vector(list(_AXES[picked][1]))
+
+    legend(gui, [("Faces up or sideways", _OK),
+                 ("Faces down, still prints (yellower near the limit)", _NEAR),
+                 ("Overhang, needs support (redder when flatter)", _OVER)])
+
+    checked = [bool(getattr(o, "check_overhangs", True)) for o in r.objects]
+    if r.objects and section(gui, state, "overhang_objects", "Objects Checked", default_open=False,
+                             level=1, summary=f"{sum(checked)} of {len(checked)}"):
+        hint(gui, "Leave out parts that aren't printed, like fluids")
+        changed = False
+        for i, obj in enumerate(r.objects):
+            name = getattr(obj, "display_name", None) or getattr(obj, "name", None) or obj.__class__.__name__
+            now, _ = item_row(gui, i, name, checked[i])
+            if now != checked[i]:
+                obj.check_overhangs = now
+                changed = True
+        if changed:
+            r.sync_overhang_mask()

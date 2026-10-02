@@ -374,6 +374,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue98_printability_controls",
+        "file":    "test_issue98_printability_controls.py",
+        "desc":    "Issue #98: Render tab Printability section — overhang toggle, max-overhang angle and overlay strength round-trip, build direction, RT drops to Direct, per-object overhang mask honoured by the overlay",
+        "timeout": 300,
+    },
+    {
         "name":    "window_title",
         "file":    "test_window_title.py",
         "desc":    "Issue #102: GGUI's frame rate stripped from the window and Dock titles (macOS GLFWWindow override), other titles untouched",
