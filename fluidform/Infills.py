@@ -274,6 +274,11 @@ class FischerKoch(Lattice):
     Parameters match the other Lattice classes: ``period``, ``thickness``,
     ``lattice_type`` ('skeletal' or 'sheet'), optional ``center`` / ``orientation``.
     """
+    # Level-set gradient reaches ~2.44 (vs 1.73 for the Gyroid), so the shared
+    # 0.5 scale overestimates distance by up to ~22% and the sphere tracer
+    # overshoots thin walls. 1/2.44 ~= 0.41 -> 0.4 stays conservative.
+    _norm_const = 0.4
+
     def __init__(self, period, thickness,
                  center=ti.Vector([0.0, 0.0, 0.0]),
                  orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
