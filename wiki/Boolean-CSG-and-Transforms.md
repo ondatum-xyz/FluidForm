@@ -24,7 +24,7 @@ part = part.union(sphere)          # ValueError: box.intersection(gyroid) is alr
 
 **Cannot chain**, whether the *receiver* or the *operand* is already the result of a previous CSG call. In practice this means:
 
-- **Multi-material scenes**: give each material region its own object rather than trying to boolean everything into one. `main.py` demonstrates this — three boxes, each sliced to a non-overlapping region of space, each with one CSG op and one material, rather than one box run through three ops.
+- **Multi-material scenes**: give each material region its own object rather than trying to boolean everything into one. `Examples/Advanced/example_heat_exchanger.py` demonstrates this — hot fluid, cold fluid, wall and housing are separate objects, each with one material, rather than one solid run through several ops.
 - **Three-way combinations**: if you truly need `(A ∩ B) ∪ C`, you need either a different construction (e.g. build the union/intersection analytically inside a custom `SDF()` override) or accept the two-object-scene layout above.
 - **`Sweep`/`Spline` branching**: `Sweep` objects are baked (voxel-grid) primitives in their own right, so a `trunk.union(branch, k=3.0)` between two `Sweep` instances is one CSG op on otherwise-uncomposed objects — that's fine. See `Examples/Basic/example_pipes.py`.
 
@@ -34,7 +34,7 @@ part = part.union(sphere)          # ValueError: box.intersection(gyroid) is alr
 surface_roughen(scale=1.0, magnitude=0.1, octaves=4)
 ```
 
-Displaces the surface with fractal Brownian motion (fBm) noise, entirely procedural — no texture maps. `scale` controls noise frequency, `magnitude` the displacement amount, `octaves` the number of noise layers (more = finer detail, more expensive). Great on glass for a frosted/etched look — see `Examples/Advanced/example_glass_materials.py`.
+Displaces the surface with fractal Brownian motion (fBm) noise, entirely procedural — no texture maps. `scale` controls noise frequency, `magnitude` the displacement amount, `octaves` the number of noise layers (more = finer detail, more expensive). Great on glass for a frosted/etched look — see `Examples/Basic/example_glass_materials.py`.
 
 ## Domain warps
 
