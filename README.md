@@ -31,7 +31,15 @@ cd FluidForm
 pip install -e .
 ```
 
-**Requirements:** Python 3.9+, a CUDA / Metal / Vulkan-capable GPU. Taichi picks the best backend automatically at startup.
+To use a tagged version from another project without cloning:
+
+```bash
+pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.0"
+```
+
+FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) is the plan for getting there.
+
+**Requirements:** Python 3.10+, a CUDA / Metal / Vulkan-capable GPU. Taichi picks the best backend automatically at startup.
 
 ---
 

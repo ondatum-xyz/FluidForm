@@ -9,3 +9,7 @@ test_outputs/
 __pycache__/
 # Files written by the controls panel (Build tab > Export)
 exports/
+# Packaging build output
+*.egg-info/
+build/
+dist/

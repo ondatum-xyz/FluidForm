@@ -4,6 +4,28 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## 0.1.0 (2 October 2026, first tagged version)
+
+The first version other projects can install from a tag:
+`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.0"`.
+
+- **Packaging:** the version is set once, in `fluidform/__init__.py`
+  (`fluidform.__version__`). `setup.cfg` now lists every runtime dependency
+  with a minimum version (adds numpy, scipy, scikit-image, Pillow and
+  imageio; Taichi is capped below 1.8), an optional `cea` extra for
+  `rocketcea`, and Python 3.10+. The wheel holds only the `fluidform`
+  package: `Tests` was being installed as a top-level package too.
+- **Repo:** `fluidform.egg-info/` is no longer tracked (and `build/`,
+  `dist/` and `*.egg-info/` are ignored); `requirements.txt` drops its stale
+  editable self-reference.
+- **Docs:** `Docs/RELEASE_ROADMAP.md`, the plan from here to a public PyPI
+  release. The README's Python requirement is now 3.10+, the only version
+  tested.
+- Includes everything below, up to and including the #98 Build tab and the
+  ray-trace Bounces slider.
+
+---
+
 ## October 2026 (non-core controls and features removed)
 
 Cut the panel to the controls almost every scene needs, and removed the
