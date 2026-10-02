@@ -2,7 +2,11 @@
 
 import taichi as ti
 
-from .widgets import section, f32_eq, hint, heading, cycle_button, slider, FORM, DANGER
+from .widgets import (section, f32_eq, hint, heading, cycle_button, slider,
+                      button_row, FORM, DANGER)
+
+_AXES = {"X": (1.0, 0.0, 0.0), "Y": (0.0, 1.0, 0.0), "Z": (0.0, 0.0, 1.0)}
+_AXIS_EPS = 1e-4
 
 
 def draw(gui, renderer, state):
@@ -65,6 +69,19 @@ def draw(gui, renderer, state):
                          r.default_slice_pos + r.slice_height_max, unit="mm")
 
         heading(gui, "Normal Direction")
+        active = next((k for k, a in _AXES.items()
+                       if all(abs(abs(c) - abs(v)) < _AXIS_EPS
+                              for c, v in zip((nx, ny, nz), a))), None)
+        snap = button_row(gui, list(_AXES), cols=3, active=active)
+        flip = gui.button("Flip Normal")
+        if snap is not None or flip:
+            if snap is not None:
+                nx, ny, nz = _AXES[snap]
+            else:
+                nx, ny, nz = -nx, -ny, -nz
+            r.slices[idx].data = ti.Vector([nx, ny, nz, pos])
+            r._scene_dirty = True
+
         new_nx = gui.slider_float("X", nx, -1.0, 1.0)
         new_ny = gui.slider_float("Y", ny, -1.0, 1.0)
         new_nz = gui.slider_float("Z", nz, -1.0, 1.0)
