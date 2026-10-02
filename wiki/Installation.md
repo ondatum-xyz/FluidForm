@@ -21,7 +21,7 @@ This installs FluidForm in editable mode using `pyproject.toml`/`setup.cfg`, plu
 python main.py
 ```
 
-This runs the demo scene at the top of the README — three boxes (red glass, copper, cyan glass) each intersected or subtracted with a Gyroid sheet lattice, in a build volume. If a window opens and you can orbit the camera with the left mouse button, the install is good.
+This runs the demo scene at the top of the README — the graded-gyroid heat exchanger, which lives in `Examples/Advanced/example_heat_exchanger.py` (`main.py` is a shim for it). The first run compiles its kernels, so expect a minute or two before the window is interactive. If a window opens and you can orbit the camera with the left mouse button, the install is good.
 
 ## First-run compile time
 

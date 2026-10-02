@@ -30,7 +30,7 @@ Handled directly by `Camera.update()`:
 | `O` | Toggle auto-orbit mode |
 | `ESC` | Quit (`window.running = False`) |
 
-Handled by `Scene.handle_input()` (passed in as `Camera.update()`'s `event_callback` — this is what `show_controls`/`main.py`-style scenes wire up by default):
+Handled by `Scene.handle_input()` (passed in as `Camera.update()`'s `event_callback` — this is what `show_controls`/`renderer.start()`-style scenes wire up by default):
 
 | Key | Action |
 |---|---|

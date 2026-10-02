@@ -51,7 +51,7 @@ If a `Scene` is constructed with `material_selection=True`, Ctrl+Click any objec
 
 ## Texturing without textures
 
-`obj.surface_roughen(scale=1.0, magnitude=0.1, octaves=4)` (see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms)) procedurally displaces the surface with fractal noise — combined with a glass material and a slight color tint, this is how frosted/etched/iced glass looks are produced (`Examples/Advanced/example_glass_materials.py`) without any texture maps.
+`obj.surface_roughen(scale=1.0, magnitude=0.1, octaves=4)` (see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms)) procedurally displaces the surface with fractal noise — combined with a glass material and a slight color tint, this is how frosted/etched/iced glass looks are produced (`Examples/Basic/example_glass_materials.py`) without any texture maps.
 
 ## Rendering fidelity note
 

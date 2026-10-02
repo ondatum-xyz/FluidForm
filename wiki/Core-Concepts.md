@@ -26,7 +26,7 @@ part = box.intersection(gyroid)   # OK
 part = part.union(sphere)         # ValueError — box.intersection(gyroid) is already composed
 ```
 
-If you need three-way logic, restructure the scene so each object carries exactly one op (see the comment in `main.py`, which splits three material regions into three separate boxes rather than one chained CSG tree), or use `Sweep`/`Spline`'s own smooth-union-based path blending where applicable.
+If you need three-way logic, restructure the scene so each object carries exactly one op (e.g. split material regions into separate objects rather than one chained CSG tree — `Examples/Basic/example_booleans.py` gives each operation its own object), or use `Sweep`/`Spline`'s own smooth-union-based path blending where applicable.
 
 ### Transforms and modifiers
 
