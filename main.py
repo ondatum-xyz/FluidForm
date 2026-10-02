@@ -449,17 +449,21 @@ class HeatExchangerPart(GeometryObject):
         self.base_top, self.flange_t = s.base_top, s.flange_t
         self.spine_half, self.rib_half = s.spine_half, s.rib_half
         self.bolt_x, self.bolt_z, self.bolt_r, self.lug_r = s.bolt_x, s.bolt_z, s.bolt_r, s.lug_r
-        # The rib's end: its underside leaves the flange at `foot_end` and
-        # rises at the print angle to the hot fitting's lowest point, at its
-        # outer end: the collar keel's apex, or the nut keel's (its faces
-        # pass through the nut's lower side corners) as far as the nut's
-        # chamfer cone lets it reach there, whichever is lower.
-        self.rib_rise = math.tan(s.print_angle)
+        # Each hot nut's keel (faces through its lower side corners) is
+        # trimmed by the nut's chamfer cone, except in a pad one wall thick
+        # at the nut's outer face, where it's left whole down to its apex.
+        # Trimmed there too, its bottom would be a shallow arc of the cone,
+        # wider than the rib: a flat edge hanging off the rib's sides.
+        self.nut_pad = s.hot_nut_half - s.wall
         a = s.hot_nut_apothem
-        nut_reach = min(0.5 * a / _COS30 + a * self.rib_rise,
-                        self.hot_boss_r + 2.0 * s.hot_nut_half * s.hot_chamfer)
-        fitting_low = min(-self.hot_boss_r / self.keel_c, -nut_reach)
-        self.foot_end = s.collar_end - (fitting_low - s.base_top) / self.rib_rise
+        nut_apex = -(a * self.keel_s + 0.5 * a / _COS30 * self.keel_c) / self.keel_c
+        # The rib's end: its underside leaves the bed at `foot_end`, the end
+        # of the flange's spine, and rises at the print angle to the hot
+        # fitting's lowest point, at its outer end: the pad's apex, or the
+        # collar keel's if that's lower.
+        self.rib_rise = math.tan(s.print_angle)
+        fitting_low = min(-self.hot_boss_r / self.keel_c, nut_apex)
+        self.foot_end = s.collar_end - (fitting_low - (s.base_top - s.flange_t)) / self.rib_rise
 
         # Mouth fillets: each port's bore blends into the core over a
         # fraction of its radius.
@@ -653,8 +657,10 @@ class HeatExchangerPart(GeometryObject):
         # of a corner are only 30° from horizontal, so below its two side
         # corners the nut carries a keel of print-angle faces, which lands
         # on the rib. The inner chamfer cone, steep enough to print on this
-        # horizontal axis, trims the keel's inner end like the rest of the
-        # nut; its outer end is flat, flush with the nut's outer face.
+        # horizontal axis, trims the keel like the rest of the nut, except
+        # in a pad at the outer end (see `nut_pad`), where the keel runs
+        # whole down to its apex on the rib. The outer end is flat, flush
+        # with the nut's outer face.
         u, v, axial = q.y, q.z, ti.abs(q.x) - self.hot_nut_mid
         a = self.hot_nut_apothem
         side_y = -0.5 * a / _COS30  # height of the two lower side corners
@@ -664,7 +670,7 @@ class HeatExchangerPart(GeometryObject):
         nut = _chamfered_nut(u, v, axial, a, self.hot_nut_half, self.hot_boss_r, self.hot_chamfer)
         cone = _nut_chamfer(ti.Vector([u, v]).norm(), axial, self.hot_nut_half,
                             self.hot_boss_r, self.hot_chamfer)
-        return ti.min(nut, ti.max(keel, cone))
+        return ti.min(nut, ti.max(keel, ti.min(cone, self.nut_pad - axial)))
 
     @ti.func
     def _cold_nut(self, q: ti.math.vec3) -> ti.f32:
@@ -712,13 +718,14 @@ class HeatExchangerPart(GeometryObject):
     def _rib(self, q: ti.math.vec3) -> ti.f32:
         """A rib under the keels from end to end: where a keel's apex is
         above the base (the waist, domes, collars and nuts) it carries it
-        down to the flange. Its top is buried inside the part. Past
-        `foot_end` its underside rises at the print angle to meet the hot
-        fitting's lowest point at its end."""
+        down to the flange, and through it to the bed. Its top is buried
+        inside the part. From `foot_end`, the end of the flange's spine,
+        its underside rises at the print angle to meet the hot fitting's
+        lowest point at its end."""
         ax, az = ti.abs(q.x), ti.abs(q.z)
-        rib = ti.max(ti.max(az - self.rib_half, ax - self.collar_end),
-                     _slab(q.y, self.base_top - 0.5 * self.flange_t, 0.0))
-        rib = ti.max(rib, (self.base_top + (ax - self.foot_end) * self.rib_rise - q.y)
+        bed = self.base_top - self.flange_t
+        rib = ti.max(ti.max(az - self.rib_half, ax - self.collar_end), _slab(q.y, bed, 0.0))
+        rib = ti.max(rib, (bed + (ax - self.foot_end) * self.rib_rise - q.y)
                      / ti.sqrt(1.0 + self.rib_rise * self.rib_rise))
         return rib
 
