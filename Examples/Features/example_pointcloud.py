@@ -1,3 +1,19 @@
+"""
+Point Cloud Galaxy
+==================
+A procedural spiral galaxy rendered with the PointCloud system: points are
+generated in NumPy (logarithmic arms, centre-biased radius, scatter that
+grows with distance) and uploaded in one call with `load_from_numpy`.
+
+Key parameters (generate_galaxy):
+  n_points  number of points uploaded to the GPU
+  arms      spiral arm count
+  radius    galaxy radius in scene units
+
+Run:
+    python Examples/Features/example_pointcloud.py
+"""
+
 import taichi as ti
 import numpy as np
 
