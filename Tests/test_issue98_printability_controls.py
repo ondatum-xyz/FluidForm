@@ -23,6 +23,9 @@ P9  (part 2) The Render tab's Shortcuts section lists the camera and panel
     bindings, with Ctrl+click picking only when the scene enables it
 P10 (part 2) Every control label in every tab follows Docs/BRAND.md §4:
     Title Case (small joining words aside)
+P11 (part 2) Analyse runs PrintabilityAnalyser on the checked objects and
+    shows its readouts; they're flagged stale once a setting changes; with
+    nothing checked it says so, and the objects are left enabled
 
 Run:
     python Tests/run_tests.py issue98_printability_controls
@@ -117,7 +120,9 @@ def _reset(build_volume=True):
     r.overhang_overlay_alpha = 0.75
     r.render_mode[None] = 0
     _SPHERE.check_overhangs = True
+    _SPHERE.enabled = True
     r.sync_overhang_mask()
+    r.printability_report = None
     return r
 
 
@@ -328,6 +333,43 @@ def test_p10_label_grammar():
     _assert(not bad, "every control label is Title Case", f"{bad}")
 
 
+def test_p11_analyse():
+    print("\n[P11 analyse]")
+    r = _reset()
+    gui = FakeGui()
+    _draw(r, gui)
+    _assert("Analyse" in gui.labels and not any(t.startswith("Part Height") for t in gui.texts),
+            "Analyse button, no readouts before it's pressed")
+    gui = FakeGui()
+    gui.press("Analyse")
+    _draw(r, gui)
+    rep = r.printability_report
+    _assert(rep is not None and rep.n_surface_voxels > 0, "pressing it analyses the scene")
+    # A unit sphere: 2 tall, its downward cap past 45° about 14.6% of it.
+    _assert(abs(rep.build_height - 2.0) < 0.3, "part height is the sphere's (not the build volume's)",
+            f"{rep.build_height:.2f}")
+    texts = set(gui.texts)
+    _assert(any(t.startswith("Needs Support: ") and "% of surface" in t for t in texts),
+            "shows the share needing support", f"{texts}")
+    _assert(any(t.startswith("Part Height: ") and t.endswith(" mm") for t in texts), "shows the part height")
+    _assert(not any("Settings have changed" in t for t in texts), "not stale straight after")
+    gui = FakeGui()
+    gui.override("Max Overhang", 60.0)
+    _draw(r, gui)
+    gui = FakeGui()
+    _draw(r, gui)
+    _assert(any("Settings have changed" in t for t in gui.texts), "stale once the angle changes")
+
+    _SPHERE.check_overhangs = False
+    gui = FakeGui()
+    gui.press("Analyse")
+    _draw(r, gui)
+    _assert(any("Nothing to analyse" in t for t in gui.texts), "says so when nothing is checked",
+            f"{gui.texts}")
+    _assert(_SPHERE.enabled is True and r.objects[0] is _SPHERE, "and leaves the objects enabled")
+    _reset()
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("Issue #98: printability controls")
@@ -342,6 +384,7 @@ if __name__ == "__main__":
     test_p8_overlay_respects_mask()
     test_p9_shortcuts()
     test_p10_label_grammar()
+    test_p11_analyse()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")
