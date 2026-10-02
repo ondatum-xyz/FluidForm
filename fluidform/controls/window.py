@@ -16,7 +16,8 @@ frame costs a few cheap input queries plus the fused present.
 
 import time
 
-from . import field_tab, fluid_tab, lighting_tab, material_tab, object_tab, reference_tab, render_tab, slicing_tab
+from . import (build_tab, field_tab, fluid_tab, lighting_tab, material_tab, object_tab, reference_tab,
+               render_tab, slicing_tab)
 from . import style as S
 from .widgets import f32_eq
 
@@ -31,7 +32,7 @@ class ControlsWindow:
         self.rect = (0.02, 0.02, 0.25, 0.6)  # x, y, w, h (fractions, y down) — kept current
 
         self.current_tab = "Render"
-        self.tabs = ["Render", "Lighting", "Slicing", "Object", "Reference"]
+        self.tabs = ["Render", "Build", "Lighting", "Slicing", "Object", "Reference"]
         if self.renderer.has_field:
             self.tabs.append("Field")
         # Material editor tab is opt-in: requires material_selection=True on the
@@ -236,6 +237,8 @@ class ControlsWindow:
         tab = self.current_tab
         if tab == "Render":
             render_tab.draw(w, self.renderer, self._section_open)
+        elif tab == "Build":
+            build_tab.draw(w, self.renderer, self._section_open)
         elif tab == "Lighting":
             lighting_tab.draw(w, self.renderer, self._section_open)
         elif tab == "Slicing":

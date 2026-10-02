@@ -153,8 +153,8 @@ def test_printability_analyser_runs():
 def test_printability_report_fixes():
     """Issue #98: build height and footprint are the part's (they were the
     build volume's), a flat face resting on the bed isn't an overhang, the
-    build volume's settings are read on each call, and checked_only leaves
-    out objects with check_overhangs = False."""
+    build volume's settings are read on each call, and printed_only leaves
+    out objects with printed = False."""
     print("\n4  PrintabilityAnalyser: part extents, bed contact, live settings")
     from fluidform.SceneRenderer import Scene, BuildVolume
     from fluidform.Primitives import Box, Sphere
@@ -167,8 +167,8 @@ def test_printability_report_fixes():
     scene.sync_objects_to_gpu()
     a = PrintabilityAnalyser(scene)
 
-    ball.check_overhangs = False
-    box_only = a.analyse(checked_only=True)
+    ball.printed = False
+    box_only = a.analyse(printed_only=True)
     _assert(box_only.n_overhang_voxels == 0,
             "a box standing on its flat bottom has no overhangs", f"{box_only.n_overhang_voxels} overhang voxels")
     cell = 100.0 / 64
@@ -176,12 +176,12 @@ def test_printability_report_fixes():
             f"{box_only.build_height:.1f}")
     _assert(abs(box_only.build_footprint_area - 30.0 * 40.0) < 0.15 * 1200.0,
             "footprint is the part's (1200)", f"{box_only.build_footprint_area:.0f}")
-    _assert(box.enabled and ball.enabled, "checked_only leaves every object enabled afterwards")
+    _assert(box.enabled and ball.enabled, "printed_only leaves every object enabled afterwards")
 
     both = a.analyse()
-    _assert(both.n_overhang_voxels > 0, "without checked_only the floating ball's underside counts")
+    _assert(both.n_overhang_voxels > 0, "without printed_only the floating ball's underside counts")
 
-    flat_on_side = a.analyse(build_direction=(1.0, 0.0, 0.0), checked_only=True)
+    flat_on_side = a.analyse(build_direction=(1.0, 0.0, 0.0), printed_only=True)
     _assert(abs(flat_on_side.build_height - 30.0) < cell, "build height follows the build direction",
             f"{flat_on_side.build_height:.1f}")
     bv.self_supporting_angle_deg, bv.self_supporting_angle = 89.0, math.radians(89.0)

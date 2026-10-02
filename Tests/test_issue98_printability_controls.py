@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """
-test_issue98_printability_controls.py — Issue #98: overhang (printability)
-controls in the Render tab
+test_issue98_printability_controls.py — Issue #98: the Build tab
+(printability, printed objects, export) and controls consistency
 ==========================================================================
-Drives the real render_tab.draw() against a real headless Scene with a
+Drives the real tab draw() functions against a real headless Scene with a
 minimal fake `gui` that records every widget label and text line, and can
 override what a widget returns (as if the user changed it).
 
@@ -15,17 +15,21 @@ P4  Opacity writes Scene.overhang_overlay_alpha
 P5  Build Direction cycles the build volume's direction through the axes
 P6  In Ray Traced mode, turning overhangs on drops to Direct (the overlay
     only exists there); left on in RT, a caution hint says so
-P7  Objects Checked: unticking an object sets its check_overhangs and the
-    GPU mask; sync_objects_to_gpu() uploads the flags too
-P8  The overlay kernel leaves an unchecked object's pixels alone and tints
-    a checked one's
+P7  Printed Objects: unticking an object sets its `printed` flag and the
+    overlay's GPU mask; sync_objects_to_gpu() uploads the flags too
+P8  The overlay kernel leaves an unprinted object's pixels alone and tints
+    a printed one's
 P9  (part 2) The Render tab's Shortcuts section lists the camera and panel
     bindings, with Ctrl+click picking only when the scene enables it
 P10 (part 2) Every control label in every tab follows Docs/BRAND.md §4:
     Title Case (small joining words aside)
-P11 (part 2) Analyse runs PrintabilityAnalyser on the checked objects and
+P11 (part 2) Analyse runs PrintabilityAnalyser on the printed objects and
     shows its readouts; they're flagged stale once a setting changes; with
-    nothing checked it says so, and the objects are left enabled
+    nothing printed it says so, and the objects are left enabled
+P12 (part 2) Export writes the printed part: STL, STL per material, STEP
+    (offered only when the part is plain primitives, a hint otherwise) and
+    the scene file (with a note when it can't hold every object); with
+    nothing printed it writes nothing and says so
 
 Run:
     python Tests/run_tests.py issue98_printability_controls
@@ -46,8 +50,8 @@ import numpy as np
 
 from fluidform.Primitives import Sphere
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.controls import (field_tab, lighting_tab, material_tab, object_tab, reference_tab,
-                                render_tab, slicing_tab)
+from fluidform.controls import (build_tab, field_tab, lighting_tab, material_tab, object_tab,
+                                reference_tab, render_tab, slicing_tab)
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -102,7 +106,7 @@ class FakeGui:
         return self._overrides.get(label, value)
 
 
-OPEN = {"printability": True, "overhang_objects": True}
+OPEN = {"printability": True, "printed_objects": True}
 
 # One scene for every test: a Scene per test would spend Taichi's SNode-tree
 # budget for nothing. Each test resets what it touches.
@@ -119,7 +123,7 @@ def _reset(build_volume=True):
     r.show_overhang = False
     r.overhang_overlay_alpha = 0.75
     r.render_mode[None] = 0
-    _SPHERE.check_overhangs = True
+    _SPHERE.printed = True
     _SPHERE.enabled = True
     r.sync_overhang_mask()
     r.printability_report = None
@@ -127,7 +131,7 @@ def _reset(build_volume=True):
 
 
 def _draw(r, gui):
-    render_tab.draw(gui, r, dict(OPEN))
+    build_tab.draw(gui, r, dict(OPEN))
 
 
 def _row_label():
@@ -223,8 +227,8 @@ def test_p6_ray_traced_mode():
         r.render_mode[None] = 0
 
 
-def test_p7_objects_checked():
-    print("\n[P7 objects checked]")
+def test_p7_printed_objects():
+    print("\n[P7 printed objects]")
     r = _reset()
     gui = FakeGui()
     _draw(r, gui)
@@ -232,9 +236,9 @@ def test_p7_objects_checked():
     gui = FakeGui()
     gui.override(_row_label(), False)
     _draw(r, gui)
-    _assert(_SPHERE.check_overhangs is False, "unticking sets check_overhangs = False")
+    _assert(_SPHERE.printed is False, "unticking sets printed = False")
     _assert(int(r.overhang_skip[0]) == 1, "and the GPU mask")
-    _SPHERE.check_overhangs = True
+    _SPHERE.printed = True
     r.sync_objects_to_gpu()
     _assert(int(r.overhang_skip[0]) == 0, "sync_objects_to_gpu() uploads the flags too")
 
@@ -252,11 +256,11 @@ def test_p8_overlay_respects_mask():
                                  float(_BV.self_supporting_angle), 0.75, 1)
         return r.pixels_accum.to_numpy()
 
-    _assert(np.abs(overlay()).max() > 0.05, "a checked object is tinted")
-    _SPHERE.check_overhangs = False
+    _assert(np.abs(overlay()).max() > 0.05, "a printed object is tinted")
+    _SPHERE.printed = False
     r.sync_overhang_mask()
-    _assert(np.abs(overlay()).max() == 0.0, "an unchecked object keeps its shaded colour")
-    _SPHERE.check_overhangs = True
+    _assert(np.abs(overlay()).max() == 0.0, "an unprinted object keeps its shaded colour")
+    _SPHERE.printed = True
     r.sync_overhang_mask()
 
 
@@ -311,12 +315,12 @@ def test_p10_label_grammar():
     r.ref_image_w, r.ref_image_h = 8, 8
     labels = set()
     # Every section open, so every control is drawn.
-    everything = {k: True for k in ("render_quality", "oob_visibility", "printability", "overhang_objects",
+    everything = {k: True for k in ("render_quality", "oob_visibility", "printability", "printed_objects", "export",
                                     "sdf_cache", "camera", "shortcuts", "theme", "key_light", "ambient",
                                     "hdri", "slice_visuals", "slice_parameters", "field_visualization",
                                     "field_influence")}
     try:
-        for tab in (render_tab, lighting_tab, slicing_tab, object_tab, reference_tab, field_tab):
+        for tab in (render_tab, build_tab, lighting_tab, slicing_tab, object_tab, reference_tab, field_tab):
             gui = FakeGui()
             tab.draw(gui, r, dict(everything))
             labels |= gui.labels
@@ -360,14 +364,75 @@ def test_p11_analyse():
     _draw(r, gui)
     _assert(any("Settings have changed" in t for t in gui.texts), "stale once the angle changes")
 
-    _SPHERE.check_overhangs = False
+    _SPHERE.printed = False
     gui = FakeGui()
     gui.press("Analyse")
     _draw(r, gui)
-    _assert(any("Nothing to analyse" in t for t in gui.texts), "says so when nothing is checked",
+    _assert(any("Nothing to analyse" in t for t in gui.texts), "says so when nothing is printed",
             f"{gui.texts}")
     _assert(_SPHERE.enabled is True and r.objects[0] is _SPHERE, "and leaves the objects enabled")
     _reset()
+
+
+class Blob(Sphere):
+    """A custom object type: no STEP solid, not saved in a scene file."""
+
+
+def test_p12_export():
+    print("\n[P12 export]")
+    import tempfile
+    r = _reset()
+    out = tempfile.mkdtemp()
+    old_dir, build_tab.EXPORT_DIR = build_tab.EXPORT_DIR, os.path.join(out, "exports")
+    try:
+        state = {"export": True}
+        gui = FakeGui()
+        build_tab.draw(gui, r, state)
+        for label in ("Resolution: 256", "Export STL", "Export Material STLs", "Export STEP", "Save Scene"):
+            _assert(label in gui.labels, f"offers {label!r}", f"{sorted(gui.labels)}")
+
+        def press(label):
+            gui = FakeGui()
+            gui.press(label)
+            build_tab.draw(gui, r, state)
+            return state.get("export_msg")
+
+        stem = os.path.join(build_tab.EXPORT_DIR, "test-issue98")
+        ok, msg = press("Export STL")
+        _assert(ok and os.path.getsize(stem + ".stl") > 0, "Export STL writes exports/<scene>.stl", msg)
+        import trimesh
+        mesh = trimesh.load(stem + ".stl")
+        _assert(mesh.is_watertight and abs(mesh.extents.max() - 2.0) < 0.05,
+                "a watertight mesh of the unit sphere", f"extents {mesh.extents}")
+        ok, msg = press("Export Material STLs")
+        _assert(ok and os.path.exists(stem + "_mat0.stl"), "Export Material STLs writes one file per material (_mat0.stl)", msg)
+        ok, msg = press("Export STEP")
+        _assert(ok and os.path.getsize(stem + ".step") > 0, "Export STEP writes a .step for plain primitives", msg)
+        ok, msg = press("Save Scene")
+        _assert(ok and os.path.getsize(stem + ".json") > 0, "Save Scene writes the scene file", msg)
+
+        os.remove(stem + ".stl")
+        _SPHERE.printed = False
+        ok, msg = press("Export STL")
+        _assert(not ok and not os.path.exists(stem + ".stl") and "no printed surface" in msg,
+                "with nothing printed, nothing is written and it says so", msg)
+        _assert(_SPHERE.enabled, "the unprinted object is enabled again afterwards")
+        _SPHERE.printed = True
+    finally:
+        build_tab.EXPORT_DIR = old_dir
+
+    # A custom object type: STEP isn't offered and the scene file can't hold it.
+    gui = FakeGui()
+    build_tab.draw(gui, CUSTOM, {"export": True})
+    _assert("Export STEP" not in gui.labels and any("STEP needs" in t for t in gui.texts),
+            "no STEP button for a custom part, a hint instead", f"{gui.texts}")
+    _assert("Save Scene" not in gui.labels and any("can go in a scene file" in t for t in gui.texts),
+            "no Save Scene when nothing can be saved, a hint instead", f"{gui.texts}")
+    _reset()
+
+
+CUSTOM = Scene(name="test_issue98_custom", res=(32, 32), objects=[Blob(radius=1.0, center=[0.0, 0.0, 0.0])],
+               headless=True)
 
 
 if __name__ == "__main__":
@@ -380,11 +445,12 @@ if __name__ == "__main__":
     test_p4_overlay_strength()
     test_p5_build_direction()
     test_p6_ray_traced_mode()
-    test_p7_objects_checked()
+    test_p7_printed_objects()
     test_p8_overlay_respects_mask()
     test_p9_shortcuts()
     test_p10_label_grammar()
     test_p11_analyse()
+    test_p12_export()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")
