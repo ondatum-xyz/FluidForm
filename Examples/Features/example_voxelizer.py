@@ -10,6 +10,8 @@ Demonstrates the FluidForm SceneVoxelizer:
 
 The voxeliser converts the full SDF scene into a solid-fill voxel grid
 with per-voxel material colours, ready for slicing, export, or analysis.
+
+Startup: about 9 minutes on a cold kernel cache (the voxeliser kernels are slow to compile), about 10 s once cached.
 """
 
 import taichi as ti

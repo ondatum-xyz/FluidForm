@@ -12,6 +12,8 @@ Key parameters (generate_galaxy):
 
 Run:
     python Examples/Features/example_pointcloud.py
+
+Startup: about 4 s on a cold kernel cache, under 1 s once cached.
 """
 
 import taichi as ti

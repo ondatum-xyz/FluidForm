@@ -14,6 +14,8 @@ the image at runtime.
 
 Run:
     python Examples/Basic/example_reference_image.py
+
+Startup: about 3 s on a cold kernel cache, under 1 s once cached.
 """
 
 import os

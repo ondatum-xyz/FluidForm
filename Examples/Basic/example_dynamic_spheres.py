@@ -23,6 +23,8 @@ Controls (standard):
 
 Run:
     python Examples/Basic/example_dynamic_spheres.py
+
+Startup: about 6 s on a cold kernel cache, about 1 s once cached.
 """
 
 import math
