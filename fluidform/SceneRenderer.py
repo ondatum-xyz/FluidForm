@@ -18,6 +18,7 @@ from .PointCloud import PointCloud
 from .Field import PointCloudField
 from .FluidSystem import FluidSystem
 from .undo_stack import UndoStack
+from .window_title import strip_fps_from_window_titles
 from .SceneIO import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
@@ -815,6 +816,9 @@ class Scene:
             # block lettering (unlike GGUI's proportional Go-Regular font,
             # see ControlsWindow/show_loading) renders exactly as laid out.
             print(_STARTUP_BANNER, flush=True)
+            # GGUI would append the frame rate to the title; the controls
+            # panel already shows it (macOS only; elsewhere it stays).
+            strip_fps_from_window_titles()
             self.window = ti.ui.Window(name, res=res, vsync=False)
             self.canvas = self.window.get_canvas()
             self.gui_scene = self.window.get_scene()
