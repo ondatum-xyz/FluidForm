@@ -576,6 +576,54 @@ class Panel:
                            max_w=bw - 8 * m.scale)
         return clicked_label
 
+    def item_row(self, index, name, enabled, selected=False, selectable=False):
+        """One list row: ``[index] name`` on the left, an inline Enabled toggle
+        on the right. Returns ``(enabled, select_clicked)``.
+
+        With ``selectable`` the name is a click target (hover lifts the row);
+        ``selected`` tints the row FORM, the held-selection colour. A disabled
+        item's name is dimmed so the list reads its state at a glance.
+        """
+        m, dl = self.m, self.dl
+        h = m.row_h + 4 * m.scale
+        y = self._advance(h, gap=2 * m.scale)
+        x0, x1 = self._x0(), self._x1()
+        rx0, rx1 = x0 - 6 * m.scale, x1 + 6 * m.scale
+        yc = y + h * 0.5
+        tw, th = m.toggle_w, m.toggle_h
+        tx0 = x1 - tw
+        # toggle
+        tid = self._id(f"{index}", "item_toggle")
+        thov, _, tclicked = self._behavior(tid, (tx0 - 6 * m.scale, y, rx1, y + h))
+        new_enabled = (not bool(enabled)) if tclicked else enabled
+        # name (select target)
+        nid = self._id(f"{index}", "item_name")
+        nhov, _, nclicked = self._behavior(nid, (rx0, y, tx0 - 8 * m.scale, y + h)) if selectable else (False, False, False)
+        hn = self._hover_anim(nid, nhov)
+        sel = self.anim.value(("itemsel", nid), 1.0 if selected else 0.0, self.now, S.OMEGA_STATE)
+        bg = S.mix(S.CONTROL_BG[:3] + (0.0,), S.CONTROL_BG, hn)
+        bg = S.mix(bg, S.FORM + (0.14,), sel)
+        if bg[3] > 0.005:
+            dl.rect(rx0, y, rx1, y + h, self._col(bg), radius=m.radius_ctrl)
+        if sel > 0.01:
+            dl.circle(x0 + 2.5 * m.scale, yc, 2.5 * m.scale, self._col(S.FORM, sel))
+        ix = x0 + 10 * m.scale * sel
+        iw = self._text(ix, yc, f"{index}", "mono", S.FAINT)
+        on = 1.0 if new_enabled else 0.0
+        name_col = S.mix(S.FAINT, S.mix(S.INK, S.FORM, sel), on)
+        self._text(ix + iw + 8 * m.scale, yc, name, "body", name_col,
+                   max_w=tx0 - (ix + iw + 8 * m.scale) - 10 * m.scale)
+        # toggle drawing (same as checkbox)
+        ht = self._hover_anim(tid, thov)
+        t = self.anim.value(("toggle", tid), on, self.now, S.OMEGA_STATE)
+        track = S.mix(S.TRACK, S.FLUX + (0.38,), t)
+        track = track[:3] + (track[3] + 0.05 * ht,)
+        ty0 = yc - th * 0.5
+        dl.rect(tx0, ty0, x1, ty0 + th, self._col(track), radius=th * 0.5)
+        kr = th * 0.5 - 2 * m.scale
+        dl.circle(tx0 + th * 0.5 + (tw - th) * t, yc, kr, self._col(S.mix(S.MUTED, S.FLUX, t)))
+        return new_enabled, bool(nclicked)
+
     def checkbox(self, label, value):
         m, dl = self.m, self.dl
         y = self._advance(m.row_h)

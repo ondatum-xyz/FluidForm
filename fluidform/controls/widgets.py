@@ -83,6 +83,26 @@ def button_row(gui, labels, cols=4, active=None):
     return clicked
 
 
+def item_row(gui, index, name, enabled, selected=False, selectable=False):
+    """A list row with an inline Enabled toggle; returns (enabled, select_clicked).
+
+    Native: one row, name on the left (a click target when ``selectable``),
+    toggle on the right. GGUI: a checkbox labelled ``[index] name`` plus,
+    when selectable and not already selected, a ``Select [index] name`` button.
+    """
+    if is_native(gui):
+        return gui.item_row(index, name, enabled, selected, selectable)
+    title = f"[{index}] {name}"
+    new_enabled = gui.checkbox(title, enabled)
+    clicked = False
+    if selectable:
+        if selected:
+            gui.text(f"Selected: {title}", color=FORM)
+        else:
+            clicked = bool(gui.button(f"Select {title}"))
+    return new_enabled, clicked
+
+
 def slider(gui, label: str, value: float, lo: float, hi: float, unit: str = "", digits: int = None) -> float:
     """``slider_float`` that shows ``unit`` beside the value in the custom panel."""
     if is_native(gui):

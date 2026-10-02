@@ -484,6 +484,12 @@ class HeatExchangerPart(GeometryObject):
         self.header_cos, self.header_sin = math.sin(s.header_angle), math.cos(s.header_angle)
         self.header_blend = 1.5 * s.header_h
         self.header_round = s.header_h
+        # Inside, where each header's cavity meets the core's, the edge is
+        # filleted over this. Any wider and the fillet's upper half (over
+        # the open header, with no gyroid wall under it) flattens past the
+        # print angle: 0.5 cold_r fails the self-supporting check, 0.4
+        # passes, so 0.35 keeps a margin.
+        self.join_round = 0.35 * s.cold_r
 
         # Cold ownership. The full-cold zone is each cold port's bore, down
         # to the equator, and each header, plus a thin layer of the core
@@ -493,6 +499,12 @@ class HeatExchangerPart(GeometryObject):
         self.bore_own_r = 1.35 * s.cold_r
         self.header_dip = 0.3 * s.cold_r
         self.cold_fade = 0.75 * s.cold_r
+        # The zone's own corners and edges (the header rhombus, where it meets
+        # the dip cylinder, where the bores join it) are rounded over this.
+        # The bias fades out across the zone's distance field, so any crease
+        # in that field becomes a crease in the cold fluid's surface where the
+        # manifold meets the lattice. Rounded, it can only grow by k/6.
+        self.zone_round = 0.5 * s.cold_r
 
         # Graded gyroid: fine cells in the bulk, twice the size around the
         # cold ownership zones, blended over [grade_in, grade_out] from them.
@@ -555,11 +567,12 @@ class HeatExchangerPart(GeometryObject):
     def _profile(self, ax: ti.f32, rho: ti.f32) -> ti.f32:
         """Signed distance (conservative) to the inner surface of the core
         and its cold headers, from the axial distance |x| and a radius
-        `rho`. Inside, each header meets the core in a crisp edge: a fillet
-        there would blend its print-angle flanks down into the core's
-        ceiling through slopes too shallow to print, with no gyroid wall
-        under them."""
-        return ti.min(self._core_profile(ax, rho), self._header(ax, rho, 0.0))
+        `rho`. Inside, each header meets the core over a small fillet
+        (`join_round`), so the manifold flows into the lattice instead of
+        meeting it at a sharp edge. It stays small: a wide one would blend
+        the header's print-angle flanks down into the core's ceiling through
+        slopes too shallow to print, with no gyroid wall under them."""
+        return _smooth_min(self._core_profile(ax, rho), self._header(ax, rho, 0.0), self.join_round)
 
     @ti.func
     def _outer_profile(self, ax: ti.f32, rho: ti.f32) -> ti.f32:
@@ -719,14 +732,27 @@ class HeatExchangerPart(GeometryObject):
     def _cold_zone(self, q: ti.math.vec3) -> ti.f32:
         """Conservative distance outside the full-cold ownership zones: each
         cold bore (down to the equator) and each header, dipping a little
-        into the core under it."""
+        into the core under it.
+
+        Every max/min/abs here is a rounded one: the ownership bias fades
+        out over this field, so a crease in it shows up as a crease in the
+        cold fluid where the manifold meets the lattice. Each rounded max
+        has its overshoot (at most k/6) taken off, so every rounding only
+        grows the zone. The full-cold zone still covers the whole header
+        and bore, so a hot channel can never open into the manifold.
+        """
+        k = self.zone_round
+        c = k / 6.0
         rho = ti.Vector([q.y, q.z]).norm()
-        d_ring = ti.max(self._header(ti.abs(q.x), rho, 0.0), self.plenum_r - self.header_dip - rho)
+        a = (ti.abs(q.x) - self.xp) * self.header_cos
+        b = (rho - self.plenum_r) * self.header_sin
+        header = (_smooth_max(a, -a, k) - c) + (_smooth_max(b, -b, k) - c) - self.header_h * self.header_sin
+        d_ring = _smooth_max(header, self.plenum_r - self.header_dip - rho, k) - c
         d_bore = 1e9
-        for k in ti.static(range(2)):
-            u = self._cold_local(q, 1.0 - 2.0 * k)
-            d_bore = ti.min(d_bore, ti.Vector([u.x, ti.max(-u.y, 0.0), u.z]).norm() - self.bore_own_r)
-        return ti.max(ti.min(d_ring, d_bore), 0.0)
+        for i in ti.static(range(2)):
+            u = self._cold_local(q, 1.0 - 2.0 * i)
+            d_bore = _smooth_min(d_bore, ti.Vector([u.x, ti.max(-u.y, 0.0), u.z]).norm() - self.bore_own_r, k)
+        return ti.max(_smooth_min(d_ring, d_bore, k), 0.0)
 
     @ti.func
     def _field(self, q: ti.math.vec3) -> ti.f32:

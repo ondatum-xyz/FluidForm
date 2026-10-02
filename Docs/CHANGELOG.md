@@ -26,6 +26,19 @@ features behind the least useful ones from the renderer.
   Preset jumps and Reset Camera now restart Ray Trace accumulation; before,
   a click in the panel never counted as camera motion, so old and new
   viewpoints blended.
+- **Object tab:** each object is a single row with its Enabled toggle inline,
+  replacing a collapsible section whose only content was that toggle.
+  Clicking a name selects the object (with `material_selection`), replacing
+  the "Select for Material tab" button.
+- **Heat exchanger (`main.py`):** the cold manifold now blends into the
+  lattice. The cold ownership zone's corners and edges are rounded, so the
+  ownership bias no longer creases the cold fluid where the header fades into
+  the lattice. Inside each plenum, the header cavity now meets the core over
+  a 2 mm fillet (0.35 of the cold-port radius; 0.5 fails the header ceiling's
+  self-supporting check). The collar design is unchanged. Burying the header
+  inside the core was tried and rejected: at the current 48 mm plenums it
+  choked the hot stream's path through the plenum to 15 mm², against the
+  169 mm² minimum.
 - **Cold compile** (Box ∩ Gyroid scene, cache off, 3 interleaved runs each):
   Direct 5.28 s → 4.81 s (−9 %), Ray Trace 65.2 s → 60.4 s (−7 %). The
   per-leaf LOD branch was inlined into every SDF evaluation site.

@@ -1,6 +1,11 @@
-"""Object tab — live per-object enable/disable toggles."""
+"""Object tab — one row per object: name, inline Enabled toggle.
 
-from .widgets import section, heading, readout, FORM
+With ``material_selection=True`` clicking a name selects that object for the
+Material tab (and the selection HUD), the same as Ctrl+clicking it in the
+viewport; the selected row is tinted FORM.
+"""
+
+from .widgets import heading, hint, item_row
 
 
 def draw(gui, renderer, state):
@@ -10,27 +15,24 @@ def draw(gui, renderer, state):
         heading(gui, "Scene has no objects.")
         return
 
-    readout(gui, f"{len(r.objects)} object(s)")
+    selectable = bool(getattr(r, "material_selection", False))
+    picked = getattr(r, "picked_object_id", -1) if selectable else -1
+    if selectable:
+        hint(gui, "Click a name to select it for the Material tab")
 
     changed = False
     for i, obj in enumerate(r.objects):
-        title = f"[{i}] {getattr(obj, 'display_name', obj.__class__.__name__)}"
+        name = getattr(obj, 'display_name', None) or obj.__class__.__name__
         was_enabled = bool(getattr(obj, 'enabled', True))
-        if section(gui, state, f"object_{i}", title, default_open=False,
-                   summary="On" if was_enabled else "Off"):
-            now_enabled = gui.checkbox("Enabled", was_enabled)
-            if now_enabled != was_enabled:
-                obj.enabled = now_enabled
-                changed = True
-
-            if getattr(r, "material_selection", False):
-                is_picked = getattr(r, "picked_object_id", None) == i
-                if is_picked:
-                    gui.text("Selected for Material tab", color=FORM)
-                elif gui.button("Select for Material tab"):
-                    r.picked_object_id = i
-                    r.picked_object = obj
-                    r.highlight_obj_id[None] = i
+        now_enabled, select = item_row(gui, i, name, was_enabled,
+                                       selected=(picked == i), selectable=selectable)
+        if now_enabled != was_enabled:
+            obj.enabled = now_enabled
+            changed = True
+        if select:
+            r.picked_object_id = i
+            r.picked_object = obj
+            r.highlight_obj_id[None] = i
 
     if changed:
         # Issue #38: enable/disable itself doesn't move bounds (is_enabled is
