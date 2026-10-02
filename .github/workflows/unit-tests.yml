@@ -19,19 +19,13 @@ jobs:
           python-version: "3.10"
           cache: "pip"
 
-      # Only the lightweight deps needed by the three pure-Python suites:
+      # Only the lightweight deps the pure-Python suites need:
       #   numpy   — PipeNetworkBuilder geometry layer
-      #   scipy   — optional brentq solver in isentropic_flow / shock_models
-      #             (falls back to bisection when absent, but tests verify
-      #              numeric accuracy so the faster solver is preferred)
       - name: Install dependencies
-        run: pip install numpy scipy
+        run: pip install numpy
 
       - name: test_undo_stack
         run: python Tests/test_undo_stack.py
-
-      - name: test_physics
-        run: python Tests/test_physics.py
 
       - name: test_pipe_network
         run: python Tests/test_pipe_network.py

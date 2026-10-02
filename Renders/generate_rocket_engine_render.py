@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Render the 1 kN LOx/Ethanol rocket engine (Examples/Advanced/advanced_rocket_engine.py)
+"""Render the rocket engine cutaway (Examples/Advanced/advanced_rocket_engine.py)
 headlessly, using the same pipeline as generate_renders.py.
 
-Builds the engine scene (tube-wall cooling jacket, coaxial swirl injector,
-quarter-section cutaway) via that example's build_engine(), then renders it
+Builds the engine scene (bell nozzle, tube-wall cooling jacket, coaxial swirl
+injector, quarter-section cutaway) via that example's build_engine(), then renders it
 and writes a PNG to this directory. No window is opened --
 Scene(headless=True) never creates a ti.ui.Window, so this runs on any
 machine with a GPU compute backend, display or not.
@@ -42,9 +42,9 @@ OUTPUT_DIR = Path(__file__).parent
 
 
 def build_scene(res: tuple[int, int]):
-    """The 1 kN LOx/Ethanol engine scene, quarter-section cutaway, from
-    advanced_rocket_engine.build_engine() (design + geometry shared with the
-    interactive example -- see that file for the physics).
+    """The rocket engine scene, quarter-section cutaway, from
+    advanced_rocket_engine.build_engine() (geometry shared with the interactive
+    example).
 
     Returns (scene, cam_pos, cam_target) -- render_raster() takes the
     camera explicitly rather than reading it off the Scene.
@@ -71,7 +71,7 @@ def build_scene(res: tuple[int, int]):
     cam_pos = (target[0] + span * 1.0, target[1] + span * 0.5, target[2] + span * 0.55)
     camera = Camera(pos=cam_pos, target=target)
 
-    scene = Scene(name="1 kN LOx/Ethanol Engine", res=res, camera=camera,
+    scene = Scene(name="Rocket Engine Cutaway", res=res, camera=camera,
                   build_volume=bv, theme="Classic", show_controls=False,
                   objects=objects, headless=True)
     return scene, cam_pos, target

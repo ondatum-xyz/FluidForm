@@ -10,7 +10,7 @@ Examples / user scripts
 Scene / Renderer (SceneRenderer.py) + Controls UI (fluidform/controls/)
         │
 Geometry Objects (Primitives, Infills, MeshObject, GeometryObject, References)
-Physics Layer (fluidform/Physics/)     Fluid Simulation (FluidSystem.py)     Voxelizer
+Fluid Simulation (FluidSystem.py)     Voxelizer
         │
 Taichi GPU backend (CUDA / Metal / Vulkan)
 ```
@@ -39,7 +39,6 @@ Rendering is sphere tracing: step the ray by `d = SDF(p)` each iteration; since 
 | UI | `ControlsWindow.py` (thin re-export shim) → `fluidform/controls/` (`window.py` + one `*_tab.py` per tab) |
 | Simulation | `FluidSystem.py` (particles), `Field.py`/`PointCloud.py` (density fields, point rendering) |
 | Data | `Voxelizer.py` (scene → voxel grid), `MarchingCubes.py` (SDF → mesh) |
-| Engineering physics | `fluidform/Physics/` — a standalone, Taichi-independent NumPy library (gas models, isentropic flow, shock relations, heat transfer, pipe hydraulics, combustion, nozzle design) used to derive geometry parameters from first principles, e.g. feeding a computed nozzle profile into `RevolutionSolid`. Not wired into rendering — it's a parameter-generation toolkit that happens to live in the same package. |
 
 ## Testing
 
@@ -47,7 +46,7 @@ Rendering is sphere tracing: step the ray by `d = SDF(p)` each iteration; since 
 
 ## Extending FluidForm
 
-Adding a new primitive, a new render mode, or a new physics module are all covered step-by-step in `Docs/ARCHITECTURE.md` under "Extending the Library" — that's the better reference if you're about to write one, since it walks through the exact registration points (type ID table, dispatch switch, controls tab wiring) rather than just describing them.
+Adding a new primitive or a new render mode are both covered step-by-step in `Docs/ARCHITECTURE.md` under "Extending the Library" — that's the better reference if you're about to write one, since it walks through the exact registration points (type ID table, dispatch switch, controls tab wiring) rather than just describing them.
 
 ## Further reading
 
