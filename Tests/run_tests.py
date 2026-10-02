@@ -376,7 +376,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue98_printability_controls",
         "file":    "test_issue98_printability_controls.py",
-        "desc":    "Issue #98: Render tab Printability section — overhang toggle, max-overhang angle and overlay strength round-trip, build direction, RT drops to Direct, per-object overhang mask honoured by the overlay",
+        "desc":    "Issue #98: Build tab (Printability overlay settings and Analyse, Printed Objects mask, Export files), Shortcuts list, Title Case labels across every tab, Render Quality Bounces slider",
         "timeout": 300,
     },
     {
