@@ -30,6 +30,9 @@ P12 (part 2) Export writes the printed part: STL, STL per material, STEP
     (offered only when the part is plain primitives, a hint otherwise) and
     the scene file (with a note when it can't hold every object); with
     nothing printed it writes nothing and says so
+P13 (part 2) Render Quality's Bounces slider: drawn in Ray Traced only,
+    writes Scene.rt_max_bounces (not the motion preview's depth), and
+    restarts RT accumulation (_scene_dirty) only on a frame that changes it
 
 Run:
     python Tests/run_tests.py issue98_printability_controls
@@ -327,8 +330,14 @@ def test_p10_label_grammar():
         gui = FakeGui()
         material_tab.draw(gui, PICK, dict(everything))
         labels |= gui.labels
+        # Controls drawn only in Ray Traced (Bounces).
+        r.render_mode[None] = 1
+        gui = FakeGui()
+        render_tab.draw(gui, r, dict(everything))
+        labels |= gui.labels
     finally:
         r.ref_image_pixels = None
+        r.render_mode[None] = 0
     # Object rows are "[index] name": names are the scene author's.
     labels = {l for l in labels if not l.removeprefix("Select ").startswith("[")}
     _assert(len(labels) > 30, "drew the controls of every tab", f"{len(labels)} labels")
@@ -431,6 +440,41 @@ def test_p12_export():
     _reset()
 
 
+def test_p13_bounces():
+    print("\n[P13 bounces]")
+    r = _reset()
+    state = {"render_quality": True}
+    bounces, motion = r.rt_max_bounces, r.rt_motion_max_bounces
+    try:
+        gui = FakeGui()
+        render_tab.draw(gui, r, dict(state))
+        _assert("Bounces" not in gui.labels, "no Bounces slider in Direct", f"{sorted(gui.labels)}")
+
+        r.render_mode[None] = 1
+        r._scene_dirty = False
+        gui = FakeGui()
+        render_tab.draw(gui, r, dict(state))
+        _assert("Bounces" in gui.labels, "Bounces slider in Ray Traced", f"{sorted(gui.labels)}")
+        _assert(any("glass" in t for t in gui.texts), "with a hint on what it trades", f"{gui.texts}")
+        _assert(not r._scene_dirty and r.rt_max_bounces == bounces, "an idle frame changes nothing")
+
+        gui = FakeGui()
+        gui.override("Bounces", 6)
+        render_tab.draw(gui, r, dict(state))
+        _assert(r.rt_max_bounces == 6, "writes Scene.rt_max_bounces", f"{r.rt_max_bounces}")
+        _assert(r._scene_dirty, "a change restarts RT accumulation")
+        _assert(r.rt_motion_max_bounces == motion, "leaves the motion preview's depth alone")
+
+        r._scene_dirty = False
+        gui = FakeGui()
+        render_tab.draw(gui, r, dict(state))
+        _assert(not r._scene_dirty, "the next, unchanged frame doesn't restart it again")
+    finally:
+        r.rt_max_bounces, r.rt_motion_max_bounces = bounces, motion
+        r._scene_dirty = False
+        r.render_mode[None] = 0
+
+
 CUSTOM = Scene(name="test_issue98_custom", res=(32, 32), objects=[Blob(radius=1.0, center=[0.0, 0.0, 0.0])],
                headless=True)
 
@@ -451,6 +495,7 @@ if __name__ == "__main__":
     test_p10_label_grammar()
     test_p11_analyse()
     test_p12_export()
+    test_p13_bounces()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")

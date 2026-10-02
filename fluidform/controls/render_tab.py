@@ -1,6 +1,6 @@
 """Render tab — quality, OOB mode, visibility, SDF cache, camera, shortcuts."""
 
-from .widgets import section, hint, readout, cycle_button, button_row
+from .widgets import section, hint, readout, cycle_button, button_row, slider_int
 
 
 def draw(gui, renderer, state):
@@ -19,6 +19,15 @@ def draw(gui, renderer, state):
                 readout(gui, "RT: compiling on first use...")
             else:
                 readout(gui, f"Samples: {r._rt_frame_count}")
+            # Path depth of the still-frame pass (bounce 0 is the primary
+            # hit). A runtime kernel argument, so no recompile; the motion
+            # preview keeps its own rt_motion_max_bounces.
+            bounces = int(r.rt_max_bounces)
+            new_bounces = slider_int(gui, "Bounces", bounces, 1, 8)
+            if new_bounces != bounces:
+                r.rt_max_bounces = int(new_bounces)
+                r._scene_dirty = True  # restart accumulation at the new depth
+            hint(gui, "More bounces show more through glass and reflections, but each sample is slower")
 
     modes = ["Clip", "Red", "On"]
     if section(gui, state, "oob_visibility", "OOB & Visibility", summary=f"OOB {modes[r.oob_mode]}"):
