@@ -12,8 +12,7 @@ def draw(gui, renderer, state):
     obj = r.picked_object
     if obj is None:
         heading(gui, "No object selected.")
-        hint(gui, "Ctrl+Click an object, or use the Object tab's",
-             "\"Select for Material tab\" button.")
+        hint(gui, "Ctrl+Click an object, or click its name in the Object tab.")
         return
 
     gui.text(f"[{r.picked_object_id}] {getattr(obj, 'display_name', obj.__class__.__name__)}", color=FORM)

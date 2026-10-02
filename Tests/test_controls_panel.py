@@ -233,6 +233,38 @@ def test_color_picker_returns_identity_and_edits():
             "dragging to the top-right of the SV square gives a saturated, bright colour", f"{cur['c']}")
 
 
+def test_item_row_toggle_and_select():
+    print("\n[test_item_row_toggle_and_select]")
+    h = Harness()
+    cur = {"on": True, "sel": False}
+
+    def draw(p):
+        cur["on"], cur["sel"] = p.item_row(3, "Gyroid", cur["on"], selected=False, selectable=True)
+
+    on0 = cur["on"]
+    h.settle(draw, 3)
+    _assert(cur["on"] is on0 and cur["sel"] is False, "untouched row returns the caller's value, no selection")
+    tx, ty = centre(h.rect("item_toggle", "3"))
+    for i in click_at(tx, ty):
+        h.frame(draw, i)
+    _assert(cur["on"] is False and cur["sel"] is False, "clicking the inline toggle disables, doesn't select")
+    nx, ny = centre(h.rect("item_name", "3"))
+    results = []
+    for i in click_at(nx, ny):
+        h.frame(draw, i)
+        results.append(cur["sel"])
+    _assert(results[-1] is True and cur["on"] is False, "clicking the name selects, leaves the toggle alone")
+
+    h2 = Harness()
+    out = {}
+
+    def draw2(p):
+        out["r"] = p.item_row(0, "Box", True, selectable=False)
+
+    h2.settle(draw2, 3)
+    _assert(not any(len(w) > 1 and w[1] == "item_name" for w in h2.panel.rects), "non-selectable rows have no name target")
+
+
 # ── animation / idle ───────────────────────────────────────────────────────
 
 def test_animation_is_time_based():
@@ -430,6 +462,7 @@ if __name__ == "__main__":
     test_numeric_entry_commit_and_cancel()
     test_segmented_and_section()
     test_color_picker_returns_identity_and_edits()
+    test_item_row_toggle_and_select()
     test_animation_is_time_based()
     test_camera_preset_views()
     test_idle_panel_stops_drawing()

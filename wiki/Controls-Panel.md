@@ -52,7 +52,7 @@ The slice plane clips to the scene's `BuildVolume` AABB when one is present, or 
 
 ## Object
 
-One collapsible section per object, labeled `"[i] ClassName"`: an Enabled checkbox that toggles `obj.enabled` and re-syncs the GPU buffer, and — if `material_selection=True` — a "Select for Material tab" button.
+One row per object: its index and name, with an inline Enabled toggle that sets `obj.enabled` and re-syncs the GPU buffer. A disabled object's name is dimmed. With `material_selection=True`, clicking a name selects that object for the Material tab and the selection card, the same as Ctrl+clicking it in the viewport. The selected row is tinted amber.
 
 ## Reference
 

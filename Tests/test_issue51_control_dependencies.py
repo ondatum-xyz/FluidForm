@@ -249,8 +249,8 @@ def test_material_tab_no_object_mentions_object_tab():
     r.picked_object = None
     gui = FakeGui()
     material_tab.draw(gui, r, {})
-    _assert(any("Select for Material tab" in t for t in gui.texts),
-            "no-selection message points at the Object tab's picker button", f"texts={gui.texts}")
+    _assert(any("Object tab" in t for t in gui.texts),
+            "no-selection message points at the Object tab", f"texts={gui.texts}")
 
 
 # ── reference_tab hints ──────────────────────────────────────────────────────
