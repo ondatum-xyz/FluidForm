@@ -264,7 +264,7 @@ def test_reference_tab_hint_when_overlay_off():
     r.show_ref_image = False
     gui = FakeGui()
     reference_tab.draw(gui, r, {})
-    _assert(any("Show overlay is off" in t for t in gui.texts),
+    _assert(any("Show Overlay is off" in t for t in gui.texts),
             "hints placement controls are inert while overlay is off", f"texts={gui.texts}")
 
 
@@ -277,12 +277,12 @@ def test_field_tab_has_sections():
     r.enable_field_influence[None] = 0
     gui = FakeGui()
     field_tab.draw(gui, r, _open("field_visualization", "field_influence"))
-    _assert("Show Volumetric" in gui.widget_labels and "Apply to Geometry" in gui.widget_labels,
+    _assert("Show Volumetric" in gui.widget_labels and "Enabled" in gui.widget_labels,
             "field_tab still draws its controls under section()")
     _assert(any("Show Volumetric, currently off" in t for t in gui.texts),
             "Viz Density hints it's a no-op while Show Volumetric is off", f"texts={gui.texts}")
-    _assert(any("Apply to Geometry is on" in t for t in gui.texts),
-            "Influence Strength hints it needs Apply to Geometry", f"texts={gui.texts}")
+    _assert(any("while Geometry Influence is off" in t for t in gui.texts),
+            "Influence Strength hints it needs Geometry Influence on", f"texts={gui.texts}")
 
 
 def main() -> int:

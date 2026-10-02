@@ -19,6 +19,10 @@ P7  Objects Checked: unticking an object sets its check_overhangs and the
     GPU mask; sync_objects_to_gpu() uploads the flags too
 P8  The overlay kernel leaves an unchecked object's pixels alone and tints
     a checked one's
+P9  (part 2) The Render tab's Shortcuts section lists the camera and panel
+    bindings, with Ctrl+click picking only when the scene enables it
+P10 (part 2) Every control label in every tab follows Docs/BRAND.md §4:
+    Title Case (small joining words aside)
 
 Run:
     python Tests/run_tests.py issue98_printability_controls
@@ -39,7 +43,8 @@ import numpy as np
 
 from fluidform.Primitives import Sphere
 from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.controls import render_tab
+from fluidform.controls import (field_tab, lighting_tab, material_tab, object_tab, reference_tab,
+                                render_tab, slicing_tab)
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -86,6 +91,10 @@ class FakeGui:
         return self._overrides.get(label, value)
 
     def slider_float(self, label, value, lo, hi):
+        self.labels.add(label)
+        return self._overrides.get(label, value)
+
+    def color_edit_3(self, label, value):
         self.labels.add(label)
         return self._overrides.get(label, value)
 
@@ -246,6 +255,79 @@ def test_p8_overlay_respects_mask():
     r.sync_overhang_mask()
 
 
+# A second scene with object picking (and so the Material tab) enabled.
+PICK = Scene(name="test_issue98_pick", res=(32, 32), objects=[Sphere(radius=1.0, center=[0.0, 0.0, 0.0])],
+             headless=True, material_selection=True)
+PICK.picked_object, PICK.picked_object_id = PICK.objects[0], 0
+
+
+def test_p9_shortcuts():
+    print("\n[P9 shortcuts]")
+    for scene, picking in ((_reset(), False), (PICK, True)):
+        gui = FakeGui()
+        render_tab.draw(gui, scene, {"shortcuts": True})
+        lines = set(gui.texts)
+        for want in ("Orbit: Drag", "Pan: Shift+drag or middle-drag", "Zoom: Right-drag",
+                     "Reset Camera: R", "Auto-Orbit: O", "Quit: Esc", "Fine Slider: Shift+drag",
+                     "Type a Value: Click the number"):
+            _assert(want in lines, f"lists {want!r} (picking {'on' if picking else 'off'})")
+        _assert(("Select Object: Ctrl+click" in lines) == picking,
+                f"Ctrl+click listed only when picking is on (picking {'on' if picking else 'off'})")
+    gui = FakeGui()
+    render_tab.draw(gui, _reset(), {})
+    _assert(not any(t.startswith("Orbit:") for t in gui.texts), "the section starts collapsed")
+
+
+_SMALL_WORDS = {"a", "an", "and", "as", "at", "by", "for", "in", "of", "on", "or", "the", "to"}
+
+
+def _title_case_violations(label):
+    """Words of `label` that break Title Case. Cycle buttons ("Quality:
+    Direct") are checked on both sides of the colon; a section header's
+    disclosure marker is dropped."""
+    label = label.lstrip("▾▸ ").strip()
+    bad = []
+    for part in label.split(": "):
+        for k, word in enumerate(part.split()):
+            for piece in word.split("-"):
+                head = piece.lstrip("([+-±")[:1]
+                if not head or not head.isalpha():
+                    continue  # numbers, symbols, axis names like "+Y"
+                if head.islower() and not (k > 0 and piece in _SMALL_WORDS):
+                    bad.append(word)
+    return bad
+
+
+def test_p10_label_grammar():
+    print("\n[P10 label grammar]")
+    r = _reset()
+    import numpy as _np
+    r.ref_image_pixels = _np.zeros((8, 8, 3), dtype=_np.float32)
+    r.ref_image_w, r.ref_image_h = 8, 8
+    labels = set()
+    # Every section open, so every control is drawn.
+    everything = {k: True for k in ("render_quality", "oob_visibility", "printability", "overhang_objects",
+                                    "sdf_cache", "camera", "shortcuts", "theme", "key_light", "ambient",
+                                    "hdri", "slice_visuals", "slice_parameters", "field_visualization",
+                                    "field_influence")}
+    try:
+        for tab in (render_tab, lighting_tab, slicing_tab, object_tab, reference_tab, field_tab):
+            gui = FakeGui()
+            tab.draw(gui, r, dict(everything))
+            labels |= gui.labels
+        gui = FakeGui()
+        material_tab.draw(gui, PICK, dict(everything))
+        labels |= gui.labels
+    finally:
+        r.ref_image_pixels = None
+    # Object rows are "[index] name": names are the scene author's.
+    labels = {l for l in labels if not l.removeprefix("Select ").startswith("[")}
+    _assert(len(labels) > 30, "drew the controls of every tab", f"{len(labels)} labels")
+    bad = {l: _title_case_violations(l) for l in sorted(labels)}
+    bad = {l: w for l, w in bad.items() if w}
+    _assert(not bad, "every control label is Title Case", f"{bad}")
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("Issue #98: printability controls")
@@ -258,6 +340,8 @@ if __name__ == "__main__":
     test_p6_ray_traced_mode()
     test_p7_objects_checked()
     test_p8_overlay_respects_mask()
+    test_p9_shortcuts()
+    test_p10_label_grammar()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")
