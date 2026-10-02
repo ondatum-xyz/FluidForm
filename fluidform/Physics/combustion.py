@@ -11,13 +11,14 @@ and chamber pressure, compute:
 
 Propellant library: LOx, LH2, Ethanol, Methane, Kerosene, H2O2, MMH, N2O4
 
-Optional NASA CEA backend (requires rocketcea package):
-    from fluidform.Physics.combustion import CombustionCEA
+Chemical-equilibrium backend (needs Cantera: pip install fluidform[combustion]):
+    from fluidform.Physics.combustion import EquilibriumCombustion
 
 Classes
 -------
-PropellantThermo     — frozen-equilibrium model (no external deps)
-CombustionCEA        — high-fidelity wrapper around NASA CEA via rocketcea
+PropellantThermo        — calibrated frozen-equilibrium model (no external deps)
+EquilibriumCombustion   — Gibbs equilibrium chamber and nozzle expansion on Cantera
+                          (see equilibrium.py); CombustionCEA is its old name
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .gas_models import SPECIES, CaloricallyPerfectGas, R_UNIVERSAL
+from .equilibrium import EquilibriumCombustion
 
 
 # ---------------------------------------------------------------------------
@@ -136,7 +138,7 @@ class PropellantThermo:
     and an oxidiser correction term.
 
     This is a first-principles approximation; for high-fidelity results
-    use the NASA CEA backend (CombustionCEA).
+    use EquilibriumCombustion.
 
     Parameters
     ----------
@@ -373,82 +375,14 @@ class PropellantThermo:
 
 
 # ---------------------------------------------------------------------------
-# Optional NASA CEA backend
+# Equilibrium backend
 # ---------------------------------------------------------------------------
 
-class CombustionCEA:
+class CombustionCEA(EquilibriumCombustion):
     """
-    High-fidelity combustion wrapper using NASA CEA via the rocketcea package.
-
-    Requires: pip install rocketcea
-
-    If rocketcea is not installed, raises ImportError with install instructions.
-
-    Parameters
-    ----------
-    oxidiser : str
-        CEA propellant name (e.g. "LOX", "N2O4").
-    fuel : str
-        CEA propellant name (e.g. "C2H5OH", "CH4", "RP1").
-    of_ratio : float
-        Oxidiser-to-fuel mass ratio.
-    P_chamber_bar : float
-        Chamber pressure in bar (CEA convention).
-
-    Examples
-    --------
-    >>> cea = CombustionCEA("LOX", "C2H5OH", of_ratio=2.4, P_chamber_bar=30.0)
-    >>> print(cea.T_chamber())
-    >>> print(cea.isp_vacuum(expansion_ratio=60.0))
+    The old name of EquilibriumCombustion, which this class once wrapped
+    NASA CEA (through the rocketcea package) to provide. The calculation is
+    now done here, on Cantera, so rocketcea is no longer needed or used; the
+    arguments and methods are unchanged, and CEA-style names such as
+    "LOX", "C2H5OH" and "RP1" are still accepted.
     """
-
-    def __init__(self, oxidiser: str, fuel: str,
-                 of_ratio: float, P_chamber_bar: float):
-        try:
-            from rocketcea.cea_obj import CEA_Obj  # type: ignore
-        except ImportError:
-            raise ImportError(
-                "rocketcea is not installed.  "
-                "Install with: pip install rocketcea\n"
-                "Fall back to PropellantThermo for frozen-equilibrium estimates."
-            )
-        self._cea = CEA_Obj(oxName=oxidiser, fuelName=fuel)
-        self.of_ratio = of_ratio
-        self.Pc_bar = P_chamber_bar
-
-    def T_chamber(self) -> float:
-        """Adiabatic flame temperature from CEA, K."""
-        return self._cea.get_Tcomb(Pc=self.Pc_bar, MR=self.of_ratio)
-
-    def isp_vacuum(self, expansion_ratio: float) -> float:
-        """Vacuum Isp from CEA, s."""
-        return self._cea.get_Isp(Pc=self.Pc_bar, MR=self.of_ratio,
-                                   eps=expansion_ratio)
-
-    def c_star(self) -> float:
-        """Characteristic velocity from CEA, m/s."""
-        return self._cea.get_Cstar(Pc=self.Pc_bar, MR=self.of_ratio) * 0.3048  # ft/s → m/s
-
-    def gamma(self) -> float:
-        """Gamma at throat from CEA."""
-        return self._cea.get_Chamber_MolWt_gamma(Pc=self.Pc_bar, MR=self.of_ratio)[1]
-
-    def of_sweep(self, of_range: tuple, n_points: int = 30,
-                  expansion_ratio: float = 60.0) -> list[dict]:
-        """O/F sweep using CEA for each point."""
-        results = []
-        of_min, of_max = of_range
-        for i in range(n_points):
-            of = of_min + (of_max - of_min) * i / (n_points - 1)
-            self.of_ratio = of
-            results.append({
-                "of": of,
-                "T_c_K": self.T_chamber(),
-                "c_star_m_s": self.c_star(),
-                "isp_s": self.isp_vacuum(expansion_ratio),
-                "gamma": self.gamma(),
-            })
-        return results
-
-    def __repr__(self) -> str:
-        return f"CombustionCEA(O/F={self.of_ratio:.2f}, Pc={self.Pc_bar:.1f} bar)"
