@@ -73,12 +73,8 @@ def draw(gui, renderer, state):
                        if all(abs(abs(c) - abs(v)) < _AXIS_EPS
                               for c, v in zip((nx, ny, nz), a))), None)
         snap = button_row(gui, list(_AXES), cols=3, active=active)
-        flip = gui.button("Flip Normal")
-        if snap is not None or flip:
-            if snap is not None:
-                nx, ny, nz = _AXES[snap]
-            else:
-                nx, ny, nz = -nx, -ny, -nz
+        if snap is not None:
+            nx, ny, nz = _AXES[snap]
             r.slices[idx].data = ti.Vector([nx, ny, nz, pos])
             r._scene_dirty = True
 
