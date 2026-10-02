@@ -8,6 +8,8 @@ topology is visible.
 
 Run:
     python Examples/Features/example_polyhex_meshing.py
+
+Startup: about 100 s on every run — the volume meshing runs before the window opens.
 """
 
 import taichi as ti
@@ -64,22 +66,22 @@ else:
 # 6. Visualization
 bv = BuildVolume(center=[0, 0, 0], size=[40, 40, 40])
 
-scene = Scene(name="PolyHex Volume Visualization",
-              res=(1280, 720),
-              objects=[],
-              build_volume=bv,
-              show_controls=True,
-              theme="Classic")
-
-# Create LineSegments object for high-quality rendering
+# Built before the Scene: grid-backed objects such as LineSegments are
+# collected in Scene.__init__, so appending to scene.objects later fails.
+objects = []
 if n_lines > 0:
     verts = line_vertices.to_numpy()[:n_lines*2]
     indices = np.arange(n_lines * 2).reshape(-1, 2)
-    
+
     # Use a flat orange color for the wireframe
-    mesh_lines = LineSegments(verts, indices, thickness=0.1, color=(0.9, 0.4, 0.1))
-    scene.objects.append(mesh_lines)
-    scene.sync_objects_to_gpu()
+    objects.append(LineSegments(verts, indices, thickness=0.1, color=(0.9, 0.4, 0.1)))
+
+scene = Scene(name="PolyHex Volume Visualization",
+              res=(1280, 720),
+              objects=objects,
+              build_volume=bv,
+              show_controls=True,
+              theme="Classic")
 
 # Boilerplate for the execution loop
 # --- Setup ---
