@@ -231,7 +231,7 @@ def _render_one(name: str, res: tuple[int, int], samples: int, max_seconds: floa
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--res", type=int, nargs=2, default=(2560, 1440), metavar=("W", "H"))
-    parser.add_argument("--samples", type=int, default=128,
+    parser.add_argument("--samples", type=int, default=10*128,
                          help="minimum full-resolution RT samples to accumulate per image (default: 128)")
     parser.add_argument("--max-seconds", type=float, default=2400.0,
                          help="per-image time budget safety cap in seconds (default: 2400)")
