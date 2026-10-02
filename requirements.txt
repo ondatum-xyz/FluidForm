@@ -1,6 +1,7 @@
+# Pinned versions of the tested development environment (Python 3.10).
+# FluidForm itself and its minimum versions: setup.cfg (pip install -e .).
 colorama==0.4.6
 dill==0.4.0
--e git+https://github.com/GibbinsJosh/FluidForm.git@7c39d10e8923fd8207a54c81e3f1955c3f0f608e#egg=fluidform
 ImageIO==2.37.2
 lazy_loader==0.4
 markdown-it-py==4.0.0
