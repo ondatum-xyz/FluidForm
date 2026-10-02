@@ -921,7 +921,7 @@ def build_heat_exchanger_objects(
     cold.material = _glass(**COLD_GLASS)
     # The fluids aren't printed: leave them out of the overhang check
     # (Render tab > Printability), which then shows the housing and wall.
-    hot.check_overhangs = cold.check_overhangs = False
+    hot.printed = cold.printed = False
     housing = HeatExchangerPart(_HOUSING, spec, name="Housing", info={"role": "Housing"})
     housing.material = Material(color=ti.Vector(list(COPPER["color"])), alpha=1.0,
                                 metallic=1.0, roughness=COPPER["roughness"], ior=1.45)

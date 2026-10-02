@@ -123,6 +123,13 @@ _PRIMITIVE_ATTRS: Dict[str, List[str]] = {
 _SKIP_CLASSES = {"MeshObject", "FluidSystem", "PointCloud"}
 
 
+def can_save(obj) -> bool:
+    """Whether save_scene() can write *obj* (a built-in primitive or
+    infill); other objects are skipped with a warning."""
+    cls = obj.__class__.__name__
+    return cls in _PRIMITIVE_ATTRS and cls not in _SKIP_CLASSES
+
+
 def _serialise_obj(obj) -> Optional[Dict[str, Any]]:
     """Serialise a single geometry object to a dict.  Returns None for unsupported types."""
     cls = obj.__class__.__name__
