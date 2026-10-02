@@ -1,0 +1,145 @@
+# FluidForm — Roadmap to Public Release
+
+Where FluidForm stands as a package, and what's left before anyone outside
+this machine can `pip install fluidform` and rely on it. Ordered: each phase
+assumes the ones before it. Sizes are S (an afternoon), M (a few days),
+L (a week or more).
+
+Written 2 October 2026, at version 0.1.0.
+
+---
+
+## Where it stands (0.1.0)
+
+- **Installable from a git tag.** `setup.cfg` declares every runtime
+  dependency with a minimum version, the version lives in one place
+  (`fluidform/__init__.py`), and the wheel holds only the `fluidform` package
+  plus its fonts. Verified by building the wheel, installing it into a clean
+  venv and exporting a watertight STL from outside the repo.
+- **Used by two local projects,** Lander and ColdFlow, both through editable
+  installs that point at this checkout.
+- **Not published anywhere.** There's no licence, no PyPI release, and CI
+  runs 3 of the 61 test files (the pure-Python ones).
+- **Tested on one platform:** macOS on Apple Silicon (Metal), Python 3.10,
+  Taichi 1.7.4.
+
+Install a tagged version from another project:
+
+```bash
+pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.0"
+```
+
+---
+
+## Phase 1 — Decisions only the owner can make (S, blocking)
+
+Nothing below can be published until these are settled.
+
+1. **Licence.** The repo has none, which legally means nobody else may use,
+   copy or modify it. Permissive licences (MIT, BSD-3-Clause, Apache-2.0)
+   are the norm for Python libraries and match the dependencies
+   (Taichi is Apache-2.0; trimesh, scikit-image, rtree and imageio are
+   MIT/BSD). Apache-2.0 adds an explicit patent grant. The bundled IBM Plex
+   fonts are OFL, which already permits redistribution; keep `OFL.txt`
+   beside them. Check `rocketcea`'s licence before advertising the `cea`
+   extra, since it's optional but named in the metadata.
+2. **Reserve the name.** `fluidform` is free on PyPI as of 2 October 2026.
+   Upload a placeholder release (or the first real one) once the licence is
+   in, before someone else takes it.
+3. **The supported API.** `fluidform/api.py` is meant to be the one import
+   surface, but the README Quickstart imports from internal modules
+   (`fluidform.SceneRenderer`, `fluidform.Infills`,
+   `fluidform.Assets.Library`) and `api.py` doesn't re-export `Box`, the
+   infills or the materials library. Decide what's public, then make
+   `api.py` (or `fluidform` itself) export exactly that.
+4. **Module names.** The modules are CamelCase (`SceneRenderer`,
+   `GeometryObject`), where Python convention is lowercase. Renaming is free
+   now and a breaking change after 1.0. If you rename, keep the old names
+   as deprecated aliases for a release or two (Lander and ColdFlow use them).
+
+## Phase 2 — Behave like a library (M)
+
+Things that are fine in an app but surprise someone importing the package.
+
+1. **No `ti.init()` on import.** `SceneRenderer.py` calls
+   `ti.init(arch=ti.gpu, offline_cache=True)` at import time if Taichi isn't
+   initialised. A host application that initialises Taichi later, or wants
+   a different backend, gets ours instead. Move it to first `Scene()`
+   construction, or an explicit `fluidform.init()`, and document it.
+2. **Logging, not print.** There are 153 `print()` calls in the package and
+   no `logging`. Use `logging.getLogger("fluidform")` so hosts can silence
+   or redirect them. Keep the user-facing console messages in examples.
+3. **Errors as exceptions.** Several APIs print an error and return `None`
+   (e.g. `MarchingCubes.export_sdf_to_stl` when there's no surface,
+   `Scene.load_hdri` on a missing file). A library caller can't tell
+   failure from success without checking. Raise documented exceptions, or
+   at least document the `None` returns.
+4. **Document the hard limits** a user can hit: 128 objects per scene
+   (`obj_buffer`), the 16-deep BVH stack, and Taichi's 512 SNode trees per
+   process (about two per `Scene`).
+
+## Phase 3 — CI and a support matrix (M)
+
+1. **Run the CPU suites on GitHub Actions.** 40 of the 61 test files
+   already use `ti.init(arch=ti.cpu)`, so they can run on a hosted Linux
+   runner without a GPU. Some compile slowly (`raytrace_mode` took ~15 min
+   locally under load), so split a fast per-PR job from a nightly full run.
+2. **Python versions.** Taichi 1.7.4 ships wheels for 3.9–3.13; only 3.10 is
+   tested. Add 3.11–3.13 to the matrix and widen the classifiers to match
+   what passes.
+3. **Platforms.** Add Linux and Windows smoke jobs (import, build a scene
+   headless, export an STL). GPU backends (CUDA, Vulkan) can't be tested on
+   hosted runners; say so in the README rather than implying support.
+4. **Minimum versions.** One job installs the lowest versions `setup.cfg`
+   allows, so the lower bounds are tested, not guessed.
+5. **Package check.** Build the sdist and wheel, run `twine check`, install
+   the wheel in a clean venv and import it, on every PR. Check the sdist
+   doesn't pull in `Renders/` or `Examples/` (about 9 MB together).
+
+## Phase 4 — Documentation (M–L)
+
+1. **README for outsiders:** install from PyPI, a GPU/backend note, the
+   Quickstart rewritten against the public API from Phase 1, and links to
+   the docs.
+2. **API reference** generated from docstrings (Sphinx or MkDocs with
+   mkdocstrings), published to GitHub Pages or Read the Docs. The `wiki/`
+   and `Docs/` folders hold material to fold in.
+3. **Examples gallery:** the `Examples/` scripts with their renders.
+4. **Project files:** `LICENSE`, `CONTRIBUTING.md`, a code of conduct,
+   issue and PR templates, and the changelog moved to the repo root (or
+   linked from the README) in a Keep a Changelog style keyed by version.
+
+## Phase 5 — Release mechanics (S)
+
+1. **Versioning:** semantic versioning; 0.x while the API can still change.
+   Bump `fluidform/__init__.py`, add a changelog section, tag `vX.Y.Z`.
+2. **Publish from CI** with PyPI trusted publishing: a workflow that runs
+   on a version tag, builds, uploads to TestPyPI, then PyPI, and creates a
+   GitHub Release from the changelog section. No API tokens on a laptop.
+3. **Dry run** on TestPyPI first: install from it into a clean venv on
+   macOS, Linux and Windows.
+
+## Phase 6 — Public release
+
+1. **0.2.0 on PyPI (alpha):** Phases 1–5 done. Announce as alpha: API may
+   change between minor versions.
+2. **1.0.0:** once the public API has held through a few releases with
+   outside users, freeze it; breaking changes after that need a major
+   version and a deprecation period.
+
+---
+
+## Risks
+
+- **Taichi's pace.** The last Taichi release is 1.7.4 (31 July 2025), over a
+  year ago. FluidForm is built on it end to end, and the controls panel
+  also uses Taichi internals (`fluidform/controls/canvas.py` presents
+  through the canvas's internal `set_image` path), which is why
+  `setup.cfg` caps it below 1.8. If Taichi stalls for good, new Python
+  versions and GPUs will eventually stop working. Worth watching, and worth
+  keeping the internal-API use confined to that one module.
+- **GPU-only behaviour can't be tested in CI.** Rendering and RT paths are
+  covered locally on Metal only. Outside reports from CUDA and Vulkan users
+  will be the first real coverage there.
+- **Compile times.** First runs JIT-compile large kernels (tens of seconds
+  for Ray Traced). New users will notice; document it and the offline cache.
