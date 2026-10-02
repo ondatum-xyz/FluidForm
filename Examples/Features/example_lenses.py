@@ -19,6 +19,8 @@ per lens type.
 
 Run:
     python Examples/Features/example_lenses.py
+
+Startup: about 6 s on a cold kernel cache, about 1 s once cached.
 """
 
 import taichi as ti

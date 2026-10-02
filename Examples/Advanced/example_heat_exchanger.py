@@ -70,8 +70,8 @@ one-boolean-op-per-object CSG slot at all.
 Run:
     python Examples/Advanced/example_heat_exchanger.py
 
-Startup: ~1-2 min cold compile (the custom core/wall/housing SDFs are
-inlined into every march kernel); a few seconds warm.
+Startup: about 10 s on a cold kernel cache, about 1 s once cached; Ray
+Trace mode compiles separately on first toggle.
 
 `main.py` at the repo root is a shim that re-exports this module, so
 `import main` / `from main import build_heat_exchanger_scene` keep working.

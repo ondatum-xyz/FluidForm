@@ -15,6 +15,8 @@ Highlights:
 
 Run:
     python Examples/Features/example_procedural_tree.py
+
+Startup: about 25 s on a cold kernel cache, about 5 s once cached.
 """
 
 import sys
