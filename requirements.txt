@@ -1,5 +1,6 @@
 # Pinned versions of the tested development environment (Python 3.10).
 # FluidForm itself and its minimum versions: setup.cfg (pip install -e .).
+cantera==3.2.0
 colorama==0.4.6
 dill==0.4.0
 ImageIO==2.37.2
