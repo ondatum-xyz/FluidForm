@@ -4,6 +4,37 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## Unreleased (rocketcea replaced by Cantera)
+
+- **`rocketcea` is no longer used or needed.** `CombustionCEA` called NASA CEA
+  through it; the same calculation now lives in
+  `fluidform/Physics/equilibrium.py` as `EquilibriumCombustion`, on
+  [Cantera](https://cantera.org/) (`pip install fluidform[combustion]`, which
+  replaces the `cea` extra). Gibbs-energy equilibrium at the chamber, then an
+  isentropic expansion through the throat to a given area ratio, with the
+  composition either re-equilibrating (default) or frozen (`frozen=True`).
+  Methods: `T_chamber`, `c_star`, `isp_vacuum`, `isp_sea_level`, `gamma`,
+  `molecular_weight`, `composition`, `expand` (throat, exit and Cf too) and
+  `of_sweep`. `EquilibriumCombustion.from_pair("LOx_Ethanol", of, Pc_Pa)`
+  builds one from a `PROPELLANT_PAIRS` key.
+- `CombustionCEA` stays as an alias with the same arguments, now with no
+  rocketcea behind it; CEA-style names ("LOX", "C2H5OH", "RP-1") still work.
+- Cantera's database holds gas species only, so the liquid propellants'
+  enthalpies are tabulated in `equilibrium.REACTANTS` (LOX, LH2, methane,
+  ethanol, RP-1, N2O4, MMH, N2O, 90 % H2O2), from NIST/CEA values.
+- Importing `fluidform.Physics` still needs neither Cantera nor anything
+  else beyond numpy and scipy; the model says how to install Cantera if it's
+  missing. New suite: `equilibrium_combustion`.
+- **Not changed:** `PropellantThermo` and its calibration table. At each
+  pair's reference O/F, 30 bar and area ratio 60, the equilibrium model gives
+  a c* 7-17 % higher, a vacuum Isp from 1 % lower (N2O/ethanol) to 16 %
+  higher (LOX/methane), and flame temperatures 22-263 K from the table's
+  `T_c_ref` (all but LOX/ethanol lower). LOX/ethanol: 1640 vs 1532 m/s and
+  340 vs 321 s. Recalibrating it, which moves the
+  `optimization` results, is a separate decision.
+
+---
+
 ## 0.1.0 (2 October 2026, first tagged version)
 
 The first version other projects can install from a tag:

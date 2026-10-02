@@ -41,8 +41,7 @@ Nothing below can be published until these are settled.
    (Taichi is Apache-2.0; trimesh, scikit-image, rtree and imageio are
    MIT/BSD). Apache-2.0 adds an explicit patent grant. The bundled IBM Plex
    fonts are OFL, which already permits redistribution; keep `OFL.txt`
-   beside them. Check `rocketcea`'s licence before advertising the `cea`
-   extra, since it's optional but named in the metadata.
+   beside them. The optional `combustion` extra pulls in Cantera (BSD-3-Clause).
 2. **Reserve the name.** `fluidform` is free on PyPI as of 2 October 2026.
    Upload a placeholder release (or the first real one) once the licence is
    in, before someone else takes it.
