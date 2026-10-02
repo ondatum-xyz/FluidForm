@@ -31,6 +31,11 @@ H10 Every part's SDF is continuous across the x = 0 plane, between the
     two cold ports' frames
 H11 Round the top of each plenum, the cold header's ceiling (the housing,
     with no gyroid wall under it) is steep enough to print unsupported
+H12 The housing prints as it stands: layer by layer, every solid voxel
+    lies within the self-supporting angle of solid in the layer below
+    (the cavity counted as solid: its ceilings are the core's job). This
+    catches overhanging edges and islands as well as faces, like the flat
+    edge each hot nut's outer face used to hang off the rib's sides
 
 Run:
     python Tests/run_tests.py heat_exchanger
@@ -296,6 +301,60 @@ def test_h11_header_self_supporting():
                 f"{frac * 100:.1f}% of {len(p0)} surface samples overhang past 45°")
 
 
+@ti.func
+def _cavity(q):
+    """The housing's cavity (core, both ports' bores), as in its SDF."""
+    H = HOUSING
+    return hx._smooth_min(
+        hx._smooth_min(H._envelope(q), H._cold_port(q, H.cold_r, 0.0, H.boss_end + 1.0), H.cold_blend),
+        H._hot_bore(q, H.hot_r, H.hot_roof, 0.0, H.collar_end + 1.0), H.hot_blend)
+
+
+@ti.kernel
+def _occupancy(nx: int, ny: int, nz: int, x0: float, y0: float, z0: float, h: float,
+               out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
+    # Local-frame voxel centres: 1 housing, 2 cavity, 0 air.
+    for i, j, k in ti.ndrange(nx, ny, nz):
+        q = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h])
+        v = ti.u8(0)
+        if HOUSING.SDF(q + HOUSING.center) < 0.0:
+            v = ti.u8(1)
+        elif _cavity(q) < 0.0:
+            v = ti.u8(2)
+        out[i, j, k] = v
+
+
+def test_h12_prints_as_it_stands():
+    try:
+        from scipy import ndimage
+    except ImportError:
+        print("  SKIP  layer printability (scipy not installed)")
+        return
+    # Layers h apart, each checked against the layer k below: a voxel is
+    # supported if it's within k*h / tan(45°) of solid there, plus a
+    # voxel's slack for sampling. Checking k layers down, not one, keeps the
+    # allowance above a voxel, so faces right at the angle don't alias. The
+    # grid starts a fraction of a voxel under the bed, so no layer of
+    # centres sits on the bed or flange-top planes.
+    h, k = 0.4, 4
+    lo = np.array(HOUSING.bounds_min) - np.array([0.0, P.y0, 0.0]) - 1.0
+    hi = np.array(HOUSING.bounds_max) - np.array([0.0, P.y0, 0.0]) + 1.0
+    lo[1] = P.base_top - P.flange_t - 0.27 * h
+    n = np.ceil((hi - lo) / h).astype(int)
+    g = np.zeros(n, np.uint8)
+    _occupancy(int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, g)
+    allow = k * h / math.tan(math.radians(45.0)) + 0.75 * h
+    bad = []
+    for j in range(k, n[1]):
+        cur = g[:, j, :] == 1
+        if cur.any():
+            dist = ndimage.distance_transform_edt(g[:, j - k, :] == 0) * h
+            for i, kk in zip(*np.nonzero(cur & (dist > allow))):
+                bad.append((lo[0] + (i + 0.5) * h, lo[1] + (j + 0.5) * h, lo[2] + (kk + 0.5) * h))
+    _assert(not bad, "housing: every layer supported within 45° of the one below",
+            f"{len(bad)} unsupported voxels, e.g. local {np.round(bad[:3], 1).tolist()}")
+
+
 def test_h9_circuits_connected():
     try:
         from scipy import ndimage
@@ -347,6 +406,7 @@ if __name__ == "__main__":
     test_h9_circuits_connected()
     test_h10_continuous_across_mirror_plane()
     test_h11_header_self_supporting()
+    test_h12_prints_as_it_stands()
 
     print()
     if _failures:
