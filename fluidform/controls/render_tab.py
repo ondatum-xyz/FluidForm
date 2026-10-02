@@ -69,6 +69,23 @@ def draw(gui, renderer, state):
         if gui.button("Reset Camera"):
             cam.reset_camera()
 
+    if section(gui, state, "shortcuts", "Shortcuts", default_open=False):
+        # Camera.update() and the panel's own input handling (controls/window.py,
+        # panel.py): keep this list in step with them.
+        readout(gui, "Orbit: Drag")
+        readout(gui, "Pan: Shift+drag or middle-drag")
+        readout(gui, "Zoom: Right-drag")
+        readout(gui, "Reset Camera: R")
+        readout(gui, "Auto-Orbit: O")
+        if getattr(r, "material_selection", False):
+            readout(gui, "Select Object: Ctrl+click")
+        readout(gui, "Quit: Esc")
+        hint(gui, "In this panel")
+        readout(gui, "Fine Slider: Shift+drag")
+        readout(gui, "Nudge Slider: Hover, then ← →")
+        readout(gui, "Type a Value: Click the number")
+        readout(gui, "Scroll Panel: ↑ ↓")
+
 
 def _printability(gui, r, state):
     """Overhang analysis: the build-direction overlay and its settings.
@@ -114,8 +131,8 @@ def _printability(gui, r, state):
         bv.build_direction = ti.Vector(list(_AXES[picked][1]))
 
     legend(gui, [("Faces up or sideways", _OK),
-                 ("Faces down, still prints (yellower near the limit)", _NEAR),
-                 ("Overhang, needs support (redder when flatter)", _OVER)])
+                 ("Faces down but prints, yellower near the limit", _NEAR),
+                 ("Overhang that needs support, redder when flatter", _OVER)])
 
     checked = [bool(getattr(o, "check_overhangs", True)) for o in r.objects]
     if r.objects and section(gui, state, "overhang_objects", "Objects Checked", default_open=False,
