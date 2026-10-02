@@ -18,7 +18,7 @@ the image of the red sphere inverts / shifts / smears characteristically
 per lens type.
 
 Run:
-    python Examples/Advanced/example_lenses.py
+    python Examples/Features/example_lenses.py
 """
 
 import taichi as ti

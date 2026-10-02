@@ -7,7 +7,7 @@ as poly cells, and the result is rendered as a wireframe so the cell
 topology is visible.
 
 Run:
-    python Examples/Advanced/example_polyhex_meshing.py
+    python Examples/Features/example_polyhex_meshing.py
 """
 
 import taichi as ti

@@ -1,3 +1,21 @@
+"""
+Reference Geometry
+==================
+Construction aids that render alongside real geometry but are not part of
+the printed part: Gizmo axis triads, RefPlane datum planes clipped to the
+build chamber, and RefLine dimension/construction lines.
+
+Key parameters:
+  Gizmo     size / thickness — triad arm length and stroke width
+  RefPlane  normal, clip_center / clip_size — plane is trimmed to the chamber
+  RefLine   start / end / thickness
+
+Run:
+    python Examples/Basic/example_references.py
+
+Startup: seconds — no lattices or baked grids.
+"""
+
 import taichi as ti
 
 from fluidform.SceneRenderer import Scene, BuildVolume

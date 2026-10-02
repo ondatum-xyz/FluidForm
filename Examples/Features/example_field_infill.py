@@ -11,7 +11,7 @@ Practical use: reinforce 3D-printed parts only where stress concentrators or
 attachment points demand it, with smooth transitions to open lattice regions.
 
 Run:
-    python Examples/Advanced/example_field_infill.py
+    python Examples/Features/example_field_infill.py
 """
 
 import taichi as ti

@@ -14,7 +14,7 @@ Highlights:
   - Demonstrates the scalability of implicit geometry vs polygon meshes
 
 Run:
-    python Examples/Advanced/example_procedural_tree.py
+    python Examples/Features/example_procedural_tree.py
 """
 
 import sys
