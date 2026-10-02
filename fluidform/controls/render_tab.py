@@ -134,6 +134,23 @@ def _printability(gui, r, state):
                  ("Faces down but prints, yellower near the limit", _NEAR),
                  ("Overhang that needs support, redder when flatter", _OVER)])
 
+    if gui.button("Analyse"):
+        _analyse(r)
+    report = getattr(r, "printability_report", None)
+    if report is not None:
+        if report.n_surface_voxels == 0:
+            hint(gui, "Nothing to analyse: no checked object in the build volume", caution=True)
+        else:
+            frac = report.overhang_fraction
+            readout(gui, f"Needs Support: {frac * 100:.1f}% of surface" if frac > 0 else "Needs Support: None")
+            if frac > 0:
+                readout(gui, f"Worst Overhang: {report.max_overhang_angle_deg:.0f}° past the limit")
+            readout(gui, f"Part Height: {report.build_height:.1f} mm")
+            if r._printability_key != _analysis_key(r):
+                hint(gui, "Settings have changed since this analysis", caution=True)
+            hint(gui, "Approximate: sampled on a 64³ grid across the build volume."
+                      " Faces resting on the bed don't count")
+
     checked = [bool(getattr(o, "check_overhangs", True)) for o in r.objects]
     if r.objects and section(gui, state, "overhang_objects", "Objects Checked", default_open=False,
                              level=1, summary=f"{sum(checked)} of {len(checked)}"):
@@ -147,3 +164,24 @@ def _printability(gui, r, state):
                 changed = True
         if changed:
             r.sync_overhang_mask()
+
+
+def _analysis_key(r):
+    """What a printability analysis depends on, to tell when it's stale."""
+    bv = r.build_volume
+    d = bv.build_direction
+    return (round(float(bv.self_supporting_angle_deg), 3), (float(d[0]), float(d[1]), float(d[2])),
+            tuple((bool(getattr(o, "check_overhangs", True)), bool(getattr(o, "enabled", True)))
+                  for o in r.objects))
+
+
+def _analyse(r):
+    """Run PrintabilityAnalyser over the checked objects and keep its report
+    on the scene. The analyser (its grids are Taichi fields) is made once
+    per build volume and reused."""
+    from ..Printability import PrintabilityAnalyser
+    analyser = getattr(r, "_printability_analyser", None)
+    if analyser is None or analyser._bv is not r.build_volume:
+        analyser = r._printability_analyser = PrintabilityAnalyser(r)
+    r.printability_report = analyser.analyse(checked_only=True)
+    r._printability_key = _analysis_key(r)
