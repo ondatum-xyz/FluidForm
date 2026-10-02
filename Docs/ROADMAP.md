@@ -8,6 +8,77 @@ Effort annotations: S = hours, M = days, L = week+.
 
 ---
 
+## Structural Optimisation — a new `fluidform/Physics/` (L)
+
+Tracked in GitHub issue #114.
+
+The old `fluidform/Physics/` was rocket-propulsion analysis that nothing in
+the library used, and was removed in October 2026. Physics comes back with
+a different job: making the parts FluidForm builds stronger and lighter. The
+pieces it builds on already exist:
+
+- `SceneVoxelizer` (`Voxelizer.py`) turns a scene into a solid voxel grid on
+  the GPU, the natural mesh for a voxel finite-element solve.
+- TPMS infills take a spatially varying thickness through
+  `set_field_driven()`, fed by a grid field (`Field.py`); a stress field can
+  drive it the same way a point-cloud density does today.
+- `Printability` already measures overhangs, so manufacturability can be a
+  constraint, and the Build tab is where the controls would live.
+
+### S1 — Materials and load cases (M)
+
+- Mechanical properties beside the visual `Material`: Young's modulus,
+  Poisson's ratio, yield strength, density. A small library of print
+  materials (PLA, PETG, nylon, AlSi10Mg, Ti-6Al-4V, 316L).
+- Load cases defined with SDF regions, the same way geometry is: fixed
+  supports, point and distributed forces, pressure on a surface, gravity.
+
+### S2 — Voxel linear-elastic FEA on the GPU (L)
+
+- 8-node hexahedral elements on the voxel grid, one per solid voxel, all
+  sharing one element stiffness matrix (the grid is regular), solved
+  matrix-free with preconditioned conjugate gradients in Taichi: the global
+  stiffness matrix is never assembled.
+- Outputs: displacement, von Mises stress, strain energy (compliance),
+  safety factor against yield.
+- Grids are `ti.ndarray`, not fields (each field is a new SNode tree, 512 per
+  process; see the MarchingCubes exporters).
+- Resolution has to resolve the thinnest wall in a cell or two, which
+  TPMS lattices make demanding: plan on homogenised lattice properties (S4)
+  rather than resolving every strut.
+
+### S3 — Validation (M)
+
+Run on the CPU backend so CI can cover small cases: a cantilever against
+Euler-Bernoulli tip deflection, a plate with a hole against the stress
+concentration factor (about 3), a pressurised thick cylinder against Lamé,
+and convergence with grid resolution.
+
+### S4 — Stress-graded lattices (M)
+
+- Effective lattice stiffness from relative density (Gibson-Ashby scaling,
+  E* ≈ C·Es·ρⁿ, with C and n fitted per TPMS type from S2 runs on unit
+  cells), so a lattice region solves as a continuum.
+- Iterate: analyse → set each region's infill thickness from its stress →
+  re-analyse, until the target safety factor holds with the least material.
+  The result is the graded infill field, rendered and exported like any
+  other.
+
+### S5 — Topology optimisation (L)
+
+SIMP density optimisation on the voxel grid (minimise compliance for a
+mass budget), with an overhang constraint from `Printability`; the density
+field becomes an SDF (level set, baked like the existing SDF cache) so the
+optimised part renders, combines with CSG and exports to STL.
+
+### S6 — In the panel (M)
+
+A stress overlay in the viewport (like the overhang overlay), and a Build
+tab section to run an analysis and show peak stress, safety factor and
+deflection. Load-case editing stays in code at first.
+
+---
+
 ## Issue #28 — GridLattice crashes on explicit `lattice_type` kwarg (S) [x]
 
 `GridLattice(..., lattice_type='skeletal')` crashed:

@@ -15,7 +15,6 @@ The library is structured in four layers:
 ├─────────────────────────────────────────────────────┤
 │  Geometry Objects  (Primitives, Infills, MeshObject,│
 │                     GeometryObject, References)     │
-│  Physics Layer     (fluidform/Physics/)             │
 │  Fluid Simulation  (FluidSystem.py)                 │
 │  Voxelizer         (Voxelizer.py)                   │
 ├─────────────────────────────────────────────────────┤
@@ -335,20 +334,14 @@ FLIP/PIC-inspired particle fluid simulation on the GPU. Rendered as billboard pa
 
 ---
 
-## Physics Layer (`fluidform/Physics/`)
+## Physics (planned: structural optimisation)
 
-A standalone compressible-flow / thermodynamics library. No Taichi dependency — pure Python/NumPy. Designed to drive geometry parameters from first principles.
-
-| Module | Provides |
-|--------|---------|
-| `gas_models.py` | `CaloricallyPerfectGas`, `VanDerWaals`, `PengRobinson` EOS; species database |
-| `isentropic_flow.py` | Mach ratios, A/A*, CF, Isp, Vandenkerckhove Γ |
-| `shock_models.py` | Normal shock, oblique shock (θ-β-M), Prandtl-Meyer expansion |
-| `heat_transfer.py` | Bartz hot-gas correlation, Dittus-Boelter coolant h, 1D wall resistance |
-| `pipe_hydraulics.py` | Darcy-Weisbach, Moody chart, choked/unchoked orifice, showerhead injector |
-| `combustion.py` | Frozen-equilibrium adiabatic T, O/F sweep, `CombustionCEA` NASA-CEA wrapper |
-| `nozzle_design.py` | Rao 80% parabolic bell, conical, convergent-arc; outputs `[(r, z)]` profile |
-| `optimization.py` | Multi-variable constrained optimiser for cooling channel trade-off |
+The rocket-engine physics package that lived in `fluidform/Physics/` (gas
+models, nozzle flow, combustion, heat transfer, pipe hydraulics, an engine
+optimiser) was removed in October 2026: nothing in the library used it, and
+propulsion analysis belongs in the projects that need it. A new
+`fluidform/Physics/` is planned for **structural optimisation** of the
+geometry FluidForm builds; see `ROADMAP.md` → *Structural Optimisation*.
 
 ---
 
@@ -423,11 +416,6 @@ scene.show()                         # 6. Taichi window blits pixels[] to screen
 2. Assign a new `render_mode` integer constant.
 3. Add the dispatch branch in `render()`.
 4. Add a control in the relevant `fluidform/controls/*_tab.py`.
-
-### Add a new physics module
-
-1. Create `fluidform/Physics/<module>.py` — pure Python, no Taichi dependency.
-2. Import in the relevant example script and use outputs to parameterise geometry.
 
 ---
 
@@ -605,7 +593,7 @@ future need.
 
 - Taichi as the GPU runtime. No move to CUDA/Vulkan directly.
 - Standard vs Ray Trace mode selection. Both consume the voxel field.
-- Python-side Physics module, Scene API, example scripts.
+- Scene API, example scripts.
 - TPMS infills **by default** — `bakeable=False` keeps analytic fidelity.
 - Material editor, undo stack, scene I/O — all untouched.
 

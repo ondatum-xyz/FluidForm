@@ -133,21 +133,16 @@ in the "Reference" controls tab — useful for tracing profiles or matching
 materials against a source image while modelling.
 
 ### `Advanced/advanced_rocket_engine.py`
-**1 kN LOx/Ethanol Rocket Engine** — capstone example for the
-`fluidform.Physics` stack. Runs a full first-principles design (combustion,
-Rao bell nozzle sizing, Bartz wall heat flux, coaxial swirl injector sizing,
-feed line pressure drop), prints a design summary, then builds the geometry:
-a `RevolutionSolid` nozzle wall (built as a single closed profile — outer
-contour + reversed inner contour — rather than a CSG subtraction, since
-`RevolutionSolid` only gets one CSG slot), a tube-wall regenerative cooling
-jacket (round `Spline` tubes following the nozzle's own tapering exterior
-contour), and a central coaxial swirl injector element (oxidiser post +
-swirl chamber + tangential ports, fuel annulus via `Pipe` + its own
-tangential ports) — all shown with a quarter-section cutaway. The
-design/geometry logic lives in `build_engine()` so it's reused headlessly by
-`Renders/generate_rocket_engine_render.py`, which renders it on the
-raster/deferred tier (not Ray Trace mode — this scene is all opaque metal,
-so there's no glass to justify RT's much slower multi-bounce path tracer).
+**Rocket Engine Cutaway** — a small liquid rocket engine built entirely from
+SDF primitives, shown with a quarter-section cutaway. A copper chamber and
+bell nozzle (a `RevolutionSolid` from a closed 2D profile: outer contour plus
+reversed inner contour, so the hollow wall costs no CSG operation), a
+tube-wall cooling jacket of `Spline` tubes following the nozzle's tapering
+exterior, and a coaxial swirl injector (`Pipe` annulus, quaternion-oriented
+tangential ports). Self-contained: the dimensions are fixed and plausible,
+not computed, since the point is the geometry. `build_engine()` is reused
+headlessly by `Renders/generate_rocket_engine_render.py`, which renders on
+the raster tier (the scene is all opaque metal, so Ray Traced adds nothing).
 
 ---
 

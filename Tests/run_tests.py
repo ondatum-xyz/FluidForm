@@ -61,18 +61,6 @@ SUITES: list[dict] = [
         "timeout": 10,
     },
     {
-        "name":    "physics",
-        "file":    "test_physics.py",
-        "desc":    "Pure-Python Physics module tests: isentropic flow, shock, gas models, pipe hydraulics, nozzle, Bartz",
-        "timeout": 15,
-    },
-    {
-        "name":    "equilibrium_combustion",
-        "file":    "test_equilibrium_combustion.py",
-        "desc":    "Physics.equilibrium on Cantera (replaces rocketcea): LOX/ethanol vs recorded CEA, sonic frozen throat, equilibrium vs frozen, O/F sweep, refusals, CombustionCEA alias; skipped without Cantera",
-        "timeout": 120,
-    },
-    {
         "name":    "sdf_primitives",
         "file":    "test_sdf_primitives.py",
         "desc":    "Pure-Python SDF sign/distance correctness for all primitive types",
