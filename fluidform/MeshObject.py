@@ -1,3 +1,4 @@
+import math
 import taichi as ti
 import numpy as np
 import trimesh
@@ -108,7 +109,7 @@ def _closest_point_on_triangle(p, a, b, c):
 
 @ti.data_oriented
 class MeshObject(GeometryObject):
-    def __init__(self, mesh_path, grid_res=64, **kwargs):
+    def __init__(self, mesh_path, grid_res=64, up_axis='y', place_on_floor=False, **kwargs):
         material = kwargs.pop('material', None)
         super().__init__(**kwargs)
         # MeshObject owns its own voxel grid and bypasses evaluate_primitive
@@ -129,7 +130,23 @@ class MeshObject(GeometryObject):
         self.mesh = trimesh.load(mesh_path)
         if isinstance(self.mesh, trimesh.Scene):
             self.mesh = trimesh.util.concatenate(self.mesh.dump())
-            
+
+        # Optional re-orientation / placement, applied to the triangles before
+        # voxelisation so the SDF grid is baked in the final pose.
+        #   up_axis='z'        — the file is Z-up (common for CAD / scans);
+        #                        rotate it so its +Z becomes the scene's +Y.
+        #   place_on_floor=True — centre the mesh on X/Z about the origin and
+        #                        rest its lowest point on y = 0 (the build plate).
+        if up_axis.lower() == 'z':
+            self.mesh.apply_transform(trimesh.transformations.rotation_matrix(
+                -math.pi / 2.0, [1.0, 0.0, 0.0]))
+        elif up_axis.lower() != 'y':
+            raise ValueError(f"up_axis must be 'y' or 'z', got {up_axis!r}")
+        if place_on_floor:
+            lo, hi = self.mesh.bounds
+            self.mesh.apply_translation([-(lo[0] + hi[0]) * 0.5, -lo[1],
+                                         -(lo[2] + hi[2]) * 0.5])
+
         self.bounds_min = ti.Vector(list(self.mesh.bounds[0]))
         self.bounds_max = ti.Vector(list(self.mesh.bounds[1]))
         
