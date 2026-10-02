@@ -8,7 +8,7 @@ python Tests/run_tests.py
 
 # Run a specific suite (partial name match)
 python Tests/run_tests.py undo_stack
-python Tests/run_tests.py physics
+python Tests/run_tests.py pipe_network
 
 # List all registered suites
 python Tests/run_tests.py --list
@@ -53,7 +53,6 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 | `undo_stack` | `test_undo_stack.py` | UndoStack: push/eviction/undo/redo/can_undo/can_redo border cases | No |
 | `scene_undo` | `test_scene_undo.py` | Undo/redo: geometry, CSG state (BUG-01 regression), material, RT reset, pixel diff | CPU |
 | `scene_io` | `test_scene_io.py` | SceneIO round-trip: primitive attrs, CSG, all 8 material fields, skip classes (warn), build volume, camera, lights, unknown-class graceful skip, JSON validity | CPU |
-| `physics` | `test_physics.py` | Analytic formula correctness: isentropic flow, normal shock, Prandtl-Meyer, gas models, pipe friction, orifice, nozzle contour, Bartz | No |
 | `export` | `test_export.py` | MarchingCubes/Voxelizer: watertight STL, volume accuracy, multi-material STL, slice PNGs, to_numpy_rgba shape/dtype | CPU |
 | `pipe_network` | `test_pipe_network.py` | PipeNetworkBuilder: segment geometry (height/center/orientation), joint placement, `_direction_to_quat`, error paths | No |
 
@@ -77,10 +76,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: "3.10" }
-      - run: pip install taichi numpy scipy trimesh
+      - run: pip install numpy
       - run: |
           python Tests/test_undo_stack.py
-          python Tests/test_physics.py
+          python Tests/test_pipe_network.py
 ```
 
 GPU-dependent suites (everything else) remain local-only given the hardware requirement and 60â€“120 s JIT compile times.
