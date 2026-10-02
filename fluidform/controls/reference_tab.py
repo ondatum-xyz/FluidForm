@@ -17,9 +17,9 @@ def draw(gui, renderer, state):
 
     readout(gui, f"{r.ref_image_w}x{r.ref_image_h} image")
 
-    r.show_ref_image = gui.checkbox("Show overlay", r.show_ref_image)
+    r.show_ref_image = gui.checkbox("Show Overlay", r.show_ref_image)
     if not r.show_ref_image:
-        hint(gui, "Show overlay is off — Scale/Opacity/Pan below have no effect", caution=True)
+        hint(gui, "Show Overlay is off — Scale/Opacity/Pan below have no effect", caution=True)
 
     new_scale = slider(gui, "Scale", r.ref_image_scale, 0.2, 3.0, unit="×")
     if not f32_eq(new_scale, r.ref_image_scale):
@@ -35,10 +35,10 @@ def draw(gui, renderer, state):
     if not f32_eq(new_off_x, off_x) or not f32_eq(new_off_y, off_y):
         r.ref_image_offset = [new_off_x, new_off_y]
 
-    if gui.button("Reset placement"):
+    if gui.button("Reset Placement"):
         r.ref_image_scale = 1.0
         r.ref_image_offset = [0.0, 0.0]
 
     gui.text("Discards the loaded reference image", color=DANGER)
-    if gui.button("Clear image"):
+    if gui.button("Clear Image"):
         r.clear_reference_image()

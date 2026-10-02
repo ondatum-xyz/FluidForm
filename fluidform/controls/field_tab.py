@@ -21,7 +21,7 @@ def draw(gui, renderer, state):
 
     if section(gui, state, "field_influence", "Geometry Influence"):
         active = bool(r.enable_field_influence[None])
-        new_active = gui.checkbox("Apply to Geometry", active)
+        new_active = gui.checkbox("Enabled", active)
         if new_active != active:
             r.enable_field_influence[None] = 1 if new_active else 0
 
@@ -30,4 +30,4 @@ def draw(gui, renderer, state):
         if new_strength != strength:
             r.field_influence_strength[None] = new_strength
         if not new_active:
-            hint(gui, "Strength only applies when Apply to Geometry is on", caution=True)
+            hint(gui, "Strength has no effect while Geometry Influence is off", caution=True)
