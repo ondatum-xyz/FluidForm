@@ -117,6 +117,22 @@ def test_slicing_tab_state_button_marks_dirty():
     _assert(r.slices[0].state == 1, "slice state actually advanced", f"got {r.slices[0].state}")
 
 
+def test_slicing_tab_snap_axis():
+    print("\n[test_slicing_tab_snap_axis]")
+    for label, want in (("X", (1, 0, 0)), ("Y", (0, 1, 0)), ("Z", (0, 0, 1))):
+        r = _make_scene()
+        r.slices[0].data = ti.Vector([0.6, 0.0, -0.8, 3.0])
+        r._scene_dirty = False
+        gui = FakeGui()
+        gui.press(label)
+        slicing_tab.draw(gui, r, {"slice_parameters": True})
+        d = r.slices[0].data
+        _assert(tuple(round(float(c), 6) for c in (d.x, d.y, d.z)) == want,
+                f"snap {label} sets exact axis normal", f"got {d}")
+        _assert(abs(float(d.w) - 3.0) < 1e-6, f"snap {label} keeps position")
+        _assert(r._scene_dirty, f"snap {label} marks dirty")
+
+
 def test_slicing_tab_position_change_marks_dirty():
     print("\n[test_slicing_tab_position_change_marks_dirty]")
     r = _make_scene()
@@ -174,6 +190,7 @@ def main() -> int:
     test_slicing_tab_idle_frame_does_not_mark_dirty()
     test_slicing_tab_state_button_marks_dirty()
     test_slicing_tab_position_change_marks_dirty()
+    test_slicing_tab_snap_axis()
     test_slicing_tab_visuals_change_marks_dirty()
     test_render_tab_sdf_cache_toggle_marks_dirty()
     test_render_tab_idle_frame_does_not_mark_dirty()
