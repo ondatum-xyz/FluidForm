@@ -7,3 +7,5 @@ shader_cache
 
 test_outputs/
 __pycache__/
+# Files written by the controls panel (Build tab > Export)
+exports/

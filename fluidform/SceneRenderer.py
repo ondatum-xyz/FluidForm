@@ -1,3 +1,5 @@
+import contextlib
+
 import taichi as ti
 import numpy as np
 import time as _time
@@ -1088,10 +1090,10 @@ class Scene:
         # --- OPTIMIZATION: G-Buffers for Deferred Shading ---
         self.vis_id = ti.field(dtype=ti.i32, shape=res)
         self.vis_depth = ti.field(dtype=ti.f32, shape=res)
-        # Overhang overlay: 1 for objects left out of the check (an object's
-        # `check_overhangs = False`, e.g. a fluid that isn't printed),
-        # indexed like vis_id. Zero-initialised, so every object is checked
-        # until sync_objects_to_gpu() uploads the flags.
+        # Overhang overlay: 1 for objects that aren't part of the print (an
+        # object's `printed = False`, e.g. a fluid), indexed like vis_id.
+        # Zero-initialised, so every object is checked until
+        # sync_objects_to_gpu() uploads the flags.
         self.overhang_skip = ti.field(dtype=ti.i32, shape=self.max_objects)
 
         # --- Auto-relaxed sphere tracing (issue #67) ---
@@ -2519,13 +2521,34 @@ class Scene:
         self._prepare_point_clouds()
 
     def sync_overhang_mask(self):
-        """Upload which objects the overhang overlay checks: every object
-        whose `check_overhangs` attribute is true (the default). Call after
+        """Upload which objects the overhang overlay checks: the printed
+        ones (an object's `printed` attribute, true by default). Call after
         changing one; sync_objects_to_gpu() calls it too."""
         skip = np.zeros(self.max_objects, dtype=np.int32)
         for i, obj in enumerate(self.objects[:self.max_objects]):
-            skip[i] = 0 if getattr(obj, "check_overhangs", True) else 1
+            skip[i] = 0 if getattr(obj, "printed", True) else 1
         self.overhang_skip.from_numpy(skip)
+
+    @contextlib.contextmanager
+    def printed_only(self):
+        """Within this block, only the printed objects are enabled: objects
+        with `printed = False` (fluids, references to the part...) are
+        disabled, then re-enabled on exit. For whatever samples the scene
+        SDF to make or check the print: overhang analysis, mesh export.
+        Costs two sync_objects_to_gpu() calls when anything is left out."""
+        skipped = [o for o in self.objects
+                   if not getattr(o, "printed", True) and getattr(o, "enabled", True)]
+        for o in skipped:
+            o.enabled = False
+        if skipped:
+            self.sync_objects_to_gpu()
+        try:
+            yield
+        finally:
+            for o in skipped:
+                o.enabled = True
+            if skipped:
+                self.sync_objects_to_gpu()
 
     @ti.kernel
     def _upload_obj_buffer(
@@ -7281,7 +7304,8 @@ class Scene:
                                   yellower as it nears the threshold
         Yellow → red (0.95, 0.1, 0.1) — overhangs past the threshold: needs
                                   support, redder the flatter it is
-        Objects whose `check_overhangs` is false keep their shaded colour.
+        Objects that aren't printed (`printed = False`) keep their shaded
+        colour.
 
         Parameters
         ----------

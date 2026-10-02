@@ -32,8 +32,9 @@ Usage
     scene.sync_objects_to_gpu()
 """
 
-import math
+import contextlib
 import dataclasses
+import math
 from typing import List, Optional, Tuple
 
 import numpy as np
@@ -235,7 +236,7 @@ class PrintabilityAnalyser:
     _BED_FLAT_DEG = 3.0
     _BED_FLAT_TOL_CELLS = 0.5
 
-    def analyse(self, build_direction=None, checked_only: bool = False) -> PrintabilityReport:
+    def analyse(self, build_direction=None, printed_only: bool = False) -> PrintabilityReport:
         """
         Voxelise the scene SDF and classify surface normals.
 
@@ -250,11 +251,10 @@ class PrintabilityAnalyser:
             ``BuildVolume``.  Defaults to ``build_volume.build_direction``,
             read now (as is its self-supporting angle), so later changes to
             the build volume apply to the next call.
-        checked_only : bool
-            Analyse only the objects whose ``check_overhangs`` attribute is
-            true (the default for every object): the others are disabled for
-            the duration of the call, so unprinted parts like fluids don't
-            count. Costs two ``sync_objects_to_gpu()`` calls.
+        printed_only : bool
+            Analyse only the printed objects (``printed`` attribute true,
+            the default), via ``Scene.printed_only()``, so unprinted parts
+            like fluids don't count.
 
         Returns
         -------
@@ -268,25 +268,12 @@ class PrintabilityAnalyser:
         self._threshold = float(self._bv.self_supporting_angle)
 
         scene = self._scene
-        skipped = []
-        if checked_only:
-            skipped = [o for o in scene.objects
-                       if not getattr(o, "check_overhangs", True) and getattr(o, "enabled", True)]
-            for o in skipped:
-                o.enabled = False
-            if skipped:
-                scene.sync_objects_to_gpu()
-        try:
+        with scene.printed_only() if printed_only else contextlib.nullcontext():
             # Fill the SDF grid via Scene kernel (no Python-level SDF access needed)
             scene.fill_printability_grid(
                 self._sdf, self._gmin_v, self._cell_v,
                 self._RES, self._RES, self._RES,
             )
-        finally:
-            for o in skipped:
-                o.enabled = True
-            if skipped:
-                scene.sync_objects_to_gpu()
 
         # Classify surface normals
         self._classify(self._RES, ti.math.vec3(*bd.tolist()), float(self._threshold))

@@ -1,0 +1,240 @@
+"""Build tab — preparing the part to print: overhangs, analysis, export.
+
+Printability shows the build-direction overhang overlay and its settings,
+and runs PrintabilityAnalyser on demand. Printed Objects sets which objects
+are the part (each object's ``printed`` flag, e.g. the heat exchanger's
+fluids aren't): the overlay, the analysis and the exports all use it.
+Export writes the printed part to files under ``exports/`` in the working
+directory (GGUI has no file picker) and reports what it wrote.
+"""
+
+import math
+import os
+import re
+import traceback
+
+import taichi as ti
+
+from .widgets import cycle_button, f32_eq, hint, item_row, legend, readout, section, slider
+
+# Build directions the Printability section offers (GGUI has no dropdown).
+_AXES = [("+Y", (0.0, 1.0, 0.0)), ("-Y", (0.0, -1.0, 0.0)),
+         ("+X", (1.0, 0.0, 0.0)), ("-X", (-1.0, 0.0, 0.0)),
+         ("+Z", (0.0, 0.0, 1.0)), ("-Z", (0.0, 0.0, -1.0))]
+# The overhang overlay's colours (SceneRenderer.apply_overhang_overlay).
+_OK, _NEAR, _OVER = (0.10, 0.90, 0.25), (1.00, 0.80, 0.05), (0.95, 0.10, 0.10)
+# Export resolutions: samples along the part's longest axis. A fixed set,
+# not a slider, so a session compiles and allocates for a handful at most.
+_RESOLUTIONS = [128, 256, 384, 512]
+EXPORT_DIR = "exports"
+
+
+def draw(gui, renderer, state):
+    r = renderer
+    _printability(gui, r, state)
+    _printed_objects(gui, r, state)
+    _export(gui, r, state)
+
+
+# --- Printability -------------------------------------------------------
+
+def _printability(gui, r, state):
+    """Overhang analysis: the build-direction overlay and its settings.
+
+    The overlay is drawn by the Direct tier only, and needs a build volume
+    (it supplies the build direction and the self-supporting angle). Both
+    prerequisites stay visible as hints rather than hiding the toggle
+    (issue #51)."""
+    bv = r.build_volume
+    on = bool(r.show_overhang)
+    if not section(gui, state, "printability", "Printability", default_open=bv is not None,
+                   summary="Overhangs on" if on else "Overhangs off"):
+        return
+    rt = int(r.render_mode[None]) == 1
+    new_on = gui.checkbox("Show Overhangs", on)
+    if new_on != on:
+        r.show_overhang = new_on
+        if new_on and rt and bv is not None:
+            r.set_render_tier(0)  # the overlay exists in Direct only
+            rt = False
+    if bv is None:
+        hint(gui, "No build volume in this scene, so there's nothing to check against", caution=True)
+        return
+    if rt:
+        hint(gui, "Overhangs show in Direct quality only", caution=on)
+
+    deg = float(bv.self_supporting_angle_deg)
+    new_deg = slider(gui, "Max Overhang", deg, 20.0, 70.0, unit="°", digits=0)
+    if not f32_eq(new_deg, deg):
+        bv.self_supporting_angle_deg = float(new_deg)
+        bv.self_supporting_angle = math.radians(float(new_deg))
+    hint(gui, "From vertical: a face leaning further than this past vertical needs support")
+
+    alpha = float(r.overhang_overlay_alpha)
+    new_alpha = slider(gui, "Opacity", alpha, 0.1, 1.0)
+    if not f32_eq(new_alpha, alpha):
+        r.overhang_overlay_alpha = float(new_alpha)
+
+    d = bv.build_direction
+    current = max(range(len(_AXES)), key=lambda k: sum(a * b for a, b in zip(_AXES[k][1], (d[0], d[1], d[2]))))
+    picked = cycle_button(gui, current, [name for name, _ in _AXES], prefix="Build Direction: ")
+    if picked != current:
+        bv.build_direction = ti.Vector(list(_AXES[picked][1]))
+
+    legend(gui, [("Faces up or sideways", _OK),
+                 ("Faces down but prints, yellower near the limit", _NEAR),
+                 ("Overhang that needs support, redder when flatter", _OVER)])
+
+    if gui.button("Analyse"):
+        _analyse(r)
+    report = getattr(r, "printability_report", None)
+    if report is not None:
+        if report.n_surface_voxels == 0:
+            hint(gui, "Nothing to analyse: no printed object in the build volume", caution=True)
+        else:
+            frac = report.overhang_fraction
+            readout(gui, f"Needs Support: {frac * 100:.1f}% of surface" if frac > 0 else "Needs Support: None")
+            if frac > 0:
+                readout(gui, f"Worst Overhang: {report.max_overhang_angle_deg:.0f}° past the limit")
+            readout(gui, f"Part Height: {report.build_height:.1f} mm")
+            if r._printability_key != _analysis_key(r):
+                hint(gui, "Settings have changed since this analysis", caution=True)
+            hint(gui, "Approximate: sampled on a 64³ grid across the build volume."
+                      " Faces resting on the bed don't count")
+
+
+def _analysis_key(r):
+    """What a printability analysis depends on, to tell when it's stale."""
+    bv = r.build_volume
+    d = bv.build_direction
+    return (round(float(bv.self_supporting_angle_deg), 3), (float(d[0]), float(d[1]), float(d[2])),
+            tuple((bool(getattr(o, "printed", True)), bool(getattr(o, "enabled", True)))
+                  for o in r.objects))
+
+
+def _analyse(r):
+    """Run PrintabilityAnalyser over the printed objects and keep its report
+    on the scene. The analyser (its grids are Taichi fields) is made once
+    per build volume and reused."""
+    from ..Printability import PrintabilityAnalyser
+    analyser = getattr(r, "_printability_analyser", None)
+    if analyser is None or analyser._bv is not r.build_volume:
+        analyser = r._printability_analyser = PrintabilityAnalyser(r)
+    r.printability_report = analyser.analyse(printed_only=True)
+    r._printability_key = _analysis_key(r)
+
+
+# --- Printed Objects ----------------------------------------------------
+
+def _printed_objects(gui, r, state):
+    if not r.objects:
+        return
+    printed = [bool(getattr(o, "printed", True)) for o in r.objects]
+    if not section(gui, state, "printed_objects", "Printed Objects", default_open=False,
+                   summary=f"{sum(printed)} of {len(printed)}"):
+        return
+    hint(gui, "The part: overhangs, analysis and export use these. Leave out fluids and the like")
+    changed = False
+    for i, obj in enumerate(r.objects):
+        name = getattr(obj, "display_name", None) or getattr(obj, "name", None) or obj.__class__.__name__
+        now, _ = item_row(gui, i, name, printed[i])
+        if now != printed[i]:
+            obj.printed = now
+            changed = True
+    if changed:
+        r.sync_overhang_mask()
+
+
+# --- Export -------------------------------------------------------------
+
+def _export(gui, r, state):
+    if not section(gui, state, "export", "Export", default_open=False):
+        return
+    res_i = state.get("export_res", 1)
+    state["export_res"] = cycle_button(gui, res_i, [str(n) for n in _RESOLUTIONS], prefix="Resolution: ")
+    resolution = _RESOLUTIONS[state["export_res"]]
+    hint(gui, "Samples along the part's longest side; higher is finer and slower")
+
+    base = os.path.join(EXPORT_DIR, _slug(getattr(r, "name", "") or "scene"))
+    if gui.button("Export STL"):
+        state["export_msg"] = _run(lambda: _stl(r, base + ".stl", resolution))
+    if gui.button("Export Material STLs"):
+        state["export_msg"] = _run(lambda: _stl_per_material(r, base, resolution))
+
+    printed = [o for o in r.objects if getattr(o, "printed", True) and getattr(o, "enabled", True)]
+    from ..StepWriter import step_unsupported_reason
+    if printed and all(step_unsupported_reason(o) is None for o in printed):
+        if gui.button("Export STEP"):
+            state["export_msg"] = _run(lambda: _step(r, base + ".step"))
+    else:
+        hint(gui, "STEP needs a part made only of plain Box, Sphere and Cylinder primitives;"
+                  " export STL instead")
+
+    from ..SceneIO import can_save
+    savable = sum(1 for o in r.objects if can_save(o))
+    if savable:
+        if gui.button("Save Scene"):
+            state["export_msg"] = _run(lambda: _save(r, base + ".json", savable))
+        if savable < len(r.objects):
+            hint(gui, f"A scene file holds {savable} of {len(r.objects)} objects; the others are custom types",
+                 caution=True)
+    else:
+        hint(gui, "None of this scene's objects can go in a scene file: they're custom types")
+
+    msg = state.get("export_msg")
+    if msg:
+        ok, text = msg
+        hint(gui, text, caution=not ok)
+
+
+def _saved(path, detail=""):
+    """A short confirmation: the file's name, then where it is (relative to
+    the working directory when that's short). A long path is one word the
+    panel can't wrap."""
+    folder = os.path.dirname(os.path.abspath(path))
+    rel = os.path.relpath(folder)
+    where = rel if not rel.startswith("..") and len(rel) <= 24 else os.path.basename(folder)
+    return f"Saved {os.path.basename(path)}{detail} in {where}/"
+
+
+def _slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-") or "scene"
+
+
+def _run(action):
+    """Run an export; returns (ok, message) for the panel. Failures are
+    reported there (and the traceback printed), not raised into the UI."""
+    try:
+        os.makedirs(EXPORT_DIR, exist_ok=True)
+        return action()
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        return False, f"Export failed: {type(exc).__name__}: {exc}"
+
+
+def _stl(r, path, resolution):
+    from ..MarchingCubes import MarchingCubes
+    mesh = MarchingCubes.export_sdf_to_stl(r, path, resolution=resolution, printed_only=True)
+    if mesh is None:
+        return False, "Nothing to export: no printed surface in the scene"
+    return True, _saved(path, f", {len(mesh.faces):,} triangles,")
+
+
+def _stl_per_material(r, base, resolution):
+    from ..MarchingCubes import MarchingCubes
+    written = MarchingCubes.export_multi_material_stl(r, base, resolution=resolution, printed_only=True)
+    if not written:
+        return False, "Nothing to export: no printed surface in the scene"
+    return True, _saved(base + "_mat*.stl", f", {len(written)} files,")
+
+
+def _step(r, path):
+    with r.printed_only():
+        ok = r.export_step(path, analytic=True)
+    return (True, _saved(path)) if ok else (False, "Nothing to export: no printed primitives")
+
+
+def _save(r, path, savable):
+    from ..SceneIO import save_scene
+    save_scene(r, path)
+    return True, _saved(path, f", {savable} of {len(r.objects)} objects,")
