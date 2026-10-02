@@ -85,7 +85,10 @@ row2_schwarz_d = container.intersection(schwarz_d_sheet)
 row2_schwarz_d.material = mat_lib.blue_glass
 
 c, container = _box_at(10.0, -10.0)
-fischer_koch = FischerKoch(period=10.0, thickness=0.5, center=c, lattice_type='sheet')
+# Skeletal (|val| < t) rather than sheet (val < t): the sheet form fills ~75% of
+# the cube at t=0.5 and reads as a block with holes; skeletal at t=0.3 is a
+# ~30%-solid open lattice following the surface.
+fischer_koch = FischerKoch(period=10.0, thickness=0.3, center=c, lattice_type='skeletal')
 row2_fischer_koch = container.intersection(fischer_koch)
 row2_fischer_koch.material = mat_lib.cyan_glass
 
