@@ -468,9 +468,11 @@ class BuildVolume:
         direction the print head travels away from the bed).
         Default ``(0, 1, 0)`` — upward along the world Y axis.
     self_supporting_angle_deg : float
-        Maximum overhang angle (measured from horizontal) that the printer
-        can produce without support material.  Typically 45° for FFF/FDM;
-        lower for resin, higher for SLS.  Default 45°.
+        Maximum overhang angle, measured from vertical, that the printer
+        can produce without support material: a downward-facing surface
+        leaning further than this past vertical needs support. Typically
+        45° for FFF/FDM; lower for resin, higher for SLS.  Default 45°.
+        (A face's angle from horizontal is 90° minus its overhang.)
     layer_height : float
         Nominal layer height in scene units.  Used by PrintabilityAnalyser
         for support-column spacing estimates.  Default 0.2.
@@ -1086,6 +1088,11 @@ class Scene:
         # --- OPTIMIZATION: G-Buffers for Deferred Shading ---
         self.vis_id = ti.field(dtype=ti.i32, shape=res)
         self.vis_depth = ti.field(dtype=ti.f32, shape=res)
+        # Overhang overlay: 1 for objects left out of the check (an object's
+        # `check_overhangs = False`, e.g. a fluid that isn't printed),
+        # indexed like vis_id. Zero-initialised, so every object is checked
+        # until sync_objects_to_gpu() uploads the flags.
+        self.overhang_skip = ti.field(dtype=ti.i32, shape=self.max_objects)
 
         # --- Auto-relaxed sphere tracing (issue #67) ---
         # Runtime toggle, not a ti.static flag, so relaxation ON and OFF share
@@ -2502,6 +2509,7 @@ class Scene:
         # that choice must survive scene edits. _grid_dirty was set above,
         # so _ensure_grid_clean() rebakes lazily on the next frame.
         self.use_sdf_cache[None] = 1 if self._sdf_cache_pref else 0
+        self.sync_overhang_mask()
 
         # PointCloud objects render via gui_scene.particles(...) — a separate
         # draw path that never touches obj_buffer/evaluate_primitive, so the
@@ -2509,6 +2517,15 @@ class Scene:
         # the concatenated particle buffer (filtering out disabled clouds)
         # every sync so toggling one live actually hides its points.
         self._prepare_point_clouds()
+
+    def sync_overhang_mask(self):
+        """Upload which objects the overhang overlay checks: every object
+        whose `check_overhangs` attribute is true (the default). Call after
+        changing one; sync_objects_to_gpu() calls it too."""
+        skip = np.zeros(self.max_objects, dtype=np.int32)
+        for i, obj in enumerate(self.objects[:self.max_objects]):
+            skip[i] = 0 if getattr(obj, "check_overhangs", True) else 1
+        self.overhang_skip.from_numpy(skip)
 
     @ti.kernel
     def _upload_obj_buffer(
@@ -7255,11 +7272,16 @@ class Scene:
         (render_raytrace_motion) tonemaps into ``pixels_accum``, not
         ``self.pixels``.
 
-        Colour coding
+        Colour coding (a face's overhang is the angle its downward-facing
+        normal leans from straight down, i.e. how far the face leans past
+        vertical)
         -------------
-        Green  (0.1, 0.9, 0.25) — self-supporting face (≤ threshold from horizontal)
-        Yellow (1.0, 0.80, 0.05) — face within 10° of the threshold
-        Red    (0.95, 0.1, 0.1)  — overhang face that requires support material
+        Green  (0.1, 0.9, 0.25) — faces up or sideways (light tint)
+        Green → yellow          — faces down but still self-supporting,
+                                  yellower as it nears the threshold
+        Yellow → red (0.95, 0.1, 0.1) — overhangs past the threshold: needs
+                                  support, redder the flatter it is
+        Objects whose `check_overhangs` is false keep their shaded colour.
 
         Parameters
         ----------
@@ -7268,7 +7290,9 @@ class Scene:
         build_dir : vec3
             Normalised build direction (e.g. (0,1,0) for upward printing).
         threshold : float
-            Self-supporting half-angle in **radians** (e.g. π/4 = 45°).
+            The steepest self-supporting overhang, from vertical, in
+            **radians** (e.g. π/4 = 45°): a face is flagged when it leans
+            further than this past vertical.
         alpha : float
             Blend strength [0, 1].  0 = invisible, 1 = fully overrides PBR.
         pixel_stride : int
@@ -7285,7 +7309,12 @@ class Scene:
         for i, j in self.pixels_accum:
             if (i % pixel_stride == 0) and (j % pixel_stride == 0):
                 hit_id = self.vis_id[i, j]
-                if hit_id >= 0:
+                # Objects left out of the check (overhang_skip) keep their
+                # shaded colour.
+                checked = hit_id >= 0 and hit_id < self.max_objects
+                if checked:
+                    checked = self.overhang_skip[hit_id] == 0
+                if checked:
                     t_hit = self.vis_depth[i, j]
                     uv = ti.Vector([
                         (i - 0.5 * self.res[0]) / self.res[1],
