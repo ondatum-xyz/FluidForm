@@ -373,6 +373,12 @@ SUITES: list[dict] = [
         "desc":    "main.py gyroid heat exchanger: port continuity, hot/cold/wall/housing partition, distributor rings, bolt holes, flat bed, bounds, circuit connectivity",
         "timeout": 600,
     },
+    {
+        "name":    "window_title",
+        "file":    "test_window_title.py",
+        "desc":    "Issue #102: GGUI's frame rate stripped from the window and Dock titles (macOS GLFWWindow override), other titles untouched",
+        "timeout": 60,
+    },
 ]
 
 # ---------------------------------------------------------------------------
