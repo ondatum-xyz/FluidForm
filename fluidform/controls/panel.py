@@ -505,6 +505,19 @@ class Panel:
         for i, ln in enumerate(wrapped):
             self._text(x0, y + lh * (i + 0.5), ln, style, color)
 
+    def legend(self, items):
+        """A colour key: one line per (text, rgb), muted text after a dot
+        of the colour it explains (the colour is data here, not state)."""
+        m = self.m
+        style = "small"
+        x0 = self._x0() + 14 * m.scale
+        lh = self.fonts.height(style) + 3 * m.scale
+        for text, color in items:
+            y = self._advance(lh, gap=m.row_gap * 0.25)
+            yc = y + lh * 0.5
+            self.dl.circle(self._x0() + 5 * m.scale, yc + 0.5, 4.0 * m.scale, self._col(color))
+            self._text(x0, yc, text, style, S.MUTED, max_w=self._x1() - x0)
+
     def readout(self, label, value):
         m = self.m
         y = self._advance(m.row_h - 4 * m.scale)

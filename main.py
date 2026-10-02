@@ -919,6 +919,9 @@ def build_heat_exchanger_objects(
     hot.material = _glass(**HOT_GLASS)
     cold = HeatExchangerPart(_COLD, spec, name="Cold fluid", info={"role": "Cold circuit"})
     cold.material = _glass(**COLD_GLASS)
+    # The fluids aren't printed: leave them out of the overhang check
+    # (Render tab > Printability), which then shows the housing and wall.
+    hot.check_overhangs = cold.check_overhangs = False
     housing = HeatExchangerPart(_HOUSING, spec, name="Housing", info={"role": "Housing"})
     housing.material = Material(color=ti.Vector(list(COPPER["color"])), alpha=1.0,
                                 metallic=1.0, roughness=COPPER["roughness"], ior=1.45)
@@ -959,7 +962,9 @@ def build_heat_exchanger_scene(
         size=[span * 2.2, top + 4.0, max((part.plenum_r + part.wall) * 3.0,
                                          2.0 * housing.bounds_max[2] + 4.0)],
         shape="box",
-        self_supporting_angle_deg=geometry.get("self_supporting_deg", 45.0),
+        # self_supporting_deg is a slope from horizontal; the build volume
+        # takes the steepest overhang from vertical.
+        self_supporting_angle_deg=90.0 - geometry.get("self_supporting_deg", 45.0),
     )
     # Three-quarter view from the cut-away side and well above, looking
     # down into the core: it takes in both cold ports and the whole base

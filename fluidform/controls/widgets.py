@@ -135,6 +135,17 @@ def hint(gui, *lines: str, caution: bool = False) -> None:
         gui.text(f"· {line}", color=color)
 
 
+def legend(gui, items) -> None:
+    """A colour key for a viewport overlay: ``items`` is a list of
+    ``(text, (r, g, b))``. Native: a dot of each colour beside muted text.
+    GGUI: each line drawn in its colour."""
+    if is_native(gui):
+        gui.legend(list(items))
+        return
+    for text, color in items:
+        gui.text(text, color=color)
+
+
 def requires(gui, ok: bool, message: str) -> bool:
     """Draw a caution hint when a prerequisite is unmet; returns ``ok`` unchanged.
 
