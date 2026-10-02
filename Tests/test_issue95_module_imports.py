@@ -138,17 +138,61 @@ def test_printability_analyser_runs():
     _assert(abs(report.overhang_fraction - expected) < 0.03,
             f"overhang fraction ≈ {expected:.3f}",
             f"got {report.overhang_fraction:.3f}")
-    # The sphere's bottom is a flat ceiling: excess ≈ 90° - θ. Voxel normals
-    # are central differences, so allow a few degrees of slack.
-    _assert(abs(report.max_overhang_angle_deg - (90.0 - theta)) < 5.0,
-            f"max overhang beyond θ ≈ {90.0 - theta:.0f}° (was always 0.0)",
+    # The sphere rests on its lowest point (#98): the faces right at the bed
+    # are on it, and the worst overhang is the near-flat ring just above,
+    # between a flat ceiling (90° - θ past the limit) and the angle of the
+    # ring a quarter cell up (cos a = 1 - (cell / 4) / r, ≈ 34° past it);
+    # where in that range depends on how the grid falls on the pole.
+    a = math.degrees(math.acos(1.0 - (100.0 / 64 / 4) / 20.0))
+    lo, hi = 90.0 - theta - a - 3.0, 90.0 - theta + 2.0
+    _assert(lo <= report.max_overhang_angle_deg <= hi,
+            f"max overhang beyond θ is near-flat, {lo:.0f}°-{hi:.0f}°, just above the bed (was always 0.0)",
             f"got {report.max_overhang_angle_deg:.1f}°")
+
+
+def test_printability_report_fixes():
+    """Issue #98: build height and footprint are the part's (they were the
+    build volume's), a flat face resting on the bed isn't an overhang, the
+    build volume's settings are read on each call, and checked_only leaves
+    out objects with check_overhangs = False."""
+    print("\n4  PrintabilityAnalyser: part extents, bed contact, live settings")
+    from fluidform.SceneRenderer import Scene, BuildVolume
+    from fluidform.Primitives import Box, Sphere
+    from fluidform.Printability import PrintabilityAnalyser
+
+    bv = BuildVolume(center=[0, 0, 0], size=[100, 100, 100], self_supporting_angle_deg=45.0)
+    box = Box(center=ti.Vector([0.0, -40.0, 0.0]), bounds=ti.Vector([15.0, 10.0, 20.0]))  # 30 x 20 x 40
+    ball = Sphere(center=ti.Vector([0.0, 20.0, 0.0]), radius=10.0)
+    scene = Scene(headless=True, build_volume=bv, objects=[box, ball])
+    scene.sync_objects_to_gpu()
+    a = PrintabilityAnalyser(scene)
+
+    ball.check_overhangs = False
+    box_only = a.analyse(checked_only=True)
+    _assert(box_only.n_overhang_voxels == 0,
+            "a box standing on its flat bottom has no overhangs", f"{box_only.n_overhang_voxels} overhang voxels")
+    cell = 100.0 / 64
+    _assert(abs(box_only.build_height - 20.0) < cell, "build height is the part's (20), not the volume's (100)",
+            f"{box_only.build_height:.1f}")
+    _assert(abs(box_only.build_footprint_area - 30.0 * 40.0) < 0.15 * 1200.0,
+            "footprint is the part's (1200)", f"{box_only.build_footprint_area:.0f}")
+    _assert(box.enabled and ball.enabled, "checked_only leaves every object enabled afterwards")
+
+    both = a.analyse()
+    _assert(both.n_overhang_voxels > 0, "without checked_only the floating ball's underside counts")
+
+    flat_on_side = a.analyse(build_direction=(1.0, 0.0, 0.0), checked_only=True)
+    _assert(abs(flat_on_side.build_height - 30.0) < cell, "build height follows the build direction",
+            f"{flat_on_side.build_height:.1f}")
+    bv.self_supporting_angle_deg, bv.self_supporting_angle = 89.0, math.radians(89.0)
+    _assert(a.analyse().n_overhang_voxels == 0, "a changed self-supporting angle applies to the next call")
 
 
 def main() -> int:
     test_no_future_annotations_with_taichi_kernels()
     test_every_module_imports()
     test_printability_analyser_runs()
+    test_printability_report_fixes()
 
     print()
     if _failures:

@@ -55,7 +55,8 @@ class PrintabilityReport:
         Number of grid voxels identified as surface voxels (|d| < 2·cell).
     n_overhang_voxels : int
         Surface voxels whose outward normal makes an angle > threshold from
-        vertical — i.e. faces that need support material.
+        vertical — i.e. faces that need support material. Flat faces resting
+        on the bed (at the part's lowest level) aren't counted.
     overhang_fraction : float
         ``n_overhang / n_surface``.  0.0 = fully printable, 1.0 = entirely
         unsupported overhangs.
@@ -63,9 +64,9 @@ class PrintabilityReport:
         Worst-case angle *beyond* the self-supporting threshold (degrees).
         0 when no overhangs exist.
     build_height : float
-        Bounding-box extent in the build direction (scene units).
+        The part's extent along the build direction (scene units).
     build_footprint_area : float
-        Approximate footprint area perpendicular to the build direction
+        Area of the part's bounding box across the build direction
         (scene units²).
     self_supporting_angle_deg : float
         Threshold used for this analysis (copied from ``BuildVolume``).
@@ -224,15 +225,36 @@ class PrintabilityAnalyser:
 
     # ── Python API ────────────────────────────────────────────────────────────
 
-    def analyse(self, build_direction=None) -> PrintabilityReport:
+    # A downward face rests on the bed (so isn't an overhang) when it's at
+    # the part's lowest level: within _BED_TOL_CELLS of a cell (along the
+    # build axis) of it whatever its angle, or within _BED_FLAT_TOL_CELLS if
+    # it's within _BED_FLAT_DEG of facing straight down. The first catches
+    # the bottom edges, whose sampled normals come out diagonal (central
+    # differences straddle the edge); the second, whole flat undersides.
+    _BED_TOL_CELLS = 0.25
+    _BED_FLAT_DEG = 3.0
+    _BED_FLAT_TOL_CELLS = 0.5
+
+    def analyse(self, build_direction=None, checked_only: bool = False) -> PrintabilityReport:
         """
         Voxelise the scene SDF and classify surface normals.
+
+        The part is taken to sit on its lowest point, as a slicer places it:
+        a flat downward face at that height rests on the bed and isn't
+        counted as an overhang.
 
         Parameters
         ----------
         build_direction : array-like of 3 floats, optional
             Override the build direction for this call without modifying the
-            ``BuildVolume``.  Defaults to ``build_volume.build_direction``.
+            ``BuildVolume``.  Defaults to ``build_volume.build_direction``,
+            read now (as is its self-supporting angle), so later changes to
+            the build volume apply to the next call.
+        checked_only : bool
+            Analyse only the objects whose ``check_overhangs`` attribute is
+            true (the default for every object): the others are disabled for
+            the duration of the call, so unprinted parts like fluids don't
+            count. Costs two ``sync_objects_to_gpu()`` calls.
 
         Returns
         -------
@@ -242,33 +264,86 @@ class PrintabilityAnalyser:
             bd = np.asarray(build_direction, dtype=np.float32)
             bd /= max(float(np.linalg.norm(bd)), 1e-9)
         else:
-            bd = self._build_dir_np.copy()
+            bd = np.array([float(self._bv.build_direction[i]) for i in range(3)], dtype=np.float32)
+        self._threshold = float(self._bv.self_supporting_angle)
 
-        # Fill the SDF grid via Scene kernel (no Python-level SDF access needed)
-        self._scene.fill_printability_grid(
-            self._sdf, self._gmin_v, self._cell_v,
-            self._RES, self._RES, self._RES,
-        )
+        scene = self._scene
+        skipped = []
+        if checked_only:
+            skipped = [o for o in scene.objects
+                       if not getattr(o, "check_overhangs", True) and getattr(o, "enabled", True)]
+            for o in skipped:
+                o.enabled = False
+            if skipped:
+                scene.sync_objects_to_gpu()
+        try:
+            # Fill the SDF grid via Scene kernel (no Python-level SDF access needed)
+            scene.fill_printability_grid(
+                self._sdf, self._gmin_v, self._cell_v,
+                self._RES, self._RES, self._RES,
+            )
+        finally:
+            for o in skipped:
+                o.enabled = True
+            if skipped:
+                scene.sync_objects_to_gpu()
 
         # Classify surface normals
         self._classify(self._RES, ti.math.vec3(*bd.tolist()), float(self._threshold))
 
         state_np = self._state.to_numpy()
         angle_np = self._angle.to_numpy()
+        sdf_np = self._sdf.to_numpy()
 
-        n_surface  = int(np.sum(state_np >= 1))
-        n_overhang = int(np.sum(state_np == 2))
+        surface = state_np >= 1
+        n_surface = int(np.sum(surface))
+        if n_surface == 0:
+            self._analysed = True
+            return PrintabilityReport(
+                self_supporting_angle_deg=math.degrees(self._threshold),
+                build_direction=tuple(float(x) for x in bd))
+
+        # The part's extent comes from its solid voxels (to within a cell):
+        # surface points projected from the sampled SDF aren't reliable,
+        # since scene SDFs are often conservative (they underestimate
+        # distance away from the surface).
+        cell_along = float(np.abs(self._cell @ bd))
+        solid = np.argwhere(sdf_np < 0.0)
+        if len(solid) == 0:
+            solid = np.argwhere(surface)
+        solid_c = self._gmin + (solid + 0.5) * self._cell
+        solid_h = solid_c @ bd
+        h_low = float(solid_h.min()) - 0.5 * cell_along  # the bed
+
+        # Each downward surface voxel's height at the surface (centre moved
+        # back along its normal by its distance), to find faces on the bed.
+        g = np.stack(np.gradient(sdf_np, *self._cell.tolist()), -1)[surface]
+        g /= np.linalg.norm(g, axis=-1, keepdims=True) + 1e-12
+        centre = self._gmin + (np.argwhere(surface) + 0.5) * self._cell
+        heights = (centre - sdf_np[surface][:, None] * g) @ bd
+
+        # Overhangs resting on the bed, at the part's lowest level.
+        flat_excess = math.radians(90.0) - self._threshold - math.radians(self._BED_FLAT_DEG)
+        above_bed = heights - h_low
+        on_bed = (state_np[surface] == 2) & (
+            (above_bed <= self._BED_TOL_CELLS * cell_along)
+            | ((angle_np[surface] >= flat_excess) & (above_bed <= self._BED_FLAT_TOL_CELLS * cell_along)))
+        overhang = (state_np[surface] == 2) & ~on_bed
+
+        n_overhang = int(np.sum(overhang))
         overhang_fraction = n_overhang / max(n_surface, 1)
-
-        max_angle_deg = (math.degrees(float(np.max(angle_np)))
+        max_angle_deg = (math.degrees(float(np.max(angle_np[surface][overhang])))
                          if n_overhang > 0 else 0.0)
 
-        size = self._gmax - self._gmin
-        build_height = float(abs(np.dot(size, bd)))
-
-        # Footprint = product of extents perpendicular to bd
-        perp_extents = [s for s, d in zip(size, bd) if abs(d) < 0.9]
-        footprint = float(np.prod(perp_extents)) if len(perp_extents) >= 2 else 0.0
+        # The part's extent along the build direction, and the area of its
+        # bounding box across it (solid voxel centres, plus a cell).
+        build_height = float(solid_h.max() - solid_h.min()) + cell_along
+        helper = np.array([1.0, 0.0, 0.0] if abs(bd[0]) < 0.9 else [0.0, 1.0, 0.0], dtype=np.float32)
+        u = np.cross(bd, helper); u /= np.linalg.norm(u)
+        v = np.cross(bd, u)
+        pu, pv = solid_c @ u, solid_c @ v
+        footprint = float((np.ptp(pu) + float(np.abs(self._cell @ u)))
+                          * (np.ptp(pv) + float(np.abs(self._cell @ v))))
 
         self._analysed = True
         return PrintabilityReport(
