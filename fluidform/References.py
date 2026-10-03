@@ -225,15 +225,29 @@ class Gizmo(References):
             
         return res_d, res_m
 
+def _srgb_to_linear(c):
+    """sRGB-encoded values in [0, 1] -> linear light (the standard sRGB curve)."""
+    import numpy as np
+    return np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+
+
 def _load_rgba(path):
-    """Read an image file as a float32 (H, W, 4) RGBA array in [0, 1]."""
+    """Read an image file as a float32 (H, W, 4) RGBA array in [0, 1].
+
+    RGB is decoded from sRGB to linear, because the texture is used as an
+    albedo and the renderer lights, tonemaps and gamma-encodes it like any
+    other material colour (without the decode, black renders mid-grey and
+    colours wash out). Alpha is stored linearly already and is left as is.
+    """
     import os
     import numpy as np
     if not os.path.exists(path):
         raise FileNotFoundError(f"Reference image not found: {path}")
     from PIL import Image
-    return np.ascontiguousarray(
-        np.asarray(Image.open(path).convert("RGBA"), dtype=np.float32) / 255.0)
+    img = np.asarray(Image.open(path).convert("RGBA"), dtype=np.float32) / 255.0
+    img = img.copy()
+    img[..., :3] = _srgb_to_linear(img[..., :3])
+    return np.ascontiguousarray(img, dtype=np.float32)
 
 
 @ti.data_oriented
@@ -249,7 +263,8 @@ class RefImage(References):
     Parameters
     ----------
     path : str
-        Image file (anything Pillow reads).
+        Image file (anything Pillow reads). Its colours are taken as sRGB,
+        as ordinary PNG/JPEG images are, and decoded to linear on load.
     center : ti.Vector
         World position of the image centre.
     width : float
