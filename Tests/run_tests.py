@@ -392,6 +392,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue101_glass_see_through",
+        "file":    "test_issue101_glass_see_through.py",
+        "desc":    "Issue #101: Direct tier traces through glass (red box seen through a glass slab), _motion_glass follows materials, glass/no-glass kernel instances agree without glass",
+        "timeout": 300,
+    },
+    {
         "name":    "issue99_grid_edit_export",
         "file":    "test_issue99_grid_edit_export.py",
         "desc":    "Issue #99: grid edits (shell/offset/bool_*) exported by MarchingCubes (single + multi-material), Voxelizer and export_step; grid refitted for growing edits, clipping warned; printed_only keeps edits",
