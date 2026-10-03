@@ -113,7 +113,7 @@ TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skel
 | `Neovius` | Neovius surface |
 | `GridLattice` | Orthogonal / diagonal / reinforced grid |
 | `FischerKoch` | Fischer–Koch S surface (six-fold symmetry TPMS) |
-| `SplitP` | Split-P surface (alternating Schwarz-P topology) |
+| `SplitP` | Split-P surface (two connected channels) |
 | `GyroidShell` | Symmetric two-sided gyroid membrane (constant wall thickness) |
 
 Coordinate modes: Cartesian (default), cylindrical, polar.
