@@ -1,152 +1,209 @@
 # FluidForm Examples
 
-Curated set of examples showcasing FluidForm's capabilities, split into two tiers.
 Run any example from the project root:
 
 ```bash
-python Examples/<Basic|Advanced>/<example_name>.py
+python Examples/<Basic|Advanced|Features>/<example_name>.py
+```
+
+| Folder | What's in it |
+|---|---|
+| `Basic/` | One building block per script — short, single-concept, fast to start. Start here. |
+| `Advanced/` | Engineering-scale scenes: several coordinated parts, derived geometry, presentation-quality rendering. |
+| `Features/` | Short demos of one subsystem (point clouds, voxeliser, volume meshing, …). |
+| `Benchmark/` | Performance-regression scenes; not written as user examples. |
+| `Models/` | Sample mesh assets (`Stanford_Bunny_sample.stl`). |
+
+**Startup times.** The first run of an example compiles its Taichi
+kernels; later runs load them from the offline cache. The times below are
+first-run (cold) / cached (warm) to the first rendered frame, measured
+headlessly on Apple Silicon (Metal). Ray Trace mode compiles separately the
+first time you switch to it (R key), which adds roughly a minute.
+
+To smoke-test every example without opening windows:
+
+```bash
+python Tests/run_examples_headless.py
 ```
 
 ---
 
-## Basic — functionality reference
+## Suggested learning order
 
-One script per capability area. Start here to see what FluidForm can do.
-
-### `Basic/example_primitives.py`
-**Primitive Gallery** — reference scene with every built-in SDF primitive
-laid out in a 4×5 grid: core shapes (Sphere, Box, Cylinder, Torus, Capsule),
-rounded / ellipsoidal variants (Ellipsoid, Octahedron, RoundedBox,
-RoundedCylinder, Link), curves and cuts (Cone, Helix, Pyramid, Polyhedron,
-CutSphere), and modifier / CSG showcases (SolidAngle, surface_roughen,
-hollow via subtraction, smooth union, organic blob from nested smooth
-unions). Start here.
-
-### `Basic/example_lattices.py`
-**TPMS Lattice Showcase** — every built-in TPMS infill (Gyroid, Schwarz P,
-Schwarz D, GridLattice, Fischer–Koch, Split-P, GyroidShell) in a 4×4 grid:
-skeletal strut networks, sheet labyrinths, and constant-thickness shell
-membranes. Covers novel containers (sphere / torus / pipe ∩ gyroid),
-coordinate warping (cylindrical + polar gyroid), and an explicit node +
-beam lattice alongside for comparison. Ideal for AM lattice infill design.
-
-### `Basic/example_pipes.py`
-**Pipes, Segments, Splines & Sweeps** — 3×3 gallery of every tube / path
-primitive. Row 1: basic pipes (straight, tilted, spherical end-cap). Row 2:
-angular segments (half-pipe, quarter-pipe, thick-walled quarter) built from
-`Pipe ∩ Box`. Row 3: path-based (Helix coil, branching Sweep trunk joined
-with a smooth-union weld, variable-radius hollow Spline). Covers typical
-engineering routing, welded assemblies, and organic fairing workflows.
-
-### `Basic/example_mesh_import.py`
-**Mesh Import Round-Trip** — loads the Stanford Bunny STL, voxelises it
-into a 128³ SDF grid, demonstrates mesh + primitive CSG (bunny ∪ Sphere
-with a k=3 fillet), and exports the combined SDF back to STL via Marching
-Cubes (press `E`). Press `H` to toggle an overhang-angle heat-map overlay
-(red = faces that would need support structures in FDM/SLM printing).
-
-### `Basic/example_dynamic_spheres.py`
-**Solid vs Gyroidal Spheres** — two spheres orbit a common centre in real time.
-One is solid gold; the other is a gyroid-infilled sphere (Gyroid ∩ Sphere).
-They counter-rotate so they sweep past each other frame by frame, driven by
-direct attribute mutation + `sync_objects_to_gpu()` each frame. A clear
-side-by-side showcase of solid vs lattice geometry in motion.
-
-### `Basic/example_references.py`
-**Reference Geometry** — Gizmos, reference planes, and reference lines
-clipped to the build chamber. Useful for annotating scenes with axes,
-datum planes, and dimension lines during engineering design work.
+1. `Basic/example_primitives.py` — the shape vocabulary
+2. `Basic/example_booleans.py` — combining shapes (and the one-op-per-object rule)
+3. `Basic/example_transforms.py` — placing, rotating, warping and repeating
+4. `Basic/example_materials.py` — how objects look
+5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
+6. `Basic/example_noise.py` — surface noise and coordinate warps
+7. `Basic/example_pipes.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
+8. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
+9. `Advanced/example_heat_exchanger.py` — the flagship
+10. Everything else in `Advanced/` and `Features/` as interest takes you
 
 ---
 
-## Advanced — engineering design & beauty
+## Basic — building blocks
 
-Complex, polished showcases — the kind of scenes worth a screenshot.
+### `Basic/example_primitives.py`
+**Primitive Gallery** — every built-in SDF primitive in a 4×5 grid: core
+shapes, rounded/ellipsoidal variants, curves and cuts, plus a few modifier
+and CSG combinations. Startup: 20 s / 1.3 s.
+
+### `Basic/example_booleans.py`
+**Boolean Operations** — hard and smooth union, subtraction (notched and
+dimpled boxes), intersection (rounded die, lens), a hollow sphere by
+subtraction and the same wall made with `thicken()`. Each object carries
+exactly one CSG op. Startup: 4.5 s / 0.9 s.
+
+### `Basic/example_transforms.py`
+**Transforms & Patterns** — `center=` translation, quaternion `orientation=`
+rotation, a mirrored pair, `apply_shear`, `apply_twist`, and the
+linear/grid/circular patterns and `tile()`. Warps and patterns act about the
+world axes, which the docstring explains. Startup: 4.9 s / 0.9 s.
+
+### `Basic/example_materials.py`
+**Materials** — the same sphere in every material family: dielectric
+roughness sweep, metals (presets and raw kwargs), glass (clear, tinted,
+frosted, high-IOR) and emitters. Best in Ray Trace mode.
+Startup: 3.3 s / 0.7 s.
+
+### `Basic/example_glass_materials.py`
+**Glass & Material Showcase** — a closer look at glass: clear, frosted,
+tinted and metallic side by side, with `surface_roughen()` for frosted/iced
+glass with no texture maps. Startup: 5.3 s / 0.9 s.
+
+### `Basic/example_lattices.py`
+**TPMS Lattice Showcase** — every built-in TPMS infill (Gyroid, Schwarz P/D,
+GridLattice, Fischer–Koch, Split-P, GyroidShell) in a 4×4 grid: skeletal and
+sheet variants, novel containers, cylindrical/polar warping, and an explicit
+node + beam lattice for comparison. Startup: 21 s / 1.3 s.
+
+### `Basic/example_noise.py`
+**Noise & Deformation** — `surface_roughen` at several scales/magnitudes,
+shear and twist domain warps (stacked with roughening), and a Gyroid in
+Cartesian, cylindrical and polar coordinates. Startup: 25 s / 1.8 s.
+
+### `Basic/example_pipes.py`
+**Pipes, Segments, Splines & Sweeps** — 3×3 gallery of tube/path
+primitives: basic pipes, angular segments (`Pipe ∩ Box`), Helix, a branching
+`Sweep` with a smooth-union weld, and a variable-radius hollow `Spline`.
+Startup: 69 s / 46 s (slow even when cached).
+
+### `Basic/example_mesh_import.py`
+**Mesh Import Round-Trip** — the Stanford Bunny STL voxelised into a 128³
+SDF, smooth-unioned with a sphere, and exported back to STL (press `E`).
+Press `H` for the overhang heat-map. Startup: 7.5 s / 1.7 s.
+
+### `Basic/example_references.py`
+**Reference Geometry** — Gizmos, datum planes clipped to the build chamber,
+and construction lines. Startup: 9.1 s / 1.0 s.
+
+### `Basic/example_reference_image.py`
+**Reference Image Overlay** — a picture-in-picture reference image with
+pan/zoom/opacity controls in the "Reference" panel tab, for tracing profiles
+or matching materials. Startup: 3.0 s / 0.7 s.
+
+### `Basic/example_dynamic_spheres.py`
+**Solid vs Gyroidal Spheres** — two counter-orbiting spheres (solid gold and
+Gyroid-infilled) moved every frame by attribute mutation +
+`sync_objects_to_gpu()`. The minimal pattern for animated scenes.
+Startup: 5.6 s / 0.9 s.
+
+---
+
+## Advanced — engineering-scale scenes
 
 ### `Advanced/example_heat_exchanger.py`
-**Cinematic Gyroid Heat Exchanger** — a single Gyroid TPMS field carves one
-block into a red-glass hot channel labyrinth, a cyan-glass cool channel
-labyrinth, and the copper membrane between them (`Lattice`'s `invert` flag
-carves the second, complementary labyrinth of the same surface). Hot flows
-through along Z, cool flows through along the perpendicular X — a crossflow
-arrangement that gives each fluid its own pair of ports. Product-style
-ports, emissive thermal markers, and a dark ray-traced presentation make
-the non-mixing dual-domain relationship clear at a glance.
+**Gyroid Heat Exchanger** — a counterflow heat exchanger whose core is one
+graded gyroid field: hot and cold labyrinths and the wall between them are
+thresholds of the same field, so they can never mix. Housing with volute
+cold headers, port fittings, a printable cradle and a section cut. Every
+part is a custom `direct_sdf` primitive. `main.py` at the repo root is a
+shim for this file, used by `Renders/generate_renders.py`.
+Startup: 9.4 s / 1.3 s.
 
-### `Advanced/example_injector_head.py`
-**Rocket Injector Head** — Thread primitive across every supported standard
-(ISO metric, UNC/UNF, NPT, BSP, AN aerospace), CSG-tapped bores, and a full
-rocket engine injector head assembly with fuel/oxidiser inlets, an
-instrumentation port, and structural mounting bosses.
+### `Advanced/example_conformal_cooling.py`
+**Conformal-Cooled Mould Core Insert** — a printed tool-steel core insert
+with a spiral cooling channel held at constant depth under the moulding
+surface, risers and galleries derived from the spiral, a graded gyroid
+interior, brass fittings and dowels, and the ejected moulding.
+Quarter-section cutaway. Startup: 7.4 s / 1.1 s.
 
-### `Advanced/example_procedural_tree.py`
-**Procedural Fractal Tree** — a 10-level recursive branching structure built
-entirely from tapered `LineSegments` primitives, no mesh required. Emissive
-emerald-glass leaves give the canopy a bioluminescent glow. Demonstrates BVH
-acceleration holding interactive frame rates across hundreds of primitives.
+### `Advanced/example_mechanical_assembly.py`
+**Single-Stage Gearbox Assembly** — a parametric spur-gear reducer: a
+cast-iron housing split at the shaft line with its lid exploded upward,
+involute pinion and wheel phased to mesh, stepped shafts with ISO 6885 keys,
+62xx ball bearings and threaded flange bolts, with a quarter cut through the
+pinion axis. Bearings, keys, shaft sizes and the bolt pattern all follow from
+`module`, tooth counts and input shaft diameter. Startup: 5.7 s / 1.2 s.
 
-### `Advanced/example_glass_materials.py`
-**Glass & Material Showcase** — clear, frosted, tinted, and metallic
-materials side by side. Procedural fractal displacement (`surface_roughen`)
-creates frosted/ice-like glass with no texture maps. Best viewed in Ray
-Trace mode where refraction and reflection are path-traced with 8 bounces.
-
-### `Advanced/example_lenses.py`
-**Optical Lenses** — 8-lens gallery built from SDF CSG. Row 1: classic
-lenses (biconvex, plano-concave, plano-convex, meniscus); Row 2: specialty
-shapes (ball, vesica piscis, CutSphere dome, CutHollowSphere bowl). A red
-background sphere sits behind the gallery so refraction is visible per lens.
-
-### `Advanced/example_field_infill.py`
-**Field-Driven Infill** — a `PointCloudField` bakes a Gaussian RBF density
-from 3D points into a voxel grid, which then modulates Gyroid infill
-thickness — thin near field sources, thick away from them. Practical use:
-reinforce printed parts only where stress concentrators demand it.
-
-### `Advanced/example_fluid_system.py`
-**Particle Fluid Simulation** — real-time SPH-style fluid poured into a
-glass container, with the container acting as an SDF collision boundary.
+### `Advanced/example_am_showcase.py`
+**Additive-Manufacturing Showcase** — an A-frame bearing bracket prepared
+for printing: on the bed of a build volume with the overhang overlay on,
+designed with no support needed (teardrop bore roof, keeled boss, pointed
+window apex), a closed skin round variable-density infill (dense Schwarz-D
+plate, field-driven Gyroid legs thickening toward the load points), and
+non-printed reference parts (`printed = False`). Startup: 52 s / 2.1 s.
 
 ### `Advanced/example_fluid_gyroid.py`
-**Fluid Through a Gyroid** — fluid particles fall through a gyroid-infilled
-box under gravity, the gyroid acting as both visual geometry and a physics
-obstacle — a striking demo of TPMS surface area and flow characteristics.
-
-### `Advanced/example_pointcloud.py`
-**Point Cloud Galaxy** — a 100k-point procedural spiral galaxy rendered via
-the `PointCloud` system, showcasing point-based rendering at scale.
-
-### `Advanced/example_voxelizer.py`
-**Voxelizer Showcase** — converts a full multi-object scene (gyroid lattice,
-sphere, torus column) into a solid-fill voxel grid on the GPU, with an
-interactive rotating point-cloud viewer and CSV export.
-
-### `Advanced/example_polyhex_meshing.py`
-**PolyHex Volume Meshing** — converts an implicit SDF into a hybrid
-hex/polyhedral volume mesh, with hex cells filling the solid core and
-boundary voxels classified as poly cells, rendered as a wireframe.
-
-### `Advanced/example_reference_image.py`
-**Reference Image Overlay** — loads a reference image as a picture-in-picture
-overlay composited into the rendered view, with pan/zoom/opacity controls
-in the "Reference" controls tab — useful for tracing profiles or matching
-materials against a source image while modelling.
+**Gyroid Packed-Bed Filter** — a recirculating rig: particle fluid from a
+nozzle hits a deflector, runs down a funnel, trickles through a gyroid
+packed bed in a glass housing and drains into a sump, from which a "pump"
+recycles it. The lattice is both rendered geometry and the collision
+obstacle; Darcy-style bed drag is a small per-frame Taichi kernel.
+Startup: 106 s / 3.0 s.
 
 ### `Advanced/advanced_rocket_engine.py`
-**Rocket Engine Cutaway** — a small liquid rocket engine built entirely from
-SDF primitives, shown with a quarter-section cutaway. A copper chamber and
-bell nozzle (a `RevolutionSolid` from a closed 2D profile: outer contour plus
-reversed inner contour, so the hollow wall costs no CSG operation), a
-tube-wall cooling jacket of `Spline` tubes following the nozzle's tapering
-exterior, and a coaxial swirl injector (`Pipe` annulus, quaternion-oriented
-tangential ports). Self-contained: the dimensions are fixed and plausible,
-not computed, since the point is the geometry. `build_engine()` is reused
-headlessly by `Renders/generate_rocket_engine_render.py`, which renders on
-the raster tier (the scene is all opaque metal, so Ray Traced adds nothing).
+**Rocket Engine Cutaway** — a small liquid rocket engine from SDF primitives
+with a quarter-section cut: a copper chamber and bell nozzle
+(`RevolutionSolid`), a tube-wall cooling jacket of `Spline` tubes, and a
+coaxial swirl injector. `build_engine()` is reused headlessly by
+`Renders/generate_rocket_engine_render.py`.
+Startup: 85 s / 39 s (slow even when cached).
+
+### `Advanced/example_injector_head.py`
+**Rocket Injector Head** — the `Thread` primitive across every supported
+standard (ISO metric, UNC/UNF, NPT, BSP, AN), CSG-tapped bores, and a full
+injector head with propellant inlets, an instrumentation port and mounting
+bosses. Startup: 4.5 s / 0.9 s.
+
+---
+
+## Features — single-subsystem demos
+
+### `Features/example_field_infill.py`
+**Field-Driven Infill** — a `PointCloudField` bakes a Gaussian RBF density
+into a voxel grid that modulates Gyroid thickness: reinforce only where
+stress concentrators demand it. Startup: 20 s / 1.2 s.
+
+### `Features/example_lenses.py`
+**Optical Lenses** — 8 lens profiles from CSG (biconvex, plano-concave,
+plano-convex, meniscus, ball, vesica, dome, bowl) in front of a red sphere
+so refraction is visible. Startup: 5.5 s / 0.9 s.
+
+### `Features/example_pointcloud.py`
+**Point Cloud Galaxy** — a procedural spiral galaxy generated in NumPy and
+rendered with the `PointCloud` system. Startup: 3.8 s / 0.8 s.
+
+### `Features/example_voxelizer.py`
+**Voxelizer Showcase** — a multi-object scene converted to a solid voxel
+grid on the GPU, fill statistics, CSV export, and an interactive rotating
+point-cloud viewer. Startup: ~9 min / 10 s (voxeliser kernels are slow to compile).
+
+### `Features/example_polyhex_meshing.py`
+**PolyHex Volume Meshing** — an implicit SDF converted to a hybrid
+hex/polyhedral volume mesh, rendered as a wireframe.
+Startup: ~100 s every run (volume meshing runs before the window opens).
+
+### `Features/example_procedural_tree.py`
+**Procedural Fractal Tree** — a 10-level recursive tree from tapered
+`LineSegments`, with emissive glass leaves; BVH acceleration keeps hundreds
+of primitives interactive. Startup: 23 s / 5.2 s.
 
 ---
 
 ## Benchmarks
 
-The `Benchmark/` subfolder contains performance-regression scenes used by
-the test suite — not intended as user examples.
+`Benchmark/` holds performance-regression and stress scenes. They aren't
+maintained as user examples and aren't run by `run_examples_headless.py`.

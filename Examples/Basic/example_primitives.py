@@ -21,6 +21,8 @@ This is the recommended starting point for new users.
 
 Run:
     python Examples/Basic/example_primitives.py
+
+Startup: about 20 s on a cold kernel cache, about 1 s once cached.
 """
 
 import math

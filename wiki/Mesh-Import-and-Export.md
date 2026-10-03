@@ -37,4 +37,4 @@ MarchingCubes.export_sdf_to_stl(scene, "bunny_export.stl", resolution=128)
 
 ## Exporting to a voxel grid instead
 
-If you need a raw solid/color voxel grid rather than a mesh — for a slicer pipeline, a custom exporter, or point-cloud tooling — see `SceneVoxelizer` in [Fields & Point Clouds](Fields-and-Point-Clouds) and `Examples/Advanced/example_voxelizer.py`.
+If you need a raw solid/color voxel grid rather than a mesh — for a slicer pipeline, a custom exporter, or point-cloud tooling — see `SceneVoxelizer` in [Fields & Point Clouds](Fields-and-Point-Clouds) and `Examples/Features/example_voxelizer.py`.

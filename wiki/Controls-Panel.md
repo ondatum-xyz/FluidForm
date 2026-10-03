@@ -56,7 +56,7 @@ One row per object: its index and name, with an inline Enabled toggle that sets 
 
 ## Reference
 
-Controls for the picture-in-picture reference-image overlay loaded via `scene.import_reference_image(path)`: Show Overlay checkbox, Scale slider (0.2–3.0), Opacity slider (0–1), Pan X/Y sliders, Reset Placement and Clear Image buttons. See `Examples/Advanced/example_reference_image.py`.
+Controls for the picture-in-picture reference-image overlay loaded via `scene.import_reference_image(path)`: Show Overlay checkbox, Scale slider (0.2–3.0), Opacity slider (0–1), Pan X/Y sliders, Reset Placement and Clear Image buttons. See `Examples/Basic/example_reference_image.py`.
 
 ## Field *(conditional)*
 

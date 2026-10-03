@@ -11,7 +11,9 @@ Practical use: reinforce 3D-printed parts only where stress concentrators or
 attachment points demand it, with smooth transitions to open lattice regions.
 
 Run:
-    python Examples/Advanced/example_field_infill.py
+    python Examples/Features/example_field_infill.py
+
+Startup: about 20 s on a cold kernel cache, about 1 s once cached.
 """
 
 import taichi as ti

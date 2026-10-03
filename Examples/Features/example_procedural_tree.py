@@ -14,7 +14,9 @@ Highlights:
   - Demonstrates the scalability of implicit geometry vs polygon meshes
 
 Run:
-    python Examples/Advanced/example_procedural_tree.py
+    python Examples/Features/example_procedural_tree.py
+
+Startup: about 25 s on a cold kernel cache, about 5 s once cached.
 """
 
 import sys

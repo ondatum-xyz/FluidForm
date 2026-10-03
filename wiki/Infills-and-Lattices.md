@@ -1,6 +1,6 @@
 # Infills & Lattices
 
-`fluidform/Infills.py` implements Triply Periodic Minimal Surfaces (TPMS) and other lattice infills as `GeometryObject`s — the same real surfaces used for AM lattice design, not approximations. Every lattice can be intersected/subtracted with a container shape (see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms)) to confine it, exactly like `main.py`'s `box.intersection(gyroid)`.
+`fluidform/Infills.py` implements Triply Periodic Minimal Surfaces (TPMS) and other lattice infills as `GeometryObject`s — the same real surfaces used for AM lattice design, not approximations. Every lattice can be intersected/subtracted with a container shape (see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms)) to confine it, e.g. `box.intersection(gyroid)`.
 
 ## Shared base: `Lattice`
 
@@ -10,7 +10,7 @@ Lattice(lattice_type='skeletal', **kwargs)
 (`Infills` is a back-compat alias for `Lattice`.) Every TPMS class below subclasses this and shares its `lattice_type` and coordinate/driving-mode methods.
 
 - **`lattice_type='skeletal'`** — thickened surface / strut network: `d = |val| - thickness`. This is a lattice of struts along the zero-level-set.
-- **`lattice_type='sheet'`** — a solid labyrinth volume: `d = val - thickness`. This fills one side of the surface, giving a solid region rather than a thin strut network — used for infill-as-volume rather than infill-as-struts (see the `gyroid_sheet` used in `main.py`).
+- **`lattice_type='sheet'`** — a solid labyrinth volume: `d = val - thickness`. This fills one side of the surface, giving a solid region rather than a thin strut network — used for infill-as-volume rather than infill-as-struts (see the sheet rows of `Examples/Basic/example_lattices.py`).
 
 `BAKEABLE_MIN_PERIOD = 4.0` — periods finer than this fall back to analytic (per-ray) evaluation rather than the GPU SDF bake grid, since a coarse bake grid can't resolve very fine periods accurately.
 
@@ -73,12 +73,12 @@ same negative `thickness` (a half-wall margin) — and a `'skeletal'` lattice
 of the same field at a positive `thickness` gives you a clean three-way
 partition: two non-overlapping fluid channel networks and the thin
 skeletal wall separating them everywhere they meet. This is how a real
-TPMS heat-exchanger core works, and is exactly what
-`Examples/Advanced/example_heat_exchanger.py` builds — three `Box`
-intersections against the same `Gyroid` field, one per region.
+TPMS heat-exchanger core works. `Examples/Advanced/example_heat_exchanger.py`
+applies the same idea with thresholds of one graded gyroid field (hot
+`field < -t`, cold `field > +t`, wall `|field| <= t`) in custom SDF parts.
 
 ## See also
 
 - [Boolean CSG & Transforms](Boolean-CSG-and-Transforms) — confining a lattice to a container shape, smoothing seams
 - [Fields & Point Clouds](Fields-and-Point-Clouds) — variable-density infill via `set_field_driven()`
-- [Examples](Examples) — `example_lattices.py` (every TPMS type, skeletal/sheet, cylindrical/polar) and `example_heat_exchanger.py` (Gyroid-partitioned crossflow heat exchanger)
+- [Examples](Examples) — `example_lattices.py` (every TPMS type, skeletal/sheet, cylindrical/polar) and `example_heat_exchanger.py` (graded-gyroid counterflow heat exchanger)

@@ -23,6 +23,8 @@ Best viewed in Ray Trace mode for full PBR reflection/refraction.
 
 Run:
     python Examples/Basic/example_lattices.py
+
+Startup: about 20 s on a cold kernel cache, about 1 s once cached.
 """
 
 import math

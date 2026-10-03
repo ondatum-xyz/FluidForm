@@ -28,6 +28,8 @@ Console output:
 
 Run:
     python Examples/Advanced/example_injector_head.py
+
+Startup: about 5 s on a cold kernel cache, about 1 s once cached.
 """
 
 import math
