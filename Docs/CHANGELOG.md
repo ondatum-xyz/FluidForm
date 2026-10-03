@@ -30,6 +30,19 @@ propulsion analysis it carried is gone.
 - **Tests and CI:** the `physics` and `equilibrium_combustion` suites are
   gone; CI runs `test_undo_stack` and `test_pipe_network` and installs only
   numpy.
+- **Printability: the build plate isn't an overhang (#130).** The overhang
+  overlay painted the underside of a part resting on the plate red, as the
+  worst overhang; it now gives downward faces within a layer height of the
+  plate the self-supporting tint. `PrintabilityAnalyser.analyse()` measures
+  "on the bed" from the build plate too (new `BuildVolume.plate_height()`,
+  the volume's lowest face along the build direction) instead of the part's
+  lowest point, so a part raised off the plate now has its underside
+  counted, as the overlay shows it. `optimize_orientation()` keeps the
+  drop-to-bed rule through the new `analyse(drop_to_bed=True)`, whose bed
+  height is now taken from the projected surface: off a cell boundary its
+  bottom edges were counted (about 10% of a box's surface). The overlay
+  kernel takes two new arguments, `plate_h` and `plate_tol`. New
+  `issue130_plate_overhang` test suite.
 - **Rays no longer pass through surfaces (#127, #132).** The Direct and
   Ray Traced marchers took a hit only at |d| < 0.001 and always stepped
   forward by |d|. An SDF that over-estimates distance even slightly (an
