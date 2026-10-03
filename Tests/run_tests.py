@@ -350,6 +350,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "issue134_hdri_srgb",
+        "file":    "test_issue134_hdri_srgb.py",
+        "desc":    "Issue #134 regression: load_hdri decodes 8/16-bit images from sRGB, normalises 16-bit, leaves float HDR untouched",
+        "timeout": 60,
+    },
+    {
         "name":    "issue90_pointcloud_aabb",
         "file":    "test_issue90_pointcloud_aabb.py",
         "desc":    "Issue #90 regression: PointCloud BVH leaf AABB no longer double-counts center (load_from_numpy + add_points paths)",
