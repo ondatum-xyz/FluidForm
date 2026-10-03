@@ -5,6 +5,8 @@ import taichi as ti
 import trimesh
 from skimage import measure
 
+from .FluidSystem import FluidSystem
+
 
 # Sampling kernels. The grids are ndarrays, not fields: an ndarray is freed
 # with its last reference, where every field allocation is a new SNode tree
@@ -40,7 +42,17 @@ def _sampling_grid(scene, resolution):
     """
     lo = hi = None
     scene._build_bvh()  # no-op if the BVH is already current
-    if scene.num_bvh_nodes > 0 and int(scene.root_idx[None]) >= 0:
+    # The BVH holds disabled objects too (printed_only() just switches them
+    # off), so when some are off, bound the enabled ones instead: exporting
+    # one part of a wide scene shouldn't spend the resolution on the rest.
+    # Fluids and unbounded objects (lattices) fall back to the root box.
+    live = [o for o in scene.objects if getattr(o, "enabled", True)]
+    if 0 < len(live) < len(scene.objects) and not any(isinstance(o, FluidSystem) for o in live):
+        boxes = [scene._object_leaf_aabb(o) for o in live]
+        if not any(unb for _, _, unb in boxes):
+            lo = np.min([np.asarray(b[0], dtype=np.float64) for b in boxes], axis=0)
+            hi = np.max([np.asarray(b[1], dtype=np.float64) for b in boxes], axis=0)
+    if lo is None and scene.num_bvh_nodes > 0 and int(scene.root_idx[None]) >= 0:
         root = scene.bvh_nodes[int(scene.root_idx[None])]
         lo = np.array([float(root.min.x), float(root.min.y), float(root.min.z)])
         hi = np.array([float(root.max.x), float(root.max.y), float(root.max.z)])
