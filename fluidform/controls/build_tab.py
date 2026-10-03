@@ -15,14 +15,16 @@ import traceback
 
 import taichi as ti
 
-from .widgets import cycle_button, f32_eq, hint, item_row, legend, readout, section, slider
+from .widgets import colour_bar, cycle_button, f32_eq, hint, item_row, readout, section, slider
 
 # Build directions the Printability section offers (GGUI has no dropdown).
 _AXES = [("+Y", (0.0, 1.0, 0.0)), ("-Y", (0.0, -1.0, 0.0)),
          ("+X", (1.0, 0.0, 0.0)), ("-X", (-1.0, 0.0, 0.0)),
          ("+Z", (0.0, 0.0, 1.0)), ("-Z", (0.0, 0.0, -1.0))]
-# The overhang overlay's colours (SceneRenderer.apply_overhang_overlay).
-_OK, _NEAR, _OVER = (0.10, 0.90, 0.25), (1.00, 0.80, 0.05), (0.95, 0.10, 0.10)
+# Samples of the overlay's colour ramp the Build tab's colour bar is drawn
+# from, 0° (a wall) to 90° (a flat ceiling): enough that the bar's linear
+# ramps between them match the overlay's curves.
+_RAMP_SAMPLES = 46
 # Export resolutions: samples along the part's longest axis. A fixed set,
 # not a slider, so a session compiles and allocates for a handful at most.
 _RESOLUTIONS = [128, 256, 384, 512]
@@ -81,9 +83,8 @@ def _printability(gui, r, state):
     if picked != current:
         bv.build_direction = ti.Vector(list(_AXES[picked][1]))
 
-    legend(gui, [("Faces up or sideways", _OK),
-                 ("Faces down but prints, yellower near the limit", _NEAR),
-                 ("Overhang that needs support, redder when flatter", _OVER)])
+    if on:
+        _overhang_scale(gui, deg, state)
 
     if gui.button("Analyse"):
         _analyse(r)
@@ -100,7 +101,27 @@ def _printability(gui, r, state):
             if r._printability_key != _analysis_key(r):
                 hint(gui, "Settings have changed since this analysis", caution=True)
             hint(gui, "Approximate: sampled on a 64³ grid across the build volume."
-                      " Faces resting on the bed don't count")
+                      " Faces resting on the build plate don't count")
+
+
+def _overhang_scale(gui, deg, state):
+    """The overlay's colour scale, from a vertical face (0°) to a flat
+    ceiling (90°), with the self-supporting limit marked. The colours come
+    from the overlay's own colour function (SceneRenderer.overhang_ramp),
+    re-sampled only when the limit changes."""
+    cached = state.get("_overhang_ramp")
+    if cached is None or not f32_eq(cached[0], deg):
+        from ..SceneRenderer import OVERHANG_NEAR, OVERHANG_OK, OVERHANG_OVER, overhang_ramp
+        ramp = overhang_ramp(_RAMP_SAMPLES, math.radians(deg))
+        fallback = [("Faces up or sideways", OVERHANG_OK),
+                    ("Faces down but prints, yellower near the limit", OVERHANG_NEAR),
+                    ("Overhang that needs support, redder when flatter", OVERHANG_OVER)]
+        cached = (deg, [tuple(float(c) for c in row[:3]) for row in ramp], fallback)
+        state["_overhang_ramp"] = cached
+    colour_bar(gui, cached[1], marks=[(deg / 90.0, f"{deg:.0f}°")],
+               above=("Self-supporting", "Needs support"), below=("0°", "90°"), fallback=cached[2])
+    hint(gui, "Overhang from vertical: up to the mark prints unsupported, past it needs support."
+              " Faces up or sideways get the lightest green")
 
 
 def _analysis_key(r):

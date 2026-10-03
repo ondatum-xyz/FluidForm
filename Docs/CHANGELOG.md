@@ -30,6 +30,35 @@ propulsion analysis it carried is gone.
 - **Tests and CI:** the `physics` and `equilibrium_combustion` suites are
   gone; CI runs `test_undo_stack` and `test_pipe_network` and installs only
   numpy.
+- **Printability: the build plate isn't an overhang (#130).** The overhang
+  overlay painted the underside of a part resting on the plate red, as the
+  worst overhang; it now gives downward faces within a layer height of the
+  plate the self-supporting tint. `PrintabilityAnalyser.analyse()` measures
+  "on the bed" from the build plate too (new `BuildVolume.plate_height()`,
+  the volume's lowest face along the build direction) instead of the part's
+  lowest point, so a part raised off the plate now has its underside
+  counted, as the overlay shows it. `optimize_orientation()` keeps the
+  drop-to-bed rule through the new `analyse(drop_to_bed=True)`, whose bed
+  height is now taken from the projected surface: off a cell boundary its
+  bottom edges were counted (about 10% of a box's surface). The overlay
+  kernel takes two new arguments, `plate_h` and `plate_tol`. New
+  `issue130_plate_overhang` test suite.
+- **Rays no longer pass through surfaces (#127, #132).** The Direct and
+  Ray Traced marchers took a hit only at |d| < 0.001 and always stepped
+  forward by |d|. An SDF that over-estimates distance even slightly (an
+  imported mesh's trilinear grid: by 0.002-0.008; fBm displacement such as
+  `surface_roughen`: by far more) stepped the ray past the surface, and it
+  walked on through the interior: it hit the back wall from inside (a
+  back-facing normal, so a black speck) or came out the far side (a
+  pinhole). A sign change between two samples now means the surface lies
+  between them, and the ray closes in on it with up to `REFINE_TRIPS` (5)
+  secant steps. Camera rays that run out of steps within half a pixel of a
+  surface (grazing rays, which crept toward it at |d| = 0.002-0.05) count
+  as hits. Stanford Bunny (Direct, 960x540): 393 pinholes and 1,014 black
+  pixels → 10 and 64, all on the silhouette; `example_noise`'s fine-grain
+  sphere: 12% of its pixels see-through → 2 pixels. Exact SDFs render as
+  before. Cold compile: Direct +5%, Ray Traced +3%. New
+  `issue127_132_march_overshoot` test suite.
 - **`Scene.load_hdri` decodes LDR images from sRGB (#134).** 8-bit
   environment images (PNG/JPEG) were divided by 255 but not decoded, so
   the renderer's own gamma encode was applied on top: washed-out sky, too
@@ -38,6 +67,17 @@ propulsion analysis it carried is gone.
   now handled too. Float HDR/EXR input is unchanged. Scenes that light
   with an LDR map get darker and more saturated; raise `hdri_exposure` if
   one now looks too dark. New `issue134_hdri_srgb` test suite.
+- **Build tab: an overhang colour bar (#135).** Printability's three colour
+  swatches are replaced, while the overlay is on, by a colour bar from a
+  vertical face (0°, "Self-supporting") to a flat ceiling (90°, "Needs
+  support"), with the self-supporting limit marked and labelled; it moves
+  with the Max Overhang slider. The bar is sampled from the overlay's own
+  colour function: the overlay kernel's colours moved into one `@ti.func`
+  (`_overhang_tint`, constants `OVERHANG_OK/NEAR/OVER`) that
+  `apply_overhang_overlay` and the new `overhang_ramp(n, threshold)` both
+  run, so the two can't drift apart. The panel raster gains a linear colour
+  ramp primitive (`DrawList.ramp`, `Panel.colour_bar`); GGUI and test GUIs
+  keep a text legend. New `issue135_overhang_colour_bar` test suite.
 - **`RefImage` decodes its image from sRGB.** The texture was used as a
   linear albedo straight from the file's sRGB bytes, so the renderer
   gamma-encoded it twice: blacks and dark tones came out mid-grey and
