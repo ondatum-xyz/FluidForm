@@ -7,8 +7,9 @@ End-to-end implicit geometry pipeline using an imported polygon mesh:
      soup, then voxelises it into a 128³ signed-distance grid. From this
      point the mesh is a first-class SDF: ray-march rendering, CSG boolean
      operations, and lattice intersection all work transparently.
-  2. Combine with an SDF primitive — the bunny is smooth-unioned with a
-     Sphere (k=3.0 blend) to demonstrate mesh + primitive CSG.
+  2. Orient and place it — the STL is Z-up, so `up_axis='z'` stands it upright
+     (scene is Y-up) and `place_on_floor=True` centres it on the build plate
+     with its lowest point resting on y = 0.
   3. Overhang analysis — press 'H' to toggle the heat-map overlay that
      flags faces steeper than the self-supporting angle (red = needs
      support structures in FDM/SLM printing).
@@ -31,7 +32,6 @@ import taichi as ti
 from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.MeshObject import MeshObject
 from fluidform.GeometryObject import Material
-from fluidform.Primitives import Sphere
 from fluidform.MarchingCubes import MarchingCubes
 
 STL_PATH = "Examples/Models/Stanford_Bunny_sample.stl"
@@ -49,6 +49,8 @@ print("(converts the explicit mesh triangles into an implicit SDF grid)")
 bunny = MeshObject(
     mesh_path=STL_PATH,
     grid_res=128,
+    up_axis='z',          # the STL is Z-up; the scene is Y-up
+    place_on_floor=True,  # centred on X/Z, base resting on the build plate (y=0)
     material=Material(
         color=ti.Vector([0.85, 0.75, 0.65]),
         alpha=1.0,
@@ -61,15 +63,9 @@ bunny = MeshObject(
     ),
 )
 
-# ── Mesh + primitive CSG demo ───────────────────────────────────────────────
-# The Stanford Bunny sits in roughly (x: -23..84, y: -42..45, z: 5..113).
-# Drop a sphere on its back to show a mesh SDF unions seamlessly with any
-# primitive SDF — the smooth-union blend (k=3) fillets the join.
-_back_sphere = Sphere(center=ti.Vector([30.0, 45.0, 59.0]), radius=18.0)
-bunny = bunny.union(_back_sphere, k=3.0)
-
 # ── Scene ───────────────────────────────────────────────────────────────────
-chamber = BuildVolume(center=[30.0, 0.0, 59.0], size=[140.0, 140.0, 140.0], shape='box')
+# The bunny is ~108 wide x 108 tall x 88 deep after orientation; the plate is y = 0.
+chamber = BuildVolume(center=[0.0, 60.0, 0.0], size=[140.0, 120.0, 140.0], shape='box')
 
 scene = Scene(
     name="Mesh Import — Stanford Bunny",

@@ -38,7 +38,7 @@ All take `(period, thickness, center=(0,0,0), orientation=identity, lattice_type
 | `Lidinoid` | Lidinoid level-set — high surface area, good for heat exchangers |
 | `Neovius` | `3(cos x + cos y + cos z) + 4·cos x·cos y·cos z` — steeper gradient than the 3-term surfaces (overrides an internal normalisation constant to compensate) |
 | `FischerKoch` | Fischer–Koch S surface |
-| `SplitP` | Split Schwarz-P surface |
+| `SplitP` | Split-P surface (two connected channels) |
 
 `GyroidShell(period, thickness, center=(0,0,0), orientation=identity, **kwargs)` is a distinct subclass of `Gyroid` — it has **no `lattice_type` parameter**; it's always a symmetric two-sided shell (`|val| - thickness/2`), for when you want a constant-thickness membrane following the Gyroid surface rather than either the skeletal or sheet mode.
 
