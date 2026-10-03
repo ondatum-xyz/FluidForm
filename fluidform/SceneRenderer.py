@@ -4429,7 +4429,8 @@ class Scene:
         cx, cy, cz   = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
         c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
         val = c2x*sy*cz + cx*c2y*sz + sx*cy*c2z
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
+        # 0.4 (not the shared 0.5): gradient reaches ~2.44, see FischerKoch._norm_const
+        return 0.4 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_splitp(self, p_local: ti.math.vec3, params: ti.math.vec4,
@@ -4440,10 +4441,14 @@ class Scene:
         safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
-        val = (ti.cos(sp.x + sp.y) + ti.cos(sp.x - sp.y) +
-               ti.cos(sp.y + sp.z) + ti.cos(sp.y - sp.z) +
-               ti.cos(sp.z + sp.x) + ti.cos(sp.z - sp.x))
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
+        sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
+        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
+        val = (1.1 * (ti.sin(2.0*sp.x)*sz*cy + ti.sin(2.0*sp.y)*sx*cz + ti.sin(2.0*sp.z)*sy*cx)
+               - 0.2 * (c2x*c2y + c2y*c2z + c2z*c2x)
+               - 0.4 * (c2x + c2y + c2z))
+        # 0.25: gradient reaches ~3.6, see SplitP._norm_const
+        return 0.25 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_gyroidshell(self, p_local: ti.math.vec3, params: ti.math.vec4,
