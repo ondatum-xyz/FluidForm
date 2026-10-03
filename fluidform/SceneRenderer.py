@@ -424,6 +424,11 @@ TILE_CAP = 32
 RAY_LIST_CAP = 8
 RAY_LIST_MIN_NODES = 7   # i.e. at least 4 leaves
 
+# Issues #127/#132: sphere-trace samples spent closing in on a surface the
+# ray stepped through (secant steps from the two samples either side), in
+# the Direct and Ray Traced marchers. The last one is taken as the hit.
+REFINE_TRIPS = 5
+
 # Issue #101: surfaces the Direct tier's ray meets, at most, continuing
 # through glass (each piece of glass takes two: in and out). Past them, the
 # transmitted light is the environment behind the last surface.
@@ -471,6 +476,64 @@ SceneUniforms = ti.types.struct(
     skylight_color     = ti.math.vec3,
     skylight_intensity = ti.f32,
 )
+
+# ── Overhang overlay colour ramp ────────────────────────────────────────────
+# One definition, used by the viewport overlay (Scene.apply_overhang_overlay)
+# and sampled for the Build tab's colour bar (overhang_ramp), so the two
+# can't drift apart (issue #135).
+OVERHANG_OK   = (0.10, 0.90, 0.25)   # green  — self-supporting
+OVERHANG_NEAR = (1.00, 0.80, 0.05)   # yellow — near / at the threshold
+OVERHANG_OVER = (0.95, 0.10, 0.10)   # red    — needs support
+
+
+@ti.func
+def _overhang_tint(dot_val, sin_thresh):
+    """The overlay colour and blend weight (times the overlay's alpha) for a
+    face whose normal · build direction is ``dot_val``, against a threshold
+    of ``sin_thresh`` = sin(self-supporting angle from vertical).
+
+    Faces up or sideways: a light green tint. Faces down but within the
+    threshold: green toward yellow as they near it, half strength. Past it:
+    yellow → red with severity, full strength."""
+    col_ok   = ti.Vector(OVERHANG_OK)
+    col_marg = ti.Vector(OVERHANG_NEAR)
+    col_over = ti.Vector(OVERHANG_OVER)
+    col = col_ok
+    weight = 0.25
+    if dot_val < -sin_thresh:
+        severity = ti.math.clamp(
+            (-dot_val - sin_thresh) / ti.max(1.0 - sin_thresh, 1e-4), 0.0, 1.0)
+        col = ti.math.mix(col_marg, col_over, severity)
+        weight = 1.0
+    elif dot_val < 0.0:
+        t_marg = -dot_val / ti.max(sin_thresh, 1e-4)
+        col = ti.math.mix(col_ok, col_marg, t_marg * 0.6)
+        weight = 0.5
+    return col, weight
+
+
+@ti.kernel
+def _sample_overhang_ramp(out: ti.types.ndarray(dtype=ti.f32, ndim=2), threshold: ti.f32):
+    n = out.shape[0]
+    for k in range(n):
+        # Overhang angle past vertical, 0 (a wall) to 90° (a flat ceiling).
+        a = ti.cast(k, ti.f32) / ti.cast(ti.max(n - 1, 1), ti.f32) * (0.5 * ti.math.pi)
+        col, weight = _overhang_tint(-ti.sin(a), ti.sin(threshold))
+        for c in ti.static(range(3)):
+            out[k, c] = col[c]
+        out[k, 3] = weight
+
+
+def overhang_ramp(n, threshold):
+    """The overlay's colours for ``n`` overhang angles evenly spaced from 0
+    (a vertical wall) to 90° (a flat ceiling), against a self-supporting
+    angle of ``threshold`` radians: an (n, 4) float32 array of r, g, b and
+    the overlay's blend weight (0.25 / 0.5 / 1). Runs the overlay's own
+    colour function, ``_overhang_tint``."""
+    out = np.zeros((int(n), 4), np.float32)
+    _sample_overhang_ramp(out, float(threshold))
+    return out
+
 
 @ti.data_oriented
 class BuildVolume:
@@ -521,6 +584,15 @@ class BuildVolume:
         self.self_supporting_angle = _math.radians(self_supporting_angle_deg)
         self.self_supporting_angle_deg = float(self_supporting_angle_deg)
         self.layer_height = float(layer_height)
+
+    def plate_height(self, build_direction=None):
+        """Height of the build plate along ``build_direction`` (default the
+        volume's own): the volume's lowest extent along that direction,
+        i.e. the face the layers stack up from. Heights are ``p · dir``."""
+        d = self.build_direction if build_direction is None else build_direction
+        d = [float(d[i]) for i in range(3)]
+        return sum(float(self.center_val[i]) * d[i] - float(self.bounds_val[i]) * abs(d[i])
+                   for i in range(3))
 
 class Camera:
     def __init__(self, pos=(0, 0, 5), target=(0, 0, 0)):
@@ -1396,9 +1468,14 @@ class Scene:
         self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
         # Grid-level edits (shell/offset/booleans/filters) applied since the
         # last bake, in order. They live only in sdf_grid: a rebake from the
-        # objects discards them, and no export path reads the grid, so
-        # export_step warns while this is non-empty.
+        # objects discards them, so while this is non-empty the exports
+        # (MarchingCubes, Voxelizer, export_step) read the grid, not the
+        # objects (issue #99).
         self._grid_edits = []
+        # Room baked into the grid past the objects' box for an edit that
+        # grows the surface (offset, shell), so it isn't clipped at the
+        # grid's edge. 0 for a plain bake.
+        self._grid_pad = 0.0
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
@@ -1500,8 +1577,9 @@ class Scene:
         """(Re)bake the SDF grid from scratch. BVH must be up to date."""
         self._bake_dense_pass()
 
-    def _update_grid_bounds(self):
-        """Tighten grid_bounds to the BVH AABB before each bake.
+    def _update_grid_bounds(self, pad=0.0):
+        """Tighten grid_bounds to the BVH AABB before each bake, plus `pad`
+        on every side (room for a grid edit that grows the surface).
 
         The build volume is often much larger than the geometry it contains;
         baking 256³ over the build volume wastes resolution on empty space and
@@ -1529,7 +1607,7 @@ class Scene:
         # we don't need extra padding for ray entry.
         extent = b_max - b_min
         max_extent = max(float(extent.x), float(extent.y), float(extent.z), 1e-3)
-        inflate = max_extent * (2.0 / 256.0)
+        inflate = max_extent * (2.0 / 256.0) + float(pad)
         inflate_v = ti.Vector([inflate, inflate, inflate])
         b_min = b_min - inflate_v
         b_max = b_max + inflate_v
@@ -1550,20 +1628,22 @@ class Scene:
         self.grid_bounds_max[None] = b_max
         self.grid_size[None]       = b_max - b_min
 
-    def _ensure_grid_clean(self):
+    def _ensure_grid_clean(self, pad=0.0):
         """Rebake the SDF grid if stale. Called at the start of render().
 
         Phase 6: use_sdf_cache is set to 1 whenever the scene contains bakeable
         objects (see sync_objects_to_gpu), so this guard is equivalent to
         "scene has bakeable objects".  Pure analytic scenes skip the bake.
         Grid is rebaked whenever _grid_dirty is set and use_sdf_cache is enabled.
+        `pad`: room past the objects' box for a grid edit (see _require_grid).
         """
         if self._grid_dirty and self.use_sdf_cache[None]:
             self._build_bvh()          # grid samples via BVH, so ensure that's fresh
-            self._update_grid_bounds() # tighten grid to BVH AABB before bake
+            self._update_grid_bounds(pad)  # tighten grid to BVH AABB before bake
             self.bake_sdf_grid()
             self._grid_dirty = False
             self._grid_edits = []
+            self._grid_pad = float(pad)
 
     @property
     def sdf_cache(self) -> bool:
@@ -1787,12 +1867,18 @@ class Scene:
     # grid is clean before operating and mark it NOT dirty afterwards
     # (the grid IS the source of truth post-op).
 
-    def _require_grid(self, edit=None):
+    def _require_grid(self, edit=None, grow=0.0):
         """Ensure the grid is baked and cache is active.
 
         `edit` names the grid op about to run (recorded in _grid_edits after
         the bake, so a rebake here doesn't wipe it); None for a scene whose
         grid is only read, like the `other` operand of a boolean.
+
+        `grow`: how far the op moves the surface outward. The grid is fitted
+        to the objects with only a 2-voxel margin, so on a grid holding no
+        edits yet it's refitted (and rebaked) with that much room. Once it
+        holds edits a rebake would lose them, so a growth past the room left
+        is only caught afterwards, by _check_grid_clipping (issue #99).
 
         Also pins the persistent sdf_cache preference on (issue #59): the
         grid is the source of truth after a voxel op, and before this a
@@ -1804,9 +1890,48 @@ class Scene:
             self.use_sdf_cache[None] = 1
             self._grid_dirty = True
         self._sdf_cache_pref = True
-        self._ensure_grid_clean()
+        if not self._grid_edits and grow > self._grid_pad:
+            self._grid_dirty = True    # refit with room for the growth
+        if self._grid_dirty:           # (a rebake drops any edits anyway)
+            self._ensure_grid_clean(pad=grow)
         if edit is not None:
             self._grid_edits.append(edit)
+            self._edge_inside_before = self._grid_edge_inside_count()
+
+    def _check_grid_clipping(self):
+        """Warn when the edit just made (the last in _grid_edits) moved the
+        surface out to the grid's edge, where it's cut off: more boundary
+        voxels are inside than before it. Unbounded objects (infills)
+        clipped to the build volume are inside there already, so they
+        don't count."""
+        after = self._grid_edge_inside_count()
+        if after > self._edge_inside_before:
+            gmin = self.grid_bounds_min[None]
+            gmax = self.grid_bounds_max[None]
+            print(f"[Scene.{self._grid_edits[-1]}] WARNING: the edited surface reaches the edge of "
+                  f"the SDF grid ({gmin.x:.3g}, {gmin.y:.3g}, {gmin.z:.3g}) to "
+                  f"({gmax.x:.3g}, {gmax.y:.3g}, {gmax.z:.3g}) and is clipped there. The grid "
+                  f"is fitted to the objects with room for the first growing edit only "
+                  f"(offset/shell); apply the largest growth first, or before other edits.")
+
+    @ti.kernel
+    def _grid_edge_inside_count(self) -> ti.i32:
+        """Inside (negative) voxels on the grid's six faces."""
+        n = 0
+        nx, ny, nz = self.grid_res[0], self.grid_res[1], self.grid_res[2]
+        for a, b in ti.ndrange(nx, nx):
+            # The grid is cubic (grid_res is n³), so one loop covers each
+            # face pair; edges and corners count more than once, consistently.
+            for f in ti.static(range(6)):
+                I = ti.Vector([0, a, b])
+                if ti.static(f == 1): I = ti.Vector([nx - 1, a, b])
+                if ti.static(f == 2): I = ti.Vector([a, 0, b])
+                if ti.static(f == 3): I = ti.Vector([a, ny - 1, b])
+                if ti.static(f == 4): I = ti.Vector([a, b, 0])
+                if ti.static(f == 5): I = ti.Vector([a, b, nz - 1])
+                if self.sdf_grid[I] < 0.0:
+                    n += 1
+        return n
 
     # --- Offset / Shell / Smoothen / Fillet ---
 
@@ -1818,14 +1943,17 @@ class Scene:
 
     def offset(self, mm: float):
         """Grow (positive) or shrink (negative) the baked surface by `mm`."""
-        self._require_grid("offset")
+        self._require_grid("offset", grow=max(float(mm), 0.0))
         self._grid_offset(mm)
+        self._check_grid_clipping()
         return self
 
     def shell(self, thickness: float):
         """Hollow the geometry to a wall of `thickness` mm."""
-        self._require_grid("shell")
+        # The wall is centred on the surface, so half of it lies outside.
+        self._require_grid("shell", grow=abs(float(thickness)) * 0.5)
         self._grid_shell(thickness)
+        self._check_grid_clipping()
         return self
 
     @ti.kernel
@@ -1857,6 +1985,7 @@ class Scene:
         self._require_grid("bool_add")
         other._require_grid()
         self._grid_bool_min(other.sdf_grid)
+        self._check_grid_clipping()
         return self
 
     def bool_subtract(self, other: 'Scene'):
@@ -1864,6 +1993,7 @@ class Scene:
         self._require_grid("bool_subtract")
         other._require_grid()
         self._grid_bool_subtract(other.sdf_grid)
+        self._check_grid_clipping()
         return self
 
     def bool_intersect(self, other: 'Scene'):
@@ -1871,6 +2001,7 @@ class Scene:
         self._require_grid("bool_intersect")
         other._require_grid()
         self._grid_bool_max(other.sdf_grid)
+        self._check_grid_clipping()
         return self
 
     @ti.kernel
@@ -2565,9 +2696,19 @@ class Scene:
         with `printed = False` (fluids, references to the part...) are
         disabled, then re-enabled on exit. For whatever samples the scene
         SDF to make or check the print: overhang analysis, mesh export.
-        Costs two sync_objects_to_gpu() calls when anything is left out."""
+        Costs two sync_objects_to_gpu() calls when anything is left out.
+
+        With grid edits pending (shell, offset...) it leaves the objects
+        alone and warns: the edited grid holds every object as it was
+        baked, so it can't leave one out, and the syncs would mark the grid
+        for a rebake that discards the edits (issue #99)."""
         skipped = [o for o in self.objects
                    if not getattr(o, "printed", True) and getattr(o, "enabled", True)]
+        if skipped and self._grid_edits:
+            print(f"[Scene] WARNING: grid edits ({', '.join(dict.fromkeys(self._grid_edits))}) "
+                  f"hold every object, so {len(skipped)} unprinted object(s) can't be left "
+                  f"out: {', '.join(type(o).__name__ for o in skipped)}.")
+            skipped = []
         for o in skipped:
             o.enabled = False
         if skipped:
@@ -2891,9 +3032,11 @@ class Scene:
           CSG-combined/deformed objects and unsupported primitive types are
           skipped and named in a ``[StepWriter] SKIPPED`` line.
 
-        Neither path reads the baked SDF grid, so grid-level edits
-        (``shell``, ``offset``, ``bool_*``, filters …) are not exported;
-        a warning names them when any are pending.
+        Grid-level edits (``shell``, ``offset``, ``bool_*``, filters …)
+        live only in the baked SDF grid, which the analytic writer can't
+        read: while any are pending the default picks the tessellated
+        path, which meshes the grid. Forcing ``analytic=True`` then warns
+        that they're left out.
 
         **Tessellated path** (``analytic=False``)
           Runs ``MarchingCubes.export_sdf_to_stl`` to produce a triangle
@@ -2901,8 +3044,8 @@ class Scene:
           Requires ``trimesh`` and ``scikit-image``.
 
         When ``analytic=None`` (default), the analytic path is used if
-        *all* objects in the scene are supported primitives; otherwise the
-        tessellated path is attempted.
+        *all* objects in the scene are supported primitives and there are
+        no grid edits; otherwise the tessellated path is attempted.
 
         .. note::
            CadQuery is not available in this environment.  The
@@ -2924,13 +3067,6 @@ class Scene:
         """
         from .StepWriter import write_scene_step, step_unsupported_reason
 
-        if self._grid_edits:
-            # Both paths below evaluate the objects (analytic B-Rep, or
-            # MarchingCubes over scene_sdf_with_id); neither reads sdf_grid.
-            print(f"[export_step] WARNING: grid edits "
-                  f"({', '.join(dict.fromkeys(self._grid_edits))}) are not "
-                  f"exported — the file holds the geometry from before them.")
-
         # Class name alone isn't enough: a Box with a subtraction() is still
         # a Box, but the analytic writer can only emit the bare primitive.
         all_supported = all(
@@ -2938,9 +3074,15 @@ class Scene:
             for obj in self.objects if getattr(obj, "enabled", True)
         )
 
-        use_analytic = analytic if analytic is not None else all_supported
+        use_analytic = analytic if analytic is not None else (all_supported and not self._grid_edits)
 
         if use_analytic:
+            if self._grid_edits:
+                # The analytic writer emits the objects; the edits are only
+                # in sdf_grid (the tessellated path meshes that).
+                print(f"[export_step] WARNING: grid edits "
+                      f"({', '.join(dict.fromkeys(self._grid_edits))}) are not "
+                      f"exported — the file holds the geometry from before them.")
             # write_scene_step names anything it skips.
             ok = write_scene_step(self.objects, path, name=self.name or "Scene")
             if not ok:
@@ -3312,25 +3454,7 @@ class Scene:
                 })
                 continue
 
-            wmin, wmax, unbounded = self._object_world_aabb(obj)
-
-            # CSG: the GPU evaluates base ∘ aux (see _eval_obj_sdf), so the
-            # leaf box has to bound the *combined* surface, not just the base
-            # primitive's. Union can reach anywhere either operand reaches,
-            # plus up to k/4 of smooth-min bulge; subtraction/intersection can
-            # only shrink the base, and an intersection with an unbounded
-            # base (Gyroid.intersection(Box)) is bounded by the other operand.
-            aux = getattr(obj, 'csg_other', None)
-            csg = getattr(obj, 'csg_type', 0)
-            if aux is not None and csg != 0:
-                amin, amax, a_unb = self._object_world_aabb(aux)
-                if csg == 1:
-                    pad = max(float(getattr(obj, 'csg_k', 0.0)), 0.0) * 0.25
-                    wmin = np.minimum(wmin, amin) - pad
-                    wmax = np.maximum(wmax, amax) + pad
-                    unbounded = unbounded or a_unb
-                elif csg == 3 and unbounded and not a_unb:
-                    wmin, wmax, unbounded = amin, amax, False
+            wmin, wmax, unbounded = self._object_leaf_aabb(obj)
 
             obj_aabbs.append({
                 'min': ti.Vector([float(wmin[0]), float(wmin[1]), float(wmin[2])]),
@@ -3389,6 +3513,30 @@ class Scene:
         self._bvh_topology_dirty = False
 
         self._build_cell_lists()
+
+    def _object_leaf_aabb(self, obj):
+        """World-space (min, max, unbounded) for one non-fluid object,
+        including its CSG operand: the box its BVH leaf gets."""
+        wmin, wmax, unbounded = self._object_world_aabb(obj)
+
+        # CSG: the GPU evaluates base ∘ aux (see _eval_obj_sdf), so the
+        # leaf box has to bound the *combined* surface, not just the base
+        # primitive's. Union can reach anywhere either operand reaches,
+        # plus up to k/4 of smooth-min bulge; subtraction/intersection can
+        # only shrink the base, and an intersection with an unbounded
+        # base (Gyroid.intersection(Box)) is bounded by the other operand.
+        aux = getattr(obj, 'csg_other', None)
+        csg = getattr(obj, 'csg_type', 0)
+        if aux is not None and csg != 0:
+            amin, amax, a_unb = self._object_world_aabb(aux)
+            if csg == 1:
+                pad = max(float(getattr(obj, 'csg_k', 0.0)), 0.0) * 0.25
+                wmin = np.minimum(wmin, amin) - pad
+                wmax = np.maximum(wmax, amax) + pad
+                unbounded = unbounded or a_unb
+            elif csg == 3 and unbounded and not a_unb:
+                wmin, wmax, unbounded = amin, amax, False
+        return wmin, wmax, unbounded
 
     def _object_world_aabb(self, obj):
         """World-space (min, max, unbounded) for one non-fluid object's own
@@ -5701,14 +5849,37 @@ class Scene:
         # 5.2 s of render_visibility's 8.7 s.  Re-entering the loop body in a
         # resolve state reuses the one call site below; the arithmetic is
         # unchanged.  Same fix as #77 (render_overlays) and #61 (normals).
-        # Loop trips are 128 + 1 so a hit on the final march step still gets
-        # its resolve trip.
+        # Loop trips are 128 + REFINE_TRIPS + 1 so a hit on the final march
+        # step still gets its refine and resolve trips.
+        #
+        # Issues #127/#132: `refining` is a third state. An SDF that over-
+        # estimates distance even slightly (a mesh's trilinear grid: 0.002 to
+        # 0.008; fBm displacement: far more) can step the ray past the surface
+        # by more than the 0.001 hit tolerance. |d| stepping then always moves
+        # forward, so the ray walked on through the interior and hit the back
+        # wall from inside (a back-facing normal: a black speck) or came out
+        # the far side (a pinhole). A sign change between two samples now
+        # means the surface lies between them: the ray closes in on it by
+        # secant steps (up to REFINE_TRIPS samples, the last taken as the
+        # hit). Grazing rays that run out of steps
+        # within half a pixel of a surface take their next sample as the hit
+        # too (they used to read as misses, after creeping in at |d| =
+        # 0.002-0.05 for 100+ steps). Each refine sample is a re-entry of
+        # the one SDF call site below, not a second one (see #81 above).
         resolving   = 0
-        for step in range(129):
-            # The 129th trip exists only to resolve an id; marching still gets
-            # exactly the documented 128 steps, so ray hit/miss is unchanged.
-            if resolving == 0 and step == 128:
-                break
+        refining    = 0      # refine samples taken; REFINE_TRIPS = take this one
+        n_march     = 0
+        prev_d      = 0.0
+        prev_t      = d_total
+        pix_tol     = 1.0 / (3.0 * self.res[1])  # half a pixel's angle (_primary_ray_dir's 1.5 FOV)
+        for step in range(128 + REFINE_TRIPS + 1):
+            if resolving == 0 and refining == 0 and n_march == 128:
+                # Out of steps: take the next sample as the hit if the last
+                # one was within half a pixel of a surface; else a miss.
+                if prev_d > 0.0 and prev_d < prev_t * pix_tol:
+                    refining = REFINE_TRIPS
+                else:
+                    break
             p_t = ro + rd * d_total
             d = 1e10
             # Issue #82 pattern, applied to the grid path: `use_grid` is a
@@ -5748,7 +5919,7 @@ class Scene:
             if resolving == 1:
                 break
             d = self.apply_slicing(d, p_t)
-            if ti.abs(d) < 0.001:
+            if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
                 hit_id = last_obj_id
                 d_hit  = d
                 if hit_id == -1:
@@ -5757,7 +5928,20 @@ class Scene:
                     resolving = 1
                     continue
                 break
+            if refining > 0 or prev_d * d < 0.0:
+                # Stepped through the surface (in through it, or out of
+                # glass): it lies between the last two samples. Close in by
+                # the secant through them.
+                t_next = d_total - d * (d_total - prev_t) / (d - prev_d)
+                prev_d = d
+                prev_t = d_total
+                d_total = t_next
+                refining += 1
+                continue
+            prev_d = d
+            prev_t = d_total
             d_total += ti.max(ti.abs(d), 0.001)
+            n_march += 1
             if d_total > 5000.0:
                 break
         return hit_id, d_total, d_hit
@@ -6586,7 +6770,22 @@ class Scene:
                 hit_id = -1
                 last_obj_id = -1
                 d_hit = 0.0
-                for step in range(256):
+                # Issues #127/#132: the same refine as _trace_primary_hit. A
+                # sign change between samples (in through a surface, or out of
+                # glass) means the surface lies between them: close in on it
+                # by secant steps instead of |d|-stepping on through the
+                # interior. Camera rays that run out of steps within half a
+                # pixel of a surface hit it.
+                refining = 0
+                n_march  = 0
+                prev_d   = 0.0
+                prev_t   = d_total
+                for step in range(256 + REFINE_TRIPS):
+                    if refining == 0 and n_march == 256:
+                        if bounce == 0 and prev_d > 0.0 and prev_d < prev_t * (1.0 / (3.0 * self.res[1])):
+                            refining = REFINE_TRIPS
+                        else:
+                            break
                     p_t = ro + rd * d_total
                     d = 1e10
                     if use_grid == 1:
@@ -6604,7 +6803,7 @@ class Scene:
                     # Use |d| as hit condition so sphere tracing works correctly
                     # inside glass (d < 0). Without this, the ray immediately
                     # re-hits the entry surface every step inside the medium.
-                    if ti.abs(d) < 0.001:
+                    if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
                         hit_id = last_obj_id
                         d_hit  = d
                         # Grid-only hit (no analytic objects touched this step) —
@@ -6613,9 +6812,19 @@ class Scene:
                         if hit_id == -1:
                             _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
                         break
+                    if refining > 0 or prev_d * d < 0.0:
+                        t_next = d_total - d * (d_total - prev_t) / (d - prev_d)
+                        prev_d = d
+                        prev_t = d_total
+                        d_total = t_next
+                        refining += 1
+                        continue
+                    prev_d = d
+                    prev_t = d_total
                     # |d| as step ensures forward progress even inside glass.
                     # No LOD acceleration — it causes banding on complex geometry.
                     d_total += ti.max(ti.abs(d), 0.001)
+                    n_march += 1
                     if d_total > 5000.0:
                         break
 
@@ -7377,13 +7586,41 @@ class Scene:
             d, _ = self.scene_sdf_with_id_bvh(p, 0, 0.0)
             out[i, j, k] = d
 
+    @ti.func
+    def rendered_sdf(self, p):
+        """The scene SDF as the render kernels march it: the baked grid when
+        the cache is on, with the analytic BVH on top when there are
+        non-bakeable objects (or instead, with the cache off). Includes grid
+        edits, which the objects' own SDFs don't, so the exports sample
+        this while edits are pending (issue #99)."""
+        use_grid = self.use_sdf_cache[None]
+        d = 1e10
+        if use_grid == 1:
+            d = self.sample_sdf_grid(p)
+        if self.has_analytic_layer[None] == 1 or use_grid == 0:
+            d_a, _ = self.scene_sdf_with_id_bvh(p, 0, 0.0)
+            d = ti.min(d, d_a)
+        return d
+
+    @property
+    def has_grid_edits(self) -> bool:
+        """True while sdf_grid holds edits (shell, offset, booleans,
+        filters) that the objects don't: exports then read the grid."""
+        return bool(self._grid_edits)
+
+    def grid_bounds(self):
+        """The baked grid's world-space box, as two numpy arrays."""
+        return (self.grid_bounds_min[None].to_numpy().astype(np.float64),
+                self.grid_bounds_max[None].to_numpy().astype(np.float64))
+
     @ti.kernel
     def fill_voxel_grid(self,
                         solid:  ti.template(),
                         obj_id: ti.template(),
                         gmin:   ti.types.vector(3, ti.f32),
                         cell:   ti.types.vector(3, ti.f32),
-                        nx: ti.i32, ny: ti.i32, nz: ti.i32):
+                        nx: ti.i32, ny: ti.i32, nz: ti.i32,
+                        from_grid: ti.template()):
         """Voxelise the scene: mark solid voxels and record which object owns them.
 
         Parameters
@@ -7392,6 +7629,9 @@ class Scene:
         gmin          : vec3  — world-space corner of grid
         cell          : vec3  — cell size per axis
         nx, ny, nz    : int   — grid dimensions (must match field shape)
+        from_grid     : bool (compile-time) — take solidity from
+                        rendered_sdf (grid edits included) instead of the
+                        objects; the owner is still the nearest object.
 
         Note: explicit nx/ny/nz replace the struct-for so Taichi can compile
         this kernel without a concrete field type (Taichi 1.7 compatibility).
@@ -7399,6 +7639,8 @@ class Scene:
         for i, j, k in ti.ndrange(nx, ny, nz):
             p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
             d, oid = self.scene_sdf_with_id_bvh(p, 0, 0.0)
+            if ti.static(from_grid):
+                d = self.rendered_sdf(p)
             if d < 0.0:
                 solid[i, j, k]  = 1
                 obj_id[i, j, k] = oid
@@ -7427,6 +7669,11 @@ class Scene:
                 colors_g[i, j, k] = col.y
                 colors_b[i, j, k] = col.z
 
+    def _plate_tolerance(self):
+        """How far above the build plate a downward face still rests on it
+        (one layer, floored at the ray march's hit precision)."""
+        return max(float(self.build_volume.layer_height), 1e-3)
+
     @ti.kernel
     def apply_overhang_overlay(self,
                                cam_pos:    ti.types.vector(3, ti.f32),
@@ -7434,7 +7681,9 @@ class Scene:
                                build_dir:  ti.types.vector(3, ti.f32),
                                threshold:  ti.f32,
                                alpha:      ti.f32,
-                               pixel_stride: ti.i32):
+                               pixel_stride: ti.i32,
+                               plate_h:    ti.f32,
+                               plate_tol:  ti.f32):
         """
         Post-process pass: blend a build-direction overhang colour map over
         the already-rendered ``pixels_accum`` — the raster tier
@@ -7445,11 +7694,14 @@ class Scene:
         normal leans from straight down, i.e. how far the face leans past
         vertical)
         -------------
-        Green  (0.1, 0.9, 0.25) — faces up or sideways (light tint)
+        Green  (OVERHANG_OK)    — faces up or sideways (light tint)
         Green → yellow          — faces down but still self-supporting,
                                   yellower as it nears the threshold
-        Yellow → red (0.95, 0.1, 0.1) — overhangs past the threshold: needs
+        Yellow → red (OVERHANG_OVER) — overhangs past the threshold: needs
                                   support, redder the flatter it is
+        (``_overhang_tint``, shared with the Build tab's colour bar.)
+        Downward faces on the build plate (within ``plate_tol`` of it) are
+        the first layer, not overhangs, so get the self-supporting tint.
         Objects that aren't printed (`printed = False`) keep their shaded
         colour.
 
@@ -7467,14 +7719,14 @@ class Scene:
             Blend strength [0, 1].  0 = invisible, 1 = fully overrides PBR.
         pixel_stride : int
             Matches the stride used in the shading pass for progressive rendering.
+        plate_h / plate_tol : float
+            The build plate's height along ``build_dir`` (``p · build_dir``,
+            from ``BuildVolume.plate_height``) and how far above it a face
+            still rests on it (a layer height).
         """
         fwd   = (cam_target - cam_pos).normalized()
         right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
         up    = right.cross(fwd)
-
-        col_ok   = ti.Vector([0.10, 0.90, 0.25])   # green  — self-supporting
-        col_marg = ti.Vector([1.00, 0.80, 0.05])   # yellow — near threshold
-        col_over = ti.Vector([0.95, 0.10, 0.10])   # red    — needs support
 
         for i, j in self.pixels_accum:
             if (i % pixel_stride == 0) and (j % pixel_stride == 0):
@@ -7494,33 +7746,13 @@ class Scene:
                     p  = cam_pos + rd * t_hit
                     n  = self.get_normal_optimized(p, hit_id)
 
-                    dot_val    = n.dot(build_dir)
-                    sin_thresh = ti.sin(threshold)
-
-                    if dot_val < -sin_thresh:
-                        # Overhang: scale red intensity with severity past threshold
-                        severity = ti.math.clamp(
-                            (-dot_val - sin_thresh) / ti.max(1.0 - sin_thresh, 1e-4),
-                            0.0, 1.0,
-                        )
-                        ov_col = ti.math.mix(col_marg, col_over, severity)
-                        self.pixels_accum[i, j] = (
-                            self.pixels_accum[i, j] * (1.0 - alpha) + ov_col * alpha
-                        )
-                    elif dot_val < 0.0:
-                        # Marginal: downward but within threshold — light yellow tint
-                        t_marg = -dot_val / ti.max(sin_thresh, 1e-4)
-                        marg_col = ti.math.mix(col_ok, col_marg, t_marg * 0.6)
-                        self.pixels_accum[i, j] = (
-                            self.pixels_accum[i, j] * (1.0 - alpha * 0.5) +
-                            marg_col * (alpha * 0.5)
-                        )
-                    else:
-                        # Upward face — subtle green tint only
-                        self.pixels_accum[i, j] = (
-                            self.pixels_accum[i, j] * (1.0 - alpha * 0.25) +
-                            col_ok * (alpha * 0.25)
-                        )
+                    dot_val = n.dot(build_dir)
+                    col, weight = _overhang_tint(dot_val, ti.sin(threshold))
+                    if dot_val < 0.0 and p.dot(build_dir) - plate_h <= plate_tol:
+                        # Resting on the plate: the first layer, supported.
+                        col, weight = ti.Vector(OVERHANG_OK), 0.25
+                    a = alpha * weight
+                    self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - a) + col * a
 
     def render(self, t=0.0, camera=None):
         active_camera = camera if camera is not None else self.camera
@@ -7588,6 +7820,8 @@ class Scene:
                     float(self.build_volume.self_supporting_angle),
                     float(self.overhang_overlay_alpha),
                     1,
+                    float(self.build_volume.plate_height()),
+                    self._plate_tolerance(),
                 )
 
         elif render_mode == 1:

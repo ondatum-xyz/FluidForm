@@ -227,7 +227,8 @@ def test_grid_edits_warned():
     bakes = []
     scene.bake_sdf_grid = lambda: bakes.append(1)
     scene._build_bvh = lambda: None
-    scene._update_grid_bounds = lambda: None
+    scene._update_grid_bounds = lambda pad=0.0: None
+    scene._grid_edge_inside_count = lambda: 0
     scene._grid_shell = lambda t: None
     scene._grid_offset = lambda mm: None
 

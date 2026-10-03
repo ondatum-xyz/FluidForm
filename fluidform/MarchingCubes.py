@@ -5,6 +5,8 @@ import taichi as ti
 import trimesh
 from skimage import measure
 
+from .FluidSystem import FluidSystem
+
 
 # Sampling kernels. The grids are ndarrays, not fields: an ndarray is freed
 # with its last reference, where every field allocation is a new SNode tree
@@ -17,6 +19,14 @@ def _sample_scene(scene: ti.template(), out: ti.types.ndarray(dtype=ti.f32, ndim
     for i, j, k in ti.ndrange(out.shape[0], out.shape[1], out.shape[2]):
         d, _ = scene.scene_sdf_with_id(b_min + ti.Vector([i, j, k], dt=ti.f32) * step, 0, 0.0)
         out[i, j, k] = d
+
+
+@ti.kernel
+def _sample_rendered(scene: ti.template(), out: ti.types.ndarray(dtype=ti.f32, ndim=3),
+                     b_min: ti.types.vector(3, ti.f32), step: ti.types.vector(3, ti.f32)):
+    """The SDF as rendered, grid edits included (Scene.rendered_sdf)."""
+    for i, j, k in ti.ndrange(out.shape[0], out.shape[1], out.shape[2]):
+        out[i, j, k] = scene.rendered_sdf(b_min + ti.Vector([i, j, k], dt=ti.f32) * step)
 
 
 @ti.kernel
@@ -37,10 +47,27 @@ def _sampling_grid(scene, resolution):
     surface there. Sampling the whole build volume, as the build-volume
     path used to, spent most samples on empty space; a part a third of the
     volume's width got a third of the resolution.
+
+    With grid edits pending the bounds are the baked grid's instead: an
+    edit can move the surface past the objects' boxes (offset, shell), and
+    the grid is the only place it exists.
     """
     lo = hi = None
     scene._build_bvh()  # no-op if the BVH is already current
-    if scene.num_bvh_nodes > 0 and int(scene.root_idx[None]) >= 0:
+    # The BVH holds disabled objects too (printed_only() just switches them
+    # off), so when some are off, bound the enabled ones instead: exporting
+    # one part of a wide scene shouldn't spend the resolution on the rest.
+    # Fluids and unbounded objects (lattices) fall back to the root box.
+    # Grid edits (shell, offset, booleans) have their own bounds.
+    live = [o for o in scene.objects if getattr(o, "enabled", True)]
+    if scene.has_grid_edits:
+        lo, hi = scene.grid_bounds()
+    elif 0 < len(live) < len(scene.objects) and not any(isinstance(o, FluidSystem) for o in live):
+        boxes = [scene._object_leaf_aabb(o) for o in live]
+        if not any(unb for _, _, unb in boxes):
+            lo = np.min([np.asarray(b[0], dtype=np.float64) for b in boxes], axis=0)
+            hi = np.max([np.asarray(b[1], dtype=np.float64) for b in boxes], axis=0)
+    if lo is None and scene.num_bvh_nodes > 0 and int(scene.root_idx[None]) >= 0:
         root = scene.bvh_nodes[int(scene.root_idx[None])]
         lo = np.array([float(root.min.x), float(root.min.y), float(root.min.z)])
         hi = np.array([float(root.max.x), float(root.max.y), float(root.max.z)])
@@ -84,6 +111,10 @@ class MarchingCubes:
         printed_only : bool — leave out objects with ``printed = False``
                              (see ``Scene.printed_only``), e.g. fluids.
 
+        Grid edits (``Scene.shell``, ``offset``, ``bool_*``, filters) are
+        exported: while any are pending the mesh comes from the baked grid,
+        as rendered, rather than the objects (issue #99).
+
         Returns the ``trimesh.Trimesh`` written, or None if the scene has no
         surface in its bounds.
         """
@@ -91,7 +122,8 @@ class MarchingCubes:
         with scene.printed_only() if printed_only else contextlib.nullcontext():
             origin, step, shape = _sampling_grid(scene, resolution)
             grid = ti.ndarray(ti.f32, shape=shape)
-            _sample_scene(scene, grid, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
+            sample = _sample_rendered if scene.has_grid_edits else _sample_scene
+            sample(scene, grid, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
             data = grid.to_numpy()
         mesh = _to_mesh(data, origin, step)
         if mesh is None:
@@ -120,6 +152,10 @@ class MarchingCubes:
                                 cubic voxels.
         printed_only  : bool  — leave out objects with ``printed = False``.
 
+        With grid edits pending, each group gets the part of the edited grid
+        nearer its objects than any other group's (the edits aren't per
+        object, so they're shared out by distance).
+
         Returns
         -------
         list[str] — paths of written STL files.
@@ -141,14 +177,29 @@ class MarchingCubes:
             o_v, s_v = ti.Vector(origin.tolist()), ti.Vector(step.tolist())
             print(f"[MarchingCubes] Multi-material export: {len(groups)} material group(s), "
                   f"resolution={resolution}")
-            written = []
-            for mat_idx, (color_key, obj_indices) in enumerate(groups.items()):
-                # The union (minimum) of the group's objects' SDFs.
+            # Each group's SDF: the union (minimum) of its objects' SDFs.
+            group_sdfs = []
+            for obj_indices in groups.values():
                 combined = None
                 for obj_idx in obj_indices:
                     _sample_object(scene, obj_idx, grid, o_v, s_v)
                     d = grid.to_numpy()
                     combined = d if combined is None else np.minimum(combined, d)
+                group_sdfs.append(combined)
+            edited = None
+            if scene.has_grid_edits:
+                _sample_rendered(scene, grid, o_v, s_v)
+                edited = grid.to_numpy()
+            written = []
+            for mat_idx, color_key in enumerate(groups):
+                combined = group_sdfs[mat_idx]
+                if edited is not None:
+                    # The edited grid, where this group is the nearest:
+                    # half the gap to the nearest other group's SDF is
+                    # negative on its side of the bisector.
+                    others = [g for n, g in enumerate(group_sdfs) if n != mat_idx]
+                    combined = (np.maximum(edited, (combined - np.minimum.reduce(others)) * 0.5)
+                                if others else edited)
                 mesh = _to_mesh(combined, origin, step)
                 if mesh is None:
                     print(f"  [mat {mat_idx}] no isosurface — skipping.")

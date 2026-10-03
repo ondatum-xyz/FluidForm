@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""
+test_issue99_grid_edit_export.py — Issue #99: grid edits are exported
+==========================================================================
+Scene.shell/offset/bool_*/filters only change the baked sdf_grid. The
+exports evaluated the objects, so they wrote the part from before the
+edits, and the Voxelizer's sync_objects_to_gpu() marked the grid for a
+rebake that threw the edits away for rendering too.
+
+1  A shelled 10 mm cube exports as a shell: STL with an outer and an inner
+   surface (about twice the area), its volume the wall's; the edits
+   survive the export
+2  The Voxelizer fills from the edited grid (voxel volume ≈ the wall's)
+   and leaves the edits in place (no sync, grid not dirty)
+3  A growing offset refits the grid with room for it: offset(+2) exports
+   the full rounded box, not one clipped at the grid's edge, with no
+   warning; a second growth past the room left warns that it's clipped
+4  Multi-material STL shares the edited grid out by nearest material
+   group: each shelled cube comes out as its own shell
+5  printed_only() with edits pending leaves the objects alone (warns, the
+   grid isn't marked dirty)
+6  export_step with edits pending takes the tessellated path by default
+
+Run:
+    python Tests/run_tests.py issue99_grid_edit_export
+    python Tests/test_issue99_grid_edit_export.py
+"""
+
+import contextlib
+import io
+import os
+import sys
+import tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+import taichi as ti
+
+ti.init(arch=ti.cpu, offline_cache=False)
+
+import numpy as np
+import trimesh
+
+from fluidform.GeometryObject import Material
+from fluidform.MarchingCubes import MarchingCubes
+from fluidform.Primitives import Box
+from fluidform.SceneRenderer import Scene
+from fluidform.Voxelizer import SceneVoxelizer
+
+PASS = "\033[32mPASS\033[0m"
+FAIL = "\033[31mFAIL\033[0m"
+_failures = 0
+_TMP = tempfile.mkdtemp()
+RES = 64  # export samples along the longest side
+
+
+def _assert(cond, label, detail=""):
+    global _failures
+    if cond:
+        print(f"  {PASS} {label}")
+    else:
+        _failures += 1
+        print(f"  {FAIL} {label}  {detail}")
+
+
+def _close(value, want, rel):
+    return abs(value - want) <= rel * want
+
+
+def _cube(center=(0.0, 0.0, 0.0), color=None):
+    box = Box(center=ti.Vector(list(center)), bounds=ti.Vector([5.0, 5.0, 5.0]))  # 10 mm cube
+    if color is not None:
+        box.material = Material(color=ti.Vector(list(color)))
+    return box
+
+
+def _stl(scene, name):
+    return MarchingCubes.export_sdf_to_stl(scene, os.path.join(_TMP, name), resolution=RES)
+
+
+def _captured(fn):
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        result = fn()
+    sys.stdout.write(buf.getvalue())
+    return result, buf.getvalue()
+
+
+# A shell of wall t centred on the cube's faces: outside, the cube offset by
+# t/2 (rounded edges); inside, a sharp cube of side 10 - t.
+WALL = 1.0
+OUTER_VOL = 10.0 ** 3 + 6 * 100.0 * 0.5 + 12 * 10.0 * np.pi * 0.25 / 4 + 4.0 / 3.0 * np.pi * 0.125
+SHELL_VOL = OUTER_VOL - (10.0 - WALL) ** 3                      # ≈ 595
+OUTER_AREA = 600.0 + 12 * 10.0 * (np.pi * 0.5 / 2) + 4 * np.pi * 0.25
+SHELL_AREA = OUTER_AREA + 6 * (10.0 - WALL) ** 2                # ≈ 1183, solid 600
+
+SHELLED = Scene(name="test_issue99_shell", headless=True, objects=[_cube()])
+
+
+def test_shell_stl():
+    print("\n1  A shelled cube exports as a shell")
+    solid = _stl(SHELLED, "solid.stl")
+    _assert(solid is not None and _close(solid.area, 600.0, 0.03), "before: the solid cube (area 600)",
+            f"{None if solid is None else solid.area:.1f}")
+    SHELLED.shell(WALL)
+    mesh = _stl(SHELLED, "shell.stl")
+    _assert(mesh is not None, "a mesh is written")
+    if mesh is None:
+        return
+    _assert(_close(mesh.area, SHELL_AREA, 0.04), f"outer + inner surface, area ≈ {SHELL_AREA:.0f}",
+            f"{mesh.area:.1f}")
+    _assert(mesh.body_count == 2, "two surfaces: the outside and the void", f"{mesh.body_count} bodies")
+    _assert(_close(abs(mesh.volume), SHELL_VOL, 0.05), f"volume is the wall's, ≈ {SHELL_VOL:.0f}",
+            f"{mesh.volume:.1f}")
+    _assert(SHELLED._grid_edits == ["shell"] and not SHELLED._grid_dirty, "the edit survives the export",
+            f"edits={SHELLED._grid_edits} dirty={SHELLED._grid_dirty}")
+
+
+def test_voxelizer():
+    print("\n2  The Voxelizer fills from the edited grid")
+    # 128: at 64 the 1 mm wall is under 6 voxels thick and each face's
+    # voxel layers alias by ±1 (±200 mm³ over the shell's area).
+    vox = SceneVoxelizer(SHELLED, resolution=128)
+    res = vox.voxelize()
+    volume = float(res["solid"].sum()) * float(np.prod(res["cell"]))
+    _assert(_close(volume, SHELL_VOL, 0.08), f"voxel volume ≈ the wall's ({SHELL_VOL:.0f}, solid 1000)",
+            f"{volume:.1f}")
+    _assert(SHELLED._grid_edits == ["shell"] and not SHELLED._grid_dirty,
+            "no sync: the edit is still in the grid", f"edits={SHELLED._grid_edits} dirty={SHELLED._grid_dirty}")
+    _assert(int(res["obj_ids"][res["solid"]].min()) == 0, "solid voxels are owned by the cube")
+
+
+GROWN = Scene(name="test_issue99_offset", headless=True, objects=[_cube()])
+
+
+def test_offset_room():
+    print("\n3  A growing offset gets room in the grid")
+    _, out = _captured(lambda: GROWN.offset(2.0))
+    lo, hi = GROWN.grid_bounds()
+    _assert(np.all(lo <= -7.0) and np.all(hi >= 7.0), "the grid is refitted past the grown surface (±7)",
+            f"{lo} {hi}")
+    _assert("WARNING" not in out, "no clipping warning", repr(out))
+    mesh = _stl(GROWN, "offset.stl")
+    # Rounded box: the cube plus slabs, quarter-cylinder edges and corner spheres of radius 2.
+    want = 1000.0 + 6 * 100.0 * 2 + 12 * 10.0 * np.pi * 4 / 4 + 4.0 / 3.0 * np.pi * 8
+    _assert(mesh is not None and _close(abs(mesh.volume), want, 0.04),
+            f"exports the whole rounded box, volume ≈ {want:.0f}",
+            f"{None if mesh is None else mesh.volume:.1f}")
+    _, out = _captured(lambda: GROWN.offset(3.0))
+    _assert("WARNING" in out and "clipped" in out, "growing past the room left warns it's clipped", repr(out))
+
+
+MULTI = Scene(name="test_issue99_multi", headless=True,
+              objects=[_cube((-8.0, 0.0, 0.0), (1.0, 0.0, 0.0)), _cube((8.0, 0.0, 0.0), (0.0, 0.0, 1.0))])
+
+
+def test_multi_material():
+    print("\n4  Multi-material STL shares the edited grid out by material")
+    MULTI.shell(WALL)
+    base = os.path.join(_TMP, "multi")
+    written = MarchingCubes.export_multi_material_stl(MULTI, base, resolution=RES)
+    _assert(len(written) == 2, "one file per material", f"{written}")
+    for path, x in zip(written, (-8.0, 8.0)):
+        mesh = trimesh.load(path)
+        _assert(mesh.body_count == 2 and _close(abs(mesh.volume), SHELL_VOL, 0.08)
+                and abs(mesh.centroid[0] - x) < 0.5,
+                f"{os.path.basename(path)}: its own cube's shell (x = {x:+.0f})",
+                f"bodies={mesh.body_count} volume={mesh.volume:.1f} centroid={mesh.centroid}")
+
+
+def test_printed_only():
+    print("\n5  printed_only() leaves an edited scene's objects alone")
+    MULTI.objects[1].printed = False
+    try:
+        def run():
+            with MULTI.printed_only():
+                return MULTI.objects[1].enabled, MULTI._grid_dirty
+        (enabled, dirty), out = _captured(run)
+        _assert(enabled and not MULTI._grid_dirty and not dirty, "the unprinted cube stays enabled, grid clean",
+                f"enabled={enabled} dirty={dirty}/{MULTI._grid_dirty}")
+        _assert("can't be left out" in out, "and it says so", repr(out))
+    finally:
+        MULTI.objects[1].printed = True
+    _assert(MULTI._grid_edits == ["shell"], "the edit survives", f"{MULTI._grid_edits}")
+
+
+def test_step_default_path():
+    print("\n6  export_step with edits pending takes the tessellated path")
+    _, out = _captured(lambda: SHELLED.export_step(os.path.join(_TMP, "shell.step")))
+    _assert("[MarchingCubes]" in out and "[StepWriter]" not in out,
+            "meshes the grid instead of writing the bare Box", repr(out[-400:]))
+    _assert("not exported" not in out, "no 'edits not exported' warning on that path", repr(out[-400:]))
+    _, out = _captured(lambda: SHELLED.export_step(os.path.join(_TMP, "forced.step"), analytic=True))
+    _assert("grid edits (shell) are not exported" in out, "forcing analytic=True still warns", repr(out))
+
+
+def main() -> int:
+    test_shell_stl()
+    test_voxelizer()
+    test_offset_room()
+    test_multi_material()
+    test_printed_only()
+    test_step_default_path()
+    print(f"\n{'All passed' if _failures == 0 else f'{_failures} failed'}")
+    return 1 if _failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
