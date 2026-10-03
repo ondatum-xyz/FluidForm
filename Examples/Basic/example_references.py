@@ -16,10 +16,13 @@ laid out as one small worked example instead of scattered props:
   Height ruler     Vertical orange RefLine at the back-left corner, 0 to 80,
                    with a small Gizmo marking its base
 
-A reference image (a checkerboard swatch from Library/Images) is composited
-bottom-left over the view as picture-in-picture, the way you would keep a
-drawing or material swatch in view while modelling. Use the "Reference" tab in
-the controls panel to pan, zoom, change opacity or hide it.
+  Reference image  RefImage — a checkerboard swatch standing at the back-left
+                   of the chamber, facing the viewer. It is a real object with a
+                   world position and orientation, so it stays put as you
+                   orbit (in the style of a drawing pinned behind the part).
+
+(Scene.import_reference_image is the screen-space alternative: it pins a
+picture to the corner of the window instead of to a place in the scene.)
 
 Run:
     python Examples/Basic/example_references.py
@@ -32,7 +35,7 @@ import taichi as ti
 from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.GeometryObject import Material
 from fluidform.Assets.Library import MaterialsLibrary
-from fluidform.References import Gizmo, RefPlane, RefLine
+from fluidform.References import Gizmo, RefPlane, RefLine, RefImage
 
 mat = MaterialsLibrary()
 
@@ -93,8 +96,15 @@ ruler = RefLine(start=ruler_base, end=ti.Vector([-40.0, 80.0, 40.0]), thickness=
 ruler.material = solid(0.95, 0.5, 0.1)
 gizmo_ruler = Gizmo(center=ruler_base, size=5.0, thickness=0.18)
 
+# ── Reference image, pinned to a place in the scene ─────────────────────────
+# Stands against the back wall (z = -45), facing +Z toward the default camera.
+image_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                          "Library", "Images", "Checkerboard_pattern.png")
+ref_image = RefImage(image_path, center=ti.Vector([-22.0, 24.0, -45.0]), width=40.0,
+                     normal=ti.Vector([0.0, 0.0, 1.0]), up=ti.Vector([0.0, 1.0, 0.0]))
+
 all_objects = [
-    gizmo_origin, plane_plate,
+    gizmo_origin, plane_plate, ref_image,
     gizmo_p, leg_x, leg_z, leg_y, line_vector, plane_section,
     ruler, gizmo_ruler,
 ]
@@ -107,12 +117,6 @@ renderer = Scene(
     show_controls=True,
     objects=all_objects,
 )
-
-# ── Reference image ─────────────────────────────────────────────────────────
-# Picture-in-picture overlay, bottom-left. Pan/zoom/opacity live in the
-# "Reference" controls tab; `renderer.show_ref_image = False` hides it.
-project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-renderer.import_reference_image(os.path.join(project_root, "Library", "Images", "Checkerboard_pattern.png"))
 
 # Default execution loop
 renderer.start()
