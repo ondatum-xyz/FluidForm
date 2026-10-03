@@ -398,8 +398,6 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
-    },
-    {
         "name":    "issue99_grid_edit_export",
         "file":    "test_issue99_grid_edit_export.py",
         "desc":    "Issue #99: grid edits (shell/offset/bool_*) exported by MarchingCubes (single + multi-material), Voxelizer and export_step; grid refitted for growing edits, clipping warned; printed_only keeps edits",
