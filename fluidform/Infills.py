@@ -274,6 +274,11 @@ class FischerKoch(Lattice):
     Parameters match the other Lattice classes: ``period``, ``thickness``,
     ``lattice_type`` ('skeletal' or 'sheet'), optional ``center`` / ``orientation``.
     """
+    # Level-set gradient reaches ~2.44 (vs 1.73 for the Gyroid), so the shared
+    # 0.5 scale overestimates distance by up to ~22% and the sphere tracer
+    # overshoots thin walls. 1/2.44 ~= 0.41 -> 0.4 stays conservative.
+    _norm_const = 0.4
+
     def __init__(self, period, thickness,
                  center=ti.Vector([0.0, 0.0, 0.0]),
                  orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
@@ -294,13 +299,23 @@ class FischerKoch(Lattice):
 
 @ti.data_oriented
 class SplitP(Lattice):
-    """Split-P (or Split Schwarz-P) surface — a TPMS formed by alternating
-    Schwarz-P cells that 'split' the channel topology.  Level-set:
+    """Split-P surface — a genuine TPMS (two interpenetrating, connected
+    channels).  Level-set:
 
-        cos(x+y) + cos(x-y) + cos(y+z) + cos(y-z) + cos(z+x) + cos(z-x) = t
+        1.1·(sin2x·sinz·cosy + sin2y·sinx·cosz + sin2z·siny·cosx)
+        - 0.2·(cos2x·cos2y + cos2y·cos2z + cos2z·cos2x)
+        - 0.4·(cos2x + cos2y + cos2z) = t
+
+    (The earlier cos(x±y)-sum formula was not a TPMS: its t>0.5 region is a
+    lattice of sealed spherical pockets, which showed up as a defect at the
+    centre of each cell.)
 
     Parameters match the other Lattice classes.
     """
+    # Level set spans about +-1.8 with gradient up to ~3.6 (Gyroid: 1.73), so
+    # the shared 0.5 scale would overestimate distance; 1/4 stays conservative.
+    _norm_const = 0.25
+
     def __init__(self, period, thickness,
                  center=ti.Vector([0.0, 0.0, 0.0]),
                  orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
@@ -313,9 +328,12 @@ class SplitP(Lattice):
 
     @ti.func
     def _level_set(self, sp: ti.math.vec3) -> ti.f32:
-        return (ti.cos(sp.x + sp.y) + ti.cos(sp.x - sp.y) +
-                ti.cos(sp.y + sp.z) + ti.cos(sp.y - sp.z) +
-                ti.cos(sp.z + sp.x) + ti.cos(sp.z - sp.x))
+        sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
+        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
+        return (1.1 * (ti.sin(2.0*sp.x)*sz*cy + ti.sin(2.0*sp.y)*sx*cz + ti.sin(2.0*sp.z)*sy*cx)
+                - 0.2 * (c2x*c2y + c2y*c2z + c2z*c2x)
+                - 0.4 * (c2x + c2y + c2z))
 
 
 @ti.data_oriented

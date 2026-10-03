@@ -127,6 +127,21 @@ def _is_grid_backed(obj) -> bool:
 _LATTICE_INVERT_OFFSET = 100.0
 
 
+def _thread_params(obj):
+    """Pack a Thread into evaluate_primitive's 4 float params (type_id 9).
+
+    (major_r, half_len, pitch, taper_r) leaves no slot for the two remaining
+    Python-side constants, so they ride on signs (both fields are otherwise
+    always positive): major_r < 0 -> internal thread (tapped pocket);
+    half_len < 0 -> 55 deg Whitworth/BSP form (depth 2H/3, H = 0.9605p)
+    instead of 60 deg ISO/UN (depth 5/8 * sqrt(3)/2 * p).
+    """
+    whitworth = obj.thread_depth > 0.6 * obj.pitch  # 0.6403p vs 0.5413p
+    return (obj.major_r if obj.external else -obj.major_r,
+            -obj.half_len if whitworth else obj.half_len,
+            obj.pitch, obj.taper_r)
+
+
 def _lattice_mode_param(obj) -> float:
     """params.z for a TPMS lattice: lattice_type (+10/+20 field modes),
     plus _LATTICE_INVERT_OFFSET when the lattice is inverted, so the GPU
@@ -2325,6 +2340,9 @@ class Scene:
                 elif aux_name == 'Cone':
                     a_aux_type_id[i] = 12
                     a_aux_params[i] = (float(aux.r1), float(aux.r2), float(aux.h), 0.0)
+                elif aux_name == 'Thread':
+                    a_aux_type_id[i] = 9
+                    a_aux_params[i] = _thread_params(aux)
                 elif aux_name == 'Helix':
                     a_aux_type_id[i] = 13
                     a_aux_params[i] = (float(aux.radius), float(aux.height), float(aux.pitch), float(aux.thickness))
@@ -2417,10 +2435,11 @@ class Scene:
                 a_type_id[i] = 14
                 a_params[i] = (obj.height, obj.radius, obj.thickness, 0.0)
             elif name == 'Thread':
-                # type_id 9: [major_r, half_len, pitch, taper_r]
+                # type_id 9: [±major_r, ±half_len, pitch, taper_r] — signs carry
+                # internal/Whitworth flags, see _thread_params.
                 # obj.bounds is already set to (major_r, half_len, major_r) for BVH
                 a_type_id[i] = 9
-                a_params[i]  = (obj.major_r, obj.half_len, obj.pitch, obj.taper_r)
+                a_params[i]  = _thread_params(obj)
             elif name == 'Torus':
                 a_type_id[i] = 10
                 a_params[i] = (float(obj.tx), float(obj.ty), 0.0, 0.0)
@@ -4429,7 +4448,8 @@ class Scene:
         cx, cy, cz   = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
         c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
         val = c2x*sy*cz + cx*c2y*sz + sx*cy*c2z
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
+        # 0.4 (not the shared 0.5): gradient reaches ~2.44, see FischerKoch._norm_const
+        return 0.4 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_splitp(self, p_local: ti.math.vec3, params: ti.math.vec4,
@@ -4440,10 +4460,14 @@ class Scene:
         safety = self._coord_safety_factor(p_local, int(params.w))
         freq = 2.0 * ti.math.pi / params.x
         sp   = p_local * freq
-        val = (ti.cos(sp.x + sp.y) + ti.cos(sp.x - sp.y) +
-               ti.cos(sp.y + sp.z) + ti.cos(sp.y - sp.z) +
-               ti.cos(sp.z + sp.x) + ti.cos(sp.z - sp.x))
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
+        sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
+        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
+        val = (1.1 * (ti.sin(2.0*sp.x)*sz*cy + ti.sin(2.0*sp.y)*sx*cz + ti.sin(2.0*sp.z)*sy*cx)
+               - 0.2 * (c2x*c2y + c2y*c2z + c2z*c2x)
+               - 0.4 * (c2x + c2y + c2z))
+        # 0.25: gradient reaches ~3.6, see SplitP._norm_const
+        return 0.25 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
 
     @ti.func
     def _sdf_gyroidshell(self, p_local: ti.math.vec3, params: ti.math.vec4,
@@ -4493,6 +4517,28 @@ class Scene:
         cby = qy - (k1y + k2y * t)
         s = -1.0 if (cbx < 0.0 and cay < 0.0) else 1.0
         return s * ti.sqrt(ti.min(cax*cax + cay*cay, cbx*cbx + cby*cby))
+
+    @ti.func
+    def _sdf_thread(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
+        # params: [±major_r, ±half_len, pitch, taper_r] — mirrors Thread.SDF.
+        # major_r < 0: internal thread; half_len < 0: 55 deg Whitworth depth.
+        major_r = ti.abs(params.x)
+        half_len = ti.abs(params.y)
+        pitch = params.z
+        depth_k = 0.5412658773652741   # 5/8 * sqrt(3)/2  (60 deg ISO/UN)
+        if params.y < 0.0:
+            depth_k = 0.6403333333333333   # 2/3 * 0.9605     (55 deg Whitworth)
+        r = ti.sqrt(p_local.x * p_local.x + p_local.z * p_local.z)
+        h = p_local.y
+        two_pi = 2.0 * ti.math.pi
+        phi = ti.atan2(p_local.z, p_local.x) - (two_pi / pitch) * h
+        phi = phi - two_pi * ti.floor(phi / two_pi + 0.5)
+        t = ti.abs(phi) / ti.math.pi
+        r_surf = major_r + params.w * h - depth_k * pitch * t
+        d_radial = r - r_surf
+        if params.x < 0.0:
+            d_radial = -d_radial
+        return ti.max(d_radial, ti.abs(h) - half_len)
 
     @ti.func
     def _sdf_helix(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
@@ -4826,6 +4872,9 @@ class Scene:
         if ti.static(8 in self.used_type_ids):
             if type_id == 8:
                 dist = self._sdf_neovius(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
+        if ti.static(9 in self.used_type_ids):
+            if type_id == 9:
+                dist = self._sdf_thread(p_local, params)
         if ti.static(14 in self.used_type_ids):
             if type_id == 14:
                 dist = self._sdf_pipe(p_local, params)
