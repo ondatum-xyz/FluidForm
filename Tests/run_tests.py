@@ -386,6 +386,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue135_overhang_colour_bar",
+        "file":    "test_issue135_overhang_colour_bar.py",
+        "desc":    "Issue #135: Build tab overhang colour bar sampled from the overlay's own colour function (overlay pixels match the ramp), threshold mark moves with the angle, no copied colours",
+        "timeout": 300,
+    },
+    {
         "name":    "issue130_plate_overhang",
         "file":    "test_issue130_plate_overhang.py",
         "desc":    "Issue #130: faces resting on the build plate aren't overhangs (overlay and PrintabilityAnalyser); raised parts still flagged; drop_to_bed for orientation search",
