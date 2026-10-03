@@ -386,6 +386,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue135_overhang_colour_bar",
+        "file":    "test_issue135_overhang_colour_bar.py",
+        "desc":    "Issue #135: Build tab overhang colour bar sampled from the overlay's own colour function (overlay pixels match the ramp), threshold mark moves with the angle, no copied colours",
+        "timeout": 300,
+    },
+    {
         "name":    "window_title",
         "file":    "test_window_title.py",
         "desc":    "Issue #102: GGUI's frame rate stripped from the window and Dock titles (macOS GLFWWindow override), other titles untouched",
