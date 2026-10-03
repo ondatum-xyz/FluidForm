@@ -518,6 +518,47 @@ class Panel:
             self.dl.circle(self._x0() + 5 * m.scale, yc + 0.5, 4.0 * m.scale, self._col(color))
             self._text(x0, yc, text, style, S.MUTED, max_w=self._x1() - x0)
 
+    def colour_bar(self, colors, marks=(), above=("", ""), below=("", "")):
+        """A colour scale: ``colors`` (n, 3) sampled evenly left to right,
+        drawn as pixel-aligned linear ramps between the samples. ``marks``:
+        (fraction along the bar, label) ticks, labelled under it.
+        ``above`` / ``below``: words over / under its left and right ends."""
+        m, dl = self.m, self.dl
+        style = "small"
+        lh = self.fonts.height(style) + 2 * m.scale
+        x0, x1 = round(self._x0()), round(self._x1())
+        if any(above):
+            ya = self._advance(lh, gap=m.row_gap * 0.2)
+            self._text(x0, ya + lh * 0.5, above[0], style, S.MUTED)
+            self._text(x1, ya + lh * 0.5, above[1], style, S.MUTED, align="r")
+        bar_h = 9 * m.scale
+        y = round(self._advance(bar_h, gap=m.row_gap * 0.35))
+        n = len(colors)
+        # Each segment's edges on whole pixels, so neighbours tile with no
+        # anti-aliased seam between them.
+        xs = [round(x0 + (x1 - x0) * k / (n - 1)) for k in range(n)]
+        for k in range(n - 1):
+            if xs[k + 1] > xs[k]:
+                dl.ramp(xs[k], y, xs[k + 1], y + round(bar_h), self._col(colors[k]), colors[k + 1])
+        yl = self._advance(lh, gap=m.row_gap * 0.5)
+        taken = []
+        for frac, label in marks:
+            xm = x0 + (x1 - x0) * float(frac)
+            dl.line(xm, y - 2 * m.scale, xm, y + bar_h + 2 * m.scale, 1.5 * m.scale, self._col(S.INK))
+            if label:
+                w = self.fonts.width(label, style)
+                xc = min(max(xm, x0 + w * 0.5), x1 - w * 0.5)
+                self._text(xc, yl + lh * 0.5, label, style, S.INK, align="c")
+                taken.append((xc - w * 0.5 - 4 * m.scale, xc + w * 0.5 + 4 * m.scale))
+        # End labels, unless a mark's label sits on top of them.
+        for text, align, xa in ((below[0], "l", x0), (below[1], "r", x1)):
+            if not text:
+                continue
+            w = self.fonts.width(text, style)
+            lo, hi = (xa, xa + w) if align == "l" else (xa - w, xa)
+            if not any(lo < b and a < hi for a, b in taken):
+                self._text(xa, yl + lh * 0.5, text, style, S.MUTED, align=align)
+
     def readout(self, label, value):
         m = self.m
         y = self._advance(m.row_h - 4 * m.scale)

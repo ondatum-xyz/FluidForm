@@ -467,6 +467,64 @@ SceneUniforms = ti.types.struct(
     skylight_intensity = ti.f32,
 )
 
+# ── Overhang overlay colour ramp ────────────────────────────────────────────
+# One definition, used by the viewport overlay (Scene.apply_overhang_overlay)
+# and sampled for the Build tab's colour bar (overhang_ramp), so the two
+# can't drift apart (issue #135).
+OVERHANG_OK   = (0.10, 0.90, 0.25)   # green  — self-supporting
+OVERHANG_NEAR = (1.00, 0.80, 0.05)   # yellow — near / at the threshold
+OVERHANG_OVER = (0.95, 0.10, 0.10)   # red    — needs support
+
+
+@ti.func
+def _overhang_tint(dot_val, sin_thresh):
+    """The overlay colour and blend weight (times the overlay's alpha) for a
+    face whose normal · build direction is ``dot_val``, against a threshold
+    of ``sin_thresh`` = sin(self-supporting angle from vertical).
+
+    Faces up or sideways: a light green tint. Faces down but within the
+    threshold: green toward yellow as they near it, half strength. Past it:
+    yellow → red with severity, full strength."""
+    col_ok   = ti.Vector(OVERHANG_OK)
+    col_marg = ti.Vector(OVERHANG_NEAR)
+    col_over = ti.Vector(OVERHANG_OVER)
+    col = col_ok
+    weight = 0.25
+    if dot_val < -sin_thresh:
+        severity = ti.math.clamp(
+            (-dot_val - sin_thresh) / ti.max(1.0 - sin_thresh, 1e-4), 0.0, 1.0)
+        col = ti.math.mix(col_marg, col_over, severity)
+        weight = 1.0
+    elif dot_val < 0.0:
+        t_marg = -dot_val / ti.max(sin_thresh, 1e-4)
+        col = ti.math.mix(col_ok, col_marg, t_marg * 0.6)
+        weight = 0.5
+    return col, weight
+
+
+@ti.kernel
+def _sample_overhang_ramp(out: ti.types.ndarray(dtype=ti.f32, ndim=2), threshold: ti.f32):
+    n = out.shape[0]
+    for k in range(n):
+        # Overhang angle past vertical, 0 (a wall) to 90° (a flat ceiling).
+        a = ti.cast(k, ti.f32) / ti.cast(ti.max(n - 1, 1), ti.f32) * (0.5 * ti.math.pi)
+        col, weight = _overhang_tint(-ti.sin(a), ti.sin(threshold))
+        for c in ti.static(range(3)):
+            out[k, c] = col[c]
+        out[k, 3] = weight
+
+
+def overhang_ramp(n, threshold):
+    """The overlay's colours for ``n`` overhang angles evenly spaced from 0
+    (a vertical wall) to 90° (a flat ceiling), against a self-supporting
+    angle of ``threshold`` radians: an (n, 4) float32 array of r, g, b and
+    the overlay's blend weight (0.25 / 0.5 / 1). Runs the overlay's own
+    colour function, ``_overhang_tint``."""
+    out = np.zeros((int(n), 4), np.float32)
+    _sample_overhang_ramp(out, float(threshold))
+    return out
+
+
 @ti.data_oriented
 class BuildVolume:
     """
@@ -7354,11 +7412,12 @@ class Scene:
         normal leans from straight down, i.e. how far the face leans past
         vertical)
         -------------
-        Green  (0.1, 0.9, 0.25) — faces up or sideways (light tint)
+        Green  (OVERHANG_OK)    — faces up or sideways (light tint)
         Green → yellow          — faces down but still self-supporting,
                                   yellower as it nears the threshold
-        Yellow → red (0.95, 0.1, 0.1) — overhangs past the threshold: needs
+        Yellow → red (OVERHANG_OVER) — overhangs past the threshold: needs
                                   support, redder the flatter it is
+        (``_overhang_tint``, shared with the Build tab's colour bar.)
         Objects that aren't printed (`printed = False`) keep their shaded
         colour.
 
@@ -7381,10 +7440,6 @@ class Scene:
         right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
         up    = right.cross(fwd)
 
-        col_ok   = ti.Vector([0.10, 0.90, 0.25])   # green  — self-supporting
-        col_marg = ti.Vector([1.00, 0.80, 0.05])   # yellow — near threshold
-        col_over = ti.Vector([0.95, 0.10, 0.10])   # red    — needs support
-
         for i, j in self.pixels_accum:
             if (i % pixel_stride == 0) and (j % pixel_stride == 0):
                 hit_id = self.vis_id[i, j]
@@ -7403,33 +7458,9 @@ class Scene:
                     p  = cam_pos + rd * t_hit
                     n  = self.get_normal_optimized(p, hit_id)
 
-                    dot_val    = n.dot(build_dir)
-                    sin_thresh = ti.sin(threshold)
-
-                    if dot_val < -sin_thresh:
-                        # Overhang: scale red intensity with severity past threshold
-                        severity = ti.math.clamp(
-                            (-dot_val - sin_thresh) / ti.max(1.0 - sin_thresh, 1e-4),
-                            0.0, 1.0,
-                        )
-                        ov_col = ti.math.mix(col_marg, col_over, severity)
-                        self.pixels_accum[i, j] = (
-                            self.pixels_accum[i, j] * (1.0 - alpha) + ov_col * alpha
-                        )
-                    elif dot_val < 0.0:
-                        # Marginal: downward but within threshold — light yellow tint
-                        t_marg = -dot_val / ti.max(sin_thresh, 1e-4)
-                        marg_col = ti.math.mix(col_ok, col_marg, t_marg * 0.6)
-                        self.pixels_accum[i, j] = (
-                            self.pixels_accum[i, j] * (1.0 - alpha * 0.5) +
-                            marg_col * (alpha * 0.5)
-                        )
-                    else:
-                        # Upward face — subtle green tint only
-                        self.pixels_accum[i, j] = (
-                            self.pixels_accum[i, j] * (1.0 - alpha * 0.25) +
-                            col_ok * (alpha * 0.25)
-                        )
+                    col, weight = _overhang_tint(n.dot(build_dir), ti.sin(threshold))
+                    a = alpha * weight
+                    self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - a) + col * a
 
     def render(self, t=0.0, camera=None):
         active_camera = camera if camera is not None else self.camera
