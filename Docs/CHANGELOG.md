@@ -35,6 +35,16 @@ propulsion analysis it carried is gone.
   design summary. It now has a proper chamber barrel, and its wall bakes at
   `grid_res=64` (was 48), which removes most of the terracing on the bell.
   The scene is named "Rocket Engine Cutaway".
+- **Heat exchanger: 28% less printing support (#100).** The H-shaped spine
+  flange is gone. The saddle feet now stand on the print bed themselves, and
+  only the four bolt lugs and a narrow bar tying each to its plenum's foot
+  remain of the flange. The keel rib is 3 mm wide (was 4). The support
+  volume (the housing below the core's equator, less a plain round shell
+  with the same fittings) falls from 40,600 to 29,100 mm³. The flange alone
+  was 19,300 mm³ of that. The housing still prints as it stands (H12, layer
+  by layer) and bolts down with the same clearances (H6, H7). New H13 (support
+  budget) and H14 (lugs tied to feet) checks, and `Tests/measure_hx_support.py`
+  to measure it. Renders regenerated.
 - **Tests and CI:** the `physics` and `equilibrium_combustion` suites are
   gone; CI runs `test_undo_stack` and `test_pipe_network` and installs only
   numpy.

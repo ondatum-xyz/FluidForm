@@ -30,14 +30,16 @@ manufactured heat exchangers.
                             fittings (a short boss ending in a hex nut). Underneath, it's a
                             printable cradle: the barrel, domes and hot-port
                             collars have teardrop undersides whose 50° keels
-                            widen into saddle feet under the plenums and run
-                            down, via a thin rib, to a flat bolt-down base
-                            flange that sits on the print bed. By default
-                            it's cut in half lengthways so the core shows
-                            through (the base flange stays whole). The cut is
+                            widen into saddle feet under the plenums that
+                            stand on the print bed, joined by a thin rib
+                            under the waist. Four flat bolt lugs, each tied
+                            to its foot by a narrow bar, make the mounting
+                            frame. By default it's cut in half lengthways so
+                            the core shows through (the lugs and bars stay
+                            whole). The cut is
                             a closed solid face, not an open rim.
 
-The part prints the way it stands: base flange on the bed, both cold ports
+The part prints the way it stands: feet and lugs on the bed, both cold ports
 pointing up. Every downward-facing exterior surface is at least
 `self_supporting_deg + 5°` from horizontal. The open cold headers have no
 gyroid wall inside to prop them; their ceilings are at `self_supporting_deg`
@@ -169,9 +171,9 @@ class _Spec:
     boss_end: float     # y where the cold-port fittings (nut's top face) end
     flare_y: float      # y of the apex of the cone that props each cold boss
     cold_pipe_end: float  # y where the cold fluid pipes end
-    # Mounting base: an H-shaped flange (a spine under the part, a bolt bar
-    # under each plenum) whose top face is `base_top` and whose underside
-    # is the print bed.
+    # Mounting frame: a lug at each bolt hole, each tied to its plenum's foot
+    # by a bar, whose top face is `base_top` and whose underside is the print
+    # bed. The feet stand on the bed themselves.
     base_top: float
     flange_t: float
     spine_half: float   # spine half-width in z (it runs |x| <= collar_end)
@@ -310,7 +312,7 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
         base_top=base_top,
         flange_t=flange_thickness,
         spine_half=foot_half + wall,
-        rib_half=wall,
+        rib_half=0.75 * wall,
         bolt_x=bolt_pitch[0] / 2.0,
         bolt_z=bolt_pitch[1] / 2.0,
         bolt_r=bolt_r,
@@ -424,10 +426,15 @@ class HeatExchangerPart(GeometryObject):
 
     direct_sdf = True
 
-    def __init__(self, part: int, spec: _Spec, **kwargs):
+    def __init__(self, part: int, spec: _Spec, ref_shell: bool = False, **kwargs):
         super().__init__(**kwargs)
         s = spec
         self.part = part
+        self.spec = spec
+        # Measurement aid: the housing as a plain round shell, with no keels,
+        # saddle feet, rib or flange. What's left out is the printing support
+        # (see Tests/measure_hx_support.py).
+        self.ref_shell = 1 if ref_shell else 0
         self.y0 = s.y0
         self.center = ti.Vector([0.0, s.y0, 0.0])
 
@@ -455,6 +462,7 @@ class HeatExchangerPart(GeometryObject):
         self.base_top, self.flange_t = s.base_top, s.flange_t
         self.spine_half, self.rib_half = s.spine_half, s.rib_half
         self.bolt_x, self.bolt_z, self.bolt_r, self.lug_r = s.bolt_x, s.bolt_z, s.bolt_r, s.lug_r
+        self.bar_r = 0.6 * s.lug_r
         # Each hot nut's keel (faces through its lower side corners) is
         # trimmed by the nut's chamfer cone, except in a pad one wall thick
         # at the nut's outer face, where it's left whole down to its apex.
@@ -623,6 +631,17 @@ class HeatExchangerPart(GeometryObject):
         return _teardrop_r(y, z, self.keel_c, self.keel_s)
 
     @ti.func
+    def _keel_outer(self, y: ti.f32, z: ti.f32) -> ti.f32:
+        """The housing's outer teardrop radius (a plain radius in the
+        reference shell)."""
+        d = 0.0
+        if ti.static(self.ref_shell):
+            d = ti.sqrt(y * y + z * z)
+        else:
+            d = self._keel_r(y, z)
+        return d
+
+    @ti.func
     def _cold_local(self, q: ti.math.vec3, side: ti.f32) -> ti.math.vec3:
         """`q` in one cold port's frame: origin on its axis at y = 0, with
         its tangential offset along +z. side = 1 is the front-right inlet;
@@ -704,17 +723,16 @@ class HeatExchangerPart(GeometryObject):
 
     @ti.func
     def _flange(self, q: ti.math.vec3) -> ti.f32:
-        """The bolt-down base flange.
-
-        In plan it's an H: a spine under the whole part plus a bar under
-        each plenum, ending in a round lug at each bolt hole, all blended
-        together with fillets. Its underside is the print bed.
-        """
+        """The bolt-down mounting frame: a round lug at each bolt hole, tied
+        to its plenum's foot by a bar across it, filleted together. The feet
+        stand on the bed themselves, so there is no spine. The underside is
+        the print bed."""
         ax, az = ti.abs(q.x), ti.abs(q.z)
-        spine = ti.Vector([ti.max(ax - self.foot_end + self.spine_half, 0.0),
-                           az]).norm() - self.spine_half
-        bar = ti.Vector([ax - self.bolt_x, ti.max(az - self.bolt_z, 0.0)]).norm() - self.lug_r
-        plan = _smooth_min(spine, bar, self.lug_r)
+        # A lug round each bolt hole, tied to its plenum's foot by a bar
+        # across the foot. The feet stand on the bed themselves.
+        lug = ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm() - self.lug_r
+        bar = ti.Vector([ax - self.bolt_x, ti.max(az - self.bolt_z, 0.0)]).norm() - self.bar_r
+        plan = _smooth_min(lug, bar, self.bar_r)
         flange = _capped_cylinder(plan, _slab(q.y, self.base_top - self.flange_t, self.base_top))
         hole = _capped_cylinder(ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm() - self.bolt_r,
                                 _slab(q.y, self.base_top - self.flange_t - 1.0, self.base_top + 1.0))
@@ -800,17 +818,23 @@ class HeatExchangerPart(GeometryObject):
             # barrel's is cut off at the base, where it forms the saddle
             # feet under the plenums.
             ax = ti.abs(q.x)
-            keel = self._keel_r(q.y, q.z)
-            body = ti.max(self._outer_profile(ax, keel) - self.wall, self.base_top - q.y)
+            keel = self._keel_outer(q.y, q.z)
+            body = self._outer_profile(ax, keel) - self.wall
+            if ti.static(not self.ref_shell):
+                body = ti.max(body, self.base_top - self.flange_t - q.y)
             collar = _capped_cylinder(keel - self.hot_boss_r, _slab(ax, 0.0, self.collar_end))
             # Every port's boss or collar is filleted into the body, by the
             # same small radius.
             body = _smooth_min(_smooth_min(body, self._cold_boss(q), self.boss_blend),
                                collar, self.boss_blend)
             fittings = ti.min(self._hot_nut(q), self._cold_nut(q))
-            solid = ti.min(ti.min(body, fittings), self._rib(q))
+            solid = ti.min(body, fittings)
+            if ti.static(not self.ref_shell):
+                solid = ti.min(solid, self._rib(q))
             d = ti.max(solid, -cavity)
-            flange = self._flange(q)
+            flange = 1e9
+            if ti.static(not self.ref_shell):
+                flange = self._flange(q)
             if ti.static(self.cutaway):
                 # Keep the -Z half (away from the camera). The tangential
                 # cold ports sit off the cut, one in each half, so their
@@ -907,7 +931,7 @@ def build_heat_exchanger_objects(
                       up from beneath with a nut on each lug; a wider pitch
                       (Z pitch of about 62 mm) clears the barrel for bolts
                       dropped in from above.
-    flange_thickness: thickness of the base flange.
+    flange_thickness: thickness of the mounting lugs and their tie bars.
     self_supporting_deg: the printer's self-supporting overhang angle from
                       horizontal. Exterior slopes are designed 5° steeper.
     show_wall       : include the gyroid wall, rendered as copper-coated glass.
