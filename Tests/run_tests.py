@@ -392,6 +392,24 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue135_overhang_colour_bar",
+        "file":    "test_issue135_overhang_colour_bar.py",
+        "desc":    "Issue #135: Build tab overhang colour bar sampled from the overlay's own colour function (overlay pixels match the ramp), threshold mark moves with the angle, no copied colours",
+        "timeout": 300,
+    },
+    {
+        "name":    "issue130_plate_overhang",
+        "file":    "test_issue130_plate_overhang.py",
+        "desc":    "Issue #130: faces resting on the build plate aren't overhangs (overlay and PrintabilityAnalyser); raised parts still flagged; drop_to_bed for orientation search",
+        "timeout": 300,
+    },
+    {
+        "name":    "issue127_132_march_overshoot",
+        "file":    "test_issue127_132_march_overshoot.py",
+        "desc":    "Issues #127/#132: Direct and RT marchers recover when a step lands inside a surface (secant refine) and take grazing hits within half a pixel; roughened sphere vs a fine reference march, exact SDFs vs analytic intersections",
+        "timeout": 900,
+    },
+    {
         "name":    "window_title",
         "file":    "test_window_title.py",
         "desc":    "Issue #102: GGUI's frame rate stripped from the window and Dock titles (macOS GLFWWindow override), other titles untouched",

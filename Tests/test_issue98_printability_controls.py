@@ -256,7 +256,8 @@ def test_p8_overlay_respects_mask():
     def overlay():
         r.pixels_accum.fill(0.0)
         r.apply_overhang_overlay(cam_pos, cam_target, _BV.build_direction,
-                                 float(_BV.self_supporting_angle), 0.75, 1)
+                                 float(_BV.self_supporting_angle), 0.75, 1,
+                                 float(_BV.plate_height()), r._plate_tolerance())
         return r.pixels_accum.to_numpy()
 
     _assert(np.abs(overlay()).max() > 0.05, "a printed object is tinted")
