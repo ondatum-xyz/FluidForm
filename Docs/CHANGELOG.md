@@ -30,6 +30,22 @@ propulsion analysis it carried is gone.
 - **Tests and CI:** the `physics` and `equilibrium_combustion` suites are
   gone; CI runs `test_undo_stack` and `test_pipe_network` and installs only
   numpy.
+- **Rays no longer pass through surfaces (#127, #132).** The Direct and
+  Ray Traced marchers took a hit only at |d| < 0.001 and always stepped
+  forward by |d|. An SDF that over-estimates distance even slightly (an
+  imported mesh's trilinear grid: by 0.002-0.008; fBm displacement such as
+  `surface_roughen`: by far more) stepped the ray past the surface, and it
+  walked on through the interior: it hit the back wall from inside (a
+  back-facing normal, so a black speck) or came out the far side (a
+  pinhole). A sign change between two samples now means the surface lies
+  between them, and the ray closes in on it with up to `REFINE_TRIPS` (5)
+  secant steps. Camera rays that run out of steps within half a pixel of a
+  surface (grazing rays, which crept toward it at |d| = 0.002-0.05) count
+  as hits. Stanford Bunny (Direct, 960x540): 393 pinholes and 1,014 black
+  pixels → 10 and 64, all on the silhouette; `example_noise`'s fine-grain
+  sphere: 12% of its pixels see-through → 2 pixels. Exact SDFs render as
+  before. Cold compile: Direct +5%, Ray Traced +3%. New
+  `issue127_132_march_overshoot` test suite.
 - **`Scene.load_hdri` decodes LDR images from sRGB (#134).** 8-bit
   environment images (PNG/JPEG) were divided by 255 but not decoded, so
   the renderer's own gamma encode was applied on top: washed-out sky, too
