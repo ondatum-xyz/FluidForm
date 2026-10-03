@@ -386,6 +386,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue130_plate_overhang",
+        "file":    "test_issue130_plate_overhang.py",
+        "desc":    "Issue #130: faces resting on the build plate aren't overhangs (overlay and PrintabilityAnalyser); raised parts still flagged; drop_to_bed for orientation search",
+        "timeout": 300,
+    },
+    {
         "name":    "window_title",
         "file":    "test_window_title.py",
         "desc":    "Issue #102: GGUI's frame rate stripped from the window and Dock titles (macOS GLFWWindow override), other titles untouched",
