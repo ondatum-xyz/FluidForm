@@ -386,6 +386,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue99_grid_edit_export",
+        "file":    "test_issue99_grid_edit_export.py",
+        "desc":    "Issue #99: grid edits (shell/offset/bool_*) exported by MarchingCubes (single + multi-material), Voxelizer and export_step; grid refitted for growing edits, clipping warned; printed_only keeps edits",
+        "timeout": 600,
+    },
+    {
         "name":    "issue135_overhang_colour_bar",
         "file":    "test_issue135_overhang_colour_bar.py",
         "desc":    "Issue #135: Build tab overhang colour bar sampled from the overlay's own colour function (overlay pixels match the ramp), threshold mark moves with the angle, no copied colours",
