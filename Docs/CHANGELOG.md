@@ -67,6 +67,17 @@ propulsion analysis it carried is gone.
   now handled too. Float HDR/EXR input is unchanged. Scenes that light
   with an LDR map get darker and more saturated; raise `hdri_exposure` if
   one now looks too dark. New `issue134_hdri_srgb` test suite.
+- **Build tab: an overhang colour bar (#135).** Printability's three colour
+  swatches are replaced, while the overlay is on, by a colour bar from a
+  vertical face (0°, "Self-supporting") to a flat ceiling (90°, "Needs
+  support"), with the self-supporting limit marked and labelled; it moves
+  with the Max Overhang slider. The bar is sampled from the overlay's own
+  colour function: the overlay kernel's colours moved into one `@ti.func`
+  (`_overhang_tint`, constants `OVERHANG_OK/NEAR/OVER`) that
+  `apply_overhang_overlay` and the new `overhang_ramp(n, threshold)` both
+  run, so the two can't drift apart. The panel raster gains a linear colour
+  ramp primitive (`DrawList.ramp`, `Panel.colour_bar`); GGUI and test GUIs
+  keep a text legend. New `issue135_overhang_colour_bar` test suite.
 - **`RefImage` decodes its image from sRGB.** The texture was used as a
   linear albedo straight from the file's sRGB bytes, so the renderer
   gamma-encoded it twice: blacks and dark tones came out mid-grey and
