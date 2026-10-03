@@ -138,15 +138,15 @@ def test_printability_analyser_runs():
     _assert(abs(report.overhang_fraction - expected) < 0.03,
             f"overhang fraction ≈ {expected:.3f}",
             f"got {report.overhang_fraction:.3f}")
-    # The sphere rests on its lowest point (#98): the faces right at the bed
-    # are on it, and the worst overhang is the near-flat ring just above,
-    # between a flat ceiling (90° - θ past the limit) and the angle of the
-    # ring a quarter cell up (cos a = 1 - (cell / 4) / r, ≈ 34° past it);
-    # where in that range depends on how the grid falls on the pole.
+    # The sphere floats above the build plate (#130), so its pole counts:
+    # the worst overhang is near-flat, between a flat ceiling (90° - θ past
+    # the limit) and the angle of the ring a quarter cell up from the pole
+    # (cos a = 1 - (cell / 4) / r, ≈ 34° past it); where in that range
+    # depends on how the grid falls on the pole.
     a = math.degrees(math.acos(1.0 - (100.0 / 64 / 4) / 20.0))
     lo, hi = 90.0 - theta - a - 3.0, 90.0 - theta + 2.0
     _assert(lo <= report.max_overhang_angle_deg <= hi,
-            f"max overhang beyond θ is near-flat, {lo:.0f}°-{hi:.0f}°, just above the bed (was always 0.0)",
+            f"max overhang beyond θ is near-flat, {lo:.0f}°-{hi:.0f}°, (was always 0.0)",
             f"got {report.max_overhang_angle_deg:.1f}°")
 
 

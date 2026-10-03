@@ -424,6 +424,11 @@ TILE_CAP = 32
 RAY_LIST_CAP = 8
 RAY_LIST_MIN_NODES = 7   # i.e. at least 4 leaves
 
+# Issues #127/#132: sphere-trace samples spent closing in on a surface the
+# ray stepped through (secant steps from the two samples either side), in
+# the Direct and Ray Traced marchers. The last one is taken as the hit.
+REFINE_TRIPS = 5
+
 LightStruct = ti.types.struct(
     pos=ti.math.vec3,
     color=ti.math.vec3,
@@ -574,6 +579,15 @@ class BuildVolume:
         self.self_supporting_angle = _math.radians(self_supporting_angle_deg)
         self.self_supporting_angle_deg = float(self_supporting_angle_deg)
         self.layer_height = float(layer_height)
+
+    def plate_height(self, build_direction=None):
+        """Height of the build plate along ``build_direction`` (default the
+        volume's own): the volume's lowest extent along that direction,
+        i.e. the face the layers stack up from. Heights are ``p · dir``."""
+        d = self.build_direction if build_direction is None else build_direction
+        d = [float(d[i]) for i in range(3)]
+        return sum(float(self.center_val[i]) * d[i] - float(self.bounds_val[i]) * abs(d[i])
+                   for i in range(3))
 
 class Camera:
     def __init__(self, pos=(0, 0, 5), target=(0, 0, 0)):
@@ -5747,14 +5761,37 @@ class Scene:
         # 5.2 s of render_visibility's 8.7 s.  Re-entering the loop body in a
         # resolve state reuses the one call site below; the arithmetic is
         # unchanged.  Same fix as #77 (render_overlays) and #61 (normals).
-        # Loop trips are 128 + 1 so a hit on the final march step still gets
-        # its resolve trip.
+        # Loop trips are 128 + REFINE_TRIPS + 1 so a hit on the final march
+        # step still gets its refine and resolve trips.
+        #
+        # Issues #127/#132: `refining` is a third state. An SDF that over-
+        # estimates distance even slightly (a mesh's trilinear grid: 0.002 to
+        # 0.008; fBm displacement: far more) can step the ray past the surface
+        # by more than the 0.001 hit tolerance. |d| stepping then always moves
+        # forward, so the ray walked on through the interior and hit the back
+        # wall from inside (a back-facing normal: a black speck) or came out
+        # the far side (a pinhole). A sign change between two samples now
+        # means the surface lies between them: the ray closes in on it by
+        # secant steps (up to REFINE_TRIPS samples, the last taken as the
+        # hit). Grazing rays that run out of steps
+        # within half a pixel of a surface take their next sample as the hit
+        # too (they used to read as misses, after creeping in at |d| =
+        # 0.002-0.05 for 100+ steps). Each refine sample is a re-entry of
+        # the one SDF call site below, not a second one (see #81 above).
         resolving   = 0
-        for step in range(129):
-            # The 129th trip exists only to resolve an id; marching still gets
-            # exactly the documented 128 steps, so ray hit/miss is unchanged.
-            if resolving == 0 and step == 128:
-                break
+        refining    = 0      # refine samples taken; REFINE_TRIPS = take this one
+        n_march     = 0
+        prev_d      = 0.0
+        prev_t      = d_total
+        pix_tol     = 1.0 / (3.0 * self.res[1])  # half a pixel's angle (_primary_ray_dir's 1.5 FOV)
+        for step in range(128 + REFINE_TRIPS + 1):
+            if resolving == 0 and refining == 0 and n_march == 128:
+                # Out of steps: take the next sample as the hit if the last
+                # one was within half a pixel of a surface; else a miss.
+                if prev_d > 0.0 and prev_d < prev_t * pix_tol:
+                    refining = REFINE_TRIPS
+                else:
+                    break
             p_t = ro + rd * d_total
             d = 1e10
             # Issue #82 pattern, applied to the grid path: `use_grid` is a
@@ -5794,7 +5831,7 @@ class Scene:
             if resolving == 1:
                 break
             d = self.apply_slicing(d, p_t)
-            if ti.abs(d) < 0.001:
+            if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
                 hit_id = last_obj_id
                 d_hit  = d
                 if hit_id == -1:
@@ -5803,7 +5840,20 @@ class Scene:
                     resolving = 1
                     continue
                 break
+            if refining > 0 or prev_d * d < 0.0:
+                # Stepped through the surface (in through it, or out of
+                # glass): it lies between the last two samples. Close in by
+                # the secant through them.
+                t_next = d_total - d * (d_total - prev_t) / (d - prev_d)
+                prev_d = d
+                prev_t = d_total
+                d_total = t_next
+                refining += 1
+                continue
+            prev_d = d
+            prev_t = d_total
             d_total += ti.max(ti.abs(d), 0.001)
+            n_march += 1
             if d_total > 5000.0:
                 break
         return hit_id, d_total, d_hit
@@ -6632,7 +6682,22 @@ class Scene:
                 hit_id = -1
                 last_obj_id = -1
                 d_hit = 0.0
-                for step in range(256):
+                # Issues #127/#132: the same refine as _trace_primary_hit. A
+                # sign change between samples (in through a surface, or out of
+                # glass) means the surface lies between them: close in on it
+                # by secant steps instead of |d|-stepping on through the
+                # interior. Camera rays that run out of steps within half a
+                # pixel of a surface hit it.
+                refining = 0
+                n_march  = 0
+                prev_d   = 0.0
+                prev_t   = d_total
+                for step in range(256 + REFINE_TRIPS):
+                    if refining == 0 and n_march == 256:
+                        if bounce == 0 and prev_d > 0.0 and prev_d < prev_t * (1.0 / (3.0 * self.res[1])):
+                            refining = REFINE_TRIPS
+                        else:
+                            break
                     p_t = ro + rd * d_total
                     d = 1e10
                     if use_grid == 1:
@@ -6650,7 +6715,7 @@ class Scene:
                     # Use |d| as hit condition so sphere tracing works correctly
                     # inside glass (d < 0). Without this, the ray immediately
                     # re-hits the entry surface every step inside the medium.
-                    if ti.abs(d) < 0.001:
+                    if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
                         hit_id = last_obj_id
                         d_hit  = d
                         # Grid-only hit (no analytic objects touched this step) —
@@ -6659,9 +6724,19 @@ class Scene:
                         if hit_id == -1:
                             _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
                         break
+                    if refining > 0 or prev_d * d < 0.0:
+                        t_next = d_total - d * (d_total - prev_t) / (d - prev_d)
+                        prev_d = d
+                        prev_t = d_total
+                        d_total = t_next
+                        refining += 1
+                        continue
+                    prev_d = d
+                    prev_t = d_total
                     # |d| as step ensures forward progress even inside glass.
                     # No LOD acceleration — it causes banding on complex geometry.
                     d_total += ti.max(ti.abs(d), 0.001)
+                    n_march += 1
                     if d_total > 5000.0:
                         break
 
@@ -7394,6 +7469,11 @@ class Scene:
                 colors_g[i, j, k] = col.y
                 colors_b[i, j, k] = col.z
 
+    def _plate_tolerance(self):
+        """How far above the build plate a downward face still rests on it
+        (one layer, floored at the ray march's hit precision)."""
+        return max(float(self.build_volume.layer_height), 1e-3)
+
     @ti.kernel
     def apply_overhang_overlay(self,
                                cam_pos:    ti.types.vector(3, ti.f32),
@@ -7401,7 +7481,9 @@ class Scene:
                                build_dir:  ti.types.vector(3, ti.f32),
                                threshold:  ti.f32,
                                alpha:      ti.f32,
-                               pixel_stride: ti.i32):
+                               pixel_stride: ti.i32,
+                               plate_h:    ti.f32,
+                               plate_tol:  ti.f32):
         """
         Post-process pass: blend a build-direction overhang colour map over
         the already-rendered ``pixels_accum`` — the raster tier
@@ -7418,6 +7500,8 @@ class Scene:
         Yellow → red (OVERHANG_OVER) — overhangs past the threshold: needs
                                   support, redder the flatter it is
         (``_overhang_tint``, shared with the Build tab's colour bar.)
+        Downward faces on the build plate (within ``plate_tol`` of it) are
+        the first layer, not overhangs, so get the self-supporting tint.
         Objects that aren't printed (`printed = False`) keep their shaded
         colour.
 
@@ -7435,6 +7519,10 @@ class Scene:
             Blend strength [0, 1].  0 = invisible, 1 = fully overrides PBR.
         pixel_stride : int
             Matches the stride used in the shading pass for progressive rendering.
+        plate_h / plate_tol : float
+            The build plate's height along ``build_dir`` (``p · build_dir``,
+            from ``BuildVolume.plate_height``) and how far above it a face
+            still rests on it (a layer height).
         """
         fwd   = (cam_target - cam_pos).normalized()
         right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
@@ -7458,7 +7546,11 @@ class Scene:
                     p  = cam_pos + rd * t_hit
                     n  = self.get_normal_optimized(p, hit_id)
 
-                    col, weight = _overhang_tint(n.dot(build_dir), ti.sin(threshold))
+                    dot_val = n.dot(build_dir)
+                    col, weight = _overhang_tint(dot_val, ti.sin(threshold))
+                    if dot_val < 0.0 and p.dot(build_dir) - plate_h <= plate_tol:
+                        # Resting on the plate: the first layer, supported.
+                        col, weight = ti.Vector(OVERHANG_OK), 0.25
                     a = alpha * weight
                     self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - a) + col * a
 
@@ -7528,6 +7620,8 @@ class Scene:
                     float(self.build_volume.self_supporting_angle),
                     float(self.overhang_overlay_alpha),
                     1,
+                    float(self.build_volume.plate_height()),
+                    self._plate_tolerance(),
                 )
 
         elif render_mode == 1:
