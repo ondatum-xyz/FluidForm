@@ -8,7 +8,7 @@ python Examples/<Basic|Advanced|Features>/<example_name>.py
 
 `Examples/README.md` in the repo covers the same ground with longer descriptions; this page is kept in sync with what's actually in the folder. `python Tests/run_examples_headless.py` smoke-runs every example without opening windows.
 
-**Startup** is cold (first run, kernels compiled) / warm (loaded from Taichi's offline cache), to the first rendered frame, measured headlessly on Apple Silicon. Ray Trace mode compiles separately on first toggle (R key), adding roughly a minute.
+**Startup** is cold (first run, kernels compiled) / warm (loaded from Taichi's offline cache), to the first rendered frame, measured headlessly on Apple Silicon. Ray Trace mode compiles separately on first toggle (controls panel → Render → Ray Traced), adding roughly a minute.
 
 ## Suggested learning order
 
@@ -31,7 +31,7 @@ One concept per script, short and fast to start.
 | `Basic/example_mesh_import.py` | Stanford Bunny STL → 128³ SDF, mesh + primitive CSG, STL export (`E`), overhang heat-map (`H`) | 7.5 s / 1.7 s |
 | `Basic/example_references.py` | Gizmos, datum planes clipped to the build chamber, construction lines | 9.1 s / 1.0 s |
 | `Basic/example_reference_image.py` | Picture-in-picture reference-image overlay with pan/zoom/opacity | 3.0 s / 0.7 s |
-| `Basic/example_dynamic_spheres.py` | Counter-orbiting solid and Gyroid spheres updated every frame via `sync_objects_to_gpu()` | 5.6 s / 0.9 s |
+| `Basic/example_lens_refraction.py` | Biconvex, plano-concave and ball lenses in front of a world-fixed `RefImage` test chart, in Ray Trace mode; the biconvex lens glides toward the chart via attribute mutation + `sync_objects_to_gpu()` — the animated-scene pattern | 72 s / 1.8 s (includes the Ray Trace compile) |
 
 ## Advanced — engineering-scale scenes
 

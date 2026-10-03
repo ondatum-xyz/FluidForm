@@ -266,7 +266,8 @@ this fix, that is the next concrete data point needed.
   `sync_objects_to_gpu` does ~20–30 Python-scope Taichi writes per object
   (each one a device round-trip); `_build_bvh`'s flatten loop does 5 per
   node. This is the per-frame path for dynamic scenes
-  (`example_dynamic_spheres.py`) and material sliders — and a material-only
+  (`example_dynamic_spheres.py`, since replaced by
+  `example_lens_refraction.py`) and material sliders — and a material-only
   edit currently forces a full topology rebuild. Stage into NumPy + single
   `from_numpy`/ndarray-kernel upload; add a `sync_materials()` cheap path
   (keep `_scene_dirty` firing so RT accumulation restarts).
