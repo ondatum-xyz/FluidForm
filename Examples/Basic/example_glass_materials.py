@@ -12,7 +12,9 @@ Best viewed in Ray Trace mode (R key or controls window) where refraction
 and reflection are path-traced with 8 bounces.
 
 Run:
-    python Examples/Advanced/example_glass_materials.py
+    python Examples/Basic/example_glass_materials.py
+
+Startup: about 5 s on a cold kernel cache, about 1 s once cached.
 """
 
 import taichi as ti
