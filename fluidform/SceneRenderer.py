@@ -424,6 +424,11 @@ TILE_CAP = 32
 RAY_LIST_CAP = 8
 RAY_LIST_MIN_NODES = 7   # i.e. at least 4 leaves
 
+# Issue #101: surfaces the Direct tier's ray meets, at most, continuing
+# through glass (each piece of glass takes two: in and out). Past them, the
+# transmitted light is the environment behind the last surface.
+MOTION_GLASS_SEGMENTS = 4
+
 LightStruct = ti.types.struct(
     pos=ti.math.vec3,
     color=ti.math.vec3,
@@ -1385,6 +1390,9 @@ class Scene:
         # the scene.sdf_cache property, or the controls checkbox) survives
         # scene edits and tier switches instead of being stomped back to 0.
         self._sdf_cache_pref = bool(sdf_cache)
+        # Issue #101: any glass (alpha < 0.99), so the Direct tier traces
+        # through it. Set by sync_objects_to_gpu() / sync_materials().
+        self._motion_glass = False
         self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
         # Grid-level edits (shell/offset/booleans/filters) applied since the
         # last bake, in order. They live only in sdf_grid: a rebake from the
@@ -2505,6 +2513,9 @@ class Scene:
 
         # Single bulk kernel launch replaces the O(N * fields) Python-scope
         # writes this loop used to do directly against obj_buffer.
+        # Issue #101: whether the Direct tier's ray continues through glass
+        # (render_raytrace_motion's `glass` instance).
+        self._motion_glass = bool(n > 0 and (a_mat_alpha[:n] < 0.99).any())
         if n > 0:
             self._upload_obj_buffer(
                 n, a_type_id, a_center, a_orientation, a_params,
@@ -2660,6 +2671,7 @@ class Scene:
             a_mat_emissivity[i]  = float(obj.material.emissivity)
             a_mat_radiance[i]    = (float(obj.material.radiance[0]), float(obj.material.radiance[1]), float(obj.material.radiance[2]))
 
+        self._motion_glass = bool((a_mat_alpha < 0.99).any())
         self._upload_materials(
             n, a_mat_color, a_mat_alpha, a_mat_metallic, a_mat_roughness,
             a_mat_ior, a_mat_diffusivity, a_mat_emissivity, a_mat_radiance,
@@ -3974,7 +3986,7 @@ class Scene:
                 self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
                 pixel_stride, 0, self.show_references[None])
             self._vis_gbuffer_valid = True
-        self.render_raytrace_motion(cam_pos, cam_target, pixel_stride)
+        self.render_raytrace_motion(cam_pos, cam_target, pixel_stride, self._motion_glass)
         if self._overlays_active():
             self.composite_overlays(cam_pos, cam_target, pixel_stride,
                                     self._overlay_needs_sdf())
@@ -4178,7 +4190,7 @@ class Scene:
         )
         print("[FluidForm] (2/2) Direct         compiling…", flush=True)
         t3 = time.time()
-        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride)
+        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride, self._motion_glass)
         # Issue #81: the overlay composite is its own kernel now. Warm the
         # instance this scene will actually dispatch (cheap — it only marches
         # the bbox/floor/slice SDFs, no scene geometry) so a build-volume
@@ -6884,18 +6896,183 @@ class Scene:
                 delta2   = path_color - mean_new
                 self.rt_m2[i, j] += delta * delta2
 
+    @ti.func
+    def _motion_segment(self, i, j, seg, last, ro, rd, color, throughput, scene_mn, scene_mx,
+                        show_refs, has_analytic, use_grid, glass: ti.template()):
+        """One surface of render_raytrace_motion's ray: trace from ``ro``
+        along ``rd``, shade what it hits into ``color`` (weighted by
+        ``throughput``). On glass, unless this is the ``last`` segment, the
+        Fresnel reflection is added and the ray continues refracted (issue
+        #101): returns the new ``ro``/``rd``/``throughput`` and done = 0.
+        Without ``glass`` (compile-time) that branch isn't built at all.
+        Returns (color, throughput, ro, rd, done, hit_id, d_total)."""
+        u         = self.uniforms[None]
+        bg_color  = u.bg_color
+        hdri_on   = self.hdri_enabled[None]
+        hdri_exp  = self.hdri_exposure[None]
+        sky_on    = u.skylight_enabled
+        sky_col   = u.skylight_color * u.skylight_intensity
+        done      = 1
+        # Camera rays lie in their pixel's tile frustum; rays
+        # continuing through glass walk the BVH instead.
+        tile_i = -1
+        tile_j = -1
+        if seg == 0:
+            tile_i = i // TILE_SIZE
+            tile_j = j // TILE_SIZE
+        hit_id, d_total, d_hit = self._trace_primary_hit(
+            ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
+            tile_i, tile_j)
+        if hit_id == -1:
+            color += throughput * self.get_background(ro, rd, bg_color)
+        else:
+            p   = ro + rd * d_total
+            n   = self.get_normal_forward_diff(p, hit_id, d_hit)
+            mat = self.get_object_material(hit_id, p)
+
+            view_dir = (-rd).normalized()
+            n_dot_v  = ti.max(n.dot(view_dir), 0.0001)
+
+            # Environment vectors
+            refl_dir = (2.0 * n_dot_v * n - view_dir).normalized()
+            ibl_diff = bg_color
+            ibl_spec = bg_color
+            if hdri_on == 1:
+                ibl_diff = self.sample_hdri(n)        * hdri_exp
+                ibl_spec = self.sample_hdri(refl_dir) * hdri_exp
+            else:
+                # Direction-dependent horizon/zenith fallback instead of a
+                # flat bg_color — see _ambient_env_sample. This is the
+                # kernel behind the default "Direct" raster tier; a flat,
+                # non-directional, full-strength ambient here is what used
+                # to make bright/flat themes (Classic) look washed-out
+                # before direct lighting + the 0.15 ambient weight below
+                # replaced it as the dominant term.
+                ibl_diff = self._ambient_env_sample(n,        bg_color, u.sky_zenith_color, u.use_gradient)
+                ibl_spec = self._ambient_env_sample(refl_dir, bg_color, u.sky_zenith_color, u.use_gradient)
+
+            # Self-emission
+            if mat.emissivity > 0.001:
+                color += throughput * mat.radiance * mat.emissivity * 10.0
+
+            # Skylight: omnidirectional diffuse fill.  Stacked into both
+            # IBL terms so it shows up regardless of HDRI state.  Without
+            # this, scenes with HDRI off and a dark bg_color render as
+            # near-black during motion preview.
+            sky_diff = ti.Vector([0.0, 0.0, 0.0])
+            sky_spec = ti.Vector([0.0, 0.0, 0.0])
+            if sky_on == 1:
+                sky_diff = sky_col
+                sky_spec = sky_col * 0.5  # softer for specular term
+            ibl_diff = ibl_diff + sky_diff
+            ibl_spec = ibl_spec + sky_spec
+
+            if mat.alpha < 0.99:
+                # Glass: Fresnel-blend reflection (environment-driven,
+                # since glass has no diffuse response of its own) with
+                # transmission of what lies behind, traced below.
+                cos_i = ti.abs(rd.dot(n))
+                r0_g  = (1.0 - mat.ior) / (1.0 + mat.ior)
+                r0_g  = r0_g * r0_g
+                F     = r0_g + (1.0 - r0_g) * ti.pow(1.0 - cos_i, 5.0)
+                # Metal-coated glass (see render_raytrace_sample): metallic
+                # blends the reflectance towards the coat's, F0 = mat.color.
+                F_rgb = (1.0 - mat.metallic) * F \
+                    + mat.metallic * self.fresnel_schlick(cos_i, mat.color)
+                trans = bg_color
+                if hdri_on == 1:
+                    trans = self.sample_hdri(rd) * hdri_exp
+                transmitted = (trans + sky_diff) * mat.color
+                if ti.static(glass):
+                    # Issue #101: what's behind the glass, not the
+                    # environment. The ray continues, refracted, for up
+                    # to MOTION_GLASS_SEGMENTS surfaces (entering and
+                    # leaving each piece of glass is two), tinted on
+                    # each exit as in render_raytrace_sample. On the
+                    # last segment, or on total internal reflection,
+                    # the transmitted term is the environment behind
+                    # the surface, as without glass in the scene.
+                    entering = rd.dot(n) < 0.0
+                    n_local  = -n
+                    eta      = mat.ior
+                    if entering:
+                        n_local = n
+                        eta     = 1.0 / mat.ior
+                    rd_refr = self.refract(rd, n_local, eta)
+                    if last == 0 and rd_refr.norm_sqr() >= 0.01:
+                        transmitted = ti.Vector([0.0, 0.0, 0.0])
+                        throughput_next = throughput * (1.0 - F_rgb)
+                        if not entering:
+                            throughput_next *= mat.color
+                        ro = p - n_local * 0.005
+                        rd = rd_refr
+                        done = 0
+                        color += throughput * F_rgb * ibl_spec
+                        throughput = throughput_next
+                if done == 1:
+                    color += throughput * (F_rgb * ibl_spec + (1.0 - F_rgb) * transmitted)
+            else:
+                # Opaque: direct lighting from the scene's own lights —
+                # self-lit, matching render_raytrace_sample's bounce-0
+                # direct term (Lambertian / Cook-Torrance), just without
+                # shadow rays. calc_hard_shadow_q0 would inline the full
+                # scene_sdf_with_id_bvh + primitive dispatch tree into
+                # this kernel — the exact cost issues #81/#82 fought to
+                # remove from tier 0's cold compile — so this stays
+                # unshadowed rather than paying that back.
+                for l_idx in range(self.num_lights):
+                    l_dir = ti.Vector([0.0, 0.0, 1.0])
+                    if self.lights[l_idx].type == 1:
+                        l_dir = self.lights[l_idx].pos.normalized()
+                    else:
+                        l_dir = (self.lights[l_idx].pos - p).normalized()
+                    n_dot_l  = ti.max(n.dot(l_dir), 0.0)
+                    radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
+                    if self.lights[l_idx].type == 0:
+                        dist2    = ti.max((self.lights[l_idx].pos - p).norm_sqr(), 0.0001)
+                        radiance = radiance / dist2
+                    direct = ti.Vector([0.0, 0.0, 0.0])
+                    if mat.metallic > 0.5:
+                        h      = (view_dir + l_dir).normalized()
+                        D      = self.distribution_ggx(n, h, ti.max(mat.roughness, 0.05))
+                        G      = self.geometry_smith(n, view_dir, l_dir, mat.roughness)
+                        F_ct   = self.fresnel_schlick(ti.max(view_dir.dot(h), 0.0), mat.color)
+                        denom  = 4.0 * n_dot_v * ti.max(n_dot_l, 0.001)
+                        direct = F_ct * D * G * n_dot_l * radiance / denom
+                    else:
+                        direct = (mat.color / 3.14159) * radiance * n_dot_l
+                    color += throughput * direct
+
+                # Ambient IBL — weighted to match render_raytrace_sample's
+                # bounce-0 ambient term (0.15) instead of the old
+                # full-strength wash, and gated on sky_on like tier 1
+                # (issue #78) rather than always-on.
+                if sky_on == 1:
+                    if mat.metallic > 0.5:
+                        F_env = self.fresnel_schlick(n_dot_v, mat.color)
+                        color += throughput * ibl_spec * F_env * 0.15
+                    else:
+                        F0_d = ti.Vector([0.04, 0.04, 0.04])
+                        F_d  = self.fresnel_schlick(n_dot_v, F0_d)
+                        kD   = ti.Vector([1.0, 1.0, 1.0]) - F_d
+                        color += throughput * ibl_diff * mat.color * kD * 0.15
+        return color, throughput, ro, rd, done, hit_id, d_total
+
     @ti.kernel
     def render_raytrace_motion(self,
                                cam_pos:         ti.types.vector(3, ti.f32),
                                cam_target:      ti.types.vector(3, ti.f32),
-                               stride:          ti.i32):
+                               stride:          ti.i32,
+                               glass:           ti.template()):
         """Motion-preview path tracer (Apr 2026 perf package, item #1).
 
         Stripped-down version of ``render_raytrace_sample`` used while the
         camera is panning / zooming / orbiting so the user sees a live RT
         preview at interactive frame rates.  The cuts vs. the quality kernel:
 
-        * **Bounce budget**: 1 (just the primary hit) instead of 3–8.
+        * **Bounce budget**: 1 (just the primary hit) instead of 3–8, plus,
+          with glass in the scene, up to MOTION_GLASS_SEGMENTS surfaces
+          straight on through glass (issue #101; the ``glass`` instance).
         * **No NEE / no shadow rays**: opaque surfaces are lit directly by
           the scene's own lights (unshadowed Lambertian / Cook-Torrance,
           mirroring ``render_raytrace_sample``'s bounce-0 term) plus a
@@ -6950,122 +7127,36 @@ class Scene:
             ro = cam_pos
             rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
 
-            hit_id, d_total, d_hit = self._trace_primary_hit(
-                ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-                i // TILE_SIZE, j // TILE_SIZE)
-
-            color = ti.Vector([0.0, 0.0, 0.0])
-            if hit_id == -1:
-                color = self.get_background(ro, rd, bg_color)
+            color       = ti.Vector([0.0, 0.0, 0.0])
+            throughput  = ti.Vector([1.0, 1.0, 1.0])
+            primary_hit = -1
+            primary_t   = 0.0
+            rd0         = rd
+            # One trace per surface the ray meets: the camera ray, then (with
+            # glass in the scene) its refracted continuation through glass
+            # (issue #101). A loop costs this kernel ~0.7 s of cold compile
+            # even run once, so it's only in the `glass` instance; without
+            # glass the one segment is all there is, as before. Either way
+            # the trace, normal and material calls stay single call sites
+            # (see _trace_primary_hit's #81 note on what a second one costs).
+            done = 0
+            if ti.static(glass):
+                for seg in range(MOTION_GLASS_SEGMENTS):
+                    last = 0
+                    if seg == MOTION_GLASS_SEGMENTS - 1:
+                        last = 1
+                    color, throughput, ro, rd, done, hit_s, t_s = self._motion_segment(
+                        i, j, seg, last, ro, rd, color, throughput, scene_mn, scene_mx,
+                        show_refs, has_analytic, use_grid, True)
+                    if seg == 0:
+                        primary_hit = hit_s
+                        primary_t   = t_s
+                    if done == 1:
+                        break
             else:
-                p   = ro + rd * d_total
-                n   = self.get_normal_forward_diff(p, hit_id, d_hit)
-                mat = self.get_object_material(hit_id, p)
-
-                view_dir = (-rd).normalized()
-                n_dot_v  = ti.max(n.dot(view_dir), 0.0001)
-
-                # Environment vectors
-                refl_dir = (2.0 * n_dot_v * n - view_dir).normalized()
-                ibl_diff = bg_color
-                ibl_spec = bg_color
-                if hdri_on == 1:
-                    ibl_diff = self.sample_hdri(n)        * hdri_exp
-                    ibl_spec = self.sample_hdri(refl_dir) * hdri_exp
-                else:
-                    # Direction-dependent horizon/zenith fallback instead of a
-                    # flat bg_color — see _ambient_env_sample. This is the
-                    # kernel behind the default "Direct" raster tier; a flat,
-                    # non-directional, full-strength ambient here is what used
-                    # to make bright/flat themes (Classic) look washed-out
-                    # before direct lighting + the 0.15 ambient weight below
-                    # replaced it as the dominant term.
-                    ibl_diff = self._ambient_env_sample(n,        bg_color, u.sky_zenith_color, u.use_gradient)
-                    ibl_spec = self._ambient_env_sample(refl_dir, bg_color, u.sky_zenith_color, u.use_gradient)
-
-                # Self-emission
-                if mat.emissivity > 0.001:
-                    color += mat.radiance * mat.emissivity * 10.0
-
-                # Skylight: omnidirectional diffuse fill.  Stacked into both
-                # IBL terms so it shows up regardless of HDRI state.  Without
-                # this, scenes with HDRI off and a dark bg_color render as
-                # near-black during motion preview.
-                sky_diff = ti.Vector([0.0, 0.0, 0.0])
-                sky_spec = ti.Vector([0.0, 0.0, 0.0])
-                if sky_on == 1:
-                    sky_diff = sky_col
-                    sky_spec = sky_col * 0.5  # softer for specular term
-                ibl_diff = ibl_diff + sky_diff
-                ibl_spec = ibl_spec + sky_spec
-
-                if mat.alpha < 0.99:
-                    # Glass: Fresnel-blend reflection with material-tinted
-                    # transmission.  We deliberately do NOT trace through the
-                    # surface — for a motion preview, showing the glass shape
-                    # tinted by mat.color is more useful than a physically-
-                    # correct see-through that may resolve to a dark sky.
-                    # Left environment-driven (unlike the opaque branch below)
-                    # since glass has no diffuse response of its own.
-                    cos_i = ti.abs(rd.dot(n))
-                    r0_g  = (1.0 - mat.ior) / (1.0 + mat.ior)
-                    r0_g  = r0_g * r0_g
-                    F     = r0_g + (1.0 - r0_g) * ti.pow(1.0 - cos_i, 5.0)
-                    # Metal-coated glass (see render_raytrace_sample): metallic
-                    # blends the reflectance towards the coat's, F0 = mat.color.
-                    F_rgb = (1.0 - mat.metallic) * F \
-                        + mat.metallic * self.fresnel_schlick(cos_i, mat.color)
-                    # Transmission term picks up environment behind the
-                    # surface (sample_hdri along rd) plus skylight ambient.
-                    trans = bg_color
-                    if hdri_on == 1:
-                        trans = self.sample_hdri(rd) * hdri_exp
-                    color += F_rgb * ibl_spec + (1.0 - F_rgb) * (trans + sky_diff) * mat.color
-                else:
-                    # Opaque: direct lighting from the scene's own lights —
-                    # self-lit, matching render_raytrace_sample's bounce-0
-                    # direct term (Lambertian / Cook-Torrance), just without
-                    # shadow rays. calc_hard_shadow_q0 would inline the full
-                    # scene_sdf_with_id_bvh + primitive dispatch tree into
-                    # this kernel — the exact cost issues #81/#82 fought to
-                    # remove from tier 0's cold compile — so this stays
-                    # unshadowed rather than paying that back.
-                    for l_idx in range(self.num_lights):
-                        l_dir = ti.Vector([0.0, 0.0, 1.0])
-                        if self.lights[l_idx].type == 1:
-                            l_dir = self.lights[l_idx].pos.normalized()
-                        else:
-                            l_dir = (self.lights[l_idx].pos - p).normalized()
-                        n_dot_l  = ti.max(n.dot(l_dir), 0.0)
-                        radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
-                        if self.lights[l_idx].type == 0:
-                            dist2    = ti.max((self.lights[l_idx].pos - p).norm_sqr(), 0.0001)
-                            radiance = radiance / dist2
-                        direct = ti.Vector([0.0, 0.0, 0.0])
-                        if mat.metallic > 0.5:
-                            h      = (view_dir + l_dir).normalized()
-                            D      = self.distribution_ggx(n, h, ti.max(mat.roughness, 0.05))
-                            G      = self.geometry_smith(n, view_dir, l_dir, mat.roughness)
-                            F_ct   = self.fresnel_schlick(ti.max(view_dir.dot(h), 0.0), mat.color)
-                            denom  = 4.0 * n_dot_v * ti.max(n_dot_l, 0.001)
-                            direct = F_ct * D * G * n_dot_l * radiance / denom
-                        else:
-                            direct = (mat.color / 3.14159) * radiance * n_dot_l
-                        color += direct
-
-                    # Ambient IBL — weighted to match render_raytrace_sample's
-                    # bounce-0 ambient term (0.15) instead of the old
-                    # full-strength wash, and gated on sky_on like tier 1
-                    # (issue #78) rather than always-on.
-                    if sky_on == 1:
-                        if mat.metallic > 0.5:
-                            F_env = self.fresnel_schlick(n_dot_v, mat.color)
-                            color += ibl_spec * F_env * 0.15
-                        else:
-                            F0_d = ti.Vector([0.04, 0.04, 0.04])
-                            F_d  = self.fresnel_schlick(n_dot_v, F0_d)
-                            kD   = ti.Vector([1.0, 1.0, 1.0]) - F_d
-                            color += ibl_diff * mat.color * kD * 0.15
+                color, throughput, ro, rd, done, primary_hit, primary_t = self._motion_segment(
+                    i, j, 0, 1, ro, rd, color, throughput, scene_mn, scene_mx,
+                    show_refs, has_analytic, use_grid, False)
 
             # PointCloudField volumetric visualization (issue #85) — same
             # treatment as render_raytrace_sample's primary-ray composite,
@@ -7073,8 +7164,8 @@ class Scene:
             # compile time for scenes with no field.
             if ti.static(self.has_field):
                 if self.show_field_volumetric[None]:
-                    field_t_max = d_total if hit_id != -1 else 1e10
-                    f_col, f_alpha = self.render_field_volume(ro, rd, field_t_max)
+                    field_t_max = primary_t if primary_hit != -1 else 1e10
+                    f_col, f_alpha = self.render_field_volume(cam_pos, rd0, field_t_max)
                     color = color * (1.0 - f_alpha) + f_col
 
             # Single-sample write — overwrite, do not accumulate.
@@ -7085,7 +7176,7 @@ class Scene:
             # composite_overlays() as a separate pass (issue #81) — stash the
             # primary hit distance it needs for the occlusion test. Inlining
             # render_overlays here cost 13.4 s of this kernel's cold compile.
-            self.rt_primary_depth[i, j] = d_total
+            self.rt_primary_depth[i, j] = primary_t
 
     @ti.kernel
     def composite_overlays(self,
@@ -7514,7 +7605,7 @@ class Scene:
                 self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
                 # Also warm the motion-preview kernel so the first orbit/pan
                 # doesn't hitch waiting for JIT compilation.
-                self.render_raytrace_motion(active_camera.pos, active_camera.target, 2)
+                self.render_raytrace_motion(active_camera.pos, active_camera.target, 2, self._motion_glass)
                 self._rt_tonemap()
                 self._rt_clear_full()
                 self._rt_frame_count = 0

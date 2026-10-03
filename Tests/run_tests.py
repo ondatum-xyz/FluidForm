@@ -386,6 +386,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue101_glass_see_through",
+        "file":    "test_issue101_glass_see_through.py",
+        "desc":    "Issue #101: Direct tier traces through glass (red box seen through a glass slab), _motion_glass follows materials, glass/no-glass kernel instances agree without glass",
+        "timeout": 300,
+    },
+    {
         "name":    "window_title",
         "file":    "test_window_title.py",
         "desc":    "Issue #102: GGUI's frame rate stripped from the window and Dock titles (macOS GLFWWindow override), other titles untouched",

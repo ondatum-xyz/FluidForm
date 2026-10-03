@@ -43,6 +43,20 @@ propulsion analysis it carried is gone.
   gamma-encoded it twice: blacks and dark tones came out mid-grey and
   colours washed out, most visibly in Ray Trace mode. RGB is now decoded
   to linear on load (alpha untouched). New `refimage_srgb` test suite.
+- **Direct mode sees through glass (#101).** The Direct tier (and the Ray
+  Traced camera-motion preview, the same kernel) shaded the light a glass
+  surface transmits as the environment, so whatever was behind it read as
+  missing: in the heat exchanger, the lattice behind the fluid and wall
+  glass. The ray now continues, refracted, through up to
+  `MOTION_GLASS_SEGMENTS` (4) surfaces, tinted on each exit as in the path
+  tracer; past them it falls back to the environment as before. The loop
+  is compiled only into a `glass` instance of `render_raytrace_motion`
+  (new compile-time argument, chosen by `Scene._motion_glass`, which
+  `sync_objects_to_gpu()` / `sync_materials()` set when any material has
+  alpha < 0.99): scenes without glass compile and run as before. Scenes
+  with glass: Direct cold compile +0.95 s (2.7 → 3.7 s on a small scene),
+  and the heat exchanger's Direct frame 28 → ~61 ms at 960x540. New
+  `issue101_glass_see_through` test suite.
 - **`Examples/Basic/example_lens_refraction.py` replaces
   `example_dynamic_spheres.py`.** Three glass lenses in front of a
   `RefImage` test chart (`Library/Images/Lens_test_chart.png`), starting in
