@@ -30,6 +30,11 @@ propulsion analysis it carried is gone.
 - **Tests and CI:** the `physics` and `equilibrium_combustion` suites are
   gone; CI runs `test_undo_stack` and `test_pipe_network` and installs only
   numpy.
+- **`RefImage` decodes its image from sRGB.** The texture was used as a
+  linear albedo straight from the file's sRGB bytes, so the renderer
+  gamma-encoded it twice: blacks and dark tones came out mid-grey and
+  colours washed out, most visibly in Ray Trace mode. RGB is now decoded
+  to linear on load (alpha untouched). New `refimage_srgb` test suite.
 - **`Examples/Basic/example_lens_refraction.py` replaces
   `example_dynamic_spheres.py`.** Three glass lenses in front of a
   `RefImage` test chart (`Library/Images/Lens_test_chart.png`), starting in
