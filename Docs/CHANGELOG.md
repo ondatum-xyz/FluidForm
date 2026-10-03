@@ -9,6 +9,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
 FluidForm is an SDF geometry, rendering and export library; the rocket
 propulsion analysis it carried is gone.
 
+- **New example `Basic/example_threads.py` (#151).** A short introduction to
+  the `Thread` primitive: one external thread per standard family, a tapped
+  hole cut by CSG with a matching bolt, and a tilted thread via `orientation=`.
 - **New example `Advanced/example_pipe_engineering.py` (#123).** Engineering
   pipework rather than a primitive tour: a DN50 manifold with DN25 tees
   (weld fillets outside, bores subtracted after the union) and a 1.5D
