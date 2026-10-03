@@ -30,6 +30,14 @@ propulsion analysis it carried is gone.
 - **Tests and CI:** the `physics` and `equilibrium_combustion` suites are
   gone; CI runs `test_undo_stack` and `test_pipe_network` and installs only
   numpy.
+- **`Scene.load_hdri` decodes LDR images from sRGB (#134).** 8-bit
+  environment images (PNG/JPEG) were divided by 255 but not decoded, so
+  the renderer's own gamma encode was applied on top: washed-out sky, too
+  much ambient light. They are now decoded to linear before resampling.
+  16-bit PNGs, which weren't normalised at all (values up to 65535), are
+  now handled too. Float HDR/EXR input is unchanged. Scenes that light
+  with an LDR map get darker and more saturated; raise `hdri_exposure` if
+  one now looks too dark. New `issue134_hdri_srgb` test suite.
 - **`RefImage` decodes its image from sRGB.** The texture was used as a
   linear albedo straight from the file's sRGB bytes, so the renderer
   gamma-encoded it twice: blacks and dark tones came out mid-grey and
