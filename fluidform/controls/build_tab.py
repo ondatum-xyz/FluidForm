@@ -163,7 +163,9 @@ def _export(gui, r, state):
 
     printed = [o for o in r.objects if getattr(o, "printed", True) and getattr(o, "enabled", True)]
     from ..StepWriter import step_unsupported_reason
-    if printed and all(step_unsupported_reason(o) is None for o in printed):
+    if getattr(r, "has_grid_edits", False):
+        hint(gui, "STEP can't hold this part's grid edits (shell, offset...); export STL instead")
+    elif printed and all(step_unsupported_reason(o) is None for o in printed):
         if gui.button("Export STEP"):
             state["export_msg"] = _run(lambda: _step(r, base + ".step"))
     else:

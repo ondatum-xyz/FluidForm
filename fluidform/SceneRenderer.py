@@ -1388,9 +1388,14 @@ class Scene:
         self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
         # Grid-level edits (shell/offset/booleans/filters) applied since the
         # last bake, in order. They live only in sdf_grid: a rebake from the
-        # objects discards them, and no export path reads the grid, so
-        # export_step warns while this is non-empty.
+        # objects discards them, so while this is non-empty the exports
+        # (MarchingCubes, Voxelizer, export_step) read the grid, not the
+        # objects (issue #99).
         self._grid_edits = []
+        # Room baked into the grid past the objects' box for an edit that
+        # grows the surface (offset, shell), so it isn't clipped at the
+        # grid's edge. 0 for a plain bake.
+        self._grid_pad = 0.0
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
         # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
@@ -1492,8 +1497,9 @@ class Scene:
         """(Re)bake the SDF grid from scratch. BVH must be up to date."""
         self._bake_dense_pass()
 
-    def _update_grid_bounds(self):
-        """Tighten grid_bounds to the BVH AABB before each bake.
+    def _update_grid_bounds(self, pad=0.0):
+        """Tighten grid_bounds to the BVH AABB before each bake, plus `pad`
+        on every side (room for a grid edit that grows the surface).
 
         The build volume is often much larger than the geometry it contains;
         baking 256³ over the build volume wastes resolution on empty space and
@@ -1521,7 +1527,7 @@ class Scene:
         # we don't need extra padding for ray entry.
         extent = b_max - b_min
         max_extent = max(float(extent.x), float(extent.y), float(extent.z), 1e-3)
-        inflate = max_extent * (2.0 / 256.0)
+        inflate = max_extent * (2.0 / 256.0) + float(pad)
         inflate_v = ti.Vector([inflate, inflate, inflate])
         b_min = b_min - inflate_v
         b_max = b_max + inflate_v
@@ -1542,20 +1548,22 @@ class Scene:
         self.grid_bounds_max[None] = b_max
         self.grid_size[None]       = b_max - b_min
 
-    def _ensure_grid_clean(self):
+    def _ensure_grid_clean(self, pad=0.0):
         """Rebake the SDF grid if stale. Called at the start of render().
 
         Phase 6: use_sdf_cache is set to 1 whenever the scene contains bakeable
         objects (see sync_objects_to_gpu), so this guard is equivalent to
         "scene has bakeable objects".  Pure analytic scenes skip the bake.
         Grid is rebaked whenever _grid_dirty is set and use_sdf_cache is enabled.
+        `pad`: room past the objects' box for a grid edit (see _require_grid).
         """
         if self._grid_dirty and self.use_sdf_cache[None]:
             self._build_bvh()          # grid samples via BVH, so ensure that's fresh
-            self._update_grid_bounds() # tighten grid to BVH AABB before bake
+            self._update_grid_bounds(pad)  # tighten grid to BVH AABB before bake
             self.bake_sdf_grid()
             self._grid_dirty = False
             self._grid_edits = []
+            self._grid_pad = float(pad)
 
     @property
     def sdf_cache(self) -> bool:
@@ -1779,12 +1787,18 @@ class Scene:
     # grid is clean before operating and mark it NOT dirty afterwards
     # (the grid IS the source of truth post-op).
 
-    def _require_grid(self, edit=None):
+    def _require_grid(self, edit=None, grow=0.0):
         """Ensure the grid is baked and cache is active.
 
         `edit` names the grid op about to run (recorded in _grid_edits after
         the bake, so a rebake here doesn't wipe it); None for a scene whose
         grid is only read, like the `other` operand of a boolean.
+
+        `grow`: how far the op moves the surface outward. The grid is fitted
+        to the objects with only a 2-voxel margin, so on a grid holding no
+        edits yet it's refitted (and rebaked) with that much room. Once it
+        holds edits a rebake would lose them, so a growth past the room left
+        is only caught afterwards, by _check_grid_clipping (issue #99).
 
         Also pins the persistent sdf_cache preference on (issue #59): the
         grid is the source of truth after a voxel op, and before this a
@@ -1796,9 +1810,48 @@ class Scene:
             self.use_sdf_cache[None] = 1
             self._grid_dirty = True
         self._sdf_cache_pref = True
-        self._ensure_grid_clean()
+        if not self._grid_edits and grow > self._grid_pad:
+            self._grid_dirty = True    # refit with room for the growth
+        if self._grid_dirty:           # (a rebake drops any edits anyway)
+            self._ensure_grid_clean(pad=grow)
         if edit is not None:
             self._grid_edits.append(edit)
+            self._edge_inside_before = self._grid_edge_inside_count()
+
+    def _check_grid_clipping(self):
+        """Warn when the edit just made (the last in _grid_edits) moved the
+        surface out to the grid's edge, where it's cut off: more boundary
+        voxels are inside than before it. Unbounded objects (infills)
+        clipped to the build volume are inside there already, so they
+        don't count."""
+        after = self._grid_edge_inside_count()
+        if after > self._edge_inside_before:
+            gmin = self.grid_bounds_min[None]
+            gmax = self.grid_bounds_max[None]
+            print(f"[Scene.{self._grid_edits[-1]}] WARNING: the edited surface reaches the edge of "
+                  f"the SDF grid ({gmin.x:.3g}, {gmin.y:.3g}, {gmin.z:.3g}) to "
+                  f"({gmax.x:.3g}, {gmax.y:.3g}, {gmax.z:.3g}) and is clipped there. The grid "
+                  f"is fitted to the objects with room for the first growing edit only "
+                  f"(offset/shell); apply the largest growth first, or before other edits.")
+
+    @ti.kernel
+    def _grid_edge_inside_count(self) -> ti.i32:
+        """Inside (negative) voxels on the grid's six faces."""
+        n = 0
+        nx, ny, nz = self.grid_res[0], self.grid_res[1], self.grid_res[2]
+        for a, b in ti.ndrange(nx, nx):
+            # The grid is cubic (grid_res is n³), so one loop covers each
+            # face pair; edges and corners count more than once, consistently.
+            for f in ti.static(range(6)):
+                I = ti.Vector([0, a, b])
+                if ti.static(f == 1): I = ti.Vector([nx - 1, a, b])
+                if ti.static(f == 2): I = ti.Vector([a, 0, b])
+                if ti.static(f == 3): I = ti.Vector([a, ny - 1, b])
+                if ti.static(f == 4): I = ti.Vector([a, b, 0])
+                if ti.static(f == 5): I = ti.Vector([a, b, nz - 1])
+                if self.sdf_grid[I] < 0.0:
+                    n += 1
+        return n
 
     # --- Offset / Shell / Smoothen / Fillet ---
 
@@ -1810,14 +1863,17 @@ class Scene:
 
     def offset(self, mm: float):
         """Grow (positive) or shrink (negative) the baked surface by `mm`."""
-        self._require_grid("offset")
+        self._require_grid("offset", grow=max(float(mm), 0.0))
         self._grid_offset(mm)
+        self._check_grid_clipping()
         return self
 
     def shell(self, thickness: float):
         """Hollow the geometry to a wall of `thickness` mm."""
-        self._require_grid("shell")
+        # The wall is centred on the surface, so half of it lies outside.
+        self._require_grid("shell", grow=abs(float(thickness)) * 0.5)
         self._grid_shell(thickness)
+        self._check_grid_clipping()
         return self
 
     @ti.kernel
@@ -1849,6 +1905,7 @@ class Scene:
         self._require_grid("bool_add")
         other._require_grid()
         self._grid_bool_min(other.sdf_grid)
+        self._check_grid_clipping()
         return self
 
     def bool_subtract(self, other: 'Scene'):
@@ -1856,6 +1913,7 @@ class Scene:
         self._require_grid("bool_subtract")
         other._require_grid()
         self._grid_bool_subtract(other.sdf_grid)
+        self._check_grid_clipping()
         return self
 
     def bool_intersect(self, other: 'Scene'):
@@ -1863,6 +1921,7 @@ class Scene:
         self._require_grid("bool_intersect")
         other._require_grid()
         self._grid_bool_max(other.sdf_grid)
+        self._check_grid_clipping()
         return self
 
     @ti.kernel
@@ -2554,9 +2613,19 @@ class Scene:
         with `printed = False` (fluids, references to the part...) are
         disabled, then re-enabled on exit. For whatever samples the scene
         SDF to make or check the print: overhang analysis, mesh export.
-        Costs two sync_objects_to_gpu() calls when anything is left out."""
+        Costs two sync_objects_to_gpu() calls when anything is left out.
+
+        With grid edits pending (shell, offset...) it leaves the objects
+        alone and warns: the edited grid holds every object as it was
+        baked, so it can't leave one out, and the syncs would mark the grid
+        for a rebake that discards the edits (issue #99)."""
         skipped = [o for o in self.objects
                    if not getattr(o, "printed", True) and getattr(o, "enabled", True)]
+        if skipped and self._grid_edits:
+            print(f"[Scene] WARNING: grid edits ({', '.join(dict.fromkeys(self._grid_edits))}) "
+                  f"hold every object, so {len(skipped)} unprinted object(s) can't be left "
+                  f"out: {', '.join(type(o).__name__ for o in skipped)}.")
+            skipped = []
         for o in skipped:
             o.enabled = False
         if skipped:
@@ -2879,9 +2948,11 @@ class Scene:
           CSG-combined/deformed objects and unsupported primitive types are
           skipped and named in a ``[StepWriter] SKIPPED`` line.
 
-        Neither path reads the baked SDF grid, so grid-level edits
-        (``shell``, ``offset``, ``bool_*``, filters …) are not exported;
-        a warning names them when any are pending.
+        Grid-level edits (``shell``, ``offset``, ``bool_*``, filters …)
+        live only in the baked SDF grid, which the analytic writer can't
+        read: while any are pending the default picks the tessellated
+        path, which meshes the grid. Forcing ``analytic=True`` then warns
+        that they're left out.
 
         **Tessellated path** (``analytic=False``)
           Runs ``MarchingCubes.export_sdf_to_stl`` to produce a triangle
@@ -2889,8 +2960,8 @@ class Scene:
           Requires ``trimesh`` and ``scikit-image``.
 
         When ``analytic=None`` (default), the analytic path is used if
-        *all* objects in the scene are supported primitives; otherwise the
-        tessellated path is attempted.
+        *all* objects in the scene are supported primitives and there are
+        no grid edits; otherwise the tessellated path is attempted.
 
         .. note::
            CadQuery is not available in this environment.  The
@@ -2912,13 +2983,6 @@ class Scene:
         """
         from .StepWriter import write_scene_step, step_unsupported_reason
 
-        if self._grid_edits:
-            # Both paths below evaluate the objects (analytic B-Rep, or
-            # MarchingCubes over scene_sdf_with_id); neither reads sdf_grid.
-            print(f"[export_step] WARNING: grid edits "
-                  f"({', '.join(dict.fromkeys(self._grid_edits))}) are not "
-                  f"exported — the file holds the geometry from before them.")
-
         # Class name alone isn't enough: a Box with a subtraction() is still
         # a Box, but the analytic writer can only emit the bare primitive.
         all_supported = all(
@@ -2926,9 +2990,15 @@ class Scene:
             for obj in self.objects if getattr(obj, "enabled", True)
         )
 
-        use_analytic = analytic if analytic is not None else all_supported
+        use_analytic = analytic if analytic is not None else (all_supported and not self._grid_edits)
 
         if use_analytic:
+            if self._grid_edits:
+                # The analytic writer emits the objects; the edits are only
+                # in sdf_grid (the tessellated path meshes that).
+                print(f"[export_step] WARNING: grid edits "
+                      f"({', '.join(dict.fromkeys(self._grid_edits))}) are not "
+                      f"exported — the file holds the geometry from before them.")
             # write_scene_step names anything it skips.
             ok = write_scene_step(self.objects, path, name=self.name or "Scene")
             if not ok:
@@ -7286,13 +7356,41 @@ class Scene:
             d, _ = self.scene_sdf_with_id_bvh(p, 0, 0.0)
             out[i, j, k] = d
 
+    @ti.func
+    def rendered_sdf(self, p):
+        """The scene SDF as the render kernels march it: the baked grid when
+        the cache is on, with the analytic BVH on top when there are
+        non-bakeable objects (or instead, with the cache off). Includes grid
+        edits, which the objects' own SDFs don't, so the exports sample
+        this while edits are pending (issue #99)."""
+        use_grid = self.use_sdf_cache[None]
+        d = 1e10
+        if use_grid == 1:
+            d = self.sample_sdf_grid(p)
+        if self.has_analytic_layer[None] == 1 or use_grid == 0:
+            d_a, _ = self.scene_sdf_with_id_bvh(p, 0, 0.0)
+            d = ti.min(d, d_a)
+        return d
+
+    @property
+    def has_grid_edits(self) -> bool:
+        """True while sdf_grid holds edits (shell, offset, booleans,
+        filters) that the objects don't: exports then read the grid."""
+        return bool(self._grid_edits)
+
+    def grid_bounds(self):
+        """The baked grid's world-space box, as two numpy arrays."""
+        return (self.grid_bounds_min[None].to_numpy().astype(np.float64),
+                self.grid_bounds_max[None].to_numpy().astype(np.float64))
+
     @ti.kernel
     def fill_voxel_grid(self,
                         solid:  ti.template(),
                         obj_id: ti.template(),
                         gmin:   ti.types.vector(3, ti.f32),
                         cell:   ti.types.vector(3, ti.f32),
-                        nx: ti.i32, ny: ti.i32, nz: ti.i32):
+                        nx: ti.i32, ny: ti.i32, nz: ti.i32,
+                        from_grid: ti.template()):
         """Voxelise the scene: mark solid voxels and record which object owns them.
 
         Parameters
@@ -7301,6 +7399,9 @@ class Scene:
         gmin          : vec3  — world-space corner of grid
         cell          : vec3  — cell size per axis
         nx, ny, nz    : int   — grid dimensions (must match field shape)
+        from_grid     : bool (compile-time) — take solidity from
+                        rendered_sdf (grid edits included) instead of the
+                        objects; the owner is still the nearest object.
 
         Note: explicit nx/ny/nz replace the struct-for so Taichi can compile
         this kernel without a concrete field type (Taichi 1.7 compatibility).
@@ -7308,6 +7409,8 @@ class Scene:
         for i, j, k in ti.ndrange(nx, ny, nz):
             p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
             d, oid = self.scene_sdf_with_id_bvh(p, 0, 0.0)
+            if ti.static(from_grid):
+                d = self.rendered_sdf(p)
             if d < 0.0:
                 solid[i, j, k]  = 1
                 obj_id[i, j, k] = oid

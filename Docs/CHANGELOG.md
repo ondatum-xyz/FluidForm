@@ -48,6 +48,22 @@ propulsion analysis it carried is gone.
   `RefImage` test chart (`Library/Images/Lens_test_chart.png`), starting in
   Ray Trace mode; a biconvex lens glides toward the chart and back, so it is
   still the example of per-frame updates via `sync_objects_to_gpu()`.
+- **Grid edits are exported (#99).** `Scene.shell/offset/bool_*` and the
+  filters only change the baked SDF grid, and every export evaluated the
+  objects, so a shelled part was written solid. While edits are pending,
+  `MarchingCubes.export_sdf_to_stl` meshes the grid (as rendered, new
+  `Scene.rendered_sdf`) over the grid's bounds; `export_multi_material_stl`
+  shares the edited grid out by nearest material group; `export_step`
+  defaults to its tessellated path (which, as before, writes a PLY: trimesh
+  can't write STEP), and the Build tab offers STL instead of STEP; the
+  Voxelizer fills from the grid and no longer calls `sync_objects_to_gpu()`,
+  which discarded the edits for rendering too. `printed_only()` leaves the
+  objects alone while edits are pending (it can't separate them out of the
+  grid, and its syncs discarded the edits) and says so. A growing edit
+  (`offset(+mm)`, `shell(t)`) on a fresh bake refits the grid with room
+  for the growth instead of clipping the surface at the grid's edge, and
+  an edit that reaches the edge anyway warns. New `issue99_grid_edit_export`
+  test suite.
 
 ---
 
