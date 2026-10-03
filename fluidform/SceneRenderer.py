@@ -14,7 +14,7 @@ if ti.lang.impl.get_runtime().prog is None:
     ti.init(arch=ti.gpu, offline_cache=True)
 
 from .GeometryObject import Material, GeometryObject
-from .References import References
+from .References import References, _srgb_to_linear
 from .Assets.Themes import themes
 from .PointCloud import PointCloud
 from .Field import PointCloudField
@@ -2980,7 +2980,9 @@ class Scene:
 
         HDR/EXR files (float32, values may exceed 1.0) are preserved in linear
         light — their high-dynamic-range values are never clipped.  LDR images
-        (uint8, values 0–255) are normalised to [0, 1].
+        (8- or 16-bit integer, e.g. PNG/JPEG) are normalised to [0, 1] and
+        decoded from sRGB to linear, since the renderer treats the texture as
+        linear light and gamma-encodes the final image itself (issue #134).
         """
         import numpy as np
 
@@ -3006,17 +3008,21 @@ class Scene:
                     "(for LDR) to load HDRI images."
                 )
 
-        # Normalise LDR (uint8) images to [0, 1].
-        # Float32 HDR/EXR images are already in linear light — dividing by 255
-        # would destroy their dynamic range, so they are left untouched.
-        if raw_dtype is not None and np.dtype(raw_dtype) == np.uint8:
-            img = img / 255.0
+        # LDR (8/16-bit integer) images: normalise to [0, 1], then decode
+        # from sRGB — otherwise the output gamma encode is applied on top of
+        # the file's own, washing the sky out (issue #134). Float HDR/EXR
+        # images are already linear and unbounded, so they are left untouched.
+        ldr = raw_dtype is not None and np.issubdtype(np.dtype(raw_dtype), np.integer)
+        if ldr:
+            img = img / float(np.iinfo(raw_dtype).max)
 
         # Ensure (H, W, 3)
         if img.ndim == 2:
             img = np.stack([img, img, img], axis=-1)
         elif img.shape[2] > 3:
             img = img[:, :, :3]
+        if ldr:
+            img = _srgb_to_linear(img)   # before resampling, so it blends linear light
         img = img.astype(np.float32)
 
         h_src, w_src = img.shape[:2]

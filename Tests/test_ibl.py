@@ -207,8 +207,10 @@ def test_k9_load_hdri_from_png():
     # Check that load_hdri code handles uint8 images correctly by inspecting
     # the normalisation branch in the source
     src = _src_of("load_hdri")
-    _assert("/ 255" in src or "/ 255.0" in src,
-            "load_hdri normalises uint8 images to [0,1]")
+    _assert("np.iinfo(raw_dtype).max" in src,
+            "load_hdri normalises integer (8/16-bit) images to [0,1]")
+    _assert("_srgb_to_linear" in src,
+            "load_hdri decodes LDR images from sRGB to linear (issue #134)")
     _assert("transpose" in src,
             "load_hdri transposes (H,W,3) → (W,H,3) for Taichi [x,y] indexing")
 
