@@ -173,6 +173,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "issue122_single_part_export",
+        "file":    "test_issue122_single_part_export.py",
+        "desc":    "Exporting one part of a wide scene (printed_only) samples that part's bounds, not the whole scene's",
+        "timeout": 60,
+    },
+    {
         "name":    "issue94_snode_tree_budget",
         "file":    "test_issue94_snode_tree_budget.py",
         "desc":    "Issue #94 regression: Spline/Polyhedron/LineSegments each cost 1 Taichi SNode tree (not 2/2/3) against Metal's ~31-buffer-per-kernel cap",
@@ -384,6 +390,36 @@ SUITES: list[dict] = [
         "file":    "test_issue98_printability_controls.py",
         "desc":    "Issue #98: Build tab (Printability overlay settings and Analyse, Printed Objects mask, Export files), Shortcuts list, Title Case labels across every tab, Render Quality Bounces slider",
         "timeout": 300,
+    },
+    {
+        "name":    "issue101_glass_see_through",
+        "file":    "test_issue101_glass_see_through.py",
+        "desc":    "Issue #101: Direct tier traces through glass (red box seen through a glass slab), _motion_glass follows materials, glass/no-glass kernel instances agree without glass",
+        "timeout": 300,
+    },
+    {
+        "name":    "issue99_grid_edit_export",
+        "file":    "test_issue99_grid_edit_export.py",
+        "desc":    "Issue #99: grid edits (shell/offset/bool_*) exported by MarchingCubes (single + multi-material), Voxelizer and export_step; grid refitted for growing edits, clipping warned; printed_only keeps edits",
+        "timeout": 600,
+    },
+    {
+        "name":    "issue135_overhang_colour_bar",
+        "file":    "test_issue135_overhang_colour_bar.py",
+        "desc":    "Issue #135: Build tab overhang colour bar sampled from the overlay's own colour function (overlay pixels match the ramp), threshold mark moves with the angle, no copied colours",
+        "timeout": 300,
+    },
+    {
+        "name":    "issue130_plate_overhang",
+        "file":    "test_issue130_plate_overhang.py",
+        "desc":    "Issue #130: faces resting on the build plate aren't overhangs (overlay and PrintabilityAnalyser); raised parts still flagged; drop_to_bed for orientation search",
+        "timeout": 300,
+    },
+    {
+        "name":    "issue127_132_march_overshoot",
+        "file":    "test_issue127_132_march_overshoot.py",
+        "desc":    "Issues #127/#132: Direct and RT marchers recover when a step lands inside a surface (secant refine) and take grazing hits within half a pixel; roughened sphere vs a fine reference march, exact SDFs vs analytic intersections",
+        "timeout": 900,
     },
     {
         "name":    "window_title",
