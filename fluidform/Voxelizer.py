@@ -57,12 +57,16 @@ class SceneVoxelizer:
     # ------------------------------------------------------------------
 
     def _compute_bounds(self):
-        """Determine world-space AABB from build volume or BVH root."""
+        """Determine world-space AABB from build volume or BVH root (the
+        baked grid's box with grid edits pending: an edit can move the
+        surface past the objects' boxes)."""
         scene = self.scene
         mn = np.array([-10.0, -10.0, -10.0])
         mx = np.array([10.0, 10.0, 10.0])
 
-        if scene.build_volume is not None:
+        if scene.has_grid_edits and scene.build_volume is None:
+            mn, mx = scene.grid_bounds()
+        elif scene.build_volume is not None:
             c = np.array(scene.build_volume.center_val)
             b = np.array(scene.build_volume.bounds_val)
             mn = c - b
@@ -90,9 +94,17 @@ class SceneVoxelizer:
         scene = self.scene
         N = self.resolution
 
-        # Ensure BVH and GPU buffers are up to date
+        # Ensure BVH and GPU buffers are up to date. With grid edits
+        # pending, don't sync: that marks the grid for a rebake from the
+        # objects, which would discard the edits (issue #99). The voxels
+        # come from the edited grid instead.
+        from_grid = scene.has_grid_edits
+        if from_grid:
+            print(f"[Voxelizer] Voxelising the edited SDF grid "
+                  f"({', '.join(dict.fromkeys(scene._grid_edits))})")
+        else:
+            scene.sync_objects_to_gpu()
         scene._build_bvh()
-        scene.sync_objects_to_gpu()
 
         mn, mx = self._compute_bounds()
         cell = (mx - mn) / N
@@ -114,7 +126,7 @@ class SceneVoxelizer:
         import time
         t0 = time.time()
 
-        scene.fill_voxel_grid(self._solid, self._obj_id, gmin_v, cell_v, N, N, N)
+        scene.fill_voxel_grid(self._solid, self._obj_id, gmin_v, cell_v, N, N, N, from_grid)
         scene.fill_voxel_colors(
             self._solid, self._obj_id,
             self._colors_r, self._colors_g, self._colors_b,
