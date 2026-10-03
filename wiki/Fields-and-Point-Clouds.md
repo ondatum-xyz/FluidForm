@@ -30,7 +30,7 @@ gyroid.set_field_driven()   # thickness now multiplied by the field value at eac
 obj = container.intersection(gyroid)
 ```
 
-`set_field_driven()` (inherited from `Lattice`, see [Infills & Lattices](Infills-and-Lattices)) switches the lattice into a mode where its strut/sheet thickness is modulated by the scene's active field — dense regions of the point cloud produce thicker walls, sparse regions thinner ones. This is the mechanism behind "reinforce only where stress concentrators demand it" infill design. See `Examples/Advanced/example_field_infill.py` for a full worked example, including live slice-plane visualisation of the field itself.
+`set_field_driven()` (inherited from `Lattice`, see [Infills & Lattices](Infills-and-Lattices)) switches the lattice into a mode where its strut/sheet thickness is modulated by the scene's active field — dense regions of the point cloud produce thicker walls, sparse regions thinner ones. This is the mechanism behind "reinforce only where stress concentrators demand it" infill design. See `Examples/Features/example_field_infill.py` for a full worked example, including live slice-plane visualisation of the field itself.
 
 A `Scene` is given a field via its `field=` constructor argument; when present, the **Field** tab appears in the controls panel (see [Controls Panel](Controls-Panel)) with a live density-visualisation toggle and an influence-strength slider.
 
@@ -50,7 +50,7 @@ pc.add_points(new_points, new_colors)
 - `load_from_numpy(np_points, np_colors=None)` — bulk-load from a numpy array.
 - `get_active_particles()` — returns `(points_field, colors_field, count)` for external use.
 
-Like `FluidSystem`, a `PointCloud` is added to a scene simply by including it in `Scene(objects=[...])` — `Scene` filters it out via `isinstance` automatically. `Examples/Advanced/example_pointcloud.py` renders a 100k-point procedural spiral galaxy this way.
+Like `FluidSystem`, a `PointCloud` is added to a scene simply by including it in `Scene(objects=[...])` — `Scene` filters it out via `isinstance` automatically. `Examples/Features/example_pointcloud.py` renders a procedural spiral galaxy this way.
 
 ## Scene → voxel grid: `SceneVoxelizer`
 
@@ -71,4 +71,4 @@ Export methods:
 - `to_slice_png(output_dir, axis='z', resolution=None, colormap='material')` — a per-layer PNG stack (requires Pillow).
 - `show()` — an interactive rotating point-cloud viewer in its own `ti.ui.Window` (press `Q` or `ESC` to close).
 
-See `Examples/Advanced/example_voxelizer.py` for a full scene → voxel grid → interactive viewer + CSV export workflow.
+See `Examples/Features/example_voxelizer.py` for a full scene → voxel grid → interactive viewer + CSV export workflow.

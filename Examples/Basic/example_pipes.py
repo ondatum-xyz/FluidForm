@@ -27,6 +27,8 @@ Typical engineering uses:
 
 Run:
     python Examples/Basic/example_pipes.py
+
+Startup: about 70 s cold and still about 45 s once cached.
 """
 
 import math
