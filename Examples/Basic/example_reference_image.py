@@ -51,7 +51,8 @@ renderer = Scene(
 # This loads the image and shows it as a picture-in-picture overlay,
 # bottom-left. Use the "Reference" controls tab to pan/zoom/adjust opacity,
 # or set renderer.show_ref_image = False to hide it without unloading it.
-project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Examples/Basic/<this file> -> three levels up is the repository root.
+project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 image_path = os.path.join(project_root, "Library", "Images", "Checkerboard_pattern.png")
 
 print(f"Loading reference image from: {image_path}")
