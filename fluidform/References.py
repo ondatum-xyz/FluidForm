@@ -224,3 +224,122 @@ class Gizmo(References):
             res_m = self.mat_origin
             
         return res_d, res_m
+
+def _load_rgba(path):
+    """Read an image file as a float32 (H, W, 4) RGBA array in [0, 1]."""
+    import os
+    import numpy as np
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"Reference image not found: {path}")
+    from PIL import Image
+    return np.ascontiguousarray(
+        np.asarray(Image.open(path).convert("RGBA"), dtype=np.float32) / 255.0)
+
+
+@ti.data_oriented
+class RefImage(References):
+    """
+    A reference image fixed in the scene: a thin textured rectangle with a
+    world position and orientation, so it stays put as the camera orbits —
+    unlike ``Scene.import_reference_image``, which composites a picture onto
+    the screen. Use it to pin an engineering drawing, a photo or a material
+    swatch next to the geometry it describes (e.g. a side-view drawing
+    standing behind the part, or a plan view lying on the build plate).
+
+    Parameters
+    ----------
+    path : str
+        Image file (anything Pillow reads).
+    center : ti.Vector
+        World position of the image centre.
+    width : float
+        World width of the image; height follows the image's aspect ratio
+        unless `height` is given.
+    normal : ti.Vector
+        Direction the image faces (default +Z). The image reads correctly
+        when viewed from the side the normal points to; from behind it is
+        mirrored.
+    up : ti.Vector
+        Which way is "up" in the image (default +Y). Re-orthogonalised
+        against `normal`; if it is (anti)parallel to `normal` (e.g. an image
+        lying flat facing +Y) pass the direction the image's top edge should
+        point to instead, such as -Z.
+    thickness : float
+        Half-thickness of the slab (a visual detail, default 0.05).
+    opacity : float
+        1 = opaque; lower values blend with the background (best in Ray
+        Trace mode).
+    """
+    def __init__(self, path, center=ti.Vector([0.0, 0.0, 0.0]), width=40.0, height=None,
+                 normal=ti.Vector([0.0, 0.0, 1.0]), up=ti.Vector([0.0, 1.0, 0.0]),
+                 thickness=0.05, opacity=1.0, **kwargs):
+        super().__init__(**kwargs)
+        import numpy as np
+
+        img = _load_rgba(path)
+        h_px, w_px = img.shape[:2]
+        self.center = center
+        self.width = float(width)
+        self.height = float(height) if height is not None else float(width) * h_px / w_px
+        self.thickness = float(thickness)
+        self.opacity = float(opacity)
+        self.tex_w = w_px
+        self.tex_h = h_px
+
+        n = np.array([float(normal[0]), float(normal[1]), float(normal[2])])
+        n = n / np.linalg.norm(n)
+        u = np.array([float(up[0]), float(up[1]), float(up[2])])
+        u = u - n * float(np.dot(u, n))
+        if np.linalg.norm(u) < 1e-6:
+            raise ValueError("RefImage: `up` must not be parallel to `normal`")
+        u = u / np.linalg.norm(u)
+        r = np.cross(u, n)  # image "right" as seen from the side the normal faces
+        self.basis_n = ti.Vector([float(n[0]), float(n[1]), float(n[2])])
+        self.basis_u = ti.Vector([float(u[0]), float(u[1]), float(u[2])])
+        self.basis_r = ti.Vector([float(r[0]), float(r[1]), float(r[2])])
+
+        self.texture = ti.Vector.field(4, dtype=ti.f32, shape=(h_px, w_px))
+        self.texture.from_numpy(img)
+
+        # BVH bound: RefImage HAS a `center`, so bounds are LOCAL and get
+        # re-offset by center + circumscribed-sphere expansion. A sphere-
+        # radius cube is a conservative bound for any orientation.
+        rad = 0.5 * float(np.sqrt(self.width ** 2 + self.height ** 2)) + self.thickness
+        self.bounds_min = (-rad, -rad, -rad)
+        self.bounds_max = (rad, rad, rad)
+
+    @ti.func
+    def _local(self, p: ti.math.vec3):
+        q = p - self.center
+        return ti.Vector([q.dot(self.basis_r), q.dot(self.basis_u), q.dot(self.basis_n)])
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        q = self._local(p)
+        b = ti.Vector([self.width * 0.5, self.height * 0.5, self.thickness])
+        d = ti.abs(q) - b
+        return ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0), ti.max(d.z, 0.0)]).norm() + \
+               ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
+
+    @ti.func
+    def get_material(self, p: ti.math.vec3) -> Material:
+        q = self._local(p)
+        # Image row 0 is the top edge.
+        u = ti.math.clamp(q.x / self.width + 0.5, 0.0, 1.0)
+        v = ti.math.clamp(0.5 - q.y / self.height, 0.0, 1.0)
+        xf = u * (self.tex_w - 1)
+        yf = v * (self.tex_h - 1)
+        x0 = ti.min(ti.cast(ti.floor(xf), ti.i32), self.tex_w - 2)
+        y0 = ti.min(ti.cast(ti.floor(yf), ti.i32), self.tex_h - 2)
+        x0 = ti.max(x0, 0)
+        y0 = ti.max(y0, 0)
+        fx = xf - x0
+        fy = yf - y0
+        c00 = self.texture[y0, x0]
+        c10 = self.texture[y0, x0 + 1]
+        c01 = self.texture[y0 + 1, x0]
+        c11 = self.texture[y0 + 1, x0 + 1]
+        c = ti.math.mix(ti.math.mix(c00, c10, fx), ti.math.mix(c01, c11, fx), fy)
+        return Material(color=ti.Vector([c.x, c.y, c.z]), alpha=c.w * self.opacity,
+                        metallic=0.0, roughness=1.0, ior=1.5, diffusivity=1.0,
+                        emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
