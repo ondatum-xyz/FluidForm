@@ -386,6 +386,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue130_plate_overhang",
+        "file":    "test_issue130_plate_overhang.py",
+        "desc":    "Issue #130: faces resting on the build plate aren't overhangs (overlay and PrintabilityAnalyser); raised parts still flagged; drop_to_bed for orientation search",
+        "timeout": 300,
+    },
+    {
         "name":    "issue127_132_march_overshoot",
         "file":    "test_issue127_132_march_overshoot.py",
         "desc":    "Issues #127/#132: Direct and RT marchers recover when a step lands inside a surface (secant refine) and take grazing hits within half a pixel; roughened sphere vs a fine reference march, exact SDFs vs analytic intersections",

@@ -100,7 +100,7 @@ def _printability(gui, r, state):
             if r._printability_key != _analysis_key(r):
                 hint(gui, "Settings have changed since this analysis", caution=True)
             hint(gui, "Approximate: sampled on a 64³ grid across the build volume."
-                      " Faces resting on the bed don't count")
+                      " Faces resting on the build plate don't count")
 
 
 def _analysis_key(r):

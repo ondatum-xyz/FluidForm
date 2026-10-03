@@ -522,6 +522,15 @@ class BuildVolume:
         self.self_supporting_angle_deg = float(self_supporting_angle_deg)
         self.layer_height = float(layer_height)
 
+    def plate_height(self, build_direction=None):
+        """Height of the build plate along ``build_direction`` (default the
+        volume's own): the volume's lowest extent along that direction,
+        i.e. the face the layers stack up from. Heights are ``p · dir``."""
+        d = self.build_direction if build_direction is None else build_direction
+        d = [float(d[i]) for i in range(3)]
+        return sum(float(self.center_val[i]) * d[i] - float(self.bounds_val[i]) * abs(d[i])
+                   for i in range(3))
+
 class Camera:
     def __init__(self, pos=(0, 0, 5), target=(0, 0, 0)):
         self.cam = ti.ui.Camera()
@@ -7402,6 +7411,11 @@ class Scene:
                 colors_g[i, j, k] = col.y
                 colors_b[i, j, k] = col.z
 
+    def _plate_tolerance(self):
+        """How far above the build plate a downward face still rests on it
+        (one layer, floored at the ray march's hit precision)."""
+        return max(float(self.build_volume.layer_height), 1e-3)
+
     @ti.kernel
     def apply_overhang_overlay(self,
                                cam_pos:    ti.types.vector(3, ti.f32),
@@ -7409,7 +7423,9 @@ class Scene:
                                build_dir:  ti.types.vector(3, ti.f32),
                                threshold:  ti.f32,
                                alpha:      ti.f32,
-                               pixel_stride: ti.i32):
+                               pixel_stride: ti.i32,
+                               plate_h:    ti.f32,
+                               plate_tol:  ti.f32):
         """
         Post-process pass: blend a build-direction overhang colour map over
         the already-rendered ``pixels_accum`` — the raster tier
@@ -7425,6 +7441,8 @@ class Scene:
                                   yellower as it nears the threshold
         Yellow → red (0.95, 0.1, 0.1) — overhangs past the threshold: needs
                                   support, redder the flatter it is
+        Downward faces on the build plate (within ``plate_tol`` of it) are
+        the first layer, not overhangs, so get the self-supporting tint.
         Objects that aren't printed (`printed = False`) keep their shaded
         colour.
 
@@ -7442,6 +7460,10 @@ class Scene:
             Blend strength [0, 1].  0 = invisible, 1 = fully overrides PBR.
         pixel_stride : int
             Matches the stride used in the shading pass for progressive rendering.
+        plate_h / plate_tol : float
+            The build plate's height along ``build_dir`` (``p · build_dir``,
+            from ``BuildVolume.plate_height``) and how far above it a face
+            still rests on it (a layer height).
         """
         fwd   = (cam_target - cam_pos).normalized()
         right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
@@ -7471,8 +7493,15 @@ class Scene:
 
                     dot_val    = n.dot(build_dir)
                     sin_thresh = ti.sin(threshold)
+                    on_plate   = p.dot(build_dir) - plate_h <= plate_tol
 
-                    if dot_val < -sin_thresh:
+                    if dot_val < 0.0 and on_plate:
+                        # Resting on the plate: the first layer, supported.
+                        self.pixels_accum[i, j] = (
+                            self.pixels_accum[i, j] * (1.0 - alpha * 0.25) +
+                            col_ok * (alpha * 0.25)
+                        )
+                    elif dot_val < -sin_thresh:
                         # Overhang: scale red intensity with severity past threshold
                         severity = ti.math.clamp(
                             (-dot_val - sin_thresh) / ti.max(1.0 - sin_thresh, 1e-4),
@@ -7563,6 +7592,8 @@ class Scene:
                     float(self.build_volume.self_supporting_angle),
                     float(self.overhang_overlay_alpha),
                     1,
+                    float(self.build_volume.plate_height()),
+                    self._plate_tolerance(),
                 )
 
         elif render_mode == 1:
