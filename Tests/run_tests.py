@@ -392,8 +392,6 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
-    },
-    {
         "name":    "issue130_plate_overhang",
         "file":    "test_issue130_plate_overhang.py",
         "desc":    "Issue #130: faces resting on the build plate aren't overhangs (overlay and PrintabilityAnalyser); raised parts still flagged; drop_to_bed for orientation search",
