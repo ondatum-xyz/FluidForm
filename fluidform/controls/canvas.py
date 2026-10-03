@@ -7,7 +7,7 @@ over the display buffer *inside* the f32 -> RGBA8 conversion that
 so an idle panel adds a bounds test and one texel read per frame rather
 than a pass of its own, and never touches the accumulation buffers.
 
-Primitives are SDF shapes (rounded rects, capsules, colour-picker ramps)
+Primitives are SDF shapes (rounded rects, capsules, colour ramps)
 plus text rectangles sampled from ``TextAtlas``. They are binned into
 horizontal bands on the CPU so each pixel only visits the few primitives
 overlapping its band.
@@ -18,7 +18,7 @@ import taichi as ti
 
 # Primitive record layout (float32 columns)
 NF = 20
-K_RECT, K_TEXT, K_LINE, K_SV, K_HUE = 0, 1, 2, 3, 4
+K_RECT, K_TEXT, K_LINE, K_SV, K_HUE, K_RAMP = 0, 1, 2, 3, 4, 5
 # columns
 _KIND, _X0, _Y0, _X1, _Y1, _RAD, _R, _G, _B, _A = range(10)
 _CX0, _CY0, _CX1, _CY1, _P0, _P1, _P2, _P3, _SOFT, _STROKE = range(10, 20)
@@ -91,6 +91,13 @@ class DrawList:
 
     def hue_bar(self, x0, y0, x1, y1, radius=0.0):
         return self._row(K_HUE, x0, y0, x1, y1, (1, 1, 1, 1), radius)
+
+    def ramp(self, x0, y0, x1, y1, color_a, color_b, radius=0.0):
+        """A rect shaded left to right from ``color_a`` (rgb or rgba; its
+        alpha is the whole rect's) to ``color_b`` (rgb)."""
+        if x1 <= x0 or y1 <= y0:
+            return None
+        return self._row(K_RAMP, x0, y0, x1, y1, color_a, radius, p=(color_b[0], color_b[1], color_b[2], 0.0))
 
     def patch(self, i, **kw):
         """Edit a primitive after the fact (e.g. a card sized by its body)."""
@@ -230,6 +237,9 @@ def _raster(layer: ti.template(), atlas: ti.template(),
                 elif kind == 4:
                     hh = (px - prims[q, 1]) / ti.max(prims[q, 3] - prims[q, 1], 1.0)
                     col = _hsv2rgb(ti.min(ti.max(hh, 0.0), 0.9999), 1.0, 1.0)
+                elif kind == 5:
+                    tr = ti.min(ti.max((px - prims[q, 1]) / ti.max(prims[q, 3] - prims[q, 1], 1e-3), 0.0), 1.0)
+                    col = col + (ti.Vector([prims[q, 14], prims[q, 15], prims[q, 16]]) - col) * tr
             al = prims[q, 9] * cov
             if al > 0.0:
                 acc[0] = col[0] * al + acc[0] * (1.0 - al)
