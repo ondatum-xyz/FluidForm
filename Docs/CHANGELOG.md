@@ -30,6 +30,11 @@ propulsion analysis it carried is gone.
 - **Tests and CI:** the `physics` and `equilibrium_combustion` suites are
   gone; CI runs `test_undo_stack` and `test_pipe_network` and installs only
   numpy.
+- **`Examples/Basic/example_lens_refraction.py` replaces
+  `example_dynamic_spheres.py`.** Three glass lenses in front of a
+  `RefImage` test chart (`Library/Images/Lens_test_chart.png`), starting in
+  Ray Trace mode; a biconvex lens glides toward the chart and back, so it is
+  still the example of per-frame updates via `sync_objects_to_gpu()`.
 
 ---
 
@@ -1054,7 +1059,7 @@ are complete as of this session.  No actionable S-effort work remains.
 - **Full type_id dispatch** — all 26 primitive types mapped in `sync_objects_to_gpu` + `evaluate_primitive`.
 
 ### Scene Management
-- **Dynamic scene example** — `example_dynamic_spheres.py`.
+- **Dynamic scene example** — `example_dynamic_spheres.py` (since replaced by `example_lens_refraction.py`).
 
 ---
 
