@@ -9,6 +9,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 FluidForm is an SDF geometry, rendering and export library; the rocket
 propulsion analysis it carried is gone.
 
+- **New example `Advanced/example_pipe_engineering.py` (#123).** Engineering
+  pipework rather than a primitive tour: a DN50 manifold with DN25 tees
+  (weld fillets outside, bores subtracted after the union) and a 1.5D
+  long-radius elbow, a DN50 / PN16 weld-neck flanged spool, a copper coil in
+  a DN150 shell, a round-to-rectangular duct with a bend, and a DN250 vessel
+  with a DN50 nozzle, reinforcement pad and saddles. Sectioned with slice 0
+  at z = 0 so the bores show, and prints Barlow wall checks and a simplified
+  nozzle area-replacement check. `Basic/example_pipes.py` is unchanged.
 - **Removed `fluidform/Physics/`** (about 4,300 lines): gas models, isentropic
   flow, shock relations, Bartz heat transfer, pipe hydraulics and injector
   sizing, combustion (`PropellantThermo`, `CombustionCEA`), Rao nozzle
