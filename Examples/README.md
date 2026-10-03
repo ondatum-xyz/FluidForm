@@ -45,12 +45,14 @@ with a k=3 fillet), and exports the combined SDF back to STL via Marching
 Cubes (press `E`). Press `H` to toggle an overhang-angle heat-map overlay
 (red = faces that would need support structures in FDM/SLM printing).
 
-### `Basic/example_dynamic_spheres.py`
-**Solid vs Gyroidal Spheres** — two spheres orbit a common centre in real time.
-One is solid gold; the other is a gyroid-infilled sphere (Gyroid ∩ Sphere).
-They counter-rotate so they sweep past each other frame by frame, driven by
-direct attribute mutation + `sync_objects_to_gpu()` each frame. A clear
-side-by-side showcase of solid vs lattice geometry in motion.
+### `Basic/example_lens_refraction.py`
+**Lens Refraction** — a biconvex lens, a plano-concave lens and a ball lens
+in front of a test chart (a `RefImage` fixed in the scene: a grid with an
+"F" behind each lens), so inversion, magnification and distortion of the
+picture read at a glance. Starts in Ray Trace mode, which refraction needs.
+Also the per-frame update example: the biconvex lens glides toward the chart
+and back (its "F" flips from inverted to upright) by mutating object
+attributes and calling `sync_objects_to_gpu()` from a custom loop.
 
 ### `Basic/example_references.py`
 **Reference Geometry** — Gizmos, reference planes, and reference lines

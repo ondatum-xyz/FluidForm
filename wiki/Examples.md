@@ -22,7 +22,7 @@ One script per capability area — start here to see what FluidForm can do.
 | `example_lattices.py` | Every TPMS infill in a 4×4 grid — skeletal, sheet, cylindrical/polar warping, novel containers (sphere/torus/pipe ∩ gyroid) |
 | `example_pipes.py` | 3×3 gallery of tube/path primitives — basic pipes, angular segments (`Pipe ∩ Box`), Helix, branching `Sweep` with a smooth-union weld, variable-radius hollow `Spline` |
 | `example_mesh_import.py` | Stanford Bunny STL → 128³ SDF grid, mesh + primitive CSG, export back to STL via marching cubes (press `E`); overhang heat-map overlay (press `H`) |
-| `example_dynamic_spheres.py` | Two counter-orbiting spheres (one solid gold, one Gyroid-infilled) driven by direct attribute mutation + `sync_objects_to_gpu()` each frame — real-time GPU sync |
+| `example_lens_refraction.py` | Biconvex, plano-concave and ball lenses in front of a world-fixed `RefImage` test chart, starting in Ray Trace mode; the biconvex lens glides toward the chart via attribute mutation + `sync_objects_to_gpu()` from a custom loop — the per-frame update example |
 | `example_references.py` | Gizmos, reference planes, and reference lines clipped to the build chamber |
 
 ## Advanced — engineering design & beauty
