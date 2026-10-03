@@ -424,6 +424,11 @@ TILE_CAP = 32
 RAY_LIST_CAP = 8
 RAY_LIST_MIN_NODES = 7   # i.e. at least 4 leaves
 
+# Issues #127/#132: sphere-trace samples spent closing in on a surface the
+# ray stepped through (secant steps from the two samples either side), in
+# the Direct and Ray Traced marchers. The last one is taken as the hit.
+REFINE_TRIPS = 5
+
 LightStruct = ti.types.struct(
     pos=ti.math.vec3,
     color=ti.math.vec3,
@@ -5689,14 +5694,37 @@ class Scene:
         # 5.2 s of render_visibility's 8.7 s.  Re-entering the loop body in a
         # resolve state reuses the one call site below; the arithmetic is
         # unchanged.  Same fix as #77 (render_overlays) and #61 (normals).
-        # Loop trips are 128 + 1 so a hit on the final march step still gets
-        # its resolve trip.
+        # Loop trips are 128 + REFINE_TRIPS + 1 so a hit on the final march
+        # step still gets its refine and resolve trips.
+        #
+        # Issues #127/#132: `refining` is a third state. An SDF that over-
+        # estimates distance even slightly (a mesh's trilinear grid: 0.002 to
+        # 0.008; fBm displacement: far more) can step the ray past the surface
+        # by more than the 0.001 hit tolerance. |d| stepping then always moves
+        # forward, so the ray walked on through the interior and hit the back
+        # wall from inside (a back-facing normal: a black speck) or came out
+        # the far side (a pinhole). A sign change between two samples now
+        # means the surface lies between them: the ray closes in on it by
+        # secant steps (up to REFINE_TRIPS samples, the last taken as the
+        # hit). Grazing rays that run out of steps
+        # within half a pixel of a surface take their next sample as the hit
+        # too (they used to read as misses, after creeping in at |d| =
+        # 0.002-0.05 for 100+ steps). Each refine sample is a re-entry of
+        # the one SDF call site below, not a second one (see #81 above).
         resolving   = 0
-        for step in range(129):
-            # The 129th trip exists only to resolve an id; marching still gets
-            # exactly the documented 128 steps, so ray hit/miss is unchanged.
-            if resolving == 0 and step == 128:
-                break
+        refining    = 0      # refine samples taken; REFINE_TRIPS = take this one
+        n_march     = 0
+        prev_d      = 0.0
+        prev_t      = d_total
+        pix_tol     = 1.0 / (3.0 * self.res[1])  # half a pixel's angle (_primary_ray_dir's 1.5 FOV)
+        for step in range(128 + REFINE_TRIPS + 1):
+            if resolving == 0 and refining == 0 and n_march == 128:
+                # Out of steps: take the next sample as the hit if the last
+                # one was within half a pixel of a surface; else a miss.
+                if prev_d > 0.0 and prev_d < prev_t * pix_tol:
+                    refining = REFINE_TRIPS
+                else:
+                    break
             p_t = ro + rd * d_total
             d = 1e10
             # Issue #82 pattern, applied to the grid path: `use_grid` is a
@@ -5736,7 +5764,7 @@ class Scene:
             if resolving == 1:
                 break
             d = self.apply_slicing(d, p_t)
-            if ti.abs(d) < 0.001:
+            if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
                 hit_id = last_obj_id
                 d_hit  = d
                 if hit_id == -1:
@@ -5745,7 +5773,20 @@ class Scene:
                     resolving = 1
                     continue
                 break
+            if refining > 0 or prev_d * d < 0.0:
+                # Stepped through the surface (in through it, or out of
+                # glass): it lies between the last two samples. Close in by
+                # the secant through them.
+                t_next = d_total - d * (d_total - prev_t) / (d - prev_d)
+                prev_d = d
+                prev_t = d_total
+                d_total = t_next
+                refining += 1
+                continue
+            prev_d = d
+            prev_t = d_total
             d_total += ti.max(ti.abs(d), 0.001)
+            n_march += 1
             if d_total > 5000.0:
                 break
         return hit_id, d_total, d_hit
@@ -6574,7 +6615,22 @@ class Scene:
                 hit_id = -1
                 last_obj_id = -1
                 d_hit = 0.0
-                for step in range(256):
+                # Issues #127/#132: the same refine as _trace_primary_hit. A
+                # sign change between samples (in through a surface, or out of
+                # glass) means the surface lies between them: close in on it
+                # by secant steps instead of |d|-stepping on through the
+                # interior. Camera rays that run out of steps within half a
+                # pixel of a surface hit it.
+                refining = 0
+                n_march  = 0
+                prev_d   = 0.0
+                prev_t   = d_total
+                for step in range(256 + REFINE_TRIPS):
+                    if refining == 0 and n_march == 256:
+                        if bounce == 0 and prev_d > 0.0 and prev_d < prev_t * (1.0 / (3.0 * self.res[1])):
+                            refining = REFINE_TRIPS
+                        else:
+                            break
                     p_t = ro + rd * d_total
                     d = 1e10
                     if use_grid == 1:
@@ -6592,7 +6648,7 @@ class Scene:
                     # Use |d| as hit condition so sphere tracing works correctly
                     # inside glass (d < 0). Without this, the ray immediately
                     # re-hits the entry surface every step inside the medium.
-                    if ti.abs(d) < 0.001:
+                    if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
                         hit_id = last_obj_id
                         d_hit  = d
                         # Grid-only hit (no analytic objects touched this step) —
@@ -6601,9 +6657,19 @@ class Scene:
                         if hit_id == -1:
                             _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
                         break
+                    if refining > 0 or prev_d * d < 0.0:
+                        t_next = d_total - d * (d_total - prev_t) / (d - prev_d)
+                        prev_d = d
+                        prev_t = d_total
+                        d_total = t_next
+                        refining += 1
+                        continue
+                    prev_d = d
+                    prev_t = d_total
                     # |d| as step ensures forward progress even inside glass.
                     # No LOD acceleration — it causes banding on complex geometry.
                     d_total += ti.max(ti.abs(d), 0.001)
+                    n_march += 1
                     if d_total > 5000.0:
                         break
 
