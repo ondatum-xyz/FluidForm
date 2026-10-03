@@ -26,6 +26,8 @@ picture to the corner of the window instead of to a place in the scene.)
 
 Run:
     python Examples/Basic/example_references.py
+
+Startup: seconds — no lattices or baked grids.
 """
 
 import os

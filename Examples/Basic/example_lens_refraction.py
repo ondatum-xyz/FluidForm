@@ -101,7 +101,7 @@ place_biconvex(BI_FAR_Z)
 
 
 # ── Plano-concave — a disc with a spherical dish cut into its front face ───
-# (See Examples/Advanced/example_lenses.py for why a full biconcave lens
+# (See Examples/Features/example_lenses.py for why a full biconcave lens
 # isn't representable in one CSG op.)
 PC_HALF_T, PC_CUT_R, PC_DISH = 3.0, 14.0, 2.5
 _pc_body = Cylinder(

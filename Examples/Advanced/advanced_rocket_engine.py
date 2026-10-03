@@ -28,6 +28,8 @@ Run:
 
 The geometry lives in build_engine() so Renders/generate_rocket_engine_render.py
 can reuse it headlessly.
+
+Startup: about 85 s cold and still about 40 s once cached.
 """
 
 import math
