@@ -173,6 +173,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "issue122_single_part_export",
+        "file":    "test_issue122_single_part_export.py",
+        "desc":    "Exporting one part of a wide scene (printed_only) samples that part's bounds, not the whole scene's",
+        "timeout": 60,
+    },
+    {
         "name":    "issue94_snode_tree_budget",
         "file":    "test_issue94_snode_tree_budget.py",
         "desc":    "Issue #94 regression: Spline/Polyhedron/LineSegments each cost 1 Taichi SNode tree (not 2/2/3) against Metal's ~31-buffer-per-kernel cap",

@@ -3442,25 +3442,7 @@ class Scene:
                 })
                 continue
 
-            wmin, wmax, unbounded = self._object_world_aabb(obj)
-
-            # CSG: the GPU evaluates base ∘ aux (see _eval_obj_sdf), so the
-            # leaf box has to bound the *combined* surface, not just the base
-            # primitive's. Union can reach anywhere either operand reaches,
-            # plus up to k/4 of smooth-min bulge; subtraction/intersection can
-            # only shrink the base, and an intersection with an unbounded
-            # base (Gyroid.intersection(Box)) is bounded by the other operand.
-            aux = getattr(obj, 'csg_other', None)
-            csg = getattr(obj, 'csg_type', 0)
-            if aux is not None and csg != 0:
-                amin, amax, a_unb = self._object_world_aabb(aux)
-                if csg == 1:
-                    pad = max(float(getattr(obj, 'csg_k', 0.0)), 0.0) * 0.25
-                    wmin = np.minimum(wmin, amin) - pad
-                    wmax = np.maximum(wmax, amax) + pad
-                    unbounded = unbounded or a_unb
-                elif csg == 3 and unbounded and not a_unb:
-                    wmin, wmax, unbounded = amin, amax, False
+            wmin, wmax, unbounded = self._object_leaf_aabb(obj)
 
             obj_aabbs.append({
                 'min': ti.Vector([float(wmin[0]), float(wmin[1]), float(wmin[2])]),
@@ -3519,6 +3501,30 @@ class Scene:
         self._bvh_topology_dirty = False
 
         self._build_cell_lists()
+
+    def _object_leaf_aabb(self, obj):
+        """World-space (min, max, unbounded) for one non-fluid object,
+        including its CSG operand: the box its BVH leaf gets."""
+        wmin, wmax, unbounded = self._object_world_aabb(obj)
+
+        # CSG: the GPU evaluates base ∘ aux (see _eval_obj_sdf), so the
+        # leaf box has to bound the *combined* surface, not just the base
+        # primitive's. Union can reach anywhere either operand reaches,
+        # plus up to k/4 of smooth-min bulge; subtraction/intersection can
+        # only shrink the base, and an intersection with an unbounded
+        # base (Gyroid.intersection(Box)) is bounded by the other operand.
+        aux = getattr(obj, 'csg_other', None)
+        csg = getattr(obj, 'csg_type', 0)
+        if aux is not None and csg != 0:
+            amin, amax, a_unb = self._object_world_aabb(aux)
+            if csg == 1:
+                pad = max(float(getattr(obj, 'csg_k', 0.0)), 0.0) * 0.25
+                wmin = np.minimum(wmin, amin) - pad
+                wmax = np.maximum(wmax, amax) + pad
+                unbounded = unbounded or a_unb
+            elif csg == 3 and unbounded and not a_unb:
+                wmin, wmax, unbounded = amin, amax, False
+        return wmin, wmax, unbounded
 
     def _object_world_aabb(self, obj):
         """World-space (min, max, unbounded) for one non-fluid object's own

@@ -105,6 +105,16 @@ propulsion analysis it carried is gone.
   an edit that reaches the edge anyway warns. New `issue99_grid_edit_export`
   test suite.
 
+- **New example `Advanced/example_mesh_lattice_mould.py` (#122).** The
+  imported bunny's SDF made into a skin-and-Gyroid lattice part (graded wall,
+  powder-escape holes) and a two-half casting mould (sprue with pouring cup,
+  ear vents, registration keys), with `--export` writing each part to STL.
+- **Exporting one part of a scene samples that part's bounds.**
+  `MarchingCubes` sized its grid from the BVH root, which still holds
+  objects switched off by `printed_only()`, so a part in a wide scene got a
+  fraction of the resolution. It now bounds the enabled objects (unless one
+  is unbounded or a fluid). New `issue122_single_part_export` test suite.
+
 ---
 
 ## 0.1.0 (2 October 2026, first tagged version)
