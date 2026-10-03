@@ -4,7 +4,7 @@ FluidForm has exactly two render tiers, selected by one dial (`Scene.set_render_
 
 ## Tier 0 — Reflections (default)
 
-Instant raster preview: a visibility pass (sphere-traced G-buffer) followed by single-bounce reflections + glass shading, lit from the HDRI only. No JIT compile delay beyond what `precompile()` already warms — this is the mode a scene starts in unless you ask for the other one.
+Instant raster preview: a visibility pass (sphere-traced G-buffer) followed by single-bounce reflections + glass shading, lit from the HDRI only. Rays continue through glass for up to four surfaces, so what is behind a glass part shows through it. No JIT compile delay beyond what `precompile()` already warms — this is the mode a scene starts in unless you ask for the other one.
 
 ```python
 scene = Scene(..., rt_enabled=False)   # default

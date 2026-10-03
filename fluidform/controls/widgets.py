@@ -146,6 +146,15 @@ def legend(gui, items) -> None:
         gui.text(text, color=color)
 
 
+def colour_bar(gui, colors, marks=(), above=("", ""), below=("", ""), fallback=()) -> None:
+    """A colour scale for a viewport overlay (see Panel.colour_bar).
+    GGUI can't draw a gradient: it gets ``fallback``, a legend's items."""
+    if is_native(gui):
+        gui.colour_bar(colors, marks, above, below)
+        return
+    legend(gui, fallback)
+
+
 def requires(gui, ok: bool, message: str) -> bool:
     """Draw a caution hint when a prerequisite is unmet; returns ``ok`` unchanged.
 

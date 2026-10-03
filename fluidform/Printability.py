@@ -56,8 +56,8 @@ class PrintabilityReport:
         Number of grid voxels identified as surface voxels (|d| < 2·cell).
     n_overhang_voxels : int
         Surface voxels whose outward normal makes an angle > threshold from
-        vertical — i.e. faces that need support material. Flat faces resting
-        on the bed (at the part's lowest level) aren't counted.
+        vertical — i.e. faces that need support material. Faces resting
+        on the build plate aren't counted.
     overhang_fraction : float
         ``n_overhang / n_surface``.  0.0 = fully printable, 1.0 = entirely
         unsupported overhangs.
@@ -226,23 +226,26 @@ class PrintabilityAnalyser:
 
     # ── Python API ────────────────────────────────────────────────────────────
 
-    # A downward face rests on the bed (so isn't an overhang) when it's at
-    # the part's lowest level: within _BED_TOL_CELLS of a cell (along the
-    # build axis) of it whatever its angle, or within _BED_FLAT_TOL_CELLS if
-    # it's within _BED_FLAT_DEG of facing straight down. The first catches
-    # the bottom edges, whose sampled normals come out diagonal (central
-    # differences straddle the edge); the second, whole flat undersides.
+    # A downward face rests on the bed (so isn't an overhang) when it's on
+    # the build plate: within a layer height of it, or within _BED_TOL_CELLS
+    # of a cell (along the build axis) whatever its angle, or within
+    # _BED_FLAT_TOL_CELLS if it's within _BED_FLAT_DEG of facing straight
+    # down. The cell tolerances cover the sampling: bottom edges' sampled
+    # normals come out diagonal (central differences straddle the edge),
+    # and whole flat undersides land up to half a cell off.
     _BED_TOL_CELLS = 0.25
     _BED_FLAT_DEG = 3.0
     _BED_FLAT_TOL_CELLS = 0.5
 
-    def analyse(self, build_direction=None, printed_only: bool = False) -> PrintabilityReport:
+    def analyse(self, build_direction=None, printed_only: bool = False,
+                drop_to_bed: bool = False) -> PrintabilityReport:
         """
         Voxelise the scene SDF and classify surface normals.
 
-        The part is taken to sit on its lowest point, as a slicer places it:
-        a flat downward face at that height rests on the bed and isn't
-        counted as an overhang.
+        A downward face on the build plate (the build volume's lowest face
+        along the build direction, ``BuildVolume.plate_height``) is the
+        first layer and isn't counted as an overhang. A part raised off the
+        plate has its underside counted, as the viewport overlay shows it.
 
         Parameters
         ----------
@@ -255,6 +258,11 @@ class PrintabilityAnalyser:
             Analyse only the printed objects (``printed`` attribute true,
             the default), via ``Scene.printed_only()``, so unprinted parts
             like fluids don't count.
+        drop_to_bed : bool
+            Take the plate to be at the part's lowest point instead, as a
+            slicer drops a part onto the bed. ``optimize_orientation`` uses
+            this: its candidate directions are hypothetical re-orientations
+            of the part, which wouldn't sit on the volume's plate.
 
         Returns
         -------
@@ -300,21 +308,31 @@ class PrintabilityAnalyser:
             solid = np.argwhere(surface)
         solid_c = self._gmin + (solid + 0.5) * self._cell
         solid_h = solid_c @ bd
-        h_low = float(solid_h.min()) - 0.5 * cell_along  # the bed
 
-        # Each downward surface voxel's height at the surface (centre moved
-        # back along its normal by its distance), to find faces on the bed.
+        # Each surface voxel's height at the surface (centre moved back
+        # along its normal by its distance), to find faces on the bed.
         g = np.stack(np.gradient(sdf_np, *self._cell.tolist()), -1)[surface]
         g /= np.linalg.norm(g, axis=-1, keepdims=True) + 1e-12
         centre = self._gmin + (np.argwhere(surface) + 0.5) * self._cell
         heights = (centre - sdf_np[surface][:, None] * g) @ bd
 
-        # Overhangs resting on the bed, at the part's lowest level.
+        if drop_to_bed:
+            # The part's lowest point: its lowest projected surface point,
+            # kept within the cell below its lowest solid voxel centre (a
+            # conservative SDF projects short, so too low).
+            lowest = float(solid_h.min())
+            h_low = min(max(float(heights.min()), lowest - cell_along), lowest)
+        else:
+            h_low = float(self._bv.plate_height(bd))
+        layer = float(getattr(self._bv, "layer_height", 0.0))
+
+        # Overhangs resting on the bed.
         flat_excess = math.radians(90.0) - self._threshold - math.radians(self._BED_FLAT_DEG)
         above_bed = heights - h_low
         on_bed = (state_np[surface] == 2) & (
-            (above_bed <= self._BED_TOL_CELLS * cell_along)
-            | ((angle_np[surface] >= flat_excess) & (above_bed <= self._BED_FLAT_TOL_CELLS * cell_along)))
+            (above_bed <= max(self._BED_TOL_CELLS * cell_along, layer))
+            | ((angle_np[surface] >= flat_excess)
+               & (above_bed <= max(self._BED_FLAT_TOL_CELLS * cell_along, layer))))
         overhang = (state_np[surface] == 2) & ~on_bed
 
         n_overhang = int(np.sum(overhang))
@@ -384,7 +402,7 @@ class PrintabilityAnalyser:
 
         print(f"  [PrintabilityAnalyser] Evaluating {n_candidates} build directions…")
         for idx, bd in enumerate(directions):
-            report = self.analyse(build_direction=bd)
+            report = self.analyse(build_direction=bd, drop_to_bed=True)
             if report.overhang_fraction < best_score:
                 best_score  = report.overhang_fraction
                 best_dir    = bd.copy()
@@ -395,7 +413,7 @@ class PrintabilityAnalyser:
                       f"dir=({best_dir[0]:.2f}, {best_dir[1]:.2f}, {best_dir[2]:.2f})")
 
         if best_report is None:
-            best_report = self.analyse(build_direction=best_dir)
+            best_report = self.analyse(build_direction=best_dir, drop_to_bed=True)
 
         print(f"  [PrintabilityAnalyser] Optimum: "
               f"{best_report.overhang_fraction*100:.1f}% overhang  "

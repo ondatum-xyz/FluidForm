@@ -143,6 +143,23 @@ involute pinion and wheel phased to mesh, stepped shafts with ISO 6885 keys,
 pinion axis. Bearings, keys, shaft sizes and the bolt pattern all follow from
 `module`, tooth counts and input shaft diameter. Startup: 5.7 s / 1.2 s.
 
+### `Advanced/example_pipe_engineering.py`
+**Pipe Engineering** — five recognisable pieces of pipework sized from
+abridged ASME B36.10 / EN 1092-1 tables and sectioned at z = 0 so the bores
+show: a DN50 manifold with three DN25 tees and a long-radius elbow, a DN50 /
+PN16 flanged spool, a copper coil in a DN150 shell, a round-to-rectangular
+duct with a 90° bend, and a DN250 vessel with a DN50 nozzle, reinforcement
+pad and saddles. Prints pressure-wall and nozzle-area checks at startup.
+Startup: 4.9 s / 0.8 s.
+
+### `Advanced/example_mesh_lattice_mould.py`
+**Imported Mesh: Lattice Part and Casting Mould** — the Stanford Bunny's SDF
+used three ways: a 2 mm skin round a graded Gyroid core with powder-escape
+holes, and a two-part casting mould (drag and lifted cope) split at the
+bunny's widest section, with a sprue and pouring cup, ear vents and
+registration keys placed from the mesh. `--export [--res N]` writes each part
+to `exports/` as STL. Startup: about 9 s / 2 s.
+
 ### `Advanced/example_am_showcase.py`
 **Additive-Manufacturing Showcase** — an A-frame bearing bracket prepared
 for printing: on the bed of a build volume with the overhang overlay on,

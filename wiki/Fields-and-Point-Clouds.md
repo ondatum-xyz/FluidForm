@@ -63,7 +63,7 @@ voxelizer = SceneVoxelizer(scene, resolution=128, padding=0.05)
 result = voxelizer.voxelize()
 ```
 
-`SceneVoxelizer(scene, resolution=128, padding=0.05)` — `padding` is a fractional AABB padding around the scene bounds. `voxelize()` runs the GPU pass and populates `self.solid` (bool array), `self.obj_ids` (int32, which object owns each voxel), `self.colors` (float32 RGB), plus `self.gmin`/`self.gmax`/`self.cell`.
+`SceneVoxelizer(scene, resolution=128, padding=0.05)` — `padding` is a fractional AABB padding around the scene bounds. `voxelize()` runs the GPU pass and populates `self.solid` (bool array), `self.obj_ids` (int32, which object owns each voxel), `self.colors` (float32 RGB), plus `self.gmin`/`self.gmax`/`self.cell`. With grid edits pending (`scene.shell`, `offset`, `bool_*`, filters), it voxelises the edited SDF grid and leaves the edits in place.
 
 Export methods:
 - `to_numpy_rgba()` — `(N,N,N,4)` uint8 RGBA array, alpha 255 for solid / 0 for empty.
