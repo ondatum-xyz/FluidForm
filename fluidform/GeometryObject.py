@@ -516,19 +516,44 @@ class GeometryObject:
     @ti.func
     def bend(self, p: ti.math.vec3, k: ti.f32) -> ti.math.vec3:
         """
-        Bend space along Y axis.
+        Bend space about the Z axis so a bar along X becomes an arc in the XY plane.
+
+        k is the curvature (1/radius). The centre of curvature sits at
+        (0, 1/k, 0): a straight bar along X through the origin curves toward +Y
+        for k > 0 and toward -Y for k < 0. The mapping is the exact polar
+        inverse (query point -> straight-space point): the radial distance from
+        the centre gives y, the polar angle times the radius gives arc length
+        x, and z is untouched. Valid for bar half-lengths below pi/|k|; past
+        that the angle wraps. Pair with `bend_lipschitz` to keep the SDF a
+        valid distance bound on the concave side.
         """
         res = p
         if ti.abs(k) > 1e-6:
-            theta = k * p.y
-            if ti.abs(theta) < math.pi:
-                c, s = ti.cos(theta), ti.sin(theta)
-                m = ti.math.mat2([[c, -s], [s, c]])
-                v = m @ ti.Vector([p.x, 1.0/k])
-                res = ti.Vector([v[0], v[1] - 1.0/k, p.z])
-            else:
-                res = ti.Vector([1e5, 1e5, 1e5])
+            kk = ti.select(ti.abs(k) > 1e-6, k, 1.0)  # keep the dead branch division-safe
+            s = 1.0 if kk > 0.0 else -1.0
+            vx = p.x
+            vy = p.y - 1.0 / kk
+            r = ti.sqrt(vx * vx + vy * vy)
+            res = ti.Vector([ti.atan2(vx, -s * vy) / ti.abs(kk), 1.0 / kk - s * r, p.z])
         return res
+
+    @ti.func
+    def bend_lipschitz(self, p: ti.math.vec3, k: ti.f32) -> ti.f32:
+        """
+        Distance scale for `bend`: world distance along the arc is r/R of the
+        straight-space distance, so inside the bend (r < R) the evaluated SDF
+        overestimates. Multiplying by min(1, r*|k|) restores a conservative
+        bound; floored at 0.25 so the field never collapses to zero near the
+        centre of curvature (where there is no geometry anyway). Beyond the
+        bar's end caps the arc-length x slightly overestimates the chord
+        distance (a few %), which sphere tracing tolerates.
+        """
+        f = 1.0
+        if ti.abs(k) > 1e-6:
+            kk = ti.select(ti.abs(k) > 1e-6, k, 1.0)
+            r = ti.sqrt(p.x * p.x + (p.y - 1.0 / kk) * (p.y - 1.0 / kk))
+            f = ti.math.clamp(r * ti.abs(kk), 0.25, 1.0)
+        return f
 
     @ti.func
     def warp_affine(self, p: ti.math.vec3, matrix: ti.math.mat4) -> ti.math.vec3:
@@ -685,8 +710,26 @@ class GeometryObject:
     # operators as SDF-closure transforms (mirrors tile()'s pattern) under an
     # `apply_` prefix so they don't shadow the @ti.func of the same name.
 
+    @property
+    def _warp_center(self):
+        """Compile-time pivot for apply_twist/bend/shear: a @ti.func returning
+        the object's current `center` (live, so moving the object moves the
+        warp), or the world origin for objects without one."""
+        if hasattr(self, "center"):
+            @ti.func
+            def c():
+                return ti.Vector([self.center[0], self.center[1], self.center[2]])
+        else:
+            @ti.func
+            def c():
+                return ti.Vector([0.0, 0.0, 0.0])
+        return c
+
     def apply_twist(self, k: float, axis: int = 1) -> "GeometryObject":
         """Twist space along an axis before evaluating the SDF.
+
+        Pivot: about the object's own `center` (world-aligned axes) when it has
+        one, else the world origin.
 
         Parameters
         ----------
@@ -696,36 +739,49 @@ class GeometryObject:
         base_sdf = self.SDF
         k_ = float(k)
         axis_ = int(axis)
+        c = self._warp_center
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return base_sdf(self.twist(p, k_, axis_))
+            return base_sdf(self.twist(p - c(), k_, axis_) + c())
         self.SDF = new_sdf
         return self
 
     def apply_bend(self, k: float) -> "GeometryObject":
-        """Bend space along the Y axis before evaluating the SDF.
+        """Bend the object so a bar along X becomes an arc in the XY plane.
+
+        The centre of curvature is at (0, 1/k) relative to the object's
+        centre: for k > 0 the ends of an X-aligned bar curve toward +Y.
 
         Parameters
         ----------
         k : float — curvature (1/radius of the bend); 0 leaves the shape flat.
+            Keep the object's half-length along X below pi/|k|.
+
+        Warp pivot: like twist/shear, bend is about the object's own `center`
+        (when it has one) using world-aligned axes, so moving the object moves
+        its bend; objects without a `center` warp about the world origin.
         """
         base_sdf = self.SDF
         k_ = float(k)
+        c = self._warp_center
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return base_sdf(self.bend(p, k_))
+            q = p - c()
+            return base_sdf(self.bend(q, k_) + c()) * self.bend_lipschitz(q, k_)
         self.SDF = new_sdf
         return self
 
     def apply_shear(self, k_xy: float = 0.0, k_xz: float = 0.0, k_yx: float = 0.0,
                      k_yz: float = 0.0, k_zx: float = 0.0, k_zy: float = 0.0) -> "GeometryObject":
         """Shear space before evaluating the SDF. Each k_ab offsets axis a by
-        k_ab * (coordinate b)."""
+        k_ab * (coordinate b). Shears about the object's own `center` (world
+        axes), like twist and bend."""
         base_sdf = self.SDF
         a, b, c, d, e, f = float(k_xy), float(k_xz), float(k_yx), float(k_yz), float(k_zx), float(k_zy)
+        cen = self._warp_center
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return base_sdf(self.shear(p, a, b, c, d, e, f))
+            return base_sdf(self.shear(p - cen(), a, b, c, d, e, f) + cen())
         self.SDF = new_sdf
         return self
 
