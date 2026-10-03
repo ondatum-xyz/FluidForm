@@ -31,6 +31,11 @@ H10 Every part's SDF is continuous across the x = 0 plane, between the
     two cold ports' frames
 H11 Round the top of each plenum, the cold header's ceiling (the housing,
     with no gyroid wall under it) is steep enough to print unsupported
+H13 The printing support (the housing below the equator, less a plain
+    round shell with the same fittings) is under a budget, 25% below the
+    saddle-and-spine design it replaced (40,600 mm³)
+H14 Each bolt lug is tied to its plenum's foot by a solid bar at the
+    flange's mid-height, and the feet stand on the bed themselves
 H12 The housing prints as it stands: layer by layer, every solid voxel
     lies within the self-supporting angle of solid in the layer below
     (the cavity counted as solid: its ceilings are the core's job). This
@@ -355,6 +360,30 @@ def test_h12_prints_as_it_stands():
             f"{len(bad)} unsupported voxels, e.g. local {np.round(bad[:3], 1).tolist()}")
 
 
+def test_h13_support_volume_budget():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from measure_hx_support import support_report
+    r = support_report(hx, h=0.5)
+    legacy = 40600.0   # the H-shaped spine flange, full-width rib and 50 mm feet, measured at h = 0.5
+    _assert(r["support"] < 0.75 * legacy, "support volume at least 25% under the old design",
+            f"{r['support']:.0f} mm³ (old {legacy:.0f})")
+    _assert(r["support"] > 0.0, "support volume is measured (the reference shell is inside the housing)",
+            f"{r['support']:.0f} mm³")
+
+
+def test_h14_lugs_tied_to_feet():
+    mid = P.base_top - 0.5 * P.flange_t
+    bed = P.base_top - P.flange_t
+    for sx in (1, -1):
+        for sz in (1, -1):
+            # From the lug's inner edge to the plenum's centre line.
+            bar = _line((sx * P.bolt_x, mid, sz * (P.bolt_z - P.lug_r)), (sx * P.bolt_x, mid, 0.0), 200)
+            _assert(sample(bar)[:, _HOUSING].max() < 0, f"lug ({sx * P.bolt_x:+.0f}, {sz * P.bolt_z:+.1f}): tied to its foot")
+    # The foot reaches the bed under each plenum, with no flange beneath it.
+    for sx in (1, -1):
+        _assert(sample([(sx * P.xp, bed + 0.3, 0.0)])[0, _HOUSING] < 0, f"foot at x={sx * P.xp:+.0f} reaches the bed")
+
+
 def test_h9_circuits_connected():
     try:
         from scipy import ndimage
@@ -407,6 +436,8 @@ if __name__ == "__main__":
     test_h10_continuous_across_mirror_plane()
     test_h11_header_self_supporting()
     test_h12_prints_as_it_stands()
+    test_h13_support_volume_budget()
+    test_h14_lugs_tied_to_feet()
 
     print()
     if _failures:
