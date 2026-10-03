@@ -18,7 +18,8 @@ python Examples/<Basic|Advanced|Features>/<example_name>.py
 kernels; later runs load them from the offline cache. The times below are
 first-run (cold) / cached (warm) to the first rendered frame, measured
 headlessly on Apple Silicon (Metal). Ray Trace mode compiles separately the
-first time you switch to it (R key), which adds roughly a minute.
+first time you switch to it (controls panel → Render → Ray Traced), which
+adds roughly a minute.
 
 To smoke-test every example without opening windows:
 
@@ -104,11 +105,15 @@ and construction lines. Startup: 9.1 s / 1.0 s.
 pan/zoom/opacity controls in the "Reference" panel tab, for tracing profiles
 or matching materials. Startup: 3.0 s / 0.7 s.
 
-### `Basic/example_dynamic_spheres.py`
-**Solid vs Gyroidal Spheres** — two counter-orbiting spheres (solid gold and
-Gyroid-infilled) moved every frame by attribute mutation +
-`sync_objects_to_gpu()`. The minimal pattern for animated scenes.
-Startup: 5.6 s / 0.9 s.
+### `Basic/example_lens_refraction.py`
+**Lens Refraction** — a biconvex lens, a plano-concave lens and a ball lens
+in front of a test chart (a `RefImage` fixed in the scene: a grid with an
+"F" behind each lens), so inversion, magnification and distortion of the
+picture read at a glance. Starts in Ray Trace mode, which refraction needs.
+Also the pattern for animated scenes: the biconvex lens glides toward the
+chart and back (its "F" flips from inverted to upright) by attribute
+mutation + `sync_objects_to_gpu()` from a custom loop.
+Startup: 72 s / 1.8 s (includes the Ray Trace compile).
 
 ---
 
