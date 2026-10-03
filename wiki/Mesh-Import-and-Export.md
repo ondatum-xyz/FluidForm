@@ -29,7 +29,7 @@ from fluidform.MarchingCubes import MarchingCubes
 MarchingCubes.export_sdf_to_stl(scene, "bunny_export.stl", resolution=128)
 ```
 
-`MarchingCubes.export_sdf_to_stl(scene, filename, resolution=128)` (static method) — samples the scene's composite SDF into a `resolution³` grid, runs `skimage.measure.marching_cubes` at level `0.0`, and writes an STL via trimesh. This works for **any** scene — native primitives, lattices, imported meshes, or combinations — since it operates on the evaluated SDF, not the original representation. Bounds are taken from `scene.build_volume` if one is set, otherwise `scene.grid_bounds_min/max`, otherwise ±50.
+`MarchingCubes.export_sdf_to_stl(scene, filename, resolution=128)` (static method) — samples the scene's composite SDF into a `resolution³` grid, runs `skimage.measure.marching_cubes` at level `0.0`, and writes an STL via trimesh. This works for **any** scene — native primitives, lattices, imported meshes, or combinations — since it operates on the evaluated SDF, not the original representation. Bounds are the objects' bounding box (clipped to `scene.build_volume` if one is set) plus 5%. Grid edits (`scene.shell`, `offset`, `bool_*`, filters) are exported too: while any are pending, the mesh comes from the baked SDF grid, as rendered, over the grid's bounds.
 
 `MarchingCubes.export_multi_material_stl(scene, base_filename, resolution=128)` groups objects by rounded material color and writes one STL per group (`{base_filename}_mat{N}.stl`) — useful for multi-material/multi-color slicers that expect separate mesh files per material rather than one colored mesh.
 

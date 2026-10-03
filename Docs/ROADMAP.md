@@ -576,6 +576,13 @@ kernels over `sdf_grid`. Each ensures the grid is baked before operating.
 - **[x] `scene.gaussian(sigma)` / `mean(r)` / `median(r)`** — separable
   3D Gaussian, box-average, and insertion-sort median filters
 - **[x] `scene.bool_add/subtract/intersect(other)`** — field-level booleans
+- **[x] Exports read the edits (#99):** MarchingCubes (single and
+  multi-material STL), `export_step` (tessellated path) and the Voxelizer
+  sample the edited grid while edits are pending; growing edits refit the
+  grid with room for the growth, and clipping at its edge is warned.
+- **[ ] Open:** booleans combine the two grids index by index, misaligned
+  when the scenes' extents differ (#139); `smoothen`/`fillet` offsets
+  cancel exactly, so they do nothing (#140).
 
 ### Phase 4 — Deep CSG trees (M) ✅
 
