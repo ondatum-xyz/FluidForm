@@ -37,7 +37,7 @@ python Tests/run_examples_headless.py
 4. `Basic/example_materials.py` — how objects look
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
 6. `Basic/example_noise.py` — surface noise and coordinate warps
-7. `Basic/example_pipes.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
+7. `Basic/example_pipes.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
 8. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
 9. `Advanced/example_heat_exchanger.py` — the flagship
 10. Everything else in `Advanced/` and `Features/` as interest takes you
@@ -90,6 +90,12 @@ Cartesian, cylindrical and polar coordinates. Startup: 25 s / 1.8 s.
 primitives: basic pipes, angular segments (`Pipe ∩ Box`), Helix, a branching
 `Sweep` with a smooth-union weld, and a variable-radius hollow `Spline`.
 Startup: 69 s / 46 s (slow even when cached).
+
+### `Basic/example_threads.py`
+**Threads** — the `Thread` primitive: one external thread per standard
+(ISO metric, UNC, UNF, tapered NPT, BSP, AN), a tapped M10 hole made by
+subtracting a thread from a block with its matching bolt, and a tilted
+tapped hole using `orientation=`. Startup: 6.3 s / 1.2 s.
 
 ### `Basic/example_mesh_import.py`
 **Mesh Import Round-Trip** — the Stanford Bunny STL voxelised into a 128³
