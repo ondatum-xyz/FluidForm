@@ -70,6 +70,9 @@ propulsion analysis it carried is gone.
   `Tests/test_fractal_heat_exchanger.py` (suite `fractal_heat_exchanger`),
   including a layer-by-layer support check that caught, and led to
   replacing, a hip roof whose corner edges overhung at 40°.
+- **New example `Basic/example_threads.py` (#151).** A short introduction to
+  the `Thread` primitive: one external thread per standard family, a tapped
+  hole cut by CSG with a matching bolt, and a tilted thread via `orientation=`.
 - **New example `Advanced/example_pipe_engineering.py` (#123).** Engineering
   pipework rather than a primitive tour: a DN50 manifold with DN25 tees
   (weld fillets outside, bores subtracted after the union) and a 1.5D
