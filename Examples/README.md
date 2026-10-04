@@ -128,6 +128,49 @@ part is a custom `direct_sdf` primitive. `main.py` at the repo root is a
 shim for this file, used by `Renders/generate_renders.py`.
 Startup: 9.4 s / 1.3 s.
 
+### `Advanced/example_fractal_heat_exchanger.py`
+**Fractal Heat Exchanger** — a liquid-liquid exchanger whose hot side is
+one central inlet branching six times into 64 tubes and recombining into
+one outlet, with the cold stream filling the shell round the whole tree
+(counterflow). Built on the new `fluidform.FractalManifold` SDF: lengths
+shrink by 2^-1/2 per level so every path is the same length (even flow),
+diameters follow Murray's law (least laminar ΔP for the channel volume),
+and the SDF costs eight capsules however many branches there are. Prints
+the dimensions and a laminar ΔP / wetted-area / hA estimate against a
+straight pipe and a uniform-diameter tree. Printable housing (rounded-cone
+roofs, inclined teardrop-bored ports, bolt-down stand) with a section cut.
+Startup: 18 s / 1.9 s.
+
+### `Advanced/example_coral_cores.py`
+**Coral Heat-Exchanger Cores** — cores from the new
+`fluidform.EvolvingSection`, a solid whose 2D cross-section evolves
+continuously along its length. *Budding coral*: one round channel pinches
+and divides, again and again, into 64 lobed channels (Murray's-law
+diameters) inside a flaring skin; one circuit plus a shell. *Vortex
+labyrinth*: a two-fluid interface twisted by nested vortices into spirals
+on spirals and back, so both ends are plain halves with one port per
+fluid; each fluid provably stays one connected piece. Sectioned by two
+slice planes: drag slice 1 up and down the cores to watch the section
+evolve (`--sections` adds a filmstrip of slices too). A third core, *coral
+maze*, grows a spanning-tree maze from a single channel and retracts it;
+name cores on the command line (`budding`, `maze`, `labyrinth`, `tri` for a
+3-way-splitting core, and `chain` for one channel budding into 8 and then a
+maze growing in every bud) to choose. At startup each core prints a report
+per station: pieces per fluid, wetted perimeter, wall thickness and how far
+the walls lean. Startup: ~35 s cold for the default three cores, ~3 s
+cached.
+
+### `Advanced/example_coral_heat_exchanger.py`
+**Coral Heat Exchanger** — a complete printable exchanger round an
+`EvolvingSection` core (`--core maze` or `--core labyrinth`). Flat bottom
+cap with each fluid's port as a flush face-seal bore; at the top, 50°
+conical plenums narrow onto pipe stubs (coaxial for the maze, side by side
+for the labyrinth); a housing grown from the fluid regions by the skin
+thickness. The core is sized so walls lean at most 40° from the axis, so
+the whole part prints axis-up without support. Budding cores aren't
+offered: re-merging them is unprintable. Long cold compile (the RT kernel
+takes minutes); a few seconds once cached.
+
 ### `Advanced/example_conformal_cooling.py`
 **Conformal-Cooled Mould Core Insert** — a printed tool-steel core insert
 with a spiral cooling channel held at constant depth under the moulding
