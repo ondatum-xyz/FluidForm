@@ -9,6 +9,67 @@ Most recent work at the top. Dates are approximate (derived from git log).
 FluidForm is an SDF geometry, rendering and export library; the rocket
 propulsion analysis it carried is gone.
 
+- **EvolvingSection compile time cut about 3x, and two new growth rules.**
+  The generators' loops (splitting levels, the maze's 3 x 3 cells, the
+  labyrinth's trilinear corners) now run at runtime over per-level fields
+  instead of unrolling with `ti.static`, and `level_distance` takes the
+  caller's `F / |∇F|` (no second generator evaluation). Measured cold, with
+  a fresh kernel cache: three maze bands 21.8 s -> 5.5 s, three labyrinth
+  bands 18.1 -> 11.2 s, a budding band 6.1 -> 4.2 s, the default coral
+  gallery ~110 s -> 34 s, and the maze exchanger's RT kernel ~7 min -> 112 s
+  (labyrinth 198 s). `level_distance(p, s, i, d)` gained the `d` argument.
+  New `ChainSection`: one channel buds into `arity**levels`, then every bud
+  grows its own maze in its own cell (mirror-image mazes in the bud's folded
+  frame); each fluid stays connected, it prints axis-up, it can't retract.
+  `MazeSection` gains `straightness` and `grain`. Plain Truchet tilings were
+  not added: their arcs close into loops, which breaks the one-piece-per-
+  fluid guarantee that every other rule here keeps. Example:
+  `example_coral_cores.py chain`. Tests: S3e, S12 in `evolving_section`.
+- **Coral exchangers, continued.** New `MazeSection`: a spanning tree grows
+  tip-first from a hub (and retracts, with `symmetric`), hot is a thickened
+  tree and cold the maze walls, so both stay connected by construction;
+  exact distance from a 3 x 3 cell lookup. `SplittingSection` gains
+  `arity` 3/4 (kaleidoscopic folds), `symmetric` re-merge and pointed 2-way
+  crotches (a rhombus web, so the arch over a split closes at a finite
+  slope). New example `Advanced/example_coral_heat_exchanger.py`
+  (`--core maze|labyrinth`): flat bottom cap with face-seal bores, 50°
+  conical plenums onto coaxial or side-by-side stubs, housing from the grown
+  fluid regions, core length sized for ≤ 40° wall lean. `example_coral_cores.py`
+  gains the maze core and a `tri` option. What the tests caught: housing
+  skin offsets capped the port stubs shut (lids; now clipped at the stub
+  tops), 3-way splits seal off pockets of the cold fluid unless finished
+  channels keep ≥ 2 walls + 0.4 mm between them, and merges are unprintable
+  axis-up (hence no budding exchanger). Plenums must overlap the core by
+  0.5 mm or the touching faces render a seam. Tests:
+  `coral_heat_exchanger`, `evolving_section`.
+- **New `fluidform.EvolvingSection` and example `Advanced/example_coral_cores.py`.**
+  Solids whose cross-section evolves continuously along an axis, from
+  pluggable 2D section generators: `SplittingSection` (a channel budding
+  into `2**levels`, folded like `FractalManifold`, Murray radii) and
+  `FingeringSection` (a two-fluid interface twisted by nested vortex twist
+  maps, so each fluid stays one connected region in every section). Walls
+  are offsets in the section, so they're the stated thickness in every
+  printed layer. `FingeringSection`'s field is only distance-like right at
+  the interface (the naive estimate overshot by up to 245 mm), so it bakes
+  exact in-section distances to its wall faces; against EDT ground truth no
+  part overshoots by more than 0.1 mm (`Tests/test_evolving_section.py`,
+  suite `evolving_section`). The example's section report caught, and the
+  core lengths now avoid, walls leaning up to 62° from the axis (unprintable
+  axis-up) at the original 110 mm length.
+- **New `fluidform.FractalManifold` and example
+  `Advanced/example_fractal_heat_exchanger.py`.** `FractalManifold` is a
+  `direct_sdf` branching manifold: an inlet bifurcating `levels` times into
+  `2**levels` tubes (optionally mirrored into a collector), lengths shrinking
+  by 2^-1/2 per level (equal path lengths, tubes on a uniform grid) and radii
+  by Murray's law. Its SDF folds space across each level's mirror plane, so
+  it evaluates `levels + 2` capsules instead of `2**(levels+1)`; with
+  blending off it matches a brute-force union to 1e-5 mm. The example wraps
+  a 6-level, 64-tube tree in a wall, a shell-side cold fluid and a printable
+  housing, and prints a laminar estimate (17 Pa at 1 L/min, against 245 Pa
+  for a uniform-diameter tree of the same volume). Tests:
+  `Tests/test_fractal_heat_exchanger.py` (suite `fractal_heat_exchanger`),
+  including a layer-by-layer support check that caught, and led to
+  replacing, a hip roof whose corner edges overhung at 40°.
 - **New example `Basic/example_threads.py` (#151).** A short introduction to
   the `Thread` primitive: one external thread per standard family, a tapped
   hole cut by CSG with a matching bolt, and a tilted thread via `orientation=`.
