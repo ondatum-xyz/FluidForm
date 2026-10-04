@@ -132,6 +132,26 @@ however many branches there are; the fold is exact because every subtree's
 skeleton stays on its own side of the plane (tested against a brute-force
 union in `Tests/test_fractal_heat_exchanger.py`). `blend` rounds each crotch
 (a C1 soft fold) and fillets each junction (cubic smooth-min).
+
+`PlanarFractal` is the same idea flat: a trunk that forks in two `levels`
+times in one plane into `2**levels` parallel leaf channels on a uniform
+pitch (`dv_k = width / 2**(k+2)` across, `dx_k = dv_k / tan(angle)` along),
+Murray radii, optional stem. It is a building block (`channel(q)` takes
+`(a, b, c)`: along the tree, across, through the sheet), not a scene object,
+for a row of channels across a wall panel or the manifold inside a thin
+injector bar. Folded across each node's axis like `FractalManifold`, with
+the level loop at run time (the scramjet example inlines it five times).
+Tested against a brute-force union (`Tests/test_scramjet_injector.py`, P1).
+
+`Examples/Advanced/example_fractal_mixer.py` (two staggered 16-jet
+`FractalManifold` banks facing across a 3 mm lamination chamber, one clear
+cartridge body) and `example_scramjet_injector.py` (a scramjet flowpath
+whose top and bottom walls carry `PlanarFractal` cooling panels, a collector
+and trunk, a pylon feed pipe and a `PlanarFractal` injector bar with 16
+base orifices) are built the same way: custom `direct_sdf` parts that read
+shared channel fields, so airflow / fluids / structure tile space without
+overlap. Both put their first-order flow estimates in the example
+(`mixing_estimate`, `cooling_estimate`), not the library.
 `FractalTreeSpec` is the pure-Python half: dimensions, every segment,
 clearance between unrelated channels, channel length/area/volume.
 `channel(q)` exposes the local-frame SDF for composing walls and shells
@@ -159,7 +179,15 @@ folds per level), `symmetric` (re-merge in mirror image) and, for 2-way
 splits, a *pointed crotch*: a rhombus web joins the two children and
 closes at a finite slope, so the arch over the crotch prints unsupported.
 3-/4-way splits leave islands at cluster centres and merges are upside-down
-splits, so both need support. `MazeSection` takes `straightness` and `grain` (growing-tree weights: keep
+splits, so both need support. `DiscSplittingSection` is the circular budding: the unit disc is cut into
+equal-area halves along each region's principal axis (alternating when the
+region is round), `levels` times; the channels are the final cells'
+centroids, and each node's children sit at `+-delta` from it. There's no
+mirror symmetry to fold, so the field is the exact distance to all
+`2**levels` channels and their pointed webs, with every level, channel and
+web loop at run time (an unrolled version compiled 3x slower: 23 s -> 7.9 s
+cold for three bands). The envelope has no closed form and is tabulated.
+`MazeSection` takes `straightness` and `grain` (growing-tree weights: keep
 heading, prefer X or Z). `ChainSection(split, ...)` chains rules: the
 `SplittingSection`'s `_fold` gives the frame of the nearest bud (mirrors on
 the cell boundaries), the bud's cell sets a `MazeSection`'s radius, and

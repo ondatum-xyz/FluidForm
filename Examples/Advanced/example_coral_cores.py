@@ -24,6 +24,10 @@ core's sections in front of it.
       continuous and invertible, so each fluid stays one connected region in
       every section: there's nowhere for a dead pocket to form.
 
+    * Budding that fills a circle (`disc`, optional) — the budding core's
+      channels sit on a grid and fill a rectangle in a round skin; this
+      one lays the 64 out to fill the circle (`DiscSplittingSection`).
+
     * Coral maze — one circuit. A channel grows branches tip-first until it
       fills the section as a maze, then retracts (`MazeSection`).
 
@@ -32,7 +36,7 @@ core's sections in front of it.
       Both fluids stay connected; it can't retract, so it's one-way.
 
 Name cores on the command line (`budding maze labyrinth tri chain`) to
-choose; the default is the first three.
+choose; the default is the first three (`budding maze labyrinth`; the others are `tri`, `chain`, `disc`).
 
 The same generator gives every part of a core, thresholded three ways
 (channels F < 0, wall 0..t, the rest), so the parts can never overlap or
@@ -66,7 +70,7 @@ import math
 import numpy as np
 import taichi as ti
 
-from fluidform.EvolvingSection import (ChainSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
+from fluidform.EvolvingSection import (ChainSection, DiscSplittingSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
                                        SplittingSection)
 from fluidform.GeometryObject import Material
 from fluidform.SceneRenderer import BuildVolume, Camera, Scene
@@ -105,6 +109,12 @@ def chain_section(wall=0.7, levels=3, width=56.0, channel=0.9, seed=3):
     bud = SplittingSection(levels=levels, start_diameter=8.0, width=width, s_start=0.05, s_end=0.4)
     return ChainSection(bud, cell=channel + 2.0 * wall + 0.6, channel_width=channel, branchiness=0.5,
                         straightness=0.3, seed=seed, maze_start=0.45)
+
+
+def disc_section(levels=6, radius=26.0):
+    """One channel budding into 64, laid out to fill a circle (an equal-
+    area bisection of the disc) instead of the budding core's rectangle."""
+    return DiscSplittingSection(levels=levels, radius=radius, start_diameter=8.0, s_start=0.08, s_end=0.85)
 
 
 def tri_section(levels=3, width=72.0):
@@ -232,6 +242,8 @@ CORES = {
              "Coral maze: one channel grown into a labyrinth, and back", (0.0, 0.5)),
     "labyrinth": (lambda wall: labyrinth_section(wall=wall), True, 230.0, 0.0,
                   "Vortex labyrinth: two circuits", (0.0, 0.5)),
+    "disc": (lambda wall: disc_section(), False, 120.0, 0.0,
+             "Budding coral that fills a circle: 64 channels in equal-area cells", (0.0, 1.0)),
     "chain": (lambda wall: chain_section(wall=wall), False, 170.0, 0.0,
               "Budding into mazes: a maze in every bud (no re-merge: print axis-up, one way)", (0.0, 1.0)),
     "tri": (lambda wall: tri_section(), False, 140.0, 0.0,

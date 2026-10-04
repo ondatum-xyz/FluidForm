@@ -49,6 +49,17 @@ Generators
     axis-up without support; 3- and 4-way splits, and every merge (an
     upside-down split), need support.
 
+``DiscSplittingSection``
+    Budding that fills a circle. ``SplittingSection`` buds along alternating
+    axes, so its channels sit on a grid and fill a rectangle. This variant
+    bisects the unit disc into equal areas, again and again, along each
+    region's principal axis; the channels are the final cells' centroids,
+    and every split's two children are at +-delta from their parent (the
+    centroid of the pair). Same 2-way pointed crotches, so it prints
+    axis-up; no re-merge. No mirror symmetry to fold, so the field is the
+    exact distance to every channel and web (O(2**levels), loops at run
+    time).
+
 ``MazeSection``
     Coral growth into a labyrinth. A random spanning tree on a grid grows
     tip-first from a central hub, each branch over its own stretch of the
@@ -670,6 +681,216 @@ class MazeSection:
                         if t < 1.0:
                             growing = 1.0
         return ti.Vector([d - self.half_w, 1.0, growing * self.tip_speed])
+
+
+# ---------------------------------------------------------------------------
+# DiscSplittingSection — coral budding that fills a circle
+# ---------------------------------------------------------------------------
+
+def _bisect_disc(levels):
+    """Recursive equal-area bisection of the unit disc: at each node, cut
+    through the median of the region along its principal axis (alternating
+    when the region is round). Returns, in breadth-first order, the nodes'
+    centroids and each internal node's child offset, and the leaves' paths.
+
+    Because the halves have equal area, a node's centroid is the midpoint of
+    its children's: the two children sit at +-delta from it.
+    """
+    n = 400
+    xs = (np.arange(n) + 0.5) / n * 2.0 - 1.0
+    X, Z = np.meshgrid(xs, xs, indexing="ij")
+    m = X * X + Z * Z <= 1.0
+    pts = np.column_stack([X[m], Z[m]])
+    # level -> list of (points, previous cut axis)
+    frontier = [(pts, np.array([0.0, 1.0]))]
+    deltas = []                 # per internal node, BFS order: child offset (2,)
+    for _ in range(levels):
+        nxt = []
+        for P, prev in frontier:
+            c = P.mean(axis=0)
+            Q = P - c
+            w, v = np.linalg.eigh(np.cov(Q.T))
+            ax = v[:, 1] if w[1] > 1.05 * w[0] else np.array([-prev[1], prev[0]])
+            t = Q @ ax
+            med = np.median(t)
+            A, B = P[t <= med], P[t > med]
+            deltas.append(0.5 * (B.mean(axis=0) - A.mean(axis=0)))     # A is at -delta, B at +delta
+            nxt += [(A, ax), (B, ax)]
+        frontier = nxt
+    return np.array(deltas)
+
+
+@ti.data_oriented
+class DiscSplittingSection:
+    """Coral budding that fills a circular cross-section.
+
+    `SplittingSection` buds along alternating axes, so its channels sit on a
+    grid and fill a rectangle; a round skin round it leaves empty corners.
+    This variant lays the ``2**levels`` finished channels out to fill a
+    disc: the disc is cut in two equal areas along its principal axis, each
+    half again, and so on, and the channels are the final cells' centroids.
+    Each split's two children are at +-delta from their parent (a parent is
+    the centroid of its children), so the budding follows the bisection:
+    one channel pinches and divides into two, then each of those, until
+    ``2**levels`` channels, each in an equal-area cell. Every split is
+    2-way with the same pointed crotch as `SplittingSection`, so it prints
+    axis-up without support. (It can't re-merge: that's an upside-down
+    split.)
+
+    The layout has no mirror symmetry to fold, so the field is the exact
+    distance to the union of the channels and webs, evaluated for every
+    channel: O(2**levels) per sample against `SplittingSection`'s
+    O(levels). The level loops, and the channel and web loops, run at run
+    time, so it doesn't cost compile time to match.
+
+    Parameters
+    ----------
+    levels : number of splits (``2**levels`` channels).
+    radius : the disc being filled: the channels' cells tile it. (Channel
+        centres reach 0.88 of it at 6 levels; the envelope is the outermost
+        channel plus ``gap``.)
+    start_diameter : the first channel's diameter. Radii follow Murray's
+        law as in `SplittingSection`.
+    s_start, s_end, overlap : when the splits happen (as `SplittingSection`).
+    gap : cold fluid between the outermost channel and the envelope
+        (default: the finished radius).
+    pointed, web_close : the pointed crotch (as `SplittingSection`).
+    """
+
+    exact = True
+    safety = 0.9
+
+    def __init__(self, levels=6, radius=26.0, start_diameter=8.0, murray_exponent=3.0, s_start=0.08,
+                 s_end=0.85, overlap=0.6, gap=None, pointed=True, web_close=0.75):
+        K = int(levels)
+        if not 1 <= K <= 8:
+            raise ValueError("levels must be between 1 and 8")
+        if not 0.0 <= s_start < s_end <= 1.0:
+            raise ValueError("need 0 <= s_start < s_end <= 1")
+        if not 0.0 <= overlap <= 1.0:
+            raise ValueError("overlap must be in 0..1")
+        self.levels, self.radius = K, float(radius)
+        self.murray_exponent = float(murray_exponent)
+        self.pointed = 1 if pointed else 0
+        self.web_close = float(web_close)
+        self.r0 = 0.5 * float(start_diameter)
+        self.shrink = math.log(2.0) / self.murray_exponent
+        self.r_end = self.r0 * 2.0 ** (-K / self.murray_exponent)
+        self.gap = float(gap) if gap is not None else self.r_end
+        step = (s_end - s_start) / K
+        w = step * (1.0 + overlap)
+        self.zones = [(s_start + k * step, min(s_start + k * step + w, s_end)) for k in range(K)]
+        # Layout: delta per internal node (BFS), scaled to the disc.
+        self.deltas = _bisect_disc(K) * self.radius                 # (2**K - 1, 2)
+        N = 2 ** K
+        # Per leaf j and level k: the displacement its ancestor at level k
+        # applies (+-delta of that ancestor, by which side j is on).
+        off = np.zeros((N, K, 2))
+        for j in range(N):
+            for k in range(K):
+                node = (1 << k) - 1 + (j >> (K - k))
+                side = 1.0 if (j >> (K - k - 1)) & 1 else -1.0
+                off[j, k] = side * self.deltas[node]
+        self.offsets = off
+        # First leaf under each internal node, to find the node's own centre.
+        self.node_first = np.array([((i + 1 - (1 << (i + 1).bit_length() - 1)) << (K - ((i + 1).bit_length() - 1)))
+                                    for i in range(N - 1)], np.int32)
+        self.max_delta = [float(np.linalg.norm(self.deltas[(1 << k) - 1:(1 << (k + 1)) - 1], axis=1).max())
+                          for k in range(K)]
+        self.max_radius = 0.0                                       # set below, from the table
+        # Envelope: tabulated (it has no closed form), linearly interpolated.
+        self._env_n = 257
+        ss = np.linspace(0.0, 1.0, self._env_n)
+        env = np.array([self._envelope_exact(x) for x in ss], np.float32)
+        self.max_radius = float(env.max())
+        self._off = ti.field(ti.f32, shape=off.shape)
+        self._off.from_numpy(off.astype(np.float32))
+        self._nodes = ti.Vector.field(3, ti.f32, shape=N - 1)
+        self._nodes.from_numpy(np.column_stack([self.node_first, self.deltas]).astype(np.float32))
+        self._env = ti.field(ti.f32, shape=self._env_n)
+        self._env.from_numpy(env)
+        # Per level: split window a, b, and the largest child offset.
+        self._lvl = ti.field(ti.f32, shape=(K, 3))
+        self._lvl.from_numpy(np.array([[a, b, md] for (a, b), md in zip(self.zones, self.max_delta)], np.float32))
+
+    # ── Python twins ───────────────────────────────────────────────────────
+
+    def progress_py(self, s):
+        return [_progress_np(a, b, s, 0) for a, b in self.zones]
+
+    def radius_py(self, s) -> float:
+        return self.r0 * math.exp(-self.shrink * sum(float(p[0]) for p in self.progress_py(s)))
+
+    def centers_py(self, s) -> np.ndarray:
+        """Every channel centre at s, shape (2**levels, 2)."""
+        w = np.array([float(p[0]) for p in self.progress_py(s)])
+        return np.einsum("k,jkc->jc", w, self.offsets)
+
+    def _envelope_exact(self, s) -> float:
+        return float(np.linalg.norm(self.centers_py(s), axis=1).max()) + self.radius_py(s) * 1.0 + self.gap
+
+    def envelope_py(self, s):
+        ss = np.linspace(0.0, 1.0, self._env_n)
+        env = np.array([self._envelope_exact(x) for x in ss])
+        i = min(int(s * (self._env_n - 1)), self._env_n - 2)
+        return float(np.interp(s, ss, env)), float((env[i + 1] - env[i]) * (self._env_n - 1))
+
+    def min_gap_py(self, s=1.0) -> float:
+        """Smallest surface-to-surface gap between channels at s."""
+        c = self.centers_py(s)
+        d = np.linalg.norm(c[:, None] - c[None], axis=-1)
+        d = d[d > 1e-6]
+        return float(d.min() - 2.0 * self.radius_py(s)) if len(d) else math.inf
+
+    # ── Taichi ─────────────────────────────────────────────────────────────
+
+    @ti.func
+    def envelope(self, s: ti.f32) -> ti.math.vec2:
+        n = ti.static(self._env_n - 1)
+        t = ti.math.clamp(s, 0.0, 1.0) * n
+        i = ti.min(ti.cast(t, ti.i32), n - 1)
+        a, b = self._env[i], self._env[i + 1]
+        return ti.Vector([a + (b - a) * (t - i), (b - a) * n])
+
+    @ti.func
+    def eval(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec3:
+        K = self.levels
+        wsum, dwsum, gs = 0.0, 0.0, 0.0
+        for k in range(K):
+            w = _ramp(self._lvl[k, 0], self._lvl[k, 1], s)
+            wsum += w.x
+            dwsum += ti.abs(w.y)
+        r = self.r0 * ti.exp(-self.shrink * wsum)
+        gs = r * self.shrink * dwsum
+        for k in range(K):
+            w = _ramp(self._lvl[k, 0], self._lvl[k, 1], s)
+            gs += ti.abs(w.y) * (self._lvl[k, 2] + r / self.web_close)
+        d = 1e9
+        for j in range(2 ** K):
+            c = ti.Vector([0.0, 0.0])
+            for k in range(K):
+                w = _ramp(self._lvl[k, 0], self._lvl[k, 1], s)
+                c += w.x * ti.Vector([self._off[j, k, 0], self._off[j, k, 1]])
+            d = ti.min(d, (p - c).norm() - r)
+        if ti.static(self.pointed):
+            for k in range(K):
+                wk = _ramp(self._lvl[k, 0], self._lvl[k, 1], s).x
+                half = r * ti.max(1.0 - wk / self.web_close, 0.0)
+                if half > 1e-4 and wk > 1e-4:
+                    for n in range((1 << k) - 1, (2 << k) - 1):
+                        nd = self._nodes[n]
+                        first = ti.cast(nd.x, ti.i32)
+                        c = ti.Vector([0.0, 0.0])
+                        for i in range(k):
+                            wi = _ramp(self._lvl[i, 0], self._lvl[i, 1], s).x
+                            c += wi * ti.Vector([self._off[first, i, 0], self._off[first, i, 1]])
+                        dl = ti.Vector([nd.y, nd.z])
+                        ln = dl.norm()
+                        u = dl / ti.max(ln, 1e-9)
+                        q = p - c
+                        d = ti.min(d, _rhombus(ti.Vector([q.dot(u), q.dot(ti.Vector([-u.y, u.x]))]),
+                                               ti.Vector([ln * wk, half])))
+        return ti.Vector([d, 1.0, gs])
 
 
 # ---------------------------------------------------------------------------
