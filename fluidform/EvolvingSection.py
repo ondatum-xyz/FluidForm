@@ -60,6 +60,14 @@ Generators
     exact distance to every channel and web (O(2**levels), loops at run
     time).
 
+``TransitionSection``
+    A vent adapter: a `DiscSplittingSection` budding into a round core,
+    then the channels glide (by optimal assignment, so they never collide)
+    to the sites of a rectangular layout while the envelope morphs from a
+    circle to a rounded rectangle. A section may supply its own envelope
+    shape with ``envelope_dist(p, s) -> (d, rate)``; `EvolvingSection` then
+    uses it instead of a radius.
+
 ``MazeSection``
     Coral growth into a labyrinth. A random spanning tree on a grid grows
     tip-first from a central hub, each branch over its own stretch of the
@@ -894,6 +902,195 @@ class DiscSplittingSection:
 
 
 # ---------------------------------------------------------------------------
+# TransitionSection — a round coral core becomes a rectangular one
+# ---------------------------------------------------------------------------
+
+def _rrect_np(P, hx, hz, rc):
+    q = np.abs(P) - np.array([hx, hz]) + rc
+    return np.linalg.norm(np.maximum(q, 0.0), axis=-1) + np.minimum(np.maximum(q[..., 0], q[..., 1]), 0.0) - rc
+
+
+@ti.func
+def _rrect(p: ti.math.vec2, hx: ti.f32, hz: ti.f32, rc: ti.f32) -> ti.f32:
+    q = ti.Vector([ti.abs(p.x) - hx + rc, ti.abs(p.y) - hz + rc])
+    return ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0)]).norm() + ti.min(ti.max(q.x, q.y), 0.0) - rc
+
+
+@ti.data_oriented
+class TransitionSection:
+    """A round coral core that becomes a rectangular one: the shape of a
+    vent adapter. One channel buds into 2**K channels filling a circle
+    (a `DiscSplittingSection`); then the channels glide, each in a straight
+    line, to the sites of a rectangular layout (a `SplittingSection`'s
+    finished channels, or any points), while the housing's envelope morphs
+    from a circle to a rounded rectangle.
+
+    * Channels are matched to sites by the assignment that minimises the
+      total squared distance moved (Hungarian). For such an optimal
+      transport plan, the straight paths never cross, so no two channels
+      collide; the example's tests check the gap stays open all the way.
+    * The field is the exact distance to the channel circles during the
+      move (the budding is the disc section's own field, webs and all).
+    * The envelope is the circle's and the rectangle's signed distances,
+      blended by the move's progress, and inflated by whatever it takes to
+      hold every channel (tabulated); it is `envelope_dist`, a general
+      envelope shape, which `EvolvingSection` and `SectionStrip` use in
+      place of a radius. (It is untwisted: don't combine it with `twist`.)
+
+    Printing axis-up: the move is lateral and slow (lean is the move
+    length over the stretch of axis it takes); the budding is 2-way and
+    pointed. Like the disc core, it can't re-merge.
+
+    Parameters
+    ----------
+    disc : DiscSplittingSection (the round end).
+    target : the rectangular layout: a `SplittingSection` (its finished
+        centres) or an array of shape (2**K, 2).
+    morph_start, morph_end : the stretch of the axis (0..1) over which the
+        channels and the envelope move. Default start: when the budding
+        ends.
+    corner : the rectangle's corner radius.
+    gap : cold fluid between the outermost channels and the envelope
+        (default: the disc section's).
+    full_start : the envelope is the full round duct from the start (a
+        vent's inlet), instead of flaring out as the channels bud (the
+        coral core's look).
+    """
+
+    exact = True
+    safety = 0.9
+
+    def __init__(self, disc, target, morph_start=None, morph_end=0.9, corner=6.0, gap=None, full_start=True):
+        try:
+            from scipy.optimize import linear_sum_assignment
+        except ImportError as e:
+            raise ImportError("TransitionSection needs scipy (to match channels to sites)") from e
+        self.disc = disc
+        ca = disc.centers_py(1.0)
+        tgt = np.asarray(target.centers_py(1.0) if hasattr(target, "centers_py") else target, float)
+        if tgt.shape != ca.shape:
+            raise ValueError(f"the target layout needs {len(ca)} sites, shape {ca.shape}; got {tgt.shape}")
+        cost = ((ca[:, None] - tgt[None]) ** 2).sum(-1)
+        _, col = linear_sum_assignment(cost)
+        cb = tgt[col]
+        self.ca, self.cb = ca, cb
+        ends = max(b for _, b in disc.zones)
+        self.morph_start = float(ends if morph_start is None else morph_start)
+        self.morph_end = float(morph_end)
+        if not ends <= self.morph_start < self.morph_end <= 1.0:
+            raise ValueError(f"need budding end ({ends:g}) <= morph_start < morph_end <= 1")
+        self.r = disc.r_end
+        self.gap = float(disc.gap if gap is None else gap)
+        self.max_move = float(np.linalg.norm(cb - ca, axis=1).max())
+        self.R_disc = float(disc.envelope_py(1.0)[0])
+        self.full_start = 1 if full_start else 0
+        self.hx = float(np.abs(cb[:, 0]).max() + self.r + self.gap)
+        self.hz = float(np.abs(cb[:, 1]).max() + self.r + self.gap)
+        self.corner = float(min(corner, self.hx, self.hz))
+        # Inflation that holds every channel inside the blended envelope.
+        self._n_tab = 257
+        ss = np.linspace(0.0, 1.0, self._n_tab)
+        delta = np.array([self._inflation(x) for x in ss], np.float32)
+        # Linear interpolation between samples could dip under the true
+        # inflation by a hair: take the larger of each sample's neighbours.
+        delta = np.maximum(delta, np.maximum(np.roll(delta, 1), np.roll(delta, -1)))
+        self._delta_np = delta.astype(float)
+        self.delta_max = float(delta.max())
+        self.max_radius = float(max(disc.max_radius, math.hypot(self.hx, self.hz) + self.delta_max)) + 0.5
+        self.radius = self.max_radius
+        N = len(ca)
+        self.leaf_count = N
+        self._ca = ti.Vector.field(2, ti.f32, shape=N)
+        self._cb = ti.Vector.field(2, ti.f32, shape=N)
+        self._ca.from_numpy(ca.astype(np.float32))
+        self._cb.from_numpy(cb.astype(np.float32))
+        self._delta = ti.field(ti.f32, shape=self._n_tab)
+        self._delta.from_numpy(delta)
+
+    # ── Python twins ───────────────────────────────────────────────────────
+
+    def morph_py(self, s) -> float:
+        """Progress of the move (0..1) at s."""
+        return float(_ramp_np(self.morph_start, self.morph_end, s)[0])
+
+    def centers_py(self, s) -> np.ndarray:
+        if s <= self.morph_start:
+            return self.disc.centers_py(s)
+        m = self.morph_py(s)
+        return (1.0 - m) * self.ca + m * self.cb
+
+    def radius_py(self, s) -> float:
+        return self.disc.radius_py(s)
+
+    def min_gap_py(self, s=1.0) -> float:
+        c = self.centers_py(s)
+        d = np.linalg.norm(c[:, None] - c[None], axis=-1)
+        d = d[d > 1e-6]
+        return float(d.min() - 2.0 * self.radius_py(s)) if len(d) else math.inf
+
+    def _blend_py(self, P, s):
+        m = self.morph_py(s)
+        return (1.0 - m) * (np.linalg.norm(P, axis=-1) - self.R_disc) + m * _rrect_np(P, self.hx, self.hz, self.corner)
+
+    def _inflation(self, s) -> float:
+        if s <= self.morph_start:
+            return 0.0
+        c = self.centers_py(s)
+        return max(0.0, float((self._blend_py(c, s) + self.radius_py(s) + self.gap).max()))
+
+    def envelope_dist_py(self, P, s):
+        """Signed distance-like field of the envelope at points P (n, 2)."""
+        P = np.asarray(P, float)
+        if s <= self.morph_start:
+            return np.linalg.norm(P, axis=-1) - (self.R_disc if self.full_start else self.disc.envelope_py(s)[0])
+        delta = np.interp(s, np.linspace(0.0, 1.0, self._n_tab), self._delta_np)
+        return self._blend_py(P, s) - delta
+
+    # ── Taichi ─────────────────────────────────────────────────────────────
+
+    @ti.func
+    def envelope(self, s: ti.f32) -> ti.math.vec2:
+        """A circle holding the envelope (for callers that want a radius)."""
+        return ti.Vector([self.max_radius, 0.0])
+
+    @ti.func
+    def envelope_dist(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec2:
+        """(d, rate): the envelope's field at p (negative inside) and how
+        fast it changes along the axis, per unit s."""
+        out = ti.Vector([0.0, 0.0])
+        if s <= self.morph_start:
+            e = self.disc.envelope(s)
+            if ti.static(self.full_start):
+                e = ti.Vector([self.R_disc, 0.0])
+            out = ti.Vector([p.norm() - e.x, e.y])
+        else:
+            m = _ramp(self.morph_start, self.morph_end, s)
+            n = ti.static(self._n_tab - 1)
+            t = ti.math.clamp(s, 0.0, 1.0) * n
+            i = ti.min(ti.cast(t, ti.i32), n - 1)
+            a, b = self._delta[i], self._delta[i + 1]
+            dc = p.norm() - self.R_disc
+            dr = _rrect(p, self.hx, self.hz, self.corner)
+            out = ti.Vector([(1.0 - m.x) * dc + m.x * dr - (a + (b - a) * (t - i)),
+                             ti.abs(dr - dc) * m.y + ti.abs(b - a) * n])
+        return out
+
+    @ti.func
+    def eval(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec3:
+        out = ti.Vector([0.0, 1.0, 0.0])
+        if s <= self.morph_start:
+            out = self.disc.eval(p, s)
+        else:
+            m = _ramp(self.morph_start, self.morph_end, s)
+            d = 1e9
+            for j in range(self.leaf_count):
+                c = self._ca[j] + m.x * (self._cb[j] - self._ca[j])
+                d = ti.min(d, (p - c).norm() - self.r)
+            out = ti.Vector([d, 1.0, self.max_move * m.y])
+        return out
+
+
+# ---------------------------------------------------------------------------
 # ChainSection — budding, then a labyrinth in every bud
 # ---------------------------------------------------------------------------
 
@@ -1359,6 +1556,8 @@ class EvolvingSection(_BandMixin, GeometryObject):
         self._setup_band(section, band)
         self.use_envelope = 1 if envelope is not False else 0
         self.fixed_radius = float(envelope) if not isinstance(envelope, bool) else -1.0
+        # A section with its own envelope shape (not a circle): see `envelope_dist`.
+        self.custom_env = 1 if hasattr(section, "envelope_dist") else 0
         self.skin = float(skin)
         self.twist = float(twist)
         self.center = center if center is not None else ti.Vector([0.0, 0.0, 0.0])
@@ -1386,6 +1585,12 @@ class EvolvingSection(_BandMixin, GeometryObject):
         d = 0.0
         if ti.static(self.fixed_radius > 0.0):
             d = ti.Vector([q.x, q.z]).norm() - self.fixed_radius
+        elif ti.static(self.custom_env):
+            # The section's own shape: (d, rate of d along the axis, per unit s).
+            # |∇d| <= 1, so dividing by sqrt(1 + (rate / length)²) is conservative.
+            s = ti.math.clamp(q.y / self.length, 0.0, 1.0)
+            e = self.section.envelope_dist(ti.Vector([q.x, q.z]), s)
+            d = e.x / ti.sqrt(1.0 + (e.y / self.length) ** 2)
         else:
             s = ti.math.clamp(q.y / self.length, 0.0, 1.0)
             e = self.section.envelope(s)
@@ -1434,6 +1639,7 @@ class SectionStrip(_BandMixin, GeometryObject):
         self.half_t = 0.5 * float(thickness)
         self._setup_band(section, band)
         self.use_envelope = 1 if envelope else 0
+        self.custom_env = 1 if hasattr(section, "envelope_dist") else 0
         self.skin = float(skin)
         self.center = center if center is not None else ti.Vector([0.0, 0.0, 0.0])
         half = 0.5 * (self.count - 1) * self.spacing + R * self.scale + 0.5
@@ -1456,6 +1662,8 @@ class SectionStrip(_BandMixin, GeometryObject):
             d = self._band_distance(p, s, 0.0, 0.0)
         if ti.static(self.use_envelope or self.skin > 0.0):
             env = p.norm() - self.section.envelope(s).x
+            if ti.static(self.custom_env):
+                env = self.section.envelope_dist(p, s).x
             if ti.static(self.use_envelope):
                 d = ti.max(d, env)
             if ti.static(self.skin > 0.0):
