@@ -398,6 +398,18 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "fractal_mixer",
+        "file":    "test_fractal_mixer.py",
+        "desc":    "Fractal micromixer example: sample / reagent / mixed fluid / body never overlap, fluids connected through the chamber only, ports open, jets alternate, mixing estimate consistent, bounds",
+        "timeout": 300,
+    },
+    {
+        "name":    "scramjet_injector",
+        "file":    "test_scramjet_injector.py",
+        "desc":    "PlanarFractal: folded SDF == brute force, uniform pitch, equal paths, Murray, blend; scramjet example: parts never overlap, hydrogen connected port -> 16 channels -> collector -> pylon -> bar -> every orifice, ports open, orifices open to the airflow, 16 channels per panel, airflow one piece, estimate scaling, bounds",
+        "timeout": 600,
+    },
+    {
         "name":    "coral_heat_exchanger",
         "file":    "test_coral_heat_exchanger.py",
         "desc":    "Coral exchanger (maze, labyrinth cores) with end manifolds: no overlaps, each fluid one connected region in 3D, ports open across both joins, flat on the bed, housing prints layer by layer, wall lean <= 40°",

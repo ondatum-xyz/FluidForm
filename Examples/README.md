@@ -147,6 +147,30 @@ straight pipe and a uniform-diameter tree. Printable housing (rounded-cone
 roofs, inclined teardrop-bored ports, bolt-down stand) with a section cut.
 Startup: 18 s / 1.9 s.
 
+### `Advanced/example_fractal_mixer.py`
+**Fractal Micromixer** (a mock diagnostic cartridge) — a sample and a reagent
+each enter through a fractal distributor (`FractalManifold`, 4 levels, 16
+jets, every path the same length, Murray radii) and meet across a 3 mm
+lamination chamber where the two banks of jets face each other, staggered so
+every jet has the other fluid for neighbours; one outlet. A clear printed
+cartridge body with luer-style collars, front half cut away. Prints jet
+Reynolds number and a first-order diffusive mixing time, and says plainly
+how much too big this model is to actually mix (it is a model).
+Startup: 13 s / ~2 s.
+
+### `Advanced/example_scramjet_injector.py`
+**Scramjet: Fractal Cooling and Hydrogen Injector** (a mock-up, about one
+fifth of flight size) — an inlet ramp, isolator, combustor and nozzle.
+Hydrogen enters at the hot downstream end, runs *upstream* through a fractal
+cooling panel in each of the top and bottom walls (`PlanarFractal`: a trunk
+forking four times into 16 channels, and a collector), up a streamlined
+pylon, and into an injector bar across the duct: a second planar fractal
+ending in 16 orifices on the bar's blunt base, injecting parallel to the
+air. `build_scramjet_scene(cut="panel")` opens the lower panel from above,
+`cut="bar"` (default) cuts through the bar's mid-plane, `"side"` lengthwise.
+Prints a first-order cooling check at a stated flight condition and heat
+flux. Startup: ~13 s / ~2 s.
+
 ### `Advanced/example_coral_cores.py`
 **Coral Heat-Exchanger Cores** — cores from the new
 `fluidform.EvolvingSection`, a solid whose 2D cross-section evolves
@@ -160,8 +184,9 @@ slice planes: drag slice 1 up and down the cores to watch the section
 evolve (`--sections` adds a filmstrip of slices too). A third core, *coral
 maze*, grows a spanning-tree maze from a single channel and retracts it;
 name cores on the command line (`budding`, `maze`, `labyrinth`, `tri` for a
-3-way-splitting core, and `chain` for one channel budding into 8 and then a
-maze growing in every bud) to choose. At startup each core prints a report
+3-way-splitting core, `chain` for one channel budding into 8 and then a
+maze growing in every bud, and `disc` for 64 channels laid out to fill a
+circle instead of a rectangle) to choose. At startup each core prints a report
 per station: pieces per fluid, wetted perimeter, wall thickness and how far
 the walls lean. Startup: ~35 s cold for the default three cores, ~3 s
 cached.
