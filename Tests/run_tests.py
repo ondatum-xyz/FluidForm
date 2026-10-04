@@ -398,6 +398,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "coral_vent",
+        "file":    "test_coral_vent.py",
+        "desc":    "TransitionSection: disc-then-move field, optimal matching, no closer than 2 mm on the way, envelope twins / holds every channel / 1-Lipschitz; coral vent example: 1 -> 64 channels, cold one piece, walls and lean, partition, bolted flanges, bounds, filmstrip",
+        "timeout": 600,
+    },
+    {
         "name":    "fractal_mixer",
         "file":    "test_fractal_mixer.py",
         "desc":    "Fractal micromixer example: sample / reagent / mixed fluid / body never overlap, fluids connected through the chamber only, ports open, jets alternate, mixing estimate consistent, bounds",

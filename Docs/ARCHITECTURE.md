@@ -187,6 +187,17 @@ mirror symmetry to fold, so the field is the exact distance to all
 `2**levels` channels and their pointed webs, with every level, channel and
 web loop at run time (an unrolled version compiled 3x slower: 23 s -> 7.9 s
 cold for three bands). The envelope has no closed form and is tabulated.
+`TransitionSection(disc, target)` is the vent adapter: the disc section's
+budding, then each channel glides in a straight line to a site of a
+rectangular layout (a `SplittingSection`'s finished centres), matched by the
+assignment of least total squared move (Hungarian), for which straight paths
+can't cross; the field is the exact distance to the circles at the moved
+centres. A section may supply an **envelope shape** instead of a radius:
+`envelope_dist(p, s) -> (d, rate)` (|∇d| <= 1; `rate` is d's change per unit
+s, so `EvolvingSection` can divide by `sqrt(1 + (rate/L)²)`), which
+`EvolvingSection` and `SectionStrip` use when present. Here it is the circle's
+and a rounded rectangle's distances blended by the move's progress and
+inflated, from a tabulated conservative curve, by whatever holds every channel.
 `MazeSection` takes `straightness` and `grain` (growing-tree weights: keep
 heading, prefer X or Z). `ChainSection(split, ...)` chains rules: the
 `SplittingSection`'s `_fold` gives the frame of the nearest bud (mirrors on

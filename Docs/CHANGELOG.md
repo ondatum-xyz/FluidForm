@@ -9,6 +9,20 @@ Most recent work at the top. Dates are approximate (derived from git log).
 FluidForm is an SDF geometry, rendering and export library; the rocket
 propulsion analysis it carried is gone.
 
+- **New `TransitionSection` and example `Advanced/example_coral_vent.py`: a
+  round coral core becomes a rectangular one.** A vent adapter: one channel
+  buds into 64 filling a circle, the 64 glide to an 8 x 8 rectangular grid
+  while the envelope morphs from a circle to a rounded rectangle. Channels
+  are matched to sites by Hungarian assignment (least total squared move),
+  so the straight paths never cross: the closest two channels get on the
+  way is 2.04 mm wall to wall (2.4 mm at the start). Walls 0.72-0.82 mm,
+  lean 35.5° at 260 mm, cold fluid one piece at every station. Needed a
+  general **envelope shape**: a section can supply `envelope_dist(p, s)`
+  (distance-like field and its rate) in place of a radius; `EvolvingSection`
+  and `SectionStrip` use it, and `section_report` follows. The envelope is
+  the circle and rounded rectangle blended by the move's progress and
+  inflated by a tabulated, conservative curve so it always holds every
+  channel. Bolted round flange and rectangular frame. Tests: `coral_vent`.
 - **New `DiscSplittingSection`: budding that fills a circle** (`example_coral_cores.py disc`).
   `SplittingSection`'s channels sit on a grid and fill a rectangle, leaving
   the corners of a round skin empty; rotating the split direction per level
