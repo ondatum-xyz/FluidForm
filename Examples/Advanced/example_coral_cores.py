@@ -176,7 +176,10 @@ def section_report(section, band, length, twist=0.0, stations=11, resolution=0.0
             p = ti.Vector([(i - 0.5 * (n - 1)) * h, (j - 0.5 * (n - 1)) * h])
             f = section.eval(p, s)
             d[i, j] = f.x / ti.max(f.y, 1e-6)
-            env[i, j] = p.norm() - section.envelope(s).x
+            if ti.static(hasattr(section, "envelope_dist")):
+                env[i, j] = section.envelope_dist(p, s).x
+            else:
+                env[i, j] = p.norm() - section.envelope(s).x
             # How far the wall's faces move per mm of axis: the actual rate
             # of change of F along the axis (by central difference; a
             # generator's own |dF/ds| may be a loose bound), over its

@@ -147,6 +147,19 @@ straight pipe and a uniform-diameter tree. Printable housing (rounded-cone
 roofs, inclined teardrop-bored ports, bolt-down stand) with a section cut.
 Startup: 18 s / 1.9 s.
 
+### `Advanced/example_coral_vent.py`
+**Coral Vent** — a vent adapter, round duct to rectangular register, with a
+coral core that changes layout to match. One hot channel buds into 64
+channels laid out to fill the circle (`DiscSplittingSection`); the 64 then
+glide, each in a straight line, to an 8 x 8 rectangular grid (the budding
+core's layout) while the housing's envelope morphs from a circle to a
+rounded rectangle (`TransitionSection`). Channels are matched to sites by
+the assignment of least total squared move, so no two collide on the way (the
+report shows the closest approach). Bolted round flange at the bottom,
+rectangular frame at the top; prints axis-up with walls leaning at most ~36°.
+Slice 0 cuts it lengthwise; drag slice 1 along the axis to watch the section
+turn rectangular. Startup: ~15 s / ~3 s.
+
 ### `Advanced/example_fractal_mixer.py`
 **Fractal Micromixer** (a mock diagnostic cartridge) — a sample and a reagent
 each enter through a fractal distributor (`FractalManifold`, 4 levels, 16
