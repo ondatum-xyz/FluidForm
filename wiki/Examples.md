@@ -28,6 +28,7 @@ One concept per script, short and fast to start.
 | `Basic/example_lattices.py` | Every TPMS infill in a 4×4 grid — skeletal, sheet, cylindrical/polar warping, novel containers | 21 s / 1.3 s |
 | `Basic/example_noise.py` | `surface_roughen` settings, shear/twist domain warps, Gyroid in Cartesian/cylindrical/polar coordinates | 25 s / 1.8 s |
 | `Basic/example_pipes.py` | Tube/path primitives — pipes, angular segments (`Pipe ∩ Box`), Helix, branching `Sweep`, variable-radius `Spline` | 69 s / 46 s (slow even when cached) |
+| `Basic/example_threads.py` | `Thread` across metric, UNC/UNF, NPT, BSP and AN standards, a CSG-tapped hole with its matching bolt, tilted via `orientation=` | 6.3 s / 1.2 s |
 | `Basic/example_mesh_import.py` | Stanford Bunny STL → 128³ SDF, mesh + primitive CSG, STL export (`E`), overhang heat-map (`H`) | 7.5 s / 1.7 s |
 | `Basic/example_references.py` | Gizmos, datum planes clipped to the build chamber, construction lines | 9.1 s / 1.0 s |
 | `Basic/example_reference_image.py` | Picture-in-picture reference-image overlay with pan/zoom/opacity | 3.0 s / 0.7 s |
