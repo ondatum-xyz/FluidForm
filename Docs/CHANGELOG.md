@@ -9,6 +9,34 @@ Most recent work at the top. Dates are approximate (derived from git log).
 FluidForm is an SDF geometry, rendering and export library; the rocket
 propulsion analysis it carried is gone.
 
+- **New `DiscSplittingSection`: budding that fills a circle** (`example_coral_cores.py disc`).
+  `SplittingSection`'s channels sit on a grid and fill a rectangle, leaving
+  the corners of a round skin empty; rotating the split direction per level
+  doesn't help (measured: no better packing than the square grid), so this
+  lays the 64 channels out by recursive equal-area bisection of the disc
+  and buds along that hierarchy (every parent is the centroid of its two
+  children). Same 2-way pointed crotches (prints axis-up), 1 -> 64
+  channels, cold fluid one piece throughout, walls 0.64-0.86 mm, wall lean
+  25° at 170 mm so the core is 120 mm. No folding is possible, so the field
+  is the exact distance to all channels (loops at run time: 23 s -> 7.9 s
+  cold compile for three bands). Test: S13 in `evolving_section`.
+- **New examples `Advanced/example_fractal_mixer.py` and
+  `Advanced/example_scramjet_injector.py`, and `PlanarFractal`.**
+  `PlanarFractal` (in `fluidform.FractalManifold`) is the H-tree's flat
+  cousin: a trunk forking in two `levels` times in one plane into
+  `2**levels` leaf channels on a uniform pitch, Murray radii, a folded SDF
+  that costs O(levels) with the level loop at run time; it matches a
+  brute-force union of its segments to 5e-6 mm. The mixer: two staggered
+  16-jet `FractalManifold` banks face each other across a lamination
+  chamber in a clear cartridge, with a first-order jet-Reynolds and
+  diffusive-mixing estimate. The scramjet: a flowpath with a fractal cooling
+  panel in the top and bottom walls (hydrogen runs upstream), a pylon feed,
+  and a `PlanarFractal` injector bar with 16 base orifices; `cut=` picks the
+  section. What the tests caught: the coolant and injector fluids overlapped
+  at the feed's end (they are one fluid: now stated), and the coolant port's
+  bore stops flush with the skin, not through the collar. Tests:
+  `fractal_mixer`, `scramjet_injector` (S2 walks every one of the 32
+  panel channels from the port to its orifice).
 - **EvolvingSection compile time cut about 3x, and two new growth rules.**
   The generators' loops (splitting levels, the maze's 3 x 3 cells, the
   labyrinth's trilinear corners) now run at runtime over per-level fields
