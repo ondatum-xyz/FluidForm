@@ -499,3 +499,189 @@ class FractalManifold(GeometryObject):
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
         return self.channel(self.to_local(p, self.center, self.orientation))
+
+
+# ---------------------------------------------------------------------------
+# PlanarFractal — the same idea, flat
+# ---------------------------------------------------------------------------
+
+@ti.data_oriented
+class PlanarFractal:
+    """A flat fractal tree: a trunk that forks in two, again and again,
+    all in one plane, into ``2**levels`` parallel leaf channels.
+
+    Where `FractalManifold` fills a block with tubes on a grid, this fills a
+    *sheet*: a distributor for a row of channels across a wall panel, or the
+    manifold inside a thin injector bar. The geometry is the H-tree's planar
+    cousin::
+
+        stem   along -a (optional), radius r_trunk, ending at the root
+        level k: every node forks into two branches, each running
+                 dx_k along the tree's axis a and dv_k across it (b)
+        leaves: 2**K straight channels along a, leaf_length long
+
+    with ``dv_k = width / 2**(k + 2)``, so the leaves sit on a uniform pitch
+    ``width / 2**K`` across b, and ``dx_k = dv_k / tan(branch_angle)`` (the
+    angle from the axis). Radii follow Murray's law as in `FractalManifold`
+    (``r_trunk = r_leaf * 2**(K / n)``). Every root-to-leaf path has the same
+    length and radii, so the flow splits evenly.
+
+    Like `FractalManifold`, the SDF folds space across each node's mirror
+    plane (``b -> |b|``) and costs O(levels): the levels run as a loop at
+    run time, so a scene that inlines it many times doesn't pay for the
+    unrolling.
+
+    The local frame: the root at the origin, the tree growing along +a, b
+    across, c through the sheet (thickness); `channel(q)` takes
+    ``q = (a, b, c)`` and returns the signed distance to the channels. Put
+    it in a frame of your own to place it: it's a building block, not a
+    scene object.
+
+    Parameters
+    ----------
+    levels : number of forks K (``2**K`` leaves).
+    width : the span the fork pitch is built from; leaf centres run
+        ``+- width/2 * (1 - 2**-K)`` across b.
+    leaf_radius : radius of the leaf channels.
+    branch_angle_deg : each branch's angle from the axis.
+    leaf_length : the straight leaf channels beyond the last fork.
+    stem_length : a straight stem of the trunk's radius, behind the root.
+    murray_exponent : n in Murray's law.
+    blend : fillet at each fork, as a fraction of the branch radius
+        (0 = a sharp union of capsules; the tests use that).
+    """
+
+    def __init__(self, levels: int = 4, width: float = 36.0, leaf_radius: float = 0.8,
+                 branch_angle_deg: float = 40.0, leaf_length: float = 20.0, stem_length: float = 0.0,
+                 murray_exponent: float = 3.0, blend: float = 0.5):
+        if levels < 1:
+            raise ValueError("levels must be at least 1")
+        if not 5.0 <= branch_angle_deg <= 85.0:
+            raise ValueError("branch_angle_deg must be between 5 and 85")
+        self.levels = K = int(levels)
+        self.width, self.leaf_radius = float(width), float(leaf_radius)
+        self.leaf_length, self.stem_length = float(leaf_length), float(stem_length)
+        self.murray_exponent = float(murray_exponent)
+        self.blend = float(blend)
+        self.branch_angle_deg = float(branch_angle_deg)
+        cot = 1.0 / math.tan(math.radians(branch_angle_deg))
+        self.dv = [width / 2.0 ** (k + 2) for k in range(K)]
+        self.dx = [d * cot for d in self.dv]
+        self.trunk_radius = leaf_radius * 2.0 ** (K / murray_exponent)
+        self.radii = [self.trunk_radius * 2.0 ** (-(k + 1) / murray_exponent) for k in range(K)]
+        if self.min_clearance() <= 0.0:
+            raise ValueError(f"channels collide: the tree is too dense for width {width:g} at "
+                             f"{K} levels with leaf radius {leaf_radius:g} (clearance "
+                             f"{self.min_clearance():.2f} mm); widen it or use fewer levels")
+        rows = np.array([[self.dx[k], self.dv[k], self.radii[k]] for k in range(K)], np.float32)
+        self._lv = ti.field(ti.f32, shape=rows.shape)
+        self._lv.from_numpy(rows)
+
+    # ── Dimensions ─────────────────────────────────────────────────────────
+
+    @property
+    def leaf_count(self) -> int:
+        return 2 ** self.levels
+
+    @property
+    def pitch(self) -> float:
+        """Leaf-to-leaf spacing across b."""
+        return self.width / 2.0 ** self.levels
+
+    @property
+    def fork_length(self) -> float:
+        """How far the forks take the tree along a (root to the leaves' start)."""
+        return float(sum(self.dx))
+
+    @property
+    def length(self) -> float:
+        """Root to the leaves' ends (the stem not counted)."""
+        return self.fork_length + self.leaf_length
+
+    @property
+    def half_width(self) -> float:
+        """Half the span across b, to the outside of the outermost leaves."""
+        return float(sum(self.dv)) + self.leaf_radius
+
+    def path_length(self) -> float:
+        """Centreline length from the stem's start to a leaf's end: the same
+        for every leaf."""
+        return self.stem_length + sum(math.hypot(x, v) for x, v in zip(self.dx, self.dv)) + self.leaf_length
+
+    def min_clearance(self) -> float:
+        """Smallest wall-to-wall gap between sibling branches at any level
+        (the centrelines are ``2 dv_k`` apart where they leave the fork)."""
+        return min(2.0 * v - 2.0 * r for v, r in zip(self.dv, self.radii))
+
+    def channel_length(self) -> float:
+        n = 1
+        total = self.stem_length
+        for k in range(self.levels):
+            n *= 2
+            total += n * math.hypot(self.dx[k], self.dv[k])
+        return total + n * self.leaf_length
+
+    def channel_volume(self) -> float:
+        n, vol = 1, math.pi * self.trunk_radius ** 2 * self.stem_length
+        for k in range(self.levels):
+            n *= 2
+            vol += n * math.pi * self.radii[k] ** 2 * math.hypot(self.dx[k], self.dv[k])
+        return vol + n * math.pi * self.leaf_radius ** 2 * self.leaf_length
+
+    def segments(self) -> List[Dict]:
+        """Every channel segment of the unfolded tree, as ``dict(a, b, r)``
+        with ``a``, ``b`` 3-vectors in the local frame (c = 0). Python only;
+        the tests compare the folded SDF against a brute-force union of
+        these."""
+        out: List[Dict] = []
+        if self.stem_length > 0:
+            out.append(dict(a=np.array([-self.stem_length, 0.0, 0.0]), b=np.zeros(3), r=self.trunk_radius))
+
+        def grow(node: np.ndarray, k: int) -> None:
+            if k == self.levels:
+                out.append(dict(a=node, b=node + np.array([self.leaf_length, 0.0, 0.0]), r=self.leaf_radius))
+                return
+            for s in (1.0, -1.0):
+                child = node + np.array([self.dx[k], s * self.dv[k], 0.0])
+                out.append(dict(a=node, b=child, r=self.radii[k]))
+                grow(child, k + 1)
+
+        grow(np.zeros(3), 0)
+        return out
+
+    def leaf_positions(self) -> np.ndarray:
+        """Leaf centres across b, sorted, shape (2**K,)."""
+        v = np.zeros(1)
+        for k in range(self.levels):
+            v = np.concatenate([v + self.dv[k], v - self.dv[k]])
+        return np.sort(v)
+
+    # ── Taichi ─────────────────────────────────────────────────────────────
+
+    @ti.func
+    def channel(self, q: ti.math.vec3) -> ti.f32:
+        """Signed distance to the channels at ``q = (a, b, c)``."""
+        p = ti.Vector([q.x, ti.abs(q.y), q.z])
+        d = 1e9
+        if ti.static(self.stem_length > 0.0):
+            stem = ti.Vector([self.stem_length, 0.0, 0.0])
+            h = ti.math.clamp((p.x + self.stem_length) / self.stem_length, 0.0, 1.0)
+            d = (p - ti.Vector([-self.stem_length, 0.0, 0.0]) - stem * h).norm() - self.trunk_radius
+        for k in range(self.levels):
+            dx, dv, r = self._lv[k, 0], self._lv[k, 1], self._lv[k, 2]
+            seg = ti.Vector([dx, dv, 0.0])
+            h = ti.math.clamp(p.dot(seg) / seg.dot(seg), 0.0, 1.0)
+            dk = (p - seg * h).norm() - r
+            if ti.static(self.blend > 0.0):
+                d = _smin(d, dk, self.blend * r)
+            else:
+                d = ti.min(d, dk)
+            # Into the kept child's frame, folded across its own axis.
+            p = ti.Vector([p.x - dx, ti.abs(p.y - dv), p.z])
+        leaf = ti.Vector([ti.math.clamp(p.x, 0.0, self.leaf_length), 0.0, 0.0])
+        dl = (p - leaf).norm() - self.leaf_radius
+        if ti.static(self.blend > 0.0):
+            d = _smin(d, dl, self.blend * self.leaf_radius)
+        else:
+            d = ti.min(d, dl)
+        return d

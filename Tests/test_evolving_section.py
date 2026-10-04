@@ -20,6 +20,16 @@ S3e Growth rules: straightness lengthens corridors, grain makes them lie
     along X (or Z); every variant keeps each fluid one piece at every
     station and its walls the stated thickness; bad values are refused
 
+DiscSplittingSection (budding that fills a circle)
+
+S13 With the webs off the field is the exact distance to the channel
+    circles (Python twin); the webs only add; 1 channel at the start, 2**K
+    distinct at the end, all inside the disc and at least 2 mm apart; each
+    internal node is the midpoint of its children; the envelope (Taichi and
+    Python twins agree) holds every channel; 1-Lipschitz in space; one
+    piece of cold fluid at every station, walls 0.5-1.0 mm, lean <= 45° at
+    120 mm; hot / wall / cold never overlap; bad values refused
+
 ChainSection (budding, then a maze in every bud)
 
 S12 The budding stage is the SplittingSection; the maze stage matches the
@@ -78,7 +88,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 from scipy import ndimage
 
-from fluidform.EvolvingSection import (ChainSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
+from fluidform.EvolvingSection import (ChainSection, DiscSplittingSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
                                        SplittingSection, _BandMixin)
 import example_coral_cores as cc
 
@@ -301,6 +311,84 @@ def test_s3e_maze_rules():
 # ---------------------------------------------------------------------------
 
 CHAIN = cc.chain_section()
+
+
+DISC = cc.disc_section()
+
+
+def test_s13_disc():
+    d = DISC
+    R = d.max_radius
+    P, _, _ = _grid2(R, 300)
+    # The channel circles' exact distance, away from the webs.
+    worst = 0.0
+    over = 0.0
+    for s in (0.0, 0.5, 0.9, 1.0):
+        got = _section(d, P, s)[:, 0]
+        c = d.centers_py(s)
+        ref = (np.linalg.norm(P[:, None] - c[None], axis=-1) - d.radius_py(s)).min(axis=1)
+        over = max(over, float((got - ref).max()))                  # webs only ever lower the field
+        if s in (0.0, 0.9, 1.0):
+            worst = max(worst, float(np.abs(got - ref).max()))
+    _assert(worst < 1e-3 and over < 1e-3, "S13 field == exact distance to the channel circles (webs only add)",
+            f"{worst:.1e} / {over:.1e}")
+    c0, c1 = d.centers_py(0.0), d.centers_py(1.0)
+    dist = np.linalg.norm(c1[:, None] - c1[None], axis=-1) + np.eye(len(c1)) * 1e9
+    _assert(np.allclose(c0, 0.0) and len(np.unique(np.round(c1, 3), axis=0)) == 64,
+            "S13 one channel at the start, 64 distinct at the end")
+    inside = np.linalg.norm(c1, axis=1).max()
+    _assert(inside + d.r_end <= d.radius and d.min_gap_py(1.0) >= 2.0,
+            "S13 channels inside the disc and >= 2 mm apart", f"edge {inside + d.r_end:.1f} of {d.radius:g}, gap {d.min_gap_py(1.0):.2f}")
+    # A node is the midpoint of its children: so the final layout's pairs
+    # average to their parents' (here: the first split's two halves).
+    _assert(np.allclose(c1[:32].mean(axis=0) + c1[32:].mean(axis=0), 0.0, atol=1e-6) and
+            np.allclose(c1[:32].mean(axis=0) - c1[32:].mean(axis=0), -2.0 * d.deltas[0], atol=1e-6),
+            "S13 each split is +-delta about its parent")
+    # Envelope, Taichi vs Python, holds every channel.
+    ss = np.linspace(0.0, 1.0, 41)
+    env_py = np.array([d.envelope_py(x)[0] for x in ss])
+    env_ti = np.array([float(_section_env(d, x)) for x in ss])
+    holds = all(np.linalg.norm(d.centers_py(x), axis=1).max() + d.radius_py(x) < e for x, e in zip(ss, env_py))
+    _assert(np.abs(env_py - env_ti).max() < 5e-2 and holds, "S13 envelope twins agree and hold every channel",
+            f"{np.abs(env_py - env_ti).max():.3f}")
+    # Lipschitz in space.
+    n = 600
+    P2, _, _ = _grid2(R, n)
+    step = 2.0 * R / n
+    worst = 0.0
+    for s in (0.2, 0.35, 0.5, 0.7, 1.0):
+        F = _section(d, P2, s)[:, 0].reshape(n, n)
+        worst = max(worst, float(max(np.abs(np.diff(F, axis=0)).max(), np.abs(np.diff(F, axis=1)).max())) / step)
+    _assert(worst <= 1.001, "S13 field is 1-Lipschitz in space", f"{worst:.4f}")
+    rows = cc.section_report(d, (0.0, 0.7), 120.0, stations=15)
+    _assert(rows[0]["hot_pieces"] == 1 and rows[-1]["hot_pieces"] == 64, "S13 report: 1 channel -> 64",
+            f"{rows[0]['hot_pieces']} -> {rows[-1]['hot_pieces']}")
+    _assert(all(r["cold_pieces"] == 1 for r in rows), "S13 report: cold fluid one piece throughout")
+    lean = max(r["lean"] for r in rows)
+    ws = [r["thinnest_wall"] for r in rows if r["thinnest_wall"] > 0]
+    wt = [r["thickest_wall"] for r in rows if r["thickest_wall"] > 0]
+    _assert(lean <= 45.0 and min(ws) >= 0.5 and max(wt) <= 1.0, "S13 report: lean <= 45° at 120 mm, walls 0.5-1.0 mm",
+            f"{lean:.1f}°, {min(ws):.2f}-{max(wt):.2f}")
+    objs = [EvolvingSection(d, 120.0, band=b) for b in ((None, 0.0), (0.0, 0.7), (0.7, None))]
+    rng = np.random.default_rng(4)
+    pts = np.column_stack([rng.uniform(-R, R, 4000), rng.uniform(1, 119, 4000), rng.uniform(-R, R, 4000)])
+    _assert(((_sdf(objs, pts) < 0).sum(axis=1)).max() <= 1, "S13 hot / wall / cold never overlap")
+    for kw in (dict(levels=0), dict(levels=9), dict(s_start=0.9, s_end=0.5), dict(overlap=2.0)):
+        try:
+            DiscSplittingSection(**kw)
+            _assert(False, f"S13 {kw} is refused")
+        except ValueError:
+            _assert(True, f"S13 {kw} is refused")
+
+
+def _section_env(gen, s):
+    key = ("env", id(gen))
+    if key not in _KERNELS:
+        @ti.kernel
+        def run(s: ti.f32) -> ti.f32:
+            return gen.envelope(s).x
+        _KERNELS[key] = (run, gen)
+    return _KERNELS[key][0](float(s))
 
 
 def test_s12_chain():
@@ -530,6 +618,7 @@ if __name__ == "__main__":
     test_s3d_maze_report()
     test_s3e_maze_rules()
     test_s12_chain()
+    test_s13_disc()
     test_s4_finger_gradient()
     test_s5_finger_ends_and_pieces()
     test_s6_distance_safety()
