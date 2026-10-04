@@ -119,6 +119,82 @@ TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skel
 Coordinate modes: Cartesian (default), cylindrical, polar.
 `lattice_type` is stored as a numeric code (0 = skeletal, 1 = sheet); field-driven blending and thickness modulation are encoded in `params.z` with offsets (+10, +20).
 
+### `fluidform/FractalManifold.py`
+
+`FractalManifold`, a `direct_sdf` branching flow manifold: an inlet stem
+that bifurcates `levels` times (alternating local X and Z, each branch
+descending at `branch_angle_deg`) into `2**levels` parallel tubes, plus an
+optional mirrored collector. Lengths shrink by 2^-1/2 per level (an
+area-filling H-tree: equal path lengths, tubes on a uniform grid) and radii
+follow Murray's law, `r_k = r_s * 2**(-(k+1)/n)`. The SDF folds space across
+each level's mirror plane, so it costs `levels + 2` capsule evaluations
+however many branches there are; the fold is exact because every subtree's
+skeleton stays on its own side of the plane (tested against a brute-force
+union in `Tests/test_fractal_heat_exchanger.py`). `blend` rounds each crotch
+(a C1 soft fold) and fillets each junction (cubic smooth-min).
+`FractalTreeSpec` is the pure-Python half: dimensions, every segment,
+clearance between unrelated channels, channel length/area/volume.
+`channel(q)` exposes the local-frame SDF for composing walls and shells
+around it (see `Examples/Advanced/example_fractal_heat_exchanger.py`).
+
+### `fluidform/EvolvingSection.py`
+
+Solids whose 2D cross-section evolves continuously along an axis. A *section
+generator* is a 2D field `F(x, z; s)` (`s` = 0..1 along local +Y) that
+returns `(F, |∇xy F|, |∂F/∂s|)`; an `EvolvingSection` thresholds it into a
+band `lo <= F/|∇xy F| <= hi`, so channels, wall and outside come from one
+generator and can't overlap. Band faces are offsets *in the section* (a
+wall is `hi - lo` thick in every printed layer); the 3D distance divides
+by `sqrt(1 + lean²)`. Generators: `SplittingSection` (one channel budding
+into `2**levels`, by H-tree folds with offsets that grow along s, Murray
+radii; F is a true distance, `exact = True`) and `FingeringSection` (a
+two-fluid interface twisted by nested vortex twist maps; each map is a
+diffeomorphism fixing the envelope, so each fluid stays one connected
+region). `MazeSection` grows a random spanning tree tip-first from a hub
+(each branch over its own stretch of the axis; `symmetric` retracts it
+again): hot is within half a corridor of the tree, cold the maze's walls,
+both connected by construction, with exact distance from a 3 x 3 cell
+lookup. `SplittingSection` also takes `arity` 3/4 (kaleidoscopic mirror
+folds per level), `symmetric` (re-merge in mirror image) and, for 2-way
+splits, a *pointed crotch*: a rhombus web joins the two children and
+closes at a finite slope, so the arch over the crotch prints unsupported.
+3-/4-way splits leave islands at cluster centres and merges are upside-down
+splits, so both need support. `MazeSection` takes `straightness` and `grain` (growing-tree weights: keep
+heading, prefer X or Z). `ChainSection(split, ...)` chains rules: the
+`SplittingSection`'s `_fold` gives the frame of the nearest bud (mirrors on
+the cell boundaries), the bud's cell sets a `MazeSection`'s radius, and
+after the budding ends the maze grows in that frame (mirror-image mazes
+that stay inside their cells, so neither fluid ever disconnects). The split's
+`gap` is raised so its envelope holds the mazes, or the envelope would cut
+the trees. It can't retract (a merge is an upside-down split).
+Level loops in the generators (`SplittingSection`'s levels, `MazeSection`'s
+3 x 3 cells, `FingeringSection`'s trilinear corners) run at runtime over
+per-level fields rather than unrolled with `ti.static`: the scene inlines
+each generator in many kernels, once per hot/wall/cold part, so unrolling
+multiplied the compile cost. `level_distance` takes the caller's
+`F / |∇F|` so it never re-evaluates the generator. Cold raster compile of
+the three-core gallery fell 110 s -> 34 s, the maze exchanger's RT kernel
+112 s and the labyrinth's 198 s (both about 7 min before).
+`FingeringSection` is `exact = False`: F/|∇F| overshoots up to
+200x mid-labyrinth, so it bakes, with scipy, the exact in-section distance
+to each band face at stations along the axis (EDT) plus per-cell bounds on
+how fast the faces move; `_BandMixin` uses the bake (less its error, over
+the lean) and falls back to a halved local estimate, capped at 0.1 mm a
+step, only within the bake's error of a face. Ground-truthed in
+`Tests/test_evolving_section.py` (S6, with a mutation check). `SectionStrip`
+lays slices at evenly spaced stations side by side as one object.
+
+`Examples/Advanced/example_coral_heat_exchanger.py` closes a maze or
+labyrinth core into a printable exchanger. Manifolds: a flat bottom cap
+with each fluid's port as a flush face-seal bore (the cap floors every
+fluid region above it); at the top, each fluid rises into a 50° conical
+plenum narrowing onto a pipe stub (coaxial hot-in-cold for the maze,
+side-by-side for the labyrinth). Plenums overlap the core by 0.5 mm so no
+seam renders. The housing is generic: every fluid region grown by the
+skin, minus the fluids, clipped at the stub tops. `printable_length()`
+sizes the core so walls lean at most 40°. Budding cores aren't offered:
+re-merging them is unprintable axis-up.
+
 ### Primitive dispatch gates
 
 A `GeometryObject` subclass only renders if it clears two independent

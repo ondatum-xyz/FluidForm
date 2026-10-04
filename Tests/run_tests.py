@@ -386,6 +386,24 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "fractal_heat_exchanger",
+        "file":    "test_fractal_heat_exchanger.py",
+        "desc":    "FractalManifold: Murray radii, equal paths, folded SDF == brute-force union, Lipschitz, bounds; fractal HX example: part partition, sealed hot tree, open cold ports, flat bed, layer-by-layer printable housing",
+        "timeout": 300,
+    },
+    {
+        "name":    "evolving_section",
+        "file":    "test_evolving_section.py",
+        "desc":    "EvolvingSection: splitting fold exact, Murray radii, envelope; fingering gradient, one piece per fluid; distance never overshoots >0.1 mm vs EDT ground truth; partition, bounds, strips; coral cores reports (lean <= 45°, walls >= 0.5 mm)",
+        "timeout": 600,
+    },
+    {
+        "name":    "coral_heat_exchanger",
+        "file":    "test_coral_heat_exchanger.py",
+        "desc":    "Coral exchanger (maze, labyrinth cores) with end manifolds: no overlaps, each fluid one connected region in 3D, ports open across both joins, flat on the bed, housing prints layer by layer, wall lean <= 40°",
+        "timeout": 600,
+    },
+    {
         "name":    "issue98_printability_controls",
         "file":    "test_issue98_printability_controls.py",
         "desc":    "Issue #98: Build tab (Printability overlay settings and Analyse, Printed Objects mask, Export files), Shortcuts list, Title Case labels across every tab, Render Quality Bounces slider",
