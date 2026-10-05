@@ -116,7 +116,7 @@ def bench(name, res, frames):
     scene.sync_uniforms()
 
     def motion():
-        scene.render_raytrace_motion(cam_pos, cam_tgt, 1, scene._motion_glass)
+        scene.render_raytrace_motion(cam_pos, cam_tgt, 1)
 
     scene.set_render_mode(1)
     scene.sync_uniforms()

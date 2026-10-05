@@ -9,6 +9,19 @@ Most recent work at the top. Dates are approximate (derived from git log).
 FluidForm is an SDF geometry, rendering and export library; the rocket
 propulsion analysis it carried is gone.
 
+- **Direct glass is opaque again (reverses #146 / #101).** Direct is the
+  low-cost tier: shade the first surface with a material tint and Fresnel
+  environment reflection, then stop. Following up to four glass surfaces
+  more than doubled the heat exchanger frame cost (28 → 61 ms at 960×540)
+  and added ~0.95 s to cold compilation. Remove the glass-specific template
+  argument, material flag and segment loop so glass and opaque scenes share
+  one Direct kernel instance. The Ray Traced camera-motion preview uses
+  the same opaque first-hit shading; progressive Ray Traced rendering keeps
+  its existing refraction and transparency. Regression tests cover both
+  tiers and material changes without another Direct compilation. The paired
+  Metal benchmark now measures **61.64 → 26.97 ms** at 960×540 (56% less
+  frame time); see [Direct glass performance](DIRECT_GLASS_PERFORMANCE.md).
+
 - **New `TransitionSection` and example `Advanced/example_coral_vent.py`: a
   round coral core becomes a rectangular one.** A vent adapter: one channel
   buds into 64 filling a circle, the 64 glide to an 8 x 8 rectangular grid
