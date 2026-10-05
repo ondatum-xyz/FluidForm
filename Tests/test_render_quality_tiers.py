@@ -6,7 +6,7 @@ The dial has two tiers, identical to render_mode:
 
   0 = Direct — render_raytrace_motion: unshadowed direct lighting from the
       scene's lights + weak (0.15) ambient IBL; glass stays
-      reflection/refraction-driven. This is the same kernel used for the RT
+      opaque and environment-driven. This is the same kernel used for the RT
       camera-movement preview, so tier 0 looks identical whether the camera
       is moving or still. render_mode stays 0 (raster, no compile delay).
   1 = Ray Traced   — full progressive multi-bounce path tracer.

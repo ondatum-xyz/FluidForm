@@ -7,6 +7,8 @@ Goals
 -----
 - Measure cold-start (no Taichi offline cache) kernel compile times.
 - Measure warm-start (cache present) kernel compile times.
+- Compare fresh-process Direct cold compiles with opaque and glass materials;
+  require one kernel instance across alpha changes.
 - Validate that pixel output does not regress vs a stored baseline.
 - Fail loudly if any kernel exceeds its time budget.
 
@@ -94,9 +96,7 @@ def _taichi_cache_dir() -> Path:
     """
     env_value = os.environ.get("TAICHI_OFFLINE_CACHE_FILE_PATH", "")
     if env_value:
-        base = Path(env_value)
-        if base.exists():
-            return base
+        return Path(env_value)
 
     # Ask Taichi where it actually caches rather than guessing per-platform.
     # The hardcoded darwin guess (~/Library/Caches/taichi) was wrong for
@@ -376,6 +376,78 @@ def check_pixel_regression(scene, write_baseline: bool = False) -> Result:
     mae = np.mean(np.abs(pixels.astype(float) - baseline.astype(float))) / 255.0
     ok  = mae < PIXEL_MAE_THRESHOLD
     return Result(name, ok, f"MAE={mae:.6f} (threshold {PIXEL_MAE_THRESHOLD:.6f})")
+
+
+def _direct_compile_probe(glass: bool) -> dict:
+    """Fresh-process cold Direct compile, then change alpha without recompiling."""
+    import taichi as ti
+    from Tests._compile_reference import timed_against_reference
+
+    ti.init(arch=ti.gpu, offline_cache=False)
+    scene = _build_minimal_scene()
+    for obj in scene.objects:
+        obj.material.alpha = 0.2 if glass else 1.0
+    scene.sync_materials()
+    scene._build_bvh()
+    scene.sync_uniforms()
+    cam = scene.camera
+
+    def render():
+        scene.render_raytrace_motion(cam.pos, cam.target, 1)
+        ti.sync()
+
+    cold_s, reference_s = timed_against_reference(render)
+    primal = scene.render_raytrace_motion._primal
+    kernels = set(primal.compiled_kernels)
+    for obj in scene.objects:
+        obj.material.alpha = 1.0 if glass else 0.2
+    scene.sync_materials()
+    t0 = time.perf_counter()
+    render()
+    transition_s = time.perf_counter() - t0
+    return dict(cold_s=cold_s, reference_s=reference_s,
+                normalized=cold_s / reference_s, transition_s=transition_s,
+                single_instance=len(kernels) == 1 and set(primal.compiled_kernels) == kernels)
+
+
+def check_direct_glass_compile() -> Result:
+    """Glass must not add a Direct kernel instance or a cold compile penalty.
+
+    Isolated processes disable the offline cache, so neither case inherits
+    compiled kernels from the main suite. Normalize to the existing synthetic
+    reference to reduce sensitivity to background CPU load.
+    """
+    import json
+    import subprocess
+
+    name = "direct_glass_compile"
+    try:
+        measurements = {}
+        for material in ("opaque", "glass"):
+            process = subprocess.run(
+                [sys.executable, str(Path(__file__).resolve()),
+                 "--direct-compile-probe", material],
+                cwd=REPO_ROOT, capture_output=True, text=True, timeout=120)
+            if process.returncode:
+                return Result(name, False, process.stderr[-2000:] or process.stdout[-2000:])
+            record = next(line[len("DIRECT_COMPILE "):] for line in process.stdout.splitlines()
+                          if line.startswith("DIRECT_COMPILE "))
+            measurements[material] = json.loads(record)
+        opaque, glass = measurements["opaque"], measurements["glass"]
+        ratio = glass["normalized"] / opaque["normalized"]
+        # No feature specialization is allowed. Timing is a secondary guard;
+        # modest headroom absorbs noise even after reference normalization.
+        ok = (opaque["single_instance"] and glass["single_instance"]
+              and max(opaque["cold_s"], glass["cold_s"]) < BUDGET_COLD_S
+              and max(opaque["transition_s"], glass["transition_s"]) < BUDGET_WARM_S
+              and ratio < 1.5)
+        detail = (f'cold opaque {opaque["cold_s"]:.2f}s, glass {glass["cold_s"]:.2f}s; '
+                  f'{ratio:.2f}x normalized (budget <1.5x); '
+                  f'one instance: {opaque["single_instance"] and glass["single_instance"]}; '
+                  f'alpha transition {opaque["transition_s"]:.3f}/{glass["transition_s"]:.3f}s')
+        return Result(name, ok, detail)
+    except Exception as exc:
+        return Result(name, False, f"Exception: {exc}")
 
 
 def test_static_unroll_count() -> Result:
@@ -661,6 +733,11 @@ def run_all(args: argparse.Namespace) -> bool:
         _print_header("Skipping runtime tests (--correctness-only)")
         return all_passed
 
+    # Retain the requested directory before clear_taichi_cache removes it.
+    # Pass it explicitly: TAICHI_OFFLINE_CACHE_FILE_PATH is our CLI override,
+    # not a Taichi configuration variable.
+    cache_dir = _taichi_cache_dir()
+
     # ── Cold-start timing ─────────────────────────────────────────────────────
     if not args.warm_only:
         _print_header("Cold compile (cache cleared)")
@@ -670,7 +747,7 @@ def run_all(args: argparse.Namespace) -> bool:
     t_start = time.perf_counter()
 
     import taichi as ti
-    ti.init(arch=ti.gpu, offline_cache=True)
+    ti.init(arch=ti.gpu, offline_cache=True, offline_cache_file_path=str(cache_dir))
 
     scene   = _build_minimal_scene()
     times   = _time_precompile(scene)
@@ -691,6 +768,14 @@ def run_all(args: argparse.Namespace) -> bool:
 
     _print_header("Cold compile results")
     for r in cold_tests:
+        _print_result(r)
+        results.append(r)
+        if not r.passed:
+            all_passed = False
+
+    if not args.warm_only:
+        _print_header("Direct cold compile: opaque vs glass (isolated processes)")
+        r = check_direct_glass_compile()
         _print_result(r)
         results.append(r)
         if not r.passed:
@@ -751,7 +836,14 @@ def main() -> None:
                         help="Run static analysis and pixel regression only; skip timing gates")
     parser.add_argument("--skip-heavy", action="store_true",
                         help="Skip the heavy-scene compile-scaling test")
+    parser.add_argument("--direct-compile-probe", choices=("opaque", "glass"),
+                        help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.direct_compile_probe:
+        import json
+        print("DIRECT_COMPILE " + json.dumps(
+            _direct_compile_probe(args.direct_compile_probe == "glass")))
+        return
 
     passed = run_all(args)
     sys.exit(0 if passed else 1)

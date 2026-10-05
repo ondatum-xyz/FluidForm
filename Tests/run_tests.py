@@ -430,7 +430,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue101_glass_see_through",
         "file":    "test_issue101_glass_see_through.py",
-        "desc":    "Issue #101: Direct tier traces through glass (red box seen through a glass slab), _motion_glass follows materials, glass/no-glass kernel instances agree without glass",
+        "desc":    "Direct glass is opaque; Ray Traced sees the red box through a glass slab; one Direct kernel instance across material changes",
         "timeout": 300,
     },
     {
