@@ -127,6 +127,36 @@ class GeometryObject:
         """
         return None
 
+    def _sdf_bounds_pose(self):
+        return tuple(tuple(float(v) for v in getattr(self, name))
+                     if hasattr(self, name) else None
+                     for name in ("center", "orientation"))
+
+    def set_sdf_bounds(self, minimum, maximum):
+        """Declare conservative WORLD-space bounds for the current SDF.
+
+        The caller must bound the entire non-positive region, including all
+        Boolean operands and smooth-blend growth. This explicit declaration
+        allows ray/tile culling of otherwise untrusted closure-wrapped fields.
+        It is not inferred from grid bounds. Changing the SDF or placement
+        invalidates the declaration; changes to captured dimensions/field data
+        require the caller to recertify it and sync the scene.
+        """
+        lo, hi = tuple(map(float, minimum)), tuple(map(float, maximum))
+        if len(lo) != 3 or len(hi) != 3 or not all(math.isfinite(v) for v in lo + hi):
+            raise ValueError("SDF bounds must contain three finite coordinates")
+        if any(a >= b for a, b in zip(lo, hi)):
+            raise ValueError("SDF bounds must have positive extent")
+        self._sdf_bounds = (self.SDF, lo, hi, self._sdf_bounds_pose())
+        return self
+
+    def sdf_bounds_hint(self):
+        """Current declared world bounds, or None after SDF/placement edits."""
+        certificate = getattr(self, "_sdf_bounds", None)
+        if certificate is None or certificate[0] != self.SDF or certificate[3] != self._sdf_bounds_pose():
+            return None
+        return certificate[1], certificate[2]
+
     @property
     def display_name(self) -> str:
         """Human-readable identity for picking/HUD/panel display: the
