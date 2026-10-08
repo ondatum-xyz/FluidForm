@@ -396,12 +396,15 @@ BVHNodeStruct = ti.types.struct(
     # Bit 0 (BVH_FLAG_UNBOUNDED): the box is NOT a guaranteed bound on the
     # surface of everything below this node (a TPMS lattice or other
     # aabb_hint()==None object on its fallback box, a FluidSystem, ...).
-    # scene_sdf_ray_bvh must never ray-cull such a node — it falls back to
-    # the point-distance cull scene_sdf_with_id_bvh has always used.
+    # Both ray and point-distance pruning are disabled for such nodes.
+    # Bit 1 (BVH_FLAG_POINT_UNSAFE): a finite zero-set enclosure does not
+    # prove that box distance is a lower bound on positive field values.
+    # Ray/tile pruning remains valid, but exact point queries must evaluate.
     flags=ti.i32
 )
 
 BVH_FLAG_UNBOUNDED = 1
+BVH_FLAG_POINT_UNSAFE = 2
 
 # Activation tolerance for scene_sdf_ray_bvh: a box is treated as "ray is
 # inside it" from RAY_BVH_TOL before its entry to RAY_BVH_TOL past its exit.
@@ -3450,6 +3453,9 @@ class Scene:
                 'id': i,
                 'cost': cost_w,
                 'unbounded': bool(unbounded),
+                # Explicit bounds certify the zero set only. A scaled field
+                # can be smaller than box distance outside this enclosure.
+                'point_unsafe': self._object_point_bound_unsafe(obj),
             })
 
         # Clear and rebuild
@@ -3479,7 +3485,8 @@ class Scene:
                 b_left_arr[i]   = node['left']
                 b_right_arr[i]  = node['right']
                 b_obj_id_arr[i] = node['id']
-                b_flags_arr[i]  = BVH_FLAG_UNBOUNDED if node['unbounded'] else 0
+                b_flags_arr[i]  = ((BVH_FLAG_UNBOUNDED if node['unbounded'] else 0)
+                                   | (BVH_FLAG_POINT_UNSAFE if node.get('point_unsafe', False) else 0))
             self._upload_bvh_nodes(nb, b_min_arr, b_max_arr, b_left_arr, b_right_arr,
                                    b_obj_id_arr, b_flags_arr)
 
@@ -3501,6 +3508,20 @@ class Scene:
         self._bvh_topology_dirty = False
 
         self._build_cell_lists()
+
+    def _object_point_bound_unsafe(self, obj):
+        """A declared zero-set enclosure supplies no exterior field bound.
+
+        Keep this separate from surface boundedness so declared closures still
+        participate in ray/tile rejection. Any current CSG certificate operand
+        disables point pruning for the whole leaf; no norm-bound contract is
+        inferred from native placement or the shape of its grid box.
+        """
+        if obj.sdf_bounds_hint() is not None:
+            return True
+        aux = getattr(obj, 'csg_other', None)
+        return (getattr(obj, 'csg_type', 0) != 0 and aux is not None
+                and self._object_point_bound_unsafe(aux))
 
     def _object_leaf_aabb(self, obj):
         """World-space (min, max, unbounded) for one non-fluid object,
@@ -3538,6 +3559,12 @@ class Scene:
         point-distance BVH cull has always used; scene_sdf_ray_bvh just
         refuses to ray-cull through it.
         """
+        # Explicit world bounds are tied to the current SDF and placement.
+        # Ordinary grid boxes alone still do not certify arbitrary closures.
+        declared = obj.sdf_bounds_hint()
+        if declared is not None:
+            return np.asarray(declared[0], dtype=np.float64), np.asarray(declared[1], dtype=np.float64), False
+
         # Closure operators reassign the instance's SDF (see _is_grid_backed);
         # CSG does too but is tracked separately via csg_type.
         wrapped = ('SDF' in vars(obj)) and getattr(obj, 'csg_type', 0) == 0
@@ -3769,7 +3796,8 @@ class Scene:
         if n == 1:
             # Create Leaf
             node = {'min': b_min, 'max': b_max, 'left': -1, 'right': -1, 'id': items[0]['id'],
-                    'unbounded': items[0].get('unbounded', True)}
+                    'unbounded': items[0].get('unbounded', True),
+                    'point_unsafe': items[0].get('point_unsafe', False)}
             self.temp_nodes.append(node)
             return len(self.temp_nodes) - 1
 
@@ -3858,7 +3886,8 @@ class Scene:
 
         # Create Internal Node
         self.temp_nodes[curr_idx] = {'min': b_min, 'max': b_max, 'left': left_child, 'right': right_child, 'id': -1,
-                                     'unbounded': any(it.get('unbounded', True) for it in items)}
+                                     'unbounded': any(it.get('unbounded', True) for it in items),
+                                     'point_unsafe': any(it.get('point_unsafe', False) for it in items)}
         return curr_idx
 
     def _can_refit(self):
@@ -5203,7 +5232,7 @@ class Scene:
         return mat
 
     @ti.func
-    def scene_sdf_with_id(self, p, show_refs: ti.i32, d_total: ti.f32):
+    def scene_sdf_with_id(self, p, show_refs: ti.i32, d_total: ti.f32, forced_obj: ti.i32 = -1):
         """Linear scan using runtime obj_buffer dispatch — no ti.static unrolling.
 
         `ti.loop_config(serialize=True)` is required here: Taichi auto-
@@ -5222,9 +5251,12 @@ class Scene:
         """
         min_dist  = 1e10
         target_id = -1
+        begin, end = 0, self.num_objects[None]
+        if forced_obj >= 0:
+            begin, end = forced_obj, forced_obj + 1
         ti.loop_config(serialize=True)
-        for i in range(self.num_objects[None]):
-            if show_refs or self.obj_buffer[i].is_ref == 0:
+        for i in range(begin, end):
+            if forced_obj >= 0 or show_refs or self.obj_buffer[i].is_ref == 0:
                 d = self.evaluate_single_sdf(i, p, d_total)
                 if d < min_dist:
                     min_dist  = d
@@ -5459,8 +5491,10 @@ class Scene:
                 # object could report an arbitrarily more negative distance still.
                 # Only the d_box > 0 (p strictly outside the box) case is a valid
                 # lower bound to cull against; d_box == 0 must always be visited.
+                # Unbounded fields and enclosure-only certificates cannot
+                # justify this exact-field lower-bound comparison.
                 d_box = self.point_to_aabb_distance(p, node.min, node.max)
-                if d_box > 0.0 and d_box >= min_dist:
+                if (node.flags & (BVH_FLAG_UNBOUNDED | BVH_FLAG_POINT_UNSAFE)) == 0 and d_box > 0.0 and d_box >= min_dist:
                     continue
 
                 if node.obj_id != -1:
@@ -5519,7 +5553,7 @@ class Scene:
     def scene_sdf_ray_bvh(self, p: ti.math.vec3, ro: ti.math.vec3, inv_rd: ti.math.vec3,
                           t: ti.f32, show_refs: ti.i32, d_total: ti.f32,
                           tile_i: ti.i32, tile_j: ti.i32, ray_list, ray_cnt: ti.i32,
-                          with_ray_list: ti.template()):
+                          with_ray_list: ti.template(), forced_obj: ti.i32 = -1):
         """Ray-aware scene query for sphere tracing: scene_sdf_with_id_bvh,
         but told which ray p = ro + t·rd lies on.
 
@@ -5570,12 +5604,12 @@ class Scene:
         if ti.static(self.num_bvh_nodes == 0):
             # Same compile-time fallback as scene_sdf_with_id_bvh (issue #82
             # B1) — no BVH means no boxes to cull the ray against.
-            min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total)
+            min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total, forced_obj)
         else:
             tol = RAY_BVH_TOL
             use_list = 0
             cnt = 0
-            if tile_i >= 0:
+            if forced_obj < 0 and tile_i >= 0:
                 cnt = self.tile_count[tile_i, tile_j]
                 if cnt >= 0:  # -1 = tile overflowed its list → BVH walk
                     use_list = 1
@@ -5590,7 +5624,14 @@ class Scene:
 
             while True:
                 node_idx = -1
-                if use_list != 0:
+                if forced_obj >= 0:
+                    # Normal taps need this exact object even just outside its
+                    # box or when a reference/tile/ray test would exclude it.
+                    if s >= 1:
+                        break
+                    node_idx = 0
+                    s += 1
+                elif use_list != 0:
                     if s >= cnt:
                         break
                     if ti.static(with_ray_list):
@@ -5611,15 +5652,19 @@ class Scene:
                     continue
 
                 node = self.bvh_nodes[node_idx]
+                oid = node.obj_id
+                if forced_obj >= 0:
+                    oid = forced_obj
 
-                # Point-distance cull, unchanged from scene_sdf_with_id_bvh
-                # (including the issue #71 sign guard).
+                # Exact point-distance pruning requires an exterior field
+                # lower bound, stronger than an enclosure of the zero set.
+                # Declared bounds retain ray/tile rejection below.
                 d_box = self.point_to_aabb_distance(p, node.min, node.max)
-                if d_box > 0.0 and d_box >= min_dist:
+                if forced_obj < 0 and (node.flags & (BVH_FLAG_UNBOUNDED | BVH_FLAG_POINT_UNSAFE)) == 0 and d_box > 0.0 and d_box >= min_dist:
                     continue
 
                 descend = 1
-                if (node.flags & BVH_FLAG_UNBOUNDED) == 0:
+                if forced_obj < 0 and (node.flags & BVH_FLAG_UNBOUNDED) == 0:
                     te, tx = self._ray_box(ro, inv_rd, node.min, node.max)
                     if te > tx or tx < t - tol:
                         descend = 0
@@ -5628,13 +5673,13 @@ class Scene:
                         descend = 0
 
                 if descend == 1:
-                    if node.obj_id != -1:
-                        obj = self.obj_buffer[node.obj_id]
-                        if show_refs or obj.is_ref == 0:
+                    if oid != -1:
+                        obj = self.obj_buffer[oid]
+                        if forced_obj >= 0 or show_refs or obj.is_ref == 0:
                             d = self._eval_obj_sdf(obj, p, d_total)
                             if d < min_dist:
                                 min_dist = d
-                                target_id = node.obj_id
+                                target_id = oid
                     else:
                         d_l = 1e10
                         if node.left != -1:
@@ -5809,20 +5854,56 @@ class Scene:
         return (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
 
     @ti.func
+    def _scene_trace_interval(self, ro, rd, scene_mn, scene_mx):
+        """Safe scene entry for geometry rays; overlay bounds remain finite.
+
+        An unbounded BVH root can contain a closure whose surface escaped
+        its grid box, including after a bounds certificate was invalidated.
+        Such a box cannot advance or reject the ray. Keep the marchers'
+        existing 5000-unit travel limit and start at the ray origin instead.
+        """
+        t_enter, t_exit = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
+        if ti.static(self.num_bvh_nodes > 0):
+            root = self.root_idx[None]
+            if root >= 0:
+                if (self.bvh_nodes[root].flags & BVH_FLAG_UNBOUNDED) != 0:
+                    t_enter, t_exit = 0.0, 5000.0
+        return t_enter, t_exit
+
+    @ti.func
     def _trace_primary_hit(self, ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
                            tile_i, tile_j):
+        """Compatibility entry point for first-hit queries without normals."""
+        hit, depth, d_hit, normal = self._trace_primary_surface(
+            ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
+            tile_i, tile_j, False)
+        return hit, depth, d_hit
+
+    @ti.func
+    def _trace_primary_surface(self, ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
+                               tile_i, tile_j, compute_normal: ti.template()):
         """128-step sphere trace from the scene AABB entry to the first surface.
 
-        Returns (hit_id, d_total, d_hit); hit_id == -1 means the ray escaped
+        Returns (hit_id, d_total, d_hit, normal); hit_id == -1 means the ray escaped
         to the background. Used by the cheap motion-preview kernel, which
         wants only a primary hit/miss and doesn't need
         the full bounce/shading logic of render_raytrace_sample.
         """
-        t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
+        t_enter, _ = self._scene_trace_interval(ro, rd, scene_mn, scene_mx)
         d_total = ti.max(t_enter, 0.005)
         inv_rd  = self._ray_inv_dir(rd)
         no_list, no_cnt = self._no_ray_list()
 
+        # Marching, refinement, grid-id resolution and the three existing
+        # forward normal taps share ONE textual scene evaluator. Taichi
+        # otherwise inlines the complete user SDF tree again for normals.
+        # Selected-object taps bypass culling and use analytic slicing while
+        # retaining the original center distance, including grid-only hits.
+        normal = ti.Vector([0.0, 0.0, 0.0])
+        normal_axis = -1
+        normal_trips = 0
+        if ti.static(compute_normal):
+            normal_trips = 3
         hit_id      = -1
         last_obj_id = -1
         d_hit       = 0.0
@@ -5860,8 +5941,8 @@ class Scene:
         prev_d      = 0.0
         prev_t      = d_total
         pix_tol     = 1.0 / (3.0 * self.res[1])  # half a pixel's angle (_primary_ray_dir's 1.5 FOV)
-        for step in range(128 + REFINE_TRIPS + 1):
-            if resolving == 0 and refining == 0 and n_march == 128:
+        for step in range(128 + REFINE_TRIPS + 1 + normal_trips):
+            if normal_axis < 0 and resolving == 0 and refining == 0 and n_march == 128:
                 # Out of steps: take the next sample as the hit if the last
                 # one was within half a pixel of a surface; else a miss.
                 if prev_d > 0.0 and prev_d < prev_t * pix_tol:
@@ -5869,6 +5950,13 @@ class Scene:
                 else:
                     break
             p_t = ro + rd * d_total
+            forced_obj = -1
+            if ti.static(compute_normal):
+                if normal_axis >= 0:
+                    offset = ti.Vector([0.0, 0.0, 0.0])
+                    offset[normal_axis] = 0.0005
+                    p_t += offset
+                    forced_obj = hit_id
             d = 1e10
             # Issue #82 pattern, applied to the grid path: `use_grid` is a
             # runtime field read, so Taichi builds `sample_sdf_grid` — a 256³
@@ -5888,25 +5976,37 @@ class Scene:
             # remove. Same trap, one line away.
             run_analytic = 1
             if ti.static(self._sdf_cache_pref):
-                if use_grid == 1 and resolving == 0:
+                if use_grid == 1 and resolving == 0 and forced_obj < 0:
                     d = self.sample_sdf_grid(p_t)
                 run_analytic = 0
-                if has_analytic == 1 or use_grid == 0 or resolving == 1:
+                if has_analytic == 1 or use_grid == 0 or resolving == 1 or forced_obj >= 0:
                     run_analytic = 1
             if run_analytic == 1:
                 # Ray-aware query: skips BVH boxes this ray never enters.
                 # On the resolve trip p_t sits on the hit surface, so the hit
                 # object's box contains it and the id comes back as before.
                 d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, 0.0, tile_i, tile_j,
-                                                    no_list, no_cnt, False)
+                                                    no_list, no_cnt, False, forced_obj)
                 if resolving == 1:
                     hit_id = obj_a
                 elif d_a < d:
                     d = d_a
                     last_obj_id = obj_a
             if resolving == 1:
+                if ti.static(compute_normal):
+                    if hit_id >= 0:
+                        resolving = 0
+                        normal_axis = 0
+                        continue
                 break
             d = self.apply_slicing(d, p_t)
+            if ti.static(compute_normal):
+                if normal_axis >= 0:
+                    normal[normal_axis] = d - d_hit
+                    normal_axis += 1
+                    if normal_axis == 3:
+                        break
+                    continue
             if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
                 hit_id = last_obj_id
                 d_hit  = d
@@ -5914,6 +6014,9 @@ class Scene:
                     # Grid-only hit — resolve the id from the same p_t on the
                     # next trip instead of calling the SDF a second time here.
                     resolving = 1
+                    continue
+                if ti.static(compute_normal):
+                    normal_axis = 0
                     continue
                 break
             if refining > 0 or prev_d * d < 0.0:
@@ -5932,7 +6035,10 @@ class Scene:
             n_march += 1
             if d_total > 5000.0:
                 break
-        return hit_id, d_total, d_hit
+        if ti.static(compute_normal):
+            if normal_axis == 3:
+                normal = normal.normalized()
+        return hit_id, d_total, d_hit, normal
 
     @ti.func
     def get_scene_bounds(self, has_bv, bv_center, bv_bounds):
@@ -6055,7 +6161,7 @@ class Scene:
                 elif quality == 2:
                     max_steps = 200
 
-                t_enter, t_exit = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
+                t_enter, t_exit = self._scene_trace_interval(ro, rd, scene_mn, scene_mx)
 
                 d_total = ti.max(0.0, t_enter)
                 d_scene = 0.0  # depth traveled since entering the scene AABB
@@ -6741,7 +6847,7 @@ class Scene:
                 # Primary rays start at the scene AABB boundary (matching render_visibility)
                 # so step budget isn't wasted traversing empty space before the scene.
                 # Secondary rays start slightly offset from the hit surface.
-                t_enter, _ = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
+                t_enter, _ = self._scene_trace_interval(ro, rd, scene_mn, scene_mx)
                 d_total = ti.max(t_enter, 0.005)
                 inv_rd  = self._ray_inv_dir(rd)
                 # Only the camera ray (bounce 0) lies inside its pixel's tile
@@ -7162,14 +7268,14 @@ class Scene:
             rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
 
             color = ti.Vector([0.0, 0.0, 0.0])
-            primary_hit, primary_t, d_hit = self._trace_primary_hit(
+            primary_hit, primary_t, d_hit, primary_normal = self._trace_primary_surface(
                 ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-                i // TILE_SIZE, j // TILE_SIZE)
+                i // TILE_SIZE, j // TILE_SIZE, True)
             if primary_hit == -1:
                 color += self.get_background(ro, rd, bg_color)
             else:
                 p   = ro + rd * primary_t
-                n   = self.get_normal_forward_diff(p, primary_hit, d_hit)
+                n   = primary_normal
                 mat = self.get_object_material(primary_hit, p)
 
                 view_dir = (-rd).normalized()
