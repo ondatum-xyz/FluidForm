@@ -69,6 +69,16 @@ exactly, whatever the field does, so the two fluids can never mix:
   port works as a manifold. The ports' bores are joined to the core with
   smooth fillets, sized from the port radius, so they merge into it without
   a seam.
+* skin — within `skin_band` of the core's surface the gyroid fades to wall,
+  a thin skin against the housing.
+
+No closed cells. Clipping a blended, biased gyroid to the core can leave a
+pocket of one fluid with no way to its port: it would trap unfused powder
+and be dead volume to the flow. The skin fills the slivers at the surface.
+For the rest, the builder scans the field at 0.2 mm when it builds the part,
+finds every pocket of either fluid that can't reach its own port, and plugs
+each one with wall (`_seal_closed_cells`, about a second; needs scipy).
+The tests' H15 checks the printed solid for sealed pockets independently.
 
 The core, wall and housing are small `direct_sdf` primitives defined here.
 They are evaluated analytically (no baked grid) and don't need the scene's
@@ -77,16 +87,19 @@ one-boolean-op-per-object CSG slot at all.
 Run:
     python Examples/Advanced/example_heat_exchanger.py
 
-Startup: about 6 s on a cold kernel cache, about 1 s once cached; Ray
-Trace mode compiles separately on first toggle.
+Startup: about 8 s on a cold kernel cache, about 2.4 s once cached (each
+start rescans the core for closed cells); Ray Trace mode compiles
+separately on first toggle.
 
 `main.py` at the repo root is a shim that re-exports this module, so
 `import main` / `from main import build_heat_exchanger_scene` keep working.
 """
 
+import importlib.util
 import math
 from dataclasses import dataclass
 
+import numpy as np
 import taichi as ti
 
 # NOT called at import time: this module is also imported by
@@ -195,6 +208,7 @@ class _Spec:
     period: float       # fine gyroid period (bulk of the core)
     level: float        # wall half-thickness, in gyroid level-set units
     edge_round: float   # fluid channel edge rounding at the core surface (mm)
+    skin_band: float    # the gyroid fades to wall over this depth inside the core's surface (mm)
     cutaway: bool
 
     @property
@@ -204,7 +218,7 @@ class _Spec:
 
 
 def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
-          cell_size, wall_level, housing_wall, edge_round, cutaway,
+          cell_size, wall_level, housing_wall, edge_round, skin_band, cutaway,
           bolt_hole_d, bolt_pitch, flange_thickness, self_supporting_deg) -> _Spec:
     half_len = length / 2.0
     plenum_r = diameter / 2.0
@@ -338,6 +352,7 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
         period=cell_size,
         level=wall_level,
         edge_round=edge_round,
+        skin_band=skin_band,
         cutaway=cutaway,
     )
 
@@ -433,6 +448,124 @@ def _chamfered_nut(u: ti.f32, v: ti.f32, axial: ti.f32, apothem: ti.f32, half_le
 
 
 @ti.data_oriented
+class _Seal:
+    """Plugs that fill the core's closed cells with wall.
+
+    The core's two fluids are thresholds of one blended, biased gyroid
+    field, clipped to the core. That can leave a pocket of one fluid with
+    no way to its own port: a sealed cell, which would trap unfused powder
+    and be dead volume to the flow. Which pockets appear depends on every
+    dimension, so they're found at build time (`_seal_closed_cells`) and
+    each is plugged: inside a sphere round it, that fluid's side of the
+    field is capped at the wall level, easing off over `band` outside it.
+    The other fluid is untouched.
+
+    The plugs are runtime data (a small Taichi field), shared by the four
+    parts, so the scan can re-check the sealed field without recompiling.
+    """
+
+    MAX = 32
+
+    def __init__(self, level: float, band: float = 2.0):
+        self.level, self.band = level, band
+        self.sphere = ti.Vector.field(4, ti.f32, shape=self.MAX)   # centre (local), radius
+        self.sign = ti.field(ti.f32, shape=self.MAX)               # +1 a cold pocket, -1 a hot one
+        self.count = ti.field(ti.i32, shape=())
+        self.plugs: list[tuple[float, float, float, float, float]] = []
+
+    def set(self, plugs):
+        if len(plugs) > self.MAX:
+            raise RuntimeError(f"{len(plugs)} sealed cells to plug; at most {self.MAX}")
+        self.plugs = list(plugs)
+        sph = np.zeros((self.MAX, 4), np.float32)
+        sgn = np.zeros(self.MAX, np.float32)
+        for i, (x, y, z, r, sign) in enumerate(self.plugs):
+            sph[i], sgn[i] = (x, y, z, r), sign
+        self.sphere.from_numpy(sph)
+        self.sign.from_numpy(sgn)
+        self.count[None] = len(self.plugs)
+
+    def lipschitz(self, bias: float) -> float:
+        return 1.5 * bias / self.band
+
+    @ti.func
+    def apply(self, q: ti.math.vec3, val: ti.f32) -> ti.f32:
+        bias = 1.6 + self.level
+        for i in range(self.count[None]):
+            c = self.sphere[i]
+            d = (q - ti.Vector([c.x, c.y, c.z])).norm() - c.w
+            # sign +1: min(val, cap); sign -1: max(val, -cap). Branch-free,
+            # since this is inlined wherever the field is.
+            sg = self.sign[i]
+            val = sg * ti.min(sg * val, self.level + bias * _smoothstep(0.0, self.band, d))
+        return val
+
+
+@ti.kernel
+def _scan_core(part: ti.template(), nx: int, ny: int, nz: int, x0: float, y0: float, z0: float,
+               h: float, out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
+    """Classify voxel centres (local frame) of the core's space: bit 1 hot,
+    bit 2 cold, bit 4 inside a port's pinned ownership zone (which the
+    port opens into). 0 is wall, housing or outside the core. The wall and
+    housing are grown by 0.05 mm, as in the tests' closed-cell check, so
+    space can't slip through a thin stretch of wall between voxels."""
+    grow = 0.05
+    for i, j, k in ti.ndrange(nx, ny, nz):
+        q = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h])
+        env = part._envelope(q)
+        code = ti.u8(0)
+        if env < -0.02 - grow:   # the wall stops 0.02 short of the housing
+            v = part._field(q, env)
+            if (ti.abs(v) - part.level) * part.inv_lipschitz < grow:
+                code = ti.u8(0)
+            elif v < 0.0:
+                code = ti.u8(1)
+                d_hot = (ti.Vector([ti.abs(q.x), q.y, q.z]) - ti.Vector([part.half_len, 0.0, 0.0])).norm()
+                if d_hot < part.hot_own_in:
+                    code |= ti.u8(4)
+            else:
+                code = ti.u8(2)
+                if part._cold_zone(q) <= 0.0:
+                    code |= ti.u8(4)
+        out[i, j, k] = code
+
+
+def _seal_closed_cells(part: "HeatExchangerPart", seal: _Seal, h: float = 0.2, rounds: int = 3):
+    """Find the core's sealed cells and plug them (see _Seal). A pocket of
+    one fluid is sealed if no path through that fluid reaches its port's
+    ownership zone. Re-scans after plugging, in case a plug cut a pocket
+    off a neighbour. Returns the plugs, as (x, y, z, radius, sign)."""
+    from scipy import ndimage
+    lo = np.array([-(part.half_len + 1.0), -(part.reach + 1.0), -(part.reach + 1.0)])
+    n = np.ceil(-2.0 * lo / h).astype(int)
+    grid = np.zeros(n, np.uint8)
+    plugs = []
+    for _ in range(rounds):
+        _scan_core(part, int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, grid)
+        # One labelling for both fluids: grown apart by the wall, hot and
+        # cold voxels never touch, so every region is one fluid.
+        fluid = grid & 3
+        lab, count = ndimage.label(fluid, structure=np.ones((3, 3, 3)))
+        reached = np.zeros(count + 1, bool)
+        reached[np.unique(lab[(grid & 4) != 0])] = True
+        found = []
+        for c, box in enumerate(ndimage.find_objects(lab), start=1):
+            if reached[c] or box is None:
+                continue
+            idx = np.argwhere(lab[box] == c) + [sl.start for sl in box]
+            pts = lo + (idx + 0.5) * h
+            centre = pts.mean(0)
+            r = float(np.linalg.norm(pts - centre, axis=1).max()) + h
+            sign = 1.0 if fluid[tuple(idx[0])] == 2 else -1.0
+            found.append((*map(float, centre), r, sign))
+        if not found:
+            return plugs
+        plugs += found
+        seal.set(plugs)
+    raise RuntimeError(f"closed cells left after {rounds} rounds of sealing")
+
+
+@ti.data_oriented
 class HeatExchangerPart(GeometryObject):
     """One part of the gyroid heat exchanger: hot fluid, cold fluid, wall or
     housing, selected by `part`.
@@ -444,10 +577,14 @@ class HeatExchangerPart(GeometryObject):
 
     direct_sdf = True
 
-    def __init__(self, part: int, spec: _Spec, ref_shell: bool = False, **kwargs):
+    def __init__(self, part: int, spec: _Spec, ref_shell: bool = False,
+                 seal: "_Seal | None" = None, **kwargs):
         super().__init__(**kwargs)
         s = spec
         self.part = part
+        # Plugs that fill sealed pockets of the core with wall (see _Seal).
+        self.seal = seal
+        self.sealed = seal is not None
         self.spec = spec
         # Measurement aid: the housing as a plain round shell on its
         # mounting plate, with no keels, saddle feet or rib. What's left out
@@ -465,6 +602,7 @@ class HeatExchangerPart(GeometryObject):
         self.boss_end, self.cold_pipe_end = s.boss_end, s.cold_pipe_end
         self.level, self.cutaway = s.level, 1 if s.cutaway else 0
         self.edge_round = max(s.edge_round, 1e-3)
+        self.skin_band = float(s.skin_band)
         # Fittings.
         self.hot_boss_r, self.cold_boss_r = s.hot_r + s.fit_wall, s.cold_r + s.fit_wall
         self.hot_nut_apothem, self.hot_nut_half = s.hot_nut_apothem, s.hot_nut_half
@@ -571,7 +709,12 @@ class HeatExchangerPart(GeometryObject):
         lip = (2.0 * self.freq
                + 1.5 * 3.0 / (self.grade_out - self.grade_in)
                + 1.5 * self.bias / self.cold_fade
-               + 1.5 * self.bias / (self.hot_own_out - self.hot_own_in))
+               + 1.5 * self.bias / (self.hot_own_out - self.hot_own_in)
+               + (1.5 * 1.5 / self.skin_band if self.skin_band > 0.0 else 0.0))
+        # A seal plug caps the field (min / max), so it can only raise the
+        # bound to its own slope.
+        if seal is not None:
+            lip = max(lip, seal.lipschitz(self.bias))
         self.inv_lipschitz = 1.0 / lip
 
         # Local-frame AABB for the BVH (re-offset by `center` there). The
@@ -843,16 +986,28 @@ class HeatExchangerPart(GeometryObject):
         return ti.max(_smooth_min(d_ring, d_bore, k), 0.0)
 
     @ti.func
-    def _field(self, q: ti.math.vec3) -> ti.f32:
-        """The partition field: < -level hot, > +level cold, else wall."""
+    def _field(self, q: ti.math.vec3, env: ti.f32) -> ti.f32:
+        """The partition field: < -level hot, > +level cold, else wall.
+        `env` is the distance to the core's surface (negative inside)."""
         d_cold = self._cold_zone(q)
         d_hot = (ti.Vector([ti.abs(q.x), q.y, q.z])
                  - ti.Vector([self.half_len, 0.0, 0.0])).norm()
 
         grade = 1.0 - _smoothstep(self.grade_in, self.grade_out, d_cold)
         val = ti.math.mix(self._gyroid(q, self.freq), self._gyroid(q, 0.5 * self.freq), grade)
+        if ti.static(self.skin_band > 0.0):
+            # A wall skin against the housing: the gyroid fades to zero
+            # (wall) over `skin_band` inside the core's surface. Clipping a
+            # gyroid to the core cuts off slivers of channel whose way into
+            # the labyrinth runs outside the core: sealed pockets that would
+            # trap powder. The skin fills them with wall. The ownership
+            # biases below still pin the ports' mouths and the headers to
+            # their fluids, right up to the surface.
+            val *= _smoothstep(0.0, self.skin_band, -env)
         val += self.bias * (1.0 - _smoothstep(0.0, self.cold_fade, d_cold))
         val -= self.bias * (1.0 - _smoothstep(self.hot_own_in, self.hot_own_out, d_hot))
+        if ti.static(self.sealed):
+            val = self.seal.apply(q, val)
         return val
 
     # --- the part itself -------------------------------------------------
@@ -913,7 +1068,7 @@ class HeatExchangerPart(GeometryObject):
             d = ti.max(ti.max(_smooth_min(d, flange, self.wall), -cavity),
                        self.base_top - self.flange_t - q.y)
         else:
-            v = self._field(q)
+            v = self._field(q, env)
             # Fluids stop a hair short of the housing so their surfaces
             # don't z-fight with its inner wall, and their channel edges are
             # rounded inward there (cosmetic: the glass wall stays flush
@@ -948,6 +1103,8 @@ def build_heat_exchanger_objects(
     wall_level: float = 0.3,
     housing_wall: float = 2.0,
     edge_round: float = 1.2,
+    skin_band: float = 1.5,
+    seal_closed_cells: bool = True,
     bolt_hole_d: float = 5.5,
     bolt_pitch: tuple[float, float] | None = None,
     flange_thickness: float = 5.0,
@@ -979,6 +1136,14 @@ def build_heat_exchanger_objects(
     housing_wall    : housing wall thickness in mm.
     edge_round      : how far (mm) the fluid channels' edges round inward
                       where they meet the core surface. Purely cosmetic.
+    skin_band       : depth (mm) over which the gyroid fades to solid wall
+                      inside the core's surface, against the housing. It
+                      fills the slivers of channel that clipping the
+                      gyroid to the core would otherwise seal off (trapped
+                      powder; see the tests' H15). 0 turns it off.
+    seal_closed_cells: scan the core's field at build time for pockets of
+                      either fluid that can't reach their port, and plug
+                      each with wall (see `_Seal`). Needs scipy.
     bolt_hole_d     : mounting-bolt clearance hole diameter. The default
                       5.5 mm is M5 clearance. Each hole is counterbored
                       (Ø 1.7 x the hole) through a raised boss as tall as
@@ -1001,23 +1166,35 @@ def build_heat_exchanger_objects(
     print bed at Y = 0, with both cold ports pointing up (+Y).
     """
     spec = _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
-                 cell_size, wall_level, housing_wall, edge_round, cutaway,
+                 cell_size, wall_level, housing_wall, edge_round, skin_band, cutaway,
                  bolt_hole_d, bolt_pitch, flange_thickness, self_supporting_deg)
 
-    hot = HeatExchangerPart(_HOT, spec, name="Hot fluid", info={"role": "Hot circuit"})
+    # Seal the core's closed cells: find them by a scan of the field, and
+    # plug each with wall. Needs scipy (to label the scan); without it the
+    # core is left as it is.
+    seal = None
+    if seal_closed_cells:
+        if importlib.util.find_spec("scipy") is None:
+            print("[heat exchanger] scipy not installed: closed cells in the core are left unsealed")
+        else:
+            seal = _Seal(spec.level)
+            seal.set([])
+            _seal_closed_cells(HeatExchangerPart(_WALL, spec, seal=seal), seal)
+
+    hot = HeatExchangerPart(_HOT, spec, seal=seal, name="Hot fluid", info={"role": "Hot circuit"})
     hot.material = _glass(**HOT_GLASS)
-    cold = HeatExchangerPart(_COLD, spec, name="Cold fluid", info={"role": "Cold circuit"})
+    cold = HeatExchangerPart(_COLD, spec, seal=seal, name="Cold fluid", info={"role": "Cold circuit"})
     cold.material = _glass(**COLD_GLASS)
     # The fluids aren't printed: leave them out of the overhang check
     # (Render tab > Printability), which then shows the housing and wall.
     hot.printed = cold.printed = False
-    housing = HeatExchangerPart(_HOUSING, spec, name="Housing", info={"role": "Housing"})
+    housing = HeatExchangerPart(_HOUSING, spec, seal=seal, name="Housing", info={"role": "Housing"})
     housing.material = Material(color=ti.Vector(list(COPPER["color"])), alpha=1.0,
                                 metallic=1.0, roughness=COPPER["roughness"], ior=1.45)
     objects = [hot, cold, housing]
 
     if show_wall:
-        wall = HeatExchangerPart(_WALL, spec, name="Gyroid wall",
+        wall = HeatExchangerPart(_WALL, spec, seal=seal, name="Gyroid wall",
                                  info={"role": "Heat-transfer surface"})
         wall.material = _glass(**WALL_GLASS)
         objects.append(wall)
