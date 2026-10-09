@@ -28,6 +28,9 @@ V7  The flanges: bolt holes are open, the ring is solid between them, and
     corners
 V8  Every part's SDF is positive outside the bounds it reports; a
     filmstrip of the transition builds (a custom envelope in SectionStrip)
+V9  The scene's lengthwise section plane (section_z) runs through a row of
+    channels: at the outlet it crosses all 8 of the row's hot channels
+    (z = 0, between two rows, crosses none)
 
 Run:
     python Tests/run_tests.py coral_vent
@@ -278,6 +281,22 @@ def test_v8_bounds_and_strip():
     _assert(np.isfinite(s), "V8 a filmstrip of the transition builds (custom envelope in SectionStrip)")
 
 
+def _hot_runs(z, y):
+    """Number of separate hot-fluid runs along x on the line (., y, z)."""
+    xs = np.linspace(-SECTION.max_radius, SECTION.max_radius, 4001)
+    hot = _sdf([HOT], np.column_stack([xs, np.full_like(xs, y), np.full_like(xs, z)]))[:, 0] < 0
+    return int(np.count_nonzero(hot[1:] & ~hot[:-1]) + hot[0])
+
+
+def test_v9_section_plane():
+    z = vent.section_z(SECTION)
+    y = vent.LENGTH - vent.FLANGE_T - 2.0
+    n_cut, n_mid = _hot_runs(z, y), _hot_runs(0.0, y)
+    _assert(n_cut == 8, "V9 the section plane crosses all 8 hot channels of a row at the outlet",
+            f"{n_cut} at z = {z:.2f}")
+    _assert(n_mid == 0, "V9 (and z = 0 crosses none: it runs between two rows)", f"{n_mid}")
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("TransitionSection / coral vent tests")
@@ -290,6 +309,7 @@ if __name__ == "__main__":
     test_v6_partition()
     test_v7_flanges()
     test_v8_bounds_and_strip()
+    test_v9_section_plane()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")

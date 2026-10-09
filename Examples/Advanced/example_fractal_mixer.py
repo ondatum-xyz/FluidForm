@@ -38,7 +38,8 @@ bridge a round hole (a 3 mm one).
 Run:
     python Examples/Advanced/example_fractal_mixer.py
 
-Startup: about 15 s on a cold kernel cache, a few seconds once cached.
+Startup: about 6.5 s on a cold kernel cache, about 1 s once cached; about
+23 ms a frame at 1280x720 in Direct mode.
 """
 
 import math
@@ -322,7 +323,7 @@ def build_mixer_scene(*, res=(1280, 720), show_controls=False, headless=False, t
                                size=[span + 10.0, H + 6.0, 2.0 * geo.body_hz + 10.0],
                                shape="box", self_supporting_angle_deg=45.0)
     cx = 0.5 * (geo.body_x0 + geo.body_x1)
-    camera = Camera(pos=(cx + 0.55 * H, 0.35 * H, 1.25 * H), target=(cx, 0.0, 0.0))
+    camera = Camera(pos=(cx + 0.7 * H, 0.45 * H, 1.75 * H), target=(cx, 0.03 * H, 0.0))
     return Scene(name="Fractal Micromixer", res=res, camera=camera, build_volume=build_volume,
                  theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False,
                  headless=headless)
