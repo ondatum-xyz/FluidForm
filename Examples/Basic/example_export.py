@@ -25,8 +25,8 @@ loaded back from the JSON file: what you see is what came back from disk.
 Run:
     python Examples/Basic/example_export.py
 
-Startup: about 15 s on a cold kernel cache, about 5 s once cached (the STL
-and STEP files are written on every run).
+Startup: about 4 s on a cold kernel cache, about 1.3 s once cached (the
+files are written on every run).
 """
 
 import os

@@ -27,6 +27,10 @@ One concept per script, short and fast to start.
 | `Basic/example_lattices.py` | Skeletal and sheet TPMS infills, GyroidShell, a lattice in a sphere, cylindrical and polar Gyroids | 9.3 s / 1.0 s |
 | `Basic/example_noise.py` | `surface_roughen` settings side by side, and on parts (cast block, bar, twisted-then-roughened pillar) | 8.0 s / 1.1 s |
 | `Basic/example_pipes.py` | Four ways to make a tube: `Pipe` (upright and tilted), `Helix`, `Spline` (variable-radius hollow coil, smooth-unioned branch), `PipeNetworkBuilder` | 16 s / 4.5 s |
+| `Basic/example_grid_edits.py` | Grid edits on a baked scene: fillet (joints included), a grid boolean drilling holes, shell; sliced to show the wall | 8.9 s / 1.6 s |
+| `Basic/example_printability.py` | Overhang test part, 45° limit: overhang overlay, `PrintabilityAnalyser` report, orientation search, support pillars | 6.7 s / 6.7 s |
+| `Basic/example_export.py` | STL, exact STEP and JSON export, then the scene reopened from the JSON | 3.9 s / 1.3 s |
+| `Basic/example_slicing.py` | Slice planes: a skinned gyroid ball cut in half; states and the distance-map visual | 4.5 s / 0.8 s |
 | `Basic/example_threads.py` | `Thread` across metric, UNC/UNF, NPT, BSP and AN standards, a CSG-tapped hole with its matching bolt, tilted via `orientation=` | 4.6 s / 0.8 s |
 | `Basic/example_mesh_import.py` | Stanford Bunny STL → 128³ SDF, upright on the plate, STL export (`E`), overhang heat-map (`H`) | 5.0 s / 1.6 s |
 | `Basic/example_references.py` | Gizmos, datum planes clipped to the build chamber, construction lines, a `RefImage` in the scene and the same picture as a window overlay | 10.6 s / 1.1 s |
