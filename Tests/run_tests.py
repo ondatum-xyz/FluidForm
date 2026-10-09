@@ -440,6 +440,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue153_live_loading",
+        "file":    "test_issue153_live_loading.py",
+        "desc":    "Issue #153: loading screen progress is time-based from recorded step timings, finished steps show duration and compiled/cached, frames render without a window, and the SDF cache switched on mid-session compiles inside a live boot sequence",
+        "timeout": 300,
+    },
+    {
         "name":    "issue139_grid_bool_align",
         "file":    "test_issue139_grid_bool_align.py",
         "desc":    "Issue #139: grid booleans sample the other scene's grid by world position (hole/overlap where the other scene puts it); bool_add grows the grid to cover the other scene, resampling an already-edited grid",
