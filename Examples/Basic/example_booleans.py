@@ -20,19 +20,20 @@ Layout (2 rows x 4 columns, back to front):
   Row 2 — Intersection & walls: hard intersection (die) · smooth intersection (lens)
                                 · hollow sphere (subtraction) · shell (thicken)
 
-The two glass spheres in row 2 have the same 0.8 wall made two ways —
-switch to Ray Trace mode to see the cavity through the glass.
+The two glass spheres in row 2 have the same 0.8 wall made two ways:
+switch to Ray Trace mode to see the cavity through the glass (the default
+Direct mode draws glass almost opaque).
 
 Run:
     python Examples/Basic/example_booleans.py
 
-Startup: ~5 s on a cold kernel cache, ~2 s warm (Apple Silicon, Metal).
+Startup: about 4 s on a cold kernel cache, under 1 s once cached.
 """
 
 import taichi as ti
 
 from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.SceneRenderer import Scene, BuildVolume, Camera
 from fluidform.Assets.Library import MaterialsLibrary
 
 mat = MaterialsLibrary()
@@ -97,6 +98,7 @@ renderer = Scene(
     name="Boolean Operations",
     res=(1280, 720),
     build_volume=bv,
+    camera=Camera(pos=(0.0, 50.0, 80.0), target=(0.0, 2.0, 2.0)),
     show_controls=True,
     objects=objects,
 )
