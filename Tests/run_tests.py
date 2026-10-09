@@ -470,6 +470,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_am_showcase",
+        "file":    "test_example_am_showcase.py",
+        "desc":    "AM showcase example: four direct-SDF parts; round bearing seat, skin hollow throughout the cavity, one Gyroid in plate, legs and housing up to the bore's skin, denser near the loads, none outside the cavity, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",
+        "timeout": 300,
+    },
+    {
         "name":    "issue142_radial_engine",
         "file":    "test_issue142_radial_engine.py",
         "desc":    "Issue #142: radial engine example: nine solid cylinders with open gaps, graded lattice / pitched fins / compare split, pipe centrelines clear of the castings in every sector and inside their sector, intake ends in the manifold ring",
