@@ -4,8 +4,9 @@ measure_hx_support.py — how much printing support the heat exchanger's housing
 carries, in mm³.
 
 Support is everything below the core's equator (local y < 0) that isn't the
-housing as a plain round shell with its fittings: the teardrop keels, the
-saddle feet, the rib and the base flange. Both the full housing and the
+housing as a plain round shell with its fittings on its mounting plate: the
+teardrop keels, the saddle feet and the rib. The mounting plate (frame,
+bosses, gussets) is there to bolt the part down, so it isn't counted. Both the full housing and the
 reference shell (HeatExchangerPart(..., ref_shell=True)) are sampled on a
 grid; the support is the difference.
 
