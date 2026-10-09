@@ -25,7 +25,8 @@ looks up at them).
 Run:
     python Examples/Basic/example_printability.py
 
-Startup: about 10 s on a cold kernel cache, about 2 s once cached.
+Startup: about 7 s, cached or not: the 60-direction orientation search
+runs on every start (drop it to start in about 1.5 s once cached).
 """
 
 import math

@@ -38,9 +38,10 @@ python Tests/run_examples_headless.py
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
 6. `Basic/example_noise.py` — surface noise
 7. `Basic/example_pipes.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
-8. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
-9. `Advanced/example_heat_exchanger.py` — the flagship
-10. Everything else in `Advanced/` and `Features/` as interest takes you
+8. `Basic/example_grid_edits.py`, `Basic/example_slicing.py`, `Basic/example_printability.py`, `Basic/example_export.py` — editing, inspecting, checking and exporting a part
+9. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
+10. `Advanced/example_heat_exchanger.py` — the flagship
+11. Everything else in `Advanced/` and `Features/` as interest takes you
 
 ---
 
@@ -89,6 +90,31 @@ tilted with `orientation=`), `Helix`, `Spline` (a variable-radius hollow
 coil, and two Splines smooth-unioned into a branch) and
 `PipeNetworkBuilder` (nodes and edges in, connected pipes out).
 Startup: 16 s / 4.5 s.
+
+### `Basic/example_grid_edits.py`
+**Grid Edits** — bake the scene to a voxel grid of distances and edit it:
+`fillet` rounds every edge of a three-box bracket, joints included, a grid
+boolean (`bool_subtract` with a second scene) drills two holes, and `shell`
+hollows it; a slice shows the wall. Explains why fillet erases anything
+thinner than twice its radius. Startup: 8.9 s / 1.6 s.
+
+### `Basic/example_printability.py`
+**Printability** — the classic overhang test (arms at 60°, 50°, 35° and flat)
+on a build volume with a 45° self-supporting limit: the overhang overlay
+shows the two arms that need support, `PrintabilityAnalyser` reports it,
+searches 60 build directions and counts the support pillars.
+Startup: 6.7 s / 6.7 s (the orientation search runs every start).
+
+### `Basic/example_export.py`
+**Export** — a locating pin written to `exports/` as STL (MarchingCubes),
+exact STEP (`export_step`, plain Box/Sphere/Cylinder) and JSON
+(`save_scene`), then reopened from the JSON with `load_scene`.
+Startup: 3.9 s / 1.3 s.
+
+### `Basic/example_slicing.py`
+**Slice Planes** — a ball with a 1.5 mm skin round a gyroid core, cut in
+half by slice 0; the docstring covers the four states and the distance-map
+visual. Startup: 4.5 s / 0.8 s.
 
 ### `Basic/example_threads.py`
 **Threads** — the `Thread` primitive: one external thread per standard

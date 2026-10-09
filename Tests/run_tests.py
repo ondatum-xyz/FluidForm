@@ -458,6 +458,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "example_basic_new",
+        "file":    "test_example_basic_new.py",
+        "desc":    "New Basic examples: grid edits (shelled base has top and bottom walls, holes open and walled, gusset survives the fillet), printability (overhangs found, a small fraction), export (watertight STL at the analytic volume, three exact STEP solids, JSON reloads)",
+        "timeout": 900,
+    },
+    {
         "name":    "example_pipes",
         "file":    "test_example_pipes.py",
         "desc":    "Basic pipes example: Pipe wall/bore and tilted pipe on the plate, hollow Spline open along its bore and at both ends with a solid wall, branching Spline union and crotch, PipeNetwork pipes per edge and joints only where edges meet, objects build in seconds",

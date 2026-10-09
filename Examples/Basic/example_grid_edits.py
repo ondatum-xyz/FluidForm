@@ -31,7 +31,7 @@ grid is what's drawn and exported (MarchingCubes / export_step mesh it).
 Run:
     python Examples/Basic/example_grid_edits.py
 
-Startup: about 10 s on a cold kernel cache, about 2 s once cached (the
+Startup: about 9 s on a cold kernel cache, about 1.6 s once cached (the
 grid is baked and edited on every run).
 """
 

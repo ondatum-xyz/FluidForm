@@ -11,8 +11,8 @@ a plane (a normal and a position along it) and a state:
 
 and visuals, added together: 1 draws the plane, 2 paints the whole plane
 as a map of the distance field: solid in orange, empty space in blue with
-contour rings (close together = near a surface). Slices only change what's drawn; the objects and exports are
-untouched. The controls panel's Slicing tab does all of this live, so drag
+contour rings (close together = near a surface). Slices only change
+what's drawn; the objects and exports are untouched. The controls panel's Slicing tab does all of this live, so drag
 the position there to sweep the cut through the part.
 
 Here: a printed ball with a 1.5 mm skin round a gyroid core. Slice 0 cuts
@@ -23,7 +23,7 @@ map instead.
 Run:
     python Examples/Basic/example_slicing.py
 
-Startup: about 8 s on a cold kernel cache, about 1 s once cached.
+Startup: about 4.5 s on a cold kernel cache, under 1 s once cached.
 """
 
 import taichi as ti
