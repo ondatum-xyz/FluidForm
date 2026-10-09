@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **AM showcase rebuilt as four direct-SDF parts** (one per material:
+  skin, lattice core, steel bearing and shaft, black shield and screws),
+  down from 17 objects. The core is one analytic SDF: Schwarz-D in the
+  plate's cavity and a Gyroid in the legs graded in closed form toward the
+  load points, replacing the four Box-and-lattice CSG zones and the
+  PointCloudField (`Features/example_field_infill.py` still shows field
+  driving). Cold startup 40 s -> 9 s; the framing no longer crops the
+  boss. New suite `example_am_showcase` probes the parts.
+
 - **Four new Basic examples**, for capabilities that had none:
   `example_grid_edits.py` (fillet, grid boolean, shell on a baked scene),
   `example_printability.py` (overhang overlay, `PrintabilityAnalyser`,
