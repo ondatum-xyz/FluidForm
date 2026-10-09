@@ -2098,47 +2098,95 @@ class Scene:
 
     # --- Boolean operations (field-level) ---
 
+    # Each scene fits its grid to its own geometry, so voxel I is a
+    # different world point in each: `other` is sampled at the world
+    # position of self's voxel, never by index.
+
+    _BOOL_UNION, _BOOL_SUBTRACT, _BOOL_INTERSECT = 0, 1, 2
+
     def bool_add(self, other: 'Scene'):
-        """Union: keep the closer surface from either scene's grid."""
-        self._require_grid("bool_add")
+        """Union: keep the closer surface from either scene's grid. Self's
+        grid grows to cover `other` (within the build volume)."""
         other._require_grid()
-        self._grid_bool_min(other.sdf_grid)
+        self._require_grid()
+        self._grid_cover(*other.grid_bounds())
+        self._require_grid("bool_add")
+        self._grid_bool(other, self._BOOL_UNION)
         self._check_grid_clipping()
         return self
 
     def bool_subtract(self, other: 'Scene'):
         """Subtraction: carve `other` from `self`."""
-        self._require_grid("bool_subtract")
         other._require_grid()
-        self._grid_bool_subtract(other.sdf_grid)
+        self._require_grid("bool_subtract")
+        self._grid_bool(other, self._BOOL_SUBTRACT)
         self._check_grid_clipping()
         return self
 
     def bool_intersect(self, other: 'Scene'):
         """Intersection: keep only the overlap region."""
-        self._require_grid("bool_intersect")
         other._require_grid()
-        self._grid_bool_max(other.sdf_grid)
+        self._require_grid("bool_intersect")
+        self._grid_bool(other, self._BOOL_INTERSECT)
         self._check_grid_clipping()
         return self
 
-    @ti.kernel
-    def _grid_bool_min(self, other_grid: ti.template()):
-        """Union: min(self, other) over the full 256³ domain."""
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.min(self.sdf_grid[I], other_grid[I])
+    def _grid_cover(self, lo, hi):
+        """Grow the grid's box to take in [lo, hi] too, clamped to the build
+        volume. A fresh bake is redone over the new box; a grid with edits
+        is resampled into it (its edits aren't in the objects)."""
+        old_lo, old_hi = self.grid_bounds()
+        bv_lo = np.array([self._grid_bv_min[a] for a in range(3)], dtype=np.float64)
+        bv_hi = np.array([self._grid_bv_max[a] for a in range(3)], dtype=np.float64)
+        new_lo = np.maximum(np.minimum(old_lo, lo), bv_lo)
+        new_hi = np.minimum(np.maximum(old_hi, hi), bv_hi)
+        if np.all(new_lo >= old_lo) and np.all(new_hi <= old_hi):
+            return
+        if self._grid_edits:
+            self._grid_resample(ti.Vector(list(new_lo)), ti.Vector(list(new_hi)))
+        else:
+            self.grid_bounds_min[None] = ti.Vector(list(new_lo))
+            self.grid_bounds_max[None] = ti.Vector(list(new_hi))
+            self.grid_size[None] = ti.Vector(list(new_hi - new_lo))
+            self.bake_sdf_grid()
 
     @ti.kernel
-    def _grid_bool_subtract(self, other_grid: ti.template()):
-        """Subtraction: max(self, -other)."""
+    def _grid_resample(self, lo: ti.types.vector(3, ti.f32), hi: ti.types.vector(3, ti.f32)):
+        """Move the grid to the box [lo, hi], resampling what it holds."""
+        res_f = ti.Vector([float(self.grid_res[0]),
+                           float(self.grid_res[1]),
+                           float(self.grid_res[2])])
         for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.max(self.sdf_grid[I], -other_grid[I])
+            p = lo + I.cast(ti.f32) / (res_f - 1.0) * (hi - lo)
+            self.sdf_scratch[I] = self.sample_sdf_grid(p)
+        self.grid_bounds_min[None] = lo
+        self.grid_bounds_max[None] = hi
+        self.grid_size[None] = hi - lo
+        for I in ti.grouped(self.sdf_grid):
+            self.sdf_grid[I] = self.sdf_scratch[I]
 
     @ti.kernel
-    def _grid_bool_max(self, other_grid: ti.template()):
-        """Intersection: max(self, other)."""
+    def _grid_bool(self, other: ti.template(), op: ti.template()):
+        """Combine `other`'s grid into self's, voxel by world position.
+        Outside other's grid, other.sample_sdf_grid is the distance to its
+        box (positive), so self is left alone there for every op but
+        intersect, which clears it."""
+        res_f = ti.Vector([float(self.grid_res[0]),
+                           float(self.grid_res[1]),
+                           float(self.grid_res[2])])
+        gmin = self.grid_bounds_min[None]
+        gsize = self.grid_size[None]
         for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.max(self.sdf_grid[I], other_grid[I])
+            p = gmin + I.cast(ti.f32) / (res_f - 1.0) * gsize
+            d_other = other.sample_sdf_grid(p)
+            d = self.sdf_grid[I]
+            if ti.static(op == self._BOOL_UNION):
+                d = ti.min(d, d_other)
+            elif ti.static(op == self._BOOL_SUBTRACT):
+                d = ti.max(d, -d_other)
+            else:
+                d = ti.max(d, d_other)
+            self.sdf_grid[I] = d
 
     # --- Spatial filters (Gaussian, Mean, Median) ---
 

@@ -440,6 +440,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue139_grid_bool_align",
+        "file":    "test_issue139_grid_bool_align.py",
+        "desc":    "Issue #139: grid booleans sample the other scene's grid by world position (hole/overlap where the other scene puts it); bool_add grows the grid to cover the other scene, resampling an already-edited grid",
+        "timeout": 300,
+    },
+    {
         "name":    "issue140_fillet_smoothen",
         "file":    "test_issue140_fillet_smoothen.py",
         "desc":    "Issue #140: fillet/smoothen re-distance the grid between offsets (jump flooding): fillet rounds a cube to the rounded-box SDF, opening removes a thin fin, closing fills a narrow slot",
