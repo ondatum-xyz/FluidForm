@@ -4,7 +4,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
-## Unreleased (Physics package removed; rocket example made standalone)
+## 0.1.1 (10 October 2026)
+
+`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.1"`.
+
+- **`fluidform.api` re-exports `MaterialsLibrary` and `Material`.** The
+  material presets (aluminum, the glasses, ...) and the material struct were
+  reachable only through `fluidform.Assets.Library`, an internal module;
+  downstream code that needed a preset had to reach past the API surface.
+
+- **Physics package removed; rocket example made standalone.**
 
 FluidForm is an SDF geometry, rendering and export library; the rocket
 propulsion analysis it carried is gone.
