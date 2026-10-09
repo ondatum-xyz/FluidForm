@@ -241,8 +241,10 @@ to `exports/` as STL. Startup: 6.5 s / 1.7 s.
 for printing: on the bed of a build volume with the overhang overlay on,
 designed with no support needed (teardrop bore roof, keeled boss, pointed
 window apex), a closed skin round variable-density infill (dense Schwarz-D
-plate, field-driven Gyroid legs thickening toward the load points), and
-non-printed reference parts (`printed = False`). Startup: 40 s / 1.6 s.
+plate, Gyroid legs graded in closed form to thicken toward the load points),
+and non-printed reference parts (`printed = False`). Four `direct_sdf`
+objects, one per material, each with the cutaway inside its SDF.
+Startup: 9 s / 1.1 s.
 
 ### `Advanced/example_radial_engine.py`
 **Nine-Cylinder Radial Engine** — a radial aero engine seen front-on: a
