@@ -130,7 +130,7 @@ follow Murray's law, `r_k = r_s * 2**(-(k+1)/n)`. The SDF folds space across
 each level's mirror plane, so it costs `levels + 2` capsule evaluations
 however many branches there are; the fold is exact because every subtree's
 skeleton stays on its own side of the plane (tested against a brute-force
-union in `Tests/test_fractal_heat_exchanger.py`). `blend` rounds each crotch
+union in `Tests/test_fractal_manifold.py`). `blend` rounds each crotch
 (a C1 soft fold) and fillets each junction (cubic smooth-min).
 
 `PlanarFractal` is the same idea flat: a trunk that forks in two `levels`
@@ -155,7 +155,7 @@ overlap. Both put their first-order flow estimates in the example
 `FractalTreeSpec` is the pure-Python half: dimensions, every segment,
 clearance between unrelated channels, channel length/area/volume.
 `channel(q)` exposes the local-frame SDF for composing walls and shells
-around it (see `Examples/Advanced/example_fractal_heat_exchanger.py`).
+around it (see `Examples/Advanced/example_fractal_mixer.py`).
 
 ### `fluidform/EvolvingSection.py`
 
@@ -222,17 +222,6 @@ the lean) and falls back to a halved local estimate, capped at 0.1 mm a
 step, only within the bake's error of a face. Ground-truthed in
 `Tests/test_evolving_section.py` (S6, with a mutation check). `SectionStrip`
 lays slices at evenly spaced stations side by side as one object.
-
-`Examples/Advanced/example_coral_heat_exchanger.py` closes a maze or
-labyrinth core into a printable exchanger. Manifolds: a flat bottom cap
-with each fluid's port as a flush face-seal bore (the cap floors every
-fluid region above it); at the top, each fluid rises into a 50° conical
-plenum narrowing onto a pipe stub (coaxial hot-in-cold for the maze,
-side-by-side for the labyrinth). Plenums overlap the core by 0.5 mm so no
-seam renders. The housing is generic: every fluid region grown by the
-skin, minus the fluids, clipped at the stub tops. `printable_length()`
-sizes the core so walls lean at most 40°. Budding cores aren't offered:
-re-merging them is unprintable axis-up.
 
 ### Primitive dispatch gates
 

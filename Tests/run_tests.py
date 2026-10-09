@@ -386,9 +386,9 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
-        "name":    "fractal_heat_exchanger",
-        "file":    "test_fractal_heat_exchanger.py",
-        "desc":    "FractalManifold: Murray radii, equal paths, folded SDF == brute-force union, Lipschitz, bounds; fractal HX example: part partition, sealed hot tree, open cold ports, flat bed, layer-by-layer printable housing",
+        "name":    "fractal_manifold",
+        "file":    "test_fractal_manifold.py",
+        "desc":    "FractalManifold: Murray radii, equal paths, folded SDF == brute-force union, blended band and Lipschitz, bounds, clearance and validation",
         "timeout": 300,
     },
     {
@@ -413,12 +413,6 @@ SUITES: list[dict] = [
         "name":    "scramjet_injector",
         "file":    "test_scramjet_injector.py",
         "desc":    "PlanarFractal: folded SDF == brute force, uniform pitch, equal paths, Murray, blend; scramjet example: parts never overlap, hydrogen connected port -> 16 channels -> collector -> pylon -> bar -> every orifice, ports open, orifices open to the airflow, 16 channels per panel, airflow one piece, estimate scaling, bounds",
-        "timeout": 600,
-    },
-    {
-        "name":    "coral_heat_exchanger",
-        "file":    "test_coral_heat_exchanger.py",
-        "desc":    "Coral exchanger (maze, labyrinth cores) with end manifolds: no overlaps, each fluid one connected region in 3D, ports open across both joins, flat on the bed, housing prints layer by layer, wall lean <= 40°",
         "timeout": 600,
     },
     {

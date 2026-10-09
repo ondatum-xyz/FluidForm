@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Ray-traced hero renders of the coral exchangers and cores.
+"""Ray-traced hero renders of the coral cores (Examples/Advanced/example_coral_cores.py).
 
-    python Renders/generate_coral_renders.py maze Dark
-    python Renders/generate_coral_renders.py labyrinth Classic --res 1920 1080 --samples 512
-    python Renders/generate_coral_renders.py chain Dark
+    python Renders/generate_coral_renders.py budding Dark
+    python Renders/generate_coral_renders.py chain Classic --res 1920 1080 --samples 512
 
 One scene per process (Taichi can't build a second Scene's kernels in the
 same process). The first ray-trace compile takes minutes. PNGs go to
@@ -28,9 +27,6 @@ LOOK = {"Classic": dict(light=0.7, sky=0.25, strips=2.5), "Dark": dict(light=1.0
 
 
 def build(kind, theme, res):
-    if kind in ("maze", "labyrinth"):
-        import example_coral_heat_exchanger as hx
-        return hx.build_coral_hx_scene(core=kind, res=res, theme=theme, headless=True)
     import example_coral_cores as cc
     scene = cc.build_coral_scene(res=res, theme=theme, headless=True, cores=(kind,), section_height=None)
     return scene
@@ -44,7 +40,7 @@ CAMERAS = {"chain": ((75.0, 120.0, 250.0), (0.0, 80.0, 0.0)),
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("kind", choices=["maze", "labyrinth", "chain", "budding"])
+    ap.add_argument("kind", choices=["chain", "budding"])
     ap.add_argument("theme", choices=list(LOOK))
     ap.add_argument("--res", type=int, nargs=2, default=(1600, 1000))
     ap.add_argument("--samples", type=int, default=256)
@@ -63,16 +59,6 @@ def main():
         scene.slices[0].visuals = 0
         scene.camera.pos[0], scene.camera.pos[1], scene.camera.pos[2] = 55.0, cut + 105.0, 105.0
         scene.camera.target[0], scene.camera.target[1], scene.camera.target[2] = 0.0, cut - 30.0, 0.0
-    if a.kind in ("maze", "labyrinth"):
-        # Cut across the fully grown middle of the core and look down on the
-        # section: that's where the maze or labyrinth shows.
-        H = max(o.bounds_max[1] for o in scene.objects)
-        cut = 0.5 * H - 2.0
-        scene.slices[0].data = ti.Vector([0.0, 1.0, 0.0, cut])
-        scene.slices[0].state = 1
-        scene.slices[0].visuals = 0
-        scene.camera.pos[0], scene.camera.pos[1], scene.camera.pos[2] = 45.0, cut + 85.0, 85.0
-        scene.camera.target[0], scene.camera.target[1], scene.camera.target[2] = 0.0, cut - 8.0, 0.0
     look = LOOK[a.theme]
     scene.rt_enabled = True
     scene.show_bbox = False
