@@ -36,10 +36,10 @@ def _compare_surface(scene: ti.template()):
         ro, rd = _ro[r], _rd[r]
         hit, t, d_hit, normal = scene._trace_primary_surface(
             ro, rd, mn, mx, 0, scene.has_analytic_layer[None],
-            scene.use_sdf_cache[None], -1, -1, True)
+            scene.use_sdf_cache[None], -1, -1, True, scene._sdf_cache_pref)
         old_hit, old_t, old_d = scene._trace_primary_hit(
             ro, rd, mn, mx, 0, scene.has_analytic_layer[None],
-            scene.use_sdf_cache[None], -1, -1)
+            scene.use_sdf_cache[None], -1, -1, scene._sdf_cache_pref)
         expected = ti.Vector([0.0, 0.0, 0.0])
         if hit >= 0:
             expected = scene.get_normal_forward_diff(ro + rd * t, hit, d_hit)
@@ -81,7 +81,7 @@ def _rays(origins, directions):
     _rd.from_numpy(directions)
 
 
-def _assert_surface(scene, min_hits=1):
+def _assert_surface(scene, min_hits=1, analytic_normal=True):
     _compare_surface(scene)
     ids, td = _ids.to_numpy(), _td.to_numpy()
     np.testing.assert_array_equal(ids[:, 0], ids[:, 1])
@@ -91,7 +91,8 @@ def _assert_surface(scene, min_hits=1):
     assert int(mask.sum()) >= min_hits
     actual, expected = _actual.to_numpy(), _expected.to_numpy()
     assert np.isfinite(actual).all()
-    np.testing.assert_allclose(actual[mask], expected[mask], rtol=2e-5, atol=2e-5)
+    if analytic_normal:
+        np.testing.assert_allclose(actual[mask], expected[mask], rtol=2e-5, atol=2e-5)
     np.testing.assert_allclose(np.linalg.norm(actual[mask], axis=1), 1.0,
                                rtol=0, atol=2e-5)
     return mask, td, actual
@@ -150,7 +151,7 @@ class _SyntheticGridScene(Scene):
         return (p - ti.Vector([0.0, 0.0, 0.0002])).norm() - 1.0
 
 
-def test_grid_only_hit_retains_center_distance_for_normal():
+def test_grid_only_hit_takes_its_normal_from_the_grid():
     scene = _SyntheticGridScene(name="direct_grid_normal", res=(64, 64),
                                 objects=[Sphere(center=[0., 0., 0.], radius=1.0)], headless=True,
                                 sdf_cache=True)
@@ -158,12 +159,14 @@ def test_grid_only_hit_retains_center_distance_for_normal():
     scene.use_sdf_cache[None] = 1
     scene.has_analytic_layer[None] = 0
     _rays([[0, 0, 3]] * N, [[0, 0, -1]] * N)
-    _, td, normals = _assert_surface(scene, min_hits=N)
+    _, td, normals = _assert_surface(scene, min_hits=N, analytic_normal=False)
     np.testing.assert_allclose(td[:, 0], 1.9998, rtol=0, atol=1e-5)
     assert np.max(np.abs(td[:, 2])) < 1e-5
-    # Replacing the grid center with the analytic center would incorrectly
-    # remove the bias that the existing forward stencil retains.
-    assert np.min(normals[:, 0]) > 0.1
+    # Issue #143: the taps sample the grid that was hit, not the analytic
+    # object against the grid's d_hit. The mixed stencil read the 0.0002
+    # offset between the two surfaces as a slope, tilting this head-on
+    # normal by more than 0.1 in x (black faces and banding in Direct).
+    np.testing.assert_allclose(normals, [[0, 0, 1]] * N, rtol=0, atol=1e-3)
 
 
 @ti.data_oriented

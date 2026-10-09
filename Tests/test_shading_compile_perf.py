@@ -393,7 +393,7 @@ def _direct_compile_probe(glass: bool) -> dict:
     cam = scene.camera
 
     def render():
-        scene.render_raytrace_motion(cam.pos, cam.target, 1)
+        scene.render_raytrace_motion(cam.pos, cam.target, 1, scene.sdf_cache)
         ti.sync()
 
     cold_s, reference_s = timed_against_reference(render)
