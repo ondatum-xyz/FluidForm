@@ -1958,20 +1958,143 @@ class Scene:
             self.sdf_grid[I] = ti.abs(self.sdf_grid[I]) - half_t
 
     def smoothen(self, mm: float):
-        """Remove features smaller than `mm` via double-offset (PicoGK pattern).
-        Positive mm rounds convex features; negative rounds concave."""
-        self._require_grid("smoothen")
+        """Double offset (PicoGK pattern), re-distancing after each step.
+        Positive mm grows then shrinks (a closing): rounds concave edges
+        and fills gaps narrower than about 2*mm. Negative mm shrinks then
+        grows (an opening): rounds convex edges and removes features
+        thinner than about 2*|mm|."""
+        self._require_grid("smoothen", grow=max(float(mm), 0.0))
+        self._grid_redistance()
         self._grid_offset(mm)
+        self._grid_redistance()
         self._grid_offset(-mm)
+        self._check_grid_clipping()
         return self
 
     def fillet(self, radius: float):
-        """Round convex edges via triple-offset: -r, +2r, -r."""
-        self._require_grid("fillet")
-        self._grid_offset(-radius)
-        self._grid_offset(2.0 * radius)
-        self._grid_offset(-radius)
+        """Round convex and concave edges to `radius` via triple offset
+        (-r, +2r, -r), re-distancing after each step."""
+        r = float(radius)
+        self._require_grid("fillet", grow=max(r, 0.0))
+        self._grid_redistance()
+        self._grid_offset(-r)
+        self._grid_redistance()
+        self._grid_offset(2.0 * r)
+        self._grid_redistance()
+        self._grid_offset(-r)
+        self._check_grid_clipping()
         return self
+
+    # --- Re-distancing (jump flooding) ---
+    #
+    # _grid_offset only shifts the field by a constant, so offsets in a row
+    # cancel unless the field is made a true distance to its new zero level
+    # set in between; then features smaller than the offset are gone from
+    # the field and don't come back. Seeds are the voxels next to a sign
+    # change, each with its estimated nearest surface point; jump flooding
+    # spreads the nearest seed to every voxel, and the distance to that
+    # seed's surface point, with the voxel's own sign, replaces its value.
+
+    _JFA_NONE = -1
+
+    def _grid_redistance(self):
+        """Replace sdf_grid with the distance to its zero level set."""
+        if getattr(self, "_jfa_seed", None) is None:
+            # Allocated on first use only (~260 MB at 256³).
+            self._jfa_seed = ti.field(dtype=ti.i32, shape=self.grid_res)
+            self._jfa_point = ti.Vector.field(3, dtype=ti.f32, shape=self.grid_res)
+        self._jfa_init()
+        k = 1
+        while k * 2 < max(self.grid_res):
+            k *= 2
+        steps = []
+        while k >= 1:
+            steps.append(k)
+            k //= 2
+        for k in steps + [2, 1]:   # JFA+2: extra small steps fix most errors
+            self._jfa_pass(k)
+        self._jfa_resolve()
+
+    @ti.func
+    def _grid_voxel_pos(self, I):
+        res_f = ti.Vector([float(self.grid_res[0]),
+                           float(self.grid_res[1]),
+                           float(self.grid_res[2])])
+        return self.grid_bounds_min[None] + I.cast(ti.f32) / (res_f - 1.0) * self.grid_size[None]
+
+    @ti.func
+    def _grid_clamped(self, I):
+        hi = ti.Vector([self.grid_res[0] - 1, self.grid_res[1] - 1, self.grid_res[2] - 1])
+        return self.sdf_grid[ti.max(0, ti.min(I, hi))]
+
+    @ti.func
+    def _jfa_unflat(self, s):
+        return ti.Vector([s // (self.grid_res[1] * self.grid_res[2]),
+                          (s // self.grid_res[2]) % self.grid_res[1],
+                          s % self.grid_res[2]])
+
+    @ti.kernel
+    def _jfa_init(self):
+        res = ti.Vector([self.grid_res[0], self.grid_res[1], self.grid_res[2]])
+        h = self.grid_size[None] / (res.cast(ti.f32) - 1.0)    # voxel spacing
+        for I in ti.grouped(self.sdf_grid):
+            d = self.sdf_grid[I]
+            seed = 0
+            for a in ti.static(range(3)):
+                for s in ti.static((-1, 1)):
+                    J = I + s * ti.Vector.unit(3, a, ti.i32)
+                    if 0 <= J[a] < res[a]:
+                        if (self.sdf_grid[J] < 0.0) != (d < 0.0):
+                            seed = 1
+            self._jfa_seed[I] = self._JFA_NONE
+            if seed:
+                # Nearest surface point: step back along the gradient,
+                # no further than a voxel (the sign change is that close).
+                g = ti.Vector([0.0, 0.0, 0.0])
+                for a in ti.static(range(3)):
+                    e = ti.Vector.unit(3, a, ti.i32)
+                    g[a] = (self._grid_clamped(I + e) - self._grid_clamped(I - e)) / (2.0 * h[a])
+                g2 = g.dot(g)
+                step = ti.Vector([0.0, 0.0, 0.0])
+                if g2 > 1e-12:
+                    step = d * g / g2
+                lim = h.norm()
+                n = step.norm()
+                if n > lim:
+                    step *= lim / n
+                self._jfa_point[I] = self._grid_voxel_pos(I) - step
+                self._jfa_seed[I] = (I[0] * res[1] + I[1]) * res[2] + I[2]
+
+    @ti.kernel
+    def _jfa_pass(self, k: ti.i32):
+        res = ti.Vector([self.grid_res[0], self.grid_res[1], self.grid_res[2]])
+        for I in ti.grouped(self.sdf_grid):
+            p = self._grid_voxel_pos(I)
+            best = self._jfa_seed[I]
+            best_d = 3.0e38
+            if best != self._JFA_NONE:
+                best_d = (self._jfa_point[self._jfa_unflat(best)] - p).norm_sqr()
+            for dx, dy, dz in ti.static(ti.ndrange((-1, 2), (-1, 2), (-1, 2))):
+                if ti.static(dx != 0 or dy != 0 or dz != 0):
+                    J = I + k * ti.Vector([dx, dy, dz])
+                    if (J >= 0).all() and (J < res).all():
+                        # In place: seeds are 32-bit, so reads never tear,
+                        # and a neighbour already updated is only nearer.
+                        s = self._jfa_seed[J]
+                        if s != self._JFA_NONE and s != best:
+                            dd = (self._jfa_point[self._jfa_unflat(s)] - p).norm_sqr()
+                            if dd < best_d:
+                                best_d = dd
+                                best = s
+            self._jfa_seed[I] = best
+
+    @ti.kernel
+    def _jfa_resolve(self):
+        for I in ti.grouped(self.sdf_grid):
+            s = self._jfa_seed[I]
+            if s != self._JFA_NONE:     # no surface in the grid: leave as is
+                dist = (self._jfa_point[self._jfa_unflat(s)] - self._grid_voxel_pos(I)).norm()
+                self.sdf_grid[I] = ti.select(self.sdf_grid[I] < 0.0, -dist, dist)
 
     # --- Boolean operations (field-level) ---
 
