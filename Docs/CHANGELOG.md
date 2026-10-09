@@ -4,6 +4,22 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## Unreleased
+
+- **One rocket engine example (#150).** `advanced_rocket_engine.py` is now
+  the whole engine: an injector head (oxidiser dome, fuel plenum, 19
+  coaxial elements, `Thread` AN fuel/oxidiser inlets and an NPT port)
+  bolted with studs and an O-ring to a regeneratively cooled chamber and
+  bell (copper liner, gyroid jacket graded densest at the throat,
+  closeout, coolant manifolds), quarter-sectioned, with `--exploded` and a
+  slow orbit. Each part is one `direct_sdf` object with the cutaway inside
+  its SDF, so the scene is 10 objects, not 27: cold start 58 → 14 s and
+  warm 37 → 1.2 s (headless, Metal). `example_injector_head.py` is removed;
+  its thread survey lives in `Basic/example_threads.py` (#151).
+  `build_engine(exploded=False, cut=True)` and the render script keep working.
+
+---
+
 ## 0.1.1 (10 October 2026)
 
 `pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.1"`.

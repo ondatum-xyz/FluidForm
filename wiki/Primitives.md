@@ -56,7 +56,7 @@ See `Examples/Basic/example_primitives.py` for a reference gallery containing ev
 
 ## Threads
 
-`Thread(designation, length=None, external=True, center=None, orientation=None, **kwargs)` — an analytic threaded-interface SDF covering ISO metric, UNC/UNF, NPT, BSPP/BSPT, and AN/MS aerospace standards. `designation` is a string like `"M8"`, `"1/4-28 UNF"`, `"1/4 NPT"`, `"G1/4 BSP"`, or `"AN6"`. `length` defaults to 5 full turns if omitted. `external=False` cuts an internal/tapped pocket instead of an external screw. Use `list_threads(pattern="")` to enumerate every supported designation, `lookup_thread(designation)` for the raw spec, and `thread.print_spec()` to dump the resolved dimensions. See `Examples/Advanced/example_injector_head.py` for threads used across every standard in one assembly.
+`Thread(designation, length=None, external=True, center=None, orientation=None, **kwargs)` — an analytic threaded-interface SDF covering ISO metric, UNC/UNF, NPT, BSPP/BSPT, and AN/MS aerospace standards. `designation` is a string like `"M8"`, `"1/4-28 UNF"`, `"1/4 NPT"`, `"G1/4 BSP"`, or `"AN6"`. `length` defaults to 5 full turns if omitted. `external=False` cuts an internal/tapped pocket instead of an external screw. Use `list_threads(pattern="")` to enumerate every supported designation, `lookup_thread(designation)` for the raw spec, and `thread.print_spec()` to dump the resolved dimensions. See `Examples/Basic/example_threads.py` for every standard side by side, and `Examples/Advanced/advanced_rocket_engine.py` for threads in their real role (AN and NPT ports on an injector head).
 
 ## Building shapes up
 
