@@ -144,8 +144,8 @@ rounded rectangle (`TransitionSection`). Channels are matched to sites by
 the assignment of least total squared move, so no two collide on the way (the
 report shows the closest approach). Bolted round flange at the bottom,
 rectangular frame at the top; prints axis-up with walls leaning at most ~36°.
-Slice 0 cuts it lengthwise; drag slice 1 along the axis to watch the section
-turn rectangular. Startup: 9 s / 2.4 s.
+Slice 0 cuts it lengthwise through a row of channels; drag slice 1 along the
+axis to watch the section turn rectangular. Startup: 8.7 s / 2.5 s.
 
 ### `Advanced/example_fractal_mixer.py`
 **Fractal Micromixer** (a mock diagnostic cartridge) — a sample and a reagent
@@ -168,6 +168,8 @@ pylon, and into an injector bar across the duct: a second planar fractal
 ending in 16 orifices on the bar's blunt base, injecting parallel to the
 air. `build_scramjet_scene(cut="panel")` opens the lower panel from above,
 `cut="bar"` (default) cuts through the bar's mid-plane, `"side"` lengthwise.
+The airflow is hidden by default (Direct mode draws its clear glass as an
+opaque slab); `--air` shows it, best in Ray Trace.
 Prints a first-order cooling check at a stated flight condition and heat
 flux. Startup: 6.4 s / 1.0 s.
 
