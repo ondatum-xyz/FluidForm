@@ -1271,6 +1271,13 @@ class Scene:
         self._rt_phase_count = 0   # frames rendered at the current stride
         self._rt_compiled    = False  # True after first render_raytrace_sample JIT compile
         self._rt_motion_compiled = False  # True after first render_raytrace_motion JIT compile
+        # Issue #153: which `grid_on` instances of render_raytrace_motion and
+        # whether render_visibility have compiled — a first use outside
+        # precompile() (e.g. the SDF cache switched on mid-session, #160)
+        # goes through the live loading screen instead of a silent stall.
+        self._motion_variants = set()
+        self._vis_compiled = False
+        self._boot = None
         # Variance threshold below which a pixel is considered converged.
         # Lower = more aggressive early-out; higher = fewer pixels skipped.
         self.rt_adaptive_threshold = 0.001
@@ -4215,6 +4222,106 @@ class Scene:
         self.canvas.canvas.set_image(get_field_info(self._loading_frame))
         self.window.show()
 
+    # ── Live boot sequence (issue #153) ────────────────────────────────────
+    # Taichi compiles each kernel in one GIL-holding C++ call, so nothing can
+    # redraw *during* it. These helpers redraw at every boundary we do
+    # control — step start and, via _boot_watch_kernels, right before each
+    # kernel's C++ compile — with time-based progress estimated from the
+    # durations recorded on the previous run.
+    _boot_fingerprint = None
+
+    def _boot_start(self, title, plan):
+        import os, sys
+        from taichi.lang import impl
+        from .controls.loading import (BootSequence, TimingStore, TIMINGS_FILE,
+                                       source_fingerprint)
+        cfg = impl.current_cfg()
+        cache_on = bool(getattr(cfg, "offline_cache", False))
+        cache_dir = getattr(cfg, "offline_cache_file_path", "") or ""
+        script = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else "<interactive>"
+        if Scene._boot_fingerprint is None:
+            Scene._boot_fingerprint = source_fingerprint(
+                [os.path.dirname(os.path.abspath(__file__)),
+                 script if os.path.isfile(script) else None])
+        # Headless runs (tests, run_examples_headless) keep the console
+        # lines but persist nothing: their timings would skew the estimates.
+        store = None
+        if not self.headless and cache_dir:
+            store = TimingStore(os.path.join(cache_dir, TIMINGS_FILE))
+        self._boot = BootSequence(title, plan, store, script,
+                                  Scene._boot_fingerprint, cache_on)
+        self._boot_last_draw = 0.0
+        return self._boot
+
+    def _boot_step(self, key, label, detail=None, hint=None):
+        step = self._boot.begin(key, label, detail, hint)
+        # A step expected to take a blink (the panel warmup) isn't worth a
+        # ~10 ms redraw; the done frame lists it anyway.
+        if step["est"] >= 0.5:
+            self._boot_draw()
+        return step
+
+    def _boot_done(self):
+        """Close the sequence; returns it (steps carry durations/status)."""
+        b = self._boot
+        if b is None:
+            return None
+        b.complete()
+        self._boot_draw()
+        self._boot = None
+        return b
+
+    def _boot_draw(self):
+        b = self._boot
+        if b is None or self.headless or self.window is None:
+            return
+        self._boot_last_draw = _time.perf_counter()
+        from taichi.ui.utils import get_field_info
+        from .controls import loading
+        ctx = self._ui_context()
+        self._loading_frame = loading.render(
+            self.res, ctx.fonts, b.log(), b.elapsed(), ctx.scale,
+            title=b.title, note=b.cache_note(), remaining=b.remaining())
+        self.canvas.canvas.set_image(get_field_info(self._loading_frame))
+        self.window.show()
+
+    @contextlib.contextmanager
+    def _boot_watch_kernels(self):
+        """Redraw just before each kernel's first C++ compile.
+
+        Kernel.materialize runs the Python AST pass on a kernel's first
+        launch (and returns early afterwards); the C++ compile follows it.
+        Patched only for the duration of a boot step.
+        """
+        import taichi.lang.kernel_impl as K
+        orig = K.Kernel.materialize
+        scene = self
+
+        def materialize(kern, key=None, args=None, arg_features=None):
+            fresh = key is None or key not in kern.compiled_kernels
+            r = orig(kern, key=key, args=args, arg_features=arg_features)
+            b = scene._boot
+            if fresh and b is not None and b.current is not None \
+                    and b.current["est"] >= 0.5:
+                fn = getattr(kern, "func", None)
+                b.note_kernel(getattr(fn, "__name__", "kernel"))
+                # A redraw is ~15 ms at 720p; small helper kernels compile in
+                # less, so only redraw when the screen has gone stale.
+                if _time.perf_counter() - scene._boot_last_draw > 0.2:
+                    scene._boot_draw()
+            return r
+
+        K.Kernel.materialize = materialize
+        try:
+            yield
+        finally:
+            K.Kernel.materialize = orig
+
+    @staticmethod
+    def _boot_tag(step):
+        """Console suffix for a finished step, e.g. '3.2s, compiled'."""
+        return f"{step['t1'] - step['t0']:.1f}s, {step['status']}"
+
     def sync_uniforms(self):
         """Write CPU-side scene state into self.uniforms[None] before kernel dispatch."""
         u = self.uniforms
@@ -4322,14 +4429,40 @@ class Scene:
         # on first invocation, so a kernel that is never called is never built.
         # Enabling any consumer later compiles it then — a one-time hitch, the
         # same lazy contract render_raytrace_sample already has for RT mode.
-        if self._needs_visibility():
-            self.render_visibility(
-                cam_pos, cam_target,
-                self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-                pixel_stride, 0, self.show_references[None])
-            self._vis_gbuffer_valid = True
-        self.render_raytrace_motion(cam_pos, cam_target, pixel_stride,
-                                    bool(self._sdf_cache_pref))
+        need_vis = self._needs_visibility()
+        grid = bool(self._sdf_cache_pref)
+        # First use of a kernel instance outside precompile() — the overlay
+        # or a selection turning visibility on, or the SDF cache switched on
+        # mid-session (a second `grid_on` instance, ~5 s cold, #160) — goes
+        # through the live loading screen rather than a silent stall.
+        pending = (["visibility"] if need_vis and not self._vis_compiled else []) \
+            + ([("direct_grid" if grid else "direct")] if grid not in self._motion_variants else [])
+        boot = None
+        if pending and not self.headless and self.is_initialized:
+            boot = self._boot_start("Compiling", pending)
+        with (self._boot_watch_kernels() if boot else contextlib.nullcontext()):
+            if need_vis:
+                if boot and "visibility" in pending:
+                    self._boot_step("visibility", "Visibility kernel",
+                                    "Picking / overhang G-buffer — compiles on first use")
+                self.render_visibility(
+                    cam_pos, cam_target,
+                    self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
+                    pixel_stride, 0, self.show_references[None])
+                self._vis_gbuffer_valid = True
+                self._vis_compiled = True
+            if boot and grid not in self._motion_variants:
+                self._boot_step(
+                    "direct_grid" if grid else "direct",
+                    "Direct kernel + SDF cache" if grid else "Direct kernel",
+                    "Grid-aware variant — compiles once when the cache turns on"
+                    if grid else "Unshadowed direct lighting + glass")
+            self.render_raytrace_motion(cam_pos, cam_target, pixel_stride, grid)
+            self._motion_variants.add(grid)
+        if boot:
+            done = self._boot_done()
+            for st in done.steps:
+                print(f"[FluidForm] {st['label']:<16} ready ({self._boot_tag(st)})", flush=True)
         if self._overlays_active():
             self.composite_overlays(cam_pos, cam_target, pixel_stride,
                                     self._overlay_needs_sdf())
@@ -4498,74 +4631,82 @@ class Scene:
         # scene warming it bought a buffer no one read, at roughly half of
         # tier 0's cold compile. Enabling the overhang overlay later, or making the
         # first selection, compiles it on first use instead.
+        grid = bool(self._sdf_cache_pref)
+        need_vis = self._needs_visibility()
+        need_ui = bool(self.show_controls or getattr(self, 'material_selection', False))
+        boot = self._boot_start("Starting",
+                                (["visibility"] if need_vis else [])
+                                + ["direct_grid" if grid else "direct"]
+                                + (["ui"] if need_ui else []))
+        n_steps = 2
         t1_elapsed = 0.0
-        if self._needs_visibility():
-            self.show_loading(
-                "Compiling Visibility kernel (1/2)",
-                progress=0.10,
-                detail="Ray marching, BVH traversal, G-buffer write",
-                elapsed=time.time() - t_total
-            )
-            print("[FluidForm] (1/2) Visibility     compiling…", flush=True)
-            t1 = time.time()
-            u = self.uniforms[None]
-            self.render_visibility(
-                active_camera.pos, active_camera.target,
-                self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-                pixel_stride, 0, self.show_references[None],
-            )
-            self._vis_gbuffer_valid = True
-            t1_elapsed = time.time() - t1
-            print(f"[FluidForm] (1/2) Visibility     ready ({t1_elapsed:.1f}s)", flush=True)
-        else:
-            print("[FluidForm] (1/2) Visibility     skipped — no overhang/selection "
-                  "consumer (compiles on first use)", flush=True)
+        with self._boot_watch_kernels():
+            if need_vis:
+                self._boot_step(
+                    "visibility", "Visibility kernel (1/2)",
+                    "Ray marching, BVH traversal, G-buffer write",
+                    None if boot.expect_cached else "Compiles once; later starts load it from cache")
+                print("[FluidForm] (1/2) Visibility     compiling…", flush=True)
+                t1 = time.time()
+                u = self.uniforms[None]
+                self.render_visibility(
+                    active_camera.pos, active_camera.target,
+                    self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
+                    pixel_stride, 0, self.show_references[None],
+                )
+                self._vis_gbuffer_valid = True
+                self._vis_compiled = True
+                t1_elapsed = time.time() - t1
+                st = boot.finish()
+                print(f"[FluidForm] (1/2) Visibility     ready ({self._boot_tag(st)})", flush=True)
+            else:
+                print("[FluidForm] (1/2) Visibility     skipped — no overhang/selection "
+                      "consumer (compiles on first use)", flush=True)
 
-        # Step 2: RT motion-preview kernel — the sole raster tier (Direct).
-        # This is the same kernel used for the RT camera-movement preview
-        # (render_raytrace_motion); warming it here means the tier has no
-        # first-use hitch even though it's an RT kernel under the hood.
-        self.show_loading(
-            "Compiling Direct kernel (2/2)",
-            progress=0.50,
-            detail="RT motion-preview: unshadowed direct lighting + glass",
-            elapsed=time.time() - t_total
-        )
-        print("[FluidForm] (2/2) Direct         compiling…", flush=True)
-        t3 = time.time()
-        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride,
-                                    bool(self._sdf_cache_pref))
-        # Issue #81: the overlay composite is its own kernel now. Warm the
-        # instance this scene will actually dispatch (cheap — it only marches
-        # the bbox/floor/slice SDFs, no scene geometry) so a build-volume
-        # scene doesn't trade the old inline cost for a first-frame hitch.
-        # Scenes without a build volume compile nothing here.
-        if self._overlays_active():
-            self.composite_overlays(active_camera.pos, active_camera.target,
-                                    pixel_stride, self._overlay_needs_sdf())
-        self._rt_tonemap()
-        t3_elapsed = time.time() - t3
-        print(f"[FluidForm] (2/2) Direct         ready ({t3_elapsed:.1f}s)", flush=True)
+            # Step 2: RT motion-preview kernel — the sole raster tier (Direct).
+            # This is the same kernel used for the RT camera-movement preview
+            # (render_raytrace_motion); warming it here means the tier has no
+            # first-use hitch even though it's an RT kernel under the hood.
+            self._boot_step(
+                "direct_grid" if grid else "direct",
+                f"Direct kernel{' + SDF cache' if grid else ''} ({n_steps}/{n_steps})",
+                "Unshadowed direct lighting + glass",
+                None if boot.expect_cached else "Compiles once; later starts load it from cache")
+            print("[FluidForm] (2/2) Direct         compiling…", flush=True)
+            t3 = time.time()
+            self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride,
+                                        grid)
+            self._motion_variants.add(grid)
+            # Issue #81: the overlay composite is its own kernel now. Warm the
+            # instance this scene will actually dispatch (cheap — it only marches
+            # the bbox/floor/slice SDFs, no scene geometry) so a build-volume
+            # scene doesn't trade the old inline cost for a first-frame hitch.
+            # Scenes without a build volume compile nothing here.
+            if self._overlays_active():
+                self.composite_overlays(active_camera.pos, active_camera.target,
+                                        pixel_stride, self._overlay_needs_sdf())
+            self._rt_tonemap()
+            t3_elapsed = time.time() - t3
+            st = boot.finish()
+            print(f"[FluidForm] (2/2) Direct         ready ({self._boot_tag(st)})", flush=True)
 
-        # Overhang overlay JIT-compiles on first use — only paid when
-        # show_overhang is toggled AND a build volume is set, which most
-        # scenes never do.  Skipping it here trims startup by a few seconds.
+            # Overhang overlay JIT-compiles on first use — only paid when
+            # show_overhang is toggled AND a build volume is set, which most
+            # scenes never do.  Skipping it here trims startup by a few seconds.
 
-        # Controls panel / selection HUD kernels: one rasteriser plus the
-        # display conversion with the panel blended in (per display buffer).
-        if self.show_controls or getattr(self, 'material_selection', False):
-            t4 = time.time()
-            ov = self._ui_context().overlay
-            ov.warmup()
-            ov.warmup_present(self.canvas, self.pixels)
-            print(f"[FluidForm] Controls UI      ready ({time.time() - t4:.1f}s)", flush=True)
+            # Controls panel / selection HUD kernels: one rasteriser plus the
+            # display conversion with the panel blended in (per display buffer).
+            if need_ui:
+                self._boot_step("ui", "Controls panel", "Panel rasteriser + display blend")
+                ov = self._ui_context().overlay
+                ov.warmup()
+                ov.warmup_present(self.canvas, self.pixels)
+                st = boot.finish()
+                print(f"[FluidForm] Controls UI      ready ({self._boot_tag(st)})", flush=True)
 
         t_all = time.time() - t_total
         print(f"[FluidForm] Startup ready in {t_all:.1f}s — Ray Trace kernel compiles on first toggle into RT mode.", flush=True)
-
-        detail = (f"Visibility {t1_elapsed:.1f}s · "
-                  f"Direct {t3_elapsed:.1f}s · Ray Trace compiles on first RT toggle")
-        self.show_loading("Ready!", progress=1.0, detail=detail, elapsed=t_all)
+        self._boot_done()
         self.is_initialized = True
         self._rt_compiled = False
         return {"visibility_s": t1_elapsed, "standard_s": t3_elapsed}
@@ -8064,25 +8205,37 @@ class Scene:
             # Trigger a one-time JIT compile with a loading screen so the user
             # sees progress rather than a silent freeze.
             if not self._rt_compiled:
-                self.show_loading(
-                    "Compiling Ray Trace Kernel (one-time)…",
-                    progress=0.0,
-                    detail="Progressive path tracer + ACES tonemap — takes ~30-60 s"
-                )
-                self._rt_clear_full()
-                self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
-                # Also warm the motion-preview kernel so the first orbit/pan
-                # doesn't hitch waiting for JIT compilation.
-                self.render_raytrace_motion(active_camera.pos, active_camera.target, 2,
-                                            bool(self._sdf_cache_pref))
-                self._rt_tonemap()
+                grid = bool(self._sdf_cache_pref)
+                motion_fresh = grid not in self._motion_variants
+                boot = self._boot_start("Ray Trace", ["raytrace"]
+                                        + (["direct_grid" if grid else "direct"] if motion_fresh else []))
+                with self._boot_watch_kernels():
+                    self._boot_step(
+                        "raytrace", "Ray Trace kernel (one-time)",
+                        "Progressive path tracer + ACES tonemap",
+                        None if boot.expect_cached else
+                        f"Compiles once — about {boot.estimate('raytrace'):.0f} s the first time")
+                    print("[FluidForm] Ray Trace        compiling…", flush=True)
+                    self._rt_clear_full()
+                    self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
+                    self._rt_tonemap()
+                    st = boot.finish()
+                    print(f"[FluidForm] Ray Trace        ready ({self._boot_tag(st)})", flush=True)
+                    # Also warm the motion-preview kernel so the first orbit/pan
+                    # doesn't hitch waiting for JIT compilation.
+                    if motion_fresh:
+                        self._boot_step("direct_grid" if grid else "direct",
+                                        "Motion preview kernel", "Used while the camera moves")
+                    self.render_raytrace_motion(active_camera.pos, active_camera.target, 2, grid)
+                    self._motion_variants.add(grid)
+                    self._rt_tonemap()
+                self._boot_done()
                 self._rt_clear_full()
                 self._rt_frame_count = 0
                 self._rt_stride      = 4
                 self._rt_phase_count = 0
                 self._rt_compiled    = True
                 self._rt_motion_compiled = True
-                self.show_loading("Ray Trace ready!", progress=1.0)
                 return  # skip this frame — show loading screen instead
 
             # ── Phase 8: scene-change handling ─────────────────────────────────
