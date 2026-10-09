@@ -19,8 +19,9 @@ H4  Hot and cold fluid never overlap, and neither overlaps the wall or the
     housing (random sampling, denser round the ports)
 H5  Each cold header (the collar round each plenum) is open cold channel
     all the way round
-H6  Each bolt hole passes cleanly through the flange, with a solid lug
-    round it, a clear washer seat and headroom for a nut above it
+H6  Each bolt hole passes cleanly through the plate, in a counterbored
+    boss (solid floor and wall), with a clear column above it for the
+    screw head and driver: the part bolts down from above
 H7  The flange underside is flat on the print bed (Y = 0), nothing below
 H8  Every part's SDF stays inside the bounds it reports (else the BVH
     culls it)
@@ -32,10 +33,12 @@ H10 Every part's SDF is continuous across the x = 0 plane, between the
 H11 Round the top of each plenum, the cold header's ceiling (the housing,
     with no gyroid wall under it) is steep enough to print unsupported
 H13 The printing support (the housing below the equator, less a plain
-    round shell with the same fittings) is under a budget, 25% below the
-    saddle-and-spine design it replaced (40,600 mm³)
-H14 Each bolt lug is tied to its plenum's foot by a solid bar at the
-    flange's mid-height, and the feet stand on the bed themselves
+    round shell with the same fittings on the same mounting plate: the
+    keels, feet and rib) is under a budget, 25% below the saddle-and-spine
+    design it replaced (40,600 mm³)
+H14 The mounting frame: a beam along each bolt line to its plenum's foot,
+    a gusset rising from each boss, the feet standing on the plate, a
+    window open through the plate each side of the rib, and a solid rim
 H12 The housing prints as it stands: layer by layer, every solid voxel
     lies within the self-supporting angle of solid in the layer below
     (the cavity counted as solid: its ceilings are the core's job). This
@@ -209,25 +212,32 @@ def test_h5_header_cold_all_round():
 # ---------------------------------------------------------------------------
 
 def test_h6_bolt_holes():
+    top_of_part = HOUSING.bounds_max[1] - P.y0
     for sx in (1, -1):
         for sz in (1, -1):
             cx, cz = sx * P.bolt_x, sz * P.bolt_z
             tag = f"bolt hole ({cx:+.1f}, {cz:+.1f})"
-            # Through the flange and 20 mm on up, for the bolt's tail above
-            # its nut (the cold nuts overhang some holes far higher up).
-            axis = _line((cx, P.base_top - P.flange_t - 1.0, cz), (cx, P.base_top + 20.0, cz), 400)
-            _assert(sample(axis).min() > 0, f"{tag}: clear through flange and above")
+            axis = _line((cx, P.base_top - P.flange_t - 1.0, cz), (cx, top_of_part + 1.0, cz), 400)
+            _assert(sample(axis).min() > 0, f"{tag}: clear through the plate and up past the part")
             ring = [(cx + (P.bolt_r + 0.6) * math.cos(a), P.base_top - 0.5 * P.flange_t,
                      cz + (P.bolt_r + 0.6) * math.sin(a)) for a in np.linspace(0, 2 * np.pi, 24)]
-            _assert(sample(ring)[:, _HOUSING].max() < 0, f"{tag}: solid lug round the hole")
-            # Washer seat (Ø = 2 × hole) with headroom for a washer and nut
-            # (the part bolts down from beneath; the plenum overhangs the
-            # seat higher up).
-            seat = [(cx + r * math.cos(a), P.base_top + y, cz + r * math.sin(a))
-                    for r in np.linspace(0, 2 * P.bolt_r, 6)
-                    for a in np.linspace(0, 2 * np.pi, 24)
-                    for y in (0.3, 4.0, 8.0, 12.0)]
-            _assert(sample(seat).min() > 0, f"{tag}: washer seat and nut headroom clear")
+            _assert(sample(ring)[:, _HOUSING].max() < 0, f"{tag}: solid plate round the hole")
+            # The screw head bears on the counterbore floor (the plate top),
+            # inside a boss whose wall stands round it.
+            floor = [(cx + r * math.cos(a), P.base_top - 0.3, cz + r * math.sin(a))
+                     for r in (P.bolt_r + 0.5, P.cbore_r - 0.5) for a in np.linspace(0, 2 * np.pi, 24)]
+            _assert(sample(floor)[:, _HOUSING].max() < 0, f"{tag}: solid counterbore floor")
+            wall = [(cx + (P.boss_r - 0.6) * math.cos(a), P.base_top + 0.5 * P.boss_h,
+                     cz + (P.boss_r - 0.6) * math.sin(a)) for a in np.linspace(0, 2 * np.pi, 24)]
+            _assert(sample(wall)[:, _HOUSING].max() < 0, f"{tag}: boss wall round the counterbore")
+            # Bolted from above: the head (counterbore Ø) and a hex key or
+            # driver have a clear column from the counterbore floor up past
+            # the top of the part.
+            col = [(cx + r * math.cos(a), y, cz + r * math.sin(a))
+                   for r in np.linspace(0.0, P.cbore_r - 0.2, 5)
+                   for a in np.linspace(0, 2 * np.pi, 24)
+                   for y in np.linspace(P.base_top + 0.3, top_of_part + 1.0, 60)]
+            _assert(sample(col).min() > 0, f"{tag}: head and driver clear from the counterbore up")
 
 
 def test_h7_flat_on_bed():
@@ -371,17 +381,35 @@ def test_h13_support_volume_budget():
             f"{r['support']:.0f} mm³")
 
 
-def test_h14_lugs_tied_to_feet():
+def test_h14_mounting_frame():
     mid = P.base_top - 0.5 * P.flange_t
     bed = P.base_top - P.flange_t
     for sx in (1, -1):
         for sz in (1, -1):
-            # From the lug's inner edge to the plenum's centre line.
-            bar = _line((sx * P.bolt_x, mid, sz * (P.bolt_z - P.lug_r)), (sx * P.bolt_x, mid, 0.0), 200)
-            _assert(sample(bar)[:, _HOUSING].max() < 0, f"lug ({sx * P.bolt_x:+.0f}, {sz * P.bolt_z:+.1f}): tied to its foot")
-    # The foot reaches the bed under each plenum, with no flange beneath it.
+            # A solid beam along each bolt line, boss to plenum centre line,
+            # and a gusset rising from the boss's inner edge into the keel.
+            beam = _line((sx * P.bolt_x, mid, sz * (P.bolt_z - P.bolt_r - 0.6)), (sx * P.bolt_x, mid, 0.0), 200)
+            _assert(sample(beam)[:, _HOUSING].max() < 0,
+                    f"bolt ({sx * P.bolt_x:+.0f}, {sz * P.bolt_z:+.1f}): beam to its foot")
+            z_g = sz * (P.bolt_z - P.boss_r - 1.0)
+            web = _line((sx * P.bolt_x, P.base_top + P.boss_h + 0.5, z_g),
+                        (sx * P.bolt_x, P.base_top + P.boss_h + 6.0, sz * (P.bolt_z - P.boss_r - 8.0)), 50)
+            _assert(sample(web)[:, _HOUSING].max() < 0,
+                    f"bolt ({sx * P.bolt_x:+.0f}, {sz * P.bolt_z:+.1f}): gusset rises from the boss")
+    # The feet stand on the plate under each plenum.
     for sx in (1, -1):
-        _assert(sample([(sx * P.xp, bed + 0.3, 0.0)])[0, _HOUSING] < 0, f"foot at x={sx * P.xp:+.0f} reaches the bed")
+        _assert(sample([(sx * P.xp, P.base_top + 0.3, 0.0)])[0, _HOUSING] < 0,
+                f"foot at x={sx * P.xp:+.0f} stands on the plate")
+    # A lightening window each side of the rib, open through the plate.
+    for sz in (1, -1):
+        hole = _line((0.0, bed - 0.5, sz * 0.5 * P.plate_hz), (0.0, P.base_top + 0.5, sz * 0.5 * P.plate_hz), 40)
+        _assert(sample(hole)[:, _HOUSING].min() > 0, f"window at z={sz * 0.5 * P.plate_hz:+.0f} open through the plate")
+    # The rim is solid all round.
+    rim = [(sx * x, mid, sz * (P.plate_hz - 3.0)) for x in np.linspace(0, P.plate_hx - P.plate_round, 20)
+           for sx in (1, -1) for sz in (1, -1)]
+    rim += [(sx * (P.plate_hx - 3.0), mid, sz * z) for z in np.linspace(0, P.plate_hz - P.plate_round, 20)
+            for sx in (1, -1) for sz in (1, -1)]
+    _assert(sample(rim)[:, _HOUSING].max() < 0, "plate rim solid all round")
 
 
 def test_h9_circuits_connected():
@@ -437,7 +465,7 @@ if __name__ == "__main__":
     test_h11_header_self_supporting()
     test_h12_prints_as_it_stands()
     test_h13_support_volume_budget()
-    test_h14_lugs_tied_to_feet()
+    test_h14_mounting_frame()
 
     print()
     if _failures:
