@@ -25,7 +25,15 @@ pieces it builds on already exist:
 - `Printability` already measures overhangs, so manufacturability can be a
   constraint, and the Build tab is where the controls would live.
 
-### S1 — Materials and load cases (M)
+### S1 — Materials and load cases (M) [x]
+
+Done: `fluidform/Physics/materials.py` (`MechanicalMaterial`, six-material
+library, `obj.mechanical`) and `fluidform/Physics/loads.py` (`LoadCase`,
+`FixedSupport`, `Force`, `Pressure`, `Gravity`, rasterised onto voxel-grid
+nodes by `LoadCase.rasterise(VoxelGrid)`, handed to the solver as
+`ti.ndarray` via `to_taichi()`). Units mm, N, MPa. Regions select the
+boundary faces whose centres lie in them. Tests:
+`Tests/test_issue114_s1_materials_loads.py`.
 
 - Mechanical properties beside the visual `Material`: Young's modulus,
   Poisson's ratio, yield strength, density. A small library of print

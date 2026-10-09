@@ -450,6 +450,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue114_s1_materials_loads",
+        "file":    "test_issue114_s1_materials_loads.py",
+        "desc":    "Issue #114 S1: mechanical material library and constants; supports, forces, pressure and gravity rasterised onto voxel-grid nodes (face support, force sums, pressure = p*pi*r^2, rho*V*g); Scene -> SceneVoxelizer -> per-object densities -> ti.ndarray",
+        "timeout": 300,
+    },
+    {
         "name":    "issue139_grid_bool_align",
         "file":    "test_issue139_grid_bool_align.py",
         "desc":    "Issue #139: grid booleans sample the other scene's grid by world position (hole/overlap where the other scene puts it); bool_add grows the grid to cover the other scene, resampling an already-edited grid",

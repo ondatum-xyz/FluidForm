@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Structural optimisation, S1: materials and load cases (#114).** A new
+  `fluidform.Physics`: `MechanicalMaterial` (E, ν, yield, density) with a
+  library (PLA, PETG, PA12, AlSi10Mg, Ti-6Al-4V, 316L), assigned as
+  `obj.mechanical`; and `LoadCase` with `FixedSupport`, `Force`,
+  `Pressure` and `Gravity` on SDF regions, rasterised onto the nodes of a
+  voxel grid (`VoxelGrid.from_voxelizer`) as nodal forces and fixed-DOF
+  masks for the coming GPU solver (S2). Units mm, N, MPa. No solver yet.
 - **One rocket engine example (#150).** `advanced_rocket_engine.py` is now
   the whole engine: an injector head (oxidiser dome, fuel plenum, 19
   coaxial elements, `Thread` AN fuel/oxidiser inlets and an NPT port)
