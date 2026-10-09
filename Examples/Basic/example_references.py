@@ -21,13 +21,15 @@ laid out as one small worked example instead of scattered props:
                    world position and orientation, so it stays put as you
                    orbit (in the style of a drawing pinned behind the part).
 
-(Scene.import_reference_image is the screen-space alternative: it pins a
-picture to the corner of the window instead of to a place in the scene.)
+  Screen overlay   Scene.import_reference_image(): the same picture pinned to
+                   the bottom-left corner of the window instead of to a place
+                   in the scene, so it stays put while the view moves. The
+                   controls panel's Reference tab pans, zooms and fades it.
 
 Run:
     python Examples/Basic/example_references.py
 
-Startup: seconds — no lattices or baked grids.
+Startup: about 11 s on a cold kernel cache, about 1 s once cached.
 """
 
 import os
@@ -120,5 +122,10 @@ renderer = Scene(
     objects=all_objects,
 )
 
-# Default execution loop
+# ── Reference image, pinned to the window ────────────────────────────────────
+# A picture-in-picture overlay for tracing a drawing or matching a sample:
+# it's drawn over the frame, not placed in the scene, so it ignores the
+# camera. Hide it with renderer.show_ref_image = False.
+renderer.import_reference_image(image_path)
+
 renderer.start()

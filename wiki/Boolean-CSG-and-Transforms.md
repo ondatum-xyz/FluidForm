@@ -26,7 +26,7 @@ part = part.union(sphere)          # ValueError: box.intersection(gyroid) is alr
 
 - **Multi-material scenes**: give each material region its own object rather than trying to boolean everything into one. `Examples/Advanced/example_heat_exchanger.py` demonstrates this — hot fluid, cold fluid, wall and housing are separate objects, each with one material, rather than one solid run through several ops.
 - **Three-way combinations**: if you truly need `(A ∩ B) ∪ C`, you need either a different construction (e.g. build the union/intersection analytically inside a custom `SDF()` override) or accept the two-object-scene layout above.
-- **`Sweep`/`Spline` branching**: `Sweep` objects are baked (voxel-grid) primitives in their own right, so a `trunk.union(branch, k=3.0)` between two `Sweep` instances is one CSG op on otherwise-uncomposed objects — that's fine. See `Examples/Basic/example_pipes.py`.
+- **`Sweep`/`Spline` branching**: `Sweep` and `Spline` objects are baked (voxel-grid) primitives in their own right, so a `trunk.union(branch, k=1.2)` between two of them is one CSG op on otherwise-uncomposed objects — that's fine. See the branching Splines in `Examples/Basic/example_pipes.py`.
 
 ## Surface roughening
 
@@ -34,7 +34,7 @@ part = part.union(sphere)          # ValueError: box.intersection(gyroid) is alr
 surface_roughen(scale=1.0, magnitude=0.1, octaves=4)
 ```
 
-Displaces the surface with fractal Brownian motion (fBm) noise, entirely procedural — no texture maps. `scale` controls noise frequency, `magnitude` the displacement amount, `octaves` the number of noise layers (more = finer detail, more expensive). Great on glass for a frosted/etched look — see `Examples/Basic/example_glass_materials.py`.
+Displaces the surface with fractal Brownian motion (fBm) noise, entirely procedural — no texture maps. `scale` controls noise frequency, `magnitude` the displacement amount, `octaves` the number of noise layers (more = finer detail, more expensive). Great on glass for a frosted/etched look in Ray Trace mode — see `Examples/Basic/example_noise.py` for the settings side by side.
 
 ## Domain warps
 

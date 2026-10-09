@@ -27,13 +27,13 @@ raster mode approximates them.
 Run:
     python Examples/Basic/example_materials.py
 
-Startup: ~5 s on first run (kernel compile), about 1 s once cached.
+Startup: about 3.5 s on a cold kernel cache, under 1 s once cached.
 """
 
 import taichi as ti
 
 from fluidform.Primitives import Sphere
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.SceneRenderer import Scene, BuildVolume, Camera
 from fluidform.Assets.Library import MaterialsLibrary
 
 mat = MaterialsLibrary()
@@ -107,6 +107,7 @@ renderer = Scene(
     name="Materials",
     res=(1280, 720),
     build_volume=bv,
+    camera=Camera(pos=(0.0, 66.0, 82.0), target=(0.0, 0.0, 4.0)),
     show_controls=True,
     objects=row1 + row2 + row3 + row4,
 )

@@ -20,19 +20,16 @@ One concept per script, short and fast to start.
 
 | File | What it demonstrates | Startup |
 |---|---|---|
-| `Basic/example_primitives.py` | Every built-in primitive in a 4×5 reference grid, plus a few modifier/CSG combinations | 10 s / 1.1 s |
+| `Basic/example_primitives.py` | Twenty built-in shapes, one of each, on the plate: basic solids, rounded, rings and prisms, cut and special | 5.7 s / 0.9 s |
 | `Basic/example_booleans.py` | Hard/smooth union, subtraction, intersection, hollow-by-subtraction vs `thicken()` — one CSG op per object | 3.9 s / 0.7 s |
-| `Basic/example_transforms.py` | `center=`, quaternion `orientation=`, mirroring, shear, twist, linear/grid/circular patterns, `tile()` | 4.5 s / 0.8 s |
+| `Basic/example_transforms.py` | `center=`, quaternion `orientation=`, mirroring, bend, shear, twist (about the object's centre), linear/grid/circular patterns, `tile()` | 4.8 s / 0.9 s |
 | `Basic/example_materials.py` | Dielectric roughness sweep, metals, glass (clear/tinted/frosted/high-IOR), emitters — presets and raw kwargs | 3.4 s / 0.7 s |
-| `Basic/example_glass_materials.py` | Glass in depth: clear, frosted, tinted and metallic; `surface_roughen()` for frosted/iced glass | 4.6 s / 0.9 s |
-| `Basic/example_lattices.py` | Every TPMS infill in a 4×4 grid — skeletal, sheet, cylindrical/polar warping, novel containers | 10 s / 1.0 s |
-| `Basic/example_noise.py` | `surface_roughen` settings, shear/twist domain warps, Gyroid in Cartesian/cylindrical/polar coordinates | 14 s / 1.3 s |
+| `Basic/example_lattices.py` | Skeletal and sheet TPMS infills, GyroidShell, a lattice in a sphere, cylindrical and polar Gyroids | 9.3 s / 1.0 s |
+| `Basic/example_noise.py` | `surface_roughen` settings side by side, and on parts (cast block, bar, twisted-then-roughened pillar) | 8.0 s / 1.1 s |
 | `Basic/example_pipes.py` | Four ways to make a tube: `Pipe` (upright and tilted), `Helix`, `Spline` (variable-radius hollow coil, smooth-unioned branch), `PipeNetworkBuilder` | 16 s / 4.5 s |
 | `Basic/example_threads.py` | `Thread` across metric, UNC/UNF, NPT, BSP and AN standards, a CSG-tapped hole with its matching bolt, tilted via `orientation=` | 4.6 s / 0.8 s |
 | `Basic/example_mesh_import.py` | Stanford Bunny STL → 128³ SDF, upright on the plate, STL export (`E`), overhang heat-map (`H`) | 5.0 s / 1.6 s |
-| `Basic/example_references.py` | Gizmos, datum planes clipped to the build chamber, construction lines | 11 s / 1.1 s |
-| `Basic/example_reference_image.py` | Picture-in-picture reference-image overlay with pan/zoom/opacity | 3.6 s / 0.7 s |
-| `Basic/example_lens_refraction.py` | Biconvex, plano-concave and ball lenses in front of a world-fixed `RefImage` test chart, in Ray Trace mode; the biconvex lens glides toward the chart via attribute mutation + `sync_objects_to_gpu()` — the animated-scene pattern | 80 s / 1.8 s (includes the Ray Trace compile) |
+| `Basic/example_references.py` | Gizmos, datum planes clipped to the build chamber, construction lines, a `RefImage` in the scene and the same picture as a window overlay | 10.6 s / 1.1 s |
 
 ## Advanced — engineering-scale scenes
 
@@ -50,7 +47,6 @@ Several coordinated parts, derived geometry, presentation-quality rendering.
 | `Advanced/example_pipe_engineering.py` | Five sectioned pipework pieces from standard tables: manifold with tees and elbow, DN50/PN16 flanged spool, coil in a shell, round-to-rectangular duct with a bend, vessel nozzle with reinforcement pad; prints wall and area checks | 4.2 s / 0.9 s |
 | `Advanced/example_mesh_lattice_mould.py` | Imported bunny SDF → skin + graded Gyroid lattice part, and a two-half casting mould with sprue, vents and registration keys; `--export` writes STLs | 6.5 s / 1.7 s |
 | `Advanced/example_am_showcase.py` | Support-free bearing bracket on a build volume with overhang overlay, closed skin, zoned + field-driven variable-density infill, non-printed reference parts | 40 s / 1.6 s |
-| `Advanced/example_fluid_gyroid.py` | Recirculating gyroid packed-bed filter rig: particle fluid through a funnel and lattice into a sump, lattice as render geometry and collision obstacle, Darcy drag kernel | 44 s / 2.5 s |
 | `Advanced/example_radial_engine.py` | Nine-cylinder radial engine, front-on: crankcase, nose case, prop shaft, nine cylinders with a gyroid cooling jacket graded densest at the head (`--fins`, `--compare`), copper intake runners and exhaust loops snaking to a manifold ring, base plate and bracket. Parts folded into one 40° sector each; pipe routes generated per sector | 7.9 s / 1.3 s |
 | `Advanced/advanced_rocket_engine.py` | Rocket engine, quarter-sectioned: injector head (oxidiser dome, fuel plenum, 19 coaxial elements, `Thread` AN/NPT ports) bolted with studs and an O-ring to a copper chamber and bell with a gyroid cooling jacket graded densest at the throat, closeout and coolant manifolds. Each part is one `direct_sdf` object; `--exploded` lifts the head | 14 s / 1.5 s |
 
@@ -59,6 +55,8 @@ Several coordinated parts, derived geometry, presentation-quality rendering.
 | File | What it demonstrates | Startup |
 |---|---|---|
 | `Features/example_field_infill.py` | `PointCloudField` density modulating Gyroid thickness | 20 s / 1.2 s |
+| `Features/example_fluid_gyroid.py` | Recirculating gyroid packed-bed filter rig: particle fluid through a funnel and lattice into a sump, lattice as render geometry and collision obstacle, Darcy drag kernel | 44 s / 2.5 s |
+| `Features/example_lens_refraction.py` | Biconvex, plano-concave and ball lenses in front of a world-fixed `RefImage` test chart, in Ray Trace mode; the biconvex lens glides toward the chart via attribute mutation + `sync_objects_to_gpu()` — the animated-scene pattern | 80 s / 1.8 s (includes the Ray Trace compile) |
 | `Features/example_lenses.py` | 8 lens profiles from CSG with a red backdrop sphere to show refraction | 5.5 s / 0.9 s |
 | `Features/example_pointcloud.py` | Procedural spiral galaxy rendered with `PointCloud` | 3.8 s / 0.8 s |
 | `Features/example_voxelizer.py` | Scene → solid voxel grid on GPU, statistics, CSV export, rotating point-cloud viewer | ~9 min / 10 s (voxeliser kernels are slow to compile) |

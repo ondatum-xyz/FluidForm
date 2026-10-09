@@ -4811,7 +4811,7 @@ class Scene:
         becomes a large overestimate close to the axis/center — the sphere
         tracer overshoots and steps clean through lattice walls there,
         rendering the core as falsely solid regardless of thickness (see
-        Examples/Basic/example_lattices.py Row 4's cylindrical/polar Gyroid).
+        Examples/Basic/example_lattices.py row 3's cylindrical/polar Gyroid).
         Scaling the divisor by max(1, 1/r) keeps the estimate conservative
         (never overshoots) at the cost of smaller/slower steps very close to
         the axis; it does not move the zero-level surface itself.
@@ -5016,8 +5016,10 @@ class Scene:
         dot_num = (k1x - qx) * k2x + (k1y - qy) * k2y
         dot_den = k2x * k2x + k2y * k2y
         t = ti.math.clamp(dot_num / (dot_den + 1e-8), 0.0, 1.0)
-        cbx = qx - (k1x + k2x * t)
-        cby = qy - (k1y + k2y * t)
+        # cb = q - k1 + k2 t (IQ sdCappedCone, as Cone.SDF). This once read
+        # q - (k1 + k2 t), which drew every Cone as a ghost or a broken block.
+        cbx = qx - k1x + k2x * t
+        cby = qy - k1y + k2y * t
         s = -1.0 if (cbx < 0.0 and cay < 0.0) else 1.0
         return s * ti.sqrt(ti.min(cax*cax + cay*cay, cbx*cbx + cby*cby))
 
