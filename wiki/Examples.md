@@ -53,8 +53,7 @@ Several coordinated parts, derived geometry, presentation-quality rendering.
 | `Advanced/example_mesh_lattice_mould.py` | Imported bunny SDF → skin + graded Gyroid lattice part, and a two-half casting mould with sprue, vents and registration keys; `--export` writes STLs | 9 s / 2 s |
 | `Advanced/example_am_showcase.py` | Support-free bearing bracket on a build volume with overhang overlay, closed skin, zoned + field-driven variable-density infill, non-printed reference parts | 52 s / 2.1 s |
 | `Advanced/example_fluid_gyroid.py` | Recirculating gyroid packed-bed filter rig: particle fluid through a funnel and lattice into a sump, lattice as render geometry and collision obstacle, Darcy drag kernel | 106 s / 3.0 s |
-| `Advanced/advanced_rocket_engine.py` | Rocket engine cutaway: `RevolutionSolid` chamber and bell nozzle, `Spline` tube-wall cooling jacket, coaxial swirl injector | 85 s / 39 s (slow even when cached) |
-| `Advanced/example_injector_head.py` | `Thread` across every supported standard, CSG-tapped bores, a rocket injector head assembly | 4.5 s / 0.9 s |
+| `Advanced/advanced_rocket_engine.py` | Rocket engine, quarter-sectioned: injector head (oxidiser dome, fuel plenum, 19 coaxial elements, `Thread` AN/NPT ports) bolted with studs and an O-ring to a copper chamber and bell with a gyroid cooling jacket graded densest at the throat, closeout and coolant manifolds. Each part is one `direct_sdf` object; `--exploded` lifts the head | 14 s / 1.2 s |
 
 ## Features — single-subsystem demos
 

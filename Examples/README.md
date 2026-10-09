@@ -264,18 +264,18 @@ obstacle; Darcy-style bed drag is a small per-frame Taichi kernel.
 Startup: 106 s / 3.0 s.
 
 ### `Advanced/advanced_rocket_engine.py`
-**Rocket Engine Cutaway** — a small liquid rocket engine from SDF primitives
-with a quarter-section cut: a copper chamber and bell nozzle
-(`RevolutionSolid`), a tube-wall cooling jacket of `Spline` tubes, and a
-coaxial swirl injector. `build_engine()` is reused headlessly by
-`Renders/generate_rocket_engine_render.py`.
-Startup: 85 s / 39 s (slow even when cached).
-
-### `Advanced/example_injector_head.py`
-**Rocket Injector Head** — the `Thread` primitive across every supported
-standard (ISO metric, UNC/UNF, NPT, BSP, AN), CSG-tapped bores, and a full
-injector head with propellant inlets, an instrumentation port and mounting
-bosses. Startup: 4.5 s / 0.9 s.
+**Rocket Engine — Chamber and Injector Head** — a quarter-sectioned liquid
+rocket engine: an injector head (oxidiser dome over a fuel plenum, a face
+plate with 19 coaxial elements by polar domain repetition, `Thread` AN fuel
+and oxidiser inlets and an NPT transducer port) bolted with 12 studs and an
+O-ring to a copper chamber and bell nozzle whose liner is wrapped in a
+gyroid cooling jacket graded densest at the throat, under a closeout with
+coolant inlet and outlet manifolds. Each part is one `direct_sdf` object
+with the cutaway inside its SDF. `--exploded` lifts the head off; the
+camera orbits slowly until you click. `build_engine()` is reused headlessly
+by `Renders/generate_rocket_engine_render.py`. Replaces the separate
+injector-head example (its thread survey now lives in
+`Basic/example_threads.py`). Startup: 14 s / 1.2 s.
 
 ---
 
