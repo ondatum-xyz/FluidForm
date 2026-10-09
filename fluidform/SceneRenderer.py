@@ -6160,6 +6160,12 @@ class Scene:
                     p_t += offset
                     if grid_hit == 0:
                         forced_obj = hit_id
+                    else:
+                        # Grid taps: the grid, plus any analytic-layer object
+                        # by plain point query. The ray-culled query's bound
+                        # for a box ahead is a distance along the ray only,
+                        # not a field value a stencil can difference.
+                        forced_obj = RAY_BVH_POINT_QUERY
             if resolving == 1:
                 forced_obj = RAY_BVH_POINT_QUERY
             d = 1e10
@@ -6184,7 +6190,7 @@ class Scene:
             # remove. Same trap, one line away.
             run_analytic = 1
             if ti.static(grid_on):
-                if use_grid == 1 and resolving == 0 and forced_obj == -1:
+                if use_grid == 1 and resolving == 0 and forced_obj < 0:
                     d = self.sample_sdf_grid(p_t)
                 run_analytic = 0
                 if has_analytic == 1 or use_grid == 0 or resolving == 1 or forced_obj >= 0:
