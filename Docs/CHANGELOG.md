@@ -13,7 +13,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   form by distance to the loads (bearing seat, leg feet, bolts). It
   replaces the four Box-and-lattice CSG zones, the two lattice types and
   the PointCloudField (`Features/example_field_infill.py` still shows
-  field driving). The bearing seat is round (was a truncated teardrop). Cold startup 40 s -> 9 s; the framing no longer crops the
+  field driving). The bearing seat is round (was a truncated teardrop); the housing keeps its keel. Cold startup 40 s -> 9 s; the framing no longer crops the
   boss. New suite `example_am_showcase` probes the parts.
 
 - **Four new Basic examples**, for capabilities that had none:

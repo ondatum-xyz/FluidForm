@@ -14,12 +14,12 @@ What it demonstrates
 --------------------
   - BuildVolume with `self_supporting_angle_deg` and `layer_height`, and
     the overhang overlay (`scene.show_overhang`, `overhang_overlay_alpha`)
-  - Designing for print: the legs lean 5 deg steeper than the printer's
-    limit and the lightening window between them has a pointed
-    (unfilleted) apex, so neither needs support. The bearing housing and
-    seat are plain round: the seat's crown is a 22 mm arch, which bridges,
-    and the overlay flags the short flanks of the housing's underside
-    where it leaves the legs.
+  - Designing out supports: every downward-facing exterior surface is at
+    least 5 deg steeper than the printer's limit. The legs lean at that
+    angle, the housing hangs from a keel at the same angle, and the
+    lightening window between the legs has a pointed (unfilleted) apex.
+    The bearing seat is plain round, as a bearing needs; its crown is a
+    22 mm arch, which bridges without support.
   - Four objects, one per material, each a custom `direct_sdf` part with
     its own bounds_min / bounds_max and the front-right cutaway built into
     its SDF. Few objects with much detail each compile and trace far
@@ -146,10 +146,9 @@ def _spec(axis_height, bore_d, boss_wall, leg_width, frame_depth, plate_size,
     c, s = math.cos(angle), math.sin(angle)
     bore_r = bore_d / 2.0
     boss_r = bore_r + boss_wall
-    # The legs' inner faces meet in the window's apex well under the boss,
-    # so the boss sits on a solid node of the A, and the fillet joining boss
-    # to legs (boss_fillet < 6) never reaches the apex and blunts it into a
-    # flat ceiling.
+    # The boss's keel apex sits boss_r / cos below the axis. The window's
+    # apex stays 6 mm under it, so the fillet joining boss to legs
+    # (boss_fillet < 6) never reaches it and blunts it into a flat ceiling.
     apex = axis_height - boss_r / c - 6.0
     if apex < plate_thickness + 8.0:
         raise ValueError("axis_height too low for a window between the legs")
@@ -177,6 +176,19 @@ def _smooth_min(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
 def _smooth_max(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
     h = ti.max(k - ti.abs(a - b), 0.0) / k
     return ti.max(a, b) + h * h * h * k / 6.0
+
+
+@ti.func
+def _teardrop_r(y: ti.f32, x: ti.f32, c: ti.f32, s: ti.f32) -> ti.f32:
+    """Teardrop "radius" in the (x, y) plane: plain radius above, and below
+    the tangent points the distance to two faces at acos(c) from horizontal
+    meeting in a V under the centre. `<= R` is a disc with a printable keel.
+    Lipschitz 1, like a radius."""
+    r = ti.Vector([x, y]).norm()
+    t = r
+    if -y > r * c:
+        t = ti.abs(x) * s - y * c
+    return t
 
 
 @ti.func
@@ -261,8 +273,10 @@ class BracketSkin(GeometryObject):
                              self.plate_t - p.y, self.window_round)
         legs = ti.max(a_frame, -window)
 
-        # Boss: a round housing on the A's node.
-        boss = ti.max(ti.Vector([p.x, p.y - self.axis_y]).norm() - self.boss_r, az - self.depth)
+        # Boss: a round housing with a keel at the print angle under it, so
+        # its underside never goes flatter than the legs. (The bearing seat
+        # inside it stays round.)
+        boss = ti.max(_teardrop_r(p.y - self.axis_y, p.x, self.c, self.s) - self.boss_r, az - self.depth)
 
         solid = _smooth_min(plate, _smooth_min(legs, boss, self.boss_fillet), self.plate_fillet)
         return ti.max(solid, -p.y)  # nothing below the bed
