@@ -6,6 +6,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Heat exchanger: a real mounting plate.** The four eye lugs on thin
+  bars are replaced by a frame the saddle feet stand on: a rounded rim
+  round two lightening windows, beams along the bolt lines, and at each
+  corner a raised boss counterbored for an M5 socket-head cap screw, with a
+  gusset rising from it into the plenum's keel. The holes now sit outside
+  the body's widest point, so the part bolts down from above (it used to
+  need nuts underneath). Prints without support (H12 passes). The support
+  measure (`Tests/measure_hx_support.py`, H13) now counts the mounting
+  plate as part of the design rather than as support: cradle support is
+  19,300 mm³. H6 and H14 are rewritten for the new mount. Cold startup
+  5.9 -> 6.1 s.
+
 - **New Basic example `example_fractal_manifold.py`**: one equal-path
   `FractalManifold` tree (16 tubes, 50° branches) that prints its
   generation radii and checks Murray's law at each split. 3.8 s cold.
