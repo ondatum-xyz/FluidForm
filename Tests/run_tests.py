@@ -452,6 +452,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue142_radial_engine",
+        "file":    "test_issue142_radial_engine.py",
+        "desc":    "Issue #142: radial engine example: nine solid cylinders with open gaps, graded lattice / pitched fins / compare split, pipe centrelines clear of the castings in every sector and inside their sector, intake ends in the manifold ring",
+        "timeout": 600,
+    },
+    {
         "name":    "issue139_grid_bool_align",
         "file":    "test_issue139_grid_bool_align.py",
         "desc":    "Issue #139: grid booleans sample the other scene's grid by world position (hole/overlap where the other scene puts it); bool_add grows the grid to cover the other scene, resampling an already-edited grid",

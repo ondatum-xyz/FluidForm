@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Nine-cylinder radial engine example (#142).**
+  `Examples/Advanced/example_radial_engine.py`: crankcase, nine cylinders
+  with a graded gyroid cooling jacket (or fins, or one of each half),
+  copper pipework snaking from every head to a manifold ring, prop shaft,
+  base plate. Five `direct_sdf` parts, each folded into one 40-degree
+  sector, so it starts in 7.5 s cold and 1 s warm.
 - **One rocket engine example (#150).** `advanced_rocket_engine.py` is now
   the whole engine: an injector head (oxidiser dome, fuel plenum, 19
   coaxial elements, `Thread` AN fuel/oxidiser inlets and an NPT port)
