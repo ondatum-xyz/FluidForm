@@ -35,6 +35,12 @@ class GeometryObject:
     # (or `bounds_min`/`bounds_max`) must be set for a correct BVH AABB.
     direct_sdf = False
 
+    # Mechanical properties for structural analysis (fluidform.Physics,
+    # issue #114): a MechanicalMaterial, or None when unset. Python-side
+    # only, like `name`/`info` — never uploaded to obj_buffer or read by a
+    # render kernel.
+    mechanical = None
+
     def __init__(
         self,
         color: Tuple[float, float, float] = (0.7, 0.7, 0.7),
