@@ -590,8 +590,8 @@ for why it's dense rather than sparse).
 | | `bool_intersect(other)` | ✅ | max(a, b) |
 | **Offset** | `offset(mm)` | ✅ | Dilate (+) or erode (−) |
 | | `shell(thickness)` | ✅ | Hollow shell |
-| | `fillet(r)` | ✅ | Round convex edges |
-| | `smoothen(mm)` | ✅ | Remove features smaller than `mm` |
+| | `fillet(r)` | ✅ | Round convex and concave edges to `r` (offsets re-distanced by jump flooding) |
+| | `smoothen(mm)` | ✅ | `mm > 0` closes gaps, `mm < 0` removes thin features (re-distanced double offset) |
 | **Filter** | `gaussian(sigma)` | ✅ | Separable 3D Gaussian blur |
 | | `median(r)` | ✅ | Median filter (radius 1-2) |
 | | `mean(r)` | ✅ | Box blur |

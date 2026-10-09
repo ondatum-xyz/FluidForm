@@ -440,6 +440,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue140_fillet_smoothen",
+        "file":    "test_issue140_fillet_smoothen.py",
+        "desc":    "Issue #140: fillet/smoothen re-distance the grid between offsets (jump flooding): fillet rounds a cube to the rounded-box SDF, opening removes a thin fin, closing fills a narrow slot",
+        "timeout": 300,
+    },
+    {
         "name":    "issue135_overhang_colour_bar",
         "file":    "test_issue135_overhang_colour_bar.py",
         "desc":    "Issue #135: Build tab overhang colour bar sampled from the overlay's own colour function (overlay pixels match the ramp), threshold mark moves with the angle, no copied colours",
