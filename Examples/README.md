@@ -37,7 +37,7 @@ python Tests/run_examples_headless.py
 4. `Basic/example_materials.py` — how objects look
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
 6. `Basic/example_noise.py` — surface noise
-7. `Basic/example_pipes.py`, `Basic/example_evolving_section.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
+7. `Basic/example_pipes.py`, `Basic/example_evolving_section.py`, `Basic/example_fractal_manifold.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
 8. `Basic/example_grid_edits.py`, `Basic/example_slicing.py`, `Basic/example_printability.py`, `Basic/example_export.py` — editing, inspecting, checking and exporting a part
 9. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
 10. `Advanced/example_heat_exchanger.py` — the flagship
@@ -124,6 +124,13 @@ skin) and blue channels, as two `EvolvingSection` bands of the same
 generator, cut lengthwise by slice 0. Prints how far the channels move and
 the closest they come. `Advanced/example_coral_vent.py` is the full
 version. Startup: 5.3 s / 1.1 s.
+
+### `Basic/example_fractal_manifold.py`
+**Fractal Manifold** — one equal-path `FractalManifold` tree (`mirror=False`):
+an inlet that splits four times, H-tree fashion, into 16 tubes standing on
+the plate, every branch descending at 50°. Startup prints the generation
+table (count, length and diameter per level) and checks Murray's law,
+r_parent³ = 2 r_child³, at every split. Startup: 3.8 s / 0.8 s.
 
 ### `Basic/example_threads.py`
 **Threads** — the `Thread` primitive: one external thread per standard
