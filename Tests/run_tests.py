@@ -452,6 +452,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_pipes",
+        "file":    "test_example_pipes.py",
+        "desc":    "Basic pipes example: Pipe wall/bore and tilted pipe on the plate, hollow Spline open along its bore and at both ends with a solid wall, branching Spline union and crotch, PipeNetwork pipes per edge and joints only where edges meet, objects build in seconds",
+        "timeout": 300,
+    },
+    {
         "name":    "issue142_radial_engine",
         "file":    "test_issue142_radial_engine.py",
         "desc":    "Issue #142: radial engine example: nine solid cylinders with open gaps, graded lattice / pitched fins / compare split, pipe centrelines clear of the castings in every sector and inside their sector, intake ends in the manifold ring",

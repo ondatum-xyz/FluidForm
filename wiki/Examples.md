@@ -27,7 +27,7 @@ One concept per script, short and fast to start.
 | `Basic/example_glass_materials.py` | Glass in depth: clear, frosted, tinted and metallic; `surface_roughen()` for frosted/iced glass | 4.6 s / 0.9 s |
 | `Basic/example_lattices.py` | Every TPMS infill in a 4×4 grid — skeletal, sheet, cylindrical/polar warping, novel containers | 10 s / 1.0 s |
 | `Basic/example_noise.py` | `surface_roughen` settings, shear/twist domain warps, Gyroid in Cartesian/cylindrical/polar coordinates | 14 s / 1.3 s |
-| `Basic/example_pipes.py` | Tube/path primitives — pipes, angular segments (`Pipe ∩ Box`), Helix, branching `Sweep`, variable-radius `Spline` | 57 s / 45 s (slow even when cached) |
+| `Basic/example_pipes.py` | Four ways to make a tube: `Pipe` (upright and tilted), `Helix`, `Spline` (variable-radius hollow coil, smooth-unioned branch), `PipeNetworkBuilder` | 16 s / 4.5 s |
 | `Basic/example_threads.py` | `Thread` across metric, UNC/UNF, NPT, BSP and AN standards, a CSG-tapped hole with its matching bolt, tilted via `orientation=` | 4.6 s / 0.8 s |
 | `Basic/example_mesh_import.py` | Stanford Bunny STL → 128³ SDF, upright on the plate, STL export (`E`), overhang heat-map (`H`) | 5.0 s / 1.6 s |
 | `Basic/example_references.py` | Gizmos, datum planes clipped to the build chamber, construction lines | 11 s / 1.1 s |
