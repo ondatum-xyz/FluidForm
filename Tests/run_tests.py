@@ -444,6 +444,8 @@ SUITES: list[dict] = [
         "file":    "test_issue150_rocket_engine.py",
         "desc":    "Issue #150: merged rocket example: liner and graded gyroid jacket, injector head plenums and 19 coaxial elements, quarter cutaway and exploded view, render script builds and renders from build_engine()",
         "timeout": 600,
+    },
+    {
         "name":    "issue153_live_loading",
         "file":    "test_issue153_live_loading.py",
         "desc":    "Issue #153: loading screen progress is time-based from recorded step timings, finished steps show duration and compiled/cached, frames render without a window, and the SDF cache switched on mid-session compiles inside a live boot sequence",
