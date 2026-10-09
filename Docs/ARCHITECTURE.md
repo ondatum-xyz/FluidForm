@@ -585,9 +585,9 @@ for why it's dense rather than sparse).
 | Category | Op | Status | Purpose |
 |----------|-----|--------|---------|
 | **Bake** | `bake_sdf_grid()` | ✅ | Voxelise all bakeable objects into the grid |
-| **Bool** | `bool_add(other)` | ✅ | min(a, b) |
-| | `bool_subtract(other)` | ✅ | max(a, -b) |
-| | `bool_intersect(other)` | ✅ | max(a, b) |
+| **Bool** | `bool_add(other)` | ✅ | min(a, b); b sampled at a's voxel positions, a's grid grown to cover b |
+| | `bool_subtract(other)` | ✅ | max(a, -b), b sampled by world position |
+| | `bool_intersect(other)` | ✅ | max(a, b), b sampled by world position |
 | **Offset** | `offset(mm)` | ✅ | Dilate (+) or erode (−) |
 | | `shell(thickness)` | ✅ | Hollow shell |
 | | `fillet(r)` | ✅ | Round convex and concave edges to `r` (offsets re-distanced by jump flooding) |
