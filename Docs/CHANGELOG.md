@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Four new Basic examples**, for capabilities that had none:
+  `example_grid_edits.py` (fillet, grid boolean, shell on a baked scene),
+  `example_printability.py` (overhang overlay, `PrintabilityAnalyser`,
+  orientation search, support pillars), `example_export.py` (STL, exact
+  STEP, JSON save and reload) and `example_slicing.py` (slice planes). New
+  suite `example_basic_new` probes the first three. Found along the way,
+  filed as #174 (grid edits on plate-resting parts), #175 (`export_step`
+  tessellated path writes PLY) and #176 (`save_scene` drops the theme).
+
 - **Cone renders correctly (GPU dispatch sign error).** The renderer's
   `_sdf_cone` computed `q - (k1 + k2 t)` where Inigo Quilez's sdCappedCone
   and `Cone.SDF` use `q - k1 + k2 t`, so every Cone drew as a ghost disc
