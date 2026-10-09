@@ -44,6 +44,16 @@ H12 The housing prints as it stands: layer by layer, every solid voxel
     (the cavity counted as solid: its ceilings are the core's job). This
     catches overhanging edges and islands as well as faces, like the flat
     edge each hot nut's outer face used to hang off the rib's sides
+H15 No closed cells: every pocket of space in the part (anything that's
+    neither housing nor gyroid wall) connects to the outside, i.e. to a
+    port. A sealed pocket would trap unfused powder and be dead volume
+    that neither stream can reach. Voxelised at 0.2 mm, 26-connected
+    (the 0.6 mm wall is wider than a voxel's diagonal, so space can't leak
+    through it); single-voxel specks at narrow necks are ignored. Checks
+    itself by planting a sealed void in the grid first. The example seals
+    its core at build time (`_seal_closed_cells`); H15b checks the seal on a
+    second design too (5 mm cells), where the unsealed core has the most
+    pockets
 
 Run:
     python Tests/run_tests.py heat_exchanger
@@ -412,6 +422,95 @@ def test_h14_mounting_frame():
     _assert(sample(rim)[:, _HOUSING].max() < 0, "plate rim solid all round")
 
 
+@ti.kernel
+def _space(nx: int, ny: int, nz: int, x0: float, y0: float, z0: float, h: float,
+           out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
+    # Local-frame voxel centres: 1 space, 0 solid (housing or wall). The
+    # solid is grown by 0.05 mm to close the cosmetic 0.02 mm gap between
+    # the wall's edge and the housing.
+    for i, j, k in ti.ndrange(nx, ny, nz):
+        p = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h]) + HOUSING.center
+        v = ti.u8(1)
+        if HOUSING.SDF(p) < 0.05 or WALL.SDF(p) < 0.05:
+            v = ti.u8(0)
+        out[i, j, k] = v
+
+
+def closed_cells(g, lo, h, min_voxels=3):
+    """Pockets of space in the voxel grid `g` (1 = space) that don't reach
+    the grid's boundary (outside the part), largest first, as
+    (voxels, mm³, local centre). Pockets under `min_voxels` are ignored."""
+    from scipy import ndimage
+    lab, n = ndimage.label(g, structure=np.ones((3, 3, 3)))
+    edge = set()
+    for face in (lab[0], lab[-1], lab[:, 0], lab[:, -1], lab[:, :, 0], lab[:, :, -1]):
+        edge.update(np.unique(face).tolist())
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    ids = [c for c in range(1, n + 1) if c not in edge and sizes[c] >= min_voxels]
+    ids.sort(key=lambda c: -sizes[c])
+    centres = ndimage.center_of_mass(g, lab, ids) if ids else []
+    return [(int(sizes[c]), sizes[c] * h ** 3, lo + (np.asarray(m) + 0.5) * h) for c, m in zip(ids, centres)]
+
+
+def _space_grid(part, housing=None, wall=None):
+    """Space (1) / solid (0) voxels at 0.2 mm over the core, its headers
+    and every fitting; the housing's outside reaches the box's faces, and
+    so does every port's bore. Returns (grid, lo, h)."""
+    h = 0.2
+    lo = np.array([-(part.collar_end + 1.0), -(part.reach + 3.0), -(part.reach + 4.0)])
+    hi = np.array([part.collar_end + 1.0, part.boss_end + 1.0, part.reach + 4.0])
+    n = np.ceil((hi - lo) / h).astype(int)
+    g = np.zeros(n, np.uint8)
+    if housing is None:
+        _space(int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, g)
+    else:
+        _space_of(housing, wall, int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, g)
+    return g, lo, h
+
+
+@ti.kernel
+def _space_of(housing: ti.template(), wall: ti.template(), nx: int, ny: int, nz: int,
+              x0: float, y0: float, z0: float, h: float, out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
+    # As _space, for another build of the part.
+    for i, j, k in ti.ndrange(nx, ny, nz):
+        p = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h]) + housing.center
+        v = ti.u8(1)
+        if housing.SDF(p) < 0.05 or wall.SDF(p) < 0.05:
+            v = ti.u8(0)
+        out[i, j, k] = v
+
+
+def test_h15_no_closed_cells():
+    import importlib.util
+    if importlib.util.find_spec("scipy") is None:
+        print("  SKIP  closed cells (scipy not installed)")
+        return
+    g, lo, h = _space_grid(P)
+
+    # Self-check: a 1 mm void sealed inside the solid wall of the inlet's
+    # hex nut, between its bore and its flats, must be found.
+    planted = g.copy()
+    r = P.cold_r + 0.5 * (P.cold_nut_apothem - P.cold_r)
+    c = np.round((np.array([P.xp, P.cold_nut_mid, P.cold_z + r]) - lo) / h).astype(int)
+    assert g[c[0] - 4:c[0] + 5, c[1] - 4:c[1] + 5, c[2] - 4:c[2] + 5].max() == 0, "planted void isn't in solid"
+    planted[c[0] - 2:c[0] + 3, c[1] - 2:c[1] + 3, c[2] - 2:c[2] + 3] = 1
+    found = closed_cells(planted, lo, h)
+    _assert(any(np.linalg.norm(m - (lo + (c + 0.5) * h)) < 0.5 and v == 125 for v, _, m in found),
+            "closed-cell check finds a planted 1 mm void")
+
+    _assert_no_cells(closed_cells(g, lo, h), "no closed cells: every pocket reaches a port (no trapped powder)")
+
+    # H15b: the build-time seal on a second design.
+    hot5, _, housing5, wall5 = hx.build_heat_exchanger_objects(cutaway=False, cell_size=5.0)
+    g5, lo5, h5 = _space_grid(hot5, housing5, wall5)
+    _assert_no_cells(closed_cells(g5, lo5, h5), "5 mm cells: no closed cells (the seal holds on another design)")
+
+
+def _assert_no_cells(cells, label):
+    detail = "; ".join(f"{mm3:.2f} mm³ at local ({m[0]:.1f}, {m[1]:.1f}, {m[2]:.1f})" for _, mm3, m in cells[:6])
+    _assert(not cells, label, f"{len(cells)} sealed pocket(s), {sum(mm3 for _, mm3, _ in cells):.1f} mm³: {detail}")
+
+
 def test_h9_circuits_connected():
     try:
         from scipy import ndimage
@@ -466,6 +565,7 @@ if __name__ == "__main__":
     test_h12_prints_as_it_stands()
     test_h13_support_volume_budget()
     test_h14_mounting_frame()
+    test_h15_no_closed_cells()
 
     print()
     if _failures:
