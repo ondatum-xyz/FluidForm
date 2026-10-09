@@ -49,6 +49,10 @@ Requires:
 
 Run:
     python Examples/Advanced/example_mesh_lattice_mould.py
+
+Startup: about 6.5 s on a cold kernel cache, about 1.7 s once cached (the
+bunny is voxelised on every start); about 21 ms a frame at 1280x720 in
+Direct mode.
 """
 
 import argparse
@@ -310,8 +314,8 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, cutaway=Tru
     top = g.b_hi[1] - g.b_lo[1] + g.lift + 10.0
     bv = BuildVolume(center=[0.5 * (x0 + x1), 0.5 * top, 0.0], size=[x1 - x0, top, 2.0 * g.b_hi[2] + 20.0])
     w = x1 - x0
-    camera = Camera(pos=(0.5 * (x0 + x1) + 0.1 * w, 0.8 * w, 1.15 * w),
-                    target=(0.5 * (x0 + x1), 0.3 * top, 0.0))
+    camera = Camera(pos=(0.5 * (x0 + x1) + 0.1 * w, 0.85 * w, 1.3 * w),
+                    target=(0.5 * (x0 + x1), 0.42 * top, 0.0))
     return Scene(name="Mesh Lattice & Mould", res=res, camera=camera, build_volume=bv,
                  theme="Classic", show_controls=show_controls, objects=objects,
                  headless=headless, rt_enabled=False)

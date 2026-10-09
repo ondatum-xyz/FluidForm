@@ -48,6 +48,9 @@ Run:
 
 Turn the section off in the Slicing tab (slice 0, State: Off) to see the
 parts whole.
+
+Startup: about 4 s on a cold kernel cache, under 1 s once cached; about
+20 ms a frame at 1280x720 in Direct mode.
 """
 
 import math
@@ -568,8 +571,9 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, section=Tru
 
     w = g.width
     bv = BuildVolume(center=[0.5 * w, 0.5 * g.n_face + 5.0, 0.0], size=[w + 60.0, g.n_face + 10.0, 400.0])
-    # The row is ~2.2 m long: stand back far enough to see all five pieces.
-    camera = Camera(pos=(0.5 * w, 0.5 * w, 0.8 * w), target=(0.5 * w, 100.0, 0.0))
+    # The row is ~2.2 m long and low: seen square-on it is a thin strip, so
+    # look along it from in front of the manifold end, into the section plane.
+    camera = Camera(pos=(-0.2 * w, 0.3 * w, 0.62 * w), target=(0.46 * w, 0.3 * g.n_face, 0.0))
     scene = Scene(name="Pipe Engineering", res=res, camera=camera, build_volume=bv,
                   theme="Classic", show_controls=show_controls, objects=objects,
                   headless=headless, rt_enabled=False)

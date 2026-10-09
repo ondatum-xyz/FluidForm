@@ -48,11 +48,14 @@ load. The geometry itself is generic: nothing in it is a performance claim.
 
 Run:
     python Examples/Advanced/example_scramjet_injector.py
+    python Examples/Advanced/example_scramjet_injector.py --air   # show the airflow (best in Ray Trace)
 
-Startup: about 25 s on a cold kernel cache, a few seconds once cached.
+Startup: about 6 s on a cold kernel cache, about 1 s once cached; about
+22 ms a frame at 1280x720 in Direct mode.
 """
 
 import math
+import sys
 from dataclasses import dataclass
 
 import numpy as np
@@ -420,20 +423,25 @@ def print_design(geo: ScramjetDesign) -> None:
 
 
 def build_scramjet_scene(*, res=(1280, 720), show_controls=False, headless=False, theme="Classic",
-                         **params) -> Scene:
-    objects, geo = build_scramjet_objects(**params)
+                         show_air=False, **params) -> Scene:
+    # The airflow is near-clear glass. The default Direct render draws glass
+    # almost opaque, so a visible airflow hides the lower panel and the bar's
+    # tree; it is off unless asked for (--air), and reads best in Ray Trace.
+    objects, geo = build_scramjet_objects(show_air=show_air, **params)
     print_design(geo)
     hmax = max(h for _, h in geo.outer)
     build_volume = BuildVolume(center=[0.5 * geo.length, geo.lift, 0.0],
                                size=[geo.length + 20.0, 2.0 * hmax + 30.0, geo.width + 2 * geo.side + 20.0],
                                shape="box", self_supporting_angle_deg=45.0)
-    cx = 0.5 * (geo.x_feed + geo.x_panel1)
-    camera = Camera(pos=(cx + 0.18 * geo.length, geo.lift + 0.42 * geo.length, 0.34 * geo.length),
-                    target=(cx, geo.lift - 3.0, 0.0))
+    # The whole flowpath, from in front and above the inlet, looking down into
+    # the cut: inlet ramp, the bar's fan of orifices and the lower panel.
+    cx = 0.5 * geo.length
+    camera = Camera(pos=(cx - 0.35 * geo.length, geo.lift + 0.75 * geo.length, 0.85 * geo.length),
+                    target=(cx + 0.05 * geo.length, geo.lift - 5.0, 0.0))
     return Scene(name="Scramjet Fractal Injector", res=res, camera=camera, build_volume=build_volume,
                  theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False,
                  headless=headless)
 
 
 if __name__ == "__main__":
-    build_scramjet_scene(show_controls=True).start()
+    build_scramjet_scene(show_controls=True, show_air="--air" in sys.argv).start()

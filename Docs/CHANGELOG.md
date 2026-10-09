@@ -6,6 +6,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Advanced examples framed so the subject reads.** `example_coral_vent.py`
+  cut its lengthwise section on z = 0, which runs between two rows of the
+  8 x 8 channel grid, so the section showed almost no hot channels; it now
+  cuts through the row nearest the axis, from a camera that shows the whole
+  vent and the outlet face. `example_scramjet_injector.py` now frames the
+  whole flowpath, and hides the airflow by default: Direct mode drew its
+  near-clear glass as an opaque slab over the panel and the injector tree
+  (`--air` shows it; Direct frame 26.5 -> 21.5 ms). Cameras pulled back or
+  re-aimed in `example_conformal_cooling.py`, `example_mesh_lattice_mould.py`
+  and `example_fractal_mixer.py` (subject cropped) and
+  `example_pipe_engineering.py` (now looks along the row). Startup lines
+  re-measured; cold compile unchanged.
 - **Examples docs match the files again.** `example_fractal_heat_exchanger.py`
   and `example_coral_heat_exchanger.py` (both removed earlier) are gone
   from Examples/README.md, wiki/Examples.md, Docs/ARCHITECTURE.md and
