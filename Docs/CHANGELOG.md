@@ -6,6 +6,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **New Basic example `example_fractal_manifold.py`**: one equal-path
+  `FractalManifold` tree (16 tubes, 50° branches) that prints its
+  generation radii and checks Murray's law at each split. 3.8 s cold.
+
 - **New Basic example `example_evolving_section.py`**: one
   `TransitionSection` (round duct, 16 budded channels gliding to a
   rectangular grid as the envelope morphs to a rounded rectangle), wall and
