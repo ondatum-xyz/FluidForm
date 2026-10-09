@@ -70,7 +70,7 @@ print(f"Grid baked:      {not scene._grid_dirty}")
 
 # Demonstrate chained operators:
 # 1. Offset: grow surfaces outward by 1mm
-# 2. Smoothen: remove features smaller than 0.5mm
+# 2. Smoothen: close gaps and round concave edges up to 0.5mm
 # 3. Shell: hollow to 0.8mm wall thickness
 print("\nApplying: offset(1.0) → smoothen(0.5) → shell(0.8)")
 scene.offset(1.0).smoothen(0.5).shell(0.8)
