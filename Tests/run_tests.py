@@ -452,6 +452,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue114_s1_materials_loads",
+        "file":    "test_issue114_s1_materials_loads.py",
+        "desc":    "Issue #114 S1: mechanical material library and constants; supports, forces, pressure and gravity rasterised onto voxel-grid nodes (face support, force sums, pressure = p*pi*r^2, rho*V*g); Scene -> SceneVoxelizer -> per-object densities -> ti.ndarray",
+        "timeout": 300,
+    },
+    {
         "name":    "issue142_radial_engine",
         "file":    "test_issue142_radial_engine.py",
         "desc":    "Issue #142: radial engine example: nine solid cylinders with open gaps, graded lattice / pitched fins / compare split, pipe centrelines clear of the castings in every sector and inside their sector, intake ends in the manifold ring",
