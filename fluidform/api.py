@@ -17,7 +17,8 @@ If something you need isn't re-exported here yet, add it rather than
 reaching into the internal module directly -- keeps this the single place
 that enumerates FluidForm's supported downstream surface.
 """
-from .GeometryObject import GeometryObject
+from .Assets.Library import MaterialsLibrary
+from .GeometryObject import GeometryObject, Material
 from .MeshObject import MeshObject
 from .Primitives import Capsule, Cone, Cylinder, Primitives, Sphere, Torus
 from .SceneRenderer import BuildVolume, Camera, Scene
@@ -29,6 +30,8 @@ __all__ = [
     "Cone",
     "Cylinder",
     "GeometryObject",
+    "Material",
+    "MaterialsLibrary",
     "MeshObject",
     "Primitives",
     "Scene",

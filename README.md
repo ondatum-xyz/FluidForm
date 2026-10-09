@@ -34,7 +34,7 @@ pip install -e .
 To use a tagged version from another project without cloning:
 
 ```bash
-pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.0"
+pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.1"
 ```
 
 FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) is the plan for getting there.
