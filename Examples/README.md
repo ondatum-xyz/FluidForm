@@ -240,7 +240,7 @@ to `exports/` as STL. Startup: 6.5 s / 1.7 s.
 **Additive-Manufacturing Showcase** — an A-frame bearing bracket prepared
 for printing: on the bed of a build volume with the overhang overlay on,
 designed with no support needed (legs at the print angle, pointed window
-apex, a round bearing seat that bridges), an even skin round one Gyroid
+apex, a keeled housing round a round bearing seat), an even skin round one Gyroid
 that fills plate, legs and bearing housing, graded in closed form to be
 densest at the loads (bearing seat, leg feet, bolts),
 and non-printed reference parts (`printed = False`). Four `direct_sdf`
