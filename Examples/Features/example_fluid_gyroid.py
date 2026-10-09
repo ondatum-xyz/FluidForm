@@ -1,6 +1,6 @@
 """
-Advanced: Gyroid Packed-Bed Filter
-==================================
+Gyroid Packed-Bed Filter
+========================
 A recirculating test rig for a gyroid-lattice filter cartridge. Particle
 fluid leaves a feed nozzle, hits a spray deflector, runs down an inlet
 funnel, trickles through a gyroid packed bed inside a glass housing and
@@ -37,10 +37,11 @@ Layout limits: FluidSystem's spatial hash starts at the origin and its walls
 clamp |x|, |z| <= 20, so the rig sits in the +x/+z quadrant around (10, 10).
 
 Run:
-    python Examples/Advanced/example_fluid_gyroid.py
+    python Examples/Features/example_fluid_gyroid.py
 
-Startup: about 2 minutes on the first (cold) run while Taichi compiles the
-metaball fluid, glass and lattice shaders; a few seconds once cached.
+Startup: about 45 s on the first (cold) run while Taichi compiles the
+metaball fluid, glass and lattice shaders; about 2.5 s once cached.
+About 67 ms a frame at 1280x720 in Direct mode.
 
 build_rig() returns everything a headless script needs; step_process() is
 the per-frame process step the run loop below calls before render().

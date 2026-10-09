@@ -31,7 +31,7 @@ scene = Scene(..., objects=[container, fluid])
 
 ## Collision with scene geometry
 
-Pass another `GeometryObject`'s SDF as `obstacle` (directly, or via the container object used in your scene) to have the fluid collide against arbitrary implicit geometry — a glass container, a Gyroid lattice, anything else in the scene. `Examples/Advanced/example_fluid_gyroid.py` drops particles through a Gyroid lattice, using the lattice as both visual geometry and a physics obstacle — a way to visualise a TPMS surface's flow characteristics.
+Pass another `GeometryObject`'s SDF as `obstacle` (directly, or via the container object used in your scene) to have the fluid collide against arbitrary implicit geometry — a glass container, a Gyroid lattice, anything else in the scene. `Examples/Features/example_fluid_gyroid.py` drops particles through a Gyroid lattice, using the lattice as both visual geometry and a physics obstacle — a way to visualise a TPMS surface's flow characteristics.
 
 ## Controls-panel access
 
