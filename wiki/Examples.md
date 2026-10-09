@@ -32,6 +32,7 @@ One concept per script, short and fast to start.
 | `Basic/example_export.py` | STL, exact STEP and JSON export, then the scene reopened from the JSON | 3.9 s / 1.3 s |
 | `Basic/example_slicing.py` | Slice planes: a skinned gyroid ball cut in half; states and the distance-map visual | 4.5 s / 0.8 s |
 | `Basic/example_evolving_section.py` | One `TransitionSection`: round duct budding to 16 channels that glide to a rectangular grid; wall and channels as two bands, sectioned by a slice plane | 5.3 s / 1.1 s |
+| `Basic/example_fractal_manifold.py` | One equal-path `FractalManifold` tree: inlet to 16 tubes on the plate; prints the generation radii and checks Murray's law at each split | 3.8 s / 0.8 s |
 | `Basic/example_threads.py` | `Thread` across metric, UNC/UNF, NPT, BSP and AN standards, a CSG-tapped hole with its matching bolt, tilted via `orientation=` | 4.6 s / 0.8 s |
 | `Basic/example_mesh_import.py` | Stanford Bunny STL → 128³ SDF, upright on the plate, STL export (`E`), overhang heat-map (`H`) | 5.0 s / 1.6 s |
 | `Basic/example_references.py` | Gizmos, datum planes clipped to the build chamber, construction lines, a `RefImage` in the scene and the same picture as a window overlay | 10.6 s / 1.1 s |
