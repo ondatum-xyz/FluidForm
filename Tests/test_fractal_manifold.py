@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""
+test_fractal_manifold.py — the FractalManifold SDF (fluidform/FractalManifold.py)
+================================================================================
+F1  Murray's law holds at every split: r_parent**n == sum(r_child**n)
+F2  2**K tubes on a uniform grid at the reported pitch, and every
+    inlet-to-tube path has the same length
+F3  The folded SDF (O(levels)) equals a brute-force union of every capsule
+    (O(branches)) with blending off: mirrored, unmirrored, 3 and 7 levels
+F4  Blended, it stays within the blend band of the exact SDF, and stays
+    1-Lipschitz (safe to sphere-trace)
+F6  The SDF is positive everywhere outside the reported bounds
+F7  min_clearance is the tube-to-tube gap on the default tree, and bad
+    parameters raise
+
+(F5 and E1-E7 tested the fractal heat exchanger example, which was removed.
+The library's other users, the fractal mixer and scramjet examples, have
+their own suites.)
+
+Run:
+    python Tests/run_tests.py fractal_manifold
+    python Tests/test_fractal_manifold.py
+"""
+
+import math
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
+
+import taichi as ti
+ti.init(arch=ti.cpu, offline_cache=False)
+
+import numpy as np
+
+from fluidform.FractalManifold import FractalManifold, FractalTreeSpec
+
+PASS = "\033[32mPASS\033[0m"
+FAIL = "\033[31mFAIL\033[0m"
+_failures: list[str] = []
+
+
+def _assert(cond: bool, name: str, detail: str = "") -> None:
+    if cond:
+        print(f"  {PASS}  {name}")
+    else:
+        msg = f"{name}" + (f": {detail}" if detail else "")
+        print(f"  {FAIL}  {msg}")
+        _failures.append(msg)
+
+
+_KERNELS = {}
+
+
+def _eval_sdf(objs, pts) -> np.ndarray:
+    """SDFs of `objs` at world points, shape (n, len(objs)). One kernel per
+    object set, compiled once."""
+    pts = np.ascontiguousarray(np.asarray(pts, np.float32).reshape(-1, 3))
+    out = np.zeros((len(pts), len(objs)), np.float32)
+    key = tuple(id(o) for o in objs)
+    if key not in _KERNELS:
+        @ti.kernel
+        def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
+                o: ti.types.ndarray(dtype=ti.f32, ndim=2)):
+            for i in range(p.shape[0]):
+                for j in ti.static(range(len(objs))):
+                    o[i, j] = objs[j].SDF(p[i])
+
+        _KERNELS[key] = (run, objs)  # keep objs alive so ids stay unique
+    _KERNELS[key][0](pts, out)
+    return out
+
+
+def _brute(spec: FractalTreeSpec, P: np.ndarray) -> np.ndarray:
+    """Union of every capsule, then the flat end faces, in float64."""
+    d = np.full(len(P), np.inf)
+    for s in spec.segments():
+        a, b, r = s["a"], s["b"], s["r"]
+        ab = b - a
+        h = np.clip(np.einsum("ij,j->i", P - a, ab) / ab.dot(ab), 0.0, 1.0)
+        d = np.minimum(d, np.linalg.norm(P - a - h[:, None] * ab, axis=1) - r)
+    d = np.maximum(d, np.abs(P[:, 1]) - spec.end_y)
+    if not spec.mirror:
+        d = np.maximum(d, -P[:, 1])
+    return d
+
+
+def _box_samples(lo, hi, n, pad=0.0, seed=0):
+    lo, hi = np.asarray(lo) - pad, np.asarray(hi) + pad
+    return lo + (hi - lo) * np.random.default_rng(seed).random((n, 3))
+
+
+# ---------------------------------------------------------------------------
+# FractalManifold
+# ---------------------------------------------------------------------------
+
+def test_f1_murray():
+    for n in (3.0, 2.0, 7.0 / 3.0):
+        s = FractalTreeSpec(murray_exponent=n)
+        chain = [s.stem_radius] + s.radii
+        err = max(abs(p ** n - 2.0 * c ** n) / p ** n for p, c in zip(chain, chain[1:]))
+        _assert(err < 1e-12, f"F1 Murray's law at every split (n = {n:.3g})", f"rel err {err:.2e}")
+
+
+def test_f2_grid_and_paths():
+    s = FractalTreeSpec()
+    tubes = s.tube_positions()
+    _assert(len(tubes) == 64 and len(np.unique(tubes.round(6), axis=0)) == 64,
+            "F2 64 distinct tubes")
+    px, pz = s.tube_pitch
+    xs, zs = np.unique(tubes[:, 0].round(6)), np.unique(tubes[:, 1].round(6))
+    _assert(len(xs) == 8 and len(zs) == 8 and np.allclose(np.diff(xs), px)
+            and np.allclose(np.diff(zs), pz), "F2 tubes on a uniform 8 x 8 grid at the reported pitch",
+            f"x {np.diff(xs)}, z {np.diff(zs)}")
+    _assert(abs(2 * xs.max() - s.width) < 1e-9, "F2 tube grid spans `width` along X")
+
+    # Path length to each leaf, walking the segment list from the root.
+    segs = s.segments(collector=False)
+    by_start = {}
+    for g in segs:
+        by_start.setdefault(tuple(g["a"].round(9)), []).append(g)
+    lengths = []
+
+    def walk(node, acc):
+        kids = [g for g in by_start.get(tuple(node.round(9)), []) if g["level"] >= 0]
+        if not kids:
+            lengths.append(acc)
+        for g in kids:
+            if g["level"] == s.levels:
+                lengths.append(acc)
+            else:
+                walk(g["b"], acc + np.linalg.norm(g["b"] - g["a"]))
+
+    walk(np.array([0.0, s.root_y, 0.0]), 0.0)
+    lengths = np.array(lengths)
+    _assert(len(lengths) == 64 and np.ptp(lengths) < 1e-9,
+            "F2 every inlet-to-tube path has the same length", f"spread {np.ptp(lengths):.2e}")
+
+
+def test_f3_fold_exact():
+    for kw in (dict(), dict(levels=3), dict(mirror=False), dict(levels=7, branch_angle_deg=60.0)):
+        m = FractalManifold(blend=0.0, **kw)
+        P = _box_samples(*m.spec.bounds(), 30000, pad=4.0, seed=1)
+        # Also hug the channels, where the fold matters most.
+        segs = m.spec.segments()
+        rng = np.random.default_rng(2)
+        idx = rng.integers(len(segs), size=20000)
+        t = rng.random(20000)[:, None]
+        near = np.array([segs[i]["a"] for i in idx]) * (1 - t) + np.array([segs[i]["b"] for i in idx]) * t
+        near += rng.normal(scale=1.5, size=near.shape)
+        P = np.vstack([P, near])
+        got = _eval_sdf([m], P)[:, 0]
+        err = np.abs(got - _brute(m.spec, P)).max()
+        _assert(err < 1e-3, f"F3 folded SDF == brute-force union {kw or '(default)'}",
+                f"max |err| {err:.2e} mm over {len(P)} points")
+
+
+def test_f4_blended_bounded_and_lipschitz():
+    m = FractalManifold()  # blend 0.6
+    exact = FractalManifold(blend=0.0)
+    P = _box_samples(*m.spec.bounds(), 40000, seed=3)
+    d = _eval_sdf([m, exact], P)
+    band = m.spec.blend * m.spec.stem_radius
+    dev = np.abs(d[:, 0] - d[:, 1]).max()
+    _assert(dev <= band, "F4 blended SDF within blend * r_stem of the exact one",
+            f"max dev {dev:.3f} > {band:.3f}")
+    rng = np.random.default_rng(4)
+    A = P[:20000]
+    B = A + rng.normal(size=A.shape) * 0.5
+    dA, dB = _eval_sdf([m], A)[:, 0], _eval_sdf([m], B)[:, 0]
+    ratio = (np.abs(dA - dB) / np.linalg.norm(A - B, axis=1)).max()
+    _assert(ratio <= 1.01, "F4 blended SDF is 1-Lipschitz", f"max slope {ratio:.3f}")
+
+
+def test_f6_outside_bounds():
+    m = FractalManifold(center=ti.Vector([3.0, 50.0, -2.0]))
+    lo, hi = np.array(m.bounds_min), np.array(m.bounds_max)
+    c = np.array([3.0, 50.0, -2.0])
+    P = _box_samples(lo + c, hi + c, 60000, pad=15.0, seed=5)
+    outside = np.any((P < lo + c) | (P > hi + c), axis=1)
+    d = _eval_sdf([m], P[outside])[:, 0]
+    _assert(d.min() > 0.0, "F6 SDF positive outside the reported bounds", f"min {d.min():.3f}")
+
+
+def test_f7_clearance_and_validation():
+    s = FractalTreeSpec()
+    gap = s.tube_pitch[1] - 2 * s.tube_radius
+    _assert(abs(s.min_clearance() - gap) < 0.05,
+            "F7 default clearance is the tube-to-tube gap", f"{s.min_clearance():.3f} vs {gap:.3f}")
+    bad = 0
+    for kw in (dict(levels=0), dict(branch_angle_deg=90.0), dict(width=-1.0), dict(murray_exponent=0.0)):
+        try:
+            FractalTreeSpec(**kw)
+        except ValueError:
+            bad += 1
+    _assert(bad == 4, "F7 invalid parameters raise ValueError")
+    try:
+        FractalManifold(spec=s, levels=4)
+        _assert(False, "F7 spec= and spec keywords together raise")
+    except TypeError:
+        _assert(True, "F7 spec= and spec keywords together raise")
+
+
+if __name__ == "__main__":
+    print("=" * 60)
+    print("FractalManifold tests")
+    print("=" * 60)
+    test_f1_murray()
+    test_f2_grid_and_paths()
+    test_f3_fold_exact()
+    test_f4_blended_bounded_and_lipschitz()
+    test_f6_outside_bounds()
+    test_f7_clearance_and_validation()
+    print()
+    if _failures:
+        print(f"FAILED  {len(_failures)} test(s):")
+        for f in _failures:
+            print(f"  - {f}")
+        sys.exit(1)
+    print("All FractalManifold tests passed.")
+    sys.exit(0)

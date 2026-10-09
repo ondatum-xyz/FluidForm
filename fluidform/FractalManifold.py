@@ -63,7 +63,7 @@ Separation of concerns
 ``FractalTreeSpec`` is pure Python/NumPy: dimensions, every segment, the
 clearance between channels, and the channels' length, wetted area and
 volume. It's safe to use without ``ti.init()``. (It's geometry only: the
-fractal heat exchanger example adds a laminar flow estimate on top.) ``FractalManifold`` wraps a spec as a
+examples that use it add their own flow estimates on top.) ``FractalManifold`` wraps a spec as a
 ``direct_sdf`` geometry object.
 
 Usage
