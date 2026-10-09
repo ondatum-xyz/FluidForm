@@ -49,67 +49,67 @@ python Tests/run_examples_headless.py
 ### `Basic/example_primitives.py`
 **Primitive Gallery** — every built-in SDF primitive in a 4×5 grid: core
 shapes, rounded/ellipsoidal variants, curves and cuts, plus a few modifier
-and CSG combinations. Startup: 20 s / 1.3 s.
+and CSG combinations. Startup: 10 s / 1.1 s.
 
 ### `Basic/example_booleans.py`
 **Boolean Operations** — hard and smooth union, subtraction (notched and
 dimpled boxes), intersection (rounded die, lens), a hollow sphere by
 subtraction and the same wall made with `thicken()`. Each object carries
-exactly one CSG op. Startup: 4.5 s / 0.9 s.
+exactly one CSG op. Startup: 3.9 s / 0.7 s.
 
 ### `Basic/example_transforms.py`
 **Transforms & Patterns** — `center=` translation, quaternion `orientation=`
 rotation, a mirrored pair, `apply_shear`, `apply_twist`, and the
 linear/grid/circular patterns and `tile()`. Warps and patterns act about the
-world axes, which the docstring explains. Startup: 4.9 s / 0.9 s.
+world axes, which the docstring explains. Startup: 4.5 s / 0.8 s.
 
 ### `Basic/example_materials.py`
 **Materials** — the same sphere in every material family: dielectric
 roughness sweep, metals (presets and raw kwargs), glass (clear, tinted,
 frosted, high-IOR) and emitters. Best in Ray Trace mode.
-Startup: 3.3 s / 0.7 s.
+Startup: 3.4 s / 0.7 s.
 
 ### `Basic/example_glass_materials.py`
 **Glass & Material Showcase** — a closer look at glass: clear, frosted,
 tinted and metallic side by side, with `surface_roughen()` for frosted/iced
-glass with no texture maps. Startup: 5.3 s / 0.9 s.
+glass with no texture maps. Startup: 4.6 s / 0.9 s.
 
 ### `Basic/example_lattices.py`
 **TPMS Lattice Showcase** — every built-in TPMS infill (Gyroid, Schwarz P/D,
 GridLattice, Fischer–Koch, Split-P, GyroidShell) in a 4×4 grid: skeletal and
 sheet variants, novel containers, cylindrical/polar warping, and an explicit
-node + beam lattice for comparison. Startup: 21 s / 1.3 s.
+node + beam lattice for comparison. Startup: 10 s / 1.0 s.
 
 ### `Basic/example_noise.py`
 **Noise & Deformation** — `surface_roughen` at several scales/magnitudes,
 shear and twist domain warps (stacked with roughening), and a Gyroid in
-Cartesian, cylindrical and polar coordinates. Startup: 25 s / 1.8 s.
+Cartesian, cylindrical and polar coordinates. Startup: 14 s / 1.3 s.
 
 ### `Basic/example_pipes.py`
 **Pipes, Segments, Splines & Sweeps** — 3×3 gallery of tube/path
 primitives: basic pipes, angular segments (`Pipe ∩ Box`), Helix, a branching
 `Sweep` with a smooth-union weld, and a variable-radius hollow `Spline`.
-Startup: 69 s / 46 s (slow even when cached).
+Startup: 57 s / 45 s (slow even when cached).
 
 ### `Basic/example_threads.py`
 **Threads** — the `Thread` primitive: one external thread per standard
 (ISO metric, UNC, UNF, tapered NPT, BSP, AN), a tapped M10 hole made by
 subtracting a thread from a block with its matching bolt, and a tilted
-tapped hole using `orientation=`. Startup: 6.3 s / 1.2 s.
+tapped hole using `orientation=`. Startup: 4.6 s / 0.8 s.
 
 ### `Basic/example_mesh_import.py`
 **Mesh Import Round-Trip** — the Stanford Bunny STL voxelised into a 128³
-SDF, smooth-unioned with a sphere, and exported back to STL (press `E`).
-Press `H` for the overhang heat-map. Startup: 7.5 s / 1.7 s.
+SDF, stood upright on the plate, and exported back to STL (press `E`).
+Press `H` for the overhang heat-map. Startup: 5.0 s / 1.6 s.
 
 ### `Basic/example_references.py`
 **Reference Geometry** — Gizmos, datum planes clipped to the build chamber,
-and construction lines. Startup: 9.1 s / 1.0 s.
+and construction lines. Startup: 11 s / 1.1 s.
 
 ### `Basic/example_reference_image.py`
 **Reference Image Overlay** — a picture-in-picture reference image with
 pan/zoom/opacity controls in the "Reference" panel tab, for tracing profiles
-or matching materials. Startup: 3.0 s / 0.7 s.
+or matching materials. Startup: 3.6 s / 0.7 s.
 
 ### `Basic/example_lens_refraction.py`
 **Lens Refraction** — a biconvex lens, a plano-concave lens and a ball lens
@@ -119,7 +119,7 @@ picture read at a glance. Starts in Ray Trace mode, which refraction needs.
 Also the pattern for animated scenes: the biconvex lens glides toward the
 chart and back (its "F" flips from inverted to upright) by attribute
 mutation + `sync_objects_to_gpu()` from a custom loop.
-Startup: 72 s / 1.8 s (includes the Ray Trace compile).
+Startup: 80 s / 1.8 s (includes the Ray Trace compile).
 
 ---
 
@@ -132,20 +132,7 @@ thresholds of the same field, so they can never mix. Housing with volute
 cold headers, port fittings, a printable cradle and a section cut. Every
 part is a custom `direct_sdf` primitive. `main.py` at the repo root is a
 shim for this file, used by `Renders/generate_renders.py`.
-Startup: 9.4 s / 1.3 s.
-
-### `Advanced/example_fractal_heat_exchanger.py`
-**Fractal Heat Exchanger** — a liquid-liquid exchanger whose hot side is
-one central inlet branching six times into 64 tubes and recombining into
-one outlet, with the cold stream filling the shell round the whole tree
-(counterflow). Built on the new `fluidform.FractalManifold` SDF: lengths
-shrink by 2^-1/2 per level so every path is the same length (even flow),
-diameters follow Murray's law (least laminar ΔP for the channel volume),
-and the SDF costs eight capsules however many branches there are. Prints
-the dimensions and a laminar ΔP / wetted-area / hA estimate against a
-straight pipe and a uniform-diameter tree. Printable housing (rounded-cone
-roofs, inclined teardrop-bored ports, bolt-down stand) with a section cut.
-Startup: 18 s / 1.9 s.
+Startup: 6.5 s / 1.1 s.
 
 ### `Advanced/example_coral_vent.py`
 **Coral Vent** — a vent adapter, round duct to rectangular register, with a
@@ -158,7 +145,7 @@ the assignment of least total squared move, so no two collide on the way (the
 report shows the closest approach). Bolted round flange at the bottom,
 rectangular frame at the top; prints axis-up with walls leaning at most ~36°.
 Slice 0 cuts it lengthwise; drag slice 1 along the axis to watch the section
-turn rectangular. Startup: ~15 s / ~3 s.
+turn rectangular. Startup: 9 s / 2.4 s.
 
 ### `Advanced/example_fractal_mixer.py`
 **Fractal Micromixer** (a mock diagnostic cartridge) — a sample and a reagent
@@ -169,7 +156,7 @@ every jet has the other fluid for neighbours; one outlet. A clear printed
 cartridge body with luer-style collars, front half cut away. Prints jet
 Reynolds number and a first-order diffusive mixing time, and says plainly
 how much too big this model is to actually mix (it is a model).
-Startup: 13 s / ~2 s.
+Startup: 6.6 s / 1.0 s.
 
 ### `Advanced/example_scramjet_injector.py`
 **Scramjet: Fractal Cooling and Hydrogen Injector** (a mock-up, about one
@@ -182,7 +169,7 @@ ending in 16 orifices on the bar's blunt base, injecting parallel to the
 air. `build_scramjet_scene(cut="panel")` opens the lower panel from above,
 `cut="bar"` (default) cuts through the bar's mid-plane, `"side"` lengthwise.
 Prints a first-order cooling check at a stated flight condition and heat
-flux. Startup: ~13 s / ~2 s.
+flux. Startup: 6.4 s / 1.0 s.
 
 ### `Advanced/example_coral_cores.py`
 **Coral Heat-Exchanger Cores** — cores from the new
@@ -201,26 +188,14 @@ name cores on the command line (`budding`, `maze`, `labyrinth`, `tri` for a
 maze growing in every bud, and `disc` for 64 channels laid out to fill a
 circle instead of a rectangle) to choose. At startup each core prints a report
 per station: pieces per fluid, wetted perimeter, wall thickness and how far
-the walls lean. Startup: ~35 s cold for the default three cores, ~3 s
-cached.
-
-### `Advanced/example_coral_heat_exchanger.py`
-**Coral Heat Exchanger** — a complete printable exchanger round an
-`EvolvingSection` core (`--core maze` or `--core labyrinth`). Flat bottom
-cap with each fluid's port as a flush face-seal bore; at the top, 50°
-conical plenums narrow onto pipe stubs (coaxial for the maze, side by side
-for the labyrinth); a housing grown from the fluid regions by the skin
-thickness. The core is sized so walls lean at most 40° from the axis, so
-the whole part prints axis-up without support. Budding cores aren't
-offered: re-merging them is unprintable. Long cold compile (the RT kernel
-takes minutes); a few seconds once cached.
+the walls lean. Startup: 17 s / 4.8 s (default 3 cores; more with `--sections`).
 
 ### `Advanced/example_conformal_cooling.py`
 **Conformal-Cooled Mould Core Insert** — a printed tool-steel core insert
 with a spiral cooling channel held at constant depth under the moulding
 surface, risers and galleries derived from the spiral, a graded gyroid
 interior, brass fittings and dowels, and the ejected moulding.
-Quarter-section cutaway. Startup: 7.4 s / 1.1 s.
+Quarter-section cutaway. Startup: 5.9 s / 1.0 s.
 
 ### `Advanced/example_mechanical_assembly.py`
 **Single-Stage Gearbox Assembly** — a parametric spur-gear reducer: a
@@ -228,7 +203,7 @@ cast-iron housing split at the shaft line with its lid exploded upward,
 involute pinion and wheel phased to mesh, stepped shafts with ISO 6885 keys,
 62xx ball bearings and threaded flange bolts, with a quarter cut through the
 pinion axis. Bearings, keys, shaft sizes and the bolt pattern all follow from
-`module`, tooth counts and input shaft diameter. Startup: 5.7 s / 1.2 s.
+`module`, tooth counts and input shaft diameter. Startup: 5.0 s / 1.0 s.
 
 ### `Advanced/example_pipe_engineering.py`
 **Pipe Engineering** — five recognisable pieces of pipework sized from
@@ -237,7 +212,7 @@ show: a DN50 manifold with three DN25 tees and a long-radius elbow, a DN50 /
 PN16 flanged spool, a copper coil in a DN150 shell, a round-to-rectangular
 duct with a 90° bend, and a DN250 vessel with a DN50 nozzle, reinforcement
 pad and saddles. Prints pressure-wall and nozzle-area checks at startup.
-Startup: 4.9 s / 0.8 s.
+Startup: 4.2 s / 0.9 s.
 
 ### `Advanced/example_mesh_lattice_mould.py`
 **Imported Mesh: Lattice Part and Casting Mould** — the Stanford Bunny's SDF
@@ -245,7 +220,7 @@ used three ways: a 2 mm skin round a graded Gyroid core with powder-escape
 holes, and a two-part casting mould (drag and lifted cope) split at the
 bunny's widest section, with a sprue and pouring cup, ear vents and
 registration keys placed from the mesh. `--export [--res N]` writes each part
-to `exports/` as STL. Startup: about 9 s / 2 s.
+to `exports/` as STL. Startup: 6.5 s / 1.7 s.
 
 ### `Advanced/example_am_showcase.py`
 **Additive-Manufacturing Showcase** — an A-frame bearing bracket prepared
@@ -253,7 +228,7 @@ for printing: on the bed of a build volume with the overhang overlay on,
 designed with no support needed (teardrop bore roof, keeled boss, pointed
 window apex), a closed skin round variable-density infill (dense Schwarz-D
 plate, field-driven Gyroid legs thickening toward the load points), and
-non-printed reference parts (`printed = False`). Startup: 52 s / 2.1 s.
+non-printed reference parts (`printed = False`). Startup: 40 s / 1.6 s.
 
 ### `Advanced/example_fluid_gyroid.py`
 **Gyroid Packed-Bed Filter** — a recirculating rig: particle fluid from a
@@ -261,7 +236,7 @@ nozzle hits a deflector, runs down a funnel, trickles through a gyroid
 packed bed in a glass housing and drains into a sump, from which a "pump"
 recycles it. The lattice is both rendered geometry and the collision
 obstacle; Darcy-style bed drag is a small per-frame Taichi kernel.
-Startup: 106 s / 3.0 s.
+Startup: 44 s / 2.5 s.
 
 ### `Advanced/example_radial_engine.py`
 **Nine-Cylinder Radial Engine** — a radial aero engine seen front-on: a
@@ -273,7 +248,7 @@ head (`--fins` for cast fins, `--compare` for one of each per half). Each
 part is one `direct_sdf` object folded into a 40-degree sector, so nine
 cylinders and 18 pipes compile like one and two; pipe routes come from
 Catmull-Rom splines through control points generated per sector.
-Startup: 7.5 s / 1.0 s.
+Startup: 7.9 s / 1.3 s.
 
 ### `Advanced/advanced_rocket_engine.py`
 **Rocket Engine — Chamber and Injector Head** — a quarter-sectioned liquid
@@ -287,7 +262,7 @@ with the cutaway inside its SDF. `--exploded` lifts the head off; the
 camera orbits slowly until you click. `build_engine()` is reused headlessly
 by `Renders/generate_rocket_engine_render.py`. Replaces the separate
 injector-head example (its thread survey now lives in
-`Basic/example_threads.py`). Startup: 14 s / 1.2 s.
+`Basic/example_threads.py`). Startup: 14 s / 1.5 s.
 
 ---
 
