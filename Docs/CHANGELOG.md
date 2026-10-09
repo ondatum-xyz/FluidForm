@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Basic pipes example: 56 s -> 16 s cold, 43 s -> 4.4 s warm.** Almost
+  all of the old start was two 80-point `Spline`s (about 22 s each to
+  build, every run); ten points make the same smooth coil. The example now
+  teaches four ways to make a tube (`Pipe`, `Helix`, `Spline`, and
+  `PipeNetworkBuilder`, which had no example) and drops the `Pipe ∩ Box`
+  segments (a booleans topic) and `Sweep` (it stamps its profile once per
+  path segment, so a ring profile comes out ribbed). The hollow Spline's
+  inner curve now runs past both ends, so the tube is open rather than
+  capped. Geometry is in `build_pipe_objects()`, probed by the new
+  `example_pipes` suite.
+
 - **Advanced examples framed so the subject reads.** `example_coral_vent.py`
   cut its lengthwise section on z = 0, which runs between two rows of the
   8 x 8 channel grid, so the section showed almost no hot channels; it now
