@@ -440,6 +440,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue139_grid_bool_align",
+        "file":    "test_issue139_grid_bool_align.py",
+        "desc":    "Issue #139: grid booleans sample the other scene's grid by world position (hole/overlap where the other scene puts it); bool_add grows the grid to cover the other scene, resampling an already-edited grid",
+        "timeout": 300,
+    },
+    {
         "name":    "issue135_overhang_colour_bar",
         "file":    "test_issue135_overhang_colour_bar.py",
         "desc":    "Issue #135: Build tab overhang colour bar sampled from the overlay's own colour function (overlay pixels match the ramp), threshold mark moves with the angle, no copied colours",
