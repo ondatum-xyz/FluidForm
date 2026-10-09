@@ -239,12 +239,13 @@ to `exports/` as STL. Startup: 6.5 s / 1.7 s.
 ### `Advanced/example_am_showcase.py`
 **Additive-Manufacturing Showcase** — an A-frame bearing bracket prepared
 for printing: on the bed of a build volume with the overhang overlay on,
-designed with no support needed (teardrop bore roof, keeled boss, pointed
-window apex), a closed skin round variable-density infill (dense Schwarz-D
-plate, Gyroid legs graded in closed form to thicken toward the load points),
+designed with no support needed (legs at the print angle, pointed window
+apex, a round bearing seat that bridges), an even skin round one Gyroid
+that fills plate, legs and bearing housing, graded in closed form to be
+densest at the loads (bearing seat, leg feet, bolts),
 and non-printed reference parts (`printed = False`). Four `direct_sdf`
 objects, one per material, each with the cutaway inside its SDF.
-Startup: 9 s / 1.1 s.
+Startup: 9 s / 1.2 s.
 
 ### `Advanced/example_radial_engine.py`
 **Nine-Cylinder Radial Engine** — a radial aero engine seen front-on: a

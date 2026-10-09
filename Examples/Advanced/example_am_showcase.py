@@ -14,28 +14,27 @@ What it demonstrates
 --------------------
   - BuildVolume with `self_supporting_angle_deg` and `layer_height`, and
     the overhang overlay (`scene.show_overhang`, `overhang_overlay_alpha`)
-  - Designing out supports: every downward-facing exterior surface is at
-    least 5 deg steeper than the printer's limit. The legs lean at that
-    angle, the boss hangs from a teardrop keel, the bearing bore has a
-    truncated teardrop roof, and the lightening window between the legs
-    has a pointed (unfilleted) apex.
+  - Designing for print: the legs lean 5 deg steeper than the printer's
+    limit and the lightening window between them has a pointed
+    (unfilleted) apex, so neither needs support. The bearing housing and
+    seat are plain round: the seat's crown is a 22 mm arch, which bridges,
+    and the overlay flags the short flanks of the housing's underside
+    where it leaves the legs.
   - Four objects, one per material, each a custom `direct_sdf` part with
     its own bounds_min / bounds_max and the front-right cutaway built into
     its SDF. Few objects with much detail each compile and trace far
     faster than many library objects joined by CSG.
-  - A closed skin: `BracketSkin` is the part's outer solid minus an inner
-    cavity, so the lattice is fully enclosed, while the bolt lugs and the
-    load node under the bearing stay solid (100% infill)
-  - Variable-density infill in one SDF (`BracketCore`), two ways:
-      * zones: a dense Schwarz-D lattice in the base plate, which carries
-        the bolt preload, and a sparser Gyroid in the legs, each clipped to
-        the skin's own cavity boxes (grown 0.3 mm into the skin so they
-        bond), so the lattice fills the cavity and never pokes out
-      * grading: the leg Gyroid's wall thickness is a closed-form function
-        of the distance to the load points (each leg's foot and head), so
-        its walls thicken toward the joints and thin out mid-span.
-        (Features/example_field_infill.py drives a lattice from a
-        PointCloudField instead.)
+  - A closed skin: `BracketSkin` is the part's outer solid minus the same
+    solid shrunk by the skin thickness, so the skin is one even wall all
+    over, round the bore too, and the lattice fills the plate, the legs
+    and the bearing housing right up to it. Pads round the bolt holes,
+    under the screw heads, stay solid.
+  - Load-graded infill (`BracketCore`): one Gyroid through the whole
+    cavity, its wall thickness a closed-form function of the distance to
+    the nearest load (the bearing seat, the legs' feet, the bolts), so it
+    is dense where the load goes in and sparse in between.
+    (Features/example_field_infill.py drives a lattice from a
+    PointCloudField instead.)
   - Reference parts with `printed = False` (bearing and shaft in steel;
     the bearing shield and four M5 cap screws in black): left out of the
     overhang check and of `with scene.printed_only():`
@@ -48,11 +47,10 @@ Key parameters (build_bracket_objects)
   skin               solid wall round the lattice core
   self_supporting_deg  the printer's limit, from vertical (BuildVolume's
                      convention); slopes are designed 5 deg inside it
-  leg_period / leg_thickness     graded Gyroid in the legs
-  plate_period / plate_thickness_lattice  dense Schwarz-D in the base plate
-  sparse_mult        the leg Gyroid's wall thickness mid-span, as a multiple
-                     of leg_thickness (rises to 2x at the load points)
-  load_radius        how far the thickening reaches round each load point
+  lattice_period / lattice_thickness   the Gyroid's cell and wall
+  sparse_mult        wall thickness far from every load, as a multiple of
+                     lattice_thickness (rises to 2x at the loads)
+  load_radius        how far the thickening reaches round each load
   cutaway            cut away the front-right quarter to show the core
   references         add the bearing, shaft and screws
 CAMERA_POS (module level) sets the view.
@@ -61,7 +59,7 @@ Run:
     python Examples/Advanced/example_am_showcase.py
 
 Startup: about 9 s on a cold kernel cache (was 39 s with 17 library
-objects), about 1.1 s once cached; about 36 ms a frame at 1280x720 in
+objects), about 1.2 s once cached; about 36 ms a frame at 1280x720 in
 Direct mode.
 
 The geometry lives in build_bracket_objects() / build_scene() so it can be
@@ -69,7 +67,7 @@ reused headlessly, e.g. build_scene(headless=True, res=(640, 360)).
 """
 
 import math
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 
 import taichi as ti
 
@@ -107,7 +105,6 @@ class _Spec:
     bore_r: float
     boss_r: float
     depth: float        # half-depth (Z) of the legs and boss
-    roof: float         # bore roof flat, above the axis
     c: float            # cos / sin of the print angle (from horizontal)
     s: float
     apex: float         # window apex height
@@ -119,18 +116,12 @@ class _Spec:
     bolt_x: float
     bolt_z: float
     bolt_r: float
+    pad_r: float        # solid pad round each bolt hole, under the screw head
     skin: float
-    cav_hx: float       # plate cavity X half-extent (the lugs are outside it)
-    leg_y0: float       # leg cavity's end centres, as heights on the leg midline
-    leg_y1: float
     window_round: float
     plate_fillet: float
     boss_fillet: float
     cutaway: bool
-
-    @property
-    def tan(self) -> float:
-        return self.s / self.c
 
     @property
     def leg_mid(self) -> float:
@@ -141,18 +132,6 @@ class _Spec:
     def leg_point(self, y):
         """Right leg midline at height y."""
         return ((self.leg_mid - y * self.c) / self.s, y)
-
-    def leg_cavity(self, side):
-        """(center, half-extents, angle) of one leg's cavity box. side = +1
-        is the right leg. Local X runs along the leg, local Y across it."""
-        x0, y0 = self.leg_point(self.leg_y0)
-        x1, y1 = self.leg_point(self.leg_y1)
-        half_len = 0.5 * math.hypot(x1 - x0, y1 - y0)
-        center = (side * 0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.0)
-        half = (half_len, 0.5 * self.leg_w - self.skin, self.depth - self.skin)
-        # The right leg runs up and to the left: pi - the print angle.
-        angle = (math.pi - math.atan2(self.s, self.c)) if side > 0 else math.atan2(self.s, self.c)
-        return center, half, angle
 
     @property
     def top(self) -> float:
@@ -167,41 +146,20 @@ def _spec(axis_height, bore_d, boss_wall, leg_width, frame_depth, plate_size,
     c, s = math.cos(angle), math.sin(angle)
     bore_r = bore_d / 2.0
     boss_r = bore_r + boss_wall
-    # The boss's keel apex sits boss_r / cos below the axis. The window's
-    # apex stays 6 mm under it, so the fillet joining boss to legs
-    # (boss_fillet < 6) never reaches it and blunts it into a flat ceiling.
+    # The legs' inner faces meet in the window's apex well under the boss,
+    # so the boss sits on a solid node of the A, and the fillet joining boss
+    # to legs (boss_fillet < 6) never reaches the apex and blunts it into a
+    # flat ceiling.
     apex = axis_height - boss_r / c - 6.0
-    plate_t = plate_thickness
-    if apex < plate_t + 8.0:
+    if apex < plate_thickness + 8.0:
         raise ValueError("axis_height too low for a window between the legs")
-    hx, hz = plate_size[0] / 2.0, plate_size[1] / 2.0
-    bolt_x, bolt_z = bolt_pitch[0] / 2.0, bolt_pitch[1] / 2.0
     bolt_r = bolt_d / 2.0
-    # The plate's lattice stops a skin short of each bolt lug, so the lugs
-    # (round the clearance holes) print solid.
-    cav_hx = bolt_x - 2.0 * bolt_r - skin
-
-    spec = _Spec(axis_y=axis_height, bore_r=bore_r, boss_r=boss_r,
-                 depth=frame_depth / 2.0, roof=bore_r + 2.0, c=c, s=s, apex=apex,
-                 leg_w=leg_width, plate_t=plate_t, plate_hx=hx, plate_hz=hz,
-                 corner_r=6.0, bolt_x=bolt_x, bolt_z=bolt_z, bolt_r=bolt_r,
-                 skin=skin, cav_hx=cav_hx, leg_y0=0.0, leg_y1=0.0,
-                 window_round=4.0, plate_fillet=4.0, boss_fillet=3.0, cutaway=cutaway)
-
-    # Leg cavity ends. Bottom: the end face's lowest corner stays half a mm
-    # above the plate's bottom skin; the cavity runs on down into the
-    # plate's, so the core is one connected volume. Top: the inner corner
-    # stops half a mm short of the centre plane, so above it the load node
-    # under the bearing is solid, and (with the cutaway) the left leg's
-    # lattice never shows in the cut-away quarter.
-    h = 0.5 * leg_width - skin
-    y0 = skin + 0.5 + h * c
-    y1 = (spec.leg_mid - (0.5 + h * s) * s) / c
-    spec = replace(spec, leg_y0=y0, leg_y1=y1)
-    lo_x = spec.leg_point(y0)[0] + h * s
-    if lo_x > cav_hx:
-        raise ValueError("legs land outside the plate's cavity; widen bolt_pitch")
-    return spec
+    return _Spec(axis_y=axis_height, bore_r=bore_r, boss_r=boss_r, depth=frame_depth / 2.0,
+                 c=c, s=s, apex=apex, leg_w=leg_width, plate_t=plate_thickness,
+                 plate_hx=plate_size[0] / 2.0, plate_hz=plate_size[1] / 2.0, corner_r=6.0,
+                 bolt_x=bolt_pitch[0] / 2.0, bolt_z=bolt_pitch[1] / 2.0, bolt_r=bolt_r,
+                 pad_r=bolt_r + 2.0 * skin + 1.0, skin=skin, window_round=4.0,
+                 plate_fillet=4.0, boss_fillet=3.0, cutaway=cutaway)
 
 
 # ── SDF helpers (compile-time-constant arguments fold away) ─────────────────
@@ -219,26 +177,6 @@ def _smooth_min(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
 def _smooth_max(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
     h = ti.max(k - ti.abs(a - b), 0.0) / k
     return ti.max(a, b) + h * h * h * k / 6.0
-
-
-@ti.func
-def _teardrop_r(y: ti.f32, x: ti.f32, c: ti.f32, s: ti.f32) -> ti.f32:
-    """Teardrop "radius" in the (x, y) plane: plain radius above, and below
-    the tangent points the distance to two faces at acos(c) from horizontal
-    meeting in a V under the centre. `<= R` is a disc with a printable keel.
-    Pass -y for a pointed roof instead. Lipschitz 1, like a radius."""
-    r = ti.Vector([x, y]).norm()
-    t = r
-    if -y > r * c:
-        t = ti.abs(x) * s - y * c
-    return t
-
-
-@ti.func
-def _box(q, half):
-    # Untyped: `half` is a compile-time ti.Vector attribute, not a traced value.
-    d = ti.abs(q) - half
-    return ti.max(d, 0.0).norm() + ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
 
 
 @ti.func
@@ -263,8 +201,12 @@ def _ring(dr: ti.f32, h: ti.f32, half_h) -> ti.f32:
 
 @ti.data_oriented
 class BracketSkin(GeometryObject):
-    """The printed bracket minus its lattice: outer solid, bearing bore and
-    bolt holes, hollowed by the same boxes the lattice zones fill.
+    """The printed bracket minus its lattice: the outer solid with the
+    bearing bore and bolt holes, hollowed by `cavity()`, which is the same
+    solid shrunk by `skin` all round. So the skin is a uniform wall
+    everywhere, round the bore too, and the lattice (`BracketCore`) fills
+    the plate, the legs and the boss alike. Only a pad round each bolt hole,
+    under the screw head, stays solid.
 
     `direct_sdf = True` sends it through the renderer's direct `.SDF(p)`
     dispatch (see SceneRenderer._is_grid_backed): analytic, never baked,
@@ -279,7 +221,7 @@ class BracketSkin(GeometryObject):
         s = spec
         self.center = ti.Vector([0.0, 0.0, 0.0])
         self.axis_y, self.bore_r, self.boss_r = s.axis_y, s.bore_r, s.boss_r
-        self.depth, self.roof = s.depth, s.roof
+        self.depth = s.depth
         self.c, self.s = s.c, s.s
         # Inner (window) and outer faces of the legs, as offsets along
         # their normal (sin, cos), folded about X = 0.
@@ -287,36 +229,20 @@ class BracketSkin(GeometryObject):
         self.outer_off = s.apex * s.c + s.leg_w
         self.plate_t, self.plate_hx, self.plate_hz = s.plate_t, s.plate_hx, s.plate_hz
         self.corner_r = s.corner_r
-        self.bolt_x, self.bolt_z, self.bolt_r = s.bolt_x, s.bolt_z, s.bolt_r
+        self.bolt_x, self.bolt_z, self.bolt_r, self.pad_r = s.bolt_x, s.bolt_z, s.bolt_r, s.pad_r
+        self.skin = s.skin
         self.window_round, self.plate_fillet, self.boss_fillet = (
             s.window_round, s.plate_fillet, s.boss_fillet)
-        self.cutaway = 1 if s.cutaway else 0
-        # Cavities: the plate's box, and the right leg's box (the left is
-        # its mirror image), in the same frame as the lattice zone boxes.
-        self.pc_center = ti.Vector([0.0, 0.5 * s.plate_t, 0.0])
-        self.pc_half = ti.Vector([s.cav_hx, 0.5 * s.plate_t - s.skin, s.plate_hz - s.skin])
-        lc, lh, la = s.leg_cavity(+1)
-        self.lc_center = ti.Vector([lc[0], lc[1], 0.0])
-        self.lc_half = ti.Vector(list(lh))
-        self.lc_cos, self.lc_sin = math.cos(la), math.sin(la)
+        self.cutaway = bool(s.cutaway)
         # Local AABB for the BVH (offset by `center`).
         self.bounds_min = (-s.plate_hx - 0.5, -0.5, -s.plate_hz - 0.5)
         self.bounds_max = (s.plate_hx + 0.5, s.top + 0.5, s.plate_hz + 0.5)
 
     @ti.func
-    def _cavity(self, p: ti.math.vec3) -> ti.f32:
-        plate = _box(p - self.pc_center, self.pc_half)
-        # Fold the left leg onto the right; then rotate into the box frame.
-        q = ti.Vector([ti.abs(p.x), p.y, p.z]) - self.lc_center
-        local = ti.Vector([self.lc_cos * q.x + self.lc_sin * q.y,
-                           -self.lc_sin * q.x + self.lc_cos * q.y, q.z])
-        return ti.min(plate, _box(local, self.lc_half))
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
+    def outer(self, p: ti.math.vec3) -> ti.f32:
+        """The part's outer solid, before any holes."""
         ax = ti.abs(p.x)
         az = ti.abs(p.z)
-        y = p.y - self.axis_y  # height relative to the bearing axis
 
         # Base plate: rounded in plan, on the bed.
         qx = ti.max(ax - self.plate_hx + self.corner_r, 0.0)
@@ -335,102 +261,92 @@ class BracketSkin(GeometryObject):
                              self.plate_t - p.y, self.window_round)
         legs = ti.max(a_frame, -window)
 
-        # Boss: a disc with a keel at the print angle under it, so its
-        # underside never goes flatter than the legs.
-        boss = ti.max(_teardrop_r(y, p.x, self.c, self.s) - self.boss_r, az - self.depth)
+        # Boss: a round housing on the A's node.
+        boss = ti.max(ti.Vector([p.x, p.y - self.axis_y]).norm() - self.boss_r, az - self.depth)
 
         solid = _smooth_min(plate, _smooth_min(legs, boss, self.boss_fillet), self.plate_fillet)
+        return ti.max(solid, -p.y)  # nothing below the bed
 
-        # Bearing bore: a teardrop pointing up, truncated 2 mm over the
-        # circle. The bearing sits on the round lower part; the flat is a
-        # ~7 mm bridge, which any printer spans.
-        bore = ti.max(_teardrop_r(-y, p.x, self.c, self.s) - self.bore_r, y - self.roof)
-        # Bolt clearance holes: vertical, so they need nothing.
-        holes = ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm() - self.bolt_r
-        d = ti.max(solid, -ti.min(bore, holes))
+    @ti.func
+    def _bore(self, p: ti.math.vec3) -> ti.f32:
+        # A plain round seat for the bearing. Its crown is the one overhang
+        # on the part: a 22 mm arch, which bridges without support.
+        return ti.Vector([p.x, p.y - self.axis_y]).norm() - self.bore_r
 
-        # Hollow it out: what's left is the skin round the lattice zones.
-        d = ti.max(d, -self._cavity(p))
+    @ti.func
+    def _bolt_r(self, p: ti.math.vec3) -> ti.f32:
+        return ti.Vector([ti.abs(p.x) - self.bolt_x, ti.abs(p.z) - self.bolt_z]).norm()
 
-        if ti.static(self.cutaway):
-            # Remove the quarter x > 0, z > 0 (towards the camera).
-            d = ti.max(d, ti.min(p.x, p.z))
-        # Nothing below the bed.
-        return ti.max(d, -p.y)
+    @ti.func
+    def cavity(self, p: ti.math.vec3) -> ti.f32:
+        """Where the lattice goes: the outer solid shrunk by the skin, a
+        skin clear of the bore, and clear of each bolt's solid pad."""
+        d = ti.max(self.outer(p) + self.skin, self.skin - self._bore(p))
+        return ti.max(d, self.pad_r - self._bolt_r(p))
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        holes = ti.min(self._bore(p), self._bolt_r(p) - self.bolt_r)
+        d = ti.max(ti.max(self.outer(p), -holes), -self.cavity(p))
+        return _cut(d, p, self.cutaway)
 
 
 # ── Lattice core ─────────────────────────────────────────────────────────────
 
 @ti.data_oriented
 class BracketCore(GeometryObject):
-    """The lattice inside the skin's cavities, as one analytic SDF: a dense
-    Schwarz-D in the plate's cavity box and a graded Gyroid in the leg
-    cavity boxes (the left leg folded onto the right about x = 0).
+    """The lattice: one Gyroid filling the skin's whole cavity (grown 0.3 mm
+    into the skin, so they bond with no seam and the lattice never pokes
+    out), its wall thickness graded by how close it is to a load path.
 
-    Each box is the skin's own cavity grown 0.3 mm into the skin, so core
-    and skin bond with no seam and the lattice never pokes out. Both
-    lattices are locked to world space, so they run on unbroken where the
-    leg cavities open into the plate's.
-
-    The Gyroid's wall thickness is graded in closed form: `sparse_mult` x
-    `leg_thickness` mid-span, rising to 2 x `leg_thickness` at the load
-    points (each leg's foot on the plate and its head under the boss),
-    over a Gaussian of `load_radius` mm in XY.
+    Graded in closed form: `sparse_mult` x `lattice_thickness` far from the
+    loads, rising to 2 x `lattice_thickness` over a Gaussian of
+    `load_radius` mm round each load: the bearing seat (whose load comes
+    down both sides of the bore into the legs), each leg's foot on the
+    plate, and each bolt. One lattice type, denser where the load is.
     """
 
     direct_sdf = True
 
-    def __init__(self, spec: _Spec, leg_period, leg_thickness, plate_period,
-                 plate_thickness, sparse_mult, load_radius, **kwargs):
+    def __init__(self, skin: BracketSkin, spec: _Spec, lattice_period, lattice_thickness,
+                 sparse_mult, load_radius, **kwargs):
         super().__init__(**kwargs)
         s = spec
-        g = 0.3  # grown into the skin
+        self.host = skin
         self.center = ti.Vector([0.0, 0.0, 0.0])
-        self.pc_center = ti.Vector([0.0, 0.5 * s.plate_t, 0.0])
-        self.pc_half = ti.Vector([s.cav_hx + g, 0.5 * s.plate_t - s.skin + g, s.plate_hz - s.skin + g])
-        lc, lh, la = s.leg_cavity(+1)
-        self.lc_center = ti.Vector([lc[0], lc[1], 0.0])
-        self.lc_half = ti.Vector([h + g for h in lh])
-        self.lc_cos, self.lc_sin = math.cos(la), math.sin(la)
-        # Load points on the right leg's midline, in XY.
-        self.foot = ti.Vector(list(s.leg_point(s.plate_t)))
-        self.head = ti.Vector(list(s.leg_point(s.leg_y1)))
-        self.k_plate = 2.0 * math.pi / plate_period
-        self.k_leg = 2.0 * math.pi / leg_period
-        self.t_plate = plate_thickness
-        self.t_base = sparse_mult * leg_thickness
-        self.t_rise = (2.0 - sparse_mult) * leg_thickness
+        self.axis_y, self.bore_r = s.axis_y, s.bore_r
+        self.bolt = ti.Vector([s.bolt_x, s.bolt_z])
+        self.foot = ti.Vector(list(s.leg_point(s.plate_t)))  # right leg's, in XY
+        self.k = 2.0 * math.pi / lattice_period
+        self.t_base = sparse_mult * lattice_thickness
+        self.t_rise = (2.0 - sparse_mult) * lattice_thickness
         self.inv_2r2 = 1.0 / (2.0 * load_radius ** 2)
         self.cutaway = bool(s.cutaway)
-        # Local AABB for the BVH (offset by `center`): the plate cavity
-        # spans the legs' X and Z, and they stop below the bearing axis.
-        self.bounds_min = (-s.cav_hx - 0.5, s.skin - 0.5, -s.plate_hz)
-        self.bounds_max = (s.cav_hx + 0.5, s.axis_y, s.plate_hz)
+        self.bounds_min = skin.bounds_min
+        self.bounds_max = (skin.bounds_max[0], s.top, skin.bounds_max[2])
+
+    @ti.func
+    def load_distance(self, p: ti.math.vec3) -> ti.f32:
+        """Distance to the nearest load: the bearing seat, a leg's foot (in
+        XY: each acts along the whole depth) or a bolt's axis."""
+        seat = ti.abs(ti.Vector([p.x, p.y - self.axis_y]).norm() - self.bore_r)
+        foot = (ti.Vector([ti.abs(p.x), p.y]) - self.foot).norm()
+        bolt = (ti.Vector([ti.abs(p.x), ti.abs(p.z)]) - self.bolt).norm()
+        return ti.min(seat, ti.min(foot, bolt))
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        # TPMS walls: distance = (|level set| - t) / (1.5 k), as in
-        # advanced_rocket_engine.py. The level set's gradient is about
-        # k * sqrt(2) on the surface.
-        q = p * self.k_plate
-        schwarz_d = (ti.sin(q.x) * ti.sin(q.y) * ti.sin(q.z) + ti.sin(q.x) * ti.cos(q.y) * ti.cos(q.z)
-                     + ti.cos(q.x) * ti.sin(q.y) * ti.cos(q.z) + ti.cos(q.x) * ti.cos(q.y) * ti.sin(q.z))
-        plate = ti.max(_box(p - self.pc_center, self.pc_half),
-                       (ti.abs(schwarz_d) - self.t_plate) / (1.5 * self.k_plate))
-
-        # Legs: fold the left onto the right, then rotate into the box frame.
-        f = ti.Vector([ti.abs(p.x), p.y, p.z]) - self.lc_center
-        local = ti.Vector([self.lc_cos * f.x + self.lc_sin * f.y,
-                           -self.lc_sin * f.x + self.lc_cos * f.y, f.z])
-        r = p * self.k_leg
-        gyroid = (ti.sin(r.x) * ti.cos(r.y) + ti.sin(r.y) * ti.cos(r.z)
-                  + ti.sin(r.z) * ti.cos(r.x))
-        xy = ti.Vector([ti.abs(p.x), p.y])
-        d2 = ti.min((xy - self.foot).norm_sqr(), (xy - self.head).norm_sqr())
-        t = self.t_base + self.t_rise * ti.exp(-d2 * self.inv_2r2)
-        legs = ti.max(_box(local, self.lc_half), (ti.abs(gyroid) - t) / (1.5 * self.k_leg))
-
-        return _cut(ti.min(plate, legs), p, self.cutaway)
+        q = p * self.k
+        gyroid = (ti.sin(q.x) * ti.cos(q.y) + ti.sin(q.y) * ti.cos(q.z)
+                  + ti.sin(q.z) * ti.cos(q.x))
+        d = self.load_distance(p)
+        t = self.t_base + self.t_rise * ti.exp(-d * d * self.inv_2r2)
+        # Distance = (|level set| - t) / (1.5 k), as in
+        # advanced_rocket_engine.py: the gradient is about k * sqrt(2) on
+        # the surface. World-locked, so it runs on unbroken from plate to
+        # legs to boss.
+        lattice = (ti.abs(gyroid) - t) / (1.5 * self.k)
+        return _cut(ti.max(self.host.cavity(p) - 0.3, lattice), p, self.cutaway)
 
 
 # ── Reference parts (not printed) ────────────────────────────────────────────
@@ -520,10 +436,8 @@ def build_bracket_objects(
     bolt_pitch: tuple = (100.0, 28.0),
     skin: float = 1.6,              # four 0.4 mm perimeters
     self_supporting_deg: float = 45.0,
-    leg_period: float = 8.0,
-    leg_thickness: float = 0.5,
-    plate_period: float = 6.0,
-    plate_thickness_lattice: float = 0.7,
+    lattice_period: float = 7.0,
+    lattice_thickness: float = 0.55,
     sparse_mult: float = 0.55,
     load_radius: float = 7.0,
     cutaway: bool = True,
@@ -536,8 +450,7 @@ def build_bracket_objects(
 
     skin_obj = BracketSkin(spec, name="Bracket skin", info={"role": "Printed skin"})
     skin_obj.material = SKIN
-    core = BracketCore(spec, leg_period, leg_thickness, plate_period, plate_thickness_lattice,
-                       sparse_mult, load_radius, name="Lattice core",
+    core = BracketCore(skin_obj, spec, lattice_period, lattice_thickness, sparse_mult, load_radius, name="Lattice core",
                        info={"role": "Printed infill"})
     core.material = LATTICE
     objects = [skin_obj, core]
