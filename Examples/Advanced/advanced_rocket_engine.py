@@ -46,8 +46,9 @@ Run:
 The geometry lives in build_engine() so Renders/generate_rocket_engine_render.py
 can reuse it headlessly.
 
-Startup: about 14 s on a cold kernel cache, about 1.2 s once cached (was
-85 s / 39 s before the rewrite into direct-SDF parts).
+Startup: about 14 s on a cold kernel cache, about 1.5 s once cached (was
+85 s / 39 s before the rewrite into direct-SDF parts); about 30 ms a frame
+at 1280x720 in Direct mode.
 """
 
 import math
