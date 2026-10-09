@@ -55,9 +55,8 @@ Key parameters (build_insert / build_scene keyword arguments, mm)
 Run:
     python Examples/Advanced/example_conformal_cooling.py
 
-Startup: the first run compiles the five SDFs into the raster kernel in
-about 10 s (longer if other Taichi programs are compiling at the same
-time); later runs load from Taichi's offline cache in about 2 s. Ray Trace
+Startup: about 6 s on a cold kernel cache, about 1 s once cached (Apple
+Silicon, Metal); about 37 ms a frame at 1280x720 in Direct mode. Ray Trace
 mode compiles its own kernel the first time you switch to it.
 """
 
@@ -472,7 +471,7 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, **params) -
     top = s.Ht + s.t + s.lift
     build_volume = BuildVolume(center=[0.0, top * 0.5 + 2.0, 0.0],
                                size=[2.0 * s.A + 56.0, top + 6.0, 2.0 * s.Bz + 12.0])
-    camera = Camera(pos=(2.2 * s.A, 1.0 * top, 3.0 * s.Bz), target=(0.0, 0.44 * top, 0.0))
+    camera = Camera(pos=(2.6 * s.A, 1.25 * top, 3.6 * s.Bz), target=(0.0, 0.5 * top, 0.0))
     print(f"[Conformal cooling] {s.turns}-turn channel, {2 * s.r:.1f} mm bore, "
           f"{s.d:.1f} mm under the surface; inlet x={s.x_in:.1f}, outlet x={s.x_out:.1f}")
     return Scene(name="Conformal-Cooled Core Insert", res=res, camera=camera,

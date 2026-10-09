@@ -35,10 +35,12 @@ Run:
     python Examples/Advanced/example_coral_vent.py              # the vent
     python Examples/Advanced/example_coral_vent.py --sections   # + filmstrip
 
-Slice 0 cuts the vent lengthwise (z = 0); drag slice 1 (Slicing tab) up and
+Slice 0 cuts the vent lengthwise, through the row of channels nearest the
+axis (an 8 x 8 grid has no row on z = 0); drag slice 1 (Slicing tab) up and
 down the axis to watch the section turn from round to rectangular.
 
-Startup: about 15 s on a cold kernel cache, a few seconds once cached.
+Startup: about 9 s on a cold kernel cache, about 2.5 s once cached; about
+32 ms a frame at 1280x720 in Direct mode.
 """
 
 import math
@@ -152,6 +154,15 @@ def build_vent_objects(sections=False, report=True, length=LENGTH, wall=WALL, sk
     return objs, sec
 
 
+def section_z(sec) -> float:
+    """z of the lengthwise section: the row of channels nearest the axis.
+
+    Not z = 0: the outlet grid has an even number of rows, so z = 0 runs
+    between two of them and a cut there shows almost no hot channels.
+    """
+    return -float(np.abs(sec.cb[:, 1]).min())
+
+
 def build_vent_scene(*, res=(1280, 720), show_controls=False, headless=False, theme="Classic",
                      sections=False, section_height=None, **params) -> Scene:
     objs, sec = build_vent_objects(sections=sections, **params)
@@ -159,11 +170,13 @@ def build_vent_scene(*, res=(1280, 720), show_controls=False, headless=False, th
     build_volume = BuildVolume(center=[0.0, 0.5 * LENGTH, 40.0 if sections else 0.0],
                                size=[2 * R + 10.0, LENGTH + 4.0, 2 * R + (140.0 if sections else 10.0)],
                                shape="box", self_supporting_angle_deg=45.0)
-    camera = Camera(pos=(1.1 * LENGTH, 0.95 * LENGTH, 1.5 * LENGTH), target=(0.0, 0.42 * LENGTH, 0.0))
+    # Three-quarter view from above the outlet, so the face of 64 channels
+    # shows as well as the lengthwise section below it.
+    camera = Camera(pos=(0.95 * LENGTH, 1.5 * LENGTH, 1.5 * LENGTH), target=(0.0, 0.48 * LENGTH, 0.0))
     scene = Scene(name="Coral Vent", res=res, camera=camera, build_volume=build_volume, theme=theme,
                   show_controls=show_controls, objects=objs, rt_enabled=False, headless=headless)
     if not sections:
-        scene.slices[0].data = ti.Vector([0.0, 0.0, 1.0, 0.0])        # keep z <= 0
+        scene.slices[0].data = ti.Vector([0.0, 0.0, 1.0, section_z(sec)])   # keep z <= the channel row
         scene.slices[0].state = 1
         scene.slices[0].visuals = 0
     if section_height is not None:
