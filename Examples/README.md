@@ -86,10 +86,11 @@ shear and twist domain warps (stacked with roughening), and a Gyroid in
 Cartesian, cylindrical and polar coordinates. Startup: 14 s / 1.3 s.
 
 ### `Basic/example_pipes.py`
-**Pipes, Segments, Splines & Sweeps** — 3×3 gallery of tube/path
-primitives: basic pipes, angular segments (`Pipe ∩ Box`), Helix, a branching
-`Sweep` with a smooth-union weld, and a variable-radius hollow `Spline`.
-Startup: 57 s / 45 s (slow even when cached).
+**Pipes and Paths** — four ways to make a tube: `Pipe` (upright, and
+tilted with `orientation=`), `Helix`, `Spline` (a variable-radius hollow
+coil, and two Splines smooth-unioned into a branch) and
+`PipeNetworkBuilder` (nodes and edges in, connected pipes out).
+Startup: 16 s / 4.5 s.
 
 ### `Basic/example_threads.py`
 **Threads** — the `Thread` primitive: one external thread per standard
