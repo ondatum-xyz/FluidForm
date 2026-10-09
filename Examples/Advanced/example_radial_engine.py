@@ -42,7 +42,7 @@ Run:
 
 build_radial_engine() returns (objects, build_volume) for headless use.
 
-Startup: about 7.5 s on a cold kernel cache, about 1 s once cached (Metal);
+Startup: about 8 s on a cold kernel cache, about 1.3 s once cached (Metal);
 about 47 ms a frame at 1280x720 in Direct mode.
 
 Printing: this is a display model. A printable variant would need pipe

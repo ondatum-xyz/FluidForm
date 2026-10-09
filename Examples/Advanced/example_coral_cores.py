@@ -58,8 +58,8 @@ Run:
     python Examples/Advanced/example_coral_cores.py              # cores
     python Examples/Advanced/example_coral_cores.py --sections   # + filmstrips
 
-Startup: about 35 s on a cold kernel cache (more with --sections), a few
-seconds once cached. The labyrinth bakes its distance table (a second or
+Startup: about 17 s on a cold kernel cache (more with --sections), about
+5 s once cached. The labyrinth bakes its distance table (a second or
 two) on every start. Ray Trace mode compiles separately on first toggle:
 a few minutes the first time (the section generators run their loops at
 runtime, not unrolled, which cut this roughly 3x).

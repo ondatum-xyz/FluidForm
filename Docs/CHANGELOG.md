@@ -6,6 +6,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Examples docs match the files again.** `example_fractal_heat_exchanger.py`
+  and `example_coral_heat_exchanger.py` (both removed earlier) are gone
+  from Examples/README.md, wiki/Examples.md, Docs/ARCHITECTURE.md and
+  wiki/Primitives.md. Their test suites imported the deleted modules and
+  could not run: `fractal_heat_exchanger` is now `fractal_manifold`
+  (`Tests/test_fractal_manifold.py`, the library checks F1–F4, F6, F7;
+  the example's checks are dropped), and `coral_heat_exchanger` is removed.
+  `Renders/generate_coral_renders.py` renders the cores only, and the two
+  orphaned exchanger renders are deleted. Every startup time in the README
+  and wiki is re-measured (headless, 1280x720, Metal, cold with
+  `offline_cache=False`).
+
 - **Structural optimisation, S1: materials and load cases (#114).** A new
   `fluidform.Physics`: `MechanicalMaterial` (E, ν, yield, density) with a
   library (PLA, PETG, PA12, AlSi10Mg, Ti-6Al-4V, 316L), assigned as
