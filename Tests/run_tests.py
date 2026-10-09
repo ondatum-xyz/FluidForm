@@ -440,6 +440,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue150_rocket_engine",
+        "file":    "test_issue150_rocket_engine.py",
+        "desc":    "Issue #150: merged rocket example: liner and graded gyroid jacket, injector head plenums and 19 coaxial elements, quarter cutaway and exploded view, render script builds and renders from build_engine()",
+        "timeout": 600,
+    },
+    {
         "name":    "issue139_grid_bool_align",
         "file":    "test_issue139_grid_bool_align.py",
         "desc":    "Issue #139: grid booleans sample the other scene's grid by world position (hole/overlap where the other scene puts it); bool_add grows the grid to cover the other scene, resampling an already-edited grid",
