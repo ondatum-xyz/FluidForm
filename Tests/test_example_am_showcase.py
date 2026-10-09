@@ -5,11 +5,11 @@ test_example_am_showcase.py — Examples/Advanced/example_am_showcase.py
 Probes the bearing bracket's four direct-SDF parts at points whose answer
 follows from its dimensions (the example's _Spec).
 
-1  Skin: solid in the plate's top wall, the boss and a bolt lug; hollow
-   in the plate's and both legs' cavities
-2  Core: lattice present (partly solid, partly open) in the plate's
-   Schwarz-D zone and in both legs' Gyroid; denser at a leg's foot than
-   mid-span (the closed-form grading); none of it outside the cavities
+1  Skin: solid all round a round bearing seat, in the plate's top wall and
+   round a bolt hole; hollow throughout the cavity
+2  Core: one Gyroid, present (partly solid, partly open) in the plate, the
+   legs and the bearing housing, right up to the skin round the bore;
+   denser near the loads than away from them; none outside the cavity
 3  Openings: the bearing bore and all four bolt holes are open through
    the skin
 4  Cutaway: the front-right quarter (x > 0, z > 0) is empty of skin, core
@@ -53,7 +53,8 @@ def _assert(cond, label, detail=""):
         print(f"  {FAIL} {label}  {detail}")
 
 
-def sdf(obj, pts):
+def evaluate(fn, pts):
+    """fn(p) (a ti.func) at each point."""
     pts = np.asarray(pts, dtype=np.float32).reshape(-1, 3)
     out = ti.ndarray(ti.f32, shape=pts.shape[0])
     inp = ti.ndarray(ti.math.vec3, shape=pts.shape[0])
@@ -62,10 +63,14 @@ def sdf(obj, pts):
     @ti.kernel
     def k(a: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), b: ti.types.ndarray(dtype=ti.f32, ndim=1)):
         for i in range(a.shape[0]):
-            b[i] = obj.SDF(a[i])
+            b[i] = fn(a[i])
 
     k(inp, out)
     return out.to_numpy()
+
+
+def sdf(obj, pts):
+    return evaluate(obj.SDF, pts)
 
 
 RNG = np.random.default_rng(0)
@@ -73,41 +78,25 @@ OBJECTS, SPEC = E.build_bracket_objects()
 SKIN, CORE, STEEL, BLACK = OBJECTS
 S = SPEC
 
-
-def in_box(center, half, n=4000, angle=0.0, shrink=0.0):
-    """n random points inside a box (rotated by `angle` about Z)."""
-    half = np.asarray(half, float) - shrink
-    q = RNG.uniform(-1.0, 1.0, (n, 3)) * half
-    c, s = math.cos(angle), math.sin(angle)
-    p = np.stack([c * q[:, 0] - s * q[:, 1], s * q[:, 0] + c * q[:, 1], q[:, 2]], 1)
-    return p + np.asarray(center, float)
-
-
-def plate_cavity(n=4000):
-    """Points well inside the plate's cavity, rear half (z < 0)."""
-    p = in_box((0.0, 0.5 * S.plate_t, 0.0), (S.cav_hx, 0.5 * S.plate_t - S.skin, S.plate_hz - S.skin),
-               n, shrink=0.5)
-    p[:, 2] = -np.abs(p[:, 2])
-    return p
-
-
-def leg_cavity(side, n=4000):
-    """Points well inside one leg's cavity, rear half (z < 0)."""
-    center, half, angle = S.leg_cavity(side)
-    p = in_box(center, half, n, angle, shrink=0.5)
-    p[:, 2] = -np.abs(p[:, 2])
-    return p
+# Points well inside the lattice cavity, rear half (z < 0, clear of the cut).
+_P = RNG.uniform((-S.plate_hx, 0.0, -S.plate_hz), (S.plate_hx, S.top, 0.0), (400000, 3))
+CAVITY = _P[evaluate(SKIN.cavity, _P) < -0.5]
+R_AXIS = np.hypot(CAVITY[:, 0], CAVITY[:, 1] - S.axis_y)
+PLATE = CAVITY[CAVITY[:, 1] < S.plate_t]
+HOUSING = CAVITY[R_AXIS < S.boss_r]
+LEGS = CAVITY[(CAVITY[:, 1] > S.plate_t + 3.0) & (R_AXIS > S.boss_r + 3.0)]
 
 
 def test_1_skin():
-    solid = [(0.0, S.plate_t - 0.5 * S.skin, -10.0),                       # plate top wall
-             (0.0, S.axis_y + S.bore_r + 0.5 * (S.boss_r - S.bore_r), -5.0),  # boss above the bore
-             (-S.bolt_x - S.bolt_r - 1.0, 0.5 * S.plate_t, -S.bolt_z)]        # bolt lug
-    _assert(sdf(SKIN, solid).max() < 0, "1 skin solid in the plate wall, boss and bolt lug",
-            str(sdf(SKIN, solid)))
-    for label, pts in (("plate", plate_cavity()), ("right leg", leg_cavity(+1)), ("left leg", leg_cavity(-1))):
-        d = sdf(SKIN, pts)
-        _assert(d.min() > 0, f"1 skin hollow in the {label} cavity", f"min {d.min():.3f}")
+    t = np.linspace(0.0, 2.0 * math.pi, 48, endpoint=False)
+    r = S.bore_r + 0.5 * S.skin
+    seat = [(r * math.cos(a), S.axis_y + r * math.sin(a), -5.0) for a in t]
+    _assert(sdf(SKIN, seat).max() < 0, "1 skin solid all round the bearing seat (round, no teardrop)")
+    solid = [(0.0, S.plate_t - 0.5 * S.skin, -10.0),                    # plate top wall
+             (-S.bolt_x - S.bolt_r - 1.0, 0.5 * S.plate_t, -S.bolt_z)]    # bolt pad
+    _assert(sdf(SKIN, solid).max() < 0, "1 skin solid in the plate wall and round a bolt hole")
+    _assert(len(CAVITY) > 1000 and sdf(SKIN, CAVITY).min() > 0, "1 skin hollow throughout the cavity",
+            f"{len(CAVITY)} points")
 
 
 def solid_fraction(pts):
@@ -115,38 +104,28 @@ def solid_fraction(pts):
 
 
 def test_2_core():
-    for label, pts in (("plate Schwarz-D", plate_cavity()), ("right leg Gyroid", leg_cavity(+1)),
-                       ("left leg Gyroid", leg_cavity(-1))):
-        f = solid_fraction(pts)
-        _assert(0.05 < f < 0.7, f"2 lattice in the {label}: part solid, part open", f"{f:.2f} solid")
+    for label, pts in (("plate", PLATE), ("legs", LEGS), ("bearing housing", HOUSING)):
+        f = solid_fraction(pts) if len(pts) > 200 else -1.0
+        _assert(0.05 < f < 0.8, f"2 lattice in the {label}: part solid, part open", f"{f:.2f} solid, {len(pts)} pts")
+    _assert(len(HOUSING) > 200 and R_AXIS[R_AXIS < S.boss_r].min() < S.bore_r + 2.0 * S.skin + 0.5,
+            "2 the lattice fills the housing right up to the skin round the bore")
 
-    # Grading: a slab of the left leg's cavity round its foot vs mid-span.
-    center, half, angle = S.leg_cavity(-1)
-    c, s = math.cos(angle), math.sin(angle)
-    axis = np.array([c, s, 0.0])
-
-    def slab(t):
-        p = in_box(np.asarray(center) + t * axis, (4.0, half[1], half[2]), 6000, angle, shrink=0.3)
-        p[:, 2] = -np.abs(p[:, 2])
-        return p
-
-    foot = np.array([-S.leg_point(S.plate_t)[0], S.plate_t, 0.0])
-    t_foot = float(np.dot(foot - np.asarray(center), axis))
-    t_mid = 0.0  # the box centre is far from both load points
-    f_foot, f_mid = solid_fraction(slab(t_foot)), solid_fraction(slab(t_mid))
-    _assert(f_foot > 1.5 * f_mid, "2 Gyroid denser at the leg's foot than mid-span",
-            f"foot {f_foot:.2f}, mid {f_mid:.2f}")
+    # Graded by load: denser near a load than far from every one.
+    d = evaluate(CORE.load_distance, CAVITY)
+    near, far = solid_fraction(CAVITY[d < 3.0]), solid_fraction(CAVITY[d > 15.0])
+    _assert(near > 1.5 * far, "2 one Gyroid, denser near the loads than away from them",
+            f"near {near:.2f}, far {far:.2f}")
 
     outside = [(0.0, S.plate_t + 3.0, -5.0),        # in the window, over the plate
                (-20.0, 0.5, -10.0),                  # plate's bottom skin
                (-20.0, 0.5 * S.plate_t, -S.plate_hz + 0.5),  # plate's back wall
                (0.0, S.axis_y, -5.0)]                # bearing axis
-    _assert(sdf(CORE, outside).min() > 0, "2 no lattice outside the cavities", str(sdf(CORE, outside)))
+    _assert(sdf(CORE, outside).min() > 0, "2 no lattice outside the cavity", str(sdf(CORE, outside)))
 
 
 def test_3_openings():
     t = np.linspace(0.0, 2.0 * math.pi, 48, endpoint=False)
-    bore = [(0.95 * S.bore_r * math.cos(a), S.axis_y + 0.95 * S.bore_r * math.sin(a), z)
+    bore = [(0.97 * S.bore_r * math.cos(a), S.axis_y + 0.97 * S.bore_r * math.sin(a), z)
             for a in t for z in (-S.depth + 0.5, -5.0, 0.0)]
     _assert(sdf(SKIN, bore).min() > 0, "3 bearing bore open front to back")
     holes = [(sx * S.bolt_x, y, sz * S.bolt_z) for sx in (-1, 1) for sz in (-1, 1)
@@ -155,8 +134,7 @@ def test_3_openings():
 
 
 def test_4_cutaway():
-    p = in_box((0.5 * S.plate_hx + 0.25, 0.5 * S.top, 0.5 * S.plate_hz + 0.25),
-               (0.5 * S.plate_hx, 0.5 * S.top, 0.5 * S.plate_hz), 20000, shrink=0.25)
+    p = RNG.uniform((0.25, 0.0, 0.25), (S.plate_hx + 1.0, S.top + 1.0, S.plate_hz + 1.0), (20000, 3))
     for label, obj in (("skin", SKIN), ("core", CORE), ("bearing and shaft", STEEL)):
         _assert(sdf(obj, p).min() > 0, f"4 cut-away quarter empty of {label}")
     r = 7.6 / math.sqrt(2.0)

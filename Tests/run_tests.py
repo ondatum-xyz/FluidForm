@@ -472,7 +472,7 @@ SUITES: list[dict] = [
     {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
-        "desc":    "AM showcase example: four direct-SDF parts; skin solid with hollow cavities, lattice in the plate and both legs and denser at the leg's foot, none outside the cavities, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",
+        "desc":    "AM showcase example: four direct-SDF parts; round bearing seat, skin hollow throughout the cavity, one Gyroid in plate, legs and housing up to the bore's skin, denser near the loads, none outside the cavity, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",
         "timeout": 300,
     },
     {
