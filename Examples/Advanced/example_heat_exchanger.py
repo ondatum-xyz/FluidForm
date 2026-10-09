@@ -30,17 +30,22 @@ manufactured heat exchangers.
                             fittings (a short boss ending in a hex nut). Underneath, it's a
                             printable cradle: the barrel, domes and hot-port
                             collars have teardrop undersides whose 50° keels
-                            widen into saddle feet under the plenums that
-                            stand on the print bed, joined by a thin rib
-                            under the waist. Four flat bolt lugs, each tied
-                            to its foot by a narrow bar, make the mounting
-                            frame. By default it's cut in half lengthways so
-                            the core shows through (the lugs and bars stay
-                            whole). The cut is
-                            a closed solid face, not an open rim.
+                            widen into saddle feet under the plenums, joined
+                            by a thin rib under the waist.
+    * Mounting plate      — a frame the feet stand on: a rounded rim round
+                            two lightening windows, with a beam along each
+                            bolt line under the feet. At each corner a
+                            raised boss, counterbored so an M5 socket-head
+                            cap screw sits flush, and a gusset rising from
+                            the boss into the plenum's keel. The holes sit
+                            outside the body's widest point, so it bolts
+                            down from above with nothing underneath.
+    By default the housing is cut in half lengthways so the core shows
+    through (the mounting plate stays whole). The cut is a closed solid
+    face, not an open rim.
 
-The part prints the way it stands: feet and lugs on the bed, both cold ports
-pointing up. Every downward-facing exterior surface is at least
+The part prints the way it stands: the mounting plate on the bed, both cold
+ports pointing up. Every downward-facing exterior surface is at least
 `self_supporting_deg + 5°` from horizontal. The open cold headers have no
 gyroid wall inside to prop them; their ceilings are at `self_supporting_deg`
 exactly. The only downward-facing flats are short internal bridges: the hot
@@ -72,7 +77,7 @@ one-boolean-op-per-object CSG slot at all.
 Run:
     python Examples/Advanced/example_heat_exchanger.py
 
-Startup: about 10 s on a cold kernel cache, about 1 s once cached; Ray
+Startup: about 6 s on a cold kernel cache, about 1 s once cached; Ray
 Trace mode compiles separately on first toggle.
 
 `main.py` at the repo root is a shim that re-exports this module, so
@@ -171,9 +176,8 @@ class _Spec:
     boss_end: float     # y where the cold-port fittings (nut's top face) end
     flare_y: float      # y of the apex of the cone that props each cold boss
     cold_pipe_end: float  # y where the cold fluid pipes end
-    # Mounting frame: a lug at each bolt hole, each tied to its plenum's foot
-    # by a bar, whose top face is `base_top` and whose underside is the print
-    # bed. The feet stand on the bed themselves.
+    # Mounting plate: its top face is `base_top`, its underside the print
+    # bed. The saddle feet stand on it.
     base_top: float
     flange_t: float
     spine_half: float   # spine half-width in z (it runs |x| <= collar_end)
@@ -181,7 +185,13 @@ class _Spec:
     bolt_x: float       # |x| of the bolt holes
     bolt_z: float       # |z| of the bolt holes
     bolt_r: float       # bolt clearance-hole radius
-    lug_r: float        # radius of the flat lug round each hole
+    cbore_r: float      # counterbore radius (socket-head cap screw head)
+    boss_r: float       # raised boss round each bolt hole
+    boss_h: float       # boss height above the plate (= counterbore depth)
+    plate_hx: float     # plate half-extents; its corners are the bosses',
+    plate_hz: float     # concentric, so `plate_round` is their radius
+    plate_round: float
+    gusset_t: float     # gusset thickness (x)
     period: float       # fine gyroid period (bulk of the core)
     level: float        # wall half-thickness, in gyroid level-set units
     edge_round: float   # fluid channel edge rounding at the core surface (mm)
@@ -265,17 +275,19 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
     base_top = -(reach + 2.0 * wall)
     # Foot half-width at the base under the header (the keel's widest).
     foot_half = (reach + base_top * math.cos(angle)) / math.sin(angle)
-    # Bolt holes: by default one either side of each saddle foot, each in
-    # a flat lug with room for a washer (Ø ≈ 2 × hole). The lugs reach only
-    # a washer radius + 1.5 mm past the body's widest point (the header's
-    # ridge), which puts each hole's axis just outside it: the header overhangs its
-    # washer seat, so the part is bolted down from beneath (bolt up through
-    # the mounting plate, washer and nut on the lug, ~16 mm headroom).
+    # Mounting plate: a rounded rectangle under the whole body, with a bolt
+    # hole in each corner, in line with the plenums' saddle feet. Each hole
+    # is in a raised boss, counterbored so a socket-head cap screw's head
+    # (about 1.7 x the hole) sits flush with the boss top. By default the
+    # holes sit far enough out that the heads clear the headers' ridges
+    # (the body's widest point) by 2.5 mm: bolts go in from above, straight
+    # down past the body.
     bolt_r = bolt_hole_d / 2.0
-    washer_r = bolt_hole_d
-    lug_r = washer_r + 0.5 * wall
+    cbore_r = 1.7 * bolt_r
+    boss_r = cbore_r + 1.25 * wall
     if bolt_pitch is None:
-        bolt_pitch = (2.0 * xp, 2.0 * (reach + washer_r + 1.5 - lug_r))
+        bolt_pitch = (2.0 * xp, 2.0 * (reach + cbore_r + 2.5))
+    corner = boss_r + 2.0
     return _Spec(
         half_len=half_len,
         plenum_r=plenum_r,
@@ -316,7 +328,13 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
         bolt_x=bolt_pitch[0] / 2.0,
         bolt_z=bolt_pitch[1] / 2.0,
         bolt_r=bolt_r,
-        lug_r=lug_r,
+        cbore_r=cbore_r,
+        boss_r=boss_r,
+        boss_h=bolt_hole_d,
+        plate_hx=bolt_pitch[0] / 2.0 + corner,
+        plate_hz=bolt_pitch[1] / 2.0 + corner,
+        plate_round=corner,
+        gusset_t=2.0 * wall,
         period=cell_size,
         level=wall_level,
         edge_round=edge_round,
@@ -431,9 +449,10 @@ class HeatExchangerPart(GeometryObject):
         s = spec
         self.part = part
         self.spec = spec
-        # Measurement aid: the housing as a plain round shell, with no keels,
-        # saddle feet, rib or flange. What's left out is the printing support
-        # (see Tests/measure_hx_support.py).
+        # Measurement aid: the housing as a plain round shell on its
+        # mounting plate, with no keels, saddle feet or rib. What's left out
+        # is the printing support (see Tests/measure_hx_support.py); the
+        # plate is there to bolt the part down, so it isn't counted.
         self.ref_shell = 1 if ref_shell else 0
         self.y0 = s.y0
         self.center = ti.Vector([0.0, s.y0, 0.0])
@@ -461,8 +480,19 @@ class HeatExchangerPart(GeometryObject):
         # Base flange.
         self.base_top, self.flange_t = s.base_top, s.flange_t
         self.spine_half, self.rib_half = s.spine_half, s.rib_half
-        self.bolt_x, self.bolt_z, self.bolt_r, self.lug_r = s.bolt_x, s.bolt_z, s.bolt_r, s.lug_r
-        self.bar_r = 0.6 * s.lug_r
+        self.bolt_x, self.bolt_z, self.bolt_r = s.bolt_x, s.bolt_z, s.bolt_r
+        self.cbore_r, self.boss_r, self.boss_h = s.cbore_r, s.boss_r, s.boss_h
+        self.plate_hx, self.plate_hz, self.plate_round = s.plate_hx, s.plate_hz, s.plate_round
+        self.gusset_t = s.gusset_t
+        self.gusset_rise = math.tan(s.print_angle)
+        # Lightening windows: the plate is a frame, a rim round two windows
+        # (one each side of the rib) between the beams that carry the bolt
+        # lines. The saddle feet stand on those beams: they land 10 mm
+        # either side of x = +-xp, so the windows stop short of them, or the
+        # feet would hang over a hole.
+        self.win_hx = s.bolt_x - s.boss_r - 4.0
+        self.win_z0, self.win_z1 = s.rib_half + 3.0, s.plate_hz - 8.0
+        self.win_round = 5.0
         # Each hot nut's keel (faces through its lower side corners) is
         # trimmed by the nut's chamfer cone, except in a pad one wall thick
         # at the nut's outer face, where it's left whole down to its apex.
@@ -549,8 +579,8 @@ class HeatExchangerPart(GeometryObject):
         core_r = s.reach
         cold_reach = s.cold_z + s.cold_nut_apothem / _COS30 + 0.5
         if part == _HOUSING:
-            rz = max(core_r, s.hot_nut_apothem, s.bolt_z + self.lug_r, s.spine_half, cold_reach)
-            self.bounds_min = (-max(s.collar_end, s.bolt_x + self.lug_r) - 0.5,
+            rz = max(core_r, s.hot_nut_apothem, s.plate_hz, s.spine_half, cold_reach)
+            self.bounds_min = (-max(s.collar_end, s.plate_hx) - 0.5,
                                s.base_top - s.flange_t - 0.5, -rz - 0.5)
             self.bounds_max = (-self.bounds_min[0], s.boss_end + 0.5, rz + 0.5)
         else:
@@ -722,21 +752,48 @@ class HeatExchangerPart(GeometryObject):
         return d
 
     @ti.func
-    def _flange(self, q: ti.math.vec3) -> ti.f32:
-        """The bolt-down mounting frame: a round lug at each bolt hole, tied
-        to its plenum's foot by a bar across it, filleted together. The feet
-        stand on the bed themselves, so there is no spine. The underside is
-        the print bed."""
+    def _flange(self, q: ti.math.vec3, body: ti.f32) -> ti.f32:
+        """The mounting plate: a rounded rectangle on the bed with two
+        lightening windows, a counterbored boss at each corner, and a
+        gusset from each boss up into its plenum's keel. Everything is
+        filleted together. The underside is the print bed; every other
+        face is vertical or faces up, so it prints without support.
+        `body` is the housing's outer solid: the gussets stop a wall inside
+        it, so they never reach the cavity (and, in the cutaway, stand under
+        the cut keel as webs)."""
         ax, az = ti.abs(q.x), ti.abs(q.z)
-        # A lug round each bolt hole, tied to its plenum's foot by a bar
-        # across the foot. The feet stand on the bed themselves.
-        lug = ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm() - self.lug_r
-        bar = ti.Vector([ax - self.bolt_x, ti.max(az - self.bolt_z, 0.0)]).norm() - self.bar_r
-        plan = _smooth_min(lug, bar, self.bar_r)
-        flange = _capped_cylinder(plan, _slab(q.y, self.base_top - self.flange_t, self.base_top))
-        hole = _capped_cylinder(ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm() - self.bolt_r,
-                                _slab(q.y, self.base_top - self.flange_t - 1.0, self.base_top + 1.0))
-        return ti.max(flange, -hole)
+        bed, top = self.base_top - self.flange_t, self.base_top
+        # Plate: a rounded rectangle whose corners are concentric with the
+        # bolt holes, with its top edge chamfered.
+        c = ti.Vector([ti.max(ax - self.plate_hx + self.plate_round, 0.0),
+                       ti.max(az - self.plate_hz + self.plate_round, 0.0)])
+        plan = c.norm() - self.plate_round + ti.min(
+            ti.max(ax - self.plate_hx, az - self.plate_hz) + self.plate_round, 0.0)
+        plate = _capped_cylinder(plan, _slab(q.y, bed, top))
+        plate = ti.max(plate, (plan + q.y - top + 1.0) * 0.7071)
+        # Lightening windows (see __init__).
+        r = self.win_round
+        wz = ti.abs(az - 0.5 * (self.win_z0 + self.win_z1)) - 0.5 * (self.win_z1 - self.win_z0)
+        e = ti.Vector([ti.max(ax - self.win_hx + r, 0.0), ti.max(wz + r, 0.0)])
+        plate = ti.max(plate, r - e.norm() - ti.min(ti.max(ax - self.win_hx, wz) + r, 0.0))
+        # Bosses, and gussets in their plane (x = +-bolt_x) running in to
+        # the body: each starts at its boss's inner edge (buried a wall into
+        # it, so it stays clear of the screw head and the driver), and its
+        # top edge rises inward from the boss top at the print angle until
+        # it's buried in the keel.
+        r_bolt = ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm()
+        boss = _capped_cylinder(r_bolt - self.boss_r, _slab(q.y, bed, top + self.boss_h))
+        z0 = self.bolt_z - self.boss_r
+        gusset = ti.max(ti.max(ti.abs(ax - self.bolt_x) - 0.5 * self.gusset_t, az - z0 - self.wall),
+                        _slab(q.y, bed, top + 30.0))
+        gusset = ti.max(gusset, (q.y - top - self.boss_h - (z0 - az) * self.gusset_rise)
+                        / ti.sqrt(1.0 + self.gusset_rise * self.gusset_rise))
+        gusset = ti.max(gusset, -body - self.wall)
+        d = _smooth_min(_smooth_min(plate, boss, self.wall), gusset, self.wall)
+        d = ti.max(d, bed - q.y)  # the fillets mustn't reach under the bed
+        # Bolt hole through, and the counterbore down to the plate top.
+        hole = ti.min(r_bolt - self.bolt_r, ti.max(r_bolt - self.cbore_r, top - q.y))
+        return ti.max(d, -hole)
 
     @ti.func
     def _rib(self, q: ti.math.vec3) -> ti.f32:
@@ -832,9 +889,7 @@ class HeatExchangerPart(GeometryObject):
             if ti.static(not self.ref_shell):
                 solid = ti.min(solid, self._rib(q))
             d = ti.max(solid, -cavity)
-            flange = 1e9
-            if ti.static(not self.ref_shell):
-                flange = self._flange(q)
+            flange = self._flange(q, body)
             if ti.static(self.cutaway):
                 # Keep the -Z half (away from the camera). The tangential
                 # cold ports sit off the cut, one in each half, so their
@@ -850,10 +905,13 @@ class HeatExchangerPart(GeometryObject):
                 keep = ti.min(q.z, ti.max(q.z - self.cold_z, front))
                 keep = ti.max(keep, -ti.max(back, -self.cold_z - q.z))
                 d = ti.max(d, keep)
-            # The base flange stays whole even in the cutaway: it's under
+            # The mounting plate stays whole even in the cutaway: it's under
             # everything, so it hides nothing, and it shows the part
-            # standing on its full bolt-down base, lugs and all.
-            d = ti.min(d, flange)
+            # standing on its full bolt-down base, gussets and all.
+            # Filleted onto the body; the fillet mustn't reach into the
+            # cavity or under the bed.
+            d = ti.max(ti.max(_smooth_min(d, flange, self.wall), -cavity),
+                       self.base_top - self.flange_t - q.y)
         else:
             v = self._field(q)
             # Fluids stop a hair short of the housing so their surfaces
@@ -922,16 +980,17 @@ def build_heat_exchanger_objects(
     edge_round      : how far (mm) the fluid channels' edges round inward
                       where they meet the core surface. Purely cosmetic.
     bolt_hole_d     : mounting-bolt clearance hole diameter. The default
-                      5.5 mm is M5 clearance; each hole sits in a flat lug
-                      with room for a washer of about twice this diameter.
+                      5.5 mm is M5 clearance. Each hole is counterbored
+                      (Ø 1.7 x the hole) through a raised boss as tall as
+                      the hole is wide, so a socket-head cap screw's head
+                      sits flush with the boss top.
     bolt_pitch      : (along X, along Z) centre-to-centre spacing of the four
-                      bolt holes. Default: one hole either side of each
-                      plenum's saddle foot, just outside the barrel's widest
-                      point. The plenum overhangs the washer seats, so bolt
-                      up from beneath with a nut on each lug; a wider pitch
-                      (Z pitch of about 62 mm) clears the barrel for bolts
-                      dropped in from above.
-    flange_thickness: thickness of the mounting lugs and their tie bars.
+                      bolt holes, at the mounting plate's corners. Default:
+                      in line with the plenums' saddle feet, and far enough
+                      out that the screw heads clear the headers' ridges (the
+                      body's widest point) by 2.5 mm, so they go in from
+                      above.
+    flange_thickness: thickness of the mounting plate.
     self_supporting_deg: the printer's self-supporting overhang angle from
                       horizontal. Exterior slopes are designed 5° steeper.
     show_wall       : include the gyroid wall, rendered as copper-coated glass.
@@ -997,11 +1056,11 @@ def build_heat_exchanger_scene(
         self_supporting_angle_deg=90.0 - geometry.get("self_supporting_deg", 45.0),
     )
     # Three-quarter view from the cut-away side and well above, looking
-    # down into the core: it takes in both cold ports and the whole base
-    # flange, with its front bolt lugs.
+    # down into the core: it takes in both cold ports and the whole
+    # mounting plate, with its front bolt bosses.
     camera = Camera(
-        pos=(span * 1.06, y0 + span * 1.29, span * 1.93),
-        target=(0.0, y0 - 5.0, 0.0),
+        pos=(span * 1.12, y0 + span * 1.30, span * 2.08),
+        target=(0.0, y0 - 10.0, 0.0),
     )
     return Scene(
         name=name,

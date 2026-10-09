@@ -157,10 +157,12 @@ from the controls panel's Reference tab). Startup: 10.6 s / 1.1 s.
 **Gyroid Heat Exchanger** — a counterflow heat exchanger whose core is one
 graded gyroid field: hot and cold labyrinths and the wall between them are
 thresholds of the same field, so they can never mix. Housing with volute
-cold headers, port fittings, a printable cradle and a section cut. Every
-part is a custom `direct_sdf` primitive. `main.py` at the repo root is a
-shim for this file, used by `Renders/generate_renders.py`.
-Startup: 6.5 s / 1.1 s.
+cold headers, port fittings, a printable cradle and a section cut, on a
+mounting frame: counterbored M5 bosses at the corners, bolted from above,
+with gussets up into the plenums and lightening windows. Every part is a
+custom `direct_sdf` primitive. `main.py` at the repo root is a shim for
+this file, used by `Renders/generate_renders.py`.
+Startup: 6.1 s / 1.1 s.
 
 ### `Advanced/example_coral_vent.py`
 **Coral Vent** — a vent adapter, round duct to rectangular register, with a

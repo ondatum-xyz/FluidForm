@@ -382,7 +382,7 @@ SUITES: list[dict] = [
     {
         "name":    "heat_exchanger_geometry",
         "file":    "test_heat_exchanger_geometry.py",
-        "desc":    "main.py gyroid heat exchanger: port continuity, hot/cold/wall/housing partition, distributor rings, bolt holes, flat bed, bounds, circuit connectivity",
+        "desc":    "main.py gyroid heat exchanger: port continuity, hot/cold/wall/housing partition, distributor rings, counterbored bolt holes clear from above, mounting frame (beams, gussets, windows, rim), flat bed, bounds, circuit connectivity",
         "timeout": 600,
     },
     {
