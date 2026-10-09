@@ -413,6 +413,12 @@ BVH_FLAG_POINT_UNSAFE = 2
 # is always >= this, so it can never be mistaken for a surface hit.
 RAY_BVH_TOL = 0.002
 
+# forced_obj value for scene_sdf_ray_bvh: a plain point query (nearest
+# object, no ray/tile culling). Issue #143: the id of a grid-only hit,
+# whose surface (trilinear, or grown by offset/shell) can lie outside every
+# object's box, where the ray-culled query only sees boxes ahead.
+RAY_BVH_POINT_QUERY = -2
+
 # Primary-ray tile culling: pixels are grouped into TILE_SIZE² screen tiles,
 # each holding up to TILE_CAP BVH leaves whose box can intersect the tile's
 # view frustum. A tile that overflows marks itself -1 and its rays fall back
@@ -4322,7 +4328,8 @@ class Scene:
                 self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
                 pixel_stride, 0, self.show_references[None])
             self._vis_gbuffer_valid = True
-        self.render_raytrace_motion(cam_pos, cam_target, pixel_stride)
+        self.render_raytrace_motion(cam_pos, cam_target, pixel_stride,
+                                    bool(self._sdf_cache_pref))
         if self._overlays_active():
             self.composite_overlays(cam_pos, cam_target, pixel_stride,
                                     self._overlay_needs_sdf())
@@ -4526,7 +4533,8 @@ class Scene:
         )
         print("[FluidForm] (2/2) Direct         compiling…", flush=True)
         t3 = time.time()
-        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride)
+        self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride,
+                                    bool(self._sdf_cache_pref))
         # Issue #81: the overlay composite is its own kernel now. Warm the
         # instance this scene will actually dispatch (cheap — it only marches
         # the bbox/floor/slice SDFs, no scene geometry) so a build-volume
@@ -5766,7 +5774,9 @@ class Scene:
         ray_list/ray_cnt: the same idea for any other ray — the leaves
         _collect_ray_leaves found along this ray's segment, held in a local
         vector. ray_cnt = -1 (no list, or it overflowed) means walk the BVH.
-        A tile takes precedence when both are given. with_ray_list is a
+        A tile takes precedence when both are given. forced_obj =
+        RAY_BVH_POINT_QUERY turns off the ray, tile and list culling: a
+        plain nearest-object point query. with_ray_list is a
         compile-time switch: pass False from kernels that never build per-ray
         lists (the display/motion kernel) so they don't compile that branch.
         """
@@ -5780,12 +5790,12 @@ class Scene:
             tol = RAY_BVH_TOL
             use_list = 0
             cnt = 0
-            if forced_obj < 0 and tile_i >= 0:
+            if forced_obj == -1 and tile_i >= 0:
                 cnt = self.tile_count[tile_i, tile_j]
                 if cnt >= 0:  # -1 = tile overflowed its list → BVH walk
                     use_list = 1
             if ti.static(with_ray_list):
-                if use_list == 0 and ray_cnt >= 0:
+                if use_list == 0 and ray_cnt >= 0 and forced_obj == -1:
                     cnt = ray_cnt
                     use_list = 2
             stack = ti.Vector([0] * 16, dt=ti.i32)
@@ -5835,7 +5845,7 @@ class Scene:
                     continue
 
                 descend = 1
-                if forced_obj < 0 and (node.flags & BVH_FLAG_UNBOUNDED) == 0:
+                if forced_obj == -1 and (node.flags & BVH_FLAG_UNBOUNDED) == 0:
                     te, tx = self._ray_box(ro, inv_rd, node.min, node.max)
                     if te > tx or tx < t - tol:
                         descend = 0
@@ -6043,16 +6053,17 @@ class Scene:
 
     @ti.func
     def _trace_primary_hit(self, ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-                           tile_i, tile_j):
+                           tile_i, tile_j, grid_on: ti.template()):
         """Compatibility entry point for first-hit queries without normals."""
         hit, depth, d_hit, normal = self._trace_primary_surface(
             ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-            tile_i, tile_j, False)
+            tile_i, tile_j, False, grid_on)
         return hit, depth, d_hit
 
     @ti.func
     def _trace_primary_surface(self, ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-                               tile_i, tile_j, compute_normal: ti.template()):
+                               tile_i, tile_j, compute_normal: ti.template(),
+                               grid_on: ti.template()):
         """128-step sphere trace from the scene AABB entry to the first surface.
 
         Returns (hit_id, d_total, d_hit, normal); hit_id == -1 means the ray escaped
@@ -6075,9 +6086,26 @@ class Scene:
         normal_trips = 0
         if ti.static(compute_normal):
             normal_trips = 3
+            if ti.static(grid_on):
+                normal_trips = 6     # grid hits: central differences
         hit_id      = -1
         last_obj_id = -1
         d_hit       = 0.0
+        # Issue #143: 1 when the hit came from the grid. Its normal taps then
+        # sample the grid too, a voxel apart: taking them from the analytic
+        # object (forced_obj) against a grid d_hit mixed two different
+        # surfaces (black faces, banding), and the grid's smoothstep
+        # interpolation is flat at every voxel corner, so taps 0.0005 apart
+        # band by voxel. Taps a voxel apart are central (±tap, 6 trips): a
+        # forward difference that wide tilts normals on curved surfaces.
+        grid_hit    = 0
+        tap         = 0.0005
+        tap_grid    = 0.0005
+        if ti.static(grid_on):
+            res_f = ti.Vector([float(self.grid_res[0]),
+                               float(self.grid_res[1]),
+                               float(self.grid_res[2])])
+            tap_grid = (self.grid_size[None] / (res_f - 1.0)).max()
         # Issue #81: 0 while marching, 1 for the single extra trip that
         # resolves the object id after a grid-only hit.  That resolve used to
         # be a second, separately-written `scene_sdf_with_id_bvh` call after
@@ -6125,9 +6153,21 @@ class Scene:
             if ti.static(compute_normal):
                 if normal_axis >= 0:
                     offset = ti.Vector([0.0, 0.0, 0.0])
-                    offset[normal_axis] = 0.0005
+                    if normal_axis < 3:
+                        offset[normal_axis] = tap
+                    else:
+                        offset[normal_axis - 3] = -tap
                     p_t += offset
-                    forced_obj = hit_id
+                    if grid_hit == 0:
+                        forced_obj = hit_id
+                    else:
+                        # Grid taps: the grid, plus any analytic-layer object
+                        # by plain point query. The ray-culled query's bound
+                        # for a box ahead is a distance along the ray only,
+                        # not a field value a stencil can difference.
+                        forced_obj = RAY_BVH_POINT_QUERY
+            if resolving == 1:
+                forced_obj = RAY_BVH_POINT_QUERY
             d = 1e10
             # Issue #82 pattern, applied to the grid path: `use_grid` is a
             # runtime field read, so Taichi builds `sample_sdf_grid` — a 256³
@@ -6135,9 +6175,12 @@ class Scene:
             # this kernel's IR even on the scenes that never take the branch.
             # `sdf_cache` is off by default, so that was pure dead weight:
             # measured 2.3 s of render_raytrace_motion's 7.0 s cold compile.
-            # `_sdf_cache_pref` is a Python bool, so ti.static erases the whole
-            # thing; the inner runtime `use_grid` test stays for scenes that
-            # do opt in, where the grid can still be toggled per frame.
+            # `grid_on` (the caller passes `_sdf_cache_pref`) is a template
+            # argument, so ti.static erases the whole thing, and turning the
+            # cache on later (a grid edit, the panel checkbox) compiles a
+            # second instance with it instead of being ignored (#143). The
+            # inner runtime `use_grid` test stays for scenes that do opt in,
+            # where the grid can still be toggled per frame.
             #
             # `run_analytic` exists so the analytic block below keeps a SINGLE
             # textual call site. Writing the two cases as separate `if/else`
@@ -6146,7 +6189,7 @@ class Scene:
             # #81's resolve-trip and #61's normal-stencil loops were added to
             # remove. Same trap, one line away.
             run_analytic = 1
-            if ti.static(self._sdf_cache_pref):
+            if ti.static(grid_on):
                 if use_grid == 1 and resolving == 0 and forced_obj < 0:
                     d = self.sample_sdf_grid(p_t)
                 run_analytic = 0
@@ -6154,8 +6197,9 @@ class Scene:
                     run_analytic = 1
             if run_analytic == 1:
                 # Ray-aware query: skips BVH boxes this ray never enters.
-                # On the resolve trip p_t sits on the hit surface, so the hit
-                # object's box contains it and the id comes back as before.
+                # The resolve trip is a point query instead (forced_obj =
+                # RAY_BVH_POINT_QUERY): a grid surface can lie outside every
+                # object's box (#143), so the nearest object owns the hit.
                 d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, 0.0, tile_i, tile_j,
                                                     no_list, no_cnt, False, forced_obj)
                 if resolving == 1:
@@ -6168,14 +6212,21 @@ class Scene:
                     if hit_id >= 0:
                         resolving = 0
                         normal_axis = 0
+                        if ti.static(grid_on):
+                            grid_hit = 1
+                            tap = tap_grid
                         continue
                 break
             d = self.apply_slicing(d, p_t)
             if ti.static(compute_normal):
                 if normal_axis >= 0:
-                    normal[normal_axis] = d - d_hit
+                    if normal_axis < 3:
+                        normal[normal_axis] = d - d_hit
+                    else:
+                        # Central: (d+ - d_hit) - (d- - d_hit) = d+ - d-.
+                        normal[normal_axis - 3] -= d - d_hit
                     normal_axis += 1
-                    if normal_axis == 3:
+                    if normal_axis == 3 + 3 * grid_hit:
                         break
                     continue
             if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
@@ -6207,7 +6258,7 @@ class Scene:
             if d_total > 5000.0:
                 break
         if ti.static(compute_normal):
-            if normal_axis == 3:
+            if normal_axis == 3 + 3 * grid_hit:
                 normal = normal.normalized()
         return hit_id, d_total, d_hit, normal
 
@@ -7374,7 +7425,8 @@ class Scene:
     def render_raytrace_motion(self,
                                cam_pos:         ti.types.vector(3, ti.f32),
                                cam_target:      ti.types.vector(3, ti.f32),
-                               stride:          ti.i32):
+                               stride:          ti.i32,
+                               grid_on:         ti.template()):
         """Motion-preview path tracer (Apr 2026 perf package, item #1).
 
         Stripped-down version of ``render_raytrace_sample`` used while the
@@ -7441,7 +7493,7 @@ class Scene:
             color = ti.Vector([0.0, 0.0, 0.0])
             primary_hit, primary_t, d_hit, primary_normal = self._trace_primary_surface(
                 ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-                i // TILE_SIZE, j // TILE_SIZE, True)
+                i // TILE_SIZE, j // TILE_SIZE, True, grid_on)
             if primary_hit == -1:
                 color += self.get_background(ro, rd, bg_color)
             else:
@@ -8021,7 +8073,8 @@ class Scene:
                 self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
                 # Also warm the motion-preview kernel so the first orbit/pan
                 # doesn't hitch waiting for JIT compilation.
-                self.render_raytrace_motion(active_camera.pos, active_camera.target, 2)
+                self.render_raytrace_motion(active_camera.pos, active_camera.target, 2,
+                                            bool(self._sdf_cache_pref))
                 self._rt_tonemap()
                 self._rt_clear_full()
                 self._rt_frame_count = 0

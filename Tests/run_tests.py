@@ -452,6 +452,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue143_direct_sdf_cache",
+        "file":    "test_issue143_direct_sdf_cache.py",
+        "desc":    "Issue #143: Direct with the SDF grid matches the analytic image; a grid edit after the first frame shows; offset(+2) draws the grown rounded box",
+        "timeout": 600,
+    },
+    {
         "name":    "issue135_overhang_colour_bar",
         "file":    "test_issue135_overhang_colour_bar.py",
         "desc":    "Issue #135: Build tab overhang colour bar sampled from the overlay's own colour function (overlay pixels match the ramp), threshold mark moves with the angle, no copied colours",
