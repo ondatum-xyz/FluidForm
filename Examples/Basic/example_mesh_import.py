@@ -22,7 +22,8 @@ Requires model file:
 Run:
     python Examples/Basic/example_mesh_import.py
 
-Startup: about 8 s on a cold kernel cache, about 2 s once cached.
+Startup: about 5 s on a cold kernel cache, about 1.6 s once cached (the
+mesh is voxelised on every run).
 """
 
 import os
@@ -31,7 +32,6 @@ import taichi as ti
 
 from fluidform.SceneRenderer import Scene, BuildVolume
 from fluidform.MeshObject import MeshObject
-from fluidform.GeometryObject import Material
 from fluidform.MarchingCubes import MarchingCubes
 
 STL_PATH = "Examples/Models/Stanford_Bunny_sample.stl"
@@ -51,16 +51,8 @@ bunny = MeshObject(
     grid_res=128,
     up_axis='z',          # the STL is Z-up; the scene is Y-up
     place_on_floor=True,  # centred on X/Z, base resting on the build plate (y=0)
-    material=Material(
-        color=ti.Vector([0.85, 0.75, 0.65]),
-        alpha=1.0,
-        metallic=0.0,
-        roughness=0.2,
-        ior=1.45,
-        diffusivity=1.0,
-        emissivity=0.0,
-        radiance=ti.Vector([0.0, 0.0, 0.0]),
-    ),
+    color=(0.85, 0.75, 0.65),   # material keywords work as on any primitive
+    roughness=0.5,
 )
 
 # ── Scene ───────────────────────────────────────────────────────────────────

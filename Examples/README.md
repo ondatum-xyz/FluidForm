@@ -36,7 +36,7 @@ python Tests/run_examples_headless.py
 3. `Basic/example_transforms.py` — placing, rotating, warping and repeating
 4. `Basic/example_materials.py` — how objects look
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
-6. `Basic/example_noise.py` — surface noise and coordinate warps
+6. `Basic/example_noise.py` — surface noise
 7. `Basic/example_pipes.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
 8. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
 9. `Advanced/example_heat_exchanger.py` — the flagship
@@ -47,43 +47,41 @@ python Tests/run_examples_headless.py
 ## Basic — building blocks
 
 ### `Basic/example_primitives.py`
-**Primitive Gallery** — every built-in SDF primitive in a 4×5 grid: core
-shapes, rounded/ellipsoidal variants, curves and cuts, plus a few modifier
-and CSG combinations. Startup: 10 s / 1.1 s.
+**Primitive Gallery** — twenty built-in shapes, one of each, standing on the
+plate: basic solids, rounded shapes, rings and prisms, and cut and special
+shapes (CutSphere, CutHollowSphere, SolidAngle, DeathStar, Polyhedron).
+The recommended first script. Startup: 5.7 s / 0.9 s.
 
 ### `Basic/example_booleans.py`
 **Boolean Operations** — hard and smooth union, subtraction (notched and
 dimpled boxes), intersection (rounded die, lens), a hollow sphere by
 subtraction and the same wall made with `thicken()`. Each object carries
-exactly one CSG op. Startup: 3.9 s / 0.7 s.
+exactly one CSG op. Startup: 4.1 s / 0.8 s.
 
 ### `Basic/example_transforms.py`
 **Transforms & Patterns** — `center=` translation, quaternion `orientation=`
-rotation, a mirrored pair, `apply_shear`, `apply_twist`, and the
-linear/grid/circular patterns and `tile()`. Warps and patterns act about the
-world axes, which the docstring explains. Startup: 4.5 s / 0.8 s.
+rotation, a mirrored pair, `apply_bend`, `apply_shear`, `apply_twist`, and
+the linear/grid/circular patterns and `tile()`. Twist, bend and shear pivot
+about the object's centre; patterns repeat about the world origin.
+Startup: 4.8 s / 0.9 s.
 
 ### `Basic/example_materials.py`
 **Materials** — the same sphere in every material family: dielectric
 roughness sweep, metals (presets and raw kwargs), glass (clear, tinted,
 frosted, high-IOR) and emitters. Best in Ray Trace mode.
-Startup: 3.4 s / 0.7 s.
-
-### `Basic/example_glass_materials.py`
-**Glass & Material Showcase** — a closer look at glass: clear, frosted,
-tinted and metallic side by side, with `surface_roughen()` for frosted/iced
-glass with no texture maps. Startup: 4.6 s / 0.9 s.
+Startup: 3.4 s / 0.8 s.
 
 ### `Basic/example_lattices.py`
-**TPMS Lattice Showcase** — every built-in TPMS infill (Gyroid, Schwarz P/D,
-GridLattice, Fischer–Koch, Split-P, GyroidShell) in a 4×4 grid: skeletal and
-sheet variants, novel containers, cylindrical/polar warping, and an explicit
-node + beam lattice for comparison. Startup: 10 s / 1.0 s.
+**TPMS Lattices** — skeletal and sheet forms of Gyroid, Schwarz P/D,
+GridLattice, Fischer–Koch and Split-P, a GyroidShell, a lattice clipped to
+a sphere, and a Gyroid wrapped round a cylinder (`set_cylindrical`) and
+into spherical shells (`set_polar`). Startup: 9.3 s / 1.0 s.
 
 ### `Basic/example_noise.py`
-**Noise & Deformation** — `surface_roughen` at several scales/magnitudes,
-shear and twist domain warps (stacked with roughening), and a Gyroid in
-Cartesian, cylindrical and polar coordinates. Startup: 14 s / 1.3 s.
+**Surface Noise** — `surface_roughen` on one sphere five ways (gentle,
+deep, fine grain, one octave), then on parts: a sand-cast block, a
+fine-grained bar, and a twisted-then-roughened pillar (modifiers stack).
+Startup: 8.0 s / 1.1 s.
 
 ### `Basic/example_pipes.py`
 **Pipes and Paths** — four ways to make a tube: `Pipe` (upright, and
@@ -96,31 +94,18 @@ Startup: 16 s / 4.5 s.
 **Threads** — the `Thread` primitive: one external thread per standard
 (ISO metric, UNC, UNF, tapered NPT, BSP, AN), a tapped M10 hole made by
 subtracting a thread from a block with its matching bolt, and a tilted
-tapped hole using `orientation=`. Startup: 4.6 s / 0.8 s.
+tapped hole using `orientation=`. Startup: 4.4 s / 0.8 s.
 
 ### `Basic/example_mesh_import.py`
 **Mesh Import Round-Trip** — the Stanford Bunny STL voxelised into a 128³
 SDF, stood upright on the plate, and exported back to STL (press `E`).
-Press `H` for the overhang heat-map. Startup: 5.0 s / 1.6 s.
+Press `H` for the overhang heat-map. Startup: 4.8 s / 1.6 s.
 
 ### `Basic/example_references.py`
 **Reference Geometry** — Gizmos, datum planes clipped to the build chamber,
-and construction lines. Startup: 11 s / 1.1 s.
-
-### `Basic/example_reference_image.py`
-**Reference Image Overlay** — a picture-in-picture reference image with
-pan/zoom/opacity controls in the "Reference" panel tab, for tracing profiles
-or matching materials. Startup: 3.6 s / 0.7 s.
-
-### `Basic/example_lens_refraction.py`
-**Lens Refraction** — a biconvex lens, a plano-concave lens and a ball lens
-in front of a test chart (a `RefImage` fixed in the scene: a grid with an
-"F" behind each lens), so inversion, magnification and distortion of the
-picture read at a glance. Starts in Ray Trace mode, which refraction needs.
-Also the pattern for animated scenes: the biconvex lens glides toward the
-chart and back (its "F" flips from inverted to upright) by attribute
-mutation + `sync_objects_to_gpu()` from a custom loop.
-Startup: 80 s / 1.8 s (includes the Ray Trace compile).
+construction lines, a reference image fixed in the scene (`RefImage`) and the
+same picture as a window overlay (`import_reference_image`, panned and faded
+from the controls panel's Reference tab). Startup: 10.6 s / 1.1 s.
 
 ---
 
@@ -233,14 +218,6 @@ window apex), a closed skin round variable-density infill (dense Schwarz-D
 plate, field-driven Gyroid legs thickening toward the load points), and
 non-printed reference parts (`printed = False`). Startup: 40 s / 1.6 s.
 
-### `Advanced/example_fluid_gyroid.py`
-**Gyroid Packed-Bed Filter** — a recirculating rig: particle fluid from a
-nozzle hits a deflector, runs down a funnel, trickles through a gyroid
-packed bed in a glass housing and drains into a sump, from which a "pump"
-recycles it. The lattice is both rendered geometry and the collision
-obstacle; Darcy-style bed drag is a small per-frame Taichi kernel.
-Startup: 44 s / 2.5 s.
-
 ### `Advanced/example_radial_engine.py`
 **Nine-Cylinder Radial Engine** — a radial aero engine seen front-on: a
 ribbed crankcase and nose case on a prop shaft, nine cylinders with heads,
@@ -275,6 +252,24 @@ injector-head example (its thread survey now lives in
 **Field-Driven Infill** — a `PointCloudField` bakes a Gaussian RBF density
 into a voxel grid that modulates Gyroid thickness: reinforce only where
 stress concentrators demand it. Startup: 20 s / 1.2 s.
+
+### `Features/example_fluid_gyroid.py`
+**Gyroid Packed-Bed Filter** — a recirculating rig: particle fluid from a
+nozzle hits a deflector, runs down a funnel, trickles through a gyroid
+packed bed in a glass housing and drains into a sump, from which a "pump"
+recycles it. The lattice is both rendered geometry and the collision
+obstacle; Darcy-style bed drag is a small per-frame Taichi kernel.
+Startup: 44 s / 2.5 s.
+
+### `Features/example_lens_refraction.py`
+**Lens Refraction** — a biconvex lens, a plano-concave lens and a ball lens
+in front of a test chart (a `RefImage` fixed in the scene: a grid with an
+"F" behind each lens), so inversion, magnification and distortion of the
+picture read at a glance. Starts in Ray Trace mode, which refraction needs.
+Also the pattern for animated scenes: the biconvex lens glides toward the
+chart and back (its "F" flips from inverted to upright) by attribute
+mutation + `sync_objects_to_gpu()` from a custom loop.
+Startup: 80 s / 1.8 s (includes the Ray Trace compile).
 
 ### `Features/example_lenses.py`
 **Optical Lenses** — 8 lens profiles from CSG (biconvex, plano-concave,

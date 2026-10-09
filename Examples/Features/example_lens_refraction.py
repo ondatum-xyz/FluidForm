@@ -33,7 +33,10 @@ Controls (standard):
   R         — reset camera
 
 Run:
-    python Examples/Basic/example_lens_refraction.py
+    python Examples/Features/example_lens_refraction.py
+
+Startup: about 80 s on a cold kernel cache, most of it the Ray Trace
+compile; about 2 s once cached.
 """
 
 import math

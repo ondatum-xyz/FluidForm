@@ -6,6 +6,29 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Cone renders correctly (GPU dispatch sign error).** The renderer's
+  `_sdf_cone` computed `q - (k1 + k2 t)` where Inigo Quilez's sdCappedCone
+  and `Cone.SDF` use `q - k1 + k2 t`, so every Cone drew as a ghost disc
+  or a broken block. New suite `primitive_dispatch_parity` checks the
+  dispatch against each primitive's own `SDF(p)` for every dispatched type;
+  Pyramid, Pipe and Octahedron still disagree and are reported as known
+  mismatches until fixed.
+- **Basic examples: ten focused scripts, each framed by its own camera.**
+  `example_glass_materials.py` is merged into materials and noise (it also
+  shared one material between three objects, so the box's tint recoloured
+  the spheres), `example_reference_image.py` into references (one
+  `import_reference_image()` call), and `example_lens_refraction.py` moves
+  to `Features/` (it needs Ray Trace mode and an 80 s first compile).
+  `Advanced/example_fluid_gyroid.py` moves to `Features/` too. Reworked:
+  primitives (20 pure primitives, no modifier row), lattices (a 3 x 4 grid
+  with `start()`, no 20-object node-and-beam cage), noise (surface noise
+  only; shear and twist live in transforms, warped gyroids in lattices) and
+  transforms (adds `apply_bend`, and says correctly that twist, bend and
+  shear pivot about the object's centre while patterns repeat about the
+  origin). Every Basic example now sets a camera on its subject, uses
+  `Scene(...).start()` unless it animates, and quotes measured startup
+  times.
+
 - **Basic pipes example: 56 s -> 16 s cold, 43 s -> 4.4 s warm.** Almost
   all of the old start was two 80-point `Spline`s (about 22 s each to
   build, every run); ten points make the same smooth coil. The example now

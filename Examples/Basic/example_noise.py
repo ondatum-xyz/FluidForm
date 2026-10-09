@@ -1,116 +1,85 @@
 """
-Noise & Deformation
-===================
-SDF modifiers that change a shape without building new geometry: they warp
-the point `p` before the shape's distance function sees it (domain warps),
-or nudge the returned distance afterwards (displacement). Each call wraps
-the object's SDF in place and returns the object, so modifiers can be
-stacked — unlike CSG, which allows only one op per object.
+Surface Noise
+=============
+`surface_roughen(scale, magnitude, octaves)` displaces a shape's surface
+with fractal (fBm) noise: a cast, sand-blasted or weathered finish, with no
+texture maps and no extra geometry. It wraps the object's SDF in place and
+returns the object, so it stacks with other modifiers.
 
-Layout (3 rows, back to front):
+  scale      noise frequency: higher = finer grain
+  magnitude  displacement depth, in mm
+  octaves    layers of ever finer detail on top of each other
 
-  Row 1 — surface_roughen:  plain · gentle · deep · fine-grain · 1 octave
-  Row 2 — Domain warps:     shear in X · twist about Y · shear in Z
-  Row 3 — Coordinate warps: Gyroid in Cartesian · cylindrical · polar
-                            coordinates, each clipped to a shape
+Layout (2 rows, back to front):
 
-Warps are evaluated in *world* coordinates, about the world axes — twist
-spins space around the world Y axis, shear offsets by world height. That's
-why the twisted pillar sits at the origin, and sheared boxes lean away from
-their base (where y = 0 leaves them unchanged).
+  Back row  — the same sphere five ways: plain · gentle · deep · fine grain
+              · one octave (smooth lumps only)
+  Front row — on parts: a sand-cast block · a fine-grained bar
+              · a twisted, then roughened, pillar (modifiers stack)
 
-Strong warps stretch space, so the SDF stops being an exact distance and
-the ray marcher can overstep; keep twist/shear rates and roughen
-magnitudes moderate.
+The noise only ever pushes the surface inward, so roughening also shrinks
+a shape slightly. Keep magnitudes moderate: deep noise stretches the
+distance field and the ray marcher can overstep. On glass, a little
+roughening reads as frosted glass in Ray Trace mode.
 
 Run:
     python Examples/Basic/example_noise.py
 
-Startup: ~30 s on first run (each warped SDF compiles), about 2 s once cached.
+Startup: about 8 s on a cold kernel cache, about 1 s once cached.
 """
 
 import taichi as ti
 
 from fluidform.Primitives import Box, Sphere, Cylinder
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.SceneRenderer import Scene, BuildVolume, Camera
 from fluidform.Assets.Library import MaterialsLibrary
 
 mat = MaterialsLibrary()
 
-# ── Row 1 — surface_roughen(scale, magnitude, octaves) ──────────────────────
-# Adds fractal (fBm) noise to the distance. scale = noise frequency (higher
-# = finer grain), magnitude = displacement depth in mm, octaves = layers of
-# progressively finer detail. The noise is always positive, so roughening
-# also shrinks the shape slightly.
-Z1, R = -25.0, 5.0
-roughen_settings = [
-    None,                                         # untouched reference
+# ── Back row — one sphere, five settings ────────────────────────────────────
+R = 5.0
+settings = [
+    None,                                         # untouched, for reference
     dict(scale=0.4, magnitude=0.4, octaves=4),    # gentle, broad bumps
     dict(scale=0.4, magnitude=1.2, octaves=4),    # same pattern, deeper
-    dict(scale=1.5, magnitude=0.3, octaves=4),    # fine grain (cast/sandblasted)
+    dict(scale=1.5, magnitude=0.3, octaves=4),    # fine grain (cast, sand-blasted)
     dict(scale=0.4, magnitude=1.2, octaves=1),    # one octave: smooth lumps only
 ]
-row1 = []
-for x, settings in zip([-32.0, -16.0, 0.0, 16.0, 32.0], roughen_settings):
-    s = Sphere(center=ti.Vector([x, R, Z1]), radius=R)
-    if settings:
-        s.surface_roughen(**settings)
-    s.material = mat.copper
-    row1.append(s)
+back = []
+for x, s in zip([-32.0, -16.0, 0.0, 16.0, 32.0], settings):
+    ball = Sphere(center=ti.Vector([x, R, -12.0]), radius=R)
+    if s:
+        ball.surface_roughen(**s)
+    ball.material = mat.copper
+    back.append(ball)
 
-# ── Row 2 — Domain warps: shear and twist ───────────────────────────────────
-# apply_shear(k_ab=...) offsets axis a by k_ab * coordinate b. k_xy=0.4
-# leans the box 0.4 mm in -X for every mm of height.
-shear_x = Box(center=ti.Vector([-25.0, 8.0, 0.0]), bounds=ti.Vector([3.0, 8.0, 3.0]))
-shear_x.apply_shear(k_xy=0.4)
-shear_x.material = mat.gold
+# ── Front row — on parts ────────────────────────────────────────────────────
+# A sand-cast block: fine grain, shallow.
+block = Box(center=ti.Vector([-24.0, 4.0, 14.0]), bounds=ti.Vector([7.0, 4.0, 5.0]))
+block.surface_roughen(scale=1.2, magnitude=0.25, octaves=4)
+block.material = mat.aluminum
 
-# apply_twist(k, axis) rotates space k radians per mm along the axis:
-# 0.15 rad/mm over 16 mm of height is ~140 degrees of twist.
-twist = Box(center=ti.Vector([0.0, 8.0, 0.0]), bounds=ti.Vector([3.0, 8.0, 3.0]))
-twist.apply_twist(0.15, axis=1)
-twist.material = mat.stainless_steel
+# A bar with a finer, rougher finish, lying on the plate.
+bar = Cylinder(center=ti.Vector([0.0, 3.0, 14.0]), radius=3.0, height=16.0,
+               orientation=ti.Vector([0.0, 0.0, 0.7071, 0.7071]))     # axis along x
+bar.surface_roughen(scale=2.5, magnitude=0.15, octaves=3)
+bar.material = mat.stainless_steel
 
-# Modifiers stack: shear in Z (leans toward the viewer), then roughen it.
-shear_z = Box(center=ti.Vector([25.0, 8.0, 0.0]), bounds=ti.Vector([3.0, 8.0, 3.0]))
-shear_z.apply_shear(k_zy=-0.3).surface_roughen(scale=0.8, magnitude=0.3)
-shear_z.material = mat.bronze
-row2 = [shear_x, twist, shear_z]
+# Modifiers stack, applied in order: twist the pillar about its own vertical
+# axis (see example_transforms.py), then roughen the twisted surface.
+pillar = Box(center=ti.Vector([24.0, 8.0, 14.0]), bounds=ti.Vector([3.0, 8.0, 3.0]))
+pillar.apply_twist(0.12, axis=1).surface_roughen(scale=0.8, magnitude=0.3)
+pillar.material = mat.bronze
+front = [block, bar, pillar]
 
-# ── Row 3 — Coordinate warps on an infill ───────────────────────────────────
-# A Gyroid is infinite, so each is clipped to a container with
-# container.intersection(gyroid). set_cylindrical() maps the lattice axes to
-# (radius, angle, height) — cells wrap around the axis; set_polar() maps to
-# (radius, angle, elevation) — concentric shells. Periods >= 4 mm get baked
-# into the SDF grid and render fastest.
-Z3 = 25.0
-
-c = ti.Vector([-25.0, 7.0, Z3])
-cartesian = Cylinder(center=c, radius=7.0, height=14.0)
-cartesian.intersection(Gyroid(period=5.0, thickness=0.5, center=c), k=0)
-cartesian.material = mat.matte_white
-
-c = ti.Vector([0.0, 7.0, Z3])
-cylindrical = Cylinder(center=c, radius=7.0, height=14.0)
-cylindrical.intersection(Gyroid(period=4.0, thickness=0.5, center=c).set_cylindrical(), k=0)
-cylindrical.material = mat.matte_white
-
-c = ti.Vector([25.0, 7.0, Z3])
-polar = Sphere(center=c, radius=7.0)
-polar.intersection(Gyroid(period=4.0, thickness=0.5, center=c).set_polar(), k=0)
-polar.material = mat.matte_white
-row3 = [cartesian, cylindrical, polar]
-
-# ── Scene ────────────────────────────────────────────────────────────────────
-bv = BuildVolume(center=[0.0, 20.0, 0.0], size=[90.0, 40.0, 80.0], shape='box')
-
-renderer = Scene(
-    name="Noise & Deformation",
+# ── Scene ───────────────────────────────────────────────────────────────────
+scene = Scene(
+    name="Surface Noise",
     res=(1280, 720),
-    build_volume=bv,
+    build_volume=BuildVolume(center=[0.0, 10.0, 0.0], size=[84.0, 20.0, 44.0], shape='box'),
+    camera=Camera(pos=(0.0, 60.0, 64.0), target=(0.0, 1.0, 3.0)),
     show_controls=True,
-    objects=row1 + row2 + row3,
+    objects=back + front,
 )
 
-renderer.start()
+scene.start()

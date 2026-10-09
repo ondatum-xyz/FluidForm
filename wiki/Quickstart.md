@@ -34,7 +34,7 @@ scene.start()
 
 ## The manual loop (what `start()` does)
 
-Useful if you want to hook in your own per-frame logic (animating a parameter, for example — see `Examples/Basic/example_lens_refraction.py`, which moves a lens by mutating its attributes and calling `scene.sync_objects_to_gpu()`):
+Useful if you want to hook in your own per-frame logic (animating a parameter, for example — see `Examples/Features/example_lens_refraction.py`, which moves a lens by mutating its attributes and calling `scene.sync_objects_to_gpu()`):
 
 ```python
 is_compiled = False

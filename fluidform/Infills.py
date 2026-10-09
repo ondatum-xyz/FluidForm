@@ -106,7 +106,7 @@ class Lattice(GeometryObject):
         the reported "distance" becomes a large overestimate close to the
         axis/center — the sphere tracer overshoots and steps clean through
         lattice walls there, rendering the core as falsely solid regardless
-        of thickness (see Examples/Basic/example_lattices.py Row 4).
+        of thickness (see Examples/Basic/example_lattices.py row 3).
         Scaling the divisor by max(1, 1/r) keeps the estimate conservative
         (never overshoots) at the cost of smaller/slower steps very close to
         the axis; it does not move the zero-level surface itself.

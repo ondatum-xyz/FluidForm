@@ -6,7 +6,7 @@ and how to repeat it — all without changing the primitive itself.
 
   center=       translation (world-space position)
   orientation=  rotation, as a unit quaternion (x, y, z, w)
-  apply_twist / apply_shear                   deform space
+  apply_twist / apply_bend / apply_shear      deform space
   apply_pattern_linear / _grid / _circular    finite copies
   tile(...)                                   axis-aligned domain repetition
 
@@ -14,16 +14,17 @@ There is no scale or mirror call: scale by changing the size parameters
 (radius, bounds, height), and mirror by placing a copy at the reflected
 center with the reflected rotation (row 1, right).
 
-Deformations and patterns warp WORLD space about the origin's axes, not the
-object's own center. Twist and circular copies act around the Y axis,
-shear is measured from y = 0, and pattern/tile copies are counted outward
-from the origin — so those objects sit on the axis they act around.
+Twist, bend and shear pivot about the object's own `center`, along the
+world axes, so a deformed object can sit anywhere. Patterns are different:
+they repeat about the WORLD origin (circular copies orbit the world Y axis,
+grid and linear copies are counted out from the origin), so those objects
+are placed relative to the origin on purpose.
 
 Layout (back to front, y up, floor at y = 0):
 
   Row 1 — Placement (z=-35):  translated · rotated 45° about Y
                               · rotated 30° about Z · mirrored taper pair
-  Row 2 — Deform (z=-20):     shear (twist is the centre column)
+  Row 2 — Deform (z=-20):     bend · shear (twist is the centre column)
   Centre (origin):            grid-pattern plinth · twisted column
                               · circular colonnade
   Row 3 — Repeat:             linear pattern along X (z=24)
@@ -32,7 +33,7 @@ Layout (back to front, y up, floor at y = 0):
 Run:
     python Examples/Basic/example_transforms.py
 
-Startup: ~5 s on a cold kernel cache, ~2 s warm (Apple Silicon, Metal).
+Startup: about 5 s on a cold kernel cache, under 1 s once cached.
 """
 
 import math
@@ -40,7 +41,7 @@ import math
 import taichi as ti
 
 from fluidform.Primitives import Box, Sphere, Cylinder, RoundCone
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.SceneRenderer import Scene, BuildVolume, Camera
 from fluidform.Assets.Library import MaterialsLibrary
 
 mat = MaterialsLibrary()
@@ -78,9 +79,15 @@ taper_l = RoundCone(r1=2.2, r2=0.8, height=6.0,
 taper_r.material = mat.copper
 taper_l.material = mat.copper
 
-# ── Row 2 — Shear ─────────────────────────────────────────────────────────────
-# k_xy = 0.4: x shifts by 0.4 × y, so the block leans while its base stays put
-sheared = Box(center=ti.Vector([0.0, 5.0, -20.0]), bounds=ti.Vector([2.0, 5.0, 2.0]))
+# ── Row 2 — Bend and shear ────────────────────────────────────────────────────
+# apply_bend(k): a bar along X curves into an arc of radius 1/k, ends up
+bent = Box(center=ti.Vector([-14.0, 1.2, -20.0]), bounds=ti.Vector([8.0, 1.0, 1.5]))
+bent.apply_bend(0.12)
+bent.material = mat.copper
+
+# k_xy = 0.4: x shifts by 0.4 x (height above the block's centre), so the
+# block leans about its middle
+sheared = Box(center=ti.Vector([14.0, 5.0, -20.0]), bounds=ti.Vector([2.0, 5.0, 2.0]))
 sheared.apply_shear(k_xy=0.4)
 sheared.material = mat.aluminum
 
@@ -90,7 +97,7 @@ plinth = Box(center=ti.Vector([0.0, 0.5, 0.0]), bounds=ti.Vector([2.0, 0.5, 2.0]
 plinth.apply_pattern_grid(spacing=(6.0, 1.0, 6.0), count=(3, 1, 3))
 plinth.material = mat.matte_white
 
-# Twist rate is radians per unit height: 0.3 rad/unit ≈ 200° over 12 units
+# Twist rate is radians per unit height: 0.3 rad/unit = about 200° over 12
 column = Box(center=ti.Vector([0.0, 7.0, 0.0]), bounds=ti.Vector([1.8, 6.0, 1.8]))
 column.apply_twist(0.3, axis=1)
 column.material = mat.gold
@@ -104,19 +111,19 @@ colonnade.material = mat.platinum
 # Linear pattern: 7 copies along a direction vector, centred on x = 0
 row = Sphere(center=ti.Vector([0.0, 1.8, 24.0]), radius=1.8)
 row.apply_pattern_linear(direction=(1.0, 0.0, 0.0), spacing=5.0, count=7)
-row.material = mat.red_glass
+row.material = mat.copper
 
 # tile(): domain repetition per axis; drop count_z to repeat forever
 studs = Cylinder(radius=1.0, height=3.0, center=ti.Vector([38.0, 1.5, 0.0]))
 studs.tile(period_z=5.0, count_z=9)
-studs.material = mat.copper
+studs.material = mat.bronze
 
 # ── Scene ────────────────────────────────────────────────────────────────────
 bv = BuildVolume(center=[0.0, 10.0, -2.0], size=[100.0, 20.0, 84.0], shape='box')
 
 objects = [
     moved, yawed, rolled, taper_r, taper_l,
-    sheared,
+    bent, sheared,
     plinth, column, colonnade,
     row, studs,
 ]
@@ -125,6 +132,7 @@ renderer = Scene(
     name="Transforms & Patterns",
     res=(1280, 720),
     build_volume=bv,
+    camera=Camera(pos=(10.0, 62.0, 78.0), target=(0.0, 2.0, -3.0)),
     show_controls=True,
     objects=objects,
 )

@@ -452,6 +452,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "primitive_dispatch_parity",
+        "file":    "test_primitive_dispatch_parity.py",
+        "desc":    "Renderer primitive dispatch (evaluate_single_sdf) == each primitive's own SDF(p) at random points, rotated and translated, for every dispatched type (cones up, down and truncated); Pyramid, Pipe, Octahedron reported as known mismatches",
+        "timeout": 600,
+    },
+    {
         "name":    "example_pipes",
         "file":    "test_example_pipes.py",
         "desc":    "Basic pipes example: Pipe wall/bore and tilted pipe on the plate, hollow Spline open along its bore and at both ends with a solid wall, branching Spline union and crotch, PipeNetwork pipes per edge and joints only where edges meet, objects build in seconds",
