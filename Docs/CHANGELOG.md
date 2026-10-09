@@ -6,6 +6,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **New Basic example `example_evolving_section.py`**: one
+  `TransitionSection` (round duct, 16 budded channels gliding to a
+  rectangular grid as the envelope morphs to a rounded rectangle), wall and
+  channels as two bands, cut lengthwise by a slice plane. 5.3 s cold.
+
 - **AM showcase rebuilt as four direct-SDF parts** (one per material:
   skin, lattice core, steel bearing and shaft, black shield and screws),
   down from 17 objects. The skin is the part shrunk by its thickness, so
