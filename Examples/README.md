@@ -263,6 +263,18 @@ recycles it. The lattice is both rendered geometry and the collision
 obstacle; Darcy-style bed drag is a small per-frame Taichi kernel.
 Startup: 106 s / 3.0 s.
 
+### `Advanced/example_radial_engine.py`
+**Nine-Cylinder Radial Engine** — a radial aero engine seen front-on: a
+ribbed crankcase and nose case on a prop shaft, nine cylinders with heads,
+rocker boxes and spark plugs, and copper pipework snaking from every head
+round to a manifold ring, plus looping exhaust stacks, on a bracket and
+base plate. Each barrel wears a gyroid cooling jacket graded densest at the
+head (`--fins` for cast fins, `--compare` for one of each per half). Each
+part is one `direct_sdf` object folded into a 40-degree sector, so nine
+cylinders and 18 pipes compile like one and two; pipe routes come from
+Catmull-Rom splines through control points generated per sector.
+Startup: 7.5 s / 1.0 s.
+
 ### `Advanced/advanced_rocket_engine.py`
 **Rocket Engine — Chamber and Injector Head** — a quarter-sectioned liquid
 rocket engine: an injector head (oxidiser dome over a fuel plenum, a face
