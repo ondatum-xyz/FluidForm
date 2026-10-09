@@ -6,6 +6,21 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Heat exchanger: no closed cells.** New test H15 voxelises the printed
+  solid (housing + gyroid wall) at 0.2 mm and fails on any pocket of space
+  that can't reach a port, i.e. would trap unfused powder or be dead
+  volume to the flow; it checks itself on a planted void. It found three
+  on main (16.9, 1.06 and 1.02 mm³). Fixed two ways: a `skin_band` (1.5 mm)
+  where the gyroid fades to wall against the housing, filling the slivers
+  that clipping the gyroid to the core cuts off; and a build-time seal
+  (`_seal_closed_cells`) that scans the field and plugs any remaining
+  pocket of either fluid that can't reach its own port with wall, so it
+  holds for any dimensions (H15b checks a 5 mm-cell design; cell sizes
+  5-9 mm, a narrower waist, smaller and longer cores all checked clean).
+  Needs scipy (skipped with a warning without it). Cost: cold startup
+  6.1 -> 7.9 s, warm 1.1 -> 2.4 s (the scan reruns each start), Ray Trace
+  cold compile ~124 -> ~133 s; Direct frame time unchanged.
+
 - **Heat exchanger: a real mounting plate.** The four eye lugs on thin
   bars are replaced by a frame the saddle feet stand on: a rounded rim
   round two lightening windows, beams along the bolt lines, and at each
