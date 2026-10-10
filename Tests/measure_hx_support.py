@@ -47,9 +47,11 @@ def support_report(hx, h=0.5, **geometry):
     heat-exchanger module (`main`), imported after ti.init by the caller."""
     full = hx.build_heat_exchanger_objects(cutaway=False, show_wall=False, **geometry)[2]
     ref_shell = hx.HeatExchangerPart(hx._HOUSING, full.spec, ref_shell=True)
-    a, b = measure(full, h), measure(ref_shell, h)
+    bare = hx.HeatExchangerPart(hx._HOUSING, full.spec, ref_shell=True, mount=False)
+    a, b, c = measure(full, h), measure(ref_shell, h), measure(bare, h)
     return {"housing_total": a[0], "housing_below_equator": a[1],
-            "shell_below_equator": b[1], "support": a[1] - b[1]}
+            "shell_below_equator": b[1], "support": a[1] - b[1],
+            "mount": b[1] - c[1]}
 
 
 if __name__ == "__main__":
