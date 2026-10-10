@@ -13,31 +13,32 @@ P3  Blended, it only ever gets smaller than the sharp union (a fillet adds
 P4  Too dense a tree (channels would collide) is refused
 
 Example (Examples/Advanced/example_scramjet_injector.py), built uncut, the
-way it prints. S1, S2b, S6, S11 and S12 share one voxel grid of the whole
-engine at 0.3 mm:
+way it prints. S1, S2b, S6, S11, S12 and S15-S17 share one voxel grid of
+the whole engine at 0.3 mm:
 
 S1  Airflow, hydrogen and structure never overlap (voxel centres and
     random samples)
 S2  Hydrogen runs end to end along each of the 12 identical paths: up the
     axial bore from the port on the bed, out along the star, down the
-    spike, through the precooler vane, up the cowl's inner layer, over the
+    spike to the inner header (a full ring), through the gyroid core, out
+    of the outer header (a full ring), up the cowl's inner layer, over the
     hairpin, down its outer layer, to the orifice. Walked along every
     centreline. S2b: and in the voxel grid the port's component (6-
-    connected) reaches all 12 orifices
+    connected) reaches all 12 orifices and both headers' rings
 S3  The supply port opens on the bed face, in a solid plug
 S4  Each of the 12 orifices opens into the combustor: hydrogen just inside
     the wall, air just outside, and no wall across the bore
 S5  Every channel has at least a 0.5 mm skin to the air and to the outside,
-    except at its own orifice and the supply port
+    except at its own orifice, its header and the supply port
 S6  The airflow is one piece from the capture lip to the nozzle exit, and
-    the precooler vanes block part of the duct, not all of it
+    the lattice blocks 40-85% of the duct at the core's middle
 S7  The estimate scales as it should (flow with equivalence ratio, the heat
     balance closes, the air's drop is fuel-limited) and Mach 6 at 25 km is
     ~1770 m/s over the capture area
 S8  Every part's SDF is positive outside the bounds it reports
 S9  A bad cut name is refused
-S10 By design: every channel segment and each vane's underside is at least
-    self_supporting_deg + 5° from horizontal (no horizontal bores)
+S10 By design: every channel segment, the core's two faces and both
+    headers' sides are at least self_supporting_deg + 5° from horizontal
 S11 The structure prints as it stands: layer by layer, every solid voxel
     lies within the self-supporting angle of solid in the layer below
     (as H12 in test_heat_exchanger_geometry.py)
@@ -48,6 +49,19 @@ S13 Flat on the bed: the structure stands on y = 0 (the nozzle ring and the
     plug), with nothing below
 S14 Taylor-Maccoll: a 10° cone at Mach 6 gives the NACA 1135 shock angle
     (14.4°), and the lip lies on the design shock
+S15 The lattice core is one field cut into three parts: hydrogen and air
+    each a quarter of it and the wall the rest, the two fluids are
+    separated by a wall of >= 0.4 mm, each is one connected network
+    (nearly all of it joins the port's hydrogen, or the air's lip-to-exit
+    piece), and the structure is one piece
+S16 The lattice is graded: finer (more wetted area per volume, thicker
+    wall share) at the hot top face than at the cold bottom one
+S17 The faces: no hydrogen within 0.6 mm of either face (it can't open into
+    the duct), and the bottom face is a cone with small holes: the air's
+    share of it thins to 10-20% in its last millimetre
+S18 The estimate describes the lattice that was built: its wetted area is
+    within 25% of the voxel grid's, the air's drop at least doubles the
+    old 12 vanes' 31 K, and it reports the pressure-loss penalty
 
 Run:
     python3 Tests/run_tests.py scramjet_injector
@@ -196,7 +210,7 @@ MIN_SLOPE = sj.SELF_SUPPORTING_DEG + sj.OVERHANG_MARGIN_DEG
 
 
 def _sector(uy, k):
-    """(u, y) points in vane k's mid-plane -> world points."""
+    """(u, y) points in sector k's mid-plane -> world points."""
     th = 2.0 * math.pi * k / GEO.n
     uy = np.atleast_2d(uy)
     return np.column_stack([uy[:, 0] * math.cos(th), uy[:, 1], uy[:, 0] * math.sin(th)])
@@ -281,18 +295,29 @@ def test_s1_partition():
 
 
 def test_s2_hydrogen_chain():
-    path = _densify(GEO.channel[:-1] + [tuple(_orifice_points()[0])])
+    # The two pieces of the path: hub -> spike -> inner header, and
+    # outer header -> cowl layers -> orifice (the core joins them).
+    pieces = [_densify(GEO.channels[0]), _densify(GEO.channels[1][:-1] + [tuple(_orifice_points()[0])])]
     bad = []
     for k in range(GEO.n):
-        d = _sdf([H2], _sector(path, k))[:, 0]
-        if (d > -0.05).any():
-            bad.append((k, int((d > -0.05).sum()), np.round(path[np.argmax(d)], 1).tolist()))
+        for piece in pieces:
+            d = _sdf([H2], _sector(piece, k))[:, 0]
+            if (d > -0.05).any():
+                bad.append((k, int((d > -0.05).sum()), np.round(piece[np.argmax(d)], 1).tolist()))
     bore = np.column_stack([np.zeros(200), np.linspace(0.3, GEO.stations["hub"][1], 200), np.zeros(200)])
     db = _sdf([H2], bore)[:, 0]
     _assert(not bad and (db < 0).all(),
-            f"S2 port -> bore -> star -> spike -> vane -> cowl hairpin -> orifice, all {GEO.n} paths",
+            f"S2 port -> bore -> star -> spike -> inner header, and outer header -> cowl hairpin -> orifice, all {GEO.n} paths",
             f"{bad[:3]}, bore max {db.max():+.2f}")
-    # S2b: connectivity in the voxel grid, from the port to every orifice.
+    # The headers are rings: hydrogen at every azimuth, at each header's centre.
+    hdr = []
+    for c in (GEO.core.hdr_in, GEO.core.hdr_out):
+        c = (c[0] + (-0.6 if c is GEO.core.hdr_in else 0.6), c[1])          # off the duct's wall
+        pts = np.array([_sector(c, k + 0.5)[0] for k in range(GEO.n)])      # midway between two channels
+        hdr.append(float(_sdf([H2], pts)[:, 0].max()))
+    _assert(max(hdr) < -0.5, "S2 each header is a full ring (hydrogen midway between the channels too)", f"{hdr}")
+    # S2b: connectivity in the voxel grid, from the port to every orifice,
+    # through both headers and the lattice.
     g, _ = _voxels()
     lab, _ = ndimage.label(g == 2)
     port = lab[_idx((0.0, 0.4, 0.0))]
@@ -300,6 +325,9 @@ def test_s2_hydrogen_chain():
     reached = [lab[_idx(_sector(inner, k)[0])] == port for k in range(GEO.n)]
     _assert(port > 0 and all(reached), f"S2b the port's hydrogen reaches all {GEO.n} orifices (voxels, 6-connected)",
             f"{sum(reached)} reached")
+    through = [lab[_idx(_sector(c, k)[0])] == port for c in (GEO.core.hdr_in, GEO.core.hdr_out) for k in range(GEO.n)]
+    _assert(all(through), "S2b ... and so are both headers' rings, at every azimuth (so the hydrogen crosses the lattice)",
+            f"{sum(through)} of {len(through)}")
 
 
 def test_s3_port():
@@ -326,18 +354,23 @@ def test_s4_orifices():
 
 def test_s5_skins():
     w = sj.CHANNEL_R + 0.5
-    path = _densify(GEO.channel[:-1])           # everything but the injector's last segment
-    air, body = [], []
-    for k in range(GEO.n):
-        d = _sdf([AIR, STRUCT, H2], _sector(path, k))
-        air.append(d[:, 0].min())
-    # The body's surface: sample the structure's SDF's complement, the
-    # outside, via a point just outside the casing, away from the port.
+    # Each piece but the injector's last segment, and not the spike channel's
+    # last stretch or the cowl channel's first (inside their headers, which
+    # open into the lattice by design).
+    pieces = [GEO.channels[0], GEO.channels[1][:-1]]
+    air, out = [], []
     from example_scramjet_injector import _np_polygon, _mirror
-    keep = path[:, 1] > 1.0
-    out = -_np_polygon(path[keep, 0], path[keep, 1], _mirror(GEO.body))
-    _assert(min(air) >= w, "S5 every channel has >= 0.5 mm skin to the air (bar its orifice)", f"{min(air):.2f} mm to the air")
-    _assert(out.min() >= w, "S5 ... and to the outside (bar the port)", f"{out.min():.2f} mm to the outside")
+    for piece in pieces:
+        path = _densify(piece)
+        hdr = [np.hypot(*(path - c).T) for c in (GEO.core.hdr_in, GEO.core.hdr_out)]
+        keep = (np.minimum(*hdr) > 0.5 * sj.HEADER_R + sj.CHANNEL_R + 2.5) & (path[:, 1] > 1.0)
+        for k in range(GEO.n):
+            air.append(_sdf([AIR], _sector(path[keep], k))[:, 0].min())
+        # The body's surface: the outside, away from the port.
+        out.append((-_np_polygon(path[keep, 0], path[keep, 1], _mirror(GEO.body))).min())
+    _assert(min(air) >= w, "S5 every channel has >= 0.5 mm skin to the air (bar its orifice and its header)",
+            f"{min(air):.2f} mm to the air")
+    _assert(min(out) >= w, "S5 ... and to the outside (bar the port)", f"{min(out):.2f} mm to the outside")
 
 
 def test_s6_airflow():
@@ -349,15 +382,15 @@ def test_s6_airflow():
     a = set(np.unique(lab[:, top][lab[:, top] > 0]))
     b = set(np.unique(lab[:, bot][lab[:, bot] > 0]))
     _assert(len(a) == 1 and a == b, "S6 the airflow is one piece from the lip to the nozzle exit", f"top {a}, bottom {b}")
-    # Blockage by the vanes at mid-height of the vane zone at the cowl.
-    yv = GEO.y_vane_top - 4.0
+    # Blockage by the lattice, level with the core's middle (the whole annulus is inside it there).
+    yv = 0.5 * (GEO.core.y_top(sj.R_CB) + GEO.core.y_bot(sj.R_DUCT))
     j = int(round((yv - VOX_LO[1]) / VOX_H))
     X, Z = np.meshgrid(VOX_LO[0] + (np.arange(VOX_N[0]) + 0.5) * VOX_H, VOX_LO[2] + (np.arange(VOX_N[2]) + 0.5) * VOX_H,
                        indexing="ij")
     r = np.hypot(X, Z)
     duct = (r > sj.R_CB + 0.5) & (r < sj.R_DUCT - 0.5)
     block = 1.0 - air[:, j][duct].mean()
-    _assert(0.1 < block < 0.5, "S6 the vanes block part of the duct (10-50%)", f"{100 * block:.0f}%")
+    _assert(0.4 < block < 0.85, "S6 the lattice blocks 40-85% of the duct at the core's middle", f"{100 * block:.0f}%")
 
 
 def test_s7_estimate():
@@ -401,14 +434,17 @@ def test_s9_bad_cut():
 
 
 def test_s10_slopes():
-    c = np.array(GEO.channel)
-    d = np.diff(c, axis=0)
-    ang = np.degrees(np.arctan2(np.abs(d[:, 1]), np.abs(d[:, 0])))
-    _assert(ang.min() >= MIN_SLOPE, f"S10 every channel segment >= {MIN_SLOPE:g}° from horizontal",
-            f"min {ang.min():.1f}°")
-    v = np.array(GEO.vane)
-    under = np.degrees(math.atan2(abs(v[3, 1] - v[2, 1]), abs(v[3, 0] - v[2, 0])))
-    _assert(under >= MIN_SLOPE, f"S10 each vane's underside >= {MIN_SLOPE:g}° from horizontal", f"{under:.1f}°")
+    worst = 90.0
+    for piece in GEO.channels:
+        d = np.diff(np.array(piece), axis=0)
+        worst = min(worst, float(np.degrees(np.arctan2(np.abs(d[:, 1]), np.abs(d[:, 0]))).min()))
+    _assert(worst >= MIN_SLOPE, f"S10 every channel segment >= {MIN_SLOPE:g}° from horizontal", f"min {worst:.1f}°")
+    c = GEO.core
+    face = math.degrees(math.atan(c.slope))
+    side = math.degrees(math.atan2(c.hdr_a[1], c.hdr_a[0]))
+    _assert(face >= MIN_SLOPE and side >= MIN_SLOPE,
+            f"S10 the core's faces and both headers' sides are >= {MIN_SLOPE:g}° from horizontal",
+            f"faces {face:.1f}°, header sides {side:.1f}°")
 
 
 def unsupported(solid, h=VOX_H, k=4):
@@ -429,8 +465,8 @@ def unsupported(solid, h=VOX_H, k=4):
 def test_s11_prints_as_it_stands():
     g, _ = _voxels()
     solid = g == 1
-    # Self-check: a 1.5 mm block floating in the isolator's air is flagged.
-    c = np.array(_idx((0.5 * (sj.R_CB + sj.R_DUCT), GEO.y_lip - 85.0, 0.0)))
+    # Self-check: a 1.5 mm block floating in the air under the core is flagged.
+    c = np.array(_idx((0.5 * (sj.R_CB + sj.R_DUCT), GEO.core.y_bot(sj.R_DUCT) - 1.5, 0.0)))
     assert (g[c[0] - 4:c[0] + 5, c[1] - 4:c[1] + 5, c[2] - 4:c[2] + 5] == 3).all(), "planted block isn't in the air"
     planted = solid.copy()
     planted[c[0] - 2:c[0] + 3, c[1] - 2:c[1] + 3, c[2] - 2:c[2] + 3] = True
@@ -459,7 +495,7 @@ def test_s12_no_closed_cells():
     # Self-check: a 1.5 mm void sealed in the cowl wall between two
     # channels, at the isolator, must be found.
     th = math.pi / GEO.n
-    c = np.array(_idx((21.0 * math.cos(th), sj.ISOLATOR_END - 20.0 + 55.0, 21.0 * math.sin(th))))
+    c = np.array(_idx((20.0 * math.cos(th), 100.0, 20.0 * math.sin(th))))
     planted = space.copy()
     assert space[c[0] - 4:c[0] + 5, c[1] - 4:c[1] + 5, c[2] - 4:c[2] + 5].max() == 0, "planted void isn't in solid"
     planted[c[0] - 2:c[0] + 3, c[1] - 2:c[1] + 3, c[2] - 2:c[2] + 3] = 1
@@ -488,6 +524,123 @@ def test_s14_shock():
     _assert(abs(ang - GEO.shock_deg) < 0.01, "S14 the lip is on the design shock", f"{ang:.2f}° vs {GEO.shock_deg:.2f}°")
 
 
+# ── The lattice core ───────────────────────────────────────────────────────
+
+def _core():
+    """Voxel masks of the lattice core (inside the duct and 0.4 mm clear of
+    its walls) with each voxel's depth under the top face and height above
+    the bottom face (normal to them, mm)."""
+    if "core" not in _KERNELS:
+        c = GEO.core
+        nx, ny, nz = VOX_N
+        X, Y, Z = np.meshgrid(VOX_LO[0] + (np.arange(nx) + 0.5) * VOX_H, VOX_LO[1] + (np.arange(ny) + 0.5) * VOX_H,
+                              VOX_LO[2] + (np.arange(nz) + 0.5) * VOX_H, indexing="ij")
+        R = np.hypot(X, Z)
+        cs = 1.0 / math.sqrt(1.0 + c.slope ** 2)
+        top = c.y_top_out + (c.r_out - R) * c.slope
+        d_top, d_bot = (top - Y) * cs, (Y - (top - c.t_vert)) * cs
+        inside = (R > sj.R_CB + 0.4) & (R < sj.R_DUCT - 0.4) & (d_top > 0) & (d_bot > 0)
+        _KERNELS["core"] = (inside, d_top, d_bot)
+    return _KERNELS["core"]
+
+
+def _faces(fluid, solid, sel):
+    """Fluid-solid voxel faces between two voxels of `sel`, in mm²."""
+    n = 0
+    for ax in range(3):
+        a, b = [slice(None)] * 3, [slice(None)] * 3
+        a[ax], b[ax] = slice(0, -1), slice(1, None)
+        both = sel[tuple(a)] & sel[tuple(b)]
+        n += int((((fluid[tuple(a)] & solid[tuple(b)]) | (solid[tuple(a)] & fluid[tuple(b)])) & both).sum())
+    return n * VOX_H ** 2
+
+
+def test_s15_lattice_partition():
+    g, _ = _voxels()
+    inside, _, _ = _core()
+    n = inside.sum()
+    share = {k: float(((g == code) & inside).sum() / n) for k, code in (("wall", 1), ("hydrogen", 2), ("air", 3))}
+    _assert(0.2 < share["hydrogen"] < 0.3 and 0.2 < share["air"] < 0.3 and 0.4 < share["wall"] < 0.6,
+            "S15 hydrogen and air each take about a quarter of the core, the wall the rest",
+            ", ".join(f"{k} {100 * v:.0f}%" for k, v in share.items()))
+    h2, air = g == 2, g == 3
+    # The wall between the fluids, from 0.1 mm patches of the SDFs (the
+    # 0.3 mm grid can't resolve a 0.4 mm wall): hot, middle and cold, and
+    # round each header.
+    c = GEO.core
+    thinnest = []
+    for r, th, y in ((13.5, 0.4, c.y_top(13.5) - 6.0), (13.5, 1.0, c.y_top(13.5) - 24.0),
+                     (13.5, 2.0, c.y_bot(13.5) + 7.0), (10.5, 0.7, c.hdr_in[1]), (16.5, 2.5, c.hdr_out[1])):
+        n, hh = 60, 0.1
+        ax = (np.arange(n) + 0.5) * hh - 0.5 * n * hh
+        PX, PY, PZ = np.meshgrid(r * math.cos(th) + ax, y + ax, r * math.sin(th) + ax, indexing="ij")
+        d = _sdf(OBJS, np.column_stack([PX.ravel(), PY.ravel(), PZ.ravel()]))
+        cls = np.where(d[:, 1] < 0, 1, np.where(d[:, 0] < 0, 2, np.where(d[:, 2] < 0, 3, 0))).reshape(n, n, n)
+        thinnest.append(float((ndimage.distance_transform_edt(cls != 3) * hh)[cls == 2].min()))
+    _assert(min(thinnest) >= 0.4, "S15 the wall between hydrogen and air is >= 0.4 mm thick everywhere sampled",
+            f"thinnest {min(thinnest):.2f} mm in {np.round(thinnest, 2).tolist()}")
+    lab, _ = ndimage.label(h2)
+    port = lab[_idx((0.0, 0.4, 0.0))]
+    in_port = float((lab[inside & h2] == port).mean())
+    alab, _ = ndimage.label(air)
+    top = int(round((GEO.y_lip - 0.3 - VOX_LO[1]) / VOX_H))
+    lip_piece = set(np.unique(alab[:, top][alab[:, top] > 0]))
+    air_main = float(np.isin(alab[inside & air], list(lip_piece)).mean())
+    _assert(in_port > 0.98 and air_main > 0.98,
+            "S15 each fluid is one network through the core (>= 98% joins the port's hydrogen / the lip's air)",
+            f"hydrogen {100 * in_port:.1f}%, air {100 * air_main:.1f}%")
+    lab, count = ndimage.label(g == 1, structure=np.ones((3, 3, 3)))
+    _assert(count == 1, "S15 the structure, lattice and all, is one piece (26-connected)", f"{count} pieces")
+
+
+def test_s16_grade():
+    g, _ = _voxels()
+    inside, d_top, _ = _core()
+    s = d_top / (GEO.core.t_vert / math.sqrt(1.0 + GEO.core.slope ** 2))
+    fluid, solid = (g == 2) | (g == 3), g == 1
+    out = []
+    for lo, hi in ((0.2, 0.3), (0.7, 0.8)):
+        sel = inside & (s >= lo) & (s < hi)
+        out.append((_faces(fluid, solid, sel) / (sel.sum() * VOX_H ** 3), float(solid[sel].mean())))
+    (a_hot, w_hot), (a_cold, w_cold) = out
+    _assert(a_hot > 1.15 * a_cold and w_hot > w_cold,
+            "S16 the lattice is finer and its wall a bigger share at the hot face than the cold one",
+            f"area/vol {a_hot:.2f} vs {a_cold:.2f} per mm, wall {100 * w_hot:.0f}% vs {100 * w_cold:.0f}%")
+
+
+def test_s17_faces():
+    g, _ = _voxels()
+    inside, d_top, d_bot = _core()
+    near = inside & ((d_top < 0.6) | (d_bot < 0.6))
+    leaked = int(((g == 2) & near).sum())
+    _assert(leaked == 0, "S17 no hydrogen within 0.6 mm of either face", f"{leaked} voxels")
+    shares = []
+    for height in (0.45, 1.05, 6.0):
+        sel = inside & (np.abs(d_bot - height) < 0.15)
+        shares.append(float(((g == 3) & sel).sum() / sel.sum()))
+    _assert(0.05 < shares[0] < 0.2 and shares[0] < shares[1] < shares[2],
+            "S17 the bottom face is a cone with small holes: the air's share thins towards it",
+            f"{', '.join(f'{100 * x:.0f}%' for x in shares)} at 0.45, 1.05 and 6 mm above it")
+
+
+def test_s18_estimate_matches_lattice():
+    g, _ = _voxels()
+    inside, _, _ = _core()
+    solid = g == 1
+    # Voxel faces overstate a smooth surface's area by 1.5 on average.
+    measured = 0.5 * (_faces(g == 2, solid, inside) + _faces(g == 3, solid, inside)) / 1.5 / 100.0     # cm²
+    e = sj.precool_estimate(GEO)
+    _assert(abs(e["area_air_cm2"] / measured - 1.0) < 0.25,
+            "S18 the estimate's wetted area is within 25% of the built lattice's",
+            f"estimate {e['area_air_cm2']:.0f} cm², built {measured:.0f} cm²")
+    _assert(e["dT_air"] > 60.0 and e["dT_air"] < e["max_air_drop"],
+            "S18 the lattice cools the air at least twice as much as the 12 vanes did (31 K), short of the fuel limit",
+            f"{e['dT_air']:.0f} K of {e['max_air_drop']:.0f} K")
+    _assert(e["k_loss"] > 1.0 and e["dp_air_kpa"] > 0 and e["mach_choke"] < e["mach_duct"],
+            "S18 the pressure-loss penalty is reported, and the estimate says the core chokes this duct",
+            f"K {e['k_loss']:.0f}, {e['dp_air_kpa']:.0f} kPa, chokes below duct Mach {e['mach_choke']:.2f}")
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("PlanarFractal and axisymmetric scramjet tests")
@@ -510,6 +663,10 @@ if __name__ == "__main__":
     test_s12_no_closed_cells()
     test_s13_on_the_bed()
     test_s14_shock()
+    test_s15_lattice_partition()
+    test_s16_grade()
+    test_s17_faces()
+    test_s18_estimate_matches_lattice()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")

@@ -454,7 +454,7 @@ SUITES: list[dict] = [
     {
         "name":    "scramjet_injector",
         "file":    "test_scramjet_injector.py",
-        "desc":    "PlanarFractal: folded SDF == brute force, uniform pitch, equal paths, Murray, blend; axisymmetric scramjet example: parts never overlap, hydrogen connected port -> bore -> star -> spike -> precooler vanes -> cowl hairpins -> all 12 orifices, skins, airflow lip to exit, estimate heat balance, bounds, channel slopes, layer-by-layer printability, no closed cells, flat on the bed, Taylor-Maccoll shock",
+        "desc":    "PlanarFractal: folded SDF == brute force, uniform pitch, equal paths, Murray, blend; axisymmetric scramjet example: parts never overlap, hydrogen connected port -> bore -> star -> spike -> inner header -> gyroid precooler core -> outer header -> cowl hairpins -> all 12 orifices, skins, the lattice (partition, 0.4 mm wall, one network per fluid, graded, capped faces, estimate matches), airflow lip to exit, estimate heat balance, bounds, channel slopes, layer-by-layer printability, no closed cells, flat on the bed, Taylor-Maccoll shock",
         "timeout": 600,
     },
     {

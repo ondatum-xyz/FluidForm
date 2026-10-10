@@ -6,6 +6,36 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Scramjet example: a gyroid lattice precooler replaces the 12 vanes
+  (#193, stage 1 of 4).** The precooler is now a slanted slab of gyroid
+  lattice filling the straight annulus, its two faces cones 63° from
+  horizontal. Air and hydrogen are the two sides of ONE gyroid field
+  thresholded into air, wall and hydrogen (the "one field into parts"
+  pattern of `example_heat_exchanger.py`). Hydrogen comes down the spike's
+  12 channels into a ring header (a diamond section, sides 63° from
+  horizontal) at the slab's bottom inner corner, climbs through the
+  lattice against the air, and leaves through a second ring header at its
+  top outer corner into the cowl's inner layer: the circuit order (spike ->
+  precooler -> cowl -> injectors) is unchanged, now counter-flow. The grade
+  is a smooth warp of the gyroid's coordinates (period 3 mm at the hot top
+  face to 4 mm at the cold bottom, 0.55 mm walls), not a blend of two
+  lattices, which left ~170 sealed pockets. A gyroid cut by a face that
+  looks down ends in knife edges that no layer can support, so the bottom
+  face is a solid cone with small holes: over its last 3 mm the air's side of
+  the wall thickens, and hydrogen is capped to wall short of both faces.
+  The headers' pockets in the duct have a 0.7 mm wall and open into the
+  lattice only in a band at their widest, which keeps their roofs
+  self-supporting. Closed cells are found by a scan of the core at build
+  time and plugged (`_seal_closed_cells`, as `_Seal` in the heat exchanger).
+  `precool_estimate` now takes the lattice's wetted area, fluid fractions
+  and hydraulic diameter layer by layer from the gyroid itself, cuts the
+  air's drop from the old 31 K to ~98 K (of a fuel-limited 313 K), and
+  states the air-side pressure penalty: 65 duct dynamic heads, which chokes
+  this duct (the printable face is an orifice plate). The suite gains S15-S18
+  (the lattice's partition, 0.4 mm walls, one network per fluid, the grade,
+  capped faces, the estimate against the voxelised lattice) and adapts S2,
+  S5, S6, S10-S12 to the headers and the core.
+
 - **Saved scenes keep their theme (#176).** `save_scene` read the
   background from the GPU uniforms, which are zero until the first render,
   so a scene saved straight after building wrote a black background, no
