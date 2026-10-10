@@ -21,8 +21,9 @@ the way the air goes:
       the air's passages are wider than the hydrogen's where the air enters
       (the wall is shifted towards the hydrogen, easing off over 8 mm), so
       the air meets no sudden contraction there.
-    * Isolator and combustor: an annulus round the centre-body. The 12
-      injectors come in through the combustor wall at 30° to the axis.
+    * Isolator and combustor: an annulus round the centre-body. Four swept
+      injector struts cross it, 90° apart, each with a PlanarFractal tree of
+      four leaves inside it that open on its trailing edge.
     * Nozzle: the outer wall flares out at 15° about a straight plug (the
       centre-body), cut off at the bed.
     * Walls: the spike, the cowl, the combustor and the nozzle are cooled by
@@ -51,7 +52,10 @@ All 12 paths are identical, so the flow splits evenly by symmetry:
     5. Nozzle exit: 12 crossover tubes (63° from horizontal) carry the
        hydrogen from B's foot to the nozzle's layer A.
     6. Fuel: up layer A, cooling the nozzle and combustor walls, to the
-       injector station, then inwards and down through 12 orifices.
+       injector station. A feed leaves it for each of the four struts,
+       running down the strut at 63° to a fractal tree: it forks twice
+       across the span into four vertical leaves (Murray's law radii), which
+       open on the strut's trailing edge.
 
     * Airflow (pale; `--air`) — capture lip to nozzle exit.
     * Hydrogen (cyan)       — bore, star, the jackets, both headers, the
@@ -78,7 +82,14 @@ hairpin chamber's apex, the spike layer's arch, the nozzle layer's roof
 and both headers' roofs are pointed. A septum can only turn the coolant at
 its TOP (a wall that ends in a free edge pointing down hangs in the air),
 which is why the nozzle exit turns through crossover tubes into a
-separate layer A, not round the septum's foot.
+separate layer A, not round the septum's foot. The same rule shapes the
+injector struts. A strut across the combustor with a level trailing edge
+would bridge its span, and a pointed one is a knife edge, so its trailing
+edge rises at 55° from the centre-body outwards: its lowest point is on the
+wall and every layer of it grows from there. The leaves stay vertical (a
+leaf perpendicular to a 55° edge would be 35° from horizontal), so the edge
+cuts them at different heights and they pass different shares of the fuel
+(printed at startup).
 
 The lattice is the hard part to print. A gyroid is self-supporting in the
 bulk, but cut by a face that looks down it ends in knife edges with nothing
@@ -120,6 +131,7 @@ from dataclasses import dataclass
 import numpy as np
 import taichi as ti
 
+from fluidform.FractalManifold import PlanarFractal
 from fluidform.GeometryObject import GeometryObject, Material
 from fluidform.SceneRenderer import BuildVolume, Camera, Scene
 
@@ -146,6 +158,15 @@ LAYER_T = 4.0                # a wall jacket's coolant layer
 SEPTUM_T = 0.8               # wall between the cowl's two layers
 SKIN_T = 0.8                 # wall between the air and the first layer
 SKIN_OUT = 1.4               # wall between the last layer and the outside
+N_STRUTS = 4                 # injector struts across the combustor, one every 90°
+STRUT_T = 3.4                # a strut's thickness (round the tree: trunk 0.71 mm + skins)
+STRUT_R_M = 13.5             # radius of the tree's centreline: the middle of the centre-body-to-cowl span
+STRUT_FEED_Y = 90.0          # where the feed leaves layer A, inside the cowl wall
+STRUT_TREE = dict(levels=2, width=4.8, leaf_radius=0.35, branch_angle_deg=35.0, stem_length=2.0)
+STRUT_TOP = 3.0              # the strut's top edge runs this far above its feed
+STRUT_SWEEP_DEG = 55.0       # the trailing edge, from horizontal: it rises from the centre-body outwards, so the strut's lowest
+                             # point is on the wall and every layer of it grows from there (a level edge would bridge the span)
+STRUT_Y0 = 56.0              # the trailing edge's height at the centre-body
 CROSS_FLOOR = 1.6            # the nozzle's layer A starts this far under the crossover tube's end
 CROSS_DEG = 63.0             # the crossover tubes, from horizontal
 JACKET_CELL = 3.2            # gyroid period in the wall jackets
@@ -282,6 +303,30 @@ class CoreSpec:
 
 
 @dataclass
+class StrutSpec:
+    """The injector struts, N_STRUTS of them 90° apart: a thin plate (STRUT_T)
+    across the combustor in the meridional plane, swept: its top edge slopes
+    like its feed and its trailing edge rises at STRUT_SWEEP_DEG from the
+    centre-body outwards (a level edge would bridge the span; a pointed one
+    is a knife edge). A feed channel leaves layer A in the cowl wall and runs
+    down the strut to the root of a `PlanarFractal`: a tree that forks twice
+    across the span into four vertical leaves, which open on the trailing
+    edge. The leaves are the same length from the fork but the sloped edge
+    cuts them at different heights, so their paths differ (reported)."""
+    n: int
+    outline: list        # (u, y): the plate's profile
+    feed: list           # (u, y): the feed channel's centreline
+    r_feed: float
+    r_m: float           # the tree's centreline radius
+    y_root: float
+    y_tip: float         # the trailing edge's lowest point (at the centre-body)
+    half_t: float
+    tree: dict           # the PlanarFractal's arguments, leaf_length included
+    leaf_u: list         # the four leaves' radii
+    leaf_exit_y: list    # the heights at which they open on the trailing edge
+
+
+@dataclass
 class ScramjetDesign:
     """Every dimension (mm), in the meridional plane (r, y): y up from the
     bed, r from the engine's axis. Profiles are polylines of (r, y)."""
@@ -298,8 +343,9 @@ class ScramjetDesign:
                          #   spike, cowl_a, chamber, cowl_b, nozzle_a
     sheet_zones: dict    # where in them the gyroid sheet runs: the uniform layers, not their roofs or the chamber
     tubes: dict          # the discrete channels, one per sector, as polylines (u, y):
-                         #   arm (bore's star -> spike jacket), crossover (cowl_b -> nozzle_a), injector
+                         #   arm (bore's star -> spike jacket), crossover (cowl_b -> nozzle_a)
     core: CoreSpec
+    strut: StrutSpec
     stations: dict       # named (r, y) points, for checks
     n: int
 
@@ -420,16 +466,37 @@ def design(mach: float = MACH, r_lip: float = R_LIP, cone_deg: float = CONE_DEG,
     y_inj_roof = y(ISOLATOR_END) + 2.5                                # the roof's low side, just above the combustor's start
     roof_rise = (_interp_r(flow_b, y_inj_roof) - _interp_r(flow_a, y_inj_roof)) * sv
     nozzle_a = _band(flow_a, flow_b, y_x1 - CROSS_FLOOR, y_inj_roof, y_x1 - CROSS_FLOOR, y_inj_roof + roof_rise)
-    # Injector: from layer A's middle just under its roof, inwards and down
-    # at INJECT_DEG until it's 0.8 mm into the air.
-    si = math.tan(math.radians(INJECT_DEG))
-    y_i0 = y_inj_roof - 1.5
-    r_i0 = _interp_r(mid_a, y_i0)
-    yy = y_i0
-    for _ in range(60):                                               # fixed point: the flow wall's radius at the orifice
-        r_i1 = _interp_r(outer, yy) - 0.8
-        yy = y_i0 - (r_i0 - r_i1) * si
-    i1 = (r_i1, yy)
+    # Injector struts. The feed leaves layer A's middle and runs inwards and down
+    # at CROSS_DEG to the tree's stem, down the strut's middle.
+    sf = math.tan(math.radians(CROSS_DEG))
+    tr = STRUT_TREE
+    k_lv = tr["levels"]
+    dv = [tr["width"] / 2.0 ** (k + 2) for k in range(k_lv)]
+    fork = sum(v / math.tan(math.radians(tr["branch_angle_deg"])) for v in dv)
+    pitch = tr["width"] / 2.0 ** k_lv
+    leaf_u = [STRUT_R_M + (i - 0.5 * (2 ** k_lv - 1)) * pitch for i in range(2 ** k_lv)]
+    r_f0 = _interp_r(mid_a, STRUT_FEED_Y)
+    y_stem = STRUT_FEED_Y - (r_f0 - STRUT_R_M) * sf
+    y_root = y_stem - tr["stem_length"]
+    t_sw = math.tan(math.radians(STRUT_SWEEP_DEG))
+    r_trunk = tr["leaf_radius"] * 2.0 ** (k_lv / 3.0)
+    u_lo, u_hi = R_CB - 1.0, _interp_r(flow_b, STRUT_Y0) + 2.0
+
+    def te_y(u):                                                      # the trailing edge
+        return STRUT_Y0 + (u - R_CB) * t_sw
+
+    def top_y(u):                                                     # the top edge, parallel to the feed
+        return y_stem + (u - STRUT_R_M) * sf + STRUT_TOP
+
+    leaf_exit = [te_y(u) for u in leaf_u]
+    leaf_len = (y_root - fork) - min(leaf_exit) + 0.6                 # the longest leaf's length, a little through the edge
+    if y_root - fork - max(leaf_exit) < 1.5:
+        raise ValueError("the strut's trailing edge is too high for its tree: the shortest leaf is under 1.5 mm")
+    strut = StrutSpec(
+        n=N_STRUTS, outline=[(u_lo, te_y(u_lo)), (u_hi, te_y(u_hi)), (u_hi, top_y(u_hi)), (u_lo, top_y(u_lo))],
+        feed=[(float(r_f0), STRUT_FEED_Y), (STRUT_R_M, float(y_stem))], r_feed=float(r_trunk), r_m=STRUT_R_M,
+        y_root=float(y_root), y_tip=float(te_y(R_CB)), half_t=0.5 * STRUT_T, tree=dict(tr, leaf_length=float(leaf_len)),
+        leaf_u=[float(u) for u in leaf_u], leaf_exit_y=[float(y) for y in leaf_exit])
     # Star: arms leave the bore's top and land in the spike layer.
     hub = (0.0, y_arm + e_arm[0] * sv)
     arm = [hub, e_arm]
@@ -440,16 +507,17 @@ def design(mach: float = MACH, r_lip: float = R_LIP, cone_deg: float = CONE_DEG,
              "cowl_a": _band(flow_a, flow_b, y_a_lo, y_sep, y_a_lo, y_sep),
              "cowl_b": _band(sep_a, sep_b, y_b_lo, y_sep, y_b_lo, y_sep),
              "nozzle_a": _band(flow_a, flow_b, y_x1 - CROSS_FLOOR, y_inj_roof - 0.5, y_x1 - CROSS_FLOOR, y_inj_roof - 0.5)}
-    tubes = {"arm": arm, "crossover": cross, "injector": [(float(r_i0), float(y_i0)), (float(i1[0]), float(i1[1]))]}
+    tubes = {"arm": arm, "crossover": cross}
     coolant = {"spike": spike, "cowl_a": cowl_a, "chamber": chamber, "cowl_b": cowl_b, "nozzle_a": nozzle_a}
     ys = np.linspace(core.y_top(core.r_out), y_lip, 400)
     y_throat = float(ys[int(np.argmin([_interp_r(outer, yy) ** 2 - _interp_r(inner, yy) ** 2 for yy in ys]))])
     stations = dict(throat=(float(_interp_r(outer, y_throat)), y_throat), hub=hub, arm=e_arm, apex=(float(apex[0]), float(apex[1])), sep=(float(_interp_r(flow_a, y_sep)), y_sep),
-                    x0=cross[0], x1=cross[1], i0=(float(r_i0), float(y_i0)), orifice=(float(i1[0]), float(i1[1])),
+                    x0=cross[0], x1=cross[1], i0=(float(r_f0), STRUT_FEED_Y), orifice=(float(leaf_u[0]), float(leaf_exit[0])),
                     roof=(float(_interp_r(flow_a, y_inj_roof)), y_inj_roof), hin=core.hdr_in, hout=core.hdr_out)
     return ScramjetDesign(
         shock_deg=beta, y_lip=y_lip, y_tip=y_tip, inner=inner, outer=outer, casing=casing, air=air, body=body,
         bore=bore, coolant=coolant, sheet_zones=zones, tubes={k: [(float(a), float(b)) for a, b in v] for k, v in tubes.items()}, core=core,
+        strut=strut,
         stations={k: (float(v[0]), float(v[1])) for k, v in stations.items()}, n=n)
 
 
@@ -538,6 +606,19 @@ def core_layers(core: CoreSpec, n_layers: int = 12) -> list:
         out.append(dict(cell=2.0 * math.pi / k, level=lvl, area_h=area_h * k, phi_h=phi_h, area_a=area_a * k,
                         phi_a=phi_a, vol=vol / n_layers))
     return out
+
+
+def strut_flow_split(geo: ScramjetDesign) -> list:
+    """The share of a strut's hydrogen each of its leaves passes. The tree is
+    symmetric to the fork, so the shares differ only by the leaves' lengths
+    (the sloped trailing edge cuts them at different heights): laminar
+    Poiseuille flow in equal bores, so a leaf's share goes as 1 / length."""
+    st = geo.strut
+    tr = st.tree
+    fork = sum(tr["width"] / 2.0 ** (k + 2) / math.tan(math.radians(tr["branch_angle_deg"])) for k in range(tr["levels"]))
+    lengths = np.array([st.y_root - fork - y for y in st.leaf_exit_y])
+    w = 1.0 / lengths
+    return [float(x) for x in w / w.sum()]
 
 
 def _mu_air(T):
@@ -823,8 +904,9 @@ class Meridian:
     distances to polygons of revolution: the body, the air, the axisymmetric
     hydrogen (bore and both headers), each header's diamond alone, the wall
     jackets' cavities and the zones of them the gyroid sheet runs in; `sec` holds, over (u, y), a sector's mid-plane,
-    the distance to the discrete channels' centrelines (star arms,
-    crossovers, injectors). A few loads replace about a hundred unrolled
+    the distance to the discrete channels' centrelines (star arms and
+    crossovers); `sec4` holds, over (u, y), a strut's mid-plane: its
+    outline's signed distance and its feed's centreline distance. A few loads replace about a hundred unrolled
     polygon edges per part, which is what kept the kernel's compile time
     down."""
 
@@ -836,8 +918,12 @@ class Meridian:
         self.ny = int(math.ceil((geo.y_tip + 2.0 - self.y0) / h)) + 1
         self.rad = ti.Vector.field(7, ti.f32, shape=(self.nx, self.ny))
         self.sec = ti.field(ti.f32, shape=(self.nx, self.ny))
-        # Every field is allocated before the first write: one SNode tree.
+        self.sec4 = ti.Vector.field(2, ti.f32, shape=(self.nx, self.ny))
+        # Every field is allocated before the first write: one SNode tree. (The
+        # strut's tree writes its levels when it is built, so it is built
+        # here, after the allocations and before the writes.)
         self.seal = _Seal(CORE_BIAS)
+        self.fractal = PlanarFractal(**geo.strut.tree)
         r = np.arange(self.nx) * h
         y = self.y0 + np.arange(self.ny) * h
         R, Y = np.meshgrid(r, y, indexing="ij")
@@ -849,6 +935,8 @@ class Meridian:
         rad = np.stack([_np_polygon(R, Y, _mirror(geo.body)), _np_polygon(R, Y, geo.air), hydrogen, d_in, d_out, cool,
                         zone], axis=-1)
         sec = np.minimum.reduce([_np_polyline(R, Y, c) for c in geo.tubes.values()])
+        sec4 = np.stack([_np_polygon_near(R, Y, geo.strut.outline, h), _np_polyline(R, Y, geo.strut.feed)], axis=-1)
+        self.sec4.from_numpy(sec4.astype(np.float32))
         self.rad.from_numpy(rad.astype(np.float32))
         self.sec.from_numpy(sec.astype(np.float32))
 
@@ -911,6 +999,8 @@ class ScramjetPart(GeometryObject):
                               + self.seal.lipschitz())
         # The wall jackets: a gyroid sheet in each cavity, thicker where the
         # heat flux peaks (the lip, the throat and the injector station).
+        st = geo.strut
+        self.st = (st.r_m, st.y_root, st.half_t, st.r_feed)
         self.k_jacket = 2.0 * math.pi / JACKET_CELL
         self.lv_thin, self.lv_thick = (lattice_level(JACKET_CELL, t) for t in JACKET_SHEET)
         self.hot = ((geo.y_lip - 3.0, 10.0), (geo.stations["throat"][1], 12.0), (geo.stations["i0"][1], 12.0))
@@ -991,6 +1081,25 @@ class ScramjetPart(GeometryObject):
         return d
 
     @ti.func
+    def _strut(self, q: ti.math.vec3, r: ti.f32):
+        """(solid, hydrogen) at q: the signed distance to the nearest injector
+        strut's plate (< 0 inside) and to its hydrogen: the feed channel and
+        the fractal tree."""
+        quarter = 0.5 * math.pi
+        th = ti.atan2(q.z, q.x)
+        dth = th - quarter * ti.round(th / quarter)
+        u, v = r * ti.cos(dth), r * ti.sin(dth)
+        s4 = self.meridian._at(self.meridian.sec4, u, q.y)
+        e = ti.Vector([s4[0], ti.abs(v) - self.st[2]])
+        solid = ti.min(ti.max(e.x, e.y), 0.0) + ti.Vector([ti.max(e.x, 0.0), ti.max(e.y, 0.0)]).norm()
+        h2 = solid + 1.0
+        if solid < CORE_GUARD:
+            f = self.meridian.fractal.channel(ti.Vector([self.st[1] - q.y, u - self.st[0], v]))
+            feed = ti.sqrt(s4[1] * s4[1] + v * v) - self.st[3]
+            h2 = ti.min(f, feed)
+        return ti.Vector([solid, h2])
+
+    @ti.func
     def _fields(self, q: ti.math.vec3):
         """(body, air, hydrogen) at q: signed distances (<0 inside) to the
         body, to the air, and to all the hydrogen but what the air displaces:
@@ -1023,7 +1132,9 @@ class ScramjetPart(GeometryObject):
         air = ti.max(rad[1], ti.min(-kv, la))
         h2_core = ti.max(ti.max(rad[1], kv), lh)
         chan = ti.min(ti.sqrt(sec * sec + v * v) - self.ch_r, rad[2])
-        return rad[0], air, ti.min(ti.min(chan, h2_core), self._jacket(q, rad))
+        sh = self._strut(q, r)
+        air = ti.max(air, -sh[0])                 # the struts stand in the air
+        return rad[0], air, ti.min(ti.min(ti.min(chan, h2_core), self._jacket(q, rad)), sh[1])
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
@@ -1144,10 +1255,14 @@ def print_design(geo: ScramjetDesign) -> None:
     print(f"Axisymmetric scramjet mock-up: {geo.y_tip:.0f} mm tall, nozzle down, exit diameter {2 * r_exit:.0f} mm; "
           f"lip on the Mach {MACH:g} cone shock ({CONE_DEG:g}° cone, shock {geo.shock_deg:.1f}°), "
           f"capture {e['a_cap_mm2']:.0f} mm², throat {a_thr:.0f} mm² (contraction {e['a_cap_mm2'] / a_thr:.1f})")
+    split = strut_flow_split(geo)
     print(f"  Hydrogen: bore -> star -> spike jacket -> inner header -> gyroid core -> outer header -> cowl layer A up "
           f"-> hairpin at the lip -> layer B down the whole wall -> {geo.n} crossover tubes at the nozzle exit -> "
-          f"nozzle and combustor layer A up -> {geo.n} injectors at {90 - INJECT_DEG:g}° to the axis "
-          f"(jackets: {LAYER_T:g} mm layers of {JACKET_CELL:g} mm gyroid, {JACKET_SHEET[0]:g}-{JACKET_SHEET[1]:g} mm sheets)")
+          f"nozzle and combustor layer A up -> {geo.strut.n} swept injector struts, each a fractal tree of "
+          f"{len(split)} leaves (jackets: {LAYER_T:g} mm layers of {JACKET_CELL:g} mm gyroid, "
+          f"{JACKET_SHEET[0]:g}-{JACKET_SHEET[1]:g} mm sheets)\n"
+          f"    strut orifices: the sloped trailing edge cuts the leaves at different heights, so each leaf passes "
+          f"{' / '.join(f'{100 * x:.0f}%' for x in split)} of a strut's fuel (equal bores)")
     print(f"  First-order precooler estimate, Mach {MACH:g} at 25 km, phi = 1, 1 MW/m² on the inlet walls:\n"
           f"    air {e['m_air'] * 1e3:.0f} g/s at T0 {e['t0']:.0f} K (recovery {e['t_aw']:.0f} K); "
           f"hydrogen {e['m_h2'] * 1e3:.2f} g/s ({e['per_channel_g_s']:.2f} g/s a channel)\n"

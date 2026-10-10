@@ -234,16 +234,18 @@ def _densify(poly, step=0.1):
     return np.array(out)
 
 
-def _orifice_points(inside=0.5, outside=0.5):
-    """Along the injector's last segment, the points `inside` before and
-    `outside` past the combustor wall, in vane 0's plane (u, y)."""
-    a, b = np.array(GEO.tubes["injector"][0]), np.array(GEO.tubes["injector"][1])
-    ts = np.linspace(0, 1, 4001)
-    pts = a + (b - a) * ts[:, None]
-    wall = np.array([sj._interp_r(GEO.outer, y) for y in pts[:, 1]])
-    t = ts[np.argmax(pts[:, 0] < wall)]
-    L = np.linalg.norm(b - a)
-    return a + (b - a) * (t - inside / L), a + (b - a) * (t + outside / L), a + (b - a) * t
+def _strut_world(uy, k):
+    """(u, y) points in strut k's mid-plane (struts are 90° apart) -> world points."""
+    th = 0.5 * math.pi * k
+    uy = np.atleast_2d(uy)
+    return np.column_stack([uy[:, 0] * math.cos(th), uy[:, 1], uy[:, 0] * math.sin(th)])
+
+
+def _orifices(dy):
+    """World points on every leaf of every strut, `dy` mm above where it opens on the
+    trailing edge (negative: below it, in the air)."""
+    S = GEO.strut
+    return np.vstack([_strut_world([(uu, ye + dy) for uu, ye in zip(S.leaf_u, S.leaf_exit_y)], k) for k in range(S.n)])
 
 
 # ── The shared voxel grid ──────────────────────────────────────────────────
@@ -321,17 +323,29 @@ def test_s2_hydrogen_chain():
     # The discrete channels, walked along their centrelines in every sector: the star's
     # arm (bore -> spike jacket), the crossover (layer B's foot -> nozzle layer A) and the
     # injector (layer A -> its orifice); and the bore.
-    paths = [_densify(GEO.tubes["arm"]), _densify(GEO.tubes["crossover"]),
-             _densify([GEO.tubes["injector"][0], tuple(_orifice_points()[0])])]
+    paths = [_densify(GEO.tubes["arm"]), _densify(GEO.tubes["crossover"])]
     bad = []
     for k in range(GEO.n):
         for i, path in enumerate(paths):
             d = _sdf([H2], _sector(path, k))[:, 0]
             if (d > -0.05).any():
                 bad.append((k, i, int((d > -0.05).sum()), np.round(path[np.argmax(d)], 1).tolist()))
+    # And in every strut: the feed from layer A to the tree's stem, and the tree's four
+    # leaves down to just above the trailing edge's tip.
+    S = GEO.strut
+    for k in range(S.n):
+        feed = _densify(S.feed)
+        d = _sdf([H2], _strut_world(feed, k))[:, 0]
+        if (d > -0.05).any():
+            bad.append(("feed", k, int((d > -0.05).sum())))
+        for uu, ye in zip(S.leaf_u, S.leaf_exit_y):
+            leaf = _densify([(uu, S.y_root - 3.5), (uu, ye + 1.3)])
+            d = _sdf([H2], _strut_world(leaf, k))[:, 0]
+            if (d > -0.05).any():
+                bad.append(("leaf", k, round(uu, 1), int((d > -0.05).sum())))
     bore = np.column_stack([np.zeros(200), np.linspace(0.3, GEO.stations["hub"][1], 200), np.zeros(200)])
     db = _sdf([H2], bore)[:, 0]
-    _assert(not bad and (db < 0).all(), f"S2 the bore, and in all {GEO.n} sectors the star's arm, the crossover tube and the injector",
+    _assert(not bad and (db < 0).all(), f"S2 the bore, the star's arm and crossover tube in all {GEO.n} sectors, and each strut's feed and four leaves",
             f"{bad[:3]}, bore max {db.max():+.2f}")
     # The headers are rings: hydrogen at every azimuth, at each header's centre.
     hdr = []
@@ -344,9 +358,8 @@ def test_s2_hydrogen_chain():
     # whole circuit.
     lab = _h2_labels()
     port = lab[_idx((0.0, 0.4, 0.0))]
-    inner = _orifice_points(inside=0.4)[0]
-    reached = [lab[_idx(_sector(inner, k)[0])] == port for k in range(GEO.n)]
-    _assert(port > 0 and all(reached), f"S2b the port's hydrogen reaches all {GEO.n} orifices (voxels, 6-connected)",
+    reached = [lab[_idx(p)] == port for p in _orifices(1.3)]
+    _assert(port > 0 and all(reached), f"S2b the port's hydrogen reaches all {len(reached)} orifices (voxels, 6-connected)",
             f"{sum(reached)} reached")
     through = [lab[_idx(_sector(c, k)[0])] == port for c in (GEO.core.hdr_in, GEO.core.hdr_out) for k in range(GEO.n)]
     _assert(all(through), "S2b ... and so are both headers' rings, at every azimuth (so the hydrogen crosses the lattice)",
@@ -368,12 +381,11 @@ def test_s2c_circuit_order():
         "layer B (nozzle)": _cylinder(30.0, 31.0, 28.0),
         "the nozzle's layer A": _cylinder(60.0, 61.0, 18.0),
     }
-    inner = _orifice_points(inside=0.4)[0]
     rows = []
     for name, mask in cuts.items():
         lab = _h2_labels(mask)
         port = lab[_idx((0.0, 0.4, 0.0))]
-        rows.append((name, int(sum(lab[_idx(_sector(inner, k)[0])] == port for k in range(GEO.n)))))
+        rows.append((name, int(sum(lab[_idx(p)] == port for p in _orifices(1.3)))))
     _assert(all(n == 0 for _, n in rows), "S2c cut the hydrogen at any of the six stations and no orifice is reached",
             ", ".join(f"{k}: {n}" for k, n in rows if n))
 
@@ -388,16 +400,11 @@ def test_s3_port():
 
 
 def test_s4_orifices():
-    p_in, p_out, p_wall = _orifice_points()
-    ins, outs, walls = [], [], []
-    for k in range(GEO.n):
-        ins.append(_sdf([H2], _sector(p_in, k))[0, 0])
-        o = _sdf([AIR, STRUCT], _sector(p_out, k))[0]
-        outs.append(o[0] < 0 and o[1] > 0)
-        walls.append(_sdf([STRUCT], _sector(p_wall, k))[0, 0])
-    _assert(all(d < 0 for d in ins), f"S4 hydrogen just inside all {GEO.n} orifices", f"{np.round(ins, 2)}")
-    _assert(all(outs), "S4 air just outside every orifice")
-    _assert(all(d > 0 for d in walls), "S4 no wall across any orifice", f"{np.round(walls, 2)}")
+    ins = _sdf([H2], _orifices(1.3))[:, 0]
+    out = _sdf([AIR, STRUCT], _orifices(-0.6))
+    _assert((ins < 0).all(), f"S4 hydrogen just inside all {len(ins)} orifices (4 leaves on each of {GEO.strut.n} struts)",
+            f"{np.round(ins, 2)}")
+    _assert(((out[:, 0] < 0) & (out[:, 1] > 0)).all(), "S4 air just outside every orifice, no wall across it")
 
 
 def test_s5_skins():
@@ -413,7 +420,7 @@ def test_s5_skins():
     for c in (GEO.core.hdr_in, GEO.core.hdr_out):
         near |= _cylinder(c[1] - 6.0, c[1] + 6.0, c[0] - 4.0, c[0] + 4.0)
     near |= inside
-    near |= _cylinder(GEO.stations["orifice"][1] - 4.0, GEO.stations["orifice"][1] + 4.0, GEO.stations["orifice"][0] - 4.0)
+    near |= _cylinder(GEO.strut.y_tip - 1.0, GEO.strut.feed[0][1] + 6.0, sj.R_CB - 2.0, GEO.strut.feed[0][0] + 1.0)    # the struts
     near |= _cylinder(-1.0, 1e9, 0.0, sj.BORE_R + 1.5)
     jac = h2 & ~near
     d_air = ndimage.distance_transform_edt(g != 3) * VOX_H
@@ -510,6 +517,14 @@ def test_s10_slopes():
     _assert(face >= MIN_SLOPE and side >= MIN_SLOPE,
             f"S10 the core's faces and both headers' sides are >= {MIN_SLOPE:g}° from horizontal",
             f"faces {face:.1f}°, header sides {side:.1f}°")
+    S = GEO.strut
+    top = math.degrees(math.atan2(S.outline[2][1] - S.outline[3][1], S.outline[2][0] - S.outline[3][0]))
+    feed = math.degrees(math.atan2(abs(S.feed[1][1] - S.feed[0][1]), abs(S.feed[1][0] - S.feed[0][0])))
+    branch = 90.0 - S.tree["branch_angle_deg"]
+    wedge = sj.STRUT_SWEEP_DEG
+    _assert(min(top, feed, branch, wedge) >= MIN_SLOPE,
+            f"S10 each strut's top edge, feed, tree branches and trailing edge are >= {MIN_SLOPE:g}° from horizontal "
+            f"(and its leaves are vertical)", f"top {top:.0f}°, feed {feed:.0f}°, branches {branch:.0f}°, trailing edge {wedge:.0f}°")
     roofs = {name: min(_ceilings(GEO.coolant[name]), default=90.0) for name in ("spike", "chamber", "nozzle_a")}   # the layers' other tops open into the chamber
     _assert(all(a >= MIN_SLOPE for a in roofs.values()),
             f"S10 every jacket cavity's roof (spike arch, hairpin chamber, nozzle layer A, ...) is >= {MIN_SLOPE:g}° from horizontal",
@@ -754,6 +769,42 @@ def test_s20_jacket_sheet_grade():
             f"lip {100 * lip:.0f}% vs isolator {100 * mid:.0f}%, injectors {100 * inj:.0f}% vs nozzle {100 * nozzle:.0f}%")
 
 
+def test_s21_struts():
+    """The injector struts: four of them 90° apart, thin plates across the combustor whose
+    trailing edge rises from the centre-body (its lowest point is on the wall), each with a
+    PlanarFractal inside whose four leaves open on that edge and share the fuel."""
+    S = GEO.strut
+    # The plate: 3.4 mm thick, from the centre-body to the cowl, at 0, 90, 180 and 270°.
+    th = 0.5 * math.pi
+    te = lambda uu: np.interp(uu, [S.outline[0][0], S.outline[1][0]], [S.outline[0][1], S.outline[1][1]])
+    tp = lambda uu: np.interp(uu, [S.outline[3][0], S.outline[2][0]], [S.outline[3][1], S.outline[2][1]])
+
+    def at(lateral):
+        return np.array([[uu * math.cos(k * th) - lateral * math.sin(k * th), 0.5 * (te(uu) + tp(uu)),
+                          uu * math.sin(k * th) + lateral * math.cos(k * th)] for k in range(S.n) for uu in (10.5, 14.0)])
+
+    d_in, d_out = _sdf([STRUCT, AIR], at(0.5 * sj.STRUT_T * 0.9)), _sdf([STRUCT, AIR], at(0.5 * sj.STRUT_T * 1.4))
+    _assert((d_in[:, 0] < 0).all() and (d_out[:, 1] < 0).all() and S.n == 4,
+            "S21 four struts, each a plate 3.4 mm thick: solid just inside its face, air just outside it")
+    # Its sloped trailing edge: the lowest point of the strut is where it meets the centre-body.
+    lowest = min(y for _, y in S.outline)
+    _assert(abs(lowest - S.outline[0][1]) < 1e-9 and abs(S.outline[0][0] - (sj.R_CB - 1.0)) < 1e-9
+            and S.outline[1][1] > S.outline[0][1],
+            "S21 the trailing edge's lowest point is at the centre-body, so no layer of the strut bridges the span",
+            f"lowest {lowest:.1f}")
+    # The tree: PlanarFractal's four leaves, on its pitch, and the leaf shares sum to one.
+    tree = PlanarFractal(**S.tree)
+    leaves = np.array(tree.leaf_positions()) + S.r_m
+    split = sj.strut_flow_split(GEO)
+    _assert(np.allclose(leaves, S.leaf_u, atol=1e-6) and abs(sum(split) - 1.0) < 1e-9 and min(split) > 0.1,
+            "S21 the tree is a PlanarFractal with four leaves on a uniform pitch, none starved of fuel",
+            f"leaves {np.round(leaves, 2)}, shares {np.round(split, 2)}")
+    # The tree's path to each leaf: the same up to the fork, then the leaf's own length.
+    fork = sum(tree.dx)
+    lengths = [S.y_root - fork - y for y in S.leaf_exit_y]
+    _assert(min(lengths) >= 1.5, "S21 the shortest leaf is at least 1.5 mm long", f"{min(lengths):.1f} mm")
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("PlanarFractal and axisymmetric scramjet tests")
@@ -783,6 +834,7 @@ if __name__ == "__main__":
     test_s18_estimate_matches_lattice()
     test_s19_wide_air_inlet()
     test_s20_jacket_sheet_grade()
+    test_s21_struts()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")
