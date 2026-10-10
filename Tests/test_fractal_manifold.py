@@ -14,8 +14,8 @@ F7  min_clearance is the tube-to-tube gap on the default tree, and bad
     parameters raise
 
 (F5 and E1-E7 tested the fractal heat exchanger example, which was removed.
-The library's other users, the fractal mixer and scramjet examples, have
-their own suites.)
+The fractal mixer example has its own suite; PlanarFractal is tested in
+test_scramjet_injector.py.)
 
 Run:
     python Tests/run_tests.py fractal_manifold

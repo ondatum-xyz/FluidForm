@@ -6,6 +6,35 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Scramjet example redesigned: axisymmetric, hydrogen-precooled, printable
+  as it stands.** `Advanced/example_scramjet_injector.py` replaces the
+  rectangular duct with a round engine, axis along the build direction and
+  nozzle exit on the bed. A 12° spike puts its lip on the Mach 6 conical
+  shock (a Taylor-Maccoll solve at build time). It has an internal
+  contraction, a precooler of 12 hollow vanes, an annular isolator and
+  combustor round a full-length centre-body (so no tail cone hangs) and a
+  plug nozzle. Hydrogen cools the spike and cowl walls and the captured
+  air, then burns: it runs up the plug's axis, through a 12-way star, down
+  the spike's skin, across the air inside each vane, up and over a pointed
+  hairpin behind the lip, and out of 12 injectors at 30° to the axis. The
+  12 paths are identical, so they're equal by symmetry. Channels are at
+  least 55° from horizontal, vane undersides slope at 55°, there are no
+  horizontal bores and nothing hangs. Three direct-SDF parts (airflow,
+  hydrogen, structure), disjoint by construction and quarter-cut inside
+  their SDFs. The axisymmetric polygons, the channel centreline and the
+  vane outline are baked once into a 0.1 mm meridional grid and read back
+  bilinearly. `precool_estimate` replaces `cooling_estimate`: the air's
+  drop across the precooler (~30 K), the hydrogen's rise through spike,
+  precooler and cowl (100 -> ~420 K), and the heat sink against the load
+  (2.8x), every assumption stated. The `scramjet_injector` suite keeps
+  `PlanarFractal`'s P1-P4 and replaces the example's checks: parts never
+  overlap; hydrogen is connected port to all 12 orifices (centrelines and
+  voxels); skins; airflow from the lip to the exit; layer-by-layer
+  printability and no closed cells, each with a planted self-check; flat on
+  the bed; bounds; the shock angle against NACA 1135. Cold startup 5.8 ->
+  4.3 s; warm 1.0 -> 1.2 s (the bake); Direct frame time unchanged (~20 ms
+  at 1280x720). No example uses `PlanarFractal` now.
+
 - **Heat exchanger: no closed cells.** New test H15 voxelises the printed
   solid (housing + gyroid wall) at 0.2 mm and fails on any pocket of space
   that can't reach a port, i.e. would trap unfused powder or be dead

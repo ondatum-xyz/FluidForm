@@ -140,18 +140,18 @@ Murray radii, optional stem. It is a building block (`channel(q)` takes
 `(a, b, c)`: along the tree, across, through the sheet), not a scene object,
 for a row of channels across a wall panel or the manifold inside a thin
 injector bar. Folded across each node's axis like `FractalManifold`, with
-the level loop at run time (the scramjet example inlines it five times).
+the level loop at run time.
 Tested against a brute-force union (`Tests/test_scramjet_injector.py`, P1).
 
 `Examples/Advanced/example_fractal_mixer.py` (two staggered 16-jet
 `FractalManifold` banks facing across a 3 mm lamination chamber, one clear
-cartridge body) and `example_scramjet_injector.py` (a scramjet flowpath
-whose top and bottom walls carry `PlanarFractal` cooling panels, a collector
-and trunk, a pylon feed pipe and a `PlanarFractal` injector bar with 16
-base orifices) are built the same way: custom `direct_sdf` parts that read
-shared channel fields, so airflow / fluids / structure tile space without
-overlap. Both put their first-order flow estimates in the example
-(`mixing_estimate`, `cooling_estimate`), not the library.
+cartridge body) is built the same way: custom `direct_sdf` parts that read
+shared channel fields, so the fluids and the structure tile space without
+overlap. So is `example_scramjet_injector.py` (an axisymmetric scramjet
+printed axis-up: airflow, hydrogen and structure read one meridional grid
+baked from the design's polygons, plus a sector fold onto 12 identical
+channels). Both put their first-order flow estimates in the example
+(`mixing_estimate`, `precool_estimate`), not the library.
 `FractalTreeSpec` is the pure-Python half: dimensions, every segment,
 clearance between unrelated channels, channel length/area/volume.
 `channel(q)` exposes the local-frame SDF for composing walls and shells
