@@ -15,7 +15,7 @@ See `Examples/Basic/example_primitives.py` for a reference gallery containing ev
 | `Capsule` | `(height, radius, center=(0,0,0), orientation=identity, **kwargs)` | A factory function, not a class — returns a `RoundCone` with equal end radii |
 | `RoundCone` | `(center, r1, r2, height, orientation=identity, **kwargs)` | Tapered capsule; `r1` = base radius, `r2` = apex radius |
 | `Cone` | `(radius_1, radius_2, height, center=(0,0,0), orientation=identity, **kwargs)` | |
-| `Pyramid` | `(height, base_size, center=(0,0,0), orientation=identity, **kwargs)` | Approximate SDF (convex bound), not exact |
+| `Pyramid` | `(height, base_size, center=(0,0,0), orientation=identity, **kwargs)` | Square base `base_size` per side, exact SDF |
 
 ## Rounded & faceted variants
 
@@ -43,7 +43,7 @@ See `Examples/Basic/example_primitives.py` for a reference gallery containing ev
 
 | Class | Signature | Notes |
 |---|---|---|
-| `Pipe` | `(height, radius, thickness, center=(0,0,0), orientation=identity, **kwargs)` | Hollow tube |
+| `Pipe` | `(height, radius, thickness, center=(0,0,0), orientation=identity, **kwargs)` | Hollow tube; `radius` is the mean (mid-wall) radius |
 | `Helix` | `(radius, height, pitch, thickness, center=(0,0,0), orientation=identity, **kwargs)` | |
 | `Spline` | `(points, radius=0.1, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=False, tolerance=0.01, **kwargs)` | Catmull-Rom spline tube, baked to a `grid_res³` SDF grid via BVH. `radii` overrides `radius` for a variable-radius pipe |
 | `Sweep` | `(path_points, primitive, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=True, tolerance=0.05, **kwargs)` | Subclass of `Spline` — sweeps an arbitrary cross-section (a `Box`/`Sphere`/`Cylinder` instance) along a path, instead of a circular tube |

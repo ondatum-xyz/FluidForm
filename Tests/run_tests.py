@@ -209,6 +209,24 @@ SUITES: list[dict] = [
         "timeout": 120,
     },
     {
+        "name":    "issue175_step_tessellated",
+        "file":    "test_issue175_step_tessellated.py",
+        "desc":    "Issue #175 regression: export_step writes faceted STEP solids (voids for cavities) for grid edits and CSG, no PLY/temp files; STEP length unit is millimetres; OpenCascade read-back when OCP is installed",
+        "timeout": 600,
+    },
+    {
+        "name":    "issue174_grid_plate",
+        "file":    "test_issue174_grid_plate.py",
+        "desc":    "Issue #174 regression: grid edits (fillet, shell, offset+) on a part resting on the plate leave the underside intact; the grid extends below the plate by the edit's growth and the shelled part exports as a closed STL",
+        "timeout": 600,
+    },
+    {
+        "name":    "issue172_primitive_sdfs",
+        "file":    "test_issue172_primitive_sdfs.py",
+        "desc":    "Issue #172 regression: Pyramid, Pipe (mean radius) and Octahedron are exact SDFs on both SDF() and the GPU dispatch, vs brute-force triangle / annulus ground truth; aabb_hint contains the solid",
+        "timeout": 180,
+    },
+    {
         "name":    "lattice_invert_gpu",
         "file":    "test_lattice_invert_gpu.py",
         "desc":    "Lattice.invert reaches the GPU: inverted/non-inverted sheet TPMS are disjoint via the scene path, main and CSG aux slots",

@@ -6,11 +6,12 @@ Getting a design out of FluidForm, three ways:
   MarchingCubes.export_sdf_to_stl(scene, path)   a triangle mesh, for a slicer.
                                                  Any geometry, including
                                                  lattices and grid edits.
-  scene.export_step(path)                        STEP, for CAD: exact B-rep
-                                                 surfaces. Plain Box, Sphere and
-                                                 Cylinder objects only for now
-                                                 (no CSG, lattices or grid
-                                                 edits): export those as STL.
+  scene.export_step(path)                        STEP, for CAD. Plain Box, Sphere
+                                                 and Cylinder objects are written
+                                                 as exact B-rep surfaces; anything
+                                                 else (CSG, lattices, grid edits)
+                                                 as faceted solids from the same
+                                                 mesh as the STL.
   save_scene(scene, path) / load_scene(path)     the scene itself as JSON
                                                  (objects, CSG, materials,
                                                  camera, build volume), to
