@@ -56,11 +56,8 @@ WARN = "\033[33mWARN\033[0m"
 _failures = 0
 TOL = 1e-3
 
-KNOWN = {
-    "Pyramid": "dispatch and Pyramid.SDF differ by up to ~2.7 away from the surface",
-    "Pipe": "dispatch and Pipe.SDF differ by ~0.25 in the far field",
-    "Octahedron": "Octahedron.SDF has a return inside a non-static if, so it does not compile",
-}
+# Pyramid, Pipe and Octahedron were here until issue #172.
+KNOWN = {}
 
 
 def _assert(cond, label, detail=""):
