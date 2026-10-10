@@ -18,8 +18,7 @@ Layout (2 rows x 3, back to front):
 Run:
     python Examples/Basic/example_pipes.py
 
-Startup: about 16 s on a cold kernel cache, about 4.5 s once cached (most
-of the cached start is building the Splines, which happens on every run).
+Startup: about 14 s on a cold kernel cache, about 2 s once cached.
 """
 
 import math
