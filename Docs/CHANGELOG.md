@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Grid edits work on parts resting on the plate (#174).** The SDF grid
+  was clamped to the build volume, so a part on the plate had no grid
+  below it and an edit that grows the surface (fillet, offset+, shell,
+  smoothen+) corrupted its underside: after `fillet(1.5)` the space under
+  the part read as solid. The clamp is now widened by the edit's growth,
+  so the grid reaches below the plate as far as the edit needs, and STL
+  export of a grid edit samples the whole grid instead of clipping it to
+  the build volume (a shelled part on the plate exports closed, its wall
+  `thickness/2` below the plate). `example_grid_edits.py` no longer lifts
+  its bracket 3 mm off the plate. New suite `issue174_grid_plate`.
+
 - **`RoundedCylinder` is now the size it says (#171) — existing scenes
   change.** It used IQ's sdRoundedCylinder verbatim, whose outer radius is
   `2*radius` and whose height grows by `2*rounding`:

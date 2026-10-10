@@ -6,7 +6,7 @@ Probes Examples/Basic/example_grid_edits.py, example_printability.py and
 example_export.py at points whose answer follows from their dimensions.
 
 G1  Grid edits: the shelled base has a wall top and bottom with a hollow
-    between (the bottom wall survives: the part is lifted off the plate)
+    between (the bottom wall survives with the part on the plate, #174)
 G2  The bolt holes are open, and walled (shell after the boolean)
 G3  The gusset survives the fillet (it is thicker than 2 x the radius)
 P1  Printability: upright, the analyser finds overhangs, but not on the
@@ -69,22 +69,22 @@ def grid_line(scene, pts):
 def test_grid_edits():
     s = G.build_scene(headless=True, res=(64, 36))
     x, z = -9.0, -4.0                      # in the base, between the holes
-    ys = np.arange(0.0, G.Y0 + 6.0, 0.1)
+    ys = np.arange(-1.0, 6.0, 0.1)         # from below the plate (#174)
     d = grid_line(s, [(x, y, z) for y in ys])
     inside = d < 0
     runs = int(np.count_nonzero(inside[1:] & ~inside[:-1]) + inside[0])
-    bottom = d[np.abs(ys - G.Y0) < 0.05][0]
-    mid = d[np.abs(ys - (G.Y0 + 2.0)) < 0.05][0]
+    bottom = d[np.abs(ys) < 0.05][0]
+    mid = d[np.abs(ys - 2.0) < 0.05][0]
     _assert(runs == 2, "G1 base: two walls (top and bottom) along a vertical line", f"{runs} solid runs")
     _assert(bottom < 0 and mid > 0, "G1 bottom wall solid, middle hollow", f"bottom {bottom:.2f}, mid {mid:.2f}")
     for bx in G.BOLTS_X:
-        axis = grid_line(s, [(bx, G.Y0 + 2.0, 0.0)])[0]
-        wall = grid_line(s, [(bx + G.HOLE_R, G.Y0 + 2.0, 0.0)])[0]   # shell() centres the wall on the surface
+        axis = grid_line(s, [(bx, 2.0, 0.0)])[0]
+        wall = grid_line(s, [(bx + G.HOLE_R, 2.0, 0.0)])[0]   # shell() centres the wall on the surface
         _assert(axis > 0 and wall < 0, f"G2 hole at x={bx:g}: open on its axis, walled",
                 f"axis {axis:.2f}, wall {wall:.2f}")
-    g = grid_line(s, [(6.0 + 1.5 * c, G.Y0 + 8.0 + 1.5 * c, 0.0) for c in (-1, 0, 1)])
+    g = grid_line(s, [(6.0 + 1.5 * c, 8.0 + 1.5 * c, 0.0) for c in (-1, 0, 1)])
     # Shelled, so the gusset's centre line is hollow; its walls sit WALL/2 in from each face.
-    wall = grid_line(s, [(6.0 - (2.5 - G.WALL / 2) * math.sqrt(0.5), G.Y0 + 8.0 + (2.5 - G.WALL / 2) * math.sqrt(0.5), 0.0)])[0]
+    wall = grid_line(s, [(6.0 - (2.5 - G.WALL / 2) * math.sqrt(0.5), 8.0 + (2.5 - G.WALL / 2) * math.sqrt(0.5), 0.0)])[0]
     _assert(wall < 0, "G3 the gusset survives the fillet (its wall is solid)", f"{wall:.2f}, centre {g.round(2)}")
 
 
