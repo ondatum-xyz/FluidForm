@@ -5194,9 +5194,10 @@ class Scene:
 
     @ti.func
     def _sdf_rounded_cylinder(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [radius, rounding, height, 0]  — IQ sdRoundedCylinder
+        # params: [radius, rounding, height, 0] — outer radius / total height,
+        # rounding inset (issue #171; must match RoundedCylinder.SDF)
         ra = params.x; rb = params.y; h = params.z * 0.5
-        d = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm() - 2.0 * ra + rb, ti.abs(p_local.y) - h])
+        d = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm() - ra + rb, ti.abs(p_local.y) - h + rb])
         return (ti.min(ti.max(d.x, d.y), 0.0)
                 + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm() - rb)
 
