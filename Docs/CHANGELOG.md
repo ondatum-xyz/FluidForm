@@ -6,6 +6,27 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Coral vent: shorter, with a side-mounted hot inlet (#191).** The vent is
+  170 mm long instead of 260. The old length was set by the budding stage,
+  not the glide: its walls lean steepest in the first splits, so budding now
+  takes 17-68% of the length (`BUD`) and the glide 68-98% (`MORPH`); the
+  steepest wall is 38° from the axis (the house limit is 40°). The hot
+  channel no longer enters through the bottom face: it comes in through the
+  side of the housing near the round end, through a short boss that stands
+  clear above the round flange (which is untouched), crosses the cold
+  annulus in its own wall, turns up on a 9 mm radius and joins the trunk.
+  Everything faces down at 50° or more: the pipe is a hexagon section with a
+  pointed roof and floor, the trunk's foot is a cone, and a thin web under
+  the pipe stands on the bed (and on the flange past the skin). The pipe, wall and web take
+  under 8% of the round inlet's area; the bottom face is cold-only. New
+  `VentPart` keeps hot, wall and cold as separate direct-SDF parts that never
+  overlap. Tests V10-V12: layer-by-layer printability (with a planted
+  overhang), connectivity from the side port to all 64 outlets and from the
+  round inlet to the rectangular outlet, no closed cells (with a planted
+  one), the flange intact, the bed. Interleaved against the old file: cold
+  start 9.3 s -> 11.3 s, warm 2.5 s -> 2.9 s, about 12% more per frame.
+  The top frame's flat underside (an existing overhang) is outside this change.
+
 - **Scramjet example: a more open air inlet (#193).** The lattice's graded
   gyroid is now wider-mouthed where the air enters: the wall shifts further
   towards the hydrogen (`AIR_OPEN` 0.35 -> 0.42) and thins over the same

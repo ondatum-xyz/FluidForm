@@ -175,9 +175,13 @@ core's layout) while the housing's envelope morphs from a circle to a
 rounded rectangle (`TransitionSection`). Channels are matched to sites by
 the assignment of least total squared move, so no two collide on the way (the
 report shows the closest approach). Bolted round flange at the bottom,
-rectangular frame at the top; prints axis-up with walls leaning at most ~36°.
+rectangular frame at the top; prints axis-up with walls leaning at most ~38°
+at 170 mm. The hot inlet comes in through the side of the housing (a short boss
+clear of the flange, a pipe with a pointed roof and floor, a smooth turn up into
+the trunk, a web down to the bed), so the bottom face is cold-only and nothing
+needs support.
 Slice 0 cuts it lengthwise through a row of channels; drag slice 1 along the
-axis to watch the section turn rectangular. Startup: 8.7 s / 2.5 s.
+axis to watch the section turn rectangular. Startup: 11 s / 2.9 s.
 
 ### `Advanced/example_fractal_mixer.py`
 **Fractal Micromixer** (a mock diagnostic cartridge) — a sample and a reagent
