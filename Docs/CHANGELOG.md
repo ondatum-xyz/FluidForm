@@ -6,6 +6,23 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Scramjet example: temperature-coloured airflow, a closer camera, a
+  leaner compile (#193, stage 4 of 4).** Steel and saturated-blue hydrogen
+  materials; `--air` colours the airflow per point by temperature (`FLAME`
+  ramp: the recovery temperature at the inlet, cooled at the walls by the
+  inner and outer jackets (`JACKET_COOL`, `JACKET_BL`) and across the lattice
+  core, then `T_COMBUSTION` under the struts); `--rt` ray traces; the default
+  camera is now a close cutaway of the core and struts (`--overview` for the
+  whole engine). Both fuel fittings' bores now run straight up through the
+  stub's top (they had a closed dome, a roof the layer test caught). The air
+  part is a lean object with no hydrogen code, the strut, inlet, external and
+  channel features sit in gating boxes, and the inlet's section is baked into
+  2D fields. The airflow's burn-temperature blend had its edges reversed
+  (everything rendered at the combustion colour); fixed. New suite check S23.
+  Interleaved against the old example: cold start 4.2 s -> 9.0 s, warm start
+  1.1 s -> 2.7 s, Direct 21 -> 38 ms/frame, Ray Trace cold compile 50 s ->
+  134 s (20 -> 65 ms/sample). The new hardware (struts, fittings, inlet)
+  costs that; baking it into local 3D grids is the next step if it matters.
 - **Scramjet example: swept injector struts, a side fuel inlet, a flange
   and threaded fittings (#193, stage 3 of 4).** The 12 injector orifices are
   replaced by four struts across the combustor, 90° apart, each a 3.4 mm

@@ -1189,7 +1189,7 @@ class ScramjetPart(GeometryObject):
         mat = self.material
         if ti.static(self.part == _AIR):
             t_cool = _smoothstep(self.t_ys[0], self.t_ys[1], p.y)             # 0 above the core, 1 under it
-            t_burn = _smoothstep(self.t_ys[1] - 4.0, self.t_ys[2], p.y)       # 1 above the struts, 0 under them
+            t_burn = _smoothstep(self.t_ys[2], self.t_ys[1] - 4.0, p.y)       # 1 above the struts, 0 under them
             kelvin = ti.math.mix(self.temps[0], self.temps[1], t_cool)
             # The inner and outer jackets pre-condition the air: it is cooler at the walls from the lip down, before the core.
             rad = self.meridian._at(self.meridian.rad, ti.sqrt(p.x * p.x + p.z * p.z), p.y)

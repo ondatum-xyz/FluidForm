@@ -879,6 +879,46 @@ def test_s22_inlet_flange_fittings():
             f"holes {d_h.round(2)}, bosses {d_b.round(2)}")
 
 
+def test_s23_air_temperature_and_camera():
+    """S23  The airflow is coloured by its temperature, point by point: hot at the inlet, cooler across
+    the core and cooler at the walls (the jackets pre-condition it) than mid-stream above the core, hot again
+    under the struts. The default camera is close in (nearer than the overview)."""
+    c = GEO.core
+    y_in = 0.5 * (GEO.y_lip + c.y_top(c.r_in))                     # between the lip and the core: the jackets' run
+    ys = [GEO.y_lip - 1.0, c.y_top(c.r_in) + 0.5, c.y_bot(c.r_out) - 0.5, GEO.strut.y_tip + 1.0]
+    r_air = 0.5 * (c.r_in + c.r_out)
+    pts = np.array([[r_air, y, 0.0] for y in ys], np.float32)
+    col = _material_colours(AIR, pts)
+    _assert(len({tuple(np.round(x, 3)) for x in col}) >= 3 and col[3][2] > col[0][2], "S23 the airflow's colour varies with position (temperature)", f"{col.round(2).tolist()}")
+    # Wall vs mid-stream at the jackets' run: sample across the air passage at y_in, along +x.
+    rs = np.linspace(0.0, GEO.core.r_out, 400)
+    d = _sdf([AIR], np.column_stack([rs, np.full_like(rs, y_in), np.zeros_like(rs)]))[:, 0]
+    inside = np.nonzero(d < -0.5)[0]
+    near_wall = _material_colours(AIR, np.array([[rs[inside[-1]], y_in, 0.0]], np.float32))[0]
+    mid = _material_colours(AIR, np.array([[rs[inside[len(inside) // 2]], y_in, 0.0]], np.float32))[0]
+    _assert(not np.allclose(near_wall, mid, atol=1e-3), "S23 the air at the wall is at another temperature than mid-stream (the jackets act)",
+            f"wall {near_wall.round(3)}, mid {mid.round(3)}")
+    def _dist(cam):
+        return float(np.linalg.norm(np.array(cam.default_pos.to_list() if hasattr(cam.default_pos, "to_list") else cam.default_pos, float)
+                                    - np.array(cam.default_target.to_list() if hasattr(cam.default_target, "to_list") else cam.default_target, float)))
+    near, far = _dist(sj.cutaway_camera(GEO)), _dist(sj.cutaway_camera(GEO, overview=True))
+    _assert(near < 0.75 * far, f"S23 the default camera is close in ({near:.0f} vs {far:.0f} mm overview)")
+
+
+def _material_colours(obj, pts):
+    pts = np.ascontiguousarray(pts, np.float32)
+    out = np.zeros((len(pts), 3), np.float32)
+    key = ("mat", id(obj))
+    if key not in _KERNELS:
+        @ti.kernel
+        def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), o: ti.types.ndarray(dtype=ti.math.vec3, ndim=1)):
+            for i in range(p.shape[0]):
+                o[i] = obj.get_material(p[i]).color
+        _KERNELS[key] = (run, obj)
+    _KERNELS[key][0](pts, out)
+    return out
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("PlanarFractal and axisymmetric scramjet tests")
@@ -910,6 +950,7 @@ if __name__ == "__main__":
     test_s20_jacket_sheet_grade()
     test_s21_struts()
     test_s22_inlet_flange_fittings()
+    test_s23_air_temperature_and_camera()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")
