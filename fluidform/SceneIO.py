@@ -224,12 +224,19 @@ def save_scene(scene, path: str) -> None:
         "target": _vec_to_list(ti_cam.curr_lookat),
     }
 
-    # Scene settings
-    u = scene.uniforms[None]
-    data["settings"] = {
-        "background_color": _vec_to_list(u.bg_color),
-        "use_gradient":     bool(int(u.use_gradient)),
+    # Scene settings. Issue #176: these used to be read from scene.uniforms,
+    # which hold zeros until the first render syncs them -- so a scene saved
+    # straight after building came back with a black background, no
+    # gradient and the theme's look lost. Save the scene's own settings: the
+    # theme by name, and a background colour only when one was set
+    # explicitly (otherwise the theme's own applies on load).
+    settings = {
+        "theme":        getattr(scene, "current_theme", "Classic"),
+        "use_gradient": bool(scene.use_gradient),
     }
+    if getattr(scene, "background_color", None) is not None:
+        settings["background_color"] = _vec_to_list(scene.background_color)
+    data["settings"] = settings
 
     # Lights
     lights_out = []
@@ -331,8 +338,14 @@ def load_scene(path: str, show_controls: bool = False, headless: bool = False):
 
     # Settings
     settings = data.get("settings", {})
+    theme = settings.get("theme", "Classic")
     bg = settings.get("background_color", None)
-    use_gradient = settings.get("use_gradient", False)
+    use_gradient = settings.get("use_gradient", True)
+    if "theme" not in settings and bg is not None and list(bg) == [0, 0, 0] \
+            and not settings.get("use_gradient", False):
+        # Written before #176: these are the unsynced uniforms' zeros, not
+        # a choice of black. Load with the default theme's look instead.
+        bg, use_gradient = None, True
 
     scene = Scene(
         name=data.get("name", "untitled"),
@@ -340,6 +353,7 @@ def load_scene(path: str, show_controls: bool = False, headless: bool = False):
         camera=cam,
         build_volume=bv,
         lights=lights,
+        theme=theme,
         background_color=bg,
         use_gradient=use_gradient,
         show_controls=show_controls,

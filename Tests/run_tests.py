@@ -203,6 +203,12 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "issue176_scene_theme_roundtrip",
+        "file":    "test_issue176_scene_theme_roundtrip.py",
+        "desc":    "Issue #176 regression: save_scene/load_scene keep the theme, explicit background, use_gradient and lights; pre-#176 files (zeroed background, no theme) load with the default look",
+        "timeout": 120,
+    },
+    {
         "name":    "issue175_step_tessellated",
         "file":    "test_issue175_step_tessellated.py",
         "desc":    "Issue #175 regression: export_step writes faceted STEP solids (voids for cavities) for grid edits and CSG, no PLY/temp files; STEP length unit is millimetres; OpenCascade read-back when OCP is installed",
