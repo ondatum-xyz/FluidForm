@@ -36,6 +36,8 @@ H13 The printing support (the housing below the equator, less a plain
     round shell with the same fittings on the same mounting plate: the
     keels, feet and rib) is under a budget, 25% below the saddle-and-spine
     design it replaced (40,600 mm³)
+H13b The mounting plate's own volume (reference shell with it, less
+    without) and the housing total stay under budgets (+10% of measured)
 H14 The mounting frame: a beam along each bolt line to its plenum's foot,
     a gusset rising from each boss, the feet standing on the plate, a
     window open through the plate each side of the rib, and a solid rim
@@ -389,6 +391,22 @@ def test_h13_support_volume_budget():
             f"{r['support']:.0f} mm³ (old {legacy:.0f})")
     _assert(r["support"] > 0.0, "support volume is measured (the reference shell is inside the housing)",
             f"{r['support']:.0f} mm³")
+
+
+MOUNT_BUDGET = 34830.0   # measured 31,661 mm³ at h = 0.5, plus 10%
+
+
+def test_h13b_mount_volume_budget():
+    # Measured at 5fbac63 (h = 0.5): housing total 125,670 mm³.
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from measure_hx_support import support_report
+    r = support_report(hx, h=0.5)
+    _assert(r["mount"] > 0.0, "mount volume is measured (the plate is in the reference shell)",
+            f"{r['mount']:.0f} mm³")
+    _assert(r["mount"] < MOUNT_BUDGET, "mounting plate within its volume budget",
+            f"{r['mount']:.0f} mm³ (budget {MOUNT_BUDGET:.0f})")
+    _assert(r["housing_total"] < 1.10 * 125670.0, "housing total within 10% of its measured volume",
+            f"{r['housing_total']:.0f} mm³")
 
 
 def test_h14_mounting_frame():
