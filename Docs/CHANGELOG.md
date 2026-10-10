@@ -6,6 +6,105 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Scramjet example: a more open air inlet (#193).** The lattice's graded
+  gyroid is now wider-mouthed where the air enters: the wall shifts further
+  towards the hydrogen (`AIR_OPEN` 0.35 -> 0.42) and thins over the same
+  depth (`INLET_THIN`), so the air takes about 39% of the volume just under
+  the top face instead of 31% (+26%) and the passages ease back to equal
+  shares deeper in. The wall stays >= 0.4 mm (S15 now samples 2 mm under the
+  face too; S19 pins the air share). Making the cells themselves bigger at
+  the face was tried and dropped: the warp thins the wall to 0.3 mm.
+- **Scramjet example: temperature-coloured airflow, a closer camera, a
+  leaner compile (#193, stage 4 of 4).** Steel and saturated-blue hydrogen
+  materials; `--air` colours the airflow per point by temperature (`FLAME`
+  ramp: the recovery temperature at the inlet, cooled at the walls by the
+  inner and outer jackets (`JACKET_COOL`, `JACKET_BL`) and across the lattice
+  core, then `T_COMBUSTION` under the struts); `--rt` ray traces; the default
+  camera is now a close cutaway of the core and struts (`--overview` for the
+  whole engine). Both fuel fittings' bores now run straight up through the
+  stub's top (they had a closed dome, a roof the layer test caught). The air
+  part is a lean object with no hydrogen code, the strut, inlet, external and
+  channel features sit in gating boxes, and the inlet's section is baked into
+  2D fields. The airflow's burn-temperature blend had its edges reversed
+  (everything rendered at the combustion colour); fixed. New suite check S23.
+  Interleaved against the old example: cold start 4.2 s -> 9.0 s, warm start
+  1.1 s -> 2.7 s, Direct 21 -> 38 ms/frame, Ray Trace cold compile 50 s ->
+  134 s (20 -> 65 ms/sample). The new hardware (struts, fittings, inlet)
+  costs that; baking it into local 3D grids is the next step if it matters.
+- **Scramjet example: swept injector struts, a side fuel inlet, a flange
+  and threaded fittings (#193, stage 3 of 4).** The 12 injector orifices are
+  replaced by four struts across the combustor, 90° apart, each a 3.4 mm
+  plate with a `PlanarFractal` inside it: a feed leaves the nozzle's layer A
+  inside the cowl wall, runs down the strut at 63° and forks twice across
+  the span into four vertical leaves that open on the trailing edge. A
+  level trailing edge would bridge the span and a pointed one is a knife
+  edge, so it rises at 55° from the centre-body: the strut's lowest point is
+  on the wall and every layer of it grows from there. The leaves stay vertical
+  (one perpendicular to a 55° edge is 35° from horizontal), so the edge cuts
+  them at different heights: they pass different shares of the fuel (printed
+  at startup). The on-axis bore's port on the bed face is gone: the fuel
+  comes in through a threaded fitting on a flange at the nozzle exit, down
+  its vertical bore and along a conduit rising 55° through the casing and
+  across the nozzle in a swept pylon to the axis. The flange is a ring on the
+  bed with eight bosses and vertical holes; a second threaded fitting taps
+  layer B's foot. The threads are helical with a lower flank 55° from
+  horizontal. The suite gains S21 and S22; S2-S5, S10 and S13 are adapted
+  (S2c cuts the one series circuit at six stations, as before).
+
+- **Scramjet example: gyroid wall jackets, a hairpin cowl, a wider air
+  inlet (#193, stage 2 of 4).** The spike, cowl, combustor and nozzle
+  walls are cooled by jackets: a layer of coolant behind a 0.8 mm skin
+  with a gyroid sheet inside it (3.2 mm period, 0.45 mm sheets thickening
+  to 0.65 mm at the lip, the throat and the injector station). The cavities
+  are polygons of revolution baked into the meridional grid (WALL_T is now
+  11.5 mm: skin, layer A, 0.8 mm septum, layer B, outer skin); only the
+  gyroid sheet is evaluated in 3D. The circuit is now spike jacket ->
+  inner header -> core -> outer header -> cowl layer A up -> a hairpin
+  (the septum ends under a pointed chamber that joins A and B, just behind
+  the lip) -> layer B down the whole cowl, combustor and nozzle -> 12
+  crossover tubes at the nozzle exit -> the nozzle's layer A up -> 12
+  injectors. A septum can only turn the coolant at its top (a free edge
+  pointing down hangs in the air), so the nozzle exit turns through
+  crossover tubes into a separate layer A. The sheet runs only in the
+  uniform layers (not the roofs or the chamber), which keeps the jackets
+  free of sealed pockets. The lattice core's air passages are now wider
+  than the hydrogen's at the inlet face (the wall is shifted towards the
+  hydrogen, easing off over 8 mm) so the air meets no sudden contraction.
+  The estimate adds the combustor and nozzle load. The suite gains S2c
+  (the circuit is one series: cutting it at any of six stations disconnects
+  the port from every orifice), S19 and S20, and checks every jacket
+  cavity's roof slope.
+
+- **Scramjet example: a gyroid lattice precooler replaces the 12 vanes
+  (#193, stage 1 of 4).** The precooler is now a slanted slab of gyroid
+  lattice filling the straight annulus, its two faces cones 63° from
+  horizontal. Air and hydrogen are the two sides of ONE gyroid field
+  thresholded into air, wall and hydrogen (the "one field into parts"
+  pattern of `example_heat_exchanger.py`). Hydrogen comes down the spike's
+  12 channels into a ring header (a diamond section, sides 63° from
+  horizontal) at the slab's bottom inner corner, climbs through the
+  lattice against the air, and leaves through a second ring header at its
+  top outer corner into the cowl's inner layer: the circuit order (spike ->
+  precooler -> cowl -> injectors) is unchanged, now counter-flow. The grade
+  is a smooth warp of the gyroid's coordinates (period 3 mm at the hot top
+  face to 4 mm at the cold bottom, 0.55 mm walls), not a blend of two
+  lattices, which left ~170 sealed pockets. A gyroid cut by a face that
+  looks down ends in knife edges that no layer can support, so the bottom
+  face is a solid cone with small holes: over its last 3 mm the air's side of
+  the wall thickens, and hydrogen is capped to wall short of both faces.
+  The headers' pockets in the duct have a 0.7 mm wall and open into the
+  lattice only in a band at their widest, which keeps their roofs
+  self-supporting. Closed cells are found by a scan of the core at build
+  time and plugged (`_seal_closed_cells`, as `_Seal` in the heat exchanger).
+  `precool_estimate` now takes the lattice's wetted area, fluid fractions
+  and hydraulic diameter layer by layer from the gyroid itself, cuts the
+  air's drop from the old 31 K to ~98 K (of a fuel-limited 313 K), and
+  states the air-side pressure penalty: 65 duct dynamic heads, which chokes
+  this duct (the printable face is an orifice plate). The suite gains S15-S18
+  (the lattice's partition, 0.4 mm walls, one network per fluid, the grade,
+  capped faces, the estimate against the voxelised lattice) and adapts S2,
+  S5, S6, S10-S12 to the headers and the core.
+
 - **Saved scenes keep their theme (#176).** `save_scene` read the
   background from the GPU uniforms, which are zero until the first render,
   so a scene saved straight after building wrote a black background, no
