@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Grid edits work on parts resting on the plate (#174).** The SDF grid
+  was clamped to the build volume, so a part on the plate had no grid
+  below it and an edit that grows the surface (fillet, offset+, shell,
+  smoothen+) corrupted its underside: after `fillet(1.5)` the space under
+  the part read as solid. The clamp is now widened by the edit's growth,
+  so the grid reaches below the plate as far as the edit needs, and STL
+  export of a grid edit samples the whole grid instead of clipping it to
+  the build volume (a shelled part on the plate exports closed, its wall
+  `thickness/2` below the plate). `example_grid_edits.py` no longer lifts
+  its bracket 3 mm off the plate. New suite `issue174_grid_plate`.
+
 - **Pyramid, Pipe and Octahedron: one exact SDF each (#172) — Pipe's
   rendered wall moves.** The GPU dispatch and each primitive's own `SDF()`
   disagreed; both now match brute-force ground truth.
@@ -150,6 +161,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   dispatch against each primitive's own `SDF(p)` for every dispatched type;
   Pyramid, Pipe and Octahedron still disagree and are reported as known
   mismatches until fixed.
+
 - **Basic examples: ten focused scripts, each framed by its own camera.**
   `example_glass_materials.py` is merged into materials and noise (it also
   shared one material between three objects, so the box's tint recoloured
@@ -189,6 +201,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   and `example_fractal_mixer.py` (subject cropped) and
   `example_pipe_engineering.py` (now looks along the row). Startup lines
   re-measured; cold compile unchanged.
+
 - **Examples docs match the files again.** `example_fractal_heat_exchanger.py`
   and `example_coral_heat_exchanger.py` (both removed earlier) are gone
   from Examples/README.md, wiki/Examples.md, Docs/ARCHITECTURE.md and
@@ -208,12 +221,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `Pressure` and `Gravity` on SDF regions, rasterised onto the nodes of a
   voxel grid (`VoxelGrid.from_voxelizer`) as nodal forces and fixed-DOF
   masks for the coming GPU solver (S2). Units mm, N, MPa. No solver yet.
+
 - **Nine-cylinder radial engine example (#142).**
   `Examples/Advanced/example_radial_engine.py`: crankcase, nine cylinders
   with a graded gyroid cooling jacket (or fins, or one of each half),
   copper pipework snaking from every head to a manifold ring, prop shaft,
   base plate. Five `direct_sdf` parts, each folded into one 40-degree
   sector, so it starts in 7.5 s cold and 1 s warm.
+
 - **One rocket engine example (#150).** `advanced_rocket_engine.py` is now
   the whole engine: an injector head (oxidiser dome, fuel plenum, 19
   coaxial elements, `Thread` AN fuel/oxidiser inlets and an NPT port)

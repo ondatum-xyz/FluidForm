@@ -50,7 +50,8 @@ def _sampling_grid(scene, resolution):
 
     With grid edits pending the bounds are the baked grid's instead: an
     edit can move the surface past the objects' boxes (offset, shell), and
-    the grid is the only place it exists.
+    the grid is the only place it exists. The grid may extend past the
+    build volume (below the plate, #174), so it isn't clipped to it.
     """
     lo = hi = None
     scene._build_bvh()  # no-op if the BVH is already current
@@ -71,7 +72,10 @@ def _sampling_grid(scene, resolution):
         root = scene.bvh_nodes[int(scene.root_idx[None])]
         lo = np.array([float(root.min.x), float(root.min.y), float(root.min.z)])
         hi = np.array([float(root.max.x), float(root.max.y), float(root.max.z)])
-    if scene.build_volume:
+    # Not with grid edits: the grid is already bounded (build volume plus
+    # the room an edit needed, issue #174), and a part on the plate that
+    # was shelled or offset has wall below the plate.
+    if scene.build_volume and not scene.has_grid_edits:
         c = scene.build_volume.center_val.to_numpy()
         b = scene.build_volume.bounds_val.to_numpy()
         lo = c - b if lo is None else np.maximum(lo, c - b)
