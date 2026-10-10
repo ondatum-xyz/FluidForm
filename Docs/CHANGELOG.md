@@ -16,6 +16,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   it. New suite `issue171_rounded_cylinder`; the `rounded_cylinder` golden
   was regenerated.
 
+- **FluidForm declares its version on start-up.** The first `Scene` in a
+  process, headless or windowed, prints
+  `[FluidForm] FluidForm <version> · Taichi <version> · <backend>` to the
+  console (under the ASCII banner when windowed), and the loading card
+  shows `v<version>` beside the wordmark. The line comes from
+  `fluidform.SceneRenderer.version_banner()`, which reads
+  `fluidform.__version__`.
+
 - **Spline construction ~90x faster (#178).** `Spline.__init__` built its
   Catmull-Rom spine, tangents, parallel-transport frames and BVH with
   Python-scope `ti.Vector` maths and wrote its fields one element at a
