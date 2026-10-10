@@ -176,7 +176,7 @@ STRUT_SWEEP_DEG = 55.0       # the trailing edge, from horizontal: it rises from
 INLET_DEG = 55.0             # the fuel inlet's conduit, from horizontal: in from the fitting, up and across the nozzle
 INLET_R = 1.6                # its radius
 INLET_THETA = 228.0          # its azimuth (°): between two struts and two crossover tubes
-TAP_THETA = 138.0            # the second threaded fitting, a pressure tap into layer B's foot, at this azimuth
+TAP_THETA = 139.0            # the second threaded fitting, a pressure tap into layer B's foot, at this azimuth
 PYLON_SKIN = 0.8             # wall round the conduit across the nozzle
 R_FLANGE = 56.0              # the mounting flange's outer radius
 FLANGE_R_IN = 43.0           # ... and where it starts (inside the casing wall)
@@ -215,13 +215,27 @@ SELF_SUPPORTING_DEG = 45.0   # printer's overhang limit, from horizontal
 OVERHANG_MARGIN_DEG = 5.0
 
 # ── Materials ────────────────────────────────────────────────────────────────
-HYDROGEN_GLASS = dict(color=(0.10, 0.70, 0.95), ior=1.33)
-AIR_GLASS = dict(color=(0.85, 0.92, 1.00), ior=1.0, alpha=0.05)
-COPPER = dict(color=(0.86, 0.45, 0.28), roughness=0.3)   # GRCop-42-like copper alloy
+HYDROGEN_GLASS = dict(color=(0.04, 0.50, 1.00), ior=1.33, alpha=0.45)           # saturated blue: cold fuel
+AIR_GLASS = dict(color=(0.85, 0.92, 1.00), ior=1.0, alpha=0.05)               # the airflow without a temperature
+STEEL = dict(color=(0.60, 0.63, 0.68), roughness=0.38)                         # the printed engine: cool grey metal, so the
+                                                                               # blue fuel and the hot air stand out of it
+JACKET_COOL, JACKET_BL = 0.35, 4.0       # the wall jackets pre-cool the air at the walls: by this share of the core's drop, within this depth (mm)
+AIR_ALPHA, AIR_GLOW = 0.30, 0.0          # the airflow's glass: how opaque, and how much it glows with its temperature colour
+T_COMBUSTION = 2400.0        # K, the air after injection (schematic: dissociation caps it far below the adiabatic value)
+# Colour of the airflow against its temperature (K), a flame ramp: dull red, orange, yellow, white-yellow.
+FLAME = ((1300.0, (0.55, 0.05, 0.04)), (1500.0, (0.90, 0.20, 0.05)), (1650.0, (1.00, 0.50, 0.10)),
+         (1900.0, (1.00, 0.75, 0.20)), (2400.0, (1.00, 0.95, 0.70)))
 
 
-def _glass(color, ior, alpha=0.3) -> Material:
-    return Material(color=ti.Vector(list(color)), alpha=alpha, metallic=0.0, roughness=0.0, ior=ior)
+def _glass(color, ior, alpha=0.3, glow=0.0) -> Material:
+    return Material(color=ti.Vector(list(color)), alpha=alpha, metallic=0.0, roughness=0.0, ior=ior, emissivity=glow,
+                    radiance=ti.Vector(list(color)))
+
+
+def flame_color(temp: float) -> tuple:
+    """The airflow's colour at `temp` kelvin."""
+    ts = [t for t, _ in FLAME]
+    return tuple(float(np.interp(temp, ts, [c[i] for _, c in FLAME])) for i in range(3))
 
 
 # ── Conical shock (Taylor-Maccoll) ───────────────────────────────────────────
@@ -547,13 +561,14 @@ def design(mach: float = MACH, r_lip: float = R_LIP, cone_deg: float = CONE_DEG,
     u_p0, u_p1 = 7.5, u_stub
     pylon = [(u_p0, y_c(u_p0) - hv), (u_p1, y_c(u_p1) - hv), (u_p1, y_c(u_p1) + hv), (u_p0, y_c(u_p0) + hv)]
     y_t = y_foot + 6.0                                # the tap's conduit rises INLET_DEG until it is in layer B
+    tap_b = _offset(outer, b0 + 1.0)                  # the tap ends in layer B's inner part: its boss's dome stays inside the casing
     for _ in range(80):
-        y_t = y_foot + (u_stub - _interp_r(mid_b, y_t)) * ti_
+        y_t = y_foot + (u_stub - _interp_r(tap_b, y_t)) * ti_
     inlet = InletSpec(theta=math.radians(INLET_THETA), stub=(float(u_stub), y_foot, STUB_TOP),
                       conduit=[(float(u_stub), y_foot), (0.0, float(y_axis))], r_c=INLET_R,
                       pylon=[(float(a), float(b)) for a, b in pylon], half_t=INLET_R + PYLON_SKIN,
                       tap_theta=math.radians(TAP_THETA),
-                      tap=[(float(u_stub), y_foot), (float(_interp_r(mid_b, y_t)), float(y_t))])
+                      tap=[(float(u_stub), y_foot), (float(_interp_r(tap_b, y_t)), float(y_t))])
     # Star: arms leave the bore's top and land in the spike layer.
     hub = (0.0, y_arm + e_arm[0] * sv)
     arm = [hub, e_arm]
@@ -963,9 +978,10 @@ class Meridian:
     hydrogen (bore and both headers), each header's diamond alone, the wall
     jackets' cavities and the zones of them the gyroid sheet runs in; `sec` holds, over (u, y), a sector's mid-plane,
     the distance to the discrete channels' centrelines (star arms and
-    crossovers); `sec4` holds, over (u, y), the mid-planes of a strut and of
-    the inlet's pylon: the strut's outline (signed distance), its feed's
-    centreline distance and the pylon's outline. A few loads replace about a hundred unrolled
+    crossovers); `sec_strut` holds, over (u, y), a strut's mid-plane (its
+    outline's signed distance and its feed's centreline distance),
+    `sec_inlet` the inlet's (its pylon's outline and the centreline distance of
+    its bore and conduit) and `sec_tap` the tap's centreline distance. A few loads replace about a hundred unrolled
     polygon edges per part, which is what kept the kernel's compile time
     down."""
 
@@ -977,7 +993,10 @@ class Meridian:
         self.ny = int(math.ceil((geo.y_tip + 2.0 - self.y0) / h)) + 1
         self.rad = ti.Vector.field(7, ti.f32, shape=(self.nx, self.ny))
         self.sec = ti.field(ti.f32, shape=(self.nx, self.ny))
-        self.sec4 = ti.Vector.field(3, ti.f32, shape=(self.nx, self.ny))
+        self.sec_strut = ti.Vector.field(2, ti.f32, shape=(self.nx, self.ny))
+        self.sec_inlet = ti.Vector.field(2, ti.f32, shape=(self.nx, self.ny))
+        self.sec_tap = ti.field(ti.f32, shape=(self.nx, self.ny))
+        self.axes = ti.Vector.field(2, ti.f32, shape=2)           # the two fittings' axes (x, z)
         # Every field is allocated before the first write: one SNode tree. (The
         # strut's tree writes its levels when it is built, so it is built
         # here, after the allocations and before the writes.)
@@ -994,9 +1013,16 @@ class Meridian:
         rad = np.stack([_np_polygon(R, Y, _mirror(geo.body)), _np_polygon(R, Y, geo.air), hydrogen, d_in, d_out, cool,
                         zone], axis=-1)
         sec = np.minimum.reduce([_np_polyline(R, Y, c) for c in geo.tubes.values()])
-        sec4 = np.stack([_np_polygon_near(R, Y, geo.strut.outline, h), _np_polyline(R, Y, geo.strut.feed),
-                         _np_polygon_near(R, Y, geo.inlet.pylon, h)], axis=-1)
-        self.sec4.from_numpy(sec4.astype(np.float32))
+        il = geo.inlet
+        stub = [(il.stub[0], il.stub[1]), (il.stub[0], STUB_TOP + 1.0)]
+        self.sec_strut.from_numpy(np.stack([_np_polygon_near(R, Y, geo.strut.outline, h),
+                                            _np_polyline(R, Y, geo.strut.feed)], axis=-1).astype(np.float32))
+        self.sec_inlet.from_numpy(np.stack([_np_polygon_near(R, Y, il.pylon, h),
+                                            np.minimum(_np_polyline(R, Y, stub), _np_polyline(R, Y, il.conduit))],
+                                           axis=-1).astype(np.float32))
+        self.sec_tap.from_numpy(np.minimum(_np_polyline(R, Y, stub), _np_polyline(R, Y, il.tap)).astype(np.float32))
+        self.axes.from_numpy(np.array([[il.stub[0] * math.cos(il.theta), il.stub[0] * math.sin(il.theta)],
+                                       [il.stub[0] * math.cos(il.tap_theta), il.stub[0] * math.sin(il.tap_theta)]], np.float32))
         self.rad.from_numpy(rad.astype(np.float32))
         self.sec.from_numpy(sec.astype(np.float32))
 
@@ -1061,13 +1087,25 @@ class ScramjetPart(GeometryObject):
         # heat flux peaks (the lip, the throat and the injector station).
         st = geo.strut
         self.st = (st.r_m, st.y_root, st.half_t, st.r_feed)
+        # Boxes the expensive features sit in. Outside them a feature is replaced by its distance to
+        # the box (a lower bound), so the code is skipped, not the geometry.
+        self.g_strut = (st.y_tip - 2.0, max(y for _, y in st.outline) + 1.0, max(u for u, _ in st.outline) + 1.0)
+        self.g_inlet = max(geo.inlet.conduit[1][1] + 8.0, STUB_TOP + 6.0)
+        self.g_ext = (FLANGE_R_IN - 3.0, STUB_TOP + 3.0)
+        self.g_chan = (geo.stations["arm"][1] - 4.0, geo.stations["hub"][1] + 3.0, -1.0, geo.stations["x1"][1] + 3.0)
         il = geo.inlet
-        self.inl = (math.cos(il.theta), math.sin(il.theta), il.stub[0], il.stub[1], il.conduit[1][1], il.r_c, il.half_t)
-        self.tap = (math.cos(il.tap_theta), math.sin(il.tap_theta), il.stub[0], il.stub[1], il.tap[1][0], il.tap[1][1])
+        self.inl = (math.cos(il.theta), math.sin(il.theta), il.r_c, il.half_t, math.cos(il.tap_theta), math.sin(il.tap_theta), il.stub[0])
         self.k_jacket = 2.0 * math.pi / JACKET_CELL
         self.lv_thin, self.lv_thick = (lattice_level(JACKET_CELL, t) for t in JACKET_SHEET)
         self.hot = ((geo.y_lip - 3.0, 10.0), (geo.stations["throat"][1], 12.0), (geo.stations["i0"][1], 12.0))
         self.inv_lip_j = 1.0 / (1.73 * self.k_jacket + 0.1)
+        # The airflow's temperature, for its colour: hot at the inlet, cooled across the core, hot again under the struts.
+        e_ = precool_estimate(geo)
+        c_ = geo.core
+        self.temps = (e_["t_aw"], e_["t_aw"] - e_["dT_air"], T_COMBUSTION)
+        self.t_ys = (c_.y_top(c_.r_in), c_.y_bot(c_.r_out), geo.strut.y_tip + 2.0)
+        self.y_jacket = (geo.y_lip, c_.y_top(c_.r_in))      # the jackets' run: the lip to the core's top
+        self.dT_wall = JACKET_COOL * e_["dT_air"]
         if part == _AIR:
             R, y0, y1 = max(r for r, _ in geo.air), -0.5, geo.y_lip + 1.0
         elif part == _HYDROGEN:
@@ -1126,7 +1164,7 @@ class ScramjetPart(GeometryObject):
         w = 0.0
         for i in ti.static(range(len(self.hot))):
             u = (y - self.hot[i][0]) / self.hot[i][1]
-            w = ti.max(w, ti.exp(-u * u))
+            w = ti.max(w, 1.0 / (1.0 + u * u + u * u * u * u))      # a bump near 1 at the hot spot, falling as 1/u^4
         return self.lv_thin + (self.lv_thick - self.lv_thin) * w
 
     @ti.func
@@ -1144,6 +1182,30 @@ class ScramjetPart(GeometryObject):
         return ti.max(d, -sleeve)                 # not through the inlet conduit's sleeve
 
     @ti.func
+    def get_material(self, p: ti.math.vec3) -> Material:
+        """The airflow is coloured by its temperature (`FLAME`): the recovery temperature at
+        the inlet, cooled across the precooler core, then hot again under the struts, where
+        the fuel has burnt (T_COMBUSTION, schematic). The other parts have one material."""
+        mat = self.material
+        if ti.static(self.part == _AIR):
+            t_cool = _smoothstep(self.t_ys[0], self.t_ys[1], p.y)             # 0 above the core, 1 under it
+            t_burn = _smoothstep(self.t_ys[1] - 4.0, self.t_ys[2], p.y)       # 1 above the struts, 0 under them
+            kelvin = ti.math.mix(self.temps[0], self.temps[1], t_cool)
+            # The inner and outer jackets pre-condition the air: it is cooler at the walls from the lip down, before the core.
+            rad = self.meridian._at(self.meridian.rad, ti.sqrt(p.x * p.x + p.z * p.z), p.y)
+            near_wall = 1.0 - _smoothstep(0.0, JACKET_BL, -rad[1])
+            along = _smoothstep(self.y_jacket[0], self.y_jacket[1], p.y)
+            kelvin = kelvin - self.dT_wall * near_wall * along * (1.0 - t_cool)
+            kelvin = ti.math.mix(self.temps[2], kelvin, t_burn)
+            col = ti.Vector([FLAME[0][1][0], FLAME[0][1][1], FLAME[0][1][2]])
+            for i in ti.static(range(len(FLAME) - 1)):
+                f = ti.math.clamp((kelvin - FLAME[i][0]) / (FLAME[i + 1][0] - FLAME[i][0]), 0.0, 1.0)
+                col = ti.math.mix(col if i == 0 else col, ti.Vector(list(FLAME[i + 1][1])), f) if i == 0 else \
+                    ti.math.mix(col, ti.Vector(list(FLAME[i + 1][1])), f)
+            mat = Material(color=col, alpha=AIR_ALPHA, metallic=0.0, roughness=0.0, ior=1.0, emissivity=AIR_GLOW, radiance=col)
+        return mat
+
+    @ti.func
     def _capsule(self, p: ti.math.vec3, a: ti.math.vec3, b: ti.math.vec3, r: ti.f32) -> ti.f32:
         """Signed distance to a capsule: the segment a-b, thickened by r."""
         pa, ba = p - a, b - a
@@ -1152,26 +1214,37 @@ class ScramjetPart(GeometryObject):
 
     @ti.func
     def _inlet(self, q: ti.math.vec3):
-        """(hydrogen, sleeve, pylon) at q: the two fittings' bores and conduits, the
-        sleeve round the inlet's conduit that keeps the jackets' coolant out of it,
-        and the pylon's plate (the pylon stands in the nozzle's air)."""
-        c, s_ = self.inl[0], self.inl[1]
-        a = ti.Vector([self.inl[2] * c, self.inl[3], self.inl[2] * s_])
-        top = ti.Vector([self.inl[2] * c, STUB_TOP + 1.0, self.inl[2] * s_])
-        b = ti.Vector([0.0, self.inl[4], 0.0])
-        h2 = ti.min(self._capsule(q, a, top, self.inl[5]), self._capsule(q, a, b, self.inl[5]))
-        sleeve = self._capsule(q, a, b, self.inl[5] + PYLON_SKIN)
-        c2, s2 = self.tap[0], self.tap[1]
-        a2 = ti.Vector([self.tap[2] * c2, self.tap[3], self.tap[2] * s2])
-        top2 = ti.Vector([self.tap[2] * c2, STUB_TOP + 1.0, self.tap[2] * s2])
-        b2 = ti.Vector([self.tap[4] * c2, self.tap[5], self.tap[4] * s2])
-        h2 = ti.min(h2, ti.min(self._capsule(q, a2, top2, self.inl[5]), self._capsule(q, a2, b2, self.inl[5])))
-        u = q.x * c + q.z * s_
-        v = -q.x * s_ + q.z * c
-        sp = self.meridian._at(self.meridian.sec4, u, q.y)[2]
-        e = ti.Vector([sp, ti.abs(v) - self.inl[6]])
-        pylon = ti.min(ti.max(e.x, e.y), 0.0) + ti.Vector([ti.max(e.x, 0.0), ti.max(e.y, 0.0)]).norm()
-        return ti.Vector([h2, sleeve, pylon])
+        """(hydrogen, sleeve, pylon, pipe) at q: the two fittings' bores and conduits, the
+        sleeve round the inlet's conduit that keeps the jackets' coolant out of it, the
+        pylon's plate (the pylon stands in the nozzle's air) and the boss round the
+        conduits outside the casing. Distances to the conduits' centrelines are baked
+        (`sec4`); only the sideways distance is worked out here."""
+        gate = q.y - self.g_inlet
+        h2 = gate
+        sleeve = gate
+        pylon = gate
+        pipe = gate
+        if gate < CORE_GUARD:
+            c, s_ = self.inl[0], self.inl[1]
+            u = q.x * c + q.z * s_
+            v = -q.x * s_ + q.z * c
+            s4 = self.meridian._at(self.meridian.sec_inlet, u, q.y)
+            e = ti.Vector([s4[0], ti.abs(v) - self.inl[3]])
+            pylon = ti.min(ti.max(e.x, e.y), 0.0) + ti.Vector([ti.max(e.x, 0.0), ti.max(e.y, 0.0)]).norm()
+            if ti.static(self.part != _AIR):                   # the air needs only the pylon's plate
+                d1 = ti.sqrt(s4[1] * s4[1] + v * v)
+                c2, s2 = self.inl[4], self.inl[5]
+                u2 = q.x * c2 + q.z * s2
+                v2 = -q.x * s2 + q.z * c2
+                t2 = self.meridian._at(self.meridian.sec_tap, u2, q.y)
+                d2 = ti.sqrt(t2 * t2 + v2 * v2)
+                # Above the stubs' bore ends the bores run straight up: open at the top, with no roof.
+                ext = ti.max(ti.min(ti.sqrt((u - self.inl[6]) ** 2 + v * v), ti.sqrt((u2 - self.inl[6]) ** 2 + v2 * v2)) - self.inl[2],
+                             ti.max(q.y - (STUB_TOP + 4.0), (STUB_TOP - 1.0) - q.y))
+                h2 = ti.min(ti.min(d1, d2) - self.inl[2], ext)
+                sleeve = d1 - (self.inl[2] + PYLON_SKIN)
+                pipe = ti.min(d1, d2) - (self.inl[2] + PYLON_SKIN)
+        return ti.Vector([h2, sleeve, pylon, pipe])
 
     @ti.func
     def _fitting(self, q: ti.math.vec3, ax: ti.f32, az: ti.f32) -> ti.f32:
@@ -1196,11 +1269,11 @@ class ScramjetPart(GeometryObject):
         return ti.min(stub, collar)
 
     @ti.func
-    def _external(self, q: ti.math.vec3, r: ti.f32):
+    def _external(self, q: ti.math.vec3, r: ti.f32, pipe: ti.f32):
         """(solid, holes) of what stands outside the engine's body: the mounting flange
         on the bed round the nozzle exit, its bolt bosses, the two threaded fittings
-        (the fuel inlet and a pressure tap) with the boss round each one's conduit, and
-        the holes through the bosses."""
+        (the fuel inlet and a pressure tap) with the boss round each one's conduit
+        (`pipe`, from `_inlet`), and the holes through the bosses."""
         fl = ti.max(ti.max(r - R_FLANGE, FLANGE_R_IN - r), ti.max(q.y - FLANGE_T, -q.y))
         w = 2.0 * math.pi / N_BOLTS
         th = ti.atan2(q.z, q.x)
@@ -1208,78 +1281,93 @@ class ScramjetPart(GeometryObject):
         rho = ti.Vector([r * ti.cos(ph) - R_BOLT, r * ti.sin(ph)]).norm()
         boss = ti.max(rho - R_BOSS, ti.max(q.y - BOSS_H, -q.y))
         hole = ti.max(rho - R_HOLE, ti.abs(q.y - 0.5 * BOSS_H) - 0.5 * BOSS_H - 1.0)
-        fit = ti.min(self._fitting(q, self.inl[2] * self.inl[0], self.inl[2] * self.inl[1]),
-                     self._fitting(q, self.tap[2] * self.tap[0], self.tap[2] * self.tap[1]))
-        # Each conduit's own wall, as a boss from the fitting's foot to the casing: without it the
-        # conduit would open to the outside where it meets the casing above the flange.
-        c, s_ = self.inl[0], self.inl[1]
-        a = ti.Vector([self.inl[2] * c, self.inl[3], self.inl[2] * s_])
-        b = ti.Vector([0.0, self.inl[4], 0.0])
-        c2, s2 = self.tap[0], self.tap[1]
-        a2 = ti.Vector([self.tap[2] * c2, self.tap[3], self.tap[2] * s2])
-        b2 = ti.Vector([self.tap[4] * c2, self.tap[5], self.tap[4] * s2])
-        pipe = ti.max(ti.min(self._capsule(q, a, b, self.inl[5] + PYLON_SKIN),
-                             self._capsule(q, a2, a2 + 0.55 * (b2 - a2), self.inl[5] + PYLON_SKIN)), -q.y)    # the tap's: short of its end, so its dome stays inside the casing
-        return ti.min(ti.min(ti.min(fl, boss), fit), pipe), hole
+        fit = 1e3
+        for i in range(2):                                        # one body, run for each fitting
+            ax = self.meridian.axes[i]
+            fit = ti.min(fit, self._fitting(q, ax.x, ax.y))
+        return ti.min(ti.min(ti.min(fl, boss), fit), ti.max(pipe, -q.y)), hole
 
     @ti.func
     def _strut(self, q: ti.math.vec3, r: ti.f32):
         """(solid, hydrogen) at q: the signed distance to the nearest injector
         strut's plate (< 0 inside) and to its hydrogen: the feed channel and
         the fractal tree."""
-        quarter = 0.5 * math.pi
-        th = ti.atan2(q.z, q.x)
-        dth = th - quarter * ti.round(th / quarter)
-        u, v = r * ti.cos(dth), r * ti.sin(dth)
-        s4 = self.meridian._at(self.meridian.sec4, u, q.y)
-        e = ti.Vector([s4[0], ti.abs(v) - self.st[2]])
-        solid = ti.min(ti.max(e.x, e.y), 0.0) + ti.Vector([ti.max(e.x, 0.0), ti.max(e.y, 0.0)]).norm()
-        h2 = solid + 1.0
-        if solid < CORE_GUARD:
-            f = self.meridian.fractal.channel(ti.Vector([self.st[1] - q.y, u - self.st[0], v]))
-            feed = ti.sqrt(s4[1] * s4[1] + v * v) - self.st[3]
-            h2 = ti.min(f, feed)
+        gate = ti.max(ti.max(self.g_strut[0] - q.y, q.y - self.g_strut[1]), r - self.g_strut[2])
+        solid = gate
+        h2 = gate
+        if gate < CORE_GUARD:
+            # The struts are on the axes: fold onto the nearer one with no trig (u along it, v across).
+            u, v = ti.abs(q.x), q.z
+            if ti.abs(q.z) > ti.abs(q.x):
+                u, v = ti.abs(q.z), q.x
+            s4 = self.meridian._at(self.meridian.sec_strut, u, q.y)
+            e = ti.Vector([s4[0], ti.abs(v) - self.st[2]])
+            solid = ti.min(ti.max(e.x, e.y), 0.0) + ti.Vector([ti.max(e.x, 0.0), ti.max(e.y, 0.0)]).norm()
+            h2 = solid + 1.0
+            if ti.static(self.part != _AIR) and solid < CORE_GUARD:
+                f = self.meridian.fractal.channel(ti.Vector([self.st[1] - q.y, u - self.st[0], v]))
+                feed = ti.sqrt(s4[1] * s4[1] + v * v) - self.st[3]
+                h2 = ti.min(f, feed)
         return ti.Vector([solid, h2])
 
     @ti.func
     def _fields(self, q: ti.math.vec3):
         """(body, air, hydrogen) at q: signed distances (<0 inside) to the
         body, to the air, and to all the hydrogen but what the air displaces:
-        the channels, headers, bore, the core's lattice and the wall jackets."""
+        the channels, headers, bore, the core's lattice and the wall jackets.
+        Each feature runs only near where it is (a box, outside which it
+        returns its distance to the box), and the airflow zones read only
+        the features their heights reach."""
         r = ti.sqrt(q.x * q.x + q.z * q.z)
-        # The channels' sector: fold the angle onto the nearest one's mid-plane.
-        th = ti.atan2(q.z, q.x)
-        dth = th - self.sector * ti.round(th / self.sector)
-        u, v = r * ti.cos(dth), r * ti.sin(dth)
         rad = self.meridian._at(self.meridian.rad, r, q.y)
-        sec = self.meridian._at(self.meridian.sec, u, q.y)
-        c = self._core_field(q, r, rad)
-        kv = c.z
-        la = 1e3                                  # outside the core: no lattice, all air
-        lh = -1e3
-        if kv < CORE_GUARD and rad[1] < CORE_GUARD:
-            la = (c.x + c.w) * self.inv_lip
-            lh = (c.y - c.x) * self.inv_lip
-            # No lattice within HEADER_WALL of a header's diamond: the wall
-            # round its pocket in the duct, whose roof and floor then keep the
-            # diamond's own slope (a hydrogen channel merging with the pocket
-            # up there would make a wide void with a flat, unsupported roof).
-            # The hydrogen lattice is let meet the pocket in a band at its
-            # widest, which is how the hydrogen gets in.
-            near = ti.min(rad[3], rad[4])
-            la = ti.max(la, HEADER_WALL - near)
-            dy = ti.min(ti.abs(q.y - self.hdr_y[0]), ti.abs(q.y - self.hdr_y[1]))
-            lh = ti.max(lh, ti.min(HEADER_WALL - near, dy - HEADER_MOUTH))
-        # Air: the duct, less the lattice's walls and hydrogen inside the core.
-        air = ti.max(rad[1], ti.min(-kv, la))
-        h2_core = ti.max(ti.max(rad[1], kv), lh)
-        chan = ti.min(ti.sqrt(sec * sec + v * v) - self.ch_r, rad[2])
+        air = rad[1]
+        h2_core = 1e3
+        if True:
+            c = self._core_field(q, r, rad)
+            kv = c.z
+            la = 1e3                                  # outside the core: no lattice, all air
+            lh = -1e3
+            if kv < CORE_GUARD and rad[1] < CORE_GUARD:
+                la = (c.x + c.w) * self.inv_lip
+                lh = (c.y - c.x) * self.inv_lip
+                # No lattice within HEADER_WALL of a header's diamond: the wall
+                # round its pocket in the duct, whose roof and floor then keep the
+                # diamond's own slope (a hydrogen channel merging with the pocket
+                # up there would make a wide void with a flat, unsupported roof).
+                # The hydrogen lattice is let meet the pocket in a band at its
+                # widest, which is how the hydrogen gets in.
+                near = ti.min(rad[3], rad[4])
+                la = ti.max(la, HEADER_WALL - near)
+                dy = ti.min(ti.abs(q.y - self.hdr_y[0]), ti.abs(q.y - self.hdr_y[1]))
+                lh = ti.max(lh, ti.min(HEADER_WALL - near, dy - HEADER_MOUTH))
+            # Air: the duct, less the lattice's walls and hydrogen inside the core.
+            air = ti.max(rad[1], ti.min(-kv, la))
+            h2_core = ti.max(ti.max(rad[1], kv), lh)
         sh = self._strut(q, r)
         il = self._inlet(q)
         air = ti.max(air, -ti.min(sh[0], il[2]))  # the struts and the pylon stand in the air
-        ext, hole = self._external(q, r)
-        body = ti.max(ti.min(rad[0], ext), -hole)
-        return body, air, ti.min(ti.min(ti.min(chan, h2_core), self._jacket(q, rad, il[1])), ti.min(sh[1], il[0]))
+        body = rad[0]
+        h2 = 1e3
+        if ti.static(self.part != _AIR):          # the airflow is only the air: nothing below is read for it
+            chan = rad[2]
+            g_ch = ti.min(ti.max(self.g_chan[0] - q.y, q.y - self.g_chan[1]), ti.max(self.g_chan[2] - q.y, q.y - self.g_chan[3]))
+            if g_ch < CORE_GUARD:
+                # The channels' sector: fold the angle onto the nearest one's mid-plane.
+                th = ti.atan2(q.z, q.x)
+                dth = th - self.sector * ti.round(th / self.sector)
+                u, v = r * ti.cos(dth), r * ti.sin(dth)
+                sec = self.meridian._at(self.meridian.sec, u, q.y)
+                chan = ti.min(chan, ti.sqrt(sec * sec + v * v) - self.ch_r)
+            else:
+                chan = ti.min(chan, g_ch)
+            g_ext = ti.max(self.g_ext[0] - r, q.y - self.g_ext[1])
+            ext = g_ext
+            hole = 1e3
+            if g_ext < CORE_GUARD:
+                ext, hole = self._external(q, r, il[3])
+            body = ti.max(ti.min(rad[0], ext), -hole)
+            h2 = ti.min(ti.min(ti.min(chan, h2_core), self._jacket(q, rad, il[1])), ti.min(sh[1], il[0]))
+        return body, air, h2
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
@@ -1374,19 +1462,20 @@ def build_scramjet_objects(cut="quarter", show_air: bool = True, seal: bool = Tr
     """Hydrogen, structure and (optionally) the airflow. ``cut`` is the
     section: "quarter" (x > 0, z > 0 removed), "half" (z > 0 removed) or
     None (as printed). ``seal`` plugs the lattice's closed cells (a scan of
-    the core, about a second). Other keyword arguments go to `design()`."""
+    the core, about a second). The airflow is coloured by its temperature
+    (`ScramjetPart.get_material`). Other keyword arguments go to `design()`."""
     geo = design(**params)
     mer = Meridian(geo)
     h2 = ScramjetPart(_HYDROGEN, geo, mer, cut, name="Hydrogen",
-                      info={"role": "Bore, star, 12 spike channels, the lattice core's other side, cowl hairpins, injectors"})
+                      info={"role": "Bore, star, jackets, the lattice core's other side, cowl hairpin, struts' trees, inlet"})
     struct = ScramjetPart(_STRUCTURE, geo, mer, cut, name="Structure", info={"role": "Printed engine, one piece"})
-    air = ScramjetPart(_AIR, geo, mer, cut, name="Airflow", info={"role": "Lip to nozzle exit"})
+    air = ScramjetPart(_AIR, geo, mer, cut, name="Airflow", info={"role": "Lip to nozzle exit, coloured by temperature (schematic)"})
     if seal:
         _seal_closed_cells(struct)
     h2.material = _glass(**HYDROGEN_GLASS)
     air.material = _glass(**AIR_GLASS)
-    struct.material = Material(color=ti.Vector(list(COPPER["color"])), alpha=1.0, metallic=1.0,
-                               roughness=COPPER["roughness"], ior=1.45)
+    struct.material = Material(color=ti.Vector(list(STEEL["color"])), alpha=1.0, metallic=1.0,
+                               roughness=STEEL["roughness"], ior=1.45)
     h2.printed = air.printed = False
     return [h2, struct] + ([air] if show_air else []), geo
 
@@ -1428,25 +1517,35 @@ def print_design(geo: ScramjetDesign) -> None:
 
 
 def build_scramjet_scene(*, res=(1280, 720), show_controls=False, headless=False, theme="Classic",
-                         show_air=False, cut="quarter", **params) -> Scene:
-    # The airflow is near-clear glass; the default Direct render draws glass
-    # almost opaque, so a visible airflow hides the lattice. Off unless asked.
+                         show_air=False, cut="quarter", overview=False, **params) -> Scene:
+    # The airflow is glass with a glow; the default Direct render draws glass
+    # almost opaque, so a visible airflow hides the lattice. Off unless asked
+    # (`--air`), and best seen in Ray Trace (`--rt`).
     objects, geo = build_scramjet_objects(cut=cut, show_air=show_air, **params)
     print_design(geo)
-    R = max(r for r, _ in geo.casing)
+    R = max(R_FLANGE, max(r for r, _ in geo.casing))
     build_volume = BuildVolume(center=[0.0, 0.5 * geo.y_tip, 0.0], size=[2 * R + 20.0, geo.y_tip + 10.0, 2 * R + 20.0],
                                shape="box", self_supporting_angle_deg=90.0 - SELF_SUPPORTING_DEG)
-    return Scene(name="Axisymmetric Scramjet", res=res, camera=cutaway_camera(geo), build_volume=build_volume,
+    return Scene(name="Axisymmetric Scramjet", res=res, camera=cutaway_camera(geo, overview), build_volume=build_volume,
                  theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False, headless=headless)
 
 
-def cutaway_camera(geo: ScramjetDesign) -> Camera:
-    """Into the cut quadrant, a little off the diagonal and from above the
-    lip: both section faces, each through a channel's mid-plane, with the
-    lattice core and the spike and cowl channels either side."""
-    H = geo.y_tip
-    return Camera(pos=(1.05 * H, 0.92 * H, 0.66 * H), target=(0.0, 0.52 * H, 0.0))
+def cutaway_camera(geo: ScramjetDesign, overview: bool = False) -> Camera:
+    """Into the cut quadrant, a little off the diagonal and from above the lip. By
+    default close in on the precooler core and the injector struts (the heart of
+    the engine, where both section faces cut through channels, the lattice and
+    two struts); `overview` frames the whole engine."""
+    if overview:
+        H = geo.y_tip
+        return Camera(pos=(1.05 * H, 0.92 * H, 0.66 * H), target=(0.0, 0.52 * H, 0.0))
+    y_c = 0.5 * (geo.core.y_top(geo.core.r_in) + geo.strut.y_tip)
+    d = 142.0
+    return Camera(pos=(0.62 * d, y_c + 0.42 * d, 0.64 * d), target=(0.0, y_c, 0.0))
 
 
 if __name__ == "__main__":
-    build_scramjet_scene(show_controls=True, show_air="--air" in sys.argv).start()
+    scene = build_scramjet_scene(show_controls=True, show_air="--air" in sys.argv or "--rt" in sys.argv,
+                                 overview="--overview" in sys.argv)
+    if "--rt" in sys.argv:
+        scene.set_render_tier(1)
+    scene.start()

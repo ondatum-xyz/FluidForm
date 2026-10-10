@@ -450,7 +450,7 @@ def test_s5_skins():
     X, Z = np.meshgrid(VOX_LO[0] + (np.arange(nx) + 0.5) * VOX_H, VOX_LO[2] + (np.arange(nz) + 0.5) * VOX_H, indexing="ij")
     for th in (GEO.inlet.theta, GEO.inlet.tap_theta):                    # the two fittings' bores
         sx, sz = GEO.inlet.stub[0] * math.cos(th), GEO.inlet.stub[0] * math.sin(th)
-        near |= (np.hypot(X - sx, Z - sz) < sj.STUB_R + 1.0)[:, None, :] & (yy < sj.STUB_TOP + 2.0)[None, :, None]
+        near |= (np.hypot(X - sx, Z - sz) < sj.STUB_R + 1.0)[:, None, :] & (yy < sj.STUB_TOP + 5.0)[None, :, None]
         near |= _cylinder(-1.0, 14.0, GEO.inlet.stub[0] - 12.0, GEO.inlet.stub[0] + 4.0) & \
             (np.hypot(X - GEO.inlet.stub[0] * math.cos(th), Z - GEO.inlet.stub[0] * math.sin(th)) < 14.0)[:, None, :]
     jac = h2 & ~near
