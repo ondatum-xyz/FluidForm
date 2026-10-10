@@ -191,6 +191,12 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "issue171_rounded_cylinder",
+        "file":    "test_issue171_rounded_cylinder.py",
+        "desc":    "Issue #171 regression: RoundedCylinder is `radius` wide and `height` tall — SDF probes (side, top, rounded corner, centre) on the primitive and the GPU dispatch, tight aabb_hint",
+        "timeout": 180,
+    },
+    {
         "name":    "lattice_invert_gpu",
         "file":    "test_lattice_invert_gpu.py",
         "desc":    "Lattice.invert reaches the GPU: inverted/non-inverted sheet TPMS are disjoint via the scene path, main and CSG aux slots",

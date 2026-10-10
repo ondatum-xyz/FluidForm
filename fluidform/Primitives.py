@@ -2115,15 +2115,20 @@ class Octahedron(Primitives):
 
 @ti.data_oriented
 class RoundedCylinder(Primitives):
-    """Cylinder with rounded top/bottom edges (IQ sdRoundedCylinder).
+    """Cylinder with rounded top/bottom edges.
 
     Parameters
     ----------
     center      : ti.Vector([x, y, z])
-    radius      : float  — cylinder radius
-    rounding    : float  — edge rounding radius (< radius)
-    height      : float  — total height
+    radius      : float  — cylinder radius (outer, including the rounding)
+    rounding    : float  — edge rounding radius (<= radius and <= height/2)
+    height      : float  — total height (including the rounding)
     orientation : quaternion (xyzw)
+
+    Issue #171: this used IQ's sdRoundedCylinder verbatim, whose outer
+    radius is ``2*ra`` and whose height grows by ``2*rb`` -- a part came out
+    twice as wide and ``2*rounding`` taller than documented. The rounding is
+    now inset so ``radius`` and ``height`` are the outer dimensions.
     """
     def __init__(self, center, radius, rounding, height,
                  orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
@@ -2140,19 +2145,15 @@ class RoundedCylinder(Primitives):
         ra = self.radius
         rb = self.rounding
         h  = self.height * 0.5
-        d  = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm() - 2.0 * ra + rb,
-                        ti.abs(p_local.y) - h])
+        d  = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm() - ra + rb,
+                        ti.abs(p_local.y) - h + rb])
         return (ti.min(ti.max(d.x, d.y), 0.0)
                 + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
                 - rb)
 
     def aabb_hint(self):
-        # The SDF's zero-crossing on the flat side wall is at radial
-        # distance 2*radius (not `radius` — see derivation in issue #66),
-        # verified by setting the d.x>0/d.y<0 branch of the formula above
-        # to zero: length(xz) - 2*radius + rounding - rounding == 0.
-        rr = 2.0 * float(self.radius)
-        hh = float(self.height) * 0.5 + float(self.rounding)
+        rr = float(self.radius)
+        hh = float(self.height) * 0.5
         return ((-rr, -hh, -rr), (rr, hh, rr))
 
 
