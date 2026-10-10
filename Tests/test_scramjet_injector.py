@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-test_scramjet_injector.py — PlanarFractal and the scramjet injector example
-===========================================================================
+test_scramjet_injector.py — PlanarFractal and the axisymmetric scramjet example
+===============================================================================
 PlanarFractal (fluidform/FractalManifold.py)
 
 P1  With blending off, the folded SDF equals a brute-force union of every
@@ -12,29 +12,46 @@ P3  Blended, it only ever gets smaller than the sharp union (a fillet adds
     material) and by less than the blend allows, and stays 1-Lipschitz
 P4  Too dense a tree (channels would collide) is refused
 
-Example (Examples/Advanced/example_scramjet_injector.py), built uncut:
+Example (Examples/Advanced/example_scramjet_injector.py), built uncut, the
+way it prints. S1, S2b, S6, S11 and S12 share one voxel grid of the whole
+engine at 0.3 mm:
 
-S1  Airflow, hydrogen coolant, hydrogen injector and structure never
-    overlap
-S2  Hydrogen is connected end to end, for every one of the 16 channels of
-    each panel: from the coolant port, through the distributor, the tube,
-    the collector and its trunk, down the pylon feed into the bar, along
-    the bar's tree to its orifice
-S3  The coolant ports are open bores through their collars
-S4  Each of the bar's 16 orifices is open to the airflow: hydrogen just
-    upstream of the base, airflow just downstream
-S5  Each panel has 16 separate channels in a cross-section through the
-    tube bank, and the two fluids are sealed from each other
-S6  The airflow is one piece from inlet to nozzle, and the bar blocks only
-    part of the duct
-S7  The cooling estimate scales as it should (flow with equivalence ratio,
-    margin against the heat flux, 1/16 per orifice)
+S1  Airflow, hydrogen and structure never overlap (voxel centres and
+    random samples)
+S2  Hydrogen runs end to end along each of the 12 identical paths: up the
+    axial bore from the port on the bed, out along the star, down the
+    spike, through the precooler vane, up the cowl's inner layer, over the
+    hairpin, down its outer layer, to the orifice. Walked along every
+    centreline. S2b: and in the voxel grid the port's component (6-
+    connected) reaches all 12 orifices
+S3  The supply port opens on the bed face, in a solid plug
+S4  Each of the 12 orifices opens into the combustor: hydrogen just inside
+    the wall, air just outside, and no wall across the bore
+S5  Every channel has at least a 0.5 mm skin to the air and to the outside,
+    except at its own orifice and the supply port
+S6  The airflow is one piece from the capture lip to the nozzle exit, and
+    the precooler vanes block part of the duct, not all of it
+S7  The estimate scales as it should (flow with equivalence ratio, the heat
+    balance closes, the air's drop is fuel-limited) and Mach 6 at 25 km is
+    ~1770 m/s over the capture area
 S8  Every part's SDF is positive outside the bounds it reports
 S9  A bad cut name is refused
+S10 By design: every channel segment and each vane's underside is at least
+    self_supporting_deg + 5° from horizontal (no horizontal bores)
+S11 The structure prints as it stands: layer by layer, every solid voxel
+    lies within the self-supporting angle of solid in the layer below
+    (as H12 in test_heat_exchanger_geometry.py)
+S12 No closed cells: every pocket of space in the structure reaches the
+    outside (the lip, the nozzle exit or the bore's port), 26-connected.
+    Checks itself by planting a sealed void in the cowl wall first (as H15)
+S13 Flat on the bed: the structure stands on y = 0 (the nozzle ring and the
+    plug), with nothing below
+S14 Taylor-Maccoll: a 10° cone at Mach 6 gives the NACA 1135 shock angle
+    (14.4°), and the lip lies on the design shock
 
 Run:
-    python Tests/run_tests.py scramjet_injector
-    python Tests/test_scramjet_injector.py
+    python3 Tests/run_tests.py scramjet_injector
+    python3 Tests/test_scramjet_injector.py
 """
 
 import math
@@ -172,177 +189,191 @@ def test_p4_dense_refused():
 # The example
 # ---------------------------------------------------------------------------
 
-OBJS, GEO = sj.build_scramjet_objects(cut=None)
-COOL, INJ, STRUCT, AIR = OBJS
-LIFT = GEO.lift
+OBJS, GEO = sj.build_scramjet_objects(cut=None, show_air=True)
+H2, STRUCT, AIR = OBJS
+_H2, _STRUCT, _AIR = 0, 1, 2
+MIN_SLOPE = sj.SELF_SUPPORTING_DEG + sj.OVERHANG_MARGIN_DEG
 
 
-def _world(x, y, z):
-    return (x, y + LIFT, z)
+def _sector(uy, k):
+    """(u, y) points in vane k's mid-plane -> world points."""
+    th = 2.0 * math.pi * k / GEO.n
+    uy = np.atleast_2d(uy)
+    return np.column_stack([uy[:, 0] * math.cos(th), uy[:, 1], uy[:, 0] * math.sin(th)])
 
+
+def _densify(poly, step=0.1):
+    out = []
+    for a, b in zip(poly[:-1], poly[1:]):
+        a, b = np.asarray(a), np.asarray(b)
+        n = max(int(np.linalg.norm(b - a) / step), 2)
+        out += [a + (b - a) * i / n for i in range(n)]
+    out.append(np.asarray(poly[-1]))
+    return np.array(out)
+
+
+def _orifice_points(inside=0.5, outside=0.5):
+    """Along the injector's last segment, the points `inside` before and
+    `outside` past the combustor wall, in vane 0's plane (u, y)."""
+    a, b = np.array(GEO.channel[-2]), np.array(GEO.channel[-1])
+    ts = np.linspace(0, 1, 4001)
+    pts = a + (b - a) * ts[:, None]
+    wall = np.array([sj._interp_r(GEO.outer, y) for y in pts[:, 1]])
+    t = ts[np.argmax(pts[:, 0] < wall)]
+    L = np.linalg.norm(b - a)
+    return a + (b - a) * (t - inside / L), a + (b - a) * (t + outside / L), a + (b - a) * t
+
+
+# ── The shared voxel grid ──────────────────────────────────────────────────
+
+VOX_H = 0.3
+_R = max(r for r, _ in GEO.casing) + 1.5
+VOX_LO = np.array([-_R, -0.6 * VOX_H, -_R])                      # no layer of centres sits on the bed
+VOX_HI = np.array([_R, GEO.y_tip + 1.5, _R])
+VOX_N = np.ceil((VOX_HI - VOX_LO) / VOX_H).astype(int)
+_overlap = ti.field(ti.i32, shape=())
+
+
+@ti.kernel
+def _classify(nx: int, ny: int, nz: int, x0: float, y0: float, z0: float, h: float,
+              out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
+    # 0 outside, 1 structure, 2 hydrogen, 3 air; counts voxels deep (0.05 mm)
+    # in two parts at once.
+    for i, j, k in ti.ndrange(nx, ny, nz):
+        p = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h])
+        ds, dh, da = STRUCT.SDF(p), H2.SDF(p), AIR.SDF(p)
+        c = ti.u8(0)
+        if ds < 0.0:
+            c = ti.u8(1)
+        elif dh < 0.0:
+            c = ti.u8(2)
+        elif da < 0.0:
+            c = ti.u8(3)
+        out[i, j, k] = c
+        if ti.i32(ds < -0.05) + ti.i32(dh < -0.05) + ti.i32(da < -0.05) > 1:
+            _overlap[None] += 1
+
+
+def _voxels():
+    if "grid" not in _KERNELS:
+        g = np.zeros(VOX_N, np.uint8)
+        _overlap[None] = 0
+        _classify(int(VOX_N[0]), int(VOX_N[1]), int(VOX_N[2]), *map(float, VOX_LO), VOX_H, g)
+        _KERNELS["grid"] = (g, int(_overlap[None]))
+    return _KERNELS["grid"]
+
+
+def _idx(p):
+    return tuple(np.floor((np.asarray(p) - VOX_LO) / VOX_H).astype(int))
+
+
+# ── Tests ──────────────────────────────────────────────────────────────────
 
 def test_s1_partition():
-    h = 0.5
-    xs = np.arange(90.0, 240.0, h)
-    ys = np.arange(-GEO.lift + 4.0, GEO.lift - 4.0, h) - 0.0
-    ys = np.arange(-26.0, 26.0, h)
-    zs = np.arange(-26.0, 26.0, h)
-    X, Y, Z = np.meshgrid(xs, ys, zs, indexing="ij")
-    P = np.column_stack([X.ravel(), Y.ravel() + LIFT, Z.ravel()])
-    d = np.concatenate([_sdf(OBJS, P[i:i + 400000]) for i in range(0, len(P), 400000)])
-    # The feed pipes end in the bar tree's root: that joint is hydrogen in
-    # both parts (one fluid), so overlap of coolant and injector is allowed
-    # within two feed radii of it. Everything else must be disjoint.
-    inside = d < -1.0
-    near_root = (np.linalg.norm(P - np.array([GEO.x_feed, LIFT, 0.0]), axis=1) < 2.0 * GEO.feed_r)
-    count = inside.sum(axis=1)
-    both = inside[:, 0] & inside[:, 1] & (count == 2)
-    deep = int(((count > 1) & ~(both & near_root)).sum())
-    _assert(deep == 0, "S1 airflow, coolant, injector and structure never overlap (bar the feed/root joint)",
-            f"{deep} voxels deep in two parts")
-    return (xs, ys, zs), d
-
-
-def _path_points(tree, bits, step=0.25):
-    """Centreline of root -> leaf `bits`, as (a, b) points, a from the root."""
-    pts = [np.zeros(2)]
-    node = np.zeros(2)
-    for k in range(tree.levels):
-        sgn = 1.0 if (bits >> k) & 1 else -1.0
-        nxt = node + np.array([tree.dx[k], sgn * tree.dv[k]])
-        n = max(int(np.hypot(*(nxt - node)) / step), 2)
-        pts += [node + (nxt - node) * i / n for i in range(1, n + 1)]
-        node = nxt
-    n = max(int(tree.leaf_length / step), 2)
-    pts += [node + np.array([tree.leaf_length * i / n, 0.0]) for i in range(1, n + 1)]
-    return np.array(pts)
+    g, overlap = _voxels()
+    _assert(overlap == 0, "S1 airflow, hydrogen and structure never overlap (voxel centres, 0.3 mm)",
+            f"{overlap} voxels deep in two parts")
+    rng = np.random.default_rng(3)
+    P = np.column_stack([rng.uniform(-30, 30, 400000), rng.uniform(0, GEO.y_tip, 400000), rng.uniform(-30, 30, 400000)])
+    d = _sdf(OBJS, P)
+    deep = int(((d < -0.02).sum(axis=1) > 1).sum())
+    _assert(deep == 0, "S1 ... and at 400,000 random points", f"{deep} points in two parts")
 
 
 def test_s2_hydrogen_chain():
-    g = GEO
-    pan, bar = g.panel, g.bar_tree
+    path = _densify(GEO.channel[:-1] + [tuple(_orifice_points()[0])])
     bad = []
-    for sy in (1.0, -1.0):
-        for bits in range(16):
-            # Port end of the distributor root -> tubes -> middle.
-            dist = _path_points(pan, bits)
-            ym = np.array([sj.wall_mid(g, g.x_panel1 - a) for a in dist[:, 0]])
-            dp = np.column_stack([g.x_panel1 - dist[:, 0], sy * ym, dist[:, 1]])
-            col = _path_points(pan, bits)
-            ym = np.array([sj.wall_mid(g, g.x_panel0 + a) for a in col[:, 0]])
-            cp = np.column_stack([g.x_panel0 + col[:, 0], sy * ym, col[:, 1]])
-            # Collector root -> its trunk upstream to the pylon -> down the feed.
-            ymf = sj.wall_mid(g, g.x_feed)
-            trunk = np.array([[x, sy * ymf, 0.0] for x in np.arange(g.x_panel0, g.x_feed, -0.25)])
-            feed = np.array([[g.x_feed, sy * y, 0.0] for y in np.arange(ymf, 0.0, -0.25)])
-            # The bar's tree: root at the feed's foot, to the orifice.
-            bp = _path_points(bar, bits)
-            barp = np.column_stack([g.x_feed + bp[:, 0], np.zeros(len(bp)), bp[:, 1]])
-            # Distributor end and collector end meet in the middle: the leaf
-            # ends must overlap.
-            cool = np.vstack([dp, cp[::-1], trunk, feed])
-            d1 = _sdf([COOL], np.array([_world(*p) for p in cool]))[:, 0]
-            d2 = _sdf([INJ], np.array([_world(*p) for p in barp]))[:, 0]
-            if (d1 > 0.02).any() or (d2 > 0.02).any():
-                bad.append((sy, bits, int((d1 > 0.02).sum()), int((d2 > 0.02).sum())))
-            # The distributor tube end and the collector tube end are the same
-            # point in the middle (within the overlap).
-        if bad:
-            break
-    _assert(not bad, "S2 port -> 16 channels -> collector -> pylon feed -> bar tree -> orifice, every path, both panels",
-            str(bad[:3]))
+    for k in range(GEO.n):
+        d = _sdf([H2], _sector(path, k))[:, 0]
+        if (d > -0.05).any():
+            bad.append((k, int((d > -0.05).sum()), np.round(path[np.argmax(d)], 1).tolist()))
+    bore = np.column_stack([np.zeros(200), np.linspace(0.3, GEO.stations["hub"][1], 200), np.zeros(200)])
+    db = _sdf([H2], bore)[:, 0]
+    _assert(not bad and (db < 0).all(),
+            f"S2 port -> bore -> star -> spike -> vane -> cowl hairpin -> orifice, all {GEO.n} paths",
+            f"{bad[:3]}, bore max {db.max():+.2f}")
+    # S2b: connectivity in the voxel grid, from the port to every orifice.
+    g, _ = _voxels()
+    lab, _ = ndimage.label(g == 2)
+    port = lab[_idx((0.0, 0.4, 0.0))]
+    inner = _orifice_points(inside=0.4)[0]
+    reached = [lab[_idx(_sector(inner, k)[0])] == port for k in range(GEO.n)]
+    _assert(port > 0 and all(reached), f"S2b the port's hydrogen reaches all {GEO.n} orifices (voxels, 6-connected)",
+            f"{sum(reached)} reached")
 
 
-def test_s3_ports_open():
-    g = GEO
-    ok = True
-    detail = []
-    for sy in (1.0, -1.0):
-        yp = sj._lerp_nodes(g.outer, g.x_panel1)
-        # The coolant stops flush with the outer surface; above it, through
-        # the collar, the bore is empty (air, not structure).
-        for t in (0.3, 2.0, g.collar_len - 0.5, g.collar_len + 0.3):
-            d = _sdf([STRUCT], [_world(g.x_panel1, sy * (yp + t), 0.0)])[0]
-            ok &= bool(d[0] > 0)
-        d = _sdf([STRUCT, COOL], [_world(g.x_panel1, sy * (yp - 0.5), 0.0)])[0]
-        ok &= bool(d[0] > 0 and d[1] < 0)             # inside the skin: coolant, no structure
-        # And the collar itself is there, around the bore.
-        wall_pt = _sdf([STRUCT], [_world(g.x_panel1 + 0.5 * (g.collar_r + g.port_r), sy * (yp + 2.0), 0.0)])[0, 0]
-        ok &= bool(wall_pt < 0)
-        detail.append(f"{'top' if sy > 0 else 'bottom'}: bore structure {d[0]:+.2f}, coolant {d[1]:+.2f}, collar wall {wall_pt:+.2f}")
-    _assert(ok, "S3 both coolant ports are open bores through their collars", "; ".join(detail))
+def test_s3_port():
+    pts = [(0.0, 0.05, 0.0), (0.0, 0.05, 0.9 * sj.BORE_R)]
+    d = _sdf([H2, STRUCT], pts)
+    plug = _sdf([STRUCT], [(0.5 * (sj.BORE_R + sj.R_CB), 0.05, 0.0)])[0, 0]
+    _assert((d[:, 0] < 0).all() and (d[:, 1] > 0).all() and plug < 0,
+            "S3 the supply port opens on the bed face, in a solid plug",
+            f"hydrogen {d[:, 0].round(2)}, structure {d[:, 1].round(2)}, plug {plug:+.2f}")
 
 
-def test_s4_orifices_open():
-    g = GEO
-    bar = g.bar_tree
-    zs = bar.leaf_positions()
-    ok_in = _sdf([INJ], [_world(g.bar[1] - 0.4, 0.0, z) for z in zs])[:, 0]
-    ok_out = _sdf([AIR, STRUCT], [_world(g.bar[1] + 0.4, 0.0, z) for z in zs])
-    ok_open = _sdf([STRUCT], [_world(g.bar[1] - 0.1, 0.0, z) for z in zs])[:, 0]   # the bore, not wall
-    _assert(len(zs) == 16 and (ok_in < 0).all(), "S4 hydrogen at all 16 orifices, just inside the base",
-            f"{(ok_in >= 0).sum()} missing")
-    _assert((ok_out[:, 0] < 0).all() and (ok_out[:, 1] > 0).all(), "S4 airflow just downstream of every orifice")
-    _assert((ok_open > 0).all(), "S4 the orifice bores are open (no wall across them)")
+def test_s4_orifices():
+    p_in, p_out, p_wall = _orifice_points()
+    ins, outs, walls = [], [], []
+    for k in range(GEO.n):
+        ins.append(_sdf([H2], _sector(p_in, k))[0, 0])
+        o = _sdf([AIR, STRUCT], _sector(p_out, k))[0]
+        outs.append(o[0] < 0 and o[1] > 0)
+        walls.append(_sdf([STRUCT], _sector(p_wall, k))[0, 0])
+    _assert(all(d < 0 for d in ins), f"S4 hydrogen just inside all {GEO.n} orifices", f"{np.round(ins, 2)}")
+    _assert(all(outs), "S4 air just outside every orifice")
+    _assert(all(d > 0 for d in walls), "S4 no wall across any orifice", f"{np.round(walls, 2)}")
 
 
-def test_s5_sixteen_channels():
-    g = GEO
-    xm = 0.5 * (g.x_panel0 + g.x_panel1)
-    ym = sj.wall_mid(g, xm)
-    h = 0.1
-    zs = np.arange(-24.0, 24.0, h)
-    ys = np.arange(-ym - 3.0, ym + 3.0, h)
-    Y, Z = np.meshgrid(ys, zs, indexing="ij")
-    P = np.column_stack([np.full(Y.size, xm), Y.ravel() + LIFT, Z.ravel()])
-    d = _sdf([COOL, AIR, STRUCT], P)
-    cool = (d[:, 0] < 0).reshape(Y.shape)
-    top = cool & (Y > 0)
-    bot = cool & (Y < 0)
-    nt = ndimage.label(top)[1]
-    nb = ndimage.label(bot)[1]
-    _assert(nt == 16 and nb == 16, "S5 16 separate channels in each panel", f"top {nt}, bottom {nb}")
-    # Sealed: the airflow is at least a wall away from the coolant.
-    air = (d[:, 1] < 0).reshape(Y.shape)
-    gap = ndimage.distance_transform_edt(~cool)[air].min() * h
-    _assert(gap >= 0.5 * g.wall, "S5 the wall between coolant and airflow", f"{gap:.2f} mm")
+def test_s5_skins():
+    w = sj.CHANNEL_R + 0.5
+    path = _densify(GEO.channel[:-1])           # everything but the injector's last segment
+    air, body = [], []
+    for k in range(GEO.n):
+        d = _sdf([AIR, STRUCT, H2], _sector(path, k))
+        air.append(d[:, 0].min())
+    # The body's surface: sample the structure's SDF's complement, the
+    # outside, via a point just outside the casing, away from the port.
+    from example_scramjet_injector import _np_polygon, _mirror
+    keep = path[:, 1] > 1.0
+    out = -_np_polygon(path[keep, 0], path[keep, 1], _mirror(GEO.body))
+    _assert(min(air) >= w, "S5 every channel has >= 0.5 mm skin to the air (bar its orifice)", f"{min(air):.2f} mm to the air")
+    _assert(out.min() >= w, "S5 ... and to the outside (bar the port)", f"{out.min():.2f} mm to the outside")
 
 
 def test_s6_airflow():
-    g = GEO
-    h = 0.8
-    xs = np.arange(0.5, g.length, h)
-    ys = np.arange(-26.0, 26.0, h)
-    zs = np.arange(-22.0, 22.0, h)
-    X, Y, Z = np.meshgrid(xs, ys, zs, indexing="ij")
-    P = np.column_stack([X.ravel(), Y.ravel() + LIFT, Z.ravel()])
-    d = np.concatenate([_sdf([AIR], P[i:i + 400000])[:, 0] for i in range(0, len(P), 400000)])
-    air = (d < 0).reshape(X.shape)
-    lab, n = ndimage.label(air)
-    inlet = set(np.unique(lab[0][lab[0] > 0]))
-    outlet = set(np.unique(lab[-1][lab[-1] > 0]))
-    _assert(n == 1 and inlet == outlet, "S6 the airflow is one piece from inlet to nozzle", f"{n} pieces")
-    # Blockage by the bar at its station (fraction of the duct's area).
-    xb = 0.5 * (g.bar[0] + g.bar[1])
-    i = int(round((xb - 0.5) / h))
-    free = air[i].sum()
-    total = (np.abs(Y[i]) < sj._lerp_nodes(g.profile, xb)).sum() - 0
-    block = 1.0 - free / max(((np.abs(Y[i]) < sj._lerp_nodes(g.profile, xb)) & (np.abs(Z[i]) < 0.5 * g.width)).sum(), 1)
-    _assert(0.1 < block < 0.5, "S6 the bar blocks part of the duct (10-50%)", f"{100 * block:.0f}%")
+    g, _ = _voxels()
+    air = g == 3
+    lab, _ = ndimage.label(air)
+    top = int(round((GEO.y_lip - 0.3 - VOX_LO[1]) / VOX_H))
+    bot = 1
+    a = set(np.unique(lab[:, top][lab[:, top] > 0]))
+    b = set(np.unique(lab[:, bot][lab[:, bot] > 0]))
+    _assert(len(a) == 1 and a == b, "S6 the airflow is one piece from the lip to the nozzle exit", f"top {a}, bottom {b}")
+    # Blockage by the vanes at mid-height of the vane zone at the cowl.
+    yv = GEO.y_vane_top - 4.0
+    j = int(round((yv - VOX_LO[1]) / VOX_H))
+    X, Z = np.meshgrid(VOX_LO[0] + (np.arange(VOX_N[0]) + 0.5) * VOX_H, VOX_LO[2] + (np.arange(VOX_N[2]) + 0.5) * VOX_H,
+                       indexing="ij")
+    r = np.hypot(X, Z)
+    duct = (r > sj.R_CB + 0.5) & (r < sj.R_DUCT - 0.5)
+    block = 1.0 - air[:, j][duct].mean()
+    _assert(0.1 < block < 0.5, "S6 the vanes block part of the duct (10-50%)", f"{100 * block:.0f}%")
 
 
 def test_s7_estimate():
-    a = sj.cooling_estimate(GEO)
-    b = sj.cooling_estimate(GEO, equivalence=0.5)
-    c = sj.cooling_estimate(GEO, heat_flux_mw_m2=2.0)
-    _assert(abs(b["m_h2"] * 2 - a["m_h2"]) < 1e-12 and abs(b["margin"] * 2 - a["margin"]) < 1e-9,
-            "S7 hydrogen flow and margin scale with the equivalence ratio")
-    _assert(abs(c["margin"] * 2 - a["margin"]) < 1e-9 and abs(c["load_kw"] - 2 * a["load_kw"]) < 1e-9,
-            "S7 margin falls as the heat flux rises")
-    _assert(abs(a["per_orifice_g_s"] * 16 - a["m_h2"] * 1e3) < 1e-9 and abs(a["per_channel_g_s"] * 32 - a["m_h2"] * 1e3) < 1e-9,
-            "S7 flow splits 1/16 per orifice and 1/32 per panel channel")
-    _assert(abs(a["m_air"] - a["rho"] * a["V"] * 40e-3 * 40e-3) < 1e-9 and a["V"] > 1700.0,
-            "S7 Mach 6 at 25 km is ~1770 m/s over the 40 x 40 mm capture", f"{a['V']:.0f} m/s")
+    a = sj.precool_estimate(GEO)
+    b = sj.precool_estimate(GEO, equivalence=0.5)
+    _assert(abs(b["m_h2"] * 2 - a["m_h2"]) < 1e-12 and abs(b["sink_kw"] * 2 - a["sink_kw"]) < 1e-9,
+            "S7 hydrogen flow and its heat sink scale with the equivalence ratio")
+    t = a["t_h2"]
+    c_h2 = a["m_h2"] * sj.CP_H2 / 1e3
+    closes = abs((t[3] - t[0]) * c_h2 - a["load_kw"]) < 1e-6
+    _assert(closes and abs(a["dT_air"] * a["m_air"] * sj.CP_AIR_HOT / 1e3 - a["q_pc_kw"]) < 1e-9,
+            "S7 the heat balance closes: hydrogen's rise = spike + precooler + cowl; air's drop = precooler")
+    _assert(0 < a["dT_air"] < a["max_air_drop"] < 600.0 and 0 < a["eff"] < 1,
+            "S7 the air's drop is below the fuel-limited maximum", f"{a['dT_air']:.0f} K of {a['max_air_drop']:.0f} K")
+    _assert(abs(a["m_air"] - a["rho"] * a["V"] * math.pi * (sj.R_LIP * 1e-3) ** 2) < 1e-12 and 1700 < a["V"] < 1800,
+            "S7 Mach 6 at 25 km is ~1770 m/s over the capture area", f"{a['V']:.0f} m/s")
 
 
 def test_s8_bounds():
@@ -351,13 +382,12 @@ def test_s8_bounds():
     for o in OBJS:
         lo, hi = np.array(o.bounds_min), np.array(o.bounds_max)
         pts = []
-        while len(pts) < 3000:
+        while len(pts) < 4000:
             p = rng.uniform(lo - 6, hi + 6)
             if np.all(p > lo - 0.2) and np.all(p < hi + 0.2):
                 continue
             pts.append(p)
-        world = np.array(pts) + np.array([float(o.center[0]), float(o.center[1]), float(o.center[2])])
-        if (_sdf([o], world)[:, 0] < 0).any():
+        if (_sdf([o], np.array(pts))[:, 0] < 0).any():
             bad.append(o.name)
     _assert(not bad, "S8 every part's SDF is positive outside its reported bounds", str(bad))
 
@@ -370,9 +400,97 @@ def test_s9_bad_cut():
         _assert(True, "S9 a bad cut name is refused")
 
 
+def test_s10_slopes():
+    c = np.array(GEO.channel)
+    d = np.diff(c, axis=0)
+    ang = np.degrees(np.arctan2(np.abs(d[:, 1]), np.abs(d[:, 0])))
+    _assert(ang.min() >= MIN_SLOPE, f"S10 every channel segment >= {MIN_SLOPE:g}° from horizontal",
+            f"min {ang.min():.1f}°")
+    v = np.array(GEO.vane)
+    under = np.degrees(math.atan2(abs(v[3, 1] - v[2, 1]), abs(v[3, 0] - v[2, 0])))
+    _assert(under >= MIN_SLOPE, f"S10 each vane's underside >= {MIN_SLOPE:g}° from horizontal", f"{under:.1f}°")
+
+
+def unsupported(solid, h=VOX_H, k=4):
+    """Solid voxels further than the self-supporting angle allows from solid
+    k layers below. Layer 1 is the first above the bed (S13); the check
+    starts k layers up from it."""
+    allow = k * h / math.tan(math.radians(sj.SELF_SUPPORTING_DEG)) + 0.75 * h
+    bad = []
+    for j in range(k + 1, solid.shape[1]):
+        cur = solid[:, j, :]
+        if cur.any():
+            dist = ndimage.distance_transform_edt(~solid[:, j - k, :]) * h
+            for i, kk in zip(*np.nonzero(cur & (dist > allow))):
+                bad.append((VOX_LO[0] + (i + 0.5) * h, VOX_LO[1] + (j + 0.5) * h, VOX_LO[2] + (kk + 0.5) * h))
+    return bad
+
+
+def test_s11_prints_as_it_stands():
+    g, _ = _voxels()
+    solid = g == 1
+    # Self-check: a 1.5 mm block floating in the isolator's air is flagged.
+    c = np.array(_idx((0.5 * (sj.R_CB + sj.R_DUCT), GEO.y_lip - 85.0, 0.0)))
+    assert (g[c[0] - 4:c[0] + 5, c[1] - 4:c[1] + 5, c[2] - 4:c[2] + 5] == 3).all(), "planted block isn't in the air"
+    planted = solid.copy()
+    planted[c[0] - 2:c[0] + 3, c[1] - 2:c[1] + 3, c[2] - 2:c[2] + 3] = True
+    _assert(len(unsupported(planted)) >= 25, "S11 the layer check flags a planted floating block")
+    bad = unsupported(solid)
+    _assert(not bad, f"S11 every layer supported within {sj.SELF_SUPPORTING_DEG:g}° of the one below",
+            f"{len(bad)} unsupported voxels, e.g. {np.round(bad[:3], 1).tolist()}")
+
+
+def closed_cells(g, h, min_voxels=3):
+    """Pockets of space (1) in `g` that don't reach the grid's boundary,
+    largest first, as (voxels, mm³, centre)."""
+    lab, n = ndimage.label(g, structure=np.ones((3, 3, 3)))
+    edge = set()
+    for face in (lab[0], lab[-1], lab[:, 0], lab[:, -1], lab[:, :, 0], lab[:, :, -1]):
+        edge.update(np.unique(face).tolist())
+    sizes = np.bincount(lab.ravel(), minlength=n + 1)
+    ids = sorted((c for c in range(1, n + 1) if c not in edge and sizes[c] >= min_voxels), key=lambda c: -sizes[c])
+    centres = ndimage.center_of_mass(g, lab, ids) if ids else []
+    return [(int(sizes[c]), sizes[c] * h ** 3, VOX_LO + (np.asarray(m) + 0.5) * h) for c, m in zip(ids, centres)]
+
+
+def test_s12_no_closed_cells():
+    g, _ = _voxels()
+    space = (g != 1).astype(np.uint8)
+    # Self-check: a 1.5 mm void sealed in the cowl wall between two
+    # channels, at the isolator, must be found.
+    th = math.pi / GEO.n
+    c = np.array(_idx((21.0 * math.cos(th), sj.ISOLATOR_END - 20.0 + 55.0, 21.0 * math.sin(th))))
+    planted = space.copy()
+    assert space[c[0] - 4:c[0] + 5, c[1] - 4:c[1] + 5, c[2] - 4:c[2] + 5].max() == 0, "planted void isn't in solid"
+    planted[c[0] - 2:c[0] + 3, c[1] - 2:c[1] + 3, c[2] - 2:c[2] + 3] = 1
+    found = closed_cells(planted, VOX_H)
+    _assert(any(v == 125 for v, _, _ in found), "S12 closed-cell check finds a planted 1.5 mm void")
+    cells = closed_cells(space, VOX_H)
+    detail = "; ".join(f"{mm3:.2f} mm³ at ({m[0]:.1f}, {m[1]:.1f}, {m[2]:.1f})" for _, mm3, m in cells[:6])
+    _assert(not cells, "S12 no closed cells: every pocket reaches a port (no trapped powder)", detail)
+
+
+def test_s13_on_the_bed():
+    g, _ = _voxels()
+    first = g[:, 1, :] == 1          # the first layer of centres above the bed (y = 0.15)
+    _assert(first.sum() * VOX_H ** 2 > 0.8 * math.pi * ((sj.R_CB ** 2 - sj.BORE_R ** 2)
+                                                         + (GEO.casing[0][0] ** 2 - GEO.outer[-1][0] ** 2)),
+            "S13 the plug and the nozzle ring stand on the bed", f"{first.sum() * VOX_H ** 2:.0f} mm²")
+    _assert(not (g[:, 0, :] == 1).any(), "S13 nothing below the bed")
+
+
+def test_s14_shock():
+    b10 = sj.cone_shock_angle(6.0, 10.0)
+    _assert(abs(b10 - 14.4) < 0.15, "S14 10° cone at Mach 6: shock 14.4° (NACA 1135)", f"{b10:.2f}°")
+    tip = np.array([0.0, GEO.y_tip])
+    lip = np.array([sj.R_LIP, GEO.y_lip])
+    ang = math.degrees(math.atan2(lip[0] - tip[0], tip[1] - lip[1]))
+    _assert(abs(ang - GEO.shock_deg) < 0.01, "S14 the lip is on the design shock", f"{ang:.2f}° vs {GEO.shock_deg:.2f}°")
+
+
 if __name__ == "__main__":
     print("=" * 60)
-    print("PlanarFractal and scramjet injector tests")
+    print("PlanarFractal and axisymmetric scramjet tests")
     print("=" * 60)
     test_p1_fold_exact()
     test_p2_pitch_paths_murray()
@@ -380,18 +498,23 @@ if __name__ == "__main__":
     test_p4_dense_refused()
     test_s1_partition()
     test_s2_hydrogen_chain()
-    test_s3_ports_open()
-    test_s4_orifices_open()
-    test_s5_sixteen_channels()
+    test_s3_port()
+    test_s4_orifices()
+    test_s5_skins()
     test_s6_airflow()
     test_s7_estimate()
     test_s8_bounds()
     test_s9_bad_cut()
+    test_s10_slopes()
+    test_s11_prints_as_it_stands()
+    test_s12_no_closed_cells()
+    test_s13_on_the_bed()
+    test_s14_shock()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")
         for f in _failures:
             print(f"  - {f}")
         sys.exit(1)
-    print("All scramjet injector tests passed.")
+    print("All scramjet tests passed.")
     sys.exit(0)
