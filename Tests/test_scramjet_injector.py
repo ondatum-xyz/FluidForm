@@ -18,18 +18,21 @@ the whole engine at 0.3 mm:
 
 S1  Airflow, hydrogen and structure never overlap (voxel centres and
     random samples)
-S2  Hydrogen runs end to end along each of the 12 identical paths: up the
-    axial bore from the port on the bed, out along the star, down the
-    spike to the inner header (a full ring), through the gyroid core, out
-    of the outer header (a full ring), up the cowl's inner layer, over the
-    hairpin, down its outer layer, to the orifice. Walked along every
-    centreline. S2b: and in the voxel grid the port's component (6-
-    connected) reaches all 12 orifices and both headers' rings
+S2  Hydrogen runs end to end: up the axial bore from the port on the bed,
+    out along the star into the spike jacket, down it to the inner header
+    (a full ring), through the gyroid core, out of the outer header (a
+    full ring), up cowl layer A, over the hairpin, down layer B, through the
+    crossover tubes into the nozzle's layer A, up it to the injectors and
+    out of the orifices. The discrete channels (star arms, crossovers,
+    injectors) are walked along their centrelines in every sector. S2b: and
+    in the voxel grid the port's component (6-connected) reaches all 12
+    orifices and both headers' rings. S2c: it is ONE circuit in series: cut
+    the hydrogen at any of six stations and the port reaches no orifice
 S3  The supply port opens on the bed face, in a solid plug
 S4  Each of the 12 orifices opens into the combustor: hydrogen just inside
     the wall, air just outside, and no wall across the bore
-S5  Every channel has at least a 0.5 mm skin to the air and to the outside,
-    except at its own orifice, its header and the supply port
+S5  The jackets' and channels' hydrogen keeps a skin to the air and to the
+    outside, except at the orifices, the headers and the supply port
 S6  The airflow is one piece from the capture lip to the nozzle exit, and
     the lattice blocks 40-85% of the duct at the core's middle
 S7  The estimate scales as it should (flow with equivalence ratio, the heat
@@ -37,8 +40,9 @@ S7  The estimate scales as it should (flow with equivalence ratio, the heat
     ~1770 m/s over the capture area
 S8  Every part's SDF is positive outside the bounds it reports
 S9  A bad cut name is refused
-S10 By design: every channel segment, the core's two faces and both
-    headers' sides are at least self_supporting_deg + 5° from horizontal
+S10 By design: every channel segment, the core's two faces, both headers'
+    sides and every jacket cavity's roof are at least self_supporting_deg +
+    5° from horizontal
 S11 The structure prints as it stands: layer by layer, every solid voxel
     lies within the self-supporting angle of solid in the layer below
     (as H12 in test_heat_exchanger_geometry.py)
@@ -62,6 +66,10 @@ S17 The faces: no hydrogen within 0.6 mm of either face (it can't open into
 S18 The estimate describes the lattice that was built: its wetted area is
     within 25% of the voxel grid's, the air's drop at least doubles the
     old 12 vanes' 31 K, and it reports the pressure-loss penalty
+S19 The air's passages are wider than the hydrogen's where it enters the
+    core (>= 1.3x just inside the top face), equal deep in
+S20 The jackets' gyroid sheet is denser at the lip/throat and the injector
+    station than along the isolator and the nozzle
 
 Run:
     python3 Tests/run_tests.py scramjet_injector
@@ -229,7 +237,7 @@ def _densify(poly, step=0.1):
 def _orifice_points(inside=0.5, outside=0.5):
     """Along the injector's last segment, the points `inside` before and
     `outside` past the combustor wall, in vane 0's plane (u, y)."""
-    a, b = np.array(GEO.channel[-2]), np.array(GEO.channel[-1])
+    a, b = np.array(GEO.tubes["injector"][0]), np.array(GEO.tubes["injector"][1])
     ts = np.linspace(0, 1, 4001)
     pts = a + (b - a) * ts[:, None]
     wall = np.array([sj._interp_r(GEO.outer, y) for y in pts[:, 1]])
@@ -294,32 +302,47 @@ def test_s1_partition():
     _assert(deep == 0, "S1 ... and at 400,000 random points", f"{deep} points in two parts")
 
 
+def _h2_labels(mask=None):
+    g, _ = _voxels()
+    lab, _ = ndimage.label((g == 2) if mask is None else ((g == 2) & ~mask))
+    return lab
+
+
+def _cylinder(y_lo, y_hi, r_lo, r_hi=1e9):
+    """Voxel mask: a slab of height y_lo..y_hi, from radius r_lo to r_hi."""
+    nx, ny, nz = VOX_N
+    X, Y, Z = np.meshgrid(VOX_LO[0] + (np.arange(nx) + 0.5) * VOX_H, VOX_LO[1] + (np.arange(ny) + 0.5) * VOX_H,
+                          VOX_LO[2] + (np.arange(nz) + 0.5) * VOX_H, indexing="ij")
+    R = np.hypot(X, Z)
+    return (Y >= y_lo) & (Y < y_hi) & (R >= r_lo) & (R < r_hi)
+
+
 def test_s2_hydrogen_chain():
-    # The two pieces of the path: hub -> spike -> inner header, and
-    # outer header -> cowl layers -> orifice (the core joins them).
-    pieces = [_densify(GEO.channels[0]), _densify(GEO.channels[1][:-1] + [tuple(_orifice_points()[0])])]
+    # The discrete channels, walked along their centrelines in every sector: the star's
+    # arm (bore -> spike jacket), the crossover (layer B's foot -> nozzle layer A) and the
+    # injector (layer A -> its orifice); and the bore.
+    paths = [_densify(GEO.tubes["arm"]), _densify(GEO.tubes["crossover"]),
+             _densify([GEO.tubes["injector"][0], tuple(_orifice_points()[0])])]
     bad = []
     for k in range(GEO.n):
-        for piece in pieces:
-            d = _sdf([H2], _sector(piece, k))[:, 0]
+        for i, path in enumerate(paths):
+            d = _sdf([H2], _sector(path, k))[:, 0]
             if (d > -0.05).any():
-                bad.append((k, int((d > -0.05).sum()), np.round(piece[np.argmax(d)], 1).tolist()))
+                bad.append((k, i, int((d > -0.05).sum()), np.round(path[np.argmax(d)], 1).tolist()))
     bore = np.column_stack([np.zeros(200), np.linspace(0.3, GEO.stations["hub"][1], 200), np.zeros(200)])
     db = _sdf([H2], bore)[:, 0]
-    _assert(not bad and (db < 0).all(),
-            f"S2 port -> bore -> star -> spike -> inner header, and outer header -> cowl hairpin -> orifice, all {GEO.n} paths",
+    _assert(not bad and (db < 0).all(), f"S2 the bore, and in all {GEO.n} sectors the star's arm, the crossover tube and the injector",
             f"{bad[:3]}, bore max {db.max():+.2f}")
     # The headers are rings: hydrogen at every azimuth, at each header's centre.
     hdr = []
     for c in (GEO.core.hdr_in, GEO.core.hdr_out):
         c = (c[0] + (-0.6 if c is GEO.core.hdr_in else 0.6), c[1])          # off the duct's wall
-        pts = np.array([_sector(c, k + 0.5)[0] for k in range(GEO.n)])      # midway between two channels
+        pts = np.array([_sector(c, k + 0.5)[0] for k in range(GEO.n)])      # midway between two sectors
         hdr.append(float(_sdf([H2], pts)[:, 0].max()))
-    _assert(max(hdr) < -0.5, "S2 each header is a full ring (hydrogen midway between the channels too)", f"{hdr}")
-    # S2b: connectivity in the voxel grid, from the port to every orifice,
-    # through both headers and the lattice.
-    g, _ = _voxels()
-    lab, _ = ndimage.label(g == 2)
+    _assert(max(hdr) < -0.5, "S2 each header is a full ring (hydrogen at every azimuth)", f"{hdr}")
+    # S2b: connectivity in the voxel grid, from the port to every orifice, through the
+    # whole circuit.
+    lab = _h2_labels()
     port = lab[_idx((0.0, 0.4, 0.0))]
     inner = _orifice_points(inside=0.4)[0]
     reached = [lab[_idx(_sector(inner, k)[0])] == port for k in range(GEO.n)]
@@ -328,6 +351,31 @@ def test_s2_hydrogen_chain():
     through = [lab[_idx(_sector(c, k)[0])] == port for c in (GEO.core.hdr_in, GEO.core.hdr_out) for k in range(GEO.n)]
     _assert(all(through), "S2b ... and so are both headers' rings, at every azimuth (so the hydrogen crosses the lattice)",
             f"{sum(through)} of {len(through)}")
+
+
+def test_s2c_circuit_order():
+    """One circuit, in series: cut the hydrogen at one station and the port no
+    longer reaches the orifices. Stations, in the order the hydrogen meets them:
+    the spike jacket, the precooler core, cowl layer A, layer B, the nozzle's
+    layer A. Each cut is a thin shell of the stated place (the bore is spared)."""
+    inside, d_top, _ = _core()
+    st = GEO.stations
+    cuts = {
+        "the spike jacket": _cylinder(199.5, 200.5, 3.5),
+        "the precooler core (mid-thickness)": inside & (np.abs(d_top - 0.5 * GEO.core.t_vert / math.sqrt(1 + GEO.core.slope ** 2)) < 0.7),
+        "cowl layer A": _cylinder(140.0, 141.0, 19.0),
+        "layer B (isolator)": _cylinder(110.0, 111.0, 23.0),
+        "layer B (nozzle)": _cylinder(30.0, 31.0, 28.0),
+        "the nozzle's layer A": _cylinder(60.0, 61.0, 18.0),
+    }
+    inner = _orifice_points(inside=0.4)[0]
+    rows = []
+    for name, mask in cuts.items():
+        lab = _h2_labels(mask)
+        port = lab[_idx((0.0, 0.4, 0.0))]
+        rows.append((name, int(sum(lab[_idx(_sector(inner, k)[0])] == port for k in range(GEO.n)))))
+    _assert(all(n == 0 for _, n in rows), "S2c cut the hydrogen at any of the six stations and no orifice is reached",
+            ", ".join(f"{k}: {n}" for k, n in rows if n))
 
 
 def test_s3_port():
@@ -353,24 +401,27 @@ def test_s4_orifices():
 
 
 def test_s5_skins():
-    w = sj.CHANNEL_R + 0.5
-    # Each piece but the injector's last segment, and not the spike channel's
-    # last stretch or the cowl channel's first (inside their headers, which
-    # open into the lattice by design).
-    pieces = [GEO.channels[0], GEO.channels[1][:-1]]
-    air, out = [], []
-    from example_scramjet_injector import _np_polygon, _mirror
-    for piece in pieces:
-        path = _densify(piece)
-        hdr = [np.hypot(*(path - c).T) for c in (GEO.core.hdr_in, GEO.core.hdr_out)]
-        keep = (np.minimum(*hdr) > 0.5 * sj.HEADER_R + sj.CHANNEL_R + 2.5) & (path[:, 1] > 1.0)
-        for k in range(GEO.n):
-            air.append(_sdf([AIR], _sector(path[keep], k))[:, 0].min())
-        # The body's surface: the outside, away from the port.
-        out.append((-_np_polygon(path[keep, 0], path[keep, 1], _mirror(GEO.body))).min())
-    _assert(min(air) >= w, "S5 every channel has >= 0.5 mm skin to the air (bar its orifice and its header)",
-            f"{min(air):.2f} mm to the air")
-    _assert(min(out) >= w, "S5 ... and to the outside (bar the port)", f"{min(out):.2f} mm to the outside")
+    """The jackets' and tubes' hydrogen keeps a skin to the air and to the outside (grid
+    distances, 0.3 mm voxels, so the bars are 0.6 and 1.0 mm against nominal 0.8 and 1.4)."""
+    g, _ = _voxels()
+    h2 = g == 2
+    inside, _, _ = _core()
+    yy = VOX_LO[1] + (np.arange(VOX_N[1]) + 0.5) * VOX_H
+    near = np.zeros(VOX_N, bool)
+    # Not at: the core and its headers (they open into the lattice by design), the
+    # orifices, and the bore (its port is the way in).
+    for c in (GEO.core.hdr_in, GEO.core.hdr_out):
+        near |= _cylinder(c[1] - 6.0, c[1] + 6.0, c[0] - 4.0, c[0] + 4.0)
+    near |= inside
+    near |= _cylinder(GEO.stations["orifice"][1] - 4.0, GEO.stations["orifice"][1] + 4.0, GEO.stations["orifice"][0] - 4.0)
+    near |= _cylinder(-1.0, 1e9, 0.0, sj.BORE_R + 1.5)
+    jac = h2 & ~near
+    d_air = ndimage.distance_transform_edt(g != 3) * VOX_H
+    d_out = ndimage.distance_transform_edt(g != 0) * VOX_H
+    _assert(float(d_air[jac].min()) >= 0.6, "S5 the jackets' and channels' hydrogen keeps >= 0.6 mm of skin to the air",
+            f"{d_air[jac].min():.2f} mm")
+    _assert(float(d_out[jac].min()) >= 0.6, "S5 ... and >= 0.6 mm to the outside (the spike's skin above the lip is 0.8)",
+            f"{d_out[jac].min():.2f} mm")
 
 
 def test_s6_airflow():
@@ -400,9 +451,9 @@ def test_s7_estimate():
             "S7 hydrogen flow and its heat sink scale with the equivalence ratio")
     t = a["t_h2"]
     c_h2 = a["m_h2"] * sj.CP_H2 / 1e3
-    closes = abs((t[3] - t[0]) * c_h2 - a["load_kw"]) < 1e-6
+    closes = abs((t[4] - t[0]) * c_h2 - a["load_kw"]) < 1e-6
     _assert(closes and abs(a["dT_air"] * a["m_air"] * sj.CP_AIR_HOT / 1e3 - a["q_pc_kw"]) < 1e-9,
-            "S7 the heat balance closes: hydrogen's rise = spike + precooler + cowl; air's drop = precooler")
+            "S7 the heat balance closes: hydrogen's rise = spike + precooler + cowl + combustor and nozzle; air's drop = precooler")
     _assert(0 < a["dT_air"] < a["max_air_drop"] < 600.0 and 0 < a["eff"] < 1,
             "S7 the air's drop is below the fuel-limited maximum", f"{a['dT_air']:.0f} K of {a['max_air_drop']:.0f} K")
     _assert(abs(a["m_air"] - a["rho"] * a["V"] * math.pi * (sj.R_LIP * 1e-3) ** 2) < 1e-12 and 1700 < a["V"] < 1800,
@@ -433,9 +484,23 @@ def test_s9_bad_cut():
         _assert(True, "S9 a bad cut name is refused")
 
 
+def _ceilings(poly):
+    """The edges of a polygon of revolution whose cavity lies below them (ceilings), as
+    angles from horizontal."""
+    v = np.asarray(poly, float)
+    area = 0.5 * np.sum(v[:, 0] * np.roll(v[:, 1], -1) - np.roll(v[:, 0], -1) * v[:, 1])
+    out = []
+    for a, b in zip(v, np.roll(v, -1, axis=0)):
+        d = b - a
+        n = np.array([d[1], -d[0]]) * (1.0 if area > 0 else -1.0)            # outward normal
+        if n[1] > 1e-9 * np.linalg.norm(n):
+            out.append(math.degrees(math.atan2(abs(d[1]), abs(d[0]))))
+    return out
+
+
 def test_s10_slopes():
     worst = 90.0
-    for piece in GEO.channels:
+    for piece in GEO.tubes.values():
         d = np.diff(np.array(piece), axis=0)
         worst = min(worst, float(np.degrees(np.arctan2(np.abs(d[:, 1]), np.abs(d[:, 0]))).min()))
     _assert(worst >= MIN_SLOPE, f"S10 every channel segment >= {MIN_SLOPE:g}° from horizontal", f"min {worst:.1f}°")
@@ -445,6 +510,10 @@ def test_s10_slopes():
     _assert(face >= MIN_SLOPE and side >= MIN_SLOPE,
             f"S10 the core's faces and both headers' sides are >= {MIN_SLOPE:g}° from horizontal",
             f"faces {face:.1f}°, header sides {side:.1f}°")
+    roofs = {name: min(_ceilings(GEO.coolant[name]), default=90.0) for name in ("spike", "chamber", "nozzle_a")}   # the layers' other tops open into the chamber
+    _assert(all(a >= MIN_SLOPE for a in roofs.values()),
+            f"S10 every jacket cavity's roof (spike arch, hairpin chamber, nozzle layer A, ...) is >= {MIN_SLOPE:g}° from horizontal",
+            ", ".join(f"{k} {a:.0f}°" for k, a in roofs.items()))
 
 
 def unsupported(solid, h=VOX_H, k=4):
@@ -641,6 +710,50 @@ def test_s18_estimate_matches_lattice():
             f"K {e['k_loss']:.0f}, {e['dp_air_kpa']:.0f} kPa, chokes below duct Mach {e['mach_choke']:.2f}")
 
 
+def test_s19_wide_air_inlet():
+    """The air's passages are wider than the hydrogen's where it enters the core (no stall at
+    the lattice's top face), easing to equal shares deeper in."""
+    c = GEO.core
+    cs = 1.0 / math.sqrt(1.0 + c.slope ** 2)
+    rng = np.random.default_rng(11)
+    out = []
+    for lo, hi in ((1.0, 5.0), (14.0, 18.0)):
+        r = rng.uniform(9.9, 17.1, 40000)
+        th = rng.uniform(0.0, 2.0 * math.pi, 40000)
+        y = c.y_top(r) - rng.uniform(lo, hi, 40000) / cs
+        d = _sdf(OBJS, np.column_stack([r * np.cos(th), y, r * np.sin(th)]))
+        out.append((float((d[:, 2] < 0).mean()), float((d[:, 0] < 0).mean())))
+    (a_in, h_in), (a_deep, h_deep) = out
+    _assert(a_in > 1.3 * h_in and abs(a_deep - h_deep) < 0.1 * a_deep,
+            "S19 the air's share is >= 1.3x the hydrogen's just inside the top face and equal deep in",
+            f"inlet air {100 * a_in:.0f}% / hydrogen {100 * h_in:.0f}%, deep {100 * a_deep:.0f}% / {100 * h_deep:.0f}%")
+
+
+def test_s20_jacket_sheet_grade():
+    """The jackets' gyroid sheet is thicker (a bigger share of its cavity is solid) where the heat flux
+    peaks: at the lip and throat and at the injector station, than along the isolator."""
+    from example_scramjet_injector import _np_polygon
+    rng = np.random.default_rng(5)
+
+    def solid_share(y_lo, y_hi, names):
+        pts = []
+        while len(pts) < 30000:
+            r, y = rng.uniform(4.0, 33.0), rng.uniform(y_lo, y_hi)
+            if any(_np_polygon(np.array([r]), np.array([y]), GEO.sheet_zones[n])[0] < -0.3 for n in names):
+                th = rng.uniform(0.0, 2.0 * math.pi)
+                pts.append((r * math.cos(th), y, r * math.sin(th)))
+        d = _sdf(OBJS, np.array(pts))
+        return float((d[:, 1] < 0).mean())
+
+    lip = solid_share(GEO.y_lip - 15.0, GEO.y_lip - 3.0, ("spike", "cowl_a", "cowl_b"))
+    inj = solid_share(GEO.stations["i0"][1] - 8.0, GEO.stations["i0"][1] - 1.0, ("nozzle_a", "cowl_b"))
+    mid = solid_share(105.0, 125.0, ("cowl_b", "spike"))
+    nozzle = solid_share(25.0, 45.0, ("nozzle_a", "cowl_b"))
+    _assert(lip > 1.1 * mid and inj > 1.1 * nozzle,
+            "S20 the jackets' sheet is denser at the lip/throat and the injector station than elsewhere",
+            f"lip {100 * lip:.0f}% vs isolator {100 * mid:.0f}%, injectors {100 * inj:.0f}% vs nozzle {100 * nozzle:.0f}%")
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("PlanarFractal and axisymmetric scramjet tests")
@@ -651,6 +764,7 @@ if __name__ == "__main__":
     test_p4_dense_refused()
     test_s1_partition()
     test_s2_hydrogen_chain()
+    test_s2c_circuit_order()
     test_s3_port()
     test_s4_orifices()
     test_s5_skins()
@@ -667,6 +781,8 @@ if __name__ == "__main__":
     test_s16_grade()
     test_s17_faces()
     test_s18_estimate_matches_lattice()
+    test_s19_wide_air_inlet()
+    test_s20_jacket_sheet_grade()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")

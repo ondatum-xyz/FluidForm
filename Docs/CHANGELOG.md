@@ -6,6 +6,30 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Scramjet example: gyroid wall jackets, a hairpin cowl, a wider air
+  inlet (#193, stage 2 of 4).** The spike, cowl, combustor and nozzle
+  walls are cooled by jackets: a layer of coolant behind a 0.8 mm skin
+  with a gyroid sheet inside it (3.2 mm period, 0.45 mm sheets thickening
+  to 0.65 mm at the lip, the throat and the injector station). The cavities
+  are polygons of revolution baked into the meridional grid (WALL_T is now
+  11.5 mm: skin, layer A, 0.8 mm septum, layer B, outer skin); only the
+  gyroid sheet is evaluated in 3D. The circuit is now spike jacket ->
+  inner header -> core -> outer header -> cowl layer A up -> a hairpin
+  (the septum ends under a pointed chamber that joins A and B, just behind
+  the lip) -> layer B down the whole cowl, combustor and nozzle -> 12
+  crossover tubes at the nozzle exit -> the nozzle's layer A up -> 12
+  injectors. A septum can only turn the coolant at its top (a free edge
+  pointing down hangs in the air), so the nozzle exit turns through
+  crossover tubes into a separate layer A. The sheet runs only in the
+  uniform layers (not the roofs or the chamber), which keeps the jackets
+  free of sealed pockets. The lattice core's air passages are now wider
+  than the hydrogen's at the inlet face (the wall is shifted towards the
+  hydrogen, easing off over 8 mm) so the air meets no sudden contraction.
+  The estimate adds the combustor and nozzle load. The suite gains S2c
+  (the circuit is one series: cutting it at any of six stations disconnects
+  the port from every orifice), S19 and S20, and checks every jacket
+  cavity's roof slope.
+
 - **Scramjet example: a gyroid lattice precooler replaces the 12 vanes
   (#193, stage 1 of 4).** The precooler is now a slanted slab of gyroid
   lattice filling the straight annulus, its two faces cones 63° from

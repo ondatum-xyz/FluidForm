@@ -17,32 +17,46 @@ the way the air goes:
       example_heat_exchanger.py). Hydrogen enters through a ring header (a
       diamond in section) at the slab's bottom inner corner and leaves
       through one at its top outer corner, so it runs against the air. The
-      lattice is finer at the hot top face than at the cold bottom one.
+      lattice is finer at the hot top face than at the cold bottom one, and
+      the air's passages are wider than the hydrogen's where the air enters
+      (the wall is shifted towards the hydrogen, easing off over 8 mm), so
+      the air meets no sudden contraction there.
     * Isolator and combustor: an annulus round the centre-body. The 12
-      injectors come in through the cowl wall at 30° to the axis.
+      injectors come in through the combustor wall at 30° to the axis.
     * Nozzle: the outer wall flares out at 15° about a straight plug (the
       centre-body), cut off at the bed.
+    * Walls: the spike, the cowl, the combustor and the nozzle are cooled by
+      wall jackets: a layer of coolant behind a 0.8 mm skin, with a gyroid
+      sheet inside it (3.2 mm period) that is thin along the isolator and
+      thicker where the heat flux peaks (the lip, the throat and the
+      injector station). The cowl is 11.5 mm thick: a skin, layer A, a
+      0.8 mm septum, layer B and an outer skin.
 
 Hydrogen cools both the inlet's walls and the air, and then it burns.
 All 12 paths are identical, so the flow splits evenly by symmetry:
 
     1. In through a bore up the plug's axis (the port is on the bed face)
        to a 12-way star inside the spike.
-    2. Spike: 12 channels down under the spike's skin, over the shoulder
-       and down the centre-body (regenerative cooling of the spike, the
-       hottest wall), into the inner header.
+    2. Spike: the star lands in a jacket under the spike's skin, which the
+       hydrogen runs down, over the shoulder and down the centre-body
+       (regenerative cooling of the spike, the hottest wall), into the inner
+       header.
     3. Precooler: the inner header's ring opens into the lattice's
        hydrogen side, which it climbs through, against the air (cooling
        it), to the outer header.
-    4. Cowl: from the outer header up the cowl's inner layer to a pointed
-       hairpin just behind the lip, then down its outer layer
-       (regenerative cooling of the cowl and lip).
-    5. Fuel: down the outer layer to the combustor, then inwards and down
-       to its orifice in the combustor wall.
+    4. Cowl: from the outer header up layer A to a hairpin just behind the
+       lip (the septum ends; a pointed chamber under the lip joins the two
+       layers), then down layer B, the whole length of the cowl, the
+       combustor and the nozzle (regenerative cooling of the cowl and lip).
+    5. Nozzle exit: 12 crossover tubes (63° from horizontal) carry the
+       hydrogen from B's foot to the nozzle's layer A.
+    6. Fuel: up layer A, cooling the nozzle and combustor walls, to the
+       injector station, then inwards and down through 12 orifices.
 
     * Airflow (pale; `--air`) — capture lip to nozzle exit.
-    * Hydrogen (cyan)       — bore, star, the 12 channels, both headers, the
-                              lattice's hydrogen and the orifices.
+    * Hydrogen (cyan)       — bore, star, the jackets, both headers, the
+                              lattice's hydrogen, the crossovers and the
+                              orifices.
     * Structure (copper)    — the printed engine, one piece. A quarter is
                               cut away (inside the SDFs) through two
                               channels' mid-planes, so the channels and the
@@ -60,7 +74,11 @@ flare above the throat, the centre-body's taper under the shoulder (30°
 from vertical) and the combustor and nozzle walls. Every channel segment
 is at least 50° from horizontal (`self_supporting_deg + 5° = 50°` is the
 house minimum), so there are no horizontal bores. The bore's top, the
-hairpin's apex and both headers' roofs are pointed.
+hairpin chamber's apex, the spike layer's arch, the nozzle layer's roof
+and both headers' roofs are pointed. A septum can only turn the coolant at
+its TOP (a wall that ends in a free edge pointing down hangs in the air),
+which is why the nozzle exit turns through crossover tubes into a
+separate layer A, not round the septum's foot.
 
 The lattice is the hard part to print. A gyroid is self-supporting in the
 bulk, but cut by a face that looks down it ends in knife edges with nothing
@@ -119,18 +137,26 @@ COMBUSTOR_LEN = 30.0
 R_COMBUSTOR_EXIT = 21.0
 NOZZLE_LEN = 55.0
 NOZZLE_DEG = 15.0
-WALL_T = 6.0                 # cowl / casing wall, room for two channel layers
-NOZZLE_EXIT_T = 3.0          # wall at the nozzle exit (tapers from WALL_T)
+WALL_T = 11.5                # cowl / casing wall: a skin, two coolant layers with a septum between, and an outer skin
 LIP_FLARE_DEG = 10.0         # cowl's outer surface behind the lip
 LIP_FLAT = 0.5               # blunt lip (a flat facing up)
 N_CHANNELS = 12              # spike channels = cowl hairpins = injectors
-CHANNEL_R = 0.6
-CHANNEL_WALL = 0.8           # skin over every channel
+CHANNEL_R = 0.6              # the star's arms, the crossover tubes and the injectors
+LAYER_T = 4.0                # a wall jacket's coolant layer
+SEPTUM_T = 0.8               # wall between the cowl's two layers
+SKIN_T = 0.8                 # wall between the air and the first layer
+SKIN_OUT = 1.4               # wall between the last layer and the outside
+CROSS_FLOOR = 1.6            # the nozzle's layer A starts this far under the crossover tube's end
+CROSS_DEG = 63.0             # the crossover tubes, from horizontal
+JACKET_CELL = 3.2            # gyroid period in the wall jackets
+JACKET_SHEET = (0.45, 0.65)  # the sheet's thickness (mm): thin, and where the heat flux peaks (lip, throat, injectors)
 BORE_R = 1.8                 # axial supply bore
 CORE_DEG = 63.0              # precooler core's faces (and header sides), from horizontal
 CORE_T = 48.0                # core thickness, measured vertically
 CORE_CLEAR = 4.0             # core's inner top corner, below the end of the taper
 HEADER_R = 1.8               # header diamond's half-width
+HEADER_IN_SHIFT = 0.8        # the inner header's centre is this far inside the centre-body's surface, so its apex is no further out than
+                             # the spike jacket's outer wall (else a wedge of wall would hang between them)
 HEADER_INSET = 4.8           # header centre's distance from the core face, vertically
 CELL_HOT, CELL_COLD = 3.0, 4.0   # gyroid period at the core's hot (top) face and its cold (bottom) face
 SHEET_T = 0.55               # separating wall's thickness (mm)
@@ -138,6 +164,8 @@ CORE_CAP = 0.8               # hydrogen stops this far (normal) short of each fa
 CORE_CAP_BAND = 1.6          # the caps ease off over this far
 CORE_SKIN = 0.8              # wall against the duct's walls
 AIR_CHOKE = 0.6              # at the bottom face the air's side of the wall thickens by this (field units) ...
+AIR_OPEN = 0.35             # at the top face (the air's inlet) the wall shifts this far (field units) towards the hydrogen: wide air passages, narrow hydrogen ...
+OPEN_BAND = 8.0              # ... easing off over this far below it, so the air meets no sudden contraction
 CHOKE_BAND = 3.0             # ... easing off over this far above it (so the face is a solid cone with small holes)
 HEADER_WALL = 0.7            # wall between a header's pocket in the duct and the lattice round it ...
 HEADER_MOUTH = 0.3           # ... except for a band this far above and below its centre, where the hydrogen lattice opens in
@@ -266,20 +294,46 @@ class ScramjetDesign:
     air: list            # the air's meridional polygon
     body: list           # everything's meridional polygon (half; mirrored at r = 0)
     bore: list           # supply bore's polygon (half; mirrored)
-    channels: list       # one hydrogen path's two pieces, (u, y): [hub -> spike -> inner header,
-                         #                                         outer header -> cowl -> injector]
+    coolant: dict        # the wall jackets' cavities, as polygons of revolution (r, y):
+                         #   spike, cowl_a, chamber, cowl_b, nozzle_a
+    sheet_zones: dict    # where in them the gyroid sheet runs: the uniform layers, not their roofs or the chamber
+    tubes: dict          # the discrete channels, one per sector, as polylines (u, y):
+                         #   arm (bore's star -> spike jacket), crossover (cowl_b -> nozzle_a), injector
     core: CoreSpec
-    stations: dict       # named (r, y) points along the channels, for checks
+    stations: dict       # named (r, y) points, for checks
     n: int
 
-    @property
-    def channel(self) -> list:
-        """The whole path, header to header joined (for the checks that walk it)."""
-        return self.channels[0] + self.channels[1]
+
+def _slice(poly, y_lo, y_hi):
+    """The part of a polyline (y monotonic along it) between two heights,
+    with interpolated ends."""
+    p = np.asarray(poly, float)
+    pts = []
+    for a, b in zip(p[:-1], p[1:]):
+        dy = b[1] - a[1]
+        if dy == 0.0:
+            continue
+        t0, t1 = sorted(((y_lo - a[1]) / dy, (y_hi - a[1]) / dy))
+        t0, t1 = max(t0, 0.0), min(t1, 1.0)
+        if t1 <= t0:
+            continue
+        s0, s1 = a + t0 * (b - a), a + t1 * (b - a)
+        if not pts or np.linalg.norm(pts[-1] - s0) > 1e-9:
+            pts.append(s0)
+        pts.append(s1)
+    return pts
+
+
+def _band(line_a, line_b, a_lo, a_hi, b_lo, b_hi):
+    """The polygon between two parallel offset lines of one wall (both run the
+    same way), each cut to its own heights: unequal ends make a sloped
+    closure."""
+    a, b = _slice(line_a, a_lo, a_hi), _slice(line_b, b_lo, b_hi)
+    return [(float(x), float(y)) for x, y in a] + [(float(x), float(y)) for x, y in b[::-1]]
 
 
 def design(mach: float = MACH, r_lip: float = R_LIP, cone_deg: float = CONE_DEG, n: int = N_CHANNELS,
-           channel_r: float = CHANNEL_R, wall_t: float = WALL_T) -> ScramjetDesign:
+           wall_t: float = WALL_T) -> ScramjetDesign:
     beta = cone_shock_angle(mach, cone_deg)
     tc, tw = math.tan(math.radians(cone_deg)), math.tan(math.radians(COWL_DEG))
     spike_len = r_lip / math.tan(math.radians(beta))          # tip to lip, along the axis
@@ -297,12 +351,12 @@ def design(mach: float = MACH, r_lip: float = R_LIP, cone_deg: float = CONE_DEG,
     inner = [(R_CB, 0.0), (R_CB, y(d_taper)), (R_SHOULDER, y(d_shoulder)), (0.0, y_tip)]
     outer = [(r_lip, y_lip), (R_DUCT, y(d_duct)), (R_DUCT, y(ISOLATOR_END)), (R_COMBUSTOR_EXIT, y(d_comb)),
              (r_exit, 0.0)]
-    # Outside: the flowpath plus the wall (tapering to the nozzle exit), and
-    # a 10° flare behind the blunt lip; they meet at the cowl's belt.
+    # Outside: the flowpath plus the wall, and a 10° flare behind the blunt
+    # lip; they meet at the cowl's belt.
     tf = math.tan(math.radians(LIP_FLARE_DEG))
     r_top = r_lip + LIP_FLAT
     d_belt = (r_lip + wall_t - r_top) / (tf + tw)
-    casing = [(r_exit + NOZZLE_EXIT_T, 0.0), (R_COMBUSTOR_EXIT + wall_t, y(d_comb)), (R_DUCT + wall_t, y(ISOLATOR_END)),
+    casing = [(r_exit + wall_t, 0.0), (R_COMBUSTOR_EXIT + wall_t, y(d_comb)), (R_DUCT + wall_t, y(ISOLATOR_END)),
               (R_DUCT + wall_t, y(d_duct)), (r_top + d_belt * tf, y(d_belt)), (r_top, y_lip)]
     r_spike_lip = spike_len * tc
     body = [(0.0, 0.0)] + casing + [(r_spike_lip, y_lip), (0.0, y_tip)]
@@ -318,44 +372,84 @@ def design(mach: float = MACH, r_lip: float = R_LIP, cone_deg: float = CONE_DEG,
     y_top_out = y(d_taper) - CORE_CLEAR - (R_DUCT - R_CB) * sv
     core = CoreSpec(r_in=R_CB, r_out=R_DUCT, y_top_out=y_top_out, t_vert=CORE_T, slope=sv, hdr_in=(0.0, 0.0),
                     hdr_out=(0.0, 0.0), hdr_a=(HEADER_R, HEADER_R * sv))
-    core.hdr_in = (R_CB, core.y_bot(R_CB) + HEADER_INSET)
+    core.hdr_in = (R_CB - HEADER_IN_SHIFT, core.y_bot(R_CB) + HEADER_INSET)
     core.hdr_out = (R_DUCT, core.y_top(R_DUCT) - HEADER_INSET)
 
-    # The hydrogen channel, in two pieces in a sector's mid-plane. Layers sit
-    # a skin plus a channel radius in from each wall.
-    w = CHANNEL_WALL + channel_r
-    shell = _offset(inner[::-1], -w)                      # tip -> plug, offset inwards
-    cowl_in = _offset(outer[:3], w)                        # lip -> isolator, offset outwards
-    cowl_out = _offset(casing[::-1], -w)                   # lip -> nozzle exit, offset inwards
-    # Star: arms leave the bore's top and land on the spike layer where the
-    # spike is 7.5 mm in radius (12 channels at a 2.9 mm pitch).
-    y_arm = y_tip - 7.5 / tc
-    r_arm = _interp_r(shell[:2], y_arm)
-    hub = (0.0, y_arm + r_arm * sv)
-    h_in = (R_CB - w, core.hdr_in[1])                      # spike channels end in the inner header
-    h_out = (R_DUCT + w, core.hdr_out[1])                  # cowl channels start at the outer header
-    apex = _intersect(cowl_in[0], cowl_in[1], cowl_out[0], cowl_out[1])
-    # Injector: from the outer layer just inside the combustor, inwards and
-    # down at INJECT_DEG until it's 0.8 mm into the air.
+    # ── The wall jackets ────────────────────────────────────────────────────
+    # Each is a layer of coolant behind a skin, offset from the flowpath wall:
+    # layer A (SKIN_T to SKIN_T + LAYER_T), a septum, layer B beyond it, and
+    # an outer skin. All are cavities, polygons of revolution; the lattice
+    # (a gyroid sheet) is put inside them by the part's SDF.
+    a0, a1 = SKIN_T, SKIN_T + LAYER_T
+    b0, b1 = a1 + SEPTUM_T, a1 + SEPTUM_T + LAYER_T
+    if b1 + SKIN_OUT > wall_t * math.cos(math.radians(NOZZLE_DEG)) + 1e-9:
+        raise ValueError(f"wall_t {wall_t:g} mm is too thin for two layers of {LAYER_T:g} mm with their skins and septum "
+                         f"(needs {(b1 + SKIN_OUT) / math.cos(math.radians(NOZZLE_DEG)):.1f} mm)")
+    flow_a, flow_b = _offset(outer, a0), _offset(outer, a1)          # lip -> nozzle exit, into the wall
+    sep_a, sep_b = _offset(outer, b0), _offset(outer, b1)
+    cow_in = _offset(casing[::-1], -SKIN_OUT)                         # the outer skin's inner face, lip -> exit
+    # Spike layer, inside the centre-body: from just under the star to the inner header.
+    shell_a, shell_b = _offset(inner[::-1], -a0), _offset(inner[::-1], -a1)      # tip -> plug
+    y_arm = y_tip - 7.5 / tc                                          # where the star's arms land
+    r_a, r_b = _interp_r(shell_a, y_arm), _interp_r(shell_b, y_arm)
+    e_arm = (0.5 * (r_a + r_b), y_arm)
+    y_roof = y_arm + 0.5 * (r_a - r_b) * sv                           # the layer's roof: an arch at CORE_DEG
+    y_floor_s = core.hdr_in[1] - 2.5
+    spike = [(0.5 * (r_a + r_b), y_roof)] + [(float(x), float(yy)) for x, yy in _slice(shell_a, y_floor_s, y_arm)] \
+        + [(float(x), float(yy)) for x, yy in _slice(shell_b, y_floor_s, y_arm)[::-1]]
+    # Cowl: layer A from the outer header up; layer B all the way down; the
+    # chamber joins them above the septum, pointed at the lip.
+    y_sep = y(d_belt) - 3.0                                           # the septum's top: the cowl is full thickness below it
+    y_a_lo = core.hdr_out[1] - 1.0
+    y_b_lo = 3.0                                                      # layer B's floor, above the bed
+    apex = _intersect(flow_a[0], flow_a[1], cow_in[0], cow_in[1])
+    cowl_a = _band(flow_a, flow_b, y_a_lo, y_sep + 0.5, y_a_lo, y_sep + 0.5)
+    cowl_b = _band(sep_a, sep_b, y_b_lo, y_sep + 0.5, y_b_lo, y_sep + 0.5)
+    chamber = [(float(_interp_r(flow_a, y_sep)), y_sep), (float(apex[0]), float(apex[1])),
+               (float(_interp_r(cow_in, y_sep)), y_sep)]
+    # Combustor and nozzle: layer A again, from above the crossover tubes up
+    # to a roof, fed by them from layer B's foot.
+    mid_b, mid_a = _offset(outer, 0.5 * (b0 + b1)), _offset(outer, 0.5 * (a0 + a1))
+    st = math.tan(math.radians(CROSS_DEG))
+    y_x0 = y_b_lo + 0.8
+    r_x0 = _interp_r(mid_b, y_x0)
+    y_x1 = y_x0
+    for _ in range(60):
+        y_x1 = y_x0 + (r_x0 - _interp_r(mid_a, y_x1)) * st
+    cross = [(float(r_x0), float(y_x0)), (float(_interp_r(mid_a, y_x1)), float(y_x1))]
+    y_inj_roof = y(ISOLATOR_END) + 2.5                                # the roof's low side, just above the combustor's start
+    roof_rise = (_interp_r(flow_b, y_inj_roof) - _interp_r(flow_a, y_inj_roof)) * sv
+    nozzle_a = _band(flow_a, flow_b, y_x1 - CROSS_FLOOR, y_inj_roof, y_x1 - CROSS_FLOOR, y_inj_roof + roof_rise)
+    # Injector: from layer A's middle just under its roof, inwards and down
+    # at INJECT_DEG until it's 0.8 mm into the air.
     si = math.tan(math.radians(INJECT_DEG))
-    y_i0 = y(ISOLATOR_END + 1.0)
-    r_i0 = _interp_r(cowl_out, y_i0)
+    y_i0 = y_inj_roof - 1.5
+    r_i0 = _interp_r(mid_a, y_i0)
     yy = y_i0
-    for _ in range(60):                                    # fixed point: ro(y) at the orifice
+    for _ in range(60):                                               # fixed point: the flow wall's radius at the orifice
         r_i1 = _interp_r(outer, yy) - 0.8
         yy = y_i0 - (r_i0 - r_i1) * si
     i1 = (r_i1, yy)
-    shell_mid = [tuple(p) for p in shell[1:] if p[1] > h_in[1]]     # the shoulder and taper corners
-    out_mid = [tuple(p) for p in cowl_out[1:] if p[1] > y_i0]       # belt, foot of the belt
-    spike_ch = [hub, (r_arm, y_arm)] + shell_mid + [h_in]
-    cowl_ch = [h_out, tuple(cowl_in[1]), tuple(apex)] + out_mid + [(r_i0, y_i0), i1]
-    channels = [[(float(a), float(b)) for a, b in c] for c in (spike_ch, cowl_ch)]
+    # Star: arms leave the bore's top and land in the spike layer.
+    hub = (0.0, y_arm + e_arm[0] * sv)
+    arm = [hub, e_arm]
     tip_bore = BORE_R * sv
     bore = [(0.0, -1.0), (BORE_R, -1.0), (BORE_R, hub[1]), (0.0, hub[1] + tip_bore)]
-    stations = dict(hub=hub, arm=(r_arm, y_arm), hin=h_in, hout=h_out, apex=tuple(apex), i0=(r_i0, y_i0), orifice=i1)
+    zones = {"spike": [(float(x), float(yy)) for x, yy in _slice(shell_a, y_floor_s, y_arm - 1.0)]
+             + [(float(x), float(yy)) for x, yy in _slice(shell_b, y_floor_s, y_arm - 1.0)[::-1]],
+             "cowl_a": _band(flow_a, flow_b, y_a_lo, y_sep, y_a_lo, y_sep),
+             "cowl_b": _band(sep_a, sep_b, y_b_lo, y_sep, y_b_lo, y_sep),
+             "nozzle_a": _band(flow_a, flow_b, y_x1 - CROSS_FLOOR, y_inj_roof - 0.5, y_x1 - CROSS_FLOOR, y_inj_roof - 0.5)}
+    tubes = {"arm": arm, "crossover": cross, "injector": [(float(r_i0), float(y_i0)), (float(i1[0]), float(i1[1]))]}
+    coolant = {"spike": spike, "cowl_a": cowl_a, "chamber": chamber, "cowl_b": cowl_b, "nozzle_a": nozzle_a}
+    ys = np.linspace(core.y_top(core.r_out), y_lip, 400)
+    y_throat = float(ys[int(np.argmin([_interp_r(outer, yy) ** 2 - _interp_r(inner, yy) ** 2 for yy in ys]))])
+    stations = dict(throat=(float(_interp_r(outer, y_throat)), y_throat), hub=hub, arm=e_arm, apex=(float(apex[0]), float(apex[1])), sep=(float(_interp_r(flow_a, y_sep)), y_sep),
+                    x0=cross[0], x1=cross[1], i0=(float(r_i0), float(y_i0)), orifice=(float(i1[0]), float(i1[1])),
+                    roof=(float(_interp_r(flow_a, y_inj_roof)), y_inj_roof), hin=core.hdr_in, hout=core.hdr_out)
     return ScramjetDesign(
         shock_deg=beta, y_lip=y_lip, y_tip=y_tip, inner=inner, outer=outer, casing=casing, air=air, body=body,
-        bore=bore, channels=channels, core=core,
+        bore=bore, coolant=coolant, sheet_zones=zones, tubes={k: [(float(a), float(b)) for a, b in v] for k, v in tubes.items()}, core=core,
         stations={k: (float(v[0]), float(v[1])) for k, v in stations.items()}, n=n)
 
 
@@ -437,8 +531,10 @@ def core_layers(core: CoreSpec, n_layers: int = 12) -> list:
         k = 2.0 * math.pi * (g / CELL_HOT + (1.0 - g) / CELL_COLD)       # the field's blended wavenumber
         lvl = g * lattice_level(CELL_HOT) + (1.0 - g) * lattice_level(CELL_COLD)
         t = min(max((1.0 - s) * t_perp / CHOKE_BAND, 0.0), 1.0)           # height above the bottom face
-        lvl_air = lvl + AIR_CHOKE * (1.0 - t * t * (3.0 - 2.0 * t))
-        area_h, phi_h, area_a, phi_a = _gyroid_stats(round(lvl, 2), round(lvl_air, 2))
+        u = min(max(s * t_perp / OPEN_BAND, 0.0), 1.0)                    # depth under the top face
+        opened = AIR_OPEN * (1.0 - u * u * (3.0 - 2.0 * u))
+        lvl_air = lvl - opened + AIR_CHOKE * (1.0 - t * t * (3.0 - 2.0 * t))
+        area_h, phi_h, area_a, phi_a = _gyroid_stats(round(lvl + opened, 2), round(lvl_air, 2))
         out.append(dict(cell=2.0 * math.pi / k, level=lvl, area_h=area_h * k, phi_h=phi_h, area_a=area_a * k,
                         phi_a=phi_a, vol=vol / n_layers))
     return out
@@ -473,7 +569,7 @@ def _nusselt(re, pr, heating_exp):
 
 def precool_estimate(geo: ScramjetDesign, mach: float = MACH, altitude_m: float = 25000.0,
                      equivalence: float = 1.0, t_h2_in: float = 100.0, wall_flux_mw_m2: float = 1.0,
-                     t_limit: float = 1000.0) -> dict:
+                     t_limit: float = 1000.0, comb_flux_mw_m2: float = 0.8) -> dict:
     """First-order heat balance (not a CFD result). Every assumption:
 
     * Standard atmosphere at `altitude_m` (isothermal 216.65 K above 11 km),
@@ -484,7 +580,10 @@ def precool_estimate(geo: ScramjetDesign, mach: float = MACH, altitude_m: float 
       slows it but doesn't change its stagnation enthalpy.
     * Hydrogen at the equivalence ratio, entering at `t_h2_in`; cp constant.
     * The spike and the cowl's internal wall, lip to the core, take
-      `wall_flux_mw_m2` uniformly (regenerative load).
+      `wall_flux_mw_m2` uniformly (regenerative load); the wall below the
+      core (isolator, combustor, nozzle) takes `comb_flux_mw_m2`, through
+      the jackets the hydrogen runs last (cowl layer B down, the crossover
+      tubes, then layer A up to the injectors).
     * Precooler: the gyroid core. It is cut into equal-volume layers from
       the hot face to the cold one (the grade), each with its own cell,
       wall, wetted area per volume and fluid fractions, found by sampling
@@ -511,7 +610,7 @@ def precool_estimate(geo: ScramjetDesign, mach: float = MACH, altitude_m: float 
       it also reports the Mach number in the labyrinth and the duct Mach at
       which its narrowest layer chokes: it shows when the estimate stops
       being fair.
-    * Order: spike, then precooler, then cowl, then injection.
+    * Order: spike, then precooler, then cowl, then combustor and nozzle, then injection.
     """
     T = 216.65
     p = 22632.1 * math.exp(-9.80665 * (altitude_m - 11000.0) / (287.05 * T))
@@ -528,7 +627,8 @@ def precool_estimate(geo: ScramjetDesign, mach: float = MACH, altitude_m: float 
     q = wall_flux_mw_m2 * 1e6
     a_spike = _frustum_area(geo.inner, core.y_top(core.r_in), geo.y_tip) * 1e-6
     a_cowl = _frustum_area(geo.outer, core.y_top(core.r_out), geo.y_lip) * 1e-6
-    q_spike, q_cowl = q * a_spike, q * a_cowl
+    a_comb = _frustum_area(geo.outer, 0.0, core.y_bot(core.r_out)) * 1e-6
+    q_spike, q_cowl, q_comb = q * a_spike, q * a_cowl, comb_flux_mw_m2 * 1e6 * a_comb
     t1 = t_h2_in + q_spike / c_h2
     # Precooler.
     layers = core_layers(core)
@@ -581,13 +681,14 @@ def precool_estimate(geo: ScramjetDesign, mach: float = MACH, altitude_m: float 
     q_pc = eff * c_min * (t_aw - t1)
     t2 = t1 + q_pc / c_h2
     t3 = t2 + q_cowl / c_h2
-    load = q_spike + q_pc + q_cowl
+    t4 = t3 + q_comb / c_h2
+    load = q_spike + q_pc + q_cowl + q_comb
     sink = c_h2 * (t_limit - t_h2_in)
     p_core = rho_core * 287.05 * t_aw
     return dict(rho=rho, V=V, p=p, m_air=m_air, m_h2=m_h2, t0=t0, t_aw=t_aw, a_cap_mm2=a_cap * 1e6,
-                q_spike_kw=q_spike / 1e3, q_cowl_kw=q_cowl / 1e3, q_pc_kw=q_pc / 1e3, load_kw=load / 1e3,
+                q_spike_kw=q_spike / 1e3, q_cowl_kw=q_cowl / 1e3, q_comb_kw=q_comb / 1e3, q_pc_kw=q_pc / 1e3, load_kw=load / 1e3,
                 sink_kw=sink / 1e3, margin=sink / load, dT_air=q_pc / c_air, dT_h2_pc=q_pc / c_h2,
-                t_h2=(t_h2_in, t1, t2, t3), h_air=float(np.mean([r[0] for r in rows])),
+                t_h2=(t_h2_in, t1, t2, t3, t4), h_air=float(np.mean([r[0] for r in rows])),
                 h_h2=float(np.mean([r[1] for r in rows])), re_air=rows[0][2], re_h2=rows[0][3],
                 d_h_mm=float(np.mean([r[4] for r in rows])) * 1e3, ntu=ntu, eff=eff, ua=ua,
                 area_air_cm2=area_tot * 1e4, area_h2_cm2=area_tot * 1e4, max_air_drop=sink / c_air,
@@ -613,6 +714,23 @@ def _np_polygon(px, py, verts):
         c1, c2, c3 = py >= vi[1], py < vj[1], ex * wy > ey * wx
         s = np.where((c1 & c2 & c3) | (~c1 & ~c2 & ~c3), -s, s)
     return s * np.sqrt(d)
+
+
+def _np_polygon_near(px, py, verts, h, pad=3.0):
+    """`_np_polygon`, computed only on the polygon's bounding box and `pad` mm
+    round it; beyond, pad plus the distance to that window, which is a lower
+    bound on the true distance. (px, py are the grid's meshgrid, spacing h.)"""
+    v = np.asarray(verts, float)
+    x0, x1 = v[:, 0].min() - pad, v[:, 0].max() + pad
+    y0, y1 = v[:, 1].min() - pad, v[:, 1].max() + pad
+    xs, ys = px[:, 0], py[0, :]
+    i0, i1 = np.searchsorted(xs, x0), np.searchsorted(xs, x1)
+    j0, j1 = np.searchsorted(ys, y0), np.searchsorted(ys, y1)
+    dx = np.maximum(np.maximum(x0 - xs, xs - x1), 0.0)[:, None]
+    dy = np.maximum(np.maximum(y0 - ys, ys - y1), 0.0)[None, :]
+    out = pad + np.hypot(dx, dy) + 0.0 * px
+    out[i0:i1, j0:j1] = _np_polygon(px[i0:i1, j0:j1], py[i0:i1, j0:j1], verts)
+    return out
 
 
 def _np_polyline(px, py, verts):
@@ -703,11 +821,12 @@ class Meridian:
     """The design's 2D fields, baked once on a grid in the meridional plane
     (h = 0.1 mm) and read back bilinearly: `rad` holds, over (r, y), signed
     distances to polygons of revolution: the body, the air, the axisymmetric
-    hydrogen (bore and both headers) and each header's diamond alone;
-    `sec` holds, over (u, y), a sector's mid-plane,
-    the distance to the hydrogen channels' centrelines. A few loads replace
-    about fifty unrolled polygon edges per part, which is what kept the
-    kernel's compile time down."""
+    hydrogen (bore and both headers), each header's diamond alone, the wall
+    jackets' cavities and the zones of them the gyroid sheet runs in; `sec` holds, over (u, y), a sector's mid-plane,
+    the distance to the discrete channels' centrelines (star arms,
+    crossovers, injectors). A few loads replace about a hundred unrolled
+    polygon edges per part, which is what kept the kernel's compile time
+    down."""
 
     def __init__(self, geo: ScramjetDesign, h: float = 0.1):
         self.h = h
@@ -715,7 +834,7 @@ class Meridian:
         r_max = max(r for r, _ in geo.casing) + 2.0
         self.nx = int(math.ceil(r_max / h)) + 1
         self.ny = int(math.ceil((geo.y_tip + 2.0 - self.y0) / h)) + 1
-        self.rad = ti.Vector.field(5, ti.f32, shape=(self.nx, self.ny))
+        self.rad = ti.Vector.field(7, ti.f32, shape=(self.nx, self.ny))
         self.sec = ti.field(ti.f32, shape=(self.nx, self.ny))
         # Every field is allocated before the first write: one SNode tree.
         self.seal = _Seal(CORE_BIAS)
@@ -725,9 +844,11 @@ class Meridian:
         d_in = _np_polygon(R, Y, geo.core.diamond(geo.core.hdr_in))
         d_out = _np_polygon(R, Y, geo.core.diamond(geo.core.hdr_out))
         hydrogen = np.minimum(np.minimum(_np_polygon(R, Y, _mirror(geo.bore)), d_in), d_out)
-        rad = np.stack([_np_polygon(R, Y, _mirror(geo.body)), _np_polygon(R, Y, geo.air), hydrogen, d_in, d_out],
-                       axis=-1)
-        sec = np.minimum(*[_np_polyline(R, Y, c) for c in geo.channels])
+        cool = np.minimum.reduce([_np_polygon_near(R, Y, p, h) for p in geo.coolant.values()])
+        zone = np.minimum.reduce([_np_polygon_near(R, Y, p, h) for p in geo.sheet_zones.values()])
+        rad = np.stack([_np_polygon(R, Y, _mirror(geo.body)), _np_polygon(R, Y, geo.air), hydrogen, d_in, d_out, cool,
+                        zone], axis=-1)
+        sec = np.minimum.reduce([_np_polyline(R, Y, c) for c in geo.tubes.values()])
         self.rad.from_numpy(rad.astype(np.float32))
         self.sec.from_numpy(sec.astype(np.float32))
 
@@ -788,10 +909,16 @@ class ScramjetPart(GeometryObject):
         self.inv_lip = 1.0 / (1.73 * (self.k_hot + 36.0 * dk) + 1.5 * 1.5 / CORE_SKIN
                               + 1.5 * self.bias / CORE_CAP_BAND + 1.5 * AIR_CHOKE / CHOKE_BAND
                               + self.seal.lipschitz())
+        # The wall jackets: a gyroid sheet in each cavity, thicker where the
+        # heat flux peaks (the lip, the throat and the injector station).
+        self.k_jacket = 2.0 * math.pi / JACKET_CELL
+        self.lv_thin, self.lv_thick = (lattice_level(JACKET_CELL, t) for t in JACKET_SHEET)
+        self.hot = ((geo.y_lip - 3.0, 10.0), (geo.stations["throat"][1], 12.0), (geo.stations["i0"][1], 12.0))
+        self.inv_lip_j = 1.0 / (1.73 * self.k_jacket + 0.1)
         if part == _AIR:
             R, y0, y1 = max(r for r, _ in geo.air), -0.5, geo.y_lip + 1.0
         elif part == _HYDROGEN:
-            R, y0, y1 = max(r for r, _ in geo.channel) + CHANNEL_R, -0.5, geo.bore[-1][1] + 0.5
+            R, y0, y1 = max(r for r, _ in geo.casing), -0.5, geo.bore[-1][1] + 0.5
         else:
             R, y0, y1 = max(r for r, _ in geo.casing), -0.5, geo.y_tip + 0.5
         self.bounds_min = (-R - 0.5, y0, -R - 0.5)
@@ -830,17 +957,44 @@ class ScramjetPart(GeometryObject):
             fine = 1.0 - _smoothstep(0.15, 0.85, s)
             g = _gyroid((q - self.q0) * ti.math.mix(self.k_cold, self.k_hot, fine))
             level = ti.math.mix(self.lv_cold, self.lv_hot, fine)
-            level_air = level + AIR_CHOKE * (1.0 - _smoothstep(0.0, CHOKE_BAND, (q.y - (top - self.t_vert)) * self.cs))
+            # Shift the wall at the top face towards the hydrogen: the air's
+            # passages open wide where it enters; the wall keeps its thickness.
+            opened = AIR_OPEN * (1.0 - _smoothstep(0.0, OPEN_BAND, -kv_top))
+            level = level + opened
+            level_air = level - 2.0 * opened + AIR_CHOKE * (1.0 - _smoothstep(0.0, CHOKE_BAND, (q.y - (top - self.t_vert)) * self.cs))
             v = g * _smoothstep(0.0, CORE_SKIN, -rad[1])
             v = ti.min(v, self.bias * _smoothstep(CORE_CAP, CORE_CAP + CORE_CAP_BAND, -kv))
             v = self.seal.apply(q, v)
         return ti.Vector([v, level, kv, level_air])
 
     @ti.func
+    def _jacket_level(self, y: ti.f32) -> ti.f32:
+        """The jackets' sheet, in gyroid level units, at height y."""
+        w = 0.0
+        for i in ti.static(range(len(self.hot))):
+            u = (y - self.hot[i][0]) / self.hot[i][1]
+            w = ti.max(w, ti.exp(-u * u))
+        return self.lv_thin + (self.lv_thick - self.lv_thin) * w
+
+    @ti.func
+    def _jacket(self, q: ti.math.vec3, rad):
+        """Signed distance to the hydrogen in the wall jackets: a cavity
+        (rad[5]) less the gyroid sheet inside it (where rad[6], the sheet's
+        zone, allows: the uniform layers, so no pockets form at the roofs
+        and in the thin chamber)."""
+        cj = rad[5]
+        d = cj
+        if cj < CORE_GUARD:
+            g = _gyroid(q * self.k_jacket)
+            sheet = ti.max((ti.abs(g) - self._jacket_level(q.y)) * self.inv_lip_j, rad[6])
+            d = ti.max(cj, -sheet)
+        return d
+
+    @ti.func
     def _fields(self, q: ti.math.vec3):
-        """(body, air, channels, core hydrogen) at q: signed distances (<0
-        inside) to the body, to the air, to the hydrogen channels, headers
-        and bore, and to the lattice's hydrogen."""
+        """(body, air, hydrogen) at q: signed distances (<0 inside) to the
+        body, to the air, and to all the hydrogen but what the air displaces:
+        the channels, headers, bore, the core's lattice and the wall jackets."""
         r = ti.sqrt(q.x * q.x + q.z * q.z)
         # The channels' sector: fold the angle onto the nearest one's mid-plane.
         th = ti.atan2(q.z, q.x)
@@ -869,19 +1023,19 @@ class ScramjetPart(GeometryObject):
         air = ti.max(rad[1], ti.min(-kv, la))
         h2_core = ti.max(ti.max(rad[1], kv), lh)
         chan = ti.min(ti.sqrt(sec * sec + v * v) - self.ch_r, rad[2])
-        return rad[0], air, chan, h2_core
+        return rad[0], air, ti.min(ti.min(chan, h2_core), self._jacket(q, rad))
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
         q = p - self.center
-        body, air, chan, h2_core = self._fields(q)
+        body, air, h2 = self._fields(q)
         d = 0.0
         if ti.static(self.part == _AIR):
             d = air
         elif ti.static(self.part == _HYDROGEN):
-            d = ti.max(ti.max(ti.min(chan, h2_core), -air), body)
+            d = ti.max(ti.max(h2, -air), body)
         else:
-            d = ti.max(body, -ti.min(air, ti.min(chan, h2_core)))
+            d = ti.max(body, -ti.min(air, h2))
         if ti.static(self.cut == 1):
             d = ti.max(d, ti.min(q.x, q.z))      # a quarter off, through two channels' mid-planes
         elif ti.static(self.cut == 2):
@@ -990,8 +1144,10 @@ def print_design(geo: ScramjetDesign) -> None:
     print(f"Axisymmetric scramjet mock-up: {geo.y_tip:.0f} mm tall, nozzle down, exit diameter {2 * r_exit:.0f} mm; "
           f"lip on the Mach {MACH:g} cone shock ({CONE_DEG:g}° cone, shock {geo.shock_deg:.1f}°), "
           f"capture {e['a_cap_mm2']:.0f} mm², throat {a_thr:.0f} mm² (contraction {e['a_cap_mm2'] / a_thr:.1f})")
-    print(f"  Hydrogen: {geo.n} identical paths, {2 * CHANNEL_R:.1f} mm bore: spike -> inner header -> gyroid core -> "
-          f"outer header -> cowl hairpin -> injector at {90 - INJECT_DEG:g}° to the axis")
+    print(f"  Hydrogen: bore -> star -> spike jacket -> inner header -> gyroid core -> outer header -> cowl layer A up "
+          f"-> hairpin at the lip -> layer B down the whole wall -> {geo.n} crossover tubes at the nozzle exit -> "
+          f"nozzle and combustor layer A up -> {geo.n} injectors at {90 - INJECT_DEG:g}° to the axis "
+          f"(jackets: {LAYER_T:g} mm layers of {JACKET_CELL:g} mm gyroid, {JACKET_SHEET[0]:g}-{JACKET_SHEET[1]:g} mm sheets)")
     print(f"  First-order precooler estimate, Mach {MACH:g} at 25 km, phi = 1, 1 MW/m² on the inlet walls:\n"
           f"    air {e['m_air'] * 1e3:.0f} g/s at T0 {e['t0']:.0f} K (recovery {e['t_aw']:.0f} K); "
           f"hydrogen {e['m_h2'] * 1e3:.2f} g/s ({e['per_channel_g_s']:.2f} g/s a channel)\n"
@@ -1005,7 +1161,8 @@ def print_design(geo: ScramjetDesign) -> None:
           f"this air only below duct Mach {e['mach_choke']:.2f}. Printable, not flightworthy: the price of the "
           f"lattice's exit face\n"
           f"    hydrogen {th[0]:.0f} -> {th[1]:.0f} K (spike, {e['q_spike_kw']:.1f} kW) -> {th[2]:.0f} K (precooler) "
-          f"-> {th[3]:.0f} K (cowl, {e['q_cowl_kw']:.1f} kW) at injection\n"
+          f"-> {th[3]:.0f} K (cowl, {e['q_cowl_kw']:.1f} kW) -> {th[4]:.0f} K (combustor and nozzle, "
+          f"{e['q_comb_kw']:.1f} kW) at injection\n"
           f"    heat sink to 1000 K: {e['sink_kw']:.0f} kW against {e['load_kw']:.0f} kW -> margin {e['margin']:.1f}x; "
           f"all of it would cool the air only {e['max_air_drop']:.0f} K (fuel-limited)")
 
