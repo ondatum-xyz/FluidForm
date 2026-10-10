@@ -20,7 +20,7 @@ V4  Refusals: a target of the wrong size, a move that starts before the
 Example (Examples/Advanced/example_coral_vent.py), built uncut:
 
 V5  Section report: 1 channel in, 64 out; the cold fluid is one piece at
-    every station; walls 0.6-0.9 mm; walls lean <= 40° at 260 mm
+    every station; walls 0.6-0.9 mm; walls lean <= 40° at the example's length (170 mm)
 V6  Hot, wall, cold and the two flanges never overlap (by more than a
     voxel), and hot + wall + cold fill the envelope
 V7  The flanges: bolt holes are open, the ring is solid between them, and
@@ -31,6 +31,22 @@ V8  Every part's SDF is positive outside the bounds it reports; a
 V9  The scene's lengthwise section plane (section_z) runs through a row of
     channels: at the outlet it crosses all 8 of the row's hot channels
     (z = 0, between two rows, crosses none)
+
+The hot inlet manifold (VentPart: a pipe through the +x side of the housing
+turning up into the trunk), on the voxelised part:
+
+V10 Prints as it stands, layer by layer: every solid voxel (wall, skin, round
+    flange) lies within the self-supporting angle of solid in the layer
+    below. Covers the manifold roof and floor, the collar and the cone at
+    the trunk's foot; checks itself by planting a flat slab. (Up to the top
+    frame: its flat underside is a known overhang, outside this issue)
+V11 Hot is one piece from the side port to all 64 outlets; cold is one
+    piece from the round inlet to the rectangular outlet; the two never
+    touch (a wall lies between); no closed cells (26-connected air pockets
+    with no way out, such as a void planted in the grid to check the check)
+V12 The manifold's facts: the bottom face is cold only, the port opens on
+    the +x side past the skin, the pipe crosses the cold annulus without
+    blocking more than 20% of it, and the vent stands on the bed
 
 Run:
     python Tests/run_tests.py coral_vent
@@ -123,11 +139,11 @@ def test_v1_field():
     t = SEC
     P = _grid(t.max_radius, 260)
     # Budding stage: the disc section's own field.
-    err = max(float(np.abs(_section(t, P, s)[:, :1] - _section(t.disc, P, s)[:, :1]).max()) for s in (0.1, 0.25, 0.4, 0.45))
+    err = max(float(np.abs(_section(t, P, s)[:, :1] - _section(t.disc, P, s)[:, :1]).max()) for s in (0.1, 0.3, 0.5, 0.65))
     _assert(err < 1e-5, "V1 up to morph_start the field is the disc section's", f"{err:.1e}")
     # Move stage: exact distance to the moved circles.
     worst = 0.0
-    for s in (0.5, 0.65, 0.88, 1.0):
+    for s in (0.72, 0.85, 0.95, 1.0):
         got = _section(t, P, s)[:, 0]
         c = t.centers_py(s)
         ref = (np.linalg.norm(P[:, None] - c[None], axis=-1) - t.radius_py(s)).min(axis=1)
@@ -207,7 +223,7 @@ def test_v5_report():
     wt = [r["thickest_wall"] for r in rows if r["thickest_wall"] > 0]
     lean = max(r["lean"] for r in rows)
     _assert(min(ws) >= 0.6 and max(wt) <= 0.9, "V5 report: walls 0.6-0.9 mm", f"{min(ws):.2f}-{max(wt):.2f}")
-    _assert(lean <= 40.0, "V5 report: walls lean <= 40° from the axis at 260 mm", f"{lean:.1f}°")
+    _assert(lean <= 40.0, "V5 report: walls lean <= 40° from the axis at 170 mm", f"{lean:.1f}°")
 
 
 def test_v6_partition():
@@ -297,6 +313,177 @@ def test_v9_section_plane():
     _assert(n_mid == 0, "V9 (and z = 0 crosses none: it runs between two rows)", f"{n_mid}")
 
 
+# ── The manifold, on a voxel grid ────────────────────────────────────────────
+
+import math
+
+@ti.kernel
+def _vent_voxels(nx: int, ny: int, nz: int, x0: float, y0: float, z0: float, h: float,
+                 out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
+    # 1 printed (wall, skin, flanges), 2 hot fluid, 3 cold fluid, 0 air.
+    for i, j, k in ti.ndrange(nx, ny, nz):
+        p = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h])
+        v = ti.u8(0)
+        if OBJS[1].SDF(p) < 0.0 or OBJS[3].SDF(p) < 0.0 or OBJS[4].SDF(p) < 0.0:
+            v = ti.u8(1)
+        elif OBJS[0].SDF(p) < 0.0:
+            v = ti.u8(2)
+        elif OBJS[2].SDF(p) < 0.0:
+            v = ti.u8(3)
+        out[i, j, k] = v
+
+
+_VOX = {}
+
+
+def _vent_grid(h=0.3):
+    """Voxels of the whole vent, padded by 2 mm (air) on every side, bed
+    plane a fraction of a voxel under the first layer's centres."""
+    if h not in _VOX:
+        R = SECTION.max_radius + vent.SKIN + vent.FLANGE_W + 2.0
+        xmax = max(R, float(OBJS[1].bounds_max[0]) + 2.0)
+        lo = np.array([-R, -2.0 - 0.27 * h, -R])
+        hi = np.array([xmax, vent.LENGTH + 2.0, R])
+        n = np.ceil((hi - lo) / h).astype(int)
+        g = np.zeros(n, np.uint8)
+        _vent_voxels(int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, g)
+        _VOX[h] = (g, lo)
+    return _VOX[h]
+
+
+def _unsupported(solid, h, k=4, angle=50.0):
+    """Voxels of `solid` (bool grid, axis 1 up) farther than the
+    self-supporting angle allows from solid k layers below. Layers k apart
+    keep the allowance above a voxel so faces right at the angle don't alias."""
+    from scipy import ndimage
+    allow = k * h / math.tan(math.radians(angle)) + 0.75 * h
+    bad = []
+    for j in range(k, solid.shape[1]):
+        cur = solid[:, j, :]
+        if cur.any():
+            dist = ndimage.distance_transform_edt(~solid[:, j - k, :]) * h
+            bad += [(i, j, kk) for i, kk in zip(*np.nonzero(cur & (dist > allow)))]
+    return bad
+
+
+def test_v10_prints_as_it_stands():
+    try:
+        import scipy  # noqa: F401
+    except ImportError:
+        print("  SKIP  V10 layer printability (scipy not installed)")
+        return
+    h = 0.3
+    g, lo = _vent_grid(h)
+    j_top = int((vent.LENGTH - vent.FLANGE_T - 1.0 - lo[1]) / h)      # below the top frame
+    solid = (g == 1)[:, :j_top, :].copy()
+    solid[:, lo[1] + (np.arange(solid.shape[1]) + 0.5) * h < 0.0, :] = True      # the bed: everything below y = 0
+    bad = _unsupported(solid, h)
+    where = [tuple(np.round(lo + (np.array(b) + 0.5) * h, 1)) for b in bad[:3]]
+    _assert(not bad, "V10 every layer supported within 50° of the one below (manifold, collar, trunk foot included)",
+            f"{len(bad)} unsupported voxels, e.g. {where}")
+    # The manifold alone, at a tighter angle: nothing in it should be near the limit.
+    zone = solid[:, :int((vent.ZONE_TOP - lo[1]) / h), :]
+    bad45 = _unsupported(zone, h, angle=48.0)
+    _assert(not bad45, "V10 the manifold zone holds at 48° too (margin over the 45° house angle)", f"{len(bad45)} voxels")
+    # Self-check: a flat slab hanging out from the skin, in the manifold zone, must be caught.
+    planted = solid.copy()
+    j0 = int(12.0 / h)
+    i0 = int((-8.0 - lo[0]) / h)
+    k0 = int((-8.0 - lo[2]) / h)
+    ib = int((vent.SKIN + SECTION.R_disc + 4.0 - lo[0]) / h)
+    planted[ib:ib + 40, j0:j0 + 3, k0:k0 + 40] = True
+    _assert(len(_unsupported(planted, h)) > 200, "V10 the check catches a planted flat overhang")
+
+
+def test_v11_connectivity_and_cells():
+    try:
+        from scipy import ndimage
+    except ImportError:
+        print("  SKIP  V11 connectivity (scipy not installed)")
+        return
+    h = 0.3
+    g, lo = _vent_grid(h)
+    st = np.ones((3, 3, 3))
+
+    def idx(x, y, z):
+        return (int((x - lo[0]) / h), int((y - lo[1]) / h), int((z - lo[2]) / h))
+
+    hot, _ = ndimage.label(g == 2, structure=st)
+    cold, _ = ndimage.label(g == 3, structure=st)
+    port = idx(SECTION.R_disc + vent.SKIN + vent.COLLAR_LEN - 1.0, vent.PORT_Y, 0.0)
+    inlet = idx(-0.5 * SECTION.R_disc, 0.5, 0.5 * SECTION.R_disc)
+    h_id, c_id = hot[port], cold[inlet]
+    _assert(h_id > 0, "V11 the side port opens into hot fluid", f"label {h_id} at {port}")
+    ys = vent.LENGTH - vent.FLANGE_T - 1.5
+    outlets = SECTION.centers_py(1.0)
+    got = sum(1 for cx, cz in outlets if hot[idx(cx, ys, cz)] == h_id)
+    _assert(got == 64 and len(outlets) == 64, "V11 hot: one piece from the side port to all 64 outlets", f"{got} of {len(outlets)}")
+    _assert(hot.max() == 1, "V11 hot is a single connected piece", f"{hot.max()} pieces")
+    _assert(c_id > 0 and cold.max() == 1, "V11 cold is a single piece from the round inlet", f"{cold.max()} pieces")
+    top = np.argwhere(cold[:, int((ys - lo[1]) / h), :] == c_id)
+    _assert(len(top) > 0, "V11 cold reaches the rectangular outlet")
+    # Face-neighbours only: a 0.6 mm wall is thinner than two voxels' diagonal at 0.3 mm.
+    touch = ndimage.binary_dilation(g == 2, structure=ndimage.generate_binary_structure(3, 1)) & (g == 3)
+    # In the manifold zone and its seam with the section: the section's own walls are V5's business
+    # (its 1st-percentile wall is 0.6 mm, which a 0.3 mm grid can straddle at a crotch's tip).
+    touch[:, int((vent.ZONE_TOP + 3.0 - lo[1]) / h):, :] = False
+    _assert(not touch.any(), "V11 hot and cold never touch in the manifold (a wall lies between)", f"{int(touch.sum())} voxels")
+    # No closed cells: air that isn't hot or cold fluid and isn't the outside.
+    air = (g != 1)
+    lab, n = ndimage.label(air, structure=st)
+    outside = lab[0, 0, 0]
+    closed = [i for i in range(1, n + 1) if i != outside and (lab == i).sum() > 3]
+    _assert(not closed, "V11 no closed cells: every pocket of air is open to a port", f"{len(closed)} pockets")
+    planted = (g != 1).copy()
+    planted[int(planted.shape[0] / 2) - 6: int(planted.shape[0] / 2) + 6, 20:32, 40:52] = False   # plant a sealed void
+    sealed = planted.copy()
+    sealed[int(planted.shape[0] / 2) - 5: int(planted.shape[0] / 2) + 5, 21:31, 41:51] = True     # air inside a wall
+    lab2, n2 = ndimage.label(sealed, structure=st)
+    inner = [i for i in range(1, n2 + 1) if i != lab2[0, 0, 0] and (lab2 == i).sum() > 3]
+    _assert(len(inner) >= 1, "V11 the cell check catches a planted sealed pocket")
+
+
+def test_v12_manifold_facts():
+    hot, wall, cold = OBJS[:3]
+    # Bottom face cold-only: a ring of points at y = 0.3, from the axis out to the skin.
+    pts = [(r * math.cos(a), 0.3, r * math.sin(a)) for r in np.linspace(0.0, SECTION.R_disc - 0.5, 12)
+           for a in np.linspace(0, 2 * math.pi, 24, endpoint=False)]
+    d = _sdf([hot, cold], pts)
+    ribbed = np.array([abs(p[2]) < 0.5 * vent.RIB_W + 0.05 and p[0] > -0.05 for p in pts])   # the web stands on the bed there
+    _assert((d[:, 0] > 0).all() and (d[ribbed == False, 1] < 0).all(),
+            "V12 the bottom face is cold fluid only (no hot inlet), bar the web under the pipe")
+    # The port: on the +x side, hot bore open past the skin, collar around it.
+    y = vent.PORT_Y
+    xo = SECTION.R_disc + vent.SKIN + 3.0
+    d = _sdf([hot, wall], [(xo, y, 0.0), (xo, y + vent.COLLAR_R - 0.3, 0.0)])
+    _assert(d[0, 0] < 0 and d[1, 1] < 0, "V12 the hot bore runs out through the skin, inside a collar", str(d.round(2).tolist()))
+    # Blockage: the share of the round inlet's area the hot pipe and its wall take, worst over height.
+    h = 0.25
+    xs = np.arange(-SECTION.R_disc, SECTION.R_disc, h) + 0.5 * h
+    X, Z = np.meshgrid(xs, xs)
+    inside = np.hypot(X, Z) < SECTION.R_disc - 0.5
+    worst = 0.0
+    for y in np.linspace(0.5, vent.ZONE_TOP, 30):
+        P = np.column_stack([X[inside], np.full(inside.sum(), y), Z[inside]])
+        free = (_sdf([cold], P)[:, 0] < 0).mean()
+        worst = max(worst, 1.0 - free)
+    _assert(worst < 0.20, "V12 the manifold blocks under 20% of the cold annulus at any height", f"{worst * 100:.1f}%")
+    # The round flange is whole: no manifold wall in it, nor under the boss.
+    rng = np.random.default_rng(3)
+    skin_r = SECTION.R_disc + vent.SKIN
+    P = np.column_stack([rng.uniform(skin_r + 0.1, skin_r + vent.FLANGE_W - 0.1, 4000), rng.uniform(0.05, vent.FLANGE_T - 0.05, 4000),
+                         rng.uniform(-9.0, 9.0, 4000)])
+    inside_ring = ~(np.abs(P[:, 2]) < 0.5 * vent.RIB_W + 0.05)       # all but the web's footprint
+    d = _sdf([wall, OBJS[3]], P[inside_ring])
+    _assert((d[:, 0] > 0).all() and (d[:, 1] < 0).sum() > 0.9 * len(d),
+            "V12 the round flange is whole at the port: no manifold wall cuts into it")
+    above = np.column_stack([rng.uniform(skin_r + 0.1, skin_r + vent.COLLAR_LEN, 2000),
+                             rng.uniform(vent.FLANGE_T + 0.05, vent.COLLAR_FLOOR - 0.05, 2000), rng.uniform(1.0, 8.0, 2000)])
+    _assert((_sdf([wall], above)[:, 0] > 0).all(), "V12 the boss floats above the flange (a clear gap under its ridge, apart from the web)")
+    _assert(abs(float(wall.bounds_min[1])) < 1.0 and abs(float(OBJS[3].bounds_min[1])) <= 1.0,
+            "V12 stands on the bed (y = 0)")
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("TransitionSection / coral vent tests")
@@ -310,6 +497,9 @@ if __name__ == "__main__":
     test_v7_flanges()
     test_v8_bounds_and_strip()
     test_v9_section_plane()
+    test_v10_prints_as_it_stands()
+    test_v11_connectivity_and_cells()
+    test_v12_manifold_facts()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")
