@@ -5016,7 +5016,10 @@ class Scene:
     @ti.func
     def _sdf_pipe(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
         r     = ti.Vector([p_local.x, p_local.z]).norm()
-        r_mid = params.y - params.z * 0.5
+        # params: [height, radius, thickness, 0]. `radius` is the MEAN radius
+        # (middle of the wall), as Pipe.SDF, aabb_hint and the docs have it;
+        # this used to treat it as the outer radius (issue #172).
+        r_mid = params.y
         d_r   = ti.abs(r - r_mid) - params.z * 0.5
         d_y   = ti.abs(p_local.y) - params.x * 0.5
         d_vec = ti.Vector([d_r, d_y])
@@ -5137,9 +5140,17 @@ class Scene:
         sign_val = 1.0
         if val < 0.0:
             sign_val = -1.0
+        d = ti.sqrt((d2 + qz * qz) / m2) * sign_val
+        # Issue #172: IQ's sdPyramid ignores the base face. Below the base
+        # plane the nearest point is on the base square; inside, the base
+        # plane may be nearer than any side face.
+        if py < 0.0:
+            d = ti.sqrt(ti.max(px, 0.0) ** 2 + ti.max(pz, 0.0) ** 2 + py * py)
+        elif d < 0.0:
+            d = ti.max(d, -py)
 
         # Scale result back to world units
-        return ti.sqrt((d2 + qz * qz) / m2) * sign_val * b
+        return d * b
 
     @ti.func
     def _sdf_rounded_box(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:

@@ -6,6 +6,22 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Pyramid, Pipe and Octahedron: one exact SDF each (#172) — Pipe's
+  rendered wall moves.** The GPU dispatch and each primitive's own `SDF()`
+  disagreed; both now match brute-force ground truth.
+  - `Pipe`: the dispatch treated `radius` as the outer radius. It is the
+    **mean** (mid-wall) radius, as `Pipe.SDF`, `aabb_hint`, the wiki and
+    the examples have it, so rendered/exported pipes grow outward by
+    `thickness/2`.
+  - `Pyramid`: `Pyramid.SDF` was a plane bound at twice the documented
+    base; it now uses the dispatch's exact SDF (`base_size` = full side of
+    the square base, so the rendered size is unchanged) and `aabb_hint` is
+    tight. Both paths also gained the base face IQ's `sdPyramid` ignores:
+    points under or just inside the base were up to 1.6 units off.
+  - `Octahedron.SDF` compiles (it had a `return` inside a non-static `if`).
+  New suite `issue172_primitive_sdfs`; `primitive_dispatch_parity` has no
+  KNOWN exceptions left. Cold compile unchanged (3.4 vs 3.5 s, noise).
+
 - **`RoundedCylinder` is now the size it says (#171) — existing scenes
   change.** It used IQ's sdRoundedCylinder verbatim, whose outer radius is
   `2*radius` and whose height grows by `2*rounding`:
