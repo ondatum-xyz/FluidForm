@@ -21,6 +21,7 @@ from .Field import PointCloudField
 from .FluidSystem import FluidSystem
 from .undo_stack import UndoStack
 from .window_title import strip_fps_from_window_titles
+from . import __version__
 from .SceneIO import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
@@ -862,6 +863,15 @@ _STARTUP_BANNER = r""" ____  __    __  __  ____  ____  ____  _____  ____  __  __
 (__)  (____)(______)(____)(____/(__)  (_____)(_)\_)(_/\/\_)"""
 
 
+def version_banner():
+    """One line naming the FluidForm and Taichi versions and the backend,
+    e.g. ``FluidForm 0.1.1 · Taichi 1.7.4 · metal``. Printed under
+    _STARTUP_BANNER; the loading card shows the FluidForm version."""
+    arch = ti.lang.impl.current_cfg().arch
+    taichi = ".".join(map(str, ti.__version__))
+    return f"FluidForm {__version__} · Taichi {taichi} · {getattr(arch, 'name', arch)}"
+
+
 
 @ti.data_oriented
 class Scene:
@@ -916,6 +926,7 @@ class Scene:
             # block lettering (unlike GGUI's proportional Go-Regular font,
             # see ControlsWindow/show_loading) renders exactly as laid out.
             print(_STARTUP_BANNER, flush=True)
+            print(version_banner(), flush=True)
             # GGUI would append the frame rate to the title; the controls
             # panel already shows it (macOS only; elsewhere it stays).
             strip_fps_from_window_titles()

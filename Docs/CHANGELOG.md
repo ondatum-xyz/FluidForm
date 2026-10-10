@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **FluidForm declares its version on start-up.** A windowed `Scene` prints
+  `FluidForm <version> · Taichi <version> · <backend>` under the ASCII
+  banner, and the loading card shows `v<version>` beside the wordmark. The
+  line comes from `fluidform.SceneRenderer.version_banner()`, which reads
+  `fluidform.__version__`. Headless scenes stay quiet.
+
 - **Spline construction ~90x faster (#178).** `Spline.__init__` built its
   Catmull-Rom spine, tangents, parallel-transport frames and BVH with
   Python-scope `ti.Vector` maths and wrote its fields one element at a
