@@ -100,6 +100,19 @@ def _to_mesh(grid, origin, step):
 
 class MarchingCubes:
     @staticmethod
+    def mesh_scene(scene, resolution=128, printed_only=False):
+        """The Scene's isosurface as a ``trimesh.Trimesh`` (outward normals),
+        without writing a file; None if there is no surface in its bounds.
+        Same sampling as export_sdf_to_stl, which writes this mesh."""
+        with scene.printed_only() if printed_only else contextlib.nullcontext():
+            origin, step, shape = _sampling_grid(scene, resolution)
+            grid = ti.ndarray(ti.f32, shape=shape)
+            sample = _sample_rendered if scene.has_grid_edits else _sample_scene
+            sample(scene, grid, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
+            data = grid.to_numpy()
+        return _to_mesh(data, origin, step)
+
+    @staticmethod
     def export_sdf_to_stl(scene, filename, resolution=128, printed_only=False):
         """Extract an isosurface from the Scene's SDF and save to STL.
 
@@ -123,13 +136,7 @@ class MarchingCubes:
         surface in its bounds.
         """
         print(f"[MarchingCubes] Exporting '{filename}' at resolution={resolution} …")
-        with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape = _sampling_grid(scene, resolution)
-            grid = ti.ndarray(ti.f32, shape=shape)
-            sample = _sample_rendered if scene.has_grid_edits else _sample_scene
-            sample(scene, grid, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
-            data = grid.to_numpy()
-        mesh = _to_mesh(data, origin, step)
+        mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only)
         if mesh is None:
             print("[MarchingCubes] Error: no isosurface found at level 0.0.")
             return None

@@ -3241,20 +3241,18 @@ class Scene:
         that they're left out.
 
         **Tessellated path** (``analytic=False``)
-          Runs ``MarchingCubes.export_sdf_to_stl`` to produce a triangle
-          mesh, then converts it to STEP AP242 tessellated solid format.
-          Requires ``trimesh`` and ``scikit-image``.
+          Meshes the scene with marching cubes (``MarchingCubes.mesh_scene``,
+          the same mesh ``export_sdf_to_stl`` writes) and writes it as
+          faceted B-rep solids: one planar face per triangle, one solid per
+          body, cavities (e.g. from ``shell``) as voids. Exact to the mesh,
+          not to the SDF; raise ``resolution`` for finer facets. CAD tools
+          import each triangle as a face, so a dense mesh is slow to open
+          (OpenCascade: minutes at ~60k triangles); for printing, export
+          STL instead. Requires ``trimesh`` and ``scikit-image``.
 
         When ``analytic=None`` (default), the analytic path is used if
         *all* objects in the scene are supported primitives and there are
         no grid edits; otherwise the tessellated path is attempted.
-
-        .. note::
-           CadQuery is not available in this environment.  The
-           ``MarchingCubes → trimesh → cadquery → STEP`` pipeline
-           described in the roadmap therefore falls back to the pure-Python
-           analytic writer.  Install CadQuery for smooth B-Rep surfaces on
-           complex mesh geometry.
 
         Parameters
         ----------
@@ -3265,7 +3263,7 @@ class Scene:
 
         Returns
         -------
-        bool — True if at least one solid was written.
+        bool — True only if a STEP file with at least one solid was written.
         """
         from .StepWriter import write_scene_step, step_unsupported_reason
 
@@ -3291,9 +3289,9 @@ class Scene:
                 print("[export_step] No supported primitives found — nothing written.")
             return ok
 
-        # ── Tessellated fallback ──────────────────────────────────────────
+        # ── Tessellated path (issue #175) ─────────────────────────────────
         try:
-            import trimesh as _trimesh
+            import trimesh as _trimesh  # noqa: F401
             from skimage import measure as _measure  # noqa: F401
         except ImportError:
             raise ImportError(
@@ -3303,24 +3301,15 @@ class Scene:
             )
 
         from .MarchingCubes import MarchingCubes
-        mesh = MarchingCubes.export_sdf_to_stl(self, path + ".tmp.stl",
-                                                resolution=resolution)
+        from .StepWriter import write_mesh_step
+        mesh = MarchingCubes.mesh_scene(self, resolution)
         if mesh is None:
             print("[export_step] MarchingCubes produced no mesh — nothing written.")
             return False
-
-        # Convert trimesh → STEP via trimesh's exchange layer (if supported)
-        try:
-            _trimesh.exchange.export.export_mesh(mesh, path)
-            print(f"[export_step] Tessellated STEP ({len(mesh.faces):,} triangles) → {path}")
-            return True
-        except Exception:
-            # trimesh STEP export not available; write PLY as fallback
-            ply_path = path.rsplit(".", 1)[0] + ".ply"
-            mesh.export(ply_path)
-            print(f"[export_step] STEP export not available via trimesh. "
-                  f"Mesh written as PLY instead → {ply_path}")
-            return False
+        ok = write_mesh_step(mesh, path, name=self.name or "Scene")
+        if not ok:
+            print("[export_step] The mesh has no closed bodies — nothing written.")
+        return ok
 
     # -------------------------------------------------------------------------
     # Phase 14: Image-Based Lighting (HDRI)

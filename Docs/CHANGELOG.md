@@ -6,6 +6,23 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`export_step` writes STEP for everything (#175), and STEP files are
+  now in millimetres.** For CSG parts, lattices and grid edits the
+  "tessellated path" printed *STEP export not available via trimesh*,
+  wrote a PLY instead, left `<name>.step.tmp.stl` behind and returned
+  False. It now writes the marching-cubes mesh as B-rep solids (every
+  triangle a planar face with shared edges, one solid per body, cavities
+  as voids) via the new `StepWriter.write_mesh_step`, from the new
+  `MarchingCubes.mesh_scene` (no temp file), and returns True only when a
+  STEP file was written. Separately, every STEP file — analytic ones too —
+  declared its length unit as `SI_UNIT($,.MILLI.)`, which isn't
+  millimetres: CAD tools fell back to metres and opened FluidForm parts
+  1000x too large. Fixed to `SI_UNIT(.MILLI.,.METRE.)`. Tessellated STEP
+  is dense (a shelled cube at the default resolution 128 is 262k faces,
+  ~200 MB) and slow to import; prefer STL for printing. New suite
+  `issue175_step_tessellated` (OpenCascade read-back when OCP is
+  installed).
+
 - **Grid edits work on parts resting on the plate (#174).** The SDF grid
   was clamped to the build volume, so a part on the plate had no grid
   below it and an edit that grows the surface (fillet, offset+, shell,

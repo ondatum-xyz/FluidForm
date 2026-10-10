@@ -155,26 +155,19 @@ class _StepFile:
     # ── representation units (AP214 mandatory boilerplate) ─────────────────
     def write_units(self) -> Tuple[int, int]:
         """Write SI millimetre + radian units context. Returns (rep_ctx_id, length_unit_id)."""
-        len_unit = self.e(
-            "(NAMED_UNIT(*)SI_UNIT($,.MILLI.)LENGTH_UNIT())", "")
-        # Remove the "()" wrapper — STEP complex entities have no args
-        # Undo the previous line and write it correctly:
-        self._lines.pop()
-        self._id -= 1
-        len_unit = self._id + 1
-        self._id += 1
-        self._lines.append(
-            f"#{len_unit}=(NAMED_UNIT(*)SI_UNIT($,.MILLI.)LENGTH_UNIT());")
+        # Complex entity instances list their parts in alphabetical order,
+        # and SI_UNIT is (prefix, name). Issue #175: the length unit was
+        # written SI_UNIT($,.MILLI.) -- no prefix, a unit named "MILLI" --
+        # so readers fell back to metres and every FluidForm STEP file
+        # opened 1000x too large.
+        def _complex(text: str) -> int:
+            self._id += 1
+            self._lines.append(f"#{self._id}={text};")
+            return self._id
 
-        ang_unit = self._id + 1
-        self._id += 1
-        self._lines.append(
-            f"#{ang_unit}=(NAMED_UNIT(*)SI_UNIT($,.RADIAN.)PLANE_ANGLE_UNIT());")
-
-        sol_unit = self._id + 1
-        self._id += 1
-        self._lines.append(
-            f"#{sol_unit}=(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT());")
+        len_unit = _complex("(LENGTH_UNIT()NAMED_UNIT(*)SI_UNIT(.MILLI.,.METRE.))")
+        ang_unit = _complex("(NAMED_UNIT(*)PLANE_ANGLE_UNIT()SI_UNIT($,.RADIAN.))")
+        sol_unit = _complex("(NAMED_UNIT(*)SI_UNIT($,.STERADIAN.)SOLID_ANGLE_UNIT())")
 
         uncert      = self.e("UNCERTAINTY_MEASURE_WITH_UNIT",
                              f"LENGTH_MEASURE(1.E-7),#{len_unit},"
@@ -448,15 +441,8 @@ def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene",
                 f"cannot be written exactly: {listing}")
         print(f"[StepWriter] SKIPPED {len(skipped)} object(s): {listing}")
 
-    sf = _StepFile()
-
     # ── Mandatory AP214 product/context boilerplate ─────────────────────────
-    rep_ctx, _len_unit = sf.write_units()
-
-    app_ctx = sf.e("APPLICATION_CONTEXT",
-                   "'core data for automotive mechanical design processes'")
-    app_proto = sf.e("APPLICATION_PROTOCOL_DEFINITION",
-                     f"'INTERNATIONAL STANDARD','automotive_design',2000,#{app_ctx}")
+    sf, rep_ctx, app_ctx = _begin()
 
     # We'll collect manifold solid ids, then wire them into the product
     solid_ids: List[int] = []
@@ -488,43 +474,175 @@ def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene",
     if not solid_ids:
         return False
 
-    # ── ADVANCED_BREP_SHAPE_REPRESENTATION collecting all solids ────────────
-    shape_ref_ids = solid_ids  # each MANIFOLD_SOLID_BREP is a shape item
-    shape_rep = sf.e("ADVANCED_BREP_SHAPE_REPRESENTATION",
-                     f"'{name}',{_list_refs(shape_ref_ids)},#{rep_ctx}")
+    _finish(sf, path, name, "ADVANCED_BREP_SHAPE_REPRESENTATION", solid_ids, rep_ctx, app_ctx)
+
+    n = len(solid_ids)
+    kinds = ", ".join(solid_labels)
+    print(f"[StepWriter] Wrote {n} solid(s) ({kinds}) → {path}")
+    return True
+
+
+def _begin() -> Tuple[_StepFile, int, int]:
+    """A _StepFile with the AP214 units and application context written.
+    Returns (sf, rep_ctx, app_ctx)."""
+    sf = _StepFile()
+    rep_ctx, _len_unit = sf.write_units()
+    app_ctx = sf.e("APPLICATION_CONTEXT",
+                   "'core data for automotive mechanical design processes'")
+    sf.e("APPLICATION_PROTOCOL_DEFINITION",
+         f"'INTERNATIONAL STANDARD','automotive_design',2000,#{app_ctx}")
+    return sf, rep_ctx, app_ctx
+
+
+def _finish(sf: _StepFile, path: str, name: str, rep_type: str,
+            items: List[int], rep_ctx: int, app_ctx: int) -> None:
+    """Wire `items` into a product via a `rep_type` shape representation and
+    write the file."""
+    shape_rep = sf.e(rep_type, f"'{_repr_safe(name)}',{_list_refs(items)},#{rep_ctx}")
 
     prod_name = _repr_safe(name)
     prod      = sf.e("PRODUCT", f"'{prod_name}','{prod_name}','{prod_name}',(#{app_ctx})")
-    prod_ctx  = sf.e("PRODUCT_CONTEXT", f"'',#{app_ctx},'mechanical'")
+    sf.e("PRODUCT_CONTEXT", f"'',#{app_ctx},'mechanical'")
     pdf       = sf.e("PRODUCT_DEFINITION_FORMATION", f"'','',#{prod}")
     pdc       = sf.e("PRODUCT_DEFINITION_CONTEXT", f"'',#{app_ctx},'design'")
     pd        = sf.e("PRODUCT_DEFINITION", f"'design','',#{pdf},#{pdc}")
     pds       = sf.e("PRODUCT_DEFINITION_SHAPE", f"'','',#{pd}")
-    sdr       = sf.e("SHAPE_DEFINITION_REPRESENTATION", f"#{pds},#{shape_rep}")
+    sf.e("SHAPE_DEFINITION_REPRESENTATION", f"#{pds},#{shape_rep}")
 
-    # ── Serialise ────────────────────────────────────────────────────────────
     now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%S")
     header = (
         "ISO-10303-21;\n"
         "HEADER;\n"
-        f"FILE_DESCRIPTION(('{name}'),'2;1');\n"
-        f"FILE_NAME('{path}','{now}',('FluidForm'),(''),"
+        f"FILE_DESCRIPTION(('{_repr_safe(name)}'),'2;1');\n"
+        f"FILE_NAME('{_repr_safe(str(path))}','{now}',('FluidForm'),(''),"
         f"'FluidForm StepWriter','','');\n"
         "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));\n"
         "ENDSEC;\n"
         "DATA;\n"
     )
     footer = "ENDSEC;\nEND-ISO-10303-21;\n"
-
     with open(path, "w", encoding="ascii") as fh:
         fh.write(header)
         fh.write(sf.data_section())
         fh.write("\n")
         fh.write(footer)
 
-    n = len(solid_ids)
-    kinds = ", ".join(solid_labels)
-    print(f"[StepWriter] Wrote {n} solid(s) ({kinds}) → {path}")
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Tessellated (faceted) solids — issue #175
+# ─────────────────────────────────────────────────────────────────────────────
+
+def _faceted_shell(sf: _StepFile, verts, tris, flip: bool) -> int:
+    """CLOSED_SHELL of planar triangular ADVANCED_FACEs with shared
+    topology: one VERTEX_POINT per mesh vertex and one EDGE_CURVE per mesh
+    edge, used by both triangles on it. Readers then get a connected B-rep
+    and don't have to sew ~10^5 loose faces back together (OpenCascade
+    took minutes on POLY_LOOP faces; seconds on this)."""
+    import numpy as np
+    pids = {}                          # mesh vertex -> CARTESIAN_POINT id
+    vids = {}                          # mesh vertex -> VERTEX_POINT id
+    edges = {}                         # (lo, hi) -> EDGE_CURVE id, oriented lo -> hi
+
+    def point(i):
+        p = pids.get(i)
+        if p is None:
+            x, y, z = verts[i]
+            p = pids[i] = sf.e("CARTESIAN_POINT", f"'',({_f(x)},{_f(y)},{_f(z)})")
+        return p
+
+    def vertex(i):
+        v = vids.get(i)
+        if v is None:
+            v = vids[i] = sf.vertex(point(i))
+        return v
+
+    def edge(i, j):
+        key = (i, j) if i < j else (j, i)
+        e = edges.get(key)
+        if e is None:
+            lo, hi = key
+            d = verts[hi] - verts[lo]
+            ln = float(np.linalg.norm(d))
+            u = d / ln
+            line = sf.line(point(lo), sf.vec(sf.e("DIRECTION", f"'',({_f(u[0])},{_f(u[1])},{_f(u[2])})"), ln))
+            e = edges[key] = sf.edge_curve(vertex(lo), vertex(hi), line)
+        return sf.oriented_edge(e, i < j)
+
+    faces = []
+    for t in tris:
+        a, b, c = (int(t[0]), int(t[2]), int(t[1])) if flip else (int(t[0]), int(t[1]), int(t[2]))
+        pa, pb, pc = verts[a], verts[b], verts[c]
+        n = np.cross(pb - pa, pc - pa)
+        ln = float(np.linalg.norm(n))
+        if ln < 1e-12:
+            continue                      # degenerate sliver
+        n = n / ln
+        u = (pb - pa) / float(np.linalg.norm(pb - pa))
+        loop = sf.edge_loop([edge(a, b), edge(b, c), edge(c, a)])
+        nd = sf.e("DIRECTION", f"'',({_f(n[0])},{_f(n[1])},{_f(n[2])})")
+        ud = sf.e("DIRECTION", f"'',({_f(u[0])},{_f(u[1])},{_f(u[2])})")
+        pl = sf.plane(sf.axis2(point(a), nd, ud))
+        faces.append(sf.advanced_face([sf.face_outer_bound(loop)], pl, True))
+    return sf.closed_shell(faces)
+
+
+def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene") -> bool:
+    """Write a closed triangle mesh (trimesh.Trimesh, outward normals) as a
+    tessellated STEP file: one B-rep solid per body, every triangle a planar
+    face, inner surfaces (cavities, e.g. after Scene.shell) as voids of the
+    body around them.
+
+    The file is exact to the mesh and uses only the entities the analytic
+    writer does (MANIFOLD_SOLID_BREP / BREP_WITH_VOIDS of ADVANCED_FACEs),
+    so CAD tools import it as ordinary solids. Returns False when the mesh
+    has no closed bodies.
+    """
+    import numpy as np
+
+    bodies = [b for b in mesh.split(only_watertight=False) if len(b.faces)]
+    closed = [b for b in bodies if b.is_watertight]
+    if len(closed) < len(bodies):
+        print(f"[StepWriter] {len(bodies) - len(closed)} open mesh body(ies) left out "
+              f"(not watertight).")
+    if not closed:
+        return False
+
+    # Marching cubes gives normals pointing out of the material, so a
+    # cavity's surface has negative signed volume.
+    outers = [b for b in closed if b.volume > 0]
+    voids = [b for b in closed if b.volume <= 0]
+    owner = {}
+    for vi, v in enumerate(voids):
+        probe = v.vertices[:1]
+        hits = [oi for oi, o in enumerate(outers) if o.contains(probe)[0]]
+        # innermost enclosing body: the smallest one that contains it
+        owner[vi] = min(hits, key=lambda oi: outers[oi].volume) if hits else None
+
+    sf, rep_ctx, app_ctx = _begin()
+    items = []
+    for oi, o in enumerate(outers):
+        verts = np.asarray(o.vertices, dtype=np.float64)
+        shell = _faceted_shell(sf, verts, o.faces, flip=False)
+        mine = [vi for vi, owner_i in owner.items() if owner_i == oi]
+        if not mine:
+            items.append(sf.manifold_solid(shell))
+            continue
+        void_refs = []
+        for vi in mine:
+            v = voids[vi]
+            # A void's CLOSED_SHELL is written facing out of the cavity
+            # (flipped from the mesh), then referenced reversed.
+            vs = _faceted_shell(sf, np.asarray(v.vertices, dtype=np.float64), v.faces, flip=True)
+            void_refs.append(sf.e("ORIENTED_CLOSED_SHELL", f"'',*,#{vs},.F."))
+        items.append(sf.e("BREP_WITH_VOIDS", f"'solid',#{shell},{_list_refs(void_refs)}"))
+    orphans = [vi for vi, oi in owner.items() if oi is None]
+    if orphans:
+        print(f"[StepWriter] {len(orphans)} cavity surface(s) with no body around them left out.")
+
+    _finish(sf, path, name, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, rep_ctx, app_ctx)
+    n_tri = int(sum(len(b.faces) for b in closed))
+    print(f"[StepWriter] Wrote {len(outers)} tessellated solid(s), {len(voids) - len(orphans)} "
+          f"void(s), {n_tri:,} triangles → {path}")
     return True
 
 
