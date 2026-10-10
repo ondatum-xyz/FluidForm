@@ -2,15 +2,18 @@
 """
 test_version_banner.py — FluidForm declares its version on start-up.
 
-A windowed Scene prints version_banner() under the ASCII start-up banner,
-and the loading card draws ``v<version>`` beside the wordmark. This pins
-the banner's content and that the card still renders with the tag.
+Every Scene prints ``[FluidForm] <version_banner()>`` to the console once
+per process (a windowed one under the ASCII start-up banner), and the
+loading card draws ``v<version>`` beside the wordmark. This pins the
+banner's content, the console line, and that the card renders with the tag.
 
 Usage
 -----
     python Tests/test_version_banner.py
 """
 
+import contextlib
+import io
 import os
 import sys
 
@@ -51,6 +54,18 @@ def test_banner_names_versions_and_backend():
             "banner names the backend", line)
 
 
+def test_headless_scene_declares_version_once():
+    print("\n[test_headless_scene_declares_version_once]")
+    from fluidform.SceneRenderer import Scene
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        Scene(headless=True, res=(32, 32))
+        Scene(headless=True, res=(32, 32))
+    lines = [l for l in out.getvalue().splitlines() if l == f"[FluidForm] {version_banner()}"]
+    _assert(len(lines) == 1, "headless Scenes print the version line once per process",
+            f"printed {len(lines)} times")
+
+
 def test_loading_card_renders_with_version():
     print("\n[test_loading_card_renders_with_version]")
     frame = loading.render((640, 360), text.Fonts(), [{"message": "Direct kernel"}], elapsed=1.0)
@@ -61,6 +76,7 @@ def test_loading_card_renders_with_version():
 
 def main() -> int:
     test_banner_names_versions_and_backend()
+    test_headless_scene_declares_version_once()
     test_loading_card_renders_with_version()
     print()
     if _failures:
