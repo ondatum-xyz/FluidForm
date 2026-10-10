@@ -203,6 +203,12 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "issue175_step_tessellated",
+        "file":    "test_issue175_step_tessellated.py",
+        "desc":    "Issue #175 regression: export_step writes faceted STEP solids (voids for cavities) for grid edits and CSG, no PLY/temp files; STEP length unit is millimetres; OpenCascade read-back when OCP is installed",
+        "timeout": 600,
+    },
+    {
         "name":    "lattice_invert_gpu",
         "file":    "test_lattice_invert_gpu.py",
         "desc":    "Lattice.invert reaches the GPU: inverted/non-inverted sheet TPMS are disjoint via the scene path, main and CSG aux slots",
