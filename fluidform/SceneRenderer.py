@@ -872,6 +872,17 @@ def version_banner():
     return f"FluidForm {__version__} · Taichi {taichi} · {getattr(arch, 'name', arch)}"
 
 
+_version_announced = False
+
+
+def _announce_version():
+    """Print version_banner() to the console once per process."""
+    global _version_announced
+    if not _version_announced:
+        _version_announced = True
+        print(f"[FluidForm] {version_banner()}", flush=True)
+
+
 
 @ti.data_oriented
 class Scene:
@@ -883,6 +894,10 @@ class Scene:
         #           of those are visible from the scene script. See
         #           compile_profile() for what each row costs.
         self.verbose = bool(verbose)
+        # Every Scene, headless or windowed, declares the version (once per
+        # process); a windowed one prints it under the ASCII banner below.
+        if headless:
+            _announce_version()
         # True when vis_id/vis_depth hold data for the current frame's camera.
         # render_raster only fills them when _needs_visibility(); pick_object_at
         # populates them on demand when it doesn't.
@@ -926,7 +941,7 @@ class Scene:
             # block lettering (unlike GGUI's proportional Go-Regular font,
             # see ControlsWindow/show_loading) renders exactly as laid out.
             print(_STARTUP_BANNER, flush=True)
-            print(version_banner(), flush=True)
+            _announce_version()
             # GGUI would append the frame rate to the title; the controls
             # panel already shows it (macOS only; elsewhere it stays).
             strip_fps_from_window_titles()
