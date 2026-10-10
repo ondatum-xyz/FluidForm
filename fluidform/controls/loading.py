@@ -25,6 +25,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 
 from . import style as S
+from .. import __version__
 
 _SS = 3  # supersampling for the card's rounded edges
 
@@ -322,6 +323,8 @@ def render(res, fonts, log, elapsed=None, scale=1.0, title="Starting", note=None
     small = fonts.face("small")
     d.text((x, y), "Fluid", font=brand, fill=_c8(S.INK))
     d.text((x + fonts.width("Fluid", "brand") - 1, y), "Form", font=brand, fill=_c8(S.FLUX))
+    d.text((x + fonts.width("FluidForm", "brand") + 8 * s, y + fonts.height("brand") - fonts.height("small")),
+           f"v{__version__}", font=small, fill=_c8(S.FAINT))
     d.text((xr, y + 1), title, font=small, fill=_c8(S.FAINT), anchor="ra")
     y += fonts.height("brand") + 14 * s
 
