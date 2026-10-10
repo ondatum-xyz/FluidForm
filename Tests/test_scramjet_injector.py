@@ -683,7 +683,7 @@ def test_s15_lattice_partition():
     # round each header.
     c = GEO.core
     thinnest = []
-    for r, th, y in ((13.5, 0.4, c.y_top(13.5) - 6.0), (13.5, 1.0, c.y_top(13.5) - 24.0),
+    for r, th, y in ((13.5, 0.4, c.y_top(13.5) - 6.0), (13.5, 0.9, c.y_top(13.5) - 2.0), (13.5, 1.0, c.y_top(13.5) - 24.0),
                      (13.5, 2.0, c.y_bot(13.5) + 7.0), (10.5, 0.7, c.hdr_in[1]), (16.5, 2.5, c.hdr_out[1])):
         n, hh = 60, 0.1
         ax = (np.arange(n) + 0.5) * hh - 0.5 * n * hh
@@ -769,8 +769,8 @@ def test_s19_wide_air_inlet():
         d = _sdf(OBJS, np.column_stack([r * np.cos(th), y, r * np.sin(th)]))
         out.append((float((d[:, 2] < 0).mean()), float((d[:, 0] < 0).mean())))
     (a_in, h_in), (a_deep, h_deep) = out
-    _assert(a_in > 1.3 * h_in and abs(a_deep - h_deep) < 0.1 * a_deep,
-            "S19 the air's share is >= 1.3x the hydrogen's just inside the top face and equal deep in",
+    _assert(a_in > 1.3 * h_in and a_in > 0.30 and abs(a_deep - h_deep) < 0.1 * a_deep,
+            "S19 the air's share is >= 1.3x the hydrogen's and over 30% of the core just inside the top face, and equal deep in",
             f"inlet air {100 * a_in:.0f}% / hydrogen {100 * h_in:.0f}%, deep {100 * a_deep:.0f}% / {100 * h_deep:.0f}%")
 
 

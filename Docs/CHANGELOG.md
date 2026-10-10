@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Scramjet example: a more open air inlet (#193).** The lattice's graded
+  gyroid is now wider-mouthed where the air enters: the wall shifts further
+  towards the hydrogen (`AIR_OPEN` 0.35 -> 0.42) and thins over the same
+  depth (`INLET_THIN`), so the air takes about 39% of the volume just under
+  the top face instead of 31% (+26%) and the passages ease back to equal
+  shares deeper in. The wall stays >= 0.4 mm (S15 now samples 2 mm under the
+  face too; S19 pins the air share). Making the cells themselves bigger at
+  the face was tried and dropped: the warp thins the wall to 0.3 mm.
 - **Scramjet example: temperature-coloured airflow, a closer camera, a
   leaner compile (#193, stage 4 of 4).** Steel and saturated-blue hydrogen
   materials; `--air` colours the airflow per point by temperature (`FLAME`

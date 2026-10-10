@@ -205,8 +205,9 @@ CORE_CAP = 0.8               # hydrogen stops this far (normal) short of each fa
 CORE_CAP_BAND = 1.6          # the caps ease off over this far
 CORE_SKIN = 0.8              # wall against the duct's walls
 AIR_CHOKE = 0.6              # at the bottom face the air's side of the wall thickens by this (field units) ...
-AIR_OPEN = 0.35             # at the top face (the air's inlet) the wall shifts this far (field units) towards the hydrogen: wide air passages, narrow hydrogen ...
+AIR_OPEN = 0.42             # at the top face (the air's inlet) the wall shifts this far (field units) towards the hydrogen: wide air passages, narrow hydrogen ...
 OPEN_BAND = 8.0              # ... easing off over this far below it, so the air meets no sudden contraction
+INLET_THIN = 0.18            # ... and its wall this much thinner (field units), over the same depth: more flow area where the air enters, no stall at the face
 CHOKE_BAND = 3.0             # ... easing off over this far above it (so the face is a solid cone with small holes)
 HEADER_WALL = 0.7            # wall between a header's pocket in the duct and the lattice round it ...
 HEADER_MOUTH = 0.3           # ... except for a band this far above and below its centre, where the hydrogen lattice opens in
@@ -1149,9 +1150,9 @@ class ScramjetPart(GeometryObject):
             g = _gyroid((q - self.q0) * ti.math.mix(self.k_cold, self.k_hot, fine))
             level = ti.math.mix(self.lv_cold, self.lv_hot, fine)
             # Shift the wall at the top face towards the hydrogen: the air's
-            # passages open wide where it enters; the wall keeps its thickness.
+            # passages open wide where it enters, and the wall thins a little there (`INLET_THIN`).
             opened = AIR_OPEN * (1.0 - _smoothstep(0.0, OPEN_BAND, -kv_top))
-            level = level + opened
+            level = level + opened - INLET_THIN * (1.0 - _smoothstep(0.0, OPEN_BAND, -kv_top))
             level_air = level - 2.0 * opened + AIR_CHOKE * (1.0 - _smoothstep(0.0, CHOKE_BAND, (q.y - (top - self.t_vert)) * self.cs))
             v = g * _smoothstep(0.0, CORE_SKIN, -rad[1])
             v = ti.min(v, self.bias * _smoothstep(CORE_CAP, CORE_CAP + CORE_CAP_BAND, -kv))
