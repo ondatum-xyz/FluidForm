@@ -203,6 +203,12 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "issue176_scene_theme_roundtrip",
+        "file":    "test_issue176_scene_theme_roundtrip.py",
+        "desc":    "Issue #176 regression: save_scene/load_scene keep the theme, explicit background, use_gradient and lights; pre-#176 files (zeroed background, no theme) load with the default look",
+        "timeout": 120,
+    },
+    {
         "name":    "lattice_invert_gpu",
         "file":    "test_lattice_invert_gpu.py",
         "desc":    "Lattice.invert reaches the GPU: inverted/non-inverted sheet TPMS are disjoint via the scene path, main and CSG aux slots",
