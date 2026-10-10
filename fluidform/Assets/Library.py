@@ -168,6 +168,18 @@ class MaterialsLibrary:
         )
 
     @property
+    def printed_aluminum(self):
+        # As-printed LPBF AlSi10Mg: darker and far rougher than polished
+        # `aluminum` (Ra ~6-12 um reads as a broad microfacet lobe).
+        return Material(
+            color=ti.Vector([0.28, 0.285, 0.29]),
+            alpha=1.0,
+            metallic=1.0,
+            roughness=0.75,
+            ior=1.45
+        )
+
+    @property
     def bronze(self):
         # Aged bronze — noticeably matte.
         return Material(
