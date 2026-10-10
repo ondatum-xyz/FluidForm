@@ -1,57 +1,76 @@
-"""Interactive FluidForm scramjet: regenerative fractal heat exchanger and
-hydrogen injector (a mock-up).
+"""Interactive FluidForm scramjet: an axisymmetric, hydrogen-precooled engine
+that prints as it stands (a mock-up).
 
-A rectangular scramjet flowpath, left to right: an inlet ramp that
-compresses the air, a constant-area isolator, a gently diverging combustor
-and an expansion nozzle. Hydrogen does two jobs, one after the other:
+A round scramjet printed with its axis along the build direction (Y): the
+nozzle exit sits on the bed and the inlet spike points up. Top to bottom,
+the way the air goes:
 
-    1. Coolant. Cold hydrogen enters at the combustor's hot downstream end
-       (the port on top and below at x = 228) and runs *upstream* through
-       a cooling panel set into the top wall and another in the bottom
-       wall. Each panel is a fractal heat exchanger: a trunk that forks
-       in two, four times over, into 16 parallel channels along the wall,
-       and a mirror-image collector that joins them again.
-    2. Fuel. The warmed hydrogen leaves each collector, runs up a streamlined
-       pylon into the middle of the flow, and into an injector bar across
-       the duct: a second planar fractal, forking four times to 16 orifices
-       along the bar's blunt trailing edge. It injects parallel to the air.
+    * Inlet: a 12° conical spike and a cowl whose lip sits on the spike's
+      conical shock at the design Mach number (Taylor-Maccoll, solved at
+      build time). The annulus contracts to a throat just behind the lip.
+    * Precooler: behind the throat the centre-body narrows and the annulus
+      widens; 12 hollow vanes cross it, each with one hydrogen channel
+      running down through it from the centre-body to the cowl.
+    * Isolator and combustor: an annulus round the centre-body. The 12
+      injectors come in through the cowl wall at 30° to the axis.
+    * Nozzle: the outer wall flares out at 15° about a straight plug (the
+      centre-body), cut off at the bed.
 
-The wall that is cooled is the one that is hottest, and the heat it picks up
-goes into the fuel before it burns (regenerative cooling).
+Hydrogen cools both the inlet's walls and the air, and then it burns.
+All 12 paths are identical, so the flow splits evenly by symmetry:
 
-    * Airflow (pale)       — the hot-gas path through the engine.
-    * Hydrogen coolant (cyan)  — the two panels, their trunks and the pylon
-                             feed pipes.
-    * Hydrogen injector (amber) — the fractal manifold inside the bar, its
-                             16 orifices open to the airflow.
-    * Structure (copper)   — walls, the panel layers, ports, pylons and bar.
-                             By default the top half is cut away, through
-                             the bar's mid-plane, so the injector's planar
-                             tree and the lower panel show.
+    1. In through a bore up the plug's axis (the port is on the bed face)
+       to a 12-way star inside the spike.
+    2. Spike: 12 channels down under the spike's skin, over the shoulder
+       and down the centre-body (regenerative cooling of the spike, the
+       hottest wall).
+    3. Precooler: each channel crosses the air inside its vane, outwards and
+       down at 55°, into the cowl. The air is cooled here.
+    4. Cowl: up the cowl's inner layer to a pointed hairpin just behind the
+       lip, then down its outer layer (regenerative cooling of the cowl
+       and lip).
+    5. Fuel: down the outer layer to the combustor, then inwards and down
+       to its orifice in the combustor wall.
 
-Why fractal
------------
-`fluidform.FractalManifold.PlanarFractal` (see that module): every path from
-the trunk to a leaf has the same length and radii, so each of the 16
-channels in a panel carries an equal share of the coolant (no starved
-channel at the edge of the wall, where hot spots live) and each of the 16
-orifices injects an equal share of the fuel, spread evenly across the
-duct. Branch radii follow Murray's law. The panel is as thin as its
-leaf channels: the tree is flat.
+    * Airflow (pale; `--air`) — capture lip to nozzle exit.
+    * Hydrogen (cyan)       — bore, star, the 12 channels and orifices.
+    * Structure (copper)    — the printed engine, one piece. A quarter is
+                              cut away (inside the SDFs) through two vanes'
+                              mid-planes, so the channels show in section.
 
-This is a mock-up at about one fifth of a flight-sized engine, not a
-design. The estimate printed at startup (`cooling_estimate`) is first order
-(a stated flight condition, a stated wall heat flux, ideal-gas hydrogen
-properties; no combustion, no shock structure, no CFD) and shows
-whether the hydrogen's heat sink is in the right order of magnitude for the
-load. The geometry itself is generic: nothing in it is a performance claim.
+Printing
+--------
+Why nozzle-down: in that orientation nothing hangs. With the inlet down,
+the cowl lip would be a ring with nothing under it. With the nozzle down,
+the only thing that could hang is the spike's tail cone, so the centre-body
+runs the full length instead (an annular combustor and a truncated plug
+nozzle) and stands on the bed itself. Going up, each surface either narrows
+or widens at no more than 40° from vertical: the cowl's outer belt, the
+flare above the throat, the centre-body's taper under the shoulder (30°
+from vertical) and the combustor and nozzle walls. The underside of each
+vane slopes at 55°, parallel to its channel, from the cowl up to the
+centre-body. Every channel segment is at least 55° from horizontal
+(`self_supporting_deg + 5° = 50°` is the house minimum), so there are no
+horizontal bores. The bore's top and the hairpin's apex are pointed.
+`Tests/test_scramjet_injector.py` checks this layer by layer and checks
+that the print has no sealed pockets (none can form: every space opens to
+the bore's port on the bed, the lip or the nozzle exit).
+
+The estimate printed at startup (`precool_estimate`) is first order. It
+assumes a stated flight condition, wall heat flux and material, with
+Dittus-Boelter on both sides of the precooler and no shocks or combustion
+in the duct. It shows how much the precooler can cool the air and whether
+the hydrogen's heat sink is the right order of magnitude for the load.
+The geometry is generic: none of it is a performance claim.
 
 Run:
-    python Examples/Advanced/example_scramjet_injector.py
-    python Examples/Advanced/example_scramjet_injector.py --air   # show the airflow (best in Ray Trace)
+    python3 Examples/Advanced/example_scramjet_injector.py
+    python3 Examples/Advanced/example_scramjet_injector.py --air    # show the airflow
 
-Startup: about 6 s on a cold kernel cache, about 1 s once cached; about
-22 ms a frame at 1280x720 in Direct mode.
+Startup (Apple M-series, Direct mode): about 4.3 s on a cold kernel cache
+(the old rectangular mock-up took 5.8 s) and about 1.2 s once cached, a
+third of a second of it baking the meridional grid; about 20 ms a frame at
+1280x720.
 """
 
 import math
@@ -61,386 +80,541 @@ from dataclasses import dataclass
 import numpy as np
 import taichi as ti
 
-from fluidform.FractalManifold import PlanarFractal
 from fluidform.GeometryObject import GeometryObject, Material
 from fluidform.SceneRenderer import BuildVolume, Camera, Scene
 
+# ── Parameters (mm, degrees) ─────────────────────────────────────────────────
+MACH = 6.0                   # design Mach number (puts the lip on the shock)
+R_LIP = 26.0                 # cowl lip radius; capture area is pi * R_LIP²
+CONE_DEG = 12.0              # spike half-angle
+R_SHOULDER = 21.0            # centre-body's widest point, just behind the lip
+COWL_DEG = 12.0              # cowl's internal contraction, to the axis
+R_CB = 9.0                   # centre-body radius behind the taper (and the plug)
+TAPER_DEG = 30.0             # centre-body taper under the shoulder, from vertical
+R_DUCT = 18.0                # outer radius of the precooler and isolator
+ISOLATOR_END = 100.0         # depth below the lip where the combustor starts
+COMBUSTOR_LEN = 30.0
+R_COMBUSTOR_EXIT = 21.0
+NOZZLE_LEN = 55.0
+NOZZLE_DEG = 15.0
+WALL_T = 6.0                 # cowl / casing wall, room for two channel layers
+NOZZLE_EXIT_T = 3.0          # wall at the nozzle exit (tapers from WALL_T)
+LIP_FLARE_DEG = 10.0         # cowl's outer surface behind the lip
+LIP_FLAT = 0.5               # blunt lip (a flat facing up)
+N_CHANNELS = 12              # vanes = spike channels = cowl hairpins = injectors
+CHANNEL_R = 0.6
+CHANNEL_WALL = 0.8           # skin over every channel
+BORE_R = 1.8                 # axial supply bore
+VANE_SLOPE_DEG = 55.0        # vane channel and vane underside, from horizontal
+VANE_SKIN = 0.6              # vane wall either side of its channel
+VANE_FIN = 12.0              # vane depth below its channel (fin area)
+INJECT_DEG = 60.0            # injectors, from horizontal (30° to the axis)
+SELF_SUPPORTING_DEG = 45.0   # printer's overhang limit, from horizontal
+OVERHANG_MARGIN_DEG = 5.0
+
 # ── Materials ────────────────────────────────────────────────────────────────
-COOLANT_GLASS = dict(color=(0.10, 0.70, 0.95), ior=1.33)
-INJECTOR_GLASS = dict(color=(1.00, 0.62, 0.05), ior=1.33)
+HYDROGEN_GLASS = dict(color=(0.10, 0.70, 0.95), ior=1.33)
 AIR_GLASS = dict(color=(0.85, 0.92, 1.00), ior=1.0, alpha=0.05)
-COPPER = dict(color=(0.86, 0.45, 0.28), roughness=0.3)
+COPPER = dict(color=(0.86, 0.45, 0.28), roughness=0.3)   # GRCop-42-like copper alloy
 
 
 def _glass(color, ior, alpha=0.3) -> Material:
     return Material(color=ti.Vector(list(color)), alpha=alpha, metallic=0.0, roughness=0.0, ior=ior)
 
 
+# ── Conical shock (Taylor-Maccoll) ───────────────────────────────────────────
+
+def cone_shock_angle(mach: float, cone_deg: float, gamma: float = 1.4) -> float:
+    """Shock angle (degrees) of a sharp cone at zero incidence: bisect on the
+    shock angle, integrating the Taylor-Maccoll equation (RK4) from the
+    shock in to the cone surface, where the normal velocity vanishes."""
+    cone = math.radians(cone_deg)
+
+    def surface(beta):
+        mn = mach * math.sin(beta)
+        dfl = math.atan(2.0 / math.tan(beta) * (mn * mn - 1.0) / (mach * mach * (gamma + math.cos(2 * beta)) + 2.0))
+        mn2 = math.sqrt((1 + 0.5 * (gamma - 1) * mn * mn) / (gamma * mn * mn - 0.5 * (gamma - 1)))
+        m2 = mn2 / math.sin(beta - dfl)
+        v = (2.0 / ((gamma - 1) * m2 * m2) + 1.0) ** -0.5
+        vr, vt, th, h = v * math.cos(beta - dfl), -v * math.sin(beta - dfl), beta, -2e-4
+
+        def f(t, a, b):
+            c = 0.5 * (gamma - 1) * (1 - a * a - b * b)
+            return b, (a * b * b - c * (2 * a + b / math.tan(t))) / (c - b * b)
+
+        while vt < 0.0:
+            k1 = f(th, vr, vt)
+            k2 = f(th + h / 2, vr + h / 2 * k1[0], vt + h / 2 * k1[1])
+            k3 = f(th + h / 2, vr + h / 2 * k2[0], vt + h / 2 * k2[1])
+            k4 = f(th + h, vr + h * k3[0], vt + h * k3[1])
+            vr += h / 6 * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0])
+            vt += h / 6 * (k1[1] + 2 * k2[1] + 2 * k3[1] + k4[1])
+            th += h
+        return th
+
+    lo, hi = math.asin(1.0 / mach) + 1e-6, math.radians(60.0)
+    for _ in range(40):
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if surface(mid) < cone else (lo, mid)
+    return math.degrees(0.5 * (lo + hi))
+
+
 # ── Design ───────────────────────────────────────────────────────────────────
+
+def _offset(pts, dist):
+    """Offset an open 2D polyline by `dist` to the left of its direction,
+    with mitred corners."""
+    pts = np.asarray(pts, float)
+    t = np.diff(pts, axis=0)
+    t /= np.linalg.norm(t, axis=1)[:, None]
+    n = np.column_stack([-t[:, 1], t[:, 0]])
+    out = [pts[0] + dist * n[0]]
+    for i in range(1, len(pts) - 1):
+        m = n[i - 1] + n[i]
+        out.append(pts[i] + dist * m / m.dot(n[i]))
+    out.append(pts[-1] + dist * n[-1])
+    return np.array(out)
+
+
+def _intersect(a0, a1, b0, b1):
+    """Intersection of the lines a0-a1 and b0-b1."""
+    da, db = np.subtract(a1, a0), np.subtract(b1, b0)
+    s = np.cross(np.subtract(b0, a0), db) / np.cross(da, db)
+    return np.asarray(a0) + s * da
+
+
+def _interp_r(profile, y):
+    """Radius of a profile [(r, y)] (y monotonic along it) at height y."""
+    p = np.asarray(profile)
+    order = np.argsort(p[:, 1])
+    return float(np.interp(y, p[order, 1], p[order, 0]))
+
 
 @dataclass
 class ScramjetDesign:
-    """Every dimension (mm). The flow runs along +X, the duct is symmetric
-    about y = 0 and z = 0; the whole model stands `lift` above the bed."""
-    width: float                 # duct width (Z)
-    length: float
-    profile: list                # [(x, half-height)] of the flowpath
-    outer: list                  # [(x, half-height)] of the outside
-    wall: float                  # hot wall thickness
-    panel_t: float               # coolant layer thickness
-    side: float                  # side wall thickness
-    x_panel0: float              # collector root (upstream end of the panel)
-    x_panel1: float              # distributor root (downstream end)
-    x_feed: float                # pylon / feed pipe centre
-    bar: tuple                   # (x leading edge, x trailing edge, thickness)
-    pylon: tuple                 # (chord, thickness)
-    feed_r: float
-    port_r: float
-    collar_r: float
-    collar_len: float
-    panel: PlanarFractal         # the collector / distributor (same tree both ends)
-    bar_tree: PlanarFractal
-    lift: float
+    """Every dimension (mm), in the meridional plane (r, y): y up from the
+    bed, r from the engine's axis. Profiles are polylines of (r, y)."""
+    shock_deg: float
+    y_lip: float
+    y_tip: float
+    inner: list          # centre-body: plug base -> taper -> shoulder -> spike tip
+    outer: list          # flowpath's outer wall: lip -> nozzle exit
+    casing: list         # outside: nozzle exit -> lip
+    air: list            # the air's meridional polygon
+    body: list           # everything's meridional polygon (half; mirrored at r = 0)
+    bore: list           # supply bore's polygon (half; mirrored)
+    channel: list        # one hydrogen channel: hub -> ... -> orifice (u, y)
+    vane: list           # one vane's polygon (u, y)
+    vane_t: float
+    y_vane_top: float
+    stations: dict       # named (r, y) points along the channel, for checks
+    n: int
 
 
-def _lerp_nodes(nodes, x):
-    xs, ys = zip(*nodes)
-    return float(np.interp(x, xs, ys))
+def design(mach: float = MACH, r_lip: float = R_LIP, cone_deg: float = CONE_DEG, n: int = N_CHANNELS,
+           channel_r: float = CHANNEL_R, wall_t: float = WALL_T) -> ScramjetDesign:
+    beta = cone_shock_angle(mach, cone_deg)
+    tc, tw = math.tan(math.radians(cone_deg)), math.tan(math.radians(COWL_DEG))
+    spike_len = r_lip / math.tan(math.radians(beta))          # tip to lip, along the axis
+    d_shoulder = R_SHOULDER / tc - spike_len                   # depth of the shoulder below the lip
+    d_taper = d_shoulder + (R_SHOULDER - R_CB) / math.tan(math.radians(TAPER_DEG))
+    d_duct = (r_lip - R_DUCT) / tw
+    d_comb = ISOLATOR_END + COMBUSTOR_LEN
+    y_lip = d_comb + NOZZLE_LEN
+    y_tip = y_lip + spike_len
+    r_exit = R_COMBUSTOR_EXIT + NOZZLE_LEN * math.tan(math.radians(NOZZLE_DEG))
 
+    def y(d):
+        return y_lip - d
 
-def design(width: float = 40.0, levels: int = 4, panel_span: float = 36.0, leaf_r: float = 0.8,
-           bar_leaf_r: float = 0.6, wall: float = 1.5, skin: float = 1.5, side: float = 3.0) -> ScramjetDesign:
-    # Flowpath half-heights: inlet ramp, isolator, combustor, nozzle.
-    profile = [(0.0, 20.0), (60.0, 8.0), (110.0, 8.0), (230.0, 11.0), (290.0, 24.0)]
-    # Coolant layer: leaf channels with a 0.3 mm skin either side of the
-    # widest (trunk) channel, so the trunk fits the layer.
-    panel = PlanarFractal(levels=levels, width=panel_span, leaf_radius=leaf_r, branch_angle_deg=40.0,
-                          leaf_length=1.0, blend=0.5)
-    panel_t = 2.0 * panel.trunk_radius + 0.6
-    x0, x1 = 114.0, 228.0
-    leaf_len = 0.5 * (x1 - x0) - panel.fork_length + 0.3        # each tree meets the other in the middle
-    panel = PlanarFractal(levels=levels, width=panel_span, leaf_radius=leaf_r, branch_angle_deg=40.0,
-                          leaf_length=leaf_len, stem_length=0.0, blend=0.5)
-    x_feed = 102.0
-    # Injector bar: a tree of its own, fed at its root by the pylons, whose
-    # leaves open at the bar's blunt base.
-    probe = PlanarFractal(levels=levels, width=panel_span, leaf_radius=bar_leaf_r, branch_angle_deg=40.0,
-                          leaf_length=1.0, blend=0.5)
-    te = x_feed + probe.fork_length + 6.0
-    bar_tree = PlanarFractal(levels=levels, width=panel_span, leaf_radius=bar_leaf_r, branch_angle_deg=40.0,
-                             leaf_length=te - x_feed - probe.fork_length, blend=0.5)
-    bar_t = 2.0 * bar_tree.trunk_radius + 2.4
-    # The outside: the flowpath plus a thin skin, thickening over the panel.
-    zone = panel_t                                     # extra over the plain wall
-    xs = sorted({n[0] for n in profile} | {94.0, 99.0, 241.0, 246.0})
+    inner = [(R_CB, 0.0), (R_CB, y(d_taper)), (R_SHOULDER, y(d_shoulder)), (0.0, y_tip)]
+    outer = [(r_lip, y_lip), (R_DUCT, y(d_duct)), (R_DUCT, y(ISOLATOR_END)), (R_COMBUSTOR_EXIT, y(d_comb)),
+             (r_exit, 0.0)]
+    # Outside: the flowpath plus the wall (tapering to the nozzle exit), and
+    # a 10° flare behind the blunt lip; they meet at the cowl's belt.
+    tf = math.tan(math.radians(LIP_FLARE_DEG))
+    r_top = r_lip + LIP_FLAT
+    d_belt = (r_lip + wall_t - r_top) / (tf + tw)
+    casing = [(r_exit + NOZZLE_EXIT_T, 0.0), (R_COMBUSTOR_EXIT + wall_t, y(d_comb)), (R_DUCT + wall_t, y(ISOLATOR_END)),
+              (R_DUCT + wall_t, y(d_duct)), (r_top + d_belt * tf, y(d_belt)), (r_top, y_lip)]
+    r_spike_lip = spike_len * tc
+    body = [(0.0, 0.0)] + casing + [(r_spike_lip, y_lip), (0.0, y_tip)]
+    # The air reaches half a millimetre above the lip, so the structure's
+    # top face there isn't a shared boundary.
+    top = y_lip + 0.5
+    air = [(R_CB, 0.0), (R_CB, y(d_taper)), (R_SHOULDER, y(d_shoulder)), ((y_tip - top) * tc, top),
+           (r_lip, top)] + outer
 
-    def extra(x):
-        return float(np.interp(x, [94.0, 99.0, 241.0, 246.0], [0.0, zone, zone, 0.0], left=0.0, right=0.0))
+    # The hydrogen channel, one polyline in a vane's mid-plane. Layers sit
+    # a skin plus a channel radius in from each wall.
+    w = CHANNEL_WALL + channel_r
+    shell = _offset(inner[::-1], -w)                      # tip -> plug, offset inwards
+    cowl_in = _offset(outer[:3], w)                        # lip -> isolator, offset outwards
+    cowl_out = _offset(casing[::-1], -w)                   # lip -> nozzle exit, offset inwards
+    sv = math.tan(math.radians(VANE_SLOPE_DEG))
+    # Star: arms leave the bore's top and land on the spike layer where the
+    # spike is 7.5 mm in radius (12 channels at a 2.9 mm pitch).
+    y_arm = y_tip - 7.5 / tc
+    r_arm = _interp_r(shell[:2], y_arm)
+    hub = (0.0, y_arm + r_arm * sv)
+    y_vane_top = y(d_duct + 0.5)
+    e1 = (R_CB - w, y_vane_top - 2.0)
+    e2 = (R_DUCT + w, e1[1] - (R_DUCT + w - e1[0]) * sv)
+    apex = _intersect(cowl_in[0], cowl_in[1], cowl_out[0], cowl_out[1])
+    # Injector: from the outer layer just inside the combustor, inwards and
+    # down at INJECT_DEG until it's 0.8 mm into the air.
+    si = math.tan(math.radians(INJECT_DEG))
+    y_i0 = y(ISOLATOR_END + 1.0)
+    r_i0 = _interp_r(cowl_out, y_i0)
+    yy = y_i0
+    for _ in range(60):                                    # fixed point: ro(y) at the orifice
+        r_i1 = _interp_r(outer, yy) - 0.8
+        yy = y_i0 - (r_i0 - r_i1) * si
+    i1 = (r_i1, yy)
+    shell_mid = [tuple(p) for p in shell[1:] if p[1] > e1[1]]       # the shoulder and taper corners
+    out_mid = [tuple(p) for p in cowl_out[1:] if p[1] > y_i0]       # belt, foot of the belt
+    channel = ([hub, (r_arm, y_arm)] + shell_mid + [e1, e2, tuple(cowl_in[1]), tuple(apex)] + out_mid
+               + [(r_i0, y_i0), i1])
+    channel = [(float(a), float(b)) for a, b in channel]
+    # The vane: a plate from the centre-body to the cowl, its top level with
+    # the end of the contraction, its underside parallel to the channel and
+    # VANE_FIN below it (fin area, short enough to stay near the channel's
+    # temperature in copper).
+    off = w / math.cos(math.radians(VANE_SLOPE_DEG)) + VANE_FIN
 
-    outer = [(x, _lerp_nodes(profile, x) + wall + skin + extra(x)) for x in xs]
-    lift = max(h for _, h in outer) + 3.0 + 6.0
+    def yb(u):
+        return e1[1] - (u - e1[0]) * sv - off
+
+    # The outline runs 3 mm into each wall so that max(air, -vane) stays a
+    # close bound on the distance where the vane meets them.
+    u0, u1 = R_CB - 3.0, R_DUCT + 3.0
+    vane = [(u0, y_vane_top), (u1, y_vane_top), (u1, yb(u1)), (u0, yb(u0))]
+    tip_bore = BORE_R * math.tan(math.radians(VANE_SLOPE_DEG))
+    bore = [(0.0, -1.0), (BORE_R, -1.0), (BORE_R, hub[1]), (0.0, hub[1] + tip_bore)]
+    stations = dict(hub=hub, arm=(r_arm, y_arm), e1=e1, e2=e2, apex=tuple(apex), i0=(r_i0, y_i0), orifice=i1)
     return ScramjetDesign(
-        width=width, length=290.0, profile=profile, outer=outer, wall=wall, panel_t=panel_t, side=side,
-        x_panel0=x0, x_panel1=x1, x_feed=x_feed, bar=(x_feed - 0.5 * bar_t, te, bar_t),
-        pylon=(9.0, 2.0 * bar_tree.trunk_radius + 2.4), feed_r=bar_tree.trunk_radius,
-        port_r=panel.trunk_radius, collar_r=panel.trunk_radius + 1.6, collar_len=6.0,
-        panel=panel, bar_tree=bar_tree, lift=lift)
+        shock_deg=beta, y_lip=y_lip, y_tip=y_tip, inner=inner, outer=outer, casing=casing, air=air, body=body,
+        bore=bore, channel=channel, vane=[(float(a), float(b)) for a, b in vane], vane_t=2.0 * (channel_r + VANE_SKIN),
+        y_vane_top=y_vane_top, stations={k: (float(v[0]), float(v[1])) for k, v in stations.items()}, n=n)
 
 
-def wall_mid(geo: ScramjetDesign, x: float) -> float:
-    """Half-height of the coolant layer's mid-plane at x (in the panel zone)."""
-    return _lerp_nodes(geo.profile, x) + geo.wall + 0.5 * geo.panel_t
+def _mirror(half):
+    """Close a half-polygon that starts and ends on the axis by mirroring it
+    across r = 0, so the revolved SDF has no false boundary on the axis."""
+    return [tuple(p) for p in half] + [(-r, y) for r, y in reversed(half[1:-1])]
 
 
-# ── First-order cooling estimate ─────────────────────────────────────────────
-# Stoichiometric hydrogen-air fuel/air mass ratio, and hydrogen's heat
-# capacity (roughly constant at 14.3 kJ/kg/K over 50-900 K).
-H2_STOICH_FA = 0.0292
-CP_H2 = 14.3e3     # J/kg/K
+def _frustum_area(profile, y_lo, y_hi):
+    """Lateral area (mm²) of a revolved profile [(r, y)] between two heights."""
+    a = 0.0
+    for (r0, y0), (r1, y1) in zip(profile[:-1], profile[1:]):
+        lo, hi = max(min(y0, y1), y_lo), min(max(y0, y1), y_hi)
+        if hi <= lo:
+            continue
+        ra, rb = np.interp([lo, hi], sorted([y0, y1]), [r0, r1] if y0 < y1 else [r1, r0])
+        a += math.pi * (ra + rb) * math.hypot(rb - ra, hi - lo)
+    return a
 
 
-def cooling_estimate(geo: ScramjetDesign, mach: float = 6.0, altitude_m: float = 25000.0,
-                     equivalence: float = 1.0, heat_flux_mw_m2: float = 1.0,
-                     t_in: float = 100.0, t_out: float = 900.0, capture_scale: float = 1.0) -> dict:
-    """First-order regenerative-cooling check (not a CFD result).
+# ── First-order estimate ─────────────────────────────────────────────────────
+H2_STOICH_FA = 0.0292        # stoichiometric hydrogen-air fuel/air mass ratio
+CP_H2 = 14.3e3               # J/kg/K, about constant over 50-900 K
+CP_AIR_HOT = 1200.0          # J/kg/K, air near 1700 K
+PR_AIR, PR_H2 = 0.72, 0.70
+K_WALL = 300.0               # W/m/K, GRCop-42-like copper alloy
 
-    Standard-atmosphere air at `altitude_m` (isothermal 216.65 K above 11 km,
-    p and rho by the barometric law) at `mach`, captured over the inlet's
-    face area. Hydrogen at the equivalence ratio burns with that air; its
-    sensible heat from `t_in` to `t_out` is the heat sink; the load is
-    `heat_flux_mw_m2` over the two panels' footprints. Returns the flows, the
-    sink, the load and their ratio.
+
+def _mu_air(T):
+    return 1.716e-5 * (T / 273.15) ** 1.5 * (273.15 + 110.4) / (T + 110.4)
+
+
+def _mu_h2(T):
+    return 8.9e-6 * (T / 300.0) ** 0.68
+
+
+def precool_estimate(geo: ScramjetDesign, mach: float = MACH, altitude_m: float = 25000.0,
+                     equivalence: float = 1.0, t_h2_in: float = 100.0, wall_flux_mw_m2: float = 1.0,
+                     t_limit: float = 1000.0) -> dict:
+    """First-order heat balance (not a CFD result). Every assumption:
+
+    * Standard atmosphere at `altitude_m` (isothermal 216.65 K above 11 km),
+      flight at `mach`. Full capture: the lip is on the shock, so the inlet
+      swallows the free-stream tube of radius R_LIP.
+    * The air reaching the precooler is at its adiabatic-wall (recovery)
+      temperature, T (1 + r (gamma-1)/2 M²) with r = Pr^(1/3): the inlet
+      slows it but doesn't change its stagnation enthalpy.
+    * Hydrogen at the equivalence ratio, entering at `t_h2_in`; cp constant.
+    * The spike and the cowl's internal wall, lip to vanes, take
+      `wall_flux_mw_m2` uniformly (regenerative load).
+    * Precooler: the vanes' faces only (the duct walls are left out).
+      Dittus-Boelter on the air side (Nu = 0.023 Re^0.8 Pr^0.3, cooling) in
+      the passages between vanes, and on the hydrogen side (Pr^0.4,
+      heating) in the 12 vane channels. Each vane is a fin of half its mean
+      height, in a copper alloy (`K_WALL`). The wall's own conduction
+      resistance is ignored. Effectiveness from NTU for cross-flow with
+      both streams unmixed.
+    * Order: spike, then precooler, then cowl, then injection.
     """
     T = 216.65
     p = 22632.1 * math.exp(-9.80665 * (altitude_m - 11000.0) / (287.05 * T))
     rho = p / (287.05 * T)
     V = mach * math.sqrt(1.4 * 287.05 * T)
-    a_cap = (geo.width * 1e-3) * (2.0 * geo.profile[0][1] * 1e-3) * capture_scale
+    a_cap = math.pi * (R_LIP * 1e-3) ** 2
     m_air = rho * V * a_cap
     m_h2 = equivalence * H2_STOICH_FA * m_air
-    sink = m_h2 * CP_H2 * (t_out - t_in)
-    foot = 2.0 * (geo.width * 1e-3) * ((geo.x_panel1 - geo.x_panel0) * 1e-3)
-    load = heat_flux_mw_m2 * 1e6 * foot
-    n = geo.panel.leaf_count
-    return dict(rho=rho, V=V, p=p, m_air=m_air, m_h2=m_h2, sink_kw=sink / 1e3, load_kw=load / 1e3,
-                margin=sink / load, footprint_cm2=foot * 1e4, per_channel_g_s=m_h2 / (2 * n) * 1e3,
-                per_orifice_g_s=m_h2 / geo.bar_tree.leaf_count * 1e3)
+    t0 = T * (1 + 0.2 * mach * mach)
+    t_aw = T * (1 + PR_AIR ** (1 / 3) * 0.2 * mach * mach)
+    c_air, c_h2 = m_air * CP_AIR_HOT, m_h2 * CP_H2
+    # Regenerative loads.
+    q = wall_flux_mw_m2 * 1e6
+    a_spike = _frustum_area(geo.inner, geo.y_vane_top, geo.y_tip) * 1e-6
+    a_cowl = _frustum_area(geo.outer, geo.y_vane_top, geo.y_lip) * 1e-6
+    q_spike, q_cowl = q * a_spike, q * a_cowl
+    t1 = t_h2_in + q_spike / c_h2
+    # Precooler, air side.
+    ri, ro, n, tv = R_CB * 1e-3, R_DUCT * 1e-3, geo.n, geo.vane_t * 1e-3
+    a_ff = math.pi * (ro ** 2 - ri ** 2) - n * tv * (ro - ri)
+    perim = 2 * math.pi * (ro + ri) + 2 * n * (ro - ri)
+    dh = 4 * a_ff / perim
+    re_a = (m_air / a_ff) * dh / _mu_air(t_aw)
+    k_a = _mu_air(t_aw) * CP_AIR_HOT / PR_AIR
+    h_a = 0.023 * re_a ** 0.8 * PR_AIR ** 0.3 * k_a / dh
+    vane = np.array(geo.vane)                      # top edge, then the underside from the cowl in
+    us = np.linspace(R_CB, R_DUCT, 200)
+    height = geo.y_vane_top - np.interp(us, vane[[3, 2], 0], vane[[3, 2], 1])
+    face = float(np.sum(0.5 * (height[1:] + height[:-1]) * np.diff(us))) * 1e-6
+    a_air = 2 * n * face
+    l_fin = 0.5 * face / (ro - ri)
+    m_fin = math.sqrt(2 * h_a / (K_WALL * tv))
+    eta = math.tanh(m_fin * l_fin) / (m_fin * l_fin)
+    # Hydrogen side.
+    e1, e2 = np.array(geo.stations["e1"]), np.array(geo.stations["e2"])
+    l_ch, d_ch = np.linalg.norm(e2 - e1) * 1e-3, 2 * CHANNEL_R * 1e-3
+    t_mean = t1 + 150.0
+    re_h = 4 * (m_h2 / n) / (math.pi * d_ch * _mu_h2(t_mean))
+    k_h = _mu_h2(t_mean) * CP_H2 / PR_H2
+    h_h = 0.023 * re_h ** 0.8 * PR_H2 ** 0.4 * k_h / d_ch
+    a_h2 = n * math.pi * d_ch * l_ch
+    ua = 1.0 / (1.0 / (eta * h_a * a_air) + 1.0 / (h_h * a_h2))
+    c_min, c_max = min(c_air, c_h2), max(c_air, c_h2)
+    cr, ntu = c_min / c_max, ua / c_min
+    eff = 1.0 - math.exp((1.0 / cr) * ntu ** 0.22 * (math.exp(-cr * ntu ** 0.78) - 1.0))
+    q_pc = eff * c_min * (t_aw - t1)
+    t2 = t1 + q_pc / c_h2
+    t3 = t2 + q_cowl / c_h2
+    load = q_spike + q_pc + q_cowl
+    sink = c_h2 * (t_limit - t_h2_in)
+    return dict(rho=rho, V=V, p=p, m_air=m_air, m_h2=m_h2, t0=t0, t_aw=t_aw, a_cap_mm2=a_cap * 1e6,
+                q_spike_kw=q_spike / 1e3, q_cowl_kw=q_cowl / 1e3, q_pc_kw=q_pc / 1e3, load_kw=load / 1e3,
+                sink_kw=sink / 1e3, margin=sink / load, dT_air=q_pc / c_air, dT_h2_pc=q_pc / c_h2,
+                t_h2=(t_h2_in, t1, t2, t3), h_air=h_a, h_h2=h_h, re_air=re_a, re_h2=re_h, eta_fin=eta,
+                ntu=ntu, eff=eff, ua=ua, area_air_cm2=a_air * 1e4, area_h2_cm2=a_h2 * 1e4,
+                max_air_drop=sink / c_air, per_channel_g_s=m_h2 / n * 1e3)
 
 
 # ── Geometry ─────────────────────────────────────────────────────────────────
 
-@ti.func
-def _slab(x: ti.f32, lo: ti.f32, hi: ti.f32) -> ti.f32:
-    return ti.abs(x - 0.5 * (lo + hi)) - 0.5 * (hi - lo)
+def _np_polygon(px, py, verts):
+    """Signed distance (numpy, vectorised) to a closed polygon."""
+    v = np.asarray(verts, float)
+    d = (px - v[0, 0]) ** 2 + (py - v[0, 1]) ** 2
+    s = np.ones_like(px)
+    for i in range(len(v)):
+        vi, vj = v[i], v[i - 1]
+        ex, ey = vj - vi
+        wx, wy = px - vi[0], py - vi[1]
+        t = np.clip((wx * ex + wy * ey) / (ex * ex + ey * ey), 0.0, 1.0)
+        d = np.minimum(d, (wx - ex * t) ** 2 + (wy - ey * t) ** 2)
+        c1, c2, c3 = py >= vi[1], py < vj[1], ex * wy > ey * wx
+        s = np.where((c1 & c2 & c3) | (~c1 & ~c2 & ~c3), -s, s)
+    return s * np.sqrt(d)
 
 
-@ti.func
-def _capped(d_radial: ti.f32, d_axial: ti.f32) -> ti.f32:
-    return (ti.min(ti.max(d_radial, d_axial), 0.0)
-            + ti.Vector([ti.max(d_radial, 0.0), ti.max(d_axial, 0.0)]).norm())
+def _np_polyline(px, py, verts):
+    """Distance (numpy, vectorised) to an open polyline."""
+    v = np.asarray(verts, float)
+    d = np.full_like(px, np.inf)
+    for a, b in zip(v[:-1], v[1:]):
+        ex, ey = b - a
+        wx, wy = px - a[0], py - a[1]
+        t = np.clip((wx * ex + wy * ey) / (ex * ex + ey * ey), 0.0, 1.0)
+        d = np.minimum(d, (wx - ex * t) ** 2 + (wy - ey * t) ** 2)
+    return np.sqrt(d)
 
 
-@ti.func
-def _segment(p: ti.math.vec3, a: ti.math.vec3, b: ti.math.vec3, r: ti.f32) -> ti.f32:
-    ab = b - a
-    h = ti.math.clamp((p - a).dot(ab) / ti.max(ab.dot(ab), 1e-9), 0.0, 1.0)
-    return (p - a - ab * h).norm() - r
+@ti.data_oriented
+class Meridian:
+    """The design's 2D fields, baked once on a grid in the meridional plane
+    (h = 0.1 mm) and read back bilinearly: `rad` holds (body, air, bore)
+    over (r, y), signed distances to their polygons of revolution; `sec`
+    holds (channel, vane) over (u, y), a vane's mid-plane: the distance to
+    the hydrogen channel's centreline and the signed distance to the vane's
+    outline. A few loads replace about fifty unrolled polygon edges per
+    part, which is what kept the kernel's compile time down."""
+
+    def __init__(self, geo: ScramjetDesign, h: float = 0.1):
+        self.h = h
+        self.y0 = -2.0
+        r_max = max(r for r, _ in geo.casing) + 2.0
+        self.nx = int(math.ceil(r_max / h)) + 1
+        self.ny = int(math.ceil((geo.y_tip + 2.0 - self.y0) / h)) + 1
+        r = np.arange(self.nx) * h
+        y = self.y0 + np.arange(self.ny) * h
+        R, Y = np.meshgrid(r, y, indexing="ij")
+        rad = np.stack([_np_polygon(R, Y, _mirror(geo.body)), _np_polygon(R, Y, geo.air),
+                        _np_polygon(R, Y, _mirror(geo.bore))], axis=-1)
+        sec = np.stack([_np_polyline(R, Y, geo.channel), _np_polygon(R, Y, geo.vane)], axis=-1)
+        self.rad = ti.Vector.field(3, ti.f32, shape=(self.nx, self.ny))
+        self.sec = ti.Vector.field(2, ti.f32, shape=(self.nx, self.ny))
+        self.rad.from_numpy(rad.astype(np.float32))
+        self.sec.from_numpy(sec.astype(np.float32))
+
+    @ti.func
+    def _at(self, f: ti.template(), x: ti.f32, y: ti.f32):
+        """Bilinear sample of f at (x, y); outside the grid, the clamped
+        sample plus the distance to the grid (every shape lies at least
+        2 mm inside it, so this stays a lower bound)."""
+        gx = x / self.h
+        gy = (y - self.y0) / self.h
+        cx = ti.math.clamp(gx, 0.0, self.nx - 1.001)
+        cy = ti.math.clamp(gy, 0.0, self.ny - 1.001)
+        i, j = ti.i32(cx), ti.i32(cy)
+        fx, fy = cx - i, cy - j
+        v = (f[i, j] * (1.0 - fx) + f[i + 1, j] * fx) * (1.0 - fy) + (f[i, j + 1] * (1.0 - fx) + f[i + 1, j + 1] * fx) * fy
+        return v + ti.Vector([gx - cx, gy - cy]).norm() * self.h
 
 
-_AIR, _COOLANT, _INJECTOR, _STRUCTURE = range(4)
-_CUTS = {None: 0, "bar": 1, "panel": 2, "side": 3}
+_AIR, _HYDROGEN, _STRUCTURE = range(3)
+_CUTS = {None: 0, "quarter": 1, "half": 2}
 
 
 @ti.data_oriented
 class ScramjetPart(GeometryObject):
-    """One of the four parts, all read off the same channel and flowpath
-    fields so that they tile space without overlapping: the airflow is the
-    flowpath less the injector bar and pylons; the structure is everything
-    else inside the outer envelope, less every channel; the coolant and the
-    injector are the channels themselves."""
+    """One of the three parts, all read off the same fields so that they
+    tile space without overlapping. The air is the flowpath less the vanes;
+    the hydrogen is the channels and bore less the air, inside the body;
+    the structure is the body less both."""
 
     direct_sdf = True
 
-    def __init__(self, part: int, geo: ScramjetDesign, cut: str = "bar", **kwargs):
+    def __init__(self, part: int, geo: ScramjetDesign, meridian: Meridian, cut="quarter", **kwargs):
         super().__init__(**kwargs)
-        self.part = part
-        self.geo = geo
-        g = geo
-        self.center = ti.Vector([0.0, g.lift, 0.0])
         if cut not in _CUTS:
             raise ValueError(f"cut must be one of {sorted(map(str, _CUTS))}")
-        self.cut = _CUTS[cut]
-        self.panel, self.bar_tree = g.panel, g.bar_tree
-        self.hw = 0.5 * g.width
-        self.side = g.side
-        self.length = g.length
-        self.wall, self.panel_t = g.wall, g.panel_t
-        self.x0, self.x1, self.xf = g.x_panel0, g.x_panel1, g.x_feed
-        self.bar_le, self.bar_te, self.bar_t = g.bar
-        self.pylon_chord, self.pylon_t = g.pylon
-        self.feed_r, self.port_r = g.feed_r, g.port_r
-        self.collar_r, self.collar_len = g.collar_r, g.collar_len
-        self.prof = [(float(x), float(h)) for x, h in g.profile]
-        self.outer = [(float(x), float(h)) for x, h in g.outer]
-        self.y_port = _lerp_nodes(g.outer, g.x_panel1)
-        self.y_feed_mid = wall_mid(g, g.x_feed)
-        self.prof_at_feed = _lerp_nodes(g.profile, g.x_feed)
-        hmax = max(h for _, h in g.outer)
-        R = self.hw + g.side + 1.0
-        self.bounds_min = (-1.0, -hmax - g.collar_len - 1.0, -R)
-        self.bounds_max = (g.length + 1.0, hmax + g.collar_len + 1.0, R)
+        self.part, self.geo, self.cut = part, geo, _CUTS[cut]
+        self.meridian = meridian
+        self.center = ti.Vector([0.0, 0.0, 0.0])
+        self.half_t = 0.5 * geo.vane_t
+        self.ch_r = CHANNEL_R
+        self.sector = 2.0 * math.pi / geo.n
+        if part == _AIR:
+            R, y0, y1 = max(r for r, _ in geo.air), -0.5, geo.y_lip + 1.0
+        elif part == _HYDROGEN:
+            R, y0, y1 = max(r for r, _ in geo.channel) + CHANNEL_R, -0.5, geo.bore[-1][1] + 0.5
+        else:
+            R, y0, y1 = max(r for r, _ in geo.casing), -0.5, geo.y_tip + 0.5
+        self.bounds_min = (-R - 0.5, y0, -R - 0.5)
+        self.bounds_max = (R + 0.5, y1, R + 0.5)
 
     def aabb_hint(self):
         return self.bounds_min, self.bounds_max
 
-    # ── Profiles ───────────────────────────────────────────────────────────
-
     @ti.func
-    def _prof(self, x: ti.f32) -> ti.math.vec2:
-        """(h, dh/dx) of the flowpath's piecewise-linear half-height."""
-        h = ti.static(self.prof[0][1]) + 0.0 * x
-        s = 0.0
-        for i in ti.static(range(len(self.prof) - 1)):
-            x0, y0 = ti.static(self.prof[i])
-            x1, y1 = ti.static(self.prof[i + 1])
-            if x >= x0:
-                s = ti.static((y1 - y0) / (x1 - x0))
-                h = y0 + s * (x - x0)
-        return ti.Vector([h, s])
-
-    @ti.func
-    def _out(self, x: ti.f32) -> ti.math.vec2:
-        """(h, dh/dx) of the outside's half-height."""
-        h = ti.static(self.outer[0][1]) + 0.0 * x
-        s = 0.0
-        for i in ti.static(range(len(self.outer) - 1)):
-            x0, y0 = ti.static(self.outer[i])
-            x1, y1 = ti.static(self.outer[i + 1])
-            if x >= x0:
-                s = ti.static((y1 - y0) / (x1 - x0))
-                h = y0 + s * (x - x0)
-        return ti.Vector([h, s])
-
-    @ti.func
-    def _flowpath(self, q: ti.math.vec3) -> ti.f32:
-        """The hot-gas path: open at both ends."""
-        h = self._prof(q.x)
-        d = ti.max((ti.abs(q.y) - h.x) / ti.sqrt(1.0 + h.y * h.y), ti.abs(q.z) - self.hw)
-        return ti.max(d, ti.max(-q.x, q.x - self.length))
-
-    @ti.func
-    def _envelope(self, q: ti.math.vec3) -> ti.f32:
-        h = self._out(q.x)
-        d = ti.max((ti.abs(q.y) - h.x) / ti.sqrt(1.0 + h.y * h.y), ti.abs(q.z) - (self.hw + self.side))
-        return ti.max(d, ti.max(-q.x, q.x - self.length))
-
-    # ── The injector's solid parts ─────────────────────────────────────────
-
-    @ti.func
-    def _bar_solid(self, q: ti.math.vec3) -> ti.f32:
-        """Blunt-based bar across the duct, rounded leading edge, running
-        into the side walls; plus the two pylons from the bar to the walls."""
-        r = 0.5 * self.bar_t
-        body = ti.max(ti.max(_slab(q.y, -r, r), _slab(q.z, -(self.hw + 1.0), self.hw + 1.0)),
-                      ti.max(self.bar_le + r - q.x, q.x - self.bar_te))
-        nose = ti.max(ti.Vector([q.x - (self.bar_le + r), q.y]).norm() - r, ti.abs(q.z) - (self.hw + 1.0))
-        bar = ti.min(body, nose)
-        # Pylons: a stadium (chord x thickness) standing on x = x_feed, from
-        # the bar up to and into the walls.
-        half = 0.5 * (self.pylon_chord - self.pylon_t)
-        st = ti.Vector([q.x - ti.math.clamp(q.x, self.xf - half, self.xf + half), q.z]).norm() - 0.5 * self.pylon_t
-        top = ti.static(self.prof_at_feed) + self.wall + 0.5
-        pylon = ti.max(st, ti.abs(q.y) - top)
-        return ti.min(bar, pylon)
-
-    # ── Channels ───────────────────────────────────────────────────────────
-
-    @ti.func
-    def _panel_channels(self, q: ti.math.vec3) -> ti.f32:
-        """Both coolant panels, with the ports and the feed pipes: the tube
-        banks, collector at the upstream end, distributor at the downstream."""
-        ym = self._prof(ti.math.clamp(q.x, self.x0, self.x1)).x + self.wall + 0.5 * self.panel_t
-        c = ti.abs(q.y) - ym
-        # Collector: root at x0, growing downstream. Distributor: root at x1,
-        # growing upstream.
-        dc = self.panel.channel(ti.Vector([q.x - self.x0, q.z, c]))
-        dd = self.panel.channel(ti.Vector([self.x1 - q.x, q.z, c]))
-        d = ti.min(dc, dd)
-        # The collector's trunk runs upstream to the pylon, then down the
-        # pylon to the bar's root.
-        ymf = self.y_feed_mid
-        trunk = _segment(ti.Vector([q.x, ti.abs(q.y), q.z]), ti.Vector([self.xf, ymf, 0.0]),
-                         ti.Vector([self.x0, ymf, 0.0]), self.panel.trunk_radius)
-        feed = _segment(ti.Vector([q.x, ti.abs(q.y), q.z]), ti.Vector([self.xf, ymf, 0.0]),
-                        ti.Vector([self.xf, 0.0, 0.0]), self.feed_r)
-        # The coolant port at the distributor's root, out through a collar.
-        port = _capped(ti.Vector([q.x - self.x1, q.z]).norm() - self.port_r,
-                       _slab(ti.abs(q.y), ym, self.y_port + self.collar_len + 0.5))
-        return ti.min(d, ti.min(trunk, ti.min(feed, port)))
-
-    @ti.func
-    def _bar_channels(self, q: ti.math.vec3, reach: ti.f32) -> ti.f32:
-        """The bar's fractal manifold (root at x_feed, plane y = 0); `reach`
-        extends the orifices past the base, to open them."""
-        t = self.bar_tree.channel(ti.Vector([q.x - self.xf, q.z, q.y]))
-        cap = q.x - (self.bar_te + reach)
-        return ti.max(t, cap)
-
-    # ── The four parts ─────────────────────────────────────────────────────
+    def _fields(self, q: ti.math.vec3):
+        """(body, air, hydrogen) at q."""
+        r = ti.sqrt(q.x * q.x + q.z * q.z)
+        # The vanes' sector: fold the angle onto the nearest vane's mid-plane.
+        th = ti.atan2(q.z, q.x)
+        dth = th - self.sector * ti.round(th / self.sector)
+        u, v = r * ti.cos(dth), r * ti.sin(dth)
+        rad = self.meridian._at(self.meridian.rad, r, q.y)
+        sec = self.meridian._at(self.meridian.sec, u, q.y)
+        e = ti.Vector([sec[1], ti.abs(v) - self.half_t])
+        vane = ti.min(ti.max(e.x, e.y), 0.0) + ti.Vector([ti.max(e.x, 0.0), ti.max(e.y, 0.0)]).norm()
+        air = ti.max(rad[1], -vane)
+        ch = ti.min(ti.sqrt(sec[0] * sec[0] + v * v) - self.ch_r, rad[2])
+        return rad[0], air, ch
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
         q = p - self.center
+        body, air, ch = self._fields(q)
         d = 0.0
         if ti.static(self.part == _AIR):
-            d = ti.max(self._flowpath(q), -self._bar_solid(q))
-        elif ti.static(self.part == _COOLANT):
-            d = ti.max(self._panel_channels(q), self._envelope(q))
-        elif ti.static(self.part == _INJECTOR):
-            d = self._bar_channels(q, 0.0)
+            d = air
+        elif ti.static(self.part == _HYDROGEN):
+            d = ti.max(ti.max(ch, -air), body)
         else:
-            shell = ti.max(self._envelope(q), -self._flowpath(q))
-            collars = _capped(ti.Vector([q.x - self.x1, q.z]).norm() - self.collar_r,
-                              _slab(ti.abs(q.y), self.y_port - 2.0, self.y_port + self.collar_len))
-            solid = ti.min(ti.min(shell, collars), self._bar_solid(q))
-            cut = ti.min(self._panel_channels(q), self._bar_channels(q, 0.6))
-            d = ti.max(solid, -cut)
+            d = ti.max(body, -ti.min(air, ch))
         if ti.static(self.cut == 1):
-            d = ti.max(d, q.y)           # keep the lower half, cut through the bar's mid-plane
+            d = ti.max(d, ti.min(q.x, q.z))      # a quarter off, through two vanes' mid-planes
         elif ti.static(self.cut == 2):
-            # Keep what's below the lower panel's mid-plane: its channels
-            # lie open from above (and the bar and pylons are cut away).
-            ym = self._prof(ti.math.clamp(q.x, self.x0, self.x1)).x + self.wall + 0.5 * self.panel_t
-            d = ti.max(d, q.y + ym)
-        elif ti.static(self.cut == 3):
-            d = ti.max(d, q.z)           # keep the back half
+            d = ti.max(d, q.z)                   # the front half off
         return d
 
 
 # ── Assembly ─────────────────────────────────────────────────────────────────
 
-def build_scramjet_objects(cut: str = "bar", show_air: bool = True, **params):
-    """Airflow, hydrogen coolant, hydrogen injector and structure. ``cut`` is
-    the section: "bar" (the top half off, through the injector bar's mid-
-    plane), "panel" (off down to the lower cooling panel's mid-plane), "side"
-    (the front half off) or None. Other keyword arguments go to `design()`."""
+def build_scramjet_objects(cut="quarter", show_air: bool = True, **params):
+    """Hydrogen, structure and (optionally) the airflow. ``cut`` is the
+    section: "quarter" (x > 0, z > 0 removed), "half" (z > 0 removed) or
+    None (as printed). Other keyword arguments go to `design()`."""
     geo = design(**params)
-    air = ScramjetPart(_AIR, geo, cut, name="Airflow", info={"role": "Hot-gas path"})
-    cool = ScramjetPart(_COOLANT, geo, cut, name="Hydrogen coolant",
-                        info={"role": "Two fractal cooling panels, feed pipes, ports"})
-    inj = ScramjetPart(_INJECTOR, geo, cut, name="Hydrogen injector",
-                       info={"role": "Planar fractal manifold: 16 orifices"})
-    struct = ScramjetPart(_STRUCTURE, geo, cut, name="Structure", info={"role": "Printed engine body"})
+    mer = Meridian(geo)
+    h2 = ScramjetPart(_HYDROGEN, geo, mer, cut, name="Hydrogen",
+                      info={"role": "Bore, star, 12 channels: spike, precooler vanes, cowl hairpins, injectors"})
+    struct = ScramjetPart(_STRUCTURE, geo, mer, cut, name="Structure", info={"role": "Printed engine, one piece"})
+    air = ScramjetPart(_AIR, geo, mer, cut, name="Airflow", info={"role": "Lip to nozzle exit"})
+    h2.material = _glass(**HYDROGEN_GLASS)
     air.material = _glass(**AIR_GLASS)
-    cool.material = _glass(**COOLANT_GLASS)
-    inj.material = _glass(**INJECTOR_GLASS)
     struct.material = Material(color=ti.Vector(list(COPPER["color"])), alpha=1.0, metallic=1.0,
                                roughness=COPPER["roughness"], ior=1.45)
-    for o in (air, cool, inj):
-        o.printed = False
-    objs = [cool, inj, struct] + ([air] if show_air else [])
-    return objs, geo
+    h2.printed = air.printed = False
+    return [h2, struct] + ([air] if show_air else []), geo
 
 
 def print_design(geo: ScramjetDesign) -> None:
-    pan, bar = geo.panel, geo.bar_tree
-    est = cooling_estimate(geo)
-    print(f"Scramjet mock-up: {geo.length:g} mm long, {geo.width:g} mm wide; inlet {2 * geo.profile[0][1]:g} mm "
-          f"-> isolator {2 * geo.profile[1][1]:g} -> combustor {2 * geo.profile[3][1]:g} -> nozzle "
-          f"{2 * geo.profile[4][1]:g} mm")
-    print(f"  Cooling panels (top and bottom): {pan.leaf_count} channels each, {2 * pan.leaf_radius:.1f} mm bore "
-          f"at {pan.pitch:.2f} mm pitch, trunk {2 * pan.trunk_radius:.1f} mm, layer {geo.panel_t:.1f} mm, "
-          f"every path {pan.path_length():.0f} mm (the same for every channel)")
-    print(f"  Injector bar: x {geo.bar[0]:.0f}-{geo.bar[1]:.0f} mm, {geo.bar[2]:.1f} mm thick; "
-          f"{bar.leaf_count} orifices of {2 * bar.leaf_radius:.1f} mm at {bar.pitch:.2f} mm pitch across the "
-          f"{geo.width:g} mm duct, parallel injection at the base")
-    print(f"  First-order cooling check, Mach 6 at 25 km, phi = 1, 1 MW/m² on the panels' footprint:\n"
-          f"    air {est['m_air'] * 1e3:.0f} g/s (rho {est['rho']:.3f} kg/m³, {est['V']:.0f} m/s); "
-          f"hydrogen {est['m_h2'] * 1e3:.2f} g/s ({est['per_channel_g_s']:.3f} g/s per panel channel, "
-          f"{est['per_orifice_g_s']:.3f} g/s per orifice)\n"
-          f"    heat sink 100 -> 900 K: {est['sink_kw']:.1f} kW against a load of {est['load_kw']:.1f} kW "
-          f"over {est['footprint_cm2']:.0f} cm² -> margin {est['margin']:.1f}x")
+    e = precool_estimate(geo)
+    r_exit = geo.outer[-1][0]
+    a_thr = min(math.pi * (_interp_r(geo.outer, y) ** 2 - _interp_r(geo.inner, y) ** 2)
+                for y in np.linspace(geo.y_vane_top, geo.y_lip, 400))
+    th = e["t_h2"]
+    print(f"Axisymmetric scramjet mock-up: {geo.y_tip:.0f} mm tall, nozzle down, exit diameter {2 * r_exit:.0f} mm; "
+          f"lip on the Mach {MACH:g} cone shock ({CONE_DEG:g}° cone, shock {geo.shock_deg:.1f}°), "
+          f"capture {e['a_cap_mm2']:.0f} mm², throat {a_thr:.0f} mm² (contraction {e['a_cap_mm2'] / a_thr:.1f})")
+    print(f"  Hydrogen: {geo.n} identical paths, {2 * CHANNEL_R:.1f} mm bore: spike -> precooler vane -> "
+          f"cowl hairpin -> injector at {90 - INJECT_DEG:g}° to the axis")
+    print(f"  First-order precooler estimate, Mach {MACH:g} at 25 km, phi = 1, 1 MW/m² on the inlet walls:\n"
+          f"    air {e['m_air'] * 1e3:.0f} g/s at T0 {e['t0']:.0f} K (recovery {e['t_aw']:.0f} K); "
+          f"hydrogen {e['m_h2'] * 1e3:.2f} g/s ({e['per_channel_g_s']:.2f} g/s a channel)\n"
+          f"    precooler: h air {e['h_air']:.0f} / H2 {e['h_h2']:.0f} W/m²K over {e['area_air_cm2']:.0f} / "
+          f"{e['area_h2_cm2']:.1f} cm², fin eff. {e['eta_fin']:.2f}, NTU {e['ntu']:.2f}, eff. {e['eff']:.2f} "
+          f"-> {e['q_pc_kw']:.1f} kW: air down {e['dT_air']:.0f} K, hydrogen up {e['dT_h2_pc']:.0f} K\n"
+          f"    hydrogen {th[0]:.0f} -> {th[1]:.0f} K (spike, {e['q_spike_kw']:.1f} kW) -> {th[2]:.0f} K (precooler) "
+          f"-> {th[3]:.0f} K (cowl, {e['q_cowl_kw']:.1f} kW) at injection\n"
+          f"    heat sink to 1000 K: {e['sink_kw']:.0f} kW against {e['load_kw']:.0f} kW -> margin {e['margin']:.1f}x; "
+          f"all of it would cool the air only {e['max_air_drop']:.0f} K (fuel-limited)")
 
 
 def build_scramjet_scene(*, res=(1280, 720), show_controls=False, headless=False, theme="Classic",
-                         show_air=False, **params) -> Scene:
-    # The airflow is near-clear glass. The default Direct render draws glass
-    # almost opaque, so a visible airflow hides the lower panel and the bar's
-    # tree; it is off unless asked for (--air), and reads best in Ray Trace.
-    objects, geo = build_scramjet_objects(show_air=show_air, **params)
+                         show_air=False, cut="quarter", **params) -> Scene:
+    # The airflow is near-clear glass; the default Direct render draws glass
+    # almost opaque, so a visible airflow hides the vanes. Off unless asked.
+    objects, geo = build_scramjet_objects(cut=cut, show_air=show_air, **params)
     print_design(geo)
-    hmax = max(h for _, h in geo.outer)
-    build_volume = BuildVolume(center=[0.5 * geo.length, geo.lift, 0.0],
-                               size=[geo.length + 20.0, 2.0 * hmax + 30.0, geo.width + 2 * geo.side + 20.0],
-                               shape="box", self_supporting_angle_deg=45.0)
-    # The whole flowpath, from in front and above the inlet, looking down into
-    # the cut: inlet ramp, the bar's fan of orifices and the lower panel.
-    cx = 0.5 * geo.length
-    camera = Camera(pos=(cx - 0.35 * geo.length, geo.lift + 0.75 * geo.length, 0.85 * geo.length),
-                    target=(cx + 0.05 * geo.length, geo.lift - 5.0, 0.0))
-    return Scene(name="Scramjet Fractal Injector", res=res, camera=camera, build_volume=build_volume,
-                 theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False,
-                 headless=headless)
+    R = max(r for r, _ in geo.casing)
+    build_volume = BuildVolume(center=[0.0, 0.5 * geo.y_tip, 0.0], size=[2 * R + 20.0, geo.y_tip + 10.0, 2 * R + 20.0],
+                               shape="box", self_supporting_angle_deg=90.0 - SELF_SUPPORTING_DEG)
+    return Scene(name="Axisymmetric Scramjet", res=res, camera=cutaway_camera(geo), build_volume=build_volume,
+                 theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False, headless=headless)
+
+
+def cutaway_camera(geo: ScramjetDesign) -> Camera:
+    """Into the cut quadrant, a little off the diagonal and from above the
+    lip: both section faces, each through a vane, its channel and the
+    spike and cowl channels either side."""
+    H = geo.y_tip
+    return Camera(pos=(1.05 * H, 0.92 * H, 0.66 * H), target=(0.0, 0.52 * H, 0.0))
 
 
 if __name__ == "__main__":

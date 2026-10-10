@@ -191,19 +191,25 @@ how much too big this model is to actually mix (it is a model).
 Startup: 6.6 s / 1.0 s.
 
 ### `Advanced/example_scramjet_injector.py`
-**Scramjet: Fractal Cooling and Hydrogen Injector** (a mock-up, about one
-fifth of flight size) — an inlet ramp, isolator, combustor and nozzle.
-Hydrogen enters at the hot downstream end, runs *upstream* through a fractal
-cooling panel in each of the top and bottom walls (`PlanarFractal`: a trunk
-forking four times into 16 channels, and a collector), up a streamlined
-pylon, and into an injector bar across the duct: a second planar fractal
-ending in 16 orifices on the bar's blunt base, injecting parallel to the
-air. `build_scramjet_scene(cut="panel")` opens the lower panel from above,
-`cut="bar"` (default) cuts through the bar's mid-plane, `"side"` lengthwise.
-The airflow is hidden by default (Direct mode draws its clear glass as an
-opaque slab); `--air` shows it, best in Ray Trace.
-Prints a first-order cooling check at a stated flight condition and heat
-flux. Startup: 6.4 s / 1.0 s.
+**Axisymmetric Scramjet: Hydrogen Precooler** (a mock-up, printable as it
+stands) — a round scramjet with its axis along the build direction, nozzle
+exit on the bed: a 12° spike whose lip sits on the Mach 6 conical shock
+(Taylor-Maccoll, solved at build time), an internal contraction, a
+precooler of 12 hollow vanes, an annular isolator and combustor round a
+full-length centre-body, and a plug nozzle cut off at the bed. Hydrogen
+does three jobs: it enters up the plug's axis, cools the spike from inside,
+crosses the air through each vane (cooling the air), cools the cowl and
+lip through a pointed hairpin, then injects through 12 orifices at 30° to
+the axis. The 12 paths are identical, so the flow splits evenly by
+symmetry. Every channel is at least 55° from horizontal, every vane
+underside slopes at 55° and nothing hangs, so it prints without support.
+The suite checks it layer by layer and finds no closed cells. The
+axisymmetric fields are baked once into a 0.1 mm meridional grid, which
+keeps the kernel small. Quarter cutaway through two vanes (`cut="half"` or
+`None` also work); `--air` shows the airflow. Prints a first-order
+precooler and heat-balance estimate with every assumption stated (it takes
+about 30 K off the air; even all of the fuel's heat sink could take only
+about 310 K off it at phi = 1). Startup: 4.3 s / 1.2 s.
 
 ### `Advanced/example_coral_cores.py`
 **Coral Heat-Exchanger Cores** — cores from the new
