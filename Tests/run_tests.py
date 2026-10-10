@@ -185,6 +185,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "version_banner",
+        "file":    "test_version_banner.py",
+        "desc":    "Start-up declares the version: version_banner() names FluidForm/Taichi versions and backend; loading card renders with v<version>",
+        "timeout": 60,
+    },
+    {
         "name":    "issue178_spline_numpy",
         "file":    "test_issue178_spline_numpy.py",
         "desc":    "Issue #178 regression: NumPy Spline construction matches the frozen ti.Vector reference (open/closed, uniform/adaptive, radii, degenerate, Sweep) — segments, frames, BVH, grid bounds, sampled SDF",
