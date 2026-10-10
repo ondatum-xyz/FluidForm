@@ -6,6 +6,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`RoundedCylinder` is now the size it says (#171) — existing scenes
+  change.** It used IQ's sdRoundedCylinder verbatim, whose outer radius is
+  `2*radius` and whose height grows by `2*rounding`:
+  `RoundedCylinder(radius=3, rounding=1, height=8)` was 12 across and 10
+  tall. `radius` and `height` are now the outer dimensions, with the
+  rounding inset, in the primitive's `SDF`, the GPU dispatch (type 20) and
+  `aabb_hint`. Scenes that compensated by halving `radius` should restore
+  it. New suite `issue171_rounded_cylinder`; the `rounded_cylinder` golden
+  was regenerated.
+
 - **Spline construction ~90x faster (#178).** `Spline.__init__` built its
   Catmull-Rom spine, tangents, parallel-transport frames and BVH with
   Python-scope `ti.Vector` maths and wrote its fields one element at a
