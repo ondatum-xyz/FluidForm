@@ -67,14 +67,15 @@ _val = ti.field(ti.f32, shape=(W, H, 3))   # production t, reference t, n · vie
 
 
 @ti.kernel
-def _classify(s: ti.template(), cam_pos: ti.math.vec3, cam_t: ti.math.vec3):
+def _classify(s: ti.template(), cam_pos: ti.math.vec3, cam_t: ti.math.vec3, grid_on: ti.template()):
     u = s.uniforms[None]
     mn, mx = s.get_scene_bounds(u.has_bv, u.bv_center, u.bv_bounds)
     s._build_tile_lists(cam_pos, cam_t, 0.0)
     for i, j in ti.ndrange(W, H):
         rd = s._primary_ray_dir(cam_pos, cam_t, i, j)
         hit, t, d_hit = s._trace_primary_hit(cam_pos, rd, mn, mx, 0, s.has_analytic_layer[None],
-                                             s.use_sdf_cache[None], i // TILE_SIZE, j // TILE_SIZE)
+                                             s.use_sdf_cache[None], i // TILE_SIZE, j // TILE_SIZE,
+                                             grid_on)
         _hit[i, j, 0] = hit
         _val[i, j, 0] = t
         if hit >= 0:
@@ -97,7 +98,9 @@ def _classify(s: ti.template(), cam_pos: ti.math.vec3, cam_t: ti.math.vec3):
 def _run(scene, cam, tgt):
     cam, tgt = ti.Vector(cam), ti.Vector(tgt)
     scene.render_raster(cam, tgt, 1)  # BVH, uniforms, compile
-    _classify(scene, cam, tgt)
+    # grid_on is passed the way render_raster passes it to the Direct
+    # kernel (#143): the scene's SDF-cache preference, as a template.
+    _classify(scene, cam, tgt, bool(scene._sdf_cache_pref))
     return _hit.to_numpy(), _val.to_numpy()
 
 
