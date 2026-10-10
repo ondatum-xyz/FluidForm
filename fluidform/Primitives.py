@@ -205,6 +205,16 @@ class Helix(Primitives):
 
 @ti.data_oriented
 class Pyramid(Primitives):
+    """Square-base pyramid, exact SDF (IQ sdPyramid).
+
+    ``base_size`` is the full side length of the square base (in local XZ);
+    the base sits at y = -height/2 and the apex at y = +height/2.
+
+    Issue #172: this used to be a plane-intersection bound whose base was
+    ``2*base_size`` across, while the GPU dispatch (_sdf_pyramid, what
+    renders and exports) used the exact SDF at ``base_size`` across. Both
+    now use the exact one, so the rendered shape is unchanged.
+    """
     def __init__(self, height, base_size, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
         super().__init__(**kwargs)
         self.h = height
@@ -215,80 +225,53 @@ class Pyramid(Primitives):
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
         p_local = self.to_local(p, self.center, self.orientation)
-        
-        # Scale to unit pyramid then scale back? Or implement direct math.
-        # Standard Pyramid SDF (base size 1, height h)
-        # We need to adapt for base_size.
-        
-        # Shift so base is at y = -h/2
-        py = p_local.y + self.h * 0.5
-        
-        # Symmetry
-        px = ti.abs(p_local.x)
-        pz = ti.abs(p_local.z)
+        # Same maths as SceneRenderer._sdf_pyramid (keep them in step).
+        h = self.h
+        b = ti.max(self.base, 1e-6)
+        inv_b = 1.0 / b
+        h_n = h * inv_b
+        # Unit-base space, base at y = 0
+        px = ti.abs(p_local.x * inv_b)
+        py = (p_local.y + h * 0.5) * inv_b
+        pz = ti.abs(p_local.z * inv_b)
+        m2 = h_n * h_n + 0.25
         if pz > px:
             tmp = px; px = pz; pz = tmp
-            
-        px -= self.base
-        pz -= self.base
-        
-        # Plane normal for the side
-        # Normal points up and in. 
-        # Slope is h / base.
-        # n = normalize(h, base, 0) -> (h, base)
-        
-        # This is complex to derive from scratch in one go.
-        # Let's use a simpler approximation: Intersection of planes.
-        
-        # 1. Base plane
-        d_base = -py
-        
-        # 2. Top plane (point) - implicitly handled by side planes
-        
-        # 3. Side planes
-        # Normal vector n = (h, base, 0) normalized
-        n = ti.Vector([self.h, self.base, 0.0]).normalized()
-        
-        # Dot product with (px, py - h, 0) ? No.
-        # The plane passes through (base, 0, 0) and (0, h, 0).
-        # Vector on plane: (-base, h, 0).
-        # Normal is (h, base, 0).
-        # Distance = dot(p - (base,0,0), n)
-        
-        d_side = (px * n.x + py * n.y - self.base * n.x)
-        
-        # Correct corner distance?
-        # For exact SDF, we need to handle edges.
-        # But for raymarching, max(d_base, d_side) is a good bound (Convex).
-        
-        # Also clip height at top?
-        d_top = py - self.h
+        px -= 0.5; pz -= 0.5
 
-        d_approx = ti.max(d_base, ti.max(d_side, d_top))
+        qx = pz
+        qy = h_n * py - 0.5 * px
+        qz = h_n * px + 0.5 * py
 
-        # Issue #72: d_side is the signed distance to an *infinite* plane —
-        # unbounded as px/pz/py grow, so far outside the pyramid this whole
-        # max() combination can report an arbitrarily large-magnitude
-        # negative ("deeply inside") value instead of a small positive one.
-        # Intersecting with the pyramid's own enclosing box SDF caps that:
-        # since the box contains the pyramid, distance(p, box) <=
-        # distance(p, pyramid) for every p outside the box, so this can
-        # only correct d_approx *toward* a safe (non-overestimating) value,
-        # never introduce a new error near the true surface where d_approx
-        # already dominates the max().
-        b = ti.Vector([self.base, self.h * 0.5, self.base])
-        q = ti.abs(p_local) - b
-        d_box = (ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm()
-                 + ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0))
+        s  = ti.max(-qx, 0.0)
+        t  = ti.math.clamp((qy - 0.5 * pz) / (m2 + 0.25), 0.0, 1.0)
+        a  = m2 * (qx + s) * (qx + s) + qy * qy
+        bv = m2 * (qx + 0.5 * t) * (qx + 0.5 * t) + (qy - m2 * t) * (qy - m2 * t)
 
-        return ti.max(d_approx, d_box)
+        d2 = 0.0
+        if ti.min(qy, -qx * m2 - qy * 0.5) <= 0.0:
+            d2 = ti.min(a, bv)
+        sign_val = 1.0
+        if ti.max(qz, -py) < 0.0:
+            sign_val = -1.0
+        d = ti.sqrt((d2 + qz * qz) / m2) * sign_val
+        # Issue #172: IQ's sdPyramid ignores the base face. Below the base
+        # plane the nearest point is on the base square; inside, the base
+        # plane may be nearer than any side face.
+        if py < 0.0:
+            d = ti.sqrt(ti.max(px, 0.0) ** 2 + ti.max(pz, 0.0) ** 2 + py * py)
+        elif d < 0.0:
+            d = ti.max(d, -py)
+
+        # Scale result back to world units
+        return d * b
 
     def aabb_hint(self):
-        # Widest cross-section (base, y = -h/2 in local space) is a square
-        # of half-width `base` on each side; y ranges [-h/2, h/2].
-        base = float(self.base)
+        # Widest cross-section is the base (y = -h/2): a square of side
+        # `base`, so half-width base/2; y ranges [-h/2, h/2].
+        hb = float(self.base) * 0.5
         hh = float(self.h) * 0.5
-        return ((-base, -hh, -base), (base, hh, base))
+        return ((-hb, -hh, -hb), (hb, hh, hb))
 
 @ti.data_oriented
 class Polyhedron(Primitives):
@@ -2096,17 +2079,23 @@ class Octahedron(Primitives):
         s  = self.size
         m  = q.x + q.y + q.z - s
         # Closest region selection
-        qr = ti.Vector([0.0, 0.0, 0.0])
+        # One return at the end: Taichi rejects a `return` inside a
+        # non-static `if` (issue #172). Same structure as the GPU dispatch's
+        # _sdf_octahedron.
+        dist = m * 0.57735027  # default: interior / face-diagonal case
         if 3.0 * q.x < m:
             qr = ti.Vector([q.x, q.y, q.z])
+            k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
+            dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
         elif 3.0 * q.y < m:
             qr = ti.Vector([q.y, q.z, q.x])
+            k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
+            dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
         elif 3.0 * q.z < m:
             qr = ti.Vector([q.z, q.x, q.y])
-        else:
-            return m * 0.57735027  # inside: uniform distance
-        k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
-        return ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
+            k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
+            dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
+        return dist
 
     def aabb_hint(self):
         s = float(self.size)
