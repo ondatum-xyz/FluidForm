@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Saved scenes keep their theme (#176).** `save_scene` read the
+  background from the GPU uniforms, which are zero until the first render,
+  so a scene saved straight after building wrote a black background, no
+  gradient and no theme, and `load_scene` rebuilt it darker. It now saves
+  `settings.theme`, `use_gradient`, and `background_color` only when one
+  was set explicitly. Files written before this (zero background, no theme)
+  load with the default Classic look. New suite
+  `issue176_scene_theme_roundtrip`.
+
 - **`RoundedCylinder` is now the size it says (#171) — existing scenes
   change.** It used IQ's sdRoundedCylinder verbatim, whose outer radius is
   `2*radius` and whose height grows by `2*rounding`:
