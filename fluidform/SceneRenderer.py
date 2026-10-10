@@ -1646,17 +1646,16 @@ class Scene:
         b_min = b_min - inflate_v
         b_max = b_max + inflate_v
 
-        # Clamp to the build volume — never extend the grid outside.
-        b_min = ti.Vector([
-            max(float(b_min.x), float(self._grid_bv_min.x)),
-            max(float(b_min.y), float(self._grid_bv_min.y)),
-            max(float(b_min.z), float(self._grid_bv_min.z)),
-        ])
-        b_max = ti.Vector([
-            min(float(b_max.x), float(self._grid_bv_max.x)),
-            min(float(b_max.y), float(self._grid_bv_max.y)),
-            min(float(b_max.z), float(self._grid_bv_max.z)),
-        ])
+        # Clamp to the build volume (unbounded objects like infills would
+        # otherwise stretch the grid without limit) -- but widened by `pad`.
+        # Issue #174: clamping to the bare build volume left a part resting
+        # on the plate no room below it, so an edit that grows the surface
+        # (fillet, offset+, shell, smoothen+) hit the grid's bottom face and
+        # corrupted the underside.
+        lo_bv = self._grid_bv_min - ti.Vector([float(pad)] * 3)
+        hi_bv = self._grid_bv_max + ti.Vector([float(pad)] * 3)
+        b_min = ti.Vector([max(float(b_min[a]), float(lo_bv[a])) for a in range(3)])
+        b_max = ti.Vector([min(float(b_max[a]), float(hi_bv[a])) for a in range(3)])
 
         self.grid_bounds_min[None] = b_min
         self.grid_bounds_max[None] = b_max
@@ -2172,11 +2171,13 @@ class Scene:
 
     def _grid_cover(self, lo, hi):
         """Grow the grid's box to take in [lo, hi] too, clamped to the build
-        volume. A fresh bake is redone over the new box; a grid with edits
-        is resampled into it (its edits aren't in the objects)."""
+        volume widened by the grid's edit room (_grid_pad, issue #174). A
+        fresh bake is redone over the new box; a grid with edits is
+        resampled into it (its edits aren't in the objects)."""
         old_lo, old_hi = self.grid_bounds()
-        bv_lo = np.array([self._grid_bv_min[a] for a in range(3)], dtype=np.float64)
-        bv_hi = np.array([self._grid_bv_max[a] for a in range(3)], dtype=np.float64)
+        pad = float(getattr(self, "_grid_pad", 0.0))
+        bv_lo = np.array([self._grid_bv_min[a] for a in range(3)], dtype=np.float64) - pad
+        bv_hi = np.array([self._grid_bv_max[a] for a in range(3)], dtype=np.float64) + pad
         new_lo = np.maximum(np.minimum(old_lo, lo), bv_lo)
         new_hi = np.minimum(np.maximum(old_hi, hi), bv_hi)
         if np.all(new_lo >= old_lo) and np.all(new_hi <= old_hi):
