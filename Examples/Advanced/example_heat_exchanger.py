@@ -577,7 +577,7 @@ class HeatExchangerPart(GeometryObject):
 
     direct_sdf = True
 
-    def __init__(self, part: int, spec: _Spec, ref_shell: bool = False,
+    def __init__(self, part: int, spec: _Spec, ref_shell: bool = False, mount: bool = True,
                  seal: "_Seal | None" = None, **kwargs):
         super().__init__(**kwargs)
         s = spec
@@ -590,7 +590,10 @@ class HeatExchangerPart(GeometryObject):
         # mounting plate, with no keels, saddle feet or rib. What's left out
         # is the printing support (see Tests/measure_hx_support.py); the
         # plate is there to bolt the part down, so it isn't counted.
+        # `mount=False` also drops the plate, so the difference between the
+        # two reference shells is the mount's own volume.
         self.ref_shell = 1 if ref_shell else 0
+        self.mount = 1 if mount else 0
         self.y0 = s.y0
         self.center = ti.Vector([0.0, s.y0, 0.0])
 
@@ -1065,8 +1068,9 @@ class HeatExchangerPart(GeometryObject):
             # standing on its full bolt-down base, gussets and all.
             # Filleted onto the body; the fillet mustn't reach into the
             # cavity or under the bed.
-            d = ti.max(ti.max(_smooth_min(d, flange, self.wall), -cavity),
-                       self.base_top - self.flange_t - q.y)
+            if ti.static(self.mount):
+                d = ti.max(_smooth_min(d, flange, self.wall), -cavity)
+            d = ti.max(d, self.base_top - self.flange_t - q.y)
         else:
             v = self._field(q, env)
             # Fluids stop a hair short of the housing so their surfaces
