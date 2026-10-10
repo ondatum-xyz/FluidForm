@@ -47,21 +47,18 @@ FILLET = 1.5      # mm, every edge and joint
 WALL = 1.2        # mm, shell thickness
 HOLE_R = 2.5      # mm, bolt holes
 BOLTS_X = [-14.0, -4.0]
-Y0 = 3.0          # mm, the bracket's lift off the plate (see build_bracket)
 
 
 def build_bracket():
     """The bracket as three overlapping boxes: no CSG between them."""
     mat = MaterialsLibrary()
-    # Lifted Y0 off the plate. The grid lives inside the build volume, whose
-    # floor is the plate, and fillet() briefly grows the surface by its
-    # radius: a part sitting on the plate has no room below it and its
-    # underside comes out wrong (the library warns "clipped").
-    base = Box(center=ti.Vector([-4.0, Y0 + 2.0, 0.0]), bounds=ti.Vector([18.0, 2.0, 8.0]))
-    upright = Box(center=ti.Vector([12.0, Y0 + 12.0, 0.0]), bounds=ti.Vector([2.0, 12.0, 8.0]))
+    # Sits on the plate. fillet() briefly grows the surface by its radius,
+    # and the grid makes room for that below the plate too.
+    base = Box(center=ti.Vector([-4.0, 2.0, 0.0]), bounds=ti.Vector([18.0, 2.0, 8.0]))
+    upright = Box(center=ti.Vector([12.0, 12.0, 0.0]), bounds=ti.Vector([2.0, 12.0, 8.0]))
     # A brace across the inside corner, at 45 degrees (a rotation about Z).
     # 5 mm thick: fillet() erases anything thinner than twice its radius.
-    gusset = Box(center=ti.Vector([6.0, Y0 + 8.0, 0.0]), bounds=ti.Vector([5.6, 2.5, 3.0]),
+    gusset = Box(center=ti.Vector([6.0, 8.0, 0.0]), bounds=ti.Vector([5.6, 2.5, 3.0]),
                  orientation=ti.Vector([0.0, 0.0, 0.3827, 0.9239]))
     for part in (base, upright, gusset):
         part.material = mat.aluminum
@@ -70,7 +67,7 @@ def build_bracket():
 
 def build_holes():
     """The cutter for the grid boolean: two vertical cylinders through the base."""
-    return [Cylinder(center=ti.Vector([x, Y0 + 2.0, 0.0]), radius=HOLE_R, height=10.0) for x in BOLTS_X]
+    return [Cylinder(center=ti.Vector([x, 2.0, 0.0]), radius=HOLE_R, height=10.0) for x in BOLTS_X]
 
 
 def build_scene(headless=False, res=(1280, 720)):

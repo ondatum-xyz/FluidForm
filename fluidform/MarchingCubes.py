@@ -50,7 +50,8 @@ def _sampling_grid(scene, resolution):
 
     With grid edits pending the bounds are the baked grid's instead: an
     edit can move the surface past the objects' boxes (offset, shell), and
-    the grid is the only place it exists.
+    the grid is the only place it exists. The grid may extend past the
+    build volume (below the plate, #174), so it isn't clipped to it.
     """
     lo = hi = None
     scene._build_bvh()  # no-op if the BVH is already current
@@ -71,7 +72,10 @@ def _sampling_grid(scene, resolution):
         root = scene.bvh_nodes[int(scene.root_idx[None])]
         lo = np.array([float(root.min.x), float(root.min.y), float(root.min.z)])
         hi = np.array([float(root.max.x), float(root.max.y), float(root.max.z)])
-    if scene.build_volume:
+    # Not with grid edits: the grid is already bounded (build volume plus
+    # the room an edit needed, issue #174), and a part on the plate that
+    # was shelled or offset has wall below the plate.
+    if scene.build_volume and not scene.has_grid_edits:
         c = scene.build_volume.center_val.to_numpy()
         b = scene.build_volume.bounds_val.to_numpy()
         lo = c - b if lo is None else np.maximum(lo, c - b)
@@ -96,6 +100,19 @@ def _to_mesh(grid, origin, step):
 
 class MarchingCubes:
     @staticmethod
+    def mesh_scene(scene, resolution=128, printed_only=False):
+        """The Scene's isosurface as a ``trimesh.Trimesh`` (outward normals),
+        without writing a file; None if there is no surface in its bounds.
+        Same sampling as export_sdf_to_stl, which writes this mesh."""
+        with scene.printed_only() if printed_only else contextlib.nullcontext():
+            origin, step, shape = _sampling_grid(scene, resolution)
+            grid = ti.ndarray(ti.f32, shape=shape)
+            sample = _sample_rendered if scene.has_grid_edits else _sample_scene
+            sample(scene, grid, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
+            data = grid.to_numpy()
+        return _to_mesh(data, origin, step)
+
+    @staticmethod
     def export_sdf_to_stl(scene, filename, resolution=128, printed_only=False):
         """Extract an isosurface from the Scene's SDF and save to STL.
 
@@ -119,13 +136,7 @@ class MarchingCubes:
         surface in its bounds.
         """
         print(f"[MarchingCubes] Exporting '{filename}' at resolution={resolution} …")
-        with scene.printed_only() if printed_only else contextlib.nullcontext():
-            origin, step, shape = _sampling_grid(scene, resolution)
-            grid = ti.ndarray(ti.f32, shape=shape)
-            sample = _sample_rendered if scene.has_grid_edits else _sample_scene
-            sample(scene, grid, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
-            data = grid.to_numpy()
-        mesh = _to_mesh(data, origin, step)
+        mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only)
         if mesh is None:
             print("[MarchingCubes] Error: no isosurface found at level 0.0.")
             return None

@@ -1646,17 +1646,16 @@ class Scene:
         b_min = b_min - inflate_v
         b_max = b_max + inflate_v
 
-        # Clamp to the build volume — never extend the grid outside.
-        b_min = ti.Vector([
-            max(float(b_min.x), float(self._grid_bv_min.x)),
-            max(float(b_min.y), float(self._grid_bv_min.y)),
-            max(float(b_min.z), float(self._grid_bv_min.z)),
-        ])
-        b_max = ti.Vector([
-            min(float(b_max.x), float(self._grid_bv_max.x)),
-            min(float(b_max.y), float(self._grid_bv_max.y)),
-            min(float(b_max.z), float(self._grid_bv_max.z)),
-        ])
+        # Clamp to the build volume (unbounded objects like infills would
+        # otherwise stretch the grid without limit) -- but widened by `pad`.
+        # Issue #174: clamping to the bare build volume left a part resting
+        # on the plate no room below it, so an edit that grows the surface
+        # (fillet, offset+, shell, smoothen+) hit the grid's bottom face and
+        # corrupted the underside.
+        lo_bv = self._grid_bv_min - ti.Vector([float(pad)] * 3)
+        hi_bv = self._grid_bv_max + ti.Vector([float(pad)] * 3)
+        b_min = ti.Vector([max(float(b_min[a]), float(lo_bv[a])) for a in range(3)])
+        b_max = ti.Vector([min(float(b_max[a]), float(hi_bv[a])) for a in range(3)])
 
         self.grid_bounds_min[None] = b_min
         self.grid_bounds_max[None] = b_max
@@ -2172,11 +2171,13 @@ class Scene:
 
     def _grid_cover(self, lo, hi):
         """Grow the grid's box to take in [lo, hi] too, clamped to the build
-        volume. A fresh bake is redone over the new box; a grid with edits
-        is resampled into it (its edits aren't in the objects)."""
+        volume widened by the grid's edit room (_grid_pad, issue #174). A
+        fresh bake is redone over the new box; a grid with edits is
+        resampled into it (its edits aren't in the objects)."""
         old_lo, old_hi = self.grid_bounds()
-        bv_lo = np.array([self._grid_bv_min[a] for a in range(3)], dtype=np.float64)
-        bv_hi = np.array([self._grid_bv_max[a] for a in range(3)], dtype=np.float64)
+        pad = float(getattr(self, "_grid_pad", 0.0))
+        bv_lo = np.array([self._grid_bv_min[a] for a in range(3)], dtype=np.float64) - pad
+        bv_hi = np.array([self._grid_bv_max[a] for a in range(3)], dtype=np.float64) + pad
         new_lo = np.maximum(np.minimum(old_lo, lo), bv_lo)
         new_hi = np.minimum(np.maximum(old_hi, hi), bv_hi)
         if np.all(new_lo >= old_lo) and np.all(new_hi <= old_hi):
@@ -3240,20 +3241,18 @@ class Scene:
         that they're left out.
 
         **Tessellated path** (``analytic=False``)
-          Runs ``MarchingCubes.export_sdf_to_stl`` to produce a triangle
-          mesh, then converts it to STEP AP242 tessellated solid format.
-          Requires ``trimesh`` and ``scikit-image``.
+          Meshes the scene with marching cubes (``MarchingCubes.mesh_scene``,
+          the same mesh ``export_sdf_to_stl`` writes) and writes it as
+          faceted B-rep solids: one planar face per triangle, one solid per
+          body, cavities (e.g. from ``shell``) as voids. Exact to the mesh,
+          not to the SDF; raise ``resolution`` for finer facets. CAD tools
+          import each triangle as a face, so a dense mesh is slow to open
+          (OpenCascade: minutes at ~60k triangles); for printing, export
+          STL instead. Requires ``trimesh`` and ``scikit-image``.
 
         When ``analytic=None`` (default), the analytic path is used if
         *all* objects in the scene are supported primitives and there are
         no grid edits; otherwise the tessellated path is attempted.
-
-        .. note::
-           CadQuery is not available in this environment.  The
-           ``MarchingCubes → trimesh → cadquery → STEP`` pipeline
-           described in the roadmap therefore falls back to the pure-Python
-           analytic writer.  Install CadQuery for smooth B-Rep surfaces on
-           complex mesh geometry.
 
         Parameters
         ----------
@@ -3264,7 +3263,7 @@ class Scene:
 
         Returns
         -------
-        bool — True if at least one solid was written.
+        bool — True only if a STEP file with at least one solid was written.
         """
         from .StepWriter import write_scene_step, step_unsupported_reason
 
@@ -3290,9 +3289,9 @@ class Scene:
                 print("[export_step] No supported primitives found — nothing written.")
             return ok
 
-        # ── Tessellated fallback ──────────────────────────────────────────
+        # ── Tessellated path (issue #175) ─────────────────────────────────
         try:
-            import trimesh as _trimesh
+            import trimesh as _trimesh  # noqa: F401
             from skimage import measure as _measure  # noqa: F401
         except ImportError:
             raise ImportError(
@@ -3302,24 +3301,15 @@ class Scene:
             )
 
         from .MarchingCubes import MarchingCubes
-        mesh = MarchingCubes.export_sdf_to_stl(self, path + ".tmp.stl",
-                                                resolution=resolution)
+        from .StepWriter import write_mesh_step
+        mesh = MarchingCubes.mesh_scene(self, resolution)
         if mesh is None:
             print("[export_step] MarchingCubes produced no mesh — nothing written.")
             return False
-
-        # Convert trimesh → STEP via trimesh's exchange layer (if supported)
-        try:
-            _trimesh.exchange.export.export_mesh(mesh, path)
-            print(f"[export_step] Tessellated STEP ({len(mesh.faces):,} triangles) → {path}")
-            return True
-        except Exception:
-            # trimesh STEP export not available; write PLY as fallback
-            ply_path = path.rsplit(".", 1)[0] + ".ply"
-            mesh.export(ply_path)
-            print(f"[export_step] STEP export not available via trimesh. "
-                  f"Mesh written as PLY instead → {ply_path}")
-            return False
+        ok = write_mesh_step(mesh, path, name=self.name or "Scene")
+        if not ok:
+            print("[export_step] The mesh has no closed bodies — nothing written.")
+        return ok
 
     # -------------------------------------------------------------------------
     # Phase 14: Image-Based Lighting (HDRI)
@@ -5016,7 +5006,10 @@ class Scene:
     @ti.func
     def _sdf_pipe(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
         r     = ti.Vector([p_local.x, p_local.z]).norm()
-        r_mid = params.y - params.z * 0.5
+        # params: [height, radius, thickness, 0]. `radius` is the MEAN radius
+        # (middle of the wall), as Pipe.SDF, aabb_hint and the docs have it;
+        # this used to treat it as the outer radius (issue #172).
+        r_mid = params.y
         d_r   = ti.abs(r - r_mid) - params.z * 0.5
         d_y   = ti.abs(p_local.y) - params.x * 0.5
         d_vec = ti.Vector([d_r, d_y])
@@ -5137,9 +5130,17 @@ class Scene:
         sign_val = 1.0
         if val < 0.0:
             sign_val = -1.0
+        d = ti.sqrt((d2 + qz * qz) / m2) * sign_val
+        # Issue #172: IQ's sdPyramid ignores the base face. Below the base
+        # plane the nearest point is on the base square; inside, the base
+        # plane may be nearer than any side face.
+        if py < 0.0:
+            d = ti.sqrt(ti.max(px, 0.0) ** 2 + ti.max(pz, 0.0) ** 2 + py * py)
+        elif d < 0.0:
+            d = ti.max(d, -py)
 
         # Scale result back to world units
-        return ti.sqrt((d2 + qz * qz) / m2) * sign_val * b
+        return d * b
 
     @ti.func
     def _sdf_rounded_box(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
