@@ -6,6 +6,25 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Spline construction ~90x faster (#178).** `Spline.__init__` built its
+  Catmull-Rom spine, tangents, parallel-transport frames and BVH with
+  Python-scope `ti.Vector` maths and wrote its fields one element at a
+  time. It is now NumPy float64 (the uniform path evaluates every span x
+  subdivision in one batch; adaptive subdivision stays recursive) with
+  `from_numpy` uploads, after the first field write so a Spline is still
+  one SNode tree (#94). Output is bit-identical to the old code on every
+  case tested; `Tests/test_issue178_spline_numpy.py` (suite
+  `issue178_spline_numpy`) pins it against a frozen copy of the old
+  class in `Tests/_spline_reference.py`. `Sweep` gets the same speed-up.
+  Metal, M-series, `offline_cache=False`, median of 3:
+
+  | Case | Before | After |
+  |---|---|---|
+  | 80-pt open spline, subdivisions=40 (3,160 segments) | 17.1 s | 0.20 s |
+  | 80-pt closed spline, subdivisions=40 (3,200 segments) | 18.1 s | 0.22 s |
+  | `example_pipes.py` headless warm start | 3.7 s | 1.4 s |
+  | `example_pipes.py` headless cold start (cache off) | 15.2 s | 12.8 s |
+
 - **Scramjet example redesigned: axisymmetric, hydrogen-precooled, printable
   as it stands.** `Advanced/example_scramjet_injector.py` replaces the
   rectangular duct with a round engine, axis along the build direction and

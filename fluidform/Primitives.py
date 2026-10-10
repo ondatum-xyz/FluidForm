@@ -577,17 +577,28 @@ class Polyhedron(Primitives):
 
 
 
+def _cross3(a, b):
+    """3-vector cross product; np.cross's per-call overhead dominated
+    Spline's frame loop."""
+    a0, a1, a2 = a
+    b0, b1, b2 = b
+    return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0])
+
+
 @ti.data_oriented
 class Spline(Primitives):
     def __init__(self, points, radius=0.1, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=False, tolerance=0.01, **kwargs):
         super().__init__(**kwargs)
         
-        # Convert input points to Vector list
-        # --- Path Generation (Catmull-Rom) ---
-        ctrl_points = [ti.Vector(p) for p in points]
-        
+        # Construction maths is NumPy float64 (issue #178). It used to be
+        # Python-scope ti.Vector arithmetic -- every op a Taichi call -- and an
+        # 80-point spline at subdivisions=40 took ~22 s. Python-scope
+        # ti.Vector elements are float64 too, so the results match the old
+        # code (Tests/test_issue178_spline_numpy.py pins that).
+        ctrl_points = [np.asarray(p, dtype=np.float64).reshape(3) for p in points]
+
         if closed is None:
-            if len(ctrl_points) > 2 and (ctrl_points[0] - ctrl_points[-1]).norm() < 1e-4:
+            if len(ctrl_points) > 2 and np.linalg.norm(ctrl_points[0] - ctrl_points[-1]) < 1e-4:
                 closed = True
                 ctrl_points.pop()
                 if radii is not None and isinstance(radii, list) and len(radii) == len(ctrl_points) + 1:
@@ -596,122 +607,63 @@ class Spline(Primitives):
                 closed = False
 
         ctrl_radii = radii if radii is not None else [radius] * len(ctrl_points)
-        
+
         # Determine max radius for conservative bounds/pruning
         # Ensure we don't shrink the radius if a larger one was passed (e.g. by Sweep)
-        self.radius = max(radius, max(ctrl_radii) if ctrl_radii else 0.0)
-        
+        self.radius = max(radius, max(ctrl_radii) if len(ctrl_radii) else 0.0)
+
         n = len(ctrl_points)
-        spine_points = []
-        spine_radii = []
-        
+        P = np.array(ctrl_points, dtype=np.float64).reshape(n, 3)
+        R = np.array([float(r) for r in ctrl_radii[:n]], dtype=np.float64)
         num_spans = n if closed else n - 1
-        
-        for i in range(num_spans):
-            # Indices for Catmull-Rom
-            p0 = ctrl_points[(i - 1) % n] if closed or i > 0 else ctrl_points[0]
-            p1 = ctrl_points[i]
-            p2 = ctrl_points[(i + 1) % n]
-            p3 = ctrl_points[(i + 2) % n] if closed or i < n - 2 else ctrl_points[n - 1]
-            
-            r0 = ctrl_radii[(i - 1) % n] if closed or i > 0 else ctrl_radii[0]
-            r1 = ctrl_radii[i]
-            r2 = ctrl_radii[(i + 1) % n]
-            r3 = ctrl_radii[(i + 2) % n] if closed or i < n - 2 else ctrl_radii[n - 1]
-            
-            # Handle open spline endpoints (duplicate control points)
-            if not closed:
-                if i == 0: p0 = p1
-                if i == n - 2: p3 = p2
-                if i == 0: r0 = r1
-                if i == n - 2: r3 = r2
 
-            # Add start point of the span
-            spine_points.append(self.catmull_rom(p0, p1, p2, p3, 0.0))
-            spine_radii.append(self.catmull_rom(r0, r1, r2, r3, 0.0))
+        # Catmull-Rom control indices per span; open ends duplicate the end
+        # control point.
+        i1 = np.arange(max(num_spans, 0))
+        i0, i2, i3 = (i1 - 1) % max(n, 1), (i1 + 1) % max(n, 1), (i1 + 2) % max(n, 1)
+        if not closed and num_spans > 0:
+            i0[0] = i1[0]
+            i3[n - 2] = i2[n - 2]
 
-            if adaptive:
-                self.recursive_subdivide(p0, p1, p2, p3, r0, r1, r2, r3, 0.0, 1.0, spine_points, spine_radii, tolerance, 0)
-            else:
-                for j in range(subdivisions):
-                    t = (j + 1) / subdivisions
-                    if j < subdivisions - 1:
-                        spine_points.append(self.catmull_rom(p0, p1, p2, p3, t))
-                        spine_radii.append(self.catmull_rom(r0, r1, r2, r3, t))
-        
-        if closed:
-            spine_points.append(spine_points[0])
-            spine_radii.append(spine_radii[0])
+        if adaptive:
+            pts_chunks, rad_chunks = [], []
+            for s in range(num_spans):
+                p0, p1, p2, p3 = P[i0[s]], P[i1[s]], P[i2[s]], P[i3[s]]
+                r0, r1, r2, r3 = R[i0[s]], R[i1[s]], R[i2[s]], R[i3[s]]
+                sp = [self.catmull_rom(p0, p1, p2, p3, 0.0)]
+                sr = [self.catmull_rom(r0, r1, r2, r3, 0.0)]
+                self.recursive_subdivide(p0, p1, p2, p3, r0, r1, r2, r3, 0.0, 1.0, sp, sr, tolerance, 0)
+                pts_chunks.append(np.array(sp).reshape(-1, 3))
+                rad_chunks.append(np.array(sr, dtype=np.float64).reshape(-1))
+            spine = np.concatenate(pts_chunks) if pts_chunks else np.zeros((0, 3))
+            spine_r = np.concatenate(rad_chunks) if rad_chunks else np.zeros(0)
         else:
-            spine_points.append(ctrl_points[-1])
-            spine_radii.append(ctrl_radii[-1])
-            
-        # Generate segments from points
-        segments_a = []
-        segments_b = []
-        segments_r_a = []
-        segments_r_b = []
-        for i in range(len(spine_points) - 1):
-            segments_a.append(spine_points[i])
-            segments_b.append(spine_points[i+1])
-            segments_r_a.append(spine_radii[i])
-            segments_r_b.append(spine_radii[i+1])
-            
-        self.num_segments = len(segments_a)
+            # Every span x every sample in one batch. t values (and their
+            # powers) are Python floats, as the old per-point loop used.
+            ts = [0.0] + [(j + 1) / subdivisions for j in range(subdivisions - 1)]
+            spine = self._catmull_rom_batch(P[i0], P[i1], P[i2], P[i3], ts).reshape(-1, 3)
+            spine_r = self._catmull_rom_batch(R[i0], R[i1], R[i2], R[i3], ts).reshape(-1)
+
+        if closed:
+            spine = np.vstack([spine, spine[:1]])
+            spine_r = np.append(spine_r, spine_r[0])
+        else:
+            spine = np.vstack([spine, P[-1:]])
+            spine_r = np.append(spine_r, float(ctrl_radii[-1]))
+
+        num_spine = len(spine)
+        self.num_segments = num_spine - 1
 
         # --- Parallel Transport Frames ---
         # Calculate frames for all points (useful for Sweep and twisting)
-        tangents = []
-        num_spine = len(spine_points)
-        for i in range(num_spine):
-            p_next = spine_points[(i + 1) % num_spine]
-            p_prev = spine_points[(i - 1) % num_spine]
-            
-            tan = ti.Vector([0.0, 0.0, 0.0])
+        with np.errstate(divide='ignore', invalid='ignore'):
+            tangents = self._normalized(np.roll(spine, -1, axis=0) - np.roll(spine, 1, axis=0))
             if not closed:
-                if i == 0: tan = (spine_points[1] - spine_points[0]).normalized()
-                elif i == num_spine - 1: tan = (spine_points[-1] - spine_points[-2]).normalized()
-                else: tan = (p_next - p_prev).normalized()
-            else:
-                tan = (p_next - p_prev).normalized()
-            tangents.append(tan)
-
-        frames_n = []
-        frames_b = []
-        
-        # Initial Frame
-        t0 = tangents[0]
-        up = ti.Vector([0.0, 1.0, 0.0])
-        if abs(t0.dot(up)) > 0.9: up = ti.Vector([0.0, 0.0, 1.0])
-        n0 = t0.cross(up).normalized()
-        b0 = t0.cross(n0).normalized()
-        
-        frames_n.append(n0)
-        frames_b.append(b0)
-        
-        for i in range(1, num_spine):
-            t_prev = tangents[i-1]
-            t_curr = tangents[i]
-            n_prev = frames_n[-1]
-            
-            axis = t_prev.cross(t_curr)
-            if axis.norm() < 1e-6:
-                n_curr = n_prev
-            else:
-                axis = axis.normalized()
-                angle = math.acos(max(-1.0, min(1.0, t_prev.dot(t_curr))))
-                c = math.cos(angle)
-                s = math.sin(angle)
-                k = axis
-                n_curr = n_prev * c + k.cross(n_prev) * s + k * k.dot(n_prev) * (1 - c)
-                n_curr = n_curr.normalized()
-            
-            b_curr = t_curr.cross(n_curr).normalized()
-            frames_n.append(n_curr)
-            frames_b.append(b_curr)
+                tangents[0] = self._normalized(spine[1] - spine[0])
+                tangents[-1] = self._normalized(spine[-1] - spine[-2])
+            frames_n, frames_b = self._transport_frames(tangents)
 
         # --- Store Segments ---
-        self.num_segments = num_spine - 1
         self.seg_a = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
         self.seg_b = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
         self.seg_n_a = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
@@ -730,9 +682,9 @@ class Spline(Primitives):
         # fails inside generated Metal source with "'buffer' attribute
         # parameter is out of bounds", naming nothing in this codebase.
         #
-        # _build_bvh() below writes its fields from Python scope, which
-        # materializes everything pending. Allocating sdf_field after that
-        # (where it reads more naturally, beside its bake) put it in a
+        # _build_bvh() below writes its fields (from_numpy, a kernel launch),
+        # which materializes everything pending. Allocating sdf_field after
+        # that (where it reads more naturally, beside its bake) put it in a
         # second tree, costing 2 trees per Spline and capping a scene at
         # ~14 Splines. Allocating it before that first write folds it into
         # the same tree as the segment/BVH fields: 1 tree, ~29 Splines.
@@ -741,34 +693,24 @@ class Spline(Primitives):
         self.sdf_field = ti.field(dtype=ti.f32, shape=(grid_res, grid_res, grid_res))
 
         # --- BVH Construction ---
-        self._build_bvh(spine_points)
+        # (allocates the bvh_* fields, then performs the first field write)
+        self._build_bvh(spine)
+
+        # Bulk uploads, all after the first write above (#94).
+        f32 = np.float32
+        self.seg_a.from_numpy(spine[:-1].astype(f32))
+        self.seg_b.from_numpy(spine[1:].astype(f32))
+        self.seg_n_a.from_numpy(frames_n[:-1].astype(f32))
+        self.seg_n_b.from_numpy(frames_n[1:].astype(f32))
+        self.seg_b_a.from_numpy(frames_b[:-1].astype(f32))
+        self.seg_b_b.from_numpy(frames_b[1:].astype(f32))
+        self.seg_r_a.from_numpy(spine_r[:-1].astype(f32))
+        self.seg_r_b.from_numpy(spine_r[1:].astype(f32))
 
         # --- Voxel Grid Setup ---
-        # 1. Compute Bounding Box of the spline
-        min_b = ti.Vector([1e10, 1e10, 1e10])
-        max_b = ti.Vector([-1e10, -1e10, -1e10])
-        
-        # Check all control points (approximation of bounds)
-        for i in range(self.num_segments):
-            p = spine_points[i]
-            self.seg_a[i] = spine_points[i]
-            self.seg_b[i] = spine_points[i+1]
-            self.seg_n_a[i] = frames_n[i]
-            self.seg_n_b[i] = frames_n[i+1]
-            self.seg_b_a[i] = frames_b[i]
-            self.seg_b_b[i] = frames_b[i+1]
-            self.seg_r_a[i] = segments_r_a[i]
-            self.seg_r_b[i] = segments_r_b[i]
-            
-            for k in range(3):
-                if p[k] < min_b[k]: min_b[k] = p[k]
-                if p[k] > max_b[k]: max_b[k] = p[k]
-        
-        # Check last point for bbox
-        p_last = spine_points[-1]
-        for k in range(3):
-            if p_last[k] < min_b[k]: min_b[k] = p_last[k]
-            if p_last[k] > max_b[k]: max_b[k] = p_last[k]
+        # 1. Bounding Box of the spine points
+        min_b = ti.Vector([float(v) for v in spine.min(axis=0)])
+        max_b = ti.Vector([float(v) for v in spine.max(axis=0)])
 
         # Add padding for the radius + some margin for the SDF field
         padding = self.radius * 2.0 + 2.0
@@ -777,84 +719,129 @@ class Spline(Primitives):
         self.grid_size = self.grid_max - self.grid_min
         self.inv_grid_size = ti.Vector([1.0 / self.grid_size[0], 1.0 / self.grid_size[1], 1.0 / self.grid_size[2]])
         self.grid_res = grid_res
-        
-        # 2. (sdf_field was allocated above, before _build_bvh's Python-scope
-        #     writes materialize the pending FieldsBuilder -- see issue #94.)
 
-        # 3. Bake the SDF
+        # 2. Bake the SDF
         self.bake_sdf()
 
-    def _build_bvh(self, spine_points):
-        # Python-side BVH construction
-        # 1. Compute AABBs for all segments
-        seg_aabbs = []
-        for i in range(self.num_segments):
-            p0 = spine_points[i]
-            p1 = spine_points[i+1]
-            mn = ti.Vector([min(p0[k], p1[k]) for k in range(3)])
-            mx = ti.Vector([max(p0[k], p1[k]) for k in range(3)])
-            seg_aabbs.append((mn, mx, i))
+    @staticmethod
+    def _normalized(v):
+        """v / |v| along the last axis, the way ti.Vector.normalized() did
+        it (1/|v| times v, NaN for zero-length -- no epsilon)."""
+        v = np.asarray(v, dtype=np.float64)
+        return (1.0 / np.sqrt(np.sum(v * v, axis=-1, keepdims=True))) * v
 
-        # 2. Recursive Build
-        self.bvh_nodes = [] # List of (min, max, left, right, seg_idx)
-        
+    @staticmethod
+    def _catmull_rom_batch(p0, p1, p2, p3, ts):
+        """catmull_rom() for every span (leading axis) x every t in ``ts``.
+        Returns shape (spans, len(ts)) + p.shape[1:]."""
+        extra = (1,) * (np.ndim(p0) - 1)
+        t1 = np.array(ts, dtype=np.float64).reshape((1, -1) + extra)
+        t2 = np.array([t ** 2 for t in ts], dtype=np.float64).reshape(t1.shape)
+        t3 = np.array([t ** 3 for t in ts], dtype=np.float64).reshape(t1.shape)
+        p0, p1, p2, p3 = (np.asarray(p, dtype=np.float64)[:, None] for p in (p0, p1, p2, p3))
+        return 0.5 * (
+            (2.0 * p1) +
+            (-p0 + p2) * t1 +
+            (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2 +
+            (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+        )
+
+    def _transport_frames(self, tangents):
+        """Parallel-transport normal/binormal along ``tangents`` (N, 3).
+        Sequential by nature; scalar-for-scalar the old ti.Vector loop."""
+        num_spine = len(tangents)
+        frames_n = np.empty((num_spine, 3))
+        frames_b = np.empty((num_spine, 3))
+
+        # Initial Frame
+        t0 = tangents[0]
+        up = np.array([0.0, 1.0, 0.0])
+        if abs(t0.dot(up)) > 0.9: up = np.array([0.0, 0.0, 1.0])
+        n0 = self._normalized(_cross3(t0, up))
+        frames_n[0] = n0
+        frames_b[0] = self._normalized(_cross3(t0, n0))
+
+        n_prev = n0
+        for i in range(1, num_spine):
+            t_prev = tangents[i - 1]
+            t_curr = tangents[i]
+
+            axis = _cross3(t_prev, t_curr)
+            if math.sqrt(axis.dot(axis)) < 1e-6:
+                n_curr = n_prev
+            else:
+                k = self._normalized(axis)
+                angle = math.acos(max(-1.0, min(1.0, t_prev.dot(t_curr))))
+                c = math.cos(angle)
+                s = math.sin(angle)
+                n_curr = n_prev * c + _cross3(k, n_prev) * s + k * k.dot(n_prev) * (1 - c)
+                n_curr = self._normalized(n_curr)
+
+            frames_n[i] = n_curr
+            frames_b[i] = self._normalized(_cross3(t_curr, n_curr))
+            n_prev = n_curr
+        return frames_n, frames_b
+
+    def _build_bvh(self, spine_points):
+        # Python-side BVH construction over the segment AABBs (NumPy, #178)
+        P = np.asarray(spine_points, dtype=np.float64)
+        seg_min = np.minimum(P[:-1], P[1:])
+        seg_max = np.maximum(P[:-1], P[1:])
+        centers = (seg_min + seg_max) * 0.5
+
+        # Recursive build. Node layout is preorder (parent, left subtree,
+        # right subtree); each node splits at the median along its longest
+        # axis after a stable sort by segment AABB centre.
+        nodes = []   # [min, max, left, right, seg]
+
         def build_recursive(items):
-            if not items: return -1
-            
-            # Compute bounds of this node
-            node_min = ti.Vector([1e10, 1e10, 1e10])
-            node_max = ti.Vector([-1e10, -1e10, -1e10])
-            for (mn, mx, _) in items:
-                for k in range(3):
-                    if mn[k] < node_min[k]: node_min[k] = mn[k]
-                    if mx[k] > node_max[k]: node_max[k] = mx[k]
-            
+            if len(items) == 0: return -1
+
+            node_min = seg_min[items].min(axis=0)
+            node_max = seg_max[items].max(axis=0)
+
             # Leaf node
             if len(items) == 1:
-                self.bvh_nodes.append({
-                    'min': node_min, 'max': node_max, 
-                    'left': -1, 'right': -1, 'seg': items[0][2]
-                })
-                return len(self.bvh_nodes) - 1
-            
+                nodes.append([node_min, node_max, -1, -1, int(items[0])])
+                return len(nodes) - 1
+
             # Split (Longest Axis)
-            extent = node_max - node_min
+            ex, ey, ez = node_max - node_min
             axis = 0
-            if extent.y > extent.x and extent.y > extent.z: axis = 1
-            if extent.z > extent.x and extent.z > extent.y: axis = 2
-            
-            items.sort(key=lambda x: (x[0][axis] + x[1][axis]) * 0.5)
+            if ey > ex and ey > ez: axis = 1
+            if ez > ex and ez > ey: axis = 2
+
+            items = items[np.argsort(centers[items, axis], kind='stable')]
             mid = len(items) // 2
-            
-            # Reserve index
-            curr_idx = len(self.bvh_nodes)
-            self.bvh_nodes.append(None) # Placeholder
-            
+
+            curr_idx = len(nodes)
+            nodes.append(None)  # Placeholder
             left_idx = build_recursive(items[:mid])
             right_idx = build_recursive(items[mid:])
-            
-            self.bvh_nodes[curr_idx] = {
-                'min': node_min, 'max': node_max,
-                'left': left_idx, 'right': right_idx, 'seg': -1
-            }
+            nodes[curr_idx] = [node_min, node_max, left_idx, right_idx, -1]
             return curr_idx
 
-        build_recursive(seg_aabbs)
-        
-        # 3. Flatten to Taichi Fields
-        num_nodes = len(self.bvh_nodes)
+        build_recursive(np.arange(self.num_segments))
+
+        # Same list-of-dicts shape as before #178, for anything inspecting it.
+        self.bvh_nodes = [
+            {'min': mn, 'max': mx, 'left': l, 'right': r, 'seg': s}
+            for (mn, mx, l, r, s) in nodes
+        ]
+
+        # Flatten to Taichi Fields
+        num_nodes = len(nodes)
         self.bvh_min = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
         self.bvh_max = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
         self.bvh_left = ti.field(dtype=ti.i32, shape=num_nodes)
         self.bvh_right = ti.field(dtype=ti.i32, shape=num_nodes)
         self.bvh_seg = ti.field(dtype=ti.i32, shape=num_nodes)
-        
-        for i, node in enumerate(self.bvh_nodes):
-            self.bvh_min[i] = node['min']
-            self.bvh_max[i] = node['max']
-            self.bvh_left[i] = node['left']
-            self.bvh_right[i] = node['right']
-            self.bvh_seg[i] = node['seg']
+
+        self.bvh_min.from_numpy(np.array([nd[0] for nd in nodes], dtype=np.float32).reshape(num_nodes, 3))
+        self.bvh_max.from_numpy(np.array([nd[1] for nd in nodes], dtype=np.float32).reshape(num_nodes, 3))
+        self.bvh_left.from_numpy(np.array([nd[2] for nd in nodes], dtype=np.int32))
+        self.bvh_right.from_numpy(np.array([nd[3] for nd in nodes], dtype=np.int32))
+        self.bvh_seg.from_numpy(np.array([nd[4] for nd in nodes], dtype=np.int32))
 
     @ti.kernel
     def bake_sdf(self):
@@ -946,7 +933,8 @@ class Spline(Primitives):
         v1 = self.catmull_rom(p0, p1, p2, p3, t1)
         v2 = self.catmull_rom(p0, p1, p2, p3, t2)
         v_linear = (v1 + v2) * 0.5
-        dist_err = (v_mid - v_linear).norm()
+        d = v_mid - v_linear
+        dist_err = math.sqrt(d.dot(d))
 
         # Tangent/Angle Error Check
         tan1 = self.catmull_rom_tangent(p0, p1, p2, p3, t1)
@@ -954,7 +942,7 @@ class Spline(Primitives):
         tan_mid = self.catmull_rom_tangent(p0, p1, p2, p3, t_mid)
         
         def get_angle_err(v1, v2):
-            n1, n2 = v1.norm(), v2.norm()
+            n1, n2 = math.sqrt(v1.dot(v1)), math.sqrt(v2.dot(v2))
             if n1 > 1e-6 and n2 > 1e-6:
                 return 1.0 - max(-1.0, min(1.0, v1.dot(v2) / (n1 * n2)))
             return 0.0
