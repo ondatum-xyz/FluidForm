@@ -6,6 +6,26 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Scramjet example: swept injector struts, a side fuel inlet, a flange
+  and threaded fittings (#193, stage 3 of 4).** The 12 injector orifices are
+  replaced by four struts across the combustor, 90° apart, each a 3.4 mm
+  plate with a `PlanarFractal` inside it: a feed leaves the nozzle's layer A
+  inside the cowl wall, runs down the strut at 63° and forks twice across
+  the span into four vertical leaves that open on the trailing edge. A
+  level trailing edge would bridge the span and a pointed one is a knife
+  edge, so it rises at 55° from the centre-body: the strut's lowest point is
+  on the wall and every layer of it grows from there. The leaves stay vertical
+  (one perpendicular to a 55° edge is 35° from horizontal), so the edge cuts
+  them at different heights: they pass different shares of the fuel (printed
+  at startup). The on-axis bore's port on the bed face is gone: the fuel
+  comes in through a threaded fitting on a flange at the nozzle exit, down
+  its vertical bore and along a conduit rising 55° through the casing and
+  across the nozzle in a swept pylon to the axis. The flange is a ring on the
+  bed with eight bosses and vertical holes; a second threaded fitting taps
+  layer B's foot. The threads are helical with a lower flank 55° from
+  horizontal. The suite gains S21 and S22; S2-S5, S10 and S13 are adapted
+  (S2c cuts the one series circuit at six stations, as before).
+
 - **Scramjet example: gyroid wall jackets, a hairpin cowl, a wider air
   inlet (#193, stage 2 of 4).** The spike, cowl, combustor and nozzle
   walls are cooled by jackets: a layer of coolant behind a 0.8 mm skin

@@ -18,8 +18,9 @@ the whole engine at 0.3 mm:
 
 S1  Airflow, hydrogen and structure never overlap (voxel centres and
     random samples)
-S2  Hydrogen runs end to end: up the axial bore from the port on the bed,
-    out along the star into the spike jacket, down it to the inner header
+S2  Hydrogen runs end to end: in at the fuel fitting's top, down its bore
+    and along the 55° conduit through the casing, across the nozzle in the
+    pylon and up the axial bore, out along the star into the spike jacket, down it to the inner header
     (a full ring), through the gyroid core, out of the outer header (a
     full ring), up cowl layer A, over the hairpin, down layer B, through the
     crossover tubes into the nozzle's layer A, up it to the injectors and
@@ -28,7 +29,8 @@ S2  Hydrogen runs end to end: up the axial bore from the port on the bed,
     in the voxel grid the port's component (6-connected) reaches all 12
     orifices and both headers' rings. S2c: it is ONE circuit in series: cut
     the hydrogen at any of six stations and the port reaches no orifice
-S3  The supply port opens on the bed face, in a solid plug
+S3  The supply port is the open top of the fuel fitting's bore, in a solid
+    stub; the plug has no port on the bed face
 S4  Each of the 12 orifices opens into the combustor: hydrogen just inside
     the wall, air just outside, and no wall across the bore
 S5  The jackets' and channels' hydrogen keeps a skin to the air and to the
@@ -70,6 +72,11 @@ S19 The air's passages are wider than the hydrogen's where it enters the
     core (>= 1.3x just inside the top face), equal deep in
 S20 The jackets' gyroid sheet is denser at the lip/throat and the injector
     station than along the isolator and the nozzle
+S21 The four injector struts: plates 3.4 mm thick whose trailing edge rises
+    from the centre-body, each with a PlanarFractal of four leaves
+S22 The side inlet: a 55° conduit, a pylon rising from the casing, two
+    threaded stubs (self-supporting helical thread, open bore, walled), the
+    tap opening into layer B, and the bolted flange
 
 Run:
     python3 Tests/run_tests.py scramjet_injector
@@ -234,6 +241,13 @@ def _densify(poly, step=0.1):
     return np.array(out)
 
 
+def _inlet_world(uy):
+    """(u, y) points in the inlet's plane (azimuth INLET_THETA) -> world points."""
+    th = GEO.inlet.theta
+    uy = np.atleast_2d(uy)
+    return np.column_stack([uy[:, 0] * math.cos(th), uy[:, 1], uy[:, 0] * math.sin(th)])
+
+
 def _strut_world(uy, k):
     """(u, y) points in strut k's mid-plane (struts are 90° apart) -> world points."""
     th = 0.5 * math.pi * k
@@ -248,9 +262,12 @@ def _orifices(dy):
     return np.vstack([_strut_world([(uu, ye + dy) for uu, ye in zip(S.leaf_u, S.leaf_exit_y)], k) for k in range(S.n)])
 
 
+_PORT = None     # the supply port: the open top of the fuel fitting's bore (set below)
+
 # ── The shared voxel grid ──────────────────────────────────────────────────
 
 VOX_H = 0.3
+_PORT = tuple(_inlet_world([(GEO.inlet.stub[0], sj.STUB_TOP - 1.0)])[0])
 _R = max(r for r, _ in GEO.casing) + 1.5
 VOX_LO = np.array([-_R, -0.6 * VOX_H, -_R])                      # no layer of centres sits on the bed
 VOX_HI = np.array([_R, GEO.y_tip + 1.5, _R])
@@ -343,10 +360,16 @@ def test_s2_hydrogen_chain():
             d = _sdf([H2], _strut_world(leaf, k))[:, 0]
             if (d > -0.05).any():
                 bad.append(("leaf", k, round(uu, 1), int((d > -0.05).sum())))
-    bore = np.column_stack([np.zeros(200), np.linspace(0.3, GEO.stations["hub"][1], 200), np.zeros(200)])
+    y_foot = GEO.bore[0][1]
+    bore = np.column_stack([np.zeros(200), np.linspace(y_foot + 0.6, GEO.stations["hub"][1], 200), np.zeros(200)])
     db = _sdf([H2], bore)[:, 0]
-    _assert(not bad and (db < 0).all(), f"S2 the bore, the star's arm and crossover tube in all {GEO.n} sectors, and each strut's feed and four leaves",
-            f"{bad[:3]}, bore max {db.max():+.2f}")
+    inl = GEO.inlet
+    inlet_path = np.vstack([_inlet_world(_densify([(inl.stub[0], inl.stub[1] + 0.3), (inl.stub[0], sj.STUB_TOP - 0.3)])),
+                            _inlet_world(_densify(inl.conduit[:1] + [(0.0, inl.conduit[1][1])]))])
+    di = _sdf([H2], inlet_path)[:, 0]
+    _assert(not bad and (db < 0).all() and (di < -0.05).all(),
+            f"S2 the inlet (stub bore and conduit), the bore, the star's arm and crossover tube in all {GEO.n} sectors, and each strut's feed and four leaves",
+            f"{bad[:3]}, bore max {db.max():+.2f}, inlet max {di.max():+.2f}")
     # The headers are rings: hydrogen at every azimuth, at each header's centre.
     hdr = []
     for c in (GEO.core.hdr_in, GEO.core.hdr_out):
@@ -357,7 +380,7 @@ def test_s2_hydrogen_chain():
     # S2b: connectivity in the voxel grid, from the port to every orifice, through the
     # whole circuit.
     lab = _h2_labels()
-    port = lab[_idx((0.0, 0.4, 0.0))]
+    port = lab[_idx(_PORT)]
     reached = [lab[_idx(p)] == port for p in _orifices(1.3)]
     _assert(port > 0 and all(reached), f"S2b the port's hydrogen reaches all {len(reached)} orifices (voxels, 6-connected)",
             f"{sum(reached)} reached")
@@ -384,19 +407,20 @@ def test_s2c_circuit_order():
     rows = []
     for name, mask in cuts.items():
         lab = _h2_labels(mask)
-        port = lab[_idx((0.0, 0.4, 0.0))]
+        port = lab[_idx(_PORT)]
         rows.append((name, int(sum(lab[_idx(p)] == port for p in _orifices(1.3)))))
     _assert(all(n == 0 for _, n in rows), "S2c cut the hydrogen at any of the six stations and no orifice is reached",
             ", ".join(f"{k}: {n}" for k, n in rows if n))
 
 
 def test_s3_port():
-    pts = [(0.0, 0.05, 0.0), (0.0, 0.05, 0.9 * sj.BORE_R)]
-    d = _sdf([H2, STRUCT], pts)
-    plug = _sdf([STRUCT], [(0.5 * (sj.BORE_R + sj.R_CB), 0.05, 0.0)])[0, 0]
-    _assert((d[:, 0] < 0).all() and (d[:, 1] > 0).all() and plug < 0,
-            "S3 the supply port opens on the bed face, in a solid plug",
-            f"hydrogen {d[:, 0].round(2)}, structure {d[:, 1].round(2)}, plug {plug:+.2f}")
+    inl = GEO.inlet
+    wall = _inlet_world([(inl.stub[0] + 0.5 * (sj.STUB_R + sj.INLET_R) + 0.2, sj.STUB_TOP - 1.0)])
+    d = _sdf([H2, STRUCT], np.vstack([np.array(_PORT)[None], wall]))
+    plug = _sdf([STRUCT], [(0.0, 0.1, 0.0), (5.0, 0.1, 0.0), (0.0, 20.0, 0.0)])[:, 0]
+    _assert(d[0, 0] < 0 and d[1, 1] < 0 and (plug < 0).all(),
+            "S3 the supply port is the open top of the fuel fitting's bore, in a solid stub; the plug has no port on the bed face",
+            f"port hydrogen {d[0, 0]:+.2f}, stub wall {d[1, 1]:+.2f}, plug {plug.round(2)}")
 
 
 def test_s4_orifices():
@@ -422,6 +446,13 @@ def test_s5_skins():
     near |= inside
     near |= _cylinder(GEO.strut.y_tip - 1.0, GEO.strut.feed[0][1] + 6.0, sj.R_CB - 2.0, GEO.strut.feed[0][0] + 1.0)    # the struts
     near |= _cylinder(-1.0, 1e9, 0.0, sj.BORE_R + 1.5)
+    nx, ny, nz = VOX_N
+    X, Z = np.meshgrid(VOX_LO[0] + (np.arange(nx) + 0.5) * VOX_H, VOX_LO[2] + (np.arange(nz) + 0.5) * VOX_H, indexing="ij")
+    for th in (GEO.inlet.theta, GEO.inlet.tap_theta):                    # the two fittings' bores
+        sx, sz = GEO.inlet.stub[0] * math.cos(th), GEO.inlet.stub[0] * math.sin(th)
+        near |= (np.hypot(X - sx, Z - sz) < sj.STUB_R + 1.0)[:, None, :] & (yy < sj.STUB_TOP + 2.0)[None, :, None]
+        near |= _cylinder(-1.0, 14.0, GEO.inlet.stub[0] - 12.0, GEO.inlet.stub[0] + 4.0) & \
+            (np.hypot(X - GEO.inlet.stub[0] * math.cos(th), Z - GEO.inlet.stub[0] * math.sin(th)) < 14.0)[:, None, :]
     jac = h2 & ~near
     d_air = ndimage.distance_transform_edt(g != 3) * VOX_H
     d_out = ndimage.distance_transform_edt(g != 0) * VOX_H
@@ -593,8 +624,7 @@ def test_s12_no_closed_cells():
 def test_s13_on_the_bed():
     g, _ = _voxels()
     first = g[:, 1, :] == 1          # the first layer of centres above the bed (y = 0.15)
-    _assert(first.sum() * VOX_H ** 2 > 0.8 * math.pi * ((sj.R_CB ** 2 - sj.BORE_R ** 2)
-                                                         + (GEO.casing[0][0] ** 2 - GEO.outer[-1][0] ** 2)),
+    _assert(first.sum() * VOX_H ** 2 > 0.8 * math.pi * (sj.R_CB ** 2 + (GEO.casing[0][0] ** 2 - GEO.outer[-1][0] ** 2)),
             "S13 the plug and the nozzle ring stand on the bed", f"{first.sum() * VOX_H ** 2:.0f} mm²")
     _assert(not (g[:, 0, :] == 1).any(), "S13 nothing below the bed")
 
@@ -664,7 +694,7 @@ def test_s15_lattice_partition():
     _assert(min(thinnest) >= 0.4, "S15 the wall between hydrogen and air is >= 0.4 mm thick everywhere sampled",
             f"thinnest {min(thinnest):.2f} mm in {np.round(thinnest, 2).tolist()}")
     lab, _ = ndimage.label(h2)
-    port = lab[_idx((0.0, 0.4, 0.0))]
+    port = lab[_idx(_PORT)]
     in_port = float((lab[inside & h2] == port).mean())
     alab, _ = ndimage.label(air)
     top = int(round((GEO.y_lip - 0.3 - VOX_LO[1]) / VOX_H))
@@ -805,6 +835,50 @@ def test_s21_struts():
     _assert(min(lengths) >= 1.5, "S21 the shortest leaf is at least 1.5 mm long", f"{min(lengths):.1f} mm")
 
 
+def test_s22_inlet_flange_fittings():
+    """The side inlet: a threaded stub standing on a bolted flange at the nozzle exit; a
+    conduit 55° from horizontal through the casing, across the nozzle in a swept pylon, to the bore
+    on the axis; a second threaded fitting that taps layer B; the flange's bolt holes."""
+    inl = GEO.inlet
+    # The conduit's slope, and the pylon's lowest point: on the casing, so its layers grow from there.
+    (u0, y0), (u1, y1) = inl.conduit
+    slope = math.degrees(math.atan2(y1 - y0, u0 - u1))
+    low = min(range(4), key=lambda i: inl.pylon[i][1])
+    _assert(slope >= MIN_SLOPE and inl.pylon[low][0] == max(p[0] for p in inl.pylon),
+            f"S22 the inlet's conduit rises {slope:.0f}° from horizontal (>= {MIN_SLOPE:g}°) and its pylon's lowest point is on the casing")
+    # A thread whose lower flank is self-supporting.
+    flank = math.degrees(math.atan2(0.667 * sj.THREAD_PITCH, sj.THREAD_D))
+    _assert(flank >= MIN_SLOPE, f"S22 the thread's lower flank is {flank:.0f}° from horizontal (>= {MIN_SLOPE:g}°)")
+    # Both stubs: bore open at the top, solid wall round it, a ridge of thread on the outside.
+    ok = []
+    for th, r_ in ((inl.theta, inl.stub[0]), (inl.tap_theta, inl.stub[0])):
+        def at(rr, yy, dth=0.0):
+            return [(rr * math.cos(th + dth), yy, rr * math.sin(th + dth))]
+        bore = _sdf([H2], at(r_, sj.STUB_TOP - 1.0))[0, 0] < 0
+        wall = _sdf([STRUCT], at(r_ + 0.5 * (sj.STUB_R + sj.INLET_R) + 0.2, sj.STUB_TOP - 1.0))[0, 0] < 0
+        # The thread: a radial line at the stub's mid-height over a full pitch has solid out to the crest and
+        # air at the root only up to the core: the outer surface's radius varies by THREAD_D.
+        radii = []
+        for yy in np.linspace(14.0, 14.0 + sj.THREAD_PITCH, 24):
+            rr = np.linspace(r_ + sj.STUB_R - 0.2, r_ + sj.STUB_R + sj.THREAD_D + 0.2, 60)
+            d = _sdf([STRUCT], np.array([(x * math.cos(th), yy, x * math.sin(th)) for x in rr]))[:, 0]
+            radii.append(rr[d < 0].max() if (d < 0).any() else rr[0])
+        ok.append(bore and wall and max(radii) - min(radii) > 0.5 * sj.THREAD_D)
+    _assert(all(ok), "S22 both threaded stubs are open at the top, walled round the bore, and threaded outside", f"{ok}")
+    # The tap's conduit reaches layer B: hydrogen at its end.
+    end = np.array([[inl.tap[1][0] * math.cos(inl.tap_theta), inl.tap[1][1], inl.tap[1][0] * math.sin(inl.tap_theta)]])
+    _assert(_sdf([H2], end)[0, 0] < 0, "S22 the tap's conduit opens into layer B")
+    # The flange: a ring on the bed, bolt holes through it.
+    th = np.pi / sj.N_BOLTS + 2.0 * np.pi * np.arange(sj.N_BOLTS) / sj.N_BOLTS
+    holes = np.array([(sj.R_BOLT * math.cos(a), 4.0, sj.R_BOLT * math.sin(a)) for a in th])
+    bosses = np.array([((sj.R_BOLT + 3.0) * math.cos(a), 4.0, (sj.R_BOLT + 3.0) * math.sin(a)) for a in th])
+    ring = np.array([((sj.FLANGE_R_IN + sj.R_FLANGE) / 2.0 * math.cos(0.0), 2.0, (sj.FLANGE_R_IN + sj.R_FLANGE) / 2.0 * math.sin(0.0))])
+    d_h, d_b, d_r = _sdf([STRUCT], holes)[:, 0], _sdf([STRUCT], bosses)[:, 0], _sdf([STRUCT], ring)[:, 0]
+    _assert((d_h > 0).all() and (d_b < 0).all() and (d_r < 0).all(),
+            f"S22 a flange ring on the bed with {sj.N_BOLTS} bolt bosses, each bored through",
+            f"holes {d_h.round(2)}, bosses {d_b.round(2)}")
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("PlanarFractal and axisymmetric scramjet tests")
@@ -835,6 +909,7 @@ if __name__ == "__main__":
     test_s19_wide_air_inlet()
     test_s20_jacket_sheet_grade()
     test_s21_struts()
+    test_s22_inlet_flange_fittings()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")
