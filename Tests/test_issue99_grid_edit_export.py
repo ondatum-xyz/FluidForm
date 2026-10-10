@@ -187,7 +187,8 @@ def test_printed_only():
 def test_step_default_path():
     print("\n6  export_step with edits pending takes the tessellated path")
     _, out = _captured(lambda: SHELLED.export_step(os.path.join(_TMP, "shell.step")))
-    _assert("[MarchingCubes]" in out and "[StepWriter]" not in out,
+    # Tessellated since #175: faceted solids from the mesh, not the bare Box.
+    _assert("tessellated solid" in out and "Wrote 1 solid(s) (Box)" not in out,
             "meshes the grid instead of writing the bare Box", repr(out[-400:]))
     _assert("not exported" not in out, "no 'edits not exported' warning on that path", repr(out[-400:]))
     _, out = _captured(lambda: SHELLED.export_step(os.path.join(_TMP, "forced.step"), analytic=True))
