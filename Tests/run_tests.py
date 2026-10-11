@@ -458,6 +458,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue208_min_feature_check",
+        "file":    "test_issue208_min_feature_check.py",
+        "desc":    "Issue #208: FeatureSizeChecker flags walls and gaps below a minimum size (thick blocks, edges and corners clean; just-under/over thresholds; anisotropic voxels; grid border; regions, CSV, resolution warning; real scenes via SceneVoxelizer; viewport overlay tints walls magenta and gaps cyan, skips thick and unprinted; Build tab Minimum Feature section)",
+        "timeout": 300,
+    },
+    {
         "name":    "issue98_printability_controls",
         "file":    "test_issue98_printability_controls.py",
         "desc":    "Issue #98: Build tab (Printability overlay settings and Analyse, Printed Objects mask, Export files), Shortcuts list, Title Case labels across every tab, Render Quality Bounces slider",
