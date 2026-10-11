@@ -686,7 +686,7 @@ def test_visibility_gate_matches_consumers() -> Result:
         if d:
             readers.add(d[-1].group(1))
 
-    known = {"render_visibility", "apply_overhang_overlay",
+    known = {"render_visibility", "apply_overhang_overlay", "apply_feature_overlay",
              "pick_object_at", "_apply_highlight_overlay"}
     unexpected = readers - known
     ok = not unexpected

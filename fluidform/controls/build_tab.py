@@ -34,6 +34,7 @@ EXPORT_DIR = "exports"
 def draw(gui, renderer, state):
     r = renderer
     _printability(gui, r, state)
+    _min_feature(gui, r, state)
     _printed_objects(gui, r, state)
     _export(gui, r, state)
 
@@ -143,6 +144,56 @@ def _analyse(r):
         analyser = r._printability_analyser = PrintabilityAnalyser(r)
     r.printability_report = analyser.analyse(printed_only=True)
     r._printability_key = _analysis_key(r)
+
+
+# --- Minimum Feature ----------------------------------------------------
+
+def _min_feature(gui, r, state):
+    """Walls and gaps below the smallest size the printer can make (issue
+    #208): Check runs Printability.FeatureSizeChecker over the printed
+    objects and the viewport tints the offenders (Direct quality only)."""
+    report = r.feature_report
+    on = bool(r.show_feature_overlay)
+    if not section(gui, state, "min_feature", "Minimum Feature", default_open=False,
+                   summary="Overlay on" if on else "Overlay off"):
+        return
+    size = float(state.get("min_feature", 0.4))
+    new_size = slider(gui, "Min Size", size, 0.1, 5.0, unit=" mm", digits=2)
+    if not f32_eq(new_size, size):
+        state["min_feature"] = float(new_size)
+        size = float(new_size)
+    hint(gui, "Smallest wall or gap the printer can make, e.g. the nozzle width")
+    if gui.button("Check"):
+        state["min_feature_msg"] = _check_features(r, size)
+    if report is not None:
+        new_on = gui.checkbox("Show Flagged Features", on)
+        if new_on != on:
+            r.show_feature_overlay = new_on
+            if new_on and int(r.render_mode[None]) == 1:
+                r.set_render_tier(0)  # the overlay exists in Direct only
+        if report.is_ok:
+            readout(gui, f"All features at least {report.min_feature_size:g} mm")
+        else:
+            readout(gui, f"Thin Walls: {len(report.regions_of('thin_solid'))} regions")
+            readout(gui, f"Narrow Gaps: {len(report.regions_of('thin_gap'))} regions")
+            hint(gui, "Walls are magenta, gaps cyan in the viewport")
+        if not report.resolution_ok:
+            hint(gui, f"Too coarse to be reliable: needs {report.recommended_resolution}³", caution=True)
+        if abs(report.min_feature_size - size) > 1e-6:
+            hint(gui, "Min Size has changed since this check", caution=True)
+    msg = state.get("min_feature_msg")
+    if msg:
+        hint(gui, msg, caution=msg.startswith("Check failed"))
+
+
+def _check_features(r, size):
+    """Run the check; returns a message to show on failure, else None."""
+    try:
+        r.check_min_feature(size)
+    except Exception as exc:  # noqa: BLE001
+        traceback.print_exc()
+        return f"Check failed: {type(exc).__name__}: {exc}"
+    return None
 
 
 # --- Printed Objects ----------------------------------------------------
