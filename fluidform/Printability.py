@@ -30,6 +30,11 @@ Usage
     pillars = analyser.support_pillars()
     scene.objects.extend(pillars)
     scene.sync_objects_to_gpu()
+
+    # Flag walls / gaps thinner than the printer can make (issue #208):
+    from fluidform.Printability import FeatureSizeChecker
+    fr = FeatureSizeChecker(scene, min_feature_size=0.4).check()
+    fr.print_summary()
 """
 
 import contextlib
@@ -513,3 +518,249 @@ class PrintabilityAnalyser:
             pillars.append(cyl)
 
         return pillars
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Minimum feature size check (issue #208)
+# ─────────────────────────────────────────────────────────────────────────────
+
+@dataclasses.dataclass
+class FeatureRegion:
+    """One connected group of flagged voxels."""
+    kind: str                 # "thin_solid" (wall too thin) or "thin_gap" (void too narrow)
+    n_voxels: int
+    center: tuple             # world-space centroid
+    bbox_min: tuple           # world-space bounding box of the region
+    bbox_max: tuple
+    approx_size: float        # estimated thickness of the region's thickest point
+
+
+@dataclasses.dataclass
+class FeatureSizeReport:
+    """
+    Result of :meth:`FeatureSizeChecker.check`.
+
+    ``thin_solid`` / ``thin_gap`` are (N, N, N) bool masks over the voxel
+    grid whose origin is ``gmin`` and voxel size ``cell`` (world units).
+    ``regions`` lists connected flagged groups, largest first.
+    """
+    min_feature_size: float
+    resolution: int
+    cell: tuple
+    gmin: tuple
+    n_solid_voxels: int = 0
+    n_thin_solid_voxels: int = 0
+    n_thin_gap_voxels: int = 0
+    resolution_ok: bool = True
+    recommended_resolution: int = 0
+    regions: list = dataclasses.field(default_factory=list)
+    thin_solid: Optional[np.ndarray] = None
+    thin_gap: Optional[np.ndarray] = None
+
+    @property
+    def is_ok(self) -> bool:
+        """True when no wall or gap is below the minimum feature size."""
+        return self.n_thin_solid_voxels == 0 and self.n_thin_gap_voxels == 0
+
+    @property
+    def thin_solid_fraction(self) -> float:
+        """Share of the part's solid voxels that sit in a too-thin wall."""
+        return self.n_thin_solid_voxels / max(self.n_solid_voxels, 1)
+
+    def regions_of(self, kind: str) -> list:
+        return [r for r in self.regions if r.kind == kind]
+
+    def to_csv(self, path: str):
+        """Write the flagged voxel centres as ``x,y,z,kind`` (0 = thin wall, 1 = thin gap)."""
+        rows = []
+        for kind, mask in ((0, self.thin_solid), (1, self.thin_gap)):
+            if mask is None:
+                continue
+            idx = np.argwhere(mask)
+            c = np.asarray(self.gmin) + (idx + 0.5) * np.asarray(self.cell)
+            rows.append(np.hstack([c, np.full((len(c), 1), kind)]))
+        data = np.vstack(rows) if rows else np.zeros((0, 4))
+        np.savetxt(path, data, delimiter=",", header="x,y,z,kind", comments="",
+                   fmt=["%.6f", "%.6f", "%.6f", "%d"])
+
+    def print_summary(self):
+        bar = "─" * 62
+        print(f"\n{bar}")
+        print(f"  Minimum feature size check  [min {self.min_feature_size:g}]")
+        print(bar)
+        print(f"  Voxel grid             : {self.resolution}³, cell "
+              f"{max(self.cell):.4g}")
+        if not self.resolution_ok:
+            print(f"  ! Resolution too coarse for this size — features near the "
+                  f"minimum can be missed. Use resolution >= {self.recommended_resolution}.")
+        print(f"  Thin wall voxels       : {self.n_thin_solid_voxels} "
+              f"({self.thin_solid_fraction * 100:.2f}% of solid)")
+        print(f"  Narrow gap voxels      : {self.n_thin_gap_voxels}")
+        for r in self.regions[:10]:
+            print(f"    {r.kind:<10} {r.n_voxels:>7} voxels  ~{r.approx_size:.3g} thick  "
+                  f"at ({r.center[0]:.2f}, {r.center[1]:.2f}, {r.center[2]:.2f})")
+        if len(self.regions) > 10:
+            print(f"    … and {len(self.regions) - 10} more regions")
+        print(f"  Status                 : "
+              f"{'✓ all features at or above the minimum' if self.is_ok else '✗ features below the minimum found'}")
+        print(bar + "\n")
+
+
+def _thin_mask(mask: np.ndarray, cell: np.ndarray, min_size: float,
+               corner_tolerance: float):
+    """Voxels of ``mask`` that belong to a part thinner than ``min_size``.
+
+    A morphological opening with a ball of diameter ``min_size`` (via exact
+    Euclidean distance transforms, honouring anisotropic voxels): whatever
+    the ball cannot cover is too thin. The covering ball is grown by
+    ``corner_tolerance`` × radius so convex edges and corners of thick parts
+    (which an opening always rounds off) are not flagged. Returns
+    ``(thin, edt)`` where ``edt`` is the distance of each voxel centre to the
+    nearest voxel outside ``mask``.
+    """
+    from scipy import ndimage as ndi
+
+    r = 0.5 * min_size
+    reach = r * (1.0 + corner_tolerance) + 0.5 * float(cell.min())
+    # Continue the grid outward past its border (replicating the edge
+    # voxels) by more than the reach: a part clipped by the grid has no free
+    # face there, and the margin of void round the part (narrower than the
+    # minimum, with the default padding) isn't a gap.
+    pad = tuple((int(math.ceil(reach / c)) + 2,) * 2 for c in cell)
+    m = np.pad(mask, pad, mode="edge")
+    edt = ndi.distance_transform_edt(m, sampling=cell)
+    core = edt >= r - 1e-6
+    if core.any():
+        covered = ndi.distance_transform_edt(~core, sampling=cell) <= reach
+    else:
+        covered = np.zeros_like(m)
+    sl = tuple(slice(p[0], -p[0]) for p in pad)
+    return (m & ~covered)[sl], edt[sl]
+
+
+class FeatureSizeChecker:
+    """
+    Flag features below a minimum printable size (issue #208).
+
+    Voxelises the scene (``SceneVoxelizer``) and reports
+
+    * **thin walls** — solid thinner than ``min_feature_size``
+      (lattice struts, skins, fins, knife edges);
+    * **narrow gaps** — void narrower than ``min_feature_size``
+      (clearances, coolant channels, lattice pores, tight wedges).
+
+    Parameters
+    ----------
+    scene : Scene
+        Scene with its objects added (as for ``SceneVoxelizer``).
+    min_feature_size : float
+        Smallest wall / gap the printer can make, in scene units (e.g. the
+        nozzle diameter).
+    resolution : int, optional
+        Voxels per axis. Default: the smallest that gives about three voxels
+        across ``min_feature_size`` (at least 64, at most ``max_resolution``).
+    max_resolution : int
+        Cap for the automatic resolution (default 256).
+    padding : float
+        Fractional padding around the scene bounds (as ``SceneVoxelizer``).
+    corner_tolerance : float
+        How far, as a fraction of the minimum radius, convex edges and
+        corners of thick parts are forgiven (default 0.75).
+    min_region_voxels : int
+        Ignore flagged groups smaller than this many voxels (default 1).
+
+    Notes
+    -----
+    Accuracy is about one voxel: a wall within one voxel of the minimum can
+    land either side. A feature much thinner than a voxel can fall between
+    the voxel centres and is not seen at all, hence ``resolution_ok`` /
+    ``recommended_resolution`` on the report.
+    """
+
+    def __init__(self, scene, min_feature_size: float, resolution: int = None,
+                 max_resolution: int = 256, padding: float = 0.05,
+                 corner_tolerance: float = 0.75, min_region_voxels: int = 1):
+        if not min_feature_size > 0:
+            raise ValueError("min_feature_size must be positive")
+        self._scene = scene
+        self.min_feature_size = float(min_feature_size)
+        self.resolution = resolution
+        self.max_resolution = int(max_resolution)
+        self.padding = padding
+        self.corner_tolerance = float(corner_tolerance)
+        self.min_region_voxels = int(min_region_voxels)
+
+    def _auto_resolution(self, extent: np.ndarray) -> int:
+        need = int(math.ceil(3.0 * float(extent.max()) / self.min_feature_size))
+        return max(64, min(need, self.max_resolution))
+
+    def check(self) -> FeatureSizeReport:
+        from .Voxelizer import SceneVoxelizer
+
+        vox = SceneVoxelizer(self._scene, resolution=self.resolution or 64,
+                             padding=self.padding)
+        if self.resolution is None:
+            self.resolution = self._auto_resolution(
+                np.subtract(*vox._compute_bounds()[::-1]))
+            vox = SceneVoxelizer(self._scene, resolution=self.resolution,
+                                 padding=self.padding)
+        vox.voxelize()
+        return self.check_grid(vox.solid, vox.gmin, vox.cell)
+
+    def check_grid(self, solid: np.ndarray, gmin, cell) -> FeatureSizeReport:
+        """Run the check on an existing boolean voxel grid (no scene needed)."""
+        from scipy import ndimage as ndi
+
+        solid = np.asarray(solid, dtype=bool)
+        cell = np.broadcast_to(np.asarray(cell, dtype=np.float64), (3,)).copy()
+        gmin = np.asarray(gmin, dtype=np.float64)
+        n = solid.shape[0]
+
+        thin_solid, edt_s = _thin_mask(solid, cell, self.min_feature_size,
+                                       self.corner_tolerance)
+        thin_gap, edt_v = _thin_mask(~solid, cell, self.min_feature_size,
+                                     self.corner_tolerance)
+
+        recommended = int(math.ceil(3.0 * float((cell * n).max()) / self.min_feature_size))
+        report = FeatureSizeReport(
+            min_feature_size=self.min_feature_size, resolution=n,
+            cell=tuple(float(c) for c in cell), gmin=tuple(float(g) for g in gmin),
+            n_solid_voxels=int(solid.sum()),
+            resolution_ok=bool(self.min_feature_size >= 2.0 * float(cell.max())),
+            recommended_resolution=recommended)
+
+        regions = []
+        for kind, mask, edt in (("thin_solid", thin_solid, edt_s),
+                                ("thin_gap", thin_gap, edt_v)):
+            labels, count = ndi.label(mask, structure=np.ones((3, 3, 3)))
+            if count == 0:
+                continue
+            sizes = np.bincount(labels.ravel())[1:]
+            keep = np.flatnonzero(sizes >= self.min_region_voxels) + 1
+            if len(keep) == 0:
+                continue
+            if kind == "thin_solid":
+                mask = np.isin(labels, keep)
+                report.thin_solid = mask
+                report.n_thin_solid_voxels = int(mask.sum())
+            else:
+                mask = np.isin(labels, keep)
+                report.thin_gap = mask
+                report.n_thin_gap_voxels = int(mask.sum())
+            for lab in keep:
+                idx = np.argwhere(labels == lab)
+                lo, hi = idx.min(0), idx.max(0)
+                size = float(max(2.0 * edt[labels == lab].max() - float(cell.min()), 0.0))
+                regions.append(FeatureRegion(
+                    kind=kind, n_voxels=len(idx),
+                    center=tuple(float(v) for v in gmin + (idx.mean(0) + 0.5) * cell),
+                    bbox_min=tuple(float(v) for v in gmin + lo * cell),
+                    bbox_max=tuple(float(v) for v in gmin + (hi + 1) * cell),
+                    approx_size=size))
+        regions.sort(key=lambda r: -r.n_voxels)
+        report.regions = regions
+        if report.thin_solid is None:
+            report.thin_solid = np.zeros(solid.shape, dtype=bool)
+        if report.thin_gap is None:
+            report.thin_gap = np.zeros(solid.shape, dtype=bool)
+        return report

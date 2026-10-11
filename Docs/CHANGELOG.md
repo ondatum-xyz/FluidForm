@@ -6,6 +6,25 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Print check: flag features below a minimum size (#208).** New
+  `FeatureSizeChecker(scene, min_feature_size)` in `Printability.py`
+  voxelises the scene (resolution automatic, about three voxels across the
+  minimum, or given) and reports walls thinner than the minimum and gaps
+  narrower than it, as masks, connected regions (kind, voxel count, bounding
+  box, approximate thickness), a printed summary and a CSV of the flagged
+  voxels. It is a morphological opening by a ball of the minimum diameter on
+  exact distance transforms (anisotropic voxels fine); convex edges and
+  corners of thick parts are forgiven (`corner_tolerance`), and a part
+  clipped by the grid is not flagged at the border. Accuracy is about one
+  voxel; `resolution_ok` / `recommended_resolution` warn when the minimum is
+  under two voxels. `check_grid(solid, gmin, cell)` runs on any boolean grid.
+  `scene.check_min_feature(size)` runs it on the printed objects and tints the
+  viewport (Direct quality): thin walls magenta, narrow gaps cyan
+  (`Scene.apply_feature_overlay`, same G-buffer pass as the overhang overlay,
+  no cost when off). The Build tab gains a Minimum Feature section (Min Size,
+  Check, Show Flagged Features, readouts). New example
+  `Examples/Basic/example_min_feature.py`. Tests: issue208.
+
 - **Coral vent: shorter, with a side-mounted hot inlet (#191).** The vent is
   170 mm long instead of 260. The old length was set by the budding stage,
   not the glide: its walls lean steepest in the first splits, so budding now

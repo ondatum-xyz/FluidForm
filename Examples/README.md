@@ -38,7 +38,7 @@ python Tests/run_examples_headless.py
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
 6. `Basic/example_noise.py` — surface noise
 7. `Basic/example_pipes.py`, `Basic/example_evolving_section.py`, `Basic/example_fractal_manifold.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
-8. `Basic/example_grid_edits.py`, `Basic/example_slicing.py`, `Basic/example_printability.py`, `Basic/example_export.py` — editing, inspecting, checking and exporting a part
+8. `Basic/example_grid_edits.py`, `Basic/example_slicing.py`, `Basic/example_printability.py`, `Basic/example_min_feature.py`, `Basic/example_export.py` — editing, inspecting, checking and exporting a part
 9. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
 10. `Advanced/example_heat_exchanger.py` — the flagship
 11. Everything else in `Advanced/` and `Features/` as interest takes you
@@ -104,6 +104,13 @@ on a build volume with a 45° self-supporting limit: the overhang overlay
 shows the two arms that need support, `PrintabilityAnalyser` reports it,
 searches 60 build directions and counts the support pillars.
 Startup: 6.7 s / 6.7 s (the orientation search runs every start).
+
+### `Basic/example_min_feature.py`
+**Minimum feature size** — two blocks with a 0.3 mm slot between them, a
+0.4 mm fin and a 0.5 mm pin, checked against a 0.8 mm printer minimum:
+`scene.check_min_feature` tints thin walls magenta and narrow gaps cyan, and
+returns a report.
+Startup: about 9 s.
 
 ### `Basic/example_export.py`
 **Export** — a locating pin written to `exports/` as STL (MarchingCubes),
