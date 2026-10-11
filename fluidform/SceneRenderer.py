@@ -912,6 +912,12 @@ class Scene:
         # Overhang analysis overlay — toggle via scene.show_overhang = True
         self.show_overhang = False
         self.overhang_overlay_alpha = 0.75
+        # Minimum-feature overlay (issue #208): scene.check_min_feature(...)
+        # runs the check and turns this on.
+        self.show_feature_overlay = False
+        self.feature_overlay_alpha = 0.85
+        self.feature_report = None
+        self._feature_mask = None       # ti.ndarray u8: 1 thin wall, 2 narrow gap
         self.background_color = background_color
         self.use_gradient = use_gradient
         self.objects = objects if objects else []
@@ -7849,6 +7855,7 @@ class Scene:
         are:
 
           * ``apply_overhang_overlay`` (gated on ``show_overhang`` + a build volume)
+          * ``apply_feature_overlay`` (gated on ``show_feature_overlay`` + a check)
           * ``_apply_highlight_overlay`` — only once something is selected;
             with no selection its per-pixel test can never fire (the same
             ``picked_object_id >= 0`` gate the display path already applies).
@@ -7873,6 +7880,7 @@ class Scene:
         """
         return bool(
             (self.show_overhang and self.build_volume is not None)
+            or self._feature_overlay_ready()
             or self.picked_object_id >= 0
         )
 
@@ -8159,6 +8167,87 @@ class Scene:
                     a = alpha * weight
                     self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - a) + col * a
 
+    def _feature_overlay_ready(self) -> bool:
+        return bool(self.show_feature_overlay and self._feature_mask is not None)
+
+    def set_feature_report(self, report):
+        """Show a ``FeatureSizeReport`` in the viewport: thin walls in
+        magenta, narrow gaps in cyan (the faces touching the flagged
+        voxels). Clear with ``set_feature_report(None)``."""
+        self.feature_report = report
+        if report is None:
+            self.show_feature_overlay = False
+            return
+        mask = np.zeros(report.thin_solid.shape, dtype=np.uint8)
+        mask[report.thin_gap] = 2
+        mask[report.thin_solid] = 1
+        if self._feature_mask is None or tuple(self._feature_mask.shape) != mask.shape:
+            self._feature_mask = ti.ndarray(ti.u8, mask.shape)
+        self._feature_mask.from_numpy(mask)
+        self.show_feature_overlay = True
+
+    def check_min_feature(self, min_feature_size: float, resolution: int = None, **kwargs):
+        """Flag walls and gaps thinner than ``min_feature_size`` (scene
+        units) and show them in the viewport (Direct quality). Returns the
+        ``FeatureSizeReport``; see ``Printability.FeatureSizeChecker``. Only
+        the printed objects count."""
+        from .Printability import FeatureSizeChecker
+        with self.printed_only():
+            report = FeatureSizeChecker(self, min_feature_size, resolution=resolution, **kwargs).check()
+        self.set_feature_report(report)
+        return report
+
+    @ti.kernel
+    def apply_feature_overlay(self,
+                              cam_pos:    ti.types.vector(3, ti.f32),
+                              cam_target: ti.types.vector(3, ti.f32),
+                              gmin:       ti.types.vector(3, ti.f32),
+                              cell:       ti.types.vector(3, ti.f32),
+                              mask:       ti.types.ndarray(dtype=ti.u8, ndim=3),
+                              alpha:      ti.f32,
+                              pixel_stride: ti.i32):
+        """Post-process pass (issue #208): tint the visible surface wherever
+        it touches a voxel the minimum-feature check flagged, magenta for a
+        too-thin wall (mask 1) and cyan for a too-narrow gap (mask 2).
+        Objects that aren't printed keep their shaded colour. Reads the
+        visibility G-buffer like ``apply_overhang_overlay``."""
+        fwd   = (cam_target - cam_pos).normalized()
+        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
+        up    = right.cross(fwd)
+        nx, ny, nz = mask.shape[0], mask.shape[1], mask.shape[2]
+
+        for i, j in self.pixels_accum:
+            if (i % pixel_stride == 0) and (j % pixel_stride == 0):
+                hit_id = self.vis_id[i, j]
+                checked = hit_id >= 0 and hit_id < self.max_objects
+                if checked:
+                    checked = self.overhang_skip[hit_id] == 0
+                if checked:
+                    t_hit = self.vis_depth[i, j]
+                    uv = ti.Vector([
+                        (i - 0.5 * self.res[0]) / self.res[1],
+                        (j - 0.5 * self.res[1]) / self.res[1],
+                    ])
+                    rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
+                    q = (cam_pos + rd * t_hit - gmin) / cell
+                    ci = ti.cast(ti.floor(q.x), ti.i32)
+                    cj = ti.cast(ti.floor(q.y), ti.i32)
+                    ck = ti.cast(ti.floor(q.z), ti.i32)
+                    # The surface sits on a voxel face: look one voxel round.
+                    thin_wall = 0
+                    narrow_gap = 0
+                    for di, dj, dk in ti.static(ti.ndrange(3, 3, 3)):
+                        a, b, c = ci + di - 1, cj + dj - 1, ck + dk - 1
+                        if 0 <= a < nx and 0 <= b < ny and 0 <= c < nz:
+                            m = mask[a, b, c]
+                            if m == 1:
+                                thin_wall = 1
+                            elif m == 2:
+                                narrow_gap = 1
+                    if thin_wall + narrow_gap > 0:
+                        col = ti.Vector([0.95, 0.10, 0.80]) if thin_wall == 1 else ti.Vector([0.05, 0.80, 0.95])
+                        self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - alpha) + col * alpha
+
     def render(self, t=0.0, camera=None):
         active_camera = camera if camera is not None else self.camera
 
@@ -8228,6 +8317,11 @@ class Scene:
                     float(self.build_volume.plate_height()),
                     self._plate_tolerance(),
                 )
+            if self._feature_overlay_ready():
+                self.apply_feature_overlay(
+                    active_camera.pos, active_camera.target,
+                    ti.Vector(self.feature_report.gmin), ti.Vector(self.feature_report.cell),
+                    self._feature_mask, float(self.feature_overlay_alpha), 1)
 
         elif render_mode == 1:
             # ── RAY TRACE MODE ────────────────────────────────────────────────
