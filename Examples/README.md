@@ -173,6 +173,25 @@ custom `direct_sdf` primitive. `main.py` at the repo root is a shim for
 this file, used by `Renders/generate_renders.py`.
 Startup: 7.9 s / 2.4 s.
 
+### `Advanced/example_cpu_cooler.py`
+**Optimised CPU Cooler** — a 92 mm top-down cooler for an AM4 socket:
+spreader, gyroid fin block, fan frame, one printed aluminium (AlSi10Mg) part
+of 401 g. Every 2 mm cell of the fin block has its own solid fraction and
+cell size (5–10 mm), and the gyroid type can vary too (planar, cylindrical
+round the fan axis, spherical round the die), chosen by adjoint gradient
+optimisation run to convergence. The model couples Darcy airflow with
+conduction and convection and trades die temperature against fin mass, with
+the minimum wall counted so the mass it trades is the mass that prints. The
+result is a dense trunk over the die feeding fine fins, 28% lower thermal
+resistance than the best uniform gyroid of the same mass. The base has four
+screw pads at the AM4 54 x 90 mm pattern, with access wells through the fins
+and frame. `--fit` checks the real part against Intel and AMD sockets
+(pattern, mass, centre of gravity; the sources are secondary, so check them).
+Each build seals closed powder pockets and writes air velocity / temperature /
+heat flux plots to `Renders/cpu_cooler_fields.png`; `--video` renders the
+evolution to `Renders/cpu_cooler_evolution.mp4` (not tracked). The design is
+cached; `--fresh` re-optimises (~30 s). Needs scipy.
+
 ### `Advanced/example_coral_vent.py`
 **Coral Vent** — a vent adapter, round duct to rectangular register, with a
 coral core that changes layout to match. One hot channel buds into 64
