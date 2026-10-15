@@ -571,6 +571,12 @@ SUITES: list[dict] = [
         "desc":    "Issue #102: GGUI's frame rate stripped from the window and Dock titles (macOS GLFWWindow override), other titles untouched",
         "timeout": 60,
     },
+    {
+        "name":    "cpu_cooler",
+        "file":    "test_cpu_cooler.py",
+        "desc":    "Optimised CPU cooler (aluminium, AM4): geometry (footprint, pads and screw wells, ribs), physics (die temperature, airflow, adjoint gradients vs finite differences with mixed gyroid types), printability (no closed pockets after sealing, min wall, self-supporting), curvilinear gyroids (N-fold symmetry, no seam, calibrated solid fraction), the g blend (solid fraction held, wetted area ~ 1/(1+g)), sphere tracing vs a brute-force ray march (>93% exact, <3% tunnelled), the effective cell-size stretch, mass cap and wall floor, fit report vs AM4/LGA sockets",
+        "timeout": 300,  # 16 s with the design cached; a cold run re-optimises and scans for pockets (about 1-2 min)
+    },
 ]
 
 # ---------------------------------------------------------------------------
