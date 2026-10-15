@@ -378,3 +378,214 @@ class GyroidShell(Gyroid):
         d = ti.abs(val) - half_t
 
         return self._norm_const * d / (freq * safety)
+
+
+# ── Curvilinear gyroids ───────────────────────────────────────────────────────
+#
+# A gyroid is G(a, b, c) = sin a cos b + sin b cos c + sin c cos a. Planar
+# is (a, b, c) = (x, y, z) f. The curvilinear variants put the same G on a
+# curvilinear coordinate system, so the surface keeps the gyroid's topology
+# (one connected, genuinely 3D minimal-surface network) and only its cells
+# bend:
+#
+#   cylindrical  (a, b, c) = (r f, N theta, y f)       about the y axis
+#   spherical    (a, b, c) = (rho f, N theta, M phi)   about the origin,
+#                                                      pole along +y
+#
+# Two traps the earlier versions fell into:
+#
+#   * Every coordinate must appear. A level set like sin r cos y + sin y cos r
+#     + sin r cos r never uses theta, so it is a function of (r, y) alone:
+#     its zero set is a stack of closed rings, not a network. And mapping
+#     (x, y, z) -> (rho, theta, phi) -> back to Cartesian is the identity.
+#   * theta must enter as N * theta with N an *integer*, or the surface has
+#     a seam where atan2 jumps. With integer N, sin(N theta) and cos(N theta)
+#     are continuous all the way round.
+#
+# Each helper returns (value, |grad G|) in world units. The gradient comes
+# from the chain rule (dr = 1, d(theta) = 1/r, d(phi) = 1/rho), so
+# value / |grad| is a first-order distance to the surface in any system, and
+# a wall of fixed thickness is a fixed offset of it. The axis (cylinder) and
+# the pole line (sphere) are mathematically singular: there the angular
+# cells shrink to nothing and the gradient floors out at `axis_floor`.
+
+@ti.func
+def _gyroid_abc(a: ti.f32, b: ti.f32, c: ti.f32):
+    """(G, dG/da, dG/db, dG/dc) of the gyroid level set."""
+    sa, ca = ti.sin(a), ti.cos(a)
+    sb, cb = ti.sin(b), ti.cos(b)
+    sc, cc = ti.sin(c), ti.cos(c)
+    return ti.Vector([sa * cb + sb * cc + sc * ca,
+                      ca * cb - sc * sa,
+                      cb * cc - sa * sb,
+                      cc * ca - sb * sc])
+
+
+@ti.func
+def gyroid_planar_field(p: ti.math.vec3, f: ti.f32) -> ti.math.vec2:
+    """Planar gyroid at frequency f (rad/mm): (G, |grad G|)."""
+    q = _gyroid_abc(p.x * f, p.y * f, p.z * f)
+    return ti.Vector([q[0], f * ti.sqrt(q[1] * q[1] + q[2] * q[2] + q[3] * q[3])])
+
+
+@ti.func
+def gyroid_cylindrical_field(p: ti.math.vec3, f: ti.f32, n_theta: ti.f32,
+                             axis_floor: ti.f32) -> ti.math.vec2:
+    """Cylindrical gyroid about the y axis: (G, |grad G|).
+
+    n_theta is the (integer-valued) number of gyroid periods round the axis.
+    """
+    r = ti.sqrt(p.x * p.x + p.z * p.z)
+    theta = ti.atan2(p.z, p.x)
+    q = _gyroid_abc(r * f, n_theta * theta, p.y * f)
+    gt = n_theta / ti.max(r, axis_floor)
+    return ti.Vector([q[0], ti.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * f) ** 2)])
+
+
+@ti.func
+def gyroid_spherical_field(p: ti.math.vec3, f: ti.f32, n_theta: ti.f32, m_phi: ti.f32,
+                           axis_floor: ti.f32) -> ti.math.vec2:
+    """Spherical gyroid about the origin, pole along +y: (G, |grad G|).
+
+    n_theta (integer-valued) periods in azimuth, m_phi periods per radian of
+    polar angle.
+    """
+    rho = ti.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) + 1e-6
+    d_axis = ti.sqrt(p.x * p.x + p.z * p.z)
+    theta = ti.atan2(p.z, p.x)
+    phi = ti.atan2(d_axis, p.y)
+    q = _gyroid_abc(rho * f, n_theta * theta, m_phi * phi)
+    gt = n_theta / ti.max(d_axis, axis_floor)
+    gp = m_phi / rho
+    return ti.Vector([q[0], ti.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * gp) ** 2)])
+
+
+def even_periods(radius, period):
+    """Integer number of gyroid periods round a circle of `radius`, rounded to
+    an even number so a coarse lattice at twice the period still closes."""
+    import math
+    return max(2, 2 * round(math.pi * radius / period))
+
+
+class _CurvilinearGyroid(Lattice):
+    """Shared SDF for the curvilinear gyroids: thickness is in level-set
+    units like the other TPMS lattices; the distance estimate divides by the
+    local gradient, so the wall stays a sensible width wherever the cells
+    stretch."""
+
+    # Fraction of the first-order distance to trust: the level set is not
+    # linear, and sphere tracing must never overshoot.
+    _trust = 0.6
+
+    @ti.func
+    def _field(self, p_local: ti.math.vec3) -> ti.math.vec2:
+        return ti.Vector([0.0, 1.0])
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_local = self.to_local(p, self.center, self.orientation)
+        fg = self._field(p_local)
+        val = fg.x
+        if self.invert:
+            val = -val
+        d = val
+        if self.lattice_type == 0:    # skeletal
+            d = ti.abs(val) - self.thickness
+        else:                         # sheet
+            d = val - self.thickness
+        return self._trust * d / ti.max(fg.y, 0.5 * self.freq)
+
+
+@ti.data_oriented
+class CircularGyroid(_CurvilinearGyroid):
+    """Cylindrical gyroid: cells wrap round the y (fan) axis.
+
+    `n_theta` is the number of periods round the axis, an integer; by
+    default the count that gives about `period` mm of arc at `ref_radius`
+    (cells are narrower inside it and wider outside). The pattern has
+    n_theta-fold rotational symmetry, not full axial symmetry.
+    """
+
+    def __init__(self, period, thickness,
+                 center=ti.Vector([0.0, 0.0, 0.0]),
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 ref_radius=25.0, n_theta=None,
+                 lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period = period
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+        self.freq = 2.0 * ti.math.pi / period
+        self.n_theta = float(n_theta if n_theta is not None else even_periods(ref_radius, period))
+        self.axis_floor = 0.25 * period
+
+    @ti.func
+    def _field(self, p_local: ti.math.vec3) -> ti.math.vec2:
+        return gyroid_cylindrical_field(p_local, self.freq, self.n_theta, self.axis_floor)
+
+
+@ti.data_oriented
+class SphericalGyroid(_CurvilinearGyroid):
+    """Spherical gyroid: cells radiate from the origin, pole along +y.
+
+    `n_theta` periods in azimuth (an integer), `m_phi` per radian of polar
+    angle; by default the counts that give about `period` mm at `ref_radius`.
+    """
+
+    def __init__(self, period, thickness,
+                 center=ti.Vector([0.0, 0.0, 0.0]),
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 ref_radius=25.0, n_theta=None, m_phi=None,
+                 lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period = period
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+        self.freq = 2.0 * ti.math.pi / period
+        self.n_theta = float(n_theta if n_theta is not None else even_periods(ref_radius, period))
+        self.m_phi = float(m_phi if m_phi is not None else 2.0 * ti.math.pi * ref_radius / period)
+        self.axis_floor = 0.25 * period
+
+    @ti.func
+    def _field(self, p_local: ti.math.vec3) -> ti.math.vec2:
+        return gyroid_spherical_field(p_local, self.freq, self.n_theta, self.m_phi, self.axis_floor)
+
+
+@ti.data_oriented
+class BlendedGyroid(_CurvilinearGyroid):
+    """Constant-weight blend of the planar, cylindrical and spherical gyroids.
+
+    The blend is of level-set values, which is exact only where one weight
+    is 1; between them the surface is a smooth compromise that can pinch off
+    cavities (the cooler example seals those after building).
+    `weights` = (planar, cylindrical, spherical), normalised to sum to 1.
+    """
+
+    def __init__(self, period, thickness, weights=(1.0, 0.0, 0.0),
+                 center=ti.Vector([0.0, 0.0, 0.0]),
+                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 ref_radius=25.0, lattice_type='skeletal', **kwargs):
+        super().__init__(lattice_type=lattice_type, **kwargs)
+        self.period = period
+        self.thickness = thickness
+        self.center = center
+        self.orientation = orientation
+        self.freq = 2.0 * ti.math.pi / period
+        total = float(sum(weights)) or 1.0
+        self.w_planar, self.w_cyl, self.w_sph = (float(x) / total for x in weights)
+        self.n_theta = float(even_periods(ref_radius, period))
+        self.m_phi = float(2.0 * ti.math.pi * ref_radius / period)
+        self.axis_floor = 0.25 * period
+
+    @ti.func
+    def _field(self, p_local: ti.math.vec3) -> ti.math.vec2:
+        fg = ti.Vector([0.0, 0.0])
+        if ti.static(self.w_planar > 0.0):
+            fg += self.w_planar * gyroid_planar_field(p_local, self.freq)
+        if ti.static(self.w_cyl > 0.0):
+            fg += self.w_cyl * gyroid_cylindrical_field(p_local, self.freq, self.n_theta, self.axis_floor)
+        if ti.static(self.w_sph > 0.0):
+            fg += self.w_sph * gyroid_spherical_field(p_local, self.freq, self.n_theta, self.m_phi, self.axis_floor)
+        return fg
