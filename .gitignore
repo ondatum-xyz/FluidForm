@@ -13,3 +13,6 @@ exports/
 *.egg-info/
 build/
 dist/
+
+# Rendered by Examples/Advanced/example_cpu_cooler.py --video (large; regenerate locally)
+Renders/cpu_cooler_evolution.mp4
