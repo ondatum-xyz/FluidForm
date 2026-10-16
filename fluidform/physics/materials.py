@@ -60,6 +60,17 @@ class MechanicalMaterial:
     density: float
     process: str = ""
     note: str = ""
+    # Optional datasheet values (None = not given). Units: MPa, %, W/(m K),
+    # 1e-6/K, mm. Nothing in the structural solver reads these.
+    ultimate_strength: float = None       # Rm, MPa
+    elongation_pct: float = None          # A, %
+    fatigue_strength: float = None        # MPa at ``fatigue_cycles``
+    fatigue_cycles: float = None
+    hardness_hbw: float = None
+    thermal_conductivity: float = None    # W/(m K), room temperature
+    cte_25_100c: float = None             # 1e-6/K
+    min_wall_mm: float = None             # thinnest wall the process makes
+    source: str = ""                      # datasheet and revision
 
     def __post_init__(self):
         if not self.youngs_modulus > 0.0:
@@ -115,8 +126,52 @@ SS316L = MechanicalMaterial(
     "316L", youngs_modulus=190000.0, poisson_ratio=0.30, yield_strength=470.0, density=7.99,
     process="LPBF", note="As built; annealing lowers yield towards wrought values (~250 MPa)")
 
+# EOS Aluminium AlSi10Mg on an EOS M 290, 30 um layers: one entry per condition and
+# build orientation of the EOS process data sheet (Z = vertical, XY = horizontal).
+# EOS gives no Young's modulus, so E is the typical 70 GPa of ALSI10MG above and
+# Poisson's ratio is carried over; density is EOS's lower bound (>= 2.67 g/cm3).
+# Yield is Rp0.2, per EN ISO 6892-1 on turned samples at room temperature.
+_EOS_SRC = ("EOS Aluminium AlSi10Mg process data sheet, EOS M 290 / 30 um "
+            "(status 16.10.2026, last changed 24.08.2026)")
+
+
+def _eos(name, yield_mpa, rm, a_pct, k, hbw, note, fatigue=None):
+    return MechanicalMaterial(
+        name, youngs_modulus=70000.0, poisson_ratio=0.33, yield_strength=yield_mpa,
+        density=2.67, process="LPBF", note=note, ultimate_strength=rm, elongation_pct=a_pct,
+        thermal_conductivity=k, cte_25_100c=20.0, hardness_hbw=hbw, min_wall_mm=0.4,
+        fatigue_strength=fatigue, fatigue_cycles=2.0e7 if fatigue else None, source=_EOS_SRC)
+
+
+EOS_ALSI10MG_AS_BUILT_Z = _eos(
+    "AlSi10Mg EOS as built Z", 233.0, 466.0, 6.3, 100.0, 114.0,
+    "As manufactured, vertical build. Fatigue: EOS's 110 MPa at 2e7 cycles (fully reversed, "
+    "turned samples, no heat treatment; orientation not stated).", fatigue=110.0)
+EOS_ALSI10MG_AS_BUILT_XY = _eos(
+    "AlSi10Mg EOS as built XY", 270.0, 461.0, 10.2, 110.0, 114.0,
+    "As manufactured, horizontal build. Fatigue as for the Z build (orientation not stated).",
+    fatigue=110.0)
+EOS_ALSI10MG_T6_Z = _eos(
+    "AlSi10Mg EOS T6 Z", 250.0, 310.0, 11.0, 165.0, 105.0,
+    "EOS T6 (530 C 30 min water quench; 165 C 6 h), vertical build.")
+EOS_ALSI10MG_T6_XY = _eos(
+    "AlSi10Mg EOS T6 XY", 260.0, 320.0, 11.0, 155.0, 105.0,
+    "EOS T6 (530 C 30 min water quench; 165 C 6 h), horizontal build.")
+EOS_ALSI10MG_STRESS_RELIEVED = _eos(
+    "AlSi10Mg EOS stress relieved", 200.0, 310.0, 9.0, 160.0, None,
+    "Stress relieved 90 min at 270 C; orientation not specified by EOS. Conductivity is "
+    "the lower of EOS's 160 (vertical) and 165 (horizontal) W/(m K).")
 LIBRARY: Dict[str, MechanicalMaterial] = {
     m.name.lower(): m for m in (PLA, PETG, PA12, ALSI10MG, TI6AL4V, SS316L)
+}
+
+
+#: Datasheet-sourced conditions. Kept apart from ``LIBRARY`` (the six generic
+#: orientation materials); ``get_material`` finds both.
+EOS_LIBRARY: Dict[str, MechanicalMaterial] = {
+    m.name.lower(): m for m in (
+        EOS_ALSI10MG_AS_BUILT_Z, EOS_ALSI10MG_AS_BUILT_XY, EOS_ALSI10MG_T6_Z,
+        EOS_ALSI10MG_T6_XY, EOS_ALSI10MG_STRESS_RELIEVED)
 }
 
 
@@ -129,7 +184,7 @@ def get_material(name: str) -> MechanicalMaterial:
     """Library material by name, case- and punctuation-insensitive
     ("ti6al4v", "Ti-6Al-4V" and "TI 6AL 4V" are the same)."""
     key = "".join(c for c in name.lower() if c.isalnum())
-    for k, m in LIBRARY.items():
+    for k, m in {**LIBRARY, **EOS_LIBRARY}.items():
         if "".join(c for c in k if c.isalnum()) == key:
             return m
-    raise KeyError(f"No material {name!r}; known: {', '.join(list_materials())}")
+    raise KeyError(f"No material {name!r}; known: {', '.join(list_materials() + [m.name for m in EOS_LIBRARY.values()])}")
