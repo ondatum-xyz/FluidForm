@@ -3364,7 +3364,12 @@ class Scene:
         # images are already linear and unbounded, so they are left untouched.
         ldr = raw_dtype is not None and np.issubdtype(np.dtype(raw_dtype), np.integer)
         if ldr:
-            img = img / float(np.iinfo(raw_dtype).max)
+            full_scale = np.iinfo(raw_dtype).max
+            # Pillow < 10.1 loads 16-bit greyscale PNGs as int32 ("I" mode),
+            # so the dtype overstates the range; real images are at most 16-bit.
+            if full_scale > 65535 and img.max() <= 65535:
+                full_scale = 65535
+            img = img / float(full_scale)
 
         # Ensure (H, W, 3)
         if img.ndim == 2:

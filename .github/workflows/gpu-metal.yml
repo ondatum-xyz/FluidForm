@@ -1,0 +1,57 @@
+name: GPU (Metal, self-hosted)
+
+# Runs on a self-hosted runner on the maintainer's Apple Silicon Mac: the
+# only place the real GPU backend gets tested (hosted runners have no GPU).
+# Setup: Docs/TESTING.md, "Self-hosted Metal runner".
+#
+# Self-hosted runners execute the workflow's code on that machine, so this
+# never runs for pull requests from forks; same-repo PRs opt in with the
+# "gpu" label.
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+  push:
+    branches: ["main"]
+  pull_request:
+    types: [labeled, synchronize]
+
+concurrency:
+  group: gpu-metal
+  cancel-in-progress: false
+
+jobs:
+  metal:
+    name: Metal suites and goldens
+    if: >
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.labels.*.name, 'gpu'))
+    runs-on: [self-hosted, macOS, ARM64, metal]
+    timeout-minutes: 240
+    env:
+      PYTHONUNBUFFERED: "1"
+      # Taichi is installed only in the 3.10 framework build on this Mac.
+      FF_PYTHON: /Library/Frameworks/Python.framework/Versions/3.10/bin/python3
+    steps:
+      - uses: actions/checkout@v4
+
+      # A throwaway venv: `pip install -e .` into the system interpreter would
+      # repoint the maintainer's own editable install at this runner checkout.
+      - name: Create venv
+        run: |
+          "$FF_PYTHON" -m venv "$RUNNER_TEMP/venv"
+          echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+      - run: pip install -q --upgrade pip && pip install -q -e . pytest
+
+      - name: Check Taichi gets Metal
+        run: |
+          python -c "import taichi as ti; ti.init(arch=ti.gpu); a = ti.lang.impl.current_cfg().arch; print(a); assert a == ti.metal, a"
+
+      - name: GPU, GPU-only and timing suites
+        run: python Tests/run_tests.py --tag gpu --tag needs_gpu --tag timing
+
+      - name: Golden images
+        if: success() || failure()
+        run: python -m pytest Tests/test_goldens.py -q

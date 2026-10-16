@@ -11,7 +11,8 @@ Written 2 October 2026, at version 0.1.0.
 `release/phase1-2`, except reserving the PyPI name (needs the owner's PyPI
 account). Decisions: Apache-2.0; public API is the top-level `fluidform`
 package (`fluidform.api` kept as an alias); modules renamed to lowercase with
-the CamelCase names kept as deprecated aliases. Next: Phase 3 (CI).
+the CamelCase names kept as deprecated aliases. Phase 3 (CI) in progress on
+`release/phase3-ci`.
 
 ---
 
