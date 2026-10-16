@@ -1,0 +1,107 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# Hosted runners have no GPU: everything runs on Taichi's CPU backend.
+# Rendering on Metal/CUDA/Vulkan is only tested locally (see README).
+env:
+  PYTHONUNBUFFERED: "1"
+  # Suites that can't run here, or are too slow per PR (the nightly runs these).
+  SKIP_TAGS: --exclude-tag slow --exclude-tag needs_gpu --exclude-tag macos --exclude-tag timing
+
+jobs:
+  package:
+    name: Build and check the package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install build twine
+      - run: python -m build
+      - run: twine check --strict dist/*
+      - name: sdist holds only the library, with lowercase module paths
+        run: |
+          tar tzf dist/*.tar.gz > sdist.txt
+          if grep -E '/(Renders|Examples|Tests|CaseStudies|Library|wiki)/' sdist.txt; then
+            echo "::error::sdist includes non-library folders"; exit 1
+          fi
+          if grep -E '^[^/]+/fluidform/([^/]*[A-Z][^/]*\.py|[A-Z][^/]*/)' sdist.txt; then
+            echo "::error::sdist has CamelCase module paths (stale egg-info?)"; exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  smoke:
+    name: Smoke (${{ matrix.os }}, py${{ matrix.python }})
+    needs: package
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        python: ["3.10", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: Tests/ci_smoke.py
+          sparse-checkout-cone-mode: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - name: Install the wheel
+        shell: bash
+        run: pip install dist/*.whl
+      - name: Import, build a lattice part, export an STL
+        shell: bash
+        run: |
+          cp Tests/ci_smoke.py "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP" && python ci_smoke.py
+
+  tests:
+    name: Tests (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+      - run: pip install -e . pytest
+      - name: Run suites
+        run: python Tests/run_tests.py $SKIP_TAGS
+
+  min-versions:
+    name: Tests at minimum dependency versions
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - name: Pin every dependency to its lower bound
+        run: |
+          python Tests/ci_min_constraints.py > min-constraints.txt
+          cat min-constraints.txt
+          pip install -c min-constraints.txt -e . pytest
+          pip list
+      - name: Run suites
+        run: python Tests/run_tests.py $SKIP_TAGS

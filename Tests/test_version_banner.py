@@ -2,8 +2,8 @@
 """
 test_version_banner.py — FluidForm declares its version on start-up.
 
-Every Scene prints ``[FluidForm] <version_banner()>`` to the console once
-per process (a windowed one under the ASCII start-up banner), and the
+Every Scene logs ``[FluidForm] <version_banner()>`` (INFO, ``fluidform``
+logger) once per process (a windowed one under the ASCII start-up banner), and the
 loading card draws ``v<version>`` beside the wordmark. This pins the
 banner's content, the console line, and that the card renders with the tag.
 
@@ -12,8 +12,8 @@ Usage
     python Tests/test_version_banner.py
 """
 
-import contextlib
 import io
+import logging
 import os
 import sys
 
@@ -58,11 +58,17 @@ def test_headless_scene_declares_version_once():
     print("\n[test_headless_scene_declares_version_once]")
     from fluidform.scene_renderer import Scene
     out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+    handler = logging.StreamHandler(out)
+    log = logging.getLogger("fluidform")
+    log.addHandler(handler)
+    log.setLevel(logging.INFO)
+    try:
         Scene(headless=True, res=(32, 32))
         Scene(headless=True, res=(32, 32))
+    finally:
+        log.removeHandler(handler)
     lines = [l for l in out.getvalue().splitlines() if l == f"[FluidForm] {version_banner()}"]
-    _assert(len(lines) == 1, "headless Scenes print the version line once per process",
+    _assert(len(lines) == 1, "headless Scenes log the version line once per process",
             f"printed {len(lines)} times")
 
 
