@@ -1,5 +1,5 @@
 """
-fluidform/EvolvingSection.py
+fluidform/evolving_section.py
 ============================
 Solids whose 2D cross-section evolves continuously along an axis: one
 round channel that buds into dozens, or a plain interface between two
@@ -134,7 +134,8 @@ import math
 import numpy as np
 import taichi as ti
 
-from .GeometryObject import GeometryObject
+from .geometry_object import GeometryObject
+from ._runtime import ensure_init
 
 
 # ---------------------------------------------------------------------------
@@ -283,6 +284,7 @@ class SplittingSection:
                  motif="circle", lobes=4, lobe_depth=0.15, s_start=0.1, s_end=0.85,
                  overlap=0.6, blend=0.5, gap=None, arity=2, ratio=None, symmetric=False,
                  pointed=None, web_close=0.75):
+        ensure_init()
         K = int(levels)
         if K < 1:
             raise ValueError("levels must be at least 1")
@@ -563,6 +565,7 @@ class MazeSection:
 
     def __init__(self, radius=24.0, cell=3.6, channel_width=1.4, hub_diameter=8.0, branchiness=0.6,
                  straightness=0.0, grain=0.0, seed=1, s_start=0.05, s_end=0.45, symmetric=True):
+        ensure_init()
         if not 0.0 < channel_width < cell:
             raise ValueError("need 0 < channel_width < cell")
         if not 0.0 <= s_start < s_end <= 1.0:
@@ -770,6 +773,7 @@ class DiscSplittingSection:
 
     def __init__(self, levels=6, radius=26.0, start_diameter=8.0, murray_exponent=3.0, s_start=0.08,
                  s_end=0.85, overlap=0.6, gap=None, pointed=True, web_close=0.75):
+        ensure_init()
         K = int(levels)
         if not 1 <= K <= 8:
             raise ValueError("levels must be between 1 and 8")
@@ -961,6 +965,7 @@ class TransitionSection:
     safety = 0.9
 
     def __init__(self, disc, target, morph_start=None, morph_end=0.9, corner=6.0, gap=None, full_start=True):
+        ensure_init()
         try:
             from scipy.optimize import linear_sum_assignment
         except ImportError as e:
@@ -1244,6 +1249,7 @@ class FingeringSection:
     def __init__(self, radius=24.0, levels=3, branching=4, swirl=1.0, decay=0.5, scale=0.4,
                  s_start=0.05, s_end=0.45, symmetric=True, interface_angle=0.0,
                  bake_levels=(-0.35, 0.35), bake_res=256, bake_stations=81):
+        ensure_init()
         if levels < 1 or branching < 1:
             raise ValueError("levels and branching must be at least 1")
         if not 0.0 < scale <= 0.45:

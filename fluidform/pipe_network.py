@@ -1,5 +1,5 @@
 """
-fluidform/PipeNetwork.py
+fluidform/pipe_network.py
 ========================
 Python-side utility to auto-connect ``Pipe`` primitives at joints.
 
@@ -23,7 +23,7 @@ Usage
     import taichi as ti
     ti.init(arch=ti.cpu)
 
-    from fluidform.PipeNetwork import PipeNetworkBuilder
+    from fluidform.pipe_network import PipeNetworkBuilder
 
     net = PipeNetworkBuilder(outer_radius=0.1, wall_thickness=0.02)
     n0 = net.add_node([0.0, 0.0, 0.0])
@@ -38,10 +38,10 @@ Usage
 
 Geometry notes
 --------------
-* Each edge → one :class:`~fluidform.Primitives.Pipe` segment, oriented
+* Each edge → one :class:`~fluidform.primitives.Pipe` segment, oriented
   along the edge direction, centred at the edge midpoint.
 * Each node connected to **two or more** edges → one
-  :class:`~fluidform.Primitives.Sphere` joint whose radius equals
+  :class:`~fluidform.primitives.Sphere` joint whose radius equals
   ``outer_radius``, masking the open pipe ends cleanly.
 * The ``Pipe`` primitive uses a *mean radius* (distance from the local
   Y-axis to the centre of the tube wall).  Given ``outer_radius`` *R* and
@@ -83,7 +83,7 @@ import numpy as np
 
 class PipeNetworkBuilder:
     """
-    Build a network of connected :class:`~fluidform.Primitives.Pipe`
+    Build a network of connected :class:`~fluidform.primitives.Pipe`
     primitives.
 
     Parameters
@@ -215,7 +215,7 @@ class PipeNetworkBuilder:
         """
         # Lazy import so the module is importable before ti.init.
         import taichi as ti
-        from .Primitives import Pipe, Sphere
+        from .primitives import Pipe, Sphere
 
         segment_specs, joint_specs = self._compute_specs()
 

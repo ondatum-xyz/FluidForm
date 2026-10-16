@@ -39,9 +39,9 @@ import time
 
 import taichi as ti
 
-from fluidform.Primitives import Box, Cylinder
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Box, Cylinder
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.assets.library import MaterialsLibrary
 
 FILLET = 1.5      # mm, every edge and joint
 WALL = 1.2        # mm, shell thickness

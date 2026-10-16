@@ -1,6 +1,7 @@
 import taichi as ti
 
-from .GeometryObject import GeometryObject, Material
+from .geometry_object import GeometryObject, Material
+from ._runtime import ensure_init
 
 @ti.data_oriented
 class References(GeometryObject):
@@ -18,6 +19,7 @@ class References(GeometryObject):
     direct_sdf = True
 
     def __init__(self, **kwargs):
+        ensure_init()
         super().__init__(**kwargs)
         self.bakeable = False  # visual guides, not baked geometry
 
@@ -288,6 +290,7 @@ class RefImage(References):
     def __init__(self, path, center=ti.Vector([0.0, 0.0, 0.0]), width=40.0, height=None,
                  normal=ti.Vector([0.0, 0.0, 1.0]), up=ti.Vector([0.0, 1.0, 0.0]),
                  thickness=0.05, opacity=1.0, **kwargs):
+        ensure_init()
         super().__init__(**kwargs)
         import numpy as np
 

@@ -42,9 +42,9 @@ sys.path.insert(0, str(REPO_ROOT))
 import taichi as ti
 ti.init(arch=ti.gpu, offline_cache=True, kernel_profiler=True)
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere
+from fluidform.infills import Gyroid
+from fluidform.scene_renderer import Scene
 
 CAM_POS = ti.Vector([0.0, 0.0, -40.0])
 CAM_TARGET = ti.Vector([0.0, 0.0, 0.0])

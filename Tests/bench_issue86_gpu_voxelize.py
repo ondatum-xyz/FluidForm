@@ -51,7 +51,7 @@ ti.init(arch=ti.gpu, offline_cache=True)
 import trimesh  # noqa: E402
 import scipy.ndimage  # noqa: E402
 
-from fluidform.MeshObject import MeshObject, _BAND_VOXELS  # noqa: E402
+from fluidform.mesh_object import MeshObject, _BAND_VOXELS  # noqa: E402
 
 _MODELS = _REPO_ROOT / "Examples" / "Models"
 MESHES = {

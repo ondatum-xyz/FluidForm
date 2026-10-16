@@ -1,11 +1,15 @@
+import logging
 import math
 from typing import Any, Dict, Optional, Tuple, TYPE_CHECKING
 import taichi as ti
+from ._runtime import ensure_init
+
+log = logging.getLogger("fluidform")
 
 if TYPE_CHECKING:
     # Only used by type checkers (mypy, pyright) — never evaluated at runtime,
     # so no conflict with Taichi's eager annotation inspection on @ti.func.
-    from fluidform.GeometryObject import GeometryObject as _GeometryObjectHint
+    from fluidform.geometry_object import GeometryObject as _GeometryObjectHint
 
 Material = ti.types.struct(
     color=ti.types.vector(3, ti.f32),
@@ -35,7 +39,7 @@ class GeometryObject:
     # (or `bounds_min`/`bounds_max`) must be set for a correct BVH AABB.
     direct_sdf = False
 
-    # Mechanical properties for structural analysis (fluidform.Physics,
+    # Mechanical properties for structural analysis (fluidform.physics,
     # issue #114): a MechanicalMaterial, or None when unset. Python-side
     # only, like `name`/`info` — never uploaded to obj_buffer or read by a
     # render kernel.
@@ -55,6 +59,7 @@ class GeometryObject:
         info: Optional[Dict[str, Any]] = None,
     ) -> None:
 
+        ensure_init()
         self.position = ti.Vector([0.0, 0.0, 0.0])
         self.orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
 
@@ -885,7 +890,7 @@ class GeometryObject:
         which a surface with no volume can't provide.
         """
         if self.material.alpha < 1.0:
-            print(f"[FluidForm] as_surface(): forcing alpha 1.0 -> was "
+            log.info(f"[FluidForm] as_surface(): forcing alpha 1.0 -> was "
                   f"{self.material.alpha:.2f} — a zero-thickness surface has "
                   f"no 'inside' for glass/refraction shading to use.")
             self.material.alpha = 1.0

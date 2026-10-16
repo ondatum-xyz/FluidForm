@@ -1,9 +1,9 @@
 import taichi as ti
 
-from fluidform.Infills import Gyroid
-from fluidform.Primitives import Box, Cylinder, Sphere
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.infills import Gyroid
+from fluidform.primitives import Box, Cylinder, Sphere
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.assets.library import MaterialsLibrary
 
 def main():
     # Initialize Materials

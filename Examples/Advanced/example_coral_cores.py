@@ -1,6 +1,6 @@
 """Coral heat-exchanger cores: cross-sections that evolve along the axis.
 
-Two cores built from `fluidform.EvolvingSection`, a solid whose 2D
+Two cores built from `fluidform.evolving_section`, a solid whose 2D
 cross-section changes continuously along its length, side by side. Two of
 the scene's slice planes section them: one lengthwise (z = 0), one across
 the axis. Drag the second (Slicing tab, slice 1) up and down the cores to
@@ -70,10 +70,10 @@ import math
 import numpy as np
 import taichi as ti
 
-from fluidform.EvolvingSection import (ChainSection, DiscSplittingSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
+from fluidform.evolving_section import (ChainSection, DiscSplittingSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
                                        SplittingSection)
-from fluidform.GeometryObject import Material
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.geometry_object import Material
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 # ── Materials (as the other heat-exchanger examples) ─────────────────────────
 HOT = dict(color=(0.85, 0.08, 0.08), ior=1.33)

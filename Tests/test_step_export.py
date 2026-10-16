@@ -30,7 +30,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 # StepWriter has no Taichi dependency — can be imported directly
-from fluidform.StepWriter import write_scene_step, SUPPORTED_PRIMITIVES
+from fluidform.step_writer import write_scene_step, SUPPORTED_PRIMITIVES
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

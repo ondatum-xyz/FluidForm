@@ -22,9 +22,9 @@ Run:
 
 import taichi as ti
 
-from fluidform.Primitives import Box, Cylinder
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Box, Cylinder
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.assets.library import MaterialsLibrary
 
 MIN_FEATURE = 0.8        # mm: the smallest wall or gap the printer can make
 

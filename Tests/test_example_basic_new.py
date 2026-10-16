@@ -90,7 +90,7 @@ def test_grid_edits():
 
 def test_printability():
     s = P.build_scene(headless=True, res=(64, 36))
-    from fluidform.Printability import PrintabilityAnalyser
+    from fluidform.printability import PrintabilityAnalyser
     rep = PrintabilityAnalyser(s).analyse()
     _assert(rep.n_overhang_voxels > 0, "P1 upright: overhangs found", f"{rep.n_overhang_voxels}")
     _assert(0.01 < rep.overhang_fraction < 0.15, "P1 overhangs are a small part of the surface",
@@ -109,7 +109,7 @@ def test_export():
     text = open(step).read()
     _assert(text.startswith("ISO-10303-21") and text.count("MANIFOLD_SOLID_BREP") == 3,
             "E1 STEP: three exact solids", f"{text.count('MANIFOLD_SOLID_BREP')} solids")
-    from fluidform.SceneIO import load_scene
+    from fluidform.scene_io import load_scene
     r = load_scene(js, headless=True)
     _assert([o.__class__.__name__ for o in r.objects] == ["Cylinder", "Cylinder", "Sphere"],
             "E1 JSON reloads the same three objects")

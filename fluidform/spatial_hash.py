@@ -1,4 +1,5 @@
 import taichi as ti
+from ._runtime import ensure_init
 
 @ti.data_oriented
 class SpatialHash:
@@ -7,6 +8,7 @@ class SpatialHash:
     Optimized for frequent rebuilding (dynamic particles).
     """
     def __init__(self, max_points, grid_res, grid_spacing):
+        ensure_init()
         self.max_points = max_points
         self.grid_res = ti.Vector(grid_res)
         self.grid_spacing = grid_spacing

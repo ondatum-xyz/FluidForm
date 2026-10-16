@@ -51,8 +51,8 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Sphere
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.primitives import Sphere
+from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.controls import (build_tab, field_tab, lighting_tab, material_tab, object_tab,
                                 reference_tab, render_tab, slicing_tab)
 

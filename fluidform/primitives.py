@@ -1,9 +1,10 @@
 import taichi as ti
 import math
 import numpy as np
-from .GeometryObject import GeometryObject
+from .geometry_object import GeometryObject
 from dataclasses import dataclass
 from typing import Optional
+from ._runtime import ensure_init
 
 @ti.data_oriented
 class Primitives(GeometryObject):
@@ -276,6 +277,7 @@ class Pyramid(Primitives):
 @ti.data_oriented
 class Polyhedron(Primitives):
     def __init__(self, points, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), grid_res=32, **kwargs):
+        ensure_init()
         super().__init__(**kwargs)
         self.center = center
         self.orientation = orientation
@@ -571,6 +573,7 @@ def _cross3(a, b):
 @ti.data_oriented
 class Spline(Primitives):
     def __init__(self, points, radius=0.1, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=False, tolerance=0.01, **kwargs):
+        ensure_init()
         super().__init__(**kwargs)
         
         # Construction maths is NumPy float64 (issue #178). It used to be
@@ -1135,6 +1138,7 @@ class Sweep(Spline):
 class LineSegments(Primitives):
     def __init__(self, vertices, indices, thickness=0.02, grid_res=128, **kwargs):
         # Default to unlit/flat shading for minimal overhead
+        ensure_init()
         if 'diffusivity' not in kwargs: kwargs['diffusivity'] = 0.0
         if 'emissivity' not in kwargs: kwargs['emissivity'] = 1.0
         if 'roughness' not in kwargs: kwargs['roughness'] = 1.0
@@ -1386,6 +1390,7 @@ class RevolutionSolid(Primitives):
                  grid_res: int = 64,
                  orientation=None,
                  **kwargs):
+        ensure_init()
         super().__init__(**kwargs)
 
         if center is None:

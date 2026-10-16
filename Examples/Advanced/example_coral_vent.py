@@ -66,10 +66,10 @@ import taichi as ti
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import example_coral_cores as cc  # noqa: E402
 
-from fluidform.EvolvingSection import (DiscSplittingSection, EvolvingSection, SectionStrip,  # noqa: E402
+from fluidform.evolving_section import (DiscSplittingSection, EvolvingSection, SectionStrip,  # noqa: E402
                                        SplittingSection, TransitionSection)
-from fluidform.GeometryObject import GeometryObject  # noqa: E402
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene  # noqa: E402
+from fluidform.geometry_object import GeometryObject  # noqa: E402
+from fluidform.scene_renderer import BuildVolume, Camera, Scene  # noqa: E402
 
 LENGTH = 170.0
 BUD = (0.17, 0.68)      # where the budding starts and ends along the axis (the manifold sits in the straight trunk below 0.17)

@@ -1,6 +1,6 @@
 """Frozen pre-#178 Spline construction (Python-scope ti.Vector maths).
 
-Verbatim copy of ``fluidform.Primitives.Spline`` before issue #178 ported its
+Verbatim copy of ``fluidform.primitives.Spline`` before issue #178 ported its
 construction to NumPy. Kept only as the reference that
 Tests/test_issue178_spline_numpy.py compares the new implementation against.
 Do not "fix" or modernise it -- its value is that it doesn't change.
@@ -9,7 +9,7 @@ import math
 
 import taichi as ti
 
-from fluidform.Primitives import Primitives
+from fluidform.primitives import Primitives
 
 
 @ti.data_oriented

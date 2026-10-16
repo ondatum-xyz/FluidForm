@@ -1,9 +1,9 @@
 # Fluid Simulation
 
-`fluidform/FluidSystem.py` — a real-time, SPH-style particle fluid that renders via metaball smooth-union of nearby particles, and can collide against any SDF in the scene.
+`fluidform/fluid_system.py` — a real-time, SPH-style particle fluid that renders via metaball smooth-union of nearby particles, and can collide against any SDF in the scene.
 
 ```python
-from fluidform.FluidSystem import FluidSystem
+from fluidform.fluid_system import FluidSystem
 
 fluid = FluidSystem(max_particles=100000, domain_size=(64, 64, 64), radius=0.15)
 ```

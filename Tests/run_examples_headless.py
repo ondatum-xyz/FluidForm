@@ -23,7 +23,7 @@ FRAMES = 3
 _CHILD = r"""
 import os, runpy, sys
 sys.path.insert(0, os.getcwd())
-import fluidform.SceneRenderer as SR
+import fluidform.scene_renderer as SR
 
 FRAMES = int(os.environ["FF_SMOKE_FRAMES"])
 

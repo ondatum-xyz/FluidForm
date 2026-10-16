@@ -34,11 +34,11 @@ import os
 
 import taichi as ti
 
-from fluidform.Primitives import Cylinder, Sphere
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.MarchingCubes import MarchingCubes
-from fluidform.SceneIO import save_scene, load_scene
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Cylinder, Sphere
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.marching_cubes import MarchingCubes
+from fluidform.scene_io import save_scene, load_scene
+from fluidform.assets.library import MaterialsLibrary
 
 OUT = "exports"
 STL_RES = 160      # samples along the part's longest side: finer = bigger file

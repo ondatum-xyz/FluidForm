@@ -62,10 +62,10 @@ import os
 import numpy as np
 import taichi as ti
 
-from fluidform.GeometryObject import GeometryObject
-from fluidform.MarchingCubes import MarchingCubes
-from fluidform.MeshObject import MeshObject
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.geometry_object import GeometryObject
+from fluidform.marching_cubes import MarchingCubes
+from fluidform.mesh_object import MeshObject
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 STL_PATH = "Examples/Models/Stanford_Bunny_sample.stl"
 

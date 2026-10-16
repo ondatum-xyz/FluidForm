@@ -89,14 +89,14 @@ def sphere_paths(tmp_path_factory):
 @pytest.fixture(scope="module")
 def gpu(sphere_paths):
     """The production path: Taichi scatter + pseudonormal signs."""
-    from fluidform.MeshObject import MeshObject
+    from fluidform.mesh_object import MeshObject
     return MeshObject(sphere_paths["stl"], grid_res=_RES)
 
 
 @pytest.fixture(scope="module")
 def dense(sphere_paths, monkeypatch_module):
     """Same mesh, forced down the no-scipy dense path."""
-    from fluidform.MeshObject import MeshObject
+    from fluidform.mesh_object import MeshObject
     import builtins
     real_import = builtins.__import__
 
@@ -265,7 +265,7 @@ def test_3mf_import_matches_stl_import(sphere_paths):
     loads it as a `Scene`, which `MeshObject.__init__` concatenates — so
     both formats share one voxelisation path and shared all of its bugs.
     """
-    from fluidform.MeshObject import MeshObject
+    from fluidform.mesh_object import MeshObject
 
     obj_3mf = MeshObject(sphere_paths["3mf"], grid_res=_RES)
     obj_stl = MeshObject(sphere_paths["stl"], grid_res=_RES)

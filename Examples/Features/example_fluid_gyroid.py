@@ -52,11 +52,11 @@ import time
 
 import taichi as ti
 
-from fluidform.FluidSystem import FluidSystem
-from fluidform.Infills import Gyroid
-from fluidform.Primitives import Cone, Cylinder, Pipe, Torus
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.fluid_system import FluidSystem
+from fluidform.infills import Gyroid
+from fluidform.primitives import Cone, Cylinder, Pipe, Torus
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.assets.library import MaterialsLibrary
 
 
 # ═══════════════════════════════════════════════════════════════════════════

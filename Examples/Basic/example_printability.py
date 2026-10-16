@@ -33,10 +33,10 @@ import math
 
 import taichi as ti
 
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.Printability import PrintabilityAnalyser
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Box
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.printability import PrintabilityAnalyser
+from fluidform.assets.library import MaterialsLibrary
 
 SELF_SUPPORTING_DEG = 45.0       # from vertical, as BuildVolume takes it
 ARMS = [                         # (degrees above horizontal, direction it leaves in)

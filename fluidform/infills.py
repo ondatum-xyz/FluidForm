@@ -1,5 +1,5 @@
 import taichi as ti
-from .GeometryObject import GeometryObject
+from .geometry_object import GeometryObject
 
 @ti.data_oriented
 class Lattice(GeometryObject):

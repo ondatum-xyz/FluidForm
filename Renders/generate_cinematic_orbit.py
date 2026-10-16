@@ -6,7 +6,7 @@ Trace path tracer accumulates each frame to a clean, low-noise image. The
 sky/floor/bounding-box backdrop and skylight fill are switched off so the
 glass boxes sit on a pure black void, lit only by the scene's own lights —
 including the default warm point light below the scene (see
-Scene._setup_default_lights in fluidform/SceneRenderer.py) — for an
+Scene._setup_default_lights in fluidform/scene_renderer.py) — for an
 under-lit, glass-glowing-in-the-dark look.
 
 No window is opened — `Scene(headless=True)` never creates a `ti.ui.Window`,
@@ -30,10 +30,10 @@ ti.init(arch=ti.gpu, offline_cache=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from fluidform.Primitives import Box
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene, Camera, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Box
+from fluidform.infills import Gyroid
+from fluidform.scene_renderer import Scene, Camera, BuildVolume
+from fluidform.assets.library import MaterialsLibrary
 
 OUTPUT_DIR = Path(__file__).parent
 

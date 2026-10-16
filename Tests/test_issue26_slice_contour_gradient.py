@@ -54,8 +54,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -143,7 +143,7 @@ def test_near_zero_gradient_is_clamped():
 
 # ── Source-level check: deployed kernel matches the tested formula ──────────
 
-_SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "SceneRenderer.py"
+_SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "scene_renderer.py"
 _SR_SRC = _SR_PATH.read_text(encoding="utf-8")
 
 

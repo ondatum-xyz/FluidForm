@@ -35,8 +35,8 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Sphere
-from fluidform.SceneRenderer import (OVERHANG_NEAR, OVERHANG_OK, OVERHANG_OVER, BuildVolume, Scene,
+from fluidform.primitives import Sphere
+from fluidform.scene_renderer import (OVERHANG_NEAR, OVERHANG_OK, OVERHANG_OVER, BuildVolume, Scene,
                                      overhang_ramp)
 from fluidform.controls import build_tab
 from fluidform.controls import style as S

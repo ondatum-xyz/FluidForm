@@ -138,11 +138,11 @@ from pathlib import Path
 import numpy as np
 import taichi as ti
 
-from fluidform.Assets.Library import MaterialsLibrary
-from fluidform.GeometryObject import GeometryObject
-from fluidform.Infills import (even_periods, gyroid_cylindrical_field, gyroid_planar_field,
+from fluidform.assets.library import MaterialsLibrary
+from fluidform.geometry_object import GeometryObject
+from fluidform.infills import (even_periods, gyroid_cylindrical_field, gyroid_planar_field,
                                gyroid_spherical_field)
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 # numpy on Apple's Accelerate BLAS raises stale floating-point flags as
 # spurious 'encountered in matmul' warnings on finite inputs.
@@ -204,7 +204,7 @@ MIN_WALL = 0.5                  # thinnest printable wall (mm)
 # Gyroid type blend weights (planar, cylindrical, spherical) - sum to 1
 START_W = np.array([1.0, 0.0, 0.0])  # start with pure planar
 
-# Curvilinear gyroids (see fluidform.Infills): whole numbers of periods round
+# Curvilinear gyroids (see fluidform.infills): whole numbers of periods round
 # the fan axis. The fine lattice uses N, the coarse one N/2, so N is even and
 # g can blend the two. Cells are about L across at the reference radius, and
 # narrower inside it, wider outside.

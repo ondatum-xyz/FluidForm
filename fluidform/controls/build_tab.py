@@ -112,7 +112,7 @@ def _overhang_scale(gui, deg, state):
     re-sampled only when the limit changes."""
     cached = state.get("_overhang_ramp")
     if cached is None or not f32_eq(cached[0], deg):
-        from ..SceneRenderer import OVERHANG_NEAR, OVERHANG_OK, OVERHANG_OVER, overhang_ramp
+        from ..scene_renderer import OVERHANG_NEAR, OVERHANG_OK, OVERHANG_OVER, overhang_ramp
         ramp = overhang_ramp(_RAMP_SAMPLES, math.radians(deg))
         fallback = [("Faces up or sideways", OVERHANG_OK),
                     ("Faces down but prints, yellower near the limit", OVERHANG_NEAR),
@@ -138,7 +138,7 @@ def _analyse(r):
     """Run PrintabilityAnalyser over the printed objects and keep its report
     on the scene. The analyser (its grids are Taichi fields) is made once
     per build volume and reused."""
-    from ..Printability import PrintabilityAnalyser
+    from ..printability import PrintabilityAnalyser
     analyser = getattr(r, "_printability_analyser", None)
     if analyser is None or analyser._bv is not r.build_volume:
         analyser = r._printability_analyser = PrintabilityAnalyser(r)
@@ -234,7 +234,7 @@ def _export(gui, r, state):
         state["export_msg"] = _run(lambda: _stl_per_material(r, base, resolution))
 
     printed = [o for o in r.objects if getattr(o, "printed", True) and getattr(o, "enabled", True)]
-    from ..StepWriter import step_unsupported_reason
+    from ..step_writer import step_unsupported_reason
     if getattr(r, "has_grid_edits", False):
         hint(gui, "STEP can't hold this part's grid edits (shell, offset...); export STL instead")
     elif printed and all(step_unsupported_reason(o) is None for o in printed):
@@ -244,7 +244,7 @@ def _export(gui, r, state):
         hint(gui, "STEP needs a part made only of plain Box, Sphere and Cylinder primitives;"
                   " export STL instead")
 
-    from ..SceneIO import can_save
+    from ..scene_io import can_save
     savable = sum(1 for o in r.objects if can_save(o))
     if savable:
         if gui.button("Save Scene"):
@@ -287,7 +287,7 @@ def _run(action):
 
 
 def _stl(r, path, resolution):
-    from ..MarchingCubes import MarchingCubes
+    from ..marching_cubes import MarchingCubes
     mesh = MarchingCubes.export_sdf_to_stl(r, path, resolution=resolution, printed_only=True)
     if mesh is None:
         return False, "Nothing to export: no printed surface in the scene"
@@ -295,7 +295,7 @@ def _stl(r, path, resolution):
 
 
 def _stl_per_material(r, base, resolution):
-    from ..MarchingCubes import MarchingCubes
+    from ..marching_cubes import MarchingCubes
     written = MarchingCubes.export_multi_material_stl(r, base, resolution=resolution, printed_only=True)
     if not written:
         return False, "Nothing to export: no printed surface in the scene"
@@ -309,6 +309,6 @@ def _step(r, path):
 
 
 def _save(r, path, savable):
-    from ..SceneIO import save_scene
+    from ..scene_io import save_scene
     save_scene(r, path)
     return True, _saved(path, f", {savable} of {len(r.objects)} objects,")

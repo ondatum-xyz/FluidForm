@@ -28,8 +28,8 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Box, Sphere, Cylinder
-from fluidform.SceneRenderer import Scene, Camera
+from fluidform.primitives import Box, Sphere, Cylinder
+from fluidform.scene_renderer import Scene, Camera
 
 # ---------------------------------------------------------------------------
 # Helpers

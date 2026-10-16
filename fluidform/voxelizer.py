@@ -6,7 +6,7 @@ colours, then provides numpy export and an interactive 3-D visualisation.
 
 Usage
 -----
-    from fluidform.Voxelizer import SceneVoxelizer
+    from fluidform.voxelizer import SceneVoxelizer
 
     vox = SceneVoxelizer(scene, resolution=128)
     result = vox.voxelize()                           # GPU voxelisation
@@ -15,8 +15,13 @@ Usage
     vox.to_slice_png("slices/", axis='z')             # layer-by-layer PNGs
 """
 
+import logging
+
 import taichi as ti
 import numpy as np
+from ._runtime import ensure_init
+
+log = logging.getLogger("fluidform")
 
 
 class SceneVoxelizer:
@@ -24,7 +29,7 @@ class SceneVoxelizer:
 
     Parameters
     ----------
-    scene : fluidform.SceneRenderer.Scene
+    scene : fluidform.scene_renderer.Scene
         An initialised Scene with objects already added and BVH built.
     resolution : int
         Number of voxels along each axis (default 128).
@@ -33,6 +38,7 @@ class SceneVoxelizer:
     """
 
     def __init__(self, scene, resolution: int = 128, padding: float = 0.05):
+        ensure_init()
         self.scene = scene
         self.resolution = resolution
         self.padding = padding
@@ -100,7 +106,7 @@ class SceneVoxelizer:
         # come from the edited grid instead.
         from_grid = scene.has_grid_edits
         if from_grid:
-            print(f"[Voxelizer] Voxelising the edited SDF grid "
+            log.info(f"[Voxelizer] Voxelising the edited SDF grid "
                   f"({', '.join(dict.fromkeys(scene._grid_edits))})")
         else:
             scene.sync_objects_to_gpu()
@@ -122,7 +128,7 @@ class SceneVoxelizer:
         self._colors_g = ti.field(ti.f32, shape=(N, N, N))
         self._colors_b = ti.field(ti.f32, shape=(N, N, N))
 
-        print(f"[Voxelizer] Voxelising scene at {N}³ ({N**3:,} voxels) …")
+        log.info(f"[Voxelizer] Voxelising scene at {N}³ ({N**3:,} voxels) …")
         import time
         t0 = time.time()
 
@@ -135,7 +141,7 @@ class SceneVoxelizer:
         ti.sync()
 
         elapsed = time.time() - t0
-        print(f"[Voxelizer] Done in {elapsed:.2f}s")
+        log.info(f"[Voxelizer] Done in {elapsed:.2f}s")
 
         # Copy to numpy
         self.solid   = self._solid.to_numpy().astype(bool)
@@ -147,7 +153,7 @@ class SceneVoxelizer:
 
         n_solid = int(self.solid.sum())
         pct = 100.0 * n_solid / self.solid.size
-        print(f"[Voxelizer] {n_solid:,} solid voxels ({pct:.1f}%)")
+        log.info(f"[Voxelizer] {n_solid:,} solid voxels ({pct:.1f}%)")
 
         return {
             "solid":      self.solid,
@@ -245,7 +251,7 @@ class SceneVoxelizer:
             pil_img.save(path)
             written.append(path)
 
-        print(f"[Voxelizer] Wrote {len(written)} slice PNGs to '{output_dir}/'")
+        log.info(f"[Voxelizer] Wrote {len(written)} slice PNGs to '{output_dir}/'")
         return written
 
     def to_csv(self, path: str):
@@ -258,7 +264,7 @@ class SceneVoxelizer:
         data = np.hstack([centres, cols])
         np.savetxt(path, data, delimiter=",",
                    header="x,y,z,r,g,b", comments="", fmt="%.6f")
-        print(f"[Voxelizer] Wrote {len(idxs):,} voxels to {path}")
+        log.info(f"[Voxelizer] Wrote {len(idxs):,} voxels to {path}")
 
     # ------------------------------------------------------------------
     # Visualisation
@@ -278,7 +284,7 @@ class SceneVoxelizer:
         """Render solid voxels as a rotating 3-D point cloud in a Taichi window."""
         idxs = np.argwhere(self.solid).astype(np.float32)  # (M, 3)
         if len(idxs) == 0:
-            print("[Voxelizer] No solid voxels to display.")
+            log.warning("[Voxelizer] No solid voxels to display.")
             return
 
         cols = self.colors[self.solid].astype(np.float32)  # (M, 3)
@@ -332,4 +338,4 @@ class SceneVoxelizer:
             window.show()
 
         # Clean up window (Taichi handles this on garbage collection)
-        print("[Voxelizer] Viewer closed.")
+        log.info("[Voxelizer] Viewer closed.")

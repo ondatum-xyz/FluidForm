@@ -1,8 +1,12 @@
+import logging
 import math
 import taichi as ti
 import numpy as np
 import trimesh
-from .GeometryObject import GeometryObject
+from .geometry_object import GeometryObject
+from ._runtime import ensure_init
+
+log = logging.getLogger("fluidform")
 
 # Sentinel for "no triangle reached this voxel". Compared as raw f32 bits
 # (see _scatter_udf), so it must stay a positive float.
@@ -110,6 +114,7 @@ def _closest_point_on_triangle(p, a, b, c):
 @ti.data_oriented
 class MeshObject(GeometryObject):
     def __init__(self, mesh_path, grid_res=64, up_axis='y', place_on_floor=False, **kwargs):
+        ensure_init()
         material = kwargs.pop('material', None)
         super().__init__(**kwargs)
         # MeshObject owns its own voxel grid and bypasses evaluate_primitive
@@ -183,7 +188,7 @@ class MeshObject(GeometryObject):
         Format is inferred from the file extension.
         """
         self.mesh.export(file_path)
-        print(f"[FluidForm] Mesh exported to {file_path}")
+        log.info(f"[FluidForm] Mesh exported to {file_path}")
 
     def voxelize_mesh(self):
         # GPU scatter is the primary path; it needs scipy only for the
@@ -194,7 +199,7 @@ class MeshObject(GeometryObject):
         try:
             import scipy.ndimage  # noqa: F401
         except ImportError:
-            print("[FluidForm] Scipy not found. Falling back to dense "
+            log.warning("[FluidForm] Scipy not found. Falling back to dense "
                   "CPU voxelization (much slower).")
             self._voxelize_dense()
             return
@@ -345,7 +350,7 @@ class MeshObject(GeometryObject):
         self.tri_ne.from_numpy(ne)
         self.tri_nv.from_numpy(nv)
 
-        print(f"Voxelizing on GPU ({n_faces:,} triangles -> "
+        log.info(f"Voxelizing on GPU ({n_faces:,} triangles -> "
               f"{self.res}^3 grid, band radius {radius:.3f})...")
 
         o = ti.math.vec3(*origin.astype(np.float32))
@@ -459,7 +464,7 @@ class MeshObject(GeometryObject):
         grid_x, grid_y, grid_z = np.meshgrid(x, y, z, indexing='ij')
         points = np.stack([grid_x.flatten(), grid_y.flatten(), grid_z.flatten()], axis=1)
         
-        print(f"Voxelizing Dense Mesh ({len(points)} points)...")
+        log.info(f"Voxelizing Dense Mesh ({len(points)} points)...")
         sdf = self._compute_sdf_batch(points)
         
         # Reshape and upload to GPU
@@ -481,19 +486,19 @@ class MeshObject(GeometryObject):
             total_points = len(points)
             for i in range(0, total_points, batch_size):
                 if i % (batch_size * 20) == 0:
-                    print(f"  Progress: {i / total_points * 100:.1f}%", end='\r')
+                    log.info(f"  Progress: {i / total_points * 100:.1f}%")
                 batch = points[i : i + batch_size]
                 d = trimesh.proximity.signed_distance(self.mesh, batch)
                 sdf_parts.append(d)
             sdf = np.concatenate(sdf_parts)
-            print("  Progress: 100.0%")
+            log.info("  Progress: 100.0%")
             return -sdf
         except Exception as e:
             if "rtree" in str(e) or isinstance(e, ImportError):
-                print("\n[FluidForm Error] Missing Dependency: 'rtree'")
-                print("The mesh voxelization process requires the 'rtree' library.")
-                print("Please install it using: pip install rtree")
-                print("Note: You may also need 'libspatialindex' (brew install spatialindex or apt-get install libspatialindex-dev)\n")
+                log.warning("\n[FluidForm Error] Missing Dependency: 'rtree'")
+                log.info("The mesh voxelization process requires the 'rtree' library.")
+                log.warning("Please install it using: pip install rtree")
+                log.warning("Note: You may also need 'libspatialindex' (brew install spatialindex or apt-get install libspatialindex-dev)\n")
             raise e
 
     @ti.func

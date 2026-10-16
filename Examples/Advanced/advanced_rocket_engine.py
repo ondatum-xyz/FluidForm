@@ -57,10 +57,10 @@ import time
 
 import taichi as ti
 
-from fluidform.GeometryObject import GeometryObject, Material
-from fluidform.Primitives import Box, Thread, Torus
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.geometry_object import GeometryObject, Material
+from fluidform.primitives import Box, Thread, Torus
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.assets.library import MaterialsLibrary
 
 
 # ═══════════════════════════════════════════════════════════════════════════

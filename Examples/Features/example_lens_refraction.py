@@ -45,10 +45,10 @@ import time
 
 import taichi as ti
 
-from fluidform.Primitives import Sphere, Cylinder
-from fluidform.References import RefImage
-from fluidform.SceneRenderer import Scene, Camera
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Sphere, Cylinder
+from fluidform.references import RefImage
+from fluidform.scene_renderer import Scene, Camera
+from fluidform.assets.library import MaterialsLibrary
 
 mat = MaterialsLibrary()
 

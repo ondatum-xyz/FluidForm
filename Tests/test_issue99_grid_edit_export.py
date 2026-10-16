@@ -41,11 +41,28 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 import trimesh
 
-from fluidform.GeometryObject import Material
-from fluidform.MarchingCubes import MarchingCubes
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import Scene
-from fluidform.Voxelizer import SceneVoxelizer
+from fluidform.geometry_object import Material
+from fluidform.marching_cubes import MarchingCubes
+from fluidform.primitives import Box
+from fluidform.scene_renderer import Scene
+from fluidform.voxelizer import SceneVoxelizer
+import logging
+
+
+# FluidForm reports through logging; route it to whatever sys.stdout is at
+# emit time so the redirect_stdout captures below see it.
+class _StdoutHandler(logging.StreamHandler):
+    @property
+    def stream(self):
+        return sys.stdout
+
+    @stream.setter
+    def stream(self, _):
+        pass
+
+
+logging.getLogger("fluidform").addHandler(_StdoutHandler())
+logging.getLogger("fluidform").setLevel(logging.INFO)
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
