@@ -106,8 +106,8 @@ import taichi as ti
 # Renders/generate_renders.py, which must make its own `ti.init()` call
 # before any Taichi-touching import. Callers that only import the builder
 # functions must call `ti.init(...)` themselves first.
-from fluidform.GeometryObject import GeometryObject, Material
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.geometry_object import GeometryObject, Material
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 # ── Materials ────────────────────────────────────────────────────────────────
 # The fluids are red (hot) and blue (cold) glass, either side of a

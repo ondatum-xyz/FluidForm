@@ -54,10 +54,10 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 import trimesh
 
-from fluidform.GeometryObject import Material
-from fluidform.MarchingCubes import MarchingCubes
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.geometry_object import Material
+from fluidform.marching_cubes import MarchingCubes
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

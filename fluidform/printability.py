@@ -3,8 +3,8 @@
 
 Usage
 -----
-    from fluidform.SceneRenderer import Scene, BuildVolume
-    from fluidform.Printability import PrintabilityAnalyser
+    from fluidform.scene_renderer import Scene, BuildVolume
+    from fluidform.printability import PrintabilityAnalyser
 
     bv = BuildVolume(
         center=[0, 0, 0], size=[200, 200, 200],
@@ -32,7 +32,7 @@ Usage
     scene.sync_objects_to_gpu()
 
     # Flag walls / gaps thinner than the printer can make (issue #208):
-    from fluidform.Printability import FeatureSizeChecker
+    from fluidform.printability import FeatureSizeChecker
     fr = FeatureSizeChecker(scene, min_feature_size=0.4).check()
     fr.print_summary()
 """
@@ -44,6 +44,7 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 import taichi as ti
+from ._runtime import ensure_init
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -149,6 +150,7 @@ class PrintabilityAnalyser:
     _RES = 64  # fixed compile-time field size
 
     def __init__(self, scene, build_volume=None, resolution: int = 64):
+        ensure_init()
         self._scene = scene
         self._bv    = build_volume or scene.build_volume
 
@@ -449,7 +451,7 @@ class PrintabilityAnalyser:
         -----
         ``analyse()`` must be called at least once before calling this method.
         """
-        from .Primitives import Cylinder
+        from .primitives import Cylinder
 
         if not self._analysed:
             self.analyse()
@@ -695,7 +697,7 @@ class FeatureSizeChecker:
         return max(64, min(need, self.max_resolution))
 
     def check(self) -> FeatureSizeReport:
-        from .Voxelizer import SceneVoxelizer
+        from .voxelizer import SceneVoxelizer
 
         vox = SceneVoxelizer(self._scene, resolution=self.resolution or 64,
                              padding=self.padding)

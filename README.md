@@ -47,10 +47,7 @@ FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) 
 
 ```python
 import taichi as ti
-from fluidform.Primitives import Box
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform import Box, Gyroid, Scene, BuildVolume, MaterialsLibrary
 
 mat = MaterialsLibrary()
 
@@ -64,6 +61,11 @@ scene = Scene(name="Hello FluidForm", res=(1280, 720),
               build_volume=bv, show_controls=True, objects=[part])
 scene.start()
 ```
+
+Everything public is importable from `fluidform` directly. The pre-0.2
+module names (`fluidform.SceneRenderer`, `fluidform.Primitives`, ...) still
+import, with a `DeprecationWarning`; use `fluidform.scene_renderer` etc. or
+the top-level names instead.
 
 ```bash
 python main.py
@@ -107,6 +109,26 @@ The **Controls panel** (`show_controls=True`) exposes rendering quality, lightin
 
 ---
 
+## Using FluidForm as a library
+
+- **Taichi initialisation.** Importing `fluidform` doesn't initialise Taichi.
+  It's initialised on first use (the first `Scene`, primitive or mesh) with
+  `arch=ti.gpu, offline_cache=True`, unless your application has already
+  called `ti.init()`. To pick the backend yourself, call
+  `fluidform.init(arch=ti.cpu)` (any `ti.init` keyword) before creating anything.
+- **Logging.** Messages go to the `fluidform` logger and are silent by default
+  in headless use. Configure `logging` as usual, or call
+  `fluidform.enable_console_logging()`. A windowed `Scene` turns console
+  logging on itself so startup progress is visible.
+- **First run is slow.** Kernels JIT-compile on first use (tens of seconds for
+  the ray tracer); the offline cache makes later runs fast.
+- **Hard limits.** 128 objects per scene; BVH traversal is 16 levels deep
+  (the builder keeps within it); Taichi allows 512 SNode trees per process
+  and each `Scene` uses about two, so a process can create roughly 250 scenes.
+
+---
+
 ## License
 
-MIT
+Apache License 2.0; see [LICENSE](LICENSE). The bundled IBM Plex fonts are
+under the SIL Open Font License ([OFL.txt](fluidform/assets/Fonts/OFL.txt)).

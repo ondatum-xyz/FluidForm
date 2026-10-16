@@ -40,9 +40,9 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.Printability import FeatureSizeChecker
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere
+from fluidform.printability import FeatureSizeChecker
+from fluidform.scene_renderer import Scene
 from fluidform.controls import build_tab
 
 PASS = "\033[32mPASS\033[0m"

@@ -247,7 +247,7 @@ first use).
 
 ### `Advanced/example_coral_cores.py`
 **Coral Heat-Exchanger Cores** — cores from the new
-`fluidform.EvolvingSection`, a solid whose 2D cross-section evolves
+`fluidform.evolving_section`, a solid whose 2D cross-section evolves
 continuously along its length. *Budding coral*: one round channel pinches
 and divides, again and again, into 64 lobed channels (Murray's-law
 diameters) inside a flaring skin; one circuit plus a shell. *Vortex

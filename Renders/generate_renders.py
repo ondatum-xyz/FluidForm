@@ -31,11 +31,11 @@ ti.init(arch=ti.gpu, offline_cache=True)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from main import build_heat_exchanger_scene
-from fluidform.SceneRenderer import Scene
+from fluidform.scene_renderer import Scene
 
 OUTPUT_DIR = Path(__file__).parent
 
-# User-facing render name -> actual fluidform.Assets.Themes theme name.
+# User-facing render name -> actual fluidform.assets.themes theme name.
 # There is no literal "Light" theme in FluidForm — "Classic" is its light-
 # background theme, paired here with "Dark" for the light/dark showcase pair.
 THEMES = {
@@ -86,7 +86,7 @@ def studio_environment(scene: Scene, theme: str, strip_radiance: float) -> None:
     `hdri_pixels` as linear float, so the strips can be brighter than 1.0,
     which no LDR file on disk could express.
     """
-    from fluidform.Assets.Themes import themes
+    from fluidform.assets.themes import themes
 
     H, W = scene._HDRI_H, scene._HDRI_W
     # Pixel centres -> direction, matching Scene.sample_hdri's lat-long mapping.

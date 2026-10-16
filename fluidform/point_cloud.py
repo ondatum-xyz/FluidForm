@@ -1,6 +1,7 @@
 import taichi as ti
 import numpy as np
-from .GeometryObject import GeometryObject, Material
+from .geometry_object import GeometryObject, Material
+from ._runtime import ensure_init
 
 @ti.data_oriented
 class PointCloud(GeometryObject):
@@ -13,6 +14,7 @@ class PointCloud(GeometryObject):
     direct_sdf = True
 
     def __init__(self, max_points, center=(0, 0, 0), theme_color=(1, 1, 1), radius=0.1, **kwargs):
+        ensure_init()
         super().__init__(color=theme_color, **kwargs)
         self.bakeable = False  # mutable point set
         self.max_points = max_points

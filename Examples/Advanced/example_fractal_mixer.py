@@ -18,7 +18,7 @@ leave through one outlet.
 
 Why a fractal distributor
 -------------------------
-The trees are `fluidform.FractalManifold` (see that module for the maths).
+The trees are `fluidform.fractal_manifold` (see that module for the maths).
 Every path from a port to a jet has the same length and radii, so each of the
 16 jets carries the same flow with no manifold to balance, and the sample and
 reagent arrive in the same proportion across the whole chamber: the ratio at
@@ -48,9 +48,9 @@ from dataclasses import dataclass
 import numpy as np
 import taichi as ti
 
-from fluidform.FractalManifold import FractalManifold, FractalTreeSpec
-from fluidform.GeometryObject import GeometryObject, Material
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.fractal_manifold import FractalManifold, FractalTreeSpec
+from fluidform.geometry_object import GeometryObject, Material
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 # ── Materials ────────────────────────────────────────────────────────────────
 SAMPLE_GLASS = dict(color=(0.88, 0.10, 0.18), ior=1.33)

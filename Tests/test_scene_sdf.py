@@ -36,11 +36,11 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import (
+from fluidform.primitives import (
     Box, Sphere, Cylinder, Torus, Helix, Capsule, Cone, Pyramid, Pipe,
     Spline, Sweep, LineSegments, RevolutionSolid, Polyhedron,
 )
-from fluidform.SceneRenderer import Scene
+from fluidform.scene_renderer import Scene
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -404,8 +404,8 @@ import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 import trimesh
-from fluidform.MeshObject import MeshObject
-from fluidform.SceneRenderer import Scene
+from fluidform.mesh_object import MeshObject
+from fluidform.scene_renderer import Scene
 
 mesh_path = %r
 trimesh.creation.icosphere(radius=2.0).export(mesh_path)
@@ -590,17 +590,17 @@ sys.path.insert(0, %r)
 import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
-from fluidform.Primitives import (
+from fluidform.primitives import (
     Box, Sphere, Cylinder, Torus, Helix, Cone, Pyramid, Pipe,
     RoundedBox, Ellipsoid, HexPrism, Octahedron, RoundedCylinder, Link,
     TriangularPrism, CutSphere, CutHollowSphere, SolidAngle, RoundCone,
     DeathStar, Vesica,
 )
-from fluidform.Infills import (
+from fluidform.infills import (
     Gyroid, SchwarzP, SchwarzD, GridLattice, Lidinoid, Neovius,
     FischerKoch, SplitP, GyroidShell,
 )
-from fluidform.SceneRenderer import Scene
+from fluidform.scene_renderer import Scene
 
 SPECS = json.loads(%r)
 
@@ -843,8 +843,8 @@ import sys, os
 sys.path.insert(0, %r)
 import taichi as ti
 ti.init(arch=ti.gpu, offline_cache=False)
-from fluidform.SceneRenderer import Scene
-from fluidform.Primitives import Sphere
+from fluidform.scene_renderer import Scene
+from fluidform.primitives import Sphere
 
 sph_a = Sphere(radius=2.0, center=[-10, 0, 0])
 sph_b = Sphere(radius=2.0, center=[ 10, 0, 0])
@@ -946,8 +946,8 @@ import sys, os
 sys.path.insert(0, %r)
 import taichi as ti
 ti.init(arch=ti.gpu, offline_cache=False)
-from fluidform.SceneRenderer import Scene
-from fluidform.Primitives import Sphere
+from fluidform.scene_renderer import Scene
+from fluidform.primitives import Sphere
 
 sph = Sphere(radius=2.0, center=[0, 0, 0])
 scene = Scene(name="gpu_slicing_race_check", res=(64, 64), objects=[sph], headless=True)

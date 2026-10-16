@@ -16,11 +16,11 @@ import taichi as ti
 import os
 import numpy as np
 
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Primitives import Sphere
-from fluidform.Primitives import LineSegments
-from fluidform.Assets.Themes import themes
-from fluidform.PolyHexGrid import PolyHexGrid
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.primitives import Sphere
+from fluidform.primitives import LineSegments
+from fluidform.assets.themes import themes
+from fluidform.poly_hex_grid import PolyHexGrid
 
 print("--- PolyHexCore Volume Meshing Example ---")
 

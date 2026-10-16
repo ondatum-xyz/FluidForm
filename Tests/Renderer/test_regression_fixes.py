@@ -34,8 +34,8 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
 
 # ── Output dir ────────────────────────────────────────────────────────────────
 OUT_DIR = Path(__file__).parent.parent / "test_outputs"
@@ -87,7 +87,7 @@ CAM_TARGET = (0.0, 0.0,   0.0)
 BG_DARK  = [0.02, 0.02, 0.04]
 BG_LIGHT = [0.85, 0.85, 0.90]
 
-from fluidform.SceneRenderer import BuildVolume   # noqa: E402
+from fluidform.scene_renderer import BuildVolume   # noqa: E402
 
 
 def _mat(**kw):

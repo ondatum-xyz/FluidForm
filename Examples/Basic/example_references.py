@@ -36,10 +36,10 @@ import os
 
 import taichi as ti
 
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.GeometryObject import Material
-from fluidform.Assets.Library import MaterialsLibrary
-from fluidform.References import Gizmo, RefPlane, RefLine, RefImage
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.geometry_object import Material
+from fluidform.assets.library import MaterialsLibrary
+from fluidform.references import Gizmo, RefPlane, RefLine, RefImage
 
 mat = MaterialsLibrary()
 

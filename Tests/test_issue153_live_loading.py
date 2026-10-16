@@ -41,8 +41,8 @@ import taichi.lang.kernel_impl as K
 from fluidform.controls import loading
 from fluidform.controls.loading import BootSequence, TimingStore
 from fluidform.controls.text import Fonts
-from fluidform.Primitives import Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Sphere
+from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

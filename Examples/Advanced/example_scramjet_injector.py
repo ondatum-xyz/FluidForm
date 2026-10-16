@@ -138,9 +138,9 @@ from dataclasses import dataclass
 import numpy as np
 import taichi as ti
 
-from fluidform.FractalManifold import PlanarFractal
-from fluidform.GeometryObject import GeometryObject, Material
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.fractal_manifold import PlanarFractal
+from fluidform.geometry_object import GeometryObject, Material
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 # ── Parameters (mm, degrees) ─────────────────────────────────────────────────
 MACH = 6.0                   # design Mach number (puts the lip on the shock)

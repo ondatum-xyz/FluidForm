@@ -29,11 +29,11 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 import trimesh
 
-from fluidform.GeometryObject import Material
-from fluidform.MarchingCubes import MarchingCubes
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Voxelizer import SceneVoxelizer
+from fluidform.geometry_object import Material
+from fluidform.marching_cubes import MarchingCubes
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.voxelizer import SceneVoxelizer
 
 # ---------------------------------------------------------------------------
 # ANSI helpers / assert harness

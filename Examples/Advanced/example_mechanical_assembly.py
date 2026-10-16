@@ -51,9 +51,9 @@ import math
 
 import taichi as ti
 
-from fluidform.GeometryObject import GeometryObject
-from fluidform.Primitives import Thread, lookup_thread
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.geometry_object import GeometryObject
+from fluidform.primitives import Thread, lookup_thread
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 
 # ═══════════════════════════════════════════════════════════════════════════

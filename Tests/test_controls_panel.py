@@ -358,7 +358,7 @@ class _NoInputWindow:
 
 def test_camera_preset_views():
     print("\n[test_camera_preset_views]")
-    from fluidform.SceneRenderer import Camera
+    from fluidform.scene_renderer import Camera
     cam = Camera(pos=(10.0, 20.0, 30.0), target=(1.0, 2.0, 3.0))
     dist0 = float(np.linalg.norm(np.array([9.0, 18.0, 27.0])))
     ok = True

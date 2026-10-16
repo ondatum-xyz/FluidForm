@@ -1,40 +1,12 @@
-"""Public API surface for downstream consumers.
+"""Deprecated alias for the top-level ``fluidform`` package.
 
-FluidForm's own modules (``SceneRenderer``, ``GeometryObject``,
-``Primitives``, ``MeshObject``, ...) are organized by implementation
-concern, not by what an external project embedding FluidForm as a library
-actually needs to import -- a downstream consumer reaching into
-``fluidform.SceneRenderer`` for ``Scene`` couples it to that internal
-module layout, which is free to change independently of this surface.
-
-Import from here instead of FluidForm's internal modules when building a
-scene, defining custom primitives, or loading meshes from another project.
-Re-exports only; no new behavior lives in this module.
-
-    from fluidform.api import Scene, Camera, BuildVolume, GeometryObject
-
-If something you need isn't re-exported here yet, add it rather than
-reaching into the internal module directly -- keeps this the single place
-that enumerates FluidForm's supported downstream surface.
+``from fluidform.api import Scene`` still works; new code should use
+``from fluidform import Scene``.
 """
-from .Assets.Library import MaterialsLibrary
-from .GeometryObject import GeometryObject, Material
-from .MeshObject import MeshObject
-from .Primitives import Capsule, Cone, Cylinder, Primitives, Sphere, Torus
-from .SceneRenderer import BuildVolume, Camera, Scene
+import fluidform as _ff
 
-__all__ = [
-    "BuildVolume",
-    "Camera",
-    "Capsule",
-    "Cone",
-    "Cylinder",
-    "GeometryObject",
-    "Material",
-    "MaterialsLibrary",
-    "MeshObject",
-    "Primitives",
-    "Scene",
-    "Sphere",
-    "Torus",
-]
+__all__ = [n for n in _ff.__all__ if n != "__version__"]
+
+
+def __getattr__(name):
+    return getattr(_ff, name)

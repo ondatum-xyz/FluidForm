@@ -36,9 +36,9 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Infills import Gyroid
-from fluidform.Primitives import Box, Capsule, Cylinder, Sphere, Torus
-from fluidform.SceneRenderer import BVH_FLAG_UNBOUNDED, TILE_SIZE, Scene
+from fluidform.infills import Gyroid
+from fluidform.primitives import Box, Capsule, Cylinder, Sphere, Torus
+from fluidform.scene_renderer import BVH_FLAG_UNBOUNDED, TILE_SIZE, Scene
 
 N_RAYS = 24 * 24
 MAX_STEPS = 400

@@ -32,10 +32,10 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.GeometryObject import Material
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneIO import _serialise_obj, load_scene, save_scene
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.geometry_object import Material
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_io import _serialise_obj, load_scene, save_scene
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 # ---------------------------------------------------------------------------
 # Assertion harness

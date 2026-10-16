@@ -572,6 +572,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "public_api",
+        "file":    "test_public_api.py",
+        "desc":    "Release prep: top-level lazy API, deprecated CamelCase module aliases, fluidform.api alias, no ti.init at import",
+        "timeout": 120,
+    },
+    {
         "name":    "cpu_cooler",
         "file":    "test_cpu_cooler.py",
         "desc":    "Optimised CPU cooler (aluminium, AM4): geometry (footprint, pads and screw wells, ribs), physics (die temperature, airflow, adjoint gradients vs finite differences with mixed gyroid types), printability (no closed pockets after sealing, min wall, self-supporting), curvilinear gyroids (N-fold symmetry, no seam, calibrated solid fraction), the g blend (solid fraction held, wetted area ~ 1/(1+g)), sphere tracing vs a brute-force ray march (>93% exact, <3% tunnelled), the effective cell-size stretch, mass cap and wall floor, fit report vs AM4/LGA sockets",

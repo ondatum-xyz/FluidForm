@@ -55,10 +55,10 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.GeometryObject import GeometryObject
-from fluidform.Primitives import Box, LineSegments, Primitives, Sphere
-from fluidform.SceneIO import load_scene, save_scene
-from fluidform.SceneRenderer import BuildVolume, Scene, _is_grid_backed
+from fluidform.geometry_object import GeometryObject
+from fluidform.primitives import Box, LineSegments, Primitives, Sphere
+from fluidform.scene_io import load_scene, save_scene
+from fluidform.scene_renderer import BuildVolume, Scene, _is_grid_backed
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

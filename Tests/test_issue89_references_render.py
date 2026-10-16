@@ -46,9 +46,9 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.References import RefLine, RefPlane, Gizmo
-from fluidform.SceneRenderer import Scene, BuildVolume, _is_grid_backed, _collect_grid_objects
-from fluidform.Primitives import Box
+from fluidform.references import RefLine, RefPlane, Gizmo
+from fluidform.scene_renderer import Scene, BuildVolume, _is_grid_backed, _collect_grid_objects
+from fluidform.primitives import Box
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

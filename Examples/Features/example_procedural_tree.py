@@ -25,10 +25,10 @@ import taichi as ti
 import numpy as np
 import math
 
-from fluidform.Primitives import LineSegments
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
-from fluidform.GeometryObject import Material
+from fluidform.primitives import LineSegments
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.assets.library import MaterialsLibrary
+from fluidform.geometry_object import Material
 
 def main():
     mat_lib = MaterialsLibrary()

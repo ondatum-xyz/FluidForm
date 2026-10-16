@@ -38,9 +38,9 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.primitives import Box, Sphere
+from fluidform.infills import Gyroid
+from fluidform.scene_renderer import Scene, BuildVolume
 
 OUT_DIR = Path(__file__).parent / "test_outputs"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -831,7 +831,7 @@ def test_phase10_lod_removed():
 def test_phase10_bakeable_threshold():
     """G2: BAKEABLE_MIN_PERIOD raised from 2 mm to 4 mm (Phase 10)."""
     _section("G2 — BAKEABLE_MIN_PERIOD == 4.0 mm")
-    from fluidform.Infills import Lattice
+    from fluidform.infills import Lattice
     _assert(Lattice.BAKEABLE_MIN_PERIOD == 4.0,
             "BAKEABLE_MIN_PERIOD == 4.0",
             f"got {Lattice.BAKEABLE_MIN_PERIOD}")

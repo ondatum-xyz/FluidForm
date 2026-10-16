@@ -27,11 +27,11 @@ Startup: about 5.3 s on a cold kernel cache, about 1.1 s once cached; about
 import numpy as np
 import taichi as ti
 
-from fluidform.Assets.Library import MaterialsLibrary
-from fluidform.EvolvingSection import (DiscSplittingSection, EvolvingSection, SplittingSection,
+from fluidform.assets.library import MaterialsLibrary
+from fluidform.evolving_section import (DiscSplittingSection, EvolvingSection, SplittingSection,
                                        TransitionSection)
-from fluidform.GeometryObject import Material
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.geometry_object import Material
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 LENGTH = 100.0   # mm, along +Y
 RADIUS = 16.0    # round end: channels fill this disc

@@ -38,8 +38,8 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Sphere
+from fluidform.scene_renderer import Scene
 from fluidform.controls import lighting_tab
 
 PASS = "\033[32mPASS\033[0m"

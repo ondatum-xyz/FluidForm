@@ -69,8 +69,8 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Sphere            # noqa: E402
-from fluidform.SceneRenderer import BuildVolume, Scene   # noqa: E402
+from fluidform.primitives import Sphere            # noqa: E402
+from fluidform.scene_renderer import BuildVolume, Scene   # noqa: E402
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -89,7 +89,7 @@ def _assert(cond: bool, label: str, detail: str = "") -> None:
 
 # ── 1. Source-level guard ──────────────────────────────────────────────────
 
-_SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "SceneRenderer.py"
+_SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "scene_renderer.py"
 _SR_SRC = _SR_PATH.read_text(encoding="utf-8")
 
 

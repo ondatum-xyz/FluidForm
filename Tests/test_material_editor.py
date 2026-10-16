@@ -47,8 +47,8 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.ControlsWindow import ControlsWindow  # noqa: E402 — after ti.init
-from fluidform.SceneRenderer import Scene            # noqa: E402 — after ti.init
+from fluidform.controls_window import ControlsWindow  # noqa: E402 — after ti.init
+from fluidform.scene_renderer import Scene            # noqa: E402 — after ti.init
 
 
 # ---------------------------------------------------------------------------

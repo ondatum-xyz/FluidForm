@@ -25,11 +25,11 @@ Startup: about 6 s on a cold kernel cache, about 1 s once cached.
 
 import taichi as ti
 
-from fluidform.Primitives import (
+from fluidform.primitives import (
     Sphere, Box, Cylinder, CutSphere, CutHollowSphere,
 )
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.assets.library import MaterialsLibrary
 
 mat_lib = MaterialsLibrary()
 

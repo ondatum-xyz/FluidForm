@@ -15,9 +15,9 @@ ti.init(arch=ti.cpu, offline_cache=False,
             "TI_OFFLINE_CACHE_FILE_PATH",
             str(Path(tempfile.gettempdir()) / "fluidform-certified-bounds-tests")))
 
-from fluidform.GeometryObject import GeometryObject
-from fluidform.Primitives import Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.geometry_object import GeometryObject
+from fluidform.primitives import Sphere
+from fluidform.scene_renderer import Scene
 
 
 class WrappedField(GeometryObject):
@@ -221,7 +221,7 @@ def scaled_ray_hits(scene: ti.template(), linear: ti.template(), out: ti.types.n
 
 
 def test_zero_set_certificate_does_not_imply_point_distance_lower_bound():
-    from fluidform.SceneRenderer import BVH_FLAG_POINT_UNSAFE, BVH_FLAG_UNBOUNDED
+    from fluidform.scene_renderer import BVH_FLAG_POINT_UNSAFE, BVH_FLAG_UNBOUNDED
     scaled = WrappedField(scaled_sphere_field, (-1., -1., -1.), (1., 1., 1.))
     # Its box distance is 2 at the query, while its positive field is .2.
     # The competing sphere has box distance=field=1 and is visited first.
@@ -250,7 +250,7 @@ def test_zero_set_certificate_does_not_imply_point_distance_lower_bound():
 
 
 def test_point_unsafe_flag_propagates_from_certified_csg_operand():
-    from fluidform.SceneRenderer import BVH_FLAG_POINT_UNSAFE, BVH_FLAG_UNBOUNDED
+    from fluidform.scene_renderer import BVH_FLAG_POINT_UNSAFE, BVH_FLAG_UNBOUNDED
     scaled = WrappedField(scaled_sphere_field, (-1., -1., -1.), (1., 1., 1.))
     composed = Sphere(center=[20., 0., 0.], radius=1.).union(scaled)
     scene = make_scene([composed, Sphere(center=[30., 0., 0.], radius=1.)])

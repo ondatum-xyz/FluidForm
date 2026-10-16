@@ -1,6 +1,6 @@
 # Boolean CSG & Transforms
 
-All of the following are methods on `GeometryObject` (`fluidform/GeometryObject.py`), so they work on any primitive, lattice, or mesh.
+All of the following are methods on `GeometryObject` (`fluidform/geometry_object.py`), so they work on any primitive, lattice, or mesh.
 
 ## Boolean CSG
 

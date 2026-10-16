@@ -19,12 +19,12 @@ Startup: about 20 s on a cold kernel cache, about 1 s once cached.
 import taichi as ti
 import numpy as np
 
-from fluidform.PointCloud import PointCloud
-from fluidform.Field import PointCloudField
-from fluidform.Infills import Gyroid
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.point_cloud import PointCloud
+from fluidform.field import PointCloudField
+from fluidform.infills import Gyroid
+from fluidform.primitives import Box
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.assets.library import MaterialsLibrary
 
 # 1. Setup Point Cloud Data
 # We create a cloud of points that will define the "density" of our structure

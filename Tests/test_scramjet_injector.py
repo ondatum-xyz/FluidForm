@@ -2,7 +2,7 @@
 """
 test_scramjet_injector.py — PlanarFractal and the axisymmetric scramjet example
 ===============================================================================
-PlanarFractal (fluidform/FractalManifold.py)
+PlanarFractal (fluidform/fractal_manifold.py)
 
 P1  With blending off, the folded SDF equals a brute-force union of every
     segment (stem, 2**K - 2 branches, leaves), at 3 and 5 levels
@@ -97,7 +97,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 from scipy import ndimage
 
-from fluidform.FractalManifold import PlanarFractal
+from fluidform.fractal_manifold import PlanarFractal
 import example_scramjet_injector as sj
 
 PASS = "\033[32mPASS\033[0m"

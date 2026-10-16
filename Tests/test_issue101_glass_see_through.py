@@ -14,9 +14,9 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False, random_seed=101)
 
-from fluidform.GeometryObject import Material
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import Scene
+from fluidform.geometry_object import Material
+from fluidform.primitives import Box
+from fluidform.scene_renderer import Scene
 
 W, H = 160, 120
 

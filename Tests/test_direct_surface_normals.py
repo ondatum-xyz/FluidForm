@@ -13,9 +13,9 @@ import taichi as ti
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.GeometryObject import GeometryObject
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.geometry_object import GeometryObject
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
 
 N = 6
 _ro = ti.Vector.field(3, ti.f32, shape=N)
@@ -196,7 +196,7 @@ def test_last_budget_trip_has_room_for_all_three_normal_samples():
 
 
 def test_direct_has_one_shared_sdf_call_site():
-    path = Path(__file__).resolve().parents[1] / "fluidform" / "SceneRenderer.py"
+    path = Path(__file__).resolve().parents[1] / "fluidform" / "scene_renderer.py"
     tree = ast.parse(path.read_text())
     scene = next(node for node in tree.body if isinstance(node, ast.ClassDef)
                  and node.name == "Scene")
