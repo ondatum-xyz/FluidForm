@@ -28,10 +28,10 @@ Startup: about 4.5 s on a cold kernel cache, under 1 s once cached.
 
 import taichi as ti
 
-from fluidform.Primitives import Sphere
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Sphere
+from fluidform.infills import Gyroid
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.assets.library import MaterialsLibrary
 
 R, SKIN = 14.0, 1.5          # mm
 C = ti.Vector([0.0, R, 0.0])  # resting on the plate

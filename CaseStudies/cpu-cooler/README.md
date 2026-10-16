@@ -16,7 +16,7 @@ A 92 mm top-down CPU cooler for an AM4 socket, printed in one piece in AlSi10Mg.
 
 **One implicit model.** The whole part is a single signed distance field: lattice, base plate, screw pads and holes, fan frame, ribs, access wells. No mesh and no boolean operations. The lattice reads its design (solid fraction, cell size, type) from a field of 38 088 values on the GPU, so the optimiser can reshape the lattice between frames without recompiling anything.
 
-**A family of gyroids.** Planar, cylindrical (cells wrapping the fan axis) and spherical (cells radiating from the die) gyroids, built as the same surface on curved coordinates so each stays one connected network. They can be blended cell by cell (`fluidform/Infills.py`).
+**A family of gyroids.** Planar, cylindrical (cells wrapping the fan axis) and spherical (cells radiating from the die) gyroids, built as the same surface on curved coordinates so each stays one connected network. They can be blended cell by cell (`fluidform/infills.py`).
 
 **A design loop through the physics.** The reduced-order model (Darcy airflow through the lattice, a fan curve, conduction and convection) is differentiable. Adjoint gradients give the effect of every one of the 38 088 cells on die temperature for four solves per iteration, and drive the geometry directly. The optimiser trades temperature against mass, or holds a mass cap.
 

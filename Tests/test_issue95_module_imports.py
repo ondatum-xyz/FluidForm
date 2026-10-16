@@ -5,7 +5,7 @@ imports, and PrintabilityAnalyser actually runs.
 
 Background
 ----------
-`fluidform/Printability.py` opened with `from __future__ import annotations`.
+`fluidform/printability.py` opened with `from __future__ import annotations`.
 PEP 563 turns every annotation into a string, and Taichi resolves kernel
 argument types from annotations when the kernel is defined, so `_classify`'s
 `res: ti.i32` arrived as the string "ti.i32" and the module raised
@@ -112,14 +112,14 @@ def test_every_module_imports():
             broken[name] = f"{type(exc).__name__}: {exc}"
             traceback.print_exc()
     _assert(not broken, f"all {len(names)} modules import", f"broken={broken}")
-    _assert("fluidform.Printability" in names, "fluidform.Printability is among them")
+    _assert("fluidform.printability" in names, "fluidform.printability is among them")
 
 
 def test_printability_analyser_runs():
     print("\n3  PrintabilityAnalyser on a sphere")
-    from fluidform.SceneRenderer import Scene, BuildVolume
-    from fluidform.Primitives import Sphere
-    from fluidform.Printability import PrintabilityAnalyser
+    from fluidform.scene_renderer import Scene, BuildVolume
+    from fluidform.primitives import Sphere
+    from fluidform.printability import PrintabilityAnalyser
 
     theta = 45.0
     bv = BuildVolume(center=[0, 0, 0], size=[100, 100, 100],
@@ -156,9 +156,9 @@ def test_printability_report_fixes():
     build volume's settings are read on each call, and printed_only leaves
     out objects with printed = False."""
     print("\n4  PrintabilityAnalyser: part extents, bed contact, live settings")
-    from fluidform.SceneRenderer import Scene, BuildVolume
-    from fluidform.Primitives import Box, Sphere
-    from fluidform.Printability import PrintabilityAnalyser
+    from fluidform.scene_renderer import Scene, BuildVolume
+    from fluidform.primitives import Box, Sphere
+    from fluidform.printability import PrintabilityAnalyser
 
     bv = BuildVolume(center=[0, 0, 0], size=[100, 100, 100], self_supporting_angle_deg=45.0)
     box = Box(center=ti.Vector([0.0, -40.0, 0.0]), bounds=ti.Vector([15.0, 10.0, 20.0]))  # 30 x 20 x 40

@@ -28,9 +28,9 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Sphere, Box
-from fluidform.SceneRenderer import Scene
-from fluidform.GeometryObject import Material
+from fluidform.primitives import Sphere, Box
+from fluidform.scene_renderer import Scene
+from fluidform.geometry_object import Material
 
 # ---------------------------------------------------------------------------
 # ANSI helpers / assert harness

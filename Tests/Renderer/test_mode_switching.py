@@ -34,9 +34,9 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
-from fluidform.Assets.Themes import themes as _THEMES
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
+from fluidform.assets.themes import themes as _THEMES
 
 # ── Output dir ────────────────────────────────────────────────────────────────
 OUT_DIR = Path(__file__).parent.parent / "test_outputs"

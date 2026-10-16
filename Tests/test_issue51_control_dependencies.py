@@ -34,8 +34,8 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Sphere
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.primitives import Sphere
+from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.controls import render_tab, lighting_tab, slicing_tab, material_tab, reference_tab, field_tab
 
 PASS = "\033[32mPASS\033[0m"

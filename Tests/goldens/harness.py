@@ -101,7 +101,7 @@ def render_scene(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.nda
     new Scene (accumulating some Taichi field allocations, bounded).
     """
     import taichi as ti
-    from fluidform.SceneRenderer import Scene
+    from fluidform.scene_renderer import Scene
 
     objects, bg = spec.build()
 

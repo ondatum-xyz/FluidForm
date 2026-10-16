@@ -24,7 +24,7 @@ import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
 
 import fluidform
-from fluidform.SceneRenderer import version_banner
+from fluidform.scene_renderer import version_banner
 from fluidform.controls import loading, text
 
 PASS = "\033[32mPASS\033[0m"
@@ -56,7 +56,7 @@ def test_banner_names_versions_and_backend():
 
 def test_headless_scene_declares_version_once():
     print("\n[test_headless_scene_declares_version_once]")
-    from fluidform.SceneRenderer import Scene
+    from fluidform.scene_renderer import Scene
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         Scene(headless=True, res=(32, 32))

@@ -57,14 +57,14 @@ All rendering uses sphere tracing: advance the ray by `d = SDF(p)` at each step.
 
 ## Module Map
 
-### `fluidform/GeometryObject.py`
+### `fluidform/geometry_object.py`
 
 Base class for all geometry. Defines:
 - `Material` — Taichi struct: `color`, `alpha`, `metallic`, `roughness`, `ior`, `diffusivity`, `emissivity`, `radiance`
 - `GeometryObject` — quaternion transform helpers (`translate`, `rotate`, `scale`), CSG composition (`csg_type`, `csg_other`, `csg_k`)
 - `get_material(p)` — default returns uniform material; override for spatially-varying materials
 
-### `fluidform/Primitives.py`
+### `fluidform/primitives.py`
 
 All built-in geometry primitives — each implements `SDF(p)` in the local frame after applying position/orientation/scale transforms:
 
@@ -100,7 +100,7 @@ All built-in geometry primitives — each implements `SDF(p)` in the local frame
 | `DeathStar` | Sphere with spherical hollow carved from one side (IQ sdDeathStar) |
 | `Vesica` | Lens / vesica piscis from two offset spheres (IQ sdVesica) |
 
-### `fluidform/Infills.py`
+### `fluidform/infills.py`
 
 TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skeletal` (strut network) and `sheet` (solid volume) modes, with optional coordinate warping:
 
@@ -119,7 +119,7 @@ TPMS (Triply Periodic Minimal Surface) lattice infills. All implement both `skel
 Coordinate modes: Cartesian (default), cylindrical, polar.
 `lattice_type` is stored as a numeric code (0 = skeletal, 1 = sheet); field-driven blending and thickness modulation are encoded in `params.z` with offsets (+10, +20).
 
-### `fluidform/FractalManifold.py`
+### `fluidform/fractal_manifold.py`
 
 `FractalManifold`, a `direct_sdf` branching flow manifold: an inlet stem
 that bifurcates `levels` times (alternating local X and Z, each branch
@@ -157,7 +157,7 @@ clearance between unrelated channels, channel length/area/volume.
 `channel(q)` exposes the local-frame SDF for composing walls and shells
 around it (see `Examples/Advanced/example_fractal_mixer.py`).
 
-### `fluidform/EvolvingSection.py`
+### `fluidform/evolving_section.py`
 
 Solids whose 2D cross-section evolves continuously along an axis. A *section
 generator* is a 2D field `F(x, z; s)` (`s` = 0..1 along local +Y) that
@@ -242,7 +242,7 @@ object's world-space AABB for the scene BVH comes from its own
 `grid_min`/`grid_max` rather than the generic `center + bounds/radius`
 fallback (several of these types have no `.center` attribute at all).
 
-### `fluidform/SceneRenderer.py`
+### `fluidform/scene_renderer.py`
 
 The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers and Taichi kernels. It owns:
 
@@ -408,15 +408,15 @@ An in-viewport panel that FluidForm draws itself. It is not built from Taichi GG
 
 **Limitations.** The panel is drawn into the render-resolution buffer, so on a HiDPI display that upsamples the buffer, its text is only as sharp as the buffer. Geometry that GGUI draws with `canvas.scene` (fluid particles, debug lines) is composited after the image, so it can draw over the panel.
 
-### `fluidform/MeshObject.py`
+### `fluidform/mesh_object.py`
 
 Converts STL/3MF meshes to a voxel SDF grid via `trimesh` + signed distance baking. Inherits `GeometryObject`; the `SDF(p)` method tri-linearly interpolates the grid. Resolution controlled by `grid_res` (default 128).
 
-### `fluidform/MarchingCubes.py`
+### `fluidform/marching_cubes.py`
 
 Exports any scene's SDF back to a polygon mesh (STL) using marching cubes. Useful for 3D-printing workflow: design in implicit form → export to slicer.
 
-### `fluidform/Voxelizer.py`
+### `fluidform/voxelizer.py`
 
 GPU kernel converts any FluidForm scene to a solid-fill voxel grid. API:
 - `voxelize()` → returns `(solid, obj_ids, colors)` numpy arrays
@@ -424,7 +424,7 @@ GPU kernel converts any FluidForm scene to a solid-fill voxel grid. API:
 - `to_numpy_rgba()` → returns `(N,N,N,4)` uint8 RGBA array
 - `show()` → interactive rotating 3D point-cloud viewer
 
-### `fluidform/FluidSystem.py`
+### `fluidform/fluid_system.py`
 
 FLIP/PIC-inspired particle fluid simulation on the GPU. Rendered as billboard particles via `gui_scene.particles()` (not ray-marched). Key API:
 - `spawn_cube(count, center, size)` — spawn particles
@@ -432,7 +432,7 @@ FLIP/PIC-inspired particle fluid simulation on the GPU. Rendered as billboard pa
 - `update(dt)` — step physics (called automatically by `Scene.render()`)
 - `SDF(p)` — metaball SDF via spatial hash (available but not wired into render pipeline)
 
-### `fluidform/Field.py` / `fluidform/PointCloud.py`
+### `fluidform/field.py` / `fluidform/point_cloud.py`
 
 `PointCloudField` bakes a point-cloud density into a 3D grid; the field value modulates infill thickness of TPMS lattices at render time.
 
@@ -440,11 +440,11 @@ FLIP/PIC-inspired particle fluid simulation on the GPU. Rendered as billboard pa
 
 ## Physics (planned: structural optimisation)
 
-The rocket-engine physics package that lived in `fluidform/Physics/` (gas
+The rocket-engine physics package that lived in `fluidform/physics/` (gas
 models, nozzle flow, combustion, heat transfer, pipe hydraulics, an engine
 optimiser) was removed in October 2026: nothing in the library used it, and
 propulsion analysis belongs in the projects that need it. A new
-`fluidform/Physics/` is planned for **structural optimisation** of the
+`fluidform/physics/` is planned for **structural optimisation** of the
 geometry FluidForm builds; see `ROADMAP.md` → *Structural Optimisation*.
 
 ---
@@ -618,7 +618,7 @@ complexity.
 Some geometry must stay analytic to preserve fidelity:
 
 - **TPMS infills** at fine periods (< `Lattice.BAKEABLE_MIN_PERIOD`, currently
-  4 mm, raised from 2 mm in Phase 10; see `fluidform/Infills.py`) — baking would need
+  4 mm, raised from 2 mm in Phase 10; see `fluidform/infills.py`) — baking would need
   1024³+ grids.
 - **Fluids** — particle positions change every frame.
 - **References** — interactively edited, bake budget too high per frame.

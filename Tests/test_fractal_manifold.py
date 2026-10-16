@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-test_fractal_manifold.py — the FractalManifold SDF (fluidform/FractalManifold.py)
+test_fractal_manifold.py — the FractalManifold SDF (fluidform/fractal_manifold.py)
 ================================================================================
 F1  Murray's law holds at every split: r_parent**n == sum(r_child**n)
 F2  2**K tubes on a uniform grid at the reported pitch, and every
@@ -35,7 +35,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.FractalManifold import FractalManifold, FractalTreeSpec
+from fluidform.fractal_manifold import FractalManifold, FractalTreeSpec
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

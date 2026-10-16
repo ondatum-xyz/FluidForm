@@ -38,9 +38,9 @@ sys.path.insert(0, str(REPO_ROOT))
 import taichi as ti
 ti.init(arch=ti.gpu, offline_cache=True)
 
-from fluidform.Primitives import Box, Sphere, Torus, Cylinder, Capsule
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere, Torus, Cylinder, Capsule
+from fluidform.infills import Gyroid
+from fluidform.scene_renderer import Scene
 
 
 def _mixed(i, center, s):

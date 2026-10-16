@@ -64,8 +64,8 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Camera, Scene
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Camera, Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -83,7 +83,7 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 
 
 _SRC_PATH = os.path.join(
-    os.path.dirname(__file__), "..", "fluidform", "SceneRenderer.py"
+    os.path.dirname(__file__), "..", "fluidform", "scene_renderer.py"
 )
 with open(_SRC_PATH) as _f:
     _SRC = _f.read()

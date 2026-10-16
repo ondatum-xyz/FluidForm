@@ -18,9 +18,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=True)
 
-from fluidform.Primitives import Box, Sphere, Cylinder
-from fluidform.References import RefPlane
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere, Cylinder
+from fluidform.references import RefPlane
+from fluidform.scene_renderer import Scene
 
 N_REPEATS = 8
 

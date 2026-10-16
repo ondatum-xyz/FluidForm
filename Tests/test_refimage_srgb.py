@@ -27,8 +27,8 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 from PIL import Image
 
-from fluidform.References import RefImage
-from fluidform.SceneRenderer import Scene
+from fluidform.references import RefImage
+from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

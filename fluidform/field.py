@@ -1,8 +1,10 @@
 import taichi as ti
+from ._runtime import ensure_init
 
 @ti.data_oriented
 class SpatialHashGrid:
     def __init__(self, grid_res, max_points):
+        ensure_init()
         self.grid_res = ti.Vector(grid_res)
         self.num_cells = grid_res[0] * grid_res[1] * grid_res[2]
         self.max_points = max_points
@@ -53,6 +55,7 @@ class SpatialHashGrid:
 @ti.data_oriented
 class PointCloudField:
     def __init__(self, res=(64, 64, 64), bounds_min=(-50, -50, -50), bounds_max=(50, 50, 50), sigma=5.0, max_points=1000000):
+        ensure_init()
         self.res = ti.Vector(res)
         self.bounds_min = ti.Vector(bounds_min)
         self.bounds_max = ti.Vector(bounds_max)

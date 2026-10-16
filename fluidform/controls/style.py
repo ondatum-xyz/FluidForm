@@ -50,7 +50,7 @@ OMEGA_HOVER  = 30.0   # hover/press highlights
 # FPS/sample count, or edits made from user code).
 IDLE_POLL_S = 0.25
 
-FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "Assets", "Fonts")
+FONT_DIR = os.path.join(os.path.dirname(os.path.dirname(__file__)), "assets", "Fonts")
 
 # Text styles: name -> (family, weight, size_px). family "sans" | "mono".
 TEXT_STYLES = {

@@ -2,10 +2,10 @@
 
 ## Density fields: `PointCloudField`
 
-`fluidform/Field.py` — a scalar density field baked from a set of 3D points, sampled by a spatial-hash-accelerated grid (`SpatialHashGrid`, same file), used to drive variable infill thickness.
+`fluidform/field.py` — a scalar density field baked from a set of 3D points, sampled by a spatial-hash-accelerated grid (`SpatialHashGrid`, same file), used to drive variable infill thickness.
 
 ```python
-from fluidform.Field import PointCloudField
+from fluidform.field import PointCloudField
 
 pc_field = PointCloudField(res=(64, 64, 64),
                             bounds_min=(-50, -50, -50),
@@ -23,7 +23,7 @@ pc_field.update_field(points, count)
 ### Driving infill thickness from a field
 
 ```python
-from fluidform.Infills import Gyroid
+from fluidform.infills import Gyroid
 
 gyroid = Gyroid(period=8.0, thickness=0.5)
 gyroid.set_field_driven()   # thickness now multiplied by the field value at each point
@@ -36,10 +36,10 @@ A `Scene` is given a field via its `field=` constructor argument; when present, 
 
 ## Point clouds: `PointCloud`
 
-`fluidform/PointCloud.py` — a `GeometryObject` subclass (`bakeable=False`) for rendering large point sets directly, independent of any field use.
+`fluidform/point_cloud.py` — a `GeometryObject` subclass (`bakeable=False`) for rendering large point sets directly, independent of any field use.
 
 ```python
-from fluidform.PointCloud import PointCloud
+from fluidform.point_cloud import PointCloud
 
 pc = PointCloud(max_points=100000, center=(0,0,0), theme_color=(1,1,1), radius=0.1)
 pc.add_points(new_points, new_colors)
@@ -54,10 +54,10 @@ Like `FluidSystem`, a `PointCloud` is added to a scene simply by including it in
 
 ## Scene → voxel grid: `SceneVoxelizer`
 
-`fluidform/Voxelizer.py` — converts an entire multi-object scene (any mix of primitives, lattices, meshes) into a solid-fill voxel grid on the GPU, independent of the field/point-cloud systems above.
+`fluidform/voxelizer.py` — converts an entire multi-object scene (any mix of primitives, lattices, meshes) into a solid-fill voxel grid on the GPU, independent of the field/point-cloud systems above.
 
 ```python
-from fluidform.Voxelizer import SceneVoxelizer
+from fluidform.voxelizer import SceneVoxelizer
 
 voxelizer = SceneVoxelizer(scene, resolution=128, padding=0.05)
 result = voxelizer.voxelize()

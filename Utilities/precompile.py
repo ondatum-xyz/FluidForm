@@ -40,8 +40,8 @@ import taichi as ti
 # auto-init guard in SceneRenderer.py finds an existing runtime and skips.
 ti.init(arch=ti.gpu, offline_cache=True)
 
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.primitives import Box
+from fluidform.scene_renderer import Scene, BuildVolume
 
 
 def main() -> int:

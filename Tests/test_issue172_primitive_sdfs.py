@@ -36,8 +36,8 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Octahedron, Pipe, Pyramid
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Octahedron, Pipe, Pyramid
+from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

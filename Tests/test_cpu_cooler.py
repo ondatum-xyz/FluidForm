@@ -518,7 +518,7 @@ def test_v1_evolution_video():
 
 def test_g1_gyroid_types_in_infills():
     """CircularGyroid and SphericalGyroid classes exist in Infills."""
-    from fluidform.Infills import CircularGyroid, SphericalGyroid, BlendedGyroid
+    from fluidform.infills import CircularGyroid, SphericalGyroid, BlendedGyroid
     _assert(CircularGyroid is not None, "G1 CircularGyroid class exists")
     _assert(SphericalGyroid is not None, "G1 SphericalGyroid class exists")
     _assert(BlendedGyroid is not None, "G1 BlendedGyroid class exists")
@@ -557,7 +557,7 @@ def test_g2_cylindrical_gyroid_is_a_network():
     that symmetry. A gyroid in cylindrical coordinates repeats every 2 pi / N,
     not at every angle.)
     """
-    from fluidform.Infills import CircularGyroid
+    from fluidform.infills import CircularGyroid
     gy = CircularGyroid(period=5.0, thickness=0.3)
     ev = _lattice_sdf(gy)
     n = int(gy.n_theta)
@@ -581,7 +581,7 @@ def test_g3_spherical_gyroid_is_not_planar():
     """SphericalGyroid differs from the planar and cylindrical gyroids (it used
     to convert to spherical coordinates and straight back: the planar gyroid
     exactly) and is N-fold symmetric about the pole axis."""
-    from fluidform.Infills import BlendedGyroid, CircularGyroid, SphericalGyroid
+    from fluidform.infills import BlendedGyroid, CircularGyroid, SphericalGyroid
     sph = SphericalGyroid(period=5.0, thickness=0.3)
     ev = _lattice_sdf(sph)
     rng = np.random.default_rng(3)
@@ -612,7 +612,7 @@ def test_g4_no_seam_in_curvilinear_gyroids():
     non-integer N is the negative control: it must show a much larger jump,
     or this test could not catch a seam.
     """
-    from fluidform.Infills import CircularGyroid, SphericalGyroid
+    from fluidform.infills import CircularGyroid, SphericalGyroid
     ys = np.linspace(2.0, 30.0, 25)
 
     def jump(ev, centre, axis):

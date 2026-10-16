@@ -32,13 +32,13 @@ import math
 
 import taichi as ti
 
-from fluidform.Primitives import (
+from fluidform.primitives import (
     Sphere, Box, Cylinder, Cone, Pyramid,
     Capsule, RoundedBox, RoundedCylinder, Ellipsoid, RoundCone,
     Torus, Link, HexPrism, TriangularPrism, Octahedron,
     CutSphere, CutHollowSphere, SolidAngle, DeathStar, Polyhedron,
 )
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
 
 XS = [-32.0, -16.0, 0.0, 16.0, 32.0]      # columns
 ZS = [-24.0, -8.0, 8.0, 24.0]             # rows, back to front

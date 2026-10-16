@@ -61,7 +61,7 @@ def _mat(color=(0.8, 0.8, 0.8)):
 
 def _scene_sparse():
     """Few large primitives, lots of empty space between camera and geometry."""
-    from fluidform.Primitives import Sphere, Box, Torus
+    from fluidform.primitives import Sphere, Box, Torus
     return [
         Sphere(radius=4.0, center=[-9, 0, 0], **_mat((0.8, 0.3, 0.3))),
         Box(bounds=[3, 3, 3], center=[0, 0, 0], **_mat((0.3, 0.8, 0.3))),
@@ -76,7 +76,7 @@ def _scene_csg():
     operation per object, and chaining a second op onto an already-pending
     one is rejected by sync_objects_to_gpu().
     """
-    from fluidform.Primitives import Sphere, Box, Cylinder
+    from fluidform.primitives import Sphere, Box, Cylinder
     bx = Box(center=[-4, 0, 0], bounds=[3, 3, 3], **_mat((0.7, 0.7, 0.2)))
     sph = Sphere(radius=2.0, center=[-4, 0, 0], **_mat())
     cyl = Cylinder(radius=2.2, height=8.0, center=[4, 0, 0], **_mat((0.2, 0.6, 0.7)))
@@ -86,8 +86,8 @@ def _scene_csg():
 
 def _scene_tpms():
     """Thin-walled gyroid clipped to a box — the fidelity-risk scene."""
-    from fluidform.Primitives import Box
-    from fluidform.Infills import Gyroid
+    from fluidform.primitives import Box
+    from fluidform.infills import Gyroid
     infill = Gyroid(period=2.0, thickness=0.3, center=[0, 0, 0])
     bounds = Box(center=[0, 0, 0], bounds=[4, 4, 4], **_mat((0.6, 0.6, 0.7)))
     return [bounds.intersection(infill)], (0.0, 0.0, -16.0)
@@ -161,7 +161,7 @@ def _compare(id_off, depth_off, steps_off, id_on, depth_on, steps_on, name) -> d
 
 def run(name: str, res: int, omega_max: float = 1.6,
         _cache: dict = {}) -> dict:
-    from fluidform.SceneRenderer import Scene
+    from fluidform.scene_renderer import Scene
 
     # One Scene per named scene, reused across sweep configurations — the
     # relaxation knobs are runtime fields, so nothing needs rebuilding.
@@ -185,7 +185,7 @@ def run_golden_spec(spec, res: int, omega_max: float = 1.6,
     SceneSpec — the project's actual golden-image scene registry, not this
     module's own hand-picked sparse/csg/tpms set. Uses the spec's own
     cam_pos/cam_target rather than assuming a fixed camera."""
-    from fluidform.SceneRenderer import Scene
+    from fluidform.scene_renderer import Scene
     import taichi as ti
 
     if spec.name not in _cache:

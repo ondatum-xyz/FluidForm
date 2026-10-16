@@ -603,7 +603,7 @@ def test_type_id_coverage() -> list[Result]:
     results = []
 
     # Read sync_objects_to_gpu source and check for each class name
-    renderer_path = Path(__file__).resolve().parents[1] / "fluidform" / "SceneRenderer.py"
+    renderer_path = Path(__file__).resolve().parents[1] / "fluidform" / "scene_renderer.py"
     src = renderer_path.read_text()
 
     # Primitives that MUST have a type_id mapping
@@ -662,7 +662,7 @@ def test_capsule_is_roundcone_factory() -> list[Result]:
     to RoundCone.
     """
     results = []
-    primitives_path = Path(__file__).resolve().parents[1] / "fluidform" / "Primitives.py"
+    primitives_path = Path(__file__).resolve().parents[1] / "fluidform" / "primitives.py"
     src = primitives_path.read_text()
 
     no_capsule_class = "class Capsule(" not in src
@@ -704,7 +704,7 @@ def test_grid_lattice_accepts_lattice_type_kwarg() -> list[Result]:
     (this file stays Taichi-free) rather than instantiating directly.
     """
     results = []
-    infills_path = Path(__file__).resolve().parents[1] / "fluidform" / "Infills.py"
+    infills_path = Path(__file__).resolve().parents[1] / "fluidform" / "infills.py"
     src = infills_path.read_text()
 
     import re

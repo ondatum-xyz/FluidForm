@@ -7,7 +7,7 @@ Tests the geometry spec layer (_compute_specs) and the _direction_to_quat
 helper.  Taichi object construction (build()) is thin delegation and is
 covered by other test suites that already exercise Pipe/Sphere creation.
 
-Covers fluidform/PipeNetwork.py:
+Covers fluidform/pipe_network.py:
   - add_node returns sequential indices
   - node_count / edge_count properties
   - _compute_specs: 2-node 1-edge → 1 segment spec, 0 joint specs
@@ -48,7 +48,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
 
-from fluidform.PipeNetwork import PipeNetworkBuilder, _direction_to_quat
+from fluidform.pipe_network import PipeNetworkBuilder, _direction_to_quat
 
 
 # ---------------------------------------------------------------------------

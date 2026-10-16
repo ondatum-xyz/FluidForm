@@ -19,8 +19,8 @@ Startup: about 4 s on a cold kernel cache, under 1 s once cached.
 import taichi as ti
 import numpy as np
 
-from fluidform.PointCloud import PointCloud
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.point_cloud import PointCloud
+from fluidform.scene_renderer import Scene, BuildVolume
 
 def generate_galaxy(n_points=10000, arms=5, radius=40.0):
     """
@@ -75,7 +75,7 @@ def generate_galaxy(n_points=10000, arms=5, radius=40.0):
 # --- Setup ---
 # 1. Create PointCloud Object
 #
-# PointCloud.SDF (fluidform/PointCloud.py) is a per-point linear scan with no
+# PointCloud.SDF (fluidform/point_cloud.py) is a per-point linear scan with no
 # spatial acceleration structure (unlike FluidSystem, which buckets particles
 # into a SpatialHash so its metaball SDF only checks nearby ones) -- every ray
 # march step queries the distance to *every* point. Measured on this machine:

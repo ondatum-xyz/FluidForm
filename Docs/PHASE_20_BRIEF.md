@@ -18,7 +18,7 @@ Phase 17 profiling (`Tests/profile_phase17.py`, results recorded in `Docs/ROADMA
 
 ## The problem, precisely
 
-`_build_bvh` (`fluidform/SceneRenderer.py:2044-2105`) is a full Python-side recursive sort-and-split over **every** scene object:
+`_build_bvh` (`fluidform/scene_renderer.py:2044-2105`) is a full Python-side recursive sort-and-split over **every** scene object:
 
 ```python
 def _build_bvh(self):

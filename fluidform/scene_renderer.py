@@ -1,3 +1,4 @@
+import logging
 import contextlib
 
 import taichi as ti
@@ -6,26 +7,22 @@ import time as _time
 import math as _math
 import warnings as _warnings
 
-# Auto-initialise Taichi if the caller hasn't done so already.
-# Allows examples to run with a plain `python example.py` without any
-# ti.init() boilerplate.  main.py calls ti.init() explicitly before
-# importing Scene, so this branch is skipped in that case.
-if ti.lang.impl.get_runtime().prog is None:
-    ti.init(arch=ti.gpu, offline_cache=True)
-
-from .GeometryObject import Material, GeometryObject
-from .References import References, _srgb_to_linear
-from .Assets.Themes import themes
-from .PointCloud import PointCloud
-from .Field import PointCloudField
-from .FluidSystem import FluidSystem
+from .geometry_object import Material, GeometryObject
+from .references import References, _srgb_to_linear
+from .assets.themes import themes
+from .point_cloud import PointCloud
+from .field import PointCloudField
+from .fluid_system import FluidSystem
 from .undo_stack import UndoStack
 from .window_title import strip_fps_from_window_titles
 from . import __version__
-from .SceneIO import (
+from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
 )
+from ._runtime import enable_console_logging, ensure_init
+
+log = logging.getLogger("fluidform")
 
 # Class-name → type_id mapping used by evaluate_primitive's compile-time
 # branch gating.  Mirror of the dispatch table in sync_objects_to_gpu — keep
@@ -880,7 +877,7 @@ def _announce_version():
     global _version_announced
     if not _version_announced:
         _version_announced = True
-        print(f"[FluidForm] {version_banner()}", flush=True)
+        log.info(f"[FluidForm] {version_banner()}")
 
 
 
@@ -893,6 +890,7 @@ class Scene:
         #           objects — not by object count or render quality, and none
         #           of those are visible from the scene script. See
         #           compile_profile() for what each row costs.
+        ensure_init()
         self.verbose = bool(verbose)
         # Every Scene, headless or windowed, declares the version (once per
         # process); a windowed one prints it under the ASCII banner below.
@@ -946,7 +944,8 @@ class Scene:
             # Startup banner — terminal fonts are monospace, so this FIGlet
             # block lettering (unlike GGUI's proportional Go-Regular font,
             # see ControlsWindow/show_loading) renders exactly as laid out.
-            print(_STARTUP_BANNER, flush=True)
+            enable_console_logging()
+            log.info(_STARTUP_BANNER)
             _announce_version()
             # GGUI would append the frame rate to the title; the controls
             # panel already shows it (macOS only; elsewhere it stays).
@@ -1769,10 +1768,10 @@ class Scene:
         # already-compiled kernel; it only takes effect if set before the
         # first render/precompile() call. Same contract as used_type_ids and
         # has_csg — see replace_objects().
-        print(f"[FluidForm] cell_lists set to {value} — this only takes effect "
+        log.info(f"[FluidForm] cell_lists set to {value} — this only takes effect "
               f"if no kernel using scene_sdf_with_id_bvh has compiled yet "
               f"(ti.static bakes it at first trace; flipping it later is a "
-              f"silent no-op on already-compiled kernels).", flush=True)
+              f"silent no-op on already-compiled kernels).")
 
     @property
     def relaxed_tracing(self) -> bool:
@@ -1947,7 +1946,7 @@ class Scene:
         if after > self._edge_inside_before:
             gmin = self.grid_bounds_min[None]
             gmax = self.grid_bounds_max[None]
-            print(f"[Scene.{self._grid_edits[-1]}] WARNING: the edited surface reaches the edge of "
+            log.warning(f"[Scene.{self._grid_edits[-1]}] WARNING: the edited surface reaches the edge of "
                   f"the SDF grid ({gmin.x:.3g}, {gmin.y:.3g}, {gmin.z:.3g}) to "
                   f"({gmax.x:.3g}, {gmax.y:.3g}, {gmax.z:.3g}) and is clipped there. The grid "
                   f"is fitted to the objects with room for the first growing edit only "
@@ -2513,10 +2512,10 @@ class Scene:
         """
         new_ids, has_csg = _compute_scene_type_info(new_objects)
         if new_ids != self.used_type_ids:
-            print(f"[FluidForm] used_type_ids changed {sorted(self.used_type_ids)} → "
+            log.info(f"[FluidForm] used_type_ids changed {sorted(self.used_type_ids)} → "
                   f"{sorted(new_ids)} — new types will not be renderable by "
                   f"already-compiled kernels in this process (ti.static bakes "
-                  f"used_type_ids at first trace).", flush=True)
+                  f"used_type_ids at first trace).")
             self.used_type_ids = new_ids
         self.has_csg = has_csg
         self.objects = list(new_objects)
@@ -2914,7 +2913,7 @@ class Scene:
         skipped = [o for o in self.objects
                    if not getattr(o, "printed", True) and getattr(o, "enabled", True)]
         if skipped and self._grid_edits:
-            print(f"[Scene] WARNING: grid edits ({', '.join(dict.fromkeys(self._grid_edits))}) "
+            log.warning(f"[Scene] WARNING: grid edits ({', '.join(dict.fromkeys(self._grid_edits))}) "
                   f"hold every object, so {len(skipped)} unprinted object(s) can't be left "
                   f"out: {', '.join(type(o).__name__ for o in skipped)}.")
             skipped = []
@@ -3149,7 +3148,7 @@ class Scene:
 
         n = int(fluid_system.num_particles[None])
         if n == 0:
-            print("[freeze_fluid] No active particles — nothing to freeze.")
+            log.warning("[freeze_fluid] No active particles — nothing to freeze.")
             return None
 
         # ── Determine sampling bounds ─────────────────────────────────────
@@ -3162,7 +3161,7 @@ class Scene:
             b_min    = pos_np.min(axis=0) - inflate
             b_max    = pos_np.max(axis=0) + inflate
 
-        print(f"[freeze_fluid] Sampling {n} particles at resolution={resolution}³ …")
+        log.info(f"[freeze_fluid] Sampling {n} particles at resolution={resolution}³ …")
 
         # ── Sample fluid SDF into a grid ─────────────────────────────────
         b_min_v = ti.Vector(b_min.tolist())
@@ -3198,7 +3197,7 @@ class Scene:
             verts, faces, normals, _ = _measure.marching_cubes(
                 grid_data, level=0.0)
         except ValueError:
-            print("[freeze_fluid] No isosurface found at level 0.0.")
+            log.warning("[freeze_fluid] No isosurface found at level 0.0.")
             return None
 
         # Transform vertex indices back to world space
@@ -3211,16 +3210,16 @@ class Scene:
 
         # ── Watertightness advisory ───────────────────────────────────────
         if not mesh.is_watertight:
-            print("[freeze_fluid] WARNING: exported mesh is not watertight. "
+            log.warning("[freeze_fluid] WARNING: exported mesh is not watertight. "
                   "Particles near the sampling boundary may create open edges. "
                   "Consider enlarging the sampling bounds.")
 
         n_tris = len(faces)
         if filename:
             mesh.export(filename)
-            print(f"[freeze_fluid] Exported {n_tris:,} triangles → {filename}")
+            log.info(f"[freeze_fluid] Exported {n_tris:,} triangles → {filename}")
         else:
-            print(f"[freeze_fluid] Mesh ready ({n_tris:,} triangles). "
+            log.info(f"[freeze_fluid] Mesh ready ({n_tris:,} triangles). "
                   "Pass filename= to write STL.")
 
         return mesh
@@ -3271,7 +3270,7 @@ class Scene:
         -------
         bool — True only if a STEP file with at least one solid was written.
         """
-        from .StepWriter import write_scene_step, step_unsupported_reason
+        from .step_writer import write_scene_step, step_unsupported_reason
 
         # Class name alone isn't enough: a Box with a subtraction() is still
         # a Box, but the analytic writer can only emit the bare primitive.
@@ -3286,13 +3285,13 @@ class Scene:
             if self._grid_edits:
                 # The analytic writer emits the objects; the edits are only
                 # in sdf_grid (the tessellated path meshes that).
-                print(f"[export_step] WARNING: grid edits "
+                log.warning(f"[export_step] WARNING: grid edits "
                       f"({', '.join(dict.fromkeys(self._grid_edits))}) are not "
                       f"exported — the file holds the geometry from before them.")
             # write_scene_step names anything it skips.
             ok = write_scene_step(self.objects, path, name=self.name or "Scene")
             if not ok:
-                print("[export_step] No supported primitives found — nothing written.")
+                log.warning("[export_step] No supported primitives found — nothing written.")
             return ok
 
         # ── Tessellated path (issue #175) ─────────────────────────────────
@@ -3306,15 +3305,15 @@ class Scene:
                 "scenes composed only of Box/Sphere/Cylinder primitives."
             )
 
-        from .MarchingCubes import MarchingCubes
-        from .StepWriter import write_mesh_step
+        from .marching_cubes import MarchingCubes
+        from .step_writer import write_mesh_step
         mesh = MarchingCubes.mesh_scene(self, resolution)
         if mesh is None:
-            print("[export_step] MarchingCubes produced no mesh — nothing written.")
+            log.warning("[export_step] MarchingCubes produced no mesh — nothing written.")
             return False
         ok = write_mesh_step(mesh, path, name=self.name or "Scene")
         if not ok:
-            print("[export_step] The mesh has no closed bodies — nothing written.")
+            log.warning("[export_step] The mesh has no closed bodies — nothing written.")
         return ok
 
     # -------------------------------------------------------------------------
@@ -3397,7 +3396,7 @@ class Scene:
         self.hdri_pixels.from_numpy(np.ascontiguousarray(np.transpose(img, (1, 0, 2))))
         self.hdri_enabled[None] = 1
         self._hdri_loaded = True
-        print(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")
+        log.info(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")
 
     # -------------------------------------------------------------------------
     # Reference image overlay
@@ -3417,14 +3416,15 @@ class Scene:
         image in a sub-window, so this composites the image directly into
         the display buffer each frame (see ``_composite_reference_image``)
         rather than opening a separate floating window.
+
+        Raises ``FileNotFoundError`` if ``path`` doesn't exist.
         """
         import os
         import numpy as np
 
-        print(f"Importing reference image from: {path}")
+        log.info(f"Importing reference image from: {path}")
         if not os.path.exists(path):
-            print(f"Error: Image file not found at {path}")
-            return
+            raise FileNotFoundError(f"Reference image not found: {path}")
 
         img = None
         try:
@@ -3441,12 +3441,9 @@ class Scene:
                 from PIL import Image as _PIL
                 raw = _PIL.open(path).convert("RGBA")
                 img = np.asarray(raw, dtype=np.float32) / 255.0
-            except ImportError:
-                print("[import_reference_image] Install 'imageio' or 'Pillow' to load images.")
-                return
-            except Exception as e:
-                print(f"Failed to load image: {e}")
-                return
+            except ImportError as e:
+                raise ImportError(
+                    "import_reference_image needs 'imageio' or 'Pillow'") from e
 
         # Ensure (H, W, 4) RGBA in [0, 1]
         if img.ndim == 2:
@@ -3468,7 +3465,7 @@ class Scene:
         self.ref_image_scale = 1.0
         self.ref_image_offset = [0.0, 0.0]
         self.show_ref_image = True
-        print(f"Imported reference image: {path} ({w}×{h})")
+        log.info(f"Imported reference image: {path} ({w}×{h})")
 
     def clear_reference_image(self) -> None:
         """Remove the loaded reference image and hide the overlay."""
@@ -4144,7 +4141,7 @@ class Scene:
 
     def _open_controls_window(self):
         """Create (or recreate) the controls window."""
-        from .ControlsWindow import ControlsWindow
+        from .controls_window import ControlsWindow
         if self._controls_window and self._controls_window.alive:
             return
         self._controls_window = ControlsWindow(self)
@@ -4484,7 +4481,7 @@ class Scene:
         if boot:
             done = self._boot_done()
             for st in done.steps:
-                print(f"[FluidForm] {st['label']:<16} ready ({self._boot_tag(st)})", flush=True)
+                log.info(f"[FluidForm] {st['label']:<16} ready ({self._boot_tag(st)})")
         if self._overlays_active():
             self.composite_overlays(cam_pos, cam_target, pixel_stride,
                                     self._overlay_needs_sdf())
@@ -4602,27 +4599,26 @@ class Scene:
     def print_compile_profile(self) -> dict:
         """Print ``compile_profile()`` as a readable table. Returns the dict."""
         p = self.compile_profile()
-        print("[FluidForm] ── Compile-cost profile ─────────────────────────────", flush=True)
-        print(f"[FluidForm]   objects            {p['objects']}"
-              f"   (does NOT drive compile time — runtime obj_buffer dispatch)", flush=True)
-        print(f"[FluidForm]   distinct types     {p['n_types']}"
-              f"   ← dominant cost: {p['dispatch_branches']} inlined dispatch branches", flush=True)
+        log.info("[FluidForm] ── Compile-cost profile ─────────────────────────────")
+        log.info(f"[FluidForm]   objects            {p['objects']}"
+              f"   (does NOT drive compile time — runtime obj_buffer dispatch)")
+        log.info(f"[FluidForm]   distinct types     {p['n_types']}"
+              f"   ← dominant cost: {p['dispatch_branches']} inlined dispatch branches")
         for tid, label in p["types"]:
-            print(f"[FluidForm]       id {tid:<3} {label}", flush=True)
-        print(f"[FluidForm]   CSG in use         {p['csg']}"
-              f"{'   ← doubles the per-type cost above' if p['csg'] else ''}", flush=True)
-        print(f"[FluidForm]   grid-backed objs   {p['grid_objects']}"
-              f"{'   ← ti.static unrolled; sharp climb past 32' if p['grid_objects'] > 16 else ''}",
-              flush=True)
-        print(f"[FluidForm]   fluid systems      {p['fluid_systems']}", flush=True)
+            log.info(f"[FluidForm]       id {tid:<3} {label}")
+        log.info(f"[FluidForm]   CSG in use         {p['csg']}"
+              f"{'   ← doubles the per-type cost above' if p['csg'] else ''}")
+        log.info(f"[FluidForm]   grid-backed objs   {p['grid_objects']}"
+              f"{'   ← ti.static unrolled; sharp climb past 32' if p['grid_objects'] > 16 else ''}")
+        log.info(f"[FluidForm]   fluid systems      {p['fluid_systems']}")
         if p["static_unrolls"]:
-            print(f"[FluidForm]   → static unrolls   {p['static_unrolls']}"
-                  f"   (grid+fluid objects × inline sites)", flush=True)
-        print(f"[FluidForm]   slicing compiled   {p['slicing']}"
-              f"{'   (Scene(enable_slicing=False) drops it)' if p['slicing'] else ''}", flush=True)
-        print(f"[FluidForm]   sdf_cache / cells  {p['sdf_cache']} / {p['cell_lists']}", flush=True)
-        print(f"[FluidForm]   BVH nodes          {p['bvh_nodes']}", flush=True)
-        print("[FluidForm] ─────────────────────────────────────────────────────", flush=True)
+            log.info(f"[FluidForm]   → static unrolls   {p['static_unrolls']}"
+                  f"   (grid+fluid objects × inline sites)")
+        log.info(f"[FluidForm]   slicing compiled   {p['slicing']}"
+              f"{'   (Scene(enable_slicing=False) drops it)' if p['slicing'] else ''}")
+        log.info(f"[FluidForm]   sdf_cache / cells  {p['sdf_cache']} / {p['cell_lists']}")
+        log.info(f"[FluidForm]   BVH nodes          {p['bvh_nodes']}")
+        log.info("[FluidForm] ─────────────────────────────────────────────────────")
         return p
 
     def precompile(self):
@@ -4643,7 +4639,7 @@ class Scene:
         t_total = time.time()
         pixel_stride = 1
 
-        print("[FluidForm] Warming kernel cache — first run only, future starts are instant.", flush=True)
+        log.info("[FluidForm] Warming kernel cache — first run only, future starts are instant.")
 
         # Step 1: Visibility kernel — G-buffer for picking / overhang.
         #
@@ -4668,7 +4664,7 @@ class Scene:
                     "visibility", "Visibility kernel (1/2)",
                     "Ray marching, BVH traversal, G-buffer write",
                     None if boot.expect_cached else "Compiles once; later starts load it from cache")
-                print("[FluidForm] (1/2) Visibility     compiling…", flush=True)
+                log.info("[FluidForm] (1/2) Visibility     compiling…")
                 t1 = time.time()
                 u = self.uniforms[None]
                 self.render_visibility(
@@ -4680,10 +4676,10 @@ class Scene:
                 self._vis_compiled = True
                 t1_elapsed = time.time() - t1
                 st = boot.finish()
-                print(f"[FluidForm] (1/2) Visibility     ready ({self._boot_tag(st)})", flush=True)
+                log.info(f"[FluidForm] (1/2) Visibility     ready ({self._boot_tag(st)})")
             else:
-                print("[FluidForm] (1/2) Visibility     skipped — no overhang/selection "
-                      "consumer (compiles on first use)", flush=True)
+                log.info("[FluidForm] (1/2) Visibility     skipped — no overhang/selection "
+                      "consumer (compiles on first use)")
 
             # Step 2: RT motion-preview kernel — the sole raster tier (Direct).
             # This is the same kernel used for the RT camera-movement preview
@@ -4694,7 +4690,7 @@ class Scene:
                 f"Direct kernel{' + SDF cache' if grid else ''} ({n_steps}/{n_steps})",
                 "Unshadowed direct lighting + glass",
                 None if boot.expect_cached else "Compiles once; later starts load it from cache")
-            print("[FluidForm] (2/2) Direct         compiling…", flush=True)
+            log.info("[FluidForm] (2/2) Direct         compiling…")
             t3 = time.time()
             self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride,
                                         grid)
@@ -4710,7 +4706,7 @@ class Scene:
             self._rt_tonemap()
             t3_elapsed = time.time() - t3
             st = boot.finish()
-            print(f"[FluidForm] (2/2) Direct         ready ({self._boot_tag(st)})", flush=True)
+            log.info(f"[FluidForm] (2/2) Direct         ready ({self._boot_tag(st)})")
 
             # Overhang overlay JIT-compiles on first use — only paid when
             # show_overhang is toggled AND a build volume is set, which most
@@ -4724,10 +4720,10 @@ class Scene:
                 ov.warmup()
                 ov.warmup_present(self.canvas, self.pixels)
                 st = boot.finish()
-                print(f"[FluidForm] Controls UI      ready ({self._boot_tag(st)})", flush=True)
+                log.info(f"[FluidForm] Controls UI      ready ({self._boot_tag(st)})")
 
         t_all = time.time() - t_total
-        print(f"[FluidForm] Startup ready in {t_all:.1f}s — Ray Trace kernel compiles on first toggle into RT mode.", flush=True)
+        log.info(f"[FluidForm] Startup ready in {t_all:.1f}s — Ray Trace kernel compiles on first toggle into RT mode.")
         self._boot_done()
         self.is_initialized = True
         self._rt_compiled = False
@@ -8191,7 +8187,7 @@ class Scene:
         units) and show them in the viewport (Direct quality). Returns the
         ``FeatureSizeReport``; see ``Printability.FeatureSizeChecker``. Only
         the printed objects count."""
-        from .Printability import FeatureSizeChecker
+        from .printability import FeatureSizeChecker
         with self.printed_only():
             report = FeatureSizeChecker(self, min_feature_size, resolution=resolution, **kwargs).check()
         self.set_feature_report(report)
@@ -8339,12 +8335,12 @@ class Scene:
                         "Progressive path tracer + ACES tonemap",
                         None if boot.expect_cached else
                         f"Compiles once — about {boot.estimate('raytrace'):.0f} s the first time")
-                    print("[FluidForm] Ray Trace        compiling…", flush=True)
+                    log.info("[FluidForm] Ray Trace        compiling…")
                     self._rt_clear_full()
                     self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
                     self._rt_tonemap()
                     st = boot.finish()
-                    print(f"[FluidForm] Ray Trace        ready ({self._boot_tag(st)})", flush=True)
+                    log.info(f"[FluidForm] Ray Trace        ready ({self._boot_tag(st)})")
                     # Also warm the motion-preview kernel so the first orbit/pan
                     # doesn't hitch waiting for JIT compilation.
                     if motion_fresh:
@@ -9007,7 +9003,7 @@ class Scene:
 
         if obj_id < 0:
             self.picked_object = None
-            print(f"[Picker] ({px}, {py}) → background")
+            log.info(f"[Picker] ({px}, {py}) → background")
             return None
 
         # Look up the matching Python object by its position in self.objects.
@@ -9028,12 +9024,12 @@ class Scene:
                         f"{k}={v:.4g}" if isinstance(v, float) else f"{k}={v}"
                         for k, v in info.items()
                     )
-            print(f"[Picker] ({px}, {py}) → object {obj_id}: {name} "
+            log.info(f"[Picker] ({px}, {py}) → object {obj_id}: {name} "
                   f"({type(obj).__name__})  centre=({cx:.2f}, {cy:.2f}, {cz:.2f}){info_str}")
             return obj
 
         self.picked_object = None
-        print(f"[Picker] ({px}, {py}) → object_id {obj_id} (out of range)")
+        log.warning(f"[Picker] ({px}, {py}) → object_id {obj_id} (out of range)")
         return None
 
     def clear_pick(self):
@@ -9210,10 +9206,10 @@ class Scene:
         state = self._undo_stack.undo()
         if state is not None:
             self._restore_state(state)
-            print(f"[Undo] Restored state "
+            log.info(f"[Undo] Restored state "
                   f"({self._undo_stack.current_index + 1}/{self._undo_stack.depth})")
             return True
-        print("[Undo] Nothing to undo.")
+        log.info("[Undo] Nothing to undo.")
         return False
 
     def redo(self) -> bool:
@@ -9227,10 +9223,10 @@ class Scene:
         state = self._undo_stack.redo()
         if state is not None:
             self._restore_state(state)
-            print(f"[Redo] Restored state "
+            log.info(f"[Redo] Restored state "
                   f"({self._undo_stack.current_index + 1}/{self._undo_stack.depth})")
             return True
-        print("[Redo] Nothing to redo.")
+        log.info("[Redo] Nothing to redo.")
         return False
 
     @ti.kernel

@@ -42,8 +42,8 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
 
 # ── Output directory for PNG exports ─────────────────────────────────────────
 OUT_DIR = Path(__file__).parent / "test_outputs"

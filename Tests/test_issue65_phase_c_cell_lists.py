@@ -30,9 +30,9 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Box, Sphere, Torus, Cylinder, Cone
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere, Torus, Cylinder, Cone
+from fluidform.infills import Gyroid
+from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -226,7 +226,7 @@ def test_disabled_for_scene_with_fluid():
     refit path exists for candidate membership, unlike the BVH's Phase 20
     fluid refit) — cell_lists=True should not silently misbehave."""
     print("\n[test_disabled_for_scene_with_fluid]")
-    from fluidform.FluidSystem import FluidSystem
+    from fluidform.fluid_system import FluidSystem
     fluid = FluidSystem(max_particles=64, domain_size=(32, 32, 32), radius=0.5)
     objects = [Box(bounds=[1, 1, 1], center=[5, 0, 0]), fluid]
     scene = _make_scene(objects)

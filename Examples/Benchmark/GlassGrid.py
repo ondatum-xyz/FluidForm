@@ -1,8 +1,8 @@
 import taichi as ti
 
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Box
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.assets.library import MaterialsLibrary
 
 # Initialize Materials
 mat_lib = MaterialsLibrary()

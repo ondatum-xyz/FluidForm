@@ -28,8 +28,8 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Sphere, Box
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Sphere, Box
+from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

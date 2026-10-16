@@ -31,9 +31,9 @@ import math
 
 import taichi as ti
 
-from fluidform.Primitives import Thread, Cylinder, Box, HexPrism, list_threads
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Thread, Cylinder, Box, HexPrism, list_threads
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.assets.library import MaterialsLibrary
 
 mat = MaterialsLibrary()
 

@@ -38,8 +38,8 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
 
 # ── Output dir ────────────────────────────────────────────────────────────────
 OUT_DIR = Path(__file__).parent.parent / "test_outputs"
@@ -487,7 +487,7 @@ def test_floor_visible_in_rt():
     """Build plate floor must appear in RT mode via the get_background fix."""
     print("\n[test_floor_visible_in_rt]")
     try:
-        from fluidform.SceneRenderer import BuildVolume
+        from fluidform.scene_renderer import BuildVolume
         bv = BuildVolume(center=[0, 0, 0], size=[20, 20, 20])
     except Exception as e:
         _assert(False, f"BuildVolume failed: {e}"); return

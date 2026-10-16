@@ -35,11 +35,11 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Physics import (
+from fluidform.physics import (
     PLA, SS316L, LIBRARY, MechanicalMaterial, get_material, list_materials,
     VoxelGrid, LoadCase, FixedSupport, Force, Pressure, Gravity,
 )
-from fluidform.Primitives import Box, Sphere
+from fluidform.primitives import Box, Sphere
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -167,8 +167,8 @@ def test_gravity():
 
 def test_end_to_end():
     print("\n5  Scene -> SceneVoxelizer -> load case")
-    from fluidform.SceneRenderer import Scene
-    from fluidform.Voxelizer import SceneVoxelizer
+    from fluidform.scene_renderer import Scene
+    from fluidform.voxelizer import SceneVoxelizer
     beam = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([20.0, 3.0, 3.0]))
     beam.mechanical = PLA
     ball = Sphere(center=ti.Vector([22.0, 0.0, 0.0]), radius=4.0)

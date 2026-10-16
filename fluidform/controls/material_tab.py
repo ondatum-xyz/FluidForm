@@ -6,7 +6,7 @@ from .widgets import f32_eq, hint, heading, FORM
 
 
 def draw(gui, renderer, state):
-    from fluidform.GeometryObject import Material
+    from fluidform.geometry_object import Material
     r = renderer
 
     obj = r.picked_object

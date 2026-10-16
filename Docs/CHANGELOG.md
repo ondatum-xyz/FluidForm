@@ -6,6 +6,22 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Release prep: licence, public API, module names, library behaviour
+  (roadmap Phases 1–2).** Licensed under Apache-2.0. Everything public is
+  importable from `fluidform` itself (`from fluidform import Scene, Box,
+  Gyroid`), resolved lazily so `import fluidform` doesn't import Taichi;
+  `fluidform.api` stays as an alias. Modules renamed to lowercase
+  (`scene_renderer`, `primitives`, `geometry_object`, `assets.library`, ...);
+  the old CamelCase names still import through a finder in
+  `fluidform/__init__.py` with a `DeprecationWarning`. Taichi is no longer
+  initialised at import: `ensure_init()` runs on first construction of
+  anything that allocates fields, and `fluidform.init(**ti_init_kwargs)` picks
+  the backend. Library messages go through `logging.getLogger("fluidform")`
+  instead of `print` (a windowed `Scene` attaches a console handler;
+  `fluidform.enable_console_logging()` for scripts).
+  `Scene.import_reference_image` raises `FileNotFoundError` instead of
+  printing and returning.
+
 - **Print check: flag features below a minimum size (#208).** New
   `FeatureSizeChecker(scene, min_feature_size)` in `Printability.py`
   voxelises the scene (resolution automatic, about three voxels across the

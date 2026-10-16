@@ -31,7 +31,7 @@ ti.init(arch=ti.gpu, offline_cache=True)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Examples" / "Advanced"))
 
-from fluidform.SceneRenderer import Scene
+from fluidform.scene_renderer import Scene
 
 import advanced_rocket_engine as rocket_engine
 

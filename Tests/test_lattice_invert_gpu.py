@@ -8,7 +8,7 @@ Background
 `Gyroid(lattice_type='sheet', thickness=-t, invert=True)` carves the
 complementary labyrinth of the same surface — the documented way to split
 a heat-exchanger core into two non-mixing fluid domains (see the comment in
-`Lattice.__init__`, fluidform/Infills.py).
+`Lattice.__init__`, fluidform/infills.py).
 
 `Lattice.SDF` honoured it on the CPU, but `Scene.sync_objects_to_gpu` packed
 lattice params as `(period, thickness, lattice_type, coord_type)` with no
@@ -42,9 +42,9 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Infills import Gyroid, SchwarzD, SchwarzP
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import Scene
+from fluidform.infills import Gyroid, SchwarzD, SchwarzP
+from fluidform.primitives import Box
+from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

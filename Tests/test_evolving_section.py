@@ -88,7 +88,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 from scipy import ndimage
 
-from fluidform.EvolvingSection import (ChainSection, DiscSplittingSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
+from fluidform.evolving_section import (ChainSection, DiscSplittingSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
                                        SplittingSection, _BandMixin)
 import example_coral_cores as cc
 

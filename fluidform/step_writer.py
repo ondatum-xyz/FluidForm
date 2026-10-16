@@ -12,9 +12,12 @@ Investigation note (Phase 13):
 """
 
 from __future__ import annotations
+import logging
 import math
 import datetime
 from typing import List, Optional, Tuple
+
+log = logging.getLogger("fluidform")
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -439,7 +442,7 @@ def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene",
             raise ValueError(
                 f"write_scene_step(strict=True): {len(skipped)} object(s) "
                 f"cannot be written exactly: {listing}")
-        print(f"[StepWriter] SKIPPED {len(skipped)} object(s): {listing}")
+        log.warning(f"[StepWriter] SKIPPED {len(skipped)} object(s): {listing}")
 
     # ── Mandatory AP214 product/context boilerplate ─────────────────────────
     sf, rep_ctx, app_ctx = _begin()
@@ -478,7 +481,7 @@ def write_scene_step(objects: list, path: str, name: str = "FluidForm Scene",
 
     n = len(solid_ids)
     kinds = ", ".join(solid_labels)
-    print(f"[StepWriter] Wrote {n} solid(s) ({kinds}) → {path}")
+    log.info(f"[StepWriter] Wrote {n} solid(s) ({kinds}) → {path}")
     return True
 
 
@@ -602,7 +605,7 @@ def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene") -> bool:
     bodies = [b for b in mesh.split(only_watertight=False) if len(b.faces)]
     closed = [b for b in bodies if b.is_watertight]
     if len(closed) < len(bodies):
-        print(f"[StepWriter] {len(bodies) - len(closed)} open mesh body(ies) left out "
+        log.warning(f"[StepWriter] {len(bodies) - len(closed)} open mesh body(ies) left out "
               f"(not watertight).")
     if not closed:
         return False
@@ -637,11 +640,11 @@ def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene") -> bool:
         items.append(sf.e("BREP_WITH_VOIDS", f"'solid',#{shell},{_list_refs(void_refs)}"))
     orphans = [vi for vi, oi in owner.items() if oi is None]
     if orphans:
-        print(f"[StepWriter] {len(orphans)} cavity surface(s) with no body around them left out.")
+        log.warning(f"[StepWriter] {len(orphans)} cavity surface(s) with no body around them left out.")
 
     _finish(sf, path, name, "ADVANCED_BREP_SHAPE_REPRESENTATION", items, rep_ctx, app_ctx)
     n_tri = int(sum(len(b.faces) for b in closed))
-    print(f"[StepWriter] Wrote {len(outers)} tessellated solid(s), {len(voids) - len(orphans)} "
+    log.info(f"[StepWriter] Wrote {len(outers)} tessellated solid(s), {len(voids) - len(orphans)} "
           f"void(s), {n_tri:,} triangles → {path}")
     return True
 

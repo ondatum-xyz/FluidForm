@@ -39,8 +39,8 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
 
 # ── Output directory for PNG exports ──────────────────────────────────────────
 OUT_DIR = Path(__file__).parent / "test_outputs"
@@ -372,7 +372,7 @@ def test_rt_object_visible_after_convergence():
     Uses a dedicated camera position rather than the module default CAM_POS
     (0,0,-25). All three "Dark" theme lights (directional pointing toward
     +x+y+z, and point lights on the +z / near-overhead side — see
-    fluidform/Assets/Themes.py) graze or miss the hemisphere CAM_POS looks
+    fluidform/assets/themes.py) graze or miss the hemisphere CAM_POS looks
     at entirely, so that view is lit only by ambient/skylight and is
     indistinguishable from (or even dimmer than) the background — verified
     by direct measurement, not renderer noise. This camera instead looks

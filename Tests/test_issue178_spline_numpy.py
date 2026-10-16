@@ -36,7 +36,7 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Sphere, Spline, Sweep
+from fluidform.primitives import Sphere, Spline, Sweep
 from _spline_reference import LegacySpline
 
 PASS = "\033[32mPASS\033[0m"

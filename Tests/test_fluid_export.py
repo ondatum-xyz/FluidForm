@@ -32,9 +32,9 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.FluidSystem import FluidSystem
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.fluid_system import FluidSystem
+from fluidform.primitives import Box
+from fluidform.scene_renderer import Scene, BuildVolume
 
 OUT_DIR = Path(__file__).parent / "test_outputs"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -223,7 +223,7 @@ def test_i5_marching_cubes_phase10_signature():
     print("\nI5  MarchingCubes Phase 10 signature regression")
     import ast
     import inspect
-    from fluidform.MarchingCubes import MarchingCubes
+    from fluidform.marching_cubes import MarchingCubes
 
     src = inspect.getsource(MarchingCubes)
     tree = ast.parse(src)
