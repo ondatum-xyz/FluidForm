@@ -62,27 +62,45 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` �
 
 ## CI / Local Automation
 
-No CI pipeline currently exists (`.github/workflows/` is empty).
-A minimal addition to enable automated testing of the pure-Python suites:
+| Workflow | Runs on | When | What |
+|---|---|---|---|
+| `ci.yml` | GitHub-hosted | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on Linux/Windows/macOS × py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10–3.13 and at minimum dependency versions, CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
+| `nightly.yml` | GitHub-hosted | 03:00 UTC daily, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
+| `gpu-metal.yml` | self-hosted Mac | 02:00 UTC daily, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
 
-```yaml
-# .github/workflows/unit-tests.yml
-name: Unit Tests
-on: [push, pull_request]
-jobs:
-  unit:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.10" }
-      - run: pip install numpy
-      - run: |
-          python Tests/test_undo_stack.py
-          python Tests/test_pipe_network.py
-```
+Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
+A suite that only fails without a GPU gets `needs_gpu`; one that asks for
+`ti.gpu`/`ti.metal` gets `gpu` so the Metal job runs it on the real backend.
 
-GPU-dependent suites (everything else) remain local-only given the hardware requirement and 60–120 s JIT compile times.
+### Self-hosted Metal runner
+
+Hosted runners have no GPU, so `gpu-metal.yml` runs on a Mac registered as a
+runner with the extra label `metal`.
+
+1. GitHub → repo **Settings → Actions → Runners → New self-hosted runner**,
+   macOS / ARM64. Run the download commands it shows, in e.g.
+   `~/actions-runner`.
+2. Configure with the token it shows, adding the label:
+   ```bash
+   ./config.sh --url https://github.com/GibbinsJosh/FluidForm --token <TOKEN> --labels metal
+   ```
+3. Install it as a login service so it starts with your session (a launch
+   agent runs in the GUI session, which Metal needs):
+   ```bash
+   ./svc.sh install && ./svc.sh start
+   ```
+4. Run the workflow once by hand (**Actions → GPU (Metal, self-hosted) →
+   Run workflow**); its first step fails unless Taichi gets the Metal backend.
+
+The job needs the 3.10 framework Python at
+`/Library/Frameworks/Python.framework/Versions/3.10/bin/python3` and builds a
+throwaway venv per run, so it never touches your own editable install. Jobs
+only run while the Mac is awake and online; queued runs wait. Golden images
+are machine-specific, which is why they run here and not on hosted runners.
+
+**Before the repo goes public:** self-hosted runners execute workflow code on
+your machine. The workflow already refuses PRs from forks; keep it that way,
+and consider restricting the runner to this repository in its settings.
 
 ---
 

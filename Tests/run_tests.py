@@ -55,12 +55,15 @@ from pathlib import Path
 
 # Optional "tags" on a suite, used by CI to pick what runs where:
 #   slow       -- over ~40s locally; nightly CI only, not per-PR
+#   gpu        -- runs on the GPU backend when there is one (ti.gpu/metal);
+#                 hosted CI gets the CPU fallback, the self-hosted Metal job
+#                 (.github/workflows/gpu-metal.yml) the real thing
 #   needs_gpu  -- asserts on a real GPU backend (Metal/CUDA/Vulkan); hosted
 #                 CI runners have none
 #   macos      -- uses macOS-only APIs
 #   timing     -- asserts on wall-clock/compile-time budgets, too noisy on
 #                 shared CI runners
-SUITE_TAGS = {"slow", "needs_gpu", "macos", "timing"}
+SUITE_TAGS = {"slow", "gpu", "needs_gpu", "macos", "timing"}
 
 SUITES: list[dict] = [
     {
@@ -77,6 +80,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "scene_sdf",
+        "tags":    ["gpu"],
         "file":    "test_scene_sdf.py",
         "desc":    "GPU SDF dispatch, type_id coverage, BVH vs. linear-scan agreement",
         "timeout": 180,
@@ -96,7 +100,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "shading_compile_perf",
-        "tags":    ["slow", "timing"],
+        "tags":    ["slow", "timing", "gpu"],
         "file":    "test_shading_compile_perf.py",
         "desc":    "Shading-kernel compile-time budget and static-analysis checks",
         "timeout": 600,
@@ -228,13 +232,14 @@ SUITES: list[dict] = [
     },
     {
         "name":    "issue175_step_tessellated",
-        "tags":    ["slow"],
+        "tags":    ["slow", "gpu"],
         "file":    "test_issue175_step_tessellated.py",
         "desc":    "Issue #175 regression: export_step writes faceted STEP solids (voids for cavities) for grid edits and CSG, no PLY/temp files; STEP length unit is millimetres; OpenCascade read-back when OCP is installed",
         "timeout": 600,
     },
     {
         "name":    "issue174_grid_plate",
+        "tags":    ["gpu"],
         "file":    "test_issue174_grid_plate.py",
         "desc":    "Issue #174 regression: grid edits (fillet, shell, offset+) on a part resting on the plate leave the underside intact; the grid extends below the plate by the edit's growth and the shelled part exports as a closed STL",
         "timeout": 600,
@@ -382,6 +387,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "issue67_relaxed_tracing",
+        "tags":    ["gpu"],
         "file":    "test_issue67_relaxed_tracing.py",
         "desc":    "Issue #67 regression: auto-relaxed sphere tracing depth agreement vs. unrelaxed baseline (pytest-parametrized, no __main__)",
         "timeout": 30,
@@ -389,6 +395,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "issue77_overlay_compile",
+        "tags":    ["gpu"],
         "file":    "test_issue77_overlay_compile.py",
         "desc":    "Issue #77 regression: quality-0 (\"Direct\") kernel cold-compile cost after collapsing 4x inline scene_sdf_with_id_bvh to one call site",
         "timeout": 90,
