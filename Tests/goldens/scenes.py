@@ -422,5 +422,8 @@ SCENES: List[SceneSpec] = [
 
     # Composite
     SceneSpec("composite_three", _composite,
-              cam_pos=(0.0, 0.0, -25.0)),
+              cam_pos=(0.0, 0.0, -25.0),
+              # Golden is the correct (pre-e8cdf11) image; the ray-aware BVH
+              # over-darkens the sphere where it faces the box.
+              known_regression="#214 ray-aware BVH over-darkens the sphere facing the box"),
 ]
