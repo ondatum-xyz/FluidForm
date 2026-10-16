@@ -12,10 +12,10 @@
 
 ```python
 import taichi as ti
-from fluidform.Primitives import Box
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Box
+from fluidform.infills import Gyroid
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.assets.library import MaterialsLibrary
 
 mat = MaterialsLibrary()
 

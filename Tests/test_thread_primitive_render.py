@@ -26,8 +26,8 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Cylinder, Thread
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Cylinder, Thread
+from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

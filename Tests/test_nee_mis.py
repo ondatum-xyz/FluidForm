@@ -44,7 +44,7 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
         _failures.append(msg)
 
 
-_SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "SceneRenderer.py"
+_SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "scene_renderer.py"
 _SR_SRC  = _SR_PATH.read_text(encoding="utf-8")
 
 def _sets_default(src: str, field: str, value: str) -> bool:

@@ -7,9 +7,9 @@ from unittest.mock import MagicMock, patch
 # Add the parent directory to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.GeometryObject import GeometryObject, Material
-from fluidform.Primitives import Box
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.geometry_object import GeometryObject, Material
+from fluidform.primitives import Box
 
 # Initialize Taichi on CPU to avoid GPU requirement for tests
 ti.init(arch=ti.cpu)

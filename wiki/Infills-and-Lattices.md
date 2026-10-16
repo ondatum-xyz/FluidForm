@@ -1,6 +1,6 @@
 # Infills & Lattices
 
-`fluidform/Infills.py` implements Triply Periodic Minimal Surfaces (TPMS) and other lattice infills as `GeometryObject`s — the same real surfaces used for AM lattice design, not approximations. Every lattice can be intersected/subtracted with a container shape (see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms)) to confine it, e.g. `box.intersection(gyroid)`.
+`fluidform/infills.py` implements Triply Periodic Minimal Surfaces (TPMS) and other lattice infills as `GeometryObject`s — the same real surfaces used for AM lattice design, not approximations. Every lattice can be intersected/subtracted with a container shape (see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms)) to confine it, e.g. `box.intersection(gyroid)`.
 
 ## Shared base: `Lattice`
 

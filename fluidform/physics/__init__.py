@@ -4,7 +4,7 @@ S1, this package so far: mechanical materials and load cases on a voxel
 grid. The voxel finite-element solver (S2) and what builds on it follow;
 see Docs/ROADMAP.md -> Structural Optimisation.
 
-    from fluidform.Physics import PLA, LoadCase, FixedSupport, Force, VoxelGrid
+    from fluidform.physics import PLA, LoadCase, FixedSupport, Force, VoxelGrid
 
     part.mechanical = PLA
     case = LoadCase("bracket").add(

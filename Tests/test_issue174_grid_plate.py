@@ -43,9 +43,9 @@ import taichi as ti
 
 ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
 
-from fluidform.MarchingCubes import MarchingCubes
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import BuildVolume, Scene
+from fluidform.marching_cubes import MarchingCubes
+from fluidform.primitives import Box
+from fluidform.scene_renderer import BuildVolume, Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

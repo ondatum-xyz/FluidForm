@@ -1,9 +1,11 @@
 import taichi as ti
-from fluidform.Assets.Themes import themes
+from fluidform.assets.themes import themes
+from ._runtime import ensure_init
 
 @ti.data_oriented
 class PolyHexGrid:
     def __init__(self, res, bounds_min, bounds_max, inflation_layers=3, layer_width=1.0):
+        ensure_init()
         self.res = res
         self.bounds_min = ti.Vector(bounds_min)
         self.bounds_max = ti.Vector(bounds_max)

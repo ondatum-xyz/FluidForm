@@ -21,8 +21,8 @@ Run:
 """
 
 import taichi as ti
-from fluidform.Primitives import Box, Sphere, Cylinder
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere, Cylinder
+from fluidform.scene_renderer import Scene
 
 # ── Build a simple multi-primitive scene ─────────────────────────────────
 

@@ -8,11 +8,11 @@ Effort annotations: S = hours, M = days, L = week+.
 
 ---
 
-## Structural Optimisation — a new `fluidform/Physics/` (L)
+## Structural Optimisation — a new `fluidform/physics/` (L)
 
 Tracked in GitHub issue #114.
 
-The old `fluidform/Physics/` was rocket-propulsion analysis that nothing in
+The old `fluidform/physics/` was rocket-propulsion analysis that nothing in
 the library used, and was removed in October 2026. Physics comes back with
 a different job: making the parts FluidForm builds stronger and lighter. The
 pieces it builds on already exist:
@@ -27,8 +27,8 @@ pieces it builds on already exist:
 
 ### S1 — Materials and load cases (M) [x]
 
-Done: `fluidform/Physics/materials.py` (`MechanicalMaterial`, six-material
-library, `obj.mechanical`) and `fluidform/Physics/loads.py` (`LoadCase`,
+Done: `fluidform/physics/materials.py` (`MechanicalMaterial`, six-material
+library, `obj.mechanical`) and `fluidform/physics/loads.py` (`LoadCase`,
 `FixedSupport`, `Force`, `Pressure`, `Gravity`, rasterised onto voxel-grid
 nodes by `LoadCase.rasterise(VoxelGrid)`, handed to the solver as
 `ti.ndarray` via `to_taichi()`). Units mm, N, MPa. Regions select the
@@ -92,7 +92,7 @@ deflection. Load-case editing stays in code at first.
 `GridLattice(..., lattice_type='skeletal')` crashed:
 `TypeError: got multiple values for keyword argument 'lattice_type'`.
 
-**Root cause**: `fluidform/Infills.py`'s `GridLattice.__init__` (~line 183)
+**Root cause**: `fluidform/infills.py`'s `GridLattice.__init__` (~line 183)
 hardcoded `super().__init__(lattice_type='skeletal', **kwargs)` without
 `lattice_type` being one of its own named parameters, so a caller passing
 it explicitly landed in `**kwargs` and collided with the hardcoded value.
@@ -821,7 +821,7 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
   The analytic path is used as primary; CadQuery remains an optional future path.
 
 - **[x] `StepWriter` — pure-Python ISO 10303-21 AP214 writer** (M)
-  `fluidform/StepWriter.py`: `write_scene_step(objects, path)` supports Box,
+  `fluidform/step_writer.py`: `write_scene_step(objects, path)` supports Box,
   Sphere, and Cylinder with correct B-Rep topology (MANIFOLD_SOLID_BREP,
   CLOSED_SHELL, ADVANCED_FACE, shared EDGE_CURVEs).  Zero external dependencies.
 

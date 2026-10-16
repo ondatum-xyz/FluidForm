@@ -71,8 +71,8 @@ from dataclasses import dataclass
 
 import taichi as ti
 
-from fluidform.GeometryObject import GeometryObject, Material
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.geometry_object import GeometryObject, Material
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 # ── Materials ────────────────────────────────────────────────────────────────
 # Pale grey skin and blue lattice (both one print, coloured apart so the core

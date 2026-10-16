@@ -28,9 +28,9 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import taichi as ti
 ti.init(arch=ti.gpu, offline_cache=True)
 
-from fluidform.Primitives import Box, Sphere, Cylinder
-from fluidform.Infills import Gyroid
-from fluidform.SceneRenderer import Scene
+from fluidform.primitives import Box, Sphere, Cylinder
+from fluidform.infills import Gyroid
+from fluidform.scene_renderer import Scene
 
 
 def test_auto_enable_all_bakeable():
@@ -66,7 +66,7 @@ def test_mixed_bakeable_and_analytic():
     BVH query wherever has_analytic_layer is set.
     """
     print("\n[test_mixed_bakeable_and_analytic]")
-    from fluidform.References import RefPlane
+    from fluidform.references import RefPlane
     b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
     ref = RefPlane()
     scene = Scene(objects=[b, ref], headless=True, res=(64, 64))
@@ -82,7 +82,7 @@ def test_auto_disable_all_non_bakeable():
     """Scene with zero bakeable objects should disable the voxel grid entirely
     (nothing to bake, so skip the unnecessary bake in _ensure_grid_clean)."""
     print("\n[test_auto_disable_all_non_bakeable]")
-    from fluidform.References import RefPlane
+    from fluidform.references import RefPlane
     scene = Scene(objects=[RefPlane()], headless=True, res=(64, 64))
 
     assert scene.use_sdf_cache[None] == 0, \
@@ -141,7 +141,7 @@ def test_lattice_bakeable_threshold():
     than hardcoding the old 2.0mm boundary.
     """
     print("\n[test_lattice_bakeable_threshold]")
-    from fluidform.Infills import Lattice
+    from fluidform.infills import Lattice
     min_period = Lattice.BAKEABLE_MIN_PERIOD
     g_coarse = Gyroid(period=min_period + 1.0, thickness=0.3)
     g_fine = Gyroid(period=min_period - 1.0, thickness=0.1)

@@ -144,10 +144,10 @@ def _build_minimal_scene(res=(320, 180)):
     Includes one of each primitive family to exercise all dispatch branches.
     """
     import taichi as ti
-    from fluidform.Primitives import (
+    from fluidform.primitives import (
         Box, Sphere, Cylinder, Torus, Helix, Capsule, Cone
     )
-    from fluidform.SceneRenderer import Scene, BuildVolume
+    from fluidform.scene_renderer import Scene, BuildVolume
 
     sphere   = Sphere(center=ti.Vector([0.0,  5.0,  0.0]), radius=4.0)
     box      = Box(center=ti.Vector([10.0,  5.0,  0.0]), bounds=ti.Vector([3.0, 3.0, 3.0]))
@@ -179,8 +179,8 @@ def _build_heavy_scene(n_objects: int = 30, res=(320, 180)):
     Tests that compile time scales sub-linearly as object count grows.
     """
     import taichi as ti
-    from fluidform.Primitives import Sphere
-    from fluidform.SceneRenderer import Scene
+    from fluidform.primitives import Sphere
+    from fluidform.scene_renderer import Scene
 
     objects = []
     for i in range(n_objects):
@@ -204,12 +204,12 @@ def _build_many_type_scene(res=(320, 180)):
     exercises object-count scaling; this exercises the axis that matters.
     """
     import taichi as ti
-    from fluidform.Primitives import (
+    from fluidform.primitives import (
         Box, Sphere, Cylinder, Torus, Helix, Capsule, Cone, Pipe, Pyramid,
         RoundedBox, Ellipsoid, HexPrism, Octahedron, RoundedCylinder, Link,
         TriangularPrism, CutSphere, CutHollowSphere, SolidAngle,
     )
-    from fluidform.SceneRenderer import Scene
+    from fluidform.scene_renderer import Scene
 
     def c(i):
         return ti.Vector([i * 3.0 - 27.0, 5.0, 0.0])
@@ -458,7 +458,7 @@ def test_static_unroll_count() -> Result:
     This is a source-level check — no GPU needed.
     """
     name = "static_unroll_count"
-    src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+    src = (REPO_ROOT / "fluidform" / "scene_renderer.py").read_text()
 
     # Find get_object_sdf body and check for large static range
     import re
@@ -498,7 +498,7 @@ def test_phase6_grid_flag_is_hoisted() -> Result:
     nothing measurable.
     """
     name = "phase6_grid_flag_is_hoisted"
-    src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+    src = (REPO_ROOT / "fluidform" / "scene_renderer.py").read_text()
 
     import re
     # Split into per-method chunks on 4-space-indented `def` lines (all
@@ -549,7 +549,7 @@ def test_kernel_param_count() -> Result:
     (likely renamed again) rather than a silent pass.
     """
     name = "kernel_param_count"
-    src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+    src = (REPO_ROOT / "fluidform" / "scene_renderer.py").read_text()
 
     import re
     kernels = ["render_visibility", "render_raytrace_motion", "render_raytrace_sample"]
@@ -669,7 +669,7 @@ def test_visibility_gate_matches_consumers() -> Result:
     never filled — a correctness bug that no timing test would catch.
     """
     name = "visibility_gate_matches_consumers"
-    src = (REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+    src = (REPO_ROOT / "fluidform" / "scene_renderer.py").read_text()
 
     import re
     # Readers of the G-buffer, excluding the writes in render_visibility itself

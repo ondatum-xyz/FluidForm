@@ -29,9 +29,9 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.FluidSystem import FluidSystem
-from fluidform.Primitives import Box
-from fluidform.SceneRenderer import Scene, BuildVolume
+from fluidform.fluid_system import FluidSystem
+from fluidform.primitives import Box
+from fluidform.scene_renderer import Scene, BuildVolume
 
 OUT_DIR = Path(__file__).parent / "test_outputs"
 OUT_DIR.mkdir(parents=True, exist_ok=True)

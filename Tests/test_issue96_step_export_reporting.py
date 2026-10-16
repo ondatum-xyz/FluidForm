@@ -51,8 +51,25 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.Primitives import Box, Sphere, Cylinder, Torus, HexPrism
-from fluidform.StepWriter import write_scene_step, step_unsupported_reason
+from fluidform.primitives import Box, Sphere, Cylinder, Torus, HexPrism
+from fluidform.step_writer import write_scene_step, step_unsupported_reason
+import logging
+
+
+# FluidForm reports through logging; route it to whatever sys.stdout is at
+# emit time so the redirect_stdout captures below see it.
+class _StdoutHandler(logging.StreamHandler):
+    @property
+    def stream(self):
+        return sys.stdout
+
+    @stream.setter
+    def stream(self, _):
+        pass
+
+
+logging.getLogger("fluidform").addHandler(_StdoutHandler())
+logging.getLogger("fluidform").setLevel(logging.INFO)
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -160,7 +177,7 @@ def test_modified_primitives_skipped():
     # Scene.export_step's auto-detect must route this scene off the analytic
     # path. Check its decision without building a Scene (no GPU compile).
     import inspect
-    from fluidform.SceneRenderer import Scene
+    from fluidform.scene_renderer import Scene
     src = inspect.getsource(Scene.export_step)
     _assert("step_unsupported_reason(obj) is None" in src,
             "Scene.export_step auto-detect uses step_unsupported_reason")
@@ -219,7 +236,7 @@ def test_orientation_and_cylinder_axis():
 
 def test_grid_edits_warned():
     print("\n6  Scene.export_step warns about grid edits it can't export")
-    from fluidform.SceneRenderer import Scene
+    from fluidform.scene_renderer import Scene
 
     scene = Scene(headless=True, objects=[Box(center=V(0, 0, 0), bounds=V(5, 5, 5))])
     # Stub the GPU work so the real _require_grid / _ensure_grid_clean /

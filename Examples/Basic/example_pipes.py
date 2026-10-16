@@ -25,10 +25,10 @@ import math
 
 import taichi as ti
 
-from fluidform.Primitives import Pipe, Helix, Spline
-from fluidform.PipeNetwork import PipeNetworkBuilder
-from fluidform.SceneRenderer import Scene, BuildVolume, Camera
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.primitives import Pipe, Helix, Spline
+from fluidform.pipe_network import PipeNetworkBuilder
+from fluidform.scene_renderer import Scene, BuildVolume, Camera
+from fluidform.assets.library import MaterialsLibrary
 
 H = 12.0                      # every piece is about this tall
 BACK, FRONT = -12.0, 12.0     # row z positions

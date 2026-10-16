@@ -48,8 +48,8 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import LineSegments, Polyhedron, Spline
-from fluidform.SceneRenderer import _grid_object_snode_trees
+from fluidform.primitives import LineSegments, Polyhedron, Spline
+from fluidform.scene_renderer import _grid_object_snode_trees
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"

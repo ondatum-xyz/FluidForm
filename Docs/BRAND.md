@@ -4,14 +4,14 @@
 is no longer built from Taichi GGUI widgets. FluidForm draws it itself
 (`fluidform/controls/panel.py` and `canvas.py`), so the levers this guide
 originally listed as unavailable now exist: type (IBM Plex Sans and Mono,
-bundled under `fluidform/Assets/Fonts`, OFL), spacing, rounded surfaces, and
+bundled under `fluidform/assets/Fonts`, OFL), spacing, rounded surfaces, and
 motion. The tokens, glyph vocabulary, grammar and ordering rules below still
 apply unchanged. §0 records how the medium changed.
 
 Scope: the in-viewport controls panel (`fluidform/controls/`), the selection
 HUD (`controls/hud.py`), and the boot/loading screen (`controls/loading.py`).
 This is not a guide for rendered output: scene look is governed by
-`fluidform/Assets/Themes.py`, a separate concern.
+`fluidform/assets/themes.py`, a separate concern.
 
 ---
 

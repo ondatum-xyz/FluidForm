@@ -30,9 +30,9 @@ Startup: about 3.8 s on a cold kernel cache, about 0.8 s once cached; about
 
 import taichi as ti
 
-from fluidform.Assets.Library import MaterialsLibrary
-from fluidform.FractalManifold import FractalManifold
-from fluidform.SceneRenderer import BuildVolume, Camera, Scene
+from fluidform.assets.library import MaterialsLibrary
+from fluidform.fractal_manifold import FractalManifold
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 LEVELS = 4              # 2**4 = 16 tubes
 INLET_D = 10.0          # mm

@@ -1,5 +1,5 @@
 """
-fluidform/SceneIO.py
+fluidform/scene_io.py
 ====================
 JSON serialisation and deserialisation for FluidForm scenes.
 
@@ -19,7 +19,7 @@ Saves and restores:
 
 Usage
 -----
-    from fluidform.SceneIO import save_scene, load_scene
+    from fluidform.scene_io import save_scene, load_scene
 
     save_scene(scene, "my_design.json")
     scene = load_scene("my_design.json")
@@ -28,12 +28,15 @@ Usage
 from __future__ import annotations
 
 import json
+import logging
 import math
 import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 import taichi as ti
+
+log = logging.getLogger("fluidform")
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -67,7 +70,7 @@ def _extract_material(mat) -> Dict[str, Any]:
 
 def _apply_material(obj, mat_dict: Dict[str, Any]) -> None:
     """Apply a serialised material dict back onto an object's .material."""
-    from fluidform.GeometryObject import Material
+    from fluidform.geometry_object import Material
     obj.material = Material(
         color=ti.Vector(mat_dict["color"]),
         alpha=mat_dict["alpha"],
@@ -276,7 +279,7 @@ def save_scene(scene, path: str) -> None:
     with open(path, "w") as f:
         json.dump(data, f, indent=2, cls=_NumpyEncoder)
 
-    print(f"[SceneIO] Saved {len(objects_out)} objects → {path}")
+    log.info(f"[SceneIO] Saved {len(objects_out)} objects → {path}")
 
 
 def load_scene(path: str, show_controls: bool = False, headless: bool = False):
@@ -296,7 +299,7 @@ def load_scene(path: str, show_controls: bool = False, headless: bool = False):
         data = json.load(f)
 
     # Lazy imports to avoid circular issues
-    from fluidform.SceneRenderer import Scene, BuildVolume, Camera
+    from fluidform.scene_renderer import Scene, BuildVolume, Camera
 
     # Build volume
     bv = None
@@ -361,7 +364,7 @@ def load_scene(path: str, show_controls: bool = False, headless: bool = False):
         headless=headless,
     )
 
-    print(f"[SceneIO] Loaded {len(objects)} objects from '{path}'")
+    log.info(f"[SceneIO] Loaded {len(objects)} objects from '{path}'")
     return scene
 
 
@@ -371,8 +374,8 @@ def load_scene(path: str, show_controls: bool = False, headless: bool = False):
 
 def _make_obj(cls_name: str, attrs: Dict[str, Any]):
     """Instantiate a primitive from its class name and attribute dict."""
-    import fluidform.Primitives as P
-    import fluidform.Infills as I
+    import fluidform.primitives as P
+    import fluidform.infills as I
 
     # Normalise vectors
     def v3(key, default=(0, 0, 0)):

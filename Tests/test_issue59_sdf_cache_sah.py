@@ -47,8 +47,8 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
-from fluidform.Primitives import Box, Sphere, Cylinder
-from fluidform.SceneRenderer import (
+from fluidform.primitives import Box, Sphere, Cylinder
+from fluidform.scene_renderer import (
     Scene,
     _collect_grid_objects,
     _estimate_sdf_cost,

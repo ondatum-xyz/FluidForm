@@ -73,7 +73,7 @@ def _taichi_init():
 @pytest.fixture(scope="module")
 def marched():
     """Render every bench scene once with relaxation off and on."""
-    from fluidform.SceneRenderer import Scene
+    from fluidform.scene_renderer import Scene
 
     out = {}
     for name, build in SCENES.items():
@@ -99,7 +99,7 @@ def test_relaxation_off_reduces_to_plain_tracing():
     guard never touches, to stay pinned at 1 for the whole march whenever
     the global relax flag is off.
     """
-    src = (_REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+    src = (_REPO_ROOT / "fluidform" / "scene_renderer.py").read_text()
 
     # The omega update is the only place omega leaves 1.0, and it is gated
     # on relax == 1. If that guard is ever dropped, "off" stops being a
@@ -116,8 +116,8 @@ def test_relaxation_off_reduces_to_plain_tracing():
 
 
 def test_relaxed_tracing_property_round_trips():
-    from fluidform.SceneRenderer import Scene
-    from fluidform.Primitives import Sphere
+    from fluidform.scene_renderer import Scene
+    from fluidform.primitives import Sphere
 
     scene = Scene(name="t67_prop", res=(32, 32),
                   objects=[Sphere(radius=2.0, center=[0, 0, 0])],
@@ -193,7 +193,7 @@ def test_csg_guard_source_present():
     """Structural check for the guard itself (belt-and-suspenders with the
     behavioural test above — this one fails fast with a specific line
     reference if the guard is edited away, rather than a generic mismatch)."""
-    src = (_REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+    src = (_REPO_ROOT / "fluidform" / "scene_renderer.py").read_text()
     vis = src.split("def render_visibility(")[1].split("\n    @ti.")[0]
 
     assert "step_obj_id" in vis, (
@@ -230,7 +230,7 @@ def test_worst_case_step_count_does_not_regress(marched, name):
 def test_last_d_stores_raw_sdf_not_relaxed_advance():
     """#67's named correctness risk. `last_d = d` must come before the omega
     update and the step composition, and must never be assigned d_step."""
-    src = (_REPO_ROOT / "fluidform" / "SceneRenderer.py").read_text()
+    src = (_REPO_ROOT / "fluidform" / "scene_renderer.py").read_text()
 
     assert "last_d = d_step" not in src, (
         "last_d is being set from the relaxed advance — hit_eps would then "

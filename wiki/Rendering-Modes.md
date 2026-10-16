@@ -1,6 +1,6 @@
 # Rendering Modes
 
-FluidForm has exactly two render tiers, selected by one dial (`Scene.set_render_tier(tier)`, `tier` 0 or 1 — internally `set_render_mode(mode)`). There is no separate "Cartoon" or cel-shading mode in the current renderer — earlier project documentation mentioned one, but the source (`fluidform/SceneRenderer.py`) only implements the two below. If you find "Cartoon" referenced elsewhere in the repo's older docs, treat it as historical.
+FluidForm has exactly two render tiers, selected by one dial (`Scene.set_render_tier(tier)`, `tier` 0 or 1 — internally `set_render_mode(mode)`). There is no separate "Cartoon" or cel-shading mode in the current renderer — earlier project documentation mentioned one, but the source (`fluidform/scene_renderer.py`) only implements the two below. If you find "Cartoon" referenced elsewhere in the repo's older docs, treat it as historical.
 
 ## Tier 0 — Reflections (default)
 

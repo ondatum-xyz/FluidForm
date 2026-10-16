@@ -56,7 +56,7 @@ def _note(name: str, detail: str = "") -> None:
 # ---------------------------------------------------------------------------
 # Load SceneRenderer source for AST inspection (no Taichi needed)
 # ---------------------------------------------------------------------------
-_SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "SceneRenderer.py"
+_SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "scene_renderer.py"
 _SR_SRC  = _SR_PATH.read_text(encoding="utf-8")
 
 def _sets_default(src: str, field: str, value: str) -> bool:

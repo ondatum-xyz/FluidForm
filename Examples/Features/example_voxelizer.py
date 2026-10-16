@@ -16,11 +16,11 @@ Startup: about 9 minutes on a cold kernel cache (the voxeliser kernels are slow 
 
 import taichi as ti
 
-from fluidform.Infills   import Gyroid, SchwarzP
-from fluidform.Primitives import Box, Sphere, Torus, Cylinder
-from fluidform.SceneRenderer import Scene, BuildVolume
-from fluidform.Voxelizer import SceneVoxelizer
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.infills   import Gyroid, SchwarzP
+from fluidform.primitives import Box, Sphere, Torus, Cylinder
+from fluidform.scene_renderer import Scene, BuildVolume
+from fluidform.voxelizer import SceneVoxelizer
+from fluidform.assets.library import MaterialsLibrary
 
 mat = MaterialsLibrary()
 

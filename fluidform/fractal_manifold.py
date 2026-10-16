@@ -1,5 +1,5 @@
 """
-fluidform/FractalManifold.py
+fluidform/fractal_manifold.py
 ============================
 A self-similar branching flow manifold: one inlet that splits in two, again
 and again, into a bank of parallel tubes, optionally recombined by a
@@ -70,7 +70,7 @@ Usage
 -----
 ::
 
-    from fluidform.FractalManifold import FractalManifold
+    from fluidform.fractal_manifold import FractalManifold
 
     tree = FractalManifold(levels=6, inlet_diameter=12.0, width=64.0,
                            tube_length=40.0, inlet_length=30.0)
@@ -84,6 +84,7 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 import numpy as np
+from ._runtime import ensure_init
 
 
 # ---------------------------------------------------------------------------
@@ -362,7 +363,7 @@ class FractalTreeSpec:
 
 import taichi as ti  # noqa: E402
 
-from .GeometryObject import GeometryObject  # noqa: E402
+from .geometry_object import GeometryObject  # noqa: E402
 
 
 @ti.func
@@ -554,6 +555,7 @@ class PlanarFractal:
     def __init__(self, levels: int = 4, width: float = 36.0, leaf_radius: float = 0.8,
                  branch_angle_deg: float = 40.0, leaf_length: float = 20.0, stem_length: float = 0.0,
                  murray_exponent: float = 3.0, blend: float = 0.5):
+        ensure_init()
         if levels < 1:
             raise ValueError("levels must be at least 1")
         if not 5.0 <= branch_angle_deg <= 85.0:

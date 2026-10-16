@@ -1,3 +1,4 @@
+import logging
 import contextlib
 
 import numpy as np
@@ -5,7 +6,9 @@ import taichi as ti
 import trimesh
 from skimage import measure
 
-from .FluidSystem import FluidSystem
+from .fluid_system import FluidSystem
+
+log = logging.getLogger("fluidform")
 
 
 # Sampling kernels. The grids are ndarrays, not fields: an ndarray is freed
@@ -135,13 +138,13 @@ class MarchingCubes:
         Returns the ``trimesh.Trimesh`` written, or None if the scene has no
         surface in its bounds.
         """
-        print(f"[MarchingCubes] Exporting '{filename}' at resolution={resolution} …")
+        log.info(f"[MarchingCubes] Exporting '{filename}' at resolution={resolution} …")
         mesh = MarchingCubes.mesh_scene(scene, resolution, printed_only)
         if mesh is None:
-            print("[MarchingCubes] Error: no isosurface found at level 0.0.")
+            log.warning("[MarchingCubes] Nothing exported: no isosurface found at level 0.0.")
             return None
         mesh.export(filename)
-        print(f"[MarchingCubes] Exported {len(mesh.faces):,} triangles → {filename}")
+        log.info(f"[MarchingCubes] Exported {len(mesh.faces):,} triangles → {filename}")
         return mesh
 
     @staticmethod
@@ -174,7 +177,7 @@ class MarchingCubes:
         objects = [(i, o) for i, o in enumerate(scene.objects)
                    if not printed_only or getattr(o, "printed", True)]
         if not objects:
-            print("[MarchingCubes] No objects to export.")
+            log.warning("[MarchingCubes] No objects to export.")
             return []
 
         from collections import defaultdict
@@ -186,7 +189,7 @@ class MarchingCubes:
             origin, step, shape = _sampling_grid(scene, resolution)
             grid = ti.ndarray(ti.f32, shape=shape)
             o_v, s_v = ti.Vector(origin.tolist()), ti.Vector(step.tolist())
-            print(f"[MarchingCubes] Multi-material export: {len(groups)} material group(s), "
+            log.info(f"[MarchingCubes] Multi-material export: {len(groups)} material group(s), "
                   f"resolution={resolution}")
             # Each group's SDF: the union (minimum) of its objects' SDFs.
             group_sdfs = []
@@ -213,12 +216,12 @@ class MarchingCubes:
                                 if others else edited)
                 mesh = _to_mesh(combined, origin, step)
                 if mesh is None:
-                    print(f"  [mat {mat_idx}] no isosurface — skipping.")
+                    log.info(f"  [mat {mat_idx}] no isosurface — skipping.")
                     continue
                 path = f"{base_filename}_mat{mat_idx}.stl"
                 mesh.export(path)
-                print(f"  [mat {mat_idx}] colour={color_key} — {len(mesh.faces):,} triangles → {path}")
+                log.info(f"  [mat {mat_idx}] colour={color_key} — {len(mesh.faces):,} triangles → {path}")
                 written.append(path)
 
-        print(f"[MarchingCubes] Done — {len(written)} file(s) written.")
+        log.info(f"[MarchingCubes] Done — {len(written)} file(s) written.")
         return written

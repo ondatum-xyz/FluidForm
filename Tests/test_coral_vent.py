@@ -2,7 +2,7 @@
 """
 test_coral_vent.py — TransitionSection and the coral vent example
 =================================================================
-TransitionSection (fluidform/EvolvingSection.py)
+TransitionSection (fluidform/evolving_section.py)
 
 V1  Up to morph_start the field is the DiscSplittingSection's own; after
     it, the exact distance to the channel circles at the moved centres;
@@ -67,7 +67,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
-from fluidform.EvolvingSection import (DiscSplittingSection, EvolvingSection, SectionStrip, SplittingSection,
+from fluidform.evolving_section import (DiscSplittingSection, EvolvingSection, SectionStrip, SplittingSection,
                                        TransitionSection)
 import example_coral_cores as cc
 import example_coral_vent as vent

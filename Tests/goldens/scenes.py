@@ -48,101 +48,101 @@ _BG: Vec3 = (0.05, 0.05, 0.05)
 # the spec when running under xdist / forked workers.
 
 def _sphere() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Sphere
+    from fluidform.primitives import Sphere
     return [Sphere(radius=4.0, center=[0, 0, 0], **_mat())], _BG
 
 
 def _box() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Box
+    from fluidform.primitives import Box
     return [Box(center=[0, 0, 0], bounds=[3, 3, 3], **_mat())], _BG
 
 
 def _cylinder() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Cylinder
+    from fluidform.primitives import Cylinder
     return [Cylinder(radius=3.0, height=6.0, center=[0, 0, 0], **_mat())], _BG
 
 
 def _torus() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Torus
+    from fluidform.primitives import Torus
     return [Torus(center=[0, 0, 0], tx=4.0, ty=1.0, **_mat())], _BG
 
 
 def _capsule() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Capsule
+    from fluidform.primitives import Capsule
     return [Capsule(height=6.0, radius=2.0, center=[0, 0, 0], **_mat())], _BG
 
 
 def _cone() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Cone
+    from fluidform.primitives import Cone
     return [Cone(radius_1=3.0, radius_2=0.0, height=6.0, center=[0, 0, 0], **_mat())], _BG
 
 
 def _pipe() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Pipe
+    from fluidform.primitives import Pipe
     return [Pipe(height=6.0, radius=3.0, thickness=0.5, center=[0, 0, 0], **_mat())], _BG
 
 
 def _pyramid() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Pyramid
+    from fluidform.primitives import Pyramid
     return [Pyramid(height=5.0, base_size=5.0, center=[0, -2, 0], **_mat())], _BG
 
 
 def _helix() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Helix
+    from fluidform.primitives import Helix
     return [Helix(radius=3.0, height=6.0, pitch=2.0, thickness=0.5,
                   center=[0, 0, 0], **_mat())], _BG
 
 
 def _rounded_box() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import RoundedBox
+    from fluidform.primitives import RoundedBox
     return [RoundedBox(center=[0, 0, 0], bounds=[3, 3, 3], radius=0.6, **_mat())], _BG
 
 
 def _ellipsoid() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Ellipsoid
+    from fluidform.primitives import Ellipsoid
     return [Ellipsoid(center=[0, 0, 0], radii=[4, 2, 3], **_mat())], _BG
 
 
 def _hex_prism() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import HexPrism
+    from fluidform.primitives import HexPrism
     return [HexPrism(center=[0, 0, 0], radius=3.0, height=5.0, **_mat())], _BG
 
 
 def _octahedron() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Octahedron
+    from fluidform.primitives import Octahedron
     return [Octahedron(center=[0, 0, 0], size=4.0, **_mat())], _BG
 
 
 def _rounded_cylinder() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import RoundedCylinder
+    from fluidform.primitives import RoundedCylinder
     return [RoundedCylinder(center=[0, 0, 0], radius=3.0, rounding=0.5,
                             height=6.0, **_mat())], _BG
 
 
 def _link() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Link
+    from fluidform.primitives import Link
     return [Link(center=[0, 0, 0], length=2.0, ring_radius=3.0,
                  tube_radius=0.8, **_mat())], _BG
 
 
 def _triangular_prism() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import TriangularPrism
+    from fluidform.primitives import TriangularPrism
     return [TriangularPrism(center=[0, 0, 0], base_radius=3.0, height=5.0, **_mat())], _BG
 
 
 def _cut_sphere() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import CutSphere
+    from fluidform.primitives import CutSphere
     return [CutSphere(center=[0, 0, 0], radius=4.0, cut_height=1.5, **_mat())], _BG
 
 
 def _cut_hollow_sphere() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import CutHollowSphere
+    from fluidform.primitives import CutHollowSphere
     return [CutHollowSphere(center=[0, 0, 0], radius=4.0, cut_height=1.5,
                             thickness=0.3, **_mat())], _BG
 
 
 def _solid_angle() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import SolidAngle
+    from fluidform.primitives import SolidAngle
     return [SolidAngle(center=[0, 0, 0], radius=4.0, half_angle=1.0, **_mat())], _BG
 
 
@@ -151,43 +151,43 @@ def _solid_angle() -> Tuple[list, Vec3]:
 # has a finite surface to hit. The intersection also tests CSG for free.
 
 def _bounded(infill, box_bounds: Vec3 = (4, 4, 4)):
-    from fluidform.Primitives import Box
+    from fluidform.primitives import Box
     bounds = Box(center=[0, 0, 0], bounds=list(box_bounds), **_mat())
     return bounds.intersection(infill)
 
 
 def _gyroid() -> Tuple[list, Vec3]:
-    from fluidform.Infills import Gyroid
+    from fluidform.infills import Gyroid
     g = Gyroid(period=3.0, thickness=0.3, center=[0, 0, 0])
     return [_bounded(g)], _BG
 
 
 def _schwarz_p() -> Tuple[list, Vec3]:
-    from fluidform.Infills import SchwarzP
+    from fluidform.infills import SchwarzP
     s = SchwarzP(period=3.0, thickness=0.3, center=[0, 0, 0])
     return [_bounded(s)], _BG
 
 
 def _schwarz_d() -> Tuple[list, Vec3]:
-    from fluidform.Infills import SchwarzD
+    from fluidform.infills import SchwarzD
     s = SchwarzD(period=3.0, thickness=0.3, center=[0, 0, 0])
     return [_bounded(s)], _BG
 
 
 def _grid_lattice() -> Tuple[list, Vec3]:
-    from fluidform.Infills import GridLattice
+    from fluidform.infills import GridLattice
     g = GridLattice(period=3.0, thickness=0.3, center=[0, 0, 0])
     return [_bounded(g)], _BG
 
 
 def _lidinoid() -> Tuple[list, Vec3]:
-    from fluidform.Infills import Lidinoid
+    from fluidform.infills import Lidinoid
     lid = Lidinoid(period=3.0, thickness=0.3, center=[0, 0, 0])
     return [_bounded(lid)], _BG
 
 
 def _neovius() -> Tuple[list, Vec3]:
-    from fluidform.Infills import Neovius
+    from fluidform.infills import Neovius
     n = Neovius(period=3.0, thickness=0.3, center=[0, 0, 0])
     return [_bounded(n)], _BG
 
@@ -195,14 +195,14 @@ def _neovius() -> Tuple[list, Vec3]:
 # ── CSG ───────────────────────────────────────────────────────────────────────
 
 def _csg_hard_union() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Sphere, Box
+    from fluidform.primitives import Sphere, Box
     sph = Sphere(radius=3.0, center=[-2, 0, 0], **_mat())
     bx  = Box(center=[2, 0, 0], bounds=[2.5, 2.5, 2.5], **_mat())
     return [sph.union(bx, k=0.0)], _BG
 
 
 def _csg_smooth_union() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Sphere, Box
+    from fluidform.primitives import Sphere, Box
     sph = Sphere(radius=3.0, center=[-2, 0, 0], **_mat())
     bx  = Box(center=[2, 0, 0], bounds=[2.5, 2.5, 2.5], **_mat())
     return [sph.union(bx, k=1.0)], _BG
@@ -210,7 +210,7 @@ def _csg_smooth_union() -> Tuple[list, Vec3]:
 
 def _csg_subtract_intersect() -> Tuple[list, Vec3]:
     import taichi as ti
-    from fluidform.Primitives import Sphere, Box, Cylinder
+    from fluidform.primitives import Sphere, Box, Cylinder
     bx  = Box(center=[0, 0, 0], bounds=[3, 3, 3], **_mat())
     sph = Sphere(radius=2.0, center=[0, 0, 0], **_mat())
     cyl = Cylinder(radius=2.2, height=8.0, center=[0, 0, 0], **_mat())
@@ -238,14 +238,14 @@ def _csg_subtract_intersect() -> Tuple[list, Vec3]:
 # ── Modifiers ─────────────────────────────────────────────────────────────────
 
 def _mod_surface_roughen() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Sphere
+    from fluidform.primitives import Sphere
     sph = Sphere(radius=4.0, center=[0, 0, 0], **_mat())
     sph.surface_roughen(scale=2.0, magnitude=0.2, octaves=4)
     return [sph], _BG
 
 
 def _mod_tile() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Sphere, Box
+    from fluidform.primitives import Sphere, Box
     sph = Sphere(radius=0.8, center=[0, 0, 0], **_mat())
     sph.tile(period_x=3.0, period_y=3.0, period_z=3.0,
              count_x=3, count_y=3, count_z=3)
@@ -257,7 +257,7 @@ def _mod_tile() -> Tuple[list, Vec3]:
 # ── Non-bakeable ──────────────────────────────────────────────────────────────
 
 def _mesh_bunny() -> Tuple[list, Vec3]:
-    from fluidform.MeshObject import MeshObject
+    from fluidform.mesh_object import MeshObject
     path = _REPO_ROOT / "Examples" / "Models" / "Stanford_Bunny_sample.stl"
     bunny = MeshObject(str(path), grid_res=48, **_mat(color=(0.8, 0.4, 0.2)))
     return [bunny], _BG
@@ -265,7 +265,7 @@ def _mesh_bunny() -> Tuple[list, Vec3]:
 
 def _fluid_cube() -> Tuple[list, Vec3]:
     import numpy as np
-    from fluidform.FluidSystem import FluidSystem
+    from fluidform.fluid_system import FluidSystem
     fluid = FluidSystem(max_particles=2000, radius=0.3)
     count = 1500
     # Placed via a seeded numpy RNG rather than FluidSystem.spawn_cube()'s
@@ -286,7 +286,7 @@ def _fluid_cube() -> Tuple[list, Vec3]:
 
 
 def _composite() -> Tuple[list, Vec3]:
-    from fluidform.Primitives import Sphere, Box, Cylinder
+    from fluidform.primitives import Sphere, Box, Cylinder
     a = Sphere(radius=2.5, center=[-5, 0, 0],
                **_mat(color=(0.9, 0.2, 0.2), roughness=0.3))
     b = Box(center=[0, 0, 0], bounds=[2, 2, 2],
@@ -331,7 +331,7 @@ def _composite() -> Tuple[list, Vec3]:
 # fluid_cube's particle *positions* are seeded deterministically (see
 # _fluid_cube below), but a handful of silhouette-edge pixels still flip
 # between runs (max diff up to ~0.87 with MAE staying under ~0.015). Root
-# cause: SpatialHash.build() (fluidform/SpatialHash.py) assigns each
+# cause: SpatialHash.build() (fluidform/spatial_hash.py) assigns each
 # particle's slot within a cell via `ti.atomic_add(cell_offsets[...], 1)`,
 # so particle_ids order within a cell depends on GPU thread-scheduling
 # order and isn't reproducible run-to-run. FluidSystem.SDF's smooth_union

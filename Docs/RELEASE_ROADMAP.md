@@ -7,6 +7,12 @@ L (a week or more).
 
 Written 2 October 2026, at version 0.1.0.
 
+**Progress (16 October 2026):** Phases 1 and 2 done on branch
+`release/phase1-2`, except reserving the PyPI name (needs the owner's PyPI
+account). Decisions: Apache-2.0; public API is the top-level `fluidform`
+package (`fluidform.api` kept as an alias); modules renamed to lowercase with
+the CamelCase names kept as deprecated aliases. Next: Phase 3 (CI).
+
 ---
 
 ## Where it stands (0.1.0)
@@ -47,8 +53,8 @@ Nothing below can be published until these are settled.
    in, before someone else takes it.
 3. **The supported API.** `fluidform/api.py` is meant to be the one import
    surface, but the README Quickstart imports from internal modules
-   (`fluidform.SceneRenderer`, `fluidform.Infills`,
-   `fluidform.Assets.Library`) and `api.py` doesn't re-export `Box`, the
+   (`fluidform.scene_renderer`, `fluidform.infills`,
+   `fluidform.assets.library`) and `api.py` doesn't re-export `Box`, the
    infills or the materials library. Decide what's public, then make
    `api.py` (or `fluidform` itself) export exactly that.
 4. **Module names.** The modules are CamelCase (`SceneRenderer`,

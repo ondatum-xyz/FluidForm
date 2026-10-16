@@ -4,7 +4,7 @@ Three classes underpin everything in FluidForm: `GeometryObject`, `Material`, an
 
 ## `GeometryObject`
 
-Every shape (`fluidform/Primitives.py`), lattice (`fluidform/Infills.py`), mesh (`MeshObject`), and even the fluid/point-cloud systems subclass `GeometryObject` (`fluidform/GeometryObject.py`). It represents one thing: a function from a 3D point to a signed distance — negative inside the surface, positive outside, zero on it. Constructing one sets up:
+Every shape (`fluidform/primitives.py`), lattice (`fluidform/infills.py`), mesh (`MeshObject`), and even the fluid/point-cloud systems subclass `GeometryObject` (`fluidform/geometry_object.py`). It represents one thing: a function from a 3D point to a signed distance — negative inside the surface, positive outside, zero on it. Constructing one sets up:
 
 - `self.position`, `self.orientation` (a quaternion, `xyzw`)
 - `self.material` — a `Material` struct (see below)
@@ -51,7 +51,7 @@ You rarely construct a `Material` from scratch — either pass material kwargs i
 
 ## `Scene`
 
-`fluidform/SceneRenderer.py` — the renderer, owner of the GPU buffers, and the thing whose `objects=[...]` list you populate. Key constructor args:
+`fluidform/scene_renderer.py` — the renderer, owner of the GPU buffers, and the thing whose `objects=[...]` list you populate. Key constructor args:
 
 ```python
 Scene(name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None,

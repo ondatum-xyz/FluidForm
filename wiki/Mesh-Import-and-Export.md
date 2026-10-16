@@ -5,7 +5,7 @@ FluidForm can round-trip between explicit meshes and implicit SDFs in both direc
 ## Importing a mesh: `MeshObject`
 
 ```python
-from fluidform.MeshObject import MeshObject
+from fluidform.mesh_object import MeshObject
 
 bunny = MeshObject(
     mesh_path="Examples/Models/Stanford_Bunny_sample.stl",
@@ -25,7 +25,7 @@ Once loaded, a `MeshObject` behaves like any other `GeometryObject` — union/in
 ## Exporting SDFs to mesh: `MarchingCubes`
 
 ```python
-from fluidform.MarchingCubes import MarchingCubes
+from fluidform.marching_cubes import MarchingCubes
 MarchingCubes.export_sdf_to_stl(scene, "bunny_export.stl", resolution=128)
 ```
 

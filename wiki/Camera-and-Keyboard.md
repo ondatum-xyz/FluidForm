@@ -3,7 +3,7 @@
 ## `Camera`
 
 ```python
-from fluidform.SceneRenderer import Camera
+from fluidform.scene_renderer import Camera
 camera = Camera(pos=(0, 0, 5), target=(0, 0, 0))
 ```
 

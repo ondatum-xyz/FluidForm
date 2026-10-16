@@ -2,7 +2,7 @@
 
 ## The model
 
-`Material` (`fluidform/GeometryObject.py`) is a Taichi struct — GPU-resident, not a plain Python object. Fields:
+`Material` (`fluidform/geometry_object.py`) is a Taichi struct — GPU-resident, not a plain Python object. Fields:
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -30,7 +30,7 @@ obj.material = mat.copper
 ## Built-in presets — `MaterialsLibrary`
 
 ```python
-from fluidform.Assets.Library import MaterialsLibrary
+from fluidform.assets.library import MaterialsLibrary
 mat = MaterialsLibrary()
 obj.material = mat.copper
 ```
@@ -43,7 +43,7 @@ No-arg constructor; each preset is a Python `@property` that returns a fresh `Ma
 
 **Other** — `matte_white`, `default_grey`, `vapor`
 
-> Only these 18 attribute names exist on `MaterialsLibrary`. Names like `stainless_316` or `Inconel_625` that occasionally appear in docstring examples elsewhere in the codebase are illustrative, not real presets — check `fluidform/Assets/Library.py` directly if you're unsure.
+> Only these 18 attribute names exist on `MaterialsLibrary`. Names like `stainless_316` or `Inconel_625` that occasionally appear in docstring examples elsewhere in the codebase are illustrative, not real presets — check `fluidform/assets/library.py` directly if you're unsure.
 
 ## Live editing
 

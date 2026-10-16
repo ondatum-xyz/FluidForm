@@ -42,10 +42,10 @@ import taichi as ti
 
 ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
 
-from fluidform.MarchingCubes import MarchingCubes
-from fluidform.Primitives import Box, Sphere
-from fluidform.SceneRenderer import Scene
-from fluidform.StepWriter import write_scene_step
+from fluidform.marching_cubes import MarchingCubes
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
+from fluidform.step_writer import write_scene_step
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
