@@ -390,7 +390,7 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
         "file":    "test_issue67_relaxed_tracing.py",
         "desc":    "Issue #67 regression: auto-relaxed sphere tracing depth agreement vs. unrelaxed baseline (pytest-parametrized, no __main__)",
-        "timeout": 30,
+        "timeout": 180,  # ~15s on Metal; ~30s on hosted CI\'s CPU fallback
         "runner":  "pytest",
     },
     {
