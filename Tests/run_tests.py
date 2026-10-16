@@ -53,6 +53,15 @@ from pathlib import Path
 # Suite registry
 # ---------------------------------------------------------------------------
 
+# Optional "tags" on a suite, used by CI to pick what runs where:
+#   slow       -- over ~40s locally; nightly CI only, not per-PR
+#   needs_gpu  -- asserts on a real GPU backend (Metal/CUDA/Vulkan); hosted
+#                 CI runners have none
+#   macos      -- uses macOS-only APIs
+#   timing     -- asserts on wall-clock/compile-time budgets, too noisy on
+#                 shared CI runners
+SUITE_TAGS = {"slow", "needs_gpu", "macos", "timing"}
+
 SUITES: list[dict] = [
     {
         "name":    "undo_stack",
@@ -80,24 +89,28 @@ SUITES: list[dict] = [
     },
     {
         "name":    "shading_pass",
+        "tags":    ["slow"],
         "file":    "test_shading_pass.py",
         "desc":    "Pixel-level shading: brightness, specular, alpha, emissivity",
         "timeout": 1200,  # measured 766s under load; 300s was never enough to finish (Sep 2026)
     },
     {
         "name":    "shading_compile_perf",
+        "tags":    ["slow", "timing"],
         "file":    "test_shading_compile_perf.py",
         "desc":    "Shading-kernel compile-time budget and static-analysis checks",
         "timeout": 600,
     },
     {
         "name":    "render_quality_tiers",
+        "tags":    ["slow"],
         "file":    "test_render_quality_tiers.py",
         "desc":    "Unified render-quality slider (set_render_tier): tier state machine, cache defaults, PNG exports",
         "timeout": 600,
     },
     {
         "name":    "raytrace_mode",
+        "tags":    ["slow"],
         "file":    "test_raytrace_mode.py",
         "desc":    "Ray Trace mode: accumulation, convergence, BSDF paths, ACES tonemap, PNG exports",
         # ti.init(arch=ti.cpu, offline_cache=False) forces a full cold JIT
@@ -108,6 +121,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "render_modes_integration",
+        "tags":    ["slow"],
         "file":    "test_render_modes_integration.py",
         "desc":    "Mode switching, standard/RT comparison renders, all-themes check, PNG exports",
         "timeout": 1200,  # measured 657-749s on unmodified main under load (Sep 2026)
@@ -115,12 +129,14 @@ SUITES: list[dict] = [
     # ── Renderer/ sub-suite (post-refactor, comprehensive coverage) ──────────
     {
         "name":    "renderer_regression",
+        "tags":    ["slow"],
         "file":    "Renderer/test_regression_fixes.py",
         "desc":    "Regression checks for 5 bugs fixed: startup blocking, RT banding, glass, floor, defaults",
         "timeout": 600,
     },
     {
         "name":    "renderer_rt_convergence",
+        "tags":    ["slow"],
         "file":    "Renderer/test_rt_convergence.py",
         "desc":    "RT convergence: spatial uniformity, glass transmit, floor, ACES clamp, PNGs",
         # See raytrace_mode above (#45) — same ti.init(arch=ti.cpu,
@@ -129,6 +145,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "renderer_mode_switching",
+        "tags":    ["slow"],
         "file":    "Renderer/test_mode_switching.py",
         "desc":    "Mode state machine: set_render_mode, _rt_compiled flag, theme coverage, labels",
         # See raytrace_mode above (#45) — same ti.init(arch=ti.cpu,
@@ -137,6 +154,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "sphere_tracer_lod",
+        "tags":    ["slow"],
         "file":    "test_sphere_tracer_lod.py",
         "desc":    "LOD/radial-artifact diagnostic: depth variance, radial uniformity, near/far camera, step exhaustion, benchmark regression, close-camera ring-artifact regression (Section H)",
         # Fourth suite with the same ti.init(arch=ti.cpu, offline_cache=False)
@@ -210,6 +228,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "issue175_step_tessellated",
+        "tags":    ["slow"],
         "file":    "test_issue175_step_tessellated.py",
         "desc":    "Issue #175 regression: export_step writes faceted STEP solids (voids for cavities) for grid edits and CSG, no PLY/temp files; STEP length unit is millimetres; OpenCascade read-back when OCP is installed",
         "timeout": 600,
@@ -252,6 +271,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "fluid_sdf",
+        "tags":    ["slow"],
         "file":    "test_fluid_sdf.py",
         "desc":    "Phase 11 fluid SDF: type_id assignment, metaball SDF sign, BVH AABB tracking, per-frame dirty flag, visibility hit",
         "timeout": 180,
@@ -331,6 +351,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "issue26_slice_contour_gradient",
+        "tags":    ["slow"],
         "file":    "test_issue26_slice_contour_gradient.py",
         "desc":    "Issue #26 regression: SDF contour artifacts on thin geometry at the slice plane (render_overlays gradient renormalisation)",
         "timeout": 180,
@@ -435,6 +456,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "evolving_section",
+        "tags":    ["slow"],
         "file":    "test_evolving_section.py",
         "desc":    "EvolvingSection: splitting fold exact, Murray radii, envelope; fingering gradient, one piece per fluid; distance never overshoots >0.1 mm vs EDT ground truth; partition, bounds, strips; coral cores reports (lean <= 45°, walls >= 0.5 mm)",
         "timeout": 600,
@@ -453,6 +475,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "scramjet_injector",
+        "tags":    ["slow"],
         "file":    "test_scramjet_injector.py",
         "desc":    "PlanarFractal: folded SDF == brute force, uniform pitch, equal paths, Murray, blend; axisymmetric scramjet example: parts never overlap, hydrogen connected in one series circuit port -> bore -> star -> spike jacket -> inner header -> gyroid precooler core -> outer header -> cowl layer A -> hairpin -> layer B -> crossovers -> nozzle layer A -> all 12 orifices (cut anywhere and none is reached), skins, wide air inlet, graded jacket sheet, the lattice (partition, 0.4 mm wall, one network per fluid, graded, capped faces, estimate matches), airflow lip to exit, estimate heat balance, bounds, channel slopes, layer-by-layer printability, no closed cells, flat on the bed, Taylor-Maccoll shock",
         "timeout": 600,
@@ -471,6 +494,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "issue101_glass_see_through",
+        "tags":    ["slow"],
         "file":    "test_issue101_glass_see_through.py",
         "desc":    "Direct glass is opaque; Ray Traced sees the red box through a glass slab; one Direct kernel instance across material changes",
         "timeout": 300,
@@ -561,6 +585,7 @@ SUITES: list[dict] = [
     },
     {
         "name":    "issue127_132_march_overshoot",
+        "tags":    ["slow"],
         "file":    "test_issue127_132_march_overshoot.py",
         "desc":    "Issues #127/#132: Direct and RT marchers recover when a step lands inside a surface (secant refine) and take grazing hits within half a pixel; roughened sphere vs a fine reference march, exact SDFs vs analytic intersections",
         "timeout": 900,
@@ -680,6 +705,26 @@ def main() -> int:
         help="Show full output of each suite (default: show only on failure).",
     )
     parser.add_argument(
+        "--tag",
+        action="append",
+        default=[],
+        metavar="TAG",
+        help="Only run suites carrying TAG (repeatable).",
+    )
+    parser.add_argument(
+        "--exclude-tag",
+        action="append",
+        default=[],
+        metavar="TAG",
+        help="Skip suites carrying TAG (repeatable). Tags: " + ", ".join(sorted(SUITE_TAGS)) + ".",
+    )
+    parser.add_argument(
+        "--shard",
+        default=None,
+        metavar="K/N",
+        help="Run only the K-th of N interleaved slices of the selected suites (1-based).",
+    )
+    parser.add_argument(
         "--timeout",
         type=int,
         default=None,
@@ -711,6 +756,17 @@ def main() -> int:
         targets = [s for s in targets if not (s["name"] in seen or seen.add(s["name"]))]
     else:
         targets = list(SUITES)
+
+    if args.tag:
+        targets = [s for s in targets if set(args.tag) & set(s.get("tags", ()))]
+    if args.exclude_tag:
+        targets = [s for s in targets if not set(args.exclude_tag) & set(s.get("tags", ()))]
+
+    if args.shard:
+        k, n = (int(x) for x in args.shard.split("/"))
+        if not 1 <= k <= n:
+            parser.error("--shard must be K/N with 1 <= K <= N")
+        targets = targets[k - 1::n]
 
     if not targets:
         print("No suites to run.")
