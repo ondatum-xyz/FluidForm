@@ -82,6 +82,12 @@ class SceneSpec:
     # compared) as part of the full, unfiltered suite — see the "isolation
     # trap" note in test_golden()'s --regen-goldens branch below.
     order_sensitive: bool = False
+    # Reason string (cite the issue) → the current render is known to be
+    # wrong and the committed golden is the correct image. The scene still
+    # renders (keeping later scenes' RNG stream position), a mismatch is an
+    # expected failure, a match fails the test so the marker gets removed,
+    # and --regen-goldens leaves the golden alone.
+    known_regression: Optional[str] = None
 
 
 # ── Rendering ──────────────────────────────────────────────────────────────────
