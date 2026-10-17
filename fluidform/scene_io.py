@@ -65,6 +65,8 @@ def _extract_material(mat) -> Dict[str, Any]:
         "diffusivity": float(mat.diffusivity),
         "emissivity":  float(mat.emissivity),
         "radiance":    _vec_to_list(mat.radiance),
+        "coat":        float(mat.coat),
+        "coat_roughness": float(mat.coat_roughness),
     }
 
 
@@ -80,6 +82,8 @@ def _apply_material(obj, mat_dict: Dict[str, Any]) -> None:
         diffusivity=mat_dict["diffusivity"],
         emissivity=mat_dict["emissivity"],
         radiance=ti.Vector(mat_dict["radiance"]),
+        coat=mat_dict.get("coat", 0.0),
+        coat_roughness=mat_dict.get("coat_roughness", 0.0),
     )
 
 
