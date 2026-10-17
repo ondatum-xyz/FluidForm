@@ -88,14 +88,21 @@ def test_golden(spec, request):
         # the bug this guard exists to catch. Only allow regenerating such a
         # scene when the full, unfiltered suite is running, so it's captured
         # at the same stream position every comparison run will reach it at.
-        if spec.order_sensitive and len(request.session.items) < len(SCENES):
+        #
+        # #199 found the same trap is not unique to order_sensitive scenes:
+        # every scene's RT sampling shares the stream, and rounded_cylinder's
+        # golden, regenerated alone in #198, failed every full-suite run. So
+        # every scene is only regenerated as part of the full suite.
+        if len(request.session.items) < len(SCENES):
             pytest.fail(
-                f"'{spec.name}' is order_sensitive — its pixels depend on "
-                "prior scenes' ti.random() draws. Regenerate it with the "
-                "full, unfiltered suite (no -k / -m filter), not in "
-                "isolation, or its golden will silently mismatch full-suite "
-                "runs. See scenes.py's order_sensitive comment."
+                f"Refusing to regenerate '{spec.name}' from a filtered run: "
+                "every scene's pixels depend on prior scenes' ti.random() "
+                "draws. Regenerate with the full, unfiltered suite (no -k / "
+                "-m filter), or the golden will mismatch full-suite runs. "
+                "See scenes.py's order_sensitive comment."
             )
+        if spec.known_regression:
+            pytest.skip(f"golden kept (known regression): {spec.known_regression}")
         path = save_golden(spec.name, pixels)
         assert path.exists() and path.stat().st_size > 0, (
             f"regen wrote empty file for {spec.name}"
@@ -108,4 +115,10 @@ def test_golden(spec, request):
         pytest.fail(str(e))
 
     result = compare(pixels, golden, tol_mae=spec.tol_mae, tol_max=spec.tol_max)
+    if spec.known_regression:
+        if result.ok:
+            pytest.fail(f"'{spec.name}' now matches its golden: the known "
+                        f"regression looks fixed ({spec.known_regression}); "
+                        "remove known_regression from its SceneSpec.")
+        pytest.xfail(f"{spec.known_regression}: {result.detail}")
     assert result.ok, f"golden mismatch for '{spec.name}': {result.detail}"
