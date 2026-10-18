@@ -92,6 +92,12 @@ SUITES: list[dict] = [
         "timeout": 120,
     },
     {
+        "name":    "sdf_ir_routing",
+        "file":    "test_sdf_ir_routing.py",
+        "desc":    "SDF IR phase 2: GeometryObject operators build IR; same SDF as the closures",
+        "timeout": 120,
+    },
+    {
         "name":    "visibility_pass",
         "file":    "test_visibility_pass.py",
         "desc":    "G-buffer correctness: vis_id, vis_depth after ray-march pass",

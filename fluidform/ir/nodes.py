@@ -9,6 +9,9 @@ A shape is a tree of immutable nodes. Each node has three kinds of field:
   run time (a radius, a blend radius, a transform). Changing one never
   recompiles.
 
+A field in none of the three (``Native.bounds``) is metadata for the
+analyses: it never reaches generated code.
+
 ``structural_key(node)`` hashes only the node types and STATIC values, so
 two shapes that differ only in PARAMS share one compiled program.
 ``param_values(node)`` flattens the PARAMS in the same order every backend
@@ -59,6 +62,12 @@ class Node:
 
     def twist(self, k, axis=1, pivot=(0.0, 0.0, 0.0)) -> Twist:
         return Twist(self, k, pivot, axis)
+
+    def shear(self, k, pivot=(0.0, 0.0, 0.0)) -> Shear:
+        return Shear(self, k, pivot)
+
+    def shell(self, half=0.0) -> Shell:
+        return Shell(self, half)
 
     def union(self, other, k=0.0) -> Union:
         return Union(self, other, k)
@@ -127,6 +136,50 @@ class Twist(Node):
         super().__post_init__()
         if self.axis not in (0, 1, 2):
             raise ValueError(f"axis must be 0, 1 or 2, got {self.axis}")
+
+
+@dataclass(frozen=True, repr=False)
+class Shear(Node):
+    """``GeometryObject.apply_shear`` about ``pivot``. ``k`` is
+    (k_xy, k_xz, k_yx, k_yz, k_zx, k_zy): axis a moves by k_ab * coordinate b."""
+    child: Node
+    k: tuple
+    pivot: tuple = (0.0, 0.0, 0.0)
+    CHILDREN = ("child",)
+    PARAMS = (("k", 6), ("pivot", 3))
+
+    def matrix(self):
+        """The 3x3 map applied to (p - pivot), as nested tuples."""
+        xy, xz, yx, yz, zx, zy = self.k
+        return ((1.0, xy, xz), (yx, 1.0, yz), (zx, zy, 1.0))
+
+
+# --- Distance operations ---
+
+@dataclass(frozen=True, repr=False)
+class Shell(Node):
+    """|d| - half: ``as_surface`` (half = 0) and ``thicken`` (half = t / 2)."""
+    child: Node
+    half: float = 0.0
+    CHILDREN = ("child",)
+    PARAMS = (("half", 1),)
+
+
+# --- Escape hatch ---
+
+@dataclass(frozen=True, repr=False)
+class Native(Node):
+    """An opaque ``@ti.func SDF(p) -> f32``: a primitive or operator the IR
+    doesn't describe yet, or user code. Runs on the Taichi backend only;
+    the analyses know only the optional world ``bounds`` (lo, hi) of its
+    solid, and nothing about its Lipschitz constant."""
+    func: object
+    bounds: object = None  # metadata only
+    STATIC = ("func",)
+
+    def __repr__(self):
+        name = getattr(self.func, "__qualname__", type(self.func).__name__)
+        return f"Native({name})"
 
 
 # --- Combiners (k > 0 is the polynomial smooth blend, k <= 0 is hard) ---

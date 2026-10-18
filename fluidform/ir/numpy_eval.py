@@ -73,6 +73,20 @@ def _twist(node, p):
     return evaluate(node.child, twist_points(p - c, node.k, node.axis) + c)
 
 
+def _shear(node, p):
+    c = np.asarray(node.pivot)
+    return evaluate(node.child, (p - c) @ np.asarray(node.matrix()).T + c)
+
+
+def _shell(node, p):
+    return np.abs(evaluate(node.child, p)) - node.half
+
+
+def _native(node, p):
+    raise NotImplementedError(
+        f"{node!r} is an opaque Taichi function; only the Taichi backend runs it")
+
+
 def _mix(x, y, h):
     return x * (1.0 - h) + y * h
 
@@ -103,6 +117,7 @@ def _intersect(node, p):
 
 _EVAL = {
     n.Sphere: _sphere, n.Box: _box, n.Gyroid: _gyroid,
-    n.Transform: _transform, n.Twist: _twist,
+    n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
+    n.Shell: _shell, n.Native: _native,
     n.Union: _union, n.Subtract: _subtract, n.Intersect: _intersect,
 }

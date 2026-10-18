@@ -76,6 +76,25 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
             if i != node.axis:
                 lo[i], hi[i] = -r, r
         return lo + c, hi + c
+    if t is n.Shear:
+        b = bounds(node.child, level)
+        S = np.asarray(node.matrix())
+        if b is None or abs(np.linalg.det(S)) < 1e-12:
+            return None
+        # p is in the set iff S (p - pivot) is in the child's: map the
+        # child's box corners back through S^-1.
+        c = np.asarray(node.pivot)
+        world = _corners(*b) @ np.linalg.inv(S).T + c
+        return world.min(axis=0), world.max(axis=0)
+    if t is n.Shell:
+        # |d| - h <= level implies d <= level + h.
+        return bounds(node.child, level + max(node.half, 0.0))
+    if t is n.Native:
+        # Only the solid's own box is known: nothing about {d <= level > 0}.
+        if node.bounds is None or level > 0.0:
+            return None
+        lo, hi = node.bounds
+        return np.asarray(lo, dtype=float), np.asarray(hi, dtype=float)
     if t is n.Union:
         # The polynomial smooth-min sits at most k/4 below min(d1, d2).
         lv = level + max(node.k, 0.0) / 4.0
@@ -126,6 +145,12 @@ def lipschitz(node: n.Node) -> float:
             return math.inf
         r = _radius_from_axis(b, node.pivot, node.axis)
         return lipschitz(node.child) * _shear_norm(abs(node.k) * r)
+    if t is n.Shear:
+        return lipschitz(node.child) * float(np.linalg.norm(np.asarray(node.matrix()), 2))
+    if t is n.Shell:
+        return lipschitz(node.child)
+    if t is n.Native:
+        return math.inf
     if t in (n.Union, n.Intersect, n.Subtract):
         # Hard min/max, and the smooth blends (a convex combination of the
         # two gradients plus a term that vanishes where they're equal),
