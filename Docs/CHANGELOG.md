@@ -6,6 +6,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **SDF IR phase 3: the renderer uses the IR (Docs/SDF_IR.md).** For
+  IR-built objects (closures are unchanged): (1) a fully-IR object reads its
+  values from `Scene.ir_params`, so moving/resizing a warped object renders
+  after a sync with no recompile (it used to stay where it was baked);
+  (2) its BVH leaf is bounded by the IR bounds of what was uploaded, so rays
+  can be culled against it; (3) twisted/sheared fields are scaled by 1/L
+  near the solid and replaced by the bounds distance away from it, which
+  fixes tunnelling (17% of hits on thin twisted ribbons, now ~0); (4) CSG
+  followed by a warp, chained CSG and composed operands render their whole
+  SDF instead of the obj_buffer slot's base ∘ operand (the twist after a
+  union was dropped; the other two raised at sync). Also fixed: undo's
+  `del obj.SDF` left IR ops behind for the next CSG op to stack onto.
 - **SDF IR phase 2: the operators build IR (Docs/SDF_IR.md).** `union`,
   `subtraction`, `intersection`, `apply_twist`, `apply_shear`, `as_surface`
   and `thicken` record IR ops instead of wrapping `.SDF` in closures;
