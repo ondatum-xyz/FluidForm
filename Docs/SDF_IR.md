@@ -156,6 +156,12 @@ agree **bit for bit** in every case. For the fully IR cases, NumPy evaluating
 the ops recorded after a closure-only operator (closure → IR op → IR op)
 and the test caught it.
 
+The CI-equivalent suite (`run_tests.py`, excluding `slow`, `needs_gpu`,
+`macos`, `timing`) gives the same results on phase 2 as on phase 1:
+every suite passes in both, plus the new one. Rendering, export,
+printability and the examples' geometry suites all go through the routed
+operators. The Metal-only goldens and timing suites weren't run here.
+
 ## Not yet covered
 
 - Only 11 node types. The other primitives and lattices port mechanically;
