@@ -178,6 +178,15 @@ def test_semantics():
     t = sphere(r=0.4).tile(1.5, 1.5, 1.5).apply_twist(0.3).union(box(), k=0.2).to_ir()
     check("to_ir() after a closure op: Union(Twist(Native), ...)",
           isinstance(t, ir.Union) and isinstance(t.a, ir.Twist) and isinstance(t.a.child, ir.Native))
+    # Undo restores an object with `del obj.SDF` and re-applies its CSG op:
+    # the ops recorded before must not come back.
+    u = box().apply_twist(0.4).union(sphere(), k=0.2)
+    del u.SDF
+    u.csg_type, u.csg_other, u.csg_k = 0, None, 0.0
+    check("del obj.SDF: to_ir() is the bare primitive", isinstance(u.to_ir(), ir.Transform))
+    u.subtraction(sphere(), k=0.1)
+    check("del obj.SDF, then a CSG op: only that op",
+          np.array_equal(evaluate(u), evaluate(built(lambda: box().subtraction(sphere(), k=0.1), False))))
     cyl = cylinder().to_ir()
     check("to_ir() of a Cylinder: Native with aabb_hint bounds",
           isinstance(cyl, ir.Native) and cyl.bounds is not None)
