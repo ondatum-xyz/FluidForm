@@ -86,6 +86,12 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "sdf_ir",
+        "file":    "test_sdf_ir.py",
+        "desc":    "SDF IR prototype: NumPy/Taichi backends vs existing SDFs, compile cache, bounds, Lipschitz",
+        "timeout": 120,
+    },
+    {
         "name":    "visibility_pass",
         "file":    "test_visibility_pass.py",
         "desc":    "G-buffer correctness: vis_id, vis_depth after ray-march pass",
