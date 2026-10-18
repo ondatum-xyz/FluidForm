@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **SDF IR phase 2: the operators build IR (Docs/SDF_IR.md).** `union`,
+  `subtraction`, `intersection`, `apply_twist`, `apply_shear`, `as_surface`
+  and `thicken` record IR ops instead of wrapping `.SDF` in closures;
+  `obj.to_ir()` returns the tree, and `.SDF` is lowered from it with values
+  baked in. Box, Sphere and Cartesian Gyroid bases become IR nodes; every
+  other class (and tile/bend/pattern/roughen closures) becomes a `Native` node
+  wrapping the same Taichi function as before. The resulting SDFs are bit-for-
+  bit identical to the closures' (`Tests/test_sdf_ir_routing.py`); renderer
+  dispatch and CSG bookkeeping are unchanged. `FLUIDFORM_IR=0` or
+  `fluidform.ir.set_routing(False)` restores the closures. New IR nodes:
+  `Shear`, `Shell`, `Native`.
 - **SDF IR prototype (phase 1, Docs/SDF_IR.md).** `fluidform/ir/`: shapes as
   trees of immutable nodes (Sphere, Box, Gyroid, Transform, Twist,
   Union/Subtract/Intersect) with a NumPy reference evaluator, a cached Taichi
