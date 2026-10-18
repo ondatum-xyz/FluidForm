@@ -95,6 +95,17 @@ def compile(node: n.Node, specialize: bool = False) -> Program:
     return prog
 
 
+def lower_constant(node: n.Node):
+    """The tree's ``@ti.func`` with every PARAM baked in as a constant.
+
+    This is what the existing closure operators compile to, so
+    ``GeometryObject`` uses it for ``.SDF``. No kernel and no cache: call it
+    while a kernel is being traced (``ti.static(lower_constant(tree))(p)``).
+    """
+    f, _ = _lower(node, tuple(n.param_values(node)), 0)
+    return f
+
+
 # --- Per-node lowering ---------------------------------------------------
 # Each rule takes (node, params, first slot) and returns the node's @ti.func
 # and the next free slot. ``params`` is a ti.field (values read at run time)
@@ -181,6 +192,34 @@ def _twist(node, P, o):
     return f, end
 
 
+def _shear(node, P, o):
+    child, end = _lower(node.child, P, o + 9)
+
+    @ti.func
+    def f(p: ti.math.vec3) -> ti.f32:
+        c = ti.Vector([P[o + 6], P[o + 7], P[o + 8]])
+        r = p - c
+        # GeometryObject.shear's term order, so results match bit for bit.
+        q = ti.Vector([r.x + r.y * P[o] + r.z * P[o + 1],
+                       r.y + r.x * P[o + 2] + r.z * P[o + 3],
+                       r.z + r.x * P[o + 4] + r.y * P[o + 5]])
+        return child(q + c)
+    return f, end
+
+
+def _shell(node, P, o):
+    child, end = _lower(node.child, P, o + 1)
+
+    @ti.func
+    def f(p: ti.math.vec3) -> ti.f32:
+        return ti.abs(child(p)) - P[o]
+    return f, end
+
+
+def _native(node, P, o):
+    return node.func, o
+
+
 def _binary(blend):
     def rule(node, P, o):
         fa, mid = _lower(node.a, P, o + 1)
@@ -222,7 +261,8 @@ def _intersect(d1, d2, k):
 
 _RULES = {
     n.Sphere: _sphere, n.Box: _box, n.Gyroid: _gyroid,
-    n.Transform: _transform, n.Twist: _twist,
+    n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
+    n.Shell: _shell, n.Native: _native,
     n.Union: _binary(_union), n.Subtract: _binary(_subtract),
     n.Intersect: _binary(_intersect),
 }

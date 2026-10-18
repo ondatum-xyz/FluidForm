@@ -3,6 +3,9 @@ import math
 from typing import Any, Dict, Optional, Tuple, TYPE_CHECKING
 import taichi as ti
 from ._runtime import ensure_init
+from . import ir as _ir
+from .ir import nodes as _irn
+from .ir import taichi_lower as _irt
 
 log = logging.getLogger("fluidform")
 
@@ -44,6 +47,15 @@ class GeometryObject:
     # only, like `name`/`info` — never uploaded to obj_buffer or read by a
     # render kernel.
     mechanical = None
+
+    # SDF IR (Docs/SDF_IR.md). Operators the IR can describe append to
+    # `_ir_ops` and point `self.SDF` at a func lowered from `to_ir()`,
+    # instead of wrapping it in a closure. `_ir_native` is the closure-built
+    # SDF the ops apply to, when an operator the IR can't describe (tile,
+    # bend, ...) came first; None means this object's class-level SDF.
+    _ir_ops = ()
+    _ir_native = None
+    _ir_sdf_func = None
 
     def __init__(
         self,
@@ -361,6 +373,73 @@ class GeometryObject:
                 f"Scene, is unaffected and remains correct.)"
             )
 
+    # --- SDF IR ---
+
+    def to_ir(self) -> "_irn.Node":
+        """This object's SDF as an IR tree (fluidform.ir), read from its
+        current attributes. Parts the IR can't describe yet are `Native`
+        nodes wrapping the Taichi function that computes them."""
+        return self._ir_snapshot()()
+
+    def _ir_state(self):
+        """(native base, ops) for the SDF as composed right now."""
+        current = vars(self).get("SDF")
+        if current is not None and current is not self._ir_sdf_func:
+            # A closure operator wrapped whatever was here: it is the base.
+            return current, ()
+        return self._ir_native, tuple(self._ir_ops)
+
+    def _ir_snapshot(self):
+        """A builder for the tree as composed *now*, like the `base_sdf` a
+        closure operator captures: later operators on this object don't
+        change it, but attributes are read when it's called (at kernel trace
+        time, when the closures read them too)."""
+        return self._ir_builder(*self._ir_state())
+
+    def _ir_builder(self, native, ops):
+        def build():
+            from .ir import from_objects
+            node = _irn.Native(native) if native is not None else from_objects.primitive(self)
+            for op in ops:
+                node = op(node)
+            return node
+        return build
+
+    @staticmethod
+    def _ir_operand(other):
+        """Builder for a CSG operand's tree, captured at composition time."""
+        if isinstance(other, GeometryObject):
+            return other._ir_snapshot()
+        sdf = other.SDF
+        return lambda: _irn.Native(sdf)
+
+    def _ir_pivot(self):
+        """Pivot for twist/shear, like `_warp_center`: `center`, or the origin."""
+        if hasattr(self, "center"):
+            return tuple(float(v) for v in self.center)
+        return (0.0, 0.0, 0.0)
+
+    def _ir_record(self, op) -> bool:
+        """Compose `op` (a function: base node -> node) onto this object's SDF.
+
+        Returns False, changing nothing, when IR routing is off: the caller
+        then builds its closure as before.
+        """
+        if not _ir.routing_enabled():
+            return False
+        native, ops = self._ir_state()
+        self._ir_native, self._ir_ops = native, ops + (op,)
+        # Not _ir_snapshot(): self.SDF still holds what op wraps until below.
+        build = self._ir_builder(self._ir_native, self._ir_ops)
+
+        @ti.func
+        def ir_sdf(p: ti.math.vec3) -> ti.f32:
+            return ti.static(_irt.lower_constant(build()))(p)
+
+        self._ir_sdf_func = ir_sdf
+        self.SDF = ir_sdf
+        return True
+
     def union(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
         """Return self modified to be the smooth union of self and *other*.
 
@@ -375,6 +454,9 @@ class GeometryObject:
         self.csg_type = 1
         self.csg_other = other
         self.csg_k = k
+        operand, k_ = self._ir_operand(other), float(k)
+        if self._ir_record(lambda base: _irn.Union(base, operand(), k_)):
+            return self
         base_sdf = self.SDF
         other_sdf = other.SDF
         @ti.func
@@ -398,6 +480,9 @@ class GeometryObject:
         self.csg_type = 2
         self.csg_other = other
         self.csg_k = k
+        operand, k_ = self._ir_operand(other), float(k)
+        if self._ir_record(lambda base: _irn.Subtract(base, operand(), k_)):
+            return self
         base_sdf = self.SDF
         other_sdf = other.SDF
         @ti.func
@@ -420,6 +505,9 @@ class GeometryObject:
         self.csg_type = 3
         self.csg_other = other
         self.csg_k = k
+        operand, k_ = self._ir_operand(other), float(k)
+        if self._ir_record(lambda base: _irn.Intersect(base, operand(), k_)):
+            return self
         base_sdf = self.SDF
         other_sdf = other.SDF
         @ti.func
@@ -777,9 +865,11 @@ class GeometryObject:
         k    : float — twist rate (radians per world unit along the axis).
         axis : int   — 0=X, 1=Y (default), 2=Z.
         """
-        base_sdf = self.SDF
         k_ = float(k)
         axis_ = int(axis)
+        if self._ir_record(lambda base: _irn.Twist(base, k_, self._ir_pivot(), axis_)):
+            return self
+        base_sdf = self.SDF
         c = self._warp_center
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
@@ -817,8 +907,10 @@ class GeometryObject:
         """Shear space before evaluating the SDF. Each k_ab offsets axis a by
         k_ab * (coordinate b). Shears about the object's own `center` (world
         axes), like twist and bend."""
-        base_sdf = self.SDF
         a, b, c, d, e, f = float(k_xy), float(k_xz), float(k_yx), float(k_yz), float(k_zx), float(k_zy)
+        if self._ir_record(lambda base: _irn.Shear(base, (a, b, c, d, e, f), self._ir_pivot())):
+            return self
+        base_sdf = self.SDF
         cen = self._warp_center
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
@@ -894,6 +986,8 @@ class GeometryObject:
                   f"{self.material.alpha:.2f} — a zero-thickness surface has "
                   f"no 'inside' for glass/refraction shading to use.")
             self.material.alpha = 1.0
+        if self._ir_record(lambda base: _irn.Shell(base, 0.0)):
+            return self
         base_sdf = self.SDF
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
@@ -910,8 +1004,10 @@ class GeometryObject:
         == abs(d)` — so `thicken(t)` alone is equivalent to
         `as_surface().thicken(t)`.
         """
-        base_sdf = self.SDF
         half_t = float(thickness) * 0.5
+        if self._ir_record(lambda base: _irn.Shell(base, half_t)):
+            return self
+        base_sdf = self.SDF
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
             return ti.abs(base_sdf(p)) - half_t
