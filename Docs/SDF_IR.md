@@ -245,6 +245,11 @@ parts cost nothing measurable, perhaps because ray culling against the new
 bounds offsets the guard. L is a single bound per object, about 1.5× loose
 on the ribbons: a per-point guard would recover some of the 50%.
 
+The CI-equivalent suite (excluding `slow`, `needs_gpu`, `macos`, `timing`)
+passes in full: 71 suites. The grid-edit, SDF-cache and export suites were
+rerun after the unguarded-bake change. Golden images and timing suites
+need the Metal runner and weren't run here.
+
 Two existing tests changed. `test_csg_sync_hazard` expected chained CSG and
 composed operands to raise at sync: they now render, and the raise is
 still checked with routing off. `test_scene_undo` is unchanged; it
