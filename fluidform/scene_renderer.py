@@ -137,30 +137,98 @@ def _ir_rerouted(obj) -> bool:
 _IR_CSG_MODE_OFFSET = 10
 
 
-def _ir_step_guard(obj):
-    """Sphere-tracing guard for an IR-built object whose field overestimates
+def _ir_guard_values(tree):
+    """Sphere-tracing guard for an IR tree whose field overestimates
     distance because a twist or shear stretches space (Docs/SDF_IR.md).
 
-    Returns (enabled, lo, hi, margin, inv_l) — a tuple even when disabled,
-    since kernels can't test `is None`. When enabled, within the
-    solid's IR bounds [lo, hi] grown by `margin` the field is scaled by
-    inv_l = 1/L, L its Lipschitz bound over that region; outside it the
-    distance to [lo, hi] is used, which bounds the distance to anything
-    inside. Native parts count as L = 1: only the stretch the IR's own
-    operators add is corrected, on top of however far the renderer already
-    trusts them.
+    Returns None (no correction needed or possible), or (lo, hi, margin,
+    inv_l): within the solid's IR bounds [lo, hi] grown by `margin` the field
+    is scaled by inv_l = 1/L, L its Lipschitz bound over that region; outside
+    it the distance to [lo, hi] is used, which bounds the distance to
+    anything inside. Native parts count as L = 1: only the stretch the IR's
+    own operators add is corrected, on top of however far the renderer
+    already trusts them.
     """
-    off = (False, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0, 1.0)
-    bounds = obj._ir_bounds() if hasattr(obj, '_ir_bounds') else None
-    if bounds is None:
-        return off
     from .ir import analysis
-    lo, hi = np.asarray(bounds[0]), np.asarray(bounds[1])
+    b = _ir_finite_bounds(tree)
+    if b is None:
+        return None
+    lo, hi = np.asarray(b[0]), np.asarray(b[1])
     margin = 0.05 * float(np.linalg.norm(hi - lo)) + 1e-3
-    lips = analysis.lipschitz(obj.to_ir(), (lo - margin, hi + margin), native=1.0)
+    lips = analysis.lipschitz(tree, (lo - margin, hi + margin), native=1.0)
     if not (1.0 + 1e-6 < lips < _math.inf):
-        return off
-    return True, tuple(map(float, lo)), tuple(map(float, hi)), margin, 1.0 / lips
+        return None
+    return tuple(map(float, lo)), tuple(map(float, hi)), margin, 1.0 / lips
+
+
+def _ir_finite_bounds(tree):
+    """analysis.bounds(tree) as float tuples, or None unless finite and
+    non-empty (the same conditions set_sdf_bounds accepts)."""
+    from .ir import analysis
+    b = analysis.bounds(tree)
+    if b is None:
+        return None
+    lo, hi = tuple(float(v) for v in b[0]), tuple(float(v) for v in b[1])
+    if not all(_math.isfinite(v) for v in lo + hi) or any(a >= c for a, c in zip(lo, hi)):
+        return None
+    return lo, hi
+
+
+# A guard whose region never ends and whose scale is 1: the unguarded field.
+_IR_GUARD_OFF = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1e30, 1.0)
+
+
+class _IREntry:
+    """A grid object whose `.SDF` the IR built, as one Scene renders it.
+
+    `live` (the tree has no Native part): the scene evaluates the tree's
+    structure, captured here, with its values read from `Scene.ir_params`
+    at [offset, offset + size): PARAMs, then 8 guard slots (lo, hi, margin,
+    1/L) when the structure has a twist or shear. sync_objects_to_gpu
+    rewrites them from `obj.to_ir()`, so moving or re-parameterising the
+    object needs no recompile, and `bounds` is always the bounds of what was
+    last uploaded, which is what the BVH certifies.
+
+    Not live: a Native part bakes its own values at trace time, like the
+    closures. The scene calls `.SDF` as before, with a guard computed at
+    trace time from the same attributes, and certifies no bounds (the BVH
+    leaf stays unbounded), since later edits can't reach the kernel.
+    """
+
+    GUARD_SLOTS = 8
+
+    def __init__(self, obj, offset):
+        from .ir import nodes as irn
+        self.obj = obj
+        self.tree = obj.to_ir()
+        self.key = irn.structural_key(self.tree)
+        nodes = list(irn.walk(self.tree))
+        self.live = not any(isinstance(nd, irn.Native) for nd in nodes)
+        self.offset = offset
+        self.n_params = len(irn.param_values(self.tree)) if self.live else 0
+        self.guarded = self.live and any(isinstance(nd, (irn.Twist, irn.Shear)) for nd in nodes)
+        self.size = self.n_params + (self.GUARD_SLOTS if self.guarded else 0)
+        self.bounds = None
+        self._warned = False
+
+    def current_values(self):
+        """(slot values, bounds) from obj's current tree, or None when its
+        structure no longer matches the compiled one."""
+        from .ir import nodes as irn
+        tree = self.obj.to_ir()
+        if irn.structural_key(tree) != self.key:
+            if not self._warned:
+                self._warned = True
+                log.warning(
+                    f"[FluidForm] {self.obj.display_name}'s composition changed after "
+                    f"this scene collected it; it keeps rendering the old one "
+                    f"(re-create the scene to pick up the new structure).")
+            return None
+        values = list(irn.param_values(tree))
+        if self.guarded:
+            lo, hi, margin, inv_l = _ir_guard_values(tree) or _IR_GUARD_OFF
+            values += [*lo, *hi, margin, inv_l]
+        return values, _ir_finite_bounds(tree)
 
 
 # Offset added to a TPMS lattice's packed `lattice_type` param (params.z)
@@ -1009,6 +1077,8 @@ class Scene:
         self.fluid_systems = [obj for obj in self.objects if isinstance(obj, FluidSystem)]
         self.grid_objects = _collect_grid_objects(self.objects)
         self._grid_objects_have_custom_material = _grid_objects_have_custom_material(self.grid_objects)
+        self.ir_params = None
+        self._build_ir_entries()
         self.particle_vertices = None
         self.particle_colors = None
         self._after_alloc(self._prepare_point_clouds)
@@ -2570,6 +2640,7 @@ class Scene:
         self.fluid_systems = [o for o in self.objects if isinstance(o, FluidSystem)]
         self.grid_objects = _collect_grid_objects(self.objects)
         self._grid_objects_have_custom_material = _grid_objects_have_custom_material(self.grid_objects)
+        self._build_ir_entries()
         self.sync_objects_to_gpu()
 
     def add_object(self, obj):
@@ -2609,6 +2680,7 @@ class Scene:
         self._scene_dirty = True
         n = min(len(self.objects), self.max_objects)
         self.num_objects[None] = n
+        self._sync_ir_params()
 
         # Phase 21 (#38): stage every per-object field into NumPy arrays here —
         # pure Python/CPU work, no device round-trips — and upload them all to
@@ -2675,8 +2747,9 @@ class Scene:
             if _ir_rerouted(obj) and not rerouted:
                 log.warning(
                     f"[FluidForm] {obj.display_name} was composed after this scene "
-                    f"collected its objects; only its last CSG op renders until "
-                    f"scene.replace_objects(...) picks up the whole composition.")
+                    f"collected its objects; only its last CSG op renders. Re-create "
+                    f"the scene (or call replace_objects before its first render) to "
+                    f"render the whole composition.")
             sync_error = getattr(obj, '_csg_sync_error', None)
             if sync_error and not rerouted:  # rerouted: its .SDF has the whole tree
                 raise ValueError(sync_error)
@@ -3770,6 +3843,70 @@ class Scene:
 
         self._build_cell_lists()
 
+    def _build_ir_entries(self):
+        """One _IREntry per IR-built grid object (None for the others), with
+        consecutive slot ranges in `self.ir_params`, (re)allocated when the
+        layout outgrows it. Kernels already traced keep the layout they saw,
+        the same contract as `grid_objects` itself (see replace_objects)."""
+        self._ir_entries, self._ir_entry_of, offset = [], {}, 0
+        for obj in self.grid_objects:
+            entry = None
+            built = getattr(obj, '_ir_built', None)
+            if built is not None and built():
+                entry = _IREntry(obj, offset)
+                offset += entry.size
+                self._ir_entry_of[id(obj)] = entry
+            self._ir_entries.append(entry)
+        if self.ir_params is None or self.ir_params.shape[0] < max(offset, 1):
+            self.ir_params = ti.field(ti.f32, shape=max(offset, 1))
+
+    def _sync_ir_params(self):
+        """Upload every live IR entry's current values (one transfer)."""
+        buf = None
+        for entry in self._ir_entries:
+            if entry is None or not entry.live:
+                continue
+            current = entry.current_values()
+            if current is None:
+                continue
+            values, entry.bounds = current
+            if buf is None:
+                buf = self.ir_params.to_numpy()
+            buf[entry.offset:entry.offset + len(values)] = values
+        if buf is not None:
+            self.ir_params.from_numpy(buf)
+
+    def _ir_grid_entry(self, gi):
+        return self._ir_entries[gi] if gi < len(self._ir_entries) else None
+
+    def _ir_live(self, gi) -> bool:
+        entry = self._ir_grid_entry(gi)
+        return entry is not None and entry.live
+
+    def _ir_live_sdf(self, gi):
+        """Trace time: the live entry's tree, lowered to read self.ir_params."""
+        from .ir import taichi_lower
+        entry = self._ir_entries[gi]
+        return taichi_lower.lower_into(entry.tree, self.ir_params, entry.offset)
+
+    def _ir_guarded(self, gi) -> bool:
+        entry = self._ir_grid_entry(gi)
+        return entry is not None and entry.guarded
+
+    def _ir_guard_slot(self, gi) -> int:
+        entry = self._ir_entries[gi]
+        return entry.offset + entry.n_params
+
+    def _ir_frozen_guard(self, gi):
+        """Trace time, for a non-live IR entry: (enabled, lo, hi, margin,
+        inv_l) from the same attributes its `.SDF` bakes now. A tuple even
+        when off, since kernels can't test `is None`."""
+        entry = self._ir_grid_entry(gi)
+        g = None
+        if entry is not None and not entry.live:
+            g = _ir_guard_values(entry.obj.to_ir())
+        return (False,) + _IR_GUARD_OFF if g is None else (True,) + g
+
     def _ir_rerouted(self, obj):
         """_ir_rerouted, for objects this scene collected as grid objects:
         one composed into that state afterwards keeps its obj_buffer CSG
@@ -3777,11 +3914,15 @@ class Scene:
         return _ir_rerouted(obj) and any(g is obj for g in self.grid_objects)
 
     def _bounds_hint(self, obj):
-        """obj.sdf_bounds_hint(), minus IR-proven bounds when the GPU isn't
-        evaluating the IR-built SDF they describe (not yet re-collected)."""
-        if _ir_rerouted(obj) and not self._ir_rerouted(obj):
-            return obj.sdf_bounds_hint(include_ir=False)
-        return obj.sdf_bounds_hint()
+        """An explicit set_sdf_bounds certificate, else the bounds of what
+        this scene last uploaded for a live IR entry. IR bounds from the
+        object's current attributes alone could describe something the
+        compiled kernels don't render (an edit they can't see)."""
+        explicit = obj.sdf_bounds_hint(include_ir=False)
+        if explicit is not None:
+            return explicit
+        entry = self._ir_entry_of.get(id(obj))
+        return entry.bounds if entry is not None and entry.live else None
 
     def _object_point_bound_unsafe(self, obj):
         """A declared zero-set enclosure supplies no exterior field bound.
@@ -5570,19 +5711,33 @@ class Scene:
             if ti.static(len(self.grid_objects) > 0):
                 for gi in ti.static(range(len(self.grid_objects))):
                     if int(params.x) == gi:
-                        dist = self.grid_objects[gi].SDF(p)
                         # Twisted/sheared IR-built objects overestimate
-                        # distance; see _ir_step_guard. Computed while
-                        # tracing, from the same attributes as the SDF.
-                        guard = ti.static(_ir_step_guard(self.grid_objects[gi]))
-                        if ti.static(guard[0]):
-                            lo = ti.Vector(ti.static(guard[1]))
-                            hi = ti.Vector(ti.static(guard[2]))
-                            outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
-                            if outside > ti.static(guard[3]):
-                                dist = outside
-                            else:
-                                dist *= ti.static(guard[4])
+                        # distance: see _ir_guard_values. A live IR entry
+                        # reads its values and guard from ir_params, so
+                        # edits need no recompile (_IREntry); anything else
+                        # bakes them in at trace time, as before.
+                        if ti.static(self._ir_live(gi)):
+                            dist = ti.static(self._ir_live_sdf(gi))(p)
+                            if ti.static(self._ir_guarded(gi)):
+                                g = ti.static(self._ir_guard_slot(gi))
+                                lo = ti.Vector([self.ir_params[g], self.ir_params[g + 1], self.ir_params[g + 2]])
+                                hi = ti.Vector([self.ir_params[g + 3], self.ir_params[g + 4], self.ir_params[g + 5]])
+                                outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
+                                if outside > self.ir_params[g + 6]:
+                                    dist = outside
+                                else:
+                                    dist *= self.ir_params[g + 7]
+                        else:
+                            dist = self.grid_objects[gi].SDF(p)
+                            guard = ti.static(self._ir_frozen_guard(gi))
+                            if ti.static(guard[0]):
+                                lo = ti.Vector(ti.static(guard[1]))
+                                hi = ti.Vector(ti.static(guard[2]))
+                                outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
+                                if outside > ti.static(guard[3]):
+                                    dist = outside
+                                else:
+                                    dist *= ti.static(guard[4])
 
         return dist
 

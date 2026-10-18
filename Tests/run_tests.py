@@ -100,7 +100,7 @@ SUITES: list[dict] = [
     {
         "name":    "sdf_ir_render",
         "file":    "test_sdf_ir_render.py",
-        "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions",
+        "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions, live edits without recompiles",
         "timeout": 300,
     },
     {

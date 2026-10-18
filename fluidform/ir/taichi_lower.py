@@ -106,6 +106,15 @@ def lower_constant(node: n.Node):
     return f
 
 
+def lower_into(node: n.Node, field, offset: int):
+    """The tree's ``@ti.func`` reading its PARAMs from ``field`` (1-D f32),
+    in ``nodes.param_values`` order starting at slot ``offset``. Rewriting
+    those slots changes the shape without recompiling; the Scene keeps one
+    such field for all its live IR-built objects."""
+    f, _ = _lower(node, field, offset)
+    return f
+
+
 # --- Per-node lowering ---------------------------------------------------
 # Each rule takes (node, params, first slot) and returns the node's @ti.func
 # and the next free slot. ``params`` is a ti.field (values read at run time)

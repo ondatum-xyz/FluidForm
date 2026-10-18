@@ -16,7 +16,12 @@ SDF IR phase 3 (Docs/SDF_IR.md): the renderer uses the IR's metadata.
   P4  rerouting: CSG followed by a warp, chained CSG and a composed operand
       render their whole IR-built SDF (the obj_buffer CSG slot used to drop
       everything but base ∘ operand); composing after the scene collected
-      its objects keeps the old encoding until replace_objects()
+      its objects keeps the old encoding (with a warning)
+  P5  live edits: a fully-IR object reads its values from Scene.ir_params,
+      so moving / resizing / rotating it renders after a sync with no
+      recompile (closures stay baked: checked with routing off), and its BVH
+      bounds are those of what was uploaded; a Native part keeps the old
+      baked behaviour with no certified bounds
 
 Run standalone:
     python Tests/test_sdf_ir_render.py
@@ -36,7 +41,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 from fluidform import ir
 from fluidform.ir import analysis, numpy_eval
 from fluidform.primitives import Box, Sphere
-from fluidform.scene_renderer import Scene, _ir_step_guard
+from fluidform.scene_renderer import Scene, _ir_guard_values
 
 RNG = np.random.default_rng(11)
 _results = []
@@ -123,14 +128,13 @@ def test_bounds():
 def test_guard():
     print("P2 step guard")
     plain = Box(center=V(0, 0, 0), bounds=V(1, 1, 1)).apply_twist(0.0)
-    check("no stretch: guard off", not _ir_step_guard(plain)[0])
-    check("not IR-built: guard off", not _ir_step_guard(Box(center=V(0, 0, 0), bounds=V(1, 1, 1)))[0])
+    check("no stretch: no correction", _ir_guard_values(plain.to_ir()) is None)
     for name, obj in [("twisted ribbon", ribbon()),
                       ("sheared box", Box(center=V(0.5, 0, 0), bounds=V(1, 0.5, 0.5))
                        .apply_shear(k_xy=0.9, k_zx=-0.4)),
                       ("twisted Box∩Sphere then union", Box(center=V(0, 0, 0), bounds=V(1.5, 0.2, 0.8))
                        .apply_twist(0.9, axis=0).union(Sphere(center=V(0, 1, 0), radius=0.4), k=0.2))]:
-        on, lo, hi, margin, inv_l = _ir_step_guard(obj)
+        lo, hi, margin, inv_l = _ir_guard_values(obj.to_ir())
         lo, hi = np.asarray(lo), np.asarray(hi)
         s = scene_of([obj])
         # Inside the guarded region the scene field is d/L, so its gradient
@@ -149,7 +153,7 @@ def test_guard():
         far = RNG.uniform(lo - 6, hi + 6, (20_000, 3))
         box_d = np.linalg.norm(np.maximum(np.maximum(lo - far, far - hi), 0), axis=1)
         out = box_d > margin
-        check(f"{name}: guard on, 1/L = {inv_l:.3f}", on and inv_l < 1.0)
+        check(f"{name}: guarded, 1/L = {inv_l:.3f}", inv_l < 1.0 and s._ir_entries[0].guarded)
         check(f"{name}: scaled field's |grad| {gmax:.3f} <= 1", gmax <= 1.0 + 2e-3)
         check(f"{name}: outside, the field is the box distance",
               np.allclose(scene_field(s, far[out]), box_d[out], atol=1e-5))
@@ -252,13 +256,60 @@ def test_rerouting():
     finally:
         logging.getLogger("fluidform").removeHandler(handler)
     check("composed after collection: syncs with a warning",
-          any("replace_objects" in r.getMessage() for r in records))
-    s.replace_objects([late])
-    s._build_bvh()
+          any("re-create" in r.getMessage().lower() for r in records))
+    s = scene_of([late])
     want, got = sample(late, pts), scene_field(s, pts)
     far = np.abs(want) > 1e-3
-    check("after replace_objects: renders the whole composition",
+    check("a scene built afterwards renders the whole composition",
           int((np.sign(got[far]) != np.sign(want[far])).sum()) == 0)
+
+
+def _compiles(kernel):
+    return len(kernel._primal.compiled_kernels)
+
+
+def test_live_edits():
+    print("P5 live edits")
+    pts = RNG.uniform(-5, 7, (6_000, 3))
+    for routing in (True, False):
+        tag = "IR" if routing else "closures"
+        obj = built(lambda: Box(center=V(0, 0, 0), bounds=V(1.5, 0.3, 0.6)).apply_twist(0.8, axis=0)
+                    .union(Sphere(center=V(0, 1, 0), radius=0.5), k=0.2), routing)
+        s = scene_of([obj], res=(32, 24)) if routing else None
+        if not routing:
+            obj = built(lambda: Box(center=V(0, 0, 0), bounds=V(1.5, 0.3, 0.6)).apply_twist(0.8, axis=0),
+                        False)
+            s = scene_of([obj], res=(32, 24))
+        scene_field(s, pts)
+        _visibility(s, (2, 2, -8), (0, 0, 0))
+        n_sdf, n_vis = _compiles(scene_sdf), _compiles(Scene.render_visibility)
+        # Move, rotate and resize the base box, then sync (as the UI does).
+        obj.center = V(2.0, 0.5, 0.0)
+        obj.orientation = V(0.0, np.sin(0.4), 0.0, np.cos(0.4))
+        obj.bounds = V(1.0, 0.4, 0.9)
+        s.sync_objects_to_gpu()
+        s._build_bvh()
+        want, got = sample(obj, pts), scene_field(s, pts)
+        _visibility(s, (2, 2, -8), (0, 0, 0))
+        far = np.abs(want) > 1e-3
+        bad = int((np.sign(got[far]) != np.sign(want[far])).sum())
+        same_kernels = (_compiles(scene_sdf), _compiles(Scene.render_visibility)) == (n_sdf, n_vis)
+        if routing:
+            check(f"{tag}: edit renders after sync", bad == 0, f"{bad} sign mismatches")
+            check(f"{tag}: ... with no recompile", same_kernels)
+            lo, hi = s._object_world_aabb(obj)[:2]
+            solid = pts[want <= 0]
+            check(f"{tag}: BVH bounds are the uploaded shape's",
+                  not s._object_world_aabb(obj)[2]
+                  and not ((solid < lo - 1e-5) | (solid > hi + 1e-5)).any())
+        else:
+            check(f"{tag}: edit doesn't reach the compiled kernel (baked, as before)", bad > 0)
+    # A Native part (Cylinder isn't an IR node yet): baked, never certified.
+    from fluidform.primitives import Cylinder
+    cyl = Cylinder(radius=0.5, height=2.0, center=V(0, 0, 0)).apply_twist(0.5)
+    s = scene_of([cyl])
+    check("Native part: not live, BVH leaf unbounded",
+          not s._ir_entries[0].live and s._object_world_aabb(cyl)[2])
 
 
 if __name__ == "__main__":
@@ -266,6 +317,7 @@ if __name__ == "__main__":
     test_guard()
     test_no_tunnelling()
     test_rerouting()
+    test_live_edits()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
