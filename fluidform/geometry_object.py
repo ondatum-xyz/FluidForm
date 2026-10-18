@@ -384,7 +384,11 @@ class GeometryObject:
     def _ir_state(self):
         """(native base, ops) for the SDF as composed right now."""
         current = vars(self).get("SDF")
-        if current is not None and current is not self._ir_sdf_func:
+        if current is None:
+            # The class SDF, whatever ops are left over: undo resets an
+            # object with `del obj.SDF` (SceneRenderer's snapshot restore).
+            return None, ()
+        if current is not self._ir_sdf_func:
             # A closure operator wrapped whatever was here: it is the base.
             return current, ()
         return self._ir_native, tuple(self._ir_ops)
