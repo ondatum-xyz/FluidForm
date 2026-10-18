@@ -98,6 +98,12 @@ SUITES: list[dict] = [
         "timeout": 120,
     },
     {
+        "name":    "sdf_ir_render",
+        "file":    "test_sdf_ir_render.py",
+        "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions",
+        "timeout": 300,
+    },
+    {
         "name":    "visibility_pass",
         "file":    "test_visibility_pass.py",
         "desc":    "G-buffer correctness: vis_id, vis_depth after ray-march pass",

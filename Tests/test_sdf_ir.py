@@ -217,6 +217,20 @@ def test_lipschitz():
         L = analysis.lipschitz(tree)
         g = float(_grad_norm(tree, pts).max())
         check(f"{name}: max|grad| {g:.3f} <= L {L:.3f}", g <= L * (1 + 1e-4))
+    # A query region larger than the solid: the twist is charged for the
+    # region's radius (what the renderer's step guard relies on).
+    for name, tree in [("twisted box∩gyroid", CASES[-1][1]),
+                       ("sheared box", ir.Box((1.0, 0.5, 0.5)).shear((0.9, 0, 0, 0, -0.4, 0)))]:
+        lo, hi = analysis.bounds(tree)
+        region = (lo - 1.0, hi + 1.0)
+        pts = RNG.uniform(*region, (50_000, 3))
+        L = analysis.lipschitz(tree, region)
+        g = float(_grad_norm(tree, pts).max())
+        check(f"{name}, region +1: max|grad| {g:.3f} <= L {L:.3f}", g <= L * (1 + 1e-4))
+    nat = ir.Native(object()).twist(0.5).union(ir.Sphere(1.0))
+    check("Native: unknown (inf) by default, the given value otherwise",
+          analysis.lipschitz(nat, (np.full(3, -1.0), np.ones(3))) == math.inf
+          and analysis.lipschitz(nat, (np.full(3, -1.0), np.ones(3)), native=1.0) > 1.0)
     # The finding that motivates the metadata: a twist overestimates distance.
     tree = ir.Box((2.0, 0.4, 0.6)).twist(0.8, axis=0)
     g = float(_grad_norm(tree, RNG.uniform(*analysis.bounds(tree), (50_000, 3))).max())
