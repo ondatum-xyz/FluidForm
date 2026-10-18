@@ -1,10 +1,12 @@
-# SDF IR (prototype, phases 1–2)
+# SDF IR (prototype, phases 1–3)
 
 `fluidform/ir/` describes a shape as a tree of immutable nodes instead of
 a chain of traced `@ti.func` closures. Backends turn the same tree into
 code; analyses read the tree directly. Phase 1 proved the representation
 against the code it would replace; phase 2 makes `GeometryObject`'s
-operators build it (see [Phase 2](#phase-2-the-existing-api-builds-ir)).
+operators build it (see [Phase 2](#phase-2-the-existing-api-builds-ir));
+phase 3 makes the renderer use it (see
+[Phase 3](#phase-3-the-renderer-uses-the-ir)).
 
 ## Why
 
@@ -109,9 +111,9 @@ A twist stretches space, so a twisted SDF's gradient exceeds 1: measured
 1.11 for `Box(2, 0.4, 0.6)` twisted at 0.8 rad/unit and 1.28 for the
 benchmark part (bounds 1.33 and 1.62). The renderer steps the full value for
 closure objects, and auto-relaxed tracing multiplies it by up to 1.6, so
-thin features of twisted parts can be stepped over. Not reproduced in a
-render yet; dividing by `lipschitz()` per object is the fix the IR makes
-available.
+thin features of twisted parts can be stepped over. Phase 3 reproduced
+this in the visibility pass (17% of hits tunnelled on thin ribbons) and
+fixed it; see below.
 
 ## Phase 2: the existing API builds IR
 
@@ -162,6 +164,80 @@ every suite passes in both, plus the new one. Rendering, export,
 printability and the examples' geometry suites all go through the routed
 operators. The Metal-only goldens and timing suites weren't run here.
 
+## Phase 3: the renderer uses the IR
+
+Four changes, all limited to objects whose `.SDF` the IR built; with
+`FLUIDFORM_IR=0` the renderer behaves exactly as before. `obj.SDF` itself
+doesn't change: everything below happens in the scene's dispatch.
+
+**1. Live IR entries.** Every IR-built grid object (type_id 33) is a scene
+`_IREntry`. When its tree has no `Native` part, the scene evaluates the
+tree's *structure* with its values read from one scene field,
+`Scene.ir_params` (`taichi_lower.lower_into`). `sync_objects_to_gpu`
+rewrites the values from `obj.to_ir()`. That fixes a pre-existing bug: a
+moved, resized or rotated warped object kept rendering where it was, because
+its closure had baked the values at the first trace. Edits now render after a
+sync, with no recompile. A tree with a `Native` part keeps its baked `.SDF`,
+as before. A structure change after collection (a new operator) logs a
+warning and keeps the compiled structure.
+
+**2. Certified bounds.** A live entry's BVH leaf gets the IR bounds of
+exactly what was last uploaded, acting as a `set_sdf_bounds` certificate.
+The leaf is bounded, so rays can be culled against it; before, every
+closure-wrapped object was unbounded. Bounds from the live attributes alone
+would be wrong whenever the kernel can't see an edit, so non-live entries
+certify nothing. An explicit `set_sdf_bounds` still wins.
+
+**3. Step guard.** Inside the solid's bounds grown by a margin (5% of the
+diagonal), a twisted or sheared field is scaled by 1/L. L is the Lipschitz
+bound over that region (`analysis.lipschitz(tree, region, native=1.0)`).
+Outside the region the distance to the bounds is used: the solid is inside
+them, so that distance is a lower bound. The guard's constants sit in the
+entry's slots, so they follow edits too.
+
+| thin twisted ribbons, k = 1.2 (`Tests/test_sdf_ir_render.py` P3) | tunnelled | missed |
+|---|---:|---:|
+| before (routing off), of 1956 true hits at 80×50 | 335 | 195 |
+| after | 1 | 0 |
+
+A brute-force NumPy march of `to_ir()` is the ground truth. With no twist
+the same scene has 1 tunnelled and 5 missed hits in 4988, which is the
+grazing-angle noise floor.
+
+**4. Rerouting.** The obj_buffer CSG slot holds one base primitive, one
+operand and one op, so CSG followed by a warp rendered without the warp.
+Measured: a union-then-twist was off by 0.53 units from its `.SDF`.
+Chained CSG and composed operands were rejected at sync. An IR-built object
+the slot can't express (`GeometryObject._ir_renders_whole`) now renders its
+whole `.SDF` through type_id 33. Its `csg_mode` is written as 10 + op, so
+`_eval_obj_sdf` doesn't blend a second time, but relaxed tracing still
+treats subtraction/intersection as risky. A single CSG op on a bare
+operand keeps the slot. An object composed into that state after the scene
+collected it keeps the old encoding, with a warning.
+
+Visibility pass, 640×400, Taichi CPU, median of 7, closures vs IR:
+
+| scene | closures | IR (phase 3) |
+|---|---:|---:|
+| 4 thin ribbons, twist k = 1.2 (L ≈ 3) | 146 ms | 219 ms |
+| `example_transforms`-like: mild twist, shear, 2 plain parts | 108 ms | 106 ms |
+
+Strong warps pay for their correction in steps; the closures' number is
+what tunnelling through 17% of the hits cost. Mild warps among plain
+parts cost nothing measurable, perhaps because ray culling against the new
+bounds offsets the guard. L is a single bound per object, about 1.5× loose
+on the ribbons: a per-point guard would recover some of the 50%.
+
+Two existing tests changed. `test_csg_sync_hazard` expected chained CSG and
+composed operands to raise at sync: they now render, and the raise is
+still checked with routing off. `test_scene_undo` is unchanged; it
+caught a crash in a first version of rerouting, an object composed after
+the scene collected it, which is why such objects keep the old encoding. A
+phase 2 bug surfaced too: undo resets with
+`del obj.SDF` but left the recorded IR ops behind, so a re-applied CSG op
+stacked onto them. A missing instance `SDF` now always means the bare class
+SDF.
+
 ## Not yet covered
 
 - Only 11 node types. The other primitives and lattices port mechanically;
@@ -170,17 +246,23 @@ operators. The Metal-only goldens and timing suites weren't run here.
 - `tile`, `apply_bend`, the patterns and `surface_roughen` are still
   closures. Bend needs a Lipschitz rule first: its distance correction
   multiplies by the field value, so a bound depends on the region size.
-- The renderer doesn't use the metadata yet (phase 3).
+- Scenes keep the contract they had for `grid_objects`: kernels traced
+  before `replace_objects`/`add_object` don't see new grid objects or new
+  structures; values (live entries) are the part that now updates.
+- Objects with a `Native` part (twisted Cylinder, tile, bend, ...) are
+  still baked and unbounded in the BVH: porting more primitives to IR
+  nodes makes them live.
+- The guard's L is one constant per object; a per-point bound would be
+  tighter.
 - `compile()` shares one parameter field per structure, so two live shapes
   of the same structure must `set_params` before each evaluation. A
   renderer would give each object its own slot range in one buffer.
 
 ## Next phases
 
-3. Use the metadata on Taichi: IR bounds into the BVH for closure-wrapped
-   objects (`_object_world_aabb` marks them unbounded, so rays can't be
-   culled against them, unless the user calls `set_sdf_bounds`),
-   Lipschitz-scaled steps (the twist finding above), and value edits
-   without recompiles via a scene-wide parameter buffer.
 4. Prototype a second backend (WGSL/Slang emitters for the same nodes),
-   checked against `numpy_eval`.
+   checked against `numpy_eval`. The scene now carries what a backend needs
+   (IR trees, a parameter buffer, bounds), so the slice is: sphere tracing
+   plus these node emitters, rendering the same scene as Taichi.
+5. More nodes (the remaining primitives and lattices, bend with a proper
+   Lipschitz rule, tile/patterns) so fewer objects fall back to `Native`.

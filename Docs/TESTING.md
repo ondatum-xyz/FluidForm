@@ -40,6 +40,7 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 | `scene_sdf` | `test_scene_sdf.py` | BVH vs. linear scan agreement; CSG composition | CPU |
 | `sdf_ir` | `test_sdf_ir.py` | SDF IR prototype: NumPy and Taichi backends vs existing SDFs, compile cache, bounds, Lipschitz | CPU |
 | `sdf_ir_routing` | `test_sdf_ir_routing.py` | SDF IR phase 2: operators build IR; IR-routed `.SDF` bit-identical to the closures | CPU |
+| `sdf_ir_render` | `test_sdf_ir_render.py` | SDF IR phase 3: IR-certified BVH bounds, twist/shear step guard vs a brute-force march, rerouted CSG compositions, live edits without recompiles | CPU |
 | `visibility_pass` | `test_visibility_pass.py` | G-buffer: vis_id, vis_depth after ray march | CPU |
 | `shading_pass` | `test_shading_pass.py` | Shading q0 pixel correctness; NaN/Inf guards | CPU |
 | `shading_compile_perf` | `test_shading_compile_perf.py` | Cold/warm JIT compile budget | GPU |
