@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **SDF IR prototype (phase 1, Docs/SDF_IR.md).** `fluidform/ir/`: shapes as
+  trees of immutable nodes (Sphere, Box, Gyroid, Transform, Twist,
+  Union/Subtract/Intersect) with a NumPy reference evaluator, a cached Taichi
+  lowering whose values live in a parameter field (changing them doesn't
+  recompile; `specialize=True` bakes them in), and conservative bounds and
+  Lipschitz constants derived from the tree. Agrees with the existing SDFs to
+  under 1e-6 (`Tests/test_sdf_ir.py`); not used by the renderer yet. Finding:
+  twisted SDFs overestimate distance (|∇| up to 1.3 in the tests).
 - **Release prep: licence, public API, module names, library behaviour
   (roadmap Phases 1–2).** Licensed under Apache-2.0. Everything public is
   importable from `fluidform` itself (`from fluidform import Scene, Box,

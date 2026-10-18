@@ -1,0 +1,134 @@
+"""Static analysis of an SDF IR tree, without evaluating it.
+
+``bounds(node)``: a conservative world-space AABB of the solid (the
+region where the SDF can be <= 0), or ``None`` when it is unbounded (a bare
+lattice). ``bounds(node, level)`` bounds the region where it is <= level. This replaces hand-set ``grid_min``/``grid_max`` and
+``aabb_hint`` for anything built from IR nodes, including warped shapes.
+
+``lipschitz(node)``: an upper bound on |grad SDF| inside ``bounds(node)``.
+1 means a true distance bound, so a sphere tracer can step the full value;
+above 1 the field overestimates distance and a tracer stepping ``d``
+can overshoot the surface. Dividing by this value makes the step safe.
+"""
+from __future__ import annotations
+
+import math
+from itertools import product
+
+import numpy as np
+
+from . import nodes as n
+
+AABB = tuple  # (lo: np.ndarray(3), hi: np.ndarray(3)) or None (unbounded)
+
+# max |grad| of the unit-frequency gyroid level set, attained at
+# (0, 0, pi) and symmetric points; the SDF scales it by _norm_const = 0.5.
+_GYROID_GRAD_MAX = math.sqrt(3.0)
+
+
+def _corners(lo, hi):
+    return np.array([[(lo, hi)[b][i] for i, b in enumerate(bits)]
+                     for bits in product((0, 1), repeat=3)])
+
+
+def _rotate(v, q):
+    qv = np.asarray(q[:3])
+    uv = np.cross(qv, v)
+    return v + 2.0 * (q[3] * uv + np.cross(qv, uv))
+
+
+def bounds(node: n.Node, level: float = 0.0) -> AABB:
+    """AABB containing every point where the SDF is <= ``level``.
+
+    Working on sublevel sets rather than just the solid makes every rule
+    provable from its operator alone: a smooth union is at most k/4 below
+    min(d1, d2), so its solid lies in its children's {d <= k/4} sets.
+    """
+    t = type(node)
+    if t is n.Sphere:
+        r = node.radius + level
+        return np.full(3, -r), np.full(3, r)
+    if t is n.Box:
+        # Exact SDF: {d <= level} is the box offset by level, which sits in
+        # the box grown by level along every axis.
+        h = np.asarray(node.half) + level
+        return -h, h
+    if t is n.Gyroid:
+        return None
+    if t is n.Transform:
+        b = bounds(node.child, level)
+        if b is None:
+            return None
+        # The child's local frame is placed by rotating by quat, then
+        # translating by center (the inverse of what the SDF applies to p).
+        world = _rotate(_corners(*b), node.quat) + np.asarray(node.center)
+        return world.min(axis=0), world.max(axis=0)
+    if t is n.Twist:
+        b = bounds(node.child, level)
+        if b is None:
+            return None
+        # Twist preserves the axis coordinate and the distance to the
+        # axis, so the child's box sweeps a cylinder about the pivot.
+        c = np.asarray(node.pivot)
+        r = _radius_from_axis(b, c, node.axis)
+        lo, hi = b[0] - c, b[1] - c
+        for i in range(3):
+            if i != node.axis:
+                lo[i], hi[i] = -r, r
+        return lo + c, hi + c
+    if t is n.Union:
+        # The polynomial smooth-min sits at most k/4 below min(d1, d2).
+        lv = level + max(node.k, 0.0) / 4.0
+        a, b = bounds(node.a, lv), bounds(node.b, lv)
+        if a is None or b is None:
+            return None
+        return np.minimum(a[0], b[0]), np.maximum(a[1], b[1])
+    if t is n.Intersect:
+        # Smooth-max is >= max(d1, d2), so it only shrinks the set.
+        a, b = bounds(node.a, level), bounds(node.b, level)
+        if a is None:
+            return b
+        if b is None:
+            return a
+        lo, hi = np.maximum(a[0], b[0]), np.minimum(a[1], b[1])
+        return lo, np.maximum(hi, lo)  # disjoint operands: an empty box
+    if t is n.Subtract:
+        # Smooth subtraction is >= max(d1, -d2): never larger than a.
+        return bounds(node.a, level)
+    raise TypeError(f"no bounds rule for {t.__name__}")
+
+
+def _radius_from_axis(b, pivot, axis):
+    """Largest distance from the axis through ``pivot`` over box ``b``."""
+    return math.sqrt(sum(max((b[0][i] - pivot[i]) ** 2, (b[1][i] - pivot[i]) ** 2)
+                         for i in range(3) if i != axis))
+
+
+def _shear_norm(a):
+    """Largest singular value of [[1, a], [0, 1]]: the twist Jacobian's
+    norm at distance r from the axis, with a = |k| r."""
+    return (a + math.sqrt(a * a + 4.0)) / 2.0
+
+
+def lipschitz(node: n.Node) -> float:
+    t = type(node)
+    if t in (n.Sphere, n.Box):
+        return 1.0
+    if t is n.Gyroid:
+        return 0.5 * _GYROID_GRAD_MAX
+    if t is n.Transform:
+        return lipschitz(node.child)
+    if t is n.Twist:
+        # Only bounded where the radius from the axis is: use the child's
+        # extent, which twisting doesn't change.
+        b = bounds(node.child)
+        if b is None:
+            return math.inf
+        r = _radius_from_axis(b, node.pivot, node.axis)
+        return lipschitz(node.child) * _shear_norm(abs(node.k) * r)
+    if t in (n.Union, n.Intersect, n.Subtract):
+        # Hard min/max, and the smooth blends (a convex combination of the
+        # two gradients plus a term that vanishes where they're equal),
+        # are no steeper than the steeper operand.
+        return max(lipschitz(node.a), lipschitz(node.b))
+    raise TypeError(f"no Lipschitz rule for {t.__name__}")
