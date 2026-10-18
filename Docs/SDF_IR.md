@@ -1,10 +1,10 @@
-# SDF IR (prototype, phase 1)
+# SDF IR (prototype, phases 1–2)
 
 `fluidform/ir/` describes a shape as a tree of immutable nodes instead of
 a chain of traced `@ti.func` closures. Backends turn the same tree into
-code; analyses read the tree directly. Nothing in the existing renderer uses
-it yet: this phase only proves the representation against the code it would
-replace.
+code; analyses read the tree directly. Phase 1 proved the representation
+against the code it would replace; phase 2 makes `GeometryObject`'s
+operators build it (see [Phase 2](#phase-2-the-existing-api-builds-ir)).
 
 ## Why
 
@@ -49,9 +49,12 @@ Each node type declares three kinds of field (`fluidform/ir/nodes.py`):
 `structural_key(tree)` hashes types and STATIC fields only; `param_values`
 flattens PARAMS in pre-order, which is the slot layout every backend uses.
 
-Nodes in this phase: `Sphere`, `Box`, `Gyroid` (Cartesian, skeletal/sheet,
-invert), `Transform`, `Twist`, `Union`, `Subtract`, `Intersect` (hard for
-`k <= 0`, polynomial smooth blend for `k > 0`).
+Nodes: `Sphere`, `Box`, `Gyroid` (Cartesian, skeletal/sheet, invert),
+`Transform`, `Twist`, `Shear`, `Shell` (`|d| - half`), `Union`, `Subtract`,
+`Intersect` (hard for `k <= 0`, polynomial smooth blend for `k > 0`), and
+`Native`: an opaque `@ti.func`, for anything the IR doesn't describe yet.
+`Native` runs on the Taichi backend only; the analyses know only its
+optional bounds.
 
 ## Backends and analyses
 
@@ -110,25 +113,68 @@ thin features of twisted parts can be stepped over. Not reproduced in a
 render yet; dividing by `lipschitz()` per object is the fix the IR makes
 available.
 
+## Phase 2: the existing API builds IR
+
+`union`, `subtraction`, `intersection`, `apply_twist`, `apply_shear`,
+`as_surface` and `thicken` now record an IR op instead of wrapping
+`self.SDF` in a closure, and `self.SDF` becomes a function lowered from
+`obj.to_ir()` with `taichi_lower.lower_constant` (values baked in, as the
+closures bake them). Nothing else changes: CSG still sets
+`csg_type`/`csg_other`/`csg_k` and the sync hazard, and the SDF is still an
+instance attribute, so the renderer dispatches every object exactly as
+before.
+
+```python
+part = Box(...).intersection(Gyroid(...), k=0.15).apply_twist(0.4)
+part.to_ir()   # Twist(Intersect(Transform(Box), Transform(Gyroid)))
+```
+
+- **Base shapes** (`ir/from_objects.py`): a `Box`, `Sphere` or Cartesian
+  `Gyroid` becomes its IR node, but only when its class's `SDF` *is* the
+  stock one and so are the helpers it calls (`to_local`, `_level_set`,
+  ...). Every other class (Cylinder, GyroidShell, a cylindrical gyroid, a
+  user `direct_sdf` class) becomes `Native(cls.SDF bound to obj)`, with
+  bounds from `aabb_hint` when it has one: the same function the closures
+  called.
+- **Closure-only operators** (`tile`, `apply_bend`, the patterns,
+  `surface_roughen`) are unchanged. When one wraps an IR-built SDF it
+  captures the lowered function; when an IR operator follows one, the
+  closure becomes a `Native` base. Mixed chains in either order work.
+- **Semantics kept**: an operand is captured at composition time (twisting
+  `b` after `a.union(b)` doesn't change `a`, as before), and attributes are
+  read at trace time (moving a twisted box moves its pivot, as before).
+- **User code** keeps working: user `@ti.func`s are `Native` nodes, and
+  `ir.Native(my_func)` composes one into a tree directly.
+- **Opt-out**: `FLUIDFORM_IR=0`, or `fluidform.ir.set_routing(False)`
+  before composing, restores the closures.
+
+`Tests/test_sdf_ir_routing.py` (suite `sdf_ir_routing`, 54 checks) builds 20
+compositions both ways, covering IR-only, Native bases and closure/IR mixes
+in both orders, and requires the two `.SDF`s to agree on 8k points. They
+agree **bit for bit** in every case. For the fully IR cases, NumPy evaluating
+`to_ir()` agrees with the Taichi `.SDF` too. A first version dropped
+the ops recorded after a closure-only operator (closure → IR op → IR op)
+and the test caught it.
+
 ## Not yet covered
 
-- The existing API doesn't build IR: `apply_twist`, `union`, ... still
-  make closures. Phase 2 makes them record nodes (then CSG chains, whose
-  `csg_other` keeps only the last operand, become exact too).
-- Only 8 node types. The other primitives and lattices port mechanically;
+- Only 11 node types. The other primitives and lattices port mechanically;
   loop-heavy generators (`EvolvingSection`, `FractalManifold`, mazes) need
-  loop/fold/table nodes or stay as native nodes with per-backend code.
-- User `@ti.func` SDFs (13 example files) need a raw-Taichi node to keep
-  working during migration.
+  loop/fold/table nodes or stay `Native` with per-backend code.
+- `tile`, `apply_bend`, the patterns and `surface_roughen` are still
+  closures. Bend needs a Lipschitz rule first: its distance correction
+  multiplies by the field value, so a bound depends on the region size.
+- The renderer doesn't use the metadata yet (phase 3).
 - `compile()` shares one parameter field per structure, so two live shapes
   of the same structure must `set_params` before each evaluation. A
   renderer would give each object its own slot range in one buffer.
 
 ## Next phases
 
-2. Make the existing API build IR, lower it through `taichi_lower`, and
-   keep a raw-Taichi node for user code.
-3. Use the metadata on Taichi: IR bounds into the BVH, Lipschitz-scaled
-   steps, compile cache by structure.
+3. Use the metadata on Taichi: IR bounds into the BVH for closure-wrapped
+   objects (`_object_world_aabb` marks them unbounded, so rays can't be
+   culled against them, unless the user calls `set_sdf_bounds`),
+   Lipschitz-scaled steps (the twist finding above), and value edits
+   without recompiles via a scene-wide parameter buffer.
 4. Prototype a second backend (WGSL/Slang emitters for the same nodes),
    checked against `numpy_eval`.
