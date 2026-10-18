@@ -114,9 +114,53 @@ def _is_grid_backed(obj) -> bool:
         return True
     if getattr(obj, 'direct_sdf', False):
         return True
+    if _ir_rerouted(obj):
+        return True
     if getattr(obj, 'csg_type', 0) != 0:
         return False
     return 'SDF' in vars(obj)
+
+
+def _ir_rerouted(obj) -> bool:
+    """A CSG-composed object whose IR-built `.SDF` the obj_buffer CSG slot
+    can't express (CSG then a warp, chained CSG, a composed operand — see
+    GeometryObject._ir_renders_whole). It renders through type_id 33 with
+    its whole `.SDF`; its csg_* attributes are not encoded on the GPU."""
+    whole = getattr(obj, '_ir_renders_whole', None)
+    return getattr(obj, 'csg_type', 0) != 0 and whole is not None and whole()
+
+
+# csg_mode offset marking a rerouted object's composition (10 + csg_type):
+# its `.SDF` already applies it, so _eval_obj_sdf must not blend again, but
+# relaxed tracing still needs to know the field came from a subtraction or
+# intersection (see render_visibility's csg_risky).
+_IR_CSG_MODE_OFFSET = 10
+
+
+def _ir_step_guard(obj):
+    """Sphere-tracing guard for an IR-built object whose field overestimates
+    distance because a twist or shear stretches space (Docs/SDF_IR.md).
+
+    Returns (enabled, lo, hi, margin, inv_l) — a tuple even when disabled,
+    since kernels can't test `is None`. When enabled, within the
+    solid's IR bounds [lo, hi] grown by `margin` the field is scaled by
+    inv_l = 1/L, L its Lipschitz bound over that region; outside it the
+    distance to [lo, hi] is used, which bounds the distance to anything
+    inside. Native parts count as L = 1: only the stretch the IR's own
+    operators add is corrected, on top of however far the renderer already
+    trusts them.
+    """
+    off = (False, (0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 0.0, 1.0)
+    bounds = obj._ir_bounds() if hasattr(obj, '_ir_bounds') else None
+    if bounds is None:
+        return off
+    from .ir import analysis
+    lo, hi = np.asarray(bounds[0]), np.asarray(bounds[1])
+    margin = 0.05 * float(np.linalg.norm(hi - lo)) + 1e-3
+    lips = analysis.lipschitz(obj.to_ir(), (lo - margin, hi + margin), native=1.0)
+    if not (1.0 + 1e-6 < lips < _math.inf):
+        return off
+    return True, tuple(map(float, lo)), tuple(map(float, hi)), margin, 1.0 / lips
 
 
 # Offset added to a TPMS lattice's packed `lattice_type` param (params.z)
@@ -203,7 +247,8 @@ def _collect_grid_objects(objects):
             result.append(obj)
             seen.add(id(obj))
         aux = getattr(obj, 'csg_other', None)
-        if aux is not None and _is_grid_backed(aux) and id(aux) not in seen:
+        if (aux is not None and not _ir_rerouted(obj) and _is_grid_backed(aux)
+                and id(aux) not in seen):
             result.append(aux)
             seen.add(id(aux))
     # Issue #59 (finding 5): evaluate_primitive dispatches grid-backed
@@ -357,6 +402,8 @@ def _compute_scene_type_info(objects):
             tid = _TYPE_ID_MAP.get(o.__class__.__name__)
             if tid is not None:
                 used_ids.add(tid)
+        if _ir_rerouted(o):
+            continue  # whole .SDF via type_id 33: no aux slot, no GPU CSG
         aux = getattr(o, 'csg_other', None)
         if aux is not None:
             if _is_grid_backed(aux):
@@ -2624,14 +2671,20 @@ class Scene:
             # raising at composition time, since deep .SDF composition is
             # itself correct and used directly by callers that never sync
             # to a Scene. This is where that deferred check actually fires.
+            rerouted = self._ir_rerouted(obj)
+            if _ir_rerouted(obj) and not rerouted:
+                log.warning(
+                    f"[FluidForm] {obj.display_name} was composed after this scene "
+                    f"collected its objects; only its last CSG op renders until "
+                    f"scene.replace_objects(...) picks up the whole composition.")
             sync_error = getattr(obj, '_csg_sync_error', None)
-            if sync_error:
+            if sync_error and not rerouted:  # rerouted: its .SDF has the whole tree
                 raise ValueError(sync_error)
 
-            a_csg_mode[i] = obj.csg_type
-            a_csg_k[i]    = obj.csg_k
+            a_csg_mode[i] = obj.csg_type + (_IR_CSG_MODE_OFFSET if rerouted else 0)
+            a_csg_k[i]    = 0.0 if rerouted else obj.csg_k
 
-            if obj.csg_other:
+            if obj.csg_other and not rerouted:
                 aux = obj.csg_other
                 aux_c = getattr(aux, 'center', ti.Vector([0.0, 0.0, 0.0]))
                 a_aux_center[i] = (float(aux_c[0]), float(aux_c[1]), float(aux_c[2]))
@@ -2740,7 +2793,7 @@ class Scene:
                     a_aux_params[i] = (float(aux.r), float(aux.d), 0.0, 0.0)
 
             name = obj.__class__.__name__
-            if _is_grid_backed(obj):
+            if _is_grid_backed(obj) and (rerouted or not _ir_rerouted(obj)):
                 # See the aux branch above for why this check comes first.
                 grid_idx = self.grid_objects.index(obj)
                 a_type_id[i] = 33
@@ -3717,6 +3770,19 @@ class Scene:
 
         self._build_cell_lists()
 
+    def _ir_rerouted(self, obj):
+        """_ir_rerouted, for objects this scene collected as grid objects:
+        one composed into that state afterwards keeps its obj_buffer CSG
+        encoding until replace_objects() re-collects (see sync)."""
+        return _ir_rerouted(obj) and any(g is obj for g in self.grid_objects)
+
+    def _bounds_hint(self, obj):
+        """obj.sdf_bounds_hint(), minus IR-proven bounds when the GPU isn't
+        evaluating the IR-built SDF they describe (not yet re-collected)."""
+        if _ir_rerouted(obj) and not self._ir_rerouted(obj):
+            return obj.sdf_bounds_hint(include_ir=False)
+        return obj.sdf_bounds_hint()
+
     def _object_point_bound_unsafe(self, obj):
         """A declared zero-set enclosure supplies no exterior field bound.
 
@@ -3725,10 +3791,11 @@ class Scene:
         disables point pruning for the whole leaf; no norm-bound contract is
         inferred from native placement or the shape of its grid box.
         """
-        if obj.sdf_bounds_hint() is not None:
+        if self._bounds_hint(obj) is not None:
             return True
         aux = getattr(obj, 'csg_other', None)
         return (getattr(obj, 'csg_type', 0) != 0 and aux is not None
+                and not self._ir_rerouted(obj)
                 and self._object_point_bound_unsafe(aux))
 
     def _object_leaf_aabb(self, obj):
@@ -3744,7 +3811,7 @@ class Scene:
         # base (Gyroid.intersection(Box)) is bounded by the other operand.
         aux = getattr(obj, 'csg_other', None)
         csg = getattr(obj, 'csg_type', 0)
-        if aux is not None and csg != 0:
+        if aux is not None and csg != 0 and not self._ir_rerouted(obj):
             amin, amax, a_unb = self._object_world_aabb(aux)
             if csg == 1:
                 pad = max(float(getattr(obj, 'csg_k', 0.0)), 0.0) * 0.25
@@ -3769,13 +3836,13 @@ class Scene:
         """
         # Explicit world bounds are tied to the current SDF and placement.
         # Ordinary grid boxes alone still do not certify arbitrary closures.
-        declared = obj.sdf_bounds_hint()
+        declared = self._bounds_hint(obj)
         if declared is not None:
             return np.asarray(declared[0], dtype=np.float64), np.asarray(declared[1], dtype=np.float64), False
 
         # Closure operators reassign the instance's SDF (see _is_grid_backed);
         # CSG does too but is tracked separately via csg_type.
-        wrapped = ('SDF' in vars(obj)) and getattr(obj, 'csg_type', 0) == 0
+        wrapped = ('SDF' in vars(obj)) and (getattr(obj, 'csg_type', 0) == 0 or self._ir_rerouted(obj))
 
         # Grid-backed primitives (Polyhedron/Spline/Sweep/LineSegments/
         # RevolutionSolid/MeshObject, any `direct_sdf=True` object, or a
@@ -3791,7 +3858,8 @@ class Scene:
         # RevolutionSolid, which apply center+orientation at SDF-eval
         # time — bounded conservatively there via a circumscribing
         # sphere so an arbitrary rotation can't escape the AABB).
-        if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or _is_grid_backed(obj):
+        grid = _is_grid_backed(obj) and (self._ir_rerouted(obj) or not _ir_rerouted(obj))
+        if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or grid:
             unbounded = wrapped
             gmin = getattr(obj, 'grid_min', None)
             gmax = getattr(obj, 'grid_max', None)
@@ -5503,6 +5571,18 @@ class Scene:
                 for gi in ti.static(range(len(self.grid_objects))):
                     if int(params.x) == gi:
                         dist = self.grid_objects[gi].SDF(p)
+                        # Twisted/sheared IR-built objects overestimate
+                        # distance; see _ir_step_guard. Computed while
+                        # tracing, from the same attributes as the SDF.
+                        guard = ti.static(_ir_step_guard(self.grid_objects[gi]))
+                        if ti.static(guard[0]):
+                            lo = ti.Vector(ti.static(guard[1]))
+                            hi = ti.Vector(ti.static(guard[2]))
+                            outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
+                            if outside > ti.static(guard[3]):
+                                dist = outside
+                            else:
+                                dist *= ti.static(guard[4])
 
         return dist
 
@@ -5528,7 +5608,7 @@ class Scene:
             # second evaluate_primitive() call which would otherwise inline the
             # whole 33-branch dispatch a second time — is dead-code eliminated.
             if ti.static(self.has_csg):
-                if obj.csg_mode != 0:
+                if obj.csg_mode != 0 and obj.csg_mode < _IR_CSG_MODE_OFFSET:
                     d2 = self.evaluate_primitive(obj.aux_type_id, p, obj.aux_center, obj.aux_orientation, obj.aux_params, d_total)
                     k = obj.csg_k
                     if obj.csg_mode == 1: # Union
@@ -6744,7 +6824,7 @@ class Scene:
                             # safe (union / non-CSG) steps.
                             csg_risky = 0
                             if step_obj_id != -1:
-                                cm = self.obj_buffer[step_obj_id].csg_mode
+                                cm = self.obj_buffer[step_obj_id].csg_mode % _IR_CSG_MODE_OFFSET
                                 if cm == 2 or cm == 3:  # Subtraction, Intersection
                                     csg_risky = 1
 

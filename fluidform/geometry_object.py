@@ -173,11 +173,17 @@ class GeometryObject:
         self._sdf_bounds = (self.SDF, lo, hi, self._sdf_bounds_pose())
         return self
 
-    def sdf_bounds_hint(self):
-        """Current declared world bounds, or None after SDF/placement edits."""
+    def sdf_bounds_hint(self, include_ir=True):
+        """Current declared world bounds, or None after SDF/placement edits.
+
+        Without a valid declaration, an object rendered from its IR-built
+        SDF gets the bounds the IR proves for it (`_ir_bounds`), recomputed
+        from its current attributes on every call, unless `include_ir` is
+        False.
+        """
         certificate = getattr(self, "_sdf_bounds", None)
         if certificate is None or certificate[0] != self.SDF or certificate[3] != self._sdf_bounds_pose():
-            return None
+            return self._ir_bounds() if include_ir else None
         return certificate[1], certificate[2]
 
     @property
@@ -423,6 +429,46 @@ class GeometryObject:
             return tuple(float(v) for v in self.center)
         return (0.0, 0.0, 0.0)
 
+    def _ir_built(self) -> bool:
+        """Whether `.SDF` is the function lowered from `to_ir()`."""
+        sdf = vars(self).get("SDF")
+        return sdf is not None and sdf is self._ir_sdf_func
+
+    def _ir_gpu_csg(self) -> bool:
+        """Whether the renderer's obj_buffer CSG slot (this object's class
+        SDF composed with one bare operand) describes this object exactly:
+        a single CSG op, nothing before or after it."""
+        native, ops = self._ir_state()
+        return native is None and len(ops) == 1 and getattr(ops[0], "gpu_csg", False)
+
+    def _ir_renders_whole(self) -> bool:
+        """Whether the renderer should evaluate this object's IR-built `.SDF`
+        as a whole (type_id 33) rather than through the obj_buffer CSG slot,
+        because the slot can't express it: CSG followed by a warp, chained
+        CSG, an operand that is itself CSG-composed. Those used to render
+        the slot's base ∘ operand only, dropping the rest."""
+        return self._ir_built() and not (self.csg_type != 0 and self._ir_gpu_csg())
+
+    def _ir_bounds(self):
+        """World (lo, hi) of the solid, proven from `to_ir()`, when the
+        renderer evaluates this IR-built SDF as a whole; else None."""
+        if not self._ir_renders_whole():
+            return None
+        from .ir import analysis
+        b = analysis.bounds(self.to_ir())
+        if b is None:
+            return None
+        lo, hi = tuple(float(v) for v in b[0]), tuple(float(v) for v in b[1])
+        if not all(math.isfinite(v) for v in lo + hi) or any(a >= c for a, c in zip(lo, hi)):
+            return None
+        return lo, hi
+
+    @staticmethod
+    def _ir_csg_op(other, fn):
+        """Mark a CSG op the obj_buffer slot can hold: a bare operand."""
+        fn.gpu_csg = getattr(other, "csg_type", 0) == 0
+        return fn
+
     def _ir_record(self, op) -> bool:
         """Compose `op` (a function: base node -> node) onto this object's SDF.
 
@@ -459,7 +505,7 @@ class GeometryObject:
         self.csg_other = other
         self.csg_k = k
         operand, k_ = self._ir_operand(other), float(k)
-        if self._ir_record(lambda base: _irn.Union(base, operand(), k_)):
+        if self._ir_record(self._ir_csg_op(other, lambda base: _irn.Union(base, operand(), k_))):
             return self
         base_sdf = self.SDF
         other_sdf = other.SDF
@@ -485,7 +531,7 @@ class GeometryObject:
         self.csg_other = other
         self.csg_k = k
         operand, k_ = self._ir_operand(other), float(k)
-        if self._ir_record(lambda base: _irn.Subtract(base, operand(), k_)):
+        if self._ir_record(self._ir_csg_op(other, lambda base: _irn.Subtract(base, operand(), k_))):
             return self
         base_sdf = self.SDF
         other_sdf = other.SDF
@@ -510,7 +556,7 @@ class GeometryObject:
         self.csg_other = other
         self.csg_k = k
         operand, k_ = self._ir_operand(other), float(k)
-        if self._ir_record(lambda base: _irn.Intersect(base, operand(), k_)):
+        if self._ir_record(self._ir_csg_op(other, lambda base: _irn.Intersect(base, operand(), k_))):
             return self
         base_sdf = self.SDF
         other_sdf = other.SDF

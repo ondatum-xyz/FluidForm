@@ -1,0 +1,271 @@
+"""
+Tests/test_sdf_ir_render.py
+===========================
+SDF IR phase 3 (Docs/SDF_IR.md): the renderer uses the IR's metadata.
+
+  P1  bounds: an IR-built object gets its IR-proven bounds as a certificate
+      (sdf_bounds_hint), so its BVH leaf is bounded and rays can be culled
+      against it; the bounds follow edits; GPU-CSG objects get none
+  P2  step guard: twisted/sheared IR-built fields are scaled by 1/L inside
+      their bounds (plus margin) and replaced by the box distance outside,
+      which makes them conservative (|grad| <= 1, never above the distance
+      to the solid)
+  P3  no tunnelling: the visibility pass, against a brute-force march of the
+      exact field, on thin strongly twisted ribbons (which tunnel without
+      the guard: checked with IR routing off)
+  P4  rerouting: CSG followed by a warp, chained CSG and a composed operand
+      render their whole IR-built SDF (the obj_buffer CSG slot used to drop
+      everything but base ∘ operand); composing after the scene collected
+      its objects keeps the old encoding until replace_objects()
+
+Run standalone:
+    python Tests/test_sdf_ir_render.py
+"""
+import logging
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import taichi as ti
+
+ti.init(arch=ti.cpu, offline_cache=False)
+
+from fluidform import ir
+from fluidform.ir import analysis, numpy_eval
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene, _ir_step_guard
+
+RNG = np.random.default_rng(11)
+_results = []
+
+
+def check(name, ok, detail=""):
+    _results.append(ok)
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+
+
+def V(*a):
+    return ti.Vector([float(x) for x in a])
+
+
+def built(make, routing):
+    ir.set_routing(routing)
+    try:
+        return make()
+    finally:
+        ir.set_routing(True)
+
+
+def scene_of(objs, res=(8, 8)):
+    s = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
+    s._build_bvh()
+    return s
+
+
+def sample(obj, pts):
+    @ti.kernel
+    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
+            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
+        for i in range(p.shape[0]):
+            out[i] = obj.SDF(p[i])
+
+    out = np.empty(len(pts), np.float32)
+    run(np.ascontiguousarray(pts, np.float32), out)
+    return out
+
+
+@ti.kernel
+def scene_sdf(scene: ti.template(), p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
+              out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
+    for i in range(p.shape[0]):
+        d, _ = scene.scene_sdf_with_id(p[i], 1, 0.)
+        out[i] = d
+
+
+def scene_field(scene, pts):
+    out = np.empty(len(pts), np.float32)
+    scene_sdf(scene, np.ascontiguousarray(pts, np.float32), out)
+    return out
+
+
+def ribbon(y=0.0, k=1.2):
+    return Box(center=V(0, y, 0), bounds=V(3.0, 0.03, 1.2)).apply_twist(k, axis=0)
+
+
+def test_bounds():
+    print("P1 IR bounds as a certificate")
+    t = Box(center=V(1, 0, 0), bounds=V(2.0, 0.3, 0.6)).apply_twist(0.8, axis=0)
+    hint = t.sdf_bounds_hint()
+    lo, hi = np.asarray(hint[0]), np.asarray(hint[1])
+    pts = RNG.uniform(lo - 1, hi + 1, (100_000, 3))
+    solid = pts[sample(t, pts) <= 0]
+    escaped = int(((solid < lo - 1e-5) | (solid > hi + 1e-5)).any(axis=1).sum())
+    check("twisted box: hint contains its solid", hint is not None and escaped == 0,
+          f"{len(solid)} solid samples, {escaped} outside")
+    s = scene_of([t])
+    check("twisted box: BVH leaf is bounded (ray-cullable)", not s._object_leaf_aabb(t)[2])
+    old = built(lambda: Box(center=V(1, 0, 0), bounds=V(2.0, 0.3, 0.6)).apply_twist(0.8, axis=0), False)
+    check("routing off: no hint, leaf unbounded (as before)",
+          old.sdf_bounds_hint() is None and scene_of([old])._object_leaf_aabb(old)[2])
+    t.center = V(5, 0, 0)
+    moved = t.sdf_bounds_hint()
+    check("hint follows a move", np.allclose(np.asarray(moved[0]) - lo, (4, 0, 0)))
+    u = Box(center=V(0, 0, 0), bounds=V(1, 1, 1)).union(Sphere(center=V(1, 0, 0), radius=0.5))
+    check("single GPU-slot CSG object: no IR hint", u.sdf_bounds_hint() is None)
+    explicit = Box(center=V(0, 0, 0), bounds=V(1, 1, 1)).apply_twist(0.2)
+    explicit.set_sdf_bounds((-9, -9, -9), (9, 9, 9))
+    check("an explicit set_sdf_bounds wins", explicit.sdf_bounds_hint()[0] == (-9, -9, -9))
+
+
+def test_guard():
+    print("P2 step guard")
+    plain = Box(center=V(0, 0, 0), bounds=V(1, 1, 1)).apply_twist(0.0)
+    check("no stretch: guard off", not _ir_step_guard(plain)[0])
+    check("not IR-built: guard off", not _ir_step_guard(Box(center=V(0, 0, 0), bounds=V(1, 1, 1)))[0])
+    for name, obj in [("twisted ribbon", ribbon()),
+                      ("sheared box", Box(center=V(0.5, 0, 0), bounds=V(1, 0.5, 0.5))
+                       .apply_shear(k_xy=0.9, k_zx=-0.4)),
+                      ("twisted Box∩Sphere then union", Box(center=V(0, 0, 0), bounds=V(1.5, 0.2, 0.8))
+                       .apply_twist(0.9, axis=0).union(Sphere(center=V(0, 1, 0), radius=0.4), k=0.2))]:
+        on, lo, hi, margin, inv_l = _ir_step_guard(obj)
+        lo, hi = np.asarray(lo), np.asarray(hi)
+        s = scene_of([obj])
+        # Inside the guarded region the scene field is d/L, so its gradient
+        # is at most 1; everywhere it never exceeds the distance to the box
+        # outside it (a bound on the distance to the solid).
+        # (Stencils stay clear of the region's edge, where the field switches
+        # to the box distance: a jump, harmless to sphere tracing since both
+        # sides bound the distance, but not a gradient.)
+        h = 1e-3
+        pts = RNG.uniform(lo - margin, hi + margin, (40_000, 3))
+        edge = np.linalg.norm(np.maximum(np.maximum(lo - pts, pts - hi), 0), axis=1)
+        pts = pts[edge < margin - 2 * h]
+        g = np.stack([(scene_field(s, pts + e) - scene_field(s, pts - e)) / (2 * h)
+                      for e in np.eye(3) * h], 1)
+        gmax = float(np.linalg.norm(g, axis=1).max())
+        far = RNG.uniform(lo - 6, hi + 6, (20_000, 3))
+        box_d = np.linalg.norm(np.maximum(np.maximum(lo - far, far - hi), 0), axis=1)
+        out = box_d > margin
+        check(f"{name}: guard on, 1/L = {inv_l:.3f}", on and inv_l < 1.0)
+        check(f"{name}: scaled field's |grad| {gmax:.3f} <= 1", gmax <= 1.0 + 2e-3)
+        check(f"{name}: outside, the field is the box distance",
+              np.allclose(scene_field(s, far[out]), box_d[out], atol=1e-5))
+
+
+def _visibility(scene, cam, tgt):
+    scene._build_bvh()
+    scene.sync_uniforms()
+    u = scene.uniforms[None]
+    scene.taa_jitter[None] = ti.Vector([0.0, 0.0])
+    scene.render_visibility(V(*cam), V(*tgt), scene.oob_mode, u.has_bv, u.bv_center,
+                            u.bv_bounds, 1, 0, 1)
+    return scene.vis_id.to_numpy(), scene.vis_depth.to_numpy()
+
+
+def _rays(res, cam, tgt):
+    """render_visibility's primary rays at zero jitter."""
+    i, j = np.meshgrid(np.arange(res[0]), np.arange(res[1]), indexing="ij")
+    uv = np.stack([(i - 0.5 * res[0]) / res[1], (j - 0.5 * res[1]) / res[1]], -1)
+    fwd = (tgt - cam) / np.linalg.norm(tgt - cam)
+    right = np.cross(fwd, [0, 1, 0])
+    right /= np.linalg.norm(right)
+    up = np.cross(right, fwd)
+    rd = uv[..., :1] * right + uv[..., 1:] * up + 1.5 * fwd
+    return (rd / np.linalg.norm(rd, axis=-1, keepdims=True)).reshape(-1, 3)
+
+
+def _first_hits(trees, cam, rd, t_max=16.0, step=0.004):
+    truth = np.full(len(rd), np.inf)
+    for t in np.arange(step, t_max, step):
+        d = np.min([numpy_eval.evaluate(tr, cam + t * rd) for tr in trees], axis=0)
+        truth[(d <= 0) & np.isinf(truth)] = t
+    return truth
+
+
+def test_no_tunnelling():
+    print("P3 visibility pass vs a brute-force march (thin twisted ribbons)")
+    res = (80, 50)
+    cam, tgt = np.array([2.5, 1.5, -7.0]), np.zeros(3)
+    make = lambda: [ribbon(y) for y in (-0.9, -0.3, 0.3, 0.9)]
+    objs = make()
+    truth = _first_hits([o.to_ir() for o in objs], cam, _rays(res, cam, tgt)).reshape(res)
+    hit = np.isfinite(truth)
+    for routing in (True, False):
+        o = objs if routing else built(make, False)
+        vid, depth = _visibility(scene_of(o, res), cam, tgt)
+        both = hit & (vid >= 0)
+        tunnelled = int((both & (depth > truth + 0.05)).sum())
+        missed = int((hit & (vid < 0)).sum())
+        bad = (tunnelled + missed) / hit.sum()
+        detail = f"{hit.sum()} hits: {tunnelled} tunnelled, {missed} missed"
+        if routing:
+            check("IR routing: <= 0.5% tunnelled or missed", bad <= 0.005, detail)
+        else:
+            check("routing off (no guard) tunnels: > 5%, the bug this fixes", bad > 0.05, detail)
+
+
+def test_rerouting():
+    print("P4 rerouting compositions the CSG slot can't hold")
+    pts = RNG.uniform(-3, 3, (6_000, 3))
+    cases = {
+        "union then twist": lambda: Box(center=V(0, 0, 0), bounds=V(2, 0.3, 0.6))
+        .union(Sphere(center=V(0, 1, 0), radius=0.5), k=0.0).apply_twist(0.8, axis=0),
+        "chained CSG": lambda: Box(center=V(0, 0, 0), bounds=V(2, 0.3, 0.6))
+        .union(Sphere(center=V(0, 1, 0), radius=0.5)).subtraction(Sphere(center=V(1.5, 0, 0), radius=0.6)),
+        "composed operand": lambda: Box(center=V(0, 0, 0), bounds=V(1, 1, 1))
+        .subtraction(Sphere(center=V(1, 0, 0), radius=0.6).union(Sphere(center=V(-1, 0, 0), radius=0.6))),
+        "intersection then thicken": lambda: Box(center=V(0, 0, 0), bounds=V(1.5, 1.5, 1.5))
+        .intersection(Sphere(center=V(0, 0, 0), radius=1.8)).thicken(0.1),
+    }
+    for name, make in cases.items():
+        obj = make()
+        s = scene_of([obj])
+        want, got = sample(obj, pts), scene_field(s, pts)
+        far = np.abs(want) > 1e-3
+        bad = int((np.sign(got[far]) != np.sign(want[far])).sum())
+        check(f"{name}: scene field has .SDF's sign everywhere", bad == 0, f"{bad} mismatches")
+    old = built(cases["union then twist"], False)
+    want, got = sample(old, pts), scene_field(scene_of([old]), pts)
+    far = np.abs(want) > 1e-3
+    check("routing off: union-then-twist renders untwisted (the old bug)",
+          int((np.sign(got[far]) != np.sign(want[far])).sum()) > 0)
+    single = Box(center=V(0, 0, 0), bounds=V(1, 1, 1)).union(Sphere(center=V(1, 0, 0), radius=0.5))
+    s = scene_of([single])
+    check("single CSG op still uses the GPU slot",
+          not s._ir_rerouted(single) and s.grid_objects == [])
+
+    # Composed after the scene collected its objects: old encoding, a
+    # warning, no crash; replace_objects() picks up the whole composition.
+    late = Box(center=V(0, 0, 0), bounds=V(2, 0.3, 0.6))
+    late.union(Sphere(center=V(0, 1, 0), radius=0.5), k=0.0)
+    s = scene_of([late])
+    late.apply_twist(0.8, axis=0)
+    records = []
+    handler = logging.Handler()
+    handler.emit = records.append
+    logging.getLogger("fluidform").addHandler(handler)
+    try:
+        s.sync_objects_to_gpu()
+    finally:
+        logging.getLogger("fluidform").removeHandler(handler)
+    check("composed after collection: syncs with a warning",
+          any("replace_objects" in r.getMessage() for r in records))
+    s.replace_objects([late])
+    s._build_bvh()
+    want, got = sample(late, pts), scene_field(s, pts)
+    far = np.abs(want) > 1e-3
+    check("after replace_objects: renders the whole composition",
+          int((np.sign(got[far]) != np.sign(want[far])).sum()) == 0)
+
+
+if __name__ == "__main__":
+    test_bounds()
+    test_guard()
+    test_no_tunnelling()
+    test_rerouting()
+    failed = _results.count(False)
+    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
+    sys.exit(1 if failed else 0)

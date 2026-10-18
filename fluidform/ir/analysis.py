@@ -129,31 +129,51 @@ def _shear_norm(a):
     return (a + math.sqrt(a * a + 4.0)) / 2.0
 
 
-def lipschitz(node: n.Node) -> float:
+def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> float:
+    """Upper bound on |grad SDF| at every point of ``region`` (a world AABB;
+    default ``bounds(node)``). ``math.inf`` when no bound is known.
+
+    Domain operations carry the region into their child's frame, so a twist
+    is charged for the largest radius the region reaches, not the solid's.
+    ``native`` is the value assumed for a Native node (unknown by default);
+    1.0 measures only the stretch the IR's own operators add on top of
+    however far a Native field is already trusted.
+    """
+    if region is None:
+        region = bounds(node)
     t = type(node)
     if t in (n.Sphere, n.Box):
         return 1.0
     if t is n.Gyroid:
         return 0.5 * _GYROID_GRAD_MAX
-    if t is n.Transform:
-        return lipschitz(node.child)
-    if t is n.Twist:
-        # Only bounded where the radius from the axis is: use the child's
-        # extent, which twisting doesn't change.
-        b = bounds(node.child)
-        if b is None:
-            return math.inf
-        r = _radius_from_axis(b, node.pivot, node.axis)
-        return lipschitz(node.child) * _shear_norm(abs(node.k) * r)
-    if t is n.Shear:
-        return lipschitz(node.child) * float(np.linalg.norm(np.asarray(node.matrix()), 2))
-    if t is n.Shell:
-        return lipschitz(node.child)
     if t is n.Native:
-        return math.inf
-    if t in (n.Union, n.Intersect, n.Subtract):
-        # Hard min/max, and the smooth blends (a convex combination of the
-        # two gradients plus a term that vanishes where they're equal),
-        # are no steeper than the steeper operand.
-        return max(lipschitz(node.a), lipschitz(node.b))
+        return native
+    if t in (n.Shell, n.Union, n.Intersect, n.Subtract):
+        # |d| - h keeps |grad|. Hard min/max, and the smooth blends (a
+        # convex combination of the two gradients plus a term that vanishes
+        # where they're equal), are no steeper than the steeper operand.
+        return max(lipschitz(c, region, native) for c in node.children())
+    if region is None:
+        return math.inf  # a warp's stretch depends on where it's evaluated
+    corners = _corners(*region)
+    if t is n.Transform:
+        q = node.quat
+        local = _rotate(corners - np.asarray(node.center), (-q[0], -q[1], -q[2], q[3]))
+        return lipschitz(node.child, (local.min(axis=0), local.max(axis=0)), native)
+    if t is n.Twist:
+        # Twisting keeps the axis coordinate and the radius, so the child
+        # sees the region swept round the axis.
+        c = np.asarray(node.pivot)
+        r = _radius_from_axis(region, c, node.axis)
+        lo, hi = region[0] - c, region[1] - c
+        for i in range(3):
+            if i != node.axis:
+                lo[i], hi[i] = -r, r
+        return lipschitz(node.child, (lo + c, hi + c), native) * _shear_norm(abs(node.k) * r)
+    if t is n.Shear:
+        S = np.asarray(node.matrix())
+        c = np.asarray(node.pivot)
+        child = (corners - c) @ S.T + c
+        return (lipschitz(node.child, (child.min(axis=0), child.max(axis=0)), native)
+                * float(np.linalg.norm(S, 2)))
     raise TypeError(f"no Lipschitz rule for {t.__name__}")
