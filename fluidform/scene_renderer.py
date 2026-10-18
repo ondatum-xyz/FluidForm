@@ -1730,8 +1730,20 @@ class Scene:
             self.sdf_grid[i, j, k] = dist
 
     def bake_sdf_grid(self):
-        """(Re)bake the SDF grid from scratch. BVH must be up to date."""
-        self._bake_dense_pass()
+        """(Re)bake the SDF grid from scratch. BVH must be up to date.
+
+        The bake kernel is traced without the IR step guard: grid edits
+        (offset, shell, smoothen) read the grid as distances, and near the
+        surface a twisted field is close to one while the guard's single
+        1/L is not (offset(0.1) on a twist of 1.2 rad/unit grew ~0.2 with
+        it). Marching through the cached grid is therefore as before phase
+        3 for warped objects; analytic marching is guarded.
+        """
+        self._ir_guard_on = False
+        try:
+            self._bake_dense_pass()
+        finally:
+            self._ir_guard_on = True
 
     def _update_grid_bounds(self, pad=0.0):
         """Tighten grid_bounds to the BVH AABB before each bake, plus `pad`
@@ -3889,9 +3901,13 @@ class Scene:
         entry = self._ir_entries[gi]
         return taichi_lower.lower_into(entry.tree, self.ir_params, entry.offset)
 
+    # Read while a kernel is traced: False only while bake_sdf_grid traces
+    # its kernel (see there).
+    _ir_guard_on = True
+
     def _ir_guarded(self, gi) -> bool:
         entry = self._ir_grid_entry(gi)
-        return entry is not None and entry.guarded
+        return self._ir_guard_on and entry is not None and entry.guarded
 
     def _ir_guard_slot(self, gi) -> int:
         entry = self._ir_entries[gi]
@@ -3903,7 +3919,7 @@ class Scene:
         when off, since kernels can't test `is None`."""
         entry = self._ir_grid_entry(gi)
         g = None
-        if entry is not None and not entry.live:
+        if self._ir_guard_on and entry is not None and not entry.live:
             g = _ir_guard_values(entry.obj.to_ir())
         return (False,) + _IR_GUARD_OFF if g is None else (True,) + g
 

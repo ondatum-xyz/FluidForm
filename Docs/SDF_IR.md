@@ -195,6 +195,23 @@ Outside the region the distance to the bounds is used: the solid is inside
 them, so that distance is a lower bound. The guard's constants sit in the
 entry's slots, so they follow edits too.
 
+The guard is for marching. It is one bound for the whole object, so it
+also shrinks the field near the surface, where a twisted field is already
+close to a distance. Asking for an offset of 0.1 on twisted bars and
+measuring the true distance of the resulting surface gives:
+
+| twist k | unguarded field | guarded field |
+|---|---:|---:|
+| 0.4 | 0.99× | 1.28× |
+| 0.8 | 0.98× | 1.60× |
+| 1.2 | 0.97× | 1.95× |
+
+So `bake_sdf_grid` traces its kernel unguarded: grid edits (`offset`,
+`shell`, `smoothen`) read the grid as distances. Marching through the
+cached grid is therefore unguarded for warped objects, as before phase 3.
+Ambient occlusion and soft-shadow penumbrae read the guarded field and
+come out somewhat darker on strongly warped parts.
+
 | thin twisted ribbons, k = 1.2 (`Tests/test_sdf_ir_render.py` P3) | tunnelled | missed |
 |---|---:|---:|
 | before (routing off), of 1956 true hits at 80×50 | 335 | 195 |
@@ -253,7 +270,9 @@ SDF.
   still baked and unbounded in the BVH: porting more primitives to IR
   nodes makes them live.
 - The guard's L is one constant per object; a per-point bound would be
-  tighter.
+  tighter, for marching and for AO/shadows, which read the guarded field.
+- The cached-grid marching path is unguarded for warped objects (see the
+  bake note above).
 - `compile()` shares one parameter field per structure, so two live shapes
   of the same structure must `set_params` before each evaluation. A
   renderer would give each object its own slot range in one buffer.

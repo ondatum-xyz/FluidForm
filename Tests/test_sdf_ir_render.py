@@ -22,6 +22,8 @@ SDF IR phase 3 (Docs/SDF_IR.md): the renderer uses the IR's metadata.
       recompile (closures stay baked: checked with routing off), and its BVH
       bounds are those of what was uploaded; a Native part keeps the old
       baked behaviour with no certified bounds
+  P6  the SDF-cache bake is unguarded: grid edits (offset, shell) read it
+      as distances, and near the surface the twisted field is close to one
 
 Run standalone:
     python Tests/test_sdf_ir_render.py
@@ -312,12 +314,33 @@ def test_live_edits():
           not s._ir_entries[0].live and s._object_world_aabb(cyl)[2])
 
 
+def test_bake_unguarded():
+    print("P6 SDF-cache bake")
+    obj = Box(center=V(0, 0, 0), bounds=V(2.0, 0.3, 0.6)).apply_twist(1.2, axis=0)
+    s = Scene(objects=[obj], res=(8, 8), headless=True, build_volume=None, sdf_cache=True)
+    s._build_bvh()
+    s._update_grid_bounds()
+    s.bake_sdf_grid()
+    grid = s.sdf_grid.to_numpy()
+    res = np.asarray(grid.shape)
+    gmin, gsize = s.grid_bounds_min[None].to_numpy(), s.grid_size[None].to_numpy()
+    idx = RNG.integers(0, res, (20_000, 3))
+    pos = gmin + idx / (res - 1.0) * gsize
+    want = numpy_eval.evaluate(obj.to_ir(), pos)
+    err = float(np.abs(grid[tuple(idx.T)] - want).max())
+    check("baked grid holds the unguarded field", err <= 1e-4, f"max err {err:.1e}")
+    p = np.asarray([[0.0, 0.0, 0.0]], np.float32)
+    check("... while the analytic field stays guarded",
+          scene_field(s, p)[0] > numpy_eval.evaluate(obj.to_ir(), p)[0])
+
+
 if __name__ == "__main__":
     test_bounds()
     test_guard()
     test_no_tunnelling()
     test_rerouting()
     test_live_edits()
+    test_bake_unguarded()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
