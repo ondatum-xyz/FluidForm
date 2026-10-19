@@ -429,6 +429,10 @@ TILE_CAP = 32
 # because the list lives in registers for the whole march; a ray crossing more
 # boxes than this falls back to the per-step BVH walk.
 RAY_LIST_CAP = 8
+# Step cap for calc_hard_shadow_q0 (RT direct-light shadows). 12 ran out of
+# steps inside lattices and reported "lit" (#218); 64 matches a 1024-step
+# march on every infill golden. A runtime loop bound: no extra compile cost.
+SHADOW_MAX_STEPS = 64
 RAY_LIST_MIN_NODES = 7   # i.e. at least 4 leaves
 
 # Issues #127/#132: sphere-trace samples spent closing in on a surface the
@@ -7013,11 +7017,11 @@ class Scene:
     def calc_hard_shadow_q0(self, ro: ti.math.vec3, rd: ti.math.vec3,
                             t_min: ti.f32, t_max: ti.f32, show_refs: ti.i32,
                             has_analytic: ti.i32, use_grid: ti.i32) -> ti.f32:
-        """Binary hard shadow test used by the full path tracer's direct-lighting term. 12 steps — cheap but clear.
+        """Binary hard shadow test used by the full path tracer's direct-lighting term. At most SHADOW_MAX_STEPS steps.
 
         has_analytic/use_grid are hoisted by the caller (render_raytrace_sample
         already holds them in registers) rather than re-read from the field
-        on every one of the 12 steps. Mirrors the fallback used by
+        on every step. Mirrors the fallback used by
         render_visibility / _trace_primary_hit / _ray_cast_kernel: only sample
         the grid when it has actually been baked (use_grid == 1); fall back to
         / supplement with the analytic BVH query otherwise.
@@ -7028,7 +7032,7 @@ class Scene:
         # Shadow rays have a known segment, so the per-ray list is exact and
         # usually holds just the one or two occluder candidates.
         r_list, r_cnt = self._collect_ray_leaves(ro, inv_rd, t_min, t_max)
-        for i in range(12):
+        for i in range(SHADOW_MAX_STEPS):
             if t >= t_max: break
             p_shadow = ro + rd * t
             d = 1e10
