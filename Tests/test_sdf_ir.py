@@ -184,6 +184,11 @@ def test_bounds():
          .union(ir.Sphere(0.4).at((1, 1, 0)), k=0.8), 3.0),
         ("rotated twisted box", ir.Box((0.5, 2.0, 1.2)).at((1, 0, 0), QUAT2)
          .twist(1.1, axis=1, pivot=(0.3, 0, 0)), 4.0),
+        # apply_shear pivots about the object's centre; bounds() once mapped
+        # the box back through S^-1 without the pivot, so its box missed an
+        # off-origin sheared solid entirely.
+        ("sheared box, pivot off the origin", ir.Box((1.0, 0.6, 0.5)).at((2, -1.5, 0.5))
+         .shear((0.6, 0, 0, 0, -0.4, 0), pivot=(2, -1.5, 0.5)), 5.0),
     ]
     for name, tree, half in trees:
         b = analysis.bounds(tree)
