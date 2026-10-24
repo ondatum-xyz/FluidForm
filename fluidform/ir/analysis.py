@@ -84,7 +84,7 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         # p is in the set iff S (p - pivot) is in the child's: map the
         # child's box corners back through S^-1.
         c = np.asarray(node.pivot)
-        world = _corners(*b) @ np.linalg.inv(S).T + c
+        world = (_corners(*b) - c) @ np.linalg.inv(S).T + c
         return world.min(axis=0), world.max(axis=0)
     if t is n.Shell:
         # |d| - h <= level implies d <= level + h.
