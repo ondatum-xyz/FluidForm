@@ -24,6 +24,8 @@ SDF IR phase 3 (Docs/SDF_IR.md): the renderer uses the IR's metadata.
       baked behaviour with no certified bounds
   P6  the SDF-cache bake is unguarded: grid edits (offset, shell) read it
       as distances, and near the surface the twisted field is close to one
+  P7  per-point twist guard: no solid within the guarded distance, before
+      and after an edit; steps at least as long as the constant guard's
 
 Run standalone:
     python Tests/test_sdf_ir_render.py
@@ -314,6 +316,50 @@ def test_live_edits():
           not s._ir_entries[0].live and s._object_world_aabb(cyl)[2])
 
 
+def _ball_free(tree, pts, d, n=48):
+    """Points where the scene's field claims a solid-free ball of radius d
+    but some sample inside it is solid (what lets a march tunnel)."""
+    ok = d > 1e-4
+    pts, d = pts[ok], d[ok]
+    u = RNG.normal(size=(len(pts), n, 3))
+    u *= (RNG.uniform(0, 1, (len(pts), n, 1)) ** (1 / 3)) / np.linalg.norm(u, axis=-1, keepdims=True)
+    q = pts[:, None, :] + 0.999 * d[:, None, None] * u
+    inside = numpy_eval.evaluate(tree, q.reshape(-1, 3)).reshape(len(pts), n) < -1e-5
+    return int(inside.any(axis=1).sum()), len(pts)
+
+
+def test_point_guard():
+    print("P7 per-point twist guard")
+    obj = Box(center=V(0.5, 0, 0), bounds=V(2.5, 0.05, 1.0)).apply_twist(1.2, axis=0)
+    s = scene_of([obj], res=(32, 24))
+    entry = s._ir_entries[0]
+    check("root twist: per-point guard", entry.twist_point)
+    nested = Box(center=V(0, 0, 0), bounds=V(1, 0.3, 0.3)).apply_twist(0.5).apply_shear(k_xy=0.3)
+    check("twist over a shear: constant guard", not scene_of([nested])._ir_entries[0].twist_point)
+    for when in ("built", "after an edit"):
+        if when != "built":
+            n_sdf = _compiles(scene_sdf)
+            obj.center = V(-1.0, 0.7, 0.4)
+            obj.orientation = V(0.0, np.sin(0.3), 0.0, np.cos(0.3))
+            obj.bounds = V(2.0, 0.08, 1.4)
+            s.sync_objects_to_gpu()
+            s._build_bvh()
+        tree = obj.to_ir()
+        lo, hi, margin, inv_l = _ir_guard_values(tree)
+        pts = RNG.uniform(np.asarray(lo) - margin, np.asarray(hi) + margin, (8_000, 3))
+        got = scene_field(s, pts)
+        bad, n = _ball_free(tree, pts, got)
+        check(f"{when}: no solid within the guarded distance", bad == 0, f"{bad} of {n} balls")
+        # Tighter than the constant guard somewhere near the surface.
+        const = numpy_eval.evaluate(tree, pts) * inv_l
+        near = np.abs(const) < 0.2
+        check(f"{when}: steps at least as long as the constant guard's, longer near the axis",
+              (np.abs(got[near]) >= np.abs(const[near]) - 1e-5).all()
+              and float(np.median(np.abs(got[near]) / np.maximum(np.abs(const[near]), 1e-9))) > 1.2)
+        if when != "built":
+            check("... with no recompile", _compiles(scene_sdf) == n_sdf)
+
+
 def test_bake_unguarded():
     print("P6 SDF-cache bake")
     obj = Box(center=V(0, 0, 0), bounds=V(2.0, 0.3, 0.6)).apply_twist(1.2, axis=0)
@@ -340,6 +386,7 @@ if __name__ == "__main__":
     test_no_tunnelling()
     test_rerouting()
     test_live_edits()
+    test_point_guard()
     test_bake_unguarded()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
