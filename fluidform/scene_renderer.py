@@ -174,6 +174,21 @@ def _ir_finite_bounds(tree):
     return lo, hi
 
 
+def _ir_twist_child_lipschitz(tree, region):
+    """Lipschitz bound of a root Twist's child over what `region` maps to:
+    the region swept round the twist axis (the same rule as
+    analysis.lipschitz). The per-point guard multiplies it by the twist's
+    own stretch at each point's radius."""
+    from .ir import analysis
+    c = np.asarray(tree.pivot, dtype=float)
+    r = analysis._radius_from_axis(region, c, tree.axis)
+    lo, hi = np.array(region[0], dtype=float), np.array(region[1], dtype=float)
+    for i in range(3):
+        if i != tree.axis:
+            lo[i], hi[i] = c[i] - r, c[i] + r
+    return float(analysis.lipschitz(tree.child, (lo, hi), native=1.0))
+
+
 # A guard whose region never ends and whose scale is 1: the unguarded field.
 _IR_GUARD_OFF = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1e30, 1.0)
 
@@ -183,8 +198,10 @@ class _IREntry:
 
     `live` (the tree has no Native part): the scene evaluates the tree's
     structure, captured here, with its values read from `Scene.ir_params`
-    at [offset, offset + size): PARAMs, then 8 guard slots (lo, hi, margin,
-    1/L) when the structure has a twist or shear. sync_objects_to_gpu
+    at [offset, offset + size): PARAMs, then 9 guard slots (lo, hi, margin,
+    1/L, child L) when the structure has a twist or shear. `twist_point`
+    (the root is a Twist with no warp below it) makes the guard per point:
+    the twist's stretch at each point's radius times child L, capped at L. sync_objects_to_gpu
     rewrites them from `obj.to_ir()`, so moving or re-parameterising the
     object needs no recompile, and `bounds` is always the bounds of what was
     last uploaded, which is what the BVH certifies.
@@ -195,7 +212,7 @@ class _IREntry:
     leaf stays unbounded), since later edits can't reach the kernel.
     """
 
-    GUARD_SLOTS = 8
+    GUARD_SLOTS = 9
 
     def __init__(self, obj, offset):
         from .ir import nodes as irn
@@ -208,6 +225,9 @@ class _IREntry:
         self.n_params = len(irn.param_values(self.tree)) if self.live else 0
         self.guarded = self.live and any(isinstance(nd, (irn.Twist, irn.Shear)) for nd in nodes)
         self.size = self.n_params + (self.GUARD_SLOTS if self.guarded else 0)
+        self.twist_point = (self.guarded and isinstance(self.tree, irn.Twist)
+                            and not any(isinstance(nd, (irn.Twist, irn.Shear))
+                                        for nd in irn.walk(self.tree.child)))
         self.bounds = None
         self._warned = False
 
@@ -226,8 +246,13 @@ class _IREntry:
             return None
         values = list(irn.param_values(tree))
         if self.guarded:
-            lo, hi, margin, inv_l = _ir_guard_values(tree) or _IR_GUARD_OFF
-            values += [*lo, *hi, margin, inv_l]
+            g = _ir_guard_values(tree)
+            lo, hi, margin, inv_l = g or _IR_GUARD_OFF
+            child_l = 1.0
+            if g is not None and self.twist_point:
+                region = (np.asarray(lo) - margin, np.asarray(hi) + margin)
+                child_l = _ir_twist_child_lipschitz(tree, region)
+            values += [*lo, *hi, margin, inv_l, child_l]
         return values, _ir_finite_bounds(tree)
 
 
@@ -3913,6 +3938,15 @@ class Scene:
         entry = self._ir_entries[gi]
         return entry.offset + entry.n_params
 
+    def _ir_twist_point(self, gi):
+        """Trace time: (enabled, param offset, twist axis) for a live entry
+        whose guard is per point (_IREntry.twist_point). The root's PARAMS
+        come first in pre-order: k at offset, pivot at offset + 1..3."""
+        entry = self._ir_grid_entry(gi)
+        if entry is None or not entry.live or not entry.twist_point or not self._ir_guard_on:
+            return (False, 0, 0)
+        return (True, entry.offset, entry.tree.axis)
+
     def _ir_frozen_guard(self, gi):
         """Trace time, for a non-live IR entry: (enabled, lo, hi, margin,
         inv_l) from the same attributes its `.SDF` bakes now. A tuple even
@@ -5741,6 +5775,21 @@ class Scene:
                                 outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
                                 if outside > self.ir_params[g + 6]:
                                     dist = outside
+                                elif ti.static(self._ir_twist_point(gi)[0]):
+                                    # A step of at most |dist| stays within
+                                    # radius r + |dist| of the twist axis,
+                                    # where the twist stretches space by at
+                                    # most (a + sqrt(a^2 + 4)) / 2, a = |k|(r + |dist|).
+                                    tw = ti.static(self._ir_twist_point(gi))
+                                    o = ti.static(tw[1])
+                                    q = p - ti.Vector([self.ir_params[o + 1], self.ir_params[o + 2], self.ir_params[o + 3]])
+                                    r2 = 0.0
+                                    for ax in ti.static(range(3)):
+                                        if ti.static(ax != tw[2]):
+                                            r2 += q[ax] * q[ax]
+                                    a = ti.abs(self.ir_params[o]) * (ti.sqrt(r2) + ti.abs(dist))
+                                    l_p = 0.5 * (a + ti.sqrt(a * a + 4.0)) * self.ir_params[g + 8]
+                                    dist /= ti.min(l_p, 1.0 / self.ir_params[g + 7])
                                 else:
                                     dist *= self.ir_params[g + 7]
                         else:
