@@ -424,11 +424,67 @@ instead of each ribbon's centre, and reported a 16% hit-count gap. That was
 a different scene, not a backend difference; `to_ir()` shows the pivot.
 The test now checks the hand-built tree equals the objects' `to_ir()`.
 
-**What this slice leaves out:** one tree per trace (no scene, no BVH, no
-tile lists), the constant guard only (no per-point twist guard), no shading,
-no relaxed tracing, no Slang emitter. The slot layout and guard slots are
-the same as the Taichi scene's, so a multi-object WGSL scene is the next
-step.
+### A multi-object scene
+
+`fluidform/ir/wgsl_scene.py` lays out a list of trees the way `Scene` does
+for IR-built objects, and `wgsl_run.WgslScene` runs it:
+
+- **Share groups** keyed on `(structural key, guarded, twist_point)`: one set
+  of WGSL functions per group, each object reading its own slot range
+  `P[base ...]` (PARAMs, then 9 guard slots: the same layout as `Scene`).
+  Eight ribbons and two ribbons emit the same shader text.
+- **Guard.** The constant guard, and the per-point guard for a root twist
+  (the stretch at each point's radius, capped at L), as in the Taichi
+  scene. `analysis.guard_values` serves both backends.
+- **BVH.** Median-split binary tree over the objects' IR bounds, traversed
+  nearest-first with a 32-deep stack; objects with no finite bounds sit in a
+  flat list that is always evaluated. A pruned object's guarded value can be
+  below its box distance only inside its guard margin, so the BVH field is
+  never below a linear scan's and equal to it outside those zones.
+- **Ray-aware culling** (`ray_aware`, traces only): boxes the ray misses
+  are dropped and boxes ahead bound the step by their entry distance (never
+  a hit candidate), as in the Taichi renderer's ray-aware BVH. It hits the
+  same pixels in fewer steps. Edits (`set_tree`) rewrite buffers and rebuild
+  the BVH on the CPU; pipelines are reused.
+
+`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~40 s), 31
+checks: layout and BVH invariants; the BVH field against a linear scan and
+the NumPy minimum (max error 1.2e-6, right object ids); eight ribbons
+against the brute-force march in both modes (0 tunnelled, 0 missed of 2004;
+ray-aware hits the same pixels, 2 differ, in 11.4 steps against 17.5); an
+edit moves only its object and compiles nothing; and a mixed scene (a
+twisted column, an off-origin shear, a sphere, a floor) against the
+Taichi renderer's `render_visibility`: 4–7 of ~8000 hit pixels differ and
+99.99% of shared hits name the same object.
+
+`Tests/bench_sdf_ir_wgsl.py`, 640×400, Metal, interleaved runs, median ms,
+**with the machine under load (load average ~11), so only the ratios carry**.
+The WGSL rows time 20 dispatches in one submission and divide: one
+`trace()` call carries 7–13 ms of buffer set-up and readback by itself.
+
+| scene | Taichi `render_visibility` | WGSL, BVH | WGSL, ray-aware |
+|---|---:|---:|---:|
+| 8 twisted ribbons (1 group) | 25–27 (13–36 range) | 17.0–17.5 | 15.5 |
+| 64 mixed objects (3 groups) | 82–84 | 12.7–13.3 | 5.1–5.2 |
+
+Hit counts agree (103.0 k vs 102.8 k on the 64-object grid). The Taichi
+figure is the point-query visibility pass, not its ray-aware motion/RT
+kernels, and it also relaxes its steps; the WGSL tracer is simpler (fixed
+eps, no relaxation, no shading), so this shows the IR scene runs
+competitively on a second backend, not that the backends differ by that
+factor. The ribbons number for Taichi swings with the load; on an idle
+machine it measured 13 ms.
+
+`trace()`'s default `t_max` of 16 clips a scene farther than that from
+the camera. The first 64-object benchmark did exactly that and showed half
+the hits, so the benchmark passes 64.
+
+**What this leaves out:** shading (the output is depth and object id, like
+`vis_id`/`vis_depth`), the SDF cache and grid objects, relaxed tracing,
+fluids and meshes (anything with a `Native` part is rejected), per-tile
+leaf lists, `show_refs` and slicing, and a Slang emitter.
+`WgslProgram.trace` (one tree) predates the scene and duplicates its
+shader; it could become `WgslScene([tree])`.
 
 ## Not yet covered
 
@@ -455,8 +511,9 @@ step.
 
 ## Next phases
 
-4. Grow the WGSL slice: a scene of many objects (shared dispatch by
-   structure, BVH culling, the per-point twist guard), a Slang emitter, and
-   a shading pass, so a scene renders without Taichi.
+4. Finish the WGSL backend: a shading pass on the id/depth output (normals
+   from the field, the existing lighting), more IR nodes so fewer objects
+   are `Native` (item 5), a Slang emitter, and replacing
+   `WgslProgram.trace` by a one-object scene.
 5. More nodes (the remaining primitives and lattices, bend with a proper
    Lipschitz rule, tile/patterns) so fewer objects fall back to `Native`.

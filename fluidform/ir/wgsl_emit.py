@@ -64,10 +64,18 @@ _AXIS = "xyz"
 def emit_sdf(tree: n.Node) -> str:
     """WGSL for ``tree``: the shared helpers, one function per node, and
     ``ir_sdf(p, b)``. Needs ``P`` declared by the host module."""
+    return PRELUDE + "\n" + emit_nodes(tree, "ir")
+
+
+def emit_nodes(tree: n.Node, prefix: str) -> str:
+    """Just ``tree``'s functions, named ``{prefix}_n0`` ... and the root
+    ``{prefix}_sdf(p, b)``, for a module that holds several trees (a scene's
+    share groups). The shared helpers (``PRELUDE``) are the caller's to add,
+    once."""
     parts: list[str] = []
-    _emit(tree, 0, [0], parts)
-    return (PRELUDE + "\n" + "\n".join(parts)
-            + "\nfn ir_sdf(p: vec3<f32>, b: u32) -> f32 { return ir_n0(p, b); }\n")
+    _emit(tree, 0, [0], parts, prefix)
+    return ("\n".join(parts)
+            + f"\nfn {prefix}_sdf(p: vec3<f32>, b: u32) -> f32 {{ return {prefix}_n0(p, b); }}\n")
 
 
 def supported(tree: n.Node) -> bool:
@@ -83,10 +91,11 @@ def _vec3(o: int) -> str:
     return f"vec3<f32>({_p(o)}, {_p(o + 1)}, {_p(o + 2)})"
 
 
-def _emit(node: n.Node, o: int, counter: list[int], out: list[str]) -> tuple[str, int]:
+def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
+          prefix: str) -> tuple[str, int]:
     """Append node's function to ``out``; return (its name, next free slot).
     Function names count nodes in pre-order, so they follow structure only."""
-    name = f"ir_n{counter[0]}"
+    name = f"{prefix}_n{counter[0]}"
     counter[0] += 1
     sig = f"fn {name}(p: vec3<f32>, b: u32) -> f32"
     t = type(node)
@@ -113,14 +122,14 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str]) -> tuple[str
                    f"}}\n")
         return name, o + 2
     if t is n.Transform:
-        child, end = _emit(node.child, o + 7, counter, out)
+        child, end = _emit(node.child, o + 7, counter, out, prefix)
         out.append(f"{sig} {{\n"
                    f"    let q_inv = vec4<f32>(-{_p(o + 3)}, -{_p(o + 4)}, -{_p(o + 5)}, {_p(o + 6)});\n"
                    f"    return {child}(ir_rotate(p - {_vec3(o)}, q_inv), b);\n"
                    f"}}\n")
         return name, end
     if t is n.Twist:
-        child, end = _emit(node.child, o + 4, counter, out)
+        child, end = _emit(node.child, o + 4, counter, out, prefix)
         ax = node.axis
         i, j = [c for c in range(3) if c != ax]
         u, v = _AXIS[i], _AXIS[j]
@@ -138,7 +147,7 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str]) -> tuple[str
                    f"}}\n")
         return name, end
     if t is n.Shear:
-        child, end = _emit(node.child, o + 9, counter, out)
+        child, end = _emit(node.child, o + 9, counter, out, prefix)
         out.append(f"{sig} {{\n"
                    f"    let c = {_vec3(o + 6)};\n"
                    f"    let r = p - c;\n"
@@ -149,12 +158,12 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str]) -> tuple[str
                    f"}}\n")
         return name, end
     if t is n.Shell:
-        child, end = _emit(node.child, o + 1, counter, out)
+        child, end = _emit(node.child, o + 1, counter, out, prefix)
         out.append(f"{sig} {{ return abs({child}(p, b)) - {_p(o)}; }}\n")
         return name, end
     if t in _BLEND:
-        fa, mid = _emit(node.a, o + 1, counter, out)
-        fb, end = _emit(node.b, mid, counter, out)
+        fa, mid = _emit(node.a, o + 1, counter, out, prefix)
+        fb, end = _emit(node.b, mid, counter, out, prefix)
         out.append(f"{sig} {{ return {_BLEND[t]}({fa}(p, b), {fb}(p, b), {_p(o)}); }}\n")
         return name, end
     raise TypeError(f"no WGSL rule for {t.__name__}")

@@ -203,3 +203,116 @@ def compile(node: n.Node) -> WgslProgram:
     else:
         prog.set_params(node)
     return prog
+
+
+class WgslScene:
+    """Many IR objects as one WGSL scene (see ``wgsl_scene``): share groups,
+    per-object parameter slots, a BVH, and the Taichi renderer's step guard.
+
+    ``ray_aware`` (traces only) drops BVH boxes the ray misses and bounds the
+    step by the entry distance of boxes ahead; it returns a bound along that
+    one ray, so it is never used for :meth:`evaluate`.
+    """
+
+    def __init__(self, trees, ray_aware: bool = True):
+        import wgpu
+        from . import wgsl_scene
+        self._wgpu, self._ws = wgpu, wgsl_scene
+        self.device = _get_device()
+        self.layout = wgsl_scene.SceneLayout(trees)
+        self.ray_aware = ray_aware
+        self._pipelines: dict[tuple, object] = {}
+        self._upload()
+
+    @property
+    def n_groups(self) -> int:
+        return len(self.layout.groups)
+
+    def _storage(self, arr):
+        return self.device.create_buffer_with_data(
+            data=np.ascontiguousarray(arr), usage=self._wgpu.BufferUsage.STORAGE)
+
+    def _upload(self) -> None:
+        L = self.layout
+        self.b_params = self._storage(L.params)
+        self.b_obj = self._storage(L.obj_table)
+        self.b_nodes = self._storage(L.nodes)
+        self.b_unb = self._storage(L.unbounded if len(L.unbounded) else np.zeros(1, np.uint32))
+
+    def set_tree(self, i: int, tree: n.Node) -> None:
+        """Edit object ``i`` (same structure): rewrites buffers, no recompile."""
+        self.layout.set_tree(i, tree)
+        self._upload()
+
+    def _pipeline(self, kind: str, ray_aware: bool):
+        key = (kind, ray_aware)
+        if key not in self._pipelines:
+            src = self._ws.emit_scene(self.layout, kind, ray_aware)
+            module = self.device.create_shader_module(code=src)
+            self._pipelines[key] = self.device.create_compute_pipeline(
+                layout="auto", compute={"module": module, "entry_point": "main"})
+        return self._pipelines[key]
+
+    def _run(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1):
+        dev, wgpu = self.device, self._wgpu
+        pipe = self._pipeline(kind, ray_aware)
+        cfg = np.asarray(cfg, np.float32)
+        entries = [(0, self.b_params), (1, self.b_obj), (2, self.b_nodes), (3, self.b_unb),
+                   (4, self._storage(cfg))]
+        if inp is not None:
+            entries.append((5, self._storage(inp)))
+        out = dev.create_buffer(size=16 * n_out,
+                                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
+        entries.append((6, out))
+        group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+            {"binding": b, "resource": {"buffer": buf}} for b, buf in entries])
+        enc = dev.create_command_encoder()
+        cp = enc.begin_compute_pass()
+        cp.set_pipeline(pipe)
+        cp.set_bind_group(0, group)
+        for _ in range(repeat):
+            cp.dispatch_workgroups((n_out + _WORKGROUP - 1) // _WORKGROUP)
+        cp.end()
+        dev.queue.submit([enc.finish()])
+        return np.frombuffer(dev.queue.read_buffer(out), dtype=np.float32).reshape(n_out, 4).copy()
+
+    def _cfg(self, **kw):
+        cfg = np.zeros(24, np.float32)
+        cfg[21], cfg[22] = len(self.layout.unbounded), self.layout.n_nodes
+        for k, v in kw.items():
+            cfg[k] = v
+        return cfg
+
+    def evaluate(self, points):
+        """(distance, object id) at each row of ``points``: the guarded
+        scene field, BVH-pruned by box distance (exact for the minimum)."""
+        pts = np.asarray(points, np.float32)
+        padded = np.zeros((len(pts), 4), np.float32)
+        padded[:, :3] = pts
+        r = self._run("eval", self._cfg(), len(pts), inp=padded)
+        return r[:, 0], r[:, 1].astype(np.int32)
+
+    def trace(self, cam, target, res=(80, 50), t_max=16.0, eps=1e-3, max_steps=512,
+              ray_aware=None, repeat=1):
+        """Sphere-trace primary rays (same camera as :meth:`WgslProgram.trace`).
+        Returns ``(depth, ids, steps)``, each of shape ``res`` indexed [i, j]:
+        hit distance (-1 on a miss), hit object (-1 on a miss) and march steps.
+
+        ``t_max`` is the farthest distance marched: set it past the farthest
+        object (the default of 16 clips a scene farther than that from the
+        camera). ``repeat`` > 1 issues the dispatch that many times in one
+        submission and reads back once: for timing the shader without the
+        buffer set-up and readback."""
+        cam = np.asarray(cam, np.float64)
+        fwd = np.asarray(target, np.float64) - cam
+        fwd /= np.linalg.norm(fwd)
+        right = np.cross(fwd, [0, 1, 0])
+        right /= np.linalg.norm(right)
+        up = np.cross(right, fwd)
+        cfg = self._cfg()
+        cfg[0:3], cfg[4:7], cfg[8:11], cfg[12:15] = cam, right, up, fwd
+        cfg[16:21] = (res[0], res[1], t_max, eps, max_steps)
+        ra = self.ray_aware if ray_aware is None else ray_aware
+        r = self._run("trace", cfg, res[0] * res[1], ray_aware=ra, repeat=repeat)
+        return (r[:, 0].reshape(res), r[:, 1].astype(np.int32).reshape(res),
+                r[:, 2].astype(np.int32).reshape(res))
