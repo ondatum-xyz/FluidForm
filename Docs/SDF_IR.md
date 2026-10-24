@@ -386,7 +386,7 @@ Taichi renderer's step guard (`analysis.guard_values`, moved out of
 key: changing a value rewrites the parameter buffer only.
 
 `Tests/test_sdf_ir_wgsl.py` (suite `sdf_ir_wgsl`, Metal through
-wgpu-native, ~5 s), 30 checks:
+wgpu-native, ~10 s), 32 checks:
 
 - **Emitter:** identical text across values; different text for a different
   structure or STATIC field; `Native` rejected.
@@ -395,24 +395,34 @@ wgpu-native, ~5 s), 30 checks:
   union/subtract/intersect, and a twisted CSG tree all agree within float32
   rounding (max error 1.0e-6; the test allows 2e-4 + 2e-5·|d|).
 - **Sharing:** a second tree of one structure reuses the pipelines.
-- **Tracing, 80×50, thin twisted ribbons (k = 1.2), against the same
-  brute-force march as `test_sdf_ir_render` P3:** 0 tunnelled and 0 missed
-  of 1648 hits, and the 13 hits the exact field lacks all lie within
-  `eps / inv_l` of the surface (the guard scales the field by 1/L, so the
-  hit radius is eps·L, as in the Taichi renderer). Without the guard the
-  same tracer tunnels 150 and misses 42, so the check has teeth. Both
-  backends' fields agree on the same tree to 1e-6. At 640×400 with 8
-  ribbons it also matches the exact field on a 4000-pixel subsample
-  (0 missed, 0 tunnelled).
+- **Tracing, 80×50, thin twisted ribbons (k = 1.2, each twisted about its
+  own centre, as `apply_twist` does), against the same brute-force march as
+  `test_sdf_ir_render` P3:** 0 tunnelled and 0 missed of 1956 hits. The 17
+  hits the exact field lacks all lie within `eps / inv_l` of the surface
+  (the guard scales the field by 1/L, so the hit radius is eps·L, as in the
+  Taichi renderer). Without the guard the same tracer tunnels 321 and misses
+  179 (the Taichi renderer's figures in phase 3: 335 and 195), so the check
+  has teeth.
+- **Against the Taichi renderer itself:** its visibility pass and the WGSL
+  tracer, same scene and camera, hit the same pixels to within 1%
+  (1957 vs 1973 hits at 80×50 in the test). At 640×400 the hit counts are
+  53.8 k vs 53.5 k for one ribbon and 129.2 k vs 128.6 k for eight. At
+  320×200 with eight ribbons, 32 146 vs 32 304: 3 pixels are Taichi-only
+  and 161 WGSL-only, of which 9 are real hits Taichi misses and the rest
+  lie within eps·L of the surface (Taichi's hit radius is
+  `min(last_d / 2, 1e-3)` on the guarded field).
 
-Warm trace time, 640×400, includes the buffer upload and readback: 1.6 ms
-for one ribbon and 5.4 ms for eight (as one union tree). That is not
-comparable with the Taichi visibility pass above, which also does BVH
-culling and relaxed tracing; the point is that it runs, not that it is
-faster. The Taichi bench counts more hit pixels on eight ribbons
-(128.6 k vs 110.4 k, whose WGSL count matches the exact field); I haven't
-found out why, and the Taichi P3 test (80×50, four ribbons) agrees with the
-exact field.
+Warm trace time at 640×400, with upload and readback: roughly 4–6 ms for
+one ribbon and 9–12 ms for eight (as one union tree), measured with the
+machine under load (load average ~13), so only the order is meaningful. It
+is not comparable with the Taichi visibility pass above, which also does
+BVH culling and relaxed tracing; the point is that it runs.
+
+A note on method: an earlier version of this section compared the Taichi
+bench against a hand-built tree whose twists pivoted about the origin
+instead of each ribbon's centre, and reported a 16% hit-count gap. That was
+a different scene, not a backend difference; `to_ir()` shows the pivot.
+The test now checks the hand-built tree equals the objects' `to_ir()`.
 
 **What this slice leaves out:** one tree per trace (no scene, no BVH, no
 tile lists), the constant guard only (no per-point twist guard), no shading,
