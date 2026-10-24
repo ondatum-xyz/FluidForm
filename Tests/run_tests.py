@@ -110,6 +110,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "sdf_ir_wgsl_scene",
+        "file":    "test_sdf_ir_wgsl_scene.py",
+        "desc":    "SDF IR phase 4: multi-object WGSL scene: share groups, BVH, per-point twist guard, ray-aware culling vs a brute-force march and the Taichi renderer (needs wgpu)",
+        "timeout": 600,
+    },
+    {
         "name":    "visibility_pass",
         "file":    "test_visibility_pass.py",
         "desc":    "G-buffer correctness: vis_id, vis_depth after ray-march pass",
