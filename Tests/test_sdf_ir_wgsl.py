@@ -13,8 +13,8 @@ SDF IR phase 4: a second backend that does not go through Taichi.
       and only rewrites the parameter buffer; the new values take effect
   W4  tracing: the WGSL sphere tracer, with the Taichi renderer's step guard,
       against a brute-force march of the exact field on thin twisted ribbons
-      (which tunnel without the guard); and it hits what the Taichi backend's
-      field says is solid
+      (which tunnel without the guard); and it hits the same pixels as the
+      Taichi renderer's visibility pass on the same scene and camera
 
 W2-W4 need the optional `wgpu` package and an adapter; without them they are
 skipped (W1 always runs).
@@ -147,7 +147,8 @@ def test_trace(wgsl_run):
     print("W4 sphere tracing (thin twisted ribbons)")
     res = (80, 50)
     cam, tgt = np.array([2.5, 1.5, -7.0]), np.zeros(3)
-    ribbon = lambda y: ir.Box((3.0, 0.03, 1.2)).at((0, y, 0)).twist(1.2, axis=0)
+    # apply_twist pivots about the object's centre: so must this tree.
+    ribbon = lambda y: ir.Box((3.0, 0.03, 1.2)).at((0, y, 0)).twist(1.2, axis=0, pivot=(0, y, 0))
     ribbons = [ribbon(y) for y in (-0.9, -0.3, 0.3, 0.9)]
     truth = _first_hits(ribbons, cam, _rays(res, cam, tgt)).reshape(res)
     hit = np.isfinite(truth)
@@ -181,16 +182,36 @@ def test_trace(wgsl_run):
     check("hit points lie on the surface (|d| small)", float(np.percentile(np.abs(d_ref), 99)) < 0.05,
           f"p99 |d| = {np.percentile(np.abs(d_ref), 99):.3f}")
     try:
+        import taichi as ti
         from fluidform.ir import taichi_lower
-        import taichi as ti  # noqa: F401
     except Exception:
-        print("  [SKIP] Taichi not importable: no cross-backend field check")
+        print("  [SKIP] Taichi not importable: no cross-backend checks")
         return
     pts = RNG.uniform(-3.5, 3.5, (20_000, 3))
     tai = taichi_lower.compile(scene).evaluate(pts)
     wg = prog.evaluate(pts)
     check("WGSL and Taichi fields agree on the same tree", float(np.abs(tai - wg).max()) < 5e-4,
           f"max diff {np.abs(tai - wg).max():.1e}")
+    # The Taichi renderer's own visibility pass on the same scene and camera.
+    ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+    from fluidform.primitives import Box
+    from fluidform.scene_renderer import Scene
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    ys = (-0.9, -0.3, 0.3, 0.9)
+    objs = [Box(center=V(0, y, 0), bounds=V(3.0, 0.03, 1.2)).apply_twist(1.2, axis=0) for y in ys]
+    check("the hand-built tree is the objects' to_ir()",
+          all(o.to_ir() == ribbon(y) for o, y in zip(objs, ys)))
+    s = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
+    s._build_bvh()
+    s.sync_uniforms()
+    u = s.uniforms[None]
+    s.taa_jitter[None] = ti.Vector([0.0, 0.0])
+    s.render_visibility(V(*cam), V(*tgt), s.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
+    th = s.vis_id.to_numpy() >= 0
+    union_ = int((th | got).sum())
+    differ = int((th ^ got).sum())
+    check("Taichi's visibility pass and the WGSL tracer hit the same pixels (<= 1% differ)",
+          differ <= 0.01 * union_, f"{th.sum()} vs {got.sum()} hits, {differ} differ")
 
 
 if __name__ == "__main__":
