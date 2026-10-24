@@ -1,4 +1,4 @@
-# SDF IR (prototype, phases 1–3)
+# SDF IR (prototype, phases 1–4)
 
 `fluidform/ir/` describes a shape as a tree of immutable nodes instead of
 a chain of traced `@ti.func` closures. Backends turn the same tree into
@@ -6,7 +6,8 @@ code; analyses read the tree directly. Phase 1 proved the representation
 against the code it would replace; phase 2 makes `GeometryObject`'s
 operators build it (see [Phase 2](#phase-2-the-existing-api-builds-ir));
 phase 3 makes the renderer use it (see
-[Phase 3](#phase-3-the-renderer-uses-the-ir)).
+[Phase 3](#phase-3-the-renderer-uses-the-ir)); phase 4 emits WGSL and runs
+it without Taichi (see [Phase 4](#phase-4-a-second-backend-wgsl)).
 
 ## Why
 
@@ -64,6 +65,8 @@ optional bounds.
 |---|---|
 | `numpy_eval.py` | float64 reference evaluator, no Taichi. Formulas mirror the existing ones exactly, so it doubles as a spec. |
 | `taichi_lower.py` | `compile(tree)` → a cached `Program` (a `@ti.func` + batch kernel). Values come from a parameter field; `specialize=True` bakes them in as constants instead. |
+| `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, same rules and slot layout as `taichi_lower`; no Taichi or wgpu import. |
+| `wgsl_run.py` | Optional (`pip install wgpu`): compiles the WGSL and runs it on the GPU: `evaluate(points)` and a sphere tracer `trace(...)`. |
 | `analysis.py` | `bounds(tree, level=0)`: a conservative AABB of `{SDF <= level}`, or `None` if unbounded. `lipschitz(tree)`: an upper bound on \|∇SDF\| within those bounds. |
 
 Bounds work on sublevel sets so each rule follows from its operator alone,
@@ -370,6 +373,53 @@ rewrote `capsule`, `cylinder`, `fluid_cube`, `mesh_bunny` and
 everything rewrites them for no reason; keep only the images you meant to
 change.
 
+## Phase 4: a second backend (WGSL)
+
+`fluidform/ir/wgsl_emit.py` turns a tree into WGSL: one function per node
+in pre-order, each reading its PARAMs from a storage buffer `P[b + slot]`
+(the `param_values` order every backend shares), so one structure is one
+text whatever the values, as with `taichi_lower`. `Native` has no WGSL form
+and raises. `fluidform/ir/wgsl_run.py` (needs `wgpu`; nothing else imports
+it) wraps that in an eval kernel and a sphere tracer for one tree, with the
+Taichi renderer's step guard (`analysis.guard_values`, moved out of
+`scene_renderer`, which now delegates). Programs are cached by structural
+key: changing a value rewrites the parameter buffer only.
+
+`Tests/test_sdf_ir_wgsl.py` (suite `sdf_ir_wgsl`, Metal through
+wgpu-native, ~5 s), 30 checks:
+
+- **Emitter:** identical text across values; different text for a different
+  structure or STATIC field; `Native` rejected.
+- **Against NumPy, 20 000 points per tree:** every node type, a twist about
+  each axis, a rotated placement, a shear, a shell, hard and smooth
+  union/subtract/intersect, and a twisted CSG tree all agree within float32
+  rounding (max error 1.0e-6; the test allows 2e-4 + 2e-5·|d|).
+- **Sharing:** a second tree of one structure reuses the pipelines.
+- **Tracing, 80×50, thin twisted ribbons (k = 1.2), against the same
+  brute-force march as `test_sdf_ir_render` P3:** 0 tunnelled and 0 missed
+  of 1648 hits, and the 13 hits the exact field lacks all lie within
+  `eps / inv_l` of the surface (the guard scales the field by 1/L, so the
+  hit radius is eps·L, as in the Taichi renderer). Without the guard the
+  same tracer tunnels 150 and misses 42, so the check has teeth. Both
+  backends' fields agree on the same tree to 1e-6. At 640×400 with 8
+  ribbons it also matches the exact field on a 4000-pixel subsample
+  (0 missed, 0 tunnelled).
+
+Warm trace time, 640×400, includes the buffer upload and readback: 1.6 ms
+for one ribbon and 5.4 ms for eight (as one union tree). That is not
+comparable with the Taichi visibility pass above, which also does BVH
+culling and relaxed tracing; the point is that it runs, not that it is
+faster. The Taichi bench counts more hit pixels on eight ribbons
+(128.6 k vs 110.4 k, whose WGSL count matches the exact field); I haven't
+found out why, and the Taichi P3 test (80×50, four ribbons) agrees with the
+exact field.
+
+**What this slice leaves out:** one tree per trace (no scene, no BVH, no
+tile lists), the constant guard only (no per-point twist guard), no shading,
+no relaxed tracing, no Slang emitter. The slot layout and guard slots are
+the same as the Taichi scene's, so a multi-object WGSL scene is the next
+step.
+
 ## Not yet covered
 
 - Only 11 node types. The other primitives and lattices port mechanically;
@@ -395,9 +445,8 @@ change.
 
 ## Next phases
 
-4. Prototype a second backend (WGSL/Slang emitters for the same nodes),
-   checked against `numpy_eval`. The scene now carries what a backend needs
-   (IR trees, a parameter buffer, bounds), so the slice is: sphere tracing
-   plus these node emitters, rendering the same scene as Taichi.
+4. Grow the WGSL slice: a scene of many objects (shared dispatch by
+   structure, BVH culling, the per-point twist guard), a Slang emitter, and
+   a shading pass, so a scene renders without Taichi.
 5. More nodes (the remaining primitives and lattices, bend with a proper
    Lipschitz rule, tile/patterns) so fewer objects fall back to `Native`.

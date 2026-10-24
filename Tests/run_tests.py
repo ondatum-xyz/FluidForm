@@ -104,6 +104,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "sdf_ir_wgsl",
+        "file":    "test_sdf_ir_wgsl.py",
+        "desc":    "SDF IR phase 4: WGSL emitter and wgpu runner vs NumPy reference, shared pipelines, sphere tracing vs a brute-force march (W2-W4 need the optional wgpu package)",
+        "timeout": 300,
+    },
+    {
         "name":    "visibility_pass",
         "file":    "test_visibility_pass.py",
         "desc":    "G-buffer correctness: vis_id, vis_depth after ray-march pass",
