@@ -43,7 +43,8 @@ class Program:
             self.params = tuple(values)  # indexed at trace time: constants
         else:
             self.params = ti.field(ti.f32, shape=max(self.n_params, 1))
-        self.sdf, used = _lower(node, self.params, 0)
+        f, used = _lower(node, self.params, 0)
+        self.sdf = _bind(f, 0)
         assert used == self.n_params
         sdf = self.sdf
 
@@ -103,7 +104,7 @@ def lower_constant(node: n.Node):
     while a kernel is being traced (``ti.static(lower_constant(tree))(p)``).
     """
     f, _ = _lower(node, tuple(n.param_values(node)), 0)
-    return f
+    return _bind(f, 0)
 
 
 def lower_into(node: n.Node, field, offset: int):
@@ -111,13 +112,32 @@ def lower_into(node: n.Node, field, offset: int):
     in ``nodes.param_values`` order starting at slot ``offset``. Rewriting
     those slots changes the shape without recompiling; the Scene keeps one
     such field for all its live IR-built objects."""
-    f, _ = _lower(node, field, offset)
+    f, _ = _lower(node, field, 0)
+    return _bind(f, offset)
+
+
+def lower_shared(node: n.Node, field):
+    """The tree's ``@ti.func f(p, base)`` reading its PARAMs from ``field``
+    starting at a run-time slot ``base``: one function for every object of
+    this structure, each with its own slot range. The Scene compiles one
+    per structure instead of one per object."""
+    f, _ = _lower(node, field, 0)
     return f
 
 
+def _bind(f, b):
+    """f(p, b) with b fixed: the one-argument SDF every caller expects."""
+    @ti.func
+    def g(p: ti.math.vec3) -> ti.f32:
+        return f(p, b)
+    return g
+
+
 # --- Per-node lowering ---------------------------------------------------
-# Each rule takes (node, params, first slot) and returns the node's @ti.func
-# and the next free slot. ``params`` is a ti.field (values read at run time)
+# Each rule takes (node, params, first slot) and returns the node's
+# @ti.func f(p, b) and the next free slot. A PARAM is read at P[b + slot]: b
+# is a Python int (folded at trace time) for lower_into / lower_constant /
+# Program, or a run-time base for lower_shared. ``params`` is a ti.field (values read at run time)
 # or, specialized, a tuple of floats (indexed during tracing: constants). Slots follow nodes.param_values order:
 # the node's own PARAMS, then each child's.
 
@@ -137,15 +157,15 @@ def _rotate(v, q):
 
 def _sphere(node, P, o):
     @ti.func
-    def f(p: ti.math.vec3) -> ti.f32:
-        return p.norm() - P[o]
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        return p.norm() - P[b + o]
     return f, o + 1
 
 
 def _box(node, P, o):
     @ti.func
-    def f(p: ti.math.vec3) -> ti.f32:
-        d = ti.abs(p) - ti.Vector([P[o], P[o + 1], P[o + 2]])
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        d = ti.abs(p) - ti.Vector([P[b + o], P[b + o + 1], P[b + o + 2]])
         return ti.max(d, 0.0).norm() + ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
     return f, o + 3
 
@@ -154,8 +174,8 @@ def _gyroid(node, P, o):
     sheet, invert = bool(node.sheet), bool(node.invert)
 
     @ti.func
-    def f(p: ti.math.vec3) -> ti.f32:
-        freq = 2.0 * ti.math.pi / P[o]
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        freq = 2.0 * ti.math.pi / P[b + o]
         sp = p * freq
         val = (ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z)
                + ti.sin(sp.z) * ti.cos(sp.x))
@@ -163,9 +183,9 @@ def _gyroid(node, P, o):
             val = -val
         d = 0.0
         if ti.static(sheet):
-            d = val - P[o + 1]
+            d = val - P[b + o + 1]
         else:
-            d = ti.abs(val) - P[o + 1]
+            d = ti.abs(val) - P[b + o + 1]
         return 0.5 * d / freq
     return f, o + 2
 
@@ -174,9 +194,9 @@ def _transform(node, P, o):
     child, end = _lower(node.child, P, o + 7)
 
     @ti.func
-    def f(p: ti.math.vec3) -> ti.f32:
-        q_inv = ti.Vector([-P[o + 3], -P[o + 4], -P[o + 5], P[o + 6]])
-        return child(_rotate(p - ti.Vector([P[o], P[o + 1], P[o + 2]]), q_inv))
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        q_inv = ti.Vector([-P[b + o + 3], -P[b + o + 4], -P[b + o + 5], P[b + o + 6]])
+        return child(_rotate(p - ti.Vector([P[b + o], P[b + o + 1], P[b + o + 2]]), q_inv), b)
     return f, end
 
 
@@ -185,10 +205,10 @@ def _twist(node, P, o):
     child, end = _lower(node.child, P, o + 4)
 
     @ti.func
-    def f(p: ti.math.vec3) -> ti.f32:
-        c = ti.Vector([P[o + 1], P[o + 2], P[o + 3]])
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        c = ti.Vector([P[b + o + 1], P[b + o + 2], P[b + o + 3]])
         r = p - c
-        a = P[o] * r[axis]
+        a = P[b + o] * r[axis]
         cs, sn = ti.cos(a), ti.sin(a)
         q = r
         if ti.static(axis == 0):
@@ -197,7 +217,7 @@ def _twist(node, P, o):
             q = ti.Vector([cs * r.x - sn * r.z, r.y, sn * r.x + cs * r.z])
         else:
             q = ti.Vector([cs * r.x - sn * r.y, sn * r.x + cs * r.y, r.z])
-        return child(q + c)
+        return child(q + c, b)
     return f, end
 
 
@@ -205,14 +225,14 @@ def _shear(node, P, o):
     child, end = _lower(node.child, P, o + 9)
 
     @ti.func
-    def f(p: ti.math.vec3) -> ti.f32:
-        c = ti.Vector([P[o + 6], P[o + 7], P[o + 8]])
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        c = ti.Vector([P[b + o + 6], P[b + o + 7], P[b + o + 8]])
         r = p - c
         # GeometryObject.shear's term order, so results match bit for bit.
-        q = ti.Vector([r.x + r.y * P[o] + r.z * P[o + 1],
-                       r.y + r.x * P[o + 2] + r.z * P[o + 3],
-                       r.z + r.x * P[o + 4] + r.y * P[o + 5]])
-        return child(q + c)
+        q = ti.Vector([r.x + r.y * P[b + o] + r.z * P[b + o + 1],
+                       r.y + r.x * P[b + o + 2] + r.z * P[b + o + 3],
+                       r.z + r.x * P[b + o + 4] + r.y * P[b + o + 5]])
+        return child(q + c, b)
     return f, end
 
 
@@ -220,13 +240,18 @@ def _shell(node, P, o):
     child, end = _lower(node.child, P, o + 1)
 
     @ti.func
-    def f(p: ti.math.vec3) -> ti.f32:
-        return ti.abs(child(p)) - P[o]
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        return ti.abs(child(p, b)) - P[b + o]
     return f, end
 
 
 def _native(node, P, o):
-    return node.func, o
+    native = node.func
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        return native(p)
+    return f, o
 
 
 def _binary(blend):
@@ -235,8 +260,8 @@ def _binary(blend):
         fb, end = _lower(node.b, P, mid)
 
         @ti.func
-        def f(p: ti.math.vec3) -> ti.f32:
-            return blend(fa(p), fb(p), P[o])
+        def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+            return blend(fa(p, b), fb(p, b), P[b + o])
         return f, end
     return rule
 

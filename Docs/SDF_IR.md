@@ -339,6 +339,31 @@ the twist rate and re-evaluating takes 4.6–4.9 ms with the IR against
 41–50 ms for the closures, which recompile; warm evaluation is the same
 (~4 ms).
 
+**Shared dispatch.** The renderer unrolled one code block per grid object,
+so each warped object added ~0.9 s of cold compile. Live IR entries with the
+same structure, guard kind and twist kind now share one block
+(`Scene._ir_groups`, keyed on `(structural key, guarded, twist_point)`): the
+lowering rules read `P[base + o]` with `base` a run-time value, and a type-33
+object's `obj_buffer` params are (grid index, slot base, group + 1, 0).
+Non-live objects (a `Native` part) still compile per object.
+
+Cold first frame (compile), 640×400 visibility pass, median of 3,
+alternating trees, s:
+
+| scene | main | before sharing | shared |
+|---|---:|---:|---:|
+| 1 ribbon | 3.32 | 3.74 | 3.81 |
+| 4 identical ribbons | 4.51 | 6.24 | 3.57 |
+| 8 identical ribbons | 6.65 | 9.93 | 3.77 |
+| transforms (4 distinct structures) | 3.67 | 4.32 | 4.44 |
+
+Warm frames, median (ms): 8 ribbons 10.4 main, 14.9 before, 13.1 shared;
+transforms 6.54, 6.92, 6.41; the others are within noise. The machine was
+not idle (another project's job held a core), so differences under ~10% are
+noise. Hit counts are identical to the unshared branch. `test_sdf_ir_render`
+P8 checks that same-structure objects share a group, keep their own
+parameters, and that editing one changes only that one with no recompile.
+
 **Goldens aren't byte-reproducible here.** Every full regen on this Mac
 rewrote `capsule`, `cylinder`, `fluid_cube`, `mesh_bunny` and
 `mod_surface_roughen`, yet the committed images still pass. Regenerating
