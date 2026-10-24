@@ -193,10 +193,12 @@ diagonal), a twisted or sheared field is scaled by 1/L. L is the Lipschitz
 bound over that region (`analysis.lipschitz(tree, region, native=1.0)`).
 Outside the region the distance to the bounds is used: the solid is inside
 them, so that distance is a lower bound. The guard's constants sit in the
-entry's slots, so they follow edits too.
+entry's slots, so they follow edits too. When the root is a twist with no
+warp below it, the guard is per point instead (see
+[Phase 3 on Metal](#phase-3-on-metal)).
 
-The guard is for marching. It is one bound for the whole object, so it
-also shrinks the field near the surface, where a twisted field is already
+The guard is for marching. It is a worst-case bound, so it also shrinks
+the field near the surface, where a twisted field is already
 close to a distance. Asking for an offset of 0.1 on twisted bars and
 measuring the true distance of the resulting surface gives:
 
@@ -216,6 +218,7 @@ come out somewhat darker on strongly warped parts.
 |---|---:|---:|
 | before (routing off), of 1956 true hits at 80×50 | 335 | 195 |
 | after | 1 | 0 |
+| after, per-point guard (below) | 0 | 2 |
 
 A brute-force NumPy march of `to_ir()` is the ground truth. With no twist
 the same scene has 1 tunnelled and 5 missed hits in 4988, which is the
@@ -242,8 +245,8 @@ Visibility pass, 640×400, Taichi CPU, median of 7, closures vs IR:
 Strong warps pay for their correction in steps; the closures' number is
 what tunnelling through 17% of the hits cost. Mild warps among plain
 parts cost nothing measurable, perhaps because ray culling against the new
-bounds offsets the guard. L is a single bound per object, about 1.5× loose
-on the ribbons: a per-point guard would recover some of the 50%.
+bounds offsets the guard. On Metal, and with a per-point guard that
+recovers a third of the ribbons' cost, see below.
 
 The CI-equivalent suite (excluding `slow`, `needs_gpu`, `macos`, `timing`)
 passes in full: 71 suites. The grid-edit, SDF-cache and export suites were
@@ -260,6 +263,88 @@ phase 2 bug surfaced too: undo resets with
 stacked onto them. A missing instance `SDF` now always means the bare class
 SDF.
 
+## Phase 3 on Metal
+
+Run on the maintainer's Apple Silicon Mac (Taichi Metal), October 2026,
+against `main` at cdeb905.
+
+**Suites.** The `gpu`, `needs_gpu` and `timing` suites and all goldens pass
+on main and on the branch. Timing suites on the branch are within 8% of
+main (`shading_compile_perf` 30.0 → 31.5 s, each tree from an empty kernel
+cache), as expected: the IR generates the same code.
+
+**A shear bug, fixed.** `bounds()` mapped a shear's child box back through
+S⁻¹ without subtracting the pivot. `apply_shear` pivots about the object's
+centre, so every sheared object away from the origin got a box beside its
+solid, and the guard and the BVH leaf trusted it: the block rendered as a
+clipped fragment. The tests and benchmarks only sheared at the origin. Now
+`test_sdf_ir` I5 covers an off-origin shear, and the `warp_twist_shear`
+golden (thin twisted ribbons, a twisted column, an off-origin sheared
+block) fails without the fix (MAE 0.020, tolerance 0.005) and without the
+guard (MAE 0.013).
+
+**Where the GPU cost goes.** Visibility pass, 640×400, median of 15 (ms),
+mean of two runs, with the renderer's hooks switched per variant:
+
+| variant | ribbons | transforms |
+|---|---:|---:|
+| closures | 5.7 | 4.7 |
+| IR, values baked in, no guard | 5.5 | 5.2 |
+| IR, parameter field, no guard | 5.9 | 5.2 |
+| IR, values baked in, constant guard | 8.3 | 5.3 |
+| IR as shipped (field + constant guard) | 8.4 | 5.4 |
+
+Without the guard the IR's code costs nothing on the ribbons; on
+transforms it measured +9% here but +2% (4.86 vs 4.97) in a later run, so
+it is small and within this machine's noise. Removing the IR's BVH bounds
+made no difference either way. Reading values from the parameter
+field costs up to ~7%, so a specialised program for final renders isn't
+worth building for speed. The ribbons' cost is all the guard.
+
+**Per-point guard.** The constant L is the twist's stretch at the
+largest radius of the padded bounds: 2.96 on the ribbons, whose own radius
+never exceeds 1.2. A step of at most |d| from p stays within radius
+r(p) + |d| of the axis, so when the root is a twist with no warp below it,
+the guard divides by the stretch there, (a + √(a² + 4)) / 2 with
+a = |k|(r + |d|), times the child's bound (a 9th guard slot, refreshed on
+sync), capped at L. Other guarded objects keep the constant.
+`test_sdf_ir_render` P7 checks that no sampled ball of the guarded radius
+holds solid, before and after an edit. It catches a missing guard, but not
+a dropped `+ |d|`: that term rests on the argument above.
+
+| total march steps, 640×400 | closures | constant guard | per-point guard |
+|---|---:|---:|---:|
+| ribbons | 3.09 M | 4.87 M | 4.22 M |
+| `warp_twist_shear` | 2.87 M | 3.55 M | 3.35 M |
+| transforms | 3.13 M | 3.25 M | 3.26 M |
+
+**Frame time on Metal.** `Tests/bench_sdf_ir_render.py --arch gpu`, five
+alternating runs on an idle machine, median (range), ms:
+
+| scene | closures | constant guard | per-point guard |
+|---|---:|---:|---:|
+| ribbons | 5.7 (5.6–6.1) | 8.4 (8.4–8.4) | 7.4 (7.3–7.4) |
+| transforms | 5.05 (5.0–5.1) | 5.9 (5.4–6.2) | 5.4 (5.3–5.6) |
+
+So strong twists cost +30% on Metal (from +47%); mild warps a few
+percent. The transforms gap between the guards is partly noise: its
+step counts don't change.
+
+**CPU on the same Mac.** The ribbons cost +110% with the constant guard
+(36.3 → 76.8 ms and 30.0 → 62.8 ms in two runs), not the +50% measured in
+the cloud session above. Not investigated.
+
+`Tests/bench_sdf_ir.py` (2M points, twisted Box ∩ Gyroid), Metal: changing
+the twist rate and re-evaluating takes 4.6–4.9 ms with the IR against
+41–50 ms for the closures, which recompile; warm evaluation is the same
+(~4 ms).
+
+**Goldens aren't byte-reproducible here.** Every full regen on this Mac
+rewrote `capsule`, `cylinder`, `fluid_cube`, `mesh_bunny` and
+`mod_surface_roughen`, yet the committed images still pass. Regenerating
+everything rewrites them for no reason; keep only the images you meant to
+change.
+
 ## Not yet covered
 
 - Only 11 node types. The other primitives and lattices port mechanically;
@@ -274,8 +359,9 @@ SDF.
 - Objects with a `Native` part (twisted Cylinder, tile, bend, ...) are
   still baked and unbounded in the BVH: porting more primitives to IR
   nodes makes them live.
-- The guard's L is one constant per object; a per-point bound would be
-  tighter, for marching and for AO/shadows, which read the guarded field.
+- The guard is per point only for a root twist with no warp below it.
+  Shears (a constant Jacobian) need nothing more, but nested twists and
+  twists under CSG keep the constant L.
 - The cached-grid marching path is unguarded for warped objects (see the
   bake note above).
 - `compile()` shares one parameter field per structure, so two live shapes
