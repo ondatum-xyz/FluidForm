@@ -138,40 +138,16 @@ _IR_CSG_MODE_OFFSET = 10
 
 
 def _ir_guard_values(tree):
-    """Sphere-tracing guard for an IR tree whose field overestimates
-    distance because a twist or shear stretches space (Docs/SDF_IR.md).
-
-    Returns None (no correction needed or possible), or (lo, hi, margin,
-    inv_l): within the solid's IR bounds [lo, hi] grown by `margin` the field
-    is scaled by inv_l = 1/L, L its Lipschitz bound over that region; outside
-    it the distance to [lo, hi] is used, which bounds the distance to
-    anything inside. Native parts count as L = 1: only the stretch the IR's
-    own operators add is corrected, on top of however far the renderer
-    already trusts them.
-    """
+    """analysis.guard_values: the sphere-tracing guard for an IR tree whose
+    field overestimates distance (Docs/SDF_IR.md)."""
     from .ir import analysis
-    b = _ir_finite_bounds(tree)
-    if b is None:
-        return None
-    lo, hi = np.asarray(b[0]), np.asarray(b[1])
-    margin = 0.05 * float(np.linalg.norm(hi - lo)) + 1e-3
-    lips = analysis.lipschitz(tree, (lo - margin, hi + margin), native=1.0)
-    if not (1.0 + 1e-6 < lips < _math.inf):
-        return None
-    return tuple(map(float, lo)), tuple(map(float, hi)), margin, 1.0 / lips
+    return analysis.guard_values(tree)
 
 
 def _ir_finite_bounds(tree):
-    """analysis.bounds(tree) as float tuples, or None unless finite and
-    non-empty (the same conditions set_sdf_bounds accepts)."""
+    """analysis.finite_bounds(tree)."""
     from .ir import analysis
-    b = analysis.bounds(tree)
-    if b is None:
-        return None
-    lo, hi = tuple(float(v) for v in b[0]), tuple(float(v) for v in b[1])
-    if not all(_math.isfinite(v) for v in lo + hi) or any(a >= c for a, c in zip(lo, hi)):
-        return None
-    return lo, hi
+    return analysis.finite_bounds(tree)
 
 
 def _ir_twist_child_lipschitz(tree, region):

@@ -1,0 +1,205 @@
+"""Run emitted WGSL (``wgsl_emit``) on the GPU through wgpu-py.
+
+Optional: needs the ``wgpu`` package (``pip install wgpu``); nothing else in
+FluidForm imports this module. It exists to prove the IR has a second
+backend that does not go through Taichi: :meth:`WgslProgram.evaluate` is
+checked against ``numpy_eval``, and :meth:`WgslProgram.trace` is a sphere
+tracer for one tree with the same step guard the Taichi renderer applies to
+a twisted or sheared field (``analysis.guard_values``).
+
+Like ``taichi_lower``, programs are cached by ``structural_key``: changing a
+value rewrites the parameter buffer and reuses the pipelines.
+"""
+from __future__ import annotations
+
+import numpy as np
+
+from . import analysis, wgsl_emit
+from . import nodes as n
+
+_WORKGROUP = 64
+_GUARD_SLOTS = 8  # lo(3), hi(3), margin, inv_l: after the tree's PARAMs
+
+_device = None
+_cache: dict[tuple, "WgslProgram"] = {}
+
+
+def available() -> bool:
+    """Whether wgpu imports and finds an adapter."""
+    try:
+        _get_device()
+    except Exception:
+        return False
+    return True
+
+
+def _get_device():
+    global _device
+    if _device is None:
+        import wgpu
+        adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+        _device = adapter.request_device_sync()
+    return _device
+
+
+_EVAL_MAIN = """
+@group(0) @binding(0) var<storage, read> P: array<f32>;
+@group(0) @binding(1) var<storage, read> pts: array<vec4<f32>>;
+@group(0) @binding(2) var<storage, read_write> out: array<f32>;
+
+{sdf}
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let i = gid.x;
+    if (i >= arrayLength(&out)) {{ return; }}
+    out[i] = ir_sdf(pts[i].xyz, 0u);
+}}
+"""
+
+# C: cam(0..2) right(4..6) up(8..10) fwd(12..14) w h t_max eps max_steps (16..20)
+_TRACE_MAIN = """
+@group(0) @binding(0) var<storage, read> P: array<f32>;
+@group(0) @binding(1) var<storage, read> C: array<f32>;
+@group(0) @binding(2) var<storage, read_write> out: array<f32>;
+
+{sdf}
+fn field(p: vec3<f32>) -> f32 {{
+    let d = ir_sdf(p, 0u);
+{guard}}}
+
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let idx = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    if (idx >= w * h) {{ return; }}
+    let i = idx / h;
+    let j = idx % h;
+    let cam = vec3<f32>(C[0], C[1], C[2]);
+    let right = vec3<f32>(C[4], C[5], C[6]);
+    let up = vec3<f32>(C[8], C[9], C[10]);
+    let fwd = vec3<f32>(C[12], C[13], C[14]);
+    let u = (f32(i) - 0.5 * C[16]) / C[17];
+    let v = (f32(j) - 0.5 * C[17]) / C[17];
+    let rd = normalize(u * right + v * up + 1.5 * fwd);
+    let t_max = C[18];
+    let eps = C[19];
+    var t = 0.0;
+    var hit = -1.0;
+    for (var s = 0u; s < u32(C[20]); s = s + 1u) {{
+        let d = field(cam + t * rd);
+        if (d < eps) {{ hit = t; break; }}
+        t = t + max(d, eps);
+        if (t > t_max) {{ break; }}
+    }}
+    out[idx] = hit;
+}}
+"""
+
+_GUARD = """\
+    let lo = vec3<f32>(P[{g}u], P[{g1}u], P[{g2}u]);
+    let hi = vec3<f32>(P[{g3}u], P[{g4}u], P[{g5}u]);
+    let outside = length(max(max(lo - p, p - hi), vec3<f32>(0.0)));
+    if (outside > P[{g6}u]) {{ return outside; }}
+    return d * P[{g7}u];
+"""
+
+
+class WgslProgram:
+    """A tree structure compiled to WGSL pipelines; see :func:`compile`."""
+
+    def __init__(self, node: n.Node):
+        if not wgsl_emit.supported(node):
+            raise NotImplementedError("a Native part has no WGSL form")
+        import wgpu
+        self._wgpu = wgpu
+        self.device = _get_device()
+        self.key = n.structural_key(node)
+        self.n_params = len(n.param_values(node))
+        self.guarded = any(isinstance(nd, (n.Twist, n.Shear)) for nd in n.walk(node))
+        self.sdf_source = wgsl_emit.emit_sdf(node)
+        self.eval_source = _EVAL_MAIN.format(sdf=self.sdf_source, wg=_WORKGROUP)
+        g = self.n_params
+        guard = (_GUARD.format(g=g, g1=g + 1, g2=g + 2, g3=g + 3, g4=g + 4, g5=g + 5,
+                               g6=g + 6, g7=g + 7)
+                 if self.guarded else "    return d;\n")
+        self.trace_source = _TRACE_MAIN.format(sdf=self.sdf_source, guard=guard, wg=_WORKGROUP)
+        self._pipelines: dict[str, object] = {}
+        self.params = None
+        self.set_params(node)
+
+    # --- parameters -------------------------------------------------------
+    def set_params(self, node: n.Node) -> None:
+        """Load ``node``'s PARAMs (and, for a warped tree, its step guard)."""
+        if n.structural_key(node) != self.key:
+            raise ValueError("node has a different structure; use compile()")
+        values = list(n.param_values(node))
+        if self.guarded:
+            g = analysis.guard_values(node)
+            lo, hi, margin, inv_l = g if g else ((0.0,) * 3, (0.0,) * 3, 1e30, 1.0)
+            values += [*lo, *hi, margin, inv_l]
+        data = np.asarray(values, dtype=np.float32)
+        usage = self._wgpu.BufferUsage.STORAGE
+        self.params = self.device.create_buffer_with_data(data=data, usage=usage)
+
+    # --- kernels ----------------------------------------------------------
+    def _pipeline(self, which: str):
+        if which not in self._pipelines:
+            src = self.eval_source if which == "eval" else self.trace_source
+            module = self.device.create_shader_module(code=src)
+            self._pipelines[which] = self.device.create_compute_pipeline(
+                layout="auto", compute={"module": module, "entry_point": "main"})
+        return self._pipelines[which]
+
+    def _run(self, which: str, inp: np.ndarray, n_out: int) -> np.ndarray:
+        dev, wgpu = self.device, self._wgpu
+        pipe = self._pipeline(which)
+        buf_in = dev.create_buffer_with_data(data=inp, usage=wgpu.BufferUsage.STORAGE)
+        buf_out = dev.create_buffer(size=4 * n_out,
+                                    usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
+        group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+            {"binding": 0, "resource": {"buffer": self.params}},
+            {"binding": 1, "resource": {"buffer": buf_in}},
+            {"binding": 2, "resource": {"buffer": buf_out}},
+        ])
+        enc = dev.create_command_encoder()
+        cp = enc.begin_compute_pass()
+        cp.set_pipeline(pipe)
+        cp.set_bind_group(0, group)
+        cp.dispatch_workgroups((n_out + _WORKGROUP - 1) // _WORKGROUP)
+        cp.end()
+        dev.queue.submit([enc.finish()])
+        return np.frombuffer(dev.queue.read_buffer(buf_out), dtype=np.float32).copy()
+
+    def evaluate(self, points) -> np.ndarray:
+        """Signed distance at each row of ``points`` (N, 3), unguarded."""
+        pts = np.asarray(points, dtype=np.float32)
+        padded = np.zeros((len(pts), 4), np.float32)
+        padded[:, :3] = pts
+        return self._run("eval", padded, len(pts))
+
+    def trace(self, cam, target, res=(80, 50), t_max=16.0, eps=1e-3, max_steps=512) -> np.ndarray:
+        """Sphere-trace primary rays (``Tests/test_sdf_ir_render._rays``'s
+        camera: 1.5 focal length, y up). Returns hit distance per pixel, -1 on
+        a miss, shape ``res`` indexed [i, j]. A warped tree is marched through
+        the Taichi renderer's constant step guard."""
+        cam = np.asarray(cam, np.float64)
+        fwd = np.asarray(target, np.float64) - cam
+        fwd /= np.linalg.norm(fwd)
+        right = np.cross(fwd, [0, 1, 0])
+        right /= np.linalg.norm(right)
+        up = np.cross(right, fwd)
+        cfg = np.zeros(24, np.float32)
+        cfg[0:3], cfg[4:7], cfg[8:11], cfg[12:15] = cam, right, up, fwd
+        cfg[16:21] = (res[0], res[1], t_max, eps, max_steps)
+        return self._run("trace", cfg, res[0] * res[1]).reshape(res)
+
+
+def compile(node: n.Node) -> WgslProgram:
+    """The cached program for ``node``'s structure, loaded with its values."""
+    prog = _cache.get(n.structural_key(node))
+    if prog is None:
+        prog = _cache[n.structural_key(node)] = WgslProgram(node)
+    else:
+        prog.set_params(node)
+    return prog

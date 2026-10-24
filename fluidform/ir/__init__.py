@@ -6,9 +6,12 @@ evaluate; backends decide *how*:
 - :mod:`.numpy_eval`: float64 CPU reference evaluator, no Taichi.
 - :mod:`.taichi_lower`: lowers a tree to a cached Taichi program whose
   values live in a parameter field, so value changes don't recompile.
+- :mod:`.wgsl_emit` / :mod:`.wgsl_run`: WGSL text for a tree, and an
+  optional (``wgpu``) runner: the second, non-Taichi backend.
 - :mod:`.analysis`: bounds and Lipschitz constants derived from the tree.
 
-Importing this package doesn't import Taichi; only ``taichi_lower`` does.
+Importing this package doesn't import Taichi; only ``taichi_lower`` does
+(``wgsl_run`` imports wgpu).
 See Docs/SDF_IR.md.
 
 ``GeometryObject`` operators the IR can describe (``union``,
