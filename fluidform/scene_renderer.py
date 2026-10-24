@@ -2810,7 +2810,7 @@ class Scene:
                     # via type_id=33 instead of any analytic branch below.
                     aux_grid_idx = self.grid_objects.index(aux)
                     a_aux_type_id[i] = 33
-                    a_aux_params[i] = (float(aux_grid_idx), 0.0, 0.0, 0.0)
+                    a_aux_params[i] = self._ir_type33_params(aux_grid_idx)
                 elif aux_name == 'Box':
                     a_aux_type_id[i] = 0
                     a_aux_params[i] = (float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), 0.0)
@@ -2907,7 +2907,7 @@ class Scene:
                 # See the aux branch above for why this check comes first.
                 grid_idx = self.grid_objects.index(obj)
                 a_type_id[i] = 33
-                a_params[i] = (float(grid_idx), 0.0, 0.0, 0.0)
+                a_params[i] = self._ir_type33_params(grid_idx)
             elif name == 'Box':
                 a_type_id[i] = 0
                 a_params[i] = (float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), 0.0)
@@ -3886,6 +3886,7 @@ class Scene:
         layout outgrows it. Kernels already traced keep the layout they saw,
         the same contract as `grid_objects` itself (see replace_objects)."""
         self._ir_entries, self._ir_entry_of, offset = [], {}, 0
+        self._ir_groups, group_of = [], {}
         for obj in self.grid_objects:
             entry = None
             built = getattr(obj, '_ir_built', None)
@@ -3893,6 +3894,14 @@ class Scene:
                 entry = _IREntry(obj, offset)
                 offset += entry.size
                 self._ir_entry_of[id(obj)] = entry
+                if entry.live:
+                    # Live entries of one structure (and guard kind) share
+                    # one compiled block; each reads its own slot range.
+                    gkey = (entry.key, entry.guarded, entry.twist_point)
+                    if gkey not in group_of:
+                        group_of[gkey] = len(self._ir_groups)
+                        self._ir_groups.append(entry)
+                    entry.group = group_of[gkey]
             self._ir_entries.append(entry)
         if self.ir_params is None or self.ir_params.shape[0] < max(offset, 1):
             self.ir_params = ti.field(ti.f32, shape=max(offset, 1))
@@ -3920,32 +3929,31 @@ class Scene:
         entry = self._ir_grid_entry(gi)
         return entry is not None and entry.live
 
-    def _ir_live_sdf(self, gi):
-        """Trace time: the live entry's tree, lowered to read self.ir_params."""
+    def _ir_group_sdf(self, grp):
+        """Trace time: share group grp's structure as f(p, base), reading
+        self.ir_params from a run-time base (params.y)."""
         from .ir import taichi_lower
-        entry = self._ir_entries[gi]
-        return taichi_lower.lower_into(entry.tree, self.ir_params, entry.offset)
+        return taichi_lower.lower_shared(self._ir_groups[grp].tree, self.ir_params)
+
+    def _ir_type33_params(self, grid_idx):
+        """obj_buffer params for a type_id 33 object: (grid index, slot base,
+        share group + 1, 0); base and group are 0 unless it is live."""
+        entry = self._ir_grid_entry(grid_idx)
+        if entry is None or not entry.live:
+            return (float(grid_idx), 0.0, 0.0, 0.0)
+        return (float(grid_idx), float(entry.offset), float(entry.group + 1), 0.0)
 
     # Read while a kernel is traced: False only while bake_sdf_grid traces
     # its kernel (see there).
     _ir_guard_on = True
 
-    def _ir_guarded(self, gi) -> bool:
-        entry = self._ir_grid_entry(gi)
-        return self._ir_guard_on and entry is not None and entry.guarded
-
-    def _ir_guard_slot(self, gi) -> int:
-        entry = self._ir_entries[gi]
-        return entry.offset + entry.n_params
-
-    def _ir_twist_point(self, gi):
-        """Trace time: (enabled, param offset, twist axis) for a live entry
-        whose guard is per point (_IREntry.twist_point). The root's PARAMS
-        come first in pre-order: k at offset, pivot at offset + 1..3."""
-        entry = self._ir_grid_entry(gi)
-        if entry is None or not entry.live or not entry.twist_point or not self._ir_guard_on:
-            return (False, 0, 0)
-        return (True, entry.offset, entry.tree.axis)
+    def _ir_group_guard(self, grp):
+        """Trace time: (guarded, per-point twist, guard slot past base, twist
+        axis) for share group grp. A per-point twist is the root, so its
+        PARAMS come first: k at base, pivot at base + 1..3."""
+        e = self._ir_groups[grp]
+        on = self._ir_guard_on and e.guarded
+        return (on, on and e.twist_point, e.n_params, e.tree.axis if e.twist_point else 0)
 
     def _ir_frozen_guard(self, gi):
         """Trace time, for a non-live IR entry: (enabled, lo, hi, margin,
@@ -5758,41 +5766,45 @@ class Scene:
             # with no center at all) — so query with the original world-space
             # point p, not p_local. params.x holds the index into
             # self.grid_objects assigned at sync time.
+            # Live IR entries: one block per share group (structure and
+            # guard kind), not per object. Each object reads its values and
+            # guard from ir_params at its own base (params.y), so edits need
+            # no recompile and repeated structures compile once (_IREntry).
+            # Twisted/sheared fields overestimate distance: see
+            # _ir_guard_values.
+            for grp in ti.static(range(len(self._ir_groups))):
+                if int(params.z) == grp + 1:
+                    base = int(params.y)
+                    dist = ti.static(self._ir_group_sdf(grp))(p, base)
+                    gd = ti.static(self._ir_group_guard(grp))
+                    if ti.static(gd[0]):
+                        g = base + ti.static(gd[2])
+                        lo = ti.Vector([self.ir_params[g], self.ir_params[g + 1], self.ir_params[g + 2]])
+                        hi = ti.Vector([self.ir_params[g + 3], self.ir_params[g + 4], self.ir_params[g + 5]])
+                        outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
+                        if outside > self.ir_params[g + 6]:
+                            dist = outside
+                        elif ti.static(gd[1]):
+                            # A step of at most |dist| stays within
+                            # radius r + |dist| of the twist axis,
+                            # where the twist stretches space by at
+                            # most (a + sqrt(a^2 + 4)) / 2, a = |k|(r + |dist|).
+                            q = p - ti.Vector([self.ir_params[base + 1], self.ir_params[base + 2], self.ir_params[base + 3]])
+                            r2 = 0.0
+                            for ax in ti.static(range(3)):
+                                if ti.static(ax != gd[3]):
+                                    r2 += q[ax] * q[ax]
+                            a = ti.abs(self.ir_params[base]) * (ti.sqrt(r2) + ti.abs(dist))
+                            l_p = 0.5 * (a + ti.sqrt(a * a + 4.0)) * self.ir_params[g + 8]
+                            dist /= ti.min(l_p, 1.0 / self.ir_params[g + 7])
+                        else:
+                            dist *= self.ir_params[g + 7]
             if ti.static(len(self.grid_objects) > 0):
                 for gi in ti.static(range(len(self.grid_objects))):
-                    if int(params.x) == gi:
-                        # Twisted/sheared IR-built objects overestimate
-                        # distance: see _ir_guard_values. A live IR entry
-                        # reads its values and guard from ir_params, so
-                        # edits need no recompile (_IREntry); anything else
-                        # bakes them in at trace time, as before.
-                        if ti.static(self._ir_live(gi)):
-                            dist = ti.static(self._ir_live_sdf(gi))(p)
-                            if ti.static(self._ir_guarded(gi)):
-                                g = ti.static(self._ir_guard_slot(gi))
-                                lo = ti.Vector([self.ir_params[g], self.ir_params[g + 1], self.ir_params[g + 2]])
-                                hi = ti.Vector([self.ir_params[g + 3], self.ir_params[g + 4], self.ir_params[g + 5]])
-                                outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
-                                if outside > self.ir_params[g + 6]:
-                                    dist = outside
-                                elif ti.static(self._ir_twist_point(gi)[0]):
-                                    # A step of at most |dist| stays within
-                                    # radius r + |dist| of the twist axis,
-                                    # where the twist stretches space by at
-                                    # most (a + sqrt(a^2 + 4)) / 2, a = |k|(r + |dist|).
-                                    tw = ti.static(self._ir_twist_point(gi))
-                                    o = ti.static(tw[1])
-                                    q = p - ti.Vector([self.ir_params[o + 1], self.ir_params[o + 2], self.ir_params[o + 3]])
-                                    r2 = 0.0
-                                    for ax in ti.static(range(3)):
-                                        if ti.static(ax != tw[2]):
-                                            r2 += q[ax] * q[ax]
-                                    a = ti.abs(self.ir_params[o]) * (ti.sqrt(r2) + ti.abs(dist))
-                                    l_p = 0.5 * (a + ti.sqrt(a * a + 4.0)) * self.ir_params[g + 8]
-                                    dist /= ti.min(l_p, 1.0 / self.ir_params[g + 7])
-                                else:
-                                    dist *= self.ir_params[g + 7]
-                        else:
+                    # Anything not live bakes its values in at trace time,
+                    # as before: one block per object.
+                    if ti.static(not self._ir_live(gi)):
+                        if int(params.x) == gi:
                             dist = self.grid_objects[gi].SDF(p)
                             guard = ti.static(self._ir_frozen_guard(gi))
                             if ti.static(guard[0]):

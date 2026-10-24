@@ -26,6 +26,9 @@ SDF IR phase 3 (Docs/SDF_IR.md): the renderer uses the IR's metadata.
       as distances, and near the surface the twisted field is close to one
   P7  per-point twist guard: no solid within the guarded distance, before
       and after an edit; steps at least as long as the constant guard's
+  P8  shared dispatch: live objects of one structure compile one block
+      (Scene._ir_groups), each reads its own parameter slots, and editing one
+      changes only that one, with no recompile
 
 Run standalone:
     python Tests/test_sdf_ir_render.py
@@ -380,6 +383,38 @@ def test_bake_unguarded():
           scene_field(s, p)[0] > numpy_eval.evaluate(obj.to_ir(), p)[0])
 
 
+def test_shared_dispatch():
+    print("P8 shared dispatch")
+    pts = RNG.uniform(-5, 9, (6_000, 3))
+    ribbons = [ribbon(y=2.0 * i, k=0.6 + 0.2 * i) for i in range(3)]
+    odd = Box(center=V(0, -3, 0), bounds=V(1.0, 0.5, 0.5)).apply_twist(0.5, axis=1)
+    s = scene_of(ribbons + [odd], res=(32, 24))
+    live = [e for e in s._ir_entries if e is not None and e.live]
+    check("all four are live", len(live) == 4)
+    check("three ribbons share one group, the other axis gets its own",
+          len({e.group for e in live[:3]}) == 1 and len(s._ir_groups) == 2,
+          f"{len(s._ir_groups)} groups")
+    check("each object keeps its own slot range",
+          len({e.offset for e in live}) == 4)
+    def mismatches():
+        want = np.min([sample(o, pts) for o in ribbons + [odd]], axis=0)
+        got = scene_field(s, pts)
+        far = np.abs(want) > 1e-3
+        return int((np.sign(got[far]) != np.sign(want[far])).sum())
+    check("every object renders its own shape", mismatches() == 0)
+    _visibility(s, (2, 2, -8), (0, 0, 0))
+    n_sdf, n_vis = _compiles(scene_sdf), _compiles(Scene.render_visibility)
+    # Move and resize one ribbon of the group; the others must not follow.
+    ribbons[1].center = V(1.0, 5.0, 0.5)
+    ribbons[1].bounds = V(2.0, 0.05, 0.8)
+    s.sync_objects_to_gpu()
+    s._build_bvh()
+    check("an edit to one sharer changes only that one", mismatches() == 0)
+    _visibility(s, (2, 2, -8), (0, 0, 0))
+    check("... with no recompile",
+          (_compiles(scene_sdf), _compiles(Scene.render_visibility)) == (n_sdf, n_vis))
+
+
 if __name__ == "__main__":
     test_bounds()
     test_guard()
@@ -388,6 +423,7 @@ if __name__ == "__main__":
     test_live_edits()
     test_point_guard()
     test_bake_unguarded()
+    test_shared_dispatch()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
