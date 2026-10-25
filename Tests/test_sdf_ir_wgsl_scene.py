@@ -17,6 +17,10 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
   M5  against the Taichi renderer: a mixed scene (a twisted column, an
       off-origin sheared block, a sphere, a floor) hits the same pixels with
       the same object ids as `render_visibility`
+  M8  leaf lists: per-tile and per-ray lists give the same hits, ids and
+      steps as the ray-aware BVH walk; a tile with too many leaves and a ray
+      crossing too many fall back to the walk; the lists are rebuilt for
+      each camera and after an edit
   M6  shading (no Taichi): a diffuse sphere's centre pixel and the
       background equal the shading formulas evaluated in NumPy; emission adds;
       a metal reflects; a point light falls off with distance squared
@@ -275,6 +279,62 @@ def test_shading_taichi(wgsl_run):
           float((err > 0.02).mean()) < 0.002, f"{int((err > 0.02).sum())} of {err.size}")
 
 
+def test_leaf_lists(wgsl_run):
+    print("M8 leaf lists")
+    res = (80, 50)
+    cam, tgt = np.array([2.5, 1.5, -7.0]), np.zeros(3)
+    s = wgsl_run.WgslScene(ribbons(8))
+    a = s.trace(cam, tgt, res, ray_aware=True, leaf_lists=False)
+    b = s.trace(cam, tgt, res, leaf_lists=True)
+    check("eight ribbons: lists give the same hits, ids and steps as the BVH walk",
+          bool(((a[0] >= 0) == (b[0] >= 0)).all()) and bool((a[1] == b[1]).all())
+          and int(np.abs(a[2] - b[2]).max()) == 0, f"{int(((a[0] >= 0) ^ (b[0] >= 0)).sum())} differ")
+    # another camera: lists are rebuilt per trace
+    cam2 = np.array([-4.0, 3.0, -6.0])
+    a2 = s.trace(cam2, tgt, res, ray_aware=True, leaf_lists=False)
+    b2 = s.trace(cam2, tgt, res, leaf_lists=True)
+    check("a second camera: still identical", bool(((a2[0] >= 0) == (b2[0] >= 0)).all())
+          and bool((a2[1] == b2[1]).all()))
+    s.set_tree(2, ir.Box((3.0, 0.03, 1.2)).at((0, 1.4, 0)).twist(0.5, axis=0, pivot=(0, 1.4, 0)))
+    a3 = s.trace(cam, tgt, res, ray_aware=True, leaf_lists=False)
+    b3 = s.trace(cam, tgt, res, leaf_lists=True)
+    check("after an edit: still identical (and different from before the edit)",
+          bool(((a3[0] >= 0) == (b3[0] >= 0)).all()) and bool((a3[1] == b3[1]).all())
+          and int(((a3[0] >= 0) ^ (a[0] >= 0)).sum()) > 0)
+    # Fallbacks. A column of spheres along the view axis: every central tile holds
+    # all of them. 30 (< TILE_CAP) cross a central ray (> RAY_CAP): the ray walks
+    # the BVH; 100 (> TILE_CAP): the tile does.
+    for n_spheres, what in ((30, "a ray crossing more than RAY_CAP leaves"),
+                            (100, "a tile with more than TILE_CAP leaves")):
+        col = [ir.Sphere(0.4).at((0.0, 0.0, 2.0 * k)) for k in range(n_spheres)]
+        sc = wgsl_run.WgslScene(col)
+        cam_c, tgt_c = np.array([0.0, 0.0, -10.0]), np.array([0.0, 0.0, 0.0])
+        cfg = sc._camera_cfg(cam_c, tgt_c, res, 400.0, 1e-3, 512)
+        buf = sc._build_tiles(cfg, res)
+        raw = np.frombuffer(sc.device.queue.read_buffer(buf), np.int32).reshape(-1, 1 + wgsl_scene.TILE_CAP)
+        counts = raw[:, 0]
+        if n_spheres == 30:
+            expect = int(counts.max()) == 30 and 30 > wgsl_scene.RAY_CAP and 30 < wgsl_scene.TILE_CAP
+        else:
+            expect = int(counts.min()) == -1
+        check(f"{what}: the fallback is exercised (tile counts: max {int(counts.max())}, min {int(counts.min())})",
+              expect)
+        u = sc.trace(cam_c, tgt_c, res, t_max=400.0, ray_aware=True, leaf_lists=False)
+        v = sc.trace(cam_c, tgt_c, res, t_max=400.0, leaf_lists=True)
+        hit = u[0] >= 0
+        check(f"{what}: same result as the walk",
+              bool((hit == (v[0] >= 0)).all()) and bool((u[1] == v[1]).all()) and hit.any(),
+              f"{int(hit.sum())} hits")
+    # An unbounded object is always evaluated, in or out of the lists.
+    mixed = ribbons(3) + [ir.Gyroid(1.5, 0.15)]
+    sm = wgsl_run.WgslScene(mixed)
+    check("(the gyroid has no finite bounds)", len(sm.layout.unbounded) == 1)
+    um = sm.trace(cam, tgt, res, ray_aware=True, leaf_lists=False)
+    vm = sm.trace(cam, tgt, res, leaf_lists=True)
+    check("an unbounded object is always evaluated: lists equal the walk",
+          bool((um[1] == vm[1]).all()) and bool(((um[0] >= 0) == (vm[0] >= 0)).all()) and bool((um[0] >= 0).any()))
+
+
 def _first_hits(trees, cam, rd, t_max=16.0, step=0.004):
     truth = np.full(len(rd), np.inf)
     for t in np.arange(step, t_max, step):
@@ -306,7 +366,7 @@ def test_trace(wgsl_run):
     check("eight ribbons: one share group", s.n_groups == 1)
     out = {}
     for ra in (False, True):
-        d, ids, steps = s.trace(cam, tgt, res, ray_aware=ra)
+        d, ids, steps = s.trace(cam, tgt, res, ray_aware=ra, leaf_lists=False)
         out[ra] = (d >= 0, ids, steps)
         got = d >= 0
         tun = int((hit & got & (d > truth + 0.05)).sum())
@@ -320,7 +380,7 @@ def test_trace(wgsl_run):
     check("... in fewer steps", b[2].mean() < a[2].mean(),
           f"mean {a[2].mean():.1f} -> {b[2].mean():.1f}")
     # ids against the exact field at the hit point
-    d, ids, _ = s.trace(cam, tgt, res)
+    d, ids, _ = s.trace(cam, tgt, res, leaf_lists=False)
     ii, jj = np.nonzero(d >= 0)
     pos = cam + d[ii, jj, None] * rd.reshape(*res, 3)[ii, jj]
     nearest = np.stack([numpy_eval.evaluate(t, pos) for t in rs]).argmin(axis=0)
@@ -386,10 +446,11 @@ def test_taichi(wgsl_run):
     th = vid >= 0
     s = wgsl_run.WgslScene([o.to_ir() for o in objs])
     check("four objects, four groups (no sharing here)", s.n_groups == 4)
-    for ra in (False, True):
-        d, ids, _ = s.trace(cam, tgt, res, ray_aware=ra)
+    for ra, ll in ((False, False), (True, False), (True, True)):
+        d, ids, _ = s.trace(cam, tgt, res, ray_aware=ra, leaf_lists=ll)
         wh = d >= 0
         both = th & wh
+        ra = f"{ra}, leaf_lists={ll}"
         check(f"ray_aware={ra}: same pixels as render_visibility (<= 1% differ)",
               int((th ^ wh).sum()) <= 0.01 * th.sum(), f"{th.sum()} vs {wh.sum()}, {int((th ^ wh).sum())} differ")
         check(f"ray_aware={ra}: same object ids (>= 99.9% of shared hits)",
@@ -409,6 +470,7 @@ if __name__ == "__main__":
         test_trace(wgsl_run)
         test_sharing(wgsl_run)
         test_taichi(wgsl_run)
+        test_leaf_lists(wgsl_run)
         test_shading(wgsl_run)
         test_shading_taichi(wgsl_run)
     failed = _results.count(False)

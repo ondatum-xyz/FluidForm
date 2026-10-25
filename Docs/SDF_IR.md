@@ -446,9 +446,21 @@ for IR-built objects, and `wgsl_run.WgslScene` runs it:
   a hit candidate), as in the Taichi renderer's ray-aware BVH. It hits the
   same pixels in fewer steps. Edits (`set_tree`) rewrite buffers and rebuild
   the BVH on the CPU; pipelines are reused.
+- **Leaf lists** (`leaf_lists`, on by default for traces): a small kernel
+  keeps, for each 8×8 screen tile, the BVH leaves whose boxes meet the
+  tile's view frustum (the conservative p-vertex test of the Taichi
+  `_build_tile_lists`, cap 64). A pixel's ray then slab-tests only those
+  leaves once, keeps up to 16 with their entry and exit distances, and marches
+  that short list: no BVH walk, no slab test per step. A tile over its cap, or
+  a ray crossing more than 16 leaves, stores -1 and walks the BVH instead, so
+  the result is the same either way. Lists are rebuilt for every trace, so a
+  new camera or an edit needs nothing else.
 
-`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~60 s), 39
-checks (the shading ones are under "Shading" below): layout and BVH invariants; the BVH field against a linear scan and
+`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~40 s), 50
+checks (shading is under "Shading" below; leaf lists: the same hits, ids and
+steps as the ray-aware walk for eight ribbons, a second camera and after an
+edit, with both fall-backs shown to run and to agree with the walk, and a
+scene holding an unbounded object): layout and BVH invariants; the BVH field against a linear scan and
 the NumPy minimum (max error 1.2e-6, right object ids); eight ribbons
 against the brute-force march in both modes (0 tunnelled, 0 missed of 2004;
 ray-aware hits the same pixels, 2 differ, in 11.4 steps against 17.5); an
@@ -462,10 +474,12 @@ Taichi renderer's `render_visibility`: 4–7 of ~8000 hit pixels differ and
 The WGSL rows time 20 dispatches in one submission and divide: one
 `trace()` call carries 7–13 ms of buffer set-up and readback by itself.
 
-| scene | Taichi `render_visibility` | WGSL, BVH | WGSL, ray-aware |
-|---|---:|---:|---:|
-| 8 twisted ribbons (1 group) | 25–27 (13–36 range) | 17.0–17.5 | 15.5 |
-| 64 mixed objects (3 groups) | 82–84 | 12.7–13.3 | 5.1–5.2 |
+| scene | Taichi `render_visibility` | WGSL, BVH | WGSL, ray-aware | WGSL, leaf lists |
+|---|---:|---:|---:|---:|
+| 8 twisted ribbons (1 group) | 16.6–25 (13–36 range) | 16.6–17.4 | 14.8–15.8 | 3.9–4.3 |
+| 64 mixed objects (3 groups) | 79–84 | 12.5–12.8 | 4.9–5.2 | 1.0 |
+
+The leaf-list column includes building the tile lists each frame.
 
 Hit counts agree (103.0 k vs 102.8 k on the 64-object grid). The Taichi
 figure is the point-query visibility pass (see "Shading" below for the
@@ -505,20 +519,25 @@ Shaded frame, 640×400, Metal, interleaved, median ms, machine under load
 (~11) so only the ratios carry; the WGSL rows divide 20 frames per
 submission:
 
-| scene | Taichi `render_raytrace_motion` + tonemap | WGSL trace + shade |
-|---|---:|---:|
-| 8 ribbons | 8.8–9.7 | 14.8–15.1 |
-| 64 mixed objects | 2.4–4.3 | 4.8–5.1 |
+| scene | Taichi `render_raytrace_motion` + tonemap | WGSL, ray-aware | WGSL, leaf lists |
+|---|---:|---:|---:|
+| 8 ribbons | 8.8–9.7 | 14.8–15.1 | 3.9–4.0 |
+| 64 mixed objects | 2.4–4.3 | 4.8–5.1 | 1.1–1.2 |
 
-So for an end-to-end frame Taichi's preview tier is the faster one, 1.2 to
-2 times: it has per-tile and per-ray leaf lists that the WGSL tracer lacks,
-and the shade kernel is a small part of the WGSL time (the 64-object trace
-alone is 5.1 ms). The earlier table, where WGSL beat `render_visibility`,
-compares against a slower Taichi path that the preview doesn't use.
+Before the leaf lists Taichi's preview tier was ahead of the WGSL scene, 1.2
+to 2 times, because it has per-tile and per-ray leaf lists. With them the WGSL
+frame (trace, tile lists and shading) is about 2.3 times faster on the
+ribbons and 3 times on the 64 objects. Read that with care: the machine was
+under load; the WGSL tracer is the simpler of the two (fixed hit tolerance,
+no relaxation, no secant refinement of the hit); and the Taichi preview
+kernel also builds its own tile lists each frame and carries the full
+`Scene`'s feature gates. What it does show is that the design that made the
+Taichi renderer fast carries over, and that the shade pass is a small
+fraction of the frame (about 0.1–0.2 ms on the 64 objects).
 
 **What this leaves out:** the SDF cache and grid objects, relaxed tracing,
-fluids and meshes (anything with a `Native` part is rejected), per-tile and
-per-ray leaf lists, shadows (the Taichi preview tier has none either),
+fluids and meshes (anything with a `Native` part is rejected), per-ray lists
+for secondary rays (there are none yet), shadows (the Taichi preview tier has none either),
 `show_refs` and slicing, glass, and a Slang emitter. `WgslProgram.trace`
 (one tree) predates the scene and duplicates its shader; it could become
 `WgslScene([tree])`.
@@ -548,8 +567,8 @@ per-ray leaf lists, shadows (the Taichi preview tier has none either),
 
 ## Next phases
 
-4. Finish the WGSL backend: tile and per-ray leaf lists (the gap to the
-   Taichi preview tier), shadows and glass for the quality tier, more IR
+4. Finish the WGSL backend: shadows and glass for the quality tier (where
+   per-ray lists for secondary rays would pay off), relaxed tracing, more IR
    nodes so fewer objects are `Native` (item 5), a Slang emitter, and
    replacing `WgslProgram.trace` by a one-object scene.
 5. More nodes (the remaining primitives and lattices, bend with a proper

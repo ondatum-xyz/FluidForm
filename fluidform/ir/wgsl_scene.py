@@ -28,6 +28,9 @@ from . import nodes as n
 
 GUARD_SLOTS = 9
 BVH_STACK = 32
+TILE_SIZE = 8     # screen tile edge, pixels
+TILE_CAP = 64     # leaves kept per tile; more means the tile walks the BVH
+RAY_CAP = 16      # leaves kept per ray; more means the ray walks the BVH
 _PAD = 1e-4  # float32 slack on a bounds box
 
 
@@ -254,8 +257,11 @@ struct Node {{ lo: vec3<f32>, a: i32, hi: vec3<f32>, b: i32 }}
 @group(0) @binding(2) var<storage, read> NODES: array<Node>;
 @group(0) @binding(3) var<storage, read> UNB: array<u32>;
 @group(0) @binding(4) var<storage, read> C: array<f32>;
-{inp}@group(0) @binding(6) var<storage, read_write> OUT: array<vec4<f32>>;
-{shade_bindings}"""
+{inp}{out}{tiles}{shade_bindings}"""
+
+_OUT_BINDING = "@group(0) @binding(6) var<storage, read_write> OUT: array<vec4<f32>>;\n"
+_TILES_READ = "@group(0) @binding(9) var<storage, read> TILES: array<i32>;\n"
+_TILES_WRITE = "@group(0) @binding(9) var<storage, read_write> TILES: array<i32>;\n"
 
 _SHADE_BINDINGS = """\
 @group(0) @binding(7) var<storage, read> MAT: array<vec4<f32>>;
@@ -385,9 +391,54 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var hit = -1.0;
     var hit_id = -1.0;
     var steps = 0u;
+    // Per-ray leaf list from this pixel's tile list (see wgsl_scene.TILE_CAP):
+    // (object, entry, exit) for every leaf box the ray crosses. -1: too many
+    // (or no tile list), walk the BVH instead.
+    var rl: array<vec4<f32>, {ray_cap}>;
+    var rcnt = -1;
+    if (USE_LISTS) {{
+        let nx = u32(C[25]);
+        let base = ((j / {ts}u) * nx + (i / {ts}u)) * (1u + {tile_cap}u);
+        let tc = TILES[base];
+        if (tc >= 0) {{
+            rcnt = 0;
+            for (var q = 0; q < tc; q = q + 1) {{
+                let nd = NODES[u32(TILES[base + 1u + u32(q)])];
+                let sl = slab(nd.lo, nd.hi, cam, inv);
+                if (sl.y >= 0.0 && sl.x <= sl.y && sl.x <= t_max) {{
+                    if (rcnt < {ray_cap}) {{ rl[rcnt] = vec4<f32>(f32(nd.b), sl.x, sl.y, 0.0); }}
+                    rcnt = rcnt + 1;
+                }}
+            }}
+            if (rcnt > {ray_cap}) {{ rcnt = -1; }}
+        }}
+    }}
+    let n_unb = u32(C[21]);
     for (var k = 0u; k < u32(C[20]); k = k + 1u) {{
         steps = steps + 1u;
-        let r = scene_field(cam + t * rd, cam, inv, t, eps);
+        let p = cam + t * rd;
+        var r = vec2<f32>(1e30, -1.0);
+        if (rcnt >= 0) {{
+            for (var q = 0u; q < n_unb; q = q + 1u) {{
+                let o = UNB[q];
+                let d = eval_obj(o, p);
+                if (d < r.x) {{ r = vec2<f32>(d, f32(o)); }}
+            }}
+            for (var q = 0; q < rcnt; q = q + 1) {{
+                let e = rl[q];
+                if (e.z < t) {{ continue; }}
+                let bd = max(e.y - t, 0.0);
+                if (bd >= r.x) {{ continue; }}
+                if (bd > eps) {{
+                    r = vec2<f32>(bd, -1.0);
+                }} else {{
+                    let d = eval_obj(u32(e.x), p);
+                    if (d < r.x) {{ r = vec2<f32>(d, e.x); }}
+                }}
+            }}
+        }} else {{
+            r = scene_field(p, cam, inv, t, eps);
+        }}
         if (r.x < eps && r.y >= 0.0) {{ hit = t; hit_id = r.y; break; }}
         t = t + max(r.x, eps);
         if (t > t_max) {{ break; }}
@@ -396,6 +447,62 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 }}
 """
 
+
+# C (continued): tiles across (25), tiles down (26)
+_TILES_MAIN = """
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let tile = gid.x;
+    let nx = u32(C[25]);
+    let ny = u32(C[26]);
+    if (tile >= nx * ny) {{ return; }}
+    let tx = tile % nx;
+    let ty = tile / nx;
+    let cam = vec3<f32>(C[0], C[1], C[2]);
+    let right = vec3<f32>(C[4], C[5], C[6]);
+    let up = vec3<f32>(C[8], C[9], C[10]);
+    let fwd = vec3<f32>(C[12], C[13], C[14]);
+    let wd = C[16];
+    let ht = C[17];
+    let m = 1.0;
+    let ts = f32({ts});
+    let u0 = (f32(tx) * ts - m - 0.5 * wd) / ht;
+    let u1 = (f32(tx) * ts + ts - 1.0 + m - 0.5 * wd) / ht;
+    let v0 = (f32(ty) * ts - m - 0.5 * ht) / ht;
+    let v1 = (f32(ty) * ts + ts - 1.0 + m - 0.5 * ht) / ht;
+    let d00 = u0 * right + v0 * up + 1.5 * fwd;
+    let d10 = u1 * right + v0 * up + 1.5 * fwd;
+    let d11 = u1 * right + v1 * up + 1.5 * fwd;
+    let d01 = u0 * right + v1 * up + 1.5 * fwd;
+    let inner = d00 + d10 + d11 + d01;
+    var planes: array<vec3<f32>, 5>;
+    planes[0] = cross(d00, d10);
+    planes[1] = cross(d10, d11);
+    planes[2] = cross(d11, d01);
+    planes[3] = cross(d01, d00);
+    planes[4] = fwd;
+    for (var k = 0u; k < 4u; k = k + 1u) {{
+        if (dot(planes[k], inner) < 0.0) {{ planes[k] = -planes[k]; }}
+    }}
+    let base = tile * (1u + {cap}u);
+    var cnt = 0u;
+    var overflow = false;
+    for (var k = 0u; k < u32(C[22]); k = k + 1u) {{
+        let nd = NODES[k];
+        if (nd.a >= 0) {{ continue; }}
+        var keep = true;
+        for (var q = 0u; q < 5u; q = q + 1u) {{
+            let nrm = planes[q];
+            let pv = select(nd.lo, nd.hi, nrm > vec3<f32>(0.0));
+            if (dot(nrm, pv - cam) < 0.0) {{ keep = false; }}
+        }}
+        if (keep) {{
+            if (cnt < {cap}u) {{ TILES[base + 1u + cnt] = i32(k); cnt = cnt + 1u; }} else {{ overflow = true; }}
+        }}
+    }}
+    TILES[base] = select(i32(cnt), -1, overflow);
+}}
+"""
 
 _RAW = """
 fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
@@ -550,25 +657,37 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 """
 
 
-def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64) -> str:
-    """The module for ``kind`` ('eval', 'trace' or 'shade'): helpers, every
-    group's functions, the field, and the kernel."""
+def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
+               lists: bool = False) -> str:
+    """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
+    per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
+    every group's functions, the field, and the kernel."""
     parts = [wgsl_emit.PRELUDE]
     cases = raw_cases = ""
     for g in layout.groups:
-        parts.append(wgsl_emit.emit_nodes(g.tree, g.prefix))
-        parts.append(_group_fn(g))
+        if kind != "tiles":
+            parts.append(wgsl_emit.emit_nodes(g.tree, g.prefix))
+            parts.append(_group_fn(g))
         cases += f"        case {g.index}u: {{ return {g.prefix}_field(p, o.y); }}\n"
         raw_cases += f"        case {g.index}u: {{ return {g.prefix}_sdf(p, o.y); }}\n"
     has_in = kind in ("eval", "shade")
     inp = "@group(0) @binding(5) var<storage, read> IN: array<vec4<f32>>;\n" if has_in else ""
-    head = _BINDINGS.format(inp=inp, shade_bindings=_SHADE_BINDINGS if kind == "shade" else "")
-    flag = f"const RAY_AWARE: bool = {'true' if (ray_aware and kind == 'trace') else 'false'};\n"
+    out = _OUT_BINDING if kind != "tiles" else ""
+    tiles = _TILES_WRITE if kind == "tiles" else (_TILES_READ if kind == "trace" else "")
+    head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
+                            shade_bindings=_SHADE_BINDINGS if kind == "shade" else "")
+    flag = (f"const RAY_AWARE: bool = {'true' if ((ray_aware or lists) and kind == 'trace') else 'false'};\n"
+            f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
     if kind == "shade":
         # The shading kernel only needs the raw per-object fields, not the BVH.
         field = _RAW.format(raw_cases=raw_cases)
         main = _SHADE_MAIN.format(wg=workgroup)
+    elif kind == "tiles":
+        field = ""
+        main = _TILES_MAIN.format(wg=workgroup, ts=TILE_SIZE, cap=TILE_CAP)
+        parts = []
     else:
-        main = (_EVAL_MAIN if kind == "eval" else _TRACE_MAIN).format(wg=workgroup)
+        main = (_EVAL_MAIN if kind == "eval" else _TRACE_MAIN).format(
+            wg=workgroup, ts=TILE_SIZE, tile_cap=TILE_CAP, ray_cap=RAY_CAP)
     return head + flag + "\n".join(parts) + field + main

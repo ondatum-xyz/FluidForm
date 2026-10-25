@@ -189,7 +189,7 @@ class WgslProgram:
         right = np.cross(fwd, [0, 1, 0])
         right /= np.linalg.norm(right)
         up = np.cross(right, fwd)
-        cfg = np.zeros(24, np.float32)
+        cfg = np.zeros(32, np.float32)
         cfg[0:3], cfg[4:7], cfg[8:11], cfg[12:15] = cam, right, up, fwd
         cfg[16:21] = (res[0], res[1], t_max, eps, max_steps)
         return self._run("trace", cfg, res[0] * res[1]).reshape(res)
@@ -214,13 +214,14 @@ class WgslScene:
     one ray, so it is never used for :meth:`evaluate`.
     """
 
-    def __init__(self, trees, ray_aware: bool = True):
+    def __init__(self, trees, ray_aware: bool = True, leaf_lists: bool = True):
         import wgpu
         from . import wgsl_scene
         self._wgpu, self._ws = wgpu, wgsl_scene
         self.device = _get_device()
         self.layout = wgsl_scene.SceneLayout(trees)
         self.ray_aware = ray_aware
+        self.leaf_lists = leaf_lists
         self._pipelines: dict[tuple, object] = {}
         self._upload()
 
@@ -244,35 +245,43 @@ class WgslScene:
         self.layout.set_tree(i, tree)
         self._upload()
 
-    def _pipeline(self, kind: str, ray_aware: bool):
-        key = (kind, ray_aware)
+    def _pipeline(self, kind: str, ray_aware: bool, lists: bool = False):
+        key = (kind, ray_aware, lists)
         if key not in self._pipelines:
-            src = self._ws.emit_scene(self.layout, kind, ray_aware)
+            src = self._ws.emit_scene(self.layout, kind, ray_aware, lists=lists)
             module = self.device.create_shader_module(code=src)
             self._pipelines[key] = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
         return self._pipelines[key]
 
     def _encode(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1, extra=(),
-                out_size=16):
+                out_size=16, lists=False, out=None, tiles_buf=None):
         """Dispatch ``kind`` and return its output buffer (not read back).
         ``inp`` is a numpy array or a GPU buffer; ``extra`` is more
         (binding, numpy array) pairs; ``out_size`` the bytes per output item."""
         dev, wgpu = self.device, self._wgpu
-        pipe = self._pipeline(kind, ray_aware)
+        pipe = self._pipeline(kind, ray_aware, lists)
         cfg = np.asarray(cfg, np.float32)
         entries = [(0, self.b_params), (1, self.b_obj), (2, self.b_nodes), (3, self.b_unb),
                    (4, self._storage(cfg))]
         if inp is not None:
             entries.append((5, self._storage(inp) if isinstance(inp, np.ndarray) else inp))
         entries += [(b, self._storage(a)) for b, a in extra]
-        out = dev.create_buffer(size=out_size * n_out,
-                                usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
-        entries.append((6, out))
+        if out is None:
+            out = dev.create_buffer(size=out_size * n_out,
+                                    usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
         # layout="auto" keeps only the bindings a kernel reads: the shading
-        # kernel needs the objects' raw fields, not the BVH.
-        if kind == "shade":
-            entries = [e for e in entries if e[0] not in (2, 3)]
+        # kernel needs the objects' raw fields, not the BVH; the tile kernel
+        # needs the nodes and the camera and writes the lists (binding 9).
+        if kind == "tiles":
+            entries = [e for e in entries if e[0] in (2, 4)] + [(9, out)]
+        else:
+            entries.append((6, out))
+            if kind == "shade":
+                entries = [e for e in entries if e[0] not in (2, 3)]
+            if kind == "trace":
+                # Always declared; a one-word dummy when lists are off.
+                entries.append((9, tiles_buf if tiles_buf is not None else self._storage(np.zeros(1, np.int32))))
         group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
             {"binding": b, "resource": {"buffer": buf}} for b, buf in entries])
         enc = dev.create_command_encoder()
@@ -302,7 +311,7 @@ class WgslScene:
         return cfg
 
     def _cfg(self, **kw):
-        cfg = np.zeros(24, np.float32)
+        cfg = np.zeros(32, np.float32)
         cfg[21], cfg[22] = len(self.layout.unbounded), self.layout.n_nodes
         for k, v in kw.items():
             cfg[k] = v
@@ -318,7 +327,7 @@ class WgslScene:
         return r[:, 0], r[:, 1].astype(np.int32)
 
     def trace(self, cam, target, res=(80, 50), t_max=16.0, eps=1e-3, max_steps=512,
-              ray_aware=None, repeat=1):
+              ray_aware=None, repeat=1, leaf_lists=None):
         """Sphere-trace primary rays (same camera as :meth:`WgslProgram.trace`).
         Returns ``(depth, ids, steps)``, each of shape ``res`` indexed [i, j]:
         hit distance (-1 on a miss), hit object (-1 on a miss) and march steps.
@@ -327,15 +336,35 @@ class WgslScene:
         object (the default of 16 clips a scene farther than that from the
         camera). ``repeat`` > 1 issues the dispatch that many times in one
         submission and reads back once: for timing the shader without the
-        buffer set-up and readback."""
+        buffer set-up and readback. ``leaf_lists`` (default: the scene's) builds
+        per-tile leaf lists first (and the ray-aware culling they imply): each
+        ray then marches a short list of the leaves it crosses instead of walking
+        the BVH."""
         cfg = self._camera_cfg(cam, target, res, t_max, eps, max_steps)
         ra = self.ray_aware if ray_aware is None else ray_aware
-        r = self._run("trace", cfg, res[0] * res[1], ray_aware=ra, repeat=repeat)
+        lists = self.leaf_lists if leaf_lists is None else leaf_lists
+        n = res[0] * res[1]
+        tiles = self._build_tiles(cfg, res, repeat) if lists and self.layout.n_nodes else None
+        out = self._encode("trace", cfg, n, ray_aware=ra, repeat=repeat,
+                           lists=tiles is not None, tiles_buf=tiles)
+        r = np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32).reshape(n, 4).copy()
         return (r[:, 0].reshape(res), r[:, 1].astype(np.int32).reshape(res),
                 r[:, 2].astype(np.int32).reshape(res))
 
+    def _build_tiles(self, cfg, res, repeat=1):
+        """Run the tile kernel for this camera; returns the list buffer.
+        ``cfg`` gets the tile grid size written into it."""
+        ts = self._ws.TILE_SIZE
+        nx, ny = -(-res[0] // ts), -(-res[1] // ts)
+        cfg[25], cfg[26] = nx, ny
+        size = 4 * nx * ny * (1 + self._ws.TILE_CAP)
+        buf = self.device.create_buffer(
+            size=size, usage=self._wgpu.BufferUsage.STORAGE | self._wgpu.BufferUsage.COPY_SRC)
+        self._encode("tiles", cfg, nx * ny, out=buf, repeat=repeat)
+        return buf
+
     def render(self, cam, target, materials, lights, env=None, res=(160, 100), t_max=64.0,
-               eps=1e-3, max_steps=512, ray_aware=None, repeat=1):
+               eps=1e-3, max_steps=512, ray_aware=None, repeat=1, leaf_lists=None):
         """Trace and shade: an (w, h, 3) float image in [0, 1], indexed [i, j]
         like :meth:`trace`. Opaque surfaces only, lit as the Taichi
         renderer's motion-preview tier lights them: per-light Lambert (or
@@ -351,7 +380,10 @@ class WgslScene:
         cfg = self._camera_cfg(cam, target, res, t_max, eps, max_steps)
         ra = self.ray_aware if ray_aware is None else ray_aware
         n = res[0] * res[1]
-        hit = self._encode("trace", cfg, n, ray_aware=ra, repeat=repeat)
+        lists = self.leaf_lists if leaf_lists is None else leaf_lists
+        tiles = self._build_tiles(cfg, res, repeat) if lists and self.layout.n_nodes else None
+        hit = self._encode("trace", cfg, n, ray_aware=ra, repeat=repeat,
+                           lists=tiles is not None, tiles_buf=tiles)
         mat = np.zeros((2 * len(materials), 4), np.float32)
         for k, m in enumerate(materials):
             mat[2 * k, :3], mat[2 * k, 3] = m.color, m.metallic
