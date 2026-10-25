@@ -84,20 +84,25 @@ def main(runs):
         w = wgsl_run.WgslScene([o.to_ir() for o in objs])
         res = {}
         t0 = time.perf_counter()
-        w.trace(cam, tgt, RES, T_MAX, ray_aware=False)
-        w.trace(cam, tgt, RES, T_MAX, ray_aware=True)
+        w.trace(cam, tgt, RES, T_MAX, ray_aware=False, leaf_lists=False)
+        w.trace(cam, tgt, RES, T_MAX, ray_aware=True, leaf_lists=False)
+        w.trace(cam, tgt, RES, T_MAX, leaf_lists=True)
         cold = time.perf_counter() - t0
         cases = {"taichi": taichi,
-                 "wgsl": lambda: w.trace(cam, tgt, RES, T_MAX, ray_aware=False, repeat=REPEAT),
-                 "wgsl ray-aware": lambda: w.trace(cam, tgt, RES, T_MAX, ray_aware=True, repeat=REPEAT)}
+                 "wgsl": lambda: w.trace(cam, tgt, RES, T_MAX, ray_aware=False, repeat=REPEAT,
+                                         leaf_lists=False),
+                 "wgsl ray-aware": lambda: w.trace(cam, tgt, RES, T_MAX, ray_aware=True, repeat=REPEAT,
+                                                   leaf_lists=False),
+                 "wgsl leaf lists": lambda: w.trace(cam, tgt, RES, T_MAX, repeat=REPEAT,
+                                                    leaf_lists=True)}
         for rep in range(runs):  # interleave the variants
             for label, f in cases.items():
                 ms = timed(f, 5)[0]
                 res.setdefault(label, []).append(ms / REPEAT if label != "taichi" else ms)
-        d0, _, st0 = w.trace(cam, tgt, RES, T_MAX, ray_aware=False)
-        d1, _, st1 = w.trace(cam, tgt, RES, T_MAX, ray_aware=True)
+        d0, _, st0 = w.trace(cam, tgt, RES, T_MAX, ray_aware=False, leaf_lists=False)
+        d1, _, st1 = w.trace(cam, tgt, RES, T_MAX, ray_aware=True, leaf_lists=False)
         print(f"\n{name}: {len(objs)} objects, {w.n_groups} share groups, "
-              f"WGSL cold build of both pipelines {cold:.2f} s")
+              f"WGSL cold build of the pipelines {cold:.2f} s")
         for label, v in res.items():
             print(f"  {label:15s} median {statistics.median(v):6.2f} ms  (min {min(v):.2f}, max {max(v):.2f})")
         one = timed(lambda: w.trace(cam, tgt, RES, T_MAX, max_steps=1), 9)[0]
@@ -112,8 +117,7 @@ def main(runs):
         L = [Light((5, 8, -6), (1, 0.95, 0.9), 2.0, 1), Light((-4, 4, -3), (0.6, 0.7, 1.0), 15.0, 0)]
         mats = [Material() for _ in objs]
         shaded = {"taichi": taichi_shaded,
-                  "wgsl": lambda: w.render(cam, tgt, mats, L, Environment(), RES, T_MAX, ray_aware=True,
-                                           repeat=REPEAT)}
+                  "wgsl": lambda: w.render(cam, tgt, mats, L, Environment(), RES, T_MAX, repeat=REPEAT)}
         sres = {k: [] for k in shaded}
         for k, f in shaded.items():
             f()  # compile
