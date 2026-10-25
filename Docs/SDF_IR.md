@@ -447,8 +447,8 @@ for IR-built objects, and `wgsl_run.WgslScene` runs it:
   same pixels in fewer steps. Edits (`set_tree`) rewrite buffers and rebuild
   the BVH on the CPU; pipelines are reused.
 
-`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~40 s), 31
-checks: layout and BVH invariants; the BVH field against a linear scan and
+`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~60 s), 39
+checks (the shading ones are under "Shading" below): layout and BVH invariants; the BVH field against a linear scan and
 the NumPy minimum (max error 1.2e-6, right object ids); eight ribbons
 against the brute-force march in both modes (0 tunnelled, 0 missed of 2004;
 ray-aware hits the same pixels, 2 differ, in 11.4 steps against 17.5); an
@@ -468,7 +468,8 @@ The WGSL rows time 20 dispatches in one submission and divide: one
 | 64 mixed objects (3 groups) | 82–84 | 12.7–13.3 | 5.1–5.2 |
 
 Hit counts agree (103.0 k vs 102.8 k on the 64-object grid). The Taichi
-figure is the point-query visibility pass, not its ray-aware motion/RT
+figure is the point-query visibility pass (see "Shading" below for the
+faster Taichi path), not its ray-aware motion/RT
 kernels, and it also relaxes its steps; the WGSL tracer is simpler (fixed
 eps, no relaxation, no shading), so this shows the IR scene runs
 competitively on a second backend, not that the backends differ by that
@@ -479,12 +480,48 @@ machine it measured 13 ms.
 the camera. The first 64-object benchmark did exactly that and showed half
 the hits, so the benchmark passes 64.
 
-**What this leaves out:** shading (the output is depth and object id, like
-`vis_id`/`vis_depth`), the SDF cache and grid objects, relaxed tracing,
-fluids and meshes (anything with a `Native` part is rejected), per-tile
-leaf lists, `show_refs` and slicing, and a Slang emitter.
-`WgslProgram.trace` (one tree) predates the scene and duplicates its
-shader; it could become `WgslScene([tree])`.
+### Shading
+
+`WgslScene.render(cam, target, materials, lights, env, res)` traces, then
+shades the hit pixels in a second kernel, and returns a float image
+(`wgsl_scene.Material`, `Light` and `Environment` carry what the Taichi
+scene reads from its object buffer, light fields and uniforms). It mirrors
+the opaque path of `render_raytrace_motion`, the preview tier: per-light
+Lambert, or Cook-Torrance for `metallic > 0.5`, unshadowed; emission;
+the skylight and horizon/zenith ambient at weight 0.15; the background with
+its skylight and sun disk; ACES and gamma 2.2. The normal is a central
+difference of the hit object's raw field (the step guard only rescales it,
+and is irrelevant on the surface). Glass (`alpha < 1`), HDRI, build-volume
+overlays and slicing are not mirrored.
+
+`Tests/test_sdf_ir_wgsl_scene.py` M6 checks it without Taichi against the
+formulas in NumPy (a diffuse sphere's centre pixel, the background,
+emission, the inverse-square falloff of a point light, a metal differing from
+a diffuse surface), and M7 against Taichi on the mixed scene with two
+lights and a metal sphere: mean absolute error 1.1e-4, p99 2.4e-4, and 9 of
+16 000 pixels differ by more than 0.02, all along silhouettes.
+
+Shaded frame, 640×400, Metal, interleaved, median ms, machine under load
+(~11) so only the ratios carry; the WGSL rows divide 20 frames per
+submission:
+
+| scene | Taichi `render_raytrace_motion` + tonemap | WGSL trace + shade |
+|---|---:|---:|
+| 8 ribbons | 8.8–9.7 | 14.8–15.1 |
+| 64 mixed objects | 2.4–4.3 | 4.8–5.1 |
+
+So for an end-to-end frame Taichi's preview tier is the faster one, 1.2 to
+2 times: it has per-tile and per-ray leaf lists that the WGSL tracer lacks,
+and the shade kernel is a small part of the WGSL time (the 64-object trace
+alone is 5.1 ms). The earlier table, where WGSL beat `render_visibility`,
+compares against a slower Taichi path that the preview doesn't use.
+
+**What this leaves out:** the SDF cache and grid objects, relaxed tracing,
+fluids and meshes (anything with a `Native` part is rejected), per-tile and
+per-ray leaf lists, shadows (the Taichi preview tier has none either),
+`show_refs` and slicing, glass, and a Slang emitter. `WgslProgram.trace`
+(one tree) predates the scene and duplicates its shader; it could become
+`WgslScene([tree])`.
 
 ## Not yet covered
 
@@ -511,9 +548,9 @@ shader; it could become `WgslScene([tree])`.
 
 ## Next phases
 
-4. Finish the WGSL backend: a shading pass on the id/depth output (normals
-   from the field, the existing lighting), more IR nodes so fewer objects
-   are `Native` (item 5), a Slang emitter, and replacing
-   `WgslProgram.trace` by a one-object scene.
+4. Finish the WGSL backend: tile and per-ray leaf lists (the gap to the
+   Taichi preview tier), shadows and glass for the quality tier, more IR
+   nodes so fewer objects are `Native` (item 5), a Slang emitter, and
+   replacing `WgslProgram.trace` by a one-object scene.
 5. More nodes (the remaining primitives and lattices, bend with a proper
    Lipschitz rule, tile/patterns) so fewer objects fall back to `Native`.

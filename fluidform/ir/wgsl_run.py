@@ -253,17 +253,26 @@ class WgslScene:
                 layout="auto", compute={"module": module, "entry_point": "main"})
         return self._pipelines[key]
 
-    def _run(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1):
+    def _encode(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1, extra=(),
+                out_size=16):
+        """Dispatch ``kind`` and return its output buffer (not read back).
+        ``inp`` is a numpy array or a GPU buffer; ``extra`` is more
+        (binding, numpy array) pairs; ``out_size`` the bytes per output item."""
         dev, wgpu = self.device, self._wgpu
         pipe = self._pipeline(kind, ray_aware)
         cfg = np.asarray(cfg, np.float32)
         entries = [(0, self.b_params), (1, self.b_obj), (2, self.b_nodes), (3, self.b_unb),
                    (4, self._storage(cfg))]
         if inp is not None:
-            entries.append((5, self._storage(inp)))
-        out = dev.create_buffer(size=16 * n_out,
+            entries.append((5, self._storage(inp) if isinstance(inp, np.ndarray) else inp))
+        entries += [(b, self._storage(a)) for b, a in extra]
+        out = dev.create_buffer(size=out_size * n_out,
                                 usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
         entries.append((6, out))
+        # layout="auto" keeps only the bindings a kernel reads: the shading
+        # kernel needs the objects' raw fields, not the BVH.
+        if kind == "shade":
+            entries = [e for e in entries if e[0] not in (2, 3)]
         group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
             {"binding": b, "resource": {"buffer": buf}} for b, buf in entries])
         enc = dev.create_command_encoder()
@@ -274,7 +283,23 @@ class WgslScene:
             cp.dispatch_workgroups((n_out + _WORKGROUP - 1) // _WORKGROUP)
         cp.end()
         dev.queue.submit([enc.finish()])
-        return np.frombuffer(dev.queue.read_buffer(out), dtype=np.float32).reshape(n_out, 4).copy()
+        return out
+
+    def _run(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1):
+        out = self._encode(kind, cfg, n_out, ray_aware, inp, repeat)
+        return np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32).reshape(n_out, 4).copy()
+
+    def _camera_cfg(self, cam, target, res, t_max, eps, max_steps):
+        cam = np.asarray(cam, np.float64)
+        fwd = np.asarray(target, np.float64) - cam
+        fwd /= np.linalg.norm(fwd)
+        right = np.cross(fwd, [0, 1, 0])
+        right /= np.linalg.norm(right)
+        up = np.cross(right, fwd)
+        cfg = self._cfg()
+        cfg[0:3], cfg[4:7], cfg[8:11], cfg[12:15] = cam, right, up, fwd
+        cfg[16:21] = (res[0], res[1], t_max, eps, max_steps)
+        return cfg
 
     def _cfg(self, **kw):
         cfg = np.zeros(24, np.float32)
@@ -303,16 +328,46 @@ class WgslScene:
         camera). ``repeat`` > 1 issues the dispatch that many times in one
         submission and reads back once: for timing the shader without the
         buffer set-up and readback."""
-        cam = np.asarray(cam, np.float64)
-        fwd = np.asarray(target, np.float64) - cam
-        fwd /= np.linalg.norm(fwd)
-        right = np.cross(fwd, [0, 1, 0])
-        right /= np.linalg.norm(right)
-        up = np.cross(right, fwd)
-        cfg = self._cfg()
-        cfg[0:3], cfg[4:7], cfg[8:11], cfg[12:15] = cam, right, up, fwd
-        cfg[16:21] = (res[0], res[1], t_max, eps, max_steps)
+        cfg = self._camera_cfg(cam, target, res, t_max, eps, max_steps)
         ra = self.ray_aware if ray_aware is None else ray_aware
         r = self._run("trace", cfg, res[0] * res[1], ray_aware=ra, repeat=repeat)
         return (r[:, 0].reshape(res), r[:, 1].astype(np.int32).reshape(res),
                 r[:, 2].astype(np.int32).reshape(res))
+
+    def render(self, cam, target, materials, lights, env=None, res=(160, 100), t_max=64.0,
+               eps=1e-3, max_steps=512, ray_aware=None, repeat=1):
+        """Trace and shade: an (w, h, 3) float image in [0, 1], indexed [i, j]
+        like :meth:`trace`. Opaque surfaces only, lit as the Taichi
+        renderer's motion-preview tier lights them: per-light Lambert (or
+        Cook-Torrance for metals), unshadowed, plus the 0.15-weighted ambient
+        term, then ACES and gamma 2.2. ``materials`` is one
+        ``wgsl_scene.Material`` per object, ``lights`` a list of
+        ``wgsl_scene.Light``, ``env`` a ``wgsl_scene.Environment``. ``repeat`` > 1
+        issues both passes that many times before reading back, for timing."""
+        ws = self._ws
+        if len(materials) != len(self.layout.trees):
+            raise ValueError("one material per object")
+        env = env or ws.Environment()
+        cfg = self._camera_cfg(cam, target, res, t_max, eps, max_steps)
+        ra = self.ray_aware if ray_aware is None else ray_aware
+        n = res[0] * res[1]
+        hit = self._encode("trace", cfg, n, ray_aware=ra, repeat=repeat)
+        mat = np.zeros((2 * len(materials), 4), np.float32)
+        for k, m in enumerate(materials):
+            mat[2 * k, :3], mat[2 * k, 3] = m.color, m.metallic
+            mat[2 * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
+            mat[2 * k + 1, 3] = m.roughness
+        e = np.zeros((4 + 3 * max(len(lights), 1), 4), np.float32)
+        e[0, :3], e[0, 3] = env.bg_color, float(env.use_gradient)
+        e[1, :3], e[1, 3] = env.sky_zenith_color, float(env.skylight_enabled)
+        sky = np.asarray(env.skylight_color) * env.skylight_intensity
+        visible = np.dot(env.bg_color, env.bg_color) > 1e-8 or np.dot(env.sky_zenith_color, env.sky_zenith_color) > 1e-8
+        e[2, :3], e[2, 3] = sky, float(visible)
+        e[3, 0] = len(lights)
+        for k, light in enumerate(lights):
+            e[4 + 3 * k, :3], e[4 + 3 * k, 3] = light.pos, float(light.type)
+            e[5 + 3 * k, :3] = np.asarray(light.color) * light.intensity
+            e[6 + 3 * k, :3] = light.color
+        out = self._encode("shade", cfg, n, inp=hit, extra=[(7, mat), (8, e)], repeat=repeat)
+        img = np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32).reshape(n, 4)
+        return img[:, :3].reshape(res[0], res[1], 3).copy()

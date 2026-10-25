@@ -26,6 +26,7 @@ ti.init(arch=ti.gpu, offline_cache=False, log_level=ti.WARN)
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
 from fluidform.ir import wgsl_run
+from fluidform.ir.wgsl_scene import Environment, Light, Material
 
 V = lambda *a: ti.Vector([float(x) for x in a])
 RES = (640, 400)
@@ -101,6 +102,27 @@ def main(runs):
             print(f"  {label:15s} median {statistics.median(v):6.2f} ms  (min {min(v):.2f}, max {max(v):.2f})")
         one = timed(lambda: w.trace(cam, tgt, RES, T_MAX, max_steps=1), 9)[0]
         print(f"  overhead of one trace() call (max_steps=1): {one:.2f} ms")
+        # Shaded frame: Taichi's motion-preview tier + tonemap against trace + shade
+        # (one render() call, so it includes the buffer set-up and readback).
+        def taichi_shaded():
+            sc.render_raytrace_motion(V(*cam), V(*tgt), 1, False)
+            sc._rt_tonemap()
+            ti.sync()
+
+        L = [Light((5, 8, -6), (1, 0.95, 0.9), 2.0, 1), Light((-4, 4, -3), (0.6, 0.7, 1.0), 15.0, 0)]
+        mats = [Material() for _ in objs]
+        shaded = {"taichi": taichi_shaded,
+                  "wgsl": lambda: w.render(cam, tgt, mats, L, Environment(), RES, T_MAX, ray_aware=True,
+                                           repeat=REPEAT)}
+        sres = {k: [] for k in shaded}
+        for k, f in shaded.items():
+            f()  # compile
+        for rep in range(runs):
+            for k, f in shaded.items():
+                sres[k].append(timed(f, 5)[0] / (REPEAT if k == "wgsl" else 1))
+        print("  shaded frame (trace + shade; WGSL: REPEAT frames per submission, divided):")
+        for k, v in sres.items():
+            print(f"    {k:15s} median {statistics.median(v):6.2f} ms  (min {min(v):.2f}, max {max(v):.2f})")
         print(f"  hits: wgsl {(d0 >= 0).sum()}, ray-aware {(d1 >= 0).sum()}, "
               f"taichi {(sc.vis_id.to_numpy() >= 0).sum()};  mean steps {st0.mean():.1f} -> {st1.mean():.1f}")
 

@@ -86,6 +86,37 @@ def _twist_child_lipschitz(tree, region):
     return float(analysis.lipschitz(tree.child, (lo, hi), native=1.0))
 
 
+@dataclass
+class Material:
+    """The opaque-surface subset of ``geometry_object.Material``."""
+    color: tuple = (0.8, 0.8, 0.8)
+    metallic: float = 0.0
+    roughness: float = 0.5
+    emissivity: float = 0.0
+    radiance: tuple = (0.0, 0.0, 0.0)
+
+
+@dataclass
+class Light:
+    """``type`` 0 = point at ``pos``, 1 = directional from direction ``pos``."""
+    pos: tuple
+    color: tuple = (1.0, 1.0, 1.0)
+    intensity: float = 1.0
+    type: int = 1
+
+
+@dataclass
+class Environment:
+    """Background and ambient, as the Taichi uniforms: horizon colour, zenith
+    colour (used when ``use_gradient``), and the skylight fill."""
+    bg_color: tuple = (0.05, 0.05, 0.08)
+    sky_zenith_color: tuple = (0.0, 0.0, 0.0)
+    use_gradient: bool = True
+    skylight_enabled: bool = True
+    skylight_color: tuple = (0.55, 0.62, 0.72)
+    skylight_intensity: float = 0.40
+
+
 class SceneLayout:
     """Groups, slot ranges, parameter values, bounds and BVH for a list of
     trees. Rebuild pieces with :meth:`set_tree` after an edit."""
@@ -224,6 +255,11 @@ struct Node {{ lo: vec3<f32>, a: i32, hi: vec3<f32>, b: i32 }}
 @group(0) @binding(3) var<storage, read> UNB: array<u32>;
 @group(0) @binding(4) var<storage, read> C: array<f32>;
 {inp}@group(0) @binding(6) var<storage, read_write> OUT: array<vec4<f32>>;
+{shade_bindings}"""
+
+_SHADE_BINDINGS = """\
+@group(0) @binding(7) var<storage, read> MAT: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read> ENV: array<vec4<f32>>;
 """
 
 # C: cam(0..2) right(4..6) up(8..10) fwd(12..14) w h t_max eps max_steps (16..20)
@@ -361,18 +397,178 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 """
 
 
+_RAW = """
+fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
+    let o = OBJ[i];
+    switch o.x {{
+{raw_cases}        default: {{ return 1e30; }}
+    }}
+}}
+"""
+
+# ENV: [0] bg_color, use_gradient  [1] zenith, skylight_enabled
+#      [2] skylight colour * intensity, has_visible_environment  [3] n_lights
+#      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
+# MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness)
+_SHADE_MAIN = """
+const SH_PI: f32 = 3.14159;
+
+fn ambient_env(dir: vec3<f32>, bg: vec3<f32>, zen: vec3<f32>, grad: f32) -> vec3<f32> {{
+    var result = bg;
+    if (grad > 0.5) {{
+        let t = pow(clamp(dir.y, 0.0, 1.0), 0.6);
+        result = bg * (1.0 - t) + zen * t;
+    }}
+    return result;
+}}
+
+fn background(rd: vec3<f32>) -> vec3<f32> {{
+    let bg0 = ENV[0];
+    var bg = ambient_env(rd, bg0.xyz, ENV[1].xyz, bg0.w);
+    if (ENV[1].w > 0.5 && ENV[2].w > 0.5) {{ bg = bg + ENV[2].xyz; }}
+    if (u32(ENV[3].x) > 0u && ENV[4].w > 0.5) {{
+        let sun_dir = normalize(ENV[4].xyz);
+        let sun_dot = dot(rd, sun_dir);
+        if (sun_dot > 0.9985) {{
+            bg = ENV[6].xyz * 5.0;
+        }} else if (sun_dot > 0.98) {{
+            bg = bg + ENV[6].xyz * ((sun_dot - 0.98) / (0.9985 - 0.98)) * 0.5;
+        }}
+    }}
+    return bg;
+}}
+
+fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {{
+    return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cos_theta, 5.0);
+}}
+
+fn distribution_ggx(n: vec3<f32>, h: vec3<f32>, roughness: f32) -> f32 {{
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let n_dot_h = max(dot(n, h), 0.0);
+    let denom = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+    return a2 / (SH_PI * denom * denom);
+}}
+
+fn geometry_smith(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32) -> f32 {{
+    let r = roughness + 1.0;
+    let k = (r * r) / 8.0;
+    let n_dot_v = max(dot(n, v), 0.0);
+    let n_dot_l = max(dot(n, l), 0.0);
+    return (n_dot_l / (n_dot_l * (1.0 - k) + k)) * (n_dot_v / (n_dot_v * (1.0 - k) + k));
+}}
+
+fn aces(x: vec3<f32>) -> vec3<f32> {{
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}}
+
+fn surface_normal(o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
+    let h = 0.001;
+    let g = vec3<f32>(
+        eval_obj_raw(o, p + vec3<f32>(h, 0.0, 0.0)) - eval_obj_raw(o, p - vec3<f32>(h, 0.0, 0.0)),
+        eval_obj_raw(o, p + vec3<f32>(0.0, h, 0.0)) - eval_obj_raw(o, p - vec3<f32>(0.0, h, 0.0)),
+        eval_obj_raw(o, p + vec3<f32>(0.0, 0.0, h)) - eval_obj_raw(o, p - vec3<f32>(0.0, 0.0, h)));
+    if (dot(g, g) < 1e-20) {{ return fallback; }}
+    return normalize(g);
+}}
+
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let idx = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    if (idx >= w * h) {{ return; }}
+    let i = idx / h;
+    let j = idx % h;
+    let cam = vec3<f32>(C[0], C[1], C[2]);
+    let right = vec3<f32>(C[4], C[5], C[6]);
+    let up = vec3<f32>(C[8], C[9], C[10]);
+    let fwd = vec3<f32>(C[12], C[13], C[14]);
+    let u = (f32(i) - 0.5 * C[16]) / C[17];
+    let v = (f32(j) - 0.5 * C[17]) / C[17];
+    let rd = normalize(u * right + v * up + 1.5 * fwd);
+    let hit = IN[idx];
+    var color = vec3<f32>(0.0);
+    if (hit.y < 0.0) {{
+        color = background(rd);
+    }} else {{
+        let obj = u32(hit.y);
+        let p = cam + rd * hit.x;
+        let view_dir = -rd;
+        let n = surface_normal(obj, p, view_dir);
+        let n_dot_v = max(dot(n, view_dir), 0.0001);
+        let refl_dir = normalize(2.0 * n_dot_v * n - view_dir);
+        let m0 = MAT[2u * obj];
+        let m1 = MAT[2u * obj + 1u];
+        let albedo = m0.xyz;
+        let metallic = m0.w;
+        let roughness = m1.w;
+        let bg0 = ENV[0];
+        var ibl_diff = ambient_env(n, bg0.xyz, ENV[1].xyz, bg0.w);
+        var ibl_spec = ambient_env(refl_dir, bg0.xyz, ENV[1].xyz, bg0.w);
+        color = color + m1.xyz;
+        let sky_on = ENV[1].w > 0.5;
+        if (sky_on) {{
+            ibl_diff = ibl_diff + ENV[2].xyz;
+            ibl_spec = ibl_spec + ENV[2].xyz * 0.5;
+        }}
+        let n_lights = u32(ENV[3].x);
+        for (var l = 0u; l < n_lights; l = l + 1u) {{
+            let lp = ENV[4u + 3u * l];
+            var radiance = ENV[5u + 3u * l].xyz;
+            var l_dir = vec3<f32>(0.0, 0.0, 1.0);
+            if (lp.w > 0.5) {{
+                l_dir = normalize(lp.xyz);
+            }} else {{
+                l_dir = normalize(lp.xyz - p);
+                radiance = radiance / max(dot(lp.xyz - p, lp.xyz - p), 0.0001);
+            }}
+            let n_dot_l = max(dot(n, l_dir), 0.0);
+            if (metallic > 0.5) {{
+                let hv = normalize(view_dir + l_dir);
+                let d = distribution_ggx(n, hv, max(roughness, 0.05));
+                let g = geometry_smith(n, view_dir, l_dir, roughness);
+                let f = fresnel_schlick(max(dot(view_dir, hv), 0.0), albedo);
+                let denom = 4.0 * n_dot_v * max(n_dot_l, 0.001);
+                color = color + f * d * g * n_dot_l * radiance / denom;
+            }} else {{
+                color = color + (albedo / SH_PI) * radiance * n_dot_l;
+            }}
+        }}
+        if (sky_on) {{
+            if (metallic > 0.5) {{
+                color = color + ibl_spec * fresnel_schlick(n_dot_v, albedo) * 0.15;
+            }} else {{
+                let f_d = fresnel_schlick(n_dot_v, vec3<f32>(0.04));
+                color = color + ibl_diff * albedo * (vec3<f32>(1.0) - f_d) * 0.15;
+            }}
+        }}
+    }}
+    let mapped = pow(max(aces(color), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    OUT[idx] = vec4<f32>(mapped, 1.0);
+}}
+"""
+
+
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64) -> str:
-    """The module for ``kind`` ('eval' or 'trace'): helpers, every group's
-    functions, the field, and the kernel."""
+    """The module for ``kind`` ('eval', 'trace' or 'shade'): helpers, every
+    group's functions, the field, and the kernel."""
     parts = [wgsl_emit.PRELUDE]
-    cases = ""
+    cases = raw_cases = ""
     for g in layout.groups:
         parts.append(wgsl_emit.emit_nodes(g.tree, g.prefix))
         parts.append(_group_fn(g))
         cases += f"        case {g.index}u: {{ return {g.prefix}_field(p, o.y); }}\n"
-    inp = "@group(0) @binding(5) var<storage, read> IN: array<vec4<f32>>;\n" if kind == "eval" else ""
-    head = _BINDINGS.format(inp=inp)
+        raw_cases += f"        case {g.index}u: {{ return {g.prefix}_sdf(p, o.y); }}\n"
+    has_in = kind in ("eval", "shade")
+    inp = "@group(0) @binding(5) var<storage, read> IN: array<vec4<f32>>;\n" if has_in else ""
+    head = _BINDINGS.format(inp=inp, shade_bindings=_SHADE_BINDINGS if kind == "shade" else "")
     flag = f"const RAY_AWARE: bool = {'true' if (ray_aware and kind == 'trace') else 'false'};\n"
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
-    main = (_EVAL_MAIN if kind == "eval" else _TRACE_MAIN).format(wg=workgroup)
+    if kind == "shade":
+        # The shading kernel only needs the raw per-object fields, not the BVH.
+        field = _RAW.format(raw_cases=raw_cases)
+        main = _SHADE_MAIN.format(wg=workgroup)
+    else:
+        main = (_EVAL_MAIN if kind == "eval" else _TRACE_MAIN).format(wg=workgroup)
     return head + flag + "\n".join(parts) + field + main
