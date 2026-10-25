@@ -17,6 +17,12 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
   M5  against the Taichi renderer: a mixed scene (a twisted column, an
       off-origin sheared block, a sphere, a floor) hits the same pixels with
       the same object ids as `render_visibility`
+  M6  shading (no Taichi): a diffuse sphere's centre pixel and the
+      background equal the shading formulas evaluated in NumPy; emission adds;
+      a metal reflects; a point light falls off with distance squared
+  M7  shading against Taichi: the same scene, lights, materials and
+      environment through `render_raytrace_motion` + `_rt_tonemap`: images
+      agree to within float error except a few silhouette pixels
 
 M2-M5 need the optional `wgpu` package (M5 also Taichi); otherwise skipped.
 
@@ -32,6 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fluidform import ir
 from fluidform.ir import numpy_eval, wgsl_scene
+from fluidform.ir.wgsl_scene import Environment, Light, Material
 
 RNG = np.random.default_rng(31)
 _results = []
@@ -150,6 +157,122 @@ def test_field(wgsl_run):
     check("... and equals it outside the guard margin zones",
           float(np.abs(diff[~in_zone]).max()) < 1e-5,
           f"{int((np.abs(diff) > 1e-5).sum())} of {len(pts)} points differ, all in a zone")
+
+
+def _aces_gamma(c):
+    c = np.asarray(c, np.float64)
+    x = np.clip((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14), 0, 1)
+    return x ** (1 / 2.2)
+
+
+def _ambient(dirv, env):
+    t = np.clip(dirv[1], 0, 1) ** 0.6
+    return np.asarray(env.bg_color) * (1 - t) + np.asarray(env.sky_zenith_color) * t if env.use_gradient \
+        else np.asarray(env.bg_color)
+
+
+def test_shading(wgsl_run):
+    print("M6 shading")
+    cam, tgt, res = np.array([0.0, 0.0, -5.0]), np.zeros(3), (41, 41)
+    ci, cj = res[0] // 2, res[1] // 2
+    env = Environment(bg_color=(0.2, 0.3, 0.4), sky_zenith_color=(0.5, 0.4, 0.3), use_gradient=True,
+                      skylight_enabled=True, skylight_color=(0.6, 0.6, 0.6), skylight_intensity=0.5)
+    sky = np.asarray(env.skylight_color) * env.skylight_intensity
+    sphere = ir.Sphere(1.0)
+    alb = np.array([0.7, 0.4, 0.2])
+    sun = Light(pos=(0, 0, -1), color=(1.0, 0.9, 0.8), intensity=2.0, type=1)
+    w = wgsl_run.WgslScene([sphere])
+    img = w.render(cam, tgt, [Material(color=tuple(alb), metallic=0, roughness=0.5)], [sun], env, res)
+    # centre pixel: ray along +z hits (0,0,-1), n = (0,0,-1), light along n
+    n = np.array([0, 0, -1.0])
+    f_d = 0.04 + 0.96 * (1 - 1.0) ** 5
+    want = alb / 3.14159 * np.asarray(sun.color) * sun.intensity * 1.0 \
+        + (_ambient(n, env) + sky) * alb * (1 - f_d) * 0.15
+    check("diffuse sphere, centre pixel = Lambert + 0.15 ambient (NumPy)",
+          float(np.abs(img[ci, cj] - _aces_gamma(want)).max()) < 2e-3,
+          f"{np.round(img[ci, cj], 4)} vs {np.round(_aces_gamma(want), 4)}")
+    # a corner ray misses: background (gradient + skylight, no sun disk off-axis)
+    rd = np.array([(0 - 0.5 * res[0]) / res[1], (0 - 0.5 * res[1]) / res[1], 1.5])
+    rd = rd / np.linalg.norm(rd)
+    right = np.cross([0, 0, 1.0], [0, 1, 0])
+    rd = np.array([-rd[0] * 1.0, rd[1], rd[2]])  # right = -x for a +z camera
+    want_bg = _ambient(rd, env) + sky
+    sun_dot = float(rd @ (np.array(sun.pos) / np.linalg.norm(sun.pos)))
+    check("a miss is the background: gradient plus skylight",
+          sun_dot < 0.98 and float(np.abs(img[0, 0] - _aces_gamma(want_bg)).max()) < 2e-3,
+          f"{np.round(img[0, 0], 4)} vs {np.round(_aces_gamma(want_bg), 4)}")
+    emit = w.render(cam, tgt, [Material(color=tuple(alb), emissivity=0.5, radiance=(1.0, 0.0, 0.0))],
+                    [sun], env, res)
+    want_e = want + np.array([5.0, 0.0, 0.0])
+    check("emission adds radiance * emissivity * 10",
+          float(np.abs(emit[ci, cj] - _aces_gamma(want_e)).max()) < 2e-3)
+    # point light: radiance / dist^2 -> doubling the distance quarters the direct term
+    def direct(dist):
+        pl = Light(pos=(0, 0, -1 - dist), color=(1, 1, 1), intensity=4.0, type=0)
+        no_amb = Environment(bg_color=(0, 0, 0), sky_zenith_color=(0, 0, 0), skylight_enabled=False)
+        im = w.render(cam, tgt, [Material(color=(1, 1, 1))], [pl], no_amb, res)
+        return im[ci, cj]
+    # invert the tone map to get linear light back, then compare
+    def lin(v):
+        y = np.asarray(v, np.float64) ** 2.2
+        # ACES inverse by bisection per channel
+        lo, hi = np.zeros(3), np.full(3, 50.0)
+        for _ in range(60):
+            mid = (lo + hi) / 2
+            f = (mid * (2.51 * mid + 0.03)) / (mid * (2.43 * mid + 0.59) + 0.14)
+            lo, hi = np.where(f < y, mid, lo), np.where(f < y, hi, mid)
+        return lo
+    a, b = lin(direct(1.0)), lin(direct(2.0))
+    # the light is `dist` from the sphere's pole: 1 -> 2 should quarter it
+    check("a point light falls off with distance squared (distance 1 vs 2: ratio 4)",
+          abs(a[0] / b[0] - 4.0) < 0.1, f"ratio {a[0] / b[0]:.3f}")
+    metal = w.render(cam, tgt, [Material(color=(0.9, 0.9, 0.9), metallic=1.0, roughness=0.3)], [sun], env, res)
+    check("a metal is lit by the GGX term (not Lambert)",
+          float(np.abs(metal[ci, cj] - img[ci, cj]).max()) > 0.02)
+
+
+def test_shading_taichi(wgsl_run):
+    print("M7 shading against Taichi")
+    try:
+        import taichi as ti
+        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+        from fluidform.primitives import Box, Sphere
+        from fluidform.scene_renderer import Scene
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    objs = [Box(center=V(-3, 0, 0), bounds=V(0.6, 2.0, 0.6)).apply_twist(0.3, axis=1),
+            Box(center=V(0, 0, 0), bounds=V(1.0, 1.0, 1.0)).apply_shear(k_xy=0.4),
+            Sphere(center=V(3, 0, 0), radius=1.0), Box(center=V(0, -2.5, 0), bounds=V(6, 0.2, 3))]
+    for o, c, (m, r) in zip(objs, [(0.8, 0.3, 0.2), (0.2, 0.6, 0.9), (0.9, 0.8, 0.3), (0.5, 0.5, 0.5)],
+                            [(0, 0.5), (0, 0.4), (1, 0.3), (0, 0.9)]):
+        o.material.color, o.material.metallic, o.material.roughness = V(*c), m, r
+    res, cam, tgt = (160, 100), np.array([0, 2, -10.0]), np.zeros(3)
+    lights = [{'pos': V(5, 8, -6), 'color': V(1, 0.95, 0.9), 'intensity': 2.0, 'type': 'directional'},
+              {'pos': V(-4, 4, -3), 'color': V(0.6, 0.7, 1.0), 'intensity': 15.0, 'type': 'point'}]
+    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False, lights=lights)
+    sc._build_bvh()
+    sc.sync_uniforms()
+    u = sc.uniforms[None]
+    sc.render_raytrace_motion(V(*cam), V(*tgt), 1, False)
+    sc._rt_tonemap()
+    ti.sync()
+    ref = sc.pixels_accum.to_numpy()
+    L = [Light(tuple(sc.lights[i].pos.to_numpy()), tuple(sc.lights[i].color.to_numpy()),
+               float(sc.lights[i].intensity), int(sc.lights[i].type)) for i in range(sc.num_lights)]
+    env = Environment(tuple(u.bg_color), tuple(u.sky_zenith_color), bool(u.use_gradient),
+                      bool(u.skylight_enabled), tuple(u.skylight_color), float(u.skylight_intensity))
+    mats = [Material(tuple(o.material.color.to_numpy()), float(o.material.metallic),
+                     float(o.material.roughness), float(o.material.emissivity),
+                     tuple(o.material.radiance.to_numpy())) for o in objs]
+    img = wgsl_run.WgslScene([o.to_ir() for o in objs]).render(cam, tgt, mats, L, env, res)
+    err = np.abs(img - ref).max(axis=2)
+    check("mean absolute error vs render_raytrace_motion < 5e-4", float(err.mean()) < 5e-4,
+          f"{err.mean():.1e}")
+    check("... p99 < 2e-3", float(np.percentile(err, 99)) < 2e-3, f"{np.percentile(err, 99):.1e}")
+    check("... and under 0.2% of pixels differ by more than 0.02 (silhouettes)",
+          float((err > 0.02).mean()) < 0.002, f"{int((err > 0.02).sum())} of {err.size}")
 
 
 def _first_hits(trees, cam, rd, t_max=16.0, step=0.004):
@@ -286,6 +409,8 @@ if __name__ == "__main__":
         test_trace(wgsl_run)
         test_sharing(wgsl_run)
         test_taichi(wgsl_run)
+        test_shading(wgsl_run)
+        test_shading_taichi(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
