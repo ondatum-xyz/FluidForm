@@ -112,11 +112,11 @@ def test_sharing(wgsl_run):
     t2 = ir.Box((0.4, 0.9, 0.3)).twist(1.1, axis=0)
     p1 = wgsl_run.compile(t1)
     p1.evaluate(pts)
-    n_pipes = len(p1._pipelines)
+    pipe = p1._pipeline_
     p2 = wgsl_run.compile(t2)
     check("same structure: the same program", p2 is p1)
     got = p2.evaluate(pts)
-    check("... pipelines are not rebuilt", len(p2._pipelines) == n_pipes)
+    check("... pipelines are not rebuilt", p2._pipeline_ is pipe and pipe is not None)
     check("... and the new values apply",
           np.abs(got - numpy_eval.evaluate(t2, pts)).max() < 2e-4
           and np.abs(got - numpy_eval.evaluate(t1, pts)).max() > 1e-2)
@@ -152,10 +152,10 @@ def test_trace(wgsl_run):
     ribbons = [ribbon(y) for y in (-0.9, -0.3, 0.3, 0.9)]
     truth = _first_hits(ribbons, cam, _rays(res, cam, tgt)).reshape(res)
     hit = np.isfinite(truth)
-    # One tree: the four ribbons as a union, so the program traces them whole.
+    # One tree: the four ribbons as a union, so a one-object scene traces them whole.
     scene = ribbons[0].union(ribbons[1]).union(ribbons[2]).union(ribbons[3])
     prog = wgsl_run.compile(scene)
-    depth = prog.trace(cam, tgt, res)
+    depth = wgsl_run.WgslScene([scene]).trace(cam, tgt, res)[0]
     got = depth >= 0
     tunnelled = int((hit & got & (depth > truth + 0.05)).sum())
     missed = int((hit & ~got).sum())

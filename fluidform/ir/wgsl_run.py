@@ -3,9 +3,9 @@
 Optional: needs the ``wgpu`` package (``pip install wgpu``); nothing else in
 FluidForm imports this module. It exists to prove the IR has a second
 backend that does not go through Taichi: :meth:`WgslProgram.evaluate` is
-checked against ``numpy_eval``, and :meth:`WgslProgram.trace` is a sphere
-tracer for one tree with the same step guard the Taichi renderer applies to
-a twisted or sheared field (``analysis.guard_values``).
+checked against ``numpy_eval``, and :class:`WgslScene` traces and shades
+trees (one tree is ``WgslScene([tree])``) with the same step guard the Taichi
+renderer applies to a twisted or sheared field (``analysis.guard_values``).
 
 Like ``taichi_lower``, programs are cached by ``structural_key``: changing a
 value rewrites the parameter buffer and reuses the pipelines.
@@ -14,11 +14,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from . import analysis, wgsl_emit
+from . import wgsl_emit
 from . import nodes as n
 
 _WORKGROUP = 64
-_GUARD_SLOTS = 8  # lo(3), hi(3), margin, inv_l: after the tree's PARAMs
 
 _device = None
 _cache: dict[tuple, "WgslProgram"] = {}
@@ -56,57 +55,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 }}
 """
 
-# C: cam(0..2) right(4..6) up(8..10) fwd(12..14) w h t_max eps max_steps (16..20)
-_TRACE_MAIN = """
-@group(0) @binding(0) var<storage, read> P: array<f32>;
-@group(0) @binding(1) var<storage, read> C: array<f32>;
-@group(0) @binding(2) var<storage, read_write> out: array<f32>;
-
-{sdf}
-fn field(p: vec3<f32>) -> f32 {{
-    let d = ir_sdf(p, 0u);
-{guard}}}
-
-@compute @workgroup_size({wg})
-fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
-    let idx = gid.x;
-    let w = u32(C[16]);
-    let h = u32(C[17]);
-    if (idx >= w * h) {{ return; }}
-    let i = idx / h;
-    let j = idx % h;
-    let cam = vec3<f32>(C[0], C[1], C[2]);
-    let right = vec3<f32>(C[4], C[5], C[6]);
-    let up = vec3<f32>(C[8], C[9], C[10]);
-    let fwd = vec3<f32>(C[12], C[13], C[14]);
-    let u = (f32(i) - 0.5 * C[16]) / C[17];
-    let v = (f32(j) - 0.5 * C[17]) / C[17];
-    let rd = normalize(u * right + v * up + 1.5 * fwd);
-    let t_max = C[18];
-    let eps = C[19];
-    var t = 0.0;
-    var hit = -1.0;
-    for (var s = 0u; s < u32(C[20]); s = s + 1u) {{
-        let d = field(cam + t * rd);
-        if (d < eps) {{ hit = t; break; }}
-        t = t + max(d, eps);
-        if (t > t_max) {{ break; }}
-    }}
-    out[idx] = hit;
-}}
-"""
-
-_GUARD = """\
-    let lo = vec3<f32>(P[{g}u], P[{g1}u], P[{g2}u]);
-    let hi = vec3<f32>(P[{g3}u], P[{g4}u], P[{g5}u]);
-    let outside = length(max(max(lo - p, p - hi), vec3<f32>(0.0)));
-    if (outside > P[{g6}u]) {{ return outside; }}
-    return d * P[{g7}u];
-"""
-
-
 class WgslProgram:
-    """A tree structure compiled to WGSL pipelines; see :func:`compile`."""
+    """A tree structure compiled to a WGSL evaluation kernel (unguarded
+    distances); see :func:`compile`. Tracing is :class:`WgslScene`."""
 
     def __init__(self, node: n.Node):
         if not wgsl_emit.supported(node):
@@ -116,44 +67,32 @@ class WgslProgram:
         self.device = _get_device()
         self.key = n.structural_key(node)
         self.n_params = len(n.param_values(node))
-        self.guarded = any(isinstance(nd, (n.Twist, n.Shear)) for nd in n.walk(node))
         self.sdf_source = wgsl_emit.emit_sdf(node)
         self.eval_source = _EVAL_MAIN.format(sdf=self.sdf_source, wg=_WORKGROUP)
-        g = self.n_params
-        guard = (_GUARD.format(g=g, g1=g + 1, g2=g + 2, g3=g + 3, g4=g + 4, g5=g + 5,
-                               g6=g + 6, g7=g + 7)
-                 if self.guarded else "    return d;\n")
-        self.trace_source = _TRACE_MAIN.format(sdf=self.sdf_source, guard=guard, wg=_WORKGROUP)
-        self._pipelines: dict[str, object] = {}
+        self._pipeline_ = None
         self.params = None
         self.set_params(node)
 
     # --- parameters -------------------------------------------------------
     def set_params(self, node: n.Node) -> None:
-        """Load ``node``'s PARAMs (and, for a warped tree, its step guard)."""
+        """Load ``node``'s PARAMs."""
         if n.structural_key(node) != self.key:
             raise ValueError("node has a different structure; use compile()")
-        values = list(n.param_values(node))
-        if self.guarded:
-            g = analysis.guard_values(node)
-            lo, hi, margin, inv_l = g if g else ((0.0,) * 3, (0.0,) * 3, 1e30, 1.0)
-            values += [*lo, *hi, margin, inv_l]
-        data = np.asarray(values, dtype=np.float32)
+        data = np.asarray(list(n.param_values(node)), dtype=np.float32)
         usage = self._wgpu.BufferUsage.STORAGE
         self.params = self.device.create_buffer_with_data(data=data, usage=usage)
 
     # --- kernels ----------------------------------------------------------
-    def _pipeline(self, which: str):
-        if which not in self._pipelines:
-            src = self.eval_source if which == "eval" else self.trace_source
-            module = self.device.create_shader_module(code=src)
-            self._pipelines[which] = self.device.create_compute_pipeline(
+    def _pipeline(self):
+        if self._pipeline_ is None:
+            module = self.device.create_shader_module(code=self.eval_source)
+            self._pipeline_ = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
-        return self._pipelines[which]
+        return self._pipeline_
 
-    def _run(self, which: str, inp: np.ndarray, n_out: int) -> np.ndarray:
+    def _run(self, inp: np.ndarray, n_out: int) -> np.ndarray:
         dev, wgpu = self.device, self._wgpu
-        pipe = self._pipeline(which)
+        pipe = self._pipeline()
         buf_in = dev.create_buffer_with_data(data=inp, usage=wgpu.BufferUsage.STORAGE)
         buf_out = dev.create_buffer(size=4 * n_out,
                                     usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
@@ -176,23 +115,7 @@ class WgslProgram:
         pts = np.asarray(points, dtype=np.float32)
         padded = np.zeros((len(pts), 4), np.float32)
         padded[:, :3] = pts
-        return self._run("eval", padded, len(pts))
-
-    def trace(self, cam, target, res=(80, 50), t_max=16.0, eps=1e-3, max_steps=512) -> np.ndarray:
-        """Sphere-trace primary rays (``Tests/test_sdf_ir_render._rays``'s
-        camera: 1.5 focal length, y up). Returns hit distance per pixel, -1 on
-        a miss, shape ``res`` indexed [i, j]. A warped tree is marched through
-        the Taichi renderer's constant step guard."""
-        cam = np.asarray(cam, np.float64)
-        fwd = np.asarray(target, np.float64) - cam
-        fwd /= np.linalg.norm(fwd)
-        right = np.cross(fwd, [0, 1, 0])
-        right /= np.linalg.norm(right)
-        up = np.cross(right, fwd)
-        cfg = np.zeros(32, np.float32)
-        cfg[0:3], cfg[4:7], cfg[8:11], cfg[12:15] = cam, right, up, fwd
-        cfg[16:21] = (res[0], res[1], t_max, eps, max_steps)
-        return self._run("trace", cfg, res[0] * res[1]).reshape(res)
+        return self._run(padded, len(pts))
 
 
 def compile(node: n.Node) -> WgslProgram:
@@ -328,7 +251,7 @@ class WgslScene:
 
     def trace(self, cam, target, res=(80, 50), t_max=16.0, eps=1e-3, max_steps=512,
               ray_aware=None, repeat=1, leaf_lists=None):
-        """Sphere-trace primary rays (same camera as :meth:`WgslProgram.trace`).
+        """Sphere-trace primary rays (camera: 1.5 focal length, y up, as ``Tests/test_sdf_ir_render._rays``).
         Returns ``(depth, ids, steps)``, each of shape ``res`` indexed [i, j]:
         hit distance (-1 on a miss), hit object (-1 on a miss) and march steps.
 
