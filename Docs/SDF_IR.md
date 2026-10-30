@@ -456,8 +456,8 @@ for IR-built objects, and `wgsl_run.WgslScene` runs it:
   the result is the same either way. Lists are rebuilt for every trace, so a
   new camera or an edit needs nothing else.
 
-`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~40 s), 50
-checks (shading is under "Shading" below; leaf lists: the same hits, ids and
+`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~40 s), 59
+checks (shading and shadows are under "Shading" below; leaf lists: the same hits, ids and
 steps as the ray-aware walk for eight ribbons, a second camera and after an
 edit, with both fall-backs shown to run and to agree with the walk, and a
 scene holding an unbounded object): layout and BVH invariants; the BVH field against a linear scan and
@@ -535,10 +535,43 @@ kernel also builds its own tile lists each frame and carries the full
 Taichi renderer fast carries over, and that the shade pass is a small
 fraction of the frame (about 0.1–0.2 ms on the 64 objects).
 
+### Shadow rays
+
+`render(..., shadows=True)` casts one hard shadow ray from each hit to each
+light (the sun's ray runs to `t_max`, a point light's to the light). The ray
+starts 0.01 along the normal and sphere-traces the guarded scene field for at
+most `SHADOW_STEPS` = 48 steps with a 0.004 minimum step, binary like
+`calc_hard_shadow_q0` (which takes 12 steps with a 0.05 minimum, so it can
+step over thin occluders; this one keeps more steps instead). Per-ray leaf
+lists carry over: the segment's BVH leaves are collected once (cap
+`SHADOW_CAP` = 8, entry and exit distances) and marched without further BVH
+walks; a ray crossing more leaves walks the BVH, as the primary rays do.
+Metal allows 8 storage buffers per stage and the shadowing shade kernel also
+needs the BVH, so the materials and the environment now share one buffer
+(the environment rows start at `C[27]`).
+
+Test M8: the floor shadow of a sphere, for a sun and for a point light,
+against the analytic ray-sphere test (0 of ~9000 floor pixels differ); three
+twisted ribbons over a floor against a brute-force march of the exact field
+(0 of 1642 firm points differ); a ray crossing 12 leaves, past the cap (1
+pixel differs, 8 in shadow); and pixels outside the shadow equal the
+unshadowed render.
+
+Cost, 640×400, interleaved, median ms, **machine busy (a browser tab at
+100%+ CPU and load 4), so only the ratios carry**. WGSL rows divide 20 frames
+per submission:
+
+| scene | WGSL shaded | + shadows (2 lights) | ratio |
+|---|---:|---:|---:|
+| 8 ribbons | 24.1 | 41.2 | 1.7 |
+| 64 mixed objects | 14.8 | 20.1 | 1.4 |
+
+Without the leaf lists the first version of the shadow ray (a BVH walk at
+every step) was 3.0 and 2.4 times the shaded frame.
+
 **What this leaves out:** the SDF cache and grid objects, relaxed tracing,
-fluids and meshes (anything with a `Native` part is rejected), per-ray lists
-for secondary rays (there are none yet), shadows (the Taichi preview tier has none either),
-`show_refs` and slicing, glass, and a Slang emitter. `WgslProgram.trace`
+fluids and meshes (anything with a `Native` part is rejected), soft shadows and
+secondary bounces (shadow rays are the only secondary rays), `show_refs` and slicing, glass, and a Slang emitter. `WgslProgram.trace`
 (one tree) predates the scene and duplicates its shader; it could become
 `WgslScene([tree])`.
 
@@ -567,8 +600,8 @@ for secondary rays (there are none yet), shadows (the Taichi preview tier has no
 
 ## Next phases
 
-4. Finish the WGSL backend: shadows and glass for the quality tier (where
-   per-ray lists for secondary rays would pay off), relaxed tracing, more IR
+4. Finish the WGSL backend: glass for the quality tier (shadows are done),
+   relaxed tracing, more IR
    nodes so fewer objects are `Native` (item 5), a Slang emitter, and
    replacing `WgslProgram.trace` by a one-object scene.
 5. More nodes (the remaining primitives and lattices, bend with a proper

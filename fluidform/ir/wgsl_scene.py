@@ -263,9 +263,12 @@ _OUT_BINDING = "@group(0) @binding(6) var<storage, read_write> OUT: array<vec4<f
 _TILES_READ = "@group(0) @binding(9) var<storage, read> TILES: array<i32>;\n"
 _TILES_WRITE = "@group(0) @binding(9) var<storage, read_write> TILES: array<i32>;\n"
 
+# One buffer for the materials and the environment (Metal allows 8 storage
+# buffers per stage and the shadowing shade kernel also needs the BVH): the
+# environment rows follow the 2 * n_objects material rows, at C[27].
 _SHADE_BINDINGS = """\
 @group(0) @binding(7) var<storage, read> MAT: array<vec4<f32>>;
-@group(0) @binding(8) var<storage, read> ENV: array<vec4<f32>>;
+fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
 """
 
 # C: cam(0..2) right(4..6) up(8..10) fwd(12..14) w h t_max eps max_steps (16..20)
@@ -504,6 +507,84 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 }}
 """
 
+SHADOW_STEPS = 48
+SHADOW_CAP = 8      # leaves kept per shadow ray; more means the ray walks the BVH
+SHADOW_BIAS = 0.01   # origin offset along the normal, scene units
+SHADOW_MIN_STEP = 0.004
+
+# Hard shadow ray: sphere-trace the guarded scene field toward the light,
+# with a per-ray leaf list (as the trace's), bounded by the light's distance (or the scene's t_max for a sun). Like the
+# Taichi ``calc_hard_shadow_q0`` it is binary; unlike it, it keeps a small
+# minimum step and more steps so thin occluders are not stepped over.
+_SHADOW_FN = """
+// The BVH leaves the segment [0, reach] crosses, nearest-agnostic, as
+// (object, entry, exit); more than {cap} returns -1 and the caller walks the BVH.
+fn shadow_leaves(ro: vec3<f32>, inv: vec3<f32>, reach: f32, rl: ptr<function, array<vec4<f32>, {cap}>>) -> i32 {{
+    var cnt = 0;
+    if (C[22] < 0.5) {{ return 0; }}
+    var stack: array<i32, {stack}>;
+    var sp = 1;
+    stack[0] = 0;
+    loop {{
+        if (sp == 0) {{ break; }}
+        sp = sp - 1;
+        let nd = NODES[stack[sp]];
+        let sl = slab(nd.lo, nd.hi, ro, inv);
+        if (sl.y < 0.0 || sl.x > sl.y || sl.x > reach) {{ continue; }}
+        if (nd.a < 0) {{
+            if (cnt >= {cap}) {{ return -1; }}
+            (*rl)[cnt] = vec4<f32>(f32(nd.b), sl.x, sl.y, 0.0);
+            cnt = cnt + 1;
+        }} else {{
+            stack[sp] = nd.a; sp = sp + 1;
+            stack[sp] = nd.b; sp = sp + 1;
+        }}
+    }}
+    return cnt;
+}}
+
+fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 {{
+    var s = rd;
+    if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
+    if (abs(s.y) < 1e-20) {{ s.y = 1e-20; }}
+    if (abs(s.z) < 1e-20) {{ s.z = 1e-20; }}
+    let inv = vec3<f32>(1.0) / s;
+    var rl: array<vec4<f32>, {cap}>;
+    let rcnt = shadow_leaves(ro, inv, reach, &rl);
+    let n_unb = u32(C[21]);
+    var t = 0.0;
+    for (var k = 0; k < {steps}; k = k + 1) {{
+        if (t >= reach) {{ break; }}
+        let p = ro + rd * t;
+        var r = vec2<f32>(1e30, -1.0);
+        if (rcnt >= 0) {{
+            for (var q = 0u; q < n_unb; q = q + 1u) {{
+                let o = UNB[q];
+                let d = eval_obj(o, p);
+                if (d < r.x) {{ r = vec2<f32>(d, f32(o)); }}
+            }}
+            for (var q = 0; q < rcnt; q = q + 1) {{
+                let e = rl[q];
+                if (e.z < t) {{ continue; }}
+                let bd = max(e.y - t, 0.0);
+                if (bd >= r.x) {{ continue; }}
+                if (bd > 0.001) {{
+                    r = vec2<f32>(bd, -1.0);
+                }} else {{
+                    let d = eval_obj(u32(e.x), p);
+                    if (d < r.x) {{ r = vec2<f32>(d, e.x); }}
+                }}
+            }}
+        }} else {{
+            r = scene_field(p, ro, inv, t, 0.001);
+        }}
+        if (r.x < 0.001 && r.y >= 0.0) {{ return 0.0; }}
+        t = t + max(r.x, {min_step});
+    }}
+    return 1.0;
+}}
+"""
+
 _RAW = """
 fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
     let o = OBJ[i];
@@ -530,16 +611,16 @@ fn ambient_env(dir: vec3<f32>, bg: vec3<f32>, zen: vec3<f32>, grad: f32) -> vec3
 }}
 
 fn background(rd: vec3<f32>) -> vec3<f32> {{
-    let bg0 = ENV[0];
-    var bg = ambient_env(rd, bg0.xyz, ENV[1].xyz, bg0.w);
-    if (ENV[1].w > 0.5 && ENV[2].w > 0.5) {{ bg = bg + ENV[2].xyz; }}
-    if (u32(ENV[3].x) > 0u && ENV[4].w > 0.5) {{
-        let sun_dir = normalize(ENV[4].xyz);
+    let bg0 = env(0);
+    var bg = ambient_env(rd, bg0.xyz, env(1).xyz, bg0.w);
+    if (env(1).w > 0.5 && env(2).w > 0.5) {{ bg = bg + env(2).xyz; }}
+    if (u32(env(3).x) > 0u && env(4).w > 0.5) {{
+        let sun_dir = normalize(env(4).xyz);
         let sun_dot = dot(rd, sun_dir);
         if (sun_dot > 0.9985) {{
-            bg = ENV[6].xyz * 5.0;
+            bg = env(6).xyz * 5.0;
         }} else if (sun_dot > 0.98) {{
-            bg = bg + ENV[6].xyz * ((sun_dot - 0.98) / (0.9985 - 0.98)) * 0.5;
+            bg = bg + env(6).xyz * ((sun_dot - 0.98) / (0.9985 - 0.98)) * 0.5;
         }}
     }}
     return bg;
@@ -579,6 +660,7 @@ fn surface_normal(o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
     return normalize(g);
 }}
 
+{shadow_fn}
 @compute @workgroup_size({wg})
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let idx = gid.x;
@@ -610,19 +692,19 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         let albedo = m0.xyz;
         let metallic = m0.w;
         let roughness = m1.w;
-        let bg0 = ENV[0];
-        var ibl_diff = ambient_env(n, bg0.xyz, ENV[1].xyz, bg0.w);
-        var ibl_spec = ambient_env(refl_dir, bg0.xyz, ENV[1].xyz, bg0.w);
+        let bg0 = env(0);
+        var ibl_diff = ambient_env(n, bg0.xyz, env(1).xyz, bg0.w);
+        var ibl_spec = ambient_env(refl_dir, bg0.xyz, env(1).xyz, bg0.w);
         color = color + m1.xyz;
-        let sky_on = ENV[1].w > 0.5;
+        let sky_on = env(1).w > 0.5;
         if (sky_on) {{
-            ibl_diff = ibl_diff + ENV[2].xyz;
-            ibl_spec = ibl_spec + ENV[2].xyz * 0.5;
+            ibl_diff = ibl_diff + env(2).xyz;
+            ibl_spec = ibl_spec + env(2).xyz * 0.5;
         }}
-        let n_lights = u32(ENV[3].x);
+        let n_lights = u32(env(3).x);
         for (var l = 0u; l < n_lights; l = l + 1u) {{
-            let lp = ENV[4u + 3u * l];
-            var radiance = ENV[5u + 3u * l].xyz;
+            let lp = env(4u + 3u * l);
+            var radiance = env(5u + 3u * l).xyz;
             var l_dir = vec3<f32>(0.0, 0.0, 1.0);
             if (lp.w > 0.5) {{
                 l_dir = normalize(lp.xyz);
@@ -631,6 +713,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
                 radiance = radiance / max(dot(lp.xyz - p, lp.xyz - p), 0.0001);
             }}
             let n_dot_l = max(dot(n, l_dir), 0.0);
+            if (SHADOWS && n_dot_l > 0.0) {{
+                var reach = C[18];
+                if (lp.w < 0.5) {{ reach = length(lp.xyz - p); }}
+                radiance = radiance * shadow(p + n * SHADOW_BIAS, l_dir, reach);
+            }}
             if (metallic > 0.5) {{
                 let hv = normalize(view_dir + l_dir);
                 let d = distribution_ggx(n, hv, max(roughness, 0.05));
@@ -658,7 +745,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 
 
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
-               lists: bool = False) -> str:
+               lists: bool = False, shadows: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
     every group's functions, the field, and the kernel."""
@@ -676,13 +763,21 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     tiles = _TILES_WRITE if kind == "tiles" else (_TILES_READ if kind == "trace" else "")
     head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
                             shade_bindings=_SHADE_BINDINGS if kind == "shade" else "")
-    flag = (f"const RAY_AWARE: bool = {'true' if ((ray_aware or lists) and kind == 'trace') else 'false'};\n"
+    shadowing = shadows and kind == "shade"
+    flag = (f"const RAY_AWARE: bool = {'true' if ((ray_aware or lists) and kind == 'trace') or shadowing else 'false'};\n"
+            f"const SHADOWS: bool = {'true' if shadowing else 'false'};\n"
+            f"const SHADOW_BIAS: f32 = {SHADOW_BIAS};\n"
             f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
     if kind == "shade":
         # The shading kernel only needs the raw per-object fields, not the BVH.
         field = _RAW.format(raw_cases=raw_cases)
-        main = _SHADE_MAIN.format(wg=workgroup)
+        shadow_fn = "fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
+        if shadowing:
+            field = _FIELD.format(cases=cases, stack=BVH_STACK) + field
+            shadow_fn = _SHADOW_FN.format(steps=SHADOW_STEPS, min_step=SHADOW_MIN_STEP,
+                                          cap=SHADOW_CAP, stack=BVH_STACK)
+        main = _SHADE_MAIN.format(wg=workgroup, shadow_fn=shadow_fn)
     elif kind == "tiles":
         field = ""
         main = _TILES_MAIN.format(wg=workgroup, ts=TILE_SIZE, cap=TILE_CAP)

@@ -245,22 +245,22 @@ class WgslScene:
         self.layout.set_tree(i, tree)
         self._upload()
 
-    def _pipeline(self, kind: str, ray_aware: bool, lists: bool = False):
-        key = (kind, ray_aware, lists)
+    def _pipeline(self, kind: str, ray_aware: bool, lists: bool = False, shadows: bool = False):
+        key = (kind, ray_aware, lists, shadows)
         if key not in self._pipelines:
-            src = self._ws.emit_scene(self.layout, kind, ray_aware, lists=lists)
+            src = self._ws.emit_scene(self.layout, kind, ray_aware, lists=lists, shadows=shadows)
             module = self.device.create_shader_module(code=src)
             self._pipelines[key] = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
         return self._pipelines[key]
 
     def _encode(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1, extra=(),
-                out_size=16, lists=False, out=None, tiles_buf=None):
+                out_size=16, lists=False, out=None, tiles_buf=None, shadows=False):
         """Dispatch ``kind`` and return its output buffer (not read back).
         ``inp`` is a numpy array or a GPU buffer; ``extra`` is more
         (binding, numpy array) pairs; ``out_size`` the bytes per output item."""
         dev, wgpu = self.device, self._wgpu
-        pipe = self._pipeline(kind, ray_aware, lists)
+        pipe = self._pipeline(kind, ray_aware, lists, shadows)
         cfg = np.asarray(cfg, np.float32)
         entries = [(0, self.b_params), (1, self.b_obj), (2, self.b_nodes), (3, self.b_unb),
                    (4, self._storage(cfg))]
@@ -277,7 +277,7 @@ class WgslScene:
             entries = [e for e in entries if e[0] in (2, 4)] + [(9, out)]
         else:
             entries.append((6, out))
-            if kind == "shade":
+            if kind == "shade" and not shadows:
                 entries = [e for e in entries if e[0] not in (2, 3)]
             if kind == "trace":
                 # Always declared; a one-word dummy when lists are off.
@@ -364,7 +364,8 @@ class WgslScene:
         return buf
 
     def render(self, cam, target, materials, lights, env=None, res=(160, 100), t_max=64.0,
-               eps=1e-3, max_steps=512, ray_aware=None, repeat=1, leaf_lists=None):
+               eps=1e-3, max_steps=512, ray_aware=None, repeat=1, leaf_lists=None,
+               shadows=False):
         """Trace and shade: an (w, h, 3) float image in [0, 1], indexed [i, j]
         like :meth:`trace`. Opaque surfaces only, lit as the Taichi
         renderer's motion-preview tier lights them: per-light Lambert (or
@@ -372,7 +373,9 @@ class WgslScene:
         term, then ACES and gamma 2.2. ``materials`` is one
         ``wgsl_scene.Material`` per object, ``lights`` a list of
         ``wgsl_scene.Light``, ``env`` a ``wgsl_scene.Environment``. ``repeat`` > 1
-        issues both passes that many times before reading back, for timing."""
+        issues both passes that many times before reading back, for timing.
+        ``shadows`` casts a hard shadow ray from each hit to each light
+        through the BVH (``wgsl_scene.SHADOW_STEPS`` steps)."""
         ws = self._ws
         if len(materials) != len(self.layout.trees):
             raise ValueError("one material per object")
@@ -400,6 +403,8 @@ class WgslScene:
             e[4 + 3 * k, :3], e[4 + 3 * k, 3] = light.pos, float(light.type)
             e[5 + 3 * k, :3] = np.asarray(light.color) * light.intensity
             e[6 + 3 * k, :3] = light.color
-        out = self._encode("shade", cfg, n, inp=hit, extra=[(7, mat), (8, e)], repeat=repeat)
+        cfg[27] = len(mat)
+        out = self._encode("shade", cfg, n, inp=hit, extra=[(7, np.concatenate([mat, e]))],
+                           repeat=repeat, shadows=shadows)
         img = np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32).reshape(n, 4)
         return img[:, :3].reshape(res[0], res[1], 3).copy()
