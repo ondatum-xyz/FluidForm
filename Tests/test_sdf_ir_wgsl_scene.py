@@ -25,6 +25,8 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
       background equal the shading formulas evaluated in NumPy; emission adds;
       a metal reflects; a point light falls off with distance squared
   M8  shadow rays against analytic occlusion (floor + sphere, sun and point light)
+  M10 relaxed tracing: against a brute-force march and against the same kernel with omega
+      capped at 1; fewer steps; the 64-object grid that exposed a skipped-object bug
   M9  glass: the Fresnel series through a sphere's centre (NumPy), ior 1 invisible,
       opaque scenes unchanged, and a glass sphere over emissive surfaces against
       Taichi's path tracer
@@ -716,6 +718,79 @@ def test_glass(wgsl_run):
           float(np.abs(off3 - ref).max(axis=2)[glass_px].mean()) > 20 * float(err[glass_px].mean()))
 
 
+def _mixed_grid():
+    objs = []
+    for i in range(4):
+        for j in range(4):
+            for k in range(4):
+                c = (2.2 * (i - 1.5), 2.2 * (j - 1.5), 2.2 * (k - 1.5))
+                m = (i + j + k) % 3
+                if m == 0:
+                    objs.append(ir.Sphere(0.8).at(c))
+                elif m == 1:
+                    objs.append(ir.Box((0.6, 0.6, 0.6)).at(c).twist(0.5, axis=1, pivot=c))
+                else:
+                    objs.append(ir.Box((0.6, 0.5, 0.7)).at(c).shear((0.3, 0, 0, 0, 0, 0), pivot=c))
+    return objs
+
+
+def test_relaxed(wgsl_run):
+    print("M10 relaxed tracing")
+    flags = wgsl_scene.SceneLayout([ir.Box((1, 1, 1)), ir.Box((1, 1, 1)).subtract(ir.Sphere(0.5)),
+                                    ir.Box((1, 1, 1)).intersect(ir.Gyroid(1.7, 0.25)).twist(0.2),
+                                    ir.Box((1, 1, 1)).union(ir.Sphere(0.5), k=0.2)]).obj_table[:, 2]
+    check("subtract and intersect objects are flagged unrelaxable, others are not",
+          list(flags) == [0, 1, 1, 0], str(list(flags)))
+    # eight thin twisted ribbons against the brute-force march
+    res, cam, tgt = (120, 75), np.array([2.5, 1.5, -7.0]), np.zeros(3)
+    rib = ribbons(8)
+    s = wgsl_run.WgslScene(rib)
+    truth = _first_hits(rib, cam, _rays(res, cam, tgt), t_max=16.0).reshape(res)
+    hit = np.isfinite(truth)
+    d0, _, s0 = s.trace(cam, tgt, res, relaxed=True, omega_max=1.0)
+    d1, _, s1 = s.trace(cam, tgt, res, relaxed=True)
+    tun = int((hit & (d1 >= 0) & (d1 > truth + 0.05)).sum())
+    mis = int((hit & (d1 < 0)).sum())
+    check("ribbons: relaxed hits match the brute-force march (<= 0.5% tunnelled or missed)",
+          tun + mis <= 0.005 * hit.sum(), f"{hit.sum()} hits: {tun} tunnelled, {mis} missed")
+    check("ribbons: same pixels as the unrelaxed kernel (<= 0.1% differ)",
+          int(((d0 >= 0) ^ (d1 >= 0)).sum()) <= 0.001 * (d0 >= 0).sum(),
+          f"{int(((d0 >= 0) ^ (d1 >= 0)).sum())} of {int((d0 >= 0).sum())}")
+    check("ribbons: at least 10% fewer steps than the same kernel unrelaxed",
+          s1.mean() <= 0.9 * s0.mean(), f"{s0.mean():.2f} -> {s1.mean():.2f} ({100 * (1 - s1.mean() / s0.mean()):.0f}% fewer)")
+    # the BVH-walk fallback relaxes too
+    dw0, _, sw0 = s.trace(cam, tgt, res, leaf_lists=False, ray_aware=False)
+    dw1, _, sw1 = s.trace(cam, tgt, res, leaf_lists=False, ray_aware=False, relaxed=True)
+    check("... and so does the BVH walk (same pixels, fewer steps)",
+          int(((dw0 >= 0) ^ (dw1 >= 0)).sum()) <= 0.001 * (dw0 >= 0).sum() and sw1.mean() < 0.9 * sw0.mean(),
+          f"{sw0.mean():.2f} -> {sw1.mean():.2f}")
+    # 64 mixed objects: a ray's leaf list must keep the objects its last step crossed, or
+    # relaxation tunnels (1.3% of the hits before the fix)
+    grid = _mixed_grid()
+    g = wgsl_run.WgslScene(grid)
+    cam2, res2 = np.array([9.0, 7.0, -14.0]), (200, 125)
+    e0, _, t0 = g.trace(cam2, tgt, res2, 64.0, relaxed=True, omega_max=1.0)
+    e1, _, t1 = g.trace(cam2, tgt, res2, 64.0, relaxed=True)
+    lost, extra = int(((e0 >= 0) & (e1 < 0)).sum()), int(((e0 < 0) & (e1 >= 0)).sum())
+    check("64 mixed objects: relaxed loses and gains <= 0.05% of the hits",
+          lost <= 0.0005 * (e0 >= 0).sum() and extra <= 0.0005 * (e0 >= 0).sum(),
+          f"{lost} lost, {extra} gained of {int((e0 >= 0).sum())}")
+    both = (e0 >= 0) & (e1 >= 0)
+    check("... at the same depths (99.9% within 0.05)",
+          float((np.abs(e0 - e1)[both] < 0.05).mean()) >= 0.999,
+          f"{(np.abs(e0 - e1)[both] < 0.05).mean():.4f}")
+    check("... in fewer steps", t1.mean() < t0.mean(), f"{t0.mean():.2f} -> {t1.mean():.2f}")
+    # a subtract/intersect object is never relaxed: its steps are the unrelaxed kernel's
+    ci = [ir.Box((1.6, 1.6, 1.6)).intersect(ir.Gyroid(1.7, 0.25)),
+          ir.Box((1.0, 1.0, 1.0)).subtract(ir.Sphere(0.8)).at((3.5, 0, 0))]
+    sc = wgsl_run.WgslScene(ci)
+    cam3, tgt3, res3 = np.array([1.0, 1.5, -7.0]), np.array([1.5, 0, 0.0]), (100, 60)
+    f0 = sc.trace(cam3, tgt3, res3, 30.0, relaxed=True, omega_max=1.0)
+    f1 = sc.trace(cam3, tgt3, res3, 30.0, relaxed=True)
+    check("CSG intersect/subtract objects: relaxed steps equal the unrelaxed kernel's",
+          np.array_equal(f0[2], f1[2]) and np.array_equal(f0[0] >= 0, f1[0] >= 0))
+
+
 if __name__ == "__main__":
     test_layout()
     try:
@@ -734,6 +809,7 @@ if __name__ == "__main__":
         test_shading_taichi(wgsl_run)
         test_shadows(wgsl_run)
         test_glass(wgsl_run)
+        test_relaxed(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

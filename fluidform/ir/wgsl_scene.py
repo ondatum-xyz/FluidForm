@@ -213,6 +213,10 @@ class SceneLayout:
         self.obj_table = np.zeros((len(self.trees), 4), np.uint32)
         self.obj_table[:, 0] = self.group_of
         self.obj_table[:, 1] = self.base
+        # 1: the tree intersects or subtracts, whose max() overestimates distance;
+        # relaxed tracing must not relax a step it sets (as Taichi's csg_risky).
+        self.obj_table[:, 2] = [int(any(isinstance(nd, (n.Subtract, n.Intersect)) for nd in n.walk(t)))
+                                for t in self.trees]
 
 
 # --- WGSL ------------------------------------------------------------------
@@ -419,6 +423,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }}
     }}
     let n_unb = u32(C[21]);
+    // Auto-relaxed sphere tracing (RELAX; Ban & Valasek 2023, as render_visibility):
+    // advance by omega * d, omega adapted from 1 + d / prev_d along the ray, and a
+    // step whose unbounding spheres no longer overlap the next sample's is rewound
+    // to the unrelaxed advance without a hit test. Every d is a real object field
+    // (no ray-only box bounds), so the spheres mean what the test assumes.
+    var omega = 1.0;
+    var prev_d = 0.0;
+    var prev_step = 0.0;
+    var prev_base = 0.0;
     for (var k = 0u; k < u32(C[20]); k = k + 1u) {{
         steps = steps + 1u;
         let p = cam + t * rd;
@@ -431,10 +444,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             }}
             for (var q = 0; q < rcnt; q = q + 1) {{
                 let e = rl[q];
-                if (e.z < t) {{ continue; }}
+                // Relaxed: the step just taken began at t - prev_step, and its overlap test
+                // needs every object the ray was still in or ahead of there.
+                if (e.z < t - select(0.0, prev_step, RELAX)) {{ continue; }}
                 let bd = max(e.y - t, 0.0);
-                if (bd >= r.x) {{ continue; }}
-                if (bd > eps) {{
+                if (!RELAX && bd >= r.x) {{ continue; }}
+                if (!RELAX && bd > eps) {{
                     r = vec2<f32>(bd, -1.0);
                 }} else {{
                     let d = eval_obj(u32(e.x), p);
@@ -444,8 +459,27 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }} else {{
             r = scene_field(p, cam, inv, t, eps);
         }}
+        if (RELAX && prev_step > prev_base && prev_step > prev_d + r.x) {{
+            t = t - (prev_step - prev_base);
+            prev_step = prev_base;
+            omega = 1.0;
+            continue;
+        }}
         if (r.x < eps && r.y >= 0.0) {{ hit = t; hit_id = r.y; break; }}
-        t = t + max(r.x, eps);
+        var step = max(r.x, eps);
+        if (RELAX) {{
+            var risky = false;
+            if (r.y >= 0.0) {{ risky = OBJ[u32(r.y)].z != 0u; }}
+            if (!risky && prev_d > 1e-6) {{
+                omega = clamp(0.65 * omega + 0.35 * (1.0 + r.x / prev_d), 1.0, C[29]);
+            }}
+            let base = step;
+            step = max(select(omega, 1.0, risky) * r.x, base);
+            prev_d = r.x;
+            prev_base = base;
+            prev_step = step;
+        }}
+        t = t + step;
         if (t > t_max) {{ break; }}
     }}
     OUT[idx] = vec4<f32>(hit, hit_id, f32(steps), 0.0);
@@ -453,7 +487,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 """
 
 
-# C (continued): tiles across (25), tiles down (26)
+# C (continued): tiles across (25), tiles down (26), env offset (27), max bounces (28), omega_max (29)
 _TILES_MAIN = """
 @compute @workgroup_size({wg})
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
@@ -914,7 +948,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
 
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
                lists: bool = False, shadows: bool = False, glass: bool = False,
-               glass_lists: bool = True) -> str:
+               glass_lists: bool = True, relaxed: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
     every group's functions, the field, and the kernel."""
@@ -934,7 +968,11 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                             shade_bindings=_SHADE_BINDINGS if kind == "shade" else "")
     shadowing = shadows and kind == "shade"
     glassy = glass and kind == "shade"
-    flag = (f"const RAY_AWARE: bool = {'true' if ((ray_aware or lists) and kind == 'trace') or shadowing or glassy else 'false'};\n"
+    relax = relaxed and kind == "trace"
+    # Relaxed steps need isotropic bounds: no ray-aware culling in the BVH walk.
+    ra_on = (((ray_aware or lists) and kind == 'trace') and not relax) or shadowing or glassy
+    flag = (f"const RAY_AWARE: bool = {'true' if ra_on else 'false'};\n"
+            f"const RELAX: bool = {'true' if relax else 'false'};\n"
             f"const GLASS: bool = {'true' if glassy else 'false'};\n"
             f"const SHADOWS: bool = {'true' if shadowing else 'false'};\n"
             f"const GLASS_LISTS: bool = {'true' if glassy and glass_lists else 'false'};\n"

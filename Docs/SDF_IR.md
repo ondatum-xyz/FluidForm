@@ -456,7 +456,7 @@ for IR-built objects, and `wgsl_run.WgslScene` runs it:
   the result is the same either way. Lists are rebuilt for every trace, so a
   new camera or an edit needs nothing else.
 
-`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~70 s), 71
+`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~95 s), 80
 checks (shading, shadows and glass are under "Shading" below; leaf lists: the same hits, ids and
 steps as the ray-aware walk for eight ribbons, a second camera and after an
 edit, with both fall-backs shown to run and to agree with the walk, and a
@@ -625,7 +625,60 @@ columns differ only in how the glass rays find their leaves:
 
 (The opaque figure is from an earlier, busier run and is only indicative.)
 
-**What this leaves out:** the SDF cache and grid objects, relaxed tracing,
+### Relaxed tracing
+
+`trace(..., relaxed=True, omega_max=1.6)` (and `render(..., relaxed=True)`)
+is the auto-relaxed sphere tracing of the Taichi visibility pass (issue #67,
+Ban & Valasek 2023): each step advances by `omega * d`, `omega` adapted along
+the ray as `0.65 * omega + 0.35 * (1 + d / prev_d)` and clamped to
+`[1, omega_max]`, and a step whose unbounding sphere no longer overlaps the
+next sample's (`step > prev_d + d`) is rewound to the unrelaxed advance
+without a hit test. Objects whose tree intersects or subtracts
+(`obj_table[:, 2]`, as Taichi's `csg_risky`) step unrelaxed and stay out of the
+`omega` average.
+
+It cannot use the ray-aware bounds: a box's entry distance along the ray is not
+the radius of an empty ball. So a relaxed ray evaluates every object it can
+meet instead of bounding some by their boxes, and the BVH-walk fall-back
+runs as a point query. Two rules matter for correctness:
+
+- The list may only drop an object whose box the ray left before the **previous**
+  sample, not before this one: the overlap test's two balls cover the step in
+  between, and an object that ended inside that step must still count. My first
+  version dropped objects the ray had just left, and on the 64-object grid it
+  lost 1.3% of the hits (126 of 10 052 in the test): rays entered solids by up
+  to 0.27 units (checked by marching the hit object's exact field along the
+  missed rays: 148 of 150 sampled rays went inside). The test would catch it.
+- The hit test is fixed `eps`, not Taichi's `min(last_d / 2, 1e-3)`.
+
+Test M10: ribbons against the brute-force march (0 tunnelled, 0 missed of
+4514); the same pixels as the identical kernel with `omega_max = 1`; 19% fewer
+steps (12.97 to 10.48, Taichi measured 21 to 24% on its scenes); the BVH walk
+relaxes too (17.5 to 13.5); 64 mixed objects lose and gain nothing; and
+intersect/subtract objects take exactly the unrelaxed steps. I tried to find a
+scene where *clearing* the CSG flag tunnels (a Box intersected with a gyroid,
+four periods and cameras, checked against a brute-force march) and did not:
+the flag cost about 20% of those steps and I found no failure it prevents, so
+it stays because Taichi found one on its own gyroid scene, not because I
+reproduced one here.
+
+640×400, interleaved, median ms, load average ~5 so only the ratios carry:
+
+| scene | point query (BVH walk) | relaxed, walk | leaf lists | relaxed + lists |
+|---|---:|---:|---:|---:|
+| 8 ribbons | 16.7 | 13.7 | 3.6 | 3.3 |
+| 64 mixed objects | 24.9 | 19.9 | 4.0 | 4.4 |
+
+Mean steps (ribbons / 64 objects): 19.1 / 14.9 point query, 14.7 / 12.0
+relaxed walk, 11.5 / 4.4 ray-aware lists, 10.5 / 5.7 relaxed lists. Relaxation
+saves 16 to 23% of the steps wherever it can run and 18 to 20% of the time on
+the walk, but the ray-aware leaf lists already do fewer steps and, on the 64
+objects, cheaper ones (they bound far objects without evaluating them), so
+relaxation does not beat them there. It is off by default; it is a win for the
+point-query walk and on dense overlapping ribbons, and a loss on a sparse
+scene already served by the lists.
+
+**What this leaves out:** the SDF cache and grid objects,
 fluids and meshes (anything with a `Native` part is rejected), soft shadows, diffuse and metal bounces
 (only shadow and glass rays are secondary rays), `show_refs` and slicing, and a Slang emitter.
 `WgslProgram` is now evaluate-only (unguarded distances); its former
@@ -657,8 +710,8 @@ one-tree tracer was a duplicate shader and is gone: a single tree traces as
 
 ## Next phases
 
-4. Finish the WGSL backend: relaxed tracing (shadows, glass and leaf lists
-   for both are done), more IR
+4. Finish the WGSL backend (shadows, glass, leaf lists and relaxed tracing are
+   done): more IR
    nodes so fewer objects are `Native` (item 5), and a Slang emitter.
 5. More nodes (the remaining primitives and lattices, bend with a proper
    Lipschitz rule, tile/patterns) so fewer objects fall back to `Native`.

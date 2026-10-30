@@ -87,6 +87,8 @@ def main(runs):
         w.trace(cam, tgt, RES, T_MAX, ray_aware=False, leaf_lists=False)
         w.trace(cam, tgt, RES, T_MAX, ray_aware=True, leaf_lists=False)
         w.trace(cam, tgt, RES, T_MAX, leaf_lists=True)
+        w.trace(cam, tgt, RES, T_MAX, ray_aware=False, leaf_lists=False, relaxed=True)
+        w.trace(cam, tgt, RES, T_MAX, relaxed=True)
         cold = time.perf_counter() - t0
         cases = {"taichi": taichi,
                  "wgsl": lambda: w.trace(cam, tgt, RES, T_MAX, ray_aware=False, repeat=REPEAT,
@@ -94,7 +96,10 @@ def main(runs):
                  "wgsl ray-aware": lambda: w.trace(cam, tgt, RES, T_MAX, ray_aware=True, repeat=REPEAT,
                                                    leaf_lists=False),
                  "wgsl leaf lists": lambda: w.trace(cam, tgt, RES, T_MAX, repeat=REPEAT,
-                                                    leaf_lists=True)}
+                                                    leaf_lists=True),
+                 "wgsl relaxed": lambda: w.trace(cam, tgt, RES, T_MAX, ray_aware=False, repeat=REPEAT,
+                                                 leaf_lists=False, relaxed=True),
+                 "wgsl relaxed+lists": lambda: w.trace(cam, tgt, RES, T_MAX, repeat=REPEAT, relaxed=True)}
         for rep in range(runs):  # interleave the variants
             for label, f in cases.items():
                 ms = timed(f, 5)[0]
