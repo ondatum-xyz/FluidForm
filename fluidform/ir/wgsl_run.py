@@ -169,11 +169,11 @@ class WgslScene:
         self._upload()
 
     def _pipeline(self, kind: str, ray_aware: bool, lists: bool = False, shadows: bool = False,
-                  glass: bool = False, glass_lists: bool = True):
-        key = (kind, ray_aware, lists, shadows, glass, glass_lists)
+                  glass: bool = False, glass_lists: bool = True, relaxed: bool = False):
+        key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed)
         if key not in self._pipelines:
             src = self._ws.emit_scene(self.layout, kind, ray_aware, lists=lists, shadows=shadows, glass=glass,
-                                       glass_lists=glass_lists)
+                                       glass_lists=glass_lists, relaxed=relaxed)
             module = self.device.create_shader_module(code=src)
             self._pipelines[key] = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
@@ -181,12 +181,12 @@ class WgslScene:
 
     def _encode(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1, extra=(),
                 out_size=16, lists=False, out=None, tiles_buf=None, shadows=False, glass=False,
-                glass_lists=True):
+                glass_lists=True, relaxed=False):
         """Dispatch ``kind`` and return its output buffer (not read back).
         ``inp`` is a numpy array or a GPU buffer; ``extra`` is more
         (binding, numpy array) pairs; ``out_size`` the bytes per output item."""
         dev, wgpu = self.device, self._wgpu
-        pipe = self._pipeline(kind, ray_aware, lists, shadows, glass, glass_lists)
+        pipe = self._pipeline(kind, ray_aware, lists, shadows, glass, glass_lists, relaxed)
         cfg = np.asarray(cfg, np.float32)
         entries = [(0, self.b_params), (1, self.b_obj), (2, self.b_nodes), (3, self.b_unb),
                    (4, self._storage(cfg))]
@@ -253,7 +253,7 @@ class WgslScene:
         return r[:, 0], r[:, 1].astype(np.int32)
 
     def trace(self, cam, target, res=(80, 50), t_max=16.0, eps=1e-3, max_steps=512,
-              ray_aware=None, repeat=1, leaf_lists=None):
+              ray_aware=None, repeat=1, leaf_lists=None, relaxed=False, omega_max=1.6):
         """Sphere-trace primary rays (camera: 1.5 focal length, y up, as ``Tests/test_sdf_ir_render._rays``).
         Returns ``(depth, ids, steps)``, each of shape ``res`` indexed [i, j]:
         hit distance (-1 on a miss), hit object (-1 on a miss) and march steps.
@@ -265,14 +265,18 @@ class WgslScene:
         buffer set-up and readback. ``leaf_lists`` (default: the scene's) builds
         per-tile leaf lists first (and the ray-aware culling they imply): each
         ray then marches a short list of the leaves it crosses instead of walking
-        the BVH."""
+        the BVH. ``relaxed`` advances by ``omega * d`` with ``omega`` adapted along
+        the ray, up to ``omega_max`` (auto-relaxed sphere tracing, as the Taichi
+        visibility pass); it evaluates every object a ray can meet rather than
+        bounding some by their boxes' entry distance, so it does fewer, dearer steps."""
         cfg = self._camera_cfg(cam, target, res, t_max, eps, max_steps)
+        cfg[29] = omega_max
         ra = self.ray_aware if ray_aware is None else ray_aware
         lists = self.leaf_lists if leaf_lists is None else leaf_lists
         n = res[0] * res[1]
         tiles = self._build_tiles(cfg, res, repeat) if lists and self.layout.n_nodes else None
         out = self._encode("trace", cfg, n, ray_aware=ra, repeat=repeat,
-                           lists=tiles is not None, tiles_buf=tiles)
+                           lists=tiles is not None, tiles_buf=tiles, relaxed=relaxed)
         r = np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32).reshape(n, 4).copy()
         return (r[:, 0].reshape(res), r[:, 1].astype(np.int32).reshape(res),
                 r[:, 2].astype(np.int32).reshape(res))
@@ -291,7 +295,8 @@ class WgslScene:
 
     def render(self, cam, target, materials, lights, env=None, res=(160, 100), t_max=64.0,
                eps=1e-3, max_steps=512, ray_aware=None, repeat=1, leaf_lists=None,
-               shadows=False, glass=False, max_bounces=3, glass_lists=True):
+               shadows=False, glass=False, max_bounces=3, glass_lists=True,
+               relaxed=False, omega_max=1.6):
         """Trace and shade: an (w, h, 3) float image in [0, 1], indexed [i, j]
         like :meth:`trace`. Opaque surfaces only, lit as the Taichi
         renderer's motion-preview tier lights them: per-light Lambert (or
@@ -305,7 +310,8 @@ class WgslScene:
         rays through objects with ``alpha < 0.99`` (Fresnel-split reflection and
         refraction, ``max_bounces`` interactions; see ``wgsl_scene._GLASS_FN``)
         instead of shading them as opaque; ``glass_lists`` gives each such ray a
-        per-ray leaf list (``wgsl_scene.GLASS_CAP``) in place of a BVH walk per step."""
+        per-ray leaf list (``wgsl_scene.GLASS_CAP``) in place of a BVH walk per step;
+        ``relaxed`` and ``omega_max`` are as for :meth:`trace` (primary rays only)."""
         ws = self._ws
         if len(materials) != len(self.layout.trees):
             raise ValueError("one material per object")
@@ -315,8 +321,9 @@ class WgslScene:
         n = res[0] * res[1]
         lists = self.leaf_lists if leaf_lists is None else leaf_lists
         tiles = self._build_tiles(cfg, res, repeat) if lists and self.layout.n_nodes else None
+        cfg[29] = omega_max
         hit = self._encode("trace", cfg, n, ray_aware=ra, repeat=repeat,
-                           lists=tiles is not None, tiles_buf=tiles)
+                           lists=tiles is not None, tiles_buf=tiles, relaxed=relaxed)
         mat = np.zeros((3 * len(materials), 4), np.float32)
         for k, m in enumerate(materials):
             mat[3 * k, :3], mat[3 * k, 3] = m.color, m.metallic
