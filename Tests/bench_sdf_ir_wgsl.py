@@ -117,13 +117,15 @@ def main(runs):
         L = [Light((5, 8, -6), (1, 0.95, 0.9), 2.0, 1), Light((-4, 4, -3), (0.6, 0.7, 1.0), 15.0, 0)]
         mats = [Material() for _ in objs]
         shaded = {"taichi": taichi_shaded,
-                  "wgsl": lambda: w.render(cam, tgt, mats, L, Environment(), RES, T_MAX, repeat=REPEAT)}
+                  "wgsl": lambda: w.render(cam, tgt, mats, L, Environment(), RES, T_MAX, repeat=REPEAT),
+                  "wgsl+shadows": lambda: w.render(cam, tgt, mats, L, Environment(), RES, T_MAX,
+                                                   repeat=REPEAT, shadows=True)}
         sres = {k: [] for k in shaded}
         for k, f in shaded.items():
             f()  # compile
         for rep in range(runs):
             for k, f in shaded.items():
-                sres[k].append(timed(f, 5)[0] / (REPEAT if k == "wgsl" else 1))
+                sres[k].append(timed(f, 5)[0] / (REPEAT if k.startswith("wgsl") else 1))
         print("  shaded frame (trace + shade; WGSL: REPEAT frames per submission, divided):")
         for k, v in sres.items():
             print(f"    {k:15s} median {statistics.median(v):6.2f} ms  (min {min(v):.2f}, max {max(v):.2f})")

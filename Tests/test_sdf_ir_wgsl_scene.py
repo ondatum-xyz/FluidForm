@@ -24,6 +24,7 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
   M6  shading (no Taichi): a diffuse sphere's centre pixel and the
       background equal the shading formulas evaluated in NumPy; emission adds;
       a metal reflects; a point light falls off with distance squared
+  M8  shadow rays against analytic occlusion (floor + sphere, sun and point light)
   M7  shading against Taichi: the same scene, lights, materials and
       environment through `render_raytrace_motion` + `_rt_tonemap`: images
       agree to within float error except a few silhouette pixels
@@ -457,6 +458,119 @@ def test_taichi(wgsl_run):
               float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
 
 
+def _sphere_blocks(p, ldir, c, r, reach=np.inf):
+    """True where the segment p + t*ldir, 0 < t < reach, meets the sphere."""
+    oc = p - c
+    b = oc @ ldir if oc.ndim == 1 else np.einsum("ij,j->i", oc, ldir) if ldir.ndim == 1 else (oc * ldir).sum(-1)
+    cc = (oc * oc).sum(-1) - r * r
+    disc = b * b - cc
+    t = -b - np.sqrt(np.maximum(disc, 0))
+    return (disc > 0) & (t > 0) & (t < reach)
+
+
+def test_shadows(wgsl_run):
+    print("M8 shadow rays against analytic occlusion")
+    cam, tgt, res = np.array([0.0, 4.0, -6.0]), np.array([0.0, 0.3, 0.0]), (120, 80)
+    c, r = np.array([0.0, 0.7, 0.0]), 0.7
+    floor = ir.Box((15.0, 0.1, 15.0)).at((0, -0.1, 0))     # half-extents: top face at y = 0
+    ball = ir.Sphere(r).at(tuple(c))
+    s = wgsl_run.WgslScene([floor, ball])
+    dark = Environment(bg_color=(0, 0, 0), sky_zenith_color=(0, 0, 0), skylight_enabled=False)
+    mats = [Material(color=(0.8, 0.8, 0.8)), Material(color=(0.8, 0.8, 0.8))]
+    rd = _rays(res, cam, tgt)
+    ts = -cam[1] / rd[:, 1]
+    on_floor = (rd[:, 1] < 0)
+    pts = cam + ts[:, None] * rd
+    for name, light in (("sun", Light(pos=(0.6, 1.0, -0.4), intensity=3.0, type=1)),
+                        ("point", Light(pos=(1.2, 3.0, -1.0), intensity=30.0, type=0))):
+        if light.type == 1:
+            ldir = np.asarray(light.pos) / np.linalg.norm(light.pos)
+            reach = np.inf
+            ld = np.broadcast_to(ldir, pts.shape)
+        else:
+            dv = np.asarray(light.pos) - pts
+            reach = np.linalg.norm(dv, axis=-1)
+            ld = dv / reach[:, None]
+        occluded = _sphere_blocks(pts + 1e-4 * np.array([0, 1.0, 0]), ld, c, r, reach) & on_floor
+        # distance of the ray to the sphere's silhouette: skip a thin band at the shadow edge
+        oc = pts - c
+        b = (oc * ld).sum(-1)
+        miss = np.sqrt(np.maximum((oc * oc).sum(-1) - b * b, 0)) - r
+        edge = np.abs(miss) < 0.04
+        lit = s.render(cam, tgt, mats, [light], dark, res, shadows=False).reshape(-1, 3).mean(-1)
+        shd = s.render(cam, tgt, mats, [light], dark, res, shadows=True).reshape(-1, 3).mean(-1)
+        d, ids, _ = s.trace(cam, tgt, res, t_max=64.0)
+        fl = (ids.reshape(-1) == 0) & on_floor & ~edge
+        want_dark = occluded & fl
+        want_lit = ~occluded & fl
+        got_dark = shd < 0.02
+        bad = int((got_dark != want_dark)[fl].sum())
+        check(f"{name}: floor shadow matches the analytic shadow (<= 0.5% of floor pixels differ)",
+              bad <= 0.005 * fl.sum() and want_dark.sum() > 100,
+              f"{bad} of {int(fl.sum())} differ, {int(want_dark.sum())} in shadow")
+        check(f"{name}: unshadowed pixels are untouched by the shadow pass",
+              float(np.abs(shd - lit)[want_lit].max()) < 1e-3)
+        check(f"{name}: without shadows nothing on the floor is dark",
+              int((lit[fl] < 0.02).sum()) == 0 or light.type == 0)
+    # a second view: the shadow does not depend on the camera
+    cam2 = np.array([4.0, 3.0, 4.0])
+    sh2 = s.render(cam2, tgt, mats, [Light(pos=(0.6, 1.0, -0.4), intensity=3.0, type=1)], dark, res, shadows=True)
+    check("a second camera also shows the shadow", float((sh2.mean(-1) < 0.02).sum()) > 200)
+
+    # warped occluders: twisted ribbons over a floor, against a brute-force march
+    # of the exact field from each floor point toward the sun
+    rib = [ribbon(0.8 + 0.5 * k) for k in range(3)]
+    s2 = wgsl_run.WgslScene([floor] + rib)
+    sun = Light(pos=(0.3, 1.0, -0.5), intensity=3.0, type=1)
+    ldir = np.asarray(sun.pos) / np.linalg.norm(sun.pos)
+    mats2 = [Material(color=(0.8, 0.8, 0.8))] * 4
+    shd2 = s2.render(cam, tgt, mats2, [sun], dark, res, shadows=True).reshape(-1, 3).mean(-1)
+    d2, ids2, _ = s2.trace(cam, tgt, res, t_max=64.0)
+    fl2 = np.flatnonzero((ids2.reshape(-1) == 0) & on_floor)
+    sel = fl2[::3]
+    o = pts[sel] + 0.01 * np.array([0, 1.0, 0])
+    truth = np.zeros(len(sel), bool)
+    for tt in np.arange(0.02, 7.0, 0.01):
+        q = o + tt * ldir
+        dd = np.min([numpy_eval.evaluate(tr, q) for tr in rib], axis=0)
+        truth |= dd <= 0
+    got = shd2[sel] < 0.02
+    # ignore the rim: floor points whose truth flips under a 2 cm shift of the origin
+    o2 = o + 0.02 * np.array([1.0, 0, 0])
+    truth2 = np.zeros(len(sel), bool)
+    for tt in np.arange(0.02, 7.0, 0.01):
+        q = o2 + tt * ldir
+        dd = np.min([numpy_eval.evaluate(tr, q) for tr in rib], axis=0)
+        truth2 |= dd <= 0
+    firm = truth == truth2
+    bad = int(((got != truth) & firm).sum())
+    check("twisted ribbons cast the brute-force shadow (<= 1% of firm floor points differ)",
+          bad <= 0.01 * firm.sum() and truth.sum() > 50,
+          f"{bad} of {int(firm.sum())} differ, {int(truth.sum())} in shadow")
+
+    # more leaves along one shadow ray than SHADOW_CAP: the ray walks the BVH and
+    # must give the same answer as a scene whose rays keep a list
+    many = [ir.Sphere(0.12).at((0.4 * k * ldir[0] + 0.0, 0.5 + 0.4 * k * ldir[1], 0.4 * k * ldir[2]))
+            for k in range(wgsl_scene.SHADOW_CAP + 4)]
+    s3 = wgsl_run.WgslScene([floor] + many)
+    s4 = wgsl_run.WgslScene([floor] + many[:2])
+    m3 = [Material(color=(0.8, 0.8, 0.8))] * len(s3.layout.trees)
+    a3 = s3.render(cam, tgt, m3, [sun], dark, res, shadows=True).mean(-1)
+    d3, i3, _ = s3.trace(cam, tgt, res, t_max=64.0)
+    b3 = s3.render(cam, tgt, m3, [sun], dark, res, shadows=False).mean(-1)
+    fl3 = (i3.reshape(-1) == 0) & on_floor
+    ldirs = np.broadcast_to(ldir, pts.shape)
+    occ3 = np.zeros(len(pts), bool)
+    for k in range(wgsl_scene.SHADOW_CAP + 4):
+        ck = np.array([0.4 * k * ldir[0], 0.5 + 0.4 * k * ldir[1], 0.4 * k * ldir[2]])
+        occ3 |= _sphere_blocks(pts + 1e-4 * np.array([0, 1.0, 0]), ldirs, ck, 0.12)
+    got3 = a3.reshape(-1) < 0.02
+    bad3 = int(((got3 != occ3) & fl3).sum())
+    check("a ray crossing more than SHADOW_CAP leaves still finds its occluders (BVH fall-back)",
+          occ3[fl3].sum() > 5 and bad3 <= 3, f"{bad3} differ, {int(occ3[fl3].sum())} in shadow")
+
+
+
 if __name__ == "__main__":
     test_layout()
     try:
@@ -473,6 +587,7 @@ if __name__ == "__main__":
         test_leaf_lists(wgsl_run)
         test_shading(wgsl_run)
         test_shading_taichi(wgsl_run)
+        test_shadows(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
