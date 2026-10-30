@@ -380,8 +380,8 @@ in pre-order, each reading its PARAMs from a storage buffer `P[b + slot]`
 (the `param_values` order every backend shares), so one structure is one
 text whatever the values, as with `taichi_lower`. `Native` has no WGSL form
 and raises. `fluidform/ir/wgsl_run.py` (needs `wgpu`; nothing else imports
-it) wraps that in an eval kernel and a sphere tracer for one tree, with the
-Taichi renderer's step guard (`analysis.guard_values`, moved out of
+it) wraps that in an eval kernel (`WgslProgram`); tracing is `WgslScene`,
+with the Taichi renderer's step guard (`analysis.guard_values`, moved out of
 `scene_renderer`, which now delegates). Programs are cached by structural
 key: changing a value rewrites the parameter buffer only.
 
@@ -571,8 +571,9 @@ every step) was 3.0 and 2.4 times the shaded frame.
 
 **What this leaves out:** the SDF cache and grid objects, relaxed tracing,
 fluids and meshes (anything with a `Native` part is rejected), soft shadows and
-secondary bounces (shadow rays are the only secondary rays), `show_refs` and slicing, glass, and a Slang emitter. `WgslProgram.trace`
-(one tree) predates the scene and duplicates its shader; it could become
+secondary bounces (shadow rays are the only secondary rays), `show_refs` and slicing, glass, and a Slang emitter.
+`WgslProgram` is now evaluate-only (unguarded distances); its former
+one-tree tracer was a duplicate shader and is gone: a single tree traces as
 `WgslScene([tree])`.
 
 ## Not yet covered
@@ -602,7 +603,6 @@ secondary bounces (shadow rays are the only secondary rays), `show_refs` and sli
 
 4. Finish the WGSL backend: glass for the quality tier (shadows are done),
    relaxed tracing, more IR
-   nodes so fewer objects are `Native` (item 5), a Slang emitter, and
-   replacing `WgslProgram.trace` by a one-object scene.
+   nodes so fewer objects are `Native` (item 5), and a Slang emitter.
 5. More nodes (the remaining primitives and lattices, bend with a proper
    Lipschitz rule, tile/patterns) so fewer objects fall back to `Native`.
