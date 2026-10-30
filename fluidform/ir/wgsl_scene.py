@@ -518,10 +518,10 @@ SHADOW_MIN_STEP = 0.004
 # with a per-ray leaf list (as the trace's), bounded by the light's distance (or the scene's t_max for a sun). Like the
 # Taichi ``calc_hard_shadow_q0`` it is binary; unlike it, it keeps a small
 # minimum step and more steps so thin occluders are not stepped over.
-_SHADOW_FN = """
-// The BVH leaves the segment [0, reach] crosses, nearest-agnostic, as
-// (object, entry, exit); more than {cap} returns -1 and the caller walks the BVH.
-fn shadow_leaves(ro: vec3<f32>, inv: vec3<f32>, reach: f32, rl: ptr<function, array<vec4<f32>, {cap}>>) -> i32 {{
+# The BVH leaves a segment [0, reach] crosses, in no order, as (object, entry,
+# exit); more than ``cap`` returns -1 and the caller walks the BVH instead.
+_LEAVES_FN = """
+fn {name}(ro: vec3<f32>, inv: vec3<f32>, reach: f32, rl: ptr<function, array<vec4<f32>, {cap}>>) -> i32 {{
     var cnt = 0;
     if (C[22] < 0.5) {{ return 0; }}
     var stack: array<i32, {stack}>;
@@ -544,7 +544,9 @@ fn shadow_leaves(ro: vec3<f32>, inv: vec3<f32>, reach: f32, rl: ptr<function, ar
     }}
     return cnt;
 }}
+"""
 
+_SHADOW_FN = """
 fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 {{
     var s = rd;
     if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
@@ -763,6 +765,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 _SHADOW_STUB = "fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
 GLASS_STACK = 8     # pending reflected rays; bounds max_bounces
 GLASS_STEPS = 256
+GLASS_CAP = 16      # leaves kept per glass ray; more means the ray walks the BVH
 GLASS_BIAS = 0.005  # origin offset off the interface, as the Taichi path tracer
 
 # Glass, mirroring the opaque-object-free part of ``render_raytrace_sample``
@@ -782,9 +785,36 @@ fn march(ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {{
     if (abs(s.z) < 1e-20) {{ s.z = 1e-20; }}
     let inv = vec3<f32>(1.0) / s;
     let t_max = C[18];
+    // Per-ray leaf list (see GLASS_CAP): the leaves this ray crosses, so the
+    // march slab-tests each box once instead of walking the BVH every step.
+    var rl: array<vec4<f32>, {cap}>;
+    var rcnt = -1;
+    if (GLASS_LISTS) {{ rcnt = glass_leaves(ro, inv, t_max, &rl); }}
+    let n_unb = u32(C[21]);
     var t = 0.0;
     for (var k = 0; k < {steps}; k = k + 1) {{
-        let r = scene_field(ro + rd * t, ro, inv, t, 0.001);
+        var r = vec2<f32>(1e30, -1.0);
+        if (rcnt >= 0) {{
+            for (var q = 0u; q < n_unb; q = q + 1u) {{
+                let o = UNB[q];
+                let d = eval_obj(o, ro + rd * t);
+                if (d < r.x) {{ r = vec2<f32>(d, f32(o)); }}
+            }}
+            for (var q = 0; q < rcnt; q = q + 1) {{
+                let e = rl[q];
+                if (e.z < t) {{ continue; }}
+                let bd = max(e.y - t, 0.0);
+                if (bd >= r.x) {{ continue; }}
+                if (bd > 0.001) {{
+                    r = vec2<f32>(bd, -1.0);
+                }} else {{
+                    let d = eval_obj(u32(e.x), ro + rd * t);
+                    if (d < r.x) {{ r = vec2<f32>(d, e.x); }}
+                }}
+            }}
+        }} else {{
+            r = scene_field(ro + rd * t, ro, inv, t, 0.001);
+        }}
         // |d|: a ray inside glass sees a negative field.
         if (abs(r.x) < 0.001 && r.y >= 0.0) {{ return vec2<f32>(t, r.y); }}
         t = t + max(abs(r.x), 0.001);
@@ -883,7 +913,8 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
 
 
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
-               lists: bool = False, shadows: bool = False, glass: bool = False) -> str:
+               lists: bool = False, shadows: bool = False, glass: bool = False,
+               glass_lists: bool = True) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
     every group's functions, the field, and the kernel."""
@@ -906,6 +937,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     flag = (f"const RAY_AWARE: bool = {'true' if ((ray_aware or lists) and kind == 'trace') or shadowing or glassy else 'false'};\n"
             f"const GLASS: bool = {'true' if glassy else 'false'};\n"
             f"const SHADOWS: bool = {'true' if shadowing else 'false'};\n"
+            f"const GLASS_LISTS: bool = {'true' if glassy and glass_lists else 'false'};\n"
             f"const SHADOW_BIAS: f32 = {SHADOW_BIAS};\n"
             f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
@@ -917,13 +949,14 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                     "{ return vec3<f32>(0.0); }\n")
         if shadowing or glassy:
             field = _FIELD.format(cases=cases, stack=BVH_STACK) + field
-            shadow_fn = _SHADOW_FN.format(steps=SHADOW_STEPS, min_step=SHADOW_MIN_STEP,
-                                          cap=SHADOW_CAP, stack=BVH_STACK)
+            shadow_fn = _LEAVES_FN.format(name="shadow_leaves", cap=SHADOW_CAP, stack=BVH_STACK) \
+                + _SHADOW_FN.format(steps=SHADOW_STEPS, min_step=SHADOW_MIN_STEP, cap=SHADOW_CAP)
         if shadowing is False:
             shadow_fn = ("fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
                          if not glassy else _SHADOW_STUB)
         if glassy:
-            glass_fn = _GLASS_FN.format(steps=GLASS_STEPS, stack=GLASS_STACK, bias=GLASS_BIAS)
+            glass_fn = _LEAVES_FN.format(name="glass_leaves", cap=GLASS_CAP, stack=BVH_STACK) \
+                + _GLASS_FN.format(steps=GLASS_STEPS, stack=GLASS_STACK, bias=GLASS_BIAS, cap=GLASS_CAP)
         main = _SHADE_MAIN.format(wg=workgroup, shadow_fn=shadow_fn, glass_fn=glass_fn)
     elif kind == "tiles":
         field = ""
