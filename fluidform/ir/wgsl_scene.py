@@ -97,6 +97,8 @@ class Material:
     roughness: float = 0.5
     emissivity: float = 0.0
     radiance: tuple = (0.0, 0.0, 0.0)
+    alpha: float = 1.0      # < 0.99 is glass (when rendered with glass=True)
+    ior: float = 1.45
 
 
 @dataclass
@@ -265,7 +267,7 @@ _TILES_WRITE = "@group(0) @binding(9) var<storage, read_write> TILES: array<i32>
 
 # One buffer for the materials and the environment (Metal allows 8 storage
 # buffers per stage and the shadowing shade kernel also needs the BVH): the
-# environment rows follow the 2 * n_objects material rows, at C[27].
+# environment rows follow the 3 * n_objects material rows, at C[27].
 _SHADE_BINDINGS = """\
 @group(0) @binding(7) var<storage, read> MAT: array<vec4<f32>>;
 fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
@@ -597,7 +599,8 @@ fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
 # ENV: [0] bg_color, use_gradient  [1] zenith, skylight_enabled
 #      [2] skylight colour * intensity, has_visible_environment  [3] n_lights
 #      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
-# MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness)
+# MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness),
+#      (alpha, ior)
 _SHADE_MAIN = """
 const SH_PI: f32 = 3.14159;
 
@@ -661,6 +664,68 @@ fn surface_normal(o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
 }}
 
 {shadow_fn}
+{glass_fn}
+
+// Everything a hit contributes, before tone mapping: emission, per-light
+// direct lighting (shadowed when SHADOWS), the 0.15-weighted ambient.
+fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f32> {{
+    var color = vec3<f32>(0.0);
+    let view_dir = -rd;
+    let n_dot_v = max(dot(n, view_dir), 0.0001);
+    let refl_dir = normalize(2.0 * n_dot_v * n - view_dir);
+    let m0 = MAT[3u * obj];
+    let m1 = MAT[3u * obj + 1u];
+    let albedo = m0.xyz;
+    let metallic = m0.w;
+    let roughness = m1.w;
+    let bg0 = env(0u);
+    var ibl_diff = ambient_env(n, bg0.xyz, env(1u).xyz, bg0.w);
+    var ibl_spec = ambient_env(refl_dir, bg0.xyz, env(1u).xyz, bg0.w);
+    color = color + m1.xyz;
+    let sky_on = env(1u).w > 0.5;
+    if (sky_on) {{
+        ibl_diff = ibl_diff + env(2u).xyz;
+        ibl_spec = ibl_spec + env(2u).xyz * 0.5;
+    }}
+    let n_lights = u32(env(3u).x);
+    for (var l = 0u; l < n_lights; l = l + 1u) {{
+        let lp = env(4u + 3u * l);
+        var radiance = env(5u + 3u * l).xyz;
+        var l_dir = vec3<f32>(0.0, 0.0, 1.0);
+        if (lp.w > 0.5) {{
+            l_dir = normalize(lp.xyz);
+        }} else {{
+            l_dir = normalize(lp.xyz - p);
+            radiance = radiance / max(dot(lp.xyz - p, lp.xyz - p), 0.0001);
+        }}
+        let n_dot_l = max(dot(n, l_dir), 0.0);
+        if (SHADOWS && n_dot_l > 0.0) {{
+            var reach = C[18];
+            if (lp.w < 0.5) {{ reach = length(lp.xyz - p); }}
+            radiance = radiance * shadow(p + n * SHADOW_BIAS, l_dir, reach);
+        }}
+        if (metallic > 0.5) {{
+            let hv = normalize(view_dir + l_dir);
+            let d = distribution_ggx(n, hv, max(roughness, 0.05));
+            let g = geometry_smith(n, view_dir, l_dir, roughness);
+            let f = fresnel_schlick(max(dot(view_dir, hv), 0.0), albedo);
+            let denom = 4.0 * n_dot_v * max(n_dot_l, 0.001);
+            color = color + f * d * g * n_dot_l * radiance / denom;
+        }} else {{
+            color = color + (albedo / SH_PI) * radiance * n_dot_l;
+        }}
+    }}
+    if (sky_on) {{
+        if (metallic > 0.5) {{
+            color = color + ibl_spec * fresnel_schlick(n_dot_v, albedo) * 0.15;
+        }} else {{
+            let f_d = fresnel_schlick(n_dot_v, vec3<f32>(0.04));
+            color = color + ibl_diff * albedo * (vec3<f32>(1.0) - f_d) * 0.15;
+        }}
+    }}
+    return color;
+}}
+
 @compute @workgroup_size({wg})
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let idx = gid.x;
@@ -683,59 +748,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     }} else {{
         let obj = u32(hit.y);
         let p = cam + rd * hit.x;
-        let view_dir = -rd;
-        let n = surface_normal(obj, p, view_dir);
-        let n_dot_v = max(dot(n, view_dir), 0.0001);
-        let refl_dir = normalize(2.0 * n_dot_v * n - view_dir);
-        let m0 = MAT[2u * obj];
-        let m1 = MAT[2u * obj + 1u];
-        let albedo = m0.xyz;
-        let metallic = m0.w;
-        let roughness = m1.w;
-        let bg0 = env(0);
-        var ibl_diff = ambient_env(n, bg0.xyz, env(1).xyz, bg0.w);
-        var ibl_spec = ambient_env(refl_dir, bg0.xyz, env(1).xyz, bg0.w);
-        color = color + m1.xyz;
-        let sky_on = env(1).w > 0.5;
-        if (sky_on) {{
-            ibl_diff = ibl_diff + env(2).xyz;
-            ibl_spec = ibl_spec + env(2).xyz * 0.5;
-        }}
-        let n_lights = u32(env(3).x);
-        for (var l = 0u; l < n_lights; l = l + 1u) {{
-            let lp = env(4u + 3u * l);
-            var radiance = env(5u + 3u * l).xyz;
-            var l_dir = vec3<f32>(0.0, 0.0, 1.0);
-            if (lp.w > 0.5) {{
-                l_dir = normalize(lp.xyz);
-            }} else {{
-                l_dir = normalize(lp.xyz - p);
-                radiance = radiance / max(dot(lp.xyz - p, lp.xyz - p), 0.0001);
-            }}
-            let n_dot_l = max(dot(n, l_dir), 0.0);
-            if (SHADOWS && n_dot_l > 0.0) {{
-                var reach = C[18];
-                if (lp.w < 0.5) {{ reach = length(lp.xyz - p); }}
-                radiance = radiance * shadow(p + n * SHADOW_BIAS, l_dir, reach);
-            }}
-            if (metallic > 0.5) {{
-                let hv = normalize(view_dir + l_dir);
-                let d = distribution_ggx(n, hv, max(roughness, 0.05));
-                let g = geometry_smith(n, view_dir, l_dir, roughness);
-                let f = fresnel_schlick(max(dot(view_dir, hv), 0.0), albedo);
-                let denom = 4.0 * n_dot_v * max(n_dot_l, 0.001);
-                color = color + f * d * g * n_dot_l * radiance / denom;
-            }} else {{
-                color = color + (albedo / SH_PI) * radiance * n_dot_l;
-            }}
-        }}
-        if (sky_on) {{
-            if (metallic > 0.5) {{
-                color = color + ibl_spec * fresnel_schlick(n_dot_v, albedo) * 0.15;
-            }} else {{
-                let f_d = fresnel_schlick(n_dot_v, vec3<f32>(0.04));
-                color = color + ibl_diff * albedo * (vec3<f32>(1.0) - f_d) * 0.15;
-            }}
+        let n = surface_normal(obj, p, -rd);
+        if (GLASS && MAT[3u * obj + 2u].x < 0.99) {{
+            color = glass_color(obj, p, rd, n);
+        }} else {{
+            color = shade_surface(obj, p, rd, n);
         }}
     }}
     let mapped = pow(max(aces(color), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
@@ -743,9 +760,130 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 }}
 """
 
+_SHADOW_STUB = "fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
+GLASS_STACK = 8     # pending reflected rays; bounds max_bounces
+GLASS_STEPS = 256
+GLASS_BIAS = 0.005  # origin offset off the interface, as the Taichi path tracer
+
+# Glass, mirroring the opaque-object-free part of ``render_raytrace_sample``
+# without its randomness: at a glass hit the Fresnel split is followed both
+# ways (the reflected ray goes on a small stack, the refracted ray continues),
+# weighted by the reflectance instead of chosen by a coin, so the result is
+# the Monte-Carlo estimate's expectation. Tint applies on exit only, total
+# internal reflection reflects with full weight, a ray that has used its
+# ``max_bounces`` interactions adds the background along its direction, and
+# an escaped secondary ray adds it only when the skylight is on. An opaque
+# hit is shaded by ``shade_surface`` and ends the path (no diffuse GI).
+_GLASS_FN = """
+fn march(ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {{
+    var s = rd;
+    if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
+    if (abs(s.y) < 1e-20) {{ s.y = 1e-20; }}
+    if (abs(s.z) < 1e-20) {{ s.z = 1e-20; }}
+    let inv = vec3<f32>(1.0) / s;
+    let t_max = C[18];
+    var t = 0.0;
+    for (var k = 0; k < {steps}; k = k + 1) {{
+        let r = scene_field(ro + rd * t, ro, inv, t, 0.001);
+        // |d|: a ray inside glass sees a negative field.
+        if (abs(r.x) < 0.001 && r.y >= 0.0) {{ return vec2<f32>(t, r.y); }}
+        t = t + max(abs(r.x), 0.001);
+        if (t > t_max) {{ break; }}
+    }}
+    return vec2<f32>(-1.0, -1.0);
+}}
+
+fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<f32> {{
+    let max_b = u32(C[28]);
+    let sky_on = env(1u).w > 0.5;
+    var total = vec3<f32>(0.0);
+    var s_ro: array<vec3<f32>, {stack}>;
+    var s_rd: array<vec3<f32>, {stack}>;
+    var s_w: array<vec3<f32>, {stack}>;
+    var s_d: array<u32, {stack}>;
+    var sp = 0;
+    var have_hit = true;
+    var have_ray = false;
+    var ro = vec3<f32>(0.0);
+    var rd = rd0;
+    var wgt = vec3<f32>(1.0);
+    var depth = 0u;
+    var obj = obj0;
+    var p = p0;
+    var n = n0;
+    for (var guard = 0; guard < 96; guard = guard + 1) {{
+        if (!have_hit) {{
+            if (!have_ray) {{
+                if (sp == 0) {{ break; }}
+                sp = sp - 1;
+                ro = s_ro[sp]; rd = s_rd[sp]; wgt = s_w[sp]; depth = s_d[sp];
+            }}
+            have_ray = false;
+            let r = march(ro, rd);
+            if (r.y < 0.0) {{
+                if (sky_on) {{ total = total + wgt * background(rd); }}
+                continue;
+            }}
+            obj = u32(r.y);
+            p = ro + rd * r.x;
+            n = surface_normal(obj, p, -rd);
+        }}
+        have_hit = false;
+        let m2 = MAT[3u * obj + 2u];
+        if (m2.x >= 0.99) {{
+            total = total + wgt * shade_surface(obj, p, rd, n);
+            continue;
+        }}
+        let m0 = MAT[3u * obj];
+        total = total + wgt * MAT[3u * obj + 1u].xyz;
+        let entering = dot(rd, n) < 0.0;
+        var nl = -n;
+        var eta = m2.y;
+        if (entering) {{ nl = n; eta = 1.0 / m2.y; }}
+        let cos_i = abs(dot(rd, nl));
+        var r0 = (1.0 - m2.y) / (1.0 + m2.y);
+        r0 = r0 * r0;
+        let fr = r0 + (1.0 - r0) * pow(1.0 - cos_i, 5.0);
+        let refl = (1.0 - m0.w) * vec3<f32>(fr) + m0.w * fresnel_schlick(cos_i, m0.xyz);
+        // refract (Taichi's convention: zero vector on total internal reflection)
+        let k = 1.0 - eta * eta * (1.0 - dot(rd, nl) * dot(rd, nl));
+        var rd_refr = vec3<f32>(0.0);
+        if (k >= 0.0) {{ rd_refr = eta * rd - (eta * dot(rd, nl) + sqrt(k)) * nl; }}
+        let rd_refl = rd - 2.0 * dot(nl, rd) * nl;
+        let last = depth + 1u >= max_b;
+        var w_refl = wgt * refl;
+        if (dot(rd_refr, rd_refr) < 0.01) {{ w_refl = wgt; }}
+        // reflected branch
+        if (max(w_refl.x, max(w_refl.y, w_refl.z)) > 1e-4) {{
+            if (last) {{
+                total = total + w_refl * background(rd_refl);
+            }} else if (sp < {stack}) {{
+                s_ro[sp] = p + nl * {bias}; s_rd[sp] = rd_refl; s_w[sp] = w_refl; s_d[sp] = depth + 1u;
+                sp = sp + 1;
+            }}
+        }}
+        if (dot(rd_refr, rd_refr) < 0.01) {{ continue; }}
+        // refracted branch (tinted on exit only)
+        var w_t = wgt * (vec3<f32>(1.0) - refl);
+        if (!entering) {{ w_t = w_t * m0.xyz; }}
+        if (max(w_t.x, max(w_t.y, w_t.z)) <= 1e-4) {{ continue; }}
+        if (last) {{
+            total = total + w_t * background(rd_refr);
+            continue;
+        }}
+        ro = p - nl * {bias};
+        rd = rd_refr;
+        wgt = w_t;
+        depth = depth + 1u;
+        have_ray = true;
+    }}
+    return total;
+}}
+"""
+
 
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
-               lists: bool = False, shadows: bool = False) -> str:
+               lists: bool = False, shadows: bool = False, glass: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
     every group's functions, the field, and the kernel."""
@@ -764,7 +902,9 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
                             shade_bindings=_SHADE_BINDINGS if kind == "shade" else "")
     shadowing = shadows and kind == "shade"
-    flag = (f"const RAY_AWARE: bool = {'true' if ((ray_aware or lists) and kind == 'trace') or shadowing else 'false'};\n"
+    glassy = glass and kind == "shade"
+    flag = (f"const RAY_AWARE: bool = {'true' if ((ray_aware or lists) and kind == 'trace') or shadowing or glassy else 'false'};\n"
+            f"const GLASS: bool = {'true' if glassy else 'false'};\n"
             f"const SHADOWS: bool = {'true' if shadowing else 'false'};\n"
             f"const SHADOW_BIAS: f32 = {SHADOW_BIAS};\n"
             f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n")
@@ -773,11 +913,18 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
         # The shading kernel only needs the raw per-object fields, not the BVH.
         field = _RAW.format(raw_cases=raw_cases)
         shadow_fn = "fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
-        if shadowing:
+        glass_fn = ("fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<f32> "
+                    "{ return vec3<f32>(0.0); }\n")
+        if shadowing or glassy:
             field = _FIELD.format(cases=cases, stack=BVH_STACK) + field
             shadow_fn = _SHADOW_FN.format(steps=SHADOW_STEPS, min_step=SHADOW_MIN_STEP,
                                           cap=SHADOW_CAP, stack=BVH_STACK)
-        main = _SHADE_MAIN.format(wg=workgroup, shadow_fn=shadow_fn)
+        if shadowing is False:
+            shadow_fn = ("fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
+                         if not glassy else _SHADOW_STUB)
+        if glassy:
+            glass_fn = _GLASS_FN.format(steps=GLASS_STEPS, stack=GLASS_STACK, bias=GLASS_BIAS)
+        main = _SHADE_MAIN.format(wg=workgroup, shadow_fn=shadow_fn, glass_fn=glass_fn)
     elif kind == "tiles":
         field = ""
         main = _TILES_MAIN.format(wg=workgroup, ts=TILE_SIZE, cap=TILE_CAP)
