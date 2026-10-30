@@ -630,6 +630,22 @@ def test_glass(wgsl_run):
     y = s2.render(c2, t2, m2, [sun], env, r2, shadows=True, glass=True)
     check("with no glass in the scene, glass=True renders the same image",
           float(np.abs(x - y).max()) < 1e-6)
+    # per-ray leaf lists change nothing: glass over a floor with a wall of small spheres
+    # behind it, and a column of more leaves than GLASS_CAP along the central ray
+    cols = [ir.Sphere(0.15).at((0.0, 0.0, 2.0 + 0.5 * k)) for k in range(wgsl_scene.GLASS_CAP + 6)]
+    scn = wgsl_run.WgslScene([ball] + cols + [ir.Box((15.0, 0.1, 15.0)).at((0, -1.2, 0))])
+    mats = [Material(color=tint, alpha=0.2, ior=ior)] + [Material(color=(0.9, 0.3, 0.2))] * len(cols) \
+        + [Material(color=(0.7, 0.7, 0.7))]
+    sun2 = Light(pos=(0.3, 1.0, -0.6), intensity=3.0, type=1)
+    for sh in (False, True):
+        a = scn.render(cam, tgt, mats, [sun2], env, (80, 80), 64.0, glass=True, shadows=sh, glass_lists=True)
+        b = scn.render(cam, tgt, mats, [sun2], env, (80, 80), 64.0, glass=True, shadows=sh, glass_lists=False)
+        check(f"glass rays with leaf lists give the BVH walk's image (shadows={sh}; the central ray "
+              f"crosses {len(cols)} > GLASS_CAP leaves)",
+              float(np.abs(a - b).max()) < 1e-4, f"max diff {np.abs(a - b).max():.1e}")
+    a = scn.render(cam, tgt, mats, [sun2], env, (80, 80), 64.0, glass=True, glass_lists=True)
+    plain = scn.render(cam, tgt, mats, [sun2], env, (80, 80), 64.0, glass=False)
+    check("... and the glass is visible in that scene", float(np.abs(a - plain).max()) > 0.05)
     # a glass sphere over an emissive floor and an emissive wall, against Taichi's path
     # tracer (its sampling is the Fresnel coin the kernel replaces by weights)
     try:

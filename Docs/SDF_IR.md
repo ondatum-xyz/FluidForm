@@ -456,7 +456,7 @@ for IR-built objects, and `wgsl_run.WgslScene` runs it:
   the result is the same either way. Lists are rebuilt for every trace, so a
   new camera or an edit needs nothing else.
 
-`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~70 s), 68
+`Tests/test_sdf_ir_wgsl_scene.py` (suite `sdf_ir_wgsl_scene`, ~70 s), 71
 checks (shading, shadows and glass are under "Shading" below; leaf lists: the same hits, ids and
 steps as the ray-aware walk for eight ribbons, a second camera and after an
 edit, with both fall-backs shown to run and to agree with the walk, and a
@@ -585,21 +585,26 @@ coat blends the reflectance towards `fresnel_schlick(cos, color)`; the origin
 is pushed 0.005 off the interface; a ray that has used its `max_bounces`
 interactions adds the background along its direction, and an escaped
 secondary ray adds it only when the skylight is on (both as in Taichi).
-Secondary rays are traced by a 256-step march on `|d|` through the BVH
-(`scene_field`), and an opaque hit is shaded by the same function as a primary
+Secondary rays are traced by a 256-step march on `|d|`. Each ray first
+collects the BVH leaves it crosses (one stack walk, entry and exit distances,
+cap `GLASS_CAP` = 16, `glass_lists=True`) and marches only those, as the
+shadow rays and the primary rays do; a ray crossing more leaves walks the BVH
+at each step instead. An opaque hit is shaded by the same function as a primary
 hit (shadowed with `shadows=True`) and ends the path.
 
 What it does not do, and Taichi does: diffuse global illumination (an
 opaque surface seen through glass gets its direct light and 0.15 ambient, but
 none of the light a neighbour bounces onto it), mirror bounces off opaque
 metals, pixel jitter (so the kernel's edges are aliased where Taichi's
-average), and per-ray leaf lists for secondary rays (they walk the BVH). A
+average). A
 ray inside glass steps by `|d|` of the scene's minimum, so a second object
 inside a glass one can be overstepped, as in Taichi.
 
 Test M9: the Fresnel series through a sphere's centre against a NumPy walk
 (2, 3 and 5 bounces: identical to 4 digits); ior 1 with no tint is
 invisible; a scene without glass renders the same image with `glass=True`;
+lists and the BVH walk give the same image, with a column of 22 leaves along
+the central ray past the cap, with and without shadows (max difference 0);
 and a glass sphere over an emissive floor and wall (albedo 0, so Taichi has
 no diffuse GI to differ by) against `render_raytrace_sample`, 192 samples,
 away from edges: mean error 8.8e-4, max 0.022, whereas drawing the sphere
@@ -609,10 +614,16 @@ noise; I have not pinned down its cause (Taichi's jittered samples across the
 steep Fresnel gradients near the rim are my guess, untested). The Taichi half
 of the test runs on the CPU and takes about 40 s.
 
-Cost, 640×400, one glass sphere over a floor and a wall (3 objects, the
-sphere about 15% of the frame), median of 7 with 20 frames per submission,
-machine busy: 0.9 ms opaque, about 3–4 ms with glass (the shadows run
-inside that noise). The secondary rays have no leaf lists yet.
+Cost, 640×400, median of 9, 20 frames per submission, load average ~2 (the
+numbers repeated to 3 digits across two rounds), sun shadows off, so the two
+columns differ only in how the glass rays find their leaves:
+
+| scene | opaque | glass, BVH walk | glass, leaf lists |
+|---|---:|---:|---:|
+| floor, wall, 1 glass sphere (3 objects) | 0.85 | 4.29 | 1.75 (2.5×) |
+| floor + 25 glass spheres | n/m | 23.95 | 3.72 (6.4×) |
+
+(The opaque figure is from an earlier, busier run and is only indicative.)
 
 **What this leaves out:** the SDF cache and grid objects, relaxed tracing,
 fluids and meshes (anything with a `Native` part is rejected), soft shadows, diffuse and metal bounces
@@ -646,8 +657,8 @@ one-tree tracer was a duplicate shader and is gone: a single tree traces as
 
 ## Next phases
 
-4. Finish the WGSL backend: relaxed tracing, leaf lists for glass rays
-   (shadows and glass are done), more IR
+4. Finish the WGSL backend: relaxed tracing (shadows, glass and leaf lists
+   for both are done), more IR
    nodes so fewer objects are `Native` (item 5), and a Slang emitter.
 5. More nodes (the remaining primitives and lattices, bend with a proper
    Lipschitz rule, tile/patterns) so fewer objects fall back to `Native`.
