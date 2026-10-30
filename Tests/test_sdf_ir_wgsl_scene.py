@@ -25,6 +25,9 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
       background equal the shading formulas evaluated in NumPy; emission adds;
       a metal reflects; a point light falls off with distance squared
   M8  shadow rays against analytic occlusion (floor + sphere, sun and point light)
+  M9  glass: the Fresnel series through a sphere's centre (NumPy), ior 1 invisible,
+      opaque scenes unchanged, and a glass sphere over emissive surfaces against
+      Taichi's path tracer
   M7  shading against Taichi: the same scene, lights, materials and
       environment through `render_raytrace_motion` + `_rt_tonemap`: images
       agree to within float error except a few silhouette pixels
@@ -571,6 +574,132 @@ def test_shadows(wgsl_run):
 
 
 
+def _glass_centre(R0, tint, bg, max_b):
+    """Whitted walk of the ray through a glass sphere's centre (normal
+    incidence everywhere, so one reflectance R0 at every interface), as
+    ``_GLASS_FN`` does it with the skylight on: an escaped ray adds the
+    background, a ray out of bounces adds it too."""
+    def walk(entering, depth, w):
+        last = depth + 1 >= max_b
+        tot = np.zeros(3)
+        if entering:
+            tot += w * R0 * bg                                  # reflected back to the camera
+            wt = w * (1 - R0)
+            tot += wt * bg if last else walk(False, depth + 1, wt)
+        else:
+            tot += w * (1 - R0) * np.asarray(tint) * bg         # leaves the sphere
+            wr = w * R0
+            tot += wr * bg if last else walk(False, depth + 1, wr)
+        return tot
+    return walk(True, 0, 1.0)
+
+
+def test_glass(wgsl_run):
+    print("M9 glass")
+    cam, tgt, res = np.array([0.0, 0.0, -5.0]), np.zeros(3), (41, 41)
+    ci, cj = res[0] // 2, res[1] // 2
+    env = Environment(bg_color=(0.2, 0.3, 0.4), use_gradient=False, skylight_enabled=True,
+                      skylight_color=(0.6, 0.6, 0.6), skylight_intensity=0.5)
+    bg = np.asarray(env.bg_color) + np.asarray(env.skylight_color) * env.skylight_intensity
+    tint, ior = (0.9, 1.0, 0.8), 1.5
+    ball = ir.Sphere(1.0)
+    w = wgsl_run.WgslScene([ball])
+    R0 = ((1 - ior) / (1 + ior)) ** 2
+    for mb in (2, 3, 5):
+        img = w.render(cam, tgt, [Material(color=tint, alpha=0.2, ior=ior)], [], env, res,
+                       glass=True, max_bounces=mb)
+        want = _aces_gamma(_glass_centre(R0, tint, bg, mb))
+        check(f"centre ray through a glass sphere, {mb} bounces: Fresnel series and tint (NumPy)",
+              float(np.abs(img[ci, cj] - want).max()) < 2e-3,
+              f"{np.round(img[ci, cj], 4)} vs {np.round(want, 4)}")
+    clear = w.render(cam, tgt, [Material(color=(1, 1, 1), alpha=0.2, ior=1.0)], [], env, res,
+                     glass=True, max_bounces=3)
+    check("ior 1 and no tint is invisible (the background everywhere)",
+          float(np.abs(clear - _aces_gamma(bg)).max()) < 2e-3, f"{np.abs(clear - _aces_gamma(bg)).max():.1e}")
+    a = w.render(cam, tgt, [Material(color=tint, alpha=0.2, ior=ior)], [], env, res, glass=True, max_bounces=3)
+    b = w.render(cam, tgt, [Material(color=tint, alpha=0.2, ior=ior)], [], env, res, glass=False)
+    check("glass=False shades the same object as an opaque surface (differs)",
+          float(np.abs(a - b).max()) > 0.02)
+    # opaque scenes are untouched by the glass kernel
+    floor = ir.Box((15.0, 0.1, 15.0)).at((0, -0.1, 0))
+    s2 = wgsl_run.WgslScene([floor, ir.Sphere(0.7).at((0, 0.7, 0))])
+    sun = Light(pos=(0.6, 1.0, -0.4), intensity=3.0, type=1)
+    m2 = [Material(color=(0.8, 0.8, 0.8))] * 2
+    c2, t2, r2 = np.array([0.0, 4.0, -6.0]), np.array([0.0, 0.3, 0.0]), (60, 40)
+    x = s2.render(c2, t2, m2, [sun], env, r2, shadows=True)
+    y = s2.render(c2, t2, m2, [sun], env, r2, shadows=True, glass=True)
+    check("with no glass in the scene, glass=True renders the same image",
+          float(np.abs(x - y).max()) < 1e-6)
+    # a glass sphere over an emissive floor and an emissive wall, against Taichi's path
+    # tracer (its sampling is the Fresnel coin the kernel replaces by weights)
+    try:
+        import taichi as ti
+        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+        from fluidform.primitives import Box, Sphere
+        from fluidform.scene_renderer import Scene
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    floor_t = Box(center=V(0, -0.1, 0), bounds=V(15, 0.1, 15))
+    ball_t = Sphere(center=V(0, 1, 0), radius=1.0)
+    wall_t = Box(center=V(0, 1, 4), bounds=V(2.5, 1, 0.2))
+    for o, rad in ((floor_t, (0.7, 0.7, 0.7)), (wall_t, (0.9, 0.2, 0.2))):
+        o.material.color, o.material.emissivity, o.material.radiance = V(0, 0, 0), 0.1, V(*rad)
+    ball_t.material.alpha, ball_t.material.ior, ball_t.material.color = 0.2, 1.5, V(0.9, 1.0, 0.9)
+    objs = [floor_t, ball_t, wall_t]
+    res3, cam3, tgt3 = (80, 60), np.array([0.0, 1.6, -3.6]), np.array([0.0, 1.0, 0.0])
+    sc = Scene(objects=objs, res=res3, headless=True, build_volume=None, sdf_cache=False,
+               background_color=[0.2, 0.3, 0.4], use_gradient=False)
+    sc.skylight_enabled[None] = 0
+    sc._build_bvh()
+    sc.sync_uniforms()
+    sc.set_render_mode(1)
+    sc.sync_uniforms()
+    sc._rt_clear()
+    for f in range(192):
+        sc.render_raytrace_sample(V(*cam3), V(*tgt3), f, 1, sc.rt_max_bounces)
+    sc._rt_tonemap()
+    ti.sync()
+    ref = sc.pixels_accum.to_numpy()
+    u = sc.uniforms[None]
+    env3 = Environment(tuple(u.bg_color), tuple(u.sky_zenith_color), bool(u.use_gradient),
+                       bool(u.skylight_enabled), tuple(u.skylight_color), float(u.skylight_intensity))
+    mats = [Material(tuple(o.material.color.to_numpy()), float(o.material.metallic),
+                     float(o.material.roughness), float(o.material.emissivity),
+                     tuple(o.material.radiance.to_numpy()), float(o.material.alpha),
+                     float(o.material.ior)) for o in objs]
+    w3 = wgsl_run.WgslScene([o.to_ir() for o in objs])
+    img3 = w3.render(cam3, tgt3, mats, [], env3, res3, glass=True, max_bounces=sc.rt_max_bounces)
+    ids3 = w3.trace(cam3, tgt3, res3, t_max=64.0)[1]
+    err = np.abs(img3 - ref).max(axis=2)
+    # Taichi jitters each sample inside the pixel, the kernel does not: leave out pixels
+    # within 2 of an edge of the reference
+    edge = np.zeros(err.shape, bool)
+    for ax in (0, 1):
+        dd = np.abs(np.diff(ref, axis=ax)).max(axis=2) > 0.03
+        if ax == 0:
+            edge[1:] |= dd
+            edge[:-1] |= dd
+        else:
+            edge[:, 1:] |= dd
+            edge[:, :-1] |= dd
+    far = edge.copy()
+    for dx in range(-2, 3):
+        for dy in range(-2, 3):
+            far |= np.roll(np.roll(edge, dx, 0), dy, 1)
+    inner = ~far
+    glass_px = (ids3 == 1) & inner
+    check("glass over emissive surfaces vs Taichi's path tracer: interior mean error < 2e-3",
+          float(err[inner].mean()) < 2e-3 and glass_px.sum() > 100,
+          f"{err[inner].mean():.1e} over {int(inner.sum())} pixels ({int(glass_px.sum())} behind the sphere)")
+    check("... and no interior pixel is off by more than 0.05 (sampling noise)",
+          float(err[inner].max()) < 0.05, f"max {err[inner].max():.3f}")
+    off3 = w3.render(cam3, tgt3, mats, [], env3, res3, glass=False)
+    check("... where treating the sphere as opaque is wrong (the check has teeth)",
+          float(np.abs(off3 - ref).max(axis=2)[glass_px].mean()) > 20 * float(err[glass_px].mean()))
+
+
 if __name__ == "__main__":
     test_layout()
     try:
@@ -588,6 +717,7 @@ if __name__ == "__main__":
         test_shading(wgsl_run)
         test_shading_taichi(wgsl_run)
         test_shadows(wgsl_run)
+        test_glass(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
