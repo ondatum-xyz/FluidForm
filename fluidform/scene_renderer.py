@@ -2584,6 +2584,7 @@ class Scene:
         a_mat_diffusivity   = np.zeros(n, dtype=np.float32)
         a_mat_emissivity    = np.zeros(n, dtype=np.float32)
         a_mat_radiance      = np.zeros((n, 3), dtype=np.float32)
+        a_mat_coat          = np.zeros((n, 2), dtype=np.float32)   # coat, coat_roughness
         a_is_ref            = np.zeros(n, dtype=np.int32)
         a_is_enabled        = np.zeros(n, dtype=np.int32)
         a_csg_mode          = np.zeros(n, dtype=np.int32)
@@ -2610,6 +2611,7 @@ class Scene:
             a_mat_diffusivity[i] = float(obj.material.diffusivity)
             a_mat_emissivity[i]  = float(obj.material.emissivity)
             a_mat_radiance[i]    = (float(obj.material.radiance[0]), float(obj.material.radiance[1]), float(obj.material.radiance[2]))
+            a_mat_coat[i]        = (float(obj.material.coat), float(obj.material.coat_roughness))
             a_is_ref[i]     = 1 if isinstance(obj, References) else 0
             a_is_enabled[i] = 1 if getattr(obj, 'enabled', True) else 0
 
@@ -2859,7 +2861,7 @@ class Scene:
             self._upload_obj_buffer(
                 n, a_type_id, a_center, a_orientation, a_params,
                 a_mat_color, a_mat_alpha, a_mat_metallic, a_mat_roughness,
-                a_mat_ior, a_mat_diffusivity, a_mat_emissivity, a_mat_radiance,
+                a_mat_ior, a_mat_diffusivity, a_mat_emissivity, a_mat_radiance, a_mat_coat,
                 a_is_ref, a_is_enabled, a_csg_mode, a_csg_k,
                 a_aux_type_id, a_aux_params, a_aux_center, a_aux_orientation,
             )
@@ -2945,6 +2947,7 @@ class Scene:
         mat_diffusivity: ti.types.ndarray(),
         mat_emissivity: ti.types.ndarray(),
         mat_radiance: ti.types.ndarray(),
+        mat_coat: ti.types.ndarray(),
         is_ref: ti.types.ndarray(),
         is_enabled: ti.types.ndarray(),
         csg_mode: ti.types.ndarray(),
@@ -2970,6 +2973,8 @@ class Scene:
             self.obj_buffer[i].material.diffusivity = mat_diffusivity[i]
             self.obj_buffer[i].material.emissivity = mat_emissivity[i]
             self.obj_buffer[i].material.radiance = ti.Vector([mat_radiance[i, 0], mat_radiance[i, 1], mat_radiance[i, 2]])
+            self.obj_buffer[i].material.coat = mat_coat[i, 0]
+            self.obj_buffer[i].material.coat_roughness = mat_coat[i, 1]
             self.obj_buffer[i].is_ref = is_ref[i]
             self.obj_buffer[i].is_enabled = is_enabled[i]
             self.obj_buffer[i].csg_mode = csg_mode[i]
@@ -3008,6 +3013,7 @@ class Scene:
         a_mat_diffusivity  = np.zeros(n, dtype=np.float32)
         a_mat_emissivity   = np.zeros(n, dtype=np.float32)
         a_mat_radiance     = np.zeros((n, 3), dtype=np.float32)
+        a_mat_coat         = np.zeros((n, 2), dtype=np.float32)    # coat, coat_roughness
 
         for i in range(n):
             obj = self.objects[i]
@@ -3019,10 +3025,11 @@ class Scene:
             a_mat_diffusivity[i] = float(obj.material.diffusivity)
             a_mat_emissivity[i]  = float(obj.material.emissivity)
             a_mat_radiance[i]    = (float(obj.material.radiance[0]), float(obj.material.radiance[1]), float(obj.material.radiance[2]))
+            a_mat_coat[i]        = (float(obj.material.coat), float(obj.material.coat_roughness))
 
         self._upload_materials(
             n, a_mat_color, a_mat_alpha, a_mat_metallic, a_mat_roughness,
-            a_mat_ior, a_mat_diffusivity, a_mat_emissivity, a_mat_radiance,
+            a_mat_ior, a_mat_diffusivity, a_mat_emissivity, a_mat_radiance, a_mat_coat,
         )
 
     @ti.kernel
@@ -3037,6 +3044,7 @@ class Scene:
         mat_diffusivity: ti.types.ndarray(),
         mat_emissivity: ti.types.ndarray(),
         mat_radiance: ti.types.ndarray(),
+        mat_coat: ti.types.ndarray(),
     ):
         """Phase 21 (#38): bulk-scatter only the material struct fields into
         obj_buffer — the cheap path used by sync_materials()."""
@@ -3049,6 +3057,8 @@ class Scene:
             self.obj_buffer[i].material.diffusivity = mat_diffusivity[i]
             self.obj_buffer[i].material.emissivity = mat_emissivity[i]
             self.obj_buffer[i].material.radiance = ti.Vector([mat_radiance[i, 0], mat_radiance[i, 1], mat_radiance[i, 2]])
+            self.obj_buffer[i].material.coat = mat_coat[i, 0]
+            self.obj_buffer[i].material.coat_roughness = mat_coat[i, 1]
 
     def _prepare_point_clouds(self):
         if not self.point_clouds:
@@ -7390,8 +7400,8 @@ class Scene:
                             denom  = 4.0 * n_dot_v * ti.max(n_dot_l, 0.001)
                             direct = F_ct * D * G * n_dot_l * radiance * shadow / denom
                         else:
-                            # Diffuse: Lambertian
-                            direct = (mat.color / 3.14159) * radiance * n_dot_l * shadow
+                            # Diffuse: Lambertian, under an optional clearcoat
+                            direct = self._coat_direct(mat, n, view_dir, l_dir, n_dot_v, n_dot_l, radiance) * shadow
                         # Phase 16: MIS power-heuristic weight for NEE.
                         # For delta lights (directional/point) p_nee = 1.0.
                         # p_bsdf is the BSDF PDF evaluated in the light direction,
@@ -7544,10 +7554,25 @@ class Scene:
                     ro      = p + n * 0.005
                     throughput *= F
                 else:
-                    # Diffuse: cosine-weighted hemisphere scatter
-                    rd = self._random_cosine_hemisphere(n)
-                    ro = p + n * 0.005
-                    throughput *= mat.color
+                    # Diffuse, under an optional clearcoat: the coat reflects with
+                    # probability P = coat * Fresnel (F0 = 0.04), sampled exactly, so
+                    # neither branch needs reweighting. With coat = 0 no random number
+                    # is drawn, so uncoated scenes keep the same sequence.
+                    coat_hit = 0
+                    if mat.coat > 0.0:
+                        cos_c = ti.max(n.dot(-rd), 0.0)
+                        P_c = mat.coat * (0.04 + 0.96 * ti.pow(1.0 - cos_c, 5.0))
+                        if ti.random() < P_c:
+                            coat_hit = 1
+                    if coat_hit == 1:
+                        a_c = mat.coat_roughness
+                        rd = ((1.0 - a_c) * self.reflect(rd, n) + a_c * self._random_cosine_hemisphere(n)).normalized()
+                        ro = p + n * 0.005
+                    else:
+                        # Diffuse: cosine-weighted hemisphere scatter
+                        rd = self._random_cosine_hemisphere(n)
+                        ro = p + n * 0.005
+                        throughput *= mat.color
 
                 throughput *= rr_scale
 
@@ -7762,7 +7787,7 @@ class Scene:
                             denom  = 4.0 * n_dot_v * ti.max(n_dot_l, 0.001)
                             direct = F_ct * D * G * n_dot_l * radiance / denom
                         else:
-                            direct = (mat.color / 3.14159) * radiance * n_dot_l
+                            direct = self._coat_direct(mat, n, view_dir, l_dir, n_dot_v, n_dot_l, radiance)
                         color += direct
 
                     # Ambient IBL — weighted to match render_raytrace_sample's
@@ -7778,6 +7803,8 @@ class Scene:
                             F_d  = self.fresnel_schlick(n_dot_v, F0_d)
                             kD   = ti.Vector([1.0, 1.0, 1.0]) - F_d
                             color += ibl_diff * mat.color * kD * 0.15
+                            if mat.coat > 0.0:      # the coat mirrors the environment
+                                color += ibl_spec * mat.coat * F_d
 
             # PointCloudField volumetric visualization (issue #85) — same
             # treatment as render_raytrace_sample's primary-ray composite,
@@ -8505,6 +8532,22 @@ class Scene:
     @ti.func
     def fresnel_schlick(self, cos_theta, F0):
         return F0 + (1.0 - F0) * ti.pow(1.0 - cos_theta, 5.0)
+
+    @ti.func
+    def _coat_direct(self, mat, n, v, l, n_dot_v, n_dot_l, radiance):
+        """Direct light on an opaque dielectric: Lambertian base under a clearcoat
+        of weight mat.coat (GGX, F0 = 0.04, roughness mat.coat_roughness). The base
+        gets what the coat doesn't reflect. mat.coat = 0 is plain Lambertian."""
+        out = (mat.color / 3.14159) * radiance * n_dot_l
+        if mat.coat > 0.0:
+            h     = (v + l).normalized()
+            F     = 0.04 + 0.96 * ti.pow(1.0 - ti.max(v.dot(h), 0.0), 5.0)
+            D     = self.distribution_ggx(n, h, ti.max(mat.coat_roughness, 0.05))
+            G     = self.geometry_smith(n, v, l, ti.max(mat.coat_roughness, 0.05))
+            spec  = F * D * G / (4.0 * n_dot_v * ti.max(n_dot_l, 0.001))
+            F_v   = 0.04 + 0.96 * ti.pow(1.0 - n_dot_v, 5.0)
+            out   = out * (1.0 - mat.coat * F_v) + mat.coat * spec * radiance * n_dot_l
+        return out
 
     # ── Phase 15: MIS PDF helpers ─────────────────────────────────────────────
     # These functions return the probability density (in solid-angle measure) for
