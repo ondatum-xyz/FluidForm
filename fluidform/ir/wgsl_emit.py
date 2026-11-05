@@ -21,6 +21,266 @@ from . import nodes as n
 #: Declared by the host module; the emitted functions read their PARAMs here.
 PARAM_BUFFER = "P"
 
+HELPERS = """
+fn ir_ls_gyroid(sp: vec3<f32>) -> f32 {
+    return sin(sp.x) * cos(sp.y) + sin(sp.y) * cos(sp.z) + sin(sp.z) * cos(sp.x);
+}
+
+fn ir_ls_schwarz_p(sp: vec3<f32>) -> f32 {
+    return cos(sp.x) + cos(sp.y) + cos(sp.z);
+}
+
+fn ir_ls_schwarz_d(sp: vec3<f32>) -> f32 {
+    return sin(sp.x) * sin(sp.y) * sin(sp.z) + sin(sp.x) * cos(sp.y) * cos(sp.z)
+         + cos(sp.x) * sin(sp.y) * cos(sp.z) + cos(sp.x) * cos(sp.y) * sin(sp.z);
+}
+
+fn ir_ls_lidinoid(sp: vec3<f32>) -> f32 {
+    let s = sin(sp);
+    let c = cos(sp);
+    let c2 = cos(2.0 * sp);
+    return 0.5 * (s.x * c.y * c.z + c.x * s.y * c.z + c.x * c.y * s.z)
+         - 0.5 * (c2.x * c2.y + c2.y * c2.z + c2.z * c2.x);
+}
+
+fn ir_ls_neovius(sp: vec3<f32>) -> f32 {
+    let c = cos(sp);
+    return 3.0 * (c.x + c.y + c.z) + 4.0 * c.x * c.y * c.z;
+}
+
+fn ir_ls_fischer_koch(sp: vec3<f32>) -> f32 {
+    let s = sin(sp);
+    let c = cos(sp);
+    let c2 = cos(2.0 * sp);
+    return c2.x * s.y * c.z + c.x * c2.y * s.z + s.x * c.y * c2.z;
+}
+
+fn ir_ls_split_p(sp: vec3<f32>) -> f32 {
+    let s = sin(sp);
+    let c = cos(sp);
+    let c2 = cos(2.0 * sp);
+    return 1.1 * (sin(2.0 * sp.x) * s.z * c.y + sin(2.0 * sp.y) * s.x * c.z + sin(2.0 * sp.z) * s.y * c.x)
+         - 0.2 * (c2.x * c2.y + c2.y * c2.z + c2.z * c2.x)
+         - 0.4 * (c2.x + c2.y + c2.z);
+}
+
+// The 2D box distance the cylinder-like solids share.
+fn ir_box2(dx: f32, dy: f32) -> f32 {
+    return min(max(dx, dy), 0.0) + length(vec2<f32>(max(dx, 0.0), max(dy, 0.0)));
+}
+
+fn ir_sd_torus(p: vec3<f32>, major: f32, minor: f32) -> f32 {
+    return length(vec2<f32>(length(p.xz) - major, p.y)) - minor;
+}
+
+fn ir_sd_cylinder(p: vec3<f32>, radius: f32, height: f32) -> f32 {
+    return ir_box2(length(p.xz) - radius, abs(p.y) - height * 0.5);
+}
+
+fn ir_sd_pipe(p: vec3<f32>, height: f32, radius: f32, thickness: f32) -> f32 {
+    return ir_box2(abs(length(p.xz) - radius) - thickness * 0.5, abs(p.y) - height * 0.5);
+}
+
+fn ir_sd_rounded_box(p: vec3<f32>, half: vec3<f32>, radius: f32) -> f32 {
+    let q = abs(p) - half + radius;
+    return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - radius;
+}
+
+fn ir_sd_ellipsoid(p: vec3<f32>, r: vec3<f32>) -> f32 {
+    let k0 = length(p / r);
+    let k1 = length(p / (r * r));
+    return k0 * (k0 - 1.0) / k1;
+}
+
+fn ir_sd_rounded_cylinder(p: vec3<f32>, ra: f32, rb: f32, height: f32) -> f32 {
+    return ir_box2(length(p.xz) - ra + rb, abs(p.y) - height * 0.5 + rb) - rb;
+}
+
+fn ir_sd_link(p: vec3<f32>, le: f32, ring: f32, tube: f32) -> f32 {
+    let qy = max(abs(p.y) - le, 0.0);
+    return length(vec2<f32>(length(vec2<f32>(p.x, qy)) - ring, p.z)) - tube;
+}
+
+fn ir_sd_round_cone(p: vec3<f32>, r1: f32, r2: f32, h: f32) -> f32 {
+    let qy = p.y + h * 0.5;
+    let b = (r1 - r2) / h;
+    let a = sqrt(max(1.0 - b * b, 0.0));
+    let qx = length(p.xz);
+    let k = qx * (-b) + qy * a;
+    var dist = qx * a + qy * b - r1;
+    if (k < 0.0) {
+        dist = length(vec2<f32>(qx, qy)) - r1;
+    } else if (k > a * h) {
+        dist = length(vec2<f32>(qx, qy - h)) - r2;
+    }
+    return dist;
+}
+
+fn ir_sd_cone(p: vec3<f32>, r1: f32, r2: f32, height: f32) -> f32 {
+    let q = vec2<f32>(length(p.xz), p.y);
+    let h = height * 0.5;
+    let k1 = vec2<f32>(r2, h);
+    let k2 = vec2<f32>(r2 - r1, 2.0 * h);
+    let ca = vec2<f32>(q.x - min(q.x, select(r2, r1, q.y < 0.0)), abs(q.y) - h);
+    let cb = q - k1 + k2 * clamp(dot(k1 - q, k2) / dot(k2, k2), 0.0, 1.0);
+    let s = select(1.0, -1.0, cb.x < 0.0 && ca.y < 0.0);
+    return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
+}
+
+fn ir_sd_pyramid(p: vec3<f32>, h: f32, base: f32) -> f32 {
+    let b = max(base, 1e-6);
+    let inv_b = 1.0 / b;
+    let h_n = h * inv_b;
+    var px = abs(p.x * inv_b);
+    let py = (p.y + h * 0.5) * inv_b;
+    var pz = abs(p.z * inv_b);
+    let m2 = h_n * h_n + 0.25;
+    if (pz > px) {
+        let tmp = px;
+        px = pz;
+        pz = tmp;
+    }
+    px -= 0.5;
+    pz -= 0.5;
+    let qx = pz;
+    let qy = h_n * py - 0.5 * px;
+    let qz = h_n * px + 0.5 * py;
+    let s = max(-qx, 0.0);
+    let t = clamp((qy - 0.5 * pz) / (m2 + 0.25), 0.0, 1.0);
+    let a = m2 * (qx + s) * (qx + s) + qy * qy;
+    let bv = m2 * (qx + 0.5 * t) * (qx + 0.5 * t) + (qy - m2 * t) * (qy - m2 * t);
+    var d2 = 0.0;
+    if (min(qy, -qx * m2 - qy * 0.5) <= 0.0) {
+        d2 = min(a, bv);
+    }
+    var sign_val = 1.0;
+    if (max(qz, -py) < 0.0) {
+        sign_val = -1.0;
+    }
+    var d = sqrt((d2 + qz * qz) / m2) * sign_val;
+    if (py < 0.0) {
+        let mx = max(px, 0.0);
+        let mz = max(pz, 0.0);
+        d = sqrt(mx * mx + mz * mz + py * py);
+    } else if (d < 0.0) {
+        d = max(d, -py);
+    }
+    return d * b;
+}
+
+fn ir_sd_hex_prism(p: vec3<f32>, r: f32, height: f32) -> f32 {
+    let kx = -0.8660254;
+    let ky = 0.5;
+    let kz = 0.57735027;
+    var qx = abs(p.x);
+    var qz = abs(p.z);
+    let dot_val = min(kx * qx + ky * qz, 0.0);
+    qx = qx - 2.0 * dot_val * kx;
+    qz = qz - 2.0 * dot_val * ky;
+    let dx = length(vec2<f32>(qx - clamp(qx, -kz * r, kz * r), qz - r)) * select(-1.0, 1.0, qz - r > 0.0);
+    return ir_box2(dx, abs(p.y) - height * 0.5);
+}
+
+// Distance to the octahedron's edge in the region where `a` is the small axis.
+fn ir_oct_edge(a: f32, b: f32, c: f32, s: f32) -> f32 {
+    let k = clamp(0.5 * (c - b + s), 0.0, s);
+    return length(vec3<f32>(a, b - s + k, c - k));
+}
+
+fn ir_sd_octahedron(p: vec3<f32>, s: f32) -> f32 {
+    let q = abs(p);
+    let m = q.x + q.y + q.z - s;
+    var dist = m * 0.57735027;
+    if (3.0 * q.x < m) {
+        dist = ir_oct_edge(q.x, q.y, q.z, s);
+    } else if (3.0 * q.y < m) {
+        dist = ir_oct_edge(q.y, q.z, q.x, s);
+    } else if (3.0 * q.z < m) {
+        dist = ir_oct_edge(q.z, q.x, q.y, s);
+    }
+    return dist;
+}
+
+fn ir_sd_triangular_prism(p: vec3<f32>, hx: f32, height: f32) -> f32 {
+    let q = abs(p);
+    return max(q.z - height * 0.5, max(q.x * 0.866025 + p.y * 0.5, -p.y) - hx * 0.5);
+}
+
+fn ir_sd_cut_sphere(p: vec3<f32>, r: f32, h: f32) -> f32 {
+    let w = sqrt(r * r - h * h);
+    let qx = length(p.xz);
+    let qy = p.y;
+    let s = (h - r) * qx * qx + w * w * (h + r - 2.0 * qy);
+    var result = 0.0;
+    if (s < 0.0) {
+        result = sqrt(qx * qx + qy * qy) - r;
+    } else if (qx < w) {
+        result = h - qy;
+    } else {
+        result = sqrt((qx - w) * (qx - w) + (qy - h) * (qy - h));
+    }
+    return result;
+}
+
+fn ir_sd_cut_hollow_sphere(p: vec3<f32>, r: f32, h: f32, t: f32) -> f32 {
+    let w = sqrt(r * r - h * h);
+    let qx = length(p.xz);
+    let qy = p.y;
+    var result = 0.0;
+    if (h * qx < w * qy) {
+        let dx = qx - w;
+        let dy = qy - h;
+        result = sqrt(dx * dx + dy * dy) - t;
+    } else {
+        result = abs(sqrt(qx * qx + qy * qy) - r) - t;
+    }
+    return result;
+}
+
+fn ir_sd_solid_angle(p: vec3<f32>, ra: f32, ang: f32) -> f32 {
+    let cx = sin(ang);
+    let cy = cos(ang);
+    let qx = length(p.xz);
+    let qy = p.y;
+    let l = sqrt(qx * qx + qy * qy) - ra;
+    let dot_qc = clamp(qx * cx + qy * cy, 0.0, ra);
+    let mx = qx - cx * dot_qc;
+    let my = qy - cy * dot_qc;
+    let m = sqrt(mx * mx + my * my);
+    let sgn = select(-1.0, 1.0, (cy * qx - cx * qy) > 0.0);
+    return max(l, m * sgn);
+}
+
+fn ir_sd_death_star(p: vec3<f32>, ra: f32, rb: f32, d: f32) -> f32 {
+    let a = (ra * ra - rb * rb + d * d) / (2.0 * d);
+    let b = sqrt(max(ra * ra - a * a, 0.0));
+    let px = p.x;
+    let py = length(p.yz);
+    var dist = 0.0;
+    if (px * b - py * a > d * max(b - py, 0.0)) {
+        dist = sqrt((px - a) * (px - a) + (py - b) * (py - b));
+    } else {
+        let d1 = sqrt(px * px + py * py) - ra;
+        let d2 = sqrt((px - d) * (px - d) + py * py) - rb;
+        dist = max(d1, -d2);
+    }
+    return dist;
+}
+
+fn ir_sd_vesica(p: vec3<f32>, r: f32, d: f32) -> f32 {
+    let b = sqrt(max(r * r - d * d, 0.0));
+    let qx = length(p.xz);
+    let qy = p.y;
+    var dist = 0.0;
+    if ((qy - b) * d > qx * b) {
+        dist = sqrt(qx * qx + (qy - b) * (qy - b));
+    } else {
+        dist = sqrt((qx + d) * (qx + d) + qy * qy) - r;
+    }
+    return dist;
+}
+"""
+
 PRELUDE = """\
 const IR_PI: f32 = 3.14159265358979;
 
@@ -56,7 +316,7 @@ fn ir_intersect(d1: f32, d2: f32, k: f32) -> f32 {
     }
     return res;
 }
-"""
+""" + HELPERS
 
 _AXIS = "xyz"
 
@@ -111,16 +371,34 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"    return length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);\n"
                    f"}}\n")
         return name, o + 3
-    if t is n.Gyroid:
+    if t in _LEVEL_SET:
         val = "-val" if node.invert else "val"
         d = f"{val} - {_p(o + 1)}" if node.sheet else f"abs({val}) - {_p(o + 1)}"
         out.append(f"{sig} {{\n"
                    f"    let freq = 2.0 * IR_PI / {_p(o)};\n"
-                   f"    let sp = p * freq;\n"
-                   f"    let val = sin(sp.x) * cos(sp.y) + sin(sp.y) * cos(sp.z) + sin(sp.z) * cos(sp.x);\n"
-                   f"    return 0.5 * ({d}) / freq;\n"
+                   f"    let val = {_LEVEL_SET[t]}(p * freq);\n"
+                   f"    return {node.NORM!r} * ({d}) / freq;\n"
                    f"}}\n")
         return name, o + 2
+    if t is n.GridLattice:
+        body = ["    let per = " + _p(o) + ";",
+                "    let qa = abs((fract(p / per + 0.5) - 0.5) * per);",
+                "    var dist = 1e10;"]
+        if node.kind in (0, 2):
+            body.append("    dist = min(dist, min(length(qa.yz), min(length(qa.xz), length(qa.xy))));")
+        if node.kind in (1, 2):
+            body += ["    let corner = vec3<f32>(0.5 * per);",
+                     "    let h = clamp(dot(qa, corner) / dot(corner, corner), 0.0, 1.0);",
+                     "    dist = min(dist, length(qa - corner * h));"]
+        out.append(f"{sig} {{\n" + "\n".join(body) + f"\n    return dist - {_p(o + 1)};\n}}\n")
+        return name, o + 2
+    if t in _PRIMITIVE:
+        args, k = [], o
+        for _, size in node.PARAMS:
+            args.append(_p(k) if size == 1 else _vec3(k))
+            k += size
+        out.append(f"{sig} {{ return {_PRIMITIVE[t]}(p, {', '.join(args)}); }}\n")
+        return name, k
     if t is n.Transform:
         child, end = _emit(node.child, o + 7, counter, out, prefix)
         out.append(f"{sig} {{\n"
@@ -168,5 +446,22 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
         return name, end
     raise TypeError(f"no WGSL rule for {t.__name__}")
 
+
+_LEVEL_SET = {
+    n.Gyroid: "ir_ls_gyroid", n.SchwarzP: "ir_ls_schwarz_p", n.SchwarzD: "ir_ls_schwarz_d",
+    n.Lidinoid: "ir_ls_lidinoid", n.Neovius: "ir_ls_neovius",
+    n.FischerKoch: "ir_ls_fischer_koch", n.SplitP: "ir_ls_split_p",
+}
+
+_PRIMITIVE = {
+    n.Torus: "ir_sd_torus", n.Cylinder: "ir_sd_cylinder", n.Pipe: "ir_sd_pipe",
+    n.RoundedBox: "ir_sd_rounded_box", n.Ellipsoid: "ir_sd_ellipsoid",
+    n.RoundedCylinder: "ir_sd_rounded_cylinder", n.Link: "ir_sd_link",
+    n.RoundCone: "ir_sd_round_cone", n.Cone: "ir_sd_cone", n.Pyramid: "ir_sd_pyramid",
+    n.HexPrism: "ir_sd_hex_prism", n.Octahedron: "ir_sd_octahedron",
+    n.TriangularPrism: "ir_sd_triangular_prism", n.CutSphere: "ir_sd_cut_sphere",
+    n.CutHollowSphere: "ir_sd_cut_hollow_sphere", n.SolidAngle: "ir_sd_solid_angle",
+    n.DeathStar: "ir_sd_death_star", n.Vesica: "ir_sd_vesica",
+}
 
 _BLEND = {n.Union: "ir_union", n.Subtract: "ir_subtract", n.Intersect: "ir_intersect"}

@@ -311,9 +311,9 @@ def test_live_edits():
                   and not ((solid < lo - 1e-5) | (solid > hi + 1e-5)).any())
         else:
             check(f"{tag}: edit doesn't reach the compiled kernel (baked, as before)", bad > 0)
-    # A Native part (Cylinder isn't an IR node yet): baked, never certified.
-    from fluidform.primitives import Cylinder
-    cyl = Cylinder(radius=0.5, height=2.0, center=V(0, 0, 0)).apply_twist(0.5)
+    # A Native part (Helix isn't an IR node): baked, never certified.
+    from fluidform.primitives import Helix
+    cyl = Helix(radius=0.5, height=2.0, pitch=1.0, thickness=0.1, center=V(0, 0, 0)).apply_twist(0.5)
     s = scene_of([cyl])
     check("Native part: not live, BVH leaf unbounded",
           not s._ir_entries[0].live and s._object_world_aabb(cyl)[2])
