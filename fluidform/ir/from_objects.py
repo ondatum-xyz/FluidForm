@@ -53,6 +53,9 @@ def _builders():
             P.SolidAngle: lambda o: n.SolidAngle(f(o.radius), f(o.half_angle)),
             P.DeathStar: lambda o: n.DeathStar(f(o.ra), f(o.rb), f(o.d)),
             P.Vesica: lambda o: n.Vesica(f(o.r), f(o.d)),
+            P.Helix: lambda o: n.Helix(f(o.radius), f(o.height), f(o.pitch), f(o.thickness)),
+            P.Thread: lambda o: n.Thread(f(o.major_r), f(o.half_len), f(o.pitch), f(o.taper_r),
+                                         f(o.thread_depth), bool(o.external)),
         }
     return _BUILDERS
 

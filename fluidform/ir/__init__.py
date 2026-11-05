@@ -22,10 +22,10 @@ before composing, to get the closures instead.
 """
 import os
 from .nodes import (Box, Cone, CutHollowSphere, CutSphere, Cylinder, DeathStar,
-                    Ellipsoid, FischerKoch, Gyroid, GridLattice, HexPrism, Intersect,
+                    Ellipsoid, FischerKoch, Gyroid, GridLattice, Helix, HexPrism, Intersect,
                     Lidinoid, Link, Native, Neovius, Node, Octahedron, Pipe, Pyramid,
                     RoundCone, RoundedBox, RoundedCylinder, SchwarzD, SchwarzP, Shear,
-                    Shell, SolidAngle, Sphere, SplitP, Subtract, Torus, Transform,
+                    Shell, SolidAngle, Sphere, SplitP, Subtract, Thread, Torus, Transform,
                     TriangularPrism, Twist, Union, Vesica, param_values,
                     structural_key, walk)
 
@@ -35,7 +35,7 @@ __all__ = ["Node", "Sphere", "Box", "Transform", "Twist", "Shear", "Shell", "Nat
            "Torus", "Cylinder", "Pipe", "RoundedBox", "Ellipsoid", "RoundedCylinder",
            "Link", "RoundCone", "Cone", "Pyramid", "HexPrism", "Octahedron",
            "TriangularPrism", "CutSphere", "CutHollowSphere", "SolidAngle",
-           "DeathStar", "Vesica",
+           "DeathStar", "Vesica", "Helix", "Thread",
            # lattices
            "Gyroid", "SchwarzP", "SchwarzD", "Lidinoid", "Neovius", "FischerKoch",
            "SplitP", "GridLattice"]

@@ -83,6 +83,17 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         return -h, h
     if t in _TPMS or t is n.GridLattice:
         return None
+    if t is n.Helix:
+        # |(rho - radius, y_dist)| - thickness <= level bounds rho; the clip
+        # bounds |y|. Both grow by exactly `level`.
+        r, hh = node.radius + node.thickness + level, node.height / 2 + level
+        return np.array([-r, -hh, -r]), np.array([r, hh, r])
+    if t is n.Thread:
+        if not node.external:
+            return None  # r_surf - r <= level holds at every radius past the pocket
+        hh = node.half_len + level
+        r = node.major_r + abs(node.taper) * hh + level
+        return np.array([-r, -hh, -r]), np.array([r, hh, r])
     if t is n.Ellipsoid:
         # f = k0 (k0 - 1) / k1 >= rmin (k0 - 1), so f <= level puts the point
         # inside the ellipsoid with every radius scaled by 1 + level / rmin.
@@ -202,9 +213,11 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         return node.NORM * node.GRAD
     if t in (n.GridLattice, n.TriangularPrism, n.Vesica) or t in _EXACT_HALF:
         return 1.0  # exact distances, or a max of unit-gradient planes
-    if t in (n.Native, n.Ellipsoid):
+    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread):
         # IQ's ellipsoid is only approximate and its interior is steep
         # (gradients of 3 to 300 for 2:1 to 10:1 radii): no proven constant.
+        # Helix and Thread measure along a helix, so the angular term has a
+        # gradient of order pitch / (2 pi rho), unbounded toward the axis.
         return native
     if t in (n.Shell, n.Union, n.Intersect, n.Subtract):
         # |d| - h keeps |grad|. Hard min/max, and the smooth blends (a

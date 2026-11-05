@@ -57,6 +57,12 @@ C = (0.3, -0.2, 0.4)
 Q = (0.0, math.sin(0.4), 0.0, math.cos(0.4))
 PTS = RNG.uniform(-2.6, 2.6, (6_000, 3)).astype(np.float32)
 
+def _tapered(c, q):
+    t = P.Thread("M3", length=3.0, center=c, orientation=q)
+    t.taper_r = 0.06  # the database's tapered entries are all too wide for the test box
+    return t
+
+
 # name -> (class instance placed at C rotated by Q, expected IR node type)
 def objects():
     c, q = V(*C), V(*Q)
@@ -83,6 +89,10 @@ def objects():
         "DeathStar": (P.DeathStar(c, 1.0, 0.6, 0.9, q), n.DeathStar),
         "Vesica": (P.Vesica(c, 1.0, 0.5, q), n.Vesica),
         "Vesica (thin)": (P.Vesica(c, 1.0, 0.9, q), n.Vesica),
+        "Helix": (P.Helix(1.0, 2.4, 0.9, 0.2, c, q), n.Helix),
+        "Thread (M3 external)": (P.Thread("M3", length=3.0, center=c, orientation=q), n.Thread),
+        "Thread (M3 internal)": (P.Thread("M3", length=3.0, external=False, center=c, orientation=q), n.Thread),
+        "Thread (tapered)": (_tapered(c, q), n.Thread),
         "SchwarzP": (I.SchwarzP(1.7, 0.2, c, q), n.SchwarzP),
         "SchwarzD (sheet)": (I.SchwarzD(1.7, 0.2, c, q, lattice_type="sheet"), n.SchwarzD),
         "SchwarzD (inverted)": (I.SchwarzD(1.7, 0.2, c, q, invert=True), n.SchwarzD),
@@ -203,6 +213,10 @@ def test_analysis(objs):
             out = inside & ~(((pts >= lo - 1e-9) & (pts <= hi + 1e-9)).all(axis=1))
             ok &= not out.any()
             parts.append(f"level {level}: {int(inside.sum())} inside, {int(out.sum())} outside the box")
+        if isinstance(tree, n.Thread) and not tree.external:
+            check(f"{name}: unbounded (the solid is the whole slab outside the pocket)",
+                  analysis.bounds(tree) is None)
+            continue
         if isinstance(tree, (n.Gyroid, n.SchwarzP, n.SchwarzD, n.Lidinoid, n.Neovius,
                              n.FischerKoch, n.SplitP, n.GridLattice)):
             check(f"{name}: unbounded, as an infinite lattice", analysis.bounds(tree) is None)
@@ -211,7 +225,7 @@ def test_analysis(objs):
     for name, (obj, _) in objs.items():
         tree = local_node(obj.to_ir())
         lip = analysis.lipschitz(tree, native=math.nan)
-        if isinstance(tree, n.Ellipsoid):
+        if isinstance(tree, (n.Ellipsoid, n.Helix, n.Thread)):
             check(f"{name}: no proven Lipschitz constant (treated like Native)", math.isnan(lip))
             continue
         pts_l = RNG.uniform(-3.0, 3.0, (60_000, 3))

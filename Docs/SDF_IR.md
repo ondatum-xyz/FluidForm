@@ -58,7 +58,8 @@ Nodes:
   places them): `Sphere`, `Box`, `Torus`, `Cylinder`, `Pipe`, `RoundedBox`,
   `Ellipsoid`, `RoundedCylinder`, `Link`, `RoundCone` (a `Capsule` is one),
   `Cone`, `Pyramid`, `HexPrism`, `Octahedron`, `TriangularPrism`,
-  `CutSphere`, `CutHollowSphere`, `SolidAngle`, `DeathStar`, `Vesica`.
+  `CutSphere`, `CutHollowSphere`, `SolidAngle`, `DeathStar`, `Vesica`, `Helix`,
+  `Thread` (external or internal).
 - **Lattices**: the level-set family `Gyroid`, `SchwarzP`, `SchwarzD`,
   `Lidinoid`, `Neovius`, `FischerKoch`, `SplitP` (skeletal or sheet, invert;
   each has the scale `NORM` and level-set gradient bound `GRAD` that
@@ -149,7 +150,7 @@ part.to_ir()   # Twist(Intersect(Transform(Box), Transform(Gyroid)))
 - **Base shapes** (`ir/from_objects.py`): a class listed under *Nodes*
   above becomes its IR node, but only when its class's `SDF` *is* the
   stock one and so are the helpers it calls (`to_local`, `_level_set`,
-  ...). Every other class (Helix, Thread, the mesh- and spline-based
+  ...). Every other class (the mesh- and spline-based
   primitives, GyroidShell, a cylindrical gyroid, a
   user `direct_sdf` class) becomes `Native(cls.SDF bound to obj)`, with
   bounds from `aabb_hint` when it has one: the same function the closures
@@ -700,15 +701,15 @@ one-tree tracer was a duplicate shader and is gone: a single tree traces as
 
 ## More nodes: the closed-form primitives and lattices
 
-Twenty-five node types join `Sphere`, `Box` and `Gyroid` (see *Nodes*):
-eighteen primitives, six more level-set lattices and `GridLattice`. A class
+Twenty-seven node types join `Sphere`, `Box` and `Gyroid` (see *Nodes*):
+twenty primitives, six more level-set lattices and `GridLattice`. A class
 becomes its node under the same rule as before (its `SDF` and the helpers it
 calls are the stock ones), so a subclass that changes the formula, or a
 lattice in cylindrical or polar coordinates, stays `Native`.
 
 Each node has a NumPy rule, a Taichi rule and a WGSL rule, written as the
 class's own expressions. `Tests/test_sdf_ir_nodes.py` (suite
-`sdf_ir_nodes`, 225 checks) requires, for every class placed and rotated:
+`sdf_ir_nodes`, 249 checks) requires, for every class placed and rotated:
 
 - the NumPy reference to match the class's own Taichi `SDF` (all within
   1e-6 in float32), and Taichi's lowering (field and specialised) and the
@@ -738,6 +739,16 @@ so `{d <= level}` is the solid grown by `level` and `L = 1`. The exceptions:
 - `TriangularPrism` is a max of unit-gradient planes (`L = 1`) with its own
   derived box; `Vesica` has no `abs(y)`, so below its lower tip it is only
   a lower bound, and its box at `level` comes from `sqrt(d^2 + y^2) - r`.
+- `Helix` and `Thread` measure along the helix (a vertical offset, or a
+  radial offset from a phase-dependent surface), so the angular term has a
+  gradient of order `pitch / (2 pi rho)`, unbounded toward the axis: no
+  Lipschitz constant, counted like `Native`. Their bounds are proven: the
+  Helix is a disc of radius `radius + thickness` grown by `level`; an
+  external Thread is a cylinder of radius `major_r + |taper| (half_len +
+  level) + level` (the library's hint ignores the taper). An *internal*
+  Thread is `r_surf - r`, negative everywhere outside the pocket, so its
+  solid is an unbounded slab and it has no bounds. `external` is the only
+  STATIC field; the Whitworth/ISO choice is just the `depth` value.
 - The level-set lattices have `L = NORM * GRAD` with `GRAD` the largest
   gradient of the unit-frequency level set, found by sampling a fine grid
   and rounded up (Gyroid, P and D: sqrt 3; Lidinoid 2.42; Neovius 7;
@@ -756,7 +767,7 @@ x and z). The IR bounds use the right numbers. A bare `HexPrism` or
 ## Not yet covered
 
 - Still `Native`: the primitives that need loops, tables or a field to
-  evaluate (`Helix`, `Thread`, `Polyhedron`, `Spline`/`Sweep`,
+  evaluate (`Polyhedron`, `Spline`/`Sweep`,
   `LineSegments`, `RevolutionSolid`), `GyroidShell` and the curvilinear
   gyroids, cylindrical and polar lattices, and the loop-heavy generators
   (`EvolvingSection`, `FractalManifold`, mazes), which need loop/fold/table

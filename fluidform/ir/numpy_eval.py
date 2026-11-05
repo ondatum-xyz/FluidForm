@@ -147,6 +147,26 @@ def _ellipsoid(node, p):
     return k0 * (k0 - 1.0) / k1
 
 
+def _helix(node, p):
+    x, y, z = p[:, 0], p[:, 1], p[:, 2]
+    angle = np.arctan2(z, x)
+    val = y / node.pitch - angle / (2.0 * np.pi)
+    k = np.floor(val + 0.5)
+    y_dist = y - (angle + k * 2.0 * np.pi) * node.pitch / (2.0 * np.pi)
+    d_helix = np.hypot(np.hypot(x, z) - node.radius, y_dist) - node.thickness
+    return np.maximum(d_helix, np.abs(y) - node.height * 0.5)
+
+
+def _thread(node, p):
+    x, h, z = p[:, 0], p[:, 1], p[:, 2]
+    r = np.hypot(x, z)
+    phi = np.arctan2(z, x) - (2.0 * np.pi / node.pitch) * h
+    phi = phi - 2.0 * np.pi * np.floor(phi / (2.0 * np.pi) + 0.5)
+    r_surf = node.major_r + node.taper * h - node.depth * (np.abs(phi) / np.pi)
+    d_radial = (r - r_surf) if node.external else (r_surf - r)
+    return np.maximum(d_radial, np.abs(h) - node.half_len)
+
+
 def _rounded_cylinder(node, p):
     rb = node.rounding
     return (_cyl_sdf(np.hypot(p[:, 0], p[:, 2]) - node.radius + rb,
@@ -363,6 +383,7 @@ _EVAL = {
     n.Union: _union, n.Subtract: _subtract, n.Intersect: _intersect,
     n.Torus: _torus, n.Cylinder: _cylinder, n.Pipe: _pipe,
     n.RoundedBox: _rounded_box, n.Ellipsoid: _ellipsoid,
+    n.Helix: _helix, n.Thread: _thread,
     n.RoundedCylinder: _rounded_cylinder, n.Link: _link,
     n.RoundCone: _round_cone, n.Cone: _cone, n.Pyramid: _pyramid,
     n.HexPrism: _hex_prism, n.Octahedron: _octahedron,
