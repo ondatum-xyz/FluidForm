@@ -30,6 +30,9 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
   M9  glass: the Fresnel series through a sphere's centre (NumPy), ior 1 invisible,
       opaque scenes unchanged, and a glass sphere over emissive surfaces against
       Taichi's path tracer
+  M11 the closed-form primitives and lattices: a scene with one of each new
+      node against the NumPy field, the brute-force march, and (as twisted
+      class objects, so they route through the IR) `render_visibility`
   M7  shading against Taichi: the same scene, lights, materials and
       environment through `render_raytrace_motion` + `_rt_tonemap`: images
       agree to within float error except a few silhouette pixels
@@ -791,6 +794,111 @@ def test_relaxed(wgsl_run):
           np.array_equal(f0[2], f1[2]) and np.array_equal(f0[0] >= 0, f1[0] >= 0))
 
 
+def _node_grid():
+    """One of each new bounded node on a 5x4 grid, a TPMS lattice and a grid lattice clipped by boxes."""
+    N = ir
+    shapes = [N.Torus(0.7, 0.25), N.Cylinder(0.5, 0.8), N.Pipe(0.9, 0.5, 0.15), N.RoundedBox((0.5, 0.4, 0.3), 0.1),
+              N.Ellipsoid((0.7, 0.4, 0.5)), N.RoundedCylinder(0.5, 0.12, 0.8), N.Link(0.3, 0.45, 0.12),
+              N.RoundCone(0.4, 0.2, 0.9), N.Cone(0.5, 0.15, 0.9), N.Pyramid(0.9, 0.7), N.HexPrism(0.5, 0.7),
+              N.Octahedron(0.7), N.TriangularPrism(0.5, 0.7), N.CutSphere(0.6, 0.2), N.CutHollowSphere(0.6, 0.2, 0.08),
+              N.SolidAngle(0.7, 0.7), N.DeathStar(0.6, 0.35, 0.5), N.Vesica(0.7, 0.3)]
+    objs = []
+    for k, sh in enumerate(shapes):
+        i, j = k % 5, k // 5
+        objs.append(sh.at((-4.0 + 2.0 * i, 3.2 - 1.6 * j, 0.0), (0.0, 0.2, 0.0, np.sqrt(1 - 0.04))))
+    box = N.Box((0.8, 0.8, 0.8))
+    lattices = [N.Gyroid(0.9, 0.2), N.SchwarzP(0.9, 0.2), N.Neovius(0.9, 0.2), N.FischerKoch(0.9, 0.2),
+                N.GridLattice(0.7, 0.12, 2)]
+    for k, lat in enumerate(lattices, start=len(shapes)):
+        objs.append(box.intersect(lat).at((-4.0 + 2.0 * (k % 5), 3.2 - 1.6 * (k // 5), 0.0)))
+    return objs
+
+
+def test_new_nodes(wgsl_run):
+    print("M11 the new nodes")
+    objs = _node_grid()
+    s = wgsl_run.WgslScene(objs)
+    pts = RNG.uniform([-5.5, -4.5, -1.5], [5.5, 4.5, 1.5], (20_000, 3))
+    d, ids = s.evaluate(pts)
+    ref = np.stack([numpy_eval.evaluate(t, pts) for t in objs])
+    lo = ref.min(axis=0)
+    dl, il = _linear(wgsl_run.WgslScene(objs)).evaluate(pts)
+    check(f"{len(objs)} objects: the unpruned field equals the NumPy minimum",
+          float(np.abs(dl - lo).max()) < 5e-4, f"max err {np.abs(dl - lo).max():.1e}")
+    # TriangularPrism's SDF under-estimates distance (a lower bound), so box-distance
+    # pruning may return more than the linear minimum away from the surface; it
+    # must never return less, and must agree near the surface where tracing looks.
+    near = lo < 0.05
+    check("the BVH-pruned field is never below the minimum", float((d - lo).min()) > -5e-4,
+          f"min diff {(d - lo).min():.1e}")
+    check("... and equals it within 0.05 of a surface", float(np.abs(d - lo)[near].max()) < 5e-4,
+          f"{int(near.sum())} points, max err {np.abs(d - lo)[near].max():.1e}")
+    srt = np.sort(ref, axis=0)
+    clear = near & ((srt[1] - srt[0]) > 1e-2)
+    check("... with the right object id", bool((ids[clear] == ref.argmin(axis=0)[clear]).all()))
+    check("every new node is bounded (the BVH holds them all)", len(s.layout.unbounded) == 0,
+          f"{len(s.layout.unbounded)} unbounded")
+    # the BVH-pruned field is still a lower bound's worth of correct where it matters: the march
+    res, cam, tgt = (120, 90), np.array([0.0, 0.0, -13.0]), np.array([0.0, 0.0, 0.0])
+    rd = _rays(res, cam, tgt)
+    truth = _first_hits(objs, cam, rd, t_max=18.0, step=0.01).reshape(res)
+    hit = np.isfinite(truth)
+    for ra, ll in ((False, False), (True, False), (True, True)):
+        dd, ii, _ = s.trace(cam, tgt, res, 24.0, ray_aware=ra, leaf_lists=ll)
+        got = dd >= 0
+        tun = int((hit & got & (dd > truth + 0.08)).sum())
+        miss = int((hit & ~got).sum())
+        check(f"trace ray_aware={ra}, leaf_lists={ll}: <= 1% tunnelled or missed against the brute-force march",
+              tun + miss <= 0.01 * hit.sum(), f"{hit.sum()} hits: {tun} tunnelled, {miss} missed")
+    dr, _, _ = s.trace(cam, tgt, res, 24.0, relaxed=True)
+    check("relaxed tracing hits the same pixels (<= 0.5% differ)",
+          int(((dr >= 0) ^ (dd >= 0)).sum()) <= 0.005 * hit.sum())
+
+
+def test_new_nodes_taichi(wgsl_run):
+    print("M11 the new nodes against the Taichi renderer")
+    try:
+        import taichi as ti
+        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+        from fluidform import primitives as P
+        from fluidform import infills as I
+        from fluidform.scene_renderer import Scene
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    q = V(0.0, 0.0, 0.0, 1.0)
+    objs = [P.Torus(V(-4.5, 1.5, 0), 0.9, 0.3, orientation=q).apply_twist(0.2, axis=1),
+            P.HexPrism(V(-1.5, 1.5, 0), 0.6, 0.8, q).apply_twist(0.3, axis=1),
+            P.Pipe(1.4, 0.7, 0.2, V(1.5, 1.5, 0), q).apply_twist(0.2, axis=0),
+            P.RoundedBox(V(4.5, 1.5, 0), V(0.7, 0.5, 0.4), 0.15, q).apply_twist(0.3, axis=1),
+            P.Cone(0.7, 0.2, 1.4, V(-4.5, -1.5, 0), q).apply_twist(0.3, axis=1),
+            P.TriangularPrism(V(-1.5, -1.5, 0), 0.7, 1.0, q).apply_twist(0.3, axis=1),
+            P.Octahedron(V(1.5, -1.5, 0), 0.9, q).apply_twist(0.3, axis=1),
+            I.Gyroid(1.0, 0.2, V(4.5, -1.5, 0), q).intersection(P.Box(center=V(4.5, -1.5, 0), bounds=V(0.8, 0.8, 0.8)))]
+    res, cam, tgt = (160, 100), np.array([0, 0, -12.0]), np.zeros(3)
+    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
+    sc._build_bvh()
+    sc.sync_uniforms()
+    u = sc.uniforms[None]
+    sc.taa_jitter[None] = ti.Vector([0.0, 0.0])
+    sc.render_visibility(V(*cam), V(*tgt), sc.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
+    vid = sc.vis_id.to_numpy()
+    th = vid >= 0
+    trees = [o.to_ir() for o in objs]
+    check("the twisted classes route through the IR (finite bounds, no Native part)",
+          all(ir.analysis.finite_bounds(t) is not None for t in trees))
+    s = wgsl_run.WgslScene(trees)
+    for ra, ll in ((False, False), (True, True)):
+        d, ids, _ = s.trace(cam, tgt, res, ray_aware=ra, leaf_lists=ll)
+        wh = d >= 0
+        both = th & wh
+        check(f"ray_aware={ra}, leaf_lists={ll}: same pixels as render_visibility (<= 1% differ)",
+              int((th ^ wh).sum()) <= 0.01 * th.sum(), f"{th.sum()} vs {wh.sum()}, {int((th ^ wh).sum())} differ")
+        check(f"ray_aware={ra}, leaf_lists={ll}: same object ids (>= 99.9% of shared hits)",
+              float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
+
+
 if __name__ == "__main__":
     test_layout()
     try:
@@ -810,6 +918,8 @@ if __name__ == "__main__":
         test_shadows(wgsl_run)
         test_glass(wgsl_run)
         test_relaxed(wgsl_run)
+        test_new_nodes(wgsl_run)
+        test_new_nodes_taichi(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
