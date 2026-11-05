@@ -92,6 +92,30 @@ fn ir_sd_ellipsoid(p: vec3<f32>, r: vec3<f32>) -> f32 {
     return k0 * (k0 - 1.0) / k1;
 }
 
+fn ir_sd_helix(p: vec3<f32>, radius: f32, height: f32, pitch: f32, thickness: f32) -> f32 {
+    let two_pi = 6.283185307179586;
+    let angle = atan2(p.z, p.x);
+    let k = floor(p.y / pitch - angle / two_pi + 0.5);
+    let y_dist = p.y - (angle + k * two_pi) * pitch / two_pi;
+    let d_helix = length(vec2<f32>(length(p.xz) - radius, y_dist)) - thickness;
+    return max(d_helix, abs(p.y) - height * 0.5);
+}
+
+fn ir_thread_radial(p: vec3<f32>, major_r: f32, pitch: f32, taper: f32, depth: f32) -> f32 {
+    let two_pi = 6.283185307179586;
+    var phi = atan2(p.z, p.x) - (two_pi / pitch) * p.y;
+    phi = phi - two_pi * floor(phi / two_pi + 0.5);
+    return length(p.xz) - (major_r + taper * p.y - depth * (abs(phi) / 3.141592653589793));
+}
+
+fn ir_sd_thread_external(p: vec3<f32>, major_r: f32, half_len: f32, pitch: f32, taper: f32, depth: f32) -> f32 {
+    return max(ir_thread_radial(p, major_r, pitch, taper, depth), abs(p.y) - half_len);
+}
+
+fn ir_sd_thread_internal(p: vec3<f32>, major_r: f32, half_len: f32, pitch: f32, taper: f32, depth: f32) -> f32 {
+    return max(-ir_thread_radial(p, major_r, pitch, taper, depth), abs(p.y) - half_len);
+}
+
 fn ir_sd_rounded_cylinder(p: vec3<f32>, ra: f32, rb: f32, height: f32) -> f32 {
     return ir_box2(length(p.xz) - ra + rb, abs(p.y) - height * 0.5 + rb) - rb;
 }
@@ -397,7 +421,10 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
         for _, size in node.PARAMS:
             args.append(_p(k) if size == 1 else _vec3(k))
             k += size
-        out.append(f"{sig} {{ return {_PRIMITIVE[t]}(p, {', '.join(args)}); }}\n")
+        fn = _PRIMITIVE[t]
+        if t is n.Thread and not node.external:
+            fn = "ir_sd_thread_internal"
+        out.append(f"{sig} {{ return {fn}(p, {', '.join(args)}); }}\n")
         return name, k
     if t is n.Transform:
         child, end = _emit(node.child, o + 7, counter, out, prefix)
@@ -456,6 +483,7 @@ _LEVEL_SET = {
 _PRIMITIVE = {
     n.Torus: "ir_sd_torus", n.Cylinder: "ir_sd_cylinder", n.Pipe: "ir_sd_pipe",
     n.RoundedBox: "ir_sd_rounded_box", n.Ellipsoid: "ir_sd_ellipsoid",
+    n.Helix: "ir_sd_helix", n.Thread: "ir_sd_thread_external",
     n.RoundedCylinder: "ir_sd_rounded_cylinder", n.Link: "ir_sd_link",
     n.RoundCone: "ir_sd_round_cone", n.Cone: "ir_sd_cone", n.Pyramid: "ir_sd_pyramid",
     n.HexPrism: "ir_sd_hex_prism", n.Octahedron: "ir_sd_octahedron",

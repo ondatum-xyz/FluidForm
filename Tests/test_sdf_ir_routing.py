@@ -73,6 +73,20 @@ def helix():
     return ff.Helix(radius=0.8, height=3.0, pitch=1.0, thickness=0.15, center=V(-0.5, 0.0, 0.2), orientation=Q)
 
 
+@ti.data_oriented
+class UserCylinder(ff.Cylinder):
+    """A user-defined primitive: its own SDF, so the IR cannot describe it (a Native part)."""
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        p_local = self.to_local(p, self.center, self.orientation)
+        d = ti.abs(ti.Vector([ti.Vector([p_local.x, p_local.z]).norm(), p_local.y])) - ti.Vector([self.radius, self.height * 0.5])
+        return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
+
+
+def user_cylinder():
+    return UserCylinder(radius=0.9, height=3.0, center=V(-0.5, 0.0, 0.2), orientation=Q)
+
+
 def evaluate(obj):
     @ti.kernel
     def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
@@ -113,7 +127,8 @@ CASES = [
     ("operand is itself composed",
      lambda: box().union(sphere().apply_twist(0.5), k=0.2), True),
     # Native bases: classes the IR doesn't describe yet.
-    ("helix.apply_twist", lambda: helix().apply_twist(0.5), False),
+    ("user-defined primitive.apply_twist", lambda: user_cylinder().apply_twist(0.5), False),
+    ("helix.apply_twist", lambda: helix().apply_twist(0.5), True),
     ("cylinder.apply_twist", lambda: cylinder().apply_twist(0.5), True),
     ("GyroidShell.intersection(box)",
      lambda: ff.GyroidShell(period=1.6, thickness=0.2, center=V(0, 0, 0))
@@ -192,9 +207,11 @@ def test_semantics():
     u.subtraction(sphere(), k=0.1)
     check("del obj.SDF, then a CSG op: only that op",
           np.array_equal(evaluate(u), evaluate(built(lambda: box().subtraction(sphere(), k=0.1), False))))
-    hx = helix().to_ir()
-    check("to_ir() of a Helix: Native with aabb_hint bounds",
+    hx = user_cylinder().to_ir()
+    check("to_ir() of a user-defined primitive: Native with aabb_hint bounds",
           isinstance(hx, ir.Native) and hx.bounds is not None)
+    check("to_ir() of a Helix: Transform(Helix)",
+          isinstance(helix().to_ir(), ir.Transform) and isinstance(helix().to_ir().child, ir.Helix))
     check("to_ir() of a Cylinder: Transform(Cylinder)",
           isinstance(cylinder().to_ir(), ir.Transform) and isinstance(cylinder().to_ir().child, ir.Cylinder))
 

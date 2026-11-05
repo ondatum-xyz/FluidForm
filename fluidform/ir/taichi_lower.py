@@ -15,6 +15,8 @@ same per-node rules as text emitters.
 No ``from __future__ import annotations`` here: Taichi needs real
 annotation objects on ``@ti.func`` arguments, not strings.
 """
+import math
+
 import numpy as np
 import taichi as ti
 
@@ -308,6 +310,40 @@ def _sd_ellipsoid(p, w):
 
 
 @ti.func
+def _sd_helix(p, w):
+    two_pi = 2.0 * math.pi
+    angle = ti.atan2(p.z, p.x)
+    val = p.y / w[2] - angle / two_pi
+    k = ti.floor(val + 0.5)
+    y_dist = p.y - (angle + k * two_pi) * w[2] / two_pi
+    d_helix = ti.Vector([ti.Vector([p.x, p.z]).norm() - w[0], y_dist]).norm() - w[3]
+    return ti.max(d_helix, ti.abs(p.y) - w[1] * 0.5)
+
+
+@ti.func
+def _thread_d(p, w):
+    # radial term of Thread.SDF for an external thread, and the axial clip
+    two_pi = 2.0 * math.pi
+    r = ti.sqrt(p.x * p.x + p.z * p.z)
+    phi = ti.atan2(p.z, p.x) - (two_pi / w[2]) * p.y
+    phi = phi - two_pi * ti.floor(phi / two_pi + 0.5)
+    r_surf = w[0] + w[3] * p.y - w[4] * (ti.abs(phi) / math.pi)
+    return ti.Vector([r - r_surf, ti.abs(p.y) - w[1]])
+
+
+@ti.func
+def _sd_thread_external(p, w):
+    d = _thread_d(p, w)
+    return ti.max(d[0], d[1])
+
+
+@ti.func
+def _sd_thread_internal(p, w):
+    d = _thread_d(p, w)
+    return ti.max(-d[0], d[1])
+
+
+@ti.func
 def _sd_rounded_cylinder(p, w):
     ra, rb, h = w[0], w[1], w[2] * 0.5
     d = ti.Vector([ti.Vector([p.x, p.z]).norm() - ra + rb, ti.abs(p.y) - h + rb])
@@ -519,6 +555,7 @@ def _sd_vesica(p, w):
 _PRIMITIVES = {
     n.Torus: _sd_torus, n.Cylinder: _sd_cylinder, n.Pipe: _sd_pipe,
     n.RoundedBox: _sd_rounded_box, n.Ellipsoid: _sd_ellipsoid,
+    n.Helix: _sd_helix, n.Thread: _sd_thread_external,
     n.RoundedCylinder: _sd_rounded_cylinder, n.Link: _sd_link,
     n.RoundCone: _sd_round_cone, n.Cone: _sd_cone, n.Pyramid: _sd_pyramid,
     n.HexPrism: _sd_hex_prism, n.Octahedron: _sd_octahedron,
@@ -530,6 +567,8 @@ _PRIMITIVES = {
 
 def _primitive(node, P, o):
     sdf, k = _PRIMITIVES[type(node)], node.n_params
+    if type(node) is n.Thread and not node.external:
+        sdf = _sd_thread_internal
 
     @ti.func
     def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:

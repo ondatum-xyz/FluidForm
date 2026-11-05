@@ -795,13 +795,14 @@ def test_relaxed(wgsl_run):
 
 
 def _node_grid():
-    """One of each new bounded node on a 5x4 grid, a TPMS lattice and a grid lattice clipped by boxes."""
+    """One of each new bounded node on a 5x5 grid, a TPMS lattice and a grid lattice clipped by boxes."""
     N = ir
     shapes = [N.Torus(0.7, 0.25), N.Cylinder(0.5, 0.8), N.Pipe(0.9, 0.5, 0.15), N.RoundedBox((0.5, 0.4, 0.3), 0.1),
               N.Ellipsoid((0.7, 0.4, 0.5)), N.RoundedCylinder(0.5, 0.12, 0.8), N.Link(0.3, 0.45, 0.12),
               N.RoundCone(0.4, 0.2, 0.9), N.Cone(0.5, 0.15, 0.9), N.Pyramid(0.9, 0.7), N.HexPrism(0.5, 0.7),
               N.Octahedron(0.7), N.TriangularPrism(0.5, 0.7), N.CutSphere(0.6, 0.2), N.CutHollowSphere(0.6, 0.2, 0.08),
-              N.SolidAngle(0.7, 0.7), N.DeathStar(0.6, 0.35, 0.5), N.Vesica(0.7, 0.3)]
+              N.SolidAngle(0.7, 0.7), N.DeathStar(0.6, 0.35, 0.5), N.Vesica(0.7, 0.3),
+              N.Helix(0.45, 1.2, 0.6, 0.1), N.Thread(0.5, 0.6, 0.4, 0.02, 0.1)]
     objs = []
     for k, sh in enumerate(shapes):
         i, j = k % 5, k // 5
@@ -875,6 +876,8 @@ def test_new_nodes_taichi(wgsl_run):
             P.Cone(0.7, 0.2, 1.4, V(-4.5, -1.5, 0), q).apply_twist(0.3, axis=1),
             P.TriangularPrism(V(-1.5, -1.5, 0), 0.7, 1.0, q).apply_twist(0.3, axis=1),
             P.Octahedron(V(1.5, -1.5, 0), 0.9, q).apply_twist(0.3, axis=1),
+            P.Helix(0.7, 1.6, 0.8, 0.12, V(-3.0, 0.0, 0), q).apply_twist(0.2, axis=1),
+            P.Thread("M3", length=1.5, center=V(3.0, 0.0, 0), orientation=q).apply_twist(0.2, axis=1),
             I.Gyroid(1.0, 0.2, V(4.5, -1.5, 0), q).intersection(P.Box(center=V(4.5, -1.5, 0), bounds=V(0.8, 0.8, 0.8)))]
     res, cam, tgt = (160, 100), np.array([0, 0, -12.0]), np.zeros(3)
     sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)

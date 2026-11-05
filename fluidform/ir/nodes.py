@@ -208,6 +208,34 @@ class Ellipsoid(Node):
 
 
 @dataclass(frozen=True, repr=False)
+class Helix(Node):
+    """``primitives.Helix``: a tube of radius ``thickness`` wound ``radius``
+    from the Y axis, ``pitch`` per turn, clipped to ``height``. The distance
+    is measured along Y, so it is not a Euclidean bound."""
+    radius: float
+    height: float
+    pitch: float
+    thickness: float
+    PARAMS = (("radius", 1), ("height", 1), ("pitch", 1), ("thickness", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class Thread(Node):
+    """``primitives.Thread``: a helical thread form on the Y axis. The
+    surface radius is ``major_r + taper h - depth t`` for a phase ``t`` in
+    [0, 1] (0 at the crest, 1 at the root); ``external`` False negates the
+    radial term, which leaves the solid outside the pocket (unbounded)."""
+    major_r: float
+    half_len: float
+    pitch: float
+    taper: float
+    depth: float
+    external: bool = True
+    STATIC = ("external",)
+    PARAMS = (("major_r", 1), ("half_len", 1), ("pitch", 1), ("taper", 1), ("depth", 1))
+
+
+@dataclass(frozen=True, repr=False)
 class RoundedCylinder(Node):
     radius: float  # outer, including the rounding
     rounding: float
