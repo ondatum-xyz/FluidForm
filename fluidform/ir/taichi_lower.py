@@ -170,15 +170,71 @@ def _box(node, P, o):
     return f, o + 3
 
 
-def _gyroid(node, P, o):
+@ti.func
+def _ls_gyroid(sp):
+    return ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
+
+
+@ti.func
+def _ls_schwarz_p(sp):
+    return ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
+
+
+@ti.func
+def _ls_schwarz_d(sp):
+    return (ti.sin(sp.x) * ti.sin(sp.y) * ti.sin(sp.z) +
+            ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z) +
+            ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z) +
+            ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z))
+
+
+@ti.func
+def _ls_lidinoid(sp):
+    sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
+    cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+    c2x, c2y, c2z = ti.cos(2.0 * sp.x), ti.cos(2.0 * sp.y), ti.cos(2.0 * sp.z)
+    return 0.5 * (sx * cy * cz + cx * sy * cz + cx * cy * sz) - 0.5 * (c2x * c2y + c2y * c2z + c2z * c2x)
+
+
+@ti.func
+def _ls_neovius(sp):
+    cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+    return 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
+
+
+@ti.func
+def _ls_fischer_koch(sp):
+    sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
+    cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+    c2x, c2y, c2z = ti.cos(2.0 * sp.x), ti.cos(2.0 * sp.y), ti.cos(2.0 * sp.z)
+    return c2x * sy * cz + cx * c2y * sz + sx * cy * c2z
+
+
+@ti.func
+def _ls_split_p(sp):
+    sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
+    cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
+    c2x, c2y, c2z = ti.cos(2.0 * sp.x), ti.cos(2.0 * sp.y), ti.cos(2.0 * sp.z)
+    return (1.1 * (ti.sin(2.0 * sp.x) * sz * cy + ti.sin(2.0 * sp.y) * sx * cz + ti.sin(2.0 * sp.z) * sy * cx)
+            - 0.2 * (c2x * c2y + c2y * c2z + c2z * c2x)
+            - 0.4 * (c2x + c2y + c2z))
+
+
+_LEVEL_SETS = {
+    n.Gyroid: _ls_gyroid, n.SchwarzP: _ls_schwarz_p, n.SchwarzD: _ls_schwarz_d,
+    n.Lidinoid: _ls_lidinoid, n.Neovius: _ls_neovius,
+    n.FischerKoch: _ls_fischer_koch, n.SplitP: _ls_split_p,
+}
+
+
+def _tpms(node, P, o):
     sheet, invert = bool(node.sheet), bool(node.invert)
+    level_set, norm = _LEVEL_SETS[type(node)], float(node.NORM)
 
     @ti.func
     def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
         freq = 2.0 * ti.math.pi / P[b + o]
-        sp = p * freq
-        val = (ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z)
-               + ti.sin(sp.z) * ti.cos(sp.x))
+        val = ti.static(level_set)(p * freq)
         if ti.static(invert):
             val = -val
         d = 0.0
@@ -186,8 +242,302 @@ def _gyroid(node, P, o):
             d = val - P[b + o + 1]
         else:
             d = ti.abs(val) - P[b + o + 1]
-        return 0.5 * d / freq
+        return norm * d / freq
     return f, o + 2
+
+
+def _grid_lattice(node, P, o):
+    ortho, diag = node.kind in (0, 2), node.kind in (1, 2)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        per = P[b + o]
+        qa = ti.abs((ti.math.fract(p / per + 0.5) - 0.5) * per)
+        dist = 1e10
+        if ti.static(ortho):
+            dist = ti.min(dist, ti.min(ti.Vector([qa.y, qa.z]).norm(),
+                                       ti.min(ti.Vector([qa.x, qa.z]).norm(),
+                                              ti.Vector([qa.x, qa.y]).norm())))
+        if ti.static(diag):
+            corner = ti.Vector([0.5, 0.5, 0.5]) * per
+            h = ti.math.clamp(qa.dot(corner) / corner.dot(corner), 0.0, 1.0)
+            dist = ti.min(dist, (qa - corner * h).norm())
+        return dist - P[b + o + 1]
+    return f, o + 2
+
+
+# --- Closed-form primitives. Each helper is the body of the matching
+# ``fluidform.primitives`` SDF, expression for expression (so a routed object
+# agrees with its class to the last bit), taking the local point and the
+# node's PARAMS as a vector ``w`` in slot order. ---
+
+@ti.func
+def _sd_torus(p, w):
+    q = ti.math.vec2(ti.math.vec2(p.x, p.z).norm() - w[0], p.y)
+    return q.norm() - w[1]
+
+
+@ti.func
+def _sd_cylinder(p, w):
+    d = ti.abs(ti.Vector([ti.Vector([p.x, p.z]).norm(), p.y])) - ti.Vector([w[0], w[1] * 0.5])
+    return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
+
+
+@ti.func
+def _sd_pipe(p, w):
+    r = ti.Vector([p.x, p.z]).norm()
+    d_r = ti.abs(r - w[1]) - w[2] * 0.5
+    d_y = ti.abs(p.y) - w[0] * 0.5
+    d = ti.Vector([d_r, d_y])
+    return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
+
+
+@ti.func
+def _sd_rounded_box(p, w):
+    q = ti.abs(p) - ti.Vector([w[0], w[1], w[2]]) + w[3]
+    return (ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm()
+            + ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0) - w[3])
+
+
+@ti.func
+def _sd_ellipsoid(p, w):
+    r = ti.Vector([w[0], w[1], w[2]])
+    k0 = (p / r).norm()
+    k1 = (p / (r * r)).norm()
+    return k0 * (k0 - 1.0) / k1
+
+
+@ti.func
+def _sd_rounded_cylinder(p, w):
+    ra, rb, h = w[0], w[1], w[2] * 0.5
+    d = ti.Vector([ti.Vector([p.x, p.z]).norm() - ra + rb, ti.abs(p.y) - h + rb])
+    return (ti.min(ti.max(d.x, d.y), 0.0)
+            + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm() - rb)
+
+
+@ti.func
+def _sd_link(p, w):
+    q = ti.Vector([p.x, ti.max(ti.abs(p.y) - w[0], 0.0), p.z])
+    return ti.Vector([ti.Vector([q.x, q.y]).norm() - w[1], q.z]).norm() - w[2]
+
+
+@ti.func
+def _sd_round_cone(p, w):
+    r1, r2, h = w[0], w[1], w[2]
+    py = p.y + h * 0.5
+    b = (r1 - r2) / h
+    a = ti.sqrt(ti.max(1.0 - b * b, 0.0))
+    qx = ti.Vector([p.x, p.z]).norm()
+    qy = py
+    k = qx * (-b) + qy * a
+    dist = 0.0
+    if k < 0.0:
+        dist = ti.sqrt(qx * qx + qy * qy) - r1
+    elif k > a * h:
+        dist = ti.sqrt(qx * qx + (qy - h) * (qy - h)) - r2
+    else:
+        dist = qx * a + qy * b - r1
+    return dist
+
+
+@ti.func
+def _sd_cone(p, w):
+    q = ti.Vector([ti.Vector([p.x, p.z]).norm(), p.y])
+    h = w[2] * 0.5
+    r1, r2 = w[0], w[1]
+    k1 = ti.Vector([r2, h])
+    k2 = ti.Vector([r2 - r1, 2.0 * h])
+    ca = ti.Vector([q.x - ti.min(q.x, r1 if q.y < 0.0 else r2), ti.abs(q.y) - h])
+    cb = q - k1 + k2 * ti.math.clamp((k1 - q).dot(k2) / k2.dot(k2), 0.0, 1.0)
+    s = -1.0 if (cb.x < 0.0 and ca.y < 0.0) else 1.0
+    return s * ti.sqrt(ti.min(ca.norm_sqr(), cb.norm_sqr()))
+
+
+@ti.func
+def _sd_pyramid(p, w):
+    h = w[0]
+    b = ti.max(w[1], 1e-6)
+    inv_b = 1.0 / b
+    h_n = h * inv_b
+    px = ti.abs(p.x * inv_b)
+    py = (p.y + h * 0.5) * inv_b
+    pz = ti.abs(p.z * inv_b)
+    m2 = h_n * h_n + 0.25
+    if pz > px:
+        tmp = px
+        px = pz
+        pz = tmp
+    px -= 0.5
+    pz -= 0.5
+    qx = pz
+    qy = h_n * py - 0.5 * px
+    qz = h_n * px + 0.5 * py
+    s = ti.max(-qx, 0.0)
+    t = ti.math.clamp((qy - 0.5 * pz) / (m2 + 0.25), 0.0, 1.0)
+    a = m2 * (qx + s) * (qx + s) + qy * qy
+    bv = m2 * (qx + 0.5 * t) * (qx + 0.5 * t) + (qy - m2 * t) * (qy - m2 * t)
+    d2 = 0.0
+    if ti.min(qy, -qx * m2 - qy * 0.5) <= 0.0:
+        d2 = ti.min(a, bv)
+    sign_val = 1.0
+    if ti.max(qz, -py) < 0.0:
+        sign_val = -1.0
+    d = ti.sqrt((d2 + qz * qz) / m2) * sign_val
+    if py < 0.0:
+        d = ti.sqrt(ti.max(px, 0.0) ** 2 + ti.max(pz, 0.0) ** 2 + py * py)
+    elif d < 0.0:
+        d = ti.max(d, -py)
+    return d * b
+
+
+@ti.func
+def _sd_hex_prism(p, w):
+    kx = -0.8660254
+    ky = 0.5
+    kz = 0.57735027
+    qx = ti.abs(p.x)
+    qz = ti.abs(p.z)
+    dot_val = ti.min(kx * qx + ky * qz, 0.0)
+    qx = qx - 2.0 * dot_val * kx
+    qz = qz - 2.0 * dot_val * ky
+    r = w[0]
+    dx = ti.Vector([qx - ti.math.clamp(qx, -kz * r, kz * r),
+                    qz - r]).norm() * (1.0 if qz - r > 0.0 else -1.0)
+    dy = ti.abs(p.y) - w[1] * 0.5
+    return ti.min(ti.max(dx, dy), 0.0) + ti.Vector([ti.max(dx, 0.0), ti.max(dy, 0.0)]).norm()
+
+
+@ti.func
+def _sd_octahedron(p, w):
+    q = ti.abs(p)
+    s = w[0]
+    m = q.x + q.y + q.z - s
+    dist = m * 0.57735027
+    if 3.0 * q.x < m:
+        qr = ti.Vector([q.x, q.y, q.z])
+        k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
+        dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
+    elif 3.0 * q.y < m:
+        qr = ti.Vector([q.y, q.z, q.x])
+        k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
+        dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
+    elif 3.0 * q.z < m:
+        qr = ti.Vector([q.z, q.x, q.y])
+        k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
+        dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
+    return dist
+
+
+@ti.func
+def _sd_triangular_prism(p, w):
+    hx = w[0]
+    hy = w[1] * 0.5
+    q = ti.abs(p)
+    return ti.max(q.z - hy, ti.max(q.x * 0.866025 + p.y * 0.5, -p.y) - hx * 0.5)
+
+
+@ti.func
+def _sd_cut_sphere(p, w):
+    r, h = w[0], w[1]
+    ww = ti.sqrt(r * r - h * h)
+    qx = ti.Vector([p.x, p.z]).norm()
+    qy = p.y
+    s = (h - r) * qx * qx + ww * ww * (h + r - 2.0 * qy)
+    result = 0.0
+    if s < 0.0:
+        result = ti.sqrt(qx * qx + qy * qy) - r
+    elif qx < ww:
+        result = h - qy
+    else:
+        result = ti.sqrt((qx - ww) * (qx - ww) + (qy - h) * (qy - h))
+    return result
+
+
+@ti.func
+def _sd_cut_hollow_sphere(p, w):
+    r, h, t = w[0], w[1], w[2]
+    ww = ti.sqrt(r * r - h * h)
+    qx = ti.Vector([p.x, p.z]).norm()
+    qy = p.y
+    result = 0.0
+    if h * qx < ww * qy:
+        dx = qx - ww
+        dy = qy - h
+        result = ti.sqrt(dx * dx + dy * dy) - t
+    else:
+        result = ti.abs(ti.sqrt(qx * qx + qy * qy) - r) - t
+    return result
+
+
+@ti.func
+def _sd_solid_angle(p, w):
+    ra = w[0]
+    cx = ti.sin(w[1])
+    cy = ti.cos(w[1])
+    qx = ti.Vector([p.x, p.z]).norm()
+    qy = p.y
+    l = ti.sqrt(qx * qx + qy * qy) - ra
+    dot_qc = ti.math.clamp(qx * cx + qy * cy, 0.0, ra)
+    mx = qx - cx * dot_qc
+    my = qy - cy * dot_qc
+    m = ti.sqrt(mx * mx + my * my)
+    sgn = 1.0 if (cy * qx - cx * qy) > 0.0 else -1.0
+    return ti.max(l, m * sgn)
+
+
+@ti.func
+def _sd_death_star(p, w):
+    ra, rb, d = w[0], w[1], w[2]
+    a = (ra * ra - rb * rb + d * d) / (2.0 * d)
+    b = ti.sqrt(ti.max(ra * ra - a * a, 0.0))
+    px = p.x
+    py = ti.Vector([p.y, p.z]).norm()
+    dist = 0.0
+    if px * b - py * a > d * ti.max(b - py, 0.0):
+        dist = ti.sqrt((px - a) * (px - a) + (py - b) * (py - b))
+    else:
+        d1 = ti.sqrt(px * px + py * py) - ra
+        d2 = ti.sqrt((px - d) * (px - d) + py * py) - rb
+        dist = ti.max(d1, -d2)
+    return dist
+
+
+@ti.func
+def _sd_vesica(p, w):
+    r, d = w[0], w[1]
+    b = ti.sqrt(ti.max(r * r - d * d, 0.0))
+    qx = ti.Vector([p.x, p.z]).norm()
+    qy = p.y
+    dist = 0.0
+    if (qy - b) * d > qx * b:
+        dist = ti.sqrt(qx * qx + (qy - b) * (qy - b))
+    else:
+        dist = ti.sqrt((qx + d) * (qx + d) + qy * qy) - r
+    return dist
+
+
+_PRIMITIVES = {
+    n.Torus: _sd_torus, n.Cylinder: _sd_cylinder, n.Pipe: _sd_pipe,
+    n.RoundedBox: _sd_rounded_box, n.Ellipsoid: _sd_ellipsoid,
+    n.RoundedCylinder: _sd_rounded_cylinder, n.Link: _sd_link,
+    n.RoundCone: _sd_round_cone, n.Cone: _sd_cone, n.Pyramid: _sd_pyramid,
+    n.HexPrism: _sd_hex_prism, n.Octahedron: _sd_octahedron,
+    n.TriangularPrism: _sd_triangular_prism, n.CutSphere: _sd_cut_sphere,
+    n.CutHollowSphere: _sd_cut_hollow_sphere, n.SolidAngle: _sd_solid_angle,
+    n.DeathStar: _sd_death_star, n.Vesica: _sd_vesica,
+}
+
+
+def _primitive(node, P, o):
+    sdf, k = _PRIMITIVES[type(node)], node.n_params
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        w = ti.Vector.zero(ti.f32, k)
+        for i in ti.static(range(k)):
+            w[i] = P[b + o + i]
+        return ti.static(sdf)(p, w)
+    return f, o + k
 
 
 def _transform(node, P, o):
@@ -294,9 +644,11 @@ def _intersect(d1, d2, k):
 
 
 _RULES = {
-    n.Sphere: _sphere, n.Box: _box, n.Gyroid: _gyroid,
+    n.Sphere: _sphere, n.Box: _box, n.GridLattice: _grid_lattice,
     n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
     n.Shell: _shell, n.Native: _native,
     n.Union: _binary(_union), n.Subtract: _binary(_subtract),
     n.Intersect: _binary(_intersect),
 }
+_RULES.update({t: _tpms for t in _LEVEL_SETS})
+_RULES.update({t: _primitive for t in _PRIMITIVES})

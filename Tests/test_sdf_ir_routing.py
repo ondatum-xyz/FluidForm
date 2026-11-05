@@ -69,6 +69,10 @@ def cylinder():
     return ff.Cylinder(radius=0.9, height=3.0, center=V(-0.5, 0.0, 0.2), orientation=Q)
 
 
+def helix():
+    return ff.Helix(radius=0.8, height=3.0, pitch=1.0, thickness=0.15, center=V(-0.5, 0.0, 0.2), orientation=Q)
+
+
 def evaluate(obj):
     @ti.kernel
     def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
@@ -109,7 +113,8 @@ CASES = [
     ("operand is itself composed",
      lambda: box().union(sphere().apply_twist(0.5), k=0.2), True),
     # Native bases: classes the IR doesn't describe yet.
-    ("cylinder.apply_twist", lambda: cylinder().apply_twist(0.5), False),
+    ("helix.apply_twist", lambda: helix().apply_twist(0.5), False),
+    ("cylinder.apply_twist", lambda: cylinder().apply_twist(0.5), True),
     ("GyroidShell.intersection(box)",
      lambda: ff.GyroidShell(period=1.6, thickness=0.2, center=V(0, 0, 0))
      .intersection(box(), k=0.1), False),
@@ -187,9 +192,11 @@ def test_semantics():
     u.subtraction(sphere(), k=0.1)
     check("del obj.SDF, then a CSG op: only that op",
           np.array_equal(evaluate(u), evaluate(built(lambda: box().subtraction(sphere(), k=0.1), False))))
-    cyl = cylinder().to_ir()
-    check("to_ir() of a Cylinder: Native with aabb_hint bounds",
-          isinstance(cyl, ir.Native) and cyl.bounds is not None)
+    hx = helix().to_ir()
+    check("to_ir() of a Helix: Native with aabb_hint bounds",
+          isinstance(hx, ir.Native) and hx.bounds is not None)
+    check("to_ir() of a Cylinder: Transform(Cylinder)",
+          isinstance(cylinder().to_ir(), ir.Transform) and isinstance(cylinder().to_ir().child, ir.Cylinder))
 
 
 def test_bookkeeping():

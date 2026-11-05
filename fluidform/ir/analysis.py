@@ -21,9 +21,6 @@ from . import nodes as n
 
 AABB = tuple  # (lo: np.ndarray(3), hi: np.ndarray(3)) or None (unbounded)
 
-# max |grad| of the unit-frequency gyroid level set, attained at
-# (0, 0, pi) and symmetric points; the SDF scales it by _norm_const = 0.5.
-_GYROID_GRAD_MAX = math.sqrt(3.0)
 
 
 def _corners(lo, hi):
@@ -35,6 +32,37 @@ def _rotate(v, q):
     qv = np.asarray(q[:3])
     uv = np.cross(qv, v)
     return v + 2.0 * (q[3] * uv + np.cross(qv, uv))
+
+
+_TPMS = (n.Gyroid, n.SchwarzP, n.SchwarzD, n.Lidinoid, n.Neovius, n.FischerKoch, n.SplitP)
+
+# Local-frame box (lo, hi) of the solid, for the primitives whose SDF is an
+# exact distance (so its sublevel sets are offsets of the solid).
+_HEX_VERTEX = 2.0 / math.sqrt(3.0)
+
+
+_EXACT_HALF = {
+    n.Torus: lambda x: ((-(x.major + x.minor), -x.minor, -(x.major + x.minor)),
+                        (x.major + x.minor, x.minor, x.major + x.minor)),
+    n.Cylinder: lambda x: ((-x.radius, -x.height / 2, -x.radius), (x.radius, x.height / 2, x.radius)),
+    n.Pipe: lambda x: (lambda r: ((-r, -x.height / 2, -r), (r, x.height / 2, r)))(x.radius + x.thickness / 2),
+    n.RoundedBox: lambda x: (tuple(-v for v in x.half), x.half),
+    n.RoundedCylinder: lambda x: ((-x.radius, -x.height / 2, -x.radius), (x.radius, x.height / 2, x.radius)),
+    n.Link: lambda x: ((-(x.ring_radius + x.tube_radius), -(x.length + x.ring_radius + x.tube_radius), -x.tube_radius),
+                       (x.ring_radius + x.tube_radius, x.length + x.ring_radius + x.tube_radius, x.tube_radius)),
+    n.RoundCone: lambda x: (lambda r: ((-r, -x.height / 2 - x.r1, -r), (r, x.height / 2 + x.r2, r)))(max(x.r1, x.r2)),
+    n.Cone: lambda x: (lambda r: ((-r, -x.height / 2, -r), (r, x.height / 2, r)))(max(x.r1, x.r2)),
+    n.Pyramid: lambda x: ((-x.base / 2, -x.height / 2, -x.base / 2), (x.base / 2, x.height / 2, x.base / 2)),
+    # `radius` is the hexagon's apothem (its flat sides are at |z| = radius):
+    # the vertices on the x axis are 2 / sqrt(3) times farther out.
+    n.HexPrism: lambda x: ((-x.radius * _HEX_VERTEX, -x.height / 2, -x.radius),
+                           (x.radius * _HEX_VERTEX, x.height / 2, x.radius)),
+    n.Octahedron: lambda x: ((-x.size,) * 3, (x.size,) * 3),
+    n.CutSphere: lambda x: ((-x.radius,) * 3, (x.radius,) * 3),
+    n.CutHollowSphere: lambda x: ((-(x.radius + x.thickness),) * 3, (x.radius + x.thickness,) * 3),
+    n.SolidAngle: lambda x: ((-x.radius,) * 3, (x.radius,) * 3),
+    n.DeathStar: lambda x: ((-x.ra,) * 3, (x.ra,) * 3),
+}
 
 
 def bounds(node: n.Node, level: float = 0.0) -> AABB:
@@ -53,8 +81,34 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         # the box grown by level along every axis.
         h = np.asarray(node.half) + level
         return -h, h
-    if t is n.Gyroid:
+    if t in _TPMS or t is n.GridLattice:
         return None
+    if t is n.Ellipsoid:
+        # f = k0 (k0 - 1) / k1 >= rmin (k0 - 1), so f <= level puts the point
+        # inside the ellipsoid with every radius scaled by 1 + level / rmin.
+        r = np.asarray(node.radii)
+        h = r * (1.0 + max(level, 0.0) / float(r.min()))
+        return -h, h
+    if t is n.TriangularPrism:
+        # f = max(|z| - hy, max(0.866 |x| + 0.5 y, -y) - hx / 2) <= level:
+        # y >= -(hx / 2 + level), then 0.5 y and 0.866 |x| are bounded in turn.
+        m = node.base_radius / 2.0 + level
+        hy = node.height / 2.0 + level
+        x = 1.5 * m / 0.866025
+        return np.array([-x, -m, -hy]), np.array([x, 2.0 * m, hy])
+    if t is n.Vesica:
+        # The lens reaches r - d across its axis and sqrt(r^2 - d^2) along
+        # it. Its SDF has no abs(y), so beyond the lower tip it is only the
+        # distance to the full circle, a lower bound: d <= level there means
+        # sqrt(d^2 + y^2) - r <= level, which bounds |y| at every level.
+        y = math.sqrt(max((node.r + level) ** 2 - node.d ** 2, 0.0))
+        x = node.r - node.d + level
+        return np.array([-x, -y, -x]), np.array([x, y, x])
+    if t in _EXACT_HALF:
+        # An exact SDF: {d <= level} is the solid offset by level, which sits
+        # in the solid's box grown by level along every axis.
+        lo, hi = _EXACT_HALF[t](node)
+        return np.asarray(lo, dtype=float) - level, np.asarray(hi, dtype=float) + level
     if t is n.Transform:
         b = bounds(node.child, level)
         if b is None:
@@ -144,9 +198,13 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
     t = type(node)
     if t in (n.Sphere, n.Box):
         return 1.0
-    if t is n.Gyroid:
-        return 0.5 * _GYROID_GRAD_MAX
-    if t is n.Native:
+    if t in _TPMS:
+        return node.NORM * node.GRAD
+    if t in (n.GridLattice, n.TriangularPrism, n.Vesica) or t in _EXACT_HALF:
+        return 1.0  # exact distances, or a max of unit-gradient planes
+    if t in (n.Native, n.Ellipsoid):
+        # IQ's ellipsoid is only approximate and its interior is steep
+        # (gradients of 3 to 300 for 2:1 to 10:1 radii): no proven constant.
         return native
     if t in (n.Shell, n.Union, n.Intersect, n.Subtract):
         # |d| - h keeps |grad|. Hard min/max, and the smooth blends (a

@@ -52,12 +52,24 @@ Each node type declares three kinds of field (`fluidform/ir/nodes.py`):
 `structural_key(tree)` hashes types and STATIC fields only; `param_values`
 flattens PARAMS in pre-order, which is the slot layout every backend uses.
 
-Nodes: `Sphere`, `Box`, `Gyroid` (Cartesian, skeletal/sheet, invert),
-`Transform`, `Twist`, `Shear`, `Shell` (`|d| - half`), `Union`, `Subtract`,
-`Intersect` (hard for `k <= 0`, polynomial smooth blend for `k > 0`), and
-`Native`: an opaque `@ti.func`, for anything the IR doesn't describe yet.
-`Native` runs on the Taichi backend only; the analyses know only its
-optional bounds.
+Nodes:
+
+- **Primitives** (local frame, centred on the origin; `.at(center, quat)`
+  places them): `Sphere`, `Box`, `Torus`, `Cylinder`, `Pipe`, `RoundedBox`,
+  `Ellipsoid`, `RoundedCylinder`, `Link`, `RoundCone` (a `Capsule` is one),
+  `Cone`, `Pyramid`, `HexPrism`, `Octahedron`, `TriangularPrism`,
+  `CutSphere`, `CutHollowSphere`, `SolidAngle`, `DeathStar`, `Vesica`.
+- **Lattices**: the level-set family `Gyroid`, `SchwarzP`, `SchwarzD`,
+  `Lidinoid`, `Neovius`, `FischerKoch`, `SplitP` (skeletal or sheet, invert;
+  each has the scale `NORM` and level-set gradient bound `GRAD` that
+  `infills.py` uses), and `GridLattice` (orthogonal, diagonal or reinforced
+  struts). All Cartesian: a cylindrical or polar lattice stays `Native`.
+- **Domain operations**: `Transform`, `Twist`, `Shear`. **Distance
+  operations**: `Shell` (`|d| - half`). **Combiners**: `Union`, `Subtract`,
+  `Intersect` (hard for `k <= 0`, polynomial smooth blend for `k > 0`).
+- `Native`: an opaque `@ti.func`, for anything the IR doesn't describe yet.
+  `Native` runs on the Taichi backend only; the analyses know only its
+  optional bounds.
 
 ## Backends and analyses
 
@@ -134,10 +146,11 @@ part = Box(...).intersection(Gyroid(...), k=0.15).apply_twist(0.4)
 part.to_ir()   # Twist(Intersect(Transform(Box), Transform(Gyroid)))
 ```
 
-- **Base shapes** (`ir/from_objects.py`): a `Box`, `Sphere` or Cartesian
-  `Gyroid` becomes its IR node, but only when its class's `SDF` *is* the
+- **Base shapes** (`ir/from_objects.py`): a class listed under *Nodes*
+  above becomes its IR node, but only when its class's `SDF` *is* the
   stock one and so are the helpers it calls (`to_local`, `_level_set`,
-  ...). Every other class (Cylinder, GyroidShell, a cylindrical gyroid, a
+  ...). Every other class (Helix, Thread, the mesh- and spline-based
+  primitives, GyroidShell, a cylindrical gyroid, a
   user `direct_sdf` class) becomes `Native(cls.SDF bound to obj)`, with
   bounds from `aabb_hint` when it has one: the same function the closures
   called.
@@ -685,11 +698,69 @@ fluids and meshes (anything with a `Native` part is rejected), soft shadows, dif
 one-tree tracer was a duplicate shader and is gone: a single tree traces as
 `WgslScene([tree])`.
 
+## More nodes: the closed-form primitives and lattices
+
+Twenty-five node types join `Sphere`, `Box` and `Gyroid` (see *Nodes*):
+eighteen primitives, six more level-set lattices and `GridLattice`. A class
+becomes its node under the same rule as before (its `SDF` and the helpers it
+calls are the stock ones), so a subclass that changes the formula, or a
+lattice in cylindrical or polar coordinates, stays `Native`.
+
+Each node has a NumPy rule, a Taichi rule and a WGSL rule, written as the
+class's own expressions. `Tests/test_sdf_ir_nodes.py` (suite
+`sdf_ir_nodes`, 225 checks) requires, for every class placed and rotated:
+
+- the NumPy reference to match the class's own Taichi `SDF` (all within
+  1e-6 in float32), and Taichi's lowering (field and specialised) and the
+  WGSL code to match the reference;
+- sampled points of `{d <= level}` to lie inside `bounds(node, level)` at
+  levels 0 and 0.3, and sampled finite-difference gradients to stay below
+  `lipschitz(node)`; breaking either rule (the hexagon's width, the Vesica
+  offset) makes it fail;
+- an operator on the class (twist, shear, thicken, CSG with a bounded or
+  lattice operand) to give the same `.SDF` as the closure path, with no
+  `Native` part and proven bounds.
+
+What that changes at run time: a bare primitive still takes its type-id
+path, but one with an operator applied (`Cylinder(...).apply_twist(...)`,
+`SchwarzP(...).intersection(...)`) is now a live scene entry (values edit
+without a recompile, certified bounds, step guard) and can render in the
+WGSL scene, instead of being baked, unbounded and Taichi-only.
+
+**Bounds and Lipschitz constants.** Most of these SDFs are exact distances,
+so `{d <= level}` is the solid grown by `level` and `L = 1`. The exceptions:
+
+- `Ellipsoid` (IQ's approximation) has a proven bound (`f <= level` puts the
+  point inside the radii scaled by `1 + level / rmin`) but no usable
+  Lipschitz constant: its interior is steep (sampled gradients of 3 for
+  2:1 radii, 300 for 10:1), so it counts like `Native` (unknown by default,
+  1.0 for the step guard).
+- `TriangularPrism` is a max of unit-gradient planes (`L = 1`) with its own
+  derived box; `Vesica` has no `abs(y)`, so below its lower tip it is only
+  a lower bound, and its box at `level` comes from `sqrt(d^2 + y^2) - r`.
+- The level-set lattices have `L = NORM * GRAD` with `GRAD` the largest
+  gradient of the unit-frequency level set, found by sampling a fine grid
+  and rounded up (Gyroid, P and D: sqrt 3; Lidinoid 2.42; Neovius 7;
+  Fischer-Koch 2.45; Split-P 3.62). Lidinoid (1.21) and Neovius (1.75)
+  therefore overestimate distance, as the renderer already assumed.
+  Lattices have no bounds; `GridLattice` is a min of distances (`L = 1`).
+
+**Two library hints are wrong.** Found by the bounds test, left alone
+(outside this work): `HexPrism.aabb_hint` is `radius` wide in x, but its SDF
+treats `radius` as the apothem (flat sides at `|z| = radius`), so the vertices
+sit at `2 radius / sqrt 3`; and `Vesica.aabb_hint` reaches `r - d` in y, but
+the lens tips are at `sqrt(r^2 - d^2)` (and it reaches `r - d`, not `r`, in
+x and z). The IR bounds use the right numbers. A bare `HexPrism` or
+`Vesica` still uses its hint.
+
 ## Not yet covered
 
-- Only 11 node types. The other primitives and lattices port mechanically;
-  loop-heavy generators (`EvolvingSection`, `FractalManifold`, mazes) need
-  loop/fold/table nodes or stay `Native` with per-backend code.
+- Still `Native`: the primitives that need loops, tables or a field to
+  evaluate (`Helix`, `Thread`, `Polyhedron`, `Spline`/`Sweep`,
+  `LineSegments`, `RevolutionSolid`), `GyroidShell` and the curvilinear
+  gyroids, cylindrical and polar lattices, and the loop-heavy generators
+  (`EvolvingSection`, `FractalManifold`, mazes), which need loop/fold/table
+  nodes or per-backend code.
 - `tile`, `apply_bend`, the patterns and `surface_roughen` are still
   closures. Bend needs a Lipschitz rule first: its distance correction
   multiplies by the field value, so a bound depends on the region size.
@@ -710,8 +781,8 @@ one-tree tracer was a duplicate shader and is gone: a single tree traces as
 
 ## Next phases
 
-4. Finish the WGSL backend (shadows, glass, leaf lists and relaxed tracing are
-   done): more IR
-   nodes so fewer objects are `Native` (item 5), and a Slang emitter.
-5. More nodes (the remaining primitives and lattices, bend with a proper
-   Lipschitz rule, tile/patterns) so fewer objects fall back to `Native`.
+4. Finish the WGSL backend (shadows, glass, leaf lists, relaxed tracing and
+   the closed-form primitives and lattices are done): a Slang emitter.
+5. More nodes: the loop/table primitives above, and bend with a proper
+   Lipschitz rule, tile and the patterns, so fewer objects fall back to
+   `Native`.

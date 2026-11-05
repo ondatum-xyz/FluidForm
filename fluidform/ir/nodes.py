@@ -98,14 +98,213 @@ class Box(Node):
 
 
 @dataclass(frozen=True, repr=False)
-class Gyroid(Node):
-    """Cartesian gyroid, as ``infills.Gyroid`` (``sheet`` = lattice_type 'sheet')."""
+class _Tpms(Node):
+    """A triply periodic level-set lattice, as ``infills.Lattice.SDF``:
+    ``NORM * (|val| - thickness) / freq`` (skeletal) or ``NORM * (val -
+    thickness) / freq`` (``sheet``), with ``val`` the subclass's level set at
+    ``p * freq``, negated when ``invert``. ``GRAD`` is the largest |grad| of
+    the unit-frequency level set, so the SDF's Lipschitz constant is
+    ``NORM * GRAD`` whatever the period."""
     period: float
     thickness: float
     sheet: bool = False
     invert: bool = False
     STATIC = ("sheet", "invert")
     PARAMS = (("period", 1), ("thickness", 1))
+    NORM: ClassVar[float] = 0.5
+    GRAD: ClassVar[float] = 1.7320508075688772
+
+
+class Gyroid(_Tpms):
+    """Cartesian gyroid, as ``infills.Gyroid`` (``sheet`` = lattice_type 'sheet')."""
+
+
+class SchwarzP(_Tpms):
+    """``infills.SchwarzP``: cos x + cos y + cos z."""
+
+
+class SchwarzD(_Tpms):
+    """``infills.SchwarzD``."""
+
+
+class Lidinoid(_Tpms):
+    """``infills.Lidinoid``. Its level set is steeper than the shared 0.5
+    scale assumes (NORM * GRAD = 1.21): the field overestimates distance."""
+    GRAD: ClassVar[float] = 2.42
+
+
+class Neovius(_Tpms):
+    """``infills.Neovius`` (NORM 0.25; NORM * GRAD = 1.75)."""
+    NORM: ClassVar[float] = 0.25
+    GRAD: ClassVar[float] = 7.0
+
+
+class FischerKoch(_Tpms):
+    """``infills.FischerKoch`` (NORM 0.4)."""
+    NORM: ClassVar[float] = 0.4
+    GRAD: ClassVar[float] = 2.45
+
+
+class SplitP(_Tpms):
+    """``infills.SplitP`` (NORM 0.25)."""
+    NORM: ClassVar[float] = 0.25
+    GRAD: ClassVar[float] = 3.62
+
+
+@dataclass(frozen=True, repr=False)
+class GridLattice(Node):
+    """``infills.GridLattice``: struts of radius ``thickness`` along the
+    cell axes (``kind`` 0, orthogonal), the cell diagonals (1) or both (2)."""
+    period: float
+    thickness: float
+    kind: int = 0
+    STATIC = ("kind",)
+    PARAMS = (("period", 1), ("thickness", 1))
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.kind not in (0, 1, 2):
+            raise ValueError(f"kind must be 0, 1 or 2, got {self.kind}")
+
+
+# --- Closed-form primitives (local frame, centred on the origin, as the
+# classes in ``fluidform.primitives``; ``Y`` is up unless noted) ---
+
+@dataclass(frozen=True, repr=False)
+class Torus(Node):
+    """Ring of radius ``major`` in the XZ plane, tube radius ``minor``."""
+    major: float
+    minor: float
+    PARAMS = (("major", 1), ("minor", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class Cylinder(Node):
+    radius: float
+    height: float  # total
+    PARAMS = (("radius", 1), ("height", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class Pipe(Node):
+    height: float  # total
+    radius: float  # of the wall's midline
+    thickness: float
+    PARAMS = (("height", 1), ("radius", 1), ("thickness", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class RoundedBox(Node):
+    half: tuple  # half-extents including the rounding
+    radius: float
+    PARAMS = (("half", 3), ("radius", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class Ellipsoid(Node):
+    """IQ's approximate SDF: |grad| exceeds 1 on a stretched ellipsoid."""
+    radii: tuple
+    PARAMS = (("radii", 3),)
+
+
+@dataclass(frozen=True, repr=False)
+class RoundedCylinder(Node):
+    radius: float  # outer, including the rounding
+    rounding: float
+    height: float  # total, including the rounding
+    PARAMS = (("radius", 1), ("rounding", 1), ("height", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class Link(Node):
+    length: float  # half-length of the straight part
+    ring_radius: float
+    tube_radius: float
+    PARAMS = (("length", 1), ("ring_radius", 1), ("tube_radius", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class RoundCone(Node):
+    """Capsule with unequal end radii; ``Capsule(...)`` is the r1 == r2 case."""
+    r1: float  # at y = -height / 2
+    r2: float  # at y = +height / 2
+    height: float
+    PARAMS = (("r1", 1), ("r2", 1), ("height", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class Cone(Node):
+    """Truncated cone, flat ends: ``r1`` at y = -height / 2, ``r2`` at +."""
+    r1: float
+    r2: float
+    height: float
+    PARAMS = (("r1", 1), ("r2", 1), ("height", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class Pyramid(Node):
+    """Square pyramid, base side ``base`` at y = -height / 2, apex at +."""
+    height: float
+    base: float
+    PARAMS = (("height", 1), ("base", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class HexPrism(Node):
+    radius: float  # circumradius
+    height: float
+    PARAMS = (("radius", 1), ("height", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class Octahedron(Node):
+    size: float
+    PARAMS = (("size", 1),)
+
+
+@dataclass(frozen=True, repr=False)
+class TriangularPrism(Node):
+    """Equilateral triangle of circumradius ``base_radius`` along Z."""
+    base_radius: float
+    height: float  # total, along Z
+    PARAMS = (("base_radius", 1), ("height", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class CutSphere(Node):
+    radius: float
+    cut_height: float
+    PARAMS = (("radius", 1), ("cut_height", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class CutHollowSphere(Node):
+    radius: float
+    cut_height: float
+    thickness: float
+    PARAMS = (("radius", 1), ("cut_height", 1), ("thickness", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class SolidAngle(Node):
+    radius: float
+    half_angle: float
+    PARAMS = (("radius", 1), ("half_angle", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class DeathStar(Node):
+    ra: float
+    rb: float
+    d: float
+    PARAMS = (("ra", 1), ("rb", 1), ("d", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class Vesica(Node):
+    r: float
+    d: float
+    PARAMS = (("r", 1), ("d", 1))
 
 
 # --- Domain operations (warp the point, then evaluate the child) ---

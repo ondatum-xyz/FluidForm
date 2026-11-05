@@ -21,13 +21,24 @@ See Docs/SDF_IR.md.
 before composing, to get the closures instead.
 """
 import os
-from .nodes import (Box, Gyroid, Intersect, Native, Node, Shear, Shell, Sphere,
-                    Subtract, Transform, Twist, Union, param_values, structural_key,
-                    walk)
+from .nodes import (Box, Cone, CutHollowSphere, CutSphere, Cylinder, DeathStar,
+                    Ellipsoid, FischerKoch, Gyroid, GridLattice, HexPrism, Intersect,
+                    Lidinoid, Link, Native, Neovius, Node, Octahedron, Pipe, Pyramid,
+                    RoundCone, RoundedBox, RoundedCylinder, SchwarzD, SchwarzP, Shear,
+                    Shell, SolidAngle, Sphere, SplitP, Subtract, Torus, Transform,
+                    TriangularPrism, Twist, Union, Vesica, param_values,
+                    structural_key, walk)
 
-__all__ = ["Node", "Sphere", "Box", "Gyroid", "Transform", "Twist", "Shear",
-           "Shell", "Native", "Union", "Subtract", "Intersect", "structural_key",
-           "param_values", "walk"]
+__all__ = ["Node", "Sphere", "Box", "Transform", "Twist", "Shear", "Shell", "Native",
+           "Union", "Subtract", "Intersect", "structural_key", "param_values", "walk",
+           # primitives
+           "Torus", "Cylinder", "Pipe", "RoundedBox", "Ellipsoid", "RoundedCylinder",
+           "Link", "RoundCone", "Cone", "Pyramid", "HexPrism", "Octahedron",
+           "TriangularPrism", "CutSphere", "CutHollowSphere", "SolidAngle",
+           "DeathStar", "Vesica",
+           # lattices
+           "Gyroid", "SchwarzP", "SchwarzD", "Lidinoid", "Neovius", "FischerKoch",
+           "SplitP", "GridLattice"]
 
 _routing = os.environ.get("FLUIDFORM_IR", "1") != "0"
 
