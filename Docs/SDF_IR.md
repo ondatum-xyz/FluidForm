@@ -972,10 +972,33 @@ of points, joined by the exponential smooth minimum (`k = radius / 2`).
   particles through a hash grid and the renderer treats it specially
   (`fluid_systems`, the BVH refit), so it stays `Native`.
 
+## The reference objects
+
+`RefPlane`, `RefLine`, `Gizmo` and `RefImage` are visual guides in the world
+frame (the renderer hides them unless references are shown, and a gizmo and
+an image also carry materials, which are not the IR's concern). They need
+almost no new nodes:
+
+- `RefPlane`: a `Slab` (`|y| - half`, unbounded) placed with the shortest
+  rotation from +Y to the normal; clipped, an `Intersect` (k = 0, a plain
+  max) with a `Box` at the clip centre. A rigid `Transform` stretches
+  nothing, so an unbounded placed slab has Lipschitz 1 (`lipschitz` used to
+  answer inf for a Transform of an unbounded child).
+- `RefLine`: a `RoundCone` with equal radii from the segment's midpoint, turned
+  to its direction; a zero-length line is a `Sphere` (the library's segment
+  degenerates to a point there).
+- `RefImage`: a `Box` oriented by the quaternion of the image's right, up and
+  normal axes (converted from the rotation matrix).
+- `Gizmo`: the one new shape, `GizmoAxes(size, thickness)`: the origin sphere,
+  three tube lines and three arrow heads. A head's field is the distance to its
+  surface only (never negative) and jumps at its base plane, as in the
+  library, so no Lipschitz constant is claimed; its sublevel sets are inside
+  the hint box grown by the level.
+
 ## Not yet covered
 
 - Still `Native`: `FluidSystem` (a hash grid of particles, special-cased by the
-  renderer) and the reference objects.
+  renderer) and user `direct_sdf` classes.
 - Scenes keep the contract they had for `grid_objects`: kernels traced
   before `replace_objects`/`add_object` don't see new grid objects or new
   structures; values (live entries) are the part that now updates.

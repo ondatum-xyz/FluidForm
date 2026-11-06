@@ -647,3 +647,38 @@ def _point_set(node, p):
 
 
 _EVAL[n.PointSet] = _point_set
+
+
+def _slab(node, p):
+    return np.abs(p[:, 1]) - node.half
+
+
+_EVAL[n.Slab] = _slab
+
+
+def _gizmo_arrow(p, axis, base, h, r):
+    """``Gizmo.sd_arrow``: distance to the cone's side and base in (radial, axial)."""
+    a = axis
+    radial = np.hypot(p[:, (a + 1) % 3], p[:, (a + 2) % 3])
+    qy = p[:, a] - base
+    k = np.array([-r, h])
+    wx = radial - r
+    t = np.clip((wx * k[0] + qy * k[1]) / (k @ k), 0.0, 1.0)
+    d = np.hypot(radial - (r + k[0] * t), qy - k[1] * t)
+    cap = np.where(radial < r, -qy, np.hypot(radial - r, qy))
+    return np.where(qy < 0.0, cap, d)
+
+
+def _gizmo(node, p):
+    t, size = node.thickness, node.size
+    d = np.linalg.norm(p, axis=1) - 2.0 * t
+    for a in range(3):
+        along = np.zeros_like(p)
+        along[:, a] = np.clip(p[:, a], 0.0, size)
+        line = np.linalg.norm(p - along, axis=1) - t
+        arrow = _gizmo_arrow(p, a, size, 10.0 * t, 2.5 * t)
+        d = np.minimum(d, np.minimum(line, arrow))
+    return d
+
+
+_EVAL[n.GizmoAxes] = _gizmo

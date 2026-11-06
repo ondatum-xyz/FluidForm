@@ -108,6 +108,15 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
             pb = cache[key]
             return pb
         return lo - level, hi + level
+    if t is n.Slab:
+        return None
+    if t is n.GizmoAxes:
+        # Sphere 2t, lines t, arrow heads up to 10t past `size` and 2.5t wide.
+        # The head's field is its surface distance, so {d <= level} is inside
+        # the hint box grown by level.
+        lo = -2.5 * node.thickness - max(level, 0.0)
+        hi = node.size + 10.0 * node.thickness + max(level, 0.0)
+        return np.full(3, lo), np.full(3, hi)
     if t is n.PointSet:
         # -k log sum_i exp(-a_i / k) lies within k ln N below min_i a_i (and
         # never above it), so {d <= level} is in the points' box grown by
@@ -358,7 +367,7 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
     if region is None:
         region = bounds(node)
     t = type(node)
-    if t in (n.Sphere, n.Box, n.FractalTree, n.PointSet):
+    if t in (n.Sphere, n.Box, n.FractalTree, n.PointSet, n.Slab):
         return 1.0  # (a log-sum-exp's gradient is a convex combination of unit vectors)
     if t in _TPMS or t is n.GridLattice:
         if node.coords != 0:
@@ -368,7 +377,7 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         return node.NORM * node.GRAD if t in _TPMS else 1.0
     if t in (n.TriangularPrism, n.Vesica) or t in _EXACT_HALF:
         return 1.0  # exact distances, or a max of unit-gradient planes
-    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF, n.SectionSolid):
+    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF, n.SectionSolid, n.GizmoAxes):
         # IQ's ellipsoid is only approximate and its interior is steep
         # (gradients of 3 to 300 for 2:1 to 10:1 radii): no proven constant.
         # Helix and Thread measure along a helix, so the angular term has a
@@ -391,6 +400,8 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         # folded region (None when that is unbounded).
         folded = _fold_region(node, region)
         return lipschitz(node.child, folded if np.isfinite(folded[1]).all() else None, native)
+    if t is n.Transform and region is None:
+        return lipschitz(node.child, None, native)  # a rigid placement stretches nothing
     if region is None:
         return math.inf  # a warp's stretch depends on where it's evaluated
     corners = _corners(*region)

@@ -29,6 +29,63 @@ def _stock_transform(cls):
             and cls.quat_inv is G.quat_inv)
 
 
+def _quat_y_to(d):
+    """Unit quaternion (x, y, z, w) rotating +Y onto the direction ``d``."""
+    d = np.asarray(d, dtype=float)
+    d = d / np.linalg.norm(d)
+    if d[1] < -1.0 + 1e-9:
+        return (1.0, 0.0, 0.0, 0.0)  # a half turn about X
+    q = np.array([d[2] * 1.0 - 0.0, 0.0, -d[0], 1.0 + d[1]])  # (y x d, 1 + y . d)
+    return tuple(float(v) for v in q / np.linalg.norm(q))
+
+
+def _quat_from_axes(r, u, nrm):
+    """Unit quaternion (x, y, z, w) of the rotation whose columns are r, u, n."""
+    m = np.column_stack([r, u, nrm]).astype(float)
+    tr = m[0, 0] + m[1, 1] + m[2, 2]
+    if tr > 0.0:
+        s = 2.0 * np.sqrt(tr + 1.0)
+        q = [(m[2, 1] - m[1, 2]) / s, (m[0, 2] - m[2, 0]) / s, (m[1, 0] - m[0, 1]) / s, 0.25 * s]
+    elif m[0, 0] > m[1, 1] and m[0, 0] > m[2, 2]:
+        s = 2.0 * np.sqrt(1.0 + m[0, 0] - m[1, 1] - m[2, 2])
+        q = [0.25 * s, (m[0, 1] + m[1, 0]) / s, (m[0, 2] + m[2, 0]) / s, (m[2, 1] - m[1, 2]) / s]
+    elif m[1, 1] > m[2, 2]:
+        s = 2.0 * np.sqrt(1.0 + m[1, 1] - m[0, 0] - m[2, 2])
+        q = [(m[0, 1] + m[1, 0]) / s, 0.25 * s, (m[1, 2] + m[2, 1]) / s, (m[0, 2] - m[2, 0]) / s]
+    else:
+        s = 2.0 * np.sqrt(1.0 + m[2, 2] - m[0, 0] - m[1, 1])
+        q = [(m[0, 2] + m[2, 0]) / s, (m[1, 2] + m[2, 1]) / s, 0.25 * s, (m[1, 0] - m[0, 1]) / s]
+    q = np.array(q)
+    return tuple(float(v) for v in q / np.linalg.norm(q))
+
+
+def _reference(obj):
+    """IR for a References subclass (visual guides in the world frame), or None."""
+    from ..references import Gizmo, RefImage, RefLine, RefPlane
+    cls = type(obj)
+    v3 = lambda v: _vec(v, 3)
+    if cls.SDF is RefPlane.SDF:
+        plane = n.Slab(float(obj.thickness)).at(v3(obj.center), _quat_y_to(v3(obj.normal)))
+        if not obj.has_clip:
+            return plane
+        c = obj.clip_center if obj.has_clip_center else obj.center
+        half = tuple(0.5 * float(x) for x in v3(obj.clip_size))
+        return n.Intersect(plane, n.Box(half).at(v3(c)), 0.0)
+    if cls.SDF is RefLine.SDF:
+        a, b = np.asarray(v3(obj.start)), np.asarray(v3(obj.end))
+        length = float(np.linalg.norm(b - a))
+        t = float(obj.thickness)
+        if length < 1e-9:
+            return n.Sphere(t).at(tuple(a))  # the library's segment degenerates to a point
+        return n.RoundCone(t, t, length).at(tuple(0.5 * (a + b)), _quat_y_to(b - a))
+    if cls.SDF is Gizmo.SDF:
+        return n.GizmoAxes(float(obj.size), float(obj.thickness)).at(v3(obj.center))
+    if cls.SDF is RefImage.SDF:
+        half = (0.5 * float(obj.width), 0.5 * float(obj.height), float(obj.thickness))
+        return n.Box(half).at(v3(obj.center), _quat_from_axes(v3(obj.basis_r), v3(obj.basis_u), v3(obj.basis_n)))
+    return None
+
+
 def _builders():
     """class -> (obj -> IR node in the local frame), for the classes whose
     SDF the IR describes. Built on first use: it imports the whole library."""
@@ -182,6 +239,9 @@ def _known(obj):
             int(obj.levels), bool(obj.mirror), float(obj.root_y), float(obj.end_y), float(obj.leaf_y),
             float(obj.stem_r), float(obj.tube_r), float(obj.stem_len), float(obj.blend),
             tuple(t(s) for s in obj.steps), t(obj.radii), (t(obj.bounds_min), t(obj.bounds_max))))
+    ref = _reference(obj)
+    if ref is not None:
+        return ref
     if cls.SDF is PointCloud.SDF:  # points are stored in the world frame
         from .grids import Cloud
         cloud = getattr(obj, "_ir_cloud", None)
