@@ -134,6 +134,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "sdf_ir_slang",
+        "file":    "test_sdf_ir_slang.py",
+        "desc":    "SDF IR Slang backend: WGSL-to-Slang translation, every kind of IR tree compiled by slangpy (Metal) and evaluated against NumPy, point-cloud refresh (skips without slangpy and a target compiler)",
+        "timeout": 1200,
+    },
+    {
         "name":    "sdf_ir_render",
         "file":    "test_sdf_ir_render.py",
         "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions, live edits without recompiles",
