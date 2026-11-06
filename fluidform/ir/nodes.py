@@ -263,6 +263,16 @@ class GridSDF(Node):
 
 
 @dataclass(frozen=True, repr=False)
+class SectionSolid(Node):
+    """An ``EvolvingSection`` in its local frame: the solid where a section
+    generator's field lies in a band, clipped to its envelope and ends. All
+    of it (generator, band, length, twist) is in ``spec``
+    (``sections.SectionSpec``, compared by identity), so it has no PARAMS."""
+    spec: object
+    STATIC = ("spec",)
+
+
+@dataclass(frozen=True, repr=False)
 class Helix(Node):
     """``primitives.Helix``: a tube of radius ``thickness`` wound ``radius``
     from the Y axis, ``pitch`` per turn, clipped to ``height``. The distance

@@ -135,6 +135,7 @@ def _curvilinear(obj, cls):
 def _known(obj):
     from ..infills import (Gyroid, GridLattice, GyroidShell, Lattice,
                            _CurvilinearGyroid)
+    from ..evolving_section import EvolvingSection
     from ..mesh_object import MeshObject
     from ..primitives import (Box, LineSegments, Polyhedron, RevolutionSolid, Sphere,
                               Spline)
@@ -173,6 +174,11 @@ def _known(obj):
         return placed(_grid_node(obj, 2))
     if cls.SDF is Spline.SDF or cls.SDF is LineSegments.SDF:  # a Sweep samples as a Spline; world frame
         return _grid_node(obj, 0)
+    if cls.SDF is EvolvingSection.SDF:
+        from .sections import spec_for
+        spec = spec_for(obj)
+        if spec is not None:
+            return placed(n.SectionSolid(spec))
     if cls.SDF is MeshObject.SDF:  # world frame
         return _grid_node(obj, 2)
     if issubclass(cls, _CurvilinearGyroid):

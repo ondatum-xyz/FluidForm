@@ -581,3 +581,11 @@ _EVAL = {
 _EVAL.update({t: _tpms for t in LEVEL_SETS})
 _EVAL[n.CurvilinearGyroid] = _curvilinear
 _EVAL[n.GridSDF] = _grid_sdf
+
+
+def _section_solid(node, p):
+    from . import sections
+    return sections.eval_numpy(node.spec, p)
+
+
+_EVAL[n.SectionSolid] = _section_solid

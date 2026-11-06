@@ -934,4 +934,16 @@ _RULES = {
 _RULES.update({t: _tpms for t in _LEVEL_SETS})
 _RULES[n.CurvilinearGyroid] = _curvilinear
 _RULES[n.GridSDF] = _grid_sdf
+
+
+def _section_solid(node, P, o):
+    solid = node.spec.solid
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        return solid.local_sdf(p)
+    return f, o
+
+
+_RULES[n.SectionSolid] = _section_solid
 _RULES.update({t: _primitive for t in _PRIMITIVES})

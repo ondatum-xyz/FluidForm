@@ -37,6 +37,8 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
       buffer; against the NumPy field, a brute-force march and `render_visibility`
   M13 bend, tile and the patterns (Bend, Tile, Pattern*): bounded and infinite
       objects in one scene, against NumPy and the Taichi renderer
+  M14 section solids (SectionSolid): Splitting, Maze and Fingering in one scene,
+      their tables in the shared parameter buffer; against NumPy and the Taichi renderer
   M7  shading against Taichi: the same scene, lights, materials and
       environment through `render_raytrace_motion` + `_rt_tonemap`: images
       agree to within float error except a few silhouette pixels
@@ -1081,6 +1083,92 @@ def test_domain_taichi(wgsl_run):
               float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
 
 
+def _section_objects(ff, V):
+    from fluidform.evolving_section import (EvolvingSection, FingeringSection, MazeSection,
+                                            SplittingSection)
+    return [EvolvingSection(SplittingSection(levels=2, width=8.0, start_diameter=3.0), 12.0, band=(None, 0.0),
+                            center=V(-13.0, 0.0, 0.0)),
+            EvolvingSection(MazeSection(radius=6.0, cell=2.0, channel_width=0.8, hub_diameter=2.0, seed=3), 12.0,
+                            band=(0.0, 0.5), center=V(0.0, 0.0, 0.0)),
+            EvolvingSection(FingeringSection(radius=5.0, levels=2, branching=2, bake_res=64, bake_stations=21,
+                                             bake_levels=(-0.35, 0.35)), 12.0, band=(-0.35, 0.35),
+                            center=V(13.0, 0.0, 0.0))]
+
+
+def test_section_nodes(wgsl_run):
+    print("M14 section solids (Splitting, Maze, Fingering): their tables share one parameter buffer")
+    try:
+        import taichi as ti
+        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+        import fluidform as ff
+        from fluidform.ir import analysis as ir_analysis
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    objs = _section_objects(ff, V)
+    trees = [o.to_ir() for o in objs]
+    check("each is bounded", all(ir_analysis.finite_bounds(t) is not None for t in trees))
+    s = wgsl_run.WgslScene(trees)
+    pts = RNG.uniform([-22.0, -3.0, -8.0], [22.0, 15.0, 8.0], (20_000, 3))
+    d, ids = s.evaluate(pts)
+    ref = np.stack([numpy_eval.evaluate(t, pts) for t in trees])
+    lo = ref.min(axis=0)
+    dl, _ = _linear(wgsl_run.WgslScene(trees)).evaluate(pts)
+    ok = np.abs(dl - lo) < 5e-3
+    check("the unpruned field equals the NumPy minimum", float(ok.mean()) >= 0.999, f"{float(ok.mean()):.4f} within tolerance")
+    near = lo < 0.05
+    ok = np.abs(d - lo)[near] < 5e-3
+    check("... the pruned field agrees near surfaces", float(ok.mean()) >= 0.999, f"{int(near.sum())} points")
+
+
+def test_section_taichi(wgsl_run):
+    print("M14 section solids against the Taichi renderer and a brute-force march")
+    try:
+        import taichi as ti
+        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+        import fluidform as ff
+        from fluidform.scene_renderer import Scene
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    objs = _section_objects(ff, V)
+    res, cam, tgt = (80, 50), np.array([0.0, 6.0, -36.0]), np.array([0.0, 6.0, 0.0])
+    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
+    sc._build_bvh()
+    sc.sync_uniforms()
+    u = sc.uniforms[None]
+    sc.taa_jitter[None] = ti.Vector([0.0, 0.0])
+    sc.render_visibility(V(*cam), V(*tgt), sc.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
+    vid = sc.vis_id.to_numpy()
+    th = vid >= 0
+    trees = [o.to_ir() for o in objs]
+    truth = np.full(res[0] * res[1], np.inf)
+    rd = _rays(res, cam, tgt)
+    for t in np.arange(25.0, 52.0, 0.03):
+        dd = np.min([numpy_eval.evaluate(tr, cam + t * rd) for tr in trees], axis=0)
+        truth[(dd <= 0) & np.isinf(truth)] = t
+    tt = np.isfinite(truth).reshape(res)
+    s = wgsl_run.WgslScene(trees)
+    for ra, ll in ((False, False), (True, True)):
+        d, ids, _ = s.trace(cam, tgt, res, 80.0, ray_aware=ra, leaf_lists=ll)
+        wh = d >= 0
+        both = th & wh
+        miss = int((tt & ~wh).sum())
+        extra = int((~tt & wh).sum())
+        # The baked (Fingering) band is a conservative distance, so a ray can
+        # stop a bake-error short of a face: extra hits, never missed ones.
+        check(f"ray_aware={ra}, leaf_lists={ll}: no hit of the brute-force march is missed",
+              miss <= 0.005 * tt.sum(), f"{tt.sum()} hits, {miss} missed, {extra} stopped early")
+        check(f"ray_aware={ra}, leaf_lists={ll}: stopped-early hits stay below 15% of the hits",
+              extra <= 0.15 * tt.sum())
+        check(f"ray_aware={ra}, leaf_lists={ll}: same object ids as render_visibility (>= 99.9% of shared hits)",
+              float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
+    check("render_visibility finds the brute-force hits too (<= 3% missed)",
+          int((tt & ~th).sum()) <= 0.03 * tt.sum(), f"{int((tt & ~th).sum())} of {tt.sum()} missed")
+
+
 if __name__ == "__main__":
     test_layout()
     try:
@@ -1106,6 +1194,8 @@ if __name__ == "__main__":
         test_grid_taichi(wgsl_run)
         test_domain_nodes(wgsl_run)
         test_domain_taichi(wgsl_run)
+        test_section_nodes(wgsl_run)
+        test_section_taichi(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
