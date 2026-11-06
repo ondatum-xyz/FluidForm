@@ -197,6 +197,7 @@ def _known(obj):
     from ..infills import (Gyroid, GridLattice, GyroidShell, Lattice,
                            _CurvilinearGyroid)
     from ..evolving_section import EvolvingSection, SectionStrip
+    from ..fluid_system import FluidSystem
     from ..fractal_manifold import FractalManifold
     from ..mesh_object import MeshObject
     from ..point_cloud import PointCloud
@@ -258,6 +259,12 @@ def _known(obj):
         # which bounds the field's error near the surface by k eps (nodes.PointSet).
         cutoff = r + 0.5 * r * float(np.log(obj.max_points / 1e-3))
         return n.PointSet(r, cloud, 32, cutoff)
+    if cls.SDF is FluidSystem.SDF:  # particles are stored in the world frame
+        from .grids import Particles
+        particles = getattr(obj, "_ir_particles", None)
+        if particles is None:
+            particles = obj._ir_particles = Particles(obj)
+        return n.FluidSet(float(obj.radius), particles)
     if cls.SDF is SectionStrip.SDF:
         from .sections import spec_for
         spec = spec_for(obj)

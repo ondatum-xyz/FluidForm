@@ -137,6 +137,69 @@ class Cloud:
         return f"Cloud(capacity {self.capacity})"
 
 
+class Particles:
+    """The particles of a :class:`~fluidform.fluid_system.FluidSystem`, for a
+    :class:`~fluidform.ir.nodes.FluidSet`: its ``pos`` and ``num_particles``
+    fields and the cell grid it bins them into (``grid_res`` cells of
+    ``spacing``, origin at 0). Compares and hashes by identity; contents are
+    read when needed, so a physics step needs no recompile.
+
+    A particle's cell is the library's: ``pos / spacing`` truncated toward
+    zero and clamped into the grid (``SpatialHash.get_cell_idx``). Within a
+    cell the order is the particle index (the library's own order inside a
+    cell is whatever its atomic scatter gave)."""
+
+    def __init__(self, system):
+        self.system = system
+        self.capacity = int(system.max_particles)
+        self.res = tuple(int(x) for x in system.grid.grid_res)
+        self.spacing = float(system.grid.grid_spacing)
+
+    @property
+    def n_cells(self) -> int:
+        return self.res[0] * self.res[1] * self.res[2]
+
+    def array(self) -> np.ndarray:
+        """The live particles, shape (count, 3)."""
+        return self.system.pos.to_numpy()[:int(self.system.num_particles[None])].astype(np.float64)
+
+    def cells(self, pts: np.ndarray) -> np.ndarray:
+        """The grid cell index of each point."""
+        c = np.clip(np.trunc(pts / self.spacing).astype(np.int64), 0, np.asarray(self.res) - 1)
+        return c[:, 0] + self.res[0] * (c[:, 1] + self.res[1] * c[:, 2])
+
+    def hash_size(self) -> int:
+        return 5 + self.n_cells + 1 + 3 * self.capacity
+
+    def packed(self) -> np.ndarray:
+        """``[count, res(3), spacing, cell starts (cells + 1), x0, y0, z0, ...]``
+        with the particles sorted by cell (ties by index), float32: the WGSL layout."""
+        if max(self.capacity, self.n_cells) >= 1 << 24:
+            raise ValueError("a fluid of 2^24 particles or cells does not fit float32 indices")
+        pts = self.array()
+        out = np.zeros(self.hash_size(), np.float32)
+        out[0] = len(pts)
+        out[1:4] = self.res
+        out[4] = self.spacing
+        cell = self.cells(pts) if len(pts) else np.zeros(0, np.int64)
+        order = np.argsort(cell, kind="stable")
+        out[5:5 + self.n_cells + 1] = np.concatenate([[0], np.cumsum(np.bincount(cell, minlength=self.n_cells))])
+        at = 5 + self.n_cells + 1
+        out[at:at + 3 * len(pts)] = pts[order].ravel()
+        return out
+
+    def extent(self):
+        """(lo, hi) of the live particles, None when there are none."""
+        try:
+            pts = self.array()
+        except (AssertionError, RuntimeError, TypeError):
+            return None
+        return None if len(pts) == 0 else (pts.min(axis=0), pts.max(axis=0))
+
+    def __repr__(self):
+        return f"Particles(capacity {self.capacity}, grid {self.res})"
+
+
 MAX_ENUMERATED_PLANES = 96
 
 

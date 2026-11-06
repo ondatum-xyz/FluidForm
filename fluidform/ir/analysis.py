@@ -117,6 +117,12 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         lo = -2.5 * node.thickness - max(level, 0.0)
         hi = node.size + 10.0 * node.thickness + max(level, 0.0)
         return np.full(3, lo), np.full(3, hi)
+    if t is n.FluidSet:
+        # No proven bound: the polynomial smooth union of many close
+        # particles dips below the nearest one by an amount that grows with
+        # their number, so the sublevel set has no certified box. The Taichi
+        # renderer treats a fluid as unbounded too. Evaluated at every step.
+        return None
     if t is n.PointSet:
         # -k log sum_i exp(-a_i / k) lies within k ln N below min_i a_i (and
         # never above it), so {d <= level} is in the points' box grown by
@@ -385,7 +391,7 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         return node.NORM * node.GRAD if t in _TPMS else 1.0
     if t in (n.TriangularPrism, n.Vesica) or t in _EXACT_HALF:
         return 1.0  # exact distances, or a max of unit-gradient planes
-    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF, n.SectionSolid, n.GizmoAxes):
+    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF, n.SectionSolid, n.GizmoAxes, n.FluidSet):
         # IQ's ellipsoid is only approximate and its interior is steep
         # (gradients of 3 to 300 for 2:1 to 10:1 radii): no proven constant.
         # Helix and Thread measure along a helix, so the angular term has a

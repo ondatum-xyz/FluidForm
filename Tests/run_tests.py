@@ -134,6 +134,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "sdf_ir_fluid",
+        "file":    "test_sdf_ir_fluid.py",
+        "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the class SDF (quirks included) on NumPy/Taichi/WGSL/Slang, refresh without recompile",
+        "timeout": 600,
+    },
+    {
         "name":    "sdf_ir_slang",
         "file":    "test_sdf_ir_slang.py",
         "desc":    "SDF IR Slang backend: WGSL-to-Slang translation, every kind of IR tree compiled by slangpy (Metal) and evaluated against NumPy, point-cloud refresh (skips without slangpy and a target compiler)",

@@ -480,6 +480,11 @@ def pack_grids(trees, base: int):
                 chunks.append(arr)
                 offsets[_cloud_key(nd)] = (at, at)
                 at += arr.size
+            if isinstance(nd, n.FluidSet) and nd.particles not in offsets:
+                arr = nd.particles.packed()
+                chunks.append(arr)
+                offsets[nd.particles] = (at, at)
+                at += arr.size
             if isinstance(nd, n.SectionSolid) and nd.spec not in offsets:
                 chunks.append(nd.spec.table)
                 offsets[nd.spec] = (at, at)
@@ -628,6 +633,35 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"        sum_exp = sum_exp + exp(-(length(p - q) - {_p(o)}) / k);\n"
                    "    }\n"
                    "    return -k * log(sum_exp);\n"
+                   "}\n")
+        return name, o + 1
+    if t is n.FluidSet:
+        if node.particles not in _grid_offsets:
+            raise ValueError("a FluidSet needs its particles packed (wgsl_emit.pack_grids)")
+        at = _grid_offsets[node.particles][0]
+        rx, ry, rz = node.particles.res
+        starts = at + 5
+        pts = starts + node.particles.n_cells + 1
+        f = lambda x: repr(float(x))
+        out.append(f"{sig} {{\n"
+                   f"    let k = {f(n.FLUID_K)};\n"
+                   f"    var d = {f(n.FLUID_BACKGROUND)};\n"
+                   f"    let base = vec3<i32>(floor(p * (1.0 / P[{at}u + 4u])));\n"
+                   "    for (var dx = -1; dx <= 1; dx = dx + 1) {\n"
+                   "      for (var dy = -1; dy <= 1; dy = dy + 1) {\n"
+                   "        for (var dz = -1; dz <= 1; dz = dz + 1) {\n"
+                   "          let cx = base.x + dx; let cy = base.y + dy; let cz = base.z + dz;\n"
+                   f"          if (cx < 0 || cy < 0 || cz < 0 || cx >= {rx} || cy >= {ry} || cz >= {rz}) {{ continue; }}\n"
+                   f"          let cell = u32(cx + {rx} * (cy + {ry} * cz));\n"
+                   f"          let s = u32(P[{starts}u + cell]);\n"
+                   f"          let e = u32(P[{starts}u + cell + 1u]);\n"
+                   "          for (var j = s; j < e; j = j + 1u) {\n"
+                   f"            let q = vec3<f32>(P[{pts}u + 3u * j], P[{pts}u + 3u * j + 1u], P[{pts}u + 3u * j + 2u]);\n"
+                   f"            let dist = length(p - q) - {_p(o)};\n"
+                   "            let h = clamp(0.5 + 0.5 * (dist - d) / k, 0.0, 1.0);\n"
+                   "            d = mix(dist, d, h) - k * h * (1.0 - h);\n"
+                   "          }\n        }\n      }\n    }\n"
+                   "    return d;\n"
                    "}\n")
         return name, o + 1
     if t is n.FractalTree:
