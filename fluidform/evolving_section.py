@@ -1682,7 +1682,10 @@ class SectionStrip(_BandMixin, GeometryObject):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        q = p - self.center
+        return self.local_sdf(p - self.center)
+
+    @ti.func
+    def local_sdf(self, q: ti.math.vec3) -> ti.f32:
         t = q.x / self.spacing + 0.5 * (self.count - 1)
         i = ti.math.clamp(ti.cast(ti.round(t), ti.i32), 0, self.count - 1)
         # The nearest slice, and its neighbour on the point's side.

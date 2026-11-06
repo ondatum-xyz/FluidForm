@@ -112,7 +112,7 @@ SUITES: list[dict] = [
     {
         "name":    "sdf_ir_sections",
         "file":    "test_sdf_ir_sections.py",
-        "desc":    "SDF IR: EvolvingSection solids (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering) as SectionSolid nodes, vs the library on NumPy/Taichi/WGSL, with sampled bounds",
+        "desc":    "SDF IR: EvolvingSection solids (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering) as SectionSolid nodes (and SectionStrip), vs the library on NumPy/Taichi/WGSL, with sampled bounds",
         "timeout": 900,
     },
     {

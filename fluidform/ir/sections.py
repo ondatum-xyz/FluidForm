@@ -30,13 +30,28 @@ class SectionSpec:
         self._reach = None
 
     @property
+    def is_strip(self) -> bool:
+        return hasattr(self.solid, "half_t")
+
+    @property
+    def inv_len(self) -> float:
+        """1 / the axis length the band's lean is measured over (0 for a strip's flat slices)."""
+        return 0.0 if self.is_strip else 1.0 / self.solid.length
+
+    @property
+    def twist(self) -> float:
+        return 0.0 if self.is_strip else self.solid.twist
+
+    @property
     def reach(self) -> float:
         """How far {d <= level} extends radially past {d <= 0} per unit level:
         the envelope's distance is divided by sqrt(1 + (dR/ds / length)^2),
         so a level grows the radius by level * sqrt(1 + slope^2) (sampled)."""
         if self._reach is None:
             s = self.solid
-            if s.fixed_radius > 0.0:
+            if self.is_strip:
+                k = 1.0
+            elif s.fixed_radius > 0.0:
                 k = 1.0
             else:
                 ss = np.linspace(0.0, 1.0, 401)
@@ -105,6 +120,8 @@ def eval_numpy(spec: SectionSpec, q):
 
 
 def _eval_numpy(spec, q):
+    if spec.is_strip:
+        return _eval_strip(spec, q)
     sol, gen = spec.solid, spec.gen
     s = np.clip(q[:, 1] / sol.length, 0.0, 1.0)
     d = np.full(len(q), -1e9)
@@ -124,15 +141,48 @@ def _eval_numpy(spec, q):
     return np.maximum(d, np.abs(q[:, 1] - 0.5 * sol.length) - 0.5 * sol.length)
 
 
+def _round_away(x):
+    return np.sign(x) * np.floor(np.abs(x) + 0.5)
+
+
+def _strip_slice(spec, q, i):
+    sol, gen = spec.solid, spec.gen
+    s = sol.s_first + i * sol.ds
+    x0 = (i - 0.5 * (sol.count - 1)) * sol.spacing
+    p = np.stack([q[:, 0] - x0, q[:, 2]], axis=1) / sol.scale
+    d = np.full(len(q), -1e9)
+    if sol.has_lo or sol.has_hi:
+        d = _band_distance(spec, p, s)
+    if sol.use_envelope or sol.skin > 0.0:
+        if sol.custom_env:
+            env = gen.np_envelope_dist(p, s)[0]
+        else:
+            env = np.linalg.norm(p, axis=1) - gen.np_envelope(s)[0]
+        if sol.use_envelope:
+            d = np.maximum(d, env)
+        if sol.skin > 0.0:
+            d = np.minimum(d, np.maximum(env - sol.skin, -env))
+    return np.maximum(d * sol.scale, np.abs(q[:, 1]) - sol.half_t)
+
+
+def _eval_strip(spec, q):
+    """``SectionStrip.local_sdf``: the nearest slice and its neighbour on the point's side."""
+    sol = spec.solid
+    t = q[:, 0] / sol.spacing + 0.5 * (sol.count - 1)
+    i = np.clip(_round_away(t).astype(np.int64), 0, sol.count - 1)
+    j = np.clip(i + np.where(t > i, 1, -1), 0, sol.count - 1)
+    return np.minimum(_strip_slice(spec, q, i), _strip_slice(spec, q, j))
+
+
 def _band_distance(spec, p, s):
     sol, gen = spec.solid, spec.gen
     if not sol.exact:
         return gen.np_band_distance(spec, p, s)
     f, gxy_raw, dfds = gen.np_eval(p, s)
-    rate = dfds + abs(sol.twist) * np.linalg.norm(p, axis=1) * gxy_raw
+    rate = dfds + abs(spec.twist) * np.linalg.norm(p, axis=1) * gxy_raw
     gxy = np.maximum(gxy_raw, 1e-6)
     dg = f / gxy
-    lean = rate / sol.length / gxy
+    lean = rate * spec.inv_len / gxy
     band = np.full(len(p), -1e9)
     if sol.has_lo:
         band = np.maximum(band, sol.lo - dg)
@@ -161,10 +211,13 @@ def emit_wgsl(spec: SectionSpec, name: str, at: int) -> str:
     """WGSL for ``fn {name}(p: vec3<f32>, b: u32) -> f32`` (``p`` local)."""
     sol, gen = spec.solid, spec.gen
     g = name + "_g"
-    L = _f(sol.length)
     out = [gen.wgsl(g, at)]
     if sol.has_lo or sol.has_hi:
         out.append(emit_band_fn(spec, g) if sol.exact else gen.wgsl_band(spec, g, at))
+    if spec.is_strip:
+        out.append(_emit_strip(spec, name, g))
+        return "\n".join(out)
+    L = _f(sol.length)
     out.append(f"fn {name}(p: vec3<f32>, b: u32) -> f32 {{")
     out.append(f"    let s = clamp(p.y / {L}, 0.0, 1.0);")
     out.append("    var d = -1e9;")
@@ -192,16 +245,46 @@ def emit_wgsl(spec: SectionSpec, name: str, at: int) -> str:
     return "\n".join(out)
 
 
+def _emit_strip(spec, name, g):
+    sol = spec.solid
+    c = _f(0.5 * (sol.count - 1))
+    body = [f"fn {name}_slice(q: vec3<f32>, i: i32) -> f32 {{",
+            f"    let s = {_f(sol.s_first)} + f32(i) * {_f(sol.ds)};",
+            f"    let x0 = (f32(i) - {c}) * {_f(sol.spacing)};",
+            f"    let pp = vec2<f32>(q.x - x0, q.z) / {_f(sol.scale)};",
+            "    var d = -1e9;"]
+    if sol.has_lo or sol.has_hi:
+        body.append(f"    d = {g}_band(pp, s);")
+    if sol.use_envelope or sol.skin > 0.0:
+        if sol.custom_env:
+            body.append(f"    let env = {g}_envd(pp, s).x;")
+        else:
+            body.append(f"    let env = length(pp) - {g}_env(s).x;")
+        if sol.use_envelope:
+            body.append("    d = max(d, env);")
+        if sol.skin > 0.0:
+            body.append(f"    d = min(d, max(env - {_f(sol.skin)}, -env));")
+    body.append(f"    return max(d * {_f(sol.scale)}, abs(q.y) - {_f(sol.half_t)});")
+    body.append("}")
+    body.append(f"fn {name}(p: vec3<f32>, b: u32) -> f32 {{")
+    body.append(f"    let t = p.x / {_f(sol.spacing)} + {c};")
+    body.append(f"    let i = clamp(i32(ir_round(t)), 0, {sol.count - 1});")
+    body.append(f"    let j = clamp(i + select(-1, 1, t > f32(i)), 0, {sol.count - 1});")
+    body.append(f"    return min({name}_slice(p, i), {name}_slice(p, j));")
+    body.append("}\n")
+    return "\n".join(body)
+
+
 def emit_band_fn(spec: SectionSpec, g: str) -> str:
     """``{g}_band(pp, s)``: the exact-generator band distance."""
     sol = spec.solid
-    L = _f(sol.length)
+    L = _f(spec.inv_len)
     body = [f"fn {g}_band(pp: vec2<f32>, s: f32) -> f32 {{",
             f"    let f = {g}_eval(pp, s);",
-            f"    let rate = f.z + {_f(abs(sol.twist))} * length(pp) * f.y;",
+            f"    let rate = f.z + {_f(abs(spec.twist))} * length(pp) * f.y;",
             "    let gxy = max(f.y, 1e-6);",
             "    let dg = f.x / gxy;",
-            f"    let lean = rate / {L} / gxy;",
+            f"    let lean = rate * {L} / gxy;",
             "    var band = -1e9;"]
     if sol.has_lo:
         body.append(f"    band = max(band, {_f(sol.lo)} - dg);")
@@ -904,9 +987,9 @@ class _Fingering(_Gen):
     def np_band_distance(self, spec, p, s):
         from ..evolving_section import _BandMixin
         sol = spec.solid
-        inv_len = 1.0 / sol.length
+        inv_len = spec.inv_len
         f, gxy_raw, dfds = self.np_eval(p, s)
-        rate = dfds + abs(sol.twist) * np.linalg.norm(p, axis=1) * gxy_raw
+        rate = dfds + abs(spec.twist) * np.linalg.norm(p, axis=1) * gxy_raw
         gxy = np.maximum(gxy_raw, 1e-6)
         dg = f / gxy
         band = np.full(len(p), -1e9)
@@ -925,7 +1008,7 @@ class _Fingering(_Gen):
             lo_b, hi_b, speed = np.maximum(lo_b, a), np.maximum(hi_b, b), np.maximum(speed, c)
         g = self.section
         cap = min(g.bake_cell, g.bake_ds / max(inv_len, 1e-9))
-        lean = (np.maximum(speed, rate / gxy) + abs(sol.twist) * (np.linalg.norm(p, axis=1) + cap)) * inv_len
+        lean = (np.maximum(speed, rate / gxy) + abs(spec.twist) * (np.linalg.norm(p, axis=1) + cap)) * inv_len
         k = 1.0 / np.sqrt(1.0 + lean * lean)
         near = np.minimum(np.maximum(band * _BandMixin._NEAR_SAFETY, np.maximum(lo_b, -_BandMixin._NEAR_CAP)),
                           np.minimum(hi_b, _BandMixin._NEAR_CAP)) * k
@@ -995,7 +1078,7 @@ fn {g}_eval(p: vec2<f32>, s: f32) -> vec3<f32> {{
 
     def wgsl_band(self, spec, g, at):
         sol, sec = spec.solid, self.section
-        L = _f(sol.length)
+        L = _f(spec.inv_len)
         ns, n, nc = sec._bake_ns, sec._bake_n, sec._bake_nc
         dist, spd = at + self.o_dist, at + self.o_spd
         R, h = _f(sec._bake_r), _f(sec._bake_h)
@@ -1033,7 +1116,7 @@ fn {g}_eval(p: vec2<f32>, s: f32) -> vec3<f32> {{
 }}
 fn {g}_band(pp: vec2<f32>, s: f32) -> f32 {{
     let f = {g}_eval(pp, s);
-    let rate = f.z + {_f(abs(sol.twist))} * length(pp) * f.y;
+    let rate = f.z + {_f(abs(spec.twist))} * length(pp) * f.y;
     let gxy = max(f.y, 1e-6);
     let dg = f.x / gxy;
     var band = -1e9;
@@ -1048,10 +1131,10 @@ fn {g}_band(pp: vec2<f32>, s: f32) -> f32 {{
             out.append(f"""    band = max(band, dg - {_f(sol.hi)});
     {{ let r = {g}_ld(pp, s, {sol.hi_i}u, {_f(sec.bake_levels[sol.hi_i])}, dg);
       lo_b = max(lo_b, r.x); hi_b = max(hi_b, r.y); speed = max(speed, r.z); }}""")
-        inv = 1.0 / sol.length
+        inv = spec.inv_len
         cap = min(sec.bake_cell, sec.bake_ds / max(inv, 1e-9))
         out.append(f"""    let cap = {_f(cap)};
-    let lean = (max(speed, rate / gxy) + {_f(abs(sol.twist))} * (length(pp) + cap)) / {L};
+    let lean = (max(speed, rate / gxy) + {_f(abs(spec.twist))} * (length(pp) + cap)) * {L};
     let k = 1.0 / sqrt(1.0 + lean * lean);
     if (lo_b > 0.0) {{ return min(lo_b, cap) * k; }}
     if (hi_b < 0.0) {{ return -min(-hi_b, cap) * k; }}
