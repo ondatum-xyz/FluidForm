@@ -118,11 +118,25 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         hi = node.size + 10.0 * node.thickness + max(level, 0.0)
         return np.full(3, lo), np.full(3, hi)
     if t is n.FluidSet:
-        # No proven bound: the polynomial smooth union of many close
-        # particles dips below the nearest one by an amount that grows with
-        # their number, so the sublevel set has no certified box. The Taichi
-        # renderer treats a fluid as unbounded too. Evaluated at every step.
-        return None
+        # Each fold step is res = y - k h^2 (y the new term, h = (1 + u) / 2,
+        # u = (y - x) / k in (-1, 1)), or x when y >= x + k, or y when
+        # y <= x - k, so it never undercuts min(x, y) by more than k / 4 and
+        # the running value x stays at or above M - k, M the smaller of the
+        # background and every term so far (induction: if y <= x the step is
+        # >= y - k / 4; if y > x it is x - k (1 - u)^2 / 4 and x >= M - k, with
+        # y >= M leaving s - s^2 / 4k >= 0 of slack s = x - M + k <= 4k, and
+        # a larger s absorbing the k / 4). So {d <= level} for level below
+        # background - k needs a particle with |p - q| - radius <= level + k:
+        # the points' box grown by radius + level + k. From background - k up
+        # the background (no particle near) can satisfy it: unbounded. This
+        # is the library's own "radius + 0.35" inflation, now proven.
+        if level >= n.FLUID_BACKGROUND - n.FLUID_K:
+            return None
+        ext = node.particles.extent()
+        if ext is None:
+            return np.zeros(3), np.zeros(3)
+        reach = node.radius + max(level, 0.0) + n.FLUID_K
+        return ext[0] - reach, ext[1] + reach
     if t is n.PointSet:
         # -k log sum_i exp(-a_i / k) lies within k ln N below min_i a_i (and
         # never above it), so {d <= level} is in the points' box grown by

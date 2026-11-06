@@ -132,12 +132,60 @@ def test_backends():
 
 def test_analysis():
     print("F3 analysis")
-    f = fluid(40)
-    tree = f.to_ir()
-    check("no certified bounds, at any level", all(analysis.bounds(tree, lv) is None for lv in (0.0, 0.5, 2.0)))
+    # the lemma behind the bound: the fold never goes below min(background, every
+    # term) - k, whatever the order, count or spacing of the particles
+    k = n.FLUID_K
+    f = fluid(0)
+    worst = np.inf
+    for count, spread in ((1, 0.0), (5, 0.1), (60, 0.5), (300, 0.0), (300, 2.0)):
+        c = RNG.uniform(3.0, 12.0, 3)
+        load(f, c + spread * RNG.normal(size=(count, 3)))
+        t = f.to_ir()
+        q = c + 3.0 * RNG.normal(size=(2500, 3)) * (spread + 0.3)
+        d = numpy_eval.evaluate(t, q)
+        pts = f.pos.to_numpy()[:count].astype(np.float64)
+        a = np.linalg.norm(q[:, None, :] - pts[None], axis=2).min(axis=1) - t.radius
+        worst = min(worst, float((d - (np.minimum(n.FLUID_BACKGROUND, a) - k)).min()))
+    check("the fold stays at or above min(background, nearest term) - k", worst >= -1e-9, f"slack {worst:.2e}")
+    f = fluid(300, lo=5.0, hi=5.2)  # a clump: the case that approaches the bound
+    t = f.to_ir()
+    centre = f.pos.to_numpy()[:300].mean(axis=0)[None].astype(np.float64)
+    dc = float(numpy_eval.evaluate(t, centre)[0])
+    check("a clump gets close to it (-radius - k)", dc < -t.radius - 0.8 * k and dc >= -t.radius - k, f"{dc:.3f}")
+    for count in (1, 6, 60):
+        f = fluid(count, radius=0.3, lo=3.0, hi=12.0)
+        t = f.to_ir()
+        pts = RNG.uniform(-6, 22, (120_000, 3))
+        d = numpy_eval.evaluate(t, pts)
+        ok, parts = True, []
+        for level in (-0.1, 0.0, 0.5, 1.2, 1.6):
+            b = analysis.bounds(t, level)
+            inside = d <= level
+            out = inside & ~(((pts >= b[0] - 1e-6) & (pts <= b[1] + 1e-6)).all(axis=1))
+            ok &= not out.any()
+            parts.append(f"{int(inside.sum())} in / {int(out.sum())} out")
+        check(f"{count} particles: sampled sublevel sets lie inside bounds", ok, "; ".join(parts))
+    check("from background - k up there is no box (the background satisfies it)",
+          analysis.bounds(t, n.FLUID_BACKGROUND - n.FLUID_K) is None and analysis.bounds(t, 2.5) is None)
+    f.reset()
+    lo, hi = analysis.bounds(f.to_ir(), 0.0)
+    check("an empty fluid has an empty box", bool((lo == hi).all()))
     check("no Lipschitz constant unless one is assumed for a native field",
-          analysis.lipschitz(tree, (np.zeros(3), np.ones(3))) == float("inf")
-          and analysis.lipschitz(tree, (np.zeros(3), np.ones(3)), native=1.0) == 1.0)
+          analysis.lipschitz(t, (np.zeros(3), np.ones(3))) == float("inf")
+          and analysis.lipschitz(t, (np.zeros(3), np.ones(3)), native=1.0) == 1.0)
+
+
+def scene_matches(d, tree, box, pts):
+    """The scene's value is the minimum of the fields, except where the BVH
+    skipped the fluid because its leaf box is farther than the best other
+    object: there it is that object's value (<= the box distance)."""
+    from fluidform.ir import wgsl_scene
+    lo, hi = analysis.finite_bounds(tree)
+    lo, hi = np.asarray(lo) - wgsl_scene._PAD, np.asarray(hi) + wgsl_scene._PAD
+    fluid_d, box_d = numpy_eval.evaluate(tree, pts), numpy_eval.evaluate(box, pts)
+    boxdist = np.linalg.norm(np.maximum(np.maximum(lo - pts, pts - hi), 0.0), axis=1)
+    ok = (np.abs(d - np.minimum(fluid_d, box_d)) < TOL) | ((np.abs(d - box_d) < TOL) & (box_d <= boxdist + TOL))
+    return float(ok.mean()), int((np.abs(d - np.minimum(fluid_d, box_d)) >= TOL).sum())
 
 
 def test_wgsl(wgsl_run):
@@ -156,20 +204,33 @@ def test_wgsl(wgsl_run):
     err = np.abs(prog.evaluate(pts) - numpy_eval.evaluate(tree, pts))
     check("moved particles show after refresh, not before",
           stale > 1e-2 and float((err < TOL).mean()) >= 0.999, f"stale {stale:.1e}, refreshed max {err.max():.1e}")
-    # a scene: the fluid (unbounded in the BVH) with a box, refreshed in place
+    # a scene: the fluid (a BVH leaf, bounds from its particles) with a box, refreshed in place
     box = ir.Box((1.0, 1.0, 1.0)).at((8.0, 14.5, 8.0))
     s = wgsl_run.WgslScene([tree, box])
     d, ids = s.evaluate(pts)
-    ref = np.minimum(numpy_eval.evaluate(tree, pts), numpy_eval.evaluate(box, pts))
-    check("in a scene: the field is the minimum of the objects", float((np.abs(d - ref) < TOL).mean()) >= 0.999)
+    frac, culled = scene_matches(d, tree, box, pts)
+    check("in a scene: the minimum of the objects, the fluid skipped only past its box",
+          frac >= 0.999, f"{frac:.4f}; {culled} points differ from the plain minimum (the skipped ones)")
     load(f, RNG.uniform(2.0, 12.0, (100, 3)))
     s.refresh()
     d, _ = s.evaluate(pts)
-    ref = np.minimum(numpy_eval.evaluate(tree, pts), numpy_eval.evaluate(box, pts))
-    check("a scene refresh follows the particles", float((np.abs(d - ref) < TOL).mean()) >= 0.999)
-    cam, tgt = (8.0, 8.0, -14.0), (8.0, 8.0, 8.0)
+    frac, culled = scene_matches(d, tree, box, pts)
+    check("a scene refresh follows the particles (and the box)", frac >= 0.999, f"{frac:.4f}")
+    cam, tgt = (8.37, 8.41, -14.0), (8.13, 8.07, 8.0)  # off the cell planes: the field jumps across them
     depth, ids, _ = s.trace(cam, tgt, (48, 32), t_max=64.0)
     check("a primary trace hits the fluid", int((ids == 0).sum()) > 20, f"{int((ids == 0).sum())} pixels")
+    rd = np.asarray(tgt) - np.asarray(cam)
+    right = np.cross(rd, [0, 1, 0]); right /= np.linalg.norm(right)
+    up = np.cross(right, rd / np.linalg.norm(rd))
+    fwd = rd / np.linalg.norm(rd)
+    ii, jj = np.nonzero(ids == 0)
+    u, v = (ii - 0.5 * 48) / 32, (jj - 0.5 * 32) / 32
+    dirs = u[:, None] * right + v[:, None] * up + 1.5 * fwd
+    dirs /= np.linalg.norm(dirs, axis=1)[:, None]
+    hitp = np.asarray(cam) + depth[ii, jj][:, None] * dirs
+    on = numpy_eval.evaluate(tree, hitp)  # signed: a step can land a little inside (the field is no distance bound)
+    check("the hits are on or just inside the fluid (field < 5e-3, none outside)", float((on < 5e-3).mean()) > 0.999 and float(on.min()) > -0.3,
+          f"{(on < 5e-3).mean():.3f}")
     return s, (cam, tgt)
 
 

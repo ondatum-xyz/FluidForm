@@ -1018,17 +1018,29 @@ field, quirks kept, because the point is that every backend agrees with
   background. The renderer's physics box is -20..20 in x and z, so such
   particles occur; the node reproduces the field as it is.
 - The field is not a distance bound: where a particle is just past the
-  neighbouring cells the field says 2.0. `bounds` is None (the sublevel sets
-  have no certified box; the renderer marks a fluid unbounded as well) and
-  `lipschitz` is unproven. The sound way to draw a point list is `PointSet`.
+  neighbouring cells the field says 2.0, and a sphere-trace step can land a
+  little inside the surface. `lipschitz` is unproven. `bounds` is proven,
+  though: each fold step is `y - k h^2` (or exactly `x` or `y` when the two
+  differ by `k` or more), so it never undercuts the smaller of its inputs by
+  more than `k / 4`, and by induction the running value stays at or above
+  `min(background, every particle's |p - q| - radius) - k` whatever the order
+  or count (a clump of identical particles gets to within a few percent of
+  it). So `{d <= level}` lies in the particles' box grown by
+  `radius + level + k`, for `level` below `background - k` (1.65); from there
+  up the background itself can satisfy it and `bounds` says None. The
+  renderer's own `radius + 0.35` inflation is the level-0 case (it called it a
+  heuristic). The fluid is therefore a BVH leaf in the WGSL scene, culled
+  when the ray misses its box or another object is nearer, and `refresh`
+  reloads the box with the particles. Outside the box the scene sees the box
+  distance rather than the 2.0 background, which is the better bound.
 - Taichi reads the system's own cell lists, so `grid.build` (what `update`
   calls) must have run; NumPy, WGSL and Slang bin the positions themselves
   (`Particles.packed`: counts, cell starts, sorted positions, fixed size).
   The default 64^3 grid is 262,145 cell starts, about 1 MB in the parameter
   buffer.
 - `Tests/test_sdf_ir_fluid.py` checks the node against the class SDF, the
-  Taichi lowering and edits, the analyses, and WGSL and Slang (field, refresh,
-  a scene).
+  Taichi lowering and edits, the bound lemma and sampled sublevel sets, and
+  WGSL and Slang (field, refresh, a scene with the fluid as a culled leaf).
 
 ## The reference objects
 
