@@ -460,6 +460,10 @@ fn ir_intersect(d1: f32, d2: f32, k: f32) -> f32 {
 _AXIS = "xyz"
 
 
+def _cloud_key(node):
+    return (node.cloud, node.cells, node.cutoff)
+
+
 def pack_grids(trees, base: int):
     """The data of every :class:`~fluidform.ir.nodes.GridSDF` in ``trees``,
     laid out after the first ``base`` slots of the parameter buffer: returns
@@ -471,10 +475,10 @@ def pack_grids(trees, base: int):
     at = base
     for tree in trees:
         for nd in n.walk(tree):
-            if isinstance(nd, n.PointSet) and nd.cloud not in offsets:
-                arr = nd.cloud.packed()
+            if isinstance(nd, n.PointSet) and _cloud_key(nd) not in offsets:
+                arr = nd.cloud.packed_hash(nd.cells, nd.cutoff) if nd.cells else nd.cloud.packed()
                 chunks.append(arr)
-                offsets[nd.cloud] = (at, at)
+                offsets[_cloud_key(nd)] = (at, at)
                 at += arr.size
             if isinstance(nd, n.SectionSolid) and nd.spec not in offsets:
                 chunks.append(nd.spec.table)
@@ -583,9 +587,38 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
         out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
         return name, o + 2
     if t is n.PointSet:
-        if node.cloud not in _grid_offsets:
+        if _cloud_key(node) not in _grid_offsets:
             raise ValueError("a PointSet needs its points packed (wgsl_emit.pack_grids)")
-        at = _grid_offsets[node.cloud][0]
+        at = _grid_offsets[_cloud_key(node)][0]
+        if node.cells:
+            G = int(node.cells)
+            starts, pts = at + 5, at + 5 + G ** 3 + 1
+            out.append(f"{sig} {{\n"
+                       f"    let k = {_p(o)} * 0.5;\n"
+                       f"    let n = P[{at}u];\n"
+                       "    if (n < 0.5) { return 1e30; }\n"
+                       f"    let lo = vec3<f32>(P[{at}u + 1u], P[{at}u + 2u], P[{at}u + 3u]);\n"
+                       f"    let c = P[{at}u + 4u];\n"
+                       "    let ci = vec3<i32>(floor((p - lo) / c));\n"
+                       "    var sum_exp = 0.0;\n"
+                       "    for (var dz = -1; dz <= 1; dz = dz + 1) {\n"
+                       "      for (var dy = -1; dy <= 1; dy = dy + 1) {\n"
+                       "        for (var dx = -1; dx <= 1; dx = dx + 1) {\n"
+                       "          let cx = ci.x + dx; let cy = ci.y + dy; let cz = ci.z + dz;\n"
+                       f"          if (cx < 0 || cy < 0 || cz < 0 || cx >= {G} || cy >= {G} || cz >= {G}) {{ continue; }}\n"
+                       f"          let cell = u32(cx + {G} * (cy + {G} * cz));\n"
+                       f"          let s = u32(P[{starts}u + cell]);\n"
+                       f"          let e = u32(P[{starts}u + cell + 1u]);\n"
+                       "          for (var j = s; j < e; j = j + 1u) {\n"
+                       f"            let q = vec3<f32>(P[{pts}u + 3u * j], P[{pts}u + 3u * j + 1u], P[{pts}u + 3u * j + 2u]);\n"
+                       f"            sum_exp = sum_exp + exp(-(length(p - q) - {_p(o)}) / k);\n"
+                       "          }\n        }\n      }\n    }\n"
+                       "    if (sum_exp <= 0.0) {\n"
+                       f"        return max(c - {_p(o)} - k * log(max(n, 1.0)), k);\n"
+                       "    }\n"
+                       "    return -k * log(sum_exp);\n"
+                       "}\n")
+            return name, o + 1
         out.append(f"{sig} {{\n"
                    f"    let k = {_p(o)} * 0.5;\n"
                    f"    let n = u32(P[{at}u]);\n"

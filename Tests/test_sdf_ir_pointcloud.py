@@ -9,6 +9,7 @@ SDF IR: `PointCloud` as a `PointSet` node over a live `Cloud`.
       and follow edits (add_points, load_from_numpy, clear) with no recompile
   P3  analysis: sampled sublevel sets lie inside `bounds` as the cloud
       changes; sampled gradients stay below the Lipschitz constant (1)
+  P5  the spatial hash (big clouds, WGSL): the bounded error of dropping far points
   P4  WGSL (needs wgpu): the emitted code against the reference; a refresh
       after an edit takes effect without a recompile, in a program and in a
       scene (field, bounds and trace)
@@ -205,11 +206,73 @@ def test_wgsl():
     check("... and its field equals the NumPy minimum near surfaces", float(ok.mean()) >= 0.999, f"{int(near.sum())} points")
 
 
+def test_hash():
+    print("P5 the spatial hash (WGSL, clouds of 4096+ slots)")
+    try:
+        from fluidform.ir import wgsl_run
+        wgsl_run.compile(n.Sphere(1.0)).evaluate(np.zeros((1, 3)))
+    except Exception as e:
+        print(f"  [SKIP] needs wgpu and an adapter ({type(e).__name__})")
+        return
+    r = 0.5
+    pc = PointCloud(5000, radius=r)
+    pc.load_from_numpy(RNG.uniform(-18.0, 18.0, (2500, 3)))
+    tree = pc.to_ir()
+    check("a big cloud routes to a hashed PointSet; a small one does not",
+          tree.cells == 32 and tree.cutoff > r and cloud(10).to_ir().cells == 0)
+    prog = wgsl_run.compile(tree)
+    pts = RNG.uniform(-20.0, 20.0, (6000, 3))
+    # points whose nearest cloud point is close, so the sum is dominated by the kept terms
+    cp = pc.points.to_numpy()[:2500]
+    dmin = np.sqrt(((pts[:, None, :] - cp[None]) ** 2).sum(axis=2)).min(axis=1)
+    exact = numpy_eval.evaluate(tree, pts)
+    got = prog.evaluate(pts)
+    k = 0.5 * r
+    near = dmin < 2.0 * r
+    bound = k * np.log1p(2500 * np.exp(-(tree.cutoff - 2.0 * r) / k)) + 1e-4
+    check(f"near the points: within the bound {bound:.1e} of the exact sum",
+          bool((np.abs(got - exact)[near] <= bound).all()), f"{int(near.sum())} points, max {np.abs(got - exact)[near].max():.1e}")
+    surface = np.abs(exact) < 0.05
+    check("... and the zero set agrees: a surface point is within k eps of zero",
+          int(surface.sum()) > 0 and bool((np.abs(got[surface]) <= 0.05 + k * 1e-3 + 1e-4).all()), f"{int(surface.sum())} surface points")
+    tight = PointCloud(5000, radius=r)
+    tight.load_from_numpy(RNG.uniform(-3.0, 3.0, (300, 3)))
+    tt = tight.to_ir()
+    tprog = wgsl_run.compile(tt)
+    c = float(tt.cloud.packed_hash(32, tt.cutoff)[4])
+    far_pts = RNG.uniform(-1.0, 1.0, (400, 3)) + np.array([4.0 * c, 0.0, 0.0])  # past every neighbouring cell
+    got_far = tprog.evaluate(far_pts)
+    exact_far = numpy_eval.evaluate(tt, far_pts)
+    k = 0.5 * r
+    floor = max(c - r - k * np.log(300), k)
+    check("far from every point the field is the constant lower bound (and never above the exact value)",
+          bool(np.allclose(got_far, floor, atol=1e-3)) and bool((got_far <= exact_far + 1e-3).all()),
+          f"constant {floor:.2f}, exact {exact_far.min():.2f}..{exact_far.max():.2f}")
+    b0, b_hi = analysis.bounds(tt, 0.0), analysis.bounds(tt, floor + 0.1)
+    check("bounds: finite at level 0, unbounded past the far-field constant", b0 is not None and b_hi is None)
+    # an edit and a refresh keep the layout (and the pipeline)
+    pipe = prog._pipeline_
+    pc.load_from_numpy(RNG.uniform(-10.0, 10.0, (3000, 3)))
+    prog.refresh(tree)
+    cp = pc.points.to_numpy()[:3000]
+    pts = RNG.uniform(-12.0, 12.0, (3000, 3))
+    dmin = np.sqrt(((pts[:, None, :] - cp[None]) ** 2).sum(axis=2)).min(axis=1)
+    near = dmin < 2.0 * r
+    err = np.abs(prog.evaluate(pts) - numpy_eval.evaluate(tree, pts))[near]
+    check("an edit and a refresh: still within the bound, same pipeline",
+          bool((err <= k * np.log1p(3000 * np.exp(-(tree.cutoff - 2.0 * r) / k)) + 1e-4).all()) and prog._pipeline_ is pipe,
+          f"{int(near.sum())} points, max {err.max():.1e}")
+    pc.clear()
+    prog.refresh(tree)
+    check("an empty hashed cloud has no surface", bool((prog.evaluate(pts[:20]) > 1e20).all()))
+
+
 if __name__ == "__main__":
     test_routing()
     test_backends()
     test_analysis()
     test_wgsl()
+    test_hash()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

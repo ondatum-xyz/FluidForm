@@ -125,6 +125,14 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         ext = node.cloud.extent()
         if ext is None:
             return np.zeros(3), np.zeros(3)
+        if node.cells:
+            # Far from every point a hashed field is the constant
+            # max(c - r - k ln n, k) (c >= cutoff, n <= capacity): a level at
+            # or past its smallest value has an unbounded sublevel set.
+            floor = max(node.cutoff - node.radius - 0.5 * node.radius * math.log(max(node.cloud.capacity, 1)),
+                        0.5 * node.radius)
+            if level >= floor:
+                return None
         count = max(int(node.cloud.count_field[None]), 1) if _readable(node.cloud) else node.cloud.capacity
         g = node.radius + max(level, 0.0) + 0.5 * node.radius * math.log(max(count, 1))
         return ext[0] - g, ext[1] + g
