@@ -136,6 +136,7 @@ def _known(obj):
     from ..infills import (Gyroid, GridLattice, GyroidShell, Lattice,
                            _CurvilinearGyroid)
     from ..evolving_section import EvolvingSection
+    from ..fractal_manifold import FractalManifold
     from ..mesh_object import MeshObject
     from ..primitives import (Box, LineSegments, Polyhedron, RevolutionSolid, Sphere,
                               Spline)
@@ -174,6 +175,12 @@ def _known(obj):
         return placed(_grid_node(obj, 2))
     if cls.SDF is Spline.SDF or cls.SDF is LineSegments.SDF:  # a Sweep samples as a Spline; world frame
         return _grid_node(obj, 0)
+    if cls.SDF is FractalManifold.SDF:
+        t = lambda v: tuple(float(x) for x in v)
+        return placed(n.FractalTree(
+            int(obj.levels), bool(obj.mirror), float(obj.root_y), float(obj.end_y), float(obj.leaf_y),
+            float(obj.stem_r), float(obj.tube_r), float(obj.stem_len), float(obj.blend),
+            tuple(t(s) for s in obj.steps), t(obj.radii), (t(obj.bounds_min), t(obj.bounds_max))))
     if cls.SDF is EvolvingSection.SDF:
         from .sections import spec_for
         spec = spec_for(obj)

@@ -273,6 +273,30 @@ class SectionSolid(Node):
 
 
 @dataclass(frozen=True, repr=False)
+class FractalTree(Node):
+    """``fractal_manifold.FractalManifold.channel``: a stem, ``levels`` forks
+    and a tube bank, folded across each node's mirror plane. Everything is
+    STATIC (the library bakes it all as compile-time constants), so two trees
+    of the same spec share one structure: ``steps[k]`` is level ``k``'s branch
+    vector, ``radii[k]`` its radius, ``blend`` the fillet as a fraction of a
+    radius (0: sharp), ``box`` the (lo, hi) corners of its AABB hint."""
+    levels: int
+    mirror: bool
+    root_y: float
+    end_y: float
+    leaf_y: float
+    stem_r: float
+    tube_r: float
+    stem_len: float
+    blend: float
+    steps: tuple
+    radii: tuple
+    box: tuple
+    STATIC = ("levels", "mirror", "root_y", "end_y", "leaf_y", "stem_r", "tube_r", "stem_len",
+              "blend", "steps", "radii", "box")
+
+
+@dataclass(frozen=True, repr=False)
 class Helix(Node):
     """``primitives.Helix``: a tube of radius ``thickness`` wound ``radius``
     from the Y axis, ``pitch`` per turn, clipped to ``height``. The distance

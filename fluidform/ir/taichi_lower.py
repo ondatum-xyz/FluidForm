@@ -946,4 +946,54 @@ def _section_solid(node, P, o):
 
 
 _RULES[n.SectionSolid] = _section_solid
+
+
+def _fractal_tree(node, P, o):
+    from ..fractal_manifold import _segment, _smin, _soft_abs
+    levels, mirror, blend = int(node.levels), bool(node.mirror), float(node.blend)
+    root_y, end_y, leaf_y = float(node.root_y), float(node.end_y), float(node.leaf_y)
+    stem_r, tube_r, stem_len = float(node.stem_r), float(node.tube_r), float(node.stem_len)
+    steps, radii = [tuple(float(x) for x in s) for s in node.steps], [float(r) for r in node.radii]
+
+    @ti.func
+    def f(q: ti.math.vec3, b: ti.template()) -> ti.f32:
+        u = ti.Vector([q.x, q.y, q.z])
+        if ti.static(mirror):
+            u.y = ti.abs(u.y)
+        y_abs = u.y
+        u.y -= root_y
+        d = _segment(u, ti.Vector([0.0, stem_len, 0.0]), stem_r)
+        for k in ti.static(range(levels)):
+            r = ti.static(radii[k])
+            e = ti.static(blend * r)
+            if ti.static(e > 0.0):
+                if ti.static(k % 2 == 0):
+                    u.x = _soft_abs(u.x, e)
+                else:
+                    u.z = _soft_abs(u.z, e)
+            else:
+                if ti.static(k % 2 == 0):
+                    u.x = ti.abs(u.x)
+                else:
+                    u.z = ti.abs(u.z)
+            step = ti.Vector(ti.static(steps[k]))
+            branch = _segment(u, step, r)
+            if ti.static(e > 0.0):
+                d = _smin(d, branch, e)
+            else:
+                d = ti.min(d, branch)
+            u -= step
+        tube = _segment(u, ti.Vector([0.0, -(leaf_y + tube_r), 0.0]), tube_r)
+        if ti.static(blend > 0.0):
+            d = _smin(d, tube, blend * tube_r)
+        else:
+            d = ti.min(d, tube)
+        d = ti.max(d, y_abs - end_y)
+        if ti.static(not mirror):
+            d = ti.max(d, -q.y)
+        return d
+    return f, o
+
+
+_RULES[n.FractalTree] = _fractal_tree
 _RULES.update({t: _primitive for t in _PRIMITIVES})

@@ -589,3 +589,46 @@ def _section_solid(node, p):
 
 
 _EVAL[n.SectionSolid] = _section_solid
+
+
+def _fractal_segment(p, b, r):
+    b = np.asarray(b, dtype=np.float64)
+    h = np.clip(p @ b / (b @ b), 0.0, 1.0)
+    return np.linalg.norm(p - h[:, None] * b, axis=1) - r
+
+
+def _fractal_smin(a, b, k):
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * h * k / 6.0
+
+
+def _fractal_soft_abs(x, e):
+    a = np.abs(x)
+    return np.where(a < e, 0.5 * (x * x / e + e), a)
+
+
+def _fractal_tree(node, q):
+    u = q.copy()
+    if node.mirror:
+        u[:, 1] = np.abs(u[:, 1])
+    y_abs = u[:, 1].copy()
+    u[:, 1] -= node.root_y
+    d = _fractal_segment(u, (0.0, node.stem_len, 0.0), node.stem_r)
+    for k in range(node.levels):
+        r = node.radii[k]
+        e = node.blend * r
+        axis = 0 if k % 2 == 0 else 2
+        u[:, axis] = _fractal_soft_abs(u[:, axis], e) if e > 0.0 else np.abs(u[:, axis])
+        step = np.asarray(node.steps[k], dtype=np.float64)
+        branch = _fractal_segment(u, step, r)
+        d = _fractal_smin(d, branch, e) if e > 0.0 else np.minimum(d, branch)
+        u = u - step
+    tube = _fractal_segment(u, (0.0, -(node.leaf_y + node.tube_r), 0.0), node.tube_r)
+    d = _fractal_smin(d, tube, node.blend * node.tube_r) if node.blend > 0.0 else np.minimum(d, tube)
+    d = np.maximum(d, y_abs - node.end_y)
+    if not node.mirror:
+        d = np.maximum(d, -q[:, 1])
+    return d
+
+
+_EVAL[n.FractalTree] = _fractal_tree
