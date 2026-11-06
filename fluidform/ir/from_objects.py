@@ -138,6 +138,7 @@ def _known(obj):
     from ..evolving_section import EvolvingSection, SectionStrip
     from ..fractal_manifold import FractalManifold
     from ..mesh_object import MeshObject
+    from ..point_cloud import PointCloud
     from ..primitives import (Box, LineSegments, Polyhedron, RevolutionSolid, Sphere,
                               Spline)
 
@@ -181,6 +182,12 @@ def _known(obj):
             int(obj.levels), bool(obj.mirror), float(obj.root_y), float(obj.end_y), float(obj.leaf_y),
             float(obj.stem_r), float(obj.tube_r), float(obj.stem_len), float(obj.blend),
             tuple(t(s) for s in obj.steps), t(obj.radii), (t(obj.bounds_min), t(obj.bounds_max))))
+    if cls.SDF is PointCloud.SDF:  # points are stored in the world frame
+        from .grids import Cloud
+        cloud = getattr(obj, "_ir_cloud", None)
+        if cloud is None:
+            cloud = obj._ir_cloud = Cloud(obj.points, obj.current_count, obj.max_points)
+        return n.PointSet(float(obj.radius), cloud)
     if cls.SDF is SectionStrip.SDF:
         from .sections import spec_for
         spec = spec_for(obj)

@@ -65,6 +65,48 @@ class Grid:
         return f"Grid{self.shape}" + (f"+{self.n_planes} planes" if self.n_planes else "")
 
 
+class Cloud:
+    """A changing point list for a :class:`~fluidform.ir.nodes.PointSet`: the
+    Taichi ``points`` field (``max_points`` rows) and the ``count`` field
+    holding how many are live. Compares and hashes by identity, so one cloud
+    is one structure; its contents are read when needed, never baked, so an
+    edit (``add_points``, ``clear``, ``load_from_numpy``) needs no recompile.
+    WGSL keeps a fixed-capacity copy in the parameter buffer, refreshed by
+    ``WgslScene.refresh()`` / ``WgslProgram.refresh()``."""
+
+    def __init__(self, points, count, capacity):
+        self.points = points
+        self.count_field = count
+        self.capacity = int(capacity)
+        self._extent_cache = None
+
+    def array(self) -> np.ndarray:
+        """The live points, shape (count, 3)."""
+        return self.points.to_numpy()[:int(self.count_field[None])].astype(np.float64)
+
+    def packed(self) -> np.ndarray:
+        """``[count, x0, y0, z0, ...]`` padded to the capacity, float32: the WGSL layout."""
+        pts = self.array()
+        out = np.zeros(1 + 3 * self.capacity, np.float32)
+        out[0] = len(pts)
+        out[1:1 + 3 * len(pts)] = pts.ravel()
+        return out
+
+    def extent(self):
+        """(lo, hi) of the live points, None when empty. Reading a field only
+        works in Python scope; inside a kernel trace the last value read is
+        returned (None if there is none)."""
+        try:
+            pts = self.array()
+        except (AssertionError, RuntimeError, TypeError):
+            return self._extent_cache
+        self._extent_cache = None if len(pts) == 0 else (pts.min(axis=0), pts.max(axis=0))
+        return self._extent_cache
+
+    def __repr__(self):
+        return f"Cloud(capacity {self.capacity})"
+
+
 MAX_ENUMERATED_PLANES = 96
 
 

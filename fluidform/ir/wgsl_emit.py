@@ -458,6 +458,11 @@ def pack_grids(trees, base: int):
     at = base
     for tree in trees:
         for nd in n.walk(tree):
+            if isinstance(nd, n.PointSet) and nd.cloud not in offsets:
+                arr = nd.cloud.packed()
+                chunks.append(arr)
+                offsets[nd.cloud] = (at, at)
+                at += arr.size
             if isinstance(nd, n.SectionSolid) and nd.spec not in offsets:
                 chunks.append(nd.spec.table)
                 offsets[nd.spec] = (at, at)
@@ -550,6 +555,21 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"    return {node.NORM!r} * ({d}) / (freq * ({safety}));\n"
                    f"}}\n")
         return name, o + 2
+    if t is n.PointSet:
+        if node.cloud not in _grid_offsets:
+            raise ValueError("a PointSet needs its points packed (wgsl_emit.pack_grids)")
+        at = _grid_offsets[node.cloud][0]
+        out.append(f"{sig} {{\n"
+                   f"    let k = {_p(o)} * 0.5;\n"
+                   f"    let n = u32(P[{at}u]);\n"
+                   "    var sum_exp = 0.0;\n"
+                   "    for (var i = 0u; i < n; i = i + 1u) {\n"
+                   f"        let q = vec3<f32>(P[{at}u + 1u + 3u * i], P[{at}u + 2u + 3u * i], P[{at}u + 3u + 3u * i]);\n"
+                   f"        sum_exp = sum_exp + exp(-(length(p - q) - {_p(o)}) / k);\n"
+                   "    }\n"
+                   "    return -k * log(sum_exp);\n"
+                   "}\n")
+        return name, o + 1
     if t is n.FractalTree:
         f = lambda x: repr(float(x))
         body = ["    var u = p;"]

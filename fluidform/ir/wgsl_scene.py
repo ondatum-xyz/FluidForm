@@ -167,6 +167,16 @@ class SceneLayout:
         b = analysis.finite_bounds(self.trees[i])
         self.bounds[i] = None if b is None else (np.asarray(b[0]) - _PAD, np.asarray(b[1]) + _PAD)
 
+    def refresh(self) -> None:
+        """Re-pack the data behind point sets (fixed capacity, so the layout
+        is unchanged) and reload the bounds of the objects that hold one."""
+        _, data = wgsl_emit.pack_grids(self.trees, self.n_slots)
+        self.params[self.n_slots:self.n_slots + len(data)] = data
+        for i, t in enumerate(self.trees):
+            if any(isinstance(x, n.PointSet) for x in n.walk(t)):
+                self._load(i)
+        self.build_bvh()
+
     def set_tree(self, i: int, tree: n.Node) -> None:
         """Replace object ``i`` by a tree of the same structure; reloads its
         slots and bounds and rebuilds the BVH. Pipelines are unaffected."""

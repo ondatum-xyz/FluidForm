@@ -632,3 +632,18 @@ def _fractal_tree(node, q):
 
 
 _EVAL[n.FractalTree] = _fractal_tree
+
+
+def _point_set(node, p):
+    pts = node.cloud.array()
+    k = node.radius * 0.5
+    if len(pts) == 0:
+        return np.full(len(p), np.inf)
+    out = np.empty(len(p))
+    for a in range(0, len(p), 2048):  # chunked: (chunk, count) distances at a time
+        d = np.linalg.norm(p[a:a + 2048, None, :] - pts[None], axis=2) - node.radius
+        out[a:a + 2048] = -k * np.log(np.exp(-d / k).sum(axis=1))
+    return out
+
+
+_EVAL[n.PointSet] = _point_set

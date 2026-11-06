@@ -85,6 +85,12 @@ class WgslProgram:
         usage = self._wgpu.BufferUsage.STORAGE
         self.params = self.device.create_buffer_with_data(data=data, usage=usage)
 
+    def refresh(self, node: n.Node) -> None:
+        """Re-read the data behind ``node``'s grids, tables and point sets
+        (a ``PointSet`` whose cloud changed); no recompile."""
+        _, self._grid_data = wgsl_emit.pack_grids([node], self.n_params)
+        self.set_params(node)
+
     # --- kernels ----------------------------------------------------------
     def _pipeline(self):
         if self._pipeline_ is None:
@@ -165,6 +171,12 @@ class WgslScene:
         self.b_obj = self._storage(L.obj_table)
         self.b_nodes = self._storage(L.nodes)
         self.b_unb = self._storage(L.unbounded if len(L.unbounded) else np.zeros(1, np.uint32))
+
+    def refresh(self) -> None:
+        """Re-read every point set's cloud (its points, count and bounds):
+        rewrites the data, the bounds and the BVH; no recompile."""
+        self.layout.refresh()
+        self._upload()
 
     def set_tree(self, i: int, tree: n.Node) -> None:
         """Edit object ``i`` (same structure): rewrites buffers, no recompile."""

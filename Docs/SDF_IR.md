@@ -946,10 +946,36 @@ at most `k/6` under the min, so a level grows the hint box by
 `level + blend * r_max / 6`. `PlanarFractal` is a building block (not a
 `GeometryObject`), so it has no node of its own.
 
+## Point clouds
+
+`PointCloud` is a `PointSet(radius, cloud)` node: spheres at a changing list
+of points, joined by the exponential smooth minimum (`k = radius / 2`).
+
+- **Live data.** The `Cloud` (in `ir/grids.py`) wraps the object's `points`
+  and `current_count` fields and compares by identity, like a `Grid`, but its
+  contents are never baked: NumPy and Taichi read the fields at each call, so
+  `add_points`, `clear` and `load_from_numpy` need no recompile (the tests
+  count compiles). The radius is a PARAM.
+- **WGSL.** The cloud has a fixed block in the parameter buffer,
+  `[count, x, y, z, ...]` padded to `max_points`, so its layout is stable.
+  `WgslProgram.refresh(node)` and `WgslScene.refresh()` repack the blocks,
+  reload the bounds of the objects that hold a cloud and rebuild the BVH;
+  pipelines are untouched. Until a refresh the shader sees the old points.
+- **Bounds.** The log-sum-exp lies within `k ln N` below the nearest sphere
+  (and never above it), so a level grows the points' box by
+  `radius + level + k ln N`. An empty cloud is +inf with an empty box (which
+  `finite_bounds` refuses). Inside a kernel trace, where a field can't be
+  read, the last extent seen is used.
+- **Lipschitz 1**: the gradient is a convex combination of unit vectors.
+- **Cost.** One loop over all points per sample, in every backend (as in the
+  library). A spatial hash would be a separate step. `FluidSystem` reads its
+  particles through a hash grid and the renderer treats it specially
+  (`fluid_systems`, the BVH refit), so it stays `Native`.
+
 ## Not yet covered
 
-- Still `Native`: `PointCloud` (a log-sum-exp over a run-time point list),
-  `FluidSystem` and the reference objects.
+- Still `Native`: `FluidSystem` (a hash grid of particles, special-cased by the
+  renderer) and the reference objects.
 - Scenes keep the contract they had for `grid_objects`: kernels traced
   before `replace_objects`/`add_object` don't see new grid objects or new
   structures; values (live entries) are the part that now updates.
@@ -969,4 +995,4 @@ at most `k/6` under the min, so a level grows the hint box by
 
 4. Finish the WGSL backend (shadows, glass, leaf lists, relaxed tracing and
    the closed-form primitives and lattices are done): a Slang emitter.
-5. More nodes: the generators above (`PointCloud`), so fewer objects fall back to `Native`.
+5. More nodes: the generators above (`FluidSystem`), so fewer objects fall back to `Native`.

@@ -996,4 +996,21 @@ def _fractal_tree(node, P, o):
 
 
 _RULES[n.FractalTree] = _fractal_tree
+
+
+def _point_set(node, P, o):
+    points, count = node.cloud.points, node.cloud.count_field
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        k = P[b + o] * 0.5
+        sum_exp = 0.0
+        for i in range(count[None]):
+            dist = (p - points[i]).norm() - P[b + o]
+            sum_exp += ti.exp(-dist / k)
+        return -k * ti.log(sum_exp)
+    return f, o + 1
+
+
+_RULES[n.PointSet] = _point_set
 _RULES.update({t: _primitive for t in _PRIMITIVES})

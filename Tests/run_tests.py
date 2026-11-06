@@ -122,6 +122,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "sdf_ir_pointcloud",
+        "file":    "test_sdf_ir_pointcloud.py",
+        "desc":    "SDF IR: PointCloud as a PointSet node over a live Cloud: vs the class SDF on NumPy/Taichi/WGSL, edits without recompiles, WGSL refresh in a program and a scene, sampled bounds",
+        "timeout": 300,
+    },
+    {
         "name":    "sdf_ir_render",
         "file":    "test_sdf_ir_render.py",
         "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions, live edits without recompiles",

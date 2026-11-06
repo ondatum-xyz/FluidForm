@@ -273,6 +273,18 @@ class SectionSolid(Node):
 
 
 @dataclass(frozen=True, repr=False)
+class PointSet(Node):
+    """``point_cloud.PointCloud.SDF``: spheres of ``radius`` at a changing list
+    of points (``grids.Cloud``, world frame), joined by an exponential smooth
+    minimum with ``k = radius / 2``: ``-k log sum exp(-(|p - p_i| - radius) / k)``.
+    No point: no surface (the field is +inf)."""
+    radius: float
+    cloud: object
+    STATIC = ("cloud",)
+    PARAMS = (("radius", 1),)
+
+
+@dataclass(frozen=True, repr=False)
 class FractalTree(Node):
     """``fractal_manifold.FractalManifold.channel``: a stem, ``levels`` forks
     and a tube bank, folded across each node's mirror plane. Everything is
