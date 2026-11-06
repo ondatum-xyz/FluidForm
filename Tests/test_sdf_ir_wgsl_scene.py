@@ -905,6 +905,18 @@ def test_new_nodes_taichi(wgsl_run):
               float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
 
 
+def _stl_mesh():
+    """A squashed icosphere MeshObject (vertex-sampled grid; sits at the origin)."""
+    import tempfile
+    import trimesh
+    from fluidform.mesh_object import MeshObject
+    m = trimesh.creation.icosphere(subdivisions=2, radius=0.9)
+    m.apply_scale([1.2, 0.8, 1.0])
+    with tempfile.TemporaryDirectory() as d:
+        m.export(f"{d}/m.stl")
+        return MeshObject(f"{d}/m.stl", grid_res=24)
+
+
 def test_grid_nodes(wgsl_run):
     print("M12 grid-backed primitives (GridSDF): the data rides in the parameter buffer")
     try:
@@ -918,10 +930,12 @@ def test_grid_nodes(wgsl_run):
     q = V(0.0, 0.38, 0.0, 0.925)
     hull = [(1.2, 1.0, 1.0), (1.0, -1.1, -1.0), (-1.0, 1.0, -1.2), (-1.0, -1.0, 1.1)]
     objs = [P.Polyhedron(hull, V(-3.5, 0.0, 0.0), q, grid_res=24),
-            P.RevolutionSolid([(0.3, -1.0), (1.0, -0.5), (1.0, 0.5), (0.3, 1.0)], V(0.0, 0.0, 0.0), grid_res=24),
+            P.RevolutionSolid([(0.3, -1.0), (1.0, -0.5), (1.0, 0.5), (0.3, 1.0)], V(0.0, -2.2, 0.0), grid_res=24),
             P.Spline([(2, -1, 0), (3, 1, 0.5), (4, 0, 0), (4.5, -1, 0.3)], radius=0.3, grid_res=24),
-            P.Sphere(center=V(0.0, 2.6, 0.0), radius=0.7)]
-    objs[1].union(P.Sphere(center=V(0.9, 0.0, 0.0), radius=0.5), k=0.2)  # an operator makes it an IR object
+            P.Sphere(center=V(0.0, 2.6, 0.0), radius=0.7),
+            _stl_mesh()]
+    objs[1].union(P.Sphere(center=V(0.9, -2.2, 0.0), radius=0.5), k=0.2)  # an operator makes it an IR object
+    objs[4].union(P.Sphere(center=V(0.0, 1.0, 0.0), radius=0.3), k=0.1)
     trees = [o.to_ir() for o in objs]
     s = wgsl_run.WgslScene(trees)
     pts = RNG.uniform([-5.5, -3.0, -2.0], [6.0, 3.5, 2.0], (20_000, 3))
@@ -929,7 +943,7 @@ def test_grid_nodes(wgsl_run):
     ref = np.stack([numpy_eval.evaluate(t, pts) for t in trees])
     lo = ref.min(axis=0)
     dl, _ = _linear(wgsl_run.WgslScene(trees)).evaluate(pts)
-    check("three grids and a sphere: the unpruned field equals the NumPy minimum (grid data in the buffer)",
+    check("four grids and a sphere: the unpruned field equals the NumPy minimum (grid data in the buffer)",
           float(np.abs(dl - lo).max()) < 5e-3, f"max err {np.abs(dl - lo).max():.1e}")
     near = lo < 0.05
     check("... the pruned field agrees near surfaces", float(np.abs(d - lo)[near].max()) < 5e-3,
@@ -947,7 +961,7 @@ def test_grid_nodes(wgsl_run):
         miss = int((hit & ~got).sum())
         check(f"trace ray_aware={ra}, leaf_lists={ll}: <= 2% tunnelled or missed", tun + miss <= 0.02 * hit.sum(),
               f"{hit.sum()} hits: {tun} tunnelled, {miss} missed")
-    check("the grids sit once each after the slots", len(s.layout.grid_offsets) == 3
+    check("the grids sit once each after the slots", len(s.layout.grid_offsets) == 4
           and len(s.layout.params) == s.layout.n_slots + sum(
               g.array().size + 4 * g.n_planes for g in s.layout.grid_offsets))
 
@@ -966,10 +980,11 @@ def test_grid_taichi(wgsl_run):
     q = V(0.0, 0.38, 0.0, 0.925)
     hull = [(1.2, 1.0, 1.0), (1.0, -1.1, -1.0), (-1.0, 1.0, -1.2), (-1.0, -1.0, 1.1)]
     objs = [P.Polyhedron(hull, V(-3.5, 0.0, 0.0), q, grid_res=24).apply_twist(0.2, axis=1),
-            P.RevolutionSolid([(0.3, -1.0), (1.0, -0.5), (1.0, 0.5), (0.3, 1.0)], V(0.0, 0.0, 0.0), grid_res=24
-                              ).union(P.Sphere(center=V(0.9, 0.0, 0.0), radius=0.5), k=0.2),
+            P.RevolutionSolid([(0.3, -1.0), (1.0, -0.5), (1.0, 0.5), (0.3, 1.0)], V(0.0, -2.2, 0.0), grid_res=24
+                              ).union(P.Sphere(center=V(0.9, -2.2, 0.0), radius=0.5), k=0.2),
             P.Spline([(2, -1, 0), (3, 1, 0.5), (4, 0, 0), (4.5, -1, 0.3)], radius=0.3, grid_res=24
-                     ).apply_twist(0.2, axis=1)]
+                     ).apply_twist(0.2, axis=1),
+            _stl_mesh().apply_twist(0.2, axis=1)]
     res, cam, tgt = (160, 100), np.array([0.5, 0.0, -12.0]), np.array([0.5, 0.0, 0.0])
     sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
     sc._build_bvh()
