@@ -109,7 +109,8 @@ class _Tpms(Node):
     thickness: float
     sheet: bool = False
     invert: bool = False
-    STATIC = ("sheet", "invert")
+    coords: int = 0  # 0 Cartesian, 1 cylindrical (r, theta, y), 2 polar (r, theta, phi)
+    STATIC = ("sheet", "invert", "coords")
     PARAMS = (("period", 1), ("thickness", 1))
     NORM: ClassVar[float] = 0.5
     GRAD: ClassVar[float] = 1.7320508075688772
@@ -117,6 +118,12 @@ class _Tpms(Node):
 
 class Gyroid(_Tpms):
     """Cartesian gyroid, as ``infills.Gyroid`` (``sheet`` = lattice_type 'sheet')."""
+
+
+class GyroidShell(_Tpms):
+    """``infills.GyroidShell``: the gyroid's two-sided shell,
+    ``NORM * (|val| - thickness / 2) / freq`` (``sheet`` and ``invert`` are
+    unused)."""
 
 
 class SchwarzP(_Tpms):
@@ -158,7 +165,8 @@ class GridLattice(Node):
     period: float
     thickness: float
     kind: int = 0
-    STATIC = ("kind",)
+    coords: int = 0
+    STATIC = ("kind", "coords")
     PARAMS = (("period", 1), ("thickness", 1))
 
     def __post_init__(self):
@@ -205,6 +213,53 @@ class Ellipsoid(Node):
     """IQ's approximate SDF: |grad| exceeds 1 on a stretched ellipsoid."""
     radii: tuple
     PARAMS = (("radii", 3),)
+
+
+@dataclass(frozen=True, repr=False)
+class CurvilinearGyroid(Node):
+    """``infills.CircularGyroid`` / ``SphericalGyroid`` / ``BlendedGyroid``: the
+    gyroid on cylindrical or spherical coordinates, or a blend of the planar,
+    cylindrical and spherical fields. ``mask`` (STATIC) says which fields are
+    evaluated (1 planar, 2 cylindrical, 4 spherical); ``w_*`` weight them.
+    The distance is ``TRUST * d / max(|grad|, freq / 2)``, a first-order
+    estimate."""
+    period: float
+    thickness: float
+    n_theta: float
+    m_phi: float
+    axis_floor: float
+    w_planar: float
+    w_cyl: float
+    w_sph: float
+    mask: int = 2
+    sheet: bool = False
+    invert: bool = False
+    STATIC = ("mask", "sheet", "invert")
+    PARAMS = (("period", 1), ("thickness", 1), ("n_theta", 1), ("m_phi", 1), ("axis_floor", 1),
+              ("w_planar", 1), ("w_cyl", 1), ("w_sph", 1))
+    TRUST: ClassVar[float] = 0.6
+
+
+@dataclass(frozen=True, repr=False)
+class GridSDF(Node):
+    """A baked distance grid (``grids.Grid``), as the grid-backed primitives
+    (``Polyhedron``, ``Spline``, ``Sweep``, ``LineSegments``,
+    ``RevolutionSolid``) sample it. ``gmin``/``gmax`` are the grid's corners
+    and ``gscale`` its cells per unit length on each axis. ``mode`` (STATIC):
+
+    - 0: samples at cell centres, trilinear inside the grid less a half-cell
+      border; elsewhere the distance to the grid's box plus ``margin``.
+    - 1: as 0, but elsewhere the exact planes of a convex polyhedron.
+    - 2: samples at vertices, clamped cells inside the box; elsewhere as 0.
+    """
+    gmin: tuple
+    gscale: tuple
+    gmax: tuple
+    grid: object
+    mode: int = 0
+    margin: float = 1.0
+    STATIC = ("grid", "mode")
+    PARAMS = (("gmin", 3), ("gscale", 3), ("gmax", 3), ("margin", 1))
 
 
 @dataclass(frozen=True, repr=False)

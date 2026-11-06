@@ -21,8 +21,8 @@ See Docs/SDF_IR.md.
 before composing, to get the closures instead.
 """
 import os
-from .nodes import (Box, Cone, CutHollowSphere, CutSphere, Cylinder, DeathStar,
-                    Ellipsoid, FischerKoch, Gyroid, GridLattice, Helix, HexPrism, Intersect,
+from .nodes import (Box, Cone, CurvilinearGyroid, CutHollowSphere, CutSphere, Cylinder, DeathStar,
+                    Ellipsoid, FischerKoch, Gyroid, GridLattice, GridSDF, GyroidShell, Helix, HexPrism, Intersect,
                     Lidinoid, Link, Native, Neovius, Node, Octahedron, Pipe, Pyramid,
                     RoundCone, RoundedBox, RoundedCylinder, SchwarzD, SchwarzP, Shear,
                     Shell, SolidAngle, Sphere, SplitP, Subtract, Thread, Torus, Transform,
@@ -35,7 +35,7 @@ __all__ = ["Node", "Sphere", "Box", "Transform", "Twist", "Shear", "Shell", "Nat
            "Torus", "Cylinder", "Pipe", "RoundedBox", "Ellipsoid", "RoundedCylinder",
            "Link", "RoundCone", "Cone", "Pyramid", "HexPrism", "Octahedron",
            "TriangularPrism", "CutSphere", "CutHollowSphere", "SolidAngle",
-           "DeathStar", "Vesica", "Helix", "Thread",
+           "DeathStar", "Vesica", "Helix", "Thread", "GyroidShell", "CurvilinearGyroid", "GridSDF",
            # lattices
            "Gyroid", "SchwarzP", "SchwarzD", "Lidinoid", "Neovius", "FischerKoch",
            "SplitP", "GridLattice"]

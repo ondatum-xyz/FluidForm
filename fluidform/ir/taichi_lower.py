@@ -226,17 +226,128 @@ _LEVEL_SETS = {
     n.Gyroid: _ls_gyroid, n.SchwarzP: _ls_schwarz_p, n.SchwarzD: _ls_schwarz_d,
     n.Lidinoid: _ls_lidinoid, n.Neovius: _ls_neovius,
     n.FischerKoch: _ls_fischer_koch, n.SplitP: _ls_split_p,
+    n.GyroidShell: _ls_gyroid,
 }
 
 
+@ti.func
+def _map_coords(p, coords: ti.template()):
+    """Lattice.apply_coords for a baked coordinate system."""
+    res = p
+    if ti.static(coords == 1):
+        res = ti.Vector([ti.Vector([p.x, p.z]).norm(), ti.atan2(p.z, p.x), p.y])
+    elif ti.static(coords == 2):
+        r = p.norm()
+        res = ti.Vector([r, ti.atan2(p.z, p.x), ti.acos(p.y / (r + 1e-6))])
+    return res
+
+
 def _tpms(node, P, o):
-    sheet, invert = bool(node.sheet), bool(node.invert)
+    sheet, invert, coords = bool(node.sheet), bool(node.invert), int(node.coords)
+    shell = type(node) is n.GyroidShell
     level_set, norm = _LEVEL_SETS[type(node)], float(node.NORM)
 
     @ti.func
     def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        pm = _map_coords(p, coords)
+        safety = 1.0
+        if ti.static(coords != 0):
+            safety = ti.max(1.0, 1.0 / ti.max(pm.x, 1e-3))
         freq = 2.0 * ti.math.pi / P[b + o]
-        val = ti.static(level_set)(p * freq)
+        val = ti.static(level_set)(pm * freq)
+        d = 0.0
+        if ti.static(shell):
+            d = ti.abs(val) - P[b + o + 1] * 0.5
+        else:
+            if ti.static(invert):
+                val = -val
+            if ti.static(sheet):
+                d = val - P[b + o + 1]
+            else:
+                d = ti.abs(val) - P[b + o + 1]
+        return norm * d / (freq * safety)
+    return f, o + 2
+
+
+@ti.func
+def _trilinear(field: ti.template(), base_i, frac):
+    c000 = field[base_i]
+    c100 = field[base_i + ti.Vector([1, 0, 0])]
+    c010 = field[base_i + ti.Vector([0, 1, 0])]
+    c110 = field[base_i + ti.Vector([1, 1, 0])]
+    c001 = field[base_i + ti.Vector([0, 0, 1])]
+    c101 = field[base_i + ti.Vector([1, 0, 1])]
+    c011 = field[base_i + ti.Vector([0, 1, 1])]
+    c111 = field[base_i + ti.Vector([1, 1, 1])]
+    c00 = ti.math.mix(c000, c100, frac.x)
+    c10 = ti.math.mix(c010, c110, frac.x)
+    c01 = ti.math.mix(c001, c101, frac.x)
+    c11 = ti.math.mix(c011, c111, frac.x)
+    c0 = ti.math.mix(c00, c10, frac.y)
+    c1 = ti.math.mix(c01, c11, frac.y)
+    return ti.math.mix(c0, c1, frac.z)
+
+
+def _grid_sdf(node, P, o):
+    """The trilinear sample ``Spline``/``Polyhedron``/``RevolutionSolid`` take
+    of their baked field, with the same border and fallback rules."""
+    grid, mode = node.grid, int(node.mode)
+    field = grid.taichi_field()
+    dx, dy, dz = grid.shape
+    plane_n, plane_d = grid.plane_fields() if mode == 1 else (None, None)
+    n_planes = grid.n_planes
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        gmin = ti.Vector([P[b + o], P[b + o + 1], P[b + o + 2]])
+        gscale = ti.Vector([P[b + o + 3], P[b + o + 4], P[b + o + 5]])
+        gmax = ti.Vector([P[b + o + 6], P[b + o + 7], P[b + o + 8]])
+        d = 0.0
+        if ti.static(mode == 2):
+            if (p.x >= gmin.x and p.x <= gmax.x and p.y >= gmin.y and p.y <= gmax.y
+                    and p.z >= gmin.z and p.z <= gmax.z):
+                frac = (p - gmin) * gscale
+                base_i = ti.cast(ti.floor(frac), ti.i32)
+                frac = frac - ti.cast(base_i, ti.f32)
+                base_i = ti.math.clamp(base_i, 0, ti.Vector([dx - 2, dy - 2, dz - 2]))
+                d = _trilinear(field, base_i, frac)
+            else:
+                q = ti.abs(p - (gmin + gmax) * 0.5) - (gmax - gmin) * 0.5
+                d = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + P[b + o + 9]
+        else:
+            pg = (p - gmin) * gscale
+            if (pg.x >= 0.5 and pg.x < dx - 1.5 and pg.y >= 0.5 and pg.y < dy - 1.5
+                    and pg.z >= 0.5 and pg.z < dz - 1.5):
+                base = ti.floor(pg - 0.5)
+                d = _trilinear(field, ti.cast(base, ti.i32), pg - 0.5 - base)
+            elif ti.static(mode == 1):
+                d = -1e10
+                for i in range(n_planes):
+                    d = ti.max(d, p.dot(plane_n[i]) - plane_d[i])
+            else:
+                q = ti.abs(p - (gmin + gmax) * 0.5) - (gmax - gmin) * 0.5
+                d = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + P[b + o + 9]
+        return d
+    return f, o + 10
+
+
+def _curvilinear(node, P, o):
+    from ..infills import (gyroid_cylindrical_field, gyroid_planar_field,
+                           gyroid_spherical_field)
+    mask, sheet, invert = int(node.mask), bool(node.sheet), bool(node.invert)
+    trust = float(node.TRUST)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        freq = 2.0 * ti.math.pi / P[b + o]
+        fg = ti.Vector([0.0, 0.0])
+        if ti.static(mask & 1):
+            fg += P[b + o + 5] * gyroid_planar_field(p, freq)
+        if ti.static(mask & 2):
+            fg += P[b + o + 6] * gyroid_cylindrical_field(p, freq, P[b + o + 2], P[b + o + 4])
+        if ti.static(mask & 4):
+            fg += P[b + o + 7] * gyroid_spherical_field(p, freq, P[b + o + 2], P[b + o + 3], P[b + o + 4])
+        val = fg.x
         if ti.static(invert):
             val = -val
         d = 0.0
@@ -244,16 +355,17 @@ def _tpms(node, P, o):
             d = val - P[b + o + 1]
         else:
             d = ti.abs(val) - P[b + o + 1]
-        return norm * d / freq
-    return f, o + 2
+        return trust * d / ti.max(fg.y, 0.5 * freq)
+    return f, o + 8
 
 
 def _grid_lattice(node, P, o):
-    ortho, diag = node.kind in (0, 2), node.kind in (1, 2)
+    ortho, diag, coords = node.kind in (0, 2), node.kind in (1, 2), int(node.coords)
 
     @ti.func
     def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
         per = P[b + o]
+        p = _map_coords(p, coords)
         qa = ti.abs((ti.math.fract(p / per + 0.5) - 0.5) * per)
         dist = 1e10
         if ti.static(ortho):
@@ -690,4 +802,6 @@ _RULES = {
     n.Intersect: _binary(_intersect),
 }
 _RULES.update({t: _tpms for t in _LEVEL_SETS})
+_RULES[n.CurvilinearGyroid] = _curvilinear
+_RULES[n.GridSDF] = _grid_sdf
 _RULES.update({t: _primitive for t in _PRIMITIVES})

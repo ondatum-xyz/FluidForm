@@ -64,7 +64,11 @@ Nodes:
   `Lidinoid`, `Neovius`, `FischerKoch`, `SplitP` (skeletal or sheet, invert;
   each has the scale `NORM` and level-set gradient bound `GRAD` that
   `infills.py` uses), and `GridLattice` (orthogonal, diagonal or reinforced
-  struts). All Cartesian: a cylindrical or polar lattice stays `Native`.
+  struts), each in Cartesian, cylindrical or polar coordinates (`coords`);
+  `GyroidShell`; `CurvilinearGyroid` (the circular, spherical and blended
+  gyroids); and `GridSDF`, a baked distance grid, for the grid-backed
+  primitives `Polyhedron`, `Spline`, `Sweep`, `LineSegments`,
+  `RevolutionSolid` and `MeshObject`.
 - **Domain operations**: `Transform`, `Twist`, `Shear`. **Distance
   operations**: `Shell` (`|d| - half`). **Combiners**: `Union`, `Subtract`,
   `Intersect` (hard for `k <= 0`, polynomial smooth blend for `k > 0`).
@@ -150,9 +154,8 @@ part.to_ir()   # Twist(Intersect(Transform(Box), Transform(Gyroid)))
 - **Base shapes** (`ir/from_objects.py`): a class listed under *Nodes*
   above becomes its IR node, but only when its class's `SDF` *is* the
   stock one and so are the helpers it calls (`to_local`, `_level_set`,
-  ...). Every other class (the mesh- and spline-based
-  primitives, GyroidShell, a cylindrical gyroid, a
-  user `direct_sdf` class) becomes `Native(cls.SDF bound to obj)`, with
+  ...). Every other class (a user `direct_sdf` class, `PointCloud`,
+  `FluidSystem`, the section and fractal generators) becomes `Native(cls.SDF bound to obj)`, with
   bounds from `aabb_hint` when it has one: the same function the closures
   called.
 - **Closure-only operators** (`tile`, `apply_bend`, the patterns,
@@ -701,7 +704,9 @@ one-tree tracer was a duplicate shader and is gone: a single tree traces as
 
 ## More nodes: the closed-form primitives and lattices
 
-Twenty-seven node types join `Sphere`, `Box` and `Gyroid` (see *Nodes*):
+Twenty-seven node types join `Sphere`, `Box` and `Gyroid` (see *Nodes*);
+*Coordinates, curvilinear gyroids and baked grids*, below, adds `GyroidShell`,
+`CurvilinearGyroid` and `GridSDF`. The first twenty-seven are:
 twenty primitives, six more level-set lattices and `GridLattice`. A class
 becomes its node under the same rule as before (its `SDF` and the helpers it
 calls are the stock ones), so a subclass that changes the formula, or a
@@ -709,7 +714,7 @@ lattice in cylindrical or polar coordinates, stays `Native`.
 
 Each node has a NumPy rule, a Taichi rule and a WGSL rule, written as the
 class's own expressions. `Tests/test_sdf_ir_nodes.py` (suite
-`sdf_ir_nodes`, 249 checks) requires, for every class placed and rotated:
+`sdf_ir_nodes`, 359 checks) requires, for every class placed and rotated:
 
 - the NumPy reference to match the class's own Taichi `SDF` (all within
   1e-6 in float32), and Taichi's lowering (field and specialised) and the
@@ -764,14 +769,67 @@ the lens tips are at `sqrt(r^2 - d^2)` (and it reaches `r - d`, not `r`, in
 x and z). The IR bounds use the right numbers. A bare `HexPrism` or
 `Vesica` still uses its hint.
 
+## More nodes: coordinates, curvilinear gyroids and baked grids
+
+**Cylindrical and polar lattices.** `coords` (STATIC, 0/1/2) on the TPMS
+family and `GridLattice` maps the point to `(r, theta, y)` or `(r, theta,
+phi)` before the level set, and the TPMS rules divide by the library's
+`max(1, 1 / r)` safety factor. `GyroidShell` is the Gyroid with
+`|val| - thickness / 2`. A `set_cylindrical()` lattice now routes like any
+other. None of these has a Lipschitz constant (the angular gradient grows
+like `1 / r` and `atan2` has a seam), so they count like `Native` for the
+step guard, and they have no bounds (they are infinite).
+
+**`CurvilinearGyroid`** covers `CircularGyroid`, `SphericalGyroid` and
+`BlendedGyroid`: eight values (period, thickness, `n_theta`, `m_phi`,
+`axis_floor`, three weights) and a STATIC `mask` that says which of the
+planar, cylindrical and spherical fields are evaluated. Its distance is the
+library's first-order `0.6 d / max(|grad|, freq / 2)`, so likewise no
+Lipschitz constant.
+
+**`GridSDF`** is one node for the six classes that bake their shape into a
+3-D grid and sample it trilinearly. The grid is a `grids.Grid` in the
+node's STATIC fields (so one grid is one structure, hashed by identity,
+and the generated code reads that grid); its corner, scale, extent and
+outside margin are ordinary values. `mode` picks the sampling rule: 0 for
+cell-centred samples with a box-distance-plus-margin outside (Spline,
+Sweep, LineSegments), 1 for the same with a convex polyhedron's exact
+planes outside (Polyhedron), 2 for vertex samples (RevolutionSolid,
+MeshObject).
+
+- *Taichi*: the rule reads the object's own field (no copy).
+- *NumPy*: the field's array.
+- *WGSL*: no new binding. The samples (and a polyhedron's planes) are
+  appended to the parameter buffer after the slots, and the emitted code
+  holds their index as a literal (`wgsl_emit.pack_grids`). A grid shared by
+  two nodes is stored once.
+- *Bounds*: the grid's box grown by the level (outside it the field is the
+  box distance plus a margin, which only moves farther). A polyhedron's
+  exact planes reach farther at sharp corners, and a trilinear sample of a
+  convex function never falls below it, so its bound is the box of the
+  shifted planes (vertices by plane triples, or six LPs with scipy for
+  more than 96 planes).
+- *Lipschitz*: none. The field jumps at the grid border, and the margin
+  overestimates distance.
+- A kernel builds its IR tree while it traces, where Taichi fields can't be
+  read; `from_objects.prepare` reads a grid object's data when an operator
+  is first applied, in Python scope.
+
+Two library findings, both left alone. A tight grid tunnels: `RevolutionSolid`'s
+grid is only 5% past the shape and the field outside is `box + 1`, an
+overestimate, so any renderer steps through the shape's first unit (the
+tests compare it with `render_visibility`, which does the same).
+And `Polyhedron`'s hull is only right for four points: a cube or octahedron
+gives interior planes through the origin, so the solid is a sliver
+(`SDF(origin)` of a cube is +0.06). The tests use a tetrahedron.
+
 ## Not yet covered
 
-- Still `Native`: the primitives that need loops, tables or a field to
-  evaluate (`Polyhedron`, `Spline`/`Sweep`,
-  `LineSegments`, `RevolutionSolid`), `GyroidShell` and the curvilinear
-  gyroids, cylindrical and polar lattices, and the loop-heavy generators
-  (`EvolvingSection`, `FractalManifold`, mazes), which need loop/fold/table
-  nodes or per-backend code.
+- Still `Native`: `PointCloud` (a log-sum-exp over a run-time point list),
+  `FluidSystem`, the reference objects, and the loop-heavy generators
+  (`EvolvingSection` and its sections, `FractalManifold`,
+  `PlanarFractal`, mazes), which need loop/fold/table nodes or per-backend
+  code.
 - `tile`, `apply_bend`, the patterns and `surface_roughen` are still
   closures. Bend needs a Lipschitz rule first: its distance correction
   multiplies by the field value, so a bound depends on the region size.
@@ -794,6 +852,5 @@ x and z). The IR bounds use the right numbers. A bare `HexPrism` or
 
 4. Finish the WGSL backend (shadows, glass, leaf lists, relaxed tracing and
    the closed-form primitives and lattices are done): a Slang emitter.
-5. More nodes: the loop/table primitives above, and bend with a proper
-   Lipschitz rule, tile and the patterns, so fewer objects fall back to
-   `Native`.
+5. More nodes: the generators above, and bend with a proper Lipschitz
+   rule, tile and the patterns, so fewer objects fall back to `Native`.

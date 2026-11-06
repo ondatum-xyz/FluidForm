@@ -34,7 +34,7 @@ def _rotate(v, q):
     return v + 2.0 * (q[3] * uv + np.cross(qv, uv))
 
 
-_TPMS = (n.Gyroid, n.SchwarzP, n.SchwarzD, n.Lidinoid, n.Neovius, n.FischerKoch, n.SplitP)
+_TPMS = (n.Gyroid, n.GyroidShell, n.SchwarzP, n.SchwarzD, n.Lidinoid, n.Neovius, n.FischerKoch, n.SplitP)
 
 # Local-frame box (lo, hi) of the solid, for the primitives whose SDF is an
 # exact distance (so its sublevel sets are offsets of the solid).
@@ -81,8 +81,25 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         # the box grown by level along every axis.
         h = np.asarray(node.half) + level
         return -h, h
-    if t in _TPMS or t is n.GridLattice:
+    if t in _TPMS or t in (n.GridLattice, n.CurvilinearGyroid):
         return None
+    if t is n.GridSDF:
+        # Inside the grid the samples are the shape; outside it the field is
+        # the distance to the grid's box plus 1, so {d <= level} stays in the
+        # box grown by level. A polyhedron's exact planes (outside the grid)
+        # reach farther at sharp corners, and a trilinear sample of a convex
+        # function is never below it (Jensen along each axis), so inside the
+        # grid it stays within the same set: the box of the shifted planes.
+        lo, hi = np.asarray(node.gmin), np.asarray(node.gmax)
+        if node.mode == 1:
+            from . import grids
+            key = round(float(level), 9)
+            cache = node.grid._bounds_cache
+            if key not in cache:
+                cache[key] = grids.polyhedron_box(node.grid.planes, level)
+            pb = cache[key]
+            return pb
+        return lo - level, hi + level
     if t is n.Helix:
         # |(rho - radius, y_dist)| - thickness <= level bounds rho; the clip
         # bounds |y|. Both grow by exactly `level`.
@@ -209,15 +226,20 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
     t = type(node)
     if t in (n.Sphere, n.Box):
         return 1.0
-    if t in _TPMS:
-        return node.NORM * node.GRAD
-    if t in (n.GridLattice, n.TriangularPrism, n.Vesica) or t in _EXACT_HALF:
+    if t in _TPMS or t is n.GridLattice:
+        if node.coords != 0:
+            # theta (and phi) are angles: the gradient grows like 1 / r toward
+            # the axis and the atan2 seam is a jump, so nothing is proven.
+            return native
+        return node.NORM * node.GRAD if t in _TPMS else 1.0
+    if t in (n.TriangularPrism, n.Vesica) or t in _EXACT_HALF:
         return 1.0  # exact distances, or a max of unit-gradient planes
-    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread):
+    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF):
         # IQ's ellipsoid is only approximate and its interior is steep
         # (gradients of 3 to 300 for 2:1 to 10:1 radii): no proven constant.
         # Helix and Thread measure along a helix, so the angular term has a
-        # gradient of order pitch / (2 pi rho), unbounded toward the axis.
+        # gradient of order pitch / (2 pi rho), unbounded toward the axis. The
+        # curvilinear gyroids divide by a first-order gradient estimate.
         return native
     if t in (n.Shell, n.Union, n.Intersect, n.Subtract):
         # |d| - h keeps |grad|. Hard min/max, and the smooth blends (a
