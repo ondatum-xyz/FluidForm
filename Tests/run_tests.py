@@ -634,6 +634,12 @@ SUITES: list[dict] = [
         "timeout": 900,
     },
     {
+        "name":    "polyhedron_revolution",
+        "file":    "test_polyhedron_revolution.py",
+        "desc":    "Polyhedron hull planes are correct for cubes/octahedra (merged coplanar facets, degenerate input); RevolutionSolid's SDF is a lower bound and doesn't tunnel",
+        "timeout": 300,
+    },
+    {
         "name":    "window_title",
         "file":    "test_window_title.py",
         "desc":    "Issue #102: GGUI's frame rate stripped from the window and Dock titles (macOS GLFWWindow override), other titles untouched",

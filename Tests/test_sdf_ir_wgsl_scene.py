@@ -934,11 +934,7 @@ def test_grid_nodes(wgsl_run):
     near = lo < 0.05
     check("... the pruned field agrees near surfaces", float(np.abs(d - lo)[near].max()) < 5e-3,
           f"{int(near.sum())} points")
-    # The library's grid classes return the distance to their grid box + 1 outside
-    # it, an overestimate: a tight grid (RevolutionSolid's is 5% past the shape)
-    # tunnels in any renderer. So the march is checked on the padded ones, and the
-    # tight one against the Taichi renderer below.
-    padded = [t for t, o in zip(trees, objs) if not isinstance(o, P.RevolutionSolid)]
+    padded = trees
     sp = wgsl_run.WgslScene(padded)
     res, cam, tgt = (120, 80), np.array([0.5, 0.5, -11.0]), np.array([0.5, 0.0, 0.0])
     rd = _rays(res, cam, tgt)
