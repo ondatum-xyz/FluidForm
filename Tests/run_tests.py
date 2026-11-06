@@ -110,6 +110,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "sdf_ir_sections",
+        "file":    "test_sdf_ir_sections.py",
+        "desc":    "SDF IR: EvolvingSection solids (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering) as SectionSolid nodes, vs the library on NumPy/Taichi/WGSL, with sampled bounds",
+        "timeout": 900,
+    },
+    {
         "name":    "sdf_ir_render",
         "file":    "test_sdf_ir_render.py",
         "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions, live edits without recompiles",

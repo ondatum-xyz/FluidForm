@@ -377,6 +377,22 @@ fn ir_noise(p: vec3<f32>) -> f32 {
         f.z);
 }
 
+// Quilez's rhombus with half-diagonals b
+fn ir_rhombus(p: vec2<f32>, b: vec2<f32>) -> f32 {
+    let q = abs(p);
+    let nd = b.x * (b.x - 2.0 * q.x) - b.y * (b.y - 2.0 * q.y);
+    let h = clamp(nd / dot(b, b), -1.0, 1.0);
+    let d = length(q - 0.5 * b * vec2<f32>(1.0 - h, 1.0 + h));
+    return d * sign(q.x * b.y + q.y * b.x - b.x * b.y);
+}
+
+// |x| with its corner at 0 rounded by a parabola over |x| < e
+fn ir_soft_abs(x: f32, e: f32) -> f32 {
+    let a = abs(x);
+    if (e > 1e-6 && a < e) { return 0.5 * (x * x / max(e, 1e-6) + e); }
+    return a;
+}
+
 // C round(): halves away from zero (WGSL's round() goes to even)
 fn ir_round(x: f32) -> f32 {
     return select(1.0, -1.0, x < 0.0) * floor(abs(x) + 0.5);
@@ -430,6 +446,10 @@ def pack_grids(trees, base: int):
     at = base
     for tree in trees:
         for nd in n.walk(tree):
+            if isinstance(nd, n.SectionSolid) and nd.spec not in offsets:
+                chunks.append(nd.spec.table)
+                offsets[nd.spec] = (at, at)
+                at += nd.spec.table.size
             if isinstance(nd, n.GridSDF) and nd.grid not in offsets:
                 g = nd.grid
                 arr = np.ascontiguousarray(g.array(), dtype=np.float32).ravel()
@@ -518,6 +538,13 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"    return {node.NORM!r} * ({d}) / (freq * ({safety}));\n"
                    f"}}\n")
         return name, o + 2
+    if t is n.SectionSolid:
+        from . import sections
+        if node.spec not in _grid_offsets:
+            raise ValueError("a SectionSolid needs its table packed (wgsl_emit.pack_grids)")
+        out.append(sections.emit_wgsl(node.spec, name + "_sec", _grid_offsets[node.spec][0]))
+        out.append(f"{sig} {{ return {name}_sec(p, b); }}\n")
+        return name, o
     if t is n.GridSDF:
         if node.grid not in _grid_offsets:
             raise ValueError("a GridSDF needs its data packed (wgsl_emit.pack_grids)")

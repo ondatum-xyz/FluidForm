@@ -878,13 +878,62 @@ test M13 in the WGSL scene tests).
   `count` copies, centred for odd counts and one extra on the negative side
   for even ones. The IR uses the same range.
 
+## Evolving sections
+
+`EvolvingSection` (`fluidform/evolving_section.py`) thresholds a 2-D field
+`F(x, z; s)` along an axis, for six generators. Each is a
+`SectionSolid(spec)` leaf in the object's local frame, placed by the usual
+`Transform`.
+
+- **One node, not six.** The solid's band, envelope, skin, twist and ends are
+  the same for every generator, and the generators compose (`ChainSection` is
+  a `SplittingSection` fold feeding a `MazeSection`; `TransitionSection`
+  wraps a `DiscSplittingSection`), so a node per generator would repeat all of
+  it. `ir/sections.py` holds one entry per generator (its table, a NumPy
+  `eval`/`envelope`, and the WGSL for them) around the shared wrapper.
+- **The spec.** A `SectionSpec` holds the library solid and a flat float32
+  table: the per-level rows of `SplittingSection`, the leaf offsets and
+  envelope of `DiscSplittingSection`, a maze's cell records, a transition's
+  start and end sites, a chain's two parts, and for `FingeringSection` its
+  vortices and the baked distance and speed tables. It compares by identity
+  (one solid is one structure, like a `Grid`); its numbers are literals in
+  the generated code and its table is appended to the WGSL parameter buffer
+  after the grid data. So a section has no live PARAMS: editing one is a new
+  solid. Fingering's default bake (256 x 256 x 81 per face level) is 42 MB of
+  table, which every scene holding it uploads once.
+- **Taichi needs no port.** The lowering calls the solid's own `local_sdf`
+  (the old `SDF` after `to_local`, split out), so the Taichi side is the
+  library's code as before, and the NumPy and WGSL forms are checked against
+  it, not the other way round.
+- **Bounds.** The solid's `aabb_hint` box. A level grows the axis range by
+  exactly the level (the ends are an exact slab) and the radius by the level
+  times the envelope's slope factor `sqrt(1 + (dR/ds / length)^2)`, sampled
+  at 401 stations (with 2% slack); `envelope=False` solids keep the hint box,
+  as the `Native` did. Plain section objects used to be unbounded `Native`
+  leaves in the BVH.
+- **Lipschitz.** None proven: the library builds the bands to be safe to
+  sphere-trace (a documented contract, divided by `sqrt(1 + lean^2)` and
+  checked against EDT ground truth in `test_evolving_section`), not proofs.
+- **Inexact bands.** `FingeringSection`'s band is the baked lower bound on
+  the distance to a face, less the grid's error; a point just past that
+  error reads as nearly on the surface. So its sphere trace can stop a bake
+  error short of a wall (about 10% extra hit pixels at `bake_res=64`, fewer
+  at 256) but never passes one: the scene test counts hits against a
+  brute-force march. The band switches between its cases (cap, bounds,
+  near-face estimate) on f32-sized margins, so about one point in a thousand
+  differs between NumPy and the shaders by up to the cap.
+- **A library finding, not fixed.** `EvolvingSection.twist` (the section's
+  twist angle) shadows `GeometryObject.twist` (the method), so
+  `EvolvingSection(...).apply_twist(k)` fails on the closure path
+  (`'float' object is not callable`). The IR path doesn't call it.
+- `SectionStrip` (the filmstrip) is still `Native`.
+
 ## Not yet covered
 
 - Still `Native`: `PointCloud` (a log-sum-exp over a run-time point list),
-  `FluidSystem`, the reference objects, and the loop-heavy generators
-  (`EvolvingSection` and its sections, `FractalManifold`,
-  `PlanarFractal`, mazes), which need loop/fold/table nodes or per-backend
-  code.
+  `FluidSystem`, the reference objects, `SectionStrip`, and the loop-heavy
+  generators `FractalManifold` and `PlanarFractal`, which need loop/fold/table
+  nodes or per-backend code.
 - Scenes keep the contract they had for `grid_objects`: kernels traced
   before `replace_objects`/`add_object` don't see new grid objects or new
   structures; values (live entries) are the part that now updates.
@@ -904,5 +953,5 @@ test M13 in the WGSL scene tests).
 
 4. Finish the WGSL backend (shadows, glass, leaf lists, relaxed tracing and
    the closed-form primitives and lattices are done): a Slang emitter.
-5. More nodes: the generators above, so fewer objects fall back to
-   `Native`.
+5. More nodes: the generators above (`SectionStrip`, `FractalManifold`,
+   `PlanarFractal`, `PointCloud`), so fewer objects fall back to `Native`.

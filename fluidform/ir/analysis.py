@@ -100,6 +100,15 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
             pb = cache[key]
             return pb
         return lo - level, hi + level
+    if t is n.SectionSolid:
+        # The generator's own hint box; a level grows the axis range by
+        # exactly level (the ends are an exact slab) and the radius by
+        # level times the envelope's slope factor (sampled).
+        sol = node.spec.solid
+        lo, hi = np.asarray(sol.bounds_min, float), np.asarray(sol.bounds_max, float)
+        k = max(level, 0.0)
+        r = k * node.spec.reach
+        return lo - np.array([r, k, r]), hi + np.array([r, k, r])
     if t is n.Helix:
         # |(rho - radius, y_dist)| - thickness <= level bounds rho; the clip
         # bounds |y|. Both grow by exactly `level`.
@@ -332,7 +341,7 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         return node.NORM * node.GRAD if t in _TPMS else 1.0
     if t in (n.TriangularPrism, n.Vesica) or t in _EXACT_HALF:
         return 1.0  # exact distances, or a max of unit-gradient planes
-    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF):
+    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF, n.SectionSolid):
         # IQ's ellipsoid is only approximate and its interior is steep
         # (gradients of 3 to 300 for 2:1 to 10:1 radii): no proven constant.
         # Helix and Thread measure along a helix, so the angular term has a

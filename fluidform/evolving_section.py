@@ -1605,7 +1605,11 @@ class EvolvingSection(_BandMixin, GeometryObject):
 
     @ti.func
     def SDF(self, p: ti.math.vec3) -> ti.f32:
-        q = self.to_local(p, self.center, self.orientation)
+        return self.local_sdf(self.to_local(p, self.center, self.orientation))
+
+    @ti.func
+    def local_sdf(self, q: ti.math.vec3) -> ti.f32:
+        """The solid's distance at `q`, in its local frame (the SDF IR places it)."""
         d = -1e9
         if ti.static(self.has_lo or self.has_hi):
             d = self.band_distance(q)
