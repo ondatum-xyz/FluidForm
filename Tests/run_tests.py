@@ -146,6 +146,12 @@ SUITES: list[dict] = [
         "timeout": 1200,
     },
     {
+        "name":    "sdf_ir_slang_targets",
+        "file":    "test_sdf_ir_slang_targets.py",
+        "desc":    "SDF IR Slang on every target: every IR tree and every scene kernel compiled to HLSL, GLSL, SPIR-V, CUDA, C++, Metal and WGSL with the compiler bundled in slangpy (no device; compile only)",
+        "timeout": 900,
+    },
+    {
         "name":    "sdf_ir_slang_scene",
         "file":    "test_sdf_ir_slang_scene.py",
         "desc":    "SDF IR Slang scene tracer: SlangScene vs WgslScene on the field, primary rays (lists, BVH walk, relaxed), shading, shadows, glass and live edits (skips without slangpy and wgpu)",

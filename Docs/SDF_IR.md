@@ -1084,8 +1084,18 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
   domain operators, all six section generators and strips, fractals, point
   clouds, the reference objects) and each matches NumPy to the tolerance the
   WGSL suites use (the hash-noise roughen cases at their 98.5% fraction). The
-  slangpy CPU device crashes and its wgpu device does not start here; CUDA,
-  HLSL and SPIR-V are untested.
+  slangpy CPU device crashes and its wgpu device does not start here.
+- **Every other target, compile only.** Only Metal (and a CPU device) come up
+  as slangpy devices on this Mac, but the Slang compiler library bundled with
+  slangpy emits every target, and `Tests/_slang_targets.py` drives it through
+  `ctypes` (its legacy C API) with no device. `Tests/test_sdf_ir_slang_targets.py`
+  compiles all 117 trees and all 9 scene kernel variants (field, trace with
+  leaf lists and relaxed stepping, tile builder, shading with shadows and
+  glass) to HLSL, GLSL, SPIR-V, CUDA, C++, Metal and WGSL: all accepted. That
+  shows Slang's front and back ends take the code, and its bundled glslang
+  builds the SPIR-V. It does not show dxc, nvcc or a Vulkan/CUDA driver builds
+  it, nor that it computes the right values there: Metal is the only target
+  run.
 - **The scene tracer** is the same translation applied to `wgsl_scene.emit_scene`.
   `translate_scene` adds what the scene kernels use beyond a tree's
   vocabulary: the `var<storage>` bindings become global `StructuredBuffer`s
