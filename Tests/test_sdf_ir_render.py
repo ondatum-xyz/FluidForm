@@ -46,7 +46,7 @@ import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
 
 from fluidform import ir
-from fluidform.ir import analysis, numpy_eval
+from fluidform.ir import numpy_eval
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene, _ir_guard_values
 

@@ -28,7 +28,6 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 
-from fluidform import ir
 from fluidform.fractal_manifold import FractalManifold
 from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
 

@@ -213,7 +213,6 @@ def test_shading(wgsl_run):
     # a corner ray misses: background (gradient + skylight, no sun disk off-axis)
     rd = np.array([(0 - 0.5 * res[0]) / res[1], (0 - 0.5 * res[1]) / res[1], 1.5])
     rd = rd / np.linalg.norm(rd)
-    right = np.cross([0, 0, 1.0], [0, 1, 0])
     rd = np.array([-rd[0] * 1.0, rd[1], rd[2]])  # right = -x for a +z camera
     want_bg = _ambient(rd, env) + sky
     sun_dot = float(rd @ (np.array(sun.pos) / np.linalg.norm(sun.pos)))
@@ -567,11 +566,9 @@ def test_shadows(wgsl_run):
     many = [ir.Sphere(0.12).at((0.4 * k * ldir[0] + 0.0, 0.5 + 0.4 * k * ldir[1], 0.4 * k * ldir[2]))
             for k in range(wgsl_scene.SHADOW_CAP + 4)]
     s3 = wgsl_run.WgslScene([floor] + many)
-    s4 = wgsl_run.WgslScene([floor] + many[:2])
     m3 = [Material(color=(0.8, 0.8, 0.8))] * len(s3.layout.trees)
     a3 = s3.render(cam, tgt, m3, [sun], dark, res, shadows=True).mean(-1)
     d3, i3, _ = s3.trace(cam, tgt, res, t_max=64.0)
-    b3 = s3.render(cam, tgt, m3, [sun], dark, res, shadows=False).mean(-1)
     fl3 = (i3.reshape(-1) == 0) & on_floor
     ldirs = np.broadcast_to(ldir, pts.shape)
     occ3 = np.zeros(len(pts), bool)

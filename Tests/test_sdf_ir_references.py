@@ -28,7 +28,6 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 
-from fluidform import ir
 from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
 from fluidform.references import Gizmo, RefImage, RefLine, RefPlane
 

@@ -581,7 +581,7 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
         for a, c in enumerate("xyz"):
             u, v = "xyz"[(a + 1) % 3], "xyz"[(a + 2) % 3]
             body.append(f"    {{ var c = vec3<f32>(0.0); c.{c} = clamp(p.{c}, 0.0, size);")
-            body.append(f"      let line = length(p - c) - t;")
+            body.append("      let line = length(p - c) - t;")
             body.append(f"      d = min(d, min(line, ir_gizmo_arrow(length(vec2<f32>(p.{u}, p.{v})), p.{c} - size, h, r))); }}")
         body.append("    return d;")
         out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
@@ -646,7 +646,7 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
             sx, sy, sz = node.steps[k]
             step = f"vec3<f32>({f(sx)}, {f(sy)}, {f(sz)})"
             body.append(f"    let branch{k} = ir_segment(u, {step}, {f(r)});")
-            body.append(f"    d = " + (f"ir_smin(d, branch{k}, {f(e)});" if e > 0.0 else f"min(d, branch{k});"))
+            body.append("    d = " + (f"ir_smin(d, branch{k}, {f(e)});" if e > 0.0 else f"min(d, branch{k});"))
             body.append(f"    u = u - {step};")
         body.append(f"    let tube = ir_segment(u, vec3<f32>(0.0, {f(-(node.leaf_y + node.tube_r))}, 0.0), {f(node.tube_r)});")
         body.append("    d = " + (f"ir_smin(d, tube, {f(node.blend * node.tube_r)});" if node.blend > 0.0 else "min(d, tube);"))
