@@ -737,6 +737,134 @@ def _shear(node, P, o):
     return f, end
 
 
+@ti.func
+def _rnd(x: ti.f32) -> ti.f32:
+    """C round(): halves away from zero, on every backend."""
+    return ti.select(x < 0.0, -1.0, 1.0) * ti.floor(ti.abs(x) + 0.5)
+
+
+@ti.func
+def _hash13(p: ti.math.vec3) -> ti.f32:
+    p3 = ti.math.fract(p * 0.1031)
+    p3 += p3.dot(p3.yzx + 33.33)
+    return ti.math.fract((p3.x + p3.y) * p3.z)
+
+
+@ti.func
+def _noise(p: ti.math.vec3) -> ti.f32:
+    """GeometryObject.noise: smoothstep-blended value noise in [0, 1]."""
+    i = ti.floor(p)
+    f = ti.math.fract(p)
+    f = f * f * (3.0 - 2.0 * f)
+    return ti.math.mix(
+        ti.math.mix(ti.math.mix(_hash13(i), _hash13(i + ti.Vector([1.0, 0.0, 0.0])), f.x),
+                    ti.math.mix(_hash13(i + ti.Vector([0.0, 1.0, 0.0])), _hash13(i + ti.Vector([1.0, 1.0, 0.0])), f.x),
+                    f.y),
+        ti.math.mix(ti.math.mix(_hash13(i + ti.Vector([0.0, 0.0, 1.0])), _hash13(i + ti.Vector([1.0, 0.0, 1.0])), f.x),
+                    ti.math.mix(_hash13(i + ti.Vector([0.0, 1.0, 1.0])), _hash13(i + ti.Vector([1.0, 1.0, 1.0])), f.x),
+                    f.y),
+        f.z)
+
+
+def _roughen(node, P, o):
+    child, end = _lower(node.child, P, o + 3)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        d = child(p, b)
+        val = ti.f32(0.0)
+        amp = ti.f32(1.0)
+        freq = ti.f32(1.0)
+        for _ in range(ti.cast(ti.round(P[b + o + 2]), ti.i32)):
+            val += amp * _noise(p * (P[b + o] * freq))
+            freq *= 2.0
+            amp *= 0.5
+        return d + val * P[b + o + 1]
+    return f, end
+
+
+def _bend(node, P, o):
+    child, end = _lower(node.child, P, o + 4)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        c = ti.Vector([P[b + o + 1], P[b + o + 2], P[b + o + 3]])
+        q = p - c
+        k = P[b + o]
+        s = ti.select(k > 0.0, 1.0, -1.0)
+        qq = q
+        fac = ti.f32(1.0)
+        if ti.abs(k) > 1e-6:
+            vy = q.y - 1.0 / k
+            r = ti.sqrt(q.x * q.x + vy * vy)
+            qq = ti.Vector([ti.atan2(q.x, -s * vy) / ti.abs(k), 1.0 / k - s * r, q.z])
+            fac = ti.math.clamp(r * ti.abs(k), 0.25, 1.0)
+        return child(qq + c, b) * fac
+    return f, end
+
+
+def _tile(node, P, o):
+    child, end = _lower(node.child, P, o + 6)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        q = p
+        for i in ti.static(range(3)):
+            per = P[b + o + i]
+            half = P[b + o + 3 + i]
+            if per > 0.0:
+                r = ti.f32(0.0)
+                if half >= 0.0:
+                    t = p[i] / per
+                    r = t - ti.math.clamp(_rnd(t), -half, half)
+                else:
+                    t = p[i] / per + 0.5
+                    r = (t - ti.floor(t)) - 0.5
+                q[i] = r * per
+        return child(q, b)
+    return f, end
+
+
+def _pattern_linear(node, P, o):
+    child, end = _lower(node.child, P, o + 5)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        d = ti.Vector([P[b + o], P[b + o + 1], P[b + o + 2]]).normalized()
+        sp = P[b + o + 3]
+        c = P[b + o + 4]
+        idx = ti.math.clamp(_rnd(p.dot(d) / sp), ti.floor(-(c - 1.0) / 2.0), ti.floor((c - 1.0) / 2.0))
+        return child(p - d * (idx * sp), b)
+    return f, end
+
+
+def _pattern_grid(node, P, o):
+    child, end = _lower(node.child, P, o + 6)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        q = p
+        for i in ti.static(range(3)):
+            sp = P[b + o + i]
+            lim = (P[b + o + 3 + i] - 1.0) / 2.0
+            q[i] = p[i] - sp * ti.math.clamp(_rnd(p[i] / sp), -lim, lim)
+        return child(q, b)
+    return f, end
+
+
+def _pattern_circular(node, P, o):
+    child, end = _lower(node.child, P, o + 1)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        r = ti.sqrt(p.x * p.x + p.z * p.z)
+        sector = 2.0 * math.pi / P[b + o]
+        a = ti.atan2(p.z, p.x)
+        a = a - ti.floor(a / sector + 0.5) * sector
+        return child(ti.Vector([r * ti.cos(a), p.y, r * ti.sin(a)]), b)
+    return f, end
+
+
 def _shell(node, P, o):
     child, end = _lower(node.child, P, o + 1)
 
@@ -797,6 +925,8 @@ def _intersect(d1, d2, k):
 _RULES = {
     n.Sphere: _sphere, n.Box: _box, n.GridLattice: _grid_lattice,
     n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
+    n.Bend: _bend, n.Roughen: _roughen, n.Tile: _tile, n.PatternLinear: _pattern_linear,
+    n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
     n.Shell: _shell, n.Native: _native,
     n.Union: _binary(_union), n.Subtract: _binary(_subtract),
     n.Intersect: _binary(_intersect),

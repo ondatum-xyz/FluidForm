@@ -168,6 +168,54 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         c = np.asarray(node.pivot)
         world = (_corners(*b) - c) @ np.linalg.inv(S).T + c
         return world.min(axis=0), world.max(axis=0)
+    if t is n.Roughen:
+        # The noise sum is in [0, A) with A = 2 - 2^(1 - octaves): a positive
+        # magnitude only raises the field (the set shrinks), a negative one
+        # lowers it by at most |magnitude| A.
+        return bounds(node.child, level + max(-node.magnitude, 0.0) * _noise_sum(node))
+    if t is n.Bend:
+        # The rescale is in [0.25, 1], so d * f <= level (> 0) puts the
+        # straight-space point in the child's box at 4 * level.
+        b = bounds(node.child, 4.0 * level if level > 0.0 else level)
+        if b is None:
+            return None
+        c = np.asarray(node.pivot)
+        lo, hi = _bend_box((b[0] - c, b[1] - c), node.k)  # the bend is about the pivot
+        return lo + c, hi + c
+    if t is n.Tile:
+        b = bounds(node.child, level)
+        if b is None:
+            return None
+        lo, hi = b[0].copy(), b[1].copy()
+        for i in range(3):
+            if node.period[i] > 0.0:
+                if node.half[i] < 0.0:
+                    return None  # infinite along this axis
+                lo[i] -= node.half[i] * node.period[i]
+                hi[i] += node.half[i] * node.period[i]
+        return lo, hi
+    if t is n.PatternLinear:
+        b = bounds(node.child, level)
+        if b is None:
+            return None
+        d = np.asarray(node.direction) / np.linalg.norm(node.direction)
+        c = node.count
+        shifts = [d * node.spacing * s for s in (math.floor(-(c - 1.0) / 2.0), math.floor((c - 1.0) / 2.0))]
+        world = np.concatenate([_corners(*b) + s for s in shifts])
+        return world.min(axis=0), world.max(axis=0)
+    if t is n.PatternGrid:
+        b = bounds(node.child, level)
+        if b is None:
+            return None
+        ext = np.maximum((np.asarray(node.count) - 1.0) / 2.0, 0.0) * np.abs(node.spacing)
+        return b[0] - ext, b[1] + ext
+    if t is n.PatternCircular:
+        b = bounds(node.child, level)
+        if b is None:
+            return None
+        # Copies are rotations about Y: the child's box sweeps a cylinder.
+        r = math.hypot(max(abs(b[0][0]), abs(b[1][0])), max(abs(b[0][2]), abs(b[1][2])))
+        return np.array([-r, b[0][1], -r]), np.array([r, b[1][1], r])
     if t is n.Shell:
         # |d| - h <= level implies d <= level + h.
         return bounds(node.child, level + max(node.half, 0.0))
@@ -197,6 +245,56 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         # Smooth subtraction is >= max(d1, -d2): never larger than a.
         return bounds(node.a, level)
     raise TypeError(f"no bounds rule for {t.__name__}")
+
+
+def _noise_sum(node):
+    """Upper bound on sum(amp_i * noise_i): 1 + 1/2 + ... over the octaves."""
+    return 2.0 - 2.0 ** (1 - max(int(round(node.octaves)), 0)) if node.octaves >= 1 else 0.0
+
+
+def _noise_slope(node):
+    """Upper bound on |grad| of the fractal noise term: a unit value-noise cell
+    has partials of at most 1.5 (6 f (1 - f) times a difference below 1), so
+    its gradient norm is at most 1.5 sqrt(3); every octave's amplitude times
+    frequency is 1."""
+    return abs(node.magnitude) * node.scale * 1.5 * math.sqrt(3.0) * max(int(round(node.octaves)), 0)
+
+
+def _bend_box(b, k):
+    """Box of a straight-space box ``b`` bent by curvature ``k`` (pivot at the origin):
+    the annular sector r in R - s y, theta in |k| x (clipped to +-pi)."""
+    if abs(k) <= 1e-6:
+        return b
+    R, s = 1.0 / abs(k), (1.0 if k > 0 else -1.0)
+    r0, r1 = sorted((R - s * b[0][1], R - s * b[1][1]))
+    r0, r1 = max(r0, 0.0), max(r1, 0.0)
+    t0, t1 = b[0][0] * abs(k), b[1][0] * abs(k)
+    if t1 - t0 >= 2.0 * math.pi or t0 < -math.pi or t1 > math.pi:
+        t0, t1 = -math.pi, math.pi  # the angle wraps: every direction
+    ts = [t0, t1] + [m * math.pi / 2 for m in range(-2, 3) if t0 < m * math.pi / 2 < t1]
+    pts = [(r * math.sin(t), s * (R - r * math.cos(t))) for r in (r0, r1) for t in ts]
+    xs, ys = zip(*pts)
+    lo = np.array([min(xs), min(ys), b[0][2]])
+    hi = np.array([max(xs), max(ys), b[1][2]])
+    return lo, hi
+
+
+def _fold_region(node, region):
+    """The box the child sees when ``region`` (world, about the origin) is
+    folded by a domain repetition: each fold moves a point toward the origin
+    (|q_i| <= |p_i|), and a periodic tile keeps it within half a period."""
+    m = (np.full(3, math.inf) if region is None
+         else np.maximum(np.abs(region[0]), np.abs(region[1])))
+    t = type(node)
+    if t is n.Tile:
+        for i in range(3):
+            if node.period[i] > 0.0 and node.half[i] < 0.0:
+                m[i] = min(m[i], node.period[i] / 2.0)
+    elif t is n.PatternLinear:
+        m[:] = float(np.linalg.norm(m))
+    elif t is n.PatternCircular:
+        m[0] = m[2] = math.hypot(m[0], m[2])
+    return -m, m
 
 
 def _radius_from_axis(b, pivot, axis):
@@ -241,11 +339,22 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         # gradient of order pitch / (2 pi rho), unbounded toward the axis. The
         # curvilinear gyroids divide by a first-order gradient estimate.
         return native
+    if t is n.Roughen:
+        return lipschitz(node.child, region, native) + _noise_slope(node)
+    if t is n.Bend:
+        # The library rescales the child's distance by clamp(r k, 0.25, 1),
+        # whose slope times |d| grows with the distance: nothing is proven.
+        return native
     if t in (n.Shell, n.Union, n.Intersect, n.Subtract):
         # |d| - h keeps |grad|. Hard min/max, and the smooth blends (a
         # convex combination of the two gradients plus a term that vanishes
         # where they're equal), are no steeper than the steeper operand.
         return max(lipschitz(c, region, native) for c in node.children())
+    if t in (n.Tile, n.PatternLinear, n.PatternGrid, n.PatternCircular):
+        # The folds are piecewise isometries: the child's constant, over the
+        # folded region (None when that is unbounded).
+        folded = _fold_region(node, region)
+        return lipschitz(node.child, folded if np.isfinite(folded[1]).all() else None, native)
     if region is None:
         return math.inf  # a warp's stretch depends on where it's evaluated
     corners = _corners(*region)

@@ -35,6 +35,8 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
       class objects, so they route through the IR) `render_visibility`
   M12 grid-backed primitives (GridSDF): their sampled data rides in the parameter
       buffer; against the NumPy field, a brute-force march and `render_visibility`
+  M13 bend, tile and the patterns (Bend, Tile, Pattern*): bounded and infinite
+      objects in one scene, against NumPy and the Taichi renderer
   M7  shading against Taichi: the same scene, lights, materials and
       environment through `render_raytrace_motion` + `_rt_tonemap`: images
       agree to within float error except a few silhouette pixels
@@ -1005,6 +1007,80 @@ def test_grid_taichi(wgsl_run):
               float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
 
 
+def _domain_objects(ff, P, V, twist=True):
+    objs = [ff.Box(center=V(-3.2, 0.0, 0.0), bounds=V(1.2, 0.25, 0.3)).apply_bend(0.6),
+            ff.Sphere(center=V(1.4, 0.0, 0.0), radius=0.4).apply_pattern_circular(5),
+            ff.Sphere(center=V(0.0, -3.0, 0.0), radius=0.35).tile(period_x=1.8, period_z=1.8),
+            (P.Torus(V(0.0, 2.2, 0.0), 0.7, 0.2).apply_twist(0.3) if twist else P.Torus(V(0.0, 2.2, 0.0), 0.7, 0.2)
+             ).apply_pattern_grid((1.8, 1.8, 1.8), (3, 1, 1))]
+    if twist:  # a rough surface is steeper than a distance: the scene guards it, as it does a twist
+        objs.append(ff.Sphere(center=V(4.4, 1.0, 0.0), radius=0.6).surface_roughen(2.0, 0.05, 3))
+    return objs
+
+
+def test_domain_nodes(wgsl_run):
+    print("M13 bend, tile and the patterns: bounded and infinite objects in one scene")
+    try:
+        import taichi as ti
+        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+        import fluidform as ff
+        from fluidform import primitives as P
+        from fluidform.ir import analysis as ir_analysis
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    objs = _domain_objects(ff, P, V, twist=False)  # a twist or a roughen rescales the scene field (the guard)
+    trees = [o.to_ir() for o in objs]
+    check("the infinite tile has no bounds, the others do",
+          [ir_analysis.finite_bounds(t) is not None for t in trees] == [True, True, False, True])
+    s = wgsl_run.WgslScene(trees)
+    pts = RNG.uniform([-6.0, -4.0, -4.0], [6.0, 4.0, 4.0], (20_000, 3))
+    d, ids = s.evaluate(pts)
+    ref = np.stack([numpy_eval.evaluate(t, pts) for t in trees])
+    lo = ref.min(axis=0)
+    dl, _ = _linear(wgsl_run.WgslScene(trees)).evaluate(pts)
+    ok = np.abs(dl - lo) < 5e-3
+    check("the unpruned field equals the NumPy minimum (all but fold-edge points)", float(ok.mean()) >= 0.999,
+          f"{float(ok.mean()):.4f} within tolerance")
+    near = lo < 0.05
+    ok = np.abs(d - lo)[near] < 5e-3
+    check("... the pruned field agrees near surfaces", float(ok.mean()) >= 0.999, f"{int(near.sum())} points")
+
+
+def test_domain_taichi(wgsl_run):
+    print("M13 bend, tile and the patterns against the Taichi renderer")
+    try:
+        import taichi as ti
+        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+        import fluidform as ff
+        from fluidform import primitives as P
+        from fluidform.scene_renderer import Scene
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    objs = _domain_objects(ff, P, V)
+    res, cam, tgt = (160, 100), np.array([0.0, 0.0, -13.0]), np.array([0.0, -0.5, 0.0])
+    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
+    sc._build_bvh()
+    sc.sync_uniforms()
+    u = sc.uniforms[None]
+    sc.taa_jitter[None] = ti.Vector([0.0, 0.0])
+    sc.render_visibility(V(*cam), V(*tgt), sc.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
+    vid = sc.vis_id.to_numpy()
+    th = vid >= 0
+    s = wgsl_run.WgslScene([o.to_ir() for o in objs])
+    for ra, ll in ((False, False), (True, True)):
+        d, ids, _ = s.trace(cam, tgt, res, 200.0, ray_aware=ra, leaf_lists=ll)  # past the tile floor, which runs to the horizon
+        wh = d >= 0
+        both = th & wh
+        check(f"ray_aware={ra}, leaf_lists={ll}: same pixels as render_visibility (<= 3% differ)",
+              int((th ^ wh).sum()) <= 0.03 * th.sum(), f"{th.sum()} vs {wh.sum()}, {int((th ^ wh).sum())} differ")
+        check(f"ray_aware={ra}, leaf_lists={ll}: same object ids (>= 99.9% of shared hits)",
+              float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
+
+
 if __name__ == "__main__":
     test_layout()
     try:
@@ -1028,6 +1104,8 @@ if __name__ == "__main__":
         test_new_nodes_taichi(wgsl_run)
         test_grid_nodes(wgsl_run)
         test_grid_taichi(wgsl_run)
+        test_domain_nodes(wgsl_run)
+        test_domain_taichi(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

@@ -436,6 +436,75 @@ class Shear(Node):
         return ((1.0, xy, xz), (yx, 1.0, yz), (zx, zy, 1.0))
 
 
+@dataclass(frozen=True, repr=False)
+class Bend(Node):
+    """``GeometryObject.apply_bend``: a bar along X becomes an arc in the XY
+    plane about ``pivot`` (curvature ``k``; the centre of curvature is at
+    pivot + (0, 1/k, 0)). The field is the child's at the bent point times
+    the library's distance rescale ``clamp(r * |k|, 0.25, 1)``."""
+    child: Node
+    k: float
+    pivot: tuple = (0.0, 0.0, 0.0)
+    CHILDREN = ("child",)
+    PARAMS = (("k", 1), ("pivot", 3))
+
+
+@dataclass(frozen=True, repr=False)
+class Tile(Node):
+    """``GeometryObject.tile``: domain repetition in world coordinates.
+    ``period`` is the spacing per axis (0 = no repetition on that axis);
+    ``half`` is the copy limit per side (``count // 2``; -1 = infinite)."""
+    child: Node
+    period: tuple = (0.0, 0.0, 0.0)
+    half: tuple = (-1.0, -1.0, -1.0)
+    CHILDREN = ("child",)
+    PARAMS = (("period", 3), ("half", 3))
+
+
+@dataclass(frozen=True, repr=False)
+class PatternLinear(Node):
+    """``apply_pattern_linear``: ``count`` copies ``spacing`` apart along
+    ``direction`` (normalised when evaluated), in world coordinates."""
+    child: Node
+    direction: tuple
+    spacing: float
+    count: float
+    CHILDREN = ("child",)
+    PARAMS = (("direction", 3), ("spacing", 1), ("count", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class PatternGrid(Node):
+    """``apply_pattern_grid``: a finite rectangular grid of copies."""
+    child: Node
+    spacing: tuple
+    count: tuple
+    CHILDREN = ("child",)
+    PARAMS = (("spacing", 3), ("count", 3))
+
+
+@dataclass(frozen=True, repr=False)
+class PatternCircular(Node):
+    """``apply_pattern_circular``: ``count`` copies around the world Y axis."""
+    child: Node
+    count: float
+    CHILDREN = ("child",)
+    PARAMS = (("count", 1),)
+
+
+@dataclass(frozen=True, repr=False)
+class Roughen(Node):
+    """``GeometryObject.surface_roughen``: the child's distance plus
+    ``magnitude`` times fractal value noise of the *world* point (``scale`` is
+    its spatial frequency; ``octaves`` is rounded to an integer, at least 0)."""
+    child: Node
+    scale: float = 1.0
+    magnitude: float = 0.1
+    octaves: float = 4.0
+    CHILDREN = ("child",)
+    PARAMS = (("scale", 1), ("magnitude", 1), ("octaves", 1))
+
+
 # --- Distance operations ---
 
 @dataclass(frozen=True, repr=False)
