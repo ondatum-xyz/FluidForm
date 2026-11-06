@@ -63,6 +63,23 @@ def _tapered(c, q):
     return t
 
 
+# A tetrahedron: the library's hull is only right for four points (see Docs/SDF_IR.md)
+HULL = [(1.2, 1.0, 1.0), (1.0, -1.1, -1.0), (-1.0, 1.0, -1.2), (-1.0, -1.0, 1.1)]
+PATH = [(-1, 0, 0), (0, 1, 0.5), (1, 0, 0), (1.5, -1, 0.3)]
+PROFILE = [(0.3, -1.0), (1.0, -0.5), (1.0, 0.5), (0.3, 1.0)]
+
+
+def _mesh():
+    import tempfile
+    import trimesh
+    from fluidform.mesh_object import MeshObject
+    m = trimesh.creation.icosphere(subdivisions=2, radius=0.9)
+    m.apply_scale([1.2, 0.8, 1.0])
+    with tempfile.TemporaryDirectory() as d:
+        m.export(f"{d}/m.stl")
+        return MeshObject(f"{d}/m.stl", grid_res=24)
+
+
 # name -> (class instance placed at C rotated by Q, expected IR node type)
 def objects():
     c, q = V(*C), V(*Q)
@@ -93,6 +110,13 @@ def objects():
         "Thread (M3 external)": (P.Thread("M3", length=3.0, center=c, orientation=q), n.Thread),
         "Thread (M3 internal)": (P.Thread("M3", length=3.0, external=False, center=c, orientation=q), n.Thread),
         "Thread (tapered)": (_tapered(c, q), n.Thread),
+        "Polyhedron": (P.Polyhedron(HULL, c, q, grid_res=24), n.GridSDF),
+        "Spline": (P.Spline(PATH, radius=0.3, grid_res=24), n.GridSDF),
+        "Sweep": (P.Sweep(PATH, P.Sphere(center=V(0, 0, 0), radius=0.4), grid_res=24), n.GridSDF),
+        "LineSegments": (P.LineSegments(np.array(PATH, dtype=float), np.array([[0, 1], [1, 2], [2, 3]]),
+                                        thickness=0.15, grid_res=32), n.GridSDF),
+        "RevolutionSolid": (P.RevolutionSolid(PROFILE, center=c, orientation=q, grid_res=24), n.GridSDF),
+        "MeshObject": (_mesh(), n.GridSDF),
         "SchwarzP": (I.SchwarzP(1.7, 0.2, c, q), n.SchwarzP),
         "SchwarzD (sheet)": (I.SchwarzD(1.7, 0.2, c, q, lattice_type="sheet"), n.SchwarzD),
         "SchwarzD (inverted)": (I.SchwarzD(1.7, 0.2, c, q, invert=True), n.SchwarzD),
@@ -101,6 +125,17 @@ def objects():
         "FischerKoch (sheet)": (I.FischerKoch(1.7, 0.2, c, q, lattice_type="sheet"), n.FischerKoch),
         "SplitP": (I.SplitP(1.7, 0.2, c, q), n.SplitP),
         "Gyroid": (I.Gyroid(1.7, 0.2, c, q), n.Gyroid),
+        "GyroidShell": (I.GyroidShell(1.7, 0.3, c, q), n.GyroidShell),
+        "Gyroid (cylindrical)": (I.Gyroid(1.7, 0.2, c, q).set_cylindrical(), n.Gyroid),
+        "SchwarzP (polar, sheet)": (I.SchwarzP(1.7, 0.2, c, q, lattice_type="sheet").set_polar(), n.SchwarzP),
+        "GyroidShell (cylindrical)": (I.GyroidShell(1.7, 0.3, c, q).set_cylindrical(), n.GyroidShell),
+        "GridLattice (cylindrical)": (I.GridLattice(1.7, 0.15, c, q).set_cylindrical(), n.GridLattice),
+        "GridLattice (polar, diagonal)": (I.GridLattice(1.7, 0.15, c, q, grid_type="diagonal").set_polar(), n.GridLattice),
+        "CircularGyroid": (I.CircularGyroid(1.7, 0.2, c, q, ref_radius=2.0), n.CurvilinearGyroid),
+        "CircularGyroid (sheet, inverted)": (I.CircularGyroid(1.7, 0.2, c, q, ref_radius=2.0, lattice_type="sheet", invert=True), n.CurvilinearGyroid),
+        "SphericalGyroid": (I.SphericalGyroid(1.7, 0.2, c, q, ref_radius=2.0), n.CurvilinearGyroid),
+        "BlendedGyroid": (I.BlendedGyroid(1.7, 0.2, (0.5, 0.3, 0.2), c, q, ref_radius=2.0), n.CurvilinearGyroid),
+        "BlendedGyroid (planar + spherical)": (I.BlendedGyroid(1.7, 0.2, (1.0, 0.0, 1.0), c, q, ref_radius=2.0), n.CurvilinearGyroid),
         "GridLattice (orthogonal)": (I.GridLattice(1.7, 0.15, c, q), n.GridLattice),
         "GridLattice (diagonal)": (I.GridLattice(1.7, 0.15, c, q, grid_type="diagonal"), n.GridLattice),
         "GridLattice (reinforced)": (I.GridLattice(1.7, 0.15, c, q, grid_type="reinforced"), n.GridLattice),
@@ -124,6 +159,11 @@ def local_node(tree):
     return tree.child if isinstance(tree, n.Transform) else tree
 
 
+def _with_coord_type(obj, v):
+    obj.coord_type = v
+    return obj
+
+
 def test_mapping(objs):
     print("N1 class -> IR node")
     for name, (obj, want) in objs.items():
@@ -145,10 +185,19 @@ def test_mapping(objs):
 
     check("a subclass with its own SDF stays Native",
           isinstance(local_node(Fancy(V(*C), 1.2, 0.35).to_ir()), n.Native))
-    cyl_gyroid = I.Gyroid(1.7, 0.2, V(*C)).set_cylindrical()
-    check("a cylindrical lattice stays Native", isinstance(cyl_gyroid.to_ir(), n.Native))
-    check("GyroidShell stays Native",
-          isinstance(I.GyroidShell(1.7, 0.2, V(*C)).to_ir(), n.Native))
+    class Swirl(I.Gyroid):  # a lattice with its own coordinate map
+        @ti.func
+        def apply_coords(self, p: ti.math.vec3) -> ti.math.vec3:
+            return ti.Vector([p.x + 0.3 * p.y, p.y, p.z])
+
+    check("a lattice with its own apply_coords stays Native",
+          isinstance(Swirl(1.7, 0.2, V(*C)).to_ir(), n.Native))
+    check("a lattice with an unknown coord_type stays Native",
+          isinstance(_with_coord_type(I.Gyroid(1.7, 0.2, V(*C)), 3).to_ir(), n.Native))
+    check("a cylindrical lattice is the same node with coords = 1",
+          local_node(I.Gyroid(1.7, 0.2, V(*C)).set_cylindrical().to_ir()).coords == 1)
+    check("coords is STATIC: another coordinate system, another structure",
+          n.structural_key(n.Gyroid(1.0, 0.1)) != n.structural_key(n.Gyroid(1.0, 0.1, coords=1)))
     # the object's own numbers are what the tree holds
     t = P.Torus(V(1, 2, 3), 1.5, 0.25).to_ir()
     check("centre and radii come from the object",
@@ -218,14 +267,15 @@ def test_analysis(objs):
                   analysis.bounds(tree) is None)
             continue
         if isinstance(tree, (n.Gyroid, n.SchwarzP, n.SchwarzD, n.Lidinoid, n.Neovius,
-                             n.FischerKoch, n.SplitP, n.GridLattice)):
+                             n.FischerKoch, n.SplitP, n.GridLattice, n.CurvilinearGyroid, n.GyroidShell)):
             check(f"{name}: unbounded, as an infinite lattice", analysis.bounds(tree) is None)
             continue
         check(f"{name}: bounds hold", ok, "; ".join(parts))
     for name, (obj, _) in objs.items():
         tree = local_node(obj.to_ir())
         lip = analysis.lipschitz(tree, native=math.nan)
-        if isinstance(tree, (n.Ellipsoid, n.Helix, n.Thread)):
+        if (isinstance(tree, (n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF))
+                or getattr(tree, "coords", 0) != 0):
             check(f"{name}: no proven Lipschitz constant (treated like Native)", math.isnan(lip))
             continue
         pts_l = RNG.uniform(-3.0, 3.0, (60_000, 3))
@@ -269,6 +319,11 @@ def test_routing(objs):
         "Octahedron.thicken": lambda: P.Octahedron(V(*C), 1.2).as_surface().thicken(0.2),
         "GridLattice.intersection(Box)": lambda: I.GridLattice(1.2, 0.12, V(*C)).intersection(
             ff.Box(center=V(0, 0, 0), bounds=V(1.5, 1.5, 1.5)), k=0.0),
+        "Polyhedron.apply_twist": lambda: P.Polyhedron(HULL, V(*C), V(*Q), grid_res=24).apply_twist(0.3),
+        "RevolutionSolid.union(Sphere)": lambda: P.RevolutionSolid(PROFILE, V(*C), grid_res=24).union(
+            ff.Sphere(center=V(0, 0, 0), radius=0.8), k=0.2),
+        "Spline.intersection(Box)": lambda: P.Spline(PATH, radius=0.3, grid_res=24).intersection(
+            ff.Box(center=V(0, 0, 0), bounds=V(1.2, 1.2, 1.2)), k=0.0),
         "RoundCone twisted + unioned": lambda: P.RoundCone(V(0, 0, 0), 0.6, 0.3, 2.0).apply_twist(0.4).union(
             ff.Sphere(center=V(0.8, 0.5, 0), radius=0.7), k=0.15),
     }

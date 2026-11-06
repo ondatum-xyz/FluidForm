@@ -150,7 +150,10 @@ class SceneLayout:
             self.base.append(offset)
             offset += self.groups[gi].n_params + (GUARD_SLOTS if self.groups[gi].guarded else 0)
         self.n_slots = offset
-        self.params = np.zeros(max(offset, 1), np.float32)
+        # Grid data (GridSDF) follows the slots in the same buffer.
+        self.grid_offsets, self.grid_data = wgsl_emit.pack_grids(self.trees, offset)
+        self.params = np.zeros(max(offset, 1) + len(self.grid_data), np.float32)
+        self.params[offset:offset + len(self.grid_data)] = self.grid_data
         self.bounds: list = [None] * len(self.trees)
         self._keys = [group_key(t) for t in self.trees]
         for i, t in enumerate(self.trees):
@@ -956,7 +959,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     cases = raw_cases = ""
     for g in layout.groups:
         if kind != "tiles":
-            parts.append(wgsl_emit.emit_nodes(g.tree, g.prefix))
+            parts.append(wgsl_emit.emit_nodes(g.tree, g.prefix, layout.grid_offsets))
             parts.append(_group_fn(g))
         cases += f"        case {g.index}u: {{ return {g.prefix}_field(p, o.y); }}\n"
         raw_cases += f"        case {g.index}u: {{ return {g.prefix}_sdf(p, o.y); }}\n"

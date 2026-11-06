@@ -80,24 +80,71 @@ def _ls_split_p(x, y, z):
 
 #: node type -> level set of the TPMS lattices (one rule, :func:`_tpms`)
 LEVEL_SETS = {
-    n.Gyroid: _ls_gyroid, n.SchwarzP: _ls_schwarz_p, n.SchwarzD: _ls_schwarz_d,
+    n.Gyroid: _ls_gyroid, n.GyroidShell: _ls_gyroid, n.SchwarzP: _ls_schwarz_p, n.SchwarzD: _ls_schwarz_d,
     n.Lidinoid: _ls_lidinoid, n.Neovius: _ls_neovius,
     n.FischerKoch: _ls_fischer_koch, n.SplitP: _ls_split_p,
 }
 
 
+def _map_coords(p, coords):
+    """Lattice.apply_coords (and, for the TPMS family, _coord_safety_factor)."""
+    if coords == 0:
+        return p, 1.0
+    x, y, z = p.T
+    if coords == 1:
+        pm = np.stack([np.hypot(x, z), np.arctan2(z, x), y], axis=1)
+    else:
+        r = np.sqrt(x * x + y * y + z * z)
+        pm = np.stack([r, np.arctan2(z, x), np.arccos(np.clip(y / (r + 1e-6), -1.0, 1.0))], axis=1)
+    return pm, np.maximum(1.0, 1.0 / np.maximum(pm[:, 0], 1e-3))
+
+
 def _tpms(node, p):
     freq = 2.0 * np.pi / node.period
-    x, y, z = (p * freq).T
+    pm, safety = _map_coords(p, node.coords)
+    x, y, z = (pm * freq).T
     val = LEVEL_SETS[type(node)](x, y, z)
-    if node.invert:
-        val = -val
+    if type(node) is n.GyroidShell:
+        d = np.abs(val) - node.thickness * 0.5
+    else:
+        if node.invert:
+            val = -val
+        d = val - node.thickness if node.sheet else np.abs(val) - node.thickness
+    return node.NORM * d / (freq * safety)
+
+
+def _gyroid_abc(a, b, c):
+    sa, ca, sb, cb, sc, cc = np.sin(a), np.cos(a), np.sin(b), np.cos(b), np.sin(c), np.cos(c)
+    return (sa * cb + sb * cc + sc * ca, ca * cb - sc * sa, cb * cc - sa * sb, cc * ca - sb * sc)
+
+
+def _curvilinear(node, p):
+    f = 2.0 * np.pi / node.period
+    x, y, z = p.T
+    fg = np.zeros((2, len(p)))
+    if node.mask & 1:
+        q = _gyroid_abc(x * f, y * f, z * f)
+        fg += node.w_planar * np.stack([q[0], f * np.sqrt(q[1] ** 2 + q[2] ** 2 + q[3] ** 2)])
+    if node.mask & 2:
+        r, theta = np.hypot(x, z), np.arctan2(z, x)
+        q = _gyroid_abc(r * f, node.n_theta * theta, y * f)
+        gt = node.n_theta / np.maximum(r, node.axis_floor)
+        fg += node.w_cyl * np.stack([q[0], np.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * f) ** 2)])
+    if node.mask & 4:
+        rho = np.sqrt(x * x + y * y + z * z) + 1e-6
+        d_axis, theta = np.hypot(x, z), np.arctan2(z, x)
+        phi = np.arctan2(d_axis, y)
+        q = _gyroid_abc(rho * f, node.n_theta * theta, node.m_phi * phi)
+        gt, gp = node.n_theta / np.maximum(d_axis, node.axis_floor), node.m_phi / rho
+        fg += node.w_sph * np.stack([q[0], np.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * gp) ** 2)])
+    val = -fg[0] if node.invert else fg[0]
     d = val - node.thickness if node.sheet else np.abs(val) - node.thickness
-    return node.NORM * d / freq
+    return node.TRUST * d / np.maximum(fg[1], 0.5 * f)
 
 
 def _grid_lattice(node, p):
     per = node.period
+    p, _ = _map_coords(p, node.coords)
     q = (p / per + 0.5)
     qa = np.abs((q - np.floor(q) - 0.5) * per)
     dist = np.full(len(p), 1e10)
@@ -165,6 +212,45 @@ def _thread(node, p):
     r_surf = node.major_r + node.taper * h - node.depth * (np.abs(phi) / np.pi)
     d_radial = (r - r_surf) if node.external else (r_surf - r)
     return np.maximum(d_radial, np.abs(h) - node.half_len)
+
+
+def _trilinear(arr, base, frac):
+    hi = np.array(arr.shape) - 2
+    b = np.clip(base, 0, hi)
+    x, y, z = b[:, 0], b[:, 1], b[:, 2]
+    fx, fy, fz = frac[:, 0], frac[:, 1], frac[:, 2]
+    c = lambda i, j, k: arr[x + i, y + j, z + k].astype(np.float64)
+    c00 = c(0, 0, 0) + (c(1, 0, 0) - c(0, 0, 0)) * fx
+    c10 = c(0, 1, 0) + (c(1, 1, 0) - c(0, 1, 0)) * fx
+    c01 = c(0, 0, 1) + (c(1, 0, 1) - c(0, 0, 1)) * fx
+    c11 = c(0, 1, 1) + (c(1, 1, 1) - c(0, 1, 1)) * fx
+    c0 = c00 + (c10 - c00) * fy
+    c1 = c01 + (c11 - c01) * fy
+    return c0 + (c1 - c0) * fz
+
+
+def _grid_sdf(node, p):
+    arr = node.grid.array()
+    dims = np.array(arr.shape)
+    gmin, gscale, gmax = (np.asarray(v, dtype=np.float64) for v in (node.gmin, node.gscale, node.gmax))
+    if node.mode == 2:
+        inside = ((p >= gmin) & (p <= gmax)).all(axis=1)
+        frac = (p - gmin) * gscale
+        base = np.floor(frac).astype(np.int64)
+        d = _trilinear(arr, base, frac - base)
+    else:
+        pg = (p - gmin) * gscale
+        inside = ((pg >= 0.5) & (pg < dims - 1.5)).all(axis=1)
+        base = np.floor(pg - 0.5).astype(np.int64)
+        d = _trilinear(arr, base, pg - 0.5 - base)
+    if node.mode == 1:
+        pl = node.grid.planes.astype(np.float64)
+        out = (p[:, None, :] * pl[None, :, :3]).sum(axis=2) - pl[None, :, 3]
+        outside = out.max(axis=1)
+    else:
+        q = np.abs(p - (gmin + gmax) * 0.5) - (gmax - gmin) * 0.5
+        outside = np.linalg.norm(np.maximum(q, 0.0), axis=1) + node.margin
+    return np.where(inside, d, outside)
 
 
 def _rounded_cylinder(node, p):
@@ -392,3 +478,5 @@ _EVAL = {
     n.DeathStar: _death_star, n.Vesica: _vesica,
 }
 _EVAL.update({t: _tpms for t in LEVEL_SETS})
+_EVAL[n.CurvilinearGyroid] = _curvilinear
+_EVAL[n.GridSDF] = _grid_sdf

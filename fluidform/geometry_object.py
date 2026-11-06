@@ -477,6 +477,8 @@ class GeometryObject:
         """
         if not _ir.routing_enabled():
             return False
+        from .ir import from_objects
+        from_objects.prepare(self)
         native, ops = self._ir_state()
         self._ir_native, self._ir_ops = native, ops + (op,)
         # Not _ir_snapshot(): self.SDF still holds what op wraps until below.

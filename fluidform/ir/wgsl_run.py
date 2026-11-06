@@ -67,7 +67,9 @@ class WgslProgram:
         self.device = _get_device()
         self.key = n.structural_key(node)
         self.n_params = len(n.param_values(node))
-        self.sdf_source = wgsl_emit.emit_sdf(node)
+        # Grid data rides in the parameter buffer, after the slots.
+        self._grids, self._grid_data = wgsl_emit.pack_grids([node], self.n_params)
+        self.sdf_source = wgsl_emit.emit_sdf(node, self._grids)
         self.eval_source = _EVAL_MAIN.format(sdf=self.sdf_source, wg=_WORKGROUP)
         self._pipeline_ = None
         self.params = None
@@ -78,7 +80,8 @@ class WgslProgram:
         """Load ``node``'s PARAMs."""
         if n.structural_key(node) != self.key:
             raise ValueError("node has a different structure; use compile()")
-        data = np.asarray(list(n.param_values(node)), dtype=np.float32)
+        data = np.concatenate([np.asarray(list(n.param_values(node)), dtype=np.float32),
+                               self._grid_data])
         usage = self._wgpu.BufferUsage.STORAGE
         self.params = self.device.create_buffer_with_data(data=data, usage=usage)
 

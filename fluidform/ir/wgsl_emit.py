@@ -16,12 +16,63 @@ has no WGSL form: :func:`emit_sdf` raises ``NotImplementedError`` for it.
 """
 from __future__ import annotations
 
+import numpy as np
+
 from . import nodes as n
 
 #: Declared by the host module; the emitted functions read their PARAMs here.
 PARAM_BUFFER = "P"
 
 HELPERS = """
+fn ir_grid_at(base: u32, ny: u32, nz: u32, i: vec3<i32>) -> f32 {
+    return P[base + (u32(i.x) * ny + u32(i.y)) * nz + u32(i.z)];
+}
+
+fn ir_trilinear(base: u32, ny: u32, nz: u32, i: vec3<i32>, f: vec3<f32>) -> f32 {
+    let c00 = mix(ir_grid_at(base, ny, nz, i), ir_grid_at(base, ny, nz, i + vec3<i32>(1, 0, 0)), f.x);
+    let c10 = mix(ir_grid_at(base, ny, nz, i + vec3<i32>(0, 1, 0)), ir_grid_at(base, ny, nz, i + vec3<i32>(1, 1, 0)), f.x);
+    let c01 = mix(ir_grid_at(base, ny, nz, i + vec3<i32>(0, 0, 1)), ir_grid_at(base, ny, nz, i + vec3<i32>(1, 0, 1)), f.x);
+    let c11 = mix(ir_grid_at(base, ny, nz, i + vec3<i32>(0, 1, 1)), ir_grid_at(base, ny, nz, i + vec3<i32>(1, 1, 1)), f.x);
+    return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
+}
+
+fn ir_map_cyl(p: vec3<f32>) -> vec3<f32> {
+    return vec3<f32>(length(p.xz), atan2(p.z, p.x), p.y);
+}
+
+fn ir_map_polar(p: vec3<f32>) -> vec3<f32> {
+    let r = length(p);
+    return vec3<f32>(r, atan2(p.z, p.x), acos(p.y / (r + 1e-6)));
+}
+
+fn ir_gyroid_abc(a: f32, b: f32, c: f32) -> vec4<f32> {
+    let sa = sin(a); let ca = cos(a);
+    let sb = sin(b); let cb = cos(b);
+    let sc = sin(c); let cc = cos(c);
+    return vec4<f32>(sa * cb + sb * cc + sc * ca, ca * cb - sc * sa, cb * cc - sa * sb, cc * ca - sb * sc);
+}
+
+fn ir_gyroid_planar(p: vec3<f32>, f: f32) -> vec2<f32> {
+    let q = ir_gyroid_abc(p.x * f, p.y * f, p.z * f);
+    return vec2<f32>(q.x, f * sqrt(q.y * q.y + q.z * q.z + q.w * q.w));
+}
+
+fn ir_gyroid_cylindrical(p: vec3<f32>, f: f32, n_theta: f32, axis_floor: f32) -> vec2<f32> {
+    let r = length(p.xz);
+    let q = ir_gyroid_abc(r * f, n_theta * atan2(p.z, p.x), p.y * f);
+    let gt = n_theta / max(r, axis_floor);
+    return vec2<f32>(q.x, sqrt(pow(q.y * f, 2.0) + pow(q.z * gt, 2.0) + pow(q.w * f, 2.0)));
+}
+
+fn ir_gyroid_spherical(p: vec3<f32>, f: f32, n_theta: f32, m_phi: f32, axis_floor: f32) -> vec2<f32> {
+    let rho = length(p) + 1e-6;
+    let d_axis = length(p.xz);
+    let q = ir_gyroid_abc(rho * f, n_theta * atan2(p.z, p.x), m_phi * atan2(d_axis, p.y));
+    let gt = n_theta / max(d_axis, axis_floor);
+    let gp = m_phi / rho;
+    return vec2<f32>(q.x, sqrt(pow(q.y * f, 2.0) + pow(q.z * gt, 2.0) + pow(q.w * gp, 2.0)));
+}
+
 fn ir_ls_gyroid(sp: vec3<f32>) -> f32 {
     return sin(sp.x) * cos(sp.y) + sin(sp.y) * cos(sp.z) + sin(sp.z) * cos(sp.x);
 }
@@ -345,19 +396,54 @@ fn ir_intersect(d1: f32, d2: f32, k: f32) -> f32 {
 _AXIS = "xyz"
 
 
-def emit_sdf(tree: n.Node) -> str:
+def pack_grids(trees, base: int):
+    """The data of every :class:`~fluidform.ir.nodes.GridSDF` in ``trees``,
+    laid out after the first ``base`` slots of the parameter buffer: returns
+    ``(offsets, data)`` with ``offsets[grid] = (samples, planes)`` as indices
+    into ``P`` and ``data`` the float32 values to append. A grid is stored
+    once however many nodes use it."""
+    offsets: dict = {}
+    chunks: list = []
+    at = base
+    for tree in trees:
+        for nd in n.walk(tree):
+            if isinstance(nd, n.GridSDF) and nd.grid not in offsets:
+                g = nd.grid
+                arr = np.ascontiguousarray(g.array(), dtype=np.float32).ravel()
+                chunks.append(arr)
+                planes_at = at + arr.size
+                if g.n_planes:
+                    chunks.append(g.planes.ravel())
+                offsets[g] = (at, planes_at)
+                at = planes_at + 4 * g.n_planes
+    data = np.concatenate(chunks) if chunks else np.zeros(0, np.float32)
+    return offsets, data
+
+
+# Where each grid's data lives in P, for the trees being emitted (set by
+# emit_nodes; the rules are free functions threaded through _emit).
+_grid_offsets: dict = {}
+
+
+def emit_sdf(tree: n.Node, grids: dict | None = None) -> str:
     """WGSL for ``tree``: the shared helpers, one function per node, and
-    ``ir_sdf(p, b)``. Needs ``P`` declared by the host module."""
-    return PRELUDE + "\n" + emit_nodes(tree, "ir")
+    ``ir_sdf(p, b)``. Needs ``P`` declared by the host module. A tree with a
+    ``GridSDF`` needs ``grids`` from :func:`pack_grids`."""
+    return PRELUDE + "\n" + emit_nodes(tree, "ir", grids)
 
 
-def emit_nodes(tree: n.Node, prefix: str) -> str:
+def emit_nodes(tree: n.Node, prefix: str, grids: dict | None = None) -> str:
     """Just ``tree``'s functions, named ``{prefix}_n0`` ... and the root
     ``{prefix}_sdf(p, b)``, for a module that holds several trees (a scene's
     share groups). The shared helpers (``PRELUDE``) are the caller's to add,
     once."""
+    global _grid_offsets
     parts: list[str] = []
-    _emit(tree, 0, [0], parts, prefix)
+    _grid_offsets = grids or {}
+    try:
+        _emit(tree, 0, [0], parts, prefix)
+    finally:
+        _grid_offsets = {}
     return ("\n".join(parts)
             + f"\nfn {prefix}_sdf(p: vec3<f32>, b: u32) -> f32 {{ return {prefix}_n0(p, b); }}\n")
 
@@ -398,15 +484,64 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
     if t in _LEVEL_SET:
         val = "-val" if node.invert else "val"
         d = f"{val} - {_p(o + 1)}" if node.sheet else f"abs({val}) - {_p(o + 1)}"
+        if t is n.GyroidShell:
+            d = f"abs(val) - {_p(o + 1)} * 0.5"
+        pm = {0: "p", 1: "ir_map_cyl(p)", 2: "ir_map_polar(p)"}[node.coords]
+        safety = "1.0" if node.coords == 0 else "max(1.0, 1.0 / max(pm.x, 1e-3))"
         out.append(f"{sig} {{\n"
+                   f"    let pm = {pm};\n"
                    f"    let freq = 2.0 * IR_PI / {_p(o)};\n"
-                   f"    let val = {_LEVEL_SET[t]}(p * freq);\n"
-                   f"    return {node.NORM!r} * ({d}) / freq;\n"
+                   f"    let val = {_LEVEL_SET[t]}(pm * freq);\n"
+                   f"    return {node.NORM!r} * ({d}) / (freq * ({safety}));\n"
                    f"}}\n")
         return name, o + 2
+    if t is n.GridSDF:
+        if node.grid not in _grid_offsets:
+            raise ValueError("a GridSDF needs its data packed (wgsl_emit.pack_grids)")
+        at, planes_at = _grid_offsets[node.grid]
+        dx, dy, dz = node.grid.shape
+        gmin, gscale, gmax = _vec3(o), _vec3(o + 3), _vec3(o + 6)
+        box = ("let q = abs(p - (gmax + gmin) * 0.5) - (gmax - gmin) * 0.5;\n"
+               f"    return length(max(q, vec3<f32>(0.0))) + {_p(o + 9)};\n")
+        head = f"    let gmin = {gmin};\n    let gscale = {gscale};\n    let gmax = {gmax};\n"
+        if node.mode == 2:
+            body = (head + "    if (any(p < gmin) || any(p > gmax)) {\n        " + box.replace("\n    ", "\n        ")
+                    + "    }\n"
+                    "    let frac0 = (p - gmin) * gscale;\n"
+                    "    let bf = floor(frac0);\n"
+                    f"    let bi = clamp(vec3<i32>(bf), vec3<i32>(0), vec3<i32>({dx - 2}, {dy - 2}, {dz - 2}));\n"
+                    f"    return ir_trilinear({at}u, {dy}u, {dz}u, bi, frac0 - bf);\n")
+        else:
+            fallback = ("    " + box) if node.mode == 0 else (
+                "    var d = -1e10;\n"
+                f"    for (var i = 0u; i < {node.grid.n_planes}u; i = i + 1u) {{\n"
+                f"        let k = {planes_at}u + 4u * i;\n"
+                "        d = max(d, p.x * P[k] + p.y * P[k + 1u] + p.z * P[k + 2u] - P[k + 3u]);\n"
+                "    }\n    return d;\n")
+            body = (head + "    let pg = (p - gmin) * gscale;\n"
+                    f"    if (all(pg >= vec3<f32>(0.5)) && all(pg < vec3<f32>({dx - 1.5!r}, {dy - 1.5!r}, {dz - 1.5!r}))) {{\n"
+                    "        let bf = floor(pg - 0.5);\n"
+                    f"        return ir_trilinear({at}u, {dy}u, {dz}u, vec3<i32>(bf), pg - 0.5 - bf);\n"
+                    "    }\n" + fallback)
+        out.append(f"{sig} {{\n{body}}}\n")
+        return name, o + 10
+    if t is n.CurvilinearGyroid:
+        body = [f"    let freq = 2.0 * IR_PI / {_p(o)};", "    var fg = vec2<f32>(0.0);"]
+        if node.mask & 1:
+            body.append(f"    fg = fg + {_p(o + 5)} * ir_gyroid_planar(p, freq);")
+        if node.mask & 2:
+            body.append(f"    fg = fg + {_p(o + 6)} * ir_gyroid_cylindrical(p, freq, {_p(o + 2)}, {_p(o + 4)});")
+        if node.mask & 4:
+            body.append(f"    fg = fg + {_p(o + 7)} * ir_gyroid_spherical(p, freq, {_p(o + 2)}, {_p(o + 3)}, {_p(o + 4)});")
+        v = "-fg.x" if node.invert else "fg.x"
+        d = f"{v} - {_p(o + 1)}" if node.sheet else f"abs({v}) - {_p(o + 1)}"
+        body.append(f"    return {node.TRUST!r} * ({d}) / max(fg.y, 0.5 * freq);")
+        out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
+        return name, o + 8
     if t is n.GridLattice:
+        pm = {0: "p", 1: "ir_map_cyl(p)", 2: "ir_map_polar(p)"}[node.coords]
         body = ["    let per = " + _p(o) + ";",
-                "    let qa = abs((fract(p / per + 0.5) - 0.5) * per);",
+                f"    let qa = abs((fract({pm} / per + 0.5) - 0.5) * per);",
                 "    var dist = 1e10;"]
         if node.kind in (0, 2):
             body.append("    dist = min(dist, min(length(qa.yz), min(length(qa.xz), length(qa.xy))));")
@@ -478,6 +613,7 @@ _LEVEL_SET = {
     n.Gyroid: "ir_ls_gyroid", n.SchwarzP: "ir_ls_schwarz_p", n.SchwarzD: "ir_ls_schwarz_d",
     n.Lidinoid: "ir_ls_lidinoid", n.Neovius: "ir_ls_neovius",
     n.FischerKoch: "ir_ls_fischer_koch", n.SplitP: "ir_ls_split_p",
+    n.GyroidShell: "ir_ls_gyroid",
 }
 
 _PRIMITIVE = {

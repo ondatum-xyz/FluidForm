@@ -10,6 +10,8 @@ A class is only described by an IR node when its SDF *is* the stock one
 (``cls.SDF is Box.SDF``, ...) and so are the helpers that SDF calls: a
 subclass overriding any of them gets ``Native``, never a wrong formula.
 """
+import numpy as np
+
 from . import nodes as n
 
 
@@ -71,9 +73,71 @@ def _tpms_classes():
             I.FischerKoch: n.FischerKoch, I.SplitP: n.SplitP}
 
 
+def _grid_node(obj, mode):
+    """A GridSDF for a grid-backed primitive (its baked field and placement), in the object's own frame."""
+    from .grids import Grid
+    field = obj.mesh_sdf_grid if hasattr(obj, "mesh_sdf_grid") else obj.sdf_field
+    if mode == 1 and not getattr(obj, "num_planes", 0):
+        return None  # degenerate: no hull
+    grid = getattr(obj, "_ir_grid", None)
+    if grid is None or grid.field is not field:
+        planes = None
+        if mode == 1:
+            try:  # reading a field is Python-scope only; see prepare()
+                planes = np.concatenate([obj.plane_normals.to_numpy(), obj.plane_dists.to_numpy()[:, None]], axis=1)
+            except AssertionError:
+                return None
+        grid = obj._ir_grid = Grid(field=field, planes=planes,
+                                   plane_fields=(obj.plane_normals, obj.plane_dists) if mode == 1 else None)  # one Grid per baked field: a stable structure
+    if not (grid.shape[0] == grid.shape[1] == grid.shape[2]):
+        return None
+    if hasattr(obj, "mesh_sdf_grid"):  # MeshObject: vertex samples, a padding_min margin
+        gmin, gmax = _vec(obj.bounds_min, 3), _vec(obj.bounds_max, 3)
+        scale = tuple((grid.shape[0] - 1) / float(s) for s in _vec(obj.grid_size, 3))
+        return n.GridSDF(gmin, scale, gmax, grid, 2, float(obj.padding_min))
+    gmin, gmax, inv = (_vec(v, 3) for v in (obj.grid_min, obj.grid_max, obj.inv_grid_size))
+    scale = inv if mode == 2 else tuple(i * grid.shape[0] for i in inv)
+    return n.GridSDF(gmin, scale, gmax, grid, mode)
+
+
+def prepare(obj):
+    """Read a grid-backed object's baked data now, in Python scope. Its IR
+    tree is built while a kernel is traced, where Taichi fields can't be read;
+    this caches what that build needs."""
+    if (hasattr(obj, "sdf_field") or hasattr(obj, "mesh_sdf_grid")) and not hasattr(obj, "_ir_grid"):
+        from ..primitives import Polyhedron
+        try:
+            _grid_node(obj, 1 if isinstance(obj, Polyhedron) else 0)
+        except (TypeError, ValueError, AttributeError):
+            pass
+
+
+def _curvilinear(obj, cls):
+    """CircularGyroid / SphericalGyroid / BlendedGyroid -> CurvilinearGyroid, or None."""
+    from .. import infills as I
+    if cls.SDF is not I._CurvilinearGyroid.SDF or float(cls._trust) != n.CurvilinearGyroid.TRUST:
+        return None
+    f = float
+    if cls._field is I.CircularGyroid._field:
+        w, mask, m_phi = (0.0, 1.0, 0.0), 2, 0.0
+    elif cls._field is I.SphericalGyroid._field:
+        w, mask, m_phi = (0.0, 0.0, 1.0), 4, f(obj.m_phi)
+    elif cls._field is I.BlendedGyroid._field:
+        w = (f(obj.w_planar), f(obj.w_cyl), f(obj.w_sph))
+        mask = (1 if w[0] > 0 else 0) | (2 if w[1] > 0 else 0) | (4 if w[2] > 0 else 0)
+        m_phi = f(obj.m_phi)
+    else:
+        return None
+    return n.CurvilinearGyroid(f(obj.period), f(obj.thickness), f(obj.n_theta), m_phi, f(obj.axis_floor),
+                               *w, mask=mask, sheet=obj.lattice_type != 0, invert=bool(obj.invert))
+
+
 def _known(obj):
-    from ..infills import GridLattice, Lattice
-    from ..primitives import Box, Sphere
+    from ..infills import (Gyroid, GridLattice, GyroidShell, Lattice,
+                           _CurvilinearGyroid)
+    from ..mesh_object import MeshObject
+    from ..primitives import (Box, LineSegments, Polyhedron, RevolutionSolid, Sphere,
+                              Spline)
 
     cls = type(obj)
     if cls.SDF is Sphere.SDF:  # (p - center).norm() - radius: no rotation
@@ -86,18 +150,35 @@ def _known(obj):
     for base, make in _builders().items():
         if cls.SDF is base.SDF:
             return placed(make(obj))
-    stock_coords = (cls.apply_coords is Lattice.apply_coords
-                    and cls._coord_safety_factor is Lattice._coord_safety_factor
-                    and getattr(obj, "coord_type", None) == 0)
+    stock_coords = (getattr(cls, "apply_coords", None) is Lattice.apply_coords
+                    and getattr(cls, "_coord_safety_factor", None) is Lattice._coord_safety_factor
+                    and getattr(obj, "coord_type", None) in (0, 1, 2))
+    coords = int(getattr(obj, "coord_type", 0))
     if cls.SDF is Lattice.SDF and stock_coords:
         for base, node in _tpms_classes().items():
             if cls._level_set is base._level_set and cls._norm_const == base._norm_const:
                 # Lattice.SDF thresholds |val| when lattice_type == 0 and val
                 # otherwise (sheet, and the field-driven +10/+20 codes alike).
                 return placed(node(float(obj.period), float(obj.thickness),
-                                   sheet=obj.lattice_type != 0, invert=bool(obj.invert)))
+                                   sheet=obj.lattice_type != 0, invert=bool(obj.invert), coords=coords))
+    if cls.SDF is GyroidShell.SDF and stock_coords and cls._level_set is Gyroid._level_set \
+            and cls._norm_const == Gyroid._norm_const:
+        return placed(n.GyroidShell(float(obj.period), float(obj.thickness), coords=coords))
     if cls.SDF is GridLattice.SDF and stock_coords:
-        return placed(n.GridLattice(float(obj.period), float(obj.thickness), int(obj.grid_type_id)))
+        return placed(n.GridLattice(float(obj.period), float(obj.thickness), int(obj.grid_type_id), coords))
+    if cls.SDF is Polyhedron.SDF:
+        node = _grid_node(obj, 1)
+        return None if node is None else placed(node)
+    if cls.SDF is RevolutionSolid.SDF:
+        return placed(_grid_node(obj, 2))
+    if cls.SDF is Spline.SDF or cls.SDF is LineSegments.SDF:  # a Sweep samples as a Spline; world frame
+        return _grid_node(obj, 0)
+    if cls.SDF is MeshObject.SDF:  # world frame
+        return _grid_node(obj, 2)
+    if issubclass(cls, _CurvilinearGyroid):
+        node = _curvilinear(obj, cls)
+        if node is not None:
+            return placed(node)
     return None
 
 

@@ -126,14 +126,17 @@ CASES = [
      .apply_twist(0.25), True),
     ("operand is itself composed",
      lambda: box().union(sphere().apply_twist(0.5), k=0.2), True),
-    # Native bases: classes the IR doesn't describe yet.
+    # A Native base: a class the IR doesn't describe, and ported ones for contrast.
     ("user-defined primitive.apply_twist", lambda: user_cylinder().apply_twist(0.5), False),
     ("helix.apply_twist", lambda: helix().apply_twist(0.5), True),
     ("cylinder.apply_twist", lambda: cylinder().apply_twist(0.5), True),
     ("GyroidShell.intersection(box)",
      lambda: ff.GyroidShell(period=1.6, thickness=0.2, center=V(0, 0, 0))
-     .intersection(box(), k=0.1), False),
-    ("cylindrical gyroid", lambda: gyroid().set_cylindrical().intersection(box(), k=0.0), False),
+     .intersection(box(), k=0.1), True),
+    ("cylindrical gyroid", lambda: gyroid().set_cylindrical().intersection(box(), k=0.0), True),
+    ("CircularGyroid.intersection(box)",
+     lambda: ff.CircularGyroid(period=1.6, thickness=0.2, center=V(0, 0, 0), ref_radius=2.0)
+     .intersection(box(), k=0.1), True),
     # Closure-only operators before / after / inside IR ones.
     ("tile then twist", lambda: sphere(r=0.4).tile(1.5, 1.5, 1.5).apply_twist(0.3), False),
     # Two IR ops after a closure op: the second must keep the first (the

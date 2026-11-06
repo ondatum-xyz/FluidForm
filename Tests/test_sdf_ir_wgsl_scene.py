@@ -33,6 +33,8 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
   M11 the closed-form primitives and lattices: a scene with one of each new
       node against the NumPy field, the brute-force march, and (as twisted
       class objects, so they route through the IR) `render_visibility`
+  M12 grid-backed primitives (GridSDF): their sampled data rides in the parameter
+      buffer; against the NumPy field, a brute-force march and `render_visibility`
   M7  shading against Taichi: the same scene, lights, materials and
       environment through `render_raytrace_motion` + `_rt_tonemap`: images
       agree to within float error except a few silhouette pixels
@@ -809,7 +811,8 @@ def _node_grid():
         objs.append(sh.at((-4.0 + 2.0 * i, 3.2 - 1.6 * j, 0.0), (0.0, 0.2, 0.0, np.sqrt(1 - 0.04))))
     box = N.Box((0.8, 0.8, 0.8))
     lattices = [N.Gyroid(0.9, 0.2), N.SchwarzP(0.9, 0.2), N.Neovius(0.9, 0.2), N.FischerKoch(0.9, 0.2),
-                N.GridLattice(0.7, 0.12, 2)]
+                N.GridLattice(0.7, 0.12, 2), N.GyroidShell(0.9, 0.2), N.Gyroid(0.9, 0.2, coords=1),
+                N.CurvilinearGyroid(0.9, 0.2, 6.0, 0.0, 0.25, 0.0, 1.0, 0.0, mask=2)]
     for k, lat in enumerate(lattices, start=len(shapes)):
         objs.append(box.intersect(lat).at((-4.0 + 2.0 * (k % 5), 3.2 - 1.6 * (k // 5), 0.0)))
     return objs
@@ -902,6 +905,95 @@ def test_new_nodes_taichi(wgsl_run):
               float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
 
 
+def test_grid_nodes(wgsl_run):
+    print("M12 grid-backed primitives (GridSDF): the data rides in the parameter buffer")
+    try:
+        import taichi as ti
+        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+        from fluidform import primitives as P
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    q = V(0.0, 0.38, 0.0, 0.925)
+    hull = [(1.2, 1.0, 1.0), (1.0, -1.1, -1.0), (-1.0, 1.0, -1.2), (-1.0, -1.0, 1.1)]
+    objs = [P.Polyhedron(hull, V(-3.5, 0.0, 0.0), q, grid_res=24),
+            P.RevolutionSolid([(0.3, -1.0), (1.0, -0.5), (1.0, 0.5), (0.3, 1.0)], V(0.0, 0.0, 0.0), grid_res=24),
+            P.Spline([(2, -1, 0), (3, 1, 0.5), (4, 0, 0), (4.5, -1, 0.3)], radius=0.3, grid_res=24),
+            P.Sphere(center=V(0.0, 2.6, 0.0), radius=0.7)]
+    objs[1].union(P.Sphere(center=V(0.9, 0.0, 0.0), radius=0.5), k=0.2)  # an operator makes it an IR object
+    trees = [o.to_ir() for o in objs]
+    s = wgsl_run.WgslScene(trees)
+    pts = RNG.uniform([-5.5, -3.0, -2.0], [6.0, 3.5, 2.0], (20_000, 3))
+    d, ids = s.evaluate(pts)
+    ref = np.stack([numpy_eval.evaluate(t, pts) for t in trees])
+    lo = ref.min(axis=0)
+    dl, _ = _linear(wgsl_run.WgslScene(trees)).evaluate(pts)
+    check("three grids and a sphere: the unpruned field equals the NumPy minimum (grid data in the buffer)",
+          float(np.abs(dl - lo).max()) < 5e-3, f"max err {np.abs(dl - lo).max():.1e}")
+    near = lo < 0.05
+    check("... the pruned field agrees near surfaces", float(np.abs(d - lo)[near].max()) < 5e-3,
+          f"{int(near.sum())} points")
+    # The library's grid classes return the distance to their grid box + 1 outside
+    # it, an overestimate: a tight grid (RevolutionSolid's is 5% past the shape)
+    # tunnels in any renderer. So the march is checked on the padded ones, and the
+    # tight one against the Taichi renderer below.
+    padded = [t for t, o in zip(trees, objs) if not isinstance(o, P.RevolutionSolid)]
+    sp = wgsl_run.WgslScene(padded)
+    res, cam, tgt = (120, 80), np.array([0.5, 0.5, -11.0]), np.array([0.5, 0.0, 0.0])
+    rd = _rays(res, cam, tgt)
+    truth = _first_hits(padded, cam, rd, t_max=18.0, step=0.01).reshape(res)
+    hit = np.isfinite(truth)
+    for ra, ll in ((False, False), (True, True)):
+        dd, ii, _ = sp.trace(cam, tgt, res, 24.0, ray_aware=ra, leaf_lists=ll)
+        got = dd >= 0
+        tun = int((hit & got & (dd > truth + 0.08)).sum())
+        miss = int((hit & ~got).sum())
+        check(f"trace ray_aware={ra}, leaf_lists={ll}: <= 2% tunnelled or missed", tun + miss <= 0.02 * hit.sum(),
+              f"{hit.sum()} hits: {tun} tunnelled, {miss} missed")
+    check("the grids sit once each after the slots", len(s.layout.grid_offsets) == 3
+          and len(s.layout.params) == s.layout.n_slots + sum(
+              g.array().size + 4 * g.n_planes for g in s.layout.grid_offsets))
+
+
+def test_grid_taichi(wgsl_run):
+    print("M12 grid-backed primitives against the Taichi renderer")
+    try:
+        import taichi as ti
+        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
+        from fluidform import primitives as P
+        from fluidform.scene_renderer import Scene
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    q = V(0.0, 0.38, 0.0, 0.925)
+    hull = [(1.2, 1.0, 1.0), (1.0, -1.1, -1.0), (-1.0, 1.0, -1.2), (-1.0, -1.0, 1.1)]
+    objs = [P.Polyhedron(hull, V(-3.5, 0.0, 0.0), q, grid_res=24).apply_twist(0.2, axis=1),
+            P.RevolutionSolid([(0.3, -1.0), (1.0, -0.5), (1.0, 0.5), (0.3, 1.0)], V(0.0, 0.0, 0.0), grid_res=24
+                              ).union(P.Sphere(center=V(0.9, 0.0, 0.0), radius=0.5), k=0.2),
+            P.Spline([(2, -1, 0), (3, 1, 0.5), (4, 0, 0), (4.5, -1, 0.3)], radius=0.3, grid_res=24
+                     ).apply_twist(0.2, axis=1)]
+    res, cam, tgt = (160, 100), np.array([0.5, 0.0, -12.0]), np.array([0.5, 0.0, 0.0])
+    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
+    sc._build_bvh()
+    sc.sync_uniforms()
+    u = sc.uniforms[None]
+    sc.taa_jitter[None] = ti.Vector([0.0, 0.0])
+    sc.render_visibility(V(*cam), V(*tgt), sc.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
+    vid = sc.vis_id.to_numpy()
+    th = vid >= 0
+    s = wgsl_run.WgslScene([o.to_ir() for o in objs])
+    for ra, ll in ((False, False), (True, True)):
+        d, ids, _ = s.trace(cam, tgt, res, ray_aware=ra, leaf_lists=ll)
+        wh = d >= 0
+        both = th & wh
+        check(f"ray_aware={ra}, leaf_lists={ll}: same pixels as render_visibility (<= 3% differ: silhouettes of thin tubes)",
+              int((th ^ wh).sum()) <= 0.03 * th.sum(), f"{th.sum()} vs {wh.sum()}, {int((th ^ wh).sum())} differ")
+        check(f"ray_aware={ra}, leaf_lists={ll}: same object ids (>= 99.9% of shared hits)",
+              float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
+
+
 if __name__ == "__main__":
     test_layout()
     try:
@@ -923,6 +1015,8 @@ if __name__ == "__main__":
         test_relaxed(wgsl_run)
         test_new_nodes(wgsl_run)
         test_new_nodes_taichi(wgsl_run)
+        test_grid_nodes(wgsl_run)
+        test_grid_taichi(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
