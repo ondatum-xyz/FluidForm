@@ -13,6 +13,8 @@ generator (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering).
   E4  band, envelope, skin, twist and ends (bands of both faces, one face,
       a fixed radius, a skin, a twisted section)
   E5  WGSL (needs wgpu): the emitted code against the reference
+  E6  SectionStrip: a filmstrip of slices of each kind of generator, on the
+      same four backends
 
 Run standalone:
     python Tests/test_sdf_ir_sections.py
@@ -31,8 +33,8 @@ ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 import fluidform as ff
 from fluidform import ir
 from fluidform.evolving_section import (ChainSection, DiscSplittingSection, EvolvingSection,
-                                        FingeringSection, MazeSection, SplittingSection,
-                                        TransitionSection)
+                                        FingeringSection, MazeSection, SectionStrip,
+                                        SplittingSection, TransitionSection)
 from fluidform.ir import analysis, nodes as n, numpy_eval, sections, taichi_lower
 
 RNG = np.random.default_rng(23)
@@ -245,12 +247,84 @@ def test_wgsl():
         check(name, float((err < 2 * TOL).mean()) >= 0.999, f"{float((err < 2 * TOL).mean()):.4f} within, max err {err.max():.1e}")
 
 
+STRIPS = {
+    "strip: splitting wall, 4 slices": (
+        lambda: SplittingSection(levels=3), dict(count=4, band=(0.0, 1.2), thickness=1.5)),
+    "strip: splitting hot, scaled, skin": (
+        lambda: SplittingSection(levels=2), dict(count=5, band=(None, 0.0), scale=0.5, skin=0.6, s_last=0.8)),
+    "strip: disc, no envelope": (
+        lambda: DiscSplittingSection(levels=3), dict(count=3, band=(0.0, 1.0), envelope=False)),
+    "strip: maze": (lambda: MazeSection(radius=14.0, cell=3.0, seed=2), dict(count=4, band=(None, 0.0))),
+    "strip: chain": (
+        lambda: ChainSection(SplittingSection(levels=2, width=30.0, s_end=0.3), cell=2.0, seed=3),
+        dict(count=4, band=(0.0, 0.7), s_first=0.2)),
+    "strip: transition (own envelope)": (
+        lambda: TransitionSection(DiscSplittingSection(levels=3), SplittingSection(levels=3, width=40.0)),
+        dict(count=4, band=(None, 0.0), skin=0.5)),
+    "strip: fingering (baked band)": (fingering, dict(count=4, band=(-0.35, 0.35))),
+}
+
+
+def strip_points(obj, count=3000):
+    lo, hi = np.asarray(obj.bounds_min), np.asarray(obj.bounds_max)
+    pad = 0.1 * (hi - lo) + 1.0
+    return RNG.uniform(lo - pad, hi + pad, (count, 3))
+
+
+_STRIPS = {}
+
+
+def strip_of(name):
+    if name not in _STRIPS:
+        gen, kw = STRIPS[name]
+        _STRIPS[name] = SectionStrip(gen(), **kw)
+    return _STRIPS[name]
+
+
+def test_strips():
+    print("E6 SectionStrip")
+    for name in STRIPS:
+        obj = strip_of(name)
+        tree = obj.to_ir()
+        solid = [x for x in n.walk(tree) if isinstance(x, n.SectionSolid)]
+        pts = strip_points(obj)
+        want = class_sdf(obj, pts)
+        got = numpy_eval.evaluate(tree, pts)
+        live = taichi_lower.compile(tree).evaluate(pts.astype(np.float32))
+        e = [np.abs(got - want).max(), np.abs(live - want).max()]
+        check(f"{name}: one SectionSolid, no Native, NumPy and Taichi == the class SDF",
+              len(solid) == 1 and not any(isinstance(x, n.Native) for x in n.walk(tree)) and max(e) < TOL,
+              f"numpy {e[0]:.1e}, taichi {e[1]:.1e}")
+        ok = True
+        for level in (0.0, 0.5):
+            b = analysis.bounds(tree, level)
+            pp = RNG.uniform(np.asarray(obj.bounds_min) - 6, np.asarray(obj.bounds_max) + 6, (50_000, 3))
+            dd = numpy_eval.evaluate(tree, pp)
+            inside = dd <= level
+            ok &= not (inside & ~(((pp >= b[0] - 1e-6) & (pp <= b[1] + 1e-6)).all(axis=1))).any()
+        check(f"{name}: bounds hold", ok)
+    try:
+        from fluidform.ir import wgsl_run
+        wgsl_run.compile(n.Sphere(1.0)).evaluate(np.zeros((1, 3)))
+    except Exception as e:
+        print(f"  [SKIP] WGSL needs wgpu and an adapter ({type(e).__name__})")
+        return
+    for name in STRIPS:
+        obj = strip_of(name)
+        tree = obj.to_ir()
+        pts = strip_points(obj, 6000)
+        err = np.abs(wgsl_run.compile(tree).evaluate(pts) - numpy_eval.evaluate(tree, pts))
+        check(f"{name}: WGSL", float((err < 2 * TOL).mean()) >= 0.999,
+              f"{float((err < 2 * TOL).mean()):.4f} within, max err {err.max():.1e}")
+
+
 if __name__ == "__main__":
     test_routing()
     test_backends()
     test_analysis()
     test_edges()
     test_wgsl()
+    test_strips()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

@@ -926,7 +926,11 @@ test M13 in the WGSL scene tests).
   twist angle) shadows `GeometryObject.twist` (the method), so
   `EvolvingSection(...).apply_twist(k)` fails on the closure path
   (`'float' object is not callable`). The IR path doesn't call it.
-- `SectionStrip` (the filmstrip) is still `Native`.
+- **`SectionStrip`** (the filmstrip) is the same node: its spec marks it a
+  strip, which swaps the wrapper for the nearest-two-slices min (each slice a
+  flat section of the generator at its station, scaled, with the band taken
+  with no axial lean and no twist) and shares the generators' code and
+  tables. Sublevel sets are inside the hint box grown by the level.
 
 ## The fractal manifold
 
@@ -945,7 +949,7 @@ at most `k/6` under the min, so a level grows the hint box by
 ## Not yet covered
 
 - Still `Native`: `PointCloud` (a log-sum-exp over a run-time point list),
-  `FluidSystem`, the reference objects, and `SectionStrip`.
+  `FluidSystem` and the reference objects.
 - Scenes keep the contract they had for `grid_objects`: kernels traced
   before `replace_objects`/`add_object` don't see new grid objects or new
   structures; values (live entries) are the part that now updates.
@@ -965,4 +969,4 @@ at most `k/6` under the min, so a level grows the hint box by
 
 4. Finish the WGSL backend (shadows, glass, leaf lists, relaxed tracing and
    the closed-form primitives and lattices are done): a Slang emitter.
-5. More nodes: the generators above (`SectionStrip`, `PointCloud`), so fewer objects fall back to `Native`.
+5. More nodes: the generators above (`PointCloud`), so fewer objects fall back to `Native`.
