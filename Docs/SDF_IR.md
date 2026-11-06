@@ -1008,6 +1008,42 @@ almost no new nodes:
   library, so no Lipschitz constant is claimed; its sublevel sets are inside
   the hint box grown by the level.
 
+## A Slang backend
+
+`slang_emit.py` emits a tree as Slang, which compiles to Metal, CUDA, HLSL,
+SPIR-V and more; `slang_run.py` compiles and runs it through the optional
+`slangpy` package (evaluate-only, like `WgslProgram`).
+
+- **One set of rules.** Rather than a third copy of every node's formula, the
+  Slang is a translation of the WGSL `wgsl_emit` already produces. Everything
+  the emitter writes comes from a small vocabulary (`fn`, `let`/`var`,
+  `select`, `vecN<T>`, scalar casts, a few builtins that Slang names
+  differently, one `array<f32, N>` and one struct), and `translate` rewrites it
+  with a few regexes and a paren-matching pass for `select`. A new node needs
+  its WGSL rule and nothing else. `var x: array<T, N>` becomes
+  `T x[N] = {}` because WGSL zeroes it and Slang does not (Slang warned about
+  the read-before-write it could not prove).
+- **Reserved words.** `half`, `line`, `point`, `sample` and friends are types
+  or keywords in HLSL-family languages, so the translator renames a list of
+  them (`half` -> `half_`) before it rewrites anything.
+- **The kernel.** The data layout is the WGSL one (PARAMs, then grid, table and
+  point data in one `StructuredBuffer<float>`), so `pack_grids` and
+  `refresh` are shared. Metal cannot call `GetDimensions` in a compute
+  kernel, so the point count comes from a one-element buffer, and the entry
+  point is not called `main` (Slang renames it, and the CPU target then
+  fails).
+- **Verified on Metal**, which needs Apple's Metal Toolchain
+  (`xcodebuild -downloadComponent MetalToolchain`): `Tests/test_sdf_ir_slang.py`
+  evaluates 116 trees (every primitive and lattice, the grid-backed ones, the
+  domain operators, all six section generators and strips, fractals, point
+  clouds, the reference objects) and each matches NumPy to the tolerance the
+  WGSL suites use (the hash-noise roughen cases at their 98.5% fraction). The
+  slangpy CPU device crashes and its wgpu device does not start here; CUDA,
+  HLSL and SPIR-V are untested.
+- **Not done:** the scene tracer (BVH, shading, shadows, glass). Its WGSL has
+  bindings, workgroup arrays and atomics, which are not in the vocabulary
+  above; translating it is a separate step.
+
 ## Not yet covered
 
 - Still `Native`: `FluidSystem` (a hash grid of particles, special-cased by the
@@ -1030,5 +1066,6 @@ almost no new nodes:
 ## Next phases
 
 4. Finish the WGSL backend (shadows, glass, leaf lists, relaxed tracing and
-   the closed-form primitives and lattices are done): a Slang emitter.
+   the closed-form primitives and lattices are done): the Slang scene tracer
+   (evaluation is done).
 5. More nodes: the generators above (`FluidSystem`), so fewer objects fall back to `Native`.
