@@ -65,6 +65,14 @@ _EXACT_HALF = {
 }
 
 
+def _readable(cloud) -> bool:
+    try:
+        cloud.count_field[None]
+        return True
+    except (AssertionError, RuntimeError, TypeError):
+        return False
+
+
 def bounds(node: n.Node, level: float = 0.0) -> AABB:
     """AABB containing every point where the SDF is <= ``level``.
 
@@ -100,6 +108,17 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
             pb = cache[key]
             return pb
         return lo - level, hi + level
+    if t is n.PointSet:
+        # -k log sum_i exp(-a_i / k) lies within k ln N below min_i a_i (and
+        # never above it), so {d <= level} is in the points' box grown by
+        # radius + level + k ln N. The points are read live (the last value
+        # seen inside a kernel trace); none means an empty field.
+        ext = node.cloud.extent()
+        if ext is None:
+            return np.zeros(3), np.zeros(3)
+        count = max(int(node.cloud.count_field[None]), 1) if _readable(node.cloud) else node.cloud.capacity
+        g = node.radius + max(level, 0.0) + 0.5 * node.radius * math.log(max(count, 1))
+        return ext[0] - g, ext[1] + g
     if t is n.FractalTree:
         # Segments, the slab and the folds are exact or 1-Lipschitz; a cubic
         # smooth min is at most k / 6 below the min, so {d <= level} sits in
@@ -339,8 +358,8 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
     if region is None:
         region = bounds(node)
     t = type(node)
-    if t in (n.Sphere, n.Box, n.FractalTree):
-        return 1.0
+    if t in (n.Sphere, n.Box, n.FractalTree, n.PointSet):
+        return 1.0  # (a log-sum-exp's gradient is a convex combination of unit vectors)
     if t in _TPMS or t is n.GridLattice:
         if node.coords != 0:
             # theta (and phi) are angles: the gradient grows like 1 / r toward
