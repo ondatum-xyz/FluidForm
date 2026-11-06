@@ -43,6 +43,21 @@ def _get_device():
     return _device
 
 
+def _make_buffer(arr, stride, uav=False):
+    spy = _spy()
+    arr = np.ascontiguousarray(arr)
+    if uav:
+        usage = spy.BufferUsage.unordered_access | spy.BufferUsage.shader_resource
+        return _get_device().create_buffer(element_count=len(arr), struct_size=stride, usage=usage)
+    return _get_device().create_buffer(element_count=max(arr.size * arr.itemsize // stride, 1),
+                                       struct_size=stride, usage=spy.BufferUsage.shader_resource, data=arr)
+
+
+def _spy():
+    import slangpy as spy
+    return spy
+
+
 def available() -> bool:
     """Whether slangpy imports and a device (with its target compiler) comes up
     and runs a trivial kernel."""
@@ -82,13 +97,7 @@ class SlangProgram:
         self.set_params(node)
 
     def _buffer(self, arr, stride, uav=False):
-        spy = self._spy
-        arr = np.ascontiguousarray(arr)
-        usage = spy.BufferUsage.unordered_access if uav else spy.BufferUsage.shader_resource
-        if uav:
-            return self.device.create_buffer(element_count=len(arr), struct_size=stride, usage=usage)
-        return self.device.create_buffer(element_count=max(arr.size * arr.itemsize // stride, 1),
-                                         struct_size=stride, usage=usage, data=arr)
+        return _make_buffer(arr, stride, uav)
 
     def evaluate(self, points) -> np.ndarray:
         """Signed distance at each row of ``points`` (N, 3), unguarded."""
@@ -112,3 +121,83 @@ def compile(node: n.Node) -> SlangProgram:
     else:
         prog.set_params(node)
     return prog
+
+
+# Binding numbers of wgsl_scene's buffers -> the global names in the Slang module.
+_NAMES = {0: "P", 1: "OBJ", 2: "NODES", 3: "UNB", 4: "C", 5: "IN", 7: "MAT"}
+
+
+def _scene_class():
+    from .wgsl_run import WgslScene
+
+    class SlangScene(WgslScene):
+        """``WgslScene`` on Slang: the same layout, BVH, buffers and host
+        methods (``evaluate``, ``trace``, ``render``, ``refresh``), with the
+        kernels translated from the WGSL (``slang_emit.emit_scene``) and run
+        through slangpy. Where WGSL has one shader module per kind and option
+        set, so does this."""
+
+        def __init__(self, trees, ray_aware: bool = True, leaf_lists: bool = True):
+            from . import wgsl_scene
+            self._ws = wgsl_scene
+            self.device = _get_device()
+            self.layout = wgsl_scene.SceneLayout(trees)
+            self.ray_aware = ray_aware
+            self.leaf_lists = leaf_lists
+            self._pipelines: dict[tuple, object] = {}
+            self._upload()
+
+        def _storage(self, arr):
+            return _make_buffer(arr, 4 if arr.dtype.itemsize <= 4 and arr.ndim == 1 else arr.shape[-1] * arr.itemsize)
+
+        def _alloc(self, size: int):
+            return _make_buffer(np.zeros(size // 4, np.int32), 4, uav=True)
+
+        def _read(self, buf) -> np.ndarray:
+            return buf.to_numpy().view(np.float32)
+
+        def _pipeline(self, kind, ray_aware, lists=False, shadows=False, glass=False,
+                      glass_lists=True, relaxed=False):
+            key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed)
+            if key not in self._pipelines:
+                src = slang_emit.emit_scene(self.layout, kind, ray_aware=ray_aware, lists=lists, shadows=shadows,
+                                            glass=glass, glass_lists=glass_lists, relaxed=relaxed)
+                dev = self.device
+                module = dev.load_module_from_source(f"scene_{abs(hash((src, kind)))}", src)
+                program = dev.link_program([module], [module.entry_point(slang_emit.ENTRY[kind])])
+                self._pipelines[key] = dev.create_compute_kernel(program)
+            return self._pipelines[key]
+
+        def _encode(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1, extra=(),
+                    out_size=16, lists=False, out=None, tiles_buf=None, shadows=False, glass=False,
+                    glass_lists=True, relaxed=False):
+            kernel = self._pipeline(kind, ray_aware, lists, shadows, glass, glass_lists, relaxed)
+            cfg = np.array(cfg, np.float32)
+            cfg[slang_emit.EVAL_COUNT] = n_out
+            v = {"P": self.b_params, "OBJ": self.b_obj, "NODES": self.b_nodes, "UNB": self.b_unb,
+                 "C": _make_buffer(cfg, 4)}
+            if inp is not None:
+                v["IN"] = _make_buffer(inp, 16) if isinstance(inp, np.ndarray) else inp
+            for b, a in extra:
+                v[_NAMES[b]] = _make_buffer(a, 16)
+            if out is None:
+                out = _make_buffer(np.zeros((n_out, 4), np.float32), 16, uav=True)
+            if kind == "tiles":
+                v["TILES"] = out
+            else:
+                v["OUT"] = out
+                if kind == "trace":
+                    v["TILES"] = tiles_buf if tiles_buf is not None else _make_buffer(np.zeros(1, np.int32), 4)
+            spy = _spy()
+            for _ in range(repeat):
+                kernel.dispatch(thread_count=spy.uint3(n_out, 1, 1), vars=v)
+            return out
+
+    return SlangScene
+
+
+def __getattr__(name):
+    if name == "SlangScene":
+        globals()["SlangScene"] = _scene_class()
+        return globals()["SlangScene"]
+    raise AttributeError(name)

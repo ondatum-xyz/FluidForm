@@ -80,7 +80,7 @@ def trees():
 
 def test_translation(all_trees):
     print("L1 the translation")
-    leftovers = re.compile(r"\bfn \b|<f32>|<i32>|<u32>|\bselect\(|->|\bvec[234]\b|\bf32\b|\bu32\b|\bi32\b|\bmix\(|\bfract\(")
+    leftovers = re.compile(r"\bfn \b|<f32>|<i32>|<u32>|->|\bvec[234]\b|\bf32\b|\bu32\b|\bi32\b|\bmix\(|\bfract\(")
     bad = []
     for name, (tree, _, _) in all_trees.items():
         try:
@@ -95,8 +95,8 @@ def test_translation(all_trees):
     check("the text depends on structure only",
           slang_emit.emit_sdf(n.Torus(1, 2)) == slang_emit.emit_sdf(n.Torus(3, 4))
           and slang_emit.emit_sdf(n.GridLattice(1, .1, 0)) != slang_emit.emit_sdf(n.GridLattice(1, .1, 1)))
-    check("select becomes a conditional, mix lerp, fract frac",
-          "?" in slang_emit.translate("fn f(x: f32) -> f32 { return select(1.0, -1.0, x < 0.0); }")
+    check("select swaps to (cond, true, false), mix is lerp, fract frac",
+          "select(x < 0.0, -1.0, 1.0)" in slang_emit.translate("fn f(x: f32) -> f32 { return select(1.0, -1.0, x < 0.0); }")
           and "lerp(" in slang_emit.translate("fn f(a: f32) -> f32 { return mix(a, 1.0, 0.5); }")
           and "frac(" in slang_emit.translate("fn f(a: f32) -> f32 { return fract(a); }"))
 

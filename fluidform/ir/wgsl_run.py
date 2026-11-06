@@ -165,6 +165,13 @@ class WgslScene:
         return self.device.create_buffer_with_data(
             data=np.ascontiguousarray(arr), usage=self._wgpu.BufferUsage.STORAGE)
 
+    def _alloc(self, size: int):
+        return self.device.create_buffer(
+            size=size, usage=self._wgpu.BufferUsage.STORAGE | self._wgpu.BufferUsage.COPY_SRC)
+
+    def _read(self, buf) -> np.ndarray:
+        return np.frombuffer(self.device.queue.read_buffer(buf), dtype=np.float32)
+
     def _upload(self) -> None:
         L = self.layout
         self.b_params = self._storage(L.params)
@@ -237,7 +244,7 @@ class WgslScene:
 
     def _run(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1):
         out = self._encode(kind, cfg, n_out, ray_aware, inp, repeat)
-        return np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32).reshape(n_out, 4).copy()
+        return self._read(out).reshape(n_out, 4).copy()
 
     def _camera_cfg(self, cam, target, res, t_max, eps, max_steps):
         cam = np.asarray(cam, np.float64)
@@ -292,7 +299,7 @@ class WgslScene:
         tiles = self._build_tiles(cfg, res, repeat) if lists and self.layout.n_nodes else None
         out = self._encode("trace", cfg, n, ray_aware=ra, repeat=repeat,
                            lists=tiles is not None, tiles_buf=tiles, relaxed=relaxed)
-        r = np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32).reshape(n, 4).copy()
+        r = self._read(out).reshape(n, 4).copy()
         return (r[:, 0].reshape(res), r[:, 1].astype(np.int32).reshape(res),
                 r[:, 2].astype(np.int32).reshape(res))
 
@@ -303,8 +310,7 @@ class WgslScene:
         nx, ny = -(-res[0] // ts), -(-res[1] // ts)
         cfg[25], cfg[26] = nx, ny
         size = 4 * nx * ny * (1 + self._ws.TILE_CAP)
-        buf = self.device.create_buffer(
-            size=size, usage=self._wgpu.BufferUsage.STORAGE | self._wgpu.BufferUsage.COPY_SRC)
+        buf = self._alloc(size)
         self._encode("tiles", cfg, nx * ny, out=buf, repeat=repeat)
         return buf
 
@@ -360,5 +366,5 @@ class WgslScene:
         cfg[28] = min(max(int(max_bounces), 1), self._ws.GLASS_STACK - 1)
         out = self._encode("shade", cfg, n, inp=hit, extra=[(7, np.concatenate([mat, e]))],
                            repeat=repeat, shadows=shadows, glass=glass, glass_lists=glass_lists)
-        img = np.frombuffer(self.device.queue.read_buffer(out), dtype=np.float32).reshape(n, 4)
+        img = self._read(out).reshape(n, 4)
         return img[:, :3].reshape(res[0], res[1], 3).copy()

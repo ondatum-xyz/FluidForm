@@ -140,6 +140,12 @@ SUITES: list[dict] = [
         "timeout": 1200,
     },
     {
+        "name":    "sdf_ir_slang_scene",
+        "file":    "test_sdf_ir_slang_scene.py",
+        "desc":    "SDF IR Slang scene tracer: SlangScene vs WgslScene on the field, primary rays (lists, BVH walk, relaxed), shading, shadows, glass and live edits (skips without slangpy and wgpu)",
+        "timeout": 1200,
+    },
+    {
         "name":    "sdf_ir_render",
         "file":    "test_sdf_ir_render.py",
         "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions, live edits without recompiles",
