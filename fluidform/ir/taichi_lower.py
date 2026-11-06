@@ -1015,6 +1015,34 @@ def _point_set(node, P, o):
 _RULES[n.PointSet] = _point_set
 
 
+def _fluid_set(node, P, o):
+    system = node.particles.system
+    grid, pos = system.grid, system.pos
+    spacing, k, background = node.particles.spacing, n.FLUID_K, n.FLUID_BACKGROUND
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        # The library's loop (FluidSystem.SDF) over the system's own cell lists.
+        d = background
+        base = ti.floor(p * (1.0 / spacing), ti.i32)
+        for i in ti.static(range(-1, 2)):
+            for j in ti.static(range(-1, 2)):
+                for m in ti.static(range(-1, 2)):
+                    coord = base + ti.Vector([i, j, m])
+                    if (coord >= 0).all() and (coord < grid.grid_res).all():
+                        idx = grid.get_cell_idx(coord)
+                        start = grid.cell_offsets[idx]
+                        for q in range(grid.cell_counts[idx]):
+                            dist = (p - pos[grid.particle_ids[start + q]]).norm() - P[b + o]
+                            h = ti.math.clamp(0.5 + 0.5 * (dist - d) / k, 0.0, 1.0)
+                            d = ti.math.mix(dist, d, h) - k * h * (1.0 - h)
+        return d
+    return f, o + 1
+
+
+_RULES[n.FluidSet] = _fluid_set
+
+
 def _slab(node, P, o):
     @ti.func
     def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:

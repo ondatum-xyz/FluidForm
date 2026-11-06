@@ -315,6 +315,30 @@ class PointSet(Node):
 
 
 @dataclass(frozen=True, repr=False)
+class FluidSet(Node):
+    """``fluid_system.FluidSystem.SDF``: the metaball field of a fluid's
+    particles (``grids.Particles``, world frame). It starts from the
+    background distance ``FLUID_BACKGROUND`` and folds in, one particle at a
+    time, ``|p - p_i| - radius`` by the polynomial smooth union of
+    ``GeometryObject.smooth_union`` with ``FLUID_K``, over the particles
+    binned in the (in-range) 3 x 3 x 3 cells round the cell holding ``p``
+    (``floor(p / spacing)``), the cells in x, y, z order and the particles of
+    a cell by index. The fold is order dependent and the field is not a
+    distance bound: a particle beyond the neighbouring cells does not count,
+    so the field is the background there, and the grid's origin is 0 (a
+    particle at negative coordinates sits in cell 0, out of reach of the
+    cells round it). All of that is the library's, kept as it is."""
+    radius: float
+    particles: object
+    STATIC = ("particles",)
+    PARAMS = (("radius", 1),)
+
+
+FLUID_BACKGROUND = 2.0
+FLUID_K = 0.35
+
+
+@dataclass(frozen=True, repr=False)
 class FractalTree(Node):
     """``fractal_manifold.FractalManifold.channel``: a stem, ``levels`` forks
     and a tube bank, folded across each node's mirror plane. Everything is

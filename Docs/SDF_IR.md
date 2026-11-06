@@ -8,8 +8,8 @@ operators build it (see [Phase 2](#phase-2-the-existing-api-builds-ir));
 phase 3 makes the renderer use it (see
 [Phase 3](#phase-3-the-renderer-uses-the-ir)); phase 4 emits WGSL and runs
 it without Taichi (see [Phase 4](#phase-4-a-second-backend-wgsl)). The
-sections after Phase 4 add nodes until every library operator and object but
-`FluidSystem` has one, and a Slang backend.
+sections after Phase 4 add nodes until every library operator and object has
+one (a user `direct_sdf` class stays `Native`), and a Slang backend.
 
 ## Why
 
@@ -79,11 +79,11 @@ Nodes:
   operator on `GeometryObject` is one of these.
 - **Generators and whole objects**: `SectionSolid` (the six `EvolvingSection`
   generators and `SectionStrip`), `FractalTree` (`FractalManifold`),
-  `PointSet` (`PointCloud`, over a live buffer), `Slab` and `GizmoAxes` (the
+  `PointSet` (`PointCloud`, over a live buffer), `FluidSet` (`FluidSystem`, over its live particles), `Slab` and `GizmoAxes` (the
   reference objects; the rest of them are existing nodes under a
   `Transform`).
 - `Native`: an opaque `@ti.func`, for anything the IR doesn't describe: a user
-  `direct_sdf` class, `FluidSystem`. `Native` runs on the Taichi backend only;
+  `direct_sdf` class. `Native` runs on the Taichi backend only;
   the analyses know only its optional bounds.
 
 ## Backends and analyses
@@ -166,8 +166,7 @@ part.to_ir()   # Twist(Intersect(Transform(Box), Transform(Gyroid)))
 - **Base shapes** (`ir/from_objects.py`): a class listed under *Nodes*
   above becomes its IR node, but only when its class's `SDF` *is* the
   stock one and so are the helpers it calls (`to_local`, `_level_set`,
-  ...). Every other class (a user `direct_sdf` class, `PointCloud`,
-  `FluidSystem`, the section and fractal generators) becomes `Native(cls.SDF bound to obj)`, with
+  ...). Every other class (a user `direct_sdf` class) becomes `Native(cls.SDF bound to obj)`, with
   bounds from `aabb_hint` when it has one: the same function the closures
   called.
 - **Closure operators** (every library operator is an IR node now; this is a
@@ -995,9 +994,41 @@ of points, joined by the exponential smooth minimum (`k = radius / 2`).
   crawls toward a cloud in steps of about `c - r`, and the sublevel sets from
   that value up are unbounded (`bounds` says None). 200,000 samples against
   50,000 sparse points: 5 ms hashed, 170 ms unhashed (one run, a loaded
-  machine). A dense cloud (many points per `cutoff`^3) gains much less. `FluidSystem` reads its
-  particles through a hash grid and the renderer treats it specially
-  (`fluid_systems`, the BVH refit), so it stays `Native`.
+  machine). A dense cloud (many points per `cutoff`^3) gains much less.
+
+## Fluids
+
+`FluidSystem` is a `FluidSet` node over a `grids.Particles` holder (its `pos`,
+`num_particles` and cell grid, read when needed: a physics step is an edit, not
+a recompile, and WGSL/Slang `refresh` repack them). The node is the library's
+field, quirks kept, because the point is that every backend agrees with
+`FluidSystem.SDF`:
+
+- It starts at a background distance of 2.0 and folds in
+  `|p - p_i| - radius` with the polynomial smooth union (`k = 0.35`) over the
+  particles binned in the 27 cells round `floor(p / spacing)`, cells in x, y, z
+  order. The fold is order dependent, so the order is part of the definition:
+  within a cell it is the particle index. The library's cell lists come from
+  an atomic scatter, so on a parallel backend that order inside a cell is
+  not fixed; the test runs Taichi on one CPU thread, where it matches.
+- The grid's origin is 0 and a particle's cell is `pos / spacing` truncated
+  toward zero and clamped into the grid, while a query's cells are floored and
+  range-checked. A particle at negative coordinates is therefore in cell 0
+  and unreachable from a query at those coordinates, which gets the
+  background. The renderer's physics box is -20..20 in x and z, so such
+  particles occur; the node reproduces the field as it is.
+- The field is not a distance bound: where a particle is just past the
+  neighbouring cells the field says 2.0. `bounds` is None (the sublevel sets
+  have no certified box; the renderer marks a fluid unbounded as well) and
+  `lipschitz` is unproven. The sound way to draw a point list is `PointSet`.
+- Taichi reads the system's own cell lists, so `grid.build` (what `update`
+  calls) must have run; NumPy, WGSL and Slang bin the positions themselves
+  (`Particles.packed`: counts, cell starts, sorted positions, fixed size).
+  The default 64^3 grid is 262,145 cell starts, about 1 MB in the parameter
+  buffer.
+- `Tests/test_sdf_ir_fluid.py` checks the node against the class SDF, the
+  Taichi lowering and edits, the analyses, and WGSL and Slang (field, refresh,
+  a scene).
 
 ## The reference objects
 
@@ -1074,12 +1105,11 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
 
 ## Not yet covered
 
-- Still `Native`: `FluidSystem` (a hash grid of particles, special-cased by the
-  renderer) and user `direct_sdf` classes.
+- Still `Native`: user `direct_sdf` classes.
 - Scenes keep the contract they had for `grid_objects`: kernels traced
   before `replace_objects`/`add_object` don't see new grid objects or new
   structures; values (live entries) are the part that now updates.
-- Objects with a `Native` part (a user `direct_sdf` class, `FluidSystem`) are
+- Objects with a `Native` part (a user `direct_sdf` class) are
   still baked and unbounded in the BVH: porting more primitives to IR
   nodes makes them live.
 - The guard is per point only for a root twist with no warp below it.
@@ -1093,9 +1123,6 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
 
 ## Next phases
 
-- `FluidSystem`: its particles sit behind a hash grid of cell lists and the
-  renderer special-cases it (`fluid_systems`, the BVH refit); the node would
-  carry those tables the way `Cloud` carries points.
 - Re-measure WGSL against Taichi on an idle machine (issue #222): every
   cross-backend timing above was taken loaded, so only within-backend ratios
   are trustworthy.

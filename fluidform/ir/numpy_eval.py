@@ -649,6 +649,35 @@ def _point_set(node, p):
 _EVAL[n.PointSet] = _point_set
 
 
+def _fluid_set(node, p):
+    fl = node.particles
+    pts = fl.array()
+    k = n.FLUID_K
+    d = np.full(len(p), n.FLUID_BACKGROUND)
+    if len(pts) == 0:
+        return d
+    cell = fl.cells(pts)
+    res = np.asarray(fl.res)
+    base = np.floor(p / fl.spacing).astype(np.int64)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            for dz in (-1, 0, 1):
+                c = base + (dx, dy, dz)
+                ok = ((c >= 0) & (c < res)).all(axis=1)
+                want = np.where(ok, c[:, 0] + res[0] * (c[:, 1] + res[1] * c[:, 2]), -1)
+                for j in range(len(pts)):  # the fold is order dependent: one particle at a time
+                    m = want == cell[j]
+                    if not m.any():
+                        continue
+                    dist = np.linalg.norm(p[m] - pts[j], axis=1) - node.radius
+                    h = np.clip(0.5 + 0.5 * (dist - d[m]) / k, 0.0, 1.0)
+                    d[m] = (dist + (d[m] - dist) * h) - k * h * (1.0 - h)
+    return d
+
+
+_EVAL[n.FluidSet] = _fluid_set
+
+
 def _slab(node, p):
     return np.abs(p[:, 1]) - node.half
 

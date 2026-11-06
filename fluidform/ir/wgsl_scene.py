@@ -173,7 +173,7 @@ class SceneLayout:
         _, data = wgsl_emit.pack_grids(self.trees, self.n_slots)
         self.params[self.n_slots:self.n_slots + len(data)] = data
         for i, t in enumerate(self.trees):
-            if any(isinstance(x, n.PointSet) for x in n.walk(t)):
+            if any(isinstance(x, (n.PointSet, n.FluidSet)) for x in n.walk(t)):
                 self._load(i)
         self.build_bvh()
 
