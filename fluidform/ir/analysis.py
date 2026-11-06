@@ -100,6 +100,14 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
             pb = cache[key]
             return pb
         return lo - level, hi + level
+    if t is n.FractalTree:
+        # Segments, the slab and the folds are exact or 1-Lipschitz; a cubic
+        # smooth min is at most k / 6 below the min, so {d <= level} sits in
+        # the hint box grown by level + k_max / 6.
+        lo, hi = (np.asarray(v, float) for v in node.box)
+        kmax = node.blend * max(max(node.radii), node.tube_r)
+        g = max(level, 0.0) + kmax / 6.0
+        return lo - g, hi + g
     if t is n.SectionSolid:
         # The generator's own hint box; a level grows the axis range by
         # exactly level (the ends are an exact slab) and the radius by
@@ -331,7 +339,7 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
     if region is None:
         region = bounds(node)
     t = type(node)
-    if t in (n.Sphere, n.Box):
+    if t in (n.Sphere, n.Box, n.FractalTree):
         return 1.0
     if t in _TPMS or t is n.GridLattice:
         if node.coords != 0:

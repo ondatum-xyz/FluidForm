@@ -116,6 +116,12 @@ SUITES: list[dict] = [
         "timeout": 900,
     },
     {
+        "name":    "sdf_ir_fractal",
+        "file":    "test_sdf_ir_fractal.py",
+        "desc":    "SDF IR: FractalManifold as a FractalTree node, vs the class SDF on NumPy/Taichi/WGSL, with sampled bounds and the Lipschitz constant",
+        "timeout": 300,
+    },
+    {
         "name":    "sdf_ir_render",
         "file":    "test_sdf_ir_render.py",
         "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions, live edits without recompiles",

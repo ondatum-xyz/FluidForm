@@ -928,12 +928,24 @@ test M13 in the WGSL scene tests).
   (`'float' object is not callable`). The IR path doesn't call it.
 - `SectionStrip` (the filmstrip) is still `Native`.
 
+## The fractal manifold
+
+`FractalManifold` is a `FractalTree` node: a stem, `levels` forks (each a
+capsule, folded across its node's mirror plane with a soft absolute value)
+and a tube bank, blended by cubic smooth mins. Every constant is STATIC, as
+the library bakes them all, so two manifolds of one spec share a structure
+and a compile. The Taichi rule is the library's body over those constants;
+the NumPy and WGSL rules mirror it. Capsules, the slab and the folds are
+1-Lipschitz, and a smooth min's gradient is a convex combination, so
+`lipschitz` is 1 (sampled gradients reach 1.000). The cubic smooth min lies
+at most `k/6` under the min, so a level grows the hint box by
+`level + blend * r_max / 6`. `PlanarFractal` is a building block (not a
+`GeometryObject`), so it has no node of its own.
+
 ## Not yet covered
 
 - Still `Native`: `PointCloud` (a log-sum-exp over a run-time point list),
-  `FluidSystem`, the reference objects, `SectionStrip`, and the loop-heavy
-  generators `FractalManifold` and `PlanarFractal`, which need loop/fold/table
-  nodes or per-backend code.
+  `FluidSystem`, the reference objects, and `SectionStrip`.
 - Scenes keep the contract they had for `grid_objects`: kernels traced
   before `replace_objects`/`add_object` don't see new grid objects or new
   structures; values (live entries) are the part that now updates.
@@ -953,5 +965,4 @@ test M13 in the WGSL scene tests).
 
 4. Finish the WGSL backend (shadows, glass, leaf lists, relaxed tracing and
    the closed-form primitives and lattices are done): a Slang emitter.
-5. More nodes: the generators above (`SectionStrip`, `FractalManifold`,
-   `PlanarFractal`, `PointCloud`), so fewer objects fall back to `Native`.
+5. More nodes: the generators above (`SectionStrip`, `PointCloud`), so fewer objects fall back to `Native`.
