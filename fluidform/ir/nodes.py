@@ -296,10 +296,21 @@ class PointSet(Node):
     """``point_cloud.PointCloud.SDF``: spheres of ``radius`` at a changing list
     of points (``grids.Cloud``, world frame), joined by an exponential smooth
     minimum with ``k = radius / 2``: ``-k log sum exp(-(|p - p_i| - radius) / k)``.
-    No point: no surface (the field is +inf)."""
+    No point: no surface (the field is +inf).
+
+    ``cells`` > 0 asks the WGSL backend for a spatial hash: the points binned
+    into ``cells``^3 cells of at least ``cutoff`` on a side, and each sample
+    sums only the 27 cells round it. That drops terms from points over
+    ``cutoff`` away (a relative error of ``N exp(-(cutoff - radius) / k)`` in
+    the sum, so ``cutoff = radius + k ln(N / eps)`` bounds the field by
+    ``k eps`` near the surface); where no point is that close the field is the
+    lower bound ``cutoff - radius - k ln N``, floored at ``k``. NumPy and
+    Taichi always sum every point."""
     radius: float
     cloud: object
-    STATIC = ("cloud",)
+    cells: int = 0
+    cutoff: float = 0.0
+    STATIC = ("cloud", "cells", "cutoff")
     PARAMS = (("radius", 1),)
 
 

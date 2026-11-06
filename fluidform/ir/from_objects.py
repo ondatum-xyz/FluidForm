@@ -29,6 +29,10 @@ def _stock_transform(cls):
             and cls.quat_inv is G.quat_inv)
 
 
+#: PointClouds with at least this many slots get a spatial hash in WGSL.
+_HASH_FROM = 4096
+
+
 def _quat_y_to(d):
     """Unit quaternion (x, y, z, w) rotating +Y onto the direction ``d``."""
     d = np.asarray(d, dtype=float)
@@ -247,7 +251,13 @@ def _known(obj):
         cloud = getattr(obj, "_ir_cloud", None)
         if cloud is None:
             cloud = obj._ir_cloud = Cloud(obj.points, obj.current_count, obj.max_points)
-        return n.PointSet(float(obj.radius), cloud)
+        r = float(obj.radius)
+        if obj.max_points < _HASH_FROM:
+            return n.PointSet(r, cloud)
+        # The WGSL backend bins big clouds: cutoff = r + k ln(N / eps), eps = 1e-3,
+        # which bounds the field's error near the surface by k eps (nodes.PointSet).
+        cutoff = r + 0.5 * r * float(np.log(obj.max_points / 1e-3))
+        return n.PointSet(r, cloud, 32, cutoff)
     if cls.SDF is SectionStrip.SDF:
         from .sections import spec_for
         spec = spec_for(obj)

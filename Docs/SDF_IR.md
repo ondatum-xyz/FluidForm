@@ -967,8 +967,21 @@ of points, joined by the exponential smooth minimum (`k = radius / 2`).
   `finite_bounds` refuses). Inside a kernel trace, where a field can't be
   read, the last extent seen is used.
 - **Lipschitz 1**: the gradient is a convex combination of unit vectors.
-- **Cost.** One loop over all points per sample, in every backend (as in the
-  library). A spatial hash would be a separate step. `FluidSystem` reads its
+- **Cost, and the spatial hash.** NumPy and Taichi loop over every point per
+  sample, as the library does. The WGSL backend bins clouds of 4096 or more
+  slots (`PointSet.cells`/`cutoff`, set by the routing): `32^3` cells of at
+  least `cutoff` on a side, in a fixed-size block (`[count, lo, cell size,
+  cell starts, sorted points]`, rebuilt on `refresh`), and each sample sums
+  the 27 cells round it. That drops the terms from points over `cutoff` away,
+  which makes the field larger by at most `k ln(1 + N exp(-(cutoff - d_min) /
+  k))` (`d_min` the nearest point's distance), and the routing's `cutoff = r + k
+  ln(N / 1e-3)` makes that `k 1e-3` for a point within `r` of one. Where no
+  point is in the 27 cells the field is the constant `max(c - r - k ln n, k)`
+  (a lower bound on the exact field, which can only be larger there), so a ray
+  crawls toward a cloud in steps of about `c - r`, and the sublevel sets from
+  that value up are unbounded (`bounds` says None). 200,000 samples against
+  50,000 sparse points: 5 ms hashed, 170 ms unhashed (one run, a loaded
+  machine). A dense cloud (many points per `cutoff`^3) gains much less. `FluidSystem` reads its
   particles through a hash grid and the renderer treats it specially
   (`fluid_systems`, the BVH refit), so it stays `Native`.
 

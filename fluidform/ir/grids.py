@@ -92,6 +92,36 @@ class Cloud:
         out[1:1 + 3 * len(pts)] = pts.ravel()
         return out
 
+    def hash_size(self, cells: int) -> int:
+        return 5 + cells ** 3 + 1 + 3 * self.capacity
+
+    def packed_hash(self, cells: int, cutoff: float) -> np.ndarray:
+        """The points binned into a ``cells`` x ``cells`` x ``cells`` grid, in a
+        fixed-size float32 layout: ``[count, lo(3), cell size, cell starts
+        (cells^3 + 1), x0, y0, z0, ...]`` with the points sorted by cell. The
+        cell size is at least ``cutoff`` and at least what makes the grid
+        span the points' box, so every point has a cell."""
+        if self.capacity >= 1 << 24:
+            raise ValueError("a hashed cloud holds fewer than 2^24 points")
+        pts = self.array()
+        out = np.zeros(self.hash_size(cells), np.float32)
+        out[0] = len(pts)
+        out[4] = max(float(cutoff), 1e-6)
+        if len(pts) == 0:
+            return out
+        lo = pts.min(axis=0)
+        size = max(float(cutoff), float((pts.max(axis=0) - lo).max()) / max(cells - 1, 1), 1e-6)
+        idx = np.clip(np.floor((pts - lo) / size).astype(np.int64), 0, cells - 1)
+        cell = idx[:, 0] + cells * (idx[:, 1] + cells * idx[:, 2])
+        order = np.argsort(cell, kind="stable")
+        starts = np.concatenate([[0], np.cumsum(np.bincount(cell, minlength=cells ** 3))])
+        out[1:4] = lo
+        out[4] = size
+        out[5:5 + cells ** 3 + 1] = starts
+        at = 5 + cells ** 3 + 1
+        out[at:at + 3 * len(pts)] = pts[order].ravel()
+        return out
+
     def extent(self):
         """(lo, hi) of the live points, None when empty. Reading a field only
         works in Python scope; inside a kernel trace the last value read is
