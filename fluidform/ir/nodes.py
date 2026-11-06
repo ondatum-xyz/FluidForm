@@ -273,6 +273,25 @@ class SectionSolid(Node):
 
 
 @dataclass(frozen=True, repr=False)
+class Slab(Node):
+    """The infinite sheet ``|y| - half`` (``references.RefPlane``'s plane, in
+    its own frame: place it with a ``Transform``). Unbounded."""
+    half: float
+    PARAMS = (("half", 1),)
+
+
+@dataclass(frozen=True, repr=False)
+class GizmoAxes(Node):
+    """``references.Gizmo``: an origin sphere (radius 2 t), three axis lines of
+    radius ``thickness`` t and length ``size`` and an arrow head on each (10 t
+    tall, 2.5 t wide at the base). The head's distance is to its surface only
+    (never negative) and jumps at its base plane, as in the library."""
+    size: float
+    thickness: float
+    PARAMS = (("size", 1), ("thickness", 1))
+
+
+@dataclass(frozen=True, repr=False)
 class PointSet(Node):
     """``point_cloud.PointCloud.SDF``: spheres of ``radius`` at a changing list
     of points (``grids.Cloud``, world frame), joined by an exponential smooth

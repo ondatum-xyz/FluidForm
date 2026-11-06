@@ -377,6 +377,19 @@ fn ir_noise(p: vec3<f32>) -> f32 {
         f.z);
 }
 
+// Gizmo arrow head: distance in (radial, axial) to its side and base disc
+fn ir_gizmo_arrow(radial: f32, axial: f32, h: f32, r: f32) -> f32 {
+    let q = vec2<f32>(radial, axial);
+    let k = vec2<f32>(-r, h);
+    let w = vec2<f32>(q.x - r, q.y);
+    let t = clamp(dot(w, k) / dot(k, k), 0.0, 1.0);
+    var d = length(q - (vec2<f32>(r, 0.0) + k * t));
+    if (q.y < 0.0) {
+        if (q.x < r) { d = -q.y; } else { d = length(vec2<f32>(q.x - r, q.y)); }
+    }
+    return d;
+}
+
 // capsule from the origin to b
 fn ir_segment(p: vec3<f32>, b: vec3<f32>, r: f32) -> f32 {
     let h = clamp(dot(p, b) / dot(b, b), 0.0, 1.0);
@@ -554,6 +567,20 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"    let val = {_LEVEL_SET[t]}(pm * freq);\n"
                    f"    return {node.NORM!r} * ({d}) / (freq * ({safety}));\n"
                    f"}}\n")
+        return name, o + 2
+    if t is n.Slab:
+        out.append(f"{sig} {{ return abs(p.y) - {_p(o)}; }}\n")
+        return name, o + 1
+    if t is n.GizmoAxes:
+        body = ["    let size = " + _p(o) + ";", "    let t = " + _p(o + 1) + ";",
+                "    let h = t * 10.0;", "    let r = t * 2.5;", "    var d = length(p) - t * 2.0;"]
+        for a, c in enumerate("xyz"):
+            u, v = "xyz"[(a + 1) % 3], "xyz"[(a + 2) % 3]
+            body.append(f"    {{ var c = vec3<f32>(0.0); c.{c} = clamp(p.{c}, 0.0, size);")
+            body.append(f"      let line = length(p - c) - t;")
+            body.append(f"      d = min(d, min(line, ir_gizmo_arrow(length(vec2<f32>(p.{u}, p.{v})), p.{c} - size, h, r))); }}")
+        body.append("    return d;")
+        out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
         return name, o + 2
     if t is n.PointSet:
         if node.cloud not in _grid_offsets:

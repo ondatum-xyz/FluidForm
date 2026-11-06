@@ -1013,4 +1013,48 @@ def _point_set(node, P, o):
 
 
 _RULES[n.PointSet] = _point_set
+
+
+def _slab(node, P, o):
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        return ti.abs(p.y) - P[b + o]
+    return f, o + 1
+
+
+_RULES[n.Slab] = _slab
+
+
+@ti.func
+def _gizmo_arrow(p, radial: ti.f32, axial: ti.f32, base: ti.f32, h: ti.f32, r: ti.f32) -> ti.f32:
+    q = ti.Vector([radial, axial - base])
+    k = ti.Vector([-r, h])
+    w = ti.Vector([q.x - r, q.y])
+    t = ti.math.clamp(w.dot(k) / k.norm_sqr(), 0.0, 1.0)
+    d = (q - (ti.Vector([r, 0.0]) + k * t)).norm()
+    if q.y < 0.0:
+        if q.x < r:
+            d = -q.y
+        else:
+            d = ti.Vector([q.x - r, q.y]).norm()
+    return d
+
+
+def _gizmo(node, P, o):
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        size, t = P[b + o], P[b + o + 1]
+        h, r = t * 10.0, t * 2.5
+        d = p.norm() - t * 2.0
+        for a in ti.static(range(3)):
+            c = ti.Vector([0.0, 0.0, 0.0])
+            c[a] = ti.math.clamp(p[a], 0.0, size)
+            line = (p - c).norm() - t
+            radial = ti.Vector([p[(a + 1) % 3], p[(a + 2) % 3]]).norm()
+            d = ti.min(d, ti.min(line, _gizmo_arrow(p, radial, p[a], size, h, r)))
+        return d
+    return f, o + 2
+
+
+_RULES[n.GizmoAxes] = _gizmo
 _RULES.update({t: _primitive for t in _PRIMITIVES})

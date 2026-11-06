@@ -128,6 +128,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "sdf_ir_references",
+        "file":    "test_sdf_ir_references.py",
+        "desc":    "SDF IR: RefPlane, RefLine, Gizmo and RefImage as IR trees (Slab, RoundCone, Box, GizmoAxes under a Transform), vs the class SDF on NumPy/Taichi/WGSL, with sampled bounds and Lipschitz checks",
+        "timeout": 300,
+    },
+    {
         "name":    "sdf_ir_render",
         "file":    "test_sdf_ir_render.py",
         "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions, live edits without recompiles",
