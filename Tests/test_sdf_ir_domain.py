@@ -150,7 +150,7 @@ def test_backends():
         ok1, f1, e1 = frac_close(live, want, tol, frac)
         ok2, f2, e2 = frac_close(baked, want, tol, frac)
         check(name, ok1 and ok2, f"live {f1:.4f}, specialised {f2:.4f}")
-    a = make_prog = n.Bend(n.Box((1.0, 0.2, 0.2)), 0.5)
+    a = n.Bend(n.Box((1.0, 0.2, 0.2)), 0.5)
     prog = taichi_lower.compile(a)
     prog.evaluate(PTS)
     before = prog.compile_count

@@ -7,7 +7,9 @@ against the code it would replace; phase 2 makes `GeometryObject`'s
 operators build it (see [Phase 2](#phase-2-the-existing-api-builds-ir));
 phase 3 makes the renderer use it (see
 [Phase 3](#phase-3-the-renderer-uses-the-ir)); phase 4 emits WGSL and runs
-it without Taichi (see [Phase 4](#phase-4-a-second-backend-wgsl)).
+it without Taichi (see [Phase 4](#phase-4-a-second-backend-wgsl)). The
+sections after Phase 4 add nodes until every library operator and object but
+`FluidSystem` has one, and a Slang backend.
 
 ## Why
 
@@ -69,12 +71,20 @@ Nodes:
   gyroids); and `GridSDF`, a baked distance grid, for the grid-backed
   primitives `Polyhedron`, `Spline`, `Sweep`, `LineSegments`,
   `RevolutionSolid` and `MeshObject`.
-- **Domain operations**: `Transform`, `Twist`, `Shear`. **Distance
-  operations**: `Shell` (`|d| - half`). **Combiners**: `Union`, `Subtract`,
-  `Intersect` (hard for `k <= 0`, polynomial smooth blend for `k > 0`).
-- `Native`: an opaque `@ti.func`, for anything the IR doesn't describe yet.
-  `Native` runs on the Taichi backend only; the analyses know only its
-  optional bounds.
+- **Domain operations**: `Transform`, `Twist`, `Shear`, `Bend`, `Tile` and the
+  three patterns (`PatternLinear`, `PatternGrid`, `PatternCircular`).
+  **Distance operations**: `Shell` (`|d| - half`) and `Roughen` (fractal noise
+  added to the distance). **Combiners**: `Union`, `Subtract`, `Intersect`
+  (hard for `k <= 0`, polynomial smooth blend for `k > 0`). Every library
+  operator on `GeometryObject` is one of these.
+- **Generators and whole objects**: `SectionSolid` (the six `EvolvingSection`
+  generators and `SectionStrip`), `FractalTree` (`FractalManifold`),
+  `PointSet` (`PointCloud`, over a live buffer), `Slab` and `GizmoAxes` (the
+  reference objects; the rest of them are existing nodes under a
+  `Transform`).
+- `Native`: an opaque `@ti.func`, for anything the IR doesn't describe: a user
+  `direct_sdf` class, `FluidSystem`. `Native` runs on the Taichi backend only;
+  the analyses know only its optional bounds.
 
 ## Backends and analyses
 
@@ -83,6 +93,8 @@ Nodes:
 | `numpy_eval.py` | float64 reference evaluator, no Taichi. Formulas mirror the existing ones exactly, so it doubles as a spec. |
 | `taichi_lower.py` | `compile(tree)` → a cached `Program` (a `@ti.func` + batch kernel). Values come from a parameter field; `specialize=True` bakes them in as constants instead. |
 | `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, same rules and slot layout as `taichi_lower`; no Taichi or wgpu import. |
+| `sections.py`, `grids.py` | The data some nodes carry: a section generator's tables (`SectionSpec`), baked grids (`Grid`) and changing point lists (`Cloud`), each compared by identity and packed after the parameter slots. |
+| `slang_emit.py`, `slang_run.py` | Slang from the WGSL text (one set of rules), and an evaluate-only runner on slangpy (Metal). See [A Slang backend](#a-slang-backend). |
 | `wgsl_run.py` | Optional (`pip install fluidform[wgpu]`, or `pip install wgpu`): `WgslProgram.evaluate(points)` for one tree, and `WgslScene` (many trees: `evaluate`, `trace`, `render` with shadows and glass). |
 | `analysis.py` | `bounds(tree, level=0)`: a conservative AABB of `{SDF <= level}`, or `None` if unbounded. `lipschitz(tree)`: an upper bound on \|∇SDF\| within those bounds. |
 
@@ -697,7 +709,9 @@ scene already served by the lists.
 
 **What this leaves out:** the SDF cache and grid objects,
 fluids and meshes (anything with a `Native` part is rejected), soft shadows, diffuse and metal bounces
-(only shadow and glass rays are secondary rays), `show_refs` and slicing, and a Slang emitter.
+(only shadow and glass rays are secondary rays), and `show_refs` and slicing. (Meshes
+and baked grids, the sections, point clouds and the reference objects came
+later and are covered below; `Native` parts are still rejected.)
 `WgslProgram` is now evaluate-only (unguarded distances); its former
 one-tree tracer was a duplicate shader and is gone: a single tree traces as
 `WgslScene([tree])`.
@@ -1051,7 +1065,7 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
 - Scenes keep the contract they had for `grid_objects`: kernels traced
   before `replace_objects`/`add_object` don't see new grid objects or new
   structures; values (live entries) are the part that now updates.
-- Objects with a `Native` part (a user `direct_sdf` class, a fractal, ...) are
+- Objects with a `Native` part (a user `direct_sdf` class, `FluidSystem`) are
   still baked and unbounded in the BVH: porting more primitives to IR
   nodes makes them live.
 - The guard is per point only for a root twist with no warp below it.
@@ -1065,7 +1079,12 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
 
 ## Next phases
 
-4. Finish the WGSL backend (shadows, glass, leaf lists, relaxed tracing and
-   the closed-form primitives and lattices are done): the Slang scene tracer
-   (evaluation is done).
-5. More nodes: the generators above (`FluidSystem`), so fewer objects fall back to `Native`.
+- The Slang scene tracer (BVH, shading, shadows, glass): the evaluation side
+  is done and shares the WGSL layout; the tracer's WGSL needs bindings,
+  workgroup arrays and atomics translated.
+- `FluidSystem`: its particles sit behind a hash grid of cell lists and the
+  renderer special-cases it (`fluid_systems`, the BVH refit); the node would
+  carry those tables the way `Cloud` carries points.
+- Re-measure WGSL against Taichi on an idle machine (issue #222): every
+  cross-backend timing above was taken loaded, so only within-backend ratios
+  are trustworthy.

@@ -122,7 +122,7 @@ def eval_numpy(spec: SectionSpec, q):
 def _eval_numpy(spec, q):
     if spec.is_strip:
         return _eval_strip(spec, q)
-    sol, gen = spec.solid, spec.gen
+    sol = spec.solid
     s = np.clip(q[:, 1] / sol.length, 0.0, 1.0)
     d = np.full(len(q), -1e9)
     if sol.has_lo or sol.has_hi:
@@ -573,7 +573,7 @@ class _Disc(_Gen):
 
     def np_eval(self, p, s):
         g = self.section
-        K, N = g.levels, 2 ** g.levels
+        K = g.levels
         s = np.asarray(s, dtype=np.float64)
         ws = np.empty((len(s), K))
         dws = np.empty((len(s), K))
@@ -713,7 +713,7 @@ class _Maze(_Gen):
         sec = self.section
         n = sec.n
         W = 2 * n + 1
-        sym = f"min(s, 1.0 - s)" if sec.symmetric else "s"
+        sym = "min(s, 1.0 - s)" if sec.symmetric else "s"
         return f"""fn {g}_env(s: f32) -> vec2<f32> {{ return vec2<f32>({_f(sec.radius)}, 0.0); }}
 fn {g}_eval(p: vec2<f32>, s: f32) -> vec3<f32> {{
     let g = {sym};
