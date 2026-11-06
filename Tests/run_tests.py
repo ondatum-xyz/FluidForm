@@ -104,6 +104,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "sdf_ir_domain",
+        "file":    "test_sdf_ir_domain.py",
+        "desc":    "SDF IR: bend, tile and the pattern operators as IR nodes, vs the closure path on NumPy/Taichi/WGSL, with sampled bounds and Lipschitz checks",
+        "timeout": 300,
+    },
+    {
         "name":    "sdf_ir_render",
         "file":    "test_sdf_ir_render.py",
         "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions, live edits without recompiles",

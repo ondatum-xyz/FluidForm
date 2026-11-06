@@ -7,6 +7,8 @@ this, so the formulas here mirror the existing Taichi ones exactly
 """
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from . import nodes as n
@@ -425,6 +427,103 @@ def _shear(node, p):
     return evaluate(node.child, (p - c) @ np.asarray(node.matrix()).T + c)
 
 
+def _rnd(x):
+    """C round(): halves away from zero (the GPU backends' rounding)."""
+    return np.sign(x) * np.floor(np.abs(x) + 0.5)
+
+
+def bend_points(q, k):
+    """GeometryObject.bend and bend_lipschitz for a batch of points relative
+    to the pivot: (straight-space points, distance rescale)."""
+    q = np.asarray(q, dtype=float)
+    if abs(k) <= 1e-6:
+        return q, np.ones(len(q))
+    s = 1.0 if k > 0 else -1.0
+    vy = q[:, 1] - 1.0 / k
+    r = np.sqrt(q[:, 0] ** 2 + vy ** 2)
+    out = np.stack([np.arctan2(q[:, 0], -s * vy) / abs(k), 1.0 / k - s * r, q[:, 2]], axis=1)
+    return out, np.clip(r * abs(k), 0.25, 1.0)
+
+
+def _hash13(i):
+    """GeometryObject.hash13 (Hoskins' sine-free hash) for a batch of lattice points."""
+    p3 = i * 0.1031
+    p3 = p3 - np.floor(p3)
+    p3 = p3 + (p3 * (p3[:, [1, 2, 0]] + 33.33)).sum(axis=1, keepdims=True)
+    t = (p3[:, 0] + p3[:, 1]) * p3[:, 2]
+    return t - np.floor(t)
+
+
+def noise_points(p):
+    """GeometryObject.noise: smoothstep-blended value noise in [0, 1]."""
+    i = np.floor(p)
+    f = p - i
+    f = f * f * (3.0 - 2.0 * f)
+    c = {(a, b, d): _hash13(i + np.array([a, b, d], dtype=float)) for a in (0, 1) for b in (0, 1) for d in (0, 1)}
+
+    def mix(x, y, t):
+        return x * (1.0 - t) + y * t
+
+    x00 = mix(c[0, 0, 0], c[1, 0, 0], f[:, 0])
+    x10 = mix(c[0, 1, 0], c[1, 1, 0], f[:, 0])
+    x01 = mix(c[0, 0, 1], c[1, 0, 1], f[:, 0])
+    x11 = mix(c[0, 1, 1], c[1, 1, 1], f[:, 0])
+    return mix(mix(x00, x10, f[:, 1]), mix(x01, x11, f[:, 1]), f[:, 2])
+
+
+def _roughen(node, p):
+    d = evaluate(node.child, p)
+    val, amp, freq = np.zeros(len(p)), 1.0, 1.0
+    for _ in range(max(int(round(node.octaves)), 0)):
+        val = val + amp * noise_points(p * node.scale * freq)
+        freq *= 2.0
+        amp *= 0.5
+    return d + val * node.magnitude
+
+
+def _bend(node, p):
+    c = np.asarray(node.pivot)
+    q, f = bend_points(p - c, node.k)
+    return evaluate(node.child, q + c) * f
+
+
+def _tile(node, p):
+    q = np.array(p, dtype=float)
+    for i in range(3):
+        per, half = node.period[i], node.half[i]
+        if per > 0.0:
+            if half >= 0.0:
+                r = p[:, i] / per
+                r = r - np.clip(_rnd(r), -half, half)
+            else:
+                r = p[:, i] / per + 0.5
+                r = (r - np.floor(r)) - 0.5
+            q[:, i] = r * per
+    return evaluate(node.child, q)
+
+
+def _pattern_linear(node, p):
+    d = np.asarray(node.direction)
+    d = d / np.linalg.norm(d)
+    c = node.count
+    idx = np.clip(_rnd((p @ d) / node.spacing), np.floor(-(c - 1.0) / 2.0), np.floor((c - 1.0) / 2.0))
+    return evaluate(node.child, p - d * (idx * node.spacing)[:, None])
+
+
+def _pattern_grid(node, p):
+    sp, lim = np.asarray(node.spacing), (np.asarray(node.count) - 1.0) / 2.0
+    idx = np.clip(_rnd(p / sp), -lim, lim)
+    return evaluate(node.child, p - sp * idx)
+
+
+def _pattern_circular(node, p):
+    r = np.hypot(p[:, 0], p[:, 2])
+    sector = 2.0 * math.pi / node.count
+    a = np.arctan2(p[:, 2], p[:, 0])
+    a = a - np.floor(a / sector + 0.5) * sector
+    return evaluate(node.child, np.stack([r * np.cos(a), p[:, 1], r * np.sin(a)], axis=1))
+
+
 def _shell(node, p):
     return np.abs(evaluate(node.child, p)) - node.half
 
@@ -465,6 +564,8 @@ def _intersect(node, p):
 _EVAL = {
     n.Sphere: _sphere, n.Box: _box, n.GridLattice: _grid_lattice,
     n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
+    n.Bend: _bend, n.Roughen: _roughen, n.Tile: _tile, n.PatternLinear: _pattern_linear,
+    n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
     n.Shell: _shell, n.Native: _native,
     n.Union: _union, n.Subtract: _subtract, n.Intersect: _intersect,
     n.Torus: _torus, n.Cylinder: _cylinder, n.Pipe: _pipe,

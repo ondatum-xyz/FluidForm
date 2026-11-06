@@ -359,6 +359,29 @@ fn ir_sd_vesica(p: vec3<f32>, r: f32, d: f32) -> f32 {
 PRELUDE = """\
 const IR_PI: f32 = 3.14159265358979;
 
+fn ir_hash13(p: vec3<f32>) -> f32 {
+    var p3 = fract(p * 0.1031);
+    p3 = p3 + dot(p3, p3.yzx + vec3<f32>(33.33));
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+fn ir_noise(p: vec3<f32>) -> f32 {
+    let i = floor(p);
+    var f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(mix(ir_hash13(i), ir_hash13(i + vec3<f32>(1.0, 0.0, 0.0)), f.x),
+            mix(ir_hash13(i + vec3<f32>(0.0, 1.0, 0.0)), ir_hash13(i + vec3<f32>(1.0, 1.0, 0.0)), f.x), f.y),
+        mix(mix(ir_hash13(i + vec3<f32>(0.0, 0.0, 1.0)), ir_hash13(i + vec3<f32>(1.0, 0.0, 1.0)), f.x),
+            mix(ir_hash13(i + vec3<f32>(0.0, 1.0, 1.0)), ir_hash13(i + vec3<f32>(1.0, 1.0, 1.0)), f.x), f.y),
+        f.z);
+}
+
+// C round(): halves away from zero (WGSL's round() goes to even)
+fn ir_round(x: f32) -> f32 {
+    return select(1.0, -1.0, x < 0.0) * floor(abs(x) + 0.5);
+}
+
 fn ir_rotate(v: vec3<f32>, q: vec4<f32>) -> vec3<f32> {
     let uv = cross(q.xyz, v);
     let uuv = cross(q.xyz, uv);
@@ -595,6 +618,87 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"                      r.y + r.x * {_p(o + 2)} + r.z * {_p(o + 3)},\n"
                    f"                      r.z + r.x * {_p(o + 4)} + r.y * {_p(o + 5)});\n"
                    f"    return {child}(q + c, b);\n"
+                   f"}}\n")
+        return name, end
+    if t is n.Bend:
+        child, end = _emit(node.child, o + 4, counter, out, prefix)
+        out.append(f"{sig} {{\n"
+                   f"    let c = {_vec3(o + 1)};\n"
+                   f"    let q = p - c;\n"
+                   f"    let k = {_p(o)};\n"
+                   f"    var qq = q;\n"
+                   f"    var fac = 1.0;\n"
+                   f"    if (abs(k) > 1e-6) {{\n"
+                   f"        let s = select(-1.0, 1.0, k > 0.0);\n"
+                   f"        let vy = q.y - 1.0 / k;\n"
+                   f"        let r = sqrt(q.x * q.x + vy * vy);\n"
+                   f"        qq = vec3<f32>(atan2(q.x, -s * vy) / abs(k), 1.0 / k - s * r, q.z);\n"
+                   f"        fac = clamp(r * abs(k), 0.25, 1.0);\n"
+                   f"    }}\n"
+                   f"    return {child}(qq + c, b) * fac;\n"
+                   f"}}\n")
+        return name, end
+    if t is n.Roughen:
+        child, end = _emit(node.child, o + 3, counter, out, prefix)
+        out.append(f"{sig} {{\n"
+                   f"    let d = {child}(p, b);\n"
+                   f"    var val = 0.0;\n"
+                   f"    var amp = 1.0;\n"
+                   f"    var freq = 1.0;\n"
+                   f"    let n_oct = i32(ir_round({_p(o + 2)}));\n"
+                   f"    for (var i = 0; i < n_oct; i = i + 1) {{\n"
+                   f"        val = val + amp * ir_noise(p * ({_p(o)} * freq));\n"
+                   f"        freq = freq * 2.0;\n"
+                   f"        amp = amp * 0.5;\n"
+                   f"    }}\n"
+                   f"    return d + val * {_p(o + 1)};\n"
+                   f"}}\n")
+        return name, end
+    if t is n.Tile:
+        child, end = _emit(node.child, o + 6, counter, out, prefix)
+        body = ["    var q = p;"]
+        for i, ax in enumerate("xyz"):
+            per, half = _p(o + i), _p(o + 3 + i)
+            body.append(f"    if ({per} > 0.0) {{\n"
+                        f"        var r = 0.0;\n"
+                        f"        if ({half} >= 0.0) {{\n"
+                        f"            let t = p.{ax} / {per};\n"
+                        f"            r = t - clamp(ir_round(t), -{half}, {half});\n"
+                        f"        }} else {{\n"
+                        f"            let t = p.{ax} / {per} + 0.5;\n"
+                        f"            r = (t - floor(t)) - 0.5;\n"
+                        f"        }}\n"
+                        f"        q.{ax} = r * {per};\n"
+                        f"    }}")
+        out.append(f"{sig} {{\n" + "\n".join(body) + f"\n    return {child}(q, b);\n}}\n")
+        return name, end
+    if t is n.PatternLinear:
+        child, end = _emit(node.child, o + 5, counter, out, prefix)
+        out.append(f"{sig} {{\n"
+                   f"    let d = normalize({_vec3(o)});\n"
+                   f"    let sp = {_p(o + 3)};\n"
+                   f"    let c = {_p(o + 4)};\n"
+                   f"    let idx = clamp(ir_round(dot(p, d) / sp), floor(-(c - 1.0) / 2.0), floor((c - 1.0) / 2.0));\n"
+                   f"    return {child}(p - d * (idx * sp), b);\n"
+                   f"}}\n")
+        return name, end
+    if t is n.PatternGrid:
+        child, end = _emit(node.child, o + 6, counter, out, prefix)
+        out.append(f"{sig} {{\n"
+                   f"    let sp = {_vec3(o)};\n"
+                   f"    let lim = ({_vec3(o + 3)} - vec3<f32>(1.0)) / 2.0;\n"
+                   f"    let idx = clamp(vec3<f32>(ir_round(p.x / sp.x), ir_round(p.y / sp.y), ir_round(p.z / sp.z)), -lim, lim);\n"
+                   f"    return {child}(p - sp * idx, b);\n"
+                   f"}}\n")
+        return name, end
+    if t is n.PatternCircular:
+        child, end = _emit(node.child, o + 1, counter, out, prefix)
+        out.append(f"{sig} {{\n"
+                   f"    let r = sqrt(p.x * p.x + p.z * p.z);\n"
+                   f"    let sector = 6.283185307179586 / {_p(o)};\n"
+                   f"    var a = atan2(p.z, p.x);\n"
+                   f"    a = a - floor(a / sector + 0.5) * sector;\n"
+                   f"    return {child}(vec3<f32>(r * cos(a), p.y, r * sin(a)), b);\n"
                    f"}}\n")
         return name, end
     if t is n.Shell:

@@ -10,7 +10,7 @@ same points.
   R1  IR-routed == closure-built SDF, for every operator the IR describes
       (union / subtraction / intersection, apply_twist, apply_shear,
       as_surface, thicken), on IR primitives and on Native ones (classes
-      the IR doesn't describe), mixed with closure-only operators
+      the IR doesn't describe), mixed with closure operators
   R2  to_ir() describes the IR-only cases fully (no Native) and the NumPy
       reference agrees with the Taichi .SDF
   R3  composition semantics match the closures: an operand is captured at
@@ -99,6 +99,18 @@ def evaluate(obj):
     return out
 
 
+def wobble(obj):
+    """A closure operator of the old kind (every library operator is an IR node
+    now): wraps ``obj.SDF`` in a user @ti.func, which the IR sees as Native."""
+    base = obj.SDF
+
+    @ti.func
+    def wrapped(p: ti.math.vec3) -> ti.f32:
+        return base(p) + 0.05 * ti.sin(3.0 * p.x)
+    obj.SDF = wrapped
+    return obj
+
+
 def built(make, routing):
     ir.set_routing(routing)
     try:
@@ -137,17 +149,24 @@ CASES = [
     ("CircularGyroid.intersection(box)",
      lambda: ff.CircularGyroid(period=1.6, thickness=0.2, center=V(0, 0, 0), ref_radius=2.0)
      .intersection(box(), k=0.1), True),
-    # Closure-only operators before / after / inside IR ones.
-    ("tile then twist", lambda: sphere(r=0.4).tile(1.5, 1.5, 1.5).apply_twist(0.3), False),
+    # A hand-written closure operator before / after / inside IR ones.
+    ("closure then twist", lambda: wobble(sphere(r=0.4)).apply_twist(0.3), False),
     # Two IR ops after a closure op: the second must keep the first (the
     # snapshot taken while recording used to see only the closure).
-    ("tile, twist, union", lambda: sphere(r=0.4).tile(1.5, 1.5, 1.5).apply_twist(0.3)
+    ("closure, twist, union", lambda: wobble(sphere(r=0.4)).apply_twist(0.3)
      .union(box(), k=0.2), False),
-    ("twist then tile", lambda: sphere(r=0.4).apply_twist(0.3).tile(1.5, None, 1.5), False),
+    ("twist then closure", lambda: wobble(sphere(r=0.4).apply_twist(0.3)), False),
+    ("twist, closure, union",
+     lambda: wobble(box(b=(2.0, 0.3, 0.3)).apply_twist(0.5)).union(sphere(), k=0.2), False),
+    ("union with a closure operand",
+     lambda: box().union(wobble(sphere(r=0.3)), k=0.0), False),
+    # Ported operators.
+    ("tile then twist", lambda: sphere(r=0.4).tile(1.5, 1.5, 1.5).apply_twist(0.3), True),
+    ("twist then tile", lambda: sphere(r=0.4).apply_twist(0.3).tile(1.5, None, 1.5), True),
     ("twist, bend, union",
-     lambda: box(b=(2.0, 0.3, 0.3)).apply_twist(0.5).apply_bend(0.3).union(sphere(), k=0.2), False),
+     lambda: box(b=(2.0, 0.3, 0.3)).apply_twist(0.5).apply_bend(0.3).union(sphere(), k=0.2), True),
     ("union with a tiled operand",
-     lambda: box().union(sphere(r=0.3).tile(1.0, 1.0, 1.0), k=0.0), False),
+     lambda: box().union(sphere(r=0.3).tile(1.0, 1.0, 1.0), k=0.0), True),
 ]
 
 
@@ -198,7 +217,7 @@ def test_semantics():
           and isinstance(tree.a.child, ir.Box) and isinstance(tree.b.child, ir.Sphere),
           repr(tree)[:70] + "...")
     check("to_ir() of a plain primitive", isinstance(sphere().to_ir().child, ir.Sphere))
-    t = sphere(r=0.4).tile(1.5, 1.5, 1.5).apply_twist(0.3).union(box(), k=0.2).to_ir()
+    t = wobble(sphere(r=0.4)).apply_twist(0.3).union(box(), k=0.2).to_ir()
     check("to_ir() after a closure op: Union(Twist(Native), ...)",
           isinstance(t, ir.Union) and isinstance(t.a, ir.Twist) and isinstance(t.a.child, ir.Native))
     # Undo restores an object with `del obj.SDF` and re-applies its CSG op:

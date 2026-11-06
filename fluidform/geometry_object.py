@@ -621,6 +621,9 @@ class GeometryObject:
         magnitude : float — peak displacement amplitude (world units).
         octaves   : int   — number of noise octaves; higher = finer detail.
         """
+        scale_, magnitude_, octaves_ = float(scale), float(magnitude), int(octaves)
+        if self._ir_record(lambda base: _irn.Roughen(base, scale_, magnitude_, float(octaves_))):
+            return self
         base_sdf = self.SDF
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
@@ -755,7 +758,11 @@ class GeometryObject:
         dir_n = direction.normalized()
         dist = p.dot(dir_n)
         idx = ti.round(dist / spacing)
-        idx = ti.math.clamp(idx, -(count - 1) // 2, (count - 1) // 2)
+        # Copies run floor(-(count-1)/2) .. floor((count-1)/2): `count` of them,
+        # centred for odd counts and one extra on the negative side for even
+        # ones. (Integer `//` truncates in Taichi, which dropped a copy.)
+        c = ti.cast(count, ti.f32)
+        idx = ti.math.clamp(idx, ti.floor(-(c - 1.0) / 2.0), ti.floor((c - 1.0) / 2.0))
         return p - dir_n * (idx * spacing)
 
     @ti.func
@@ -856,6 +863,8 @@ class GeometryObject:
         cy = int(count_y) // 2 if count_y is not None else -1
         cz = int(count_z) // 2 if count_z is not None else -1
 
+        if self._ir_record(lambda base: _irn.Tile(base, (px, py, pz), (float(cx), float(cy), float(cz)))):
+            return self
         base_sdf = self.SDF
 
         @ti.func
@@ -944,8 +953,10 @@ class GeometryObject:
         (when it has one) using world-aligned axes, so moving the object moves
         its bend; objects without a `center` warp about the world origin.
         """
-        base_sdf = self.SDF
         k_ = float(k)
+        if self._ir_record(lambda base: _irn.Bend(base, k_, self._ir_pivot())):
+            return self
+        base_sdf = self.SDF
         c = self._warp_center
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
@@ -974,10 +985,13 @@ class GeometryObject:
                               spacing: float, count: int) -> "GeometryObject":
         """Repeat this object along a direction vector, `count` copies spaced
         `spacing` apart (finite — unlike tile(), which repeats infinitely)."""
-        base_sdf = self.SDF
-        dir_v = ti.Vector([float(direction[0]), float(direction[1]), float(direction[2])])
+        dir_t = (float(direction[0]), float(direction[1]), float(direction[2]))
         spacing_ = float(spacing)
         count_ = int(count)
+        if self._ir_record(lambda base: _irn.PatternLinear(base, dir_t, spacing_, float(count_))):
+            return self
+        base_sdf = self.SDF
+        dir_v = ti.Vector(dir_t)
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
             return base_sdf(self.pattern_linear(p, dir_v, spacing_, count_))
@@ -987,9 +1001,13 @@ class GeometryObject:
     def apply_pattern_grid(self, spacing: Tuple[float, float, float],
                             count: Tuple[int, int, int]) -> "GeometryObject":
         """Repeat this object on a finite rectangular grid."""
+        sp_t = (float(spacing[0]), float(spacing[1]), float(spacing[2]))
+        cnt_t = (float(count[0]), float(count[1]), float(count[2]))
+        if self._ir_record(lambda base: _irn.PatternGrid(base, sp_t, cnt_t)):
+            return self
         base_sdf = self.SDF
-        spacing_v = ti.Vector([float(spacing[0]), float(spacing[1]), float(spacing[2])])
-        count_v = ti.Vector([float(count[0]), float(count[1]), float(count[2])])
+        spacing_v = ti.Vector(sp_t)
+        count_v = ti.Vector(cnt_t)
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
             return base_sdf(self.pattern_grid(p, spacing_v, count_v))
@@ -998,8 +1016,10 @@ class GeometryObject:
 
     def apply_pattern_circular(self, count: int) -> "GeometryObject":
         """Repeat this object `count` times around the Y axis."""
-        base_sdf = self.SDF
         count_ = float(count)
+        if self._ir_record(lambda base: _irn.PatternCircular(base, count_)):
+            return self
+        base_sdf = self.SDF
         @ti.func
         def new_sdf(p: ti.math.vec3) -> ti.f32:
             return base_sdf(self.pattern_circular(p, count_))

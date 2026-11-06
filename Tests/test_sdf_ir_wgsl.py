@@ -22,6 +22,7 @@ skipped (W1 always runs).
 Run standalone:
     python Tests/test_sdf_ir_wgsl.py
 """
+import re
 import sys
 from pathlib import Path
 
@@ -82,7 +83,7 @@ def test_emitter():
           wgsl_emit.emit_sdf(g1) != wgsl_emit.emit_sdf(g2))
     src = wgsl_emit.emit_sdf(a)
     check("one function per node plus ir_sdf",
-          src.count("fn ir_n") == len(list(ir.walk(a))) and "fn ir_sdf" in src)
+          len(re.findall(r"fn ir_n\d+\(", src)) == len(list(ir.walk(a))) and "fn ir_sdf" in src)
     native = ir.Native(lambda p: p.norm())
     check("Native: unsupported, and emit_sdf says so",
           not wgsl_emit.supported(ir.Sphere(1.0).union(native)))

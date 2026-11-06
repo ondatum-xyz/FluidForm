@@ -158,8 +158,8 @@ part.to_ir()   # Twist(Intersect(Transform(Box), Transform(Gyroid)))
   `FluidSystem`, the section and fractal generators) becomes `Native(cls.SDF bound to obj)`, with
   bounds from `aabb_hint` when it has one: the same function the closures
   called.
-- **Closure-only operators** (`tile`, `apply_bend`, the patterns,
-  `surface_roughen`) are unchanged. When one wraps an IR-built SDF it
+- **Closure operators** (every library operator is an IR node now; this is a
+  user wrapping `obj.SDF` in their own `@ti.func`) are unchanged. When one wraps an IR-built SDF it
   captures the lowered function; when an IR operator follows one, the
   closure becomes a `Native` base. Mixed chains in either order work.
 - **Semantics kept**: an operand is captured at composition time (twisting
@@ -175,7 +175,7 @@ compositions both ways, covering IR-only, Native bases and closure/IR mixes
 in both orders, and requires the two `.SDF`s to agree on 8k points. They
 agree **bit for bit** in every case. For the fully IR cases, NumPy evaluating
 `to_ir()` agrees with the Taichi `.SDF` too. A first version dropped
-the ops recorded after a closure-only operator (closure → IR op → IR op)
+the ops recorded after a closure operator (closure → IR op → IR op)
 and the test caught it.
 
 The CI-equivalent suite (`run_tests.py`, excluding `slow`, `needs_gpu`,
@@ -825,6 +825,59 @@ the outside field is box distance plus that padding, a true lower bound
 (`grid_margin`, passed to `GridSDF` as its margin). Regression tests:
 `Tests/test_polyhedron_revolution.py`.
 
+## Bend, tile, the patterns and surface roughening
+
+`apply_bend`, `tile`, `apply_pattern_linear`, `apply_pattern_grid`,
+`apply_pattern_circular` and `surface_roughen` are IR nodes (`Bend`, `Tile`,
+`PatternLinear`, `PatternGrid`, `PatternCircular`, `Roughen`), so a bent, tiled or patterned object
+routes like a twisted one: no `Native` part, bounds the renderer can cull
+with, and the same field in every backend (`Tests/test_sdf_ir_domain.py`,
+test M13 in the WGSL scene tests).
+
+- **Parameters.** Everything is a value: `Bend(k, pivot)`; `Tile(period,
+  half)` per axis (period 0 means no repetition there, half = `count // 2`
+  and -1 means infinite); `PatternLinear(direction, spacing, count)`;
+  `PatternGrid(spacing, count)`; `PatternCircular(count)`. A tile with one
+  axis finite and another infinite is still one structure. The patterns and
+  the tile fold space in world coordinates (no pivot), as the closures did;
+  the bend is about the object's `center`.
+- **Rounding.** The folds use `round()` (halves away from zero); WGSL's own
+  `round` goes to even, so the emitter defines `ir_round`. A point within f32
+  rounding of a cell or sector edge can still land in either copy.
+- **Bounds.** A pattern's box is the child's box swept over its copies; a
+  circular pattern's is a cylinder about Y; a finite tile's grows by
+  `half * period` per side. An infinite tile has none (the object is
+  unbounded in the BVH, as an infinite lattice is). A bend's box is the
+  annular sector the child's box bends into, at four times the level, since
+  the library's rescale `clamp(r k, 0.25, 1)` can shrink a distance fourfold.
+- **Lipschitz.** The folds are piecewise isometries, so a tile or pattern
+  has its child's constant, evaluated over the folded region (within half a
+  period for an infinite tile). **A bend has none**, and counts like
+  `Native` for the step guard: the library multiplies the child's distance
+  by a factor whose slope times the distance grows with the distance, so no
+  constant covers it (the plan's "proper Lipschitz rule" was not possible
+  with that rescale; the rescale itself is unchanged).
+- **`Roughen(scale, magnitude, octaves)`** adds `magnitude` times the library's
+  fractal value noise of the *world* point to the child's distance (the noise
+  is in [0, 1), so the surface also moves outward for a positive magnitude,
+  as before). `octaves` is a value, rounded to an integer, and the sum is a
+  loop in Taichi and WGSL. Bounds: a positive magnitude only raises the field,
+  so the child's box stands; a negative one widens the level by
+  `|magnitude| (2 - 2^(1-octaves))`. Lipschitz: the child's constant plus
+  `|magnitude| scale 1.5 sqrt(3) octaves` (a value-noise cell's partials are
+  at most 1.5; each octave's amplitude times frequency is 1). That is a real
+  bound, so a rough surface now gets the sphere-tracing guard: the default
+  `surface_roughen()` has L about 2, which costs steps but cannot tunnel.
+  The hash `fract`s a number near 100, so f32 results move by more than
+  rounding between backends or code shapes at about one point in a hundred
+  (the tests allow 1.5% of points to differ by 1e-3).
+- **A library fix.** `apply_pattern_linear` clamped its copy index to
+  `-(count - 1) // 2 .. (count - 1) // 2`, but Taichi's integer `//`
+  truncates, so an even count gave `count - 1` copies (4 gave 3, 2 gave 1).
+  The range is now `floor(-(count - 1) / 2) .. floor((count - 1) / 2)`:
+  `count` copies, centred for odd counts and one extra on the negative side
+  for even ones. The IR uses the same range.
+
 ## Not yet covered
 
 - Still `Native`: `PointCloud` (a log-sum-exp over a run-time point list),
@@ -832,13 +885,10 @@ the outside field is box distance plus that padding, a true lower bound
   (`EvolvingSection` and its sections, `FractalManifold`,
   `PlanarFractal`, mazes), which need loop/fold/table nodes or per-backend
   code.
-- `tile`, `apply_bend`, the patterns and `surface_roughen` are still
-  closures. Bend needs a Lipschitz rule first: its distance correction
-  multiplies by the field value, so a bound depends on the region size.
 - Scenes keep the contract they had for `grid_objects`: kernels traced
   before `replace_objects`/`add_object` don't see new grid objects or new
   structures; values (live entries) are the part that now updates.
-- Objects with a `Native` part (twisted Cylinder, tile, bend, ...) are
+- Objects with a `Native` part (a user `direct_sdf` class, a fractal, ...) are
   still baked and unbounded in the BVH: porting more primitives to IR
   nodes makes them live.
 - The guard is per point only for a root twist with no warp below it.
@@ -854,5 +904,5 @@ the outside field is box distance plus that padding, a true lower bound
 
 4. Finish the WGSL backend (shadows, glass, leaf lists, relaxed tracing and
    the closed-form primitives and lattices are done): a Slang emitter.
-5. More nodes: the generators above, and bend with a proper Lipschitz
-   rule, tile and the patterns, so fewer objects fall back to `Native`.
+5. More nodes: the generators above, so fewer objects fall back to
+   `Native`.
