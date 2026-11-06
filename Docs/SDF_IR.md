@@ -815,13 +815,15 @@ MeshObject).
   read; `from_objects.prepare` reads a grid object's data when an operator
   is first applied, in Python scope.
 
-Two library findings, both left alone. A tight grid tunnels: `RevolutionSolid`'s
-grid is only 5% past the shape and the field outside is `box + 1`, an
-overestimate, so any renderer steps through the shape's first unit (the
-tests compare it with `render_visibility`, which does the same).
-And `Polyhedron`'s hull is only right for four points: a cube or octahedron
-gives interior planes through the origin, so the solid is a sliver
-(`SDF(origin)` of a cube is +0.06). The tests use a tetrahedron.
+Two library bugs turned up while porting these and were fixed in
+`primitives.py`. `Polyhedron`'s hand-written quickhull gave interior planes
+for more than four points (a cube's `SDF(origin)` was +0.06), so it now takes
+its face planes from `scipy.spatial.ConvexHull` and merges coplanar facets.
+`RevolutionSolid`'s grid was only 5% past the shape and the field outside was
+`box + 1`, an overestimate that tunnelled; the grid now has 10% padding and
+the outside field is box distance plus that padding, a true lower bound
+(`grid_margin`, passed to `GridSDF` as its margin). Regression tests:
+`Tests/test_polyhedron_revolution.py`.
 
 ## Not yet covered
 

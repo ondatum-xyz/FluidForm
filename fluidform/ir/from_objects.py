@@ -97,7 +97,7 @@ def _grid_node(obj, mode):
         return n.GridSDF(gmin, scale, gmax, grid, 2, float(obj.padding_min))
     gmin, gmax, inv = (_vec(v, 3) for v in (obj.grid_min, obj.grid_max, obj.inv_grid_size))
     scale = inv if mode == 2 else tuple(i * grid.shape[0] for i in inv)
-    return n.GridSDF(gmin, scale, gmax, grid, mode)
+    return n.GridSDF(gmin, scale, gmax, grid, mode, float(getattr(obj, "grid_margin", 1.0)))  # RevolutionSolid pads its own grid
 
 
 def prepare(obj):

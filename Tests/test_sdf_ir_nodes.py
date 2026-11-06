@@ -63,7 +63,7 @@ def _tapered(c, q):
     return t
 
 
-# A tetrahedron: the library's hull is only right for four points (see Docs/SDF_IR.md)
+# A tetrahedron (a hull with no coplanar facets to merge)
 HULL = [(1.2, 1.0, 1.0), (1.0, -1.1, -1.0), (-1.0, 1.0, -1.2), (-1.0, -1.0, 1.1)]
 PATH = [(-1, 0, 0), (0, 1, 0.5), (1, 0, 0), (1.5, -1, 0.3)]
 PROFILE = [(0.3, -1.0), (1.0, -0.5), (1.0, 0.5), (0.3, 1.0)]
