@@ -94,7 +94,7 @@ Nodes:
 | `taichi_lower.py` | `compile(tree)` → a cached `Program` (a `@ti.func` + batch kernel). Values come from a parameter field; `specialize=True` bakes them in as constants instead. |
 | `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, same rules and slot layout as `taichi_lower`; no Taichi or wgpu import. |
 | `sections.py`, `grids.py` | The data some nodes carry: a section generator's tables (`SectionSpec`), baked grids (`Grid`) and changing point lists (`Cloud`), each compared by identity and packed after the parameter slots. |
-| `slang_emit.py`, `slang_run.py` | Slang from the WGSL text (one set of rules), and an evaluate-only runner on slangpy (Metal). See [A Slang backend](#a-slang-backend). |
+| `slang_emit.py`, `slang_run.py` | Slang from the WGSL text (one set of rules), a runner for single trees and `SlangScene`, the scene tracer on slangpy (Metal). See [A Slang backend](#a-slang-backend). |
 | `wgsl_run.py` | Optional (`pip install fluidform[wgpu]`, or `pip install wgpu`): `WgslProgram.evaluate(points)` for one tree, and `WgslScene` (many trees: `evaluate`, `trace`, `render` with shadows and glass). |
 | `analysis.py` | `bounds(tree, level=0)`: a conservative AABB of `{SDF <= level}`, or `None` if unbounded. `lipschitz(tree)`: an upper bound on \|∇SDF\| within those bounds. |
 
@@ -1026,7 +1026,8 @@ almost no new nodes:
 
 `slang_emit.py` emits a tree as Slang, which compiles to Metal, CUDA, HLSL,
 SPIR-V and more; `slang_run.py` compiles and runs it through the optional
-`slangpy` package (evaluate-only, like `WgslProgram`).
+`slangpy` package: `SlangProgram` evaluates one tree (like `WgslProgram`) and
+`SlangScene` is the scene tracer (like `WgslScene`).
 
 - **One set of rules.** Rather than a third copy of every node's formula, the
   Slang is a translation of the WGSL `wgsl_emit` already produces. Everything
@@ -1054,9 +1055,22 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
   WGSL suites use (the hash-noise roughen cases at their 98.5% fraction). The
   slangpy CPU device crashes and its wgpu device does not start here; CUDA,
   HLSL and SPIR-V are untested.
-- **Not done:** the scene tracer (BVH, shading, shadows, glass). Its WGSL has
-  bindings, workgroup arrays and atomics, which are not in the vocabulary
-  above; translating it is a separate step.
+- **The scene tracer** is the same translation applied to `wgsl_scene.emit_scene`.
+  `translate_scene` adds what the scene kernels use beyond a tree's
+  vocabulary: the `var<storage>` bindings become global `StructuredBuffer`s
+  (the host sets them by name), the entry point a `[numthreads]` kernel
+  (`traceMain`, `shadeMain`, `tilesMain`, `evalMain`), `loop {}` a
+  `while (true)`, `ptr<function, array<T, N>>` an `inout T a[N]`, and `select`
+  becomes Slang's `select(c, t, f)`. There are no atomics or workgroup memory
+  in the WGSL, so nothing else was needed. `slang_run.SlangScene` subclasses
+  `WgslScene` and replaces only the buffer, pipeline and dispatch methods, so
+  the layout, BVH, tile lists, materials, `trace`, `render` and `refresh` are
+  the same code. Because there is one source, `Tests/test_sdf_ir_slang_scene.py`
+  checks the Slang against the WGSL scene: scene field, primary rays (leaf
+  lists, BVH walk, not ray-aware, relaxed), shaded images, hard shadows, glass,
+  and edits without a recompile. On Metal they agree (same hits and depths;
+  images within a few 1e-3, glass to float rounding). The Slang `Node` struct
+  has the WGSL byte layout (two `float3` and two `int`, 32 bytes).
 
 ## Not yet covered
 
@@ -1079,9 +1093,6 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
 
 ## Next phases
 
-- The Slang scene tracer (BVH, shading, shadows, glass): the evaluation side
-  is done and shares the WGSL layout; the tracer's WGSL needs bindings,
-  workgroup arrays and atomics translated.
 - `FluidSystem`: its particles sit behind a hash grid of cell lists and the
   renderer special-cases it (`fluid_systems`, the BVH refit); the node would
   carry those tables the way `Cloud` carries points.

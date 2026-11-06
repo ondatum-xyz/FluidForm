@@ -74,18 +74,19 @@ def _split_args(s: str, start: int):
 
 
 def _selects(s: str) -> str:
-    """``select(f, t, c)`` -> ``((c) ? (t) : (f))``, innermost first."""
+    """WGSL ``select(f, t, c)`` -> Slang ``select(c, t, f)`` (argument order, and
+    a vector condition works where ``?:`` is deprecated), innermost first."""
     pat = re.compile(r"(?<![\w.])select\(")
     while True:
         m = None
         for m in pat.finditer(s):
             pass  # the last one: nothing after it has a select inside
         if m is None:
-            return s
+            return s.replace("SEL_(", "select(")
         args, end = _split_args(s, m.end())
         if len(args) != 3:
             raise ValueError(f"select needs 3 arguments: {s[m.start():end]}")
-        s = s[:m.start()] + f"(({args[2]}) ? ({args[1]}) : ({args[0]}))" + s[end:]
+        s = s[:m.start()] + f"SEL_({args[2]}, {args[1]}, {args[0]})" + s[end:]
 
 
 def _params(text: str) -> str:
@@ -107,7 +108,8 @@ def _params(text: str) -> str:
         if not p:
             continue
         name, typ = (x.strip() for x in p.split(":", 1))
-        parts.append(f"{typ} {name}")
+        m = re.fullmatch(r"ARR_(\d+)_(.+)", typ)
+        parts.append(f"inout {m.group(2)} {name}[{m.group(1)}]" if m else f"{typ} {name}")
     return ", ".join(parts)
 
 
@@ -126,7 +128,13 @@ def translate(wgsl: str) -> str:
         return f"struct {m.group(1)} {{ {body} }};"
     s = re.sub(r"struct (\w+)\s*\{([^}]*)\}", struct, s)
     # arrays: var name: array<T, N>;
-    s = re.sub(r"\bvar (\w+): array<(\w+), (\d+)>;", r"\2 \1[\3] = {};", s)
+    s = re.sub(r"\bvar (\w+): array<([\w<>]+), (\d+)>;", r"\2 \1[\3] = {};", s)
+    # a pointer to an array, as a parameter: the array itself, passed by reference
+    s = re.sub(r"(\w+): ptr<function, array<([\w<>]+), (\d+)>>", r"\1: ARR_\3_\2", s)
+    s = re.sub(r"(?<!&)&(?=[a-z_])", "", s)
+    s = re.sub(r"\(\*(\w+)\)\[", r"\1[", s)
+    s = re.sub(r"\bloop \{", "while (true) {", s)
+    s = re.sub(r"\bswitch ([\w.]+) \{", r"switch (\1) {", s)
     # functions
     def fn(m):
         ret = m.group(3).strip() if m.group(3) else "void"
@@ -146,3 +154,32 @@ def emit_sdf(tree: n.Node, grids: dict | None = None) -> str:
     first. A tree with grids, tables or point sets needs ``grids`` from
     :func:`wgsl_emit.pack_grids`."""
     return PRELUDE + translate(wgsl_emit.emit_sdf(tree, grids))
+
+
+_BINDING = re.compile(r"@group\(0\) @binding\(\d+\) var<storage, (read|read_write)> (\w+): array<([\w<>]+)>;")
+_ENTRY = re.compile(r"@compute\s+@workgroup_size\((\d+)\)\s*fn main\(@builtin\(global_invocation_id\) (\w+): vec3<u32>\)")
+
+#: The kernel's entry point per kind of scene module.
+ENTRY = {"eval": "evalMain", "trace": "traceMain", "shade": "shadeMain", "tiles": "tilesMain"}
+
+#: ``C[EVAL_COUNT]`` carries the point count to the eval kernel (WGSL asks the buffer for its length).
+EVAL_COUNT = 30
+
+
+def translate_scene(wgsl: str, kind: str) -> str:
+    """Slang for a module from ``wgsl_scene.emit_scene``: the buffer bindings
+    become global ``StructuredBuffer``s (the host sets them by name), the
+    entry point a Slang compute kernel."""
+    s = _BINDING.sub(lambda m: f"{'RWStructuredBuffer' if m.group(1) == 'read_write' else 'StructuredBuffer'}"
+                               f"<{m.group(3)}> {m.group(2)};", wgsl)
+    s = _ENTRY.sub(lambda m: f'[shader("compute")]\n[numthreads({m.group(1)}, 1, 1)]\n'
+                             f"void {ENTRY[kind]}(uint3 {m.group(2)} : SV_DispatchThreadID)", s)
+    s = s.replace("arrayLength(&OUT)", f"u32(C[{EVAL_COUNT}])")
+    return PRELUDE + translate(s)
+
+
+def emit_scene(layout, kind: str, **flags) -> str:
+    """The Slang module for ``kind`` ('eval', 'trace', 'shade' or 'tiles');
+    ``flags`` are those of ``wgsl_scene.emit_scene``."""
+    from . import wgsl_scene
+    return translate_scene(wgsl_scene.emit_scene(layout, kind, **flags), kind)
