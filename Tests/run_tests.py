@@ -146,6 +146,12 @@ SUITES: list[dict] = [
         "timeout": 1200,
     },
     {
+        "name":    "direct_sdf_guide",
+        "file":    "test_direct_sdf_guide.py",
+        "desc":    "Docs/DIRECT_SDF_TO_IR.md run: a user direct_sdf class is Native, the composed equivalent is IR with the same field, subclass rules, bounds, WGSL/Slang refusal of Native",
+        "timeout": 300,
+    },
+    {
         "name":    "sdf_ir_slang_targets",
         "file":    "test_sdf_ir_slang_targets.py",
         "desc":    "SDF IR Slang on every target: every IR tree and every scene kernel compiled to HLSL, GLSL, SPIR-V, CUDA, C++, Metal and WGSL with the compiler bundled in slangpy (no device; compile only)",

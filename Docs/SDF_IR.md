@@ -1127,7 +1127,7 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
 
 ## Not yet covered
 
-- Still `Native`: user `direct_sdf` classes.
+- Still `Native`: user `direct_sdf` classes. [DIRECT_SDF_TO_IR.md](DIRECT_SDF_TO_IR.md) is the guide to avoiding that (compose library objects, subclass without overriding `SDF`, declare bounds, or write the node).
 - Scenes keep the contract they had for `grid_objects`: kernels traced
   before `replace_objects`/`add_object` don't see new grid objects or new
   structures; values (live entries) are the part that now updates.
