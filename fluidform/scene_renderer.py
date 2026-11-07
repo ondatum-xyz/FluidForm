@@ -151,18 +151,12 @@ def _ir_finite_bounds(tree):
 
 
 def _ir_twist_child_lipschitz(tree, region):
-    """Lipschitz bound of a root Twist's child over what `region` maps to:
-    the region swept round the twist axis (the same rule as
-    analysis.lipschitz). The per-point guard multiplies it by the twist's
-    own stretch at each point's radius."""
+    """Lipschitz bound of the child under a root twist stack, over what
+    `region` maps to: the region swept round the twist axis (see
+    analysis.twist_chain_child_lipschitz). The per-point guard multiplies it
+    by the stack's own stretch at each point's radius."""
     from .ir import analysis
-    c = np.asarray(tree.pivot, dtype=float)
-    r = analysis._radius_from_axis(region, c, tree.axis)
-    lo, hi = np.array(region[0], dtype=float), np.array(region[1], dtype=float)
-    for i in range(3):
-        if i != tree.axis:
-            lo[i], hi[i] = c[i] - r, c[i] + r
-    return float(analysis.lipschitz(tree.child, (lo, hi), native=1.0))
+    return analysis.twist_chain_child_lipschitz(tree, region)
 
 
 # A guard whose region never ends and whose scale is 1: the unguarded field.
@@ -176,7 +170,7 @@ class _IREntry:
     structure, captured here, with its values read from `Scene.ir_params`
     at [offset, offset + size): PARAMs, then 9 guard slots (lo, hi, margin,
     1/L, child L) when the structure has a twist or shear. `twist_point`
-    (the root is a Twist with no warp below it) makes the guard per point:
+    (the root is a stack of same-axis Twists over a child with no warp) makes the guard per point:
     the twist's stretch at each point's radius times child L, capped at L. sync_objects_to_gpu
     rewrites them from `obj.to_ir()`, so moving or re-parameterising the
     object needs no recompile, and `bounds` is always the bounds of what was
@@ -201,9 +195,8 @@ class _IREntry:
         self.n_params = len(irn.param_values(self.tree)) if self.live else 0
         self.guarded = self.live and any(isinstance(nd, (irn.Twist, irn.Shear)) for nd in nodes)
         self.size = self.n_params + (self.GUARD_SLOTS if self.guarded else 0)
-        self.twist_point = (self.guarded and isinstance(self.tree, irn.Twist)
-                            and not any(isinstance(nd, (irn.Twist, irn.Shear))
-                                        for nd in irn.walk(self.tree.child)))
+        from .ir import analysis
+        self.twist_point = self.guarded and analysis.twist_chain(self.tree) is not None
         self.bounds = None
         self._warned = False
 
@@ -3929,7 +3922,9 @@ class Scene:
         PARAMS come first: k at base, pivot at base + 1..3."""
         e = self._ir_groups[grp]
         on = self._ir_guard_on and e.guarded
-        return (on, on and e.twist_point, e.n_params, e.tree.axis if e.twist_point else 0)
+        from .ir import analysis
+        depth = len(analysis.twist_chain(e.tree)) if e.twist_point else 1
+        return (on, on and e.twist_point, e.n_params, e.tree.axis if e.twist_point else 0, depth)
 
     def _ir_frozen_guard(self, gi):
         """Trace time, for a non-live IR entry: (enabled, lo, hi, margin,
@@ -5770,7 +5765,12 @@ class Scene:
                             for ax in ti.static(range(3)):
                                 if ti.static(ax != gd[3]):
                                     r2 += q[ax] * q[ax]
-                            a = ti.abs(self.ir_params[base]) * (ti.sqrt(r2) + ti.abs(dist))
+                            # A stack of same-axis twists is one twist of
+                            # rate sum(k_i); each twist's PARAMs are 4 slots.
+                            k_sum = 0.0
+                            for ti_d in ti.static(range(gd[4])):
+                                k_sum += self.ir_params[base + 4 * ti_d]
+                            a = ti.abs(k_sum) * (ti.sqrt(r2) + ti.abs(dist))
                             l_p = 0.5 * (a + ti.sqrt(a * a + 4.0)) * self.ir_params[g + 8]
                             dist /= ti.min(l_p, 1.0 / self.ir_params[g + 7])
                         else:

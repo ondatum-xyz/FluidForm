@@ -59,8 +59,7 @@ def _guarded(tree):
 
 
 def _twist_point(tree, guarded):
-    return (guarded and isinstance(tree, n.Twist)
-            and not any(isinstance(nd, (n.Twist, n.Shear)) for nd in n.walk(tree.child)))
+    return guarded and analysis.twist_chain(tree) is not None
 
 
 def object_values(tree: n.Node, guarded: bool, twist_point: bool) -> list[float]:
@@ -78,15 +77,9 @@ def object_values(tree: n.Node, guarded: bool, twist_point: bool) -> list[float]
 
 
 def _twist_child_lipschitz(tree, region):
-    """Lipschitz bound of a root twist's child over the region swept round
-    its axis (the same rule as analysis.lipschitz)."""
-    c = np.asarray(tree.pivot, dtype=float)
-    r = analysis._radius_from_axis(region, c, tree.axis)
-    lo, hi = np.array(region[0], dtype=float), np.array(region[1], dtype=float)
-    for i in range(3):
-        if i != tree.axis:
-            lo[i], hi[i] = c[i] - r, c[i] + r
-    return float(analysis.lipschitz(tree.child, (lo, hi), native=1.0))
+    """Lipschitz bound of the child under a root twist stack, over the region
+    swept round its axis (analysis.twist_chain_child_lipschitz)."""
+    return analysis.twist_chain_child_lipschitz(tree, region)
 
 
 @dataclass
@@ -242,6 +235,10 @@ def _group_fn(g: Group) -> str:
         gi = g.n_params
         a = "xyz"
         r2 = " + ".join(f"q.{a[i]} * q.{a[i]}" for i in range(3) if i != g.axis)
+        # A stack of same-axis twists is one twist of rate sum(k_i); each
+        # twist's PARAMs are (k, pivot x3), the next twist's following.
+        depth = len(analysis.twist_chain(g.tree)) if g.twist_point else 1
+        k_sum = " + ".join(f"P[b + {4 * i}u]" for i in range(depth))
         body += [
             f"    let g = b + {gi}u;",
             "    let lo = vec3<f32>(P[g], P[g + 1u], P[g + 2u]);",
@@ -257,7 +254,7 @@ def _group_fn(g: Group) -> str:
                 "        // where the twist stretches space by at most (a + sqrt(a^2 + 4)) / 2.",
                 "        let q = p - vec3<f32>(P[b + 1u], P[b + 2u], P[b + 3u]);",
                 f"        let r2 = {r2};",
-                "        let a = abs(P[b]) * (sqrt(r2) + abs(d));",
+                f"        let a = abs({k_sum}) * (sqrt(r2) + abs(d));",
                 "        let l_p = 0.5 * (a + sqrt(a * a + 4.0)) * P[g + 8u];",
                 "        d = d / min(l_p, 1.0 / P[g + 7u]);",
                 "    }",

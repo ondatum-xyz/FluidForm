@@ -39,6 +39,8 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
       objects in one scene, against NumPy and the Taichi renderer
   M14 section solids (SectionSolid): Splitting, Maze and Fingering in one scene,
       their tables in the shared parameter buffer; against NumPy and the Taichi renderer
+  M15 stacked same-axis twists: the per-point guard (one twist of rate sum(k_i)),
+      sampled balls free of solid, never shorter than the constant guard's step
   M7  shading against Taichi: the same scene, lights, materials and
       environment through `render_raytrace_motion` + `_rt_tonemap`: images
       agree to within float error except a few silhouette pixels
@@ -56,7 +58,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from fluidform import ir
-from fluidform.ir import numpy_eval, wgsl_scene
+from fluidform.ir import analysis, numpy_eval, wgsl_scene
 from fluidform.ir.wgsl_scene import Environment, Light, Material
 
 RNG = np.random.default_rng(31)
@@ -176,6 +178,35 @@ def test_field(wgsl_run):
     check("... and equals it outside the guard margin zones",
           float(np.abs(diff[~in_zone]).max()) < 1e-5,
           f"{int((np.abs(diff) > 1e-5).sum())} of {len(pts)} points differ, all in a zone")
+
+
+def test_twist_stack(wgsl_run):
+    print("M15 stacked same-axis twists: per-point guard")
+    box = lambda: ir.Box((2.5, 0.05, 1.0)).at((0.5, 0, 0))
+    for name, k1, k2 in (("twists add", 1.2, 0.5), ("twists cancel", 1.2, -1.1)):
+        tree = box().twist(k2, axis=0).twist(k1, axis=0)
+        s = wgsl_run.WgslScene([tree])
+        g = s.layout.groups[s.layout.group_of[0]]
+        check(f"{name}: per-point guard", g.twist_point)
+        lo, hi, margin, inv_l = analysis.guard_values(tree)
+        pts = RNG.uniform(np.asarray(lo) - margin, np.asarray(hi) + margin, (6_000, 3))
+        got, _ = s.evaluate(pts)
+        ok = got > 1e-4
+        p, d = pts[ok], got[ok]
+        u = RNG.normal(size=(len(p), 48, 3))
+        u *= (RNG.uniform(0, 1, (len(p), 48, 1)) ** (1 / 3)) / np.linalg.norm(u, axis=-1, keepdims=True)
+        q = p[:, None, :] + 0.999 * d[:, None, None] * u
+        inside = numpy_eval.evaluate(tree, q.reshape(-1, 3)).reshape(len(p), 48) < -1e-5
+        check(f"{name}: no solid within the guarded distance", not inside.any(),
+              f"{int(inside.any(axis=1).sum())} of {len(p)} balls")
+        const = numpy_eval.evaluate(tree, pts) * inv_l
+        near = np.abs(const) < 0.2
+        check(f"{name}: never shorter than the constant guard's step",
+              bool((np.abs(got[near]) >= np.abs(const[near]) - 1e-4).all()),
+              f"median x{np.median(np.abs(got[near]) / np.maximum(np.abs(const[near]), 1e-9)):.2f}")
+    other = box().twist(0.5, axis=0).twist(0.4, axis=1)
+    g = wgsl_run.WgslScene([other]).layout.groups[0]
+    check("twists on different axes keep the constant guard", g.guarded and not g.twist_point)
 
 
 def _aces_gamma(c):
@@ -1193,6 +1224,7 @@ if __name__ == "__main__":
         test_domain_taichi(wgsl_run)
         test_section_nodes(wgsl_run)
         test_section_taichi(wgsl_run)
+        test_twist_stack(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

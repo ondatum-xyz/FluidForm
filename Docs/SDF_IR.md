@@ -225,8 +225,8 @@ bound over that region (`analysis.lipschitz(tree, region, native=1.0)`).
 Outside the region the distance to the bounds is used: the solid is inside
 them, so that distance is a lower bound. The guard's constants sit in the
 entry's slots, so they follow edits too. When the root is a twist with no
-warp below it, the guard is per point instead (see
-[Phase 3 on Metal](#phase-3-on-metal)).
+warp below it, or a stack of same-axis twists over a child with no warp,
+the guard is per point instead (see [Phase 3 on Metal](#phase-3-on-metal)).
 
 The guard is for marching. It is a worst-case bound, so it also shrinks
 the field near the surface, where a twisted field is already
@@ -339,6 +339,17 @@ r(p) + |d| of the axis, so when the root is a twist with no warp below it,
 the guard divides by the stretch there, (a + √(a² + 4)) / 2 with
 a = |k|(r + |d|), times the child's bound (a 9th guard slot, refreshed on
 sync), capped at L. Other guarded objects keep the constant.
+
+*Stacked twists.* Twists about one axis line compose into a single twist of
+rate Σ kᵢ (signed): the axis coordinate and the radius are preserved, and
+the pivots' offsets along the axis add only a constant rotation, an isometry.
+So the same formula applies with |Σ kᵢ|, read from each twist's slot (4 per
+twist), and opposing rates give a much shorter stretch than the constant
+(median step 1.9× longer for rates 1.2 and 0.5, 11.8× for 1.2 and −1.1, in
+`test_sdf_ir_render` P7b and `test_sdf_ir_wgsl_scene` M15). The pivots'
+positions are values, so they can leave the axis line after a compile; the
+child bound is then 1e30 and the cap falls back to the constant L. Twists on
+different axes do not preserve each other's radius and stay on the constant.
 `test_sdf_ir_render` P7 checks that no sampled ball of the guarded radius
 holds solid, before and after an edit. It catches a missing guard, but not
 a dropped `+ |d|`: that term rests on the argument above.
@@ -1134,9 +1145,9 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
 - Objects with a `Native` part (a user `direct_sdf` class) are
   still baked and unbounded in the BVH: porting more primitives to IR
   nodes makes them live.
-- The guard is per point only for a root twist with no warp below it.
-  Shears (a constant Jacobian) need nothing more, but nested twists and
-  twists under CSG keep the constant L.
+- The guard is per point only for a root twist, or a stack of same-axis
+  twists, with no other warp below. Shears (a constant Jacobian) need nothing
+  more, but twists on different axes and twists under CSG keep the constant L.
 - The cached-grid marching path is unguarded for warped objects (see the
   bake note above).
 
