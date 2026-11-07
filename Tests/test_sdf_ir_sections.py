@@ -353,6 +353,39 @@ def test_first_build_in_kernel():
             check(f"{name}: the first kernel builds the tree", False, f"{type(e).__name__}: {str(e).splitlines()[-1][:90]}")
 
 
+def test_warps_without_routing():
+    print("E8 warps on a section with routing on and off (issue #224)")
+    from fluidform import ir
+    from fluidform.geometry_object import GeometryObject
+    sec = EvolvingSection(MazeSection(), 4.0, twist=0.3)
+    check("the section's twist is section_twist; twist is still the warp method",
+          sec.section_twist == 0.3 and sec.twist.__func__ is GeometryObject.twist)
+    pts = RNG.uniform(-12, 12, (400, 3))
+    warps = {"apply_twist": lambda o: o.apply_twist(0.3),
+             "apply_bend": lambda o: o.apply_bend(0.02),
+             "apply_shear": lambda o: o.apply_shear(0.2)}
+    for name, warp in warps.items():
+        got = {}
+        for routing in (True, False):
+            ir.set_routing(routing)
+            try:
+                obj = warp(EvolvingSection(MazeSection(), 4.0, twist=0.3))
+                got[routing] = class_sdf(obj, pts)
+                if routing:
+                    want = numpy_eval.evaluate(obj.to_ir(), pts)
+            except Exception as e:  # noqa: BLE001
+                got[routing] = e
+            finally:
+                ir.set_routing(True)
+        if isinstance(got[False], Exception):
+            check(f"{name}: routing off", False, f"{type(got[False]).__name__}: {str(got[False]).splitlines()[-1][:90]}")
+            continue
+        err_on = float(np.abs(got[True] - want).max())
+        err_off = float(np.abs(got[False] - want).max())
+        check(f"{name}: routing on and off both match the IR reference", max(err_on, err_off) < TOL,
+              f"on {err_on:.1e}, off {err_off:.1e}")
+
+
 if __name__ == "__main__":
     test_routing()
     test_backends()
@@ -361,6 +394,7 @@ if __name__ == "__main__":
     test_wgsl()
     test_strips()
     test_first_build_in_kernel()
+    test_warps_without_routing()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

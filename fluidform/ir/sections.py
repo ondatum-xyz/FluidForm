@@ -40,7 +40,7 @@ class SectionSpec:
 
     @property
     def twist(self) -> float:
-        return 0.0 if self.is_strip else self.solid.twist
+        return 0.0 if self.is_strip else self.solid.section_twist
 
     @property
     def reach(self) -> float:
@@ -127,8 +127,8 @@ def _eval_numpy(spec, q):
     d = np.full(len(q), -1e9)
     if sol.has_lo or sol.has_hi:
         p = np.stack([q[:, 0], q[:, 2]], axis=1)
-        if sol.twist != 0.0:
-            a = -sol.twist * s
+        if sol.section_twist != 0.0:
+            a = -sol.section_twist * s
             c, sn = np.cos(a), np.sin(a)
             p = np.stack([c * p[:, 0] - sn * p[:, 1], sn * p[:, 0] + c * p[:, 1]], axis=1)
         d = _band_distance(spec, p, s)
@@ -223,8 +223,8 @@ def emit_wgsl(spec: SectionSpec, name: str, at: int) -> str:
     out.append("    var d = -1e9;")
     if sol.has_lo or sol.has_hi:
         out.append("    var pp = vec2<f32>(p.x, p.z);")
-        if sol.twist != 0.0:
-            out.append(f"    let ta = -{_f(sol.twist)} * s;")
+        if sol.section_twist != 0.0:
+            out.append(f"    let ta = -{_f(sol.section_twist)} * s;")
             out.append("    pp = vec2<f32>(cos(ta) * pp.x - sin(ta) * pp.y, sin(ta) * pp.x + cos(ta) * pp.y);")
         out.append(f"    d = {g}_band(pp, s);")
     if sol.use_envelope or sol.skin > 0.0:
