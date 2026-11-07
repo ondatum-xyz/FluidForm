@@ -456,6 +456,47 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
     raise TypeError(f"no Lipschitz rule for {t.__name__}")
 
 
+def twist_chain(tree):
+    """The root twists of ``tree`` when the field is a stack of same-axis
+    twists over a child with no warp: ``[outer, ..., inner]``, else None.
+
+    About one axis line the stack is a single twist of rate sum(k_i): the
+    axis coordinate and the radius are preserved, and the pivots' offsets
+    along the axis only add a constant rotation, which is an isometry. That
+    needs the pivots on one line; see :func:`twist_chain_child_lipschitz`.
+    """
+    chain, nd = [], tree
+    while isinstance(nd, n.Twist):
+        if chain and nd.axis != chain[0].axis:
+            return None
+        chain.append(nd)
+        nd = nd.child
+    if not chain or any(isinstance(x, (n.Twist, n.Shear)) for x in n.walk(nd)):
+        return None
+    return chain
+
+
+def twist_chain_child_lipschitz(tree, region):
+    """Lipschitz bound of the non-warp child under a :func:`twist_chain`, over
+    the region swept round the axis. Pivots that are not on one axis line
+    (their values can change at run time) leave the radius unpreserved: the
+    result is then 1e30, which the per-point guard caps at the constant L."""
+    chain = twist_chain(tree)
+    axis = chain[0].axis
+    c = np.asarray(chain[0].pivot, dtype=float)
+    for t in chain[1:]:
+        off = np.asarray(t.pivot, dtype=float) - c
+        off[axis] = 0.0
+        if np.abs(off).max() > 1e-6:
+            return 1e30
+    r = _radius_from_axis(region, c, axis)
+    lo, hi = np.array(region[0], dtype=float), np.array(region[1], dtype=float)
+    for i in range(3):
+        if i != axis:
+            lo[i], hi[i] = c[i] - r, c[i] + r
+    return float(lipschitz(chain[-1].child, (lo, hi), native=1.0))
+
+
 def guard_values(tree):
     """Sphere-tracing guard for an IR tree whose field overestimates
     distance because a twist or shear stretches space (Docs/SDF_IR.md).

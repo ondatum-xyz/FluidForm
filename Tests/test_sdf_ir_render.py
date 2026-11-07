@@ -26,6 +26,8 @@ SDF IR phase 3 (Docs/SDF_IR.md): the renderer uses the IR's metadata.
       as distances, and near the surface the twisted field is close to one
   P7  per-point twist guard: no solid within the guarded distance, before
       and after an edit; steps at least as long as the constant guard's
+  P7b stacked same-axis twists: the same guard with the summed rate; different
+      axes or a shear keep the constant; pivots off one axis line disable the bound
   P8  shared dispatch: live objects of one structure compile one block
       (Scene._ir_groups), each reads its own parameter slots, and editing one
       changes only that one, with no recompile
@@ -370,6 +372,40 @@ def test_point_guard():
             check("... with no recompile", _compiles(scene_sdf) == n_sdf)
 
 
+def test_twist_stack_guard():
+    print("P7b stacked same-axis twists: per-point guard")
+    base = lambda: Box(center=V(0.5, 0, 0), bounds=V(2.5, 0.05, 1.0))
+    cases = [("twists add", 1.2, 0.5, 0.5), ("twists cancel", 1.2, -1.1, 0.5)]
+    for name, k1, k2, _ in cases:
+        obj = base().apply_twist(k2, axis=0).apply_twist(k1, axis=0)
+        s = scene_of([obj], res=(32, 24))
+        check(f"{name}: per-point guard", s._ir_entries[0].twist_point)
+        tree = obj.to_ir()
+        lo, hi, margin, inv_l = _ir_guard_values(tree)
+        pts = RNG.uniform(np.asarray(lo) - margin, np.asarray(hi) + margin, (8_000, 3))
+        got = scene_field(s, pts)
+        bad, n = _ball_free(tree, pts, got)
+        check(f"{name}: no solid within the guarded distance", bad == 0, f"{bad} of {n} balls")
+        const = numpy_eval.evaluate(tree, pts) * inv_l
+        near = np.abs(const) < 0.2
+        ratio = float(np.median(np.abs(got[near]) / np.maximum(np.abs(const[near]), 1e-9)))
+        check(f"{name}: never shorter than the constant guard's step",
+              (np.abs(got[near]) >= np.abs(const[near]) - 1e-5).all(), f"median x{ratio:.2f}")
+    from fluidform.ir import analysis
+    check("twists on different axes, or over a shear, keep the constant guard",
+          analysis.twist_chain(base().apply_twist(0.5, axis=0).apply_twist(0.4, axis=1).to_ir()) is None
+          and analysis.twist_chain(base().apply_twist(0.5).apply_shear(k_xy=0.3).to_ir()) is None)
+    # Pivots off one axis line: the radius is not preserved, so the child bound is disabled
+    # and the guard falls back to the constant L (its value can change at run time).
+    tree = ir.Twist(ir.Twist(ir.Box((1.0, 0.1, 1.0)), 0.5, (0.0, 0.7, 0.0), 0), 0.5, (0.0, 0.0, 0.0), 0)
+    region = (np.array([-3.0, -3.0, -3.0]), np.array([3.0, 3.0, 3.0]))
+    check("pivots off one axis line: the child bound is disabled (1e30)",
+          analysis.twist_chain_child_lipschitz(tree, region) >= 1e30)
+    on_axis = ir.Twist(ir.Twist(ir.Box((1.0, 0.1, 1.0)), 0.5, (0.7, 0.2, 0.0), 0), 0.5, (0.3, 0.2, 0.0), 0)
+    check("pivots on one axis line: a finite child bound",
+          analysis.twist_chain_child_lipschitz(on_axis, region) < 1e3)
+
+
 def test_bake_unguarded():
     print("P6 SDF-cache bake")
     obj = Box(center=V(0, 0, 0), bounds=V(2.0, 0.3, 0.6)).apply_twist(1.2, axis=0)
@@ -429,6 +465,7 @@ if __name__ == "__main__":
     test_rerouting()
     test_live_edits()
     test_point_guard()
+    test_twist_stack_guard()
     test_bake_unguarded()
     test_shared_dispatch()
     failed = _results.count(False)
