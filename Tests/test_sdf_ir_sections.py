@@ -15,6 +15,9 @@ generator (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering).
   E5  WGSL (needs wgpu): the emitted code against the reference
   E6  SectionStrip: a filmstrip of slices of each kind of generator, on the
       same four backends
+  E7  an operator or a CSG operand on a section nobody has called `to_ir()` on:
+      the tree is first built while a kernel is traced, where the section's
+      table can't be read, so it is read when the operator is recorded
 
 Run standalone:
     python Tests/test_sdf_ir_sections.py
@@ -318,6 +321,38 @@ def test_strips():
               f"{float((err < 2 * TOL).mean()):.4f} within, max err {err.max():.1e}")
 
 
+def test_first_build_in_kernel():
+    print("E7 first built inside a kernel")
+    # Fresh objects each time: a to_ir() before the kernel (as the other
+    # tests make) caches the section's table and hides the problem.
+    def fresh():
+        return EvolvingSection(MazeSection(), 4.0)
+
+    def strip():
+        return SectionStrip(MazeSection(), count=3)
+
+    def run(obj, pts):
+        return class_sdf(obj, pts)
+
+    pts = RNG.uniform(-12, 12, (400, 3))
+    cases = {
+        "apply_twist": lambda: fresh().apply_twist(0.3),
+        "apply_shear": lambda: fresh().apply_shear(0.2),
+        "union with a section": lambda: ff.Sphere(center=V(0, 0, 0), radius=5.0).union(fresh(), k=0.5),
+        "section union a sphere": lambda: fresh().union(ff.Sphere(center=V(0, 0, 0), radius=5.0), k=0.5),
+        "strip, apply_shear": lambda: strip().apply_shear(0.2),
+    }
+    for name, make in cases.items():
+        obj = make()
+        try:
+            got = run(obj, pts)
+            want = numpy_eval.evaluate(obj.to_ir(), pts)
+            err = float(np.abs(got - want).max())
+            check(f"{name}: the first kernel builds the tree and matches the reference", err < TOL, f"{err:.1e}")
+        except Exception as e:  # noqa: BLE001
+            check(f"{name}: the first kernel builds the tree", False, f"{type(e).__name__}: {str(e).splitlines()[-1][:90]}")
+
+
 if __name__ == "__main__":
     test_routing()
     test_backends()
@@ -325,6 +360,7 @@ if __name__ == "__main__":
     test_edges()
     test_wgsl()
     test_strips()
+    test_first_build_in_kernel()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
