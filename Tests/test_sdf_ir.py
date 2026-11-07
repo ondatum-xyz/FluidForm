@@ -156,14 +156,22 @@ def test_no_recompile_on_value_change():
         got = p.evaluate(pts)
         ok = np.abs(got - numpy_eval.evaluate(tree, pts)).max() <= _tol(got)
         check(f"r={r} k={k} twist={t}: same program, new values used",
-              p is p1 and ok and p.compile_count == 1, f"compiles={p.compile_count}")
+              p.program is p1.program and ok and p.compile_count == 1, f"compiles={p.compile_count}")
     p2 = taichi_lower.compile(make(1.0, 0.0, 0.1).twist(0.0, axis=0))
-    check("new structure gets its own program", p2 is not p1 and len(taichi_lower._cache) == 2)
+    check("new structure gets its own program", p2.program is not p1.program and len(taichi_lower._cache) == 2)
     s1 = taichi_lower.compile(make(1.0, 0.0, 0.1), specialize=True)
     s2 = taichi_lower.compile(make(1.5, 0.0, 0.1), specialize=True)
     check("specialized: new values are a new program",
-          s1 is not s2 and s1 is not p1
-          and s1 is taichi_lower.compile(make(1.0, 0.0, 0.1), specialize=True))
+          s1.program is not s2.program and s1.program is not p1.program
+          and s1.program is taichi_lower.compile(make(1.0, 0.0, 0.1), specialize=True).program)
+    # Two live shapes of one structure: each handle keeps its own values.
+    a, b = taichi_lower.compile(make(1.0, 0.1, 0.2)), taichi_lower.compile(make(2.0, 0.3, -0.4))
+    ta, tb = make(1.0, 0.1, 0.2), make(2.0, 0.3, -0.4)
+    ea = np.abs(a.evaluate(pts) - numpy_eval.evaluate(ta, pts)).max()
+    eb = np.abs(b.evaluate(pts) - numpy_eval.evaluate(tb, pts)).max()
+    ea2 = np.abs(a.evaluate(pts) - numpy_eval.evaluate(ta, pts)).max()
+    check("two handles of one structure keep their own values (no set_params dance)",
+          a.program is b.program and max(ea, eb, ea2) <= 2e-4, f"{ea:.1e} {eb:.1e} {ea2:.1e}")
     try:
         p1.set_params(ir.Sphere(1.0))
         check("set_params rejects a different structure", False)

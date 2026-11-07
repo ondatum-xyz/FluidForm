@@ -113,16 +113,18 @@ def test_sharing(wgsl_run):
     t2 = ir.Box((0.4, 0.9, 0.3)).twist(1.1, axis=0)
     p1 = wgsl_run.compile(t1)
     p1.evaluate(pts)
-    pipe = p1._pipeline_
+    pipe = p1.program._pipeline_
     p2 = wgsl_run.compile(t2)
-    check("same structure: the same program", p2 is p1)
+    check("same structure: the same program", p2.program is p1.program)
     got = p2.evaluate(pts)
-    check("... pipelines are not rebuilt", p2._pipeline_ is pipe and pipe is not None)
+    check("... pipelines are not rebuilt", p2.program._pipeline_ is pipe and pipe is not None)
     check("... and the new values apply",
           np.abs(got - numpy_eval.evaluate(t2, pts)).max() < 2e-4
           and np.abs(got - numpy_eval.evaluate(t1, pts)).max() > 1e-2)
+    check("... and the first handle keeps its own values",
+          np.abs(p1.evaluate(pts) - numpy_eval.evaluate(t1, pts)).max() < 2e-4)
     other = wgsl_run.compile(ir.Box((1.0, 0.5, 0.5)).twist(0.4, axis=2))
-    check("a different structure: a different program", other is not p1)
+    check("a different structure: a different program", other.program is not p1.program)
 
 
 def _first_hits(trees_, cam, rd, t_max=16.0, step=0.004):
