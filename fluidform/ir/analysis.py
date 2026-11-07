@@ -125,12 +125,15 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         # background and every term so far (induction: if y <= x the step is
         # >= y - k / 4; if y > x it is x - k (1 - u)^2 / 4 and x >= M - k, with
         # y >= M leaving s - s^2 / 4k >= 0 of slack s = x - M + k <= 4k, and
-        # a larger s absorbing the k / 4). So {d <= level} for level below
-        # background - k needs a particle with |p - q| - radius <= level + k:
-        # the points' box grown by radius + level + k. From background - k up
-        # the background (no particle near) can satisfy it: unbounded. This
-        # is the library's own "radius + 0.35" inflation, now proven.
-        if level >= n.FLUID_BACKGROUND - n.FLUID_K:
+        # a larger s absorbing the k / 4). The start value is d0 = min(
+        # background, margin - radius) >= B = min(background, spacing -
+        # radius), the margin being the distance to the searched block's
+        # boundary (>= spacing). So {d <= level} for level below B - k needs a
+        # searched particle with |p - q| - radius <= level + k: the points'
+        # box grown by radius + level + k. From B - k up the start value
+        # (no particle near) can satisfy it: unbounded. This is the library's
+        # own "radius + 0.35" inflation, now proven.
+        if level >= min(n.FLUID_BACKGROUND, node.particles.spacing - node.radius) - n.FLUID_K:
             return None
         ext = node.particles.extent()
         if ext is None:

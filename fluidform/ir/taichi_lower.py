@@ -1057,12 +1057,17 @@ def _fluid_set(node, P, o):
     system = node.particles.system
     grid, pos = system.grid, system.pos
     spacing, k, background = node.particles.spacing, n.FLUID_K, n.FLUID_BACKGROUND
+    origin = node.particles.origin
 
     @ti.func
     def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
         # The library's loop (FluidSystem.SDF) over the system's own cell lists.
-        d = background
-        base = ti.floor(p * (1.0 / spacing), ti.i32)
+        gp = (p - ti.Vector(origin)) * (1.0 / spacing)
+        base = ti.floor(gp, ti.i32)
+        margin = 1e30
+        for ax in ti.static(range(3)):
+            margin = ti.min(margin, ti.min(gp[ax] - (base[ax] - 1.0), (base[ax] + 2.0) - gp[ax]))
+        d = ti.min(background, margin * spacing - P[b + o])
         for i in ti.static(range(-1, 2)):
             for j in ti.static(range(-1, 2)):
                 for m in ti.static(range(-1, 2)):

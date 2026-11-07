@@ -946,10 +946,10 @@ test M13 in the WGSL scene tests).
   brute-force march. The band switches between its cases (cap, bounds,
   near-face estimate) on f32-sized margins, so about one point in a thousand
   differs between NumPy and the shaders by up to the cap.
-- **A library finding, not fixed.** `EvolvingSection.twist` (the section's
-  twist angle) shadows `GeometryObject.twist` (the method), so
-  `EvolvingSection(...).apply_twist(k)` fails on the closure path
-  (`'float' object is not callable`). The IR path doesn't call it.
+- `EvolvingSection`'s own twist angle is stored as `section_twist` (the
+  `twist=` argument is unchanged): the old `twist` attribute shadowed the
+  `GeometryObject.twist` method, so `apply_twist` failed on the closure path
+  (issue #224). `test_sdf_ir_sections` E8 applies each warp with routing on and off.
 - **`SectionStrip`** (the filmstrip) is the same node: its spec marks it a
   strip, which swaps the wrapper for the nearest-two-slices min (each slice a
   flat section of the generator at its station, scaled, with the band taken
@@ -1012,45 +1012,58 @@ of points, joined by the exponential smooth minimum (`k = radius / 2`).
 `FluidSystem` is a `FluidSet` node over a `grids.Particles` holder (its `pos`,
 `num_particles` and cell grid, read when needed: a physics step is an edit, not
 a recompile, and WGSL/Slang `refresh` repack them). The node is the library's
-field, quirks kept, because the point is that every backend agrees with
-`FluidSystem.SDF`:
+field, because the point is that every backend agrees with `FluidSystem.SDF`:
 
-- It starts at a background distance of 2.0 and folds in
+- It starts at `min(2.0, margin - radius)`, `margin` being the distance from
+  `p` to the boundary of the block of 27 cells it searches, and folds in
   `|p - p_i| - radius` with the polynomial smooth union (`k = 0.35`) over the
-  particles binned in the 27 cells round `floor(p / spacing)`, cells in x, y, z
-  order. The fold is order dependent, so the order is part of the definition:
-  within a cell it is the particle index. The library's cell lists come from
-  an atomic scatter, so on a parallel backend that order inside a cell is
-  not fixed; the test runs Taichi on one CPU thread, where it matches.
-- The grid's origin is 0 and a particle's cell is `pos / spacing` truncated
-  toward zero and clamped into the grid, while a query's cells are floored and
-  range-checked. A particle at negative coordinates is therefore in cell 0
-  and unreachable from a query at those coordinates, which gets the
-  background. The renderer's physics box is -20..20 in x and z, so such
-  particles occur; the node reproduces the field as it is.
-- The field is not a distance bound: where a particle is just past the
-  neighbouring cells the field says 2.0, and a sphere-trace step can land a
-  little inside the surface. `lipschitz` is unproven. `bounds` is proven,
-  though: each fold step is `y - k h^2` (or exactly `x` or `y` when the two
-  differ by `k` or more), so it never undercuts the smaller of its inputs by
-  more than `k / 4`, and by induction the running value stays at or above
-  `min(background, every particle's |p - q| - radius) - k` whatever the order
-  or count (a clump of identical particles gets to within a few percent of
-  it). So `{d <= level}` lies in the particles' box grown by
-  `radius + level + k`, for `level` below `background - k` (1.65); from there
-  up the background itself can satisfy it and `bounds` says None. The
-  renderer's own `radius + 0.35` inflation is the level-0 case (it called it a
-  heuristic). The fluid is therefore a BVH leaf in the WGSL scene, culled
-  when the ray misses its box or another object is nearer, and `refresh`
-  reloads the box with the particles. Outside the box the scene sees the box
-  distance rather than the 2.0 background, which is the better bound.
+  particles binned in the in-range cells round `floor((p - origin) / spacing)`,
+  cells in x, y, z order, and within a cell by particle index.
+- The fold is order dependent, so the order is part of the definition, and the
+  library now makes it repeatable: `SpatialHash.build` sorts each cell by
+  particle index after its atomic scatter. (Issue #225 also found the
+  prefix sum there ran in parallel and produced wrong cell offsets on a
+  multi-threaded CPU in 28 of 30 builds; it is serial now.)
+- The grid has an origin, and a particle's cell is `(pos - origin) / spacing`
+  floored and clamped into the grid, as a query's cells are. It used to be 0,
+  with truncation, so a particle at negative coordinates sat in cell 0 and was
+  unreachable from a query there (the physics box is -20..20 in x and z). The
+  default origin is `(-20, 0, -20)` on a grid at least 40 cells wide in x and
+  z (the default 64 is), and 0 on a smaller custom one; `FluidSystem(origin=)`
+  sets it. A particle outside the grid is still clamped into an edge cell.
+- The field is still not a distance bound, but a sphere trace can no longer
+  step past a surface by more than `k`. Without the margin the far value was a
+  flat 2.0 and a particle just past the block (up to 2.6 away) was missed
+  entirely; now `min(B, a) - k <= d <= a` with `a` the nearest particle's
+  `|p - q| - radius` and `B = min(2, spacing - radius)`: a particle outside
+  the block is at least `margin` away, so the start value is at most `a`, and
+  the fold only goes down from it. The surface `{d <= 0}` lies within `a <= k`
+  (given `radius + k < spacing`), and `a` is 1-Lipschitz, so `d <= a <= (the
+  distance to the surface) + k`. `Tests/test_sdf_ir_fluid.py` F3b traces
+  300 rays: the old field passed the first surface in 3 of 50 hits, the new
+  one never. `lipschitz` is unproven. `bounds` is proven: each fold step is
+  `y - k h^2` (or exactly `x` or `y` when the two differ by `k` or more), so it
+  never undercuts the smaller of its inputs by more than `k / 4`, and by
+  induction the running value stays at or above `min(start value, every
+  searched particle's |p - q| - radius) - k` whatever the order or count (a
+  clump of identical particles gets to within a few percent of it). So
+  `{d <= level}` lies in the particles' box grown by `radius + level + k`, for
+  `level` below `B - k` (0.35 at radius 0.3 and spacing 1); from there up the
+  start value itself can satisfy it and `bounds` says None. The renderer's own
+  `radius + 0.35` inflation is the level-0 case (it called it a heuristic).
+  The fluid is therefore a BVH leaf in the WGSL scene, culled when the ray
+  misses its box or another object is nearer, and `refresh` reloads the box
+  with the particles. Outside the box the scene sees the box distance rather
+  than the far value, which is the better bound.
 - Taichi reads the system's own cell lists, so `grid.build` (what `update`
   calls) must have run; NumPy, WGSL and Slang bin the positions themselves
-  (`Particles.packed`: counts, cell starts, sorted positions, fixed size).
+  (`Particles.packed`: counts, resolution, spacing, origin, cell starts, sorted
+  positions, fixed size).
   The default 64^3 grid is 262,145 cell starts, about 1 MB in the parameter
   buffer.
 - `Tests/test_sdf_ir_fluid.py` checks the node against the class SDF, the
-  Taichi lowering and edits, the bound lemma and sampled sublevel sets, and
+  Taichi lowering and edits, the bound lemma, sampled sublevel sets, a sphere
+  trace against the tunnelling bound, the cell grid on parallel threads, and
   WGSL and Slang (field, refresh, a scene with the fluid as a culled leaf).
 
 ## The reference objects
