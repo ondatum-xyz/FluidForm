@@ -78,12 +78,17 @@ class WgslProgram:
     # --- parameters -------------------------------------------------------
     def set_params(self, node: n.Node) -> None:
         """Load ``node``'s PARAMs."""
+        self.params = self._buffer_for(node)
+
+    def _buffer_for(self, node: n.Node):
+        """A new parameter buffer (slots, then grid data) holding ``node``'s values."""
         if n.structural_key(node) != self.key:
             raise ValueError("node has a different structure; use compile()")
+        _, grid_data = wgsl_emit.pack_grids([node], self.n_params)
         data = np.concatenate([np.asarray(list(n.param_values(node)), dtype=np.float32),
-                               self._grid_data])
+                               grid_data])
         usage = self._wgpu.BufferUsage.STORAGE
-        self.params = self.device.create_buffer_with_data(data=data, usage=usage)
+        return self.device.create_buffer_with_data(data=data, usage=usage)
 
     def refresh(self, node: n.Node) -> None:
         """Re-read the data behind ``node``'s grids, tables and point sets
@@ -99,14 +104,15 @@ class WgslProgram:
                 layout="auto", compute={"module": module, "entry_point": "main"})
         return self._pipeline_
 
-    def _run(self, inp: np.ndarray, n_out: int) -> np.ndarray:
+    def _run(self, inp: np.ndarray, n_out: int, params=None) -> np.ndarray:
         dev, wgpu = self.device, self._wgpu
+        params = self.params if params is None else params
         pipe = self._pipeline()
         buf_in = dev.create_buffer_with_data(data=inp, usage=wgpu.BufferUsage.STORAGE)
         buf_out = dev.create_buffer(size=4 * n_out,
                                     usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
         group = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
-            {"binding": 0, "resource": {"buffer": self.params}},
+            {"binding": 0, "resource": {"buffer": params}},
             {"binding": 1, "resource": {"buffer": buf_in}},
             {"binding": 2, "resource": {"buffer": buf_out}},
         ])
@@ -119,22 +125,52 @@ class WgslProgram:
         dev.queue.submit([enc.finish()])
         return np.frombuffer(dev.queue.read_buffer(buf_out), dtype=np.float32).copy()
 
-    def evaluate(self, points) -> np.ndarray:
+    def evaluate(self, points, params=None) -> np.ndarray:
         """Signed distance at each row of ``points`` (N, 3), unguarded."""
         pts = np.asarray(points, dtype=np.float32)
         padded = np.zeros((len(pts), 4), np.float32)
         padded[:, :3] = pts
-        return self._run(padded, len(pts))
+        return self._run(padded, len(pts), params)
+
+    def instance(self, node: n.Node) -> "WgslInstance":
+        """A handle on this program that owns ``node``'s values."""
+        return WgslInstance(self, node)
 
 
-def compile(node: n.Node) -> WgslProgram:
-    """The cached program for ``node``'s structure, loaded with its values."""
+class WgslInstance:
+    """One tree's values on a shared :class:`WgslProgram`: the pipeline is
+    compiled once per structure, each handle keeps its own parameter buffer
+    (the program's ``set_params`` rewrites the shared one)."""
+
+    def __init__(self, program: WgslProgram, node: n.Node):
+        self.program = program
+        self.set_params(node)
+
+    def set_params(self, node: n.Node) -> None:
+        self.params = self.program._buffer_for(node)
+
+    def refresh(self, node: n.Node) -> None:
+        """Re-read the data behind grids, tables and point sets."""
+        self.set_params(node)
+
+    def evaluate(self, points) -> np.ndarray:
+        return self.program.evaluate(points, self.params)
+
+    @property
+    def sdf_source(self):
+        return self.program.sdf_source
+
+    @property
+    def _pipeline_(self):
+        return self.program._pipeline_
+
+
+def compile(node: n.Node) -> WgslInstance:
+    """A handle on the cached program for ``node``'s structure, with its values."""
     prog = _cache.get(n.structural_key(node))
     if prog is None:
         prog = _cache[n.structural_key(node)] = WgslProgram(node)
-    else:
-        prog.set_params(node)
-    return prog
+    return prog.instance(node)
 
 
 class WgslScene:

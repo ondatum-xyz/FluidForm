@@ -91,7 +91,7 @@ Nodes:
 | Module | Does |
 |---|---|
 | `numpy_eval.py` | float64 reference evaluator, no Taichi. Formulas mirror the existing ones exactly, so it doubles as a spec. |
-| `taichi_lower.py` | `compile(tree)` → a cached `Program` (a `@ti.func` + batch kernel). Values come from a parameter field; `specialize=True` bakes them in as constants instead. |
+| `taichi_lower.py` | `compile(tree)` → an `Instance` of a cached `Program` (a `@ti.func` + batch kernel); every handle of a structure shares the kernel and owns its values. Values come from a parameter field; `specialize=True` bakes them in as constants instead. |
 | `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, same rules and slot layout as `taichi_lower`; no Taichi or wgpu import. |
 | `sections.py`, `grids.py` | The data some nodes carry: a section generator's tables (`SectionSpec`), baked grids (`Grid`) and changing point lists (`Cloud`), each compared by identity and packed after the parameter slots. |
 | `slang_emit.py`, `slang_run.py` | Slang from the WGSL text (one set of rules), a runner for single trees and `SlangScene`, the scene tracer on slangpy (Metal). See [A Slang backend](#a-slang-backend). |
@@ -1139,9 +1139,6 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
   twists under CSG keep the constant L.
 - The cached-grid marching path is unguarded for warped objects (see the
   bake note above).
-- `compile()` shares one parameter field per structure, so two live shapes
-  of the same structure must `set_params` before each evaluation. A
-  renderer would give each object its own slot range in one buffer.
 
 ## Next phases
 

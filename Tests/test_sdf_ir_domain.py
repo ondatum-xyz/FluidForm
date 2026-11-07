@@ -158,7 +158,7 @@ def test_backends():
     again = taichi_lower.compile(b)
     got = again.evaluate(PTS)
     ok, fr, _ = frac_close(got, numpy_eval.evaluate(b, PTS.astype(np.float64)), 2e-5)
-    check("a value edit reuses the compiled program and takes effect", again is prog
+    check("a value edit reuses the compiled program and takes effect", again.program is prog.program
           and again.compile_count == before and ok)
 
 

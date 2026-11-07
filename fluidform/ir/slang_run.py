@@ -86,10 +86,14 @@ class SlangProgram:
         self.set_params(node)
 
     def set_params(self, node: n.Node) -> None:
+        self._P = self._buffer_for(node)
+
+    def _buffer_for(self, node: n.Node):
         if n.structural_key(node) != self.key:
             raise ValueError("node has a different structure; use compile()")
-        data = np.concatenate([np.asarray(list(n.param_values(node)), dtype=np.float32), self._grid_data])
-        self._P = self._buffer(data, 4)
+        _, grid_data = wgsl_emit.pack_grids([node], self.n_params)
+        data = np.concatenate([np.asarray(list(n.param_values(node)), dtype=np.float32), grid_data])
+        return self._buffer(data, 4)
 
     def refresh(self, node: n.Node) -> None:
         """Re-read the data behind grids, tables and point sets; no recompile."""
@@ -99,8 +103,12 @@ class SlangProgram:
     def _buffer(self, arr, stride, uav=False):
         return _make_buffer(arr, stride, uav)
 
-    def evaluate(self, points) -> np.ndarray:
+    def instance(self, node: n.Node) -> "SlangInstance":
+        return SlangInstance(self, node)
+
+    def evaluate(self, points, params=None) -> np.ndarray:
         """Signed distance at each row of ``points`` (N, 3), unguarded."""
+        P = self._P if params is None else params
         pts = np.asarray(points, dtype=np.float32)
         padded = np.zeros((len(pts), 4), np.float32)
         padded[:, :3] = pts
@@ -109,18 +117,37 @@ class SlangProgram:
         pbuf = self._buffer(padded, 16)
         obuf = self._buffer(out, 4, uav=True)
         self._kernel.dispatch(thread_count=self._spy.uint3(len(pts), 1, 1),
-                              vars={"P": self._P, "PTS": pbuf, "OUT": obuf, "CNT": count})
+                              vars={"P": P, "PTS": pbuf, "OUT": obuf, "CNT": count})
         return obuf.to_numpy().view(np.float32)[:len(pts)].copy()
 
 
-def compile(node: n.Node) -> SlangProgram:
-    """The cached program for ``node``'s structure, loaded with its values."""
+class SlangInstance:
+    """One tree's values on a shared :class:`SlangProgram` (see ``WgslInstance``)."""
+
+    def __init__(self, program: SlangProgram, node: n.Node):
+        self.program = program
+        self.set_params(node)
+
+    def set_params(self, node: n.Node) -> None:
+        self._P = self.program._buffer_for(node)
+
+    def refresh(self, node: n.Node) -> None:
+        self.set_params(node)
+
+    def evaluate(self, points) -> np.ndarray:
+        return self.program.evaluate(points, self._P)
+
+    @property
+    def sdf_source(self):
+        return self.program.sdf_source
+
+
+def compile(node: n.Node) -> SlangInstance:
+    """A handle on the cached program for ``node``'s structure, with its values."""
     prog = _cache.get(n.structural_key(node))
     if prog is None:
         prog = _cache[n.structural_key(node)] = SlangProgram(node)
-    else:
-        prog.set_params(node)
-    return prog
+    return prog.instance(node)
 
 
 # Binding numbers of wgsl_scene's buffers -> the global names in the Slang module.

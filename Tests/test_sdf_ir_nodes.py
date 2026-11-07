@@ -233,7 +233,7 @@ def test_taichi_lowering(objs):
     again = taichi_lower.compile(b)
     got = again.evaluate(PTS)
     check("a value edit reuses the compiled program",
-          again is prog and again.compile_count == before)
+          again.program is prog.program and again.compile_count == before)
     check("... and the new values take effect",
           float(np.abs(got - numpy_eval.evaluate(b, PTS.astype(np.float64))).max()) < 2e-5)
 

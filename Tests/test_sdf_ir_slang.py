@@ -132,6 +132,20 @@ def test_refresh():
           f"before {e0:.1e}, stale {stale:.1e}, refreshed {e1:.1e}")
 
 
+def test_handles():
+    print("L4 per-object values")
+    from fluidform import ir
+    from fluidform.ir import slang_run
+    pts = RNG.uniform(-3, 3, (2000, 3))
+    t1 = ir.Box((1.0, 0.5, 0.5)).twist(0.4, axis=0)
+    t2 = ir.Box((0.4, 0.9, 0.3)).twist(1.1, axis=0)
+    a, b = slang_run.compile(t1), slang_run.compile(t2)
+    ok = a.program is b.program
+    for h, t in ((a, t1), (b, t2), (a, t1)):
+        ok &= np.abs(h.evaluate(pts) - numpy_eval.evaluate(t, pts)).max() < 2e-4
+    check("two handles of one structure keep their own values", bool(ok))
+
+
 if __name__ == "__main__":
     try:
         from fluidform.ir import slang_run
@@ -144,6 +158,7 @@ if __name__ == "__main__":
     test_translation(all_trees)
     test_backends(all_trees)
     test_refresh()
+    test_handles()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

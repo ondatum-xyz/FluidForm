@@ -76,16 +76,56 @@ class Program:
         self._kernel(pts, out)
         return out
 
+    def instance(self, node: n.Node) -> "Instance":
+        """A handle on this program that owns ``node``'s values."""
+        return Instance(self, node)
+
     @property
     def compile_count(self) -> int:
         """Kernel instances Taichi has compiled for this program."""
         return len(self._kernel._primal.compiled_kernels)
 
 
-def compile(node: n.Node, specialize: bool = False) -> Program:
-    """The cached Program for ``node``'s structure, loaded with its params.
+class Instance:
+    """One object's view of a cached :class:`Program`: the compiled kernel is
+    shared by every tree of the structure, the values are this handle's own.
+    Evaluating loads them into the program's field first, so two handles of
+    one structure never see each other's ``set_params``."""
+
+    def __init__(self, program: Program, node: n.Node):
+        self.program = program
+        self.set_params(node)
+
+    def set_params(self, node: n.Node) -> None:
+        """Take ``node``'s PARAMs. It must have this program's structure."""
+        prog = self.program
+        if prog.specialize:
+            prog.set_params(node)  # validates: a specialized program's values are fixed
+            self._values = None
+            return
+        if n.structural_key(node) != prog.key:
+            raise ValueError("node has a different structure; use compile()")
+        self._values = np.asarray(n.param_values(node), dtype=np.float32)
+
+    def evaluate(self, points) -> np.ndarray:
+        if self._values is not None and self.program.n_params:
+            self.program.params.from_numpy(self._values)
+        return self.program.evaluate(points)
+
+    @property
+    def compile_count(self) -> int:
+        return self.program.compile_count
+
+    @property
+    def sdf(self):
+        return self.program.sdf
+
+
+def compile(node: n.Node, specialize: bool = False) -> Instance:
+    """A handle on the cached Program for ``node``'s structure, holding its params.
 
     With ``specialize`` the cache key includes the values too (see Program).
+    Handles of one structure share the compiled kernel but not the values.
     """
     key = n.structural_key(node)
     if specialize:
@@ -93,9 +133,7 @@ def compile(node: n.Node, specialize: bool = False) -> Program:
     prog = _cache.get(key)
     if prog is None:
         prog = _cache[key] = Program(node, specialize)
-    else:
-        prog.set_params(node)
-    return prog
+    return prog.instance(node)
 
 
 def lower_constant(node: n.Node):
