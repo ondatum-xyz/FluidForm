@@ -1544,7 +1544,8 @@ class EvolvingSection(_BandMixin, GeometryObject):
     skin : float
         Add a shell this thick just outside the envelope (the housing wall).
     twist : float
-        Rotate the section by this many radians over the length.
+        Rotate the section by this many radians over the length (stored as
+        ``section_twist``: ``twist`` is the ``GeometryObject`` warp method).
 
     For a section view, use the scene's slice planes (``scene.slices``):
     a plane across the axis, dragged along it, shows the section evolving.
@@ -1565,7 +1566,7 @@ class EvolvingSection(_BandMixin, GeometryObject):
         # A section with its own envelope shape (not a circle): see `envelope_dist`.
         self.custom_env = 1 if hasattr(section, "envelope_dist") else 0
         self.skin = float(skin)
-        self.twist = float(twist)
+        self.section_twist = float(twist)
         self.center = center if center is not None else ti.Vector([0.0, 0.0, 0.0])
         self.orientation = orientation if orientation is not None else ti.Vector([0.0, 0.0, 0.0, 1.0])
         R = max(section.max_radius, self.fixed_radius) + self.skin + 0.5
@@ -1581,10 +1582,10 @@ class EvolvingSection(_BandMixin, GeometryObject):
         frame (ignoring the envelope and the ends)."""
         s = ti.math.clamp(q.y / self.length, 0.0, 1.0)
         p = ti.Vector([q.x, q.z])
-        if ti.static(self.twist != 0.0):
-            a = -self.twist * s
+        if ti.static(self.section_twist != 0.0):
+            a = -self.section_twist * s
             p = ti.Vector([ti.cos(a) * p.x - ti.sin(a) * p.y, ti.sin(a) * p.x + ti.cos(a) * p.y])
-        return self._band_distance(p, s, 1.0 / self.length, self.twist)
+        return self._band_distance(p, s, 1.0 / self.length, self.section_twist)
 
     @ti.func
     def envelope_distance(self, q: ti.math.vec3) -> ti.f32:
