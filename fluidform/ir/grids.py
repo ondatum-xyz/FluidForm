@@ -141,19 +141,19 @@ class Particles:
     """The particles of a :class:`~fluidform.fluid_system.FluidSystem`, for a
     :class:`~fluidform.ir.nodes.FluidSet`: its ``pos`` and ``num_particles``
     fields and the cell grid it bins them into (``grid_res`` cells of
-    ``spacing``, origin at 0). Compares and hashes by identity; contents are
-    read when needed, so a physics step needs no recompile.
+    ``spacing``, corner at ``origin``). Compares and hashes by identity;
+    contents are read when needed, so a physics step needs no recompile.
 
-    A particle's cell is the library's: ``pos / spacing`` truncated toward
-    zero and clamped into the grid (``SpatialHash.get_cell_idx``). Within a
-    cell the order is the particle index (the library's own order inside a
-    cell is whatever its atomic scatter gave)."""
+    A particle's cell is the library's: ``(pos - origin) / spacing`` floored
+    and clamped into the grid (``SpatialHash.get_cell_idx``). Within a cell
+    the order is the particle index (``SpatialHash.build`` sorts each cell)."""
 
     def __init__(self, system):
         self.system = system
         self.capacity = int(system.max_particles)
         self.res = tuple(int(x) for x in system.grid.grid_res)
         self.spacing = float(system.grid.grid_spacing)
+        self.origin = tuple(float(x) for x in system.grid.origin)
 
     @property
     def n_cells(self) -> int:
@@ -165,14 +165,14 @@ class Particles:
 
     def cells(self, pts: np.ndarray) -> np.ndarray:
         """The grid cell index of each point."""
-        c = np.clip(np.trunc(pts / self.spacing).astype(np.int64), 0, np.asarray(self.res) - 1)
+        c = np.clip(np.floor((pts - self.origin) / self.spacing).astype(np.int64), 0, np.asarray(self.res) - 1)
         return c[:, 0] + self.res[0] * (c[:, 1] + self.res[1] * c[:, 2])
 
     def hash_size(self) -> int:
-        return 5 + self.n_cells + 1 + 3 * self.capacity
+        return 8 + self.n_cells + 1 + 3 * self.capacity
 
     def packed(self) -> np.ndarray:
-        """``[count, res(3), spacing, cell starts (cells + 1), x0, y0, z0, ...]``
+        """``[count, res(3), spacing, origin(3), cell starts (cells + 1), x0, y0, z0, ...]``
         with the particles sorted by cell (ties by index), float32: the WGSL layout."""
         if max(self.capacity, self.n_cells) >= 1 << 24:
             raise ValueError("a fluid of 2^24 particles or cells does not fit float32 indices")
@@ -181,10 +181,11 @@ class Particles:
         out[0] = len(pts)
         out[1:4] = self.res
         out[4] = self.spacing
+        out[5:8] = self.origin
         cell = self.cells(pts) if len(pts) else np.zeros(0, np.int64)
         order = np.argsort(cell, kind="stable")
-        out[5:5 + self.n_cells + 1] = np.concatenate([[0], np.cumsum(np.bincount(cell, minlength=self.n_cells))])
-        at = 5 + self.n_cells + 1
+        out[8:8 + self.n_cells + 1] = np.concatenate([[0], np.cumsum(np.bincount(cell, minlength=self.n_cells))])
+        at = 8 + self.n_cells + 1
         out[at:at + 3 * len(pts)] = pts[order].ravel()
         return out
 

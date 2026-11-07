@@ -6,6 +6,20 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Fluid and section fixes found by the IR (issues #224, #225).**
+  `EvolvingSection`'s own twist is now `section_twist` (the `twist=` argument
+  is unchanged): the old `twist` attribute shadowed `GeometryObject.twist`,
+  so `apply_twist` failed without IR routing. `FluidSystem`: the cell grid has
+  an origin (`FluidSystem(origin=)`; default `(-20, 0, -20)` on a grid at least
+  40 cells wide in x and z, else 0), so particles at negative coordinates now
+  form a surface instead of being invisible; the far value is a lower bound on
+  the distance to a particle rather than a flat 2.0, so sphere tracing can no
+  longer step past a surface by more than the blend width; `SpatialHash.build`
+  now runs its prefix sum serially (it was racing: wrong cell offsets in most
+  builds on a multi-threaded CPU) and sorts each cell by particle index, so the
+  order-dependent smooth union is repeatable. Rendered fluid surfaces are
+  unchanged where they were correct; the far-field value near the blobs and the
+  negative half of the box differ.
 - **SDF IR phase 3: the renderer uses the IR (Docs/SDF_IR.md).** For
   IR-built objects (closures are unchanged): (1) a fully-IR object reads its
   values from `Scene.ir_params`, so moving/resizing a warped object renders

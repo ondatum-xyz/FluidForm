@@ -640,13 +640,19 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
             raise ValueError("a FluidSet needs its particles packed (wgsl_emit.pack_grids)")
         at = _grid_offsets[node.particles][0]
         rx, ry, rz = node.particles.res
-        starts = at + 5
+        starts = at + 8
         pts = starts + node.particles.n_cells + 1
         f = lambda x: repr(float(x))
         out.append(f"{sig} {{\n"
                    f"    let k = {f(n.FLUID_K)};\n"
-                   f"    var d = {f(n.FLUID_BACKGROUND)};\n"
-                   f"    let base = vec3<i32>(floor(p * (1.0 / P[{at}u + 4u])));\n"
+                   f"    let sp = P[{at}u + 4u];\n"
+                   f"    let gp = (p - vec3<f32>(P[{at}u + 5u], P[{at}u + 6u], P[{at}u + 7u])) * (1.0 / sp);\n"
+                   "    let base = vec3<i32>(floor(gp));\n"
+                   "    let fb = vec3<f32>(base);\n"
+                   "    let margin = min(min(min(gp.x - (fb.x - 1.0), (fb.x + 2.0) - gp.x),\n"
+                   "                         min(gp.y - (fb.y - 1.0), (fb.y + 2.0) - gp.y)),\n"
+                   "                     min(gp.z - (fb.z - 1.0), (fb.z + 2.0) - gp.z));\n"
+                   f"    var d = min({f(n.FLUID_BACKGROUND)}, margin * sp - {_p(o)});\n"
                    "    for (var dx = -1; dx <= 1; dx = dx + 1) {\n"
                    "      for (var dy = -1; dy <= 1; dy = dy + 1) {\n"
                    "        for (var dz = -1; dz <= 1; dz = dz + 1) {\n"

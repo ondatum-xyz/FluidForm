@@ -653,12 +653,15 @@ def _fluid_set(node, p):
     fl = node.particles
     pts = fl.array()
     k = n.FLUID_K
-    d = np.full(len(p), n.FLUID_BACKGROUND)
+    res = np.asarray(fl.res)
+    gp = (p - fl.origin) / fl.spacing
+    base = np.floor(gp).astype(np.int64)
+    # No particle outside the searched block is nearer than its boundary.
+    margin = np.minimum(gp - (base - 1), (base + 2) - gp).min(axis=1)
+    d = np.minimum(n.FLUID_BACKGROUND, margin * fl.spacing - node.radius)
     if len(pts) == 0:
         return d
     cell = fl.cells(pts)
-    res = np.asarray(fl.res)
-    base = np.floor(p / fl.spacing).astype(np.int64)
     for dx in (-1, 0, 1):
         for dy in (-1, 0, 1):
             for dz in (-1, 0, 1):
