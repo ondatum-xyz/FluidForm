@@ -162,9 +162,16 @@ def _grid_node(obj, mode):
 
 
 def prepare(obj):
-    """Read a grid-backed object's baked data now, in Python scope. Its IR
-    tree is built while a kernel is traced, where Taichi fields can't be read;
-    this caches what that build needs."""
+    """Read a grid-backed or section object's baked data now, in Python scope.
+    Its IR tree is built while a kernel is traced, where Taichi fields can't be
+    read; this caches what that build needs."""
+    from ..evolving_section import EvolvingSection, SectionStrip
+    if isinstance(obj, (EvolvingSection, SectionStrip)):
+        from .sections import spec_for
+        try:
+            spec_for(obj)  # reads the section's tables into the cached spec
+        except (TypeError, ValueError, AttributeError):
+            pass
     if (hasattr(obj, "sdf_field") or hasattr(obj, "mesh_sdf_grid")) and not hasattr(obj, "_ir_grid"):
         from ..primitives import Polyhedron
         try:

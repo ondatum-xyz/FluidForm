@@ -419,6 +419,8 @@ class GeometryObject:
     def _ir_operand(other):
         """Builder for a CSG operand's tree, captured at composition time."""
         if isinstance(other, GeometryObject):
+            from .ir import from_objects
+            from_objects.prepare(other)  # its tree is built at kernel trace time
             return other._ir_snapshot()
         sdf = other.SDF
         return lambda: _irn.Native(sdf)
