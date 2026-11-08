@@ -68,8 +68,8 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` �
 | Workflow | Runs on | When | What |
 |---|---|---|---|
 | `ci.yml` | GitHub-hosted | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on Linux/Windows/macOS × py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10–3.13 and at minimum dependency versions, CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
-| `nightly.yml` | GitHub-hosted | 03:00 UTC daily, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
-| `gpu-metal.yml` | self-hosted Mac | 02:00 UTC daily, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
+| `nightly.yml` | GitHub-hosted | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
+| `gpu-metal.yml` | self-hosted Mac | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
 
 Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
 A suite that only fails without a GPU gets `needs_gpu`; one that asks for
