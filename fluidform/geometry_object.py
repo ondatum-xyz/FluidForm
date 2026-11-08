@@ -19,7 +19,12 @@ Material = ti.types.struct(
     ior=ti.f32,
     diffusivity=ti.f32,
     emissivity=ti.f32,
-    radiance=ti.types.vector(3, ti.f32)
+    radiance=ti.types.vector(3, ti.f32),
+    # Clearcoat: a clear dielectric layer (F0 = 0.04) over the base, e.g. a glossy
+    # glaze over ceramic. coat = layer weight (0 = off, the default); coat_roughness
+    # = its GGX roughness. Only used on opaque, non-metal materials.
+    coat=ti.f32,
+    coat_roughness=ti.f32,
 )
 
 @ti.data_oriented

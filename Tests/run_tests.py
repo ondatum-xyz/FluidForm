@@ -531,6 +531,20 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "issue114_s2_s3_fea",
+        "tags":    ["slow"],
+        "file":    "test_issue114_s2_s3_fea.py",
+        "desc":    "Issue #114 S2+S3: voxel hex8 FEA (matrix-free PCG, multigrid, periodic cells) on CPU float64 against closed forms: element patch test, uniform tension, cantilever (Euler-Bernoulli), plate with a hole (Kirsch/Peterson), thick cylinder (Lame), grid convergence, stress adjoint",
+        "timeout": 1800,
+    },
+    {
+        "name":    "issue114_s4_s5_lattice_topopt",
+        "tags":    ["slow"],
+        "file":    "test_issue114_s4_s5_lattice_topopt.py",
+        "desc":    "Issue #114 S4+S5: TPMS sheet fractions, unit-cell homogenisation and Gibson-Ashby fit, SIMP and graded-lattice optimisers (adjoint gradients against finite differences, budgets met)",
+        "timeout": 1800,
+    },
+    {
         "name":    "primitive_dispatch_parity",
         "file":    "test_primitive_dispatch_parity.py",
         "desc":    "Renderer primitive dispatch (evaluate_single_sdf) == each primitive's own SDF(p) at random points, rotated and translated, for every dispatched type (cones up, down and truncated); Pyramid, Pipe, Octahedron reported as known mismatches",

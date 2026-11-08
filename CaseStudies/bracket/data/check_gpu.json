@@ -1,0 +1,292 @@
+{
+ "solid@0.5": {
+  "design": "solid",
+  "h": 0.5,
+  "voxels": 6076000,
+  "solid_voxels": 3131180,
+  "mass_g": 1733.890925,
+  "precision": "f32",
+  "backend": "Apple M4 (Metal, float32)",
+  "support_volume_mm3": 3096.0,
+  "support_footprint_mm2": 168.0,
+  "cases": {
+   "vertical": {
+    "compliance_nmm": 3759.030422801423,
+    "max_von_mises_mpa": 650.8403930664062,
+    "p999_von_mises_mpa": 161.37513732910156,
+    "max_von_mises_gauss_mpa": 916.3123779296875,
+    "max_displacement_mm": 0.14931382181720199,
+    "iterations": 225,
+    "residual": 0.0009357940443453758,
+    "converged": true,
+    "solve_time_s": 275.9367732908577
+   },
+   "horizontal": {
+    "compliance_nmm": 2457.033677365697,
+    "max_von_mises_mpa": 258.4262390136719,
+    "p999_von_mises_mpa": 138.598388671875,
+    "max_von_mises_gauss_mpa": 371.17681884765625,
+    "max_displacement_mm": 0.09567681117322273,
+    "iterations": 170,
+    "residual": 0.0009207799097310647,
+    "converged": true,
+    "solve_time_s": 179.38527829106897
+   },
+   "diagonal": {
+    "compliance_nmm": 1817.307603135623,
+    "max_von_mises_mpa": 427.326171875,
+    "p999_von_mises_mpa": 129.3426513671875,
+    "max_von_mises_gauss_mpa": 584.9063110351562,
+    "max_displacement_mm": 0.07803849196198659,
+    "iterations": 170,
+    "residual": 0.0007985234130966051,
+    "converged": true,
+    "solve_time_s": 183.9384422081057
+   },
+   "torsion": {
+    "compliance_nmm": 517.088148919723,
+    "max_von_mises_mpa": 139.8598175048828,
+    "p999_von_mises_mpa": 62.450950622558594,
+    "max_von_mises_gauss_mpa": 197.28794860839844,
+    "max_displacement_mm": 0.05168882103986585,
+    "iterations": 160,
+    "residual": 0.0009642144594427336,
+    "converged": true,
+    "solve_time_s": 144.8261334169656
+   }
+  },
+  "wall_time_s": 809.922844171524
+ },
+ "solid@0.4": {
+  "design": "solid",
+  "h": 0.4,
+  "voxels": 11882500,
+  "solid_voxels": 6153710,
+  "mass_g": 1744.6998592000007,
+  "precision": "f32",
+  "backend": "Apple M4 (Metal, float32)",
+  "support_volume_mm3": 3237.888000000001,
+  "support_footprint_mm2": 178.56000000000003,
+  "cases": {
+   "vertical": {
+    "compliance_nmm": 3725.9015582191396,
+    "max_von_mises_mpa": 752.428466796875,
+    "p999_von_mises_mpa": 160.3889923095703,
+    "max_von_mises_gauss_mpa": 996.7159423828125,
+    "max_displacement_mm": 0.14948971701013045,
+    "iterations": 550,
+    "residual": 0.0032367708637734225,
+    "converged": false,
+    "solve_time_s": 990.06951020821
+   },
+   "horizontal": {
+    "compliance_nmm": 2402.8375049332453,
+    "max_von_mises_mpa": 292.4996032714844,
+    "p999_von_mises_mpa": 133.8661346435547,
+    "max_von_mises_gauss_mpa": 416.2389831542969,
+    "max_displacement_mm": 0.09500022300410182,
+    "iterations": 550,
+    "residual": 0.0021359089208672507,
+    "converged": false,
+    "solve_time_s": 994.4304980000015
+   },
+   "diagonal": {
+    "compliance_nmm": 1775.5945414924015,
+    "max_von_mises_mpa": 486.0379333496094,
+    "p999_von_mises_mpa": 128.220703125,
+    "max_von_mises_gauss_mpa": 662.14306640625,
+    "max_displacement_mm": 0.07720974213302928,
+    "iterations": 275,
+    "residual": 0.0008292369024976884,
+    "converged": true,
+    "solve_time_s": 472.2447367908899
+   },
+   "torsion": {
+    "compliance_nmm": 500.7766600211057,
+    "max_von_mises_mpa": 158.86456298828125,
+    "p999_von_mises_mpa": 60.39885711669922,
+    "max_von_mises_gauss_mpa": 224.2056427001953,
+    "max_displacement_mm": 0.04980052530548031,
+    "iterations": 250,
+    "residual": 0.0009001120486363491,
+    "converged": true,
+    "solve_time_s": 405.3408423329238
+   }
+  },
+  "wall_time_s": 2870.0943582057953
+ },
+ "topology@0.5": {
+  "design": "topology",
+  "h": 0.5,
+  "voxels": 5274360,
+  "solid_voxels": 767319,
+  "mass_g": 424.90289625,
+  "precision": "f32",
+  "backend": "Apple M4 (Metal, float32)",
+  "support_volume_mm3": 21886.375,
+  "support_footprint_mm2": 970.5,
+  "cases": {
+   "vertical": {
+    "compliance_nmm": 9985.43645054699,
+    "max_von_mises_mpa": 1236.03662109375,
+    "p999_von_mises_mpa": 388.8234558105469,
+    "max_von_mises_gauss_mpa": 1726.372802734375,
+    "max_displacement_mm": 0.3946832921908735,
+    "iterations": 675,
+    "residual": 0.004344723536421566,
+    "converged": false,
+    "solve_time_s": 199.08964270888828
+   },
+   "horizontal": {
+    "compliance_nmm": 6869.353572559668,
+    "max_von_mises_mpa": 631.214599609375,
+    "p999_von_mises_mpa": 301.2590637207031,
+    "max_von_mises_gauss_mpa": 1019.831787109375,
+    "max_displacement_mm": 0.29861333067708845,
+    "iterations": 775,
+    "residual": 0.0029508402136169546,
+    "converged": false,
+    "solve_time_s": 229.73448758292943
+   },
+   "diagonal": {
+    "compliance_nmm": 4666.118792515279,
+    "max_von_mises_mpa": 701.4485473632812,
+    "p999_von_mises_mpa": 320.8417053222656,
+    "max_von_mises_gauss_mpa": 1004.5220336914062,
+    "max_displacement_mm": 0.21916072043984947,
+    "iterations": 750,
+    "residual": 0.0016928428244679407,
+    "converged": false,
+    "solve_time_s": 223.6330185001716
+   },
+   "torsion": {
+    "compliance_nmm": 2758.6573038973715,
+    "max_von_mises_mpa": 469.74853515625,
+    "p999_von_mises_mpa": 221.3603973388672,
+    "max_von_mises_gauss_mpa": 634.044189453125,
+    "max_displacement_mm": 0.28939107607476505,
+    "iterations": 750,
+    "residual": 0.003931197438294883,
+    "converged": false,
+    "solve_time_s": 224.07607087516226
+   }
+  },
+  "wall_time_s": 879.7153131961823
+ },
+ "topology@0.4": {
+  "design": "topology",
+  "h": 0.4,
+  "voxels": 10275650,
+  "solid_voxels": 1509111,
+  "mass_g": 427.8631507200001,
+  "precision": "f32",
+  "backend": "Apple M4 (Metal, float32)",
+  "support_volume_mm3": 22437.952000000005,
+  "support_footprint_mm2": 1003.8400000000001,
+  "cases": {
+   "vertical": {
+    "compliance_nmm": 9909.258945459547,
+    "max_von_mises_mpa": 1431.8353271484375,
+    "p999_von_mises_mpa": 384.31103515625,
+    "max_von_mises_gauss_mpa": 1893.242431640625,
+    "max_displacement_mm": 0.39377613849854526,
+    "iterations": 700,
+    "residual": 0.0060542922310585804,
+    "converged": false,
+    "solve_time_s": 367.6028143330477
+   },
+   "horizontal": {
+    "compliance_nmm": 6796.093969281809,
+    "max_von_mises_mpa": 757.781494140625,
+    "p999_von_mises_mpa": 288.9344482421875,
+    "max_von_mises_gauss_mpa": 1026.5621337890625,
+    "max_displacement_mm": 0.2993577618809459,
+    "iterations": 800,
+    "residual": 0.004215609401202791,
+    "converged": false,
+    "solve_time_s": 429.6024810420349
+   },
+   "diagonal": {
+    "compliance_nmm": 4554.367933959959,
+    "max_von_mises_mpa": 790.1173095703125,
+    "p999_von_mises_mpa": 312.4148254394531,
+    "max_von_mises_gauss_mpa": 1135.579345703125,
+    "max_displacement_mm": 0.2163075813452278,
+    "iterations": 850,
+    "residual": 0.0024270285974423316,
+    "converged": false,
+    "solve_time_s": 434.9843401249964
+   },
+   "torsion": {
+    "compliance_nmm": 2734.841097115707,
+    "max_von_mises_mpa": 523.5261840820312,
+    "p999_von_mises_mpa": 223.0651397705078,
+    "max_von_mises_gauss_mpa": 670.3072509765625,
+    "max_displacement_mm": 0.28945246802389474,
+    "iterations": 850,
+    "residual": 0.005601526191159897,
+    "converged": false,
+    "solve_time_s": 438.7880107918754
+   }
+  },
+  "wall_time_s": 1677.005940914154
+ },
+ "lattice@0.5": {
+  "design": "lattice",
+  "h": 0.5,
+  "voxels": 5860400,
+  "solid_voxels": 913201,
+  "mass_g": 505.68505374999995,
+  "precision": "f32",
+  "backend": "Apple M4 (Metal, float32)",
+  "support_volume_mm3": 20757.375,
+  "support_footprint_mm2": 1693.75,
+  "cases": {
+   "vertical": {
+    "compliance_nmm": 11904.172059612036,
+    "max_von_mises_mpa": 1077.27783203125,
+    "p999_von_mises_mpa": 378.4785461425781,
+    "max_von_mises_gauss_mpa": 1444.5443115234375,
+    "max_displacement_mm": 0.4715342745753435,
+    "iterations": 700,
+    "residual": 0.009315595752948495,
+    "converged": false,
+    "solve_time_s": 285.877398584038
+   },
+   "horizontal": {
+    "compliance_nmm": 7355.8114789029005,
+    "max_von_mises_mpa": 532.9878540039062,
+    "p999_von_mises_mpa": 268.7220764160156,
+    "max_von_mises_gauss_mpa": 790.1028442382812,
+    "max_displacement_mm": 0.3144190311787984,
+    "iterations": 525,
+    "residual": 0.035255499734605754,
+    "converged": false,
+    "solve_time_s": 390.23952641594224
+   },
+   "diagonal": {
+    "compliance_nmm": 5284.29264953758,
+    "max_von_mises_mpa": 599.0216064453125,
+    "p999_von_mises_mpa": 284.9847106933594,
+    "max_von_mises_gauss_mpa": 889.50830078125,
+    "max_displacement_mm": 0.22875232976487744,
+    "iterations": 1125,
+    "residual": 0.004234509861590802,
+    "converged": false,
+    "solve_time_s": 4562.674614541931
+   },
+   "torsion": {
+    "compliance_nmm": 2129.5128869190603,
+    "max_von_mises_mpa": 330.1310119628906,
+    "p999_von_mises_mpa": 172.82174682617188,
+    "max_von_mises_gauss_mpa": 492.5788879394531,
+    "max_displacement_mm": 0.2386242520037238,
+    "iterations": 800,
+    "residual": 0.003943453561700096,
+    "converged": false,
+    "solve_time_s": 777.4597649159841
+   }
+  },
+  "wall_time_s": 6049.016535043716
+ }
+}
