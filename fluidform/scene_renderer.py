@@ -153,10 +153,10 @@ def _ir_finite_bounds(tree):
 def _ir_twist_child_lipschitz(tree, region):
     """Lipschitz bound of the child under a root twist stack, over what
     `region` maps to: the region swept round the twist axis (see
-    analysis.twist_chain_child_lipschitz). The per-point guard multiplies it
+    analysis.point_guard_child_lipschitz). The per-point guard multiplies it
     by the stack's own stretch at each point's radius."""
     from .ir import analysis
-    return analysis.twist_chain_child_lipschitz(tree, region)
+    return analysis.point_guard_child_lipschitz(tree, region)
 
 
 # A guard whose region never ends and whose scale is 1: the unguarded field.
@@ -170,7 +170,7 @@ class _IREntry:
     structure, captured here, with its values read from `Scene.ir_params`
     at [offset, offset + size): PARAMs, then 9 guard slots (lo, hi, margin,
     1/L, child L) when the structure has a twist or shear. `twist_point`
-    (the root is a stack of same-axis Twists over a child with no warp) makes the guard per point:
+    (the root is a stack of Twists over a child with no warp) makes the guard per point:
     the twist's stretch at each point's radius times child L, capped at L. sync_objects_to_gpu
     rewrites them from `obj.to_ir()`, so moving or re-parameterising the
     object needs no recompile, and `bounds` is always the bounds of what was
@@ -196,7 +196,7 @@ class _IREntry:
         self.guarded = self.live and any(isinstance(nd, (irn.Twist, irn.Shear)) for nd in nodes)
         self.size = self.n_params + (self.GUARD_SLOTS if self.guarded else 0)
         from .ir import analysis
-        self.twist_point = self.guarded and analysis.twist_chain(self.tree) is not None
+        self.twist_point = self.guarded and analysis.point_guard(self.tree) is not None
         self.bounds = None
         self._warned = False
 
@@ -3918,13 +3918,16 @@ class Scene:
 
     def _ir_group_guard(self, grp):
         """Trace time: (guarded, per-point twist, guard slot past base, twist
-        axis) for share group grp. A per-point twist is the root, so its
+        axis, same-axis depth, per-twist axes or ()) for share group grp. A per-point twist is the root, so its
         PARAMS come first: k at base, pivot at base + 1..3."""
         e = self._ir_groups[grp]
         on = self._ir_guard_on and e.guarded
         from .ir import analysis
-        depth = len(analysis.twist_chain(e.tree)) if e.twist_point else 1
-        return (on, on and e.twist_point, e.n_params, e.tree.axis if e.twist_point else 0, depth)
+        same_axis = e.twist_point and analysis.twist_chain(e.tree) is not None
+        depth = len(analysis.twist_chain(e.tree)) if same_axis else 1
+        # Twists about different axes: each one's axis, outermost first.
+        axes = tuple(t.axis for t in analysis.warp_chain(e.tree)) if e.twist_point and not same_axis else ()
+        return (on, on and e.twist_point, e.n_params, e.tree.axis if e.twist_point else 0, depth, axes)
 
     def _ir_frozen_guard(self, gi):
         """Trace time, for a non-live IR entry: (enabled, lo, hi, margin,
@@ -5755,6 +5758,35 @@ class Scene:
                         outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
                         if outside > self.ir_params[g + 6]:
                             dist = outside
+                        elif ti.static(gd[1] and len(gd[5]) > 0):
+                            # Twists about different axes: carry the point and
+                            # the step's radius through the stack, outermost
+                            # first. Each twist stretches a ball of radius rho
+                            # about q by at most (w + sqrt(w^2 + 4)) / 2,
+                            # w = |k| (r + rho), r = q's distance from its axis.
+                            q = p
+                            rho = ti.abs(dist)
+                            l_p = self.ir_params[g + 8]
+                            for ti_d in ti.static(range(len(gd[5]))):
+                                ax = ti.static(gd[5][ti_d])
+                                u = ti.static(0 if ax != 0 else 1)
+                                v = ti.static(2 if ax != 2 else 1)
+                                kk = self.ir_params[base + 4 * ti_d]
+                                c = ti.Vector([self.ir_params[base + 4 * ti_d + 1], self.ir_params[base + 4 * ti_d + 2],
+                                               self.ir_params[base + 4 * ti_d + 3]])
+                                rr = q - c
+                                w = ti.abs(kk) * (ti.sqrt(rr[u] * rr[u] + rr[v] * rr[v]) + rho)
+                                l_i = 0.5 * (w + ti.sqrt(w * w + 4.0))
+                                l_p *= l_i
+                                rho *= l_i
+                                ang = kk * rr[ax]
+                                cs = ti.cos(ang)
+                                sn = ti.sin(ang)
+                                q_new = rr
+                                q_new[u] = cs * rr[u] - sn * rr[v]
+                                q_new[v] = sn * rr[u] + cs * rr[v]
+                                q = q_new + c
+                            dist /= ti.min(l_p, 1.0 / self.ir_params[g + 7])
                         elif ti.static(gd[1]):
                             # A step of at most |dist| stays within
                             # radius r + |dist| of the twist axis,

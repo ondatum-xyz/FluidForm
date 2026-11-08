@@ -406,6 +406,44 @@ def test_twist_stack_guard():
           analysis.twist_chain_child_lipschitz(on_axis, region) < 1e3)
 
 
+def test_twist_chain_guard():
+    print("P7c twists about different axes: per-point guard")
+    base = lambda: Box(center=V(0.5, 0, 0), bounds=V(2.5, 0.05, 1.0))
+    from fluidform.ir import analysis
+    ribbon = lambda: Box(center=V(0, 0, 0), bounds=V(3.0, 0.03, 1.2))  # the bench's ribbon: long in x
+    cases = [("x then y", [(0.8, 0), (0.5, 1)], base, False), ("y then z", [(0.6, 1), (-0.7, 2)], base, False),
+             ("z, x, y", [(0.5, 2), (0.9, 0), (0.4, 1)], base, False),
+             ("ribbon, x then y", [(0.8, 0), (0.5, 1)], ribbon, True)]
+    for name, twists, make, gains in cases:
+        obj = make()
+        for k, ax in reversed(twists):
+            obj = obj.apply_twist(k, axis=ax)
+        s = scene_of([obj], res=(32, 24))
+        tree = obj.to_ir()
+        check(f"{name}: per-point chain guard", s._ir_entries[0].twist_point
+              and analysis.point_guard(tree) == "chain")
+        lo, hi, margin, inv_l = _ir_guard_values(tree)
+        pts = RNG.uniform(np.asarray(lo) - margin, np.asarray(hi) + margin, (8_000, 3))
+        got = scene_field(s, pts)
+        bad, n = _ball_free(tree, pts, got)
+        check(f"{name}: no solid within the guarded distance", bad == 0, f"{bad} of {n} balls")
+        const = numpy_eval.evaluate(tree, pts) * inv_l
+        near = np.abs(const) < 0.2
+        ratio = float(np.median(np.abs(got[near]) / np.maximum(np.abs(const[near]), 1e-9)))
+        check(f"{name}: never shorter than the constant guard's step",
+              (np.abs(got[near]) >= np.abs(const[near]) - 1e-5).all(), f"median x{ratio:.2f}")
+        if gains:
+            raw = numpy_eval.evaluate(tree, pts)
+            close = np.abs(raw) < 0.2  # near the surface the stretch is local; far out the cap applies
+            gain = float(np.median(np.abs(got[close]) / np.maximum(np.abs(const[close]), 1e-9)))
+            check(f"{name}: near the surface, longer than the constant guard's step", gain > 1.5,
+                  f"median x{gain:.2f} of {int(close.sum())} points")
+    check("twists on one axis keep the closed-form guard",
+          analysis.point_guard(base().apply_twist(0.5, axis=0).apply_twist(0.4, axis=0).to_ir()) == "axis")
+    check("a shear in the stack keeps the constant guard",
+          analysis.point_guard(base().apply_shear(k_xy=0.3).apply_twist(0.5).apply_twist(0.4, axis=0).to_ir()) is None)
+
+
 def test_bake_unguarded():
     print("P6 SDF-cache bake")
     obj = Box(center=V(0, 0, 0), bounds=V(2.0, 0.3, 0.6)).apply_twist(1.2, axis=0)
@@ -466,6 +504,7 @@ if __name__ == "__main__":
     test_live_edits()
     test_point_guard()
     test_twist_stack_guard()
+    test_twist_chain_guard()
     test_bake_unguarded()
     test_shared_dispatch()
     failed = _results.count(False)

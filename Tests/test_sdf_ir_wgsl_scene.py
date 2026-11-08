@@ -204,9 +204,47 @@ def test_twist_stack(wgsl_run):
         check(f"{name}: never shorter than the constant guard's step",
               bool((np.abs(got[near]) >= np.abs(const[near]) - 1e-4).all()),
               f"median x{np.median(np.abs(got[near]) / np.maximum(np.abs(const[near]), 1e-9)):.2f}")
-    other = box().twist(0.5, axis=0).twist(0.4, axis=1)
-    g = wgsl_run.WgslScene([other]).layout.groups[0]
-    check("twists on different axes keep the constant guard", g.guarded and not g.twist_point)
+    shear = box().twist(0.5, axis=0).shear((0.3, 0, 0, 0, 0, 0))
+    g = wgsl_run.WgslScene([shear]).layout.groups[0]
+    check("a shear over a twist keeps the constant guard", g.guarded and not g.twist_point)
+
+
+def test_twist_chain(wgsl_run):
+    print("M15b twists about different axes: per-point guard")
+    box = lambda: ir.Box((2.5, 0.05, 1.0)).at((0.5, 0, 0))
+    ribbon = lambda: ir.Box((3.0, 0.03, 1.2))  # the bench's ribbon: long in x
+    for name, twists, make, gains in (("x then y", [(0.8, 0), (0.5, 1)], box, False),
+                                      ("y then z", [(0.6, 1), (-0.7, 2)], box, False),
+                                      ("z, x, y", [(0.5, 2), (0.9, 0), (0.4, 1)], box, False),
+                                      ("ribbon, x then y", [(0.8, 0), (0.5, 1)], ribbon, True)):
+        tree = make()
+        for k, ax in reversed(twists):
+            tree = tree.twist(k, axis=ax)
+        s = wgsl_run.WgslScene([tree])
+        g = s.layout.groups[s.layout.group_of[0]]
+        check(f"{name}: per-point chain guard", g.twist_point and analysis.point_guard(tree) == "chain")
+        lo, hi, margin, inv_l = analysis.guard_values(tree)
+        pts = RNG.uniform(np.asarray(lo) - margin, np.asarray(hi) + margin, (6_000, 3))
+        got, _ = s.evaluate(pts)
+        ok = got > 1e-4
+        p, d = pts[ok], got[ok]
+        u = RNG.normal(size=(len(p), 48, 3))
+        u *= (RNG.uniform(0, 1, (len(p), 48, 1)) ** (1 / 3)) / np.linalg.norm(u, axis=-1, keepdims=True)
+        q = p[:, None, :] + 0.999 * d[:, None, None] * u
+        inside = numpy_eval.evaluate(tree, q.reshape(-1, 3)).reshape(len(p), 48) < -1e-5
+        check(f"{name}: no solid within the guarded distance", not inside.any(),
+              f"{int(inside.any(axis=1).sum())} of {len(p)} balls")
+        const = numpy_eval.evaluate(tree, pts) * inv_l
+        near = np.abs(const) < 0.2
+        ratio = float(np.median(np.abs(got[near]) / np.maximum(np.abs(const[near]), 1e-9)))
+        check(f"{name}: never shorter than the constant guard's step",
+              bool((np.abs(got[near]) >= np.abs(const[near]) - 1e-4).all()), f"median x{ratio:.2f}")
+        if gains:
+            raw = numpy_eval.evaluate(tree, pts)
+            close = np.abs(raw) < 0.2  # near the surface the stretch is local; far out the cap applies
+            gain = float(np.median(np.abs(got[close]) / np.maximum(np.abs(const[close]), 1e-9)))
+            check(f"{name}: near the surface, longer than the constant guard's step", gain > 1.5,
+                  f"median x{gain:.2f} of {int(close.sum())} points")
 
 
 def _aces_gamma(c):
@@ -1225,6 +1263,7 @@ if __name__ == "__main__":
         test_section_nodes(wgsl_run)
         test_section_taichi(wgsl_run)
         test_twist_stack(wgsl_run)
+        test_twist_chain(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
