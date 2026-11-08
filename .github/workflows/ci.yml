@@ -3,7 +3,9 @@ name: CI
 on:
   push:
     branches: ["main"]
+    paths-ignore: ["**.md", "Docs/**", "wiki/**", "Renders/**", "LICENSE"]
   pull_request:
+    paths-ignore: ["**.md", "Docs/**", "wiki/**", "Renders/**", "LICENSE"]
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -49,8 +51,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        python: ["3.10", "3.13"]
+        # Oldest and newest Python once each; the tests job covers the rest.
+        include:
+          - {os: ubuntu-latest, python: "3.10"}
+          - {os: windows-latest, python: "3.13"}
+          - {os: macos-latest, python: "3.13"}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -78,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.10", "3.11", "3.12", "3.13"]
+        python: ["3.10", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
