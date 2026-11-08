@@ -44,20 +44,27 @@ def _assert(cond, name, detail=""):
         _failures.append(msg)
 
 
-def sdf_at(obj, pts):
-    pts = np.asarray(pts, dtype=np.float32)
-    n = len(pts)
+def sampler(obj, n):
+    """A function evaluating obj.SDF at n points. Fields and kernel are made
+    once: each new field adds a Taichi SNode tree, and a process is capped at 512."""
     src = ti.Vector.field(3, ti.f32, shape=n)
     out = ti.field(ti.f32, shape=n)
-    src.from_numpy(pts)
 
     @ti.kernel
     def k():
         for i in range(n):
             out[i] = obj.SDF(src[i])
 
-    k()
-    return out.to_numpy().astype(np.float64)
+    def sample(pts):
+        src.from_numpy(np.asarray(pts, dtype=np.float32))
+        k()
+        return out.to_numpy().astype(np.float64)
+
+    return sample
+
+
+def sdf_at(obj, pts):
+    return sampler(obj, len(pts))(pts)
 
 
 CUBE = [(x, y, z) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
@@ -113,20 +120,20 @@ def test_r1_lower_bound():
 def test_r2_no_tunnelling():
     s = P.RevolutionSolid(PROFILE, grid_res=24)
     rng = np.random.default_rng(5)
-    miss = 0
-    for _ in range(200):
-        o = rng.uniform(-1, 1, 3) * np.array([0.6, 0.6, 0.0]) + np.array([0.0, 0.0, -8.0])
-        rd = np.array([0.0, 0.0, 1.0])
-        t, hit = 0.0, False
-        for _ in range(200):
-            d = sdf_at(s, [o + rd * t])[0]
-            if d < 0.01:
-                hit = True
-                break
-            t += d
-            if t > 16:
-                break
-        miss += (not hit)
+    n = 200
+    o = rng.uniform(-1, 1, (n, 3)) * np.array([0.6, 0.6, 0.0]) + np.array([0.0, 0.0, -8.0])
+    sample = sampler(s, n)
+    t = np.zeros(n)
+    hit = np.zeros(n, bool)
+    live = np.ones(n, bool)
+    for _ in range(200):  # all rays march together; a ray stops when it hits or passes t = 16
+        d = sample(o + np.array([0.0, 0.0, 1.0]) * t[:, None])
+        hit |= live & (d < 0.01)
+        live &= ~hit & (t <= 16)
+        t = np.where(live, t + d, t)
+        if not live.any():
+            break
+    miss = int((~hit).sum())
     _assert(miss == 0, "sphere-traced rays through the solid all hit it", f"{miss}/200 missed")
 
 
