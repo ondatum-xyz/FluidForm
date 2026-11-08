@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Per-point step guard for twists about different axes (SDF IR).** A root
+  stack of twists, about any axes, over a child with no warp is guarded per
+  point: the point and the step's radius go through each twist in turn, so the
+  guard follows the local stretch instead of the worst case over the bounds.
+  Marching a ribbon twisted about x then y takes 53 steps per ray on average
+  instead of 123 (`Tests/bench_sdf_ir_guard.py`). The field is unchanged
+  except where the constant guard was far too short; twists under CSG and
+  shears over twists keep the constant guard.
 - **Fluid and section fixes found by the IR (issues #224, #225).**
   `EvolvingSection`'s own twist is now `section_twist` (the `twist=` argument
   is unchanged): the old `twist` attribute shadowed `GeometryObject.twist`,

@@ -59,7 +59,7 @@ def _guarded(tree):
 
 
 def _twist_point(tree, guarded):
-    return guarded and analysis.twist_chain(tree) is not None
+    return guarded and analysis.point_guard(tree) is not None
 
 
 def object_values(tree: n.Node, guarded: bool, twist_point: bool) -> list[float]:
@@ -78,8 +78,8 @@ def object_values(tree: n.Node, guarded: bool, twist_point: bool) -> list[float]
 
 def _twist_child_lipschitz(tree, region):
     """Lipschitz bound of the child under a root twist stack, over the region
-    swept round its axis (analysis.twist_chain_child_lipschitz)."""
-    return analysis.twist_chain_child_lipschitz(tree, region)
+    swept round its axes (analysis.point_guard_child_lipschitz)."""
+    return analysis.point_guard_child_lipschitz(tree, region)
 
 
 @dataclass
@@ -227,6 +227,37 @@ class SceneLayout:
 
 # --- WGSL ------------------------------------------------------------------
 
+def _chain_guard(chain, gi) -> list[str]:
+    """Per-point guard for twists about different axes: carry the point and the
+    step's radius through the stack, outermost first. Each twist stretches a
+    ball of radius rho about q by at most (a + sqrt(a^2 + 4)) / 2, a = |k| (r + rho),
+    r = q's distance from that twist's axis; the ball stays a ball about the
+    twisted q, so rho grows by that factor and the product bounds the stack."""
+    a = "xyz"
+    out = ["        var q = p;", "        var rho = abs(d);", "        var l_p = P[g + 8u];"]
+    for i, t in enumerate(chain):
+        o = 4 * i
+        u, v = [c for c in range(3) if c != t.axis]
+        r2 = f"r.{a[u]} * r.{a[u]} + r.{a[v]} * r.{a[v]}"
+        q = ["r.x", "r.y", "r.z"]
+        q[u] = f"cs * r.{a[u]} - sn * r.{a[v]}"
+        q[v] = f"sn * r.{a[u]} + cs * r.{a[v]}"
+        out += [f"        {{",
+                f"            let c = vec3<f32>(P[b + {o + 1}u], P[b + {o + 2}u], P[b + {o + 3}u]);",
+                "            let r = q - c;",
+                f"            let w = abs(P[b + {o}u]) * (sqrt({r2}) + rho);",
+                "            let l_i = 0.5 * (w + sqrt(w * w + 4.0));",
+                "            l_p = l_p * l_i;",
+                "            rho = rho * l_i;",
+                f"            let ang = P[b + {o}u] * r.{a[t.axis]};",
+                "            let cs = cos(ang);",
+                "            let sn = sin(ang);",
+                f"            q = vec3<f32>({q[0]}, {q[1]}, {q[2]}) + c;",
+                "        }"]
+    out.append("        d = d / min(l_p, 1.0 / P[g + 7u]);")
+    return out
+
+
 def _group_fn(g: Group) -> str:
     """g{k}(p, b): the group's field with its step guard applied."""
     body = [f"fn {g.prefix}_field(p: vec3<f32>, b: u32) -> f32 {{",
@@ -237,7 +268,8 @@ def _group_fn(g: Group) -> str:
         r2 = " + ".join(f"q.{a[i]} * q.{a[i]}" for i in range(3) if i != g.axis)
         # A stack of same-axis twists is one twist of rate sum(k_i); each
         # twist's PARAMs are (k, pivot x3), the next twist's following.
-        depth = len(analysis.twist_chain(g.tree)) if g.twist_point else 1
+        same_axis = g.twist_point and analysis.twist_chain(g.tree) is not None
+        depth = len(analysis.twist_chain(g.tree)) if same_axis else 1
         k_sum = " + ".join(f"P[b + {4 * i}u]" for i in range(depth))
         body += [
             f"    let g = b + {gi}u;",
@@ -247,7 +279,10 @@ def _group_fn(g: Group) -> str:
             "    if (outside > P[g + 6u]) {",
             "        d = outside;",
         ]
-        if g.twist_point:
+        if g.twist_point and not same_axis:
+            body += ["    } else {"] + _chain_guard(analysis.warp_chain(g.tree), g.n_params)
+            body += ["    }"]
+        elif g.twist_point:
             body += [
                 "    } else {",
                 "        // A step of at most |d| stays within radius r + |d| of the twist axis,",

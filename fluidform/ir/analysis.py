@@ -385,6 +385,17 @@ def _shear_norm(a):
     return (a + math.sqrt(a * a + 4.0)) / 2.0
 
 
+def _twist_region(region, node):
+    """The region a twist's child sees: ``region`` swept round the axis."""
+    c = np.asarray(node.pivot, dtype=float)
+    r = _radius_from_axis(region, c, node.axis)
+    lo, hi = np.array(region[0], dtype=float) - c, np.array(region[1], dtype=float) - c
+    for i in range(3):
+        if i != node.axis:
+            lo[i], hi[i] = -r, r
+    return lo + c, hi + c
+
+
 def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> float:
     """Upper bound on |grad SDF| at every point of ``region`` (a world AABB;
     default ``bounds(node)``). ``math.inf`` when no bound is known.
@@ -443,13 +454,9 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
     if t is n.Twist:
         # Twisting keeps the axis coordinate and the radius, so the child
         # sees the region swept round the axis.
-        c = np.asarray(node.pivot)
-        r = _radius_from_axis(region, c, node.axis)
-        lo, hi = region[0] - c, region[1] - c
-        for i in range(3):
-            if i != node.axis:
-                lo[i], hi[i] = -r, r
-        return lipschitz(node.child, (lo + c, hi + c), native) * _shear_norm(abs(node.k) * r)
+        swept = _twist_region(region, node)
+        r = _radius_from_axis(region, np.asarray(node.pivot), node.axis)
+        return lipschitz(node.child, swept, native) * _shear_norm(abs(node.k) * r)
     if t is n.Shear:
         S = np.asarray(node.matrix())
         c = np.asarray(node.pivot)
@@ -498,6 +505,43 @@ def twist_chain_child_lipschitz(tree, region):
         if i != axis:
             lo[i], hi[i] = c[i] - r, c[i] + r
     return float(lipschitz(chain[-1].child, (lo, hi), native=1.0))
+
+
+def warp_chain(tree):
+    """The root twists of ``tree`` when it is a stack of twists, about any
+    axes, over a child with no warp: ``[outer, ..., inner]``, else None."""
+    chain, nd = [], tree
+    while isinstance(nd, n.Twist):
+        chain.append(nd)
+        nd = nd.child
+    if not chain or any(isinstance(x, (n.Twist, n.Shear)) for x in n.walk(nd)):
+        return None
+    return chain
+
+
+def warp_chain_child_lipschitz(tree, region):
+    """Lipschitz bound of the non-warp child under a :func:`warp_chain`, over
+    ``region`` swept round each twist's axis in turn, outermost first."""
+    chain = warp_chain(tree)
+    for t in chain:
+        region = _twist_region(region, t)
+    return float(lipschitz(chain[-1].child, region, native=1.0))
+
+
+def point_guard(tree):
+    """Which per-point step guard ``tree`` gets: ``"axis"`` for a stack of
+    same-axis twists (one twist of rate sum(k_i)), ``"chain"`` for twists
+    about different axes (each one's stretch applied in turn), else None."""
+    if twist_chain(tree) is not None:
+        return "axis"
+    return "chain" if warp_chain(tree) is not None else None
+
+
+def point_guard_child_lipschitz(tree, region):
+    """The child bound for whichever per-point guard :func:`point_guard` names."""
+    if twist_chain(tree) is not None:
+        return twist_chain_child_lipschitz(tree, region)
+    return warp_chain_child_lipschitz(tree, region)
 
 
 def guard_values(tree):

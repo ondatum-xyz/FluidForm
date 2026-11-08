@@ -225,7 +225,7 @@ bound over that region (`analysis.lipschitz(tree, region, native=1.0)`).
 Outside the region the distance to the bounds is used: the solid is inside
 them, so that distance is a lower bound. The guard's constants sit in the
 entry's slots, so they follow edits too. When the root is a twist with no
-warp below it, or a stack of same-axis twists over a child with no warp,
+warp below it, or a stack of twists (about any axes) over a child with no warp,
 the guard is per point instead (see [Phase 3 on Metal](#phase-3-on-metal)).
 
 The guard is for marching. It is a worst-case bound, so it also shrinks
@@ -348,8 +348,24 @@ twist), and opposing rates give a much shorter stretch than the constant
 (median step 1.9× longer for rates 1.2 and 0.5, 11.8× for 1.2 and −1.1, in
 `test_sdf_ir_render` P7b and `test_sdf_ir_wgsl_scene` M15). The pivots'
 positions are values, so they can leave the axis line after a compile; the
-child bound is then 1e30 and the cap falls back to the constant L. Twists on
-different axes do not preserve each other's radius and stay on the constant.
+child bound is then 1e30 and the cap falls back to the constant L.
+
+*Twists about different axes* do not preserve each other's radius, so the
+stack is walked: the point and the step's radius ρ (starting at |d|) go
+through each twist, outermost first. A twist about q, with q at distance r
+from its axis, stretches a ball of radius ρ by at most (a + √(a² + 4)) / 2,
+a = |k|(r + ρ); the ball stays a ball about the twisted q with ρ scaled by
+that factor, and the product of the factors times the child's bound (over the
+region swept round each axis in turn, `analysis.warp_chain_child_lipschitz`)
+is the local bound, capped at L. Near the surface it is far below the
+constant: for a ribbon with a twist about x (k = 0.8) over one about y
+(k = 0.5), L is 16.1 and the effective divisor is 2.0 to 3.1 within 0.5 of
+the surface. On `Tests/bench_sdf_ir_guard.py`'s eight ribbons (the y twist
+outermost, L = 10.7) the mean march steps fall from 123.4 (constant) to 53.1;
+the unguarded floor, which tunnels, is 14.6. Where every point is
+far from every axis (a ribbon long in the axis of the second twist, as in
+`test_sdf_ir_render` P7c's other cases) it ties the constant: it is never
+shorter, but gains nothing.
 `test_sdf_ir_render` P7 checks that no sampled ball of the guarded radius
 holds solid, before and after an edit. It catches a missing guard, but not
 a dropped `+ |d|`: that term rests on the argument above.
@@ -473,7 +489,7 @@ for IR-built objects, and `wgsl_run.WgslScene` runs it:
   `P[base ...]` (PARAMs, then 9 guard slots: the same layout as `Scene`).
   Eight ribbons and two ribbons emit the same shader text.
 - **Guard.** The constant guard, and the per-point guard for a root twist
-  (the stretch at each point's radius, capped at L), as in the Taichi
+  or stack of twists (the stretch at each point's radius, capped at L), as in the Taichi
   scene. `analysis.guard_values` serves both backends.
 - **BVH.** Median-split binary tree over the objects' IR bounds, traversed
   nearest-first with a 32-deep stack; objects with no finite bounds sit in a
@@ -1158,9 +1174,10 @@ SPIR-V and more; `slang_run.py` compiles and runs it through the optional
 - Objects with a `Native` part (a user `direct_sdf` class) are
   still baked and unbounded in the BVH: porting more primitives to IR
   nodes makes them live.
-- The guard is per point only for a root twist, or a stack of same-axis
-  twists, with no other warp below. Shears (a constant Jacobian) need nothing
-  more, but twists on different axes and twists under CSG keep the constant L.
+- The guard is per point only for a root twist, or a stack of twists about
+  any axes, with no other warp below. Shears (a constant Jacobian) need nothing
+  more, but twists under CSG keep the constant L (about 2× the unguarded
+  march steps on the bench's ribbons with a hole; see `bench_sdf_ir_guard.py`).
 - The cached-grid marching path is unguarded for warped objects (see the
   bake note above).
 
