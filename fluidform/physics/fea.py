@@ -182,7 +182,9 @@ def _kernels(fp):
                   acc: ti.types.ndarray(dtype=fp, ndim=1), accum_index: ti.i32):
         """y = free * (K x) at every node; acc[accum_index] += x . y."""
         nx, ny, nz = stiff.shape[0], stiff.shape[1], stiff.shape[2]
-        for i, j, k in ti.ndrange(y.shape[0], y.shape[1], y.shape[2]):
+        for i, j in ti.ndrange(y.shape[0], y.shape[1]):
+          part = ti.cast(0.0, fp)
+          for k in range(y.shape[2]):
             out = ti.Vector.zero(fp, 3)
             fr = free[i, j, k]
             if fr[0] + fr[1] + fr[2] > 0.0:
@@ -205,7 +207,8 @@ def _kernels(fp):
                                                    + ke[3 * lc + d, 3 * m + 2] * u[2])
                 out = out * fr
             y[i, j, k] = out
-            ti.atomic_add(acc[accum_index], x[i, j, k].dot(out))
+            part += x[i, j, k].dot(out)
+          ti.atomic_add(acc[accum_index], part)
 
 
     @ti.kernel
@@ -235,8 +238,11 @@ def _kernels(fp):
     @ti.kernel
     def _k_dot(a: ti.types.ndarray(dtype=vec3, ndim=3), b: ti.types.ndarray(dtype=vec3, ndim=3),
                s: ti.types.ndarray(dtype=fp, ndim=1), idx: ti.i32):
-        for i, j, k in ti.ndrange(a.shape[0], a.shape[1], a.shape[2]):
-            ti.atomic_add(s[idx], a[i, j, k].dot(b[i, j, k]))
+        for i, j in ti.ndrange(a.shape[0], a.shape[1]):
+            part = ti.cast(0.0, fp)
+            for k in range(a.shape[2]):
+                part += a[i, j, k].dot(b[i, j, k])
+            ti.atomic_add(s[idx], part)
 
 
     @ti.kernel
@@ -259,11 +265,14 @@ def _kernels(fp):
               p: ti.types.ndarray(dtype=vec3, ndim=3), ap: ti.types.ndarray(dtype=vec3, ndim=3),
               s: ti.types.ndarray(dtype=fp, ndim=1)):
         alpha = s[0] / s[1]
-        for i, j, k in ti.ndrange(x.shape[0], x.shape[1], x.shape[2]):
-            x[i, j, k] += alpha * p[i, j, k]
-            rr = r[i, j, k] - alpha * ap[i, j, k]
-            r[i, j, k] = rr
-            ti.atomic_add(s[3], rr.dot(rr))
+        for i, j in ti.ndrange(x.shape[0], x.shape[1]):
+            part = ti.cast(0.0, fp)
+            for k in range(x.shape[2]):
+                x[i, j, k] += alpha * p[i, j, k]
+                rr = r[i, j, k] - alpha * ap[i, j, k]
+                r[i, j, k] = rr
+                part += rr.dot(rr)
+            ti.atomic_add(s[3], part)
 
 
     @ti.kernel
