@@ -130,28 +130,37 @@ def homogenise(kind: str, rho: float, material: MechanicalMaterial = TI6AL4V, n:
     """Effective stiffness and stress amplification of one lattice cell.
 
     Six unit-strain periodic solves give C (6x6, volume-averaged stress).
-    The stress amplification k comes from a uniaxial and a pure-shear
-    macroscopic strain: the larger of (peak Gauss-point wall von Mises) /
-    (macroscopic von Mises of the averaged stress)."""
+    The stress amplification k comes from two more solves under a uniaxial and
+    a pure-shear macroscopic *stress* (strain = S sigma): the larger of
+    (peak Gauss-point wall von Mises) / (macroscopic von Mises of the
+    averaged stress)."""
     solid = unit_cell(kind, rho, n)
     rho_vox = float(solid.mean())
     fea = VoxelFEA(solid.astype(np.float32), 1.0 / n, material, periodic=True)
     C = np.zeros((6, 6))
     ok = True
-    k_peak = 0.0
     vol = n ** 3
     for c in range(6):
         eps = np.zeros(6)
         eps[c] = 1e-3
         res = fea.solve_periodic(eps, tol=tol, max_iter=20000)
         ok &= res.converged
-        avg = res.stress[solid].sum(axis=0) / vol
-        C[:, c] = avg / 1e-3
-        if c in (0, 3):                       # uniaxial x, shear yz
-            macro = float(_vm6(avg))
-            if macro > 0:
-                k_peak = max(k_peak, res.max_von_mises / macro)
+        C[:, c] = (res.stress[solid].sum(axis=0) / vol) / 1e-3
     C = 0.5 * (C + C.T)
+    # Stress amplification: load the cell with a macroscopic *stress* state (uniaxial, pure shear),
+    # strain = S sigma, and compare the peak Gauss-point wall von Mises with the macroscopic one.
+    S = np.linalg.inv(C)
+    k_peak = 0.0
+    for c in (0, 3):
+        sig = np.zeros(6)
+        sig[c] = 1.0
+        eps = S @ sig * 1e-3 * np.abs(C[c, c])      # a macroscopic stress of about 1e-3 |C_cc| ... scaled out below
+        res = fea.solve_periodic(eps, tol=tol, max_iter=20000)
+        ok &= res.converged
+        avg = res.stress[solid].sum(axis=0) / vol
+        macro = float(_vm6(avg))
+        if macro > 0:
+            k_peak = max(k_peak, res.max_von_mises / macro)
     # Cubic-symmetry averages: E from the compliance, G as the mean of C44.
     S = np.linalg.inv(C)
     E = 1.0 / np.mean(np.diag(S)[:3])

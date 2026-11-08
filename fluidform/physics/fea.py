@@ -537,6 +537,12 @@ class FEAResult:
 
     @property
     def max_von_mises(self) -> float:
+        """Largest element-centre von Mises stress, MPa (the quantity every design is judged by)."""
+        return float(self.von_mises.max())
+
+    @property
+    def max_von_mises_gauss(self) -> float:
+        """Largest von Mises stress at any Gauss point, MPa: higher, and more sensitive to a single voxel corner."""
         return float(self.von_mises_gauss_max.max())
 
     def percentile_von_mises(self, q: float = 99.9) -> float:
