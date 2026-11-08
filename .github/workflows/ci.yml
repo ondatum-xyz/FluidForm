@@ -90,7 +90,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-      - run: pip install -e . pytest
+      - run: pip install -e . "pytest<9.2"
       - name: Run suites
         run: python Tests/run_tests.py $SKIP_TAGS
 
@@ -106,7 +106,7 @@ jobs:
         run: |
           python Tests/ci_min_constraints.py > min-constraints.txt
           cat min-constraints.txt
-          pip install -c min-constraints.txt -e . pytest
+          pip install -c min-constraints.txt -e . "pytest<9.2"
           pip list
       - name: Run suites
         run: python Tests/run_tests.py $SKIP_TAGS
