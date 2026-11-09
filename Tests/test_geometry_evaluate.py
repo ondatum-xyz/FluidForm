@@ -8,6 +8,8 @@ or WGSL, and must agree with the object's own Taichi `.SDF`.
   E1  library primitives and CSG: NumPy and WGSL agree with `.SDF` in float32
   E2  an object with a Native part raises instead of returning a wrong value
   E3  a bad backend name raises
+  E4  physics `region_distance` samples through evaluate() and keeps the
+      Taichi path for a Native part
 
 Run standalone:
     python Tests/test_geometry_evaluate.py
@@ -109,8 +111,29 @@ def test_errors():
         check("a bad backend raises", True)
 
 
+def test_region_distance():
+    print("E4 physics region_distance")
+    from fluidform.physics.loads import region_distance
+    pts = np.random.default_rng(11).uniform(-2.0, 2.0, (300, 3))
+    obj = cases()["union"]
+    err = float(np.abs(region_distance(obj, pts) - taichi_values(obj, pts)).max())
+    check("library object: matches the Taichi SDF", err < 2e-4, f"max err {err:.1e}")
+
+    @ti.data_oriented
+    class Ball(GeometryObject):
+        direct_sdf = True
+
+        @ti.func
+        def SDF(self, p):
+            return p.norm() - 1.0
+
+    got = region_distance(Ball(), pts)
+    check("Native object: Taichi fallback", float(np.abs(got - (np.linalg.norm(pts, axis=1) - 1.0)).max()) < 2e-4)
+
+
 if __name__ == "__main__":
     test_backends()
+    test_region_distance()
     test_errors()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
