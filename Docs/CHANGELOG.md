@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Grid edits (offset, shell, smoothen, fillet, booleans, filters) run without Taichi kernels.**
+  `grid_ops` edits the baked grid as a NumPy array: re-distancing is jump flooding on the GPU
+  (2.3 s for a smoothen against 7.6 s on Taichi CPU; SciPy fallback), the rest NumPy/SciPy.
+  Against the Taichi kernels: offset, shell, median identical; gaussian/mean within 2e-5;
+  booleans 5e-7; smoothen/fillet within 0.3 voxel. The 260 MB jump-flood fields are gone;
+  booleans and resampling are about 3x slower than the kernels (NumPy lookup), to be moved
+  to the GPU.
 - **Mesh import voxelises without Taichi.** `MeshObject`'s exact-distance band and pseudonormal
   sign passes run as WGSL compute (NumPy fallback), and the exact distance transform that fills
   the rest of the grid is a three-pass GPU transform (scipy beyond 512 voxels per side). Same

@@ -34,7 +34,7 @@ Starting point: every library operator and object is an IR tree (`fluidform/ir/`
 
 ## Status (2026-11-09)
 
-Done: `GeometryObject.evaluate()` (1a); `scene_sampling` for mesh export, printability, voxelizer and grid-edit sampling; `physics.loads.region_distance`; mesh import voxelisation (WGSL/NumPy, GPU distance transform); the panel composite verified bit-exact on lavapipe and within 1 level on Metal; a rendercanvas/glfw window spike (`Docs/plans/spikes/window_spike.py`). Decisions: wgpu; rendercanvas (glfw backend) recommended. Deferred: fluids, `field`, `point_cloud` (Taichi fields read by Taichi render kernels, part of stage 5 with renderer parity). Next: the grid-edit operations (offset, shell, redistance, booleans, filters).
+Done: `GeometryObject.evaluate()` (1a); `scene_sampling` for mesh export, printability, voxelizer and grid-edit sampling; `physics.loads.region_distance`; mesh import voxelisation (WGSL/NumPy, GPU distance transform); the panel composite verified bit-exact on lavapipe and within 1 level on Metal; a rendercanvas/glfw window spike (`Docs/plans/spikes/window_spike.py`). Decisions: wgpu; rendercanvas (glfw backend) recommended. Deferred: fluids, `field`, `point_cloud` (Taichi fields read by Taichi render kernels, part of stage 5 with renderer parity). Grid-edit operations (`grid_ops`: offset, shell, GPU jump-flood redistance, booleans, filters) done. Still on Taichi: the grid storage itself (`sdf_grid`, read by the render kernels) and `sdf_scratch`. Next: renderer parity (stage 3), which also unblocks the fluids.
 
 ## Suggested first step
 

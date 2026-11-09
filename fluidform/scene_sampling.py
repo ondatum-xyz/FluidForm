@@ -34,13 +34,15 @@ def _trees(scene):
     return trees, idx
 
 
-def _grid_values(scene, pts):
-    """``Scene.sample_sdf_grid`` on NumPy: the baked grid, smoothstep-trilinear
-    inside its box, the distance to the box (+ 0.1) outside it."""
-    grid = scene.sdf_grid.to_numpy()
-    gmin = scene.grid_bounds_min[None].to_numpy().astype(np.float64)
-    gmax = scene.grid_bounds_max[None].to_numpy().astype(np.float64)
-    res = np.array(scene.grid_res, np.int64)
+def grid_values(grid, gmin, gmax, pts):
+    """``Scene.sample_sdf_grid`` on NumPy: the baked ``grid`` (an (n, n, n)
+    array over the box ``gmin..gmax``) at each row of ``pts``, smoothstep-
+    trilinear inside the box, the distance to the box (+ 0.1) outside it, and
+    the kernel's value 100 for a neighbour fetched past the last index."""
+    gmin = np.asarray(gmin, np.float64)
+    gmax = np.asarray(gmax, np.float64)
+    res = np.array(grid.shape, np.int64)
+    pts = np.asarray(pts, np.float64)
     inside = np.all((pts >= gmin) & (pts <= gmax), axis=1)
     out = np.empty(len(pts), np.float32)
     q = np.abs(pts[~inside] - (gmin + gmax) * 0.5) - (gmax - gmin) * 0.5
@@ -66,6 +68,11 @@ def _grid_values(scene, pts):
     c11 = mix(fetch(0, 1, 1), fetch(1, 1, 1), f[:, 0])
     out[inside] = mix(mix(c00, c10, f[:, 1]), mix(c01, c11, f[:, 1]), f[:, 2])
     return out
+
+
+def _grid_values(scene, pts):
+    return grid_values(scene.sdf_grid.to_numpy(), scene.grid_bounds_min[None].to_numpy(),
+                       scene.grid_bounds_max[None].to_numpy(), pts)
 
 
 def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rendered=False):
