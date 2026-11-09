@@ -10,6 +10,8 @@ the Taichi kernel the exports used before (`marching_cubes._sample_scene`).
   S3  the sampler declines (returns None) with a Native object or grid edits
   S4  mesh_scene through the new path gives the Taichi path's mesh (same
       vertex count within 1%)
+  S5  PrintabilityAnalyser: the IR-sampled analysis equals the one from the
+      scene's Taichi kernel (same overhang voxels and report)
 
 Run standalone:
     python Tests/test_scene_sampling.py
@@ -119,10 +121,35 @@ def test_mesh():
           f"{len(mesh.vertices)} vs {len(ref.vertices)} vertices")
 
 
+def test_printability():
+    print("S5 printability: IR sampling vs the Taichi fill kernel")
+    from fluidform.printability import PrintabilityAnalyser
+    from fluidform.primitives import Torus
+    from fluidform.scene_renderer import BuildVolume
+    bv = BuildVolume(center=[0, 25, 0], size=[60, 50, 60], self_supporting_angle_deg=45.0, layer_height=0.2)
+    sc = Scene(objects=[Box(center=V(0, 10, 0), bounds=V(12, 6, 9)), Torus(center=V(0, 24, 0), tx=12, ty=4)],
+               res=(64, 48), headless=True, build_volume=bv, sdf_cache=False)
+    sc.sync_objects_to_gpu()
+    a = PrintabilityAnalyser(sc)
+    ra = a.analyse()
+    real = scene_sampling.sample_grid
+    scene_sampling.sample_grid = lambda *args, **kw: None   # force the Taichi kernel
+    try:
+        b = PrintabilityAnalyser(sc)
+        rb = b.analyse()
+    finally:
+        scene_sampling.sample_grid = real
+    check("overhang voxels identical", int((a._state != b._state).sum()) == 0,
+          f"{int((a._state == 2).sum())} overhang voxels")
+    check("the surface was classified at all", int((a._state > 0).sum()) > 1000)
+    check("reports equal", ra == rb)
+
+
 if __name__ == "__main__":
     test_agreement()
     test_decline()
     test_mesh()
+    test_printability()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

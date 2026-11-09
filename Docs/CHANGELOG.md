@@ -6,6 +6,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Printability analysis runs on NumPy.** `PrintabilityAnalyser` samples the scene through
+  `scene_sampling` and classifies overhangs with a NumPy port of its Taichi kernel (same
+  voxels and report on the test scenes); the Taichi fill kernel is the fallback for grid edits
+  and Native objects.
 - **STL/mesh export samples the scene without Taichi when it can.** `scene_sampling.sample_grid`
   evaluates the objects' IR trees on NumPy (small grids) or WGSL (large ones) and
   `MarchingCubes.mesh_scene` uses it, falling back to the Taichi kernels for grid
