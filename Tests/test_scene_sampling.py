@@ -14,6 +14,8 @@ the Taichi kernel the exports used before (`marching_cubes._sample_scene`).
       scene's Taichi kernel (same overhang voxels and report)
   S6  SceneVoxelizer: solid, owner ids and colours through the IR equal the
       Taichi kernels' (owners compared where objects don't overlap)
+  S7  grid edits (shell, offset): rendered sampling equals the Taichi
+      `_sample_rendered` kernel, for the mesh, the voxels and the owners
 
 Run standalone:
     python Tests/test_scene_sampling.py
@@ -173,12 +175,49 @@ def test_voxelizer():
     check("three owners present", set(np.unique(got["obj_ids"][got["solid"]]).tolist()) == {0, 1, 2})
 
 
+def test_grid_edits():
+    print("S7 grid edits: rendered sampling vs the Taichi kernel")
+    from fluidform.voxelizer import SceneVoxelizer
+    sc = Scene(headless=True, objects=[Box(center=V(0, 0, 0), bounds=V(1.0, 0.6, 0.8)),
+                                       Sphere(center=V(1.4, 0, 0), radius=0.5)])
+    sc.sync_objects_to_gpu()
+    sc.shell(0.3)
+    sc.offset(0.1)
+    check("the scene holds grid edits", sc.has_grid_edits)
+    origin, step, shape = mc._sampling_grid(sc, 40)
+    g = ti.ndarray(ti.f32, shape=shape)
+    mc._sample_rendered(sc, g, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
+    ref = g.to_numpy()
+    got = scene_sampling.sample_grid(sc, origin, step, shape, rendered=True)
+    check("sampled (not declined)", got is not None)
+    err = float(np.abs(got - ref).max())
+    check("values equal the kernel's", err < 1e-4, f"max err {err:.1e}")
+    plain = scene_sampling.sample_grid(sc, origin, step, shape)
+    check("without rendered= the edits are ignored (the objects' union)",
+          float(np.abs(plain - ref).max()) > 0.05)
+    mesh = mc.MarchingCubes.mesh_scene(sc, resolution=40)
+    check("mesh_scene through the grid", mesh is not None and len(mesh.vertices) == len(mc._to_mesh(ref, origin, step).vertices))
+    v_ir = SceneVoxelizer(sc, resolution=32).voxelize()
+    real = scene_sampling.sample_grid
+    scene_sampling.sample_grid = lambda *a, **k: None
+    try:
+        v_ti = SceneVoxelizer(sc, resolution=32).voxelize()
+    finally:
+        scene_sampling.sample_grid = real
+    diff = int((v_ir["solid"] != v_ti["solid"]).sum())
+    check("voxelizer: solid voxels equal", diff <= 0.001 * int(v_ti["solid"].sum()),
+          f"{diff} of {int(v_ti['solid'].sum())} differ")
+    both = v_ir["solid"] & v_ti["solid"]
+    check("voxelizer: owners equal", int((v_ir["obj_ids"][both] != v_ti["obj_ids"][both]).sum()) == 0)
+
+
 if __name__ == "__main__":
     test_agreement()
     test_decline()
     test_mesh()
     test_printability()
     test_voxelizer()
+    test_grid_edits()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

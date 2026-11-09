@@ -4,8 +4,9 @@ Docs/plans/taichi_removal.md).
 `sample_grid(scene, origin, step, shape)` returns the scene's signed distance
 (the union of its non-reference objects, as `Scene.scene_sdf_with_id` computes
 it) on a (nx, ny, nz) float32 grid, through the IR on NumPy or WGSL, or None
-when the scene can't be described that way: grid edits pending, or an object
-with a Native part (a user direct_sdf class, or routing switched off). Callers then use
+when the scene can't be described that way: an object with a Native part (a
+user direct_sdf class, or routing switched off), or, for ``rendered=True``, a
+scene that mixes grid edits with non-bakeable objects. Callers then use
 their Taichi kernel.
 """
 import numpy as np
@@ -21,8 +22,6 @@ def _trees(scene):
     can't be used. Indices are positions in ``scene.objects``, the ids the
     renderer's object buffer uses."""
     from .ir import nodes as n
-    if scene.has_grid_edits:
-        return None
     trees, idx = [], []
     for i, obj in enumerate(scene.objects):
         if isinstance(obj, References) or not getattr(obj, "enabled", True):
@@ -35,12 +34,52 @@ def _trees(scene):
     return trees, idx
 
 
-def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False):
-    """The scene's SDF on the grid ``origin + (i, j, k) * step``. With
-    ``with_ids`` also the index in ``scene.objects`` of the object with the
-    lowest value at each sample (-1 where there is none); returns
-    ``(distance, ids)``. None if the scene can't be sampled this way."""
-    got = _trees(scene)
+def _grid_values(scene, pts):
+    """``Scene.sample_sdf_grid`` on NumPy: the baked grid, smoothstep-trilinear
+    inside its box, the distance to the box (+ 0.1) outside it."""
+    grid = scene.sdf_grid.to_numpy()
+    gmin = scene.grid_bounds_min[None].to_numpy().astype(np.float64)
+    gmax = scene.grid_bounds_max[None].to_numpy().astype(np.float64)
+    res = np.array(scene.grid_res, np.int64)
+    inside = np.all((pts >= gmin) & (pts <= gmax), axis=1)
+    out = np.empty(len(pts), np.float32)
+    q = np.abs(pts[~inside] - (gmin + gmax) * 0.5) - (gmax - gmin) * 0.5
+    out[~inside] = np.linalg.norm(np.maximum(q, 0.0), axis=1) + 0.1
+    p = pts[inside]
+    gp = (p - gmin) / (gmax - gmin) * (res - 1.0)
+    base = np.floor(gp)
+    f = gp - base
+    f = (f * f * (3.0 - 2.0 * f)).astype(np.float32)
+    b = base.astype(np.int64)
+
+    def fetch(di, dj, dk):
+        i, j, k = b[:, 0] + di, b[:, 1] + dj, b[:, 2] + dk
+        ok = (i >= 0) & (j >= 0) & (k >= 0) & (i < res[0]) & (j < res[1]) & (k < res[2])
+        v = np.full(len(p), 100.0, np.float32)      # the kernel's out-of-range value
+        v[ok] = grid[i[ok], j[ok], k[ok]]
+        return v
+
+    mix = lambda a, c, t: a + (c - a) * t
+    c00 = mix(fetch(0, 0, 0), fetch(1, 0, 0), f[:, 0])
+    c10 = mix(fetch(0, 1, 0), fetch(1, 1, 0), f[:, 0])
+    c01 = mix(fetch(0, 0, 1), fetch(1, 0, 1), f[:, 0])
+    c11 = mix(fetch(0, 1, 1), fetch(1, 1, 1), f[:, 0])
+    out[inside] = mix(mix(c00, c10, f[:, 1]), mix(c01, c11, f[:, 1]), f[:, 2])
+    return out
+
+
+def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rendered=False):
+    """The scene's SDF on the grid ``origin + (i, j, k) * step``: the objects'
+    union (``Scene.scene_sdf_with_id``), or with ``rendered=True`` the field
+    as the renderer marches it (``Scene.rendered_sdf``), which includes the
+    baked grid's edits (offset, shell, smoothen, booleans). With ``with_ids``
+    also the index in ``scene.objects`` of the object with the lowest value
+    at each sample (-1 where there is none); returns ``(distance, ids)``.
+    None if the scene can't be sampled this way."""
+    use_grid = rendered and scene.has_grid_edits
+    if use_grid and (scene.has_analytic_objects or not int(scene.use_sdf_cache[None])):
+        return None   # the renderer min()s the grid with an analytic layer there
+    got = _trees(scene) if (not use_grid or with_ids) else ([], [])
     if got is None:
         return None
     trees, idx = got
@@ -72,5 +111,7 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False):
         d = np.where(better, di, d)
         if with_ids:
             ids = np.where(better, i, ids)
+    if use_grid:
+        d = _grid_values(scene, pts)
     d = d.reshape(nx, ny, nz)
     return (d, ids.reshape(nx, ny, nz)) if with_ids else d

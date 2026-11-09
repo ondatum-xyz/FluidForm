@@ -17,6 +17,8 @@ import numpy as np
 from . import wgsl_emit
 from . import nodes as n
 
+# Points per dispatch of an evaluation (well under 65535 workgroups' worth).
+_EVAL_CHUNK = 1 << 21
 _WORKGROUP = 64
 
 _device = None
@@ -128,9 +130,14 @@ class WgslProgram:
     def evaluate(self, points, params=None) -> np.ndarray:
         """Signed distance at each row of ``points`` (N, 3), unguarded."""
         pts = np.asarray(points, dtype=np.float32)
-        padded = np.zeros((len(pts), 4), np.float32)
-        padded[:, :3] = pts
-        return self._run(padded, len(pts), params)
+        # A dispatch is at most 65535 workgroups (4.19M points): go in chunks.
+        out = np.empty(len(pts), np.float32)
+        for a in range(0, len(pts), _EVAL_CHUNK):
+            part = pts[a:a + _EVAL_CHUNK]
+            padded = np.zeros((len(part), 4), np.float32)
+            padded[:, :3] = part
+            out[a:a + len(part)] = self._run(padded, len(part), params)
+        return out
 
     def instance(self, node: n.Node) -> "WgslInstance":
         """A handle on this program that owns ``node``'s values."""

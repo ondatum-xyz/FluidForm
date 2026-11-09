@@ -122,8 +122,8 @@ class SceneVoxelizer:
         import time
         t0 = time.time()
 
-        sampled = None if from_grid else scene_sampling.sample_grid(
-            scene, mn + 0.5 * cell, cell, (N, N, N), with_ids=True)
+        sampled = scene_sampling.sample_grid(
+            scene, mn + 0.5 * cell, cell, (N, N, N), with_ids=True, rendered=from_grid)
         if sampled is not None:
             # Through the IR: no Taichi fields or kernels. Each solid voxel's
             # owner is the object with the lowest value there, its colour that
