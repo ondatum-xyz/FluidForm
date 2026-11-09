@@ -6,6 +6,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **STL/mesh export samples the scene without Taichi when it can.** `scene_sampling.sample_grid`
+  evaluates the objects' IR trees on NumPy (small grids) or WGSL (large ones) and
+  `MarchingCubes.mesh_scene` uses it, falling back to the Taichi kernels for grid
+  edits and objects with a user `direct_sdf` part.
 - **`GeometryObject.evaluate(points, backend="numpy"|"wgsl")`.** Samples an
   object's SDF through the IR without Taichi (float64 on NumPy, or on the GPU
   through wgpu); an object with a user `direct_sdf` part raises

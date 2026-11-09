@@ -140,6 +140,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "scene_sampling",
+        "file":    "test_scene_sampling.py",
+        "desc":    "scene_sampling.sample_grid: a Scene's SDF on a grid through the IR (NumPy, WGSL) vs the Taichi export kernel, unions/subtractions/disabled/reference objects; declines Native objects; mesh_scene unchanged",
+        "timeout": 300,
+    },
+    {
         "name":    "sdf_ir_fluid",
         "file":    "test_sdf_ir_fluid.py",
         "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the class SDF (quirks included) on NumPy/Taichi/WGSL/Slang, refresh without recompile",
