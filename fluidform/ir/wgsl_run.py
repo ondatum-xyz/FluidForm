@@ -302,7 +302,7 @@ class WgslScene:
         return cfg
 
     def _cfg(self, **kw):
-        cfg = np.zeros(32, np.float32)
+        cfg = np.zeros(40, np.float32)
         cfg[21], cfg[22] = len(self.layout.unbounded), self.layout.n_nodes
         for k, v in kw.items():
             cfg[k] = v
@@ -427,24 +427,185 @@ class WgslScene:
         pick the random streams (the same arguments give the same image).
         Materials, lights and the environment are as for :meth:`render`; a
         material's coat, textures, the HDRI, the floor and bounding box
-        overlays are not mirrored."""
-        ws = self._ws
-        if len(materials) != len(self.layout.trees):
-            raise ValueError("one material per object")
-        env = env or ws.Environment()
-        cfg = self._camera_cfg(cam, target, res, t_max, 1e-3, 0)
-        mat, e = self._shade_inputs(materials, lights, env)
-        cfg[27] = len(mat)
-        cfg[28] = max(int(max_bounces), 1)
-        cfg[31] = seed
-        n = res[0] * res[1]
-        accum = self._alloc(16 * n)
-        extra = [(7, np.concatenate([mat, e]))]
+        overlays are not mirrored. For a live view use :class:`PathSession`."""
+        sess = PathSession(self, res, materials, lights, env, max_bounces=max_bounces,
+                           t_max=t_max, seed=seed)
+        sess.set_camera(cam, target)
         for k in range(samples):
-            cfg[30] = first_sample + k
-            self._encode("path", cfg, n, out=accum, extra=extra)
-        a = self._read(accum).reshape(n, 4)
-        col = a[:, :3] / np.maximum(a[:, 3:4], 1.0)
-        x = col
-        mapped = np.clip((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0)
-        return (mapped ** (1.0 / 2.2)).reshape(res[0], res[1], 3).astype(np.float32)
+            sess.sample(first_sample + k)
+        return sess.image()
+
+    def session(self, res, materials, lights, env=None, **kw):
+        """A progressive path tracer on this scene: see :class:`PathSession`."""
+        return PathSession(self, res, materials, lights, env, **kw)
+
+
+class PathSession:
+    """The interactive path tracer: accumulation, display and convergence stay on the GPU.
+
+    Call :meth:`frame` once per displayed frame with the camera; it follows
+    ``progressive.Progressive`` (restart on a scene or camera change, a quick
+    frame while the camera moves, then 4x4, 2x2 and full-resolution passes
+    that accumulate until each 8x8 tile's variance is under ``threshold``)
+    and returns whether the display changed. :meth:`image` reads it back as an
+    (w, h, 3) array in [0, 1]; ``display`` is the GPU buffer (vec4 per pixel,
+    index ``i * h + j``) for a presenter to read in place. After editing the
+    scene (``WgslScene.set_tree``) or the materials, lights and environment
+    (:meth:`update`), the next frame restarts.
+    """
+
+    def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=1000.0,
+                 seed=0, threshold=1e-3):
+        from . import progressive
+        self.scene, self.res = scene, tuple(res)
+        self._wgpu, self._ws = scene._wgpu, scene._ws
+        self.device = scene.device
+        self.max_bounces, self.t_max, self.seed, self.threshold = int(max_bounces), t_max, seed, threshold
+        ts = self._ws.TILE_SIZE
+        self.tiles = (-(-res[0] // ts), -(-res[1] // ts))
+        self.state = progressive.Progressive(self.tiles[0] * self.tiles[1])
+        n = res[0] * res[1]
+        B = self._wgpu.BufferUsage
+        mk = lambda size, extra=0: self.device.create_buffer(
+            size=size, usage=B.STORAGE | B.COPY_SRC | B.COPY_DST | extra)
+        self.b_acc, self.b_m2, self.display = mk(16 * n), mk(16 * n), mk(16 * n)
+        self.b_conv = mk(4 * self.tiles[0] * self.tiles[1])
+        self.b_cfg = self.device.create_buffer(size=4 * 40, usage=B.STORAGE | B.COPY_DST)
+        self._mat = None
+        self.update(materials, lights, env)
+        self._cam = None
+        self._dirty = True
+        self._displayed = False
+        self.samples_taken = 0
+        self._pipes = {}
+
+    # -- state ---------------------------------------------------------------------------
+
+    def update(self, materials=None, lights=None, env=None) -> None:
+        """New materials, lights or environment (any may be omitted: unchanged); restarts."""
+        if materials is not None:
+            if len(materials) != len(self.scene.layout.trees):
+                raise ValueError("one material per object")
+            self._materials = materials
+        if lights is not None:
+            self._lights = lights
+        if env is not None or self._mat is None:
+            self._env = env or self._ws.Environment()
+        mat, e = self.scene._shade_inputs(self._materials, self._lights, self._env)
+        self._mat_rows = len(mat)
+        self._mat = self.scene._storage(np.concatenate([mat, e]))
+        self._dirty = True
+
+    def mark_scene_dirty(self) -> None:
+        """The scene was edited: the next frame restarts (and may animate, see Progressive)."""
+        self._dirty = True
+
+    def _clear(self) -> None:
+        enc = self.device.create_command_encoder()
+        for b in (self.b_acc, self.b_m2, self.b_conv):
+            enc.clear_buffer(b)
+        self.device.queue.submit([enc.finish()])
+
+    # -- kernels -------------------------------------------------------------------------
+
+    def _pipe(self, kind):
+        if kind not in self._pipes:
+            if kind == "path":
+                src = self._ws.emit_scene(self.scene.layout, "path")
+            else:
+                src = self._ws.emit_progressive(kind)
+            module = self.device.create_shader_module(code=src)
+            self._pipes[kind] = self.device.create_compute_pipeline(
+                layout="auto", compute={"module": module, "entry_point": "main"})
+        return self._pipes[kind]
+
+    def _dispatch(self, kind, entries, n):
+        pipe = self._pipe(kind)
+        group = self.device.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+            {"binding": b, "resource": {"buffer": buf}} for b, buf in entries])
+        enc = self.device.create_command_encoder()
+        cp = enc.begin_compute_pass()
+        cp.set_pipeline(pipe)
+        cp.set_bind_group(0, group)
+        cp.dispatch_workgroups((n + _WORKGROUP - 1) // _WORKGROUP)
+        cp.end()
+        self.device.queue.submit([enc.finish()])
+
+    def _write_cfg(self, sample, stride, adaptive):
+        cfg = self._cfg_base.copy()
+        cfg[30], cfg[31], cfg[32], cfg[33], cfg[34] = sample, self.seed, stride, float(adaptive), self.threshold
+        self.device.queue.write_buffer(self.b_cfg, 0, cfg.tobytes())
+
+    def set_camera(self, cam, target) -> bool:
+        """Point the camera; returns True if it moved since the last call (the first call
+        is a scene restart, not a movement)."""
+        cam, target = np.asarray(cam, np.float64), np.asarray(target, np.float64)
+        moved = self._cam is not None and not (np.array_equal(cam, self._cam[0])
+                                               and np.array_equal(target, self._cam[1]))
+        self._cam = (cam.copy(), target.copy())
+        cfg = self.scene._camera_cfg(cam, target, self.res, self.t_max, 1e-3, 0)
+        cfg[25] = self.tiles[0]
+        cfg[27] = self._mat_rows
+        cfg[28] = self.max_bounces
+        self._cfg_base = cfg
+        return moved
+
+    def sample(self, index, stride=1, adaptive=False) -> None:
+        """Add one path sample per pixel (every ``stride``-th) to the accumulation."""
+        sc = self.scene
+        self._write_cfg(index, stride, adaptive)
+        self._dispatch("path", [(0, sc.b_params), (1, sc.b_obj), (2, sc.b_nodes), (3, sc.b_unb),
+                                (4, self.b_cfg), (6, self.b_acc), (7, self._mat),
+                                (8, self.b_m2), (9, self.b_conv)], self.res[0] * self.res[1])
+        self.samples_taken += 1
+
+    def _show(self, stride) -> None:
+        self._write_cfg(0, stride, False)
+        self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display)],
+                       self.res[0] * self.res[1])
+
+    def _scan(self) -> int:
+        self._write_cfg(0, 1, False)
+        self._dispatch("converge", [(4, self.b_cfg), (5, self.b_acc), (8, self.b_m2), (9, self.b_conv)],
+                       self.tiles[0] * self.tiles[1])
+        conv = np.frombuffer(self.device.queue.read_buffer(self.b_conv), dtype=np.int32)
+        return int((conv == 1).sum())
+
+    # -- frames --------------------------------------------------------------------------
+
+    def frame(self, cam, target, moving=None, over_ui=False) -> bool:
+        """One displayed frame. ``moving`` defaults to "the camera differs from the last
+        frame's". Returns True if the display buffer was rewritten."""
+        moved = self.set_camera(cam, target)
+        if moving is None:
+            moving = moved
+        step = self.state.plan(moving=moving, scene_dirty=self._dirty, over_ui=over_ui)
+        self._dirty = False
+        if step.clear:
+            self._clear()
+        if step.samples == 0:
+            return False
+        for k in range(step.samples):
+            self.sample(step.first_sample + k, step.stride, step.adaptive)
+        self._show(step.stride if step.display == "blocks" else 1)
+        if step.mark:
+            self.state.scanned(self._scan())
+        self._displayed = True
+        return True
+
+    def image(self) -> np.ndarray:
+        """The display as an (w, h, 3) float32 array in [0, 1] (tone mapped now if no frame ran)."""
+        if not self._displayed:
+            self._show(1)
+        d = np.frombuffer(self.device.queue.read_buffer(self.display), dtype=np.float32)
+        return d.reshape(-1, 4)[:, :3].reshape(self.res[0], self.res[1], 3).copy()
+
+    @property
+    def sample_counts(self) -> np.ndarray:
+        """Samples taken per pixel, shape ``res``."""
+        a = np.frombuffer(self.device.queue.read_buffer(self.b_acc), dtype=np.float32).reshape(-1, 4)
+        return a[:, 3].reshape(self.res).astype(np.int32)
+
+    @property
+    def converged_tiles(self) -> int:
+        return int((np.frombuffer(self.device.queue.read_buffer(self.b_conv), dtype=np.int32) == 1).sum())

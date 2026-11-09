@@ -718,6 +718,30 @@ Differences, all known:
 - The primary ray uses the per-ray BVH walk of `march`, not the per-tile lists of the trace
   kernel; that is the next speed-up.
 
+#### The interactive loop
+
+`WgslScene.session(res, materials, lights, env)` returns a `PathSession`: the accumulation (rgb
+sum and count), the Welford variance, the display buffer and the per-tile convergence flags stay
+on the GPU, and `frame(cam, target)` is one displayed frame. The schedule is `Scene.render`'s in
+Ray Trace mode, kept in `ir/progressive.py` without any GPU so the tests can drive it:
+
+- a scene edit (`mark_scene_dirty`, `update`) or a camera that differs from the last frame's
+  restarts; a moving camera clears and takes two full-resolution samples a frame (no ghosting
+  across poses, 2 spp), and two edits in a row (a live fluid) hold the coarse stride;
+- once still, 4 frames of every 4th pixel, 4 of every 2nd, then every pixel, accumulating, the
+  coarse passes shown by repeating each sample over its block (`_rt_fill_blocks`);
+- at full resolution every 8th sample a tile kernel marks an 8x8 tile converged when each of its
+  pixels has more than 8 samples and the worst per-channel variance is under `threshold`
+  (default 1e-3, as `rt_adaptive_threshold`); the sample kernel then skips it. When all tiles
+  have converged `frame` does nothing and returns False, unless the pointer is over the panel;
+- `image()` reads the display back, or a presenter reads `display` (vec4 per pixel, `i * h + j`)
+  in place.
+
+On Metal (3 objects incl. a metal torus, 3 bounces): 4.3 ms per moving frame at 640x400 and 14 ms
+at 1280x800 (2 spp); 2.0 and 6.5 ms for a still frame (1 spp). Not mirrored: the temporal EMA
+denoiser of the first 20 still frames, and the lower-bounce motion kernel (not used by Taichi's
+loop since the full-quality kernel replaced it).
+
 ### Relaxed tracing
 
 `trace(..., relaxed=True, omega_max=1.6)` (and `render(..., relaxed=True)`)

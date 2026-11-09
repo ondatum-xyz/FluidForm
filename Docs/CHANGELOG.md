@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The WGSL path tracer has an interactive loop.** `WgslScene.session(...)` returns a
+  `PathSession` whose accumulation, tone-mapped display and per-tile convergence stay on the GPU;
+  `frame(cam, target)` follows `Scene.render`'s Ray Trace schedule (restart on a scene or camera
+  change, two samples a frame while the camera moves, 4x4, 2x2 and full-resolution passes, adaptive
+  skipping of converged 8x8 tiles, idle once everything has converged), kept in `ir/progressive.py`.
+  4.3 ms per moving frame at 640x400 on Metal, 14 ms at 1280x800.
 - **A path tracer on the WGSL backend.** `WgslScene.path_trace` renders what
   `Scene.render_raytrace_sample` does (jitter, diffuse global illumination, metal and glass
   scatter, Russian roulette, direct light with shadows, skylight) on the IR scene, with seeded
