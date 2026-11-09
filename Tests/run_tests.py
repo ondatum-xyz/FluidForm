@@ -134,6 +134,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "geometry_evaluate",
+        "file":    "test_geometry_evaluate.py",
+        "desc":    "GeometryObject.evaluate(points): Taichi-free SDF sampling through the IR (NumPy, WGSL) vs the object's own Taichi .SDF; Native parts raise",
+        "timeout": 300,
+    },
+    {
         "name":    "sdf_ir_fluid",
         "file":    "test_sdf_ir_fluid.py",
         "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the class SDF (quirks included) on NumPy/Taichi/WGSL/Slang, refresh without recompile",

@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`GeometryObject.evaluate(points, backend="numpy"|"wgsl")`.** Samples an
+  object's SDF through the IR without Taichi (float64 on NumPy, or on the GPU
+  through wgpu); an object with a user `direct_sdf` part raises
+  `NotImplementedError`. First step of the move off Taichi
+  (`Docs/plans/taichi_removal.md`).
+- **WGSL: no `pow()` of a negative base.** Schlick's Fresnel term and the
+  cylindrical/spherical gyroid took `pow` of a value that rounding can push
+  just below zero. Metal tolerated it; software Vulkan (lavapipe) returned NaN
+  and a glass pixel rendered black.
 - **Per-point step guard for twists about different axes (SDF IR).** A root
   stack of twists, about any axes, over a child with no warp is guarded per
   point: the point and the step's radius go through each twist in turn, so the
