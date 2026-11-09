@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **WGSL evaluation of more than 4.19M points.** `wgsl_run` dispatched one workgroup per 64
+  points and a dispatch is limited to 65535 workgroups, so an export above ~160³ samples failed
+  with a wgpu validation error. Evaluation now goes in chunks of 2M points.
+- **Exports sample grid edits without a Taichi kernel.** `scene_sampling.sample_grid(rendered=True)`
+  reads the baked grid (shell, offset, smoothen, booleans) with a NumPy port of the renderer's
+  smoothstep-trilinear lookup, so mesh export and voxelisation of an edited scene no longer need
+  `_sample_rendered`/`fill_voxel_grid`. The edits themselves are still computed by Taichi kernels;
+  a scene that mixes edits with non-bakeable objects keeps the Taichi sampler.
 - **`SceneVoxelizer` voxelises through the IR.** Solid, owner ids and colours come from
   `scene_sampling` with no Taichi fields or kernels (the same voxels as the Taichi path on
   the test scene; in overlaps the owner is the object with the lowest value). Grid edits and

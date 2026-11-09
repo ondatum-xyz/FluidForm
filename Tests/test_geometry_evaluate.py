@@ -83,7 +83,17 @@ def test_backends():
         if have_wgsl:
             err = float(np.abs(obj.evaluate(pts, backend="wgsl") - ref).max())
             check(f"{name}: wgsl", err < 5e-4, f"max err {err:.1e}")
-    if not have_wgsl:
+    if have_wgsl:
+        # more points than one dispatch can hold (65535 workgroups of 64)
+        big = np.random.default_rng(1).uniform(-2.0, 2.0, (4_400_000, 3))
+        obj = cases()["union"]
+        got = obj.evaluate(big, backend="wgsl")
+        want = obj.evaluate(big[::997])
+        err = float(np.abs(got[::997] - want).max())
+        check("4.4M points in one call (chunked dispatch)", len(got) == len(big) and err < 5e-4, f"max err {err:.1e}")
+        tail = float(np.abs(got[-1000:] - obj.evaluate(big[-1000:])).max())
+        check("... including the last chunk", tail < 5e-4, f"max err {tail:.1e}")
+    else:
         print("  [SKIP] wgsl: wgpu not available")
 
 
