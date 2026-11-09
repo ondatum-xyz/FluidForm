@@ -61,7 +61,8 @@ fn ir_gyroid_cylindrical(p: vec3<f32>, f: f32, n_theta: f32, axis_floor: f32) ->
     let r = length(p.xz);
     let q = ir_gyroid_abc(r * f, n_theta * atan2(p.z, p.x), p.y * f);
     let gt = n_theta / max(r, axis_floor);
-    return vec2<f32>(q.x, sqrt(pow(q.y * f, 2.0) + pow(q.z * gt, 2.0) + pow(q.w * f, 2.0)));
+    let g = vec3<f32>(q.y * f, q.z * gt, q.w * f);
+    return vec2<f32>(q.x, length(g));
 }
 
 fn ir_gyroid_spherical(p: vec3<f32>, f: f32, n_theta: f32, m_phi: f32, axis_floor: f32) -> vec2<f32> {
@@ -70,7 +71,8 @@ fn ir_gyroid_spherical(p: vec3<f32>, f: f32, n_theta: f32, m_phi: f32, axis_floo
     let q = ir_gyroid_abc(rho * f, n_theta * atan2(p.z, p.x), m_phi * atan2(d_axis, p.y));
     let gt = n_theta / max(d_axis, axis_floor);
     let gp = m_phi / rho;
-    return vec2<f32>(q.x, sqrt(pow(q.y * f, 2.0) + pow(q.z * gt, 2.0) + pow(q.w * gp, 2.0)));
+    let g = vec3<f32>(q.y * f, q.z * gt, q.w * gp);
+    return vec2<f32>(q.x, length(g));
 }
 
 fn ir_ls_gyroid(sp: vec3<f32>) -> f32 {

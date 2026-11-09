@@ -711,7 +711,7 @@ fn background(rd: vec3<f32>) -> vec3<f32> {{
 }}
 
 fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {{
-    return f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cos_theta, 5.0);
+    return f0 + (vec3<f32>(1.0) - f0) * pow(max(1.0 - cos_theta, 0.0), 5.0);
 }}
 
 fn distribution_ggx(n: vec3<f32>, h: vec3<f32>, roughness: f32) -> f32 {{
@@ -952,7 +952,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
         let cos_i = abs(dot(rd, nl));
         var r0 = (1.0 - m2.y) / (1.0 + m2.y);
         r0 = r0 * r0;
-        let fr = r0 + (1.0 - r0) * pow(1.0 - cos_i, 5.0);
+        let fr = r0 + (1.0 - r0) * pow(max(1.0 - cos_i, 0.0), 5.0);
         let refl = (1.0 - m0.w) * vec3<f32>(fr) + m0.w * fresnel_schlick(cos_i, m0.xyz);
         // refract (Taichi's convention: zero vector on total internal reflection)
         let k = 1.0 - eta * eta * (1.0 - dot(rd, nl) * dot(rd, nl));
