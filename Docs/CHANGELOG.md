@@ -6,6 +6,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`SceneVoxelizer` voxelises through the IR.** Solid, owner ids and colours come from
+  `scene_sampling` with no Taichi fields or kernels (the same voxels as the Taichi path on
+  the test scene; in overlaps the owner is the object with the lowest value). Grid edits and
+  Native objects keep the Taichi kernels.
 - **Printability analysis runs on NumPy.** `PrintabilityAnalyser` samples the scene through
   `scene_sampling` and classifies overhangs with a NumPy port of its Taichi kernel (same
   voxels and report on the test scenes); the Taichi fill kernel is the fallback for grid edits

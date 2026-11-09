@@ -12,6 +12,8 @@ the Taichi kernel the exports used before (`marching_cubes._sample_scene`).
       vertex count within 1%)
   S5  PrintabilityAnalyser: the IR-sampled analysis equals the one from the
       scene's Taichi kernel (same overhang voxels and report)
+  S6  SceneVoxelizer: solid, owner ids and colours through the IR equal the
+      Taichi kernels' (owners compared where objects don't overlap)
 
 Run standalone:
     python Tests/test_scene_sampling.py
@@ -145,11 +147,38 @@ def test_printability():
     check("reports equal", ra == rb)
 
 
+def test_voxelizer():
+    print("S6 voxelizer: IR vs the Taichi kernels")
+    from fluidform.voxelizer import SceneVoxelizer
+    a = Box(center=V(-1.0, 0, 0), bounds=V(0.8, 0.5, 0.6))
+    b = Sphere(center=V(1.2, 0, 0), radius=0.7)
+    b.material.color = V(0.9, 0.2, 0.1)
+    c = Cylinder(center=V(0, 1.6, 0), radius=0.4, height=0.8)
+    sc = Scene(objects=[a, b, c], res=(64, 48), headless=True, build_volume=None, sdf_cache=False)
+    ir = SceneVoxelizer(sc, resolution=40)
+    got = ir.voxelize()
+    real = scene_sampling.sample_grid
+    scene_sampling.sample_grid = lambda *args, **kw: None
+    try:
+        tc = SceneVoxelizer(sc, resolution=40)
+        ref = tc.voxelize()
+    finally:
+        scene_sampling.sample_grid = real
+    diff = int((got["solid"] != ref["solid"]).sum())
+    check("solid voxels equal", diff <= 0.001 * int(ref["solid"].sum()),
+          f"{diff} of {int(ref['solid'].sum())} differ")
+    both = got["solid"] & ref["solid"]
+    check("owner ids equal", int((got["obj_ids"][both] != ref["obj_ids"][both]).sum()) == 0)
+    check("colours equal", float(np.abs(got["colors"][both] - ref["colors"][both]).max()) < 1e-6)
+    check("three owners present", set(np.unique(got["obj_ids"][got["solid"]]).tolist()) == {0, 1, 2})
+
+
 if __name__ == "__main__":
     test_agreement()
     test_decline()
     test_mesh()
     test_printability()
+    test_voxelizer()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
