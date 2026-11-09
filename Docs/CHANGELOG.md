@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A path tracer on the WGSL backend.** `WgslScene.path_trace` renders what
+  `Scene.render_raytrace_sample` does (jitter, diffuse global illumination, metal and glass
+  scatter, Russian roulette, direct light with shadows, skylight) on the IR scene, with seeded
+  per-pixel random streams. No bias against the committed goldens on plain-solid scenes; scenes
+  with thin occluders differ because the Taichi shadow march is coarser (see `Docs/SDF_IR.md`,
+  "Path tracing"). 256 samples at 256x256 take 0.1-1.2 s on Metal. Renderer parity, stage 3 of
+  `Docs/plans/taichi_removal.md`; Taichi is still the renderer.
 - **Grid edits (offset, shell, smoothen, fillet, booleans, filters) run without Taichi kernels.**
   `grid_ops` edits the baked grid as a NumPy array: re-distancing is jump flooding on the GPU
   (2.3 s for a smoothen against 7.6 s on Taichi CPU; SciPy fallback), the rest NumPy/SciPy.

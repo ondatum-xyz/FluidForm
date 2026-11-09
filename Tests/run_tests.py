@@ -158,6 +158,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "wgsl_path",
+        "file":    "test_wgsl_path.py",
+        "desc":    "WGSL path tracer (WgslScene.path_trace): background, seeded random streams and 1/sqrt(n) noise, global illumination from bounces, no bias against the committed Taichi goldens of plain opaque scenes (needs wgpu)",
+        "timeout": 600,
+    },
+    {
         "name":    "sdf_ir_fluid",
         "file":    "test_sdf_ir_fluid.py",
         "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the class SDF (quirks included) on NumPy/Taichi/WGSL/Slang, refresh without recompile",
