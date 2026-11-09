@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Mesh import voxelises without Taichi.** `MeshObject`'s exact-distance band and pseudonormal
+  sign passes run as WGSL compute (NumPy fallback), and the exact distance transform that fills
+  the rest of the grid is a three-pass GPU transform (scipy beyond 512 voxels per side). Same
+  grids as the Taichi version (max difference 5e-5, no sign differences); a 82k-face mesh at 128³
+  takes 0.3 s warm, a 256³ grid 0.6 s (2.0 s with scipy's transform). The six triangle fields and
+  the scratch field are no longer allocated.
 - **WGSL evaluation of more than 4.19M points.** `wgsl_run` dispatched one workgroup per 64
   points and a dispatch is limited to 65535 workgroups, so an export above ~160³ samples failed
   with a wgpu validation error. Evaluation now goes in chunks of 2M points.
