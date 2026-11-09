@@ -392,6 +392,26 @@ class GeometryObject:
         nodes wrapping the Taichi function that computes them."""
         return self._ir_snapshot()()
 
+    def evaluate(self, points, backend: str = "numpy"):
+        """Signed distance at each row of ``points`` (shape (N, 3)), without
+        Taichi: through the IR on NumPy (float64) or, with
+        ``backend="wgsl"``, on the GPU through wgpu. Raises for an object
+        with a ``Native`` part (a user ``direct_sdf`` class), which only
+        Taichi can evaluate."""
+        from .ir import nodes as _n
+        tree = self.to_ir()
+        if any(isinstance(nd, _n.Native) for nd in _n.walk(tree)):
+            raise NotImplementedError(
+                f"{type(self).__name__} has a Native (Taichi-only) part; "
+                "describe it with IR nodes (Docs/DIRECT_SDF_TO_IR.md) to evaluate it here")
+        if backend == "numpy":
+            from .ir import numpy_eval
+            return numpy_eval.evaluate(tree, points)
+        if backend == "wgsl":
+            from .ir import wgsl_run
+            return wgsl_run.compile(tree).evaluate(points)
+        raise ValueError(f"backend must be 'numpy' or 'wgsl', got {backend!r}")
+
     def _ir_state(self):
         """(native base, ops) for the SDF as composed right now."""
         current = vars(self).get("SDF")
