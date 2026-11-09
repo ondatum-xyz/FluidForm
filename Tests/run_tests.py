@@ -152,6 +152,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "grid_ops",
+        "file":    "test_grid_ops.py",
+        "desc":    "grid_ops: the Scene's voxel-grid edits without Taichi kernels: GPU jump-flood re-distancing vs the NumPy fallback vs an analytic sphere, offset/shell/filters, booleans by world position, Scene edits end to end",
+        "timeout": 300,
+    },
+    {
         "name":    "sdf_ir_fluid",
         "file":    "test_sdf_ir_fluid.py",
         "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the class SDF (quirks included) on NumPy/Taichi/WGSL/Slang, refresh without recompile",

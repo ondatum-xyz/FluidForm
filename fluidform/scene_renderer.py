@@ -15,7 +15,7 @@ from .field import PointCloudField
 from .fluid_system import FluidSystem
 from .undo_stack import UndoStack
 from .window_title import strip_fps_from_window_titles
-from . import __version__
+from . import __version__, grid_ops
 from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
@@ -2075,32 +2075,23 @@ class Scene:
                   f"is fitted to the objects with room for the first growing edit only "
                   f"(offset/shell); apply the largest growth first, or before other edits.")
 
-    @ti.kernel
-    def _grid_edge_inside_count(self) -> ti.i32:
+    def _grid_edge_inside_count(self) -> int:
         """Inside (negative) voxels on the grid's six faces."""
-        n = 0
-        nx, ny, nz = self.grid_res[0], self.grid_res[1], self.grid_res[2]
-        for a, b in ti.ndrange(nx, nx):
-            # The grid is cubic (grid_res is n³), so one loop covers each
-            # face pair; edges and corners count more than once, consistently.
-            for f in ti.static(range(6)):
-                I = ti.Vector([0, a, b])
-                if ti.static(f == 1): I = ti.Vector([nx - 1, a, b])
-                if ti.static(f == 2): I = ti.Vector([a, 0, b])
-                if ti.static(f == 3): I = ti.Vector([a, ny - 1, b])
-                if ti.static(f == 4): I = ti.Vector([a, b, 0])
-                if ti.static(f == 5): I = ti.Vector([a, b, nz - 1])
-                if self.sdf_grid[I] < 0.0:
-                    n += 1
-        return n
+        return grid_ops.edge_inside_count(self.sdf_grid.to_numpy())
+
+    def _grid_edit(self, fn):
+        """Apply ``fn`` (NumPy array -> array) to the baked grid (grid_ops)."""
+        self.sdf_grid.from_numpy(np.ascontiguousarray(fn(self.sdf_grid.to_numpy()), dtype=np.float32))
+
+    def _grid_box(self):
+        """The baked grid's world-space box, as float64 arrays."""
+        return self.grid_bounds()
 
     # --- Offset / Shell / Smoothen / Fillet ---
 
-    @ti.kernel
-    def _grid_offset(self, amount: ti.f32):
+    def _grid_offset(self, amount):
         """Shift the isosurface by `amount` mm. Positive = grow, negative = shrink."""
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] -= amount
+        self._grid_edit(lambda g: grid_ops.offset(g, amount))
 
     def offset(self, mm: float):
         """Grow (positive) or shrink (negative) the baked surface by `mm`."""
@@ -2117,11 +2108,8 @@ class Scene:
         self._check_grid_clipping()
         return self
 
-    @ti.kernel
-    def _grid_shell(self, thickness: ti.f32):
-        half_t = thickness * 0.5
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.abs(self.sdf_grid[I]) - half_t
+    def _grid_shell(self, thickness):
+        self._grid_edit(lambda g: grid_ops.shell(g, thickness))
 
     def smoothen(self, mm: float):
         """Double offset (PicoGK pattern), re-distancing after each step.
@@ -2156,111 +2144,13 @@ class Scene:
     # _grid_offset only shifts the field by a constant, so offsets in a row
     # cancel unless the field is made a true distance to its new zero level
     # set in between; then features smaller than the offset are gone from
-    # the field and don't come back. Seeds are the voxels next to a sign
-    # change, each with its estimated nearest surface point; jump flooding
-    # spreads the nearest seed to every voxel, and the distance to that
-    # seed's surface point, with the voxel's own sign, replaces its value.
-
-    _JFA_NONE = -1
+    # the field and don't come back (grid_ops.redistance: jump flooding on
+    # the GPU, with a SciPy fallback).
 
     def _grid_redistance(self):
         """Replace sdf_grid with the distance to its zero level set."""
-        if getattr(self, "_jfa_seed", None) is None:
-            # Allocated on first use only (~260 MB at 256³).
-            self._jfa_seed = ti.field(dtype=ti.i32, shape=self.grid_res)
-            self._jfa_point = ti.Vector.field(3, dtype=ti.f32, shape=self.grid_res)
-        self._jfa_init()
-        k = 1
-        while k * 2 < max(self.grid_res):
-            k *= 2
-        steps = []
-        while k >= 1:
-            steps.append(k)
-            k //= 2
-        for k in steps + [2, 1]:   # JFA+2: extra small steps fix most errors
-            self._jfa_pass(k)
-        self._jfa_resolve()
-
-    @ti.func
-    def _grid_voxel_pos(self, I):
-        res_f = ti.Vector([float(self.grid_res[0]),
-                           float(self.grid_res[1]),
-                           float(self.grid_res[2])])
-        return self.grid_bounds_min[None] + I.cast(ti.f32) / (res_f - 1.0) * self.grid_size[None]
-
-    @ti.func
-    def _grid_clamped(self, I):
-        hi = ti.Vector([self.grid_res[0] - 1, self.grid_res[1] - 1, self.grid_res[2] - 1])
-        return self.sdf_grid[ti.max(0, ti.min(I, hi))]
-
-    @ti.func
-    def _jfa_unflat(self, s):
-        return ti.Vector([s // (self.grid_res[1] * self.grid_res[2]),
-                          (s // self.grid_res[2]) % self.grid_res[1],
-                          s % self.grid_res[2]])
-
-    @ti.kernel
-    def _jfa_init(self):
-        res = ti.Vector([self.grid_res[0], self.grid_res[1], self.grid_res[2]])
-        h = self.grid_size[None] / (res.cast(ti.f32) - 1.0)    # voxel spacing
-        for I in ti.grouped(self.sdf_grid):
-            d = self.sdf_grid[I]
-            seed = 0
-            for a in ti.static(range(3)):
-                for s in ti.static((-1, 1)):
-                    J = I + s * ti.Vector.unit(3, a, ti.i32)
-                    if 0 <= J[a] < res[a]:
-                        if (self.sdf_grid[J] < 0.0) != (d < 0.0):
-                            seed = 1
-            self._jfa_seed[I] = self._JFA_NONE
-            if seed:
-                # Nearest surface point: step back along the gradient,
-                # no further than a voxel (the sign change is that close).
-                g = ti.Vector([0.0, 0.0, 0.0])
-                for a in ti.static(range(3)):
-                    e = ti.Vector.unit(3, a, ti.i32)
-                    g[a] = (self._grid_clamped(I + e) - self._grid_clamped(I - e)) / (2.0 * h[a])
-                g2 = g.dot(g)
-                step = ti.Vector([0.0, 0.0, 0.0])
-                if g2 > 1e-12:
-                    step = d * g / g2
-                lim = h.norm()
-                n = step.norm()
-                if n > lim:
-                    step *= lim / n
-                self._jfa_point[I] = self._grid_voxel_pos(I) - step
-                self._jfa_seed[I] = (I[0] * res[1] + I[1]) * res[2] + I[2]
-
-    @ti.kernel
-    def _jfa_pass(self, k: ti.i32):
-        res = ti.Vector([self.grid_res[0], self.grid_res[1], self.grid_res[2]])
-        for I in ti.grouped(self.sdf_grid):
-            p = self._grid_voxel_pos(I)
-            best = self._jfa_seed[I]
-            best_d = 3.0e38
-            if best != self._JFA_NONE:
-                best_d = (self._jfa_point[self._jfa_unflat(best)] - p).norm_sqr()
-            for dx, dy, dz in ti.static(ti.ndrange((-1, 2), (-1, 2), (-1, 2))):
-                if ti.static(dx != 0 or dy != 0 or dz != 0):
-                    J = I + k * ti.Vector([dx, dy, dz])
-                    if (J >= 0).all() and (J < res).all():
-                        # In place: seeds are 32-bit, so reads never tear,
-                        # and a neighbour already updated is only nearer.
-                        s = self._jfa_seed[J]
-                        if s != self._JFA_NONE and s != best:
-                            dd = (self._jfa_point[self._jfa_unflat(s)] - p).norm_sqr()
-                            if dd < best_d:
-                                best_d = dd
-                                best = s
-            self._jfa_seed[I] = best
-
-    @ti.kernel
-    def _jfa_resolve(self):
-        for I in ti.grouped(self.sdf_grid):
-            s = self._jfa_seed[I]
-            if s != self._JFA_NONE:     # no surface in the grid: leave as is
-                dist = (self._jfa_point[self._jfa_unflat(s)] - self._grid_voxel_pos(I)).norm()
-                self.sdf_grid[I] = ti.select(self.sdf_grid[I] < 0.0, -dist, dist)
+        lo, hi = self._grid_box()
+        self._grid_edit(lambda g: grid_ops.redistance(g, lo, hi))
 
     # --- Boolean operations (field-level) ---
 
@@ -2318,43 +2208,25 @@ class Scene:
             self.grid_size[None] = ti.Vector(list(new_hi - new_lo))
             self.bake_sdf_grid()
 
-    @ti.kernel
-    def _grid_resample(self, lo: ti.types.vector(3, ti.f32), hi: ti.types.vector(3, ti.f32)):
+    def _grid_resample(self, lo, hi):
         """Move the grid to the box [lo, hi], resampling what it holds."""
-        res_f = ti.Vector([float(self.grid_res[0]),
-                           float(self.grid_res[1]),
-                           float(self.grid_res[2])])
-        for I in ti.grouped(self.sdf_grid):
-            p = lo + I.cast(ti.f32) / (res_f - 1.0) * (hi - lo)
-            self.sdf_scratch[I] = self.sample_sdf_grid(p)
-        self.grid_bounds_min[None] = lo
-        self.grid_bounds_max[None] = hi
-        self.grid_size[None] = hi - lo
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = self.sdf_scratch[I]
+        lo = np.asarray([float(x) for x in lo], np.float64)
+        hi = np.asarray([float(x) for x in hi], np.float64)
+        old_lo, old_hi = self._grid_box()
+        self._grid_edit(lambda g: grid_ops.resample(g, old_lo, old_hi, lo, hi))
+        self.grid_bounds_min[None] = ti.Vector(list(lo))
+        self.grid_bounds_max[None] = ti.Vector(list(hi))
+        self.grid_size[None] = ti.Vector(list(hi - lo))
 
-    @ti.kernel
-    def _grid_bool(self, other: ti.template(), op: ti.template()):
+    def _grid_bool(self, other, op):
         """Combine `other`'s grid into self's, voxel by world position.
-        Outside other's grid, other.sample_sdf_grid is the distance to its
+        Outside other's grid, other's lookup is the distance to its
         box (positive), so self is left alone there for every op but
         intersect, which clears it."""
-        res_f = ti.Vector([float(self.grid_res[0]),
-                           float(self.grid_res[1]),
-                           float(self.grid_res[2])])
-        gmin = self.grid_bounds_min[None]
-        gsize = self.grid_size[None]
-        for I in ti.grouped(self.sdf_grid):
-            p = gmin + I.cast(ti.f32) / (res_f - 1.0) * gsize
-            d_other = other.sample_sdf_grid(p)
-            d = self.sdf_grid[I]
-            if ti.static(op == self._BOOL_UNION):
-                d = ti.min(d, d_other)
-            elif ti.static(op == self._BOOL_SUBTRACT):
-                d = ti.max(d, -d_other)
-            else:
-                d = ti.max(d, d_other)
-            self.sdf_grid[I] = d
+        o_lo, o_hi = other.grid_bounds()
+        lo, hi = self._grid_box()
+        o_grid = other.sdf_grid.to_numpy()
+        self._grid_edit(lambda g: grid_ops.boolean(g, lo, hi, o_grid, o_lo, o_hi, op))
 
     # --- Spatial filters (Gaussian, Mean, Median) ---
 
@@ -2362,89 +2234,20 @@ class Scene:
         """3D Gaussian blur (separable) on the SDF grid.
         `sigma` is in voxels (not mm). Kernel radius = ceil(3*sigma)."""
         self._require_grid("gaussian")
-        r = int(max(1, round(3.0 * sigma)))
-        # Build 1D kernel weights
-        import math
-        weights = [math.exp(-0.5 * (x / sigma) ** 2) for x in range(-r, r + 1)]
-        s = sum(weights)
-        weights = [w / s for w in weights]
-        kernel_field = ti.field(dtype=ti.f32, shape=len(weights))
-        for k, w in enumerate(weights):
-            kernel_field[k] = w
-
-        # Separable: blur along each axis in turn using the pre-allocated scratch
-        for axis in range(3):
-            self._gaussian_pass(self.sdf_scratch, kernel_field, r, axis)
-            self._copy_grid(self.sdf_scratch)
+        self._grid_edit(lambda g: grid_ops.gaussian(g, sigma))
         return self
-
-    @ti.kernel
-    def _gaussian_pass(self, dst: ti.template(), kernel: ti.template(),
-                       radius: ti.i32, axis: ti.i32):
-        for I in ti.grouped(self.sdf_grid):
-            acc = 0.0
-            for k in range(-radius, radius + 1):
-                idx = I
-                if axis == 0:   idx = ti.Vector([I[0] + k, I[1], I[2]])
-                elif axis == 1: idx = ti.Vector([I[0], I[1] + k, I[2]])
-                else:           idx = ti.Vector([I[0], I[1], I[2] + k])
-                val = self._safe_grid_fetch(idx)
-                acc += val * kernel[k + radius]
-            dst[I] = acc
-
-    @ti.kernel
-    def _copy_grid(self, src: ti.template()):
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = src[I]
 
     def mean(self, radius: int = 1):
         """3D box-average filter. `radius` is in voxels."""
         self._require_grid("mean")
-        self._mean_filter(self.sdf_scratch, radius)
-        self._copy_grid(self.sdf_scratch)
+        self._grid_edit(lambda g: grid_ops.mean(g, radius))
         return self
-
-    @ti.kernel
-    def _mean_filter(self, dst: ti.template(), r: ti.i32):
-        for I in ti.grouped(self.sdf_grid):
-            acc = 0.0
-            count = 0.0
-            for di in range(-r, r + 1):
-                for dj in range(-r, r + 1):
-                    for dk in range(-r, r + 1):
-                        idx = ti.Vector([I[0] + di, I[1] + dj, I[2] + dk])
-                        acc += self._safe_grid_fetch(idx)
-                        count += 1.0
-            dst[I] = acc / count
 
     def median(self, radius: int = 1):
-        """3D median filter. `radius` is in voxels. Small radii only (1-2)
-        due to O(n³) kernel per voxel."""
+        """3D median filter. `radius` is in voxels."""
         self._require_grid("median")
-        self._median_filter(self.sdf_scratch, radius)
-        self._copy_grid(self.sdf_scratch)
+        self._grid_edit(lambda g: grid_ops.median(g, radius))
         return self
-
-    @ti.kernel
-    def _median_filter(self, dst: ti.template(), r: ti.i32):
-        for I in ti.grouped(self.sdf_grid):
-            # For small kernels, insertion-sort into a fixed-size buffer.
-            # Max window: radius=2 → 5³=125 elements. Use 125 as compile-time max.
-            buf = ti.Vector([0.0] * 125)
-            n = 0
-            for di in range(-r, r + 1):
-                for dj in range(-r, r + 1):
-                    for dk in range(-r, r + 1):
-                        idx = ti.Vector([I[0] + di, I[1] + dj, I[2] + dk])
-                        val = self._safe_grid_fetch(idx)
-                        # Insertion sort
-                        pos = n
-                        while pos > 0 and buf[pos - 1] > val:
-                            buf[pos] = buf[pos - 1]
-                            pos -= 1
-                        buf[pos] = val
-                        n += 1
-            dst[I] = buf[n // 2]
 
     # ──────────────────────────────────────────────────────────────────────
     # RISC query API  (Phase 5)
