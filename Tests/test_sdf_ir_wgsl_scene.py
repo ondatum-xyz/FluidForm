@@ -788,6 +788,11 @@ def test_glass(wgsl_run):
           f"{err[inner].mean():.1e} over {int(inner.sum())} pixels ({int(glass_px.sum())} behind the sphere)")
     check("... and no interior pixel is off by more than 0.05 (sampling noise)",
           float(err[inner].max()) < 0.05, f"max {err[inner].max():.3f}")
+    # WGSL leaves pow(x, y) undefined for x < 0. A near head-on ray has cos_i a rounding
+    # step above 1, and software Vulkan (lavapipe) returned NaN, which tonemapped to a black
+    # pixel; Metal tolerates it. Keep Schlick's base clamped.
+    check("... and Schlick's pow base is clamped to >= 0 (lavapipe gave NaN at cos > 1)",
+          "pow(1.0 - cos" not in Path(wgsl_scene.__file__).read_text())
     off3 = w3.render(cam3, tgt3, mats, [], env3, res3, glass=False)
     check("... where treating the sphere as opaque is wrong (the check has teeth)",
           float(np.abs(off3 - ref).max(axis=2)[glass_px].mean()) > 20 * float(err[glass_px].mean()))
