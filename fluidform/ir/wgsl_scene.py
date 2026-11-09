@@ -682,7 +682,7 @@ fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
 #      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
 # MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness),
 #      (alpha, ior)
-_SHADE_MAIN = """
+_SHADE_LIB = """
 const SH_PI: f32 = 3.14159;
 
 fn ambient_env(dir: vec3<f32>, bg: vec3<f32>, zen: vec3<f32>, grad: f32) -> vec3<f32> {{
@@ -807,6 +807,9 @@ fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f3
     return color;
 }}
 
+"""
+
+_SHADE_ENTRY = """
 @compute @workgroup_size({wg})
 fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let idx = gid.x;
@@ -856,7 +859,7 @@ GLASS_BIAS = 0.005  # origin offset off the interface, as the Taichi path tracer
 # ``max_bounces`` interactions adds the background along its direction, and
 # an escaped secondary ray adds it only when the skylight is on. An opaque
 # hit is shaded by ``shade_surface`` and ends the path (no diffuse GI).
-_GLASS_FN = """
+_MARCH_FN = """
 fn march(ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {{
     var s = rd;
     if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
@@ -901,7 +904,9 @@ fn march(ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {{
     }}
     return vec2<f32>(-1.0, -1.0);
 }}
+"""
 
+_GLASS_COLOR_FN = """
 fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<f32> {{
     let max_b = u32(C[28]);
     let sky_on = env(1u).w > 0.5;
@@ -990,6 +995,139 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
 }}
 """
 
+# A path-traced sample per pixel, accumulated into OUT (rgb sum, sample count),
+# mirroring ``Scene.render_raytrace_sample``: sub-pixel jitter, cosine-weighted
+# diffuse scatter (global illumination), metal scatter by linear roughness,
+# Fresnel-split glass chosen by a coin, Russian roulette from the second
+# bounce, direct light and ambient at every opaque hit (``shade_surface``), a
+# scattered ray that escapes adds the background only when the skylight is on,
+# and a path that runs out of bounces adds the background along its last ray.
+# C[30] is the sample index and C[31] the seed; each pixel's stream is its own.
+_PATH_MAIN = """
+var<private> rng: u32;
+
+fn pcg(v: u32) -> u32 {{
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}}
+
+fn rand() -> f32 {{
+    rng = pcg(rng);
+    return f32(rng >> 8u) * (1.0 / 16777216.0);
+}}
+
+fn cosine_hemisphere(n: vec3<f32>) -> vec3<f32> {{
+    let r1 = rand();
+    let r2 = rand();
+    let st = sqrt(r1);
+    let ct = sqrt(max(1.0 - r1, 0.0));
+    let phi = 6.28318531 * r2;
+    var up = vec3<f32>(0.0, 1.0, 0.0);
+    if (abs(n.y) > 0.99) {{ up = vec3<f32>(1.0, 0.0, 0.0); }}
+    let tg = normalize(cross(n, up));
+    let bt = cross(n, tg);
+    return normalize(st * cos(phi) * tg + st * sin(phi) * bt + ct * n);
+}}
+
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let idx = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    if (idx >= w * h) {{ return; }}
+    let i = idx / h;
+    let j = idx % h;
+    rng = pcg(idx + pcg(u32(C[30]) * 9781u + u32(C[31]) * 6271u + 1u));
+    let jx = (rand() - 0.5) / C[17];
+    let jy = (rand() - 0.5) / C[17];
+    let cam = vec3<f32>(C[0], C[1], C[2]);
+    let right = vec3<f32>(C[4], C[5], C[6]);
+    let up = vec3<f32>(C[8], C[9], C[10]);
+    let fwd = vec3<f32>(C[12], C[13], C[14]);
+    let u = (f32(i) - 0.5 * C[16]) / C[17] + jx;
+    let v = (f32(j) - 0.5 * C[17]) / C[17] + jy;
+    var rd = normalize(u * right + v * up + 1.5 * fwd);
+    var ro = cam;
+    let max_b = u32(C[28]);
+    let sky_on = env(1u).w > 0.5;
+    var color = vec3<f32>(0.0);
+    var thr = vec3<f32>(1.0);
+    var terminated = false;
+    for (var bounce = 0u; bounce < max_b; bounce = bounce + 1u) {{
+        let r = march(ro, rd);
+        if (r.y < 0.0) {{
+            if (bounce == 0u || sky_on) {{ color = color + thr * background(rd); }}
+            terminated = true;
+            break;
+        }}
+        let obj = u32(r.y);
+        let p = ro + rd * r.x;
+        let n = surface_normal(obj, p, -rd);
+        let m0 = MAT[3u * obj];
+        let m1 = MAT[3u * obj + 1u];
+        let m2 = MAT[3u * obj + 2u];
+        if (m2.x >= 0.99) {{
+            color = color + thr * shade_surface(obj, p, rd, n);
+        }} else {{
+            color = color + thr * m1.xyz;
+        }}
+        var rr_scale = 1.0;
+        if (bounce >= 1u) {{
+            let rr_p = max(max(thr.x, max(thr.y, thr.z)), 0.05);
+            if (rand() > rr_p) {{ terminated = true; break; }}
+            rr_scale = 1.0 / rr_p;
+        }}
+        if (m2.x < 0.99) {{
+            let entering = dot(rd, n) < 0.0;
+            var nl = -n;
+            var eta = m2.y;
+            if (entering) {{ nl = n; eta = 1.0 / m2.y; }}
+            let cos_i = abs(dot(rd, nl));
+            var r0 = (1.0 - m2.y) / (1.0 + m2.y);
+            r0 = r0 * r0;
+            let fr = r0 + (1.0 - r0) * pow(max(1.0 - cos_i, 0.0), 5.0);
+            let k = 1.0 - eta * eta * (1.0 - dot(rd, nl) * dot(rd, nl));
+            var rd_refr = vec3<f32>(0.0);
+            if (k >= 0.0) {{ rd_refr = eta * rd - (eta * dot(rd, nl) + sqrt(k)) * nl; }}
+            let refl = (1.0 - m0.w) * vec3<f32>(fr) + m0.w * fresnel_schlick(cos_i, m0.xyz);
+            let refl_p = max(refl.x, max(refl.y, refl.z));
+            let u_refl = rand();
+            if (dot(rd_refr, rd_refr) < 0.01) {{
+                rd = rd - 2.0 * dot(nl, rd) * nl;
+                ro = p + nl * {bias};
+            }} else if (u_refl < refl_p) {{
+                rd = rd - 2.0 * dot(nl, rd) * nl;
+                ro = p + nl * {bias};
+                thr = thr * refl / max(refl_p, 1e-6);
+            }} else {{
+                thr = thr * (vec3<f32>(1.0) - refl) / max(1.0 - refl_p, 1e-6);
+                rd = rd_refr;
+                ro = p - nl * {bias};
+                if (!entering) {{ thr = thr * m0.xyz; }}
+            }}
+        }} else if (m0.w > 0.5) {{
+            let cos_i = max(dot(n, -rd), 0.0);
+            let f = fresnel_schlick(cos_i, m0.xyz);
+            let rd_r = rd - 2.0 * dot(n, rd) * n;
+            let a = m1.w;
+            rd = normalize((1.0 - a) * rd_r + a * cosine_hemisphere(n));
+            ro = p + n * {bias};
+            thr = thr * f;
+        }} else {{
+            rd = cosine_hemisphere(n);
+            ro = p + n * {bias};
+            thr = thr * m0.xyz;
+        }}
+        thr = thr * rr_scale;
+    }}
+    if (!terminated) {{ color = color + thr * background(rd); }}
+    if (color.x == color.x && color.y == color.y && color.z == color.z) {{
+        OUT[idx] = OUT[idx] + vec4<f32>(color, 1.0);
+    }}
+}}
+"""
+
 
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
                lists: bool = False, shadows: bool = False, glass: bool = False,
@@ -1006,13 +1144,14 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
         cases += f"        case {g.index}u: {{ return {g.prefix}_field(p, o.y); }}\n"
         raw_cases += f"        case {g.index}u: {{ return {g.prefix}_sdf(p, o.y); }}\n"
     has_in = kind in ("eval", "shade")
+    pathing = kind == "path"
     inp = "@group(0) @binding(5) var<storage, read> IN: array<vec4<f32>>;\n" if has_in else ""
     out = _OUT_BINDING if kind != "tiles" else ""
     tiles = _TILES_WRITE if kind == "tiles" else (_TILES_READ if kind == "trace" else "")
     head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
-                            shade_bindings=_SHADE_BINDINGS if kind == "shade" else "")
-    shadowing = shadows and kind == "shade"
-    glassy = glass and kind == "shade"
+                            shade_bindings=_SHADE_BINDINGS if kind in ("shade", "path") else "")
+    shadowing = (shadows and kind == "shade") or pathing
+    glassy = (glass and kind == "shade") or pathing
     relax = relaxed and kind == "trace"
     # Relaxed steps need isotropic bounds: no ray-aware culling in the BVH walk.
     ra_on = (((ray_aware or lists) and kind == 'trace') and not relax) or shadowing or glassy
@@ -1024,7 +1163,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             f"const SHADOW_BIAS: f32 = {SHADOW_BIAS};\n"
             f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
-    if kind == "shade":
+    if kind in ("shade", "path"):
         # The shading kernel only needs the raw per-object fields, not the BVH.
         field = _RAW.format(raw_cases=raw_cases)
         shadow_fn = "fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
@@ -1039,8 +1178,12 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                          if not glassy else _SHADOW_STUB)
         if glassy:
             glass_fn = _LEAVES_FN.format(name="glass_leaves", cap=GLASS_CAP, stack=BVH_STACK) \
-                + _GLASS_FN.format(steps=GLASS_STEPS, stack=GLASS_STACK, bias=GLASS_BIAS, cap=GLASS_CAP)
-        main = _SHADE_MAIN.format(wg=workgroup, shadow_fn=shadow_fn, glass_fn=glass_fn)
+                + _MARCH_FN.format(steps=GLASS_STEPS, cap=GLASS_CAP)
+            if not pathing:
+                glass_fn += _GLASS_COLOR_FN.format(stack=GLASS_STACK, bias=GLASS_BIAS)
+        main = _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn)
+        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS) if pathing
+                 else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
         field = ""
         main = _TILES_MAIN.format(wg=workgroup, ts=TILE_SIZE, cap=TILE_CAP)

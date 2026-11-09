@@ -357,6 +357,28 @@ class WgslScene:
         self._encode("tiles", cfg, nx * ny, out=buf, repeat=repeat)
         return buf
 
+    def _shade_inputs(self, materials, lights, env):
+        """The material and environment rows the shading kernels read (see
+        ``wgsl_scene._SHADE_LIB`` for the layout)."""
+        mat = np.zeros((3 * len(materials), 4), np.float32)
+        for k, m in enumerate(materials):
+            mat[3 * k, :3], mat[3 * k, 3] = m.color, m.metallic
+            mat[3 * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
+            mat[3 * k + 1, 3] = m.roughness
+            mat[3 * k + 2, :2] = m.alpha, m.ior
+        e = np.zeros((4 + 3 * max(len(lights), 1), 4), np.float32)
+        e[0, :3], e[0, 3] = env.bg_color, float(env.use_gradient)
+        e[1, :3], e[1, 3] = env.sky_zenith_color, float(env.skylight_enabled)
+        sky = np.asarray(env.skylight_color) * env.skylight_intensity
+        visible = np.dot(env.bg_color, env.bg_color) > 1e-8 or np.dot(env.sky_zenith_color, env.sky_zenith_color) > 1e-8
+        e[2, :3], e[2, 3] = sky, float(visible)
+        e[3, 0] = len(lights)
+        for k, light in enumerate(lights):
+            e[4 + 3 * k, :3], e[4 + 3 * k, 3] = light.pos, float(light.type)
+            e[5 + 3 * k, :3] = np.asarray(light.color) * light.intensity
+            e[6 + 3 * k, :3] = light.color
+        return mat, e
+
     def render(self, cam, target, materials, lights, env=None, res=(160, 100), t_max=64.0,
                eps=1e-3, max_steps=512, ray_aware=None, repeat=1, leaf_lists=None,
                shadows=False, glass=False, max_bounces=3, glass_lists=True,
@@ -388,26 +410,41 @@ class WgslScene:
         cfg[29] = omega_max
         hit = self._encode("trace", cfg, n, ray_aware=ra, repeat=repeat,
                            lists=tiles is not None, tiles_buf=tiles, relaxed=relaxed)
-        mat = np.zeros((3 * len(materials), 4), np.float32)
-        for k, m in enumerate(materials):
-            mat[3 * k, :3], mat[3 * k, 3] = m.color, m.metallic
-            mat[3 * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
-            mat[3 * k + 1, 3] = m.roughness
-            mat[3 * k + 2, :2] = m.alpha, m.ior
-        e = np.zeros((4 + 3 * max(len(lights), 1), 4), np.float32)
-        e[0, :3], e[0, 3] = env.bg_color, float(env.use_gradient)
-        e[1, :3], e[1, 3] = env.sky_zenith_color, float(env.skylight_enabled)
-        sky = np.asarray(env.skylight_color) * env.skylight_intensity
-        visible = np.dot(env.bg_color, env.bg_color) > 1e-8 or np.dot(env.sky_zenith_color, env.sky_zenith_color) > 1e-8
-        e[2, :3], e[2, 3] = sky, float(visible)
-        e[3, 0] = len(lights)
-        for k, light in enumerate(lights):
-            e[4 + 3 * k, :3], e[4 + 3 * k, 3] = light.pos, float(light.type)
-            e[5 + 3 * k, :3] = np.asarray(light.color) * light.intensity
-            e[6 + 3 * k, :3] = light.color
+        mat, e = self._shade_inputs(materials, lights, env)
         cfg[27] = len(mat)
         cfg[28] = min(max(int(max_bounces), 1), self._ws.GLASS_STACK - 1)
         out = self._encode("shade", cfg, n, inp=hit, extra=[(7, np.concatenate([mat, e]))],
                            repeat=repeat, shadows=shadows, glass=glass, glass_lists=glass_lists)
         img = self._read(out).reshape(n, 4)
         return img[:, :3].reshape(res[0], res[1], 3).copy()
+
+    def path_trace(self, cam, target, materials, lights, env=None, res=(160, 100), samples=8,
+                   max_bounces=3, t_max=1000.0, seed=0, first_sample=0):
+        """A path-traced image, as ``Scene.render_raytrace_sample`` accumulated
+        over ``samples`` samples and tone mapped: an (w, h, 3) float image in
+        [0, 1], indexed [i, j]. Each pixel averages ``samples`` jittered paths
+        of up to ``max_bounces`` interactions; ``seed`` and ``first_sample``
+        pick the random streams (the same arguments give the same image).
+        Materials, lights and the environment are as for :meth:`render`; a
+        material's coat, textures, the HDRI, the floor and bounding box
+        overlays are not mirrored."""
+        ws = self._ws
+        if len(materials) != len(self.layout.trees):
+            raise ValueError("one material per object")
+        env = env or ws.Environment()
+        cfg = self._camera_cfg(cam, target, res, t_max, 1e-3, 0)
+        mat, e = self._shade_inputs(materials, lights, env)
+        cfg[27] = len(mat)
+        cfg[28] = max(int(max_bounces), 1)
+        cfg[31] = seed
+        n = res[0] * res[1]
+        accum = self._alloc(16 * n)
+        extra = [(7, np.concatenate([mat, e]))]
+        for k in range(samples):
+            cfg[30] = first_sample + k
+            self._encode("path", cfg, n, out=accum, extra=extra)
+        a = self._read(accum).reshape(n, 4)
+        col = a[:, :3] / np.maximum(a[:, 3:4], 1.0)
+        x = col
+        mapped = np.clip((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0)
+        return (mapped ** (1.0 / 2.2)).reshape(res[0], res[1], 3).astype(np.float32)

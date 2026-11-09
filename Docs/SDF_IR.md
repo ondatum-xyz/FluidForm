@@ -680,6 +680,44 @@ columns differ only in how the glass rays find their leaves:
 
 (The opaque figure is from an earlier, busier run and is only indicative.)
 
+### Path tracing
+
+`WgslScene.path_trace(cam, target, materials, lights, env, res, samples, max_bounces)` is
+`Scene.render_raytrace_sample` on the IR scene: one dispatch adds one jittered path per pixel
+to an accumulation buffer (rgb sum and sample count; one buffer, `samples` dispatches, one
+read-back), then the mean is ACES-mapped and gamma 2.2 encoded. Per path, as the Taichi kernel:
+sub-pixel jitter; the `|d|` march that works inside glass; direct light at every opaque hit
+(`shade_surface`: shadowed Lambert or Cook-Torrance per light, emission, the 0.15-weighted
+skylight and horizon/zenith ambient); Russian roulette from the second bounce; cosine-weighted
+diffuse scatter (this is the global illumination), metal scatter by linear roughness blended
+with the mirror direction, and Fresnel-split glass chosen by a coin (tint on exit only, metal
+coat blended in); a scattered ray that escapes adds the background only when the skylight is
+on; a path out of bounces adds the background along its last ray. Each pixel has its own PCG
+stream from `(pixel, sample index, seed)`, so a seed and a sample range fix the image. A
+sample whose radiance is NaN is dropped.
+
+Against the committed goldens (Taichi, 8 samples, 256x256) the WGSL image at 128 samples has
+no bias (signed mean under 5e-4) on every plain-solid scene tried (sphere, box, cylinder, torus,
+capsule, cone, CSG, tiling, the composite) and its error is the golden's own noise (MAE
+0.001-0.005, tolerance 0.005). Against live Taichi at 64 samples on the composite and the hard
+union the signed mean is 1e-5. 256 samples at 256x256 take 0.1-1.2 s on Metal (the Taichi CPU
+kernel takes 2.5 s for 32 samples of the same scenes).
+
+Differences, all known:
+
+- **Thin occluders.** The WGSL shadow ray takes up to 48 steps with a 0.004 minimum step, the
+  Taichi `calc_hard_shadow_q0` 12 steps with 0.05, so it steps over a 0.06 thick ribbon. In
+  `warp_twist_shear` and `infill_gyroid` the WGSL image shows the true shadows (the ribbons'
+  on the box and the column beneath them), the golden does not: MAE 0.014 and 0.009 against a
+  tolerance of 0.005. The goldens of such scenes will need regenerating, or the Taichi march
+  matching, when the renderer is switched; they are not in the test.
+- **Not mirrored:** the secant refinement of the hit, a material's clearcoat and position-
+  dependent colour, the HDRI, the floor and bounding-box overlay, slicing, MIS (off by default),
+  adaptive sampling, fluid and point-cloud objects, grid-backed baked objects, and the Taichi
+  `max_bounces` budget on glass chains (the opaque path has no stack).
+- The primary ray uses the per-ray BVH walk of `march`, not the per-tile lists of the trace
+  kernel; that is the next speed-up.
+
 ### Relaxed tracing
 
 `trace(..., relaxed=True, omega_max=1.6)` (and `render(..., relaxed=True)`)
