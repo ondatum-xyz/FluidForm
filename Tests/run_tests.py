@@ -146,6 +146,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "mesh_voxelize_backends",
+        "file":    "test_mesh_voxelize_backends.py",
+        "desc":    "MeshObject band voxelisation without Taichi: WGSL passes vs the NumPy fallback vs trimesh's signed distance, and the GPU exact distance transform vs scipy's",
+        "timeout": 300,
+    },
+    {
         "name":    "sdf_ir_fluid",
         "file":    "test_sdf_ir_fluid.py",
         "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the class SDF (quirks included) on NumPy/Taichi/WGSL/Slang, refresh without recompile",
