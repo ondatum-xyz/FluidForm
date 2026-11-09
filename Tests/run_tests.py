@@ -164,6 +164,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "wgsl_progressive",
+        "file":    "test_wgsl_progressive.py",
+        "desc":    "WGSL path tracer's interactive loop: the 4/2/1 stride schedule, camera-move and scene-edit restarts, GPU accumulation and block display, convergence of the image, adaptive tile skipping and the idle state (needs wgpu)",
+        "timeout": 600,
+    },
+    {
         "name":    "sdf_ir_fluid",
         "file":    "test_sdf_ir_fluid.py",
         "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the class SDF (quirks included) on NumPy/Taichi/WGSL/Slang, refresh without recompile",

@@ -1003,6 +1003,11 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
 # scattered ray that escapes adds the background only when the skylight is on,
 # and a path that runs out of bounces adds the background along its last ray.
 # C[30] is the sample index and C[31] the seed; each pixel's stream is its own.
+_PATH_BINDINGS = """\
+@group(0) @binding(8) var<storage, read_write> M2: array<vec4<f32>>;
+@group(0) @binding(9) var<storage, read> CONV: array<i32>;
+"""
+
 _PATH_MAIN = """
 var<private> rng: u32;
 
@@ -1038,6 +1043,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     if (idx >= w * h) {{ return; }}
     let i = idx / h;
     let j = idx % h;
+    // C[32] stride (a coarse pass renders every stride-th pixel each way); C[33] > 0 skips
+    // the tiles CONV marks converged (full resolution only); C[25] tiles across.
+    let stride = max(u32(C[32]), 1u);
+    if (stride > 1u && ((i % stride) != 0u || (j % stride) != 0u)) {{ return; }}
+    if (stride == 1u && C[33] > 0.5 && CONV[(j / {ts}u) * u32(C[25]) + i / {ts}u] == 1) {{ return; }}
     rng = pcg(idx + pcg(u32(C[30]) * 9781u + u32(C[31]) * 6271u + 1u));
     let jx = (rand() - 0.5) / C[17];
     let jy = (rand() - 0.5) / C[17];
@@ -1123,10 +1133,96 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     }}
     if (!terminated) {{ color = color + thr * background(rd); }}
     if (color.x == color.x && color.y == color.y && color.z == color.z) {{
-        OUT[idx] = OUT[idx] + vec4<f32>(color, 1.0);
+        // Welford: M2 = sum (x - mean_prev)(x - mean_new), so variance = M2 / (n - 1)
+        let old = OUT[idx];
+        let sum = old.xyz + color;
+        OUT[idx] = vec4<f32>(sum, old.w + 1.0);
+        if (old.w > 0.0) {{
+            let mean_old = old.xyz / old.w;
+            let mean_new = sum / (old.w + 1.0);
+            M2[idx] = M2[idx] + vec4<f32>((color - mean_old) * (color - mean_new), 0.0);
+        }}
     }}
 }}
 """
+
+
+# Display and convergence for the progressive path tracer. ACC holds (rgb sum,
+# count) per pixel, as the path kernel leaves it; pixel idx = i * h + j.
+_PROG_HEAD = """
+@group(0) @binding(4) var<storage, read> C: array<f32>;
+@group(0) @binding(5) var<storage, read> ACC: array<vec4<f32>>;
+"""
+
+# Mean, ACES, gamma 2.2: ``_rt_tonemap``; with C[32] = stride > 1 each pixel reads the nearest
+# stride-aligned source, ``_rt_fill_blocks``.
+_TONEMAP_MAIN = """
+@group(0) @binding(6) var<storage, read_write> DISP: array<vec4<f32>>;
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    if (idx >= w * h) { return; }
+    let stride = max(u32(C[32]), 1u);
+    let si = min((idx / h / stride) * stride, w - 1u);
+    let sj = min(((idx % h) / stride) * stride, h - 1u);
+    let a = ACC[si * h + sj];
+    var col = vec3<f32>(0.0);
+    if (a.w > 0.0) { col = a.xyz / a.w; }
+    DISP[idx] = vec4<f32>(pow(max(aces(col), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)), 1.0);
+}
+"""
+
+# One thread per tile: converged once every pixel has more than 8 samples and the
+# noisiest one's per-channel variance M2/(n-1) is under C[34] (``_rt_mark_converged``).
+_CONVERGE_MAIN = """
+@group(0) @binding(8) var<storage, read> M2: array<vec4<f32>>;
+@group(0) @binding(9) var<storage, read_write> CONV: array<i32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let tile = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    let nx = u32(C[25]);
+    let ny = (h + {ts}u - 1u) / {ts}u;
+    if (tile >= nx * ny) { return; }
+    if (CONV[tile] == 1) { return; }
+    let i0 = (tile % nx) * {ts}u;
+    let j0 = (tile / nx) * {ts}u;
+    var worst = 0.0;
+    var settled = true;
+    for (var di = 0u; di < {ts}u; di = di + 1u) {
+        for (var dj = 0u; dj < {ts}u; dj = dj + 1u) {
+            let i = i0 + di;
+            let j = j0 + dj;
+            if (i < w && j < h) {
+                let a = ACC[i * h + j];
+                if (a.w <= 8.0) {
+                    settled = false;
+                } else {
+                    let v = M2[i * h + j].xyz / (a.w - 1.0);
+                    worst = max(worst, max(v.x, max(v.y, v.z)));
+                }
+            }
+        }
+    }
+    if (settled && worst < C[34]) { CONV[tile] = 1; }
+}
+"""
+
+
+def emit_progressive(kind: str) -> str:
+    """The module for ``kind``: 'tonemap' or 'converge'."""
+    if kind == "tonemap":
+        return _PROG_HEAD + _TONEMAP_MAIN
+    return _PROG_HEAD + _CONVERGE_MAIN.replace("{ts}", str(TILE_SIZE))
 
 
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
@@ -1148,6 +1244,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     inp = "@group(0) @binding(5) var<storage, read> IN: array<vec4<f32>>;\n" if has_in else ""
     out = _OUT_BINDING if kind != "tiles" else ""
     tiles = _TILES_WRITE if kind == "tiles" else (_TILES_READ if kind == "trace" else "")
+    if pathing:
+        tiles = _PATH_BINDINGS
     head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
                             shade_bindings=_SHADE_BINDINGS if kind in ("shade", "path") else "")
     shadowing = (shadows and kind == "shade") or pathing
@@ -1182,7 +1280,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             if not pathing:
                 glass_fn += _GLASS_COLOR_FN.format(stack=GLASS_STACK, bias=GLASS_BIAS)
         main = _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn)
-        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS) if pathing
+        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE) if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
         field = ""
