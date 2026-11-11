@@ -6,6 +6,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The WGSL window follows the window's size.** `PathSession.resize` reallocates the accumulation and display for a
+  new size; `window_path.py` debounces size changes, maps surface to render pixels in the shader and keeps the
+  panel layer at a fixed capacity.
 - **WGSL path tracer: no resolution drop when the camera stops; per-tile primary-ray lists; a faster
   panel path.** A pixel now shows its own samples (the coarse passes used to show only the stride-aligned
   ones, a 4x4-block image right after a move) and a governed move's last frame is faded out into the

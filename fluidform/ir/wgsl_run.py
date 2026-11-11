@@ -466,38 +466,51 @@ class PathSession:
     def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=1000.0,
                  seed=0, threshold=1e-3, budget_ms=None):
         from . import progressive
-        self.scene, self.res = scene, tuple(res)
+        self.scene = scene
         self._wgpu, self._ws = scene._wgpu, scene._ws
         self.device = scene.device
         self.max_bounces, self.t_max, self.seed, self.threshold = int(max_bounces), t_max, seed, threshold
-        ts = self._ws.TILE_SIZE
-        self.tiles = (-(-res[0] // ts), -(-res[1] // ts))
         # budget_ms: while the camera moves, one direct-light sample (one bounce) per frame at
         # the finest stride that fits the budget, instead of Taichi's two full samples
         self.governor = progressive.Governor(budget_ms) if budget_ms else None
-        self.state = (progressive.Progressive(self.tiles[0] * self.tiles[1], 1, 1) if budget_ms
-                      else progressive.Progressive(self.tiles[0] * self.tiles[1]))
-        n = res[0] * res[1]
+        self._motion = (1, 1) if budget_ms else ()
+        self.b_cfg = self.device.create_buffer(size=4 * 40, usage=self._wgpu.BufferUsage.STORAGE
+                                               | self._wgpu.BufferUsage.COPY_DST)
+        self._alloc(res)
+        self._mat = None
+        self.update(materials, lights, env)
+        self.samples_taken = 0
+        self.last_ms = 0.0
+        self._pipes = {}
+
+    def _alloc(self, res) -> None:
+        """The per-resolution state: buffers, the schedule, the tile grid."""
+        from . import progressive
+        self.res = (int(res[0]), int(res[1]))
+        ts = self._ws.TILE_SIZE
+        self.tiles = (-(-self.res[0] // ts), -(-self.res[1] // ts))
+        nt = self.tiles[0] * self.tiles[1]
+        self.state = progressive.Progressive(nt, *self._motion)
+        n = self.res[0] * self.res[1]
         B = self._wgpu.BufferUsage
-        mk = lambda size, extra=0: self.device.create_buffer(
-            size=size, usage=B.STORAGE | B.COPY_SRC | B.COPY_DST | extra)
+        mk = lambda size: self.device.create_buffer(size=size, usage=B.STORAGE | B.COPY_SRC | B.COPY_DST)
         self.b_acc, self.b_m2, self.display = mk(16 * n), mk(16 * n), mk(16 * n)
         self.b_prev = mk(16 * n)            # the last moving frame, faded out after the camera stops
         self._use_prev = False
         # one i32 buffer: the convergence flags (one per tile), then the primary-ray tile lists
-        nt = self.tiles[0] * self.tiles[1]
         self.b_conv = mk(4 * nt * (2 + self._ws.TILE_CAP))
-        self.b_cfg = self.device.create_buffer(size=4 * 40, usage=B.STORAGE | B.COPY_DST)
-        self._mat = None
-        self.update(materials, lights, env)
         self._cam = None
         self._dirty = True
         self._displayed = False
         self._tiles_ok = False
-        self.samples_taken = 0
-        self.last_ms = 0.0
         self._moving_frames = 0
-        self._pipes = {}
+
+    def resize(self, res) -> None:
+        """Change the render resolution (a window resize): new buffers, the accumulation restarts.
+        ``display`` is a new buffer, so a presenter must re-bind it."""
+        if tuple(int(x) for x in res) == self.res:
+            return
+        self._alloc(res)
 
     # -- state ---------------------------------------------------------------------------
 

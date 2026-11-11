@@ -750,6 +750,12 @@ Ray Trace mode, kept in `ir/progressive.py` without any GPU so the tests can dri
   (10.7 vs 11.1 ms at 1080p, 1 bounce): the march and shading are the cost, not the traversal. The
   window's frame time was dominated by the panel (a 33 MB read-back for the sample readout, full-layer
   uploads, uncached Pillow text widths), fixed in the spike and `controls/text.py`;
+- `resize(res)` (a window resize) reallocates the buffers for the new size and restarts; `display` is a
+  new buffer, so a presenter re-binds it. `window_path.py` follows the window: it renders at the logical
+  size, maps surface pixels to render pixels in the shader (HiDPI, and the stretched old render while a
+  drag settles), and applies a new size once it has been stable for 0.15 s. The panel's Taichi layer is
+  allocated once at a capacity (704 x 2560), since Taichi cannot free fields and a resize per frame would
+  reach its 512-tree cap;
 - `image()` reads the display back, or a presenter reads `display` (vec4 per pixel, `i * h + j`)
   in place.
 
