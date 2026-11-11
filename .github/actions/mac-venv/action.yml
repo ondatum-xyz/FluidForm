@@ -12,8 +12,12 @@ inputs:
 runs:
   using: composite
   steps:
+    # Without AGENT_TOOLSDIRECTORY the macOS Python installer writes to
+    # /Users/runner/hostedtoolcache, which only exists on hosted runners.
     - uses: actions/setup-python@v5
       id: py
+      env:
+        AGENT_TOOLSDIRECTORY: ${{ runner.tool_cache }}
       with:
         python-version: ${{ inputs.python-version }}
     - shell: bash
