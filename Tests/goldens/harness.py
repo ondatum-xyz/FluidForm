@@ -99,8 +99,10 @@ class SceneSpec:
     # own analytic render of the same geometry (a cached, unedited composite
     # is MAE 0.030 off composite_three; grain, pale metal), while the WGSL one
     # matches it (Docs/plans/baked_grid_wgsl.md). Deterministic (seeded), so
-    # such a golden can be regenerated alone. Needs wgpu.
-    renderer: str = "taichi"
+    # such a golden can be regenerated alone. Needs wgpu. Every golden is
+    # WGSL's since 0.2.0 (the move off Taichi); "taichi" renders a spec with
+    # Taichi's path tracer (render_scene) for comparisons.
+    renderer: str = "wgsl"
 
 
 # ── Rendering ──────────────────────────────────────────────────────────────────

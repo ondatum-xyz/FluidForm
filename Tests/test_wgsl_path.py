@@ -9,10 +9,10 @@ The WGSL path tracer (`WgslScene.path_trace`, kind "path"): the same estimator a
       per-pixel noise falls as 1/sqrt(samples)
   P3  global illumination: a path of three bounces is brighter than one in a
       scene whose surfaces see each other, with the skylight on and off
-  P4  the committed golden images (Taichi, 8 samples): the signed mean over a
-      golden's pixels is zero to 1e-3 (no bias) and the error is the golden's own
-      noise, for scenes of plain opaque solids. Thin occluders (ribbons) are
-      excluded: Taichi's 12-step shadow march misses them, the WGSL one does not
+  P4  the committed golden images (WGSL, 128 samples, seed 0) against a render with
+      another seed: the signed mean over a golden's pixels is zero to 1e-3 (no
+      bias) and the error is the goldens' own noise; the grid-cached composite
+      against the analytic one's golden
   P5  a clearcoated diffuse sphere matches Taichi's path tracer (the coat's direct
       highlight and its sampled reflection), and differs from the uncoated one
 
@@ -128,23 +128,22 @@ def test_goldens(wgsl_run):
         sc = Scene(name="g", res=(256, 256), objects=objs, background_color=list(bg), headless=True)
         ws, mats, L, env = wgsl_inputs(sc)
         img = ws.path_trace(spec.cam_pos, spec.cam_target, mats, L, env, (256, 256),
-                            samples=128, max_bounces=3)
+                            samples=128, max_bounces=3, seed=1)
         cand = (np.clip(img, 0, 1).transpose(1, 0, 2) * 255 + 0.5).astype(np.uint8) / 255.0
         diff = cand - load_golden(spec.name)
         signed, mae = float(diff.mean()), float(np.abs(diff).mean())
         check(f"{spec.name}: no bias against the golden", abs(signed) < 1e-3, f"{signed:+.1e}")
         check(f"{spec.name}: error within the golden's tolerance", mae <= spec.tol_mae,
               f"MAE {mae:.4f} (tol {spec.tol_mae})")
-    # The grid scenes' goldens are WGSL renders; this ties them to Taichi: a cached,
-    # unedited composite drawn through the scene grid against Taichi's analytic golden
-    # of the same geometry (1.5x its tolerance: two noisy renders, 8 vs 128 spp).
+    # A cached, unedited composite drawn through the scene grid against the analytic
+    # golden of the same geometry (1.5x its tolerance: the grid's trilinear rounding).
     from Tests.goldens.harness import render_scene_wgsl
     by_name = {s.name: s for s in SCENES}
     img = render_scene_wgsl(by_name["sdf_cache_composite"])
     cand = (np.clip(img, 0, 1).transpose(1, 0, 2) * 255 + 0.5).astype(np.uint8) / 255.0
     diff = cand - load_golden("composite_three")
     tol = 1.5 * by_name["composite_three"].tol_mae
-    check("sdf_cache_composite (WGSL, scene grid) matches Taichi's composite_three golden",
+    check("sdf_cache_composite (scene grid) matches the analytic composite_three golden",
           abs(float(diff.mean())) < 1e-3 and float(np.abs(diff).mean()) <= tol,
           f"signed {diff.mean():+.1e} MAE {np.abs(diff).mean():.4f} (tol {tol})")
 

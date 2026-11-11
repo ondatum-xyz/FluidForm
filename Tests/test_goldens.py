@@ -3,9 +3,10 @@ Tests/test_goldens.py
 =====================
 Golden-image regression suite driver.
 
-All scenes render in one Taichi runtime (session-scoped fixture). Each test
-builds its scene, renders at 256x256, and compares against the committed
-PNG under Tests/goldens/images/.
+Each test builds its scene (on Taichi, which still builds Scenes and runs grid
+edits), path-traces it with the WGSL renderer at 256x256 (128 samples, seed 0:
+SceneSpec.renderer, "wgsl" for every golden since 0.2.0), and compares against
+the committed PNG under Tests/goldens/images/.
 
 Usage
 -----
@@ -15,25 +16,16 @@ Usage
     # Regenerate goldens (destructive — review diff before committing)
     pytest Tests/test_goldens.py --regen-goldens
 
-    # Single scene — safe to COMPARE in isolation; some scenes are not safe
-    # to REGENERATE this way (see order_sensitive below).
+    # Single scene (comparing or regenerating: a WGSL render is seeded per
+    # scene, so it doesn't depend on what ran before it)
     pytest Tests/test_goldens.py -k sphere
 
 Notes
 -----
-* First invocation compiles the SceneRenderer JIT cold — expect ~5–10 min.
-  offline_cache=True makes subsequent runs fast (cache in ~/.taichi/).
-* Goldens are environment-specific (Taichi/LLVM version + CPU arch). Regen
-  when moving machines.
-* Comparing a single scene with `-k` is always safe. Regenerating one with
-  `-k ... --regen-goldens` is only safe for scenes where
-  SceneSpec.order_sensitive is False. order_sensitive scenes (mesh_bunny)
-  render pixels that depend on Taichi's shared ti.random() stream position,
-  which drifts with how many random draws every earlier scene in SCENES
-  made this session — `-k` deselects those earlier scenes, so an isolated
-  regen captures a stream position the real suite never reaches it at. A
-  guard in test_golden() refuses such a regen outside the full, unfiltered
-  suite; see scenes.py's order_sensitive comment for the full story.
+* Needs wgpu with a GPU adapter (the scenes skip without one).
+* Goldens are GPU-specific (the WGSL shaders' floating point): regenerate when
+  moving machines. The order_sensitive guard below applies only to a spec set
+  to renderer="taichi" (Taichi's shared ti.random() stream).
 """
 
 from __future__ import annotations

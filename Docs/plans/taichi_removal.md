@@ -48,10 +48,10 @@ Done for stage 3 since: the baked-grid path (`baked_grid_wgsl.md`: `GridStore`, 
 
 **Stage 5, fluids (same release):** `FluidSystem` simulates on NumPy (obstacles through the IR); its Taichi fields are a mirror (`taichi_mirror`) for the Taichi renderer. The WGSL window steps and draws fluids (`FluidSet`). Left on Taichi: the mirror itself, `spatial_hash` (the mirror's cell lists), and the step for an obstacle with a Taichi-only SDF.
 
-**Headless (same release):** `Scene.render_image()` / `save_image()` path-trace through WGSL where it can draw the scene. The goldens and the tests still render through Taichi's kernels.
+**Headless (same release):** `Scene.render_image()` / `save_image()` path-trace through WGSL where it can draw the scene, and every golden is a WGSL render. Scenes are still built on Taichi (fields, grid edits), and some suites still test Taichi's render kernels directly.
 
 Still on Taichi, in the order to remove it:
-1. **Headless rendering.** Point the goldens and the `CaseStudies` render scripts at `render_image` (WGSL), regenerating the goldens where WGSL differs (`warp_twist_shear`, `infill_gyroid`: Taichi's coarse shadow march misses thin ribbons), then drop the Taichi render kernels from `scene_renderer.py`.
+1. **Taichi's render kernels.** Point the `CaseStudies` render scripts at `render_image`, move the suites that test Taichi's render kernels onto WGSL or retire them, then drop those kernels (deferred pipeline, RT path tracer, BVH uploads, G-buffer, tonemap) from `scene_renderer.py`.
 2. **Stage 1b:** the `.SDF` closures' remaining Taichi-scope callers (fluid obstacle collision, the grid bake, tests), then the closures themselves. User `direct_sdf` classes need porting to IR nodes.
 3. **Stage 5, the rest:** `field`, `point_cloud`'s storage (still Taichi fields, read back on each change), `spatial_hash` and the grid storage (`sdf_grid`).
 4. **Scene state off Taichi fields.** Lights, slices, skylight, HDRI and the uniforms are Taichi fields that the window reads back (2-15 ms each on Metal); keep them as Python state once nothing Taichi reads them.
