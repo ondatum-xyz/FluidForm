@@ -48,6 +48,7 @@ NSEG = 14         # segments in that curve
 TR = 0.7          # run over which each leaf tube turns into a rectangular slot matching the channel, mm
 LO = 1.2          # run over which the narrow channel end opens out into the outlet port, mm
 ZS = 0.9          # A and B enter side by side, each this far off the axis, mm
+BLEND = 1.3       # fillet at every fork, as a multiple of the branch radius it leaves
 WALL = 0.01       # wall left between neighbouring A and B slots at the channel face, mm
 
 
@@ -56,7 +57,7 @@ def load_design():
     return d
 
 
-def make_tree(diam, span, leaf_len, stem, angle, blend=1.0):
+def make_tree(diam, span, leaf_len, stem, angle, blend=BLEND):
     """A PlanarFractal with the optimiser's diameters instead of Murray's: diam = [stem, level 0 .. leaf]."""
     K = len(diam) - 1
     # the optimiser's leaf length is the whole leaf; the last LD of it is the curve into the channel (about 10% longer)
@@ -110,7 +111,7 @@ class MixerPart(GeometryObject):
                          for a0, z0, a1, z1, r in bt["segs"]]
             # fillet at each fork, as wide as the branch it leaves: each segment blends into the one it grows from
             r_in = {(round(a1, 6), round(z1, 6)): r for a0, z0, a1, z1, r in bt["segs"]}
-            self.seg_k = [0.9 * r_in.get((round(a0, 6), round(z0, 6)), bt["stem_r_mm"]) for a0, z0, a1, z1, r in bt["segs"]]
+            self.seg_k = [BLEND * r_in.get((round(a0, 6), round(z0, 6)), bt["stem_r_mm"]) for a0, z0, a1, z1, r in bt["segs"]]
         self.stem_r = float(bt["stem_r_mm"]) if bt else 0.0
         self.trunk_r = float(bt["stem_r_mm"]) if bt else (float(tree.trunk_radius) if tree is not None else 0.0)
         self.y_plane = {_A: -LAYER, _B: +LAYER}.get(part, 0.0)

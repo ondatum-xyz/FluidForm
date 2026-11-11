@@ -111,7 +111,7 @@ boundaryField {{ inlet {{ type pressureInletVelocity; value uniform (0 0 0); }} 
     (d / "run.sh").write_text(f"""#!/bin/bash
 source {BASHRC}
 cd /case
-rm -rf constant/polyMesh postProcessing 0.orig
+rm -rf constant/polyMesh postProcessing 0.orig [1-9]*
 blockMesh > log.blockMesh 2>&1
 snappyHexMesh -overwrite > log.snappy 2>&1
 checkMesh > log.checkMesh 2>&1
@@ -148,10 +148,11 @@ def model_flows():
     return out
 
 
-def main():
-    out = {}
+def main(trees=("A", "B")):
+    path = HERE / "tree_cfd.json"
+    out = json.loads(path.read_text()) if path.exists() and len(trees) < 2 else {}
     model = model_flows()
-    for which in ("A", "B"):
+    for which in trees:
         d, patches = write_case(which)
         print("running", which, flush=True)
         run_case(d)
@@ -161,6 +162,7 @@ def main():
         out[which] = dict(Q_ul_min=-q["inlet"] * 6e10, Q_model_ul_min=model[which] * 6e10, leaf_share=(leaves / leaves.sum()).tolist(),
                           leaf_flow_ul_min=(leaves * 6e10).tolist(), cells=int(cells[0]) if cells else None,
                           mass_balance=float(leaves.sum() + q["inlet"]) / abs(q["inlet"]))
+    out["B_scale"] = json.loads((HERE / "organic_design.json").read_text())["b_tree"].get("scale", 1.0)
     out["ratio_A_to_B_cfd"] = out["A"]["Q_ul_min"] / out["B"]["Q_ul_min"]
     out["ratio_A_to_B_model"] = model["A"] / model["B"]
     out["dp_pa"] = DP
@@ -169,4 +171,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+    main(tuple(sys.argv[1:]) or ("A", "B"))

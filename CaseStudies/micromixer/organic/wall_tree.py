@@ -12,10 +12,15 @@ Branch radii follow the optimiser's own law (radius ~ flow^0.737, from its level
 flow); each leaf's radius is then solved so every root-to-leaf path drops the same pressure, and the whole tree is
 scaled so its resistance equals the optimised 8-leaf tree's, which keeps A:B at 1:3 against the unchanged A tree.
 
-    python wall_tree.py
+    python wall_tree.py [scale]
+
+`scale` (default 1) multiplies every radius of the tree afterwards. The design model counts only the straight tubes;
+in the built geometry each leaf opens into a slot wider than its tube, which lowers the tree's resistance, so CFD of
+the real surface (tree_cfd.py) calibrates this one factor until the trees deliver 1 : 3 (see the README).
 """
 import json
 import math
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -175,7 +180,11 @@ def solve(g):
 def main():
     path = HERE / "organic_design.json"
     g = json.loads(path.read_text())
+    scale = float(sys.argv[1]) if len(sys.argv) > 1 else 1.0
     r = solve(g)
+    r["rs"] = [v * scale for v in r["rs"]]
+    r["leaf_r"] = r["leaf_r"] * scale
+    r["stem_r"] = r["stem_r"] * scale
     segs = []
     for i, (s, rad) in enumerate(zip(r["segs"], r["rs"])):
         leaf = s["leaf"]
@@ -185,7 +194,7 @@ def main():
     g["b_tree"] = dict(
         fork_mm=r["fork"], stem_r_mm=r["stem_r"] * 1e3, leaf_z_mm=[float(v) for v in r["leaf_z"]],
         leaf_r_mm=[float(v * 1e3) for v in r["leaf_r"]], leaf_flow=[float(v) for v in r["flow"]],
-        slot_w_mm=[float(v * lam) for v in (0.375, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.375)], segs=segs)
+        scale=scale, slot_w_mm=[float(v * lam) for v in (0.375, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.75, 0.375)], segs=segs)
     path.write_text(json.dumps(g, indent=1))
     print("pressure drop %.1f Pa   scale %.1f um   stem r %.1f um" % (r["dp"], r["s_scale"] * 1e6, r["stem_r"] * 1e6))
     print("leaf radii um:", np.round(r["leaf_r"] * 1e6, 1))
