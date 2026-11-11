@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The WGSL renderer draws the editor's view: build volume, slices, clip and pick.** `wgsl_scene.Editor`
+  (`WgslScene.set_editor`, `PathSession.set_editor`, `from_scene.editor(scene)`) cuts every object by the
+  active slice planes and, with `oob_mode` 0, the build volume, so hits, shadows and normals all see the cut;
+  draws the volume's frame and floor, the slice planes and slice contours on the camera ray (matching Taichi's
+  `composite_overlays` to MAE 1e-4); and tints the picked object on the display without restarting the
+  accumulation. Compiled in only when used: a path sample without them costs what it did. New suite
+  `wgsl_editor`.
 - **Golden scenes for the baked grid, rendered by WGSL.** Six new goldens (`grid_offset_box`, `grid_shell_cut`,
   `grid_fillet_plate`, `grid_bool_two_material`, `sdf_cache_composite`, `grid_analytic_layer`) cover grid edits,
   the cache, materials of grid hits and the analytic layer. `SceneSpec` gains `sdf_cache`, `edit` and `renderer`;

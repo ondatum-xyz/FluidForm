@@ -169,6 +169,7 @@ def _scene_class():
             self._ws = wgsl_scene
             self.device = _get_device()
             self.layout = wgsl_scene.SceneLayout(trees)
+            self.editor = None
             self.ray_aware = ray_aware
             self.leaf_lists = leaf_lists
             self._pipelines: dict[tuple, object] = {}
@@ -185,10 +186,12 @@ def _scene_class():
 
         def _pipeline(self, kind, ray_aware, lists=False, shadows=False, glass=False,
                       glass_lists=True, relaxed=False):
-            key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed)
+            cuts, overlays = self._ws.editor_flags(self.editor)
+            key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, cuts, overlays)
             if key not in self._pipelines:
                 src = slang_emit.emit_scene(self.layout, kind, ray_aware=ray_aware, lists=lists, shadows=shadows,
-                                            glass=glass, glass_lists=glass_lists, relaxed=relaxed)
+                                            glass=glass, glass_lists=glass_lists, relaxed=relaxed, cuts=cuts,
+                                            overlays=overlays)
                 dev = self.device
                 module = dev.load_module_from_source(f"scene_{abs(hash((src, kind)))}", src)
                 program = dev.link_program([module], [module.entry_point(slang_emit.ENTRY[kind])])

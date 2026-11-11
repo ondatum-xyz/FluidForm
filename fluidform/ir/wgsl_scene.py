@@ -139,6 +139,98 @@ class Environment:
     skylight_intensity: float = 0.40
 
 
+@dataclass
+class BuildVolume:
+    """``scene_renderer.BuildVolume`` as drawn: ``bounds`` are half extents,
+    ``shape`` 0 a box, 1 a cylinder (radius ``bounds[0]``, half height
+    ``bounds[1]``)."""
+    center: tuple = (0.0, 0.0, 0.0)
+    bounds: tuple = (1.0, 1.0, 1.0)
+    shape: int = 0
+    thickness: float = 0.25
+    bbox_color: tuple = (0.0, 0.0, 0.0)
+    floor_color: tuple = (0.0, 0.0, 0.0)
+    bbox_alpha: float = 0.1
+    floor_alpha: float = 0.8
+
+
+@dataclass
+class Slice:
+    """One ``Scene.slices`` entry: the plane ``dot(p, normal) = pos``.
+    ``state`` 1 keeps the side below it, 2 the side above, 3 a 0.025 slab
+    round it (0: off); ``visuals`` bit 0 draws the plane, bit 1 the scene's
+    distance contours on it (bit 2, the field heatmap, draws as bit 0)."""
+    normal: tuple = (0.0, 1.0, 0.0)
+    pos: float = 0.0
+    state: int = 1
+    visuals: int = 1
+
+
+MAX_SLICES = 6
+
+
+@dataclass
+class Editor:
+    """The editor's view state: the build volume (its frame and floor, and
+    with ``clip`` the objects cut to it, Taichi's ``oob_mode`` 0), the slice
+    planes, and the picked object tinted on the display (-1: none)."""
+    volume: BuildVolume | None = None
+    show_bbox: bool = True
+    show_floor: bool = True
+    clip: bool = False
+    slices: tuple = ()
+    slice_color_in: tuple = (1.0, 0.5, 0.0)
+    slice_color_out: tuple = (0.0, 0.5, 1.0)
+    slice_density: float = 10.0
+    highlight: int = -1
+
+    @property
+    def overlays(self) -> bool:
+        """Whether the overlay pass draws anything."""
+        v = self.volume is not None and (self.show_bbox or self.show_floor)
+        return v or any(s.state and s.visuals & 7 for s in self.slices)
+
+
+CFG_LEN = 120     # floats in C
+
+
+def editor_flags(editor: Editor | None) -> tuple[bool, bool]:
+    """(cuts, overlays): whether ``editor`` cuts the objects and whether it
+    draws anything, the kernel variants it needs (``emit_scene``)."""
+    if editor is None:
+        return False, False
+    cuts = any(s.state for s in editor.slices) or (editor.volume is not None and editor.clip)
+    return cuts, editor.overlays
+
+
+def editor_cfg(editor: Editor | None, cfg: np.ndarray, layout: "SceneLayout") -> None:
+    """Write ``editor`` into C[40 ...] (the layout is in ``_EDIT_FN``)."""
+    cfg[40:CFG_LEN] = 0.0
+    cfg[62], cfg[63] = -1.0, len(layout.trees)
+    if editor is None:
+        return
+    v = editor.volume
+    lo, hi = np.full(3, 1e10), np.full(3, -1e10)
+    if v is not None:
+        cfg[40], cfg[41], cfg[42] = 1.0, v.shape, float(editor.clip)
+        cfg[44:47], cfg[47], cfg[48:51] = v.center, v.thickness, v.bounds
+        cfg[51], cfg[52:55], cfg[55] = float(editor.show_bbox), v.bbox_color, v.bbox_alpha
+        cfg[56:59], cfg[59], cfg[60] = v.floor_color, v.floor_alpha, float(editor.show_floor)
+        c, b = np.asarray(v.center, np.float64), np.asarray(v.bounds, np.float64)
+        lo, hi = c - b, c + b
+    if layout.n_nodes:
+        lo, hi = np.minimum(lo, layout.nodes[0, 0:3]), np.maximum(hi, layout.nodes[0, 4:7])
+    active = [s for s in editor.slices if s.state][:MAX_SLICES]
+    cfg[43], cfg[61], cfg[62] = len(active), editor.slice_density, editor.highlight
+    cfg[64:67], cfg[67:70], cfg[70] = editor.slice_color_in, editor.slice_color_out, float(editor.overlays)
+    for k, s in enumerate(active):
+        b = 72 + 6 * k
+        cfg[b:b + 3], cfg[b + 3], cfg[b + 4], cfg[b + 5] = s.normal, s.pos, s.state, s.visuals
+    if not np.all(lo <= hi):
+        lo, hi = np.full(3, -100.0), np.full(3, 100.0)     # Scene.get_scene_bounds with nothing found
+    cfg[108:111], cfg[112:115] = lo - 20.0, hi + 20.0       # and its 20-unit margin
+
+
 class SceneLayout:
     """Groups, slot ranges, parameter values, bounds and BVH for a list of
     trees. Rebuild pieces with :meth:`set_tree` after an edit."""
@@ -400,15 +492,177 @@ _SHADE_BINDINGS = """\
 fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
 """
 
+# The editor's cuts (``Editor``, ``editor_cfg``): every object's field is cut by
+# the active slice planes (``Scene.apply_slicing``) and, with C[42], by the build
+# volume (``oob_mode`` 0). Cutting each object is cutting their union, and it
+# only raises a field, so every box bound below stays a lower bound.
+# C[40] a volume, C[41] its shape, C[42] clip to it, C[43] slices, C[44..46] its
+# centre, C[47] frame thickness, C[48..50] half extents, C[51] show frame,
+# C[52..54] frame colour, C[55] its alpha, C[56..58] floor colour, C[59] its
+# alpha, C[60] show floor, C[61] contour density, C[62] the picked object (-1),
+# C[63] objects, C[64..66] / C[67..69] contour colours in / out, C[70] overlays
+# on, C[72 + 6k ...] slice k: normal(3), pos, state, visuals, C[108..110] and
+# C[112..114] the scene's box (the BVH root's and the volume's, grown by 20 as
+# Scene.get_scene_bounds).
+# Plain WGSL.
+_EDIT_FN = """
+fn sd_box(p: vec3<f32>, b: vec3<f32>) -> f32 {
+    let d = abs(p) - b;
+    return length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);
+}
+
+fn sd_cylinder(p: vec3<f32>, h: f32, r: f32) -> f32 {
+    let d = abs(vec2<f32>(length(p.xz), p.y)) - vec2<f32>(r, h);
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2<f32>(0.0)));
+}
+
+fn volume_dist(p: vec3<f32>) -> f32 {
+    let q = p - vec3<f32>(C[44], C[45], C[46]);
+    if (C[41] > 0.5) { return sd_cylinder(q, C[49], C[48]); }
+    return sd_box(q, vec3<f32>(C[48], C[49], C[50]));
+}
+
+fn cut(p: vec3<f32>, d: f32) -> f32 {
+    if (!CUTS) { return d; }
+    var r = d;
+    for (var k = 0u; k < u32(C[43]); k = k + 1u) {
+        let b = 72u + 6u * k;
+        let pd = dot(p, vec3<f32>(C[b], C[b + 1u], C[b + 2u])) - C[b + 3u];
+        let state = C[b + 4u];
+        if (state < 1.5) { r = max(r, pd); }
+        else if (state < 2.5) { r = max(r, -pd); }
+        else { r = max(r, abs(pd) - 0.025); }
+    }
+    if (C[42] > 0.5) { r = max(r, volume_dist(p)); }
+    return r;
+}
+"""
+
+# The editor's overlay on a camera ray (``Scene.render_overlays``): the build
+# volume's frame and floor and the slice planes, marched from the scene box
+# up to the hit at t_scene and blended over col. A plane with visuals bit 1
+# shows the objects' uncut distance as contours, normalised by its gradient.
+# Plain WGSL; needs _EDIT_FN and eval_obj_bare.
+_OVERLAY_FN = """
+fn sd_box_ext(v: vec3<f32>) -> f32 {
+    return length(max(v, vec3<f32>(0.0))) + min(max(v.x, max(v.y, v.z)), 0.0);
+}
+
+fn sd_box_frame(p0: vec3<f32>, b: vec3<f32>, e: f32) -> f32 {
+    let p = abs(p0) - b;
+    let q = abs(p + vec3<f32>(e)) - vec3<f32>(e);
+    return min(sd_box_ext(vec3<f32>(p.x, q.y, q.z)),
+               min(sd_box_ext(vec3<f32>(q.x, p.y, q.z)), sd_box_ext(vec3<f32>(q.x, q.y, p.z))));
+}
+
+fn sd_cylinder_frame(p: vec3<f32>, h: f32, r: f32, t: f32) -> f32 {
+    let d_ring = length(vec2<f32>(length(p.xz) - r, abs(p.y) - h)) - t;
+    let ax = abs(p.x);
+    let az = abs(p.z);
+    let d_xz = min(length(vec2<f32>(ax - r, az)), length(vec2<f32>(ax, az - r))) - t;
+    let d_y = abs(p.y) - h;
+    let d_strut = length(max(vec2<f32>(d_xz, d_y), vec2<f32>(0.0))) + min(max(d_xz, d_y), 0.0);
+    return min(d_ring, d_strut);
+}
+
+fn editor_objects(p: vec3<f32>) -> f32 {
+    var d = 1e30;
+    for (var o = 0u; o < u32(C[63]); o = o + 1u) { d = min(d, eval_obj_bare(o, p)); }
+    return d;
+}
+
+fn overlay(ro: vec3<f32>, rd: vec3<f32>, t_scene: f32, col: vec3<f32>) -> vec3<f32> {
+    let lo = vec3<f32>(C[108], C[109], C[110]);
+    let hi = vec3<f32>(C[112], C[113], C[114]);
+    var s = rd;
+    if (abs(s.x) < 1e-6) { s.x = 1e-6; }
+    if (abs(s.y) < 1e-6) { s.y = 1e-6; }
+    if (abs(s.z) < 1e-6) { s.z = 1e-6; }
+    let t0 = (lo - ro) / s;
+    let t1 = (hi - ro) / s;
+    let sl = vec2<f32>(max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z)),
+                       min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z)));
+    var t = max(0.0, sl.x);
+    if (sl.x > sl.y) { return col; }
+    let vol = C[40] > 0.5;
+    let cyl = C[41] > 0.5;
+    let c = vec3<f32>(C[44], C[45], C[46]);
+    let b = vec3<f32>(C[48], C[49], C[50]);
+    let f_c = c - vec3<f32>(0.0, b.y, 0.0);
+    for (var step = 0; step < 256; step = step + 1) {
+        let p = ro + rd * t;
+        var d_bbox = 10000.0;
+        var d_floor = 10000.0;
+        var d_slice = 10000.0;
+        var hit_slice = 0u;
+        if (vol) {
+            if (cyl) {
+                if (C[51] > 0.5) { d_bbox = sd_cylinder_frame(p - c, b.y, b.x, C[47]); }
+                if (C[60] > 0.5) { d_floor = sd_cylinder(p - f_c, 0.1, b.x); }
+            } else {
+                if (C[51] > 0.5) { d_bbox = sd_box_frame(p - c, b, C[47]); }
+                if (C[60] > 0.5) { d_floor = sd_box(p - f_c, vec3<f32>(b.x, 0.1, b.z)); }
+            }
+        }
+        for (var k = 0u; k < u32(C[43]); k = k + 1u) {
+            let sb = 72u + 6u * k;
+            if ((u32(C[sb + 5u]) & 7u) == 0u) { continue; }
+            var d_p = abs(dot(p, vec3<f32>(C[sb], C[sb + 1u], C[sb + 2u])) - C[sb + 3u]) - 0.005;
+            if (vol) { d_p = max(d_p, volume_dist(p)); }
+            else { d_p = max(d_p, sd_box(p - (lo + hi) * 0.5, (hi - lo) * 0.5)); }
+            if (d_p < d_slice) { d_slice = d_p; hit_slice = sb; }
+        }
+        let d = min(d_slice, min(d_bbox, d_floor));
+        if (d < 0.001) {
+            if (t >= t_scene + 0.002) { return col; }
+            var oc = vec3<f32>(0.0);
+            var alpha = 0.0;
+            if (d_slice < d_bbox && d_slice < d_floor) {
+                oc = vec3<f32>(0.1, 0.5, 0.9);
+                alpha = 0.2;
+                if ((u32(C[hit_slice + 5u]) & 2u) != 0u) {
+                    let h = 0.001;
+                    let v = editor_objects(p);
+                    let g = vec3<f32>(editor_objects(p + vec3<f32>(h, 0.0, 0.0)) - v,
+                                      editor_objects(p + vec3<f32>(0.0, h, 0.0)) - v,
+                                      editor_objects(p + vec3<f32>(0.0, 0.0, h)) - v);
+                    let dist = v / max(length(g) / h, 0.25) * C[61];
+                    let is_line = 1.0 - smoothstep(0.0, 0.1, abs(dist - floor(dist + 0.5)));
+                    var base = vec3<f32>(C[67], C[68], C[69]);
+                    if (v < 0.0) { base = vec3<f32>(C[64], C[65], C[66]); }
+                    oc = mix(base, vec3<f32>(1.0), is_line);
+                    alpha = 1.0;
+                }
+            } else if (d_bbox < d_floor) {
+                oc = vec3<f32>(C[52], C[53], C[54]);
+                alpha = C[55];
+            } else {
+                oc = vec3<f32>(C[56], C[57], C[58]);
+                alpha = C[59];
+                let l = p.xz - c.xz;
+                let dd = l - floor(l / 5.0 + 0.5) * 5.0;
+                if (dot(dd, dd) < 0.1) { oc = oc * 0.5; }
+            }
+            return col * (1.0 - alpha) + oc * alpha;
+        }
+        t = t + d;
+        if (t > t_scene || t > sl.y || t > 5000.0) { break; }
+    }
+    return col;
+}
+"""
+
 # C: cam(0..2) right(4..6) up(8..10) fwd(12..14) w h t_max eps max_steps (16..20)
 #    n_unbounded(21) n_nodes(22)
 _FIELD = """
-fn eval_obj(i: u32, p: vec3<f32>) -> f32 {{
+fn eval_obj_open(i: u32, p: vec3<f32>) -> f32 {{
     let o = OBJ[i];
     switch o.x {{
 {cases}        default: {{ return 1e30; }}
     }}
 }}
+
+fn eval_obj(i: u32, p: vec3<f32>) -> f32 {{ return cut(p, eval_obj_open(i, p)); }}
 
 fn slab(lo: vec3<f32>, hi: vec3<f32>, ro: vec3<f32>, inv: vec3<f32>) -> vec2<f32> {{
     let t0 = (lo - ro) * inv;
@@ -747,12 +1001,14 @@ fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 {{
 """
 
 _RAW = """
-fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
+fn eval_obj_bare(i: u32, p: vec3<f32>) -> f32 {{
     let o = OBJ[i];
     switch o.x {{
 {raw_cases}        default: {{ return 1e30; }}
     }}
 }}
+
+fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{ return cut(p, eval_obj_bare(i, p)); }}
 """
 
 # The scene's baked grid (``Scene.sample_sdf_grid``, ``grid_store.GridStore``):
@@ -932,6 +1188,9 @@ fn aces(x: vec3<f32>) -> vec3<f32> {{
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }}
 
+// The picked object's tint (``Scene._apply_highlight_overlay``), on the displayed colour.
+fn picked(c: vec3<f32>) -> vec3<f32> {{ return c * 0.5 + vec3<f32>(1.0, 0.82, 0.22) * 0.5; }}
+
 fn surface_normal(o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
     let h = 0.001;
     let g = vec3<f32>(
@@ -1026,11 +1285,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let rd = normalize(u * right + v * up + 1.5 * fwd);
     let hit = IN[idx];
     var color = vec3<f32>(0.0);
+    var owner = -1.0;
+    var t_hit = 1e30;
     if (hit.y < 0.0) {{
         color = background(rd);
     }} else {{
+        t_hit = hit.x;
         let p = cam + rd * hit.x;
         let obj = hit_owner(u32(hit.y), p);
+        owner = f32(obj);
         let n = hit_normal(u32(hit.y), obj, p, -rd);
         if (GLASS && MAT[3u * obj + 2u].x < 0.99) {{
             color = glass_color(obj, p, rd, n);
@@ -1038,7 +1301,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             color = shade_surface(obj, p, rd, n);
         }}
     }}
-    let mapped = pow(max(aces(color), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    if (OVERLAYS && C[70] > 0.5) {{ color = overlay(cam, rd, t_hit, color); }}
+    var mapped = pow(max(aces(color), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    if (C[62] >= 0.0 && owner == C[62]) {{ mapped = picked(mapped); }}
     OUT[idx] = vec4<f32>(mapped, 1.0);
 }}
 """
@@ -1286,6 +1551,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let u = (f32(i) - 0.5 * C[16]) / C[17] + jx;
     let v = (f32(j) - 0.5 * C[17]) / C[17] + jy;
     var rd = normalize(u * right + v * up + 1.5 * fwd);
+    let rd0 = rd;
+    var t0 = 1e30;
+    var owner0 = -1.0;
     var ro = cam;
     let max_b = u32(C[28]);
     let sky_on = env(1u).w > 0.5;
@@ -1304,6 +1572,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }}
         let p = ro + rd * r.x;
         let obj = hit_owner(u32(r.y), p);
+        if (bounce == 0u) {{ t0 = r.x; owner0 = f32(obj); }}
         let n = hit_normal(u32(r.y), obj, p, -rd);
         let m0 = MAT[3u * obj];
         let m1 = MAT[3u * obj + 1u];
@@ -1363,8 +1632,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         thr = thr * rr_scale;
     }}
     if (!terminated) {{ color = color + thr * background(rd); }}
+    if (OVERLAYS && C[70] > 0.5) {{ color = overlay(cam, rd0, t0, color); }}
     if (color.x == color.x && color.y == color.y && color.z == color.z) {{
-        // Welford: M2 = sum (x - mean_prev)(x - mean_new), so variance = M2 / (n - 1)
+        // Welford: M2 = sum (x - mean_prev)(x - mean_new), so variance = M2 / (n - 1).
+        // M2.w: the first sample's camera-ray object + 1 (0: none), for the pick tint.
         let old = OUT[idx];
         let sum = old.xyz + color;
         OUT[idx] = vec4<f32>(sum, old.w + 1.0);
@@ -1372,6 +1643,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             let mean_old = old.xyz / old.w;
             let mean_new = sum / (old.w + 1.0);
             M2[idx] = M2[idx] + vec4<f32>((color - mean_old) * (color - mean_new), 0.0);
+        }} else {{
+            M2[idx] = vec4<f32>(0.0, 0.0, 0.0, owner0 + 1.0);
         }}
     }}
 }}
@@ -1390,6 +1663,7 @@ _PROG_HEAD = """
 _TONEMAP_MAIN = """
 @group(0) @binding(6) var<storage, read_write> DISP: array<vec4<f32>>;
 @group(0) @binding(7) var<storage, read> PREV: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read> M2: array<vec4<f32>>;   // .w: the camera ray's object + 1
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -1405,10 +1679,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // a pixel shows its own samples; one a coarse pass has not reached yet shows the nearest
     // stride-aligned pixel's (so the picture never drops below what has been sampled)
     var a = ACC[idx];
+    var src = idx;
     if (stride > 1u && a.w <= 0.0) {
         let si = min((idx / h / stride) * stride, w - 1u);
         let sj = min(((idx % h) / stride) * stride, h - 1u);
-        a = ACC[si * h + sj];
+        src = si * h + sj;
+        a = ACC[src];
     }
     var col = vec3<f32>(0.0);
     if (a.w > 0.0) { col = a.xyz / a.w; }
@@ -1416,6 +1692,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // C[36] > 0: the camera just stopped; fade from the last moving frame (PREV) to the
     // accumulation as the pixel's samples build up (full weight at 8)
     if (C[36] > 0.5) { shown = mix(PREV[idx].xyz, shown, clamp(a.w / 8.0, 0.0, 1.0)); }
+    // the picked object's tint (Scene._apply_highlight_overlay)
+    if (C[62] >= 0.0 && a.w > 0.0 && M2[src].w == C[62] + 1.0) {
+        shown = shown * 0.5 + vec3<f32>(1.0, 0.82, 0.22) * 0.5;
+    }
     DISP[idx] = vec4<f32>(shown, 1.0);
 }
 """
@@ -1468,10 +1748,13 @@ def emit_progressive(kind: str) -> str:
 
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
                lists: bool = False, shadows: bool = False, glass: bool = False,
-               glass_lists: bool = True, relaxed: bool = False) -> str:
+               glass_lists: bool = True, relaxed: bool = False, cuts: bool = False,
+               overlays: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
-    every group's functions, the field, and the kernel."""
+    every group's functions, the field, and the kernel. ``cuts`` and
+    ``overlays`` compile in the editor's cuts and overlay pass (``editor_flags``):
+    without them a kernel ignores C[40 ...] but the pick."""
     parts = [wgsl_emit.PRELUDE]
     cases = raw_cases = ""
     for g in layout.groups:
@@ -1481,6 +1764,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
         cases += f"        case {g.index}u: {{ return {g.prefix}_field(p, o.y); }}\n"
         raw_cases += f"        case {g.index}u: {{ return {g.prefix}_sdf(p, o.y); }}\n"
     gridded = layout.grid is not None and kind != "tiles"
+    parts.append(_EDIT_FN)
     if gridded:
         grid_case = f"        case {layout.grid_group}u: {{ return scene_grid_obj(p, o.y); }}\n"
         cases += grid_case
@@ -1506,7 +1790,9 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             f"const SHADOWS: bool = {'true' if shadowing else 'false'};\n"
             f"const GLASS_LISTS: bool = {'true' if glassy and glass_lists else 'false'};\n"
             f"const SHADOW_BIAS: f32 = {SHADOW_BIAS};\n"
-            f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n")
+            f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n"
+            f"const CUTS: bool = {'true' if cuts else 'false'};\n"
+            f"const OVERLAYS: bool = {'true' if overlays else 'false'};\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
     if kind in ("shade", "path"):
         # The shading kernel only needs the raw per-object fields, not the BVH.
@@ -1528,7 +1814,7 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             if not pathing:
                 glass_fn += _GLASS_COLOR_FN.format(stack=GLASS_STACK, bias=GLASS_BIAS)
         hit_fns = _HIT_GRID.format(stack=BVH_STACK) if gridded else _HIT_PLAIN
-        main = _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn, hit_fns=hit_fns)
+        main = _OVERLAY_FN + _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn, hit_fns=hit_fns)
         main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP) if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
