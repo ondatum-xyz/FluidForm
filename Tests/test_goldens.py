@@ -51,6 +51,7 @@ from Tests.goldens.harness import (       # noqa: E402 — after sys.path munge
     compare,
     load_golden,
     render_scene,
+    render_scene_wgsl,
     save_golden,
 )
 from Tests.goldens.scenes import SCENES   # noqa: E402
@@ -75,7 +76,19 @@ def test_golden(spec, request):
     if spec.skip:
         pytest.skip(spec.skip)
 
-    pixels = render_scene(spec)
+    if spec.renderer == "wgsl":
+        from fluidform.ir import wgsl_run
+        if not wgsl_run.available():
+            pytest.skip("a WGSL golden needs wgpu")
+        pixels = render_scene_wgsl(spec)
+    else:
+        pixels = render_scene(spec)
+
+    if request.config.getoption("--regen-goldens") and spec.renderer == "wgsl":
+        # Seeded and drawing on no shared random stream: safe to regenerate alone.
+        path = save_golden(spec.name, pixels)
+        assert path.exists() and path.stat().st_size > 0
+        return
 
     if request.config.getoption("--regen-goldens"):
         # Isolation trap: order_sensitive scenes (mesh_bunny) render pixels

@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Golden scenes for the baked grid, rendered by WGSL.** Six new goldens (`grid_offset_box`, `grid_shell_cut`,
+  `grid_fillet_plate`, `grid_bool_two_material`, `sdf_cache_composite`, `grid_analytic_layer`) cover grid edits,
+  the cache, materials of grid hits and the analytic layer. `SceneSpec` gains `sdf_cache`, `edit` and `renderer`;
+  these goldens are the WGSL path tracer's (128 spp, seed 0, regenerable alone) because Taichi's grid render
+  differs from its own analytic render (MAE 0.030 on a cached, unedited composite). `test_wgsl_path` ties them to
+  Taichi: the cached composite through WGSL matches the Taichi `composite_three` golden (MAE 0.0051). No existing
+  golden changed.
+- **Fix: the WGSL path tracer could step through a grid solid.** Its `|d|` march now takes a sign change between
+  steps as a hit (a metallic grid box rendered as a disc, rings on spheres). Analytic scenes are unchanged.
 - **The WGSL renderer draws the scene's baked grid.** `WgslScene(trees, grid=scene_grid(scene),
   grid_store=scene.grid_store)` renders grid-edited and `sdf_cache` scenes: the grid is one more object, with
   Taichi's two modes (grid only, or with the analytic layer), the nearest object's material for a grid hit and

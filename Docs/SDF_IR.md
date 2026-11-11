@@ -729,6 +729,11 @@ Differences, all known:
   0.008 (shelled box), mostly a diagonal grain on Taichi's grid-shaded faces that the analytic
   render doesn't have. Differences kept: when the grid wins a step with the analytic layer on,
   Taichi keeps the owner of the last step an object won; WGSL asks the point query.
+  The grid's smoothstep-trilinear samples overestimate distance a little (gradient up to ~1.5), so the
+  path tracer's `|d|` march (which must work inside glass) also takes a sign change between steps as a
+  hit; without it a step past the surface carried the ray through the solid. The golden scenes
+  `grid_*` and `sdf_cache_composite` are WGSL renders (`SceneSpec.renderer`): Taichi's own grid render
+  is MAE 0.030 off its analytic render of the same scene, the WGSL one 0.005 (`test_wgsl_path`).
 - The primary ray uses the per-ray BVH walk of `march`, not the per-tile lists of the trace
   kernel; that is the next speed-up.
 
