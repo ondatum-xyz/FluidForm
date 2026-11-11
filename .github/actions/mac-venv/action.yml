@@ -1,0 +1,31 @@
+name: Python venv on the self-hosted Mac
+description: >
+  setup-python, then a throwaway venv in RUNNER_TEMP put first on PATH, plus a
+  persistent Taichi kernel cache of CI's own. The runner's tool-cache Python is
+  shared by every job, so installing into it directly would let one job's
+  packages (the minimum-version pins, say) leak into the next.
+
+inputs:
+  python-version:
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      id: py
+      with:
+        python-version: ${{ inputs.python-version }}
+    - shell: bash
+      run: |
+        "${{ steps.py.outputs.python-path }}" -m venv "$RUNNER_TEMP/venv"
+        echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
+        "$RUNNER_TEMP/venv/bin/python" -m pip install -q --upgrade pip
+    # Same reasoning as gpu-metal.yml: Taichi's default cache is capped at
+    # 100 MB and shared with the maintainer's own runs, so it keeps evicting.
+    # Separate from the Metal job's cache, which can run at the same time.
+    - shell: bash
+      run: |
+        echo "TI_OFFLINE_CACHE_FILE_PATH=$HOME/.cache/fluidform-ci/ticache-cpu" >> "$GITHUB_ENV"
+        echo "TI_OFFLINE_CACHE_MAX_SIZE_OF_FILES=2000000000" >> "$GITHUB_ENV"
+        mkdir -p "$HOME/.cache/fluidform-ci/ticache-cpu"

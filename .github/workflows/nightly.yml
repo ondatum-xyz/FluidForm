@@ -5,13 +5,14 @@ on:
     - cron: "0 3 * * 0"
   workflow_dispatch:
 
-# Every suite, slow ones included, on Taichi's CPU backend. Several slow
+# Every suite, slow ones included, on Taichi's CPU backend, on the self-hosted
+# Mac mini (see ci.yml). The shards run one after another there. Several slow
 # suites cold-compile the whole renderer (30-50 min each), so the run is
 # split into interleaved shards to stay under the 6 h job limit.
 jobs:
   full:
     name: Full suite (shard ${{ matrix.shard }}/4)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, macOS, ARM64, ci]
     timeout-minutes: 340
     strategy:
       fail-fast: false
@@ -19,14 +20,14 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: ./.github/actions/mac-venv
         with:
           python-version: "3.10"
-          cache: pip
       - run: pip install -e . "pytest<9.2"
       - name: Run suites
         env:
           PYTHONUNBUFFERED: "1"
+          TI_ARCH: arm64
         run: >
           python Tests/run_tests.py --shard ${{ matrix.shard }}/4
           --exclude-tag needs_gpu --exclude-tag macos --exclude-tag timing
