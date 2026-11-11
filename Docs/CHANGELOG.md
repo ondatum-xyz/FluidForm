@@ -6,6 +6,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **CI runs locally.** `Tests/ci_local.sh` runs `ci.yml`'s package and test jobs (CPU backend, CI's skip
+  tags) in venvs of its own, optionally the minimum-versions run (`--min`) and `gpu-metal.yml` (`--gpu`);
+  `--head` tests the last commit in a throwaway worktree.
 - **The WGSL window follows the window's size.** `PathSession.resize` reallocates the accumulation and display for a
   new size; `window_path.py` debounces size changes, maps surface to render pixels in the shader and keeps the
   panel layer at a fixed capacity.

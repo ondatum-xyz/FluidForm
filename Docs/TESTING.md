@@ -75,6 +75,25 @@ Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
 A suite that only fails without a GPU gets `needs_gpu`; one that asks for
 `ti.gpu`/`ti.metal` gets `gpu` so the Metal job runs it on the real backend.
 
+### Running CI locally
+
+`Tests/ci_local.sh` runs the same jobs on your machine, for when GitHub
+Actions can't (or before pushing):
+
+```bash
+Tests/ci_local.sh                # package build/checks, then the suites with CI's skip tags
+Tests/ci_local.sh --min --gpu    # also the minimum-versions run and gpu-metal.yml (Metal suites + goldens)
+Tests/ci_local.sh --head         # test the last commit in a throwaway worktree
+Tests/ci_local.sh -- sdf_ir      # only suites matching sdf_ir
+```
+
+Each job gets its own venv under `~/.cache/fluidform-ci/local` (override with
+`FF_CI_DIR`), with a Taichi kernel cache of its own and one log per job in
+`logs/`. The test jobs set `TI_ARCH=cpu`, which overrides the arch every
+`ti.init` asks for, so they run on the CPU backend as the hosted runners do.
+Not covered: the Windows/macOS wheel smoke jobs, and Python 3.13 (it defaults
+to the 3.10 framework build; `--python` picks another interpreter).
+
 ### Self-hosted Metal runner
 
 Hosted runners have no GPU, so `gpu-metal.yml` runs on a Mac registered as a
