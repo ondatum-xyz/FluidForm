@@ -1545,6 +1545,8 @@ def cutaway_camera(geo: ScramjetDesign, overview: bool = False) -> Camera:
 
 
 if __name__ == "__main__":
+    import fluidform
+    fluidform.init()   # this module's Taichi fields are made before any FluidForm object
     scene = build_scramjet_scene(show_controls=True, show_air="--air" in sys.argv or "--rt" in sys.argv,
                                  overview="--overview" in sys.argv)
     if "--rt" in sys.argv:
