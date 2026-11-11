@@ -123,7 +123,6 @@ def plate_with_hole(n_radius: int = 8, half_width_in_radii: float = 8.0, materia
     fea = VoxelFEA(solid.astype(np.float32), h, material)
     res = fea.solve(loads.force, loads.fixed, tol=1e-4, max_iter=40000)
     # sigma_xx of the elements along theta ~ 90 degrees, just off the hole wall.
-    cx = (np.arange(n) + 0.5) * h
     r = np.sqrt(X ** 2 + Y ** 2)
     theta = np.degrees(np.arctan2(Y, X))
     sxx = res.stress[:, :, 0, 0]

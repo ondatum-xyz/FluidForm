@@ -865,7 +865,6 @@ class VoxelFEA:
         (same shape, bool) are what ``LoadCase.rasterise`` returns."""
         if self.periodic:
             raise ValueError("use solve_periodic for a periodic cell")
-        nn = tuple(n + 1 for n in self.shape)
         f = self._pad_nodes(np.asarray(force, dtype=np.float64))
         fx = None if fixed is None else self._pad_nodes(np.asarray(fixed, dtype=bool), False)
         free = self._free_mask(fx)
@@ -920,7 +919,7 @@ class VoxelFEA:
         ec.from_numpy(enhanced_strain_correction(self.nu).astype(self.npdt))
         self.K.stress(self._stiff, self.x, dm, ec, per, em, self.cell, vm_c, vm_g, en, sig)
         nx, ny, nz = self.shape
-        un = nn = u if self.periodic else u[:nx + 1, :ny + 1, :nz + 1]
+        un = u if self.periodic else u[:nx + 1, :ny + 1, :nz + 1]
         crop = (slice(0, nx), slice(0, ny), slice(0, nz))
         return FEAResult(u=un, compliance=compliance, von_mises=vm_c.to_numpy()[crop],
                          von_mises_gauss_max=vm_g.to_numpy()[crop], energy_unit=en.to_numpy()[crop],

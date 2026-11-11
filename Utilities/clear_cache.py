@@ -8,13 +8,13 @@ Taichi caches compiled kernels to speed up subsequent runs.  After code
 changes the cache can become stale and cause subtle rendering artefacts or
 outright crashes.  Run this script whenever you:
 
-  • Change any @ti.func / @ti.kernel in SceneRenderer.py or Primitives.py
+  • Change any @ti.func / @ti.kernel in fluidform/ (e.g. scene_renderer.py, primitives.py)
   • Upgrade Taichi
   • See unexpected rendering artefacts that disappear after a clean run
 
 Usage
 -----
-    python clear_cache.py
+    python Utilities/clear_cache.py
 """
 
 import subprocess

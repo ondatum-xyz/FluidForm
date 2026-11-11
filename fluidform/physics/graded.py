@@ -175,7 +175,6 @@ class GradedLatticeOptimiser:
     # -- optimisation ------------------------------------------------------------------
     def run(self, iterations: int = 60, rho0: Optional[np.ndarray] = None, callback: Optional[Callable] = None,
             verbose: bool = True) -> GradedResult:
-        d = self.domain
         fr = self.free
         if rho0 is None:
             # uniform density that meets the mass budget

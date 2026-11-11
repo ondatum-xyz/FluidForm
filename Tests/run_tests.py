@@ -54,7 +54,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 # Optional "tags" on a suite, used by CI to pick what runs where:
-#   slow       -- over ~40s locally; nightly CI only, not per-PR
+#   slow       -- over ~40s locally; weekly CI (nightly.yml) only, not per-PR
 #   gpu        -- runs on the GPU backend when there is one (ti.gpu/metal);
 #                 hosted CI gets the CPU fallback, the self-hosted Metal job
 #                 (.github/workflows/gpu-metal.yml) the real thing
@@ -628,6 +628,40 @@ SUITES: list[dict] = [
         "file":    "test_cpu_cooler.py",
         "desc":    "Optimised CPU cooler (aluminium, AM4): geometry (footprint, pads and screw wells, ribs), physics (die temperature, airflow, adjoint gradients vs finite differences with mixed gyroid types), printability (no closed pockets after sealing, min wall, self-supporting), curvilinear gyroids (N-fold symmetry, no seam, calibrated solid fraction), the g blend (solid fraction held, wetted area ~ 1/(1+g)), sphere tracing vs a brute-force ray march (>93% exact, <3% tunnelled), the effective cell-size stretch, mass cap and wall floor, fit report vs AM4/LGA sockets",
         "timeout": 300,  # 16 s with the design cached; a cold run re-optimises and scans for pockets (about 1-2 min)
+    },
+    {
+        "name":    "bend_warp",
+        "file":    "test_bend_warp.py",
+        "desc":    "GeometryObject.apply_bend: arc radius 1/k, continuity and Lipschitz bound, pivot about center, k=0 identity",
+        "timeout": 60,
+    },
+    {
+        "name":    "certified_bounds",
+        "file":    "test_certified_bounds.py",
+        "desc":    "Bounds certificates: point queries and first hits preserved after edits, stale grids never prune, unbounded objects outside the root box",
+        "timeout": 180,  # ~27 s locally
+        "runner":  "pytest",
+    },
+    {
+        "name":    "direct_surface_normals",
+        "file":    "test_direct_surface_normals.py",
+        "desc":    "Direct mode trace/normal state machine: normals match the stencil, slice plane, forced references, grid-only hits",
+        "timeout": 180,  # ~40 s locally
+        "runner":  "pytest",
+    },
+    {
+        "name":    "eos_alsi10mg_material",
+        "file":    "test_eos_alsi10mg_material.py",
+        "desc":    "EOS AlSi10Mg datasheet entries in the physics material library and get_material lookup",
+        "timeout": 30,
+        "runner":  "pytest",
+    },
+    {
+        "name":    "thread_primitive_render",
+        "tags":    ["slow"],
+        "file":    "test_thread_primitive_render.py",
+        "desc":    "Thread (type_id 9) renders: lone thread hits, beside a cylinder, tapped bore, analytic SDF matches Thread.SDF",
+        "timeout": 300,  # ~41 s locally
     },
 ]
 

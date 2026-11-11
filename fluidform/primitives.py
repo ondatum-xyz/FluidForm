@@ -431,10 +431,8 @@ class Polyhedron(Primitives):
                     new_face_tuple = (new_face_tuple[0], new_face_tuple[2], new_face_tuple[1])
 
                 is_dup = False
-                neighbor_idx = -1
                 for i, existing_face in enumerate(faces):
                     if set(existing_face) == set(new_face_tuple):
-                        neighbor_idx = i
                         if i in processed_faces_indices:
                             is_dup = True
                         break

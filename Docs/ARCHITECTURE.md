@@ -10,13 +10,13 @@ The library is structured in four layers:
 ┌─────────────────────────────────────────────────────┐
 │  Examples / User Scripts                            │
 ├─────────────────────────────────────────────────────┤
-│  Scene / Renderer  (SceneRenderer.py)               │
+│  Scene / Renderer  (scene_renderer.py)              │
 │  Controls UI       (controls/, custom-drawn)        │
 ├─────────────────────────────────────────────────────┤
 │  Geometry Objects  (Primitives, Infills, MeshObject,│
 │                     GeometryObject, References)     │
-│  Fluid Simulation  (FluidSystem.py)                 │
-│  Voxelizer         (Voxelizer.py)                   │
+│  Fluid Simulation  (fluid_system.py)                │
+│  Voxelizer         (voxelizer.py)                   │
 ├─────────────────────────────────────────────────────┤
 │  Taichi GPU backend  (CUDA / Metal / Vulkan)        │
 └─────────────────────────────────────────────────────┘
@@ -226,7 +226,7 @@ lays slices at evenly spaced stations side by side as one object.
 ### Primitive dispatch gates
 
 A `GeometryObject` subclass only renders if it clears two independent
-gates in `SceneRenderer.py`: it needs a `type_id` entry in `_TYPE_ID_MAP`
+gates in `scene_renderer.py`: it needs a `type_id` entry in `_TYPE_ID_MAP`
 (see the *Type ID Mapping* table below) so `evaluate_primitive`'s dispatch
 reaches it, and — for the six classes that bake their own private SDF grid
 (`Polyhedron`, `Spline`, `Sweep`, `LineSegments`, `RevolutionSolid`,
@@ -388,7 +388,7 @@ Fluid physics (if FluidSystem objects present, not paused):
 
 ### `fluidform/controls/` (re-exported as `ControlsWindow`)
 
-An in-viewport panel that FluidForm draws itself. It is not built from Taichi GGUI widgets, which expose no styling hooks (ImGui is linked statically into Taichi with no exported symbols), and it is not a separate OS window: a `tkinter` window was tried once and reverted because it conflicted with the single-threaded GPU render loop. `ControlsWindow.py` is a thin re-export shim.
+An in-viewport panel that FluidForm draws itself. It is not built from Taichi GGUI widgets, which expose no styling hooks (ImGui is linked statically into Taichi with no exported symbols), and it is not a separate OS window: a `tkinter` window was tried once and reverted because it conflicted with the single-threaded GPU render loop. `controls_window.py` is a thin re-export shim.
 
 | Module | Role |
 |-----|----------|
@@ -460,8 +460,6 @@ Tests/
 ├── test_scene_sdf.py                   # BVH vs linear scan; CSG composition
 ├── test_visibility_pass.py             # render_visibility G-buffer
 ├── test_shading_pass.py                # Shading q0 pixel correctness
-├── test_shading_q1.py                  # q1 tone / shadow / glass
-├── test_q1_optimizations.py            # q1 performance regression
 ├── test_shading_compile_perf.py        # Cold/warm JIT compile budget
 ├── test_raytrace_mode.py               # RT hit/miss/convergence/accumulation
 ├── test_render_quality_tiers.py        # Unified raster_quality/RT slider, q0/q1/RT agreement
@@ -509,14 +507,14 @@ scene.show()                         # 6. Taichi window blits pixels[] to screen
 
 ### Add a new primitive
 
-1. Subclass `Primitives` in `Primitives.py`.
+1. Subclass `Primitives` in `primitives.py`.
 2. Implement `@ti.func SDF(self, p) -> ti.f32` in the object's local frame.
 3. Register the type ID in `SceneRenderer.evaluate_primitive()`.
 4. Add `sync_objects_to_gpu` entry for the new type ID.
 
 ### Add a new rendering mode
 
-1. Write a new `@ti.kernel render_<mode>(self, cam_pos, cam_target)` in `SceneRenderer.py`.
+1. Write a new `@ti.kernel render_<mode>(self, cam_pos, cam_target)` in `scene_renderer.py`.
 2. Assign a new `render_mode` integer constant.
 3. Add the dispatch branch in `render()`.
 4. Add a control in the relevant `fluidform/controls/*_tab.py`.
@@ -587,14 +585,14 @@ for why it's dense rather than sparse).
 | **Query** | `ray_cast(o, d)` | ✅ | Grid-accelerated ray → surface hit |
 | | `closest_point(p)` | ✅ | Nearest surface point to `p` |
 | | `surface_normal(p)` | ✅ | Gradient at `p` (tetrahedron stencil) |
-| | `as_mesh(res)` | — | Marching cubes (existing `MarchingCubes.py`) |
+| | `as_mesh(res)` | — | Marching cubes (existing `marching_cubes.py`) |
 
 Render kernels (visibility, shading, RT path tracer, soft/hard shadows)
 treat the grid as the primary SDF source, but the call is not unconditional:
 each kernel hoists `use_grid = self.use_sdf_cache[None]` once per invocation
 (a Taichi field read is a GPU memory load, so it's read once rather than
 per-step) and branches `if use_grid == 1: d = self.sample_sdf_grid(p)`
-(commit `9168564`, SceneRenderer.py:3298, 3445, 4365) — this skips 8 texture
+(commit `9168564`, scene_renderer.py:3298, 3445, 4365) — this skips 8 texture
 reads/step on analytic-only scenes where the cache is off. `scene_sdf_with_id_bvh`
 runs when `has_analytic_layer` is set (non-bakeable objects present) *or*
 `use_grid == 0`, and always at per-pixel hit-ID resolution time (Phase 6).

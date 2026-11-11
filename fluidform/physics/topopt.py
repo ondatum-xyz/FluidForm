@@ -22,7 +22,7 @@ Not here: a stress constraint (compliance-only designs are the standard
 baseline: report their stress, do not assume it) and an overhang constraint.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Callable, List, Optional, Sequence
 
 import numpy as np

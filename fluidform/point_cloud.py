@@ -1,6 +1,6 @@
 import taichi as ti
 import numpy as np
-from .geometry_object import GeometryObject, Material
+from .geometry_object import GeometryObject
 from ._runtime import ensure_init
 
 @ti.data_oriented

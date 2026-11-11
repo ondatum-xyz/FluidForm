@@ -41,8 +41,6 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 | `visibility_pass` | `test_visibility_pass.py` | G-buffer: vis_id, vis_depth after ray march | CPU |
 | `shading_pass` | `test_shading_pass.py` | Shading q0 pixel correctness; NaN/Inf guards | CPU |
 | `shading_compile_perf` | `test_shading_compile_perf.py` | Cold/warm JIT compile budget | GPU |
-| `shading_q1` | `test_shading_q1.py` | Full q1 shading; glass, reflections, shadows | CPU |
-| `q1_optimizations` | `test_q1_optimizations.py` | Roughness early-exit, Fresnel skip, glass OR | CPU |
 | `raytrace_mode` | `test_raytrace_mode.py` | RT hit/miss/convergence; accumulation | CPU |
 | `render_quality_tiers` | `test_render_quality_tiers.py` | Unified raster_quality/RT slider; q0/q1/RT agreement; cache defaults | CPU |
 | `render_modes_integration` | `test_render_modes_integration.py` | Mode switching; determinism | CPU |
@@ -64,8 +62,8 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 
 | Workflow | Runs on | When | What |
 |---|---|---|---|
-| `ci.yml` | GitHub-hosted | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on Linux/Windows/macOS Ã— py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10â€“3.13 and at minimum dependency versions, CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
-| `nightly.yml` | GitHub-hosted | 03:00 UTC daily, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
+| `ci.yml` | GitHub-hosted | every PR, pushes to `main` (skipped when only docs, `wiki/`, `Renders/` or `LICENSE` change) | package build + `twine check`; wheel smoke test on Linux py3.10, Windows py3.13, macOS py3.13 (`Tests/ci_smoke.py`); suites on py3.10 and py3.13 and at minimum dependency versions (py3.10), CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
+| `nightly.yml` | GitHub-hosted | 03:00 UTC Sundays (weekly), manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
 | `gpu-metal.yml` | self-hosted Mac | 02:00 UTC daily, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
 
 Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).

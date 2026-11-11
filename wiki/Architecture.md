@@ -7,10 +7,10 @@ This page is a short map for anyone extending FluidForm itself, not just using i
 ```
 Examples / user scripts
         │
-Scene / Renderer (SceneRenderer.py) + Controls UI (fluidform/controls/)
+Scene / Renderer (scene_renderer.py) + Controls UI (fluidform/controls/)
         │
 Geometry Objects (Primitives, Infills, MeshObject, GeometryObject, References)
-Fluid Simulation (FluidSystem.py)     Voxelizer
+Fluid Simulation (fluid_system.py)     Voxelizer
         │
 Taichi GPU backend (CUDA / Metal / Vulkan)
 ```
@@ -34,11 +34,11 @@ Rendering is sphere tracing: step the ray by `d = SDF(p)` each iteration; since 
 
 | Layer | Files |
 |---|---|
-| Geometry | `GeometryObject.py` (base + CSG + transforms), `Primitives.py`, `Infills.py`, `MeshObject.py`, `References.py` |
-| Rendering | `SceneRenderer.py` — `Scene`, `Camera`, `BuildVolume`, the visibility/shading/RT kernels, BVH build |
-| UI | `ControlsWindow.py` (thin re-export shim) → `fluidform/controls/` (`window.py` + one `*_tab.py` per tab) |
-| Simulation | `FluidSystem.py` (particles), `Field.py`/`PointCloud.py` (density fields, point rendering) |
-| Data | `Voxelizer.py` (scene → voxel grid), `MarchingCubes.py` (SDF → mesh) |
+| Geometry | `geometry_object.py` (base + CSG + transforms), `primitives.py`, `infills.py`, `mesh_object.py`, `references.py` |
+| Rendering | `scene_renderer.py` — `Scene`, `Camera`, `BuildVolume`, the visibility/shading/RT kernels, BVH build |
+| UI | `controls_window.py` (thin re-export shim) → `fluidform/controls/` (`window.py` + one `*_tab.py` per tab) |
+| Simulation | `fluid_system.py` (particles), `field.py`/`point_cloud.py` (density fields, point rendering) |
+| Data | `voxelizer.py` (scene → voxel grid), `marching_cubes.py` (SDF → mesh) |
 
 ## Testing
 

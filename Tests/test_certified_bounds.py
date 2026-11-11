@@ -73,7 +73,7 @@ def primary(scene: ti.template(), out: ti.types.ndarray()):
                                        ti.Vector([0., 0., 0.]))
         enter, exit = scene._scene_trace_interval(ro, rd, lo, hi)
         oid, depth, d_hit = scene._trace_primary_hit(
-            ro, rd, lo, hi, 1, 1, 0, -1, -1)
+            ro, rd, lo, hi, 1, 1, 0, -1, -1, scene._sdf_cache_pref)
         out[0], out[1], out[2], out[3] = oid, depth, enter, exit
 
 
