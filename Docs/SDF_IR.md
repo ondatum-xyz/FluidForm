@@ -560,9 +560,10 @@ Lambert, or Cook-Torrance for `metallic > 0.5`, unshadowed; emission;
 the skylight and horizon/zenith ambient at weight 0.15; the background with
 its skylight and sun disk; ACES and gamma 2.2. The normal is a central
 difference of the hit object's raw field (the step guard only rescales it,
-and is irrelevant on the surface). The HDRI is not mirrored; the editor's
-cuts and overlays are (see "The editor" below); glass (`alpha < 1`) is
-shaded as opaque unless `glass=True` (see "Glass").
+and is irrelevant on the surface). The HDRI (`Environment.hdri`, see "The
+HDRI" below) and the editor's cuts and overlays (see "The editor") are
+mirrored; glass (`alpha < 1`) is shaded as opaque unless `glass=True` (see
+"Glass").
 
 `Tests/test_sdf_ir_wgsl_scene.py` M6 checks it without Taichi against the
 formulas in NumPy (a diffuse sphere's centre pixel, the background,
@@ -712,7 +713,7 @@ Differences, all known:
   tolerance of 0.005. The goldens of such scenes will need regenerating, or the Taichi march
   matching, when the renderer is switched; they are not in the test.
 - **Not mirrored:** the secant refinement of the hit, a material's clearcoat and position-
-  dependent colour, the HDRI, MIS (off by default),
+  dependent colour, MIS (off by default),
   adaptive sampling, fluid and point-cloud objects, and the Taichi `max_bounces` budget on glass
   chains (the opaque path has no stack).
 - **The scene's baked grid** (`sdf_cache`, grid edits): `WgslScene(trees, grid=scene_grid(scene),
@@ -750,6 +751,11 @@ Differences, all known:
   over pixels whose camera ray hits an object, and only with a visible frame or floor; its path
   tracer never applies the clip. Not mirrored: the overlay in reflections (Taichi's background on an
   escaped bounce draws the frame and floor) and the field heatmap on a slice (visuals bit 2, stage 5).
+- **The HDRI** (`Environment.hdri`, (H, W, 3) linear, `hdri_exposure`; `from_scene` reads
+  `hdri_pixels` when `hdri_enabled`): bound at 11 and looked up as `sample_hdri` (equirectangular,
+  bilinear) for the sky, for escaped rays and for the ambient term's diffuse and specular directions,
+  in place of the horizon/zenith colours, as Taichi does. Compiled in only with an HDRI. A scene with
+  a mirror sphere and a diffuse box path-traces within MAE 0.0015 of Taichi's (`test_wgsl_hdri`).
 - The primary ray uses the per-ray BVH walk of `march`, not the per-tile lists of the trace
   kernel; that is the next speed-up.
 
