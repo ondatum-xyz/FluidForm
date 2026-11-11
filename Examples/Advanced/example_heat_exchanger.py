@@ -1257,5 +1257,7 @@ def build_heat_exchanger_scene(
 
 
 if __name__ == "__main__":
+    import fluidform
+    fluidform.init()   # this module's Taichi fields are made before any FluidForm object
     renderer = build_heat_exchanger_scene(show_controls=True)
     renderer.start()
