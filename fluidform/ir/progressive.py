@@ -34,10 +34,37 @@ class Step:
     adaptive: bool = False
     display: str = "none"
     mark: bool = False
+    bounces: "int | None" = None     # path depth for this step (None: the session's)
+
+
+class Governor:
+    """Picks the stride of a moving frame so it fits a time budget.
+
+    The cost of a sample falls about as 1 / stride^2, so after each moving frame
+    (``record``) the stride goes up when the frame ran over ``budget_ms`` and down when
+    the next finer stride is predicted to fit (with 15% to spare); never past ``max_stride``.
+    """
+
+    def __init__(self, budget_ms: float, max_stride: int = 4):
+        self.budget_ms = budget_ms
+        self.max_stride = max_stride
+        self.stride = 1
+
+    def record(self, ms: float) -> int:
+        s = self.stride
+        if ms > self.budget_ms and s < self.max_stride:
+            self.stride = s + 1
+        elif s > 1 and ms * ((s / (s - 1)) ** 2) < 0.85 * self.budget_ms:
+            self.stride = s - 1
+        return self.stride
 
 
 class Progressive:
-    def __init__(self, total_tiles: int):
+    def __init__(self, total_tiles: int, motion_samples: int = MOTION_SUPERSAMPLES,
+                 motion_bounces: "int | None" = None):
+        self.motion_samples = motion_samples
+        self.motion_bounces = motion_bounces
+        self._preview_held = False   # the accumulation holds biased (fewer-bounce) preview samples
         self.total_tiles = total_tiles
         self.anim_dirty_count = 0
         self.anim_mode = False
@@ -54,7 +81,8 @@ class Progressive:
         """True when a frame would add nothing: full resolution, every tile converged."""
         return self.stride == 1 and self.fully_converged
 
-    def plan(self, moving: bool = False, scene_dirty: bool = False, over_ui: bool = False) -> Step:
+    def plan(self, moving: bool = False, scene_dirty: bool = False, over_ui: bool = False,
+             motion_stride: int = 1) -> Step:
         clear = False
         if scene_dirty:
             # Two dirty frames in a row (a live fluid, an animated parameter): stay
@@ -66,11 +94,18 @@ class Progressive:
         else:
             self.anim_dirty_count = 0
             self.anim_mode = False
-        if moving:
+        if self._preview_held and not moving:
+            # the camera stopped: drop the preview samples, they are not the estimator's
+            self._preview_held = False
             self.restart()
-            self.frame_count = MOTION_SUPERSAMPLES
-            return Step(clear=True, samples=MOTION_SUPERSAMPLES, first_sample=0, stride=1,
-                        adaptive=False, display="full")
+            clear = True
+        if moving:
+            self._preview_held = self.motion_bounces is not None
+            self.restart()
+            self.frame_count = self.motion_samples
+            return Step(clear=True, samples=self.motion_samples, first_sample=0, stride=motion_stride,
+                        adaptive=False, display="blocks" if motion_stride > 1 else "full",
+                        bounces=self.motion_bounces)
         if self.settled and not over_ui:
             return Step(clear=clear)
         step = Step(clear=clear, samples=1, first_sample=self.frame_count, stride=self.stride)

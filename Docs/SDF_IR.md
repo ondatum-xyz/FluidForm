@@ -734,11 +734,17 @@ Ray Trace mode, kept in `ir/progressive.py` without any GPU so the tests can dri
   pixels has more than 8 samples and the worst per-channel variance is under `threshold`
   (default 1e-3, as `rt_adaptive_threshold`); the sample kernel then skips it. When all tiles
   have converged `frame` does nothing and returns False, unless the pointer is over the panel;
+- any change of the camera restarts, however the caller drives it (drag, wheel, a program); `moving=True`
+  only forces it;
+- `budget_ms` (e.g. 14 for 60 fps) turns on the frame governor: a moving frame is one 1-bounce sample
+  (direct light and ambient, no GI) every `stride`-th pixel, the stride (1 to 4, blocks repeated by the
+  display) chosen from the measured time of the last moving frames; the preview samples are dropped when
+  the camera stops so the converged image is unbiased. Still frames are unchanged;
 - `image()` reads the display back, or a presenter reads `display` (vec4 per pixel, `i * h + j`)
   in place.
 
 On Metal (3 objects incl. a metal torus, 3 bounces): 4.3 ms per moving frame at 640x400 and 14 ms
-at 1280x800 (2 spp); 2.0 and 6.5 ms for a still frame (1 spp). Not mirrored: the temporal EMA
+at 1280x800 (2 spp); 2.0 and 6.5 ms for a still frame (1 spp). In `window_path.py` (vsync off, orbiting, then still): 960x600 over 64 objects 62 fps moving / 98 still, 1920x1080 over 64 objects 14 fps moving without the governor (Taichi's 2 full samples) and 41 fps with a 14 ms budget (stride 2). rendercanvas caps a window at `max_fps=30` unless told otherwise, which was the original 26 fps limit. Not mirrored: the temporal EMA
 denoiser of the first 20 still frames, and the lower-bounce motion kernel (not used by Taichi's
 loop since the full-quality kernel replaced it).
 
