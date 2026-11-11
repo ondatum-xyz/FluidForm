@@ -3353,6 +3353,7 @@ class Scene:
 
         # hdri_pixels is [x, y] = [col, row]; img is [row, col, 3] — transpose
         self.hdri_pixels.from_numpy(np.ascontiguousarray(np.transpose(img, (1, 0, 2))))
+        self.hdri_image = img            # (H, W, 3), as the WGSL renderer takes it (ir.from_scene)
         self.hdri_enabled[None] = 1
         self._hdri_loaded = True
         log.info(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")

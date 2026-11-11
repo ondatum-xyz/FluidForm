@@ -151,7 +151,7 @@ def compile(node: n.Node) -> SlangInstance:
 
 
 # Binding numbers of wgsl_scene's buffers -> the global names in the Slang module.
-_NAMES = {0: "P", 1: "OBJ", 2: "NODES", 3: "UNB", 4: "C", 5: "IN", 7: "MAT", 11: "HDRI"}
+_NAMES = {0: "P", 1: "OBJ", 2: "NODES", 3: "UNB", 4: "C", 5: "IN", 7: "MAT", 11: "HDRI", 12: "TEX"}
 
 
 def _scene_class():
@@ -185,13 +185,13 @@ def _scene_class():
             return buf.to_numpy().view(np.float32)
 
         def _pipeline(self, kind, ray_aware, lists=False, shadows=False, glass=False,
-                      glass_lists=True, relaxed=False, hdri=False):
+                      glass_lists=True, relaxed=False, hdri=False, paint=(False, False)):
             cuts, overlays = self._ws.editor_flags(self.editor)
-            key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, cuts, overlays, hdri)
+            key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, cuts, overlays, hdri, *paint)
             if key not in self._pipelines:
                 src = slang_emit.emit_scene(self.layout, kind, ray_aware=ray_aware, lists=lists, shadows=shadows,
                                             glass=glass, glass_lists=glass_lists, relaxed=relaxed, cuts=cuts,
-                                            overlays=overlays, hdri=hdri)
+                                            overlays=overlays, hdri=hdri, paint=paint[0], paint_tex=paint[1])
                 dev = self.device
                 module = dev.load_module_from_source(f"scene_{abs(hash((src, kind)))}", src)
                 program = dev.link_program([module], [module.entry_point(slang_emit.ENTRY[kind])])
@@ -200,8 +200,8 @@ def _scene_class():
 
         def _encode(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1, extra=(),
                     out_size=16, lists=False, out=None, tiles_buf=None, shadows=False, glass=False,
-                    glass_lists=True, relaxed=False, hdri=False):
-            kernel = self._pipeline(kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, hdri)
+                    glass_lists=True, relaxed=False, hdri=False, paint=(False, False)):
+            kernel = self._pipeline(kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, hdri, paint)
             cfg = np.array(cfg, np.float32)
             cfg[slang_emit.EVAL_COUNT] = n_out
             v = {"P": self.b_params, "OBJ": self.b_obj, "NODES": self.b_nodes, "UNB": self.b_unb,
@@ -209,7 +209,7 @@ def _scene_class():
             if inp is not None:
                 v["IN"] = _make_buffer(inp, 16) if isinstance(inp, np.ndarray) else inp
             for b, a in extra:
-                v[_NAMES[b]] = _make_buffer(a, 16 if a.ndim > 1 else 4)
+                v[_NAMES[b]] = _make_buffer(a, a.shape[-1] * 4 if a.ndim > 1 else 4)
             if out is None:
                 out = _make_buffer(np.zeros((n_out, 4), np.float32), 16, uav=True)
             if kind == "tiles":

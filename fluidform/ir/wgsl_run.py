@@ -188,6 +188,13 @@ def compile(node: n.Node) -> WgslInstance:
     return prog.instance(node)
 
 
+def _texture_data(materials):
+    """The TEX binding's contents: every image paint's texels in order (vec4 each), or None."""
+    imgs = [np.asarray(m.paint.image, np.float32).reshape(-1, 4) for m in materials
+            if m.paint is not None and hasattr(m.paint, "image")]
+    return np.ascontiguousarray(np.concatenate(imgs)) if imgs else None
+
+
 def _hdri_data(env) -> np.ndarray:
     """The HDRI binding's contents: (H, W) RGB triplets, flat."""
     return np.ascontiguousarray(env.hdri, np.float32).reshape(-1)
@@ -264,6 +271,12 @@ class WgslScene:
         self.layout.set_grid(grid)
         self._upload()
 
+    def set_hidden(self, hidden) -> None:
+        """Which objects are not drawn (one flag per object: ``enabled`` off, or a
+        reference with references hidden): no rebuild, no recompile."""
+        self.layout.set_hidden(hidden)
+        self.b_obj = self._storage(self.layout.obj_table)
+
     def set_editor(self, editor) -> None:
         """The editor's view state (``wgsl_scene.Editor``: build volume,
         slices, picked object), or None; read by every later dispatch."""
@@ -274,13 +287,14 @@ class WgslScene:
         return [(10, self.grid_store.buffer(self.device))] if self.grid_store is not None else []
 
     def _pipeline(self, kind: str, ray_aware: bool, lists: bool = False, shadows: bool = False,
-                  glass: bool = False, glass_lists: bool = True, relaxed: bool = False, hdri: bool = False):
+                  glass: bool = False, glass_lists: bool = True, relaxed: bool = False, hdri: bool = False,
+                  paint=(False, False)):
         cuts, overlays = self._ws.editor_flags(self.editor)
-        key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, cuts, overlays, hdri)
+        key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, cuts, overlays, hdri, *paint)
         if key not in self._pipelines:
             src = self._ws.emit_scene(self.layout, kind, ray_aware, lists=lists, shadows=shadows, glass=glass,
                                        glass_lists=glass_lists, relaxed=relaxed, cuts=cuts, overlays=overlays,
-                                       hdri=hdri)
+                                       hdri=hdri, paint=paint[0], paint_tex=paint[1])
             module = self.device.create_shader_module(code=src)
             self._pipelines[key] = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
@@ -288,12 +302,12 @@ class WgslScene:
 
     def _encode(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1, extra=(),
                 out_size=16, lists=False, out=None, tiles_buf=None, shadows=False, glass=False,
-                glass_lists=True, relaxed=False, hdri=False):
+                glass_lists=True, relaxed=False, hdri=False, paint=(False, False)):
         """Dispatch ``kind`` and return its output buffer (not read back).
         ``inp`` is a numpy array or a GPU buffer; ``extra`` is more
         (binding, numpy array) pairs; ``out_size`` the bytes per output item."""
         dev, wgpu = self.device, self._wgpu
-        pipe = self._pipeline(kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, hdri)
+        pipe = self._pipeline(kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, hdri, paint)
         cfg = np.asarray(cfg, np.float32)
         entries = [(0, self.b_params), (1, self.b_obj), (2, self.b_nodes), (3, self.b_unb),
                    (4, self._storage(cfg))]
@@ -409,16 +423,17 @@ class WgslScene:
     def _shade_inputs(self, materials, lights, env):
         """The material and environment rows the shading kernels read (see
         ``wgsl_scene._SHADE_LIB`` for the layout)."""
-        mat = np.zeros((3 * len(materials), 4), np.float32)
+        R = self._ws.MAT_ROWS
+        mat = np.zeros((R * len(materials), 4), np.float32)
         for k, m in enumerate(materials):
-            mat[3 * k, :3], mat[3 * k, 3] = m.color, m.metallic
-            mat[3 * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
-            mat[3 * k + 1, 3] = m.roughness
-            mat[3 * k + 2, :2] = m.alpha, m.ior
+            mat[R * k, :3], mat[R * k, 3] = m.color, m.metallic
+            mat[R * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
+            mat[R * k + 1, 3] = m.roughness
+            mat[R * k + 2] = m.alpha, m.ior, m.coat, m.coat_roughness
         if self.layout.grid is not None:
-            # the grid's own row, for a grid hit no object claims
+            # the grid's own rows, for a grid hit no object claims
             mat = np.concatenate([mat, np.array([[0.8, 0.8, 0.8, 0.0], [0.0, 0.0, 0.0, 0.5],
-                                                 [1.0, 1.45, 0.0, 0.0]], np.float32)])
+                                                 [1.0, 1.45, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]], np.float32)])
         e = np.zeros((4 + 3 * max(len(lights), 1), 4), np.float32)
         e[0, :3], e[0, 3] = env.bg_color, float(env.use_gradient)
         e[1, :3], e[1, 3] = env.sky_zenith_color, float(env.skylight_enabled)
@@ -432,6 +447,23 @@ class WgslScene:
             e[4 + 3 * k, :3], e[4 + 3 * k, 3] = light.pos, float(light.type)
             e[5 + 3 * k, :3] = np.asarray(light.color) * light.intensity
             e[6 + 3 * k, :3] = light.color
+        # the paints' rows, after the environment's (MAT row 3 of a painted object points at them)
+        rows, at, tex = [], len(mat) + len(e), 0
+        for k, m in enumerate(materials):
+            q = m.paint
+            if q is None:
+                continue
+            first = at + len(rows)
+            if isinstance(q, self._ws.AxesPaint):
+                mat[R * k + 3, :2] = 1, first
+                rows += [(*q.center, q.size), (q.thickness, 0, 0, 0)]
+            else:
+                mat[R * k + 3, :2] = 2, first
+                h, w = q.image.shape[:2]
+                rows += [(*q.center, q.width), (*q.right, q.height), (*q.up, q.opacity), (w, h, tex, 0)]
+                tex += h * w
+        if rows:
+            e = np.concatenate([e, np.asarray(rows, np.float32)])
         return mat, e
 
     def render(self, cam, target, materials, lights, env=None, res=(160, 100), t_max=64.0,
@@ -471,8 +503,12 @@ class WgslScene:
         extra = [(7, np.concatenate([mat, e]))]
         if env.hdri is not None:
             extra.append((11, _hdri_data(env)))
+        tex = _texture_data(materials)
+        if tex is not None:
+            extra.append((12, tex))
         out = self._encode("shade", cfg, n, inp=hit, extra=extra, repeat=repeat, shadows=shadows,
-                           glass=glass, glass_lists=glass_lists, hdri=env.hdri is not None)
+                           glass=glass, glass_lists=glass_lists, hdri=env.hdri is not None,
+                           paint=self._ws.paint_flags(materials))
         img = self._read(out).reshape(n, 4)
         return img[:, :3].reshape(res[0], res[1], 3).copy()
 
@@ -586,6 +622,10 @@ class PathSession:
         self._mat = self.scene._storage(np.concatenate([mat, e]))
         if env is not None or not hasattr(self, "_hdri"):
             self._hdri = (self.scene._storage(_hdri_data(self._env)) if self._env.hdri is not None else None)
+        if materials is not None or not hasattr(self, "_tex"):
+            tex = _texture_data(self._materials)
+            self._tex = self.scene._storage(tex) if tex is not None else None
+            self._paint = self._ws.paint_flags(self._materials)
         self._dirty = True
 
     def set_editor(self, editor) -> None:
@@ -615,12 +655,13 @@ class PathSession:
     # -- kernels -------------------------------------------------------------------------
 
     def _pipe(self, kind):
-        flags = (*self._ws.editor_flags(self.scene.editor), self._hdri is not None) if kind == "path" else ()
+        flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint)
+                 if kind == "path" else ())
         key = (kind, *flags)
         if key not in self._pipes:
             if kind == "path":
                 src = self._ws.emit_scene(self.scene.layout, "path", cuts=flags[0], overlays=flags[1],
-                                          hdri=flags[2])
+                                          hdri=flags[2], paint=flags[3], paint_tex=flags[4])
             elif kind == "tiles":
                 src = self._ws.emit_scene(self.scene.layout, "tiles")
             else:
@@ -675,7 +716,8 @@ class PathSession:
         self._dispatch("path", [(0, sc.b_params), (1, sc.b_obj), (2, sc.b_nodes), (3, sc.b_unb),
                                 (4, self.b_cfg), (6, self.b_acc), (7, self._mat),
                                 (8, self.b_m2), (9, self.b_conv)] + sc._grid_entries()
-                       + ([(11, self._hdri)] if self._hdri is not None else []),
+                       + ([(11, self._hdri)] if self._hdri is not None else [])
+                       + ([(12, self._tex)] if self._tex is not None else []),
                        self.res[0] * self.res[1])
         self.samples_taken += 1
 
