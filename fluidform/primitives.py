@@ -275,6 +275,33 @@ class Pyramid(Primitives):
         return ((-hb, -hh, -hb), (hb, hh, hb))
 
 @ti.data_oriented
+def _hull_planes(points):
+    """Outward face planes (normals, offsets) of the convex hull of ``points``.
+
+    Coplanar facets (a cube's triangulated faces) are merged into one plane.
+    Returns two empty lists when there is no 3D hull (fewer than four points,
+    or all of them coplanar or collinear).
+    """
+    from scipy.spatial import ConvexHull, QhullError
+
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    if len(pts) < 4:
+        return [], []
+    try:
+        eq = ConvexHull(pts).equations   # rows (nx, ny, nz, offset); n.x + offset <= 0 inside
+    except QhullError:
+        return [], []
+    normals, dists = [], []
+    for row in eq:
+        n, d = row[:3], -row[3]
+        if any(np.dot(n, m) > 1.0 - 1e-6 and abs(d - e) < 1e-6 for m, e in zip(normals, dists)):
+            continue
+        normals.append(n)
+        dists.append(d)
+    return ([ti.Vector([float(c) for c in n]) for n in normals],
+            [float(d) for d in dists])
+
+
 class Polyhedron(Primitives):
     def __init__(self, points, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), grid_res=32, **kwargs):
         ensure_init()
@@ -284,21 +311,13 @@ class Polyhedron(Primitives):
         self.grid_res = grid_res
         self.bounds = ti.Vector([0.0, 0.0, 0.0])
 
-        # --- Quickhull Implementation for 3D Convex Hull ---
-        
-        # 1. Helper functions
-        def get_plane_normal(p1, p2, p3):
-            return (p2 - p1).cross(p3 - p1).normalized()
-
-        def dist_to_plane(p, normal, offset):
-            return p.dot(normal) - offset
-
-        # 2. Find initial simplex (tetrahedron)
-        if len(points) < 4:
-            # Not enough points for a 3D shape, handle gracefully
+        # --- 3D convex hull -> face planes ---
+        planes_n, planes_d = _hull_planes(points)
+        if not planes_n:
+            # Fewer than 4 points, or all coplanar/collinear: no solid.
             self.num_planes = 0
-            self.plane_normals = ti.Vector.field(3, dtype=ti.f32, shape=0)
-            self.plane_dists = ti.field(dtype=ti.f32, shape=0)
+            self.plane_normals = ti.Vector.field(3, dtype=ti.f32, shape=1)
+            self.plane_dists = ti.field(dtype=ti.f32, shape=1)
             self.grid_min = ti.Vector([0.0, 0.0, 0.0])
             self.grid_max = ti.Vector([0.0, 0.0, 0.0])
             self.grid_size = ti.Vector([0.0, 0.0, 0.0])
@@ -307,157 +326,6 @@ class Polyhedron(Primitives):
             return
 
         pts = [ti.Vector(p) for p in points]
-        
-        # Find extreme points for a robust initial tetrahedron
-        min_p, max_p = [ti.Vector(p) for p in points[:2]]
-        min_idx, max_idx = 0, 1
-        for i in range(len(pts)):
-            if pts[i].x < min_p.x: min_p, min_idx = pts[i], i
-            if pts[i].x > max_p.x: max_p, max_idx = pts[i], i
-
-        # Find third point farthest from the line between min/max
-        max_dist_sq = -1
-        third_idx = -1
-        line_vec = max_p - min_p
-        if line_vec.norm_sqr() > 1e-9:
-            for i in range(len(pts)):
-                if i == min_idx or i == max_idx: continue
-                dist_sq = (pts[i] - min_p).cross(line_vec).norm_sqr()
-                if dist_sq > max_dist_sq:
-                    max_dist_sq = dist_sq
-                    third_idx = i
-        else: # Handle collinear points
-            third_idx = (min_idx + 1) % len(pts)
-            if third_idx == max_idx: third_idx = (min_idx + 2) % len(pts)
-
-        
-        # Find fourth point farthest from the plane of the first three
-        p1, p2, p3 = pts[min_idx], pts[max_idx], pts[third_idx]
-        plane_norm = get_plane_normal(p1, p2, p3)
-        plane_dist = p1.dot(plane_norm)
-        
-        max_dist_abs = -1
-        fourth_idx = -1
-        for i in range(len(pts)):
-            if i in [min_idx, max_idx, third_idx]: continue
-            dist = abs(dist_to_plane(pts[i], plane_norm, plane_dist))
-            if dist > max_dist_abs:
-                max_dist_abs = dist
-                fourth_idx = i
-        
-        if fourth_idx == -1: # All points are coplanar
-            self.num_planes = 0
-            self.plane_normals = ti.Vector.field(3, dtype=ti.f32, shape=0)
-            self.plane_dists = ti.field(dtype=ti.f32, shape=0)
-            self.grid_min = ti.Vector([0.0, 0.0, 0.0])
-            self.grid_max = ti.Vector([0.0, 0.0, 0.0])
-            self.grid_size = ti.Vector([0.0, 0.0, 0.0])
-            self.inv_grid_size = ti.Vector([0.0, 0.0, 0.0])
-            self.sdf_field = ti.field(dtype=ti.f32, shape=(1, 1, 1))
-            return
-
-        initial_simplex_indices = {min_idx, max_idx, third_idx, fourth_idx}
-        
-        # --- Hull construction ---
-        faces = []
-        
-        # Initial tetrahedron faces
-        p = [pts[i] for i in initial_simplex_indices]
-        if dist_to_plane(p[3], get_plane_normal(p[0], p[1], p[2]), p[0].dot(get_plane_normal(p[0],p[1],p[2]))) > 0:
-            faces.append((min_idx, max_idx, third_idx))
-            faces.append((min_idx, fourth_idx, max_idx))
-            faces.append((max_idx, fourth_idx, third_idx))
-            faces.append((third_idx, fourth_idx, min_idx))
-        else:
-            faces.append((min_idx, third_idx, max_idx))
-            faces.append((min_idx, max_idx, fourth_idx))
-            faces.append((max_idx, third_idx, fourth_idx))
-            faces.append((third_idx, min_idx, fourth_idx))
-
-
-        # Points not yet on the hull
-        remaining_pts = [i for i, p in enumerate(pts) if i not in initial_simplex_indices]
-
-        face_to_outside_pts = {i: [] for i in range(len(faces))}
-        
-        for face_idx, face in enumerate(faces):
-            p1, p2, p3 = pts[face[0]], pts[face[1]], pts[face[2]]
-            normal = get_plane_normal(p1, p2, p3)
-            offset = p1.dot(normal)
-            
-            for pt_idx in remaining_pts:
-                if dist_to_plane(pts[pt_idx], normal, offset) > 0.001:
-                    face_to_outside_pts[face_idx].append(pt_idx)
-
-        q = list(range(len(faces)))
-        processed_faces_indices = set()
-        
-        while q:
-            face_idx = q.pop(0)
-            if face_idx in processed_faces_indices: continue
-            
-            outside_pts = face_to_outside_pts[face_idx]
-            
-            if not outside_pts:
-                processed_faces_indices.add(face_idx)
-                continue
-
-            p1_idx, p2_idx, p3_idx = faces[face_idx]
-            p1, p2, p3 = pts[p1_idx], pts[p2_idx], pts[p3_idx]
-            normal = get_plane_normal(p1, p2, p3)
-            offset = p1.dot(normal)
-
-            farthest_pt_idx = -1
-            max_dist = 0
-            for pt_idx in outside_pts:
-                d = dist_to_plane(pts[pt_idx], normal, offset)
-                if d > max_dist:
-                    max_dist = d
-                    farthest_pt_idx = pt_idx
-            
-            processed_faces_indices.add(face_idx)
-
-            new_faces_to_check = [
-                (p1_idx, p2_idx, farthest_pt_idx),
-                (p2_idx, p3_idx, farthest_pt_idx),
-                (p3_idx, p1_idx, farthest_pt_idx)
-            ]
-            
-            for new_face_tuple in new_faces_to_check:
-                p_a, p_b, p_c = pts[new_face_tuple[0]], pts[new_face_tuple[1]], pts[new_face_tuple[2]]
-                new_normal = get_plane_normal(p_a, p_b, p_c)
-                avg_initial_pt = sum([pts[i] for i in initial_simplex_indices], ti.Vector([0.0,0.0,0.0])) / 4.0
-                if dist_to_plane(avg_initial_pt, new_normal, p_a.dot(new_normal)) > 0:
-                    new_face_tuple = (new_face_tuple[0], new_face_tuple[2], new_face_tuple[1])
-
-                is_dup = False
-                for i, existing_face in enumerate(faces):
-                    if set(existing_face) == set(new_face_tuple):
-                        if i in processed_faces_indices:
-                            is_dup = True
-                        break
-                
-                if not is_dup:
-                    new_face_idx = len(faces)
-                    faces.append(new_face_tuple)
-                    face_to_outside_pts[new_face_idx] = []
-                    new_offset = pts[new_face_tuple[0]].dot(get_plane_normal(pts[new_face_tuple[0]], pts[new_face_tuple[1]], pts[new_face_tuple[2]]))
-                    
-                    for pt_idx in outside_pts:
-                         if dist_to_plane(pts[pt_idx], get_plane_normal(pts[new_face_tuple[0]], pts[new_face_tuple[1]], pts[new_face_tuple[2]]), new_offset) > 0.001:
-                            face_to_outside_pts[new_face_idx].append(pt_idx)
-                    q.append(new_face_idx)
-        
-        final_faces = [face for i, face in enumerate(faces) if i in processed_faces_indices and not face_to_outside_pts.get(i)]
-
-        planes_n = []
-        planes_d = []
-        for face in final_faces:
-            p1, p2, p3 = pts[face[0]], pts[face[1]], pts[face[2]]
-            normal = get_plane_normal(p1, p2, p3)
-            dist = normal.dot(p1)
-            planes_n.append(normal)
-            planes_d.append(dist)
 
         self.num_planes = len(planes_n)
         self.plane_normals = ti.Vector.field(3, dtype=ti.f32, shape=self.num_planes)
@@ -1410,10 +1278,17 @@ class RevolutionSolid(Primitives):
         rs = np.array([p[0] for p in profile], dtype=np.float32)
         zs = np.array([p[1] for p in profile], dtype=np.float32)
 
-        # Bounding box in 3D (symmetric in X/Z, bounded in Y by z-range)
-        r_max = float(rs.max()) * 1.05
-        z_min = float(zs.min()) - abs(float(zs.max()) - float(zs.min())) * 0.05
-        z_max = float(zs.max()) + abs(float(zs.max()) - float(zs.min())) * 0.05
+        # Bounding box in 3D (symmetric in X/Z, bounded in Y by z-range),
+        # padded on every side so the shape sits well inside the grid. Outside
+        # the grid SDF() returns box distance + this padding, which is a true
+        # lower bound (every shape point is at least `pad` inside the box).
+        r_raw = float(rs.max())
+        z_lo, z_hi = float(zs.min()), float(zs.max())
+        pad = 0.1 * max(r_raw, z_hi - z_lo)
+        self.grid_margin = pad
+        r_max = r_raw + pad
+        z_min = z_lo - pad
+        z_max = z_hi + pad
 
         self.grid_min = ti.Vector([-r_max, z_min, -r_max])
         self.grid_max = ti.Vector([ r_max, z_max,  r_max])
@@ -1491,7 +1366,7 @@ class RevolutionSolid(Primitives):
             q = ti.abs(p_local - gcentre) - gextent
             d = ti.Vector([ti.max(q.x, 0.0),
                            ti.max(q.y, 0.0),
-                           ti.max(q.z, 0.0)]).norm() + 1.0
+                           ti.max(q.z, 0.0)]).norm() + self.grid_margin
         return d
 
 

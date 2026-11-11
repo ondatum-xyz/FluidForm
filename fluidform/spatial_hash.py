@@ -7,11 +7,13 @@ class SpatialHash:
     A standalone spatial acceleration structure.
     Optimized for frequent rebuilding (dynamic particles).
     """
-    def __init__(self, max_points, grid_res, grid_spacing):
+    def __init__(self, max_points, grid_res, grid_spacing, origin=(0.0, 0.0, 0.0)):
         ensure_init()
         self.max_points = max_points
         self.grid_res = ti.Vector(grid_res)
         self.grid_spacing = grid_spacing
+        # World position of the grid's corner: cell (0, 0, 0) starts here.
+        self.origin = tuple(float(x) for x in origin)
         self.num_cells = self.grid_res.x * self.grid_res.y * self.grid_res.z
 
         # Buffers for Counting Sort (Radix-style bucket sort)
@@ -25,8 +27,9 @@ class SpatialHash:
 
     @ti.func
     def get_cell_coords(self, pos):
-        # Assumes domain starts at 0,0,0. Shift input pos if necessary.
-        return ti.cast(pos / self.grid_spacing, ti.i32)
+        # Floor, not truncation: below the origin (a negative offset) a
+        # point is out of range, not in cell 0.
+        return ti.floor((pos - ti.Vector(ti.static(self.origin))) / self.grid_spacing, ti.i32)
 
     @ti.func
     def get_cell_idx(self, coords):
@@ -51,6 +54,7 @@ class SpatialHash:
         # Serial scan is often faster than parallel scan for small-medium grids (<1M cells)
         # due to lack of synchronization overhead.
         offset = 0
+        ti.loop_config(serialize=True)
         for i in range(self.num_cells):
             self.cell_offsets[i] = offset
             offset += self.cell_counts[i]
@@ -72,3 +76,22 @@ class SpatialHash:
         # We can run a quick fix pass or handle this in the query.
         for i in range(self.num_cells):
             self.cell_offsets[i] -= self.cell_counts[i]
+
+        # 6. Order each cell's particles by index. The scatter above lands them
+        # in whatever order its atomics ran, and anything that folds over a
+        # cell in order (FluidSystem.SDF's smooth union is not associative)
+        # would otherwise change value from run to run.
+        for c in range(self.num_cells):
+            start = self.cell_offsets[c]
+            for a in range(1, self.cell_counts[c]):
+                v = self.particle_ids[start + a]
+                slot = a
+                b = a - 1
+                while b >= 0:
+                    if self.particle_ids[start + b] > v:
+                        self.particle_ids[start + b + 1] = self.particle_ids[start + b]
+                        slot = b
+                        b -= 1
+                    else:
+                        b = -1
+                self.particle_ids[start + slot] = v

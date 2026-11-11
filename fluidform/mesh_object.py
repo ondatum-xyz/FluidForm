@@ -8,9 +8,11 @@ from ._runtime import ensure_init
 
 log = logging.getLogger("fluidform")
 
-# Sentinel for "no triangle reached this voxel". Compared as raw f32 bits
-# (see _scatter_udf), so it must stay a positive float.
+# Sentinel for "no triangle reached this voxel".
 _UDF_FAR = 1e30
+
+# Face-voxel pairs processed at once by the band voxelisation (memory bound).
+_PAIR_CHUNK = 1 << 22
 
 # Half-width of the exact-distance band, in voxels. Scatter cost grows
 # roughly with the cube of this, so it buys accuracy near the surface at
@@ -27,89 +29,196 @@ _REG_EDGE_AB, _REG_EDGE_BC, _REG_EDGE_CA = 3, 4, 5
 _REG_FACE = 6
 
 
-@ti.func
 def _closest_point_on_triangle(p, a, b, c):
-    """Closest point to `p` on triangle (a, b, c).
+    """Closest point to each row of `p` on the triangle (a, b, c) of the same row.
 
-    Returns a vec4: xyz is the closest point, w is the Voronoi region code
-    (`_REG_*`) that produced it, which the caller needs to pick the right
-    pseudonormal for the sign test.
+    Returns (points (N, 3), region (N,)): the region is the Voronoi region
+    code (`_REG_*`) that produced the point, which the caller needs to pick
+    the right pseudonormal for the sign test.
 
     Voronoi-region form from Ericson, *Real-Time Collision Detection* §5.1.5:
-    test the three vertex regions and three edge regions before falling
-    through to the face interior. Written with a single exit and a `done`
-    flag rather than early returns -- Taichi unrolls this into predicated
-    branches, and multiple `return`s in a @ti.func are not reliable here.
+    the three vertex regions and three edge regions are tested, in that
+    order, before the face interior. float32 throughout, as the Taichi kernel
+    this replaced was.
     """
-    ab = b - a
-    ac = c - a
-    ap = p - a
-    d1 = ab.dot(ap)
-    d2 = ac.dot(ap)
+    f32 = np.float32
+    ab, ac, ap = b - a, c - a, p - a
+    dot = lambda u, v: (u * v).sum(axis=1)
+    d1, d2 = dot(ab, ap), dot(ac, ap)
+    bp = p - b
+    d3, d4 = dot(ab, bp), dot(ac, bp)
+    cp = p - c
+    d5, d6 = dot(ab, cp), dot(ac, cp)
+    vc = d1 * d4 - d3 * d2
+    vb = d5 * d2 - d1 * d6
+    va = d3 * d6 - d5 * d4
+    denom = va + vb + vc
 
-    res = a
-    reg = _REG_VERT_A
-    done = 0
+    c_a = (d1 <= 0.0) & (d2 <= 0.0)
+    c_b = (d3 >= 0.0) & (d4 <= d3)
+    c_ab = (vc <= 0.0) & (d1 >= 0.0) & (d3 <= 0.0)
+    c_c = (d6 >= 0.0) & (d5 <= d6)
+    c_ca = (vb <= 0.0) & (d2 >= 0.0) & (d6 <= 0.0)
+    c_bc = (va <= 0.0) & ((d4 - d3) >= 0.0) & ((d5 - d6) >= 0.0)
+    # A zero-area triangle can fall through every region test: clamp it to a
+    # vertex instead of dividing.
+    degenerate = np.abs(denom) < 1e-20
 
-    if d1 <= 0.0 and d2 <= 0.0:
-        res = a           # vertex region A
-        reg = _REG_VERT_A
-        done = 1
+    with np.errstate(divide="ignore", invalid="ignore"):
+        e_ab = a + (d1 / (d1 - d3))[:, None] * ab
+        e_ca = a + (d2 / (d2 - d6))[:, None] * ac
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        e_bc = b + w[:, None] * (c - b)
+        inv = f32(1.0) / denom
+        face = a + ab * (vb * inv)[:, None] + ac * (vc * inv)[:, None]
 
-    if done == 0:
-        bp = p - b
-        d3 = ab.dot(bp)
-        d4 = ac.dot(bp)
-        if d3 >= 0.0 and d4 <= d3:
-            res = b       # vertex region B
-            reg = _REG_VERT_B
-            done = 1
+    conds = [c_a, c_b, c_ab, c_c, c_ca, c_bc, degenerate]
+    pts = np.select([k[:, None] for k in conds], [a, b, e_ab, c, e_ca, e_bc, a], default=face)
+    reg = np.select(conds, [_REG_VERT_A, _REG_VERT_B, _REG_EDGE_AB, _REG_VERT_C, _REG_EDGE_CA,
+                            _REG_EDGE_BC, _REG_VERT_A], default=_REG_FACE)
+    return pts.astype(f32), reg
 
-        if done == 0:
-            vc = d1 * d4 - d3 * d2
-            if vc <= 0.0 and d1 >= 0.0 and d3 <= 0.0:
-                res = a + (d1 / (d1 - d3)) * ab       # edge region AB
-                reg = _REG_EDGE_AB
-                done = 1
 
-            if done == 0:
-                cp = p - c
-                d5 = ab.dot(cp)
-                d6 = ac.dot(cp)
-                if d6 >= 0.0 and d5 <= d6:
-                    res = c   # vertex region C
-                    reg = _REG_VERT_C
-                    done = 1
 
-                if done == 0:
-                    vb = d5 * d2 - d1 * d6
-                    if vb <= 0.0 and d2 >= 0.0 and d6 <= 0.0:
-                        res = a + (d2 / (d2 - d6)) * ac   # edge region CA
-                        reg = _REG_EDGE_CA
-                        done = 1
+# The same two passes on the GPU (wgpu): one thread per triangle. The min-
+# reduction is an atomicMin on the f32 bit pattern as u32 (for non-negative
+# floats the bit pattern is monotonic in the value).
+_BAND_WGSL = """
+struct Params { origin: vec4<f32>, spacing: vec4<f32>, radius: f32, res: u32, n_faces: u32, pad: u32 };
+@group(0) @binding(0) var<uniform> U: Params;
+@group(0) @binding(1) var<storage, read> TRI: array<vec4<f32>>;       // a, b, c per face
+@group(0) @binding(2) var<storage, read> NRM: array<vec4<f32>>;       // 7 pseudonormals per face
+@group(0) @binding(3) var<storage, read> BOX: array<vec4<i32>>;       // lo, hi per face
+@group(0) @binding(4) var<storage, read_write> UDF: array<atomic<u32>>;
+@group(0) @binding(5) var<storage, read_write> SGN: array<f32>;
 
-                    if done == 0:
-                        va = d3 * d6 - d5 * d4
-                        if va <= 0.0 and (d4 - d3) >= 0.0 and (d5 - d6) >= 0.0:
-                            w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
-                            res = b + w * (c - b)          # edge region BC
-                            reg = _REG_EDGE_BC
-                            done = 1
+struct Closest { p: vec3<f32>, reg: u32 };
 
-                        if done == 0:
-                            denom = va + vb + vc
-                            if ti.abs(denom) < 1e-20:
-                                # Degenerate (zero-area) triangle: every
-                                # barycentric region test can fall through,
-                                # so clamp to a vertex instead of dividing.
-                                res = a
-                                reg = _REG_VERT_A
-                            else:
-                                inv = 1.0 / denom
-                                res = a + ab * (vb * inv) + ac * (vc * inv)
-                                reg = _REG_FACE
+fn closest_on_triangle(p: vec3<f32>, a: vec3<f32>, b: vec3<f32>, c: vec3<f32>) -> Closest {
+    let ab = b - a; let ac = c - a; let ap = p - a;
+    let d1 = dot(ab, ap); let d2 = dot(ac, ap);
+    if (d1 <= 0.0 && d2 <= 0.0) { return Closest(a, 0u); }
+    let bp = p - b;
+    let d3 = dot(ab, bp); let d4 = dot(ac, bp);
+    if (d3 >= 0.0 && d4 <= d3) { return Closest(b, 1u); }
+    let vc = d1 * d4 - d3 * d2;
+    if (vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0) { return Closest(a + (d1 / (d1 - d3)) * ab, 3u); }
+    let cp = p - c;
+    let d5 = dot(ab, cp); let d6 = dot(ac, cp);
+    if (d6 >= 0.0 && d5 <= d6) { return Closest(c, 2u); }
+    let vb = d5 * d2 - d1 * d6;
+    if (vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0) { return Closest(a + (d2 / (d2 - d6)) * ac, 5u); }
+    let va = d3 * d6 - d5 * d4;
+    if (va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0) {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return Closest(b + w * (c - b), 4u);
+    }
+    let denom = va + vb + vc;
+    if (abs(denom) < 1e-20) { return Closest(a, 0u); }
+    let inv = 1.0 / denom;
+    return Closest(a + ab * (vb * inv) + ac * (vc * inv), 6u);
+}
 
-    return ti.Vector([res.x, res.y, res.z, ti.cast(reg, ti.f32)])
+fn voxel_pos(i: i32, j: i32, k: i32) -> vec3<f32> {
+    return U.origin.xyz + vec3<f32>(f32(i), f32(j), f32(k)) * U.spacing.xyz;
+}
+
+@compute @workgroup_size(64)
+fn udf_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let f = gid.x;
+    if (f >= U.n_faces) { return; }
+    let a = TRI[3u * f].xyz; let b = TRI[3u * f + 1u].xyz; let c = TRI[3u * f + 2u].xyz;
+    let lo = BOX[2u * f].xyz; let hi = BOX[2u * f + 1u].xyz;
+    for (var i = lo.x; i <= hi.x; i++) {
+        for (var j = lo.y; j <= hi.y; j++) {
+            for (var k = lo.z; k <= hi.z; k++) {
+                let p = voxel_pos(i, j, k);
+                let d = length(p - closest_on_triangle(p, a, b, c).p);
+                if (d <= U.radius) {
+                    atomicMin(&UDF[(u32(i) * U.res + u32(j)) * U.res + u32(k)], bitcast<u32>(d));
+                }
+            }
+        }
+    }
+}
+
+@compute @workgroup_size(64)
+fn sign_pass(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let f = gid.x;
+    if (f >= U.n_faces) { return; }
+    let a = TRI[3u * f].xyz; let b = TRI[3u * f + 1u].xyz; let c = TRI[3u * f + 2u].xyz;
+    let lo = BOX[2u * f].xyz; let hi = BOX[2u * f + 1u].xyz;
+    for (var i = lo.x; i <= hi.x; i++) {
+        for (var j = lo.y; j <= hi.y; j++) {
+            for (var k = lo.z; k <= hi.z; k++) {
+                let p = voxel_pos(i, j, k);
+                let r = closest_on_triangle(p, a, b, c);
+                let d = length(p - r.p);
+                let idx = (u32(i) * U.res + u32(j)) * U.res + u32(k);
+                let best = bitcast<f32>(atomicLoad(&UDF[idx]));
+                if (d <= U.radius && d <= best * 1.0001 + 1e-9) {
+                    let n = NRM[7u * f + r.reg].xyz;
+                    var s = -1.0;
+                    if (dot(p - r.p, n) >= 0.0) { s = 1.0; }
+                    SGN[idx] = s * d;
+                }
+            }
+        }
+    }
+}
+"""
+
+
+# Exact squared Euclidean distance transform, one axis per dispatch (Felzenszwalb
+# & Huttenlocher's lower envelope of parabolas), one thread per grid line. The
+# grid holds 0 at features and 1e30 elsewhere; after the three axis passes it
+# holds the squared distance to the nearest feature, in world units (`s` is the
+# voxel size along the axis, so anisotropic grids work).
+_EDT_MAX = 512
+_EDT_WGSL = """
+struct Params { res: u32, axis: u32, s: f32, pad: u32 };
+@group(0) @binding(0) var<uniform> U: Params;
+@group(0) @binding(1) var<storage, read_write> G: array<f32>;
+var<private> fl: array<f32, 512>;
+var<private> vv: array<u32, 512>;
+var<private> zz: array<f32, 513>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let n = U.res;
+    let line = gid.x;
+    if (line >= n * n) { return; }
+    let a = line / n; let b = line % n;
+    var base = (a * n + b) * n; var stride = 1u;            // axis 2
+    if (U.axis == 0u) { base = a * n + b; stride = n * n; }
+    else if (U.axis == 1u) { base = a * n * n + b; stride = n; }
+    let s = U.s;
+    for (var q = 0u; q < n; q++) { fl[q] = G[base + q * stride]; }
+    var k = -1;
+    for (var q = 0u; q < n; q++) {
+        if (fl[q] >= 1e29) { continue; }
+        var sq = -1e30;
+        loop {
+            if (k < 0) { break; }
+            let vq = f32(vv[k]);
+            let fq = f32(q);
+            sq = ((fl[q] + fq * fq * s * s) - (fl[vv[k]] + vq * vq * s * s)) / (2.0 * s * (fq - vq));
+            if (sq <= zz[k]) { k = k - 1; } else { break; }
+        }
+        if (k < 0) { sq = -1e30; }
+        k = k + 1;
+        vv[k] = q; zz[k] = sq; zz[k + 1] = 1e30;
+    }
+    if (k < 0) { return; }                                   // no feature on this line
+    var j = 0;
+    for (var q = 0u; q < n; q++) {
+        let x = f32(q) * s;
+        loop { if (zz[j + 1] < x) { j = j + 1; } else { break; } }
+        let dx = x - f32(vv[j]) * s;
+        G[base + q * stride] = dx * dx + fl[vv[j]];
+    }
+}
+"""
 
 @ti.data_oriented
 class MeshObject(GeometryObject):
@@ -174,10 +283,6 @@ class MeshObject(GeometryObject):
         # (issue #86), leaving the band a half-voxel out.
         self.spacing = self.grid_size.to_numpy().astype(np.float64) / (grid_res - 1)
         self.mesh_sdf_grid = ti.field(dtype=ti.f32, shape=(grid_res, grid_res, grid_res))
-        # Unsigned-distance scratch for the GPU scatter, held as raw f32 bits
-        # in an i32 field so the reduction can use integer atomic_min.
-        self.udf_bits = ti.field(dtype=ti.i32,
-                                 shape=(grid_res, grid_res, grid_res))
         
         # Pre-compute the SDF grid
         self.voxelize_mesh()
@@ -191,7 +296,7 @@ class MeshObject(GeometryObject):
         log.info(f"[FluidForm] Mesh exported to {file_path}")
 
     def voxelize_mesh(self):
-        # GPU scatter is the primary path; it needs scipy only for the
+        # The band voxelisation is the primary path; it needs scipy only for the
         # (cheap) connected-component sign pass. Without scipy, fall back to
         # the dense trimesh path, which is exact but orders of magnitude
         # slower -- it is also the independent cross-check the accuracy
@@ -204,168 +309,152 @@ class MeshObject(GeometryObject):
             self._voxelize_dense()
             return
 
-        self._voxelize_gpu()
+        self._voxelize_band()
 
-    # ── GPU backend ───────────────────────────────────────────────────────
+    # ── Band voxelisation (NumPy) ─────────────────────────────────────────
 
-    @ti.kernel
-    def _init_udf(self):
-        for i, j, k in ti.ndrange(self.res, self.res, self.res):
-            self.udf_bits[i, j, k] = ti.bit_cast(ti.cast(_UDF_FAR, ti.f32), ti.i32)
+    def _face_voxel_chunks(self, lo_idx, hi_idx):
+        """Yield (face, i, j, k) arrays of every face-voxel pair, in chunks of
+        about `_PAIR_CHUNK`: face f pairs with the voxels i0 <= i <= i1, ... of
+        its own dilated box."""
+        dims = np.maximum(hi_idx - lo_idx + 1, 0).astype(np.int64)        # (F, 3)
+        counts = dims[:, 0] * dims[:, 1] * dims[:, 2]
+        ends = np.cumsum(counts)
+        start = 0
+        while start < len(counts):
+            base = ends[start - 1] if start else 0
+            stop = int(np.searchsorted(ends, base + _PAIR_CHUNK, side="right"))
+            stop = max(stop, start + 1)
+            c = counts[start:stop]
+            f = np.repeat(np.arange(start, stop), c)
+            local = np.arange(int(c.sum())) - np.repeat(np.cumsum(c) - c, c)
+            dj, dk = dims[f, 1], dims[f, 2]
+            i = lo_idx[f, 0] + local // (dj * dk)
+            j = lo_idx[f, 1] + (local // dk) % dj
+            k = lo_idx[f, 2] + local % dk
+            yield f, i, j, k
+            start = stop
 
-    @ti.kernel
-    def _scatter_udf(self, n_faces: ti.i32, radius: ti.f32,
-                     origin: ti.math.vec3, spacing: ti.math.vec3):
-        """Exact unsigned distance to the mesh, for voxels within `radius`.
+    def _band_wgsl(self, tris, normals, lo_idx, hi_idx, origin, spacing, radius):
+        """`_voxelize_band`'s two passes on the GPU: (udf, signed) flat float32
+        arrays, or None if wgpu isn't available (the caller uses NumPy)."""
+        try:
+            import wgpu
+            from .ir import wgsl_run
+            if not wgsl_run.available():
+                return None
+            dev = wgsl_run._get_device()
+            f32 = np.float32
+            F, res = len(tris), self.res
+            pad4 = lambda a: np.concatenate([a, np.zeros(a.shape[:-1] + (1,), a.dtype)], axis=-1)
+            tri = np.ascontiguousarray(pad4(tris.reshape(-1, 3)))
+            nrm = np.ascontiguousarray(pad4(normals.reshape(-1, 3)).astype(f32))
+            box = np.ascontiguousarray(pad4(np.stack([lo_idx, hi_idx], axis=1).reshape(-1, 3).astype(np.int32)))
+            params = np.zeros(12, np.float32)
+            params[0:3], params[4:7], params[8] = origin, spacing, radius
+            params = params.view(np.uint32).copy()
+            params[9], params[10] = res, F
+            S, C = wgpu.BufferUsage.STORAGE, wgpu.BufferUsage.COPY_SRC
+            mk = lambda arr, usage: dev.create_buffer_with_data(data=np.ascontiguousarray(arr), usage=usage)
+            far = np.full(res ** 3, _UDF_FAR, f32).view(np.uint32)
+            bufs = [mk(params, wgpu.BufferUsage.UNIFORM), mk(tri, S), mk(nrm, S), mk(box, S),
+                    mk(far, S | C), mk(np.zeros(res ** 3, f32), S | C)]
+            module = dev.create_shader_module(code=_BAND_WGSL)
+            entries = [{"binding": i, "resource": {"buffer": b, "offset": 0, "size": b.size}}
+                       for i, b in enumerate(bufs)]
+            used = {"udf_pass": (0, 1, 3, 4), "sign_pass": (0, 1, 2, 3, 4, 5)}   # layout="auto" keeps only these
+            for entry in ("udf_pass", "sign_pass"):     # the sign pass reads the finished udf
+                pipe = dev.create_compute_pipeline(layout="auto", compute={"module": module, "entry_point": entry})
+                bg = dev.create_bind_group(layout=pipe.get_bind_group_layout(0),
+                                           entries=[e for e in entries if e["binding"] in used[entry]])
+                enc = dev.create_command_encoder()
+                cp = enc.begin_compute_pass()
+                cp.set_pipeline(pipe)
+                cp.set_bind_group(0, bg)
+                cp.dispatch_workgroups((F + 63) // 64)
+                cp.end()
+                dev.queue.submit([enc.finish()])
+            udf = np.frombuffer(dev.queue.read_buffer(bufs[4]), np.uint32).view(f32).copy()
+            signed = np.frombuffer(dev.queue.read_buffer(bufs[5]), f32).copy()
+            return udf, signed
+        except Exception as e:       # no adapter, a device limit: NumPy does it
+            log.warning(f"[FluidForm] GPU mesh voxelisation unavailable ({type(e).__name__}); using NumPy")
+            return None
 
-        Parallel over *triangles*, not voxels: each triangle visits only the
-        voxels inside its own AABB dilated by `radius` and min-reduces its
-        point-to-triangle distance into them. Work is therefore proportional
-        to surface area rather than grid volume, which is the whole point --
-        the CPU path it replaces queried every band voxel against an rtree.
+    def _voxelize_band(self, use_wgsl=True):
+        """Exact signed distance for the voxels within `_BAND_VOXELS` of the
+        surface, then the rest filled by `_fill_beyond_band`.
 
-        The reduction goes through `ti.atomic_min` on the raw f32 *bit
-        pattern* reinterpreted as i32. For non-negative floats the IEEE-754
-        bit pattern is monotonic in the value, so integer min == float min,
-        and this avoids float atomics, which are not available on every
-        backend Taichi targets (notably Metal).
-        """
-        for f in range(n_faces):
-            a = self.tri_a[f]
-            b = self.tri_b[f]
-            c = self.tri_c[f]
-
-            lo = ti.min(ti.min(a, b), c) - radius
-            hi = ti.max(ti.max(a, b), c) + radius
-
-            i0 = ti.cast(ti.floor((lo - origin) / spacing), ti.i32)
-            i1 = ti.cast(ti.ceil((hi - origin) / spacing), ti.i32)
-            i0 = ti.max(i0, 0)
-            i1 = ti.min(i1, self.res - 1)
-
-            for i in range(i0[0], i1[0] + 1):
-                for j in range(i0[1], i1[1] + 1):
-                    for k in range(i0[2], i1[2] + 1):
-                        p = origin + ti.Vector([ti.cast(i, ti.f32),
-                                                ti.cast(j, ti.f32),
-                                                ti.cast(k, ti.f32)]) * spacing
-                        r = _closest_point_on_triangle(p, a, b, c)
-                        d = (p - ti.Vector([r.x, r.y, r.z])).norm()
-                        if d <= radius:
-                            ti.atomic_min(self.udf_bits[i, j, k],
-                                          ti.bit_cast(d, ti.i32))
-
-    @ti.kernel
-    def _scatter_sign(self, n_faces: ti.i32, radius: ti.f32,
-                      origin: ti.math.vec3, spacing: ti.math.vec3):
-        """Second pass: give the band's exact distances their sign.
+        Per *triangle*, not per voxel: each triangle visits only the voxels in
+        its own AABB dilated by the band radius, so the work follows surface
+        area, not grid volume. Two passes over those pairs: the unsigned
+        distance (a min-reduction per voxel), then the sign, for the pairs
+        that match the reduced minimum.
 
         Sign comes from the **angle-weighted pseudonormal** (Baerentzen &
         Aanaes 2005) of whichever feature of the winning triangle the closest
-        point actually landed on -- face interior, edge, or vertex -- and
-        `sign = dot(p - closest_point, pseudonormal)`.
-
-        Using the plain face normal instead is the classic mistake and it
-        does not survive this mesh: the bunny's triangles are far smaller
-        than a voxel, so most closest points land on a shared edge or
-        vertex, where the single face's normal says nothing about which side
-        of the *surface* the point is on. The pseudonormal is exactly the
-        construction that makes that dot product correct at those features.
-
-        A voxel is claimed by any triangle whose distance matches the
-        already-reduced minimum. Ties are genuine ties (equidistant
-        features), and on a watertight mesh every tied feature yields the
-        same sign, so the write order between them does not matter.
+        point actually landed on, `sign = dot(p - closest_point, pseudonormal)`.
+        The plain face normal is the classic mistake: a mesh whose triangles
+        are far smaller than a voxel has most closest points on a shared edge
+        or vertex, where one face's normal says nothing about which side of
+        the *surface* the point is on. A voxel is claimed by any triangle whose
+        distance matches the minimum (ties are genuine, and on a watertight
+        mesh every tied feature gives the same sign).
         """
-        for f in range(n_faces):
-            a = self.tri_a[f]
-            b = self.tri_b[f]
-            c = self.tri_c[f]
-
-            lo = ti.min(ti.min(a, b), c) - radius
-            hi = ti.max(ti.max(a, b), c) + radius
-
-            i0 = ti.cast(ti.floor((lo - origin) / spacing), ti.i32)
-            i1 = ti.cast(ti.ceil((hi - origin) / spacing), ti.i32)
-            i0 = ti.max(i0, 0)
-            i1 = ti.min(i1, self.res - 1)
-
-            for i in range(i0[0], i1[0] + 1):
-                for j in range(i0[1], i1[1] + 1):
-                    for k in range(i0[2], i1[2] + 1):
-                        p = origin + ti.Vector([ti.cast(i, ti.f32),
-                                                ti.cast(j, ti.f32),
-                                                ti.cast(k, ti.f32)]) * spacing
-                        r = _closest_point_on_triangle(p, a, b, c)
-                        q = ti.Vector([r.x, r.y, r.z])
-                        d = (p - q).norm()
-
-                        best = ti.bit_cast(self.udf_bits[i, j, k], ti.f32)
-                        if d <= radius and d <= best * 1.0001 + 1e-9:
-                            reg = ti.cast(r.w, ti.i32)
-                            n = self.tri_n[f]
-                            if reg == _REG_VERT_A:
-                                n = self.tri_nv[f, 0]
-                            elif reg == _REG_VERT_B:
-                                n = self.tri_nv[f, 1]
-                            elif reg == _REG_VERT_C:
-                                n = self.tri_nv[f, 2]
-                            elif reg == _REG_EDGE_AB:
-                                n = self.tri_ne[f, 0]
-                            elif reg == _REG_EDGE_BC:
-                                n = self.tri_ne[f, 1]
-                            elif reg == _REG_EDGE_CA:
-                                n = self.tri_ne[f, 2]
-
-                            s = -1.0
-                            if (p - q).dot(n) >= 0.0:
-                                s = 1.0
-                            self.mesh_sdf_grid[i, j, k] = s * d
-
-    def _voxelize_gpu(self):
         import scipy.ndimage
-
-        origin = self.bounds_min.to_numpy().astype(np.float64)
-        spacing = self.spacing
-
+        f32 = np.float32
+        res = self.res
+        origin = self.bounds_min.to_numpy().astype(f32)
+        spacing = self.spacing.astype(f32)
         # Exact band width, in world units. Matches the 4-voxel dilation the
         # CPU path used, so the region covered by exact distances is
         # unchanged -- only how it is computed.
-        radius = float(spacing.max()) * _BAND_VOXELS
+        radius = f32(float(self.spacing.max()) * _BAND_VOXELS)
 
-        tris = np.asarray(self.mesh.vertices, dtype=np.float32)[self.mesh.faces]
+        tris = np.asarray(self.mesh.vertices, dtype=f32)[self.mesh.faces]
         n_faces = len(tris)
         fn, ne, nv = self._pseudonormals()
+        # Pseudonormal per (face, region): vertices A, B, C, edges AB, BC, CA, face.
+        normals = np.concatenate([nv, ne, fn[:, None, :]], axis=1)         # (F, 7, 3)
 
-        self.tri_a = ti.Vector.field(3, dtype=ti.f32, shape=n_faces)
-        self.tri_b = ti.Vector.field(3, dtype=ti.f32, shape=n_faces)
-        self.tri_c = ti.Vector.field(3, dtype=ti.f32, shape=n_faces)
-        self.tri_n = ti.Vector.field(3, dtype=ti.f32, shape=n_faces)
-        self.tri_ne = ti.Vector.field(3, dtype=ti.f32, shape=(n_faces, 3))
-        self.tri_nv = ti.Vector.field(3, dtype=ti.f32, shape=(n_faces, 3))
-        self.tri_a.from_numpy(np.ascontiguousarray(tris[:, 0]))
-        self.tri_b.from_numpy(np.ascontiguousarray(tris[:, 1]))
-        self.tri_c.from_numpy(np.ascontiguousarray(tris[:, 2]))
-        self.tri_n.from_numpy(fn)
-        self.tri_ne.from_numpy(ne)
-        self.tri_nv.from_numpy(nv)
+        lo = tris.min(axis=1) - radius
+        hi = tris.max(axis=1) + radius
+        lo_idx = np.maximum(np.floor((lo - origin) / spacing).astype(np.int64), 0)
+        hi_idx = np.minimum(np.ceil((hi - origin) / spacing).astype(np.int64), res - 1)
 
-        log.info(f"Voxelizing on GPU ({n_faces:,} triangles -> "
-              f"{self.res}^3 grid, band radius {radius:.3f})...")
+        log.info(f"Voxelizing ({n_faces:,} triangles -> {res}^3 grid, band radius {radius:.3f})...")
 
-        o = ti.math.vec3(*origin.astype(np.float32))
-        sp = ti.math.vec3(*spacing.astype(np.float32))
+        got = self._band_wgsl(tris, normals, lo_idx, hi_idx, origin, spacing, radius) if use_wgsl else None
+        if got is not None:
+            udf, signed = got
+            udf, signed = udf.reshape(res, res, res), signed.reshape(res, res, res)
+            band = udf < radius * 0.999   # voxels a triangle actually reached
+            self.mesh_sdf_grid.from_numpy(self._fill_beyond_band(signed, band, self.spacing, scipy.ndimage))
+            return
 
-        self._init_udf()
-        self._scatter_udf(n_faces, radius, o, sp)
-        self._scatter_sign(n_faces, radius, o, sp)
+        def pairs():
+            for f, i, j, k in self._face_voxel_chunks(lo_idx, hi_idx):
+                p = origin + np.stack([i, j, k], axis=1).astype(f32) * spacing
+                q, reg = _closest_point_on_triangle(p, tris[f, 0], tris[f, 1], tris[f, 2])
+                d = np.linalg.norm(p - q, axis=1).astype(f32)
+                yield f, (i * res + j) * res + k, p, q, reg, d
 
-        udf = self.udf_bits.to_numpy().view(np.float32)
+        udf = np.full(res ** 3, _UDF_FAR, f32)
+        for f, flat, p, q, reg, d in pairs():
+            m = d <= radius
+            np.minimum.at(udf, flat[m], d[m])
+
+        signed = np.zeros(res ** 3, f32)
+        for f, flat, p, q, reg, d in pairs():
+            m = (d <= radius) & (d <= udf[flat] * f32(1.0001) + f32(1e-9))
+            n = normals[f[m], reg[m]]
+            sign = np.where(((p[m] - q[m]) * n).sum(axis=1) >= 0.0, f32(1.0), f32(-1.0))
+            signed[flat[m]] = sign * d[m]
+
+        udf = udf.reshape(res, res, res)
         band = udf < radius * 0.999   # voxels a triangle actually reached
-
-        signed = self.mesh_sdf_grid.to_numpy()
         self.mesh_sdf_grid.from_numpy(
-            self._fill_beyond_band(signed, band, spacing, scipy.ndimage))
+            self._fill_beyond_band(signed.reshape(res, res, res), band, self.spacing, scipy.ndimage))
 
     def _pseudonormals(self):
         """Per-face, per-edge and per-vertex pseudonormals.
@@ -415,6 +504,42 @@ class MeshObject(GeometryObject):
                 np.ascontiguousarray(ne, dtype=np.float32),
                 np.ascontiguousarray(nv, dtype=np.float32))
 
+    def _distance_to_band(self, outside_band, spacing, ndi):
+        """Euclidean distance (world units) from each voxel to the nearest band
+        voxel: on the GPU (three exact axis passes) up to `_EDT_MAX` voxels
+        per side, else scipy's."""
+        res = self.res
+        if res <= _EDT_MAX:
+            try:
+                import wgpu
+                from .ir import wgsl_run
+                if wgsl_run.available():
+                    dev = wgsl_run._get_device()
+                    grid = np.where(outside_band, np.float32(1e30), np.float32(0.0)).astype(np.float32)
+                    S = wgpu.BufferUsage.STORAGE
+                    gbuf = dev.create_buffer_with_data(data=grid, usage=S | wgpu.BufferUsage.COPY_SRC)
+                    module = dev.create_shader_module(code=_EDT_WGSL)
+                    pipe = dev.create_compute_pipeline(layout="auto", compute={"module": module, "entry_point": "main"})
+                    for axis in range(3):
+                        prm = np.array([res, axis, 0, 0], np.uint32)
+                        prm[2] = np.float32(spacing[axis]).view(np.uint32)
+                        ubuf = dev.create_buffer_with_data(data=prm, usage=wgpu.BufferUsage.UNIFORM)
+                        bg = dev.create_bind_group(layout=pipe.get_bind_group_layout(0), entries=[
+                            {"binding": 0, "resource": {"buffer": ubuf, "offset": 0, "size": ubuf.size}},
+                            {"binding": 1, "resource": {"buffer": gbuf, "offset": 0, "size": gbuf.size}}])
+                        enc = dev.create_command_encoder()
+                        cp = enc.begin_compute_pass()
+                        cp.set_pipeline(pipe)
+                        cp.set_bind_group(0, bg)
+                        cp.dispatch_workgroups((res * res + 63) // 64)
+                        cp.end()
+                        dev.queue.submit([enc.finish()])
+                    d2 = np.frombuffer(dev.queue.read_buffer(gbuf), np.float32).reshape(res, res, res)
+                    return np.sqrt(np.minimum(d2, np.float32(1e29)))
+            except Exception as e:
+                log.warning(f"[FluidForm] GPU distance transform unavailable ({type(e).__name__}); using scipy")
+        return ndi.distance_transform_edt(outside_band, sampling=tuple(spacing))
+
     def _fill_beyond_band(self, signed, band, spacing, ndi):
         """Fill the voxels no triangle reached.
 
@@ -449,8 +574,7 @@ class MeshObject(GeometryObject):
 
         out = signed.astype(np.float32)
         if outside_band.any():
-            to_band = ndi.distance_transform_edt(outside_band,
-                                                 sampling=tuple(spacing))
+            to_band = self._distance_to_band(outside_band, spacing, ndi)
             out = np.where(outside_band, sign * to_band, signed).astype(np.float32)
         return out
 

@@ -1,0 +1,1328 @@
+"""A scene of many IR objects for the WGSL backend: layout and shader text.
+
+No wgpu or Taichi here; ``wgsl_run.WgslScene`` uploads what this builds. It
+mirrors what ``Scene`` does for IR-built grid objects on the Taichi side:
+
+* **Share groups.** Objects with the same ``(structural key, guarded,
+  twist_point)`` share one compiled function, ``g{k}_sdf(p, base)``; each
+  object reads its values from its own slot range ``P[base ...]``, so
+  repeated structures cost one function and an edit costs a buffer write.
+* **Slot layout.** An object's PARAMs in ``nodes.param_values`` order, then,
+  for a twisted or sheared tree, 9 guard slots: lo(3), hi(3), margin, 1/L,
+  child_l (the same layout as ``Scene``, so the guard maths is shared).
+* **Guard.** Inside the solid's bounds grown by ``margin`` the field is
+  scaled by 1/L; outside it is the distance to the bounds. A root twist with
+  no warp below it divides by the stretch at each point's radius instead
+  (the per-point guard of Docs/SDF_IR.md), capped at L.
+* **BVH.** Objects with finite IR bounds go in a binary tree (median split);
+  objects without go in a flat list that is always evaluated.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from . import analysis, wgsl_emit
+from . import nodes as n
+
+GUARD_SLOTS = 9
+BVH_STACK = 32
+TILE_SIZE = 8     # screen tile edge, pixels
+TILE_CAP = 64     # leaves kept per tile; more means the tile walks the BVH
+RAY_CAP = 16      # leaves kept per ray; more means the ray walks the BVH
+_PAD = 1e-4  # float32 slack on a bounds box
+
+
+@dataclass
+class Group:
+    """One compiled structure."""
+    index: int
+    tree: n.Node                # a representative: only its structure is used
+    n_params: int
+    guarded: bool
+    twist_point: bool
+    axis: int
+
+    @property
+    def prefix(self) -> str:
+        return f"g{self.index}"
+
+
+def group_key(tree: n.Node) -> tuple:
+    guarded = _guarded(tree)
+    return (n.structural_key(tree), guarded, _twist_point(tree, guarded))
+
+
+def _guarded(tree):
+    return any(isinstance(nd, (n.Twist, n.Shear, n.Roughen)) for nd in n.walk(tree))
+
+
+def _twist_point(tree, guarded):
+    return guarded and analysis.point_guard(tree) is not None
+
+
+def object_values(tree: n.Node, guarded: bool, twist_point: bool) -> list[float]:
+    """An object's slot values: PARAMs, then its guard slots if guarded."""
+    values = list(n.param_values(tree))
+    if guarded:
+        g = analysis.guard_values(tree)
+        lo, hi, margin, inv_l = g or ((0.0,) * 3, (0.0,) * 3, 1e30, 1.0)
+        child_l = 1.0
+        if g is not None and twist_point:
+            region = (np.asarray(lo) - margin, np.asarray(hi) + margin)
+            child_l = _twist_child_lipschitz(tree, region)
+        values += [*lo, *hi, margin, inv_l, child_l]
+    return values
+
+
+def _twist_child_lipschitz(tree, region):
+    """Lipschitz bound of the child under a root twist stack, over the region
+    swept round its axes (analysis.point_guard_child_lipschitz)."""
+    return analysis.point_guard_child_lipschitz(tree, region)
+
+
+@dataclass
+class Material:
+    """The opaque-surface subset of ``geometry_object.Material``."""
+    color: tuple = (0.8, 0.8, 0.8)
+    metallic: float = 0.0
+    roughness: float = 0.5
+    emissivity: float = 0.0
+    radiance: tuple = (0.0, 0.0, 0.0)
+    alpha: float = 1.0      # < 0.99 is glass (when rendered with glass=True)
+    ior: float = 1.45
+
+
+@dataclass
+class Light:
+    """``type`` 0 = point at ``pos``, 1 = directional from direction ``pos``."""
+    pos: tuple
+    color: tuple = (1.0, 1.0, 1.0)
+    intensity: float = 1.0
+    type: int = 1
+
+
+@dataclass
+class Environment:
+    """Background and ambient, as the Taichi uniforms: horizon colour, zenith
+    colour (used when ``use_gradient``), and the skylight fill."""
+    bg_color: tuple = (0.05, 0.05, 0.08)
+    sky_zenith_color: tuple = (0.0, 0.0, 0.0)
+    use_gradient: bool = True
+    skylight_enabled: bool = True
+    skylight_color: tuple = (0.55, 0.62, 0.72)
+    skylight_intensity: float = 0.40
+
+
+class SceneLayout:
+    """Groups, slot ranges, parameter values, bounds and BVH for a list of
+    trees. Rebuild pieces with :meth:`set_tree` after an edit."""
+
+    def __init__(self, trees):
+        self.trees = list(trees)
+        if not self.trees:
+            raise ValueError("a scene needs at least one object")
+        for i, t in enumerate(self.trees):
+            if not wgsl_emit.supported(t):
+                raise NotImplementedError(f"object {i} has a Native part: no WGSL form")
+        self.groups: list[Group] = []
+        self.group_of: list[int] = []   # per object
+        self.base: list[int] = []       # per object: first slot
+        by_key: dict[tuple, int] = {}
+        offset = 0
+        for t in self.trees:
+            key = group_key(t)
+            if key not in by_key:
+                by_key[key] = len(self.groups)
+                g = key[1]
+                self.groups.append(Group(len(self.groups), t, len(n.param_values(t)), g, key[2],
+                                         t.axis if key[2] else 0))
+            gi = by_key[key]
+            self.group_of.append(gi)
+            self.base.append(offset)
+            offset += self.groups[gi].n_params + (GUARD_SLOTS if self.groups[gi].guarded else 0)
+        self.n_slots = offset
+        # Grid data (GridSDF) follows the slots in the same buffer.
+        self.grid_offsets, self.grid_data = wgsl_emit.pack_grids(self.trees, offset)
+        self.params = np.zeros(max(offset, 1) + len(self.grid_data), np.float32)
+        self.params[offset:offset + len(self.grid_data)] = self.grid_data
+        self.bounds: list = [None] * len(self.trees)
+        self._keys = [group_key(t) for t in self.trees]
+        for i, t in enumerate(self.trees):
+            self._load(i)
+        self.build_bvh()
+
+    def _load(self, i):
+        g = self.groups[self.group_of[i]]
+        v = object_values(self.trees[i], g.guarded, g.twist_point)
+        self.params[self.base[i]:self.base[i] + len(v)] = v
+        b = analysis.finite_bounds(self.trees[i])
+        self.bounds[i] = None if b is None else (np.asarray(b[0]) - _PAD, np.asarray(b[1]) + _PAD)
+
+    def refresh(self) -> None:
+        """Re-pack the data behind point sets (fixed capacity, so the layout
+        is unchanged) and reload the bounds of the objects that hold one."""
+        _, data = wgsl_emit.pack_grids(self.trees, self.n_slots)
+        self.params[self.n_slots:self.n_slots + len(data)] = data
+        for i, t in enumerate(self.trees):
+            if any(isinstance(x, (n.PointSet, n.FluidSet)) for x in n.walk(t)):
+                self._load(i)
+        self.build_bvh()
+
+    def set_tree(self, i: int, tree: n.Node) -> None:
+        """Replace object ``i`` by a tree of the same structure; reloads its
+        slots and bounds and rebuilds the BVH. Pipelines are unaffected."""
+        if group_key(tree) != self._keys[i]:
+            raise ValueError("a different structure needs a new scene")
+        self.trees[i] = tree
+        self._load(i)
+        self.build_bvh()
+
+    # --- BVH --------------------------------------------------------------
+    def build_bvh(self) -> None:
+        """Median-split tree over the bounded objects. ``nodes`` is
+        (N, 8) float32: lo(3), a, hi(3), b with a, b int32 bit patterns;
+        a leaf has a = -1 and b = object index, an interior node a, b =
+        children. ``unbounded`` lists the objects with no finite bounds."""
+        bounded = [i for i, b in enumerate(self.bounds) if b is not None]
+        self.unbounded = np.asarray([i for i, b in enumerate(self.bounds) if b is None],
+                                    np.uint32)
+        rows: list = []
+
+        def build(ids):
+            at = len(rows)
+            rows.append(None)
+            lo = np.min([self.bounds[i][0] for i in ids], axis=0)
+            hi = np.max([self.bounds[i][1] for i in ids], axis=0)
+            if len(ids) == 1:
+                rows[at] = (lo, -1, hi, ids[0])
+                return at
+            c = np.asarray([(self.bounds[i][0] + self.bounds[i][1]) / 2 for i in ids])
+            axis = int(np.argmax(c.max(axis=0) - c.min(axis=0)))
+            order = [ids[k] for k in np.argsort(c[:, axis], kind="stable")]
+            mid = len(order) // 2
+            left = build(order[:mid])
+            right = build(order[mid:])
+            rows[at] = (lo, left, hi, right)
+            return at
+
+        if bounded:
+            build(bounded)
+        self.n_nodes = len(rows)
+        arr = np.zeros((max(len(rows), 1), 8), np.float32)
+        ints = arr.view(np.int32)
+        for k, (lo, a, hi, b) in enumerate(rows):
+            arr[k, 0:3], arr[k, 4:7] = lo, hi
+            ints[k, 3], ints[k, 7] = a, b
+        self.nodes = arr
+        self.obj_table = np.zeros((len(self.trees), 4), np.uint32)
+        self.obj_table[:, 0] = self.group_of
+        self.obj_table[:, 1] = self.base
+        # 1: the tree intersects or subtracts, whose max() overestimates distance;
+        # relaxed tracing must not relax a step it sets (as Taichi's csg_risky).
+        self.obj_table[:, 2] = [int(any(isinstance(nd, (n.Subtract, n.Intersect)) for nd in n.walk(t)))
+                                for t in self.trees]
+
+
+# --- WGSL ------------------------------------------------------------------
+
+def _chain_guard(chain, gi) -> list[str]:
+    """Per-point guard for twists about different axes: carry the point and the
+    step's radius through the stack, outermost first. Each twist stretches a
+    ball of radius rho about q by at most (a + sqrt(a^2 + 4)) / 2, a = |k| (r + rho),
+    r = q's distance from that twist's axis; the ball stays a ball about the
+    twisted q, so rho grows by that factor and the product bounds the stack."""
+    a = "xyz"
+    out = ["        var q = p;", "        var rho = abs(d);", "        var l_p = P[g + 8u];"]
+    for i, t in enumerate(chain):
+        o = 4 * i
+        u, v = [c for c in range(3) if c != t.axis]
+        r2 = f"r.{a[u]} * r.{a[u]} + r.{a[v]} * r.{a[v]}"
+        q = ["r.x", "r.y", "r.z"]
+        q[u] = f"cs * r.{a[u]} - sn * r.{a[v]}"
+        q[v] = f"sn * r.{a[u]} + cs * r.{a[v]}"
+        out += [f"        {{",
+                f"            let c = vec3<f32>(P[b + {o + 1}u], P[b + {o + 2}u], P[b + {o + 3}u]);",
+                "            let r = q - c;",
+                f"            let w = abs(P[b + {o}u]) * (sqrt({r2}) + rho);",
+                "            let l_i = 0.5 * (w + sqrt(w * w + 4.0));",
+                "            l_p = l_p * l_i;",
+                "            rho = rho * l_i;",
+                f"            let ang = P[b + {o}u] * r.{a[t.axis]};",
+                "            let cs = cos(ang);",
+                "            let sn = sin(ang);",
+                f"            q = vec3<f32>({q[0]}, {q[1]}, {q[2]}) + c;",
+                "        }"]
+    out.append("        d = d / min(l_p, 1.0 / P[g + 7u]);")
+    return out
+
+
+def _group_fn(g: Group) -> str:
+    """g{k}(p, b): the group's field with its step guard applied."""
+    body = [f"fn {g.prefix}_field(p: vec3<f32>, b: u32) -> f32 {{",
+            f"    var d = {g.prefix}_sdf(p, b);"]
+    if g.guarded:
+        gi = g.n_params
+        a = "xyz"
+        r2 = " + ".join(f"q.{a[i]} * q.{a[i]}" for i in range(3) if i != g.axis)
+        # A stack of same-axis twists is one twist of rate sum(k_i); each
+        # twist's PARAMs are (k, pivot x3), the next twist's following.
+        same_axis = g.twist_point and analysis.twist_chain(g.tree) is not None
+        depth = len(analysis.twist_chain(g.tree)) if same_axis else 1
+        k_sum = " + ".join(f"P[b + {4 * i}u]" for i in range(depth))
+        body += [
+            f"    let g = b + {gi}u;",
+            "    let lo = vec3<f32>(P[g], P[g + 1u], P[g + 2u]);",
+            "    let hi = vec3<f32>(P[g + 3u], P[g + 4u], P[g + 5u]);",
+            "    let outside = length(max(max(lo - p, p - hi), vec3<f32>(0.0)));",
+            "    if (outside > P[g + 6u]) {",
+            "        d = outside;",
+        ]
+        if g.twist_point and not same_axis:
+            body += ["    } else {"] + _chain_guard(analysis.warp_chain(g.tree), g.n_params)
+            body += ["    }"]
+        elif g.twist_point:
+            body += [
+                "    } else {",
+                "        // A step of at most |d| stays within radius r + |d| of the twist axis,",
+                "        // where the twist stretches space by at most (a + sqrt(a^2 + 4)) / 2.",
+                "        let q = p - vec3<f32>(P[b + 1u], P[b + 2u], P[b + 3u]);",
+                f"        let r2 = {r2};",
+                f"        let a = abs({k_sum}) * (sqrt(r2) + abs(d));",
+                "        let l_p = 0.5 * (a + sqrt(a * a + 4.0)) * P[g + 8u];",
+                "        d = d / min(l_p, 1.0 / P[g + 7u]);",
+                "    }",
+            ]
+        else:
+            body += ["    } else {", "        d = d * P[g + 7u];", "    }"]
+    body += ["    return d;", "}", ""]
+    return "\n".join(body)
+
+
+_BINDINGS = """\
+struct Node {{ lo: vec3<f32>, a: i32, hi: vec3<f32>, b: i32 }}
+
+@group(0) @binding(0) var<storage, read> P: array<f32>;
+@group(0) @binding(1) var<storage, read> OBJ: array<vec4<u32>>;
+@group(0) @binding(2) var<storage, read> NODES: array<Node>;
+@group(0) @binding(3) var<storage, read> UNB: array<u32>;
+@group(0) @binding(4) var<storage, read> C: array<f32>;
+{inp}{out}{tiles}{shade_bindings}"""
+
+_OUT_BINDING = "@group(0) @binding(6) var<storage, read_write> OUT: array<vec4<f32>>;\n"
+_TILES_READ = "@group(0) @binding(9) var<storage, read> TILES: array<i32>;\n"
+_TILES_WRITE = "@group(0) @binding(9) var<storage, read_write> TILES: array<i32>;\n"
+
+# One buffer for the materials and the environment (Metal allows 8 storage
+# buffers per stage and the shadowing shade kernel also needs the BVH): the
+# environment rows follow the 3 * n_objects material rows, at C[27].
+_SHADE_BINDINGS = """\
+@group(0) @binding(7) var<storage, read> MAT: array<vec4<f32>>;
+fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
+"""
+
+# C: cam(0..2) right(4..6) up(8..10) fwd(12..14) w h t_max eps max_steps (16..20)
+#    n_unbounded(21) n_nodes(22)
+_FIELD = """
+fn eval_obj(i: u32, p: vec3<f32>) -> f32 {{
+    let o = OBJ[i];
+    switch o.x {{
+{cases}        default: {{ return 1e30; }}
+    }}
+}}
+
+fn slab(lo: vec3<f32>, hi: vec3<f32>, ro: vec3<f32>, inv: vec3<f32>) -> vec2<f32> {{
+    let t0 = (lo - ro) * inv;
+    let t1 = (hi - ro) * inv;
+    let tn = min(t0, t1);
+    let tf = max(t0, t1);
+    return vec2<f32>(max(max(tn.x, tn.y), tn.z), min(min(tf.x, tf.y), tf.z));
+}}
+
+fn box_dist(lo: vec3<f32>, hi: vec3<f32>, p: vec3<f32>) -> f32 {{
+    return length(max(max(lo - p, p - hi), vec3<f32>(0.0)));
+}}
+
+// Lower bound for node `nd` as seen from p (or from the ray at t when
+// RAY_AWARE): a miss is 1e30, so the node is dropped.
+fn node_bound(nd: Node, p: vec3<f32>, ro: vec3<f32>, inv: vec3<f32>, t: f32) -> f32 {{
+    if (RAY_AWARE) {{
+        let s = slab(nd.lo, nd.hi, ro, inv);
+        if (s.y < t || s.x > s.y) {{ return 1e30; }}
+        return max(s.x - t, 0.0);
+    }}
+    return box_dist(nd.lo, nd.hi, p);
+}}
+
+// Scene field at p: (distance, object id). With RAY_AWARE, boxes the ray
+// misses are dropped and boxes ahead of it bound the step by their entry
+// distance (id -1: not a hit candidate), so the result is a bound along
+// this ray only.
+fn scene_field(p: vec3<f32>, ro: vec3<f32>, inv: vec3<f32>, t: f32, eps: f32) -> vec2<f32> {{
+    var best = 1e30;
+    var best_id = -1.0;
+    let n_unb = u32(C[21]);
+    for (var k = 0u; k < n_unb; k = k + 1u) {{
+        let o = UNB[k];
+        let d = eval_obj(o, p);
+        if (d < best) {{ best = d; best_id = f32(o); }}
+    }}
+    if (C[22] > 0.5) {{
+        var stack: array<i32, {stack}>;
+        var bound: array<f32, {stack}>;
+        var sp = 1;
+        stack[0] = 0;
+        bound[0] = node_bound(NODES[0], p, ro, inv, t);
+        loop {{
+            if (sp == 0) {{ break; }}
+            sp = sp - 1;
+            if (bound[sp] >= best) {{ continue; }}
+            let nd = NODES[stack[sp]];
+            if (nd.a < 0) {{
+                if (RAY_AWARE && bound[sp] > eps) {{
+                    best = bound[sp];
+                    best_id = -1.0;
+                }} else {{
+                    let o = u32(nd.b);
+                    let d = eval_obj(o, p);
+                    if (d < best) {{ best = d; best_id = f32(o); }}
+                }}
+            }} else {{
+                let ca = NODES[nd.a];
+                let cb = NODES[nd.b];
+                let ba = node_bound(ca, p, ro, inv, t);
+                let bb = node_bound(cb, p, ro, inv, t);
+                // Push the farther child first so the nearer pops first.
+                if (ba <= bb) {{
+                    if (bb < best) {{ stack[sp] = nd.b; bound[sp] = bb; sp = sp + 1; }}
+                    if (ba < best) {{ stack[sp] = nd.a; bound[sp] = ba; sp = sp + 1; }}
+                }} else {{
+                    if (ba < best) {{ stack[sp] = nd.a; bound[sp] = ba; sp = sp + 1; }}
+                    if (bb < best) {{ stack[sp] = nd.b; bound[sp] = bb; sp = sp + 1; }}
+                }}
+            }}
+        }}
+    }}
+    return vec2<f32>(best, best_id);
+}}
+"""
+
+_EVAL_MAIN = """
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let i = gid.x;
+    if (i >= arrayLength(&OUT)) {{ return; }}
+    let r = scene_field(IN[i].xyz, vec3<f32>(0.0), vec3<f32>(1.0), 0.0, 0.0);
+    OUT[i] = vec4<f32>(r.x, r.y, 0.0, 0.0);
+}}
+"""
+
+_TRACE_MAIN = """
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let idx = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    if (idx >= w * h) {{ return; }}
+    let i = idx / h;
+    let j = idx % h;
+    let cam = vec3<f32>(C[0], C[1], C[2]);
+    let right = vec3<f32>(C[4], C[5], C[6]);
+    let up = vec3<f32>(C[8], C[9], C[10]);
+    let fwd = vec3<f32>(C[12], C[13], C[14]);
+    let u = (f32(i) - 0.5 * C[16]) / C[17];
+    let v = (f32(j) - 0.5 * C[17]) / C[17];
+    let rd = normalize(u * right + v * up + 1.5 * fwd);
+    var s = rd;
+    if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
+    if (abs(s.y) < 1e-20) {{ s.y = 1e-20; }}
+    if (abs(s.z) < 1e-20) {{ s.z = 1e-20; }}
+    let inv = vec3<f32>(1.0) / s;
+    let t_max = C[18];
+    let eps = C[19];
+    var t = 0.0;
+    var hit = -1.0;
+    var hit_id = -1.0;
+    var steps = 0u;
+    // Per-ray leaf list from this pixel's tile list (see wgsl_scene.TILE_CAP):
+    // (object, entry, exit) for every leaf box the ray crosses. -1: too many
+    // (or no tile list), walk the BVH instead.
+    var rl: array<vec4<f32>, {ray_cap}>;
+    var rcnt = -1;
+    if (USE_LISTS) {{
+        let nx = u32(C[25]);
+        let base = u32(C[35]) + ((j / {ts}u) * nx + (i / {ts}u)) * (1u + {tile_cap}u);
+        let tc = TILES[base];
+        if (tc >= 0) {{
+            rcnt = 0;
+            for (var q = 0; q < tc; q = q + 1) {{
+                let nd = NODES[u32(TILES[base + 1u + u32(q)])];
+                let sl = slab(nd.lo, nd.hi, cam, inv);
+                if (sl.y >= 0.0 && sl.x <= sl.y && sl.x <= t_max) {{
+                    if (rcnt < {ray_cap}) {{ rl[rcnt] = vec4<f32>(f32(nd.b), sl.x, sl.y, 0.0); }}
+                    rcnt = rcnt + 1;
+                }}
+            }}
+            if (rcnt > {ray_cap}) {{ rcnt = -1; }}
+        }}
+    }}
+    let n_unb = u32(C[21]);
+    // Auto-relaxed sphere tracing (RELAX; Ban & Valasek 2023, as render_visibility):
+    // advance by omega * d, omega adapted from 1 + d / prev_d along the ray, and a
+    // step whose unbounding spheres no longer overlap the next sample's is rewound
+    // to the unrelaxed advance without a hit test. Every d is a real object field
+    // (no ray-only box bounds), so the spheres mean what the test assumes.
+    var omega = 1.0;
+    var prev_d = 0.0;
+    var prev_step = 0.0;
+    var prev_base = 0.0;
+    for (var k = 0u; k < u32(C[20]); k = k + 1u) {{
+        steps = steps + 1u;
+        let p = cam + t * rd;
+        var r = vec2<f32>(1e30, -1.0);
+        if (rcnt >= 0) {{
+            for (var q = 0u; q < n_unb; q = q + 1u) {{
+                let o = UNB[q];
+                let d = eval_obj(o, p);
+                if (d < r.x) {{ r = vec2<f32>(d, f32(o)); }}
+            }}
+            for (var q = 0; q < rcnt; q = q + 1) {{
+                let e = rl[q];
+                // Relaxed: the step just taken began at t - prev_step, and its overlap test
+                // needs every object the ray was still in or ahead of there.
+                if (e.z < t - select(0.0, prev_step, RELAX)) {{ continue; }}
+                let bd = max(e.y - t, 0.0);
+                if (!RELAX && bd >= r.x) {{ continue; }}
+                if (!RELAX && bd > eps) {{
+                    r = vec2<f32>(bd, -1.0);
+                }} else {{
+                    let d = eval_obj(u32(e.x), p);
+                    if (d < r.x) {{ r = vec2<f32>(d, e.x); }}
+                }}
+            }}
+        }} else {{
+            r = scene_field(p, cam, inv, t, eps);
+        }}
+        if (RELAX && prev_step > prev_base && prev_step > prev_d + r.x) {{
+            t = t - (prev_step - prev_base);
+            prev_step = prev_base;
+            omega = 1.0;
+            continue;
+        }}
+        if (r.x < eps && r.y >= 0.0) {{ hit = t; hit_id = r.y; break; }}
+        var step = max(r.x, eps);
+        if (RELAX) {{
+            var risky = false;
+            if (r.y >= 0.0) {{ risky = OBJ[u32(r.y)].z != 0u; }}
+            if (!risky && prev_d > 1e-6) {{
+                omega = clamp(0.65 * omega + 0.35 * (1.0 + r.x / prev_d), 1.0, C[29]);
+            }}
+            let base = step;
+            step = max(select(omega, 1.0, risky) * r.x, base);
+            prev_d = r.x;
+            prev_base = base;
+            prev_step = step;
+        }}
+        t = t + step;
+        if (t > t_max) {{ break; }}
+    }}
+    OUT[idx] = vec4<f32>(hit, hit_id, f32(steps), 0.0);
+}}
+"""
+
+
+# C (continued): tiles across (25), tiles down (26), env offset (27), max bounces (28), omega_max (29)
+_TILES_MAIN = """
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let tile = gid.x;
+    let nx = u32(C[25]);
+    let ny = u32(C[26]);
+    if (tile >= nx * ny) {{ return; }}
+    let tx = tile % nx;
+    let ty = tile / nx;
+    let cam = vec3<f32>(C[0], C[1], C[2]);
+    let right = vec3<f32>(C[4], C[5], C[6]);
+    let up = vec3<f32>(C[8], C[9], C[10]);
+    let fwd = vec3<f32>(C[12], C[13], C[14]);
+    let wd = C[16];
+    let ht = C[17];
+    let m = 1.0;
+    let ts = f32({ts});
+    let u0 = (f32(tx) * ts - m - 0.5 * wd) / ht;
+    let u1 = (f32(tx) * ts + ts - 1.0 + m - 0.5 * wd) / ht;
+    let v0 = (f32(ty) * ts - m - 0.5 * ht) / ht;
+    let v1 = (f32(ty) * ts + ts - 1.0 + m - 0.5 * ht) / ht;
+    let d00 = u0 * right + v0 * up + 1.5 * fwd;
+    let d10 = u1 * right + v0 * up + 1.5 * fwd;
+    let d11 = u1 * right + v1 * up + 1.5 * fwd;
+    let d01 = u0 * right + v1 * up + 1.5 * fwd;
+    let inner = d00 + d10 + d11 + d01;
+    var planes: array<vec3<f32>, 5>;
+    planes[0] = cross(d00, d10);
+    planes[1] = cross(d10, d11);
+    planes[2] = cross(d11, d01);
+    planes[3] = cross(d01, d00);
+    planes[4] = fwd;
+    for (var k = 0u; k < 4u; k = k + 1u) {{
+        if (dot(planes[k], inner) < 0.0) {{ planes[k] = -planes[k]; }}
+    }}
+    let base = u32(C[35]) + tile * (1u + {cap}u);
+    var cnt = 0u;
+    var overflow = false;
+    for (var k = 0u; k < u32(C[22]); k = k + 1u) {{
+        let nd = NODES[k];
+        if (nd.a >= 0) {{ continue; }}
+        var keep = true;
+        for (var q = 0u; q < 5u; q = q + 1u) {{
+            let nrm = planes[q];
+            let pv = select(nd.lo, nd.hi, nrm > vec3<f32>(0.0));
+            if (dot(nrm, pv - cam) < 0.0) {{ keep = false; }}
+        }}
+        if (keep) {{
+            if (cnt < {cap}u) {{ TILES[base + 1u + cnt] = i32(k); cnt = cnt + 1u; }} else {{ overflow = true; }}
+        }}
+    }}
+    TILES[base] = select(i32(cnt), -1, overflow);
+}}
+"""
+
+SHADOW_STEPS = 48
+SHADOW_CAP = 8      # leaves kept per shadow ray; more means the ray walks the BVH
+SHADOW_BIAS = 0.01   # origin offset along the normal, scene units
+SHADOW_MIN_STEP = 0.004
+
+# Hard shadow ray: sphere-trace the guarded scene field toward the light,
+# with a per-ray leaf list (as the trace's), bounded by the light's distance (or the scene's t_max for a sun). Like the
+# Taichi ``calc_hard_shadow_q0`` it is binary; unlike it, it keeps a small
+# minimum step and more steps so thin occluders are not stepped over.
+# The BVH leaves a segment [0, reach] crosses, in no order, as (object, entry,
+# exit); more than ``cap`` returns -1 and the caller walks the BVH instead.
+_LEAVES_FN = """
+fn {name}(ro: vec3<f32>, inv: vec3<f32>, reach: f32, rl: ptr<function, array<vec4<f32>, {cap}>>) -> i32 {{
+    var cnt = 0;
+    if (C[22] < 0.5) {{ return 0; }}
+    var stack: array<i32, {stack}>;
+    var sp = 1;
+    stack[0] = 0;
+    loop {{
+        if (sp == 0) {{ break; }}
+        sp = sp - 1;
+        let nd = NODES[stack[sp]];
+        let sl = slab(nd.lo, nd.hi, ro, inv);
+        if (sl.y < 0.0 || sl.x > sl.y || sl.x > reach) {{ continue; }}
+        if (nd.a < 0) {{
+            if (cnt >= {cap}) {{ return -1; }}
+            (*rl)[cnt] = vec4<f32>(f32(nd.b), sl.x, sl.y, 0.0);
+            cnt = cnt + 1;
+        }} else {{
+            stack[sp] = nd.a; sp = sp + 1;
+            stack[sp] = nd.b; sp = sp + 1;
+        }}
+    }}
+    return cnt;
+}}
+"""
+
+_SHADOW_FN = """
+fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 {{
+    var s = rd;
+    if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
+    if (abs(s.y) < 1e-20) {{ s.y = 1e-20; }}
+    if (abs(s.z) < 1e-20) {{ s.z = 1e-20; }}
+    let inv = vec3<f32>(1.0) / s;
+    var rl: array<vec4<f32>, {cap}>;
+    let rcnt = shadow_leaves(ro, inv, reach, &rl);
+    let n_unb = u32(C[21]);
+    var t = 0.0;
+    for (var k = 0; k < {steps}; k = k + 1) {{
+        if (t >= reach) {{ break; }}
+        let p = ro + rd * t;
+        var r = vec2<f32>(1e30, -1.0);
+        if (rcnt >= 0) {{
+            for (var q = 0u; q < n_unb; q = q + 1u) {{
+                let o = UNB[q];
+                let d = eval_obj(o, p);
+                if (d < r.x) {{ r = vec2<f32>(d, f32(o)); }}
+            }}
+            for (var q = 0; q < rcnt; q = q + 1) {{
+                let e = rl[q];
+                if (e.z < t) {{ continue; }}
+                let bd = max(e.y - t, 0.0);
+                if (bd >= r.x) {{ continue; }}
+                if (bd > 0.001) {{
+                    r = vec2<f32>(bd, -1.0);
+                }} else {{
+                    let d = eval_obj(u32(e.x), p);
+                    if (d < r.x) {{ r = vec2<f32>(d, e.x); }}
+                }}
+            }}
+        }} else {{
+            r = scene_field(p, ro, inv, t, 0.001);
+        }}
+        if (r.x < 0.001 && r.y >= 0.0) {{ return 0.0; }}
+        t = t + max(r.x, {min_step});
+    }}
+    return 1.0;
+}}
+"""
+
+_RAW = """
+fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
+    let o = OBJ[i];
+    switch o.x {{
+{raw_cases}        default: {{ return 1e30; }}
+    }}
+}}
+"""
+
+# ENV: [0] bg_color, use_gradient  [1] zenith, skylight_enabled
+#      [2] skylight colour * intensity, has_visible_environment  [3] n_lights
+#      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
+# MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness),
+#      (alpha, ior)
+_SHADE_LIB = """
+const SH_PI: f32 = 3.14159;
+
+fn ambient_env(dir: vec3<f32>, bg: vec3<f32>, zen: vec3<f32>, grad: f32) -> vec3<f32> {{
+    var result = bg;
+    if (grad > 0.5) {{
+        let t = pow(clamp(dir.y, 0.0, 1.0), 0.6);
+        result = bg * (1.0 - t) + zen * t;
+    }}
+    return result;
+}}
+
+fn background(rd: vec3<f32>) -> vec3<f32> {{
+    let bg0 = env(0);
+    var bg = ambient_env(rd, bg0.xyz, env(1).xyz, bg0.w);
+    if (env(1).w > 0.5 && env(2).w > 0.5) {{ bg = bg + env(2).xyz; }}
+    if (u32(env(3).x) > 0u && env(4).w > 0.5) {{
+        let sun_dir = normalize(env(4).xyz);
+        let sun_dot = dot(rd, sun_dir);
+        if (sun_dot > 0.9985) {{
+            bg = env(6).xyz * 5.0;
+        }} else if (sun_dot > 0.98) {{
+            bg = bg + env(6).xyz * ((sun_dot - 0.98) / (0.9985 - 0.98)) * 0.5;
+        }}
+    }}
+    return bg;
+}}
+
+fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {{
+    return f0 + (vec3<f32>(1.0) - f0) * pow(max(1.0 - cos_theta, 0.0), 5.0);
+}}
+
+fn distribution_ggx(n: vec3<f32>, h: vec3<f32>, roughness: f32) -> f32 {{
+    let a = roughness * roughness;
+    let a2 = a * a;
+    let n_dot_h = max(dot(n, h), 0.0);
+    let denom = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
+    return a2 / (SH_PI * denom * denom);
+}}
+
+fn geometry_smith(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32) -> f32 {{
+    let r = roughness + 1.0;
+    let k = (r * r) / 8.0;
+    let n_dot_v = max(dot(n, v), 0.0);
+    let n_dot_l = max(dot(n, l), 0.0);
+    return (n_dot_l / (n_dot_l * (1.0 - k) + k)) * (n_dot_v / (n_dot_v * (1.0 - k) + k));
+}}
+
+fn aces(x: vec3<f32>) -> vec3<f32> {{
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}}
+
+fn surface_normal(o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
+    let h = 0.001;
+    let g = vec3<f32>(
+        eval_obj_raw(o, p + vec3<f32>(h, 0.0, 0.0)) - eval_obj_raw(o, p - vec3<f32>(h, 0.0, 0.0)),
+        eval_obj_raw(o, p + vec3<f32>(0.0, h, 0.0)) - eval_obj_raw(o, p - vec3<f32>(0.0, h, 0.0)),
+        eval_obj_raw(o, p + vec3<f32>(0.0, 0.0, h)) - eval_obj_raw(o, p - vec3<f32>(0.0, 0.0, h)));
+    if (dot(g, g) < 1e-20) {{ return fallback; }}
+    return normalize(g);
+}}
+
+{shadow_fn}
+{glass_fn}
+
+// Everything a hit contributes, before tone mapping: emission, per-light
+// direct lighting (shadowed when SHADOWS), the 0.15-weighted ambient.
+fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f32> {{
+    var color = vec3<f32>(0.0);
+    let view_dir = -rd;
+    let n_dot_v = max(dot(n, view_dir), 0.0001);
+    let refl_dir = normalize(2.0 * n_dot_v * n - view_dir);
+    let m0 = MAT[3u * obj];
+    let m1 = MAT[3u * obj + 1u];
+    let albedo = m0.xyz;
+    let metallic = m0.w;
+    let roughness = m1.w;
+    let bg0 = env(0u);
+    var ibl_diff = ambient_env(n, bg0.xyz, env(1u).xyz, bg0.w);
+    var ibl_spec = ambient_env(refl_dir, bg0.xyz, env(1u).xyz, bg0.w);
+    color = color + m1.xyz;
+    let sky_on = env(1u).w > 0.5;
+    if (sky_on) {{
+        ibl_diff = ibl_diff + env(2u).xyz;
+        ibl_spec = ibl_spec + env(2u).xyz * 0.5;
+    }}
+    let n_lights = u32(env(3u).x);
+    for (var l = 0u; l < n_lights; l = l + 1u) {{
+        let lp = env(4u + 3u * l);
+        var radiance = env(5u + 3u * l).xyz;
+        var l_dir = vec3<f32>(0.0, 0.0, 1.0);
+        if (lp.w > 0.5) {{
+            l_dir = normalize(lp.xyz);
+        }} else {{
+            l_dir = normalize(lp.xyz - p);
+            radiance = radiance / max(dot(lp.xyz - p, lp.xyz - p), 0.0001);
+        }}
+        let n_dot_l = max(dot(n, l_dir), 0.0);
+        if (SHADOWS && n_dot_l > 0.0) {{
+            var reach = C[18];
+            if (lp.w < 0.5) {{ reach = length(lp.xyz - p); }}
+            radiance = radiance * shadow(p + n * SHADOW_BIAS, l_dir, reach);
+        }}
+        if (metallic > 0.5) {{
+            let hv = normalize(view_dir + l_dir);
+            let d = distribution_ggx(n, hv, max(roughness, 0.05));
+            let g = geometry_smith(n, view_dir, l_dir, roughness);
+            let f = fresnel_schlick(max(dot(view_dir, hv), 0.0), albedo);
+            let denom = 4.0 * n_dot_v * max(n_dot_l, 0.001);
+            color = color + f * d * g * n_dot_l * radiance / denom;
+        }} else {{
+            color = color + (albedo / SH_PI) * radiance * n_dot_l;
+        }}
+    }}
+    if (sky_on) {{
+        if (metallic > 0.5) {{
+            color = color + ibl_spec * fresnel_schlick(n_dot_v, albedo) * 0.15;
+        }} else {{
+            let f_d = fresnel_schlick(n_dot_v, vec3<f32>(0.04));
+            color = color + ibl_diff * albedo * (vec3<f32>(1.0) - f_d) * 0.15;
+        }}
+    }}
+    return color;
+}}
+
+"""
+
+_SHADE_ENTRY = """
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let idx = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    if (idx >= w * h) {{ return; }}
+    let i = idx / h;
+    let j = idx % h;
+    let cam = vec3<f32>(C[0], C[1], C[2]);
+    let right = vec3<f32>(C[4], C[5], C[6]);
+    let up = vec3<f32>(C[8], C[9], C[10]);
+    let fwd = vec3<f32>(C[12], C[13], C[14]);
+    let u = (f32(i) - 0.5 * C[16]) / C[17];
+    let v = (f32(j) - 0.5 * C[17]) / C[17];
+    let rd = normalize(u * right + v * up + 1.5 * fwd);
+    let hit = IN[idx];
+    var color = vec3<f32>(0.0);
+    if (hit.y < 0.0) {{
+        color = background(rd);
+    }} else {{
+        let obj = u32(hit.y);
+        let p = cam + rd * hit.x;
+        let n = surface_normal(obj, p, -rd);
+        if (GLASS && MAT[3u * obj + 2u].x < 0.99) {{
+            color = glass_color(obj, p, rd, n);
+        }} else {{
+            color = shade_surface(obj, p, rd, n);
+        }}
+    }}
+    let mapped = pow(max(aces(color), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    OUT[idx] = vec4<f32>(mapped, 1.0);
+}}
+"""
+
+_SHADOW_STUB = "fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
+GLASS_STACK = 8     # pending reflected rays; bounds max_bounces
+GLASS_STEPS = 256
+GLASS_CAP = 16      # leaves kept per glass ray; more means the ray walks the BVH
+GLASS_BIAS = 0.005  # origin offset off the interface, as the Taichi path tracer
+
+# Glass, mirroring the opaque-object-free part of ``render_raytrace_sample``
+# without its randomness: at a glass hit the Fresnel split is followed both
+# ways (the reflected ray goes on a small stack, the refracted ray continues),
+# weighted by the reflectance instead of chosen by a coin, so the result is
+# the Monte-Carlo estimate's expectation. Tint applies on exit only, total
+# internal reflection reflects with full weight, a ray that has used its
+# ``max_bounces`` interactions adds the background along its direction, and
+# an escaped secondary ray adds it only when the skylight is on. An opaque
+# hit is shaded by ``shade_surface`` and ends the path (no diffuse GI).
+# The camera ray's leaves from its pixel's tile list: the leaf boxes the ray crosses; more than
+# the cap (or an overflowed tile, -1) falls back to the per-ray BVH walk.
+_TILE_BLOCK = """\
+        if (tile_base >= 0) {{
+            let tc = TL[tile_base];
+            if (tc >= 0) {{
+                rcnt = 0;
+                for (var q = 0; q < tc; q = q + 1) {{
+                    let nd = NODES[u32(TL[tile_base + 1 + q])];
+                    let sl = slab(nd.lo, nd.hi, ro, inv);
+                    if (sl.y >= 0.0 && sl.x <= sl.y && sl.x <= t_max) {{
+                        if (rcnt < {cap}) {{ rl[rcnt] = vec4<f32>(f32(nd.b), sl.x, sl.y, 0.0); }}
+                        rcnt = rcnt + 1;
+                    }}
+                }}
+                if (rcnt > {cap}) {{ rcnt = -1; }}
+            }}
+        }}
+"""
+
+_MARCH_FN = """
+fn march(ro: vec3<f32>, rd: vec3<f32>, tile_base: i32) -> vec2<f32> {{
+    var s = rd;
+    if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
+    if (abs(s.y) < 1e-20) {{ s.y = 1e-20; }}
+    if (abs(s.z) < 1e-20) {{ s.z = 1e-20; }}
+    let inv = vec3<f32>(1.0) / s;
+    let t_max = C[18];
+    // Per-ray leaf list (see GLASS_CAP): the leaves this ray crosses, so the
+    // march slab-tests each box once instead of walking the BVH every step.
+    var rl: array<vec4<f32>, {cap}>;
+    var rcnt = -1;
+    if (GLASS_LISTS) {{
+{tile_block}        if (rcnt < 0) {{ rcnt = glass_leaves(ro, inv, t_max, &rl); }}
+    }}
+    let n_unb = u32(C[21]);
+    var t = 0.0;
+    for (var k = 0; k < {steps}; k = k + 1) {{
+        var r = vec2<f32>(1e30, -1.0);
+        if (rcnt >= 0) {{
+            for (var q = 0u; q < n_unb; q = q + 1u) {{
+                let o = UNB[q];
+                let d = eval_obj(o, ro + rd * t);
+                if (d < r.x) {{ r = vec2<f32>(d, f32(o)); }}
+            }}
+            for (var q = 0; q < rcnt; q = q + 1) {{
+                let e = rl[q];
+                if (e.z < t) {{ continue; }}
+                let bd = max(e.y - t, 0.0);
+                if (bd >= r.x) {{ continue; }}
+                if (bd > 0.001) {{
+                    r = vec2<f32>(bd, -1.0);
+                }} else {{
+                    let d = eval_obj(u32(e.x), ro + rd * t);
+                    if (d < r.x) {{ r = vec2<f32>(d, e.x); }}
+                }}
+            }}
+        }} else {{
+            r = scene_field(ro + rd * t, ro, inv, t, 0.001);
+        }}
+        // |d|: a ray inside glass sees a negative field.
+        if (abs(r.x) < 0.001 && r.y >= 0.0) {{ return vec2<f32>(t, r.y); }}
+        t = t + max(abs(r.x), 0.001);
+        if (t > t_max) {{ break; }}
+    }}
+    return vec2<f32>(-1.0, -1.0);
+}}
+"""
+
+_GLASS_COLOR_FN = """
+fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<f32> {{
+    let max_b = u32(C[28]);
+    let sky_on = env(1u).w > 0.5;
+    var total = vec3<f32>(0.0);
+    var s_ro: array<vec3<f32>, {stack}>;
+    var s_rd: array<vec3<f32>, {stack}>;
+    var s_w: array<vec3<f32>, {stack}>;
+    var s_d: array<u32, {stack}>;
+    var sp = 0;
+    var have_hit = true;
+    var have_ray = false;
+    var ro = vec3<f32>(0.0);
+    var rd = rd0;
+    var wgt = vec3<f32>(1.0);
+    var depth = 0u;
+    var obj = obj0;
+    var p = p0;
+    var n = n0;
+    for (var guard = 0; guard < 96; guard = guard + 1) {{
+        if (!have_hit) {{
+            if (!have_ray) {{
+                if (sp == 0) {{ break; }}
+                sp = sp - 1;
+                ro = s_ro[sp]; rd = s_rd[sp]; wgt = s_w[sp]; depth = s_d[sp];
+            }}
+            have_ray = false;
+            let r = march(ro, rd, -1);
+            if (r.y < 0.0) {{
+                if (sky_on) {{ total = total + wgt * background(rd); }}
+                continue;
+            }}
+            obj = u32(r.y);
+            p = ro + rd * r.x;
+            n = surface_normal(obj, p, -rd);
+        }}
+        have_hit = false;
+        let m2 = MAT[3u * obj + 2u];
+        if (m2.x >= 0.99) {{
+            total = total + wgt * shade_surface(obj, p, rd, n);
+            continue;
+        }}
+        let m0 = MAT[3u * obj];
+        total = total + wgt * MAT[3u * obj + 1u].xyz;
+        let entering = dot(rd, n) < 0.0;
+        var nl = -n;
+        var eta = m2.y;
+        if (entering) {{ nl = n; eta = 1.0 / m2.y; }}
+        let cos_i = abs(dot(rd, nl));
+        var r0 = (1.0 - m2.y) / (1.0 + m2.y);
+        r0 = r0 * r0;
+        let fr = r0 + (1.0 - r0) * pow(max(1.0 - cos_i, 0.0), 5.0);
+        let refl = (1.0 - m0.w) * vec3<f32>(fr) + m0.w * fresnel_schlick(cos_i, m0.xyz);
+        // refract (Taichi's convention: zero vector on total internal reflection)
+        let k = 1.0 - eta * eta * (1.0 - dot(rd, nl) * dot(rd, nl));
+        var rd_refr = vec3<f32>(0.0);
+        if (k >= 0.0) {{ rd_refr = eta * rd - (eta * dot(rd, nl) + sqrt(k)) * nl; }}
+        let rd_refl = rd - 2.0 * dot(nl, rd) * nl;
+        let last = depth + 1u >= max_b;
+        var w_refl = wgt * refl;
+        if (dot(rd_refr, rd_refr) < 0.01) {{ w_refl = wgt; }}
+        // reflected branch
+        if (max(w_refl.x, max(w_refl.y, w_refl.z)) > 1e-4) {{
+            if (last) {{
+                total = total + w_refl * background(rd_refl);
+            }} else if (sp < {stack}) {{
+                s_ro[sp] = p + nl * {bias}; s_rd[sp] = rd_refl; s_w[sp] = w_refl; s_d[sp] = depth + 1u;
+                sp = sp + 1;
+            }}
+        }}
+        if (dot(rd_refr, rd_refr) < 0.01) {{ continue; }}
+        // refracted branch (tinted on exit only)
+        var w_t = wgt * (vec3<f32>(1.0) - refl);
+        if (!entering) {{ w_t = w_t * m0.xyz; }}
+        if (max(w_t.x, max(w_t.y, w_t.z)) <= 1e-4) {{ continue; }}
+        if (last) {{
+            total = total + w_t * background(rd_refr);
+            continue;
+        }}
+        ro = p - nl * {bias};
+        rd = rd_refr;
+        wgt = w_t;
+        depth = depth + 1u;
+        have_ray = true;
+    }}
+    return total;
+}}
+"""
+
+# A path-traced sample per pixel, accumulated into OUT (rgb sum, sample count),
+# mirroring ``Scene.render_raytrace_sample``: sub-pixel jitter, cosine-weighted
+# diffuse scatter (global illumination), metal scatter by linear roughness,
+# Fresnel-split glass chosen by a coin, Russian roulette from the second
+# bounce, direct light and ambient at every opaque hit (``shade_surface``), a
+# scattered ray that escapes adds the background only when the skylight is on,
+# and a path that runs out of bounces adds the background along its last ray.
+# C[30] is the sample index and C[31] the seed; each pixel's stream is its own.
+_PATH_BINDINGS = """\
+@group(0) @binding(8) var<storage, read_write> M2: array<vec4<f32>>;
+@group(0) @binding(9) var<storage, read> TL: array<i32>;   // CONV flags, then the tile lists (offset C[35])
+"""
+
+_PATH_MAIN = """
+var<private> rng: u32;
+
+fn pcg(v: u32) -> u32 {{
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}}
+
+fn rand() -> f32 {{
+    rng = pcg(rng);
+    return f32(rng >> 8u) * (1.0 / 16777216.0);
+}}
+
+fn cosine_hemisphere(n: vec3<f32>) -> vec3<f32> {{
+    let r1 = rand();
+    let r2 = rand();
+    let st = sqrt(r1);
+    let ct = sqrt(max(1.0 - r1, 0.0));
+    let phi = 6.28318531 * r2;
+    var up = vec3<f32>(0.0, 1.0, 0.0);
+    if (abs(n.y) > 0.99) {{ up = vec3<f32>(1.0, 0.0, 0.0); }}
+    let tg = normalize(cross(n, up));
+    let bt = cross(n, tg);
+    return normalize(st * cos(phi) * tg + st * sin(phi) * bt + ct * n);
+}}
+
+@compute @workgroup_size({wg})
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
+    let idx = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    if (idx >= w * h) {{ return; }}
+    let i = idx / h;
+    let j = idx % h;
+    // C[32] stride (a coarse pass renders every stride-th pixel each way); C[33] > 0 skips
+    // the tiles CONV marks converged (full resolution only); C[25] tiles across.
+    let stride = max(u32(C[32]), 1u);
+    if (stride > 1u && ((i % stride) != 0u || (j % stride) != 0u)) {{ return; }}
+    if (stride == 1u && C[33] > 0.5 && TL[(j / {ts}u) * u32(C[25]) + i / {ts}u] == 1) {{ return; }}
+    rng = pcg(idx + pcg(u32(C[30]) * 9781u + u32(C[31]) * 6271u + 1u));
+    let jx = (rand() - 0.5) / C[17];
+    let jy = (rand() - 0.5) / C[17];
+    let cam = vec3<f32>(C[0], C[1], C[2]);
+    let right = vec3<f32>(C[4], C[5], C[6]);
+    let up = vec3<f32>(C[8], C[9], C[10]);
+    let fwd = vec3<f32>(C[12], C[13], C[14]);
+    let u = (f32(i) - 0.5 * C[16]) / C[17] + jx;
+    let v = (f32(j) - 0.5 * C[17]) / C[17] + jy;
+    var rd = normalize(u * right + v * up + 1.5 * fwd);
+    var ro = cam;
+    let max_b = u32(C[28]);
+    let sky_on = env(1u).w > 0.5;
+    var color = vec3<f32>(0.0);
+    var thr = vec3<f32>(1.0);
+    var terminated = false;
+    for (var bounce = 0u; bounce < max_b; bounce = bounce + 1u) {{
+        // the camera ray reads its pixel's tile list (see the tile kernel); later rays walk the BVH
+        var tile_base = -1;
+        if (bounce == 0u) {{ tile_base = i32(u32(C[35]) + ((j / {ts}u) * u32(C[25]) + i / {ts}u) * (1u + {tile_cap}u)); }}
+        let r = march(ro, rd, tile_base);
+        if (r.y < 0.0) {{
+            if (bounce == 0u || sky_on) {{ color = color + thr * background(rd); }}
+            terminated = true;
+            break;
+        }}
+        let obj = u32(r.y);
+        let p = ro + rd * r.x;
+        let n = surface_normal(obj, p, -rd);
+        let m0 = MAT[3u * obj];
+        let m1 = MAT[3u * obj + 1u];
+        let m2 = MAT[3u * obj + 2u];
+        if (m2.x >= 0.99) {{
+            color = color + thr * shade_surface(obj, p, rd, n);
+        }} else {{
+            color = color + thr * m1.xyz;
+        }}
+        var rr_scale = 1.0;
+        if (bounce >= 1u) {{
+            let rr_p = max(max(thr.x, max(thr.y, thr.z)), 0.05);
+            if (rand() > rr_p) {{ terminated = true; break; }}
+            rr_scale = 1.0 / rr_p;
+        }}
+        if (m2.x < 0.99) {{
+            let entering = dot(rd, n) < 0.0;
+            var nl = -n;
+            var eta = m2.y;
+            if (entering) {{ nl = n; eta = 1.0 / m2.y; }}
+            let cos_i = abs(dot(rd, nl));
+            var r0 = (1.0 - m2.y) / (1.0 + m2.y);
+            r0 = r0 * r0;
+            let fr = r0 + (1.0 - r0) * pow(max(1.0 - cos_i, 0.0), 5.0);
+            let k = 1.0 - eta * eta * (1.0 - dot(rd, nl) * dot(rd, nl));
+            var rd_refr = vec3<f32>(0.0);
+            if (k >= 0.0) {{ rd_refr = eta * rd - (eta * dot(rd, nl) + sqrt(k)) * nl; }}
+            let refl = (1.0 - m0.w) * vec3<f32>(fr) + m0.w * fresnel_schlick(cos_i, m0.xyz);
+            let refl_p = max(refl.x, max(refl.y, refl.z));
+            let u_refl = rand();
+            if (dot(rd_refr, rd_refr) < 0.01) {{
+                rd = rd - 2.0 * dot(nl, rd) * nl;
+                ro = p + nl * {bias};
+            }} else if (u_refl < refl_p) {{
+                rd = rd - 2.0 * dot(nl, rd) * nl;
+                ro = p + nl * {bias};
+                thr = thr * refl / max(refl_p, 1e-6);
+            }} else {{
+                thr = thr * (vec3<f32>(1.0) - refl) / max(1.0 - refl_p, 1e-6);
+                rd = rd_refr;
+                ro = p - nl * {bias};
+                if (!entering) {{ thr = thr * m0.xyz; }}
+            }}
+        }} else if (m0.w > 0.5) {{
+            let cos_i = max(dot(n, -rd), 0.0);
+            let f = fresnel_schlick(cos_i, m0.xyz);
+            let rd_r = rd - 2.0 * dot(n, rd) * n;
+            let a = m1.w;
+            rd = normalize((1.0 - a) * rd_r + a * cosine_hemisphere(n));
+            ro = p + n * {bias};
+            thr = thr * f;
+        }} else {{
+            rd = cosine_hemisphere(n);
+            ro = p + n * {bias};
+            thr = thr * m0.xyz;
+        }}
+        thr = thr * rr_scale;
+    }}
+    if (!terminated) {{ color = color + thr * background(rd); }}
+    if (color.x == color.x && color.y == color.y && color.z == color.z) {{
+        // Welford: M2 = sum (x - mean_prev)(x - mean_new), so variance = M2 / (n - 1)
+        let old = OUT[idx];
+        let sum = old.xyz + color;
+        OUT[idx] = vec4<f32>(sum, old.w + 1.0);
+        if (old.w > 0.0) {{
+            let mean_old = old.xyz / old.w;
+            let mean_new = sum / (old.w + 1.0);
+            M2[idx] = M2[idx] + vec4<f32>((color - mean_old) * (color - mean_new), 0.0);
+        }}
+    }}
+}}
+"""
+
+
+# Display and convergence for the progressive path tracer. ACC holds (rgb sum,
+# count) per pixel, as the path kernel leaves it; pixel idx = i * h + j.
+_PROG_HEAD = """
+@group(0) @binding(4) var<storage, read> C: array<f32>;
+@group(0) @binding(5) var<storage, read> ACC: array<vec4<f32>>;
+"""
+
+# Mean, ACES, gamma 2.2: ``_rt_tonemap``; with C[32] = stride > 1 each pixel reads the nearest
+# stride-aligned source, ``_rt_fill_blocks``.
+_TONEMAP_MAIN = """
+@group(0) @binding(6) var<storage, read_write> DISP: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read> PREV: array<vec4<f32>>;
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+    return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let idx = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    if (idx >= w * h) { return; }
+    let stride = max(u32(C[32]), 1u);
+    // a pixel shows its own samples; one a coarse pass has not reached yet shows the nearest
+    // stride-aligned pixel's (so the picture never drops below what has been sampled)
+    var a = ACC[idx];
+    if (stride > 1u && a.w <= 0.0) {
+        let si = min((idx / h / stride) * stride, w - 1u);
+        let sj = min(((idx % h) / stride) * stride, h - 1u);
+        a = ACC[si * h + sj];
+    }
+    var col = vec3<f32>(0.0);
+    if (a.w > 0.0) { col = a.xyz / a.w; }
+    var shown = pow(max(aces(col), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    // C[36] > 0: the camera just stopped; fade from the last moving frame (PREV) to the
+    // accumulation as the pixel's samples build up (full weight at 8)
+    if (C[36] > 0.5) { shown = mix(PREV[idx].xyz, shown, clamp(a.w / 8.0, 0.0, 1.0)); }
+    DISP[idx] = vec4<f32>(shown, 1.0);
+}
+"""
+
+# One thread per tile: converged once every pixel has more than 8 samples and the
+# noisiest one's per-channel variance M2/(n-1) is under C[34] (``_rt_mark_converged``).
+_CONVERGE_MAIN = """
+@group(0) @binding(8) var<storage, read> M2: array<vec4<f32>>;
+@group(0) @binding(9) var<storage, read_write> CONV: array<i32>;
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let tile = gid.x;
+    let w = u32(C[16]);
+    let h = u32(C[17]);
+    let nx = u32(C[25]);
+    let ny = (h + {ts}u - 1u) / {ts}u;
+    if (tile >= nx * ny) { return; }
+    if (CONV[tile] == 1) { return; }
+    let i0 = (tile % nx) * {ts}u;
+    let j0 = (tile / nx) * {ts}u;
+    var worst = 0.0;
+    var settled = true;
+    for (var di = 0u; di < {ts}u; di = di + 1u) {
+        for (var dj = 0u; dj < {ts}u; dj = dj + 1u) {
+            let i = i0 + di;
+            let j = j0 + dj;
+            if (i < w && j < h) {
+                let a = ACC[i * h + j];
+                if (a.w <= 8.0) {
+                    settled = false;
+                } else {
+                    let v = M2[i * h + j].xyz / (a.w - 1.0);
+                    worst = max(worst, max(v.x, max(v.y, v.z)));
+                }
+            }
+        }
+    }
+    if (settled && worst < C[34]) { CONV[tile] = 1; }
+}
+"""
+
+
+def emit_progressive(kind: str) -> str:
+    """The module for ``kind``: 'tonemap' or 'converge'."""
+    if kind == "tonemap":
+        return _PROG_HEAD + _TONEMAP_MAIN
+    return _PROG_HEAD + _CONVERGE_MAIN.replace("{ts}", str(TILE_SIZE))
+
+
+def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
+               lists: bool = False, shadows: bool = False, glass: bool = False,
+               glass_lists: bool = True, relaxed: bool = False) -> str:
+    """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
+    per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
+    every group's functions, the field, and the kernel."""
+    parts = [wgsl_emit.PRELUDE]
+    cases = raw_cases = ""
+    for g in layout.groups:
+        if kind != "tiles":
+            parts.append(wgsl_emit.emit_nodes(g.tree, g.prefix, layout.grid_offsets))
+            parts.append(_group_fn(g))
+        cases += f"        case {g.index}u: {{ return {g.prefix}_field(p, o.y); }}\n"
+        raw_cases += f"        case {g.index}u: {{ return {g.prefix}_sdf(p, o.y); }}\n"
+    has_in = kind in ("eval", "shade")
+    pathing = kind == "path"
+    inp = "@group(0) @binding(5) var<storage, read> IN: array<vec4<f32>>;\n" if has_in else ""
+    out = _OUT_BINDING if kind != "tiles" else ""
+    tiles = _TILES_WRITE if kind == "tiles" else (_TILES_READ if kind == "trace" else "")
+    if pathing:
+        tiles = _PATH_BINDINGS
+    head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
+                            shade_bindings=_SHADE_BINDINGS if kind in ("shade", "path") else "")
+    shadowing = (shadows and kind == "shade") or pathing
+    glassy = (glass and kind == "shade") or pathing
+    relax = relaxed and kind == "trace"
+    # Relaxed steps need isotropic bounds: no ray-aware culling in the BVH walk.
+    ra_on = (((ray_aware or lists) and kind == 'trace') and not relax) or shadowing or glassy
+    flag = (f"const RAY_AWARE: bool = {'true' if ra_on else 'false'};\n"
+            f"const RELAX: bool = {'true' if relax else 'false'};\n"
+            f"const GLASS: bool = {'true' if glassy else 'false'};\n"
+            f"const SHADOWS: bool = {'true' if shadowing else 'false'};\n"
+            f"const GLASS_LISTS: bool = {'true' if glassy and glass_lists else 'false'};\n"
+            f"const SHADOW_BIAS: f32 = {SHADOW_BIAS};\n"
+            f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n")
+    field = _FIELD.format(cases=cases, stack=BVH_STACK)
+    if kind in ("shade", "path"):
+        # The shading kernel only needs the raw per-object fields, not the BVH.
+        field = _RAW.format(raw_cases=raw_cases)
+        shadow_fn = "fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
+        glass_fn = ("fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<f32> "
+                    "{ return vec3<f32>(0.0); }\n")
+        if shadowing or glassy:
+            field = _FIELD.format(cases=cases, stack=BVH_STACK) + field
+            shadow_fn = _LEAVES_FN.format(name="shadow_leaves", cap=SHADOW_CAP, stack=BVH_STACK) \
+                + _SHADOW_FN.format(steps=SHADOW_STEPS, min_step=SHADOW_MIN_STEP, cap=SHADOW_CAP)
+        if shadowing is False:
+            shadow_fn = ("fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
+                         if not glassy else _SHADOW_STUB)
+        if glassy:
+            glass_fn = _LEAVES_FN.format(name="glass_leaves", cap=GLASS_CAP, stack=BVH_STACK) \
+                + _MARCH_FN.format(steps=GLASS_STEPS, cap=GLASS_CAP,
+                                  tile_block=_TILE_BLOCK.format(cap=GLASS_CAP) if pathing else "")
+            if not pathing:
+                glass_fn += _GLASS_COLOR_FN.format(stack=GLASS_STACK, bias=GLASS_BIAS)
+        main = _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn)
+        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP) if pathing
+                 else _SHADE_ENTRY.format(wg=workgroup))
+    elif kind == "tiles":
+        field = ""
+        main = _TILES_MAIN.format(wg=workgroup, ts=TILE_SIZE, cap=TILE_CAP)
+        parts = []
+    else:
+        main = (_EVAL_MAIN if kind == "eval" else _TRACE_MAIN).format(
+            wg=workgroup, ts=TILE_SIZE, tile_cap=TILE_CAP, ray_cap=RAY_CAP)
+    return head + flag + "\n".join(parts) + field + main

@@ -39,6 +39,7 @@ class Fonts:
     def __init__(self, scale: float = 1.0):
         self.scale = scale
         self._faces = {}
+        self._widths = {}
         for name, (family, weight, size) in TEXT_STYLES.items():
             self._faces[name] = self._load(family, weight, size * scale)
         # Line metrics per style: (ascent, descent, height)
@@ -75,7 +76,15 @@ class Fonts:
     def width(self, text, style):
         if not text:
             return 0.0
-        return float(self._faces[style].getlength(text))
+        # Pillow's getlength is the panel's hottest call (wrap and fit measure every
+        # candidate string every frame); the width of a string in a face never changes.
+        key = (style, text)
+        w = self._widths.get(key)
+        if w is None:
+            if len(self._widths) > 8192:
+                self._widths.clear()
+            w = self._widths[key] = float(self._faces[style].getlength(text))
+        return w
 
     def fit(self, text, style, max_w):
         """Truncate ``text`` with an ellipsis so it fits ``max_w`` pixels."""
