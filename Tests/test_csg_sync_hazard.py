@@ -13,6 +13,10 @@ That's too strict: the .SDF composition itself is correct to arbitrary
 depth, only the GPU obj_buffer encoding (one base + one aux + one op per
 object) can't represent it. The guard now defers to sync time.
 
+With SDF IR routing (the default, Docs/SDF_IR.md) such objects render
+through their whole IR-built .SDF instead, so sync accepts them; the guard
+still applies to objects composed with routing off.
+
 Usage
 -----
     python Tests/test_csg_sync_hazard.py
@@ -28,8 +32,23 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
 
+import numpy as np
+
+from fluidform import ir
 from fluidform.primitives import Sphere, Box
 from fluidform.scene_renderer import Scene
+
+
+def _sample_sdf(obj, pts):
+    @ti.kernel
+    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
+            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
+        for i in range(p.shape[0]):
+            out[i] = obj.SDF(p[i])
+
+    out = np.empty(len(pts), np.float32)
+    run(pts, out)
+    return out
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -108,45 +127,80 @@ def test_composed_operand_composition_does_not_raise():
             "object composed with a composed operand is flagged with a pending _csg_sync_error")
 
 
-def test_chained_object_raises_on_scene_sync():
-    """Adding a chained object to a Scene must raise once it's actually
-    synced to the GPU — this is where the old composition-time guard's
-    protection now lives."""
-    print("\n[test_chained_object_raises_on_scene_sync]")
+@ti.kernel
+def _scene_sdf(scene: ti.template(), p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
+               out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
+    for i in range(p.shape[0]):
+        d, _ = scene.scene_sdf_with_id(p[i], 1, 0.)
+        out[i] = d
+
+
+def _renders_whole_tree(name, make):
+    """With IR routing (the default) the composition renders through its
+    whole IR-built .SDF (SDF IR phase 3, Docs/SDF_IR.md): the scene field
+    has the same sign as .SDF everywhere it's clearly nonzero."""
+    obj = make()
+    try:
+        scene = Scene(name=name, res=(32, 32), objects=[obj], headless=True,
+                      build_volume=None, sdf_cache=False)
+    except ValueError as e:
+        _assert(False, f"{name}: Scene construction succeeds with IR routing", str(e))
+        return
+    scene._build_bvh()
+    pts = np.random.default_rng(0).uniform(-3, 4, (4000, 3)).astype(np.float32)
+    got = np.empty(len(pts), np.float32)
+    _scene_sdf(scene, pts, got)
+    want = _sample_sdf(obj, pts)
+    far = np.abs(want) > 1e-3
+    bad = int((np.sign(got[far]) != np.sign(want[far])).sum())
+    _assert(bad == 0, f"{name}: renders the whole composition", f"{bad} sign mismatches")
+
+
+def _raises_on_sync_without_ir(name, make):
+    """With IR routing off, the obj_buffer encoding is all there is, and
+    sync still rejects what it can't hold."""
+    ir.set_routing(False)
+    try:
+        obj = make()
+    finally:
+        ir.set_routing(True)
+    try:
+        Scene(name=name, res=(32, 32), objects=[obj], headless=True)
+    except ValueError as e:
+        _assert("GPU scene" in str(e) or "sync" in str(e).lower(),
+                f"{name}: routing off, Scene construction raises ValueError", str(e))
+        return
+    _assert(False, f"{name}: routing off, Scene construction raises ValueError",
+            "no exception was raised")
+
+
+def _chain():
     a = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
     b = Sphere(radius=1.0, center=[1.5, 0.0, 0.0])
     c = Sphere(radius=1.0, center=[3.0, 0.0, 0.0])
-    chain = a.union(b, 0.1).union(c, 0.1)
+    return a.union(b, 0.1).union(c, 0.1)
 
-    try:
-        Scene(name="test_csg_sync_hazard", res=(32, 32), objects=[chain], headless=True)
-    except ValueError as e:
-        _assert("GPU scene" in str(e) or "sync" in str(e).lower(),
-                "Scene construction (which syncs) raises ValueError for a chained object",
-                str(e))
-        return
-    _assert(False, "Scene construction (which syncs) raises ValueError for a chained object",
-            "no exception was raised")
+
+def _composed_operand():
+    a = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
+    b = Sphere(radius=1.0, center=[1.5, 0.0, 0.0])
+    fresh = Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([0.5, 0.5, 0.5]))
+    return fresh.subtraction(a.union(b, 0.1), 0.1)
+
+
+def test_chained_object_raises_on_scene_sync():
+    """A chained object used to be rejected at sync (the obj_buffer holds
+    one op). It now renders whole; without IR routing it is still rejected."""
+    print("\n[test_chained_object_raises_on_scene_sync]")
+    _renders_whole_tree("chained", _chain)
+    _raises_on_sync_without_ir("chained", _chain)
 
 
 def test_composed_operand_raises_on_scene_sync():
     """Same as above, for the composed-operand case."""
     print("\n[test_composed_operand_raises_on_scene_sync]")
-    a = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
-    b = Sphere(radius=1.0, center=[1.5, 0.0, 0.0])
-    composed_operand = a.union(b, 0.1)
-    fresh = Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([0.5, 0.5, 0.5]))
-    result = fresh.subtraction(composed_operand, 0.1)
-
-    try:
-        Scene(name="test_csg_sync_hazard_operand", res=(32, 32), objects=[result], headless=True)
-    except ValueError as e:
-        _assert("GPU scene" in str(e) or "sync" in str(e).lower(),
-                "Scene construction raises ValueError for a composed-operand object",
-                str(e))
-        return
-    _assert(False, "Scene construction raises ValueError for a composed-operand object",
-            "no exception was raised")
+    _renders_whole_tree("composed operand", _composed_operand)
+    _raises_on_sync_without_ir("composed operand", _composed_operand)
 
 
 def test_single_op_object_syncs_fine():

@@ -6,6 +6,136 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Fix: a grid edit on a part resting on the plate could lose its underside on the CPU backend.** The grid's
+  room past the build volume (#174) had no margin, so a fillet's grown surface sat exactly on the grid's bottom
+  face and float rounding decided whether re-distancing saw it; the room now includes the usual 2-voxel margin.
+- **CI runs locally.** `Tests/ci_local.sh` runs `ci.yml`'s package and test jobs (CPU backend, CI's skip
+  tags) in venvs of its own, optionally the minimum-versions run (`--min`) and `gpu-metal.yml` (`--gpu`);
+  `--head` tests the last commit in a throwaway worktree.
+- **The WGSL window follows the window's size.** `PathSession.resize` reallocates the accumulation and display for a
+  new size; `window_path.py` debounces size changes, maps surface to render pixels in the shader and keeps the
+  panel layer at a fixed capacity.
+- **WGSL path tracer: no resolution drop when the camera stops; per-tile primary-ray lists; a faster
+  panel path.** A pixel now shows its own samples (the coarse passes used to show only the stride-aligned
+  ones, a 4x4-block image right after a move) and a governed move's last frame is faded out into the
+  accumulation. The camera ray uses per-tile leaf lists. `Fonts.width` is cached (Pillow's `getlength` was
+  the panel's hottest call) and `Overlay.read_region` copies only the panel's pixels; the window spike
+  reads no GPU buffer for its sample readout. Moving frames at 1920x1080 over 64 objects: 14 fps with
+  Taichi's two full samples, 93-97 fps with `budget_ms=14`.
+- **WGSL path tracer: frame governor, and any camera change restarts.** `PathSession(budget_ms=...)`
+  renders a moving frame as one 1-bounce sample at the finest stride that fits the budget (measured,
+  1 to 4), dropping the preview samples when the camera stops. A camera that differs from the last
+  frame's now always restarts accumulation (a wheel zoom used to keep accumulating stale samples when the
+  caller did not flag it as moving). The window spike's 26 fps was rendercanvas's default `max_fps=30`;
+  the panel is only re-uploaded when it changes.
+- **The WGSL path tracer has an interactive loop.** `WgslScene.session(...)` returns a
+  `PathSession` whose accumulation, tone-mapped display and per-tile convergence stay on the GPU;
+  `frame(cam, target)` follows `Scene.render`'s Ray Trace schedule (restart on a scene or camera
+  change, two samples a frame while the camera moves, 4x4, 2x2 and full-resolution passes, adaptive
+  skipping of converged 8x8 tiles, idle once everything has converged), kept in `ir/progressive.py`.
+  4.3 ms per moving frame at 640x400 on Metal, 14 ms at 1280x800.
+- **A path tracer on the WGSL backend.** `WgslScene.path_trace` renders what
+  `Scene.render_raytrace_sample` does (jitter, diffuse global illumination, metal and glass
+  scatter, Russian roulette, direct light with shadows, skylight) on the IR scene, with seeded
+  per-pixel random streams. No bias against the committed goldens on plain-solid scenes; scenes
+  with thin occluders differ because the Taichi shadow march is coarser (see `Docs/SDF_IR.md`,
+  "Path tracing"). 256 samples at 256x256 take 0.1-1.2 s on Metal. Renderer parity, stage 3 of
+  `Docs/plans/taichi_removal.md`; Taichi is still the renderer.
+- **Grid edits (offset, shell, smoothen, fillet, booleans, filters) run without Taichi kernels.**
+  `grid_ops` edits the baked grid as a NumPy array: re-distancing is jump flooding on the GPU
+  (2.3 s for a smoothen against 7.6 s on Taichi CPU; SciPy fallback), the rest NumPy/SciPy.
+  Against the Taichi kernels: offset, shell, median identical; gaussian/mean within 2e-5;
+  booleans 5e-7; smoothen/fillet within 0.3 voxel. The 260 MB jump-flood fields are gone;
+  booleans and resampling are about 3x slower than the kernels (NumPy lookup), to be moved
+  to the GPU.
+- **Mesh import voxelises without Taichi.** `MeshObject`'s exact-distance band and pseudonormal
+  sign passes run as WGSL compute (NumPy fallback), and the exact distance transform that fills
+  the rest of the grid is a three-pass GPU transform (scipy beyond 512 voxels per side). Same
+  grids as the Taichi version (max difference 5e-5, no sign differences); a 82k-face mesh at 128³
+  takes 0.3 s warm, a 256³ grid 0.6 s (2.0 s with scipy's transform). The six triangle fields and
+  the scratch field are no longer allocated.
+- **WGSL evaluation of more than 4.19M points.** `wgsl_run` dispatched one workgroup per 64
+  points and a dispatch is limited to 65535 workgroups, so an export above ~160³ samples failed
+  with a wgpu validation error. Evaluation now goes in chunks of 2M points.
+- **Exports sample grid edits without a Taichi kernel.** `scene_sampling.sample_grid(rendered=True)`
+  reads the baked grid (shell, offset, smoothen, booleans) with a NumPy port of the renderer's
+  smoothstep-trilinear lookup, so mesh export and voxelisation of an edited scene no longer need
+  `_sample_rendered`/`fill_voxel_grid`. The edits themselves are still computed by Taichi kernels;
+  a scene that mixes edits with non-bakeable objects keeps the Taichi sampler.
+- **`SceneVoxelizer` voxelises through the IR.** Solid, owner ids and colours come from
+  `scene_sampling` with no Taichi fields or kernels (the same voxels as the Taichi path on
+  the test scene; in overlaps the owner is the object with the lowest value). Grid edits and
+  Native objects keep the Taichi kernels.
+- **Printability analysis runs on NumPy.** `PrintabilityAnalyser` samples the scene through
+  `scene_sampling` and classifies overhangs with a NumPy port of its Taichi kernel (same
+  voxels and report on the test scenes); the Taichi fill kernel is the fallback for grid edits
+  and Native objects.
+- **STL/mesh export samples the scene without Taichi when it can.** `scene_sampling.sample_grid`
+  evaluates the objects' IR trees on NumPy (small grids) or WGSL (large ones) and
+  `MarchingCubes.mesh_scene` uses it, falling back to the Taichi kernels for grid
+  edits and objects with a user `direct_sdf` part.
+- **`GeometryObject.evaluate(points, backend="numpy"|"wgsl")`.** Samples an
+  object's SDF through the IR without Taichi (float64 on NumPy, or on the GPU
+  through wgpu); an object with a user `direct_sdf` part raises
+  `NotImplementedError`. First step of the move off Taichi
+  (`Docs/plans/taichi_removal.md`).
+- **WGSL: no `pow()` of a negative base.** Schlick's Fresnel term and the
+  cylindrical/spherical gyroid took `pow` of a value that rounding can push
+  just below zero. Metal tolerated it; software Vulkan (lavapipe) returned NaN
+  and a glass pixel rendered black.
+- **Per-point step guard for twists about different axes (SDF IR).** A root
+  stack of twists, about any axes, over a child with no warp is guarded per
+  point: the point and the step's radius go through each twist in turn, so the
+  guard follows the local stretch instead of the worst case over the bounds.
+  Marching a ribbon twisted about x then y takes 53 steps per ray on average
+  instead of 123 (`Tests/bench_sdf_ir_guard.py`). The field is unchanged
+  except where the constant guard was far too short; twists under CSG and
+  shears over twists keep the constant guard.
+- **Fluid and section fixes found by the IR (issues #224, #225).**
+  `EvolvingSection`'s own twist is now `section_twist` (the `twist=` argument
+  is unchanged): the old `twist` attribute shadowed `GeometryObject.twist`,
+  so `apply_twist` failed without IR routing. `FluidSystem`: the cell grid has
+  an origin (`FluidSystem(origin=)`; default `(-20, 0, -20)` on a grid at least
+  40 cells wide in x and z, else 0), so particles at negative coordinates now
+  form a surface instead of being invisible; the far value is a lower bound on
+  the distance to a particle rather than a flat 2.0, so sphere tracing can no
+  longer step past a surface by more than the blend width; `SpatialHash.build`
+  now runs its prefix sum serially (it was racing: wrong cell offsets in most
+  builds on a multi-threaded CPU) and sorts each cell by particle index, so the
+  order-dependent smooth union is repeatable. Rendered fluid surfaces are
+  unchanged where they were correct; the far-field value near the blobs and the
+  negative half of the box differ.
+- **SDF IR phase 3: the renderer uses the IR (Docs/SDF_IR.md).** For
+  IR-built objects (closures are unchanged): (1) a fully-IR object reads its
+  values from `Scene.ir_params`, so moving/resizing a warped object renders
+  after a sync with no recompile (it used to stay where it was baked);
+  (2) its BVH leaf is bounded by the IR bounds of what was uploaded, so rays
+  can be culled against it; (3) twisted/sheared fields are scaled by 1/L
+  near the solid and replaced by the bounds distance away from it, which
+  fixes tunnelling (17% of hits on thin twisted ribbons, now ~0); (4) CSG
+  followed by a warp, chained CSG and composed operands render their whole
+  SDF instead of the obj_buffer slot's base ∘ operand (the twist after a
+  union was dropped; the other two raised at sync). Also fixed: undo's
+  `del obj.SDF` left IR ops behind for the next CSG op to stack onto.
+- **SDF IR phase 2: the operators build IR (Docs/SDF_IR.md).** `union`,
+  `subtraction`, `intersection`, `apply_twist`, `apply_shear`, `as_surface`
+  and `thicken` record IR ops instead of wrapping `.SDF` in closures;
+  `obj.to_ir()` returns the tree, and `.SDF` is lowered from it with values
+  baked in. Box, Sphere and Cartesian Gyroid bases become IR nodes; every
+  other class (and tile/bend/pattern/roughen closures) becomes a `Native` node
+  wrapping the same Taichi function as before. The resulting SDFs are bit-for-
+  bit identical to the closures' (`Tests/test_sdf_ir_routing.py`); renderer
+  dispatch and CSG bookkeeping are unchanged. `FLUIDFORM_IR=0` or
+  `fluidform.ir.set_routing(False)` restores the closures. New IR nodes:
+  `Shear`, `Shell`, `Native`.
+- **SDF IR prototype (phase 1, Docs/SDF_IR.md).** `fluidform/ir/`: shapes as
+  trees of immutable nodes (Sphere, Box, Gyroid, Transform, Twist,
+  Union/Subtract/Intersect) with a NumPy reference evaluator, a cached Taichi
+  lowering whose values live in a parameter field (changing them doesn't
+  recompile; `specialize=True` bakes them in), and conservative bounds and
+  Lipschitz constants derived from the tree. Agrees with the existing SDFs to
+  under 1e-6 (`Tests/test_sdf_ir.py`); not used by the renderer yet. Finding:
+  twisted SDFs overestimate distance (|∇| up to 1.3 in the tests).
 - **Release prep: licence, public API, module names, library behaviour
   (roadmap Phases 1–2).** Licensed under Apache-2.0. Everything public is
   importable from `fluidform` itself (`from fluidform import Scene, Box,

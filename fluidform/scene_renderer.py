@@ -15,7 +15,7 @@ from .field import PointCloudField
 from .fluid_system import FluidSystem
 from .undo_stack import UndoStack
 from .window_title import strip_fps_from_window_titles
-from . import __version__
+from . import __version__, grid_ops
 from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
@@ -114,9 +114,115 @@ def _is_grid_backed(obj) -> bool:
         return True
     if getattr(obj, 'direct_sdf', False):
         return True
+    if _ir_rerouted(obj):
+        return True
     if getattr(obj, 'csg_type', 0) != 0:
         return False
     return 'SDF' in vars(obj)
+
+
+def _ir_rerouted(obj) -> bool:
+    """A CSG-composed object whose IR-built `.SDF` the obj_buffer CSG slot
+    can't express (CSG then a warp, chained CSG, a composed operand — see
+    GeometryObject._ir_renders_whole). It renders through type_id 33 with
+    its whole `.SDF`; its csg_* attributes are not encoded on the GPU."""
+    whole = getattr(obj, '_ir_renders_whole', None)
+    return getattr(obj, 'csg_type', 0) != 0 and whole is not None and whole()
+
+
+# csg_mode offset marking a rerouted object's composition (10 + csg_type):
+# its `.SDF` already applies it, so _eval_obj_sdf must not blend again, but
+# relaxed tracing still needs to know the field came from a subtraction or
+# intersection (see render_visibility's csg_risky).
+_IR_CSG_MODE_OFFSET = 10
+
+
+def _ir_guard_values(tree):
+    """analysis.guard_values: the sphere-tracing guard for an IR tree whose
+    field overestimates distance (Docs/SDF_IR.md)."""
+    from .ir import analysis
+    return analysis.guard_values(tree)
+
+
+def _ir_finite_bounds(tree):
+    """analysis.finite_bounds(tree)."""
+    from .ir import analysis
+    return analysis.finite_bounds(tree)
+
+
+def _ir_twist_child_lipschitz(tree, region):
+    """Lipschitz bound of the child under a root twist stack, over what
+    `region` maps to: the region swept round the twist axis (see
+    analysis.point_guard_child_lipschitz). The per-point guard multiplies it
+    by the stack's own stretch at each point's radius."""
+    from .ir import analysis
+    return analysis.point_guard_child_lipschitz(tree, region)
+
+
+# A guard whose region never ends and whose scale is 1: the unguarded field.
+_IR_GUARD_OFF = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1e30, 1.0)
+
+
+class _IREntry:
+    """A grid object whose `.SDF` the IR built, as one Scene renders it.
+
+    `live` (the tree has no Native part): the scene evaluates the tree's
+    structure, captured here, with its values read from `Scene.ir_params`
+    at [offset, offset + size): PARAMs, then 9 guard slots (lo, hi, margin,
+    1/L, child L) when the structure has a twist or shear. `twist_point`
+    (the root is a stack of Twists over a child with no warp) makes the guard per point:
+    the twist's stretch at each point's radius times child L, capped at L. sync_objects_to_gpu
+    rewrites them from `obj.to_ir()`, so moving or re-parameterising the
+    object needs no recompile, and `bounds` is always the bounds of what was
+    last uploaded, which is what the BVH certifies.
+
+    Not live: a Native part bakes its own values at trace time, like the
+    closures. The scene calls `.SDF` as before, with a guard computed at
+    trace time from the same attributes, and certifies no bounds (the BVH
+    leaf stays unbounded), since later edits can't reach the kernel.
+    """
+
+    GUARD_SLOTS = 9
+
+    def __init__(self, obj, offset):
+        from .ir import nodes as irn
+        self.obj = obj
+        self.tree = obj.to_ir()
+        self.key = irn.structural_key(self.tree)
+        nodes = list(irn.walk(self.tree))
+        self.live = not any(isinstance(nd, irn.Native) for nd in nodes)
+        self.offset = offset
+        self.n_params = len(irn.param_values(self.tree)) if self.live else 0
+        self.guarded = self.live and any(isinstance(nd, (irn.Twist, irn.Shear)) for nd in nodes)
+        self.size = self.n_params + (self.GUARD_SLOTS if self.guarded else 0)
+        from .ir import analysis
+        self.twist_point = self.guarded and analysis.point_guard(self.tree) is not None
+        self.bounds = None
+        self._warned = False
+
+    def current_values(self):
+        """(slot values, bounds) from obj's current tree, or None when its
+        structure no longer matches the compiled one."""
+        from .ir import nodes as irn
+        tree = self.obj.to_ir()
+        if irn.structural_key(tree) != self.key:
+            if not self._warned:
+                self._warned = True
+                log.warning(
+                    f"[FluidForm] {self.obj.display_name}'s composition changed after "
+                    f"this scene collected it; it keeps rendering the old one "
+                    f"(re-create the scene to pick up the new structure).")
+            return None
+        values = list(irn.param_values(tree))
+        if self.guarded:
+            g = _ir_guard_values(tree)
+            lo, hi, margin, inv_l = g or _IR_GUARD_OFF
+            child_l = 1.0
+            if g is not None and self.twist_point:
+                region = (np.asarray(lo) - margin, np.asarray(hi) + margin)
+                child_l = _ir_twist_child_lipschitz(tree, region)
+            values += [*lo, *hi, margin, inv_l, child_l]
+        return values, _ir_finite_bounds(tree)
 
 
 # Offset added to a TPMS lattice's packed `lattice_type` param (params.z)
@@ -203,7 +309,8 @@ def _collect_grid_objects(objects):
             result.append(obj)
             seen.add(id(obj))
         aux = getattr(obj, 'csg_other', None)
-        if aux is not None and _is_grid_backed(aux) and id(aux) not in seen:
+        if (aux is not None and not _ir_rerouted(obj) and _is_grid_backed(aux)
+                and id(aux) not in seen):
             result.append(aux)
             seen.add(id(aux))
     # Issue #59 (finding 5): evaluate_primitive dispatches grid-backed
@@ -357,6 +464,8 @@ def _compute_scene_type_info(objects):
             tid = _TYPE_ID_MAP.get(o.__class__.__name__)
             if tid is not None:
                 used_ids.add(tid)
+        if _ir_rerouted(o):
+            continue  # whole .SDF via type_id 33: no aux slot, no GPU CSG
         aux = getattr(o, 'csg_other', None)
         if aux is not None:
             if _is_grid_backed(aux):
@@ -962,6 +1071,8 @@ class Scene:
         self.fluid_systems = [obj for obj in self.objects if isinstance(obj, FluidSystem)]
         self.grid_objects = _collect_grid_objects(self.objects)
         self._grid_objects_have_custom_material = _grid_objects_have_custom_material(self.grid_objects)
+        self.ir_params = None
+        self._build_ir_entries()
         self.particle_vertices = None
         self.particle_colors = None
         self._after_alloc(self._prepare_point_clouds)
@@ -1613,8 +1724,20 @@ class Scene:
             self.sdf_grid[i, j, k] = dist
 
     def bake_sdf_grid(self):
-        """(Re)bake the SDF grid from scratch. BVH must be up to date."""
-        self._bake_dense_pass()
+        """(Re)bake the SDF grid from scratch. BVH must be up to date.
+
+        The bake kernel is traced without the IR step guard: grid edits
+        (offset, shell, smoothen) read the grid as distances, and near the
+        surface a twisted field is close to one while the guard's single
+        1/L is not (offset(0.1) on a twist of 1.2 rad/unit grew ~0.2 with
+        it). Marching through the cached grid is therefore as before phase
+        3 for warped objects; analytic marching is guarded.
+        """
+        self._ir_guard_on = False
+        try:
+            self._bake_dense_pass()
+        finally:
+            self._ir_guard_on = True
 
     def _update_grid_bounds(self, pad=0.0):
         """Tighten grid_bounds to the BVH AABB before each bake, plus `pad`
@@ -1656,9 +1779,13 @@ class Scene:
         # Issue #174: clamping to the bare build volume left a part resting
         # on the plate no room below it, so an edit that grows the surface
         # (fillet, offset+, shell, smoothen+) hit the grid's bottom face and
-        # corrupted the underside.
-        lo_bv = self._grid_bv_min - ti.Vector([float(pad)] * 3)
-        hi_bv = self._grid_bv_max + ti.Vector([float(pad)] * 3)
+        # corrupted the underside. The 2-voxel margin keeps the grown surface
+        # off the face itself: with none, a fillet put it exactly on the
+        # bottom face, where float rounding (CPU vs Metal) decided whether
+        # re-distancing saw it.
+        room = max_extent * (2.0 / 256.0) + float(pad) if pad > 0.0 else 0.0
+        lo_bv = self._grid_bv_min - ti.Vector([room] * 3)
+        hi_bv = self._grid_bv_max + ti.Vector([room] * 3)
         b_min = ti.Vector([max(float(b_min[a]), float(lo_bv[a])) for a in range(3)])
         b_max = ti.Vector([min(float(b_max[a]), float(hi_bv[a])) for a in range(3)])
 
@@ -1952,32 +2079,23 @@ class Scene:
                   f"is fitted to the objects with room for the first growing edit only "
                   f"(offset/shell); apply the largest growth first, or before other edits.")
 
-    @ti.kernel
-    def _grid_edge_inside_count(self) -> ti.i32:
+    def _grid_edge_inside_count(self) -> int:
         """Inside (negative) voxels on the grid's six faces."""
-        n = 0
-        nx, ny, nz = self.grid_res[0], self.grid_res[1], self.grid_res[2]
-        for a, b in ti.ndrange(nx, nx):
-            # The grid is cubic (grid_res is n³), so one loop covers each
-            # face pair; edges and corners count more than once, consistently.
-            for f in ti.static(range(6)):
-                I = ti.Vector([0, a, b])
-                if ti.static(f == 1): I = ti.Vector([nx - 1, a, b])
-                if ti.static(f == 2): I = ti.Vector([a, 0, b])
-                if ti.static(f == 3): I = ti.Vector([a, ny - 1, b])
-                if ti.static(f == 4): I = ti.Vector([a, b, 0])
-                if ti.static(f == 5): I = ti.Vector([a, b, nz - 1])
-                if self.sdf_grid[I] < 0.0:
-                    n += 1
-        return n
+        return grid_ops.edge_inside_count(self.sdf_grid.to_numpy())
+
+    def _grid_edit(self, fn):
+        """Apply ``fn`` (NumPy array -> array) to the baked grid (grid_ops)."""
+        self.sdf_grid.from_numpy(np.ascontiguousarray(fn(self.sdf_grid.to_numpy()), dtype=np.float32))
+
+    def _grid_box(self):
+        """The baked grid's world-space box, as float64 arrays."""
+        return self.grid_bounds()
 
     # --- Offset / Shell / Smoothen / Fillet ---
 
-    @ti.kernel
-    def _grid_offset(self, amount: ti.f32):
+    def _grid_offset(self, amount):
         """Shift the isosurface by `amount` mm. Positive = grow, negative = shrink."""
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] -= amount
+        self._grid_edit(lambda g: grid_ops.offset(g, amount))
 
     def offset(self, mm: float):
         """Grow (positive) or shrink (negative) the baked surface by `mm`."""
@@ -1994,11 +2112,8 @@ class Scene:
         self._check_grid_clipping()
         return self
 
-    @ti.kernel
-    def _grid_shell(self, thickness: ti.f32):
-        half_t = thickness * 0.5
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = ti.abs(self.sdf_grid[I]) - half_t
+    def _grid_shell(self, thickness):
+        self._grid_edit(lambda g: grid_ops.shell(g, thickness))
 
     def smoothen(self, mm: float):
         """Double offset (PicoGK pattern), re-distancing after each step.
@@ -2033,111 +2148,13 @@ class Scene:
     # _grid_offset only shifts the field by a constant, so offsets in a row
     # cancel unless the field is made a true distance to its new zero level
     # set in between; then features smaller than the offset are gone from
-    # the field and don't come back. Seeds are the voxels next to a sign
-    # change, each with its estimated nearest surface point; jump flooding
-    # spreads the nearest seed to every voxel, and the distance to that
-    # seed's surface point, with the voxel's own sign, replaces its value.
-
-    _JFA_NONE = -1
+    # the field and don't come back (grid_ops.redistance: jump flooding on
+    # the GPU, with a SciPy fallback).
 
     def _grid_redistance(self):
         """Replace sdf_grid with the distance to its zero level set."""
-        if getattr(self, "_jfa_seed", None) is None:
-            # Allocated on first use only (~260 MB at 256³).
-            self._jfa_seed = ti.field(dtype=ti.i32, shape=self.grid_res)
-            self._jfa_point = ti.Vector.field(3, dtype=ti.f32, shape=self.grid_res)
-        self._jfa_init()
-        k = 1
-        while k * 2 < max(self.grid_res):
-            k *= 2
-        steps = []
-        while k >= 1:
-            steps.append(k)
-            k //= 2
-        for k in steps + [2, 1]:   # JFA+2: extra small steps fix most errors
-            self._jfa_pass(k)
-        self._jfa_resolve()
-
-    @ti.func
-    def _grid_voxel_pos(self, I):
-        res_f = ti.Vector([float(self.grid_res[0]),
-                           float(self.grid_res[1]),
-                           float(self.grid_res[2])])
-        return self.grid_bounds_min[None] + I.cast(ti.f32) / (res_f - 1.0) * self.grid_size[None]
-
-    @ti.func
-    def _grid_clamped(self, I):
-        hi = ti.Vector([self.grid_res[0] - 1, self.grid_res[1] - 1, self.grid_res[2] - 1])
-        return self.sdf_grid[ti.max(0, ti.min(I, hi))]
-
-    @ti.func
-    def _jfa_unflat(self, s):
-        return ti.Vector([s // (self.grid_res[1] * self.grid_res[2]),
-                          (s // self.grid_res[2]) % self.grid_res[1],
-                          s % self.grid_res[2]])
-
-    @ti.kernel
-    def _jfa_init(self):
-        res = ti.Vector([self.grid_res[0], self.grid_res[1], self.grid_res[2]])
-        h = self.grid_size[None] / (res.cast(ti.f32) - 1.0)    # voxel spacing
-        for I in ti.grouped(self.sdf_grid):
-            d = self.sdf_grid[I]
-            seed = 0
-            for a in ti.static(range(3)):
-                for s in ti.static((-1, 1)):
-                    J = I + s * ti.Vector.unit(3, a, ti.i32)
-                    if 0 <= J[a] < res[a]:
-                        if (self.sdf_grid[J] < 0.0) != (d < 0.0):
-                            seed = 1
-            self._jfa_seed[I] = self._JFA_NONE
-            if seed:
-                # Nearest surface point: step back along the gradient,
-                # no further than a voxel (the sign change is that close).
-                g = ti.Vector([0.0, 0.0, 0.0])
-                for a in ti.static(range(3)):
-                    e = ti.Vector.unit(3, a, ti.i32)
-                    g[a] = (self._grid_clamped(I + e) - self._grid_clamped(I - e)) / (2.0 * h[a])
-                g2 = g.dot(g)
-                step = ti.Vector([0.0, 0.0, 0.0])
-                if g2 > 1e-12:
-                    step = d * g / g2
-                lim = h.norm()
-                n = step.norm()
-                if n > lim:
-                    step *= lim / n
-                self._jfa_point[I] = self._grid_voxel_pos(I) - step
-                self._jfa_seed[I] = (I[0] * res[1] + I[1]) * res[2] + I[2]
-
-    @ti.kernel
-    def _jfa_pass(self, k: ti.i32):
-        res = ti.Vector([self.grid_res[0], self.grid_res[1], self.grid_res[2]])
-        for I in ti.grouped(self.sdf_grid):
-            p = self._grid_voxel_pos(I)
-            best = self._jfa_seed[I]
-            best_d = 3.0e38
-            if best != self._JFA_NONE:
-                best_d = (self._jfa_point[self._jfa_unflat(best)] - p).norm_sqr()
-            for dx, dy, dz in ti.static(ti.ndrange((-1, 2), (-1, 2), (-1, 2))):
-                if ti.static(dx != 0 or dy != 0 or dz != 0):
-                    J = I + k * ti.Vector([dx, dy, dz])
-                    if (J >= 0).all() and (J < res).all():
-                        # In place: seeds are 32-bit, so reads never tear,
-                        # and a neighbour already updated is only nearer.
-                        s = self._jfa_seed[J]
-                        if s != self._JFA_NONE and s != best:
-                            dd = (self._jfa_point[self._jfa_unflat(s)] - p).norm_sqr()
-                            if dd < best_d:
-                                best_d = dd
-                                best = s
-            self._jfa_seed[I] = best
-
-    @ti.kernel
-    def _jfa_resolve(self):
-        for I in ti.grouped(self.sdf_grid):
-            s = self._jfa_seed[I]
-            if s != self._JFA_NONE:     # no surface in the grid: leave as is
-                dist = (self._jfa_point[self._jfa_unflat(s)] - self._grid_voxel_pos(I)).norm()
-                self.sdf_grid[I] = ti.select(self.sdf_grid[I] < 0.0, -dist, dist)
+        lo, hi = self._grid_box()
+        self._grid_edit(lambda g: grid_ops.redistance(g, lo, hi))
 
     # --- Boolean operations (field-level) ---
 
@@ -2195,43 +2212,25 @@ class Scene:
             self.grid_size[None] = ti.Vector(list(new_hi - new_lo))
             self.bake_sdf_grid()
 
-    @ti.kernel
-    def _grid_resample(self, lo: ti.types.vector(3, ti.f32), hi: ti.types.vector(3, ti.f32)):
+    def _grid_resample(self, lo, hi):
         """Move the grid to the box [lo, hi], resampling what it holds."""
-        res_f = ti.Vector([float(self.grid_res[0]),
-                           float(self.grid_res[1]),
-                           float(self.grid_res[2])])
-        for I in ti.grouped(self.sdf_grid):
-            p = lo + I.cast(ti.f32) / (res_f - 1.0) * (hi - lo)
-            self.sdf_scratch[I] = self.sample_sdf_grid(p)
-        self.grid_bounds_min[None] = lo
-        self.grid_bounds_max[None] = hi
-        self.grid_size[None] = hi - lo
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = self.sdf_scratch[I]
+        lo = np.asarray([float(x) for x in lo], np.float64)
+        hi = np.asarray([float(x) for x in hi], np.float64)
+        old_lo, old_hi = self._grid_box()
+        self._grid_edit(lambda g: grid_ops.resample(g, old_lo, old_hi, lo, hi))
+        self.grid_bounds_min[None] = ti.Vector(list(lo))
+        self.grid_bounds_max[None] = ti.Vector(list(hi))
+        self.grid_size[None] = ti.Vector(list(hi - lo))
 
-    @ti.kernel
-    def _grid_bool(self, other: ti.template(), op: ti.template()):
+    def _grid_bool(self, other, op):
         """Combine `other`'s grid into self's, voxel by world position.
-        Outside other's grid, other.sample_sdf_grid is the distance to its
+        Outside other's grid, other's lookup is the distance to its
         box (positive), so self is left alone there for every op but
         intersect, which clears it."""
-        res_f = ti.Vector([float(self.grid_res[0]),
-                           float(self.grid_res[1]),
-                           float(self.grid_res[2])])
-        gmin = self.grid_bounds_min[None]
-        gsize = self.grid_size[None]
-        for I in ti.grouped(self.sdf_grid):
-            p = gmin + I.cast(ti.f32) / (res_f - 1.0) * gsize
-            d_other = other.sample_sdf_grid(p)
-            d = self.sdf_grid[I]
-            if ti.static(op == self._BOOL_UNION):
-                d = ti.min(d, d_other)
-            elif ti.static(op == self._BOOL_SUBTRACT):
-                d = ti.max(d, -d_other)
-            else:
-                d = ti.max(d, d_other)
-            self.sdf_grid[I] = d
+        o_lo, o_hi = other.grid_bounds()
+        lo, hi = self._grid_box()
+        o_grid = other.sdf_grid.to_numpy()
+        self._grid_edit(lambda g: grid_ops.boolean(g, lo, hi, o_grid, o_lo, o_hi, op))
 
     # --- Spatial filters (Gaussian, Mean, Median) ---
 
@@ -2239,89 +2238,20 @@ class Scene:
         """3D Gaussian blur (separable) on the SDF grid.
         `sigma` is in voxels (not mm). Kernel radius = ceil(3*sigma)."""
         self._require_grid("gaussian")
-        r = int(max(1, round(3.0 * sigma)))
-        # Build 1D kernel weights
-        import math
-        weights = [math.exp(-0.5 * (x / sigma) ** 2) for x in range(-r, r + 1)]
-        s = sum(weights)
-        weights = [w / s for w in weights]
-        kernel_field = ti.field(dtype=ti.f32, shape=len(weights))
-        for k, w in enumerate(weights):
-            kernel_field[k] = w
-
-        # Separable: blur along each axis in turn using the pre-allocated scratch
-        for axis in range(3):
-            self._gaussian_pass(self.sdf_scratch, kernel_field, r, axis)
-            self._copy_grid(self.sdf_scratch)
+        self._grid_edit(lambda g: grid_ops.gaussian(g, sigma))
         return self
-
-    @ti.kernel
-    def _gaussian_pass(self, dst: ti.template(), kernel: ti.template(),
-                       radius: ti.i32, axis: ti.i32):
-        for I in ti.grouped(self.sdf_grid):
-            acc = 0.0
-            for k in range(-radius, radius + 1):
-                idx = I
-                if axis == 0:   idx = ti.Vector([I[0] + k, I[1], I[2]])
-                elif axis == 1: idx = ti.Vector([I[0], I[1] + k, I[2]])
-                else:           idx = ti.Vector([I[0], I[1], I[2] + k])
-                val = self._safe_grid_fetch(idx)
-                acc += val * kernel[k + radius]
-            dst[I] = acc
-
-    @ti.kernel
-    def _copy_grid(self, src: ti.template()):
-        for I in ti.grouped(self.sdf_grid):
-            self.sdf_grid[I] = src[I]
 
     def mean(self, radius: int = 1):
         """3D box-average filter. `radius` is in voxels."""
         self._require_grid("mean")
-        self._mean_filter(self.sdf_scratch, radius)
-        self._copy_grid(self.sdf_scratch)
+        self._grid_edit(lambda g: grid_ops.mean(g, radius))
         return self
-
-    @ti.kernel
-    def _mean_filter(self, dst: ti.template(), r: ti.i32):
-        for I in ti.grouped(self.sdf_grid):
-            acc = 0.0
-            count = 0.0
-            for di in range(-r, r + 1):
-                for dj in range(-r, r + 1):
-                    for dk in range(-r, r + 1):
-                        idx = ti.Vector([I[0] + di, I[1] + dj, I[2] + dk])
-                        acc += self._safe_grid_fetch(idx)
-                        count += 1.0
-            dst[I] = acc / count
 
     def median(self, radius: int = 1):
-        """3D median filter. `radius` is in voxels. Small radii only (1-2)
-        due to O(n³) kernel per voxel."""
+        """3D median filter. `radius` is in voxels."""
         self._require_grid("median")
-        self._median_filter(self.sdf_scratch, radius)
-        self._copy_grid(self.sdf_scratch)
+        self._grid_edit(lambda g: grid_ops.median(g, radius))
         return self
-
-    @ti.kernel
-    def _median_filter(self, dst: ti.template(), r: ti.i32):
-        for I in ti.grouped(self.sdf_grid):
-            # For small kernels, insertion-sort into a fixed-size buffer.
-            # Max window: radius=2 → 5³=125 elements. Use 125 as compile-time max.
-            buf = ti.Vector([0.0] * 125)
-            n = 0
-            for di in range(-r, r + 1):
-                for dj in range(-r, r + 1):
-                    for dk in range(-r, r + 1):
-                        idx = ti.Vector([I[0] + di, I[1] + dj, I[2] + dk])
-                        val = self._safe_grid_fetch(idx)
-                        # Insertion sort
-                        pos = n
-                        while pos > 0 and buf[pos - 1] > val:
-                            buf[pos] = buf[pos - 1]
-                            pos -= 1
-                        buf[pos] = val
-                        n += 1
-            dst[I] = buf[n // 2]
 
     # ──────────────────────────────────────────────────────────────────────
     # RISC query API  (Phase 5)
@@ -2523,6 +2453,7 @@ class Scene:
         self.fluid_systems = [o for o in self.objects if isinstance(o, FluidSystem)]
         self.grid_objects = _collect_grid_objects(self.objects)
         self._grid_objects_have_custom_material = _grid_objects_have_custom_material(self.grid_objects)
+        self._build_ir_entries()
         self.sync_objects_to_gpu()
 
     def add_object(self, obj):
@@ -2562,6 +2493,7 @@ class Scene:
         self._scene_dirty = True
         n = min(len(self.objects), self.max_objects)
         self.num_objects[None] = n
+        self._sync_ir_params()
 
         # Phase 21 (#38): stage every per-object field into NumPy arrays here —
         # pure Python/CPU work, no device round-trips — and upload them all to
@@ -2626,14 +2558,21 @@ class Scene:
             # raising at composition time, since deep .SDF composition is
             # itself correct and used directly by callers that never sync
             # to a Scene. This is where that deferred check actually fires.
+            rerouted = self._ir_rerouted(obj)
+            if _ir_rerouted(obj) and not rerouted:
+                log.warning(
+                    f"[FluidForm] {obj.display_name} was composed after this scene "
+                    f"collected its objects; only its last CSG op renders. Re-create "
+                    f"the scene (or call replace_objects before its first render) to "
+                    f"render the whole composition.")
             sync_error = getattr(obj, '_csg_sync_error', None)
-            if sync_error:
+            if sync_error and not rerouted:  # rerouted: its .SDF has the whole tree
                 raise ValueError(sync_error)
 
-            a_csg_mode[i] = obj.csg_type
-            a_csg_k[i]    = obj.csg_k
+            a_csg_mode[i] = obj.csg_type + (_IR_CSG_MODE_OFFSET if rerouted else 0)
+            a_csg_k[i]    = 0.0 if rerouted else obj.csg_k
 
-            if obj.csg_other:
+            if obj.csg_other and not rerouted:
                 aux = obj.csg_other
                 aux_c = getattr(aux, 'center', ti.Vector([0.0, 0.0, 0.0]))
                 a_aux_center[i] = (float(aux_c[0]), float(aux_c[1]), float(aux_c[2]))
@@ -2649,7 +2588,7 @@ class Scene:
                     # via type_id=33 instead of any analytic branch below.
                     aux_grid_idx = self.grid_objects.index(aux)
                     a_aux_type_id[i] = 33
-                    a_aux_params[i] = (float(aux_grid_idx), 0.0, 0.0, 0.0)
+                    a_aux_params[i] = self._ir_type33_params(aux_grid_idx)
                 elif aux_name == 'Box':
                     a_aux_type_id[i] = 0
                     a_aux_params[i] = (float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), 0.0)
@@ -2742,11 +2681,11 @@ class Scene:
                     a_aux_params[i] = (float(aux.r), float(aux.d), 0.0, 0.0)
 
             name = obj.__class__.__name__
-            if _is_grid_backed(obj):
+            if _is_grid_backed(obj) and (rerouted or not _ir_rerouted(obj)):
                 # See the aux branch above for why this check comes first.
                 grid_idx = self.grid_objects.index(obj)
                 a_type_id[i] = 33
-                a_params[i] = (float(grid_idx), 0.0, 0.0, 0.0)
+                a_params[i] = self._ir_type33_params(grid_idx)
             elif name == 'Box':
                 a_type_id[i] = 0
                 a_params[i] = (float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), 0.0)
@@ -3727,6 +3666,113 @@ class Scene:
 
         self._build_cell_lists()
 
+    def _build_ir_entries(self):
+        """One _IREntry per IR-built grid object (None for the others), with
+        consecutive slot ranges in `self.ir_params`, (re)allocated when the
+        layout outgrows it. Kernels already traced keep the layout they saw,
+        the same contract as `grid_objects` itself (see replace_objects)."""
+        self._ir_entries, self._ir_entry_of, offset = [], {}, 0
+        self._ir_groups, group_of = [], {}
+        for obj in self.grid_objects:
+            entry = None
+            built = getattr(obj, '_ir_built', None)
+            if built is not None and built():
+                entry = _IREntry(obj, offset)
+                offset += entry.size
+                self._ir_entry_of[id(obj)] = entry
+                if entry.live:
+                    # Live entries of one structure (and guard kind) share
+                    # one compiled block; each reads its own slot range.
+                    gkey = (entry.key, entry.guarded, entry.twist_point)
+                    if gkey not in group_of:
+                        group_of[gkey] = len(self._ir_groups)
+                        self._ir_groups.append(entry)
+                    entry.group = group_of[gkey]
+            self._ir_entries.append(entry)
+        if self.ir_params is None or self.ir_params.shape[0] < max(offset, 1):
+            self.ir_params = ti.field(ti.f32, shape=max(offset, 1))
+
+    def _sync_ir_params(self):
+        """Upload every live IR entry's current values (one transfer)."""
+        buf = None
+        for entry in self._ir_entries:
+            if entry is None or not entry.live:
+                continue
+            current = entry.current_values()
+            if current is None:
+                continue
+            values, entry.bounds = current
+            if buf is None:
+                buf = self.ir_params.to_numpy()
+            buf[entry.offset:entry.offset + len(values)] = values
+        if buf is not None:
+            self.ir_params.from_numpy(buf)
+
+    def _ir_grid_entry(self, gi):
+        return self._ir_entries[gi] if gi < len(self._ir_entries) else None
+
+    def _ir_live(self, gi) -> bool:
+        entry = self._ir_grid_entry(gi)
+        return entry is not None and entry.live
+
+    def _ir_group_sdf(self, grp):
+        """Trace time: share group grp's structure as f(p, base), reading
+        self.ir_params from a run-time base (params.y)."""
+        from .ir import taichi_lower
+        return taichi_lower.lower_shared(self._ir_groups[grp].tree, self.ir_params)
+
+    def _ir_type33_params(self, grid_idx):
+        """obj_buffer params for a type_id 33 object: (grid index, slot base,
+        share group + 1, 0); base and group are 0 unless it is live."""
+        entry = self._ir_grid_entry(grid_idx)
+        if entry is None or not entry.live:
+            return (float(grid_idx), 0.0, 0.0, 0.0)
+        return (float(grid_idx), float(entry.offset), float(entry.group + 1), 0.0)
+
+    # Read while a kernel is traced: False only while bake_sdf_grid traces
+    # its kernel (see there).
+    _ir_guard_on = True
+
+    def _ir_group_guard(self, grp):
+        """Trace time: (guarded, per-point twist, guard slot past base, twist
+        axis, same-axis depth, per-twist axes or ()) for share group grp. A per-point twist is the root, so its
+        PARAMS come first: k at base, pivot at base + 1..3."""
+        e = self._ir_groups[grp]
+        on = self._ir_guard_on and e.guarded
+        from .ir import analysis
+        same_axis = e.twist_point and analysis.twist_chain(e.tree) is not None
+        depth = len(analysis.twist_chain(e.tree)) if same_axis else 1
+        # Twists about different axes: each one's axis, outermost first.
+        axes = tuple(t.axis for t in analysis.warp_chain(e.tree)) if e.twist_point and not same_axis else ()
+        return (on, on and e.twist_point, e.n_params, e.tree.axis if e.twist_point else 0, depth, axes)
+
+    def _ir_frozen_guard(self, gi):
+        """Trace time, for a non-live IR entry: (enabled, lo, hi, margin,
+        inv_l) from the same attributes its `.SDF` bakes now. A tuple even
+        when off, since kernels can't test `is None`."""
+        entry = self._ir_grid_entry(gi)
+        g = None
+        if self._ir_guard_on and entry is not None and not entry.live:
+            g = _ir_guard_values(entry.obj.to_ir())
+        return (False,) + _IR_GUARD_OFF if g is None else (True,) + g
+
+    def _ir_rerouted(self, obj):
+        """_ir_rerouted, for objects this scene collected as grid objects:
+        one composed into that state afterwards keeps its obj_buffer CSG
+        encoding until replace_objects() re-collects (see sync)."""
+        return _ir_rerouted(obj) and any(g is obj for g in self.grid_objects)
+
+    def _bounds_hint(self, obj):
+        """An explicit set_sdf_bounds certificate, else the bounds of what
+        this scene last uploaded for a live IR entry. IR bounds from the
+        object's current attributes alone could describe something the
+        compiled kernels don't render (an edit they can't see)."""
+        explicit = obj.sdf_bounds_hint(include_ir=False)
+        if explicit is not None:
+            return explicit
+        entry = self._ir_entry_of.get(id(obj))
+        return entry.bounds if entry is not None and entry.live else None
+
     def _object_point_bound_unsafe(self, obj):
         """A declared zero-set enclosure supplies no exterior field bound.
 
@@ -3735,10 +3781,11 @@ class Scene:
         disables point pruning for the whole leaf; no norm-bound contract is
         inferred from native placement or the shape of its grid box.
         """
-        if obj.sdf_bounds_hint() is not None:
+        if self._bounds_hint(obj) is not None:
             return True
         aux = getattr(obj, 'csg_other', None)
         return (getattr(obj, 'csg_type', 0) != 0 and aux is not None
+                and not self._ir_rerouted(obj)
                 and self._object_point_bound_unsafe(aux))
 
     def _object_leaf_aabb(self, obj):
@@ -3754,7 +3801,7 @@ class Scene:
         # base (Gyroid.intersection(Box)) is bounded by the other operand.
         aux = getattr(obj, 'csg_other', None)
         csg = getattr(obj, 'csg_type', 0)
-        if aux is not None and csg != 0:
+        if aux is not None and csg != 0 and not self._ir_rerouted(obj):
             amin, amax, a_unb = self._object_world_aabb(aux)
             if csg == 1:
                 pad = max(float(getattr(obj, 'csg_k', 0.0)), 0.0) * 0.25
@@ -3779,13 +3826,13 @@ class Scene:
         """
         # Explicit world bounds are tied to the current SDF and placement.
         # Ordinary grid boxes alone still do not certify arbitrary closures.
-        declared = obj.sdf_bounds_hint()
+        declared = self._bounds_hint(obj)
         if declared is not None:
             return np.asarray(declared[0], dtype=np.float64), np.asarray(declared[1], dtype=np.float64), False
 
         # Closure operators reassign the instance's SDF (see _is_grid_backed);
         # CSG does too but is tracked separately via csg_type.
-        wrapped = ('SDF' in vars(obj)) and getattr(obj, 'csg_type', 0) == 0
+        wrapped = ('SDF' in vars(obj)) and (getattr(obj, 'csg_type', 0) == 0 or self._ir_rerouted(obj))
 
         # Grid-backed primitives (Polyhedron/Spline/Sweep/LineSegments/
         # RevolutionSolid/MeshObject, any `direct_sdf=True` object, or a
@@ -3801,7 +3848,8 @@ class Scene:
         # RevolutionSolid, which apply center+orientation at SDF-eval
         # time — bounded conservatively there via a circumscribing
         # sphere so an arbitrary rotation can't escape the AABB).
-        if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or _is_grid_backed(obj):
+        grid = _is_grid_backed(obj) and (self._ir_rerouted(obj) or not _ir_rerouted(obj))
+        if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or grid:
             unbounded = wrapped
             gmin = getattr(obj, 'grid_min', None)
             gmax = getattr(obj, 'grid_max', None)
@@ -5509,10 +5557,89 @@ class Scene:
             # with no center at all) — so query with the original world-space
             # point p, not p_local. params.x holds the index into
             # self.grid_objects assigned at sync time.
+            # Live IR entries: one block per share group (structure and
+            # guard kind), not per object. Each object reads its values and
+            # guard from ir_params at its own base (params.y), so edits need
+            # no recompile and repeated structures compile once (_IREntry).
+            # Twisted/sheared fields overestimate distance: see
+            # _ir_guard_values.
+            for grp in ti.static(range(len(self._ir_groups))):
+                if int(params.z) == grp + 1:
+                    base = int(params.y)
+                    dist = ti.static(self._ir_group_sdf(grp))(p, base)
+                    gd = ti.static(self._ir_group_guard(grp))
+                    if ti.static(gd[0]):
+                        g = base + ti.static(gd[2])
+                        lo = ti.Vector([self.ir_params[g], self.ir_params[g + 1], self.ir_params[g + 2]])
+                        hi = ti.Vector([self.ir_params[g + 3], self.ir_params[g + 4], self.ir_params[g + 5]])
+                        outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
+                        if outside > self.ir_params[g + 6]:
+                            dist = outside
+                        elif ti.static(gd[1] and len(gd[5]) > 0):
+                            # Twists about different axes: carry the point and
+                            # the step's radius through the stack, outermost
+                            # first. Each twist stretches a ball of radius rho
+                            # about q by at most (w + sqrt(w^2 + 4)) / 2,
+                            # w = |k| (r + rho), r = q's distance from its axis.
+                            q = p
+                            rho = ti.abs(dist)
+                            l_p = self.ir_params[g + 8]
+                            for ti_d in ti.static(range(len(gd[5]))):
+                                ax = ti.static(gd[5][ti_d])
+                                u = ti.static(0 if ax != 0 else 1)
+                                v = ti.static(2 if ax != 2 else 1)
+                                kk = self.ir_params[base + 4 * ti_d]
+                                c = ti.Vector([self.ir_params[base + 4 * ti_d + 1], self.ir_params[base + 4 * ti_d + 2],
+                                               self.ir_params[base + 4 * ti_d + 3]])
+                                rr = q - c
+                                w = ti.abs(kk) * (ti.sqrt(rr[u] * rr[u] + rr[v] * rr[v]) + rho)
+                                l_i = 0.5 * (w + ti.sqrt(w * w + 4.0))
+                                l_p *= l_i
+                                rho *= l_i
+                                ang = kk * rr[ax]
+                                cs = ti.cos(ang)
+                                sn = ti.sin(ang)
+                                q_new = rr
+                                q_new[u] = cs * rr[u] - sn * rr[v]
+                                q_new[v] = sn * rr[u] + cs * rr[v]
+                                q = q_new + c
+                            dist /= ti.min(l_p, 1.0 / self.ir_params[g + 7])
+                        elif ti.static(gd[1]):
+                            # A step of at most |dist| stays within
+                            # radius r + |dist| of the twist axis,
+                            # where the twist stretches space by at
+                            # most (a + sqrt(a^2 + 4)) / 2, a = |k|(r + |dist|).
+                            q = p - ti.Vector([self.ir_params[base + 1], self.ir_params[base + 2], self.ir_params[base + 3]])
+                            r2 = 0.0
+                            for ax in ti.static(range(3)):
+                                if ti.static(ax != gd[3]):
+                                    r2 += q[ax] * q[ax]
+                            # A stack of same-axis twists is one twist of
+                            # rate sum(k_i); each twist's PARAMs are 4 slots.
+                            k_sum = 0.0
+                            for ti_d in ti.static(range(gd[4])):
+                                k_sum += self.ir_params[base + 4 * ti_d]
+                            a = ti.abs(k_sum) * (ti.sqrt(r2) + ti.abs(dist))
+                            l_p = 0.5 * (a + ti.sqrt(a * a + 4.0)) * self.ir_params[g + 8]
+                            dist /= ti.min(l_p, 1.0 / self.ir_params[g + 7])
+                        else:
+                            dist *= self.ir_params[g + 7]
             if ti.static(len(self.grid_objects) > 0):
                 for gi in ti.static(range(len(self.grid_objects))):
-                    if int(params.x) == gi:
-                        dist = self.grid_objects[gi].SDF(p)
+                    # Anything not live bakes its values in at trace time,
+                    # as before: one block per object.
+                    if ti.static(not self._ir_live(gi)):
+                        if int(params.x) == gi:
+                            dist = self.grid_objects[gi].SDF(p)
+                            guard = ti.static(self._ir_frozen_guard(gi))
+                            if ti.static(guard[0]):
+                                lo = ti.Vector(ti.static(guard[1]))
+                                hi = ti.Vector(ti.static(guard[2]))
+                                outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
+                                if outside > ti.static(guard[3]):
+                                    dist = outside
+                                else:
+                                    dist *= ti.static(guard[4])
 
         return dist
 
@@ -5538,7 +5665,7 @@ class Scene:
             # second evaluate_primitive() call which would otherwise inline the
             # whole 33-branch dispatch a second time — is dead-code eliminated.
             if ti.static(self.has_csg):
-                if obj.csg_mode != 0:
+                if obj.csg_mode != 0 and obj.csg_mode < _IR_CSG_MODE_OFFSET:
                     d2 = self.evaluate_primitive(obj.aux_type_id, p, obj.aux_center, obj.aux_orientation, obj.aux_params, d_total)
                     k = obj.csg_k
                     if obj.csg_mode == 1: # Union
@@ -6754,7 +6881,7 @@ class Scene:
                             # safe (union / non-CSG) steps.
                             csg_risky = 0
                             if step_obj_id != -1:
-                                cm = self.obj_buffer[step_obj_id].csg_mode
+                                cm = self.obj_buffer[step_obj_id].csg_mode % _IR_CSG_MODE_OFFSET
                                 if cm == 2 or cm == 3:  # Subtraction, Intersection
                                     csg_risky = 1
 
