@@ -213,29 +213,13 @@ def _csg_smooth_union() -> Tuple[list, Vec3]:
 
 
 def _csg_subtract_intersect() -> Tuple[list, Vec3]:
-    import taichi as ti
     from fluidform.primitives import Sphere, Box, Cylinder
     bx  = Box(center=[0, 0, 0], bounds=[3, 3, 3], **_mat())
-    sph = Sphere(radius=2.0, center=[0, 0, 0], **_mat())
+    sph = Sphere(radius=1.4, center=[0, 0.8, -2.2], **_mat())
     cyl = Cylinder(radius=2.2, height=8.0, center=[0, 0, 0], **_mat())
-    # box - sphere is a single GPU-native CSG op, fine to record on `bx`.
-    # A second chained .intersection(cyl) would raise at sync time (only one
-    # CSG op fits per object on the GPU — see GeometryObject._record_csg_sync_hazard).
-    # Instead, compose the second op at the closure level (like tile()/twist()
-    # do) and reset csg_type so the object dispatches through the direct-.SDF
-    # (type_id=33) path instead of the GPU-native two-slot CSG blend.
-    bx.subtraction(sph)
-    base_sdf = bx.SDF
-    cyl_sdf = cyl.SDF
-    k = 0.1
-
-    @ti.func
-    def new_sdf(p: ti.math.vec3) -> ti.f32:
-        return bx.smooth_intersection(base_sdf(p), cyl_sdf(p), k)
-
-    bx.SDF = new_sdf
-    bx.csg_type = 0
-    bx.csg_other = None
+    # (box - sphere), smooth-intersected with the cylinder: two chained ops, one
+    # IR tree (the sphere leaves a dimple in the cylinder's face toward the camera).
+    bx.subtraction(sph).intersection(cyl, k=0.1)
     return [bx], _BG
 
 
@@ -403,7 +387,10 @@ def _offset_with_mesh(sc):
 # Mesh and fluid scenes get looser tolerances: voxelisation + particle
 # rendering has slightly more numerical noise than analytic SDFs.
 #
-# mesh_bunny is also order_sensitive=True (root-caused, not just widened):
+# The WGSL goldens (0.2.0) are seeded per render, so nothing below is
+# order-sensitive any more; the history is kept for the Taichi renderer.
+#
+# mesh_bunny was order_sensitive=True under Taichi (root-caused, not just widened):
 # ti.init(random_seed=0) fixes the RNG *seed*, not the runtime *stream
 # position* -- every ti.random() draw in every earlier scene's RT sampling
 # (jitter, Russian roulette, Fresnel) this session advances one shared
@@ -513,8 +500,7 @@ SCENES: List[SceneSpec] = [
     SceneSpec("mesh_bunny", _mesh_bunny,
               cam_pos=(-184.7, 36.9, 59.2),
               cam_target=(30.3, 1.9, 59.2),
-              tol_mae=_TOL_MESH_MAE,  tol_max=_TOL_MESH_MAX,
-              order_sensitive=True),
+              tol_mae=_TOL_MESH_MAE,  tol_max=_TOL_MESH_MAX),
     SceneSpec("fluid_cube", _fluid_cube,
               cam_pos=(0.0, 0.0, -20.0),
               tol_mae=_TOL_FLUID_MAE, tol_max=_TOL_FLUID_MAX),

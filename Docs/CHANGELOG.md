@@ -6,6 +6,27 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+---
+
+## 0.2.0 (12 November 2026)
+
+`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.2.0"`.
+
+The window renders with WGSL on wgpu: a progressive path tracer that compiles in about a second, with
+the controls panel, picking, the build volume and slices, HDRI, fluids and point clouds. Fluids
+simulate on NumPy. `Scene.render_image()` / `save_image()` make headless images. Taichi stays a
+dependency for this release (headless kernels, the Taichi window behind `backend="taichi"`, voxel
+bakes); `Docs/plans/taichi_removal.md` lists what is left. New dependencies: `wgpu`, `rendercanvas`,
+`glfw`. This section also holds everything since 0.1.1 (the `v0.1.2` tag added the EOS AlSi10Mg
+material conditions without a version bump).
+
+- **Every golden image is a WGSL render.** `SceneSpec.renderer` defaults to "wgsl" (128 samples, seed 0);
+  the 34 goldens Taichi rendered were regenerated. 25 of the 33 old ones already matched within tolerance;
+  the infills and `warp_twist_shear` were darker under WGSL (Taichi's coarse shadow march misses thin walls)
+  and the old goldens carried 8-sample noise. `csg_subtract_intersect` now renders what its name says, box
+  minus sphere intersected with a cylinder, as chained CSG on one object (its old Taichi closure had dropped
+  the subtraction). Seeded per scene, no golden depends on the order scenes run in, so `mesh_bunny` is no
+  longer order-sensitive. `test_wgsl_path` P4 checks the goldens against a render with another seed.
 - **Fluids simulate on NumPy and render in the WGSL window.** `FluidSystem`'s state is NumPy arrays
   (`positions`, `velocities`, `particle_colors`, `count`); `update` steps gravity, the floor, the box and the
   obstacle there, with the obstacle's distance from its IR (`GeometryObject.evaluate`, on the GPU past 20k
