@@ -236,6 +236,16 @@ class WgslScene:
     def n_groups(self) -> int:
         return len(self.layout.groups)
 
+    def reach(self, cam, floor=1000.0) -> float:
+        """How far a ray from ``cam`` must march to pass every object with finite bounds
+        (the farthest corner of each box, plus 1), and at least ``floor``: the path
+        tracer's ``t_max`` when none is given. Taichi clips its march to the scene's box
+        the same way, so a scene thousands of units across still draws."""
+        cam = np.asarray(cam, np.float64)
+        far = [np.linalg.norm(np.maximum(np.abs(cam - b[0]), np.abs(cam - b[1])))
+               for b in self.layout.bounds if b is not None]
+        return max(floor, max(far, default=0.0) + 1.0)
+
     def _storage(self, arr):
         return self.device.create_buffer_with_data(
             data=np.ascontiguousarray(arr), usage=self._wgpu.BufferUsage.STORAGE)
@@ -513,7 +523,7 @@ class WgslScene:
         return img[:, :3].reshape(res[0], res[1], 3).copy()
 
     def path_trace(self, cam, target, materials, lights, env=None, res=(160, 100), samples=8,
-                   max_bounces=3, t_max=1000.0, seed=0, first_sample=0):
+                   max_bounces=3, t_max=None, seed=0, first_sample=0):
         """A path-traced image, as ``Scene.render_raytrace_sample`` accumulated
         over ``samples`` samples and tone mapped: an (w, h, 3) float image in
         [0, 1], indexed [i, j]. Each pixel averages ``samples`` jittered paths
@@ -556,7 +566,7 @@ class PathSession:
     (that waits for the GPU).
     """
 
-    def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=1000.0,
+    def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=None,
                  seed=0, threshold=1e-3, budget_ms=None):
         from . import progressive
         self.scene = scene
@@ -700,7 +710,8 @@ class PathSession:
         if moved or self._cam is None:
             self._tiles_ok = False
         self._cam = (cam.copy(), target.copy())
-        cfg = self.scene._camera_cfg(cam, target, self.res, self.t_max, 1e-3, 0)
+        t_max = self.scene.reach(cam) if self.t_max is None else self.t_max
+        cfg = self.scene._camera_cfg(cam, target, self.res, t_max, 1e-3, 0)
         cfg[25], cfg[26], cfg[35] = self.tiles[0], self.tiles[1], self.tiles[0] * self.tiles[1]
         cfg[27] = self._mat_rows
         cfg[28] = self.max_bounces

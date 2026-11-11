@@ -62,14 +62,14 @@ def unsupported(scene) -> str | None:
     ``objects`` and ``has_field``, so it works part way through ``Scene.__init__``)."""
     if scene.has_field:
         return "a field"
-    from .ir import nodes as n
+    from .ir import bake
     for o in scene.objects:
         try:
             tree = o.to_ir()
         except Exception as e:                       # noqa: BLE001
             return f"{type(o).__name__} has no IR form ({e})"
-        if any(isinstance(nd, n.Native) for nd in n.walk(tree)):
-            return f"{type(o).__name__} has a Taichi-only (direct_sdf) part"
+        if bake.unbounded(o, tree):
+            return f"{type(o).__name__} has a Taichi-only (direct_sdf) part with no bounds to bake it over"
     return None
 
 
@@ -515,7 +515,8 @@ class Viewer:
         sc = self.scene
         if self.sync is None:
             self.precompile()
-        _, ids, _ = self.sync.ws.trace(sc.camera.pos, sc.camera.target, res=tuple(sc.res), t_max=1000.0)
+        _, ids, _ = self.sync.ws.trace(sc.camera.pos, sc.camera.target, res=tuple(sc.res),
+                                       t_max=self.sync.ws.reach(sc.camera.pos))
         return int(ids[px, py])
 
     def snapshot(self):

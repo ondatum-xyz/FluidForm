@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`direct_sdf` classes draw in the WGSL window.** A Taichi-only part is baked into a distance grid
+  (`fluidform/ir/bake.py`): sampled once by its Taichi SDF over its bounds (or the object's
+  `grid_min`/`grid_max`, `bounds_min`/`bounds_max`), the box tightened to the surface first, 8M samples a
+  part. Operators and CSG with library shapes around it stay exact. The 13 advanced examples that opened
+  the Taichi window now open the WGSL one; only a scene with a `Field`, or a `direct_sdf` part with no box
+  at all, still falls back. `Tests/test_wgsl_bake.py`.
+- **The WGSL path tracer marches as far as the scene reaches.** `t_max` was a fixed 1000 units, so a scene
+  seen from farther away (the 2 m pipe-engineering row) drew only its floor. `PathSession` and
+  `path_trace` now default to `WgslScene.reach(cam)`, the farthest corner of any bounded object (at least
+  1000), as Taichi clips its march to the scene's box; Ctrl+click picking uses it too.
+
 ---
 
 ## 0.2.0 (12 November 2026)
