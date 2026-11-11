@@ -4,7 +4,7 @@ Two fluids, A (water-like, 1.2 mPa·s) and B (a thicker reagent, 4.0 mPa·s), ar
 
 Both inlets are held at one pressure, as in a pressurised cartridge, so the volume each fluid delivers is set only by its tree's hydraulic resistance, and resistance scales with viscosity. The tubes' radii are therefore not Murray's: B's tree is much wider than A's, and an optimiser found the diameters that deliver exactly 1 : 3.
 
-![The mixer, path-traced in FluidForm](images/organic_hero.png)
+![The mixer inside its clear printed body, path-traced in FluidForm; the channel is coloured by the end-to-end CFD's mixture fraction (orange A, blue B, violet fully mixed)](images/organic_hero.png)
 
 The geometry is `Examples/Advanced/example_organic_mixer.py`, built from FluidForm's smooth-blended planar tree and its path tracer (`organic/render_organic.py`).
 
@@ -46,7 +46,9 @@ A depth-averaged mixing model with closed-form tube resistances. The mixing is s
 
 `organic/organic_cfd.py` simulates the channel in OpenFOAM (v2312, in Docker): `potentialFoam` for the depth-averaged flow (in a 0.1 mm deep channel that is a potential flow in the plane), then `scalarTransportFoam` for the fraction of fluid A with the mixed stream's diffusivity, run to steady state. The inlet is the real slot pattern, integrated exactly over each cell. Two meshes (77k and 307k cells) agree on the mixing index at the exit to 0.02 %.
 
-![Fraction of A through the channel, and the mixing index along it](images/organic_cfd.png)
+![Fraction of A along the channel (unrolled), cross-sections at four stations, and the mixing index for each layout](images/organic_cfd.png)
+
+Top: the stripes along the channel, unrolled so each column spans the channel wall to wall (the real channel narrows ten-fold at 1.9 mm); the colour runs from pure B (blue) through fully mixed (violet, A = 0.25) to pure A (orange). Middle: the fraction of A across the channel at four stations. Bottom: the flux-weighted mixing index for the built layout and the two alternatives, against the design model.
 
 | Inlet layout | Mixed at 8 mm |
 |---|---|
@@ -85,6 +87,19 @@ The flow goes as roughly the fourth power of the radii (measured exponent 3.8, a
 
 **Not covered.** This is the trees alone at a common pressure drop to the slots; it is not coupled to the mixing channel, whose OpenFOAM run above still assumes the ideal slot fluxes. The end leaves carry 7 % less than the ideal half flow, which is a small stripe-width effect not fed back into that run. The model's own numbers (design JSON, `organic_validate.py`) still describe the straight-tube design, and have not been re-run.
 
+## End-to-end 3D CFD
+
+`organic/device_cfd.py` simulates the whole device in one mesh: both trees, the slots, the channel and the outlet, from the example's own SDF (`tree_surfaces.py ALL`, marching cubes at 10 µm), snappyHexMesh at 7.5 µm (1.86M cells, skewness 1.1). simpleFoam gives the flow with the two inlets set to the calibrated flows (A 7.5, B 22.5 µL/min; in Stokes flow with the inflows set, the field does not depend on the viscosity's value, so the mixed stream's is used throughout), converging in 125 iterations. scalarTransportFoam then carries the mixture fraction to steady state; 1200 and 2400 iterations agree to 1e-6.
+
+![The device coloured by the end-to-end CFD's mixture fraction](images/organic_cfd_3d.png)
+
+| Mixing index | 1 mm | 2 mm | 4 mm | 8 mm (exit) |
+|---|---|---|---|---|
+| 2D CFD (307k cells, resolved stripes) | 25 % | 53 % | 88 % | 99.1 % |
+| 3D end-to-end (1.86M cells) | 48 % | 94 % | 97 % | 98.3 % |
+
+Read the 3D numbers with their limits. At 7.5 µm the mesh cannot resolve the stripes once the taper has thinned them (about 8 µm wide at its end), so numerical diffusion mixes them early: the 3D run is far ahead of the resolved 2D run through the taper, and that part of the curve is the mesh, not the device. The exit value is lower than 2D's, which numerical diffusion cannot explain (it only mixes more): most likely a wall-scale imbalance the 3D run carries in from the real leaves (B's end leaves deliver 7 % less than half a slot's flow, and the slots meet the channel through the real junction), so 98.3 % is the conservative figure for the device as built. The scalar is not perfectly conserved (outlet mean 0.248 against 0.25) and overshoots locally (-0.04 to 1.15) at the snapped junction cells. A mesh fine enough to resolve the stripes in 3D (about 2 µm) would need tens of millions of cells in the channel alone.
+
 ## Reproduce
 
 ```bash
@@ -94,7 +109,8 @@ python wall_tree.py           # size the nine-leaf reagent tree; adds it to orga
 python organic_validate.py    # the nodal check and the print-error study
 python organic_cfd.py         # OpenFOAM mixing runs (needs Docker); then --plot for the figure
 python tree_surfaces.py A 800 && python tree_surfaces.py B 800 && python tree_cfd.py   # 3D flow through the trees (Docker)
+python tree_surfaces.py ALL 1600 && python device_cfd.py                              # end-to-end 3D (Docker, about an hour)
 cd ../../..
 python Examples/Advanced/example_organic_mixer.py                 # interactive
-python CaseStudies/micromixer/organic/render_organic.py out.png hero
+python CaseStudies/micromixer/organic/render_organic.py out.png hero   # also: branches, cfd (needs device_cfd.py)
 ```
