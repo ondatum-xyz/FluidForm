@@ -217,6 +217,36 @@ def test_stop(wgsl_run):
               f"MAE {np.abs(s.image() - ref).mean():.4f}")
 
 
+def test_resize(wgsl_run):
+    print("R9 resize")
+    objs, mats, ws = _scene(wgsl_run)
+    L = [Light(pos=(0.5, 0.8, -0.5), intensity=3.0, type=1)]
+    cam, tgt = np.array([0, 1.0, -6.0]), np.zeros(3)
+    s = ws.session((64, 40), mats, L, None, budget_ms=14)
+    for _ in range(12):
+        s.frame(cam, tgt)
+    old_display = s.display
+    s.resize((100, 70))
+    check("the render takes the new size", s.res == (100, 70) and s.image().shape == (100, 70, 3))
+    check("... with a new display buffer (a presenter must re-bind it)", s.display is not old_display)
+    check("... and no samples", int(s.sample_counts.max()) == 0)
+    s.frame(cam, tgt)
+    n = s.sample_counts
+    check("the next frame restarts the passes at the new size", n.shape == (100, 70) and int(n.max()) == 1)
+    for _ in range(40):
+        s.frame(cam, tgt)
+    ref = ws.path_trace(cam, tgt, mats, L, None, (100, 70), samples=256, seed=9)
+    err = float(np.abs(s.image() - ref).mean())
+    check("it converges to the image a fresh render of that size gives", err < 0.012, f"MAE {err:.4f}")
+    s.resize((100, 70))
+    check("resizing to the same size changes nothing", int(s.sample_counts.max()) > 1)
+    s.resize((33, 17))                  # not a multiple of the 8x8 tile
+    for _ in range(14):
+        s.frame(cam, tgt)
+    check("a size that is not a multiple of the tile works", s.image().shape == (33, 17, 3)
+          and float(s.image().max()) > 0.1)
+
+
 def test_governed(wgsl_run):
     print("R7 governed session")
     objs, mats, ws = _scene(wgsl_run)
@@ -258,6 +288,7 @@ if __name__ == "__main__":
         test_adaptive(wgsl_run)
         test_governed(wgsl_run)
         test_stop(wgsl_run)
+        test_resize(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
