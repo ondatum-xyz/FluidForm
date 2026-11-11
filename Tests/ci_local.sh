@@ -86,10 +86,15 @@ job_package() {
 }
 
 # Hosted runners have no GPU, so the suites run on Taichi's CPU backend there;
-# TI_ARCH overrides whatever arch a suite passes to ti.init.
+# TI_ARCH overrides whatever arch a suite passes to ti.init. It takes the CPU
+# backend's own name (Taichi aborts on "cpu").
+case "$(uname -m)" in
+    arm64|aarch64) CPU_ARCH=arm64 ;;
+    *) CPU_ARCH=x64 ;;
+esac
 job_tests() {
     venv tests || return 1
-    (cd "$SRC" && TI_ARCH=cpu "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" ${SUITES[@]+"${SUITES[@]}"})
+    (cd "$SRC" && TI_ARCH="$CPU_ARCH" "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" ${SUITES[@]+"${SUITES[@]}"})
 }
 
 job_min_versions() {
@@ -100,7 +105,7 @@ job_min_versions() {
     rm -rf "$CI_DIR/venv-min"
     venv min -c "$pins" || return 1
     "$VPY" -m pip list
-    (cd "$SRC" && TI_ARCH=cpu "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" ${SUITES[@]+"${SUITES[@]}"})
+    (cd "$SRC" && TI_ARCH="$CPU_ARCH" "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" ${SUITES[@]+"${SUITES[@]}"})
 }
 
 # gpu-metal.yml: the real GPU backend, with the wgpu extra for the WGSL suites.

@@ -89,7 +89,7 @@ Tests/ci_local.sh -- sdf_ir      # only suites matching sdf_ir
 
 Each job gets its own venv under `~/.cache/fluidform-ci/local` (override with
 `FF_CI_DIR`), with a Taichi kernel cache of its own and one log per job in
-`logs/`. The test jobs set `TI_ARCH=cpu`, which overrides the arch every
+`logs/`. The test jobs set `TI_ARCH` to the CPU backend (`arm64` or `x64`), which overrides the arch every
 `ti.init` asks for, so they run on the CPU backend as the hosted runners do.
 Not covered: the Windows/macOS wheel smoke jobs, and Python 3.13 (it defaults
 to the 3.10 framework build; `--python` picks another interpreter).
