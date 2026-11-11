@@ -1,0 +1,307 @@
+"""OpenFOAM simulation of the mixing in the organic micromixer's channel (2D, depth-averaged), on two meshes.
+
+The channel is 0.1 mm deep and mm wide, so the depth-averaged flow is Hele-Shaw (lubrication) flow, which is a
+potential flow in the plane: `potentialFoam` gives the velocity field exactly. `scalarTransportFoam` then carries the
+fraction of fluid A (1 in A's slots, 0 in B's) with the diffusivity of the mixed stream, to steady state. The inlet is
+the real slot pattern: A's slot opens each pitch at one wall, B's fills the rest.
+
+    python organic_cfd.py            # both meshes (a few minutes), writes cfd/ and organic_cfd.json
+    python organic_cfd.py --plot     # the figure, from the saved fields
+
+Not simulated: the depth profile (Taylor dispersion is negligible at this aspect ratio and Peclet number), the
+junction where the slots open into the channel, and a viscosity that varies with the mixture (one mixed-stream
+value is used).
+"""
+import json
+import math
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from organic_model import D0, H, Spec, mix_viscosity
+
+HERE = Path(__file__).resolve().parent
+CASES = HERE / "cfd"
+IMAGE = "opencfd/openfoam-default:2312"
+BASHRC = "/usr/lib/openfoam/openfoam2312/etc/bashrc"
+MESHES = {"coarse": dict(ny=160, nxt=120, nxs=360), "fine": dict(ny=320, nxt=240, nxs=720)}
+
+
+def params():
+    g = json.loads((HERE / "organic_design.json").read_text())
+    spec = Spec()
+    f = g["f"]
+    W, Wn, Lt, Ls = (g[k] * 1e-3 for k in ("W_mix_mm", "W_narrow_mm", "L_taper_mm", "L_straight_mm"))
+    lam = g["lam_mm"] * 1e-3
+    q = g["Q_ul_min"] * 1e-9 / 60.0
+    D = D0 * 1e-3 / mix_viscosity(spec.mu_a, spec.mu_b, f)
+    return dict(f=f, W=W, Wn=Wn, Lt=Lt, Ls=Ls, lam=lam, q=q, D=D, h=H)
+
+
+def a_intervals(p, layout):
+    """A's slots across the channel edge, as (start, end) in metres from the -y wall.
+    built: the layout in the example, 8 A + 8 B, A's slot at the -y wall, B's at the +y wall.
+    sym:   the same period with the pattern shifted so both walls sit mid-way through a B slot (mirror-symmetric).
+    a7b8:  7 A + 8 B on one pitch, a B slot at each wall."""
+    lam, f, W = p["lam"], p["f"], p["W"]
+    if layout == "built":
+        return [(k * lam, k * lam + f * lam) for k in range(8)]
+    if layout == "sym":
+        s = (1.0 - f) * lam / 2.0
+        return [(s + k * lam, s + k * lam + f * lam) for k in range(8)]
+    if layout == "a7b8":
+        wa, wb = f * W / 7.0, (1.0 - f) * W / 8.0
+        return [(wb + k * (wa + wb), wb + k * (wa + wb) + wa) for k in range(7)]
+    raise ValueError(layout)
+
+
+def inlet_profile(p, ny, layout="built"):
+    """Fraction of A in each inlet cell (j = 0 at the -y wall), integrated exactly over the cell, so the inlet's A
+    fraction is exactly f on any mesh."""
+    edges = np.linspace(0.0, p["W"], ny + 1)
+    out = np.zeros(ny)
+    for a0, a1 in a_intervals(p, layout):
+        out += np.clip(np.minimum(edges[1:], a1) - np.maximum(edges[:-1], a0), 0.0, None)
+    return out / (edges[1:] - edges[:-1])
+
+
+def write_case(name, ny, nxt, nxs, layout="built"):
+    p = params()
+    d = CASES / name
+    for sub in ("0", "constant", "system"):
+        (d / sub).mkdir(parents=True, exist_ok=True)
+    W, Wn, Lt, L = p["W"], p["Wn"], p["Lt"], p["Lt"] + p["Ls"]
+    h = p["h"] / 2.0
+    uin = p["q"] / (W * p["h"])
+    hdr = lambda cls, obj: ("FoamFile\n{ version 2.0; format ascii; class %s; object %s; }\n" % (cls, obj))
+    v = [(0, -W / 2), (Lt, -Wn / 2), (Lt, Wn / 2), (0, W / 2), (L, -Wn / 2), (L, Wn / 2)]
+    verts = [(x, y, -h) for x, y in v] + [(x, y, h) for x, y in v]
+    vs = "\n".join("    (%.9g %.9g %.9g)" % t for t in verts)
+    # vertices 0..5 at -z, 6..11 at +z ; 0 1 2 3 = taper start/end, 4 5 = outlet
+    (d / "system" / "blockMeshDict").write_text(hdr("dictionary", "blockMeshDict") + f"""convertToMeters 1;
+vertices
+(
+{vs}
+);
+blocks
+(
+    hex (0 1 2 3 6 7 8 9) ({nxt} {ny} 1) simpleGrading (1 1 1)
+    hex (1 4 5 2 7 10 11 8) ({nxs} {ny} 1) simpleGrading (1 1 1)
+);
+edges ();
+boundary
+(
+    inlet {{ type patch; faces ((0 6 9 3)); }}
+    outlet {{ type patch; faces ((4 5 11 10)); }}
+    walls {{ type wall; faces ((0 1 7 6) (1 4 10 7) (3 9 8 2) (2 8 11 5)); }}
+    frontAndBack {{ type empty; faces ((0 3 2 1) (6 7 8 9) (1 2 5 4) (7 10 11 8)); }}
+);
+""")
+    (d / "0" / "U").write_text(hdr("volVectorField", "U") + f"""dimensions [0 1 -1 0 0 0 0];
+internalField uniform ({uin:.9g} 0 0);
+boundaryField
+{{
+    inlet {{ type fixedValue; value uniform ({uin:.9g} 0 0); }}
+    outlet {{ type zeroGradient; }}
+    walls {{ type noSlip; }}
+    frontAndBack {{ type empty; }}
+}}
+""")
+    (d / "0" / "p").write_text(hdr("volScalarField", "p") + """dimensions [0 2 -2 0 0 0 0];
+internalField uniform 0;
+boundaryField
+{
+    inlet { type zeroGradient; }
+    outlet { type fixedValue; value uniform 0; }
+    walls { type zeroGradient; }
+    frontAndBack { type empty; }
+}
+""")
+    prof = inlet_profile(p, ny, layout)
+    vals = "\n".join("%g" % x for x in prof)
+    (d / "0" / "T").write_text(hdr("volScalarField", "T") + f"""dimensions [0 0 0 0 0 0 0];
+internalField uniform {p['f']:.6g};
+boundaryField
+{{
+    inlet {{ type fixedValue; value nonuniform List<scalar> {ny}
+(
+{vals}
+); }}
+    outlet {{ type zeroGradient; }}
+    walls {{ type zeroGradient; }}
+    frontAndBack {{ type empty; }}
+}}
+""")
+    (d / "constant" / "transportProperties").write_text(hdr("dictionary", "transportProperties") +
+                                                       f"DT DT [0 2 -1 0 0 0 0] {p['D']:.6g};\n")
+    (d / "system" / "controlDict").write_text(hdr("dictionary", "controlDict") + """application scalarTransportFoam;
+startFrom startTime; startTime 0; stopAt endTime; endTime 10; deltaT 0.01;
+writeControl runTime; writeInterval 10; writeFormat ascii; writePrecision 8; timeFormat general; timePrecision 6;
+runTimeModifiable no;
+""")
+    (d / "system" / "fvSchemes").write_text(hdr("dictionary", "fvSchemes") + """ddtSchemes { default Euler; }
+gradSchemes { default Gauss linear; }
+divSchemes { default none; div(phi,T) Gauss limitedLinear 1; div(phi,U) Gauss linear; }
+laplacianSchemes { default Gauss linear corrected; }
+interpolationSchemes { default linear; }
+snGradSchemes { default corrected; }
+""")
+    (d / "system" / "fvSolution").write_text(hdr("dictionary", "fvSolution") + """solvers
+{
+    Phi { solver PCG; preconditioner DIC; tolerance 1e-12; relTol 0; }
+    p { solver PCG; preconditioner DIC; tolerance 1e-12; relTol 0; }
+    T { solver PBiCGStab; preconditioner DILU; tolerance 1e-10; relTol 0; }
+}
+potentialFlow { nNonOrthogonalCorrectors 3; }
+SIMPLE { nNonOrthogonalCorrectors 0; }
+PISO { nCorrectors 2; nNonOrthogonalCorrectors 0; }
+""")
+    return d
+
+
+def run_case(d):
+    (d / "run.sh").write_text(f"#!/bin/bash\nsource {BASHRC}\ncd /case\nblockMesh > log.blockMesh 2>&1 || exit 1\n"
+                              "checkMesh > log.checkMesh 2>&1\npotentialFoam -writePhi > log.potentialFoam 2>&1 || exit 1\n"
+                              "scalarTransportFoam > log.scalarTransport 2>&1\n")
+    subprocess.run(["docker", "run", "--rm", "--entrypoint", "bash", "-v", f"{d}:/case", IMAGE, "/case/run.sh"], check=True)
+
+
+def read_list(path, kind):
+    txt = Path(path).read_text()
+    m = re.search(r"internalField\s+nonuniform\s+List<\w+>\s*\n?(\d+)\s*\n?\(", txt)
+    n = int(m.group(1))
+    body = txt[m.end():]
+    body = body[:body.index("\n)\n")]
+    if kind == "s":
+        return np.array(body.split(), float)[:n]
+    return np.array(re.findall(r"\(([^)]*)\)", body)[:n] and [list(map(float, s.split())) for s in re.findall(r"\(([^)]*)\)", body)])[:n]
+
+
+def last_time(d):
+    ts = [float(x.name) for x in d.iterdir() if re.fullmatch(r"[0-9.]+", x.name) and x.name != "0"]
+    return str(int(max(ts))) if max(ts) == int(max(ts)) else str(max(ts))
+
+
+def collect(name, ny, nxt, nxs, layout="built"):
+    p = params()
+    d = CASES / name
+    t = last_time(d)
+    T = read_list(d / t / "T", "s")
+    U = read_list(d / t / "U", "v")
+    n1 = nxt * ny
+    T1, T2 = T[:n1].reshape(ny, nxt), T[n1:].reshape(ny, nxs)
+    U1, U2 = U[:n1, 0].reshape(ny, nxt), U[n1:, 0].reshape(ny, nxs)
+    c = np.concatenate([T1, T2], axis=1)           # [y index, x index]
+    u = np.concatenate([U1, U2], axis=1)
+    x = np.concatenate([(np.arange(nxt) + 0.5) / nxt * p["Lt"], p["Lt"] + (np.arange(nxs) + 0.5) / nxs * p["Ls"]])
+    prof = inlet_profile(p, ny, layout)
+    fbar = p["f"]
+    s0 = math.sqrt(np.mean((prof - prof.mean()) ** 2))
+    w = np.abs(u) + 1e-12
+    mean = (c * w).sum(0) / w.sum(0)
+    var = ((c - mean) ** 2 * w).sum(0) / w.sum(0)
+    mix = 1.0 - np.sqrt(var) / s0
+    return dict(x=x, c=c, mix=mix, mean=mean, s0=s0, time=t)
+
+
+def analytic(x):
+    """The design model's mixing index along the channel (the stripe Fourier series with the taper's equivalent time)."""
+    from organic_model import Design, intensity
+    g = json.loads((HERE / "organic_design.json").read_text())
+    d = Design(Spec(), g["K"], g["lam_mm"] * 1e-3, g["a_diam_mm"] and np.asarray(g["a_diam_mm"]) * 1e-3,
+               np.asarray(g["b_diam_mm"]) * 1e-3, g["W_narrow_mm"] * 1e-3, g["L_taper_mm"] * 1e-3, g["L_straight_mm"] * 1e-3)
+    qa, qb, q = d.flows()
+    f = qa / q
+    D = D0 * 1e-3 / mix_viscosity(d.spec.mu_a, d.spec.mu_b, f)
+    out = []
+    for xi in x:
+        t = d.W_mix ** 2 * H * d.mix_integral(xi) / q
+        out.append(1.0 - intensity(f, d.lam, D, t))
+    return np.array(out)
+
+
+RUNS = [("built_coarse", "built", "coarse"), ("built_fine", "built", "fine"), ("sym_fine", "sym", "fine"),
+        ("a7b8_fine", "a7b8", "fine")]
+
+
+def main():
+    out = {}
+    res = {}
+    for name, layout, mesh in RUNS:
+        m = MESHES[mesh]
+        d = write_case(name, layout=layout, **m)
+        print("running", name, flush=True)
+        run_case(d)
+        r = collect(name, layout=layout, **m)
+        res[name] = r
+        np.savez_compressed(d / "fields.npz", x=r["x"], c=r["c"], mix=r["mix"])
+        out[name] = dict(layout=layout, mesh=mesh, cells=m["ny"] * (m["nxt"] + m["nxs"]), mix_exit=float(r["mix"][-1]),
+                         mix_at_mm={str(k): float(np.interp(k * 1e-3, r["x"], r["mix"])) for k in (1, 2, 4, 6, 8)})
+    xe = res["built_fine"]["x"]
+    out["design_model_exit"] = float(analytic([xe[-1]])[0])
+    out["built_fine_vs_coarse_exit_diff"] = float(abs(res["built_fine"]["mix"][-1] - res["built_coarse"]["mix"][-1]))
+    json.dump(out, open(HERE / "organic_cfd.json", "w"), indent=1)
+    print(json.dumps(out, indent=1))
+
+
+def figure(path):
+    """Concentration of A through the channel as built, and the mixing index along it for each layout, against the
+    design model."""
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from scipy.ndimage import map_coordinates
+    p = params()
+    f = {n: np.load(CASES / n / "fields.npz") for n, _, _ in RUNS}
+    r = f["built_fine"]
+    x, c = r["x"], r["c"]
+    ny = c.shape[0]
+    L, Lt, W, Wn = p["Lt"] + p["Ls"], p["Lt"], p["W"], p["Wn"]
+    npx = 1800
+    nyp = int(npx * W / L)
+    X = (np.arange(npx) + 0.5) / npx * L
+    Y = (np.arange(nyp) + 0.5) / nyp * W - W / 2
+    Wx = np.where(X < Lt, W + (Wn - W) * X / Lt, Wn)
+    eta = Y[:, None] / Wx[None, :]
+    inside = np.abs(eta) <= 0.5
+    ci = np.interp(X, x, np.arange(len(x)))
+    rows = np.clip((eta + 0.5) * ny - 0.5, 0, ny - 1)
+    img = map_coordinates(c, [rows, np.broadcast_to(ci, rows.shape)], order=1, mode="nearest")
+    A, B, ground = np.array([0.96, 0.62, 0.12]), np.array([0.10, 0.38, 0.95]), np.array([8, 9, 11]) / 255.0
+    rgb = img[..., None] * A + (1 - img[..., None]) * B
+    rgb = np.where(inside[..., None], np.clip(rgb, 0, 1), ground)
+    plt.rcParams.update({"font.family": "DejaVu Sans", "text.color": "#ecedef", "axes.labelcolor": "#8a8f98",
+                         "xtick.color": "#8a8f98", "ytick.color": "#8a8f98"})
+    fig = plt.figure(figsize=(12, 6.6), facecolor=ground)
+    ax = fig.add_axes([0.05, 0.50, 0.93, 0.44], facecolor=ground)
+    ax.imshow(rgb[::-1], extent=[0, L * 1e3, -W * 5e2, W * 5e2], aspect="equal", interpolation="bilinear")
+    ax.set_xlim(0, L * 1e3); ax.set_yticks([])
+    for sp in ax.spines.values(): sp.set_visible(False)
+    ax.set_xlabel("distance along the channel, mm", labelpad=2)
+    ax.text(0.15, -1.30, "A", color=tuple(A), fontsize=11, weight="bold")
+    ax.text(0.15, 1.12, "B", color=tuple(B), fontsize=11, weight="bold")
+    ax.set_title("Fraction of fluid A through the channel (OpenFOAM, steady, fine mesh)", loc="left", color="#ecedef",
+                 fontsize=11, pad=8)
+    ax2 = fig.add_axes([0.07, 0.09, 0.90, 0.30], facecolor=ground)
+    xm = x * 1e3
+    ax2.plot(xm, f["sym_fine"]["mix"], color="#7fd18b", lw=1.6, label="walls mid-way through a B slot (symmetric)")
+    ax2.plot(xm, f["built_fine"]["mix"], color="#d9875a", lw=2.2, label="as built (A slot at one wall, B at the other)")
+    ax2.plot(xm, f["a7b8_fine"]["mix"], color="#8a8f98", lw=1.2, ls=":", label="7 A + 8 B, a B slot at each wall")
+    ax2.plot(xm, analytic(x), color="#ecedef", lw=1.2, ls="--", label="design model (periodic stripes)")
+    ax2.axhline(0.99, color="#2a2d33", lw=1)
+    ax2.set_xlim(0, L * 1e3); ax2.set_ylim(0, 1.02)
+    ax2.set_ylabel("mixing index"); ax2.set_xlabel("distance along the channel, mm")
+    for sp in ("top", "right"): ax2.spines[sp].set_visible(False)
+    for sp in ("left", "bottom"): ax2.spines[sp].set_color("#2a2d33")
+    leg = ax2.legend(loc="lower right", frameon=False, fontsize=8.5, labelcolor="#ecedef")
+    fig.savefig(path, dpi=160, facecolor=ground)
+
+
+if __name__ == "__main__":
+    if "--plot" in sys.argv:
+        figure(HERE.parent / "images" / "organic_cfd.png")
+    else:
+        main()

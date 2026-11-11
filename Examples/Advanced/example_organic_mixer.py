@@ -94,7 +94,9 @@ class MixerPart(GeometryObject):
         self.xj = 0.0                                   # the leaves reach the channel here
         self.x_root = -(tree.fork_length + tree.leaf_length + LD + TR) if tree is not None else 0.0
         self.stem_len = g["stem_mm"][0]
-        self.shift = {_A: -lam / 4.0, _B: +lam / 4.0}.get(part, 0.0)
+        # slots tile the channel edge from wall to wall: A's slot opens each pitch at the -z wall, B's closes it at +z
+        fa = g["f"]
+        self.shift = {_A: -(1.0 - fa) * lam / 2.0, _B: fa * lam / 2.0}.get(part, 0.0)
         self.y_plane = {_A: -LAYER, _B: +LAYER}.get(part, 0.0)
         self.side = {_A: -1.0, _B: 1.0}.get(part, 0.0)
         # each fluid's slot takes its share of the pitch: A the fraction f, B the rest (centres stay half a pitch apart)
