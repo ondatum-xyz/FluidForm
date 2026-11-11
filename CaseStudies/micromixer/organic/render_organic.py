@@ -40,6 +40,7 @@ def main(out, quick=False, view="hero", res=None, spp=None):
     eyes = {"hero": ((cx - 7.4, 6.5, 7.0), (cx - 2.4, 0.0, 0.0)),
             "top": ((cx, 14.0, 0.01), (cx, 0.0, 0.0)),
             "junction": ((-1.2, 2.2, 2.4), (0.2, 0.0, 0.0)),
+            "branches": ((0.1, 5.4, 0.01), (0.1, 0.0, 0.0)),
             "mixing": ((cx_m, 11.6, 0.01), (cx_m, 0.0, 0.0))}
     eye, tgt = eyes[view]
     img = render_view(objs, eye, tgt, res, spp)

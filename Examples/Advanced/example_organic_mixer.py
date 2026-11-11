@@ -39,11 +39,11 @@ from fluidform.geometry_object import GeometryObject, Material       # noqa: E40
 from fluidform.scene_renderer import Camera, Scene                   # noqa: E402
 
 DESIGN = ROOT / "CaseStudies" / "micromixer" / "organic" / "organic_design.json"
-LAYER = 0.5       # distance of each tree's plane from the mixing plane, mm (stretched)
+LAYER = 0.4       # distance of each tree's plane from the mixing plane, mm (stretched)
 OUT_R = 0.30      # outlet / inlet port tube radius, mm
-LD = 1.0          # run over which each leaf eases down (or up) into the mixing plane, mm
+LD = 0.7          # run over which each leaf eases down (or up) into the mixing plane, mm
 NSEG = 14         # segments in that curve
-TR = 0.4          # run over which each leaf tube turns into a rectangular slot matching the channel, mm
+TR = 0.7          # run over which each leaf tube turns into a rectangular slot matching the channel, mm
 LO = 1.2          # run over which the narrow channel end opens out into the outlet port, mm
 ZS = 0.9          # A and B enter side by side, each this far off the axis, mm
 WALL = 0.01       # wall left between neighbouring A and B slots at the channel face, mm
