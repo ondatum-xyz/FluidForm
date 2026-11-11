@@ -19,6 +19,7 @@ import logging
 
 import taichi as ti
 import numpy as np
+from . import scene_sampling
 from ._runtime import ensure_init
 
 log = logging.getLogger("fluidform")
@@ -118,6 +119,24 @@ class SceneVoxelizer:
         self.gmax = mx
         self.cell = cell
 
+        import time
+        t0 = time.time()
+
+        sampled = scene_sampling.sample_grid(
+            scene, mn + 0.5 * cell, cell, (N, N, N), with_ids=True, rendered=from_grid)
+        if sampled is not None:
+            # Through the IR: no Taichi fields or kernels. Each solid voxel's
+            # owner is the object with the lowest value there, its colour that
+            # object's material colour.
+            d, ids = sampled
+            solid = d < 0.0
+            ids = np.where(solid, ids, -1).astype(np.int32)
+            palette = np.array([[float(c) for c in o.material.color] for o in scene.objects], np.float32)
+            colors = np.zeros((N, N, N, 3), np.float32)
+            colors[solid] = palette[ids[solid]]
+            log.info(f"[Voxelizer] Voxelised scene at {N}³ through the IR in {time.time() - t0:.2f}s")
+            return self._finish(solid, ids, colors, N)
+
         gmin_v = ti.Vector(mn.tolist())
         cell_v = ti.Vector(cell.tolist())
 
@@ -129,8 +148,6 @@ class SceneVoxelizer:
         self._colors_b = ti.field(ti.f32, shape=(N, N, N))
 
         log.info(f"[Voxelizer] Voxelising scene at {N}³ ({N**3:,} voxels) …")
-        import time
-        t0 = time.time()
 
         scene.fill_voxel_grid(self._solid, self._obj_id, gmin_v, cell_v, N, N, N, from_grid)
         scene.fill_voxel_colors(
@@ -144,12 +161,14 @@ class SceneVoxelizer:
         log.info(f"[Voxelizer] Done in {elapsed:.2f}s")
 
         # Copy to numpy
-        self.solid   = self._solid.to_numpy().astype(bool)
-        self.obj_ids = self._obj_id.to_numpy()
         r = self._colors_r.to_numpy()
         g = self._colors_g.to_numpy()
         b = self._colors_b.to_numpy()
-        self.colors = np.stack([r, g, b], axis=-1)  # (N,N,N,3)
+        return self._finish(self._solid.to_numpy().astype(bool), self._obj_id.to_numpy(),
+                            np.stack([r, g, b], axis=-1), N)  # colours (N,N,N,3)
+
+    def _finish(self, solid, obj_ids, colors, N):
+        self.solid, self.obj_ids, self.colors = solid, obj_ids, colors
 
         n_solid = int(self.solid.sum())
         pct = 100.0 * n_solid / self.solid.size

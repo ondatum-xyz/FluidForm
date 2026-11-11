@@ -38,6 +38,9 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 |--------------------------|------|----------------|------|
 | `sdf_primitives` | `test_sdf_primitives.py` | SDF sign + distance for all 28+ primitive types | No (CPU Taichi) |
 | `scene_sdf` | `test_scene_sdf.py` | BVH vs. linear scan agreement; CSG composition | CPU |
+| `sdf_ir` | `test_sdf_ir.py` | SDF IR prototype: NumPy and Taichi backends vs existing SDFs, compile cache, bounds, Lipschitz | CPU |
+| `sdf_ir_routing` | `test_sdf_ir_routing.py` | SDF IR phase 2: operators build IR; IR-routed `.SDF` bit-identical to the closures | CPU |
+| `sdf_ir_render` | `test_sdf_ir_render.py` | SDF IR phase 3: IR-certified BVH bounds, twist/shear step guard vs a brute-force march, rerouted CSG compositions, live edits without recompiles | CPU |
 | `visibility_pass` | `test_visibility_pass.py` | G-buffer: vis_id, vis_depth after ray march | CPU |
 | `shading_pass` | `test_shading_pass.py` | Shading q0 pixel correctness; NaN/Inf guards | CPU |
 | `shading_compile_perf` | `test_shading_compile_perf.py` | Cold/warm JIT compile budget | GPU |
@@ -65,12 +68,31 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 | Workflow | Runs on | When | What |
 |---|---|---|---|
 | `ci.yml` | GitHub-hosted | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on Linux/Windows/macOS Ã— py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10â€“3.13 and at minimum dependency versions, CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
-| `nightly.yml` | GitHub-hosted | 03:00 UTC daily, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
-| `gpu-metal.yml` | self-hosted Mac | 02:00 UTC daily, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
+| `nightly.yml` | GitHub-hosted | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
+| `gpu-metal.yml` | self-hosted Mac | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
 
 Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
 A suite that only fails without a GPU gets `needs_gpu`; one that asks for
 `ti.gpu`/`ti.metal` gets `gpu` so the Metal job runs it on the real backend.
+
+### Running CI locally
+
+`Tests/ci_local.sh` runs the same jobs on your machine, for when GitHub
+Actions can't (or before pushing):
+
+```bash
+Tests/ci_local.sh                # package build/checks, then the suites with CI's skip tags
+Tests/ci_local.sh --min --gpu    # also the minimum-versions run and gpu-metal.yml (Metal suites + goldens)
+Tests/ci_local.sh --head         # test the last commit in a throwaway worktree
+Tests/ci_local.sh -- sdf_ir      # only suites matching sdf_ir
+```
+
+Each job gets its own venv under `~/.cache/fluidform-ci/local` (override with
+`FF_CI_DIR`), with a Taichi kernel cache of its own and one log per job in
+`logs/`. The test jobs set `TI_ARCH` to the CPU backend (`arm64` or `x64`), which overrides the arch every
+`ti.init` asks for, so they run on the CPU backend as the hosted runners do.
+Not covered: the Windows/macOS wheel smoke jobs, and Python 3.13 (it defaults
+to the 3.10 framework build; `--python` picks another interpreter).
 
 ### Self-hosted Metal runner
 

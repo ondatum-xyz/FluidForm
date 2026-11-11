@@ -124,7 +124,6 @@ class PrintabilityReport:
 # PrintabilityAnalyser
 # ─────────────────────────────────────────────────────────────────────────────
 
-@ti.data_oriented
 class PrintabilityAnalyser:
     """
     SDF-grid-based printability analyser for FluidForm scenes.
@@ -160,11 +159,12 @@ class PrintabilityAnalyser:
                 "`build_volume` argument or attached to the scene."
             )
 
-        # Taichi fields (fixed resolution; crop/pad if user asks for != _RES)
-        self._sdf   = ti.field(ti.f32, shape=(self._RES,) * 3)
-        self._state = ti.field(ti.i32, shape=(self._RES,) * 3)  # 0=bulk 1=ok 2=overhang
-        self._angle = ti.field(ti.f32, shape=(self._RES,) * 3)  # overhang angle beyond θ
-        self._eps_sq = ti.field(ti.f32, shape=())
+        # Grids (fixed resolution; crop/pad if user asks for != _RES). NumPy: the
+        # Taichi fields these were are only allocated for a scene the IR can't sample.
+        self._sdf   = np.zeros((self._RES,) * 3, np.float32)
+        self._state = np.zeros((self._RES,) * 3, np.int32)    # 0=bulk 1=ok 2=overhang
+        self._angle = np.zeros((self._RES,) * 3, np.float32)  # overhang angle beyond θ
+        self._ti_sdf = None
 
         # Grid geometry (Python-side numpy)
         c  = [float(self._bv.center_val[i]) for i in range(3)]
@@ -173,11 +173,9 @@ class PrintabilityAnalyser:
         self._gmax = np.array([c[i] + b[i] for i in range(3)], dtype=np.float32)
         self._cell = (self._gmax - self._gmin) / self._RES
 
-        self._gmin_v  = ti.math.vec3(*self._gmin.tolist())
-        self._cell_v  = ti.math.vec3(*self._cell.tolist())
 
         cell_diag = float(np.linalg.norm(self._cell))
-        self._eps_sq[None] = (cell_diag * 1.5) ** 2
+        self._eps_sq = np.float32((cell_diag * 1.5) ** 2)
 
         self._build_dir_np = np.array(
             [float(self._bv.build_direction[i]) for i in range(3)],
@@ -186,50 +184,49 @@ class PrintabilityAnalyser:
         self._threshold = float(self._bv.self_supporting_angle)
         self._analysed  = False
 
-    # ── Taichi kernels ────────────────────────────────────────────────────────
+    # ── Classification ────────────────────────────────────────────────────────
 
-    @ti.kernel
-    def _classify(self,
-                  res:       ti.i32,
-                  build_dir: ti.types.vector(3, ti.f32),
-                  threshold: ti.f32):
+    def _classify(self, build_dir, threshold):
         """
         Classify each surface voxel as self-supporting (state=1) or
         overhang (state=2) based on the outward surface normal.
         """
-        for i, j, k in self._sdf:
-            self._state[i, j, k] = 0
-            self._angle[i, j, k] = 0.0
+        f32 = np.float32
+        sdf = self._sdf
+        # Central-difference gradient (indices clamped at the grid's faces)
+        pad = np.pad(sdf, 1, mode="edge")
+        g = np.stack([pad[2:, 1:-1, 1:-1] - pad[:-2, 1:-1, 1:-1],
+                      pad[1:-1, 2:, 1:-1] - pad[1:-1, :-2, 1:-1],
+                      pad[1:-1, 1:-1, 2:] - pad[1:-1, 1:-1, :-2]], -1)
+        n_len = np.linalg.norm(g, axis=-1)
+        near = (sdf * sdf < self._eps_sq) & (n_len > 1e-6)
+        dot = (g / np.where(n_len > 1e-6, n_len, f32(1.0))[..., None]) @ np.asarray(build_dir, f32)
+        sin_t = f32(math.sin(threshold))
+        over = near & (dot < -sin_t)
+        state = np.zeros(sdf.shape, np.int32)
+        state[near] = 1
+        state[over] = 2
+        # Overhang: excess angle in radians, how far the normal sits inside the
+        # unsupported cone around -build_dir (0 at the limit, pi/2 - threshold
+        # for a flat ceiling).
+        excess = (f32(math.pi * 0.5 - threshold)
+                  - np.arccos(np.clip(-dot, f32(-1.0), f32(1.0))).astype(f32))
+        self._state = state
+        self._angle = np.where(over, excess, f32(0.0)).astype(f32)
 
-            d = self._sdf[i, j, k]
-            if d * d < self._eps_sq[None]:
-                # Central-difference gradient → approximate surface normal
-                im = ti.max(i - 1, 0);     ip = ti.min(i + 1, res - 1)
-                jm = ti.max(j - 1, 0);     jp = ti.min(j + 1, res - 1)
-                km = ti.max(k - 1, 0);     kp = ti.min(k + 1, res - 1)
-
-                gx = self._sdf[ip, j,  k ] - self._sdf[im, j,  k ]
-                gy = self._sdf[i,  jp, k ] - self._sdf[i,  jm, k ]
-                gz = self._sdf[i,  j,  kp] - self._sdf[i,  j,  km]
-
-                n     = ti.Vector([gx, gy, gz])
-                n_len = n.norm()
-
-                if n_len > 1e-6:
-                    n /= n_len
-                    dot = n.dot(build_dir)
-                    sin_t = ti.sin(threshold)
-
-                    if dot < -sin_t:
-                        # Overhang — store excess angle in radians: how far the
-                        # normal sits inside the unsupported cone around -build_dir
-                        # (0 at the limit, pi/2 - threshold for a flat ceiling).
-                        clamped = ti.min(1.0, ti.max(-1.0, -dot))
-                        excess  = (ti.static(math.pi) * 0.5 - threshold) - ti.acos(clamped)
-                        self._state[i, j, k] = 2
-                        self._angle[i, j, k] = excess
-                    else:
-                        self._state[i, j, k] = 1  # self-supporting
+    def _sample_sdf(self, scene, bd):
+        """The scene's SDF at the grid's cell centres, into ``self._sdf``."""
+        from . import scene_sampling
+        n = (self._RES,) * 3
+        d = scene_sampling.sample_grid(scene, self._gmin + 0.5 * self._cell, self._cell, n)
+        if d is None:  # grid edits or a Native object: the scene's Taichi kernel
+            if self._ti_sdf is None:
+                self._ti_sdf = ti.field(ti.f32, shape=n)
+            scene.fill_printability_grid(
+                self._ti_sdf, ti.math.vec3(*self._gmin.tolist()),
+                ti.math.vec3(*self._cell.tolist()), *n)
+            d = self._ti_sdf.to_numpy()
+        self._sdf = np.asarray(d, np.float32)
 
     # ── Python API ────────────────────────────────────────────────────────────
 
@@ -284,18 +281,14 @@ class PrintabilityAnalyser:
 
         scene = self._scene
         with scene.printed_only() if printed_only else contextlib.nullcontext():
-            # Fill the SDF grid via Scene kernel (no Python-level SDF access needed)
-            scene.fill_printability_grid(
-                self._sdf, self._gmin_v, self._cell_v,
-                self._RES, self._RES, self._RES,
-            )
+            self._sample_sdf(scene, bd)
 
         # Classify surface normals
-        self._classify(self._RES, ti.math.vec3(*bd.tolist()), float(self._threshold))
+        self._classify(bd, float(self._threshold))
 
-        state_np = self._state.to_numpy()
-        angle_np = self._angle.to_numpy()
-        sdf_np = self._sdf.to_numpy()
+        state_np = self._state
+        angle_np = self._angle
+        sdf_np = self._sdf
 
         surface = state_np >= 1
         n_surface = int(np.sum(surface))
@@ -456,7 +449,7 @@ class PrintabilityAnalyser:
         if not self._analysed:
             self.analyse()
 
-        state_np = self._state.to_numpy()
+        state_np = self._state
         if not np.any(state_np == 2):
             return []
 

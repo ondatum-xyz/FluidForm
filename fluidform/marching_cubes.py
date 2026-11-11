@@ -6,6 +6,7 @@ import taichi as ti
 import trimesh
 from skimage import measure
 
+from . import scene_sampling
 from .fluid_system import FluidSystem
 
 log = logging.getLogger("fluidform")
@@ -109,10 +110,12 @@ class MarchingCubes:
         Same sampling as export_sdf_to_stl, which writes this mesh."""
         with scene.printed_only() if printed_only else contextlib.nullcontext():
             origin, step, shape = _sampling_grid(scene, resolution)
-            grid = ti.ndarray(ti.f32, shape=shape)
-            sample = _sample_rendered if scene.has_grid_edits else _sample_scene
-            sample(scene, grid, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
-            data = grid.to_numpy()
+            data = scene_sampling.sample_grid(scene, origin, step, shape, rendered=True)
+            if data is None:  # a Native object, or grid edits beside non-bakeable ones: the Taichi kernels
+                grid = ti.ndarray(ti.f32, shape=shape)
+                sample = _sample_rendered if scene.has_grid_edits else _sample_scene
+                sample(scene, grid, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
+                data = grid.to_numpy()
         return _to_mesh(data, origin, step)
 
     @staticmethod

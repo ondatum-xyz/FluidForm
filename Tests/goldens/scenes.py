@@ -12,6 +12,7 @@ Each entry is a SceneSpec with a zero-arg `build` callable that returns
 * Modifiers             — surface_roughen, tile (domain repetition)
 * Non-bakeable          — MeshObject (STL), FluidSystem (single frame)
 * Composite             — mixed object scene, multiple materials
+* Warps                 — twist & shear (SDF IR step guard, shear bounds)
 
 Scene callables must be idempotent and side-effect-free at module import
 time (they're called by the test driver, not here).
@@ -254,6 +255,23 @@ def _mod_tile() -> Tuple[list, Vec3]:
     return [bounds.intersection(sph)], _BG
 
 
+def _warp_twist_shear() -> Tuple[list, Vec3]:
+    """The SDF IR step guard (Docs/SDF_IR.md, phase 3). A twist or shear
+    stretches space, so its field overestimates distance; the ribbons are
+    thin enough that an unguarded march tunnels through them (holes), which
+    this golden catches. The sheared block sits off the origin: shear bounds
+    once ignored the pivot and clipped such a block to a fragment."""
+    from fluidform.primitives import Box
+    objs = [Box(center=[0, y, 0], bounds=[6.0, 0.06, 2.4],
+                **_mat(color=(0.85, 0.55, 0.2), roughness=0.4)).apply_twist(0.6, axis=0)
+            for y in (2.2, 3.4, 4.6)]
+    objs.append(Box(center=[-4, -3.5, 0], bounds=[1.0, 2.5, 1.0],
+                    **_mat(color=(0.2, 0.5, 0.85))).apply_twist(0.35, axis=1))
+    objs.append(Box(center=[3, -3.5, 0], bounds=[2.0, 2.0, 2.0],
+                    **_mat(color=(0.3, 0.75, 0.35))).apply_shear(k_xy=0.4))
+    return objs, _BG
+
+
 # ── Non-bakeable ──────────────────────────────────────────────────────────────
 
 def _mesh_bunny() -> Tuple[list, Vec3]:
@@ -423,4 +441,9 @@ SCENES: List[SceneSpec] = [
     # Composite
     SceneSpec("composite_three", _composite,
               cam_pos=(0.0, 0.0, -25.0)),
+
+    # Warps. Appended last so no earlier scene's ti.random() stream position
+    # moves (see order_sensitive above).
+    SceneSpec("warp_twist_shear", _warp_twist_shear,
+              cam_pos=(6.0, 5.0, -23.0)),
 ]
