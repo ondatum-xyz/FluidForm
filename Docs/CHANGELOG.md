@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The baked grid on the CPU: `Scene.grid_store`.** A `GridStore` holds the scene's SDF grid as a NumPy array
+  for grid edits, booleans, exports and the WGSL renderer; `sdf_grid` stays the Taichi copy the render kernels
+  read. A bake drops the CPU copy (read back on demand), an edit writes through, and a version count means the
+  wgpu buffer (`GridStore.buffer`) is uploaded only after a change. An edit no longer reads the 64 MiB field
+  back first. `wgsl_scene.SCENE_GRID_FN` is `sample_sdf_grid` in WGSL (agrees with Taichi to 3e-7); the WGSL
+  renderer doesn't draw the grid yet (Docs/plans/baked_grid_wgsl.md).
 - **Fix: a grid edit on a part resting on the plate could lose its underside on the CPU backend.** The grid's
   room past the build volume (#174) had no margin, so a fillet's grown surface sat exactly on the grid's bottom
   face and float rounding decided whether re-distancing saw it; the room now includes the usual 2-voxel margin.

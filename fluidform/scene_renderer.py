@@ -16,6 +16,7 @@ from .fluid_system import FluidSystem
 from .undo_stack import UndoStack
 from .window_title import strip_fps_from_window_titles
 from . import __version__, grid_ops
+from .grid_store import GridStore
 from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
@@ -1639,6 +1640,9 @@ class Scene:
         self.grid_res = (_n, _n, _n)
         self.sdf_grid    = ti.field(dtype=ti.f32, shape=self.grid_res)
         self.sdf_scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
+        # The grid on the CPU (bakes, edits, exports and the WGSL renderer
+        # read it; the Taichi kernels read sdf_grid). See grid_store.py.
+        self.grid_store = GridStore(self.sdf_grid)
         
         # --- Volumetric Field Visualization ---
         self.show_field_volumetric = ti.field(dtype=ti.i32, shape=())
@@ -1738,6 +1742,7 @@ class Scene:
             self._bake_dense_pass()
         finally:
             self._ir_guard_on = True
+            self.grid_store.baked()
 
     def _update_grid_bounds(self, pad=0.0):
         """Tighten grid_bounds to the BVH AABB before each bake, plus `pad`
@@ -2081,11 +2086,11 @@ class Scene:
 
     def _grid_edge_inside_count(self) -> int:
         """Inside (negative) voxels on the grid's six faces."""
-        return grid_ops.edge_inside_count(self.sdf_grid.to_numpy())
+        return grid_ops.edge_inside_count(self.grid_store.array)
 
     def _grid_edit(self, fn):
         """Apply ``fn`` (NumPy array -> array) to the baked grid (grid_ops)."""
-        self.sdf_grid.from_numpy(np.ascontiguousarray(fn(self.sdf_grid.to_numpy()), dtype=np.float32))
+        self.grid_store.set(fn(self.grid_store.array))
 
     def _grid_box(self):
         """The baked grid's world-space box, as float64 arrays."""
@@ -2229,7 +2234,7 @@ class Scene:
         intersect, which clears it."""
         o_lo, o_hi = other.grid_bounds()
         lo, hi = self._grid_box()
-        o_grid = other.sdf_grid.to_numpy()
+        o_grid = other.grid_store.array
         self._grid_edit(lambda g: grid_ops.boolean(g, lo, hi, o_grid, o_lo, o_hi, op))
 
     # --- Spatial filters (Gaussian, Mean, Median) ---

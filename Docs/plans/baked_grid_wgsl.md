@@ -2,6 +2,8 @@
 
 Stage 3 of `taichi_removal.md`. What the WGSL renderer needs to draw what Taichi draws from the scene's baked SDF grid (grid-edited scenes, `sdf_cache=True`, objects with no IR form). Line numbers are as of `144de38`.
 
+Progress: step 1 done, `GridStore` (`fluidform/grid_store.py`, `Scene.grid_store`) and the WGSL sampler `wgsl_scene.SCENE_GRID_FN`, tested in `Tests/test_grid_store.py`. As built, the Taichi field is written through on every edit rather than filled lazily: the Taichi render kernels still read it every frame. Next: step 2, the grid as a leaf in `WgslScene`.
+
 ## 1. How Taichi does it today
 
 **Storage.**
@@ -147,7 +149,7 @@ No golden exercises the baked grid: `mesh_bunny` (`goldens/scenes.py:277`) rende
 ## 5. Risks and open questions, ranked
 
 1. **Owner resolution semantics.** The material comes from the nearest real object by its own analytic SDF, so a boolean edit can give a surface the wrong object's material. This is Taichi's behaviour, to be matched. It costs a second BVH query per grid hit on every path-tracer bounce: measure it, and mind the compile size.
-2. **The analytic layer's min-with-all-objects rule.** Any non-bakeable object present lets the unedited originals override the grid edits (`:2331`, `:6511`). Arguably a bug. Fix it on both sides, or only reproduce it for parity?
+2. **The analytic layer's min-with-all-objects rule.** Any non-bakeable object present lets the unedited originals override the grid edits (`:2331`, `:6511`). Arguably a bug. Decided (2026-11-11): reproduce it on WGSL for parity; a fix, if any, comes later on both sides at once.
 3. **Bake parity.** The grid must be the unguarded min (`_ir_guard_on=False`, `:1736`), and `WgslScene.evaluate`'s pruning isn't exact inside overlapping solids. `Native` objects keep a Taichi bake, so they keep the Taichi dependency.
 4. **Buffer count.** The path kernel already binds 9 storage buffers, over the spec default of 8, and the grid adds a 10th. This only works because `request_device_sync()` hands out the adapter's limits (31 on the M4). Other adapters need explicit limits or merged buffers. A grid larger than 256³ would also pass the 128 MiB default binding size.
 5. **Re-upload cost.** About 64 MiB per edit, 3 round trips for fillet and smoothen: fine at edit time. But `sync_objects_to_gpu` sets `_grid_dirty` on every object change and rebakes. Dragging an object in an `sdf_cache` scene would rebake and re-upload every frame. Taichi rebakes too, but check how it behaves.
