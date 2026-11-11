@@ -6,6 +6,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Fix: a grid edit on a part resting on the plate could lose its underside on the CPU backend.** The grid's
+  room past the build volume (#174) had no margin, so a fillet's grown surface sat exactly on the grid's bottom
+  face and float rounding decided whether re-distancing saw it; the room now includes the usual 2-voxel margin.
 - **CI runs locally.** `Tests/ci_local.sh` runs `ci.yml`'s package and test jobs (CPU backend, CI's skip
   tags) in venvs of its own, optionally the minimum-versions run (`--min`) and `gpu-metal.yml` (`--gpu`);
   `--head` tests the last commit in a throwaway worktree.
