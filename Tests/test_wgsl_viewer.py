@@ -13,10 +13,11 @@ same ``InputState`` the glfw window feeds, and frames drawn off screen.
   V4  Ctrl+click picks the object under the cursor (WGSL trace) and the background
       clears it
   V5  a window resize: once it settles, the render, the overlay and the scene's res follow
-  V6  the backend: headless scenes stay on Taichi; FLUIDFORM_BACKEND; a scene with a
-      point cloud falls back to Taichi
+  V6  the backend: headless scenes stay on Taichi; FLUIDFORM_BACKEND; fluids and point
+      clouds are drawn, a field falls back to Taichi
   V7  Scene.render_image on a headless scene: WGSL and Taichi agree (top row first,
       the sky up), a seed repeats, another resolution, save_image
+  V8  a point cloud: loaded points reach the WGSL scene; unchanged, nothing restarts
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_viewer.py
@@ -270,7 +271,27 @@ def test_backend():
     check("a fluid is too", viewer.unsupported(_S) is None)
     from fluidform.point_cloud import PointCloud
     _S.objects = _S.objects + [PointCloud(max_points=8)]
-    check("a point cloud is not", viewer.unsupported(_S) == "point clouds")
+    check("and a point cloud", viewer.unsupported(_S) is None)
+    _S.has_field = True
+    check("a field is not", viewer.unsupported(_S) == "a field")
+
+
+def test_cloud():
+    print("V8 a point cloud in the window")
+    from fluidform.point_cloud import PointCloud
+    cloud = PointCloud(max_points=64, radius=0.3)
+    sc, win, vw = _scene([Box(center=V(0, -0.5, 0), bounds=V(3, 0.5, 3)), cloud])
+    _frame(sc, win, 2)
+    p = np.array([[1.0, 1.5, -0.5]], np.float32)
+    far = vw.sync.ws.evaluate(p)[0][0]
+    cloud.load_from_numpy(np.array([[1.0, 1.5, -0.5], [-1.0, 1.0, 0.5]], np.float32))
+    _frame(sc, win)
+    near = vw.sync.ws.evaluate(p)[0][0]
+    check("loaded points reach the scene", far > 0.5 and near < 0.0, f"{far:.2f} -> {near:.2f}")
+    _frame(sc, win, 2)
+    spp = vw.session.samples_per_pixel
+    _frame(sc, win, 3)
+    check("unchanged: the accumulation goes on", vw.session.samples_per_pixel > spp)
 
 
 def test_render_image():
@@ -313,6 +334,7 @@ if __name__ == "__main__":
     test_resize()
     test_backend()
     test_render_image()
+    test_cloud()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

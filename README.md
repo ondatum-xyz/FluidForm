@@ -39,7 +39,7 @@ pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.2.0"
 
 FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) is the plan for getting there.
 
-**Requirements:** Python 3.10–3.13 and, for interactive rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window is a WGSL path tracer in a wgpu window; scenes it can't draw yet (point clouds, a field, a `direct_sdf` part) open Taichi's window instead, as does `Scene(backend="taichi")` or `FLUIDFORM_BACKEND=taichi`. Taichi picks its own backend at startup; `fluidform.init(arch=ti.cpu)` runs the Taichi side on the CPU (slower, no GPU needed).
+**Requirements:** Python 3.10–3.13 and, for interactive rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window is a WGSL path tracer in a wgpu window; scenes it can't draw yet (a field, a `direct_sdf` part) open Taichi's window instead, as does `Scene(backend="taichi")` or `FLUIDFORM_BACKEND=taichi`. Taichi picks its own backend at startup; `fluidform.init(arch=ti.cpu)` runs the Taichi side on the CPU (slower, no GPU needed).
 
 **What's tested where:** CI runs the test suite on Taichi's CPU backend (Linux, Python 3.10–3.13, and at the minimum dependency versions) and an install-and-export smoke test on Linux, Windows and macOS. Hosted CI has no GPU, so the GPU backends are tested only on macOS/Metal by hand; CUDA and Vulkan are untested. Reports from those platforms are welcome.
 
