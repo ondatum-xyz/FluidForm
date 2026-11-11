@@ -133,6 +133,18 @@ def test_goldens(wgsl_run):
         check(f"{spec.name}: no bias against the golden", abs(signed) < 1e-3, f"{signed:+.1e}")
         check(f"{spec.name}: error within the golden's tolerance", mae <= spec.tol_mae,
               f"MAE {mae:.4f} (tol {spec.tol_mae})")
+    # The grid scenes' goldens are WGSL renders; this ties them to Taichi: a cached,
+    # unedited composite drawn through the scene grid against Taichi's analytic golden
+    # of the same geometry (1.5x its tolerance: two noisy renders, 8 vs 128 spp).
+    from Tests.goldens.harness import render_scene_wgsl
+    by_name = {s.name: s for s in SCENES}
+    img = render_scene_wgsl(by_name["sdf_cache_composite"])
+    cand = (np.clip(img, 0, 1).transpose(1, 0, 2) * 255 + 0.5).astype(np.uint8) / 255.0
+    diff = cand - load_golden("composite_three")
+    tol = 1.5 * by_name["composite_three"].tol_mae
+    check("sdf_cache_composite (WGSL, scene grid) matches Taichi's composite_three golden",
+          abs(float(diff.mean())) < 1e-3 and float(np.abs(diff).mean()) <= tol,
+          f"signed {diff.mean():+.1e} MAE {np.abs(diff).mean():.4f} (tol {tol})")
 
 
 if __name__ == "__main__":
