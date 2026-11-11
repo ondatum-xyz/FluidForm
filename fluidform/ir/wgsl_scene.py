@@ -452,7 +452,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var rcnt = -1;
     if (USE_LISTS) {{
         let nx = u32(C[25]);
-        let base = ((j / {ts}u) * nx + (i / {ts}u)) * (1u + {tile_cap}u);
+        let base = u32(C[35]) + ((j / {ts}u) * nx + (i / {ts}u)) * (1u + {tile_cap}u);
         let tc = TILES[base];
         if (tc >= 0) {{
             rcnt = 0;
@@ -568,7 +568,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     for (var k = 0u; k < 4u; k = k + 1u) {{
         if (dot(planes[k], inner) < 0.0) {{ planes[k] = -planes[k]; }}
     }}
-    let base = tile * (1u + {cap}u);
+    let base = u32(C[35]) + tile * (1u + {cap}u);
     var cnt = 0u;
     var overflow = false;
     for (var k = 0u; k < u32(C[22]); k = k + 1u) {{
@@ -859,8 +859,28 @@ GLASS_BIAS = 0.005  # origin offset off the interface, as the Taichi path tracer
 # ``max_bounces`` interactions adds the background along its direction, and
 # an escaped secondary ray adds it only when the skylight is on. An opaque
 # hit is shaded by ``shade_surface`` and ends the path (no diffuse GI).
+# The camera ray's leaves from its pixel's tile list: the leaf boxes the ray crosses; more than
+# the cap (or an overflowed tile, -1) falls back to the per-ray BVH walk.
+_TILE_BLOCK = """\
+        if (tile_base >= 0) {{
+            let tc = TL[tile_base];
+            if (tc >= 0) {{
+                rcnt = 0;
+                for (var q = 0; q < tc; q = q + 1) {{
+                    let nd = NODES[u32(TL[tile_base + 1 + q])];
+                    let sl = slab(nd.lo, nd.hi, ro, inv);
+                    if (sl.y >= 0.0 && sl.x <= sl.y && sl.x <= t_max) {{
+                        if (rcnt < {cap}) {{ rl[rcnt] = vec4<f32>(f32(nd.b), sl.x, sl.y, 0.0); }}
+                        rcnt = rcnt + 1;
+                    }}
+                }}
+                if (rcnt > {cap}) {{ rcnt = -1; }}
+            }}
+        }}
+"""
+
 _MARCH_FN = """
-fn march(ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {{
+fn march(ro: vec3<f32>, rd: vec3<f32>, tile_base: i32) -> vec2<f32> {{
     var s = rd;
     if (abs(s.x) < 1e-20) {{ s.x = 1e-20; }}
     if (abs(s.y) < 1e-20) {{ s.y = 1e-20; }}
@@ -871,7 +891,9 @@ fn march(ro: vec3<f32>, rd: vec3<f32>) -> vec2<f32> {{
     // march slab-tests each box once instead of walking the BVH every step.
     var rl: array<vec4<f32>, {cap}>;
     var rcnt = -1;
-    if (GLASS_LISTS) {{ rcnt = glass_leaves(ro, inv, t_max, &rl); }}
+    if (GLASS_LISTS) {{
+{tile_block}        if (rcnt < 0) {{ rcnt = glass_leaves(ro, inv, t_max, &rl); }}
+    }}
     let n_unb = u32(C[21]);
     var t = 0.0;
     for (var k = 0; k < {steps}; k = k + 1) {{
@@ -933,7 +955,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
                 ro = s_ro[sp]; rd = s_rd[sp]; wgt = s_w[sp]; depth = s_d[sp];
             }}
             have_ray = false;
-            let r = march(ro, rd);
+            let r = march(ro, rd, -1);
             if (r.y < 0.0) {{
                 if (sky_on) {{ total = total + wgt * background(rd); }}
                 continue;
@@ -1005,7 +1027,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
 # C[30] is the sample index and C[31] the seed; each pixel's stream is its own.
 _PATH_BINDINGS = """\
 @group(0) @binding(8) var<storage, read_write> M2: array<vec4<f32>>;
-@group(0) @binding(9) var<storage, read> CONV: array<i32>;
+@group(0) @binding(9) var<storage, read> TL: array<i32>;   // CONV flags, then the tile lists (offset C[35])
 """
 
 _PATH_MAIN = """
@@ -1047,7 +1069,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     // the tiles CONV marks converged (full resolution only); C[25] tiles across.
     let stride = max(u32(C[32]), 1u);
     if (stride > 1u && ((i % stride) != 0u || (j % stride) != 0u)) {{ return; }}
-    if (stride == 1u && C[33] > 0.5 && CONV[(j / {ts}u) * u32(C[25]) + i / {ts}u] == 1) {{ return; }}
+    if (stride == 1u && C[33] > 0.5 && TL[(j / {ts}u) * u32(C[25]) + i / {ts}u] == 1) {{ return; }}
     rng = pcg(idx + pcg(u32(C[30]) * 9781u + u32(C[31]) * 6271u + 1u));
     let jx = (rand() - 0.5) / C[17];
     let jy = (rand() - 0.5) / C[17];
@@ -1065,7 +1087,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var thr = vec3<f32>(1.0);
     var terminated = false;
     for (var bounce = 0u; bounce < max_b; bounce = bounce + 1u) {{
-        let r = march(ro, rd);
+        // the camera ray reads its pixel's tile list (see the tile kernel); later rays walk the BVH
+        var tile_base = -1;
+        if (bounce == 0u) {{ tile_base = i32(u32(C[35]) + ((j / {ts}u) * u32(C[25]) + i / {ts}u) * (1u + {tile_cap}u)); }}
+        let r = march(ro, rd, tile_base);
         if (r.y < 0.0) {{
             if (bounce == 0u || sky_on) {{ color = color + thr * background(rd); }}
             terminated = true;
@@ -1158,6 +1183,7 @@ _PROG_HEAD = """
 # stride-aligned source, ``_rt_fill_blocks``.
 _TONEMAP_MAIN = """
 @group(0) @binding(6) var<storage, read_write> DISP: array<vec4<f32>>;
+@group(0) @binding(7) var<storage, read> PREV: array<vec4<f32>>;
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -1170,12 +1196,21 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let h = u32(C[17]);
     if (idx >= w * h) { return; }
     let stride = max(u32(C[32]), 1u);
-    let si = min((idx / h / stride) * stride, w - 1u);
-    let sj = min(((idx % h) / stride) * stride, h - 1u);
-    let a = ACC[si * h + sj];
+    // a pixel shows its own samples; one a coarse pass has not reached yet shows the nearest
+    // stride-aligned pixel's (so the picture never drops below what has been sampled)
+    var a = ACC[idx];
+    if (stride > 1u && a.w <= 0.0) {
+        let si = min((idx / h / stride) * stride, w - 1u);
+        let sj = min(((idx % h) / stride) * stride, h - 1u);
+        a = ACC[si * h + sj];
+    }
     var col = vec3<f32>(0.0);
     if (a.w > 0.0) { col = a.xyz / a.w; }
-    DISP[idx] = vec4<f32>(pow(max(aces(col), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2)), 1.0);
+    var shown = pow(max(aces(col), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    // C[36] > 0: the camera just stopped; fade from the last moving frame (PREV) to the
+    // accumulation as the pixel's samples build up (full weight at 8)
+    if (C[36] > 0.5) { shown = mix(PREV[idx].xyz, shown, clamp(a.w / 8.0, 0.0, 1.0)); }
+    DISP[idx] = vec4<f32>(shown, 1.0);
 }
 """
 
@@ -1276,11 +1311,12 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                          if not glassy else _SHADOW_STUB)
         if glassy:
             glass_fn = _LEAVES_FN.format(name="glass_leaves", cap=GLASS_CAP, stack=BVH_STACK) \
-                + _MARCH_FN.format(steps=GLASS_STEPS, cap=GLASS_CAP)
+                + _MARCH_FN.format(steps=GLASS_STEPS, cap=GLASS_CAP,
+                                  tile_block=_TILE_BLOCK.format(cap=GLASS_CAP) if pathing else "")
             if not pathing:
                 glass_fn += _GLASS_COLOR_FN.format(stack=GLASS_STACK, bias=GLASS_BIAS)
         main = _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn)
-        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE) if pathing
+        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP) if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
         field = ""

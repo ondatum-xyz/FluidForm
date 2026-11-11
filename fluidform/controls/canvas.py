@@ -29,6 +29,12 @@ TEXT_GAMMA = 0.8  # <1 thickens light-on-dark text blended in display space
 _BIG = 1.0e6
 
 
+@ti.kernel
+def _copy_region(layer: ti.template(), out: ti.types.ndarray(dtype=ti.u32, ndim=2), x0: ti.i32, j0: ti.i32):
+    for a, b in ti.ndrange(out.shape[0], out.shape[1]):
+        out[a, b] = layer[x0 + a, j0 + b]
+
+
 class DrawList:
     """Accumulates primitives in screen pixels (origin top-left, y down)."""
 
@@ -370,6 +376,15 @@ class UIOverlay:
         _raster(layer, atlas_f, np.ascontiguousarray(prims, dtype=np.float32), band_start, items,
                 x0, y0, x1 - x0, y1 - y0, BAND_H, TEXT_GAMMA)
         self.raster_count += 1
+
+    def read_region(self, x0, y0, x1, y1):
+        """The layer's pixels in screen rows [y0, y1) and columns [x0, x1) as a (y1 - y0, x1 - x0)
+        uint32 array, top row first (copies just that region, not the whole layer)."""
+        layer, _ = self._ensure_fields()
+        H = self.res[1]
+        out = np.zeros((x1 - x0, y1 - y0), dtype=np.uint32)
+        _copy_region(layer, out, x0, H - y1)
+        return np.ascontiguousarray(out.T[::-1])
 
     def present(self, canvas, src):
         """``canvas.set_image(src)`` with the panel layer blended on top."""

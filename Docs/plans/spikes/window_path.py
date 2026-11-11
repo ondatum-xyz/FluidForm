@@ -24,6 +24,7 @@ AUTOCLOSE = float(_pos[0]) if _pos else 0.0
 SNAPSHOT = _pos[1] if len(_pos) > 1 else None
 W, H = (int(x) for x in _flag("--size", "960x600").split("x"))
 BUDGET = float(_flag("--budget", 14.0))          # ms per moving frame (0: Taichi's 2 full samples)
+PROFILE = "--profile" in sys.argv                # print where a frame goes
 ORBIT = "--orbit" in sys.argv                     # drive the camera by itself for the first half
 canvas = RenderCanvas(size=(W, H), title="FluidForm wgpu spike", update_mode="continuous", max_fps=1000, vsync=VSYNC, present_method="screen")
 from fluidform.ir import wgsl_run
@@ -114,15 +115,23 @@ def snapshot(path):
     Image.fromarray(np.frombuffer(data, np.uint8).reshape(H, W, 4)[..., :3]).save(path)
 
 uploaded = [-1]
+prev_box = [None]
 def upload_layer():
+    """Copy the panel layer to the texture: only the rows and columns it covered (before and
+    after the change), not the whole window."""
     ui.overlay.flush()
     layer, _ = ui.overlay._fields if ui.overlay._fields else (None, None)
     if layer is None or uploaded[0] == ui.overlay.raster_count: return   # unchanged since the last upload
     uploaded[0] = ui.overlay.raster_count
-    a = layer.to_numpy()                      # (W, H) u32, j from bottom (field order)
-    img = np.ascontiguousarray(a.T[::-1])     # rows top-down
-    dev.queue.write_texture({"texture": tex}, img.view(np.uint8).reshape(H, W, 4).copy(),
-                            {"bytes_per_row": W * 4, "rows_per_image": H}, (W, H, 1))
+    box, old = ui.overlay._bbox, prev_box[0]
+    prev_box[0] = box
+    boxes = [b for b in (box, old) if b is not None]
+    if not boxes: return
+    x0 = min(b[0] for b in boxes); y0 = min(b[1] for b in boxes)
+    x1 = max(b[2] for b in boxes); y1 = max(b[3] for b in boxes)
+    img = ui.overlay.read_region(x0, y0, x1, y1)
+    dev.queue.write_texture({"texture": tex, "origin": (x0, y0, 0)}, img.view(np.uint8).reshape(y1 - y0, x1 - x0, 4).copy(),
+                            {"bytes_per_row": (x1 - x0) * 4, "rows_per_image": y1 - y0}, (x1 - x0, y1 - y0, 1))
 
 # ---- input: rendercanvas events -> Panel Input / orbit ----
 @canvas.add_event_handler("pointer_move", "pointer_down", "pointer_up", "wheel", "key_down", "key_up")
@@ -138,8 +147,14 @@ def on_event(ev):
     elif k == "key_down": state["keys"].append(ev["key"]); state["shift"] = "Shift" in ev.get("modifiers", ())
 
 t0 = time.perf_counter(); frames = 0
+TT = {}
+def _tick(name, t):
+    TT[name] = TT.get(name, 0.0) + time.perf_counter() - t
+    return time.perf_counter()
+
 def draw():
     global frames
+    _t = time.perf_counter()
     now = time.perf_counter()
     mx, my = state["mx"], state["my"]
     over = mx is not None and (panel.contains(mx, my) or panel.capture())
@@ -147,12 +162,13 @@ def draw():
         state["yaw"] -= (mx - state["prev"][0]) * 0.01; state["pitch"] = float(np.clip(state["pitch"] + (my - state["prev"][1]) * 0.01, -1.4, 1.4))
     inp = Input(mx, my, state["lmb"], state["pressed"], state["released"], state["shift"], state["keys"], (mx, my) != state["prev"])
     state["prev"] = (mx, my); state["pressed"] = state["released"] = False; state["keys"] = []
+    _t = _tick('input', _t)
     panel.begin(inp, now, 16.0, 16.0, 0.9 * H, (W, H))
     # readouts that change every frame would re-raster the panel every frame: refresh 4x a second
     if now - state.get("txt_t", -1.0) > 0.25:
         state["txt_t"] = now
         state["fps_txt"] = f"{frames/max(now-t0,1e-6):4.1f} fps  path tracer"
-        state["samples"] = int(session.sample_counts.max())
+        state["samples"] = session.samples_per_pixel
     panel.header(state["fps_txt"])
     v = state["vals"]
     v["tab"] = panel.tab_bar(["Render", "Build", "Lighting"], v["tab"])
@@ -164,8 +180,10 @@ def draw():
             v["mode"] = panel.segmented("Mode", v["mode"], ["Raster", "Trace", "Path"])
         panel.hint(f"orbit: drag outside the panel   zoom: wheel   yaw {state['yaw']:+.2f}") if hasattr(panel, "hint") else None
     prims, bbox = panel.end()
+    _t = _tick('panel', _t)
     ui.overlay.submit("panel", prims, bbox)
     upload_layer()
+    _t = _tick('layer', _t)
     if v["exposure"] != state.get("sky"):
         state["sky"] = v["exposure"]
         session.update(env=Environment(skylight_intensity=0.8 * v["exposure"]))
@@ -175,13 +193,17 @@ def draw():
     yw, pt, ds = state["yaw"], state["pitch"], (7.0 if _flag("--scene") != "mixed" else 16.0) * state["dist"]
     cam = ds * np.array([np.sin(yw) * np.cos(pt), np.sin(pt), -np.cos(yw) * np.cos(pt)])
     session.frame(cam, np.zeros(3), moving=(state["lmb"] and not over) or orbiting, over_ui=bool(over))
+    _t = _tick('session', _t)
     dev.queue.write_buffer(ub, 0, np.array([W, H, 0, 0], np.float32).tobytes())
     enc = dev.create_command_encoder()
     rp = enc.begin_render_pass(color_attachments=[{"view": ctx_gpu.get_current_texture().create_view(),
                                                    "load_op": "clear", "store_op": "store", "clear_value": (0, 0, 0, 1)}])
     rp.set_pipeline(pipe); rp.set_bind_group(0, bg); rp.draw(3); rp.end()
     dev.queue.submit([enc.finish()])
+    _tick('present', _t)
     frames += 1
+    if frames == 40:                       # one-time JIT compiles are over: profile from here
+        TT.clear(); state["prof0"] = frames
     if frames == 20 and SNAPSHOT: snapshot(SNAPSHOT)
     if ORBIT and AUTOCLOSE and not orbiting and "mid" not in state:
         state["mid"] = (frames, now)
@@ -189,6 +211,8 @@ def draw():
         if "mid" in state:
             f0, t_mid = state["mid"]
             print(f"{W}x{H} budget {BUDGET}: moving {f0 / (t_mid - t0):.1f} fps, still {(frames - f0) / (now - t_mid):.1f} fps, stride {session.governor.stride if session.governor else '-'}, last moving frame {session.last_ms:.1f} ms")
+        if PROFILE:
+            print("ms/frame (after the first 40):", {k: round(v / max(frames - state.get("prof0", 0), 1) * 1000, 2) for k, v in TT.items()}, "rasters", ui.overlay.raster_count)
         print("frames", frames, "fps", round(frames / (now - t0), 1), "events", state["log"][:3], "yaw", state["yaw"])
         canvas.close()
 canvas.request_draw(draw)
