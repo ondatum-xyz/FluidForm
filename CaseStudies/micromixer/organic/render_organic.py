@@ -36,9 +36,12 @@ def main(out, quick=False, view="hero", res=None, spp=None):
     x_lo = -(3.0 + 0.9 + g["lam_mm"] * 8 * 0.5)
     cx = 0.5 * (x_lo + L)
     res, spp = res or ((640, 360) if quick else (1920, 1080)), spp or (24 if quick else 160)
+    cx_m = 0.5 * (-1.0 + L + 2.4)              # the mixing section, from the leaf slots to the outlet port
     eyes = {"hero": ((cx - 7.4, 6.5, 7.0), (cx - 2.4, 0.0, 0.0)),
             "top": ((cx, 14.0, 0.01), (cx, 0.0, 0.0)),
-            "junction": ((-1.2, 2.2, 2.4), (0.2, 0.0, 0.0))}
+            "junction": ((-1.2, 2.2, 2.4), (0.2, 0.0, 0.0)),
+            "branches": ((0.1, 5.4, 0.01), (0.1, 0.0, 0.0)),
+            "mixing": ((cx_m, 11.6, 0.01), (cx_m, 0.0, 0.0))}
     eye, tgt = eyes[view]
     img = render_view(objs, eye, tgt, res, spp)
     Image.fromarray((np.clip(img, 0, 1) * 255 + 0.5).astype(np.uint8)).save(out)

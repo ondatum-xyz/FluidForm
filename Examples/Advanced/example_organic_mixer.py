@@ -39,11 +39,11 @@ from fluidform.geometry_object import GeometryObject, Material       # noqa: E40
 from fluidform.scene_renderer import Camera, Scene                   # noqa: E402
 
 DESIGN = ROOT / "CaseStudies" / "micromixer" / "organic" / "organic_design.json"
-LAYER = 0.5       # distance of each tree's plane from the mixing plane, mm (stretched)
+LAYER = 0.4       # distance of each tree's plane from the mixing plane, mm (stretched)
 OUT_R = 0.30      # outlet / inlet port tube radius, mm
-LD = 1.0          # run over which each leaf eases down (or up) into the mixing plane, mm
+LD = 0.7          # run over which each leaf eases down (or up) into the mixing plane, mm
 NSEG = 14         # segments in that curve
-TR = 0.4          # run over which each leaf tube turns into a rectangular slot matching the channel, mm
+TR = 0.7          # run over which each leaf tube turns into a rectangular slot matching the channel, mm
 LO = 1.2          # run over which the narrow channel end opens out into the outlet port, mm
 ZS = 0.9          # A and B enter side by side, each this far off the axis, mm
 WALL = 0.01       # wall left between neighbouring A and B slots at the channel face, mm
@@ -94,7 +94,9 @@ class MixerPart(GeometryObject):
         self.xj = 0.0                                   # the leaves reach the channel here
         self.x_root = -(tree.fork_length + tree.leaf_length + LD + TR) if tree is not None else 0.0
         self.stem_len = g["stem_mm"][0]
-        self.shift = {_A: -lam / 4.0, _B: +lam / 4.0}.get(part, 0.0)
+        # slots tile the channel edge from wall to wall: A's slot opens each pitch at the -z wall, B's closes it at +z
+        fa = g["f"]
+        self.shift = {_A: -(1.0 - fa) * lam / 2.0, _B: fa * lam / 2.0}.get(part, 0.0)
         self.y_plane = {_A: -LAYER, _B: +LAYER}.get(part, 0.0)
         self.side = {_A: -1.0, _B: 1.0}.get(part, 0.0)
         # each fluid's slot takes its share of the pitch: A the fraction f, B the rest (centres stay half a pitch apart)
