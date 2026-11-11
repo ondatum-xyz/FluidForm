@@ -25,8 +25,12 @@ def wgsl_inputs(scene, **kw):
     u = scene.uniforms[None]
     lights = [Light(_vec(scene.lights[i].pos), _vec(scene.lights[i].color), float(scene.lights[i].intensity),
                     int(scene.lights[i].type)) for i in range(scene.num_lights)]
+    hdri = None
+    if int(scene.hdri_enabled[None]) == 1:
+        hdri = scene.hdri_pixels.to_numpy().transpose(1, 0, 2)      # [x, y] -> rows
     env = Environment(_vec(u.bg_color), _vec(u.sky_zenith_color), bool(u.use_gradient),
-                      bool(u.skylight_enabled), _vec(u.skylight_color), float(u.skylight_intensity))
+                      bool(u.skylight_enabled), _vec(u.skylight_color), float(u.skylight_intensity),
+                      hdri, float(scene.hdri_exposure[None]))
     mats = [Material(_vec(m.color), float(m.metallic), float(m.roughness), float(m.emissivity),
                      _vec(m.radiance), float(m.alpha), float(m.ior))
             for m in (o.material for o in scene.objects)]

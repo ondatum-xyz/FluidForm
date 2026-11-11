@@ -184,6 +184,13 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "wgsl_hdri",
+        "file":    "test_wgsl_hdri.py",
+        "desc":    "The HDRI environment in the WGSL renderer: the sky vs Scene.sample_hdri, path tracing vs Taichi with an HDRI, the session taking and dropping one (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_progressive",
         "file":    "test_wgsl_progressive.py",
         "desc":    "WGSL path tracer's interactive loop: the 4/2/1 stride schedule, camera-move and scene-edit restarts, GPU accumulation and block display, convergence of the image, adaptive tile skipping and the idle state (needs wgpu)",

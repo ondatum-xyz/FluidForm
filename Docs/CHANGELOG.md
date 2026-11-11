@@ -6,6 +6,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The WGSL renderer takes an HDRI.** `Environment.hdri` / `hdri_exposure` (read from `hdri_pixels` by
+  `from_scene.wgsl_inputs`) light the sky, escaped rays and the ambient term as `Scene.sample_hdri` does;
+  `PathSession.update(env=...)` swaps it. Within MAE 0.0015 of Taichi's path tracer. New suite `wgsl_hdri`.
 - **The WGSL renderer draws the editor's view: build volume, slices, clip and pick.** `wgsl_scene.Editor`
   (`WgslScene.set_editor`, `PathSession.set_editor`, `from_scene.editor(scene)`) cuts every object by the
   active slice planes and, with `oob_mode` 0, the build volume, so hits, shadows and normals all see the cut;

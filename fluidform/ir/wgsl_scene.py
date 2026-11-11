@@ -137,6 +137,10 @@ class Environment:
     skylight_enabled: bool = True
     skylight_color: tuple = (0.55, 0.62, 0.72)
     skylight_intensity: float = 0.40
+    # An equirectangular HDRI, (H, W, 3) linear RGB, row 0 straight up (Scene.load_hdri's
+    # image, hdri_pixels transposed), scaled by hdri_exposure; None: the colours above.
+    hdri: object = None
+    hdri_exposure: float = 1.0
 
 
 @dataclass
@@ -1136,8 +1140,41 @@ fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 #      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
 # MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness),
 #      (alpha, ior)
+# The HDRI (``Scene.sample_hdri``): equirectangular, bilinear, unscaled. HDRI is
+# (H, W) RGB triplets, row-major; env(3).y is H (0: none), env(3).z the exposure,
+# env(3).w W. Plain WGSL.
+_HDRI_FN = """
+@group(0) @binding(11) var<storage, read> HDRI: array<f32>;
+
+fn hdri_px(x: i32, y: i32, w: i32) -> vec3<f32> {
+    let k = u32(y * w + x) * 3u;
+    return vec3<f32>(HDRI[k], HDRI[k + 1u], HDRI[k + 2u]);
+}
+
+fn sample_hdri(rd: vec3<f32>) -> vec3<f32> {
+    let w = env(3u).w;
+    let h = env(3u).y;
+    let theta = acos(clamp(rd.y, -1.0, 1.0));
+    let phi = atan2(rd.z, rd.x);
+    let fx = clamp((phi + 3.14159265358979) / 6.28318530717958 * (w - 1.0), 0.0, w - 1.0);
+    let fy = clamp(theta / 3.14159265358979 * (h - 1.0), 0.0, h - 1.0);
+    let iw = i32(w);
+    let x0 = i32(floor(fx));
+    let y0 = i32(floor(fy));
+    let x1 = min(x0 + 1, iw - 1);
+    let y1 = min(y0 + 1, i32(h) - 1);
+    let tx = fx - floor(fx);
+    let ty = fy - floor(fy);
+    return (hdri_px(x0, y0, iw) * (1.0 - tx) + hdri_px(x1, y0, iw) * tx) * (1.0 - ty)
+         + (hdri_px(x0, y1, iw) * (1.0 - tx) + hdri_px(x1, y1, iw) * tx) * ty;
+}
+"""
+_HDRI_STUB = "fn sample_hdri(rd: vec3<f32>) -> vec3<f32> { return vec3<f32>(0.0); }\n"
+
 _SHADE_LIB = """
 const SH_PI: f32 = 3.14159;
+
+{hdri_fn}
 
 fn ambient_env(dir: vec3<f32>, bg: vec3<f32>, zen: vec3<f32>, grad: f32) -> vec3<f32> {{
     var result = bg;
@@ -1151,6 +1188,7 @@ fn ambient_env(dir: vec3<f32>, bg: vec3<f32>, zen: vec3<f32>, grad: f32) -> vec3
 fn background(rd: vec3<f32>) -> vec3<f32> {{
     let bg0 = env(0);
     var bg = ambient_env(rd, bg0.xyz, env(1).xyz, bg0.w);
+    if (SKY_MAP && env(3).y > 0.5) {{ bg = sample_hdri(rd) * env(3).z; }}
     if (env(1).w > 0.5 && env(2).w > 0.5) {{ bg = bg + env(2).xyz; }}
     if (u32(env(3).x) > 0u && env(4).w > 0.5) {{
         let sun_dir = normalize(env(4).xyz);
@@ -1220,6 +1258,10 @@ fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f3
     let bg0 = env(0u);
     var ibl_diff = ambient_env(n, bg0.xyz, env(1u).xyz, bg0.w);
     var ibl_spec = ambient_env(refl_dir, bg0.xyz, env(1u).xyz, bg0.w);
+    if (SKY_MAP && env(3u).y > 0.5) {{
+        ibl_diff = sample_hdri(n) * env(3u).z;
+        ibl_spec = sample_hdri(refl_dir) * env(3u).z;
+    }}
     color = color + m1.xyz;
     let sky_on = env(1u).w > 0.5;
     if (sky_on) {{
@@ -1749,12 +1791,13 @@ def emit_progressive(kind: str) -> str:
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
                lists: bool = False, shadows: bool = False, glass: bool = False,
                glass_lists: bool = True, relaxed: bool = False, cuts: bool = False,
-               overlays: bool = False) -> str:
+               overlays: bool = False, hdri: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
     every group's functions, the field, and the kernel. ``cuts`` and
     ``overlays`` compile in the editor's cuts and overlay pass (``editor_flags``):
-    without them a kernel ignores C[40 ...] but the pick."""
+    without them a kernel ignores C[40 ...] but the pick. ``hdri`` binds an
+    HDRI (binding 11) for the shading kernels' sky and ambient."""
     parts = [wgsl_emit.PRELUDE]
     cases = raw_cases = ""
     for g in layout.groups:
@@ -1792,7 +1835,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             f"const SHADOW_BIAS: f32 = {SHADOW_BIAS};\n"
             f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n"
             f"const CUTS: bool = {'true' if cuts else 'false'};\n"
-            f"const OVERLAYS: bool = {'true' if overlays else 'false'};\n")
+            f"const OVERLAYS: bool = {'true' if overlays else 'false'};\n"
+            f"const SKY_MAP: bool = {'true' if hdri and kind in ('shade', 'path') else 'false'};\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
     if kind in ("shade", "path"):
         # The shading kernel only needs the raw per-object fields, not the BVH.
@@ -1814,7 +1858,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             if not pathing:
                 glass_fn += _GLASS_COLOR_FN.format(stack=GLASS_STACK, bias=GLASS_BIAS)
         hit_fns = _HIT_GRID.format(stack=BVH_STACK) if gridded else _HIT_PLAIN
-        main = _OVERLAY_FN + _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn, hit_fns=hit_fns)
+        main = _OVERLAY_FN + _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn, hit_fns=hit_fns,
+                                               hdri_fn=_HDRI_FN if hdri else _HDRI_STUB)
         main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP) if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
