@@ -83,8 +83,9 @@ def test_grid_edits():
         _assert(axis > 0 and wall < 0, f"G2 hole at x={bx:g}: open on its axis, walled",
                 f"axis {axis:.2f}, wall {wall:.2f}")
     g = grid_line(s, [(6.0 + 1.5 * c, 8.0 + 1.5 * c, 0.0) for c in (-1, 0, 1)])
-    # Shelled, so the gusset's centre line is hollow; its walls sit WALL/2 in from each face.
-    wall = grid_line(s, [(6.0 - (2.5 - G.WALL / 2) * math.sqrt(0.5), 8.0 + (2.5 - G.WALL / 2) * math.sqrt(0.5), 0.0)])[0]
+    # Shelled, so the gusset's centre line is hollow; shell() centres each wall on a face, so
+    # probe the face itself (WALL/2 in from it is the wall's inner surface, d ~ 0).
+    wall = grid_line(s, [(6.0 - 2.5 * math.sqrt(0.5), 8.0 + 2.5 * math.sqrt(0.5), 0.0)])[0]
     _assert(wall < 0, "G3 the gusset survives the fillet (its wall is solid)", f"{wall:.2f}, centre {g.round(2)}")
 
 

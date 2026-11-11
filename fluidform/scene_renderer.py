@@ -1779,9 +1779,13 @@ class Scene:
         # Issue #174: clamping to the bare build volume left a part resting
         # on the plate no room below it, so an edit that grows the surface
         # (fillet, offset+, shell, smoothen+) hit the grid's bottom face and
-        # corrupted the underside.
-        lo_bv = self._grid_bv_min - ti.Vector([float(pad)] * 3)
-        hi_bv = self._grid_bv_max + ti.Vector([float(pad)] * 3)
+        # corrupted the underside. The 2-voxel margin keeps the grown surface
+        # off the face itself: with none, a fillet put it exactly on the
+        # bottom face, where float rounding (CPU vs Metal) decided whether
+        # re-distancing saw it.
+        room = max_extent * (2.0 / 256.0) + float(pad) if pad > 0.0 else 0.0
+        lo_bv = self._grid_bv_min - ti.Vector([room] * 3)
+        hi_bv = self._grid_bv_max + ti.Vector([room] * 3)
         b_min = ti.Vector([max(float(b_min[a]), float(lo_bv[a])) for a in range(3)])
         b_max = ti.Vector([min(float(b_max[a]), float(hi_bv[a])) for a in range(3)])
 
