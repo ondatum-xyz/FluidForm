@@ -36,7 +36,7 @@ Design notes
 
 Each scene in scenes.SCENES is a SceneSpec: a name, a zero-arg callable that
 returns (list_of_objects, background_color), and optional camera / tolerance
-overrides.
+overrides, and for grid scenes `sdf_cache` and an `edit` applied to the Scene.
 """
 
 from __future__ import annotations
@@ -88,6 +88,12 @@ class SceneSpec:
     # expected failure, a match fails the test so the marker gets removed,
     # and --regen-goldens leaves the golden alone.
     known_regression: Optional[str] = None
+    # The scene's baked grid (Docs/plans/baked_grid_wgsl.md): `sdf_cache`
+    # renders through the grid; `edit` is called with the Scene after it is
+    # built (a grid edit: offset, shell, fillet, a boolean), which turns the
+    # cache on itself.
+    sdf_cache: bool = False
+    edit: Optional[Callable] = None
 
 
 # ── Rendering ──────────────────────────────────────────────────────────────────
@@ -117,7 +123,11 @@ def render_scene(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.nda
         objects=objects,
         background_color=list(bg),
         headless=True,
+        sdf_cache=spec.sdf_cache,
     )
+    if spec.edit is not None:
+        scene.sync_objects_to_gpu()
+        spec.edit(scene)
 
     scene._ensure_grid_clean()
     scene.sync_uniforms()

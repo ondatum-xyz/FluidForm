@@ -64,17 +64,8 @@ def _scene(edit=None, sdf_cache=False, res=(64, 64)):
 
 
 def _shading(sc, objs):
-    from fluidform.ir.wgsl_scene import Environment, Light, Material
-    sc.sync_uniforms()
-    u = sc.uniforms[None]
-    g = lambda v: tuple(float(x) for x in (v.to_numpy() if hasattr(v, "to_numpy") else v))
-    lights = [Light(g(sc.lights[i].pos), g(sc.lights[i].color), float(sc.lights[i].intensity),
-                    int(sc.lights[i].type)) for i in range(sc.num_lights)]
-    env = Environment(g(u.bg_color), g(u.sky_zenith_color), bool(u.use_gradient),
-                      bool(u.skylight_enabled), g(u.skylight_color), float(u.skylight_intensity))
-    mats = [Material(g(o.material.color), float(o.material.metallic), float(o.material.roughness),
-                     float(o.material.emissivity), g(o.material.radiance), float(o.material.alpha),
-                     float(o.material.ior)) for o in objs]
+    from fluidform.ir.from_scene import wgsl_inputs
+    _, mats, lights, env = wgsl_inputs(sc)
     return mats, lights, env
 
 

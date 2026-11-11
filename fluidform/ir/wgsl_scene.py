@@ -1095,6 +1095,7 @@ fn march(ro: vec3<f32>, rd: vec3<f32>, tile_base: i32) -> vec2<f32> {{
     }}
     let n_unb = u32(C[21]);
     var t = 0.0;
+    var prev = 1.0;
     for (var k = 0; k < {steps}; k = k + 1) {{
         var r = vec2<f32>(1e30, -1.0);
         if (rcnt >= 0) {{
@@ -1118,8 +1119,14 @@ fn march(ro: vec3<f32>, rd: vec3<f32>, tile_base: i32) -> vec2<f32> {{
         }} else {{
             r = scene_field(ro + rd * t, ro, inv, t, 0.001);
         }}
-        // |d|: a ray inside glass sees a negative field.
-        if (abs(r.x) < 0.001 && r.y >= 0.0) {{ return vec2<f32>(t, r.y); }}
+        // |d|: a ray inside glass sees a negative field. A sign change since the last
+        // step is a hit too: a field that overestimates distance (a scene grid's
+        // smoothstep-trilinear samples) can step over the surface, and |d| would
+        // then carry the ray on through the solid. A true distance never crosses.
+        if (r.y >= 0.0 && (abs(r.x) < 0.001 || (k > 0 && (r.x < 0.0) != (prev < 0.0)))) {{
+            return vec2<f32>(t, r.y);
+        }}
+        if (r.y >= 0.0) {{ prev = r.x; }}
         t = t + max(abs(r.x), 0.001);
         if (t > t_max) {{ break; }}
     }}
