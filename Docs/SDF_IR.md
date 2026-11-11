@@ -560,9 +560,9 @@ Lambert, or Cook-Torrance for `metallic > 0.5`, unshadowed; emission;
 the skylight and horizon/zenith ambient at weight 0.15; the background with
 its skylight and sun disk; ACES and gamma 2.2. The normal is a central
 difference of the hit object's raw field (the step guard only rescales it,
-and is irrelevant on the surface). HDRI, build-volume overlays and
-slicing are not mirrored; glass (`alpha < 1`) is shaded as opaque unless
-`glass=True` (see "Glass").
+and is irrelevant on the surface). The HDRI is not mirrored; the editor's
+cuts and overlays are (see "The editor" below); glass (`alpha < 1`) is
+shaded as opaque unless `glass=True` (see "Glass").
 
 `Tests/test_sdf_ir_wgsl_scene.py` M6 checks it without Taichi against the
 formulas in NumPy (a diffuse sphere's centre pixel, the background,
@@ -712,7 +712,7 @@ Differences, all known:
   tolerance of 0.005. The goldens of such scenes will need regenerating, or the Taichi march
   matching, when the renderer is switched; they are not in the test.
 - **Not mirrored:** the secant refinement of the hit, a material's clearcoat and position-
-  dependent colour, the HDRI, the floor and bounding-box overlay, slicing, MIS (off by default),
+  dependent colour, the HDRI, MIS (off by default),
   adaptive sampling, fluid and point-cloud objects, and the Taichi `max_bounces` budget on glass
   chains (the opaque path has no stack).
 - **The scene's baked grid** (`sdf_cache`, grid edits): `WgslScene(trees, grid=scene_grid(scene),
@@ -734,6 +734,22 @@ Differences, all known:
   hit; without it a step past the surface carried the ray through the solid. The golden scenes
   `grid_*` and `sdf_cache_composite` are WGSL renders (`SceneSpec.renderer`): Taichi's own grid render
   is MAE 0.030 off its analytic render of the same scene, the WGSL one 0.005 (`test_wgsl_path`).
+- **The editor** (`wgsl_scene.Editor`, `WgslScene.set_editor`, `PathSession.set_editor`;
+  `from_scene.editor(scene)` reads a `Scene`'s): the build volume, the slice planes, the
+  build-volume clip (`oob_mode` 0) and the picked object, in `C[40 ...]`. Every object's field is cut
+  by the active slices and the clip (`cut`; cutting each object is cutting their union, and a cut only
+  raises a field, so the BVH bounds stay lower bounds), so marching, shadows and normals all see the
+  cut. The overlay (`render_overlays`: the volume's frame and floor, the slice planes, contours of the
+  uncut field on a slice with visuals bit 1) is marched on the camera ray up to its hit and blended
+  in before tone mapping; it matches Taichi's `composite_overlays` to MAE 1e-4 (`test_wgsl_editor`).
+  The picked object's tint (`_apply_highlight_overlay`) is applied on the display from the first
+  sample's camera-ray object (kept in `M2.w`), so a change of pick re-tints without a restart. The cuts
+  and the overlay are compiled in only when the editor uses them (`editor_flags`; a path sample costs
+  the same as before without them). Differences kept, all Taichi bugs: Taichi's shadow rays ignore
+  the slices (a cut face lies in the shadow of what was cut away); it draws a slice plane only
+  over pixels whose camera ray hits an object, and only with a visible frame or floor; its path
+  tracer never applies the clip. Not mirrored: the overlay in reflections (Taichi's background on an
+  escaped bounce draws the frame and floor) and the field heatmap on a slice (visuals bit 2, stage 5).
 - The primary ray uses the per-ray BVH walk of `march`, not the per-tile lists of the trace
   kernel; that is the next speed-up.
 

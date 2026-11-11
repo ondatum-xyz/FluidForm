@@ -12,6 +12,7 @@ value rewrites the parameter buffer and reuses the pipelines.
 """
 from __future__ import annotations
 
+import dataclasses
 import time
 
 import numpy as np
@@ -213,6 +214,7 @@ class WgslScene:
             raise ValueError("a scene grid needs both grid and grid_store")
         self.layout = wgsl_scene.SceneLayout(trees, grid)
         self.grid_store = grid_store
+        self.editor = None
         self.ray_aware = ray_aware
         self.leaf_lists = leaf_lists
         self._pipelines: dict[tuple, object] = {}
@@ -257,16 +259,22 @@ class WgslScene:
         self.layout.set_grid(grid)
         self._upload()
 
+    def set_editor(self, editor) -> None:
+        """The editor's view state (``wgsl_scene.Editor``: build volume,
+        slices, picked object), or None; read by every later dispatch."""
+        self.editor = editor
+
     def _grid_entries(self):
         """The GRID binding, uploading the samples if the store changed."""
         return [(10, self.grid_store.buffer(self.device))] if self.grid_store is not None else []
 
     def _pipeline(self, kind: str, ray_aware: bool, lists: bool = False, shadows: bool = False,
                   glass: bool = False, glass_lists: bool = True, relaxed: bool = False):
-        key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed)
+        cuts, overlays = self._ws.editor_flags(self.editor)
+        key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, cuts, overlays)
         if key not in self._pipelines:
             src = self._ws.emit_scene(self.layout, kind, ray_aware, lists=lists, shadows=shadows, glass=glass,
-                                       glass_lists=glass_lists, relaxed=relaxed)
+                                       glass_lists=glass_lists, relaxed=relaxed, cuts=cuts, overlays=overlays)
             module = self.device.create_shader_module(code=src)
             self._pipelines[key] = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
@@ -332,8 +340,9 @@ class WgslScene:
         return cfg
 
     def _cfg(self, **kw):
-        cfg = np.zeros(40, np.float32)
+        cfg = np.zeros(self._ws.CFG_LEN, np.float32)
         L = self.layout
+        self._ws.editor_cfg(self.editor, cfg, L)
         cfg[21], cfg[22] = L.n_unbounded, L.n_nodes
         # C[37] the objects' own tree, C[38] their unbounded count, C[39] the analytic layer
         cfg[37], cfg[38] = L.resolve_root, L.n_resolve_unb
@@ -464,8 +473,9 @@ class WgslScene:
         of up to ``max_bounces`` interactions; ``seed`` and ``first_sample``
         pick the random streams (the same arguments give the same image).
         Materials, lights and the environment are as for :meth:`render`; a
-        material's coat, textures, the HDRI, the floor and bounding box
-        overlays are not mirrored. For a live view use :class:`PathSession`."""
+        material's coat, textures and the HDRI are not mirrored. The editor
+        state (:meth:`set_editor`) cuts the objects and draws its overlays on
+        the camera ray (not in reflections). For a live view use :class:`PathSession`."""
         sess = PathSession(self, res, materials, lights, env, max_bounces=max_bounces,
                            t_max=t_max, seed=seed)
         sess.set_camera(cam, target)
@@ -510,7 +520,7 @@ class PathSession:
         # the finest stride that fits the budget, instead of Taichi's two full samples
         self.governor = progressive.Governor(budget_ms) if budget_ms else None
         self._motion = (1, 1) if budget_ms else ()
-        self.b_cfg = self.device.create_buffer(size=4 * 40, usage=self._wgpu.BufferUsage.STORAGE
+        self.b_cfg = self.device.create_buffer(size=4 * self._ws.CFG_LEN, usage=self._wgpu.BufferUsage.STORAGE
                                                | self._wgpu.BufferUsage.COPY_DST)
         self._alloc(res)
         self._mat = None
@@ -565,6 +575,20 @@ class PathSession:
         self._mat = self.scene._storage(np.concatenate([mat, e]))
         self._dirty = True
 
+    def set_editor(self, editor) -> None:
+        """New editor state (``wgsl_scene.Editor`` or None) for the scene. A
+        change of the picked object only re-tints the display; any other
+        change restarts."""
+        old = self.scene.editor
+        self.scene.set_editor(editor)
+        if self._cam is not None:
+            self.set_camera(*self._cam)
+        if old is not None and editor is not None and dataclasses.replace(old, highlight=editor.highlight) == editor:
+            if self._displayed:
+                self._show(self._shown_stride)
+        else:
+            self._dirty = True
+
     def mark_scene_dirty(self) -> None:
         """The scene was edited: the next frame restarts (and may animate, see Progressive)."""
         self._dirty = True
@@ -578,17 +602,19 @@ class PathSession:
     # -- kernels -------------------------------------------------------------------------
 
     def _pipe(self, kind):
-        if kind not in self._pipes:
+        flags = self._ws.editor_flags(self.scene.editor) if kind == "path" else ()
+        key = (kind, *flags)
+        if key not in self._pipes:
             if kind == "path":
-                src = self._ws.emit_scene(self.scene.layout, "path")
+                src = self._ws.emit_scene(self.scene.layout, "path", cuts=flags[0], overlays=flags[1])
             elif kind == "tiles":
                 src = self._ws.emit_scene(self.scene.layout, "tiles")
             else:
                 src = self._ws.emit_progressive(kind)
             module = self.device.create_shader_module(code=src)
-            self._pipes[kind] = self.device.create_compute_pipeline(
+            self._pipes[key] = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
-        return self._pipes[kind]
+        return self._pipes[key]
 
     def _dispatch(self, kind, entries, n):
         pipe = self._pipe(kind)
@@ -649,8 +675,10 @@ class PathSession:
         self._tiles_ok = True
 
     def _show(self, stride) -> None:
+        self._shown_stride = stride
         self._write_cfg(0, stride, False)
-        self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display), (7, self.b_prev)],
+        self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display), (7, self.b_prev),
+                                   (8, self.b_m2)],
                        self.res[0] * self.res[1])
 
     def _scan(self) -> int:
