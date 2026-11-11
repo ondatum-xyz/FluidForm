@@ -170,6 +170,13 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "wgsl_grid",
+        "file":    "test_wgsl_grid.py",
+        "desc":    "The scene's baked grid in the WGSL renderer: the grid leaf and both cache modes, the field vs Taichi's sampler, nearest-object materials and grid normals, path tracing vs the analytic scene and Taichi's grid render, edits without a recompile, device limits (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_progressive",
         "file":    "test_wgsl_progressive.py",
         "desc":    "WGSL path tracer's interactive loop: the 4/2/1 stride schedule, camera-move and scene-edit restarts, GPU accumulation and block display, convergence of the image, adaptive tile skipping and the idle state (needs wgpu)",

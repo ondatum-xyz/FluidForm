@@ -41,7 +41,12 @@ def _get_device():
     if _device is None:
         import wgpu
         adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
-        _device = adapter.request_device_sync()
+        # Ask for what the adapter has, not the WebGPU defaults: the path kernel
+        # binds 10 storage buffers (the default is 8) and a scene grid is 64 MiB.
+        want = ("max-storage-buffers-per-shader-stage", "max-storage-buffer-binding-size",
+                "max-buffer-size")
+        limits = {k: adapter.limits[k] for k in want if k in adapter.limits}
+        _device = adapter.request_device_sync(required_limits=limits)
     return _device
 
 
@@ -189,14 +194,25 @@ class WgslScene:
     ``ray_aware`` (traces only) drops BVH boxes the ray misses and bounds the
     step by the entry distance of boxes ahead; it returns a bound along that
     one ray, so it is never used for :meth:`evaluate`.
+
+    ``grid`` (a ``wgsl_scene.SceneGrid``) and ``grid_store`` (the
+    ``grid_store.GridStore`` holding its samples) draw the scene's baked grid
+    as Taichi does with ``sdf_cache`` on: it is one more object, index
+    ``len(trees)``, which a hit resolves to the nearest tree (its material and
+    normal); see ``SceneGrid.analytic`` for the two modes. The samples are
+    uploaded again when the store changes; a new box is :meth:`set_grid`.
     """
 
-    def __init__(self, trees, ray_aware: bool = True, leaf_lists: bool = True):
+    def __init__(self, trees, ray_aware: bool = True, leaf_lists: bool = True, grid=None,
+                 grid_store=None):
         import wgpu
         from . import wgsl_scene
         self._wgpu, self._ws = wgpu, wgsl_scene
         self.device = _get_device()
-        self.layout = wgsl_scene.SceneLayout(trees)
+        if (grid is None) != (grid_store is None):
+            raise ValueError("a scene grid needs both grid and grid_store")
+        self.layout = wgsl_scene.SceneLayout(trees, grid)
+        self.grid_store = grid_store
         self.ray_aware = ray_aware
         self.leaf_lists = leaf_lists
         self._pipelines: dict[tuple, object] = {}
@@ -235,6 +251,16 @@ class WgslScene:
         self.layout.set_tree(i, tree)
         self._upload()
 
+    def set_grid(self, grid) -> None:
+        """A new box or mode for the scene grid (``wgsl_scene.SceneGrid``):
+        rewrites buffers, no recompile. Changed samples need no call."""
+        self.layout.set_grid(grid)
+        self._upload()
+
+    def _grid_entries(self):
+        """The GRID binding, uploading the samples if the store changed."""
+        return [(10, self.grid_store.buffer(self.device))] if self.grid_store is not None else []
+
     def _pipeline(self, kind: str, ray_aware: bool, lists: bool = False, shadows: bool = False,
                   glass: bool = False, glass_lists: bool = True, relaxed: bool = False):
         key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed)
@@ -260,6 +286,8 @@ class WgslScene:
         if inp is not None:
             entries.append((5, self._storage(inp) if isinstance(inp, np.ndarray) else inp))
         entries += [(b, self._storage(a)) for b, a in extra]
+        if kind != "tiles":
+            entries += self._grid_entries()
         if out is None:
             out = dev.create_buffer(size=out_size * n_out,
                                     usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
@@ -270,7 +298,7 @@ class WgslScene:
             entries = [e for e in entries if e[0] in (2, 4)] + [(9, out)]
         else:
             entries.append((6, out))
-            if kind == "shade" and not (shadows or glass):
+            if kind == "shade" and not (shadows or glass) and self.grid_store is None:
                 entries = [e for e in entries if e[0] not in (2, 3)]
             if kind == "trace":
                 # Always declared; a one-word dummy when lists are off.
@@ -305,7 +333,11 @@ class WgslScene:
 
     def _cfg(self, **kw):
         cfg = np.zeros(40, np.float32)
-        cfg[21], cfg[22] = len(self.layout.unbounded), self.layout.n_nodes
+        L = self.layout
+        cfg[21], cfg[22] = L.n_unbounded, L.n_nodes
+        # C[37] the objects' own tree, C[38] their unbounded count, C[39] the analytic layer
+        cfg[37], cfg[38] = L.resolve_root, L.n_resolve_unb
+        cfg[39] = float(L.grid is not None and L.grid.analytic)
         for k, v in kw.items():
             cfg[k] = v
         return cfg
@@ -368,6 +400,10 @@ class WgslScene:
             mat[3 * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
             mat[3 * k + 1, 3] = m.roughness
             mat[3 * k + 2, :2] = m.alpha, m.ior
+        if self.layout.grid is not None:
+            # the grid's own row, for a grid hit no object claims
+            mat = np.concatenate([mat, np.array([[0.8, 0.8, 0.8, 0.0], [0.0, 0.0, 0.0, 0.5],
+                                                 [1.0, 1.45, 0.0, 0.0]], np.float32)])
         e = np.zeros((4 + 3 * max(len(lights), 1), 4), np.float32)
         e[0, :3], e[0, 3] = env.bg_color, float(env.use_gradient)
         e[1, :3], e[1, 3] = env.sky_zenith_color, float(env.skylight_enabled)
@@ -598,7 +634,8 @@ class PathSession:
         self._write_cfg(index, stride, adaptive, bounces)
         self._dispatch("path", [(0, sc.b_params), (1, sc.b_obj), (2, sc.b_nodes), (3, sc.b_unb),
                                 (4, self.b_cfg), (6, self.b_acc), (7, self._mat),
-                                (8, self.b_m2), (9, self.b_conv)], self.res[0] * self.res[1])
+                                (8, self.b_m2), (9, self.b_conv)] + sc._grid_entries(),
+                       self.res[0] * self.res[1])
         self.samples_taken += 1
 
     def _build_tiles(self) -> None:

@@ -2,7 +2,7 @@
 
 Stage 3 of `taichi_removal.md`. What the WGSL renderer needs to draw what Taichi draws from the scene's baked SDF grid (grid-edited scenes, `sdf_cache=True`, objects with no IR form). Line numbers are as of `144de38`.
 
-Progress: step 1 done, `GridStore` (`fluidform/grid_store.py`, `Scene.grid_store`) and the WGSL sampler `wgsl_scene.SCENE_GRID_FN`, tested in `Tests/test_grid_store.py`. As built, the Taichi field is written through on every edit rather than filled lazily: the Taichi render kernels still read it every frame. Next: step 2, the grid as a leaf in `WgslScene`.
+Progress: step 1 done, `GridStore` (`fluidform/grid_store.py`, `Scene.grid_store`) and the WGSL sampler `wgsl_scene.SCENE_GRID_FN`, tested in `Tests/test_grid_store.py`. As built, the Taichi field is written through on every edit rather than filled lazily: the Taichi render kernels still read it every frame. Step 2 done: the grid as object `len(trees)` of `WgslScene` (`grid=`, `grid_store=`, `grid_store.scene_grid`), both cache modes, the owner query over the objects' own tree, grid normals, explicit device limits; `Tests/test_wgsl_grid.py`. As built: outside its box the grid object is the box distance plus a voxel (Taichi's + 0.1 overshoots a surface near the face from a ray stepped to the box's entry). Next: step 3, goldens.
 
 ## 1. How Taichi does it today
 

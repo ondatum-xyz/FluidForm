@@ -102,6 +102,20 @@ class GridStore:
         return np.frombuffer(dev.queue.read_buffer(b_o), np.float32).copy()
 
 
+def scene_grid(scene):
+    """``scene``'s baked grid as the WGSL scene draws it: a
+    ``wgsl_scene.SceneGrid`` (box, Taichi's ``grid_size``, and
+    ``has_analytic_layer``), to pass with ``scene.grid_store`` to
+    ``wgsl_run.WgslScene``. None while the scene's grid cache is off."""
+    from .ir.wgsl_scene import SceneGrid
+    if not scene.use_sdf_cache[None]:
+        return None
+    f = lambda v: tuple(float(x) for x in v.to_numpy())
+    return SceneGrid(f(scene.grid_bounds_min[None]), f(scene.grid_bounds_max[None]),
+                     f(scene.grid_size[None]), tuple(scene.grid_res),
+                     bool(scene.has_analytic_layer[None]))
+
+
 _SAMPLE_MAIN = """
 struct Box { gmin: vec4<f32>, gmax: vec4<f32>, gsize: vec4<f32>, res: vec4<i32> };
 @group(0) @binding(0) var<uniform> U: Box;

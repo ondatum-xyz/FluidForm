@@ -713,8 +713,22 @@ Differences, all known:
   matching, when the renderer is switched; they are not in the test.
 - **Not mirrored:** the secant refinement of the hit, a material's clearcoat and position-
   dependent colour, the HDRI, the floor and bounding-box overlay, slicing, MIS (off by default),
-  adaptive sampling, fluid and point-cloud objects, grid-backed baked objects, and the Taichi
-  `max_bounces` budget on glass chains (the opaque path has no stack).
+  adaptive sampling, fluid and point-cloud objects, and the Taichi `max_bounces` budget on glass
+  chains (the opaque path has no stack).
+- **The scene's baked grid** (`sdf_cache`, grid edits): `WgslScene(trees, grid=scene_grid(scene),
+  grid_store=scene.grid_store)` (`grid_store.scene_grid`). The grid is one more object, index
+  `len(trees)`, sampled as `sample_sdf_grid` (`wgsl_scene.SCENE_GRID_FN`) from a GRID buffer
+  (binding 10) that is uploaded again only when the store changes. Without Taichi's analytic layer
+  only the grid is marched; with it, the grid and every object, as on Taichi (so the objects as they
+  are override the grid's edits there too). A grid hit takes the material of the nearest object by
+  its own field (a point query over the objects' own tree, appended to NODES at `C[37]`) and a
+  normal by central differences a voxel wide. Outside its box the grid object is the box distance
+  plus a voxel, not Taichi's + 0.1: a ray stepped to the box's entry can round to just outside it,
+  and 0.1 jumps the grid's 2-voxel margin into a surface near the face. A cached, unedited scene
+  path-traces as the analytic one (MAE 0.0002); against Taichi's grid render the error is about
+  0.008 (shelled box), mostly a diagonal grain on Taichi's grid-shaded faces that the analytic
+  render doesn't have. Differences kept: when the grid wins a step with the analytic layer on,
+  Taichi keeps the owner of the last step an object won; WGSL asks the point query.
 - The primary ray uses the per-ray BVH walk of `march`, not the per-tile lists of the trace
   kernel; that is the next speed-up.
 

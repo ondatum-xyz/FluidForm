@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The WGSL renderer draws the scene's baked grid.** `WgslScene(trees, grid=scene_grid(scene),
+  grid_store=scene.grid_store)` renders grid-edited and `sdf_cache` scenes: the grid is one more object, with
+  Taichi's two modes (grid only, or with the analytic layer), the nearest object's material for a grid hit and
+  voxel-wide grid normals. A cached, unedited scene path-traces as the analytic one; a shelled one is within
+  MAE 0.008 of Taichi's grid render. `wgsl_run` now asks the adapter for its storage-buffer and buffer-size
+  limits. New suite `wgsl_grid`.
 - **The baked grid on the CPU: `Scene.grid_store`.** A `GridStore` holds the scene's SDF grid as a NumPy array
   for grid edits, booleans, exports and the WGSL renderer; `sdf_grid` stays the Taichi copy the render kernels
   read. A bake drops the CPU copy (read back on demand), an edit writes through, and a version count means the
