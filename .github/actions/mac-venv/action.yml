@@ -1,9 +1,8 @@
 name: Python venv on the self-hosted Mac
 description: >
-  setup-python, then a throwaway venv in RUNNER_TEMP put first on PATH, plus a
-  persistent Taichi kernel cache of CI's own. The runner's tool-cache Python is
-  shared by every job, so installing into it directly would let one job's
-  packages (the minimum-version pins, say) leak into the next.
+  A throwaway venv in RUNNER_TEMP, put first on PATH, plus a persistent Taichi
+  kernel cache of CI's own. Every job gets a fresh venv so one job's packages
+  (the minimum-version pins, say) never leak into the next.
 
 inputs:
   python-version:
@@ -12,19 +11,16 @@ inputs:
 runs:
   using: composite
   steps:
-    # Without AGENT_TOOLSDIRECTORY the macOS Python installer writes to
-    # /Users/runner/hostedtoolcache, which only exists on hosted runners.
-    - uses: actions/setup-python@v5
-      id: py
-      env:
-        AGENT_TOOLSDIRECTORY: ${{ runner.tool_cache }}
-      with:
-        python-version: ${{ inputs.python-version }}
+    # uv, not actions/setup-python: setup-python's macOS installer is a .pkg
+    # that wants /Users/runner and sudo, and would write into
+    # /Library/Frameworks, where the maintainer's own 3.10 lives. uv uses an
+    # interpreter already on the Mac, or downloads one into ~/.local/share/uv.
     - shell: bash
       run: |
-        "${{ steps.py.outputs.python-path }}" -m venv "$RUNNER_TEMP/venv"
+        /opt/homebrew/bin/uv venv --seed --python "${{ inputs.python-version }}" "$RUNNER_TEMP/venv"
         echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
         "$RUNNER_TEMP/venv/bin/python" -m pip install -q --upgrade pip
+        "$RUNNER_TEMP/venv/bin/python" -V
     # Same reasoning as gpu-metal.yml: Taichi's default cache is capped at
     # 100 MB and shared with the maintainer's own runs, so it keeps evicting.
     # Separate from the Metal job's cache, which can run at the same time.
