@@ -677,6 +677,37 @@ fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
 }}
 """
 
+# The scene's baked grid (``Scene.sample_sdf_grid``, ``grid_store.GridStore``):
+# GRID is the (res.x, res.y, res.z) vertex samples over the closed box
+# gmin..gmax in C order. Smoothstep-trilinear inside the box, 100 for a
+# neighbour past the last index, the distance to the box + 0.1 outside it.
+# gsize is passed rather than derived: Taichi divides by its grid_size field.
+# Plain WGSL (no format braces).
+SCENE_GRID_FN = """
+fn scene_grid_fetch(I: vec3<i32>, res: vec3<i32>) -> f32 {
+    if (any(I < vec3<i32>(0)) || any(I >= res)) { return 100.0; }
+    return GRID[u32((I.x * res.y + I.y) * res.z + I.z)];
+}
+
+fn sample_scene_grid(p: vec3<f32>, gmin: vec3<f32>, gmax: vec3<f32>, gsize: vec3<f32>,
+                     res: vec3<i32>) -> f32 {
+    if (all(p >= gmin) && all(p <= gmax)) {
+        let gp = (p - gmin) / gsize * (vec3<f32>(res) - 1.0);
+        let base = floor(gp);
+        var f = gp - base;
+        f = f * f * (3.0 - 2.0 * f);
+        let b = vec3<i32>(base);
+        let c00 = mix(scene_grid_fetch(b, res), scene_grid_fetch(b + vec3<i32>(1, 0, 0), res), f.x);
+        let c10 = mix(scene_grid_fetch(b + vec3<i32>(0, 1, 0), res), scene_grid_fetch(b + vec3<i32>(1, 1, 0), res), f.x);
+        let c01 = mix(scene_grid_fetch(b + vec3<i32>(0, 0, 1), res), scene_grid_fetch(b + vec3<i32>(1, 0, 1), res), f.x);
+        let c11 = mix(scene_grid_fetch(b + vec3<i32>(0, 1, 1), res), scene_grid_fetch(b + vec3<i32>(1, 1, 1), res), f.x);
+        return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
+    }
+    let q = abs(p - (gmin + gmax) * 0.5) - (gmax - gmin) * 0.5;
+    return length(max(q, vec3<f32>(0.0))) + 0.1;
+}
+"""
+
 # ENV: [0] bg_color, use_gradient  [1] zenith, skylight_enabled
 #      [2] skylight colour * intensity, has_visible_environment  [3] n_lights
 #      then per light: (pos, type), (colour * intensity, 0), (colour, 0)

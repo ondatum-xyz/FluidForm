@@ -158,6 +158,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "grid_store",
+        "file":    "test_grid_store.py",
+        "desc":    "GridStore: the scene's baked grid on the CPU (lazy read-back after a bake, edits write through to sdf_grid, versions), Scene edits keep both equal, the WGSL grid sampler vs scene_sampling.grid_values and Taichi's sample_sdf_grid, buffer re-upload only after a change (WGSL checks need wgpu)",
+        "timeout": 300,
+    },
+    {
         "name":    "wgsl_path",
         "file":    "test_wgsl_path.py",
         "desc":    "WGSL path tracer (WgslScene.path_trace): background, seeded random streams and 1/sqrt(n) noise, global illumination from bounces, no bias against the committed Taichi goldens of plain opaque scenes (needs wgpu)",
