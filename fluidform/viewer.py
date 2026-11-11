@@ -15,9 +15,9 @@ picks through a WGSL trace. ``Scene.render()``, ``show()``, ``precompile()`` and
 ``start()`` delegate here, so the usual loop runs as before.
 
 Fluids step on NumPy (``FluidSystem.update``) each frame, as ``Scene.render`` steps
-them, and their particles are re-read into the WGSL scene. Scenes the WGSL renderer
-can't draw yet (point clouds, a field, a user ``direct_sdf`` part) keep the Taichi
-window: :func:`unsupported` says why.
+them; their particles, and a point cloud's points, are re-read into the WGSL scene
+when they change (``version``). Scenes the WGSL renderer can't draw yet (a field, a
+user ``direct_sdf`` part) keep the Taichi window: :func:`unsupported` says why.
 """
 from __future__ import annotations
 
@@ -60,9 +60,6 @@ def available() -> bool:
 def unsupported(scene) -> str | None:
     """Why the WGSL renderer can't draw ``scene`` yet, or None if it can (reads only
     ``objects`` and ``has_field``, so it works part way through ``Scene.__init__``)."""
-    from .point_cloud import PointCloud
-    if any(isinstance(o, PointCloud) for o in scene.objects):
-        return "point clouds"
     if scene.has_field:
         return "a field"
     from .ir import nodes as n
@@ -474,7 +471,7 @@ class Viewer:
             step = min(dt, 1.0 / 30.0) * sc.fluid_speed
             for fs in sc.fluid_systems:
                 fs.update(step)
-        versions = tuple(fs.version for fs in sc.fluid_systems)
+        versions = tuple(o.version for o in sc.fluid_systems + sc.point_clouds)
         if versions != self._fluid_versions:
             self._fluid_versions = versions
             self.sync.ws.refresh()              # the particles and their bounds, no recompile

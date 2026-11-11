@@ -51,9 +51,20 @@ class PointCloud(GeometryObject):
         # Atomic counter for dynamic point insertion
         self.current_count = ti.field(dtype=ti.i32, shape=())
         self.current_count[None] = 0
+        self.version = 0          # bumped by every change to the points (the WGSL window re-reads them)
+
+    def add_points(self, new_points, new_colors):
+        """Append points (fields of vec3, offset by ``center``) and their colours."""
+        self._add_points(new_points, new_colors)
+        self.version += 1
+
+    def clear(self):
+        """Remove every point."""
+        self._clear()
+        self.version += 1
 
     @ti.kernel
-    def add_points(self, new_points: ti.template(), new_colors: ti.template()):
+    def _add_points(self, new_points: ti.template(), new_colors: ti.template()):
         """
         O(n) Parallel Insertion. 
         Uses atomic increments to allow multiple points to be added simultaneously.
@@ -65,7 +76,7 @@ class PointCloud(GeometryObject):
                 self.colors[idx] = new_colors[i]
 
     @ti.kernel
-    def clear(self):
+    def _clear(self):
         """O(1) logical clear."""
         self.current_count[None] = 0
 
@@ -79,6 +90,7 @@ class PointCloud(GeometryObject):
         if np_colors is not None:
             self.colors.from_numpy(np_colors[:num_new].astype(np.float32))
         self.current_count[None] = num_new
+        self.version += 1
         if num_new > 0:
             # Tighten the BVH AABB hint to the actual point extents (padded
             # by radius) now that we have them on the CPU side anyway.

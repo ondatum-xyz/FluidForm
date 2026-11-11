@@ -16,7 +16,8 @@ Most recent work at the top. Dates are approximate (derived from git log).
   default); write particles with `set_particles`, not into those fields. The WGSL window steps fluids each frame
   (pause, speed and the Fluid tab apply) with the copy off, and re-reads them into the scene only when they
   changed (`FluidSystem.version`), so a paused fluid converges. `example_fluid_gyroid`'s rig (collision, bed
-  drag, pump) is NumPy too. New suite `fluid_numpy`.
+  drag, pump) is NumPy too. Point clouds draw in the WGSL window as well, re-read when they change
+  (`PointCloud.version`, bumped by `add_points`, `clear` and `load_from_numpy`). New suite `fluid_numpy`.
 - **`Scene.render_image()` and `save_image()`: headless images without reaching into the renderer.**
   `render_image(samples=64, res=None, camera=None, bounces=None, seed=0, backend=None)` returns float32
   (H, W, 3), top row first, from the WGSL path tracer (any resolution, repeatable per seed) where it can draw
@@ -32,7 +33,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   resizing. Ctrl+click picks through a WGSL trace. `Scene.start()`, `precompile()`, `render()` and `show()`
   delegate to it, so example scripts are unchanged; the WGSL renderer compiles in about a second instead of
   Taichi's tens of seconds. `Scene(backend="taichi")` or `FLUIDFORM_BACKEND=taichi` keeps the GGUI window; a
-  scene the WGSL renderer can't draw yet (point clouds, a field, a `direct_sdf` part) opens it by
+  scene the WGSL renderer can't draw yet (a field, a `direct_sdf` part) opens it by
   itself, with a log line (without importing glfw, whose library next to Taichi's own GLFW crashes GGUI). Headless scenes are unchanged (Taichi). The Render tab shows the sample count and
   bounces in place of the Direct/Ray Traced dial, which the WGSL window doesn't need. `wgpu`, `rendercanvas` and
   `glfw` are now dependencies. `from_scene` reads the view without `sync_uniforms` (a Taichi field read costs
