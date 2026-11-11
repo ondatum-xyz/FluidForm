@@ -191,6 +191,20 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "wgsl_refs",
+        "file":    "test_wgsl_refs.py",
+        "desc":    "Visibility and the reference objects' colours in the WGSL renderer: disabled objects and hidden references, the Gizmo's axis colours and a RefImage's texture vs Taichi's path tracer (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
+        "name":    "wgpu_overlay",
+        "file":    "test_wgpu_overlay.py",
+        "desc":    "The controls panel's layer rasterised on wgpu vs the Taichi raster (byte for byte), re-raster only on change, clearing and resizing (needs wgpu)",
+        "timeout": 300,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_progressive",
         "file":    "test_wgsl_progressive.py",
         "desc":    "WGSL path tracer's interactive loop: the 4/2/1 stride schedule, camera-move and scene-edit restarts, GPU accumulation and block display, convergence of the image, adaptive tile skipping and the idle state (needs wgpu)",

@@ -13,6 +13,8 @@ The WGSL path tracer (`WgslScene.path_trace`, kind "path"): the same estimator a
       golden's pixels is zero to 1e-3 (no bias) and the error is the golden's own
       noise, for scenes of plain opaque solids. Thin occluders (ribbons) are
       excluded: Taichi's 12-step shadow march misses them, the WGSL one does not
+  P5  a clearcoated diffuse sphere matches Taichi's path tracer (the coat's direct
+      highlight and its sampled reflection), and differs from the uncoated one
 
 Needs the optional `wgpu` package; P4 also needs Taichi (a Scene is built only to read the
 default lights and environment, nothing is rendered by it).
@@ -147,6 +149,40 @@ def test_goldens(wgsl_run):
           f"signed {diff.mean():+.1e} MAE {np.abs(diff).mean():.4f} (tol {tol})")
 
 
+def test_coat(wgsl_run):
+    print("P5 clearcoat vs Taichi")
+    try:
+        import taichi as ti
+        from fluidform.scene_renderer import Scene
+        from fluidform.primitives import Box, Sphere
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    from fluidform.ir.from_scene import wgsl_inputs
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    cam, tgt, res = (0.0, 2.5, -7.0), (0.0, 0.6, 0.0), (96, 72)
+    objs = [Sphere(center=V(0, 1.0, 0), radius=1.2), Box(center=V(0, -0.5, 0), bounds=V(4.0, 0.3, 3.0))]
+    objs[0].material.color = V(0.5, 0.08, 0.05)
+    objs[0].material.coat, objs[0].material.coat_roughness = 1.0, 0.08
+    sc = Scene(name="c", res=res, objects=objs, background_color=[0.3, 0.35, 0.4], headless=True)
+    sc.sync_objects_to_gpu()
+    sc.sync_uniforms()
+    sc._rt_clear()
+    for k in range(96):
+        sc.render_raytrace_sample(V(*cam), V(*tgt), k, 1, 3)
+    sc._rt_tonemap()
+    a = sc.pixels_accum.to_numpy().astype(np.float32)
+    ws, mats, L, env = wgsl_inputs(sc)
+    check("from_scene reads the coat", mats[0].coat == 1.0 and abs(mats[0].coat_roughness - 0.08) < 1e-6)
+    b = ws.path_trace(cam, tgt, mats, L, env, res, samples=256, max_bounces=3)
+    d = b - a
+    check("matches Taichi's render", np.abs(d).mean() < 0.01 and abs(d.mean()) < 0.003,
+          f"MAE {np.abs(d).mean():.4f}, signed {d.mean():+.4f}")
+    mats[0].coat = 0.0
+    c = ws.path_trace(cam, tgt, mats, L, env, res, samples=64, max_bounces=3)
+    check("and differs from the uncoated sphere", np.abs(c - b).max() > 0.1, f"max {np.abs(c - b).max():.3f}")
+
+
 if __name__ == "__main__":
     try:
         from fluidform.ir import wgsl_run
@@ -159,6 +195,7 @@ if __name__ == "__main__":
     test_streams(wgsl_run)
     test_bounces(wgsl_run)
     test_goldens(wgsl_run)
+    test_coat(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

@@ -6,6 +6,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The WGSL renderer hides disabled objects and references, and colours the reference objects.**
+  `WgslScene.set_hidden` (`from_scene` passes `enabled` and `show_references`) needs no rebuild or recompile;
+  the Gizmo's axis colours and a RefImage's texture are mirrored as material paints (`AxesPaint`, `ImagePaint`).
+  Fix: the clearcoat's Fresnel term clamps its `pow` base (lavapipe returns NaN for a negative one). New suite
+  `wgsl_refs`.
+- **The WGSL path tracer refines its hits and draws clearcoats.** A ray that steps across a surface closes in
+  on it by secant steps, and a camera ray that runs out of steps within half a pixel of a surface hits it, as
+  Taichi's path tracer does; `Material.coat` / `coat_roughness` are mirrored (direct light and the sampled coat
+  reflection; MAE 0.0054 against Taichi). The `grid_offset_box` and `sdf_cache_composite` WGSL goldens were
+  regenerated (one or two edge pixels; MAE 1e-5).
 - **The WGSL renderer takes an HDRI.** `Environment.hdri` / `hdri_exposure` (read from `hdri_pixels` by
   `from_scene.wgsl_inputs`) light the sky, escaped rays and the ambient term as `Scene.sample_hdri` does;
   `PathSession.update(env=...)` swaps it. Within MAE 0.0015 of Taichi's path tracer. New suite `wgsl_hdri`.

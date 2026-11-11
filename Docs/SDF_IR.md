@@ -712,8 +712,7 @@ Differences, all known:
   on the box and the column beneath them), the golden does not: MAE 0.014 and 0.009 against a
   tolerance of 0.005. The goldens of such scenes will need regenerating, or the Taichi march
   matching, when the renderer is switched; they are not in the test.
-- **Not mirrored:** the secant refinement of the hit, a material's clearcoat and position-
-  dependent colour, MIS (off by default),
+- **Not mirrored:** MIS (off by default),
   adaptive sampling, fluid and point-cloud objects, and the Taichi `max_bounces` budget on glass
   chains (the opaque path has no stack).
 - **The scene's baked grid** (`sdf_cache`, grid edits): `WgslScene(trees, grid=scene_grid(scene),
@@ -751,6 +750,21 @@ Differences, all known:
   over pixels whose camera ray hits an object, and only with a visible frame or floor; its path
   tracer never applies the clip. Not mirrored: the overlay in reflections (Taichi's background on an
   escaped bounce draws the frame and floor) and the field heatmap on a slice (visuals bit 2, stage 5).
+- **Hit refinement and clearcoat.** A sign change between two samples of `march` closes in on
+  the surface by secant steps (`REFINE_TRIPS`, the last taken as the hit), and a camera ray that
+  runs out of steps within half a pixel of a surface hits it, as `render_raytrace_sample` (#127/#132).
+  `Material.coat` / `coat_roughness` (MAT row 2 `.z`, `.w`): the direct light of `_coat_direct` and
+  the coat's sampled reflection (probability coat x Fresnel) on diffuse surfaces; a coated sphere
+  is within MAE 0.0054 of Taichi's (`test_wgsl_path` P5).
+- **Visibility and paints.** `WgslScene.set_hidden` (OBJ.w; `from_scene.hidden`: `enabled` off, or a
+  reference with `show_references` off) drops an object from every field without a rebuild or a
+  recompile. A material may carry a paint, a colour that varies over the surface, as the classes
+  that override `get_material` do: `AxesPaint` (the Gizmo: the nearest of its X, Y, Z parts and the
+  origin, red, green, blue, white) and `ImagePaint` (a RefImage: its texture, bilinear, alpha times
+  the opacity, bound at 12). MAT is now 4 rows per object, the fourth naming the paint and its rows
+  (after the environment's); `material(obj, p)` reads them, and the paint code is compiled in only
+  when a material has one (`paint_flags`). Both match Taichi's path tracer (MAE 0.001 and 0.007,
+  `test_wgsl_refs`).
 - **The HDRI** (`Environment.hdri`, (H, W, 3) linear, `hdri_exposure`; `from_scene` reads
   `hdri_pixels` when `hdri_enabled`): bound at 11 and looked up as `sample_hdri` (equirectangular,
   bilinear) for the sky, for escaped rays and for the ambient term's diffuse and specular directions,
