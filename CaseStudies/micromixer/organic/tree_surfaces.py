@@ -26,8 +26,9 @@ def tree_mesh(which, resolution):
     from fluidform.marching_cubes import MarchingCubes
     from fluidform.scene_renderer import Camera, Scene
     objs, g = ex.build_objects()
-    part = {"A": objs[0], "B": objs[1]}[which]
-    scene = Scene(name="tree", res=(64, 36), camera=Camera(pos=(0, 5, 5), target=(0, 0, 0)), objects=[part],
+    part = {"A": objs[0], "B": objs[1], "ALL": None}[which]
+    scene = Scene(name="tree", res=(64, 36), camera=Camera(pos=(0, 5, 5), target=(0, 0, 0)),
+                  objects=objs if part is None else [part],
                   show_controls=False, rt_enabled=False, headless=True)
     mesh = MarchingCubes.mesh_scene(scene, resolution)
     return mesh, part, g
@@ -45,6 +46,33 @@ def write_solids(path, mesh, groups):
                     fh.write("   vertex %.7g %.7g %.7g\n" % tuple(v[k]))
                 fh.write("  endloop\n endfacet\n")
             fh.write(f"endsolid {name}\n")
+
+
+def device_main(resolution):
+    """The whole fluid domain: both trees, the channel and the outlet, cut at both ports and in the outlet tube.
+    Patches: inletA (z < 0), inletB (z > 0), outlet, wall."""
+    out = HERE / "cfd_device"
+    out.mkdir(parents=True, exist_ok=True)
+    mesh, _, g = tree_mesh("ALL", resolution)
+    print("raw mesh: %d faces, watertight %s" % (len(mesh.faces), mesh.is_watertight), flush=True)
+    import example_organic_mixer as ex
+    x_in = -6.0                                                     # inside both ports' flares
+    x_out = g["L_taper_mm"] + g["L_straight_mm"] + ex.LO + 0.6      # in the outlet tube
+    mesh = mesh.slice_plane([x_in, 0, 0], [1, 0, 0], cap=True)
+    mesh = mesh.slice_plane([x_out, 0, 0], [-1, 0, 0], cap=True)
+    mesh.merge_vertices()
+    print("cut mesh: %d faces, watertight %s, volume %.4f mm3" % (len(mesh.faces), mesh.is_watertight, mesh.volume), flush=True)
+    vx = mesh.vertices[mesh.faces][:, :, 0]
+    cz = mesh.triangles_center[:, 2]
+    on_in = np.all(np.abs(vx - x_in) < 1e-6, axis=1)
+    on_out = np.all(np.abs(vx - x_out) < 1e-6, axis=1)
+    groups = {"inletA": np.where(on_in & (cz < 0))[0], "inletB": np.where(on_in & (cz > 0))[0], "outlet": np.where(on_out)[0]}
+    groups["wall"] = np.where(~(on_in | on_out))[0]
+    write_solids(out / "surface.stl", mesh, groups)
+    info = dict(which="ALL", x_in=x_in, x_out=float(x_out), bounds=mesh.bounds.tolist(), volume_mm3=float(mesh.volume),
+                inside=[x_in + 0.2, 0.0, -ex.ZS], faces={k: int(len(v)) for k, v in groups.items()})
+    (out / "surface.json").write_text(json.dumps(info, indent=1))
+    print(json.dumps(info["faces"]), "volume", info["volume_mm3"])
 
 
 def main(which, resolution):
@@ -82,4 +110,5 @@ def main(which, resolution):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 500)
+    res = int(sys.argv[2]) if len(sys.argv) > 2 else 500
+    device_main(res) if sys.argv[1] == "ALL" else main(sys.argv[1], res)

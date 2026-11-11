@@ -246,11 +246,39 @@ class MixerPart(GeometryObject):
         return d
 
 
-def lamella_texture():
-    pass
+@ti.data_oriented
+class ChipBody(GeometryObject):
+    """The clear chip the channels are cut into: a rounded block with the three fluid parts subtracted (and a hair
+    more, so the glass and the fluid don't share a surface). The ports and the outlet tube run out through its ends."""
+
+    direct_sdf = True
+
+    def __init__(self, parts, g, **kwargs):
+        super().__init__(**kwargs)
+        self.pa, self.pb, self.pm = parts
+        L = g["L_taper_mm"] + g["L_straight_mm"]
+        x0 = min(self.pa.x_root, self.pb.x_root) - self.pa.stem_len - 0.25
+        x1 = L + LO + 0.55
+        self.c = ti.Vector([0.5 * (x0 + x1), 0.0, 0.0])
+        self.h = ti.Vector([0.5 * (x1 - x0), LAYER + 0.42, 0.5 * g["W_mix_mm"] + 0.55])
+        self.r = 0.12
+        self.gap = 0.004
+        self.bounds_min = tuple(float(v) for v in (self.c - self.h - 0.05))
+        self.bounds_max = tuple(float(v) for v in (self.c + self.h + 0.05))
+
+    def aabb_hint(self):
+        return self.bounds_min, self.bounds_max
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        q = ti.abs(p - self.c) - (self.h - self.r)
+        box = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + \
+            ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0) - self.r
+        fluid = ti.min(self.pa.SDF(p), ti.min(self.pb.SDF(p), self.pm.SDF(p)))
+        return ti.max(box, -(fluid - self.gap))
 
 
-def build_objects(design=None):
+def build_objects(design=None, body=False):
     g = design or load_design()
     span = g["lam_mm"] * 2 ** g["K"]
     angle = g["angle_deg"]
@@ -269,7 +297,16 @@ def build_objects(design=None):
     sample.material = mat((0.92, 0.38, 0.08))
     reagent.material = mat((0.08, 0.28, 0.92))
     mixed.material = mat((0.55, 0.32, 0.85), emis=0.03, alpha=0.6, rough=0.04)
-    return [sample, reagent, mixed], g
+    objs = [sample, reagent, mixed]
+    if body:
+        chip = ChipBody(objs, g, name="Chip")
+        # clear printed resin: a glass with a pale tint and a faint milky glow at every surface, so the block reads
+        # as a slightly cloudy solid rather than vanishing
+        chip.material = Material(color=ti.Vector([0.9, 0.92, 0.94]), alpha=0.1, metallic=0.0, roughness=0.0, ior=1.5)
+        chip.material.emissivity = 0.01
+        chip.material.radiance = [0.55, 0.58, 0.62]
+        objs.append(chip)
+    return objs, g
 
 
 def build_scene(*, res=(1280, 720), headless=False, show_controls=False):
