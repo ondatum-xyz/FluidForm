@@ -67,9 +67,9 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` �
 
 | Workflow | Runs on | When | What |
 |---|---|---|---|
-| `ci.yml` | GitHub-hosted | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on Linux/Windows/macOS × py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10–3.13 and at minimum dependency versions, CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
-| `nightly.yml` | GitHub-hosted | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
-| `gpu-metal.yml` | self-hosted Mac | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
+| `ci.yml` | self-hosted Mac (`ci`) | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS × py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10–3.13 and at minimum dependency versions, CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
+| `nightly.yml` | self-hosted Mac (`ci`) | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
+| `gpu-metal.yml` | self-hosted Mac (`metal`) | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
 
 Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
 A suite that only fails without a GPU gets `needs_gpu`; one that asks for
@@ -90,14 +90,18 @@ Tests/ci_local.sh -- sdf_ir      # only suites matching sdf_ir
 Each job gets its own venv under `~/.cache/fluidform-ci/local` (override with
 `FF_CI_DIR`), with a Taichi kernel cache of its own and one log per job in
 `logs/`. The test jobs set `TI_ARCH` to the CPU backend (`arm64` or `x64`), which overrides the arch every
-`ti.init` asks for, so they run on the CPU backend as the hosted runners do.
-Not covered: the Windows/macOS wheel smoke jobs, and Python 3.13 (it defaults
+`ti.init` asks for, so they run on the CPU backend as `ci.yml` does.
+Not covered: the wheel smoke jobs, and Python 3.13 (it defaults
 to the 3.10 framework build; `--python` picks another interpreter).
 
-### Self-hosted Metal runner
+### Self-hosted runners
 
-Hosted runners have no GPU, so `gpu-metal.yml` runs on a Mac registered as a
-runner with the extra label `metal`.
+Every workflow runs on the maintainer's Mac mini, which has two runners
+registered: one labelled `metal` (`~/actions-runner`) for `gpu-metal.yml`,
+which needs the real GPU, and one labelled `ci` (`~/actions-runner-ci`) for
+`ci.yml` and `nightly.yml`, so PR checks don't queue behind a Metal run that
+can take hours. Each runner takes one job at a time. To set one up (use
+`--labels ci` and a separate folder for the second):
 
 1. GitHub → repo **Settings → Actions → Runners → New self-hosted runner**,
    macOS / ARM64. Run the download commands it shows, in e.g.
@@ -121,8 +125,9 @@ only run while the Mac is awake and online; queued runs wait. Golden images
 are machine-specific, which is why they run here and not on hosted runners.
 
 **Before the repo goes public:** self-hosted runners execute workflow code on
-your machine. The workflow already refuses PRs from forks; keep it that way,
-and consider restricting the runner to this repository in its settings.
+your machine. `gpu-metal.yml` already refuses PRs from forks, but `ci.yml`
+runs every PR: give its jobs the same fork check (or move them back to hosted
+runners) first, and consider restricting the runners to this repository.
 
 ---
 
