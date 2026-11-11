@@ -118,23 +118,13 @@ def test_goldens(wgsl_run):
     except Exception as e:
         print(f"  [SKIP] Taichi not importable ({e})")
         return
-    g = lambda v: tuple(float(x) for x in (v.to_numpy() if hasattr(v, "to_numpy") else v))
+    from fluidform.ir.from_scene import wgsl_inputs
     for spec in SCENES:
         if spec.name not in _GOLDENS:
             continue
         objs, bg = spec.build()
         sc = Scene(name="g", res=(256, 256), objects=objs, background_color=list(bg), headless=True)
-        sc._ensure_grid_clean()
-        sc.sync_uniforms()
-        u = sc.uniforms[None]
-        L = [Light(g(sc.lights[i].pos), g(sc.lights[i].color), float(sc.lights[i].intensity),
-                   int(sc.lights[i].type)) for i in range(sc.num_lights)]
-        env = Environment(g(u.bg_color), g(u.sky_zenith_color), bool(u.use_gradient),
-                          bool(u.skylight_enabled), g(u.skylight_color), float(u.skylight_intensity))
-        mats = [Material(g(o.material.color), float(o.material.metallic), float(o.material.roughness),
-                         float(o.material.emissivity), g(o.material.radiance), float(o.material.alpha),
-                         float(o.material.ior)) for o in objs]
-        ws = wgsl_run.WgslScene([o.to_ir() for o in objs])
+        ws, mats, L, env = wgsl_inputs(sc)
         img = ws.path_trace(spec.cam_pos, spec.cam_target, mats, L, env, (256, 256),
                             samples=128, max_bounces=3)
         cand = (np.clip(img, 0, 1).transpose(1, 0, 2) * 255 + 0.5).astype(np.uint8) / 255.0
