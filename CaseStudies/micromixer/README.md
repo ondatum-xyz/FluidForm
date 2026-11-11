@@ -57,6 +57,19 @@ A depth-averaged mixing model with closed-form tube resistances. The mixing is s
 
 The simulation reproduces the model when the stripe pattern is mirror-symmetric at the walls, so the mixing model itself holds. The first layout ended on a full A slot at one wall and a full B slot at the other, which left a slow, wall-scale imbalance 12 points short of 99 %; a whole B slot at each wall (7 A + 8 B) does not cure it. The fix is half a B slot at each wall, which needs a nine-leaf reagent tree with the end leaves at half flow (`organic/wall_tree.py`: radii follow the optimiser's law, each leaf radius is solved so every path drops the same pressure, and the tree's resistance equals the optimised eight-leaf tree's, so A : B stays 1 : 3). The hydraulic check covers the straight tubes only, like the rest of the design model.
 
+## CFD of the flow through the trees
+
+The mixing CFD above starts from an assumed inlet. `organic/tree_surfaces.py` and `organic/tree_cfd.py` check the trees themselves in 3D: each tree's fluid volume is taken from the example's own SDF (marching cubes at 7.5 µm, cut flat at the inlet and just short of the slots), meshed with snappyHexMesh (348k cells for A, 832k for B, skewness under 1) and solved with simpleFoam (laminar, Re about 1) at the same 500 Pa from inlet to slots.
+
+| | A (8 leaves) | B (9 leaves) |
+|---|---|---|
+| Flow at 500 Pa, design model (straight tubes) | 46.0 µL/min | 138.1 µL/min |
+| Flow at 500 Pa, CFD | 47.4 µL/min (+3 %) | 174.9 µL/min (+27 %) |
+| Spread of flow among whole-slot leaves | within 0.4 % | within 1.0 % |
+| Share of the end leaves (ideal 6.25 %) | | 5.76 % each |
+
+Every leaf carries its intended share, so the tree layout and the nine-leaf sizing do what they should: A's eight leaves are equal, and B's end leaves carry half of a whole leaf's flow (0.46 against 0.5, a little low). The total does not match the model. The model treats each leaf as a 1.5 mm round tube, but in the built geometry the end of every leaf opens into a slot much wider than the tube (B's whole slot is 234 µm wide against a 116 µm tube), so the real tree is less resistive, B far more than A. At one shared pressure that delivers A : B = 1 : 3.69 instead of 1 : 3.00. Closing that is a calibration: raise B's resistance by 1.27 (B's radii down about 6 %) and re-run.
+
 ## Reproduce
 
 ```bash
@@ -65,6 +78,7 @@ python organic_design.py      # optimise; writes organic_design.json  (a few min
 python wall_tree.py           # size the nine-leaf reagent tree; adds it to organic_design.json
 python organic_validate.py    # the nodal check and the print-error study
 python organic_cfd.py         # OpenFOAM mixing runs (needs Docker); then --plot for the figure
+python tree_surfaces.py A 800 && python tree_surfaces.py B 800 && python tree_cfd.py   # 3D flow through the trees (Docker)
 cd ../../..
 python Examples/Advanced/example_organic_mixer.py                 # interactive
 python CaseStudies/micromixer/organic/render_organic.py out.png hero
