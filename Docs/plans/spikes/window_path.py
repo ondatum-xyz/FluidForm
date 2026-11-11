@@ -1,4 +1,4 @@
-"""Spike 2: the WGSL path tracer in the window. Run: python Docs/plans/spikes/window_path.py [seconds_to_autoclose] [snapshot.png]
+"""Spike 2: the WGSL path tracer in the window. Run: python Docs/plans/spikes/window_path.py [seconds_to_autoclose] [snapshot.png] [--scene mixed] [--size 1920x1080] [--budget 14] [--vsync off] [--orbit]
 
 `window_spike.py` with the stand-in scene replaced by `PathSession` (wgsl_run): the session
 and the window share one wgpu device, the fragment shader reads the session's display buffer
@@ -16,9 +16,16 @@ from fluidform.controls.context import UIContext
 from fluidform.controls.panel import Panel, Input
 from fluidform.controls.anim import Animator
 
-AUTOCLOSE = float(sys.argv[1]) if len(sys.argv) > 1 else 0.0
-W, H = 960, 600
-canvas = RenderCanvas(size=(W, H), title="FluidForm wgpu spike", update_mode="continuous", present_method="screen")
+def _flag(name, default=None):
+    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv else default
+_pos = [a for i, a in enumerate(sys.argv[1:], 1) if not a.startswith("--") and not sys.argv[i - 1].startswith("--")]
+VSYNC = _flag("--vsync", "on") != "off"
+AUTOCLOSE = float(_pos[0]) if _pos else 0.0
+SNAPSHOT = _pos[1] if len(_pos) > 1 else None
+W, H = (int(x) for x in _flag("--size", "960x600").split("x"))
+BUDGET = float(_flag("--budget", 14.0))          # ms per moving frame (0: Taichi's 2 full samples)
+ORBIT = "--orbit" in sys.argv                     # drive the camera by itself for the first half
+canvas = RenderCanvas(size=(W, H), title="FluidForm wgpu spike", update_mode="continuous", max_fps=1000, vsync=VSYNC, present_method="screen")
 from fluidform.ir import wgsl_run
 from fluidform.ir.wgsl_scene import Material, Light, Environment
 from fluidform.primitives import Box, Sphere, Torus
@@ -36,7 +43,20 @@ objs = [Sphere(radius=1.0, center=[0, 0, 0]), Box(center=[0, -1.6, 0], bounds=[4
 mats = [Material((0.8, 0.3, 0.2)), Material((0.6, 0.6, 0.7)),
         Material((0.2, 0.5, 0.8), metallic=1.0, roughness=0.3)]
 lights = [Light(pos=(0.5, 0.8, -0.5), intensity=3.0, type=1)]
-session = wgsl_run.WgslScene([o.to_ir() for o in objs]).session((W, H), mats, lights, Environment())
+if _flag("--scene") == "mixed":      # 64 objects: spheres, twisted and sheared boxes
+    from fluidform import ir
+    trees, mats = [], []
+    for i in range(4):
+        for j in range(4):
+            for k in range(4):
+                c = (2.2 * (i - 1.5), 2.2 * (j - 1.5), 2.2 * (k - 1.5)); m = (i + j + k) % 3
+                trees.append(ir.Sphere(0.8).at(c) if m == 0 else
+                             ir.Box((0.6, 0.6, 0.6)).at(c).twist(0.5, axis=1, pivot=c) if m == 1 else
+                             ir.Box((0.6, 0.5, 0.7)).at(c).shear((0.3, 0, 0, 0, 0, 0), pivot=c))
+                mats.append(Material((0.6, 0.5, 0.4)))
+else:
+    trees = [o.to_ir() for o in objs]
+session = wgsl_run.WgslScene(trees).session((W, H), mats, lights, Environment(), budget_ms=BUDGET or None)
 state = dict(yaw=0.0, pitch=0.0, dist=1.0, lmb=False, mx=None, my=None, prev=(None, None),
              pressed=False, released=False, keys=[], shift=False, vals=dict(exposure=0.5, glass=True, mode=0, tab="Render"),
              open={}, log=[])
@@ -93,10 +113,12 @@ def snapshot(path):
     from PIL import Image
     Image.fromarray(np.frombuffer(data, np.uint8).reshape(H, W, 4)[..., :3]).save(path)
 
+uploaded = [-1]
 def upload_layer():
     ui.overlay.flush()
     layer, _ = ui.overlay._fields if ui.overlay._fields else (None, None)
-    if layer is None: return
+    if layer is None or uploaded[0] == ui.overlay.raster_count: return   # unchanged since the last upload
+    uploaded[0] = ui.overlay.raster_count
     a = layer.to_numpy()                      # (W, H) u32, j from bottom (field order)
     img = np.ascontiguousarray(a.T[::-1])     # rows top-down
     dev.queue.write_texture({"texture": tex}, img.view(np.uint8).reshape(H, W, 4).copy(),
@@ -126,13 +148,17 @@ def draw():
     inp = Input(mx, my, state["lmb"], state["pressed"], state["released"], state["shift"], state["keys"], (mx, my) != state["prev"])
     state["prev"] = (mx, my); state["pressed"] = state["released"] = False; state["keys"] = []
     panel.begin(inp, now, 16.0, 16.0, 0.9 * H, (W, H))
-    panel.header(f"{frames/max(now-t0,1e-6):4.1f} fps  path tracer")
+    # readouts that change every frame would re-raster the panel every frame: refresh 4x a second
+    if now - state.get("txt_t", -1.0) > 0.25:
+        state["txt_t"] = now
+        state["fps_txt"] = f"{frames/max(now-t0,1e-6):4.1f} fps  path tracer"
+        state["samples"] = int(session.sample_counts.max())
+    panel.header(state["fps_txt"])
     v = state["vals"]
     v["tab"] = panel.tab_bar(["Render", "Build", "Lighting"], v["tab"])
     if panel.begin_content(fade_key=v["tab"]):
         if panel.section(state["open"], "scene", "Scene"):
             v["exposure"] = panel.slider_float("Exposure", v["exposure"], 0.0, 2.0)
-            state["samples"] = int(session.sample_counts.max()) if frames % 10 == 0 else state.get("samples", 0)
             panel.hint(f"samples per pixel: {state['samples']}")
             v["glass"] = panel.checkbox("Glass", v["glass"])
             v["mode"] = panel.segmented("Mode", v["mode"], ["Raster", "Trace", "Path"])
@@ -143,9 +169,12 @@ def draw():
     if v["exposure"] != state.get("sky"):
         state["sky"] = v["exposure"]
         session.update(env=Environment(skylight_intensity=0.8 * v["exposure"]))
-    yw, pt, ds = state["yaw"], state["pitch"], 7.0 * state["dist"]
+    orbiting = ORBIT and AUTOCLOSE and now - t0 < AUTOCLOSE / 2
+    if orbiting:
+        state["yaw"] += 0.02
+    yw, pt, ds = state["yaw"], state["pitch"], (7.0 if _flag("--scene") != "mixed" else 16.0) * state["dist"]
     cam = ds * np.array([np.sin(yw) * np.cos(pt), np.sin(pt), -np.cos(yw) * np.cos(pt)])
-    session.frame(cam, np.zeros(3), moving=state["lmb"] and not over, over_ui=bool(over))
+    session.frame(cam, np.zeros(3), moving=(state["lmb"] and not over) or orbiting, over_ui=bool(over))
     dev.queue.write_buffer(ub, 0, np.array([W, H, 0, 0], np.float32).tobytes())
     enc = dev.create_command_encoder()
     rp = enc.begin_render_pass(color_attachments=[{"view": ctx_gpu.get_current_texture().create_view(),
@@ -153,8 +182,13 @@ def draw():
     rp.set_pipeline(pipe); rp.set_bind_group(0, bg); rp.draw(3); rp.end()
     dev.queue.submit([enc.finish()])
     frames += 1
-    if frames == 20 and len(sys.argv) > 2: snapshot(sys.argv[2])
+    if frames == 20 and SNAPSHOT: snapshot(SNAPSHOT)
+    if ORBIT and AUTOCLOSE and not orbiting and "mid" not in state:
+        state["mid"] = (frames, now)
     if AUTOCLOSE and now - t0 > AUTOCLOSE:
+        if "mid" in state:
+            f0, t_mid = state["mid"]
+            print(f"{W}x{H} budget {BUDGET}: moving {f0 / (t_mid - t0):.1f} fps, still {(frames - f0) / (now - t_mid):.1f} fps, stride {session.governor.stride if session.governor else '-'}, last moving frame {session.last_ms:.1f} ms")
         print("frames", frames, "fps", round(frames / (now - t0), 1), "events", state["log"][:3], "yaw", state["yaw"])
         canvas.close()
 canvas.request_draw(draw)

@@ -12,6 +12,8 @@ value rewrites the parameter buffer and reuses the pipelines.
 """
 from __future__ import annotations
 
+import time
+
 import numpy as np
 
 from . import wgsl_emit
@@ -452,10 +454,16 @@ class PathSession:
     index ``i * h + j``) for a presenter to read in place. After editing the
     scene (``WgslScene.set_tree``) or the materials, lights and environment
     (:meth:`update`), the next frame restarts.
+
+    ``budget_ms`` (e.g. 14 for 60 fps) turns on the frame governor: a moving frame is one
+    sample of direct light and ambient (1 bounce) every ``stride``-th pixel, the stride chosen
+    from the measured cost of the last moving frames to fit the budget (1 to 4; the display
+    repeats each sample over its block). Still frames are unchanged. Measuring a moving frame
+    waits for the GPU, so the CPU does not overlap with it while the camera moves.
     """
 
     def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=1000.0,
-                 seed=0, threshold=1e-3):
+                 seed=0, threshold=1e-3, budget_ms=None):
         from . import progressive
         self.scene, self.res = scene, tuple(res)
         self._wgpu, self._ws = scene._wgpu, scene._ws
@@ -463,7 +471,11 @@ class PathSession:
         self.max_bounces, self.t_max, self.seed, self.threshold = int(max_bounces), t_max, seed, threshold
         ts = self._ws.TILE_SIZE
         self.tiles = (-(-res[0] // ts), -(-res[1] // ts))
-        self.state = progressive.Progressive(self.tiles[0] * self.tiles[1])
+        # budget_ms: while the camera moves, one direct-light sample (one bounce) per frame at
+        # the finest stride that fits the budget, instead of Taichi's two full samples
+        self.governor = progressive.Governor(budget_ms) if budget_ms else None
+        self.state = (progressive.Progressive(self.tiles[0] * self.tiles[1], 1, 1) if budget_ms
+                      else progressive.Progressive(self.tiles[0] * self.tiles[1]))
         n = res[0] * res[1]
         B = self._wgpu.BufferUsage
         mk = lambda size, extra=0: self.device.create_buffer(
@@ -477,6 +489,7 @@ class PathSession:
         self._dirty = True
         self._displayed = False
         self.samples_taken = 0
+        self.last_ms = 0.0
         self._pipes = {}
 
     # -- state ---------------------------------------------------------------------------
@@ -531,9 +544,11 @@ class PathSession:
         cp.end()
         self.device.queue.submit([enc.finish()])
 
-    def _write_cfg(self, sample, stride, adaptive):
+    def _write_cfg(self, sample, stride, adaptive, bounces=None):
         cfg = self._cfg_base.copy()
         cfg[30], cfg[31], cfg[32], cfg[33], cfg[34] = sample, self.seed, stride, float(adaptive), self.threshold
+        if bounces is not None:
+            cfg[28] = bounces
         self.device.queue.write_buffer(self.b_cfg, 0, cfg.tobytes())
 
     def set_camera(self, cam, target) -> bool:
@@ -550,10 +565,10 @@ class PathSession:
         self._cfg_base = cfg
         return moved
 
-    def sample(self, index, stride=1, adaptive=False) -> None:
+    def sample(self, index, stride=1, adaptive=False, bounces=None) -> None:
         """Add one path sample per pixel (every ``stride``-th) to the accumulation."""
         sc = self.scene
-        self._write_cfg(index, stride, adaptive)
+        self._write_cfg(index, stride, adaptive, bounces)
         self._dispatch("path", [(0, sc.b_params), (1, sc.b_obj), (2, sc.b_nodes), (3, sc.b_unb),
                                 (4, self.b_cfg), (6, self.b_acc), (7, self._mat),
                                 (8, self.b_m2), (9, self.b_conv)], self.res[0] * self.res[1])
@@ -574,20 +589,28 @@ class PathSession:
     # -- frames --------------------------------------------------------------------------
 
     def frame(self, cam, target, moving=None, over_ui=False) -> bool:
-        """One displayed frame. ``moving`` defaults to "the camera differs from the last
-        frame's". Returns True if the display buffer was rewritten."""
+        """One displayed frame. The camera counts as moving when it differs from the last
+        frame's (a wheel zoom, a drag, a program-driven orbit alike); ``moving=True`` forces it
+        (a drag that has not moved the camera yet). Returns True if the display buffer was rewritten."""
         moved = self.set_camera(cam, target)
-        if moving is None:
-            moving = moved
-        step = self.state.plan(moving=moving, scene_dirty=self._dirty, over_ui=over_ui)
+        moving = moved or bool(moving)      # a camera that changed is moving, however it was driven
+        step = self.state.plan(moving=moving, scene_dirty=self._dirty, over_ui=over_ui,
+                               motion_stride=self.governor.stride if self.governor else 1)
         self._dirty = False
         if step.clear:
             self._clear()
         if step.samples == 0:
             return False
+        timed = self.governor is not None and moving
+        if timed:
+            t0 = time.perf_counter()
         for k in range(step.samples):
-            self.sample(step.first_sample + k, step.stride, step.adaptive)
+            self.sample(step.first_sample + k, step.stride, step.adaptive, step.bounces)
         self._show(step.stride if step.display == "blocks" else 1)
+        if timed:
+            self.device.queue.read_buffer(self.display, 0, 16)      # waits for the frame
+            self.last_ms = (time.perf_counter() - t0) * 1000.0
+            self.governor.record(self.last_ms)
         if step.mark:
             self.state.scanned(self._scan())
         self._displayed = True

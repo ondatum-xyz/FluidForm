@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **WGSL path tracer: frame governor, and any camera change restarts.** `PathSession(budget_ms=...)`
+  renders a moving frame as one 1-bounce sample at the finest stride that fits the budget (measured,
+  1 to 4), dropping the preview samples when the camera stops. A camera that differs from the last
+  frame's now always restarts accumulation (a wheel zoom used to keep accumulating stale samples when the
+  caller did not flag it as moving). The window spike's 26 fps was rendercanvas's default `max_fps=30`;
+  the panel is only re-uploaded when it changes.
 - **The WGSL path tracer has an interactive loop.** `WgslScene.session(...)` returns a
   `PathSession` whose accumulation, tone-mapped display and per-tile convergence stay on the GPU;
   `frame(cam, target)` follows `Scene.render`'s Ray Trace schedule (restart on a scene or camera
