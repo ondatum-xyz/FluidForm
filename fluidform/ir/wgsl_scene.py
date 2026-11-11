@@ -104,6 +104,30 @@ class Light:
 
 
 @dataclass
+class SceneGrid:
+    """The scene's baked grid as the WGSL scene draws it (``Scene.sdf_grid``;
+    the samples are a ``grid_store.GridStore``'s, bound as GRID). ``gsize`` is
+    Taichi's ``grid_size`` field (it divides by it), ``res`` the sample counts.
+    ``analytic`` is Taichi's ``has_analytic_layer``: the march then takes the
+    minimum of the grid and every object (so the objects as they are override
+    the grid's edits, as on Taichi); without it only the grid is marched and
+    the objects are kept to say which one owns a grid hit."""
+    lo: tuple
+    hi: tuple
+    gsize: tuple
+    res: tuple = (256, 256, 256)
+    analytic: bool = False
+
+    @property
+    def tap(self) -> float:
+        """The grid normal's central-difference tap: a voxel (Taichi's tap_grid)."""
+        return float(max(np.asarray(self.gsize, np.float32) / (np.asarray(self.res, np.float32) - 1.0)))
+
+
+GRID_SLOTS = 13   # lo(3) hi(3) gsize(3) res(3) tap
+
+
+@dataclass
 class Environment:
     """Background and ambient, as the Taichi uniforms: horizon colour, zenith
     colour (used when ``use_gradient``), and the skylight fill."""
@@ -119,8 +143,9 @@ class SceneLayout:
     """Groups, slot ranges, parameter values, bounds and BVH for a list of
     trees. Rebuild pieces with :meth:`set_tree` after an edit."""
 
-    def __init__(self, trees):
+    def __init__(self, trees, grid: SceneGrid | None = None):
         self.trees = list(trees)
+        self.grid = grid
         if not self.trees:
             raise ValueError("a scene needs at least one object")
         for i, t in enumerate(self.trees):
@@ -142,15 +167,45 @@ class SceneLayout:
             self.group_of.append(gi)
             self.base.append(offset)
             offset += self.groups[gi].n_params + (GUARD_SLOTS if self.groups[gi].guarded else 0)
+        # The scene grid is object len(trees), with a group (switch case) of its own.
+        self.grid_obj = len(self.trees) if grid is not None else None
+        self.grid_group = len(self.groups) if grid is not None else None
+        self.grid_base = offset
+        if grid is not None:
+            offset += GRID_SLOTS
         self.n_slots = offset
         # Grid data (GridSDF) follows the slots in the same buffer.
         self.grid_offsets, self.grid_data = wgsl_emit.pack_grids(self.trees, offset)
         self.params = np.zeros(max(offset, 1) + len(self.grid_data), np.float32)
         self.params[offset:offset + len(self.grid_data)] = self.grid_data
-        self.bounds: list = [None] * len(self.trees)
+        self.bounds: list = [None] * (len(self.trees) + (grid is not None))
         self._keys = [group_key(t) for t in self.trees]
         for i, t in enumerate(self.trees):
             self._load(i)
+        if grid is not None:
+            self._load_grid()
+        self.build_bvh()
+
+    @property
+    def n_objects(self) -> int:
+        """Objects in OBJ (and material rows): the trees, then the grid if any."""
+        return len(self.bounds)
+
+    def _load_grid(self) -> None:
+        g = self.grid
+        lo, hi = np.asarray(g.lo, np.float32), np.asarray(g.hi, np.float32)
+        b = self.grid_base
+        self.params[b:b + GRID_SLOTS] = [*lo, *hi, *np.asarray(g.gsize, np.float32),
+                                         *np.asarray(g.res, np.float32), g.tap]
+        self.bounds[self.grid_obj] = (lo - _PAD, hi + _PAD)
+
+    def set_grid(self, grid: SceneGrid) -> None:
+        """A new box (or mode) for the scene grid: reloads its slots and the
+        BVH. The samples are the GRID buffer's; pipelines are unaffected."""
+        if self.grid is None:
+            raise ValueError("a scene without a grid needs a new layout")
+        self.grid = grid
+        self._load_grid()
         self.build_bvh()
 
     def _load(self, i):
@@ -184,10 +239,16 @@ class SceneLayout:
         """Median-split tree over the bounded objects. ``nodes`` is
         (N, 8) float32: lo(3), a, hi(3), b with a, b int32 bit patterns;
         a leaf has a = -1 and b = object index, an interior node a, b =
-        children. ``unbounded`` lists the objects with no finite bounds."""
-        bounded = [i for i, b in enumerate(self.bounds) if b is not None]
-        self.unbounded = np.asarray([i for i, b in enumerate(self.bounds) if b is None],
-                                    np.uint32)
+        children. ``unbounded`` lists the objects with no finite bounds.
+
+        With a scene grid: the first ``n_nodes`` rows (root 0) and the first
+        ``n_unbounded`` entries are what is marched (the grid, plus every
+        object when ``grid.analytic``); after them follows a tree over the
+        objects alone (root ``resolve_root``, -1 if none, and ``n_resolve_unb``
+        unbounded ones), the point query that says which object owns a grid hit."""
+        march = list(range(len(self.trees)))
+        if self.grid is not None:
+            march = (march if self.grid.analytic else []) + [self.grid_obj]
         rows: list = []
 
         def build(ids):
@@ -207,22 +268,38 @@ class SceneLayout:
             rows[at] = (lo, left, hi, right)
             return at
 
+        bounded = [i for i in march if self.bounds[i] is not None]
+        unbounded = [i for i in march if self.bounds[i] is None]
         if bounded:
             build(bounded)
         self.n_nodes = len(rows)
+        self.n_unbounded = len(unbounded)
+        self.resolve_root, self.n_resolve_unb = -1, 0
+        if self.grid is not None:
+            objs = range(len(self.trees))
+            resolve = [i for i in objs if self.bounds[i] is not None]
+            self.n_resolve_unb = sum(self.bounds[i] is None for i in objs)
+            unbounded += [i for i in objs if self.bounds[i] is None]
+            if resolve:
+                self.resolve_root = build(resolve)
+        self.unbounded = np.asarray(unbounded, np.uint32)
         arr = np.zeros((max(len(rows), 1), 8), np.float32)
         ints = arr.view(np.int32)
         for k, (lo, a, hi, b) in enumerate(rows):
             arr[k, 0:3], arr[k, 4:7] = lo, hi
             ints[k, 3], ints[k, 7] = a, b
         self.nodes = arr
-        self.obj_table = np.zeros((len(self.trees), 4), np.uint32)
-        self.obj_table[:, 0] = self.group_of
-        self.obj_table[:, 1] = self.base
+        self.obj_table = np.zeros((self.n_objects, 4), np.uint32)
+        nt = len(self.trees)
+        self.obj_table[:nt, 0] = self.group_of
+        self.obj_table[:nt, 1] = self.base
         # 1: the tree intersects or subtracts, whose max() overestimates distance;
         # relaxed tracing must not relax a step it sets (as Taichi's csg_risky).
-        self.obj_table[:, 2] = [int(any(isinstance(nd, (n.Subtract, n.Intersect)) for nd in n.walk(t)))
-                                for t in self.trees]
+        self.obj_table[:nt, 2] = [int(any(isinstance(nd, (n.Subtract, n.Intersect)) for nd in n.walk(t)))
+                                  for t in self.trees]
+        if self.grid is not None:
+            # The grid's trilinear field is not relaxed either.
+            self.obj_table[nt] = (self.grid_group, self.grid_base, 1, 0)
 
 
 # --- WGSL ------------------------------------------------------------------
@@ -314,9 +391,10 @@ _OUT_BINDING = "@group(0) @binding(6) var<storage, read_write> OUT: array<vec4<f
 _TILES_READ = "@group(0) @binding(9) var<storage, read> TILES: array<i32>;\n"
 _TILES_WRITE = "@group(0) @binding(9) var<storage, read_write> TILES: array<i32>;\n"
 
-# One buffer for the materials and the environment (Metal allows 8 storage
-# buffers per stage and the shadowing shade kernel also needs the BVH): the
-# environment rows follow the 3 * n_objects material rows, at C[27].
+# One buffer for the materials and the environment (the WebGPU default is 8
+# storage buffers per stage; wgsl_run asks for the adapter's limit, but the
+# fewer the better): the environment rows follow the 3 * n_objects material
+# rows, at C[27].
 _SHADE_BINDINGS = """\
 @group(0) @binding(7) var<storage, read> MAT: array<vec4<f32>>;
 fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
@@ -708,6 +786,95 @@ fn sample_scene_grid(p: vec3<f32>, gmin: vec3<f32>, gmax: vec3<f32>, gsize: vec3
 }
 """
 
+# A scene grid's object: its box in slots P[b ...] (SceneLayout._load_grid).
+# Outside the box it is the box distance + one voxel (P[b + 12]), not
+# Taichi's + 0.1: a ray stepped to the box's entry can round to just outside
+# it, and a 0.1 step from there jumps the grid's 2-voxel margin into a surface
+# near the face; with nothing added it would read as a hit there.
+_GRID_OBJ_FN = """
+@group(0) @binding(10) var<storage, read> GRID: array<f32>;
+const GRID_OBJ: u32 = {grid_obj}u;
+
+fn scene_grid_obj(p: vec3<f32>, b: u32) -> f32 {{
+    let lo = vec3<f32>(P[b], P[b + 1u], P[b + 2u]);
+    let hi = vec3<f32>(P[b + 3u], P[b + 4u], P[b + 5u]);
+    let q = max(max(lo - p, p - hi), vec3<f32>(0.0));
+    if (any(q > vec3<f32>(0.0))) {{ return length(q) + P[b + 12u]; }}
+    return sample_scene_grid(p, vec3<f32>(P[b], P[b + 1u], P[b + 2u]), vec3<f32>(P[b + 3u], P[b + 4u], P[b + 5u]),
+                             vec3<f32>(P[b + 6u], P[b + 7u], P[b + 8u]),
+                             vec3<i32>(i32(P[b + 9u]), i32(P[b + 10u]), i32(P[b + 11u])));
+}}
+"""
+
+# What a hit id becomes in shading: the object whose material and normal it
+# takes. Without a scene grid that is the hit object itself.
+_HIT_PLAIN = """
+fn hit_owner(id: u32, p: vec3<f32>) -> u32 { return id; }
+fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> { return surface_normal(o, p, fallback); }
+"""
+
+# A grid hit (Taichi's resolving trip, #143): the nearest object by its own
+# field owns it, found by a point query over the objects' own tree (root
+# C[37]; the C[38] unbounded ones follow the marched ones in UNB). Its normal
+# is a central difference a voxel wide (P[b + 12]) of what the march saw
+# there: the grid, and with an analytic layer (C[39]) the objects too.
+_HIT_GRID = """
+fn resolve_point(p: vec3<f32>) -> vec2<f32> {{
+    var best = 1e30;
+    var owner = -1.0;
+    let off = u32(C[21]);
+    for (var k = 0u; k < u32(C[38]); k = k + 1u) {{
+        let o = UNB[off + k];
+        let d = eval_obj_raw(o, p);
+        if (d < best) {{ best = d; owner = f32(o); }}
+    }}
+    let root = i32(C[37]);
+    if (root >= 0) {{
+        var stack: array<i32, {stack}>;
+        var sp = 1;
+        stack[0] = root;
+        loop {{
+            if (sp == 0) {{ break; }}
+            sp = sp - 1;
+            let nd = NODES[stack[sp]];
+            if (length(max(max(nd.lo - p, p - nd.hi), vec3<f32>(0.0))) >= best) {{ continue; }}
+            if (nd.a < 0) {{
+                let d = eval_obj_raw(u32(nd.b), p);
+                if (d < best) {{ best = d; owner = f32(nd.b); }}
+            }} else {{
+                stack[sp] = nd.a; sp = sp + 1;
+                stack[sp] = nd.b; sp = sp + 1;
+            }}
+        }}
+    }}
+    return vec2<f32>(best, owner);
+}}
+
+fn hit_owner(id: u32, p: vec3<f32>) -> u32 {{
+    if (id != GRID_OBJ) {{ return id; }}
+    let r = resolve_point(p);
+    if (r.y < 0.0) {{ return GRID_OBJ; }}
+    return u32(r.y);
+}}
+
+fn grid_tap_field(p: vec3<f32>) -> f32 {{
+    var d = scene_grid_obj(p, OBJ[GRID_OBJ].y);
+    if (C[39] > 0.5) {{ d = min(d, resolve_point(p).x); }}
+    return d;
+}}
+
+fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
+    if (id != GRID_OBJ) {{ return surface_normal(o, p, fallback); }}
+    let h = P[OBJ[GRID_OBJ].y + 12u];
+    let g = vec3<f32>(
+        grid_tap_field(p + vec3<f32>(h, 0.0, 0.0)) - grid_tap_field(p - vec3<f32>(h, 0.0, 0.0)),
+        grid_tap_field(p + vec3<f32>(0.0, h, 0.0)) - grid_tap_field(p - vec3<f32>(0.0, h, 0.0)),
+        grid_tap_field(p + vec3<f32>(0.0, 0.0, h)) - grid_tap_field(p - vec3<f32>(0.0, 0.0, h)));
+    if (dot(g, g) < 1e-20) {{ return fallback; }}
+    return normalize(g);
+}}
+"""
+
 # ENV: [0] bg_color, use_gradient  [1] zenith, skylight_enabled
 #      [2] skylight colour * intensity, has_visible_environment  [3] n_lights
 #      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
@@ -775,6 +942,7 @@ fn surface_normal(o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
     return normalize(g);
 }}
 
+{hit_fns}
 {shadow_fn}
 {glass_fn}
 
@@ -861,9 +1029,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     if (hit.y < 0.0) {{
         color = background(rd);
     }} else {{
-        let obj = u32(hit.y);
         let p = cam + rd * hit.x;
-        let n = surface_normal(obj, p, -rd);
+        let obj = hit_owner(u32(hit.y), p);
+        let n = hit_normal(u32(hit.y), obj, p, -rd);
         if (GLASS && MAT[3u * obj + 2u].x < 0.99) {{
             color = glass_color(obj, p, rd, n);
         }} else {{
@@ -991,9 +1159,9 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
                 if (sky_on) {{ total = total + wgt * background(rd); }}
                 continue;
             }}
-            obj = u32(r.y);
             p = ro + rd * r.x;
-            n = surface_normal(obj, p, -rd);
+            obj = hit_owner(u32(r.y), p);
+            n = hit_normal(u32(r.y), obj, p, -rd);
         }}
         have_hit = false;
         let m2 = MAT[3u * obj + 2u];
@@ -1127,9 +1295,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             terminated = true;
             break;
         }}
-        let obj = u32(r.y);
         let p = ro + rd * r.x;
-        let n = surface_normal(obj, p, -rd);
+        let obj = hit_owner(u32(r.y), p);
+        let n = hit_normal(u32(r.y), obj, p, -rd);
         let m0 = MAT[3u * obj];
         let m1 = MAT[3u * obj + 1u];
         let m2 = MAT[3u * obj + 2u];
@@ -1305,6 +1473,12 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             parts.append(_group_fn(g))
         cases += f"        case {g.index}u: {{ return {g.prefix}_field(p, o.y); }}\n"
         raw_cases += f"        case {g.index}u: {{ return {g.prefix}_sdf(p, o.y); }}\n"
+    gridded = layout.grid is not None and kind != "tiles"
+    if gridded:
+        grid_case = f"        case {layout.grid_group}u: {{ return scene_grid_obj(p, o.y); }}\n"
+        cases += grid_case
+        raw_cases += grid_case
+        parts += [SCENE_GRID_FN, _GRID_OBJ_FN.format(grid_obj=layout.grid_obj)]
     has_in = kind in ("eval", "shade")
     pathing = kind == "path"
     inp = "@group(0) @binding(5) var<storage, read> IN: array<vec4<f32>>;\n" if has_in else ""
@@ -1346,7 +1520,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                                   tile_block=_TILE_BLOCK.format(cap=GLASS_CAP) if pathing else "")
             if not pathing:
                 glass_fn += _GLASS_COLOR_FN.format(stack=GLASS_STACK, bias=GLASS_BIAS)
-        main = _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn)
+        hit_fns = _HIT_GRID.format(stack=BVH_STACK) if gridded else _HIT_PLAIN
+        main = _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn, hit_fns=hit_fns)
         main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP) if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
