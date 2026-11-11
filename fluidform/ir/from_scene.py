@@ -17,14 +17,14 @@ def _vec(v):
 def wgsl_inputs(scene, **kw):
     """``(WgslScene, materials, lights, env)`` for ``scene``; ``kw`` goes to
     ``WgslScene``. Bakes the grid first if it is stale."""
-    from . import wgsl_run
+    from . import bake, wgsl_run
     from ..grid_store import scene_grid
     scene._ensure_grid_clean()
     scene.sync_uniforms()          # once, at build: Taichi kernels run after this may read them
     f = read_fields(scene)
     mats, lights, env = materials(scene), f["lights"], environment(scene, f)
     grid = scene_grid(scene)
-    ws = wgsl_run.WgslScene([o.to_ir() for o in scene.objects], grid=grid,
+    ws = wgsl_run.WgslScene([bake.wgsl_tree(o) for o in scene.objects], grid=grid,
                             grid_store=scene.grid_store if grid is not None else None, **kw)
     ws.set_editor(editor(scene, f))
     ws.set_hidden(hidden(scene, f))
@@ -189,7 +189,8 @@ class SceneSync:
         if sc._scene_dirty:
             sc._scene_dirty = False
             sc._ensure_grid_clean()
-            trees = [o.to_ir() for o in sc.objects]
+            from . import bake
+            trees = [bake.wgsl_tree(o) for o in sc.objects]
             keys = [group_key(t) for t in trees]
             grid_now = sc.use_sdf_cache[None] == 1
             if keys != self._keys or grid_now != (self.ws.layout.grid is not None):
