@@ -161,7 +161,7 @@ class Particles:
 
     def array(self) -> np.ndarray:
         """The live particles, shape (count, 3)."""
-        return self.system.pos.to_numpy()[:int(self.system.num_particles[None])].astype(np.float64)
+        return self.system.positions[:self.system.count].astype(np.float64)
 
     def cells(self, pts: np.ndarray) -> np.ndarray:
         """The grid cell index of each point."""

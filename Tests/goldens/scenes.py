@@ -294,15 +294,9 @@ def _fluid_cube() -> Tuple[list, Vec3]:
     # process runs, so particle positions (and thus the render) differed
     # golden-to-golden even with no code change, exceeding pixel tolerance.
     offsets = (np.random.default_rng(0).random((count, 3)) - 0.5) * 6.0
-    pos_np = fluid.pos.to_numpy()
-    pos_np[:count] = offsets.astype(np.float32)
-    fluid.pos.from_numpy(pos_np)
-    fluid.num_particles[None] = count
-    # FluidSystem.SDF does a metaball lookup through the spatial hash grid,
-    # which spawn_cube() doesn't populate (only step_physics() rebuilds it
-    # afterwards). Without this, the grid is empty and every ray reads the
-    # SDF's background distance -> nothing renders.
-    fluid.grid.build(fluid.pos, fluid.num_particles[None])
+    # set_particles also fills the Taichi copy and its spatial hash grid,
+    # which FluidSystem.SDF's metaball lookup reads.
+    fluid.set_particles(offsets)
     return [fluid], _BG
 
 

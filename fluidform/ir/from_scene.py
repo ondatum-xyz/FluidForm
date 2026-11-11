@@ -18,36 +18,24 @@ def wgsl_inputs(scene, **kw):
     """``(WgslScene, materials, lights, env)`` for ``scene``; ``kw`` goes to
     ``WgslScene``. Bakes the grid first if it is stale."""
     from . import wgsl_run
-    from .wgsl_scene import Environment, Light, Material
     from ..grid_store import scene_grid
     scene._ensure_grid_clean()
-    scene.sync_uniforms()
-    u = scene.uniforms[None]
-    lights = [Light(_vec(scene.lights[i].pos), _vec(scene.lights[i].color), float(scene.lights[i].intensity),
-                    int(scene.lights[i].type)) for i in range(scene.num_lights)]
-    hdri = None
-    if int(scene.hdri_enabled[None]) == 1:
-        hdri = _hdri_image(scene)
-    env = Environment(_vec(u.bg_color), _vec(u.sky_zenith_color), bool(u.use_gradient),
-                      bool(u.skylight_enabled), _vec(u.skylight_color), float(u.skylight_intensity),
-                      hdri, float(scene.hdri_exposure[None]))
-    mats = [Material(_vec(o.material.color), float(o.material.metallic), float(o.material.roughness),
-                     float(o.material.emissivity), _vec(o.material.radiance), float(o.material.alpha),
-                     float(o.material.ior), float(o.material.coat), float(o.material.coat_roughness), _paint(o))
-            for o in scene.objects]
+    scene.sync_uniforms()          # once, at build: Taichi kernels run after this may read them
+    f = read_fields(scene)
+    mats, lights, env = materials(scene), f["lights"], environment(scene, f)
     grid = scene_grid(scene)
     ws = wgsl_run.WgslScene([o.to_ir() for o in scene.objects], grid=grid,
                             grid_store=scene.grid_store if grid is not None else None, **kw)
-    ws.set_editor(editor(scene))
-    ws.set_hidden(hidden(scene))
+    ws.set_editor(editor(scene, f))
+    ws.set_hidden(hidden(scene, f))
     return ws, mats, lights, env
 
 
-def hidden(scene):
+def hidden(scene, fields=None):
     """One flag per object: not drawn (``enabled`` off, or a reference while
     ``show_references`` is off), as ``Scene._eval_obj_sdf`` and its callers skip them."""
     from ..references import References
-    show_refs = int(scene.show_references[None]) != 0
+    show_refs = (fields or read_fields(scene, ("refs",)))["refs"]
     return [int(not getattr(o, "enabled", True) or (isinstance(o, References) and not show_refs))
             for o in scene.objects]
 
@@ -60,30 +48,79 @@ def _paint(obj):
         return AxesPaint(_vec(obj.center), float(obj.size), float(obj.thickness))
     if type(obj).get_material is RefImage.get_material:
         return ImagePaint(_vec(obj.center), _vec(obj.basis_r), _vec(obj.basis_u), float(obj.width),
-                          float(obj.height), float(obj.opacity), obj.texture.to_numpy())
+                          float(obj.height), float(obj.opacity), _texture(obj))
     return None
 
 
-def editor(scene):
-    """The scene's ``wgsl_scene.Editor`` as its uniforms and slices hold it
-    (call ``scene.sync_uniforms()`` first for the theme's current colours)."""
-    from .wgsl_scene import BuildVolume, Editor, Slice
-    u = scene.uniforms[None]
+def _texture(obj):
+    """A RefImage's pixels as one array per texture (a fresh read would count as a change)."""
+    img = getattr(obj, "texture_image", None)
+    if img is None:
+        img = obj.texture_image = obj.texture.to_numpy()
+    return img
+
+
+def editor(scene, fields=None):
+    """The scene's ``wgsl_scene.Editor``, from the values ``sync_uniforms`` would
+    write (the build volume, the theme) and the slices (``fields``: ``read_fields``)."""
+    from .wgsl_scene import BuildVolume, Editor
+    bv = scene.build_volume
     vol = None
-    if scene.build_volume is not None:
-        vol = BuildVolume(_vec(u.bv_center), _vec(u.bv_bounds), int(u.bv_shape), float(u.bv_thickness),
-                          _vec(u.bv_bbox_color), _vec(u.bv_floor_color), float(u.bv_bbox_alpha),
-                          float(u.bv_floor_alpha))
-    slices = []
-    if scene.has_slices:
-        for i in range(scene.num_slices):
-            s = scene.slices[i]
-            if int(s.state):
-                d = _vec(s.data)
-                slices.append(Slice(d[:3], d[3], int(s.state), int(s.visuals)))
-    return Editor(vol, bool(u.show_bbox), bool(u.show_floor), scene.oob_mode == 0 and vol is not None,
-                  tuple(slices), _vec(u.slice_color_in), _vec(u.slice_color_out),
-                  float(u.slice_sdf_density), int(scene.picked_object_id))
+    if bv is not None:
+        vol = BuildVolume(_vec(bv.center_val), _vec(bv.bounds_val), int(bv.shape_id), float(bv.line_thickness),
+                          _vec(scene.active_theme_bbox), _vec(scene.active_theme_floor), float(bv.bbox_alpha),
+                          float(bv.floor_alpha))
+    slices = (fields or read_fields(scene, ("slices",)))["slices"]
+    return Editor(vol, bool(scene.show_bbox), bool(scene.show_floor), scene.oob_mode == 0 and vol is not None,
+                  slices, _vec(scene.active_theme_slice_in), _vec(scene.active_theme_slice_out),
+                  float(scene.slice_sdf_density), int(scene.picked_object_id))
+
+
+# The scene state held in Taichi fields, by part (each read costs a few ms on Metal)
+FIELD_PARTS = ("lights", "slices", "sky", "hdri", "refs")
+
+
+def read_fields(scene, parts=FIELD_PARTS, into=None):
+    """The Taichi-field parts of the view (``FIELD_PARTS``) as Python values, into ``into``."""
+    from .wgsl_scene import Light, Slice
+    out = {} if into is None else into
+    if "lights" in parts:
+        L = scene.lights.to_numpy()
+        out["lights"] = [Light(tuple(map(float, L["pos"][i])), tuple(map(float, L["color"][i])),
+                               float(L["intensity"][i]), int(L["type"][i])) for i in range(scene.num_lights)]
+    if "slices" in parts:
+        sl = []
+        if scene.has_slices:
+            S = scene.slices.to_numpy()
+            for i in range(scene.num_slices):
+                if int(S["state"][i]):
+                    d = tuple(map(float, S["data"][i]))
+                    sl.append(Slice(d[:3], d[3], int(S["state"][i]), int(S["visuals"][i])))
+        out["slices"] = tuple(sl)
+    if "sky" in parts:
+        out["sky"] = (bool(scene.skylight_enabled[None]), _vec(scene.skylight_color[None]),
+                      float(scene.skylight_intensity[None]))
+    if "hdri" in parts:
+        out["hdri"] = (int(scene.hdri_enabled[None]) == 1, float(scene.hdri_exposure[None]))
+    if "refs" in parts:
+        out["refs"] = int(scene.show_references[None]) != 0
+    return out
+
+
+def materials(scene):
+    from .wgsl_scene import Material
+    return [Material(_vec(o.material.color), float(o.material.metallic), float(o.material.roughness),
+                     float(o.material.emissivity), _vec(o.material.radiance), float(o.material.alpha),
+                     float(o.material.ior), float(o.material.coat), float(o.material.coat_roughness), _paint(o))
+            for o in scene.objects]
+
+
+def environment(scene, fields):
+    from .wgsl_scene import Environment
+    sky_on, sky_col, sky_int = fields["sky"]
+    hdri_on, exposure = fields["hdri"]
+    return Environment(_vec(scene.active_theme_bg), _vec(scene.active_theme_sky), bool(scene.use_gradient),
+                       sky_on, sky_col, sky_int, _hdri_image(scene) if hdri_on else None, exposure)
 
 
 def _fingerprint(x):
@@ -129,21 +166,23 @@ class SceneSync:
         self._pushed = self._view
         sc._scene_dirty = False
 
-    def _read_view(self):
-        from .wgsl_scene import Environment, Light, Material  # noqa: F401
+    def _read_view(self, parts=FIELD_PARTS):
+        """The view: Python state every call, the Taichi-field ``parts`` re-read (the rest kept)."""
         sc = self.scene
-        sc.sync_uniforms()
-        _, mats, lights, env = _shading_inputs(sc)
-        return dict(mats=mats, lights=lights, env=env, editor=editor(sc), hidden=hidden(sc),
-                    fp=(_fingerprint(mats), _fingerprint(lights), _fingerprint(env),
-                        _fingerprint(editor(sc)), tuple(hidden(sc))))
+        f = read_fields(sc, parts, getattr(self, "_fields", None))
+        self._fields = f
+        mats, lights, env, ed, hid = materials(sc), f["lights"], environment(sc, f), editor(sc, f), hidden(sc, f)
+        return dict(mats=mats, lights=lights, env=env, editor=ed, hidden=hid,
+                    fp=(_fingerprint(mats), _fingerprint(lights), _fingerprint(env), _fingerprint(ed), tuple(hid)))
 
     def resize(self, res):
         self.res = tuple(res)
         self.session.resize(self.res)
 
-    def update(self, check_view=True) -> bool:
-        """Bring the WGSL side up to date. True if ``session`` is a new object."""
+    def update(self, check_view=True, parts=None) -> bool:
+        """Bring the WGSL side up to date. True if ``session`` is a new object.
+        ``check_view``: compare the view, re-reading the Taichi-field ``parts`` of it
+        (default all, ``FIELD_PARTS``)."""
         from .wgsl_scene import group_key
         sc = self.scene
         new = False
@@ -172,7 +211,7 @@ class SceneSync:
             self.session.mark_scene_dirty()
             check_view = True
         if check_view:
-            v = self._read_view()
+            v = self._read_view(FIELD_PARTS if parts is None else parts)
             old = self._pushed
             if v["fp"] != old["fp"]:
                 fm, fl, fe, fd, fh = v["fp"]
@@ -191,25 +230,6 @@ class SceneSync:
 def _param_values(tree):
     from . import nodes as n
     return n.param_values(tree)
-
-
-def _shading_inputs(scene):
-    """``wgsl_inputs`` without building a scene: (None, materials, lights, env)."""
-    from .wgsl_scene import Environment, Light, Material
-    u = scene.uniforms[None]
-    lights = [Light(_vec(scene.lights[i].pos), _vec(scene.lights[i].color), float(scene.lights[i].intensity),
-                    int(scene.lights[i].type)) for i in range(scene.num_lights)]
-    hdri = None
-    if int(scene.hdri_enabled[None]) == 1:
-        hdri = _hdri_image(scene)
-    env = Environment(_vec(u.bg_color), _vec(u.sky_zenith_color), bool(u.use_gradient),
-                      bool(u.skylight_enabled), _vec(u.skylight_color), float(u.skylight_intensity),
-                      hdri, float(scene.hdri_exposure[None]))
-    mats = [Material(_vec(o.material.color), float(o.material.metallic), float(o.material.roughness),
-                     float(o.material.emissivity), _vec(o.material.radiance), float(o.material.alpha),
-                     float(o.material.ior), float(o.material.coat), float(o.material.coat_roughness), _paint(o))
-            for o in scene.objects]
-    return None, mats, lights, env
 
 
 def _hdri_image(scene):

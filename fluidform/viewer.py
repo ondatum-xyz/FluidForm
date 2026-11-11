@@ -1,0 +1,538 @@
+"""The Scene's window on wgpu: the WGSL path tracer, the controls panel and camera input.
+
+``Scene(backend="wgsl")`` (the default when wgpu and rendercanvas are installed) opens a
+:class:`Window` instead of a Taichi GGUI window. The window offers the slice of
+``ti.ui.Window`` that ``Camera.update`` and the controls panel read (``running``,
+``get_events``, ``is_pressed``, ``get_cursor_pos``, GGUI's key names), so they work
+unchanged, and adds what GGUI lacks: wheel zoom and resizing.
+
+A :class:`Viewer` per scene does each frame's work: ``SceneSync`` keeps a
+``PathSession`` in step with the scene's objects, materials, lights and editor state;
+the session renders on the GPU; the panel and selection HUD rasterise into a
+``WgpuOverlay`` layer; :class:`Presenter` blends the layer over the session's display
+buffer as ``controls.canvas._present`` does, in place on the same device. Ctrl+click
+picks through a WGSL trace. ``Scene.render()``, ``show()``, ``precompile()`` and
+``start()`` delegate here, so the usual loop runs as before.
+
+Fluids step on NumPy (``FluidSystem.update``) each frame, as ``Scene.render`` steps
+them, and their particles are re-read into the WGSL scene. Scenes the WGSL renderer
+can't draw yet (point clouds, a field, a user ``direct_sdf`` part) keep the Taichi
+window: :func:`unsupported` says why.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import time
+
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+# rendercanvas key names -> GGUI's (ti.ui.UP, ti.ui.RETURN, ...); letters arrive lower case
+KEYS = {"ArrowUp": "Up", "ArrowDown": "Down", "ArrowLeft": "Left", "ArrowRight": "Right",
+        "Enter": "Return", "Backspace": "BackSpace", "Escape": "Escape", "Shift": "Shift",
+        "Control": "Control", "Alt": "Alt", "Meta": "Super", "Tab": "Tab", "Delete": "Delete"}
+BUTTONS = {1: "LMB", 2: "RMB", 3: "MMB"}
+PRESS, RELEASE = "Press", "Release"
+
+# the Taichi-field parts of the view (from_scene.FIELD_PARTS) each panel tab edits
+TAB_FIELDS = {"Lighting": ("lights", "sky", "hdri"), "Slicing": ("slices",), "Render": ("refs",)}
+
+WHEEL_ZOOM = 0.0015      # Camera._zoom delta per wheel unit (a notch is about 100)
+WHEEL_SCROLL = 0.5       # panel scroll (pixels) per wheel unit
+
+
+def available() -> bool:
+    """True if the WGSL window can open: wgpu with an adapter, and rendercanvas with glfw.
+    glfw is looked for, not imported: its library loaded next to the GLFW inside Taichi's
+    wheel crashes Taichi's GGUI window (macOS), which a scene may still open."""
+    import importlib.util
+    try:
+        if importlib.util.find_spec("rendercanvas") is None or importlib.util.find_spec("glfw") is None:
+            return False
+        from .ir import wgsl_run
+        return wgsl_run.available()
+    except Exception:
+        return False
+
+
+def unsupported(scene) -> str | None:
+    """Why the WGSL renderer can't draw ``scene`` yet, or None if it can (reads only
+    ``objects`` and ``has_field``, so it works part way through ``Scene.__init__``)."""
+    from .point_cloud import PointCloud
+    if any(isinstance(o, PointCloud) for o in scene.objects):
+        return "point clouds"
+    if scene.has_field:
+        return "a field"
+    from .ir import nodes as n
+    for o in scene.objects:
+        try:
+            tree = o.to_ir()
+        except Exception as e:                       # noqa: BLE001
+            return f"{type(o).__name__} has no IR form ({e})"
+        if any(isinstance(nd, n.Native) for nd in n.walk(tree)):
+            return f"{type(o).__name__} has a Taichi-only (direct_sdf) part"
+    return None
+
+
+def resolve_backend(backend, headless) -> str:
+    """The window backend for a Scene: ``backend`` if given, else ``FLUIDFORM_BACKEND``,
+    else "wgsl" where it can open and "taichi" otherwise. Headless scenes are "taichi"
+    (their render kernels and fields are Taichi's; ``Scene.path_trace`` renders through WGSL)."""
+    b = backend or os.environ.get("FLUIDFORM_BACKEND", "").strip().lower() or None
+    if b not in (None, "wgsl", "taichi"):
+        raise ValueError(f"backend must be 'wgsl' or 'taichi', got {b!r}")
+    if headless:
+        return "taichi"
+    if b is None:
+        return "wgsl" if available() else "taichi"
+    if b == "wgsl" and not available():
+        raise RuntimeError("backend='wgsl' needs wgpu (with a GPU adapter), rendercanvas and glfw: "
+                           "pip install 'fluidform[wgpu]'")
+    return b
+
+
+class Event:
+    """A key or button event, as ``ti.ui.Window.get_events`` returns them."""
+
+    __slots__ = ("key", "type")
+
+    def __init__(self, key, type):
+        self.key, self.type = key, type
+
+    def __repr__(self):
+        return f"Event({self.key!r}, {self.type!r})"
+
+
+class InputState:
+    """Pointer, buttons, keys and wheel, fed with rendercanvas events (:meth:`feed`) and
+    read the way GGUI's window is read. Separate from :class:`Window` so tests can drive it."""
+
+    def __init__(self, size):
+        self.size = (float(size[0]), float(size[1]))
+        self.pos = None
+        self.down = set()
+        self.events = []
+        self.wheel = 0.0
+        self.presses = 0          # key presses so far (one may toggle a Taichi-held setting)
+
+    def feed(self, ev):
+        k = ev["event_type"]
+        if "x" in ev and "y" in ev:
+            self.pos = (float(ev["x"]), float(ev["y"]))
+        for m in ev.get("modifiers", ()) or ():
+            self.down.add(KEYS.get(m, m))
+        if k in ("pointer_down", "pointer_up"):
+            name = BUTTONS.get(ev.get("button"))
+            if name is None:
+                return
+            if k == "pointer_down":
+                self.down.add(name)
+                self.events.append(Event(name, PRESS))
+            else:
+                self.down.discard(name)
+                self.events.append(Event(name, RELEASE))
+        elif k in ("key_down", "key_up"):
+            key = ev.get("key", "")
+            name = KEYS.get(key, key.lower() if len(key) == 1 else key)
+            if k == "key_down":
+                self.down.add(name)
+                self.events.append(Event(name, PRESS))
+                self.presses += 1
+            else:
+                self.down.discard(name)
+                self.events.append(Event(name, RELEASE))
+            if name in ("Shift", "Control", "Alt", "Super") and k == "key_up":
+                self.down.discard(name)
+        elif k == "wheel":
+            self.wheel += float(ev.get("dy", 0.0))
+        if k in ("pointer_up", "pointer_down", "pointer_move"):
+            mods = {KEYS.get(m, m) for m in ev.get("modifiers", ()) or ()}
+            for m in ("Shift", "Control", "Alt", "Super"):
+                if m not in mods:
+                    self.down.discard(m)
+
+    def take_events(self, kind=None):
+        evs = self.events if kind is None else [e for e in self.events if e.type == kind]
+        self.events = []
+        return evs
+
+    def take_wheel(self):
+        w, self.wheel = self.wheel, 0.0
+        return w
+
+    def is_pressed(self, *keys):
+        return any(k in self.down for k in keys)
+
+    def cursor(self):
+        """The pointer as GGUI reports it: (x, y) in [0, 1], y up; None before it is seen."""
+        if self.pos is None:
+            return None
+        w, h = self.size
+        return (self.pos[0] / w, 1.0 - self.pos[1] / h)
+
+
+class Window:
+    """A rendercanvas (glfw) window on the WGSL renderer's device, read like ``ti.ui.Window``."""
+
+    def __init__(self, title, res, vsync=False):
+        from rendercanvas.glfw import RenderCanvas
+        from .ir import wgsl_run
+        self.device = wgsl_run._get_device()
+        self.canvas = RenderCanvas(size=tuple(int(x) for x in res), title=title, update_mode="manual",
+                                   vsync=vsync, present_method="screen")
+        self.context = self.canvas.get_context("wgpu")
+        fmt = self.context.get_preferred_format(self.device.adapter)
+        # the display is tone mapped already: write it as is, not through an sRGB encode
+        self.format = fmt[:-5] if fmt.endswith("-srgb") else fmt
+        self.context.configure(device=self.device, format=self.format)
+        self.input = InputState(res)
+        self._draw = None
+        self.canvas.add_event_handler(self.input.feed, "pointer_move", "pointer_down", "pointer_up",
+                                      "wheel", "key_down", "key_up")
+        self.canvas.request_draw(self._paint)
+
+    # ---- ti.ui.Window's surface -------------------------------------------------
+    @property
+    def running(self):
+        return not self.canvas.get_closed()
+
+    @running.setter
+    def running(self, value):
+        if not value:
+            self.canvas.close()
+
+    def poll(self):
+        """Pump the OS events into :attr:`input` (``get_events`` does this too)."""
+        if not self.canvas.get_closed():
+            self.canvas._process_events()
+        self.input.size = self.logical_size()
+
+    def get_events(self, kind=None):
+        self.poll()
+        return self.input.take_events(kind)
+
+    def is_pressed(self, *keys):
+        return self.input.is_pressed(*keys)
+
+    def get_cursor_pos(self):
+        return self.input.cursor()
+
+    def show(self):
+        """No-op: :meth:`present` puts each frame on screen."""
+
+    def close(self):
+        self.canvas.close()
+
+    # ---- the wgpu side ------------------------------------------------------------
+    def logical_size(self):
+        w, h = self.canvas.get_logical_size()
+        return (max(1.0, float(w)), max(1.0, float(h)))
+
+    def physical_size(self):
+        return tuple(int(x) for x in self.canvas.get_physical_size())
+
+    def present(self, draw):
+        """Run ``draw(texture_view, physical_size)`` on the next surface texture and show it."""
+        if self.canvas.get_closed():
+            return
+        self._draw = draw
+        self.canvas.force_draw()
+
+    def _paint(self):
+        if self._draw is None:
+            return
+        self._draw(self.context.get_current_texture().create_view(), self.physical_size())
+
+
+PRESENT_WGSL = """
+// res (the render's size), phys (the surface's), layer row length, then whether DISP is read
+struct U { res: vec2<f32>, phys: vec2<f32>, lw: f32, has_disp: f32, pad: vec2<f32> };
+@group(0) @binding(0) var<uniform> u: U;
+@group(0) @binding(1) var<storage, read> LAYER: array<u32>;
+@group(0) @binding(2) var<storage, read> DISP: array<vec4<f32>>;
+struct VOut { @builtin(position) pos: vec4<f32> };
+@vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
+    var p = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
+    var o: VOut; o.pos = vec4(p[i], 0.0, 1.0); return o;
+}
+@fragment fn fs(v: VOut) -> @location(0) vec4<f32> {
+    // the render pixel under this surface pixel (HiDPI, or a resize still settling)
+    let px = vec2<u32>(min(v.pos.xy * u.res / u.phys, u.res - vec2(1.0)));
+    let h = u32(u.res.y);
+    var c = vec3<f32>(0.0);
+    // the session indexes i * h + j with j up; the window's y runs down
+    if (u.has_disp > 0.5) { c = clamp(DISP[px.x * h + (h - 1u - px.y)].xyz, vec3(0.0), vec3(1.0)); }
+    // controls.canvas._present: the premultiplied layer over the picture, then truncate to 8 bits
+    let l = LAYER[px.y * u32(u.lw) + px.x];
+    if (l != 0u) {
+        let a = f32((l >> 24u) & 255u) / 255.0;
+        let ui = vec3<f32>(f32(l & 255u), f32((l >> 8u) & 255u), f32((l >> 16u) & 255u)) / 255.0;
+        c = min(ui + c * (1.0 - a), vec3(1.0));
+    }
+    return vec4(floor(c * 255.0) / 255.0, 1.0);
+}
+"""
+
+
+class Presenter:
+    """Draws the session's display with the overlay layer blended over it (``PRESENT_WGSL``)."""
+
+    def __init__(self, device, fmt):
+        import wgpu
+        self._wgpu, self.device, self.format = wgpu, device, fmt
+        B, S = wgpu.BufferUsage, wgpu.ShaderStage
+        module = device.create_shader_module(code=PRESENT_WGSL)
+        self.ub = device.create_buffer(size=32, usage=B.UNIFORM | B.COPY_DST)
+        self.bgl = device.create_bind_group_layout(entries=[
+            {"binding": 0, "visibility": S.FRAGMENT, "buffer": {"type": "uniform"}},
+            {"binding": 1, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}},
+            {"binding": 2, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}}])
+        layout = device.create_pipeline_layout(bind_group_layouts=[self.bgl])
+        self._pipes = {}
+        self._mk = lambda f: device.create_render_pipeline(
+            layout=layout, vertex={"module": module, "entry_point": "vs"},
+            fragment={"module": module, "entry_point": "fs", "targets": [{"format": f}]},
+            primitive={"topology": "triangle-list"})
+        self._group = None
+        self._group_key = None
+        self._dummy = device.create_buffer(size=16, usage=B.STORAGE)
+        self._off = None
+
+    def _pipe(self, fmt):
+        if fmt not in self._pipes:
+            self._pipes[fmt] = self._mk(fmt)
+        return self._pipes[fmt]
+
+    def _bind(self, layer, display):
+        key = (id(layer), id(display))
+        if key != self._group_key:
+            disp = display if display is not None else self._dummy
+            self._group = self.device.create_bind_group(layout=self.bgl, entries=[
+                {"binding": 0, "resource": {"buffer": self.ub, "offset": 0, "size": 32}},
+                {"binding": 1, "resource": {"buffer": layer, "offset": 0, "size": layer.size}},
+                {"binding": 2, "resource": {"buffer": disp, "offset": 0, "size": disp.size}}])
+            self._group_key = key
+        return self._group
+
+    def draw(self, view, phys, res, layer, display, fmt=None):
+        """One full-screen pass into ``view`` (``phys`` pixels): ``display`` (a session's, at
+        ``res``; None for black) under ``layer`` (packed RGBA8 rows of ``res[0]``)."""
+        group = self._bind(layer, display)
+        self.device.queue.write_buffer(self.ub, 0, np.array(
+            [res[0], res[1], phys[0], phys[1], res[0], display is not None, 0, 0], np.float32).tobytes())
+        enc = self.device.create_command_encoder()
+        rp = enc.begin_render_pass(color_attachments=[{"view": view, "load_op": "clear", "store_op": "store",
+                                                       "clear_value": (0, 0, 0, 1)}])
+        rp.set_pipeline(self._pipe(fmt or self.format))
+        rp.set_bind_group(0, group)
+        rp.draw(3)
+        rp.end()
+        self.device.queue.submit([enc.finish()])
+
+    def snapshot(self, res, layer, display):
+        """The presented picture at ``res`` as an (H, W, 3) uint8 array, top row first."""
+        W, H = int(res[0]), int(res[1])
+        T = self._wgpu.TextureUsage
+        if self._off is None or self._off.size[:2] != (W, H):
+            self._off = self.device.create_texture(size=(W, H, 1), format="rgba8unorm",
+                                                   usage=T.RENDER_ATTACHMENT | T.COPY_SRC)
+        self.draw(self._off.create_view(), (W, H), (W, H), layer, display, fmt="rgba8unorm")
+        data = self.device.queue.read_texture({"texture": self._off}, {"bytes_per_row": W * 4, "rows_per_image": H},
+                                              (W, H, 1))
+        return np.frombuffer(data, np.uint8).reshape(H, W, 4)[..., :3].copy()
+
+
+class Viewer:
+    """One Scene's frames on the WGSL renderer (see the module docstring).
+
+    ``window`` is a :class:`Window`, or anything with its surface (a test's stand-in:
+    ``input``, ``logical_size``, ``physical_size``, ``present``)."""
+
+    BUDGET_MS = 14.0          # the frame governor's budget while the camera moves
+    VIEW_POLL_S = 0.25        # how often the Python-side view (materials, editor state) is compared
+    FULL_POLL_S = 2.0         # and the Taichi-field side, while the camera is still
+    RESIZE_SETTLE_S = 0.15    # a window size must hold this long before the render follows it
+
+    def __init__(self, scene, window):
+        self.scene, self.window = scene, window
+        from .ir import wgsl_run
+        self.device = wgsl_run._get_device()
+        self.presenter = Presenter(self.device, getattr(window, "format", "rgba8unorm"))
+        self.sync = None
+        self.idle = False
+        self._view_t = -1.0
+        self._passes_key = (None, None, None)
+        self._full_t = time.perf_counter()
+        self._size_want = (tuple(scene.res), 0.0)
+        self._frame_layer = None
+        self._fluid_versions = ()
+
+    # ---- set-up ----------------------------------------------------------------------
+    @property
+    def session(self):
+        return self.sync.session if self.sync is not None else None
+
+    def overlay(self, res, atlas):
+        from .controls.wgpu_overlay import WgpuOverlay
+        return WgpuOverlay(self.device, res, atlas)
+
+    def precompile(self):
+        """Build the WGSL scene and session and run one frame, so its shaders are compiled."""
+        if self.sync is not None:
+            return
+        why = unsupported(self.scene)
+        if why is not None:
+            raise RuntimeError(f"the WGSL renderer can't draw this scene yet ({why}); "
+                               "use Scene(backend='taichi') or FLUIDFORM_BACKEND=taichi")
+        from .ir.from_scene import SceneSync
+        sc = self.scene
+        t0 = time.perf_counter()
+        sc.show_loading("Compiling the WGSL renderer", 0.0, "Path tracer, BVH and shading shaders")
+        for fs in sc.fluid_systems:
+            fs.taichi_mirror = False         # nothing Taichi reads the particles here
+        sc.sync_objects_to_gpu()
+        self.sync = SceneSync(sc, sc.res, budget_ms=self.BUDGET_MS, max_bounces=int(sc.rt_max_bounces))
+        self.session.frame(sc.camera.pos, sc.camera.target)
+        self.device.queue.read_buffer(self.session.display, 0, 16)       # waits for the compile
+        sc.show_loading("Compiling the WGSL renderer", 1.0, f"Ready in {time.perf_counter() - t0:.1f} s")
+        log.info(f"[FluidForm] WGSL renderer ready ({time.perf_counter() - t0:.1f} s)")
+
+    # ---- per frame -------------------------------------------------------------------
+    def _follow_size(self, now):
+        """A new window size, once it has held for RESIZE_SETTLE_S: the render, the overlay
+        and the panel's layout follow it (until then the old render is stretched)."""
+        lw, lh = self.window.logical_size()
+        want = (int(min(max(round(lw), 64), 8192)), int(min(max(round(lh), 64), 8192)))
+        if want != self._size_want[0]:
+            self._size_want = (want, now)
+        sc = self.scene
+        if want == tuple(sc.res) or now - self._size_want[1] < self.RESIZE_SETTLE_S:
+            return
+        sc.res = want
+        self.sync.resize(want)
+        if sc._ui_ctx is not None:
+            sc._ui_ctx.res = want
+            sc._ui_ctx.overlay.resize(want)
+        cw = sc._controls_window
+        if cw is not None:
+            cw._force = True
+
+    def _view_check(self, now, cam):
+        """What of the view (materials, lights, editor state) to compare this frame. The
+        Python-side state is cheap; each Taichi field costs a few ms to read on Metal, so
+        a panel edit re-reads only its tab's fields, and everything is re-read after a
+        key press, ``scene._view_dirty`` or, while the camera is still, every FULL_POLL_S
+        (a script's edits)."""
+        from .ir.from_scene import FIELD_PARTS
+        sc = self.scene
+        cw = sc._controls_window
+        edits = cw.input_passes if cw is not None else 0
+        key = (edits, sc.picked_object_id, self.window.input.presses)
+        full = (getattr(sc, "_view_dirty", False) or key[2] != self._passes_key[2]
+                or (now - self._full_t > self.FULL_POLL_S and not cam.is_moving))
+        if full:
+            sc._view_dirty = False
+            self._full_t = now
+            parts = FIELD_PARTS
+        elif key[0] != self._passes_key[0]:
+            parts = TAB_FIELDS.get(cw.current_tab, ())
+        elif key[1] != self._passes_key[1] or now - self._view_t > self.VIEW_POLL_S:
+            parts = ()
+        else:
+            return dict(check_view=False)
+        self._passes_key, self._view_t = key, now
+        return dict(check_view=True, parts=parts)
+
+    def render(self, camera=None):
+        """``Scene.render``: wheel zoom, then the scene's edits, then one session frame."""
+        sc = self.scene
+        if self.sync is None:
+            self.precompile()
+        cam = camera if camera is not None else sc.camera
+        now = time.perf_counter()
+        dt = now - sc._last_frame_time
+        sc._last_frame_time = now
+        if dt > 0:
+            sc._fps = 0.85 * sc._fps + 0.15 / dt
+        self._follow_size(now)
+        inp = self.window.input
+        wheel = inp.take_wheel()
+        if wheel:
+            cw = sc._controls_window
+            c = inp.cursor()
+            if cw is not None and cw.panel is not None and c is not None and cw.contains(*c):
+                cw.panel.scroll_by(wheel * WHEEL_SCROLL)
+                cw._force = True
+            else:
+                cam._zoom(-wheel * WHEEL_ZOOM)
+                cam.is_moving = True
+        self.sync.update(**self._view_check(now, cam))
+        if sc.fluid_systems and not sc.fluid_paused and dt > 0:
+            # Scene.render's step: dt clamped to 1/30 s against slow frames, times the speed
+            step = min(dt, 1.0 / 30.0) * sc.fluid_speed
+            for fs in sc.fluid_systems:
+                fs.update(step)
+        versions = tuple(fs.version for fs in sc.fluid_systems)
+        if versions != self._fluid_versions:
+            self._fluid_versions = versions
+            self.sync.ws.refresh()              # the particles and their bounds, no recompile
+            self.session.mark_scene_dirty()
+        if self.session.max_bounces != int(sc.rt_max_bounces):        # the Render tab's slider
+            self.session.max_bounces = int(sc.rt_max_bounces)
+            self.session.mark_scene_dirty()
+        changed = self.session.frame(cam.pos, cam.target, moving=cam.is_moving, over_ui=cam.is_over_ui)
+        sc._rt_frame_count = self.session.samples_per_pixel
+        self.idle = not changed and not cam.is_moving
+
+    def show(self):
+        """``Scene.show``: the panel and HUD into the overlay, then the frame on screen."""
+        sc = self.scene
+        if sc._controls_window:
+            if sc._controls_window.alive:
+                sc._controls_window.update()
+            else:
+                sc._controls_window = None
+        sc._draw_pick_hud()
+        ov = sc._ui_context().overlay
+        ov.flush()
+        disp = self.session.display if self.session is not None else None
+        self.window.present(lambda view, phys: self.presenter.draw(view, phys, sc.res, ov.layer, disp))
+
+    def show_frame(self, frame):
+        """A CPU-drawn frame (``controls.loading.render``: packed RGBA8, (W, H), y up) on screen."""
+        W, H = frame.shape
+        import wgpu
+        rows = np.ascontiguousarray(frame.T[::-1])
+        B = wgpu.BufferUsage
+        if self._frame_layer is None or self._frame_layer.size != rows.nbytes:
+            self._frame_layer = self.device.create_buffer(size=rows.nbytes, usage=B.STORAGE | B.COPY_DST)
+        self.device.queue.write_buffer(self._frame_layer, 0, rows.tobytes())
+        if hasattr(self.window, "poll"):
+            self.window.poll()          # keeps the OS from marking a compiling window as hung
+        self.window.present(lambda view, phys: self.presenter.draw(view, phys, (W, H), self._frame_layer, None))
+
+    def pick(self, px, py) -> int:
+        """The object id at render pixel (px, py) (y up), -1 for the background."""
+        sc = self.scene
+        if self.sync is None:
+            self.precompile()
+        _, ids, _ = self.sync.ws.trace(sc.camera.pos, sc.camera.target, res=tuple(sc.res), t_max=1000.0)
+        return int(ids[px, py])
+
+    def snapshot(self):
+        """What is on screen now, as an (H, W, 3) uint8 array, top row first."""
+        sc = self.scene
+        ov = sc._ui_context().overlay
+        ov.flush()
+        disp = self.session.display if self.session is not None else None
+        return self.presenter.snapshot(sc.res, ov.layer, disp)
+
+
+def attach(scene, window):
+    """Make ``window`` the scene's window, drawn by a new :class:`Viewer`."""
+    scene.window = window
+    scene.canvas = scene.gui_scene = None
+    scene._viewer = Viewer(scene, window)
+    return scene._viewer
