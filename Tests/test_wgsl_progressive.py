@@ -183,13 +183,47 @@ def test_adaptive(wgsl_run):
     check("... until the pointer is over the panel", s2.frame(cam, tgt, over_ui=True))
 
 
+def test_stop(wgsl_run):
+    print("R8 the camera stops")
+    from fluidform.primitives import Box, Sphere
+    objs = [Sphere(radius=1.0, center=[0, 0, 0]), Box(center=[0, -1.6, 0], bounds=[4, 0.5, 4])]
+    mats = [Material((0.8, 0.3, 0.2)), Material((0.6, 0.6, 0.7))]
+    ws = wgsl_run.WgslScene([o.to_ir() for o in objs])
+    L = [Light(pos=(0.5, 0.8, -0.5), intensity=3.0, type=1)]
+    tgt, res = np.zeros(3), (128, 80)
+    for name, budget in (("ungoverned (2 full samples)", None), ("governed, stride 4", 1e-6)):
+        s = ws.session(res, mats, L, None, budget_ms=budget)
+        for k in range(20):
+            s.frame(np.array([0.02 * k, 1.0, -6.0]), tgt)
+        c = np.array([0.38, 1.0, -6.0])
+        s.frame(c, tgt)                              # the last moving frame
+        moving = s.image()
+        grid = np.zeros(res, bool); grid[::4, ::4] = True
+        s.frame(c, tgt)                              # the first still frame
+        first = s.image()
+        ref = ws.path_trace(c, tgt, mats, L, None, res, samples=512, seed=9)
+        d_move = float(np.abs(first - moving).mean())
+        # sharpness: the image's own gradient energy against a block-repeated copy of its grid
+        gx = lambda im: float(np.abs(np.diff(im, axis=0)).mean())
+        blocky = np.repeat(np.repeat(first[::4, ::4], 4, 0), 4, 1)[:res[0], :res[1]]
+        check(f"{name}: the first still frame is not blockier than the last moving one"
+              + ("" if budget else " (and far sharper than 4x4 blocks)"),
+              gx(first) >= 0.8 * gx(moving) and (budget is not None or gx(first) > 1.5 * gx(blocky)),
+              f"edges {gx(first):.4f} vs {gx(moving):.4f}, 4x4 blocks {gx(blocky):.4f}")
+        check(f"{name}: and close to it (no jump)", d_move < 0.03, f"mean change {d_move:.4f}")
+        for _ in range(40):
+            s.frame(c, tgt)
+        check(f"{name}: and it converges to the unbiased image", float(np.abs(s.image() - ref).mean()) < 0.012,
+              f"MAE {np.abs(s.image() - ref).mean():.4f}")
+
+
 def test_governed(wgsl_run):
     print("R7 governed session")
     objs, mats, ws = _scene(wgsl_run)
     L = [Light(pos=(0.5, 0.8, -0.5), intensity=3.0, type=1)]
     cam, tgt, res = np.array([0, 1.0, -6.0]), np.zeros(3), (64, 40)
     s = ws.session(res, mats, L, None, budget_ms=1e-6)
-    for k in range(8):
+    for k in range(20):
         s.frame(cam + np.array([0.02 * k, 0, 0]), tgt)
     check("an impossible budget drives the stride to 4", s.governor.stride == 4, f"{s.governor.stride}")
     n = s.sample_counts
@@ -198,10 +232,10 @@ def test_governed(wgsl_run):
     check("... the moving frame samples every 4th pixel once and the display is not empty",
           bool((n[on] == 1).all() and (n[~on] == 0).all()) and float(s.image().max()) > 0.1)
     g = ws.session(res, mats, L, None, budget_ms=1e6)
-    for k in range(8):
+    for k in range(20):
         g.frame(cam + np.array([0.02 * k, 0, 0]), tgt)
     check("a generous budget keeps it at 1", g.governor.stride == 1 and int(g.sample_counts.min()) == 1)
-    c2 = cam + np.array([0.14, 0, 0])
+    c2 = cam + np.array([0.38, 0, 0])
     for _ in range(70):
         s.frame(c2, tgt)
     ref = ws.path_trace(c2, tgt, mats, L, None, res, samples=512, seed=9)
@@ -223,6 +257,7 @@ if __name__ == "__main__":
         test_session(wgsl_run)
         test_adaptive(wgsl_run)
         test_governed(wgsl_run)
+        test_stop(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

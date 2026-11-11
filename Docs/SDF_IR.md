@@ -740,6 +740,16 @@ Ray Trace mode, kept in `ir/progressive.py` without any GPU so the tests can dri
   (direct light and ambient, no GI) every `stride`-th pixel, the stride (1 to 4, blocks repeated by the
   display) chosen from the measured time of the last moving frames; the preview samples are dropped when
   the camera stops so the converged image is unbiased. Still frames are unchanged;
+- the camera stopping does not drop the resolution: a pixel shows its own samples (a coarse pass
+  only fills pixels it has not reached, from the nearest sampled one), and in governed mode the last
+  moving frame is kept and faded out as each pixel's samples build up (full weight at 8), instead of
+  the stride-4 blocks of a cleared accumulation;
+- the camera ray reads a per-8x8-tile leaf list built once per camera (the trace kernel's lists; the
+  window spike at 1920x1080 over 64 objects: 93-97 fps moving with a 14 ms budget, 40 fps for the
+  3-bounce refinement frames), later rays walk the BVH. The lists changed a sample's cost by under 5%
+  (10.7 vs 11.1 ms at 1080p, 1 bounce): the march and shading are the cost, not the traversal. The
+  window's frame time was dominated by the panel (a 33 MB read-back for the sample readout, full-layer
+  uploads, uncached Pillow text widths), fixed in the spike and `controls/text.py`;
 - `image()` reads the display back, or a presenter reads `display` (vec4 per pixel, `i * h + j`)
   in place.
 

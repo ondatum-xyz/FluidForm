@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **WGSL path tracer: no resolution drop when the camera stops; per-tile primary-ray lists; a faster
+  panel path.** A pixel now shows its own samples (the coarse passes used to show only the stride-aligned
+  ones, a 4x4-block image right after a move) and a governed move's last frame is faded out into the
+  accumulation. The camera ray uses per-tile leaf lists. `Fonts.width` is cached (Pillow's `getlength` was
+  the panel's hottest call) and `Overlay.read_region` copies only the panel's pixels; the window spike
+  reads no GPU buffer for its sample readout. Moving frames at 1920x1080 over 64 objects: 14 fps with
+  Taichi's two full samples, 93-97 fps with `budget_ms=14`.
 - **WGSL path tracer: frame governor, and any camera change restarts.** `PathSession(budget_ms=...)`
   renders a moving frame as one 1-bounce sample at the finest stride that fits the budget (measured,
   1 to 4), dropping the preview samples when the camera stops. A camera that differs from the last

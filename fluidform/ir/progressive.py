@@ -35,6 +35,8 @@ class Step:
     display: str = "none"
     mark: bool = False
     bounces: "int | None" = None     # path depth for this step (None: the session's)
+    keep_preview: bool = False       # save the display (the last moving frame) before this step
+    use_preview: bool = False        # fade the display in from that saved frame
 
 
 class Governor:
@@ -65,6 +67,7 @@ class Progressive:
         self.motion_samples = motion_samples
         self.motion_bounces = motion_bounces
         self._preview_held = False   # the accumulation holds biased (fewer-bounce) preview samples
+        self._fade = False           # the display is fading in from the last moving frame
         self.total_tiles = total_tiles
         self.anim_dirty_count = 0
         self.anim_mode = False
@@ -84,7 +87,9 @@ class Progressive:
     def plan(self, moving: bool = False, scene_dirty: bool = False, over_ui: bool = False,
              motion_stride: int = 1) -> Step:
         clear = False
+        keep = False
         if scene_dirty:
+            self._fade = False
             # Two dirty frames in a row (a live fluid, an animated parameter): stay
             # coarse so every frame shows something.
             self.anim_dirty_count += 1
@@ -99,7 +104,9 @@ class Progressive:
             self._preview_held = False
             self.restart()
             clear = True
+            keep = self._fade = not scene_dirty
         if moving:
+            self._fade = False
             self._preview_held = self.motion_bounces is not None
             self.restart()
             self.frame_count = self.motion_samples
@@ -108,7 +115,8 @@ class Progressive:
                         bounces=self.motion_bounces)
         if self.settled and not over_ui:
             return Step(clear=clear)
-        step = Step(clear=clear, samples=1, first_sample=self.frame_count, stride=self.stride)
+        step = Step(clear=clear, samples=1, first_sample=self.frame_count, stride=self.stride,
+                    keep_preview=keep, use_preview=self._fade)
         self.frame_count += 1
         self.phase += 1
         if self.anim_mode:

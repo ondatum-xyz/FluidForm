@@ -433,6 +433,7 @@ class WgslScene:
         sess = PathSession(self, res, materials, lights, env, max_bounces=max_bounces,
                            t_max=t_max, seed=seed)
         sess.set_camera(cam, target)
+        sess._build_tiles()
         for k in range(samples):
             sess.sample(first_sample + k)
         return sess.image()
@@ -458,8 +459,8 @@ class PathSession:
     ``budget_ms`` (e.g. 14 for 60 fps) turns on the frame governor: a moving frame is one
     sample of direct light and ambient (1 bounce) every ``stride``-th pixel, the stride chosen
     from the measured cost of the last moving frames to fit the budget (1 to 4; the display
-    repeats each sample over its block). Still frames are unchanged. Measuring a moving frame
-    waits for the GPU, so the CPU does not overlap with it while the camera moves.
+    repeats each sample over its block). Still frames are unchanged. Every 4th moving frame is timed
+    (that waits for the GPU).
     """
 
     def __init__(self, scene, res, materials, lights, env=None, max_bounces=3, t_max=1000.0,
@@ -481,15 +482,21 @@ class PathSession:
         mk = lambda size, extra=0: self.device.create_buffer(
             size=size, usage=B.STORAGE | B.COPY_SRC | B.COPY_DST | extra)
         self.b_acc, self.b_m2, self.display = mk(16 * n), mk(16 * n), mk(16 * n)
-        self.b_conv = mk(4 * self.tiles[0] * self.tiles[1])
+        self.b_prev = mk(16 * n)            # the last moving frame, faded out after the camera stops
+        self._use_prev = False
+        # one i32 buffer: the convergence flags (one per tile), then the primary-ray tile lists
+        nt = self.tiles[0] * self.tiles[1]
+        self.b_conv = mk(4 * nt * (2 + self._ws.TILE_CAP))
         self.b_cfg = self.device.create_buffer(size=4 * 40, usage=B.STORAGE | B.COPY_DST)
         self._mat = None
         self.update(materials, lights, env)
         self._cam = None
         self._dirty = True
         self._displayed = False
+        self._tiles_ok = False
         self.samples_taken = 0
         self.last_ms = 0.0
+        self._moving_frames = 0
         self._pipes = {}
 
     # -- state ---------------------------------------------------------------------------
@@ -525,6 +532,8 @@ class PathSession:
         if kind not in self._pipes:
             if kind == "path":
                 src = self._ws.emit_scene(self.scene.layout, "path")
+            elif kind == "tiles":
+                src = self._ws.emit_scene(self.scene.layout, "tiles")
             else:
                 src = self._ws.emit_progressive(kind)
             module = self.device.create_shader_module(code=src)
@@ -546,6 +555,7 @@ class PathSession:
 
     def _write_cfg(self, sample, stride, adaptive, bounces=None):
         cfg = self._cfg_base.copy()
+        cfg[36] = float(self._use_prev)
         cfg[30], cfg[31], cfg[32], cfg[33], cfg[34] = sample, self.seed, stride, float(adaptive), self.threshold
         if bounces is not None:
             cfg[28] = bounces
@@ -557,9 +567,11 @@ class PathSession:
         cam, target = np.asarray(cam, np.float64), np.asarray(target, np.float64)
         moved = self._cam is not None and not (np.array_equal(cam, self._cam[0])
                                                and np.array_equal(target, self._cam[1]))
+        if moved or self._cam is None:
+            self._tiles_ok = False
         self._cam = (cam.copy(), target.copy())
         cfg = self.scene._camera_cfg(cam, target, self.res, self.t_max, 1e-3, 0)
-        cfg[25] = self.tiles[0]
+        cfg[25], cfg[26], cfg[35] = self.tiles[0], self.tiles[1], self.tiles[0] * self.tiles[1]
         cfg[27] = self._mat_rows
         cfg[28] = self.max_bounces
         self._cfg_base = cfg
@@ -568,23 +580,34 @@ class PathSession:
     def sample(self, index, stride=1, adaptive=False, bounces=None) -> None:
         """Add one path sample per pixel (every ``stride``-th) to the accumulation."""
         sc = self.scene
+        if not self._tiles_ok:
+            self._build_tiles()
         self._write_cfg(index, stride, adaptive, bounces)
         self._dispatch("path", [(0, sc.b_params), (1, sc.b_obj), (2, sc.b_nodes), (3, sc.b_unb),
                                 (4, self.b_cfg), (6, self.b_acc), (7, self._mat),
                                 (8, self.b_m2), (9, self.b_conv)], self.res[0] * self.res[1])
         self.samples_taken += 1
 
+    def _build_tiles(self) -> None:
+        """The primary-ray leaf list of every 8x8 tile for this camera and BVH (the sample
+        kernel reads it for the camera ray). Needed after anything that moves a camera or a bound."""
+        if self._cam is None:
+            return
+        self._write_cfg(0, 1, False)
+        self._dispatch("tiles", [(2, self.scene.b_nodes), (4, self.b_cfg), (9, self.b_conv)],
+                       self.tiles[0] * self.tiles[1])
+        self._tiles_ok = True
+
     def _show(self, stride) -> None:
         self._write_cfg(0, stride, False)
-        self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display)],
+        self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display), (7, self.b_prev)],
                        self.res[0] * self.res[1])
 
     def _scan(self) -> int:
         self._write_cfg(0, 1, False)
         self._dispatch("converge", [(4, self.b_cfg), (5, self.b_acc), (8, self.b_m2), (9, self.b_conv)],
                        self.tiles[0] * self.tiles[1])
-        conv = np.frombuffer(self.device.queue.read_buffer(self.b_conv), dtype=np.int32)
-        return int((conv == 1).sum())
+        return self.converged_tiles
 
     # -- frames --------------------------------------------------------------------------
 
@@ -597,11 +620,20 @@ class PathSession:
         step = self.state.plan(moving=moving, scene_dirty=self._dirty, over_ui=over_ui,
                                motion_stride=self.governor.stride if self.governor else 1)
         self._dirty = False
+        if step.keep_preview:
+            enc = self.device.create_command_encoder()
+            enc.copy_buffer_to_buffer(self.display, 0, self.b_prev, 0, self.display.size)
+            self.device.queue.submit([enc.finish()])
+        self._use_prev = step.use_preview
         if step.clear:
             self._clear()
+            self._tiles_ok = False
         if step.samples == 0:
             return False
-        timed = self.governor is not None and moving
+        # timing waits for the GPU (a stall the CPU would otherwise overlap with the next frame's
+        # work), so only every 4th moving frame is timed
+        timed = self.governor is not None and moving and self._moving_frames % 4 == 0
+        self._moving_frames = self._moving_frames + 1 if moving else 0
         if timed:
             t0 = time.perf_counter()
         for k in range(step.samples):
@@ -624,6 +656,12 @@ class PathSession:
         return d.reshape(-1, 4)[:, :3].reshape(self.res[0], self.res[1], 3).copy()
 
     @property
+    def samples_per_pixel(self) -> int:
+        """Samples a full-resolution pixel has had, from the schedule (no GPU read-back; the
+        accumulated counts are ``sample_counts``, which copies the whole buffer)."""
+        return self.state.frame_count
+
+    @property
     def sample_counts(self) -> np.ndarray:
         """Samples taken per pixel, shape ``res``."""
         a = np.frombuffer(self.device.queue.read_buffer(self.b_acc), dtype=np.float32).reshape(-1, 4)
@@ -631,4 +669,6 @@ class PathSession:
 
     @property
     def converged_tiles(self) -> int:
-        return int((np.frombuffer(self.device.queue.read_buffer(self.b_conv), dtype=np.int32) == 1).sum())
+        nt = self.tiles[0] * self.tiles[1]
+        conv = np.frombuffer(self.device.queue.read_buffer(self.b_conv, 0, 4 * nt), dtype=np.int32)
+        return int((conv == 1).sum())
