@@ -1,3 +1,4 @@
+import numpy as np
 import taichi as ti
 from .geometry_object import GeometryObject, Material
 from .spatial_hash import SpatialHash
@@ -22,9 +23,17 @@ class FluidSystem(GeometryObject):
     a smaller custom domain starts at the origin, as it always did.
     A particle outside the grid is clamped into its edge cell, which hides it
     from queries elsewhere: keep the particles inside.
+
+    The simulation runs on NumPy: ``positions``, ``velocities`` and
+    ``particle_colors`` (``max_particles`` rows) and ``count`` are its state.
+    ``pos``, ``vel``, ``colors``, ``num_particles`` and ``grid`` are a Taichi
+    copy for Taichi's renderer and kernels, rewritten after each change while
+    ``taichi_mirror`` is on (the WGSL window turns it off). To place particles
+    use ``set_particles``; writing the Taichi fields directly is not seen by
+    the simulation or the IR. ``seed`` makes ``spawn_cube`` repeatable.
     """
 
-    def __init__(self, max_particles=100000, domain_size=(64,64,64), radius=0.15, origin=None):
+    def __init__(self, max_particles=100000, domain_size=(64,64,64), radius=0.15, origin=None, seed=None):
         ensure_init()
         super().__init__()
         self.bakeable = False  # particle state changes every frame
@@ -43,6 +52,13 @@ class FluidSystem(GeometryObject):
         self.colors = ti.Vector.field(3, dtype=ti.f32, shape=max_particles)
         self.num_particles = ti.field(dtype=ti.i32, shape=())
         self.num_particles[None] = 0
+        self.positions = np.zeros((max_particles, 3), np.float32)
+        self.velocities = np.zeros((max_particles, 3), np.float32)
+        self.particle_colors = np.zeros((max_particles, 3), np.float32)
+        self.count = 0
+        self.taichi_mirror = True
+        self.version = 0          # bumped by every change to the particles
+        self._rng = np.random.default_rng(seed)
         
         # Init Spatial Hash (spacing = 1.0)
         if origin is None:
@@ -56,16 +72,44 @@ class FluidSystem(GeometryObject):
         # Set before adding to a Scene: fluid.obstacle = my_box
         self.obstacle = None
 
-    @ti.kernel
-    def spawn_cube(self, count: int, center: ti.math.vec3, size: ti.f32):
-        base = self.num_particles[None]
-        for i in range(count):
-            if base + i < self.max_particles:
-                offset = ti.Vector([ti.random(), ti.random(), ti.random()]) - 0.5
-                self.pos[base + i] = center + offset * size
-                self.vel[base + i] = ti.Vector([0.0, -5.0, 0.0]) # Initial velocity
-                self.colors[base + i] = ti.Vector([0.2, 0.6, 1.0])
-        self.num_particles[None] += count
+    def spawn_cube(self, count, center, size):
+        """Add ``count`` particles in a cube of side ``size`` around ``center``, falling at
+        5 units/s (as many as fit: ``count`` stops at ``max_particles``)."""
+        n0 = self.count
+        k = max(0, min(int(count), self.max_particles - n0))
+        c = np.asarray([float(center[0]), float(center[1]), float(center[2])], np.float32)
+        self.positions[n0:n0 + k] = c + (self._rng.random((k, 3), np.float32) - 0.5) * np.float32(size)
+        self.velocities[n0:n0 + k] = (0.0, -5.0, 0.0)
+        self.particle_colors[n0:n0 + k] = (0.2, 0.6, 1.0)
+        self.count = n0 + k
+        self._mirror(colors=True)
+
+    def set_particles(self, positions, velocities=None, colors=None):
+        """Replace the particles: ``positions`` (n, 3); velocities zero and colours
+        the spawn colour unless given."""
+        p = np.asarray(positions, np.float32).reshape(-1, 3)
+        n = len(p)
+        if n > self.max_particles:
+            raise ValueError(f"{n} particles, room for {self.max_particles}")
+        self.positions[:n] = p
+        self.velocities[:n] = 0.0 if velocities is None else np.asarray(velocities, np.float32).reshape(-1, 3)
+        self.particle_colors[:n] = (0.2, 0.6, 1.0) if colors is None else np.asarray(colors, np.float32).reshape(-1, 3)
+        self.count = n
+        self._mirror(colors=True)
+
+    def _mirror(self, colors=False, vel=False):
+        """After a change: bump ``version``, copy the state to the Taichi fields and rebuild
+        their cell lists (``taichi_mirror``)."""
+        self.version += 1
+        if not self.taichi_mirror:
+            return
+        self.pos.from_numpy(self.positions)
+        if colors:
+            self.colors.from_numpy(self.particle_colors)
+        if vel:
+            self.vel.from_numpy(self.velocities)
+        self.num_particles[None] = self.count
+        self.grid.build(self.pos, self.count)
 
     @ti.func
     def get_normal(self, sdf_obj: ti.template(), p):
@@ -114,13 +158,68 @@ class FluidSystem(GeometryObject):
 
     def reset(self):
         """Remove all particles from the simulation."""
-        self.num_particles[None] = 0
+        self.count = 0
+        self._mirror()
 
     def update(self, dt, obstacle=None):
-        # If no explicit obstacle is passed, fall back to self.obstacle
+        """One step of ``dt`` seconds: gravity, the floor, the box and the obstacle
+        (``obstacle``, else ``self.obstacle``), on NumPy; the obstacle's distance
+        comes from its IR (``GeometryObject.evaluate``). An obstacle with a Taichi-only
+        (``direct_sdf``) part steps in Taichi's kernel instead."""
         obs = obstacle if obstacle is not None else self.obstacle
-        self.step_physics(dt, obs, obs is not None)
-        self.grid.build(self.pos, self.num_particles[None])
+        n = self.count
+        if n == 0:
+            return
+        if obs is not None and not _ir_evaluable(obs):
+            self._step_taichi(dt, obs)
+            return
+        dt = np.float32(dt)
+        p, v = self.positions[:n], self.velocities[:n]
+        v[:, 1] -= np.float32(9.8) * dt
+        p += v * dt
+        low = p[:, 1] < 0.0                      # the floor: a damped bounce with friction
+        p[low, 1] = 0.0
+        v[low, 1] *= np.float32(-0.4)
+        v[low, 0] *= np.float32(0.9)
+        v[low, 2] *= np.float32(0.9)
+        for ax in (0, 2):                        # the box, x and z in [-20, 20]
+            out = np.abs(p[:, ax]) > BOX_HALF
+            p[out, ax] = np.clip(p[out, ax], -BOX_HALF, BOX_HALF)
+            v[out, ax] *= np.float32(-0.5)
+        if obs is not None:
+            self._collide(obs, p, v)
+        self._mirror()
+
+    def _collide(self, obs, p, v):
+        """``step_physics``'s obstacle response: push out along the forward-difference
+        normal to ``radius`` from the surface, then restitution 0.3, tangential 0.9."""
+        backend = "wgsl" if len(p) > 20000 and _wgpu() else "numpy"
+        d = obs.evaluate(p.astype(np.float64), backend=backend).astype(np.float32)
+        hit = np.nonzero(d < self.radius)[0]
+        if len(hit) == 0:
+            return
+        q = p[hit].astype(np.float64)
+        e = 1e-3
+        probe = np.concatenate([q + (e, 0, 0), q + (0, e, 0), q + (0, 0, e)])
+        dd = obs.evaluate(probe, backend=backend).reshape(3, len(hit)).T - d[hit, None]
+        nrm = (dd / np.maximum(np.linalg.norm(dd, axis=1, keepdims=True), 1e-12)).astype(np.float32)
+        p[hit] += nrm * (np.float32(self.radius) - d[hit])[:, None]
+        vh = v[hit]
+        vdn = np.sum(vh * nrm, axis=1)
+        into = vdn < 0
+        vn = vdn[into, None] * nrm[into]
+        vh[into] = (vh[into] - vn) * np.float32(0.9) - vn * np.float32(0.3)
+        v[hit] = vh
+
+    def _step_taichi(self, dt, obs):
+        """The step in Taichi's kernel, for an obstacle only Taichi can evaluate."""
+        mirror, self.taichi_mirror = self.taichi_mirror, True
+        self._mirror(vel=True)
+        self.taichi_mirror = mirror
+        self.step_physics(dt, obs, True)
+        self.positions[:] = self.pos.to_numpy()
+        self.velocities[:] = self.vel.to_numpy()
+        self._mirror()
     
     @ti.func
     def SDF(self, p):
@@ -158,3 +257,19 @@ class FluidSystem(GeometryObject):
                             min_dist = self.smooth_union(min_dist, dist, k)
 
         return min_dist
+
+def _ir_evaluable(obj) -> bool:
+    """True if ``obj``'s SDF has no Taichi-only part (``GeometryObject.evaluate`` takes it)."""
+    from .ir import nodes as n
+    try:
+        return not any(isinstance(x, n.Native) for x in n.walk(obj.to_ir()))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _wgpu() -> bool:
+    try:
+        from .ir import wgsl_run
+        return wgsl_run.available()
+    except Exception:  # noqa: BLE001
+        return False

@@ -64,6 +64,7 @@ class ControlsWindow:
         self._force = True
         self._atlas_gen = None
         self.pass_count = 0  # tab-draw passes run (perf tests)
+        self.input_passes = 0  # of those, the ones input drove (a click, a drag, keys): edits can follow
 
     @property
     def alive(self):
@@ -194,6 +195,8 @@ class ControlsWindow:
             return
         self._force = False
         self._last_pass = now
+        if activity:
+            self.input_passes += 1
         self._run_pass(inp, now)
 
     def _stats(self):
@@ -201,7 +204,7 @@ class ControlsWindow:
         fps = float(getattr(r, "_fps", 0.0) or 0.0)
         parts = [f"{fps:4.1f} fps"]
         try:
-            if int(r.render_mode[None]) == 1:
+            if getattr(r, "_viewer", None) is not None or int(r.render_mode[None]) == 1:
                 parts.append(f"{int(r._rt_frame_count)} spp")
             elif fps > 0:
                 parts.append(f"{1000.0 / fps:4.1f} ms")

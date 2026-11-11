@@ -205,6 +205,19 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "fluid_numpy",
+        "file":    "test_fluid_numpy.py",
+        "desc":    "FluidSystem's NumPy simulation vs the Taichi kernel (walls, IR obstacles, a Taichi-only obstacle), spawn/set/reset, the Taichi copy on and off, a fluid stepping in the WGSL window",
+        "timeout": 900,
+    },
+    {
+        "name":    "wgsl_viewer",
+        "file":    "test_wgsl_viewer.py",
+        "desc":    "The Scene's wgpu window with a stand-in OS window: SceneSync edits, the presented frame vs the display (8-bit truncation) under the panel, orbit/wheel/panel-scroll/Escape input, Ctrl+click picking, resizing, the backend choice (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_progressive",
         "file":    "test_wgsl_progressive.py",
         "desc":    "WGSL path tracer's interactive loop: the 4/2/1 stride schedule, camera-move and scene-edit restarts, GPU accumulation and block display, convergence of the image, adaptive tile skipping and the idle state (needs wgpu)",

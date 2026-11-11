@@ -6,6 +6,41 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Fluids simulate on NumPy and render in the WGSL window.** `FluidSystem`'s state is NumPy arrays
+  (`positions`, `velocities`, `particle_colors`, `count`); `update` steps gravity, the floor, the box and the
+  obstacle there, with the obstacle's distance from its IR (`GeometryObject.evaluate`, on the GPU past 20k
+  particles), matching the Taichi kernel's result to 1e-4 over 40 steps. An obstacle only Taichi can evaluate
+  (a class with a Taichi `SDF`) still steps in the kernel. `spawn_cube` takes a `seed` (`FluidSystem(seed=...)`)
+  and stops at `max_particles`; new `set_particles(positions, velocities=None, colors=None)`. The Taichi fields
+  (`pos`, `vel`, `colors`, `num_particles`, `grid`) are now a copy kept current while `taichi_mirror` is on (the
+  default); write particles with `set_particles`, not into those fields. The WGSL window steps fluids each frame
+  (pause, speed and the Fluid tab apply) with the copy off, and re-reads them into the scene only when they
+  changed (`FluidSystem.version`), so a paused fluid converges. `example_fluid_gyroid`'s rig (collision, bed
+  drag, pump) is NumPy too. New suite `fluid_numpy`.
+- **`Scene.render_image()` and `save_image()`: headless images without reaching into the renderer.**
+  `render_image(samples=64, res=None, camera=None, bounces=None, seed=0, backend=None)` returns float32
+  (H, W, 3), top row first, from the WGSL path tracer (any resolution, repeatable per seed) where it can draw
+  the scene, else Taichi's (`backend="taichi"`, at the scene's `res`). `save_image(path, **kw)` writes it.
+- **The window is the WGSL path tracer on wgpu (stage 4 and the default flip of
+  `Docs/plans/taichi_removal.md`).** A windowed `Scene` opens a rendercanvas (glfw) window on the WGSL
+  renderer's device (`fluidform/viewer.py`): `PathSession` renders progressively (a governed preview while the
+  camera moves), `SceneSync` keeps it in step with the scene's objects, materials, lights, HDRI, build volume,
+  slices and pick, and the controls panel and selection HUD rasterise on wgpu (`WgpuOverlay`) and blend over
+  the picture as before (byte-identical outside the panel to Taichi's `set_image`, now tested). The window
+  answers to the same `Camera.update` and panel code through GGUI's surface (`running`, `get_events`,
+  `is_pressed`, `get_cursor_pos`), and adds what GGUI lacked: wheel zoom (wheel over the panel scrolls it) and
+  resizing. Ctrl+click picks through a WGSL trace. `Scene.start()`, `precompile()`, `render()` and `show()`
+  delegate to it, so example scripts are unchanged; the WGSL renderer compiles in about a second instead of
+  Taichi's tens of seconds. `Scene(backend="taichi")` or `FLUIDFORM_BACKEND=taichi` keeps the GGUI window; a
+  scene the WGSL renderer can't draw yet (point clouds, a field, a `direct_sdf` part) opens it by
+  itself, with a log line (without importing glfw, whose library next to Taichi's own GLFW crashes GGUI). Headless scenes are unchanged (Taichi). The Render tab shows the sample count and
+  bounces in place of the Direct/Ray Traced dial, which the WGSL window doesn't need. `wgpu`, `rendercanvas` and
+  `glfw` are now dependencies. `from_scene` reads the view without `sync_uniforms` (a Taichi field read costs
+  2-15 ms on Metal): Python-side state every check, the Taichi-held parts (lights, slices, skylight, HDRI,
+  reference visibility) after an edit in the tab that owns them, a key press, `set_skylight`/`load_hdri`, or
+  every 2 s while the camera is still. New suite `wgsl_viewer`. Known: Taichi's wheel bundles its own GLFW,
+  so macOS prints "Class GLFW... is implemented in both" at start-up (harmless; it goes with Taichi).
+
 - **The WGSL renderer hides disabled objects and references, and colours the reference objects.**
   `WgslScene.set_hidden` (`from_scene` passes `enabled` and `show_references`) needs no rebuild or recompile;
   the Gizmo's axis colours and a RefImage's texture are mirrored as material paints (`AxesPaint`, `ImagePaint`).
