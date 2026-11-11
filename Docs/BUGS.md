@@ -1,6 +1,6 @@
 # FluidForm — Open Bugs and Known Issues
 
-Bugs extracted from TODO.md / code review. Close each item by fixing the code,
+Bugs from code review and testing. Close each item by fixing the code,
 adding a regression test, and moving the entry to CHANGELOG.md.
 
 ---

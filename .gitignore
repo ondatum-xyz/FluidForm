@@ -16,3 +16,6 @@ dist/
 
 # Rendered by Examples/Advanced/example_cpu_cooler.py --video (large; regenerate locally)
 Renders/cpu_cooler_evolution.mp4
+
+# Written by Taichi GGUI (ImGui window layout) in the working directory
+imgui.ini

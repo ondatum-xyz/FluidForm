@@ -1,5 +1,4 @@
 import taichi as ti
-from fluidform.assets.themes import themes
 from ._runtime import ensure_init
 
 @ti.data_oriented

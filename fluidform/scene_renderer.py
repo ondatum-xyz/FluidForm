@@ -12,7 +12,6 @@ from .geometry_object import Material, GeometryObject
 from .references import References, _srgb_to_linear
 from .assets.themes import themes
 from .point_cloud import PointCloud
-from .field import PointCloudField
 from .fluid_system import FluidSystem
 from .undo_stack import UndoStack
 from .window_title import strip_fps_from_window_titles
@@ -763,7 +762,6 @@ class Camera:
             dy = curr_mouse_pos[1] - self.last_mouse_pos[1]
             
             is_shift = window.is_pressed(ti.ui.SHIFT)
-            is_ctrl = window.is_pressed(ti.ui.CTRL)
             
             has_delta = dx != 0.0 or dy != 0.0
             if window.is_pressed(ti.ui.LMB):

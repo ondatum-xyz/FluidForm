@@ -123,7 +123,7 @@ a non-default state" — but they are separate tokens so they can diverge later.
 
 `TAB_COLORS`, `_DEFAULT_TAB_COLOR`, and `tab_color()` are deleted. `ACCENT`,
 `DONE_GREEN` and `DIM_GREY` are renamed to `FLUX`, `POSITIVE` and `FAINT`
-respectively; the loading screen in `SceneRenderer.py:3616` is updated with them.
+respectively; the loading screen in `scene_renderer.py:3616` is updated with them.
 
 ---
 
@@ -212,5 +212,5 @@ selected" state and its "Color"/"Radiance" subheadings).
 regress silently — a new call site compiles and renders fine in whatever
 ImGui's own default text colour is, so nothing fails, it just quietly stops
 being on-brand. `grep -n '\.text(' fluidform/controls/*.py | grep -v 'color='`
-catches it in the tabs; the same pattern over `SceneRenderer.py` catches
+catches it in the tabs; the same pattern over `scene_renderer.py` catches
 other `sub_window` call sites like the selection HUD.

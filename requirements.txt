@@ -6,6 +6,7 @@ dill==0.4.0
 glfw==2.11.0
 ImageIO==2.37.2
 lazy_loader==0.4
+lxml==6.1.1
 markdown-it-py==4.0.0
 mdurl==0.1.2
 networkx==3.4.2
