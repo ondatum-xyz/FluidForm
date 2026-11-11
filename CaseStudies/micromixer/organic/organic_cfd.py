@@ -43,13 +43,14 @@ def params():
 
 def a_intervals(p, layout):
     """A's slots across the channel edge, as (start, end) in metres from the -y wall.
-    built: the layout in the example, 8 A + 8 B, A's slot at the -y wall, B's at the +y wall.
-    sym:   the same period with the pattern shifted so both walls sit mid-way through a B slot (mirror-symmetric).
-    a7b8:  7 A + 8 B on one pitch, a B slot at each wall."""
+    built: the layout in the example: 8 A, and B filling the rest with half a slot against each wall, so the pattern
+           is mirror-symmetric at both walls (B's tree has nine leaves, the end two at half flow).
+    prev:  the first layout: 8 A + 8 whole B slots, A's slot at the -y wall and B's at the +y wall.
+    a7b8:  7 A + 8 B on one pitch, a whole B slot at each wall."""
     lam, f, W = p["lam"], p["f"], p["W"]
-    if layout == "built":
+    if layout == "prev":
         return [(k * lam, k * lam + f * lam) for k in range(8)]
-    if layout == "sym":
+    if layout == "built":
         s = (1.0 - f) * lam / 2.0
         return [(s + k * lam, s + k * lam + f * lam) for k in range(8)]
     if layout == "a7b8":
@@ -223,7 +224,7 @@ def analytic(x):
     return np.array(out)
 
 
-RUNS = [("built_coarse", "built", "coarse"), ("built_fine", "built", "fine"), ("sym_fine", "sym", "fine"),
+RUNS = [("built_coarse", "built", "coarse"), ("built_fine", "built", "fine"), ("prev_fine", "prev", "fine"),
         ("a7b8_fine", "a7b8", "fine")]
 
 
@@ -281,15 +282,15 @@ def figure(path):
     ax.set_xlim(0, L * 1e3); ax.set_yticks([])
     for sp in ax.spines.values(): sp.set_visible(False)
     ax.set_xlabel("distance along the channel, mm", labelpad=2)
-    ax.text(0.15, -1.30, "A", color=tuple(A), fontsize=11, weight="bold")
-    ax.text(0.15, 1.12, "B", color=tuple(B), fontsize=11, weight="bold")
+    ax.text(0.15, 1.12, "A", color=tuple(A), fontsize=11, weight="bold")
+    ax.text(0.45, 1.12, "B", color=tuple(B), fontsize=11, weight="bold")
     ax.set_title("Fraction of fluid A through the channel (OpenFOAM, steady, fine mesh)", loc="left", color="#ecedef",
                  fontsize=11, pad=8)
     ax2 = fig.add_axes([0.07, 0.09, 0.90, 0.30], facecolor=ground)
     xm = x * 1e3
-    ax2.plot(xm, f["sym_fine"]["mix"], color="#7fd18b", lw=1.6, label="walls mid-way through a B slot (symmetric)")
-    ax2.plot(xm, f["built_fine"]["mix"], color="#d9875a", lw=2.2, label="as built (A slot at one wall, B at the other)")
-    ax2.plot(xm, f["a7b8_fine"]["mix"], color="#8a8f98", lw=1.2, ls=":", label="7 A + 8 B, a B slot at each wall")
+    ax2.plot(xm, f["built_fine"]["mix"], color="#7fd18b", lw=2.2, label="as built (half a B slot at each wall)")
+    ax2.plot(xm, f["prev_fine"]["mix"], color="#d9875a", lw=1.4, label="first layout (A slot at one wall, B at the other)")
+    ax2.plot(xm, f["a7b8_fine"]["mix"], color="#8a8f98", lw=1.2, ls=":", label="7 A + 8 B, a whole B slot at each wall")
     ax2.plot(xm, analytic(x), color="#ecedef", lw=1.2, ls="--", label="design model (periodic stripes)")
     ax2.axhline(0.99, color="#2a2d33", lw=1)
     ax2.set_xlim(0, L * 1e3); ax2.set_ylim(0, 1.02)
