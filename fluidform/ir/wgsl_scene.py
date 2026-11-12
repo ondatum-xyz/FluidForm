@@ -199,6 +199,36 @@ class Slice:
 MAX_SLICES = 6
 
 
+class FeatureMask:
+    """``Scene.feature_report``'s voxels (0 fine, 1 a too-thin wall, 2 a too-narrow gap)
+    over the box from ``lo`` in ``cell`` steps. Compares by identity (an editor state
+    holding the same report is the same state)."""
+
+    def __init__(self, mask, lo, cell):
+        self.mask = np.ascontiguousarray(mask, dtype=np.uint8)
+        self.lo = tuple(float(x) for x in lo)
+        self.cell = tuple(float(x) for x in cell)
+
+
+@dataclass
+class Printability:
+    """The Build tab's tints on the camera ray's hit, blended over the displayed colour:
+    the overhang overlay (``Scene.apply_overhang_overlay``: a face's normal against
+    ``build_dir``, red past ``sin_threshold``, a downward face within ``plate_tol`` of the
+    plate at ``plate_h`` counted as resting on it) and the minimum-feature overlay
+    (``Scene.apply_feature_overlay``: magenta / cyan where the hit touches a flagged voxel
+    of ``features``). Objects flagged in ``skip`` (not printed) keep their colour."""
+    overhang: bool = False
+    build_dir: tuple = (0.0, 1.0, 0.0)
+    sin_threshold: float = 0.7071067811865476
+    plate_h: float = 0.0
+    plate_tol: float = 1e-3
+    overhang_alpha: float = 0.6
+    features: FeatureMask | None = None
+    feature_alpha: float = 0.7
+    skip: tuple = ()
+
+
 @dataclass
 class FieldView:
     """The scene field's volumetric view (``Scene.render_field_volume``, the Field
@@ -226,6 +256,7 @@ class Editor:
     slice_density: float = 10.0
     highlight: int = -1
     field: FieldView | None = None
+    printability: Printability | None = None
 
     @property
     def overlays(self) -> bool:
@@ -234,7 +265,7 @@ class Editor:
         return v or self.field is not None or any(s.state and s.visuals & 7 for s in self.slices)
 
 
-CFG_LEN = 136     # floats in C
+CFG_LEN = 160     # floats in C
 MAT_ROWS = 4      # material rows per object (MAT)
 
 
@@ -251,6 +282,23 @@ def editor_flags(editor: Editor | None) -> tuple[bool, bool]:
         return False, False
     cuts = any(s.state for s in editor.slices) or (editor.volume is not None and editor.clip)
     return cuts, editor.overlays
+
+
+def print_flags(editor: Editor | None) -> bool:
+    """Whether ``editor`` draws a printability tint (the path kernel's PRINT variant)."""
+    pr = None if editor is None else editor.printability
+    return pr is not None and (pr.overhang or pr.features is not None)
+
+
+def print_data(editor: Editor | None, n_objects: int) -> np.ndarray:
+    """The FEAT buffer: one skip flag per object, then the feature mask (as floats)."""
+    pr = None if editor is None else editor.printability
+    skip = np.zeros(n_objects, np.float32)
+    if pr is not None:
+        skip[:len(pr.skip)] = np.asarray(pr.skip, np.float32)[:n_objects]
+    mask = (pr.features.mask.astype(np.float32).ravel() if pr is not None and pr.features is not None
+            else np.zeros(1, np.float32))
+    return np.concatenate([skip, mask])
 
 
 def editor_cfg(editor: Editor | None, cfg: np.ndarray, layout: "SceneLayout") -> None:
@@ -284,6 +332,15 @@ def editor_cfg(editor: Editor | None, cfg: np.ndarray, layout: "SceneLayout") ->
         cfg[120], cfg[121], cfg[122] = 1.0, f.density, layout.grid_offsets[f.volume][0]
         cfg[123:126], cfg[126], cfg[127] = f.volume.shape, f.step, 128
         cfg[128:131], cfg[132:135] = f.lo, f.hi
+    pr = editor.printability
+    if pr is not None:
+        cfg[136], cfg[137:140], cfg[140] = float(pr.overhang), pr.build_dir, pr.sin_threshold
+        cfg[141], cfg[142], cfg[143] = pr.overhang_alpha, pr.plate_h, pr.plate_tol
+        f = pr.features
+        if f is not None:
+            cfg[144], cfg[145:148], cfg[148:151] = 1.0, f.mask.shape, f.lo
+            cfg[152:155], cfg[155] = f.cell, pr.feature_alpha
+        cfg[156] = len(layout.trees)
 
 
 class SceneLayout:
@@ -570,6 +627,12 @@ fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
 # Scene.get_scene_bounds), C[120] the field's volumetric view on, C[121] its
 # density, C[122] its samples' offset in P, C[123..125] their shape, C[126] the
 # step, C[127] the most steps (128), C[128..130] / C[132..134] its box.
+# Printability (PRINT kernels, ``print_tint``): C[136]
+# the overhang tint on, C[137..139] the build direction, C[140] sin(threshold),
+# C[141] its alpha, C[142] the plate height, C[143] its tolerance; C[144] the
+# feature tint on, C[145..147] the mask's shape, C[148..150] its corner,
+# C[152..154] its cell, C[155] its alpha; C[156] where the mask starts in FEAT
+# (after one skip flag per object).
 # Plain WGSL.
 _EDIT_FN = """
 fn sd_box(p: vec3<f32>, b: vec3<f32>) -> f32 {
@@ -1767,6 +1830,68 @@ _PATH_BINDINGS = """\
 @group(0) @binding(9) var<storage, read> TL: array<i32>;   // CONV flags, then the tile lists (offset C[35])
 """
 
+# The printability tints (``Scene.apply_overhang_overlay``, ``apply_feature_overlay``) of
+# the camera ray's hit, premultiplied (rgb * a, a), for the display to blend over the
+# tone-mapped colour: OVL per pixel, written with the pixel's first sample. FEAT: a skip
+# flag per object, then the feature mask (C[156] on). Colours: OVERHANG_* in scene_renderer.
+_PRINT_BINDINGS = """\
+@group(0) @binding(13) var<storage, read_write> OVL: array<vec4<f32>>;
+@group(0) @binding(14) var<storage, read> FEAT: array<f32>;
+"""
+
+_PRINT_FN = """
+fn print_tint(obj: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    if (FEAT[obj] > 0.5) { return vec4<f32>(0.0); }
+    var acc = vec4<f32>(0.0);
+    if (C[136] > 0.5) {
+        let ok = vec3<f32>(0.10, 0.90, 0.25);
+        let near = vec3<f32>(1.00, 0.80, 0.05);
+        let over = vec3<f32>(0.95, 0.10, 0.10);
+        let bd = vec3<f32>(C[137], C[138], C[139]);
+        let st = C[140];
+        let d = dot(n, bd);
+        var col = ok;
+        var wgt = 0.25;
+        if (d < -st) {
+            col = mix(near, over, clamp((-d - st) / max(1.0 - st, 1e-4), 0.0, 1.0));
+            wgt = 1.0;
+        } else if (d < 0.0) {
+            col = mix(ok, near, -d / max(st, 1e-4) * 0.6);
+            wgt = 0.5;
+        }
+        if (d < 0.0 && dot(p, bd) - C[142] <= C[143]) { col = ok; wgt = 0.25; }   // on the plate
+        let a = C[141] * wgt;
+        acc = vec4<f32>(col * a, a);
+    }
+    if (C[144] > 0.5) {
+        let dims = vec3<i32>(i32(C[145]), i32(C[146]), i32(C[147]));
+        let q = (p - vec3<f32>(C[148], C[149], C[150])) / vec3<f32>(C[152], C[153], C[154]);
+        let c = vec3<i32>(floor(q));
+        var thin = false;
+        var gap = false;
+        // the surface sits on a voxel face: look one voxel round
+        for (var di = -1; di <= 1; di = di + 1) {
+            for (var dj = -1; dj <= 1; dj = dj + 1) {
+                for (var dk = -1; dk <= 1; dk = dk + 1) {
+                    let v = c + vec3<i32>(di, dj, dk);
+                    if (any(v < vec3<i32>(0)) || any(v >= dims)) { continue; }
+                    let m = FEAT[u32(C[156]) + (u32(v.x) * u32(dims.y) + u32(v.y)) * u32(dims.z) + u32(v.z)];
+                    if (m > 0.5 && m < 1.5) { thin = true; } else if (m > 1.5) { gap = true; }
+                }
+            }
+        }
+        if (thin || gap) {
+            var col = vec3<f32>(0.05, 0.80, 0.95);
+            if (thin) { col = vec3<f32>(0.95, 0.10, 0.80); }
+            let a = C[155];
+            acc = vec4<f32>(acc.xyz * (1.0 - a) + col * a, 1.0 - (1.0 - acc.w) * (1.0 - a));
+        }
+    }
+    return acc;
+}
+"""
+_PRINT_STUB = "fn print_tint(obj: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> { return vec4<f32>(0.0); }\n"
+
 _PATH_MAIN = """
 var<private> rng: u32;
 
@@ -1820,6 +1945,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let rd0 = rd;
     var t0 = 1e30;
     var owner0 = -1.0;
+    var tint0 = vec4<f32>(0.0);
     var ro = cam;
     let max_b = u32(C[28]);
     let sky_on = env(1u).w > 0.5;
@@ -1840,6 +1966,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         let obj = hit_owner(u32(r.y), p);
         if (bounce == 0u) {{ t0 = r.x; owner0 = f32(obj); }}
         let n = hit_normal(u32(r.y), obj, p, -rd);
+        if (PRINT && bounce == 0u) {{ tint0 = print_tint(obj, p, n); }}
         let mt = material(obj, p);
         let m0 = mt.a;
         let m1 = mt.b;
@@ -1924,6 +2051,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             M2[idx] = M2[idx] + vec4<f32>((color - mean_old) * (color - mean_new), 0.0);
         }} else {{
             M2[idx] = vec4<f32>(0.0, 0.0, 0.0, owner0 + 1.0);
+            {print_store}
         }}
     }}
 }}
@@ -1971,6 +2099,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // C[36] > 0: the camera just stopped; fade from the last moving frame (PREV) to the
     // accumulation as the pixel's samples build up (full weight at 8)
     if (C[36] > 0.5) { shown = mix(PREV[idx].xyz, shown, clamp(a.w / 8.0, 0.0, 1.0)); }
+    // PRINT_BLEND
     // the picked object's tint (Scene._apply_highlight_overlay)
     if (C[62] >= 0.0 && a.w > 0.0 && M2[src].w == C[62] + 1.0) {
         shown = shown * 0.5 + vec3<f32>(1.0, 0.82, 0.22) * 0.5;
@@ -2018,10 +2147,16 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 """
 
 
-def emit_progressive(kind: str) -> str:
-    """The module for ``kind``: 'tonemap' or 'converge'."""
+def emit_progressive(kind: str, printing: bool = False) -> str:
+    """The module for ``kind``: 'tonemap' or 'converge'; ``printing`` blends the
+    printability tints (OVL, binding 10) into the display."""
     if kind == "tonemap":
-        return _PROG_HEAD + _TONEMAP_MAIN
+        if not printing:
+            return _PROG_HEAD + _TONEMAP_MAIN
+        # the printability tints (premultiplied), blended as Taichi does after tone mapping
+        blend = "    if (a.w > 0.0) { let o = OVL[src]; shown = shown * (1.0 - o.w) + o.xyz; }\n"
+        return (_PROG_HEAD + "@group(0) @binding(10) var<storage, read> OVL: array<vec4<f32>>;\n"
+                + _TONEMAP_MAIN.replace("    // PRINT_BLEND\n", blend))
     return _PROG_HEAD + _CONVERGE_MAIN.replace("{ts}", str(TILE_SIZE))
 
 
@@ -2029,14 +2164,15 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                lists: bool = False, shadows: bool = False, glass: bool = False,
                glass_lists: bool = True, relaxed: bool = False, cuts: bool = False,
                overlays: bool = False, hdri: bool = False, paint: bool = False,
-               paint_tex: bool = False) -> str:
+               paint_tex: bool = False, printing: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
     every group's functions, the field, and the kernel. ``cuts`` and
     ``overlays`` compile in the editor's cuts and overlay pass (``editor_flags``):
     without them a kernel ignores C[40 ...] but the pick. ``hdri`` binds an
     HDRI (binding 11) for the shading kernels' sky and ambient. ``paint``
-    compiles in the materials' paints, ``paint_tex`` their textures (binding 12)."""
+    compiles in the materials' paints, ``paint_tex`` their textures (binding 12).
+    ``printing`` (path only) compiles in the printability tints (bindings 13, 14)."""
     parts = [wgsl_emit.PRELUDE]
     cases = raw_cases = ""
     for g in layout.groups:
@@ -2057,8 +2193,9 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
     inp = "@group(0) @binding(5) var<storage, read> IN: array<vec4<f32>>;\n" if has_in else ""
     out = _OUT_BINDING if kind != "tiles" else ""
     tiles = _TILES_WRITE if kind == "tiles" else (_TILES_READ if kind == "trace" else "")
+    printing = printing and pathing
     if pathing:
-        tiles = _PATH_BINDINGS
+        tiles = _PATH_BINDINGS + (_PRINT_BINDINGS if printing else "")
     head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
                             shade_bindings=_SHADE_BINDINGS if kind in ("shade", "path") else "")
     shadowing = (shadows and kind == "shade") or pathing
@@ -2077,7 +2214,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             f"const CUTS: bool = {'true' if cuts else 'false'};\n"
             f"const OVERLAYS: bool = {'true' if overlays else 'false'};\n"
             f"const SKY_MAP: bool = {'true' if hdri and kind in ('shade', 'path') else 'false'};\n"
-            f"const PAINT: bool = {'true' if paint and kind in ('shade', 'path') else 'false'};\n")
+            f"const PAINT: bool = {'true' if paint and kind in ('shade', 'path') else 'false'};\n"
+            f"const PRINT: bool = {'true' if printing else 'false'};\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
     if kind in ("shade", "path"):
         # The shading kernel only needs the raw per-object fields, not the BVH.
@@ -2102,7 +2240,10 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
         paint_lib = _PAINT_LIB.format(tex_fn=_TEX_FN if paint and paint_tex else _TEX_STUB)
         main = _OVERLAY_FN + _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn, hit_fns=hit_fns,
                                                hdri_fn=paint_lib + (_HDRI_FN if hdri else _HDRI_STUB))
-        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP) if pathing
+        if pathing:
+            main += _PRINT_FN if printing else _PRINT_STUB
+        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP,
+                                   print_store="OVL[idx] = tint0;" if printing else "") if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
         field = ""

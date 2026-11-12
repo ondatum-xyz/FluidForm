@@ -53,7 +53,8 @@ def _printability(gui, r, state):
     if not section(gui, state, "printability", "Printability", default_open=bv is not None,
                    summary="Overhangs on" if on else "Overhangs off"):
         return
-    rt = int(r.render_mode[None]) == 1
+    # Taichi's ray-traced tier has no overlay; the WGSL window draws it in every frame
+    rt = int(r.render_mode[None]) == 1 and getattr(r, "_viewer", None) is None
     new_on = gui.checkbox("Show Overhangs", on)
     if new_on != on:
         r.show_overhang = new_on
@@ -169,8 +170,8 @@ def _min_feature(gui, r, state):
         new_on = gui.checkbox("Show Flagged Features", on)
         if new_on != on:
             r.show_feature_overlay = new_on
-            if new_on and int(r.render_mode[None]) == 1:
-                r.set_render_tier(0)  # the overlay exists in Direct only
+            if new_on and int(r.render_mode[None]) == 1 and getattr(r, "_viewer", None) is None:
+                r.set_render_tier(0)  # Taichi's window: the overlay exists in Direct only
         if report.is_ok:
             readout(gui, f"All features at least {report.min_feature_size:g} mm")
         else:
