@@ -220,7 +220,7 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_bake",
         "file":    "test_wgsl_bake.py",
-        "desc":    "direct_sdf (Native) parts baked into grids for the WGSL renderer: the field to a cell inside the box and a lower bound outside, a loose box tightened, swapped leaves under IR operators and a reused bake, the backend check, a path trace vs the composed shape (needs wgpu)",
+        "desc":    "direct_sdf (Native) parts baked into grids for the WGSL renderer: the field to a cell inside the box and a lower bound outside, a loose box tightened, swapped leaves under IR operators and a reused bake, the backend check, a path trace vs the composed shape, a get_material override baked as a paint vs Taichi (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },

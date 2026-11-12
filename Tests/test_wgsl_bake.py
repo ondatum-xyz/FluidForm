@@ -14,6 +14,9 @@ Taichi-only (``direct_sdf``) parts baked into grids for the WGSL renderer
       and the WGSL window takes it
   B6  the path tracer marches as far as the scene reaches (the baked examples
       include a 2 m pipe row seen from 1.5 m; t_max was a fixed 1000)
+  B7  a ``get_material`` override (the scramjet's airflow, the micromixer's CFD
+      colouring) baked as a paint: its colours at the grid, the cache, and the
+      render agreeing with Taichi's, which calls the override per hit
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_bake.py
@@ -29,7 +32,7 @@ import taichi as ti
 
 ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
 
-from fluidform.geometry_object import GeometryObject
+from fluidform.geometry_object import GeometryObject, Material
 from fluidform.ir import bake, nodes as n, numpy_eval, taichi_lower
 from fluidform.primitives import Cylinder, Sphere
 
@@ -77,6 +80,28 @@ class Blob(GeometryObject):
     @ti.func
     def SDF(self, p):
         return p.norm() - 1.0
+
+
+@ti.data_oriented
+class Graded(Washer):
+    """The washer, red at -x grading to blue at +x."""
+
+    @ti.func
+    def get_material(self, p: ti.math.vec3) -> Material:
+        m = self.material
+        t = ti.math.clamp((p.x - self.center[0]) / (2.0 * self.outer) + 0.5, 0.0, 1.0)
+        m.color = ti.Vector([0.9, 0.15, 0.1]) * (1.0 - t) + ti.Vector([0.1, 0.2, 0.9]) * t
+        return m
+
+
+@ti.data_oriented
+class _Uniform(Washer):
+    """An override that returns the base material everywhere (as the scramjet's
+    hydrogen and structure parts do)."""
+
+    @ti.func
+    def get_material(self, p: ti.math.vec3) -> Material:
+        return self.material
 
 
 def _washer():
@@ -204,6 +229,48 @@ def test_reach():
     check("a sphere 1500 units away is drawn", cover > 0.05, f"{100 * cover:.1f}% of the image")
 
 
+def test_paint():
+    print("B7 a get_material override")
+    g = Graded(1.2, 0.6, 0.8, center=ti.Vector(list(C)))
+    g.material = Material(color=ti.Vector([0.5, 0.5, 0.5]), alpha=1.0, roughness=0.6)
+    check("an override is found, the plain class has none", bake.custom_material(g) and not bake.custom_material(_washer()))
+    q = bake.paint(g)
+    nx, ny, nz = q.image.shape[:3]
+    xs = np.linspace(q.lo[0], q.hi[0], nx)
+    t = np.clip((xs - C[0]) / 2.4 + 0.5, 0.0, 1.0)
+    want = np.outer(1 - t, [0.9, 0.15, 0.1]) + np.outer(t, [0.1, 0.2, 0.9])
+    got = q.image[:, ny // 2, nz // 2, 0, :3]
+    check("the colour at the grid is the override's", np.abs(got - want).max() < 1e-5
+          and np.allclose(q.image[..., 1, 3], 0.6) and np.allclose(q.image[..., 2, 0], 1.0),
+          f"max {np.abs(got - want).max():.2e}")
+    check("the box holds the part", all(q.lo[i] <= C[i] - 1.2 and q.hi[i] >= C[i] + 1.2 for i in (0, 2)), f"{q.lo} {q.hi}")
+    check("a second call reuses it", bake.paint(g) is q)
+    g.material = Material(color=ti.Vector([0.5, 0.5, 0.5]), alpha=1.0, roughness=0.2)
+    q2 = bake.paint(g)
+    check("a new base material re-bakes", q2 is not q and np.allclose(q2.image[..., 1, 3], 0.2))
+    check("an override that never varies gives no paint", bake.paint(_Uniform(1.2, 0.6, 0.8)) is None)
+    try:
+        from fluidform.ir import wgsl_run
+        if not wgsl_run.available():
+            raise RuntimeError
+    except Exception:
+        print("  [SKIP] wgpu unavailable")
+        return
+    from fluidform.scene_renderer import Camera, Scene
+    sc = Scene(name="p", res=(160, 100), objects=[g], headless=True, camera=Camera((C[0], C[1] + 3, C[2] + 4), C))
+    sc.show_bbox = sc.show_floor = False
+    a = sc.render_image(samples=16, backend="wgsl")
+    b = sc.render_image(samples=16, backend="taichi")
+    part = np.abs(b - b[0, 0]).max(axis=2) > 0.05
+    side = lambda im: np.sign(im[..., 0] - im[..., 2])
+    agree = float((side(a)[part] == side(b)[part]).mean())
+    left, right = a[:, :60][part[:, :60]], a[:, 100:][part[:, 100:]]
+    check("rendered: red on the left, blue on the right", left[:, 0].mean() > left[:, 2].mean() + 0.1
+          and right[:, 2].mean() > right[:, 0].mean() + 0.1)
+    check("and the sides agree with Taichi's", agree > 0.97 and float(np.abs(a - b)[part].mean()) < 0.02,
+          f"{100 * agree:.1f}% of {part.sum()} px, mean diff {float(np.abs(a - b)[part].mean()):.4f}")
+
+
 if __name__ == "__main__":
     test_field()
     test_tighten()
@@ -211,6 +278,7 @@ if __name__ == "__main__":
     test_backend()
     test_render()
     test_reach()
+    test_paint()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
