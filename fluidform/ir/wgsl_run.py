@@ -467,6 +467,11 @@ class WgslScene:
             if isinstance(q, self._ws.AxesPaint):
                 mat[R * k + 3, :2] = 1, first
                 rows += [(*q.center, q.size), (q.thickness, 0, 0, 0)]
+            elif isinstance(q, self._ws.VolumePaint):
+                mat[R * k + 3, :2] = 3, first
+                nx, ny, nz = q.image.shape[:3]
+                rows += [(*q.lo, 0), (*q.hi, 0), (nx, ny, nz, tex)]
+                tex += nx * ny * nz * 3
             else:
                 mat[R * k + 3, :2] = 2, first
                 h, w = q.image.shape[:2]

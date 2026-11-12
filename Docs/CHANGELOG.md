@@ -19,7 +19,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `grid_min`/`grid_max`, `bounds_min`/`bounds_max`), the box tightened to the surface first, 8M samples a
   part. Operators and CSG with library shapes around it stay exact. The 13 advanced examples that opened
   the Taichi window now open the WGSL one; only a `direct_sdf` part with no box at all still falls back.
-  The heat exchanger and scramjet examples initialise Taichi in `__main__` again. `Tests/test_wgsl_bake.py`.
+  The heat exchanger and scramjet examples initialise Taichi in `__main__` again. A class's `get_material(p)`
+  override (the scramjet's airflow coloured by temperature, the micromixer's CFD colouring) is baked too:
+  `bake.paint` samples it on Taichi over the part's box (64³ by default) and the WGSL renderer interpolates
+  the material (`wgsl_scene.VolumePaint`); before this the WGSL window drew such a part in its base material.
+  `Tests/test_wgsl_bake.py`.
 - **A Scene's field draws in the WGSL window.** A field-driven lattice (`set_field_driven`,
   `set_field_type_driven`) lowers to the new `FieldThickness` / `FieldBlend` IR nodes, which the scene gives
   its `PointCloudField` while the Field tab's Geometry Influence is on (`ir/scene_field.py`); on NumPy,
