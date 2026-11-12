@@ -15,8 +15,7 @@ Taichi-only (``direct_sdf``) parts baked into grids for the WGSL renderer
       and the WGSL window takes it
   B6  the path tracer marches as far as the scene reaches (the baked examples
       include a 2 m pipe row seen from 1.5 m; t_max was a fixed 1000)
-  B7  a ``get_material`` override (the scramjet's airflow, the micromixer's CFD
-      colouring) baked as a paint: its colours at the grid, the cache, and the
+  B7  a ``get_material`` override (the micromixer's CFD colouring) baked as a paint: its colours at the grid, the cache, and the
       render agreeing with Taichi's, which calls the override per hit
 
 Needs wgpu (skips without it). Run standalone:
@@ -97,8 +96,8 @@ class Graded(Washer):
 
 @ti.data_oriented
 class _Uniform(Washer):
-    """An override that returns the base material everywhere (as the scramjet's
-    hydrogen and structure parts do)."""
+    """An override that returns the base material everywhere (as a class that
+    colours only some of its parts does for the rest)."""
 
     @ti.func
     def get_material(self, p: ti.math.vec3) -> Material:

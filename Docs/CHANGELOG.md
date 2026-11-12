@@ -6,13 +6,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The scramjet example is removed** (`Advanced/example_scramjet_injector.py` and its suite,
+  `scramjet_injector`). `PlanarFractal`'s tests (P1-P4) move to `Tests/test_fractal_manifold.py`; the
+  organic micromixer still uses it.
 - **`direct_sdf` classes draw in the WGSL window.** A Taichi-only part is baked into a distance grid
   (`fluidform/ir/bake.py`): sampled once by its Taichi SDF over its bounds (or the object's
   `grid_min`/`grid_max`, `bounds_min`/`bounds_max`), the box tightened to the surface first, 8M samples a
   part. Operators and CSG with library shapes around it stay exact. The 13 advanced examples that opened
   the Taichi window now open the WGSL one; only a `direct_sdf` part with no box at all still falls back.
-  The heat exchanger and scramjet examples initialise Taichi in `__main__` again. A class's `get_material(p)`
-  override (the scramjet's airflow coloured by temperature, the micromixer's CFD colouring) is baked too:
+  The heat exchanger example initialises Taichi in `__main__` again. A class's `get_material(p)`
+  override (the micromixer's CFD colouring) is baked too:
   `bake.paint` samples it on Taichi over the part's box (64³ by default) and the WGSL renderer interpolates
   the material (`wgsl_scene.VolumePaint`); before this the WGSL window drew such a part in its base material.
   `Tests/test_wgsl_bake.py`.
