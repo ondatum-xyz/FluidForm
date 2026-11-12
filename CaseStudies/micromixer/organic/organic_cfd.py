@@ -43,13 +43,14 @@ def params():
 
 def a_intervals(p, layout):
     """A's slots across the channel edge, as (start, end) in metres from the -y wall.
-    built: the layout in the example, 8 A + 8 B, A's slot at the -y wall, B's at the +y wall.
-    sym:   the same period with the pattern shifted so both walls sit mid-way through a B slot (mirror-symmetric).
-    a7b8:  7 A + 8 B on one pitch, a B slot at each wall."""
+    built: the layout in the example: 8 A, and B filling the rest with half a slot against each wall, so the pattern
+           is mirror-symmetric at both walls (B's tree has nine leaves, the end two at half flow).
+    prev:  the first layout: 8 A + 8 whole B slots, A's slot at the -y wall and B's at the +y wall.
+    a7b8:  7 A + 8 B on one pitch, a whole B slot at each wall."""
     lam, f, W = p["lam"], p["f"], p["W"]
-    if layout == "built":
+    if layout == "prev":
         return [(k * lam, k * lam + f * lam) for k in range(8)]
-    if layout == "sym":
+    if layout == "built":
         s = (1.0 - f) * lam / 2.0
         return [(s + k * lam, s + k * lam + f * lam) for k in range(8)]
     if layout == "a7b8":
@@ -223,7 +224,7 @@ def analytic(x):
     return np.array(out)
 
 
-RUNS = [("built_coarse", "built", "coarse"), ("built_fine", "built", "fine"), ("sym_fine", "sym", "fine"),
+RUNS = [("built_coarse", "built", "coarse"), ("built_fine", "built", "fine"), ("prev_fine", "prev", "fine"),
         ("a7b8_fine", "a7b8", "fine")]
 
 
@@ -248,55 +249,98 @@ def main():
 
 
 def figure(path):
-    """Concentration of A through the channel as built, and the mixing index along it for each layout, against the
+    """The mixing as built, three ways: the stripes along the channel (unrolled to its own width, so they stay
+    visible after the taper), cross-sections at four stations, and the mixing index for each layout against the
     design model."""
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from scipy.ndimage import map_coordinates
+    from matplotlib.colors import LinearSegmentedColormap, TwoSlopeNorm
     p = params()
     f = {n: np.load(CASES / n / "fields.npz") for n, _, _ in RUNS}
     r = f["built_fine"]
-    x, c = r["x"], r["c"]
-    ny = c.shape[0]
-    L, Lt, W, Wn = p["Lt"] + p["Ls"], p["Lt"], p["W"], p["Wn"]
-    npx = 1800
-    nyp = int(npx * W / L)
-    X = (np.arange(npx) + 0.5) / npx * L
-    Y = (np.arange(nyp) + 0.5) / nyp * W - W / 2
-    Wx = np.where(X < Lt, W + (Wn - W) * X / Lt, Wn)
-    eta = Y[:, None] / Wx[None, :]
-    inside = np.abs(eta) <= 0.5
-    ci = np.interp(X, x, np.arange(len(x)))
-    rows = np.clip((eta + 0.5) * ny - 0.5, 0, ny - 1)
-    img = map_coordinates(c, [rows, np.broadcast_to(ci, rows.shape)], order=1, mode="nearest")
-    A, B, ground = np.array([0.96, 0.62, 0.12]), np.array([0.10, 0.38, 0.95]), np.array([8, 9, 11]) / 255.0
-    rgb = img[..., None] * A + (1 - img[..., None]) * B
-    rgb = np.where(inside[..., None], np.clip(rgb, 0, 1), ground)
-    plt.rcParams.update({"font.family": "DejaVu Sans", "text.color": "#ecedef", "axes.labelcolor": "#8a8f98",
-                         "xtick.color": "#8a8f98", "ytick.color": "#8a8f98"})
-    fig = plt.figure(figsize=(12, 6.6), facecolor=ground)
-    ax = fig.add_axes([0.05, 0.50, 0.93, 0.44], facecolor=ground)
-    ax.imshow(rgb[::-1], extent=[0, L * 1e3, -W * 5e2, W * 5e2], aspect="equal", interpolation="bilinear")
-    ax.set_xlim(0, L * 1e3); ax.set_yticks([])
-    for sp in ax.spines.values(): sp.set_visible(False)
+    x, c = r["x"] * 1e3, r["c"]
+    L, Lt = (p["Lt"] + p["Ls"]) * 1e3, p["Lt"] * 1e3
+    fa = p["f"]
+    # site palette (dark): ground and ink; the fluids keep their render colours, B blue and A orange, and fully mixed
+    # is the mixed channel's violet (the same scale colours the end-to-end render)
+    ground, ink, ink2, hair = "#08090b", "#ecedef", "#8a8f98", "#2c2c2a"
+    blue, orange, violet = "#2a62eb", "#eb6114", "#8c52d9"
+    cmap = LinearSegmentedColormap.from_list("ab", [blue, violet, orange])
+    norm = TwoSlopeNorm(vmin=0.0, vcenter=fa, vmax=1.0)
+    lines = {"built_fine": ("#199e70", 2.4, "-", "as built: half a B slot at each wall", 0),
+             "prev_fine": ("#9085e9", 1.6, "-", "first layout: A slot at one wall, B at the other", 7),
+             "a7b8_fine": ("#c98500", 1.6, (0, (4, 2)), "7 A + 8 B: a whole B slot at each wall", -7)}
+    plt.rcParams.update({"font.family": "DejaVu Sans", "font.size": 10, "text.color": ink, "axes.labelcolor": ink2,
+                         "xtick.color": ink2, "ytick.color": ink2, "axes.edgecolor": hair})
+    fig = plt.figure(figsize=(12, 9.6), facecolor=ground)
+
+    def style(ax):
+        ax.set_facecolor(ground)
+        for sp in ("top", "right"):
+            ax.spines[sp].set_visible(False)
+        for sp in ("left", "bottom"):
+            ax.spines[sp].set_color(hair)
+
+    # 1. the stripes, unrolled: across = position from wall to wall, whatever the channel's width there
+    ax = fig.add_axes([0.07, 0.66, 0.74, 0.24])
+    ax.imshow(c, extent=[0, L, 0, 1], origin="lower", aspect="auto", cmap=cmap, norm=norm, interpolation="bilinear")
+    ax.axvline(Lt, color=ink, lw=0.8, ls=(0, (2, 3)), alpha=0.6)
+    ax.text(Lt + 0.06, 1.012, "taper ends: 2.5 mm → 0.26 mm wide", color=ink2, fontsize=8.5, va="bottom",
+            transform=ax.get_xaxis_transform())
+    ax.set_xlim(0, L); ax.set_yticks([0, 0.5, 1]); ax.set_yticklabels(["wall", "centre", "wall"])
     ax.set_xlabel("distance along the channel, mm", labelpad=2)
-    ax.text(0.15, -1.30, "A", color=tuple(A), fontsize=11, weight="bold")
-    ax.text(0.15, 1.12, "B", color=tuple(B), fontsize=11, weight="bold")
-    ax.set_title("Fraction of fluid A through the channel (OpenFOAM, steady, fine mesh)", loc="left", color="#ecedef",
-                 fontsize=11, pad=8)
-    ax2 = fig.add_axes([0.07, 0.09, 0.90, 0.30], facecolor=ground)
-    xm = x * 1e3
-    ax2.plot(xm, f["sym_fine"]["mix"], color="#7fd18b", lw=1.6, label="walls mid-way through a B slot (symmetric)")
-    ax2.plot(xm, f["built_fine"]["mix"], color="#d9875a", lw=2.2, label="as built (A slot at one wall, B at the other)")
-    ax2.plot(xm, f["a7b8_fine"]["mix"], color="#8a8f98", lw=1.2, ls=":", label="7 A + 8 B, a B slot at each wall")
-    ax2.plot(xm, analytic(x), color="#ecedef", lw=1.2, ls="--", label="design model (periodic stripes)")
-    ax2.axhline(0.99, color="#2a2d33", lw=1)
-    ax2.set_xlim(0, L * 1e3); ax2.set_ylim(0, 1.02)
-    ax2.set_ylabel("mixing index"); ax2.set_xlabel("distance along the channel, mm")
-    for sp in ("top", "right"): ax2.spines[sp].set_visible(False)
-    for sp in ("left", "bottom"): ax2.spines[sp].set_color("#2a2d33")
-    leg = ax2.legend(loc="lower right", frameon=False, fontsize=8.5, labelcolor="#ecedef")
+    ax.set_title("Fraction of fluid A along the channel, as built (OpenFOAM, steady, 307k cells)\n"
+                 "unrolled: each column spans the channel from wall to wall at that point", loc="left", fontsize=10.5,
+                 color=ink, pad=24)
+    for sp in ax.spines.values():
+        sp.set_visible(False)
+    cax = fig.add_axes([0.83, 0.66, 0.014, 0.24])
+    cb = fig.colorbar(plt.cm.ScalarMappable(norm=norm, cmap=cmap), cax=cax, ticks=[0, fa, 1])
+    cb.ax.set_yticklabels(["0  pure B", f"{fa:.2f}  fully mixed", "1  pure A"], fontsize=8.5, color=ink2)
+    cb.outline.set_visible(False)
+
+    # 2. cross-sections at four stations
+    stations = [0.25, Lt, 4.0, L - 0.01]
+    names = ["0.25 mm: stripes", "%.1f mm: end of taper" % Lt, "4 mm", "8 mm: exit"]
+    eta = (np.arange(c.shape[0]) + 0.5) / c.shape[0]
+    w = 0.76 / 4
+    for k, (xs, nm) in enumerate(zip(stations, names)):
+        a2 = fig.add_axes([0.07 + k * w + 0.01, 0.38, w - 0.035, 0.18])
+        style(a2)
+        j = int(np.argmin(np.abs(x - xs)))
+        a2.axhline(fa, color=ink2, lw=0.8, ls=(0, (2, 3)))
+        a2.fill_between(eta, fa, c[:, j], color=ink2, alpha=0.12, lw=0)
+        a2.plot(eta, c[:, j], color=ink, lw=1.4)
+        a2.set_ylim(-0.03, 1.03); a2.set_xlim(0, 1)
+        a2.set_xticks([0, 1]); a2.set_xticklabels(["wall", "wall"], fontsize=8)
+        a2.set_title(nm, loc="left", fontsize=9, color=ink, pad=4)
+        if k == 0:
+            a2.set_ylabel("fraction of A")
+        else:
+            a2.set_yticklabels([])
+        if k == 3:
+            a2.text(0.98, fa + 0.05, "fully mixed (%.2f)" % fa, color=ink2, fontsize=7.5, ha="right", va="bottom")
+
+    # 3. mixing index along the channel, each layout against the model
+    a3 = fig.add_axes([0.07, 0.07, 0.74, 0.22])
+    style(a3)
+    a3.axvspan(0, Lt, color=ink2, alpha=0.06, lw=0)
+    a3.text(Lt / 2, 0.04, "taper", color=ink2, fontsize=8.5, ha="center")
+    a3.axhline(0.99, color=ink2, lw=0.8, ls=(0, (2, 3)))
+    a3.text(0.05, 0.995, "99 % target", color=ink2, fontsize=8.5, va="bottom")
+    a3.plot(x, analytic(r["x"]), color=ink, lw=1.2, ls=(0, (5, 3)), label="design model (periodic stripes)")
+    for n, (col, lw, ls, lab, dy) in lines.items():
+        m = f[n]["mix"]
+        a3.plot(x, m, color=col, lw=lw, ls=ls, label=lab)
+        a3.plot([x[-1] + 0.05, x[-1] + 0.22], [m[-1]] * 2, color=col, lw=lw, ls="-", clip_on=False)
+        a3.annotate("%.1f %%" % (100 * m[-1]), (x[-1] + 0.22, m[-1]), xytext=(4, dy), textcoords="offset points", annotation_clip=False,
+                    color=ink, fontsize=9, va="center")
+    a3.set_xlim(0, L); a3.set_ylim(0, 1.03)
+    a3.set_xlabel("distance along the channel, mm"); a3.set_ylabel("mixing index")
+    a3.set_title("Mixing index (1 = fully mixed), flux-weighted across the channel", loc="left", fontsize=10.5,
+                 color=ink, pad=8)
+    a3.legend(loc="lower right", bbox_to_anchor=(1.0, 0.08), frameon=False, fontsize=8.5, labelcolor=ink)
     fig.savefig(path, dpi=160, facecolor=ground)
 
 
