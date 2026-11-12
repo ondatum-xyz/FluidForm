@@ -13,7 +13,7 @@ same ``InputState`` the glfw window feeds, and frames drawn off screen.
   V4  Ctrl+click picks the object under the cursor (WGSL trace) and the background
       clears it
   V5  a window resize: once it settles, the render, the overlay and the scene's res follow
-  V6  the backend: headless scenes stay on Taichi; FLUIDFORM_BACKEND; fluids and point
+  V6  the backend: headless scenes on WGSL too; FLUIDFORM_BACKEND; fluids and point
       clouds are drawn, a field falls back to Taichi
   V7  Scene.render_image on a headless scene: WGSL and Taichi agree (top row first,
       the sky up), a seed repeats, another resolution, save_image
@@ -247,7 +247,7 @@ def test_backend():
     print("V6 the backend")
     from fluidform import viewer
     from fluidform.fluid_system import FluidSystem
-    check("headless: taichi", viewer.resolve_backend(None, True) == "taichi")
+    check("headless: wgsl (Tests/test_wgsl_headless.py)", viewer.resolve_backend(None, True) == "wgsl")
     old = os.environ.get("FLUIDFORM_BACKEND")
     try:
         os.environ["FLUIDFORM_BACKEND"] = "taichi"

@@ -108,6 +108,7 @@ def _make_scene(objects: list, bg=None, theme: str = "Dark",
         headless=True,
         theme=theme,
         build_volume=build_volume,
+        backend="taichi",        # Taichi's pipeline itself (retired with its kernels)
     )
 
 

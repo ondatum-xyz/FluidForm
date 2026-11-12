@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Headless scenes render on WGSL.** `Scene(headless=True).render()` ran Taichi's pipeline; it now runs
+  the WGSL path tracer, as the window does, through a `Viewer` with no OS window
+  (`viewer.HeadlessWindow`), made on the first `render()`, `precompile()` or pick. Each `render()`
+  accumulates samples; the new `Scene.frame_image()` reads the frame back as float32 (H, W, 3), top row
+  first. A script's edits (objects, materials, lights) reach the next frame, and setting `res` resizes the
+  render. `FLUIDFORM_BACKEND=taichi` or `backend="taichi"` keeps Taichi; with no wgpu adapter, or a
+  `direct_sdf` part with no box, a headless scene falls back to Taichi (`backend="wgsl"` raises instead).
+  `Tests/test_wgsl_headless.py`.
 - **`direct_sdf` classes draw in the WGSL window.** A Taichi-only part is baked into a distance grid
   (`fluidform/ir/bake.py`): sampled once by its Taichi SDF over its bounds (or the object's
   `grid_min`/`grid_max`, `bounds_min`/`bounds_max`), the box tightened to the surface first, 8M samples a
