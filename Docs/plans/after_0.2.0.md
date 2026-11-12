@@ -1,0 +1,188 @@
+# Leaving Taichi after 0.2.0: the plan (2026-11-12)
+
+Follows `taichi_removal.md`. 0.2.0 makes the WGSL window the default; branch
+`feature/wgsl-native-ports` then bakes `direct_sdf` parts into grids and brings fields
+to the IR, so every example scene opens the WGSL window. What remains is Taichi as
+(1) a second renderer nobody needs, (2) the evaluator of `.SDF` closures for a few
+non-render features, (3) storage for scene state, and (4) part of the public API.
+
+## Where Taichi still is (counted on the branch)
+
+| Where | Taichi | Notes |
+|---|---|---|
+| `scene_renderer.py` (9,557 lines) | 31 kernels, 98 funcs, 74 fields | render pipeline, type-id dispatch, BVH upload, grid store, scene state |
+| `ir/taichi_lower.py` | 76 funcs | the IR's Taichi backend |
+| `primitives.py`, `infills.py`, `geometry_object.py` | 26 + 22 + 52 funcs | the `.SDF` closures |
+| `evolving_section.py`, `fractal_manifold.py`, `references.py`, `mesh_object.py` | 32 + 7 + 11 + 1 funcs | class SDFs (all have IR forms) |
+| `voxelizer`, `marching_cubes`, `poly_hex_grid`, `spatial_hash`, `field`, `point_cloud`, `fluid_system`, `physics/loads`, `controls/canvas` | 1-5 kernels each | utility kernels and storage |
+| Examples | 43 of 45 use `ti.Vector`; 15 define `@ti.func`/`ti.field` | 13 of those are `direct_sdf` classes |
+| Tests | 111 of 120 import Taichi; 44 drive the render kernels | see step 3 |
+
+## 0.2.0 regression found while planning
+
+The Build tab's **overhang overlay** and the **minimum-feature overlay** draw only in
+Taichi's render loop (`apply_overhang_overlay`, `apply_feature_overlay` after the
+visibility pass). In the WGSL window the toggles do nothing: `example_min_feature` and
+`example_printability` open without their overlays, and `check_min_feature` "turns the
+overlay on" invisibly. See step 1.
+
+## Steps, in order
+
+### 1. Printability overlays in the WGSL window (blocker for 0.2.0, or 0.2.1)
+
+Both are screen-space tints on the primary hit, like the picked-object tint the WGSL
+display already applies.
+
+- `wgsl_scene.Editor` gains `overhang` (build direction, threshold angle, plate height
+  and tolerance, alpha) and `features` (the mask as a `grids.Volume` of 0/1/2 over the
+  report's box, alpha). The path kernel already has the primary hit's point and normal;
+  tint there with `_overhang_tint`'s ramp (ported once to WGSL) and the mask lookup
+  (nearest voxel, magenta 1 / cyan 2).
+- `from_scene.editor` reads `show_overhang`, `overhang_overlay_alpha`, `show_feature_overlay`,
+  `_feature_mask` (keep the NumPy mask in `set_feature_report`; drop the `ti.ndarray`).
+- The Build tab stops calling `set_render_tier(0)` when the viewer is active.
+- Tests: re-point `issue130_plate_overhang`, `issue135_overhang_colour_bar`,
+  `issue208_min_feature_check`, `issue98_printability_controls` at the WGSL render
+  (pixel colours over a known face), keeping their Taichi assertions until step 4.
+- Size: a day. Gate: the four suites pass on WGSL; the two examples show their overlays.
+
+### 2. Land `feature/wgsl-native-ports` (bake + fields + `t_max`)
+
+Merge `main` (0.2.0) into it, rerun `sdf_ir_wgsl_scene` on a quiet GPU (it hit the 600 s
+limit under a saturated GPU), re-time the first compile of a field scene (45 s seen, as
+long as a plain gyroid-in-box under the same load), then PR.
+
+### 3. Re-point everything that renders through Taichi
+
+Nothing in the product needs Taichi's renderer after steps 1-2; the work is moving its
+callers.
+
+**3a. Headless scenes render through WGSL.** `viewer.resolve_backend(headless=True)`
+returns "taichi" today, so `Scene.render()` on a headless scene runs the Taichi
+pipeline. Give headless scenes a `SceneSync` + `PathSession` with no window
+(`Viewer` already separates the window from the session: `FakeWindow` in the tests is the
+pattern). `render_image` is already WGSL.
+
+**3b. Scripts.** `Renders/generate_renders.py`, `generate_rocket_engine_render.py`,
+`generate_cinematic_orbit.py`: replace the `render_raytrace_sample` loops with
+`render_image` / `save_image`. `CaseStudies/micromixer/organic/render_organic.py`
+(`render_view`): the same, coordinated with whoever owns the micromixer branch (another
+session was rendering with it on 2026-11-12).
+
+**3c. Tests (44 files).**
+
+- *Retire with the kernels* (they test Taichi's pipeline itself): `Renderer/test_mode_switching`,
+  `Renderer/test_regression_fixes`, `Renderer/test_rt_convergence`, `test_raytrace_mode`,
+  `test_render_modes_integration`, `test_render_quality_tiers`, `test_rt_quality`,
+  `test_shading_pass`, `test_visibility_pass`, `test_shading_compile_perf` (+
+  `_compile_reference.py`), `test_sphere_tracer_lod`, `test_issue77_overlay_compile`,
+  `test_issue67_relaxed_tracing`, `test_issue127_132_march_overshoot`,
+  `test_issue143_direct_sdf_cache`, `test_sdf_ir_render`, and the unregistered
+  `test_thread_primitive_render`, `test_certified_bounds` and `bench_*` files. Before
+  deleting, list each one's assertions and confirm a WGSL suite covers the behaviour
+  (glass transmission: `wgsl_path`; overshoot and relaxed tracing: `sdf_ir_wgsl_scene`'s
+  brute-force march; thread rendering: goldens). Write the mapping into the PR.
+- *Re-point at WGSL* (they test a feature through a render): `issue101_glass_see_through`,
+  `issue26_slice_contour_gradient`, `issue89_references_render`, `refimage_srgb`,
+  `scene_undo`, `scene_object_helpers`, `issue153_live_loading` (the boot screen),
+  `fluid_sdf`, and the four printability suites from step 1.
+- *WGSL suites that use Taichi as their reference*: `wgsl_editor`, `wgsl_grid` (W5),
+  `wgsl_hdri`, `wgsl_path`, `wgsl_refs`, `wgsl_viewer`, `sdf_ir_wgsl`,
+  `sdf_ir_wgsl_scene` (12 call sites). Replace the Taichi comparison with what the
+  suites already trust elsewhere: the NumPy evaluator, the brute-force march, and the
+  WGSL goldens. Drop `renderer="taichi"` from `Tests/goldens/harness.py`.
+
+Gate: every registered suite passes with `FLUIDFORM_BACKEND=wgsl` forced and no
+render kernel called (assert with a tripwire on the kernels for one CI run).
+
+### 4. Delete Taichi's renderer
+
+Remove from `scene_renderer.py`: `render_visibility`, `render_overlays`,
+`render_raytrace_sample`/`_motion`, `composite_overlays`, the tonemaps, `_blend_accum`,
+`_rt_*`, `render_raster`, `render_field_volume`, `apply_overhang_overlay`,
+`apply_feature_overlay`, `_apply_highlight_overlay`, `_trace_primary_*`,
+`calc_hard_shadow_q0`, the tile and ray lists, the shading functions (`calculate_lighting`,
+GGX, `sample_hdri`, `get_background`, ...), the G-buffer and accumulation fields,
+`set_render_mode`/`set_render_tier`, `compile_profile`, the GGUI window path in
+`__init__`/`show`/`start`, `backend="taichi"` and `FLUIDFORM_BACKEND=taichi`. The
+Render tab loses the tier and SDF-cache-for-speed controls (the grid stays for grid
+edits). Expect roughly 5,000 lines out of `scene_renderer.py`.
+
+Gate: the suite and goldens pass; the examples sweep opens every example; cold start of
+a plain scene is no slower.
+
+### 5. The `.SDF` closures' last Taichi-scope callers (stage 1b)
+
+After step 4, Taichi still evaluates scene SDFs for:
+
+- `ray_cast`, `closest_point`, `surface_normal` (public API; used by
+  `example_risc_ops` and three tests) → WGSL (`WgslScene.trace`/`evaluate`) or NumPy;
+- `fill_printability_grid`, `fill_voxel_grid`/`_colors` (fallbacks behind
+  `scene_sampling`), `marching_cubes`' `rendered_sdf`, `freeze_fluid`,
+  `_bake_dense_pass` (the grid bake) → `scene_sampling` / `grid_ops`, which already
+  do it through the IR;
+- `fluid_system._step_taichi` (an obstacle with only a Taichi SDF).
+
+Then the type-id dispatch (`evaluate_primitive`, the `_sdf_*` functions,
+`obj_buffer`, BVH upload, cell lists, IR entries: about 3,000 lines), and the closures in
+`primitives.py`, `infills.py`, `geometry_object.py`.
+
+### 6. User `direct_sdf` classes (decision needed)
+
+Without Taichi a user formula needs another way in. Options:
+
+- **A. A `Custom` IR node:** the user supplies the formula as WGSL text plus a NumPy
+  function (and optional bounds and Lipschitz constant). Exact, fast, no Taichi; users write
+  two versions. Port the 13 examples' classes to it or to compositions (the CPU cooler's
+  is 2,000 lines, so some will take days each).
+- **B. Keep Taichi as an optional extra** only for baking `direct_sdf` parts (today's
+  `ir/bake.py`). No porting; Taichi stays installable; the shape is approximate to a
+  cell.
+- **C. NumPy-only custom node**, baked to a grid like B. No Taichi, no WGSL to write,
+  but slow bakes for large parts and approximate.
+
+Recommendation: A as the supported path, with C as the no-effort fallback, and port the
+examples over several PRs, largest last.
+
+### 7. Storage and utilities off Taichi (stage 5 remainder)
+
+`field.py` (the RBF splat → NumPy/SciPy), `point_cloud` storage (NumPy, as
+`FluidSystem` already is), `spatial_hash` (only the fluid mirror uses it; goes with the
+mirror), `voxelizer` fields, `poly_hex_grid` (5 kernels), `marching_cubes` (3), `physics/loads`,
+`evolving_section`'s station tables (its IR form already exists), `references`'
+textures, `mesh_object`'s grid, `controls/canvas.py`'s GGUI raster (only the Taichi window
+uses it).
+
+### 8. Scene state off Taichi fields
+
+Lights, slices, skylight, HDRI, theme, uniforms, field-tab state: Python attributes
+(the WGSL side already reads them into Python each poll, at 2-15 ms per field on
+Metal). This also removes the 2-second polling in `viewer.py`.
+
+### 9. The public API and the dependency (decision needed)
+
+43 of 45 examples write `center=ti.Vector([...])`. Accept plain tuples and NumPy
+arrays everywhere (most constructors already convert), update the examples and docs, and
+keep accepting `ti.Vector` while Taichi is importable. Then delete `taichi_lower.py`,
+`_runtime.ensure_init`, `fluidform.init()`, and `taichi` from `setup.cfg`. Slang stays
+as the export path.
+
+## Decisions for you
+
+1. **0.2.0 and the overlay regression** (step 1): hold the release a day for the port,
+   or ship and follow with 0.2.1. Recommendation: hold.
+2. **`direct_sdf` replacement** (step 6): A, B or C.
+3. **Release cadence**: 0.3.0 after step 4 (Taichi renderer gone, Taichi still a
+   dependency), 0.4.0 after step 9 (no Taichi). The original plan kept Taichi "behind
+   a flag for one release"; 0.2.0 was that release.
+
+## Risks
+
+- Coverage: retiring 20-odd Taichi pipeline suites can drop assertions nobody has mapped.
+  Step 3c's per-suite mapping is the guard.
+- GPU contention on the shared Mac: Taichi Metal kernels starve and WGSL compiles slow
+  down while another process holds the GPU at 100% (seen 2026-11-12: a CI timeout,
+  45 s first compiles). Removing Taichi removes half of it; CI should not share the GPU
+  with long renders.
+- Hosted CI without a GPU: wgpu needs an adapter. The self-hosted Mac covers it now; a
+  software adapter (lavapipe) or the NumPy evaluator is the fallback for Linux runners.
