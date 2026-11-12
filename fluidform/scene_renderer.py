@@ -999,6 +999,8 @@ class Scene:
         #           wgpu window, fluidform/viewer.py) or "taichi" (GGUI). Default:
         #           FLUIDFORM_BACKEND, else "wgsl" where wgpu and rendercanvas are
         #           installed and the scene has nothing only Taichi can draw.
+        #           A headless scene renders on WGSL too (render(), precompile(),
+        #           frame_image()), with no window, wherever wgpu finds an adapter.
         # verbose : print the compile-cost breakdown (compile_profile()) at the
         #           top of precompile(). Compile time is driven by *kernel*
         #           complexity — distinct primitive types, CSG, grid-backed
@@ -1068,6 +1070,9 @@ class Scene:
             strip_fps_from_window_titles()
         self._viewer = None
         self.backend = self._window_backend(backend)
+        # a headless scene's viewer is made on its first render (_wgsl_view); asked for
+        # by name, a scene the WGSL renderer can't render raises instead of falling back
+        self._backend_strict = (backend or os.environ.get("FLUIDFORM_BACKEND", "")).strip().lower() == "wgsl"
         if not self.headless and self.backend == "wgsl":
             from . import viewer
             viewer.attach(self, viewer.Window(name, res))
@@ -4718,7 +4723,7 @@ class Scene:
         stays on screen as the backdrop to the loading panel while the full
         Visibility/Direct kernels compile behind it.
         """
-        if self._viewer is not None:
+        if self._wgsl_view() is not None:
             return self._viewer.precompile()
         active_camera = self.camera
         self.sync_uniforms()
@@ -4837,7 +4842,7 @@ class Scene:
 
         so a script can just call `renderer.start()` instead.
         """
-        if self._viewer is not None:
+        if self._viewer is not None and not self.headless:
             while self.window.running:
                 self.camera.update(self.window, self.handle_input)
                 if not self.window.running:
@@ -8501,7 +8506,7 @@ class Scene:
                         self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - alpha) + col * alpha
 
     def render(self, t=0.0, camera=None):
-        if self._viewer is not None:
+        if self._wgsl_view() is not None:
             return self._viewer.render(camera)
         active_camera = camera if camera is not None else self.camera
 
@@ -9116,7 +9121,7 @@ class Scene:
         return ti.min(d_ring, d_strut)
 
     def show(self):
-        if self._viewer is not None:
+        if self._wgsl_view() is not None:
             return self._viewer.show()
         # Use the TAA-accumulated buffer when the camera has settled (>1 frame
         # accumulated), otherwise show the current frame directly. When an
@@ -9189,6 +9194,24 @@ class Scene:
             from .controls.context import UIContext
             self._ui_ctx = UIContext(self.res, None if self._viewer is None else self._viewer.overlay)
         return self._ui_ctx
+
+    def _wgsl_view(self):
+        """The scene's WGSL viewer, if it renders on WGSL: a window's, or for a headless scene
+        one made here on first use (``viewer.headless``; None where it falls back to Taichi)."""
+        if self._viewer is None and self.headless and self.backend == "wgsl":
+            from . import viewer
+            self._viewer = viewer.headless(self, self._backend_strict)
+        return self._viewer
+
+    def frame_image(self):
+        """The frame ``render()`` last drew, as float32 (H, W, 3) in [0, 1], top row first.
+        ``render_image`` renders a converged image in one call; this reads what a loop of
+        ``render()`` calls has accumulated so far."""
+        if self._viewer is not None and self._viewer.session is not None:
+            img = self._viewer.session.image()
+        else:
+            img = self.pixels_accum.to_numpy()
+        return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
 
     def _window_backend(self, backend):
         """The window's renderer (see ``backend`` in ``__init__``): "wgsl" falls back to
@@ -9279,7 +9302,7 @@ class Scene:
         # clear_pick, or a pick that hit the background). Only trust the buffer
         # when the per-frame pass is actively keeping it current; otherwise
         # refill. This is a one-off cost per pick, not a per-frame one.
-        if self._viewer is not None:
+        if self._wgsl_view() is not None:
             obj_id = self._viewer.pick(px, py)
         elif not (self._needs_visibility() and self._vis_gbuffer_valid):
             self._build_bvh()

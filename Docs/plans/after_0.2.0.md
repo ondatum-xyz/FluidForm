@@ -57,11 +57,10 @@ seen earlier was another process holding the GPU at 100%). Remaining: the PR.
 Nothing in the product needs Taichi's renderer after steps 1-2; the work is moving its
 callers.
 
-**3a. Headless scenes render through WGSL.** `viewer.resolve_backend(headless=True)`
-returns "taichi" today, so `Scene.render()` on a headless scene runs the Taichi
-pipeline. Give headless scenes a `SceneSync` + `PathSession` with no window
-(`Viewer` already separates the window from the session: `FakeWindow` in the tests is the
-pattern). `render_image` is already WGSL.
+**3a. Headless scenes render through WGSL.** Done on `feature/wgsl-headless` (2026-11-12): a
+headless scene gets a `Viewer` on a `viewer.HeadlessWindow` on its first `render()`,
+`precompile()` or pick; `Scene.frame_image()` reads the frame back. It falls back to Taichi
+with no wgpu adapter or an unboxed `direct_sdf` part. `Tests/test_wgsl_headless.py`.
 
 **3b. Scripts.** `Renders/generate_renders.py`, `generate_rocket_engine_render.py`,
 `generate_cinematic_orbit.py`: replace the `render_raytrace_sample` loops with
