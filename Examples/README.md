@@ -220,31 +220,6 @@ Reynolds number and a first-order diffusive mixing time, and says plainly
 how much too big this model is to actually mix (it is a model).
 Startup: 6.6 s / 1.0 s.
 
-### `Advanced/example_scramjet_injector.py`
-**Axisymmetric Scramjet: Hydrogen Precooler** (a mock-up, printable as it
-stands) — a round scramjet with its axis along the build direction, nozzle
-exit on the bed: a 12° spike whose lip sits on the Mach 6 conical shock
-(Taylor-Maccoll, solved at build time), an internal contraction, a gyroid
-lattice precooler core (a graded, slanted slab of two interleaved gyroid
-channels, hydrogen in one and air in the other), graded gyroid sheets in the
-spike and cowl jackets that pre-cool the air at the walls before the core,
-an annular isolator and combustor round a full-length centre-body, and a plug
-nozzle cut off at the bed. Hydrogen enters through a threaded fitting on a
-mounting flange (a second fitting is a pressure tap), climbs a pylon across the
-nozzle, runs through the spike and cowl jackets, the lattice and a hairpin in
-the cowl, and leaves through four swept injector struts, each a plate carrying
-a `PlanarFractal` tree of channels. Nothing hangs: every channel, vane and
-thread flank is at least 55° from horizontal and the suite checks the print
-layer by layer (no closed cells). The axisymmetric fields are baked once into
-a 0.1 mm meridional grid to keep the kernel small. Default view is a close
-cutaway of the core and struts (`--overview` frames the engine, `cut="half"`
-or `None` also work); `--air` shows the airflow, coloured by temperature
-(hot at the inlet, cooler at the walls and across the core, hot again under
-the struts); `--rt` renders in the ray tracer. Prints a first-order
-precooler and heat-balance estimate with every assumption stated. Startup:
-9.0 s / 2.7 s (Direct: 38 ms/frame; Ray Trace compiles in about 2 min on
-first use).
-
 ### `Advanced/example_coral_cores.py`
 **Coral Heat-Exchanger Cores** — cores from the new
 `fluidform.evolving_section`, a solid whose 2D cross-section evolves

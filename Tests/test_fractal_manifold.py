@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-test_fractal_manifold.py — the FractalManifold SDF (fluidform/fractal_manifold.py)
-================================================================================
+test_fractal_manifold.py — FractalManifold and PlanarFractal (fluidform/fractal_manifold.py)
+==========================================================================================
 F1  Murray's law holds at every split: r_parent**n == sum(r_child**n)
 F2  2**K tubes on a uniform grid at the reported pitch, and every
     inlet-to-tube path has the same length
@@ -13,9 +13,19 @@ F6  The SDF is positive everywhere outside the reported bounds
 F7  min_clearance is the tube-to-tube gap on the default tree, and bad
     parameters raise
 
+PlanarFractal:
+
+P1  With blending off, the folded SDF equals a brute-force union of every
+    segment (stem, 2**K - 2 branches, leaves), at 3 and 5 levels
+P2  Leaves sit on a uniform pitch; every root-to-leaf path has the same
+    length; Murray's law holds at each fork
+P3  Blended, it only ever gets smaller than the sharp union (a fillet adds
+    material) and by less than the blend allows, and stays 1-Lipschitz
+P4  Too dense a tree (channels would collide) is refused
+
 (F5 and E1-E7 tested the fractal heat exchanger example, which was removed.
-The fractal mixer example has its own suite; PlanarFractal is tested in
-test_scramjet_injector.py.)
+The fractal mixer example has its own suite. P1-P4 were in the scramjet
+example's suite, also removed.)
 
 Run:
     python Tests/run_tests.py fractal_manifold
@@ -35,7 +45,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
-from fluidform.fractal_manifold import FractalManifold, FractalTreeSpec
+from fluidform.fractal_manifold import FractalManifold, FractalTreeSpec, PlanarFractal
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -203,9 +213,92 @@ def test_f7_clearance_and_validation():
         _assert(True, "F7 spec= and spec keywords together raise")
 
 
+# ---------------------------------------------------------------------------
+# PlanarFractal
+# ---------------------------------------------------------------------------
+
+def _tree_sdf(tree, pts) -> np.ndarray:
+    pts = np.ascontiguousarray(np.asarray(pts, np.float32).reshape(-1, 3))
+    out = np.zeros(len(pts), np.float32)
+    key = ("tree", id(tree))
+    if key not in _KERNELS:
+        @ti.kernel
+        def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), o: ti.types.ndarray(dtype=ti.f32, ndim=1)):
+            for i in range(p.shape[0]):
+                o[i] = tree.channel(p[i])
+        _KERNELS[key] = (run, tree)
+    _KERNELS[key][0](pts, out)
+    return out
+
+
+def _brute_planar(tree, P):
+    """Union of every segment's capsule, in float64."""
+    P = P.astype(np.float64)
+    d = np.full(len(P), np.inf)
+    for s in tree.segments():
+        a, b, r = s["a"], s["b"], s["r"]
+        ab = b - a
+        h = np.clip(((P - a) @ ab) / ab.dot(ab), 0.0, 1.0)
+        d = np.minimum(d, np.linalg.norm(P - a - h[:, None] * ab, axis=1) - r)
+    return d
+
+
+def test_p1_fold_exact():
+    rng = np.random.default_rng(1)
+    for K in (3, 5):
+        t = PlanarFractal(levels=K, width=40.0, leaf_radius=0.5, leaf_length=15, stem_length=5, blend=0.0)
+        P = np.column_stack([rng.uniform(-10, t.length + 6, 5000), rng.uniform(-24, 24, 5000),
+                             rng.uniform(-5, 5, 5000)])
+        err = float(np.abs(_tree_sdf(t, P) - _brute_planar(t, P)).max())
+        _assert(err < 1e-4, f"P1 {K} levels: folded SDF == brute-force union", f"max err {err:.2e}")
+
+
+def test_p2_pitch_paths_murray():
+    t = PlanarFractal(levels=4, width=36.0, leaf_radius=0.8, leaf_length=10, stem_length=3)
+    leaves = t.leaf_positions()
+    pitch = np.diff(leaves)
+    _assert(len(leaves) == 16 and np.allclose(pitch, t.pitch, atol=1e-9),
+            "P2 16 leaves on a uniform pitch", f"{pitch.min():.4f}-{pitch.max():.4f} vs {t.pitch:.4f}")
+    paths = set()
+    for bits in range(16):
+        node, length = np.zeros(2), 0.0
+        for k in range(4):
+            sgn = 1.0 if (bits >> k) & 1 else -1.0
+            length += math.hypot(t.dx[k], t.dv[k])
+            node = node + np.array([t.dx[k], sgn * t.dv[k]])
+        paths.add(round(length + t.leaf_length + t.stem_length, 9))
+    _assert(len(paths) == 1 and abs(paths.pop() - t.path_length()) < 1e-6, "P2 every root-to-leaf path is the same length")
+    n = t.murray_exponent
+    r = [t.trunk_radius] + list(t.radii)
+    _assert(all(abs(r[k] ** n - 2.0 * r[k + 1] ** n) < 1e-9 for k in range(4)), "P2 Murray's law at every fork")
+
+
+def test_p3_blend():
+    rng = np.random.default_rng(2)
+    t = PlanarFractal(levels=4, width=36.0, leaf_radius=0.8, leaf_length=20, stem_length=4, blend=0.5)
+    P = np.column_stack([rng.uniform(-6, 50, 6000), rng.uniform(-20, 20, 6000), rng.uniform(-4, 4, 6000)])
+    d = _tree_sdf(t, P).astype(np.float64)
+    ref = _brute_planar(t, P)
+    _assert((d - ref).max() < 1e-4, "P3 blending never adds distance", f"{(d - ref).max():.2e}")
+    _assert((ref - d).max() < 0.5 * t.trunk_radius * 0.5 + 1e-6, "P3 blending stays within the fillet", f"{(ref - d).max():.3f}")
+    # 1-Lipschitz: nearby points differ by no more than their distance.
+    Q = P + rng.normal(0, 0.05, P.shape)
+    dq = _tree_sdf(t, Q).astype(np.float64)
+    ratio = np.abs(dq - d) / np.maximum(np.linalg.norm(Q - P, axis=1), 1e-9)
+    _assert(ratio.max() < 1.02, "P3 blended SDF is 1-Lipschitz", f"{ratio.max():.3f}")
+
+
+def test_p4_dense_refused():
+    try:
+        PlanarFractal(levels=6, width=20.0, leaf_radius=0.8)
+        _assert(False, "P4 a too-dense tree is refused")
+    except ValueError as e:
+        _assert("collide" in str(e), "P4 a too-dense tree is refused", str(e)[:60])
+
+
 if __name__ == "__main__":
     print("=" * 60)
-    print("FractalManifold tests")
+    print("FractalManifold and PlanarFractal tests")
     print("=" * 60)
     test_f1_murray()
     test_f2_grid_and_paths()
@@ -213,11 +306,15 @@ if __name__ == "__main__":
     test_f4_blended_bounded_and_lipschitz()
     test_f6_outside_bounds()
     test_f7_clearance_and_validation()
+    test_p1_fold_exact()
+    test_p2_pitch_paths_murray()
+    test_p3_blend()
+    test_p4_dense_refused()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")
         for f in _failures:
             print(f"  - {f}")
         sys.exit(1)
-    print("All FractalManifold tests passed.")
+    print("All FractalManifold and PlanarFractal tests passed.")
     sys.exit(0)
