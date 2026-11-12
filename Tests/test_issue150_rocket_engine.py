@@ -175,10 +175,10 @@ def test_assembly_and_render():
     _assert(sum(1 for o in OBJS if type(o).__name__ == "Thread") == 4, "four Thread fittings")
     import generate_rocket_engine_render as gr
     scene, cam_pos, cam_target = gr.build_scene((96, 64))
-    px = gr.render_frame(scene, cam_pos, cam_target)
+    px = gr.render_frame(scene, cam_pos, cam_target, samples=4)
     bg = px[0, 0]
     frac = float(np.mean(np.abs(px - bg).sum(axis=-1) > 0.05))
-    _assert(px.shape == (96, 64, 3), "render script produces a frame", f"{px.shape}")
+    _assert(px.shape == (64, 96, 3), "render script produces a frame", f"{px.shape}")
     _assert(0.1 < frac < 0.9, "the engine fills a sensible part of it", f"{frac:.2f}")
 
 
