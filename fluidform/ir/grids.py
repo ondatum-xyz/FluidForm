@@ -65,6 +65,62 @@ class Grid:
         return f"Grid{self.shape}" + (f"+{self.n_planes} planes" if self.n_planes else "")
 
 
+class Volume:
+    """A scalar field on a regular grid for :class:`~fluidform.ir.nodes.FieldThickness`
+    and :class:`~fluidform.ir.nodes.FieldBlend`: ``field.PointCloudField``'s
+    density, ``(nx, ny, nz)`` samples at the cell centres of its box, read when
+    needed (``update_field`` changes them in place). Compares and hashes by
+    identity, like :class:`Grid`."""
+
+    def __init__(self, field=None, array=None):
+        if (field is None) == (array is None):
+            raise ValueError("give a field or an array")
+        self.field = field
+        self._array = None if array is None else np.ascontiguousarray(array, dtype=np.float32)
+        self.shape = tuple(int(s) for s in (field.shape if field is not None else self._array.shape))
+        if len(self.shape) != 3:
+            raise ValueError("a volume is 3-D")
+
+    def array(self) -> np.ndarray:
+        return self.field.to_numpy() if self.field is not None else self._array
+
+    def taichi_field(self):
+        if self.field is None:
+            import taichi as ti
+            self.field = ti.field(ti.f32, shape=self.shape)
+            self.field.from_numpy(self._array)
+        return self.field
+
+    def __repr__(self):
+        return f"Volume{self.shape}"
+
+
+def sample_volume(arr, lo, hi, p):
+    """``PointCloudField.sample`` on NumPy: the volume ``arr`` over ``lo..hi`` at each
+    row of ``p``, smoothstep-trilinear between cell centres, zero past its edge."""
+    arr = np.asarray(arr, np.float64)
+    res = np.array(arr.shape)
+    lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
+    pg = (p - lo) / (hi - lo) * res - 0.5
+    base = np.floor(pg).astype(np.int64)
+    f = pg - base
+    f = f * f * (3.0 - 2.0 * f)
+
+    def fetch(di, dj, dk):
+        i, j, k = base[:, 0] + di, base[:, 1] + dj, base[:, 2] + dk
+        ok = (i >= 0) & (j >= 0) & (k >= 0) & (i < res[0]) & (j < res[1]) & (k < res[2])
+        v = np.zeros(len(p))
+        v[ok] = arr[i[ok], j[ok], k[ok]]
+        return v
+
+    mix = lambda a, b, t: a + (b - a) * t
+    c00 = mix(fetch(0, 0, 0), fetch(1, 0, 0), f[:, 0])
+    c10 = mix(fetch(0, 1, 0), fetch(1, 1, 0), f[:, 0])
+    c01 = mix(fetch(0, 0, 1), fetch(1, 0, 1), f[:, 0])
+    c11 = mix(fetch(0, 1, 1), fetch(1, 1, 1), f[:, 0])
+    return mix(mix(c00, c10, f[:, 1]), mix(c01, c11, f[:, 1]), f[:, 2])
+
+
 class Cloud:
     """A changing point list for a :class:`~fluidform.ir.nodes.PointSet`: the
     Taichi ``points`` field (``max_points`` rows) and the ``count`` field

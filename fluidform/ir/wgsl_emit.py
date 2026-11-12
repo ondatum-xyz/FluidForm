@@ -36,6 +36,26 @@ fn ir_trilinear(base: u32, ny: u32, nz: u32, i: vec3<i32>, f: vec3<f32>) -> f32 
     return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
 }
 
+// A scene field (grids.Volume, PointCloudField.sample): cell-centred samples over
+// lo..hi, smoothstep-trilinear, zero past the edge.
+fn ir_volume_at(base: u32, n: vec3<i32>, i: vec3<i32>) -> f32 {
+    if (any(i < vec3<i32>(0)) || any(i >= n)) { return 0.0; }
+    return P[base + (u32(i.x) * u32(n.y) + u32(i.y)) * u32(n.z) + u32(i.z)];
+}
+
+fn ir_volume(base: u32, n: vec3<i32>, lo: vec3<f32>, hi: vec3<f32>, p: vec3<f32>) -> f32 {
+    let pg = (p - lo) / (hi - lo) * vec3<f32>(n) - 0.5;
+    let bf = floor(pg);
+    var f = pg - bf;
+    f = f * f * (3.0 - 2.0 * f);
+    let i = vec3<i32>(bf);
+    let c00 = mix(ir_volume_at(base, n, i), ir_volume_at(base, n, i + vec3<i32>(1, 0, 0)), f.x);
+    let c10 = mix(ir_volume_at(base, n, i + vec3<i32>(0, 1, 0)), ir_volume_at(base, n, i + vec3<i32>(1, 1, 0)), f.x);
+    let c01 = mix(ir_volume_at(base, n, i + vec3<i32>(0, 0, 1)), ir_volume_at(base, n, i + vec3<i32>(1, 0, 1)), f.x);
+    let c11 = mix(ir_volume_at(base, n, i + vec3<i32>(0, 1, 1)), ir_volume_at(base, n, i + vec3<i32>(1, 1, 1)), f.x);
+    return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
+}
+
 fn ir_map_cyl(p: vec3<f32>) -> vec3<f32> {
     return vec3<f32>(length(p.xz), atan2(p.z, p.x), p.y);
 }
@@ -466,15 +486,28 @@ def _cloud_key(node):
     return (node.cloud, node.cells, node.cutoff)
 
 
-def pack_grids(trees, base: int):
+def pack_grids(trees, base: int, volumes=()):
     """The data of every :class:`~fluidform.ir.nodes.GridSDF` in ``trees``,
     laid out after the first ``base`` slots of the parameter buffer: returns
     ``(offsets, data)`` with ``offsets[grid] = (samples, planes)`` as indices
     into ``P`` and ``data`` the float32 values to append. A grid is stored
-    once however many nodes use it."""
+    once however many nodes use it. The same for the point sets, fluids,
+    sections and field volumes, and for ``volumes`` (``grids.Volume``) no
+    node uses (the editor's field overlay reads them)."""
     offsets: dict = {}
     chunks: list = []
     at = base
+
+    def volume(v):
+        nonlocal at
+        if v is not None and v not in offsets:
+            arr = np.ascontiguousarray(v.array(), dtype=np.float32).ravel()
+            chunks.append(arr)
+            offsets[v] = (at, at)
+            at += arr.size
+
+    for v in volumes:
+        volume(v)
     for tree in trees:
         for nd in n.walk(tree):
             if isinstance(nd, n.PointSet) and _cloud_key(nd) not in offsets:
@@ -491,6 +524,8 @@ def pack_grids(trees, base: int):
                 chunks.append(nd.spec.table)
                 offsets[nd.spec] = (at, at)
                 at += nd.spec.table.size
+            if isinstance(nd, (n.FieldThickness, n.FieldBlend)):
+                volume(nd.field)
             if isinstance(nd, n.GridSDF) and nd.grid not in offsets:
                 g = nd.grid
                 arr = np.ascontiguousarray(g.array(), dtype=np.float32).ravel()
@@ -777,6 +812,38 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                    f"    let q_inv = vec4<f32>(-{_p(o + 3)}, -{_p(o + 4)}, -{_p(o + 5)}, {_p(o + 6)});\n"
                    f"    return {child}(ir_rotate(p - {_vec3(o)}, q_inv), b);\n"
                    f"}}\n")
+        return name, end
+    if t in (n.FieldThickness, n.FieldBlend):
+        kids = []
+        end = o + 14
+        for c in node.children():
+            name_c, end = _emit(c, end, counter, out, prefix)
+            kids.append(name_c)
+        body = [f"    let q = ir_rotate(p - {_vec3(o)}, vec4<f32>(-{_p(o + 3)}, -{_p(o + 4)}, -{_p(o + 5)}, {_p(o + 6)}));"]
+        if node.field is not None:
+            if node.field not in _grid_offsets:
+                raise ValueError("a field node needs its volume packed (wgsl_emit.pack_grids)")
+            nx, ny, nz = node.field.shape
+            body.append(f"    let v = {_p(o + 13)} * ir_volume({_grid_offsets[node.field][0]}u, vec3<i32>({nx}, {ny}, {nz}), "
+                        f"{_vec3(o + 7)}, {_vec3(o + 10)}, p);")
+        if t is n.FieldBlend:
+            if node.field is None:
+                body.append(f"    return {kids[1] if node.base else kids[0]}(q, b);")
+            else:
+                body.append(f"    return mix({kids[0]}(q, b), {kids[1]}(q, b), clamp(v, 0.0, 1.0));")
+        else:
+            c, oc = node.child, o + 14
+            body.append(f"    var d = {kids[0]}(q, b);")
+            if node.field is not None:
+                if isinstance(c, n.GridLattice):
+                    k = _p(oc + 1)
+                else:
+                    pm = {0: "q", 1: "ir_map_cyl(q)", 2: "ir_map_polar(q)"}[c.coords]
+                    safety = "1.0" if c.coords == 0 else f"max(1.0, 1.0 / max(({pm}).x, 1e-3))"
+                    k = f"{n.field_scale(c)!r} * {_p(oc + 1)} / (2.0 * IR_PI / {_p(oc)} * {safety})"
+                body.append(f"    d = d - (clamp(v, 0.1, 2.0) - 1.0) * {k};")
+            body.append("    return d;")
+        out.append(f"{sig} {{\n" + "\n".join(body) + "\n}\n")
         return name, end
     if t is n.Twist:
         child, end = _emit(node.child, o + 4, counter, out, prefix)

@@ -739,6 +739,93 @@ def _transform(node, P, o):
     return f, end
 
 
+def _field_sampler(node, P, o):
+    """``strength`` times the scene field at a point (``PointCloudField.sample``),
+    reading lo, hi and strength from P[b + o + 7 ...]."""
+    vol = node.field.taichi_field()
+    nx, ny, nz = node.field.shape
+
+    @ti.func
+    def fetch(i: ti.i32, j: ti.i32, k: ti.i32) -> ti.f32:
+        v = 0.0
+        if 0 <= i < nx and 0 <= j < ny and 0 <= k < nz:
+            v = vol[i, j, k]
+        return v
+
+    @ti.func
+    def sample(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        lo = ti.Vector([P[b + o + 7], P[b + o + 8], P[b + o + 9]])
+        hi = ti.Vector([P[b + o + 10], P[b + o + 11], P[b + o + 12]])
+        pg = (p - lo) / (hi - lo) * ti.Vector([float(nx), float(ny), float(nz)]) - 0.5
+        base = ti.floor(pg)
+        fr = pg - base
+        fr = fr * fr * (3.0 - 2.0 * fr)
+        i, j, k = int(base.x), int(base.y), int(base.z)
+        c00 = ti.math.mix(fetch(i, j, k), fetch(i + 1, j, k), fr.x)
+        c10 = ti.math.mix(fetch(i, j + 1, k), fetch(i + 1, j + 1, k), fr.x)
+        c01 = ti.math.mix(fetch(i, j, k + 1), fetch(i + 1, j, k + 1), fr.x)
+        c11 = ti.math.mix(fetch(i, j + 1, k + 1), fetch(i + 1, j + 1, k + 1), fr.x)
+        return P[b + o + 13] * ti.math.mix(ti.math.mix(c00, c10, fr.y), ti.math.mix(c01, c11, fr.y), fr.z)
+    return sample
+
+
+def _field_local(P, o):
+    """The node's own frame: p less ``center``, rotated by ``quat``'s inverse."""
+    @ti.func
+    def local(p: ti.math.vec3, b: ti.template()) -> ti.math.vec3:
+        q_inv = ti.Vector([-P[b + o + 3], -P[b + o + 4], -P[b + o + 5], P[b + o + 6]])
+        return _rotate(p - ti.Vector([P[b + o], P[b + o + 1], P[b + o + 2]]), q_inv)
+    return local
+
+
+def _field_thickness(node, P, o):
+    c = node.child
+    child, end = _lower(c, P, o + 14)
+    has_field, grid = node.field is not None, isinstance(c, n.GridLattice)
+    sample = _field_sampler(node, P, o) if has_field else None
+    scale, coords, oc = float(n.field_scale(c)), int(c.coords), o + 14
+    local = _field_local(P, o)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        q = local(p, b)
+        d = child(q, b)
+        if ti.static(has_field):
+            m = ti.math.clamp(sample(p, b), 0.1, 2.0)
+            k = P[b + oc + 1]
+            if ti.static(not grid):
+                pm = _map_coords(q, coords)
+                safety = 1.0
+                if ti.static(coords != 0):
+                    safety = ti.max(1.0, 1.0 / ti.max(pm.x, 1e-3))
+                k = scale * P[b + oc + 1] / (2.0 * ti.math.pi / P[b + oc] * safety)
+            d -= (m - 1.0) * k
+        return d
+    return f, end
+
+
+def _field_blend(node, P, o):
+    skel, mid = _lower(node.skeletal, P, o + 14)
+    sheet, end = _lower(node.sheet, P, mid)
+    has_field, base = node.field is not None, int(node.base)
+    sample = _field_sampler(node, P, o) if has_field else None
+    local = _field_local(P, o)
+
+    @ti.func
+    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
+        q = local(p, b)
+        d = 0.0
+        if ti.static(has_field):
+            t = ti.math.clamp(sample(p, b), 0.0, 1.0)
+            d = ti.math.mix(skel(q, b), sheet(q, b), t)
+        elif ti.static(base == 1):
+            d = sheet(q, b)
+        else:
+            d = skel(q, b)
+        return d
+    return f, end
+
+
 def _twist(node, P, o):
     axis = node.axis
     child, end = _lower(node.child, P, o + 4)
@@ -972,6 +1059,8 @@ _RULES = {
 _RULES.update({t: _tpms for t in _LEVEL_SETS})
 _RULES[n.CurvilinearGyroid] = _curvilinear
 _RULES[n.GridSDF] = _grid_sdf
+_RULES[n.FieldThickness] = _field_thickness
+_RULES[n.FieldBlend] = _field_blend
 
 
 def _section_solid(node, P, o):

@@ -37,7 +37,7 @@ BUTTONS = {1: "LMB", 2: "RMB", 3: "MMB"}
 PRESS, RELEASE = "Press", "Release"
 
 # the Taichi-field parts of the view (from_scene.FIELD_PARTS) each panel tab edits
-TAB_FIELDS = {"Lighting": ("lights", "sky", "hdri"), "Slicing": ("slices",), "Render": ("refs",)}
+TAB_FIELDS = {"Lighting": ("lights", "sky", "hdri"), "Slicing": ("slices",), "Render": ("refs",), "Field": ("field",)}
 
 WHEEL_ZOOM = 0.0015      # Camera._zoom delta per wheel unit (a notch is about 100)
 WHEEL_SCROLL = 0.5       # panel scroll (pixels) per wheel unit
@@ -59,17 +59,15 @@ def available() -> bool:
 
 def unsupported(scene) -> str | None:
     """Why the WGSL renderer can't draw ``scene`` yet, or None if it can (reads only
-    ``objects`` and ``has_field``, so it works part way through ``Scene.__init__``)."""
-    if scene.has_field:
-        return "a field"
-    from .ir import nodes as n
+    ``objects``, so it works part way through ``Scene.__init__``)."""
+    from .ir import bake
     for o in scene.objects:
         try:
             tree = o.to_ir()
         except Exception as e:                       # noqa: BLE001
             return f"{type(o).__name__} has no IR form ({e})"
-        if any(isinstance(nd, n.Native) for nd in n.walk(tree)):
-            return f"{type(o).__name__} has a Taichi-only (direct_sdf) part"
+        if bake.unbounded(o, tree):
+            return f"{type(o).__name__} has a Taichi-only (direct_sdf) part with no bounds to bake it over"
     return None
 
 
@@ -515,7 +513,8 @@ class Viewer:
         sc = self.scene
         if self.sync is None:
             self.precompile()
-        _, ids, _ = self.sync.ws.trace(sc.camera.pos, sc.camera.target, res=tuple(sc.res), t_max=1000.0)
+        _, ids, _ = self.sync.ws.trace(sc.camera.pos, sc.camera.target, res=tuple(sc.res),
+                                       t_max=self.sync.ws.reach(sc.camera.pos))
         return int(ids[px, py])
 
     def snapshot(self):

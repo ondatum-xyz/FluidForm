@@ -14,9 +14,20 @@ Every snippet below is run by `Tests/test_direct_sdf_guide.py`.
 tree = my_object.to_ir()          # type(tree).__name__ == "Native"
 ```
 
-- It renders and traces on **Taichi only**. `wgsl_run.WgslScene([tree])`,
+- Its formula runs on **Taichi only**. `wgsl_run.WgslScene([tree])`,
   `slang_run.SlangScene([tree])` and `wgsl_run.compile(tree)` raise
   `NotImplementedError: ... Native part: no WGSL form`.
+- The Scene's window and `Scene.render_image` draw it anyway, from a grid:
+  `ir.bake.wgsl_tree(obj)` samples the Native part once with Taichi over its box
+  (the bounds below) and swaps it for a `GridSDF`. That is accurate to about a
+  cell (8M samples per part by default, about 200 per side), so fine detail on a
+  large part softens; without a box it can't be baked and the scene opens the
+  Taichi window instead.
+- A `get_material(p)` override (a colour that varies over the part) is baked the
+  same way: `ir.bake.paint(obj)` samples it with Taichi at about 64 points per
+  side over the part's box, and the WGSL renderer interpolates between them. It
+  is re-sampled when the box or the base `material` changes; other attributes
+  it reads are read when it is sampled, as Taichi reads them when it traces.
 - IR operators still work on top of it (`apply_twist`, `union`, `tile`, ...), but
   the analyses know nothing about your formula: no Lipschitz constant (the step
   guard treats it as 1, correcting only the stretch the IR's own operators add)

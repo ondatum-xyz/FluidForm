@@ -17,18 +17,27 @@ def _vec(v):
 def wgsl_inputs(scene, **kw):
     """``(WgslScene, materials, lights, env)`` for ``scene``; ``kw`` goes to
     ``WgslScene``. Bakes the grid first if it is stale."""
-    from . import wgsl_run
+    from . import scene_field, wgsl_run
     from ..grid_store import scene_grid
     scene._ensure_grid_clean()
     scene.sync_uniforms()          # once, at build: Taichi kernels run after this may read them
     f = read_fields(scene)
     mats, lights, env = materials(scene), f["lights"], environment(scene, f)
     grid = scene_grid(scene)
-    ws = wgsl_run.WgslScene([o.to_ir() for o in scene.objects], grid=grid,
-                            grid_store=scene.grid_store if grid is not None else None, **kw)
+    vol = scene_field.volume(scene)
+    ws = wgsl_run.WgslScene(trees(scene, f), grid=grid, grid_store=scene.grid_store if grid is not None else None,
+                            volumes=() if vol is None else (vol,), **kw)
     ws.set_editor(editor(scene, f))
     ws.set_hidden(hidden(scene, f))
     return ws, mats, lights, env
+
+
+def trees(scene, fields=None):
+    """The objects' trees as the WGSL renderer draws them: Taichi-only parts baked
+    (``bake.wgsl_tree``) and field-driven lattices given the scene's field."""
+    from . import bake, scene_field
+    show, density, on, strength, version = (fields or read_fields(scene, ("field",)))["field"]
+    return [scene_field.with_field(bake.wgsl_tree(o), scene, (on, strength)) for o in scene.objects]
 
 
 def hidden(scene, fields=None):
@@ -49,6 +58,9 @@ def _paint(obj):
     if type(obj).get_material is RefImage.get_material:
         return ImagePaint(_vec(obj.center), _vec(obj.basis_r), _vec(obj.basis_u), float(obj.width),
                           float(obj.height), float(obj.opacity), _texture(obj))
+    from . import bake
+    if bake.custom_material(obj):
+        return bake.paint(obj)
     return None
 
 
@@ -70,10 +82,18 @@ def editor(scene, fields=None):
         vol = BuildVolume(_vec(bv.center_val), _vec(bv.bounds_val), int(bv.shape_id), float(bv.line_thickness),
                           _vec(scene.active_theme_bbox), _vec(scene.active_theme_floor), float(bv.bbox_alpha),
                           float(bv.floor_alpha))
-    slices = (fields or read_fields(scene, ("slices",)))["slices"]
+    f = fields or read_fields(scene, ("slices", "field"))
+    view = None
+    show, density = f["field"][:2]
+    if show:
+        from . import scene_field
+        from .wgsl_scene import FieldView
+        lo, hi = scene_field.box(scene)
+        view = FieldView(scene_field.volume(scene), lo, hi, float(scene.field_obj.grid_size[0]) * 0.5, density)
     return Editor(vol, bool(scene.show_bbox), bool(scene.show_floor), scene.oob_mode == 0 and vol is not None,
-                  slices, _vec(scene.active_theme_slice_in), _vec(scene.active_theme_slice_out),
-                  float(scene.slice_sdf_density), int(scene.picked_object_id), printability(scene))
+                  f["slices"], _vec(scene.active_theme_slice_in), _vec(scene.active_theme_slice_out),
+                  float(scene.slice_sdf_density), int(scene.picked_object_id), field=view,
+                  printability=printability(scene))
 
 
 def printability(scene):
@@ -99,7 +119,7 @@ def printability(scene):
 
 
 # The scene state held in Taichi fields, by part (each read costs a few ms on Metal)
-FIELD_PARTS = ("lights", "slices", "sky", "hdri", "refs")
+FIELD_PARTS = ("lights", "slices", "sky", "hdri", "refs", "field")
 
 
 def read_fields(scene, parts=FIELD_PARTS, into=None):
@@ -126,6 +146,12 @@ def read_fields(scene, parts=FIELD_PARTS, into=None):
         out["hdri"] = (int(scene.hdri_enabled[None]) == 1, float(scene.hdri_exposure[None]))
     if "refs" in parts:
         out["refs"] = int(scene.show_references[None]) != 0
+    if "field" in parts:   # (show volumetric, its density, influence on, strength, the samples' version)
+        out["field"] = (False, 0.2, False, 0.0, 0)
+        if scene.has_field:
+            out["field"] = (bool(scene.show_field_volumetric[None]), float(scene.field_viz_density[None]),
+                            bool(scene.enable_field_influence[None]), float(scene.field_influence_strength[None]),
+                            int(getattr(scene.field_obj, "version", 0)))
     return out
 
 
@@ -186,6 +212,7 @@ class SceneSync:
         self.session = ws.session(self.res, mats, lights, env, **self.session_kw)
         self._view = self._read_view()
         self._pushed = self._view
+        self._field_state = self._fields["field"]
         sc._scene_dirty = False
 
     def _read_view(self, parts=FIELD_PARTS):
@@ -211,8 +238,8 @@ class SceneSync:
         if sc._scene_dirty:
             sc._scene_dirty = False
             sc._ensure_grid_clean()
-            trees = [o.to_ir() for o in sc.objects]
-            keys = [group_key(t) for t in trees]
+            new_trees = trees(sc, self._fields)
+            keys = [group_key(t) for t in new_trees]
             grid_now = sc.use_sdf_cache[None] == 1
             if keys != self._keys or grid_now != (self.ws.layout.grid is not None):
                 cam = self.session._cam
@@ -220,7 +247,7 @@ class SceneSync:
                 if cam is not None:
                     self.session.set_camera(*cam)
                 return True
-            for i, t in enumerate(trees):
+            for i, t in enumerate(new_trees):
                 v = list(map(float, _param_values(t)))
                 if v != self._values[i]:
                     self.ws.set_tree(i, t)
@@ -246,6 +273,15 @@ class SceneSync:
                 if fd != od:
                     self.session.set_editor(v["editor"])
                 self._pushed = v
+            fs, old_fs = self._fields["field"], self._field_state
+            if fs != old_fs:                  # the Field tab, or update_field
+                self._field_state = fs
+                if fs[2:4] != old_fs[2:4]:    # influence on/off or its strength: the trees change
+                    sc._scene_dirty = True
+                    return self.update(check_view=False) or new
+                if fs[4] != old_fs[4]:
+                    self.ws.refresh()
+                    self.session.mark_scene_dirty()
         return new
 
 

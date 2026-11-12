@@ -21,12 +21,13 @@ def _trees(scene):
     """(trees, object indices) of the scene's SDF objects, or None if any
     can't be used. Indices are positions in ``scene.objects``, the ids the
     renderer's object buffer uses."""
-    from .ir import nodes as n
+    from .ir import nodes as n, scene_field
     trees, idx = [], []
+    influence = scene_field.state(scene)
     for i, obj in enumerate(scene.objects):
         if isinstance(obj, References) or not getattr(obj, "enabled", True):
             continue
-        tree = obj.to_ir()
+        tree = scene_field.with_field(obj.to_ir(), scene, influence)   # a field-driven lattice as rendered
         if any(isinstance(nd, n.Native) for nd in n.walk(tree)):
             return None
         trees.append(tree)

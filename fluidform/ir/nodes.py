@@ -335,6 +335,65 @@ class FluidSet(Node):
     PARAMS = (("radius", 1),)
 
 
+@dataclass(frozen=True, repr=False)
+class FieldThickness(Node):
+    """A field-driven lattice (``Lattice.set_field_driven``), as the Taichi
+    renderer draws it: ``child`` (a level-set lattice, ``GyroidShell`` or
+    ``GridLattice`` in its own frame) placed at ``center`` / ``quat``, its
+    thickness times ``m = clamp(v, 0.1, 2)`` with ``v = strength`` times the
+    scene field's sample (``grids.Volume`` over ``lo..hi``, smoothstep-trilinear,
+    zero outside) at this node's own point, unrotated. A lattice's distance
+    is linear in its thickness, so that is the child's value less
+    ``(m - 1) * NORM * thickness / (freq * safety)`` (half that for the
+    shell; ``(m - 1) * thickness`` for the grid lattice). ``field`` None (no
+    field, or the scene's influence off): the placed child as it is."""
+    child: Node
+    center: tuple
+    quat: tuple
+    lo: tuple = (0.0, 0.0, 0.0)
+    hi: tuple = (1.0, 1.0, 1.0)
+    strength: float = 1.0
+    field: object = None
+    CHILDREN = ("child",)
+    STATIC = ("field",)
+    PARAMS = (("center", 3), ("quat", 4), ("lo", 3), ("hi", 3), ("strength", 1))
+
+
+@dataclass(frozen=True, repr=False)
+class FieldBlend(Node):
+    """A field-type-driven level-set lattice (``Lattice.set_field_type_driven``),
+    as the Taichi renderer draws it: ``mix(skeletal, sheet, clamp(v, 0, 1))``
+    (the two children: the same lattice thresholded at ``|val|`` and at
+    ``val``, in its own frame) placed at ``center`` / ``quat``, ``v`` as for
+    :class:`FieldThickness`. ``field`` None: the ``sheet`` child if ``base``
+    is 1, else the skeletal one."""
+    skeletal: Node
+    sheet: Node
+    center: tuple
+    quat: tuple
+    lo: tuple = (0.0, 0.0, 0.0)
+    hi: tuple = (1.0, 1.0, 1.0)
+    strength: float = 1.0
+    field: object = None
+    base: int = 0
+    CHILDREN = ("skeletal", "sheet")
+    STATIC = ("field", "base")
+    PARAMS = (("center", 3), ("quat", 4), ("lo", 3), ("hi", 3), ("strength", 1))
+
+
+def field_scale(child: Node) -> float:
+    """The thickness coefficient of a :class:`FieldThickness` child: NORM for a
+    level-set lattice, NORM / 2 for the shell, and the grid lattice's 1 (whose
+    distance has no frequency or safety divisor)."""
+    if isinstance(child, GyroidShell):
+        return child.NORM * 0.5
+    if isinstance(child, _Tpms):
+        return child.NORM
+    if isinstance(child, GridLattice):
+        return 1.0
+    raise TypeError(f"no field thickness for {type(child).__name__}")
+
+
 FLUID_BACKGROUND = 2.0
 FLUID_K = 0.35
 
