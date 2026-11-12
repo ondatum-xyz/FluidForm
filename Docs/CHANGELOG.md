@@ -10,8 +10,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
   (`fluidform/ir/bake.py`): sampled once by its Taichi SDF over its bounds (or the object's
   `grid_min`/`grid_max`, `bounds_min`/`bounds_max`), the box tightened to the surface first, 8M samples a
   part. Operators and CSG with library shapes around it stay exact. The 13 advanced examples that opened
-  the Taichi window now open the WGSL one; only a scene with a `Field`, or a `direct_sdf` part with no box
-  at all, still falls back. `Tests/test_wgsl_bake.py`.
+  the Taichi window now open the WGSL one; only a `direct_sdf` part with no box at all still falls back.
+  The heat exchanger and scramjet examples initialise Taichi in `__main__` again. `Tests/test_wgsl_bake.py`.
+- **A Scene's field draws in the WGSL window.** A field-driven lattice (`set_field_driven`,
+  `set_field_type_driven`) lowers to the new `FieldThickness` / `FieldBlend` IR nodes, which the scene gives
+  its `PointCloudField` while the Field tab's Geometry Influence is on (`ir/scene_field.py`); on NumPy,
+  Taichi and WGSL they match `Scene.rendered_sdf` to 1e-5. The window follows the Field tab (strength without
+  a recompile) and `update_field` (`PointCloudField.version`), Show Volumetric draws the field's heat map
+  over the scene, and exports sample the driven lattice. As in Taichi's renderer, the shell and the grid
+  lattice ignore the field. With no scene field a field-driven lattice is now the stripped lattice, as the
+  renderer always drew it (the IR had made a `+10` skeletal lattice a sheet). Every scene in the examples now
+  opens the WGSL window. `Tests/test_wgsl_field.py`.
 - **The WGSL path tracer marches as far as the scene reaches.** `t_max` was a fixed 1000 units, so a scene
   seen from farther away (the 2 m pipe-engineering row) drew only its floor. `PathSession` and
   `path_trace` now default to `WgslScene.reach(cam)`, the farthest corner of any bounded object (at least

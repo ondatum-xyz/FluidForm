@@ -64,6 +64,7 @@ class PointCloudField:
         
         self.grid_size = (self.bounds_max - self.bounds_min) / self.res
         self.hash_grid = SpatialHashGrid(res, max_points)
+        self.version = 0   # bumped when update_field rewrites the samples (the WGSL renderer re-reads them)
 
     @ti.func
     def voxel_to_world(self, I):
@@ -72,6 +73,7 @@ class PointCloudField:
     def update_field(self, points: ti.template(), count: ti.i32):
         self.hash_grid.build(points, count, self.bounds_min, self.grid_size)
         self._update_field_kernel(points, count)
+        self.version += 1
 
     @ti.kernel
     def _update_field_kernel(self, points: ti.template(), count: ti.i32):

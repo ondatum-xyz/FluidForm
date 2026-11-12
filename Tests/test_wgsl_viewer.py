@@ -273,7 +273,7 @@ def test_backend():
     _S.objects = _S.objects + [PointCloud(max_points=8)]
     check("and a point cloud", viewer.unsupported(_S) is None)
     _S.has_field = True
-    check("a field is not", viewer.unsupported(_S) == "a field")
+    check("and a field (Tests/test_wgsl_field.py)", viewer.unsupported(_S) is None)
 
 
 def test_cloud():
