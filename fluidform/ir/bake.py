@@ -13,7 +13,10 @@ The box is the Native's own ``bounds``, else the object's ``grid_min`` /
 padded by two cells. A Native with neither stays Native (the WGSL renderer
 refuses it). Outside the box the field is the distance to the box plus the
 smallest sample on its faces: for a field whose surface lies inside the box,
-the path to the surface crosses a face, so that is still a lower bound.
+the path to the surface crosses a face, so that is still a lower bound. A box
+the part reaches past (a face sample at or under zero: hand-set ``grid_min`` /
+``grid_max`` too tight) is grown on those sides and baked again, or the box's
+surface would draw as a wall.
 
 The grid's cells are as near cubic as the box allows, with ``cells`` samples
 (default :data:`CELLS`) in all; a bake is kept on the object and redone only
@@ -123,15 +126,35 @@ def tighten(node, lo, hi, cells=CELLS):
     return np.maximum(lo + (near.min(axis=0) - 1) * h, lo), np.minimum(lo + (near.max(axis=0) + 1) * h, hi)
 
 
+def _faces_reached(a) -> np.ndarray:
+    """(3, 2) bool: whether the part reaches each face (low, high per axis) of the grid."""
+    return np.array([[a.take(0, axis=k).min() <= 0.0, a.take(-1, axis=k).min() <= 0.0] for k in range(3)])
+
+
+GROW = 4               # times a box the part reaches past is grown before the bake gives up
+
+
 def bake(node, lo, hi, cells=CELLS) -> n.GridSDF:
     """A GridSDF (vertex samples, mode 2) of ``node`` over lo..hi (tightened to the
-    surface) padded by PAD cells."""
+    surface) padded by PAD cells; grown on the sides the part reaches past."""
     from .grids import Grid
-    lo, hi = tighten(node, np.asarray(lo, np.float64), np.asarray(hi, np.float64), cells)
-    shape = grid_shape(lo, hi, cells)
-    h = (hi - lo) / (np.asarray(shape) - 1 - 2 * PAD).clip(1)
-    lo, hi = lo - PAD * h, hi + PAD * h
-    a = sample(node, lo, hi, shape)
+    lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
+    for attempt in range(GROW + 1):
+        tlo, thi = tighten(node, lo, hi, cells)
+        shape = grid_shape(tlo, thi, cells)
+        h = (thi - tlo) / (np.asarray(shape) - 1 - 2 * PAD).clip(1)
+        glo, ghi = tlo - PAD * h, thi + PAD * h
+        a = sample(node, glo, ghi, shape)
+        reached = _faces_reached(a)
+        if not reached.any():
+            break
+        if attempt == GROW:
+            log.warning("[FluidForm] a Taichi-only part reaches past its box on every try: the WGSL "
+                        "renderer draws it clipped there (set grid_min / grid_max to hold it)")
+            break
+        ext = np.maximum(hi - lo, 1e-3)
+        lo, hi = lo - reached[:, 0] * ext, hi + reached[:, 1] * ext
+    lo, hi = glo, ghi
     scale = tuple(float(v) for v in (np.asarray(shape) - 1) / (hi - lo))
     return n.GridSDF(tuple(lo), scale, tuple(hi), Grid(array=a), 2, max(_face_min(a), 0.0))
 
