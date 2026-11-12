@@ -15,8 +15,9 @@ Taichi-only (``direct_sdf``) parts baked into grids for the WGSL renderer
       and the WGSL window takes it
   B6  the path tracer marches as far as the scene reaches (the baked examples
       include a 2 m pipe row seen from 1.5 m; t_max was a fixed 1000)
-  B7  a ``get_material`` override (the micromixer's CFD colouring) baked as a paint: its colours at the grid, the cache, and the
-      render agreeing with Taichi's, which calls the override per hit
+  B7  a ``get_material`` override (the micromixer's CFD colouring) baked as a
+      paint: its colours at the grid, the cache, and the render agreeing with
+      Taichi's, which calls the override per hit
   B8  glass that overlaps an opaque part keeps its tint: baking two parts that
       touch (a fluid in a channel) shrinks the thin one and grows the other, so
       a ray in the glass meets the wall before the glass's own surface. A blue
