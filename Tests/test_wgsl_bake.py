@@ -6,7 +6,8 @@ Taichi-only (``direct_sdf``) parts baked into grids for the WGSL renderer
 
   B1  the baked field matches the class's Taichi field inside the box (to a
       cell) and stays a lower bound on it outside
-  B2  a loose box is tightened to the surface before the fine pass
+  B2  a loose box is tightened to the surface before the fine pass; a box the
+      part reaches past is grown on those sides (the box's face would draw as a wall)
   B3  ``wgsl_tree``: a Native leaf under IR operators is swapped, the rest kept;
       a second call reuses the bake (same grid, same structure)
   B4  the backend check: a bounded Native is drawable, an unbounded one is not
@@ -145,6 +146,15 @@ def test_tighten():
     check("and not much more", (want_lo - lo).max() < 4.0 and (hi - want_hi).max() < 4.0,
           f"{np.round(lo, 2)} .. {np.round(hi, 2)}")
     check("so the cells are fine", h < 0.05, f"cell {h:.4f}")
+    g = bake.bake(native, np.array(C) - (1.2, 0.4, 1.2), np.array(C) + (0.3, 0.4, 1.2))   # +x short by 0.9
+    lo, hi = np.asarray(g.gmin), np.asarray(g.gmax)
+    check("a box the part reaches past grows to hold it", (hi >= want_hi).all() and (lo <= want_lo).all()
+          and g.margin > 0.0 and not bake._faces_reached(g.grid.array()).any(),
+          f"{np.round(lo, 2)} .. {np.round(hi, 2)}, margin {g.margin:.3f}")
+    pts = RNG.uniform(lo, hi, (4000, 3))
+    err = np.abs(numpy_eval.evaluate(g, pts) - taichi_lower.compile(native).evaluate(pts.astype(np.float32)))
+    h = 1.0 / min(g.gscale)
+    check("and inside it the field is the washer's, not a wall", float(err.max()) < h, f"max {err.max():.4f}, cell {h:.4f}")
 
 
 def test_tree():
