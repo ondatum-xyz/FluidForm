@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Glass keeps its tint where it overlaps an opaque part (WGSL).** Glass is tinted when a ray leaves it,
+  and a ray that met an opaque surface first was never tinted. Two baked `direct_sdf` parts that touch (a
+  fluid in a channel of the printed body) overlap by a fraction of a cell, since trilinear samples shrink the
+  thin channel and grow the solid round it, so a glass fluid drew pale: about 87% of a test rod's blue was
+  lost. The path tracer and the window's glass shading now carry the tint of the glass a ray is in, and apply
+  it at an opaque hit inside it. Exactly fitting parts render as before. `Tests/test_wgsl_bake.py` B8.
+- **The scramjet example is removed** (`Advanced/example_scramjet_injector.py` and its suite,
+  `scramjet_injector`). `PlanarFractal`'s tests (P1-P4) move to `Tests/test_fractal_manifold.py`; the
+  organic micromixer still uses it.
 - **Headless scenes render on WGSL.** `Scene(headless=True).render()` ran Taichi's pipeline; it now runs
   the WGSL path tracer, as the window does, through a `Viewer` with no OS window
   (`viewer.HeadlessWindow`), made on the first `render()`, `precompile()` or pick. Each `render()`
@@ -19,8 +28,8 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `grid_min`/`grid_max`, `bounds_min`/`bounds_max`), the box tightened to the surface first, 8M samples a
   part. Operators and CSG with library shapes around it stay exact. The 13 advanced examples that opened
   the Taichi window now open the WGSL one; only a `direct_sdf` part with no box at all still falls back.
-  The heat exchanger and scramjet examples initialise Taichi in `__main__` again. A class's `get_material(p)`
-  override (the scramjet's airflow coloured by temperature, the micromixer's CFD colouring) is baked too:
+  The heat exchanger example initialises Taichi in `__main__` again. A class's `get_material(p)`
+  override (the micromixer's CFD colouring) is baked too:
   `bake.paint` samples it on Taichi over the part's box (64³ by default) and the WGSL renderer interpolates
   the material (`wgsl_scene.VolumePaint`); before this the WGSL window drew such a part in its base material.
   `Tests/test_wgsl_bake.py`.

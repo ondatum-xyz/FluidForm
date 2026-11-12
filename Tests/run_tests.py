@@ -672,7 +672,7 @@ SUITES: list[dict] = [
     {
         "name":    "fractal_manifold",
         "file":    "test_fractal_manifold.py",
-        "desc":    "FractalManifold: Murray radii, equal paths, folded SDF == brute-force union, blended band and Lipschitz, bounds, clearance and validation",
+        "desc":    "FractalManifold: Murray radii, equal paths, folded SDF == brute-force union, blended band and Lipschitz, bounds, clearance and validation; PlanarFractal: folded SDF == brute force, uniform pitch, equal paths, Murray, blend, too dense refused",
         "timeout": 300,
     },
     {
@@ -693,13 +693,6 @@ SUITES: list[dict] = [
         "file":    "test_fractal_mixer.py",
         "desc":    "Fractal micromixer example: sample / reagent / mixed fluid / body never overlap, fluids connected through the chamber only, ports open, jets alternate, mixing estimate consistent, bounds",
         "timeout": 300,
-    },
-    {
-        "name":    "scramjet_injector",
-        "tags":    ["slow"],
-        "file":    "test_scramjet_injector.py",
-        "desc":    "PlanarFractal: folded SDF == brute force, uniform pitch, equal paths, Murray, blend; axisymmetric scramjet example: parts never overlap, hydrogen connected in one series circuit port -> bore -> star -> spike jacket -> inner header -> gyroid precooler core -> outer header -> cowl layer A -> hairpin -> layer B -> crossovers -> nozzle layer A -> all 12 orifices (cut anywhere and none is reached), skins, wide air inlet, graded jacket sheet, the lattice (partition, 0.4 mm wall, one network per fluid, graded, capped faces, estimate matches), airflow lip to exit, estimate heat balance, bounds, channel slopes, layer-by-layer printability, no closed cells, flat on the bed, Taylor-Maccoll shock",
-        "timeout": 600,
     },
     {
         "name":    "issue208_min_feature_check",
