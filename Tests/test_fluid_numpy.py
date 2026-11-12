@@ -7,6 +7,8 @@ kernel it replaced (``step_physics``), and the state's Taichi copy.
   N1  gravity, the floor bounce and the box walls: 40 steps match the kernel
   N2  an obstacle (a box and a sphere, through the IR) pushes particles out and
       reflects them as the kernel does with the objects' Taichi SDF
+  N2b a plain-Python obstacle with only ``evaluate`` (example_fluid_gyroid's rig)
+      steps on NumPy
   N3  an obstacle with no IR form (a class with only a Taichi ``SDF``) steps in
       the kernel, and the NumPy state follows it
   N4  ``spawn_cube`` with a seed repeats; it stops at ``max_particles``;
@@ -106,6 +108,28 @@ class _TaichiOnly:
         return p.y - 2.0
 
 
+class _Rig:
+    """A plain-Python obstacle (as example_fluid_gyroid's FilterRig): ``evaluate`` only."""
+
+    def __init__(self, *parts):
+        self.parts = parts
+
+    def evaluate(self, p, backend="numpy"):
+        return np.min([o.evaluate(p, backend) for o in self.parts], axis=0)
+
+
+def test_rig():
+    print("N2b a plain-Python obstacle with its own evaluate")
+    box = Box(center=V(0, 1.5, 0), bounds=V(6, 1.5, 6))
+    sph = Sphere(center=V(2, 4.0, -1), radius=1.5)
+    rng = np.random.default_rng(4)
+    p = np.column_stack([rng.uniform(-5, 5, 200), rng.uniform(4.0, 8.0, 200), rng.uniform(-5, 5, 200)]).astype(np.float32)
+    v = np.zeros((200, 3), np.float32)
+    a = _numpy_run(p, v, 30, 1 / 60, _Rig(box, sph))
+    inside = np.minimum(box.evaluate(a[0].astype(np.float64)), sph.evaluate(a[0].astype(np.float64))) < 0.15 - 1e-3
+    check("it steps on NumPy, nothing ends inside", not inside.any(), f"{int(inside.sum())} inside")
+
+
 def test_taichi_obstacle():
     print("N3 an obstacle only Taichi can evaluate")
     p, v = _start(200, 5)
@@ -176,7 +200,8 @@ def test_window():
     for _ in range(8):
         TV._frame(sc, win)
     probe2 = np.array([fluid.positions[:200].mean(axis=0)], np.float32)
-    check("it falls", float(probe2[0, 1]) < y0 - 0.1, f"{y0:.2f} -> {probe2[0, 1]:.2f}")
+    # the window steps by wall time (dt clamped to 1/30 s), so fast frames fall less
+    check("it falls", float(probe2[0, 1]) < y0 - 0.02, f"{y0:.2f} -> {probe2[0, 1]:.2f}")
     d = vw.sync.ws.evaluate(probe2)[0][0]
     check("the scene's field follows it", d < 0.0, f"{d:.3f}")
     sc.fluid_paused = True
@@ -190,6 +215,7 @@ def test_window():
 if __name__ == "__main__":
     test_free()
     test_obstacle()
+    test_rig()
     test_taichi_obstacle()
     test_spawn()
     test_mirror()

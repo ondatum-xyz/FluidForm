@@ -259,8 +259,12 @@ class FluidSystem(GeometryObject):
         return min_dist
 
 def _ir_evaluable(obj) -> bool:
-    """True if ``obj``'s SDF has no Taichi-only part (``GeometryObject.evaluate`` takes it)."""
+    """True if ``obj``'s SDF has no Taichi-only part (``GeometryObject.evaluate`` takes it),
+    or ``obj`` is not a GeometryObject but has an ``evaluate(points, backend)`` of its own
+    (a composite rig in plain Python)."""
     from .ir import nodes as n
+    if not hasattr(obj, "to_ir"):
+        return callable(getattr(obj, "evaluate", None))
     try:
         return not any(isinstance(x, n.Native) for x in n.walk(obj.to_ir()))
     except Exception:  # noqa: BLE001
