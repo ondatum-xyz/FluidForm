@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Glass keeps its tint where it overlaps an opaque part (WGSL).** Glass is tinted when a ray leaves it,
+  and a ray that met an opaque surface first was never tinted. Two baked `direct_sdf` parts that touch (a
+  fluid in a channel of the printed body) overlap by a fraction of a cell, since trilinear samples shrink the
+  thin channel and grow the solid round it, so a glass fluid drew pale: about 87% of a test rod's blue was
+  lost. The path tracer and the window's glass shading now carry the tint of the glass a ray is in, and apply
+  it at an opaque hit inside it. Exactly fitting parts render as before. `Tests/test_wgsl_bake.py` B8.
 - **The scramjet example is removed** (`Advanced/example_scramjet_injector.py` and its suite,
   `scramjet_injector`). `PlanarFractal`'s tests (P1-P4) move to `Tests/test_fractal_manifold.py`; the
   organic micromixer still uses it.

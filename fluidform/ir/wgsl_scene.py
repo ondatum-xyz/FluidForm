@@ -1660,7 +1660,11 @@ GLASS_BIAS = 0.005  # origin offset off the interface, as the Taichi path tracer
 # without its randomness: at a glass hit the Fresnel split is followed both
 # ways (the reflected ray goes on a small stack, the refracted ray continues),
 # weighted by the reflectance instead of chosen by a coin, so the result is
-# the Monte-Carlo estimate's expectation. Tint applies on exit only, total
+# the Monte-Carlo estimate's expectation. Tint applies on exit only, or at
+# an opaque surface the ray meets before it exits (``medium``): two baked
+# parts that touch overlap by a fraction of a cell (trilinear samples shrink a
+# thin channel and grow the solid round it), so a ray in a glass channel meets
+# the wall before the channel's own surface and would skip its tint. Total
 # internal reflection reflects with full weight, a ray that has used its
 # ``max_bounces`` interactions adds the background along its direction, and
 # an escaped secondary ray adds it only when the skylight is on. An opaque
@@ -1774,12 +1778,14 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
     var s_rd: array<vec3<f32>, {stack}>;
     var s_w: array<vec3<f32>, {stack}>;
     var s_d: array<u32, {stack}>;
+    var s_m: array<vec3<f32>, {stack}>;
     var sp = 0;
     var have_hit = true;
     var have_ray = false;
     var ro = vec3<f32>(0.0);
     var rd = rd0;
     var wgt = vec3<f32>(1.0);
+    var medium = vec3<f32>(1.0);
     var depth = 0u;
     var obj = obj0;
     var p = p0;
@@ -1789,7 +1795,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
             if (!have_ray) {{
                 if (sp == 0) {{ break; }}
                 sp = sp - 1;
-                ro = s_ro[sp]; rd = s_rd[sp]; wgt = s_w[sp]; depth = s_d[sp];
+                ro = s_ro[sp]; rd = s_rd[sp]; wgt = s_w[sp]; depth = s_d[sp]; medium = s_m[sp];
             }}
             have_ray = false;
             let r = march(ro, rd, -1);
@@ -1805,7 +1811,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
         let mt = material(obj, p);
         let m2 = mt.c;
         if (m2.x >= 0.99) {{
-            total = total + wgt * shade_surface(obj, p, rd, n);
+            total = total + wgt * medium * shade_surface(obj, p, rd, n);
             continue;
         }}
         let m0 = mt.a;
@@ -1832,7 +1838,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
             if (last) {{
                 total = total + w_refl * background(rd_refl);
             }} else if (sp < {stack}) {{
-                s_ro[sp] = p + nl * {bias}; s_rd[sp] = rd_refl; s_w[sp] = w_refl; s_d[sp] = depth + 1u;
+                s_ro[sp] = p + nl * {bias}; s_rd[sp] = rd_refl; s_w[sp] = w_refl; s_d[sp] = depth + 1u; s_m[sp] = medium;
                 sp = sp + 1;
             }}
         }}
@@ -1840,6 +1846,8 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
         // refracted branch (tinted on exit only)
         var w_t = wgt * (vec3<f32>(1.0) - refl);
         if (!entering) {{ w_t = w_t * m0.xyz; }}
+        var m_t = vec3<f32>(1.0);
+        if (entering) {{ m_t = m0.xyz; }}
         if (max(w_t.x, max(w_t.y, w_t.z)) <= 1e-4) {{ continue; }}
         if (last) {{
             total = total + w_t * background(rd_refr);
@@ -1848,6 +1856,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
         ro = p - nl * {bias};
         rd = rd_refr;
         wgt = w_t;
+        medium = m_t;
         depth = depth + 1u;
         have_ray = true;
     }}
@@ -1989,6 +1998,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let sky_on = env(1u).w > 0.5;
     var color = vec3<f32>(0.0);
     var thr = vec3<f32>(1.0);
+    var medium = vec3<f32>(1.0);    // the tint of the glass the ray is in (see _GLASS_COLOR_FN)
     var terminated = false;
     for (var bounce = 0u; bounce < max_b; bounce = bounce + 1u) {{
         // the camera ray reads its pixel's tile list (see the tile kernel); later rays walk the BVH
@@ -2010,6 +2020,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         let m1 = mt.b;
         let m2 = mt.c;
         if (m2.x >= 0.99) {{
+            thr = thr * medium;
+            medium = vec3<f32>(1.0);
             color = color + thr * shade_surface(obj, p, rd, n);
         }} else {{
             color = color + thr * m1.xyz;
@@ -2046,7 +2058,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
                 thr = thr * (vec3<f32>(1.0) - refl) / max(1.0 - refl_p, 1e-6);
                 rd = rd_refr;
                 ro = p - nl * {bias};
-                if (!entering) {{ thr = thr * m0.xyz; }}
+                if (entering) {{ medium = m0.xyz; }} else {{ thr = thr * m0.xyz; medium = vec3<f32>(1.0); }}
             }}
         }} else if (m0.w > 0.5) {{
             let cos_i = max(dot(n, -rd), 0.0);
