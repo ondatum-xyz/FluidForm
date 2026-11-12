@@ -28,7 +28,7 @@ overlay on" invisibly. See step 1.
 
 ## Steps, in order
 
-### 1. Printability overlays in the WGSL window (blocks 0.2.0)
+### 1. Printability overlays in the WGSL window (done, in 0.2.0)
 
 Both are screen-space tints on the primary hit, like the picked-object tint the WGSL
 display already applies.
@@ -48,9 +48,9 @@ display already applies.
 
 ### 2. Land `feature/wgsl-native-ports` (bake + fields + `t_max`)
 
-Merge `main` (0.2.0) into it, rerun `sdf_ir_wgsl_scene` on a quiet GPU (it hit the 600 s
-limit under a saturated GPU), re-time the first compile of a field scene (45 s seen, as
-long as a plain gyroid-in-box under the same load), then PR.
+Done on the branch (2026-11-12): merged with 0.2.0; on a quiet GPU `sdf_ir_wgsl_scene` passes
+(266 s) and a never-compiled field scene with the volume overlay compiles in 0.5 s (the 45 s
+seen earlier was another process holding the GPU at 100%). Remaining: the PR.
 
 ### 3. Re-point everything that renders through Taichi
 
