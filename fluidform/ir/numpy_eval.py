@@ -397,6 +397,42 @@ def _vesica(node, p):
     return np.where((qy - b) * d > qx * b, np.hypot(qx, qy - b), np.hypot(qx + d, qy) - r)
 
 
+def _field_value(node, p):
+    """``strength`` times the field at ``p`` (0 with no field)."""
+    if node.field is None:
+        return np.zeros(len(p))
+    from .grids import sample_volume
+    return node.strength * sample_volume(node.field.array(), node.lo, node.hi, p)
+
+
+def _field_local(node, p):
+    q = np.asarray(node.quat)
+    return _rotate(p - np.asarray(node.center), (-q[0], -q[1], -q[2], q[3]))
+
+
+def _field_thickness(node, p):
+    c = node.child
+    q = _field_local(node, p)
+    d = evaluate(c, q)
+    if node.field is None:
+        return d
+    m = np.clip(_field_value(node, p), 0.1, 2.0)
+    if isinstance(c, n.GridLattice):
+        return d - (m - 1.0) * c.thickness
+    freq = 2.0 * np.pi / c.period
+    _, safety = _map_coords(q, c.coords)
+    return d - (m - 1.0) * n.field_scale(c) * c.thickness / (freq * safety)
+
+
+def _field_blend(node, p):
+    q = _field_local(node, p)
+    if node.field is None:
+        return evaluate(node.sheet if node.base else node.skeletal, q)
+    t = np.clip(_field_value(node, p), 0.0, 1.0)
+    a, b = evaluate(node.skeletal, q), evaluate(node.sheet, q)
+    return a + (b - a) * t
+
+
 def _transform(node, p):
     q = node.quat
     q_inv = (-q[0], -q[1], -q[2], q[3])
@@ -564,6 +600,7 @@ def _intersect(node, p):
 _EVAL = {
     n.Sphere: _sphere, n.Box: _box, n.GridLattice: _grid_lattice,
     n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
+    n.FieldThickness: _field_thickness, n.FieldBlend: _field_blend,
     n.Bend: _bend, n.Roughen: _roughen, n.Tile: _tile, n.PatternLinear: _pattern_linear,
     n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
     n.Shell: _shell, n.Native: _native,

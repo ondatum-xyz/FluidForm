@@ -89,7 +89,7 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         # the box grown by level along every axis.
         h = np.asarray(node.half) + level
         return -h, h
-    if t in _TPMS or t in (n.GridLattice, n.CurvilinearGyroid):
+    if t in _TPMS or t in (n.GridLattice, n.CurvilinearGyroid, n.FieldThickness, n.FieldBlend):
         return None
     if t is n.GridSDF:
         # Inside the grid the samples are the shape; outside it the field is
@@ -419,6 +419,12 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         return node.NORM * node.GRAD if t in _TPMS else 1.0
     if t in (n.TriangularPrism, n.Vesica) or t in _EXACT_HALF:
         return 1.0  # exact distances, or a max of unit-gradient planes
+    if t in (n.FieldThickness, n.FieldBlend) and node.field is None:
+        return lipschitz(node.children()[getattr(node, "base", 0)], None, native)
+    if t in (n.FieldThickness, n.FieldBlend):
+        # The thickness (or blend) follows the field, whose gradient adds to the
+        # lattice's: nothing is proven, as the Taichi renderer assumed none.
+        return native
     if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF, n.SectionSolid, n.GizmoAxes, n.FluidSet):
         # IQ's ellipsoid is only approximate and its interior is steep
         # (gradients of 3 to 300 for 2:1 to 10:1 radii): no proven constant.

@@ -50,7 +50,13 @@ Done for stage 3 since: the baked-grid path (`baked_grid_wgsl.md`: `GridStore`, 
 
 **Headless (same release):** `Scene.render_image()` / `save_image()` path-trace through WGSL where it can draw the scene, and every golden is a WGSL render. Scenes are still built on Taichi (fields, grid edits), and some suites still test Taichi's render kernels directly.
 
+**`direct_sdf` parts in the WGSL renderer (after 0.2.0):** `ir/bake.py` swaps each Native leaf for a `GridSDF` of its field, sampled once by Taichi at the vertices of a grid over the leaf's box (its bounds, else the object's grid/bounds attributes), tightened to the surface by a coarse pass, 8M samples by default; outside the box it is the box distance plus the smallest face sample, still a lower bound. The window and `render_image` use it. All 13 `direct_sdf` examples render this way, with cells of 0.28-0.45 units on the largest (rocket engine, CPU cooler). It is an approximation to a cell: porting a class to IR (`Docs/DIRECT_SDF_TO_IR.md`) still gives the exact field.
+
+**Next:** `after_0.2.0.md` is the detailed plan from here (it supersedes the list below, and adds the printability overlays the WGSL window still lacks).
+
 Still on Taichi, in the order to remove it:
+**Fields (after 0.2.0):** `FieldThickness` / `FieldBlend` nodes for field-driven lattices, the scene's field injected while its influence is on (`ir/scene_field.py`), the Field tab followed live, Show Volumetric in the editor overlay. With that, every example scene opens the WGSL window; the Taichi window remains only for a `direct_sdf` part with no box. (Taichi's own path tracer drew a field-driven lattice inside CSG without the field, through its IR entries; WGSL follows `rendered_sdf`.)
+
 1. **Taichi's render kernels.** Point the `CaseStudies` render scripts at `render_image`, move the suites that test Taichi's render kernels onto WGSL or retire them, then drop those kernels (deferred pipeline, RT path tracer, BVH uploads, G-buffer, tonemap) from `scene_renderer.py`.
 2. **Stage 1b:** the `.SDF` closures' remaining Taichi-scope callers (fluid obstacle collision, the grid bake, tests), then the closures themselves. User `direct_sdf` classes need porting to IR nodes.
 3. **Stage 5, the rest:** `field`, `point_cloud`'s storage (still Taichi fields, read back on each change), `spatial_hash` and the grid storage (`sdf_grid`).
