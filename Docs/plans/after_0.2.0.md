@@ -28,7 +28,7 @@ overlay on" invisibly. See step 1.
 
 ## Steps, in order
 
-### 1. Printability overlays in the WGSL window (blocker for 0.2.0, or 0.2.1)
+### 1. Printability overlays in the WGSL window (blocks 0.2.0)
 
 Both are screen-space tints on the primary hit, like the picked-object tint the WGSL
 display already applies.
@@ -127,7 +127,7 @@ Then the type-id dispatch (`evaluate_primitive`, the `_sdf_*` functions,
 `obj_buffer`, BVH upload, cell lists, IR entries: about 3,000 lines), and the closures in
 `primitives.py`, `infills.py`, `geometry_object.py`.
 
-### 6. User `direct_sdf` classes (decision needed)
+### 6. User `direct_sdf` classes (decided: A)
 
 Without Taichi a user formula needs another way in. Options:
 
@@ -141,8 +141,7 @@ Without Taichi a user formula needs another way in. Options:
 - **C. NumPy-only custom node**, baked to a grid like B. No Taichi, no WGSL to write,
   but slow bakes for large parts and approximate.
 
-Recommendation: A as the supported path, with C as the no-effort fallback, and port the
-examples over several PRs, largest last.
+Decided: A. Port the examples over several PRs, largest last.
 
 ### 7. Storage and utilities off Taichi (stage 5 remainder)
 
@@ -167,14 +166,14 @@ keep accepting `ti.Vector` while Taichi is importable. Then delete `taichi_lower
 `_runtime.ensure_init`, `fluidform.init()`, and `taichi` from `setup.cfg`. Slang stays
 as the export path.
 
-## Decisions for you
+## Decisions (2026-11-12)
 
-1. **0.2.0 and the overlay regression** (step 1): hold the release a day for the port,
-   or ship and follow with 0.2.1. Recommendation: hold.
-2. **`direct_sdf` replacement** (step 6): A, B or C.
-3. **Release cadence**: 0.3.0 after step 4 (Taichi renderer gone, Taichi still a
-   dependency), 0.4.0 after step 9 (no Taichi). The original plan kept Taichi "behind
-   a flag for one release"; 0.2.0 was that release.
+1. **0.2.0 waits for step 1**: the printability overlays are ported before #243 merges.
+2. **`direct_sdf` replacement: option A**, a `Custom` IR node (WGSL text plus a NumPy
+   function, optional bounds and Lipschitz constant). The 13 example classes are ported to
+   it or to compositions over several PRs, largest last; the bake stays until the last
+   one is ported.
+3. **Release cadence** (proposed, not yet confirmed): 0.3.0 after step 4, 0.4.0 after step 9.
 
 ## Risks
 
