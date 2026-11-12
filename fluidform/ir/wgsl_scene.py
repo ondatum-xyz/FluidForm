@@ -94,7 +94,7 @@ class Material:
     ior: float = 1.45
     coat: float = 0.0           # clearcoat weight over a diffuse base (F0 0.04, GGX)
     coat_roughness: float = 0.0
-    paint: object = None        # AxesPaint / ImagePaint: a colour that varies over the surface
+    paint: object = None        # AxesPaint / ImagePaint / VolumePaint: a material that varies over the surface
 
 
 @dataclass
@@ -117,6 +117,16 @@ class ImagePaint:
     width: float
     height: float
     opacity: float
+    image: object
+
+
+@dataclass
+class VolumePaint:
+    """A ``get_material(p)`` override sampled on a grid (``bake.paint``): ``image`` is
+    (nx, ny, nz, 3, 4), the three material rows at each vertex of the grid over lo..hi,
+    trilinear between them and clamped to the box."""
+    lo: tuple
+    hi: tuple
     image: object
 
 
@@ -272,7 +282,7 @@ MAT_ROWS = 4      # material rows per object (MAT)
 def paint_flags(materials) -> tuple[bool, bool]:
     """(paint, paint_tex): whether any material has a paint, and an image one."""
     paints = [m.paint for m in materials if m.paint is not None]
-    return bool(paints), any(isinstance(q, ImagePaint) for q in paints)
+    return bool(paints), any(isinstance(q, (ImagePaint, VolumePaint)) for q in paints)
 
 
 def editor_flags(editor: Editor | None) -> tuple[bool, bool]:
@@ -1380,7 +1390,8 @@ fn material(obj: u32, p: vec3<f32>) -> Mat {{
     if (PAINT) {{
         let pr = MAT[k + 3u];
         if (pr.x > 0.5 && pr.x < 1.5) {{ return paint_axes(u32(pr.y), p); }}
-        if (pr.x > 1.5) {{ return paint_image(u32(pr.y), p); }}
+        if (pr.x > 1.5 && pr.x < 2.5) {{ return paint_image(u32(pr.y), p); }}
+        if (pr.x > 2.5) {{ return paint_volume(u32(pr.y), p); }}
     }}
     return Mat(MAT[k], MAT[k + 1u], MAT[k + 2u]);
 }}
@@ -1416,8 +1427,35 @@ fn paint_image(row: u32, p: vec3<f32>) -> Mat {
     let c = mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
     return painted(c.xyz, c.w * r2.w, 1.0);
 }
+
+// A baked get_material (VolumePaint): rows (lo, 0), (hi, 0), (nx, ny, nz, first texel);
+// three texels (the Mat rows) per grid vertex, x-major. Trilinear, clamped to the box.
+fn paint_volume(row: u32, p: vec3<f32>) -> Mat {
+    let lo = MAT[row].xyz;
+    let hi = MAT[row + 1u].xyz;
+    let r2 = MAT[row + 2u];
+    let n = vec3<i32>(i32(r2.x), i32(r2.y), i32(r2.z));
+    let f = clamp((p - lo) / (hi - lo), vec3<f32>(0.0), vec3<f32>(1.0)) * vec3<f32>(n - vec3<i32>(1));
+    let i0 = max(min(vec3<i32>(floor(f)), n - vec3<i32>(2)), vec3<i32>(0));
+    let t = f - vec3<f32>(i0);
+    var a = vec4<f32>(0.0);
+    var b = vec4<f32>(0.0);
+    var c = vec4<f32>(0.0);
+    for (var k = 0u; k < 8u; k = k + 1u) {
+        let o = vec3<i32>(i32(k & 1u), i32((k >> 1u) & 1u), i32((k >> 2u) & 1u));
+        let w3 = select(vec3<f32>(1.0) - t, t, o == vec3<i32>(1));
+        let w = w3.x * w3.y * w3.z;
+        let v = i0 + o;
+        let at = u32(r2.w) + 3u * u32((v.x * n.y + v.y) * n.z + v.z);
+        a = a + w * TEX[at];
+        b = b + w * TEX[at + 1u];
+        c = c + w * TEX[at + 2u];
+    }
+    return Mat(a, b, c);
+}
 """
-_TEX_STUB = "fn paint_image(row: u32, p: vec3<f32>) -> Mat { return Mat(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }\n"
+_TEX_STUB = ("fn paint_image(row: u32, p: vec3<f32>) -> Mat { return Mat(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }\n"
+             "fn paint_volume(row: u32, p: vec3<f32>) -> Mat { return Mat(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }\n")
 
 _SHADE_LIB = """
 const SH_PI: f32 = 3.14159;
