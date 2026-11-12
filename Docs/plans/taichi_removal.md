@@ -52,6 +52,8 @@ Done for stage 3 since: the baked-grid path (`baked_grid_wgsl.md`: `GridStore`, 
 
 **`direct_sdf` parts in the WGSL renderer (after 0.2.0):** `ir/bake.py` swaps each Native leaf for a `GridSDF` of its field, sampled once by Taichi at the vertices of a grid over the leaf's box (its bounds, else the object's grid/bounds attributes), tightened to the surface by a coarse pass, 8M samples by default; outside the box it is the box distance plus the smallest face sample, still a lower bound. The window and `render_image` use it. All 13 `direct_sdf` examples render this way, with cells of 0.28-0.45 units on the largest (rocket engine, CPU cooler). It is an approximation to a cell: porting a class to IR (`Docs/DIRECT_SDF_TO_IR.md`) still gives the exact field.
 
+**Next:** `after_0.2.0.md` is the detailed plan from here (it supersedes the list below, and adds the printability overlays the WGSL window still lacks).
+
 Still on Taichi, in the order to remove it:
 **Fields (after 0.2.0):** `FieldThickness` / `FieldBlend` nodes for field-driven lattices, the scene's field injected while its influence is on (`ir/scene_field.py`), the Field tab followed live, Show Volumetric in the editor overlay. With that, every example scene opens the WGSL window; the Taichi window remains only for a `direct_sdf` part with no box. (Taichi's own path tracer drew a field-driven lattice inside CSG without the field, through its IR entries; WGSL follows `rendered_sdf`.)
 
