@@ -225,6 +225,13 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "wgsl_field",
+        "file":    "test_wgsl_field.py",
+        "desc":    "A Scene's point-cloud field off Taichi's renderer: field-driven lattices as FieldThickness/FieldBlend nodes on NumPy/Taichi/WGSL vs Scene.rendered_sdf, the Field tab (strength, influence) and update_field in the window, Show Volumetric's heat map, export sampling (needs wgpu)",
+        "timeout": 900,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_progressive",
         "file":    "test_wgsl_progressive.py",
         "desc":    "WGSL path tracer's interactive loop: the 4/2/1 stride schedule, camera-move and scene-edit restarts, GPU accumulation and block display, convergence of the image, adaptive tile skipping and the idle state (needs wgpu)",

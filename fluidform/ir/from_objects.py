@@ -226,15 +226,29 @@ def _known(obj):
                     and getattr(cls, "_coord_safety_factor", None) is Lattice._coord_safety_factor
                     and getattr(obj, "coord_type", None) in (0, 1, 2))
     coords = int(getattr(obj, "coord_type", 0))
+    # set_field_driven adds 10 to lattice_type, set_field_type_driven 20: the
+    # renderer strips the code and lets the scene's field drive the thickness or
+    # the skeletal/sheet blend (FieldThickness / FieldBlend; no field until the
+    # scene supplies one: ir.scene_field.with_field).
+    code = float(getattr(obj, "lattice_type", 0))
+    drive = 2 if code >= 19.5 else 1 if code >= 9.5 else 0
+    base_type = code - 10.0 * drive
     if cls.SDF is Lattice.SDF and stock_coords:
         for base, node in _tpms_classes().items():
             if cls._level_set is base._level_set and cls._norm_const == base._norm_const:
-                # Lattice.SDF thresholds |val| when lattice_type == 0 and val
-                # otherwise (sheet, and the field-driven +10/+20 codes alike).
-                return placed(node(float(obj.period), float(obj.thickness),
-                                   sheet=obj.lattice_type != 0, invert=bool(obj.invert), coords=coords))
+                lattice = lambda sheet: node(float(obj.period), float(obj.thickness),
+                                             sheet=sheet, invert=bool(obj.invert), coords=coords)
+                where = (_vec(obj.center, 3), _vec(obj.orientation, 4))
+                if drive == 2:
+                    return n.FieldBlend(lattice(False), lattice(True), *where, base=int(base_type > 0.5))
+                if drive == 1:
+                    return n.FieldThickness(lattice(base_type > 0.5), *where)
+                # Lattice.SDF thresholds |val| when lattice_type == 0 and val otherwise.
+                return placed(lattice(obj.lattice_type != 0))
     if cls.SDF is GyroidShell.SDF and stock_coords and cls._level_set is Gyroid._level_set \
             and cls._norm_const == Gyroid._norm_const:
+        # (the renderer packs the shell's and the grid lattice's params.z without the
+        # field codes, so a field never drives them)
         return placed(n.GyroidShell(float(obj.period), float(obj.thickness), coords=coords))
     if cls.SDF is GridLattice.SDF and stock_coords:
         return placed(n.GridLattice(float(obj.period), float(obj.thickness), int(obj.grid_type_id), coords))

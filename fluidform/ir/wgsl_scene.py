@@ -200,6 +200,18 @@ MAX_SLICES = 6
 
 
 @dataclass
+class FieldView:
+    """The scene field's volumetric view (``Scene.render_field_volume``, the Field
+    tab's Show Volumetric): ``volume`` (``grids.Volume``) over ``lo..hi`` marched in
+    half-cell ``step``s on the camera ray, ``density`` its opacity."""
+    volume: object
+    lo: tuple
+    hi: tuple
+    step: float
+    density: float = 0.2
+
+
+@dataclass
 class Editor:
     """The editor's view state: the build volume (its frame and floor, and
     with ``clip`` the objects cut to it, Taichi's ``oob_mode`` 0), the slice
@@ -213,15 +225,16 @@ class Editor:
     slice_color_out: tuple = (0.0, 0.5, 1.0)
     slice_density: float = 10.0
     highlight: int = -1
+    field: FieldView | None = None
 
     @property
     def overlays(self) -> bool:
         """Whether the overlay pass draws anything."""
         v = self.volume is not None and (self.show_bbox or self.show_floor)
-        return v or any(s.state and s.visuals & 7 for s in self.slices)
+        return v or self.field is not None or any(s.state and s.visuals & 7 for s in self.slices)
 
 
-CFG_LEN = 120     # floats in C
+CFG_LEN = 136     # floats in C
 MAT_ROWS = 4      # material rows per object (MAT)
 
 
@@ -266,15 +279,21 @@ def editor_cfg(editor: Editor | None, cfg: np.ndarray, layout: "SceneLayout") ->
     if not np.all(lo <= hi):
         lo, hi = np.full(3, -100.0), np.full(3, 100.0)     # Scene.get_scene_bounds with nothing found
     cfg[108:111], cfg[112:115] = lo - 20.0, hi + 20.0       # and its 20-unit margin
+    f = editor.field
+    if f is not None and f.volume in layout.grid_offsets:
+        cfg[120], cfg[121], cfg[122] = 1.0, f.density, layout.grid_offsets[f.volume][0]
+        cfg[123:126], cfg[126], cfg[127] = f.volume.shape, f.step, 128
+        cfg[128:131], cfg[132:135] = f.lo, f.hi
 
 
 class SceneLayout:
     """Groups, slot ranges, parameter values, bounds and BVH for a list of
     trees. Rebuild pieces with :meth:`set_tree` after an edit."""
 
-    def __init__(self, trees, grid: SceneGrid | None = None):
+    def __init__(self, trees, grid: SceneGrid | None = None, volumes=()):
         self.trees = list(trees)
         self.grid = grid
+        self.volumes = tuple(volumes)   # data no node reads (the editor's field view)
         if not self.trees:
             raise ValueError("a scene needs at least one object")
         for i, t in enumerate(self.trees):
@@ -304,7 +323,7 @@ class SceneLayout:
             offset += GRID_SLOTS
         self.n_slots = offset
         # Grid data (GridSDF) follows the slots in the same buffer.
-        self.grid_offsets, self.grid_data = wgsl_emit.pack_grids(self.trees, offset)
+        self.grid_offsets, self.grid_data = wgsl_emit.pack_grids(self.trees, offset, self.volumes)
         self.params = np.zeros(max(offset, 1) + len(self.grid_data), np.float32)
         self.params[offset:offset + len(self.grid_data)] = self.grid_data
         self.bounds: list = [None] * (len(self.trees) + (grid is not None))
@@ -346,9 +365,10 @@ class SceneLayout:
         self.bounds[i] = None if b is None else (np.asarray(b[0]) - _PAD, np.asarray(b[1]) + _PAD)
 
     def refresh(self) -> None:
-        """Re-pack the data behind point sets (fixed capacity, so the layout
-        is unchanged) and reload the bounds of the objects that hold one."""
-        _, data = wgsl_emit.pack_grids(self.trees, self.n_slots)
+        """Re-pack the data behind point sets and field volumes (fixed capacity,
+        so the layout is unchanged) and reload the bounds of the objects that
+        hold a point set."""
+        _, data = wgsl_emit.pack_grids(self.trees, self.n_slots, self.volumes)
         self.params[self.n_slots:self.n_slots + len(data)] = data
         for i, t in enumerate(self.trees):
             if any(isinstance(x, (n.PointSet, n.FluidSet)) for x in n.walk(t)):
@@ -547,7 +567,9 @@ fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
 # C[63] objects, C[64..66] / C[67..69] contour colours in / out, C[70] overlays
 # on, C[72 + 6k ...] slice k: normal(3), pos, state, visuals, C[108..110] and
 # C[112..114] the scene's box (the BVH root's and the volume's, grown by 20 as
-# Scene.get_scene_bounds).
+# Scene.get_scene_bounds), C[120] the field's volumetric view on, C[121] its
+# density, C[122] its samples' offset in P, C[123..125] their shape, C[126] the
+# step, C[127] the most steps (128), C[128..130] / C[132..134] its box.
 # Plain WGSL.
 _EDIT_FN = """
 fn sd_box(p: vec3<f32>, b: vec3<f32>) -> f32 {
@@ -615,7 +637,41 @@ fn editor_objects(p: vec3<f32>) -> f32 {
     return d;
 }
 
-fn overlay(ro: vec3<f32>, rd: vec3<f32>, t_scene: f32, col: vec3<f32>) -> vec3<f32> {
+// Scene.render_field_volume: the field as a heat map (blue, green, red for 0, 1,
+// 2), front to back over its box up to the hit, 128 steps at most.
+fn field_volume(ro: vec3<f32>, rd: vec3<f32>, t_scene: f32, col: vec3<f32>) -> vec3<f32> {
+    let lo = vec3<f32>(C[128], C[129], C[130]);
+    let hi = vec3<f32>(C[132], C[133], C[134]);
+    let n = vec3<i32>(i32(C[123]), i32(C[124]), i32(C[125]));
+    let s = select(rd, vec3<f32>(1e-6), abs(rd) < vec3<f32>(1e-6));
+    let t0 = (lo - ro) / s;
+    let t1 = (hi - ro) / s;
+    let t_in = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z));
+    let t_out = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z));
+    let t_end = min(t_scene, t_out);
+    var t = max(0.0, t_in);
+    var acc = vec3<f32>(0.0);
+    var alpha = 0.0;
+    for (var k = 0; k < i32(C[127]); k = k + 1) {     // 128, read at run time: a constant bound is unrolled (a 45 s compile on Metal)
+        if (t >= t_end) { break; }
+        let v = ir_volume(u32(C[122]), n, lo, hi, ro + rd * t);
+        if (v > 0.05) {
+            let tv = clamp(v, 0.0, 2.0);
+            var c = mix(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), tv);
+            if (tv >= 1.0) { c = mix(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), tv - 1.0); }
+            let a = 1.0 - exp(-v * C[121] * C[126]);
+            acc = acc + c * a * (1.0 - alpha);
+            alpha = alpha + a * (1.0 - alpha);
+            if (alpha > 0.98) { break; }
+        }
+        t = t + C[126];
+    }
+    return col * (1.0 - alpha) + acc;
+}
+
+fn overlay(ro: vec3<f32>, rd: vec3<f32>, t_scene: f32, col_in: vec3<f32>) -> vec3<f32> {
+    var col = col_in;
+    if (C[120] > 0.5) { col = field_volume(ro, rd, t_scene, col); }
     let lo = vec3<f32>(C[108], C[109], C[110]);
     let hi = vec3<f32>(C[112], C[113], C[114]);
     var s = rd;

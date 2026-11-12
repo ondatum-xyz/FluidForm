@@ -217,14 +217,14 @@ class WgslScene:
     """
 
     def __init__(self, trees, ray_aware: bool = True, leaf_lists: bool = True, grid=None,
-                 grid_store=None):
+                 grid_store=None, volumes=()):
         import wgpu
         from . import wgsl_scene
         self._wgpu, self._ws = wgpu, wgsl_scene
         self.device = _get_device()
         if (grid is None) != (grid_store is None):
             raise ValueError("a scene grid needs both grid and grid_store")
-        self.layout = wgsl_scene.SceneLayout(trees, grid)
+        self.layout = wgsl_scene.SceneLayout(trees, grid, volumes)
         self.grid_store = grid_store
         self.editor = None
         self.ray_aware = ray_aware
@@ -265,8 +265,8 @@ class WgslScene:
         self.b_unb = self._storage(L.unbounded if len(L.unbounded) else np.zeros(1, np.uint32))
 
     def refresh(self) -> None:
-        """Re-read every point set's cloud (its points, count and bounds):
-        rewrites the data, the bounds and the BVH; no recompile."""
+        """Re-read every point set's cloud (its points, count and bounds) and
+        every field volume: rewrites the data, the bounds and the BVH; no recompile."""
         self.layout.refresh()
         self._upload()
 
