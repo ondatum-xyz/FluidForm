@@ -92,6 +92,32 @@ class Material:
     radiance: tuple = (0.0, 0.0, 0.0)
     alpha: float = 1.0      # < 0.99 is glass (when rendered with glass=True)
     ior: float = 1.45
+    coat: float = 0.0           # clearcoat weight over a diffuse base (F0 0.04, GGX)
+    coat_roughness: float = 0.0
+    paint: object = None        # AxesPaint / ImagePaint: a colour that varies over the surface
+
+
+@dataclass
+class AxesPaint:
+    """``references.Gizmo.get_material``: each part its own colour (red X, green
+    Y, blue Z, white origin), whichever part is nearest the point."""
+    center: tuple
+    size: float
+    thickness: float
+
+
+@dataclass
+class ImagePaint:
+    """``references.RefImage.get_material``: the texture (H, W, 4 linear RGBA, row 0
+    the top edge) over the rectangle at ``center`` spanned by ``right`` and ``up``
+    (``width`` by ``height``), bilinear; alpha is the texel's times ``opacity``."""
+    center: tuple
+    right: tuple
+    up: tuple
+    width: float
+    height: float
+    opacity: float
+    image: object
 
 
 @dataclass
@@ -104,6 +130,30 @@ class Light:
 
 
 @dataclass
+class SceneGrid:
+    """The scene's baked grid as the WGSL scene draws it (``Scene.sdf_grid``;
+    the samples are a ``grid_store.GridStore``'s, bound as GRID). ``gsize`` is
+    Taichi's ``grid_size`` field (it divides by it), ``res`` the sample counts.
+    ``analytic`` is Taichi's ``has_analytic_layer``: the march then takes the
+    minimum of the grid and every object (so the objects as they are override
+    the grid's edits, as on Taichi); without it only the grid is marched and
+    the objects are kept to say which one owns a grid hit."""
+    lo: tuple
+    hi: tuple
+    gsize: tuple
+    res: tuple = (256, 256, 256)
+    analytic: bool = False
+
+    @property
+    def tap(self) -> float:
+        """The grid normal's central-difference tap: a voxel (Taichi's tap_grid)."""
+        return float(max(np.asarray(self.gsize, np.float32) / (np.asarray(self.res, np.float32) - 1.0)))
+
+
+GRID_SLOTS = 13   # lo(3) hi(3) gsize(3) res(3) tap
+
+
+@dataclass
 class Environment:
     """Background and ambient, as the Taichi uniforms: horizon colour, zenith
     colour (used when ``use_gradient``), and the skylight fill."""
@@ -113,14 +163,175 @@ class Environment:
     skylight_enabled: bool = True
     skylight_color: tuple = (0.55, 0.62, 0.72)
     skylight_intensity: float = 0.40
+    # An equirectangular HDRI, (H, W, 3) linear RGB, row 0 straight up (Scene.load_hdri's
+    # image, hdri_pixels transposed), scaled by hdri_exposure; None: the colours above.
+    hdri: object = None
+    hdri_exposure: float = 1.0
+
+
+@dataclass
+class BuildVolume:
+    """``scene_renderer.BuildVolume`` as drawn: ``bounds`` are half extents,
+    ``shape`` 0 a box, 1 a cylinder (radius ``bounds[0]``, half height
+    ``bounds[1]``)."""
+    center: tuple = (0.0, 0.0, 0.0)
+    bounds: tuple = (1.0, 1.0, 1.0)
+    shape: int = 0
+    thickness: float = 0.25
+    bbox_color: tuple = (0.0, 0.0, 0.0)
+    floor_color: tuple = (0.0, 0.0, 0.0)
+    bbox_alpha: float = 0.1
+    floor_alpha: float = 0.8
+
+
+@dataclass
+class Slice:
+    """One ``Scene.slices`` entry: the plane ``dot(p, normal) = pos``.
+    ``state`` 1 keeps the side below it, 2 the side above, 3 a 0.025 slab
+    round it (0: off); ``visuals`` bit 0 draws the plane, bit 1 the scene's
+    distance contours on it (bit 2, the field heatmap, draws as bit 0)."""
+    normal: tuple = (0.0, 1.0, 0.0)
+    pos: float = 0.0
+    state: int = 1
+    visuals: int = 1
+
+
+MAX_SLICES = 6
+
+
+class FeatureMask:
+    """``Scene.feature_report``'s voxels (0 fine, 1 a too-thin wall, 2 a too-narrow gap)
+    over the box from ``lo`` in ``cell`` steps. Compares by identity (an editor state
+    holding the same report is the same state)."""
+
+    def __init__(self, mask, lo, cell):
+        self.mask = np.ascontiguousarray(mask, dtype=np.uint8)
+        self.lo = tuple(float(x) for x in lo)
+        self.cell = tuple(float(x) for x in cell)
+
+
+@dataclass
+class Printability:
+    """The Build tab's tints on the camera ray's hit, blended over the displayed colour:
+    the overhang overlay (``Scene.apply_overhang_overlay``: a face's normal against
+    ``build_dir``, red past ``sin_threshold``, a downward face within ``plate_tol`` of the
+    plate at ``plate_h`` counted as resting on it) and the minimum-feature overlay
+    (``Scene.apply_feature_overlay``: magenta / cyan where the hit touches a flagged voxel
+    of ``features``). Objects flagged in ``skip`` (not printed) keep their colour."""
+    overhang: bool = False
+    build_dir: tuple = (0.0, 1.0, 0.0)
+    sin_threshold: float = 0.7071067811865476
+    plate_h: float = 0.0
+    plate_tol: float = 1e-3
+    overhang_alpha: float = 0.6
+    features: FeatureMask | None = None
+    feature_alpha: float = 0.7
+    skip: tuple = ()
+
+
+@dataclass
+class Editor:
+    """The editor's view state: the build volume (its frame and floor, and
+    with ``clip`` the objects cut to it, Taichi's ``oob_mode`` 0), the slice
+    planes, and the picked object tinted on the display (-1: none)."""
+    volume: BuildVolume | None = None
+    show_bbox: bool = True
+    show_floor: bool = True
+    clip: bool = False
+    slices: tuple = ()
+    slice_color_in: tuple = (1.0, 0.5, 0.0)
+    slice_color_out: tuple = (0.0, 0.5, 1.0)
+    slice_density: float = 10.0
+    highlight: int = -1
+    printability: Printability | None = None
+
+    @property
+    def overlays(self) -> bool:
+        """Whether the overlay pass draws anything."""
+        v = self.volume is not None and (self.show_bbox or self.show_floor)
+        return v or any(s.state and s.visuals & 7 for s in self.slices)
+
+
+CFG_LEN = 160     # floats in C
+MAT_ROWS = 4      # material rows per object (MAT)
+
+
+def paint_flags(materials) -> tuple[bool, bool]:
+    """(paint, paint_tex): whether any material has a paint, and an image one."""
+    paints = [m.paint for m in materials if m.paint is not None]
+    return bool(paints), any(isinstance(q, ImagePaint) for q in paints)
+
+
+def editor_flags(editor: Editor | None) -> tuple[bool, bool]:
+    """(cuts, overlays): whether ``editor`` cuts the objects and whether it
+    draws anything, the kernel variants it needs (``emit_scene``)."""
+    if editor is None:
+        return False, False
+    cuts = any(s.state for s in editor.slices) or (editor.volume is not None and editor.clip)
+    return cuts, editor.overlays
+
+
+def print_flags(editor: Editor | None) -> bool:
+    """Whether ``editor`` draws a printability tint (the path kernel's PRINT variant)."""
+    pr = None if editor is None else editor.printability
+    return pr is not None and (pr.overhang or pr.features is not None)
+
+
+def print_data(editor: Editor | None, n_objects: int) -> np.ndarray:
+    """The FEAT buffer: one skip flag per object, then the feature mask (as floats)."""
+    pr = None if editor is None else editor.printability
+    skip = np.zeros(n_objects, np.float32)
+    if pr is not None:
+        skip[:len(pr.skip)] = np.asarray(pr.skip, np.float32)[:n_objects]
+    mask = (pr.features.mask.astype(np.float32).ravel() if pr is not None and pr.features is not None
+            else np.zeros(1, np.float32))
+    return np.concatenate([skip, mask])
+
+
+def editor_cfg(editor: Editor | None, cfg: np.ndarray, layout: "SceneLayout") -> None:
+    """Write ``editor`` into C[40 ...] (the layout is in ``_EDIT_FN``)."""
+    cfg[40:CFG_LEN] = 0.0
+    cfg[62], cfg[63] = -1.0, len(layout.trees)
+    if editor is None:
+        return
+    v = editor.volume
+    lo, hi = np.full(3, 1e10), np.full(3, -1e10)
+    if v is not None:
+        cfg[40], cfg[41], cfg[42] = 1.0, v.shape, float(editor.clip)
+        cfg[44:47], cfg[47], cfg[48:51] = v.center, v.thickness, v.bounds
+        cfg[51], cfg[52:55], cfg[55] = float(editor.show_bbox), v.bbox_color, v.bbox_alpha
+        cfg[56:59], cfg[59], cfg[60] = v.floor_color, v.floor_alpha, float(editor.show_floor)
+        c, b = np.asarray(v.center, np.float64), np.asarray(v.bounds, np.float64)
+        lo, hi = c - b, c + b
+    if layout.n_nodes:
+        lo, hi = np.minimum(lo, layout.nodes[0, 0:3]), np.maximum(hi, layout.nodes[0, 4:7])
+    active = [s for s in editor.slices if s.state][:MAX_SLICES]
+    cfg[43], cfg[61], cfg[62] = len(active), editor.slice_density, editor.highlight
+    cfg[64:67], cfg[67:70], cfg[70] = editor.slice_color_in, editor.slice_color_out, float(editor.overlays)
+    for k, s in enumerate(active):
+        b = 72 + 6 * k
+        cfg[b:b + 3], cfg[b + 3], cfg[b + 4], cfg[b + 5] = s.normal, s.pos, s.state, s.visuals
+    if not np.all(lo <= hi):
+        lo, hi = np.full(3, -100.0), np.full(3, 100.0)     # Scene.get_scene_bounds with nothing found
+    cfg[108:111], cfg[112:115] = lo - 20.0, hi + 20.0       # and its 20-unit margin
+    pr = editor.printability
+    if pr is not None:
+        cfg[136], cfg[137:140], cfg[140] = float(pr.overhang), pr.build_dir, pr.sin_threshold
+        cfg[141], cfg[142], cfg[143] = pr.overhang_alpha, pr.plate_h, pr.plate_tol
+        f = pr.features
+        if f is not None:
+            cfg[144], cfg[145:148], cfg[148:151] = 1.0, f.mask.shape, f.lo
+            cfg[152:155], cfg[155] = f.cell, pr.feature_alpha
+        cfg[156] = len(layout.trees)
 
 
 class SceneLayout:
     """Groups, slot ranges, parameter values, bounds and BVH for a list of
     trees. Rebuild pieces with :meth:`set_tree` after an edit."""
 
-    def __init__(self, trees):
+    def __init__(self, trees, grid: SceneGrid | None = None):
         self.trees = list(trees)
+        self.grid = grid
         if not self.trees:
             raise ValueError("a scene needs at least one object")
         for i, t in enumerate(self.trees):
@@ -142,15 +353,46 @@ class SceneLayout:
             self.group_of.append(gi)
             self.base.append(offset)
             offset += self.groups[gi].n_params + (GUARD_SLOTS if self.groups[gi].guarded else 0)
+        # The scene grid is object len(trees), with a group (switch case) of its own.
+        self.grid_obj = len(self.trees) if grid is not None else None
+        self.grid_group = len(self.groups) if grid is not None else None
+        self.grid_base = offset
+        if grid is not None:
+            offset += GRID_SLOTS
         self.n_slots = offset
         # Grid data (GridSDF) follows the slots in the same buffer.
         self.grid_offsets, self.grid_data = wgsl_emit.pack_grids(self.trees, offset)
         self.params = np.zeros(max(offset, 1) + len(self.grid_data), np.float32)
         self.params[offset:offset + len(self.grid_data)] = self.grid_data
-        self.bounds: list = [None] * len(self.trees)
+        self.bounds: list = [None] * (len(self.trees) + (grid is not None))
+        self.hidden = np.zeros(len(self.trees), np.uint32)   # OBJ.w: 1 = not drawn
         self._keys = [group_key(t) for t in self.trees]
         for i, t in enumerate(self.trees):
             self._load(i)
+        if grid is not None:
+            self._load_grid()
+        self.build_bvh()
+
+    @property
+    def n_objects(self) -> int:
+        """Objects in OBJ (and material rows): the trees, then the grid if any."""
+        return len(self.bounds)
+
+    def _load_grid(self) -> None:
+        g = self.grid
+        lo, hi = np.asarray(g.lo, np.float32), np.asarray(g.hi, np.float32)
+        b = self.grid_base
+        self.params[b:b + GRID_SLOTS] = [*lo, *hi, *np.asarray(g.gsize, np.float32),
+                                         *np.asarray(g.res, np.float32), g.tap]
+        self.bounds[self.grid_obj] = (lo - _PAD, hi + _PAD)
+
+    def set_grid(self, grid: SceneGrid) -> None:
+        """A new box (or mode) for the scene grid: reloads its slots and the
+        BVH. The samples are the GRID buffer's; pipelines are unaffected."""
+        if self.grid is None:
+            raise ValueError("a scene without a grid needs a new layout")
+        self.grid = grid
+        self._load_grid()
         self.build_bvh()
 
     def _load(self, i):
@@ -170,6 +412,11 @@ class SceneLayout:
                 self._load(i)
         self.build_bvh()
 
+    def set_hidden(self, hidden) -> None:
+        """Which objects are not drawn (one flag per tree): OBJ.w, no rebuild."""
+        self.hidden = np.asarray(hidden, np.uint32).reshape(len(self.trees))
+        self.obj_table[:len(self.trees), 3] = self.hidden
+
     def set_tree(self, i: int, tree: n.Node) -> None:
         """Replace object ``i`` by a tree of the same structure; reloads its
         slots and bounds and rebuilds the BVH. Pipelines are unaffected."""
@@ -184,10 +431,16 @@ class SceneLayout:
         """Median-split tree over the bounded objects. ``nodes`` is
         (N, 8) float32: lo(3), a, hi(3), b with a, b int32 bit patterns;
         a leaf has a = -1 and b = object index, an interior node a, b =
-        children. ``unbounded`` lists the objects with no finite bounds."""
-        bounded = [i for i, b in enumerate(self.bounds) if b is not None]
-        self.unbounded = np.asarray([i for i, b in enumerate(self.bounds) if b is None],
-                                    np.uint32)
+        children. ``unbounded`` lists the objects with no finite bounds.
+
+        With a scene grid: the first ``n_nodes`` rows (root 0) and the first
+        ``n_unbounded`` entries are what is marched (the grid, plus every
+        object when ``grid.analytic``); after them follows a tree over the
+        objects alone (root ``resolve_root``, -1 if none, and ``n_resolve_unb``
+        unbounded ones), the point query that says which object owns a grid hit."""
+        march = list(range(len(self.trees)))
+        if self.grid is not None:
+            march = (march if self.grid.analytic else []) + [self.grid_obj]
         rows: list = []
 
         def build(ids):
@@ -207,22 +460,39 @@ class SceneLayout:
             rows[at] = (lo, left, hi, right)
             return at
 
+        bounded = [i for i in march if self.bounds[i] is not None]
+        unbounded = [i for i in march if self.bounds[i] is None]
         if bounded:
             build(bounded)
         self.n_nodes = len(rows)
+        self.n_unbounded = len(unbounded)
+        self.resolve_root, self.n_resolve_unb = -1, 0
+        if self.grid is not None:
+            objs = range(len(self.trees))
+            resolve = [i for i in objs if self.bounds[i] is not None]
+            self.n_resolve_unb = sum(self.bounds[i] is None for i in objs)
+            unbounded += [i for i in objs if self.bounds[i] is None]
+            if resolve:
+                self.resolve_root = build(resolve)
+        self.unbounded = np.asarray(unbounded, np.uint32)
         arr = np.zeros((max(len(rows), 1), 8), np.float32)
         ints = arr.view(np.int32)
         for k, (lo, a, hi, b) in enumerate(rows):
             arr[k, 0:3], arr[k, 4:7] = lo, hi
             ints[k, 3], ints[k, 7] = a, b
         self.nodes = arr
-        self.obj_table = np.zeros((len(self.trees), 4), np.uint32)
-        self.obj_table[:, 0] = self.group_of
-        self.obj_table[:, 1] = self.base
+        self.obj_table = np.zeros((self.n_objects, 4), np.uint32)
+        nt = len(self.trees)
+        self.obj_table[:nt, 0] = self.group_of
+        self.obj_table[:nt, 1] = self.base
+        self.obj_table[:nt, 3] = self.hidden
         # 1: the tree intersects or subtracts, whose max() overestimates distance;
         # relaxed tracing must not relax a step it sets (as Taichi's csg_risky).
-        self.obj_table[:, 2] = [int(any(isinstance(nd, (n.Subtract, n.Intersect)) for nd in n.walk(t)))
-                                for t in self.trees]
+        self.obj_table[:nt, 2] = [int(any(isinstance(nd, (n.Subtract, n.Intersect)) for nd in n.walk(t)))
+                                  for t in self.trees]
+        if self.grid is not None:
+            # The grid's trilinear field is not relaxed either.
+            self.obj_table[nt] = (self.grid_group, self.grid_base, 1, 0)
 
 
 # --- WGSL ------------------------------------------------------------------
@@ -314,23 +584,192 @@ _OUT_BINDING = "@group(0) @binding(6) var<storage, read_write> OUT: array<vec4<f
 _TILES_READ = "@group(0) @binding(9) var<storage, read> TILES: array<i32>;\n"
 _TILES_WRITE = "@group(0) @binding(9) var<storage, read_write> TILES: array<i32>;\n"
 
-# One buffer for the materials and the environment (Metal allows 8 storage
-# buffers per stage and the shadowing shade kernel also needs the BVH): the
-# environment rows follow the 3 * n_objects material rows, at C[27].
+# One buffer for the materials and the environment (the WebGPU default is 8
+# storage buffers per stage; wgsl_run asks for the adapter's limit, but the
+# fewer the better): the environment rows follow the 3 * n_objects material
+# rows, at C[27].
 _SHADE_BINDINGS = """\
 @group(0) @binding(7) var<storage, read> MAT: array<vec4<f32>>;
 fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
 """
 
+# The editor's cuts (``Editor``, ``editor_cfg``): every object's field is cut by
+# the active slice planes (``Scene.apply_slicing``) and, with C[42], by the build
+# volume (``oob_mode`` 0). Cutting each object is cutting their union, and it
+# only raises a field, so every box bound below stays a lower bound.
+# C[40] a volume, C[41] its shape, C[42] clip to it, C[43] slices, C[44..46] its
+# centre, C[47] frame thickness, C[48..50] half extents, C[51] show frame,
+# C[52..54] frame colour, C[55] its alpha, C[56..58] floor colour, C[59] its
+# alpha, C[60] show floor, C[61] contour density, C[62] the picked object (-1),
+# C[63] objects, C[64..66] / C[67..69] contour colours in / out, C[70] overlays
+# on, C[72 + 6k ...] slice k: normal(3), pos, state, visuals, C[108..110] and
+# C[112..114] the scene's box (the BVH root's and the volume's, grown by 20 as
+# Scene.get_scene_bounds). Printability (PRINT kernels, ``print_tint``): C[136]
+# the overhang tint on, C[137..139] the build direction, C[140] sin(threshold),
+# C[141] its alpha, C[142] the plate height, C[143] its tolerance; C[144] the
+# feature tint on, C[145..147] the mask's shape, C[148..150] its corner,
+# C[152..154] its cell, C[155] its alpha; C[156] where the mask starts in FEAT
+# (after one skip flag per object).
+# Plain WGSL.
+_EDIT_FN = """
+fn sd_box(p: vec3<f32>, b: vec3<f32>) -> f32 {
+    let d = abs(p) - b;
+    return length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);
+}
+
+fn sd_cylinder(p: vec3<f32>, h: f32, r: f32) -> f32 {
+    let d = abs(vec2<f32>(length(p.xz), p.y)) - vec2<f32>(r, h);
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2<f32>(0.0)));
+}
+
+fn volume_dist(p: vec3<f32>) -> f32 {
+    let q = p - vec3<f32>(C[44], C[45], C[46]);
+    if (C[41] > 0.5) { return sd_cylinder(q, C[49], C[48]); }
+    return sd_box(q, vec3<f32>(C[48], C[49], C[50]));
+}
+
+fn cut(p: vec3<f32>, d: f32) -> f32 {
+    if (!CUTS) { return d; }
+    var r = d;
+    for (var k = 0u; k < u32(C[43]); k = k + 1u) {
+        let b = 72u + 6u * k;
+        let pd = dot(p, vec3<f32>(C[b], C[b + 1u], C[b + 2u])) - C[b + 3u];
+        let state = C[b + 4u];
+        if (state < 1.5) { r = max(r, pd); }
+        else if (state < 2.5) { r = max(r, -pd); }
+        else { r = max(r, abs(pd) - 0.025); }
+    }
+    if (C[42] > 0.5) { r = max(r, volume_dist(p)); }
+    return r;
+}
+"""
+
+# The editor's overlay on a camera ray (``Scene.render_overlays``): the build
+# volume's frame and floor and the slice planes, marched from the scene box
+# up to the hit at t_scene and blended over col. A plane with visuals bit 1
+# shows the objects' uncut distance as contours, normalised by its gradient.
+# Plain WGSL; needs _EDIT_FN and eval_obj_bare.
+_OVERLAY_FN = """
+fn sd_box_ext(v: vec3<f32>) -> f32 {
+    return length(max(v, vec3<f32>(0.0))) + min(max(v.x, max(v.y, v.z)), 0.0);
+}
+
+fn sd_box_frame(p0: vec3<f32>, b: vec3<f32>, e: f32) -> f32 {
+    let p = abs(p0) - b;
+    let q = abs(p + vec3<f32>(e)) - vec3<f32>(e);
+    return min(sd_box_ext(vec3<f32>(p.x, q.y, q.z)),
+               min(sd_box_ext(vec3<f32>(q.x, p.y, q.z)), sd_box_ext(vec3<f32>(q.x, q.y, p.z))));
+}
+
+fn sd_cylinder_frame(p: vec3<f32>, h: f32, r: f32, t: f32) -> f32 {
+    let d_ring = length(vec2<f32>(length(p.xz) - r, abs(p.y) - h)) - t;
+    let ax = abs(p.x);
+    let az = abs(p.z);
+    let d_xz = min(length(vec2<f32>(ax - r, az)), length(vec2<f32>(ax, az - r))) - t;
+    let d_y = abs(p.y) - h;
+    let d_strut = length(max(vec2<f32>(d_xz, d_y), vec2<f32>(0.0))) + min(max(d_xz, d_y), 0.0);
+    return min(d_ring, d_strut);
+}
+
+fn editor_objects(p: vec3<f32>) -> f32 {
+    var d = 1e30;
+    for (var o = 0u; o < u32(C[63]); o = o + 1u) { d = min(d, eval_obj_bare(o, p)); }
+    return d;
+}
+
+fn overlay(ro: vec3<f32>, rd: vec3<f32>, t_scene: f32, col: vec3<f32>) -> vec3<f32> {
+    let lo = vec3<f32>(C[108], C[109], C[110]);
+    let hi = vec3<f32>(C[112], C[113], C[114]);
+    var s = rd;
+    if (abs(s.x) < 1e-6) { s.x = 1e-6; }
+    if (abs(s.y) < 1e-6) { s.y = 1e-6; }
+    if (abs(s.z) < 1e-6) { s.z = 1e-6; }
+    let t0 = (lo - ro) / s;
+    let t1 = (hi - ro) / s;
+    let sl = vec2<f32>(max(max(min(t0.x, t1.x), min(t0.y, t1.y)), min(t0.z, t1.z)),
+                       min(min(max(t0.x, t1.x), max(t0.y, t1.y)), max(t0.z, t1.z)));
+    var t = max(0.0, sl.x);
+    if (sl.x > sl.y) { return col; }
+    let vol = C[40] > 0.5;
+    let cyl = C[41] > 0.5;
+    let c = vec3<f32>(C[44], C[45], C[46]);
+    let b = vec3<f32>(C[48], C[49], C[50]);
+    let f_c = c - vec3<f32>(0.0, b.y, 0.0);
+    for (var step = 0; step < 256; step = step + 1) {
+        let p = ro + rd * t;
+        var d_bbox = 10000.0;
+        var d_floor = 10000.0;
+        var d_slice = 10000.0;
+        var hit_slice = 0u;
+        if (vol) {
+            if (cyl) {
+                if (C[51] > 0.5) { d_bbox = sd_cylinder_frame(p - c, b.y, b.x, C[47]); }
+                if (C[60] > 0.5) { d_floor = sd_cylinder(p - f_c, 0.1, b.x); }
+            } else {
+                if (C[51] > 0.5) { d_bbox = sd_box_frame(p - c, b, C[47]); }
+                if (C[60] > 0.5) { d_floor = sd_box(p - f_c, vec3<f32>(b.x, 0.1, b.z)); }
+            }
+        }
+        for (var k = 0u; k < u32(C[43]); k = k + 1u) {
+            let sb = 72u + 6u * k;
+            if ((u32(C[sb + 5u]) & 7u) == 0u) { continue; }
+            var d_p = abs(dot(p, vec3<f32>(C[sb], C[sb + 1u], C[sb + 2u])) - C[sb + 3u]) - 0.005;
+            if (vol) { d_p = max(d_p, volume_dist(p)); }
+            else { d_p = max(d_p, sd_box(p - (lo + hi) * 0.5, (hi - lo) * 0.5)); }
+            if (d_p < d_slice) { d_slice = d_p; hit_slice = sb; }
+        }
+        let d = min(d_slice, min(d_bbox, d_floor));
+        if (d < 0.001) {
+            if (t >= t_scene + 0.002) { return col; }
+            var oc = vec3<f32>(0.0);
+            var alpha = 0.0;
+            if (d_slice < d_bbox && d_slice < d_floor) {
+                oc = vec3<f32>(0.1, 0.5, 0.9);
+                alpha = 0.2;
+                if ((u32(C[hit_slice + 5u]) & 2u) != 0u) {
+                    let h = 0.001;
+                    let v = editor_objects(p);
+                    let g = vec3<f32>(editor_objects(p + vec3<f32>(h, 0.0, 0.0)) - v,
+                                      editor_objects(p + vec3<f32>(0.0, h, 0.0)) - v,
+                                      editor_objects(p + vec3<f32>(0.0, 0.0, h)) - v);
+                    let dist = v / max(length(g) / h, 0.25) * C[61];
+                    let is_line = 1.0 - smoothstep(0.0, 0.1, abs(dist - floor(dist + 0.5)));
+                    var base = vec3<f32>(C[67], C[68], C[69]);
+                    if (v < 0.0) { base = vec3<f32>(C[64], C[65], C[66]); }
+                    oc = mix(base, vec3<f32>(1.0), is_line);
+                    alpha = 1.0;
+                }
+            } else if (d_bbox < d_floor) {
+                oc = vec3<f32>(C[52], C[53], C[54]);
+                alpha = C[55];
+            } else {
+                oc = vec3<f32>(C[56], C[57], C[58]);
+                alpha = C[59];
+                let l = p.xz - c.xz;
+                let dd = l - floor(l / 5.0 + 0.5) * 5.0;
+                if (dot(dd, dd) < 0.1) { oc = oc * 0.5; }
+            }
+            return col * (1.0 - alpha) + oc * alpha;
+        }
+        t = t + d;
+        if (t > t_scene || t > sl.y || t > 5000.0) { break; }
+    }
+    return col;
+}
+"""
+
 # C: cam(0..2) right(4..6) up(8..10) fwd(12..14) w h t_max eps max_steps (16..20)
 #    n_unbounded(21) n_nodes(22)
 _FIELD = """
-fn eval_obj(i: u32, p: vec3<f32>) -> f32 {{
+fn eval_obj_open(i: u32, p: vec3<f32>) -> f32 {{
     let o = OBJ[i];
+    if (o.w != 0u) {{ return 1e30; }}      // hidden
     switch o.x {{
 {cases}        default: {{ return 1e30; }}
     }}
 }}
+
+fn eval_obj(i: u32, p: vec3<f32>) -> f32 {{ return cut(p, eval_obj_open(i, p)); }}
 
 fn slab(lo: vec3<f32>, hi: vec3<f32>, ro: vec3<f32>, inv: vec3<f32>) -> vec2<f32> {{
     let t0 = (lo - ro) * inv;
@@ -669,11 +1108,134 @@ fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 {{
 """
 
 _RAW = """
-fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
+fn eval_obj_bare(i: u32, p: vec3<f32>) -> f32 {{
     let o = OBJ[i];
+    if (o.w != 0u) {{ return 1e30; }}      // hidden
     switch o.x {{
 {raw_cases}        default: {{ return 1e30; }}
     }}
+}}
+
+fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{ return cut(p, eval_obj_bare(i, p)); }}
+"""
+
+# The scene's baked grid (``Scene.sample_sdf_grid``, ``grid_store.GridStore``):
+# GRID is the (res.x, res.y, res.z) vertex samples over the closed box
+# gmin..gmax in C order. Smoothstep-trilinear inside the box, 100 for a
+# neighbour past the last index, the distance to the box + 0.1 outside it.
+# gsize is passed rather than derived: Taichi divides by its grid_size field.
+# Plain WGSL (no format braces).
+SCENE_GRID_FN = """
+fn scene_grid_fetch(I: vec3<i32>, res: vec3<i32>) -> f32 {
+    if (any(I < vec3<i32>(0)) || any(I >= res)) { return 100.0; }
+    return GRID[u32((I.x * res.y + I.y) * res.z + I.z)];
+}
+
+fn sample_scene_grid(p: vec3<f32>, gmin: vec3<f32>, gmax: vec3<f32>, gsize: vec3<f32>,
+                     res: vec3<i32>) -> f32 {
+    if (all(p >= gmin) && all(p <= gmax)) {
+        let gp = (p - gmin) / gsize * (vec3<f32>(res) - 1.0);
+        let base = floor(gp);
+        var f = gp - base;
+        f = f * f * (3.0 - 2.0 * f);
+        let b = vec3<i32>(base);
+        let c00 = mix(scene_grid_fetch(b, res), scene_grid_fetch(b + vec3<i32>(1, 0, 0), res), f.x);
+        let c10 = mix(scene_grid_fetch(b + vec3<i32>(0, 1, 0), res), scene_grid_fetch(b + vec3<i32>(1, 1, 0), res), f.x);
+        let c01 = mix(scene_grid_fetch(b + vec3<i32>(0, 0, 1), res), scene_grid_fetch(b + vec3<i32>(1, 0, 1), res), f.x);
+        let c11 = mix(scene_grid_fetch(b + vec3<i32>(0, 1, 1), res), scene_grid_fetch(b + vec3<i32>(1, 1, 1), res), f.x);
+        return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
+    }
+    let q = abs(p - (gmin + gmax) * 0.5) - (gmax - gmin) * 0.5;
+    return length(max(q, vec3<f32>(0.0))) + 0.1;
+}
+"""
+
+# A scene grid's object: its box in slots P[b ...] (SceneLayout._load_grid).
+# Outside the box it is the box distance + one voxel (P[b + 12]), not
+# Taichi's + 0.1: a ray stepped to the box's entry can round to just outside
+# it, and a 0.1 step from there jumps the grid's 2-voxel margin into a surface
+# near the face; with nothing added it would read as a hit there.
+_GRID_OBJ_FN = """
+@group(0) @binding(10) var<storage, read> GRID: array<f32>;
+const GRID_OBJ: u32 = {grid_obj}u;
+
+fn scene_grid_obj(p: vec3<f32>, b: u32) -> f32 {{
+    let lo = vec3<f32>(P[b], P[b + 1u], P[b + 2u]);
+    let hi = vec3<f32>(P[b + 3u], P[b + 4u], P[b + 5u]);
+    let q = max(max(lo - p, p - hi), vec3<f32>(0.0));
+    if (any(q > vec3<f32>(0.0))) {{ return length(q) + P[b + 12u]; }}
+    return sample_scene_grid(p, vec3<f32>(P[b], P[b + 1u], P[b + 2u]), vec3<f32>(P[b + 3u], P[b + 4u], P[b + 5u]),
+                             vec3<f32>(P[b + 6u], P[b + 7u], P[b + 8u]),
+                             vec3<i32>(i32(P[b + 9u]), i32(P[b + 10u]), i32(P[b + 11u])));
+}}
+"""
+
+# What a hit id becomes in shading: the object whose material and normal it
+# takes. Without a scene grid that is the hit object itself.
+_HIT_PLAIN = """
+fn hit_owner(id: u32, p: vec3<f32>) -> u32 { return id; }
+fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> { return surface_normal(o, p, fallback); }
+"""
+
+# A grid hit (Taichi's resolving trip, #143): the nearest object by its own
+# field owns it, found by a point query over the objects' own tree (root
+# C[37]; the C[38] unbounded ones follow the marched ones in UNB). Its normal
+# is a central difference a voxel wide (P[b + 12]) of what the march saw
+# there: the grid, and with an analytic layer (C[39]) the objects too.
+_HIT_GRID = """
+fn resolve_point(p: vec3<f32>) -> vec2<f32> {{
+    var best = 1e30;
+    var owner = -1.0;
+    let off = u32(C[21]);
+    for (var k = 0u; k < u32(C[38]); k = k + 1u) {{
+        let o = UNB[off + k];
+        let d = eval_obj_raw(o, p);
+        if (d < best) {{ best = d; owner = f32(o); }}
+    }}
+    let root = i32(C[37]);
+    if (root >= 0) {{
+        var stack: array<i32, {stack}>;
+        var sp = 1;
+        stack[0] = root;
+        loop {{
+            if (sp == 0) {{ break; }}
+            sp = sp - 1;
+            let nd = NODES[stack[sp]];
+            if (length(max(max(nd.lo - p, p - nd.hi), vec3<f32>(0.0))) >= best) {{ continue; }}
+            if (nd.a < 0) {{
+                let d = eval_obj_raw(u32(nd.b), p);
+                if (d < best) {{ best = d; owner = f32(nd.b); }}
+            }} else {{
+                stack[sp] = nd.a; sp = sp + 1;
+                stack[sp] = nd.b; sp = sp + 1;
+            }}
+        }}
+    }}
+    return vec2<f32>(best, owner);
+}}
+
+fn hit_owner(id: u32, p: vec3<f32>) -> u32 {{
+    if (id != GRID_OBJ) {{ return id; }}
+    let r = resolve_point(p);
+    if (r.y < 0.0) {{ return GRID_OBJ; }}
+    return u32(r.y);
+}}
+
+fn grid_tap_field(p: vec3<f32>) -> f32 {{
+    var d = scene_grid_obj(p, OBJ[GRID_OBJ].y);
+    if (C[39] > 0.5) {{ d = min(d, resolve_point(p).x); }}
+    return d;
+}}
+
+fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
+    if (id != GRID_OBJ) {{ return surface_normal(o, p, fallback); }}
+    let h = P[OBJ[GRID_OBJ].y + 12u];
+    let g = vec3<f32>(
+        grid_tap_field(p + vec3<f32>(h, 0.0, 0.0)) - grid_tap_field(p - vec3<f32>(h, 0.0, 0.0)),
+        grid_tap_field(p + vec3<f32>(0.0, h, 0.0)) - grid_tap_field(p - vec3<f32>(0.0, h, 0.0)),
+        grid_tap_field(p + vec3<f32>(0.0, 0.0, h)) - grid_tap_field(p - vec3<f32>(0.0, 0.0, h)));
+    if (dot(g, g) < 1e-20) {{ return fallback; }}
+    return normalize(g);
 }}
 """
 
@@ -681,9 +1243,129 @@ fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{
 #      [2] skylight colour * intensity, has_visible_environment  [3] n_lights
 #      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
 # MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness),
-#      (alpha, ior)
+#      (alpha, ior, coat, coat roughness), (paint kind, its first row, 0, 0); the
+#      paints' rows follow the environment's. ``material(obj, p)`` reads them.
+# The HDRI (``Scene.sample_hdri``): equirectangular, bilinear, unscaled. HDRI is
+# (H, W) RGB triplets, row-major; env(3).y is H (0: none), env(3).z the exposure,
+# env(3).w W. Plain WGSL.
+_HDRI_FN = """
+@group(0) @binding(11) var<storage, read> HDRI: array<f32>;
+
+fn hdri_px(x: i32, y: i32, w: i32) -> vec3<f32> {
+    let k = u32(y * w + x) * 3u;
+    return vec3<f32>(HDRI[k], HDRI[k + 1u], HDRI[k + 2u]);
+}
+
+fn sample_hdri(rd: vec3<f32>) -> vec3<f32> {
+    let w = env(3u).w;
+    let h = env(3u).y;
+    let theta = acos(clamp(rd.y, -1.0, 1.0));
+    let phi = atan2(rd.z, rd.x);
+    let fx = clamp((phi + 3.14159265358979) / 6.28318530717958 * (w - 1.0), 0.0, w - 1.0);
+    let fy = clamp(theta / 3.14159265358979 * (h - 1.0), 0.0, h - 1.0);
+    let iw = i32(w);
+    let x0 = i32(floor(fx));
+    let y0 = i32(floor(fy));
+    let x1 = min(x0 + 1, iw - 1);
+    let y1 = min(y0 + 1, i32(h) - 1);
+    let tx = fx - floor(fx);
+    let ty = fy - floor(fy);
+    return (hdri_px(x0, y0, iw) * (1.0 - tx) + hdri_px(x1, y0, iw) * tx) * (1.0 - ty)
+         + (hdri_px(x0, y1, iw) * (1.0 - tx) + hdri_px(x1, y1, iw) * tx) * ty;
+}
+"""
+_HDRI_STUB = "fn sample_hdri(rd: vec3<f32>) -> vec3<f32> { return vec3<f32>(0.0); }\n"
+
+_PAINT_LIB = """
+struct Mat {{ a: vec4<f32>, b: vec4<f32>, c: vec4<f32> }}
+
+// A paint's material: Material(color, alpha) with the reference objects' fixed rest
+// (metallic 0, ior 1.5, no emission or coat; roughness 0.5 for the axes, 1 for an image).
+fn painted(col: vec3<f32>, alpha: f32, rough: f32) -> Mat {{
+    return Mat(vec4<f32>(col, 0.0), vec4<f32>(0.0, 0.0, 0.0, rough), vec4<f32>(alpha, 1.5, 0.0, 0.0));
+}}
+
+fn paint_arrow(radial: f32, axial: f32, h: f32, r: f32) -> f32 {{
+    let q = vec2<f32>(radial, axial);
+    let k = vec2<f32>(-r, h);
+    let w = vec2<f32>(q.x - r, q.y);
+    let t = clamp(dot(w, k) / dot(k, k), 0.0, 1.0);
+    var d = length(q - (vec2<f32>(r, 0.0) + k * t));
+    if (q.y < 0.0) {{
+        if (q.x < r) {{ d = -q.y; }} else {{ d = length(vec2<f32>(q.x - r, q.y)); }}
+    }}
+    return d;
+}}
+
+// Gizmo.SDF_with_material's choice: the nearest of the X, Y, Z axes (line and head) and the origin.
+fn paint_axes(row: u32, p: vec3<f32>) -> Mat {{
+    let r0 = MAT[row];
+    let q = p - r0.xyz;
+    let size = r0.w;
+    let t = MAT[row + 1u].x;
+    let h = t * 10.0;
+    let rr = t * 2.5;
+    let dx = min(length(q - vec3<f32>(clamp(q.x, 0.0, size), 0.0, 0.0)) - t, paint_arrow(length(q.yz), q.x - size, h, rr));
+    let dy = min(length(q - vec3<f32>(0.0, clamp(q.y, 0.0, size), 0.0)) - t, paint_arrow(length(q.xz), q.y - size, h, rr));
+    let dz = min(length(q - vec3<f32>(0.0, 0.0, clamp(q.z, 0.0, size))) - t, paint_arrow(length(q.xy), q.z - size, h, rr));
+    var best = dx;
+    var col = vec3<f32>(0.8, 0.1, 0.1);
+    if (dy < best) {{ best = dy; col = vec3<f32>(0.1, 0.8, 0.1); }}
+    if (dz < best) {{ best = dz; col = vec3<f32>(0.1, 0.1, 0.9); }}
+    if (length(q) - t * 2.0 < best) {{ col = vec3<f32>(0.9, 0.9, 0.9); }}
+    return painted(col, 1.0, 0.5);
+}}
+
+{tex_fn}
+
+fn material(obj: u32, p: vec3<f32>) -> Mat {{
+    let k = 4u * obj;
+    if (PAINT) {{
+        let pr = MAT[k + 3u];
+        if (pr.x > 0.5 && pr.x < 1.5) {{ return paint_axes(u32(pr.y), p); }}
+        if (pr.x > 1.5) {{ return paint_image(u32(pr.y), p); }}
+    }}
+    return Mat(MAT[k], MAT[k + 1u], MAT[k + 2u]);
+}}
+"""
+_TEX_FN = """
+@group(0) @binding(12) var<storage, read> TEX: array<vec4<f32>>;
+
+// RefImage.get_material: rows (centre, width), (right, height), (up, opacity),
+// (texture width, height, first texel, 0).
+fn paint_image(row: u32, p: vec3<f32>) -> Mat {
+    let r0 = MAT[row];
+    let r1 = MAT[row + 1u];
+    let r2 = MAT[row + 2u];
+    let r3 = MAT[row + 3u];
+    let d = p - r0.xyz;
+    let qx = dot(d, r1.xyz);
+    let qy = dot(d, r2.xyz);
+    let tw = i32(r3.x);
+    let th = i32(r3.y);
+    let u = clamp(qx / r0.w + 0.5, 0.0, 1.0);
+    let v = clamp(0.5 - qy / r1.w, 0.0, 1.0);
+    let xf = u * f32(tw - 1);
+    let yf = v * f32(th - 1);
+    let x0 = max(min(i32(floor(xf)), tw - 2), 0);
+    let y0 = max(min(i32(floor(yf)), th - 2), 0);
+    let fx = xf - f32(x0);
+    let fy = yf - f32(y0);
+    let b = u32(r3.z);
+    let c00 = TEX[b + u32(y0 * tw + x0)];
+    let c10 = TEX[b + u32(y0 * tw + x0 + 1)];
+    let c01 = TEX[b + u32((y0 + 1) * tw + x0)];
+    let c11 = TEX[b + u32((y0 + 1) * tw + x0 + 1)];
+    let c = mix(mix(c00, c10, fx), mix(c01, c11, fx), fy);
+    return painted(c.xyz, c.w * r2.w, 1.0);
+}
+"""
+_TEX_STUB = "fn paint_image(row: u32, p: vec3<f32>) -> Mat { return Mat(vec4<f32>(0.0), vec4<f32>(0.0), vec4<f32>(0.0)); }\n"
+
 _SHADE_LIB = """
 const SH_PI: f32 = 3.14159;
+
+{hdri_fn}
 
 fn ambient_env(dir: vec3<f32>, bg: vec3<f32>, zen: vec3<f32>, grad: f32) -> vec3<f32> {{
     var result = bg;
@@ -697,6 +1379,7 @@ fn ambient_env(dir: vec3<f32>, bg: vec3<f32>, zen: vec3<f32>, grad: f32) -> vec3
 fn background(rd: vec3<f32>) -> vec3<f32> {{
     let bg0 = env(0);
     var bg = ambient_env(rd, bg0.xyz, env(1).xyz, bg0.w);
+    if (SKY_MAP && env(3).y > 0.5) {{ bg = sample_hdri(rd) * env(3).z; }}
     if (env(1).w > 0.5 && env(2).w > 0.5) {{ bg = bg + env(2).xyz; }}
     if (u32(env(3).x) > 0u && env(4).w > 0.5) {{
         let sun_dir = normalize(env(4).xyz);
@@ -734,6 +1417,9 @@ fn aces(x: vec3<f32>) -> vec3<f32> {{
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
 }}
 
+// The picked object's tint (``Scene._apply_highlight_overlay``), on the displayed colour.
+fn picked(c: vec3<f32>) -> vec3<f32> {{ return c * 0.5 + vec3<f32>(1.0, 0.82, 0.22) * 0.5; }}
+
 fn surface_normal(o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
     let h = 0.001;
     let g = vec3<f32>(
@@ -744,6 +1430,7 @@ fn surface_normal(o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
     return normalize(g);
 }}
 
+{hit_fns}
 {shadow_fn}
 {glass_fn}
 
@@ -754,14 +1441,19 @@ fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f3
     let view_dir = -rd;
     let n_dot_v = max(dot(n, view_dir), 0.0001);
     let refl_dir = normalize(2.0 * n_dot_v * n - view_dir);
-    let m0 = MAT[3u * obj];
-    let m1 = MAT[3u * obj + 1u];
+    let mt = material(obj, p);
+    let m0 = mt.a;
+    let m1 = mt.b;
     let albedo = m0.xyz;
     let metallic = m0.w;
     let roughness = m1.w;
     let bg0 = env(0u);
     var ibl_diff = ambient_env(n, bg0.xyz, env(1u).xyz, bg0.w);
     var ibl_spec = ambient_env(refl_dir, bg0.xyz, env(1u).xyz, bg0.w);
+    if (SKY_MAP && env(3u).y > 0.5) {{
+        ibl_diff = sample_hdri(n) * env(3u).z;
+        ibl_spec = sample_hdri(refl_dir) * env(3u).z;
+    }}
     color = color + m1.xyz;
     let sky_on = env(1u).w > 0.5;
     if (sky_on) {{
@@ -793,7 +1485,19 @@ fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f3
             let denom = 4.0 * n_dot_v * max(n_dot_l, 0.001);
             color = color + f * d * g * n_dot_l * radiance / denom;
         }} else {{
-            color = color + (albedo / SH_PI) * radiance * n_dot_l;
+            // Lambertian under an optional clearcoat (Scene._coat_direct)
+            var direct = (albedo / SH_PI) * radiance * n_dot_l;
+            let m2 = mt.c;
+            if (m2.z > 0.0) {{
+                let hv = normalize(view_dir + l_dir);
+                let f = 0.04 + 0.96 * pow(max(1.0 - dot(view_dir, hv), 0.0), 5.0);
+                let d = distribution_ggx(n, hv, max(m2.w, 0.05));
+                let g = geometry_smith(n, view_dir, l_dir, max(m2.w, 0.05));
+                let spec = f * d * g / (4.0 * n_dot_v * max(n_dot_l, 0.001));
+                let f_v = 0.04 + 0.96 * pow(max(1.0 - n_dot_v, 0.0), 5.0);
+                direct = direct * (1.0 - m2.z * f_v) + m2.z * spec * radiance * n_dot_l;
+            }}
+            color = color + direct;
         }}
     }}
     if (sky_on) {{
@@ -827,19 +1531,25 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let rd = normalize(u * right + v * up + 1.5 * fwd);
     let hit = IN[idx];
     var color = vec3<f32>(0.0);
+    var owner = -1.0;
+    var t_hit = 1e30;
     if (hit.y < 0.0) {{
         color = background(rd);
     }} else {{
-        let obj = u32(hit.y);
+        t_hit = hit.x;
         let p = cam + rd * hit.x;
-        let n = surface_normal(obj, p, -rd);
-        if (GLASS && MAT[3u * obj + 2u].x < 0.99) {{
+        let obj = hit_owner(u32(hit.y), p);
+        owner = f32(obj);
+        let n = hit_normal(u32(hit.y), obj, p, -rd);
+        if (GLASS && material(obj, p).c.x < 0.99) {{
             color = glass_color(obj, p, rd, n);
         }} else {{
             color = shade_surface(obj, p, rd, n);
         }}
     }}
-    let mapped = pow(max(aces(color), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    if (OVERLAYS && C[70] > 0.5) {{ color = overlay(cam, rd, t_hit, color); }}
+    var mapped = pow(max(aces(color), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    if (C[62] >= 0.0 && owner == C[62]) {{ mapped = picked(mapped); }}
     OUT[idx] = vec4<f32>(mapped, 1.0);
 }}
 """
@@ -847,6 +1557,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 _SHADOW_STUB = "fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
 GLASS_STACK = 8     # pending reflected rays; bounds max_bounces
 GLASS_STEPS = 256
+REFINE_TRIPS = 5    # secant samples closing in on a crossed surface (Taichi's REFINE_TRIPS)
 GLASS_CAP = 16      # leaves kept per glass ray; more means the ray walks the BVH
 GLASS_BIAS = 0.005  # origin offset off the interface, as the Taichi path tracer
 
@@ -896,7 +1607,20 @@ fn march(ro: vec3<f32>, rd: vec3<f32>, tile_base: i32) -> vec2<f32> {{
     }}
     let n_unb = u32(C[21]);
     var t = 0.0;
-    for (var k = 0; k < {steps}; k = k + 1) {{
+    var prev = 1.0;         // the last object field sampled, and where
+    var prev_t = 0.0;
+    var hit_id = -1.0;
+    var refining = 0;       // secant samples taken; REFINE_TRIPS: take this one
+    var n_march = 0;
+    for (var k = 0; k < {steps} + REFINE_TRIPS; k = k + 1) {{
+        if (refining == 0 && n_march == {steps}) {{
+            // out of steps: a camera ray within half a pixel of a surface takes its next sample
+            if (tile_base >= 0 && hit_id >= 0.0 && prev > 0.0 && prev < prev_t / (3.0 * C[17])) {{
+                refining = REFINE_TRIPS;
+            }} else {{
+                break;
+            }}
+        }}
         var r = vec2<f32>(1e30, -1.0);
         if (rcnt >= 0) {{
             for (var q = 0u; q < n_unb; q = q + 1u) {{
@@ -919,9 +1643,27 @@ fn march(ro: vec3<f32>, rd: vec3<f32>, tile_base: i32) -> vec2<f32> {{
         }} else {{
             r = scene_field(ro + rd * t, ro, inv, t, 0.001);
         }}
-        // |d|: a ray inside glass sees a negative field.
-        if (abs(r.x) < 0.001 && r.y >= 0.0) {{ return vec2<f32>(t, r.y); }}
+        // |d|: a ray inside glass sees a negative field. A sign change since the last
+        // sample means the surface lies between them (a field that overestimates distance,
+        // as a scene grid's smoothstep-trilinear samples or a mesh's, can step over it, and
+        // |d| would carry the ray on through the solid): close in on it by secant steps,
+        // the last taken as the hit (Scene.render_raytrace_sample, issues #127/#132).
+        if (r.y >= 0.0) {{ hit_id = r.y; }}
+        if ((r.y >= 0.0 && abs(r.x) < 0.001) || (hit_id >= 0.0 && refining == REFINE_TRIPS)) {{
+            return vec2<f32>(t, hit_id);
+        }}
+        if (r.y >= 0.0 && (refining > 0 || (n_march > 0 && (r.x < 0.0) != (prev < 0.0)))) {{
+            var t_next = t;
+            if (r.x != prev) {{ t_next = t - r.x * (t - prev_t) / (r.x - prev); }}
+            prev = r.x;
+            prev_t = t;
+            t = t_next;
+            refining = refining + 1;
+            continue;
+        }}
+        if (r.y >= 0.0) {{ prev = r.x; prev_t = t; }}
         t = t + max(abs(r.x), 0.001);
+        n_march = n_march + 1;
         if (t > t_max) {{ break; }}
     }}
     return vec2<f32>(-1.0, -1.0);
@@ -960,18 +1702,19 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
                 if (sky_on) {{ total = total + wgt * background(rd); }}
                 continue;
             }}
-            obj = u32(r.y);
             p = ro + rd * r.x;
-            n = surface_normal(obj, p, -rd);
+            obj = hit_owner(u32(r.y), p);
+            n = hit_normal(u32(r.y), obj, p, -rd);
         }}
         have_hit = false;
-        let m2 = MAT[3u * obj + 2u];
+        let mt = material(obj, p);
+        let m2 = mt.c;
         if (m2.x >= 0.99) {{
             total = total + wgt * shade_surface(obj, p, rd, n);
             continue;
         }}
-        let m0 = MAT[3u * obj];
-        total = total + wgt * MAT[3u * obj + 1u].xyz;
+        let m0 = mt.a;
+        total = total + wgt * mt.b.xyz;
         let entering = dot(rd, n) < 0.0;
         var nl = -n;
         var eta = m2.y;
@@ -1030,6 +1773,68 @@ _PATH_BINDINGS = """\
 @group(0) @binding(9) var<storage, read> TL: array<i32>;   // CONV flags, then the tile lists (offset C[35])
 """
 
+# The printability tints (``Scene.apply_overhang_overlay``, ``apply_feature_overlay``) of
+# the camera ray's hit, premultiplied (rgb * a, a), for the display to blend over the
+# tone-mapped colour: OVL per pixel, written with the pixel's first sample. FEAT: a skip
+# flag per object, then the feature mask (C[156] on). Colours: OVERHANG_* in scene_renderer.
+_PRINT_BINDINGS = """\
+@group(0) @binding(13) var<storage, read_write> OVL: array<vec4<f32>>;
+@group(0) @binding(14) var<storage, read> FEAT: array<f32>;
+"""
+
+_PRINT_FN = """
+fn print_tint(obj: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    if (FEAT[obj] > 0.5) { return vec4<f32>(0.0); }
+    var acc = vec4<f32>(0.0);
+    if (C[136] > 0.5) {
+        let ok = vec3<f32>(0.10, 0.90, 0.25);
+        let near = vec3<f32>(1.00, 0.80, 0.05);
+        let over = vec3<f32>(0.95, 0.10, 0.10);
+        let bd = vec3<f32>(C[137], C[138], C[139]);
+        let st = C[140];
+        let d = dot(n, bd);
+        var col = ok;
+        var wgt = 0.25;
+        if (d < -st) {
+            col = mix(near, over, clamp((-d - st) / max(1.0 - st, 1e-4), 0.0, 1.0));
+            wgt = 1.0;
+        } else if (d < 0.0) {
+            col = mix(ok, near, -d / max(st, 1e-4) * 0.6);
+            wgt = 0.5;
+        }
+        if (d < 0.0 && dot(p, bd) - C[142] <= C[143]) { col = ok; wgt = 0.25; }   // on the plate
+        let a = C[141] * wgt;
+        acc = vec4<f32>(col * a, a);
+    }
+    if (C[144] > 0.5) {
+        let dims = vec3<i32>(i32(C[145]), i32(C[146]), i32(C[147]));
+        let q = (p - vec3<f32>(C[148], C[149], C[150])) / vec3<f32>(C[152], C[153], C[154]);
+        let c = vec3<i32>(floor(q));
+        var thin = false;
+        var gap = false;
+        // the surface sits on a voxel face: look one voxel round
+        for (var di = -1; di <= 1; di = di + 1) {
+            for (var dj = -1; dj <= 1; dj = dj + 1) {
+                for (var dk = -1; dk <= 1; dk = dk + 1) {
+                    let v = c + vec3<i32>(di, dj, dk);
+                    if (any(v < vec3<i32>(0)) || any(v >= dims)) { continue; }
+                    let m = FEAT[u32(C[156]) + (u32(v.x) * u32(dims.y) + u32(v.y)) * u32(dims.z) + u32(v.z)];
+                    if (m > 0.5 && m < 1.5) { thin = true; } else if (m > 1.5) { gap = true; }
+                }
+            }
+        }
+        if (thin || gap) {
+            var col = vec3<f32>(0.05, 0.80, 0.95);
+            if (thin) { col = vec3<f32>(0.95, 0.10, 0.80); }
+            let a = C[155];
+            acc = vec4<f32>(acc.xyz * (1.0 - a) + col * a, 1.0 - (1.0 - acc.w) * (1.0 - a));
+        }
+    }
+    return acc;
+}
+"""
+_PRINT_STUB = "fn print_tint(obj: u32, p: vec3<f32>, n: vec3<f32>) -> vec4<f32> { return vec4<f32>(0.0); }\n"
+
 _PATH_MAIN = """
 var<private> rng: u32;
 
@@ -1080,6 +1885,10 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     let u = (f32(i) - 0.5 * C[16]) / C[17] + jx;
     let v = (f32(j) - 0.5 * C[17]) / C[17] + jy;
     var rd = normalize(u * right + v * up + 1.5 * fwd);
+    let rd0 = rd;
+    var t0 = 1e30;
+    var owner0 = -1.0;
+    var tint0 = vec4<f32>(0.0);
     var ro = cam;
     let max_b = u32(C[28]);
     let sky_on = env(1u).w > 0.5;
@@ -1096,12 +1905,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             terminated = true;
             break;
         }}
-        let obj = u32(r.y);
         let p = ro + rd * r.x;
-        let n = surface_normal(obj, p, -rd);
-        let m0 = MAT[3u * obj];
-        let m1 = MAT[3u * obj + 1u];
-        let m2 = MAT[3u * obj + 2u];
+        let obj = hit_owner(u32(r.y), p);
+        if (bounce == 0u) {{ t0 = r.x; owner0 = f32(obj); }}
+        let n = hit_normal(u32(r.y), obj, p, -rd);
+        if (PRINT && bounce == 0u) {{ tint0 = print_tint(obj, p, n); }}
+        let mt = material(obj, p);
+        let m0 = mt.a;
+        let m1 = mt.b;
+        let m2 = mt.c;
         if (m2.x >= 0.99) {{
             color = color + thr * shade_surface(obj, p, rd, n);
         }} else {{
@@ -1150,15 +1962,29 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             ro = p + n * {bias};
             thr = thr * f;
         }} else {{
-            rd = cosine_hemisphere(n);
+            // diffuse, under an optional clearcoat that reflects with probability
+            // coat * Fresnel (F0 0.04), so neither branch is reweighted; with no coat no
+            // random number is drawn
+            var coat_hit = false;
+            if (m2.z > 0.0) {{
+                let cos_c = max(dot(n, -rd), 0.0);
+                coat_hit = rand() < m2.z * (0.04 + 0.96 * pow(max(1.0 - cos_c, 0.0), 5.0));
+            }}
+            if (coat_hit) {{
+                rd = normalize((1.0 - m2.w) * (rd - 2.0 * dot(n, rd) * n) + m2.w * cosine_hemisphere(n));
+            }} else {{
+                rd = cosine_hemisphere(n);
+                thr = thr * m0.xyz;
+            }}
             ro = p + n * {bias};
-            thr = thr * m0.xyz;
         }}
         thr = thr * rr_scale;
     }}
     if (!terminated) {{ color = color + thr * background(rd); }}
+    if (OVERLAYS && C[70] > 0.5) {{ color = overlay(cam, rd0, t0, color); }}
     if (color.x == color.x && color.y == color.y && color.z == color.z) {{
-        // Welford: M2 = sum (x - mean_prev)(x - mean_new), so variance = M2 / (n - 1)
+        // Welford: M2 = sum (x - mean_prev)(x - mean_new), so variance = M2 / (n - 1).
+        // M2.w: the first sample's camera-ray object + 1 (0: none), for the pick tint.
         let old = OUT[idx];
         let sum = old.xyz + color;
         OUT[idx] = vec4<f32>(sum, old.w + 1.0);
@@ -1166,6 +1992,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             let mean_old = old.xyz / old.w;
             let mean_new = sum / (old.w + 1.0);
             M2[idx] = M2[idx] + vec4<f32>((color - mean_old) * (color - mean_new), 0.0);
+        }} else {{
+            M2[idx] = vec4<f32>(0.0, 0.0, 0.0, owner0 + 1.0);
+            {print_store}
         }}
     }}
 }}
@@ -1184,6 +2013,7 @@ _PROG_HEAD = """
 _TONEMAP_MAIN = """
 @group(0) @binding(6) var<storage, read_write> DISP: array<vec4<f32>>;
 @group(0) @binding(7) var<storage, read> PREV: array<vec4<f32>>;
+@group(0) @binding(8) var<storage, read> M2: array<vec4<f32>>;   // .w: the camera ray's object + 1
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3<f32>(0.0), vec3<f32>(1.0));
@@ -1199,10 +2029,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // a pixel shows its own samples; one a coarse pass has not reached yet shows the nearest
     // stride-aligned pixel's (so the picture never drops below what has been sampled)
     var a = ACC[idx];
+    var src = idx;
     if (stride > 1u && a.w <= 0.0) {
         let si = min((idx / h / stride) * stride, w - 1u);
         let sj = min(((idx % h) / stride) * stride, h - 1u);
-        a = ACC[si * h + sj];
+        src = si * h + sj;
+        a = ACC[src];
     }
     var col = vec3<f32>(0.0);
     if (a.w > 0.0) { col = a.xyz / a.w; }
@@ -1210,6 +2042,11 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     // C[36] > 0: the camera just stopped; fade from the last moving frame (PREV) to the
     // accumulation as the pixel's samples build up (full weight at 8)
     if (C[36] > 0.5) { shown = mix(PREV[idx].xyz, shown, clamp(a.w / 8.0, 0.0, 1.0)); }
+    // PRINT_BLEND
+    // the picked object's tint (Scene._apply_highlight_overlay)
+    if (C[62] >= 0.0 && a.w > 0.0 && M2[src].w == C[62] + 1.0) {
+        shown = shown * 0.5 + vec3<f32>(1.0, 0.82, 0.22) * 0.5;
+    }
     DISP[idx] = vec4<f32>(shown, 1.0);
 }
 """
@@ -1253,19 +2090,32 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 """
 
 
-def emit_progressive(kind: str) -> str:
-    """The module for ``kind``: 'tonemap' or 'converge'."""
+def emit_progressive(kind: str, printing: bool = False) -> str:
+    """The module for ``kind``: 'tonemap' or 'converge'; ``printing`` blends the
+    printability tints (OVL, binding 10) into the display."""
     if kind == "tonemap":
-        return _PROG_HEAD + _TONEMAP_MAIN
+        if not printing:
+            return _PROG_HEAD + _TONEMAP_MAIN
+        # the printability tints (premultiplied), blended as Taichi does after tone mapping
+        blend = "    if (a.w > 0.0) { let o = OVL[src]; shown = shown * (1.0 - o.w) + o.xyz; }\n"
+        return (_PROG_HEAD + "@group(0) @binding(10) var<storage, read> OVL: array<vec4<f32>>;\n"
+                + _TONEMAP_MAIN.replace("    // PRINT_BLEND\n", blend))
     return _PROG_HEAD + _CONVERGE_MAIN.replace("{ts}", str(TILE_SIZE))
 
 
 def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup: int = 64,
                lists: bool = False, shadows: bool = False, glass: bool = False,
-               glass_lists: bool = True, relaxed: bool = False) -> str:
+               glass_lists: bool = True, relaxed: bool = False, cuts: bool = False,
+               overlays: bool = False, hdri: bool = False, paint: bool = False,
+               paint_tex: bool = False, printing: bool = False) -> str:
     """The module for ``kind``: 'eval', 'trace', 'shade', or 'tiles' (the
     per-tile leaf lists a 'trace' built with ``lists=True`` reads). Helpers,
-    every group's functions, the field, and the kernel."""
+    every group's functions, the field, and the kernel. ``cuts`` and
+    ``overlays`` compile in the editor's cuts and overlay pass (``editor_flags``):
+    without them a kernel ignores C[40 ...] but the pick. ``hdri`` binds an
+    HDRI (binding 11) for the shading kernels' sky and ambient. ``paint``
+    compiles in the materials' paints, ``paint_tex`` their textures (binding 12).
+    ``printing`` (path only) compiles in the printability tints (bindings 13, 14)."""
     parts = [wgsl_emit.PRELUDE]
     cases = raw_cases = ""
     for g in layout.groups:
@@ -1274,13 +2124,21 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             parts.append(_group_fn(g))
         cases += f"        case {g.index}u: {{ return {g.prefix}_field(p, o.y); }}\n"
         raw_cases += f"        case {g.index}u: {{ return {g.prefix}_sdf(p, o.y); }}\n"
+    gridded = layout.grid is not None and kind != "tiles"
+    parts.append(_EDIT_FN)
+    if gridded:
+        grid_case = f"        case {layout.grid_group}u: {{ return scene_grid_obj(p, o.y); }}\n"
+        cases += grid_case
+        raw_cases += grid_case
+        parts += [SCENE_GRID_FN, _GRID_OBJ_FN.format(grid_obj=layout.grid_obj)]
     has_in = kind in ("eval", "shade")
     pathing = kind == "path"
     inp = "@group(0) @binding(5) var<storage, read> IN: array<vec4<f32>>;\n" if has_in else ""
     out = _OUT_BINDING if kind != "tiles" else ""
     tiles = _TILES_WRITE if kind == "tiles" else (_TILES_READ if kind == "trace" else "")
+    printing = printing and pathing
     if pathing:
-        tiles = _PATH_BINDINGS
+        tiles = _PATH_BINDINGS + (_PRINT_BINDINGS if printing else "")
     head = _BINDINGS.format(inp=inp, out=out, tiles=tiles,
                             shade_bindings=_SHADE_BINDINGS if kind in ("shade", "path") else "")
     shadowing = (shadows and kind == "shade") or pathing
@@ -1294,7 +2152,13 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
             f"const SHADOWS: bool = {'true' if shadowing else 'false'};\n"
             f"const GLASS_LISTS: bool = {'true' if glassy and glass_lists else 'false'};\n"
             f"const SHADOW_BIAS: f32 = {SHADOW_BIAS};\n"
-            f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n")
+            f"const REFINE_TRIPS: i32 = {REFINE_TRIPS};\n"
+            f"const USE_LISTS: bool = {'true' if (lists and kind == 'trace') else 'false'};\n"
+            f"const CUTS: bool = {'true' if cuts else 'false'};\n"
+            f"const OVERLAYS: bool = {'true' if overlays else 'false'};\n"
+            f"const SKY_MAP: bool = {'true' if hdri and kind in ('shade', 'path') else 'false'};\n"
+            f"const PAINT: bool = {'true' if paint and kind in ('shade', 'path') else 'false'};\n"
+            f"const PRINT: bool = {'true' if printing else 'false'};\n")
     field = _FIELD.format(cases=cases, stack=BVH_STACK)
     if kind in ("shade", "path"):
         # The shading kernel only needs the raw per-object fields, not the BVH.
@@ -1315,8 +2179,14 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
                                   tile_block=_TILE_BLOCK.format(cap=GLASS_CAP) if pathing else "")
             if not pathing:
                 glass_fn += _GLASS_COLOR_FN.format(stack=GLASS_STACK, bias=GLASS_BIAS)
-        main = _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn)
-        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP) if pathing
+        hit_fns = _HIT_GRID.format(stack=BVH_STACK) if gridded else _HIT_PLAIN
+        paint_lib = _PAINT_LIB.format(tex_fn=_TEX_FN if paint and paint_tex else _TEX_STUB)
+        main = _OVERLAY_FN + _SHADE_LIB.format(shadow_fn=shadow_fn, glass_fn=glass_fn, hit_fns=hit_fns,
+                                               hdri_fn=paint_lib + (_HDRI_FN if hdri else _HDRI_STUB))
+        if pathing:
+            main += _PRINT_FN if printing else _PRINT_STUB
+        main += (_PATH_MAIN.format(wg=workgroup, bias=GLASS_BIAS, ts=TILE_SIZE, tile_cap=TILE_CAP,
+                                   print_store="OVL[idx] = tint0;" if printing else "") if pathing
                  else _SHADE_ENTRY.format(wg=workgroup))
     elif kind == "tiles":
         field = ""

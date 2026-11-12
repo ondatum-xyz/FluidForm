@@ -15,9 +15,9 @@ What it demonstrates
   - FluidSystem stepped by the Scene itself: render() advances the particle
     physics every frame (the controls panel's pause / speed apply to it)
   - A composite collision obstacle. FluidSystem.obstacle takes one object
-    with an `SDF(p)` func, and `obj.SDF` is that object's own primitive only
-    (CSG is blended by the Scene, not inside SDF), so `FilterRig` below
-    combines the lattice, housing, funnel, deflector, nozzle and sump itself
+    with an `evaluate(points)` distance, and `obj.evaluate` is that object's
+    own primitive only (CSG is blended by the Scene, not inside it), so
+    `FilterRig` below combines the lattice, housing, funnel, deflector, nozzle and sump itself
   - Extra per-frame process physics written as small Taichi kernels over
     the fluid's own fields: Darcy-style drag and dispersion inside the bed,
     a metered feed, and a pump that recycles settled sump fluid
@@ -49,6 +49,8 @@ the per-frame process step the run loop below calls before render().
 
 import math
 import time
+
+import numpy as np
 
 import taichi as ti
 
@@ -107,56 +109,52 @@ def _at(y):
     return ti.Vector([AXIS_X, y, AXIS_Z])
 
 
-@ti.data_oriented
 class FilterRig:
-    """Collision geometry plus the rig's process kernels.
+    """Collision geometry plus the rig's process steps.
 
-    `SDF(p)` is the union of every wetted surface, written out explicitly
-    because `obj.SDF` ignores the CSG the Scene blends in at render time.
+    `evaluate(points)` is the union of every wetted surface, written out
+    explicitly because an object's own distance ignores the CSG the Scene
+    blends in at render time. FluidSystem.update() calls it on the particles
+    (NumPy, or the GPU for big counts) to collide them with the rig.
     """
 
     def __init__(self, **parts):
         for name, obj in parts.items():
             setattr(self, name, obj)
-        self.budget = ti.field(ti.i32, shape=())
+        self.rng = np.random.default_rng(0)
 
-    @ti.func
-    def SDF(self, p):
-        lattice = ti.max(self.bed_bound.SDF(p), self.gyroid.SDF(p))
-        funnel = ti.max(self.funnel.SDF(p), -self.funnel_bore.SDF(p))
-        d = ti.min(lattice, self.housing.SDF(p))
-        d = ti.min(d, funnel)
-        d = ti.min(d, self.deflector.SDF(p))
-        d = ti.min(d, self.nozzle.SDF(p))
-        return ti.min(d, self.sump.SDF(p))
+    def evaluate(self, p, backend="numpy"):
+        e = lambda o: o.evaluate(p, backend=backend)
+        lattice = np.maximum(e(self.bed_bound), e(self.gyroid))
+        funnel = np.maximum(e(self.funnel), -e(self.funnel_bore))
+        d = np.minimum(lattice, e(self.housing))
+        d = np.minimum(d, funnel)
+        d = np.minimum(d, e(self.deflector))
+        d = np.minimum(d, e(self.nozzle))
+        return np.minimum(d, e(self.sump))
 
-    @ti.kernel
-    def bed_flow(self, fluid: ti.template(), damp: ti.f32, kick: ti.f32):
+    def bed_flow(self, fluid, damp, kick):
         # Darcy drag: in a packed bed the resistance is linear in velocity,
         # so each step decays velocity towards the terminal g / BED_DRAG.
         # The sideways kick stands in for mechanical dispersion; without it
         # particles (which don't push on each other) settle for good on the
         # flat cut tops of the lattice walls.
-        for i in range(fluid.num_particles[None]):
-            p = fluid.pos[i]
-            r = ti.Vector([p.x - AXIS_X, p.z - AXIS_Z]).norm()
-            if r < BED_RADIUS and BED_BOTTOM < p.y < BED_TOP + DRAG_ABOVE_BED:
-                v = fluid.vel[i] * damp
-                v.x += (ti.random() - 0.5) * 2.0 * kick
-                v.z += (ti.random() - 0.5) * 2.0 * kick
-                fluid.vel[i] = v
+        n = fluid.count
+        p, v = fluid.positions[:n], fluid.velocities[:n]
+        r = np.hypot(p[:, 0] - AXIS_X, p[:, 2] - AXIS_Z)
+        inside = np.nonzero((r < BED_RADIUS) & (p[:, 1] > BED_BOTTOM) & (p[:, 1] < BED_TOP + DRAG_ABOVE_BED))[0]
+        v[inside] *= damp
+        v[inside, 0] += (self.rng.random(len(inside)) - 0.5) * 2.0 * kick
+        v[inside, 2] += (self.rng.random(len(inside)) - 0.5) * 2.0 * kick
 
-    @ti.kernel
-    def pump(self, fluid: ti.template(), quota: ti.i32):
+    def pump(self, fluid, quota):
         # Lift up to `quota` settled sump particles back into the nozzle.
-        self.budget[None] = quota
-        for i in range(fluid.num_particles[None]):
-            if fluid.pos[i].y < SETTLE_HEIGHT and fluid.vel[i].norm() < SETTLE_SPEED:
-                if ti.atomic_sub(self.budget[None], 1) > 0:
-                    jitter = ti.Vector([ti.random() - 0.5, ti.random(), ti.random() - 0.5])
-                    fluid.pos[i] = ti.Vector([AXIS_X, NOZZLE_EXIT + 0.5, AXIS_Z]) \
-                        + jitter * ti.Vector([NOZZLE_RADIUS, 1.5, NOZZLE_RADIUS])
-                    fluid.vel[i] = ti.Vector([0.0, -3.0, 0.0])
+        n = fluid.count
+        p, v = fluid.positions[:n], fluid.velocities[:n]
+        settled = np.nonzero((p[:, 1] < SETTLE_HEIGHT) & (np.linalg.norm(v, axis=1) < SETTLE_SPEED))[0][:quota]
+        jitter = self.rng.random((len(settled), 3)) - (0.5, 0.0, 0.5)
+        p[settled] = np.array([AXIS_X, NOZZLE_EXIT + 0.5, AXIS_Z]) + jitter * (NOZZLE_RADIUS, 1.5, NOZZLE_RADIUS)
+        v[settled] = (0.0, -3.0, 0.0)
 
 
 def build_rig():

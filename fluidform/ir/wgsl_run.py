@@ -12,6 +12,7 @@ value rewrites the parameter buffer and reuses the pipelines.
 """
 from __future__ import annotations
 
+import dataclasses
 import time
 
 import numpy as np
@@ -41,7 +42,12 @@ def _get_device():
     if _device is None:
         import wgpu
         adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
-        _device = adapter.request_device_sync()
+        # Ask for what the adapter has, not the WebGPU defaults: the path kernel
+        # binds 10 storage buffers (the default is 8) and a scene grid is 64 MiB.
+        want = ("max-storage-buffers-per-shader-stage", "max-storage-buffer-binding-size",
+                "max-buffer-size")
+        limits = {k: adapter.limits[k] for k in want if k in adapter.limits}
+        _device = adapter.request_device_sync(required_limits=limits)
     return _device
 
 
@@ -182,6 +188,18 @@ def compile(node: n.Node) -> WgslInstance:
     return prog.instance(node)
 
 
+def _texture_data(materials):
+    """The TEX binding's contents: every image paint's texels in order (vec4 each), or None."""
+    imgs = [np.asarray(m.paint.image, np.float32).reshape(-1, 4) for m in materials
+            if m.paint is not None and hasattr(m.paint, "image")]
+    return np.ascontiguousarray(np.concatenate(imgs)) if imgs else None
+
+
+def _hdri_data(env) -> np.ndarray:
+    """The HDRI binding's contents: (H, W) RGB triplets, flat."""
+    return np.ascontiguousarray(env.hdri, np.float32).reshape(-1)
+
+
 class WgslScene:
     """Many IR objects as one WGSL scene (see ``wgsl_scene``): share groups,
     per-object parameter slots, a BVH, and the Taichi renderer's step guard.
@@ -189,14 +207,26 @@ class WgslScene:
     ``ray_aware`` (traces only) drops BVH boxes the ray misses and bounds the
     step by the entry distance of boxes ahead; it returns a bound along that
     one ray, so it is never used for :meth:`evaluate`.
+
+    ``grid`` (a ``wgsl_scene.SceneGrid``) and ``grid_store`` (the
+    ``grid_store.GridStore`` holding its samples) draw the scene's baked grid
+    as Taichi does with ``sdf_cache`` on: it is one more object, index
+    ``len(trees)``, which a hit resolves to the nearest tree (its material and
+    normal); see ``SceneGrid.analytic`` for the two modes. The samples are
+    uploaded again when the store changes; a new box is :meth:`set_grid`.
     """
 
-    def __init__(self, trees, ray_aware: bool = True, leaf_lists: bool = True):
+    def __init__(self, trees, ray_aware: bool = True, leaf_lists: bool = True, grid=None,
+                 grid_store=None):
         import wgpu
         from . import wgsl_scene
         self._wgpu, self._ws = wgpu, wgsl_scene
         self.device = _get_device()
-        self.layout = wgsl_scene.SceneLayout(trees)
+        if (grid is None) != (grid_store is None):
+            raise ValueError("a scene grid needs both grid and grid_store")
+        self.layout = wgsl_scene.SceneLayout(trees, grid)
+        self.grid_store = grid_store
+        self.editor = None
         self.ray_aware = ray_aware
         self.leaf_lists = leaf_lists
         self._pipelines: dict[tuple, object] = {}
@@ -235,12 +265,36 @@ class WgslScene:
         self.layout.set_tree(i, tree)
         self._upload()
 
+    def set_grid(self, grid) -> None:
+        """A new box or mode for the scene grid (``wgsl_scene.SceneGrid``):
+        rewrites buffers, no recompile. Changed samples need no call."""
+        self.layout.set_grid(grid)
+        self._upload()
+
+    def set_hidden(self, hidden) -> None:
+        """Which objects are not drawn (one flag per object: ``enabled`` off, or a
+        reference with references hidden): no rebuild, no recompile."""
+        self.layout.set_hidden(hidden)
+        self.b_obj = self._storage(self.layout.obj_table)
+
+    def set_editor(self, editor) -> None:
+        """The editor's view state (``wgsl_scene.Editor``: build volume,
+        slices, picked object), or None; read by every later dispatch."""
+        self.editor = editor
+
+    def _grid_entries(self):
+        """The GRID binding, uploading the samples if the store changed."""
+        return [(10, self.grid_store.buffer(self.device))] if self.grid_store is not None else []
+
     def _pipeline(self, kind: str, ray_aware: bool, lists: bool = False, shadows: bool = False,
-                  glass: bool = False, glass_lists: bool = True, relaxed: bool = False):
-        key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed)
+                  glass: bool = False, glass_lists: bool = True, relaxed: bool = False, hdri: bool = False,
+                  paint=(False, False)):
+        cuts, overlays = self._ws.editor_flags(self.editor)
+        key = (kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, cuts, overlays, hdri, *paint)
         if key not in self._pipelines:
             src = self._ws.emit_scene(self.layout, kind, ray_aware, lists=lists, shadows=shadows, glass=glass,
-                                       glass_lists=glass_lists, relaxed=relaxed)
+                                       glass_lists=glass_lists, relaxed=relaxed, cuts=cuts, overlays=overlays,
+                                       hdri=hdri, paint=paint[0], paint_tex=paint[1])
             module = self.device.create_shader_module(code=src)
             self._pipelines[key] = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
@@ -248,18 +302,20 @@ class WgslScene:
 
     def _encode(self, kind, cfg, n_out, ray_aware=False, inp=None, repeat=1, extra=(),
                 out_size=16, lists=False, out=None, tiles_buf=None, shadows=False, glass=False,
-                glass_lists=True, relaxed=False):
+                glass_lists=True, relaxed=False, hdri=False, paint=(False, False)):
         """Dispatch ``kind`` and return its output buffer (not read back).
         ``inp`` is a numpy array or a GPU buffer; ``extra`` is more
         (binding, numpy array) pairs; ``out_size`` the bytes per output item."""
         dev, wgpu = self.device, self._wgpu
-        pipe = self._pipeline(kind, ray_aware, lists, shadows, glass, glass_lists, relaxed)
+        pipe = self._pipeline(kind, ray_aware, lists, shadows, glass, glass_lists, relaxed, hdri, paint)
         cfg = np.asarray(cfg, np.float32)
         entries = [(0, self.b_params), (1, self.b_obj), (2, self.b_nodes), (3, self.b_unb),
                    (4, self._storage(cfg))]
         if inp is not None:
             entries.append((5, self._storage(inp) if isinstance(inp, np.ndarray) else inp))
         entries += [(b, self._storage(a)) for b, a in extra]
+        if kind != "tiles":
+            entries += self._grid_entries()
         if out is None:
             out = dev.create_buffer(size=out_size * n_out,
                                     usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_SRC)
@@ -270,7 +326,7 @@ class WgslScene:
             entries = [e for e in entries if e[0] in (2, 4)] + [(9, out)]
         else:
             entries.append((6, out))
-            if kind == "shade" and not (shadows or glass):
+            if kind == "shade" and not (shadows or glass) and self.grid_store is None:
                 entries = [e for e in entries if e[0] not in (2, 3)]
             if kind == "trace":
                 # Always declared; a one-word dummy when lists are off.
@@ -304,8 +360,13 @@ class WgslScene:
         return cfg
 
     def _cfg(self, **kw):
-        cfg = np.zeros(40, np.float32)
-        cfg[21], cfg[22] = len(self.layout.unbounded), self.layout.n_nodes
+        cfg = np.zeros(self._ws.CFG_LEN, np.float32)
+        L = self.layout
+        self._ws.editor_cfg(self.editor, cfg, L)
+        cfg[21], cfg[22] = L.n_unbounded, L.n_nodes
+        # C[37] the objects' own tree, C[38] their unbounded count, C[39] the analytic layer
+        cfg[37], cfg[38] = L.resolve_root, L.n_resolve_unb
+        cfg[39] = float(L.grid is not None and L.grid.analytic)
         for k, v in kw.items():
             cfg[k] = v
         return cfg
@@ -362,12 +423,17 @@ class WgslScene:
     def _shade_inputs(self, materials, lights, env):
         """The material and environment rows the shading kernels read (see
         ``wgsl_scene._SHADE_LIB`` for the layout)."""
-        mat = np.zeros((3 * len(materials), 4), np.float32)
+        R = self._ws.MAT_ROWS
+        mat = np.zeros((R * len(materials), 4), np.float32)
         for k, m in enumerate(materials):
-            mat[3 * k, :3], mat[3 * k, 3] = m.color, m.metallic
-            mat[3 * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
-            mat[3 * k + 1, 3] = m.roughness
-            mat[3 * k + 2, :2] = m.alpha, m.ior
+            mat[R * k, :3], mat[R * k, 3] = m.color, m.metallic
+            mat[R * k + 1, :3] = np.asarray(m.radiance) * m.emissivity * 10.0 if m.emissivity > 0.001 else 0.0
+            mat[R * k + 1, 3] = m.roughness
+            mat[R * k + 2] = m.alpha, m.ior, m.coat, m.coat_roughness
+        if self.layout.grid is not None:
+            # the grid's own rows, for a grid hit no object claims
+            mat = np.concatenate([mat, np.array([[0.8, 0.8, 0.8, 0.0], [0.0, 0.0, 0.0, 0.5],
+                                                 [1.0, 1.45, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]], np.float32)])
         e = np.zeros((4 + 3 * max(len(lights), 1), 4), np.float32)
         e[0, :3], e[0, 3] = env.bg_color, float(env.use_gradient)
         e[1, :3], e[1, 3] = env.sky_zenith_color, float(env.skylight_enabled)
@@ -375,10 +441,29 @@ class WgslScene:
         visible = np.dot(env.bg_color, env.bg_color) > 1e-8 or np.dot(env.sky_zenith_color, env.sky_zenith_color) > 1e-8
         e[2, :3], e[2, 3] = sky, float(visible)
         e[3, 0] = len(lights)
+        if env.hdri is not None:
+            e[3, 1], e[3, 2], e[3, 3] = env.hdri.shape[0], env.hdri_exposure, env.hdri.shape[1]
         for k, light in enumerate(lights):
             e[4 + 3 * k, :3], e[4 + 3 * k, 3] = light.pos, float(light.type)
             e[5 + 3 * k, :3] = np.asarray(light.color) * light.intensity
             e[6 + 3 * k, :3] = light.color
+        # the paints' rows, after the environment's (MAT row 3 of a painted object points at them)
+        rows, at, tex = [], len(mat) + len(e), 0
+        for k, m in enumerate(materials):
+            q = m.paint
+            if q is None:
+                continue
+            first = at + len(rows)
+            if isinstance(q, self._ws.AxesPaint):
+                mat[R * k + 3, :2] = 1, first
+                rows += [(*q.center, q.size), (q.thickness, 0, 0, 0)]
+            else:
+                mat[R * k + 3, :2] = 2, first
+                h, w = q.image.shape[:2]
+                rows += [(*q.center, q.width), (*q.right, q.height), (*q.up, q.opacity), (w, h, tex, 0)]
+                tex += h * w
+        if rows:
+            e = np.concatenate([e, np.asarray(rows, np.float32)])
         return mat, e
 
     def render(self, cam, target, materials, lights, env=None, res=(160, 100), t_max=64.0,
@@ -415,8 +500,15 @@ class WgslScene:
         mat, e = self._shade_inputs(materials, lights, env)
         cfg[27] = len(mat)
         cfg[28] = min(max(int(max_bounces), 1), self._ws.GLASS_STACK - 1)
-        out = self._encode("shade", cfg, n, inp=hit, extra=[(7, np.concatenate([mat, e]))],
-                           repeat=repeat, shadows=shadows, glass=glass, glass_lists=glass_lists)
+        extra = [(7, np.concatenate([mat, e]))]
+        if env.hdri is not None:
+            extra.append((11, _hdri_data(env)))
+        tex = _texture_data(materials)
+        if tex is not None:
+            extra.append((12, tex))
+        out = self._encode("shade", cfg, n, inp=hit, extra=extra, repeat=repeat, shadows=shadows,
+                           glass=glass, glass_lists=glass_lists, hdri=env.hdri is not None,
+                           paint=self._ws.paint_flags(materials))
         img = self._read(out).reshape(n, 4)
         return img[:, :3].reshape(res[0], res[1], 3).copy()
 
@@ -428,8 +520,9 @@ class WgslScene:
         of up to ``max_bounces`` interactions; ``seed`` and ``first_sample``
         pick the random streams (the same arguments give the same image).
         Materials, lights and the environment are as for :meth:`render`; a
-        material's coat, textures, the HDRI, the floor and bounding box
-        overlays are not mirrored. For a live view use :class:`PathSession`."""
+        material's coat, textures and the HDRI are not mirrored. The editor
+        state (:meth:`set_editor`) cuts the objects and draws its overlays on
+        the camera ray (not in reflections). For a live view use :class:`PathSession`."""
         sess = PathSession(self, res, materials, lights, env, max_bounces=max_bounces,
                            t_max=t_max, seed=seed)
         sess.set_camera(cam, target)
@@ -474,7 +567,7 @@ class PathSession:
         # the finest stride that fits the budget, instead of Taichi's two full samples
         self.governor = progressive.Governor(budget_ms) if budget_ms else None
         self._motion = (1, 1) if budget_ms else ()
-        self.b_cfg = self.device.create_buffer(size=4 * 40, usage=self._wgpu.BufferUsage.STORAGE
+        self.b_cfg = self.device.create_buffer(size=4 * self._ws.CFG_LEN, usage=self._wgpu.BufferUsage.STORAGE
                                                | self._wgpu.BufferUsage.COPY_DST)
         self._alloc(res)
         self._mat = None
@@ -482,6 +575,7 @@ class PathSession:
         self.samples_taken = 0
         self.last_ms = 0.0
         self._pipes = {}
+        self._load_print()
 
     def _alloc(self, res) -> None:
         """The per-resolution state: buffers, the schedule, the tile grid."""
@@ -496,6 +590,7 @@ class PathSession:
         mk = lambda size: self.device.create_buffer(size=size, usage=B.STORAGE | B.COPY_SRC | B.COPY_DST)
         self.b_acc, self.b_m2, self.display = mk(16 * n), mk(16 * n), mk(16 * n)
         self.b_prev = mk(16 * n)            # the last moving frame, faded out after the camera stops
+        self.b_ovl = mk(16 * n)             # the printability tint of each pixel's camera ray
         self._use_prev = False
         # one i32 buffer: the convergence flags (one per tile), then the primary-ray tile lists
         self.b_conv = mk(4 * nt * (2 + self._ws.TILE_CAP))
@@ -527,7 +622,39 @@ class PathSession:
         mat, e = self.scene._shade_inputs(self._materials, self._lights, self._env)
         self._mat_rows = len(mat)
         self._mat = self.scene._storage(np.concatenate([mat, e]))
+        if env is not None or not hasattr(self, "_hdri"):
+            self._hdri = (self.scene._storage(_hdri_data(self._env)) if self._env.hdri is not None else None)
+        if materials is not None or not hasattr(self, "_tex"):
+            tex = _texture_data(self._materials)
+            self._tex = self.scene._storage(tex) if tex is not None else None
+            self._paint = self._ws.paint_flags(self._materials)
         self._dirty = True
+
+    def set_editor(self, editor) -> None:
+        """New editor state (``wgsl_scene.Editor`` or None) for the scene. A
+        change of the picked object only re-tints the display; any other
+        change restarts."""
+        old = self.scene.editor
+        self.scene.set_editor(editor)
+        self._load_print()
+        if self._cam is not None:
+            self.set_camera(*self._cam)
+        if old is not None and editor is not None and dataclasses.replace(old, highlight=editor.highlight) == editor:
+            if self._displayed:
+                self._show(self._shown_stride)
+        else:
+            self._dirty = True
+
+    def _load_print(self) -> None:
+        """The FEAT buffer (skip flags, feature mask) for the editor's printability tints."""
+        ed = self.scene.editor
+        self._printing = self._ws.print_flags(ed)
+        if self._printing:
+            pr = ed.printability
+            key = (pr.skip, id(pr.features))
+            if getattr(self, "_feat_key", None) != key:
+                self._feat = self.scene._storage(self._ws.print_data(ed, len(self.scene.layout.trees)))
+                self._feat_key = key
 
     def mark_scene_dirty(self) -> None:
         """The scene was edited: the next frame restarts (and may animate, see Progressive)."""
@@ -542,17 +669,23 @@ class PathSession:
     # -- kernels -------------------------------------------------------------------------
 
     def _pipe(self, kind):
-        if kind not in self._pipes:
+        flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint, self._printing)
+                 if kind == "path" else (self._printing,) if kind == "tonemap" else ())
+        key = (kind, *flags)
+        if key not in self._pipes:
             if kind == "path":
-                src = self._ws.emit_scene(self.scene.layout, "path")
+                src = self._ws.emit_scene(self.scene.layout, "path", cuts=flags[0], overlays=flags[1],
+                                          hdri=flags[2], paint=flags[3], paint_tex=flags[4], printing=flags[5])
             elif kind == "tiles":
                 src = self._ws.emit_scene(self.scene.layout, "tiles")
+            elif kind == "tonemap":
+                src = self._ws.emit_progressive(kind, printing=flags[0])
             else:
                 src = self._ws.emit_progressive(kind)
             module = self.device.create_shader_module(code=src)
-            self._pipes[kind] = self.device.create_compute_pipeline(
+            self._pipes[key] = self.device.create_compute_pipeline(
                 layout="auto", compute={"module": module, "entry_point": "main"})
-        return self._pipes[kind]
+        return self._pipes[key]
 
     def _dispatch(self, kind, entries, n):
         pipe = self._pipe(kind)
@@ -598,7 +731,11 @@ class PathSession:
         self._write_cfg(index, stride, adaptive, bounces)
         self._dispatch("path", [(0, sc.b_params), (1, sc.b_obj), (2, sc.b_nodes), (3, sc.b_unb),
                                 (4, self.b_cfg), (6, self.b_acc), (7, self._mat),
-                                (8, self.b_m2), (9, self.b_conv)], self.res[0] * self.res[1])
+                                (8, self.b_m2), (9, self.b_conv)] + sc._grid_entries()
+                       + ([(11, self._hdri)] if self._hdri is not None else [])
+                       + ([(12, self._tex)] if self._tex is not None else [])
+                       + ([(13, self.b_ovl), (14, self._feat)] if self._printing else []),
+                       self.res[0] * self.res[1])
         self.samples_taken += 1
 
     def _build_tiles(self) -> None:
@@ -612,8 +749,10 @@ class PathSession:
         self._tiles_ok = True
 
     def _show(self, stride) -> None:
+        self._shown_stride = stride
         self._write_cfg(0, stride, False)
-        self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display), (7, self.b_prev)],
+        self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display), (7, self.b_prev),
+                                   (8, self.b_m2)] + ([(10, self.b_ovl)] if self._printing else []),
                        self.res[0] * self.res[1])
 
     def _scan(self) -> int:

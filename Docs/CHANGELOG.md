@@ -6,6 +6,108 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+---
+
+## 0.2.0 (12 November 2026)
+
+`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.2.0"`.
+
+The window renders with WGSL on wgpu: a progressive path tracer that compiles in about a second, with
+the controls panel, picking, the build volume and slices, HDRI, fluids and point clouds. Fluids
+simulate on NumPy. `Scene.render_image()` / `save_image()` make headless images. Taichi stays a
+dependency for this release (headless kernels, the Taichi window behind `backend="taichi"`, voxel
+bakes); `Docs/plans/taichi_removal.md` lists what is left. New dependencies: `wgpu`, `rendercanvas`,
+`glfw`. This section also holds everything since 0.1.1 (the `v0.1.2` tag added the EOS AlSi10Mg
+material conditions without a version bump).
+
+- **Every golden image is a WGSL render.** `SceneSpec.renderer` defaults to "wgsl" (128 samples, seed 0);
+  the 34 goldens Taichi rendered were regenerated. 25 of the 33 old ones already matched within tolerance;
+  the infills and `warp_twist_shear` were darker under WGSL (Taichi's coarse shadow march misses thin walls)
+  and the old goldens carried 8-sample noise. `csg_subtract_intersect` now renders what its name says, box
+  minus sphere intersected with a cylinder, as chained CSG on one object (its old Taichi closure had dropped
+  the subtraction). Seeded per scene, no golden depends on the order scenes run in, so `mesh_bunny` is no
+  longer order-sensitive. `test_wgsl_path` P4 checks the goldens against a render with another seed.
+- **The Build tab's overlays in the WGSL window.** The overhang tint (`show_overhang`) and the
+  minimum-feature tint (`check_min_feature`) are drawn on the camera ray's hit and blended over the
+  displayed colour, as Taichi's `apply_overhang_overlay` / `apply_feature_overlay` do; the tab no longer
+  switches render tiers for them. `Tests/test_wgsl_printability.py`.
+- **Fluids simulate on NumPy and render in the WGSL window.** `FluidSystem`'s state is NumPy arrays
+  (`positions`, `velocities`, `particle_colors`, `count`); `update` steps gravity, the floor, the box and the
+  obstacle there, with the obstacle's distance from its IR (`GeometryObject.evaluate`, on the GPU past 20k
+  particles), matching the Taichi kernel's result to 1e-4 over 40 steps. An obstacle only Taichi can evaluate
+  (a class with a Taichi `SDF`) still steps in the kernel. `spawn_cube` takes a `seed` (`FluidSystem(seed=...)`)
+  and stops at `max_particles`; new `set_particles(positions, velocities=None, colors=None)`. The Taichi fields
+  (`pos`, `vel`, `colors`, `num_particles`, `grid`) are now a copy kept current while `taichi_mirror` is on (the
+  default); write particles with `set_particles`, not into those fields. The WGSL window steps fluids each frame
+  (pause, speed and the Fluid tab apply) with the copy off, and re-reads them into the scene only when they
+  changed (`FluidSystem.version`), so a paused fluid converges. `example_fluid_gyroid`'s rig (collision, bed
+  drag, pump) is NumPy too. Point clouds draw in the WGSL window as well, re-read when they change
+  (`PointCloud.version`, bumped by `add_points`, `clear` and `load_from_numpy`). New suite `fluid_numpy`.
+- **`Scene.render_image()` and `save_image()`: headless images without reaching into the renderer.**
+  `render_image(samples=64, res=None, camera=None, bounces=None, seed=0, backend=None)` returns float32
+  (H, W, 3), top row first, from the WGSL path tracer (any resolution, repeatable per seed) where it can draw
+  the scene, else Taichi's (`backend="taichi"`, at the scene's `res`). `save_image(path, **kw)` writes it.
+- **The window is the WGSL path tracer on wgpu (stage 4 and the default flip of
+  `Docs/plans/taichi_removal.md`).** A windowed `Scene` opens a rendercanvas (glfw) window on the WGSL
+  renderer's device (`fluidform/viewer.py`): `PathSession` renders progressively (a governed preview while the
+  camera moves), `SceneSync` keeps it in step with the scene's objects, materials, lights, HDRI, build volume,
+  slices and pick, and the controls panel and selection HUD rasterise on wgpu (`WgpuOverlay`) and blend over
+  the picture as before (byte-identical outside the panel to Taichi's `set_image`, now tested). The window
+  answers to the same `Camera.update` and panel code through GGUI's surface (`running`, `get_events`,
+  `is_pressed`, `get_cursor_pos`), and adds what GGUI lacked: wheel zoom (wheel over the panel scrolls it) and
+  resizing. Ctrl+click picks through a WGSL trace. `Scene.start()`, `precompile()`, `render()` and `show()`
+  delegate to it, so example scripts are unchanged; the WGSL renderer compiles in about a second instead of
+  Taichi's tens of seconds. `Scene(backend="taichi")` or `FLUIDFORM_BACKEND=taichi` keeps the GGUI window; a
+  scene the WGSL renderer can't draw yet (a field, a `direct_sdf` part) opens it by
+  itself, with a log line (without importing glfw, whose library next to Taichi's own GLFW crashes GGUI). Headless scenes are unchanged (Taichi). The Render tab shows the sample count and
+  bounces in place of the Direct/Ray Traced dial, which the WGSL window doesn't need. `wgpu`, `rendercanvas` and
+  `glfw` are now dependencies. `from_scene` reads the view without `sync_uniforms` (a Taichi field read costs
+  2-15 ms on Metal): Python-side state every check, the Taichi-held parts (lights, slices, skylight, HDRI,
+  reference visibility) after an edit in the tab that owns them, a key press, `set_skylight`/`load_hdri`, or
+  every 2 s while the camera is still. New suite `wgsl_viewer`. Known: Taichi's wheel bundles its own GLFW,
+  so macOS prints "Class GLFW... is implemented in both" at start-up (harmless; it goes with Taichi).
+
+- **The WGSL renderer hides disabled objects and references, and colours the reference objects.**
+  `WgslScene.set_hidden` (`from_scene` passes `enabled` and `show_references`) needs no rebuild or recompile;
+  the Gizmo's axis colours and a RefImage's texture are mirrored as material paints (`AxesPaint`, `ImagePaint`).
+  Fix: the clearcoat's Fresnel term clamps its `pow` base (lavapipe returns NaN for a negative one). New suite
+  `wgsl_refs`.
+- **The WGSL path tracer refines its hits and draws clearcoats.** A ray that steps across a surface closes in
+  on it by secant steps, and a camera ray that runs out of steps within half a pixel of a surface hits it, as
+  Taichi's path tracer does; `Material.coat` / `coat_roughness` are mirrored (direct light and the sampled coat
+  reflection; MAE 0.0054 against Taichi). The `grid_offset_box` and `sdf_cache_composite` WGSL goldens were
+  regenerated (one or two edge pixels; MAE 1e-5).
+- **The WGSL renderer takes an HDRI.** `Environment.hdri` / `hdri_exposure` (read from `hdri_pixels` by
+  `from_scene.wgsl_inputs`) light the sky, escaped rays and the ambient term as `Scene.sample_hdri` does;
+  `PathSession.update(env=...)` swaps it. Within MAE 0.0015 of Taichi's path tracer. New suite `wgsl_hdri`.
+- **The WGSL renderer draws the editor's view: build volume, slices, clip and pick.** `wgsl_scene.Editor`
+  (`WgslScene.set_editor`, `PathSession.set_editor`, `from_scene.editor(scene)`) cuts every object by the
+  active slice planes and, with `oob_mode` 0, the build volume, so hits, shadows and normals all see the cut;
+  draws the volume's frame and floor, the slice planes and slice contours on the camera ray (matching Taichi's
+  `composite_overlays` to MAE 1e-4); and tints the picked object on the display without restarting the
+  accumulation. Compiled in only when used: a path sample without them costs what it did. New suite
+  `wgsl_editor`.
+- **Golden scenes for the baked grid, rendered by WGSL.** Six new goldens (`grid_offset_box`, `grid_shell_cut`,
+  `grid_fillet_plate`, `grid_bool_two_material`, `sdf_cache_composite`, `grid_analytic_layer`) cover grid edits,
+  the cache, materials of grid hits and the analytic layer. `SceneSpec` gains `sdf_cache`, `edit` and `renderer`;
+  these goldens are the WGSL path tracer's (128 spp, seed 0, regenerable alone) because Taichi's grid render
+  differs from its own analytic render (MAE 0.030 on a cached, unedited composite). `test_wgsl_path` ties them to
+  Taichi: the cached composite through WGSL matches the Taichi `composite_three` golden (MAE 0.0051). No existing
+  golden changed.
+- **Fix: the WGSL path tracer could step through a grid solid.** Its `|d|` march now takes a sign change between
+  steps as a hit (a metallic grid box rendered as a disc, rings on spheres). Analytic scenes are unchanged.
+- **The WGSL renderer draws the scene's baked grid.** `WgslScene(trees, grid=scene_grid(scene),
+  grid_store=scene.grid_store)` renders grid-edited and `sdf_cache` scenes: the grid is one more object, with
+  Taichi's two modes (grid only, or with the analytic layer), the nearest object's material for a grid hit and
+  voxel-wide grid normals. A cached, unedited scene path-traces as the analytic one; a shelled one is within
+  MAE 0.008 of Taichi's grid render. `wgsl_run` now asks the adapter for its storage-buffer and buffer-size
+  limits. New suite `wgsl_grid`.
+- **The baked grid on the CPU: `Scene.grid_store`.** A `GridStore` holds the scene's SDF grid as a NumPy array
+  for grid edits, booleans, exports and the WGSL renderer; `sdf_grid` stays the Taichi copy the render kernels
+  read. A bake drops the CPU copy (read back on demand), an edit writes through, and a version count means the
+  wgpu buffer (`GridStore.buffer`) is uploaded only after a change. An edit no longer reads the 64 MiB field
+  back first. `wgsl_scene.SCENE_GRID_FN` is `sample_sdf_grid` in WGSL (agrees with Taichi to 3e-7); the WGSL
+  renderer doesn't draw the grid yet (Docs/plans/baked_grid_wgsl.md).
 - **Fix: a grid edit on a part resting on the plate could lose its underside on the CPU backend.** The grid's
   room past the build volume (#174) had no margin, so a fillet's grown surface sat exactly on the grid's bottom
   face and float rounding decided whether re-distancing saw it; the room now includes the usual 2-voxel margin.

@@ -318,6 +318,7 @@ class RefImage(References):
 
         self.texture = ti.Vector.field(4, dtype=ti.f32, shape=(h_px, w_px))
         self.texture.from_numpy(img)
+        self.texture_image = img        # the same pixels on the CPU (the WGSL renderer's paint)
 
         # BVH bound: RefImage HAS a `center`, so bounds are LOCAL and get
         # re-offset by center + circumscribed-sphere expansion. A sphere-

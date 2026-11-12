@@ -36,7 +36,7 @@ Design notes
 
 Each scene in scenes.SCENES is a SceneSpec: a name, a zero-arg callable that
 returns (list_of_objects, background_color), and optional camera / tolerance
-overrides.
+overrides, and for grid scenes `sdf_cache` and an `edit` applied to the Scene.
 """
 
 from __future__ import annotations
@@ -88,13 +88,58 @@ class SceneSpec:
     # expected failure, a match fails the test so the marker gets removed,
     # and --regen-goldens leaves the golden alone.
     known_regression: Optional[str] = None
+    # The scene's baked grid (Docs/plans/baked_grid_wgsl.md): `sdf_cache`
+    # renders through the grid; `edit` is called with the Scene after it is
+    # built (a grid edit: offset, shell, fillet, a boolean), which turns the
+    # cache on itself.
+    sdf_cache: bool = False
+    edit: Optional[Callable] = None
+    # "wgsl": the golden is the WGSL path tracer's render (render_scene_wgsl),
+    # not Taichi's. For the grid scenes: Taichi's grid render differs from its
+    # own analytic render of the same geometry (a cached, unedited composite
+    # is MAE 0.030 off composite_three; grain, pale metal), while the WGSL one
+    # matches it (Docs/plans/baked_grid_wgsl.md). Deterministic (seeded), so
+    # such a golden can be regenerated alone. Needs wgpu. Every golden is
+    # WGSL's since 0.2.0 (the move off Taichi); "taichi" renders a spec with
+    # Taichi's path tracer (render_scene) for comparisons.
+    renderer: str = "wgsl"
 
 
 # ── Rendering ──────────────────────────────────────────────────────────────────
 
+GOLDEN_WGSL_SAMPLES = 128  # a WGSL golden's samples per pixel (seed 0)
 GOLDEN_RT_SAMPLES = 8  # accumulated path-tracer samples — matches
                        # test_shading_pass.py's SAMPLES, enough to average
                        # out per-sample noise without costing much wall time.
+
+
+def _build_scene(spec: "SceneSpec", res: Tuple[int, int]):
+    from fluidform.scene_renderer import Scene
+    objects, bg = spec.build()
+    scene = Scene(
+        name=f"golden_{spec.name}",
+        res=res,
+        objects=objects,
+        background_color=list(bg),
+        headless=True,
+        sdf_cache=spec.sdf_cache,
+    )
+    if spec.edit is not None:
+        scene.sync_objects_to_gpu()
+        spec.edit(scene)
+    return scene
+
+
+def render_scene_wgsl(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.ndarray:
+    """The scene built and edited on Taichi (the grid edits still run there),
+    path-traced by the WGSL renderer: GOLDEN_WGSL_SAMPLES samples of up to 3
+    bounces, seed 0. Float32 (W, H, 3) in [0, 1], as render_scene."""
+    from fluidform.ir.from_scene import wgsl_inputs
+    scene = _build_scene(spec, res)
+    ws, mats, lights, env = wgsl_inputs(scene)
+    img = ws.path_trace(spec.cam_pos, spec.cam_target, mats, lights, env, res,
+                        samples=GOLDEN_WGSL_SAMPLES, max_bounces=3, seed=0)
+    return np.asarray(img, np.float32)
 
 
 def render_scene(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.ndarray:
@@ -107,18 +152,8 @@ def render_scene(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.nda
     new Scene (accumulating some Taichi field allocations, bounded).
     """
     import taichi as ti
-    from fluidform.scene_renderer import Scene
 
-    objects, bg = spec.build()
-
-    scene = Scene(
-        name=f"golden_{spec.name}",
-        res=res,
-        objects=objects,
-        background_color=list(bg),
-        headless=True,
-    )
-
+    scene = _build_scene(spec, res)
     scene._ensure_grid_clean()
     scene.sync_uniforms()
     u = scene.uniforms[None]

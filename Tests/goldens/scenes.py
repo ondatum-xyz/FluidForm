@@ -13,6 +13,9 @@ Each entry is a SceneSpec with a zero-arg `build` callable that returns
 * Non-bakeable          — MeshObject (STL), FluidSystem (single frame)
 * Composite             — mixed object scene, multiple materials
 * Warps                 — twist & shear (SDF IR step guard, shear bounds)
+* Baked grid            — grid edits (offset, shell, fillet, booleans) and the
+                          sdf_cache, as the WGSL renderer draws them too
+                          (Docs/plans/baked_grid_wgsl.md)
 
 Scene callables must be idempotent and side-effect-free at module import
 time (they're called by the test driver, not here).
@@ -210,29 +213,13 @@ def _csg_smooth_union() -> Tuple[list, Vec3]:
 
 
 def _csg_subtract_intersect() -> Tuple[list, Vec3]:
-    import taichi as ti
     from fluidform.primitives import Sphere, Box, Cylinder
     bx  = Box(center=[0, 0, 0], bounds=[3, 3, 3], **_mat())
-    sph = Sphere(radius=2.0, center=[0, 0, 0], **_mat())
+    sph = Sphere(radius=1.4, center=[0, 0.8, -2.2], **_mat())
     cyl = Cylinder(radius=2.2, height=8.0, center=[0, 0, 0], **_mat())
-    # box - sphere is a single GPU-native CSG op, fine to record on `bx`.
-    # A second chained .intersection(cyl) would raise at sync time (only one
-    # CSG op fits per object on the GPU — see GeometryObject._record_csg_sync_hazard).
-    # Instead, compose the second op at the closure level (like tile()/twist()
-    # do) and reset csg_type so the object dispatches through the direct-.SDF
-    # (type_id=33) path instead of the GPU-native two-slot CSG blend.
-    bx.subtraction(sph)
-    base_sdf = bx.SDF
-    cyl_sdf = cyl.SDF
-    k = 0.1
-
-    @ti.func
-    def new_sdf(p: ti.math.vec3) -> ti.f32:
-        return bx.smooth_intersection(base_sdf(p), cyl_sdf(p), k)
-
-    bx.SDF = new_sdf
-    bx.csg_type = 0
-    bx.csg_other = None
+    # (box - sphere), smooth-intersected with the cylinder: two chained ops, one
+    # IR tree (the sphere leaves a dimple in the cylinder's face toward the camera).
+    bx.subtraction(sph).intersection(cyl, k=0.1)
     return [bx], _BG
 
 
@@ -291,15 +278,9 @@ def _fluid_cube() -> Tuple[list, Vec3]:
     # process runs, so particle positions (and thus the render) differed
     # golden-to-golden even with no code change, exceeding pixel tolerance.
     offsets = (np.random.default_rng(0).random((count, 3)) - 0.5) * 6.0
-    pos_np = fluid.pos.to_numpy()
-    pos_np[:count] = offsets.astype(np.float32)
-    fluid.pos.from_numpy(pos_np)
-    fluid.num_particles[None] = count
-    # FluidSystem.SDF does a metaball lookup through the spatial hash grid,
-    # which spawn_cube() doesn't populate (only step_physics() rebuilds it
-    # afterwards). Without this, the grid is empty and every ray reads the
-    # SDF's background distance -> nothing renders.
-    fluid.grid.build(fluid.pos, fluid.num_particles[None])
+    # set_particles also fills the Taichi copy and its spatial hash grid,
+    # which FluidSystem.SDF's metaball lookup reads.
+    fluid.set_particles(offsets)
     return [fluid], _BG
 
 
@@ -314,6 +295,90 @@ def _composite() -> Tuple[list, Vec3]:
     return [a, b, c], _BG
 
 
+# ── Baked grid ────────────────────────────────────────────────────────────────
+# Grid scenes: a build plus an `edit` on the Scene (SceneSpec.edit). A boolean's
+# other operand is a Scene of its own, built inside the edit.
+
+def _other(*objs):
+    from fluidform.scene_renderer import Scene
+    sc = Scene(name="golden_operand", res=(16, 16), objects=list(objs), headless=True)
+    sc.sync_objects_to_gpu()
+    return sc
+
+
+def _grid_box() -> Tuple[list, Vec3]:
+    from fluidform.primitives import Box
+    return [Box(center=[0, 0, 0], bounds=[3.0, 1.6, 2.2], **_mat(color=(0.85, 0.6, 0.3)))], _BG
+
+
+def _offset_box(sc):
+    sc.offset(1.0)
+
+
+def _grid_sphere() -> Tuple[list, Vec3]:
+    from fluidform.primitives import Sphere
+    return [Sphere(radius=4.0, center=[0, 0, 0], **_mat(color=(0.5, 0.75, 0.85)))], _BG
+
+
+def _shell_cut(sc):
+    """A shell looks solid from outside: cut a corner off to show the wall."""
+    from fluidform.primitives import Box
+    sc.shell(0.6)
+    sc.bool_subtract(_other(Box(center=[3.0, 3.0, -3.0], bounds=[3.0, 3.0, 3.0])))
+
+
+def _grid_plate() -> Tuple[list, Vec3]:
+    from fluidform.primitives import Box, Cylinder
+    plate = Box(center=[0, -1.0, 0], bounds=[5.0, 0.6, 3.5], **_mat(color=(0.7, 0.7, 0.75)))
+    boss = Cylinder(radius=1.5, height=3.0, center=[0, 1.0, 0], **_mat(color=(0.7, 0.7, 0.75)))
+    return [plate, boss], _BG
+
+
+def _fillet_plate(sc):
+    sc.fillet(0.6)
+
+
+def _grid_two_material() -> Tuple[list, Vec3]:
+    from fluidform.primitives import Box, Sphere
+    box = Box(center=[-2.0, 0, 0], bounds=[2.5, 2.5, 2.5], **_mat(color=(0.85, 0.2, 0.15)))
+    ball = Sphere(radius=2.0, center=[3.5, 0, 0], **_mat(color=(0.15, 0.3, 0.85)))
+    return [box, ball], _BG
+
+
+def _bite_box(sc):
+    """The bite's surface lies inside the red box: it must stay red."""
+    from fluidform.primitives import Sphere
+    sc.bool_subtract(_other(Sphere(radius=2.2, center=[-0.5, 1.5, -2.0])))
+
+
+def _icosphere_stl() -> str:
+    """A small mesh written on the fly (no file in the repo to go missing)."""
+    import tempfile
+    import trimesh
+    path = Path(tempfile.gettempdir()) / "fluidform_golden_icosphere.stl"
+    if not path.exists():
+        mesh = trimesh.creation.icosphere(subdivisions=3, radius=2.0)
+        mesh.apply_translation([4.0, 0.0, 0.0])
+        mesh.export(str(path))
+    return str(path)
+
+
+def _grid_with_mesh() -> Tuple[list, Vec3]:
+    """A mesh is not bakeable, so the scene has Taichi's analytic layer: the
+    march takes min(grid, every object), so the objects as built override the
+    grid's shrinking offset and the scene renders unedited
+    (Docs/plans/baked_grid_wgsl.md, risk 2, reproduced)."""
+    from fluidform.mesh_object import MeshObject
+    from fluidform.primitives import Box
+    box = Box(center=[-2.0, 0, 0], bounds=[2.0, 2.0, 2.0], **_mat(color=(0.3, 0.7, 0.35)))
+    mesh = MeshObject(_icosphere_stl(), grid_res=48, **_mat(color=(0.8, 0.4, 0.2)))
+    return [box, mesh], _BG
+
+
+def _offset_with_mesh(sc):
+    sc.offset(-0.6)
+
+
 # ── Registry ──────────────────────────────────────────────────────────────────
 # Order matters only insofar as listing: keep primitives first, then infills,
 # then CSG, modifiers, non-bakeable, composite. That grouping also drives
@@ -322,7 +387,10 @@ def _composite() -> Tuple[list, Vec3]:
 # Mesh and fluid scenes get looser tolerances: voxelisation + particle
 # rendering has slightly more numerical noise than analytic SDFs.
 #
-# mesh_bunny is also order_sensitive=True (root-caused, not just widened):
+# The WGSL goldens (0.2.0) are seeded per render, so nothing below is
+# order-sensitive any more; the history is kept for the Taichi renderer.
+#
+# mesh_bunny was order_sensitive=True under Taichi (root-caused, not just widened):
 # ti.init(random_seed=0) fixes the RNG *seed*, not the runtime *stream
 # position* -- every ti.random() draw in every earlier scene's RT sampling
 # (jitter, Russian roulette, Fresnel) this session advances one shared
@@ -432,8 +500,7 @@ SCENES: List[SceneSpec] = [
     SceneSpec("mesh_bunny", _mesh_bunny,
               cam_pos=(-184.7, 36.9, 59.2),
               cam_target=(30.3, 1.9, 59.2),
-              tol_mae=_TOL_MESH_MAE,  tol_max=_TOL_MESH_MAX,
-              order_sensitive=True),
+              tol_mae=_TOL_MESH_MAE,  tol_max=_TOL_MESH_MAX),
     SceneSpec("fluid_cube", _fluid_cube,
               cam_pos=(0.0, 0.0, -20.0),
               tol_mae=_TOL_FLUID_MAE, tol_max=_TOL_FLUID_MAX),
@@ -446,4 +513,21 @@ SCENES: List[SceneSpec] = [
     # moves (see order_sensitive above).
     SceneSpec("warp_twist_shear", _warp_twist_shear,
               cam_pos=(6.0, 5.0, -23.0)),
+
+    # Baked grid, appended after the warps for the same reason. Their goldens
+    # are WGSL renders (SceneSpec.renderer): Taichi's grid render is off its own
+    # analytic one. Test_wgsl_path anchors sdf_cache_composite to the Taichi
+    # composite_three golden.
+    SceneSpec("grid_offset_box", _grid_box, cam_pos=(9.0, 7.0, -18.0), edit=_offset_box,
+              renderer="wgsl"),
+    SceneSpec("grid_shell_cut", _grid_sphere, cam_pos=(9.0, 8.0, -16.0), edit=_shell_cut,
+              renderer="wgsl"),
+    SceneSpec("grid_fillet_plate", _grid_plate, cam_pos=(9.0, 8.0, -15.0), edit=_fillet_plate,
+              renderer="wgsl"),
+    SceneSpec("grid_bool_two_material", _grid_two_material, cam_pos=(5.0, 7.0, -20.0), edit=_bite_box,
+              renderer="wgsl"),
+    SceneSpec("sdf_cache_composite", _composite, cam_pos=(0.0, 0.0, -25.0), sdf_cache=True,
+              renderer="wgsl"),
+    SceneSpec("grid_analytic_layer", _grid_with_mesh, cam_pos=(3.0, 5.0, -20.0), edit=_offset_with_mesh,
+              renderer="wgsl"),
 ]

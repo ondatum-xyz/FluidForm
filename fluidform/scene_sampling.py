@@ -71,7 +71,7 @@ def grid_values(grid, gmin, gmax, pts):
 
 
 def _grid_values(scene, pts):
-    return grid_values(scene.sdf_grid.to_numpy(), scene.grid_bounds_min[None].to_numpy(),
+    return grid_values(scene.grid_store.array, scene.grid_bounds_min[None].to_numpy(),
                        scene.grid_bounds_max[None].to_numpy(), pts)
 
 
