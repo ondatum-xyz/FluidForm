@@ -60,7 +60,6 @@ def main():
         scene.camera.pos[0], scene.camera.pos[1], scene.camera.pos[2] = 55.0, cut + 105.0, 105.0
         scene.camera.target[0], scene.camera.target[1], scene.camera.target[2] = 0.0, cut - 30.0, 0.0
     look = LOOK[a.theme]
-    scene.rt_enabled = True
     scene.show_bbox = False
     for i in range(3):
         scene.lights[i].intensity = scene.lights[i].intensity * look["light"]
@@ -70,11 +69,7 @@ def main():
     px = render_high_quality(scene, a.samples, a.max_seconds)
     out = HERE / "coral" / f"{a.kind}_{a.theme.lower()}.png"
     out.parent.mkdir(exist_ok=True)
-    from PIL import Image
-    import numpy as np
-    rgb = (np.clip(px, 0, 1) * 255).round().astype(np.uint8).transpose(1, 0, 2)[::-1]
-    Image.fromarray(rgb).save(out)
-    print("WROTE", out)
+    save_png(px, out)
 
 
 if __name__ == "__main__":
