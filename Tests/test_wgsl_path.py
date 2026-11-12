@@ -9,10 +9,12 @@ The WGSL path tracer (`WgslScene.path_trace`, kind "path"): the same estimator a
       per-pixel noise falls as 1/sqrt(samples)
   P3  global illumination: a path of three bounces is brighter than one in a
       scene whose surfaces see each other, with the skylight on and off
-  P4  the committed golden images (Taichi, 8 samples): the signed mean over a
-      golden's pixels is zero to 1e-3 (no bias) and the error is the golden's own
-      noise, for scenes of plain opaque solids. Thin occluders (ribbons) are
-      excluded: Taichi's 12-step shadow march misses them, the WGSL one does not
+  P4  the committed golden images (WGSL, 128 samples, seed 0) against a render with
+      another seed: the signed mean over a golden's pixels is zero to 1e-3 (no
+      bias) and the error is the goldens' own noise; the grid-cached composite
+      against the analytic one's golden
+  P5  a clearcoated diffuse sphere matches Taichi's path tracer (the coat's direct
+      highlight and its sampled reflection), and differs from the uncoated one
 
 Needs the optional `wgpu` package; P4 also needs Taichi (a Scene is built only to read the
 default lights and environment, nothing is rendered by it).
@@ -118,31 +120,66 @@ def test_goldens(wgsl_run):
     except Exception as e:
         print(f"  [SKIP] Taichi not importable ({e})")
         return
-    g = lambda v: tuple(float(x) for x in (v.to_numpy() if hasattr(v, "to_numpy") else v))
+    from fluidform.ir.from_scene import wgsl_inputs
     for spec in SCENES:
         if spec.name not in _GOLDENS:
             continue
         objs, bg = spec.build()
         sc = Scene(name="g", res=(256, 256), objects=objs, background_color=list(bg), headless=True)
-        sc._ensure_grid_clean()
-        sc.sync_uniforms()
-        u = sc.uniforms[None]
-        L = [Light(g(sc.lights[i].pos), g(sc.lights[i].color), float(sc.lights[i].intensity),
-                   int(sc.lights[i].type)) for i in range(sc.num_lights)]
-        env = Environment(g(u.bg_color), g(u.sky_zenith_color), bool(u.use_gradient),
-                          bool(u.skylight_enabled), g(u.skylight_color), float(u.skylight_intensity))
-        mats = [Material(g(o.material.color), float(o.material.metallic), float(o.material.roughness),
-                         float(o.material.emissivity), g(o.material.radiance), float(o.material.alpha),
-                         float(o.material.ior)) for o in objs]
-        ws = wgsl_run.WgslScene([o.to_ir() for o in objs])
+        ws, mats, L, env = wgsl_inputs(sc)
         img = ws.path_trace(spec.cam_pos, spec.cam_target, mats, L, env, (256, 256),
-                            samples=128, max_bounces=3)
+                            samples=128, max_bounces=3, seed=1)
         cand = (np.clip(img, 0, 1).transpose(1, 0, 2) * 255 + 0.5).astype(np.uint8) / 255.0
         diff = cand - load_golden(spec.name)
         signed, mae = float(diff.mean()), float(np.abs(diff).mean())
         check(f"{spec.name}: no bias against the golden", abs(signed) < 1e-3, f"{signed:+.1e}")
         check(f"{spec.name}: error within the golden's tolerance", mae <= spec.tol_mae,
               f"MAE {mae:.4f} (tol {spec.tol_mae})")
+    # A cached, unedited composite drawn through the scene grid against the analytic
+    # golden of the same geometry (1.5x its tolerance: the grid's trilinear rounding).
+    from Tests.goldens.harness import render_scene_wgsl
+    by_name = {s.name: s for s in SCENES}
+    img = render_scene_wgsl(by_name["sdf_cache_composite"])
+    cand = (np.clip(img, 0, 1).transpose(1, 0, 2) * 255 + 0.5).astype(np.uint8) / 255.0
+    diff = cand - load_golden("composite_three")
+    tol = 1.5 * by_name["composite_three"].tol_mae
+    check("sdf_cache_composite (scene grid) matches the analytic composite_three golden",
+          abs(float(diff.mean())) < 1e-3 and float(np.abs(diff).mean()) <= tol,
+          f"signed {diff.mean():+.1e} MAE {np.abs(diff).mean():.4f} (tol {tol})")
+
+
+def test_coat(wgsl_run):
+    print("P5 clearcoat vs Taichi")
+    try:
+        import taichi as ti
+        from fluidform.scene_renderer import Scene
+        from fluidform.primitives import Box, Sphere
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    from fluidform.ir.from_scene import wgsl_inputs
+    V = lambda *a: ti.Vector([float(x) for x in a])
+    cam, tgt, res = (0.0, 2.5, -7.0), (0.0, 0.6, 0.0), (96, 72)
+    objs = [Sphere(center=V(0, 1.0, 0), radius=1.2), Box(center=V(0, -0.5, 0), bounds=V(4.0, 0.3, 3.0))]
+    objs[0].material.color = V(0.5, 0.08, 0.05)
+    objs[0].material.coat, objs[0].material.coat_roughness = 1.0, 0.08
+    sc = Scene(name="c", res=res, objects=objs, background_color=[0.3, 0.35, 0.4], headless=True)
+    sc.sync_objects_to_gpu()
+    sc.sync_uniforms()
+    sc._rt_clear()
+    for k in range(96):
+        sc.render_raytrace_sample(V(*cam), V(*tgt), k, 1, 3)
+    sc._rt_tonemap()
+    a = sc.pixels_accum.to_numpy().astype(np.float32)
+    ws, mats, L, env = wgsl_inputs(sc)
+    check("from_scene reads the coat", mats[0].coat == 1.0 and abs(mats[0].coat_roughness - 0.08) < 1e-6)
+    b = ws.path_trace(cam, tgt, mats, L, env, res, samples=256, max_bounces=3)
+    d = b - a
+    check("matches Taichi's render", np.abs(d).mean() < 0.01 and abs(d.mean()) < 0.003,
+          f"MAE {np.abs(d).mean():.4f}, signed {d.mean():+.4f}")
+    mats[0].coat = 0.0
+    c = ws.path_trace(cam, tgt, mats, L, env, res, samples=64, max_bounces=3)
+    check("and differs from the uncoated sphere", np.abs(c - b).max() > 0.1, f"max {np.abs(c - b).max():.3f}")
 
 
 if __name__ == "__main__":
@@ -157,6 +194,7 @@ if __name__ == "__main__":
     test_streams(wgsl_run)
     test_bounces(wgsl_run)
     test_goldens(wgsl_run)
+    test_coat(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

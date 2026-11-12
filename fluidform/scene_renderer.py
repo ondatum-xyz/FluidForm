@@ -1,4 +1,5 @@
 import logging
+import os
 import contextlib
 
 import taichi as ti
@@ -16,6 +17,7 @@ from .fluid_system import FluidSystem
 from .undo_stack import UndoStack
 from .window_title import strip_fps_from_window_titles
 from . import __version__, grid_ops
+from .grid_store import GridStore
 from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
@@ -992,7 +994,11 @@ def _announce_version():
 
 @ti.data_oriented
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False, verbose=False):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False, verbose=False, backend=None):
+        # backend : the window's renderer, "wgsl" (the WGSL path tracer in a
+        #           wgpu window, fluidform/viewer.py) or "taichi" (GGUI). Default:
+        #           FLUIDFORM_BACKEND, else "wgsl" where wgpu and rendercanvas are
+        #           installed and the scene has nothing only Taichi can draw.
         # verbose : print the compile-cost breakdown (compile_profile()) at the
         #           top of precompile(). Compile time is driven by *kernel*
         #           complexity — distinct primitive types, CSG, grid-backed
@@ -1024,6 +1030,7 @@ class Scene:
         self.show_feature_overlay = False
         self.feature_overlay_alpha = 0.85
         self.feature_report = None
+        self._feature_view = None       # the same mask for the WGSL window (wgsl_scene.FeatureMask)
         self._feature_mask = None       # ti.ndarray u8: 1 thin wall, 2 narrow gap
         self.background_color = background_color
         self.use_gradient = use_gradient
@@ -1059,6 +1066,12 @@ class Scene:
             # GGUI would append the frame rate to the title; the controls
             # panel already shows it (macOS only; elsewhere it stays).
             strip_fps_from_window_titles()
+        self._viewer = None
+        self.backend = self._window_backend(backend)
+        if not self.headless and self.backend == "wgsl":
+            from . import viewer
+            viewer.attach(self, viewer.Window(name, res))
+        elif not self.headless:
             self.window = ti.ui.Window(name, res=res, vsync=False)
             self.canvas = self.window.get_canvas()
             self.gui_scene = self.window.get_scene()
@@ -1639,6 +1652,9 @@ class Scene:
         self.grid_res = (_n, _n, _n)
         self.sdf_grid    = ti.field(dtype=ti.f32, shape=self.grid_res)
         self.sdf_scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
+        # The grid on the CPU (bakes, edits, exports and the WGSL renderer
+        # read it; the Taichi kernels read sdf_grid). See grid_store.py.
+        self.grid_store = GridStore(self.sdf_grid)
         
         # --- Volumetric Field Visualization ---
         self.show_field_volumetric = ti.field(dtype=ti.i32, shape=())
@@ -1738,6 +1754,7 @@ class Scene:
             self._bake_dense_pass()
         finally:
             self._ir_guard_on = True
+            self.grid_store.baked()
 
     def _update_grid_bounds(self, pad=0.0):
         """Tighten grid_bounds to the BVH AABB before each bake, plus `pad`
@@ -2081,11 +2098,11 @@ class Scene:
 
     def _grid_edge_inside_count(self) -> int:
         """Inside (negative) voxels on the grid's six faces."""
-        return grid_ops.edge_inside_count(self.sdf_grid.to_numpy())
+        return grid_ops.edge_inside_count(self.grid_store.array)
 
     def _grid_edit(self, fn):
         """Apply ``fn`` (NumPy array -> array) to the baked grid (grid_ops)."""
-        self.sdf_grid.from_numpy(np.ascontiguousarray(fn(self.sdf_grid.to_numpy()), dtype=np.float32))
+        self.grid_store.set(fn(self.grid_store.array))
 
     def _grid_box(self):
         """The baked grid's world-space box, as float64 arrays."""
@@ -2229,7 +2246,7 @@ class Scene:
         intersect, which clears it."""
         o_lo, o_hi = other.grid_bounds()
         lo, hi = self._grid_box()
-        o_grid = other.sdf_grid.to_numpy()
+        o_grid = other.grid_store.array
         self._grid_edit(lambda g: grid_ops.boolean(g, lo, hi, o_grid, o_lo, o_hi, op))
 
     # --- Spatial filters (Gaussian, Mean, Median) ---
@@ -3095,7 +3112,7 @@ class Scene:
                 "Install them with: pip install trimesh scikit-image"
             ) from exc
 
-        n = int(fluid_system.num_particles[None])
+        n = int(fluid_system.count)
         if n == 0:
             log.warning("[freeze_fluid] No active particles — nothing to freeze.")
             return None
@@ -3105,7 +3122,7 @@ class Scene:
             b_min = np.array(bounds[0], dtype=np.float32)
             b_max = np.array(bounds[1], dtype=np.float32)
         else:
-            pos_np   = fluid_system.pos.to_numpy()[:n]
+            pos_np   = fluid_system.positions[:n]
             inflate  = float(fluid_system.radius) + 0.5
             b_min    = pos_np.min(axis=0) - inflate
             b_max    = pos_np.max(axis=0) + inflate
@@ -3348,6 +3365,8 @@ class Scene:
 
         # hdri_pixels is [x, y] = [col, row]; img is [row, col, 3] — transpose
         self.hdri_pixels.from_numpy(np.ascontiguousarray(np.transpose(img, (1, 0, 2))))
+        self.hdri_image = img            # (H, W, 3), as the WGSL renderer takes it (ir.from_scene)
+        self._view_dirty = True
         self.hdri_enabled[None] = 1
         self._hdri_loaded = True
         log.info(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")
@@ -3490,6 +3509,7 @@ class Scene:
             Hard on/off switch.  Equivalent to setting intensity to 0 but
             preserves the configured colour/intensity for later toggling.
         """
+        self._view_dirty = True          # the WGSL window re-reads its Taichi-held settings
         if color is not None:
             self.skylight_color[None] = ti.Vector([float(color[0]),
                                                     float(color[1]),
@@ -4301,6 +4321,9 @@ class Scene:
         from .controls import loading
         ctx = self._ui_context()
         self._loading_frame = loading.render(self.res, ctx.fonts, self._boot_log, elapsed, ctx.scale)
+        if self._viewer is not None:
+            self._viewer.show_frame(self._loading_frame)
+            return
         self.canvas.canvas.set_image(get_field_info(self._loading_frame))
         self.window.show()
 
@@ -4364,6 +4387,9 @@ class Scene:
         self._loading_frame = loading.render(
             self.res, ctx.fonts, b.log(), b.elapsed(), ctx.scale,
             title=b.title, note=b.cache_note(), remaining=b.remaining())
+        if self._viewer is not None:
+            self._viewer.show_frame(self._loading_frame)
+            return
         self.canvas.canvas.set_image(get_field_info(self._loading_frame))
         self.window.show()
 
@@ -4692,6 +4718,8 @@ class Scene:
         stays on screen as the backdrop to the loading panel while the full
         Visibility/Direct kernels compile behind it.
         """
+        if self._viewer is not None:
+            return self._viewer.precompile()
         active_camera = self.camera
         self.sync_uniforms()
 
@@ -4809,6 +4837,16 @@ class Scene:
 
         so a script can just call `renderer.start()` instead.
         """
+        if self._viewer is not None:
+            while self.window.running:
+                self.camera.update(self.window, self.handle_input)
+                if not self.window.running:
+                    break
+                self.render()
+                self.show()
+                if self._rt_idle():
+                    _time.sleep(1.0 / 60.0)
+            return
         if self.headless or self.window is None:
             raise RuntimeError(
                 "Scene.start() drives a live GGUI window loop — it can't run "
@@ -4841,11 +4879,68 @@ class Scene:
         there is genuinely nothing left to compute until the camera moves
         or a control panel edit changes something.
         """
+        if self._viewer is not None:
+            return self._viewer.idle and not self.camera.is_over_ui
         return (int(self.render_mode[None]) == 1
                 and self._rt_fully_converged
                 and self._rt_stride == 1
                 and not self.camera.is_moving
                 and not self.camera.is_over_ui)
+
+    def render_image(self, samples=64, res=None, camera=None, bounces=None, seed=0, backend=None):
+        """Path-trace the scene to an image: float32 (H, W, 3) in [0, 1], top row first.
+
+        Works on a headless Scene (no window needed). ``camera`` is a ``Camera`` or
+        ``(pos, target)`` (default: the scene's camera); ``res`` (W, H) defaults to the
+        scene's; ``bounces`` to ``rt_max_bounces``. ``backend`` "wgsl" (the default where
+        wgpu is available and the scene has nothing only Taichi can draw: see
+        ``viewer.unsupported``) renders with the WGSL path tracer, repeatable for a
+        ``seed``; "taichi" with Taichi's (at the scene's own ``res`` only).
+        """
+        from . import viewer
+        if camera is None:
+            camera = self.camera
+        pos, target = (camera.pos, camera.target) if hasattr(camera, "pos") else camera
+        pos = tuple(float(x) for x in pos)
+        target = tuple(float(x) for x in target)
+        res = tuple(int(x) for x in (res or self.res))
+        bounces = int(self.rt_max_bounces if bounces is None else bounces)
+        if backend is None:
+            from .ir import wgsl_run
+            backend = "wgsl" if viewer.unsupported(self) is None and wgsl_run.available() else "taichi"
+        if backend == "wgsl":
+            from .ir.from_scene import wgsl_inputs
+            self.sync_objects_to_gpu()
+            ws, mats, lights, env = wgsl_inputs(self)
+            img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
+                                max_bounces=bounces, seed=int(seed))
+        elif backend == "taichi":
+            if res != tuple(self.res):
+                raise ValueError(f"backend='taichi' renders at the scene's res {tuple(self.res)}, not {res}")
+            self.sync_objects_to_gpu()
+            self._build_bvh()
+            self._ensure_grid_clean()
+            self.sync_uniforms()
+            u = self.uniforms[None]
+            cv, ct = ti.Vector(list(pos)), ti.Vector(list(target))
+            self.render_visibility(cv, ct, 1, int(u.has_bv), u.bv_center, u.bv_bounds, 1, 1,
+                                   self.show_references[None])
+            self._rt_clear()
+            for k in range(int(samples)):
+                self.render_raytrace_sample(cv, ct, k, 1, bounces)
+            self._rt_tonemap()
+            img = self.pixels_accum.to_numpy()
+        else:
+            raise ValueError(f"backend must be 'wgsl' or 'taichi', got {backend!r}")
+        return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
+
+    def save_image(self, path, **kw):
+        """``render_image(**kw)`` saved as an 8-bit image (PNG, JPEG, ... by extension).
+        Returns the float image."""
+        from PIL import Image
+        img = self.render_image(**kw)
+        Image.fromarray((np.clip(img, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)).save(path)
+        return img
 
     @ti.func
     def quat_inv(self, q):
@@ -8339,6 +8434,8 @@ class Scene:
         if self._feature_mask is None or tuple(self._feature_mask.shape) != mask.shape:
             self._feature_mask = ti.ndarray(ti.u8, mask.shape)
         self._feature_mask.from_numpy(mask)
+        from .ir.wgsl_scene import FeatureMask
+        self._feature_view = FeatureMask(mask, report.gmin, report.cell)   # the WGSL window's copy
         self.show_feature_overlay = True
 
     def check_min_feature(self, min_feature_size: float, resolution: int = None, **kwargs):
@@ -8404,6 +8501,8 @@ class Scene:
                         self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - alpha) + col * alpha
 
     def render(self, t=0.0, camera=None):
+        if self._viewer is not None:
+            return self._viewer.render(camera)
         active_camera = camera if camera is not None else self.camera
 
         # Rebuild BVH if objects changed since last frame (no-op when clean)
@@ -9017,6 +9116,8 @@ class Scene:
         return ti.min(d_ring, d_strut)
 
     def show(self):
+        if self._viewer is not None:
+            return self._viewer.show()
         # Use the TAA-accumulated buffer when the camera has settled (>1 frame
         # accumulated), otherwise show the current frame directly. When an
         # object is picked, composite the highlight overlay into pixels_overlay
@@ -9086,8 +9187,25 @@ class Scene:
         """Shared drawing state for the controls panel and selection HUD."""
         if self._ui_ctx is None:
             from .controls.context import UIContext
-            self._ui_ctx = UIContext(self.res)
+            self._ui_ctx = UIContext(self.res, None if self._viewer is None else self._viewer.overlay)
         return self._ui_ctx
+
+    def _window_backend(self, backend):
+        """The window's renderer (see ``backend`` in ``__init__``): "wgsl" falls back to
+        "taichi", with a log line, for a scene the WGSL renderer can't draw yet."""
+        from . import viewer
+        if self.headless:
+            return viewer.resolve_backend(backend, True)
+        # what the scene holds first: probing for wgpu is wasted on a scene it can't draw
+        why = viewer.unsupported(self)
+        if why is not None and (backend or os.environ.get("FLUIDFORM_BACKEND", "")).strip().lower() != "wgsl":
+            if (backend or os.environ.get("FLUIDFORM_BACKEND", "")).strip().lower() != "taichi":
+                log.info(f"[FluidForm] Taichi window: the WGSL renderer can't draw {why} yet")
+            return viewer.resolve_backend("taichi", False)
+        b = viewer.resolve_backend(backend, False)
+        if b == "wgsl" and why is not None:
+            raise RuntimeError(f"backend='wgsl': the WGSL renderer can't draw this scene yet ({why})")
+        return b
 
     def _draw_pick_hud(self):
         """Show a small "Selection" card with the picked object's identity
@@ -9161,7 +9279,9 @@ class Scene:
         # clear_pick, or a pick that hit the background). Only trust the buffer
         # when the per-frame pass is actively keeping it current; otherwise
         # refill. This is a one-off cost per pick, not a per-frame one.
-        if not (self._needs_visibility() and self._vis_gbuffer_valid):
+        if self._viewer is not None:
+            obj_id = self._viewer.pick(px, py)
+        elif not (self._needs_visibility() and self._vis_gbuffer_valid):
             self._build_bvh()
             self._ensure_grid_clean()
             self.sync_uniforms()
@@ -9172,7 +9292,8 @@ class Scene:
                 1, 0, self.show_references[None])
             self._vis_gbuffer_valid = True
 
-        obj_id = int(self.vis_id[px, py])
+        if self._viewer is None:
+            obj_id = int(self.vis_id[px, py])
         self.picked_object_id       = obj_id
         self.highlight_obj_id[None] = obj_id
 

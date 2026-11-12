@@ -1,0 +1,340 @@
+"""
+Tests/test_wgsl_viewer.py
+=========================
+The Scene's wgpu window (``fluidform.viewer``) with a stand-in for the OS window: the
+same ``InputState`` the glfw window feeds, and frames drawn off screen.
+
+  V1  SceneSync: an object edit rewrites its tree (same session, no rebuild); a
+      material edit and a light edit reach the session; a new object rebuilds
+  V2  a frame: the presented picture is the session's display, truncated to 8 bits as
+      Taichi's set_image does, wherever the controls panel isn't; the panel shows
+  V3  input: a drag orbits, the wheel zooms, the wheel over the panel scrolls it and
+      leaves the camera alone; Escape stops the loop
+  V4  Ctrl+click picks the object under the cursor (WGSL trace) and the background
+      clears it
+  V5  a window resize: once it settles, the render, the overlay and the scene's res follow
+  V6  the backend: headless scenes stay on Taichi; FLUIDFORM_BACKEND; fluids and point
+      clouds are drawn, a field falls back to Taichi
+  V7  Scene.render_image on a headless scene: WGSL and Taichi agree (top row first,
+      the sky up), a seed repeats, another resolution, save_image
+  V8  a point cloud: loaded points reach the WGSL scene; unchanged, nothing restarts
+
+Needs wgpu (skips without it). Run standalone:
+    python Tests/test_wgsl_viewer.py
+"""
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import taichi as ti
+
+ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR, random_seed=0)
+
+from fluidform.primitives import Box, Sphere
+from fluidform.scene_renderer import Scene
+
+_results = []
+
+
+def check(name, ok, detail=""):
+    _results.append(ok)
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+
+
+V = lambda *a: ti.Vector([float(x) for x in a])
+RES = (160, 120)
+
+
+class FakeWindow:
+    """``viewer.Window``'s surface without an OS window."""
+    format = "rgba8unorm"
+
+    def __init__(self, res):
+        from fluidform.viewer import InputState
+        self.input = InputState(res)
+        self.size = tuple(float(x) for x in res)
+        self.running = True
+        self.presents = 0
+
+    def poll(self):
+        self.input.size = self.size
+
+    def get_events(self, kind=None):
+        self.poll()
+        return self.input.take_events(kind)
+
+    def is_pressed(self, *keys):
+        return self.input.is_pressed(*keys)
+
+    def get_cursor_pos(self):
+        return self.input.cursor()
+
+    def show(self):
+        pass
+
+    def logical_size(self):
+        return self.size
+
+    def physical_size(self):
+        return tuple(int(x) for x in self.size)
+
+    def present(self, draw):
+        self.presents += 1
+
+
+def _scene(objs=None, controls=False, picking=False, res=RES):
+    from fluidform import viewer
+    objs = objs or [Sphere(center=V(-1.0, 0.8, 0), radius=1.0), Box(center=V(1.4, 0.6, 0), bounds=V(0.8, 0.8, 0.8))]
+    sc = Scene(name="v", res=res, objects=objs, headless=True, material_selection=picking)
+    win = FakeWindow(res)
+    vw = viewer.attach(sc, win)
+    sc.headless = False                # windowed from here: the panel and HUD draw
+    sc.camera.cam.position(4.0, 3.0, -8.0)
+    sc.camera.cam.lookat(0.0, 0.5, 0.0)
+    if controls:
+        sc.set_control_window(True)
+    return sc, win, vw
+
+
+def _frame(sc, win, n=1):
+    for _ in range(n):
+        sc.camera.update(win, sc.handle_input)
+        sc.render()
+        sc.show()
+
+
+def test_sync():
+    print("V1 SceneSync")
+    sc, win, vw = _scene()
+    _frame(sc, win)
+    sync = vw.sync
+    session = vw.session
+    calls = []
+    orig = sync.ws.set_tree
+    sync.ws.set_tree = lambda i, t: (calls.append(i), orig(i, t))
+    sc.objects[1].center = V(1.6, 0.6, 0.2)
+    sc.sync_objects_to_gpu()
+    _frame(sc, win)
+    check("an object edit rewrites that tree only, in the same session",
+          calls == [1] and vw.session is session, f"set_tree {calls}")
+    probe = np.array([[1.6, 0.6, 0.2]], np.float32)
+    check("the field moved with it", sync.ws.evaluate(probe)[0][0] < -0.7, f"{sync.ws.evaluate(probe)[0][0]:.3f}")
+    ups = []
+    orig_up = session.update
+    session.update = lambda *a, **k: (ups.append(a), orig_up(*a, **k))
+    sc.objects[0].material.color = V(0.1, 0.9, 0.2)
+    sc.sync_materials() if hasattr(sc, "sync_materials") else sc.sync_objects_to_gpu()
+    _frame(sc, win)
+    check("a material edit reaches the session", len(ups) == 1 and abs(ups[0][0][0].color[1] - 0.9) < 1e-6)
+    sc.lights[0].intensity = 7.0
+    _frame(sc, win)
+    check("a script's light edit waits for the poll", len(ups) == 1)
+    vw._full_t -= vw.FULL_POLL_S      # as if the poll's interval had passed with the camera still
+    _frame(sc, win)
+    check("then reaches the session", len(ups) == 2 and abs(ups[1][1][0].intensity - 7.0) < 1e-6)
+    sc.set_skylight(intensity=0.9)
+    _frame(sc, win)
+    check("set_skylight reaches it at once", len(ups) == 3 and abs(ups[2][2].skylight_intensity - 0.9) < 1e-6)
+    sc.add_object(Sphere(center=V(0, 2.5, 0), radius=0.4)) if hasattr(sc, "add_object") else (
+        sc.objects.append(Sphere(center=V(0, 2.5, 0), radius=0.4)), sc.sync_objects_to_gpu())
+    sc._scene_dirty = True
+    _frame(sc, win)
+    check("a new object rebuilds the scene", vw.session is not session and len(vw.sync.ws.layout.trees) == 3)
+
+
+def test_frame():
+    print("V2 a frame")
+    sc, win, vw = _scene(controls=True, res=(640, 400))
+    _frame(sc, win, 6)
+    snap = vw.snapshot()
+    img = vw.session.image()                                   # (W, H, 3), j up
+    want = np.floor(np.clip(img, 0, 1) * 255.0).astype(np.uint8).transpose(1, 0, 2)[::-1]
+    ov = sc._ui_ctx.overlay
+    x0, y0, x1, y1 = ov.bbox
+    mask = np.ones(snap.shape[:2], bool)
+    mask[y0:y1, x0:x1] = False
+    d = np.abs(snap.astype(int) - want.astype(int))
+    check("outside the panel: the display, truncated to 8 bits", d[mask].max() == 0, f"max {d[mask].max()}")
+    lay = ov.read_region(x0, y0, x1, y1)
+    covered = (lay >> 24) > 0
+    inside = d[y0:y1, x0:x1].max(axis=-1)
+    check("the panel shows over it", covered.mean() > 0.2 and (inside[covered] > 0).mean() > 0.5,
+          f"{covered.mean():.2f} covered")
+    check("a present per frame", win.presents >= 6, f"{win.presents}")
+
+
+def test_input():
+    print("V3 input")
+    sc, win, vw = _scene(controls=True, res=(640, 400))
+    _frame(sc, win, 2)
+    inp = win.input
+    pos0 = np.array(sc.camera.pos)
+    inp.feed({"event_type": "pointer_move", "x": 520.0, "y": 60.0})
+    _frame(sc, win)
+    inp.feed({"event_type": "pointer_down", "x": 520.0, "y": 60.0, "button": 1})
+    for k in range(4):
+        inp.feed({"event_type": "pointer_move", "x": 520.0 + 6 * (k + 1), "y": 60.0})
+        _frame(sc, win)
+    inp.feed({"event_type": "pointer_up", "x": 544.0, "y": 60.0, "button": 1})
+    pos1 = np.array(sc.camera.pos)
+    d0 = np.linalg.norm(pos0 - np.array(sc.camera.target))
+    d1 = np.linalg.norm(pos1 - np.array(sc.camera.target))
+    check("a drag orbits", np.linalg.norm(pos1 - pos0) > 0.1 and abs(d1 - d0) < 1e-3, f"moved {np.linalg.norm(pos1 - pos0):.3f}")
+    _frame(sc, win)
+    inp.feed({"event_type": "wheel", "x": 540.0, "y": 60.0, "dy": 200.0, "dx": 0.0})
+    _frame(sc, win)
+    d2 = np.linalg.norm(np.array(sc.camera.pos) - np.array(sc.camera.target))
+    check("the wheel zooms out", d2 > d1 * 1.1, f"{d1:.2f} -> {d2:.2f}")
+    p = sc._controls_window.panel
+    px, py = p.rect[0] + 10, p.rect[1] + 40
+    pos2 = np.array(sc.camera.pos)
+    inp.feed({"event_type": "pointer_move", "x": px, "y": py})
+    _frame(sc, win)
+    inp.feed({"event_type": "wheel", "x": px, "y": py, "dy": 120.0, "dx": 0.0})
+    _frame(sc, win)
+    check("the wheel over the panel leaves the camera", np.allclose(np.array(sc.camera.pos), pos2))
+    inp.feed({"event_type": "pointer_move", "x": 540.0, "y": 60.0})
+    inp.feed({"event_type": "key_down", "key": "Escape", "modifiers": ()})
+    sc.camera.update(win, sc.handle_input)
+    check("Escape stops the loop", win.running is False)
+
+
+def test_pick():
+    print("V4 picking")
+    sc, win, vw = _scene(picking=True)
+    _frame(sc, win, 2)
+    _, ids, _ = vw.sync.ws.trace(sc.camera.pos, sc.camera.target, res=RES, t_max=1000.0)
+    ys, xs = np.nonzero(ids.T == 1)
+    j, i = int(np.median(ys)), int(np.median(xs))          # a pixel of the box (j up)
+    inp = win.input
+    x, y = i + 0.5, RES[1] - j - 0.5
+    inp.feed({"event_type": "pointer_move", "x": x, "y": y})
+    inp.feed({"event_type": "key_down", "key": "Control", "modifiers": ("Control",)})
+    inp.feed({"event_type": "pointer_down", "x": x, "y": y, "button": 1, "modifiers": ("Control",)})
+    _frame(sc, win)
+    inp.feed({"event_type": "pointer_up", "x": x, "y": y, "button": 1, "modifiers": ("Control",)})
+    check("Ctrl+click picks the box", sc.picked_object_id == 1 and sc.picked_object is sc.objects[1],
+          f"{sc.picked_object_id}")
+    _frame(sc, win, 2)
+    check("the editor state carries the pick", vw.session is not None and vw.sync._pushed["editor"].highlight == 1)
+    inp.feed({"event_type": "pointer_move", "x": 2.0, "y": 2.0, "modifiers": ("Control",)})
+    inp.feed({"event_type": "pointer_down", "x": 2.0, "y": 2.0, "button": 1, "modifiers": ("Control",)})
+    _frame(sc, win)
+    check("the background clears it", sc.picked_object_id == -1 and sc.picked_object is None)
+
+
+def test_resize():
+    print("V5 resize")
+    sc, win, vw = _scene(controls=True)
+    _frame(sc, win, 2)
+    win.size = (200.0, 150.0)
+    _frame(sc, win)
+    check("not before it settles", tuple(sc.res) == RES)
+    vw._size_want = (vw._size_want[0], vw._size_want[1] - 1.0)   # as if 1 s had passed
+    _frame(sc, win, 2)
+    ov = sc._ui_ctx.overlay
+    check("then the render, the overlay and res follow", tuple(sc.res) == (200, 150) and vw.session.res == (200, 150)
+          and ov.res == (200, 150), f"{sc.res} {vw.session.res} {ov.res}")
+    snap = vw.snapshot()
+    check("and a frame draws at the new size", snap.shape == (150, 200, 3) and ov.bbox is not None)
+
+
+def test_backend():
+    print("V6 the backend")
+    from fluidform import viewer
+    from fluidform.fluid_system import FluidSystem
+    check("headless: taichi", viewer.resolve_backend(None, True) == "taichi")
+    old = os.environ.get("FLUIDFORM_BACKEND")
+    try:
+        os.environ["FLUIDFORM_BACKEND"] = "taichi"
+        check("FLUIDFORM_BACKEND=taichi", viewer.resolve_backend(None, False) == "taichi")
+        os.environ.pop("FLUIDFORM_BACKEND")
+        check("default: wgsl (wgpu, rendercanvas and glfw are here)", viewer.resolve_backend(None, False) == "wgsl")
+        try:
+            viewer.resolve_backend("metal", False)
+            check("an unknown backend raises", False)
+        except ValueError:
+            check("an unknown backend raises", True)
+    finally:
+        if old is not None:
+            os.environ["FLUIDFORM_BACKEND"] = old
+
+    class _S:
+        has_field = False
+        objects = [Sphere(center=V(0, 0, 0), radius=1.0)]
+    check("a plain scene is supported", viewer.unsupported(_S) is None)
+    _S.objects = _S.objects + [FluidSystem()]
+    check("a fluid is too", viewer.unsupported(_S) is None)
+    from fluidform.point_cloud import PointCloud
+    _S.objects = _S.objects + [PointCloud(max_points=8)]
+    check("and a point cloud", viewer.unsupported(_S) is None)
+    _S.has_field = True
+    check("a field is not", viewer.unsupported(_S) == "a field")
+
+
+def test_cloud():
+    print("V8 a point cloud in the window")
+    from fluidform.point_cloud import PointCloud
+    cloud = PointCloud(max_points=64, radius=0.3)
+    sc, win, vw = _scene([Box(center=V(0, -0.5, 0), bounds=V(3, 0.5, 3)), cloud])
+    _frame(sc, win, 2)
+    p = np.array([[1.0, 1.5, -0.5]], np.float32)
+    far = vw.sync.ws.evaluate(p)[0][0]
+    cloud.load_from_numpy(np.array([[1.0, 1.5, -0.5], [-1.0, 1.0, 0.5]], np.float32))
+    _frame(sc, win)
+    near = vw.sync.ws.evaluate(p)[0][0]
+    check("loaded points reach the scene", far > 0.5 and near < 0.0, f"{far:.2f} -> {near:.2f}")
+    _frame(sc, win, 2)
+    spp = vw.session.samples_per_pixel
+    _frame(sc, win, 3)
+    check("unchanged: the accumulation goes on", vw.session.samples_per_pixel > spp)
+
+
+def test_render_image():
+    print("V7 render_image")
+    import tempfile
+    objs = [Sphere(center=V(-1.0, 0.8, 0), radius=1.0), Box(center=V(1.4, 0.6, 0), bounds=V(0.8, 0.8, 0.8)),
+            Box(center=V(0, -0.6, 0), bounds=V(4, 0.2, 4))]
+    sc = Scene(name="r", res=(96, 64), objects=objs, headless=True)
+    cam = ((4.0, 3.0, -8.0), (0.0, 0.5, 0.0))
+    a = sc.render_image(samples=64, camera=cam, backend="wgsl")
+    b = sc.render_image(samples=64, camera=cam, backend="taichi")
+    d = np.abs(a - b)
+    check("(H, W, 3), WGSL as Taichi", a.shape == (64, 96, 3) and b.shape == a.shape and d.mean() < 0.03,
+          f"MAE {d.mean():.4f}")
+    flipped = np.abs(a[::-1] - b).mean()
+    check("the same way up", d.mean() < 0.5 * flipped, f"{d.mean():.4f} vs flipped {flipped:.4f}")
+    check("a seed repeats", np.array_equal(a, sc.render_image(samples=64, camera=cam, backend="wgsl")))
+    c = sc.render_image(samples=16, camera=cam, res=(48, 32))
+    check("another resolution", c.shape == (32, 48, 3))
+    path = Path(tempfile.mkdtemp()) / "r.png"
+    sc.save_image(path, samples=8, camera=cam)
+    from PIL import Image
+    check("save_image", Image.open(path).size == (96, 64))
+
+
+if __name__ == "__main__":
+    try:
+        from fluidform import viewer
+        from fluidform.ir import wgsl_run
+        if not wgsl_run.available():
+            raise RuntimeError("no wgpu adapter")
+        import rendercanvas  # noqa: F401
+    except Exception as e:
+        print(f"  [SKIP] wgpu unavailable ({e})")
+        sys.exit(0)
+    test_sync()
+    test_frame()
+    test_input()
+    test_pick()
+    test_resize()
+    test_backend()
+    test_render_image()
+    test_cloud()
+    failed = _results.count(False)
+    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
+    sys.exit(1 if failed else 0)

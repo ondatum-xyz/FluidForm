@@ -71,12 +71,8 @@ def fluid(count, radius=0.25, lo=1.0, hi=14.0, capacity=400, origin=None):
 
 
 def load(f, pts):
-    """Set the particles and rebuild the library's cell lists (what `update` does)."""
-    arr = np.zeros((f.max_particles, 3), np.float32)
-    arr[:len(pts)] = pts
-    f.pos.from_numpy(arr)
-    f.num_particles[None] = len(pts)
-    f.grid.build(f.pos, len(pts))
+    """Set the particles (the Taichi copy and its cell lists follow, as after `update`)."""
+    f.set_particles(pts)
 
 
 def sample(count=4000, lo=-2.0, hi=18.0):
