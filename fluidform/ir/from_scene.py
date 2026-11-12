@@ -89,7 +89,30 @@ def editor(scene, fields=None):
         view = FieldView(scene_field.volume(scene), lo, hi, float(scene.field_obj.grid_size[0]) * 0.5, density)
     return Editor(vol, bool(scene.show_bbox), bool(scene.show_floor), scene.oob_mode == 0 and vol is not None,
                   f["slices"], _vec(scene.active_theme_slice_in), _vec(scene.active_theme_slice_out),
-                  float(scene.slice_sdf_density), int(scene.picked_object_id), view)
+                  float(scene.slice_sdf_density), int(scene.picked_object_id), field=view,
+                  printability=printability(scene))
+
+
+def printability(scene):
+    """The Build tab's overhang and minimum-feature tints (``wgsl_scene.Printability``), or
+    None when neither is on: what ``Scene.render`` passes ``apply_overhang_overlay`` and
+    ``apply_feature_overlay``."""
+    import math
+    from .wgsl_scene import Printability
+    bv = scene.build_volume
+    overhang = bool(scene.show_overhang) and bv is not None
+    features = getattr(scene, "_feature_view", None) if scene._feature_overlay_ready() else None
+    if not overhang and features is None:
+        return None
+    pr = Printability(features=features, feature_alpha=float(scene.feature_overlay_alpha),
+                      skip=tuple(0 if getattr(o, "printed", True) else 1 for o in scene.objects))
+    if overhang:
+        pr.overhang = True
+        pr.build_dir = _vec(bv.build_direction)
+        pr.sin_threshold = math.sin(float(bv.self_supporting_angle))
+        pr.plate_h, pr.plate_tol = float(bv.plate_height()), float(scene._plate_tolerance())
+        pr.overhang_alpha = float(scene.overhang_overlay_alpha)
+    return pr
 
 
 # The scene state held in Taichi fields, by part (each read costs a few ms on Metal)
