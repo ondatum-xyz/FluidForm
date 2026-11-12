@@ -27,6 +27,10 @@ material conditions without a version bump).
   minus sphere intersected with a cylinder, as chained CSG on one object (its old Taichi closure had dropped
   the subtraction). Seeded per scene, no golden depends on the order scenes run in, so `mesh_bunny` is no
   longer order-sensitive. `test_wgsl_path` P4 checks the goldens against a render with another seed.
+- **The Build tab's overlays in the WGSL window.** The overhang tint (`show_overhang`) and the
+  minimum-feature tint (`check_min_feature`) are drawn on the camera ray's hit and blended over the
+  displayed colour, as Taichi's `apply_overhang_overlay` / `apply_feature_overlay` do; the tab no longer
+  switches render tiers for them. `Tests/test_wgsl_printability.py`.
 - **Fluids simulate on NumPy and render in the WGSL window.** `FluidSystem`'s state is NumPy arrays
   (`positions`, `velocities`, `particle_colors`, `count`); `update` steps gravity, the floor, the box and the
   obstacle there, with the obstacle's distance from its IR (`GeometryObject.evaluate`, on the GPU past 20k

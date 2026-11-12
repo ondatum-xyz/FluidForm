@@ -1030,6 +1030,7 @@ class Scene:
         self.show_feature_overlay = False
         self.feature_overlay_alpha = 0.85
         self.feature_report = None
+        self._feature_view = None       # the same mask for the WGSL window (wgsl_scene.FeatureMask)
         self._feature_mask = None       # ti.ndarray u8: 1 thin wall, 2 narrow gap
         self.background_color = background_color
         self.use_gradient = use_gradient
@@ -8433,6 +8434,8 @@ class Scene:
         if self._feature_mask is None or tuple(self._feature_mask.shape) != mask.shape:
             self._feature_mask = ti.ndarray(ti.u8, mask.shape)
         self._feature_mask.from_numpy(mask)
+        from .ir.wgsl_scene import FeatureMask
+        self._feature_view = FeatureMask(mask, report.gmin, report.cell)   # the WGSL window's copy
         self.show_feature_overlay = True
 
     def check_min_feature(self, min_feature_size: float, resolution: int = None, **kwargs):
