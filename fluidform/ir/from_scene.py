@@ -58,6 +58,9 @@ def _paint(obj):
     if type(obj).get_material is RefImage.get_material:
         return ImagePaint(_vec(obj.center), _vec(obj.basis_r), _vec(obj.basis_u), float(obj.width),
                           float(obj.height), float(obj.opacity), _texture(obj))
+    from . import bake
+    if bake.custom_material(obj):
+        return bake.paint(obj)
     return None
 
 
