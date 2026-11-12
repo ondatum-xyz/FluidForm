@@ -17,6 +17,11 @@ Taichi-only (``direct_sdf``) parts baked into grids for the WGSL renderer
       include a 2 m pipe row seen from 1.5 m; t_max was a fixed 1000)
   B7  a ``get_material`` override (the micromixer's CFD colouring) baked as a paint: its colours at the grid, the cache, and the
       render agreeing with Taichi's, which calls the override per hit
+  B8  glass that overlaps an opaque part keeps its tint: baking two parts that
+      touch (a fluid in a channel) shrinks the thin one and grows the other, so
+      a ray in the glass meets the wall before the glass's own surface. A blue
+      rod 0.02 wider than its bore shows at least as much blue as one that
+      fits, in the path tracer and the window's glass shading
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_bake.py
@@ -280,6 +285,39 @@ def test_paint():
           f"{100 * agree:.1f}% of {part.sum()} px, mean diff {float(np.abs(a - b)[part].mean()):.4f}")
 
 
+def test_overlap():
+    print("B8 glass overlapping an opaque part")
+    try:
+        from fluidform.ir import wgsl_run
+        if not wgsl_run.available():
+            raise RuntimeError
+    except Exception:
+        print("  [SKIP] wgpu unavailable")
+        return
+    from fluidform.ir.from_scene import wgsl_inputs
+    from fluidform.primitives import Box
+    from fluidform.scene_renderer import Camera, Scene
+    blue = {}
+    for r in (0.6, 0.62):
+        o = ti.Vector([0.0, 0.0, 0.0])
+        steel = Box(center=o, bounds=ti.Vector([1.5, 1.0, 1.5])).subtraction(Cylinder(0.6, 3.0, center=o), k=0)
+        steel.material = Material(color=ti.Vector([0.6, 0.63, 0.68]), alpha=1.0, metallic=1.0, roughness=0.38)
+        rod = Cylinder(r, 2.0, center=o)
+        rod.material = Material(color=ti.Vector([0.04, 0.5, 1.0]), alpha=0.45, roughness=0.0, ior=1.33)
+        eye, at = (0.0, 3.5, 2.2), (0.0, 0.6, 0.0)
+        sc = Scene(name="rod", res=(160, 100), camera=Camera(eye, at), objects=[rod, steel], headless=True)
+        sc.show_bbox = sc.show_floor = False
+        path = sc.render_image(samples=32, seed=0, backend="wgsl")
+        ws, mats, lights, env = wgsl_inputs(sc)
+        shade = ws.render(np.array(eye), np.array(at), mats, lights, env, (160, 100),
+                          glass=True, shadows=True, max_bounces=4)
+        blue[r] = [int((im[..., 2] - im[..., 0] > 0.2).sum()) for im in (path, shade)]
+    for k, kind in enumerate(("path tracer", "glass shading")):
+        fit, over = blue[0.6][k], blue[0.62][k]
+        check(f"{kind}: the overlapping rod is as blue as the fitted one", fit > 200 and over >= 0.9 * fit,
+              f"{over} vs {fit} blue px")
+
+
 if __name__ == "__main__":
     test_field()
     test_tighten()
@@ -288,6 +326,7 @@ if __name__ == "__main__":
     test_render()
     test_reach()
     test_paint()
+    test_overlap()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
