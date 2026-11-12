@@ -575,6 +575,7 @@ class PathSession:
         self.samples_taken = 0
         self.last_ms = 0.0
         self._pipes = {}
+        self._load_print()
 
     def _alloc(self, res) -> None:
         """The per-resolution state: buffers, the schedule, the tile grid."""
@@ -589,6 +590,7 @@ class PathSession:
         mk = lambda size: self.device.create_buffer(size=size, usage=B.STORAGE | B.COPY_SRC | B.COPY_DST)
         self.b_acc, self.b_m2, self.display = mk(16 * n), mk(16 * n), mk(16 * n)
         self.b_prev = mk(16 * n)            # the last moving frame, faded out after the camera stops
+        self.b_ovl = mk(16 * n)             # the printability tint of each pixel's camera ray
         self._use_prev = False
         # one i32 buffer: the convergence flags (one per tile), then the primary-ray tile lists
         self.b_conv = mk(4 * nt * (2 + self._ws.TILE_CAP))
@@ -634,6 +636,7 @@ class PathSession:
         change restarts."""
         old = self.scene.editor
         self.scene.set_editor(editor)
+        self._load_print()
         if self._cam is not None:
             self.set_camera(*self._cam)
         if old is not None and editor is not None and dataclasses.replace(old, highlight=editor.highlight) == editor:
@@ -641,6 +644,17 @@ class PathSession:
                 self._show(self._shown_stride)
         else:
             self._dirty = True
+
+    def _load_print(self) -> None:
+        """The FEAT buffer (skip flags, feature mask) for the editor's printability tints."""
+        ed = self.scene.editor
+        self._printing = self._ws.print_flags(ed)
+        if self._printing:
+            pr = ed.printability
+            key = (pr.skip, id(pr.features))
+            if getattr(self, "_feat_key", None) != key:
+                self._feat = self.scene._storage(self._ws.print_data(ed, len(self.scene.layout.trees)))
+                self._feat_key = key
 
     def mark_scene_dirty(self) -> None:
         """The scene was edited: the next frame restarts (and may animate, see Progressive)."""
@@ -655,15 +669,17 @@ class PathSession:
     # -- kernels -------------------------------------------------------------------------
 
     def _pipe(self, kind):
-        flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint)
-                 if kind == "path" else ())
+        flags = ((*self._ws.editor_flags(self.scene.editor), self._hdri is not None, *self._paint, self._printing)
+                 if kind == "path" else (self._printing,) if kind == "tonemap" else ())
         key = (kind, *flags)
         if key not in self._pipes:
             if kind == "path":
                 src = self._ws.emit_scene(self.scene.layout, "path", cuts=flags[0], overlays=flags[1],
-                                          hdri=flags[2], paint=flags[3], paint_tex=flags[4])
+                                          hdri=flags[2], paint=flags[3], paint_tex=flags[4], printing=flags[5])
             elif kind == "tiles":
                 src = self._ws.emit_scene(self.scene.layout, "tiles")
+            elif kind == "tonemap":
+                src = self._ws.emit_progressive(kind, printing=flags[0])
             else:
                 src = self._ws.emit_progressive(kind)
             module = self.device.create_shader_module(code=src)
@@ -717,7 +733,8 @@ class PathSession:
                                 (4, self.b_cfg), (6, self.b_acc), (7, self._mat),
                                 (8, self.b_m2), (9, self.b_conv)] + sc._grid_entries()
                        + ([(11, self._hdri)] if self._hdri is not None else [])
-                       + ([(12, self._tex)] if self._tex is not None else []),
+                       + ([(12, self._tex)] if self._tex is not None else [])
+                       + ([(13, self.b_ovl), (14, self._feat)] if self._printing else []),
                        self.res[0] * self.res[1])
         self.samples_taken += 1
 
@@ -735,7 +752,7 @@ class PathSession:
         self._shown_stride = stride
         self._write_cfg(0, stride, False)
         self._dispatch("tonemap", [(4, self.b_cfg), (5, self.b_acc), (6, self.display), (7, self.b_prev),
-                                   (8, self.b_m2)],
+                                   (8, self.b_m2)] + ([(10, self.b_ovl)] if self._printing else []),
                        self.res[0] * self.res[1])
 
     def _scan(self) -> int:
