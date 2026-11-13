@@ -182,6 +182,82 @@ def test_coat(wgsl_run):
     check("and differs from the uncoated sphere", np.abs(c - b).max() > 0.1, f"max {np.abs(c - b).max():.3f}")
 
 
+def test_range(wgsl_run):
+    print("P6 tone map: finite and in [0, 1]")
+    from fluidform.primitives import Box, Sphere
+    # a very bright emitter, a mirror, a rough metal and a glass ball under a sun and a point light
+    objs = [Sphere(radius=0.8, center=[-1.6, 0.0, 0.0]), Sphere(radius=0.8, center=[0.0, 0.0, 0.0]),
+            Sphere(radius=0.8, center=[1.6, 0.0, 0.0]), Sphere(radius=0.6, center=[0.0, 1.5, -1.0]),
+            Box(center=[0, -1.2, 0], bounds=[5, 0.2, 4])]
+    mats = [Material((1.0, 0.9, 0.8), emissivity=1000.0, radiance=(1.0, 0.9, 0.8)),
+            Material((0.95, 0.95, 0.95), metallic=1.0, roughness=0.0),
+            Material((0.9, 0.5, 0.2), metallic=1.0, roughness=0.6),
+            Material((0.7, 0.9, 1.0), alpha=0.2, ior=1.5),
+            Material((0.6, 0.6, 0.6))]
+    ws = wgsl_run.WgslScene([o.to_ir() for o in objs])
+    lights = [Light(pos=(0.5, 0.8, -0.5), intensity=3.0, type=1), Light(pos=(0, 3, -2), intensity=40.0, type=0)]
+    env = Environment(bg_color=(0.2, 0.3, 0.4), use_gradient=True, skylight_enabled=True)
+    img = ws.path_trace(np.array([0.0, 1.5, -7.0]), np.zeros(3), mats, lights, env, (96, 64), samples=16,
+                        max_bounces=5)
+    check("every pixel is finite", bool(np.isfinite(img).all()))
+    check("in [0, 1] (ACES clamps the emitter's radiance of 1000)", float(img.min()) >= 0.0 and float(img.max()) <= 1.0,
+          f"[{img.min():.3f}, {img.max():.3f}]")
+    # the emitter's disc: ACES maps a radiance far above 1 to 1, not past it
+    check("the emitter saturates the display", float(img.max()) >= 0.99, f"brightest pixel {img.max():.3f}")
+
+
+def test_build_plate(wgsl_run):
+    print("P7 the build plate in Scene.render_image")
+    try:
+        import taichi as ti
+        from fluidform.scene_renderer import BuildVolume, Scene
+        from fluidform.primitives import Sphere
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    cam = ((0.0, 4.0, 8.0), (0.0, 0.0, 0.0))
+
+    def render(floor, bbox, volume=True):
+        bv = BuildVolume(center=ti.Vector([0, 0, 0]), size=ti.Vector([6.0, 6.0, 6.0])) if volume else None
+        sc = Scene(objects=[Sphere(center=ti.Vector([0, 0.5, 0]), radius=1.0)], res=(96, 64), headless=True,
+                   build_volume=bv, sdf_cache=False)
+        sc.show_floor, sc.show_bbox = floor, bbox
+        return sc.render_image(samples=8, camera=cam, backend="wgsl")
+
+    none, floor, both = render(False, False), render(True, False), render(True, True)
+    novol = render(True, True, volume=False)
+    check("with show_floor and show_bbox off the image is the scene's alone", np.array_equal(none, novol),
+          f"max diff {np.abs(none - novol).max():.1e}")
+    diff = np.abs(floor - none).sum(-1)
+    rows = np.nonzero(diff.max(axis=1) > 1e-3)[0]
+    check("show_floor draws a plate", len(rows) > 0 and int((diff > 1e-3).sum()) > 200, f"{int((diff > 1e-3).sum())} pixels")
+    check("... below the horizon only (the sky rows are untouched)", len(rows) > 0 and rows.min() > 20, f"first row {rows.min() if len(rows) else None}")
+    check("... darker than the empty floor behind it", float(floor[diff > 1e-3].mean()) < float(none[diff > 1e-3].mean()) - 0.02,
+          f"{floor[diff > 1e-3].mean():.3f} vs {none[diff > 1e-3].mean():.3f}")
+    check("an object in front of the plate hides it (the sphere's centre pixel is unchanged)",
+          np.array_equal(floor[32, 48], none[32, 48]))
+    check("show_bbox adds the frame on top of the plate", int((np.abs(both - floor).sum(-1) > 1e-3).sum()) > 0)
+
+
+def test_themes(wgsl_run):
+    print("P8 every built-in theme renders")
+    try:
+        import taichi as ti
+        from fluidform.assets.themes import themes
+        from fluidform.scene_renderer import Scene
+        from fluidform.primitives import Sphere
+    except Exception as e:
+        print(f"  [SKIP] Taichi not importable ({e})")
+        return
+    for name in themes:
+        sc = Scene(objects=[Sphere(center=ti.Vector([0, 0, 0]), radius=1.0)], res=(48, 32), headless=True,
+                   theme=name, sdf_cache=False)
+        img = sc.render_image(samples=2, backend="wgsl", camera=((0.0, 1.0, -6.0), (0.0, 0.0, 0.0)))
+        check(f"{name}: finite and in [0, 1]", bool(np.isfinite(img).all()) and float(img.min()) >= 0.0 and float(img.max()) <= 1.0,
+              f"[{img.min():.3f}, {img.max():.3f}]")
+        check(f"{name}: the sphere differs from the background", float(np.abs(img[16, 24] - img[0, 0]).max()) > 0.02)
+
+
 if __name__ == "__main__":
     try:
         from fluidform.ir import wgsl_run
@@ -195,6 +271,9 @@ if __name__ == "__main__":
     test_bounces(wgsl_run)
     test_goldens(wgsl_run)
     test_coat(wgsl_run)
+    test_range(wgsl_run)
+    test_build_plate(wgsl_run)
+    test_themes(wgsl_run)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
