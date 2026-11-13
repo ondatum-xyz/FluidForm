@@ -732,8 +732,9 @@ Differences, all known:
   The grid's smoothstep-trilinear samples overestimate distance a little (gradient up to ~1.5), so the
   path tracer's `|d|` march (which must work inside glass) also takes a sign change between steps as a
   hit; without it a step past the surface carried the ray through the solid. The golden scenes
-  `grid_*` and `sdf_cache_composite` are WGSL renders (`SceneSpec.renderer`): Taichi's own grid render
-  is MAE 0.030 off its analytic render of the same scene, the WGSL one 0.005 (`test_wgsl_path`).
+  `grid_*` and `sdf_cache_composite` goldens are WGSL renders (as every golden is since 0.2.0):
+  Taichi's own grid render was MAE 0.030 off its analytic render of the same scene, the WGSL one 0.005
+  (`test_wgsl_path`).
 - **The editor** (`wgsl_scene.Editor`, `WgslScene.set_editor`, `PathSession.set_editor`;
   `from_scene.editor(scene)` reads a `Scene`'s): the build volume, the slice planes, the
   build-volume clip (`oob_mode` 0) and the picked object, in `C[40 ...]`. Every object's field is cut

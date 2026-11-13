@@ -6,10 +6,13 @@ renderer: field-driven lattices as ``FieldThickness`` / ``FieldBlend`` IR nodes
 (``ir.scene_field.with_field``) and the field's volumetric view in the WGSL
 editor overlay.
 
-  F1  the nodes on NumPy, Taichi and WGSL match ``Scene.rendered_sdf`` (Taichi's
-      renderer) for a thickness-driven gyroid and a type-driven Schwarz P; with
-      the influence off they are the plain lattice; the shell and the grid
-      lattice ignore the field, as the renderer does
+  F1  the nodes on NumPy, Taichi and WGSL match a NumPy reference written from
+      the field's raw samples (``_field_np``: padded smoothstep-trilinear; the
+      lattice's distance is linear in its thickness, so thickness ``m * t`` is
+      ``d(t) + (m - 1) * (d(2t) - d(t))`` from two plain lattices) for a
+      thickness-driven gyroid and a type-driven Schwarz P, at strength 1 and
+      0.5; with the influence off they are the plain lattice; the shell and
+      the grid lattice ignore the field, as the renderer does
   F2  the Field tab: strength is a parameter (same structure), influence on/off
       a structure; ``update_field`` bumps ``version``
   F3  a field-driven lattice path-traces through WGSL with the field
@@ -17,6 +20,7 @@ editor overlay.
       the WGSL window
   F5  Show Volumetric draws the field's heat map over the scene
   F6  ``scene_sampling.sample_grid`` (exports) samples the field-driven lattice
+      (the same reference, intersected with the box)
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_field.py
@@ -66,32 +70,64 @@ def _field(scale=6.0):
     return f, pc
 
 
-def _rendered(sc, pts):
-    sc.sync_objects_to_gpu()
-    sc._build_bvh()
-    sc.sync_uniforms()
-
-    @ti.kernel
-    def k(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = sc.rendered_sdf(p[i])
-
-    out = np.empty(len(pts), np.float32)
-    k(pts, out)
+def _field_np(fld, pts):
+    """The field at ``pts``: smoothstep-trilinear between cell centres, zero past
+    the grid. Written separately from ``grids.sample_volume`` (a zero-padded copy
+    indexed per axis), so NumPy's field nodes are checked against it."""
+    a = np.pad(fld.field.to_numpy().astype(np.float64), 1)
+    lo, hi = np.asarray(fld.bounds_min, np.float64), np.asarray(fld.bounds_max, np.float64)
+    g = (pts - lo) / (hi - lo) * np.array(fld.res) - 0.5
+    i0 = np.floor(g)
+    f = g - i0
+    f = f * f * (3.0 - 2.0 * f)
+    i0 = np.clip(i0.astype(np.int64) + 1, 0, np.array(a.shape) - 2)     # +1: the pad
+    out = 0.0
+    for dx in (0, 1):
+        for dy in (0, 1):
+            for dz in (0, 1):
+                w = (f[:, 0] if dx else 1 - f[:, 0]) * (f[:, 1] if dy else 1 - f[:, 1]) * (f[:, 2] if dz else 1 - f[:, 2])
+                out = out + w * a[i0[:, 0] + dx, i0[:, 1] + dy, i0[:, 2] + dz]
     return out
 
 
+def _plain(obj, pts):
+    return numpy_eval.evaluate(obj.to_ir(), pts.astype(np.float64))
+
+
+def _thick_ref(make, fld, pts, strength=1.0):
+    """A thickness-driven lattice by the thickness-linearity identity."""
+    m = np.clip(strength * _field_np(fld, pts), 0.1, 2.0)
+    d1, d2 = _plain(make(1.0), pts), _plain(make(2.0), pts)
+    return d1 + (m - 1.0) * (d2 - d1)
+
+
+def _blend_ref(obj, fld, pts, strength=1.0):
+    """A type-driven lattice: its skeletal and sheet forms, mixed by the field."""
+    node = obj.to_ir()
+    t = np.clip(strength * _field_np(fld, pts), 0.0, 1.0)
+    q = pts.astype(np.float64) - np.asarray(node.center)        # identity rotation
+    a, b = numpy_eval.evaluate(node.skeletal, q), numpy_eval.evaluate(node.sheet, q)
+    return a + (b - a) * t
+
+
 def test_nodes():
-    print("F1 the nodes vs Taichi's renderer")
+    print("F1 the nodes vs a NumPy reference from the field's samples")
     fld, _ = _field()
     pts = RNG.uniform(-15, 15, (4000, 3)).astype(np.float32)
-    cases = [("thickness-driven gyroid", Gyroid(period=6.0, thickness=0.4, center=V(1, 0.5, -0.5)).set_field_driven(), n.FieldThickness),
-             ("type-driven Schwarz P", SchwarzP(period=7.0, thickness=0.3).set_field_type_driven(), n.FieldBlend),
-             ("shell (not driven)", GyroidShell(period=6.0, thickness=0.5).set_field_driven(), n.Transform),
-             ("grid lattice (not driven)", GridLattice(period=5.0, thickness=0.5).set_field_driven(), n.Transform)]
-    for name, obj, kind in cases:
+    gy = lambda thick_scale: Gyroid(period=6.0, thickness=0.4 * thick_scale, center=V(1, 0.5, -0.5)).set_field_driven()
+    sp = SchwarzP(period=7.0, thickness=0.3).set_field_type_driven()
+    shell = GyroidShell(period=6.0, thickness=0.5).set_field_driven()
+    grid = GridLattice(period=5.0, thickness=0.5).set_field_driven()
+    cases = [("thickness-driven gyroid", gy(1.0), n.FieldThickness, 1.0, lambda s: _thick_ref(gy, fld, pts, s)),
+             ("thickness-driven gyroid, strength 0.5", gy(1.0), n.FieldThickness, 0.5, lambda s: _thick_ref(gy, fld, pts, s)),
+             ("type-driven Schwarz P", sp, n.FieldBlend, 1.0, lambda s: _blend_ref(sp, fld, pts, s)),
+             ("type-driven Schwarz P, strength 0.5", sp, n.FieldBlend, 0.5, lambda s: _blend_ref(sp, fld, pts, s)),
+             ("shell (not driven)", shell, n.Transform, 1.0, lambda s: _plain(shell, pts)),
+             ("grid lattice (not driven)", grid, n.Transform, 1.0, lambda s: _plain(grid, pts))]
+    for name, obj, kind, strength, ref in cases:
         sc = Scene(name="f", res=(64, 40), objects=[obj], headless=True, field=fld)
-        want = _rendered(sc, pts)
+        sc.field_influence_strength[None] = strength
+        want = ref(strength)
         tree = scene_field.with_field(obj.to_ir(), sc)
         errs = [np.abs(numpy_eval.evaluate(tree, pts.astype(np.float64)) - want).max(),
                 np.abs(taichi_lower.compile(tree).evaluate(pts) - want).max()]
@@ -100,14 +136,15 @@ def test_nodes():
             errs.append(np.abs(wgsl_run.WgslScene([tree]).evaluate(pts)[0] - want).max())
         check(f"{name}: {kind.__name__}, matches on every backend", type(tree) is kind and max(errs) < 1e-4,
               " ".join(f"{e:.1e}" for e in errs))
+    # the reference has teeth: the field moves the lattice well past the tolerance
+    drift = np.abs(_thick_ref(gy, fld, pts) - _plain(gy(1.0), pts)).max()
+    check("the field moves the distance (the reference is not the plain lattice)", drift > 0.05, f"{drift:.2f}")
     obj = Gyroid(period=6.0, thickness=0.4).set_field_driven()
     sc = Scene(name="f", res=(64, 40), objects=[obj], headless=True, field=fld)
     sc.enable_field_influence[None] = 0
     off = scene_field.with_field(obj.to_ir(), sc)
-    plain = Gyroid(period=6.0, thickness=0.4).to_ir()
-    d = np.abs(numpy_eval.evaluate(off, pts.astype(np.float64)) - numpy_eval.evaluate(plain, pts.astype(np.float64))).max()
-    check("influence off: the plain lattice (and Taichi agrees)", off.field is None and d < 1e-9
-          and np.abs(_rendered(sc, pts) - numpy_eval.evaluate(off, pts.astype(np.float64))).max() < 1e-4, f"{d:.1e}")
+    d = np.abs(numpy_eval.evaluate(off, pts.astype(np.float64)) - _plain(Gyroid(period=6.0, thickness=0.4), pts)).max()
+    check("influence off: the plain lattice", off.field is None and d < 1e-9, f"{d:.1e}")
 
 
 def test_state():
@@ -141,7 +178,7 @@ def test_render():
     print("F3 a field-driven lattice through the WGSL path tracer")
     # (Taichi's own path tracer is no reference here: it draws a lattice inside CSG
     # through its IR entries, which never had the field; F1 checks the field against
-    # its rendered_sdf, which has it)
+    # a NumPy reference)
     if not _wgpu():
         print("  [SKIP] wgpu unavailable")
         return
@@ -212,8 +249,10 @@ def test_sampling():
     g = scene_sampling.sample_grid(sc, (-6.0, -6.0, -6.0), 0.5, (25, 25, 25), backend="numpy")
     ax = np.arange(25) * 0.5 - 6.0
     pts = np.stack(np.meshgrid(ax, ax, ax, indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
-    want = _rendered(sc, pts).reshape(25, 25, 25)
-    check("matches Taichi's renderer", g is not None and np.abs(g - want).max() < 1e-4,
+    box = numpy_eval.evaluate(Box(center=V(0, 0, 0), bounds=V(9, 9, 9)).to_ir(), pts.astype(np.float64))
+    gy = lambda k: Gyroid(period=5.0, thickness=0.35 * k).set_field_driven()
+    want = np.maximum(box, _thick_ref(gy, fld, pts)).reshape(25, 25, 25)     # the box intersected with the lattice
+    check("matches the NumPy reference (box intersect field-driven gyroid)", g is not None and np.abs(g - want).max() < 1e-4,
           "" if g is None else f"{np.abs(g - want).max():.1e}")
 
 

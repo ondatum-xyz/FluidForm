@@ -3,32 +3,18 @@ Tests/goldens/harness.py
 ========================
 Shared rendering + comparison harness for the golden-image regression suite.
 
-The suite is the safety net for the RISC IR refactor: every phase must leave
-these goldens passing (within tolerance) before it commits.
+The suite is the safety net for refactors: every change to the geometry or the
+renderer must leave these goldens passing (within tolerance) before it commits.
 
 Design notes
 ------------
-* Render path: visibility → render_raytrace_sample (RT path tracer),
-  accumulated over a few samples and tonemapped via _rt_tonemap(). The old
-  raster render_shading_q1 kernel this used to call was removed along with
-  the rest of the render_shading_q0/q1 pipeline (see test_shading_pass.py's
-  `_render()`, which this mirrors).
+* Render path: the scene is built (and its grid edits applied) on a headless
+  Scene, then path-traced by the WGSL renderer: GOLDEN_WGSL_SAMPLES samples of
+  up to 3 bounces, seed 0, tone mapped. The goldens were Taichi's until 0.2.0.
 * Resolution: 256x256 — small enough to keep PNGs tiny (~2–4 KB each on
   disk), large enough to expose per-primitive shading drift.
-* Determinism: ti.init(arch=ti.gpu, offline_cache=True, random_seed=0) ONCE
-  per pytest session (see test_goldens.py's _taichi_init fixture). The
-  renderer has a large JIT surface so cold first run is slow (~5–10 min);
-  offline cache makes reruns fast. random_seed=0 fixes the RNG *seed*, not
-  its runtime *stream position* — see SceneSpec.order_sensitive below.
-* All scenes render in one Taichi runtime, in SCENES' declared order. Field
-  allocations accumulate across Scene() instances (Taichi cannot free
-  fields), but each scene only adds a bounded number; ~33 scenes fit
-  comfortably — the existing test_shading_pass.py already creates 9 Scenes
-  in one runtime. The shared runtime also means every scene's RT sampling
-  draws from one continuous ti.random() stream — harmless for scenes whose
-  tolerance absorbs it, but SceneSpec.order_sensitive scenes must be
-  compared (and regenerated) as part of the full, unfiltered suite so they
-  always reach the same stream position; see the comment on that field.
+* Determinism: the render is seeded per scene, so it doesn't depend on what
+  rendered before it: one golden can be compared or regenerated alone.
 * No HDRI, no TAA accumulation, single frame, fixed camera + default
   directional light. Tolerance: per-pixel RGB MAE and max-abs-diff.
 * Goldens live as PNG under Tests/goldens/images/<scene>.png, committed.
@@ -74,14 +60,6 @@ class SceneSpec:
     # Reason string → test is marked skipped. Use for scenes that can't run
     # in the current environment (e.g. missing mesh files).
     skip: Optional[str] = None
-    # True for scenes whose RT-sampled pixels are sensitive to Taichi's
-    # ti.random() stream position — which depends on how many random draws
-    # every earlier scene in SCENES made this session, since offline_cache
-    # and ti.init(random_seed=0) fix compile output and the *seed*, not the
-    # runtime stream position. Their golden is only valid when captured (and
-    # compared) as part of the full, unfiltered suite — see the "isolation
-    # trap" note in test_golden()'s --regen-goldens branch below.
-    order_sensitive: bool = False
     # Reason string (cite the issue) → the current render is known to be
     # wrong and the committed golden is the correct image. The scene still
     # renders (keeping later scenes' RNG stream position), a mismatch is an
@@ -94,23 +72,11 @@ class SceneSpec:
     # cache on itself.
     sdf_cache: bool = False
     edit: Optional[Callable] = None
-    # "wgsl": the golden is the WGSL path tracer's render (render_scene_wgsl),
-    # not Taichi's. For the grid scenes: Taichi's grid render differs from its
-    # own analytic render of the same geometry (a cached, unedited composite
-    # is MAE 0.030 off composite_three; grain, pale metal), while the WGSL one
-    # matches it (Docs/plans/baked_grid_wgsl.md). Deterministic (seeded), so
-    # such a golden can be regenerated alone. Needs wgpu. Every golden is
-    # WGSL's since 0.2.0 (the move off Taichi); "taichi" renders a spec with
-    # Taichi's path tracer (render_scene) for comparisons.
-    renderer: str = "wgsl"
 
 
 # ── Rendering ──────────────────────────────────────────────────────────────────
 
-GOLDEN_WGSL_SAMPLES = 128  # a WGSL golden's samples per pixel (seed 0)
-GOLDEN_RT_SAMPLES = 8  # accumulated path-tracer samples — matches
-                       # test_shading_pass.py's SAMPLES, enough to average
-                       # out per-sample noise without costing much wall time.
+GOLDEN_WGSL_SAMPLES = 128  # a golden's samples per pixel (seed 0)
 
 
 def _build_scene(spec: "SceneSpec", res: Tuple[int, int]):
@@ -130,55 +96,16 @@ def _build_scene(spec: "SceneSpec", res: Tuple[int, int]):
     return scene
 
 
-def render_scene_wgsl(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.ndarray:
-    """The scene built and edited on Taichi (the grid edits still run there),
-    path-traced by the WGSL renderer: GOLDEN_WGSL_SAMPLES samples of up to 3
-    bounces, seed 0. Float32 (W, H, 3) in [0, 1], as render_scene."""
+def render_scene(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.ndarray:
+    """The scene built and edited on a headless Scene (the grid edits still run
+    there), path-traced by the WGSL renderer: GOLDEN_WGSL_SAMPLES samples of up
+    to 3 bounces, seed 0. Float32 (W, H, 3) in [0, 1]."""
     from fluidform.ir.from_scene import wgsl_inputs
     scene = _build_scene(spec, res)
     ws, mats, lights, env = wgsl_inputs(scene)
     img = ws.path_trace(spec.cam_pos, spec.cam_target, mats, lights, env, res,
                         samples=GOLDEN_WGSL_SAMPLES, max_bounces=3, seed=0)
     return np.asarray(img, np.float32)
-
-
-def render_scene(spec: "SceneSpec", res: Tuple[int, int] = GOLDEN_RES) -> np.ndarray:
-    """
-    Build the scene, run visibility + the RT path tracer, return the
-    tonemapped pixel buffer as float32 (W, H, 3) in [0, 1].
-
-    Caller must have already called ti.init(arch=ti.cpu). Intended to be
-    invoked many times inside a single Taichi session — each call creates a
-    new Scene (accumulating some Taichi field allocations, bounded).
-    """
-    import taichi as ti
-
-    scene = _build_scene(spec, res)
-    scene._ensure_grid_clean()
-    scene.sync_uniforms()
-    u = scene.uniforms[None]
-
-    cam_v = ti.Vector(list(spec.cam_pos))
-    cam_t = ti.Vector(list(spec.cam_target))
-
-    scene.render_visibility(
-        cam_v,
-        cam_t,
-        1,                # oob_mode
-        int(u.has_bv),
-        u.bv_center,
-        u.bv_bounds,
-        1,                # pixel_stride
-        1,                # quality (high)
-        1,                # show_refs
-    )
-
-    scene._rt_clear()
-    for frame_idx in range(GOLDEN_RT_SAMPLES):
-        scene.render_raytrace_sample(cam_v, cam_t, frame_idx, 1, 3)
-    scene._rt_tonemap()
-
-    return scene.pixels_accum.to_numpy().astype(np.float32)
 
 
 # ── Golden I/O ─────────────────────────────────────────────────────────────────

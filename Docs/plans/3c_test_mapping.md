@@ -50,7 +50,7 @@ example in `Thread`'s docstring, therefore removes that whole slab and keeps onl
 not a tapped hole. `flange.intersection(tap)` gives the tapped hole, and `thread_internal` uses it.
 The docstring (and `wiki/Primitives.md`, which says `external=False` "cuts an internal pocket")
 describe the opposite. No example in the repo uses an internal thread. Library code is unchanged;
-decide whether to correct the docs (intersect) or change the field so that subtracting works.
+the docs are corrected (2026-11-13: the `Thread` docstring and `wiki/Primitives.md` now say to subtract an external thread, or intersect with the internal form); the field is unchanged.
 
 ## Per suite — retire with the kernels
 
@@ -200,7 +200,9 @@ the Taichi render path and what `render_image(backend="wgsl")` gives.
 1. Done: gaps 1, 2, 4, 5, 7 (this branch). Decisions on the certificates and the feature list are in the plan.
 2. Next: the thread goldens (gap 9), the `set_sdf_bounds` bake change (gap 8), then the WGSL compile
    budget (gap 6), which needs design.
-3. Re-point group (read it first), then replace the Taichi references in the WGSL suites
-   (`wgsl_editor` E3, `wgsl_path` P5, `sdf_ir_wgsl_scene` M5/M7/M11-M14, `wgsl_viewer` V7) with the
-   NumPy evaluator, the brute-force march and the goldens.
+3. Done (2026-11-13, branch `feature/wgsl-drop-taichi-refs`): the Taichi references in `wgsl_editor` E3, `wgsl_grid` W5,
+   `wgsl_hdri` H2, `wgsl_path` P5, `wgsl_refs` R2/R3, `wgsl_viewer` V7, `wgsl_bake` B7, `wgsl_printability` R2,
+   `sdf_ir_wgsl` W4, `sdf_ir_wgsl_scene` M5/M7/M9/M11-M14, `wgsl_field` F1/F6 (a NumPy reference from the field's raw
+   samples, replacing `Scene.rendered_sdf`), and `renderer="taichi"` in the golden harness. Still open: `wgsl_headless`
+   H1 / `wgsl_viewer` V6 test the Taichi backend switch (both go at step 4). Then the re-point group (read it first).
 4. Delete the retire group, citing this file in the PR.

@@ -1,8 +1,9 @@
 """
 Tests/test_wgsl_path.py
 =======================
-The WGSL path tracer (`WgslScene.path_trace`, kind "path"): the same estimator as
-`Scene.render_raytrace_sample`, on the IR scene.
+The WGSL path tracer (`WgslScene.path_trace`, kind "path"), on the IR scene: the estimator
+Taichi's `Scene.render_raytrace_sample` had (cosine-weighted bounces, Russian roulette, the
+shader's direct term at each hit).
 
   P1  rays that miss everything give the tone-mapped background, as `render`
   P2  a seed and a sample range fix the image; another seed changes it; the
@@ -13,7 +14,7 @@ The WGSL path tracer (`WgslScene.path_trace`, kind "path"): the same estimator a
       another seed: the signed mean over a golden's pixels is zero to 1e-3 (no
       bias) and the error is the goldens' own noise; the grid-cached composite
       against the analytic one's golden
-  P5  a clearcoated diffuse sphere matches Taichi's path tracer (the coat's direct
+  P5  a clearcoated diffuse sphere matches the formulas in NumPy (the coat's direct
       highlight and its sampled reflection), and differs from the uncoated one
 
 Needs the optional `wgpu` package; P4 also needs Taichi (a Scene is built only to read the
@@ -28,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from fluidform.ir.wgsl_scene import Environment, Light, Material
 
@@ -137,9 +139,9 @@ def test_goldens(wgsl_run):
               f"MAE {mae:.4f} (tol {spec.tol_mae})")
     # A cached, unedited composite drawn through the scene grid against the analytic
     # golden of the same geometry (1.5x its tolerance: the grid's trilinear rounding).
-    from Tests.goldens.harness import render_scene_wgsl
+    from Tests.goldens.harness import render_scene
     by_name = {s.name: s for s in SCENES}
-    img = render_scene_wgsl(by_name["sdf_cache_composite"])
+    img = render_scene(by_name["sdf_cache_composite"])
     cand = (np.clip(img, 0, 1).transpose(1, 0, 2) * 255 + 0.5).astype(np.uint8) / 255.0
     diff = cand - load_golden("composite_three")
     tol = 1.5 * by_name["composite_three"].tol_mae
@@ -149,37 +151,61 @@ def test_goldens(wgsl_run):
 
 
 def test_coat(wgsl_run):
-    print("P5 clearcoat vs Taichi")
+    print("P5 clearcoat vs the formulas in NumPy")
     try:
         import taichi as ti
         from fluidform.scene_renderer import Scene
-        from fluidform.primitives import Box, Sphere
+        from fluidform.primitives import Sphere
     except Exception as e:
         print(f"  [SKIP] Taichi not importable ({e})")
         return
     from fluidform.ir.from_scene import wgsl_inputs
+    from test_sdf_ir_wgsl_scene import _shade_np
     V = lambda *a: ti.Vector([float(x) for x in a])
-    cam, tgt, res = (0.0, 2.5, -7.0), (0.0, 0.6, 0.0), (96, 72)
-    objs = [Sphere(center=V(0, 1.0, 0), radius=1.2), Box(center=V(0, -0.5, 0), bounds=V(4.0, 0.3, 3.0))]
-    objs[0].material.color = V(0.5, 0.08, 0.05)
-    objs[0].material.coat, objs[0].material.coat_roughness = 1.0, 0.08
-    sc = Scene(name="c", res=res, objects=objs, background_color=[0.3, 0.35, 0.4], headless=True)
-    sc.sync_objects_to_gpu()
-    sc.sync_uniforms()
-    sc._rt_clear()
-    for k in range(96):
-        sc.render_raytrace_sample(V(*cam), V(*tgt), k, 1, 3)
-    sc._rt_tonemap()
-    a = sc.pixels_accum.to_numpy().astype(np.float32)
-    ws, mats, L, env = wgsl_inputs(sc)
+    cam, tgt, res = np.array([0.0, 2.5, -7.0]), np.array([0.0, 0.6, 0.0]), (96, 72)
+    ball = Sphere(center=V(0, 1.0, 0), radius=2.0)
+    ball.material.color = V(0.5, 0.08, 0.05)
+    ball.material.coat, ball.material.coat_roughness = 1.0, 0.08
+    sc = Scene(name="c", res=res, objects=[ball], background_color=[0.3, 0.35, 0.4], headless=True)
+    _, mats, _, _ = wgsl_inputs(sc)
     check("from_scene reads the coat", mats[0].coat == 1.0 and abs(mats[0].coat_roughness - 0.08) < 1e-6)
-    b = ws.path_trace(cam, tgt, mats, L, env, res, samples=256, max_bounces=3)
-    d = b - a
-    check("matches Taichi's render", np.abs(d).mean() < 0.01 and abs(d.mean()) < 0.003,
-          f"MAE {np.abs(d).mean():.4f}, signed {d.mean():+.4f}")
-    mats[0].coat = 0.0
-    c = ws.path_trace(cam, tgt, mats, L, env, res, samples=64, max_bounces=3)
-    check("and differs from the uncoated sphere", np.abs(c - b).max() > 0.1, f"max {np.abs(c - b).max():.3f}")
+    # an isolated sphere under a sun and a flat sky: every bounce escapes, so the picture is the
+    # shader's direct term, a bounce that the coat reflects with probability coat * F, and the
+    # diffuse bounce (albedo * sky), all closed-form
+    env = Environment((0.3, 0.35, 0.4), (0, 0, 0), False, True, (0.5, 0.5, 0.5), 0.4)
+    sky = np.array([0.3, 0.35, 0.4]) + 0.2
+    sun = Light(pos=(0.4, 1.0, -0.5), color=(1.0, 0.95, 0.9), intensity=3.0, type=1)
+    from test_sdf_ir_wgsl_scene import _rays
+    rd = _rays(res, cam, tgt)
+    c, r = np.array([0.0, 1.0, 0.0]), 2.0
+    b = np.einsum("ij,j->i", rd, cam - c)
+    disc = b * b - float((cam - c) @ (cam - c) - r * r)
+    t = -b - np.sqrt(np.maximum(disc, 0.0))
+    idx = np.nonzero(disc > 0.05 * disc.max())[0]
+    ws = wgsl_run.WgslScene([ir_sphere(r, c)])
+    img = ws.path_trace(cam, tgt, mats, [sun], env, res, samples=2048, max_bounces=3, seed=0).reshape(-1, 3)
+    want = []
+    for k in idx:
+        p = cam + t[k] * rd[k]
+        nrm = (p - c) / r
+        shade = _shade_np(p, rd[k], nrm, mats[0], [sun], env)
+        cos_c = max(float(nrm @ -rd[k]), 0.0)
+        pc = mats[0].coat * (0.04 + 0.96 * (1.0 - cos_c) ** 5)
+        want.append(shade + pc * sky + (1.0 - pc) * np.asarray(mats[0].color) * sky)
+    ref = _aces_gamma(np.array(want))
+    d = img[idx] - ref
+    check("matches the NumPy formulas (direct + coat + sky bounce)",
+          np.abs(d).mean() < 0.006 and abs(d.mean()) < 0.003 and len(idx) > 500,
+          f"MAE {np.abs(d).mean():.4f}, signed {d.mean():+.4f} over {len(idx)} pixels")
+    plain = [Material(color=mats[0].color)]
+    c0 = ws.path_trace(cam, tgt, plain, [sun], env, res, samples=64, max_bounces=3).reshape(-1, 3)[idx]
+    check("and differs from the uncoated sphere", np.abs(c0 - img[idx]).max() > 0.1,
+          f"max {np.abs(c0 - img[idx]).max():.3f}")
+
+
+def ir_sphere(r, c):
+    from fluidform import ir
+    return ir.Sphere(r).at(tuple(float(x) for x in c))
 
 
 def test_range(wgsl_run):

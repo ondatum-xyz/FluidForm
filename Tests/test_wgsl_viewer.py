@@ -15,8 +15,8 @@ same ``InputState`` the glfw window feeds, and frames drawn off screen.
   V5  a window resize: once it settles, the render, the overlay and the scene's res follow
   V6  the backend: headless scenes on WGSL too; FLUIDFORM_BACKEND; fluids and point
       clouds are drawn, a field falls back to Taichi
-  V7  Scene.render_image on a headless scene: WGSL and Taichi agree (top row first,
-      the sky up), a seed repeats, another resolution, save_image
+  V7  Scene.render_image on a headless scene: the objects are where a brute-force march
+      puts them (top row first), a seed repeats, another resolution, save_image
   V8  a point cloud: loaded points reach the WGSL scene; unchanged, nothing restarts
 
 Needs wgpu (skips without it). Run standalone:
@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import taichi as ti
 
@@ -297,17 +298,27 @@ def test_cloud():
 def test_render_image():
     print("V7 render_image")
     import tempfile
+    from fluidform import ir
+    from test_sdf_ir_wgsl_scene import _first_hits, _rays
     objs = [Sphere(center=V(-1.0, 0.8, 0), radius=1.0), Box(center=V(1.4, 0.6, 0), bounds=V(0.8, 0.8, 0.8)),
             Box(center=V(0, -0.6, 0), bounds=V(4, 0.2, 4))]
     sc = Scene(name="r", res=(96, 64), objects=objs, headless=True)
     cam = ((4.0, 3.0, -8.0), (0.0, 0.5, 0.0))
     a = sc.render_image(samples=64, camera=cam, backend="wgsl")
-    b = sc.render_image(samples=64, camera=cam, backend="taichi")
-    d = np.abs(a - b)
-    check("(H, W, 3), WGSL as Taichi", a.shape == (64, 96, 3) and b.shape == a.shape and d.mean() < 0.03,
-          f"MAE {d.mean():.4f}")
-    flipped = np.abs(a[::-1] - b).mean()
-    check("the same way up", d.mean() < 0.5 * flipped, f"{d.mean():.4f} vs flipped {flipped:.4f}")
+    # the pixels the objects cover, from a brute-force march of their NumPy fields: (W, H) with j up,
+    # and render_image's rows run top first
+    rd = _rays((96, 64), np.array(cam[0]), np.array(cam[1]))
+    hit = np.isfinite(_first_hits([o.to_ir() for o in objs], np.array(cam[0]), rd, t_max=24.0, step=0.01))
+    cover = hit.reshape(96, 64).T[::-1]
+    # the same view with the objects moved out of it: the background alone
+    empty = Scene(name="e", res=(96, 64), objects=[Sphere(center=V(0, -500, 0), radius=1.0)], headless=True)
+    bg = empty.render_image(samples=64, camera=cam, backend="wgsl")
+    drawn = np.abs(a - bg).max(axis=2) > 1e-6       # a background pixel is the same bits in both
+    iou = lambda x, y: float((x & y).sum() / max((x | y).sum(), 1))
+    check("(H, W, 3), the objects where the march puts them", a.shape == (64, 96, 3) and iou(drawn, cover) > 0.93,
+          f"IoU {iou(drawn, cover):.3f}")
+    check("the same way up (top row first)", iou(drawn, cover) > iou(drawn[::-1], cover) + 0.3,
+          f"{iou(drawn, cover):.3f} vs flipped {iou(drawn[::-1], cover):.3f}")
     check("a seed repeats", np.array_equal(a, sc.render_image(samples=64, camera=cam, backend="wgsl")))
     c = sc.render_image(samples=16, camera=cam, res=(48, 32))
     check("another resolution", c.shape == (32, 48, 3))
