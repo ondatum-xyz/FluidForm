@@ -1,0 +1,197 @@
+# Step 3c — retirement map for the Taichi render suites
+
+Status: draft, 2026-11-13; gaps 1, 2, 4, 5, 7 closed the same day (see "Gaps: status"). Companion to `after_0.2.0.md` step 3c: "list each one's
+assertions and confirm a WGSL suite covers the behaviour before deleting. Write the
+mapping into the PR."
+
+**How this was made.** From each suite's module docstring, test names and docstrings,
+plus targeted greps of the WGSL suites. I did not read every assertion body. Rows
+marked *verify* rest on a docstring or a name alone and need a closer read before the
+delete. Nothing here has been run.
+
+**Legend.** *Covered* = a WGSL suite already asserts the same behaviour. *Taichi-only* =
+tests a Taichi mechanism (buffers, kernels, compile caches) with no WGSL counterpart
+to keep. *Gap* = behaviour a user can see, not asserted anywhere on WGSL.
+
+## Coverage the WGSL side already offers
+
+| Suite | What it pins |
+|---|---|
+| `goldens` (40 scenes) | every primitive, 6 infills, CSG, surface/tile modifiers, twist+shear, mesh, fluid, composite, 6 grid edits; WGSL 128 samples, seed 0 |
+| `wgsl_path` P1–P5 | background, seeds and the 1/√N noise fall, GI bounces, goldens unbiased, clearcoat |
+| `wgsl_progressive` R1–R4 | the schedule, passes, converged image, restart on camera move |
+| `wgsl_viewer` V1–V8 | SceneSync edits, a frame, input, picking, resize, backend choice, `render_image` |
+| `sdf_ir_wgsl_scene` M1–M15 | layout and BVH, field vs NumPy, brute-force march (with and without culling), sharing and edits, shading vs NumPy, shadows vs analytic occlusion, relaxed tracing vs brute force, glass (Fresnel, ior 1, over emissive), every node family, stacked-twist guard |
+| `sdf_ir_wgsl` W1–W4 | emitter, evaluation vs NumPy, pipeline sharing, tracing vs brute force |
+| `wgsl_bake` B1–B8 | baked `direct_sdf` parts, bake overlap and glass tint |
+
+## Gaps: status
+
+Decisions of 2026-11-13 are recorded in `after_0.2.0.md` step 3c.
+
+| # | Gap | Status |
+|---|---|---|
+| 1 | Build-plate floor and frame in a render | **Closed.** The WGSL editor overlay draws them (E3/E4, against Taichi's overlay, which 3c must replace). `wgsl_path` P7 adds the check through `Scene.render_image`: the plate is drawn below the horizon only, darker than the floor behind it, hidden by an object in front, and absent when the flags are off. P7 asserts structure, not a blend formula: the plate is lit, not a flat blend |
+| 2 | Roughened surface vs a brute-force march | **Closed.** `wgsl_march` G1: 0 of 1433 pixels step through or miss; every hit lies on the exact surface (p99 0.005); about 1.5% of pixels are grazing rays that touch a bump and stop short, which the march (a sign change) does not count. Confirmed the check can fail: `max_steps=12` misses all hits, `eps=0.2` flags them all |
+| 3 | Relaxed tracing skips intersect/subtract objects | **Was never a gap.** My first pass missed it: M10 asserts the unrelaxable flags and that Box ∩ Gyroid steps equal the unrelaxed kernel's |
+| 4 | ACES clamp and NaN/Inf in the path tracer | **Closed.** `wgsl_path` P6: an emissivity-1000 emitter, a mirror, a rough metal and glass under a sun and a point light: finite, in [0, 1], the emitter saturates at 1.0 |
+| 5 | Dense gyroid at a close camera | **Closed.** `wgsl_march` G3: Box ∩ Gyroid filling the frame, relaxed and not: 0 through or missed of 3992 hits, no rays out of steps, no radial band under 98% |
+| 6 | A WGSL compile-time guard | **Open.** Needs design: a first-frame budget on a cold pipeline cache, as a ratio to a reference pipeline |
+| 7 | Every theme renders | **Closed.** `wgsl_path` P8: Dark, Classic, Golden Hour through `render_image`, finite and in [0, 1], the sphere distinct from the background |
+| 8 | Certificates (`set_sdf_bounds`) | **Decided:** keep the API and make the WGSL bake read it. Not yet implemented |
+| 9 | Thread golden | **Open.** The plan's claim that goldens cover thread rendering is wrong; add `thread_external` and `thread_internal` |
+
+Features Taichi had that WGSL lacks (denoiser, NEE, MIS, wireframe, tier): decided, see the plan.
+
+## Per suite — retire with the kernels
+
+### `Renderer/test_mode_switching` (11)
+| Check | Verdict |
+|---|---|
+| set_render_mode stores 0/1, resets counters; `_rt_compiled` lifecycle | Taichi-only |
+| Standard and RT differ; Standard unchanged after RT toggle; accumulation resets on switch; mid-accumulation switch | Restart behaviour covered by R1/R4. "Differ" is implied by goldens. Standard≡Direct is Taichi-only |
+| Every theme renders (standard, RT) | Covered (P8) |
+| 5-object scene finite | Covered (goldens, M3) |
+| ControlsWindow slider labels | Not a render test. Move to the controls tests |
+
+### `Renderer/test_regression_fixes` (12)
+| Check | Verdict |
+|---|---|
+| Default mode Standard; `_rt_compiled` False after init; `precompile()` has no RT step; LOD removed | Taichi-only |
+| Floor under a build volume (standard and RT) | Covered (E3/E4, P7) |
+| RT rays start at the AABB, no step-budget stripes | Covered (M3, M10, brute force) |
+| Glass sphere (alpha≈0) transmits the background | Covered (M9, `issue101`, B8) |
+| Standard deterministic, pixel range, no NaN | Covered by P2 (seed fixes the image). Range/NaN is Covered (P6) |
+
+### `Renderer/test_rt_convergence` (15) and `test_raytrace_mode` (15, near-duplicate)
+| Check | Verdict |
+|---|---|
+| `_rt_clear`, sample counts = N, accum non-zero, `_rt_tonemap` buffers | Taichi-only. R2/R4 count passes on `PathSession` |
+| Tonemap range, no NaN/Inf, ACES clamps emissive spikes | Covered (P6) |
+| RT primary rays agree with the visibility pass | Covered (M3, M5-style trace) |
+| Variance falls with samples; spatial variance uniform; background converges to `bg_color` | Covered (P2, P1). Uniformity: *verify*, minor |
+| Object brighter than background; diffuse ≠ metallic | Covered (M6, goldens) |
+| Floor visible in RT | Covered (E3/E4, P7) |
+| Glass brighter than a dark opaque sphere | Covered (M9) |
+| `set_render_mode(1)` resets frame count | Taichi-only |
+
+Keep one of the two files' unique checks if any survive the read; they overlap on
+14 of 15.
+
+### `test_render_modes_integration` (9)
+Raster↔RT switching, wireframe themes, PNG side by side. State-machine checks are
+Taichi-only. Wireframe is a feature question (see above). Mode switch mid-accumulation
+is R4. Retire unless wireframe is ported.
+
+### `test_render_quality_tiers` (4)
+Default tier Direct, `set_render_tier` levels, tiers render cleanly, SDF-cache default
+off. *Verify* whether `set_render_tier` survives step 4. If so, re-point its first two
+checks at the viewer. The cache default is Taichi-only (the grid cache is a Taichi
+optimisation). Otherwise retire.
+
+### `test_rt_quality` (9, source-level)
+L1–L9 assert Taichi kernels exist (`_rt_tonemap_ema`, `_lambert_pdf`, `_ggx_pdf`,
+`_mis_power_weight`) and their wiring. Taichi-only. The features are the question above.
+
+### `test_shading_pass` (9)
+Lit > background; light side > shadow side; metallic highlight; alpha 0.5 blends;
+emissive always bright; background matches; two colours; no NaN; range. Covered by M6
+(NumPy shading formulas, metal reflects, emission adds, point-light falloff), M8
+(shadows) and the goldens. Range/NaN is Covered (P6).
+
+### `test_visibility_pass` (11)
+Hit at centre, miss gives -1, depth plausible, nearest wins, off-centre, G-buffer
+fully written, box hit, large coverage: covered by M3/M5 (`trace` hit ids and depths
+vs brute force). The three #81 checks (`_needs_visibility`, `pick_object_at` self-heal,
+stale buffer after a camera move) are Taichi G-buffer mechanisms. Picking itself is V4;
+*verify* V4 covers a pick after the camera has moved.
+
+### `test_shading_compile_perf` (13) + `_compile_reference.py`
+Cold/warm budgets, first-frame ratio, glass adds no kernel instance, picking-scene
+cold compile, heavy-scene scaling, source checks (static unroll, kernel param count,
+hoisted flag, visibility gate): Taichi-only. Pixel regression: goldens. The *intent*
+(watch compile cost) is **Gap 6, open**. Keep `_compile_reference.py` until Gap 6 is
+done: it is the model for the ratio.
+
+### `test_sphere_tracer_lod` (10)
+A1 (intersection SDF values): NumPy evaluator suites. B1/C1/D1/F1/G1 (step budget,
+radial uniformity, near vs far, normal variation, benchmark depth std): covered in kind
+by the infill goldens and M3/M10. E1/H (exhaustion rate, ring artifact at a close
+camera): Covered (G3). Phase-10 checks (LOD removed, `BAKEABLE_MIN_PERIOD` 4 mm):
+Taichi-only (Taichi's grid bake). *Verify* that WGSL does not reuse the 4 mm rule.
+
+### `test_issue77_overlay_compile` (3)
+Taichi cold compile of the slice contour block. Retire. Its second check (contour
+rings land where the gradient maths says) must live on WGSL: *verify* in the overlay
+suites (`feature/wgsl-overlays`) and `issue26_slice_contour_gradient`.
+
+### `test_issue67_relaxed_tracing` (30, parametrised)
+| Check | Verdict |
+|---|---|
+| Off equals plain tracing (source-text); `relaxed_tracing` property round-trip | Taichi-only. WGSL's equivalent is "capped at omega 1" in M10 |
+| Step count drops; worst-case steps do not regress; hit ids and depths agree | Covered (M10) |
+| `last_d` stores the raw SDF | Taichi-only. *Verify* WGSL derives its hit epsilon from the raw d (line ~1022) |
+| CSG intersection/subtraction steps unrelaxed | Covered (M10) |
+
+### `test_issue127_132_march_overshoot` (3)
+Direct on a roughened sphere; RT on the same; exact scenes unchanged. Covered (G1)
+(roughened); "exact unchanged" is covered by the goldens.
+
+### `test_issue143_direct_sdf_cache` (3)
+Cache on vs off same image; edit after the first frame draws; offset draws the grown
+box. Grid edits are the goldens (`grid_offset_box`, `grid_shell_cut`, `sdf_cache_composite`)
+and `wgsl_grid`. *Verify* that `wgsl_grid` redraws an edit made after the first frame.
+
+### `test_sdf_ir_render` (58)
+| Section | Verdict |
+|---|---|
+| P1 bounds certificates | Covered in kind by M1 (boxes contain children) and `sdf_ir_*` analysis tests. See the certificates decision |
+| P2, P3, P7, P7b step guard, no tunnelling, per-point and stacked-twist guard | Covered (M3, M15, `test_twist_stack`/`test_twist_chain`, W4) |
+| P4 rerouting (CSG then warp, chains, composed operands) | Covered (M2 field vs NumPy, goldens `warp_twist_shear`, `csg_*`). The "composed after collection keeps the old encoding" warning is Taichi-only |
+| P5, P8 live edits, shared dispatch, no recompile | Covered (M4, W3, V1) |
+| P6 SDF-cache bake unguarded | Taichi-only. *Verify* WGSL's grid ops read distances the same way (M12/M13) |
+
+### `test_certified_bounds` (9 tests, 37 cases)
+Tests `GeometryObject.set_sdf_bounds` / `sdf_bounds_hint` against the Taichi BVH:
+a stale certificate never prunes; unbounded primaries still hit outside the root box;
+edits (placement, orientation, booleans) invalidate it; malformed boxes are rejected;
+smooth union includes the blend. The BVH checks are Taichi-only. The Python-side
+invalidation and validation do not need Taichi. **Decision:** `scene_renderer.py` is
+the only consumer outside `geometry_object.py` (two uses), and WGSL derives bounds from
+the IR and the bake (B2). If step 4 deletes the consumer, delete the API and these
+tests together. If WGSL gains a consumer, keep the pure-Python checks and port the
+BVH ones to M1.
+
+### `test_thread_primitive_render` (4) — *the plan's claim is wrong*
+The plan says "thread rendering: goldens". There is no thread golden. The scenes list
+has no Thread, and the only match for "thread" in `Tests/goldens/scenes.py` is a comment
+about GPU thread scheduling. What does cover it: the IR node exists
+(`ir/from_objects.py`), and `test_sdf_ir_nodes` / M11 check it against NumPy.
+T2 (an internal tapped thread is a pocket) and T3 (analytic matches `Thread.SDF`
+for ISO, internal, Whitworth, tapered): *verify* those variants are in M11. Otherwise
+add a `thread_*` golden (one external, one internal cut from a cylinder).
+
+### Unregistered `bench_*` files (10) and `_compile_reference.py`
+`bench_issue67_relaxed_tracing`, `bench_ray_bvh`, `bench_profile_renderer`,
+`bench_phase0_grid_dispatch`, `bench_issue86_gpu_voxelize`, `bench_risc_voxel_path`,
+`bench_sdf_ir`, `bench_sdf_ir_guard`, `bench_sdf_ir_render`: they measure Taichi kernels
+and import Taichi. `bench_sdf_ir_wgsl` is the only WGSL one. Retire the rest, except
+`bench_issue86_gpu_voxelize` and `bench_risc_voxel_path`, which are about the voxelizer
+and may stay if the voxelizer does. *Verify* before deleting.
+
+## Re-point group (not read yet)
+
+`issue101_glass_see_through`, `issue26_slice_contour_gradient`, `issue89_references_render`,
+`refimage_srgb`, `scene_undo`, `scene_object_helpers`, `issue153_live_loading`,
+`fluid_sdf`, and the four printability suites. Next pass: for each, where it calls
+the Taichi render path and what `render_image(backend="wgsl")` gives.
+
+## Suggested order
+
+1. Done: gaps 1, 2, 4, 5, 7 (this branch). Decisions on the certificates and the feature list are in the plan.
+2. Next: the thread goldens (gap 9), the `set_sdf_bounds` bake change (gap 8), then the WGSL compile
+   budget (gap 6), which needs design.
+3. Re-point group (read it first), then replace the Taichi references in the WGSL suites
+   (`wgsl_editor` E3, `wgsl_path` P5, `sdf_ir_wgsl_scene` M5/M7/M11-M14, `wgsl_viewer` V7) with the
+   NumPy evaluator, the brute-force march and the goldens.
+4. Delete the retire group, citing this file in the PR.
