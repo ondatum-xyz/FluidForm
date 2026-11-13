@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Taichi is no longer a renderer (plan step 4, first part).** The WGSL path tracer is the only backend: a window
+  that can't open it (no wgpu adapter, rendercanvas or glfw) and a scene it can't draw (a `direct_sdf` part with no
+  bounds to bake over) now raise with the reason, where they used to open Taichi's GGUI window. `Scene(backend="taichi")`
+  raises, `FLUIDFORM_BACKEND=taichi` is ignored with a warning, `Scene.render_image` needs wgpu, and a headless scene
+  that can't render raises on its first render (building, exporting and voxelising it need no wgpu).
+  `Scene.set_render_tier` is a deprecated no-op that warns (removed in 0.4). The Build tab no longer switches
+  tier. The Taichi render kernels are unreachable and go next (`Tests/tripwire/run.sh` runs the suite with them set to raise).
 - **Tests: ten suites re-pointed to the WGSL renderer and the Taichi render suites retired (plan step 3c).**
   `refimage_srgb`, `scene_undo`, `scene_object_helpers`, `issue101_glass_see_through`, `issue26_slice_contour_gradient`,
   `fluid_sdf`, `issue135_overhang_colour_bar` and `issue98_printability_controls` render through

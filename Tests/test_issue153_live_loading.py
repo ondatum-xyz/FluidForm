@@ -7,9 +7,7 @@ and said nothing about what was going on. It is now driven by a
 BootSequence: progress is estimated from elapsed time against the
 durations recorded on the last run, finished steps show their timing and
 whether they compiled or came from the offline cache, and the screen is
-redrawn just before each kernel's C++ compile. A kernel compiled for the
-first time outside precompile() (the SDF cache switched on mid-session,
-#160) goes through the same screen.
+redrawn just before each kernel's C++ compile.
 
 1  Progress moves within a step on a fake clock, never runs backwards, and
    holds short of the step's end until the step really finishes
@@ -17,8 +15,8 @@ first time outside precompile() (the SDF cache switched on mid-session,
    kernels, and a step far faster than its recorded cold time is "cached"
 3  The frame renders for each state (no window): in progress with a hint
    and a kernel name, finished with timings, and the old plain log
-4  Turning the SDF cache on after start-up compiles the grid-aware Direct
-   instance inside a live boot sequence that names the kernel, and only once
+(A fourth check, the SDF cache switched on mid-session compiling the grid-aware
+Direct kernel inside a live boot screen, went with Taichi's renderer.)
 
 Run:
     python Tests/run_tests.py issue153_live_loading
@@ -36,13 +34,10 @@ import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
-import taichi.lang.kernel_impl as K
 
 from fluidform.controls import loading
 from fluidform.controls.loading import BootSequence, TimingStore
 from fluidform.controls.text import Fonts
-from fluidform.primitives import Sphere
-from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -159,44 +154,9 @@ def test_frames_render():
     _assert(np.count_nonzero(live != done) > 0, "finished frame differs from the live one")
 
 
-def test_sdf_cache_mid_session():
-    print("\n4  SDF cache switched on mid-session uses the boot screen")
-    sc = Scene(name="test_issue153", res=(64, 48), headless=True,
-               objects=[Sphere(center=(0, 0, 0), radius=1.0)])
-    sc.sync_uniforms()
-    cam = sc.camera
-    sc.render_raster(cam.pos, cam.target, 1)            # cache-off instance
-    # Pretend there's a window: record frames instead of drawing them, and
-    # keep the timing file out of the real cache directory.
-    frames = []
-    sc._boot_draw = lambda: frames.append(sc._boot.log() if sc._boot else None)
-    sc.headless = False
-    sc.is_initialized = True
-    old_file = loading.TIMINGS_FILE
-    loading.TIMINGS_FILE = os.path.join(tempfile.mkdtemp(), "t.json")
-    orig = K.Kernel.materialize
-    try:
-        sc.sdf_cache = True
-        sc.render_raster(cam.pos, cam.target, 1)
-        n_after_first = len(frames)
-        sc.render_raster(cam.pos, cam.target, 1)
-    finally:
-        loading.TIMINGS_FILE = old_file
-        sc.headless = True
-    _assert(True in sc._motion_variants, "grid-aware Direct instance compiled", f"{sc._motion_variants}")
-    keys = [e["message"] for f in frames if f for e in f]
-    _assert(any("SDF cache" in m for m in keys), "a boot step for the grid-aware kernel", f"{keys}")
-    kernels = [e.get("kernel") for f in frames if f for e in f if e.get("kernel")]
-    _assert("render_raytrace_motion" in kernels, "the screen named the kernel being compiled", f"{kernels}")
-    _assert(len(frames) == n_after_first, "the next frame compiles nothing and shows no screen",
-            f"{n_after_first} -> {len(frames)}")
-    _assert(K.Kernel.materialize is orig, "the compile hook is removed afterwards")
-
-
 if __name__ == "__main__":
     test_progress_moves_within_a_step()
     test_recorded_timings()
     test_frames_render()
-    test_sdf_cache_mid_session()
     print(f"\n{'All passed' if _failures == 0 else f'{_failures} failure(s)'}")
     sys.exit(1 if _failures else 0)

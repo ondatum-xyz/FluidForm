@@ -74,27 +74,33 @@ def unsupported(scene) -> str | None:
     return None
 
 
+_TAICHI_GONE = ("Taichi's renderer was removed in 0.3: the WGSL path tracer is the only renderer. "
+                "Drop backend='taichi' / FLUIDFORM_BACKEND=taichi")
+
+
 def resolve_backend(backend, headless) -> str:
-    """The window backend for a Scene: ``backend`` if given, else ``FLUIDFORM_BACKEND``,
-    else "wgsl" where it can open and "taichi" otherwise. A headless scene needs only wgpu
-    installed for "wgsl"; whether it finds an adapter is checked on its first render
-    (:func:`headless`), which falls back to "taichi"."""
-    b = backend or os.environ.get("FLUIDFORM_BACKEND", "").strip().lower() or None
-    if b not in (None, "wgsl", "taichi"):
-        raise ValueError(f"backend must be 'wgsl' or 'taichi', got {b!r}")
+    """The Scene's renderer: always "wgsl". ``backend`` (or ``FLUIDFORM_BACKEND``) may still
+    name it; "taichi" is an error as an argument and a logged warning as the environment
+    variable. A window needs wgpu with an adapter, rendercanvas and glfw; a headless scene
+    needs wgpu installed, and finds out whether it has an adapter on its first render
+    (:func:`headless`)."""
+    if backend is not None and str(backend).strip().lower() not in ("wgsl",):
+        if str(backend).strip().lower() == "taichi":
+            raise ValueError(_TAICHI_GONE)
+        raise ValueError(f"backend must be 'wgsl', got {backend!r}")
+    env = os.environ.get("FLUIDFORM_BACKEND", "").strip().lower()
+    if env == "taichi":
+        log.warning(f"[FluidForm] FLUIDFORM_BACKEND=taichi is ignored. {_TAICHI_GONE}")
+    elif env not in ("", "wgsl"):
+        raise ValueError(f"FLUIDFORM_BACKEND must be 'wgsl', got {env!r}")
     if headless:
         import importlib.util
-        if b is None:
-            return "wgsl" if importlib.util.find_spec("wgpu") is not None else "taichi"
-        if b == "wgsl" and importlib.util.find_spec("wgpu") is None:
-            raise RuntimeError("backend='wgsl' needs wgpu: pip install 'fluidform[wgpu]'")
-        return b
-    if b is None:
-        return "wgsl" if available() else "taichi"
-    if b == "wgsl" and not available():
-        raise RuntimeError("backend='wgsl' needs wgpu (with a GPU adapter), rendercanvas and glfw: "
+        if importlib.util.find_spec("wgpu") is None:
+            raise RuntimeError("FluidForm renders with wgpu: pip install 'fluidform[wgpu]'")
+    elif not available():
+        raise RuntimeError("the window needs wgpu (with a GPU adapter), rendercanvas and glfw: "
                            "pip install 'fluidform[wgpu]'")
-    return b
+    return "wgsl"
 
 
 class Event:
@@ -388,8 +394,7 @@ class Viewer:
             return
         why = unsupported(self.scene)
         if why is not None:
-            raise RuntimeError(f"the WGSL renderer can't draw this scene yet ({why}); "
-                               "use Scene(backend='taichi') or FLUIDFORM_BACKEND=taichi")
+            raise RuntimeError(f"the WGSL renderer can't draw this scene ({why})")
         from .ir.from_scene import SceneSync
         sc = self.scene
         t0 = time.perf_counter()
@@ -569,17 +574,12 @@ class HeadlessWindow:
         pass
 
 
-def headless(scene, strict=False):
-    """A :class:`Viewer` for a headless scene on the WGSL renderer, or None (and
-    ``scene.backend`` set to "taichi") where it can't render: no wgpu adapter, or a part
-    :func:`unsupported` names. ``strict`` (``backend="wgsl"`` was asked for) raises instead."""
+def headless(scene):
+    """A :class:`Viewer` for a headless scene. Raises where the WGSL renderer can't render it:
+    no wgpu adapter, or a part :func:`unsupported` names."""
     from .ir import wgsl_run
     why = None if wgsl_run.available() else "no wgpu adapter"
     why = why or unsupported(scene)
-    if why is None:
-        return Viewer(scene, HeadlessWindow(scene))
-    if strict:
-        raise RuntimeError(f"backend='wgsl': the WGSL renderer can't render this scene ({why})")
-    log.info(f"[FluidForm] headless render on Taichi: {why}")
-    scene.backend = "taichi"
-    return None
+    if why is not None:
+        raise RuntimeError(f"the WGSL renderer can't render this scene ({why})")
+    return Viewer(scene, HeadlessWindow(scene))

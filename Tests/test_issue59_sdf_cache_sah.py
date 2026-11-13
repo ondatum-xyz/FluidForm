@@ -110,9 +110,9 @@ def test_a_sdf_cache_persistence():
     s.add_object(Box(center=(3.0, 0.0, 0.0), bounds=(1.0, 1.0, 1.0)))
     _assert(s.use_sdf_cache[None] == 1, "A3 opt-in survives add_object/sync_objects_to_gpu")
 
-    s.set_render_tier(1)
-    _assert(s.use_sdf_cache[None] == 1, "A4 opt-in survives render-tier switch")
-    s.set_render_tier(0)
+    s.set_render_mode(1)
+    _assert(s.use_sdf_cache[None] == 1, "A4 opt-in survives a render-mode switch")
+    s.set_render_mode(0)
 
     s._scene_dirty = False
     s.sdf_cache = False

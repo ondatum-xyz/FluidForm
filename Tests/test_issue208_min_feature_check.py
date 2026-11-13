@@ -290,8 +290,8 @@ def test_tab():
     gui.override("Min Size", 2.0)
     s.show_feature_overlay = False
     build_tab.draw(gui, s, st)
-    _assert(int(s.render_mode[None]) == 0 and s.show_feature_overlay,
-            "turning it on in Ray Traced drops to Direct")
+    _assert(int(s.render_mode[None]) == 1 and s.show_feature_overlay,
+            "turning it on leaves the render mode alone")
     gui = FakeGui()
     build_tab.draw(gui, s, st)
     _assert(any("changed since this check" in t for t in gui.texts), "a note once Min Size changes",

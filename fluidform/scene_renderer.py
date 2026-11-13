@@ -995,11 +995,9 @@ def _announce_version():
 @ti.data_oriented
 class Scene:
     def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False, verbose=False, backend=None):
-        # backend : the window's renderer, "wgsl" (the WGSL path tracer in a
-        #           wgpu window, fluidform/viewer.py) or "taichi" (GGUI). Default:
-        #           FLUIDFORM_BACKEND, else "wgsl" where wgpu and rendercanvas are
-        #           installed and the scene has nothing only Taichi can draw.
-        #           A headless scene renders on WGSL too (render(), precompile(),
+        # backend : kept for old scripts: the only renderer is "wgsl" (the WGSL path
+        #           tracer in a wgpu window, fluidform/viewer.py); "taichi" raises.
+        #           A headless scene renders on it too (render(), precompile(),
         #           frame_image()), with no window, wherever wgpu finds an adapter.
         # verbose : print the compile-cost breakdown (compile_profile()) at the
         #           top of precompile(). Compile time is driven by *kernel*
@@ -1070,16 +1068,10 @@ class Scene:
             strip_fps_from_window_titles()
         self._viewer = None
         self.backend = self._window_backend(backend)
-        # a headless scene's viewer is made on its first render (_wgsl_view); asked for
-        # by name, a scene the WGSL renderer can't render raises instead of falling back
-        self._backend_strict = (backend or os.environ.get("FLUIDFORM_BACKEND", "")).strip().lower() == "wgsl"
-        if not self.headless and self.backend == "wgsl":
+        # a headless scene's viewer is made on its first render (_wgsl_view)
+        if not self.headless:
             from . import viewer
             viewer.attach(self, viewer.Window(name, res))
-        elif not self.headless:
-            self.window = ti.ui.Window(name, res=res, vsync=False)
-            self.canvas = self.window.get_canvas()
-            self.gui_scene = self.window.get_scene()
         else:
             self.window = None
             self.canvas = None
@@ -4474,17 +4466,9 @@ class Scene:
         u[None].skylight_intensity = float(self.skylight_intensity[None])
 
     def set_render_mode(self, mode: int):
-        """Switch rendering mode.  0 = raster (Direct tier), 1 = Ray Trace.
-
-        Resets any in-progress accumulation so the new mode starts clean.
-        The SDF cache is re-derived from the persistent scene.sdf_cache
-        preference (issue #59) — off by default, but an explicit opt-in
-        survives the mode switch instead of being silently reset.
-
-        Most callers want set_render_tier(0-1) instead — tier and render_mode
-        are the same value now, but set_render_tier is the descriptive public
-        entry point.
-        """
+        """Deprecated: the renderer has one mode (the progressive path tracer). Stores the
+        value (the Build tab and old scripts still read ``render_mode``) and re-derives the
+        SDF cache from the persistent ``scene.sdf_cache`` preference (issue #59)."""
         self.render_mode[None]  = mode
         self._rt_frame_count    = 0
         self._rt_stride         = 4
@@ -4493,25 +4477,13 @@ class Scene:
         self._has_settled_frame = False
         if hasattr(self, 'use_sdf_cache'):
             self.use_sdf_cache[None] = 1 if getattr(self, '_sdf_cache_pref', False) else 0
-        if mode == 1:
-            # Pre-clear the RT buffers so the first sample is uncontaminated
-            self._rt_clear_full()
 
     def set_render_tier(self, tier: int):
-        """Set the render-quality dial (0-1):
-
-          0 = Direct — instant raster preview (render_raytrace_motion):
-              unshadowed direct lighting from the scene's lights + weak
-              ambient IBL, glass stays opaque and environment-driven. No
-              compile delay — kernel warmed by precompile().
-          1 = Ray Traced  — progressive multi-bounce path tracer: one-time
-              JIT compile + accumulation, same as the old standalone Ray
-              Trace mode.
-
-        This is the one control meant to be exposed as a single slider in
-        the UI — see ControlsWindow.
-        """
-        self.set_render_mode(max(0, min(1, int(tier))))
+        """Deprecated no-op: there is one render tier now (the progressive path tracer),
+        so there is nothing to set. Removed in 0.4."""
+        import warnings
+        warnings.warn("Scene.set_render_tier() does nothing: the window path-traces progressively. "
+                      "It will be removed in 0.4.", DeprecationWarning, stacklevel=2)
 
     def render_raster(self, cam_pos, cam_target, pixel_stride=1):
         """Visibility pass + RT motion-preview shading (raster mode — the
@@ -4897,12 +4869,15 @@ class Scene:
 
         Works on a headless Scene (no window needed). ``camera`` is a ``Camera`` or
         ``(pos, target)`` (default: the scene's camera); ``res`` (W, H) defaults to the
-        scene's; ``bounces`` to ``rt_max_bounces``. ``backend`` "wgsl" (the default where
-        wgpu is available and the scene has nothing only Taichi can draw: see
-        ``viewer.unsupported``) renders with the WGSL path tracer, repeatable for a
-        ``seed``; "taichi" with Taichi's (at the scene's own ``res`` only).
+        scene's; ``bounces`` to ``rt_max_bounces``. The WGSL path tracer renders it,
+        repeatable for a ``seed``; it raises where wgpu has no adapter or the scene has a
+        part it can't draw (``viewer.unsupported``). ``backend`` is kept for old scripts
+        ("wgsl" only; "taichi" raises).
         """
         from . import viewer
+        from .ir import wgsl_run
+        if backend is not None:
+            viewer.resolve_backend(backend, True)
         if camera is None:
             camera = self.camera
         pos, target = (camera.pos, camera.target) if hasattr(camera, "pos") else camera
@@ -4910,33 +4885,15 @@ class Scene:
         target = tuple(float(x) for x in target)
         res = tuple(int(x) for x in (res or self.res))
         bounces = int(self.rt_max_bounces if bounces is None else bounces)
-        if backend is None:
-            from .ir import wgsl_run
-            backend = "wgsl" if viewer.unsupported(self) is None and wgsl_run.available() else "taichi"
-        if backend == "wgsl":
-            from .ir.from_scene import wgsl_inputs
-            self.sync_objects_to_gpu()
-            ws, mats, lights, env = wgsl_inputs(self)
-            img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
-                                max_bounces=bounces, seed=int(seed))
-        elif backend == "taichi":
-            if res != tuple(self.res):
-                raise ValueError(f"backend='taichi' renders at the scene's res {tuple(self.res)}, not {res}")
-            self.sync_objects_to_gpu()
-            self._build_bvh()
-            self._ensure_grid_clean()
-            self.sync_uniforms()
-            u = self.uniforms[None]
-            cv, ct = ti.Vector(list(pos)), ti.Vector(list(target))
-            self.render_visibility(cv, ct, 1, int(u.has_bv), u.bv_center, u.bv_bounds, 1, 1,
-                                   self.show_references[None])
-            self._rt_clear()
-            for k in range(int(samples)):
-                self.render_raytrace_sample(cv, ct, k, 1, bounces)
-            self._rt_tonemap()
-            img = self.pixels_accum.to_numpy()
-        else:
-            raise ValueError(f"backend must be 'wgsl' or 'taichi', got {backend!r}")
+        why = None if wgsl_run.available() else "no wgpu adapter"
+        why = why or viewer.unsupported(self)
+        if why is not None:
+            raise RuntimeError(f"the WGSL renderer can't render this scene ({why})")
+        from .ir.from_scene import wgsl_inputs
+        self.sync_objects_to_gpu()
+        ws, mats, lights, env = wgsl_inputs(self)
+        img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
+                            max_bounces=bounces, seed=int(seed))
         return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
 
     def save_image(self, path, **kw):
@@ -9196,11 +9153,11 @@ class Scene:
         return self._ui_ctx
 
     def _wgsl_view(self):
-        """The scene's WGSL viewer, if it renders on WGSL: a window's, or for a headless scene
-        one made here on first use (``viewer.headless``; None where it falls back to Taichi)."""
-        if self._viewer is None and self.headless and self.backend == "wgsl":
+        """The scene's WGSL viewer: a window's, or for a headless scene one made here on
+        first use (``viewer.headless``, which raises where it can't render the scene)."""
+        if self._viewer is None and self.headless:
             from . import viewer
-            self._viewer = viewer.headless(self, self._backend_strict)
+            self._viewer = viewer.headless(self)
         return self._viewer
 
     def frame_image(self):
@@ -9210,24 +9167,18 @@ class Scene:
         if self._viewer is not None and self._viewer.session is not None:
             img = self._viewer.session.image()
         else:
-            img = self.pixels_accum.to_numpy()
+            img = np.zeros((int(self.res[0]), int(self.res[1]), 3), np.float32)      # nothing drawn yet
         return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
 
     def _window_backend(self, backend):
-        """The window's renderer (see ``backend`` in ``__init__``): "wgsl" falls back to
-        "taichi", with a log line, for a scene the WGSL renderer can't draw yet."""
+        """The renderer (see ``backend`` in ``__init__``): always "wgsl". A window raises for a
+        scene it can't draw (a ``direct_sdf`` part with no bounds to bake over); a headless
+        scene, which may only be exported or voxelised, raises on its first render instead."""
         from . import viewer
-        if self.headless:
-            return viewer.resolve_backend(backend, True)
-        # what the scene holds first: probing for wgpu is wasted on a scene it can't draw
-        why = viewer.unsupported(self)
-        if why is not None and (backend or os.environ.get("FLUIDFORM_BACKEND", "")).strip().lower() != "wgsl":
-            if (backend or os.environ.get("FLUIDFORM_BACKEND", "")).strip().lower() != "taichi":
-                log.info(f"[FluidForm] Taichi window: the WGSL renderer can't draw {why} yet")
-            return viewer.resolve_backend("taichi", False)
-        b = viewer.resolve_backend(backend, False)
-        if b == "wgsl" and why is not None:
-            raise RuntimeError(f"backend='wgsl': the WGSL renderer can't draw this scene yet ({why})")
+        b = viewer.resolve_backend(backend, self.headless)
+        why = None if self.headless else viewer.unsupported(self)
+        if why is not None:
+            raise RuntimeError(f"the WGSL renderer can't draw this scene ({why})")
         return b
 
     def _draw_pick_hud(self):
@@ -9490,7 +9441,7 @@ class Scene:
                 obj.csg_k     = 0.0
         self.sync_objects_to_gpu()
         self._build_bvh()
-        self._rt_clear_full()
+        self._scene_dirty = True          # the window restarts its accumulation
         self._rt_frame_count = 0
         self._accum_count    = 0
         self._has_settled_frame = False
