@@ -1,6 +1,6 @@
 # Step 3c — retirement map for the Taichi render suites
 
-Status: draft, 2026-11-13; gaps 1, 2, 4, 5, 7 closed the same day (see "Gaps: status"). Companion to `after_0.2.0.md` step 3c: "list each one's
+Status: 2026-11-13; the re-point and retire groups are done (see the end); gaps 1, 2, 4, 5, 7, 8, 9 closed the same day (see "Gaps: status"). Companion to `after_0.2.0.md` step 3c: "list each one's
 assertions and confirm a WGSL suite covers the behaviour before deleting. Write the
 mapping into the PR."
 
@@ -188,12 +188,50 @@ and import Taichi. `bench_sdf_ir_wgsl` is the only WGSL one. Retire the rest, ex
 `bench_issue86_gpu_voxelize` and `bench_risc_voxel_path`, which are about the voxelizer
 and may stay if the voxelizer does. *Verify* before deleting.
 
-## Re-point group (not read yet)
+## Re-point group: done
 
-`issue101_glass_see_through`, `issue26_slice_contour_gradient`, `issue89_references_render`,
-`refimage_srgb`, `scene_undo`, `scene_object_helpers`, `issue153_live_loading`,
-`fluid_sdf`, and the four printability suites. Next pass: for each, where it calls
-the Taichi render path and what `render_image(backend="wgsl")` gives.
+Each suite was read for where it called Taichi's render path.
+
+| Suite | Result |
+|---|---|
+| `refimage_srgb` T3 | renders through WGSL; the bound separates the decoded grey (0.346 of white 0.955) from an undecoded one (0.776) |
+| `scene_undo` | pixel checks use a seeded `render_image` of a dark sphere: undo restores the original picture exactly, redo matches the mutated one |
+| `scene_object_helpers` | the added box shows in the picture after `add_object` |
+| `issue101_glass_see_through` | rewritten on WGSL: the red box shows through the glass slab and is gone without it; the same slab made opaque hides it. The Direct-tier and kernel-instance checks were Taichi-only and are gone |
+| `issue26_slice_contour_gradient` | the Python tests stay. The smoke test runs the Show SDF overlay on WGSL (finite, in [0, 1], changes the picture). The source-text test of `render_overlays` goes with the kernel at step 4 |
+| `fluid_sdf` H5 | WGSL `trace` gives the fluid's id (508 pixels) in place of `render_visibility` |
+| `issue135_overhang_colour_bar` | test 2 checks the WGSL tint against `overhang_ramp` over a same-seed base (mean 0.02, 97% within 0.1). The ramp itself still comes from Taichi's `_overhang_tint`, which goes at step 4 with the overlay, so the ramp will need a NumPy source then |
+| `issue130_plate_overhang`, `issue208_min_feature_check` | the Taichi overlay-kernel checks are dropped: `wgsl_printability` R1 and R3 make the same checks. The analyser, ramp and tab checks stay |
+| `issue98_printability_controls` | P8 renders on WGSL: a printed sphere is tinted, an unprinted one is the base picture |
+| `issue153_live_loading` | no Taichi render call (`loading.render` is the CPU boot screen). No change |
+| `issue89_references_render` | R5 already renders through `frame_image` (WGSL by default). R4 (`Scene.ray_cast`) and R6 (a Taichi material probe) test Taichi evaluation, not its renderer. Left until step 4 decides whether `ray_cast` stays |
+
+Still on Taichi's render modes, for step 4 and the `set_render_tier` shim: the `render_mode[None]` and
+`set_render_tier` calls in `issue98_printability_controls` and `issue208_min_feature_check` (Build tab behaviour).
+
+## Retire group: deleted
+
+Rows marked *verify* above, settled:
+
+- `Tests/test_sphere_tracer_lod.py`: WGSL does not use the 4 mm `BAKEABLE_MIN_PERIOD` rule (no match under `fluidform/ir`).
+- `test_visibility_pass`: V4 did not pick after the camera moved. A check for it is added to `wgsl_viewer` V4.
+- `test_issue143_direct_sdf_cache`: `wgsl_grid` W6 re-renders an edit made after the first frame.
+- `test_issue67_relaxed_tracing` `last_d`: Taichi's mechanism. The WGSL equivalent is checked by its effect: M10 matches a brute-force march at the CSG cases.
+- `test_thread_primitive_render` (unregistered): T1/T2 are the `thread_external` and `thread_internal` goldens; T3's Whitworth variant was the one case no IR test had, so `sdf_ir_nodes` gains a `Thread (Whitworth G1/4 BSP)` case.
+- Benches: `bench_sdf_ir_guard` traces on the WGSL scene, so the list above was wrong about it. It stays, with `bench_sdf_ir_wgsl`, `bench_issue86_gpu_voxelize` and `bench_risc_voxel_path`.
+
+Deleted suites: `renderer_mode_switching`, `renderer_regression`, `renderer_rt_convergence` (the `Tests/Renderer/` folder),
+`raytrace_mode`, `render_modes_integration`, `render_quality_tiers`, `rt_quality`, `shading_pass`, `visibility_pass`,
+`shading_compile_perf`, `sphere_tracer_lod`, `issue77_overlay_compile`, `issue67_relaxed_tracing`,
+`issue127_132_march_overshoot`, `issue143_direct_sdf_cache`, `sdf_ir_render`, `thread_primitive_render`; and the benches
+`bench_issue67_relaxed_tracing`, `bench_ray_bvh`, `bench_profile_renderer`, `bench_phase0_grid_dispatch`, `bench_sdf_ir`,
+`bench_sdf_ir_render`.
+
+Kept on purpose: `test_certified_bounds` (its Taichi-BVH half retires at step 4, with the `set_sdf_bounds` decision) and
+`_compile_reference.py` (the model for gap 6). The "Controls window labels" check in `renderer_mode_switching` was a
+source-text check of the Direct/Ray Traced tier labels and goes with the tiers. Docs that cite the deleted suites
+(`Docs/SDF_IR.md`, `Docs/ROADMAP.md`, `Docs/DIRECT_GLASS_PERFORMANCE.md`) are records of measurements made when those
+suites existed; they are left as written.
 
 ## Suggested order
 
@@ -204,5 +242,6 @@ the Taichi render path and what `render_image(backend="wgsl")` gives.
    `wgsl_hdri` H2, `wgsl_path` P5, `wgsl_refs` R2/R3, `wgsl_viewer` V7, `wgsl_bake` B7, `wgsl_printability` R2,
    `sdf_ir_wgsl` W4, `sdf_ir_wgsl_scene` M5/M7/M9/M11-M14, `wgsl_field` F1/F6 (a NumPy reference from the field's raw
    samples, replacing `Scene.rendered_sdf`), and `renderer="taichi"` in the golden harness. Still open: `wgsl_headless`
-   H1 / `wgsl_viewer` V6 test the Taichi backend switch (both go at step 4). Then the re-point group (read it first).
-4. Delete the retire group, citing this file in the PR.
+   H1 / `wgsl_viewer` V6 test the Taichi backend switch (both go at step 4). Merged as PR 248.
+4. Done (branch `feature/wgsl-3c-repoint`): the re-point group and the retire group, above. Open: gap 6 (the WGSL
+   compile-time guard), then step 4.

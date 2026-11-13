@@ -109,6 +109,7 @@ def objects():
         "Helix": (P.Helix(1.0, 2.4, 0.9, 0.2, c, q), n.Helix),
         "Thread (M3 external)": (P.Thread("M3", length=3.0, center=c, orientation=q), n.Thread),
         "Thread (M3 internal)": (P.Thread("M3", length=3.0, external=False, center=c, orientation=q), n.Thread),
+        "Thread (Whitworth G1/4 BSP)": (P.Thread("G1/4 BSP", length=3.0, center=c, orientation=q), n.Thread),
         "Thread (tapered)": (_tapered(c, q), n.Thread),
         "Polyhedron": (P.Polyhedron(HULL, c, q, grid_res=24), n.GridSDF),
         "Spline": (P.Spline(PATH, radius=0.3, grid_res=24), n.GridSDF),
