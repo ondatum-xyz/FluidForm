@@ -3,13 +3,13 @@ Tests/test_wgsl_printability.py
 ===============================
 The Build tab's printability tints in the WGSL renderer (``wgsl_scene.Printability``,
 ``from_scene.printability``), as ``Scene.apply_overhang_overlay`` and
-``apply_feature_overlay`` draw them in Taichi's window: blended over the displayed
+``apply_feature_overlay`` drew them in Taichi's window: blended over the displayed
 colour on the camera ray's hit.
 
   R1  overhangs: a box resting on the plate, seen from below, has no red bottom;
       raised off it, it has (issue #130's check, through the WGSL path tracer)
-  R2  the tint per pixel agrees with Taichi's overlay (red / yellow / green classes)
-      on a sphere above the plate
+  R2  the tint per pixel on a sphere above the plate: the base colour with the overhang
+      rule's colour and weight over it, evaluated in NumPy from the analytic normals
   R3  minimum features: a thin wall is magenta, a narrow gap cyan, a thick block and
       an unprinted object are left alone (issue #208's checks)
   R4  the state: no printability when both are off (no PRINT kernels); the window
@@ -26,6 +26,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import taichi as ti
 
@@ -92,25 +93,48 @@ def _classes(img):
     return c
 
 
-def test_vs_taichi():
-    print("R2 the tints agree with Taichi's")
+def test_overhang_tint():
+    print("R2 the overhang tint per pixel, against the rule in NumPy")
+    from test_sdf_ir_wgsl_scene import _rays
     sph = _grey(Sphere(center=V(0, 0, 0), radius=12.0))
     bv = BuildVolume(center=[0.0, 0.0, 0.0], size=[100.0, 100.0, 100.0])
-    sc = Scene(name="p", res=(96, 64), objects=[sph], build_volume=bv, headless=True)
+    res = (96, 64)
+    sc = Scene(name="p", res=res, objects=[sph], build_volume=bv, headless=True)
     sc.show_bbox = sc.show_floor = False
     sc.show_overhang, sc.overhang_overlay_alpha = True, 1.0
     sc.sync_objects_to_gpu()
-    cam, tgt = (0.0, -25.0, 45.0), (0.0, 0.0, 0.0)
-    w = sc.render_image(samples=4, camera=(cam, tgt), backend="wgsl")
-    sc.render_raster(V(*cam), V(*tgt), 1)
-    sc.apply_overhang_overlay(V(*cam), V(*tgt), bv.build_direction, float(bv.self_supporting_angle), 1.0, 1,
-                              float(bv.plate_height()), sc._plate_tolerance())
-    t = np.ascontiguousarray(sc.pixels_accum.to_numpy().transpose(1, 0, 2)[::-1])
-    hit = (sc.vis_id.to_numpy() == 0).T[::-1]
-    cw, ct = _classes(w)[hit], _classes(t)[hit]
-    agree = float((cw == ct).mean())
-    check("the sphere shows all three tints", set(np.unique(cw)) >= {1, 2, 3}, f"{sorted(set(np.unique(cw)))}")
-    check("pixel classes agree with Taichi's overlay", agree > 0.95, f"{100 * agree:.1f}% of {hit.sum()} pixels")
+    pr = from_scene.printability(sc)
+    cam, tgt = np.array([0.0, -25.0, 45.0]), np.zeros(3)
+    tinted = sc.render_image(samples=4, camera=(tuple(cam), tuple(tgt)), backend="wgsl")
+    sc.show_overhang = False
+    base = sc.render_image(samples=4, camera=(tuple(cam), tuple(tgt)), backend="wgsl")   # seeded: the same samples
+    # the sphere's hits, analytically; render_image's rows run top first, _rays' j runs up
+    rd = _rays(res, cam, tgt)
+    b = np.einsum("ij,j->i", rd, cam)
+    disc = b * b - (cam @ cam - 144.0)
+    idx = np.nonzero(disc > 0.1 * disc.max())[0]
+    p = cam + (-b[idx] - np.sqrt(disc[idx]))[:, None] * rd[idx]
+    n = p / 12.0
+    ok, near, over = np.array([0.10, 0.90, 0.25]), np.array([1.0, 0.80, 0.05]), np.array([0.95, 0.10, 0.10])
+    bd, st = np.asarray(pr.build_dir), pr.sin_threshold
+    d = np.einsum("ij,j->i", n, bd)
+    t = np.clip((-d - st) / max(1.0 - st, 1e-4), 0.0, 1.0)[:, None]
+    m = (-d / max(st, 1e-4) * 0.6)[:, None]
+    col = np.where((d < -st)[:, None], near * (1 - t) + over * t, np.where((d < 0)[:, None], ok * (1 - m) + near * m, ok))
+    wgt = np.where(d < -st, 1.0, np.where(d < 0, 0.5, 0.25))
+    plate = (d < 0) & (np.einsum("ij,j->i", p, bd) - pr.plate_h <= pr.plate_tol)
+    col[plate], wgt[plate] = ok, 0.25
+    a = (pr.overhang_alpha * wgt)[:, None]
+    i, j = idx // res[1], idx % res[1]
+    row = res[1] - 1 - j
+    want = base[row, i] * (1 - a) + col * a
+    got = tinted[row, i]
+    err = np.abs(got - want).max(axis=1)
+    zones = {"needs support": int((d < -st).sum()), "near": int(((d >= -st) & (d < 0)).sum()), "fine": int((d >= 0).sum())}
+    check("every sphere pixel is the base colour with the rule's tint over it (mean < 0.02, 97% within 0.1)",
+          float(err.mean()) < 0.02 and float((err < 0.1).mean()) > 0.97, f"mean {err.mean():.4f}, "
+          f"{100 * (err < 0.1).mean():.1f}% of {len(idx)} pixels")
+    check("the sphere shows all three zones", min(zones.values()) > 20, f"{zones}")
 
 
 def test_features():
@@ -168,7 +192,7 @@ if __name__ == "__main__":
         print("  [SKIP] wgpu unavailable")
         sys.exit(0)
     test_plate()
-    test_vs_taichi()
+    test_overhang_tint()
     test_features()
     test_state()
     failed = _results.count(False)
