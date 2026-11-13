@@ -111,6 +111,17 @@ render kernel called (assert with a tripwire on the kernels for one CI run).
 
 ### 4. Delete Taichi's renderer
 
+**Status (2026-11-14, branch `feature/wgsl-step4`):** done except what is listed here. `scene_renderer.py` went from
+9,584 to ~5,970 lines (not ~5,000 less: what remains of its Taichi is the `.SDF` evaluation behind the grid bake,
+`closest_point`, `ray_cast`'s old march chain's SDF side and the voxel ops, which are steps 5-9). `backend="taichi"` raises,
+`FLUIDFORM_BACKEND=taichi` warns, there is no GGUI window path, `set_render_tier` is a warning no-op, `render_mode`,
+`rt_enabled` (property), `relaxed_tracing` and the G-buffer/accumulation fields are gone, and `Scene.ray_cast` runs on
+the WGSL scene. Two deviations: the Render tab keeps the SDF cache toggle (the WGSL scene bakes the same grid), and
+`overhang_ramp` / `_overhang_tint` (the Build tab's colour bar) still run a Taichi kernel; a NumPy source for the ramp
+comes with step 5. Found on the way: a hit on a baked grid reports the grid's pseudo-id (an index past the last
+object) from `trace`, so `Scene.pick_object_at` finds no object on a scene with the SDF cache on (`ray_cast` resolves
+it; picking does not yet).
+
 Remove from `scene_renderer.py`: `render_visibility`, `render_overlays`,
 `render_raytrace_sample`/`_motion`, `composite_overlays`, the tonemaps, `_blend_accum`,
 `_rt_*`, `render_raster`, `render_field_volume`, `apply_overhang_overlay`,

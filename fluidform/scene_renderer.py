@@ -135,7 +135,7 @@ def _ir_rerouted(obj) -> bool:
 # csg_mode offset marking a rerouted object's composition (10 + csg_type):
 # its `.SDF` already applies it, so _eval_obj_sdf must not blend again, but
 # relaxed tracing still needs to know the field came from a subtraction or
-# intersection (see render_visibility's csg_risky).
+# intersection.
 _IR_CSG_MODE_OFFSET = 10
 
 
@@ -514,38 +514,6 @@ BVHNodeStruct = ti.types.struct(
 
 BVH_FLAG_UNBOUNDED = 1
 BVH_FLAG_POINT_UNSAFE = 2
-
-# Activation tolerance for scene_sdf_ray_bvh: a box is treated as "ray is
-# inside it" from RAY_BVH_TOL before its entry to RAY_BVH_TOL past its exit.
-# Must stay strictly greater than every march loop's hit epsilon (0.001):
-# the empty-space bound the query returns for a box still ahead of the ray
-# is always >= this, so it can never be mistaken for a surface hit.
-RAY_BVH_TOL = 0.002
-
-# forced_obj value for scene_sdf_ray_bvh: a plain point query (nearest
-# object, no ray/tile culling). Issue #143: the id of a grid-only hit,
-# whose surface (trilinear, or grown by offset/shell) can lie outside every
-# object's box, where the ray-culled query only sees boxes ahead.
-RAY_BVH_POINT_QUERY = -2
-
-# Primary-ray tile culling: pixels are grouped into TILE_SIZE² screen tiles,
-# each holding up to TILE_CAP BVH leaves whose box can intersect the tile's
-# view frustum. A tile that overflows marks itself -1 and its rays fall back
-# to the full BVH walk.
-TILE_SIZE = 8
-TILE_CAP = 32
-
-# Per-ray candidate lists for secondary (bounce/shadow) rays: the BVH leaves a
-# ray's segment passes through, collected once when the ray starts. Kept small
-# because the list lives in registers for the whole march; a ray crossing more
-# boxes than this falls back to the per-step BVH walk.
-RAY_LIST_CAP = 8
-RAY_LIST_MIN_NODES = 7   # i.e. at least 4 leaves
-
-# Issues #127/#132: sphere-trace samples spent closing in on a surface the
-# ray stepped through (secant steps from the two samples either side), in
-# the Direct and Ray Traced marchers. The last one is taken as the hit.
-REFINE_TRIPS = 5
 
 LightStruct = ti.types.struct(
     pos=ti.math.vec3,
@@ -1011,10 +979,6 @@ class Scene:
         # process); a windowed one prints it under the ASCII banner below.
         if headless:
             _announce_version()
-        # True when vis_id/vis_depth hold data for the current frame's camera.
-        # render_raster only fills them when _needs_visibility(); pick_object_at
-        # populates them on demand when it doesn't.
-        self._vis_gbuffer_valid = False
 
         self.res = res
         self.name = name
@@ -1116,16 +1080,9 @@ class Scene:
         # Per-screen-tile primary-ray candidate lists (see _build_tile_lists /
         # scene_sdf_ray_bvh's `tile` argument). Rebuilt at the top of every
         # primary-ray kernel from the current camera, so they never go stale.
-        self.tile_size = TILE_SIZE
-        self.tile_cap  = TILE_CAP
-        self.tile_dims = ((res[0] + TILE_SIZE - 1) // TILE_SIZE,
-                          (res[1] + TILE_SIZE - 1) // TILE_SIZE)
-        self.tile_count = ti.field(ti.i32, shape=self.tile_dims)
         # Runtime copy of num_bvh_nodes: that Python int is baked into
         # kernels at first trace, so a loop bound over live nodes must read
         # this instead or it would go stale after objects are added.
-        self.bvh_node_count = ti.field(ti.i32, shape=())
-        self.tile_list  = ti.field(ti.i32, shape=self.tile_dims + (TILE_CAP,))
 
         # Phase 22 (#40): scratch field for GPU-side FluidSystem particle
         # AABB reduction — read back is 2 vec3s (24 bytes) instead of a full
@@ -1196,7 +1153,7 @@ class Scene:
         self._init_set(self.show_references, 1) # Default to shown
 
         # Object Picker — Ctrl+click to identify and highlight a scene object.
-        # highlight_obj_id: GPU field read by _apply_highlight_overlay; -1 = no selection.
+        # highlight_obj_id: the Object tab's hover highlight; -1 = no selection.
         # picked_object_id: Python int (index into self.objects), -1 = none.
         # picked_object   : the GeometryObject instance last clicked, or None.
         self.highlight_obj_id = ti.field(dtype=ti.i32, shape=())
@@ -1204,25 +1161,8 @@ class Scene:
         self.picked_object_id = -1
         self.picked_object    = None
 
-        # --- Unified render-quality tier (raster direct-lit → RT) ---
-        # 0 = Direct — render_raytrace_motion: unshadowed direct lighting
-        #     from the scene's lights + weak ambient IBL, glass stays
-        #     opaque and environment-driven. The same kernel used for the RT
-        #     camera-movement preview, so this tier looks identical whether
-        #     the camera is moving or still. Precompiled at startup so
-        #     there's no first-use hitch.
-        # 1 = Ray Traced  — full progressive multi-bounce path tracer
-        #     (render_mode=1: one-time JIT compile + accumulation).
-        # Tier and render_mode are the same value now that Single Surface
-        # (the old tier 0) is gone: 0 stays on render_mode=0 (instant
-        # raster), 1 switches render_mode to 1. See set_render_tier().
-
         self._fps = 0.0
         self._last_frame_time = _time.perf_counter()
-        self.target_fps = 60  # Set to 0 to disable the cap
-        self._still_timer = 0.0  # Seconds the camera has been stationary
-        self._has_settled_frame = False  # True once pixels_accum holds a valid frame
-        self._sdf_cache_baked = False   # True once SDF grid is baked for glass paths
         
         if camera is None:
             if self.build_volume:
@@ -1270,8 +1210,6 @@ class Scene:
         # --- Render Mode ---
         # 0 = Standard (cel-shaded, no compile delay)
         # 1 = Ray Trace (progressive path-traced accumulation)
-        self.render_mode = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.render_mode, 0)  # Default: Standard (instant startup)
 
         # ── Skylight (constant diffuse ambient) ────────────────────────────
         # A soft, omnidirectional fill that's always present regardless of
@@ -1313,15 +1251,11 @@ class Scene:
                         self.lights[i].type = 1 if l_type == 'directional' else 0
             self._after_alloc(_override_lights)
 
-        self.pixels = ti.Vector.field(3, dtype=ti.f32, shape=res)
         # TAA: accumulation buffer blends successive still-camera frames for free AA
-        self.pixels_accum = ti.Vector.field(3, dtype=ti.f32, shape=res)
-        self.taa_jitter = ti.Vector.field(2, dtype=ti.f32, shape=())
         self._accum_count = 0
         # Scratch buffer for overlays composited on top of pixels_accum
         # (currently: picked-object highlight, reference image). Written by
         # _apply_highlight_overlay / _composite_reference_image.
-        self.pixels_overlay = ti.Vector.field(3, dtype=ti.f32, shape=res)
 
         # --- Reference image overlay (import_reference_image) ---
         # A picture-in-picture overlay for tracing profiles / matching
@@ -1335,57 +1269,15 @@ class Scene:
         self.ref_image_opacity = 0.9
         self.ref_image_offset  = [0.0, 0.0]  # pixels, from the bottom-left margin
 
-        # --- OPTIMIZATION: G-Buffers for Deferred Shading ---
-        self.vis_id = ti.field(dtype=ti.i32, shape=res)
-        self.vis_depth = ti.field(dtype=ti.f32, shape=res)
         # Overhang overlay: 1 for objects that aren't part of the print (an
         # object's `printed = False`, e.g. a fluid), indexed like vis_id.
         # Zero-initialised, so every object is checked until
         # sync_objects_to_gpu() uploads the flags.
         self.overhang_skip = ti.field(dtype=ti.i32, shape=self.max_objects)
 
-        # --- Auto-relaxed sphere tracing (issue #67) ---
-        # Runtime toggle, not a ti.static flag, so relaxation ON and OFF share
-        # a single compiled kernel — the A/B has to be measurable without a
-        # recompile between configs (same method as the #65 Phase 0 bench).
-        self.relax_enabled = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.relax_enabled, 1)
-        # Ceiling on the relaxation factor, kept as a field (not a Python
-        # constant) so Tests/bench_issue67_relaxed_tracing.py can sweep it
-        # without a recompile per configuration. The paper's family works in
-        # [1, 2); the lower ceiling here buys margin against the non-exact
-        # SDFs this renderer has (TPMS level sets, smooth-min CSG), whose
-        # overestimated distances weaken the overlap test's guarantee. The
-        # sweep showed 1.9 buys ~5pp more step reduction while landing closer
-        # to that boundary on CSG scenes — not a good trade for an
-        # acceleration whose whole value is being exact.
-        self.relax_omega_max = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.relax_omega_max, 1.6)
-        # Shrink factor on the overlap test's assumed-empty region.
-        #
-        # Superseded as the fix for CSG intersection/subtraction's
-        # non-conservative max(dA, ±dB) bound — see the csg_risky guard in
-        # render_visibility and relaxed_tracing's docstring — but kept as a
-        # knob rather than deleted: a percentage margin was measured against
-        # that specific failure and rejected (the tunneling pixel only
-        # cleared at 0.8, by which point a TPMS scene needed *more* steps
-        # than plain tracing), yet the overlap test's assumed-empty region
-        # is only as good as whatever SDF produced d in general — a future
-        # non-conservative primitive/modifier the csg_risky guard doesn't
-        # know about would have no other lever. Defaults to 1.0, the paper's
-        # unmodified condition. See Tests/bench_issue67_relaxed_tracing.py
-        # --sweep for the measurement that ruled it out for the CSG case.
-        self.relax_safety = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.relax_safety, 1.0)
-        # Per-pixel sphere-trace step count for the visibility pass. Step counts
-        # are deterministic where wall-clock timing on this project is not
-        # (see #65 Phase A/B), so this is the primary acceptance measurement.
-        self.vis_steps = ti.field(dtype=ti.i32, shape=res)
 
         # --- Ray Trace Accumulation ---
         # Each pixel accumulates summed radiance across samples; divided at display time.
-        self.rt_accum        = ti.Vector.field(3, dtype=ti.f32, shape=res)
-        self.rt_sample_count = ti.field(dtype=ti.i32, shape=res)
         # Adaptive sampling: Welford online variance + tile-aggregated convergence mask.
         # rt_m2[i,j]             — running M2 per RGB channel (Welford algorithm).
         # rt_tile_converged[a,b] — 1 once every pixel in the NxN tile (a,b) has
@@ -1395,7 +1287,6 @@ class Scene:
         #   path-trace for its entire lane group, so per-pixel skipping saved
         #   little real time. Whole tiles converging together let entire warps
         #   exit early.
-        self.rt_m2           = ti.Vector.field(3, dtype=ti.f32, shape=res)
         # Primary-ray hit distance written by render_raytrace_motion, read by
         # composite_overlays (issue #81). The build-volume/slice overlay used
         # to be composited inside the motion kernel, which pulled a full copy
@@ -1403,36 +1294,19 @@ class Scene:
         # the tier-0 kernel's IR (13.4 s of a 25.2 s cold compile). Running it
         # as a separate pass over rt_accum needs only the depth the motion
         # kernel already computed, so the overlay is pixel-identical.
-        self.rt_primary_depth = ti.field(dtype=ti.f32, shape=res)
         self.rt_tile         = 8  # NxN block size for tile-aggregated convergence
         self._rt_tile_res    = ((res[0] + self.rt_tile - 1) // self.rt_tile,
                                  (res[1] + self.rt_tile - 1) // self.rt_tile)
-        self.rt_tile_converged = ti.field(dtype=ti.i32, shape=self._rt_tile_res)
         # Global convergence tracking: rt_converged_count is bumped once per
         # tile the first time it settles (see _rt_mark_converged), so
         # checking "has the whole frame converged" is an O(1) scalar
         # readback instead of a full tile-buffer scan. render() uses
         # _rt_fully_converged to skip re-sampling/tonemapping work
         # once nothing left to do would change the displayed image.
-        self.rt_converged_count = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.rt_converged_count, 0)
-        self._rt_total_tiles    = int(self._rt_tile_res[0] * self._rt_tile_res[1])
-        self._rt_fully_converged = False
         self._rt_frame_count = 0   # total samples accumulated (all strides combined)
-        self._rt_stride      = 4   # current refinement stride: 4 → 2 → 1
-        self._rt_phase_count = 0   # frames rendered at the current stride
         self._rt_compiled    = False  # True after first render_raytrace_sample JIT compile
-        self._rt_motion_compiled = False  # True after first render_raytrace_motion JIT compile
-        # Issue #153: which `grid_on` instances of render_raytrace_motion and
-        # whether render_visibility have compiled — a first use outside
-        # precompile() (e.g. the SDF cache switched on mid-session, #160)
-        # goes through the live loading screen instead of a silent stall.
-        self._motion_variants = set()
-        self._vis_compiled = False
-        self._boot = None
         # Variance threshold below which a pixel is considered converged.
         # Lower = more aggressive early-out; higher = fewer pixels skipped.
-        self.rt_adaptive_threshold = 0.001
 
         # Real-time RT tunables (Apr 2026 perf package).
         # rt_max_bounces : path depth for the still-frame quality pass.  Lowered
@@ -1448,7 +1322,6 @@ class Scene:
         #                         (vs 256 for the quality kernel).
         self.rt_max_bounces        = 3
         self.rt_motion_max_bounces = 1
-        self.rt_motion_max_steps   = 128
 
         # Phase 8: RT dynamic scene support.
         # _scene_dirty is set by sync_objects_to_gpu() when objects change.
@@ -1457,11 +1330,7 @@ class Scene:
         # _anim_mode activates when objects change on consecutive frames so the
         # renderer stays at stride=4 (live preview) until the scene settles.
         self._scene_dirty      = False
-        self._anim_mode        = False   # True while objects change every frame
-        self._anim_dirty_count = 0       # consecutive frames with _scene_dirty
 
-        if rt_enabled:
-            self._after_alloc(self.set_render_mode, 1)
 
         # --- Phase 14: Image-Based Lighting (HDRI) ---
         # Equirectangular HDRI texture sampled by RT missed rays and ambient terms.
@@ -1491,17 +1360,9 @@ class Scene:
         # Temporal EMA denoiser blends successive tonemapped RT frames so that
         # noisy single-sample orbit previews smooth out over a handful of frames.
         # Alpha = 0 → hard overwrite (classic behaviour); alpha = 1 → no update.
-        self.td_enabled      = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.td_enabled, 0)
-        self.td_alpha_motion = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.td_alpha_motion, 0.1)   # 10 frames to ~63% blend (orbit / pan)
-        self.td_alpha_static = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.td_alpha_static, 0.05)  # 20 frames to ~63% blend (still)
 
         # MIS / NEE groundwork: flag controls whether future MIS weights are
         # applied to direct-light (NEE) and BSDF-scatter contributions.
-        self.nee_enabled      = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.nee_enabled, 0)
 
         # Phase 12 (freeze_fluid): pre-allocated 128³ scratch grid avoids
         # allocating a new ti.field (and triggering Taichi JIT recompilation)
@@ -1576,7 +1437,6 @@ class Scene:
         # Allocating a fresh ti.Vector.field on every call is expensive once
         # Taichi has materialized (field allocation isn't a cheap op) and
         # accumulates across repeated ray_cast() calls; reuse one field.
-        self._ray_cast_result = ti.Vector.field(3, dtype=ti.f32, shape=3)
 
         # Initial values: full build volume (or ±50 fallback).  Overwritten by
         # _update_grid_bounds() right before the first bake.
@@ -1621,7 +1481,7 @@ class Scene:
         self._init_set(self.use_sdf_cache, 0)
         # Issue #59: Python-side persistent preference behind use_sdf_cache.
         # The GPU flag is re-derived from this on every sync_objects_to_gpu()
-        # and set_render_mode() call, so an opt-in (Scene(sdf_cache=True),
+        # call, so an opt-in (Scene(sdf_cache=True),
         # the scene.sdf_cache property, or the controls checkbox) survives
         # scene edits and tier switches instead of being stomped back to 0.
         self._sdf_cache_pref = bool(sdf_cache)
@@ -1676,8 +1536,6 @@ class Scene:
         # Uniforms field — populated each frame by sync_uniforms()
         self.uniforms = SceneUniforms.field(shape=())
 
-        self.is_initialized = False
-        self.lines_data = None
         # Accumulating boot-sequence log for show_loading() — list of
         # {"message", "detail", "progress"} dicts, newest last.
         self._boot_log = []
@@ -1914,66 +1772,7 @@ class Scene:
               f"(ti.static bakes it at first trace; flipping it later is a "
               f"silent no-op on already-compiled kernels).")
 
-    @property
-    def relaxed_tracing(self) -> bool:
-        """Whether the visibility pass uses auto-relaxed sphere tracing
-        (issue #67, Bán & Valasek 2023) instead of plain sphere tracing.
 
-        On by default. Each march step advances by ``omega * d`` rather than
-        ``d``, with ``omega`` adapted from the field's observed local
-        behaviour along the ray and clamped to [1, ``relax_omega_max``]. An
-        unbounding-sphere overlap test catches overshoot and redoes that step
-        unrelaxed. Measured at 21-24% fewer steps per pixel across every
-        analytic-primitive and CSG-union scene in Tests/goldens/scenes.py
-        (``Tests/bench_issue67_relaxed_tracing.py --goldens``).
-
-        CSG intersection/subtraction objects are excluded from relaxation
-        entirely, not merely bounded. Those two modes combine children via
-        ``max(dA, dB)`` / ``max(dA, -dB)``, a distance *over*-estimator, so
-        the overlap test's "unbounding ball of radius d is empty" premise
-        doesn't hold there — ground-truthed via an independent analytic
-        march on ``Tests/goldens/scenes.py``'s ``infill_gyroid`` (a
-        Box∩Gyroid): relaxation skipped the true nearest wall entirely and
-        reported the *second* one, 6.4 units deep. A percentage safety
-        margin on the overlap test was tried and rejected (measured: the
-        margin needed to close that gap made a TPMS scene need *more* steps
-        than plain tracing). Instead, any step whose nearest object has
-        ``csg_mode`` Subtraction(2) or Intersection(3) advances with
-        ``omega`` pinned to 1 for that step only — verified this restores
-        exactness (0 mismatches, 0.00e+00 depth delta) on every
-        infill/lattice scene in the golden registry, at the cost of the
-        step-count win specifically on those objects. A scene built entirely
-        from such objects (most TPMS infill scenes, box-clipped) therefore
-        sees **zero** step reduction — that's the guard working, not the
-        mechanism failing.
-
-        Plain (relaxation-off) tracing is not ground truth either: it drops
-        54 pixels on a sparse test scene whose rays are exactly tangent to a
-        box edge (true minimum distance ~1e-6, inside the hit band), which
-        relaxation gets right. This is ordinary silhouette-epsilon noise
-        (sub-0.05 depth disagreement), not tunneling, and remains present on
-        non-CSG objects — it predates #67 and isn't something this guard
-        addresses.
-
-        Turning it off restores bit-identical pre-#67 stepping (``omega``
-        pinned to 1 makes the step reduce to ``max(d, lod_min)``), which is
-        the baseline the A/B benchmark compares against. Only the
-        standard-mode visibility march is affected — the shadow and RT loops
-        still trace unrelaxed.
-        """
-        return bool(self.relax_enabled[None])
-
-    @relaxed_tracing.setter
-    def relaxed_tracing(self, value: bool) -> None:
-        value = bool(value)
-        if value == bool(self.relax_enabled[None]):
-            return
-        self.relax_enabled[None] = 1 if value else 0
-        # Runtime flag on an already-compiled kernel — no recompile, but RT
-        # accumulation blends samples across frames, so restart it rather
-        # than mixing pre- and post-toggle marches (same reasoning as
-        # sdf_cache's setter).
-        self._scene_dirty = True
 
     @ti.func
     def _safe_grid_fetch(self, idx):
@@ -3525,7 +3324,6 @@ class Scene:
             return
         if not self.objects:
             self.num_bvh_nodes = 0
-            self.bvh_node_count[None] = 0
             self.root_idx[None] = -1
             # Scene just emptied out — a stale use_cell_lists=1 from a prior
             # non-empty build would otherwise leave the query path trusting a
@@ -3583,7 +3381,6 @@ class Scene:
         # rebuild, i.e. up to ~1275 round-trips before this change).
         self.num_bvh_nodes = len(self.temp_nodes)
         nb = self.num_bvh_nodes
-        self.bvh_node_count[None] = nb
         if nb > 0:
             b_min_arr    = np.zeros((nb, 3), dtype=np.float32)
             b_max_arr    = np.zeros((nb, 3), dtype=np.float32)
@@ -4315,18 +4112,6 @@ class Scene:
         u[None].skylight_color     = self.skylight_color[None]
         u[None].skylight_intensity = float(self.skylight_intensity[None])
 
-    def set_render_mode(self, mode: int):
-        """Deprecated: the renderer has one mode (the progressive path tracer). Stores the
-        value (the Build tab and old scripts still read ``render_mode``) and re-derives the
-        SDF cache from the persistent ``scene.sdf_cache`` preference (issue #59)."""
-        self.render_mode[None]  = mode
-        self._rt_frame_count    = 0
-        self._rt_stride         = 4
-        self._rt_phase_count    = 0
-        self._accum_count       = 0
-        self._has_settled_frame = False
-        if hasattr(self, 'use_sdf_cache'):
-            self.use_sdf_cache[None] = 1 if getattr(self, '_sdf_cache_pref', False) else 0
 
     def set_render_tier(self, tier: int):
         """Deprecated no-op: there is one render tier now (the progressive path tracer),
@@ -4336,19 +4121,7 @@ class Scene:
                       "It will be removed in 0.4.", DeprecationWarning, stacklevel=2)
 
 
-    @property
-    def rt_enabled(self) -> bool:
-        """``True`` when the scene is in Ray Trace mode, ``False`` for raster.
 
-        Setting this property is equivalent to calling ``set_render_mode(1)`` or
-        ``set_render_mode(0)`` — accumulators are reset and RT buffers are cleared
-        automatically. Prefer ``set_render_tier`` for the full 0-1 dial.
-        """
-        return self.render_mode[None] == 1
-
-    @rt_enabled.setter
-    def rt_enabled(self, value: bool) -> None:
-        self.set_render_mode(1 if value else 0)
 
     # Number of textual call sites at which `_eval_obj_sdf` (and with it the
     # whole `evaluate_primitive` dispatch tree) is inlined across the render
@@ -4388,7 +4161,7 @@ class Scene:
 
         so a script can just call `renderer.start()` instead.
         """
-        if self._viewer is not None and not self.headless:
+        if not self.headless:
             while self.window.running:
                 self.camera.update(self.window, self.handle_input)
                 if not self.window.running:
@@ -4398,45 +4171,16 @@ class Scene:
                 if self._rt_idle():
                     _time.sleep(1.0 / 60.0)
             return
-        if self.headless or self.window is None:
-            raise RuntimeError(
-                "Scene.start() drives a live GGUI window loop — it can't run "
-                "on a headless Scene (no window was created). Call "
-                "precompile()/render() directly instead, or construct the "
-                "Scene with headless=False."
-            )
-        is_compiled = False
-        # Idle cadence once render() has nothing left to compute (see
-        # _rt_idle()) — input is still polled at this rate every loop
-        # iteration, just no longer at an uncapped busy-spin (vsync=False
-        # means this loop otherwise runs as fast as the OS will schedule it).
-        _IDLE_SLEEP_S = 1.0 / 30.0
-        while self.window.running:
-            if not is_compiled:
-                self.precompile()
-                is_compiled = True
-            else:
-                self.camera.update(self.window, self.handle_input)
-                self.render()
-                self.show()
-                if self._rt_idle():
-                    _time.sleep(_IDLE_SLEEP_S)
+        raise RuntimeError(
+            "Scene.start() drives a live window loop: it can't run on a headless Scene. "
+            "Call precompile()/render() directly instead, or construct the Scene with headless=False."
+        )
 
     def _rt_idle(self) -> bool:
-        """True when this frame hit the RT idle fast path in render().
-
-        Mirrors the ``idle`` condition in render()'s render_mode == 1
-        branch. start() uses this to stop busy-spinning the CPU loop once
-        there is genuinely nothing left to compute until the camera moves
-        or a control panel edit changes something.
-        """
-        if self._viewer is not None:
-            return self._viewer.idle and not self.camera.is_over_ui
-        return (int(self.render_mode[None]) == 1
-                and self._rt_fully_converged
-                and self._rt_stride == 1
-                and not self.camera.is_moving
-                and not self.camera.is_over_ui)
+        """True when the last frame had nothing left to compute: ``start()`` uses it to stop
+        busy-spinning the CPU loop until the camera moves or a control panel edit changes
+        something."""
+        return self._viewer.idle and not self.camera.is_over_ui
 
     def render_image(self, samples=64, res=None, camera=None, bounces=None, seed=0, backend=None):
         """Path-trace the scene to an image: float32 (H, W, 3) in [0, 1], top row first.
@@ -6135,7 +5879,6 @@ class Scene:
         self._scene_dirty = True          # the window restarts its accumulation
         self._rt_frame_count = 0
         self._accum_count    = 0
-        self._has_settled_frame = False
 
     def push_undo_state(self) -> None:
         """Snapshot the current scene and push it onto the undo stack.

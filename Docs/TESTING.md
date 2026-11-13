@@ -37,22 +37,10 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` �
 | Suite name (run_tests.py) | File | What it covers | GPU? |
 |--------------------------|------|----------------|------|
 | `sdf_primitives` | `test_sdf_primitives.py` | SDF sign + distance for all 28+ primitive types | No (CPU Taichi) |
+| `ray_cast` | `test_ray_cast.py` | `Scene.ray_cast` on the WGSL scene: hits and normals, a miss, axis-aligned rays, nearest object, grid baked | GPU (wgpu) |
 | `scene_sdf` | `test_scene_sdf.py` | BVH vs. linear scan agreement; CSG composition | CPU |
 | `sdf_ir` | `test_sdf_ir.py` | SDF IR prototype: NumPy and Taichi backends vs existing SDFs, compile cache, bounds, Lipschitz | CPU |
 | `sdf_ir_routing` | `test_sdf_ir_routing.py` | SDF IR phase 2: operators build IR; IR-routed `.SDF` bit-identical to the closures | CPU |
-| `sdf_ir_render` | `test_sdf_ir_render.py` | SDF IR phase 3: IR-certified BVH bounds, twist/shear step guard vs a brute-force march, rerouted CSG compositions, live edits without recompiles | CPU |
-| `visibility_pass` | `test_visibility_pass.py` | G-buffer: vis_id, vis_depth after ray march | CPU |
-| `shading_pass` | `test_shading_pass.py` | Shading q0 pixel correctness; NaN/Inf guards | CPU |
-| `shading_compile_perf` | `test_shading_compile_perf.py` | Cold/warm JIT compile budget | GPU |
-| `shading_q1` | `test_shading_q1.py` | Full q1 shading; glass, reflections, shadows | CPU |
-| `q1_optimizations` | `test_q1_optimizations.py` | Roughness early-exit, Fresnel skip, glass OR | CPU |
-| `raytrace_mode` | `test_raytrace_mode.py` | RT hit/miss/convergence; accumulation | CPU |
-| `render_quality_tiers` | `test_render_quality_tiers.py` | Unified raster_quality/RT slider; q0/q1/RT agreement; cache defaults | CPU |
-| `render_modes_integration` | `test_render_modes_integration.py` | Mode switching; determinism | CPU |
-| `renderer_regression` | `Renderer/test_regression_fixes.py` | Bug-fix regressions | CPU |
-| `renderer_rt_convergence` | `Renderer/test_rt_convergence.py` | RT convergence; floor, glass, banding | CPU |
-| `renderer_mode_switching` | `Renderer/test_mode_switching.py` | Raster ↔ RT state transitions | CPU |
-| `sphere_tracer_lod` | `test_sphere_tracer_lod.py` | LOD diagnostic A–G; radial artifact regression | CPU |
 | `undo_stack` | `test_undo_stack.py` | UndoStack: push/eviction/undo/redo/can_undo/can_redo border cases | No |
 | `scene_undo` | `test_scene_undo.py` | Undo/redo: geometry, CSG state (BUG-01 regression), material, RT reset, pixel diff | CPU |
 | `scene_io` | `test_scene_io.py` | SceneIO round-trip: primitive attrs, CSG, all 8 material fields, skip classes (warn), build volume, camera, lights, unknown-class graceful skip, JSON validity | CPU |

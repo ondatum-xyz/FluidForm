@@ -243,103 +243,29 @@ fallback (several of these types have no `.center` attribute at all).
 
 The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers and Taichi kernels. It owns:
 
-**GPU Buffers**
-| Buffer | Purpose |
-|--------|---------|
-| `pixels` | RGB output, written by render kernels |
-| `vis_id[i,j]` | Object hit ID from visibility pass |
-| `vis_depth[i,j]` | Ray depth `t` from visibility pass |
-| `pixels_accum` | Accumulation buffer for TAA / RT progressive refinement |
-| `rt_accum` | Running HDR radiance sum per pixel (RT mode) |
-| `rt_sample_count` | Per-pixel sample count for RT averaging |
-| `obj_buffer[]` | Packed object data (type, transform, params, material) |
-| `bvh_nodes[]` | AABB BVH tree nodes |
-| `sdf_grid` | Baked voxel SDF grid — primary render path for bakeable objects (see *RISC Optimisation Overhaul* below) |
-| `lights[]` | Light positions, colours, intensities |
-| `uniforms` | Per-frame scalar uniforms (camera, flags, bv params) |
+**Rendering** (since 0.3, Taichi no longer renders; see `Docs/plans/after_0.2.0.md` step 4)
 
-**Render Pipeline**
+`Scene` holds the scene's Taichi state (`obj_buffer`, `bvh_nodes`, `sdf_grid`, `lights`, `uniforms`) and the
+`.SDF` evaluators that the grid bake, `ray_cast`-style queries and exports still use. It draws nothing itself:
+`render()`, `precompile()`, `show()`, `pick_object_at()` and `render_image()` go to the WGSL renderer.
 
 ```
-precompile()
-  ├── render_visibility()      # ONLY when _needs_visibility() — i.e. something
-  │                            # is picked or the overhang overlay is on. Both
-  │                            # default off, so this is usually skipped and
-  │                            # compiles lazily on first use instead.
-  └── render_raytrace_motion() # tier 0's actual image
-      Does NOT compile render_raytrace_sample (lazy, on first RT use)
-
-NOTE: the render_shading_q0/q1 kernels this block used to name no longer exist
-— the raster shading pipeline was replaced by the RT-based renderer. The rest
-of this section may carry similar drift and needs a separate pass.
-
-render()  [called each frame]
-  ├── Raster mode (render_mode == 0) — see raster_quality / set_render_tier():
-  │     render_visibility()          # sphere trace → vis_id, vis_depth
-  │     render_shading_q0()          # tier 0 "Single Surface": direct light + hard shadow
-  │     render_shading_q1()          # tiers 1-2 "Reflections"/"High Detail": + reflections, glass, soft shadow
-  │     apply_overhang_overlay()     # optional overhang colouring
-  │
-  └── Ray Trace mode (render_mode == 1):
-        [first use] render_raytrace_sample(stride=1)  # JIT compile trigger
-        ── Progressive refinement sequence on camera settle ──
-        Phase 0: render_raytrace_sample(stride=4) × 4 frames
-                 _rt_fill_blocks(4)   # 4×4 block nearest-neighbour upsample
-        Phase 1: render_raytrace_sample(stride=2) × 4 frames
-                 _rt_fill_blocks(2)   # 2×2 block upsample
-        Phase 2+: render_raytrace_sample(stride=1) continuously
-                 _rt_tonemap()        # ACES + γ2.2 → pixels_accum
-
-Fluid physics (if FluidSystem objects present, not paused):
-  fs.update(min(dt, 1/30) × fluid_speed)   # called at top of render()
+Scene.render() / show() / pick_object_at() / render_image()
+  └── fluidform/viewer.py  Viewer (a window, or a HeadlessWindow for headless scenes)
+        └── fluidform/ir/from_scene.py  SceneSync: the scene's objects → IR trees, materials, lights, env
+              └── fluidform/ir/wgsl_run.py  WgslScene (wgpu): BVH, sphere tracing, shading, path tracing
+                    (progressive: ir/progressive.py), editor overlays and printability tints
 ```
 
-**Rendering Modes**
-
-*Raster* (`render_shading_q0` / `render_shading_q1` kernels, dispatched by
-`render_raster()` per `raster_quality`; replaced the old cel-shaded
-"Standard" mode — see `Docs/CHANGELOG.md`):
-- Reads `vis_id`/`vis_depth` from visibility pass.
-- Tier 0 (Single Surface, `render_shading_q0`): full PBR direct lighting
-  (Lambertian/Cook-Torrance) + hard shadow from light 0 + IBL ambient — no
-  reflections, no glass refraction. Instant, no compile delay.
-- Tiers 1-2 (Reflections / High Detail, `render_shading_q1`, `quality=1`/`2`):
-  same direct lighting plus a single-bounce reflection march and real glass
-  refraction (inner/outer march, Fresnel-weighted), soft shadow. `quality`
-  only changes step budgets, not the algorithm.
-- All raster tiers share the same lighting math as `render_raytrace_sample`
-  (see `calculate_lighting`), so raster and Ray Trace colours agree instead
-  of diverging the way cel-shading did.
-- Overlays: floor grid, build-volume bbox via `render_overlays()`.
-
-*Ray Trace* (`render_raytrace_sample` kernel):
-- Unidirectional path tracer, 8 bounces, 256 sphere-trace steps per bounce.
-- `stride` parameter: only pixels at `(i%stride==0, j%stride==0)` are computed per frame. Progressive refinement: stride 4 → 2 → 1.
-- Ray origin starts at AABB scene boundary (avoids step-budget exhaustion in empty space).
-- Glass: hit condition `|d| < 0.001`; step `max(|d|, 0.001)` for forward progress inside medium; refraction origin offset along inward normal (`-n × 0.002`).
-- Metal: throughput uses `fresnel_schlick(cos_i, mat.color)` where colour is F0.
-- **Orbit mode**: renders one fresh single-sample RT frame per orbit step (noisy but live). Progressive accumulation restarts when orbit stops.
-- **Pan/zoom**: holds last settled `pixels_accum` frame as preview; falls back to fast rasteriser if no settled frame exists yet.
-- Accumulates into `rt_accum`; `_rt_tonemap` applies ACES and γ-encodes into `pixels_accum`.
-
-**Key `@ti.func` helpers**
-
-| Function | Purpose |
-|----------|---------|
-| `scene_sdf_with_id_bvh(p, show_refs)` | Full scene SDF via BVH traversal (O(log N)) |
-| `scene_sdf_with_id(p, show_refs)` | Linear scan fallback when BVH not built |
-| `evaluate_single_sdf(obj_idx, p)` | Single-object SDF with CSG dispatch |
-| `evaluate_primitive(type_id, p, …)` | Data-driven dispatch for known type IDs |
-| `get_normal_optimized(p, obj_idx)` | 4-tap tetrahedral gradient (h = 0.0005) |
-| `render_overlays(ro, rd, t_scene, …)` | Composite floor / bounding-box |
-| `get_background(ro, rd, bg_color)` | Floor/bbox intersection for RT missed rays |
-| `calc_soft_shadow_optimized(ro, rd, …)` | BVH-accelerated penumbra shadow |
-| `intersect_aabb(ro, rd, mn, mx)` | Slab-method AABB ray intersection |
-| `_rt_fill_blocks(stride)` | Block nearest-neighbour tonemap for coarse RT display |
-| `_rt_tonemap()` | Average rt_accum, ACES tonemap, γ2.2 → pixels_accum |
-| `refract(I, N, eta)` | Snell's law refraction direction |
-| `fresnel_schlick(cos_theta, F0)` | Schlick Fresnel approximation |
-| `distribution_ggx / geometry_smith` | GGX microfacet BRDF terms |
+- One render mode: a progressive path tracer (a cheap preview while the camera moves). `Scene(rt_enabled=...)`
+  and `Scene(backend="wgsl")` are accepted for old scripts and ignored; `backend="taichi"` raises and
+  `FLUIDFORM_BACKEND=taichi` is ignored with a warning. `set_render_tier` is a deprecated no-op (removed in 0.4).
+- `Scene.render_image(samples, camera, seed, bounces)` path-traces to a float image on a headless scene; the
+  same seed repeats the image. A window needs wgpu with an adapter, rendercanvas and glfw; a headless scene needs
+  wgpu only when it renders (building, exporting and voxelising it need none).
+- `Scene.ray_cast(origin, direction)` sphere-traces one ray on the same WGSL scene (`WgslScene.trace_ray`).
+- Taichi still runs the SDF closures for the grid bake, `closest_point`, the voxeliser and marching cubes
+  (plan steps 5-9 move those off it).
 
 **Type ID Mapping** (`sync_objects_to_gpu`, `evaluate_primitive`)
 
@@ -455,27 +381,14 @@ Tests/
 ├── run_tests.py                        # CLI runner — subprocess per suite with timeout
 ├── test_sdf_primitives.py              # SDF value correctness for all 28+ primitive types
 ├── test_scene_sdf.py                   # BVH vs linear scan; CSG composition
-├── test_visibility_pass.py             # render_visibility G-buffer
-├── test_shading_pass.py                # Shading q0 pixel correctness
-├── test_shading_q1.py                  # q1 tone / shadow / glass
-├── test_q1_optimizations.py            # q1 performance regression
-├── test_shading_compile_perf.py        # Cold/warm JIT compile budget
-├── test_raytrace_mode.py               # RT hit/miss/convergence/accumulation
-├── test_render_quality_tiers.py        # Unified raster_quality/RT slider, q0/q1/RT agreement
-├── test_render_modes_integration.py    # Mode switching integration
-├── test_sphere_tracer_lod.py           # LOD & radial-artifact diagnostics (A–G)
-└── Renderer/
-    ├── test_regression_fixes.py        # Bug-fix regression suite
-    ├── test_rt_convergence.py          # RT path tracer — convergence, floor, glass
-    └── test_mode_switching.py          # Raster↔RT state transitions
+├── test_sdf_ir_*.py / test_wgsl_*.py   # the IR, its NumPy/Taichi/WGSL backends, the WGSL renderer
+├── test_ray_cast.py                    # Scene.ray_cast on the WGSL scene
+└── goldens/                            # 42 scenes rendered on WGSL (128 samples, seed 0), compared to PNGs
 ```
 
 `run_tests.py` runs each suite in a fresh subprocess (one `ti.init` per suite) with a configurable timeout.
 
-### LOD Diagnostic Suite (`test_sphere_tracer_lod.py`)
-
-| Section | What it tests |
-|---------|--------------|
+---------|--------------|
 | A | Intersection CSG SDF values at known probe points |
 | B | Depth variance for 50mm and 200mm Box∩Gyroid |
 | C | Radial uniformity of hit rate across image rings |
@@ -494,10 +407,9 @@ box.material = mat.copper            # 2. Set material
 scene = Scene(objects=[box])         # 3. Scene.__init__ calls sync_objects_to_gpu()
                                      #    → packs GeometryObject fields into obj_buffer[]
                                      #    → _build_bvh() constructs AABB tree
-scene.precompile()                   # 4. JIT-compiles Taichi kernels (first run only)
-scene.render()                       # 5. GPU kernels read obj_buffer[] / bvh_nodes[]
-                                     #    evaluate SDF, shade, write pixels[]
-scene.show()                         # 6. Taichi window blits pixels[] to screen
+scene.precompile()                   # 4. builds the WGSL scene and compiles its shaders
+scene.render()                       # 5. the WGSL renderer path-traces one more sample
+scene.show()                         # 6. the wgpu window presents the frame and the panel
 ```
 
 ---
@@ -511,12 +423,11 @@ scene.show()                         # 6. Taichi window blits pixels[] to screen
 3. Register the type ID in `SceneRenderer.evaluate_primitive()`.
 4. Add `sync_objects_to_gpu` entry for the new type ID.
 
-### Add a new rendering mode
+### Add a new rendering feature
 
-1. Write a new `@ti.kernel render_<mode>(self, cam_pos, cam_target)` in `SceneRenderer.py`.
-2. Assign a new `render_mode` integer constant.
-3. Add the dispatch branch in `render()`.
-4. Add a control in the relevant `fluidform/controls/*_tab.py`.
+Render features live in the WGSL scene: add the shader code to `fluidform/ir/wgsl_scene.py`, feed its inputs
+from `fluidform/ir/from_scene.py`, and add a control in the relevant `fluidform/controls/*_tab.py`.
+There is one render mode, so there is no dispatch to extend.
 
 ---
 
@@ -678,8 +589,8 @@ hit-ID resolution (each called at most once per pixel, not per march step).
 Every render kernel's inner sphere-march loop now compiles to a single
 trilinear sample (`sample_sdf_grid`) plus step-advance — the 32-way dispatch
 no longer bloats the inner loop IR. Adding a new primitive only recompiles the
-bake kernel. Static regression gate in `test_shading_compile_perf.py` ensures
-the invariant holds (`test_phase6_primary_path_is_grid`).
+bake kernel. (The static regression gate in `test_shading_compile_perf.py` retired with
+Taichi's renderer.)
 
 ### CSG composition
 

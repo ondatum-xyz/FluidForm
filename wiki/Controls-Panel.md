@@ -17,7 +17,7 @@ The panel is drawn by FluidForm itself inside the render window, with rounded ca
 | Collapse the panel | Click the round chevron button at the top right. |
 | Scroll a tall tab | Drag the rail on the right, or press **↑** / **↓** while hovering the panel. |
 
-The header shows the live frame rate and frame time, or the sample count in Ray Traced mode. While a value is being typed, keystrokes go to the panel: **R** won't reset the camera, and **Escape** won't close the window.
+The header shows the live frame rate and frame time, and the sample count. While a value is being typed, keystrokes go to the panel: **R** won't reset the camera, and **Escape** won't close the window.
 
 With `material_selection=True`, a small **Selection** card at the top right shows the picked object's identity and its `describe()` values, whether or not the controls panel is open.
 
@@ -28,7 +28,7 @@ The panel always shows **Render**, **Lighting**, **Slicing**, **Object**, and **
 
 ## Render
 
-- **Render Quality** — a Direct / Ray Traced choice driving `set_render_tier` (see [Rendering Modes](Rendering-Modes)), and the accumulated sample count in Ray Traced mode.
+- **Render Quality** — the accumulated sample count and the Bounces slider (see [Rendering](Rendering-Modes)).
 - **OOB & Visibility** — a Clip / Red / On choice for out-of-bounds geometry, plus Show BBox, Show Floor and Show References toggles.
 - **SDF Cache** — a checkbox that triggers `bake_sdf_grid()` when enabled.
 - **Camera** — preset views (Front, Back, Left, Right, Top, Bottom, Iso), the Auto-Orbit toggle and Reset Camera. A preset keeps the current target and zoom, and the view the camera is in is highlighted. Top looks straight down with the front (+Z) of the part toward the bottom of the screen. From code: `scene.camera.set_view("Top")`.

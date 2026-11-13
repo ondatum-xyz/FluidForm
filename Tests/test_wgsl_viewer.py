@@ -13,11 +13,12 @@ same ``InputState`` the glfw window feeds, and frames drawn off screen.
   V4  Ctrl+click picks the object under the cursor (WGSL trace) and the background
       clears it
   V5  a window resize: once it settles, the render, the overlay and the scene's res follow
-  V6  the backend: headless scenes on WGSL too; FLUIDFORM_BACKEND; fluids and point
-      clouds are drawn, a field falls back to Taichi
+  V6  the backend: always WGSL (``backend="taichi"`` raises, ``FLUIDFORM_BACKEND=taichi`` is
+      ignored); fluids, point clouds and fields are drawn
   V7  Scene.render_image on a headless scene: the objects are where a brute-force march
       puts them (top row first), a seed repeats, another resolution, save_image
   V8  a point cloud: loaded points reach the WGSL scene; unchanged, nothing restarts
+  V9  the Render tab's bounces: a new depth reaches the session and restarts the accumulation
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_viewer.py
@@ -242,6 +243,18 @@ def test_pick():
           f"{sc.picked_object_id}")
 
 
+def test_bounces():
+    print("V9 the Render tab's bounces")
+    sc, win, vw = _scene()
+    _frame(sc, win, 6)
+    spp = sc._rt_frame_count
+    bounces = int(sc.rt_max_bounces)
+    sc.rt_max_bounces = bounces + 1
+    _frame(sc, win)
+    check("a new depth reaches the session", vw.session.max_bounces == bounces + 1, f"{vw.session.max_bounces}")
+    check("and restarts the accumulation", sc._rt_frame_count < spp, f"{spp} -> {sc._rt_frame_count} spp")
+
+
 def test_resize():
     print("V5 resize")
     sc, win, vw = _scene(controls=True)
@@ -362,6 +375,7 @@ if __name__ == "__main__":
     test_input()
     test_pick()
     test_resize()
+    test_bounces()
     test_backend()
     test_render_image()
     test_cloud()

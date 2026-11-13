@@ -30,9 +30,9 @@ P12 (part 2) Export writes the printed part: STL, STL per material, STEP
     (offered only when the part is plain primitives, a hint otherwise) and
     the scene file (with a note when it can't hold every object); with
     nothing printed it writes nothing and says so
-P13 (part 2) Render Quality's Bounces slider: drawn in Ray Traced only,
+P13 (part 2) Render Quality's Bounces slider: drawn always (one render mode),
     writes Scene.rt_max_bounces (not the motion preview's depth), and
-    restarts RT accumulation (_scene_dirty) only on a frame that changes it
+    (the window restarts its accumulation on a new depth: wgsl_viewer V9)
 
 Run:
     python Tests/run_tests.py issue98_printability_controls
@@ -125,7 +125,6 @@ def _reset(build_volume=True):
     _BV.build_direction = ti.Vector([0.0, 1.0, 0.0])
     r.show_overhang = False
     r.overhang_overlay_alpha = 0.75
-    r.render_mode[None] = 0
     _SPHERE.printed = True
     _SPHERE.enabled = True
     r.sync_overhang_mask()
@@ -210,12 +209,10 @@ def test_p5_build_direction():
 def test_p6_ray_traced_mode():
     print("\n[P6 one render mode]")
     r = _reset()
-    mode = int(r.render_mode[None])
     gui = FakeGui()
     gui.override("Show Overhangs", True)
     _draw(r, gui)
     _assert(r.show_overhang is True, "turning overhangs on turns them on")
-    _assert(int(r.render_mode[None]) == mode, "and leaves the render mode alone")
     gui = FakeGui()
     _draw(r, gui)
     _assert(not any("Direct quality only" in t for t in gui.texts), "with no 'Direct only' caution",
@@ -331,14 +328,11 @@ def test_p10_label_grammar():
         gui = FakeGui()
         material_tab.draw(gui, PICK, dict(everything))
         labels |= gui.labels
-        # Controls drawn only in Ray Traced (Bounces).
-        r.render_mode[None] = 1
         gui = FakeGui()
         render_tab.draw(gui, r, dict(everything))
         labels |= gui.labels
     finally:
         r.ref_image_pixels = None
-        r.render_mode[None] = 0
     # Object rows are "[index] name": names are the scene author's.
     labels = {l for l in labels if not l.removeprefix("Select ").startswith("[")}
     _assert(len(labels) > 30, "drew the controls of every tab", f"{len(labels)} labels")
@@ -447,33 +441,23 @@ def test_p13_bounces():
     state = {"render_quality": True}
     bounces, motion = r.rt_max_bounces, r.rt_motion_max_bounces
     try:
-        gui = FakeGui()
-        render_tab.draw(gui, r, dict(state))
-        _assert("Bounces" not in gui.labels, "no Bounces slider in Direct", f"{sorted(gui.labels)}")
-
-        r.render_mode[None] = 1
         r._scene_dirty = False
         gui = FakeGui()
         render_tab.draw(gui, r, dict(state))
-        _assert("Bounces" in gui.labels, "Bounces slider in Ray Traced", f"{sorted(gui.labels)}")
+        _assert("Bounces" in gui.labels, "Bounces slider (the one render mode)", f"{sorted(gui.labels)}")
         _assert(any("glass" in t for t in gui.texts), "with a hint on what it trades", f"{gui.texts}")
-        _assert(not r._scene_dirty and r.rt_max_bounces == bounces, "an idle frame changes nothing")
+        _assert(r.rt_max_bounces == bounces, "an idle frame changes nothing")
 
         gui = FakeGui()
         gui.override("Bounces", 6)
         render_tab.draw(gui, r, dict(state))
         _assert(r.rt_max_bounces == 6, "writes Scene.rt_max_bounces", f"{r.rt_max_bounces}")
-        _assert(r._scene_dirty, "a change restarts RT accumulation")
+        # (the window restarts its accumulation on a new depth: wgsl_viewer V9)
         _assert(r.rt_motion_max_bounces == motion, "leaves the motion preview's depth alone")
 
-        r._scene_dirty = False
-        gui = FakeGui()
-        render_tab.draw(gui, r, dict(state))
-        _assert(not r._scene_dirty, "the next, unchanged frame doesn't restart it again")
     finally:
         r.rt_max_bounces, r.rt_motion_max_bounces = bounces, motion
         r._scene_dirty = False
-        r.render_mode[None] = 0
 
 
 CUSTOM = Scene(name="test_issue98_custom", res=(32, 32), objects=[Blob(radius=1.0, center=[0.0, 0.0, 0.0])],
