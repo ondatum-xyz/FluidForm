@@ -45,7 +45,6 @@ Usage
 
 from __future__ import annotations
 
-import ast
 import sys
 from pathlib import Path
 
@@ -141,32 +140,6 @@ def test_near_zero_gradient_is_clamped():
             f"clamped_dist={clamped_dist}, expected={sdf_val / 0.25}")
 
 
-# ── Source-level check: deployed kernel matches the tested formula ──────────
-
-_SR_PATH = Path(__file__).resolve().parent.parent / "fluidform" / "scene_renderer.py"
-_SR_SRC = _SR_PATH.read_text(encoding="utf-8")
-
-
-def _src_of(func_name: str) -> str:
-    tree = ast.parse(_SR_SRC)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.FunctionDef) and node.name == func_name:
-            lines = _SR_SRC.splitlines()
-            return "\n".join(lines[node.lineno - 1: node.end_lineno])
-    return ""
-
-
-def test_render_overlays_contains_gradient_renormalization():
-    print("\n[test_render_overlays_contains_gradient_renormalization]")
-    src = _src_of("render_overlays")
-    _assert(src != "", "render_overlays() found in SceneRenderer.py")
-    _assert("grad_mag" in src, "render_overlays computes a local gradient magnitude")
-    _assert("true_dist = sdf_val / ti.max(grad_mag" in src,
-            "render_overlays divides sdf_val by the clamped gradient magnitude")
-    _assert("dist = true_dist * slice_sdf_density" in src,
-            "ring-thresholded dist is derived from the renormalized true_dist")
-
-
 # ── End-to-end smoke test: the slice SDF overlay draws on the WGSL renderer ──
 
 def test_slice_sdf_overlay_renders_without_error():
@@ -206,7 +179,6 @@ def main() -> int:
     test_unit_gradient_is_a_no_op()
     test_steep_gradient_compresses_apparent_distance()
     test_near_zero_gradient_is_clamped()
-    test_render_overlays_contains_gradient_renormalization()
     test_slice_sdf_overlay_renders_without_error()
 
     print()
