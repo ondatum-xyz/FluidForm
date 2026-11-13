@@ -202,7 +202,7 @@ the Taichi render path and what `render_image(backend="wgsl")` gives.
    budget (gap 6), which needs design.
 3. Done (2026-11-13, branch `feature/wgsl-drop-taichi-refs`): the Taichi references in `wgsl_editor` E3, `wgsl_grid` W5,
    `wgsl_hdri` H2, `wgsl_path` P5, `wgsl_refs` R2/R3, `wgsl_viewer` V7, `wgsl_bake` B7, `wgsl_printability` R2,
-   `sdf_ir_wgsl` W4, `sdf_ir_wgsl_scene` M5/M7/M9/M11-M14, and `renderer="taichi"` in the golden harness. Still open:
-   `wgsl_field` F1/F6 compare with `Scene.rendered_sdf` (Taichi's SDF eval, not its renderer), and `wgsl_headless` H1 /
-   `wgsl_viewer` V6 test the Taichi backend switch (both go at step 4). Then the re-point group (read it first).
+   `sdf_ir_wgsl` W4, `sdf_ir_wgsl_scene` M5/M7/M9/M11-M14, `wgsl_field` F1/F6 (a NumPy reference from the field's raw
+   samples, replacing `Scene.rendered_sdf`), and `renderer="taichi"` in the golden harness. Still open: `wgsl_headless`
+   H1 / `wgsl_viewer` V6 test the Taichi backend switch (both go at step 4). Then the re-point group (read it first).
 4. Delete the retire group, citing this file in the PR.
