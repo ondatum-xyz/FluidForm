@@ -11,6 +11,8 @@ Taichi-only (``direct_sdf``) parts baked into grids for the WGSL renderer
   B3  ``wgsl_tree``: a Native leaf under IR operators is swapped, the rest kept;
       a second call reuses the bake (same grid, same structure)
   B4  the backend check: a bounded Native is drawable, an unbounded one is not
+  B9  ``set_sdf_bounds`` is the box a class with no grid_min / grid_max bakes over, and
+      is dropped when the object moves or its SDF changes
   B5  a scene of the class path-traces as the composed (exact IR) washer does,
       and the WGSL window takes it
   B6  the path tracer marches as far as the scene reaches (the baked examples
@@ -197,6 +199,59 @@ def test_backend():
     check("an unbounded one is not", why is not None and "Blob" in why, why)
 
 
+@ti.data_oriented
+class _Placed(Blob):
+    """A box-less class with a position, so a certificate has a placement to go stale."""
+
+    def __init__(self):
+        super().__init__()
+        self.center = ti.Vector([0.0, 0.0, 0.0])
+
+
+def test_certificate():
+    print("B9 set_sdf_bounds is the bake's box")
+    from fluidform import viewer
+    b = Blob()
+    check("a class with no box is unbounded", bool(bake.unbounded(b, b.to_ir())))
+    b.set_sdf_bounds((-1.2, -1.2, -1.2), (1.2, 1.2, 1.2))
+    check("a declared world box bounds it", not bake.unbounded(b, b.to_ir()) and viewer.unsupported(_FakeScene([b])) is None)
+    lo, hi = bake.box(b, b.to_ir(), True)
+    check("the bake's box is the declared one", np.allclose(lo, -1.2) and np.allclose(hi, 1.2), f"{lo} {hi}")
+    tree = bake.wgsl_tree(b)
+    check("the Native is baked to a grid", not bake.natives(tree) and any(isinstance(t, n.GridSDF) for t in _walk(tree)))
+    pts = RNG.uniform(-0.99, 0.99, (4000, 3))        # inside the box once it is tightened to the surface
+    exact = np.linalg.norm(pts, axis=1) - 1.0
+    got = numpy_eval.evaluate(tree, pts)
+    cell = 2.4 / 200
+    check("the baked field is the sphere's to a cell where the box holds it", np.abs(got - exact).max() < 2 * cell,
+          f"max {np.abs(got - exact).max():.4f} (cell {cell:.4f})")
+    far = RNG.uniform(-3.0, 3.0, (4000, 3))
+    far = far[np.abs(far).max(axis=1) > 1.3]
+    check("and a lower bound outside it", bool((numpy_eval.evaluate(tree, far) <= np.linalg.norm(far, axis=1) - 1.0 + 1e-4).all()))
+    w = _washer()
+    w.set_sdf_bounds((-9, -9, -9), (9, 9, 9))
+    lo, hi = bake.box(w, w.to_ir(), True)
+    check("grid_min / grid_max win over a certificate", np.allclose(lo, np.array(C) + [-1.2, -0.4, -1.2]) and np.allclose(hi, np.array(C) + [1.2, 0.4, 1.2]), f"{lo} {hi}")
+    p = _Placed()
+    p.set_sdf_bounds((-1.2, -1.2, -1.2), (1.2, 1.2, 1.2))
+    ok_before = not bake.unbounded(p, p.to_ir())
+    p.center = ti.Vector([5.0, 0.0, 0.0])
+    check("moving the object drops the certificate", ok_before and bool(bake.unbounded(p, p.to_ir())))
+    s = Blob()
+    s.set_sdf_bounds((-1.2, -1.2, -1.2), (1.2, 1.2, 1.2))
+    s.SDF = Sphere(center=[0.0, 0.0, 0.0], radius=1.0).SDF
+    check("so does replacing its SDF", bool(bake.unbounded(s, s.to_ir())))
+
+
+def _walk(t):
+    yield t
+    for c in getattr(t, "CHILDREN", ()):
+        v = getattr(t, c)
+        for x in (v if isinstance(v, (list, tuple)) else [v]):
+            if x is not None:
+                yield from _walk(x)
+
+
 def test_render():
     print("B5 rendering")
     try:
@@ -324,6 +379,7 @@ if __name__ == "__main__":
     test_tighten()
     test_tree()
     test_backend()
+    test_certificate()
     test_render()
     test_reach()
     test_paint()
