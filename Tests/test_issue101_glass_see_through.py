@@ -1,5 +1,15 @@
 #!/usr/bin/env python3
-"""Direct glass stops at its first surface; Ray Traced glass transmits.
+"""Glass transmits: a red box behind a glass slab is seen through it (#101).
+
+Rendered with the WGSL path tracer (``Scene.render_image(backend="wgsl")``). The
+Direct tier this suite used to pin (glass stops at its first surface) is gone
+with Taichi's renderer; the glass model itself is also checked against Fresnel
+and ior 1 in ``sdf_ir_wgsl_scene`` M9.
+
+  G1  behind the glass the box's red shows; with the box removed it is the
+      background (green) instead
+  G2  the same slab made opaque hides the box: it is the glass that lets the
+      box through, not a hole in the slab
 
 Run with pytest or ``python Tests/run_tests.py issue101_glass_see_through``.
 The historical filename is retained for the #101 regression suite.
@@ -9,7 +19,6 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import numpy as np
 import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False, random_seed=101)
@@ -19,6 +28,14 @@ from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene
 
 W, H = 160, 120
+
+
+def _wgpu():
+    try:
+        from fluidform.ir import wgsl_run
+        return wgsl_run.available()
+    except Exception:
+        return False
 
 
 def _mat(color, alpha=1.0, ior=1.45):
@@ -31,7 +48,7 @@ RED.material = _mat((0.9, 0.05, 0.05))
 SLAB = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([8.0, 4.0, 0.3]))
 SCENE = Scene(name="test_issue101", res=(W, H), headless=True, objects=[RED, SLAB],
               background_color=[0.2, 0.6, 0.2], use_gradient=False)
-CAM, TGT = ti.Vector([-1.5, 0.0, 14.0]), ti.Vector([-1.5, 0.0, 0.0])
+CAM = ((-1.5, 0.0, 14.0), (-1.5, 0.0, 0.0))
 
 
 def _glass():
@@ -40,45 +57,24 @@ def _glass():
     SCENE.sync_objects_to_gpu()
 
 
-def _direct():
-    SCENE.render_raster(CAM, TGT, 1)
-    return SCENE.pixels_accum.to_numpy()
-
-
-def _ray_traced():
-    # render_raster synchronises the BVH and uniforms, then discard its sample.
-    _direct()
-    SCENE._rt_clear()
-    for sample in range(32):
-        SCENE.render_raytrace_sample(CAM, TGT, sample, 1, 8)
-    SCENE._rt_tonemap()
-    return SCENE.pixels_accum.to_numpy()
+def _ray_traced(seed=0):
+    return SCENE.render_image(samples=64, seed=seed, bounces=8, camera=CAM, backend="wgsl")
 
 
 def _behind_box(frame):
-    # The box's front face projects to (65, 60). Average the interior to
-    # tolerate jitter and stochastic Fresnel decisions in Ray Traced mode.
-    return frame[63:68, 58:63].mean(axis=(0, 1))
+    # The box's front face projects to the middle of the frame. Average the
+    # interior to tolerate the noise and stochastic Fresnel decisions.
+    return frame[56:64, 63:68].mean(axis=(0, 1))
 
 
 def _is_red(color):
     return color[0] > 2.0 * color[1] and color[0] > 0.3
 
 
-def test_direct_glass_is_opaque():
-    _glass()
-    with_box = _direct()
-    assert not _is_red(_behind_box(with_box)), _behind_box(with_box)
-    RED.enabled = False
-    SCENE.sync_objects_to_gpu()
-    without_box = _direct()
-    # Hidden geometry contributes no colour in Direct, including off-centre
-    # rays looking through the slab. This is stronger than a colour threshold.
-    np.testing.assert_allclose(with_box, without_box, rtol=0.0, atol=1e-6)
-    _glass()
-
-
 def test_ray_traced_glass_is_transparent():
+    if not _wgpu():
+        print("SKIP wgpu unavailable")
+        return
     _glass()
     through_glass = _behind_box(_ray_traced())
     assert _is_red(through_glass), through_glass
@@ -89,30 +85,20 @@ def test_ray_traced_glass_is_transparent():
     _glass()
 
 
-def test_single_direct_kernel_with_or_without_glass():
+def test_opaque_slab_hides_the_box():
+    if not _wgpu():
+        print("SKIP wgpu unavailable")
+        return
     _glass()
-    _direct()
-    primal = SCENE.render_raytrace_motion._primal
-    kernels = set(primal.compiled_kernels)
-    assert len(kernels) == 1, kernels
-    # Both upload paths must leave the Direct kernel instance unchanged.
-    SLAB.material = _mat((0.6, 0.6, 0.6))
-    SCENE.sync_materials()
-    _direct()
-    assert set(primal.compiled_kernels) == kernels
-    SLAB.enabled = False
+    SLAB.material = _mat((0.95, 0.95, 0.95))
     SCENE.sync_objects_to_gpu()
-    _direct()
-    assert set(primal.compiled_kernels) == kernels
+    behind_opaque = _behind_box(_ray_traced())
     _glass()
-    _direct()
-    assert set(primal.compiled_kernels) == kernels
-    assert not hasattr(SCENE, "_motion_glass")
+    assert not _is_red(behind_opaque), behind_opaque
 
 
 def main():
-    for check in (test_direct_glass_is_opaque, test_ray_traced_glass_is_transparent,
-                  test_single_direct_kernel_with_or_without_glass):
+    for check in (test_ray_traced_glass_is_transparent, test_opaque_slab_hides_the_box):
         check()
         print(f"PASS {check.__name__}")
     print("All passed")

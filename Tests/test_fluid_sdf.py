@@ -12,7 +12,7 @@ H1  sync_objects_to_gpu assigns type_id == 32 to FluidSystem
 H2  FluidSystem.SDF returns negative at a known particle centre
 H3  _build_bvh computes a tight AABB that encompasses spawned particles
 H4  render() sets _bvh_dirty after each physics step
-H5  Visibility pass returns fluid object-id at pixels covered by particles
+H5  Primary rays (WGSL trace) return the fluid object id at pixels covered by particles
 
 Run:
     python Tests/test_fluid_sdf.py
@@ -220,12 +220,12 @@ def test_h4_bvh_dirtied_after_physics_step():
 
 
 def test_h5_visibility_pass_hits_fluid():
-    """H5 — Visibility pass returns fluid object-id at pixels covered by particles.
+    """H5 — Primary rays (WGSL trace) return the fluid object id at pixels covered by particles.
 
     Particles are spawned directly in front of the camera so the centre pixel
     should hit the fluid object rather than the floor box.
     """
-    print("\nH5  Visibility pass identifies fluid object")
+    print("\nH5  Primary rays identify the fluid object (WGSL trace)")
     # Camera at (0, 5, 20), looking at origin — particles at (0, 5, 0)
     scene, fluid = _make_fluid_scene(cam_pos=(0, 5, 20), cam_target=(0, 5, 0))
 
@@ -237,25 +237,18 @@ def test_h5_visibility_pass_hits_fluid():
     scene._bvh_dirty = True
     scene._build_bvh()
 
-    # Run visibility pass. render_visibility's primary SDF source is the
-    # baked sdf_grid (RISC Phase 6) unconditionally, even when
-    # has_analytic_layer=1 supplements it with the BVH for non-bakeable
-    # objects like this FluidSystem. Without baking first, sdf_grid is all
-    # zero -> reads as "on the surface" everywhere -> every ray falsely
-    # hits at t~0, where the nearest *bakeable* object (not the distant
-    # fluid) wins hit-id resolution.
-    scene._ensure_grid_clean()
-    scene.sync_uniforms()
-    u = scene.uniforms[None]
-    scene.render_visibility(
-        scene.camera.pos, scene.camera.target,
-        0,                       # oob_mode
-        u.has_bv, u.bv_center, u.bv_bounds,
-        1, 0,                    # pixel_stride, quality
-        1,                       # show_refs
-    )
-
-    vis_ids = scene.vis_id.to_numpy()  # shape (W, H)
+    # Sphere-trace the primary rays on the WGSL renderer (the scene's live particles
+    # are the fluid's FluidSet node). Hit ids are scene object indices.
+    try:
+        from fluidform.ir import wgsl_run
+        if not wgsl_run.available():
+            raise ImportError
+    except Exception:
+        print("  [SKIP] wgpu unavailable")
+        return
+    from fluidform.ir.from_scene import wgsl_inputs
+    ws = wgsl_inputs(scene)[0]
+    _, vis_ids, _ = ws.trace((0.0, 5.0, 20.0), (0.0, 5.0, 0.0), res=(160, 120), t_max=80.0)
     W, H = vis_ids.shape
 
     fluid_obj_idx = scene.objects.index(fluid)

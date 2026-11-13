@@ -59,12 +59,11 @@ CAM_POS    = (0.0, 0.0, -15.0)
 CAM_TARGET = (0.0, 0.0,   0.0)
 
 
-def _cp():
-    return ti.Vector(list(CAM_POS))
-
-
-def _ct():
-    return ti.Vector(list(CAM_TARGET))
+def _dark_sphere() -> Sphere:
+    """A dark red sphere: against the default light background it makes a clear picture."""
+    sphere = Sphere(radius=3.0, center=[0.0, 0.0, 0.0])
+    sphere.material = Material(color=ti.Vector([0.5, 0.05, 0.05]), metallic=0.0, roughness=0.6, alpha=1.0)
+    return sphere
 
 
 def _make_scene(objects: list) -> Scene:
@@ -76,17 +75,18 @@ def _make_scene(objects: list) -> Scene:
     )
 
 
-def _render_pixels(scene: Scene) -> np.ndarray:
-    """Run one raster render pass and return a copy of the pixel buffer.
+def _wgpu() -> bool:
+    try:
+        from fluidform.ir import wgsl_run
+        return wgsl_run.available()
+    except Exception:
+        return False
 
-    render_raster() rebuilds the BVH and rebakes the SDF cache grid itself
-    when stale, so this white-box test doesn't need to call
-    _ensure_grid_clean() before it (unlike calling render_visibility()
-    directly, which reads sdf_grid unconditionally and would see an
-    all-zero grid on the first frame otherwise).
-    """
-    scene.render_raster(_cp(), _ct(), 1)
-    return scene.pixels_accum.to_numpy().copy()
+
+def _render_pixels(scene: Scene) -> np.ndarray:
+    """A short seeded WGSL render of the scene (repeatable, so two renders of the
+    same scene are identical)."""
+    return scene.render_image(samples=8, seed=0, backend="wgsl", camera=(CAM_POS, CAM_TARGET))
 
 
 # ---------------------------------------------------------------------------
@@ -264,18 +264,15 @@ def test_undo_then_redo():
 
 
 def test_undo_pixel_differs_from_mutated():
-    """After undo, rendered pixels differ from the mutated state pixels.
-
-    Threshold lowered from the pre-tier-0-removal value: the raster tier is
-    now render_raytrace_motion (flat HDRI/skylight ambient, no directional
-    shadow), which gives less sphere-vs-background contrast than the old
-    directional-light-plus-hard-shadow kernel — so the same radius change
-    (3.0 -> 0.01) now produces a smaller but still clearly nonzero mean
-    pixel diff.
-    """
+    """Undo brings back the original image and not the mutated one (radius 3.0 ->
+    0.01, so the sphere all but vanishes)."""
     print("\n[test_undo_pixel_differs_from_mutated]")
-    sphere = Sphere(radius=3.0, center=[0.0, 0.0, 0.0])
+    if not _wgpu():
+        print("  [SKIP] wgpu unavailable")
+        return
+    sphere = _dark_sphere()
     scene  = _make_scene([sphere])
+    original_pixels = _render_pixels(scene)
 
     scene.push_undo_state()
     sphere.radius = 0.01   # near-invisible
@@ -285,14 +282,20 @@ def test_undo_pixel_differs_from_mutated():
     scene.undo()
     restored_pixels = _render_pixels(scene)
 
-    diff = np.abs(mutated_pixels.astype(float) - restored_pixels.astype(float)).mean()
-    _assert(diff > 0.02, "pixels differ after undo vs mutated baseline", f"mean diff={diff:.4f}")
+    centre = (slice(24, 40), slice(24, 40))
+    moved = np.abs(mutated_pixels[centre] - original_pixels[centre]).mean()
+    _assert(moved > 0.05, "the mutation changed the picture's centre", f"mean diff={moved:.4f}")
+    diff = np.abs(restored_pixels - original_pixels).max()
+    _assert(diff < 1e-6, "undo restores the original picture (same seed: identical)", f"max diff={diff:.2e}")
 
 
 def test_redo_pixel_matches_mutated():
     """After undo then redo, pixels match the mutated baseline again."""
     print("\n[test_redo_pixel_matches_mutated]")
-    sphere = Sphere(radius=3.0, center=[0.0, 0.0, 0.0])
+    if not _wgpu():
+        print("  [SKIP] wgpu unavailable")
+        return
+    sphere = _dark_sphere()
     scene  = _make_scene([sphere])
 
     scene.push_undo_state()          # capture initial
@@ -306,7 +309,7 @@ def test_redo_pixel_matches_mutated():
     redo_pixels = _render_pixels(scene)
 
     diff = np.abs(mutated_pixels.astype(float) - redo_pixels.astype(float)).mean()
-    _assert(diff < 1.0, "pixels after redo match mutated baseline", f"mean diff={diff:.4f}")
+    _assert(diff < 1e-6, "pixels after redo match mutated baseline (same seed: identical)", f"mean diff={diff:.4f}")
 
 
 # ---------------------------------------------------------------------------
