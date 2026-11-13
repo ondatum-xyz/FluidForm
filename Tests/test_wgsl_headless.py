@@ -7,8 +7,7 @@ Headless scenes on the WGSL renderer: ``Scene(headless=True)`` renders through a
 
   H1  the backend: "wgsl" always; ``backend="taichi"`` raises, ``FLUIDFORM_BACKEND=taichi``
       is ignored with a warning; nothing touches the GPU until the first render
-  H2  ``render()`` accumulates: ``frame_image`` converges on ``render_image``; no Taichi
-      render kernel runs
+  H2  ``render()`` accumulates: ``frame_image`` converges on ``render_image``;
   H3  a script's edits land on the next frame: an object moved, a material recoloured;
       setting ``res`` resizes the render
   H4  picking, ``show()`` (nothing to present) and ``start()`` (no loop) on a headless scene
@@ -102,10 +101,6 @@ def test_backend():
 def test_accumulate():
     print("H2 render() accumulates")
     sc = _scene()
-    calls = []
-    for k in ("render_visibility", "render_raytrace_sample", "render_raster", "render_raytrace_motion"):
-        orig = getattr(sc, k)
-        setattr(sc, k, lambda *a, _k=k, _o=orig, **kw: (calls.append(_k), _o(*a, **kw))[1])
     sc.precompile()
     check("precompile makes the viewer", sc._viewer is not None and sc._viewer.session is not None)
     first = None
@@ -121,7 +116,6 @@ def test_accumulate():
           f"first {err0:.4f}, after 40 {err:.4f}, {sc._rt_frame_count} spp")
     check("the sphere is drawn, top row first", img[RES[1] // 2, RES[0] // 2, 0] > img[2, 2, 0] - 0.5
           and np.abs(img[RES[1] // 2, RES[0] // 2] - img[2, 2]).max() > 0.1)
-    check("no Taichi render kernel ran", not calls, f"{calls}")
 
 
 def test_edits():

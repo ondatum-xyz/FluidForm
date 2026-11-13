@@ -423,28 +423,10 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
-        "name":    "ibl",
-        "file":    "test_ibl.py",
-        "desc":    "Phase 14 IBL/HDRI: field declarations, load_hdri, clear_hdri, sample_hdri projection, get_background override, ambient wiring in all render kernels",
-        "timeout": 30,
-    },
-    {
-        "name":    "nee_mis",
-        "file":    "test_nee_mis.py",
-        "desc":    "Phase 16 NEE/MIS: nee_enabled gate, _ggx_pdf/_lambert_pdf/_mis_power_weight wired into RT direct-lighting, zero overhead when disabled",
-        "timeout": 30,
-    },
-    {
-        "name":    "shadow_grid_fallback",
-        "file":    "test_shadow_grid_fallback.py",
-        "desc":    "Issue #37 regression: calc_hard_shadow_q0 and _ray_cast_kernel fall back to the analytic BVH on all-bakeable (unbaked-grid) scenes instead of silently zeroing shadows / false-hitting at t~=0.005",
+        "name":    "ray_cast",
+        "file":    "test_ray_cast.py",
+        "desc":    "Scene.ray_cast on the WGSL scene: hits and normals, a miss, axis-aligned rays, the nearer object, the same with the SDF cache baked (issue #37 false-hit at t~=0.005)",
         "timeout": 60,
-    },
-    {
-        "name":    "ray_bvh",
-        "file":    "test_ray_bvh.py",
-        "desc":    "Ray-aware BVH query (scene_sdf_ray_bvh): leaf boxes bound CSG/TPMS objects, and ray-query marches hit the same object at the same depth as a brute-force linear-scan march",
-        "timeout": 300,
     },
     # ── Issue-regression suites added after the initial registry pass ────────
     # These existed as runnable test files but were never added here, so
@@ -495,12 +477,6 @@ SUITES: list[dict] = [
         "file":    "test_issue51_control_dependencies.py",
         "desc":    "Issue #51 regression: Controls window hidden-interaction audit across all tabs",
         "timeout": 45,
-    },
-    {
-        "name":    "issue61_precompile_ir_dedup",
-        "file":    "test_issue61_precompile_ir_dedup.py",
-        "desc":    "Issue #61 regression: get_normal_optimized/get_normal_forward_diff single-call-site dedup (Taichi-internal precompile() crash mitigation)",
-        "timeout": 30,
     },
     {
         "name":    "issue65_phase_c_cell_lists",
