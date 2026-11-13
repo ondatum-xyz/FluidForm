@@ -1651,8 +1651,8 @@ class Thread(Primitives):
     Analytically-defined threaded interface geometry.
 
     Generates an SDF-based helical thread profile suitable for visualisation,
-    CSG boolean operations (cutting internal threads into bosses), and BVH-
-    accelerated ray-marching.
+    CSG boolean operations (tapping holes in bosses), and BVH-accelerated
+    ray-marching.
 
     Supports every standard in ``THREAD_DB``: ISO metric coarse/fine, UNC,
     UNF, NPT, BSPP (G-series), BSPT (R-series), and AN/MS aerospace.
@@ -1669,9 +1669,13 @@ class Thread(Primitives):
         Axial engagement length in scene units (mm).  Defaults to 5 full turns.
     external : bool
         ``True`` (default) for an external thread (boss / male fitting).
-        ``False`` for an internal thread pocket (tapped hole / female fitting).
-        For internal threads the SDF is negated so the solid region is the
-        bore+thread pocket; subtract from a boss using CSG to cut the thread.
+        ``False`` for the internal (nut) form: the field is negated, so the
+        solid is the thread's *complement*, everything outside the bore out to
+        unbounded radius over the axial length.  Use it by intersecting a boss
+        with it (see below), never by subtracting it, which would remove the
+        whole slab and keep only the threaded plug.  To tap a hole by
+        subtracting, subtract an ordinary external ``Thread`` instead: its
+        negative is the tapped hole.
     center : ti.Vector([x, y, z]), optional
     orientation : ti.Vector([qx, qy, qz, qw]), optional
 
@@ -1682,11 +1686,16 @@ class Thread(Primitives):
         thread = Thread("M10", length=12.0)
         thread.material = mat.stainless_316
 
-    Tapped M10 hole (cut into a flange)::
+    Tapped M10 hole (cut into a flange): subtract the external thread, longer
+    than the flange so the hole breaks through both faces::
 
         flange = Cylinder(radius=20, height=25, center=ti.Vector([0, 0, 0]))
-        tap    = Thread("M10", length=18.0, external=False)
-        flange.subtraction(tap)
+        flange.subtraction(Thread("M10", length=29.0))
+
+    The same hole from the internal form, by intersection::
+
+        nut = Thread("M10", length=29.0, external=False)
+        flange.intersection(nut)
 
     AN-6 (3/8-24 UNF) fuel-line boss::
 
@@ -1763,9 +1772,10 @@ class Thread(Primitives):
             t  = |φ′| / π ∈ [0, 1]           ← 0 = crest, 1 = root
             r_surface = major_r − thread_depth · t + taper · h
 
-        For external threads:  d = r − r_surface  (negative inside)
-        For internal threads:  d = r_surface − r  (negative inside bore)
-        Both intersected with axial half-plane to give finite length.
+        For external threads:  d = r − r_surface  (negative inside the screw)
+        For internal threads:  d = r_surface − r  (negative *outside* the
+                               thread surface: a nut of unbounded radius)
+        Both capped by |h| − half_len to give finite length.
         """
         # Transform to local frame (thread axis = local +Y)
         p_local = self.to_local(p, self.center, self.orientation)

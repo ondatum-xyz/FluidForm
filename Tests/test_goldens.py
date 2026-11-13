@@ -3,10 +3,9 @@ Tests/test_goldens.py
 =====================
 Golden-image regression suite driver.
 
-Each test builds its scene (on Taichi, which still builds Scenes and runs grid
-edits), path-traces it with the WGSL renderer at 256x256 (128 samples, seed 0:
-SceneSpec.renderer, "wgsl" for every golden since 0.2.0), and compares against
-the committed PNG under Tests/goldens/images/.
+Each test builds its scene (on a headless Scene, which also runs the grid edits),
+path-traces it with the WGSL renderer at 256x256 (128 samples, seed 0), and
+compares against the committed PNG under Tests/goldens/images/.
 
 Usage
 -----
@@ -16,16 +15,15 @@ Usage
     # Regenerate goldens (destructive — review diff before committing)
     pytest Tests/test_goldens.py --regen-goldens
 
-    # Single scene (comparing or regenerating: a WGSL render is seeded per
-    # scene, so it doesn't depend on what ran before it)
+    # Single scene (comparing or regenerating: a render is seeded per scene,
+    # so it doesn't depend on what ran before it)
     pytest Tests/test_goldens.py -k sphere
 
 Notes
 -----
 * Needs wgpu with a GPU adapter (the scenes skip without one).
 * Goldens are GPU-specific (the WGSL shaders' floating point): regenerate when
-  moving machines. The order_sensitive guard below applies only to a spec set
-  to renderer="taichi" (Taichi's shared ti.random() stream).
+  moving machines.
 """
 
 from __future__ import annotations
@@ -43,7 +41,6 @@ from Tests.goldens.harness import (       # noqa: E402 — after sys.path munge
     compare,
     load_golden,
     render_scene,
-    render_scene_wgsl,
     save_golden,
 )
 from Tests.goldens.scenes import SCENES   # noqa: E402
@@ -51,15 +48,10 @@ from Tests.goldens.scenes import SCENES   # noqa: E402
 
 @pytest.fixture(scope="session", autouse=True)
 def _taichi_init():
-    """Initialise Taichi once for the entire golden-test session.
-
-    arch=gpu matches the project's default (Metal on Mac, CUDA on Linux);
-    CPU backend has an extremely slow cold JIT for SceneRenderer (~15 min+)
-    whereas GPU compiles in tens of seconds. Goldens are environment-specific
-    either way — regen when moving between machines / Taichi versions.
-    """
+    """Initialise Taichi once for the session: the scenes are still built as
+    Scenes (and their grid edits run) on it. The render itself is WGSL."""
     import taichi as ti
-    ti.init(arch=ti.gpu, offline_cache=True, random_seed=0)
+    ti.init(arch=ti.gpu, offline_cache=True)
     yield
 
 
@@ -68,44 +60,12 @@ def test_golden(spec, request):
     if spec.skip:
         pytest.skip(spec.skip)
 
-    if spec.renderer == "wgsl":
-        from fluidform.ir import wgsl_run
-        if not wgsl_run.available():
-            pytest.skip("a WGSL golden needs wgpu")
-        pixels = render_scene_wgsl(spec)
-    else:
-        pixels = render_scene(spec)
-
-    if request.config.getoption("--regen-goldens") and spec.renderer == "wgsl":
-        # Seeded and drawing on no shared random stream: safe to regenerate alone.
-        path = save_golden(spec.name, pixels)
-        assert path.exists() and path.stat().st_size > 0
-        return
+    from fluidform.ir import wgsl_run
+    if not wgsl_run.available():
+        pytest.skip("a golden needs wgpu")
+    pixels = render_scene(spec)
 
     if request.config.getoption("--regen-goldens"):
-        # Isolation trap: order_sensitive scenes (mesh_bunny) render pixels
-        # that depend on Taichi's ti.random() stream position, which depends
-        # on how many random draws every earlier scene in SCENES made this
-        # session (see the order_sensitive comment on SceneSpec and the note
-        # above mesh_bunny's registration in scenes.py). A `--regen-goldens
-        # -k mesh_bunny` run captures the pixels at *zero* prior draws — a
-        # state the real suite never runs it at — silently baking in exactly
-        # the bug this guard exists to catch. Only allow regenerating such a
-        # scene when the full, unfiltered suite is running, so it's captured
-        # at the same stream position every comparison run will reach it at.
-        #
-        # #199 found the same trap is not unique to order_sensitive scenes:
-        # every scene's RT sampling shares the stream, and rounded_cylinder's
-        # golden, regenerated alone in #198, failed every full-suite run. So
-        # every scene is only regenerated as part of the full suite.
-        if len(request.session.items) < len(SCENES):
-            pytest.fail(
-                f"Refusing to regenerate '{spec.name}' from a filtered run: "
-                "every scene's pixels depend on prior scenes' ti.random() "
-                "draws. Regenerate with the full, unfiltered suite (no -k / "
-                "-m filter), or the golden will mismatch full-suite runs. "
-                "See scenes.py's order_sensitive comment."
-            )
         if spec.known_regression:
             pytest.skip(f"golden kept (known regression): {spec.known_regression}")
         path = save_golden(spec.name, pixels)

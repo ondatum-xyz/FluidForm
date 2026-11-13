@@ -11,10 +11,10 @@ SDF IR phase 4: a second backend that does not go through Taichi.
       twist about each axis, a rotated placement, a sheared and a shelled tree
   W3  sharing: a second tree of one structure reuses the compiled pipelines
       and only rewrites the parameter buffer; the new values take effect
-  W4  tracing: the WGSL sphere tracer, with the Taichi renderer's step guard,
+  W4  tracing: the WGSL sphere tracer, with the step guard the Taichi renderer had,
       against a brute-force march of the exact field on thin twisted ribbons
-      (which tunnel without the guard); and it hits the same pixels as the
-      Taichi renderer's visibility pass on the same scene and camera
+      (which tunnel without the guard); and the Taichi class objects lower to the
+      same tree
 
 W2-W4 need the optional `wgpu` package and an adapter; without them they are
 skipped (W1 always runs).
@@ -195,26 +195,14 @@ def test_trace(wgsl_run):
     wg = prog.evaluate(pts)
     check("WGSL and Taichi fields agree on the same tree", float(np.abs(tai - wg).max()) < 5e-4,
           f"max diff {np.abs(tai - wg).max():.1e}")
-    # The Taichi renderer's own visibility pass on the same scene and camera.
+    # the objects the scene is built from lower to this hand-built tree
     ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
     from fluidform.primitives import Box
-    from fluidform.scene_renderer import Scene
     V = lambda *a: ti.Vector([float(x) for x in a])
     ys = (-0.9, -0.3, 0.3, 0.9)
     objs = [Box(center=V(0, y, 0), bounds=V(3.0, 0.03, 1.2)).apply_twist(1.2, axis=0) for y in ys]
     check("the hand-built tree is the objects' to_ir()",
           all(o.to_ir() == ribbon(y) for o, y in zip(objs, ys)))
-    s = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
-    s._build_bvh()
-    s.sync_uniforms()
-    u = s.uniforms[None]
-    s.taa_jitter[None] = ti.Vector([0.0, 0.0])
-    s.render_visibility(V(*cam), V(*tgt), s.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
-    th = s.vis_id.to_numpy() >= 0
-    union_ = int((th | got).sum())
-    differ = int((th ^ got).sum())
-    check("Taichi's visibility pass and the WGSL tracer hit the same pixels (<= 1% differ)",
-          differ <= 0.01 * union_, f"{th.sum()} vs {got.sum()} hits, {differ} differ")
 
 
 if __name__ == "__main__":

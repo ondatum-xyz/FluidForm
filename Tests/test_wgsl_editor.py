@@ -10,9 +10,10 @@ build volume's frame and floor, the slice planes, the build-volume clip
       and the oob clip do; no editor leaves it unchanged
   E2  a camera ray stops at a slice's cut face, and the cut face is lit
       (its normal is the plane's)
-  E3  the overlay pass draws what Taichi's composite_overlays draws: frame,
-      floor and plane over a box and a cylinder volume, contours on a slice,
-      and a plane clipped to the scene box without a volume
+  E3  the overlay pass draws what the NumPy reference draws (each pixel's ray against the
+      frame, the floor and the slice planes): frame, floor and plane over a box and a
+      cylinder volume, contours on a slice, and a plane clipped to the scene box without
+      a volume
   E4  an object in front of the volume hides the overlays
   E5  the picked object is tinted on the display; changing only the pick
       re-tints without a restart
@@ -32,6 +33,8 @@ import taichi as ti
 
 ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
 
+from fluidform import ir
+from fluidform.ir import numpy_eval
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import BuildVolume, Scene
 
@@ -115,13 +118,125 @@ def test_cut_hits(wgsl_run, W):
           np.abs(lit - want).max() < 0.01, f"{lit} vs {want}")
 
 
-def _taichi_overlay(sc):
-    """Taichi's overlay pass over a black frame with no depth (every pixel a miss)."""
-    sc.sync_uniforms()
-    sc._rt_clear()
-    sc.rt_primary_depth.fill(1e30)
-    sc.composite_overlays(V(*CAM), V(*TGT), 1, True)
-    return _aces_gamma(sc.rt_accum.to_numpy())
+def _sd_box(p, b):
+    q = np.abs(p) - b
+    return np.linalg.norm(np.maximum(q, 0.0), axis=-1) + np.minimum(q.max(axis=-1), 0.0)
+
+
+def _sd_cylinder(p, h, r):
+    d = np.stack([np.hypot(p[:, 0], p[:, 2]) - r, np.abs(p[:, 1]) - h], -1)
+    return np.minimum(d.max(axis=-1), 0.0) + np.linalg.norm(np.maximum(d, 0.0), axis=-1)
+
+
+def _sd_box_frame(p0, b, e):
+    p = np.abs(p0) - b
+    q = np.abs(p + e) - e
+    def f(x, y, z):          # sd_box_ext: the distance to the octant's corner, not abs-folded
+        v = np.stack([x, y, z], -1)
+        return np.linalg.norm(np.maximum(v, 0.0), axis=-1) + np.minimum(v.max(axis=-1), 0.0)
+    return np.minimum(f(p[:, 0], q[:, 1], q[:, 2]),
+                      np.minimum(f(q[:, 0], p[:, 1], q[:, 2]), f(q[:, 0], q[:, 1], p[:, 2])))
+
+
+def _sd_cylinder_frame(p, h, r, t):
+    ring = np.hypot(np.hypot(p[:, 0], p[:, 2]) - r, np.abs(p[:, 1]) - h) - t
+    ax, az = np.abs(p[:, 0]), np.abs(p[:, 2])
+    d_xz = np.minimum(np.hypot(ax - r, az), np.hypot(ax, az - r)) - t
+    d_y = np.abs(p[:, 1]) - h
+    strut = np.hypot(np.maximum(d_xz, 0.0), np.maximum(d_y, 0.0)) + np.minimum(np.maximum(d_xz, d_y), 0.0)
+    return np.minimum(ring, strut)
+
+
+def _smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _overlay_np(ed, trees, objs_field):
+    """What the overlay draws over a black frame with nothing hit, as each pixel's ray meets the
+    editor's geometry: the slice planes analytically (the contour colour from the NumPy field), the
+    frame and the floor by a fine march of their distance functions. The nearest wins, as it does in
+    the shader, and the pixel is that surface's colour times its alpha, tone mapped."""
+    from test_sdf_ir_wgsl_scene import _rays
+    rd = _rays(RES, np.asarray(CAM), np.asarray(TGT))
+    ro = np.asarray(CAM, np.float64)
+    n = len(rd)
+    v = ed.volume
+    c = b = None
+    if v is not None:
+        c, b = np.asarray(v.center, np.float64), np.asarray(v.bounds, np.float64)
+        lo, hi = c - b, c + b
+    else:
+        lo, hi = np.full(3, 1e10), np.full(3, -1e10)
+    for t in trees:
+        fb = ir.analysis.finite_bounds(t)
+        if fb is not None:
+            lo, hi = np.minimum(lo, fb[0]), np.maximum(hi, fb[1])
+    lo, hi = lo - 20.0, hi + 20.0                        # the overlay's march box, 20 units out
+    s_ = np.where(np.abs(rd) < 1e-6, 1e-6, rd)
+    t0, t1 = (lo - ro) / s_, (hi - ro) / s_
+    t_in = np.maximum(0.0, np.minimum(t0, t1).max(axis=1))
+    t_out = np.maximum(t0, t1).min(axis=1)
+    in_box = t_in <= t_out
+    best, rgb, alpha = np.full(n, np.inf), np.zeros((n, 3)), np.zeros(n)
+
+    def take(t, ok, col, a):
+        win = ok & (t < best)
+        best[win] = t[win]
+        rgb[win] = np.broadcast_to(col, (n, 3))[win]
+        alpha[win] = np.broadcast_to(a, (n,))[win]
+
+    for sl in ed.slices:
+        if not sl.state or not sl.visuals & 7:
+            continue
+        nrm, h = np.asarray(sl.normal, np.float64), 0.0055   # the shader stops a hair before the plane
+        side = np.sign(ro @ nrm - sl.pos) or 1.0
+        den = np.einsum("ij,j->i", rd, nrm)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            t = (sl.pos + side * h - ro @ nrm) / den
+        p = ro + t[:, None] * rd
+        if v is not None:
+            q = p - c
+            inside = (_sd_cylinder(q, b[1], b[0]) if v.shape == 1 else _sd_box(q, b)) < 0.001
+        else:
+            inside = _sd_box(p - (lo + hi) * 0.5, (hi - lo) * 0.5) < 0.001
+        ok = in_box & np.isfinite(t) & (t > 0) & inside & (t >= t_in) & (t <= t_out)
+        if sl.visuals & 2:
+            fld = np.stack([numpy_eval.evaluate(t_, p) for t_ in trees]).min(axis=0)
+            e = 0.001
+            g = np.stack([np.stack([numpy_eval.evaluate(t_, p + dx) for t_ in trees]).min(axis=0) - fld
+                          for dx in np.eye(3) * e], -1)
+            dist = fld / np.maximum(np.linalg.norm(g, axis=-1) / e, 0.25) * ed.slice_density
+            line = 1.0 - _smoothstep(0.0, 0.1, np.abs(dist - np.floor(dist + 0.5)))[:, None]
+            base = np.where((fld < 0)[:, None], np.asarray(ed.slice_color_in), np.asarray(ed.slice_color_out))
+            take(t, ok, base * (1 - line) + line, 1.0)
+        else:
+            take(t, ok, np.array([0.1, 0.5, 0.9]), 0.2)
+    if v is not None:
+        f_c = c - np.array([0.0, b[1], 0.0])
+        for show, color, a, dist in (
+                (ed.show_bbox, v.bbox_color, v.bbox_alpha,
+                 (lambda p: _sd_cylinder_frame(p - c, b[1], b[0], v.thickness)) if v.shape == 1
+                 else (lambda p: _sd_box_frame(p - c, b, v.thickness))),
+                (ed.show_floor, v.floor_color, v.floor_alpha,
+                 (lambda p: _sd_cylinder(p - f_c, 0.1, b[0])) if v.shape == 1
+                 else (lambda p: _sd_box(p - f_c, np.array([b[0], 0.1, b[2]]))))):
+            if not show:
+                continue
+            found = np.full(n, np.inf)
+            for t in np.arange(0.0, float(np.max(t_out[in_box])) + 0.01, 0.01):
+                p = ro + t * rd
+                hit = np.isinf(found) & in_box & (t >= t_in) & (t <= t_out) & (dist(p) < 0.001)
+                found[hit] = t
+            ok = np.isfinite(found)
+            col = np.broadcast_to(np.asarray(color, np.float64), (n, 3)).copy()
+            if color is v.floor_color:
+                pf = ro + np.where(ok, found, 0.0)[:, None] * rd
+                l = pf[:, [0, 2]] - c[[0, 2]]
+                dd = l - np.floor(l / 5.0 + 0.5) * 5.0
+                col[(dd * dd).sum(axis=1) < 0.1] *= 0.5
+            take(found, ok, col, a)
+    return _aces_gamma(rgb * alpha[:, None]).reshape(RES[0], RES[1], 3), best
 
 
 def _wgsl_overlay(wgsl_run, W, sc, objs):
@@ -151,7 +266,8 @@ def _scene(bv=None, slices=()):
 
 
 def test_overlays(wgsl_run, W):
-    print("E3 overlays vs Taichi's composite_overlays")
+    print("E3 overlays vs the NumPy reference")
+    from fluidform.ir.from_scene import editor
     cases = [
         ("box volume, frame and floor", BuildVolume((0, 0, 0), (24, 12, 20)), ()),
         ("cylinder volume", BuildVolume((0, 0, 0), (20, 12, 20), shape="cylinder"), ()),
@@ -161,12 +277,13 @@ def test_overlays(wgsl_run, W):
     ]
     for name, bv, slices in cases:
         sc, objs = _scene(bv, slices)
-        a = _taichi_overlay(sc)
+        trees = [o.to_ir() for o in objs]
+        a, _ = _overlay_np(editor(sc), trees, None)
         b = _wgsl_overlay(wgsl_run, W, sc, objs)
         d = np.abs(a - b)
         drawn = (a.max(axis=2) > 0.02).mean()
         off = (d.max(axis=2) > 0.05).mean()
-        check(f"{name}: matches", d.mean() < 0.002 and off < 0.005,
+        check(f"{name}: matches", d.mean() < 0.002 and off < 0.005 and drawn > 0.01,
               f"MAE {d.mean():.5f}, {100 * off:.2f}% of pixels off, {100 * drawn:.0f}% drawn")
 
 
