@@ -91,6 +91,21 @@ session was rendering with it on 2026-11-12).
   suites already trust elsewhere: the NumPy evaluator, the brute-force march, and the
   WGSL goldens. Drop `renderer="taichi"` from `Tests/goldens/harness.py`.
 
+*Decisions (2026-11-13), from the retirement map (`3c_test_mapping.md`):*
+
+- **Dropped with the kernels, no port:** the temporal denoiser, next-event estimation and MIS
+  (`td_enabled`, `nee_enabled`, `_mis_power_weight`; off by default, no control or example
+  switched them on, the WGSL window accumulates to convergence instead). Cost to record in the
+  CHANGELOG: a scene lit only by small emissive objects converges more slowly. "Wireframe" was
+  never a mode (a leftover name for the raster tier). `render_mode` and the tier slider go with the renderer.
+- **`set_render_tier` stays one release as a deprecated no-op** (warns), because
+  `Examples/Features/example_lens_refraction.py` and `ARCHITECTURE.md` use it; delete in 0.4.
+- **`set_sdf_bounds` stays** (documented in `DIRECT_SDF_TO_IR.md`) and becomes the box the WGSL
+  bake uses when a `direct_sdf` part has no `grid_min`/`grid_max`; the Taichi BVH half of
+  `test_certified_bounds` retires, the Python-side validation and invalidation checks stay.
+- **The thread golden is missing** (this plan said "thread rendering: goldens"; there is none).
+  Thread is checked against NumPy (`test_sdf_ir_nodes`, M11); add a `thread_*` golden.
+
 Gate: every registered suite passes with `FLUIDFORM_BACKEND=wgsl` forced and no
 render kernel called (assert with a tripwire on the kernels for one CI run).
 

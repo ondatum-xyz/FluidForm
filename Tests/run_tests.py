@@ -166,8 +166,14 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_path",
         "file":    "test_wgsl_path.py",
-        "desc":    "WGSL path tracer (WgslScene.path_trace): background, seeded random streams and 1/sqrt(n) noise, global illumination from bounces, no bias against the committed Taichi goldens of plain opaque scenes (needs wgpu)",
+        "desc":    "WGSL path tracer (WgslScene.path_trace): background, seeded random streams and 1/sqrt(n) noise, global illumination from bounces, no bias against the committed Taichi goldens of plain opaque scenes; the tone map is finite and in [0, 1]; the build plate and every theme through Scene.render_image (needs wgpu)",
         "timeout": 600,
+    },
+    {
+        "name":    "wgsl_march",
+        "file":    "test_wgsl_march.py",
+        "desc":    "WGSL sphere tracer on a roughened sphere and a close-up Box-Gyroid against a brute-force march: no ray steps through the surface, hits lie on it, no radial falloff (needs wgpu)",
+        "timeout": 900,
     },
     {
         "name":    "wgsl_grid",
