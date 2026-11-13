@@ -6,7 +6,8 @@ Scene registry for the golden-image regression harness.
 Each entry is a SceneSpec with a zero-arg `build` callable that returns
 (list_of_objects, background_rgb). Kept small & deterministic:
 
-* Analytic primitives   — one per type_id in the dispatch catalog
+* Analytic primitives   — one per type_id in the dispatch catalog, and the
+                          Thread fitting (external, and a tapped boss cut away)
 * Infills               — one per TPMS/lattice type
 * CSG                   — hard union, smooth union, subtract+intersect
 * Modifiers             — surface_roughen, tile (domain repetition)
@@ -95,6 +96,25 @@ def _helix() -> Tuple[list, Vec3]:
     from fluidform.primitives import Helix
     return [Helix(radius=3.0, height=6.0, pitch=2.0, thickness=0.5,
                   center=[0, 0, 0], **_mat())], _BG
+
+
+def _thread_external() -> Tuple[list, Vec3]:
+    from fluidform.primitives import Thread
+    return [Thread("M8", length=9.0, center=[0, 0, 0], **_mat())], _BG
+
+
+def _thread_internal() -> Tuple[list, Vec3]:
+    """A tapped boss cut away on the camera side, so the thread inside shows.
+
+    An internal Thread's field is solid *outside* the bore (a nut of unbounded radius
+    and finite length), so the boss is intersected with it; subtracting it would keep
+    only the plug."""
+    from fluidform.primitives import Box, Cylinder, Thread
+    boss = Cylinder(radius=6.0, height=9.0, center=[0, 0, 0], **_mat())
+    tap = Thread("M8", length=11.0, external=False, center=[0, 0, 0])
+    cut = Box(center=[0, 0, -4.0], bounds=[8, 8, 4.0])
+    boss.intersection(tap, k=0).subtraction(cut, k=0)
+    return [boss], _BG
 
 
 def _rounded_box() -> Tuple[list, Vec3]:
@@ -443,6 +463,8 @@ SCENES: List[SceneSpec] = [
     SceneSpec("pipe",              _pipe),
     SceneSpec("pyramid",           _pyramid),
     SceneSpec("helix",             _helix),
+    SceneSpec("thread_external",   _thread_external),
+    SceneSpec("thread_internal",   _thread_internal),
     SceneSpec("rounded_box",       _rounded_box),
     SceneSpec("ellipsoid",         _ellipsoid),
     SceneSpec("hex_prism",         _hex_prism),
