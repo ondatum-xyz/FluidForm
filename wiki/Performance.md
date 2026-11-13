@@ -1,6 +1,6 @@
 # Performance
 
-FluidForm's performance model rests on three pillars: BVH spatial acceleration, an optional SDF bake grid, and level-of-detail (LOD) for lattices. All of it applies underneath both render tiers (see [Rendering Modes](Rendering-Modes)).
+FluidForm's performance model rests on three pillars: BVH spatial acceleration, an optional SDF bake grid, and level-of-detail (LOD) for lattices. All of it applies underneath the WGSL path tracer (see [Rendering](Rendering-Modes)).
 
 ## BVH acceleration
 
@@ -19,19 +19,19 @@ A 256³ voxel grid (`sdf_grid`) that can hold a baked SDF for faster-but-fuzzier
 
 ## Compile-time costs, not runtime
 
-`ti.init(arch=ti.gpu, offline_cache=True)` runs automatically the first time `Scene` needs it. `offline_cache=True` persists compiled kernels to disk, so the **first** run after installing or editing `fluidform/` source is slow (full JIT compile), and every run after that is fast. Switching into Ray Trace mode compiles that kernel on first use too — a one-time cost per process, not per frame. See [Installation](Installation) and [Rendering Modes](Rendering-Modes).
+`ti.init(arch=ti.gpu, offline_cache=True)` runs automatically the first time `Scene` needs it. `offline_cache=True` persists compiled kernels to disk, so the **first** run after installing or editing `fluidform/` source is slow (full JIT compile), and every run after that is fast. The WGSL renderer compiles its shaders on first use too — a one-time cost per process, not per frame. See [Installation](Installation) and [Rendering Modes](Rendering-Modes).
 
 ## What actually costs GPU time
 
 Roughly, in order of impact for a typical scene:
-1. Ray Traced mode's per-bounce path tracing (multiple bounces × samples, vs. Reflections mode's single pass)
+1. The path tracer's per-bounce cost (more bounces and more samples mean a slower, cleaner frame)
 2. Fine-period, high-thickness-gradient TPMS lattices evaluated at full detail across the whole frame
 3. Large numbers of un-BVH-friendly overlapping objects (the BVH helps most when objects are spatially separated; deeply overlapping AABBs degrade toward linear)
 4. Fluid particle count (`FluidSystem.max_particles`) — more particles means more neighbor lookups per step
 
-If a scene is unexpectedly slow, check render tier first, then lattice period/LOD settings, before assuming it's a primitive-count problem — the BVH usually makes primitive count itself a non-issue.
+If a scene is unexpectedly slow, check the Bounces setting first, then lattice period/LOD settings, before assuming it's a primitive-count problem — the BVH usually makes primitive count itself a non-issue.
 
 ## See also
 
-- [Rendering Modes](Rendering-Modes) — the two render tiers this all sits underneath
+- [Rendering](Rendering-Modes) — the path tracer this all sits underneath
 - [Architecture](Architecture) — internals, for anyone extending the renderer itself

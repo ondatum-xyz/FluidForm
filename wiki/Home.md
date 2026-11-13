@@ -27,7 +27,7 @@ This wiki is the detailed reference. The [README](https://github.com/GibbinsJosh
 | [Mesh Import & Export](Mesh-Import-and-Export) | STL/OBJ/3MF → SDF, and SDF → STL via marching cubes |
 | [Fields & Point Clouds](Fields-and-Point-Clouds) | Density fields that drive variable infill thickness |
 | [Fluid Simulation](Fluid-Simulation) | The particle-based fluid system |
-| [Rendering Modes](Rendering-Modes) | The two render tiers and how quality scales |
+| [Rendering](Rendering-Modes) | The WGSL path tracer, `render_image`, requirements |
 | [Controls Panel](Controls-Panel) | The built-in GGUI panel — every tab, what it controls |
 | [Camera & Keyboard](Camera-and-Keyboard) | Orbit/pan/zoom and every keybinding |
 | [Examples](Examples) | What each example script demonstrates |

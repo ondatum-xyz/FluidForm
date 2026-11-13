@@ -204,10 +204,7 @@ class ControlsWindow:
         fps = float(getattr(r, "_fps", 0.0) or 0.0)
         parts = [f"{fps:4.1f} fps"]
         try:
-            if getattr(r, "_viewer", None) is not None or int(r.render_mode[None]) == 1:
-                parts.append(f"{int(r._rt_frame_count)} spp")
-            elif fps > 0:
-                parts.append(f"{1000.0 / fps:4.1f} ms")
+            parts.append(f"{int(r._rt_frame_count)} spp")
         except Exception:
             pass
         return "  ".join(parts)
