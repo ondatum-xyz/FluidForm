@@ -117,7 +117,9 @@ custom field), keep the class and tell the renderer what it needs.
     `orientation`; without `center` it gives up and the object is unbounded);
   - `set_sdf_bounds(lo, hi)` for a world-space box you certify yourself. It must
     contain the whole non-positive region, including any blend growth, and it is
-    dropped if the SDF or placement changes afterwards.
+    dropped if the SDF or placement changes afterwards. It is also the box the
+    WGSL window bakes the part over when the class has no `grid_min` / `grid_max`
+    (those win if both are set).
 
   A box that is too small makes the tracer step through your solid; there is no
   default because a wrong one is worse than none.

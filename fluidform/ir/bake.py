@@ -10,8 +10,9 @@ stays exact and only the Native part is an approximation.
 The box is the Native's own ``bounds``, else the object's ``grid_min`` /
 ``grid_max`` or ``bounds_min`` / ``bounds_max`` (local to ``center`` and
 ``orientation`` when it has them, as ``Scene._object_world_aabb`` reads them),
-padded by two cells. A Native with neither stays Native (the WGSL renderer
-refuses it). Outside the box the field is the distance to the box plus the
+else the world box it declared with ``set_sdf_bounds`` (dropped when its SDF or
+placement changes), padded by two cells. A Native with none stays Native (the
+WGSL renderer refuses it). Outside the box the field is the distance to the box plus the
 smallest sample on its faces: for a field whose surface lies inside the box,
 the path to the surface crosses a face, so that is still a lower bound. A box
 the part reaches past (a face sample at or under zero: hand-set ``grid_min`` /
@@ -57,13 +58,18 @@ def unbounded(obj, tree=None) -> list:
 
 
 def _attr_box(obj):
-    """World (lo, hi) from the object's grid/bounds attributes, or None."""
+    """World (lo, hi) from the object's grid/bounds attributes, else its ``set_sdf_bounds``
+    certificate, or None."""
     lo = getattr(obj, "grid_min", None)
     hi = getattr(obj, "grid_max", None)
     if lo is None or hi is None:
         lo, hi = getattr(obj, "bounds_min", None), getattr(obj, "bounds_max", None)
     if lo is None or hi is None:
-        return None
+        hint = getattr(obj, "sdf_bounds_hint", None)
+        cert = hint(include_ir=False) if callable(hint) else None
+        if cert is None:
+            return None
+        return np.asarray(cert[0], np.float64), np.asarray(cert[1], np.float64)   # already world
     lo, hi = np.asarray([float(v) for v in lo]), np.asarray([float(v) for v in hi])
     center = getattr(obj, "center", None)
     if center is None:

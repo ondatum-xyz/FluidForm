@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`set_sdf_bounds` is the WGSL bake's box.** A `direct_sdf` class with no `grid_min`/`grid_max` or
+  `bounds_min`/`bounds_max` used to be refused by the WGSL window (and fall back to Taichi); if it has declared a
+  world box with `set_sdf_bounds`, that box is baked over (the attribute boxes still win; the declaration is
+  dropped when the object moves or its SDF changes). `Tests/test_wgsl_bake.py` B9.
+- **Tests: WGSL coverage ahead of retiring Taichi's suites (plan step 3c).** New `wgsl_march` (a roughened sphere
+  and a close-up Box-Gyroid against a brute-force march); `wgsl_path` P6-P8 (tone map finite and in [0, 1], the
+  build plate and every theme through `Scene.render_image`); `thread_external` and `thread_internal` goldens.
+  The retirement map is `Docs/plans/3c_test_mapping.md`.
 - **Glass keeps its tint where it overlaps an opaque part (WGSL).** Glass is tinted when a ray leaves it,
   and a ray that met an opaque surface first was never tinted. Two baked `direct_sdf` parts that touch (a
   fluid in a channel of the printed body) overlap by a fraction of a cell, since trilinear samples shrink the
