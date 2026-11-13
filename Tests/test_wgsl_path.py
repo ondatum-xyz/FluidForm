@@ -139,9 +139,9 @@ def test_goldens(wgsl_run):
               f"MAE {mae:.4f} (tol {spec.tol_mae})")
     # A cached, unedited composite drawn through the scene grid against the analytic
     # golden of the same geometry (1.5x its tolerance: the grid's trilinear rounding).
-    from Tests.goldens.harness import render_scene_wgsl
+    from Tests.goldens.harness import render_scene
     by_name = {s.name: s for s in SCENES}
-    img = render_scene_wgsl(by_name["sdf_cache_composite"])
+    img = render_scene(by_name["sdf_cache_composite"])
     cand = (np.clip(img, 0, 1).transpose(1, 0, 2) * 255 + 0.5).astype(np.uint8) / 255.0
     diff = cand - load_golden("composite_three")
     tol = 1.5 * by_name["composite_three"].tol_mae
