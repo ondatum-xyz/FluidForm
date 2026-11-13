@@ -13,8 +13,8 @@ P2  The toggle sets Scene.show_overhang; an idle frame changes nothing
 P3  Max Overhang round-trips to BuildVolume.self_supporting_angle(_deg)
 P4  Opacity writes Scene.overhang_overlay_alpha
 P5  Build Direction cycles the build volume's direction through the axes
-P6  In Ray Traced mode, turning overhangs on drops to Direct (the overlay
-    only exists there); left on in RT, a caution hint says so
+P6  Turning overhangs on leaves the render mode alone (the overlay draws in every
+    frame; there is no Direct-only caution)
 P7  Printed Objects: unticking an object sets its `printed` flag and the
     overlay's GPU mask; sync_objects_to_gpu() uploads the flags too
 P8  The overlay (WGSL renderer) leaves an unprinted object's pixels alone and
@@ -208,26 +208,18 @@ def test_p5_build_direction():
 
 
 def test_p6_ray_traced_mode():
-    print("\n[P6 ray traced mode]")
+    print("\n[P6 one render mode]")
     r = _reset()
-    calls = []
-    original = r.set_render_tier
-    r.set_render_tier = lambda tier: calls.append(tier)
-    try:
-        r.render_mode[None] = 1
-        gui = FakeGui()
-        gui.override("Show Overhangs", True)
-        _draw(r, gui)
-        _assert(calls == [0], "turning overhangs on in RT drops to Direct", f"calls={calls}")
-        _assert(r.show_overhang is True, "and turns them on")
-        # Left on in RT (e.g. the user switched back): a caution hint says so.
-        gui = FakeGui()
-        _draw(r, gui)
-        _assert(any("Direct quality only" in t for t in gui.texts), "hint while on in RT",
-                f"texts={gui.texts}")
-    finally:
-        r.set_render_tier = original
-        r.render_mode[None] = 0
+    mode = int(r.render_mode[None])
+    gui = FakeGui()
+    gui.override("Show Overhangs", True)
+    _draw(r, gui)
+    _assert(r.show_overhang is True, "turning overhangs on turns them on")
+    _assert(int(r.render_mode[None]) == mode, "and leaves the render mode alone")
+    gui = FakeGui()
+    _draw(r, gui)
+    _assert(not any("Direct quality only" in t for t in gui.texts), "with no 'Direct only' caution",
+            f"texts={gui.texts}")
 
 
 def test_p7_printed_objects():

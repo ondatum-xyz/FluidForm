@@ -266,9 +266,14 @@ def test_backend():
     old = os.environ.get("FLUIDFORM_BACKEND")
     try:
         os.environ["FLUIDFORM_BACKEND"] = "taichi"
-        check("FLUIDFORM_BACKEND=taichi", viewer.resolve_backend(None, False) == "taichi")
+        check("FLUIDFORM_BACKEND=taichi is ignored", viewer.resolve_backend(None, False) == "wgsl")
         os.environ.pop("FLUIDFORM_BACKEND")
         check("default: wgsl (wgpu, rendercanvas and glfw are here)", viewer.resolve_backend(None, False) == "wgsl")
+        try:
+            viewer.resolve_backend("taichi", False)
+            check("backend='taichi' raises", False)
+        except ValueError:
+            check("backend='taichi' raises", True)
         try:
             viewer.resolve_backend("metal", False)
             check("an unknown backend raises", False)
