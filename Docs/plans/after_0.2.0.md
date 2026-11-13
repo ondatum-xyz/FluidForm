@@ -118,9 +118,10 @@ render kernel called (assert with a tripwire on the kernels for one CI run).
 `rt_enabled` (property), `relaxed_tracing` and the G-buffer/accumulation fields are gone, and `Scene.ray_cast` runs on
 the WGSL scene. Two deviations: the Render tab keeps the SDF cache toggle (the WGSL scene bakes the same grid), and
 `overhang_ramp` / `_overhang_tint` (the Build tab's colour bar) still run a Taichi kernel; a NumPy source for the ramp
-comes with step 5. Found on the way: a hit on a baked grid reports the grid's pseudo-id (an index past the last
-object) from `trace`, so `Scene.pick_object_at` finds no object on a scene with the SDF cache on (`ray_cast` resolves
-it; picking does not yet).
+comes with step 5. Found on the way, and fixed in the same PR: a hit on a baked grid reports the grid's pseudo-id (an
+index past the last object) from `trace`, so `Scene.pick_object_at` found no object on a scene with the SDF cache on;
+`Viewer.pick` now resolves it as `ray_cast` does (`Scene._grid_hit_owner`). The reference image (`import_reference_image`)
+is drawn again, by the window's present pass.
 
 Remove from `scene_renderer.py`: `render_visibility`, `render_overlays`,
 `render_raytrace_sample`/`_motion`, `composite_overlays`, the tonemaps, `_blend_accum`,

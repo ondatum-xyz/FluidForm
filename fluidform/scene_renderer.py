@@ -1253,15 +1253,13 @@ class Scene:
 
         # TAA: accumulation buffer blends successive still-camera frames for free AA
         self._accum_count = 0
-        # Scratch buffer for overlays composited on top of pixels_accum
-        # (currently: picked-object highlight, reference image). Written by
-        # _apply_highlight_overlay / _composite_reference_image.
 
         # --- Reference image overlay (import_reference_image) ---
         # A picture-in-picture overlay for tracing profiles / matching
         # materials against a source image while modelling. None until
         # import_reference_image() is called.
-        self.ref_image_pixels  = None  # ti.Vector.ndarray(4, f32, shape=(h, w)), RGBA in [0, 1]
+        self.ref_image_pixels  = None  # (h, w, 4) float32 RGBA in [0, 1], top row first
+        self._ref_image_version = 0    # bumped when the picture changes: the viewer re-uploads it
         self.ref_image_w       = 0
         self.ref_image_h       = 0
         self.show_ref_image    = False
@@ -2116,20 +2114,25 @@ class Scene:
         n = np.array([v[0] - v[1], v[2] - v[3], v[4] - v[5]])
         n = n / (np.linalg.norm(n) or 1.0)
         if obj >= len(self.objects):
-            # a baked grid stands in for the grid-backed objects: the hit belongs to
-            # whichever of them has the surface at this point
-            best, obj = np.inf, -1
-            for k, o in enumerate(self.objects):
-                try:
-                    from .ir import numpy_eval
-                    d_o = abs(float(numpy_eval.evaluate(o.to_ir(), p[None, :])[0]))
-                except Exception:                                  # noqa: BLE001 (no NumPy form: skip it)
-                    continue
-                if d_o < best:
-                    best, obj = d_o, k
+            obj = self._grid_hit_owner(p)
         return {'hit': True, 'point': tuple(float(x) for x in p), 'normal': tuple(float(x) for x in n),
                 'obj_id': int(obj), 'depth': float(depth)}
 
+
+    def _grid_hit_owner(self, point) -> int:
+        """The object whose surface is nearest ``point``, for a trace that hit the baked grid
+        (it reports an id past the last object, since one grid stands in for every grid-backed
+        object); -1 if none has a NumPy form to measure."""
+        from .ir import numpy_eval
+        best, owner = np.inf, -1
+        for k, obj in enumerate(self.objects):
+            try:
+                d = abs(float(numpy_eval.evaluate(obj.to_ir(), np.asarray(point, np.float64)[None, :])[0]))
+            except Exception:                                      # noqa: BLE001 (no NumPy form: skip it)
+                continue
+            if d < best:
+                best, owner = d, k
+        return owner
 
     def closest_point(self, point):
         """Find the closest surface point to `point`.
@@ -3152,10 +3155,9 @@ class Scene:
         (blend strength), or via the "Reference" tab in the controls window.
         Toggle visibility with ``show_ref_image``.
 
-        Note: Taichi GGUI (1.7.4) has no widget for displaying an arbitrary
-        image in a sub-window, so this composites the image directly into
-        the display buffer each frame (see ``_composite_reference_image``)
-        rather than opening a separate floating window.
+        The WGSL window blends the image into the picture under the panel
+        (``viewer.PRESENT_WGSL``); ``render_image`` does not draw it. See
+        ``reference_box`` for where it lands.
 
         Raises ``FileNotFoundError`` if ``path`` doesn't exist.
         """
@@ -3198,8 +3200,8 @@ class Scene:
             img = img[:, :, :4]
         img = np.ascontiguousarray(img, dtype=np.float32)
 
-        self.ref_image_pixels = ti.Vector.ndarray(4, dtype=ti.f32, shape=(h, w))
-        self.ref_image_pixels.from_numpy(img)
+        self.ref_image_pixels = img
+        self._ref_image_version += 1
         self.ref_image_h = h
         self.ref_image_w = w
         self.ref_image_scale = 1.0
@@ -3210,10 +3212,19 @@ class Scene:
     def clear_reference_image(self) -> None:
         """Remove the loaded reference image and hide the overlay."""
         self.ref_image_pixels = None
+        self._ref_image_version += 1
         self.ref_image_w = 0
         self.ref_image_h = 0
         self.show_ref_image = False
 
+    def reference_box(self):
+        """Where the reference image sits in the window: ``(x0, y0, w, h)`` in render
+        pixels, y up from the bottom edge. A box 35% of the window's height (times
+        ``ref_image_scale``) with the picture's aspect ratio, 24 px in from the
+        bottom-left corner and panned by ``ref_image_offset``."""
+        box_h = self.res[1] * 0.35 * self.ref_image_scale
+        box_w = box_h * self.ref_image_w / max(self.ref_image_h, 1)
+        return (24.0 + self.ref_image_offset[0], 24.0 + self.ref_image_offset[1], box_w, box_h)
 
     def clear_hdri(self) -> None:
         """Disable the HDRI map and revert to the solid background colour.
