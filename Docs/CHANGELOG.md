@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Tests: ten suites re-pointed to the WGSL renderer and the Taichi render suites retired (plan step 3c).**
+  `refimage_srgb`, `scene_undo`, `scene_object_helpers`, `issue101_glass_see_through`, `issue26_slice_contour_gradient`,
+  `fluid_sdf`, `issue135_overhang_colour_bar` and `issue98_printability_controls` render through
+  `Scene.render_image(backend="wgsl")` (or the WGSL `trace`). 17 suites and 6 benches that tested Taichi's kernels
+  (mode switching, RT convergence, the visibility and shading passes, the compile budgets, the LOD diagnostics, relaxed
+  tracing, the direct SDF cache, the IR render checks) are deleted, with the mapping in
+  `Docs/plans/3c_test_mapping.md`. New checks where WGSL had a hole: a pick after the camera moves (`wgsl_viewer` V4)
+  and a Whitworth thread case (`sdf_ir_nodes`).
 - **Tests: the WGSL suites no longer use Taichi's renderer as their reference (plan step 3c).** NumPy formulas,
   a brute-force march and analytic references replace it in `wgsl_editor`, `wgsl_grid`, `wgsl_hdri`, `wgsl_path`,
   `wgsl_refs`, `wgsl_viewer`, `wgsl_bake`, `wgsl_printability`, `sdf_ir_wgsl` and `sdf_ir_wgsl_scene`; the golden
