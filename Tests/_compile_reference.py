@@ -12,9 +12,11 @@ while a real regression still moves it (measured Sep 2026, Apple Silicon,
 Metal, under heavy background load: the 19-type tier-0 scene ~31-39x the
 reference; the same scene with SSAO forcing render_visibility back on ~67-78x).
 
-Kept out of test_shading_compile_perf.py because that module uses
+Kept out of the (retired) test_shading_compile_perf.py because that module used
 `from __future__ import annotations`, which stringifies the `ti.template()`
-annotation Taichi needs to read off the kernel signature.
+annotation Taichi needs to read off the kernel signature. Kept in 3c as the
+model for the WGSL compile-time guard (gap 6 in Docs/plans/3c_test_mapping.md):
+nothing imports it until that lands.
 """
 import time
 

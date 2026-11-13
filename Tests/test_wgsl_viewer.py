@@ -226,6 +226,20 @@ def test_pick():
     inp.feed({"event_type": "pointer_down", "x": 2.0, "y": 2.0, "button": 1, "modifiers": ("Control",)})
     _frame(sc, win)
     check("the background clears it", sc.picked_object_id == -1 and sc.picked_object is None)
+    # a pick after the camera has moved lands on what is under the cursor now
+    sc.camera.cam.position(*(np.array(sc.camera.pos) + np.array([2.0, 1.0, 0.0])))
+    sc.camera.cam.lookat(*sc.camera.target)
+    _frame(sc, win, 2)
+    _, ids, _ = vw.sync.ws.trace(sc.camera.pos, sc.camera.target, res=RES, t_max=1000.0)
+    ys, xs = np.nonzero(ids.T == 1)
+    j, i = int(np.median(ys)), int(np.median(xs))
+    x, y = i + 0.5, RES[1] - j - 0.5
+    inp.feed({"event_type": "pointer_move", "x": x, "y": y, "modifiers": ("Control",)})
+    inp.feed({"event_type": "pointer_down", "x": x, "y": y, "button": 1, "modifiers": ("Control",)})
+    _frame(sc, win)
+    inp.feed({"event_type": "pointer_up", "x": x, "y": y, "button": 1, "modifiers": ("Control",)})
+    check("after the camera moved, Ctrl+click picks the box under the cursor", sc.picked_object_id == 1,
+          f"{sc.picked_object_id}")
 
 
 def test_resize():

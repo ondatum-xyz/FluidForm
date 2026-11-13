@@ -10,9 +10,10 @@ sampled from the overlay's own colour function.
 1  overhang_ramp: a vertical face is the up/sideways green, the threshold
    is where the overlay jumps to full-strength yellow, a flat ceiling is
    full red
-2  The overlay itself (real headless render of a sphere, alpha 1 over a
-   black frame) paints every pixel the ramp's colour × weight for that
-   pixel's overhang angle: the bar and the viewport can't disagree
+2  The overlay itself (a headless WGSL render of a sphere, alpha 1, over the
+   same render without the overlay) paints every pixel the ramp's colour ×
+   weight for that pixel's overhang angle: the bar and the viewport can't
+   disagree
 3  The custom panel's Build tab, overlay on: a colour bar of ramp
    primitives from the first to the last ramp colour, the threshold
    marked and labelled, the ends labelled good / bad; the mark moves when
@@ -87,51 +88,57 @@ def test_overlay_matches_ramp():
     centre = np.array([0.0, 5.0, 0.0])
     scene = Scene(name="test_issue135", res=(64, 64), headless=True, build_volume=bv,
                   objects=[Sphere(center=ti.Vector(centre.tolist()), radius=10.0)])
-    scene.show_overhang = True
     scene.show_floor = scene.show_bbox = False
+    try:
+        from fluidform.ir import wgsl_run
+        if not wgsl_run.available():
+            raise ImportError
+    except Exception:
+        print("  [SKIP] wgpu unavailable")
+        return scene
+    scene.overhang_overlay_alpha = 1.0
     cam_pos, cam_t = np.array([0.0, -30.0, 25.0]), np.array([0.0, 5.0, 0.0])  # from below: lots of overhang
-    scene.render_raster(ti.Vector(cam_pos.tolist()), ti.Vector(cam_t.tolist()), 1)
-    scene.pixels_accum.fill(0.0)
-    args = [ti.Vector(cam_pos.tolist()), ti.Vector(cam_t.tolist()), bv.build_direction,
-            float(bv.self_supporting_angle), 1.0, 1]
-    if hasattr(scene, "_plate_tolerance"):  # #130's plate arguments, when merged
-        args += [float(bv.plate_height()), scene._plate_tolerance()]
-    scene.apply_overhang_overlay(*args)
-    got = scene.pixels_accum.to_numpy()
-    ids = scene.vis_id.to_numpy()
-    depth = scene.vis_depth.to_numpy()
+    cam = (tuple(cam_pos), tuple(cam_t))
+    scene.show_overhang = True
+    tinted = scene.render_image(samples=4, camera=cam, backend="wgsl")
+    scene.show_overhang = False
+    base = scene.render_image(samples=4, camera=cam, backend="wgsl")      # seeded: the same samples
+    scene.show_overhang = True
 
-    # Each hit pixel's position, as the overlay reconstructs it, and the
-    # sphere's normal there.
+    # The sphere's hits, analytically, and its normal there. render_image's rows
+    # run top first, _rays' j runs up.
+    from test_sdf_ir_wgsl_scene import _rays
     W, H = 64, 64
-    fwd = (cam_t - cam_pos) / np.linalg.norm(cam_t - cam_pos)
-    right = np.cross(fwd, [0.0, 1.0, 0.0]); right /= np.linalg.norm(right)
-    up = np.cross(right, fwd)
+    rd = _rays((W, H), cam_pos, cam_t)
+    oc = cam_pos - centre
+    b = np.einsum("ij,j->i", rd, oc)
+    disc = b * b - (oc @ oc - 100.0)
+    idx = np.nonzero(disc > 0.1 * disc.max())[0]            # well inside the silhouette
+    p = oc + (-b[idx] - np.sqrt(disc[idx]))[:, None] * rd[idx]
+    nrm = p / 10.0
     n_ramp = 4001
     ramp = overhang_ramp(n_ramp, float(bv.self_supporting_angle))
-    worst, checked = 0.0, 0
-    for i in range(W):
-        for j in range(H):
-            if ids[i, j] != 0:
-                continue
-            uv = np.array([(i - 0.5 * W) / H, (j - 0.5 * H) / H])
-            rd = uv[0] * right + uv[1] * up + 1.5 * fwd
-            rd /= np.linalg.norm(rd)
-            nrm = cam_pos + rd * depth[i, j] - centre
-            nrm /= np.linalg.norm(nrm)
-            dot = float(nrm[1])
-            if dot >= 0.0:
-                continue  # up or sideways: one flat tint, not on the bar
-            a = math.asin(min(-dot, 1.0))  # overhang angle past vertical
-            k = int(round(a / (0.5 * math.pi) * (n_ramp - 1)))
-            if abs(abs(dot) - math.sin(bv.self_supporting_angle)) < 0.02:
-                continue  # straddles the jump at the limit
-            want = ramp[k, :3] * ramp[k, 3]
-            worst = max(worst, float(np.abs(got[i, j] - want).max()))
-            checked += 1
-    _assert(checked > 300, "plenty of downward-facing sphere pixels", f"{checked}")
-    # Tolerance: the overlay's normal is a finite-difference estimate.
-    _assert(worst < 0.03, "each is the ramp's colour × weight at its angle", f"worst {worst:.4f}")
+    errs = []
+    for k_pix, n_vec in zip(idx, nrm):
+        dot = float(n_vec[1])
+        if dot >= 0.0:
+            continue  # up or sideways: one flat tint, not on the bar
+        if abs(abs(dot) - math.sin(bv.self_supporting_angle)) < 0.02:
+            continue  # straddles the jump at the limit
+        a = math.asin(min(-dot, 1.0))  # overhang angle past vertical
+        k = int(round(a / (0.5 * math.pi) * (n_ramp - 1)))
+        i, j = k_pix // H, k_pix % H
+        row = H - 1 - j
+        w = ramp[k, 3]
+        want = base[row, i] * (1.0 - w) + ramp[k, :3] * w
+        errs.append(float(np.abs(tinted[row, i] - want).max()))
+    errs = np.array(errs)
+    _assert(len(errs) > 300, "plenty of downward-facing sphere pixels", f"{len(errs)}")
+    # Statistical tolerance: the pixel's normal is analytic here but a gradient
+    # estimate in the shader, and the colour moves fast near the silhouette.
+    _assert(errs.mean() < 0.02 and (errs < 0.1).mean() > 0.97,
+            "each is the ramp's colour x weight over the base at its angle (mean < 0.02, 97% within 0.1)",
+            f"mean {errs.mean():.4f}, {100 * (errs < 0.1).mean():.1f}% within 0.1")
     return scene
 
 
