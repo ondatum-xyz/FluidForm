@@ -407,33 +407,6 @@ def _offset_with_mesh(sc):
 # Mesh and fluid scenes get looser tolerances: voxelisation + particle
 # rendering has slightly more numerical noise than analytic SDFs.
 #
-# The WGSL goldens (0.2.0) are seeded per render, so nothing below is
-# order-sensitive any more; the history is kept for the Taichi renderer.
-#
-# mesh_bunny was order_sensitive=True under Taichi (root-caused, not just widened):
-# ti.init(random_seed=0) fixes the RNG *seed*, not the runtime *stream
-# position* -- every ti.random() draw in every earlier scene's RT sampling
-# (jitter, Russian roulette, Fresnel) this session advances one shared
-# global stream, so mesh_bunny's own per-pixel jitter depends on exactly
-# how many scenes rendered before it. Confirmed by direct repro: a single
-# unrelated prelude scene before mesh_bunny in the same session was enough
-# to blow max_abs from 0.153 to 0.286 (tol 0.20) -- matching the magnitude
-# of the real full-suite failure this test previously had (MAE 0.0088, max
-# 0.306). box/infill_gyroid/csg_subtract_intersect were confirmed to have
-# the identical dependency (their goldens fail in isolation too), so this
-# is inherent to the shared-session design, not unique to mesh_bunny.
-#
-# The fix isn't chasing the RNG itself -- it's a generation-methodology bug.
-# mesh_bunny.png had been regenerated via an isolated `-k mesh_bunny` run
-# (zero prior draws), while every other golden -- including the two other
-# scenes just named -- was captured as part of a full, unfiltered suite run
-# (see the "Verified stable across three independent full-suite runs" note
-# in the commit that first generated these PNGs). That made mesh_bunny.png
-# the one inconsistent asset: correct in isolation, wrong in the suite it
-# actually ships as part of. Regenerating it via the full suite (not `-k`)
-# fixed it with no code change to the renderer or harness. See test_golden's
-# --regen-goldens branch for the guard that stops this from recurring.
-#
 # fluid_cube's particle *positions* are seeded deterministically (see
 # _fluid_cube below), but a handful of silhouette-edge pixels still flip
 # between runs (max diff up to ~0.87 with MAE staying under ~0.015). Root
@@ -531,25 +504,16 @@ SCENES: List[SceneSpec] = [
     SceneSpec("composite_three", _composite,
               cam_pos=(0.0, 0.0, -25.0)),
 
-    # Warps. Appended last so no earlier scene's ti.random() stream position
-    # moves (see order_sensitive above).
+    # Warps.
     SceneSpec("warp_twist_shear", _warp_twist_shear,
               cam_pos=(6.0, 5.0, -23.0)),
 
-    # Baked grid, appended after the warps for the same reason. Their goldens
-    # are WGSL renders (SceneSpec.renderer): Taichi's grid render is off its own
-    # analytic one. Test_wgsl_path anchors sdf_cache_composite to the Taichi
+    # Baked grid. test_wgsl_path anchors sdf_cache_composite to the analytic
     # composite_three golden.
-    SceneSpec("grid_offset_box", _grid_box, cam_pos=(9.0, 7.0, -18.0), edit=_offset_box,
-              renderer="wgsl"),
-    SceneSpec("grid_shell_cut", _grid_sphere, cam_pos=(9.0, 8.0, -16.0), edit=_shell_cut,
-              renderer="wgsl"),
-    SceneSpec("grid_fillet_plate", _grid_plate, cam_pos=(9.0, 8.0, -15.0), edit=_fillet_plate,
-              renderer="wgsl"),
-    SceneSpec("grid_bool_two_material", _grid_two_material, cam_pos=(5.0, 7.0, -20.0), edit=_bite_box,
-              renderer="wgsl"),
-    SceneSpec("sdf_cache_composite", _composite, cam_pos=(0.0, 0.0, -25.0), sdf_cache=True,
-              renderer="wgsl"),
-    SceneSpec("grid_analytic_layer", _grid_with_mesh, cam_pos=(3.0, 5.0, -20.0), edit=_offset_with_mesh,
-              renderer="wgsl"),
+    SceneSpec("grid_offset_box", _grid_box, cam_pos=(9.0, 7.0, -18.0), edit=_offset_box),
+    SceneSpec("grid_shell_cut", _grid_sphere, cam_pos=(9.0, 8.0, -16.0), edit=_shell_cut),
+    SceneSpec("grid_fillet_plate", _grid_plate, cam_pos=(9.0, 8.0, -15.0), edit=_fillet_plate),
+    SceneSpec("grid_bool_two_material", _grid_two_material, cam_pos=(5.0, 7.0, -20.0), edit=_bite_box),
+    SceneSpec("sdf_cache_composite", _composite, cam_pos=(0.0, 0.0, -25.0), sdf_cache=True),
+    SceneSpec("grid_analytic_layer", _grid_with_mesh, cam_pos=(3.0, 5.0, -20.0), edit=_offset_with_mesh),
 ]
