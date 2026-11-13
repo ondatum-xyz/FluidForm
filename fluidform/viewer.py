@@ -67,7 +67,7 @@ def unsupported(scene) -> str | None:
         except Exception as e:                       # noqa: BLE001
             return f"{type(o).__name__} has no IR form ({e})"
         if bake.unbounded(o, tree):
-            return f"{type(o).__name__} has a Taichi-only (direct_sdf) part with no bounds to bake it over"
+            return f"{type(o).__name__} has a Taichi-only (direct_sdf) part with no bounds to bake it over (give it grid_min / grid_max or set_sdf_bounds)"
     return None
 
 
