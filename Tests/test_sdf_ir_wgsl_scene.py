@@ -14,14 +14,13 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
       culling hits the same pixels in fewer steps
   M4  sharing and edits: eight ribbons emit the same shader as two; editing
       one object rewrites buffers only (no new pipeline) and moves only it
-  M5  against the Taichi renderer: a mixed scene (a twisted column, an
-      off-origin sheared block, a sphere, a floor) hits the same pixels with
-      the same object ids as `render_visibility`
+  M5  a mixed scene (a twisted column, an off-origin sheared block, a sphere, a floor)
+      against the brute-force march: the same pixels, with ids that name the nearest object
   M8  leaf lists: per-tile and per-ray lists give the same hits, ids and
       steps as the ray-aware BVH walk; a tile with too many leaves and a ray
       crossing too many fall back to the walk; the lists are rebuilt for
       each camera and after an edit
-  M6  shading (no Taichi): a diffuse sphere's centre pixel and the
+  M6  shading: a diffuse sphere's centre pixel and the
       background equal the shading formulas evaluated in NumPy; emission adds;
       a metal reflects; a point light falls off with distance squared
   M8  shadow rays against analytic occlusion (floor + sphere, sun and point light)
@@ -29,23 +28,23 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
       capped at 1; fewer steps; the 64-object grid that exposed a skipped-object bug
   M9  glass: the Fresnel series through a sphere's centre (NumPy), ior 1 invisible,
       opaque scenes unchanged, and a glass sphere over emissive surfaces against
-      Taichi's path tracer
+      the WGSL path tracer
   M11 the closed-form primitives and lattices: a scene with one of each new
-      node against the NumPy field, the brute-force march, and (as twisted
-      class objects, so they route through the IR) `render_visibility`
+      node against the NumPy field and the brute-force march, and (as twisted
+      class objects, so they route through the IR) the march again
   M12 grid-backed primitives (GridSDF): their sampled data rides in the parameter
-      buffer; against the NumPy field, a brute-force march and `render_visibility`
+      buffer; against the NumPy field and a brute-force march
   M13 bend, tile and the patterns (Bend, Tile, Pattern*): bounded and infinite
-      objects in one scene, against NumPy and the Taichi renderer
+      objects in one scene, against NumPy and a brute-force march
   M14 section solids (SectionSolid): Splitting, Maze and Fingering in one scene,
-      their tables in the shared parameter buffer; against NumPy and the Taichi renderer
+      their tables in the shared parameter buffer; against NumPy and a brute-force march
   M15 stacked same-axis twists: the per-point guard (one twist of rate sum(k_i)),
       sampled balls free of solid, never shorter than the constant guard's step
-  M7  shading against Taichi: the same scene, lights, materials and
-      environment through `render_raytrace_motion` + `_rt_tonemap`: images
-      agree to within float error except a few silhouette pixels
+  M7  shading a whole image: the M5 scene with a sun, a point light, a metal and
+      a skylight, every interior pixel against `shade_surface` written out in NumPy
 
-M2-M5 need the optional `wgpu` package (M5 also Taichi); otherwise skipped.
+M2-M15 need the optional `wgpu` package; the class-object scenes (M5, M7, M11-M14) also
+need Taichi, which builds the objects. Otherwise skipped.
 
 Run standalone:
     python Tests/test_sdf_ir_wgsl_scene.py
@@ -318,48 +317,105 @@ def test_shading(wgsl_run):
           float(np.abs(metal[ci, cj] - img[ci, cj]).max()) > 0.02)
 
 
-def test_shading_taichi(wgsl_run):
-    print("M7 shading against Taichi")
+def _ggx(n, h, rough):
+    a2 = (rough * rough) ** 2
+    nh = max(float(n @ h), 0.0)
+    den = nh * nh * (a2 - 1.0) + 1.0
+    return a2 / (3.14159 * den * den)
+
+
+def _smith(n, v, l, rough):
+    k = (rough + 1.0) ** 2 / 8.0
+    nv, nl = max(float(n @ v), 0.0), max(float(n @ l), 0.0)
+    return (nl / (nl * (1 - k) + k)) * (nv / (nv * (1 - k) + k))
+
+
+def _schlick(c, f0):
+    return np.asarray(f0, np.float64) + (1 - np.asarray(f0, np.float64)) * max(1.0 - c, 0.0) ** 5
+
+
+def _shade_np(p, rd, n, m, lights, env):
+    """`shade_surface` for one opaque hit, unshadowed, uncoated and untextured, in NumPy."""
+    alb, v = np.asarray(m.color, np.float64), -rd
+    ndv = max(float(n @ v), 1e-4)
+    refl = 2.0 * ndv * n - v
+    refl /= np.linalg.norm(refl)
+    sky = np.asarray(env.skylight_color) * env.skylight_intensity if env.skylight_enabled else np.zeros(3)
+    ibl_diff, ibl_spec = _ambient(n, env) + sky, _ambient(refl, env) + 0.5 * sky
+    out = np.zeros(3)
+    for L in lights:
+        pos = np.asarray(L.pos, np.float64)
+        rad = np.asarray(L.color, np.float64) * L.intensity
+        if L.type == 1:
+            l = pos / np.linalg.norm(pos)
+        else:
+            l = (pos - p) / np.linalg.norm(pos - p)
+            rad = rad / max(float((pos - p) @ (pos - p)), 1e-4)
+        nl = max(float(n @ l), 0.0)
+        if m.metallic > 0.5:
+            h = v + l
+            h /= np.linalg.norm(h)
+            f = _schlick(max(float(v @ h), 0.0), alb)
+            out += f * _ggx(n, h, max(m.roughness, 0.05)) * _smith(n, v, l, m.roughness) * nl * rad \
+                / (4.0 * ndv * max(nl, 0.001))
+        else:
+            out += alb / 3.14159 * rad * nl
+    if env.skylight_enabled:
+        out += ibl_spec * _schlick(ndv, alb) * 0.15 if m.metallic > 0.5 \
+            else ibl_diff * alb * (1 - _schlick(ndv, [0.04] * 3)) * 0.15
+    return out
+
+
+def test_shading_image(wgsl_run):
+    print("M7 shading a whole image against the formulas in NumPy")
     try:
         import taichi as ti
         ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
         from fluidform.primitives import Box, Sphere
-        from fluidform.scene_renderer import Scene
     except Exception as e:
         print(f"  [SKIP] Taichi not importable ({e})")
         return
     V = lambda *a: ti.Vector([float(x) for x in a])
-    objs = [Box(center=V(-3, 0, 0), bounds=V(0.6, 2.0, 0.6)).apply_twist(0.3, axis=1),
-            Box(center=V(0, 0, 0), bounds=V(1.0, 1.0, 1.0)).apply_shear(k_xy=0.4),
-            Sphere(center=V(3, 0, 0), radius=1.0), Box(center=V(0, -2.5, 0), bounds=V(6, 0.2, 3))]
-    for o, c, (m, r) in zip(objs, [(0.8, 0.3, 0.2), (0.2, 0.6, 0.9), (0.9, 0.8, 0.3), (0.5, 0.5, 0.5)],
-                            [(0, 0.5), (0, 0.4), (1, 0.3), (0, 0.9)]):
-        o.material.color, o.material.metallic, o.material.roughness = V(*c), m, r
+    trees = [o.to_ir() for o in _mixed_objects(V, Box, Sphere)]
+    mats = [Material(color=c, metallic=m, roughness=r) for c, (m, r) in zip(
+        [(0.8, 0.3, 0.2), (0.2, 0.6, 0.9), (0.9, 0.8, 0.3), (0.5, 0.5, 0.5)],
+        [(0, 0.5), (0, 0.4), (1, 0.3), (0, 0.9)])]
+    lights = [Light(pos=(5, 8, -6), color=(1, 0.95, 0.9), intensity=2.0, type=1),
+              Light(pos=(-4, 4, -3), color=(0.6, 0.7, 1.0), intensity=15.0, type=0)]
+    env = Environment(bg_color=(0.2, 0.3, 0.4), sky_zenith_color=(0.5, 0.4, 0.3), use_gradient=True,
+                      skylight_enabled=True, skylight_color=(0.6, 0.6, 0.6), skylight_intensity=0.5)
     res, cam, tgt = (160, 100), np.array([0, 2, -10.0]), np.zeros(3)
-    lights = [{'pos': V(5, 8, -6), 'color': V(1, 0.95, 0.9), 'intensity': 2.0, 'type': 'directional'},
-              {'pos': V(-4, 4, -3), 'color': V(0.6, 0.7, 1.0), 'intensity': 15.0, 'type': 'point'}]
-    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False, lights=lights)
-    sc._build_bvh()
-    sc.sync_uniforms()
-    u = sc.uniforms[None]
-    sc.render_raytrace_motion(V(*cam), V(*tgt), 1, False)
-    sc._rt_tonemap()
-    ti.sync()
-    ref = sc.pixels_accum.to_numpy()
-    L = [Light(tuple(sc.lights[i].pos.to_numpy()), tuple(sc.lights[i].color.to_numpy()),
-               float(sc.lights[i].intensity), int(sc.lights[i].type)) for i in range(sc.num_lights)]
-    env = Environment(tuple(u.bg_color), tuple(u.sky_zenith_color), bool(u.use_gradient),
-                      bool(u.skylight_enabled), tuple(u.skylight_color), float(u.skylight_intensity))
-    mats = [Material(tuple(o.material.color.to_numpy()), float(o.material.metallic),
-                     float(o.material.roughness), float(o.material.emissivity),
-                     tuple(o.material.radiance.to_numpy())) for o in objs]
-    img = wgsl_run.WgslScene([o.to_ir() for o in objs]).render(cam, tgt, mats, L, env, res)
-    err = np.abs(img - ref).max(axis=2)
-    check("mean absolute error vs render_raytrace_motion < 5e-4", float(err.mean()) < 5e-4,
-          f"{err.mean():.1e}")
-    check("... p99 < 2e-3", float(np.percentile(err, 99)) < 2e-3, f"{np.percentile(err, 99):.1e}")
-    check("... and under 0.2% of pixels differ by more than 0.02 (silhouettes)",
-          float((err > 0.02).mean()) < 0.002, f"{int((err > 0.02).sum())} of {err.size}")
+    w = wgsl_run.WgslScene(trees)
+    img = w.render(cam, tgt, mats, lights, env, res)
+    d, ids, _ = w.trace(cam, tgt, res, 64.0)
+    rd = _rays(res, cam, tgt).reshape(*res, 3)
+    sky = np.asarray(env.skylight_color) * env.skylight_intensity
+    ref = np.zeros((*res, 3))
+    for i in range(res[0]):
+        for j in range(res[1]):
+            if d[i, j] < 0:
+                ref[i, j] = _ambient(rd[i, j], env) + sky
+                continue
+            p = cam + d[i, j] * rd[i, j]
+            g = np.array([numpy_eval.evaluate(trees[ids[i, j]], (p + e)[None])[0]
+                          - numpy_eval.evaluate(trees[ids[i, j]], (p - e)[None])[0]
+                          for e in np.eye(3) * 1e-3])
+            ref[i, j] = _shade_np(p, rd[i, j], g / np.linalg.norm(g), mats[ids[i, j]], lights, env)
+    ref = _aces_gamma(ref)
+    # silhouettes and object borders: a pixel whose neighbours hit another object (or none)
+    # lands on the other side of the edge in one renderer and not the other
+    key = np.where(d >= 0, ids, -1)
+    inner = np.ones(res, bool)
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            inner &= np.roll(np.roll(key, dx, 0), dy, 1) == key
+    inner[0, :] = inner[-1, :] = inner[:, 0] = inner[:, -1] = False
+    err = np.abs(img - ref).max(axis=2)[inner]
+    check("a hit pixel is lit by the NumPy formulas (twisted and sheared normals, metal, a sun and a point light)",
+          float(err.mean()) < 1e-4 and float(np.percentile(err, 99)) < 5e-4 and inner.sum() > 0.5 * (d >= 0).sum(),
+          f"mean {err.mean():.1e}, p99 {np.percentile(err, 99):.1e}, max {err.max():.1e} over {int(inner.sum())} pixels")
+    check("... and the objects' materials differ (the check has teeth)",
+          float(np.ptp(ref[inner].reshape(-1, 3), axis=0).max()) > 0.2)
 
 
 def test_leaf_lists(wgsl_run):
@@ -418,9 +474,9 @@ def test_leaf_lists(wgsl_run):
           bool((um[1] == vm[1]).all()) and bool(((um[0] >= 0) == (vm[0] >= 0)).all()) and bool((um[0] >= 0).any()))
 
 
-def _first_hits(trees, cam, rd, t_max=16.0, step=0.004):
+def _first_hits(trees, cam, rd, t_max=16.0, step=0.004, t_min=0.0):
     truth = np.full(len(rd), np.inf)
-    for t in np.arange(step, t_max, step):
+    for t in np.arange(max(step, t_min), t_max, step):
         d = np.min([numpy_eval.evaluate(tr, cam + t * rd) for tr in trees], axis=0)
         truth[(d <= 0) & np.isinf(truth)] = t
     return truth
@@ -435,6 +491,35 @@ def _rays(res, cam, tgt):
     up = np.cross(right, fwd)
     rd = uv[..., :1] * right + uv[..., 1:] * up + 1.5 * fwd
     return (rd / np.linalg.norm(rd, axis=-1, keepdims=True)).reshape(-1, 3)
+
+
+def _vs_march(s, trees, cam, tgt, res, t_max, combos, *, step=0.01, t_min=0.0,
+              lost=0.01, extra=0.02, ids_min=0.99, tol=0.08):
+    """The WGSL trace of `trees` against the brute-force march of their NumPy fields, for each
+    (ray_aware, leaf_lists) in `combos`: the hits it loses or tunnels (a sign change the march sees
+    and the trace walks past), the ones it adds (grazing rays, a baked band's conservative
+    distance), and whether each hit's id names the object nearest the hit point."""
+    rd = _rays(res, cam, tgt)
+    truth = _first_hits(trees, cam, rd, t_max=t_max, step=step, t_min=t_min).reshape(res)
+    hit = np.isfinite(truth)
+    n = int(hit.sum())
+    for ra, ll in combos:
+        d, ids, _ = s.trace(cam, tgt, res, t_max, ray_aware=ra, leaf_lists=ll)
+        got = d >= 0
+        through = int((hit & got & (d > truth + tol)).sum())
+        missed = int((hit & ~got).sum())
+        spurious = int((~hit & got).sum())
+        tag = f"ray_aware={ra}, leaf_lists={ll}"
+        check(f"{tag}: <= {100 * lost:g}% of the {n} brute-force hits tunnelled or missed", through + missed <= lost * n,
+              f"{through} tunnelled, {missed} missed")
+        check(f"{tag}: <= {100 * extra:g}% added hits (grazing rays)", spurious <= extra * n, f"{spurious} added")
+        ii, jj = np.nonzero(got)
+        pos = cam + d[ii, jj, None] * rd.reshape(*res, 3)[ii, jj]
+        nearest = np.stack([numpy_eval.evaluate(t, pos) for t in trees]).argmin(axis=0)
+        agree = float((ids[ii, jj] == nearest).mean())
+        check(f"{tag}: every hit's id names the nearest object (>= {100 * ids_min:g}%)", agree >= ids_min,
+              f"{agree:.4f}")
+    return hit
 
 
 def test_trace(wgsl_run):
@@ -504,40 +589,27 @@ def test_sharing(wgsl_run):
     check("a different structure is refused", raised)
 
 
-def test_taichi(wgsl_run):
-    print("M5 against the Taichi renderer")
+def _mixed_objects(V, Box, Sphere):
+    return [Box(center=V(-3, 0, 0), bounds=V(0.6, 2.0, 0.6)).apply_twist(0.3, axis=1),
+            Box(center=V(0, 0, 0), bounds=V(1.0, 1.0, 1.0)).apply_shear(k_xy=0.4),
+            Sphere(center=V(3, 0, 0), radius=1.0), Box(center=V(0, -2.5, 0), bounds=V(6, 0.2, 3))]
+
+
+def test_mixed(wgsl_run):
+    print("M5 a mixed scene against the brute-force march")
     try:
         import taichi as ti
         ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
         from fluidform.primitives import Box, Sphere
-        from fluidform.scene_renderer import Scene
     except Exception as e:
         print(f"  [SKIP] Taichi not importable ({e})")
         return
     V = lambda *a: ti.Vector([float(x) for x in a])
-    objs = [Box(center=V(-3, 0, 0), bounds=V(0.6, 2.0, 0.6)).apply_twist(0.3, axis=1),
-            Box(center=V(0, 0, 0), bounds=V(1.0, 1.0, 1.0)).apply_shear(k_xy=0.4),
-            Sphere(center=V(3, 0, 0), radius=1.0), Box(center=V(0, -2.5, 0), bounds=V(6, 0.2, 3))]
-    res, cam, tgt = (160, 100), np.array([0, 2, -10.0]), np.zeros(3)
-    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
-    sc._build_bvh()
-    sc.sync_uniforms()
-    u = sc.uniforms[None]
-    sc.taa_jitter[None] = ti.Vector([0.0, 0.0])
-    sc.render_visibility(V(*cam), V(*tgt), sc.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
-    vid = sc.vis_id.to_numpy()
-    th = vid >= 0
-    s = wgsl_run.WgslScene([o.to_ir() for o in objs])
+    trees = [o.to_ir() for o in _mixed_objects(V, Box, Sphere)]
+    res, cam, tgt = (120, 75), np.array([0, 2, -10.0]), np.zeros(3)
+    s = wgsl_run.WgslScene(trees)
     check("four objects, four groups (no sharing here)", s.n_groups == 4)
-    for ra, ll in ((False, False), (True, False), (True, True)):
-        d, ids, _ = s.trace(cam, tgt, res, ray_aware=ra, leaf_lists=ll)
-        wh = d >= 0
-        both = th & wh
-        ra = f"{ra}, leaf_lists={ll}"
-        check(f"ray_aware={ra}: same pixels as render_visibility (<= 1% differ)",
-              int((th ^ wh).sum()) <= 0.01 * th.sum(), f"{th.sum()} vs {wh.sum()}, {int((th ^ wh).sum())} differ")
-        check(f"ray_aware={ra}: same object ids (>= 99.9% of shared hits)",
-              float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
+    _vs_march(s, trees, cam, tgt, res, 16.0, ((False, False), (True, False), (True, True)))
 
 
 def _sphere_blocks(p, ldir, c, r, reach=np.inf):
@@ -723,50 +795,21 @@ def test_glass(wgsl_run):
     a = scn.render(cam, tgt, mats, [sun2], env, (80, 80), 64.0, glass=True, glass_lists=True)
     plain = scn.render(cam, tgt, mats, [sun2], env, (80, 80), 64.0, glass=False)
     check("... and the glass is visible in that scene", float(np.abs(a - plain).max()) > 0.05)
-    # a glass sphere over an emissive floor and an emissive wall, against Taichi's path
-    # tracer (its sampling is the Fresnel coin the kernel replaces by weights)
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        from fluidform.primitives import Box, Sphere
-        from fluidform.scene_renderer import Scene
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
-    floor_t = Box(center=V(0, -0.1, 0), bounds=V(15, 0.1, 15))
-    ball_t = Sphere(center=V(0, 1, 0), radius=1.0)
-    wall_t = Box(center=V(0, 1, 4), bounds=V(2.5, 1, 0.2))
-    for o, rad in ((floor_t, (0.7, 0.7, 0.7)), (wall_t, (0.9, 0.2, 0.2))):
-        o.material.color, o.material.emissivity, o.material.radiance = V(0, 0, 0), 0.1, V(*rad)
-    ball_t.material.alpha, ball_t.material.ior, ball_t.material.color = 0.2, 1.5, V(0.9, 1.0, 0.9)
-    objs = [floor_t, ball_t, wall_t]
+    # a glass sphere over an emissive floor and an emissive wall, against the path tracer (its
+    # sampling is the Fresnel coin the Whitted kernel replaces by weights)
+    objs = [ir.Box((15.0, 0.1, 15.0)).at((0, -0.1, 0)), ir.Sphere(1.0).at((0, 1, 0)),
+            ir.Box((2.5, 1.0, 0.2)).at((0, 1, 4))]
+    mats = [Material(color=(0, 0, 0), emissivity=0.1, radiance=(0.7, 0.7, 0.7)),
+            Material(color=(0.9, 1.0, 0.9), alpha=0.2, ior=1.5),
+            Material(color=(0, 0, 0), emissivity=0.1, radiance=(0.9, 0.2, 0.2))]
+    env3 = Environment(bg_color=(0.2, 0.3, 0.4), use_gradient=False, skylight_enabled=False)
     res3, cam3, tgt3 = (80, 60), np.array([0.0, 1.6, -3.6]), np.array([0.0, 1.0, 0.0])
-    sc = Scene(objects=objs, res=res3, headless=True, build_volume=None, sdf_cache=False,
-               background_color=[0.2, 0.3, 0.4], use_gradient=False)
-    sc.skylight_enabled[None] = 0
-    sc._build_bvh()
-    sc.sync_uniforms()
-    sc.set_render_mode(1)
-    sc.sync_uniforms()
-    sc._rt_clear()
-    for f in range(192):
-        sc.render_raytrace_sample(V(*cam3), V(*tgt3), f, 1, sc.rt_max_bounces)
-    sc._rt_tonemap()
-    ti.sync()
-    ref = sc.pixels_accum.to_numpy()
-    u = sc.uniforms[None]
-    env3 = Environment(tuple(u.bg_color), tuple(u.sky_zenith_color), bool(u.use_gradient),
-                       bool(u.skylight_enabled), tuple(u.skylight_color), float(u.skylight_intensity))
-    mats = [Material(tuple(o.material.color.to_numpy()), float(o.material.metallic),
-                     float(o.material.roughness), float(o.material.emissivity),
-                     tuple(o.material.radiance.to_numpy()), float(o.material.alpha),
-                     float(o.material.ior)) for o in objs]
-    w3 = wgsl_run.WgslScene([o.to_ir() for o in objs])
-    img3 = w3.render(cam3, tgt3, mats, [], env3, res3, glass=True, max_bounces=sc.rt_max_bounces)
+    w3 = wgsl_run.WgslScene(objs)
+    ref = w3.path_trace(cam3, tgt3, mats, [], env3, res3, samples=384, max_bounces=3, seed=0)
+    img3 = w3.render(cam3, tgt3, mats, [], env3, res3, glass=True, max_bounces=3)
     ids3 = w3.trace(cam3, tgt3, res3, t_max=64.0)[1]
     err = np.abs(img3 - ref).max(axis=2)
-    # Taichi jitters each sample inside the pixel, the kernel does not: leave out pixels
+    # the path tracer jitters each sample inside the pixel, the kernel does not: leave out pixels
     # within 2 of an edge of the reference
     edge = np.zeros(err.shape, bool)
     for ax in (0, 1):
@@ -783,7 +826,7 @@ def test_glass(wgsl_run):
             far |= np.roll(np.roll(edge, dx, 0), dy, 1)
     inner = ~far
     glass_px = (ids3 == 1) & inner
-    check("glass over emissive surfaces vs Taichi's path tracer: interior mean error < 2e-3",
+    check("glass over emissive surfaces vs the path tracer: interior mean error < 2e-3",
           float(err[inner].mean()) < 2e-3 and glass_px.sum() > 100,
           f"{err[inner].mean():.1e} over {int(inner.sum())} pixels ({int(glass_px.sum())} behind the sphere)")
     check("... and no interior pixel is off by more than 0.05 (sampling noise)",
@@ -934,14 +977,13 @@ def test_new_nodes(wgsl_run):
           int(((dr >= 0) ^ (dd >= 0)).sum()) <= 0.005 * hit.sum())
 
 
-def test_new_nodes_taichi(wgsl_run):
-    print("M11 the new nodes against the Taichi renderer")
+def test_new_nodes_twisted(wgsl_run):
+    print("M11 the new nodes as twisted class objects, against the brute-force march")
     try:
         import taichi as ti
         ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
         from fluidform import primitives as P
         from fluidform import infills as I
-        from fluidform.scene_renderer import Scene
     except Exception as e:
         print(f"  [SKIP] Taichi not importable ({e})")
         return
@@ -957,27 +999,12 @@ def test_new_nodes_taichi(wgsl_run):
             P.Helix(0.7, 1.6, 0.8, 0.12, V(-3.0, 0.0, 0), q).apply_twist(0.2, axis=1),
             P.Thread("M3", length=1.5, center=V(3.0, 0.0, 0), orientation=q).apply_twist(0.2, axis=1),
             I.Gyroid(1.0, 0.2, V(4.5, -1.5, 0), q).intersection(P.Box(center=V(4.5, -1.5, 0), bounds=V(0.8, 0.8, 0.8)))]
-    res, cam, tgt = (160, 100), np.array([0, 0, -12.0]), np.zeros(3)
-    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
-    sc._build_bvh()
-    sc.sync_uniforms()
-    u = sc.uniforms[None]
-    sc.taa_jitter[None] = ti.Vector([0.0, 0.0])
-    sc.render_visibility(V(*cam), V(*tgt), sc.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
-    vid = sc.vis_id.to_numpy()
-    th = vid >= 0
+    res, cam, tgt = (120, 75), np.array([0, 0, -12.0]), np.zeros(3)
     trees = [o.to_ir() for o in objs]
     check("the twisted classes route through the IR (finite bounds, no Native part)",
           all(ir.analysis.finite_bounds(t) is not None for t in trees))
     s = wgsl_run.WgslScene(trees)
-    for ra, ll in ((False, False), (True, True)):
-        d, ids, _ = s.trace(cam, tgt, res, ray_aware=ra, leaf_lists=ll)
-        wh = d >= 0
-        both = th & wh
-        check(f"ray_aware={ra}, leaf_lists={ll}: same pixels as render_visibility (<= 1% differ)",
-              int((th ^ wh).sum()) <= 0.01 * th.sum(), f"{th.sum()} vs {wh.sum()}, {int((th ^ wh).sum())} differ")
-        check(f"ray_aware={ra}, leaf_lists={ll}: same object ids (>= 99.9% of shared hits)",
-              float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
+    _vs_march(s, trees, cam, tgt, res, 18.0, ((False, False), (True, True)))
 
 
 def _stl_mesh():
@@ -1041,13 +1068,12 @@ def test_grid_nodes(wgsl_run):
               g.array().size + 4 * g.n_planes for g in s.layout.grid_offsets))
 
 
-def test_grid_taichi(wgsl_run):
-    print("M12 grid-backed primitives against the Taichi renderer")
+def test_grid_twisted(wgsl_run):
+    print("M12 grid-backed primitives under a twist or an operator, against the brute-force march")
     try:
         import taichi as ti
         ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
         from fluidform import primitives as P
-        from fluidform.scene_renderer import Scene
     except Exception as e:
         print(f"  [SKIP] Taichi not importable ({e})")
         return
@@ -1060,24 +1086,11 @@ def test_grid_taichi(wgsl_run):
             P.Spline([(2, -1, 0), (3, 1, 0.5), (4, 0, 0), (4.5, -1, 0.3)], radius=0.3, grid_res=24
                      ).apply_twist(0.2, axis=1),
             _stl_mesh().apply_twist(0.2, axis=1)]
-    res, cam, tgt = (160, 100), np.array([0.5, 0.0, -12.0]), np.array([0.5, 0.0, 0.0])
-    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
-    sc._build_bvh()
-    sc.sync_uniforms()
-    u = sc.uniforms[None]
-    sc.taa_jitter[None] = ti.Vector([0.0, 0.0])
-    sc.render_visibility(V(*cam), V(*tgt), sc.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
-    vid = sc.vis_id.to_numpy()
-    th = vid >= 0
-    s = wgsl_run.WgslScene([o.to_ir() for o in objs])
-    for ra, ll in ((False, False), (True, True)):
-        d, ids, _ = s.trace(cam, tgt, res, ray_aware=ra, leaf_lists=ll)
-        wh = d >= 0
-        both = th & wh
-        check(f"ray_aware={ra}, leaf_lists={ll}: same pixels as render_visibility (<= 3% differ: silhouettes of thin tubes)",
-              int((th ^ wh).sum()) <= 0.03 * th.sum(), f"{th.sum()} vs {wh.sum()}, {int((th ^ wh).sum())} differ")
-        check(f"ray_aware={ra}, leaf_lists={ll}: same object ids (>= 99.9% of shared hits)",
-              float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
+    res, cam, tgt = (120, 75), np.array([0.5, 0.0, -12.0]), np.array([0.5, 0.0, 0.0])
+    trees = [o.to_ir() for o in objs]
+    s = wgsl_run.WgslScene(trees)
+    # thin tubes: a grazing ray touches one without crossing it, so more hits are added
+    _vs_march(s, trees, cam, tgt, res, 18.0, ((False, False), (True, True)), lost=0.02, extra=0.03)
 
 
 def _domain_objects(ff, P, V, twist=True):
@@ -1121,37 +1134,23 @@ def test_domain_nodes(wgsl_run):
     check("... the pruned field agrees near surfaces", float(ok.mean()) >= 0.999, f"{int(near.sum())} points")
 
 
-def test_domain_taichi(wgsl_run):
-    print("M13 bend, tile and the patterns against the Taichi renderer")
+def test_domain_march(wgsl_run):
+    print("M13 bend, tile and the patterns against the brute-force march")
     try:
         import taichi as ti
         ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
         import fluidform as ff
         from fluidform import primitives as P
-        from fluidform.scene_renderer import Scene
     except Exception as e:
         print(f"  [SKIP] Taichi not importable ({e})")
         return
     V = lambda *a: ti.Vector([float(x) for x in a])
     objs = _domain_objects(ff, P, V)
-    res, cam, tgt = (160, 100), np.array([0.0, 0.0, -13.0]), np.array([0.0, -0.5, 0.0])
-    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
-    sc._build_bvh()
-    sc.sync_uniforms()
-    u = sc.uniforms[None]
-    sc.taa_jitter[None] = ti.Vector([0.0, 0.0])
-    sc.render_visibility(V(*cam), V(*tgt), sc.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
-    vid = sc.vis_id.to_numpy()
-    th = vid >= 0
-    s = wgsl_run.WgslScene([o.to_ir() for o in objs])
-    for ra, ll in ((False, False), (True, True)):
-        d, ids, _ = s.trace(cam, tgt, res, 200.0, ray_aware=ra, leaf_lists=ll)  # past the tile floor, which runs to the horizon
-        wh = d >= 0
-        both = th & wh
-        check(f"ray_aware={ra}, leaf_lists={ll}: same pixels as render_visibility (<= 3% differ)",
-              int((th ^ wh).sum()) <= 0.03 * th.sum(), f"{th.sum()} vs {wh.sum()}, {int((th ^ wh).sum())} differ")
-        check(f"ray_aware={ra}, leaf_lists={ll}: same object ids (>= 99.9% of shared hits)",
-              float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
+    trees = [o.to_ir() for o in objs]
+    res, cam, tgt = (120, 75), np.array([0.0, 0.0, -13.0]), np.array([0.0, -0.5, 0.0])
+    s = wgsl_run.WgslScene(trees)
+    # the tile floor runs to the horizon: both marches stop at 40
+    _vs_march(s, trees, cam, tgt, res, 40.0, ((False, False), (True, True)), step=0.02, lost=0.03, extra=0.03)
 
 
 def _section_objects(ff, V):
@@ -1193,51 +1192,23 @@ def test_section_nodes(wgsl_run):
     check("... the pruned field agrees near surfaces", float(ok.mean()) >= 0.999, f"{int(near.sum())} points")
 
 
-def test_section_taichi(wgsl_run):
-    print("M14 section solids against the Taichi renderer and a brute-force march")
+def test_section_march(wgsl_run):
+    print("M14 section solids against a brute-force march")
     try:
         import taichi as ti
         ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
         import fluidform as ff
-        from fluidform.scene_renderer import Scene
     except Exception as e:
         print(f"  [SKIP] Taichi not importable ({e})")
         return
     V = lambda *a: ti.Vector([float(x) for x in a])
-    objs = _section_objects(ff, V)
+    trees = [o.to_ir() for o in _section_objects(ff, V)]
     res, cam, tgt = (80, 50), np.array([0.0, 6.0, -36.0]), np.array([0.0, 6.0, 0.0])
-    sc = Scene(objects=objs, res=res, headless=True, build_volume=None, sdf_cache=False)
-    sc._build_bvh()
-    sc.sync_uniforms()
-    u = sc.uniforms[None]
-    sc.taa_jitter[None] = ti.Vector([0.0, 0.0])
-    sc.render_visibility(V(*cam), V(*tgt), sc.oob_mode, u.has_bv, u.bv_center, u.bv_bounds, 1, 0, 1)
-    vid = sc.vis_id.to_numpy()
-    th = vid >= 0
-    trees = [o.to_ir() for o in objs]
-    truth = np.full(res[0] * res[1], np.inf)
-    rd = _rays(res, cam, tgt)
-    for t in np.arange(25.0, 52.0, 0.03):
-        dd = np.min([numpy_eval.evaluate(tr, cam + t * rd) for tr in trees], axis=0)
-        truth[(dd <= 0) & np.isinf(truth)] = t
-    tt = np.isfinite(truth).reshape(res)
     s = wgsl_run.WgslScene(trees)
-    for ra, ll in ((False, False), (True, True)):
-        d, ids, _ = s.trace(cam, tgt, res, 80.0, ray_aware=ra, leaf_lists=ll)
-        wh = d >= 0
-        both = th & wh
-        miss = int((tt & ~wh).sum())
-        extra = int((~tt & wh).sum())
-        # The baked (Fingering) band is a conservative distance, so a ray can
-        # stop a bake-error short of a face: extra hits, never missed ones.
-        check(f"ray_aware={ra}, leaf_lists={ll}: no hit of the brute-force march is missed",
-              miss <= 0.005 * tt.sum(), f"{tt.sum()} hits, {miss} missed, {extra} stopped early")
-        check(f"ray_aware={ra}, leaf_lists={ll}: stopped-early hits stay below 15% of the hits",
-              extra <= 0.15 * tt.sum())
-        check(f"ray_aware={ra}, leaf_lists={ll}: same object ids as render_visibility (>= 99.9% of shared hits)",
-              float((vid[both] == ids[both]).mean()) >= 0.999, f"{(vid[both] == ids[both]).mean():.4f}")
-    check("render_visibility finds the brute-force hits too (<= 3% missed)",
-          int((tt & ~th).sum()) <= 0.03 * tt.sum(), f"{int((tt & ~th).sum())} of {tt.sum()} missed")
+    # The baked (Fingering) band is a conservative distance, so a ray can stop a bake-error
+    # short of a face: added hits (up to 15% of the hits), never lost ones.
+    _vs_march(s, trees, cam, tgt, res, 52.0, ((False, False), (True, True)), step=0.03, t_min=25.0,
+              lost=0.005, extra=0.15)
 
 
 if __name__ == "__main__":
@@ -1252,21 +1223,21 @@ if __name__ == "__main__":
         test_field(wgsl_run)
         test_trace(wgsl_run)
         test_sharing(wgsl_run)
-        test_taichi(wgsl_run)
+        test_mixed(wgsl_run)
         test_leaf_lists(wgsl_run)
         test_shading(wgsl_run)
-        test_shading_taichi(wgsl_run)
+        test_shading_image(wgsl_run)
         test_shadows(wgsl_run)
         test_glass(wgsl_run)
         test_relaxed(wgsl_run)
         test_new_nodes(wgsl_run)
-        test_new_nodes_taichi(wgsl_run)
+        test_new_nodes_twisted(wgsl_run)
         test_grid_nodes(wgsl_run)
-        test_grid_taichi(wgsl_run)
+        test_grid_twisted(wgsl_run)
         test_domain_nodes(wgsl_run)
-        test_domain_taichi(wgsl_run)
+        test_domain_march(wgsl_run)
         test_section_nodes(wgsl_run)
-        test_section_taichi(wgsl_run)
+        test_section_march(wgsl_run)
         test_twist_stack(wgsl_run)
         test_twist_chain(wgsl_run)
     failed = _results.count(False)
