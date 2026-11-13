@@ -12,12 +12,17 @@ same ``InputState`` the glfw window feeds, and frames drawn off screen.
       leaves the camera alone; Escape stops the loop
   V4  Ctrl+click picks the object under the cursor (WGSL trace) and the background
       clears it
+  V4b a pick on a baked grid (sdf_cache=True) names the object whose surface is there, not
+      the grid's pseudo-id past the last object
   V5  a window resize: once it settles, the render, the overlay and the scene's res follow
-  V6  the backend: headless scenes on WGSL too; FLUIDFORM_BACKEND; fluids and point
-      clouds are drawn, a field falls back to Taichi
+  V6  the backend: always WGSL (``backend="taichi"`` raises, ``FLUIDFORM_BACKEND=taichi`` is
+      ignored); fluids, point clouds and fields are drawn
   V7  Scene.render_image on a headless scene: the objects are where a brute-force march
       puts them (top row first), a seed repeats, another resolution, save_image
   V8  a point cloud: loaded points reach the WGSL scene; unchanged, nothing restarts
+  V9  the Render tab's bounces: a new depth reaches the session and restarts the accumulation
+  V10 the reference image: a box at the bottom-left, drawn upright over the picture and
+      nowhere else; opacity, offset and show_ref_image move or remove it; clearing it
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_viewer.py
@@ -87,10 +92,10 @@ class FakeWindow:
         self.presents += 1
 
 
-def _scene(objs=None, controls=False, picking=False, res=RES):
+def _scene(objs=None, controls=False, picking=False, res=RES, **scene_kw):
     from fluidform import viewer
     objs = objs or [Sphere(center=V(-1.0, 0.8, 0), radius=1.0), Box(center=V(1.4, 0.6, 0), bounds=V(0.8, 0.8, 0.8))]
-    sc = Scene(name="v", res=res, objects=objs, headless=True, material_selection=picking)
+    sc = Scene(name="v", res=res, objects=objs, headless=True, material_selection=picking, **scene_kw)
     win = FakeWindow(res)
     vw = viewer.attach(sc, win)
     sc.headless = False                # windowed from here: the panel and HUD draw
@@ -242,6 +247,83 @@ def test_pick():
           f"{sc.picked_object_id}")
 
 
+def test_pick_baked_grid():
+    print("V4b picking on a baked grid")
+    spheres = [(np.array([-1.5, 0.8, 0.0]), 1.0), (np.array([1.6, 0.8, 0.0]), 1.0)]
+    sc, win, vw = _scene([Sphere(center=V(*c), radius=r) for c, r in spheres], picking=True, sdf_cache=True)
+    _frame(sc, win, 2)
+    ws = vw.sync.ws
+    depth, ids, _ = ws.trace(sc.camera.pos, sc.camera.target, res=RES, t_max=ws.reach(sc.camera.pos))
+    check("the trace reports the grid's pseudo-id", ids.max() >= len(sc.objects), f"max id {ids.max()}")
+    hits = np.argwhere(depth > 0)[::97]
+    want, got = [], []
+    for i, j in hits:
+        o, d = ws.pixel_ray(sc.camera.pos, sc.camera.target, RES, i, j)
+        p = o + d * float(depth[i, j])
+        want.append(int(np.argmin([abs(np.linalg.norm(p - c) - r) for c, r in spheres])))
+        sc.pick_object_at((i + 0.5) / RES[0], (j + 0.5) / RES[1])
+        got.append(sc.picked_object_id)
+    check("every pick is the sphere whose surface it hit", got == want and set(want) == {0, 1},
+          f"{sum(a == b for a, b in zip(got, want))}/{len(want)} right, saw {sorted(set(want))}")
+
+
+def test_bounces():
+    print("V9 the Render tab's bounces")
+    sc, win, vw = _scene()
+    _frame(sc, win, 6)
+    spp = sc._rt_frame_count
+    bounces = int(sc.rt_max_bounces)
+    sc.rt_max_bounces = bounces + 1
+    _frame(sc, win)
+    check("a new depth reaches the session", vw.session.max_bounces == bounces + 1, f"{vw.session.max_bounces}")
+    check("and restarts the accumulation", sc._rt_frame_count < spp, f"{spp} -> {sc._rt_frame_count} spp")
+
+
+def test_reference_image():
+    print("V10 the reference image")
+    import tempfile
+    from PIL import Image
+    sc, win, vw = _scene()
+    _frame(sc, win, 6)
+    base = vw.snapshot().astype(int)
+    H, W = base.shape[:2]
+    quad = np.zeros((4, 4, 4), np.uint8)             # red / green over blue / white, opaque
+    quad[:2, :2], quad[:2, 2:], quad[2:, :2], quad[2:, 2:] = (255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255), (255, 255, 255, 255)
+    path = os.path.join(tempfile.mkdtemp(), "quad.png")
+    Image.fromarray(quad, "RGBA").save(path)
+    sc.import_reference_image(path)
+    sc.ref_image_opacity = 1.0
+    x0, y0, bw, bh = sc.reference_box()
+    check("the box is 35% of the height with the picture's aspect, 24 px in",
+          (x0, y0) == (24.0, 24.0) and abs(bh - 0.35 * H) < 1e-3 and abs(bw - bh) < 1e-3, f"{(x0, y0, bw, bh)}")
+    snap = vw.snapshot().astype(int)
+
+    def at(img, fx, fy):                              # fx, fy: fractions of the box, y up
+        return img[int(H - (y0 + fy * bh)), int(x0 + fx * bw)]
+    got = [tuple(at(snap, fx, fy)) for fx, fy in ((0.25, 0.75), (0.75, 0.75), (0.25, 0.25), (0.75, 0.25))]
+    check("upright: red and green on top, blue and white below",
+          got == [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 255)], f"{got}")
+    outside = np.ones((H, W), bool)
+    outside[int(H - (y0 + bh)) - 1:int(H - y0) + 1, int(x0) - 1:int(x0 + bw) + 1] = False
+    check("nothing changes outside the box", np.abs(snap - base).max(axis=-1)[outside].max() == 0)
+    sc.ref_image_opacity = 0.5
+    half = at(vw.snapshot().astype(int), 0.25, 0.75)
+    want = np.floor((base[int(H - (y0 + 0.75 * bh)), int(x0 + 0.25 * bw)] / 255.0 * 0.5 + np.array([1.0, 0, 0]) * 0.5) * 255.0)
+    check("half opacity blends with the picture", np.abs(half - want).max() <= 1, f"{half} vs {want}")
+    sc.ref_image_opacity = 1.0
+    sc.ref_image_offset = [100.0, 20.0]
+    moved = vw.snapshot().astype(int)
+    check("the offset pans it (y up)",
+          tuple(moved[int(H - (y0 + 20 + 0.75 * bh)), int(x0 + 100 + 0.25 * bw)]) == (255, 0, 0)
+          and tuple(moved[int(H - (y0 + 0.75 * bh)), int(x0 + 0.25 * bw)]) == tuple(base[int(H - (y0 + 0.75 * bh)), int(x0 + 0.25 * bw)]))
+    sc.ref_image_offset = [0.0, 0.0]
+    sc.show_ref_image = False
+    check("hidden: the picture is untouched", np.abs(vw.snapshot().astype(int) - base).max() == 0)
+    sc.show_ref_image = True
+    sc.clear_reference_image()
+    check("cleared: the picture is untouched", np.abs(vw.snapshot().astype(int) - base).max() == 0)
+
+
 def test_resize():
     print("V5 resize")
     sc, win, vw = _scene(controls=True)
@@ -266,9 +348,14 @@ def test_backend():
     old = os.environ.get("FLUIDFORM_BACKEND")
     try:
         os.environ["FLUIDFORM_BACKEND"] = "taichi"
-        check("FLUIDFORM_BACKEND=taichi", viewer.resolve_backend(None, False) == "taichi")
+        check("FLUIDFORM_BACKEND=taichi is ignored", viewer.resolve_backend(None, False) == "wgsl")
         os.environ.pop("FLUIDFORM_BACKEND")
         check("default: wgsl (wgpu, rendercanvas and glfw are here)", viewer.resolve_backend(None, False) == "wgsl")
+        try:
+            viewer.resolve_backend("taichi", False)
+            check("backend='taichi' raises", False)
+        except ValueError:
+            check("backend='taichi' raises", True)
         try:
             viewer.resolve_backend("metal", False)
             check("an unknown backend raises", False)
@@ -357,6 +444,9 @@ if __name__ == "__main__":
     test_input()
     test_pick()
     test_resize()
+    test_pick_baked_grid()
+    test_bounces()
+    test_reference_image()
     test_backend()
     test_render_image()
     test_cloud()

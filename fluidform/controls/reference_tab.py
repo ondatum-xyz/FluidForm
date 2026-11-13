@@ -1,7 +1,6 @@
 """Reference tab — pan/zoom/opacity controls for the reference image overlay
-loaded via Scene.import_reference_image(). Composited into the display
-buffer each frame (see SceneRenderer._composite_reference_image) rather than
-a separate GGUI window — Taichi GGUI (1.7.4) has no image-display widget.
+loaded via Scene.import_reference_image(). Blended into the picture by the
+window's present pass (viewer.PRESENT_WGSL), under the panel.
 """
 
 from .widgets import f32_eq, hint, heading, readout, slider, DANGER

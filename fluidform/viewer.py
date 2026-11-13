@@ -74,27 +74,33 @@ def unsupported(scene) -> str | None:
     return None
 
 
+_TAICHI_GONE = ("Taichi's renderer was removed in 0.3: the WGSL path tracer is the only renderer. "
+                "Drop backend='taichi' / FLUIDFORM_BACKEND=taichi")
+
+
 def resolve_backend(backend, headless) -> str:
-    """The window backend for a Scene: ``backend`` if given, else ``FLUIDFORM_BACKEND``,
-    else "wgsl" where it can open and "taichi" otherwise. A headless scene needs only wgpu
-    installed for "wgsl"; whether it finds an adapter is checked on its first render
-    (:func:`headless`), which falls back to "taichi"."""
-    b = backend or os.environ.get("FLUIDFORM_BACKEND", "").strip().lower() or None
-    if b not in (None, "wgsl", "taichi"):
-        raise ValueError(f"backend must be 'wgsl' or 'taichi', got {b!r}")
+    """The Scene's renderer: always "wgsl". ``backend`` (or ``FLUIDFORM_BACKEND``) may still
+    name it; "taichi" is an error as an argument and a logged warning as the environment
+    variable. A window needs wgpu with an adapter, rendercanvas and glfw; a headless scene
+    needs wgpu installed, and finds out whether it has an adapter on its first render
+    (:func:`headless`)."""
+    if backend is not None and str(backend).strip().lower() not in ("wgsl",):
+        if str(backend).strip().lower() == "taichi":
+            raise ValueError(_TAICHI_GONE)
+        raise ValueError(f"backend must be 'wgsl', got {backend!r}")
+    env = os.environ.get("FLUIDFORM_BACKEND", "").strip().lower()
+    if env == "taichi":
+        log.warning(f"[FluidForm] FLUIDFORM_BACKEND=taichi is ignored. {_TAICHI_GONE}")
+    elif env not in ("", "wgsl"):
+        raise ValueError(f"FLUIDFORM_BACKEND must be 'wgsl', got {env!r}")
     if headless:
         import importlib.util
-        if b is None:
-            return "wgsl" if importlib.util.find_spec("wgpu") is not None else "taichi"
-        if b == "wgsl" and importlib.util.find_spec("wgpu") is None:
-            raise RuntimeError("backend='wgsl' needs wgpu: pip install 'fluidform[wgpu]'")
-        return b
-    if b is None:
-        return "wgsl" if available() else "taichi"
-    if b == "wgsl" and not available():
-        raise RuntimeError("backend='wgsl' needs wgpu (with a GPU adapter), rendercanvas and glfw: "
+        if importlib.util.find_spec("wgpu") is None:
+            raise RuntimeError("FluidForm renders with wgpu: pip install 'fluidform[wgpu]'")
+    elif not available():
+        raise RuntimeError("the window needs wgpu (with a GPU adapter), rendercanvas and glfw: "
                            "pip install 'fluidform[wgpu]'")
-    return b
+    return "wgsl"
 
 
 class Event:
@@ -251,11 +257,15 @@ class Window:
 
 
 PRESENT_WGSL = """
-// res (the render's size), phys (the surface's), layer row length, then whether DISP is read
-struct U { res: vec2<f32>, phys: vec2<f32>, lw: f32, has_disp: f32, pad: vec2<f32> };
+// res (the render's size), phys (the surface's), layer row length, then whether DISP is read;
+// rbox: the reference image's box (x0, y0, w, h in render pixels, y up); rimg: its size,
+// opacity and whether there is one
+struct U { res: vec2<f32>, phys: vec2<f32>, lw: f32, has_disp: f32, pad: vec2<f32>,
+           rbox: vec4<f32>, rimg: vec4<f32> };
 @group(0) @binding(0) var<uniform> u: U;
 @group(0) @binding(1) var<storage, read> LAYER: array<u32>;
 @group(0) @binding(2) var<storage, read> DISP: array<vec4<f32>>;
+@group(0) @binding(3) var<storage, read> REF: array<vec4<f32>>;
 struct VOut { @builtin(position) pos: vec4<f32> };
 @vertex fn vs(@builtin(vertex_index) i: u32) -> VOut {
     var p = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -268,6 +278,17 @@ struct VOut { @builtin(position) pos: vec4<f32> };
     var c = vec3<f32>(0.0);
     // the session indexes i * h + j with j up; the window's y runs down
     if (u.has_disp > 0.5) { c = clamp(DISP[px.x * h + (h - 1u - px.y)].xyz, vec3(0.0), vec3(1.0)); }
+    // the reference image (Scene.import_reference_image): a box over the picture, under the panel
+    if (u.rimg.w > 0.5) {
+        let fx = f32(px.x) + 0.5;
+        let fy = f32(h) - f32(px.y) - 0.5;
+        if (fx >= u.rbox.x && fx < u.rbox.x + u.rbox.z && fy >= u.rbox.y && fy < u.rbox.y + u.rbox.w) {
+            let sx = min(u32((fx - u.rbox.x) / u.rbox.z * u.rimg.x), u32(u.rimg.x) - 1u);
+            let sy = min(u32((1.0 - (fy - u.rbox.y) / u.rbox.w) * u.rimg.y), u32(u.rimg.y) - 1u);
+            let t = REF[sy * u32(u.rimg.x) + sx];
+            c = c * (1.0 - u.rimg.z * t.w) + t.xyz * (u.rimg.z * t.w);
+        }
+    }
     // controls.canvas._present: the premultiplied layer over the picture, then truncate to 8 bits
     let l = LAYER[px.y * u32(u.lw) + px.x];
     if (l != 0u) {
@@ -288,11 +309,12 @@ class Presenter:
         self._wgpu, self.device, self.format = wgpu, device, fmt
         B, S = wgpu.BufferUsage, wgpu.ShaderStage
         module = device.create_shader_module(code=PRESENT_WGSL)
-        self.ub = device.create_buffer(size=32, usage=B.UNIFORM | B.COPY_DST)
+        self.ub = device.create_buffer(size=64, usage=B.UNIFORM | B.COPY_DST)
         self.bgl = device.create_bind_group_layout(entries=[
             {"binding": 0, "visibility": S.FRAGMENT, "buffer": {"type": "uniform"}},
             {"binding": 1, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}},
-            {"binding": 2, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}}])
+            {"binding": 2, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}},
+            {"binding": 3, "visibility": S.FRAGMENT, "buffer": {"type": "read-only-storage"}}])
         layout = device.create_pipeline_layout(bind_group_layouts=[self.bgl])
         self._pipes = {}
         self._mk = lambda f: device.create_render_pipeline(
@@ -309,23 +331,29 @@ class Presenter:
             self._pipes[fmt] = self._mk(fmt)
         return self._pipes[fmt]
 
-    def _bind(self, layer, display):
-        key = (id(layer), id(display))
+    def _bind(self, layer, display, ref):
+        key = (id(layer), id(display), id(ref))
         if key != self._group_key:
             disp = display if display is not None else self._dummy
+            img = ref if ref is not None else self._dummy
             self._group = self.device.create_bind_group(layout=self.bgl, entries=[
-                {"binding": 0, "resource": {"buffer": self.ub, "offset": 0, "size": 32}},
+                {"binding": 0, "resource": {"buffer": self.ub, "offset": 0, "size": 64}},
                 {"binding": 1, "resource": {"buffer": layer, "offset": 0, "size": layer.size}},
-                {"binding": 2, "resource": {"buffer": disp, "offset": 0, "size": disp.size}}])
+                {"binding": 2, "resource": {"buffer": disp, "offset": 0, "size": disp.size}},
+                {"binding": 3, "resource": {"buffer": img, "offset": 0, "size": img.size}}])
             self._group_key = key
         return self._group
 
-    def draw(self, view, phys, res, layer, display, fmt=None):
+    def draw(self, view, phys, res, layer, display, fmt=None, ref=None):
         """One full-screen pass into ``view`` (``phys`` pixels): ``display`` (a session's, at
-        ``res``; None for black) under ``layer`` (packed RGBA8 rows of ``res[0]``)."""
-        group = self._bind(layer, display)
+        ``res``; None for black) under ``layer`` (packed RGBA8 rows of ``res[0]``). ``ref`` is
+        the reference image, ``(buffer of RGBA f32 rows, (w, h), box, opacity)``, drawn between
+        the two (see ``Viewer._reference``)."""
+        buf, size, box, opacity = ref if ref is not None else (None, (1, 1), (0, 0, 0, 0), 0.0)
+        group = self._bind(layer, display, buf)
         self.device.queue.write_buffer(self.ub, 0, np.array(
-            [res[0], res[1], phys[0], phys[1], res[0], display is not None, 0, 0], np.float32).tobytes())
+            [res[0], res[1], phys[0], phys[1], res[0], display is not None, 0, 0,
+             *box, size[0], size[1], opacity, ref is not None], np.float32).tobytes())
         enc = self.device.create_command_encoder()
         rp = enc.begin_render_pass(color_attachments=[{"view": view, "load_op": "clear", "store_op": "store",
                                                        "clear_value": (0, 0, 0, 1)}])
@@ -335,14 +363,14 @@ class Presenter:
         rp.end()
         self.device.queue.submit([enc.finish()])
 
-    def snapshot(self, res, layer, display):
+    def snapshot(self, res, layer, display, ref=None):
         """The presented picture at ``res`` as an (H, W, 3) uint8 array, top row first."""
         W, H = int(res[0]), int(res[1])
         T = self._wgpu.TextureUsage
         if self._off is None or self._off.size[:2] != (W, H):
             self._off = self.device.create_texture(size=(W, H, 1), format="rgba8unorm",
                                                    usage=T.RENDER_ATTACHMENT | T.COPY_SRC)
-        self.draw(self._off.create_view(), (W, H), (W, H), layer, display, fmt="rgba8unorm")
+        self.draw(self._off.create_view(), (W, H), (W, H), layer, display, fmt="rgba8unorm", ref=ref)
         data = self.device.queue.read_texture({"texture": self._off}, {"bytes_per_row": W * 4, "rows_per_image": H},
                                               (W, H, 1))
         return np.frombuffer(data, np.uint8).reshape(H, W, 4)[..., :3].copy()
@@ -371,6 +399,7 @@ class Viewer:
         self._full_t = time.perf_counter()
         self._size_want = (tuple(scene.res), 0.0)
         self._frame_layer = None
+        self._ref_buf, self._ref_key = None, None
         self._fluid_versions = ()
 
     # ---- set-up ----------------------------------------------------------------------
@@ -388,8 +417,7 @@ class Viewer:
             return
         why = unsupported(self.scene)
         if why is not None:
-            raise RuntimeError(f"the WGSL renderer can't draw this scene yet ({why}); "
-                               "use Scene(backend='taichi') or FLUIDFORM_BACKEND=taichi")
+            raise RuntimeError(f"the WGSL renderer can't draw this scene ({why})")
         from .ir.from_scene import SceneSync
         sc = self.scene
         t0 = time.perf_counter()
@@ -510,7 +538,23 @@ class Viewer:
         ov = sc._ui_context().overlay
         ov.flush()
         disp = self.session.display if self.session is not None else None
-        self.window.present(lambda view, phys: self.presenter.draw(view, phys, sc.res, ov.layer, disp))
+        ref = self._reference()
+        self.window.present(lambda view, phys: self.presenter.draw(view, phys, sc.res, ov.layer, disp, ref=ref))
+
+    def _reference(self):
+        """The scene's reference image for the presenter, or None while it is hidden or unset.
+        The picture goes to the GPU once per ``import_reference_image``."""
+        sc = self.scene
+        if not sc.show_ref_image or sc.ref_image_pixels is None:
+            return None
+        if self._ref_key != sc._ref_image_version:
+            import wgpu
+            rows = np.ascontiguousarray(sc.ref_image_pixels, np.float32)
+            self._ref_buf = self.device.create_buffer(size=rows.nbytes,
+                                                      usage=wgpu.BufferUsage.STORAGE | wgpu.BufferUsage.COPY_DST)
+            self.device.queue.write_buffer(self._ref_buf, 0, rows.tobytes())
+            self._ref_key = sc._ref_image_version
+        return (self._ref_buf, (sc.ref_image_w, sc.ref_image_h), sc.reference_box(), sc.ref_image_opacity)
 
     def show_frame(self, frame):
         """A CPU-drawn frame (``controls.loading.render``: packed RGBA8, (W, H), y up) on screen."""
@@ -530,9 +574,14 @@ class Viewer:
         sc = self.scene
         if self.sync is None:
             self.precompile()
-        _, ids, _ = self.sync.ws.trace(sc.camera.pos, sc.camera.target, res=tuple(sc.res),
-                                       t_max=self.sync.ws.reach(sc.camera.pos))
-        return int(ids[px, py])
+        ws = self.sync.ws
+        depth, ids, _ = ws.trace(sc.camera.pos, sc.camera.target, res=tuple(sc.res), t_max=ws.reach(sc.camera.pos))
+        obj = int(ids[px, py])
+        if obj >= len(sc.objects):
+            # a baked grid hit: the grid reports one id for every grid-backed object
+            o, d = ws.pixel_ray(sc.camera.pos, sc.camera.target, sc.res, px, py)
+            obj = sc._grid_hit_owner(o + d * float(depth[px, py]))
+        return obj
 
     def snapshot(self):
         """What is on screen now, as an (H, W, 3) uint8 array, top row first."""
@@ -540,7 +589,7 @@ class Viewer:
         ov = sc._ui_context().overlay
         ov.flush()
         disp = self.session.display if self.session is not None else None
-        return self.presenter.snapshot(sc.res, ov.layer, disp)
+        return self.presenter.snapshot(sc.res, ov.layer, disp, ref=self._reference())
 
 
 def attach(scene, window):
@@ -569,17 +618,12 @@ class HeadlessWindow:
         pass
 
 
-def headless(scene, strict=False):
-    """A :class:`Viewer` for a headless scene on the WGSL renderer, or None (and
-    ``scene.backend`` set to "taichi") where it can't render: no wgpu adapter, or a part
-    :func:`unsupported` names. ``strict`` (``backend="wgsl"`` was asked for) raises instead."""
+def headless(scene):
+    """A :class:`Viewer` for a headless scene. Raises where the WGSL renderer can't render it:
+    no wgpu adapter, or a part :func:`unsupported` names."""
     from .ir import wgsl_run
     why = None if wgsl_run.available() else "no wgpu adapter"
     why = why or unsupported(scene)
-    if why is None:
-        return Viewer(scene, HeadlessWindow(scene))
-    if strict:
-        raise RuntimeError(f"backend='wgsl': the WGSL renderer can't render this scene ({why})")
-    log.info(f"[FluidForm] headless render on Taichi: {why}")
-    scene.backend = "taichi"
-    return None
+    if why is not None:
+        raise RuntimeError(f"the WGSL renderer can't render this scene ({why})")
+    return Viewer(scene, HeadlessWindow(scene))

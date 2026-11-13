@@ -419,6 +419,38 @@ class WgslScene:
         return (r[:, 0].reshape(res), r[:, 1].astype(np.int32).reshape(res),
                 r[:, 2].astype(np.int32).reshape(res))
 
+    @staticmethod
+    def pixel_ray(cam, target, res, i, j):
+        """``(origin, unit direction)`` of the ray ``trace`` marches for pixel [i, j]."""
+        cam = np.asarray(cam, np.float64)
+        fwd = np.asarray(target, np.float64) - cam
+        fwd /= np.linalg.norm(fwd)
+        right = np.cross(fwd, [0, 1, 0])
+        right /= np.linalg.norm(right)
+        up = np.cross(right, fwd)
+        rd = ((i - 0.5 * res[0]) / res[1]) * right + ((j - 0.5 * res[1]) / res[1]) * up + 1.5 * fwd
+        return cam, rd / np.linalg.norm(rd)
+
+    def trace_ray(self, origin, direction, t_max=5000.0, eps=1e-3, max_steps=2048):
+        """Sphere-trace one ray: ``(depth, object id)``, (-1, -1) on a miss. ``direction``
+        need not be unit and may point along any axis (``trace`` builds its camera frame
+        from world up, so it can't aim straight up or down)."""
+        o = np.asarray(origin, np.float64)
+        fwd = np.asarray(direction, np.float64)
+        fwd = fwd / np.linalg.norm(fwd)
+        helper = np.array([0.0, 1.0, 0.0]) if abs(fwd[1]) < 0.99 else np.array([1.0, 0.0, 0.0])
+        right = np.cross(fwd, helper)
+        right /= np.linalg.norm(right)
+        up = np.cross(right, fwd)
+        cfg = self._cfg()
+        cfg[0:3], cfg[4:7], cfg[8:11], cfg[12:15] = o, right, up, fwd
+        # the shader's pixel (i, j) looks along (i - W/2)/H right and (j - H/2)/H up: pixel
+        # (1, 1) of a 2 x 2 frame looks straight along ``fwd``
+        cfg[16:21] = (2, 2, t_max, eps, max_steps)
+        out = self._encode("trace", cfg, 4, ray_aware=self.ray_aware, repeat=1, lists=False, tiles_buf=None, relaxed=False)
+        r = self._read(out).reshape(4, 4)
+        return float(r[3, 0]), int(r[3, 1])
+
     def _build_tiles(self, cfg, res, repeat=1):
         """Run the tile kernel for this camera; returns the list buffer.
         ``cfg`` gets the tile grid size written into it."""

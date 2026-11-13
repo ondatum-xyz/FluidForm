@@ -17,6 +17,8 @@ render path (`Examples/Basic/example_references.py` showed an empty scene).
 The fix (same shape as issue #85's PointCloud fix) is `direct_sdf = True` on
 the `References` base, plus BVH bounds per subclass, plus restoring
 `Gizmo.get_material`'s per-axis colours through `get_object_material`.
+(That Taichi dispatch went with Taichi's renderer; the per-axis colours are checked on the
+WGSL renderer by `test_wgsl_refs` R2.)
 
 This test covers:
   R1  _is_grid_backed() True for Gizmo/RefPlane/RefLine; grid_objects non-empty
@@ -26,8 +28,6 @@ This test covers:
   R3  after sync, obj_buffer[i].type_id == 33 for all three References objects
   R4  scene.ray_cast() hits a RefLine aimed down its axis, misses aimed away
   R5  a headless render produces non-background pixels
-  R6  Gizmo reports different materials at +X vs +Y probe points (guards the
-      get_object_material dispatch fix)
 
 Usage
 -----
@@ -63,20 +63,6 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
         msg = f"{name}: {detail}" if detail else name
         print(f"  {FAIL}  {msg}")
         _failures.append(msg)
-
-
-# ── Module-level kernel shim (avoids Taichi's _inside_class stack-inspection
-#    quirk when probing a @ti.func from Python test code -- same pattern as
-#    Tests/test_scene_sdf.py's _eval_single_kernel). ─────────────────────────
-
-_probe_color = ti.Vector.field(3, dtype=ti.f32, shape=())
-
-
-@ti.kernel
-def _probe_material_kernel(scene: ti.template(), obj_idx: int, px: float, py: float, pz: float):
-    p = ti.Vector([px, py, pz])
-    mat = scene.get_object_material(obj_idx, p)
-    _probe_color[None] = mat.color
 
 
 # ── Shared scene: one RefLine, one Gizmo, one clipped RefPlane, one plain Box
@@ -168,34 +154,12 @@ def test_r5_headless_render_nonbackground():
     _assert(nonbg_count > 0, "at least one non-background pixel after render()", f"nonbg_count={nonbg_count}")
 
 
-def test_r6_gizmo_material_varies_by_axis():
-    print("\n[R6] Gizmo reports different materials at +X vs +Y probes")
-    gizmo_idx = _scene.objects.index(_gizmo)
-    # Probe points that lie on the X arm and the Y arm respectively (Gizmo is
-    # centered at origin, size=2.0) -- well inside each arm, away from the
-    # shared origin sphere (radius 2*thickness=0.1).
-    _probe_material_kernel(_scene, gizmo_idx, 1.0, 0.0, 0.0)
-    color_x = _probe_color[None].to_numpy().copy()
-    _probe_material_kernel(_scene, gizmo_idx, 0.0, 1.0, 0.0)
-    color_y = _probe_color[None].to_numpy().copy()
-
-    _assert(np.any(np.abs(color_x - color_y) > 0.05),
-            "material color differs between +X and +Y probes",
-            f"color_x={color_x}, color_y={color_y}")
-    # Sanity: +X probe should read close to Gizmo's mat_x (red-dominant).
-    _assert(color_x[0] > color_x[1] and color_x[0] > color_x[2],
-            "+X probe material is red-dominant (mat_x)", f"color_x={color_x}")
-    _assert(color_y[1] > color_y[0] and color_y[1] > color_y[2],
-            "+Y probe material is green-dominant (mat_y)", f"color_y={color_y}")
-
-
 def main() -> int:
     test_r1_is_grid_backed_and_collected()
     test_r2_refline_world_aabb_not_reoffset()
     test_r3_type_id_33_after_sync()
     test_r4_ray_cast_hits_refline()
     test_r5_headless_render_nonbackground()
-    test_r6_gizmo_material_varies_by_axis()
 
     print()
     if _failures:

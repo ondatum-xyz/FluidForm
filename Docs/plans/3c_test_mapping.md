@@ -243,5 +243,7 @@ suites existed; they are left as written.
    `sdf_ir_wgsl` W4, `sdf_ir_wgsl_scene` M5/M7/M9/M11-M14, `wgsl_field` F1/F6 (a NumPy reference from the field's raw
    samples, replacing `Scene.rendered_sdf`), and `renderer="taichi"` in the golden harness. Still open: `wgsl_headless`
    H1 / `wgsl_viewer` V6 test the Taichi backend switch (both go at step 4). Merged as PR 248.
-4. Done (branch `feature/wgsl-3c-repoint`): the re-point group and the retire group, above. Open: gap 6 (the WGSL
-   compile-time guard), then step 4.
+4. Done (PR 249): the re-point group and the retire group, above. Step 4 (branch `feature/wgsl-step4`) also retired
+   `ibl`, `ray_bvh`, `nee_mis`, `issue61_precompile_ir_dedup`, `direct_surface_normals`, the shadow half of
+   `shadow_grid_fallback` (now `ray_cast`), the Taichi BVH half of `certified_bounds`, `issue89` R6, and the
+   `wgsl_headless` H1 / `wgsl_viewer` V6 Taichi-backend checks. Open: gap 6 (the WGSL compile-time guard).

@@ -135,7 +135,7 @@ def _ir_rerouted(obj) -> bool:
 # csg_mode offset marking a rerouted object's composition (10 + csg_type):
 # its `.SDF` already applies it, so _eval_obj_sdf must not blend again, but
 # relaxed tracing still needs to know the field came from a subtraction or
-# intersection (see render_visibility's csg_risky).
+# intersection.
 _IR_CSG_MODE_OFFSET = 10
 
 
@@ -514,38 +514,6 @@ BVHNodeStruct = ti.types.struct(
 
 BVH_FLAG_UNBOUNDED = 1
 BVH_FLAG_POINT_UNSAFE = 2
-
-# Activation tolerance for scene_sdf_ray_bvh: a box is treated as "ray is
-# inside it" from RAY_BVH_TOL before its entry to RAY_BVH_TOL past its exit.
-# Must stay strictly greater than every march loop's hit epsilon (0.001):
-# the empty-space bound the query returns for a box still ahead of the ray
-# is always >= this, so it can never be mistaken for a surface hit.
-RAY_BVH_TOL = 0.002
-
-# forced_obj value for scene_sdf_ray_bvh: a plain point query (nearest
-# object, no ray/tile culling). Issue #143: the id of a grid-only hit,
-# whose surface (trilinear, or grown by offset/shell) can lie outside every
-# object's box, where the ray-culled query only sees boxes ahead.
-RAY_BVH_POINT_QUERY = -2
-
-# Primary-ray tile culling: pixels are grouped into TILE_SIZE² screen tiles,
-# each holding up to TILE_CAP BVH leaves whose box can intersect the tile's
-# view frustum. A tile that overflows marks itself -1 and its rays fall back
-# to the full BVH walk.
-TILE_SIZE = 8
-TILE_CAP = 32
-
-# Per-ray candidate lists for secondary (bounce/shadow) rays: the BVH leaves a
-# ray's segment passes through, collected once when the ray starts. Kept small
-# because the list lives in registers for the whole march; a ray crossing more
-# boxes than this falls back to the per-step BVH walk.
-RAY_LIST_CAP = 8
-RAY_LIST_MIN_NODES = 7   # i.e. at least 4 leaves
-
-# Issues #127/#132: sphere-trace samples spent closing in on a surface the
-# ray stepped through (secant steps from the two samples either side), in
-# the Direct and Ray Traced marchers. The last one is taken as the hit.
-REFINE_TRIPS = 5
 
 LightStruct = ti.types.struct(
     pos=ti.math.vec3,
@@ -995,11 +963,9 @@ def _announce_version():
 @ti.data_oriented
 class Scene:
     def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False, verbose=False, backend=None):
-        # backend : the window's renderer, "wgsl" (the WGSL path tracer in a
-        #           wgpu window, fluidform/viewer.py) or "taichi" (GGUI). Default:
-        #           FLUIDFORM_BACKEND, else "wgsl" where wgpu and rendercanvas are
-        #           installed and the scene has nothing only Taichi can draw.
-        #           A headless scene renders on WGSL too (render(), precompile(),
+        # backend : kept for old scripts: the only renderer is "wgsl" (the WGSL path
+        #           tracer in a wgpu window, fluidform/viewer.py); "taichi" raises.
+        #           A headless scene renders on it too (render(), precompile(),
         #           frame_image()), with no window, wherever wgpu finds an adapter.
         # verbose : print the compile-cost breakdown (compile_profile()) at the
         #           top of precompile(). Compile time is driven by *kernel*
@@ -1013,10 +979,6 @@ class Scene:
         # process); a windowed one prints it under the ASCII banner below.
         if headless:
             _announce_version()
-        # True when vis_id/vis_depth hold data for the current frame's camera.
-        # render_raster only fills them when _needs_visibility(); pick_object_at
-        # populates them on demand when it doesn't.
-        self._vis_gbuffer_valid = False
 
         self.res = res
         self.name = name
@@ -1070,16 +1032,10 @@ class Scene:
             strip_fps_from_window_titles()
         self._viewer = None
         self.backend = self._window_backend(backend)
-        # a headless scene's viewer is made on its first render (_wgsl_view); asked for
-        # by name, a scene the WGSL renderer can't render raises instead of falling back
-        self._backend_strict = (backend or os.environ.get("FLUIDFORM_BACKEND", "")).strip().lower() == "wgsl"
-        if not self.headless and self.backend == "wgsl":
+        # a headless scene's viewer is made on its first render (_wgsl_view)
+        if not self.headless:
             from . import viewer
             viewer.attach(self, viewer.Window(name, res))
-        elif not self.headless:
-            self.window = ti.ui.Window(name, res=res, vsync=False)
-            self.canvas = self.window.get_canvas()
-            self.gui_scene = self.window.get_scene()
         else:
             self.window = None
             self.canvas = None
@@ -1124,16 +1080,9 @@ class Scene:
         # Per-screen-tile primary-ray candidate lists (see _build_tile_lists /
         # scene_sdf_ray_bvh's `tile` argument). Rebuilt at the top of every
         # primary-ray kernel from the current camera, so they never go stale.
-        self.tile_size = TILE_SIZE
-        self.tile_cap  = TILE_CAP
-        self.tile_dims = ((res[0] + TILE_SIZE - 1) // TILE_SIZE,
-                          (res[1] + TILE_SIZE - 1) // TILE_SIZE)
-        self.tile_count = ti.field(ti.i32, shape=self.tile_dims)
         # Runtime copy of num_bvh_nodes: that Python int is baked into
         # kernels at first trace, so a loop bound over live nodes must read
         # this instead or it would go stale after objects are added.
-        self.bvh_node_count = ti.field(ti.i32, shape=())
-        self.tile_list  = ti.field(ti.i32, shape=self.tile_dims + (TILE_CAP,))
 
         # Phase 22 (#40): scratch field for GPU-side FluidSystem particle
         # AABB reduction — read back is 2 vec3s (24 bytes) instead of a full
@@ -1204,7 +1153,7 @@ class Scene:
         self._init_set(self.show_references, 1) # Default to shown
 
         # Object Picker — Ctrl+click to identify and highlight a scene object.
-        # highlight_obj_id: GPU field read by _apply_highlight_overlay; -1 = no selection.
+        # highlight_obj_id: the Object tab's hover highlight; -1 = no selection.
         # picked_object_id: Python int (index into self.objects), -1 = none.
         # picked_object   : the GeometryObject instance last clicked, or None.
         self.highlight_obj_id = ti.field(dtype=ti.i32, shape=())
@@ -1212,25 +1161,8 @@ class Scene:
         self.picked_object_id = -1
         self.picked_object    = None
 
-        # --- Unified render-quality tier (raster direct-lit → RT) ---
-        # 0 = Direct — render_raytrace_motion: unshadowed direct lighting
-        #     from the scene's lights + weak ambient IBL, glass stays
-        #     opaque and environment-driven. The same kernel used for the RT
-        #     camera-movement preview, so this tier looks identical whether
-        #     the camera is moving or still. Precompiled at startup so
-        #     there's no first-use hitch.
-        # 1 = Ray Traced  — full progressive multi-bounce path tracer
-        #     (render_mode=1: one-time JIT compile + accumulation).
-        # Tier and render_mode are the same value now that Single Surface
-        # (the old tier 0) is gone: 0 stays on render_mode=0 (instant
-        # raster), 1 switches render_mode to 1. See set_render_tier().
-
         self._fps = 0.0
         self._last_frame_time = _time.perf_counter()
-        self.target_fps = 60  # Set to 0 to disable the cap
-        self._still_timer = 0.0  # Seconds the camera has been stationary
-        self._has_settled_frame = False  # True once pixels_accum holds a valid frame
-        self._sdf_cache_baked = False   # True once SDF grid is baked for glass paths
         
         if camera is None:
             if self.build_volume:
@@ -1278,8 +1210,6 @@ class Scene:
         # --- Render Mode ---
         # 0 = Standard (cel-shaded, no compile delay)
         # 1 = Ray Trace (progressive path-traced accumulation)
-        self.render_mode = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.render_mode, 0)  # Default: Standard (instant startup)
 
         # ── Skylight (constant diffuse ambient) ────────────────────────────
         # A soft, omnidirectional fill that's always present regardless of
@@ -1321,21 +1251,15 @@ class Scene:
                         self.lights[i].type = 1 if l_type == 'directional' else 0
             self._after_alloc(_override_lights)
 
-        self.pixels = ti.Vector.field(3, dtype=ti.f32, shape=res)
         # TAA: accumulation buffer blends successive still-camera frames for free AA
-        self.pixels_accum = ti.Vector.field(3, dtype=ti.f32, shape=res)
-        self.taa_jitter = ti.Vector.field(2, dtype=ti.f32, shape=())
         self._accum_count = 0
-        # Scratch buffer for overlays composited on top of pixels_accum
-        # (currently: picked-object highlight, reference image). Written by
-        # _apply_highlight_overlay / _composite_reference_image.
-        self.pixels_overlay = ti.Vector.field(3, dtype=ti.f32, shape=res)
 
         # --- Reference image overlay (import_reference_image) ---
         # A picture-in-picture overlay for tracing profiles / matching
         # materials against a source image while modelling. None until
         # import_reference_image() is called.
-        self.ref_image_pixels  = None  # ti.Vector.ndarray(4, f32, shape=(h, w)), RGBA in [0, 1]
+        self.ref_image_pixels  = None  # (h, w, 4) float32 RGBA in [0, 1], top row first
+        self._ref_image_version = 0    # bumped when the picture changes: the viewer re-uploads it
         self.ref_image_w       = 0
         self.ref_image_h       = 0
         self.show_ref_image    = False
@@ -1343,57 +1267,15 @@ class Scene:
         self.ref_image_opacity = 0.9
         self.ref_image_offset  = [0.0, 0.0]  # pixels, from the bottom-left margin
 
-        # --- OPTIMIZATION: G-Buffers for Deferred Shading ---
-        self.vis_id = ti.field(dtype=ti.i32, shape=res)
-        self.vis_depth = ti.field(dtype=ti.f32, shape=res)
         # Overhang overlay: 1 for objects that aren't part of the print (an
         # object's `printed = False`, e.g. a fluid), indexed like vis_id.
         # Zero-initialised, so every object is checked until
         # sync_objects_to_gpu() uploads the flags.
         self.overhang_skip = ti.field(dtype=ti.i32, shape=self.max_objects)
 
-        # --- Auto-relaxed sphere tracing (issue #67) ---
-        # Runtime toggle, not a ti.static flag, so relaxation ON and OFF share
-        # a single compiled kernel — the A/B has to be measurable without a
-        # recompile between configs (same method as the #65 Phase 0 bench).
-        self.relax_enabled = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.relax_enabled, 1)
-        # Ceiling on the relaxation factor, kept as a field (not a Python
-        # constant) so Tests/bench_issue67_relaxed_tracing.py can sweep it
-        # without a recompile per configuration. The paper's family works in
-        # [1, 2); the lower ceiling here buys margin against the non-exact
-        # SDFs this renderer has (TPMS level sets, smooth-min CSG), whose
-        # overestimated distances weaken the overlap test's guarantee. The
-        # sweep showed 1.9 buys ~5pp more step reduction while landing closer
-        # to that boundary on CSG scenes — not a good trade for an
-        # acceleration whose whole value is being exact.
-        self.relax_omega_max = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.relax_omega_max, 1.6)
-        # Shrink factor on the overlap test's assumed-empty region.
-        #
-        # Superseded as the fix for CSG intersection/subtraction's
-        # non-conservative max(dA, ±dB) bound — see the csg_risky guard in
-        # render_visibility and relaxed_tracing's docstring — but kept as a
-        # knob rather than deleted: a percentage margin was measured against
-        # that specific failure and rejected (the tunneling pixel only
-        # cleared at 0.8, by which point a TPMS scene needed *more* steps
-        # than plain tracing), yet the overlap test's assumed-empty region
-        # is only as good as whatever SDF produced d in general — a future
-        # non-conservative primitive/modifier the csg_risky guard doesn't
-        # know about would have no other lever. Defaults to 1.0, the paper's
-        # unmodified condition. See Tests/bench_issue67_relaxed_tracing.py
-        # --sweep for the measurement that ruled it out for the CSG case.
-        self.relax_safety = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.relax_safety, 1.0)
-        # Per-pixel sphere-trace step count for the visibility pass. Step counts
-        # are deterministic where wall-clock timing on this project is not
-        # (see #65 Phase A/B), so this is the primary acceptance measurement.
-        self.vis_steps = ti.field(dtype=ti.i32, shape=res)
 
         # --- Ray Trace Accumulation ---
         # Each pixel accumulates summed radiance across samples; divided at display time.
-        self.rt_accum        = ti.Vector.field(3, dtype=ti.f32, shape=res)
-        self.rt_sample_count = ti.field(dtype=ti.i32, shape=res)
         # Adaptive sampling: Welford online variance + tile-aggregated convergence mask.
         # rt_m2[i,j]             — running M2 per RGB channel (Welford algorithm).
         # rt_tile_converged[a,b] — 1 once every pixel in the NxN tile (a,b) has
@@ -1403,7 +1285,6 @@ class Scene:
         #   path-trace for its entire lane group, so per-pixel skipping saved
         #   little real time. Whole tiles converging together let entire warps
         #   exit early.
-        self.rt_m2           = ti.Vector.field(3, dtype=ti.f32, shape=res)
         # Primary-ray hit distance written by render_raytrace_motion, read by
         # composite_overlays (issue #81). The build-volume/slice overlay used
         # to be composited inside the motion kernel, which pulled a full copy
@@ -1411,36 +1292,19 @@ class Scene:
         # the tier-0 kernel's IR (13.4 s of a 25.2 s cold compile). Running it
         # as a separate pass over rt_accum needs only the depth the motion
         # kernel already computed, so the overlay is pixel-identical.
-        self.rt_primary_depth = ti.field(dtype=ti.f32, shape=res)
         self.rt_tile         = 8  # NxN block size for tile-aggregated convergence
         self._rt_tile_res    = ((res[0] + self.rt_tile - 1) // self.rt_tile,
                                  (res[1] + self.rt_tile - 1) // self.rt_tile)
-        self.rt_tile_converged = ti.field(dtype=ti.i32, shape=self._rt_tile_res)
         # Global convergence tracking: rt_converged_count is bumped once per
         # tile the first time it settles (see _rt_mark_converged), so
         # checking "has the whole frame converged" is an O(1) scalar
         # readback instead of a full tile-buffer scan. render() uses
         # _rt_fully_converged to skip re-sampling/tonemapping work
         # once nothing left to do would change the displayed image.
-        self.rt_converged_count = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.rt_converged_count, 0)
-        self._rt_total_tiles    = int(self._rt_tile_res[0] * self._rt_tile_res[1])
-        self._rt_fully_converged = False
         self._rt_frame_count = 0   # total samples accumulated (all strides combined)
-        self._rt_stride      = 4   # current refinement stride: 4 → 2 → 1
-        self._rt_phase_count = 0   # frames rendered at the current stride
         self._rt_compiled    = False  # True after first render_raytrace_sample JIT compile
-        self._rt_motion_compiled = False  # True after first render_raytrace_motion JIT compile
-        # Issue #153: which `grid_on` instances of render_raytrace_motion and
-        # whether render_visibility have compiled — a first use outside
-        # precompile() (e.g. the SDF cache switched on mid-session, #160)
-        # goes through the live loading screen instead of a silent stall.
-        self._motion_variants = set()
-        self._vis_compiled = False
-        self._boot = None
         # Variance threshold below which a pixel is considered converged.
         # Lower = more aggressive early-out; higher = fewer pixels skipped.
-        self.rt_adaptive_threshold = 0.001
 
         # Real-time RT tunables (Apr 2026 perf package).
         # rt_max_bounces : path depth for the still-frame quality pass.  Lowered
@@ -1456,7 +1320,6 @@ class Scene:
         #                         (vs 256 for the quality kernel).
         self.rt_max_bounces        = 3
         self.rt_motion_max_bounces = 1
-        self.rt_motion_max_steps   = 128
 
         # Phase 8: RT dynamic scene support.
         # _scene_dirty is set by sync_objects_to_gpu() when objects change.
@@ -1465,11 +1328,7 @@ class Scene:
         # _anim_mode activates when objects change on consecutive frames so the
         # renderer stays at stride=4 (live preview) until the scene settles.
         self._scene_dirty      = False
-        self._anim_mode        = False   # True while objects change every frame
-        self._anim_dirty_count = 0       # consecutive frames with _scene_dirty
 
-        if rt_enabled:
-            self._after_alloc(self.set_render_mode, 1)
 
         # --- Phase 14: Image-Based Lighting (HDRI) ---
         # Equirectangular HDRI texture sampled by RT missed rays and ambient terms.
@@ -1499,17 +1358,9 @@ class Scene:
         # Temporal EMA denoiser blends successive tonemapped RT frames so that
         # noisy single-sample orbit previews smooth out over a handful of frames.
         # Alpha = 0 → hard overwrite (classic behaviour); alpha = 1 → no update.
-        self.td_enabled      = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.td_enabled, 0)
-        self.td_alpha_motion = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.td_alpha_motion, 0.1)   # 10 frames to ~63% blend (orbit / pan)
-        self.td_alpha_static = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.td_alpha_static, 0.05)  # 20 frames to ~63% blend (still)
 
         # MIS / NEE groundwork: flag controls whether future MIS weights are
         # applied to direct-light (NEE) and BSDF-scatter contributions.
-        self.nee_enabled      = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.nee_enabled, 0)
 
         # Phase 12 (freeze_fluid): pre-allocated 128³ scratch grid avoids
         # allocating a new ti.field (and triggering Taichi JIT recompilation)
@@ -1584,7 +1435,6 @@ class Scene:
         # Allocating a fresh ti.Vector.field on every call is expensive once
         # Taichi has materialized (field allocation isn't a cheap op) and
         # accumulates across repeated ray_cast() calls; reuse one field.
-        self._ray_cast_result = ti.Vector.field(3, dtype=ti.f32, shape=3)
 
         # Initial values: full build volume (or ±50 fallback).  Overwritten by
         # _update_grid_bounds() right before the first bake.
@@ -1629,7 +1479,7 @@ class Scene:
         self._init_set(self.use_sdf_cache, 0)
         # Issue #59: Python-side persistent preference behind use_sdf_cache.
         # The GPU flag is re-derived from this on every sync_objects_to_gpu()
-        # and set_render_mode() call, so an opt-in (Scene(sdf_cache=True),
+        # call, so an opt-in (Scene(sdf_cache=True),
         # the scene.sdf_cache property, or the controls checkbox) survives
         # scene edits and tier switches instead of being stomped back to 0.
         self._sdf_cache_pref = bool(sdf_cache)
@@ -1684,8 +1534,6 @@ class Scene:
         # Uniforms field — populated each frame by sync_uniforms()
         self.uniforms = SceneUniforms.field(shape=())
 
-        self.is_initialized = False
-        self.lines_data = None
         # Accumulating boot-sequence log for show_loading() — list of
         # {"message", "detail", "progress"} dicts, newest last.
         self._boot_log = []
@@ -1922,66 +1770,7 @@ class Scene:
               f"(ti.static bakes it at first trace; flipping it later is a "
               f"silent no-op on already-compiled kernels).")
 
-    @property
-    def relaxed_tracing(self) -> bool:
-        """Whether the visibility pass uses auto-relaxed sphere tracing
-        (issue #67, Bán & Valasek 2023) instead of plain sphere tracing.
 
-        On by default. Each march step advances by ``omega * d`` rather than
-        ``d``, with ``omega`` adapted from the field's observed local
-        behaviour along the ray and clamped to [1, ``relax_omega_max``]. An
-        unbounding-sphere overlap test catches overshoot and redoes that step
-        unrelaxed. Measured at 21-24% fewer steps per pixel across every
-        analytic-primitive and CSG-union scene in Tests/goldens/scenes.py
-        (``Tests/bench_issue67_relaxed_tracing.py --goldens``).
-
-        CSG intersection/subtraction objects are excluded from relaxation
-        entirely, not merely bounded. Those two modes combine children via
-        ``max(dA, dB)`` / ``max(dA, -dB)``, a distance *over*-estimator, so
-        the overlap test's "unbounding ball of radius d is empty" premise
-        doesn't hold there — ground-truthed via an independent analytic
-        march on ``Tests/goldens/scenes.py``'s ``infill_gyroid`` (a
-        Box∩Gyroid): relaxation skipped the true nearest wall entirely and
-        reported the *second* one, 6.4 units deep. A percentage safety
-        margin on the overlap test was tried and rejected (measured: the
-        margin needed to close that gap made a TPMS scene need *more* steps
-        than plain tracing). Instead, any step whose nearest object has
-        ``csg_mode`` Subtraction(2) or Intersection(3) advances with
-        ``omega`` pinned to 1 for that step only — verified this restores
-        exactness (0 mismatches, 0.00e+00 depth delta) on every
-        infill/lattice scene in the golden registry, at the cost of the
-        step-count win specifically on those objects. A scene built entirely
-        from such objects (most TPMS infill scenes, box-clipped) therefore
-        sees **zero** step reduction — that's the guard working, not the
-        mechanism failing.
-
-        Plain (relaxation-off) tracing is not ground truth either: it drops
-        54 pixels on a sparse test scene whose rays are exactly tangent to a
-        box edge (true minimum distance ~1e-6, inside the hit band), which
-        relaxation gets right. This is ordinary silhouette-epsilon noise
-        (sub-0.05 depth disagreement), not tunneling, and remains present on
-        non-CSG objects — it predates #67 and isn't something this guard
-        addresses.
-
-        Turning it off restores bit-identical pre-#67 stepping (``omega``
-        pinned to 1 makes the step reduce to ``max(d, lod_min)``), which is
-        the baseline the A/B benchmark compares against. Only the
-        standard-mode visibility march is affected — the shadow and RT loops
-        still trace unrelaxed.
-        """
-        return bool(self.relax_enabled[None])
-
-    @relaxed_tracing.setter
-    def relaxed_tracing(self, value: bool) -> None:
-        value = bool(value)
-        if value == bool(self.relax_enabled[None]):
-            return
-        self.relax_enabled[None] = 1 if value else 0
-        # Runtime flag on an already-compiled kernel — no recompile, but RT
-        # accumulation blends samples across frames, so restart it rather
-        # than mixing pre- and post-toggle marches (same reasoning as
-        # sdf_cache's setter).
-        self._scene_dirty = True
 
     @ti.func
     def _safe_grid_fetch(self, idx):
@@ -2283,7 +2072,7 @@ class Scene:
     # fields) so they're easy to use in scripts and tools.
 
     def ray_cast(self, origin, direction, max_dist: float = 5000.0):
-        """Cast a ray into the scene and return (hit, point, normal, obj_id).
+        """Cast a ray into the scene and return a dict (hit, point, normal, obj_id, depth).
 
         Parameters
         ----------
@@ -2299,75 +2088,51 @@ class Scene:
           normal : tuple — (nx, ny, nz) surface normal at hit.
           obj_id : int   — index into self.objects (-1 if miss).
           depth  : float — distance from origin to hit.
-        """
-        self._build_bvh()
-        self._ensure_grid_clean()
-        o = ti.Vector([float(origin[0]), float(origin[1]), float(origin[2])])
-        d = ti.Vector([float(direction[0]), float(direction[1]), float(direction[2])]).normalized()
-        result = self._ray_cast_result  # [hit_point, normal, (obj_id, depth, hit)] — pre-allocated in __init__
-        self._ray_cast_kernel(o, d, max_dist, result)
-        hp = result[0].to_numpy()
-        n  = result[1].to_numpy()
-        meta = result[2].to_numpy()
-        hit = meta[2] > 0.5
-        return {
-            'hit': hit,
-            'point': tuple(hp) if hit else None,
-            'normal': tuple(n) if hit else None,
-            'obj_id': int(meta[0]) if hit else -1,
-            'depth': float(meta[1]),
-        }
 
-    @ti.kernel
-    def _ray_cast_kernel(self, ro: ti.math.vec3, rd: ti.math.vec3,
-                         max_dist: ti.f32, result: ti.template()):
-        # Hoisted once per kernel launch (flags don't change mid-march).
-        # Mirrors the fallback used by render_visibility / render_raytrace_sample /
-        # _trace_primary_hit: the grid is only sampled when it's actually been
-        # baked (use_grid == 1); otherwise (or when non-bakeable objects are
-        # present) fall back to / supplement with the analytic BVH query.
-        has_analytic = self.has_analytic_layer[None]
-        use_grid     = self.use_sdf_cache[None]
-        # Issue #89: this was hardcoded to 0 (references always excluded),
-        # which made ray_cast() unable to ever hit a RefPlane/RefLine/Gizmo
-        # even once they became a real, renderable part of the scene — every
-        # other kernel (render_raster/render_raytrace_sample/render_overlays/
-        # etc.) reads this same toggle instead of hardcoding it off.
-        show_refs = self.show_references[None]
-        t = 0.005
-        hit_id = -1
-        # Pre-existing (unrelated to the grid-fallback fix above): a
-        # range-for that is the single top-level loop of a @ti.kernel is
-        # Taichi's "outermost loop" and gets auto-parallelized, which
-        # disallows `break` inside it — every call into this kernel raised
-        # TaichiSyntaxError: "Cannot break in the outermost loop" regardless
-        # of the grid/analytic logic. Nesting it inside a trivial range(1)
-        # loop keeps the march serial (as a single-ray query needs) while
-        # still permitting the early-exit `break`s below.
-        for _single_ray in range(1):
-            for step in range(256):
-                p = ro + rd * t
-                d = 1e10
-                if use_grid == 1:
-                    d = self.sample_sdf_grid(p)
-                if has_analytic == 1 or use_grid == 0:
-                    d_a, _ = self.scene_sdf_with_id_bvh(p, show_refs, t)
-                    d = ti.min(d, d_a)
-                if ti.abs(d) < 0.001:
-                    _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, t)
-                    break
-                t += ti.max(ti.abs(d), 0.001)
-                if t > max_dist:
-                    break
-        hit = 1.0 if hit_id >= 0 else 0.0
-        p_hit = ro + rd * t
-        # Compute normal at hit
-        n = ti.Vector([0.0, 1.0, 0.0])
-        if hit_id >= 0:
-            n = self.get_normal_optimized(p_hit, hit_id)
-        result[0] = p_hit
-        result[1] = n
-        result[2] = ti.Vector([float(hit_id), t, hit])
+        Sphere-traced on the WGSL renderer's scene (it needs wgpu, like ``render_image``).
+        """
+        from . import viewer
+        from .ir import wgsl_run
+        from .ir.from_scene import wgsl_inputs
+        why = None if wgsl_run.available() else "no wgpu adapter"
+        why = why or viewer.unsupported(self)
+        if why is not None:
+            raise RuntimeError(f"the WGSL renderer can't trace this scene ({why})")
+        o = np.array([float(origin[0]), float(origin[1]), float(origin[2])], np.float64)
+        d = np.array([float(direction[0]), float(direction[1]), float(direction[2])], np.float64)
+        d /= np.linalg.norm(d)
+        self.sync_objects_to_gpu()
+        ws = wgsl_inputs(self)[0]
+        depth, obj = ws.trace_ray(o, d, t_max=float(max_dist))
+        if obj < 0 or depth < 0:
+            return {'hit': False, 'point': None, 'normal': None, 'obj_id': -1, 'depth': float(max_dist)}
+        p = o + d * depth
+        h = 1e-3
+        stencil = np.array([p + e * h for e in (np.eye(3)[0], -np.eye(3)[0], np.eye(3)[1], -np.eye(3)[1],
+                                                np.eye(3)[2], -np.eye(3)[2])], np.float32)
+        v = ws.evaluate(stencil)[0].astype(np.float64)
+        n = np.array([v[0] - v[1], v[2] - v[3], v[4] - v[5]])
+        n = n / (np.linalg.norm(n) or 1.0)
+        if obj >= len(self.objects):
+            obj = self._grid_hit_owner(p)
+        return {'hit': True, 'point': tuple(float(x) for x in p), 'normal': tuple(float(x) for x in n),
+                'obj_id': int(obj), 'depth': float(depth)}
+
+
+    def _grid_hit_owner(self, point) -> int:
+        """The object whose surface is nearest ``point``, for a trace that hit the baked grid
+        (it reports an id past the last object, since one grid stands in for every grid-backed
+        object); -1 if none has a NumPy form to measure."""
+        from .ir import numpy_eval
+        best, owner = np.inf, -1
+        for k, obj in enumerate(self.objects):
+            try:
+                d = abs(float(numpy_eval.evaluate(obj.to_ir(), np.asarray(point, np.float64)[None, :])[0]))
+            except Exception:                                      # noqa: BLE001 (no NumPy form: skip it)
+                continue
+            if d < best:
+                best, owner = d, k
+        return owner
 
     def closest_point(self, point):
         """Find the closest surface point to `point`.
@@ -3390,10 +3155,9 @@ class Scene:
         (blend strength), or via the "Reference" tab in the controls window.
         Toggle visibility with ``show_ref_image``.
 
-        Note: Taichi GGUI (1.7.4) has no widget for displaying an arbitrary
-        image in a sub-window, so this composites the image directly into
-        the display buffer each frame (see ``_composite_reference_image``)
-        rather than opening a separate floating window.
+        The WGSL window blends the image into the picture under the panel
+        (``viewer.PRESENT_WGSL``); ``render_image`` does not draw it. See
+        ``reference_box`` for where it lands.
 
         Raises ``FileNotFoundError`` if ``path`` doesn't exist.
         """
@@ -3436,8 +3200,8 @@ class Scene:
             img = img[:, :, :4]
         img = np.ascontiguousarray(img, dtype=np.float32)
 
-        self.ref_image_pixels = ti.Vector.ndarray(4, dtype=ti.f32, shape=(h, w))
-        self.ref_image_pixels.from_numpy(img)
+        self.ref_image_pixels = img
+        self._ref_image_version += 1
         self.ref_image_h = h
         self.ref_image_w = w
         self.ref_image_scale = 1.0
@@ -3448,42 +3212,19 @@ class Scene:
     def clear_reference_image(self) -> None:
         """Remove the loaded reference image and hide the overlay."""
         self.ref_image_pixels = None
+        self._ref_image_version += 1
         self.ref_image_w = 0
         self.ref_image_h = 0
         self.show_ref_image = False
 
-    @ti.kernel
-    def _composite_reference_image(self, src: ti.template(),
-                                    img: ti.types.ndarray(dtype=ti.math.vec4, ndim=2),
-                                    img_h: ti.i32, img_w: ti.i32,
-                                    scale: ti.f32, off_x: ti.f32, off_y: ti.f32,
-                                    opacity: ti.f32):
-        """Blit ``img`` as a picture-in-picture box into ``pixels_overlay``,
-        reading its base colour from ``src``. The box sits in the bottom-left
-        corner, sized to a fraction of the viewport height (scaled by
-        ``scale``) with the image's own aspect ratio, and panned by
-        ``(off_x, off_y)`` pixels. ``opacity`` blends with per-pixel alpha.
-        """
-        res_y = ti.cast(self.res[1], ti.f32)
-        box_h = res_y * 0.35 * scale
-        box_w = box_h * ti.cast(img_w, ti.f32) / ti.cast(img_h, ti.f32)
-        margin = 24.0
-        x0 = margin + off_x
-        y0 = margin + off_y
-        for i, j in self.pixels_overlay:
-            c = src[i, j]
-            fx = ti.cast(i, ti.f32) + 0.5
-            fy = ti.cast(j, ti.f32) + 0.5
-            if fx >= x0 and fx < x0 + box_w and fy >= y0 and fy < y0 + box_h:
-                u = (fx - x0) / box_w
-                v = (fy - y0) / box_h
-                sx = ti.min(ti.cast(u * ti.cast(img_w, ti.f32), ti.i32), img_w - 1)
-                sy = ti.min(ti.cast((1.0 - v) * ti.cast(img_h, ti.f32), ti.i32), img_h - 1)
-                src_px = img[sy, sx]
-                img_col = ti.Vector([src_px.x, src_px.y, src_px.z])
-                a = opacity * src_px.w
-                c = c * (1.0 - a) + img_col * a
-            self.pixels_overlay[i, j] = c
+    def reference_box(self):
+        """Where the reference image sits in the window: ``(x0, y0, w, h)`` in render
+        pixels, y up from the bottom edge. A box 35% of the window's height (times
+        ``ref_image_scale``) with the picture's aspect ratio, 24 px in from the
+        bottom-left corner and panned by ``ref_image_offset``."""
+        box_h = self.res[1] * 0.35 * self.ref_image_scale
+        box_w = box_h * self.ref_image_w / max(self.ref_image_h, 1)
+        return (24.0 + self.ref_image_offset[0], 24.0 + self.ref_image_offset[1], box_w, box_h)
 
     def clear_hdri(self) -> None:
         """Disable the HDRI map and revert to the solid background colour.
@@ -3594,7 +3335,6 @@ class Scene:
             return
         if not self.objects:
             self.num_bvh_nodes = 0
-            self.bvh_node_count[None] = 0
             self.root_idx[None] = -1
             # Scene just emptied out — a stale use_cell_lists=1 from a prior
             # non-empty build would otherwise leave the query path trusting a
@@ -3652,7 +3392,6 @@ class Scene:
         # rebuild, i.e. up to ~1275 round-trips before this change).
         self.num_bvh_nodes = len(self.temp_nodes)
         nb = self.num_bvh_nodes
-        self.bvh_node_count[None] = nb
         if nb > 0:
             b_min_arr    = np.zeros((nb, 3), dtype=np.float32)
             b_max_arr    = np.zeros((nb, 3), dtype=np.float32)
@@ -4340,100 +4079,11 @@ class Scene:
     # durations recorded on the previous run.
     _boot_fingerprint = None
 
-    def _boot_start(self, title, plan):
-        import os, sys
-        from taichi.lang import impl
-        from .controls.loading import (BootSequence, TimingStore, TIMINGS_FILE,
-                                       source_fingerprint)
-        cfg = impl.current_cfg()
-        cache_on = bool(getattr(cfg, "offline_cache", False))
-        cache_dir = getattr(cfg, "offline_cache_file_path", "") or ""
-        script = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else "<interactive>"
-        if Scene._boot_fingerprint is None:
-            Scene._boot_fingerprint = source_fingerprint(
-                [os.path.dirname(os.path.abspath(__file__)),
-                 script if os.path.isfile(script) else None])
-        # Headless runs (tests, run_examples_headless) keep the console
-        # lines but persist nothing: their timings would skew the estimates.
-        store = None
-        if not self.headless and cache_dir:
-            store = TimingStore(os.path.join(cache_dir, TIMINGS_FILE))
-        self._boot = BootSequence(title, plan, store, script,
-                                  Scene._boot_fingerprint, cache_on)
-        self._boot_last_draw = 0.0
-        return self._boot
 
-    def _boot_step(self, key, label, detail=None, hint=None):
-        step = self._boot.begin(key, label, detail, hint)
-        # A step expected to take a blink (the panel warmup) isn't worth a
-        # ~10 ms redraw; the done frame lists it anyway.
-        if step["est"] >= 0.5:
-            self._boot_draw()
-        return step
 
-    def _boot_done(self):
-        """Close the sequence; returns it (steps carry durations/status)."""
-        b = self._boot
-        if b is None:
-            return None
-        b.complete()
-        self._boot_draw()
-        self._boot = None
-        return b
 
-    def _boot_draw(self):
-        b = self._boot
-        if b is None or self.headless or self.window is None:
-            return
-        self._boot_last_draw = _time.perf_counter()
-        from taichi.ui.utils import get_field_info
-        from .controls import loading
-        ctx = self._ui_context()
-        self._loading_frame = loading.render(
-            self.res, ctx.fonts, b.log(), b.elapsed(), ctx.scale,
-            title=b.title, note=b.cache_note(), remaining=b.remaining())
-        if self._viewer is not None:
-            self._viewer.show_frame(self._loading_frame)
-            return
-        self.canvas.canvas.set_image(get_field_info(self._loading_frame))
-        self.window.show()
 
-    @contextlib.contextmanager
-    def _boot_watch_kernels(self):
-        """Redraw just before each kernel's first C++ compile.
 
-        Kernel.materialize runs the Python AST pass on a kernel's first
-        launch (and returns early afterwards); the C++ compile follows it.
-        Patched only for the duration of a boot step.
-        """
-        import taichi.lang.kernel_impl as K
-        orig = K.Kernel.materialize
-        scene = self
-
-        def materialize(kern, key=None, args=None, arg_features=None):
-            fresh = key is None or key not in kern.compiled_kernels
-            r = orig(kern, key=key, args=args, arg_features=arg_features)
-            b = scene._boot
-            if fresh and b is not None and b.current is not None \
-                    and b.current["est"] >= 0.5:
-                fn = getattr(kern, "func", None)
-                b.note_kernel(getattr(fn, "__name__", "kernel"))
-                # A redraw is ~15 ms at 720p; small helper kernels compile in
-                # less, so only redraw when the screen has gone stale.
-                if _time.perf_counter() - scene._boot_last_draw > 0.2:
-                    scene._boot_draw()
-            return r
-
-        K.Kernel.materialize = materialize
-        try:
-            yield
-        finally:
-            K.Kernel.materialize = orig
-
-    @staticmethod
-    def _boot_tag(step):
-        """Console suffix for a finished step, e.g. '3.2s, compiled'."""
-        return f"{step['t1'] - step['t0']:.1f}s, {step['status']}"
 
     def sync_uniforms(self):
         """Write CPU-side scene state into self.uniforms[None] before kernel dispatch."""
@@ -4473,127 +4123,16 @@ class Scene:
         u[None].skylight_color     = self.skylight_color[None]
         u[None].skylight_intensity = float(self.skylight_intensity[None])
 
-    def set_render_mode(self, mode: int):
-        """Switch rendering mode.  0 = raster (Direct tier), 1 = Ray Trace.
-
-        Resets any in-progress accumulation so the new mode starts clean.
-        The SDF cache is re-derived from the persistent scene.sdf_cache
-        preference (issue #59) — off by default, but an explicit opt-in
-        survives the mode switch instead of being silently reset.
-
-        Most callers want set_render_tier(0-1) instead — tier and render_mode
-        are the same value now, but set_render_tier is the descriptive public
-        entry point.
-        """
-        self.render_mode[None]  = mode
-        self._rt_frame_count    = 0
-        self._rt_stride         = 4
-        self._rt_phase_count    = 0
-        self._accum_count       = 0
-        self._has_settled_frame = False
-        if hasattr(self, 'use_sdf_cache'):
-            self.use_sdf_cache[None] = 1 if getattr(self, '_sdf_cache_pref', False) else 0
-        if mode == 1:
-            # Pre-clear the RT buffers so the first sample is uncontaminated
-            self._rt_clear_full()
 
     def set_render_tier(self, tier: int):
-        """Set the render-quality dial (0-1):
+        """Deprecated no-op: there is one render tier now (the progressive path tracer),
+        so there is nothing to set. Removed in 0.4."""
+        import warnings
+        warnings.warn("Scene.set_render_tier() does nothing: the window path-traces progressively. "
+                      "It will be removed in 0.4.", DeprecationWarning, stacklevel=2)
 
-          0 = Direct — instant raster preview (render_raytrace_motion):
-              unshadowed direct lighting from the scene's lights + weak
-              ambient IBL, glass stays opaque and environment-driven. No
-              compile delay — kernel warmed by precompile().
-          1 = Ray Traced  — progressive multi-bounce path tracer: one-time
-              JIT compile + accumulation, same as the old standalone Ray
-              Trace mode.
 
-        This is the one control meant to be exposed as a single slider in
-        the UI — see ControlsWindow.
-        """
-        self.set_render_mode(max(0, min(1, int(tier))))
 
-    def render_raster(self, cam_pos, cam_target, pixel_stride=1):
-        """Visibility pass + RT motion-preview shading (raster mode — the
-        sole raster tier, "Direct"; see set_render_tier). Dispatches
-        the RT motion-preview kernel straight into pixels_accum.
-
-        Shared by render()'s raster branch and by tests/tools that need a
-        raster frame without driving render()'s full per-frame state
-        machine (FPS tracking, accumulation resets, fluid stepping, ...).
-
-        Rebuilds the BVH and rebakes the SDF cache grid if either is stale
-        (both are no-ops when clean) — render() normally does this once at
-        the top of the frame before dispatching to any mode, but a caller
-        using render_raster() standalone needs it here instead.
-        """
-        self._build_bvh()
-        self._ensure_grid_clean()
-        self.sync_uniforms()
-        u = self.uniforms[None]
-        # The visibility G-buffer feeds picking and the overhang overlay,
-        # never the raster image itself — render_raytrace_motion below does its
-        # own independent primary-ray trace for shading. Both consumers
-        # default to off (nothing picked, show_overhang=False), so on a default scene this pass used to fill a
-        # buffer nothing read: a full second sphere-trace of the scene every
-        # frame, and ~half of tier 0's cold compile, for nothing.
-        #
-        # Skipping the *call* is what saves the compile: Taichi traces a kernel
-        # on first invocation, so a kernel that is never called is never built.
-        # Enabling any consumer later compiles it then — a one-time hitch, the
-        # same lazy contract render_raytrace_sample already has for RT mode.
-        need_vis = self._needs_visibility()
-        grid = bool(self._sdf_cache_pref)
-        # First use of a kernel instance outside precompile() — the overlay
-        # or a selection turning visibility on, or the SDF cache switched on
-        # mid-session (a second `grid_on` instance, ~5 s cold, #160) — goes
-        # through the live loading screen rather than a silent stall.
-        pending = (["visibility"] if need_vis and not self._vis_compiled else []) \
-            + ([("direct_grid" if grid else "direct")] if grid not in self._motion_variants else [])
-        boot = None
-        if pending and not self.headless and self.is_initialized:
-            boot = self._boot_start("Compiling", pending)
-        with (self._boot_watch_kernels() if boot else contextlib.nullcontext()):
-            if need_vis:
-                if boot and "visibility" in pending:
-                    self._boot_step("visibility", "Visibility kernel",
-                                    "Picking / overhang G-buffer — compiles on first use")
-                self.render_visibility(
-                    cam_pos, cam_target,
-                    self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-                    pixel_stride, 0, self.show_references[None])
-                self._vis_gbuffer_valid = True
-                self._vis_compiled = True
-            if boot and grid not in self._motion_variants:
-                self._boot_step(
-                    "direct_grid" if grid else "direct",
-                    "Direct kernel + SDF cache" if grid else "Direct kernel",
-                    "Grid-aware variant — compiles once when the cache turns on"
-                    if grid else "Unshadowed direct lighting + glass")
-            self.render_raytrace_motion(cam_pos, cam_target, pixel_stride, grid)
-            self._motion_variants.add(grid)
-        if boot:
-            done = self._boot_done()
-            for st in done.steps:
-                log.info(f"[FluidForm] {st['label']:<16} ready ({self._boot_tag(st)})")
-        if self._overlays_active():
-            self.composite_overlays(cam_pos, cam_target, pixel_stride,
-                                    self._overlay_needs_sdf())
-        self._rt_tonemap()
-
-    @property
-    def rt_enabled(self) -> bool:
-        """``True`` when the scene is in Ray Trace mode, ``False`` for raster.
-
-        Setting this property is equivalent to calling ``set_render_mode(1)`` or
-        ``set_render_mode(0)`` — accumulators are reset and RT buffers are cleared
-        automatically. Prefer ``set_render_tier`` for the full 0-1 dial.
-        """
-        return self.render_mode[None] == 1
-
-    @rt_enabled.setter
-    def rt_enabled(self, value: bool) -> None:
-        self.set_render_mode(1 if value else 0)
 
     # Number of textual call sites at which `_eval_obj_sdf` (and with it the
     # whole `evaluate_primitive` dispatch tree) is inlined across the render
@@ -4603,117 +4142,7 @@ class Scene:
     # 19-type scene: 14.2s vs 6.0s for 250 objects of one type.
     _SDF_INLINE_SITES = 16
 
-    def compile_profile(self) -> dict:
-        """Source-of-truth breakdown of what this scene's compile time is made of.
 
-        Returns a dict (also printed by ``precompile()`` when the Scene was
-        built with ``verbose=True``). Every row is a compile-time constant
-        baked at first kernel trace — changing any of them after that point
-        does NOT recompile (Taichi's kernel cache key is derived from template
-        arguments only), so this reflects what the kernels were, or will be,
-        traced with.
-
-        The three rows that actually cost seconds:
-
-        ``types``       distinct primitive type_ids gating branches in
-                        ``evaluate_primitive``. Each is inlined at
-                        ``_SDF_INLINE_SITES`` call sites, so this is the
-                        dominant term.
-        ``csg``         when True, ``_eval_obj_sdf`` inlines the dispatch tree
-                        a *second* time (for the aux operand) at every site —
-                        roughly doubling the per-type cost.
-        ``grid_objects`` type_id=33 objects, each ``ti.static``-unrolled into
-                        every kernel. Compile time climbs sharply past ~32
-                        (see ``_collect_grid_objects``).
-        """
-        id_to_name = {}
-        for name, tid in _TYPE_ID_MAP.items():
-            id_to_name.setdefault(tid, []).append(name)
-
-        # Mirror _compute_scene_type_info's walk, including CSG aux operands:
-        # a `box.intersection(gyroid)` puts Gyroid in used_type_ids without it
-        # ever appearing in self.objects, and naming it "Gyroid" rather than
-        # falling back to the type_id name table matters most at type_id 33,
-        # where that table lists all six grid-backed classes at once.
-        present = {}
-
-        def _note(obj):
-            if _is_grid_backed(obj):
-                present.setdefault(33, set()).add(obj.__class__.__name__)
-            else:
-                tid = _TYPE_ID_MAP.get(obj.__class__.__name__)
-                if tid is not None:
-                    present.setdefault(tid, set()).add(obj.__class__.__name__)
-
-        for o in self.objects:
-            _note(o)
-            aux = getattr(o, 'csg_other', None)
-            if aux is not None:
-                _note(aux)
-
-        type_rows = []
-        for tid in sorted(self.used_type_ids):
-            names = sorted(present.get(tid, ()))
-            if names:
-                label = ", ".join(names)
-            elif tid in (0, 1, 2):
-                # Always-on staples — forced into used_type_ids by
-                # _compute_scene_type_info so a scene can gain a Box/Sphere/
-                # Cylinder for debugging without invalidating the cache.
-                label = f"{id_to_name.get(tid, ['?'])[0]} (staple, unused)"
-            else:
-                label = "/".join(id_to_name.get(tid, ["?"]))
-            type_rows.append((tid, label))
-
-        profile = {
-            "objects":       len(self.objects),
-            "types":         type_rows,
-            "n_types":       len(self.used_type_ids),
-            "csg":           bool(self.has_csg),
-            "grid_objects":  len(self.grid_objects),
-            "fluid_systems": len(self.fluid_systems),
-            "slicing":       bool(self.has_slices),
-            "sdf_cache":     bool(getattr(self, "_sdf_cache_pref", False)),
-            "cell_lists":    bool(self._cell_lists_pref),
-            "bvh_nodes":     self.num_bvh_nodes,
-            "inline_sites":  self._SDF_INLINE_SITES,
-        }
-        # Rough relative units, not seconds: each type costs one branch per
-        # inline site, doubled when CSG is on; each grid object is a full
-        # ti.static unroll (empirically far more expensive per entry than an
-        # analytic branch, hence the weight).
-        profile["dispatch_branches"] = (
-            profile["n_types"] * self._SDF_INLINE_SITES * (2 if profile["csg"] else 1)
-        )
-        profile["static_unrolls"] = (
-            profile["grid_objects"] + profile["fluid_systems"]
-        ) * self._SDF_INLINE_SITES
-        return profile
-
-    def print_compile_profile(self) -> dict:
-        """Print ``compile_profile()`` as a readable table. Returns the dict."""
-        p = self.compile_profile()
-        log.info("[FluidForm] ── Compile-cost profile ─────────────────────────────")
-        log.info(f"[FluidForm]   objects            {p['objects']}"
-              f"   (does NOT drive compile time — runtime obj_buffer dispatch)")
-        log.info(f"[FluidForm]   distinct types     {p['n_types']}"
-              f"   ← dominant cost: {p['dispatch_branches']} inlined dispatch branches")
-        for tid, label in p["types"]:
-            log.info(f"[FluidForm]       id {tid:<3} {label}")
-        log.info(f"[FluidForm]   CSG in use         {p['csg']}"
-              f"{'   ← doubles the per-type cost above' if p['csg'] else ''}")
-        log.info(f"[FluidForm]   grid-backed objs   {p['grid_objects']}"
-              f"{'   ← ti.static unrolled; sharp climb past 32' if p['grid_objects'] > 16 else ''}")
-        log.info(f"[FluidForm]   fluid systems      {p['fluid_systems']}")
-        if p["static_unrolls"]:
-            log.info(f"[FluidForm]   → static unrolls   {p['static_unrolls']}"
-                  f"   (grid+fluid objects × inline sites)")
-        log.info(f"[FluidForm]   slicing compiled   {p['slicing']}"
-              f"{'   (Scene(enable_slicing=False) drops it)' if p['slicing'] else ''}")
-        log.info(f"[FluidForm]   sdf_cache / cells  {p['sdf_cache']} / {p['cell_lists']}")
-        log.info(f"[FluidForm]   BVH nodes          {p['bvh_nodes']}")
-        log.info("[FluidForm] ─────────────────────────────────────────────────────")
-        return p
 
     def precompile(self):
         """Triggers compilation of kernels with a loading screen update.
@@ -4725,105 +4154,6 @@ class Scene:
         """
         if self._wgsl_view() is not None:
             return self._viewer.precompile()
-        active_camera = self.camera
-        self.sync_uniforms()
-
-        if self.verbose:
-            self.print_compile_profile()
-
-        import time
-        t_total = time.time()
-        pixel_stride = 1
-
-        log.info("[FluidForm] Warming kernel cache — first run only, future starts are instant.")
-
-        # Step 1: Visibility kernel — G-buffer for picking / overhang.
-        #
-        # Only warmed when something actually consumes that G-buffer (see
-        # _needs_visibility). It contributes nothing to the raster image —
-        # render_raytrace_motion traces its own primary rays — so on a default
-        # scene warming it bought a buffer no one read, at roughly half of
-        # tier 0's cold compile. Enabling the overhang overlay later, or making the
-        # first selection, compiles it on first use instead.
-        grid = bool(self._sdf_cache_pref)
-        need_vis = self._needs_visibility()
-        need_ui = bool(self.show_controls or getattr(self, 'material_selection', False))
-        boot = self._boot_start("Starting",
-                                (["visibility"] if need_vis else [])
-                                + ["direct_grid" if grid else "direct"]
-                                + (["ui"] if need_ui else []))
-        n_steps = 2
-        t1_elapsed = 0.0
-        with self._boot_watch_kernels():
-            if need_vis:
-                self._boot_step(
-                    "visibility", "Visibility kernel (1/2)",
-                    "Ray marching, BVH traversal, G-buffer write",
-                    None if boot.expect_cached else "Compiles once; later starts load it from cache")
-                log.info("[FluidForm] (1/2) Visibility     compiling…")
-                t1 = time.time()
-                u = self.uniforms[None]
-                self.render_visibility(
-                    active_camera.pos, active_camera.target,
-                    self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-                    pixel_stride, 0, self.show_references[None],
-                )
-                self._vis_gbuffer_valid = True
-                self._vis_compiled = True
-                t1_elapsed = time.time() - t1
-                st = boot.finish()
-                log.info(f"[FluidForm] (1/2) Visibility     ready ({self._boot_tag(st)})")
-            else:
-                log.info("[FluidForm] (1/2) Visibility     skipped — no overhang/selection "
-                      "consumer (compiles on first use)")
-
-            # Step 2: RT motion-preview kernel — the sole raster tier (Direct).
-            # This is the same kernel used for the RT camera-movement preview
-            # (render_raytrace_motion); warming it here means the tier has no
-            # first-use hitch even though it's an RT kernel under the hood.
-            self._boot_step(
-                "direct_grid" if grid else "direct",
-                f"Direct kernel{' + SDF cache' if grid else ''} ({n_steps}/{n_steps})",
-                "Unshadowed direct lighting + glass",
-                None if boot.expect_cached else "Compiles once; later starts load it from cache")
-            log.info("[FluidForm] (2/2) Direct         compiling…")
-            t3 = time.time()
-            self.render_raytrace_motion(active_camera.pos, active_camera.target, pixel_stride,
-                                        grid)
-            self._motion_variants.add(grid)
-            # Issue #81: the overlay composite is its own kernel now. Warm the
-            # instance this scene will actually dispatch (cheap — it only marches
-            # the bbox/floor/slice SDFs, no scene geometry) so a build-volume
-            # scene doesn't trade the old inline cost for a first-frame hitch.
-            # Scenes without a build volume compile nothing here.
-            if self._overlays_active():
-                self.composite_overlays(active_camera.pos, active_camera.target,
-                                        pixel_stride, self._overlay_needs_sdf())
-            self._rt_tonemap()
-            t3_elapsed = time.time() - t3
-            st = boot.finish()
-            log.info(f"[FluidForm] (2/2) Direct         ready ({self._boot_tag(st)})")
-
-            # Overhang overlay JIT-compiles on first use — only paid when
-            # show_overhang is toggled AND a build volume is set, which most
-            # scenes never do.  Skipping it here trims startup by a few seconds.
-
-            # Controls panel / selection HUD kernels: one rasteriser plus the
-            # display conversion with the panel blended in (per display buffer).
-            if need_ui:
-                self._boot_step("ui", "Controls panel", "Panel rasteriser + display blend")
-                ov = self._ui_context().overlay
-                ov.warmup()
-                ov.warmup_present(self.canvas, self.pixels)
-                st = boot.finish()
-                log.info(f"[FluidForm] Controls UI      ready ({self._boot_tag(st)})")
-
-        t_all = time.time() - t_total
-        log.info(f"[FluidForm] Startup ready in {t_all:.1f}s — Ray Trace kernel compiles on first toggle into RT mode.")
-        self._boot_done()
-        self.is_initialized = True
-        self._rt_compiled = False
-        return {"visibility_s": t1_elapsed, "standard_s": t3_elapsed}
 
     def start(self):
         """Run the standard interactive render loop until the window closes.
@@ -4842,7 +4172,7 @@ class Scene:
 
         so a script can just call `renderer.start()` instead.
         """
-        if self._viewer is not None and not self.headless:
+        if not self.headless:
             while self.window.running:
                 self.camera.update(self.window, self.handle_input)
                 if not self.window.running:
@@ -4852,57 +4182,31 @@ class Scene:
                 if self._rt_idle():
                     _time.sleep(1.0 / 60.0)
             return
-        if self.headless or self.window is None:
-            raise RuntimeError(
-                "Scene.start() drives a live GGUI window loop — it can't run "
-                "on a headless Scene (no window was created). Call "
-                "precompile()/render() directly instead, or construct the "
-                "Scene with headless=False."
-            )
-        is_compiled = False
-        # Idle cadence once render() has nothing left to compute (see
-        # _rt_idle()) — input is still polled at this rate every loop
-        # iteration, just no longer at an uncapped busy-spin (vsync=False
-        # means this loop otherwise runs as fast as the OS will schedule it).
-        _IDLE_SLEEP_S = 1.0 / 30.0
-        while self.window.running:
-            if not is_compiled:
-                self.precompile()
-                is_compiled = True
-            else:
-                self.camera.update(self.window, self.handle_input)
-                self.render()
-                self.show()
-                if self._rt_idle():
-                    _time.sleep(_IDLE_SLEEP_S)
+        raise RuntimeError(
+            "Scene.start() drives a live window loop: it can't run on a headless Scene. "
+            "Call precompile()/render() directly instead, or construct the Scene with headless=False."
+        )
 
     def _rt_idle(self) -> bool:
-        """True when this frame hit the RT idle fast path in render().
-
-        Mirrors the ``idle`` condition in render()'s render_mode == 1
-        branch. start() uses this to stop busy-spinning the CPU loop once
-        there is genuinely nothing left to compute until the camera moves
-        or a control panel edit changes something.
-        """
-        if self._viewer is not None:
-            return self._viewer.idle and not self.camera.is_over_ui
-        return (int(self.render_mode[None]) == 1
-                and self._rt_fully_converged
-                and self._rt_stride == 1
-                and not self.camera.is_moving
-                and not self.camera.is_over_ui)
+        """True when the last frame had nothing left to compute: ``start()`` uses it to stop
+        busy-spinning the CPU loop until the camera moves or a control panel edit changes
+        something."""
+        return self._viewer.idle and not self.camera.is_over_ui
 
     def render_image(self, samples=64, res=None, camera=None, bounces=None, seed=0, backend=None):
         """Path-trace the scene to an image: float32 (H, W, 3) in [0, 1], top row first.
 
         Works on a headless Scene (no window needed). ``camera`` is a ``Camera`` or
         ``(pos, target)`` (default: the scene's camera); ``res`` (W, H) defaults to the
-        scene's; ``bounces`` to ``rt_max_bounces``. ``backend`` "wgsl" (the default where
-        wgpu is available and the scene has nothing only Taichi can draw: see
-        ``viewer.unsupported``) renders with the WGSL path tracer, repeatable for a
-        ``seed``; "taichi" with Taichi's (at the scene's own ``res`` only).
+        scene's; ``bounces`` to ``rt_max_bounces``. The WGSL path tracer renders it,
+        repeatable for a ``seed``; it raises where wgpu has no adapter or the scene has a
+        part it can't draw (``viewer.unsupported``). ``backend`` is kept for old scripts
+        ("wgsl" only; "taichi" raises).
         """
         from . import viewer
+        from .ir import wgsl_run
+        if backend is not None:
+            viewer.resolve_backend(backend, True)
         if camera is None:
             camera = self.camera
         pos, target = (camera.pos, camera.target) if hasattr(camera, "pos") else camera
@@ -4910,33 +4214,15 @@ class Scene:
         target = tuple(float(x) for x in target)
         res = tuple(int(x) for x in (res or self.res))
         bounces = int(self.rt_max_bounces if bounces is None else bounces)
-        if backend is None:
-            from .ir import wgsl_run
-            backend = "wgsl" if viewer.unsupported(self) is None and wgsl_run.available() else "taichi"
-        if backend == "wgsl":
-            from .ir.from_scene import wgsl_inputs
-            self.sync_objects_to_gpu()
-            ws, mats, lights, env = wgsl_inputs(self)
-            img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
-                                max_bounces=bounces, seed=int(seed))
-        elif backend == "taichi":
-            if res != tuple(self.res):
-                raise ValueError(f"backend='taichi' renders at the scene's res {tuple(self.res)}, not {res}")
-            self.sync_objects_to_gpu()
-            self._build_bvh()
-            self._ensure_grid_clean()
-            self.sync_uniforms()
-            u = self.uniforms[None]
-            cv, ct = ti.Vector(list(pos)), ti.Vector(list(target))
-            self.render_visibility(cv, ct, 1, int(u.has_bv), u.bv_center, u.bv_bounds, 1, 1,
-                                   self.show_references[None])
-            self._rt_clear()
-            for k in range(int(samples)):
-                self.render_raytrace_sample(cv, ct, k, 1, bounces)
-            self._rt_tonemap()
-            img = self.pixels_accum.to_numpy()
-        else:
-            raise ValueError(f"backend must be 'wgsl' or 'taichi', got {backend!r}")
+        why = None if wgsl_run.available() else "no wgpu adapter"
+        why = why or viewer.unsupported(self)
+        if why is not None:
+            raise RuntimeError(f"the WGSL renderer can't render this scene ({why})")
+        from .ir.from_scene import wgsl_inputs
+        self.sync_objects_to_gpu()
+        ws, mats, lights, env = wgsl_inputs(self)
+        img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
+                            max_bounces=bounces, seed=int(seed))
         return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
 
     def save_image(self, path, **kw):
@@ -5797,33 +5083,6 @@ class Scene:
         # d_total: ignored (see evaluate_primitive).
         return self.evaluate_single_sdf(obj_idx, p, d_total)
 
-    @ti.func
-    def get_object_material(self, obj_idx: ti.i32, p: ti.math.vec3):
-        mat = self.obj_buffer[obj_idx].material
-        # Issue #89: Gizmo overrides get_material(p) at class level to return
-        # per-axis red/green/blue, but that was dead code -- this function
-        # ignored p and always returned the flat obj_buffer material. Mirror
-        # evaluate_primitive's type_id==33 grid_objects dispatch here so
-        # spatially-varying materials actually reach the shader. The
-        # ti.static override check skips any grid object that does NOT
-        # define its own get_material (MeshObject/Spline/etc.), so those
-        # generate zero extra code and are behaviourally unchanged.
-        if ti.static(33 in self.used_type_ids):
-            if self.obj_buffer[obj_idx].type_id == 33:
-                if ti.static(len(self.grid_objects) > 0):
-                    for gi in ti.static(range(len(self.grid_objects))):
-                        # `_grid_objects_have_custom_material[gi]` is a plain
-                        # Python bool computed outside the kernel (see
-                        # `_grid_objects_have_custom_material`) -- comparing
-                        # `type(obj).get_material is not
-                        # GeometryObject.get_material` directly inside
-                        # ti.static() does not compile ("is not" unsupported
-                        # in Taichi scope), so that comparison is precomputed
-                        # in Python and only the resulting bool is indexed here.
-                        if ti.static(self._grid_objects_have_custom_material[gi]):
-                            if int(self.obj_buffer[obj_idx].params.x) == gi:
-                                mat = self.grid_objects[gi].get_material(p)
-        return mat
 
     @ti.func
     def scene_sdf_with_id(self, p, show_refs: ti.i32, d_total: ti.f32, forced_obj: ti.i32 = -1):
@@ -5930,35 +5189,6 @@ class Scene:
 
         return n.normalized()
 
-    @ti.func
-    def get_normal_forward_diff(self, p, obj_idx: ti.i32, d_center: ti.f32):
-        """Forward-difference normal — 3 SDF evals + caller-supplied center.
-
-        25 % cheaper than the symmetric tetra stencil (3 evals vs 4).  Caller
-        must pass the scene SDF at `p` captured from the sphere-trace that
-        landed the hit; passing `0.0` when the true value is non-zero injects
-        a `d_center / h` bias along (1,1,1) that distorts the normal badly.
-        Only valid at surface hits where d_center == apply_slicing(obj SDF).
-        """
-        obj = self.obj_buffer[obj_idx]
-        h = 0.0005
-
-        # Issue #61: see get_normal_optimized above for why this is a
-        # serialized runtime loop rather than 3 separately-written calls —
-        # each unrolled call site duplicated the full evaluate_primitive()
-        # dispatch tree, and this function alone has 2 call sites project-
-        # wide (both inside per-pixel loops, so no outermost-loop hazard
-        # here in practice, but serialize=True costs nothing and keeps the
-        # pattern uniform with get_normal_optimized).
-        n = ti.Vector([0.0, 0.0, 0.0])
-        ti.loop_config(serialize=True)
-        for axis in range(3):
-            offset = ti.Vector([0.0, 0.0, 0.0])
-            offset[axis] = h
-            p_ax = p + offset
-            d_ax = self.apply_slicing(self._eval_obj_sdf(obj, p_ax, 0.0), p_ax)
-            n[axis] = d_ax - d_center
-        return n.normalized()
 
     @ti.func
     def point_to_aabb_distance(self, p: ti.math.vec3, box_min: ti.math.vec3, box_max: ti.math.vec3) -> ti.f32:
@@ -6121,1201 +5351,29 @@ class Scene:
 
         return min_dist, target_id
 
-    @ti.func
-    def _ray_inv_dir(self, rd):
-        """1/rd with zero components nudged to ±1e-8, so _ray_box's slab
-        test never computes 0 * inf = NaN for an axis-parallel ray."""
-        inv = ti.Vector([0.0, 0.0, 0.0])
-        for k in ti.static(range(3)):
-            c = rd[k]
-            if ti.abs(c) < 1e-8:
-                c = 1e-8 if c >= 0.0 else -1e-8
-            inv[k] = 1.0 / c
-        return inv
 
-    @ti.func
-    def _ray_box(self, ro, inv_rd, box_min, box_max):
-        """Slab test: (t_enter, t_exit) of the ray ro + t·rd against an AABB.
-        t_enter > t_exit means the ray misses the box entirely."""
-        t0 = (box_min - ro) * inv_rd
-        t1 = (box_max - ro) * inv_rd
-        tlo = ti.min(t0, t1)
-        thi = ti.max(t0, t1)
-        return ti.max(tlo.x, ti.max(tlo.y, tlo.z)), ti.min(thi.x, ti.min(thi.y, thi.z))
 
-    @ti.func
-    def scene_sdf_ray_bvh(self, p: ti.math.vec3, ro: ti.math.vec3, inv_rd: ti.math.vec3,
-                          t: ti.f32, show_refs: ti.i32, d_total: ti.f32,
-                          tile_i: ti.i32, tile_j: ti.i32, ray_list, ray_cnt: ti.i32,
-                          with_ray_list: ti.template(), forced_obj: ti.i32 = -1):
-        """Ray-aware scene query for sphere tracing: scene_sdf_with_id_bvh,
-        but told which ray p = ro + t·rd lies on.
 
-        A point query has to assume the next surface could be in any
-        direction, so every object near p costs an SDF evaluation and every
-        object merely *passing close to* the ray shortens the step (the
-        classic grazing-ray crawl). A marcher only needs a lower bound on the
-        distance to the first surface *along its own ray*, and a BVH box that
-        bounds its contents' surfaces gives that almost for free:
 
-          * ray misses the box, or already left it  → nothing inside can
-            ever be hit: drop the whole subtree, no bound needed;
-          * box entry still ahead (t_enter > t)     → nothing inside can be
-            hit before t_enter: bound the subtree by t_enter - t, don't
-            descend;
-          * ray is currently inside the box         → descend exactly as the
-            point query does.
 
-        So each step only evaluates objects whose box contains the ray's
-        current point, and the gap to the next box is crossed in one step
-        instead of many. Returns (distance, object_id) like
-        scene_sdf_with_id_bvh; object_id is -1 when the returned bound came
-        from a box ahead rather than an evaluated object. Such bounds are
-        always >= RAY_BVH_TOL, above every loop's hit epsilon, so they can
-        never register as a hit.
 
-        The value is a bound along the ray only, NOT a sphere radius: callers
-        must not feed it to anything that assumes an isotropic SDF (normals,
-        AO, relaxed-tracing overlap tests). Nodes flagged BVH_FLAG_UNBOUNDED
-        are never ray-culled (see BVHNodeStruct.flags).
 
-        tile_i/tile_j: the screen tile a *primary* ray belongs to, or -1 for
-        any other ray. With a tile, candidates come from that tile's
-        precomputed leaf list (_build_tile_lists) instead of a root-down BVH
-        walk: no stack, no divergent traversal, and every pixel of the tile
-        reads the same short list. Both sources feed one loop so the object
-        evaluation below is inlined once, not twice (compile time, #61/#81).
 
-        ray_list/ray_cnt: the same idea for any other ray — the leaves
-        _collect_ray_leaves found along this ray's segment, held in a local
-        vector. ray_cnt = -1 (no list, or it overflowed) means walk the BVH.
-        A tile takes precedence when both are given. forced_obj =
-        RAY_BVH_POINT_QUERY turns off the ray, tile and list culling: a
-        plain nearest-object point query. with_ray_list is a
-        compile-time switch: pass False from kernels that never build per-ray
-        lists (the display/motion kernel) so they don't compile that branch.
-        """
-        min_dist = 1e10
-        target_id = -1
-        if ti.static(self.num_bvh_nodes == 0):
-            # Same compile-time fallback as scene_sdf_with_id_bvh (issue #82
-            # B1) — no BVH means no boxes to cull the ray against.
-            min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total, forced_obj)
-        else:
-            tol = RAY_BVH_TOL
-            use_list = 0
-            cnt = 0
-            if forced_obj == -1 and tile_i >= 0:
-                cnt = self.tile_count[tile_i, tile_j]
-                if cnt >= 0:  # -1 = tile overflowed its list → BVH walk
-                    use_list = 1
-            if ti.static(with_ray_list):
-                if use_list == 0 and ray_cnt >= 0 and forced_obj == -1:
-                    cnt = ray_cnt
-                    use_list = 2
-            stack = ti.Vector([0] * 16, dt=ti.i32)
-            stack_ptr = 0
-            stack[0] = self.root_idx[None]
-            s = 0
 
-            while True:
-                node_idx = -1
-                if forced_obj >= 0:
-                    # Normal taps need this exact object even just outside its
-                    # box or when a reference/tile/ray test would exclude it.
-                    if s >= 1:
-                        break
-                    node_idx = 0
-                    s += 1
-                elif use_list != 0:
-                    if s >= cnt:
-                        break
-                    if ti.static(with_ray_list):
-                        if use_list == 1:
-                            node_idx = self.tile_list[tile_i, tile_j, s]
-                        else:
-                            node_idx = ray_list[s]
-                    else:
-                        node_idx = self.tile_list[tile_i, tile_j, s]
-                    s += 1
-                else:
-                    if stack_ptr < 0:
-                        break
-                    node_idx = stack[stack_ptr]
-                    stack_ptr -= 1
 
-                if node_idx == -1:
-                    continue
 
-                node = self.bvh_nodes[node_idx]
-                oid = node.obj_id
-                if forced_obj >= 0:
-                    oid = forced_obj
 
-                # Exact point-distance pruning requires an exterior field
-                # lower bound, stronger than an enclosure of the zero set.
-                # Declared bounds retain ray/tile rejection below.
-                d_box = self.point_to_aabb_distance(p, node.min, node.max)
-                if forced_obj < 0 and (node.flags & (BVH_FLAG_UNBOUNDED | BVH_FLAG_POINT_UNSAFE)) == 0 and d_box > 0.0 and d_box >= min_dist:
-                    continue
-
-                descend = 1
-                if forced_obj == -1 and (node.flags & BVH_FLAG_UNBOUNDED) == 0:
-                    te, tx = self._ray_box(ro, inv_rd, node.min, node.max)
-                    if te > tx or tx < t - tol:
-                        descend = 0
-                    elif te > t + tol:
-                        min_dist = ti.min(min_dist, te - t)
-                        descend = 0
-
-                if descend == 1:
-                    if oid != -1:
-                        obj = self.obj_buffer[oid]
-                        if forced_obj >= 0 or show_refs or obj.is_ref == 0:
-                            d = self._eval_obj_sdf(obj, p, d_total)
-                            if d < min_dist:
-                                min_dist = d
-                                target_id = oid
-                    else:
-                        d_l = 1e10
-                        if node.left != -1:
-                            d_l = self.point_to_aabb_distance(p, self.bvh_nodes[node.left].min, self.bvh_nodes[node.left].max)
-                        d_r = 1e10
-                        if node.right != -1:
-                            d_r = self.point_to_aabb_distance(p, self.bvh_nodes[node.right].min, self.bvh_nodes[node.right].max)
-
-                        near, far = node.left, node.right
-                        if d_r < d_l:
-                            near, far = node.right, node.left
-
-                        if far != -1 and stack_ptr < 15:
-                            stack_ptr += 1
-                            stack[stack_ptr] = far
-                        if near != -1 and stack_ptr < 15:
-                            stack_ptr += 1
-                            stack[stack_ptr] = near
-
-        return min_dist, target_id
-
-    @ti.func
-    def _no_ray_list(self):
-        """(list, count) meaning "no per-ray list": scene_sdf_ray_bvh walks
-        the BVH (or uses the tile list, if one is given)."""
-        return ti.Vector([-1] * RAY_LIST_CAP, dt=ti.i32), -1
-
-    @ti.func
-    def _collect_ray_leaves(self, ro, inv_rd, t_min: ti.f32, t_max: ti.f32):
-        """One ray-vs-BVH traversal: the leaves whose box the segment
-        [t_min, t_max] of ro + t·rd passes through (unbounded leaves always
-        count). Returns (list, count) for scene_sdf_ray_bvh; count is -1 when
-        more than RAY_LIST_CAP leaves qualify, sending that ray back to the
-        per-step BVH walk. Costs one traversal per ray instead of one per
-        march step, and no SDF evaluations."""
-        lst = ti.Vector([-1] * RAY_LIST_CAP, dt=ti.i32)
-        cnt = -1
-        # Compile-time gate: a tree this small is walked in a couple of node
-        # visits anyway, and the list only costs registers. num_bvh_nodes is
-        # the count baked at first trace; if the scene later grows past the
-        # threshold without a recompile, rays simply keep walking the BVH
-        # (cnt stays -1) — slower, never wrong.
-        if ti.static(self.num_bvh_nodes >= RAY_LIST_MIN_NODES):
-            cnt = 0
-            tol = RAY_BVH_TOL
-            stack = ti.Vector([0] * 16, dt=ti.i32)
-            sp = 0
-            stack[0] = self.root_idx[None]
-            while sp >= 0:
-                idx = stack[sp]
-                sp -= 1
-                if idx == -1:
-                    continue
-                node = self.bvh_nodes[idx]
-                crosses = 1
-                if (node.flags & BVH_FLAG_UNBOUNDED) == 0:
-                    te, tx = self._ray_box(ro, inv_rd, node.min, node.max)
-                    if te > tx or tx < t_min - tol or te > t_max + tol:
-                        crosses = 0
-                if crosses == 1:
-                    if node.obj_id != -1:
-                        if cnt < RAY_LIST_CAP:
-                            lst[cnt] = idx
-                        cnt += 1
-                    else:
-                        # Same 16-deep stack and silent-drop-on-overflow as
-                        # scene_sdf_with_id_bvh; _build_bvh_recursive keeps
-                        # every tree within it.
-                        if node.right != -1 and sp < 15:
-                            sp += 1
-                            stack[sp] = node.right
-                        if node.left != -1 and sp < 15:
-                            sp += 1
-                            stack[sp] = node.left
-        if cnt > RAY_LIST_CAP:
-            cnt = -1
-        return lst, cnt
-
-    @ti.func
-    def _build_tile_lists(self, cam_pos, cam_target, margin_px: ti.f32):
-        """Fill tile_count/tile_list with, per TILE_SIZE² screen tile, every
-        BVH leaf whose box can intersect that tile's view frustum.
-
-        Must be called at kernel top level, before the pixel loop: its
-        struct-for then runs as its own offloaded task ahead of the pixels.
-
-        The frustum is the pinhole pyramid through the tile's four corner
-        rays (same projection as _primary_ray_dir), widened by 1 + margin_px
-        pixels so sub-pixel jitter can't carry a ray outside it. A box is
-        dropped only when it lies entirely behind one of the four side planes
-        or the camera plane — the standard conservative p-vertex test, so a
-        list can hold a few extras but never miss a box a ray passes through.
-        Unbounded leaves (BVH_FLAG_UNBOUNDED) are always kept. A tile with
-        more than TILE_CAP survivors stores -1 and its rays walk the BVH.
-        """
-        fwd   = (cam_target - cam_pos).normalized()
-        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-        up_v  = right.cross(fwd)
-        W = float(self.res[0])
-        H = float(self.res[1])
-        m = 1.0 + margin_px
-        n_nodes = self.bvh_node_count[None]
-        for tx, ty in self.tile_count:
-            u0 = (float(tx * TILE_SIZE) - m - 0.5 * W) / H
-            u1 = (float(tx * TILE_SIZE + TILE_SIZE - 1) + m - 0.5 * W) / H
-            v0 = (float(ty * TILE_SIZE) - m - 0.5 * H) / H
-            v1 = (float(ty * TILE_SIZE + TILE_SIZE - 1) + m - 0.5 * H) / H
-            d00 = u0 * right + v0 * up_v + 1.5 * fwd
-            d10 = u1 * right + v0 * up_v + 1.5 * fwd
-            d11 = u1 * right + v1 * up_v + 1.5 * fwd
-            d01 = u0 * right + v1 * up_v + 1.5 * fwd
-            inner = d00 + d10 + d11 + d01
-            planes = ti.Matrix.rows([d00.cross(d10), d10.cross(d11),
-                                     d11.cross(d01), d01.cross(d00), fwd])
-            for k in ti.static(range(4)):
-                if planes[k, 0] * inner.x + planes[k, 1] * inner.y + planes[k, 2] * inner.z < 0.0:
-                    for c in ti.static(range(3)):
-                        planes[k, c] = -planes[k, c]
-
-            cnt = 0
-            overflow = 0
-            for k in range(n_nodes):
-                node = self.bvh_nodes[k]
-                if node.obj_id != -1:
-                    keep = 1
-                    if (node.flags & BVH_FLAG_UNBOUNDED) == 0:
-                        for pl in ti.static(range(5)):
-                            n = ti.Vector([planes[pl, 0], planes[pl, 1], planes[pl, 2]])
-                            # p-vertex: the box corner furthest along n.
-                            pv = ti.select(n > 0.0, node.max, node.min)
-                            if n.dot(pv - cam_pos) < 0.0:
-                                keep = 0
-                    if keep == 1:
-                        if cnt < TILE_CAP:
-                            self.tile_list[tx, ty, cnt] = k
-                            cnt += 1
-                        else:
-                            overflow = 1
-            self.tile_count[tx, ty] = -1 if overflow == 1 else cnt
-
-    @ti.func
-    def intersect_aabb(self, ro, rd, box_min, box_max):
-        t_min = -1e10
-        t_max = 1e10
-        
-        for i in ti.static(range(3)):
-            if ti.abs(rd[i]) < 1e-6:
-                if ro[i] < box_min[i] or ro[i] > box_max[i]:
-                    t_min = 1e10
-                    t_max = -1e10
-            else:
-                inv_d = 1.0 / rd[i]
-                t0 = (box_min[i] - ro[i]) * inv_d
-                t1 = (box_max[i] - ro[i]) * inv_d
-                t_min = ti.max(t_min, ti.min(t0, t1))
-                t_max = ti.min(t_max, ti.max(t0, t1))
-        return t_min, t_max
-
-    @ti.func
-    def _primary_ray_dir(self, cam_pos, cam_target, i, j):
-        """Camera-space primary ray direction through pixel (i, j).
-
-        Shared by every one-ray-per-pixel kernel shot from the pinhole
-        camera (motion-preview RT, ...) so the projection
-        math — including the 1.5x FOV constant — stays in one place.
-        """
-        uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1],
-                            (j - 0.5 * self.res[1]) / self.res[1]])
-        fwd   = (cam_target - cam_pos).normalized()
-        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-        up_v  = right.cross(fwd)
-        return (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
-
-    @ti.func
-    def _scene_trace_interval(self, ro, rd, scene_mn, scene_mx):
-        """Safe scene entry for geometry rays; overlay bounds remain finite.
-
-        An unbounded BVH root can contain a closure whose surface escaped
-        its grid box, including after a bounds certificate was invalidated.
-        Such a box cannot advance or reject the ray. Keep the marchers'
-        existing 5000-unit travel limit and start at the ray origin instead.
-        """
-        t_enter, t_exit = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
-        if ti.static(self.num_bvh_nodes > 0):
-            root = self.root_idx[None]
-            if root >= 0:
-                if (self.bvh_nodes[root].flags & BVH_FLAG_UNBOUNDED) != 0:
-                    t_enter, t_exit = 0.0, 5000.0
-        return t_enter, t_exit
-
-    @ti.func
-    def _trace_primary_hit(self, ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-                           tile_i, tile_j, grid_on: ti.template()):
-        """Compatibility entry point for first-hit queries without normals."""
-        hit, depth, d_hit, normal = self._trace_primary_surface(
-            ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-            tile_i, tile_j, False, grid_on)
-        return hit, depth, d_hit
-
-    @ti.func
-    def _trace_primary_surface(self, ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-                               tile_i, tile_j, compute_normal: ti.template(),
-                               grid_on: ti.template()):
-        """128-step sphere trace from the scene AABB entry to the first surface.
-
-        Returns (hit_id, d_total, d_hit, normal); hit_id == -1 means the ray escaped
-        to the background. Used by the cheap motion-preview kernel, which
-        wants only a primary hit/miss and doesn't need
-        the full bounce/shading logic of render_raytrace_sample.
-        """
-        t_enter, _ = self._scene_trace_interval(ro, rd, scene_mn, scene_mx)
-        d_total = ti.max(t_enter, 0.005)
-        inv_rd  = self._ray_inv_dir(rd)
-        no_list, no_cnt = self._no_ray_list()
-
-        # Marching, refinement, grid-id resolution and the three existing
-        # forward normal taps share ONE textual scene evaluator. Taichi
-        # otherwise inlines the complete user SDF tree again for normals.
-        # Selected-object taps bypass culling and use analytic slicing while
-        # retaining the original center distance, including grid-only hits.
-        normal = ti.Vector([0.0, 0.0, 0.0])
-        normal_axis = -1
-        normal_trips = 0
-        if ti.static(compute_normal):
-            normal_trips = 3
-            if ti.static(grid_on):
-                normal_trips = 6     # grid hits: central differences
-        hit_id      = -1
-        last_obj_id = -1
-        d_hit       = 0.0
-        # Issue #143: 1 when the hit came from the grid. Its normal taps then
-        # sample the grid too, a voxel apart: taking them from the analytic
-        # object (forced_obj) against a grid d_hit mixed two different
-        # surfaces (black faces, banding), and the grid's smoothstep
-        # interpolation is flat at every voxel corner, so taps 0.0005 apart
-        # band by voxel. Taps a voxel apart are central (±tap, 6 trips): a
-        # forward difference that wide tilts normals on curved surfaces.
-        grid_hit    = 0
-        tap         = 0.0005
-        tap_grid    = 0.0005
-        if ti.static(grid_on):
-            res_f = ti.Vector([float(self.grid_res[0]),
-                               float(self.grid_res[1]),
-                               float(self.grid_res[2])])
-            tap_grid = (self.grid_size[None] / (res_f - 1.0)).max()
-        # Issue #81: 0 while marching, 1 for the single extra trip that
-        # resolves the object id after a grid-only hit.  That resolve used to
-        # be a second, separately-written `scene_sdf_with_id_bvh` call after
-        # the hit test — and Taichi inlines a @ti.func at every *textual* call
-        # site, so it put a second full copy of the BVH walk (plus its linear
-        # `scene_sdf_with_id` fallback, plus the whole primitive dispatch tree)
-        # into every kernel reaching this function.  Measured on the minimal
-        # scene: 9.8 s of render_raytrace_motion's 25.2 s cold compile, and
-        # 5.2 s of render_visibility's 8.7 s.  Re-entering the loop body in a
-        # resolve state reuses the one call site below; the arithmetic is
-        # unchanged.  Same fix as #77 (render_overlays) and #61 (normals).
-        # Loop trips are 128 + REFINE_TRIPS + 1 so a hit on the final march
-        # step still gets its refine and resolve trips.
-        #
-        # Issues #127/#132: `refining` is a third state. An SDF that over-
-        # estimates distance even slightly (a mesh's trilinear grid: 0.002 to
-        # 0.008; fBm displacement: far more) can step the ray past the surface
-        # by more than the 0.001 hit tolerance. |d| stepping then always moves
-        # forward, so the ray walked on through the interior and hit the back
-        # wall from inside (a back-facing normal: a black speck) or came out
-        # the far side (a pinhole). A sign change between two samples now
-        # means the surface lies between them: the ray closes in on it by
-        # secant steps (up to REFINE_TRIPS samples, the last taken as the
-        # hit). Grazing rays that run out of steps
-        # within half a pixel of a surface take their next sample as the hit
-        # too (they used to read as misses, after creeping in at |d| =
-        # 0.002-0.05 for 100+ steps). Each refine sample is a re-entry of
-        # the one SDF call site below, not a second one (see #81 above).
-        resolving   = 0
-        refining    = 0      # refine samples taken; REFINE_TRIPS = take this one
-        n_march     = 0
-        prev_d      = 0.0
-        prev_t      = d_total
-        pix_tol     = 1.0 / (3.0 * self.res[1])  # half a pixel's angle (_primary_ray_dir's 1.5 FOV)
-        for step in range(128 + REFINE_TRIPS + 1 + normal_trips):
-            if normal_axis < 0 and resolving == 0 and refining == 0 and n_march == 128:
-                # Out of steps: take the next sample as the hit if the last
-                # one was within half a pixel of a surface; else a miss.
-                if prev_d > 0.0 and prev_d < prev_t * pix_tol:
-                    refining = REFINE_TRIPS
-                else:
-                    break
-            p_t = ro + rd * d_total
-            forced_obj = -1
-            if ti.static(compute_normal):
-                if normal_axis >= 0:
-                    offset = ti.Vector([0.0, 0.0, 0.0])
-                    if normal_axis < 3:
-                        offset[normal_axis] = tap
-                    else:
-                        offset[normal_axis - 3] = -tap
-                    p_t += offset
-                    if grid_hit == 0:
-                        forced_obj = hit_id
-                    else:
-                        # Grid taps: the grid, plus any analytic-layer object
-                        # by plain point query. The ray-culled query's bound
-                        # for a box ahead is a distance along the ray only,
-                        # not a field value a stencil can difference.
-                        forced_obj = RAY_BVH_POINT_QUERY
-            if resolving == 1:
-                forced_obj = RAY_BVH_POINT_QUERY
-            d = 1e10
-            # Issue #82 pattern, applied to the grid path: `use_grid` is a
-            # runtime field read, so Taichi builds `sample_sdf_grid` — a 256³
-            # trilinear fetch, 8 texture reads plus bounds handling — into
-            # this kernel's IR even on the scenes that never take the branch.
-            # `sdf_cache` is off by default, so that was pure dead weight:
-            # measured 2.3 s of render_raytrace_motion's 7.0 s cold compile.
-            # `grid_on` (the caller passes `_sdf_cache_pref`) is a template
-            # argument, so ti.static erases the whole thing, and turning the
-            # cache on later (a grid edit, the panel checkbox) compiles a
-            # second instance with it instead of being ignored (#143). The
-            # inner runtime `use_grid` test stays for scenes that do opt in,
-            # where the grid can still be toggled per frame.
-            #
-            # `run_analytic` exists so the analytic block below keeps a SINGLE
-            # textual call site. Writing the two cases as separate `if/else`
-            # bodies would inline `scene_sdf_with_id_bvh` — and with it the
-            # entire primitive dispatch tree — twice, which is the exact cost
-            # #81's resolve-trip and #61's normal-stencil loops were added to
-            # remove. Same trap, one line away.
-            run_analytic = 1
-            if ti.static(grid_on):
-                if use_grid == 1 and resolving == 0 and forced_obj < 0:
-                    d = self.sample_sdf_grid(p_t)
-                run_analytic = 0
-                if has_analytic == 1 or use_grid == 0 or resolving == 1 or forced_obj >= 0:
-                    run_analytic = 1
-            if run_analytic == 1:
-                # Ray-aware query: skips BVH boxes this ray never enters.
-                # The resolve trip is a point query instead (forced_obj =
-                # RAY_BVH_POINT_QUERY): a grid surface can lie outside every
-                # object's box (#143), so the nearest object owns the hit.
-                d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, 0.0, tile_i, tile_j,
-                                                    no_list, no_cnt, False, forced_obj)
-                if resolving == 1:
-                    hit_id = obj_a
-                elif d_a < d:
-                    d = d_a
-                    last_obj_id = obj_a
-            if resolving == 1:
-                if ti.static(compute_normal):
-                    if hit_id >= 0:
-                        resolving = 0
-                        normal_axis = 0
-                        if ti.static(grid_on):
-                            grid_hit = 1
-                            tap = tap_grid
-                        continue
-                break
-            d = self.apply_slicing(d, p_t)
-            if ti.static(compute_normal):
-                if normal_axis >= 0:
-                    if normal_axis < 3:
-                        normal[normal_axis] = d - d_hit
-                    else:
-                        # Central: (d+ - d_hit) - (d- - d_hit) = d+ - d-.
-                        normal[normal_axis - 3] -= d - d_hit
-                    normal_axis += 1
-                    if normal_axis == 3 + 3 * grid_hit:
-                        break
-                    continue
-            if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
-                hit_id = last_obj_id
-                d_hit  = d
-                if hit_id == -1:
-                    # Grid-only hit — resolve the id from the same p_t on the
-                    # next trip instead of calling the SDF a second time here.
-                    resolving = 1
-                    continue
-                if ti.static(compute_normal):
-                    normal_axis = 0
-                    continue
-                break
-            if refining > 0 or prev_d * d < 0.0:
-                # Stepped through the surface (in through it, or out of
-                # glass): it lies between the last two samples. Close in by
-                # the secant through them.
-                t_next = d_total - d * (d_total - prev_t) / (d - prev_d)
-                prev_d = d
-                prev_t = d_total
-                d_total = t_next
-                refining += 1
-                continue
-            prev_d = d
-            prev_t = d_total
-            d_total += ti.max(ti.abs(d), 0.001)
-            n_march += 1
-            if d_total > 5000.0:
-                break
-        if ti.static(compute_normal):
-            if normal_axis == 3 + 3 * grid_hit:
-                normal = normal.normalized()
-        return hit_id, d_total, d_hit, normal
-
-    @ti.func
-    def get_scene_bounds(self, has_bv, bv_center, bv_bounds):
-        mn = ti.Vector([1e10, 1e10, 1e10])
-        mx = ti.Vector([-1e10, -1e10, -1e10])
-        found = 0
-        
-        if has_bv:
-            mn = ti.min(mn, bv_center - bv_bounds)
-            mx = ti.max(mx, bv_center + bv_bounds)
-            found = 1
-            
-        if self.num_bvh_nodes > 0:
-            root = self.root_idx[None]
-            if root != -1:
-                mn = ti.min(mn, self.bvh_nodes[root].min)
-                mx = ti.max(mx, self.bvh_nodes[root].max)
-                found = 1
-        
-        if found == 0:
-            mn = ti.Vector([-100.0, -100.0, -100.0])
-            mx = ti.Vector([100.0, 100.0, 100.0])
-            
-        return mn - 20.0, mx + 20.0
-
-    @ti.func
-    def render_field_volume(self, ro, rd, t_max):
-        acc_col = ti.Vector([0.0, 0.0, 0.0])
-        acc_alpha = 0.0
-        
-        if ti.static(self.has_field):
-            if self.show_field_volumetric[None]:
-                # Intersect Box
-                b_min = self.field_obj.bounds_min
-                b_max = self.field_obj.bounds_max
-                t_enter, t_exit = self.intersect_aabb(ro, rd, b_min, b_max)
-                
-                t_start = ti.max(0.0, t_enter)
-                t_end = ti.min(t_max, t_exit)
-                
-                if t_start < t_end:
-                    # Adaptive step size based on field resolution
-                    step_size = self.field_obj.grid_size[0] * 0.5
-                    num_steps = 128
-                    
-                    t = t_start
-                    for _ in range(num_steps):
-                        if t >= t_end: break
-                        
-                        p = ro + rd * t
-                        val = self.field_obj.sample(p)
-                        
-                        if val > 0.05:
-                            density = val * self.field_viz_density[None]
-                            
-                            # Heatmap color
-                            c_low = ti.Vector([0.0, 0.0, 1.0])
-                            c_mid = ti.Vector([0.0, 1.0, 0.0])
-                            c_high = ti.Vector([1.0, 0.0, 0.0])
-                            t_val = ti.math.clamp(val, 0.0, 2.0)
-                            col = ti.Vector([0.0, 0.0, 0.0])
-                            if t_val < 1.0:
-                                col = ti.math.mix(c_low, c_mid, t_val)
-                            else:
-                                col = ti.math.mix(c_mid, c_high, t_val - 1.0)
-                            
-                            a = 1.0 - ti.exp(-density * step_size)
-                            
-                            acc_col += col * a * (1.0 - acc_alpha)
-                            acc_alpha += a * (1.0 - acc_alpha)
-                            
-                            if acc_alpha > 0.98: break
-                            
-                        t += step_size
-                        
-        return acc_col, acc_alpha
 
     # --- PASS 1: VISIBILITY KERNEL (Lean & Fast) ---
-    @ti.kernel
-    def render_visibility(self,
-                       cam_pos: ti.types.vector(3, ti.f32), 
-                       cam_target: ti.types.vector(3, ti.f32),
-                       oob_mode: ti.i32,
-                       has_bv: ti.i32, bv_center: ti.types.vector(3, ti.f32), bv_bounds: ti.types.vector(3, ti.f32),
-                       pixel_stride: ti.i32, quality: ti.i32, show_refs: ti.i32):
-
-        # Hoist per-frame flags out of the per-pixel / per-step inner loops.
-        # Each `ti.field[None]` read is a GPU memory load; reading once per frame
-        # saves noticeable latency inside the max_steps=128–200 sphere-trace loop.
-        has_analytic = self.has_analytic_layer[None]
-        use_grid     = self.use_sdf_cache[None]
-        jitter       = self.taa_jitter[None]
-        relax        = self.relax_enabled[None]
-        omega_max    = self.relax_omega_max[None]
-        relax_safety = self.relax_safety[None]
-
-        # Issue #41: scene_mn/scene_mx and taa_jitter were being recomputed /
-        # re-read once per pixel even though neither changes within a frame
-        # (mirrors the same hoist already done in render_raytrace_sample —
-        # see its prologue comment above `scene_mn, scene_mx = ...` there).
-        scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
-
-        for i, j in self.vis_id:
-            # Skip pixels based on stride
-            if (i % pixel_stride == 0) and (j % pixel_stride == 0):
-                uv = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1] + jitter[0],
-                                 (j - 0.5 * self.res[1]) / self.res[1] + jitter[1]])
-                ro = cam_pos
-                target = cam_target
-                fwd = (target - ro).normalized()
-                right = fwd.cross(ti.Vector([0, 1, 0])).normalized()
-                up = right.cross(fwd)
-                rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
-
-                # Limit steps based on quality and movement
-                # Must initialise before conditional branches (Taichi requirement)
-                max_steps = 128
-                if pixel_stride >= 4:
-                    max_steps = 64   # Fast drag: reduced steps; large stride covers gaps spatially
-                elif quality == 2:
-                    max_steps = 200
-
-                t_enter, t_exit = self._scene_trace_interval(ro, rd, scene_mn, scene_mx)
-
-                d_total = ti.max(0.0, t_enter)
-                d_scene = 0.0  # depth traveled since entering the scene AABB
-                hit_id  = -1
-                last_d  = 1.0  # previous step's raw SDF value; starts large so first-step
-                               # epsilon is immediately capped at 0.001 (original value)
-
-                last_obj_id = -1
-
-                # --- Auto-relaxed sphere tracing state (issue #67) ---
-                # Bán & Valasek 2023: advance by omega * d instead of d, with
-                # omega adapted from the field's observed local behaviour along
-                # this ray, and an unbounding-sphere overlap test that catches
-                # overshoot and redoes the step unrelaxed — the rewind happens
-                # before the hit test ever sees the sample. The intent is to
-                # change step *count* only; see the `relaxed_tracing` property
-                # for where that holds and where the renderer's non-conservative
-                # CSG bounds break it.
-                omega     = 1.0  # current relaxation factor, in [1, relax_omega_max]
-                prev_d    = 0.0  # SDF value at the point we last stepped from
-                prev_step = 0.0  # advance actually made from that point
-                prev_base = 0.0  # advance plain (unrelaxed) tracing would have made
-                steps_taken = 0
-                # Issue #81: this loop deliberately keeps its own separate
-                # `scene_sdf_with_id_bvh` id-recovery call below (does NOT use
-                # the single-call-site "resolve trip" pattern applied to
-                # _trace_primary_hit) — see the comment on that call for why.
-                if t_enter <= t_exit:
-                    for step in range(max_steps):
-                        steps_taken += 1
-                        p = ro + rd * d_total
-                        # Skip grid sample when cache disabled — avoids eight
-                        # texture reads per step on analytic-only scenes.
-                        d = 1e10
-                        # This step's contributing analytic object, -1 when the
-                        # grid won instead (or neither ran) — used below to
-                        # gate relaxation on non-conservative CSG bounds.
-                        # Deliberately step-local rather than reusing
-                        # last_obj_id, which can carry a stale id from an
-                        # earlier step when the grid wins this one.
-                        step_obj_id = -1
-                        if use_grid == 1:
-                            d = self.sample_sdf_grid(p)
-                        # Analytic path runs when (a) the scene has non-bakeable
-                        # objects (refs/meshes/fluids), OR (b) the user toggled
-                        # SDF Cache off via the controls — without this fallback
-                        # bakeable scenes would render blank with cache disabled.
-                        if has_analytic == 1 or use_grid == 0:
-                            d_a, obj_a = self.scene_sdf_with_id_bvh(p, show_refs, d_total)
-                            if d_a < d:
-                                d = d_a
-                                last_obj_id = obj_a
-                                step_obj_id = obj_a
-                        d = self.apply_slicing(d, p)
-
-                        # oob_mode == 0 (Clip): exclude geometry outside the build volume.
-                        # Achieved by expanding the SDF with the build volume's exterior
-                        # distance, so the marcher never considers out-of-bounds hits.
-                        # d_bv must be initialised before the if-branch (Taichi requirement).
-                        d_bv = 0.0
-                        if oob_mode == 0 and has_bv:
-                            bv_shape_loc = self.uniforms[None].bv_shape
-                            d_bv = self.sd_box(p - bv_center, bv_bounds)
-                            if bv_shape_loc != 0:
-                                d_bv = self.sd_cylinder(p - bv_center, bv_bounds.y, bv_bounds.x)
-                            d = ti.max(d, d_bv)
-
-                        # Feature-adaptive hit epsilon.
-                        #
-                        # Problem with a fixed epsilon (0.001): can miss thin TPMS channels
-                        # Problem with distance-proportional epsilon (d_total * 0.001): produces
-                        #   concentric ring artefacts — all pixels at the same camera distance
-                        #   get the same loose threshold, causing false hits in thin channels.
-                        #
-                        # Solution: base the epsilon on last_d, the SDF value from the
-                        # *previous* step.  last_d is a natural proxy for local feature size —
-                        # it is already small when the marcher is threading thin geometry, so
-                        # the epsilon automatically tightens to match.
-                        #
-                        # Formula:  hit_eps = min(last_d * 0.5, 0.001)
-                        #
-                        # In open space / near large surfaces: last_d is large → eps = 0.001
-                        #   (identical to original fixed threshold — no regression).
-                        # Near thin walls (TPMS, lattice): last_d ≪ 0.002 → eps shrinks
-                        #   proportionally → no false early exit in narrow channels.
-                        # Very close to any surface: last_d → 0 → eps → 0 → extra precision
-                        #   for close-up geometry (the original near-camera goal, now geometry-
-                        #   driven rather than camera-distance-driven).
-                        # --- Overshoot check (issue #67) ---
-                        # The unbounding spheres of consecutive samples must
-                        # overlap: the step taken from the previous point must
-                        # not exceed prev_d + d. This is the safety condition
-                        # shared by the whole relaxed-tracing family, and it is
-                        # what keeps the acceleration exact wherever the SDF is
-                        # a true lower bound on distance.
-                        #
-                        # Only relaxation-driven steps are checked. When the
-                        # step was set by the lod_min floor (prev_step ==
-                        # prev_base) it is the pre-existing LOD approximation
-                        # overstepping, not relaxation — rewinding there would
-                        # fight the LOD scheme and change baseline behaviour.
-                        overshot = 0
-                        if relax == 1:
-                            if prev_step > prev_base and \
-                                    prev_step > (prev_d + d) * relax_safety:
-                                overshot = 1
-
-                        if overshot == 1:
-                            # Rewind to where plain tracing would have landed and
-                            # re-sample there next iteration. The hit test is
-                            # deliberately skipped: this sample sits past the
-                            # unbounding sphere and cannot be trusted.
-                            back = prev_step - prev_base
-                            d_total -= back
-                            d_scene -= back
-                            prev_step = prev_base
-                            omega = 1.0
-                        else:
-                            hit_eps = ti.min(last_d * 0.5, 0.001)
-                            if d < hit_eps:
-                                # Reuse the obj_id captured during the analytic step
-                                # rather than re-traversing the BVH. Falls back to a
-                                # one-shot BVH query when the hit came from the grid
-                                # (no analytic obj_id was captured this step).
-                                #
-                                # Issue #81: unlike _trace_primary_hit, this
-                                # fallback stays a second textual call site
-                                # rather than a re-entrant "resolve trip"
-                                # through the loop body. Folding it into the
-                                # loop (as tried first) left every ordinary
-                                # marching step carrying the resolve-trip's
-                                # extra branches/live variables, and this
-                                # loop's LOD/relaxation state (omega, prev_d,
-                                # prev_step, prev_base, csg_risky) is heavy
-                                # enough that the added register pressure
-                                # showed up as a measured 2-3x slowdown under
-                                # GPU memory pressure (Tests/test_sphere_tracer_lod.py's
-                                # G5 benchmark, reproducible only after many
-                                # prior Scene() instances in one process) even
-                                # though per-pixel step counts were identical
-                                # before/after. _trace_primary_hit's loop has
-                                # no such state and shows no such cost, so it
-                                # keeps the resolve-trip form. The one-shot
-                                # query here only ever fires on a genuine
-                                # grid-only hit (rare — most scenes are either
-                                # all-analytic or all-grid), so paying for a
-                                # second call site is the safer trade.
-                                hit_id = last_obj_id
-                                if hit_id == -1:
-                                    _, hit_id = self.scene_sdf_with_id_bvh(p, show_refs, 0.0)
-                                break
-
-                            # Store d for the next step's epsilon calculation.
-                            # Note: d here has already been modified by apply_slicing() and the
-                            # build-volume BV clamp (ti.max(d, d_bv)), so near an active slice
-                            # plane last_d can be artificially small — tightening hit_eps
-                            # conservatively but not harmfully.  The clamping by lod_min happens
-                            # below and is NOT stored; last_d always reflects the pre-LOD value.
-                            # Issue #67: this must stay the *raw* SDF, never the
-                            # relaxed advance, or hit_eps silently loosens near
-                            # thin TPMS walls — the exact false-hit problem the
-                            # comment block above exists to prevent.
-                            last_d = d
-
-                            # Issue #67 follow-up: CSG intersection/subtraction
-                            # combine children via max(dA, dB) / max(dA, -dB),
-                            # which overestimates distance away from the
-                            # surface — the unbounding ball the overlap check
-                            # assumes empty can actually contain surface. Ground-
-                            # truthed against Tests/goldens/scenes.py's
-                            # infill_gyroid (a Box∩Gyroid): relaxation skipped
-                            # the true nearest wall (t=21.16) and reported the
-                            # *second* one (t=27.57) instead, a 6.4-unit miss —
-                            # not the sub-0.05 grazing-tangent noise seen
-                            # elsewhere, genuine tunneling. Any object whose
-                            # nearest-this-step distance came from one of those
-                            # two combinators steps unrelaxed, and is excluded
-                            # from the omega running average so one untrustworthy
-                            # sample doesn't bias the estimate used on later,
-                            # safe (union / non-CSG) steps.
-                            csg_risky = 0
-                            if step_obj_id != -1:
-                                cm = self.obj_buffer[step_obj_id].csg_mode % _IR_CSG_MODE_OFFSET
-                                if cm == 2 or cm == 3:  # Subtraction, Intersection
-                                    csg_risky = 1
-
-                            # Adapt omega from the step just completed: the largest
-                            # factor that would have kept the two unbounding spheres
-                            # overlapping is 1 + d / prev_d. Exponential averaging
-                            # damps it so a single roomy step cannot swing the
-                            # marcher straight into an overshoot.
-                            if relax == 1 and csg_risky == 0 and prev_d > 1e-6:
-                                omega_obs = 1.0 + d / prev_d
-                                omega = 0.65 * omega + 0.35 * omega_obs
-                                omega = ti.min(ti.max(omega, 1.0), omega_max)
-
-                            # Adaptive LOD: minimum step proportional to within-scene depth.
-                            # Using d_scene (not d_total) avoids inflating lod_min with the
-                            # empty-space camera→AABB traversal, which caused a radial artifact
-                            # on dense gyroids where the inflated lod_min exceeded feature size.
-                            lod_min = d_scene * 0.0015
-                            d_base = d
-                            if lod_min > 0.005:
-                                d_base = ti.max(d, lod_min)
-
-                            # Relaxation and the LOD floor solve different problems
-                            # (shortening pathological near-surface steps vs.
-                            # coarsening far-field ones) and compose as a max.
-                            # omega was derived from the un-clamped d above, so the
-                            # slope estimate never sees a value it didn't produce.
-                            # csg_risky forces this step's own advance unrelaxed
-                            # regardless of omega's current value — the running
-                            # estimate is preserved (not reset to 1) so relaxation
-                            # resumes at full strength the moment the march leaves
-                            # the risky object's influence.
-                            step_omega = 1.0 if csg_risky == 1 else omega
-                            d_step = ti.max(step_omega * d, d_base)
-
-                            prev_d    = d
-                            prev_base = d_base
-                            prev_step = d_step
-
-                            d_total += d_step
-                            d_scene += d_step
-                            if d_total > 5000.0: break
-
-                # Write to G-Buffer
-                self.vis_id[i, j] = hit_id
-                self.vis_depth[i, j] = d_total
-                self.vis_steps[i, j] = steps_taken
 
     # --- Helper: Render Overlays (Extracted to keep kernel clean) ---
-    @ti.func
-    def render_overlays(self, ro, rd, t_scene, bg_col, show_refs,
-                        with_sdf: ti.template()):
-        """Build-volume bbox/floor + slice-plane overlay for one ray.
-
-        ``with_sdf`` is a compile-time (``ti.template``) switch, not a runtime
-        flag — issue #81. The slice "SDF contour" visual (``visuals & 2``) is
-        the only part of this function that touches scene geometry, and its
-        one ``scene_sdf_with_id_bvh`` call site drags a full BVH walk plus the
-        linear ``scene_sdf_with_id`` fallback plus the primitive dispatch tree
-        into the caller's IR. Almost no scene has that visual enabled, yet
-        every scene paid for compiling it. Passing ``False`` compiles the
-        overlay without that block; the caller is responsible for passing
-        ``True`` only when some slice actually has the bit set (see
-        ``_overlay_needs_sdf``), which makes the two specialisations
-        behaviourally identical in the cases each is used for.
-        """
-        u           = self.uniforms[None]
-        show_bbox   = u.show_bbox
-        show_floor  = u.show_floor
-        has_bv      = u.has_bv
-        bv_center   = u.bv_center
-        bv_bounds   = u.bv_bounds
-        bv_shape    = u.bv_shape
-        bv_bbox_color  = u.bv_bbox_color
-        bv_floor_color = u.bv_floor_color
-        bv_thickness   = u.bv_thickness
-        bv_bbox_alpha  = u.bv_bbox_alpha
-        bv_floor_alpha = u.bv_floor_alpha
-        slice_color_in  = u.slice_color_in
-        slice_color_out = u.slice_color_out
-        slice_sdf_density = u.slice_sdf_density
-
-        final_color = bg_col
-        scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
-        
-        t_enter_vis, t_exit_vis = self.intersect_aabb(ro, rd, scene_mn, scene_mx)
-        d_total = ti.max(0.0, t_enter_vis)
-        if t_enter_vis > t_exit_vis: d_total = 6000.0
-
-        for step in range(256):
-            p = ro + rd * d_total
-            
-            d_bbox = 10000.0
-            d_floor = 10000.0
-            d_slice = 10000.0
-            
-            if has_bv:
-                if bv_shape == 0: # Box
-                    if show_bbox: d_bbox = self.sd_box_frame(p - bv_center, bv_bounds, bv_thickness)
-                    if show_floor:
-                        f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
-                        f_b = ti.Vector([bv_bounds.x, 0.1, bv_bounds.z])
-                        d_floor = self.sd_box(p - f_c, f_b)
-                else: # Cylinder
-                    if show_bbox: d_bbox = self.sd_cylinder_frame(p - bv_center, bv_bounds.y, bv_bounds.x, bv_thickness)
-                    if show_floor:
-                        f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
-                        d_floor = self.sd_cylinder(p - f_c, 0.1, bv_bounds.x)
-            
-            # Slice Plane Visualization
-            slice_hit_idx = -1
-            for s_i in range(self.num_slices):
-                if self.slices[s_i].state != 0 and (self.slices[s_i].visuals & 7):
-                    plane = self.slices[s_i].data
-                    n = ti.Vector([plane.x, plane.y, plane.z])
-                    pos = plane.w
-                    d_p = ti.abs(p.dot(n) - pos) - 0.005
-                    if has_bv:
-                        # Clip slice to the build-volume shape
-                        d_clip = 0.0
-                        if bv_shape == 0: d_clip = self.sd_box(p - bv_center, bv_bounds)
-                        else: d_clip = self.sd_cylinder(p - bv_center, bv_bounds.y, bv_bounds.x)
-                        d_p = ti.max(d_p, d_clip)
-                    else:
-                        # No build volume: clip slice to the scene's natural AABB
-                        # (derived from BVH root) so it doesn't extend to infinity.
-                        aabb_center = (scene_mn + scene_mx) * 0.5
-                        aabb_half   = (scene_mx - scene_mn) * 0.5
-                        d_clip      = self.sd_box(p - aabb_center, aabb_half)
-                        d_p         = ti.max(d_p, d_clip)
-                    if d_p < d_slice:
-                        d_slice = d_p
-                        slice_hit_idx = s_i
-
-            d = ti.min(d_slice, ti.min(d_bbox, d_floor))
-            
-            if d < 0.001:
-                if d_total < t_scene + 0.002:
-                    col = ti.Vector([0.0, 0.0, 0.0])
-                    alpha = 0.0
-                    if d_slice < d_bbox and d_slice < d_floor:
-                        rendered_field = 0
-                        if ti.static(self.has_field):
-                            if (self.slices[slice_hit_idx].visuals & 4) != 0:
-                                rendered_field = 1
-                                val = self.field_obj.sample(p)
-                                # Heatmap: Blue (0) -> Green (1) -> Red (2)
-                                c_low = ti.Vector([0.0, 0.0, 1.0])
-                                c_mid = ti.Vector([0.0, 1.0, 0.0])
-                                c_high = ti.Vector([1.0, 0.0, 0.0])
-                                t_val = ti.math.clamp(val, 0.0, 2.0)
-                                if t_val < 1.0:
-                                    col = ti.math.mix(c_low, c_mid, t_val)
-                                else:
-                                    col = ti.math.mix(c_mid, c_high, t_val - 1.0)
-                                alpha = 0.8
-                        # Issue #81: `took_sdf` replaces what used to be the
-                        # if/else pairing below, so the expensive branch can be
-                        # dropped from the IR entirely by `with_sdf` while the
-                        # fallback still fires in exactly the same cases (every
-                        # case the SDF branch does not handle — including
-                        # rendered_field == 1, which has always fallen through
-                        # to the flat blue).
-                        took_sdf = 0
-                        if ti.static(with_sdf):
-                            if rendered_field == 0 and (self.slices[slice_hit_idx].visuals & 2) != 0:
-                                # Issue #26: ring-thresholding sdf_val*density against
-                                # integer multiples of 1/density treats sdf_val as an
-                                # exact Euclidean distance (|grad|==1 everywhere). Many
-                                # scene SDFs aren't exact away from their own surface --
-                                # TPMS infills (Gyroid etc.) approximate distance from a
-                                # raw trig field, and min()-based unions have a
-                                # discontinuous *gradient* (value stays continuous)
-                                # wherever the nearest object switches. Both effects
-                                # inflate |grad sdf| near thin/high-curvature features,
-                                # so a fixed density crams many rings into a tiny
-                                # world-space span there -- the jagged, irregularly
-                                # spaced contours reported in #26. Dividing by the
-                                # local gradient magnitude re-normalizes sdf_val to an
-                                # approximate true distance before ring-thresholding,
-                                # so ring spacing tracks world-space distance instead
-                                # of raw (feature-dependent) SDF units.
-                                #
-                                # Issue #77: the centre sample and the three
-                                # forward-difference samples are gathered by a
-                                # 4-trip runtime loop rather than four separate
-                                # calls.  Taichi inlines a @ti.func at every
-                                # *textual* call site, so four calls put four
-                                # copies of scene_sdf_with_id_bvh -- each one a
-                                # full BVH walk wrapping three evaluate_primitive
-                                # dispatches -- into every kernel that reaches
-                                # render_overlays.  Measured on a 1-sphere scene
-                                # (arch=ti.metal, offline_cache=False), that made
-                                # this block 33 s of render_raytrace_motion's
-                                # 44 s cold compile.  One call site inside a loop
-                                # is one copy; the arithmetic is unchanged.
-                                h = 0.001
-                                sdf_val = 0.0
-                                gx = 0.0
-                                gy = 0.0
-                                gz = 0.0
-                                # serialize=True for the same reason as
-                                # scene_sdf_with_id (#53): this loop carries
-                                # sdf_val/gx/gy/gz across iterations, and Taichi
-                                # parallelises a range-for that ends up outermost.
-                                # render_overlays is always called from inside a
-                                # per-pixel loop today, but the guard costs
-                                # nothing and keeps that from being load-bearing.
-                                ti.loop_config(serialize=True)
-                                for g_k in range(4):
-                                    off = ti.Vector([0.0, 0.0, 0.0])
-                                    if g_k == 1:
-                                        off = ti.Vector([h, 0.0, 0.0])
-                                    elif g_k == 2:
-                                        off = ti.Vector([0.0, h, 0.0])
-                                    elif g_k == 3:
-                                        off = ti.Vector([0.0, 0.0, h])
-                                    d_g, _ = self.scene_sdf_with_id_bvh(p + off, show_refs, 0.0)
-                                    if g_k == 0:
-                                        sdf_val = d_g
-                                    elif g_k == 1:
-                                        gx = d_g
-                                    elif g_k == 2:
-                                        gy = d_g
-                                    else:
-                                        gz = d_g
-                                grad_mag = ti.Vector([gx - sdf_val, gy - sdf_val, gz - sdf_val]).norm() / h
-                                true_dist = sdf_val / ti.max(grad_mag, 0.25)
-                                dist = true_dist * slice_sdf_density
-                                line_dist = ti.abs(dist - ti.floor(dist + 0.5))
-                                is_line = 1.0 - ti.math.smoothstep(0.0, 0.1, line_dist)
-                                base_col = slice_color_in if sdf_val < 0 else slice_color_out
-                                col = ti.math.mix(base_col, ti.Vector([1.0, 1.0, 1.0]), is_line)
-                                alpha = 1.0
-                                took_sdf = 1
-                        if took_sdf == 0:
-                            col = ti.Vector([0.1, 0.5, 0.9])
-                            alpha = 0.2
-                    elif d_bbox < d_floor:
-                        col = bv_bbox_color
-                        alpha = bv_bbox_alpha
-                    else:
-                        col = bv_floor_color
-                        alpha = bv_floor_alpha
-                        
-                        # Dot pattern for floor
-                        spacing = 5.0
-                        lx = p.x - bv_center.x
-                        lz = p.z - bv_center.z
-                        dx = lx - ti.floor(lx / spacing + 0.5) * spacing
-                        dz = lz - ti.floor(lz / spacing + 0.5) * spacing
-                        if dx*dx + dz*dz < 0.1:
-                            col *= 0.5
-                    final_color = final_color * (1.0 - alpha) + col * alpha
-                break
-            
-            d_total += d
-            if d_total > t_scene: break
-            if d_total > t_exit_vis: break
-            if d_total > 5000.0: break
-            
-        return final_color
 
 
-    @ti.func
-    def calc_hard_shadow_q0(self, ro: ti.math.vec3, rd: ti.math.vec3,
-                            t_min: ti.f32, t_max: ti.f32, show_refs: ti.i32,
-                            has_analytic: ti.i32, use_grid: ti.i32) -> ti.f32:
-        """Binary hard shadow test used by the full path tracer's direct-lighting term. 12 steps — cheap but clear.
 
-        has_analytic/use_grid are hoisted by the caller (render_raytrace_sample
-        already holds them in registers) rather than re-read from the field
-        on every one of the 12 steps. Mirrors the fallback used by
-        render_visibility / _trace_primary_hit / _ray_cast_kernel: only sample
-        the grid when it has actually been baked (use_grid == 1); fall back to
-        / supplement with the analytic BVH query otherwise.
-        """
-        result = 1.0
-        t = t_min
-        inv_rd = self._ray_inv_dir(rd)
-        # Shadow rays have a known segment, so the per-ray list is exact and
-        # usually holds just the one or two occluder candidates.
-        r_list, r_cnt = self._collect_ray_leaves(ro, inv_rd, t_min, t_max)
-        for i in range(12):
-            if t >= t_max: break
-            p_shadow = ro + rd * t
-            d = 1e10
-            if use_grid == 1:
-                d = self.sample_sdf_grid(p_shadow)
-            if has_analytic == 1 or use_grid == 0:
-                d_a, _ = self.scene_sdf_ray_bvh(p_shadow, ro, inv_rd, t, show_refs, 0.0, -1, -1,
-                                               r_list, r_cnt, True)
-                d = ti.min(d, d_a)
-            if d < 0.001:
-                result = 0.0
-                break
-            t += ti.max(d, 0.05)
-        return result
-
-    @ti.kernel
-    def _blend_accum(self, weight: ti.f32):
-        """Blend self.pixels into self.pixels_accum with the given weight (1/N for frame N)."""
-        for i, j in self.pixels_accum:
-            self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - weight) + self.pixels[i, j] * weight
 
     # ── Rendering Mode Helpers ────────────────────────────────────────────────
 
-    @ti.func
-    def _aces_tonemap(self, x: ti.math.vec3) -> ti.math.vec3:
-        """ACES filmic tone-mapping curve (Narkowicz 2015 approximation)."""
-        a = 2.51
-        b = 0.03
-        c = 2.43
-        d = 0.59
-        e = 0.14
-        return ti.math.clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0)
 
-    @ti.func
-    def _random_cosine_hemisphere(self, n: ti.math.vec3) -> ti.math.vec3:
-        """Cosine-weighted hemisphere sample around normal n (Malley's method)."""
-        r1 = ti.random()
-        r2 = ti.random()
-        sin_theta = ti.sqrt(r1)
-        cos_theta = ti.sqrt(1.0 - r1)
-        phi = 2.0 * 3.14159265 * r2
-        # Build orthonormal frame around n
-        up = ti.Vector([0.0, 1.0, 0.0])
-        if ti.abs(n.y) > 0.99:
-            up = ti.Vector([1.0, 0.0, 0.0])
-        tangent   = n.cross(up).normalized()
-        bitangent = n.cross(tangent)
-        return (sin_theta * ti.cos(phi) * tangent
-              + sin_theta * ti.sin(phi) * bitangent
-              + cos_theta * n).normalized()
 
     # ── RAY TRACE MODE ────────────────────────────────────────────────────────
     # Progressive path tracer.  Each call shoots one sample per pixel and
@@ -7324,783 +5382,11 @@ class Scene:
     # The image starts noisy on frame 1 and converges toward photorealism over
     # hundreds of samples (~10 s at 60 fps).
 
-    @ti.kernel
-    def _rt_clear(self):
-        """Zero the RT accumulation buffers (called on camera move or mode switch)."""
-        for i, j in self.rt_accum:
-            self.rt_accum[i, j]        = ti.Vector([0.0, 0.0, 0.0])
-            self.rt_sample_count[i, j] = 0
-            self.rt_m2[i, j]           = ti.Vector([0.0, 0.0, 0.0])
-        for a, b in self.rt_tile_converged:
-            self.rt_tile_converged[a, b] = 0
-        self.rt_converged_count[None] = 0
 
-    def _rt_clear_full(self):
-        """_rt_clear() plus the Python-side convergence flag it can't reach.
 
-        Every call site that restarts RT accumulation (mode switch, scene
-        edit, camera movement, undo/redo) needs _rt_fully_converged reset
-        too, or the idle fast path in render() would wrongly keep treating
-        the freshly-cleared buffers as already converged.
-        """
-        self._rt_clear()
-        self._rt_fully_converged = False
 
-    @ti.kernel
-    def _rt_mark_converged(self, threshold: ti.f32):
-        """Mark a tile converged once every pixel in it has settled.
 
-        For each NxN tile (rt_tile), scans its pixels and takes the per-channel
-        Welford variance M2/(n-1) of the noisiest one. A tile is flagged
-        converged — and skipped whole in future render_raytrace_sample calls —
-        only once every pixel in it has at least 8 samples and that worst-case
-        variance is below *threshold*. Aggregating to tile granularity (instead
-        of per-pixel) keeps convergence decisions warp-aligned: a lone noisy
-        pixel no longer forces every other pixel sharing its GPU warp to keep
-        paying full path-trace cost.
 
-        Only called at full resolution (stride == 1) in the render loop every
-        8 frames.
-        """
-        tile = self.rt_tile
-        for a, b in self.rt_tile_converged:
-            if self.rt_tile_converged[a, b] == 1:
-                continue
-            i0 = a * tile
-            j0 = b * tile
-            tile_max_var = 0.0
-            settled = 1
-            for di, dj in ti.ndrange(tile, tile):
-                i = i0 + di
-                j = j0 + dj
-                if i < self.res[0] and j < self.res[1]:
-                    n = self.rt_sample_count[i, j]
-                    if n <= 8:
-                        settled = 0
-                    else:
-                        variance = self.rt_m2[i, j] / float(n - 1)
-                        v = ti.max(variance.x, ti.max(variance.y, variance.z))
-                        tile_max_var = ti.max(tile_max_var, v)
-            if settled == 1 and tile_max_var < threshold:
-                self.rt_tile_converged[a, b] = 1
-                # Augmented assignment on a global field inside a parallel
-                # range-for is auto-atomic in Taichi — safe across the
-                # threads converging different tiles in the same call.
-                self.rt_converged_count[None] += 1
-
-    @ti.kernel
-    def render_raytrace_sample(self,
-                               cam_pos:     ti.types.vector(3, ti.f32),
-                               cam_target:  ti.types.vector(3, ti.f32),
-                               frame_idx:   ti.i32,
-                               stride:      ti.i32,
-                               max_bounces: ti.i32):
-        """Shoot one path-traced sample per pixel and accumulate into rt_accum.
-
-        stride controls progressive refinement:
-          4 → only every 4th pixel is computed (blocky preview, fast)
-          2 → every 2nd pixel
-          1 → full resolution (all pixels)
-        Samples accumulate monotonically across stride phases — no buffer clear
-        on stride transition.  Display is handled by _rt_fill_blocks (stride>1)
-        or _rt_tonemap (stride=1).
-        """
-        u          = self.uniforms[None]
-        bg_color   = u.bg_color
-        show_refs  = self.show_references[None]
-        has_bv     = u.has_bv
-        bv_center  = u.bv_center
-        bv_bounds  = u.bv_bounds
-        show_bbox  = u.show_bbox
-        show_floor = u.show_floor
-
-        # Hoist per-frame scalar flags out of the per-pixel / per-bounce /
-        # per-step loops.  Each `ti.field[None]` read is a GPU memory load; in
-        # the inner sphere-trace loop it was re-read up to 256 times per bounce
-        # per pixel.  Reading once per frame is identical (flags don't change
-        # mid-frame) and saves noticeable latency inside the hot loop.
-        has_analytic = self.has_analytic_layer[None]
-        use_grid     = self.use_sdf_cache[None]
-        nee_on       = self.nee_enabled[None]
-        hdri_on      = self.hdri_enabled[None]
-        hdri_exp     = self.hdri_exposure[None]
-        sky_on       = u.skylight_enabled
-        sky_col      = u.skylight_color * u.skylight_intensity
-
-        # Pre-compute scene AABB for efficient primary-ray start
-        scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
-        tile = self.rt_tile
-
-        # Primary-ray tile lists for this camera (first offloaded task — see
-        # render_raytrace_motion). The ±0.5 px sub-pixel jitter below stays
-        # inside the builder's built-in 1 px frustum margin.
-        self._build_tile_lists(cam_pos, cam_target, 0.0)
-
-        for i, j in self.rt_accum:
-            if (i % stride != 0) or (j % stride != 0):
-                continue
-            # Adaptive sampling: skip pixels whose tile has already converged.
-            # Only active at full resolution (stride == 1) to avoid skipping
-            # pixels during the coarse block-preview phases.
-            if stride == 1 and self.rt_tile_converged[i // tile, j // tile] == 1:
-                continue
-            # Sub-pixel jitter: free anti-aliasing via sample averaging
-            jx = (ti.random() - 0.5) / float(self.res[1])
-            jy = (ti.random() - 0.5) / float(self.res[1])
-
-            uv    = ti.Vector([(i - 0.5 * self.res[0]) / self.res[1] + jx,
-                                (j - 0.5 * self.res[1]) / self.res[1] + jy])
-            ro    = cam_pos
-            fwd   = (cam_target - ro).normalized()
-            right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-            up_v  = right.cross(fwd)
-            rd    = (uv.x * right + uv.y * up_v + 1.5 * fwd).normalized()
-
-            # Primary ray snapshot for the build-volume bbox/floor overlay,
-            # composited once after the full path is traced (see below) —
-            # ro/rd get overwritten per-bounce for reflection/refraction, so
-            # this is captured before the loop touches them.
-            ro0            = ro
-            rd0            = rd
-            primary_hit_id = -1
-            d_total0       = 0.0
-
-            path_color = ti.Vector([0.0, 0.0, 0.0])
-            throughput = ti.Vector([1.0, 1.0, 1.0])
-            # Set when the path reaches a terminal state accounted for inside
-            # the loop (escaped to background, or Russian-roulette killed).
-            # If the loop instead runs out of bounces mid-flight — routine for
-            # lattice-cut glass, where a ray can cross dozens of thin glass
-            # walls — the path just stops with whatever was accumulated so
-            # far (often nothing, since glass contributes no direct light).
-            # That silently drops the ray's remaining radiance to zero, which
-            # is what turned lattice-boolean'd glass solid black/noisy instead
-            # of transparent. Track termination explicitly so the fallback
-            # below can inject a background estimate for unresolved paths.
-            terminated = 0
-
-            for bounce in range(max_bounces):
-                # Sphere trace to next surface.
-                # Primary rays start at the scene AABB boundary (matching render_visibility)
-                # so step budget isn't wasted traversing empty space before the scene.
-                # Secondary rays start slightly offset from the hit surface.
-                t_enter, _ = self._scene_trace_interval(ro, rd, scene_mn, scene_mx)
-                d_total = ti.max(t_enter, 0.005)
-                inv_rd  = self._ray_inv_dir(rd)
-                # Only the camera ray (bounce 0) lies inside its pixel's tile
-                # frustum; reflected/refracted/scattered rays walk the BVH.
-                tile_i = -1
-                tile_j = -1
-                r_list, r_cnt = self._no_ray_list()
-                if bounce == 0:
-                    tile_i = i // TILE_SIZE
-                    tile_j = j // TILE_SIZE
-                else:
-                    r_list, r_cnt = self._collect_ray_leaves(ro, inv_rd, d_total, 5000.0)
-
-                hit_id = -1
-                last_obj_id = -1
-                d_hit = 0.0
-                # Issues #127/#132: the same refine as _trace_primary_hit. A
-                # sign change between samples (in through a surface, or out of
-                # glass) means the surface lies between them: close in on it
-                # by secant steps instead of |d|-stepping on through the
-                # interior. Camera rays that run out of steps within half a
-                # pixel of a surface hit it.
-                refining = 0
-                n_march  = 0
-                prev_d   = 0.0
-                prev_t   = d_total
-                for step in range(256 + REFINE_TRIPS):
-                    if refining == 0 and n_march == 256:
-                        if bounce == 0 and prev_d > 0.0 and prev_d < prev_t * (1.0 / (3.0 * self.res[1])):
-                            refining = REFINE_TRIPS
-                        else:
-                            break
-                    p_t = ro + rd * d_total
-                    d = 1e10
-                    if use_grid == 1:
-                        d = self.sample_sdf_grid(p_t)
-                    # Same fallback as render_visibility: with SDF Cache toggled
-                    # off via the controls panel the analytic path must run even
-                    # for all-bakeable scenes, otherwise the trace never hits.
-                    if has_analytic == 1 or use_grid == 0:
-                        d_a, obj_a = self.scene_sdf_ray_bvh(p_t, ro, inv_rd, d_total, show_refs, d_total, tile_i, tile_j,
-                                                            r_list, r_cnt, True)
-                        if d_a < d:
-                            d = d_a
-                            last_obj_id = obj_a
-                    d = self.apply_slicing(d, p_t)
-                    # Use |d| as hit condition so sphere tracing works correctly
-                    # inside glass (d < 0). Without this, the ray immediately
-                    # re-hits the entry surface every step inside the medium.
-                    if ti.abs(d) < 0.001 or refining == REFINE_TRIPS:
-                        hit_id = last_obj_id
-                        d_hit  = d
-                        # Grid-only hit (no analytic objects touched this step) —
-                        # resolve obj_id from a one-shot BVH query so material
-                        # fetch and normals pick the right object.
-                        if hit_id == -1:
-                            _, hit_id = self.scene_sdf_with_id_bvh(p_t, show_refs, 0.0)
-                        break
-                    if refining > 0 or prev_d * d < 0.0:
-                        t_next = d_total - d * (d_total - prev_t) / (d - prev_d)
-                        prev_d = d
-                        prev_t = d_total
-                        d_total = t_next
-                        refining += 1
-                        continue
-                    prev_d = d
-                    prev_t = d_total
-                    # |d| as step ensures forward progress even inside glass.
-                    # No LOD acceleration — it causes banding on complex geometry.
-                    d_total += ti.max(ti.abs(d), 0.001)
-                    n_march += 1
-                    if d_total > 5000.0:
-                        break
-
-                if bounce == 0:
-                    primary_hit_id = hit_id
-                    d_total0       = d_total
-
-                if hit_id == -1:
-                    # Ray escaped — use get_background so floor/bbox appears correctly
-                    # on the primary ray (bounce 0) regardless of sky_on, since the
-                    # backdrop itself is cosmetic, not ambient light. But a scattered
-                    # GI bounce (bounce >= 1) escaping to the same background is
-                    # exactly the ambient/sky fill issue #78 gates on sky_on above —
-                    # without this, disabling skylight only removed the analytic
-                    # ambient shortcut while genuine path-traced bounces kept
-                    # re-adding the same near-uniform sky colour as GI.
-                    if bounce == 0 or sky_on == 1:
-                        path_color += throughput * self.get_background(ro, rd, bg_color)
-                    terminated = 1
-                    break
-
-                p   = ro + rd * d_total
-                # Forward-diff normal: reuses d_hit from the sphere-trace exit
-                # (3 SDF evals instead of 4 for the symmetric tetra).  Safe
-                # because at the hit the hit object's SDF equals the scene
-                # minimum SDF, which is what d_hit captured.
-                n   = self.get_normal_forward_diff(p, hit_id, d_hit)
-                mat = self.get_object_material(hit_id, p)
-
-                # Self-emission
-                if mat.emissivity > 0.001:
-                    path_color += throughput * mat.radiance * mat.emissivity * 10.0
-
-                # Direct lighting — opaque surfaces only.
-                # Glass is lit by the environment via the transmitted/reflected path;
-                # applying Lambertian here makes it look like a diffuse fog.
-                # Metals use Cook-Torrance specular instead of Lambertian.
-                view_dir = (-rd).normalized()
-                n_dot_v  = ti.max(n.dot(view_dir), 0.0001)
-
-                if mat.alpha >= 0.99:
-                    for l_idx in range(self.num_lights):
-                        l_dir   = ti.Vector([0.0, 0.0, 1.0])
-                        sh_tmax = 50.0
-                        if self.lights[l_idx].type == 1:
-                            l_dir = self.lights[l_idx].pos.normalized()
-                        else:
-                            l_dir   = (self.lights[l_idx].pos - p).normalized()
-                            sh_tmax = (self.lights[l_idx].pos - p).norm()
-                        # One call site for both light types: Taichi inlines
-                        # every @ti.func call, and the shadow march carries a
-                        # full BVH query + object-SDF dispatch, so two textual
-                        # calls compiled all of that twice (same fix as #61/#81).
-                        shadow = self.calc_hard_shadow_q0(p + n * 0.005, l_dir, 0.02, sh_tmax, show_refs, has_analytic, use_grid)
-                        n_dot_l  = ti.max(n.dot(l_dir), 0.0)
-                        radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
-                        if self.lights[l_idx].type == 0:
-                            dist2    = ti.max((self.lights[l_idx].pos - p).norm_sqr(), 0.0001)
-                            radiance = radiance / dist2
-                        direct = ti.Vector([0.0, 0.0, 0.0])
-                        if mat.metallic > 0.5:
-                            # Cook-Torrance specular: D*F*G / (4 n_dot_v n_dot_l)
-                            # n_dot_l appears in numerator and denominator so it cancels,
-                            # but clamp the denominator to avoid division by zero.
-                            h      = (view_dir + l_dir).normalized()
-                            D      = self.distribution_ggx(n, h, ti.max(mat.roughness, 0.05))
-                            G      = self.geometry_smith(n, view_dir, l_dir, mat.roughness)
-                            F_ct   = self.fresnel_schlick(ti.max(view_dir.dot(h), 0.0), mat.color)
-                            denom  = 4.0 * n_dot_v * ti.max(n_dot_l, 0.001)
-                            direct = F_ct * D * G * n_dot_l * radiance * shadow / denom
-                        else:
-                            # Diffuse: Lambertian, under an optional clearcoat
-                            direct = self._coat_direct(mat, n, view_dir, l_dir, n_dot_v, n_dot_l, radiance) * shadow
-                        # Phase 16: MIS power-heuristic weight for NEE.
-                        # For delta lights (directional/point) p_nee = 1.0.
-                        # p_bsdf is the BSDF PDF evaluated in the light direction,
-                        # which is near zero for random GGX/Lambertian scatter — so
-                        # the weight is ≈ 1 here. With area lights (future work) the
-                        # BSDF scatter can reach the same source, making the weight
-                        # meaningful and preventing double-counting.
-                        if nee_on == 1:
-                            h_mis  = (view_dir + l_dir).normalized()
-                            p_bsdf = self._ggx_pdf(n, h_mis, view_dir, ti.max(mat.roughness, 0.05)) \
-                                     if mat.metallic > 0.5 \
-                                     else self._lambert_pdf(n, l_dir)
-                            direct *= self._mis_power_weight(1.0, p_bsdf)
-                        path_color += throughput * direct
-                    # Ambient IBL: diffuse samples the hemisphere (surface normal);
-                    # specular/metallic samples the mirror-reflection direction.
-                    # Skylight (sky_col) is stacked on top so HDRI-off scenes
-                    # still receive a soft diffuse fill instead of going black.
-                    #
-                    # Issue #78: this whole block (including the bg_color-based
-                    # fallback, not just sky_col) is gated on sky_on. It used to
-                    # run unconditionally, so "disabling skylight" only ever
-                    # removed the sky_col top-up — the bg_color ambient/IBL
-                    # floor stayed on regardless. For bright, flat-background
-                    # themes (Classic's near-white bg_color/sky_zenith_color)
-                    # that floor is nearly identical across every surface
-                    # normal, and once direct lighting is present too it
-                    # washes out the real per-face contrast direct lighting
-                    # produces — exactly what test_normal_variation_on_gyroid's
-                    # skylight_enabled=0 setup assumed this flag would prevent.
-                    if sky_on == 1:
-                        refl_rt     = (2.0 * n_dot_v * n - view_dir).normalized()
-                        ibl_diff_rt = bg_color
-                        ibl_spec_rt = bg_color
-                        if hdri_on == 1:
-                            ibl_diff_rt = self.sample_hdri(n)       * hdri_exp
-                            ibl_spec_rt = self.sample_hdri(refl_rt) * hdri_exp
-                        else:
-                            # Direction-dependent horizon/zenith fallback instead of
-                            # a flat bg_color — see _ambient_env_sample.
-                            ibl_diff_rt = self._ambient_env_sample(n,       bg_color, u.sky_zenith_color, u.use_gradient)
-                            ibl_spec_rt = self._ambient_env_sample(refl_rt, bg_color, u.sky_zenith_color, u.use_gradient)
-                        ibl_diff_rt = ibl_diff_rt + sky_col
-                        ibl_spec_rt = ibl_spec_rt + sky_col * 0.5
-                        if mat.metallic > 0.5:
-                            F_env   = self.fresnel_schlick(n_dot_v, mat.color)
-                            ambient = ibl_spec_rt * F_env * 0.15
-                            path_color += throughput * ambient
-                        elif mat.alpha >= 0.99:
-                            # Diffuse ambient — matches Q0/Q1 for IBL consistency.
-                            F0_d  = ti.Vector([0.04, 0.04, 0.04])
-                            F_d   = self.fresnel_schlick(n_dot_v, F0_d)
-                            kD_d  = (ti.Vector([1.0, 1.0, 1.0]) - F_d) * (1.0 - mat.metallic)
-                            ambient = ibl_diff_rt * mat.color * 0.15 * kD_d
-                            path_color += throughput * ambient
-
-                # Russian roulette: probabilistically terminate dim paths.
-                # Threshold lowered from 3 → 1 (Apr 2026 perf package) to match
-                # the reduced rt_max_bounces budget.  At a 3-bounce ceiling there
-                # is no room to "save" bounces 0–2 for glass; allow RR from
-                # bounce 1 onward and rely on the rr_p floor of 0.05 to keep
-                # glass paths alive often enough.
-                rr_scale = 1.0
-                if bounce >= 1:
-                    rr_p = ti.max(throughput.x, ti.max(throughput.y, throughput.z))
-                    rr_p = ti.max(rr_p, 0.05)
-                    if ti.random() > rr_p:
-                        terminated = 1
-                        break
-                    rr_scale = 1.0 / rr_p
-
-                # BSDF scatter — choose new ray direction and update throughput
-                if mat.alpha < 0.99:
-                    # Glass: Fresnel-split — probabilistically reflect or refract.
-                    # Schlick Fresnel gives the reflection probability; refraction uses
-                    # Snell's law with entering/exiting determined by sign of rd·n.
-                    # Pre-declare n_local/eta so Taichi can infer types before the if.
-                    entering = rd.dot(n) < 0.0
-                    n_local  = ti.Vector([0.0, 1.0, 0.0])
-                    eta      = mat.ior
-                    if entering:
-                        n_local = n
-                        eta     = 1.0 / mat.ior
-                    else:
-                        n_local = -n
-                    cos_i     = ti.abs(rd.dot(n_local))
-                    r0_g      = (1.0 - mat.ior) / (1.0 + mat.ior)
-                    r0_g      = r0_g * r0_g
-                    fresnel_R = r0_g + (1.0 - r0_g) * ti.pow(1.0 - cos_i, 5.0)
-                    rd_refr   = self.refract(rd, n_local, eta)
-                    # Metal-coated glass: `metallic` on a glass material is the
-                    # coverage of a thin metal coat (e.g. copper-mirrored
-                    # glass). Reflectance blends from the dielectric Fresnel
-                    # towards the metal's, whose F0 is mat.color, so
-                    # reflections take the coat's colour; what isn't
-                    # reflected is transmitted as before. Path choice uses the
-                    # brightest channel and the throughput is reweighted, so
-                    # the estimate stays unbiased. metallic = 0 reduces exactly
-                    # to plain glass (refl/P == 1, (1-refl)/(1-P) == 1).
-                    refl_rgb = (1.0 - mat.metallic) * fresnel_R \
-                        + mat.metallic * self.fresnel_schlick(cos_i, mat.color)
-                    refl_P   = ti.max(refl_rgb.x, ti.max(refl_rgb.y, refl_rgb.z))
-                    # Drawn unconditionally, as the previous `tir or ti.random()
-                    # < fresnel_R` did (Taichi's `or` doesn't short-circuit), so
-                    # plain-glass scenes keep the same random sequence.
-                    u_refl = ti.random()
-                    # Total internal reflection or Fresnel-driven specular reflection
-                    if rd_refr.norm_sqr() < 0.01:
-                        rd = self.reflect(rd, n_local)
-                        ro = p + n_local * 0.005
-                    elif u_refl < refl_P:
-                        rd = self.reflect(rd, n_local)
-                        ro = p + n_local * 0.005
-                        throughput *= refl_rgb / ti.max(refl_P, 1e-6)
-                    else:
-                        throughput *= (1.0 - refl_rgb) / ti.max(1.0 - refl_P, 1e-6)
-                        # Push origin along the inward surface normal so the
-                        # refracted ray starts reliably past the interface.
-                        # `-n_local` always points into the medium on entry and
-                        # out of it on exit; offset magnitude matches the other
-                        # BSDF branches (reflect / diffuse = 0.005) so the ray
-                        # clears the `|d| < 0.001` hit band instead of sitting
-                        # inside it and self-intersecting on the next step.
-                        rd = rd_refr
-                        ro = p - n_local * 0.005
-                        # Only tint on refraction exit — applying mat.color on every
-                        # glass interaction (enter+exit) squares the tint and makes
-                        # glass nearly opaque.
-                        if not entering:
-                            throughput *= mat.color
-                elif mat.metallic > 0.5:
-                    # Metal: linear-roughness blend between mirror reflection
-                    # and cosine-weighted hemisphere scatter.
-                    #
-                    # For conductors (metals) the colour IS the wavelength-
-                    # dependent Fresnel reflectance F0, so throughput uses
-                    # fresnel_schlick(cos_i, mat.color) rather than raw albedo.
-                    #
-                    # Prior versions used `(rd_r + perturb * roughness²).normalized()`
-                    # which gave α ≈ 0.04 at roughness 0.2 — a near-chrome scatter
-                    # that made every metal look like a polished mirror.  Linear
-                    # α (0 → mirror, 1 → Lambertian) is perceptually uniform and
-                    # makes mid-roughness metals actually look matte.
-                    cos_i   = ti.max(n.dot(-rd), 0.0)
-                    F       = self.fresnel_schlick(cos_i, mat.color)
-                    rd_r    = self.reflect(rd, n)
-                    alpha   = mat.roughness
-                    perturb = self._random_cosine_hemisphere(n)
-                    rd      = ((1.0 - alpha) * rd_r + alpha * perturb).normalized()
-                    ro      = p + n * 0.005
-                    throughput *= F
-                else:
-                    # Diffuse, under an optional clearcoat: the coat reflects with
-                    # probability P = coat * Fresnel (F0 = 0.04), sampled exactly, so
-                    # neither branch needs reweighting. With coat = 0 no random number
-                    # is drawn, so uncoated scenes keep the same sequence.
-                    coat_hit = 0
-                    if mat.coat > 0.0:
-                        cos_c = ti.max(n.dot(-rd), 0.0)
-                        P_c = mat.coat * (0.04 + 0.96 * ti.pow(1.0 - cos_c, 5.0))
-                        if ti.random() < P_c:
-                            coat_hit = 1
-                    if coat_hit == 1:
-                        a_c = mat.coat_roughness
-                        rd = ((1.0 - a_c) * self.reflect(rd, n) + a_c * self._random_cosine_hemisphere(n)).normalized()
-                        ro = p + n * 0.005
-                    else:
-                        # Diffuse: cosine-weighted hemisphere scatter
-                        rd = self._random_cosine_hemisphere(n)
-                        ro = p + n * 0.005
-                        throughput *= mat.color
-
-                throughput *= rr_scale
-
-            if terminated == 0:
-                # Bounce budget exhausted with the ray still in flight (entering
-                # or exiting a surface). Rather than dropping the remaining,
-                # unresolved radiance to zero — which reads as solid black
-                # speckle on glass that needs many crossings, e.g. a box CSG'd
-                # against a lattice infill — approximate it with the
-                # background/environment along the current ray direction.
-                path_color += throughput * self.get_background(ro, rd, bg_color)
-
-            # PointCloudField volumetric visualization (issue #85): composited
-            # over the primary ray only (ro0/rd0, captured before bounces),
-            # bounded to the field's own AABB and clipped at the primary hit
-            # so it never paints in front of geometry closer than the field.
-            # `ti.static(self.has_field)` erases this whole block at compile
-            # time for scenes with no field, so it costs nothing there.
-            if ti.static(self.has_field):
-                if self.show_field_volumetric[None]:
-                    field_t_max = d_total0 if primary_hit_id != -1 else 1e10
-                    f_col, f_alpha = self.render_field_volume(ro0, rd0, field_t_max)
-                    path_color = path_color * (1.0 - f_alpha) + f_col
-
-            # Build-volume bbox/floor overlay in front of a hit object.
-            # get_background() already composites bbox/floor when the primary
-            # ray escapes the scene (primary_hit_id == -1), so only handle the
-            # opposite case here: the primary ray hit real geometry, but the
-            # bbox/floor may sit nearer the camera than that hit and should
-            # occlude it. Without this, the wireframe never draws over any
-            # pixel that resolves to an object, regardless of which is
-            # actually closer.
-            if has_bv and (show_bbox or show_floor) and primary_hit_id != -1:
-                # with_sdf=True: the path tracer keeps the full overlay inline
-                # (issue #81 only moved the tier-0 raster path out), so slice
-                # SDF-contour shading stays available in Ray Trace mode.
-                path_color = self.render_overlays(ro0, rd0, d_total0, path_color, show_refs, True)
-
-            # Write sample contribution to accumulation buffers.
-            # Welford online variance: track M2 = Σ(x - mean_prev)(x - mean_new)
-            # so _rt_mark_converged can compute unbiased variance = M2 / (n-1).
-            n_old = self.rt_sample_count[i, j]
-            self.rt_accum[i, j]        += path_color
-            self.rt_sample_count[i, j] += 1
-            if n_old > 0:
-                mean_old = (self.rt_accum[i, j] - path_color) / float(n_old)
-                mean_new = self.rt_accum[i, j] / float(n_old + 1)
-                delta    = path_color - mean_old
-                delta2   = path_color - mean_new
-                self.rt_m2[i, j] += delta * delta2
-
-    @ti.kernel
-    def render_raytrace_motion(self,
-                               cam_pos:         ti.types.vector(3, ti.f32),
-                               cam_target:      ti.types.vector(3, ti.f32),
-                               stride:          ti.i32,
-                               grid_on:         ti.template()):
-        """Motion-preview path tracer (Apr 2026 perf package, item #1).
-
-        Stripped-down version of ``render_raytrace_sample`` used while the
-        camera is panning / zooming / orbiting so the user sees a live RT
-        preview at interactive frame rates.  The cuts vs. the quality kernel:
-
-        * **Bounce budget**: 1 (just the primary hit) instead of 3–8.
-          Glass is shaded as an opaque, tinted environment reflection;
-          only the Ray Traced tier follows refracted rays through it.
-        * **No NEE / no shadow rays**: opaque surfaces are lit directly by
-          the scene's own lights (unshadowed Lambertian / Cook-Torrance,
-          mirroring ``render_raytrace_sample``'s bounce-0 term) plus a
-          0.15-weighted ambient IBL term (``sample_hdri`` or the
-          horizon/zenith fallback) so the tier is self-lit rather than
-          reflection-driven, while still reading close to the full path
-          tracer. Glass has no diffuse response so it stays fully
-          environment-driven. Adding real shadow rays here would inline
-          ``scene_sdf_with_id_bvh`` into this kernel — exactly the cold-
-          compile cost issues #81/#82 removed — so this tier stays
-          unshadowed by design.
-        * **Sphere-trace step budget**: 128 instead of 256.
-        * **No accumulation, no Welford**: the sample is written straight
-          into ``rt_accum`` with sample_count = 1 so ``_rt_tonemap`` /
-          ``_rt_fill_blocks`` work unchanged.  Each frame is a fresh paint.
-        * **Stride aware**: pass stride > 1 for sub-resolution shading.
-          Combined with ``_rt_fill_blocks(stride)`` this gives the half-/
-          quarter-res motion mode (item #5).
-
-        Output is noisier than the quality kernel but sharp and live; once
-        the camera stops, the regular progressive accumulator takes over.
-        """
-        u         = self.uniforms[None]
-        bg_color  = u.bg_color
-        show_refs = self.show_references[None]
-        has_bv    = u.has_bv
-        bv_center = u.bv_center
-        bv_bounds = u.bv_bounds
-
-        has_analytic = self.has_analytic_layer[None]
-        use_grid     = self.use_sdf_cache[None]
-        hdri_on      = self.hdri_enabled[None]
-        hdri_exp     = self.hdri_exposure[None]
-        sky_on       = u.skylight_enabled
-        sky_col      = u.skylight_color * u.skylight_intensity
-
-        scene_mn, scene_mx = self.get_scene_bounds(has_bv, bv_center, bv_bounds)
-
-        # First offloaded task of this kernel: refresh the per-tile candidate
-        # lists for this camera. Taichi runs top-level loops in order, so the
-        # pixel loop below always sees lists built for the current frame.
-        self._build_tile_lists(cam_pos, cam_target, 0.0)
-
-        for i, j in self.rt_accum:
-            if (i % stride != 0) or (j % stride != 0):
-                continue
-
-            # Deterministic ray (no sub-pixel jitter): the motion kernel
-            # writes a single sample per frame and overwrites — random jitter
-            # would just flicker pixel-to-pixel between frames since there's
-            # no temporal accumulation to average it out.
-            ro = cam_pos
-            rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
-
-            color = ti.Vector([0.0, 0.0, 0.0])
-            primary_hit, primary_t, d_hit, primary_normal = self._trace_primary_surface(
-                ro, rd, scene_mn, scene_mx, show_refs, has_analytic, use_grid,
-                i // TILE_SIZE, j // TILE_SIZE, True, grid_on)
-            if primary_hit == -1:
-                color += self.get_background(ro, rd, bg_color)
-            else:
-                p   = ro + rd * primary_t
-                n   = primary_normal
-                mat = self.get_object_material(primary_hit, p)
-
-                view_dir = (-rd).normalized()
-                n_dot_v  = ti.max(n.dot(view_dir), 0.0001)
-
-                # Environment vectors
-                refl_dir = (2.0 * n_dot_v * n - view_dir).normalized()
-                ibl_diff = bg_color
-                ibl_spec = bg_color
-                if hdri_on == 1:
-                    ibl_diff = self.sample_hdri(n)        * hdri_exp
-                    ibl_spec = self.sample_hdri(refl_dir) * hdri_exp
-                else:
-                    # Direction-dependent horizon/zenith fallback instead of a
-                    # flat bg_color — see _ambient_env_sample. This is the
-                    # kernel behind the default "Direct" raster tier; a flat,
-                    # non-directional, full-strength ambient here is what used
-                    # to make bright/flat themes (Classic) look washed-out
-                    # before direct lighting + the 0.15 ambient weight below
-                    # replaced it as the dominant term.
-                    ibl_diff = self._ambient_env_sample(n,        bg_color, u.sky_zenith_color, u.use_gradient)
-                    ibl_spec = self._ambient_env_sample(refl_dir, bg_color, u.sky_zenith_color, u.use_gradient)
-
-                # Self-emission
-                if mat.emissivity > 0.001:
-                    color += mat.radiance * mat.emissivity * 10.0
-
-                # Skylight: omnidirectional diffuse fill.  Stacked into both
-                # IBL terms so it shows up regardless of HDRI state.  Without
-                # this, scenes with HDRI off and a dark bg_color render as
-                # near-black during motion preview.
-                sky_diff = ti.Vector([0.0, 0.0, 0.0])
-                sky_spec = ti.Vector([0.0, 0.0, 0.0])
-                if sky_on == 1:
-                    sky_diff = sky_col
-                    sky_spec = sky_col * 0.5  # softer for specular term
-                ibl_diff = ibl_diff + sky_diff
-                ibl_spec = ibl_spec + sky_spec
-
-                if mat.alpha < 0.99:
-                    # Direct glass is opaque: tint the environment and add a
-                    # Fresnel reflection at this first surface. Seeing through
-                    # the geometry belongs to the Ray Traced tier.
-                    cos_i = ti.abs(rd.dot(n))
-                    r0_g  = (1.0 - mat.ior) / (1.0 + mat.ior)
-                    r0_g  = r0_g * r0_g
-                    F     = r0_g + (1.0 - r0_g) * ti.pow(1.0 - cos_i, 5.0)
-                    # Metal-coated glass (see render_raytrace_sample): metallic
-                    # blends the reflectance towards the coat's, F0 = mat.color.
-                    F_rgb = (1.0 - mat.metallic) * F \
-                        + mat.metallic * self.fresnel_schlick(cos_i, mat.color)
-                    trans = bg_color
-                    if hdri_on == 1:
-                        trans = self.sample_hdri(rd) * hdri_exp
-                    tinted_env = (trans + sky_diff) * mat.color
-                    color += F_rgb * ibl_spec + (1.0 - F_rgb) * tinted_env
-                else:
-                    # Opaque: direct lighting from the scene's own lights —
-                    # self-lit, matching render_raytrace_sample's bounce-0
-                    # direct term (Lambertian / Cook-Torrance), just without
-                    # shadow rays. calc_hard_shadow_q0 would inline the full
-                    # scene_sdf_with_id_bvh + primitive dispatch tree into
-                    # this kernel — the exact cost issues #81/#82 fought to
-                    # remove from tier 0's cold compile — so this stays
-                    # unshadowed rather than paying that back.
-                    for l_idx in range(self.num_lights):
-                        l_dir = ti.Vector([0.0, 0.0, 1.0])
-                        if self.lights[l_idx].type == 1:
-                            l_dir = self.lights[l_idx].pos.normalized()
-                        else:
-                            l_dir = (self.lights[l_idx].pos - p).normalized()
-                        n_dot_l  = ti.max(n.dot(l_dir), 0.0)
-                        radiance = self.lights[l_idx].color * self.lights[l_idx].intensity
-                        if self.lights[l_idx].type == 0:
-                            dist2    = ti.max((self.lights[l_idx].pos - p).norm_sqr(), 0.0001)
-                            radiance = radiance / dist2
-                        direct = ti.Vector([0.0, 0.0, 0.0])
-                        if mat.metallic > 0.5:
-                            h      = (view_dir + l_dir).normalized()
-                            D      = self.distribution_ggx(n, h, ti.max(mat.roughness, 0.05))
-                            G      = self.geometry_smith(n, view_dir, l_dir, mat.roughness)
-                            F_ct   = self.fresnel_schlick(ti.max(view_dir.dot(h), 0.0), mat.color)
-                            denom  = 4.0 * n_dot_v * ti.max(n_dot_l, 0.001)
-                            direct = F_ct * D * G * n_dot_l * radiance / denom
-                        else:
-                            direct = self._coat_direct(mat, n, view_dir, l_dir, n_dot_v, n_dot_l, radiance)
-                        color += direct
-
-                    # Ambient IBL — weighted to match render_raytrace_sample's
-                    # bounce-0 ambient term (0.15) instead of the old
-                    # full-strength wash, and gated on sky_on like tier 1
-                    # (issue #78) rather than always-on.
-                    if sky_on == 1:
-                        if mat.metallic > 0.5:
-                            F_env = self.fresnel_schlick(n_dot_v, mat.color)
-                            color += ibl_spec * F_env * 0.15
-                        else:
-                            F0_d = ti.Vector([0.04, 0.04, 0.04])
-                            F_d  = self.fresnel_schlick(n_dot_v, F0_d)
-                            kD   = ti.Vector([1.0, 1.0, 1.0]) - F_d
-                            color += ibl_diff * mat.color * kD * 0.15
-                            if mat.coat > 0.0:      # the coat mirrors the environment
-                                color += ibl_spec * mat.coat * F_d
-
-            # PointCloudField volumetric visualization (issue #85) — same
-            # treatment as render_raytrace_sample's primary-ray composite,
-            # just against this kernel's single (non-bounced) ray. Erased at
-            # compile time for scenes with no field.
-            if ti.static(self.has_field):
-                if self.show_field_volumetric[None]:
-                    field_t_max = primary_t if primary_hit != -1 else 1e10
-                    f_col, f_alpha = self.render_field_volume(cam_pos, rd, field_t_max)
-                    color = color * (1.0 - f_alpha) + f_col
-
-            # Single-sample write — overwrite, do not accumulate.
-            self.rt_accum[i, j]        = color
-            self.rt_sample_count[i, j] = 1
-            self.rt_m2[i, j]           = ti.Vector([0.0, 0.0, 0.0])
-            # Build-volume bbox/floor + slice-plane overlay is composited by
-            # composite_overlays() as a separate pass (issue #81) — stash the
-            # primary hit distance it needs for the occlusion test. Inlining
-            # render_overlays here cost 13.4 s of this kernel's cold compile.
-            self.rt_primary_depth[i, j] = primary_t
-
-    @ti.kernel
-    def composite_overlays(self,
-                           cam_pos:    ti.types.vector(3, ti.f32),
-                           cam_target: ti.types.vector(3, ti.f32),
-                           stride:     ti.i32,
-                           with_sdf:   ti.template()):
-        """Composite the build-volume bbox/floor + slice overlay onto rt_accum.
-
-        Issue #81: this used to run inline at the end of
-        ``render_raytrace_motion``.  Taichi inlines a ``@ti.func`` at every
-        textual call site, so that put a whole copy of ``render_overlays`` —
-        including its ``scene_sdf_with_id_bvh`` call for the slice SDF-contour
-        shading, i.e. a full BVH walk plus the linear ``scene_sdf_with_id``
-        fallback plus the primitive dispatch tree — into the tier-0 kernel.
-        Measured on the minimal scene, that was 13.4 s of a 25.2 s cold
-        compile, paid by every user on first launch whether or not their scene
-        has a build volume at all.
-
-        As a separate pass the cost is paid only when there is something to
-        draw (``_overlays_active`` gates the dispatch) and only on the first
-        frame that draws it.  The result is pixel-identical: the overlay ray
-        is rebuilt with the same ``_primary_ray_dir`` the motion kernel used
-        (the motion kernel deliberately does not jitter — see its docstring),
-        and the occlusion depth is the same ``d_total`` the motion kernel
-        stashed in ``rt_primary_depth``.
-
-        Note this runs *before* ``_rt_tonemap`` / ``_rt_fill_blocks``, matching
-        where the inline composite sat in the pipeline.
-
-        ``with_sdf`` is a ``ti.template`` so Taichi compiles a separate,
-        much cheaper instance for the overwhelmingly common case of no slice
-        having SDF-contour shading enabled — see ``render_overlays``. The
-        expensive instance is only ever compiled if a user turns that visual
-        on, and then only once.
-
-        The full path tracer (``render_raytrace_sample``) keeps its inline
-        call: it composites per-sample with sub-pixel jitter, so its overlay
-        edges are anti-aliased by accumulation and a single unjittered post
-        pass would not reproduce them.
-        """
-        show_refs = self.show_references[None]
-        for i, j in self.rt_accum:
-            if (i % stride != 0) or (j % stride != 0):
-                continue
-            rd = self._primary_ray_dir(cam_pos, cam_target, i, j)
-            self.rt_accum[i, j] = self.render_overlays(
-                cam_pos, rd, self.rt_primary_depth[i, j],
-                self.rt_accum[i, j], show_refs, with_sdf)
 
     def _needs_visibility(self) -> bool:
         """True when something will actually read the visibility G-buffer.
@@ -8139,89 +5425,10 @@ class Scene:
             or self.picked_object_id >= 0
         )
 
-    def _overlays_active(self) -> bool:
-        """True when composite_overlays would draw anything.
 
-        Mirrors the ``has_bv and (show_bbox or show_floor)`` gate that used to
-        sit inside render_raytrace_motion, so gating the dispatch on it is
-        behaviour-preserving. Slice visuals are drawn by render_overlays too,
-        but only ever reached under that same build-volume condition, so this
-        is not a new restriction.
-        """
-        u = self.uniforms[None]
-        return bool(u.has_bv) and bool(u.show_bbox or u.show_floor)
 
-    def _overlay_needs_sdf(self) -> bool:
-        """True when some active slice has the SDF-contour visual (bit 1) set.
 
-        Selects which ``composite_overlays`` template instance to dispatch.
-        Reading six slice structs per frame is the same order of cost the
-        slicing controls tab already pays; it only happens on frames where
-        ``_overlays_active()`` is already True.
-        """
-        for i in range(self.num_slices):
-            if int(self.slices[i].state) != 0 and (int(self.slices[i].visuals) & 2) != 0:
-                return True
-        return False
 
-    @ti.kernel
-    def _rt_tonemap(self):
-        """Average rt_accum by sample count, ACES tonemap, gamma correct → pixels_accum."""
-        for i, j in self.pixels_accum:
-            n   = self.rt_sample_count[i, j]
-            col = ti.Vector([0.0, 0.0, 0.0])
-            if n > 0:
-                col = self.rt_accum[i, j] / float(n)
-            col = self._aces_tonemap(col)
-            # Gamma 2.2 encode
-            col = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
-            self.pixels_accum[i, j] = col
-
-    @ti.kernel
-    def _rt_tonemap_ema(self, alpha: ti.f32):
-        """Phase 15 temporal denoiser: tonemap current rt_accum then EMA-blend.
-
-        Identical to ``_rt_tonemap`` except the result is blended with the
-        previous ``pixels_accum`` frame using exponential moving average:
-
-            pixels_accum ← prev × (1 − α) + new_tonemapped × α
-
-        α = 0 is a hard overwrite (same as ``_rt_tonemap``).
-        α = 0.1 smooths noisy orbit-preview frames over ~10 frames.
-        α = 0.05 gives a gentle transition in still/converging mode.
-        """
-        for i, j in self.pixels_accum:
-            n   = self.rt_sample_count[i, j]
-            col = ti.Vector([0.0, 0.0, 0.0])
-            if n > 0:
-                col = self.rt_accum[i, j] / float(n)
-            col  = self._aces_tonemap(col)
-            col  = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
-            prev = self.pixels_accum[i, j]
-            self.pixels_accum[i, j] = prev * (1.0 - alpha) + col * alpha
-
-    @ti.kernel
-    def _rt_fill_blocks(self, stride: ti.i32):
-        """Block nearest-neighbour upsample for coarse-pass display (stride > 1).
-
-        Each pixel reads from the nearest stride-aligned source pixel in rt_accum,
-        tonemaps it, and writes to pixels_accum.  Called in place of _rt_tonemap
-        while the progressive refinement is still in the stride > 1 phase.
-        """
-        for i, j in self.pixels_accum:
-            # Nearest stride-aligned source pixel
-            si = (i // stride) * stride
-            sj = (j // stride) * stride
-            # Clamp to buffer bounds
-            si = ti.min(si, self.res[0] - 1)
-            sj = ti.min(sj, self.res[1] - 1)
-            n   = self.rt_sample_count[si, sj]
-            col = ti.Vector([0.0, 0.0, 0.0])
-            if n > 0:
-                col = self.rt_accum[si, sj] / float(n)
-            col = self._aces_tonemap(col)
-            col = ti.pow(ti.max(col, ti.Vector([0.0, 0.0, 0.0])), 1.0 / 2.2)
-            self.pixels_accum[i, j] = col
 
     # ── Printability / Overhang ───────────────────────────────────────────────
 
@@ -8342,85 +5549,6 @@ class Scene:
         (one layer, floored at the ray march's hit precision)."""
         return max(float(self.build_volume.layer_height), 1e-3)
 
-    @ti.kernel
-    def apply_overhang_overlay(self,
-                               cam_pos:    ti.types.vector(3, ti.f32),
-                               cam_target: ti.types.vector(3, ti.f32),
-                               build_dir:  ti.types.vector(3, ti.f32),
-                               threshold:  ti.f32,
-                               alpha:      ti.f32,
-                               pixel_stride: ti.i32,
-                               plate_h:    ti.f32,
-                               plate_tol:  ti.f32):
-        """
-        Post-process pass: blend a build-direction overhang colour map over
-        the already-rendered ``pixels_accum`` — the raster tier
-        (render_raytrace_motion) tonemaps into ``pixels_accum``, not
-        ``self.pixels``.
-
-        Colour coding (a face's overhang is the angle its downward-facing
-        normal leans from straight down, i.e. how far the face leans past
-        vertical)
-        -------------
-        Green  (OVERHANG_OK)    — faces up or sideways (light tint)
-        Green → yellow          — faces down but still self-supporting,
-                                  yellower as it nears the threshold
-        Yellow → red (OVERHANG_OVER) — overhangs past the threshold: needs
-                                  support, redder the flatter it is
-        (``_overhang_tint``, shared with the Build tab's colour bar.)
-        Downward faces on the build plate (within ``plate_tol`` of it) are
-        the first layer, not overhangs, so get the self-supporting tint.
-        Objects that aren't printed (`printed = False`) keep their shaded
-        colour.
-
-        Parameters
-        ----------
-        cam_pos / cam_target : vec3
-            Camera position and look-at target (must match the shading pass).
-        build_dir : vec3
-            Normalised build direction (e.g. (0,1,0) for upward printing).
-        threshold : float
-            The steepest self-supporting overhang, from vertical, in
-            **radians** (e.g. π/4 = 45°): a face is flagged when it leans
-            further than this past vertical.
-        alpha : float
-            Blend strength [0, 1].  0 = invisible, 1 = fully overrides PBR.
-        pixel_stride : int
-            Matches the stride used in the shading pass for progressive rendering.
-        plate_h / plate_tol : float
-            The build plate's height along ``build_dir`` (``p · build_dir``,
-            from ``BuildVolume.plate_height``) and how far above it a face
-            still rests on it (a layer height).
-        """
-        fwd   = (cam_target - cam_pos).normalized()
-        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-        up    = right.cross(fwd)
-
-        for i, j in self.pixels_accum:
-            if (i % pixel_stride == 0) and (j % pixel_stride == 0):
-                hit_id = self.vis_id[i, j]
-                # Objects left out of the check (overhang_skip) keep their
-                # shaded colour.
-                checked = hit_id >= 0 and hit_id < self.max_objects
-                if checked:
-                    checked = self.overhang_skip[hit_id] == 0
-                if checked:
-                    t_hit = self.vis_depth[i, j]
-                    uv = ti.Vector([
-                        (i - 0.5 * self.res[0]) / self.res[1],
-                        (j - 0.5 * self.res[1]) / self.res[1],
-                    ])
-                    rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
-                    p  = cam_pos + rd * t_hit
-                    n  = self.get_normal_optimized(p, hit_id)
-
-                    dot_val = n.dot(build_dir)
-                    col, weight = _overhang_tint(dot_val, ti.sin(threshold))
-                    if dot_val < 0.0 and p.dot(build_dir) - plate_h <= plate_tol:
-                        # Resting on the plate: the first layer, supported.
-                        col, weight = ti.Vector(OVERHANG_OK), 0.25
-                    a = alpha * weight
-                    self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - a) + col * a
 
     def _feature_overlay_ready(self) -> bool:
         return bool(self.show_feature_overlay and self._feature_mask is not None)
@@ -8454,331 +5582,13 @@ class Scene:
         self.set_feature_report(report)
         return report
 
-    @ti.kernel
-    def apply_feature_overlay(self,
-                              cam_pos:    ti.types.vector(3, ti.f32),
-                              cam_target: ti.types.vector(3, ti.f32),
-                              gmin:       ti.types.vector(3, ti.f32),
-                              cell:       ti.types.vector(3, ti.f32),
-                              mask:       ti.types.ndarray(dtype=ti.u8, ndim=3),
-                              alpha:      ti.f32,
-                              pixel_stride: ti.i32):
-        """Post-process pass (issue #208): tint the visible surface wherever
-        it touches a voxel the minimum-feature check flagged, magenta for a
-        too-thin wall (mask 1) and cyan for a too-narrow gap (mask 2).
-        Objects that aren't printed keep their shaded colour. Reads the
-        visibility G-buffer like ``apply_overhang_overlay``."""
-        fwd   = (cam_target - cam_pos).normalized()
-        right = fwd.cross(ti.Vector([0.0, 1.0, 0.0])).normalized()
-        up    = right.cross(fwd)
-        nx, ny, nz = mask.shape[0], mask.shape[1], mask.shape[2]
-
-        for i, j in self.pixels_accum:
-            if (i % pixel_stride == 0) and (j % pixel_stride == 0):
-                hit_id = self.vis_id[i, j]
-                checked = hit_id >= 0 and hit_id < self.max_objects
-                if checked:
-                    checked = self.overhang_skip[hit_id] == 0
-                if checked:
-                    t_hit = self.vis_depth[i, j]
-                    uv = ti.Vector([
-                        (i - 0.5 * self.res[0]) / self.res[1],
-                        (j - 0.5 * self.res[1]) / self.res[1],
-                    ])
-                    rd = (uv.x * right + uv.y * up + 1.5 * fwd).normalized()
-                    q = (cam_pos + rd * t_hit - gmin) / cell
-                    ci = ti.cast(ti.floor(q.x), ti.i32)
-                    cj = ti.cast(ti.floor(q.y), ti.i32)
-                    ck = ti.cast(ti.floor(q.z), ti.i32)
-                    # The surface sits on a voxel face: look one voxel round.
-                    thin_wall = 0
-                    narrow_gap = 0
-                    for di, dj, dk in ti.static(ti.ndrange(3, 3, 3)):
-                        a, b, c = ci + di - 1, cj + dj - 1, ck + dk - 1
-                        if 0 <= a < nx and 0 <= b < ny and 0 <= c < nz:
-                            m = mask[a, b, c]
-                            if m == 1:
-                                thin_wall = 1
-                            elif m == 2:
-                                narrow_gap = 1
-                    if thin_wall + narrow_gap > 0:
-                        col = ti.Vector([0.95, 0.10, 0.80]) if thin_wall == 1 else ti.Vector([0.05, 0.80, 0.95])
-                        self.pixels_accum[i, j] = self.pixels_accum[i, j] * (1.0 - alpha) + col * alpha
 
     def render(self, t=0.0, camera=None):
         if self._wgsl_view() is not None:
             return self._viewer.render(camera)
-        active_camera = camera if camera is not None else self.camera
-
-        # Rebuild BVH if objects changed since last frame (no-op when clean)
-        self._build_bvh()
-        # Rebake SDF grid if stale and cache is active (no-op when clean or off)
-        self._ensure_grid_clean()
-
-        if not self.is_initialized:
-            self.show_loading("Initializing Renderer...")
-            self.is_initialized = True
-
-        # The G-buffer describes the previous frame's camera/scene until this
-        # frame's visibility pass (if any) refills it. Clearing here keeps
-        # pick_object_at's on-demand refill honest instead of letting it read
-        # a frame-old buffer.
-        self._vis_gbuffer_valid = False
-        
-        # FPS tracking
-        now = _time.perf_counter()
-        dt = now - self._last_frame_time
-        self._last_frame_time = now
-        if dt > 0:
-            self._fps = 0.85 * self._fps + 0.15 / dt
-
-        # Step fluid physics — clamp dt to 1/30 s to prevent instability on
-        # slow frames (e.g. during first-compile).
-        if self.fluid_systems and not self.fluid_paused:
-            physics_dt = min(dt, 1.0 / 30.0) * self.fluid_speed
-            for fs in self.fluid_systems:
-                fs.update(physics_dt)
-            # Phase 11: particle positions changed — BVH AABBs must be rebuilt
-            # next frame so the fluid AABB tracks the new particle cloud.
-            self._bvh_dirty = True
-
-        render_mode    = self.render_mode[None]
-        # Camera.update() already suppresses orbit/pan/zoom while the mouse is
-        # over a GUI panel (is_over_ui), so it never contributes real motion —
-        # don't also treat it as movement here, or hovering the controls
-        # window alone would clear the RT accumulation buffer every frame.
-        camera_moving  = active_camera.is_moving
-
-        if render_mode == 0:
-            # ── RASTER MODE ────────────────────────────────────────────────────
-            # Visibility pass → RT motion-preview shading (the sole raster
-            # tier, "Direct" — see render_raster / set_render_tier). No
-            # progressive accumulation — always instant at full resolution,
-            # no compile delay (the RT kernel is warmed at startup by
-            # precompile()).
-            self._still_timer    = 0.0
-            self._rt_frame_count = 0
-            self.taa_jitter[None] = ti.Vector([0.0, 0.0])
-            self.render_raster(active_camera.pos, active_camera.target, 1)
-
-            # render_raster() already tonemapped into pixels_accum; bump
-            # _accum_count so show() displays pixels_accum instead of pixels.
-            self._accum_count = 2
-
-            # Overhang overlay still available in raster mode
-            if self.show_overhang and self.build_volume is not None:
-                self.apply_overhang_overlay(
-                    active_camera.pos, active_camera.target,
-                    self.build_volume.build_direction,
-                    float(self.build_volume.self_supporting_angle),
-                    float(self.overhang_overlay_alpha),
-                    1,
-                    float(self.build_volume.plate_height()),
-                    self._plate_tolerance(),
-                )
-            if self._feature_overlay_ready():
-                self.apply_feature_overlay(
-                    active_camera.pos, active_camera.target,
-                    ti.Vector(self.feature_report.gmin), ti.Vector(self.feature_report.cell),
-                    self._feature_mask, float(self.feature_overlay_alpha), 1)
-
-        elif render_mode == 1:
-            # ── RAY TRACE MODE ────────────────────────────────────────────────
-            # On the first switch to RT mode the kernel hasn't been compiled yet.
-            # Trigger a one-time JIT compile with a loading screen so the user
-            # sees progress rather than a silent freeze.
-            if not self._rt_compiled:
-                grid = bool(self._sdf_cache_pref)
-                motion_fresh = grid not in self._motion_variants
-                boot = self._boot_start("Ray Trace", ["raytrace"]
-                                        + (["direct_grid" if grid else "direct"] if motion_fresh else []))
-                with self._boot_watch_kernels():
-                    self._boot_step(
-                        "raytrace", "Ray Trace kernel (one-time)",
-                        "Progressive path tracer + ACES tonemap",
-                        None if boot.expect_cached else
-                        f"Compiles once — about {boot.estimate('raytrace'):.0f} s the first time")
-                    log.info("[FluidForm] Ray Trace        compiling…")
-                    self._rt_clear_full()
-                    self.render_raytrace_sample(active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
-                    self._rt_tonemap()
-                    st = boot.finish()
-                    log.info(f"[FluidForm] Ray Trace        ready ({self._boot_tag(st)})")
-                    # Also warm the motion-preview kernel so the first orbit/pan
-                    # doesn't hitch waiting for JIT compilation.
-                    if motion_fresh:
-                        self._boot_step("direct_grid" if grid else "direct",
-                                        "Motion preview kernel", "Used while the camera moves")
-                    self.render_raytrace_motion(active_camera.pos, active_camera.target, 2, grid)
-                    self._motion_variants.add(grid)
-                    self._rt_tonemap()
-                self._boot_done()
-                self._rt_clear_full()
-                self._rt_frame_count = 0
-                self._rt_stride      = 4
-                self._rt_phase_count = 0
-                self._rt_compiled    = True
-                self._rt_motion_compiled = True
-                return  # skip this frame — show loading screen instead
-
-            # ── Phase 8: scene-change handling ─────────────────────────────────
-            # sync_objects_to_gpu() sets _scene_dirty instead of calling
-            # _rt_clear() directly.  We consume the flag here, once per frame,
-            # so the restart happens at a clean frame boundary.
-            #
-            # _anim_mode: when the scene changes on ≥ 2 consecutive frames
-            # (e.g. live fluid or animated parameters), stay at stride=4 so the
-            # display updates every frame.  Progressive accumulation resumes the
-            # first frame the scene is stable.
-            if self._scene_dirty:
-                self._anim_dirty_count += 1
-                self._anim_mode  = self._anim_dirty_count >= 2
-                self._scene_dirty = False
-                # Hard restart: discard stale samples from the previous geometry.
-                self._rt_clear_full()
-                self._rt_frame_count    = 0
-                self._rt_stride         = 4
-                self._rt_phase_count    = 0
-                self._has_settled_frame = False
-            else:
-                self._anim_dirty_count = 0
-                self._anim_mode        = False
-
-            if camera_moving:
-                # Clear accumulation and re-render fresh full-quality samples
-                # from the current camera position every frame while moving —
-                # no separate cheap motion kernel, no accumulation blur across
-                # camera positions.
-                #
-                # Sub-area supersampling: render_raytrace_sample jitters each
-                # sample's sub-pixel offset (jx/jy), so calling it twice at
-                # the same (unmoving-this-frame) camera position and
-                # averaging both via the normal rt_accum/_rt_tonemap path
-                # denoises the frame like 2 spp supersampling — no cross-frame
-                # ghosting, since both samples share this frame's camera pose.
-                # Costs ~2× the ray budget per moving frame.
-                self._rt_clear_full()
-                self._rt_frame_count    = 0
-                self._rt_stride         = 4
-                self._rt_phase_count    = 0
-                self._still_timer       = 0.0
-                self._has_settled_frame = False
-                self.taa_jitter[None]   = ti.Vector([0.0, 0.0])
-                self.sync_uniforms()
-                _MOTION_SUPERSAMPLES = 2
-                for _ in range(_MOTION_SUPERSAMPLES):
-                    self.render_raytrace_sample(
-                        active_camera.pos, active_camera.target, 0, 1, self.rt_max_bounces)
-                self._rt_tonemap()
-                self._rt_frame_count = _MOTION_SUPERSAMPLES
-                self._accum_count    = 2
-            else:
-                # ── Idle fast path ──────────────────────────────────────────────
-                # Once every tile has converged at full resolution, pixels_accum
-                # already holds the final image (tonemap composited
-                # in on the frame that finished it) — sampling/tonemapping/
-                # compositing again would touch every pixel for zero visual
-                # change. Skip the whole pass so the GPU/CPU go idle between
-                # displayed frames instead of re-doing settled work every frame;
-                # show() just redisplays what's already sitting in pixels_accum.
-                #
-                # is_over_ui is the correctness guard: the Lighting/Render/
-                # Slicing/... tabs write straight into renderer fields
-                # (skylight, theme, lights, slice planes, ...)
-                # with no dirty-flag of their own — sync_uniforms()/the render
-                # kernels just pick up whatever is currently in those fields.
-                # Any such edit requires the mouse to be over the controls
-                # panel to register at all (see Camera.is_over_ui), so gating
-                # the skip on "mouse not over panel" guarantees a change never
-                # goes unrendered — worst case we render one extra idle frame
-                # right as the mouse leaves the panel.
-                idle = (self._rt_stride == 1 and self._rt_fully_converged
-                        and not active_camera.is_over_ui)
-                if idle:
-                    pass
-                else:
-                    # ── Progressive refinement ─────────────────────────────────────────
-                    # Phase 0  stride=4  – blocky but immediate (~4 frames)
-                    # Phase 1  stride=2  – softer blocks, more detail (~4 frames)
-                    # Phase 2  stride=1  – full resolution, continuous accumulation
-                    #
-                    # Samples accumulate monotonically across phases; no buffer clear
-                    # on stride transition so earlier samples contribute to the final
-                    # image.  Display switches from block-fill to per-pixel tonemap
-                    # once stride reaches 1.
-                    #
-                    # Phase 8 animation mode: when _anim_mode is active (objects
-                    # change every frame) the stride is pinned to 4 — we render one
-                    # fresh sample per frame and tonemap immediately.  This gives a
-                    # live-preview quality identical to orbit mode while the scene
-                    # is in motion.  Once _scene_dirty stops firing (_anim_mode
-                    # cleared above), the next frame drops back into normal
-                    # progressive refinement from stride=4.
-                    _FRAMES_PER_STRIDE = 4
-
-                    self._still_timer += dt
-                    self.sync_uniforms()
-                    self.render_raytrace_sample(
-                        active_camera.pos, active_camera.target,
-                        self._rt_frame_count, self._rt_stride,
-                        self.rt_max_bounces)
-                    self._rt_frame_count  += 1
-                    self._rt_phase_count  += 1
-
-                    if self._anim_mode:
-                        # Live animation: single-sample preview, do not advance stride.
-                        self._rt_fill_blocks(self._rt_stride)
-                        self._accum_count = 2
-                    elif self._rt_stride > 1:
-                        self._rt_fill_blocks(self._rt_stride)
-                        if self._rt_phase_count >= _FRAMES_PER_STRIDE:
-                            self._rt_stride      = self._rt_stride // 2
-                            self._rt_phase_count = 0
-                        self._accum_count = 2
-                    else:
-                        # At full resolution: scan for converged pixels every 8 frames.
-                        # This keeps the convergence check cheap (O(res²) but rare).
-                        if self._rt_frame_count % 8 == 0:
-                            self._rt_mark_converged(self.rt_adaptive_threshold)
-                            # Global convergence: rt_converged_count is bumped once
-                            # per tile the first time it settles (see
-                            # _rt_mark_converged), so this is an O(1) scalar
-                            # readback rather than a full tile-buffer scan.
-                            self._rt_fully_converged = (
-                                self.rt_converged_count[None] >= self._rt_total_tiles)
-                        # Phase 15: temporal EMA denoiser — only valid for the first
-                        # ~20 full-resolution frames (transition from camera-stopped
-                        # to converged).  After that, the running mean rt_accum/n
-                        # already averages all samples with equal weight; applying EMA
-                        # on top would over-weight recent samples and introduce bias.
-                        _TD_TRANSITION_FRAMES = 20
-                        if self.td_enabled[None] == 1 and self._rt_frame_count <= _TD_TRANSITION_FRAMES:
-                            self._rt_tonemap_ema(self.td_alpha_static[None])
-                        else:
-                            self._rt_tonemap()
-                        self._accum_count       = 2
-                        self._has_settled_frame = True
 
     
-    @ti.func
-    def fresnel_schlick(self, cos_theta, F0):
-        return F0 + (1.0 - F0) * ti.pow(1.0 - cos_theta, 5.0)
 
-    @ti.func
-    def _coat_direct(self, mat, n, v, l, n_dot_v, n_dot_l, radiance):
-        """Direct light on an opaque dielectric: Lambertian base under a clearcoat
-        of weight mat.coat (GGX, F0 = 0.04, roughness mat.coat_roughness). The base
-        gets what the coat doesn't reflect. mat.coat = 0 is plain Lambertian."""
-        out = (mat.color / 3.14159) * radiance * n_dot_l
-        if mat.coat > 0.0:
-            h     = (v + l).normalized()
-            F     = 0.04 + 0.96 * ti.pow(1.0 - ti.max(v.dot(h), 0.0), 5.0)
-            D     = self.distribution_ggx(n, h, ti.max(mat.coat_roughness, 0.05))
-            G     = self.geometry_smith(n, v, l, ti.max(mat.coat_roughness, 0.05))
-            spec  = F * D * G / (4.0 * n_dot_v * ti.max(n_dot_l, 0.001))
-            F_v   = 0.04 + 0.96 * ti.pow(1.0 - n_dot_v, 5.0)
-            out   = out * (1.0 - mat.coat * F_v) + mat.coat * spec * radiance * n_dot_l
-        return out
 
     # ── Phase 15: MIS PDF helpers ─────────────────────────────────────────────
     # These functions return the probability density (in solid-angle measure) for
@@ -8786,291 +5596,20 @@ class Scene:
     # direction *v*, and surface roughness.  Used by future MIS weight computation
     # to balance BSDF sampling against NEE direct-light sampling.
 
-    @ti.func
-    def _lambert_pdf(self, n, l):
-        """Cosine-weighted hemisphere PDF: p(l) = max(n·l, 0) / π."""
-        return ti.max(n.dot(l), 0.0) / 3.14159265
 
-    @ti.func
-    def _ggx_pdf(self, n, h, v, roughness):
-        """GGX VNDF PDF converted to solid-angle measure for direction *l = reflect(-v, h)*.
 
-        p_ggx(l) = D(h) × (n·h) / (4 × (v·h))
 
-        where D(h) is the GGX normal distribution function already implemented in
-        ``distribution_ggx``.  Returns 0 when the denominator is near zero.
-        """
-        n_dot_h = ti.max(n.dot(h), 0.0)
-        v_dot_h = ti.max(v.dot(h), 0.0001)
-        D = self.distribution_ggx(n, h, roughness)
-        return D * n_dot_h / (4.0 * v_dot_h)
 
-    @ti.func
-    def _mis_power_weight(self, pdf_a: ti.f32, pdf_b: ti.f32) -> ti.f32:
-        """Power-heuristic MIS weight w_a = pdf_a² / (pdf_a² + pdf_b²).
 
-        Veach (1997) power heuristic with β = 2.  Returns 1.0 when both PDFs
-        are near zero (degenerate case — treat as equal weight).
-        """
-        a2    = pdf_a * pdf_a
-        b2    = pdf_b * pdf_b
-        denom = a2 + b2
-        return 0.5 if denom < 1e-8 else a2 / denom
-
-    @ti.func
-    def distribution_ggx(self, N, H, roughness):
-        a = roughness * roughness
-        a2 = a * a
-        NdotH = ti.max(N.dot(H), 0.0)
-        NdotH2 = NdotH * NdotH
-        
-        num = a2
-        denom = (NdotH2 * (a2 - 1.0) + 1.0)
-        denom = 3.14159 * denom * denom
-        return num / denom
-
-    @ti.func
-    def geometry_smith(self, N, V, L, roughness):
-        r = (roughness + 1.0)
-        k = (r * r) / 8.0
-        
-        NdotV = ti.max(N.dot(V), 0.0)
-        NdotL = ti.max(N.dot(L), 0.0)
-        
-        ggx2 = NdotV / (NdotV * (1.0 - k) + k)
-        ggx1 = NdotL / (NdotL * (1.0 - k) + k)
-        return ggx1 * ggx2
-
-    @ti.func
-    def get_gradient_color(self, p):
-        # Gradient direction: Bottom-Left to Top-Right
-        # Map position roughly from [-1.5, -1.5] to [1.5, 1.5] into 0..1
-        t = (p.x + p.y + 2.0) / 4.0 
-        t = ti.math.clamp(t, 0.0, 1.0)
-        
-        # Colors based on prompt:
-        # Deep Blue/Purple -> Cyan -> Green/Yellow -> Orange/Red
-        c1 = ti.Vector([0.2, 0.0, 0.5]) # Deep Purple/Blue
-        c2 = ti.Vector([0.0, 0.8, 0.8]) # Cyan
-        c3 = ti.Vector([0.8, 0.9, 0.2]) # Yellow/Green
-        c4 = ti.Vector([1.0, 0.2, 0.0]) # Red/Orange
-        
-        res = ti.Vector([0.0, 0.0, 0.0])
-        if t < 0.33:
-            res = ti.math.mix(c1, c2, t / 0.33)
-        elif t < 0.66:
-            res = ti.math.mix(c2, c3, (t - 0.33) / 0.33)
-        else:
-            res = ti.math.mix(c3, c4, (t - 0.66) / 0.34)
-        return res
 
     @ti.func
     def reflect(self, I, N):
         return I - 2.0 * N.dot(I) * N
 
-    @ti.func
-    def refract(self, I, N, eta):
-        k = 1.0 - eta * eta * (1.0 - I.dot(N)**2)
-        result = ti.Vector([0.0, 0.0, 0.0])
-        if k >= 0.0:
-            result = eta * I - (eta * I.dot(N) + ti.sqrt(k)) * N
-        return result
 
-    @ti.func
-    def calculate_lighting(self, p, n, view_dir, albedo, metallic, roughness, light_pos, light_color, light_intensity, light_type):
-        # light_color contains intensity (Power)
-        
-        L = ti.Vector([0.0, 0.0, 0.0])
-        attenuation = 1.0
-        
-        if light_type == 0: # Point Light
-            dist = (light_pos - p).norm()
-            L = (light_pos - p).normalized()
-            attenuation = 1.0 / (dist * dist)
-        else: # Directional Light (Sun)
-            L = light_pos.normalized() # light_pos acts as direction vector
-            attenuation = 1.0 # No distance attenuation for sun
-            
-        H = (view_dir + L).normalized()
-        radiance = light_color * light_intensity * attenuation
-        
-        F0 = ti.Vector([0.04, 0.04, 0.04])
-        F0 = ti.math.mix(F0, albedo, metallic)
-        
-        NDF = self.distribution_ggx(n, H, roughness)
-        G = self.geometry_smith(n, view_dir, L, roughness)
-        F = self.fresnel_schlick(ti.max(H.dot(view_dir), 0.0), F0)
-        
-        numerator = NDF * G * F
-        denominator = 4.0 * ti.max(n.dot(view_dir), 0.0) * ti.max(n.dot(L), 0.0) + 0.0001
-        specular = numerator / denominator
-        
-        kS = F
-        kD = (ti.Vector([1.0, 1.0, 1.0]) - kS) * (1.0 - metallic)
-        
-        NdotL = ti.max(n.dot(L), 0.0)
-        
-        diffuse_out = (kD * albedo / 3.14159) * radiance * NdotL
-        specular_out = specular * radiance * NdotL
-        
-        return diffuse_out, specular_out
 
-    @ti.func
-    def sample_hdri(self, rd):
-        """Equirectangular lookup with bilinear filtering.
 
-        Maps the normalised direction *rd* to (u, v) ∈ [0,1]² via a standard
-        lat-long projection, then performs a 4-tap bilinear interpolation over
-        ``hdri_pixels``.  Bilinear filtering eliminates the pixelation visible
-        with nearest-neighbour lookups on smooth sky gradients.
-        Returns the raw (unscaled) RGB triplet; multiply by ``hdri_exposure``
-        at the call site.
-        """
-        PI = 3.14159265358979
-        W  = float(self._HDRI_W)
-        H  = float(self._HDRI_H)
 
-        # Equirectangular projection
-        theta = ti.acos(ti.math.clamp(rd.y, -1.0, 1.0))
-        phi   = ti.atan2(rd.z, rd.x)
-        u     = (phi + PI) / (2.0 * PI)
-        v     = theta / PI
-
-        # Continuous pixel coordinates
-        fx = ti.math.clamp(u * (W - 1.0), 0.0, W - 1.0)
-        fy = ti.math.clamp(v * (H - 1.0), 0.0, H - 1.0)
-
-        # Integer corners
-        x0 = ti.cast(ti.floor(fx), ti.i32)
-        y0 = ti.cast(ti.floor(fy), ti.i32)
-        x1 = ti.min(x0 + 1, ti.cast(W - 1.0, ti.i32))
-        y1 = ti.min(y0 + 1, ti.cast(H - 1.0, ti.i32))
-
-        # Fractional parts for interpolation
-        tx = fx - ti.floor(fx)
-        ty = fy - ti.floor(fy)
-
-        # Bilinear blend: 4-tap
-        c00 = self.hdri_pixels[x0, y0]
-        c10 = self.hdri_pixels[x1, y0]
-        c01 = self.hdri_pixels[x0, y1]
-        c11 = self.hdri_pixels[x1, y1]
-        return (c00 * (1.0 - tx) + c10 * tx) * (1.0 - ty) + \
-               (c01 * (1.0 - tx) + c11 * tx) * ty
-
-    @ti.func
-    def _ambient_env_sample(self, dir, bg_color, sky_zenith_color, use_gradient):
-        """Direction-dependent horizon/zenith fallback for ambient IBL when
-        no HDRI is loaded.
-
-        Without this, the ambient/reflection terms in render_raytrace_sample
-        and render_raytrace_motion used a single flat bg_color for every
-        surface normal and reflection direction — invisible for dark themes,
-        but a strong flattening "wash" for bright ones (Classic's near-white
-        [0.92, 0.88, 0.8] bg_color in particular), since every pixel picked
-        up the same near-full-strength, non-directional ambient regardless
-        of its orientation. This mirrors the horizon/zenith blend below so
-        the ambient light a surface receives agrees with the sky visible
-        behind it.
-        """
-        result = bg_color
-        if use_gradient == 1:
-            sky_t  = ti.pow(ti.math.clamp(dir.y, 0.0, 1.0), 0.6)
-            result = bg_color * (1.0 - sky_t) + sky_zenith_color * sky_t
-        return result
-
-    @ti.func
-    def get_background(self, ro, rd, bg_color):
-        # Phase 14: HDRI replaces the solid sky colour when loaded
-        if self.hdri_enabled[None] == 1:
-            bg_color = self.sample_hdri(rd) * self.hdri_exposure[None]
-
-        u              = self.uniforms[None]
-        # Sky gradient: blend horizon (bg_color) -> zenith (sky_zenith_color)
-        # by the ray's vertical component so the background reads as an actual
-        # sky rather than one flat wash colour applied everywhere. Skipped
-        # when HDRI is active — it already supplies full directional sky data.
-        if self.hdri_enabled[None] == 0:
-            bg_color = self._ambient_env_sample(rd, bg_color, u.sky_zenith_color, u.use_gradient)
-        # Skylight normally brightens the empty sky so the background agrees
-        # with the ambient surface fill.  An all-black theme/background is an
-        # explicit request for a black void, so keep that void black while the
-        # same skylight still illuminates glass and metal at hit points.
-        has_visible_environment = (
-            u.bg_color.norm_sqr() > 1e-8 or
-            u.sky_zenith_color.norm_sqr() > 1e-8
-        )
-        if u.skylight_enabled == 1 and has_visible_environment:
-            bg_color = bg_color + u.skylight_color * u.skylight_intensity
-        show_bbox      = u.show_bbox
-        show_floor     = u.show_floor
-        has_bv         = u.has_bv
-        bv_center      = u.bv_center
-        bv_bounds      = u.bv_bounds
-        bv_shape       = u.bv_shape
-        bv_bbox_color  = u.bv_bbox_color
-        bv_floor_color = u.bv_floor_color
-        bv_thickness   = u.bv_thickness
-        bv_bbox_alpha  = u.bv_bbox_alpha
-        bv_floor_alpha = u.bv_floor_alpha
-        
-        # --- Sun Visualization ---
-        # If Light 0 is directional (Sun), render it in the sky
-        if self.lights[0].type == 1:
-            sun_dir = self.lights[0].pos.normalized()
-            sun_dot = rd.dot(sun_dir)
-            
-            if sun_dot > 0.9985: # Sun Disk
-                bg_color = self.lights[0].color * 5.0
-            elif sun_dot > 0.98: # Sun Glow
-                glow = (sun_dot - 0.98) / (0.9985 - 0.98)
-                bg_color += self.lights[0].color * glow * 0.5
-            
-        # Check Floor/BBox intersection
-        if has_bv and (show_bbox or show_floor):
-            t_bg = 0.0
-            for step in range(64):
-                p = ro + rd * t_bg
-                d_bbox = 10000.0
-                d_floor = 10000.0
-                
-                if bv_shape == 0: # Box
-                    if show_bbox: d_bbox = self.sd_box_frame(p - bv_center, bv_bounds, bv_thickness)
-                    if show_floor:
-                        f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
-                        f_b = ti.Vector([bv_bounds.x, 0.1, bv_bounds.z])
-                        d_floor = self.sd_box(p - f_c, f_b)
-                else: # Cylinder — mirrors render_overlays; without this branch the
-                      # bbox/floor silently never draws in the background for
-                      # cylindrical build volumes (RT mode + Standard-mode misses).
-                    if show_bbox: d_bbox = self.sd_cylinder_frame(p - bv_center, bv_bounds.y, bv_bounds.x, bv_thickness)
-                    if show_floor:
-                        f_c = bv_center - ti.Vector([0.0, bv_bounds.y, 0.0])
-                        d_floor = self.sd_cylinder(p - f_c, 0.1, bv_bounds.x)
-                
-                d = ti.min(d_bbox, d_floor)
-                if d < 0.001:
-                    # Hit floor/bbox
-                    is_bbox = d_bbox < d_floor
-                    col = bv_bbox_color if is_bbox else bv_floor_color
-                    alpha = bv_bbox_alpha if is_bbox else bv_floor_alpha
-                    
-                    # Dot pattern for floor
-                    if not is_bbox:
-                        spacing = 5.0
-                        lx = p.x - bv_center.x
-                        lz = p.z - bv_center.z
-                        dx = lx - ti.floor(lx / spacing + 0.5) * spacing
-                        dz = lz - ti.floor(lz / spacing + 0.5) * spacing
-                        if dx*dx + dz*dz < 0.1:
-                            col *= 0.5
-                            
-                    bg_color = bg_color * (1.0 - alpha) + col * alpha
-                    break
-                t_bg += d
-                if t_bg > 5000.0: break
-        
-        return bg_color
 
     @ti.func
     def sd_box(self, p, b):
@@ -9078,115 +5617,13 @@ class Scene:
         return ti.Vector([ti.max(d.x, 0), ti.max(d.y, 0), ti.max(d.z, 0)]).norm() + \
                ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
 
-    @ti.func
-    def sd_box_frame(self, p, b, e):
-        p = ti.abs(p) - b
-        q = ti.abs(p + e) - e
-        
-        d1_vec = ti.Vector([p.x, q.y, q.z])
-        d1 = ti.Vector([ti.max(d1_vec.x, 0), ti.max(d1_vec.y, 0), ti.max(d1_vec.z, 0)]).norm() + \
-             ti.min(ti.max(d1_vec.x, ti.max(d1_vec.y, d1_vec.z)), 0.0)
-             
-        d2_vec = ti.Vector([q.x, p.y, q.z])
-        d2 = ti.Vector([ti.max(d2_vec.x, 0), ti.max(d2_vec.y, 0), ti.max(d2_vec.z, 0)]).norm() + \
-             ti.min(ti.max(d2_vec.x, ti.max(d2_vec.y, d2_vec.z)), 0.0)
-             
-        d3_vec = ti.Vector([q.x, q.y, p.z])
-        d3 = ti.Vector([ti.max(d3_vec.x, 0), ti.max(d3_vec.y, 0), ti.max(d3_vec.z, 0)]).norm() + \
-             ti.min(ti.max(d3_vec.x, ti.max(d3_vec.y, d3_vec.z)), 0.0)
-             
-        return ti.min(d1, ti.min(d2, d3))
 
-    @ti.func
-    def sd_cylinder(self, p, h, r):
-        d = ti.abs(ti.Vector([ti.Vector([p.x, p.z]).norm(), p.y])) - ti.Vector([r, h])
-        return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
 
-    @ti.func
-    def sd_cylinder_frame(self, p, h, r, t):
-        # Rings at y = +/- h
-        d_ring = ti.Vector([ti.Vector([p.x, p.z]).norm() - r, ti.abs(p.y) - h]).norm() - t
-        
-        # 4 Vertical Struts at (r, 0) and (0, r) in XZ
-        ax = ti.abs(p.x)
-        az = ti.abs(p.z)
-        d_s1 = ti.Vector([ax - r, az]).norm()
-        d_s2 = ti.Vector([ax, az - r]).norm()
-        d_strut_xz = ti.min(d_s1, d_s2) - t
-        
-        d_strut_y = ti.abs(p.y) - h
-        d_strut = ti.Vector([ti.max(d_strut_xz, 0.0), ti.max(d_strut_y, 0.0)]).norm() + \
-                  ti.min(ti.max(d_strut_xz, d_strut_y), 0.0)
-                  
-        return ti.min(d_ring, d_strut)
 
     def show(self):
         if self._wgsl_view() is not None:
             return self._viewer.show()
-        # Use the TAA-accumulated buffer when the camera has settled (>1 frame
-        # accumulated), otherwise show the current frame directly. When an
-        # object is picked, composite the highlight overlay into pixels_overlay
-        # and display that instead.
-        has_highlight = (self.picked_object_id >= 0 and self._accum_count > 1)
 
-        if has_highlight:
-            self._apply_highlight_overlay()
-            display_buf = self.pixels_overlay
-        elif self._accum_count > 1:
-            display_buf = self.pixels_accum
-        else:
-            display_buf = self.pixels
-
-        if self.show_ref_image and self.ref_image_pixels is not None:
-            self._composite_reference_image(
-                display_buf, self.ref_image_pixels, self.ref_image_h, self.ref_image_w,
-                self.ref_image_scale, self.ref_image_offset[0], self.ref_image_offset[1],
-                self.ref_image_opacity,
-            )
-            display_buf = self.pixels_overlay
-
-        # Controls panel and selection HUD build (and, only when their content
-        # changed, rasterise) into the shared UI overlay, which is blended in
-        # during the display conversion set_image would run anyway.
-        if self._controls_window:
-            if self._controls_window.alive:
-                self._controls_window.update()
-            else:
-                self._controls_window = None
-        self._draw_pick_hud()
-        if self._ui_ctx is not None and self._ui_ctx.overlay.visible:
-            self._ui_ctx.overlay.present(self.canvas, display_buf)
-        else:
-            self.canvas.set_image(display_buf)
-
-        self.gui_scene.set_camera(self.camera.cam)
-        self.gui_scene.ambient_light((0.8, 0.8, 0.8))
-
-        if self.particle_vertices is not None:
-            radius = self.point_clouds[0].radius if self.point_clouds else 0.1
-            self.gui_scene.particles(self.particle_vertices, radius=radius, per_vertex_color=self.particle_colors)
-
-        for fs in self.fluid_systems:
-            r = getattr(fs, 'radius', 0.1)
-            self.gui_scene.particles(fs.pos, radius=r, per_vertex_color=fs.colors, index_count=fs.num_particles[None])
-
-        if self.lines_data and self.lines_data['count'] > 0:
-            self.gui_scene.lines(self.lines_data['vertices'], width=self.lines_data['width'], per_vertex_color=self.lines_data['colors'], vertex_count=self.lines_data['count'] * 2)
-
-        self.canvas.scene(self.gui_scene)
-
-        # FPS limiter — sleep for any remaining time in the target frame budget
-        if self.target_fps > 0:
-            target_dt = 1.0 / self.target_fps
-            elapsed = _time.perf_counter() - self._last_frame_time
-            sleep_time = target_dt - elapsed
-            if sleep_time > 0.0:
-                _time.sleep(sleep_time)
-
-        self.window.show()
-
-    def set_lines(self, vertices, colors, count, width=1.0):
-        self.lines_data = {'vertices': vertices, 'colors': colors, 'count': count, 'width': width}
 
     def _ui_context(self):
         """Shared drawing state for the controls panel and selection HUD."""
@@ -9196,11 +5633,11 @@ class Scene:
         return self._ui_ctx
 
     def _wgsl_view(self):
-        """The scene's WGSL viewer, if it renders on WGSL: a window's, or for a headless scene
-        one made here on first use (``viewer.headless``; None where it falls back to Taichi)."""
-        if self._viewer is None and self.headless and self.backend == "wgsl":
+        """The scene's WGSL viewer: a window's, or for a headless scene one made here on
+        first use (``viewer.headless``, which raises where it can't render the scene)."""
+        if self._viewer is None and self.headless:
             from . import viewer
-            self._viewer = viewer.headless(self, self._backend_strict)
+            self._viewer = viewer.headless(self)
         return self._viewer
 
     def frame_image(self):
@@ -9210,24 +5647,18 @@ class Scene:
         if self._viewer is not None and self._viewer.session is not None:
             img = self._viewer.session.image()
         else:
-            img = self.pixels_accum.to_numpy()
+            img = np.zeros((int(self.res[0]), int(self.res[1]), 3), np.float32)      # nothing drawn yet
         return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
 
     def _window_backend(self, backend):
-        """The window's renderer (see ``backend`` in ``__init__``): "wgsl" falls back to
-        "taichi", with a log line, for a scene the WGSL renderer can't draw yet."""
+        """The renderer (see ``backend`` in ``__init__``): always "wgsl". A window raises for a
+        scene it can't draw (a ``direct_sdf`` part with no bounds to bake over); a headless
+        scene, which may only be exported or voxelised, raises on its first render instead."""
         from . import viewer
-        if self.headless:
-            return viewer.resolve_backend(backend, True)
-        # what the scene holds first: probing for wgpu is wasted on a scene it can't draw
-        why = viewer.unsupported(self)
-        if why is not None and (backend or os.environ.get("FLUIDFORM_BACKEND", "")).strip().lower() != "wgsl":
-            if (backend or os.environ.get("FLUIDFORM_BACKEND", "")).strip().lower() != "taichi":
-                log.info(f"[FluidForm] Taichi window: the WGSL renderer can't draw {why} yet")
-            return viewer.resolve_backend("taichi", False)
-        b = viewer.resolve_backend(backend, False)
-        if b == "wgsl" and why is not None:
-            raise RuntimeError(f"backend='wgsl': the WGSL renderer can't draw this scene yet ({why})")
+        b = viewer.resolve_backend(backend, self.headless)
+        why = None if self.headless else viewer.unsupported(self)
+        if why is not None:
+            raise RuntimeError(f"the WGSL renderer can't draw this scene ({why})")
         return b
 
     def _draw_pick_hud(self):
@@ -9255,8 +5686,7 @@ class Scene:
     def pick_object_at(self, norm_x: float, norm_y: float):
         """Identify the scene object under a normalised screen-space cursor position.
 
-        Reads the ``vis_id`` G-buffer (populated by the most recent
-        ``render_visibility`` call) at the pixel corresponding to *(norm_x, norm_y)*
+        Sphere-traces the primary ray through the pixel corresponding to *(norm_x, norm_y)*
         and returns the matching GeometryObject.
 
         Parameters
@@ -9277,46 +5707,13 @@ class Scene:
         • Sets ``self.highlight_obj_id[None]`` for GPU highlight rendering.
         • Prints a one-line summary to the console.
 
-        Notes
-        -----
-        The G-buffer is updated by ``render_visibility`` each frame in Ray Trace
-        and Standard modes, so the pick result reflects the most recent rendered
-        frame.  In Ray Trace mode the raster G-buffer is still updated, so
-        picking is accurate regardless of rendering mode.
         """
         px = int(norm_x * self.res[0])
         py = int(norm_y * self.res[1])
         px = max(0, min(px, self.res[0] - 1))
         py = max(0, min(py, self.res[1] - 1))
 
-        # render_raster only runs the visibility pass when something consumes
-        # its G-buffer (see _needs_visibility). Picking is not one of those
-        # per-frame consumers (issue #81) — until something is selected the
-        # pass does not run at all, so a caller reaching this method would
-        # otherwise read a G-buffer that was never written, or one left over
-        # from an older camera position.
-        #
-        # ``_vis_gbuffer_valid`` alone is not enough to tell those apart: it
-        # stays True from the last frame that *did* render the pass, even after
-        # the camera has since moved with the pass switched off (e.g. after
-        # clear_pick, or a pick that hit the background). Only trust the buffer
-        # when the per-frame pass is actively keeping it current; otherwise
-        # refill. This is a one-off cost per pick, not a per-frame one.
-        if self._wgsl_view() is not None:
-            obj_id = self._viewer.pick(px, py)
-        elif not (self._needs_visibility() and self._vis_gbuffer_valid):
-            self._build_bvh()
-            self._ensure_grid_clean()
-            self.sync_uniforms()
-            u = self.uniforms[None]
-            self.render_visibility(
-                self.camera.pos, self.camera.target,
-                self.oob_mode, u.has_bv, u.bv_center, u.bv_bounds,
-                1, 0, self.show_references[None])
-            self._vis_gbuffer_valid = True
-
-        if self._viewer is None:
-            obj_id = int(self.vis_id[px, py])
+        obj_id = self._wgsl_view().pick(px, py)
         self.picked_object_id       = obj_id
         self.highlight_obj_id[None] = obj_id
 
@@ -9490,10 +5887,9 @@ class Scene:
                 obj.csg_k     = 0.0
         self.sync_objects_to_gpu()
         self._build_bvh()
-        self._rt_clear_full()
+        self._scene_dirty = True          # the window restarts its accumulation
         self._rt_frame_count = 0
         self._accum_count    = 0
-        self._has_settled_frame = False
 
     def push_undo_state(self) -> None:
         """Snapshot the current scene and push it onto the undo stack.
@@ -9548,22 +5944,6 @@ class Scene:
         log.info("[Redo] Nothing to redo.")
         return False
 
-    @ti.kernel
-    def _apply_highlight_overlay(self):
-        """Overlay a warm-yellow selection tint on the picked object's pixels.
-
-        Reads from ``pixels_accum`` and writes the composited result into
-        ``pixels_overlay`` for display.  Non-selected pixels are copied unchanged.
-        The selection highlight is blended 50/50 with the original colour so
-        the object remains recognisable.
-        """
-        target_id = self.highlight_obj_id[None]
-        highlight  = ti.Vector([1.0, 0.82, 0.22])  # warm yellow
-        for i, j in self.pixels_accum:
-            c = self.pixels_accum[i, j]
-            if target_id >= 0 and self.vis_id[i, j] == target_id:
-                c = c * 0.5 + highlight * 0.5
-            self.pixels_overlay[i, j] = c
 
     def handle_input(self, event):
         if event.key == 'b':

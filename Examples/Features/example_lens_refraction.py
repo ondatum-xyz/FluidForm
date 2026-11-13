@@ -152,7 +152,7 @@ if __name__ == "__main__":
     )
 
     scene.precompile()
-    scene.set_render_tier(1)   # Ray Traced — refraction needs the path tracer
+
 
     t, prev, last_z = 0.0, time.perf_counter(), None
     while scene.window.running:

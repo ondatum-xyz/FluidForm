@@ -17,7 +17,7 @@
 * [Fluid Simulation](Fluid-Simulation)
 
 **Rendering**
-* [Rendering Modes](Rendering-Modes)
+* [Rendering](Rendering-Modes)
 * [Controls Panel](Controls-Panel)
 * [Camera & Keyboard](Camera-and-Keyboard)
 
