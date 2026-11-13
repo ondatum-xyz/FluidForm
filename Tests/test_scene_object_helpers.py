@@ -18,6 +18,7 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+import numpy as np
 import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False)
@@ -131,22 +132,32 @@ def test_replace_object():
 
 
 def test_add_then_render_no_crash():
-    """add_object followed by a render pass shouldn't crash or leave a stale BVH."""
+    """add_object followed by a render shouldn't crash or leave a stale scene: the new box is drawn."""
     print("\n[test_add_then_render_no_crash]")
+    try:
+        from fluidform.ir import wgsl_run
+        if not wgsl_run.available():
+            raise ImportError
+    except Exception:
+        print("  [SKIP] wgpu unavailable")
+        return
     sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
     scene = _make_scene([sphere])
-    scene.render_raster(ti.Vector([0.0, 0.0, -15.0]), ti.Vector([0.0, 0.0, 0.0]), 1)
+    cam = ((0.0, 0.0, -15.0), (0.0, 0.0, 0.0))
+    before = scene.render_image(samples=4, seed=0, backend="wgsl", camera=cam)
 
     box = Box(center=[3.0, 0.0, 0.0], bounds=ti.Vector([1.0, 1.0, 1.0]))
     scene.add_object(box)
 
-    ok = True
+    ok, detail = True, ""
     try:
-        scene.render_raster(ti.Vector([0.0, 0.0, -15.0]), ti.Vector([0.0, 0.0, 0.0]), 1)
+        after = scene.render_image(samples=4, seed=0, backend="wgsl", camera=cam)
     except Exception as e:
-        ok = False
-        detail = str(e)
-    _assert(ok, "render_raster succeeds after add_object", detail if not ok else "")
+        ok, detail = False, str(e)
+    _assert(ok, "render succeeds after add_object", detail)
+    if ok:
+        changed = float((np.abs(after - before).max(axis=2) > 0.02).mean())
+        _assert(changed > 0.01, "the added box is in the picture", f"{100 * changed:.1f}% of pixels changed")
 
 
 def main() -> int:

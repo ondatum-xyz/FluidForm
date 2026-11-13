@@ -46,7 +46,7 @@ def pytest_collection_modifyitems(config, items):
     since each of those modules calls `ti.init()` at import time and
     typically builds several `Scene()`s per test -- and the accumulated GPU
     memory pressure eventually segfaults inside a kernel launch (confirmed:
-    Tests/Renderer/test_mode_switching.py + test_regression_fixes.py
+    Tests/Renderer/test_mode_switching.py + test_regression_fixes.py (both since retired)
     together reliably crash around the 17th test; each alone is fine).
     `pytest-forked` was tried as a fix and made things worse: os.fork()
     after a Metal GPU context is initialised deadlocks silently (Metal's

@@ -17,8 +17,8 @@ P6  In Ray Traced mode, turning overhangs on drops to Direct (the overlay
     only exists there); left on in RT, a caution hint says so
 P7  Printed Objects: unticking an object sets its `printed` flag and the
     overlay's GPU mask; sync_objects_to_gpu() uploads the flags too
-P8  The overlay kernel leaves an unprinted object's pixels alone and tints
-    a printed one's
+P8  The overlay (WGSL renderer) leaves an unprinted object's pixels alone and
+    tints a printed one's
 P9  (part 2) The Render tab's Shortcuts section lists the camera and panel
     bindings, with Ctrl+click picking only when the scene enables it
 P10 (part 2) Every control label in every tab follows Docs/BRAND.md §4:
@@ -247,25 +247,33 @@ def test_p7_printed_objects():
 
 
 def test_p8_overlay_respects_mask():
-    print("\n[P8 overlay kernel]")
+    print("\n[P8 overlay on the WGSL renderer]")
+    try:
+        from fluidform.ir import wgsl_run
+        if not wgsl_run.available():
+            raise ImportError
+    except Exception:
+        print("  [SKIP] wgpu unavailable")
+        return
     r = _reset()
-    r.vis_id.fill(0)          # every pixel hits object 0
-    r.vis_depth.fill(4.0)
-    cam_pos, cam_target = ti.Vector([0.0, 0.0, 5.0]), ti.Vector([0.0, 0.0, 0.0])
+    r.show_floor = r.show_bbox = False
+    r.overhang_overlay_alpha = 1.0
+    cam = ((0.0, -6.0, 6.0), (0.0, 0.0, 0.0))       # from below: the sphere's underside is an overhang
 
-    def overlay():
-        r.pixels_accum.fill(0.0)
-        r.apply_overhang_overlay(cam_pos, cam_target, _BV.build_direction,
-                                 float(_BV.self_supporting_angle), 0.75, 1,
-                                 float(_BV.plate_height()), r._plate_tolerance())
-        return r.pixels_accum.to_numpy()
+    def shot():
+        return r.render_image(samples=4, camera=cam, backend="wgsl")
 
-    _assert(np.abs(overlay()).max() > 0.05, "a printed object is tinted")
+    base = shot()
+    r.show_overhang = True
+    printed = shot()
+    _assert(np.abs(printed - base).max() > 0.05, "a printed object is tinted")
     _SPHERE.printed = False
     r.sync_overhang_mask()
-    _assert(np.abs(overlay()).max() == 0.0, "an unprinted object keeps its shaded colour")
+    unprinted = shot()
+    _assert(np.abs(unprinted - base).max() < 1e-6, "an unprinted object keeps its shaded colour")
     _SPHERE.printed = True
     r.sync_overhang_mask()
+    r.show_overhang = False
 
 
 # A second scene with object picking (and so the Material tab) enabled.

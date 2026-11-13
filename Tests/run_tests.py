@@ -23,7 +23,7 @@ Usage
     python Tests/run_tests.py
 
     # Run specific suites by name (partial match OK)
-    python Tests/run_tests.py sdf_primitives visibility_pass
+    python Tests/run_tests.py sdf_primitives scene_undo
 
     # List available suites
     python Tests/run_tests.py --list
@@ -288,12 +288,6 @@ SUITES: list[dict] = [
         "timeout": 1200,
     },
     {
-        "name":    "sdf_ir_render",
-        "file":    "test_sdf_ir_render.py",
-        "desc":    "SDF IR phase 3: IR bounds certify BVH leaves, twist/shear step guard (no tunnelling), rerouted CSG compositions, live edits without recompiles",
-        "timeout": 300,
-    },
-    {
         "name":    "sdf_ir_wgsl",
         "file":    "test_sdf_ir_wgsl.py",
         "desc":    "SDF IR phase 4: WGSL emitter and wgpu runner vs NumPy reference, shared pipelines, sphere tracing vs a brute-force march (W2-W4 need the optional wgpu package)",
@@ -304,91 +298,6 @@ SUITES: list[dict] = [
         "file":    "test_sdf_ir_wgsl_scene.py",
         "desc":    "SDF IR phase 4: multi-object WGSL scene: share groups, BVH, per-point twist guard, ray-aware culling vs a brute-force march and the Taichi renderer (needs wgpu)",
         "timeout": 600,
-    },
-    {
-        "name":    "visibility_pass",
-        "file":    "test_visibility_pass.py",
-        "desc":    "G-buffer correctness: vis_id, vis_depth after ray-march pass",
-        "timeout": 180,
-    },
-    {
-        "name":    "shading_pass",
-        "tags":    ["slow"],
-        "file":    "test_shading_pass.py",
-        "desc":    "Pixel-level shading: brightness, specular, alpha, emissivity",
-        "timeout": 1200,  # measured 766s under load; 300s was never enough to finish (Sep 2026)
-    },
-    {
-        "name":    "shading_compile_perf",
-        "tags":    ["slow", "timing", "gpu"],
-        "file":    "test_shading_compile_perf.py",
-        "desc":    "Shading-kernel compile-time budget and static-analysis checks",
-        "timeout": 600,
-    },
-    {
-        "name":    "render_quality_tiers",
-        "tags":    ["slow"],
-        "file":    "test_render_quality_tiers.py",
-        "desc":    "Unified render-quality slider (set_render_tier): tier state machine, cache defaults, PNG exports",
-        "timeout": 600,
-    },
-    {
-        "name":    "raytrace_mode",
-        "tags":    ["slow"],
-        "file":    "test_raytrace_mode.py",
-        "desc":    "Ray Trace mode: accumulation, convergence, BSDF paths, ACES tonemap, PNG exports",
-        # ti.init(arch=ti.cpu, offline_cache=False) forces a full cold JIT
-        # compile of the SceneRenderer kernel surface on every run — measured
-        # ~1000-1050s standalone (#45), well past the old 600s budget even
-        # though every assertion passes.
-        "timeout": 3600,  # 1740s uncapped under load once the exit-139 crash was fixed and it ran to the end (Sep 2026)
-    },
-    {
-        "name":    "render_modes_integration",
-        "tags":    ["slow"],
-        "file":    "test_render_modes_integration.py",
-        "desc":    "Mode switching, standard/RT comparison renders, all-themes check, PNG exports",
-        "timeout": 1200,  # measured 657-749s on unmodified main under load (Sep 2026)
-    },
-    # ── Renderer/ sub-suite (post-refactor, comprehensive coverage) ──────────
-    {
-        "name":    "renderer_regression",
-        "tags":    ["slow"],
-        "file":    "Renderer/test_regression_fixes.py",
-        "desc":    "Regression checks for 5 bugs fixed: startup blocking, RT banding, glass, floor, defaults",
-        "timeout": 600,
-    },
-    {
-        "name":    "renderer_rt_convergence",
-        "tags":    ["slow"],
-        "file":    "Renderer/test_rt_convergence.py",
-        "desc":    "RT convergence: spatial uniformity, glass transmit, floor, ACES clamp, PNGs",
-        # See raytrace_mode above (#45) — same ti.init(arch=ti.cpu,
-        # offline_cache=False) cold-JIT cost.
-        "timeout": 3600,  # 1685s uncapped under load once it ran to the end (Sep 2026)
-    },
-    {
-        "name":    "renderer_mode_switching",
-        "tags":    ["slow"],
-        "file":    "Renderer/test_mode_switching.py",
-        "desc":    "Mode state machine: set_render_mode, _rt_compiled flag, theme coverage, labels",
-        # See raytrace_mode above (#45) — same ti.init(arch=ti.cpu,
-        # offline_cache=False) cold-JIT cost.
-        "timeout": 1800,
-    },
-    {
-        "name":    "sphere_tracer_lod",
-        "tags":    ["slow"],
-        "file":    "test_sphere_tracer_lod.py",
-        "desc":    "LOD/radial-artifact diagnostic: depth variance, radial uniformity, near/far camera, step exhaustion, benchmark regression, close-camera ring-artifact regression (Section H)",
-        # Fourth suite with the same ti.init(arch=ti.cpu, offline_cache=False)
-        # cold-JIT cost #45 raised the other three for; it was missed in that
-        # pass. Measured ~50 min standalone — it builds a fresh Scene per
-        # diagnostic section, so it pays the cold compile repeatedly rather
-        # than once, which is why it needs a larger budget than the other
-        # three. Reported TIMEOUT at 600s while every assertion in it was
-        # actually running to completion.
-        "timeout": 3600,
     },
     {
         "name":    "scene_undo",
@@ -520,12 +429,6 @@ SUITES: list[dict] = [
         "timeout": 30,
     },
     {
-        "name":    "rt_quality",
-        "file":    "test_rt_quality.py",
-        "desc":    "Phase 15 RT quality: temporal EMA denoiser fields/kernel/wiring, _lambert_pdf, _ggx_pdf, _mis_power_weight MIS groundwork",
-        "timeout": 30,
-    },
-    {
         "name":    "nee_mis",
         "file":    "test_nee_mis.py",
         "desc":    "Phase 16 NEE/MIS: nee_enabled gate, _ggx_pdf/_lambert_pdf/_mis_power_weight wired into RT direct-lighting, zero overhead when disabled",
@@ -604,21 +507,6 @@ SUITES: list[dict] = [
         "file":    "test_issue65_phase_c_cell_lists.py",
         "desc":    "Issue #65 Phase C: per-cell candidate lists never overestimate ground-truth SDF, disabled for fluid/empty scenes",
         "timeout": 60,
-    },
-    {
-        "name":    "issue67_relaxed_tracing",
-        "tags":    ["gpu"],
-        "file":    "test_issue67_relaxed_tracing.py",
-        "desc":    "Issue #67 regression: auto-relaxed sphere tracing depth agreement vs. unrelaxed baseline (pytest-parametrized, no __main__)",
-        "timeout": 180,  # ~15s on Metal; ~30s on hosted CI\'s CPU fallback
-        "runner":  "pytest",
-    },
-    {
-        "name":    "issue77_overlay_compile",
-        "tags":    ["gpu"],
-        "file":    "test_issue77_overlay_compile.py",
-        "desc":    "Issue #77 regression: quality-0 (\"Direct\") kernel cold-compile cost after collapsing 4x inline scene_sdf_with_id_bvh to one call site",
-        "timeout": 90,
     },
     {
         "name":    "material_editor",
@@ -786,12 +674,6 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
-        "name":    "issue143_direct_sdf_cache",
-        "file":    "test_issue143_direct_sdf_cache.py",
-        "desc":    "Issue #143: Direct with the SDF grid matches the analytic image; a grid edit after the first frame shows; offset(+2) draws the grown rounded box",
-        "timeout": 600,
-    },
-    {
         "name":    "issue135_overhang_colour_bar",
         "file":    "test_issue135_overhang_colour_bar.py",
         "desc":    "Issue #135: Build tab overhang colour bar sampled from the overlay's own colour function (overlay pixels match the ramp), threshold mark moves with the angle, no copied colours",
@@ -800,15 +682,8 @@ SUITES: list[dict] = [
     {
         "name":    "issue130_plate_overhang",
         "file":    "test_issue130_plate_overhang.py",
-        "desc":    "Issue #130: faces resting on the build plate aren't overhangs (overlay and PrintabilityAnalyser); raised parts still flagged; drop_to_bed for orientation search",
+        "desc":    "Issue #130: faces resting on the build plate aren't overhangs (PrintabilityAnalyser; the overlay is wgsl_printability R1); raised parts still flagged; drop_to_bed for orientation search",
         "timeout": 300,
-    },
-    {
-        "name":    "issue127_132_march_overshoot",
-        "tags":    ["slow"],
-        "file":    "test_issue127_132_march_overshoot.py",
-        "desc":    "Issues #127/#132: Direct and RT marchers recover when a step lands inside a surface (secant refine) and take grazing hits within half a pixel; roughened sphere vs a fine reference march, exact SDFs vs analytic intersections",
-        "timeout": 900,
     },
     {
         "name":    "polyhedron_revolution",

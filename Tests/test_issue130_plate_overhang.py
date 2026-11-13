@@ -14,8 +14,9 @@ reported no overhang.
    ceiling); raised by less than a layer it still rests on the plate;
    drop_to_bed (optimize_orientation's rule) treats the raised box as
    dropped onto the bed, its bottom face no longer counted
-3  The overlay (real headless render, seen from below): the bottom of a
-   box on the plate isn't painted as an overhang; raised, it is
+3  (the overlay seen from below, on the WGSL renderer, is ``wgsl_printability``
+   R1: the bottom of a box on the plate isn't painted as an overhang; raised,
+   it is)
 
 Run:
     python Tests/run_tests.py issue130_plate_overhang
@@ -112,39 +113,9 @@ def test_analyser():
     _place(-50.0)
 
 
-def _overlay_red_pixels(bottom_y):
-    """Render the box from below with the overlay at full opacity, and count
-    its pixels painted the overhang colour (yellow → red: r ≥ 0.95, b ≈ 0.1)."""
-    _place(bottom_y)
-    r = _SCENE
-    cam_pos = ti.Vector([0.0, bottom_y - 40.0, 70.0])
-    cam_target = ti.Vector([0.0, bottom_y, 0.0])
-    r.show_overhang = True
-    r.render_raster(cam_pos, cam_target, 1)
-    bv = r.build_volume
-    r.apply_overhang_overlay(cam_pos, cam_target, bv.build_direction, float(bv.self_supporting_angle),
-                             1.0, 1, float(bv.plate_height()), r._plate_tolerance())
-    px = r.pixels_accum.to_numpy()
-    hit = r.vis_id.to_numpy() == 0
-    red = hit & (px[..., 0] >= 0.94) & (px[..., 2] <= 0.11)
-    return int(hit.sum()), int(red.sum())
-
-
-def test_overlay():
-    print("\n3  Overlay, seen from below")
-    hit, red = _overlay_red_pixels(-50.0)
-    _assert(hit > 200, "the box is in view", f"{hit} pixels")
-    _assert(red == 0, "on the plate, its bottom isn't painted as an overhang", f"{red} of {hit} pixels")
-    hit, red = _overlay_red_pixels(-40.0)
-    _assert(red > 0.2 * hit, "raised 10 off it, the bottom is", f"{red} of {hit} pixels")
-    _SCENE.show_overhang = False
-    _place(-50.0)
-
-
 def main() -> int:
     test_plate_height()
     test_analyser()
-    test_overlay()
     print(f"\n{'All passed' if _failures == 0 else f'{_failures} failed'}")
     return 1 if _failures else 0
 

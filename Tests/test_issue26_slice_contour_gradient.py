@@ -167,36 +167,37 @@ def test_render_overlays_contains_gradient_renormalization():
             "ring-thresholded dist is derived from the renormalized true_dist")
 
 
-# ── End-to-end smoke test: the new kernel code actually compiles and runs ──
+# ── End-to-end smoke test: the slice SDF overlay draws on the WGSL renderer ──
 
 def test_slice_sdf_overlay_renders_without_error():
-    """Exercise render_overlays' gradient-renormalization branch through the
-    real RT kernel (render_raytrace_sample) end-to-end, since the numpy
-    replica above can't catch a Taichi-level compile error in the added
-    finite-difference/renormalization code."""
+    """The Show SDF overlay through ``render_image`` (WGSL): finite, in [0, 1], and it
+    changes the picture. The overlay's contour maths is checked against NumPy in
+    ``test_wgsl_editor`` E3."""
     print("\n[test_slice_sdf_overlay_renders_without_error]")
     import numpy as np
+    try:
+        from fluidform.ir import wgsl_run
+        if not wgsl_run.available():
+            raise ImportError
+    except Exception:
+        print("  [SKIP] wgpu unavailable")
+        return
     box = Box(bounds=[8, 8, 8], center=[0, 0, 0])
     r = Scene(name="test_issue26_smoke", res=(48, 48), objects=[box], headless=True)
     r.slices[0].data = [0.0, 1.0, 0.0, 0.0]  # horizontal plane through y=0
     r.slices[0].state = 3    # Cut
+    r.slices[0].visuals = 0
+    cam = ((0.0, 8.0, -25.0), (0.0, 0.0, 0.0))
+    plain = r.render_image(samples=4, seed=0, backend="wgsl", camera=cam)
     r.slices[0].visuals = 2  # Show SDF
-
-    r._rt_clear()
-    r._rt_frame_count = 0
-    r.sync_uniforms()
-    cp = ti.Vector([0.0, 0.0, -25.0])
-    ct = ti.Vector([0.0, 0.0, 0.0])
-    for _ in range(3):
-        r.render_raytrace_sample(cp, ct, r._rt_frame_count, 1, r.rt_max_bounces)
-        r._rt_frame_count += 1
-    r._rt_tonemap()
-    px = r.pixels_accum.to_numpy()
+    px = r.render_image(samples=4, seed=0, backend="wgsl", camera=cam)
 
     _assert(np.all(np.isfinite(px)), "slice SDF overlay produces only finite pixel values")
     _assert(bool(px.min() >= 0.0 and px.max() <= 1.0),
-            "slice SDF overlay pixels stay in [0, 1] after tonemap",
+            "slice SDF overlay pixels stay in [0, 1]",
             f"min={px.min()}, max={px.max()}")
+    changed = float((np.abs(px - plain).max(axis=2) > 0.02).mean())
+    _assert(changed > 0.02, "Show SDF changes the picture", f"{100 * changed:.1f}% of pixels")
 
 
 def main() -> int:
