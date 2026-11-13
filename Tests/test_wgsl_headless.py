@@ -5,15 +5,14 @@ Headless scenes on the WGSL renderer: ``Scene(headless=True)`` renders through a
 ``Viewer`` on a ``viewer.HeadlessWindow`` (no OS window), made on the first
 ``render()``, ``precompile()`` or pick.
 
-  H1  the backend: "wgsl" by default, ``FLUIDFORM_BACKEND=taichi`` and
-      ``backend="taichi"`` keep Taichi; nothing touches the GPU until the first render
-  H2  ``render()`` accumulates: ``frame_image`` converges on ``render_image``; no Taichi
-      render kernel runs
+  H1  the backend: "wgsl" always; ``backend="taichi"`` raises, ``FLUIDFORM_BACKEND=taichi``
+      is ignored with a warning; nothing touches the GPU until the first render
+  H2  ``render()`` accumulates: ``frame_image`` converges on ``render_image``;
   H3  a script's edits land on the next frame: an object moved, a material recoloured;
       setting ``res`` resizes the render
   H4  picking, ``show()`` (nothing to present) and ``start()`` (no loop) on a headless scene
-  H5  a scene the WGSL renderer can't render (an unbounded direct_sdf part) falls back to
-      Taichi; ``backend="wgsl"`` raises instead
+  H5  a scene the WGSL renderer can't render (an unbounded direct_sdf part) is built (it can
+      be exported) and raises, naming the part, on its first render
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_headless.py
@@ -84,23 +83,24 @@ def test_backend():
     old = os.environ.get("FLUIDFORM_BACKEND")
     try:
         os.environ["FLUIDFORM_BACKEND"] = "taichi"
-        check("FLUIDFORM_BACKEND=taichi keeps Taichi", _scene().backend == "taichi")
+        check("FLUIDFORM_BACKEND=taichi is ignored: still wgsl", _scene().backend == "wgsl")
     finally:
         os.environ.pop("FLUIDFORM_BACKEND", None)
         if old is not None:
             os.environ["FLUIDFORM_BACKEND"] = old
-    sc = _scene(backend="taichi")
+    try:
+        _scene(backend="taichi")
+        check("backend='taichi' raises", False)
+    except ValueError as e:
+        check("backend='taichi' raises", "removed" in str(e), str(e))
+    sc = _scene(backend="wgsl")
     sc.render()
-    check("backend='taichi' renders on Taichi", sc._viewer is None and sc.frame_image().shape == (RES[1], RES[0], 3))
+    check("backend='wgsl' renders on WGSL", sc._viewer is not None and sc.frame_image().shape == (RES[1], RES[0], 3))
 
 
 def test_accumulate():
     print("H2 render() accumulates")
     sc = _scene()
-    calls = []
-    for k in ("render_visibility", "render_raytrace_sample", "render_raster", "render_raytrace_motion"):
-        orig = getattr(sc, k)
-        setattr(sc, k, lambda *a, _k=k, _o=orig, **kw: (calls.append(_k), _o(*a, **kw))[1])
     sc.precompile()
     check("precompile makes the viewer", sc._viewer is not None and sc._viewer.session is not None)
     first = None
@@ -116,7 +116,6 @@ def test_accumulate():
           f"first {err0:.4f}, after 40 {err:.4f}, {sc._rt_frame_count} spp")
     check("the sphere is drawn, top row first", img[RES[1] // 2, RES[0] // 2, 0] > img[2, 2, 0] - 0.5
           and np.abs(img[RES[1] // 2, RES[0] // 2] - img[2, 2]).max() > 0.1)
-    check("no Taichi render kernel ran", not calls, f"{calls}")
 
 
 def test_edits():
@@ -165,17 +164,19 @@ def test_window_calls():
 
 
 def test_fallback():
-    print("H5 the fallback")
+    print("H5 a scene it can't render")
     sc = _scene([Blob()])
-    check("wgsl until the first render", sc.backend == "wgsl")
-    sc.render()
-    check("an unbounded direct_sdf part renders on Taichi", sc.backend == "taichi" and sc._viewer is None)
-    sc = _scene([Blob()], backend="wgsl")
+    check("built, wgsl until the first render", sc.backend == "wgsl")
     try:
         sc.render()
-        check("backend='wgsl' raises instead", False)
+        check("the first render raises, naming the part", False)
     except RuntimeError as e:
-        check("backend='wgsl' raises instead", "Blob" in str(e), str(e))
+        check("the first render raises, naming the part", "Blob" in str(e), str(e))
+    try:
+        _scene([Blob()]).render_image(samples=1)
+        check("render_image raises too", False)
+    except RuntimeError as e:
+        check("render_image raises too", "Blob" in str(e), str(e))
 
 
 if __name__ == "__main__":

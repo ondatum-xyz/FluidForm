@@ -5,12 +5,9 @@ from .widgets import section, hint, readout, cycle_button, button_row, slider_in
 
 def draw(gui, renderer, state):
     r = renderer
-    tier_names = ["Direct", "Ray Traced"]
-    wgsl = getattr(r, "_viewer", None) is not None
-    current_tier = 1 if wgsl else int(r.render_mode[None])
 
-    if wgsl and section(gui, state, "render_quality", "Render Quality", summary="Path traced"):
-        # The WGSL window always path traces progressively (a cheap preview while the
+    if section(gui, state, "render_quality", "Render Quality", summary="Path traced"):
+        # The window always path traces progressively (a cheap preview while the
         # camera moves), so there is no tier to pick; the bounces still apply.
         readout(gui, f"Samples: {r._rt_frame_count}")
         bounces = int(r.rt_max_bounces)
@@ -18,26 +15,6 @@ def draw(gui, renderer, state):
         if new_bounces != bounces:
             r.rt_max_bounces = int(new_bounces)
         hint(gui, "More bounces show more through glass and reflections, but each sample is slower")
-    elif not wgsl and section(gui, state, "render_quality", "Render Quality", summary=tier_names[current_tier]):
-        # Render Quality — from the instant raster preview up to the full
-        # progressive multi-bounce path tracer.
-        new_tier = cycle_button(gui, current_tier, tier_names, prefix="Quality: ")
-        if new_tier != current_tier:
-            r.set_render_tier(new_tier)
-        if current_tier == 1:
-            if not r._rt_compiled:
-                readout(gui, "RT: compiling on first use...")
-            else:
-                readout(gui, f"Samples: {r._rt_frame_count}")
-            # Path depth of the still-frame pass (bounce 0 is the primary
-            # hit). A runtime kernel argument, so no recompile; the motion
-            # preview keeps its own rt_motion_max_bounces.
-            bounces = int(r.rt_max_bounces)
-            new_bounces = slider_int(gui, "Bounces", bounces, 1, 8)
-            if new_bounces != bounces:
-                r.rt_max_bounces = int(new_bounces)
-                r._scene_dirty = True  # restart accumulation at the new depth
-            hint(gui, "More bounces show more through glass and reflections, but each sample is slower")
 
     modes = ["Clip", "Red", "On"]
     if section(gui, state, "oob_visibility", "OOB & Visibility", summary=f"OOB {modes[r.oob_mode]}"):

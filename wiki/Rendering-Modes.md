@@ -1,40 +1,43 @@
-# Rendering Modes
+# Rendering
 
-FluidForm has exactly two render tiers, selected by one dial (`Scene.set_render_tier(tier)`, `tier` 0 or 1 — internally `set_render_mode(mode)`). There is no separate "Cartoon" or cel-shading mode in the current renderer — earlier project documentation mentioned one, but the source (`fluidform/scene_renderer.py`) only implements the two below. If you find "Cartoon" referenced elsewhere in the repo's older docs, treat it as historical.
+FluidForm renders with one progressive path tracer, written in WGSL and run through wgpu (Metal, Vulkan or Direct3D 12). There is no mode to pick: the window and `Scene.render_image` use the same renderer. Earlier versions also had a Taichi raster tier ("Direct") and a separate Taichi path tracer, switched with `Scene.set_render_tier`; those were removed in 0.3.
 
-## Tier 0 — Reflections (default)
+## How a frame builds up
 
-Instant raster preview: a visibility pass (sphere-traced G-buffer) followed by single-bounce reflections + glass shading, lit from the HDRI only. Rays continue through glass for up to four surfaces, so what is behind a glass part shows through it. No JIT compile delay beyond what `precompile()` already warms — this is the mode a scene starts in unless you ask for the other one.
-
-```python
-scene = Scene(..., rt_enabled=False)   # default
-```
-
-## Tier 1 — Ray Traced
-
-A progressive, unidirectional path tracer: multiple light bounces per ray, cosine-weighted hemisphere sampling, ACES tonemapping. Each still frame accumulates one more sample; the image converges as you hold the camera still. The first time a scene switches into this mode it JIT-compiles the RT kernel (one-time cost, roughly 10–30 seconds depending on scene complexity and GPU); every switch after that is instant since the compiled kernel is cached.
+Each still frame adds one more sample per pixel, so the image converges while the camera is held still. While the camera moves, a cheap low-sample preview is shown, and accumulation restarts when it stops. The Render tab shows the sample count; changing **Bounces** (how many times a ray may bounce, 1 to 8) restarts the accumulation at the new depth. More bounces show more through glass and reflections, and each sample costs more.
 
 ```python
-scene = Scene(..., rt_enabled=True)   # start directly in Ray Traced mode
-# or, at runtime:
-scene.set_render_tier(1)
+scene = Scene(...)       # opens the window; show() and start() drive the frames
+scene.start()
 ```
 
-Glass, metal reflectivity, and refraction are all far more physically accurate here than in Reflections mode — this is the mode to use for a final beauty render, or whenever `Material.alpha < 1` needs to actually look like glass rather than a flat reflection approximation.
+`Scene(..., rt_enabled=...)` is still accepted and does nothing. `Scene.set_render_tier()` is a deprecated no-op that warns, and goes in 0.4.
 
-## Switching at runtime
+## Rendering to a file
 
-The **Render** tab in the controls panel exposes this as a single Quality control (0 → Reflections, 1 → Ray Traced) plus an FPS/sample-count readout — see [Controls Panel](Controls-Panel). Programmatically, call `scene.set_render_tier(0)` or `scene.set_render_tier(1)` (or the lower-level `scene.set_render_mode(mode)`) at any point after the scene exists.
+`Scene.render_image` path-traces without a window, so a headless scene works:
+
+```python
+scene = Scene(..., headless=True)
+image = scene.render_image(samples=128, seed=0)      # float32 (H, W, 3) in [0, 1], top row first
+scene.save_image("part.png", samples=128)
+```
+
+The same `seed` gives the same image. It needs wgpu with an adapter; building, exporting and voxelising a headless scene do not.
+
+## Requirements
+
+A window needs wgpu with a GPU adapter, `rendercanvas` and `glfw` (`pip install 'fluidform[wgpu]'`). If the window cannot open, or the scene has a part the renderer cannot draw (a `direct_sdf` part with no bounds to bake it over: give it `grid_min` / `grid_max` or call `set_sdf_bounds`), `Scene` raises with the reason. `Scene(backend="taichi")` raises, and `FLUIDFORM_BACKEND=taichi` is ignored with a warning.
 
 ## Performance
 
-| Mode | Typical behavior |
+| | Typical behavior |
 |---|---|
-| Reflections | Real-time at interactive frame rates even on complex lattice scenes; no compile wait |
-| Ray Traced | Starts near-black/noisy, progressively converges over seconds while the camera is still; drops back to a lower sample count the moment the camera moves again |
+| Moving the camera | A low-sample preview at interactive rates, even on complex lattice scenes |
+| Holding still | Starts noisy and converges over seconds |
 
-BVH spatial acceleration (`_build_bvh()`) and the SDF cache grid both apply to whichever mode is active — see [Performance](Performance) for the details that affect both tiers (BVH, SDF caching).
+The BVH and the optional SDF bake grid apply underneath; see [Performance](Performance).
 
-## Other render-quality controls
+## Other render controls
 
-Independent of the Reflections/Ray Traced dial, the **Render** and **Lighting** tabs expose out-of-bounds visualisation, the SDF cache toggle, theme, key light, ambient light, and (once an HDRI is loaded) HDRI exposure — all covered in [Controls Panel](Controls-Panel).
+The **Render** and **Lighting** tabs expose out-of-bounds visualisation, the SDF cache toggle, theme, key light, ambient light, and (once an HDRI is loaded) HDRI exposure; see [Controls Panel](Controls-Panel).
