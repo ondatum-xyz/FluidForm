@@ -335,7 +335,7 @@ def _schlick(c, f0):
 
 
 def _shade_np(p, rd, n, m, lights, env):
-    """`shade_surface` for one opaque hit, unshadowed, uncoated and untextured, in NumPy."""
+    """`shade_surface` for one opaque hit, unshadowed and untextured, in NumPy."""
     alb, v = np.asarray(m.color, np.float64), -rd
     ndv = max(float(n @ v), 1e-4)
     refl = 2.0 * ndv * n - v
@@ -359,7 +359,17 @@ def _shade_np(p, rd, n, m, lights, env):
             out += f * _ggx(n, h, max(m.roughness, 0.05)) * _smith(n, v, l, m.roughness) * nl * rad \
                 / (4.0 * ndv * max(nl, 0.001))
         else:
-            out += alb / 3.14159 * rad * nl
+            direct = alb / 3.14159 * rad * nl
+            coat = getattr(m, "coat", 0.0)
+            if coat > 0.0:               # a clearcoat over the diffuse base: F0 0.04, GGX
+                h = v + l
+                h /= np.linalg.norm(h)
+                cr = max(m.coat_roughness, 0.05)
+                f = 0.04 + 0.96 * max(1.0 - float(v @ h), 0.0) ** 5
+                spec = f * _ggx(n, h, cr) * _smith(n, v, l, cr) / (4.0 * ndv * max(nl, 0.001))
+                f_v = 0.04 + 0.96 * max(1.0 - ndv, 0.0) ** 5
+                direct = direct * (1.0 - coat * f_v) + coat * spec * rad * nl
+            out += direct
     if env.skylight_enabled:
         out += ibl_spec * _schlick(ndv, alb) * 0.15 if m.metallic > 0.5 \
             else ibl_diff * alb * (1 - _schlick(ndv, [0.04] * 3)) * 0.15
