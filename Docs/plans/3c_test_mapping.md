@@ -50,7 +50,7 @@ example in `Thread`'s docstring, therefore removes that whole slab and keeps onl
 not a tapped hole. `flange.intersection(tap)` gives the tapped hole, and `thread_internal` uses it.
 The docstring (and `wiki/Primitives.md`, which says `external=False` "cuts an internal pocket")
 describe the opposite. No example in the repo uses an internal thread. Library code is unchanged;
-decide whether to correct the docs (intersect) or change the field so that subtracting works.
+the docs are corrected (2026-11-13: the `Thread` docstring and `wiki/Primitives.md` now say to subtract an external thread, or intersect with the internal form); the field is unchanged.
 
 ## Per suite — retire with the kernels
 
