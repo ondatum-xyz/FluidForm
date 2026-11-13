@@ -218,6 +218,13 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "wgsl_headless",
+        "file":    "test_wgsl_headless.py",
+        "desc":    "Headless scenes on the WGSL renderer: the backend choice, render() accumulating to render_image with no Taichi render kernel, a script's edits and res on the next frame, picking/show/start, the Taichi fallback for an unbounded direct_sdf part (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_bake",
         "file":    "test_wgsl_bake.py",
         "desc":    "direct_sdf (Native) parts baked into grids for the WGSL renderer: the field to a cell inside the box and a lower bound outside, a loose box tightened, swapped leaves under IR operators and a reused bake, the backend check, a path trace vs the composed shape, a get_material override baked as a paint vs Taichi (needs wgpu)",

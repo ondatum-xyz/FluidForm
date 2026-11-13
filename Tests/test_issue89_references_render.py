@@ -162,9 +162,8 @@ def test_r4_ray_cast_hits_refline():
 def test_r5_headless_render_nonbackground():
     print("\n[R5] headless render produces non-background pixels")
     _scene.render()
-    pixels = _scene.pixels_accum.to_numpy()
-    bg = np.array(_scene.background_color if _scene.background_color is not None else [0.0, 0.0, 0.0])
-    diff = np.abs(pixels - bg.reshape(1, 1, 3))
+    pixels = _scene.frame_image()            # WGSL or Taichi, whichever renders headless here
+    diff = np.abs(pixels - pixels[0, 0])
     nonbg_count = int(np.sum(np.any(diff > 0.02, axis=-1)))
     _assert(nonbg_count > 0, "at least one non-background pixel after render()", f"nonbg_count={nonbg_count}")
 
