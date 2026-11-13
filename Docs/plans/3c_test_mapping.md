@@ -38,10 +38,19 @@ Decisions of 2026-11-13 are recorded in `after_0.2.0.md` step 3c.
 | 5 | Dense gyroid at a close camera | **Closed.** `wgsl_march` G3: Box ∩ Gyroid filling the frame, relaxed and not: 0 through or missed of 3992 hits, no rays out of steps, no radial band under 98% |
 | 6 | A WGSL compile-time guard | **Open.** Needs design: a first-frame budget on a cold pipeline cache, as a ratio to a reference pipeline |
 | 7 | Every theme renders | **Closed.** `wgsl_path` P8: Dark, Classic, Golden Hour through `render_image`, finite and in [0, 1], the sphere distinct from the background |
-| 8 | Certificates (`set_sdf_bounds`) | **Decided:** keep the API and make the WGSL bake read it. Not yet implemented |
-| 9 | Thread golden | **Open.** The plan's claim that goldens cover thread rendering is wrong; add `thread_external` and `thread_internal` |
+| 8 | Certificates (`set_sdf_bounds`) | **Closed.** The WGSL bake falls back to the declared world box when a class has no `grid_min`/`grid_max` (those win). `wgsl_bake` B9: unbounded without it, baked to the sphere's field within a cell with it, a lower bound outside, dropped when the object moves or its SDF is replaced. The Taichi-BVH half of `test_certified_bounds` still retires at step 4 |
+| 9 | Thread golden | **Closed.** `thread_external` (M8, 9 long) and `thread_internal` (a tapped boss cut away on the camera side). Only the two new PNGs were added; the 40 existing goldens are unchanged and all 42 pass |
 
 Features Taichi had that WGSL lacks (denoiser, NEE, MIS, wireframe, tier): decided, see the plan.
+
+**Found while making the thread goldens.** An internal `Thread` (`external=False`) has a field that is
+solid *outside* the bore: a nut of unbounded radius and finite axial length
+(`numpy_eval._thread`: `r_surf - r`, capped by `|h| - half_len`). `flange.subtraction(tap)`, the
+example in `Thread`'s docstring, therefore removes that whole slab and keeps only the threaded plug,
+not a tapped hole. `flange.intersection(tap)` gives the tapped hole, and `thread_internal` uses it.
+The docstring (and `wiki/Primitives.md`, which says `external=False` "cuts an internal pocket")
+describe the opposite. No example in the repo uses an internal thread. Library code is unchanged;
+decide whether to correct the docs (intersect) or change the field so that subtracting works.
 
 ## Per suite — retire with the kernels
 
