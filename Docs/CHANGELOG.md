@@ -6,6 +6,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`Thread` docs corrected for `external=False`.** The docstring and wiki said to subtract an internal thread to
+  tap a hole; its field is the nut form (solid outside the bore), so subtracting it keeps only the plug. They now say
+  to subtract an ordinary external `Thread` (as `example_threads.py` does) or intersect with the internal form.
+  No behaviour change.
 - **`set_sdf_bounds` is the WGSL bake's box.** A `direct_sdf` class with no `grid_min`/`grid_max` or
   `bounds_min`/`bounds_max` used to be refused by the WGSL window (and fall back to Taichi); if it has declared a
   world box with `set_sdf_bounds`, that box is baked over (the attribute boxes still win; the declaration is
