@@ -19,7 +19,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
   raises, `FLUIDFORM_BACKEND=taichi` is ignored with a warning, `Scene.render_image` needs wgpu, and a headless scene
   that can't render raises on its first render (building, exporting and voxelising it need no wgpu).
   `Scene.set_render_tier` is a deprecated no-op that warns (removed in 0.4). The Build tab no longer switches
-  tier. Tests: the suites that pinned the removed kernels retire (`ibl`, `ray_bvh`, `nee_mis`,
+  tier. The reference image (`import_reference_image`, the Reference tab) is blended in by the WGSL window's present
+  pass, under the panel, in the same box as before (`Scene.reference_box`); `render_image` does not draw it. Picking
+  on a scene with the SDF cache on works again: a hit on the baked grid is resolved to the object whose surface is
+  there (it found no object before). Tests: the suites that pinned the removed kernels retire (`ibl`, `ray_bvh`, `nee_mis`,
   `issue61_precompile_ir_dedup`, the shadow half of `shadow_grid_fallback`, the Taichi BVH half of
   `certified_bounds`, `issue89` R6) and `ray_cast` gets `Tests/test_ray_cast.py`.
 - **Tests: ten suites re-pointed to the WGSL renderer and the Taichi render suites retired (plan step 3c).**
