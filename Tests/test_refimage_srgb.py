@@ -9,7 +9,7 @@ saturated colours washed out (worst in Ray Trace mode).
 
   T1  stored texture RGB follows the sRGB curve (0, 0.5 and 1 checked)
   T2  alpha is stored unchanged
-  T3  rendered (Direct tier) dark-grey half of a grey/white image stays dark
+  T3  rendered (WGSL path tracer) dark-grey half of a grey/white image stays dark
 
 Usage:
     python Tests/test_refimage_srgb.py
@@ -79,18 +79,27 @@ def test_rendered_dark_grey_stays_dark():
                       headless=True, show_controls=False)
     finally:
         os.remove(path)
-    cam_pos = ti.Vector([0.0, 0.0, 30.0])
-    cam_target = ti.Vector([0.0, 0.0, 0.0])
-    scene.sync_uniforms()
-    scene.render_raster(cam_pos, cam_target, 1)
-    px = scene.pixels_accum.to_numpy()          # (W, H, 3), display-encoded
-    dark = float(px[30:38, 28:36].mean())       # left of centre
-    white = float(px[58:66, 28:36].mean())      # right of centre
-    # Measured: dark/white = 0.163/0.842 with the decode, 0.496/0.842
-    # without it (the grey was encoded twice and came out mid-grey).
+    if not _wgpu():
+        print("  [SKIP] wgpu unavailable")
+        return
+    px = scene.render_image(samples=16, seed=0, backend="wgsl",
+                            camera=((0.0, 0.0, 30.0), (0.0, 0.0, 0.0)))   # (H, W, 3), display-encoded
+    dark = float(px[28:36, 30:38].mean())       # left of centre
+    white = float(px[28:36, 58:66].mean())      # right of centre
+    # Measured: dark/white = 0.346/0.955 with the decode. Without it sRGB 60
+    # would be used as a linear albedo of 0.235, which is what an image of
+    # sRGB 134 decodes to: that renders 0.776, so the bound below separates them.
     _assert(white > 0.6, "white half renders bright", f"white={white:.3f}")
-    _assert(dark < 0.3 * white, "dark-grey half stays dark",
+    _assert(dark < 0.55 * white, "dark-grey half stays dark",
             f"dark={dark:.3f}, white={white:.3f}")
+
+
+def _wgpu():
+    try:
+        from fluidform.ir import wgsl_run
+        return wgsl_run.available()
+    except Exception:
+        return False
 
 
 if __name__ == "__main__":

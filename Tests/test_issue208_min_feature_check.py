@@ -15,9 +15,9 @@ Checks
 6  Real scene through SceneVoxelizer: a 0.4-thick plate beside a 3-thick
    block and a sphere, plus a 0.3 slot, found where planted and nowhere else
 7  A scene of only thick features is ok
-8  Viewport overlay: Scene.check_min_feature tints the thin wall magenta and
-   the slot cyan on a fake G-buffer, leaves thick faces and unprinted
-   objects alone, and clearing the report turns it off
+8  Viewport overlay state: Scene.check_min_feature turns the overlay on with
+   a mask of thin walls and gaps, and clearing the report turns it off (the
+   tints themselves, on the WGSL renderer, are ``wgsl_printability`` R3)
 9  Build tab: Minimum Feature section with Min Size, Check (runs the check,
    shows the readouts), Show Flagged Features, a stale note after the size
    changes, a failure shown rather than raised
@@ -235,19 +235,8 @@ VIEW = Scene(headless=True, res=(32, 32), objects=[_PLATE, _BLOCK, _SLOT_A, _SLO
 VIEW.sync_objects_to_gpu()
 
 
-def _overlay(scene, pos, target=(0.0, 0.0, 0.0), alpha=1.0):
-    """Tint a fake frame (every pixel hits object `0`, 4 units from the camera)."""
-    scene.vis_id.fill(0)
-    scene.vis_depth.fill(4.0)
-    scene.pixels_accum.fill(0.0)
-    scene.apply_feature_overlay(ti.Vector(pos), ti.Vector(target),
-                                ti.Vector(scene.feature_report.gmin), ti.Vector(scene.feature_report.cell),
-                                scene._feature_mask, alpha, 1)
-    return scene.pixels_accum.to_numpy()
-
-
 def test_overlay():
-    print("\n[8 viewport overlay]")
+    print("\n[8 viewport overlay state]")
     s = VIEW
     _assert(not s._feature_overlay_ready() and not s._needs_visibility(),
             "off by default; the G-buffer pass isn't asked for")
@@ -257,31 +246,6 @@ def test_overlay():
             "check_min_feature turns the overlay on and asks for the G-buffer")
     mask = s._feature_mask.to_numpy()
     _assert(set(np.unique(mask)) == {0, 1, 2}, "mask holds thin walls (1) and gaps (2)", f"{np.unique(mask)}")
-    gmin, cell = np.array(report.gmin), np.array(report.cell)
-
-    def look_at(point):
-        """Camera 4 in front of `point` along z, looking at it: the centre pixel hits it."""
-        return (point[0], point[1], point[2] + 4.0), tuple(point)
-
-    def centre(img):
-        return img[img.shape[0] // 2, img.shape[1] // 2]
-
-    wall = look_at((0.0, 0.0, 0.0))
-    img = _overlay(s, *wall)
-    c = centre(img)
-    _assert(c[0] > 0.8 and c[1] < 0.3 and c[2] > 0.6, "thin wall is magenta", f"{c}")
-    img = _overlay(s, *look_at((6.5, 0.0, 0.0)))
-    c = centre(img)
-    _assert(c[2] > 0.8 and c[0] < 0.3 and c[1] > 0.6, "narrow gap is cyan", f"{c}")
-    img = _overlay(s, *look_at((-6.0, 0.0, 0.0)))
-    _assert(np.abs(centre(img)).max() == 0.0, "a thick block is left alone")
-    _assert(np.abs(_overlay(s, *wall, alpha=0.5)).max() < np.abs(img).max() + 0.6
-            and 0.3 < centre(_overlay(s, *wall, alpha=0.5))[0] < 0.6, "alpha blends")
-    _PLATE.printed = False
-    s.sync_overhang_mask()
-    _assert(np.abs(centre(_overlay(s, *wall))).max() == 0.0, "an unprinted object keeps its shaded colour")
-    _PLATE.printed = True
-    s.sync_overhang_mask()
     s.set_feature_report(None)
     _assert(not s.show_feature_overlay and not s._feature_overlay_ready(), "clearing the report turns it off")
 
