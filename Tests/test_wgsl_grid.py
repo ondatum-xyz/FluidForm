@@ -7,13 +7,12 @@ step 2): ``WgslScene(trees, grid=scene_grid(scene), grid_store=scene.grid_store)
   W1  layout: the grid is object len(trees); grid-only marches the grid alone,
       the analytic layer marches it with every object; the objects' own tree
       (the owner query) follows the marched one; no grid leaves it as before
-  W2  the field: the grid where Taichi samples it, the box distance plus a
-      voxel outside it; with the analytic layer the minimum with the objects
+  W2  the field: the grid as scene_sampling.grid_values samples it, the box distance
+      plus a voxel outside it; with the analytic layer the minimum with the objects
   W3  a grid hit takes the nearest object's material (two colours)
   W4  grid normals: a face lit head-on shades as the analytic face does
-  W5  a cached, unedited scene path-traces as the analytic scene does, and an
-      edited one as Taichi's grid render (whose grid shading is grainy, so
-      the tolerance is wider)
+  W5  a cached, unedited scene path-traces as the analytic scene does, and a
+      shelled one as the analytic shell (|d| - half of the union)
   W6  edits: new samples and a new box re-render without a recompile
   W7  the device grants the 10 storage buffers the path kernel binds
 
@@ -31,6 +30,7 @@ import taichi as ti
 
 ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
 
+from fluidform import ir
 from fluidform.grid_store import scene_grid
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
@@ -108,7 +108,7 @@ def test_field(wgsl_run):
     inside = (lo + rng.random((4000, 3)) * (hi - lo)).astype(np.float32)
     d, ids = ws.evaluate(inside)
     want = grid_values(sc.grid_store.array, lo, hi, inside)
-    check("inside the box: Taichi's grid sample", float(np.abs(d - want).max()) < 1e-5 and set(ids) == {2},
+    check("inside the box: the grid's NumPy sample (scene_sampling.grid_values)", float(np.abs(d - want).max()) < 1e-5 and set(ids) == {2},
           f"max {np.abs(d - want).max():.1e}")
     out = (lo - 1.0 + rng.random((2000, 3)) * (hi - lo + 2.0)).astype(np.float32)
     out = out[~np.all((out >= lo) & (out <= hi), axis=1)]
@@ -153,7 +153,7 @@ def test_owner_and_normals(wgsl_run):
 
 
 def test_path_trace(wgsl_run):
-    print("W5 path tracing against the analytic scene and Taichi")
+    print("W5 path tracing against the analytic scene")
     res, n = (128, 96), 64
     sc, objs = _scene(sdf_cache=True)
     mats, lights, env = _shading(sc, objs)
@@ -164,18 +164,17 @@ def test_path_trace(wgsl_run):
           and float(np.abs(d).mean()) < 5e-3, f"signed {d.mean():+.4f} MAE {np.abs(d).mean():.4f}")
     sc, objs = _scene(lambda s: s.shell(0.2), res=res)
     mats, lights, env = _shading(sc, objs)
-    u = sc.uniforms[None]
-    cv, ct = ti.Vector(list(CAM)), ti.Vector(list(TGT))
-    sc.render_visibility(cv, ct, 1, int(u.has_bv), u.bv_center, u.bv_bounds, 1, 1, 1)
-    sc._rt_clear()
-    for k in range(n):
-        sc.render_raytrace_sample(cv, ct, k, 1, 3)
-    sc._rt_tonemap()
-    taichi = sc.pixels_accum.to_numpy().astype(np.float32)
     img = _wgsl(wgsl_run, sc, objs).path_trace(CAM, TGT, mats, lights, env, res, samples=n)
-    d = img - taichi
-    check("a shelled scene path-traces as Taichi's grid render", abs(float(d.mean())) < 0.01
-          and float(np.abs(d).mean()) < 0.02, f"signed {d.mean():+.4f} MAE {np.abs(d).mean():.4f}")
+    # the same shell, analytic: |d| - 0.1 of the union (a wall of 0.2, centred on the surface)
+    shelled = ir.Shell(objs[0].to_ir().union(objs[1].to_ir()), 0.1)
+    ref = wgsl_run.WgslScene([shelled]).path_trace(CAM, TGT, mats[:1], lights, env, res, samples=n)
+    d = img - ref
+    check("a shelled scene path-traces as the analytic shell", abs(float(d.mean())) < 1e-3
+          and float(np.abs(d).mean()) < 1e-3, f"signed {d.mean():+.4f} MAE {np.abs(d).mean():.4f}")
+    plain = wgsl_run.WgslScene([o.to_ir() for o in objs]).path_trace(CAM, TGT, mats, lights, env, res, samples=n)
+    check("... which is not the unshelled scene (the check has teeth)",
+          float(np.abs(plain - ref).mean()) > 3 * float(np.abs(d).mean()),
+          f"shell vs solid MAE {np.abs(plain - ref).mean():.4f}")
 
 
 def test_edits(wgsl_run):

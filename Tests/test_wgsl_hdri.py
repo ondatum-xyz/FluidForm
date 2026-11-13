@@ -6,8 +6,8 @@ The HDRI environment in the WGSL renderer (``Environment.hdri``, from
 
   H1  the sky: an escaped camera ray shows the HDRI as Scene.sample_hdri
       looks it up (equirectangular, bilinear), times the exposure
-  H2  path tracing with an HDRI matches Taichi's RT render: the sky, a
-      metal sphere reflecting it, a diffuse box lit by its ambient term
+  H2  path tracing with an HDRI matches the formulas in NumPy: an isolated metal sphere
+      reflecting the sky, and a diffuse one lit by it (one bounce, every ray escapes)
   H3  the interactive session takes an HDRI through update(), and drops it
       again (a separate kernel each way)
 
@@ -25,8 +25,8 @@ import taichi as ti
 
 ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR, random_seed=0)
 
-from fluidform.primitives import Box, Sphere
-from fluidform.scene_renderer import Scene
+from fluidform import ir
+from fluidform.primitives import Sphere
 
 _results = []
 
@@ -98,37 +98,79 @@ def test_sky(wgsl_run, W):
     check("without it, the flat colour", np.abs(flat - _aces_gamma(np.array([0.2, 0.3, 0.4]))).max() < 2e-3)
 
 
-def test_vs_taichi(wgsl_run, W):
-    print("H2 path tracing vs Taichi")
-    from fluidform.ir.from_scene import wgsl_inputs
-    objs = [Sphere(center=V(-1.6, 1.0, 0), radius=1.2), Box(center=V(1.8, 0.8, 0.5), bounds=V(1.0, 0.8, 1.0)),
-            Box(center=V(0, -0.6, 0), bounds=V(6.0, 0.4, 4.0))]
-    objs[0].material.metallic, objs[0].material.roughness, objs[0].material.color = 1.0, 0.05, V(0.95, 0.95, 0.95)
-    objs[1].material.color = V(0.8, 0.5, 0.3)
-    sc = Scene(name="h", res=RES, objects=objs, headless=True, background_color=[0.1, 0.1, 0.1])
+def _fib_cosine(k):
+    """k cosine-weighted directions about +z (Fibonacci-stratified: a fixed, low-variance quadrature)."""
+    u1 = (np.arange(k) + 0.5) / k
+    th = 2 * np.pi * ((np.arange(k) * 0.6180339887498949) % 1.0)
+    r = np.sqrt(u1)
+    return np.stack([r * np.cos(th), r * np.sin(th), np.sqrt(1.0 - u1)], -1)
+
+
+def _about(nrm, local):
+    """`local` (k, 3) directions, z along each normal in `nrm` (m, 3): (m, k, 3)."""
+    a = np.where(np.abs(nrm[:, :1]) < 0.9, [[1.0, 0.0, 0.0]], [[0.0, 1.0, 0.0]])
+    t = np.cross(nrm, a)
+    t /= np.linalg.norm(t, axis=1, keepdims=True)
+    bt = np.cross(nrm, t)
+    return local[None, :, 0:1] * t[:, None] + local[None, :, 1:2] * bt[:, None] + local[None, :, 2:3] * nrm[:, None]
+
+
+def test_path_lit(wgsl_run, W):
+    print("H2 path tracing under an HDRI, against the formulas in NumPy")
     img = _hdri()
-    sc.hdri_pixels.from_numpy(np.ascontiguousarray(img.transpose(1, 0, 2)))
-    sc.hdri_enabled[None] = 1
-    sc._hdri_loaded = True
-    sc.hdri_exposure[None] = 0.8
-    sc.sync_objects_to_gpu()
-    sc.sync_uniforms()
-    sc._rt_clear()
-    for k in range(96):
-        sc.render_raytrace_sample(V(*CAM), V(*TGT), k, 1, 3)
-    sc._rt_tonemap()
-    a = sc.pixels_accum.to_numpy().astype(np.float32)
-    ws, mats, lights, env = wgsl_inputs(sc)
-    check("from_scene reads the HDRI", env.hdri is not None and np.array_equal(env.hdri, img)
-          and abs(env.hdri_exposure - 0.8) < 1e-6)
-    b = ws.path_trace(CAM, TGT, mats, lights, env, RES, samples=256, max_bounces=3, seed=0)
-    d = np.abs(a - b)
-    check("matches Taichi's render", d.mean() < 0.012 and abs((b - a).mean()) < 0.004,
-          f"MAE {d.mean():.4f}, signed {(b - a).mean():+.4f}")
-    env0 = W.Environment(*[getattr(env, f) for f in ("bg_color", "sky_zenith_color", "use_gradient",
-                                                     "skylight_enabled", "skylight_color", "skylight_intensity")])
-    c = ws.path_trace(CAM, TGT, mats, lights, env0, RES, samples=32, max_bounces=3, seed=0)
-    check("and differs from the render without it", np.abs(c - b).mean() > 0.05, f"{np.abs(c - b).mean():.3f}")
+    exposure, sky = 0.8, np.array([0.55, 0.62, 0.72]) * 0.4
+    env = W.Environment((0.1, 0.1, 0.1), (0, 0, 0), False, True, (0.55, 0.62, 0.72), 0.4, hdri=img,
+                        hdri_exposure=exposure)
+    bg = lambda d: _sample_np(img, d.reshape(-1, 3)).reshape(d.shape) * exposure + sky
+    rd = _rays(CAM, TGT, RES)
+    ro = np.asarray(CAM, np.float64)
+    c, r = np.zeros(3), 2.5                       # an isolated sphere: every bounce escapes to the sky
+    b = np.einsum("ij,j->i", rd, ro - c)
+    disc = b * b - ((ro - c) @ (ro - c) - r * r)
+    hit = disc > 0
+    t = -b - np.sqrt(np.maximum(disc, 0.0))
+    p = ro + t[:, None] * rd
+    n = (p - c) / r
+    # interior pixels only: the path tracer jitters each sample inside the pixel
+    inner = hit & (disc > 0.05 * np.max(disc))
+    idx = np.nonzero(inner)[0]
+    nn, dd, pp = n[idx], rd[idx], p[idx]
+    ndv = np.maximum(np.einsum("ij,ij->i", nn, -dd), 1e-4)
+    schlick = lambda f0: f0 + (1.0 - f0) * np.maximum(1.0 - ndv, 0.0)[:, None] ** 5
+    k = 1536
+    cos = _fib_cosine(k)
+    # diffuse: the direct ambient term of shade_surface, then one bounce to the sky
+    alb = np.array([0.8, 0.5, 0.3])
+    ibl = bg(nn)
+    f_d = schlick(np.full(3, 0.04))
+    diffuse = ibl * alb * (1.0 - f_d) * 0.15 + alb * bg(_about(nn, cos)).mean(axis=1)
+    # metal (roughness 0.05): the mirror direction blended 5% towards a cosine-weighted one
+    mcol, rough = np.array([0.95, 0.95, 0.95]), 0.05
+    refl = dd - 2.0 * np.einsum("ij,ij->i", nn, dd)[:, None] * nn
+    mix = refl[:, None] * (1 - rough) + rough * _about(nn, cos)
+    mix /= np.linalg.norm(mix, axis=-1, keepdims=True)
+    f_m = schlick(mcol)
+    spec_dir = 2.0 * ndv[:, None] * nn - (-dd)
+    spec_dir /= np.linalg.norm(spec_dir, axis=1, keepdims=True)
+    metal = (_sample_np(img, spec_dir) * exposure + 0.5 * sky) * f_m * 0.15 + f_m * bg(mix).mean(axis=1)
+    got = {}
+    for name, mat, want in (("diffuse", W.Material(tuple(alb)), diffuse),
+                            ("metal", W.Material(tuple(mcol), metallic=1.0, roughness=rough), metal)):
+        ws = wgsl_run.WgslScene([ir.Sphere(r).at(tuple(c))])
+        out = ws.path_trace(CAM, TGT, [mat], [], env, RES, samples=512, max_bounces=3, seed=0)
+        got[name] = out.reshape(-1, 3)[idx]
+        ref = _aces_gamma(want)
+        e = np.abs(got[name] - ref)
+        check(f"a {name} sphere under the HDRI: NumPy formulas (mean error < 0.006, signed < 0.003)",
+              float(e.mean()) < 0.006 and abs(float((got[name] - ref).mean())) < 0.003 and len(idx) > 400,
+              f"MAE {e.mean():.4f}, signed {(got[name] - ref).mean():+.4f} over {len(idx)} pixels")
+    # the sky is in the picture: without the HDRI the same spheres differ
+    env0 = W.Environment((0.1, 0.1, 0.1), (0, 0, 0), False, True, (0.55, 0.62, 0.72), 0.4)
+    ws = wgsl_run.WgslScene([ir.Sphere(r).at(tuple(c))])
+    m = W.Material(tuple(mcol), metallic=1.0, roughness=rough)
+    plain = ws.path_trace(CAM, TGT, [m], [], env0, RES, samples=64, max_bounces=3, seed=0).reshape(-1, 3)[idx]
+    check("and differs from the render without it", np.abs(plain - got["metal"]).mean() > 0.05,
+          f"{np.abs(plain - got['metal']).mean():.3f}")
 
 
 def test_session(wgsl_run, W):
@@ -163,7 +205,7 @@ if __name__ == "__main__":
         sys.exit(0)
     from fluidform.ir import wgsl_scene as W
     test_sky(wgsl_run, W)
-    test_vs_taichi(wgsl_run, W)
+    test_path_lit(wgsl_run, W)
     test_session(wgsl_run, W)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
