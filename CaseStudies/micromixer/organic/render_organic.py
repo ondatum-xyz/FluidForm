@@ -21,13 +21,7 @@ def render_view(objs, eye, target, res, spp, bounces=6, bg=(0.0, 0.0, 0.0), zeni
     scene.active_theme_bg = ti.Vector(list(bg)); scene.active_theme_sky = ti.Vector(list(zenith or bg))
     scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=sky)
     scene.set_sun_lighting(direction=(-0.6, 0.8, 0.5), color=(1.0, 0.97, 0.92), intensity=5.0)
-    scene.set_render_tier(1); scene.sync_uniforms(); scene._build_bvh(); scene._rt_clear_full(); scene._rt_tonemap()
-    for i in range(spp):
-        scene.render_raytrace_sample(cam.pos, cam.target, i, 1, bounces)
-        if (i + 1) % 16 == 0: print(f"  {i+1}/{spp}", flush=True)
-    scene._rt_tonemap()
-    px = scene.pixels_accum.to_numpy()                    # (W, H, 3) [x, y], y up
-    return np.transpose(px, (1, 0, 2))[::-1]
+    return scene.render_image(samples=spp, bounces=bounces)    # (H, W, 3), top row first
 
 
 # mixture-fraction colours: B blue -> violet (fully mixed, the channel's own colour) -> A orange, as in organic_cfd.png

@@ -2,11 +2,11 @@
 """Generate the FluidForm gyroid heat exchanger showcase renders headlessly.
 
 Renders main.py's gyroid (TPMS) heat exchanger (two interlocked gyroid
-fluid labyrinths inside a cut-away housing) once per theme, in
-Ray Traced mode for full glass refraction and reflections, and writes a PNG
+fluid labyrinths inside a cut-away housing) once per theme, with the WGSL
+path tracer for full glass refraction and reflections, and writes a PNG
 per theme to this directory.
-No window is opened — `Scene(headless=True)` never creates a `ti.ui.Window`,
-so this runs on any machine with a GPU compute backend, display or not.
+No window is opened — a headless Scene renders through wgpu with no OS
+window, so this runs on any machine with a GPU, display or not.
 
 Both renders are opaque, showing their own theme's background — Light uses
 the Classic theme's light background, Dark uses the Dark theme's actual
@@ -143,10 +143,6 @@ def build_scene(theme: str, res: tuple[int, int], transparent: bool = False,
         show_controls=False,
         headless=True,
     )
-    # main.py builds its scene in the instant raster tier; the showcase
-    # renders use the path tracer (glass wall refraction, soft reflections),
-    # which render_high_quality() below accumulates to convergence.
-    scene.rt_enabled = True
     scene.show_bbox = False  # the wireframe build box only clutters a hero shot
     for i in range(3):
         scene.lights[i].intensity = scene.lights[i].intensity * light_scale
@@ -160,53 +156,46 @@ def build_scene(theme: str, res: tuple[int, int], transparent: bool = False,
 
 
 def render_high_quality(scene: Scene, min_samples: int, max_seconds: float) -> np.ndarray:
-    """Drive the Ray Traced accumulation loop to convergence, headlessly.
+    """Drive the progressive path tracer to convergence, headlessly.
 
-    render() with a static camera (Camera.is_moving defaults to False and is
-    never set otherwise here, since nothing calls camera.update()) ramps the
-    RT stride 4 -> 2 -> 1 and then keeps accumulating samples into
-    pixels_accum each call. We stop once full resolution has accumulated at
-    least `min_samples`, or after `max_seconds` as a safety cap.
+    Each render() with a static camera (nothing calls camera.update() here)
+    adds samples: 4x4, then 2x2, then full-resolution passes, each 8x8 tile
+    sampling until its variance settles. We stop once a full-resolution
+    pixel has `min_samples`, every tile has converged, or after
+    `max_seconds` as a safety cap. Returns (H, W, 3) in [0, 1], top row first.
     """
     scene.precompile()
     start = time.perf_counter()
     while True:
         scene.render()
-        if scene._rt_stride == 1 and scene._rt_frame_count >= min_samples:
+        if scene._rt_frame_count >= min_samples or scene._rt_idle():
             break
         if time.perf_counter() - start > max_seconds:
-            print(f"  [!] stopped at {max_seconds:.0f}s budget "
-                  f"(stride={scene._rt_stride}, samples={scene._rt_frame_count})")
+            print(f"  [!] stopped at {max_seconds:.0f}s budget (samples={scene._rt_frame_count})")
             break
-
-    display_buf = scene.pixels_accum if scene._accum_count > 1 else scene.pixels
-    return display_buf.to_numpy()
+    return scene.frame_image()
 
 
 def compute_alpha_mask(scene: Scene) -> np.ndarray:
     """Opaque wherever the primary camera ray hits real scene geometry.
 
-    A fresh render_visibility pass (already JIT-warmed by precompile()) gives
-    vis_id >= 0 only where a ray actually hit an object. Masking on hit-id
-    rather than pixel color means glass surfaces stay opaque even though
-    their color legitimately shows background/sky through refraction — only
-    truly empty pixels (and, with show_bbox/show_floor off, the floor and
-    bounding-box wireframe) become transparent.
+    A primary-ray trace gives an object id >= 0 only where a ray actually
+    hit an object. Masking on hit-id rather than pixel color means glass
+    surfaces stay opaque even though their color legitimately shows
+    background/sky through refraction — only truly empty pixels (and, with
+    show_bbox/show_floor off, the floor and bounding-box wireframe) become
+    transparent.
     """
-    scene.sync_uniforms()
-    u = scene.uniforms[None]
-    scene.render_visibility(
-        scene.camera.pos, scene.camera.target, scene.oob_mode,
-        u.has_bv, u.bv_center, u.bv_bounds, 1, 0, scene.show_references[None])
-    hit = scene.vis_id.to_numpy() >= 0
-    return hit.transpose(1, 0)[::-1]  # match save_png's (row, col) orientation
+    ws = scene._viewer.sync.ws
+    cam = scene.camera
+    _, ids, _ = ws.trace(cam.pos, cam.target, res=tuple(scene.res), t_max=ws.reach(cam.pos))
+    return (ids >= 0).transpose(1, 0)[::-1]  # [i, j] y-up -> (row, col) top-down
 
 
 def save_png(pixels: np.ndarray, path: Path, alpha: np.ndarray | None = None) -> None:
+    """``pixels``: (H, W, 3) in [0, 1], top row first (``Scene.frame_image``)."""
     from PIL import Image
-    srgb = np.clip(pixels, 0.0, 1.0)
-    rgb = (srgb * 255.0).round().astype(np.uint8)
-    rgb = rgb.transpose(1, 0, 2)[::-1]  # (x, y, rgb) with y-up -> (row, col, rgb) top-down
+    rgb = (np.clip(pixels, 0.0, 1.0) * 255.0).round().astype(np.uint8)
     if alpha is None:
         img = Image.fromarray(rgb, mode="RGB")
     else:
@@ -240,12 +229,10 @@ def main() -> None:
     args = parser.parse_args()
 
     if len(args.themes) > 1:
-        # Building a second Scene's Taichi kernels in the same process trips a
-        # Taichi AST-compiler assertion on re-trace (ast_transformer.py's
-        # build_FunctionDef). Tests/run_tests.py works around the identical
-        # class of issue by giving every suite its own subprocess ("one
-        # ti.init per suite") — do the same here, one subprocess per theme,
-        # so this script still runs as a single command with no arguments.
+        # One subprocess per theme: a second Scene in one process re-traces
+        # its Taichi scene kernels (sync_objects_to_gpu), which trips a Taichi
+        # AST-compiler assertion (ast_transformer.py's build_FunctionDef), so
+        # this still runs as a single command with no arguments.
         import subprocess
         script = str(Path(__file__).resolve())
         for name in args.themes:

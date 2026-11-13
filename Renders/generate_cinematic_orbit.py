@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Render main.py's demo scene as a cinematic orbiting movie clip, headlessly.
 
-Sweeps the camera in a level orbit around the scene target while the Ray
-Trace path tracer accumulates each frame to a clean, low-noise image. The
+Sweeps the camera in a level orbit around the scene target while the WGSL
+path tracer accumulates each frame to a clean, low-noise image. The
 sky/floor/bounding-box backdrop and skylight fill are switched off so the
 glass boxes sit on a pure black void, lit only by the scene's own lights —
 including the default warm point light below the scene (see
 Scene._setup_default_lights in fluidform/scene_renderer.py) — for an
 under-lit, glass-glowing-in-the-dark look.
 
-No window is opened — `Scene(headless=True)` never creates a `ti.ui.Window`,
-so this runs on any machine with a GPU compute backend, display or not.
+No window is opened — a headless Scene renders through wgpu with no OS
+window, so this runs on any machine with a GPU, display or not.
 
 Usage:
     python Renders/generate_cinematic_orbit.py
@@ -73,6 +73,7 @@ def build_scene(res: tuple[int, int]) -> Scene:
     # by Scene.__init__ — a warm underlight at (0, -50, 0) among them — so the
     # glass reads as under-lit against a black void instead of washed out by
     # a bright backdrop.
+    scene.show_bbox = scene.show_floor = False
     scene.skylight_enabled[None] = 0
 
     # HDRI Enabled (Lighting tab setting) — no texture has been loaded via
@@ -81,22 +82,6 @@ def build_scene(res: tuple[int, int]) -> Scene:
     scene.hdri_enabled[None] = 1
 
     return scene
-
-
-def _restart_accumulation(scene: Scene) -> None:
-    """Discard accumulated RT samples so the next call starts a clean frame.
-
-    Mirrors the reset Scene.render() itself performs on the camera-moving /
-    scene-dirty paths (see SceneRenderer.py's render()) — we drive the camera
-    directly here (never call Camera.update()), so that automatic reset never
-    fires and has to be replicated by hand between orbit angles.
-    """
-    scene._rt_clear_full()
-    scene._rt_frame_count = 0
-    scene._rt_stride = 4
-    scene._rt_phase_count = 0
-    scene._has_settled_frame = False
-    scene._godray_dirty = True
 
 
 def _set_camera_orbit(scene: Scene, radius: float, theta: float, phi: float, target) -> None:
@@ -117,32 +102,28 @@ def _set_camera_orbit(scene: Scene, radius: float, theta: float, phi: float, tar
 
 
 def render_frame(scene: Scene, min_samples: int, max_seconds: float) -> np.ndarray:
-    """Accumulate RT samples at the current (already-reset) camera pose.
+    """Accumulate samples at the current camera pose.
 
     Same polling loop as Renders/generate_renders.py's render_high_quality():
-    keep calling scene.render() until full resolution (stride==1) has
-    accumulated at least `min_samples` samples, or the per-frame time budget
+    a new camera pose restarts the accumulation by itself, then each
+    scene.render() adds samples until a full-resolution pixel has
+    `min_samples`, every tile has converged, or the per-frame time budget
     runs out.
     """
     start = time.perf_counter()
     while True:
         scene.render()
-        if scene._rt_stride == 1 and scene._rt_frame_count >= min_samples:
+        if scene._rt_frame_count >= min_samples or scene._rt_idle():
             break
         if time.perf_counter() - start > max_seconds:
-            print(f"    [!] frame stopped at {max_seconds:.0f}s budget "
-                  f"(stride={scene._rt_stride}, samples={scene._rt_frame_count})")
+            print(f"    [!] frame stopped at {max_seconds:.0f}s budget (samples={scene._rt_frame_count})")
             break
-
-    display_buf = scene.pixels_accum if scene._accum_count > 1 else scene.pixels
-    return display_buf.to_numpy()
+    return scene.frame_image()
 
 
 def to_image(pixels: np.ndarray) -> np.ndarray:
-    """Taichi's (x, y, rgb) y-up field layout -> standard (row, col, rgb) top-down uint8."""
-    srgb = np.clip(pixels, 0.0, 1.0)
-    rgb = (srgb * 255.0).round().astype(np.uint8)
-    return rgb.transpose(1, 0, 2)[::-1]
+    """(H, W, 3) in [0, 1], top row first -> uint8."""
+    return (np.clip(pixels, 0.0, 1.0) * 255.0).round().astype(np.uint8)
 
 
 def main() -> None:
@@ -166,11 +147,7 @@ def main() -> None:
           f">= {args.samples} RT samples/frame")
 
     scene = build_scene(tuple(args.res))
-    scene.precompile()
-    # First render_mode==1 call JIT-compiles the RT kernel and returns early
-    # (see Scene.render()'s "if not self._rt_compiled" branch) — pay that
-    # cost once, up front, before the orbit loop's timing matters.
-    scene.render()
+    scene.precompile()      # compiles the shaders once, before the orbit loop's timing matters
 
     target = (float(scene.camera.target.x), float(scene.camera.target.y), float(scene.camera.target.z))
     pos0 = scene.camera.pos
@@ -195,7 +172,6 @@ def main() -> None:
         for i in range(num_frames):
             theta = theta0 + sweep * (i / step_divisor)
             _set_camera_orbit(scene, radius, theta, phi0, target)
-            _restart_accumulation(scene)
 
             t_frame = time.perf_counter()
             pixels = render_frame(scene, args.samples, args.max_seconds_per_frame)

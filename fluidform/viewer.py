@@ -12,12 +12,15 @@ the session renders on the GPU; the panel and selection HUD rasterise into a
 ``WgpuOverlay`` layer; :class:`Presenter` blends the layer over the session's display
 buffer as ``controls.canvas._present`` does, in place on the same device. Ctrl+click
 picks through a WGSL trace. ``Scene.render()``, ``show()``, ``precompile()`` and
-``start()`` delegate here, so the usual loop runs as before.
+``start()`` delegate here, so the usual loop runs as before. A headless scene gets a
+Viewer on a :class:`HeadlessWindow` on its first render (:func:`headless`): the same
+session and sync with nothing on screen, read back with ``Scene.frame_image()``.
 
 Fluids step on NumPy (``FluidSystem.update``) each frame, as ``Scene.render`` steps
 them; their particles, and a point cloud's points, are re-read into the WGSL scene
-when they change (``version``). Scenes the WGSL renderer can't draw yet (a field, a
-user ``direct_sdf`` part) keep the Taichi window: :func:`unsupported` says why.
+when they change (``version``). Scenes the WGSL renderer can't draw yet (a user
+``direct_sdf`` part with no box to bake it over) keep the Taichi window:
+:func:`unsupported` says why.
 """
 from __future__ import annotations
 
@@ -73,13 +76,19 @@ def unsupported(scene) -> str | None:
 
 def resolve_backend(backend, headless) -> str:
     """The window backend for a Scene: ``backend`` if given, else ``FLUIDFORM_BACKEND``,
-    else "wgsl" where it can open and "taichi" otherwise. Headless scenes are "taichi"
-    (their render kernels and fields are Taichi's; ``Scene.path_trace`` renders through WGSL)."""
+    else "wgsl" where it can open and "taichi" otherwise. A headless scene needs only wgpu
+    installed for "wgsl"; whether it finds an adapter is checked on its first render
+    (:func:`headless`), which falls back to "taichi"."""
     b = backend or os.environ.get("FLUIDFORM_BACKEND", "").strip().lower() or None
     if b not in (None, "wgsl", "taichi"):
         raise ValueError(f"backend must be 'wgsl' or 'taichi', got {b!r}")
     if headless:
-        return "taichi"
+        import importlib.util
+        if b is None:
+            return "wgsl" if importlib.util.find_spec("wgpu") is not None else "taichi"
+        if b == "wgsl" and importlib.util.find_spec("wgpu") is None:
+            raise RuntimeError("backend='wgsl' needs wgpu: pip install 'fluidform[wgpu]'")
+        return b
     if b is None:
         return "wgsl" if available() else "taichi"
     if b == "wgsl" and not available():
@@ -398,11 +407,15 @@ class Viewer:
     def _follow_size(self, now):
         """A new window size, once it has held for RESIZE_SETTLE_S: the render, the overlay
         and the panel's layout follow it (until then the old render is stretched)."""
+        sc = self.scene
+        if isinstance(self.window, HeadlessWindow):          # its size is res: follow res
+            if tuple(self.session.res) != tuple(sc.res):
+                self.sync.resize(tuple(sc.res))
+            return
         lw, lh = self.window.logical_size()
         want = (int(min(max(round(lw), 64), 8192)), int(min(max(round(lh), 64), 8192)))
         if want != self._size_want[0]:
             self._size_want = (want, now)
-        sc = self.scene
         if want == tuple(sc.res) or now - self._size_want[1] < self.RESIZE_SETTLE_S:
             return
         sc.res = want
@@ -421,6 +434,8 @@ class Viewer:
         key press, ``scene._view_dirty`` or, while the camera is still, every FULL_POLL_S
         (a script's edits)."""
         from .ir.from_scene import FIELD_PARTS
+        if isinstance(self.window, HeadlessWindow):        # a script's edits land before its next frame
+            return dict(check_view=True, parts=FIELD_PARTS)
         sc = self.scene
         cw = sc._controls_window
         edits = cw.input_passes if cw is not None else 0
@@ -483,6 +498,8 @@ class Viewer:
 
     def show(self):
         """``Scene.show``: the panel and HUD into the overlay, then the frame on screen."""
+        if isinstance(self.window, HeadlessWindow):
+            return
         sc = self.scene
         if sc._controls_window:
             if sc._controls_window.alive:
@@ -532,3 +549,37 @@ def attach(scene, window):
     scene.canvas = scene.gui_scene = None
     scene._viewer = Viewer(scene, window)
     return scene._viewer
+
+
+class HeadlessWindow:
+    """What a headless scene's :class:`Viewer` draws to: no OS window, no input, the
+    scene's ``res`` as its size (so setting ``res`` resizes the render)."""
+    format = "rgba8unorm"
+
+    def __init__(self, scene):
+        self.scene = scene
+        self.input = InputState(scene.res)
+
+    def logical_size(self):
+        return tuple(float(x) for x in self.scene.res)
+
+    physical_size = logical_size
+
+    def present(self, draw):
+        pass
+
+
+def headless(scene, strict=False):
+    """A :class:`Viewer` for a headless scene on the WGSL renderer, or None (and
+    ``scene.backend`` set to "taichi") where it can't render: no wgpu adapter, or a part
+    :func:`unsupported` names. ``strict`` (``backend="wgsl"`` was asked for) raises instead."""
+    from .ir import wgsl_run
+    why = None if wgsl_run.available() else "no wgpu adapter"
+    why = why or unsupported(scene)
+    if why is None:
+        return Viewer(scene, HeadlessWindow(scene))
+    if strict:
+        raise RuntimeError(f"backend='wgsl': the WGSL renderer can't render this scene ({why})")
+    log.info(f"[FluidForm] headless render on Taichi: {why}")
+    scene.backend = "taichi"
+    return None
