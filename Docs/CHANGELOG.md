@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+---
+
+## 0.3.0 (14 November 2026)
+
+WGSL is the only renderer. Breaking for code that reached into Taichi's renderer: `backend="taichi"` raises, `set_render_tier` only warns (removed in 0.4), `rt_enabled` (property), `relaxed_tracing` and `set_render_mode` are gone, and a scene the WGSL renderer can't draw (a `direct_sdf` part with no bounds to bake) raises instead of opening the old window. `direct_sdf` parts are drawn from a baked grid, so approximate to one grid cell, until the `Custom` IR node lands. Taichi is still a dependency (removed in 0.4).
+
 - **Taichi is no longer a renderer (plan step 4).** `scene_renderer.py` drops from 9,584 to about 5,970 lines:
   the 16 render kernels (visibility, the path and motion kernels, the overlay composites, the tonemaps, the
   overhang and feature overlays), the shading and ray-BVH helpers only they called, the G-buffer and
