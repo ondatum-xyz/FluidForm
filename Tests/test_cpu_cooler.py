@@ -488,12 +488,15 @@ def test_s3_sdf_continuous():
 # ---------------------------------------------------------------------------
 
 def test_f1_field_plots_exist():
-    """Running the example generates the field plots PNG."""
-    plot_path = cc.FIELDS_PNG
-    _assert(plot_path.exists(), "F1 field plots file exists",
-            f"expected at {plot_path}")
-    _assert(plot_path.stat().st_size > 10000, "F1 field plots file has content",
-            f"{plot_path.stat().st_size} bytes")
+    """plot_fields writes the field plots PNG (to a temp path, not the tracked Renders/)."""
+    import tempfile
+    model, phi, g, w, summary, frames = cc.design(fresh=False)
+    with tempfile.TemporaryDirectory() as d:
+        plot_path = cc.plot_fields(model, phi, g, Path(d) / "fields.png")
+        _assert(plot_path.exists(), "F1 field plots file exists",
+                f"expected at {plot_path}")
+        _assert(plot_path.stat().st_size > 10000, "F1 field plots file has content",
+                f"{plot_path.stat().st_size} bytes")
 
 
 # ---------------------------------------------------------------------------
