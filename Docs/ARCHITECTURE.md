@@ -374,7 +374,7 @@ geometry FluidForm builds; see `ROADMAP.md` → *Structural Optimisation*.
 
 ## Test Structure
 
-See **`Docs/TESTING.md`** for the full guide: how to run suites, coverage map, gap analysis, and implementation queue for new tests.
+See **`Docs/TESTING.md`** for how to run suites; `python3 Tests/run_tests.py --list` lists all of them.
 
 ```
 Tests/
@@ -383,6 +383,8 @@ Tests/
 ├── test_scene_sdf.py                   # BVH vs linear scan; CSG composition
 ├── test_sdf_ir_*.py / test_wgsl_*.py   # the IR, its NumPy/Taichi/WGSL backends, the WGSL renderer
 ├── test_ray_cast.py                    # Scene.ray_cast on the WGSL scene
+├── test_issue*.py                      # one regression suite per fixed issue
+├── bench/                              # benchmarks and profiling scripts (not suites)
 └── goldens/                            # 42 scenes rendered on WGSL (128 samples, seed 0), compared to PNGs
 ```
 

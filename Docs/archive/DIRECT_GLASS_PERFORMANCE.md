@@ -1,3 +1,5 @@
+> **Archived.** Kept as a historical record; module names and line numbers refer to the code as of its date.
+
 # Direct glass performance reversal
 
 Direct shades its first surface, including glass, and stops. Glass retains

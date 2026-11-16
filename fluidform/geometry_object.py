@@ -1,6 +1,6 @@
 import logging
 import math
-from typing import Any, Dict, Optional, Tuple, TYPE_CHECKING
+from typing import Any, Dict, Optional, Tuple
 import taichi as ti
 from ._runtime import ensure_init
 from . import ir as _ir
@@ -8,11 +8,6 @@ from .ir import nodes as _irn
 from .ir import taichi_lower as _irt
 
 log = logging.getLogger("fluidform")
-
-if TYPE_CHECKING:
-    # Only used by type checkers (mypy, pyright) — never evaluated at runtime,
-    # so no conflict with Taichi's eager annotation inspection on @ti.func.
-    from fluidform.geometry_object import GeometryObject as _GeometryObjectHint
 
 Material = ti.types.struct(
     color=ti.types.vector(3, ti.f32),

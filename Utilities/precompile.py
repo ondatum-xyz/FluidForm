@@ -7,12 +7,12 @@ subsequent runs start instantly.
 
 Run this after:
   • A fresh install or Taichi upgrade
-  • Any change to a @ti.kernel or @ti.func in SceneRenderer.py or Primitives.py
+  • Any change to a @ti.kernel or @ti.func in fluidform/
   • After clearing the cache with clear_cache.py
 
 Usage
 -----
-    python precompile.py
+    python Utilities/precompile.py
 
 What it compiles
 ----------------
@@ -36,8 +36,8 @@ import sys
 
 import taichi as ti
 
-# ti.init must be called before any FluidForm imports so the module-level
-# auto-init guard in SceneRenderer.py finds an existing runtime and skips.
+# Initialise Taichi explicitly so FluidForm's lazy first-use init
+# (fluidform._runtime.ensure_init) finds a runtime and skips.
 ti.init(arch=ti.gpu, offline_cache=True)
 
 from fluidform.primitives import Box
@@ -79,7 +79,7 @@ def main() -> int:
     t4 = time.time()
     # Pass plain Python ints — Taichi auto-converts to ti.i32 at the kernel
     # boundary.  ti.i32(0) is a type cast, illegal outside @ti.kernel/@ti.func.
-    renderer.render_raytrace_sample(cam.pos, cam.target, 0, 1)
+    renderer.render_raytrace_sample(cam.pos, cam.target, 0, 1, renderer.rt_max_bounces)
     renderer._rt_tonemap()
     renderer._rt_clear()
     renderer._rt_compiled = True

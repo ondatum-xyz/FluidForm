@@ -488,12 +488,20 @@ def test_s3_sdf_continuous():
 # ---------------------------------------------------------------------------
 
 def test_f1_field_plots_exist():
-    """Running the example generates the field plots PNG."""
-    plot_path = cc.FIELDS_PNG
-    _assert(plot_path.exists(), "F1 field plots file exists",
-            f"expected at {plot_path}")
-    _assert(plot_path.stat().st_size > 10000, "F1 field plots file has content",
-            f"{plot_path.stat().st_size} bytes")
+    """plot_fields writes the field plots PNG (to a temp path, not the tracked Renders/)."""
+    import tempfile
+    try:
+        import matplotlib  # noqa: F401  (optional dependency of the example's plots)
+    except ImportError:
+        print("    SKIP  F1 field plots (matplotlib not installed)")
+        return
+    model, phi, g, w, summary, frames = cc.design(fresh=False)
+    with tempfile.TemporaryDirectory() as d:
+        plot_path = cc.plot_fields(model, phi, g, Path(d) / "fields.png")
+        _assert(plot_path.exists(), "F1 field plots file exists",
+                f"expected at {plot_path}")
+        _assert(plot_path.stat().st_size > 10000, "F1 field plots file has content",
+                f"{plot_path.stat().st_size} bytes")
 
 
 # ---------------------------------------------------------------------------
@@ -911,7 +919,7 @@ def test_b2_blend_weight_map():
 def test_t1_type_stretch_basis():
     """The effective cell-size stretch of each type: planar is exactly 1, and the sector
     averages match the cell geometry that was checked against voxelised lattices
-    (Tests/measure_gyroid_type_geometry.py: cylindrical 1.03, spherical 1.16 over
+    (CaseStudies/cpu-cooler/tools/measure_gyroid_type_geometry.py: cylindrical 1.03, spherical 1.16 over
     r 18-42 mm, y 10-30 mm)."""
     model = scene.cooler_model
     S = model.S

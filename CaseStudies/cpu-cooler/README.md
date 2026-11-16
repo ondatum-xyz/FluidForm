@@ -82,8 +82,8 @@ python3.10 Examples/Advanced/example_cpu_cooler.py --fresh    # re-optimise
 python3.10 Examples/Advanced/example_cpu_cooler.py --fit      # fit report against sockets
 python3.10 Examples/Advanced/example_cpu_cooler.py --video    # evolution video (not tracked in git)
 python3.10 Tests/run_tests.py cpu_cooler                      # the checks
-python3.10 Tests/study_gyroid_types.py <out_dir>              # the type study
-python3.10 Tests/measure_gyroid_type_geometry.py 0.35 0.0     # area and permeability by type
+python3.10 CaseStudies/cpu-cooler/tools/study_gyroid_types.py <out_dir>              # the type study
+python3.10 CaseStudies/cpu-cooler/tools/measure_gyroid_type_geometry.py 0.35 0.0     # area and permeability by type
 ```
 
 Run from the repository root with `PYTHONPATH=.`. The example is `Examples/Advanced/example_cpu_cooler.py`; its docstring explains the model in full.

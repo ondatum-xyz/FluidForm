@@ -9,8 +9,8 @@ solid fraction: g = 0 and g = 1 are the same gyroid at scale 2, so the wetted ar
 (measured 0.499) and K must rise by 4 (measured 3.4-3.6 at voxels of 0.25 and 0.18 mm: the
 estimate is resolution-converged and about 13% low; at 0.4 mm voxels it is not converged).
 
-    python Tests/measure_gyroid_type_geometry.py [phi=0.35] [g=0.0]
-    TYPES=planar python Tests/measure_gyroid_type_geometry.py 0.35 0.5       # one type, one g
+    python CaseStudies/cpu-cooler/tools/measure_gyroid_type_geometry.py [phi=0.35] [g=0.0]
+    TYPES=planar python CaseStudies/cpu-cooler/tools/measure_gyroid_type_geometry.py 0.35 0.5       # one type, one g
     EXPONENT=2 VOXEL=0.25 are the defaults
 
 Results at phi 0.35, L 5 mm, versus planar: cylindrical area 0.97, K 1.02 / 0.99 / 1.10;
