@@ -54,7 +54,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 # Optional "tags" on a suite, used by CI to pick what runs where:
-#   slow       -- over ~40s locally; weekly CI (nightly.yml) only, not per-PR
+#   slow       -- over ~40s locally; weekly CI (weekly.yml) only, not per-PR
 #   gpu        -- runs on the GPU backend when there is one (ti.gpu/metal);
 #                 hosted CI gets the CPU fallback, the self-hosted Metal job
 #                 (.github/workflows/gpu-metal.yml) the real thing

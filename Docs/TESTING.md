@@ -56,7 +56,7 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` �
 | Workflow | Runs on | When | What |
 |---|---|---|---|
 | `ci.yml` | self-hosted Mac (`ci`) | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS × py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10–3.13 and at minimum dependency versions, CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
-| `nightly.yml` | self-hosted Mac (`ci`) | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
+| `weekly.yml` | self-hosted Mac (`ci`) | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
 | `gpu-metal.yml` | self-hosted Mac (`metal`) | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
 
 Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
@@ -87,7 +87,7 @@ to the 3.10 framework build; `--python` picks another interpreter).
 Every workflow runs on the maintainer's Mac mini, which has two runners
 registered: one labelled `metal` (`~/actions-runner`) for `gpu-metal.yml`,
 which needs the real GPU, and one labelled `ci` (`~/actions-runner-ci`) for
-`ci.yml` and `nightly.yml`, so PR checks don't queue behind a Metal run that
+`ci.yml` and `weekly.yml`, so PR checks don't queue behind a Metal run that
 can take hours. Each runner takes one job at a time. To set one up (use
 `--labels ci` and a separate folder for the second):
 

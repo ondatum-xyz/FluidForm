@@ -2,26 +2,26 @@
 # FluidForm itself and its minimum versions: setup.cfg (pip install -e .).
 cffi==2.0.0
 colorama==0.4.6
-dill==0.4.0
+dill==0.4.1
 glfw==2.11.0
-ImageIO==2.37.2
-lazy_loader==0.4
+ImageIO==2.37.3
+lazy_loader==0.5
 lxml==6.1.1
 markdown-it-py==4.0.0
 mdurl==0.1.2
 networkx==3.4.2
 numpy==2.2.6
-packaging==25.0
-pillow==12.1.0
+packaging==26.2
+pillow==11.3.0
 pycparser==3.0
 Pygments==2.19.2
 rendercanvas==2.7.2
-rich==14.2.0
+rich==14.3.3
 rtree==1.4.1
 rubicon-objc==0.5.6; sys_platform == "darwin"
 scikit-image==0.25.2
 scipy==1.15.3
 taichi==1.7.4
 tifffile==2025.5.10
-trimesh==4.11.0
+trimesh==4.12.2
 wgpu==0.31.0
