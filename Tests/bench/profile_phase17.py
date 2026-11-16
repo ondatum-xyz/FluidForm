@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Phase 17 baseline profiling — standalone script (bypasses the broken
-Tests/bench_risc_voxel_path.py and Tests/test_sphere_tracer_lod.py harnesses,
+Tests/bench/bench_risc_voxel_path.py and Tests/test_sphere_tracer_lod.py harnesses,
 both of which reference sdf_coarse/_narrow_band_world/_BLOCK_SIZE attributes
 removed when the sparse grid was reverted in a1a52f8, and a d_total kwarg
 drift in evaluate_single_sdf).
@@ -13,7 +13,7 @@ Measures the three things Phase 17 calls out:
      count, for the fluid-present-every-frame case Phase 20 targets
 """
 import sys, os, time
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=True)

@@ -911,7 +911,7 @@ def test_b2_blend_weight_map():
 def test_t1_type_stretch_basis():
     """The effective cell-size stretch of each type: planar is exactly 1, and the sector
     averages match the cell geometry that was checked against voxelised lattices
-    (Tests/measure_gyroid_type_geometry.py: cylindrical 1.03, spherical 1.16 over
+    (CaseStudies/cpu-cooler/tools/measure_gyroid_type_geometry.py: cylindrical 1.03, spherical 1.16 over
     r 18-42 mm, y 10-30 mm)."""
     model = scene.cooler_model
     S = model.S

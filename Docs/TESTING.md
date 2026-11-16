@@ -32,22 +32,20 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 
 ---
 
-## Current Test Inventory
+## Test Inventory
 
-| Suite name (run_tests.py) | File | What it covers | GPU? |
-|--------------------------|------|----------------|------|
-| `sdf_primitives` | `test_sdf_primitives.py` | SDF sign + distance for all 28+ primitive types | No (CPU Taichi) |
-| `ray_cast` | `test_ray_cast.py` | `Scene.ray_cast` on the WGSL scene: hits and normals, a miss, axis-aligned rays, nearest object, grid baked | GPU (wgpu) |
-| `scene_sdf` | `test_scene_sdf.py` | BVH vs. linear scan agreement; CSG composition | CPU |
-| `sdf_ir` | `test_sdf_ir.py` | SDF IR prototype: NumPy and Taichi backends vs existing SDFs, compile cache, bounds, Lipschitz | CPU |
-| `sdf_ir_routing` | `test_sdf_ir_routing.py` | SDF IR phase 2: operators build IR; IR-routed `.SDF` bit-identical to the closures | CPU |
-| `undo_stack` | `test_undo_stack.py` | UndoStack: push/eviction/undo/redo/can_undo/can_redo border cases | No |
-| `scene_undo` | `test_scene_undo.py` | Undo/redo: geometry, CSG state (BUG-01 regression), material, RT reset, pixel diff | CPU |
-| `scene_io` | `test_scene_io.py` | SceneIO round-trip: primitive attrs, CSG, all 8 material fields, skip classes (warn), build volume, camera, lights, unknown-class graceful skip, JSON validity | CPU |
-| `export` | `test_export.py` | MarchingCubes/Voxelizer: watertight STL, volume accuracy, multi-material STL, slice PNGs, to_numpy_rgba shape/dtype | CPU |
-| `pipe_network` | `test_pipe_network.py` | PipeNetworkBuilder: segment geometry (height/center/orientation), joint placement, `_direction_to_quat`, error paths | No |
+The registry is the source of truth: `SUITES` in `Tests/run_tests.py`. Each entry has the suite name, file,
+description, timeout and tags (`slow`, `needs_gpu`, `macos`, `timing`, `gpu`), so this page does not repeat them.
 
-**Strong coverage:** rendering pipeline (q0/q1/q2), shadow optimisations, RT convergence, SDF primitive correctness, compilation performance.
+```bash
+python3 Tests/run_tests.py --list     # every suite with its description
+```
+
+Naming: `issueNNN_*` suites are regression tests for that GitHub issue; `wgsl_*` and `sdf_ir_*` cover the SDF IR and
+the WGSL renderer; `goldens` compares 42 rendered scenes to the PNGs in `Tests/goldens/`.
+
+Benchmarks and profiling scripts are not suites: they live in `Tests/bench/` (run them directly,
+`python3 Tests/bench/<script>.py`) and `Tests/bench_sdf_ir_*.py`.
 
 ---
 

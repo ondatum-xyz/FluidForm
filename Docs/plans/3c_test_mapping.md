@@ -230,7 +230,7 @@ Deleted suites: `renderer_mode_switching`, `renderer_regression`, `renderer_rt_c
 Kept on purpose: `test_certified_bounds` (its Taichi-BVH half retires at step 4, with the `set_sdf_bounds` decision) and
 `_compile_reference.py` (the model for gap 6). The "Controls window labels" check in `renderer_mode_switching` was a
 source-text check of the Direct/Ray Traced tier labels and goes with the tiers. Docs that cite the deleted suites
-(`Docs/SDF_IR.md`, `Docs/ROADMAP.md`, `Docs/DIRECT_GLASS_PERFORMANCE.md`) are records of measurements made when those
+(`Docs/SDF_IR.md`, `Docs/ROADMAP.md`, `Docs/archive/DIRECT_GLASS_PERFORMANCE.md`) are records of measurements made when those
 suites existed; they are left as written.
 
 ## Suggested order

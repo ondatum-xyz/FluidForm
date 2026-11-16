@@ -16,14 +16,14 @@ been dropped from this file; see `Docs/ROADMAP.md` Phase 18 for the status
 correction and Phase 17 for baseline timing recorded against the dense grid.
 
 Usage:
-    python Tests/bench_risc_voxel_path.py
+    python Tests/bench/bench_risc_voxel_path.py
 """
 import sys
 import os
 import time
 
 # Ensure fluidform is importable from the repo root
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import taichi as ti
 ti.init(arch=ti.gpu, offline_cache=True)

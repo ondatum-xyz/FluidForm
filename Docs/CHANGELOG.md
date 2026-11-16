@@ -771,7 +771,7 @@ propulsion analysis it carried is gone.
   its existing refraction and transparency. Regression tests cover both
   tiers and material changes without another Direct compilation. The paired
   Metal benchmark now measures **61.64 → 26.97 ms** at 960×540 (56% less
-  frame time); see [Direct glass performance](DIRECT_GLASS_PERFORMANCE.md).
+  frame time); see [Direct glass performance](archive/DIRECT_GLASS_PERFORMANCE.md).
 
 - **New `TransitionSection` and example `Advanced/example_coral_vent.py`: a
   round coral core becomes a rectangular one.** A vent adapter: one channel
