@@ -490,6 +490,11 @@ def test_s3_sdf_continuous():
 def test_f1_field_plots_exist():
     """plot_fields writes the field plots PNG (to a temp path, not the tracked Renders/)."""
     import tempfile
+    try:
+        import matplotlib  # noqa: F401  (optional dependency of the example's plots)
+    except ImportError:
+        print("    SKIP  F1 field plots (matplotlib not installed)")
+        return
     model, phi, g, w, summary, frames = cc.design(fresh=False)
     with tempfile.TemporaryDirectory() as d:
         plot_path = cc.plot_fields(model, phi, g, Path(d) / "fields.png")
