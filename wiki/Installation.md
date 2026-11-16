@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Python 3.9+
+- Python 3.10–3.13
 - A GPU with a CUDA, Metal (macOS), or Vulkan backend. [Taichi](https://taichi-lang.org/) auto-selects the best available backend at startup — you don't configure this yourself.
 
 ## Install
@@ -13,7 +13,7 @@ cd FluidForm
 pip install -e .
 ```
 
-This installs FluidForm in editable mode using `pyproject.toml`/`setup.cfg`, plus its dependencies (`requirements.txt`) — notably `taichi`, `numpy`, `trimesh`, `scikit-image` (marching cubes), and `Pillow` (voxel slice export).
+This installs FluidForm in editable mode, plus the dependencies listed in `setup.cfg` (`requirements.txt` pins the exact versions of the tested environment) — notably `taichi`, `numpy`, `trimesh`, `scikit-image` (marching cubes), and `Pillow` (voxel slice export).
 
 ## Verify it works
 
@@ -25,10 +25,10 @@ This runs the demo scene at the top of the README — the graded-gyroid heat exc
 
 ## First-run compile time
 
-Taichi JIT-compiles kernels the first time they run. `Scene` calls `ti.init(arch=ti.gpu, offline_cache=True)` automatically if Taichi hasn't been initialised yet, and `offline_cache=True` means the compiled kernels are cached to disk — the **first** run after a fresh install (or after editing `fluidform/` source) is slow; subsequent runs are fast. Switching into Ray Trace mode compiles its own kernel on demand the first time you use it (see [Rendering Modes](Rendering-Modes)).
+Taichi JIT-compiles kernels the first time they run. Taichi is initialised on first use (the first `Scene` or object that allocates GPU fields) with `ti.init(arch=ti.gpu, offline_cache=True)` unless you called `fluidform.init(...)` first, and `offline_cache=True` means the compiled kernels are cached to disk — the **first** run after a fresh install (or after editing `fluidform/` source) is slow; subsequent runs are fast. Switching into Ray Trace mode compiles its own kernel on demand the first time you use it (see [Rendering Modes](Rendering-Modes)).
 
 ## Troubleshooting
 
 - **No window appears / crashes on startup** — your GPU driver likely doesn't expose a backend Taichi can use. Check `ti.init()` output in the terminal for the backend it picked.
 - **Slow first frame** — expected; see "First-run compile time" above.
-- **`ModuleNotFoundError` for `trimesh`/`skimage`/`PIL`** — only needed for mesh import ([Mesh Import & Export](Mesh-Import-and-Export)) and voxel slice export ([Fields & Point Clouds](Fields-and-Point-Clouds)); install via `requirements.txt` if you hit these.
+- **`ModuleNotFoundError` for `trimesh`/`skimage`/`PIL`** — these are required dependencies; reinstall with `pip install -e .` (or `pip install -r requirements.txt` for the exact tested versions).

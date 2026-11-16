@@ -1,5 +1,5 @@
 """
-Tests/bench_issue86_gpu_voxelize.py
+Tests/bench/bench_issue86_gpu_voxelize.py
 ===================================
 A/B for the mesh -> SDF voxelisation backend.
 
@@ -28,8 +28,8 @@ improvement:
    where the band is exact and where rendering error actually shows.
 
 Run:
-    python Tests/bench_issue86_gpu_voxelize.py
-    python Tests/bench_issue86_gpu_voxelize.py --quick
+    python Tests/bench/bench_issue86_gpu_voxelize.py
+    python Tests/bench/bench_issue86_gpu_voxelize.py --quick
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ from pathlib import Path
 
 import numpy as np
 
-_REPO_ROOT = Path(__file__).resolve().parents[1]
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 

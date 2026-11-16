@@ -764,7 +764,7 @@ AXIS_FLOOR = 0.25 * L_FINE
 # at the coarse value from ~0.85, so g did nothing on 0-0.3 and 0.85-1 and the model's
 # L(g) was wrong in between by up to 2x. These nodes are the beta that makes the measured
 # wetted area fall as L_FINE / L(g) = 1 / (1 + g), so g does what the model says
-# (Tests/measure_gyroid_type_geometry.py, then invert the area curve).
+# (CaseStudies/cpu-cooler/tools/measure_gyroid_type_geometry.py, then invert the area curve).
 G_NODES = (0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
 BETA_NODES = (0.0, 0.426, 0.491, 0.535, 0.571, 0.602, 0.639, 0.671, 0.701, 0.771, 1.0)
 

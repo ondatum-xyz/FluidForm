@@ -14,7 +14,7 @@ Also checks numerical agreement: for the same object/particle state, a
 refit-computed root AABB must match a from-scratch rebuild's root AABB.
 """
 import sys, os, time
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=True)

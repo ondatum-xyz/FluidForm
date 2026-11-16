@@ -2,7 +2,7 @@
 
 import taichi as ti
 
-from .widgets import section, slider, slider_int, DANGER
+from .widgets import section, slider, DANGER
 
 
 def draw(gui, renderer, state, spawn_state):

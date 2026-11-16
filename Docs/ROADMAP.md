@@ -344,7 +344,7 @@ this fix, that is the next concrete data point needed.
   path (`freeze_fluid`/export/grid-freeze `to_numpy()` calls elsewhere are
   unrelated one-shot operations, left alone).
   Verified: `Tests/run_tests.py fluid_sdf` passes (H3/H4 exercise the refit
-  path). `Tests/profile_phase20.py`'s numerical-agreement check (refit vs.
+  path). `Tests/bench/profile_phase20.py`'s numerical-agreement check (refit vs.
   from-scratch-rebuild root AABB for identical particle state) passes
   exactly.
   **Correction, same day**: the fix's own implementer reported the
@@ -398,7 +398,7 @@ this fix, that is the next concrete data point needed.
   ratio, but that wasn't measurable on this machine. Not blocking — the
   acceptance criteria are the correctness/no-`to_numpy()` gates, both met.
 
-- **[ ] `Tests/profile_phase20.py` ratio thresholds stale after #40** (S)
+- **[ ] `Tests/bench/profile_phase20.py` ratio thresholds stale after #40** (S)
   See the #40 correction above: `RATIO_CEILING = {10: 0.50, 50: 0.20, 200:
   0.20}` (line ~75) was calibrated against the old `to_numpy()`-based fluid
   AABB cost, which #40 shrank so much the full-rebuild path is no longer a
@@ -568,7 +568,7 @@ filter / query) becomes available on the Python API.
   `use_sdf_cache` → `sample_sdf_grid` with analytic fallback.
 
 - **[x] Benchmark: voxel vs analytic** (S)
-  `Tests/bench_risc_voxel_path.py` covers auto-enable, grid invalidation,
+  `Tests/bench/bench_risc_voxel_path.py` covers auto-enable, grid invalidation,
   grid resolution (256³), lattice bakeable threshold, and bake-time
   measurement. Structural validation serves as the regression gate.
 
@@ -937,7 +937,7 @@ proportional to `d_scene`; Phase 10 scales the effective lattice period at dista
 > scaling with total object count) hold regardless of backend, since they
 > come from algorithmic differences, not backend-specific constants.
 
-- **[x] Run `Tests/bench_risc_voxel_path.py` and `Tests/test_sphere_tracer_lod.py`** (S)
+- **[x] Run `Tests/bench/bench_risc_voxel_path.py` and `Tests/test_sphere_tracer_lod.py`** (S)
   **Both are currently broken** and could not produce numbers as-is:
   - `bench_risc_voxel_path.py`: 5 of ~8 checks raise `AttributeError` —
     `scene.sdf_coarse`, `scene._narrow_band_world`, `scene._BLOCK_SIZE` were
@@ -1054,7 +1054,7 @@ default.
 > `FluidSystem` is present. 31 ms/frame against a 33 ms budget for 30 fps, on
 > a scene with only 50 static objects, before any rendering happened.
 >
-> **Measured speedup** (`Tests/profile_phase20.py`, CPU backend, avg of 8
+> **Measured speedup** (`Tests/bench/profile_phase20.py`, CPU backend, avg of 8
 > timed calls after a JIT warm-up call): refit vs. a full rebuild from the
 > same fluid-present scene, per simulated frame —
 >
@@ -1110,7 +1110,7 @@ in the scene got re-sorted and re-split needlessly each frame too.
   existing and matching the current node count, and at least one
   `FluidSystem` being present.
 - **[x] Benchmark against Phase 17 baseline** (S)
-  `Tests/profile_phase20.py`, following `profile_phase17.py`'s pattern:
+  `Tests/bench/profile_phase20.py`, following `profile_phase17.py`'s pattern:
   builds N-static-object + one-`FluidSystem` scenes (N = 2, 10, 50, 200),
   times `_build_bvh()` per simulated frame both forcing a full rebuild and
   taking the refit path, and asserts (a) refit is meaningfully faster at
@@ -1124,7 +1124,7 @@ in the scene got re-sorted and re-split needlessly each frame too.
   — H3/H4 exercise the refit path directly (they dirty the BVH without
   touching topology) and confirm AABB correctness and `_bvh_dirty` clearing;
   `test_bvh_agrees_with_linear_scan` has no `FluidSystem`, so it only ever
-  exercises the full-rebuild path. `Tests/bench_risc_voxel_path.py` (no
+  exercises the full-rebuild path. `Tests/bench/bench_risc_voxel_path.py` (no
   fluid objects, same reasoning) also passes unchanged.
 
 ---
@@ -1322,7 +1322,7 @@ See TESTING.md for the full test implementation plan and priority queue.
 - **[x] CI workflow** (S) — GitHub Actions for pure-Python suites (no GPU needed)
 - **[x] Gyroid ring-artifact regression in `test_sphere_tracer_lod.py`** (S) — Section H
 
-- **[x] Fix `Tests/bench_risc_voxel_path.py` post sparse-grid revert** (S)
+- **[x] Fix `Tests/bench/bench_risc_voxel_path.py` post sparse-grid revert** (S)
   Found during Phase 17 profiling: 5 of ~8 checks raised `AttributeError` on
   `scene.sdf_coarse` / `scene._narrow_band_world` / `scene._BLOCK_SIZE`,
   removed when the sparse grid was reverted (`a1a52f8`) but never cleaned out

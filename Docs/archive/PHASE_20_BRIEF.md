@@ -1,3 +1,5 @@
+> **Archived.** Kept as a historical record; module names and line numbers refer to the code as of its date.
+
 # Brief: Phase 20 — Incremental BVH Refit for Per-Frame Fluid Scenes
 
 **Repo:** `GibbinsJosh/FluidForm`
@@ -5,7 +7,7 @@
 
 ## Why this exists
 
-Phase 17 profiling (`Tests/profile_phase17.py`, results recorded in `Docs/ROADMAP.md` Phase 17) measured `_build_bvh`'s cost scaling ~linearly with total scene object count:
+Phase 17 profiling (`Tests/bench/profile_phase17.py`, results recorded in `Docs/ROADMAP.md` Phase 17) measured `_build_bvh`'s cost scaling ~linearly with total scene object count:
 
 | Objects | Rebuild time |
 |---|---|
@@ -78,13 +80,13 @@ Fall back to the existing full `_build_bvh_recursive` rebuild whenever **anythin
 
 - `Tests/test_fluid_sdf.py` — H3 (`BVH AABB encompasses particle cloud`) and H4 (`_bvh_dirty set after fluid physics step`) directly exercise this path. H4 in particular checks `_bvh_dirty` semantics — you may need to adjust or extend it once a second flag exists, but don't break its intent (verifying the BVH tracks live particle positions).
 - `Tests/test_scene_sdf.py::test_bvh_agrees_with_linear_scan` — BVH-vs-linear-scan agreement; a refit must produce numerically identical AABBs to a full rebuild for the same particle positions, or this will catch drift.
-- `Tests/bench_risc_voxel_path.py` — general grid/BVH sanity; not fluid-specific but exercises `_build_bvh` timing (`bench_bake_time` warms it up).
+- `Tests/bench/bench_risc_voxel_path.py` — general grid/BVH sanity; not fluid-specific but exercises `_build_bvh` timing (`bench_bake_time` warms it up).
 
-Run via `Tests/run_tests.py fluid_sdf scene_sdf` (note: `bench_risc_voxel_path.py` isn't registered in `run_tests.py`'s `SUITES` list — run it directly with `python Tests/bench_risc_voxel_path.py`).
+Run via `Tests/run_tests.py fluid_sdf scene_sdf` (note: `bench_risc_voxel_path.py` isn't registered in `run_tests.py`'s `SUITES` list — run it directly with `python Tests/bench/bench_risc_voxel_path.py`).
 
 ## Suggested new test
 
-Add a benchmark (in `Tests/bench_risc_voxel_path.py` or a new `Tests/profile_phase20.py` following the pattern of `Tests/profile_phase17.py`) that:
+Add a benchmark (in `Tests/bench/bench_risc_voxel_path.py` or a new `Tests/bench/profile_phase20.py` following the pattern of `Tests/bench/profile_phase17.py`) that:
 1. Builds a scene with N static objects (vary N: 2, 10, 50, 200 — matching Phase 17's measurements) + one `FluidSystem`.
 2. Times `_build_bvh()` cost per simulated frame (dirty-and-call in a loop, particle positions changing each iteration) before and after the refit change.
 3. Asserts the refit path is meaningfully faster at N≥10 (e.g. `<20%` of the full-rebuild time) — this is the actual deliverable metric for Phase 20.

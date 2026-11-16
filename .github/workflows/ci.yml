@@ -19,7 +19,7 @@ concurrency:
 env:
   PYTHONUNBUFFERED: "1"
   TI_ARCH: arm64
-  # Suites that can't run here, or are too slow per PR (the nightly runs these).
+  # Suites that can't run here, or are too slow per PR (weekly.yml runs these).
   SKIP_TAGS: --exclude-tag slow --exclude-tag needs_gpu --exclude-tag macos --exclude-tag timing
 
 jobs:

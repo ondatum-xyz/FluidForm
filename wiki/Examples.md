@@ -70,7 +70,7 @@ Several coordinated parts, derived geometry, presentation-quality rendering.
 
 ## Benchmark
 
-`Examples/Benchmark/` holds performance-regression and stress scenes (`ComplexGyroid.py`, `GlassGrid.py`, `GyroidCoordinates.py`, `MetalGrid.py`, `example_risc_ops.py`, `UnitTest_scene_renderer.py`) — not maintained as user-facing examples and not run by the smoke runner, but useful for stress-testing or reproducing a performance scenario.
+`Examples/Benchmark/` holds performance-regression and stress scenes (`ComplexGyroid.py`, `GlassGrid.py`, `GyroidCoordinates.py`, `MetalGrid.py`, `example_risc_ops.py`) — not maintained as user-facing examples and not run by the smoke runner, but useful for stress-testing or reproducing a performance scenario.
 
 ## Models
 

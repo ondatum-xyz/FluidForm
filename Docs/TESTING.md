@@ -32,22 +32,20 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 
 ---
 
-## Current Test Inventory
+## Test Inventory
 
-| Suite name (run_tests.py) | File | What it covers | GPU? |
-|--------------------------|------|----------------|------|
-| `sdf_primitives` | `test_sdf_primitives.py` | SDF sign + distance for all 28+ primitive types | No (CPU Taichi) |
-| `ray_cast` | `test_ray_cast.py` | `Scene.ray_cast` on the WGSL scene: hits and normals, a miss, axis-aligned rays, nearest object, grid baked | GPU (wgpu) |
-| `scene_sdf` | `test_scene_sdf.py` | BVH vs. linear scan agreement; CSG composition | CPU |
-| `sdf_ir` | `test_sdf_ir.py` | SDF IR prototype: NumPy and Taichi backends vs existing SDFs, compile cache, bounds, Lipschitz | CPU |
-| `sdf_ir_routing` | `test_sdf_ir_routing.py` | SDF IR phase 2: operators build IR; IR-routed `.SDF` bit-identical to the closures | CPU |
-| `undo_stack` | `test_undo_stack.py` | UndoStack: push/eviction/undo/redo/can_undo/can_redo border cases | No |
-| `scene_undo` | `test_scene_undo.py` | Undo/redo: geometry, CSG state (BUG-01 regression), material, RT reset, pixel diff | CPU |
-| `scene_io` | `test_scene_io.py` | SceneIO round-trip: primitive attrs, CSG, all 8 material fields, skip classes (warn), build volume, camera, lights, unknown-class graceful skip, JSON validity | CPU |
-| `export` | `test_export.py` | MarchingCubes/Voxelizer: watertight STL, volume accuracy, multi-material STL, slice PNGs, to_numpy_rgba shape/dtype | CPU |
-| `pipe_network` | `test_pipe_network.py` | PipeNetworkBuilder: segment geometry (height/center/orientation), joint placement, `_direction_to_quat`, error paths | No |
+The registry is the source of truth: `SUITES` in `Tests/run_tests.py`. Each entry has the suite name, file,
+description, timeout and tags (`slow`, `needs_gpu`, `macos`, `timing`, `gpu`), so this page does not repeat them.
 
-**Strong coverage:** rendering pipeline (q0/q1/q2), shadow optimisations, RT convergence, SDF primitive correctness, compilation performance.
+```bash
+python3 Tests/run_tests.py --list     # every suite with its description
+```
+
+Naming: `issueNNN_*` suites are regression tests for that GitHub issue; `wgsl_*` and `sdf_ir_*` cover the SDF IR and
+the WGSL renderer; `goldens` compares 42 rendered scenes to the PNGs in `Tests/goldens/`.
+
+Benchmarks and profiling scripts are not suites: they live in `Tests/bench/` (run them directly,
+`python3 Tests/bench/<script>.py`) and `Tests/bench_sdf_ir_*.py`.
 
 ---
 
@@ -56,7 +54,7 @@ Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` â€
 | Workflow | Runs on | When | What |
 |---|---|---|---|
 | `ci.yml` | self-hosted Mac (`ci`) | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS Ã— py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10â€“3.13 and at minimum dependency versions, CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
-| `nightly.yml` | self-hosted Mac (`ci`) | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
+| `weekly.yml` | self-hosted Mac (`ci`) | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
 | `gpu-metal.yml` | self-hosted Mac (`metal`) | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
 
 Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
@@ -87,7 +85,7 @@ to the 3.10 framework build; `--python` picks another interpreter).
 Every workflow runs on the maintainer's Mac mini, which has two runners
 registered: one labelled `metal` (`~/actions-runner`) for `gpu-metal.yml`,
 which needs the real GPU, and one labelled `ci` (`~/actions-runner-ci`) for
-`ci.yml` and `nightly.yml`, so PR checks don't queue behind a Metal run that
+`ci.yml` and `weekly.yml`, so PR checks don't queue behind a Metal run that
 can take hours. Each runner takes one job at a time. To set one up (use
 `--labels ci` and a separate folder for the second):
 
