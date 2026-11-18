@@ -11,7 +11,7 @@ M2  The fluids are connected as designed, in 3D: the sample tree and the
 M3  The three ports are open: from each port's end face, straight along
     its axis, it's clear air outside the body, then channel
 M4  Sample jets and reagent jets alternate across the chamber (every
-    sample jet's nearest neighbour among the 32 jets is a reagent jet)
+    sample jet's nearest neighbour among all the jets is a reagent jet)
 M5  The mixing estimate is consistent (residence = volume / flow, 1 s of
     diffusion needs ~45 um, it scales with flow). (Equal path lengths are
     FractalManifold's own test, F2.)
@@ -53,22 +53,21 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
         _failures.append(msg)
 
 
-_KERNELS = {}
+def _backend():
+    try:
+        from fluidform.ir import wgsl_run
+        return "wgsl" if wgsl_run.available() else "numpy"
+    except Exception:
+        return "numpy"
+
+
+BACKEND = _backend()
 
 
 def _sdf(objs, pts) -> np.ndarray:
-    pts = np.ascontiguousarray(np.asarray(pts, np.float32).reshape(-1, 3))
-    out = np.zeros((len(pts), len(objs)), np.float32)
-    key = tuple(id(o) for o in objs)
-    if key not in _KERNELS:
-        @ti.kernel
-        def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), o: ti.types.ndarray(dtype=ti.f32, ndim=2)):
-            for i in range(p.shape[0]):
-                for j in ti.static(range(len(objs))):
-                    o[i, j] = objs[j].SDF(p[i])
-        _KERNELS[key] = (run, objs)
-    _KERNELS[key][0](pts, out)
-    return out
+    """Each object's signed distance at each row of ``pts`` (float64 on NumPy, or on the GPU)."""
+    pts = np.asarray(pts, np.float64).reshape(-1, 3)
+    return np.stack([np.asarray(o.evaluate(pts, backend=BACKEND)) for o in objs], axis=1)
 
 
 OBJS, GEO = fm.build_mixer_objects(cutaway=False)
@@ -170,8 +169,7 @@ def test_m6_bounds():
     rng = np.random.default_rng(5)
     bad = []
     for o in OBJS:
-        lo, hi = (np.array(v) for v in (o.bounds_min, o.bounds_max)) if hasattr(o, "bounds_min") \
-            else (np.array(v) for v in o.aabb_hint())
+        lo, hi = (np.array(v) for v in o.aabb_hint())
         pts = []
         while len(pts) < 3000:
             p = rng.uniform(lo - 6, hi + 6)
@@ -179,7 +177,7 @@ def test_m6_bounds():
                 continue
             pts.append(p)
         pts = np.array(pts)
-        if isinstance(o, fm.MixerPart):
+        if isinstance(o, fm.CustomSDF):
             world = pts
         else:
             c = np.array([float(o.center[0]), float(o.center[1]), float(o.center[2])])
