@@ -423,6 +423,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "taichi_step5",
+        "file":    "test_taichi_step5.py",
+        "desc":    "Step 5 of the Taichi removal: closest_point/surface_normal, chunked sampling, the grid bake and overhang_ramp without Taichi kernels",
+        "timeout": 120,
+    },
+    {
         "name":    "ray_cast",
         "file":    "test_ray_cast.py",
         "desc":    "Scene.ray_cast on the WGSL scene: hits and normals, a miss, axis-aligned rays, the nearer object, the same with the SDF cache baked (issue #37 false-hit at t~=0.005)",
