@@ -238,6 +238,13 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "custom_sdf",
+        "file":    "test_custom_sdf.py",
+        "desc":    "CustomSDF and the Custom IR node (plan step 6): a user shape as WGSL plus NumPy with no Taichi; the two forms agree and match the composed shape, live parameters, twist and smooth union on top, render/closest_point/mesh/voxelizer/bake in a Scene, helpers that share a name, bounds with EXACT, the refusals (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_bake",
         "file":    "test_wgsl_bake.py",
         "desc":    "direct_sdf (Native) parts baked into grids for the WGSL renderer: the field to a cell inside the box and a lower bound outside, a loose box tightened, swapped leaves under IR operators and a reused bake, the backend check, a path trace vs the composed shape, a get_material override baked as a paint vs Taichi (needs wgpu)",

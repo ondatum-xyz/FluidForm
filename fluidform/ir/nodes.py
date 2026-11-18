@@ -693,6 +693,45 @@ class Native(Node):
         return f"Native({name})"
 
 
+@dataclass(frozen=True, repr=False)
+class Custom(Node):
+    """A user formula in two forms, so it runs without Taichi: ``wgsl`` is the
+    body of ``fn(p: vec3<f32>) -> f32`` (``p`` in the node's local frame;
+    ``k`` is ``array<f32, N>`` holding ``params``), and ``fn(p, k)`` is the same
+    formula in NumPy (``p`` an (N, 3) float64 array, ``k`` the params as a
+    tuple; returns N distances). ``PFX_`` in ``wgsl`` and ``helpers`` becomes a
+    prefix unique to the node, so helper functions declared in ``helpers``
+    never clash. ``bounds`` (lo, hi) of the solid and ``lipschitz`` (an upper
+    bound on |grad|; None is unknown) are metadata for the analyses, as is ``exact`` (the
+    field equals the distance to the solid outside it, so a sublevel set {d <= level}
+    lies within ``bounds`` grown by ``level``; without it only the solid's own box is
+    known, and a smooth union with it has no box).
+
+    ``params`` are live: change one and nothing recompiles. The WGSL text,
+    helpers and ``fn`` are the structure."""
+    wgsl: str
+    fn: object
+    params: tuple = ()
+    helpers: str = ""
+    bounds: object = None      # metadata only
+    lipschitz: object = None   # metadata only
+    exact: bool = False        # metadata only: the field is the true distance outside the solid
+    STATIC = ("wgsl", "helpers", "fn", "n_k")
+
+    def __post_init__(self):
+        object.__setattr__(self, "params", tuple(float(x) for x in self.params))
+        super().__post_init__()   # the class's PARAMS is empty: params is already a float tuple
+        # the slot count follows the tuple: an instance attribute shadows the class's
+        object.__setattr__(self, "PARAMS", (("params", len(self.params)),) if self.params else ())
+
+    @property
+    def n_k(self) -> int:
+        return len(self.params)
+
+    def __repr__(self):
+        return f"Custom({getattr(self.fn, '__qualname__', type(self.fn).__name__)})"
+
+
 # --- Combiners (k > 0 is the polynomial smooth blend, k <= 0 is hard) ---
 
 @dataclass(frozen=True, repr=False)
@@ -738,5 +777,5 @@ def param_values(node: Node) -> list[float]:
     for n in walk(node):
         for name, size in n.PARAMS:
             v = getattr(n, name)
-            out.extend([v] if size == 1 else v)
+            out.extend(v if isinstance(v, tuple) else [v])
     return out

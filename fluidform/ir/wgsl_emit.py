@@ -591,6 +591,16 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
     if t is n.Native:
         raise NotImplementedError(
             f"{node!r} is an opaque Taichi function: it has no WGSL form")
+    if t is n.Custom:
+        pre = name + "_"
+        if node.helpers:
+            out.append(node.helpers.replace("PFX_", pre) + "\n")
+        k = ""
+        if node.params:
+            slots = ", ".join(_p(o + i) for i in range(len(node.params)))
+            k = f"    var k = array<f32, {len(node.params)}>({slots});\n"
+        out.append(f"{sig} {{\n{k}{node.wgsl.replace('PFX_', pre)}\n}}\n")
+        return name, o + len(node.params)
     if t is n.Sphere:
         out.append(f"{sig} {{ return length(p) - {_p(o)}; }}\n")
         return name, o + 1
