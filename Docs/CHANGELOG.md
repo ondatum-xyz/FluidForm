@@ -6,6 +6,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The backdrop and the light it casts are separate (#255).** Classic's path-traced scenes washed out because the
+  pale camera-visible backdrop doubled as an emitting dome: every escaped bounce and the ambient term read it at
+  full strength, plus a 0.4 skylight on top (about 1.28 per channel), and ACES saturated. Now `background()` is
+  what the camera sees (no skylight added), and escaped bounces and the ambient term read `light_background()`:
+  the colour background scaled by `Scene.light_env_scale` (theme key `light_env`; an HDRI is unscaled) plus the
+  skylight. A path that has only refracted still sees the backdrop, so glass in front of it reads true. Classic
+  sets `light_env` 0.15 and cuts its skylight 0.4 to 0.12: on the test spheres the pixels above 0.9 luminance fall
+  from 96% to under 2%, and copper reads as copper. New `Scene.set_light_env` and `Scene.set_exposure` (a
+  multiplier before the tonemap; an Exposure section on the Lighting tab). Other themes are unchanged
+  (`light_env` 1.0) apart from the camera-visible background losing the skylight. The WGSL environment rows gain
+  a fifth fixed row, so the lights start at row 5.
+
 ---
 
 ## 0.3.0 (14 November 2026)

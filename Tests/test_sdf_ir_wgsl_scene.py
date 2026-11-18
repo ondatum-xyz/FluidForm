@@ -278,13 +278,13 @@ def test_shading(wgsl_run):
     check("diffuse sphere, centre pixel = Lambert + 0.15 ambient (NumPy)",
           float(np.abs(img[ci, cj] - _aces_gamma(want)).max()) < 2e-3,
           f"{np.round(img[ci, cj], 4)} vs {np.round(_aces_gamma(want), 4)}")
-    # a corner ray misses: background (gradient + skylight, no sun disk off-axis)
+    # a corner ray misses: the backdrop (gradient, no skylight since #255, no sun disk off-axis)
     rd = np.array([(0 - 0.5 * res[0]) / res[1], (0 - 0.5 * res[1]) / res[1], 1.5])
     rd = rd / np.linalg.norm(rd)
     rd = np.array([-rd[0] * 1.0, rd[1], rd[2]])  # right = -x for a +z camera
-    want_bg = _ambient(rd, env) + sky
+    want_bg = _ambient(rd, env)
     sun_dot = float(rd @ (np.array(sun.pos) / np.linalg.norm(sun.pos)))
-    check("a miss is the background: gradient plus skylight",
+    check("a miss is the background: the gradient alone",
           sun_dot < 0.98 and float(np.abs(img[0, 0] - _aces_gamma(want_bg)).max()) < 2e-3,
           f"{np.round(img[0, 0], 4)} vs {np.round(_aces_gamma(want_bg), 4)}")
     emit = w.render(cam, tgt, [Material(color=tuple(alb), emissivity=0.5, radiance=(1.0, 0.0, 0.0))],
@@ -399,12 +399,11 @@ def test_shading_image(wgsl_run):
     img = w.render(cam, tgt, mats, lights, env, res)
     d, ids, _ = w.trace(cam, tgt, res, 64.0)
     rd = _rays(res, cam, tgt).reshape(*res, 3)
-    sky = np.asarray(env.skylight_color) * env.skylight_intensity
     ref = np.zeros((*res, 3))
     for i in range(res[0]):
         for j in range(res[1]):
             if d[i, j] < 0:
-                ref[i, j] = _ambient(rd[i, j], env) + sky
+                ref[i, j] = _ambient(rd[i, j], env)
                 continue
             p = cam + d[i, j] * rd[i, j]
             g = np.array([numpy_eval.evaluate(trees[ids[i, j]], (p + e)[None])[0]
@@ -759,7 +758,7 @@ def test_glass(wgsl_run):
     ci, cj = res[0] // 2, res[1] // 2
     env = Environment(bg_color=(0.2, 0.3, 0.4), use_gradient=False, skylight_enabled=True,
                       skylight_color=(0.6, 0.6, 0.6), skylight_intensity=0.5)
-    bg = np.asarray(env.bg_color) + np.asarray(env.skylight_color) * env.skylight_intensity
+    bg = np.asarray(env.bg_color)   # the backdrop alone: the skylight lights, it isn't seen (#255)
     tint, ior = (0.9, 1.0, 0.8), 1.5
     ball = ir.Sphere(1.0)
     w = wgsl_run.WgslScene([ball])

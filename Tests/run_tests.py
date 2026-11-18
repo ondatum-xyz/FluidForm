@@ -231,6 +231,13 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "light_env",
+        "file":    "test_light_env.py",
+        "desc":    "The backdrop and the light it casts are separate (issue #255): Classic's path-traced spheres don't wash out, light_env_scale leaves the visible backdrop alone, exposure scales radiance before the tonemap (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_bake",
         "file":    "test_wgsl_bake.py",
         "desc":    "direct_sdf (Native) parts baked into grids for the WGSL renderer: the field to a cell inside the box and a lower bound outside, a loose box tightened, swapped leaves under IR operators and a reused bake, the backend check, a path trace vs the composed shape, a get_material override baked as a paint vs Taichi (needs wgpu)",
