@@ -131,6 +131,45 @@ custom field), keep the class and tell the renderer what it needs.
 - `grid_min` / `grid_max` (or `bounds_min` / `bounds_max`) for objects without
   `center`, as in the washer above.
 
+## 3b. Write it as a `CustomSDF` (exact, no Taichi, no IR plumbing)
+
+When composing isn't enough, give the shape twice: once as WGSL for the renderer and
+once as NumPy for everything else. No file in the package changes.
+
+```python
+import numpy as np
+from fluidform import CustomSDF
+
+class Washer(CustomSDF):
+    HELPERS = """
+fn PFX_cyl(q: vec3<f32>, r: f32, hh: f32) -> f32 {
+    let d = abs(vec2<f32>(length(q.xz), q.y)) - vec2<f32>(r, hh);
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2<f32>(0.0)));
+}"""
+    WGSL = "return max(PFX_cyl(p, k[0], k[2] * 0.5), -PFX_cyl(p, k[1], k[2]));"
+    LIPSCHITZ, EXACT = 1.0, True
+
+    def __init__(self, outer, inner, height, **kw):
+        super().__init__(**kw)
+        self.outer, self.inner, self.height = outer, inner, height
+
+    def sdf_params(self):                 # live: change an attribute, nothing recompiles
+        return (self.outer, self.inner, self.height)
+
+    def sdf_numpy(self, p, k):            # p is (N, 3) float64 in the local frame
+        ...                               # return N distances
+
+    def sdf_bounds(self):                 # the solid's local box
+        return (-self.outer, -self.height / 2, -self.outer), (self.outer, self.height / 2, self.outer)
+```
+
+`p` is already in the object's local frame (`center` and `orientation` are applied for you).
+`PFX_` in `WGSL` and `HELPERS` becomes a prefix unique to the object, so two shapes' helpers
+never clash. Set `EXACT = True` only when the field is the true distance outside the solid:
+then a smooth union or offset still gets a bounding box. Keep `LIPSCHITZ` honest or leave it
+`None`. A `CustomSDF` has no Taichi or Slang form: in a scene with an unported `Native`
+object the Taichi-only paths fail, so port a scene's classes together.
+
 ## 4. Write the IR node (when you want it everywhere)
 
 The IR has no plugin registry yet: a node lives in the package, with one rule

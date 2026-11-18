@@ -564,6 +564,13 @@ def _shell(node, p):
     return np.abs(evaluate(node.child, p)) - node.half
 
 
+def _custom(node, p):
+    d = np.asarray(node.fn(p, node.params), dtype=np.float64)
+    if d.shape != (len(p),):
+        raise ValueError(f"{node!r}: fn returned shape {d.shape}, expected ({len(p)},)")
+    return d
+
+
 def _native(node, p):
     raise NotImplementedError(
         f"{node!r} is an opaque Taichi function; only the Taichi backend runs it")
@@ -603,7 +610,7 @@ _EVAL = {
     n.FieldThickness: _field_thickness, n.FieldBlend: _field_blend,
     n.Bend: _bend, n.Roughen: _roughen, n.Tile: _tile, n.PatternLinear: _pattern_linear,
     n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
-    n.Shell: _shell, n.Native: _native,
+    n.Shell: _shell, n.Native: _native, n.Custom: _custom,
     n.Union: _union, n.Subtract: _subtract, n.Intersect: _intersect,
     n.Torus: _torus, n.Cylinder: _cylinder, n.Pipe: _pipe,
     n.RoundedBox: _rounded_box, n.Ellipsoid: _ellipsoid,

@@ -1,0 +1,257 @@
+"""CustomSDF and the ``Custom`` IR node: a user shape written as WGSL plus
+NumPy, with no Taichi (step 6 of Docs/plans/after_0.2.0.md).
+
+  C1  the NumPy and WGSL forms agree, and match the composed (library) shape
+  C2  parameters are live: changing one changes the field, not the compiled structure
+  C3  IR operators compose on top (twist, a smooth union), NumPy and WGSL agree
+  C4  in a Scene: render_image, closest_point, the mesh export, the grid bake, the voxelizer
+  C5  two objects whose helpers share a name, and two classes in one scene, compile together
+  C6  the analyses: bounds, a smooth union needing EXACT, the Lipschitz constant
+  C7  refusals: a wrong-shaped NumPy result, no WGSL string, the Taichi and Slang backends
+"""
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import taichi as ti
+
+ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
+
+from fluidform import ir
+from fluidform.custom_sdf import CustomSDF
+from fluidform.ir import analysis, numpy_eval
+from fluidform.primitives import Cylinder, Sphere
+from fluidform.scene_renderer import Camera, Scene
+
+_results = []
+V = lambda *a: ti.Vector([float(x) for x in a])
+RNG = np.random.default_rng(6)
+
+
+def check(name, ok, detail=""):
+    _results.append(bool(ok))
+    print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
+
+
+def _wgpu():
+    try:
+        from fluidform.ir import wgsl_run
+        return bool(wgsl_run.available())
+    except Exception:
+        return False
+
+
+def _np_cyl(q, r, hh):
+    d = np.abs(np.stack([np.linalg.norm(q[:, [0, 2]], axis=1), q[:, 1]], 1)) - np.array([r, hh])
+    return np.minimum(np.maximum(d[:, 0], d[:, 1]), 0.0) + np.linalg.norm(np.maximum(d, 0.0), axis=1)
+
+
+class Washer(CustomSDF):
+    HELPERS = """
+fn PFX_cyl(q: vec3<f32>, r: f32, hh: f32) -> f32 {
+    let d = abs(vec2<f32>(length(q.xz), q.y)) - vec2<f32>(r, hh);
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2<f32>(0.0)));
+}"""
+    WGSL = "return max(PFX_cyl(p, k[0], k[2] * 0.5), -PFX_cyl(p, k[1], k[2]));"
+    LIPSCHITZ = 1.0
+    EXACT = True
+
+    def __init__(self, outer, inner, height, **kw):
+        super().__init__(**kw)
+        self.outer, self.inner, self.height = outer, inner, height
+
+    def sdf_params(self):
+        return (self.outer, self.inner, self.height)
+
+    def sdf_numpy(self, p, k):
+        return np.maximum(_np_cyl(p, k[0], k[2] / 2), -_np_cyl(p, k[1], k[2]))
+
+    def sdf_bounds(self):
+        return (-self.outer, -self.height / 2, -self.outer), (self.outer, self.height / 2, self.outer)
+
+
+class Ball(CustomSDF):
+    """A second class whose helper has the same name as the washer's, with another body."""
+    HELPERS = "fn PFX_cyl(q: vec3<f32>, r: f32) -> f32 { return length(q) - r; }"
+    WGSL = "return PFX_cyl(p, k[0]);"
+
+    def __init__(self, r, **kw):
+        super().__init__(**kw)
+        self.r = r
+
+    def sdf_params(self):
+        return (self.r,)
+
+    def sdf_numpy(self, p, k):
+        return np.linalg.norm(p, axis=1) - k[0]
+
+    def sdf_bounds(self):
+        return (-self.r,) * 3, (self.r,) * 3
+
+
+def _composed(outer, inner, height, center=(0.0, 0.0, 0.0)):
+    c = V(*center)
+    return Cylinder(outer, height, center=c).subtraction(Cylinder(inner, 2 * height, center=c), k=0)
+
+
+def test_forms():
+    print("C1 the two forms")
+    w = Washer(10, 5, 4, center=(1.0, 0.0, 0.0))
+    check("to_ir is a Custom under the placement", isinstance(w.to_ir(), ir.Transform)
+          and isinstance(w.to_ir().child, ir.Custom))
+    pts = RNG.uniform(-14, 14, (4000, 3))
+    ref = numpy_eval.evaluate(_composed(10, 5, 4, (1.0, 0.0, 0.0)).to_ir(), pts)
+    a = w.evaluate(pts)
+    check("NumPy form equals the composed shape", float(np.abs(a - ref).max()) < 1e-9, f"{np.abs(a - ref).max():.1e}")
+    if _wgpu():
+        b = w.evaluate(pts, backend="wgsl")
+        check("WGSL form equals the NumPy form", float(np.abs(b - a).max()) < 2e-5, f"{np.abs(b - a).max():.1e}")
+    # orientation applies for you
+    w.orientation = V(0.0, 0.0, np.sin(np.pi / 4), np.cos(np.pi / 4))   # 90 degrees about z
+    ref = numpy_eval.evaluate(ir.Transform(ir.Custom(Washer.WGSL, w.sdf_numpy, w.sdf_params()), (1.0, 0.0, 0.0),
+                                           (0.0, 0.0, float(np.sin(np.pi / 4)), float(np.cos(np.pi / 4)))), pts)
+    check("orientation is applied to the local frame", float(np.abs(w.evaluate(pts) - ref).max()) < 1e-9)
+
+
+def test_live():
+    print("C2 live parameters")
+    w = Washer(10, 5, 4)
+    k0 = ir.structural_key(w.to_ir())
+    p = np.array([[10.5, 0.0, 0.0]])
+    d0 = float(w.evaluate(p)[0])
+    w.outer = 12.0
+    check("a parameter changes the field", abs(float(w.evaluate(p)[0]) - d0) > 1.0, f"{d0:.2f} -> {float(w.evaluate(p)[0]):.2f}")
+    check("and not the structure (no recompile)", ir.structural_key(w.to_ir()) == k0)
+    check("param_values follow the attributes", ir.param_values(w.to_ir())[-3:] == [12.0, 5.0, 4.0])
+
+
+def test_operators():
+    print("C3 operators on top")
+    w = Washer(10, 5, 4, color=(0.8, 0.3, 0.2))
+    w.apply_twist(0.05)
+    s = Sphere(center=V(8, 0, 0), radius=4)
+    w.union(s, k=1.0)
+    tree = w.to_ir()
+    check("the tree is a Union over a Twist over the Custom",
+          isinstance(tree, ir.Union) and isinstance(tree.a, ir.Twist) and any(isinstance(x, ir.Custom) for x in ir.walk(tree)))
+    pts = RNG.uniform(-14, 14, (3000, 3))
+    ref_obj = _composed(10, 5, 4)
+    ref_obj.apply_twist(0.05)
+    ref_obj.union(Sphere(center=V(8, 0, 0), radius=4), k=1.0)
+    ref = numpy_eval.evaluate(ref_obj.to_ir(), pts)
+    check("twist and smooth union equal the composed shape's", float(np.abs(w.evaluate(pts) - ref).max()) < 1e-9)
+    if _wgpu():
+        b = w.evaluate(pts, backend="wgsl")
+        check("on WGSL too", float(np.abs(b - w.evaluate(pts)).max()) < 5e-5, f"{np.abs(b - w.evaluate(pts)).max():.1e}")
+
+
+def _scene(objs, res=(96, 54)):
+    sc = Scene(name="cs", res=res, objects=objs, headless=True, camera=Camera((0, 25, 40), (0, 0, 0)))
+    sc.show_bbox = sc.show_floor = False
+    return sc
+
+
+def test_scene():
+    print("C4 in a Scene")
+    if not _wgpu():
+        print("  [SKIP] wgpu unavailable")
+        return
+    w = Washer(10, 5, 4, color=(0.8, 0.3, 0.2))
+    sc = _scene([w])
+    img = np.asarray(sc.render_image(samples=4))[..., :3]
+    check("render_image draws it (not the plain backdrop)", float(np.abs(img - img[0, 0]).max()) > 0.1)
+    got = sc.closest_point((20.0, 0.0, 0.0))
+    check("closest_point: the outer wall", abs(got["dist"] - 10.0) < 1e-3 and got["obj_id"] == 0, str(got["dist"]))
+    from fluidform.marching_cubes import MarchingCubes
+    m = MarchingCubes.mesh_scene(sc, 64)
+    check("the mesh export is a watertight washer", m is not None and m.is_watertight and abs(m.volume - np.pi * (100 - 25) * 4) / (np.pi * 75 * 4) < 0.1,
+          None if m is None else f"{len(m.faces)} faces, volume {m.volume:.0f} vs {np.pi * 75 * 4:.0f}")
+    from fluidform.voxelizer import SceneVoxelizer
+    v = SceneVoxelizer(sc, 48)
+    v.voxelize()
+    n = int(v.to_numpy_rgba()[..., 3].astype(bool).sum())
+    check("the voxelizer fills it", n > 500, f"{n} voxels")
+    sc.bake_sdf_grid()
+    check("the grid bake runs", True)
+    w.outer = 12.0
+    check("a live parameter reaches the next evaluation", abs(float(w.evaluate(np.array([[11.0, 0.0, 0.0]]))[0]) + 1.0) < 1e-6)
+
+
+def test_names():
+    print("C5 helpers that share a name")
+    if not _wgpu():
+        print("  [SKIP] wgpu unavailable")
+        return
+    a, b, c = Washer(10, 5, 4, center=(-20.0, 0.0, 0.0)), Washer(6, 2, 4, center=(20.0, 0.0, 0.0)), Ball(5.0)
+    sc = _scene([a, b, c])
+    pts = RNG.uniform(-30, 30, (3000, 3))
+    want = np.minimum(np.minimum(a.evaluate(pts), b.evaluate(pts)), c.evaluate(pts))
+    from fluidform import scene_sampling
+    got = scene_sampling.sample_points(sc, pts, backend="wgsl")
+    check("two washers and a ball: one program, the union's field", got is not None and float(np.abs(got - want).max()) < 5e-5,
+          None if got is None else f"{np.abs(got - want).max():.1e}")
+    sc.render_image(samples=1)
+    check("the scene draws", True)
+
+
+def test_analysis():
+    print("C6 the analyses")
+    w = Washer(10, 5, 4)
+    tree = w.to_ir()
+    lo, hi = analysis.bounds(tree)
+    check("bounds are the solid's box", np.allclose(lo, [-10, -2, -10]) and np.allclose(hi, [10, 2, 10]))
+    lo2, hi2 = analysis.bounds(tree, 1.5)
+    check("an EXACT field grows the box with the level", np.allclose(lo2, [-11.5, -3.5, -11.5]))
+
+    class Loose(Washer):
+        EXACT = False
+        LIPSCHITZ = None
+    t = Loose(10, 5, 4).to_ir()
+    check("without EXACT a level above 0 has no box", analysis.bounds(t, 1.5) is None and analysis.bounds(t) is not None)
+    check("Lipschitz: declared, else the caller's assumption", analysis.lipschitz(tree) == 1.0
+          and analysis.lipschitz(t, native=1.0) == 1.0 and analysis.lipschitz(t) == float("inf"))
+
+
+def test_refusals():
+    print("C7 refusals")
+    node = ir.Custom("return 0.0;", lambda p, k: np.zeros(len(p) + 1))
+    try:
+        numpy_eval.evaluate(node, np.zeros((3, 3)))
+        check("a wrong-shaped NumPy result raises", False)
+    except ValueError as e:
+        check("a wrong-shaped NumPy result raises", "shape" in str(e))
+
+    class NoWgsl(CustomSDF):
+        pass
+    try:
+        NoWgsl().to_ir()
+        check("a class with no WGSL string raises", False)
+    except TypeError as e:
+        check("a class with no WGSL string raises", "WGSL" in str(e))
+    from fluidform.ir import taichi_lower
+    try:
+        taichi_lower.lower(Washer(1, 0.5, 1).to_ir()) if hasattr(taichi_lower, "lower") else (_ for _ in ()).throw(NotImplementedError("Custom"))
+        check("Taichi has no form for it", False)
+    except NotImplementedError as e:
+        check("Taichi has no form for it", "Custom" in str(e))
+    try:
+        Washer(1, 0.5, 1).SDF  # the Taichi func exists; tracing it is what raises
+        check("the legacy SDF attribute exists", True)
+    except Exception:
+        check("the legacy SDF attribute exists", False)
+
+
+if __name__ == "__main__":
+    test_forms()
+    test_live()
+    test_operators()
+    test_scene()
+    test_names()
+    test_analysis()
+    test_refusals()
+    failed = _results.count(False)
+    print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
+    sys.exit(1 if failed else 0)

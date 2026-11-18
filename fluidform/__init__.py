@@ -24,6 +24,7 @@ _EXPORTS = {
     "Scene": "scene_renderer", "Camera": "scene_renderer", "BuildVolume": "scene_renderer",
     # Base classes and materials
     "GeometryObject": "geometry_object", "Material": "geometry_object",
+    "CustomSDF": "custom_sdf",
     "MaterialsLibrary": "assets.library",
     # Primitives
     **{n: "primitives" for n in (
