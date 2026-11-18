@@ -6,6 +6,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **User shapes without Taichi: `CustomSDF` and the `Custom` IR node (plan step 6).** A `direct_sdf` class no
+  longer has to be a `@ti.func`. Subclass `fluidform.CustomSDF`, set `WGSL` (the body of
+  `fn(p: vec3<f32>, b: u32) -> f32`, with the parameters as `k[i]`) and optional `HELPERS`, and write `sdf_params()`,
+  `sdf_numpy(p, k)` and `sdf_bounds()`. The shape is exact (no bake), its parameters are live (changing one never
+  recompiles), IR operators (twist, offset, smooth union...) compose on top, and the mesh export, voxelizer,
+  `closest_point` and `evaluate()` all use it. `EXACT = True` says the field is the true distance outside the solid,
+  which lets a smooth union get a bounding box; `LIPSCHITZ` feeds the safety analyses. It has no Taichi or Slang
+  form, so a scene that also holds an unported `Native` object still needs the Taichi fallbacks for the Taichi-only
+  paths; port a whole example at once. The 13 examples are ported in later PRs, the CPU cooler last.
+
 - **The backdrop and the light it casts are separate (#255).** Classic's path-traced scenes washed out because the
   pale camera-visible backdrop doubled as an emitting dome: every escaped bounce and the ambient term read it at
   full strength, plus a 0.4 skylight on top (about 1.28 per channel), and ACES saturated. Now `background()` is

@@ -328,6 +328,9 @@ def primitive(obj) -> n.Node:
         node = None  # unusual attribute types: the class SDF still works
     if node is not None:
         return node
+    custom = getattr(obj, "custom_ir", None)
+    if custom is not None:   # a CustomSDF: its own WGSL + NumPy formula, in the local frame
+        return custom().at(_vec(obj.center, 3), _vec(obj.orientation, 4))
     cls = type(obj)
     try:
         bounds = native_bounds(obj)

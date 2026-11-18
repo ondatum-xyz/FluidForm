@@ -22,14 +22,14 @@ before composing, to get the closures instead.
 """
 import os
 from .nodes import (Bend, Roughen, Box, PatternCircular, PatternGrid, PatternLinear, Tile, Cone, CurvilinearGyroid, CutHollowSphere, CutSphere, Cylinder, DeathStar,
-                    Ellipsoid, FieldBlend, FieldThickness, FischerKoch, Gyroid, GridLattice, GridSDF, FractalTree, Slab, GizmoAxes, PointSet, FluidSet, SectionSolid, GyroidShell, Helix, HexPrism, Intersect,
+                    Ellipsoid, FieldBlend, FieldThickness, FischerKoch, Gyroid, GridLattice, GridSDF, FractalTree, Slab, GizmoAxes, PointSet, FluidSet, SectionSolid, GyroidShell, Helix, HexPrism, Intersect, Custom,
                     Lidinoid, Link, Native, Neovius, Node, Octahedron, Pipe, Pyramid,
                     RoundCone, RoundedBox, RoundedCylinder, SchwarzD, SchwarzP, Shear,
                     Shell, SolidAngle, Sphere, SplitP, Subtract, Thread, Torus, Transform,
                     TriangularPrism, Twist, Union, Vesica, param_values,
                     structural_key, walk)
 
-__all__ = ["Node", "Sphere", "Box", "Transform", "Twist", "Shear", "Shell", "Native",
+__all__ = ["Node", "Sphere", "Box", "Transform", "Twist", "Shear", "Shell", "Native", "Custom",
            "Bend", "Roughen", "Tile", "PatternLinear", "PatternGrid", "PatternCircular",
            "Union", "Subtract", "Intersect", "structural_key", "param_values", "walk",
            # primitives

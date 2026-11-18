@@ -999,6 +999,11 @@ def _shell(node, P, o):
     return f, end
 
 
+def _custom(node, P, o):
+    raise NotImplementedError(
+        f"{node!r} is a Custom (WGSL + NumPy) formula: it has no Taichi form")
+
+
 def _native(node, P, o):
     native = node.func
 
@@ -1052,7 +1057,7 @@ _RULES = {
     n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
     n.Bend: _bend, n.Roughen: _roughen, n.Tile: _tile, n.PatternLinear: _pattern_linear,
     n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
-    n.Shell: _shell, n.Native: _native,
+    n.Shell: _shell, n.Native: _native, n.Custom: _custom,
     n.Union: _binary(_union), n.Subtract: _binary(_subtract),
     n.Intersect: _binary(_intersect),
 }

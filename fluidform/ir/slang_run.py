@@ -70,8 +70,8 @@ def available() -> bool:
 
 class SlangProgram:
     def __init__(self, node: n.Node):
-        if not wgsl_emit.supported(node):
-            raise NotImplementedError("a Native part has no Slang form")
+        if not wgsl_emit.supported(node) or any(isinstance(nd, n.Custom) for nd in n.walk(node)):
+            raise NotImplementedError("a Native or Custom part has no Slang form")
         import slangpy as spy
         self._spy = spy
         self.device = _get_device()

@@ -295,7 +295,10 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
     if t is n.Shell:
         # |d| - h <= level implies d <= level + h.
         return bounds(node.child, level + max(node.half, 0.0))
-    if t is n.Native:
+    if t is n.Custom and node.bounds is not None and node.exact:
+        lo, hi = node.bounds
+        return np.asarray(lo, dtype=float) - max(level, 0.0), np.asarray(hi, dtype=float) + max(level, 0.0)
+    if t in (n.Native, n.Custom):
         # Only the solid's own box is known: nothing about {d <= level > 0}.
         if node.bounds is None or level > 0.0:
             return None
@@ -425,6 +428,8 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         # The thickness (or blend) follows the field, whose gradient adds to the
         # lattice's: nothing is proven, as the Taichi renderer assumed none.
         return native
+    if t is n.Custom:
+        return native if node.lipschitz is None else float(node.lipschitz)
     if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF, n.SectionSolid, n.GizmoAxes, n.FluidSet):
         # IQ's ellipsoid is only approximate and its interior is steep
         # (gradients of 3 to 300 for 2:1 to 10:1 radii): no proven constant.

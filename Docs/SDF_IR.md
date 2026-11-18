@@ -82,6 +82,9 @@ Nodes:
   `PointSet` (`PointCloud`, over a live buffer), `FluidSet` (`FluidSystem`, over its live particles), `Slab` and `GizmoAxes` (the
   reference objects; the rest of them are existing nodes under a
   `Transform`).
+- `Custom(wgsl, fn, params, helpers, bounds, lipschitz, exact)`: a user shape as WGSL text plus a NumPy
+  function, with live `params` (`k[i]` in the WGSL), written through `CustomSDF`
+  (`Docs/DIRECT_SDF_TO_IR.md`). NumPy and WGSL only; the Taichi and Slang backends refuse it.
 - `Native`: an opaque `@ti.func`, for anything the IR doesn't describe: a user
   `direct_sdf` class. `Native` runs on the Taichi backend only;
   the analyses know only its optional bounds.
