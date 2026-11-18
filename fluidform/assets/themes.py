@@ -19,6 +19,9 @@ themes = {
         # Kept low and cool-neutral so it doesn't wash out the dark aesthetic.
         "skylight_color": [0.25, 0.28, 0.38],
         "skylight_intensity": 0.15,
+        # The light environment (issue #255): black like the backdrop, so the
+        # skylight and the lights are all there is.
+        "light_env": [0.0, 0.0, 0.0],
         "lights": [
             {'pos': [0.5, 0.8, 0.5], 'color': [1.0, 0.92, 0.83], 'intensity': 3.0, 'type': 'directional'},
             {'pos': [-30.0, 50.0, 30.0], 'color': [0.8, 0.8, 1.0], 'intensity': 2500.0},
@@ -30,8 +33,16 @@ themes = {
         # sky_color — see get_background()'s horizon->zenith gradient) rather
         # than a cold grey. Kept close together so Classic reads as a flat
         # warm-white studio backdrop instead of an outdoor sky gradient.
-        "bg_color": [0.92, 0.88, 0.8],
-        "sky_color": [0.93, 0.89, 0.81],
+        "bg_color": [0.8, 0.76, 0.69],
+        "sky_color": [0.82, 0.78, 0.71],
+        # The light environment (issue #255): what reflected and scattered rays
+        # and the ambient term see, apart from the backdrop above. A pale
+        # backdrop used as the light dome wrapped every part in near-white
+        # light (76-81 % of pixels past 0.9 after ACES). A studio instead: a
+        # dark horizon under a brighter overhead, so metals reflect a gradient
+        # and the key/fill/rim model the form.
+        "light_env": [0.04, 0.038, 0.036],
+        "light_env_sky": [0.38, 0.37, 0.36],
         "floor_color": [0.45, 0.42, 0.4],
         "bbox_color": [0.2, 0.18, 0.15],
         "slice_in": [0.8, 0.3, 0.1],
@@ -43,13 +54,11 @@ themes = {
             [0.2, 0.5, 0.9],
             [0.4, 0.7, 1.0]
         ],
-        # Warm white ambient fill, matching bg_color — this used to default
-        # to a hardcoded cool grey (0.55, 0.62, 0.72) regardless of theme,
-        # which is what actually made the background read cold/grey even
-        # after bg_color/sky_color were warmed up (skylight adds on top of
-        # them in get_background()).
+        # Warm white ambient fill, matching bg_color (it used to default to a
+        # hardcoded cool grey regardless of theme). It adds to the light
+        # environment, not the backdrop, and is kept low for the same reason.
         "skylight_color": [0.9, 0.85, 0.75],
-        "skylight_intensity": 0.4,
+        "skylight_intensity": 0.12,
         "lights": [
             # Warm directional key — slightly softer than the prior 3.5 so the
             # softer matte metals don't blow out under midday-sun intensity.
@@ -57,7 +66,7 @@ themes = {
             # Cool-leaning fill — introduces warm/cool contrast so forms model
             # properly against the warm parchment background.  Prior fill was
             # warm-on-warm, which flattened shapes.
-            {'pos': [-30.0, 50.0, 30.0], 'color': [0.85, 0.9, 1.0], 'intensity': 1800.0},
+            {'pos': [-30.0, 50.0, 30.0], 'color': [0.85, 0.9, 1.0], 'intensity': 1000.0},
             # Cool rim from behind — boosted to give metals a crisp silhouette
             # now that their body highlights are dimmer under the new BSDF.
             {'pos': [0.0, 100.0, -50.0], 'color': [0.85, 0.9, 1.0], 'intensity': 2800.0}
@@ -67,13 +76,10 @@ themes = {
         # Warm, low-sun look — dimmer overall than Classic, with the strong
         # cool backlight replaced by a soft warm rim.
         #
-        # bg_color is the HORIZON tone: it doubles as the ambient IBL term for
-        # diffuse/metallic shading (get_background/render_raytrace_sample use
-        # it as the HDRI-off fallback) AND as the base the build-plate floor
-        # overlay blends over at floor_alpha (0.8 by default) — a pale
-        # bg_color made the whole scene, floor included, wash out toward
-        # white after ACES + gamma. Kept darker/more saturated than a "sky"
-        # colour would suggest so ambient/floor brightness stays in check.
+        # bg_color is the HORIZON tone of the backdrop, and the base the
+        # build-plate floor overlay blends over at floor_alpha (0.8 by
+        # default). It used to double as the ambient light too, which washed
+        # the scene out toward white; light_env below is that now (#255).
         #
         # sky_color is the ZENITH tone: get_background() blends bg_color ->
         # sky_color by the ray's vertical component, so the sky actually
@@ -96,6 +102,10 @@ themes = {
         # rather than the constructor's cool-grey default.
         "skylight_color": [0.6, 0.45, 0.32],
         "skylight_intensity": 0.2,
+        # The light environment (issue #255): the dusk gradient's tones, dimmed,
+        # so the orange backdrop no longer lights every part as an orange dome.
+        "light_env": [0.2, 0.12, 0.07],
+        "light_env_sky": [0.08, 0.07, 0.11],
         "lights": [
             # Key: low, warm sun. `pos` is a direction for directional lights —
             # low y relative to x/z gives the shallow, near-horizon angle of

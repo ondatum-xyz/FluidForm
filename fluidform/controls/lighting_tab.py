@@ -1,4 +1,4 @@
-"""Lighting tab — Theme, Key Light, Ambient, and HDRI once one is loaded.
+"""Lighting tab — Theme, Exposure, Key Light, Ambient, and HDRI once one is loaded.
 
 The theme owns the rest of the lighting rig (background colours, the fill
 and rim lights, the ambient colour), so those stay theme-driven and are
@@ -27,6 +27,13 @@ def draw(gui, renderer, state):
         if new_idx != current_idx:
             r.set_theme(theme_names[new_idx])
         hint(gui, "Switching theme resets skylight/light colors")
+
+    exposure = float(getattr(r, "exposure", 1.0))
+    if section(gui, state, "exposure", "Exposure", summary=f"{exposure:.2f}×"):
+        new_exp = slider(gui, "Scene Exposure", exposure, 0.1, 4.0, unit="×")
+        if new_exp != exposure:
+            r.exposure = new_exp
+        hint(gui, "Scales the light before tone mapping; keeps the accumulated samples")
 
     key_summary = None
     if r.num_lights > 0:
@@ -61,7 +68,7 @@ def draw(gui, renderer, state):
             new_i = slider(gui, "Intensity", sky_i, 0.0, 2.0, unit="×")
             if new_i != sky_i:
                 r.skylight_intensity[None] = new_i
-            hint(gui, "Adds on top of the background/HDRI, not gated by it")
+            hint(gui, "Lights the scene on top of the theme's light environment")
 
     # HDRI only once load_hdri(path) has been called: before that the toggle
     # could only swap the background for black (issue #50).

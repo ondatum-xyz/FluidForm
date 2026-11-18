@@ -9,6 +9,8 @@ Needs wgpu.
 """
 from __future__ import annotations
 
+import dataclasses
+
 
 def _vec(v):
     return tuple(float(x) for x in (v.to_numpy() if hasattr(v, "to_numpy") else v))
@@ -167,8 +169,12 @@ def environment(scene, fields):
     from .wgsl_scene import Environment
     sky_on, sky_col, sky_int = fields["sky"]
     hdri_on, exposure = fields["hdri"]
+    light = getattr(scene, "active_theme_light", None)
+    light_sky = getattr(scene, "active_theme_light_sky", None)
     return Environment(_vec(scene.active_theme_bg), _vec(scene.active_theme_sky), bool(scene.use_gradient),
-                       sky_on, sky_col, sky_int, _hdri_image(scene) if hdri_on else None, exposure)
+                       sky_on, sky_col, sky_int, _hdri_image(scene) if hdri_on else None, exposure,
+                       None if light is None else _vec(light), None if light_sky is None else _vec(light_sky),
+                       float(getattr(scene, "exposure", 1.0)))
 
 
 def _fingerprint(x):
@@ -265,7 +271,10 @@ class SceneSync:
             if v["fp"] != old["fp"]:
                 fm, fl, fe, fd, fh = v["fp"]
                 om, ol, oe, od, oh = old["fp"]
-                if (fm, fl, fe) != (om, ol, oe):
+                if (fm, fl) == (om, ol) and fe != oe and _fingerprint(
+                        dataclasses.replace(v["env"], exposure=old["env"].exposure)) == oe:
+                    self.session.set_exposure(v["env"].exposure)      # tone map only: no restart
+                elif (fm, fl, fe) != (om, ol, oe):
                     self.session.update(v["mats"], v["lights"], v["env"])
                 if fh != oh:
                     self.ws.set_hidden(v["hidden"])

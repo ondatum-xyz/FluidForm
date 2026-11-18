@@ -6,6 +6,20 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Themes: the backdrop no longer lights the scene (issue #255).** Under the default Classic theme path-traced
+  scenes were washed out (76-81 % of pixels past 0.9 luminance): the camera-visible backdrop doubled as the light
+  dome, with the skylight added on top. The shaders now keep them apart. `background()` is the backdrop alone (no
+  skylight), seen by camera rays and rays only refracted since. The ambient term and every reflected or scattered ray
+  that escapes read the light environment (`light_env`): a theme's `light_env` / `light_env_sky` gradient (or
+  `Scene.set_light_environment`, or `Environment.light_color` / `light_zenith`; none falls back to the backdrop's
+  colours, as before) plus the skylight. Classic keeps its warm pale backdrop (a touch darker) over a dim studio light
+  environment (dark horizon, brighter overhead), skylight 0.4 to 0.12 and the fill 1800 to 1000. Golden Hour gets a
+  dimmed dusk light environment, and Dark gets an explicit black one. On test spheres Classic goes from 86 % of
+  pixels past 0.9 to 2 %. New: `Scene.exposure` (`Environment.exposure`, saved by `scene_io`), applied as
+  `aces(col * exposure)` in both tone maps, and a Lighting-tab Exposure slider; `PathSession.set_exposure`
+  re-tone-maps without dropping the samples. The environment rows grow by two (`wgsl_scene.ENV_HEAD`, lights from
+  row 6). Tests: `issue255_theme_exposure`; the goldens are regenerated.
+
 ---
 
 ## 0.3.0 (14 November 2026)

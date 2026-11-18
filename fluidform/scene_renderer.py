@@ -1187,6 +1187,12 @@ class Scene:
         # Default initialization to prevent AttributeError if theme is missing
         self.active_theme_bg = ti.Vector([0.0, 0.0, 0.0])
         self.active_theme_sky = ti.Vector([0.0, 0.0, 0.0])
+        # The light environment (issue #255): what lights the scene, apart from the
+        # backdrop the camera sees. None: the backdrop's colours (set_light_environment).
+        self.active_theme_light = None
+        self.active_theme_light_sky = None
+        # The display exposure: the radiance's multiplier before the tone map.
+        self.exposure = 1.0
         self.active_theme_floor = ti.Vector([0.5, 0.5, 0.5])
         self.active_theme_bbox = ti.Vector([0.8, 0.8, 0.8])
         self.active_theme_slice_in = ti.Vector([1.0, 0.5, 0.0])
@@ -3258,6 +3264,23 @@ class Scene:
         self.hdri_enabled[None] = 0
         self.hdri_exposure[None] = 1.0
 
+    def set_light_environment(self, color=None, sky_color=None) -> None:
+        """Set the light environment: the colour that lights the scene (the ambient
+        term, and every reflected or scattered ray that leaves it), apart from the
+        backdrop the camera sees (``background_color``, the theme's ``bg_color``).
+
+        ``color`` is the horizon, ``sky_color`` the zenith (blended as the
+        backdrop's gradient; default ``color``). ``None`` for ``color`` goes back
+        to lighting the scene with the backdrop's own colours. The skylight
+        (``set_skylight``) adds on top. A pale backdrop over a darker light
+        environment keeps a studio look without washing the scene out (issue #255).
+        """
+        if color is None:
+            self.active_theme_light = self.active_theme_light_sky = None
+            return
+        self.active_theme_light = [float(c) for c in color]
+        self.active_theme_light_sky = None if sky_color is None else [float(c) for c in sky_color]
+
     def set_skylight(self, color=None, intensity=None, enabled=None) -> None:
         """Configure the diffuse-ambient skylight fill.
 
@@ -4013,6 +4036,11 @@ class Scene:
             # gradient in get_background(); falls back to bg_color for themes
             # that don't define one so the gradient degenerates to a flat fill.
             self.active_theme_sky = ti.Vector(t.get('sky_color', t['bg_color']))
+            # light_env / light_env_sky: the light environment's horizon and zenith,
+            # apart from the backdrop (issue #255); a theme without them is lit by
+            # its backdrop colours, as before.
+            self.active_theme_light = t.get('light_env')
+            self.active_theme_light_sky = t.get('light_env_sky')
             self.active_theme_floor = ti.Vector(t['floor_color'])
             self.active_theme_bbox = ti.Vector(t['bbox_color'])
             self.active_theme_slice_in = ti.Vector(t['slice_in'])

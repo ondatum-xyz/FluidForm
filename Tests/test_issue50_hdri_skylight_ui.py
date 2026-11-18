@@ -151,8 +151,9 @@ def test_skylight_section_clarifies_stacking():
 
     lighting_tab.draw(gui, r, state)
 
-    clarified = any("not gated by it" in t for t in gui.texts)
-    _assert(clarified, "Skylight section clarifies it stacks on Background/HDRI",
+    # issue #255: the skylight lights the scene with the light environment, not the backdrop
+    clarified = any("light environment" in t for t in gui.texts)
+    _assert(clarified, "Skylight section says it stacks on the light environment",
             f"texts={gui.texts}")
 
 

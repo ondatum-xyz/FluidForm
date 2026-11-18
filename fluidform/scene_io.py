@@ -242,6 +242,8 @@ def save_scene(scene, path: str) -> None:
     }
     if getattr(scene, "background_color", None) is not None:
         settings["background_color"] = _vec_to_list(scene.background_color)
+    if float(getattr(scene, "exposure", 1.0)) != 1.0:
+        settings["exposure"] = float(scene.exposure)
     data["settings"] = settings
 
     # Lights
@@ -366,6 +368,7 @@ def load_scene(path: str, show_controls: bool = False, headless: bool = False):
         objects=objects,
         headless=headless,
     )
+    scene.exposure = float(settings.get("exposure", 1.0))
 
     log.info(f"[SceneIO] Loaded {len(objects)} objects from '{path}'")
     return scene

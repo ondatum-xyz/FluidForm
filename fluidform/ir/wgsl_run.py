@@ -476,19 +476,19 @@ class WgslScene:
             # the grid's own rows, for a grid hit no object claims
             mat = np.concatenate([mat, np.array([[0.8, 0.8, 0.8, 0.0], [0.0, 0.0, 0.0, 0.5],
                                                  [1.0, 1.45, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]], np.float32)])
-        e = np.zeros((4 + 3 * max(len(lights), 1), 4), np.float32)
+        H = self._ws.ENV_HEAD
+        e = np.zeros((H + 3 * max(len(lights), 1), 4), np.float32)
         e[0, :3], e[0, 3] = env.bg_color, float(env.use_gradient)
         e[1, :3], e[1, 3] = env.sky_zenith_color, float(env.skylight_enabled)
-        sky = np.asarray(env.skylight_color) * env.skylight_intensity
-        visible = np.dot(env.bg_color, env.bg_color) > 1e-8 or np.dot(env.sky_zenith_color, env.sky_zenith_color) > 1e-8
-        e[2, :3], e[2, 3] = sky, float(visible)
+        e[2, :3] = np.asarray(env.skylight_color) * env.skylight_intensity
         e[3, 0] = len(lights)
         if env.hdri is not None:
             e[3, 1], e[3, 2], e[3, 3] = env.hdri.shape[0], env.hdri_exposure, env.hdri.shape[1]
+        e[4, :3], e[5, :3] = env.light_rows()
         for k, light in enumerate(lights):
-            e[4 + 3 * k, :3], e[4 + 3 * k, 3] = light.pos, float(light.type)
-            e[5 + 3 * k, :3] = np.asarray(light.color) * light.intensity
-            e[6 + 3 * k, :3] = light.color
+            e[H + 3 * k, :3], e[H + 3 * k, 3] = light.pos, float(light.type)
+            e[H + 1 + 3 * k, :3] = np.asarray(light.color) * light.intensity
+            e[H + 2 + 3 * k, :3] = light.color
         # the paints' rows, after the environment's (MAT row 3 of a painted object points at them)
         rows, at, tex = [], len(mat) + len(e), 0
         for k, m in enumerate(materials):
@@ -547,6 +547,7 @@ class WgslScene:
         mat, e = self._shade_inputs(materials, lights, env)
         cfg[27] = len(mat)
         cfg[28] = min(max(int(max_bounces), 1), self._ws.GLASS_STACK - 1)
+        cfg[23] = ws.exposure_stops(env.exposure)
         extra = [(7, np.concatenate([mat, e]))]
         if env.hdri is not None:
             extra.append((11, _hdri_data(env)))
@@ -677,6 +678,13 @@ class PathSession:
             self._paint = self._ws.paint_flags(self._materials)
         self._dirty = True
 
+    def set_exposure(self, exposure) -> None:
+        """A new display exposure (``Environment.exposure``): only the tone map changes, so
+        the accumulation is kept and the display re-tone-mapped."""
+        self._env = dataclasses.replace(self._env, exposure=float(exposure))
+        if self._displayed:
+            self._show(self._shown_stride)
+
     def set_editor(self, editor) -> None:
         """New editor state (``wgsl_scene.Editor`` or None) for the scene. A
         change of the picked object only re-tints the display; any other
@@ -749,6 +757,7 @@ class PathSession:
     def _write_cfg(self, sample, stride, adaptive, bounces=None):
         cfg = self._cfg_base.copy()
         cfg[36] = float(self._use_prev)
+        cfg[23] = self._ws.exposure_stops(self._env.exposure)
         cfg[30], cfg[31], cfg[32], cfg[33], cfg[34] = sample, self.seed, stride, float(adaptive), self.threshold
         if bounces is not None:
             cfg[28] = bounces

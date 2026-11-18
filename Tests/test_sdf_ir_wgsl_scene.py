@@ -278,13 +278,13 @@ def test_shading(wgsl_run):
     check("diffuse sphere, centre pixel = Lambert + 0.15 ambient (NumPy)",
           float(np.abs(img[ci, cj] - _aces_gamma(want)).max()) < 2e-3,
           f"{np.round(img[ci, cj], 4)} vs {np.round(_aces_gamma(want), 4)}")
-    # a corner ray misses: background (gradient + skylight, no sun disk off-axis)
+    # a corner ray misses: the backdrop alone (gradient, no skylight since #255, no sun disk off-axis)
     rd = np.array([(0 - 0.5 * res[0]) / res[1], (0 - 0.5 * res[1]) / res[1], 1.5])
     rd = rd / np.linalg.norm(rd)
     rd = np.array([-rd[0] * 1.0, rd[1], rd[2]])  # right = -x for a +z camera
-    want_bg = _ambient(rd, env) + sky
+    want_bg = _ambient(rd, env)
     sun_dot = float(rd @ (np.array(sun.pos) / np.linalg.norm(sun.pos)))
-    check("a miss is the background: gradient plus skylight",
+    check("a miss is the backdrop: the gradient, without the skylight",
           sun_dot < 0.98 and float(np.abs(img[0, 0] - _aces_gamma(want_bg)).max()) < 2e-3,
           f"{np.round(img[0, 0], 4)} vs {np.round(_aces_gamma(want_bg), 4)}")
     emit = w.render(cam, tgt, [Material(color=tuple(alb), emissivity=0.5, radiance=(1.0, 0.0, 0.0))],
@@ -404,7 +404,7 @@ def test_shading_image(wgsl_run):
     for i in range(res[0]):
         for j in range(res[1]):
             if d[i, j] < 0:
-                ref[i, j] = _ambient(rd[i, j], env) + sky
+                ref[i, j] = _ambient(rd[i, j], env)         # the backdrop: no skylight (#255)
                 continue
             p = cam + d[i, j] * rd[i, j]
             g = np.array([numpy_eval.evaluate(trees[ids[i, j]], (p + e)[None])[0]
@@ -733,24 +733,28 @@ def test_shadows(wgsl_run):
 
 
 
-def _glass_centre(R0, tint, bg, max_b):
+def _glass_centre(R0, tint, bg, max_b, lit=None):
     """Whitted walk of the ray through a glass sphere's centre (normal
     incidence everywhere, so one reflectance R0 at every interface), as
     ``_GLASS_FN`` does it with the skylight on: an escaped ray adds the
-    background, a ray out of bounces adds it too."""
-    def walk(entering, depth, w):
+    backdrop ``bg`` while it has only been refracted, the light environment
+    ``lit`` (default ``bg``) once reflected (issue #255); a ray out of bounces
+    adds the same."""
+    lit = bg if lit is None else lit
+
+    def walk(entering, depth, w, seen):
         last = depth + 1 >= max_b
         tot = np.zeros(3)
         if entering:
-            tot += w * R0 * bg                                  # reflected back to the camera
+            tot += w * R0 * lit                                 # reflected back to the camera
             wt = w * (1 - R0)
-            tot += wt * bg if last else walk(False, depth + 1, wt)
+            tot += wt * (bg if seen else lit) if last else walk(False, depth + 1, wt, seen)
         else:
-            tot += w * (1 - R0) * np.asarray(tint) * bg         # leaves the sphere
+            tot += w * (1 - R0) * np.asarray(tint) * (bg if seen else lit)   # leaves the sphere
             wr = w * R0
-            tot += wr * bg if last else walk(False, depth + 1, wr)
+            tot += wr * lit if last else walk(False, depth + 1, wr, False)
         return tot
-    return walk(True, 0, 1.0)
+    return walk(True, 0, 1.0, True)
 
 
 def test_glass(wgsl_run):
@@ -759,7 +763,8 @@ def test_glass(wgsl_run):
     ci, cj = res[0] // 2, res[1] // 2
     env = Environment(bg_color=(0.2, 0.3, 0.4), use_gradient=False, skylight_enabled=True,
                       skylight_color=(0.6, 0.6, 0.6), skylight_intensity=0.5)
-    bg = np.asarray(env.bg_color) + np.asarray(env.skylight_color) * env.skylight_intensity
+    bg = np.asarray(env.bg_color)                                       # the backdrop
+    lit = bg + np.asarray(env.skylight_color) * env.skylight_intensity  # the light environment
     tint, ior = (0.9, 1.0, 0.8), 1.5
     ball = ir.Sphere(1.0)
     w = wgsl_run.WgslScene([ball])
@@ -767,11 +772,14 @@ def test_glass(wgsl_run):
     for mb in (2, 3, 5):
         img = w.render(cam, tgt, [Material(color=tint, alpha=0.2, ior=ior)], [], env, res,
                        glass=True, max_bounces=mb)
-        want = _aces_gamma(_glass_centre(R0, tint, bg, mb))
+        want = _aces_gamma(_glass_centre(R0, tint, bg, mb, lit))
         check(f"centre ray through a glass sphere, {mb} bounces: Fresnel series and tint (NumPy)",
               float(np.abs(img[ci, cj] - want).max()) < 2e-3,
               f"{np.round(img[ci, cj], 4)} vs {np.round(want, 4)}")
-    clear = w.render(cam, tgt, [Material(color=(1, 1, 1), alpha=0.2, ior=1.0)], [], env, res,
+    # Schlick still reflects a little at grazing angles with ior 1, and a reflected ray sees the
+    # light environment: make that the backdrop (no skylight) so the sphere can vanish
+    flat = Environment(bg_color=env.bg_color, use_gradient=False, skylight_enabled=True, skylight_intensity=0.0)
+    clear = w.render(cam, tgt, [Material(color=(1, 1, 1), alpha=0.2, ior=1.0)], [], flat, res,
                      glass=True, max_bounces=3)
     check("ior 1 and no tint is invisible (the background everywhere)",
           float(np.abs(clear - _aces_gamma(bg)).max()) < 2e-3, f"{np.abs(clear - _aces_gamma(bg)).max():.1e}")

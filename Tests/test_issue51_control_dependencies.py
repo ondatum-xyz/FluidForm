@@ -172,8 +172,8 @@ def test_lighting_tab_order():
     # Pure source inspection — no Scene needed (issue #83).
     import inspect
     src = inspect.getsource(lighting_tab.draw)
-    order = [src.index(k) for k in ('"theme"', '"key_light"', '"ambient"', '"hdri"')]
-    _assert(order == sorted(order), "Theme -> Key Light -> Ambient -> HDRI")
+    order = [src.index(k) for k in ('"theme"', '"exposure"', '"key_light"', '"ambient"', '"hdri"')]
+    _assert(order == sorted(order), "Theme -> Exposure -> Key Light -> Ambient -> HDRI")
     _assert("if r._hdri_loaded:" in src, "HDRI section is gated on a loaded HDRI")
 
 

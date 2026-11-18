@@ -170,6 +170,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue255_theme_exposure",
+        "file":    "test_issue255_theme_exposure.py",
+        "desc":    "Issue #255 regression: every built-in theme keeps test spheres (copper, steel, white, blue) under 5 % of pixels past 0.9 luminance; the backdrop is apart from the light environment; Environment/Scene exposure scales the radiance before ACES and PathSession.set_exposure keeps the samples (needs wgpu)",
+        "timeout": 180,
+    },
+    {
         "name":    "wgsl_march",
         "file":    "test_wgsl_march.py",
         "desc":    "WGSL sphere tracer on a roughened sphere and a close-up Box-Gyroid against a brute-force march: no ray steps through the surface, hits lie on it, no radial falloff (needs wgpu)",

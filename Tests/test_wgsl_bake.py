@@ -29,6 +29,7 @@ Taichi-only (``direct_sdf``) parts baked into grids for the WGSL renderer
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_bake.py
 """
+import dataclasses
 import sys
 from pathlib import Path
 
@@ -365,6 +366,10 @@ def test_overlap():
         sc.show_bbox = sc.show_floor = False
         path = sc.render_image(samples=32, seed=0, backend="wgsl")
         ws, mats, lights, env = wgsl_inputs(sc)
+        # lit by the backdrop (light_color None): the steel bore seen through the overlapping
+        # glass is a mirror, and Classic's dark light environment (#255) would leave it near
+        # black, its blue tint under the fixed threshold; this check is about the overlap, not the theme
+        env = dataclasses.replace(env, light_color=None, light_zenith=None)
         shade = ws.render(np.array(eye), np.array(at), mats, lights, env, (160, 100),
                           glass=True, shadows=True, max_bounces=4)
         blue[r] = [int((im[..., 2] - im[..., 0] > 0.2).sum()) for im in (path, shade)]
