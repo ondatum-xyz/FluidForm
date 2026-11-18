@@ -363,6 +363,12 @@ def test_overlap():
         eye, at = (0.0, 3.5, 2.2), (0.0, 0.6, 0.0)
         sc = Scene(name="rod", res=(160, 100), camera=Camera(eye, at), objects=[rod, steel], headless=True)
         sc.show_bbox = sc.show_floor = False
+        # This is about where the rays go, not how bright the lighting is: the
+        # blue test below is an absolute colour difference, so give it the
+        # bright, backdrop-lit scene it was tuned on (Classic's own lighting is
+        # dimmer since issue #255).
+        sc.set_light_env(1.0)
+        sc.set_skylight(intensity=0.4)
         path = sc.render_image(samples=32, seed=0, backend="wgsl")
         ws, mats, lights, env = wgsl_inputs(sc)
         shade = ws.render(np.array(eye), np.array(at), mats, lights, env, (160, 100),

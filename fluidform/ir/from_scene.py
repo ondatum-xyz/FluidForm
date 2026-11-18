@@ -168,7 +168,8 @@ def environment(scene, fields):
     sky_on, sky_col, sky_int = fields["sky"]
     hdri_on, exposure = fields["hdri"]
     return Environment(_vec(scene.active_theme_bg), _vec(scene.active_theme_sky), bool(scene.use_gradient),
-                       sky_on, sky_col, sky_int, _hdri_image(scene) if hdri_on else None, exposure)
+                       sky_on, sky_col, sky_int, _hdri_image(scene) if hdri_on else None, exposure,
+                       float(scene.light_env_scale), float(scene.exposure))
 
 
 def _fingerprint(x):

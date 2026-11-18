@@ -63,6 +63,13 @@ def draw(gui, renderer, state):
                 r.skylight_intensity[None] = new_i
             hint(gui, "Adds on top of the background/HDRI, not gated by it")
 
+    exp = float(getattr(r, "exposure", 1.0))
+    if section(gui, state, "exposure", "Exposure", summary=f"{exp:.2f}×"):
+        new_e = slider(gui, "Exposure", exp, 0.1, 4.0, unit="×")
+        if new_e != exp:
+            r.set_exposure(new_e)
+        hint(gui, "Before the tone map; the path tracer's view")
+
     # HDRI only once load_hdri(path) has been called: before that the toggle
     # could only swap the background for black (issue #50).
     if r._hdri_loaded:
