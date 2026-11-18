@@ -557,8 +557,9 @@ shades the hit pixels in a second kernel, and returns a float image
 scene reads from its object buffer, light fields and uniforms). It mirrors
 the opaque path of `render_raytrace_motion`, the preview tier: per-light
 Lambert, or Cook-Torrance for `metallic > 0.5`, unshadowed; emission;
-the skylight and horizon/zenith ambient at weight 0.15; the background with
-its skylight and sun disk; ACES and gamma 2.2. The normal is a central
+the skylight and horizon/zenith ambient (scaled by `Environment.light_env_scale`) at weight 0.15;
+the background (backdrop and sun disk; the camera's view, no skylight); ACES of the radiance times
+`Environment.exposure`, and gamma 2.2. The normal is a central
 difference of the hit object's raw field (the step guard only rescales it,
 and is irrelevant on the surface). The HDRI (`Environment.hdri`, see "The
 HDRI" below) and the editor's cuts and overlays (see "The editor") are
@@ -640,7 +641,9 @@ reflects with full weight; the tint (`color`) applies on exit only; a metallic
 coat blends the reflectance towards `fresnel_schlick(cos, color)`; the origin
 is pushed 0.005 off the interface; a ray that has used its `max_bounces`
 interactions adds the background along its direction, and an escaped
-secondary ray adds it only when the skylight is on (both as in Taichi).
+secondary ray adds it only when the skylight is on (both as in Taichi). A ray that has reflected or
+scattered reads `light_background` there (the backdrop's colours times `light_env_scale`, plus the skylight)
+rather than the backdrop; one that has only refracted still sees the backdrop.
 Secondary rays are traced by a 256-step march on `|d|`. Each ray first
 collects the BVH leaves it crosses (one stack walk, entry and exit distances,
 cap `GLASS_CAP` = 16, `glass_lists=True`) and marches only those, as the

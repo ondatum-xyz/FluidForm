@@ -177,6 +177,13 @@ class Environment:
     # image, hdri_pixels transposed), scaled by hdri_exposure; None: the colours above.
     hdri: object = None
     hdri_exposure: float = 1.0
+    # The light the scene sits in, apart from the backdrop the camera sees: the
+    # colour background (not the HDRI) scales by ``light_env_scale`` wherever it
+    # lights something (an escaped bounce, the ambient term). A pale studio
+    # backdrop (scale ~0.2) then isn't also a white dome. ``exposure`` multiplies
+    # the radiance before the tonemap.
+    light_env_scale: float = 1.0
+    exposure: float = 1.0
 
 
 @dataclass
@@ -1308,6 +1315,7 @@ fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 
 # ENV: [0] bg_color, use_gradient  [1] zenith, skylight_enabled
 #      [2] skylight colour * intensity, has_visible_environment  [3] n_lights
+#      [4] light_env_scale, exposure
 #      then per light: (pos, type), (colour * intensity, 0), (colour, 0)
 # MAT: per object (colour, metallic), (emission radiance * emissivity * 10, roughness),
 #      (alpha, ior, coat, coat roughness), (paint kind, its first row, 0, 0); the
@@ -1471,21 +1479,36 @@ fn ambient_env(dir: vec3<f32>, bg: vec3<f32>, zen: vec3<f32>, grad: f32) -> vec3
     return result;
 }}
 
+fn sun_disc(bg0: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {{
+    var bg = bg0;
+    if (u32(env(3).x) > 0u && env(5).w > 0.5) {{
+        let sun_dir = normalize(env(5).xyz);
+        let sun_dot = dot(rd, sun_dir);
+        if (sun_dot > 0.9985) {{
+            bg = env(7).xyz * 5.0;
+        }} else if (sun_dot > 0.98) {{
+            bg = bg + env(7).xyz * ((sun_dot - 0.98) / (0.9985 - 0.98)) * 0.5;
+        }}
+    }}
+    return bg;
+}}
+
+// What the camera sees where a ray escapes: the backdrop alone.
 fn background(rd: vec3<f32>) -> vec3<f32> {{
     let bg0 = env(0);
     var bg = ambient_env(rd, bg0.xyz, env(1).xyz, bg0.w);
     if (SKY_MAP && env(3).y > 0.5) {{ bg = sample_hdri(rd) * env(3).z; }}
+    return sun_disc(bg, rd);
+}}
+
+// What an escaped bounce lights the scene with: the backdrop's colours scaled
+// by light_env_scale (an HDRI is its own light, unscaled), plus the skylight.
+fn light_background(rd: vec3<f32>) -> vec3<f32> {{
+    let bg0 = env(0);
+    var bg = ambient_env(rd, bg0.xyz, env(1).xyz, bg0.w) * env(4).x;
+    if (SKY_MAP && env(3).y > 0.5) {{ bg = sample_hdri(rd) * env(3).z; }}
     if (env(1).w > 0.5 && env(2).w > 0.5) {{ bg = bg + env(2).xyz; }}
-    if (u32(env(3).x) > 0u && env(4).w > 0.5) {{
-        let sun_dir = normalize(env(4).xyz);
-        let sun_dot = dot(rd, sun_dir);
-        if (sun_dot > 0.9985) {{
-            bg = env(6).xyz * 5.0;
-        }} else if (sun_dot > 0.98) {{
-            bg = bg + env(6).xyz * ((sun_dot - 0.98) / (0.9985 - 0.98)) * 0.5;
-        }}
-    }}
-    return bg;
+    return sun_disc(bg, rd);
 }}
 
 fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {{
@@ -1543,8 +1566,8 @@ fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f3
     let metallic = m0.w;
     let roughness = m1.w;
     let bg0 = env(0u);
-    var ibl_diff = ambient_env(n, bg0.xyz, env(1u).xyz, bg0.w);
-    var ibl_spec = ambient_env(refl_dir, bg0.xyz, env(1u).xyz, bg0.w);
+    var ibl_diff = ambient_env(n, bg0.xyz, env(1u).xyz, bg0.w) * env(4u).x;
+    var ibl_spec = ambient_env(refl_dir, bg0.xyz, env(1u).xyz, bg0.w) * env(4u).x;
     if (SKY_MAP && env(3u).y > 0.5) {{
         ibl_diff = sample_hdri(n) * env(3u).z;
         ibl_spec = sample_hdri(refl_dir) * env(3u).z;
@@ -1557,8 +1580,8 @@ fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f3
     }}
     let n_lights = u32(env(3u).x);
     for (var l = 0u; l < n_lights; l = l + 1u) {{
-        let lp = env(4u + 3u * l);
-        var radiance = env(5u + 3u * l).xyz;
+        let lp = env(5u + 3u * l);
+        var radiance = env(6u + 3u * l).xyz;
         var l_dir = vec3<f32>(0.0, 0.0, 1.0);
         if (lp.w > 0.5) {{
             l_dir = normalize(lp.xyz);
@@ -1643,7 +1666,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }}
     }}
     if (OVERLAYS && C[70] > 0.5) {{ color = overlay(cam, rd, t_hit, color); }}
-    var mapped = pow(max(aces(color), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    var mapped = pow(max(aces(color * env(4u).y), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
     if (C[62] >= 0.0 && owner == C[62]) {{ mapped = picked(mapped); }}
     OUT[idx] = vec4<f32>(mapped, 1.0);
 }}
@@ -2000,13 +2023,15 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var thr = vec3<f32>(1.0);
     var medium = vec3<f32>(1.0);    // the tint of the glass the ray is in (see _GLASS_COLOR_FN)
     var terminated = false;
+    var see_bg = true;    // still the camera's ray or only refracted: it sees the backdrop, not the lighting
     for (var bounce = 0u; bounce < max_b; bounce = bounce + 1u) {{
         // the camera ray reads its pixel's tile list (see the tile kernel); later rays walk the BVH
         var tile_base = -1;
         if (bounce == 0u) {{ tile_base = i32(u32(C[35]) + ((j / {ts}u) * u32(C[25]) + i / {ts}u) * (1u + {tile_cap}u)); }}
         let r = march(ro, rd, tile_base);
         if (r.y < 0.0) {{
-            if (bounce == 0u || sky_on) {{ color = color + thr * background(rd); }}
+            if (see_bg && (bounce == 0u || sky_on)) {{ color = color + thr * background(rd); }}
+            else if (!see_bg && sky_on) {{ color = color + thr * light_background(rd); }}
             terminated = true;
             break;
         }}
@@ -2050,10 +2075,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             if (dot(rd_refr, rd_refr) < 0.01) {{
                 rd = rd - 2.0 * dot(nl, rd) * nl;
                 ro = p + nl * {bias};
+                see_bg = false;
             }} else if (u_refl < refl_p) {{
                 rd = rd - 2.0 * dot(nl, rd) * nl;
                 ro = p + nl * {bias};
                 thr = thr * refl / max(refl_p, 1e-6);
+                see_bg = false;
             }} else {{
                 thr = thr * (vec3<f32>(1.0) - refl) / max(1.0 - refl_p, 1e-6);
                 rd = rd_refr;
@@ -2068,10 +2095,12 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             rd = normalize((1.0 - a) * rd_r + a * cosine_hemisphere(n));
             ro = p + n * {bias};
             thr = thr * f;
+            see_bg = false;
         }} else {{
             // diffuse, under an optional clearcoat that reflects with probability
             // coat * Fresnel (F0 0.04), so neither branch is reweighted; with no coat no
             // random number is drawn
+            see_bg = false;
             var coat_hit = false;
             if (m2.z > 0.0) {{
                 let cos_c = max(dot(n, -rd), 0.0);
@@ -2087,7 +2116,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }}
         thr = thr * rr_scale;
     }}
-    if (!terminated) {{ color = color + thr * background(rd); }}
+    if (!terminated) {{ color = color + thr * select(light_background(rd), background(rd), see_bg); }}
     if (OVERLAYS && C[70] > 0.5) {{ color = overlay(cam, rd0, t0, color); }}
     if (color.x == color.x && color.y == color.y && color.z == color.z) {{
         // Welford: M2 = sum (x - mean_prev)(x - mean_new), so variance = M2 / (n - 1).
@@ -2145,7 +2174,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     var col = vec3<f32>(0.0);
     if (a.w > 0.0) { col = a.xyz / a.w; }
-    var shown = pow(max(aces(col), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    var shown = pow(max(aces(col * select(1.0, C[157], C[157] > 0.0)), vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
     // C[36] > 0: the camera just stopped; fade from the last moving frame (PREV) to the
     // accumulation as the pixel's samples build up (full weight at 8)
     if (C[36] > 0.5) { shown = mix(PREV[idx].xyz, shown, clamp(a.w / 8.0, 0.0, 1.0)); }

@@ -1216,6 +1216,12 @@ class Scene:
         self.skylight_intensity       = ti.field(dtype=ti.f32, shape=())
         self._init_set(self.skylight_intensity, 0.40)
 
+        # The light the scene sits in, apart from the backdrop the camera sees
+        # (the WGSL renderer; theme key 'light_env'), and the exposure before
+        # the tonemap. Plain floats: the viewer re-reads them with the rest.
+        self.light_env_scale = 1.0
+        self.exposure = 1.0
+
         self.current_theme = theme
         self._after_alloc(self.set_theme, theme)
         # Note: set_theme() above already populates all 3 lights from the
@@ -3288,6 +3294,24 @@ class Scene:
         if enabled is not None:
             self.skylight_enabled[None] = 1 if enabled else 0
 
+    def set_light_env(self, scale):
+        """How much of the background colour lights the scene (WGSL renderer).
+
+        The backdrop the camera sees and the light an escaped bounce or the
+        ambient term takes from it are separate: ``scale`` multiplies the
+        colour background (not an HDRI) for the second. 1.0 lights the scene
+        with the full backdrop; a pale studio backdrop wants about 0.2, or the
+        scene sits in a white dome and washes out. Themes set it with the
+        ``'light_env'`` key.
+        """
+        self.light_env_scale = float(max(scale, 0.0))
+        self._view_dirty = True
+
+    def set_exposure(self, exposure):
+        """Multiplier on the radiance before the tonemap (WGSL renderer); 1.0 is neutral."""
+        self.exposure = float(max(exposure, 0.0))
+        self._view_dirty = True
+
     @ti.kernel
     def _reduce_particle_aabb(self, pos: ti.template(), n: ti.i32):
         """Phase 22 (#40): GPU-side min/max reduction over live particles.
@@ -4028,6 +4052,8 @@ class Scene:
                 self.skylight_color[None] = ti.Vector(t['skylight_color'])
             if hasattr(self, 'skylight_intensity') and 'skylight_intensity' in t:
                 self.skylight_intensity[None] = float(t['skylight_intensity'])
+            self.light_env_scale = float(t.get('light_env', 1.0))
+            self._view_dirty = True
 
             for i, light in enumerate(t['lights']):
                 self.lights[i].pos = light['pos']

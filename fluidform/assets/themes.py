@@ -49,7 +49,11 @@ themes = {
         # after bg_color/sky_color were warmed up (skylight adds on top of
         # them in get_background()).
         "skylight_color": [0.9, 0.85, 0.75],
-        "skylight_intensity": 0.4,
+        "skylight_intensity": 0.12,
+        # The backdrop stays pale for the camera, but lights the scene at a
+        # sixth, with the skylight cut from 0.4: unscaled they made a white
+        # dome around every part, and the parts washed out (issue #255).
+        "light_env": 0.15,
         "lights": [
             # Warm directional key — slightly softer than the prior 3.5 so the
             # softer matte metals don't blow out under midday-sun intensity.
