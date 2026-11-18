@@ -153,6 +153,18 @@ Then the type-id dispatch (`evaluate_primitive`, the `_sdf_*` functions,
 `obj_buffer`, BVH upload, cell lists, IR entries: about 3,000 lines), and the closures in
 `primitives.py`, `infills.py`, `geometry_object.py`.
 
+**Status (2026-11-16, branch `feature/taichi-step5`):** the NumPy/WGSL paths are in for everything on this list
+except what needs a `direct_sdf` object. `closest_point` and `surface_normal` evaluate the IR through
+`scene_sampling.sample_points` (the owning object and the 4-tap normal match the Taichi kernels exactly);
+`bake_sdf_grid` samples the grid through `scene_sampling.sample_grid` (chunked, WGSL above 200k points, 0.1 s for 256^3)
+and writes it with `GridStore.set`; `overhang_ramp` is NumPy. The printability, voxel, marching-cubes and fluid
+obstacle paths were already IR-first. What still reaches a Taichi kernel, all of it behind a "an object has a
+`Native` (`direct_sdf`) part" check that step 6 removes: `_closest_point_kernel`, `_surface_normal_kernel`,
+`_bake_dense_pass`, `fill_printability_grid`, `fill_voxel_grid`/`_colors`, `rendered_sdf`'s marching-cubes sampler,
+`_freeze_grid` and `FluidSystem._step_taichi`. Also left: a scene with grid edits beside non-bakeable objects
+(`sample_grid(rendered=True)` returns None, since the renderer `min()`s the grid with an analytic layer there).
+The type-id dispatch and the closures themselves go after step 6.
+
 ### 6. User `direct_sdf` classes (decided: A)
 
 Without Taichi a user formula needs another way in. Options:

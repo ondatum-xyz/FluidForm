@@ -15,7 +15,7 @@ from .point_cloud import PointCloud
 from .fluid_system import FluidSystem
 from .undo_stack import UndoStack
 from .window_title import strip_fps_from_window_titles
-from . import __version__, grid_ops
+from . import __version__, grid_ops, scene_sampling
 from .grid_store import GridStore
 from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
@@ -566,42 +566,29 @@ OVERHANG_NEAR = (1.00, 0.80, 0.05)   # yellow — near / at the threshold
 OVERHANG_OVER = (0.95, 0.10, 0.10)   # red    — needs support
 
 
-@ti.func
 def _overhang_tint(dot_val, sin_thresh):
-    """The overlay colour and blend weight (times the overlay's alpha) for a
-    face whose normal · build direction is ``dot_val``, against a threshold
-    of ``sin_thresh`` = sin(self-supporting angle from vertical).
+    """The overlay colour and blend weight (times the overlay's alpha) for faces
+    whose normal · build direction is ``dot_val`` (an array), against a threshold
+    of ``sin_thresh`` = sin(self-supporting angle from vertical): an (n, 3) colour
+    array and an (n,) weight array. The WGSL overlay (``wgsl_scene``) is the same
+    function.
 
     Faces up or sideways: a light green tint. Faces down but within the
     threshold: green toward yellow as they near it, half strength. Past it:
     yellow → red with severity, full strength."""
-    col_ok   = ti.Vector(OVERHANG_OK)
-    col_marg = ti.Vector(OVERHANG_NEAR)
-    col_over = ti.Vector(OVERHANG_OVER)
-    col = col_ok
-    weight = 0.25
-    if dot_val < -sin_thresh:
-        severity = ti.math.clamp(
-            (-dot_val - sin_thresh) / ti.max(1.0 - sin_thresh, 1e-4), 0.0, 1.0)
-        col = ti.math.mix(col_marg, col_over, severity)
-        weight = 1.0
-    elif dot_val < 0.0:
-        t_marg = -dot_val / ti.max(sin_thresh, 1e-4)
-        col = ti.math.mix(col_ok, col_marg, t_marg * 0.6)
-        weight = 0.5
+    dot_val = np.asarray(dot_val, np.float64)
+    ok, marg, over = (np.array(c, np.float64) for c in (OVERHANG_OK, OVERHANG_NEAR, OVERHANG_OVER))
+    col = np.tile(ok, (dot_val.size, 1))
+    weight = np.full(dot_val.size, 0.25)
+    past = dot_val < -sin_thresh
+    near = ~past & (dot_val < 0.0)
+    severity = np.clip((-dot_val - sin_thresh) / max(1.0 - sin_thresh, 1e-4), 0.0, 1.0)[past, None]
+    col[past] = marg + (over - marg) * severity
+    weight[past] = 1.0
+    t_marg = (-dot_val[near] / max(sin_thresh, 1e-4))[:, None]
+    col[near] = ok + (marg - ok) * (t_marg * 0.6)
+    weight[near] = 0.5
     return col, weight
-
-
-@ti.kernel
-def _sample_overhang_ramp(out: ti.types.ndarray(dtype=ti.f32, ndim=2), threshold: ti.f32):
-    n = out.shape[0]
-    for k in range(n):
-        # Overhang angle past vertical, 0 (a wall) to 90° (a flat ceiling).
-        a = ti.cast(k, ti.f32) / ti.cast(ti.max(n - 1, 1), ti.f32) * (0.5 * ti.math.pi)
-        col, weight = _overhang_tint(-ti.sin(a), ti.sin(threshold))
-        for c in ti.static(range(3)):
-            out[k, c] = col[c]
-        out[k, 3] = weight
 
 
 def overhang_ramp(n, threshold):
@@ -610,9 +597,11 @@ def overhang_ramp(n, threshold):
     angle of ``threshold`` radians: an (n, 4) float32 array of r, g, b and
     the overlay's blend weight (0.25 / 0.5 / 1). Runs the overlay's own
     colour function, ``_overhang_tint``."""
-    out = np.zeros((int(n), 4), np.float32)
-    _sample_overhang_ramp(out, float(threshold))
-    return out
+    n = int(n)
+    # Overhang angle past vertical, 0 (a wall) to 90° (a flat ceiling).
+    a = np.arange(n, dtype=np.float64) / max(n - 1, 1) * (0.5 * np.pi)
+    col, weight = _overhang_tint(-np.sin(a), np.sin(float(threshold)))
+    return np.concatenate([col, weight[:, None]], axis=1).astype(np.float32)
 
 
 @ti.data_oriented
@@ -1600,6 +1589,16 @@ class Scene:
         it). Marching through the cached grid is therefore as before phase
         3 for warped objects; analytic marching is guarded.
         """
+        gmin = self.grid_bounds_min[None].to_numpy().astype(np.float64)
+        gsize = self.grid_size[None].to_numpy().astype(np.float64)
+        res = tuple(self.grid_res)
+        # The IR on NumPy/WGSL: exact (unguarded) distances, no Taichi. None when an object has
+        # a Taichi-only (direct_sdf) part: the Taichi kernel bakes it (step 6 of
+        # Docs/plans/after_0.2.0.md retires that).
+        data = scene_sampling.sample_grid(self, gmin, gsize / (np.array(res) - 1.0), res)
+        if data is not None:
+            self.grid_store.set(data)
+            return
         self._ir_guard_on = False
         try:
             self._bake_dense_pass()
@@ -2147,6 +2146,14 @@ class Scene:
           dist   : float — signed distance from query to surface.
           obj_id : int   — index into self.objects.
         """
+        q = np.array([float(point[0]), float(point[1]), float(point[2])], np.float64)
+        got = scene_sampling.sample_points(self, q[None, :], backend="numpy", with_ids=True)
+        if got is not None:
+            d, ids = float(got[0][0]), int(got[1][0])
+            n = self._object_normal(q, ids) if ids >= 0 else np.array([0.0, 1.0, 0.0])
+            return {'point': tuple(float(x) for x in q - n * d), 'normal': tuple(float(x) for x in n),
+                    'dist': d, 'obj_id': ids}
+        # A direct_sdf (Taichi-only) object: the Taichi kernel, until step 6 of Docs/plans/after_0.2.0.md.
         self._build_bvh()
         self._ensure_grid_clean()
         p = ti.Vector([float(point[0]), float(point[1]), float(point[2])])
@@ -2161,6 +2168,17 @@ class Scene:
             'dist': float(meta[1]),
             'obj_id': int(meta[0]),
         }
+
+    def _object_normal(self, p, obj_idx):
+        """Unit normal of ``self.objects[obj_idx]`` at ``p``: the tetrahedral 4-tap gradient
+        ``get_normal_optimized`` uses (h = 0.0005), on the object's IR in NumPy."""
+        from .ir import numpy_eval, scene_field
+        tree = scene_field.with_field(self.objects[obj_idx].to_ir(), self, scene_field.state(self))
+        k = np.array([[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]])
+        h = 0.0005
+        v = np.asarray(numpy_eval.evaluate(tree, np.asarray(p, np.float64)[None, :] + k * h), np.float64)
+        n = (k * v[:, None]).sum(axis=0)
+        return n / (np.linalg.norm(n) or 1.0)
 
     @ti.kernel
     def _closest_point_kernel(self, p: ti.math.vec3, result: ti.template()):
@@ -2186,6 +2204,13 @@ class Scene:
         -------
         tuple — (nx, ny, nz) normalised surface normal.
         """
+        q = np.array([float(point[0]), float(point[1]), float(point[2])], np.float64)
+        got = scene_sampling.sample_points(self, q[None, :], backend="numpy", with_ids=True)
+        if got is not None:
+            ids = int(got[1][0])
+            n = self._object_normal(q, ids) if ids >= 0 else np.array([0.0, 1.0, 0.0])
+            return tuple(float(x) for x in n)
+        # A direct_sdf (Taichi-only) object: the Taichi kernel, until step 6 of Docs/plans/after_0.2.0.md.
         self._build_bvh()
         p = ti.Vector([float(point[0]), float(point[1]), float(point[2])])
         result = ti.Vector.field(3, dtype=ti.f32, shape=2)  # [normal, (obj_id, 0, 0)]
