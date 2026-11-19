@@ -646,6 +646,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_conformal_cooling",
+        "file":    "test_example_conformal_cooling.py",
+        "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; water in the spiral, risers and galleries; water, lattice, steel and brass apart; the cutaway removes the +X/+Z quarter",
+        "timeout": 300,
+    },
+    {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
         "desc":    "AM showcase example: four direct-SDF parts; round bearing seat, skin hollow throughout the cavity, one Gyroid in plate, legs and housing up to the bore's skin, denser near the loads, none outside the cavity, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",

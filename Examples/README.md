@@ -244,7 +244,8 @@ the walls lean. Startup: 17 s / 4.8 s (default 3 cores; more with `--sections`).
 with a spiral cooling channel held at constant depth under the moulding
 surface, risers and galleries derived from the spiral, a graded gyroid
 interior, brass fittings and dowels, and the ejected moulding.
-Quarter-section cutaway. Startup: 5.9 s / 1.0 s.
+Quarter-section cutaway. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+Startup: 5.9 s / 1.0 s.
 
 ### `Advanced/example_mechanical_assembly.py`
 **Single-Stage Gearbox Assembly** — a parametric spur-gear reducer: a

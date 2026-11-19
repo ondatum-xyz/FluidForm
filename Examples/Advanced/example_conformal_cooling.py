@@ -38,9 +38,9 @@ The inlet and outlet risers sit where the spiral starts and ends, so they
 are derived too. The lattice zone is the same depth field pushed deeper,
 and the moulding is the same surface thickened outwards.
 
-All parts are `direct_sdf` primitives defined here (like main.py's heat
-exchanger): five scene objects, no baked grids, and no use of the
-one-CSG-op-per-object slot. A quarter is cut away (+X, +Z) to show the
+All parts are `CustomSDF`s defined here, each written once in WGSL (the
+renderer) and once in NumPy (everything else): five scene objects, no baked
+grids, and no use of the one-CSG-op-per-object slot. A quarter is cut away (+X, +Z) to show the
 channel section, the lattice, a riser and a gallery.
 
 Key parameters (build_insert / build_scene keyword arguments, mm)
@@ -55,9 +55,6 @@ Key parameters (build_insert / build_scene keyword arguments, mm)
 Run:
     python Examples/Advanced/example_conformal_cooling.py
 
-Startup: about 6 s on a cold kernel cache, about 1 s once cached (Apple
-Silicon, Metal); about 37 ms a frame at 1280x720 in Direct mode. Ray Trace
-mode compiles its own kernel the first time you switch to it.
 """
 
 import math
@@ -65,7 +62,10 @@ from dataclasses import dataclass
 
 import taichi as ti
 
-from fluidform.geometry_object import GeometryObject, Material
+import numpy as np
+
+from fluidform.custom_sdf import CustomSDF
+from fluidform.geometry_object import Material
 from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 
@@ -197,62 +197,214 @@ def design_insert(core_half_x=44.0, core_half_z=30.0, core_corner_r=26.0,
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  Small SDF helpers
+#  The formula: WGSL (the renderer) and NumPy (everything else), step for step
 # ═══════════════════════════════════════════════════════════════════════════
 
-@ti.func
-def _smin(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
-    h = ti.max(k - ti.abs(a - b), 0.0) / k
-    return ti.min(a, b) - h * h * h * k / 6.0
+_WGSL_BLOCKS = """
+fn PFX_smin(a: f32, c: f32, kk: f32) -> f32 {
+    let h = max(kk - abs(a - c), 0.0) / kk;
+    return min(a, c) - h * h * h * kk / 6.0;
+}
+fn PFX_smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+// Exact 2D SDF of a rounded rectangle (inside and out).
+fn PFX_round_rect(x: f32, z: f32, hx: f32, hz: f32, rad: f32) -> f32 {
+    let q = vec2<f32>(abs(x) - hx + rad, abs(z) - hz + rad);
+    return length(max(q, vec2<f32>(0.0))) + min(max(q.x, q.y), 0.0) - rad;
+}
+// Capped cylinder from radial distance and axial coordinate.
+fn PFX_cyl(radial: f32, axial: f32, lo: f32, hi: f32) -> f32 {
+    let da = abs(axial - 0.5 * (lo + hi)) - 0.5 * (hi - lo);
+    return min(max(radial, da), 0.0) + length(vec2<f32>(max(radial, 0.0), max(da, 0.0)));
+}
+// 2D regular hexagon SDF, flats facing +-v.
+fn PFX_hex(u: f32, v: f32, apothem: f32) -> f32 {
+    let kx = -0.8660254;
+    let ky = 0.5;
+    let kz = 0.57735;
+    var c = abs(vec2<f32>(u, v));
+    c = c - 2.0 * min(kx * c.x + ky * c.y, 0.0) * vec2<f32>(kx, ky);
+    let e = clamp(c.x, -kz * apothem, kz * apothem);
+    return length(c - vec2<f32>(e, apothem)) * sign(c.y - apothem);
+}
+fn PFX_seg(p: vec3<f32>, a: vec3<f32>, c: vec3<f32>, radius: f32) -> f32 {
+    let pa = p - a;
+    let ca = c - a;
+    let h = clamp(dot(pa, ca) / dot(ca, ca), 0.0, 1.0);
+    return length(pa - ca * h) - radius;
+}
+// (n, s) in the profile plane: depth below the core surface and arc length along the channel's path.
+fn PFX_profile(w: f32, y: f32) -> vec2<f32> {
+    let along = -w * PFX_sin_t + (y - PFX_H) * PFX_cos_t;
+    let h_wall = w * PFX_cos_t + (y - PFX_H) * PFX_sin_t;
+    let h_top = y - PFX_Ht;
+    var n = 0.0;
+    var s = 0.0;
+    if (along <= PFX_L1) {
+        n = max(h_wall, h_top);
+        s = along;
+    } else if (w <= PFX_wc) {
+        n = max(h_wall, h_top);
+        s = PFX_s_top + (PFX_wc - w);
+    } else {
+        let dw = w - PFX_wc;
+        let dy = y - PFX_yc;
+        n = sqrt(dw * dw + dy * dy) - PFX_Rf;
+        let ang = clamp(atan2(dy, dw), PFX_theta, 0.5 * PFX_PI);
+        s = PFX_L1 + PFX_rho_c * (ang - PFX_theta);
+    }
+    return vec2<f32>(n, s);
+}
+// The conformal channel: a tube round n = -d whose arc length climbs one pitch per turn.
+fn PFX_spiral(p: vec3<f32>, n: f32, s: f32, radius: f32) -> f32 {
+    let frac = (atan2(p.z, -p.x) + PFX_PI) * PFX_inv_2pi;
+    let f = s - PFX_s0 - PFX_pitch * frac;
+    let k = clamp(floor(f / PFX_pitch + 0.5), 0.0, PFX_turns - 1.0);
+    let g = f - k * PFX_pitch;
+    return 0.9 * (length(vec2<f32>(n + PFX_d, g)) - radius);
+}
+// Spiral + both risers + both galleries, all of tube `radius`, the galleries out to |x| = gal_end.
+fn PFX_circuit(p: vec3<f32>, n: f32, s: f32, radius: f32, gal_end: f32) -> f32 {
+    var d = PFX_spiral(p, n, s, radius);
+    d = min(d, PFX_seg(p, vec3<f32>(PFX_x_in, PFX_y_gal_in, 0.0), vec3<f32>(PFX_x_in, PFX_y_in, 0.0), radius));
+    d = min(d, PFX_seg(p, vec3<f32>(PFX_x_in, PFX_y_gal_in, 0.0), vec3<f32>(gal_end, PFX_y_gal_in, 0.0), radius));
+    d = min(d, PFX_seg(p, vec3<f32>(PFX_x_out, PFX_y_gal_out, 0.0), vec3<f32>(PFX_x_out, PFX_y_out, 0.0), radius));
+    d = min(d, PFX_seg(p, vec3<f32>(PFX_x_out, PFX_y_gal_out, 0.0), vec3<f32>(-gal_end, PFX_y_gal_out, 0.0), radius));
+    return d;
+}
+// Port i (0 inlet on +X, 1 outlet on -X): (axial distance out of the face, radial distance, height off the axis).
+fn PFX_port(p: vec3<f32>, i: f32) -> vec3<f32> {
+    let sgn = 1.0 - 2.0 * i;
+    let yg = PFX_y_gal_in * (1.0 - i) + PFX_y_gal_out * i;
+    return vec3<f32>(sgn * p.x - PFX_A, length(vec2<f32>(p.y - yg, p.z)), p.y - yg);
+}
+// Brass hose fitting: shank in the counterbore, hex, barbed tail, drilled through.
+fn PFX_fitting(p: vec3<f32>, i: f32) -> f32 {
+    let f = PFX_port(p, i);
+    let u = f.x;
+    let rad = f.y;
+    let shank = PFX_cyl(rad - (PFX_port_r - 0.1), u, -PFX_port_depth, 0.5);
+    let nut = max(PFX_hex(f.z, p.z, 7.5), abs(u - 3.5) - 3.5);
+    let tail = PFX_cyl(rad - 3.6, u, 6.0, 22.0);
+    let barb = max((rad - (4.9 - 0.3 * (u - 11.0))) * 0.958, abs(u - 13.0) - 2.0);
+    let barb2 = max((rad - (4.9 - 0.3 * (u - 16.0))) * 0.958, abs(u - 18.0) - 2.0);
+    let solid = min(min(shank, nut), min(tail, min(barb, barb2)));
+    return max(solid, -PFX_cyl(rad - 2.2, u, -PFX_port_depth - 1.0, 23.0));
+}
+"""
+
+_WGSL_PART = {
+    _MOULDING: """
+    let q = p - vec3<f32>(0.0, PFX_lift, 0.0);
+    let w = PFX_round_rect(q.x, q.z, PFX_a, PFX_b, PFX_rc);
+    let ns = PFX_profile(w, q.y);
+    let surf = PFX_smin(q.y - PFX_H, max(ns.x, PFX_H - 4.0 - q.y), PFX_fillet_k);
+    var d = max(abs(surf - 0.5 * PFX_t) - 0.5 * PFX_t, w - PFX_lip);""",
+    _HARDWARE: """
+    var d = min(PFX_fitting(p, 0.0), PFX_fitting(p, 1.0));
+    let rad = length(vec2<f32>(p.x, abs(p.z) - PFX_dowel_z));
+    let top = PFX_H + PFX_dowel_proud;
+    var dowel = PFX_cyl(rad - (PFX_dowel_r - 0.05), p.y, PFX_H - PFX_dowel_depth, top);
+    dowel = max(dowel, (rad + p.y - top - PFX_dowel_r + 1.0) * 0.7071);
+    d = min(d, dowel);""",
+    _LATTICE: """
+    let depth = -(n + PFX_cavity_depth);
+    let level = mix(PFX_level_dense, PFX_level_sparse, PFX_smoothstep(0.0, PFX_grade_depth, depth));
+    let sp = p * PFX_freq;
+    let g = sin(sp.x) * cos(sp.y) + sin(sp.y) * cos(sp.z) + sin(sp.z) * cos(sp.x);
+    var d = max((abs(g) - level) * PFX_lat_scale, cavity - 0.2);""",
+    _COOLANT: """
+    var d = PFX_circuit(p, n, s, PFX_r - 0.35, PFX_A - PFX_port_depth);
+    for (var i = 0; i < 2; i = i + 1) {
+        let f = PFX_port(p, f32(i));
+        d = min(d, PFX_cyl(f.y - 1.9, f.x, -PFX_port_depth - 0.5, 22.5));
+    }""",
+    _BODY: """
+    let block = max(PFX_round_rect(p.x, p.z, PFX_A, PFX_Bz, PFX_block_r), abs(p.y - 0.5 * PFX_H) - 0.5 * PFX_H);
+    let core = max(n, PFX_H - 4.0 - p.y);
+    var d = PFX_smin(block, core, PFX_fillet_k);
+    var voids = min(cavity, PFX_circuit(p, n, s, PFX_r, PFX_A + 1.0));
+    for (var i = 0; i < 2; i = i + 1) {
+        let f = PFX_port(p, f32(i));
+        voids = min(voids, PFX_cyl(f.y - PFX_port_r, f.x, -PFX_port_depth, 1.0));
+    }
+    let ax = abs(p.x);
+    let az = abs(p.z);
+    let r_bolt = length(vec2<f32>(ax - PFX_bolt_x, az - PFX_bolt_z));
+    let bolt = min(r_bolt - PFX_bolt_r, PFX_cyl(r_bolt - PFX_cbore_r, p.y, PFX_H - PFX_cbore_depth, PFX_H + 1.0));
+    let eject = length(vec2<f32>(ax - PFX_eject_x, az - PFX_eject_z)) - PFX_eject_r;
+    let dowel = PFX_cyl(length(vec2<f32>(p.x, az - PFX_dowel_z)) - PFX_dowel_r, p.y, PFX_H - PFX_dowel_depth, PFX_H + 1.0);
+    voids = min(voids, min(min(bolt, eject), dowel));
+    d = max(d, -voids);""",
+}
+
+# The body, lattice and coolant all start from the profile coordinates and the lattice cavity.
+_WGSL_CORE = """
+    let w = PFX_round_rect(p.x, p.z, PFX_a, PFX_b, PFX_rc);
+    let ns = PFX_profile(w, p.y);
+    let n = ns.x;
+    let s = ns.y;
+    let sleeve = length(vec2<f32>(p.x - PFX_x_out, p.z)) - PFX_sleeve_r;
+    let cavity = max(max(n + PFX_cavity_depth, PFX_cavity_floor - p.y), -sleeve);"""
 
 
-@ti.func
-def _smoothstep(e0: ti.f32, e1: ti.f32, x: ti.f32) -> ti.f32:
-    t = ti.math.clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+def _hyp(u, v):
+    return np.sqrt(u * u + v * v)
+
+
+def _smin(a, b, k):
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * h * k / 6.0
+
+
+def _smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
-@ti.func
-def _round_rect(x: ti.f32, z: ti.f32, hx: ti.f32, hz: ti.f32, rad: ti.f32) -> ti.f32:
+def _round_rect(x, z, hx, hz, rad):
     """Exact 2D SDF of a rounded rectangle (inside and out)."""
-    q = ti.Vector([ti.abs(x) - hx + rad, ti.abs(z) - hz + rad])
-    return ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0)]).norm() + ti.min(ti.max(q.x, q.y), 0.0) - rad
+    qx, qz = np.abs(x) - hx + rad, np.abs(z) - hz + rad
+    return _hyp(np.maximum(qx, 0.0), np.maximum(qz, 0.0)) + np.minimum(np.maximum(qx, qz), 0.0) - rad
 
 
-@ti.func
-def _cyl(radial: ti.f32, axial: ti.f32, lo: ti.f32, hi: ti.f32) -> ti.f32:
+def _cyl(radial, axial, lo, hi):
     """Capped cylinder from radial distance and axial coordinate."""
-    da = ti.abs(axial - 0.5 * (lo + hi)) - 0.5 * (hi - lo)
-    return ti.min(ti.max(radial, da), 0.0) + ti.Vector([ti.max(radial, 0.0), ti.max(da, 0.0)]).norm()
+    da = np.abs(axial - 0.5 * (lo + hi)) - 0.5 * (hi - lo)
+    return np.minimum(np.maximum(radial, da), 0.0) + _hyp(np.maximum(radial, 0.0), np.maximum(da, 0.0))
 
 
-@ti.func
-def _hex(u: ti.f32, v: ti.f32, apothem: ti.f32) -> ti.f32:
+def _hex(u, v, apothem):
     """2D regular hexagon SDF, flats facing +-v."""
-    k = ti.Vector([-0.8660254, 0.5, 0.57735])
-    c = ti.abs(ti.Vector([u, v]))
-    c -= 2.0 * ti.min(k.x * c.x + k.y * c.y, 0.0) * ti.Vector([k.x, k.y])
-    e = ti.math.clamp(c.x, -k.z * apothem, k.z * apothem)
-    return (c - ti.Vector([e, apothem])).norm() * ti.math.sign(c.y - apothem)
+    kx, ky, kz = -0.8660254, 0.5, 0.57735
+    cx, cy = np.abs(u), np.abs(v)
+    m = 2.0 * np.minimum(kx * cx + ky * cy, 0.0)
+    cx, cy = cx - m * kx, cy - m * ky
+    e = np.clip(cx, -kz * apothem, kz * apothem)
+    return _hyp(cx - e, cy - apothem) * np.sign(cy - apothem)
+
+
+def _seg(x, y, z, a, b, radius):
+    px, py, pz = x - a[0], y - a[1], z - a[2]
+    bx, by, bz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    h = np.clip((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz), 0.0, 1.0)
+    return np.sqrt((px - bx * h) ** 2 + (py - by * h) ** 2 + (pz - bz * h) ** 2) - radius
 
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  The insert's parts
 # ═══════════════════════════════════════════════════════════════════════════
 
-@ti.data_oriented
-class CoreInsertPart(GeometryObject):
+class CoreInsertPart(CustomSDF):
     """One part of the insert (body, lattice, coolant, hardware or moulding),
-    chosen by `part`. Every dimension is a Python float, folded into the
-    kernel as a constant; `ti.static(self.part == ...)` compiles only the
-    branch this object needs."""
-
-    direct_sdf = True
+    chosen by `part`. Every dimension is a Python float, written into the
+    part's WGSL as a constant; only the branch this object needs is in it."""
 
     def __init__(self, part: int, spec: InsertSpec, **kwargs):
         super().__init__(**kwargs)
         self.part = part
-        self.center = ti.Vector([0.0, 0.0, 0.0])
         for k, v in spec.__dict__.items():
             setattr(self, k, float(v) if not isinstance(v, bool) else (1 if v else 0))
         self.turns_i = int(spec.turns)
@@ -261,7 +413,6 @@ class CoreInsertPart(GeometryObject):
         # Gyroid gradient <= ~2 freq, plus the slope the density grade adds.
         lip = 2.0 * spec.freq + 1.5 * (spec.level_dense - spec.level_sparse) / spec.grade_depth
         self.lat_scale = 1.0 / lip
-
         s = spec
         top = s.Ht + 2.0
         if part == _MOULDING:
@@ -277,12 +428,21 @@ class CoreInsertPart(GeometryObject):
             ext = s.A + 24.0 if part == _COOLANT else s.a + 1.0
             self.bounds_min = (-ext, 0.0, -s.b - 1.0)
             self.bounds_max = (ext, top, s.b + 1.0)
+        names = [k for k in spec.__dict__ if not isinstance(getattr(spec, k), bool)] + \
+            ["theta", "inv_2pi", "lat_scale"]
+        consts = "".join(f"const PFX_{k}: f32 = {float(getattr(self, k))!r};\n" for k in names)
+        self.HELPERS = consts + f"const PFX_PI: f32 = {math.pi!r};\n" + _WGSL_BLOCKS
+        core = "" if part in (_MOULDING, _HARDWARE) else _WGSL_CORE
+        cut = "\n    d = max(d, min(p.x, p.z));" if self.cutaway else ""
+        self.WGSL = core + _WGSL_PART[part] + cut + "\n    return d;"
+
+    def sdf_bounds(self):
+        return self.bounds_min, self.bounds_max
 
     # --- the core profile ---------------------------------------------------
 
-    @ti.func
-    def _profile(self, w: ti.f32, y: ti.f32) -> ti.math.vec2:
-        """(n, s) for a point (w, y) of the profile plane: n is the signed
+    def _profile(self, w, y):
+        """(n, s) for points (w, y) of the profile plane: n is the signed
         distance to the core surface (negative inside); s is arc length along
         the channel's path, the parallel curve `d` inside the surface,
         measured from the parting plane. Each point is assigned to the wall,
@@ -291,153 +451,119 @@ class CoreInsertPart(GeometryObject):
         along = -w * st + (y - self.H) * ct          # along the wall from (0, H)
         h_wall = w * ct + (y - self.H) * st
         h_top = y - self.Ht
-        n = 0.0
-        s = 0.0
-        if along <= self.L1:
-            n = ti.max(h_wall, h_top)
-            s = along
-        elif w <= self.wc:
-            n = ti.max(h_wall, h_top)
-            s = self.s_top + (self.wc - w)
-        else:
-            dw, dy = w - self.wc, y - self.yc
-            n = ti.sqrt(dw * dw + dy * dy) - self.Rf
-            ang = ti.math.clamp(ti.atan2(dy, dw), self.theta, 0.5 * math.pi)
-            s = self.L1 + self.rho_c * (ang - self.theta)
-        return ti.Vector([n, s])
+        flat = np.maximum(h_wall, h_top)
+        dw, dy = w - self.wc, y - self.yc
+        ang = np.clip(np.arctan2(dy, dw), self.theta, 0.5 * math.pi)
+        wall, top = along <= self.L1, w <= self.wc
+        n = np.where(wall | top, flat, _hyp(dw, dy) - self.Rf)
+        s = np.where(wall, along, np.where(top, self.s_top + (self.wc - w), self.L1 + self.rho_c * (ang - self.theta)))
+        return n, s
 
-    @ti.func
-    def _plan_w(self, p: ti.math.vec3) -> ti.f32:
-        return _round_rect(p.x, p.z, self.a, self.b, self.rc)
-
-    @ti.func
-    def _spiral(self, p: ti.math.vec3, n: ti.f32, s: ti.f32, radius: ti.f32) -> ti.f32:
+    def _spiral(self, x, z, n, s, radius):
         """The conformal channel: a tube round the curve n = -d whose arc
         length climbs one pitch per turn. The angle's seam is the +X axis,
         where the spiral starts (z < 0 side) and ends (z > 0 side)."""
-        frac = (ti.atan2(p.z, -p.x) + math.pi) * self.inv_2pi
+        frac = (np.arctan2(z, -x) + math.pi) * self.inv_2pi
         f = s - self.s0 - self.pitch * frac
-        k = ti.math.clamp(ti.floor(f / self.pitch + 0.5), 0.0, self.turns_i - 1.0)
+        k = np.clip(np.floor(f / self.pitch + 0.5), 0.0, self.turns_i - 1.0)
         g = f - k * self.pitch
         # 0.9: the angle term steepens g a little near the core's middle.
-        return 0.9 * (ti.Vector([n + self.d, g]).norm() - radius)
+        return 0.9 * (_hyp(n + self.d, g) - radius)
 
-    @ti.func
-    def _seg(self, p: ti.math.vec3, a: ti.math.vec3, b: ti.math.vec3, radius: ti.f32) -> ti.f32:
-        pa, ba = p - a, b - a
-        h = ti.math.clamp(pa.dot(ba) / ba.dot(ba), 0.0, 1.0)
-        return (pa - ba * h).norm() - radius
-
-    @ti.func
-    def _circuit(self, p: ti.math.vec3, n: ti.f32, s: ti.f32, radius: ti.f32, gal_end: ti.f32) -> ti.f32:
+    def _circuit(self, x, y, z, n, s, radius, gal_end):
         """Spiral + both risers + both galleries, all of tube `radius`. The
         galleries run out to |x| = gal_end."""
-        d = self._spiral(p, n, s, radius)
-        d = ti.min(d, self._seg(p, ti.Vector([self.x_in, self.y_gal_in, 0.0]),
-                                ti.Vector([self.x_in, self.y_in, 0.0]), radius))
-        d = ti.min(d, self._seg(p, ti.Vector([self.x_in, self.y_gal_in, 0.0]),
-                                ti.Vector([gal_end, self.y_gal_in, 0.0]), radius))
-        d = ti.min(d, self._seg(p, ti.Vector([self.x_out, self.y_gal_out, 0.0]),
-                                ti.Vector([self.x_out, self.y_out, 0.0]), radius))
-        d = ti.min(d, self._seg(p, ti.Vector([self.x_out, self.y_gal_out, 0.0]),
-                                ti.Vector([-gal_end, self.y_gal_out, 0.0]), radius))
+        d = self._spiral(x, z, n, s, radius)
+        for a, b in (((self.x_in, self.y_gal_in, 0.0), (self.x_in, self.y_in, 0.0)),
+                     ((self.x_in, self.y_gal_in, 0.0), (gal_end, self.y_gal_in, 0.0)),
+                     ((self.x_out, self.y_gal_out, 0.0), (self.x_out, self.y_out, 0.0)),
+                     ((self.x_out, self.y_gal_out, 0.0), (-gal_end, self.y_gal_out, 0.0))):
+            d = np.minimum(d, _seg(x, y, z, a, b, radius))
         return d
 
-    @ti.func
-    def _port_frame(self, p: ti.math.vec3, i: ti.template()):
+    def _port_frame(self, x, y, z, i):
         """Port i (0 = inlet on +X, 1 = outlet on -X): (axial distance out of
-        the face, radial distance from the gallery axis)."""
+        the face, radial distance from the gallery axis, height off it)."""
         sgn = 1.0 - 2.0 * i
         yg = self.y_gal_in * (1 - i) + self.y_gal_out * i
-        u = sgn * p.x - self.A
-        rad = ti.Vector([p.y - yg, p.z]).norm()
-        return u, rad, p.y - yg
+        return sgn * x - self.A, _hyp(y - yg, z), y - yg
 
-    @ti.func
-    def _fitting(self, p: ti.math.vec3, i: ti.template()) -> ti.f32:
+    def _fitting(self, x, y, z, i):
         """Brass hose fitting: shank in the counterbore, hex, barbed tail,
         drilled through."""
-        u, rad, v = self._port_frame(p, i)
+        u, rad, v = self._port_frame(x, y, z, i)
         shank = _cyl(rad - (self.port_r - 0.1), u, -self.port_depth, 0.5)
-        nut = ti.max(_hex(v, p.z, 7.5), ti.abs(u - 3.5) - 3.5)
+        nut = np.maximum(_hex(v, z, 7.5), np.abs(u - 3.5) - 3.5)
         tail = _cyl(rad - 3.6, u, 6.0, 22.0)
-        barb = ti.max((rad - (4.9 - 0.3 * (u - 11.0))) * 0.958, ti.abs(u - 13.0) - 2.0)
-        barb2 = ti.max((rad - (4.9 - 0.3 * (u - 16.0))) * 0.958, ti.abs(u - 18.0) - 2.0)
-        solid = ti.min(ti.min(shank, nut), ti.min(tail, ti.min(barb, barb2)))
-        return ti.max(solid, -_cyl(rad - 2.2, u, -self.port_depth - 1.0, 23.0))
-
-    @ti.func
-    def _cut(self, p: ti.math.vec3, d: ti.f32) -> ti.f32:
-        if ti.static(self.cutaway == 1):
-            d = ti.max(d, ti.min(p.x, p.z))     # remove the +X/+Z quarter
-        return d
+        barb = np.maximum((rad - (4.9 - 0.3 * (u - 11.0))) * 0.958, np.abs(u - 13.0) - 2.0)
+        barb2 = np.maximum((rad - (4.9 - 0.3 * (u - 16.0))) * 0.958, np.abs(u - 18.0) - 2.0)
+        solid = np.minimum(np.minimum(shank, nut), np.minimum(tail, np.minimum(barb, barb2)))
+        return np.maximum(solid, -_cyl(rad - 2.2, u, -self.port_depth - 1.0, 23.0))
 
     # --- SDF ------------------------------------------------------------------
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        d = 0.0
-        if ti.static(self.part == _MOULDING):
-            q = p - ti.Vector([0.0, self.lift, 0.0])
-            w = self._plan_w(q)
-            ns = self._profile(w, q.y)
+    def sdf_numpy(self, p, k):
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        if self.part == _MOULDING:
+            y = y - self.lift
+            w = _round_rect(x, z, self.a, self.b, self.rc)
+            n, _ = self._profile(w, y)
             # The mould surface (parting plane + core, root filleted),
             # thickened outwards by the wall, trimmed to a flange.
-            surf = _smin(q.y - self.H, ti.max(ns.x, self.H - 4.0 - q.y), self.fillet_k)
-            d = ti.max(ti.abs(surf - 0.5 * self.t) - 0.5 * self.t, w - self.lip)
-        elif ti.static(self.part == _HARDWARE):
-            d = ti.min(self._fitting(p, 0), self._fitting(p, 1))
+            surf = _smin(y - self.H, np.maximum(n, self.H - 4.0 - y), self.fillet_k)
+            d = np.maximum(np.abs(surf - 0.5 * self.t) - 0.5 * self.t, w - self.lip)
+        elif self.part == _HARDWARE:
+            d = np.minimum(self._fitting(x, y, z, 0), self._fitting(x, y, z, 1))
             # Locating dowels (one each side in z), chamfered top.
-            rad = ti.Vector([p.x, ti.abs(p.z) - self.dowel_z]).norm()
+            rad = _hyp(x, np.abs(z) - self.dowel_z)
             top = self.H + self.dowel_proud
-            dowel = _cyl(rad - (self.dowel_r - 0.05), p.y, self.H - self.dowel_depth, top)
-            dowel = ti.max(dowel, (rad + p.y - top - self.dowel_r + 1.0) * 0.7071)
-            d = ti.min(d, dowel)
+            dowel = _cyl(rad - (self.dowel_r - 0.05), y, self.H - self.dowel_depth, top)
+            dowel = np.maximum(dowel, (rad + y - top - self.dowel_r + 1.0) * 0.7071)
+            d = np.minimum(d, dowel)
         else:
-            w = self._plan_w(p)
-            ns = self._profile(w, p.y)
-            n, s = ns.x, ns.y
+            w = _round_rect(x, z, self.a, self.b, self.rc)
+            n, s = self._profile(w, y)
             # The cavity the lattice fills: the core's shape pushed
             # `cavity_depth` inside, with a floor below the parting plane, and
             # a solid sleeve left round the outlet riser that crosses it.
-            sleeve = ti.Vector([p.x - self.x_out, p.z]).norm() - self.sleeve_r
-            cavity = ti.max(ti.max(n + self.cavity_depth, self.cavity_floor - p.y), -sleeve)
-            if ti.static(self.part == _LATTICE):
+            sleeve = _hyp(x - self.x_out, z) - self.sleeve_r
+            cavity = np.maximum(np.maximum(n + self.cavity_depth, self.cavity_floor - y), -sleeve)
+            if self.part == _LATTICE:
                 depth = -(n + self.cavity_depth)
-                level = ti.math.mix(self.level_dense, self.level_sparse,
-                                    _smoothstep(0.0, self.grade_depth, depth))
-                sp = p * self.freq
-                g = (ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z)
-                     + ti.sin(sp.z) * ti.cos(sp.x))
+                t = _smoothstep(0.0, self.grade_depth, depth)
+                level = self.level_dense * (1.0 - t) + self.level_sparse * t
+                sx, sy, sz = x * self.freq, y * self.freq, z * self.freq
+                g = np.sin(sx) * np.cos(sy) + np.sin(sy) * np.cos(sz) + np.sin(sz) * np.cos(sx)
                 # Overlap the skin slightly so the lattice is fused to it.
-                d = ti.max((ti.abs(g) - level) * self.lat_scale, cavity - 0.2)
-            elif ti.static(self.part == _COOLANT):
-                d = self._circuit(p, n, s, self.r - 0.35, self.A - self.port_depth)
-                for i in ti.static(range(2)):
-                    u, rad, v = self._port_frame(p, i)
-                    d = ti.min(d, _cyl(rad - 1.9, u, -self.port_depth - 0.5, 22.5))
+                d = np.maximum((np.abs(g) - level) * self.lat_scale, cavity - 0.2)
+            elif self.part == _COOLANT:
+                d = self._circuit(x, y, z, n, s, self.r - 0.35, self.A - self.port_depth)
+                for i in range(2):
+                    u, rad, _ = self._port_frame(x, y, z, i)
+                    d = np.minimum(d, _cyl(rad - 1.9, u, -self.port_depth - 0.5, 22.5))
             else:  # body
-                block = ti.max(_round_rect(p.x, p.z, self.A, self.Bz, self.block_r),
-                               ti.abs(p.y - 0.5 * self.H) - 0.5 * self.H)
-                core = ti.max(n, self.H - 4.0 - p.y)
+                block = np.maximum(_round_rect(x, z, self.A, self.Bz, self.block_r),
+                                   np.abs(y - 0.5 * self.H) - 0.5 * self.H)
+                core = np.maximum(n, self.H - 4.0 - y)
                 d = _smin(block, core, self.fillet_k)
-                voids = ti.min(cavity, self._circuit(p, n, s, self.r, self.A + 1.0))
-                for i in ti.static(range(2)):
-                    u, rad, v = self._port_frame(p, i)
-                    voids = ti.min(voids, _cyl(rad - self.port_r, u, -self.port_depth, 1.0))
+                voids = np.minimum(cavity, self._circuit(x, y, z, n, s, self.r, self.A + 1.0))
+                for i in range(2):
+                    u, rad, _ = self._port_frame(x, y, z, i)
+                    voids = np.minimum(voids, _cyl(rad - self.port_r, u, -self.port_depth, 1.0))
                 # Mounting features, folded by symmetry: counterbored bolt
                 # holes at the corners, ejector-pin holes under the moulding's
                 # flange, dowel holes on the Z axis.
-                ax, az = ti.abs(p.x), ti.abs(p.z)
-                r_bolt = ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm()
-                bolt = ti.min(r_bolt - self.bolt_r,
-                              _cyl(r_bolt - self.cbore_r, p.y, self.H - self.cbore_depth, self.H + 1.0))
-                eject = ti.Vector([ax - self.eject_x, az - self.eject_z]).norm() - self.eject_r
-                dowel = _cyl(ti.Vector([p.x, az - self.dowel_z]).norm() - self.dowel_r,
-                             p.y, self.H - self.dowel_depth, self.H + 1.0)
-                voids = ti.min(voids, ti.min(ti.min(bolt, eject), dowel))
-                d = ti.max(d, -voids)
-        return self._cut(p, d)
+                ax, az = np.abs(x), np.abs(z)
+                r_bolt = _hyp(ax - self.bolt_x, az - self.bolt_z)
+                bolt = np.minimum(r_bolt - self.bolt_r,
+                                  _cyl(r_bolt - self.cbore_r, y, self.H - self.cbore_depth, self.H + 1.0))
+                eject = _hyp(ax - self.eject_x, az - self.eject_z) - self.eject_r
+                dowel = _cyl(_hyp(x, az - self.dowel_z) - self.dowel_r, y, self.H - self.dowel_depth, self.H + 1.0)
+                voids = np.minimum(voids, np.minimum(np.minimum(bolt, eject), dowel))
+                d = np.maximum(d, -voids)
+        if self.cutaway:
+            d = np.maximum(d, np.minimum(x, z))     # remove the +X/+Z quarter
+        return d
 
 
 # ═══════════════════════════════════════════════════════════════════════════

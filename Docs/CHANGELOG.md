@@ -6,6 +6,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The conformal cooling example is ported to `CustomSDF` (plan step 6).** The core insert, graded gyroid,
+  coolant, fittings and moulding (`Examples/Advanced/example_conformal_cooling.py`) are written in WGSL plus NumPy,
+  with the design's dimensions as WGSL constants, and no Taichi. The port matches the old Taichi geometry to 6e-6.
+  New suite `example_conformal_cooling` (`Tests/test_example_conformal_cooling.py`): NumPy = WGSL, bounds, the
+  water where the circuit is, no overlaps, the cutaway.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.
