@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The coral labyrinth core mixes harder.** `coral_cores`' vortex labyrinth now twists 1.25 turns (was 1.0) through a
+  0.55 mm wall (was 0.7), in a 240 mm core (was 230, the length the 45 degree lean limit needs). Its interface peaks
+  at 7.2x the plain interface's length (was 5.4x), still one piece per fluid at every station, with the thinnest wall
+  about 0.4 mm. A sweep found no more headroom: at swirl 1.5 the stripes pinch a fluid into pieces, and more swirl
+  needs a longer core. `build_coral_objects(wall=None)` now takes each core's own wall (`CORE_WALL`); the labyrinth's
+  tightest vortices bound the sphere-tracing step to about 1/8 of the true distance, so they render slower.
 - **User shapes without Taichi: `CustomSDF` and the `Custom` IR node (plan step 6).** A `direct_sdf` class no
   longer has to be a `@ti.func`. Subclass `fluidform.CustomSDF`, set `WGSL` (the body of
   `fn(p: vec3<f32>, b: u32) -> f32`, with the parameters as `k[i]`) and optional `HELPERS`, and write `sdf_params()`,
