@@ -646,6 +646,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_mechanical_assembly",
+        "file":    "test_example_mechanical_assembly.py",
+        "desc":    "Gearbox assembly example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; tooth counts and mesh; no overlaps among housing, lid, gears, shafts, keys, bearings and fasteners; lid bolt holes line up; threaded bolts and filler plug",
+        "timeout": 300,
+    },
+    {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
         "desc":    "AM showcase example: four direct-SDF parts; round bearing seat, skin hollow throughout the cavity, one Gyroid in plate, legs and housing up to the bore's skin, denser near the loads, none outside the cavity, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",

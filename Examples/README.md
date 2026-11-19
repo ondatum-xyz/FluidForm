@@ -252,7 +252,8 @@ cast-iron housing split at the shaft line with its lid exploded upward,
 involute pinion and wheel phased to mesh, stepped shafts with ISO 6885 keys,
 62xx ball bearings and threaded flange bolts, with a quarter cut through the
 pinion axis. Bearings, keys, shaft sizes and the bolt pattern all follow from
-`module`, tooth counts and input shaft diameter. Startup: 5.0 s / 1.0 s.
+`module`, tooth counts and input shaft diameter. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+Startup: 5.0 s / 1.0 s.
 
 ### `Advanced/example_pipe_engineering.py`
 **Pipe Engineering** — five recognisable pieces of pipework sized from
