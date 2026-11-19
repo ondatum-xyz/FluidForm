@@ -278,8 +278,8 @@ designed with no support needed (legs at the print angle, pointed window
 apex, a keeled housing round a round bearing seat), an even skin round one Gyroid
 that fills plate, legs and bearing housing, graded in closed form to be
 densest at the loads (bearing seat, leg feet, bolts),
-and non-printed reference parts (`printed = False`). Four `direct_sdf`
-objects, one per material, each with the cutaway inside its SDF.
+and non-printed reference parts (`printed = False`). Four `CustomSDF`
+objects (WGSL plus NumPy, no Taichi), one per material, each with the cutaway inside its SDF.
 Startup: 9 s / 1.2 s.
 
 ### `Advanced/example_radial_engine.py`
