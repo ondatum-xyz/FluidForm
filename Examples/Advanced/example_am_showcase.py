@@ -355,8 +355,7 @@ class BracketCore(GeometryObject):
                   + ti.sin(q.z) * ti.cos(q.x))
         d = self.load_distance(p)
         t = self.t_base + self.t_rise * ti.exp(-d * d * self.inv_2r2)
-        # Distance = (|level set| - t) / (1.5 k), as in
-        # advanced_rocket_engine.py: the gradient is about k * sqrt(2) on
+        # Distance = (|level set| - t) / (1.5 k): the gradient is about k * sqrt(2) on
         # the surface. World-locked, so it runs on unbroken from plate to
         # legs to boss.
         lattice = (ti.abs(gyroid) - t) / (1.5 * self.k)

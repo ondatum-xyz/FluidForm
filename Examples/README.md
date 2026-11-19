@@ -282,20 +282,6 @@ and non-printed reference parts (`printed = False`). Four `direct_sdf`
 objects, one per material, each with the cutaway inside its SDF.
 Startup: 9 s / 1.2 s.
 
-### `Advanced/advanced_rocket_engine.py`
-**Rocket Engine — Chamber and Injector Head** — a quarter-sectioned liquid
-rocket engine: an injector head (oxidiser dome over a fuel plenum, a face
-plate with 19 coaxial elements by polar domain repetition, `Thread` AN fuel
-and oxidiser inlets and an NPT transducer port) bolted with 12 studs and an
-O-ring to a copper chamber and bell nozzle whose liner is wrapped in a
-gyroid cooling jacket graded densest at the throat, under a closeout with
-coolant inlet and outlet manifolds. Each part is one `direct_sdf` object
-with the cutaway inside its SDF. `--exploded` lifts the head off; the
-camera orbits slowly until you click. `build_engine()` is reused headlessly
-by `Renders/generate_rocket_engine_render.py`. Replaces the separate
-injector-head example (its thread survey now lives in
-`Basic/example_threads.py`). Startup: 14 s / 1.5 s.
-
 ---
 
 ## Features — single-subsystem demos

@@ -6,9 +6,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
-- **The radial engine example is removed.** `Examples/Advanced/example_radial_engine.py` (#142) and its test
-  `Tests/test_issue142_radial_engine.py` are deleted rather than ported to `CustomSDF` (plan step 6): it was
-  not a good example. Ten `direct_sdf` examples are left to port.
+- **The radial engine and rocket engine examples are removed.** `Examples/Advanced/example_radial_engine.py`
+  (#142), `Examples/Advanced/advanced_rocket_engine.py` (#150), `Renders/generate_rocket_engine_render.py` and
+  their tests (`issue142_radial_engine`, `issue150_rocket_engine`) are deleted rather than ported to `CustomSDF`
+  (plan step 6): they were not good examples. Nine `direct_sdf` examples are left to port.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.
