@@ -12,6 +12,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
   about 0.4 mm. A sweep found no more headroom: at swirl 1.5 the stripes pinch a fluid into pieces, and more swirl
   needs a longer core. `build_coral_objects(wall=None)` now takes each core's own wall (`CORE_WALL`); the labyrinth's
   tightest vortices bound the sphere-tracing step to about 1/8 of the true distance, so they render slower.
+- **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
+  chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
+  two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.
+  The default design now has 5 levels (32 jets per bank, 64 in all), a 1.6 mm slot, a 24 mm tree width and an 8 mm
+  outlet: the cartridge goes from 57 x 76 x 36 mm to 41 x 62 x 28 mm, the lamination half-width from 3.1 to 1.5 mm
+  (diffusive mixing about 4x faster) and the residence time from 107 s to 31 s. `Tests/test_fractal_mixer.py` now
+  uses `evaluate()` instead of a Taichi kernel.
 - **User shapes without Taichi: `CustomSDF` and the `Custom` IR node (plan step 6).** A `direct_sdf` class no
   longer has to be a `@ti.func`. Subclass `fluidform.CustomSDF`, set `WGSL` (the body of
   `fn(p: vec3<f32>, b: u32) -> f32`, with the parameters as `k[i]`) and optional `HELPERS`, and write `sdf_params()`,
