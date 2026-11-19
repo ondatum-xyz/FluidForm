@@ -18,6 +18,6 @@ if __name__ == "__main__":
 else:
     _spec = importlib.util.spec_from_file_location(__name__, _PATH)
     _module = importlib.util.module_from_spec(_spec)
-    # Registered before exec so dataclasses/Taichi can resolve the module.
+    # Registered before exec so dataclasses can resolve the module.
     sys.modules[__name__] = _module
     _spec.loader.exec_module(_module)

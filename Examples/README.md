@@ -168,8 +168,8 @@ cold headers, port fittings, a printable cradle and a section cut, on a
 mounting frame: counterbored M5 bosses at the corners, bolted from above,
 with gussets up into the plenums and lightening windows. The core is
 scanned at build time and any closed cell (a pocket that would trap
-powder) is plugged with wall. Every part is a
-custom `direct_sdf` primitive. `main.py` at the repo root is a shim for
+powder) is plugged with wall (the scan runs on the GPU). Every part is a
+`CustomSDF` (WGSL plus NumPy, no Taichi). `main.py` at the repo root is a shim for
 this file, used by `Renders/generate_renders.py`.
 Startup: 7.9 s / 2.4 s.
 

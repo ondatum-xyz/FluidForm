@@ -8,7 +8,8 @@ housing as a plain round shell with its fittings on its mounting plate: the
 teardrop keels, the saddle feet and the rib. The mounting plate (frame,
 bosses, gussets) is there to bolt the part down, so it isn't counted. Both the full housing and the
 reference shell (HeatExchangerPart(..., ref_shell=True)) are sampled on a
-grid; the support is the difference.
+grid; the support is the difference. On the GPU (WGSL) when wgpu is there,
+NumPy otherwise (much slower); no Taichi.
 
     python Tests/measure_hx_support.py [voxel_mm]
 """
@@ -18,33 +19,43 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import taichi as ti
 import numpy as np
 
 
-@ti.kernel
-def _vol(part: ti.template(), lo: ti.types.vector(3, ti.f32), h: ti.f32,
-         n: ti.types.vector(3, ti.i32), y0: ti.f32, out: ti.types.ndarray(dtype=ti.i64, ndim=1)):
-    for i, j, k in ti.ndrange(n[0], n[1], n[2]):
-        p = lo + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * h + ti.Vector([0.0, y0, 0.0])
-        if part.SDF(p) < 0.0:
-            ti.atomic_add(out[0], 1)
-            if p.y - y0 < 0.0:
-                ti.atomic_add(out[1], 1)
+def _evaluator(part):
+    try:
+        from fluidform.ir import wgsl_run
+        if wgsl_run.available():
+            return wgsl_run.compile(part.to_ir()).evaluate
+    except Exception:
+        pass
+    return lambda pts: part.evaluate(pts, backend="numpy")
 
 
 def measure(housing, h=0.5):
-    lo = np.array(housing.bounds_min, np.float32)
-    hi = np.array(housing.bounds_max, np.float32)
-    n = np.ceil((hi - lo) / h).astype(int)
-    out = np.zeros(2, np.int64)
-    _vol(housing, ti.Vector(lo.tolist()), h, ti.Vector(n.tolist()), float(housing.y0), out)
-    return out * h ** 3     # total, below the equator
+    """(total, below the equator) volume of `housing` in mm³, from the
+    centres of an h-mm grid over its bounds."""
+    lo = np.array(housing.bounds_min, float)
+    n = np.ceil((np.array(housing.bounds_max, float) - lo) / h).astype(int)
+    run = _evaluator(housing)
+    ys = lo[1] + (np.arange(n[1]) + 0.5) * h
+    zs = lo[2] + (np.arange(n[2]) + 0.5) * h
+    Y, Z = (a.ravel() for a in np.meshgrid(ys, zs, indexing="ij"))
+    below = Y < 0.0
+    total = under = 0
+    step = max(1, (1 << 22) // len(Y))
+    for i in range(0, n[0], step):
+        xs = lo[0] + (np.arange(i, min(i + step, n[0])) + 0.5) * h
+        pts = np.column_stack([np.repeat(xs, len(Y)), np.tile(Y + housing.y0, len(xs)), np.tile(Z, len(xs))])
+        solid = (np.asarray(run(pts)) < 0.0).reshape(len(xs), -1)
+        total += int(solid.sum())
+        under += int(solid[:, below].sum())
+    return np.array([total, under], float) * h ** 3
 
 
 def support_report(hx, h=0.5, **geometry):
     """Volumes (mm³) of `hx`'s housing and its support. `hx` is the
-    heat-exchanger module (`main`), imported after ti.init by the caller."""
+    heat-exchanger module (`main`)."""
     full = hx.build_heat_exchanger_objects(cutaway=False, show_wall=False, **geometry)[2]
     ref_shell = hx.HeatExchangerPart(hx._HOUSING, full.spec, ref_shell=True)
     bare = hx.HeatExchangerPart(hx._HOUSING, full.spec, ref_shell=True, mount=False)
@@ -55,7 +66,6 @@ def support_report(hx, h=0.5, **geometry):
 
 
 if __name__ == "__main__":
-    ti.init(arch=ti.cpu, offline_cache=False)
     import main as hx
     h = float(sys.argv[1]) if len(sys.argv) > 1 else 0.5
     r = support_report(hx, h)

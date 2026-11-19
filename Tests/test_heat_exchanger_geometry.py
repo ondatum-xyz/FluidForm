@@ -3,9 +3,12 @@
 test_heat_exchanger_geometry.py — main.py's gyroid heat exchanger geometry
 ==========================================================================
 Samples the four analytic parts built by `main.build_heat_exchanger_objects()`
-(hot fluid, cold fluid, housing, gyroid wall) in a small Taichi kernel and
-checks the properties the design depends on. Built uncut (cutaway=False),
-the way it prints.
+(hot fluid, cold fluid, housing, gyroid wall) on the GPU (WGSL), or on NumPy
+without wgpu (no Taichi), and checks the properties the design depends on.
+Built uncut (cutaway=False), the way it prints.
+
+H0  Every part is a CustomSDF (no Native part), and its NumPy and WGSL
+    forms agree
 
 H1  Along each cold port's axis (the inlet at +x/+z, the outlet diagonally
     opposite at -x/-z), from the pipe end down to the plenum's
@@ -57,6 +60,9 @@ H15 No closed cells: every pocket of space in the part (anything that's
     second design too (5 mm cells), where the unsealed core has the most
     pockets
 
+H12, H13 and H15 voxelise the whole part (tens of millions of samples): they
+run on the GPU and are skipped on NumPy.
+
 Run:
     python Tests/run_tests.py heat_exchanger
     python Tests/test_heat_exchanger_geometry.py
@@ -68,12 +74,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 import main as hx
+from fluidform.custom_sdf import CustomSDF
+from fluidform.ir import nodes
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -90,34 +95,81 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 
 
 # ---------------------------------------------------------------------------
-# Fixture: the part, and a kernel that evaluates every SDF at once.
+# Fixture: the part, and every SDF evaluated at once.
 # ---------------------------------------------------------------------------
 
+def _backend():
+    try:
+        from fluidform.ir import wgsl_run
+        return "wgsl" if wgsl_run.available() else "numpy"
+    except Exception:
+        return "numpy"
+
+
+BACKEND = _backend()
 _HOT, _COLD, _HOUSING, _WALL = 0, 1, 2, 3
 OBJS = hx.build_heat_exchanger_objects(cutaway=False)
 HOT, COLD, HOUSING, WALL = OBJS
 P = HOT  # every part carries the same dimensions
 
 
-@ti.kernel
-def _eval(pts: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-          out: ti.types.ndarray(dtype=ti.f32, ndim=2)):
-    for i in range(pts.shape[0]):
-        p = pts[i]
-        out[i, 0] = HOT.SDF(p)
-        out[i, 1] = COLD.SDF(p)
-        out[i, 2] = HOUSING.SDF(p)
-        out[i, 3] = WALL.SDF(p)
+def _evaluate(tree, world):
+    """An IR tree's SDF at world points, on the GPU or NumPy."""
+    if BACKEND == "wgsl":
+        from fluidform.ir import wgsl_run
+        return np.asarray(wgsl_run.compile(tree).evaluate(world), np.float32)
+    from fluidform.ir import numpy_eval
+    return np.asarray(numpy_eval.evaluate(tree, world), np.float32)
 
 
-def sample(local) -> np.ndarray:
+def sample(local, objs=OBJS) -> np.ndarray:
     """SDFs (hot, cold, housing, wall) at points given in the part's local
     frame (origin at the core centre)."""
-    local = np.asarray(local, np.float32).reshape(-1, 3)
-    world = local + np.array([0.0, P.y0, 0.0], np.float32)
-    out = np.zeros((len(world), 4), np.float32)
-    _eval(world, out)
+    local = np.asarray(local, np.float64).reshape(-1, 3)
+    world = local + np.array([0.0, P.y0, 0.0])
+    return np.stack([_evaluate(o.to_ir(), world) for o in objs], 1)
+
+
+def voxels(tree, lo, n, h, y0) -> np.ndarray:
+    """`tree`'s SDF (float32) at the voxel centres lo + (i + 0.5) h of an
+    n[0] x n[1] x n[2] grid in the local frame, slab by slab in x."""
+    ys = lo[1] + (np.arange(n[1]) + 0.5) * h + y0
+    zs = lo[2] + (np.arange(n[2]) + 0.5) * h
+    Y, Z = (a.ravel() for a in np.meshgrid(ys, zs, indexing="ij"))
+    out = np.empty(tuple(int(v) for v in n), np.float32)
+    step = max(1, (1 << 22) // len(Y))
+    for i in range(0, int(n[0]), step):
+        xs = lo[0] + (np.arange(i, min(i + step, int(n[0]))) + 0.5) * h
+        pts = np.column_stack([np.repeat(xs, len(Y)), np.tile(Y, len(xs)), np.tile(Z, len(xs))])
+        out[i:i + len(xs)] = _evaluate(tree, pts).reshape(len(xs), int(n[1]), int(n[2]))
     return out
+
+
+def _gpu_only(label) -> bool:
+    if BACKEND != "wgsl":
+        print(f"  SKIP  {label} (voxelises the part: needs the GPU, wgpu)")
+        return True
+    return False
+
+
+def test_h0_custom_sdf_parts():
+    rng = np.random.default_rng(11)
+    for o in OBJS:
+        _assert(isinstance(o, CustomSDF) and not any(isinstance(nd, nodes.Native) for nd in nodes.walk(o.to_ir())),
+                f"{o.name}: a CustomSDF, no Native part")
+        if BACKEND != "wgsl":
+            continue
+        lo = np.array(o.bounds_min) + [0.0, P.y0, 0.0]
+        hi = np.array(o.bounds_max) + [0.0, P.y0, 0.0]
+        pts = rng.uniform(lo, hi, (300_000, 3))
+        a = np.asarray(o.evaluate(pts, backend="numpy"), float)
+        # Half the samples near the surface, where the detail is.
+        pts = np.vstack([pts[:20_000], pts[np.argsort(np.abs(a))[:20_000]]])
+        a = np.asarray(o.evaluate(pts, backend="numpy"), float)
+        w = np.asarray(o.evaluate(pts, backend="wgsl"), float)
+        tol = 1e-5 * np.maximum(1.0, np.abs(a)) + 4e-7 * np.abs(pts).max(axis=1)
+        err = float(np.max(np.abs(a - w) / tol))
+        _assert(err < 1.0, f"{o.name}: NumPy and WGSL agree", f"{err:.2f} of the f32 tolerance")
 
 
 def _line(a, b, n):
@@ -328,27 +380,13 @@ def test_h11_header_self_supporting():
                 f"{frac * 100:.1f}% of {len(p0)} surface samples overhang past 45°")
 
 
-@ti.func
-def _cavity(q):
-    """The housing's cavity (core, both ports' bores), as in its SDF."""
-    H = HOUSING
-    return hx._smooth_min(
-        hx._smooth_min(H._envelope(q), H._cold_port(q, H.cold_r, 0.0, H.boss_end + 1.0), H.cold_blend),
-        H._hot_bore(q, H.hot_r, H.hot_roof, 0.0, H.collar_end + 1.0), H.hot_blend)
-
-
-@ti.kernel
-def _occupancy(nx: int, ny: int, nz: int, x0: float, y0: float, z0: float, h: float,
-               out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
-    # Local-frame voxel centres: 1 housing, 2 cavity, 0 air.
-    for i, j, k in ti.ndrange(nx, ny, nz):
-        q = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h])
-        v = ti.u8(0)
-        if HOUSING.SDF(q + HOUSING.center) < 0.0:
-            v = ti.u8(1)
-        elif _cavity(q) < 0.0:
-            v = ti.u8(2)
-        out[i, j, k] = v
+def _occupancy(lo, n, h):
+    """Local-frame voxel centres: 1 housing, 2 cavity (the housing's
+    cavity: core, both ports' bores, as in its SDF), 0 air."""
+    cavity = hx.HeatExchangerPart(hx._CAVITY, HOUSING.spec)
+    g = np.where(voxels(cavity.to_ir(), lo, n, h, P.y0) < 0.0, 2, 0).astype(np.uint8)
+    g[voxels(HOUSING.to_ir(), lo, n, h, P.y0) < 0.0] = 1
+    return g
 
 
 def test_h12_prints_as_it_stands():
@@ -356,6 +394,8 @@ def test_h12_prints_as_it_stands():
         from scipy import ndimage
     except ImportError:
         print("  SKIP  layer printability (scipy not installed)")
+        return
+    if _gpu_only("layer printability"):
         return
     # Layers h apart, each checked against the layer k below: a voxel is
     # supported if it's within k*h / tan(45°) of solid there, plus a
@@ -368,8 +408,7 @@ def test_h12_prints_as_it_stands():
     hi = np.array(HOUSING.bounds_max) - np.array([0.0, P.y0, 0.0]) + 1.0
     lo[1] = P.base_top - P.flange_t - 0.27 * h
     n = np.ceil((hi - lo) / h).astype(int)
-    g = np.zeros(n, np.uint8)
-    _occupancy(int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, g)
+    g = _occupancy(lo, n, h)
     allow = k * h / math.tan(math.radians(45.0)) + 0.75 * h
     bad = []
     for j in range(k, n[1]):
@@ -382,10 +421,21 @@ def test_h12_prints_as_it_stands():
             f"{len(bad)} unsupported voxels, e.g. local {np.round(bad[:3], 1).tolist()}")
 
 
+_SUPPORT = {}
+
+
+def _support_report():
+    if not _SUPPORT:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from measure_hx_support import support_report
+        _SUPPORT.update(support_report(hx, h=0.5))
+    return _SUPPORT
+
+
 def test_h13_support_volume_budget():
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from measure_hx_support import support_report
-    r = support_report(hx, h=0.5)
+    if _gpu_only("support volume"):
+        return
+    r = _support_report()
     legacy = 40600.0   # the H-shaped spine flange, full-width rib and 50 mm feet, measured at h = 0.5
     _assert(r["support"] < 0.75 * legacy, "support volume at least 25% under the old design",
             f"{r['support']:.0f} mm³ (old {legacy:.0f})")
@@ -398,9 +448,9 @@ MOUNT_BUDGET = 34830.0   # measured 31,661 mm³ at h = 0.5, plus 10%
 
 def test_h13b_mount_volume_budget():
     # Measured at 5fbac63 (h = 0.5): housing total 125,670 mm³.
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
-    from measure_hx_support import support_report
-    r = support_report(hx, h=0.5)
+    if _gpu_only("mount volume"):
+        return
+    r = _support_report()
     _assert(r["mount"] > 0.0, "mount volume is measured (the plate is in the reference shell)",
             f"{r['mount']:.0f} mm³")
     _assert(r["mount"] < MOUNT_BUDGET, "mounting plate within its volume budget",
@@ -440,20 +490,6 @@ def test_h14_mounting_frame():
     _assert(sample(rim)[:, _HOUSING].max() < 0, "plate rim solid all round")
 
 
-@ti.kernel
-def _space(nx: int, ny: int, nz: int, x0: float, y0: float, z0: float, h: float,
-           out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
-    # Local-frame voxel centres: 1 space, 0 solid (housing or wall). The
-    # solid is grown by 0.05 mm to close the cosmetic 0.02 mm gap between
-    # the wall's edge and the housing.
-    for i, j, k in ti.ndrange(nx, ny, nz):
-        p = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h]) + HOUSING.center
-        v = ti.u8(1)
-        if HOUSING.SDF(p) < 0.05 or WALL.SDF(p) < 0.05:
-            v = ti.u8(0)
-        out[i, j, k] = v
-
-
 def closed_cells(g, lo, h, min_voxels=3):
     """Pockets of space in the voxel grid `g` (1 = space) that don't reach
     the grid's boundary (outside the part), largest first, as
@@ -470,38 +506,26 @@ def closed_cells(g, lo, h, min_voxels=3):
     return [(int(sizes[c]), sizes[c] * h ** 3, lo + (np.asarray(m) + 0.5) * h) for c, m in zip(ids, centres)]
 
 
-def _space_grid(part, housing=None, wall=None):
+def _space_grid(part, housing=HOUSING, wall=WALL):
     """Space (1) / solid (0) voxels at 0.2 mm over the core, its headers
     and every fitting; the housing's outside reaches the box's faces, and
-    so does every port's bore. Returns (grid, lo, h)."""
+    so does every port's bore. The solid (housing or wall) is grown by
+    0.05 mm to close the cosmetic 0.02 mm gap between the wall's edge and
+    the housing. Returns (grid, lo, h)."""
     h = 0.2
     lo = np.array([-(part.collar_end + 1.0), -(part.reach + 3.0), -(part.reach + 4.0)])
     hi = np.array([part.collar_end + 1.0, part.boss_end + 1.0, part.reach + 4.0])
     n = np.ceil((hi - lo) / h).astype(int)
-    g = np.zeros(n, np.uint8)
-    if housing is None:
-        _space(int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, g)
-    else:
-        _space_of(housing, wall, int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, g)
-    return g, lo, h
-
-
-@ti.kernel
-def _space_of(housing: ti.template(), wall: ti.template(), nx: int, ny: int, nz: int,
-              x0: float, y0: float, z0: float, h: float, out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
-    # As _space, for another build of the part.
-    for i, j, k in ti.ndrange(nx, ny, nz):
-        p = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h]) + housing.center
-        v = ti.u8(1)
-        if housing.SDF(p) < 0.05 or wall.SDF(p) < 0.05:
-            v = ti.u8(0)
-        out[i, j, k] = v
+    solid = nodes.Union(housing.to_ir(), wall.to_ir())
+    return (voxels(solid, lo, n, h, part.y0) >= 0.05).astype(np.uint8), lo, h
 
 
 def test_h15_no_closed_cells():
     import importlib.util
     if importlib.util.find_spec("scipy") is None:
         print("  SKIP  closed cells (scipy not installed)")
+        return
+    if _gpu_only("closed cells"):
         return
     g, lo, h = _space_grid(P)
 
@@ -568,6 +592,7 @@ if __name__ == "__main__":
     print("Gyroid heat exchanger geometry tests")
     print("=" * 60)
 
+    test_h0_custom_sdf_parts()
     test_h1_cold_axis_continuous()
     test_h1b_cold_boss_within_barrel()
     test_h2_cold_bore_wall_lines()

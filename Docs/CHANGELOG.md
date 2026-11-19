@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The gyroid heat exchanger is ported to `CustomSDF` (plan step 6).** Its hot fluid, cold fluid, wall and housing
+  (`Examples/Advanced/example_heat_exchanger.py`, `main.py`) are written in WGSL plus NumPy from one set of building
+  blocks, with no Taichi. The build-time closed-cell scan is a WGSL classifier evaluated on the GPU (NumPy without
+  wgpu), and the seal plugs are written into the WGSL as constants instead of a runtime Taichi field. The port
+  matches the old Taichi geometry to 1e-5 (no sign flips) and finds the same plugs. `Tests/test_heat_exchanger_geometry.py`
+  and `Tests/measure_hx_support.py` evaluate the parts with `evaluate()` instead of Taichi kernels; the new H0
+  checks NumPy = WGSL, and the voxel checks (H12, H13, H15) run on the GPU and skip on NumPy.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.

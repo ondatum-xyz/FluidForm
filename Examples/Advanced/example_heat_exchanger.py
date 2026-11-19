@@ -77,12 +77,15 @@ pocket of one fluid with no way to its port: it would trap unfused powder
 and be dead volume to the flow. The skin fills the slivers at the surface.
 For the rest, the builder scans the field at 0.2 mm when it builds the part,
 finds every pocket of either fluid that can't reach its own port, and plugs
-each one with wall (`_seal_closed_cells`, about a second; needs scipy).
+each one with wall (`_seal_closed_cells`; on the GPU when wgpu is there;
+needs scipy).
 The tests' H15 checks the printed solid for sealed pockets independently.
 
-The core, wall and housing are small `direct_sdf` primitives defined here.
-They are evaluated analytically (no baked grid) and don't need the scene's
-one-boolean-op-per-object CSG slot at all.
+The core, wall and housing are `CustomSDF` parts defined here, each
+written once in WGSL (for the renderer) and once in NumPy, from shared
+building blocks. They are evaluated analytically (no baked grid) and don't
+need the scene's one-boolean-op-per-object CSG slot at all. The seal plugs
+are written into the WGSL as constants.
 
 Run:
     python Examples/Advanced/example_heat_exchanger.py
@@ -102,11 +105,8 @@ from dataclasses import dataclass
 import numpy as np
 import taichi as ti
 
-# NOT called at import time: this module is also imported by
-# Renders/generate_renders.py, which must make its own `ti.init()` call
-# before any Taichi-touching import. Callers that only import the builder
-# functions must call `ti.init(...)` themselves first.
-from fluidform.geometry_object import GeometryObject, Material
+from fluidform.custom_sdf import CustomSDF
+from fluidform.geometry_object import Material
 from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 # ── Materials ────────────────────────────────────────────────────────────────
@@ -359,232 +359,418 @@ def _spec(length, diameter, waist_ratio, hot_port_ratio, cold_port_ratio,
 
 # ── Analytic heat-exchanger parts ────────────────────────────────────────────
 
+# ── Analytic heat-exchanger parts ────────────────────────────────────────────
+#
+# Each part is a CustomSDF: its formula written once in WGSL (the renderer,
+# and `evaluate(..., backend="wgsl")`) and once in NumPy. The two share the
+# helpers below line for line. Every dimension is a Python float, written
+# into the WGSL as a constant.
+
 _HOT, _COLD, _WALL, _HOUSING = range(4)
+# Not a part of the build: the housing's cavity as a solid, for measuring
+# the housing (Tests/test_heat_exchanger_geometry.py's H12).
+_CAVITY = 4
 
 
-@ti.func
-def _smoothstep(e0: ti.f32, e1: ti.f32, x: ti.f32) -> ti.f32:
-    t = ti.math.clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+def _hyp(u, v):
+    return np.sqrt(u * u + v * v)
+
+
+def _smoothstep(e0, e1, x):
+    t = np.clip((x - e0) / (e1 - e0), 0.0, 1.0)
     return t * t * (3.0 - 2.0 * t)
 
 
-@ti.func
-def _smooth_max(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
+def _smooth_max(a, b, k):
     """Cubic smooth max: max(a, b) with its crease rounded over ~k. Like
     `_smooth_min`, curvature-continuous."""
-    h = ti.max(k - ti.abs(a - b), 0.0) / k
-    return ti.max(a, b) + h * h * h * k / 6.0
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.maximum(a, b) + h * h * h * k / 6.0
 
 
-@ti.func
-def _smooth_min(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
+def _smooth_min(a, b, k):
     """Cubic smooth min: a union filleted over ~k. It's never more than
     min(a, b), so it only ever adds material near the joint. Cubic, so the
     fillet meets both surfaces with matching curvature, not just slope: on
     polished copper a slope-only (quadratic) fillet shows a kink in the
     reflections where it starts."""
-    h = ti.max(k - ti.abs(a - b), 0.0) / k
-    return ti.min(a, b) - h * h * h * k / 6.0
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * h * k / 6.0
 
 
-@ti.func
-def _teardrop_r(y: ti.f32, z: ti.f32, c: ti.f32, s: ti.f32) -> ti.f32:
+def _teardrop_r(y, z, c, s):
     """Teardrop "radius" in a (y, z) cross-section: plain distance from the
     axis above, but below the tangent points at angle `acos(c)` off the
     bottom (c, s = cos, sin of it) it's the distance along the tangent
     lines' normal. `_teardrop_r <= R` is a disc of radius R with a V keel of
     faces at that angle from horizontal hanging under it, apex R / c below
     the axis. Lipschitz 1, like a radius. Pass -y for a pointed roof."""
-    r = ti.Vector([y, z]).norm()
-    t = r
-    if -y > r * c:
-        t = ti.abs(z) * s - y * c
-    return t
+    r = _hyp(y, z)
+    return np.where(-y > r * c, np.abs(z) * s - y * c, r)
 
 
-@ti.func
-def _capped_cylinder(d_radial: ti.f32, d_axial: ti.f32) -> ti.f32:
+def _capped_cylinder(d_radial, d_axial):
     """Exact SDF of a finite cylinder from its two slab distances."""
-    return (ti.min(ti.max(d_radial, d_axial), 0.0)
-            + ti.Vector([ti.max(d_radial, 0.0), ti.max(d_axial, 0.0)]).norm())
+    return (np.minimum(np.maximum(d_radial, d_axial), 0.0)
+            + _hyp(np.maximum(d_radial, 0.0), np.maximum(d_axial, 0.0)))
 
 
-@ti.func
-def _slab(x: ti.f32, lo: ti.f32, hi: ti.f32) -> ti.f32:
+def _slab(x, lo, hi):
     """Signed distance to the slab lo <= x <= hi."""
-    return ti.abs(x - 0.5 * (lo + hi)) - 0.5 * (hi - lo)
+    return np.abs(x - 0.5 * (lo + hi)) - 0.5 * (hi - lo)
 
 
-@ti.func
-def _hex_prism(u: ti.f32, v: ti.f32, axial: ti.f32, apothem: ti.f32, half_len: ti.f32) -> ti.f32:
+def _hex_prism(u, v, axial, apothem, half_len):
     """SDF of a hexagonal prism (a nut) from its cross-section coordinates
     (u, v), its axial offset from the prism's middle, its apothem (half the
     width across flats) and half its length. The flats face ±v; corners
     point along ±u."""
-    k = ti.Vector([-0.8660254, 0.5, 0.57735])
-    c = ti.abs(ti.Vector([u, v]))
-    c -= 2.0 * ti.min(k.x * c.x + k.y * c.y, 0.0) * ti.Vector([k.x, k.y])
-    edge = ti.math.clamp(c.x, -k.z * apothem, k.z * apothem)
-    d_r = (c - ti.Vector([edge, apothem])).norm() * ti.math.sign(c.y - apothem)
-    return _capped_cylinder(d_r, ti.abs(axial) - half_len)
+    kx, ky, kz = -0.8660254, 0.5, 0.57735
+    cx, cy = np.abs(u), np.abs(v)
+    m = 2.0 * np.minimum(kx * cx + ky * cy, 0.0)
+    cx, cy = cx - m * kx, cy - m * ky
+    edge = np.clip(cx, -kz * apothem, kz * apothem)
+    d_r = _hyp(cx - edge, cy - apothem) * np.sign(cy - apothem)
+    return _capped_cylinder(d_r, np.abs(axial) - half_len)
 
 
-@ti.func
-def _nut_chamfer(r: ti.f32, axial: ti.f32, half_len: ti.f32, boss_r: ti.f32, slope: ti.f32) -> ti.f32:
+def _nut_chamfer(r, axial, half_len, boss_r, slope):
     """The cone that chamfers a nut's inner face (axial = -half_len; axial
     grows outward, away from the body) down to its boss: radius `boss_r`
     at that face, growing by `slope` per unit outward."""
-    return (r - boss_r - (axial + half_len) * slope) / ti.sqrt(1.0 + slope * slope)
+    return (r - boss_r - (axial + half_len) * slope) / math.sqrt(1.0 + slope * slope)
 
 
-@ti.func
-def _chamfered_nut(u: ti.f32, v: ti.f32, axial: ti.f32, apothem: ti.f32, half_len: ti.f32,
-                   boss_r: ti.f32, slope: ti.f32) -> ti.f32:
+def _chamfered_nut(u, v, axial, apothem, half_len, boss_r, slope):
     """A `_hex_prism` nut whose inner face is chamfered down to its boss
     by `_nut_chamfer`. Its outer face stays flat: it's the fitting's end."""
-    r = ti.Vector([u, v]).norm()
-    return ti.max(_hex_prism(u, v, axial, apothem, half_len),
-                  _nut_chamfer(r, axial, half_len, boss_r, slope))
+    return np.maximum(_hex_prism(u, v, axial, apothem, half_len),
+                      _nut_chamfer(_hyp(u, v), axial, half_len, boss_r, slope))
 
 
-@ti.data_oriented
-class _Seal:
-    """Plugs that fill the core's closed cells with wall.
+# The same helpers in WGSL. (No local may be called `b`.)
+_WGSL_HELPERS = """
+fn PFX_smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = clamp((x - e0) / (e1 - e0), 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+}
+fn PFX_smax(a: f32, c: f32, kk: f32) -> f32 {
+    let h = max(kk - abs(a - c), 0.0) / kk;
+    return max(a, c) + h * h * h * kk / 6.0;
+}
+fn PFX_smin(a: f32, c: f32, kk: f32) -> f32 {
+    let h = max(kk - abs(a - c), 0.0) / kk;
+    return min(a, c) - h * h * h * kk / 6.0;
+}
+fn PFX_teardrop_r(y: f32, z: f32) -> f32 {
+    let r = length(vec2<f32>(y, z));
+    return select(r, abs(z) * PFX_keel_s - y * PFX_keel_c, -y > r * PFX_keel_c);
+}
+fn PFX_capped_cyl(dr: f32, da: f32) -> f32 {
+    return min(max(dr, da), 0.0) + length(vec2<f32>(max(dr, 0.0), max(da, 0.0)));
+}
+fn PFX_slab(x: f32, lo: f32, hi: f32) -> f32 {
+    return abs(x - 0.5 * (lo + hi)) - 0.5 * (hi - lo);
+}
+fn PFX_hex_prism(u: f32, v: f32, axial: f32, apothem: f32, half_len: f32) -> f32 {
+    let kx = -0.8660254;
+    let ky = 0.5;
+    let kz = 0.57735;
+    var c = abs(vec2<f32>(u, v));
+    c = c - 2.0 * min(kx * c.x + ky * c.y, 0.0) * vec2<f32>(kx, ky);
+    let edge = clamp(c.x, -kz * apothem, kz * apothem);
+    let d_r = length(c - vec2<f32>(edge, apothem)) * sign(c.y - apothem);
+    return PFX_capped_cyl(d_r, abs(axial) - half_len);
+}
+fn PFX_nut_chamfer(r: f32, axial: f32, half_len: f32, boss_r: f32, slope: f32) -> f32 {
+    return (r - boss_r - (axial + half_len) * slope) / sqrt(1.0 + slope * slope);
+}
+fn PFX_chamfered_nut(u: f32, v: f32, axial: f32, apothem: f32, half_len: f32,
+                     boss_r: f32, slope: f32) -> f32 {
+    return max(PFX_hex_prism(u, v, axial, apothem, half_len),
+               PFX_nut_chamfer(length(vec2<f32>(u, v)), axial, half_len, boss_r, slope));
+}
+"""
 
-    The core's two fluids are thresholds of one blended, biased gyroid
-    field, clipped to the core. That can leave a pocket of one fluid with
-    no way to its own port: a sealed cell, which would trap unfused powder
-    and be dead volume to the flow. Which pockets appear depends on every
-    dimension, so they're found at build time (`_seal_closed_cells`) and
-    each is plugged: inside a sphere round it, that fluid's side of the
-    field is capped at the wall level, easing off over `band` outside it.
-    The other fluid is untouched.
+# The part's building blocks, as HeatExchangerPart's methods of the same
+# names (whose docstrings say what each is). `KEEL_OUTER`, `SKIN` and
+# `SEAL` are filled in per part (see HeatExchangerPart._wgsl).
+_WGSL_PART = """
+fn PFX_header(ax: f32, rho: f32, rounded: bool) -> f32 {
+    let a = (ax - PFX_xp) * PFX_header_cos;
+    let c = (rho - PFX_plenum_r) * PFX_header_sin;
+    var flanks = abs(a);
+    var sides = abs(c);
+    if (rounded) {
+        flanks = PFX_smax(a, -a, PFX_header_round) - PFX_header_round / 6.0;
+        sides = PFX_smax(c, -c, PFX_header_blend);
+    }
+    return flanks + sides - PFX_header_h * PFX_header_sin;
+}
+fn PFX_core_profile(ax: f32, rho: f32) -> f32 {
+    if (ax <= PFX_xp) {
+        let s = sin(0.5 * 3.14159265358979 * ax / PFX_xp);
+        let r = PFX_waist_r + (PFX_plenum_r - PFX_waist_r) * s * s;
+        return (rho - r) * PFX_mid_lipschitz;
+    }
+    let e = vec2<f32>((ax - PFX_xp) / PFX_dome_a, max(rho - PFX_hot_r, 0.0) / PFX_dome_b);
+    return (length(e) - 1.0) * min(PFX_dome_a, PFX_dome_b);
+}
+fn PFX_profile(ax: f32, rho: f32) -> f32 {
+    return PFX_smin(PFX_core_profile(ax, rho), PFX_header(ax, rho, false), PFX_join_round);
+}
+fn PFX_outer_profile(ax: f32, rho: f32) -> f32 {
+    return PFX_smin(PFX_core_profile(ax, rho), PFX_header(ax, rho, true), PFX_header_blend);
+}
+fn PFX_envelope(q: vec3<f32>) -> f32 {
+    return PFX_profile(abs(q.x), length(q.yz));
+}
+fn PFX_keel_outer(y: f32, z: f32) -> f32 {
+    return KEEL_OUTER;
+}
+fn PFX_cold_local(q: vec3<f32>, side: f32) -> vec3<f32> {
+    return vec3<f32>(side * q.x - PFX_xp, q.y, side * q.z - PFX_cold_z);
+}
+fn PFX_cold_port_at(u: vec3<f32>, radius: f32, y_lo: f32, y_hi: f32) -> f32 {
+    return PFX_capped_cyl(length(u.xz) - radius, PFX_slab(u.y, y_lo, y_hi));
+}
+fn PFX_cold_port(q: vec3<f32>, radius: f32, y_lo: f32, y_hi: f32) -> f32 {
+    return min(PFX_cold_port_at(PFX_cold_local(q, 1.0), radius, y_lo, y_hi),
+               PFX_cold_port_at(PFX_cold_local(q, -1.0), radius, y_lo, y_hi));
+}
+fn PFX_hot_port(q: vec3<f32>, radius: f32, x_lo: f32, x_hi: f32) -> f32 {
+    return PFX_capped_cyl(length(q.yz) - radius, PFX_slab(abs(q.x), x_lo, x_hi));
+}
+fn PFX_hot_bore(q: vec3<f32>, radius: f32, roof: f32, x_lo: f32, x_hi: f32) -> f32 {
+    let d_r = max(PFX_teardrop_r(-q.y, q.z) - radius, q.y - roof);
+    return PFX_capped_cyl(d_r, PFX_slab(abs(q.x), x_lo, x_hi));
+}
+fn PFX_hot_nut(q: vec3<f32>) -> f32 {
+    let u = q.y;
+    let v = q.z;
+    let axial = abs(q.x) - PFX_hot_nut_mid;
+    let a = PFX_hot_nut_apothem;
+    let side_y = -0.5 * a / 0.8660254;
+    let keel = max(max(abs(v) * PFX_keel_s - u * PFX_keel_c - (a * PFX_keel_s - side_y * PFX_keel_c),
+                       u - side_y), abs(axial) - PFX_hot_nut_half);
+    let nut = PFX_chamfered_nut(u, v, axial, a, PFX_hot_nut_half, PFX_hot_boss_r, PFX_hot_chamfer);
+    let cone = PFX_nut_chamfer(length(vec2<f32>(u, v)), axial, PFX_hot_nut_half,
+                               PFX_hot_boss_r, PFX_hot_chamfer);
+    return min(nut, max(keel, min(cone, PFX_nut_pad - axial)));
+}
+fn PFX_cold_nut_at(u: vec3<f32>) -> f32 {
+    return PFX_chamfered_nut(u.x, u.z, u.y - PFX_cold_nut_mid, PFX_cold_nut_apothem,
+                             PFX_cold_nut_half, PFX_cold_boss_r, PFX_cold_chamfer);
+}
+fn PFX_cold_nut(q: vec3<f32>) -> f32 {
+    return min(PFX_cold_nut_at(PFX_cold_local(q, 1.0)), PFX_cold_nut_at(PFX_cold_local(q, -1.0)));
+}
+fn PFX_cold_boss_at(u: vec3<f32>) -> f32 {
+    let r = length(u.xz);
+    let cone = (r - (u.y - PFX_flare_y) * PFX_flare_k) / sqrt(1.0 + PFX_flare_k * PFX_flare_k);
+    return max(PFX_smax(r - PFX_cold_boss_r, cone, PFX_boss_blend), u.y - PFX_boss_end);
+}
+fn PFX_cold_boss(q: vec3<f32>) -> f32 {
+    return min(PFX_cold_boss_at(PFX_cold_local(q, 1.0)), PFX_cold_boss_at(PFX_cold_local(q, -1.0)));
+}
+fn PFX_flange(q: vec3<f32>, body: f32) -> f32 {
+    let ax = abs(q.x);
+    let az = abs(q.z);
+    let bed = PFX_base_top - PFX_flange_t;
+    let top = PFX_base_top;
+    let c = vec2<f32>(max(ax - PFX_plate_hx + PFX_plate_round, 0.0),
+                      max(az - PFX_plate_hz + PFX_plate_round, 0.0));
+    let plan = length(c) - PFX_plate_round
+        + min(max(ax - PFX_plate_hx, az - PFX_plate_hz) + PFX_plate_round, 0.0);
+    var plate = PFX_capped_cyl(plan, PFX_slab(q.y, bed, top));
+    plate = max(plate, (plan + q.y - top + 1.0) * 0.7071);
+    let r = PFX_win_round;
+    let wz = abs(az - 0.5 * (PFX_win_z0 + PFX_win_z1)) - 0.5 * (PFX_win_z1 - PFX_win_z0);
+    let e = vec2<f32>(max(ax - PFX_win_hx + r, 0.0), max(wz + r, 0.0));
+    plate = max(plate, r - length(e) - min(max(ax - PFX_win_hx, wz) + r, 0.0));
+    let r_bolt = length(vec2<f32>(ax - PFX_bolt_x, az - PFX_bolt_z));
+    let boss = PFX_capped_cyl(r_bolt - PFX_boss_r, PFX_slab(q.y, bed, top + PFX_boss_h));
+    let z0 = PFX_bolt_z - PFX_boss_r;
+    var gusset = max(max(abs(ax - PFX_bolt_x) - 0.5 * PFX_gusset_t, az - z0 - PFX_wall),
+                     PFX_slab(q.y, bed, top + 30.0));
+    gusset = max(gusset, (q.y - top - PFX_boss_h - (z0 - az) * PFX_gusset_rise)
+                 / sqrt(1.0 + PFX_gusset_rise * PFX_gusset_rise));
+    gusset = max(gusset, -body - PFX_wall);
+    var d = PFX_smin(PFX_smin(plate, boss, PFX_wall), gusset, PFX_wall);
+    d = max(d, bed - q.y);
+    let hole = min(r_bolt - PFX_bolt_r, max(r_bolt - PFX_cbore_r, top - q.y));
+    return max(d, -hole);
+}
+fn PFX_rib(q: vec3<f32>) -> f32 {
+    let ax = abs(q.x);
+    let az = abs(q.z);
+    let bed = PFX_base_top - PFX_flange_t;
+    let rib = max(max(az - PFX_rib_half, ax - PFX_collar_end), PFX_slab(q.y, bed, 0.0));
+    return max(rib, (bed + (ax - PFX_foot_end) * PFX_rib_rise - q.y)
+               / sqrt(1.0 + PFX_rib_rise * PFX_rib_rise));
+}
+fn PFX_cavity(q: vec3<f32>) -> f32 {
+    return PFX_smin(
+        PFX_smin(PFX_envelope(q), PFX_cold_port(q, PFX_cold_r, 0.0, PFX_boss_end + 1.0), PFX_cold_blend),
+        PFX_hot_bore(q, PFX_hot_r, PFX_hot_roof, 0.0, PFX_collar_end + 1.0), PFX_hot_blend);
+}
+fn PFX_gyroid(q: vec3<f32>, freq: f32) -> f32 {
+    let s = q * freq;
+    return sin(s.x) * cos(s.y) + sin(s.y) * cos(s.z) + sin(s.z) * cos(s.x);
+}
+fn PFX_bore_zone(u: vec3<f32>) -> f32 {
+    return length(vec3<f32>(u.x, max(-u.y, 0.0), u.z)) - PFX_bore_own_r;
+}
+fn PFX_cold_zone(q: vec3<f32>) -> f32 {
+    let k = PFX_zone_round;
+    let c = k / 6.0;
+    let rho = length(q.yz);
+    let a = (abs(q.x) - PFX_xp) * PFX_header_cos;
+    let w = (rho - PFX_plenum_r) * PFX_header_sin;
+    let header = (PFX_smax(a, -a, k) - c) + (PFX_smax(w, -w, k) - c) - PFX_header_h * PFX_header_sin;
+    let d_ring = PFX_smax(header, PFX_plenum_r - PFX_header_dip - rho, k) - c;
+    let d_bore = PFX_smin(PFX_bore_zone(PFX_cold_local(q, 1.0)), PFX_bore_zone(PFX_cold_local(q, -1.0)), k);
+    return max(PFX_smin(d_ring, d_bore, k), 0.0);
+}
+fn PFX_hot_zone(q: vec3<f32>) -> f32 {
+    return length(vec3<f32>(abs(q.x) - PFX_half_len, q.y, q.z));
+}
+fn PFX_seal(q: vec3<f32>, val_in: f32) -> f32 {
+    var val = val_in;SEAL
+    return val;
+}
+fn PFX_field(q: vec3<f32>, env: f32) -> f32 {
+    let d_cold = PFX_cold_zone(q);
+    let d_hot = PFX_hot_zone(q);
+    let grade = 1.0 - PFX_smoothstep(PFX_grade_in, PFX_grade_out, d_cold);
+    var val = mix(PFX_gyroid(q, PFX_freq), PFX_gyroid(q, 0.5 * PFX_freq), grade);SKIN
+    val = val + PFX_bias * (1.0 - PFX_smoothstep(0.0, PFX_cold_fade, d_cold));
+    val = val - PFX_bias * (1.0 - PFX_smoothstep(PFX_hot_own_in, PFX_hot_own_out, d_hot));
+    return PFX_seal(q, val);
+}
+"""
 
-    The plugs are runtime data (a small Taichi field), shared by the four
-    parts, so the scan can re-check the sealed field without recompiling.
-    """
+_WGSL_SKIN = "\n    val = val * PFX_smoothstep(0.0, PFX_skin_band, -env);"
 
-    MAX = 32
+# The housing: the barrel, its fittings and mounting plate, round the
+# cavity. CUT and MOUNT are filled in per part.
+_WGSL_HOUSING = """
+    let q = p;
+    let cavity = PFX_cavity(q);
+    let ax = abs(q.x);
+    let keel = PFX_keel_outer(q.y, q.z);
+    var body = PFX_outer_profile(ax, keel) - PFX_wall;KEELED_BODY
+    let collar = PFX_capped_cyl(keel - PFX_hot_boss_r, PFX_slab(ax, 0.0, PFX_collar_end));
+    body = PFX_smin(PFX_smin(body, PFX_cold_boss(q), PFX_boss_blend), collar, PFX_boss_blend);
+    let fittings = min(PFX_hot_nut(q), PFX_cold_nut(q));
+    var solid = min(body, fittings);RIB
+    var d = max(solid, -cavity);CUT
+    MOUNT
+    return max(d, PFX_base_top - PFX_flange_t - q.y);
+"""
 
-    def __init__(self, level: float, band: float = 2.0):
-        self.level, self.band = level, band
-        self.sphere = ti.Vector.field(4, ti.f32, shape=self.MAX)   # centre (local), radius
-        self.sign = ti.field(ti.f32, shape=self.MAX)               # +1 a cold pocket, -1 a hot one
-        self.count = ti.field(ti.i32, shape=())
-        self.plugs: list[tuple[float, float, float, float, float]] = []
+_WGSL_CUTAWAY = """
+    let col_r = PFX_cold_nut_apothem / 0.8660254 + 1.0;
+    let col_lo = PFX_cold_mouth_y - PFX_cold_boss_r - 1.0;
+    let col_hi = PFX_boss_end + 1.0;
+    let front = PFX_cold_port_at(PFX_cold_local(q, 1.0), col_r, col_lo, col_hi);
+    let back = PFX_cold_port_at(PFX_cold_local(q, -1.0), col_r, col_lo, col_hi);
+    var keep = min(q.z, max(q.z - PFX_cold_z, front));
+    keep = max(keep, -max(back, -PFX_cold_z - q.z));
+    d = max(d, keep);"""
 
-    def set(self, plugs):
-        if len(plugs) > self.MAX:
-            raise RuntimeError(f"{len(plugs)} sealed cells to plug; at most {self.MAX}")
-        self.plugs = list(plugs)
-        sph = np.zeros((self.MAX, 4), np.float32)
-        sgn = np.zeros(self.MAX, np.float32)
-        for i, (x, y, z, r, sign) in enumerate(self.plugs):
-            sph[i], sgn[i] = (x, y, z, r), sign
-        self.sphere.from_numpy(sph)
-        self.sign.from_numpy(sgn)
-        self.count[None] = len(self.plugs)
+_WGSL_FLUID = {
+    _HOT: """
+    let env = PFX_envelope(p);
+    let v = PFX_field(p, env);
+    let d = PFX_smax((v + PFX_level) * PFX_inv_lipschitz, env + 0.02, PFX_edge_round);
+    let pipe = PFX_hot_port(p, PFX_hot_r * 0.98, PFX_half_len - 0.05 * PFX_hot_r, PFX_hot_pipe_end);
+    return PFX_smin(d, pipe, PFX_hot_blend);
+""",
+    _COLD: """
+    let env = PFX_envelope(p);
+    let v = PFX_field(p, env);
+    let d = PFX_smax((PFX_level - v) * PFX_inv_lipschitz, env + 0.02, PFX_edge_round);
+    return PFX_smin(d, PFX_cold_port(p, PFX_cold_r * 0.98, 0.0, PFX_cold_pipe_end), PFX_cold_blend);
+""",
+    _WALL: """
+    let env = PFX_envelope(p);
+    let v = PFX_field(p, env);
+    return max((abs(v) - PFX_level) * PFX_inv_lipschitz, env + 0.02);
+""",
+}
 
-    def lipschitz(self, bias: float) -> float:
-        return 1.5 * bias / self.band
+# The closed-cell scan's classifier (see `_scan_code`), as a "distance".
+_WGSL_SCAN = """
+    let env = PFX_envelope(p);
+    if (env >= -0.02 - SCAN_GROW) {
+        return 0.0;
+    }
+    let v = PFX_field(p, env);
+    if ((abs(v) - PFX_level) * PFX_inv_lipschitz < SCAN_GROW) {
+        return 0.0;
+    }
+    if (v < 0.0) {
+        return select(1.0, 5.0, PFX_hot_zone(p) < PFX_hot_own_in);
+    }
+    return select(2.0, 6.0, PFX_cold_zone(p) <= 0.0);
+"""
 
-    @ti.func
-    def apply(self, q: ti.math.vec3, val: ti.f32) -> ti.f32:
-        bias = 1.6 + self.level
-        for i in range(self.count[None]):
-            c = self.sphere[i]
-            d = (q - ti.Vector([c.x, c.y, c.z])).norm() - c.w
-            # sign +1: min(val, cap); sign -1: max(val, -cap). Branch-free,
-            # since this is inlined wherever the field is.
-            sg = self.sign[i]
-            val = sg * ti.min(sg * val, self.level + bias * _smoothstep(0.0, self.band, d))
-        return val
+# The constants every part's WGSL reads, by attribute name.
+_WGSL_CONSTS = (
+    "half_len", "plenum_r", "waist_r", "hot_r", "cold_r", "wall", "xp", "collar_end",
+    "hot_pipe_end", "cold_z", "cold_mouth_y", "boss_end", "cold_pipe_end", "level",
+    "edge_round", "skin_band", "hot_boss_r", "cold_boss_r", "hot_nut_apothem", "hot_nut_half",
+    "hot_nut_mid", "hot_chamfer", "cold_nut_apothem", "cold_nut_half", "cold_nut_mid",
+    "cold_chamfer", "hot_roof", "flare_y", "boss_blend", "keel_c", "keel_s", "flare_k",
+    "base_top", "flange_t", "rib_half", "bolt_x", "bolt_z", "bolt_r", "cbore_r", "boss_r",
+    "boss_h", "plate_hx", "plate_hz", "plate_round", "gusset_t", "gusset_rise", "win_hx",
+    "win_z0", "win_z1", "win_round", "nut_pad", "rib_rise", "foot_end", "cold_blend",
+    "hot_blend", "dome_a", "dome_b", "mid_lipschitz", "header_h", "header_cos", "header_sin",
+    "header_blend", "header_round", "join_round", "bore_own_r", "header_dip", "cold_fade",
+    "zone_round", "freq", "grade_in", "grade_out", "bias", "hot_own_in", "hot_own_out",
+    "inv_lipschitz", "seal_band",
+)
 
+# Seal plugs (see `_seal_closed_cells`): inside a sphere round a closed
+# cell, that fluid's side of the field is capped at the wall level, easing
+# off over this band outside it. The other fluid is untouched.
+_SEAL_BAND = 2.0
+_SEAL_MAX = 32
 
-@ti.kernel
-def _scan_core(part: ti.template(), nx: int, ny: int, nz: int, x0: float, y0: float, z0: float,
-               h: float, out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
-    """Classify voxel centres (local frame) of the core's space: bit 1 hot,
-    bit 2 cold, bit 4 inside a port's pinned ownership zone (which the
-    port opens into). 0 is wall, housing or outside the core. The wall and
-    housing are grown by 0.05 mm, as in the tests' closed-cell check, so
-    space can't slip through a thin stretch of wall between voxels."""
-    grow = 0.05
-    for i, j, k in ti.ndrange(nx, ny, nz):
-        q = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h])
-        env = part._envelope(q)
-        code = ti.u8(0)
-        if env < -0.02 - grow:   # the wall stops 0.02 short of the housing
-            v = part._field(q, env)
-            if (ti.abs(v) - part.level) * part.inv_lipschitz < grow:
-                code = ti.u8(0)
-            elif v < 0.0:
-                code = ti.u8(1)
-                d_hot = (ti.Vector([ti.abs(q.x), q.y, q.z]) - ti.Vector([part.half_len, 0.0, 0.0])).norm()
-                if d_hot < part.hot_own_in:
-                    code |= ti.u8(4)
-            else:
-                code = ti.u8(2)
-                if part._cold_zone(q) <= 0.0:
-                    code |= ti.u8(4)
-        out[i, j, k] = code
-
-
-def _seal_closed_cells(part: "HeatExchangerPart", seal: _Seal, h: float = 0.2, rounds: int = 3):
-    """Find the core's sealed cells and plug them (see _Seal). A pocket of
-    one fluid is sealed if no path through that fluid reaches its port's
-    ownership zone. Re-scans after plugging, in case a plug cut a pocket
-    off a neighbour. Returns the plugs, as (x, y, z, radius, sign)."""
-    from scipy import ndimage
-    lo = np.array([-(part.half_len + 1.0), -(part.reach + 1.0), -(part.reach + 1.0)])
-    n = np.ceil(-2.0 * lo / h).astype(int)
-    grid = np.zeros(n, np.uint8)
-    plugs = []
-    for _ in range(rounds):
-        _scan_core(part, int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, grid)
-        # One labelling for both fluids: grown apart by the wall, hot and
-        # cold voxels never touch, so every region is one fluid.
-        fluid = grid & 3
-        lab, count = ndimage.label(fluid, structure=np.ones((3, 3, 3)))
-        reached = np.zeros(count + 1, bool)
-        reached[np.unique(lab[(grid & 4) != 0])] = True
-        found = []
-        for c, box in enumerate(ndimage.find_objects(lab), start=1):
-            if reached[c] or box is None:
-                continue
-            idx = np.argwhere(lab[box] == c) + [sl.start for sl in box]
-            pts = lo + (idx + 0.5) * h
-            centre = pts.mean(0)
-            r = float(np.linalg.norm(pts - centre, axis=1).max()) + h
-            sign = 1.0 if fluid[tuple(idx[0])] == 2 else -1.0
-            found.append((*map(float, centre), r, sign))
-        if not found:
-            return plugs
-        plugs += found
-        seal.set(plugs)
-    raise RuntimeError(f"closed cells left after {rounds} rounds of sealing")
+# The scan grows the wall and housing by this (mm), as the tests' closed-cell
+# check does, so space can't slip through a thin stretch of wall between voxels.
+_SCAN_GROW = 0.05
 
 
-@ti.data_oriented
-class HeatExchangerPart(GeometryObject):
+def _f(v) -> str:
+    return f"({float(v)!r})"
+
+
+class HeatExchangerPart(CustomSDF):
     """One part of the gyroid heat exchanger: hot fluid, cold fluid, wall or
     housing, selected by `part`.
 
-    `direct_sdf = True` opts into the renderer's direct `.SDF(p)` dispatch
-    (see `SceneRenderer._is_grid_backed`). Every dimension is a plain Python
-    float, so it's folded into the kernel as a compile-time constant.
+    A CustomSDF: its formula is written once in WGSL (`HELPERS`, `WGSL`)
+    and once in NumPy (`sdf_numpy`), from the same building blocks. Every
+    dimension is a Python float, folded into the WGSL as a constant, and so
+    are the seal plugs (`plugs`).
     """
 
-    direct_sdf = True
+    EXACT = False
 
     def __init__(self, part: int, spec: _Spec, ref_shell: bool = False, mount: bool = True,
-                 seal: "_Seal | None" = None, **kwargs):
-        super().__init__(**kwargs)
+                 plugs=None, scan: bool = False, **kwargs):
+        super().__init__(center=(0.0, spec.y0, 0.0), **kwargs)
         s = spec
         self.part = part
-        # Plugs that fill sealed pockets of the core with wall (see _Seal).
-        self.seal = seal
-        self.sealed = seal is not None
+        # Plugs that fill sealed pockets of the core with wall, as
+        # (x, y, z, radius, sign): sign +1 a cold pocket, -1 a hot one
+        # (see `_seal_closed_cells`). None: not sealed.
+        if plugs is not None and len(plugs) > _SEAL_MAX:
+            raise RuntimeError(f"{len(plugs)} sealed cells to plug; at most {_SEAL_MAX}")
+        self.plugs = tuple(tuple(map(float, c)) for c in plugs) if plugs is not None else None
+        self.sealed = plugs is not None
         self.spec = spec
         # Measurement aid: the housing as a plain round shell on its
         # mounting plate, with no keels, saddle feet or rib. What's left out
@@ -595,9 +781,8 @@ class HeatExchangerPart(GeometryObject):
         self.ref_shell = 1 if ref_shell else 0
         self.mount = 1 if mount else 0
         self.y0 = s.y0
-        self.center = ti.Vector([0.0, s.y0, 0.0])
 
-        # Geometry constants, copied flat for the @ti.func bodies.
+        # Geometry constants, copied flat for the formulas.
         self.half_len, self.plenum_r, self.waist_r = s.half_len, s.plenum_r, s.waist_r
         self.hot_r, self.cold_r, self.wall = s.hot_r, s.cold_r, s.wall
         self.xp, self.collar_end, self.hot_pipe_end = s.xp, s.collar_end, s.hot_pipe_end
@@ -716,15 +901,16 @@ class HeatExchangerPart(GeometryObject):
                + (1.5 * 1.5 / self.skin_band if self.skin_band > 0.0 else 0.0))
         # A seal plug caps the field (min / max), so it can only raise the
         # bound to its own slope.
-        if seal is not None:
-            lip = max(lip, seal.lipschitz(self.bias))
+        self.seal_band = _SEAL_BAND
+        if self.sealed:
+            lip = max(lip, 1.5 * self.bias / self.seal_band)
         self.inv_lipschitz = 1.0 / lip
 
-        # Local-frame AABB for the BVH (re-offset by `center` there). The
-        # cold ports sit one each side in z, so the box is symmetric in z.
+        # Local-frame AABB. The cold ports sit one each side in z, so the
+        # box is symmetric in z.
         core_r = s.reach
         cold_reach = s.cold_z + s.cold_nut_apothem / _COS30 + 0.5
-        if part == _HOUSING:
+        if part in (_HOUSING, _CAVITY):
             rz = max(core_r, s.hot_nut_apothem, s.plate_hz, s.spine_half, cold_reach)
             self.bounds_min = (-max(s.collar_end, s.plate_hx) - 0.5,
                                s.base_top - s.flange_t - 0.5, -rz - 0.5)
@@ -734,31 +920,67 @@ class HeatExchangerPart(GeometryObject):
             self.bounds_min = (-s.hot_pipe_end, -core_r, -core_r)
             self.bounds_max = (s.hot_pipe_end, top, core_r)
 
-    # --- building blocks -------------------------------------------------
+        # `scan`: not a part, the closed-cell scan's classifier (see
+        # `_scan_code`). It returns a code, not a distance.
+        self.scan = bool(scan)
+        self.HELPERS, self.WGSL = self._wgsl()
 
-    @ti.func
-    def _header(self, ax: ti.f32, rho: ti.f32, smooth: ti.f32) -> ti.f32:
+    def sdf_bounds(self):
+        return self.bounds_min, self.bounds_max
+
+    # --- WGSL ------------------------------------------------------------
+
+    def _wgsl(self):
+        consts = "".join(f"const PFX_{k}: f32 = {float(getattr(self, k))!r};\n" for k in _WGSL_CONSTS)
+        seal = ""
+        for i, (x, y, z, r, sg) in enumerate(self.plugs or ()):
+            seal += (f"\n    let sd{i} = length(q - vec3<f32>({_f(x)}, {_f(y)}, {_f(z)})) - {_f(r)};"
+                     f"\n    val = {_f(sg)} * min({_f(sg)} * val, PFX_level + PFX_bias"
+                     f" * PFX_smoothstep(0.0, PFX_seal_band, sd{i}));")
+        part = (_WGSL_PART
+                .replace("KEEL_OUTER", "length(vec2<f32>(y, z))" if self.ref_shell else "PFX_teardrop_r(y, z)")
+                .replace("SKIN", _WGSL_SKIN if self.skin_band > 0.0 else "")
+                .replace("SEAL", seal))
+        helpers = consts + _WGSL_HELPERS + part
+        if self.scan:
+            body = _WGSL_SCAN.replace("SCAN_GROW", _f(_SCAN_GROW))
+        elif self.part == _CAVITY:
+            body = "return PFX_cavity(p);"
+        elif self.part == _HOUSING:
+            body = (_WGSL_HOUSING
+                    .replace("KEELED_BODY", "" if self.ref_shell
+                             else "\n    body = max(body, PFX_base_top - PFX_flange_t - q.y);")
+                    .replace("RIB", "" if self.ref_shell else "\n    solid = min(solid, PFX_rib(q));")
+                    .replace("CUT", _WGSL_CUTAWAY if self.cutaway else "")
+                    .replace("MOUNT", "d = max(PFX_smin(d, PFX_flange(q, body), PFX_wall), -cavity);"
+                             if self.mount else ""))
+        else:
+            body = _WGSL_FLUID[self.part]
+        return helpers, body
+
+    # --- building blocks (NumPy; q is (N, 3) in the local frame) ---------
+
+    def _header(self, ax, rho, smooth):
         """Signed distance to a cold header's rhombic section (see __init__),
         from the axial distance |x| and a radius `rho`.
 
-        With smooth = 0 it's crisp (the cavity: its apex stays pointed). With
-        smooth = 1 it's for the outer skin: the ridge is rounded over
+        With smooth = False it's crisp (the cavity: its apex stays pointed).
+        With smooth = True it's for the outer skin: the ridge is rounded over
         `header_round`, and the flanks move out by the depth the rounding
         takes off, so the rounding only adds to the wall there. The
         section's side corners (on the core's surface, inside the body)
         are rounded too, so they can't crease the wide outer fillet.
         """
         a = (ax - self.xp) * self.header_cos
-        b = (rho - self.plenum_r) * self.header_sin
-        flanks = ti.abs(a)
-        sides = ti.abs(b)
-        if smooth > 0.0:
+        c = (rho - self.plenum_r) * self.header_sin
+        if smooth:
             flanks = _smooth_max(a, -a, self.header_round) - self.header_round / 6.0
-            sides = _smooth_max(b, -b, self.header_blend)
+            sides = _smooth_max(c, -c, self.header_blend)
+        else:
+            flanks, sides = np.abs(a), np.abs(c)
         return flanks + sides - self.header_h * self.header_sin
 
-    @ti.func
-    def _profile(self, ax: ti.f32, rho: ti.f32) -> ti.f32:
+    def _profile(self, ax, rho):
         """Signed distance (conservative) to the inner surface of the core
         and its cold headers, from the axial distance |x| and a radius
         `rho`. Inside, each header meets the core over a small fillet
@@ -766,10 +988,9 @@ class HeatExchangerPart(GeometryObject):
         meeting it at a sharp edge. It stays small: a wide one would blend
         the header's print-angle flanks down into the core's ceiling through
         slopes too shallow to print, with no gyroid wall under them."""
-        return _smooth_min(self._core_profile(ax, rho), self._header(ax, rho, 0.0), self.join_round)
+        return _smooth_min(self._core_profile(ax, rho), self._header(ax, rho, False), self.join_round)
 
-    @ti.func
-    def _outer_profile(self, ax: ti.f32, rho: ti.f32) -> ti.f32:
+    def _outer_profile(self, ax, rho):
         """As `_profile`, but with each header filleted onto the barrel and
         its ridge rounded: the housing's outer skin is this minus a wall.
         The fillet only adds material to the concave outer corner, so the
@@ -778,47 +999,32 @@ class HeatExchangerPart(GeometryObject):
         the bottom, they're inside the keel.
         (Inside, the header's apex stays pointed: rounded, it'd be a flat
         ceiling.)"""
-        return _smooth_min(self._core_profile(ax, rho), self._header(ax, rho, 1.0),
-                           self.header_blend)
+        return _smooth_min(self._core_profile(ax, rho), self._header(ax, rho, True), self.header_blend)
 
-    @ti.func
-    def _core_profile(self, ax: ti.f32, rho: ti.f32) -> ti.f32:
+    def _core_profile(self, ax, rho):
         """Signed distance (conservative) to the core's inner surface."""
-        d = 0.0
-        if ax <= self.xp:
-            s = ti.sin(0.5 * ti.math.pi * ax / self.xp)
-            r = self.waist_r + (self.plenum_r - self.waist_r) * s * s
-            d = (rho - r) * self.mid_lipschitz
-        else:
-            # Quarter-ellipse dome centred on (x = xp, rho = hot_r). Clamping
-            # rho at hot_r extends it into a flat end face across the port.
-            e = ti.Vector([(ax - self.xp) / self.dome_a,
-                           ti.max(rho - self.hot_r, 0.0) / self.dome_b])
-            d = (e.norm() - 1.0) * ti.min(self.dome_a, self.dome_b)
-        return d
+        s = np.sin(0.5 * math.pi * ax / self.xp)
+        r = self.waist_r + (self.plenum_r - self.waist_r) * s * s
+        mid = (rho - r) * self.mid_lipschitz
+        # Quarter-ellipse dome centred on (x = xp, rho = hot_r). Clamping
+        # rho at hot_r extends it into a flat end face across the port.
+        dome = (_hyp((ax - self.xp) / self.dome_a, np.maximum(rho - self.hot_r, 0.0) / self.dome_b)
+                - 1.0) * min(self.dome_a, self.dome_b)
+        return np.where(ax <= self.xp, mid, dome)
 
-    @ti.func
-    def _envelope(self, q: ti.math.vec3) -> ti.f32:
-        return self._profile(ti.abs(q.x), ti.Vector([q.y, q.z]).norm())
+    def _envelope(self, q):
+        return self._profile(np.abs(q[:, 0]), _hyp(q[:, 1], q[:, 2]))
 
-    @ti.func
-    def _keel_r(self, y: ti.f32, z: ti.f32) -> ti.f32:
+    def _keel_r(self, y, z):
         """Teardrop radius with a printable keel underneath."""
         return _teardrop_r(y, z, self.keel_c, self.keel_s)
 
-    @ti.func
-    def _keel_outer(self, y: ti.f32, z: ti.f32) -> ti.f32:
+    def _keel_outer(self, y, z):
         """The housing's outer teardrop radius (a plain radius in the
         reference shell)."""
-        d = 0.0
-        if ti.static(self.ref_shell):
-            d = ti.sqrt(y * y + z * z)
-        else:
-            d = self._keel_r(y, z)
-        return d
+        return _hyp(y, z) if self.ref_shell else self._keel_r(y, z)
 
-    @ti.func
-    def _cold_local(self, q: ti.math.vec3, side: ti.f32) -> ti.math.vec3:
+    def _cold_local(self, q, side):
         """`q` in one cold port's frame: origin on its axis at y = 0, with
         its tangential offset along +z. side = 1 is the front-right inlet;
         side = -1 the back-left outlet.
@@ -830,30 +1036,24 @@ class HeatExchangerPart(GeometryObject):
         switching sides at x = 0 would measure the far port from points
         nearer the other one, overestimating the distance.)
         """
-        return ti.Vector([side * q.x - self.xp, q.y, side * q.z - self.cold_z])
+        return np.stack([side * q[:, 0] - self.xp, q[:, 1], side * q[:, 2] - self.cold_z], 1)
 
-    @ti.func
-    def _cold_port_at(self, u: ti.math.vec3, radius: ti.f32, y_lo: ti.f32, y_hi: ti.f32) -> ti.f32:
-        return _capped_cylinder(ti.Vector([u.x, u.z]).norm() - radius, _slab(u.y, y_lo, y_hi))
+    def _cold_port_at(self, u, radius, y_lo, y_hi):
+        return _capped_cylinder(_hyp(u[:, 0], u[:, 2]) - radius, _slab(u[:, 1], y_lo, y_hi))
 
-    @ti.func
-    def _cold_port(self, q: ti.math.vec3, radius: ti.f32, y_lo: ti.f32, y_hi: ti.f32) -> ti.f32:
-        return ti.min(self._cold_port_at(self._cold_local(q, 1.0), radius, y_lo, y_hi),
-                      self._cold_port_at(self._cold_local(q, -1.0), radius, y_lo, y_hi))
+    def _cold_port(self, q, radius, y_lo, y_hi):
+        return np.minimum(self._cold_port_at(self._cold_local(q, 1.0), radius, y_lo, y_hi),
+                          self._cold_port_at(self._cold_local(q, -1.0), radius, y_lo, y_hi))
 
-    @ti.func
-    def _hot_port(self, q: ti.math.vec3, radius: ti.f32, x_lo: ti.f32, x_hi: ti.f32) -> ti.f32:
-        d_r = ti.Vector([q.y, q.z]).norm() - radius
-        return _capped_cylinder(d_r, _slab(ti.abs(q.x), x_lo, x_hi))
+    def _hot_port(self, q, radius, x_lo, x_hi):
+        return _capped_cylinder(_hyp(q[:, 1], q[:, 2]) - radius, _slab(np.abs(q[:, 0]), x_lo, x_hi))
 
-    @ti.func
-    def _hot_bore(self, q: ti.math.vec3, radius: ti.f32, roof: ti.f32, x_lo: ti.f32, x_hi: ti.f32) -> ti.f32:
+    def _hot_bore(self, q, radius, roof, x_lo, x_hi):
         """A hot port bore with a printable truncated-teardrop roof."""
-        d_r = ti.max(self._keel_r(-q.y, q.z) - radius, q.y - roof)
-        return _capped_cylinder(d_r, _slab(ti.abs(q.x), x_lo, x_hi))
+        d_r = np.maximum(self._keel_r(-q[:, 1], q[:, 2]) - radius, q[:, 1] - roof)
+        return _capped_cylinder(d_r, _slab(np.abs(q[:, 0]), x_lo, x_hi))
 
-    @ti.func
-    def _hot_nut(self, q: ti.math.vec3) -> ti.f32:
+    def _hot_nut(self, q):
         # u = y: a corner points straight down. A hex's faces either side
         # of a corner are only 30° from horizontal, so below its two side
         # corners the nut carries a keel of print-angle faces, which lands
@@ -862,43 +1062,39 @@ class HeatExchangerPart(GeometryObject):
         # in a pad at the outer end (see `nut_pad`), where the keel runs
         # whole down to its apex on the rib. The outer end is flat, flush
         # with the nut's outer face.
-        u, v, axial = q.y, q.z, ti.abs(q.x) - self.hot_nut_mid
+        u, v, axial = q[:, 1], q[:, 2], np.abs(q[:, 0]) - self.hot_nut_mid
         a = self.hot_nut_apothem
         side_y = -0.5 * a / _COS30  # height of the two lower side corners
-        keel = ti.max(ti.max(ti.abs(v) * self.keel_s - u * self.keel_c
-                             - (a * self.keel_s - side_y * self.keel_c), u - side_y),
-                      ti.abs(axial) - self.hot_nut_half)
+        keel = np.maximum(np.maximum(np.abs(v) * self.keel_s - u * self.keel_c
+                                     - (a * self.keel_s - side_y * self.keel_c), u - side_y),
+                          np.abs(axial) - self.hot_nut_half)
         nut = _chamfered_nut(u, v, axial, a, self.hot_nut_half, self.hot_boss_r, self.hot_chamfer)
-        cone = _nut_chamfer(ti.Vector([u, v]).norm(), axial, self.hot_nut_half,
-                            self.hot_boss_r, self.hot_chamfer)
-        return ti.min(nut, ti.max(keel, ti.min(cone, self.nut_pad - axial)))
+        cone = _nut_chamfer(_hyp(u, v), axial, self.hot_nut_half, self.hot_boss_r, self.hot_chamfer)
+        return np.minimum(nut, np.maximum(keel, np.minimum(cone, self.nut_pad - axial)))
 
-    @ti.func
-    def _cold_nut(self, q: ti.math.vec3) -> ti.f32:
-        d = 1e9
-        for k in ti.static(range(2)):
-            u = self._cold_local(q, 1.0 - 2.0 * k)
-            d = ti.min(d, _chamfered_nut(u.x, u.z, u.y - self.cold_nut_mid, self.cold_nut_apothem,
-                                         self.cold_nut_half, self.cold_boss_r, self.cold_chamfer))
-        return d
+    def _cold_nut(self, q):
+        d = []
+        for side in (1.0, -1.0):
+            u = self._cold_local(q, side)
+            d.append(_chamfered_nut(u[:, 0], u[:, 2], u[:, 1] - self.cold_nut_mid, self.cold_nut_apothem,
+                                    self.cold_nut_half, self.cold_boss_r, self.cold_chamfer))
+        return np.minimum(*d)
 
-    @ti.func
-    def _cold_boss(self, q: ti.math.vec3) -> ti.f32:
+    def _cold_boss(self, q):
         """The cold ports' bosses, each propped from below by a cone at the
         print angle that grows out of the plenum wall: the tangential boss
         overhangs the plenum, so a flat-bottomed one would need support."""
-        d = 1e9
-        for k in ti.static(range(2)):
-            u = self._cold_local(q, 1.0 - 2.0 * k)
-            r = ti.Vector([u.x, u.z]).norm()
-            cone = (r - (u.y - self.flare_y) * self.flare_k) / ti.sqrt(1.0 + self.flare_k * self.flare_k)
+        d = []
+        for side in (1.0, -1.0):
+            u = self._cold_local(q, side)
+            r = _hyp(u[:, 0], u[:, 2])
+            cone = (r - (u[:, 1] - self.flare_y) * self.flare_k) / math.sqrt(1.0 + self.flare_k ** 2)
             # The crease where the boss meets its prop cone is rounded off.
-            d = ti.min(d, ti.max(_smooth_max(r - self.cold_boss_r, cone, self.boss_blend),
-                                 u.y - self.boss_end))
-        return d
+            d.append(np.maximum(_smooth_max(r - self.cold_boss_r, cone, self.boss_blend),
+                                u[:, 1] - self.boss_end))
+        return np.minimum(*d)
 
-    @ti.func
-    def _flange(self, q: ti.math.vec3, body: ti.f32) -> ti.f32:
+    def _flange(self, q, body):
         """The mounting plate: a rounded rectangle on the bed with two
         lightening windows, a counterbored boss at each corner, and a
         gusset from each boss up into its plenum's keel. Everything is
@@ -907,63 +1103,59 @@ class HeatExchangerPart(GeometryObject):
         `body` is the housing's outer solid: the gussets stop a wall inside
         it, so they never reach the cavity (and, in the cutaway, stand under
         the cut keel as webs)."""
-        ax, az = ti.abs(q.x), ti.abs(q.z)
+        ax, az, y = np.abs(q[:, 0]), np.abs(q[:, 2]), q[:, 1]
         bed, top = self.base_top - self.flange_t, self.base_top
         # Plate: a rounded rectangle whose corners are concentric with the
         # bolt holes, with its top edge chamfered.
-        c = ti.Vector([ti.max(ax - self.plate_hx + self.plate_round, 0.0),
-                       ti.max(az - self.plate_hz + self.plate_round, 0.0)])
-        plan = c.norm() - self.plate_round + ti.min(
-            ti.max(ax - self.plate_hx, az - self.plate_hz) + self.plate_round, 0.0)
-        plate = _capped_cylinder(plan, _slab(q.y, bed, top))
-        plate = ti.max(plate, (plan + q.y - top + 1.0) * 0.7071)
+        plan = (_hyp(np.maximum(ax - self.plate_hx + self.plate_round, 0.0),
+                     np.maximum(az - self.plate_hz + self.plate_round, 0.0)) - self.plate_round
+                + np.minimum(np.maximum(ax - self.plate_hx, az - self.plate_hz) + self.plate_round, 0.0))
+        plate = _capped_cylinder(plan, _slab(y, bed, top))
+        plate = np.maximum(plate, (plan + y - top + 1.0) * 0.7071)
         # Lightening windows (see __init__).
         r = self.win_round
-        wz = ti.abs(az - 0.5 * (self.win_z0 + self.win_z1)) - 0.5 * (self.win_z1 - self.win_z0)
-        e = ti.Vector([ti.max(ax - self.win_hx + r, 0.0), ti.max(wz + r, 0.0)])
-        plate = ti.max(plate, r - e.norm() - ti.min(ti.max(ax - self.win_hx, wz) + r, 0.0))
+        wz = np.abs(az - 0.5 * (self.win_z0 + self.win_z1)) - 0.5 * (self.win_z1 - self.win_z0)
+        e = _hyp(np.maximum(ax - self.win_hx + r, 0.0), np.maximum(wz + r, 0.0))
+        plate = np.maximum(plate, r - e - np.minimum(np.maximum(ax - self.win_hx, wz) + r, 0.0))
         # Bosses, and gussets in their plane (x = +-bolt_x) running in to
         # the body: each starts at its boss's inner edge (buried a wall into
         # it, so it stays clear of the screw head and the driver), and its
         # top edge rises inward from the boss top at the print angle until
         # it's buried in the keel.
-        r_bolt = ti.Vector([ax - self.bolt_x, az - self.bolt_z]).norm()
-        boss = _capped_cylinder(r_bolt - self.boss_r, _slab(q.y, bed, top + self.boss_h))
+        r_bolt = _hyp(ax - self.bolt_x, az - self.bolt_z)
+        boss = _capped_cylinder(r_bolt - self.boss_r, _slab(y, bed, top + self.boss_h))
         z0 = self.bolt_z - self.boss_r
-        gusset = ti.max(ti.max(ti.abs(ax - self.bolt_x) - 0.5 * self.gusset_t, az - z0 - self.wall),
-                        _slab(q.y, bed, top + 30.0))
-        gusset = ti.max(gusset, (q.y - top - self.boss_h - (z0 - az) * self.gusset_rise)
-                        / ti.sqrt(1.0 + self.gusset_rise * self.gusset_rise))
-        gusset = ti.max(gusset, -body - self.wall)
+        gusset = np.maximum(np.maximum(np.abs(ax - self.bolt_x) - 0.5 * self.gusset_t, az - z0 - self.wall),
+                            _slab(y, bed, top + 30.0))
+        gusset = np.maximum(gusset, (y - top - self.boss_h - (z0 - az) * self.gusset_rise)
+                            / math.sqrt(1.0 + self.gusset_rise ** 2))
+        gusset = np.maximum(gusset, -body - self.wall)
         d = _smooth_min(_smooth_min(plate, boss, self.wall), gusset, self.wall)
-        d = ti.max(d, bed - q.y)  # the fillets mustn't reach under the bed
+        d = np.maximum(d, bed - y)  # the fillets mustn't reach under the bed
         # Bolt hole through, and the counterbore down to the plate top.
-        hole = ti.min(r_bolt - self.bolt_r, ti.max(r_bolt - self.cbore_r, top - q.y))
-        return ti.max(d, -hole)
+        hole = np.minimum(r_bolt - self.bolt_r, np.maximum(r_bolt - self.cbore_r, top - y))
+        return np.maximum(d, -hole)
 
-    @ti.func
-    def _rib(self, q: ti.math.vec3) -> ti.f32:
+    def _rib(self, q):
         """A rib under the keels from end to end: where a keel's apex is
         above the base (the waist, domes, collars and nuts) it carries it
         down to the flange, and through it to the bed. Its top is buried
         inside the part. From `foot_end`, the end of the flange's spine,
         its underside rises at the print angle to meet the hot fitting's
         lowest point at its end."""
-        ax, az = ti.abs(q.x), ti.abs(q.z)
+        ax, az, y = np.abs(q[:, 0]), np.abs(q[:, 2]), q[:, 1]
         bed = self.base_top - self.flange_t
-        rib = ti.max(ti.max(az - self.rib_half, ax - self.collar_end), _slab(q.y, bed, 0.0))
-        rib = ti.max(rib, (bed + (ax - self.foot_end) * self.rib_rise - q.y)
-                     / ti.sqrt(1.0 + self.rib_rise * self.rib_rise))
-        return rib
+        rib = np.maximum(np.maximum(az - self.rib_half, ax - self.collar_end), _slab(y, bed, 0.0))
+        return np.maximum(rib, (bed + (ax - self.foot_end) * self.rib_rise - y)
+                          / math.sqrt(1.0 + self.rib_rise ** 2))
 
-    @ti.func
-    def _gyroid(self, q: ti.math.vec3, freq: ti.f32) -> ti.f32:
+    @staticmethod
+    def _gyroid(q, freq):
         s = q * freq
-        return (ti.sin(s.x) * ti.cos(s.y) + ti.sin(s.y) * ti.cos(s.z)
-                + ti.sin(s.z) * ti.cos(s.x))
+        return (np.sin(s[:, 0]) * np.cos(s[:, 1]) + np.sin(s[:, 1]) * np.cos(s[:, 2])
+                + np.sin(s[:, 2]) * np.cos(s[:, 0]))
 
-    @ti.func
-    def _cold_zone(self, q: ti.math.vec3) -> ti.f32:
+    def _cold_zone(self, q):
         """Conservative distance outside the full-cold ownership zones: each
         cold bore (down to the equator) and each header, dipping a little
         into the core under it.
@@ -977,28 +1169,38 @@ class HeatExchangerPart(GeometryObject):
         """
         k = self.zone_round
         c = k / 6.0
-        rho = ti.Vector([q.y, q.z]).norm()
-        a = (ti.abs(q.x) - self.xp) * self.header_cos
-        b = (rho - self.plenum_r) * self.header_sin
-        header = (_smooth_max(a, -a, k) - c) + (_smooth_max(b, -b, k) - c) - self.header_h * self.header_sin
+        rho = _hyp(q[:, 1], q[:, 2])
+        a = (np.abs(q[:, 0]) - self.xp) * self.header_cos
+        w = (rho - self.plenum_r) * self.header_sin
+        header = (_smooth_max(a, -a, k) - c) + (_smooth_max(w, -w, k) - c) - self.header_h * self.header_sin
         d_ring = _smooth_max(header, self.plenum_r - self.header_dip - rho, k) - c
-        d_bore = 1e9
-        for i in ti.static(range(2)):
-            u = self._cold_local(q, 1.0 - 2.0 * i)
-            d_bore = _smooth_min(d_bore, ti.Vector([u.x, ti.max(-u.y, 0.0), u.z]).norm() - self.bore_own_r, k)
-        return ti.max(_smooth_min(d_ring, d_bore, k), 0.0)
+        bores = []
+        for side in (1.0, -1.0):
+            u = self._cold_local(q, side)
+            bores.append(np.sqrt(u[:, 0] ** 2 + np.maximum(-u[:, 1], 0.0) ** 2 + u[:, 2] ** 2) - self.bore_own_r)
+        d_bore = _smooth_min(bores[0], bores[1], k)
+        return np.maximum(_smooth_min(d_ring, d_bore, k), 0.0)
 
-    @ti.func
-    def _field(self, q: ti.math.vec3, env: ti.f32) -> ti.f32:
+    def _hot_zone(self, q):
+        """Distance from the nearer hot port's mouth (the dome's end)."""
+        return np.sqrt((np.abs(q[:, 0]) - self.half_len) ** 2 + q[:, 1] ** 2 + q[:, 2] ** 2)
+
+    def _seal(self, q, val):
+        for x, y, z, r, sg in self.plugs or ():
+            d = np.sqrt((q[:, 0] - x) ** 2 + (q[:, 1] - y) ** 2 + (q[:, 2] - z) ** 2) - r
+            # sign +1: min(val, cap); sign -1: max(val, -cap).
+            val = sg * np.minimum(sg * val, self.level + self.bias * _smoothstep(0.0, self.seal_band, d))
+        return val
+
+    def _field(self, q, env):
         """The partition field: < -level hot, > +level cold, else wall.
         `env` is the distance to the core's surface (negative inside)."""
         d_cold = self._cold_zone(q)
-        d_hot = (ti.Vector([ti.abs(q.x), q.y, q.z])
-                 - ti.Vector([self.half_len, 0.0, 0.0])).norm()
-
+        d_hot = self._hot_zone(q)
         grade = 1.0 - _smoothstep(self.grade_in, self.grade_out, d_cold)
-        val = ti.math.mix(self._gyroid(q, self.freq), self._gyroid(q, 0.5 * self.freq), grade)
-        if ti.static(self.skin_band > 0.0):
+        g0, g1 = self._gyroid(q, self.freq), self._gyroid(q, 0.5 * self.freq)
+        val = g0 * (1.0 - grade) + g1 * grade
+        if self.skin_band > 0.0:
             # A wall skin against the housing: the gyroid fades to zero
             # (wall) over `skin_band` inside the core's surface. Clipping a
             # gyroid to the core cuts off slivers of channel whose way into
@@ -1006,95 +1208,190 @@ class HeatExchangerPart(GeometryObject):
             # trap powder. The skin fills them with wall. The ownership
             # biases below still pin the ports' mouths and the headers to
             # their fluids, right up to the surface.
-            val *= _smoothstep(0.0, self.skin_band, -env)
-        val += self.bias * (1.0 - _smoothstep(0.0, self.cold_fade, d_cold))
-        val -= self.bias * (1.0 - _smoothstep(self.hot_own_in, self.hot_own_out, d_hot))
-        if ti.static(self.sealed):
-            val = self.seal.apply(q, val)
-        return val
+            val = val * _smoothstep(0.0, self.skin_band, -env)
+        val = val + self.bias * (1.0 - _smoothstep(0.0, self.cold_fade, d_cold))
+        val = val - self.bias * (1.0 - _smoothstep(self.hot_own_in, self.hot_own_out, d_hot))
+        return self._seal(q, val)
+
+    def cavity(self, q):
+        """The housing's cavity (the core and both ports' bores, each
+        filleted into it), at local points `q`."""
+        q = np.asarray(q, dtype=np.float64).reshape(-1, 3)
+        return _smooth_min(
+            _smooth_min(self._envelope(q), self._cold_port(q, self.cold_r, 0.0, self.boss_end + 1.0),
+                        self.cold_blend),
+            self._hot_bore(q, self.hot_r, self.hot_roof, 0.0, self.collar_end + 1.0), self.hot_blend)
 
     # --- the part itself -------------------------------------------------
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        q = p - self.center
+    def sdf_numpy(self, p, k):
+        q = np.asarray(p, dtype=np.float64)
+        if self.part == _CAVITY:
+            return self.cavity(q)
+        if self.part == _HOUSING and not self.scan:
+            return self._housing(q)
         env = self._envelope(q)
-        d = 0.0
-        if ti.static(self.part == _HOUSING):
-            # The core plus both ports' bores, each filleted into it. The
-            # cold bores run down to the equator, where their outer wall
-            # meets the plenum wall tangentially.
-            cavity = _smooth_min(
-                _smooth_min(env, self._cold_port(q, self.cold_r, 0.0, self.boss_end + 1.0),
-                            self.cold_blend),
-                self._hot_bore(q, self.hot_r, self.hot_roof, 0.0, self.collar_end + 1.0),
-                self.hot_blend)
-            # Barrel, domes and hot collars all get a teardrop keel; the
-            # barrel's is cut off at the base, where it forms the saddle
-            # feet under the plenums.
-            ax = ti.abs(q.x)
-            keel = self._keel_outer(q.y, q.z)
-            body = self._outer_profile(ax, keel) - self.wall
-            if ti.static(not self.ref_shell):
-                body = ti.max(body, self.base_top - self.flange_t - q.y)
-            collar = _capped_cylinder(keel - self.hot_boss_r, _slab(ax, 0.0, self.collar_end))
-            # Every port's boss or collar is filleted into the body, by the
-            # same small radius.
-            body = _smooth_min(_smooth_min(body, self._cold_boss(q), self.boss_blend),
-                               collar, self.boss_blend)
-            fittings = ti.min(self._hot_nut(q), self._cold_nut(q))
-            solid = ti.min(body, fittings)
-            if ti.static(not self.ref_shell):
-                solid = ti.min(solid, self._rib(q))
-            d = ti.max(solid, -cavity)
-            flange = self._flange(q, body)
-            if ti.static(self.cutaway):
-                # Keep the -Z half (away from the camera). The tangential
-                # cold ports sit off the cut, one in each half, so their
-                # fittings are instead sectioned through their own axis:
-                # inside a column around each one, the section steps out to
-                # the port's axis (z = +cold_z, the front inlet, whose back
-                # half is kept) or back to it (z = -cold_z, the rear outlet,
-                # whose front half is cut away to show its bore).
-                col_r = self.cold_nut_apothem / _COS30 + 1.0
-                col_lo, col_hi = self.cold_mouth_y - self.cold_boss_r - 1.0, self.boss_end + 1.0
-                front = self._cold_port_at(self._cold_local(q, 1.0), col_r, col_lo, col_hi)
-                back = self._cold_port_at(self._cold_local(q, -1.0), col_r, col_lo, col_hi)
-                keep = ti.min(q.z, ti.max(q.z - self.cold_z, front))
-                keep = ti.max(keep, -ti.max(back, -self.cold_z - q.z))
-                d = ti.max(d, keep)
-            # The mounting plate stays whole even in the cutaway: it's under
-            # everything, so it hides nothing, and it shows the part
-            # standing on its full bolt-down base, gussets and all.
-            # Filleted onto the body; the fillet mustn't reach into the
-            # cavity or under the bed.
-            if ti.static(self.mount):
-                d = ti.max(_smooth_min(d, flange, self.wall), -cavity)
-            d = ti.max(d, self.base_top - self.flange_t - q.y)
-        else:
-            v = self._field(q, env)
-            # Fluids stop a hair short of the housing so their surfaces
-            # don't z-fight with its inner wall, and their channel edges are
-            # rounded inward there (cosmetic: the glass wall stays flush
-            # with the housing, so the seal is unchanged). This gives the
-            # core its sculpted look instead of a flat cut.
-            env_f = env + 0.02
-            if ti.static(self.part == _HOT):
-                d = _smooth_max((v + self.level) * self.inv_lipschitz, env_f, self.edge_round)
-                # A round pipe from the dome's end face (within the hot
-                # ownership zone) out through the fitting. It sits in the
-                # bore's round part; the bore's teardrop roof above it is
-                # only there for printing.
-                pipe = self._hot_port(q, self.hot_r * 0.98, self.half_len - 0.05 * self.hot_r,
-                                      self.hot_pipe_end)
-                d = _smooth_min(d, pipe, self.hot_blend)
-            elif ti.static(self.part == _COLD):
-                d = _smooth_max((self.level - v) * self.inv_lipschitz, env_f, self.edge_round)
-                d = _smooth_min(d, self._cold_port(q, self.cold_r * 0.98, 0.0, self.cold_pipe_end),
-                                self.cold_blend)
-            else:  # wall
-                d = ti.max((ti.abs(v) - self.level) * self.inv_lipschitz, env_f)
-        return d
+        if self.scan:
+            return _scan_code(self, q, env)
+        v = self._field(q, env)
+        # Fluids stop a hair short of the housing so their surfaces don't
+        # z-fight with its inner wall, and their channel edges are rounded
+        # inward there (cosmetic: the glass wall stays flush with the
+        # housing, so the seal is unchanged). This gives the core its
+        # sculpted look instead of a flat cut.
+        env_f = env + 0.02
+        if self.part == _HOT:
+            d = _smooth_max((v + self.level) * self.inv_lipschitz, env_f, self.edge_round)
+            # A round pipe from the dome's end face (within the hot
+            # ownership zone) out through the fitting. It sits in the
+            # bore's round part; the bore's teardrop roof above it is only
+            # there for printing.
+            pipe = self._hot_port(q, self.hot_r * 0.98, self.half_len - 0.05 * self.hot_r, self.hot_pipe_end)
+            return _smooth_min(d, pipe, self.hot_blend)
+        if self.part == _COLD:
+            d = _smooth_max((self.level - v) * self.inv_lipschitz, env_f, self.edge_round)
+            return _smooth_min(d, self._cold_port(q, self.cold_r * 0.98, 0.0, self.cold_pipe_end),
+                               self.cold_blend)
+        return np.maximum((np.abs(v) - self.level) * self.inv_lipschitz, env_f)  # wall
+
+    def _housing(self, q):
+        y = q[:, 1]
+        # The core plus both ports' bores, each filleted into it. The cold
+        # bores run down to the equator, where their outer wall meets the
+        # plenum wall tangentially.
+        cavity = self.cavity(q)
+        # Barrel, domes and hot collars all get a teardrop keel; the
+        # barrel's is cut off at the base, where it forms the saddle feet
+        # under the plenums.
+        ax = np.abs(q[:, 0])
+        keel = self._keel_outer(y, q[:, 2])
+        body = self._outer_profile(ax, keel) - self.wall
+        if not self.ref_shell:
+            body = np.maximum(body, self.base_top - self.flange_t - y)
+        collar = _capped_cylinder(keel - self.hot_boss_r, _slab(ax, 0.0, self.collar_end))
+        # Every port's boss or collar is filleted into the body, by the
+        # same small radius.
+        body = _smooth_min(_smooth_min(body, self._cold_boss(q), self.boss_blend), collar, self.boss_blend)
+        solid = np.minimum(body, np.minimum(self._hot_nut(q), self._cold_nut(q)))
+        if not self.ref_shell:
+            solid = np.minimum(solid, self._rib(q))
+        d = np.maximum(solid, -cavity)
+        if self.cutaway:
+            # Keep the -Z half (away from the camera). The tangential cold
+            # ports sit off the cut, one in each half, so their fittings are
+            # instead sectioned through their own axis: inside a column
+            # around each one, the section steps out to the port's axis
+            # (z = +cold_z, the front inlet, whose back half is kept) or
+            # back to it (z = -cold_z, the rear outlet, whose front half is
+            # cut away to show its bore).
+            col_r = self.cold_nut_apothem / _COS30 + 1.0
+            col_lo, col_hi = self.cold_mouth_y - self.cold_boss_r - 1.0, self.boss_end + 1.0
+            front = self._cold_port_at(self._cold_local(q, 1.0), col_r, col_lo, col_hi)
+            back = self._cold_port_at(self._cold_local(q, -1.0), col_r, col_lo, col_hi)
+            z = q[:, 2]
+            keep = np.minimum(z, np.maximum(z - self.cold_z, front))
+            keep = np.maximum(keep, -np.maximum(back, -self.cold_z - z))
+            d = np.maximum(d, keep)
+        # The mounting plate stays whole even in the cutaway: it's under
+        # everything, so it hides nothing, and it shows the part standing
+        # on its full bolt-down base, gussets and all. Filleted onto the
+        # body; the fillet mustn't reach into the cavity or under the bed.
+        if self.mount:
+            d = np.maximum(_smooth_min(d, self._flange(q, body), self.wall), -cavity)
+        return np.maximum(d, self.base_top - self.flange_t - y)
+
+
+# ── Closed cells ─────────────────────────────────────────────────────────────
+
+def _scan_code(part: HeatExchangerPart, q, env):
+    """Classify points (local frame) of the core's space: bit 1 hot, bit 2
+    cold, bit 4 inside a port's pinned ownership zone (which the port opens
+    into). 0 is wall, housing or outside the core. The wall and housing are
+    grown by `_SCAN_GROW`, so space can't slip through a thin stretch of
+    wall between voxels. (NumPy twin of `_WGSL_SCAN`.)"""
+    code = np.zeros(len(q))
+    inside = env < -0.02 - _SCAN_GROW   # the wall stops 0.02 short of the housing
+    qi = q[inside]
+    v = part._field(qi, env[inside])
+    space = (np.abs(v) - part.level) * part.inv_lipschitz >= _SCAN_GROW
+    hot = np.where(part._hot_zone(qi) < part.hot_own_in, 5.0, 1.0)
+    cold = np.where(part._cold_zone(qi) <= 0.0, 6.0, 2.0)
+    code[inside] = np.where(space, np.where(v < 0.0, hot, cold), 0.0)
+    return code
+
+
+def _scan_core(spec: _Spec, plugs, lo, n, h):
+    """The scan codes (see `_scan_code`) at voxel centres `lo + (i + 0.5) h`,
+    on the GPU when wgpu is there (NumPy otherwise, much slower), slab by
+    slab in x."""
+    scan = HeatExchangerPart(_WALL, spec, plugs=plugs, scan=True)
+    try:
+        from fluidform.ir import wgsl_run
+        run = wgsl_run.compile(scan.to_ir()).evaluate if wgsl_run.available() else None
+    except Exception:
+        run = None
+    if run is None:
+        def run(pts):
+            return scan.evaluate(pts, backend="numpy")
+    ys = lo[1] + (np.arange(n[1]) + 0.5) * h
+    zs = lo[2] + (np.arange(n[2]) + 0.5) * h
+    Y, Z = (a.ravel() for a in np.meshgrid(ys, zs, indexing="ij"))
+    grid = np.zeros(n, np.uint8)
+    step = max(1, (1 << 22) // len(Y))
+    # The scan's part sits at the origin of its own frame plus y0; its
+    # points are local, so shift them into its world frame.
+    y0 = scan.y0
+    for i in range(0, n[0], step):
+        xs = lo[0] + (np.arange(i, min(i + step, n[0])) + 0.5) * h
+        pts = np.column_stack([np.repeat(xs, len(Y)), np.tile(Y, len(xs)) + y0, np.tile(Z, len(xs))])
+        grid[i:i + len(xs)] = np.rint(np.asarray(run(pts))).astype(np.uint8).reshape(len(xs), n[1], n[2])
+    return grid
+
+
+def _seal_closed_cells(spec: _Spec, h: float = 0.2, rounds: int = 3):
+    """Find the core's sealed cells and the plugs that fill them with wall.
+
+    The core's two fluids are thresholds of one blended, biased gyroid
+    field, clipped to the core. That can leave a pocket of one fluid with
+    no way to its own port: a sealed cell, which would trap unfused powder
+    and be dead volume to the flow. Which pockets appear depends on every
+    dimension, so they're found at build time by a scan of the field
+    (`_scan_core`) and each is plugged: inside a sphere round it, that
+    fluid's side of the field is capped at the wall level (see
+    `HeatExchangerPart._seal`). A pocket is sealed if no path through its
+    fluid reaches its port's ownership zone. Re-scans after plugging, in
+    case a plug cut a pocket off a neighbour. Returns the plugs, as
+    (x, y, z, radius, sign)."""
+    from scipy import ndimage
+    s = spec
+    reach = s.reach
+    lo = np.array([-(s.half_len + 1.0), -(reach + 1.0), -(reach + 1.0)])
+    n = np.ceil(-2.0 * lo / h).astype(int)
+    plugs = []
+    for _ in range(rounds):
+        grid = _scan_core(spec, plugs, lo, n, h)
+        # One labelling for both fluids: grown apart by the wall, hot and
+        # cold voxels never touch, so every region is one fluid.
+        fluid = grid & 3
+        lab, count = ndimage.label(fluid, structure=np.ones((3, 3, 3)))
+        reached = np.zeros(count + 1, bool)
+        reached[np.unique(lab[(grid & 4) != 0])] = True
+        found = []
+        for c, box in enumerate(ndimage.find_objects(lab), start=1):
+            if reached[c] or box is None:
+                continue
+            idx = np.argwhere(lab[box] == c) + [sl.start for sl in box]
+            pts = lo + (idx + 0.5) * h
+            centre = pts.mean(0)
+            r = float(np.linalg.norm(pts - centre, axis=1).max()) + h
+            sign = 1.0 if fluid[tuple(idx[0])] == 2 else -1.0
+            found.append((*map(float, centre), r, sign))
+        if not found:
+            return plugs
+        plugs += found
+        if len(plugs) > _SEAL_MAX:
+            raise RuntimeError(f"{len(plugs)} sealed cells to plug; at most {_SEAL_MAX}")
+    raise RuntimeError(f"closed cells left after {rounds} rounds of sealing")
 
 
 def build_heat_exchanger_objects(
@@ -1147,7 +1444,7 @@ def build_heat_exchanger_objects(
                       powder; see the tests' H15). 0 turns it off.
     seal_closed_cells: scan the core's field at build time for pockets of
                       either fluid that can't reach their port, and plug
-                      each with wall (see `_Seal`). Needs scipy.
+                      each with wall (see `_seal_closed_cells`). Needs scipy.
     bolt_hole_d     : mounting-bolt clearance hole diameter. The default
                       5.5 mm is M5 clearance. Each hole is counterbored
                       (Ø 1.7 x the hole) through a raised boss as tall as
@@ -1176,29 +1473,27 @@ def build_heat_exchanger_objects(
     # Seal the core's closed cells: find them by a scan of the field, and
     # plug each with wall. Needs scipy (to label the scan); without it the
     # core is left as it is.
-    seal = None
+    plugs = None
     if seal_closed_cells:
         if importlib.util.find_spec("scipy") is None:
             print("[heat exchanger] scipy not installed: closed cells in the core are left unsealed")
         else:
-            seal = _Seal(spec.level)
-            seal.set([])
-            _seal_closed_cells(HeatExchangerPart(_WALL, spec, seal=seal), seal)
+            plugs = _seal_closed_cells(spec)
 
-    hot = HeatExchangerPart(_HOT, spec, seal=seal, name="Hot fluid", info={"role": "Hot circuit"})
+    hot = HeatExchangerPart(_HOT, spec, plugs=plugs, name="Hot fluid", info={"role": "Hot circuit"})
     hot.material = _glass(**HOT_GLASS)
-    cold = HeatExchangerPart(_COLD, spec, seal=seal, name="Cold fluid", info={"role": "Cold circuit"})
+    cold = HeatExchangerPart(_COLD, spec, plugs=plugs, name="Cold fluid", info={"role": "Cold circuit"})
     cold.material = _glass(**COLD_GLASS)
     # The fluids aren't printed: leave them out of the overhang check
     # (Render tab > Printability), which then shows the housing and wall.
     hot.printed = cold.printed = False
-    housing = HeatExchangerPart(_HOUSING, spec, seal=seal, name="Housing", info={"role": "Housing"})
+    housing = HeatExchangerPart(_HOUSING, spec, plugs=plugs, name="Housing", info={"role": "Housing"})
     housing.material = Material(color=ti.Vector(list(COPPER["color"])), alpha=1.0,
                                 metallic=1.0, roughness=COPPER["roughness"], ior=1.45)
     objects = [hot, cold, housing]
 
     if show_wall:
-        wall = HeatExchangerPart(_WALL, spec, seal=seal, name="Gyroid wall",
+        wall = HeatExchangerPart(_WALL, spec, plugs=plugs, name="Gyroid wall",
                                  info={"role": "Heat-transfer surface"})
         wall.material = _glass(**WALL_GLASS)
         objects.append(wall)
@@ -1257,7 +1552,5 @@ def build_heat_exchanger_scene(
 
 
 if __name__ == "__main__":
-    import fluidform
-    fluidform.init()   # this module's Taichi fields are made before any FluidForm object
     renderer = build_heat_exchanger_scene(show_controls=True)
     renderer.start()
