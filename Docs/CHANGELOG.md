@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A `CustomSDF` can read other shapes' distances (plan step 6).** `sdf_inputs()` lists them (GeometryObjects or
+  IR nodes, in the object's frame). In WGSL `PFX_in0(q)`, `PFX_in1(q)`, ... are their distances at any point,
+  callable from `HELPERS` too, and `sdf_numpy(p, k, in0, ...)` gets one function per input. Underneath, the
+  `Custom` IR node has an `inputs` tuple of child nodes, and an IR `CHILDREN` field may now hold a tuple of
+  nodes. The inputs' params stay live and come after the node's own in the buffer. The bake and scene-field
+  passes reach inside. This is what the mesh lattice and mould example needs: a skin and a graded Gyroid built
+  from the imported mesh's distance. `Tests/test_custom_sdf.py` C8: a library input, a nested `CustomSDF`
+  and a mesh input, NumPy = WGSL, live input params, placement.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.

@@ -33,7 +33,35 @@ In the WGSL body ``p`` is the point in the object's own frame (``center`` and
 ``sdf_params()``; ``PFX_`` in ``WGSL`` and ``HELPERS`` becomes a prefix unique to
 the object, so helper functions never clash. Parameters are live (change an
 attribute and the next frame shows it, nothing recompiles); the text is the
-structure. Docs/DIRECT_SDF_TO_IR.md has the details.
+structure.
+
+A formula can also read other shapes' distances: ``sdf_inputs()`` returns them
+(GeometryObjects or IR nodes, in this object's frame), the WGSL calls
+``PFX_in0(q)``, ``PFX_in1(q)``, ... and ``sdf_numpy(p, k, in0, in1, ...)`` gets
+one function per input, mapping (M, 3) points to M distances. A gyroid skinned
+inside an imported mesh, say:
+
+    class SkinnedGyroid(CustomSDF):
+        WGSL = '''
+        let d = PFX_in0(p);
+        let g = sin(p.x) * cos(p.y) + sin(p.y) * cos(p.z) + sin(p.z) * cos(p.x);
+        return max(max(d, -(d + k[0])), abs(g) - 0.3);'''
+
+        def __init__(self, mesh, skin, **kw):
+            super().__init__(**kw)
+            self.mesh, self.skin = mesh, skin
+
+        def sdf_inputs(self):
+            return (self.mesh,)
+
+        def sdf_params(self):
+            return (self.skin,)
+
+        def sdf_numpy(self, p, k, mesh):
+            d = mesh(p)
+            ...   # the same formula
+
+Docs/DIRECT_SDF_TO_IR.md has the details.
 """
 import taichi as ti
 
@@ -75,6 +103,13 @@ class CustomSDF(GeometryObject):
         """((lo), (hi)) of the solid in the object's frame, or None if unbounded."""
         return None
 
+    def sdf_inputs(self):
+        """Shapes whose distances the formula reads (``PFX_in0`` ... in WGSL, extra
+        arguments to ``sdf_numpy``): GeometryObjects or IR nodes, in this object's
+        frame. An object's own placement applies, so for this object centred at the
+        origin and unrotated, its frame is the world's."""
+        return ()
+
     # -- the glue ------------------------------------------------------------------
 
     def aabb_hint(self):
@@ -88,9 +123,10 @@ class CustomSDF(GeometryObject):
         cls = type(self)
         fn = cls.sdf_numpy.__get__(self, cls)
         b = self.sdf_bounds()
+        ins = tuple(x if isinstance(x, n.Node) else x.to_ir() for x in self.sdf_inputs())
         return n.Custom(self.WGSL, fn, tuple(self.sdf_params()), self.HELPERS,
                         None if b is None else (tuple(map(float, b[0])), tuple(map(float, b[1]))),
-                        self.LIPSCHITZ, bool(self.EXACT))
+                        self.LIPSCHITZ, bool(self.EXACT), ins)
 
     @ti.func
     def SDF(self, p):
