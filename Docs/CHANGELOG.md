@@ -6,6 +6,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The coral vent example is ported to `CustomSDF` (plan step 6).** Its parts
+  (`Examples/Advanced/example_coral_vent.py`) are written in WGSL plus NumPy, with no Taichi. The port matches the
+  old Taichi geometry to 8e-6, except at the plane where the budding core hands over to the transition: the old
+  field jumped there, and the two now overlap by 1 mm so it is continuous. `Tests/test_coral_vent.py` evaluates on
+  WGSL (NumPy without wgpu) and checks NumPy = WGSL.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.
