@@ -646,6 +646,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_organic_mixer",
+        "file":    "test_example_organic_mixer.py",
+        "desc":    "Organic micromixer example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; both ports, each trunk on its own layer, every slot open at the channel face, channel depth, chip open round the fluid; fluids don't overlap; 17 slots tile the channel edge, alternating, with a wall between",
+        "timeout": 300,
+    },
+    {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
         "desc":    "AM showcase example: four direct-SDF parts; round bearing seat, skin hollow throughout the cavity, one Gyroid in plate, legs and housing up to the bore's skin, denser near the loads, none outside the cavity, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",
