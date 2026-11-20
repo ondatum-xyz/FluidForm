@@ -20,14 +20,15 @@ What it demonstrates
     and the whole assembly follows.
   - True involute gear teeth from a closed-form polar SDF (no mesh, no
     grid bake), phased so the pinion and wheel actually interleave.
-  - A custom `direct_sdf` GeometryObject subclass (as main.py does) for the
-    multi-feature parts. The housing and lid are the SAME closed casting
+  - A `CustomSDF` subclass for the multi-feature parts, each written once
+    in WGSL (the renderer) and once in NumPy (everything else). The housing and lid are the SAME closed casting
     SDF, split by a half-space at the shaft line, so their bores, flange
     faces and bolt holes always line up. No part spends GeometryObject's
     one-CSG-op-per-object budget.
   - Stock `Thread` primitives (true helical ISO profiles) for the flange
     bolts and the oil-filler plug, evaluated inside one fasteners part
-    together with their hex heads and nuts.
+    together with their hex heads and nuts (its `custom_ir()` unions them
+    into the part).
 
 Driving parameters (build_gearbox_objects / build_scene keyword arguments)
 --------------------------------------------------------------------------
@@ -41,17 +42,14 @@ Driving parameters (build_gearbox_objects / build_scene keyword arguments)
 
 Run:
     python Examples/Advanced/example_mechanical_assembly.py
-
-Expected startup: under ten seconds of kernel compilation in the default
-raster mode, even on a cold Taichi cache; about a second once cached. The
-Ray Trace kernel compiles on first toggle into RT mode (~75 s cold).
 """
 
 import math
 
+import numpy as np
 import taichi as ti
 
-from fluidform.geometry_object import GeometryObject
+from fluidform.custom_sdf import CustomSDF
 from fluidform.primitives import Thread, lookup_thread
 from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
@@ -247,65 +245,94 @@ class _Design:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  SDF building blocks
+#  SDF building blocks, in WGSL (the renderer) and NumPy (everything else)
 # ═══════════════════════════════════════════════════════════════════════════
 
-@ti.func
-def _smin(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
-    h = ti.max(k - ti.abs(a - b), 0.0) / k
-    return ti.min(a, b) - h * h * k * 0.25
+def _f(v):
+    """A Python number as a WGSL f32 literal."""
+    return f"({float(v)!r})"
 
 
-@ti.func
-def _box2(x: ti.f32, y: ti.f32, hx: ti.f32, hy: ti.f32) -> ti.f32:
-    dx = ti.abs(x) - hx
-    dy = ti.abs(y) - hy
-    return ti.sqrt(ti.max(dx, 0.0) ** 2 + ti.max(dy, 0.0) ** 2) + ti.min(ti.max(dx, dy), 0.0)
+_WGSL_BLOCKS = """
+fn PFX_smin(a: f32, c: f32, kk: f32) -> f32 {
+    let h = max(kk - abs(a - c), 0.0) / kk;
+    return min(a, c) - h * h * kk * 0.25;
+}
+fn PFX_box2(x: f32, y: f32, hx: f32, hy: f32) -> f32 {
+    let dx = abs(x) - hx;
+    let dy = abs(y) - hy;
+    return length(vec2<f32>(max(dx, 0.0), max(dy, 0.0))) + min(max(dx, dy), 0.0);
+}
+// 2D slot along z: a feather key / end-milled keyway outline.
+fn PFX_stadium(x: f32, z: f32, half_w: f32, half_len: f32) -> f32 {
+    let u = max(abs(z) - (half_len - half_w), 0.0);
+    return length(vec2<f32>(x, u)) - half_w;
+}
+// Hex prism along Y, across-flats s, with the usual 30-degree chamfer.
+fn PFX_hex_nut(x: f32, y: f32, z: f32, s: f32, half_h: f32) -> f32 {
+    let ax = abs(x);
+    let az = abs(z);
+    let flat = max(az, 0.8660254 * ax + 0.5 * az) - 0.5 * s;
+    let hexp = max(flat, abs(y) - half_h);
+    let chamfer = (length(vec2<f32>(x, z)) - 0.475 * s) * 0.5 + (abs(y) - half_h) * 0.8660254;
+    return max(hexp, chamfer);
+}
+"""
 
 
-@ti.func
-def _stadium(x: ti.f32, z: ti.f32, half_w: ti.f32, half_len: ti.f32) -> ti.f32:
+def _hyp(u, v):
+    return np.sqrt(u * u + v * v)
+
+
+def _smin(a, b, k):
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * k * 0.25
+
+
+def _box2(x, y, hx, hy):
+    dx = np.abs(x) - hx
+    dy = np.abs(y) - hy
+    return _hyp(np.maximum(dx, 0.0), np.maximum(dy, 0.0)) + np.minimum(np.maximum(dx, dy), 0.0)
+
+
+def _stadium(x, z, half_w, half_len):
     """2D slot along z: a feather key / end-milled keyway outline."""
-    u = ti.max(ti.abs(z) - (half_len - half_w), 0.0)
-    return ti.sqrt(x * x + u * u) - half_w
+    u = np.maximum(np.abs(z) - (half_len - half_w), 0.0)
+    return _hyp(x, u) - half_w
 
 
-@ti.func
-def _hex_nut(x: ti.f32, y: ti.f32, z: ti.f32, s: ti.f32, half_h: ti.f32) -> ti.f32:
+def _hex_nut(x, y, z, s, half_h):
     """Hex prism along Y, across-flats s, with the usual 30-degree chamfer."""
-    ax, az = ti.abs(x), ti.abs(z)
-    flat = ti.max(az, 0.8660254 * ax + 0.5 * az) - 0.5 * s
-    hexp = ti.max(flat, ti.abs(y) - half_h)
-    r = ti.sqrt(x * x + z * z)
-    chamfer = (r - 0.475 * s) * 0.5 + (ti.abs(y) - half_h) * 0.8660254
-    return ti.max(hexp, chamfer)
+    ax, az = np.abs(x), np.abs(z)
+    flat = np.maximum(az, 0.8660254 * ax + 0.5 * az) - 0.5 * s
+    hexp = np.maximum(flat, np.abs(y) - half_h)
+    chamfer = (_hyp(x, z) - 0.475 * s) * 0.5 + (np.abs(y) - half_h) * 0.8660254
+    return np.maximum(hexp, chamfer)
 
 
 # Part selectors.
 _HOUSING, _LID, _PINION, _WHEEL, _SHAFTS, _KEYS, _BEARINGS, _FASTENERS = range(8)
 
 
-@ti.data_oriented
-class GearboxPart(GeometryObject):
+class GearboxPart(CustomSDF):
     """One part of the gearbox, selected by `part`.
 
-    `direct_sdf = True` routes it through the renderer's direct `.SDF(p)`
-    dispatch. Every dimension is a plain Python float or list, folded into
-    the kernel as a compile-time constant; `ti.static` picks the part's
-    branch, so each instance compiles only its own geometry.
+    Every dimension is a plain Python float or list, written into the part's
+    WGSL as a literal (lists unrolled), so each instance carries only its own
+    geometry. The fasteners part adds the stock `Thread` primitives to it
+    through `custom_ir()`.
     """
 
-    direct_sdf = True
+    EXACT = False
 
     def __init__(self, part, design, bounds, threads=(), **kwargs):
         super().__init__(**kwargs)
         self.threads = list(threads)
         g = design
         self.part = part
-        self.center = ti.Vector([0.0, 0.0, 0.0])
         self.bounds_min, self.bounds_max = bounds
 
-        # Flat copies for the @ti.func bodies.
+        # Flat copies for the SDF bodies.
         self.ys, self.wall, self.zi, self.floor_y = g.ys, g.wall, g.zi, g.floor_y
         self.sx = g.sx
         self.cav_r = g.cav_r
@@ -377,167 +404,322 @@ class GearboxPart(GeometryObject):
         self.plug_head_s, self.plug_head_half = g.plug_head_s, 0.5 * g.plug_head_k
         self.plug_head_y = g.plug_top + 2.0 * g.explode + 0.5 * g.plug_head_k
 
+        self.HELPERS = _WGSL_BLOCKS + (self._wgsl_casting() if part in (_HOUSING, _LID) else "")
+        self.WGSL = self._wgsl_body()
+
+    def sdf_bounds(self):
+        return self.bounds_min, self.bounds_max
+
+    def custom_ir(self):
+        """The fasteners are this part's heads and nuts plus the stock Thread
+        primitives (bolt shanks, filler plug); every other part is just its
+        own formula."""
+        node = super().custom_ir()
+        if self.part == _FASTENERS:
+            from fluidform.ir import from_objects, nodes as n
+            for t in self.threads:
+                node = n.Union(node, from_objects.primitive(t))
+        return node
+
     # --- housing ---------------------------------------------------------
 
-    @ti.func
-    def _profile(self, x: ti.f32, y: ti.f32) -> ti.f32:
+    def _wgsl_casting(self):
+        """PFX_profile and PFX_casting, the closed housing (see _casting)."""
+        sumpc = (0.5 * (self.x_lo_cav + self.x_hi_cav), 0.5 * (self.floor_y + self.ys))
+        sumph = (0.5 * (self.x_hi_cav - self.x_lo_cav), 0.5 * (self.ys - self.floor_y))
+        out = f"""
+fn PFX_profile(x: f32, y: f32) -> f32 {{
+    let c0 = length(vec2<f32>(x - {_f(self.sx[0])}, y - {_f(self.ys)})) - {_f(self.cav_r[0])};
+    let c1 = length(vec2<f32>(x - {_f(self.sx[1])}, y - {_f(self.ys)})) - {_f(self.cav_r[1])};
+    let sump = PFX_box2(x - {_f(sumpc[0])}, y - {_f(sumpc[1])}, {_f(sumph[0])}, {_f(sumph[1])});
+    return min(PFX_smin(c0, c1, {_f(self.blend)}), sump);
+}}
+fn PFX_casting(q: vec3<f32>) -> f32 {{
+    let prof = PFX_profile(q.x, q.y);
+    let az = abs(q.z);
+    let body = max(prof - {_f(self.wall)}, az - {_f(self.zi + self.wall)});
+    let flange = max(max(prof - {_f(self.wall + self.flange_w)}, az - {_f(self.zi + self.wall + self.flange_w)}),
+                     abs(q.y - {_f(self.ys)}) - {_f(self.flange_t)});
+    let base = max(PFX_box2(q.x - {_f(self.base_x)}, q.z, {_f(self.base_hx)}, {_f(self.base_hz)}),
+                   abs(q.y - {_f(0.5 * self.base_t)}) - {_f(0.5 * self.base_t)});
+    let pad = max(length(vec2<f32>(q.x - {_f(self.plug_x)}, q.z)) - {_f(self.plug_pad_r)},
+                  max(q.y - {_f(self.plug_top)}, {_f(self.ys + self.cav_r[0])} - q.y));
+    var solid = PFX_smin(body, flange, 3.0);
+    solid = PFX_smin(solid, base, 5.0);
+    solid = PFX_smin(solid, pad, 4.0);
+    var bores = 1e9;
+"""
+        for i in range(2):
+            out += f"""    {{
+        let rr = length(vec2<f32>(q.x - {_f(self.sx[i])}, q.y - {_f(self.ys)}));
+        solid = PFX_smin(solid, max(rr - {_f(self.boss_r[i])}, az - {_f(self.boss_z)}), 4.0);
+        bores = min(bores, rr - {_f(self.bore_r[i])});
+    }}
+"""
+        out += f"    var holes = max(length(vec2<f32>(q.x - {_f(self.plug_x)}, q.z)) - {_f(self.plug_r)}, {_f(self.ys)} - q.y);\n"
+        out += f"    let in_flange = abs(q.y - {_f(self.ys)}) - {_f(self.flange_t + 1.0)};\n"
+        for bx, bz in self.bolts:
+            out += (f"    holes = min(holes, max(length(vec2<f32>(q.x - {_f(bx)}, q.z - {_f(bz)}))"
+                    f" - {_f(self.bolt_hole_r)}, in_flange));\n")
+        for hx, hz in self.base_holes:
+            out += f"    holes = min(holes, length(vec2<f32>(q.x - {_f(hx)}, q.z - {_f(hz)})) - {_f(self.base_hole_r)});\n"
+        out += f"""    let cavity = max(prof, az - {_f(self.zi)});
+    var d = max(solid, -min(min(cavity, bores), holes));
+"""
+        if self.cutaway:
+            out += f"    d = max(d, min(q.x - {_f(self.x_cut)}, q.z));\n"
+        return out + "    return d;\n}\n"
+
+    def _profile(self, x, y):
         """Cavity outline in the XY plane: a circle round each gear, blended
         into each other over the top, over a sump box below the shaft line."""
-        c0 = ti.sqrt((x - self.sx[0]) ** 2 + (y - self.ys) ** 2) - self.cav_r[0]
-        c1 = ti.sqrt((x - self.sx[1]) ** 2 + (y - self.ys) ** 2) - self.cav_r[1]
+        c0 = _hyp(x - self.sx[0], y - self.ys) - self.cav_r[0]
+        c1 = _hyp(x - self.sx[1], y - self.ys) - self.cav_r[1]
         sump = _box2(x - 0.5 * (self.x_lo_cav + self.x_hi_cav), y - 0.5 * (self.floor_y + self.ys),
                      0.5 * (self.x_hi_cav - self.x_lo_cav), 0.5 * (self.ys - self.floor_y))
-        return ti.min(_smin(c0, c1, self.blend), sump)
+        return np.minimum(_smin(c0, c1, self.blend), sump)
 
-    @ti.func
-    def _casting(self, q: ti.math.vec3) -> ti.f32:
+    def _casting(self, x, y, z):
         """The whole closed housing, before it is split into base and lid."""
-        prof = self._profile(q.x, q.y)
-        az = ti.abs(q.z)
-        body = ti.max(prof - self.wall, az - (self.zi + self.wall))
-        flange = ti.max(ti.max(prof - self.wall - self.flange_w,
-                               az - (self.zi + self.wall + self.flange_w)),
-                        ti.abs(q.y - self.ys) - self.flange_t)
-        base = ti.max(_box2(q.x - self.base_x, q.z, self.base_hx, self.base_hz),
-                      ti.abs(q.y - 0.5 * self.base_t) - 0.5 * self.base_t)
+        prof = self._profile(x, y)
+        az = np.abs(z)
+        body = np.maximum(prof - self.wall, az - (self.zi + self.wall))
+        flange = np.maximum(np.maximum(prof - (self.wall + self.flange_w),
+                                       az - (self.zi + self.wall + self.flange_w)),
+                            np.abs(y - self.ys) - self.flange_t)
+        base = np.maximum(_box2(x - self.base_x, z, self.base_hx, self.base_hz),
+                          np.abs(y - 0.5 * self.base_t) - 0.5 * self.base_t)
         # Filler-plug pad: a short boss on top of the pinion hump only.
-        pad = ti.max(ti.sqrt((q.x - self.plug_x) ** 2 + q.z * q.z) - self.plug_pad_r,
-                     ti.max(q.y - self.plug_top, self.ys + self.cav_r[0] - q.y))
+        pad = np.maximum(_hyp(x - self.plug_x, z) - self.plug_pad_r,
+                         np.maximum(y - self.plug_top, (self.ys + self.cav_r[0]) - y))
         solid = _smin(body, flange, 3.0)
         solid = _smin(solid, base, 5.0)
         solid = _smin(solid, pad, 4.0)
-        bores = 1e9
-        for i in ti.static(range(2)):
-            rr = ti.sqrt((q.x - self.sx[i]) ** 2 + (q.y - self.ys) ** 2)
-            solid = _smin(solid, ti.max(rr - self.boss_r[i], az - self.boss_z), 4.0)
-            bores = ti.min(bores, rr - self.bore_r[i])
-        holes = ti.max(ti.sqrt((q.x - self.plug_x) ** 2 + q.z * q.z) - self.plug_r, self.ys - q.y)
-        for i in ti.static(range(len(self.bolts))):
-            h = ti.sqrt((q.x - self.bolts[i][0]) ** 2 + (q.z - self.bolts[i][1]) ** 2) - self.bolt_hole_r
-            holes = ti.min(holes, ti.max(h, ti.abs(q.y - self.ys) - self.flange_t - 1.0))
-        for i in ti.static(range(len(self.base_holes))):
-            holes = ti.min(holes, ti.sqrt((q.x - self.base_holes[i][0]) ** 2
-                                          + (q.z - self.base_holes[i][1]) ** 2) - self.base_hole_r)
-        cavity = ti.max(prof, az - self.zi)
-        d = ti.max(solid, -ti.min(ti.min(cavity, bores), holes))
-        if ti.static(self.cutaway):
+        bores = np.full_like(x, 1e9)
+        for i in range(2):
+            rr = _hyp(x - self.sx[i], y - self.ys)
+            solid = _smin(solid, np.maximum(rr - self.boss_r[i], az - self.boss_z), 4.0)
+            bores = np.minimum(bores, rr - self.bore_r[i])
+        holes = np.maximum(_hyp(x - self.plug_x, z) - self.plug_r, self.ys - y)
+        in_flange = np.abs(y - self.ys) - (self.flange_t + 1.0)
+        for bx, bz in self.bolts:
+            holes = np.minimum(holes, np.maximum(_hyp(x - bx, z - bz) - self.bolt_hole_r, in_flange))
+        for hx, hz in self.base_holes:
+            holes = np.minimum(holes, _hyp(x - hx, z - hz) - self.base_hole_r)
+        cavity = np.maximum(prof, az - self.zi)
+        d = np.maximum(solid, -np.minimum(np.minimum(cavity, bores), holes))
+        if self.cutaway:
             # Keep everything except the quarter with x past the pinion axis
             # and z toward the camera.
-            d = ti.max(d, ti.min(q.x - self.x_cut, q.z))
+            d = np.maximum(d, np.minimum(x - self.x_cut, z))
         return d
 
     # --- gears -----------------------------------------------------------
 
-    @ti.func
-    def _gear(self, p: ti.math.vec3) -> ti.f32:
-        x, y, z = p.x - self.gx, p.y - self.ys, p.z
-        r = ti.sqrt(x * x + y * y)
+    def _wgsl_gear(self):
         sector = 2.0 * math.pi / self.n_teeth
-        th = ti.atan2(y, x) - self.phase
-        th = th - sector * ti.floor(th / sector + 0.5)
+        out = f"""let x = p.x - {_f(self.gx)};
+    let y = p.y - {_f(self.ys)};
+    let z = p.z;
+    let r = length(vec2<f32>(x, y));
+    var th = atan2(y, x) - {_f(self.phase)};
+    th = th - {_f(sector)} * floor(th / {_f(sector)} + 0.5);
+    let rr = max(r, {_f(self.rb)});
+    let cos_a = {_f(self.rb)} / rr;
+    let ta = sqrt((rr - {_f(self.rb)}) * (rr + {_f(self.rb)})) / {_f(self.rb)};
+    let inv_a = ta - atan(ta);
+    let flank = (abs(th) - ({_f(self.psi0)} - inv_a)) * r * cos_a;
+    let teeth = min(max(flank, r - {_f(self.rt)}), r - {_f(self.rf)});
+    var d = max(teeth, abs(z) - {_f(self.half_face)});
+    d = max(d, (r + abs(z) - {_f(self.rt + self.half_face - self.tip_chamfer)}) * 0.7071);
+"""
+        if self.web:
+            hs = 2.0 * math.pi / 6.0
+            out += f"""    let recess = max(max({_f(self.hub_r)} - r, r - {_f(self.rim_r)}), {_f(self.web_half)} - abs(z));
+    d = -PFX_smin(-d, recess, 2.0);
+    var ph = atan2(y, x);
+    ph = ph - {_f(hs)} * floor(ph / {_f(hs)} + 0.5);
+    let hole = length(vec2<f32>(r * cos(ph) - {_f(self.hole_rc)}, r * sin(ph))) - {_f(self.hole_r)};
+    d = max(d, -hole);
+"""
+        out += f"""    let bore = min(r - {_f(self.g_rs)}, PFX_box2(x, y - {_f(0.5 * self.g_key_top)}, {_f(self.g_key_half_b)}, {_f(0.5 * self.g_key_top)}));
+    return max(d, -bore) * 0.9;"""
+        return out
+
+    def _gear(self, p):
+        x, y, z = p[:, 0] - self.gx, p[:, 1] - self.ys, p[:, 2]
+        r = _hyp(x, y)
+        sector = 2.0 * math.pi / self.n_teeth
+        th = np.arctan2(y, x) - self.phase
+        th = th - sector * np.floor(th / sector + 0.5)
         # Involute flank in polar form: half-angle psi(r) = psi0 - inv(alpha_r),
-        # cos(alpha_r) = rb / r. Inside the base circle the flank runs radial.
-        rr = ti.max(r, self.rb)
+        # cos(alpha_r) = rb / r, inv(alpha) = tan(alpha) - alpha. Inside the
+        # base circle the flank runs radial. tan(alpha) from (r - rb)(r + rb)
+        # keeps its precision near the base circle in f32.
+        rr = np.maximum(r, self.rb)
         cos_a = self.rb / rr
-        inv_a = ti.sqrt(ti.max(rr * rr / (self.rb * self.rb) - 1.0, 0.0)) - ti.acos(cos_a)
-        flank = (ti.abs(th) - (self.psi0 - inv_a)) * r * cos_a
-        teeth = ti.min(ti.max(flank, r - self.rt), r - self.rf)
-        d = ti.max(teeth, ti.abs(z) - self.half_face)
-        d = ti.max(d, (r + ti.abs(z) - (self.rt + self.half_face - self.tip_chamfer)) * 0.7071)
-        if ti.static(self.web):
-            recess = ti.max(ti.max(self.hub_r - r, r - self.rim_r), self.web_half - ti.abs(z))
+        ta = np.sqrt((rr - self.rb) * (rr + self.rb)) / self.rb
+        inv_a = ta - np.arctan(ta)
+        flank = (np.abs(th) - (self.psi0 - inv_a)) * r * cos_a
+        teeth = np.minimum(np.maximum(flank, r - self.rt), r - self.rf)
+        d = np.maximum(teeth, np.abs(z) - self.half_face)
+        d = np.maximum(d, (r + np.abs(z) - (self.rt + self.half_face - self.tip_chamfer)) * 0.7071)
+        if self.web:
+            recess = np.maximum(np.maximum(self.hub_r - r, r - self.rim_r), self.web_half - np.abs(z))
             d = -_smin(-d, recess, 2.0)
             hs = 2.0 * math.pi / 6.0
-            ph = ti.atan2(y, x)
-            ph = ph - hs * ti.floor(ph / hs + 0.5)
-            hole = ti.sqrt((r * ti.cos(ph) - self.hole_rc) ** 2 + (r * ti.sin(ph)) ** 2) - self.hole_r
-            d = ti.max(d, -hole)
-        bore = ti.min(r - self.g_rs, _box2(x, y - 0.5 * self.g_key_top, self.g_key_half_b, 0.5 * self.g_key_top))
-        return ti.max(d, -bore) * 0.9   # involute distance is approximate: stay conservative
+            ph = np.arctan2(y, x)
+            ph = ph - hs * np.floor(ph / hs + 0.5)
+            hole = _hyp(r * np.cos(ph) - self.hole_rc, r * np.sin(ph)) - self.hole_r
+            d = np.maximum(d, -hole)
+        bore = np.minimum(r - self.g_rs, _box2(x, y - 0.5 * self.g_key_top, self.g_key_half_b, 0.5 * self.g_key_top))
+        return np.maximum(d, -bore) * 0.9   # involute distance is approximate: stay conservative
 
     # --- shafts, keys, bearings ------------------------------------------
 
-    @ti.func
-    def _shafts(self, p: ti.math.vec3) -> ti.f32:
-        d = 1e9
-        for i in ti.static(range(2)):
-            x, y, z = p.x - self.sx[i], p.y - self.ys, p.z
-            r = ti.sqrt(x * x + y * y)
+    def _wgsl_axes(self):
+        out = "var d = 1e9;\n"
+        for i in range(2):
+            out += f"""    {{
+        let x = p.x - {_f(self.sx[i])};
+        let y = p.y - {_f(self.ys)};
+        let z = p.z;
+        let r = length(vec2<f32>(x, y));
+"""
+            if self.part == _SHAFTS:
+                zc, zh = self.shaft_zc[i], self.shaft_zh[i]
+                cz = 0.5 * (self.collar_z0 + self.collar_z1[i])
+                floor_y = self.rs[i] - self.key_t1[i]
+                out += f"""        var core = max(r - {_f(self.rs[i])}, abs(z - {_f(zc)}) - {_f(zh)});
+        core = max(core, (r + abs(z - {_f(zc)}) - {_f(self.rs[i] + zh - 1.0)}) * 0.7071);
+        let collar = max(r - {_f(self.collar_r[i])}, abs(abs(z) - {_f(cz)}) - {_f(0.5 * (self.collar_z1[i] - self.collar_z0))});
+        let s = min(core, collar);
+        let seat = max(PFX_stadium(x, z, {_f(self.key_half_b[i])}, {_f(self.key_seat_half)}), {_f(floor_y)} - y);
+        let stub = max(PFX_stadium(x, z - {_f(self.key_stub_z[i])}, {_f(self.key_half_b[i])}, {_f(self.key_stub_half[i])}), {_f(floor_y)} - y);
+        d = min(d, max(s, -min(seat, stub)));
+"""
+            elif self.part == _KEYS:
+                yc = self.rs[i] - self.key_t1[i] + 0.5 * self.key_h[i]
+                out += f"""        let hy = abs(y - {_f(yc)}) - {_f(0.5 * self.key_h[i])};
+        let seat = max(PFX_stadium(x, z, {_f(self.key_half_b[i])}, {_f(self.key_seat_half)}), hy);
+        let stub = max(PFX_stadium(x, z - {_f(self.key_stub_z[i])}, {_f(self.key_half_b[i])}, {_f(self.key_stub_half[i])}), hy);
+        d = min(d, min(seat, stub));
+"""
+            else:
+                gap = 0.7 * self.ball_r[i]
+                sector = 2.0 * math.pi / self.n_balls[i]
+                out += f"""        let zq = abs(z) - {_f(self.bearing_z[i])};
+        let wide = abs(zq) - {_f(self.bearing_half_b[i])};
+        let outer = max(max({_f(self.pitch_r[i] + gap)} - r, r - {_f(self.bore_r[i])}), wide);
+        let inner = max(max({_f(self.bearing_d2[i])} - r, r - {_f(self.pitch_r[i] - gap)}), wide);
+        var th = atan2(y, x);
+        th = th - {_f(sector)} * floor(th / {_f(sector)} + 0.5);
+        let ball = length(vec3<f32>(r * cos(th) - {_f(self.pitch_r[i])}, r * sin(th), zq)) - {_f(self.ball_r[i])};
+        d = min(d, min(min(outer, inner), ball));
+"""
+            out += "    }\n"
+        return out + "    return d;"
+
+    def _shafts(self, p):
+        d = np.full(len(p), 1e9)
+        for i in range(2):
+            x, y, z = p[:, 0] - self.sx[i], p[:, 1] - self.ys, p[:, 2]
+            r = _hyp(x, y)
             zc, zh = self.shaft_zc[i], self.shaft_zh[i]
-            core = ti.max(r - self.rs[i], ti.abs(z - zc) - zh)
-            core = ti.max(core, (r + ti.abs(z - zc) - (self.rs[i] + zh - 1.0)) * 0.7071)
+            core = np.maximum(r - self.rs[i], np.abs(z - zc) - zh)
+            core = np.maximum(core, (r + np.abs(z - zc) - (self.rs[i] + zh - 1.0)) * 0.7071)
             # Spacer shoulders locate the gear between the bearings.
             cz = 0.5 * (self.collar_z0 + self.collar_z1[i])
-            collar = ti.max(r - self.collar_r[i], ti.abs(ti.abs(z) - cz) - 0.5 * (self.collar_z1[i] - self.collar_z0))
-            s = ti.min(core, collar)
+            collar = np.maximum(r - self.collar_r[i],
+                                np.abs(np.abs(z) - cz) - 0.5 * (self.collar_z1[i] - self.collar_z0))
+            s = np.minimum(core, collar)
             floor_y = self.rs[i] - self.key_t1[i]
-            seat = ti.max(_stadium(x, z, self.key_half_b[i], self.key_seat_half), floor_y - y)
-            stub = ti.max(_stadium(x, z - self.key_stub_z[i], self.key_half_b[i], self.key_stub_half[i]),
-                          floor_y - y)
-            d = ti.min(d, ti.max(s, -ti.min(seat, stub)))
+            seat = np.maximum(_stadium(x, z, self.key_half_b[i], self.key_seat_half), floor_y - y)
+            stub = np.maximum(_stadium(x, z - self.key_stub_z[i], self.key_half_b[i], self.key_stub_half[i]),
+                              floor_y - y)
+            d = np.minimum(d, np.maximum(s, -np.minimum(seat, stub)))
         return d
 
-    @ti.func
-    def _keys(self, p: ti.math.vec3) -> ti.f32:
-        d = 1e9
-        for i in ti.static(range(2)):
-            x, y, z = p.x - self.sx[i], p.y - self.ys, p.z
+    def _keys(self, p):
+        d = np.full(len(p), 1e9)
+        for i in range(2):
+            x, y, z = p[:, 0] - self.sx[i], p[:, 1] - self.ys, p[:, 2]
             yc = self.rs[i] - self.key_t1[i] + 0.5 * self.key_h[i]
-            hy = ti.abs(y - yc) - 0.5 * self.key_h[i]
-            seat = ti.max(_stadium(x, z, self.key_half_b[i], self.key_seat_half), hy)
-            stub = ti.max(_stadium(x, z - self.key_stub_z[i], self.key_half_b[i], self.key_stub_half[i]), hy)
-            d = ti.min(d, ti.min(seat, stub))
+            hy = np.abs(y - yc) - 0.5 * self.key_h[i]
+            seat = np.maximum(_stadium(x, z, self.key_half_b[i], self.key_seat_half), hy)
+            stub = np.maximum(_stadium(x, z - self.key_stub_z[i], self.key_half_b[i], self.key_stub_half[i]), hy)
+            d = np.minimum(d, np.minimum(seat, stub))
         return d
 
-    @ti.func
-    def _bearings(self, p: ti.math.vec3) -> ti.f32:
-        d = 1e9
-        for i in ti.static(range(2)):
-            x, y = p.x - self.sx[i], p.y - self.ys
-            zq = ti.abs(p.z) - self.bearing_z[i]     # front and rear bearing, mirrored
-            r = ti.sqrt(x * x + y * y)
+    def _bearings(self, p):
+        d = np.full(len(p), 1e9)
+        for i in range(2):
+            x, y = p[:, 0] - self.sx[i], p[:, 1] - self.ys
+            zq = np.abs(p[:, 2]) - self.bearing_z[i]     # front and rear bearing, mirrored
+            r = _hyp(x, y)
             gap = 0.7 * self.ball_r[i]
-            outer = ti.max(ti.max(self.pitch_r[i] + gap - r, r - self.bore_r[i]),
-                           ti.abs(zq) - self.bearing_half_b[i])
-            inner = ti.max(ti.max(self.bearing_d2[i] - r, r - (self.pitch_r[i] - gap)),
-                           ti.abs(zq) - self.bearing_half_b[i])
+            wide = np.abs(zq) - self.bearing_half_b[i]
+            outer = np.maximum(np.maximum((self.pitch_r[i] + gap) - r, r - self.bore_r[i]), wide)
+            inner = np.maximum(np.maximum(self.bearing_d2[i] - r, r - (self.pitch_r[i] - gap)), wide)
             sector = 2.0 * math.pi / self.n_balls[i]
-            th = ti.atan2(y, x)
-            th = th - sector * ti.floor(th / sector + 0.5)
-            ball = ti.sqrt((r * ti.cos(th) - self.pitch_r[i]) ** 2 + (r * ti.sin(th)) ** 2 + zq * zq) - self.ball_r[i]
-            d = ti.min(d, ti.min(ti.min(outer, inner), ball))
+            th = np.arctan2(y, x)
+            th = th - sector * np.floor(th / sector + 0.5)
+            ball = np.sqrt((r * np.cos(th) - self.pitch_r[i]) ** 2 + (r * np.sin(th)) ** 2 + zq * zq) - self.ball_r[i]
+            d = np.minimum(d, np.minimum(np.minimum(outer, inner), ball))
         return d
 
-    @ti.func
-    def _fasteners(self, p: ti.math.vec3) -> ti.f32:
-        d = _hex_nut(p.x - self.plug_x, p.y - self.plug_head_y, p.z, self.plug_head_s, self.plug_head_half)
-        for i in ti.static(range(len(self.bolts))):
-            bx, bz = self.bolts[i][0], self.bolts[i][1]
-            d = ti.min(d, _hex_nut(p.x - bx, p.y - self.head_y, p.z - bz, self.head_s, self.head_half))
-            d = ti.min(d, _hex_nut(p.x - bx, p.y - self.nut_y, p.z - bz, self.head_s, self.nut_half))
-        for i in ti.static(range(len(self.threads))):
-            d = ti.min(d, self.threads[i].SDF(p))
+    # --- fasteners (heads and nuts; the threads join in custom_ir) --------
+
+    def _wgsl_fasteners(self):
+        out = (f"var d = PFX_hex_nut(p.x - {_f(self.plug_x)}, p.y - {_f(self.plug_head_y)}, p.z, "
+               f"{_f(self.plug_head_s)}, {_f(self.plug_head_half)});\n")
+        for bx, bz in self.bolts:
+            out += (f"    d = min(d, PFX_hex_nut(p.x - {_f(bx)}, p.y - {_f(self.head_y)}, p.z - {_f(bz)}, "
+                    f"{_f(self.head_s)}, {_f(self.head_half)}));\n")
+            out += (f"    d = min(d, PFX_hex_nut(p.x - {_f(bx)}, p.y - {_f(self.nut_y)}, p.z - {_f(bz)}, "
+                    f"{_f(self.head_s)}, {_f(self.nut_half)}));\n")
+        return out + "    return d;"
+
+    def _fasteners(self, p):
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        d = _hex_nut(x - self.plug_x, y - self.plug_head_y, z, self.plug_head_s, self.plug_head_half)
+        for bx, bz in self.bolts:
+            d = np.minimum(d, _hex_nut(x - bx, y - self.head_y, z - bz, self.head_s, self.head_half))
+            d = np.minimum(d, _hex_nut(x - bx, y - self.nut_y, z - bz, self.head_s, self.nut_half))
         return d
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        d = 0.0
-        if ti.static(self.part == _HOUSING):
-            d = ti.max(self._casting(p), p.y - self.ys)
-        elif ti.static(self.part == _LID):
-            q = p - ti.Vector([0.0, self.lift, 0.0])
-            d = ti.max(self._casting(q), self.ys - q.y)
-        elif ti.static(self.part == _PINION or self.part == _WHEEL):
-            d = self._gear(p)
-        elif ti.static(self.part == _SHAFTS):
-            d = self._shafts(p)
-        elif ti.static(self.part == _KEYS):
-            d = self._keys(p)
-        elif ti.static(self.part == _BEARINGS):
-            d = self._bearings(p)
-        else:
-            d = self._fasteners(p)
-        return d
+    # --- SDF ---------------------------------------------------------------
+
+    def _wgsl_body(self):
+        if self.part == _HOUSING:
+            return f"return max(max(PFX_casting(p), p.y - {_f(self.ys)}), -p.y);"
+        if self.part == _LID:
+            return (f"let q = p - vec3<f32>(0.0, {_f(self.lift)}, 0.0);\n"
+                    f"    return max(PFX_casting(q), {_f(self.ys)} - q.y);")
+        if self.part in (_PINION, _WHEEL):
+            return self._wgsl_gear()
+        if self.part in (_SHAFTS, _KEYS, _BEARINGS):
+            return self._wgsl_axes()
+        return self._wgsl_fasteners()
+
+    def sdf_numpy(self, p, k):
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        if self.part == _HOUSING:
+            # Cut at the bed: the base's smooth union with the body would
+            # otherwise bulge its underside below y = 0.
+            return np.maximum(np.maximum(self._casting(x, y, z), y - self.ys), -y)
+        if self.part == _LID:
+            y = y - self.lift
+            return np.maximum(self._casting(x, y, z), self.ys - y)
+        if self.part in (_PINION, _WHEEL):
+            return self._gear(p)
+        if self.part == _SHAFTS:
+            return self._shafts(p)
+        if self.part == _KEYS:
+            return self._keys(p)
+        if self.part == _BEARINGS:
+            return self._bearings(p)
+        return self._fasteners(p)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -552,10 +734,12 @@ def build_gearbox_objects(module=3.0, pinion_teeth=14, wheel_teeth=34, input_sha
     # Conservative world-space boxes for the BVH, one per part.
     top = g.plug_top + 2.0 * g.explode + g.plug_head_k + 2.0
     zmax = max(g.base_hz, g.boss_z) + 1.0
-    xb = (g.base_x - g.base_hx - 1.0, g.base_x + g.base_hx + 1.0)
+    # The split flange reaches past the base plate's ends; the lid's top is
+    # whichever is higher, the filler-plug pad or the wheel's hump.
+    xb = (min(g.base_x - g.base_hx, g.x_lo - g.flange_w) - 1.0, max(g.base_x + g.base_hx, g.x_hi + g.flange_w) + 1.0)
     housing_box = ((xb[0], -1.0, -zmax), (xb[1], g.ys + g.flange_t + 1.0, zmax))
-    lid_box = ((g.x_lo - g.flange_w - 1.0, g.ys + g.explode - 1.0, -zmax),
-               (g.x_hi + g.flange_w + 1.0, g.plug_top + g.explode + 1.0, zmax))
+    lid_top = max(g.plug_top, g.ys + g.cav_r[1] + g.wall)
+    lid_box = ((xb[0], g.ys + g.explode - 1.0, -zmax), (xb[1], lid_top + g.explode + 1.0, zmax))
 
     def gear_box(i):
         x, rt = g.sx[i], g.gears[i]["rt"] + 1.0
@@ -568,9 +752,8 @@ def build_gearbox_objects(module=3.0, pinion_teeth=14, wheel_teeth=34, input_sha
                     (g.x_hi + g.flange_w + 2.0, top, zmax))
 
     # Bolt shanks and the filler plug are stock Thread primitives, lifted
-    # with the exploded layout. They are evaluated inside the fasteners part
-    # rather than added to the scene: the renderer has no GPU branch for
-    # Thread's type_id (9) yet, so on its own a Thread would render nothing.
+    # with the exploded layout, joined into the fasteners part so all the
+    # zinc-plated hardware is one object.
     y_top = g.ys + g.flange_t + g.explode + g.bolt_lift
     threads = [Thread(g.bolt, length=g.bolt_len, center=ti.Vector([bx, y_top - 0.5 * g.bolt_len, bz]))
                for bx, bz in g.bolts]

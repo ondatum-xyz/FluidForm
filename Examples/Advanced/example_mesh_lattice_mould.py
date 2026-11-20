@@ -31,9 +31,10 @@ Bunny for two jobs it couldn't do as a triangle mesh without a CAD kernel:
       this split, so a rigid two-part mould wouldn't release: cast this as a
       flexible (silicone) mould, or add loose pieces.
 
-All parts are `direct_sdf` GeometryObject subclasses that call the imported
-bunny's own `SDF(p)`, so there are no grid bakes or voxel booleans: the
-skin, lattice and cavity are exact to the import grid's accuracy.
+All parts are `CustomSDF`s (WGSL plus NumPy, no Taichi) that read the
+imported bunny's distance as an input (`sdf_inputs`), so there are no grid
+bakes or voxel booleans: the skin, lattice and cavity are exact to the import
+grid's accuracy.
 
 Export
 ------
@@ -60,9 +61,8 @@ import math
 import os
 
 import numpy as np
-import taichi as ti
 
-from fluidform.geometry_object import GeometryObject
+from fluidform.custom_sdf import CustomSDF
 from fluidform.marching_cubes import MarchingCubes
 from fluidform.mesh_object import MeshObject
 from fluidform.scene_renderer import BuildVolume, Camera, Scene
@@ -149,45 +149,58 @@ class _Design:
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  Parts
+#  Parts: WGSL (the renderer) and NumPy (everything else), step for step
 # ═══════════════════════════════════════════════════════════════════════════
-
-@ti.func
-def _smin(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
-    h = ti.max(k - ti.abs(a - b), 0.0) / k
-    return ti.min(a, b) - h * h * k * 0.25
-
-
-@ti.func
-def _box(q: ti.math.vec3, b: ti.math.vec3) -> ti.f32:
-    d = ti.abs(q) - b
-    return ti.max(d, 0.0).norm() + ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
-
 
 _LATTICE, _DRAG, _COPE = range(3)
 
 
-@ti.data_oriented
-class BunnyPart(GeometryObject):
-    """One part made from the imported bunny's SDF, selected by `part`."""
+def _f(v):
+    """A WGSL f32 literal."""
+    s = f"{float(v):.9g}"
+    return s if any(c in s for c in ".e") else s + ".0"
 
-    direct_sdf = True
+
+_WGSL_HELPERS = """
+fn PFX_smin(a: f32, c: f32, k: f32) -> f32 {
+    let h = max(k - abs(a - c), 0.0) / k;
+    return min(a, c) - h * h * k * 0.25;
+}
+fn PFX_box(q: vec3<f32>, h: vec3<f32>) -> f32 {
+    let d = abs(q) - h;
+    return length(max(d, vec3<f32>(0.0))) + min(max(d.x, max(d.y, d.z)), 0.0);
+}
+"""
+
+
+def _np_smin(a, c, k):
+    h = np.maximum(k - np.abs(a - c), 0.0) / k
+    return np.minimum(a, c) - h * h * k * 0.25
+
+
+def _np_box(q, h):
+    d = np.abs(q) - np.asarray(h)
+    return np.linalg.norm(np.maximum(d, 0.0), axis=1) + np.minimum(d.max(axis=1), 0.0)
+
+
+class BunnyPart(CustomSDF):
+    """One part made from the imported bunny's SDF (its input), selected by `part`."""
 
     def __init__(self, part, bunny, design, cutaway=True, **kwargs):
-        super().__init__(**kwargs)
         g = design
+        ox = g.lat_x if part == _LATTICE else g.mould_x
+        # The block's underside sits on the build plate (y = 0); the cope is lifted off it.
+        oy = 0.0 if part == _LATTICE else -float(g.b_lo[1]) + (g.lift if part == _COPE else 0.0)
+        super().__init__(center=(ox, oy, 0.0), **kwargs)
         self.part = part
         self.bunny = bunny
-        self.center = ti.Vector([0.0, 0.0, 0.0])
+        self.ox, self.oy = ox, oy
         self.cutaway = 1 if (cutaway and part == _LATTICE) else 0
         self.cope_cut = 1 if (cutaway and part == _COPE) else 0
         self.cut_z = g.sprue[2]
         self.skin = g.skin
         self.k = 2.0 * math.pi / g.cell
         self.powder_holes = g.powder_holes
-        self.ox = g.lat_x if part == _LATTICE else g.mould_x
-        # The block's underside sits on the build plate (y = 0); the cope is lifted off it.
-        self.oy = 0.0 if part == _LATTICE else -float(g.b_lo[1]) + (g.lift if part == _COPE else 0.0)
         self.b_c = [float(c) for c in 0.5 * (g.b_lo + g.b_hi)]
         self.b_h = [float(c) for c in 0.5 * (g.b_hi - g.b_lo)]
         self.b_top = float(g.b_hi[1])
@@ -199,85 +212,130 @@ class BunnyPart(GeometryObject):
         lo, hi = g.lo, g.hi
         pad = 2.0
         if part == _LATTICE:
-            self.bounds_min = (self.ox + lo[0] - pad, lo[1] - pad, lo[2] - pad)
-            self.bounds_max = (self.ox + hi[0] + pad, hi[1] + pad, hi[2] + pad)
+            bmin = (ox + lo[0] - pad, lo[1] - pad, lo[2] - pad)
+            bmax = (ox + hi[0] + pad, hi[1] + pad, hi[2] + pad)
         elif part == _DRAG:
-            self.bounds_min = (self.ox + g.b_lo[0] - pad, g.b_lo[1] + self.oy - pad, g.b_lo[2] - pad)
-            self.bounds_max = (self.ox + g.b_hi[0] + pad, g.part_y + g.key_r + self.oy + pad, g.b_hi[2] + pad)
+            bmin = (ox + g.b_lo[0] - pad, g.b_lo[1] + oy - pad, g.b_lo[2] - pad)
+            bmax = (ox + g.b_hi[0] + pad, g.part_y + g.key_r + oy + pad, g.b_hi[2] + pad)
         else:
-            self.bounds_min = (self.ox + g.b_lo[0] - pad, g.part_y + self.oy - pad, g.b_lo[2] - pad)
-            self.bounds_max = (self.ox + g.b_hi[0] + pad, g.b_hi[1] + self.oy + pad, g.b_hi[2] + pad)
+            bmin = (ox + g.b_lo[0] - pad, g.part_y + oy - pad, g.b_lo[2] - pad)
+            bmax = (ox + g.b_hi[0] + pad, g.b_hi[1] + oy + pad, g.b_hi[2] + pad)
+        self.bounds_min, self.bounds_max = tuple(map(float, bmin)), tuple(map(float, bmax))
+        self.HELPERS, self.WGSL = _WGSL_HELPERS, self._wgsl()
 
-    @ti.func
-    def _lattice(self, p: ti.math.vec3) -> ti.f32:
-        d = self.bunny.SDF(p)
-        skin = ti.max(d, -(d + self.skin))
-        # Gyroid sheet, wall graded from ~2.6 mm under the skin to ~1 mm deep inside.
+    # -- the CustomSDF interface ------------------------------------------------
+
+    def sdf_inputs(self):
+        return (self.bunny,)   # the bunny sits at the origin of each part's frame
+
+    def sdf_bounds(self):
+        o = np.array([self.ox, self.oy, 0.0])
+        return tuple(np.array(self.bounds_min) - o), tuple(np.array(self.bounds_max) - o)
+
+    def sdf_numpy(self, p, k, bunny):
+        return self._lattice(p, bunny) if self.part == _LATTICE else self._mould(p, bunny)
+
+    # -- WGSL ---------------------------------------------------------------------
+
+    def _wgsl(self):
+        F = _f
+        if self.part == _LATTICE:
+            s = [
+                "let d = PFX_in0(p);",
+                f"let skin = max(d, -(d + {F(self.skin)}));",
+                "// Gyroid sheet, wall graded from ~2.6 mm under the skin to ~1 mm deep inside.",
+                f"let q = p * {F(self.k)};",
+                "let gy = sin(q.x) * cos(q.y) + sin(q.y) * cos(q.z) + sin(q.z) * cos(q.x);",
+                f"let tau = 0.35 + 0.25 * exp(min(d + {F(self.skin)}, 0.0) / 10.0);",
+                f"let sheet = (abs(gy) - tau) / {F(self.k * 1.6)};",
+                f"let core = max(sheet, d + {F(self.skin)} - 0.5);",
+                "var solid = PFX_smin(skin, core, 1.2);",
+                "// Powder-escape holes up through the base skin.",
+            ]
+            for hx, hz in self.powder_holes:
+                s.append(f"solid = max(solid, -max(length(vec2<f32>(p.x - {F(hx)}, p.z - {F(hz)})) - 3.0, "
+                         f"p.y - {F(self.skin + 7.0)}));")
+            if self.cutaway:
+                s.append("solid = max(solid, min(p.x, p.z));     // remove the +x, +z quarter")
+            s.append("return solid * 0.9;      // the Gyroid distance is an estimate")
+            return "\n".join("    " + x for x in s)
+        # Sprue (with its pouring cup) and vents, from each entry point straight up through the block top.
+        s = ["var ch = 1e9;"]
+        top = self.b_top
+        for i, (cx, cz, y0, r) in enumerate(self.channels):
+            s.append(f"{{ let rr = length(vec2<f32>(p.x - {F(cx)}, p.z - {F(cz)}));")
+            s.append(f"  var c = max(rr - {F(r)}, max({F(y0 - 2.0)} - p.y, p.y - {F(top + 1.0)}));")
+            if i == 0:
+                sl = (self.cup_r - r) / self.cup_h
+                s.append(f"  let rc = {F(r)} + max(p.y - {F(top - self.cup_h)}, 0.0) * {F(sl)};")
+                s.append(f"  c = min(c, max((rr - rc) / {F(math.sqrt(1.0 + sl * sl))}, "
+                         f"max({F(top - self.cup_h)} - p.y, p.y - {F(top + 1.0)})));")
+            s.append("  ch = min(ch, c); }")
+        s += [f"let block = PFX_box(p - vec3<f32>({F(self.b_c[0])}, {F(self.b_c[1])}, {F(self.b_c[2])}), "
+              f"vec3<f32>({F(self.b_h[0])}, {F(self.b_h[1])}, {F(self.b_h[2])}));",
+              "let cavity = min(PFX_in0(p), ch);",
+              "var d = max(block, -cavity);",
+              "var keys = 1e9;"]
+        for kx, kz in self.keys:
+            s.append(f"keys = min(keys, length(p - vec3<f32>({F(kx)}, {F(self.part_y)}, {F(kz)})) - {F(self.key_r)});")
+        if self.part == _DRAG:
+            s += [f"d = max(d, p.y - {F(self.part_y)});",
+                  "d = min(d, max(keys, -cavity));       // keys stand proud of the parting face"]
+        else:
+            s += [f"d = max(d, {F(self.part_y)} - p.y);",
+                  "d = max(d, -keys);                   // matching sockets"]
+            if self.cope_cut:
+                s.append(f"d = max(d, p.z - {F(self.cut_z)});        // section through the sprue")
+        s.append("return d;")
+        return "\n".join("    " + x for x in s)
+
+    # -- NumPy (the same steps) -------------------------------------------------
+
+    def _lattice(self, p, bunny):
+        d = bunny(p)
+        skin = np.maximum(d, -(d + self.skin))
         q = p * self.k
-        gy = ti.sin(q.x) * ti.cos(q.y) + ti.sin(q.y) * ti.cos(q.z) + ti.sin(q.z) * ti.cos(q.x)
-        tau = 0.35 + 0.25 * ti.exp(ti.min(d + self.skin, 0.0) / 10.0)
-        sheet = (ti.abs(gy) - tau) / (self.k * 1.6)
-        core = ti.max(sheet, d + self.skin - 0.5)
-        solid = _smin(skin, core, 1.2)
-        # Powder-escape holes up through the base skin.
-        for i in ti.static(range(len(self.powder_holes))):
-            hx, hz = self.powder_holes[i]
-            hole = ti.max(ti.sqrt((p.x - hx) ** 2 + (p.z - hz) ** 2) - 3.0, p.y - (self.skin + 7.0))
-            solid = ti.max(solid, -hole)
-        if ti.static(self.cutaway):
-            solid = ti.max(solid, ti.min(p.x, p.z))     # remove the +x, +z quarter
-        return solid * 0.9      # the Gyroid distance is an estimate
+        gy = np.sin(q[:, 0]) * np.cos(q[:, 1]) + np.sin(q[:, 1]) * np.cos(q[:, 2]) + np.sin(q[:, 2]) * np.cos(q[:, 0])
+        tau = 0.35 + 0.25 * np.exp(np.minimum(d + self.skin, 0.0) / 10.0)
+        sheet = (np.abs(gy) - tau) / (self.k * 1.6)
+        core = np.maximum(sheet, d + self.skin - 0.5)
+        solid = _np_smin(skin, core, 1.2)
+        for hx, hz in self.powder_holes:
+            hole = np.maximum(np.hypot(p[:, 0] - hx, p[:, 2] - hz) - 3.0, p[:, 1] - (self.skin + 7.0))
+            solid = np.maximum(solid, -hole)
+        if self.cutaway:
+            solid = np.maximum(solid, np.minimum(p[:, 0], p[:, 2]))
+        return solid * 0.9
 
-    @ti.func
-    def _channels(self, p: ti.math.vec3) -> ti.f32:
-        """Sprue (with its pouring cup) and vents, from each entry point on the
-        bunny straight up through the top of the block."""
-        d = 1e9
-        for i in ti.static(range(len(self.channels))):
-            cx, cz, y0, r = self.channels[i]
-            rr = ti.sqrt((p.x - cx) ** 2 + (p.z - cz) ** 2)
-            c = ti.max(rr - r, ti.max(y0 - 2.0 - p.y, p.y - self.b_top - 1.0))
-            if ti.static(i == 0):
-                # Pouring cup: a cone opening up to cup_r at the block top.
-                s = (self.cup_r - r) / self.cup_h
-                rc = r + ti.max(p.y - (self.b_top - self.cup_h), 0.0) * s
-                c = ti.min(c, ti.max((rr - rc) / ti.sqrt(1.0 + s * s),
-                                     ti.max(self.b_top - self.cup_h - p.y, p.y - self.b_top - 1.0)))
-            d = ti.min(d, c)
+    def _channels(self, p):
+        d = np.full(len(p), 1e9)
+        top = self.b_top
+        for i, (cx, cz, y0, r) in enumerate(self.channels):
+            rr = np.hypot(p[:, 0] - cx, p[:, 2] - cz)
+            c = np.maximum(rr - r, np.maximum(y0 - 2.0 - p[:, 1], p[:, 1] - top - 1.0))
+            if i == 0:
+                sl = (self.cup_r - r) / self.cup_h
+                rc = r + np.maximum(p[:, 1] - (top - self.cup_h), 0.0) * sl
+                c = np.minimum(c, np.maximum((rr - rc) / math.sqrt(1.0 + sl * sl),
+                                             np.maximum(top - self.cup_h - p[:, 1], p[:, 1] - top - 1.0)))
+            d = np.minimum(d, c)
         return d
 
-    @ti.func
-    def _keys(self, p: ti.math.vec3) -> ti.f32:
-        d = 1e9
-        for i in ti.static(range(len(self.keys))):
-            kx, kz = self.keys[i]
-            d = ti.min(d, (p - ti.Vector([kx, self.part_y, kz])).norm() - self.key_r)
-        return d
-
-    @ti.func
-    def _mould(self, p: ti.math.vec3) -> ti.f32:
-        block = _box(p - ti.Vector(self.b_c), ti.Vector(self.b_h))
-        cavity = ti.min(self.bunny.SDF(p), self._channels(p))
-        d = ti.max(block, -cavity)
-        keys = self._keys(p)
-        if ti.static(self.part == _DRAG):
-            d = ti.max(d, p.y - self.part_y)
-            d = ti.min(d, ti.max(keys, -cavity))       # keys stand proud of the parting face
+    def _mould(self, p, bunny):
+        block = _np_box(p - np.array(self.b_c), self.b_h)
+        cavity = np.minimum(bunny(p), self._channels(p))
+        d = np.maximum(block, -cavity)
+        keys = np.full(len(p), 1e9)
+        for kx, kz in self.keys:
+            keys = np.minimum(keys, np.linalg.norm(p - np.array([kx, self.part_y, kz]), axis=1) - self.key_r)
+        if self.part == _DRAG:
+            d = np.maximum(d, p[:, 1] - self.part_y)
+            d = np.minimum(d, np.maximum(keys, -cavity))
         else:
-            d = ti.max(d, self.part_y - p.y)
-            d = ti.max(d, -keys)                       # matching sockets
-            if ti.static(self.cope_cut):
-                d = ti.max(d, p.z - self.cut_z)        # section through the sprue
-        return d
-
-    @ti.func
-    def SDF(self, p_world: ti.math.vec3) -> ti.f32:
-        p = p_world - ti.Vector([self.ox, self.oy, 0.0])
-        d = 0.0
-        if ti.static(self.part == _LATTICE):
-            d = self._lattice(p)
-        else:
-            d = self._mould(p)
+            d = np.maximum(d, self.part_y - p[:, 1])
+            d = np.maximum(d, -keys)
+            if self.cope_cut:
+                d = np.maximum(d, p[:, 2] - self.cut_z)
         return d
 
 
