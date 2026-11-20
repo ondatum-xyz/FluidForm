@@ -6,6 +6,19 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The coral vent becomes a coral injector, with a model, real interfaces and a spec'd test.**
+  `Examples/Advanced/example_coral_vent.py` is now a 64-point fuel-gas injector and premix head for a 20 kW DN50
+  duct burner. It has an EN 1092-1 DN50 PN16 flange, a G1/4 side port printed as a teardrop inside the tap drill (so the seal face comes out whole), and
+  an outlet frame with 8 M5 holes printed at 3.7 mm and a face printed 0.5 mm proud. `compare()` runs a
+  reduced-order model against a drilled 4-arm, 16-hole spider: eddy diffusion with Churchill friction and jet
+  credit for the spider, Darby 3-K fittings, Bajura regain and equal-pressure tree flows. The head mixes about
+  6x faster (105 mm against 602 mm to a 5% CoV), spreads the fuel over its tips about 100x more evenly, and
+  loses a third of the fuel pressure. The inlet zone, flange and frame are 1-Lipschitz. `Tests/test_coral_vent.py`
+  is rewritten as S1-S9: parity, section generator, report, partition, interfaces, function, printability
+  (sampled face overhang, 45° layer check, island scan), the headline, and Lipschitz. Library fix: the
+  `DiscSplittingSection` crotch web used to vanish in one step when it closed, leaving a bare segment between
+  the children, and the field jumped (up to 68 mm per mm). Now the segment is lifted off over the rest of
+  its split window, in all three twins (Taichi, NumPy, WGSL), and the axis rate counts the lift.
 - **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
   cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
   bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi
