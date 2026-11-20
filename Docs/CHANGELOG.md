@@ -6,6 +6,11 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The organic micromixer example is ported to `CustomSDF` (plan step 6).** Its two branching trees, the
+  mixing channel and the chip (`Examples/Advanced/example_organic_mixer.py`) are written in WGSL plus NumPy, with
+  no Taichi. The port matches the old Taichi geometry to 6e-7. New suite `example_organic_mixer`
+  (`Tests/test_example_organic_mixer.py`): NumPy = WGSL, bounds, ports, layers and slots where the design puts
+  them, no overlaps, the slots tile the channel edge.
 - **The pipe engineering example is ported to `CustomSDF` (plan step 6).** Its five pieces of pipework
   (`Examples/Advanced/example_pipe_engineering.py`) are written in WGSL plus NumPy, with the design's dimensions as
   WGSL constants, and no Taichi. The port matches the old (f32) Taichi geometry to 1e-4 mm, its rounding on a 2 m layout. New suite
