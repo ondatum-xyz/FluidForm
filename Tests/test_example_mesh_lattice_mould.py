@@ -200,9 +200,9 @@ def test_lattice_printable():
     m = slice(len(a) // 6, len(a) - len(a) // 6)
     thin = []
     for tau in (E.TAU_DEEP, E.TAU_DEEP - E.TAU_GRADE):
-        S = gy > tau
+        S = gy > tau                                       # skimage 0.21 skeletonizes 3D to 0/255 uint8, not bool
         edt = ndimage.distance_transform_edt(S) * hh
-        thin.append(2.0 * edt[m, m, m][skeletonize(S)[m, m, m]].min())
+        thin.append(2.0 * edt[m, m, m][skeletonize(S)[m, m, m].astype(bool)].min())
     _assert(min(thin) >= E.MIN_FEATURE, f"struts at least {E.MIN_FEATURE} mm",
             f"thinnest {thin[0]:.2f} mm deep, {thin[1]:.2f} mm under the skin")
 
