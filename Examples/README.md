@@ -173,24 +173,19 @@ custom `direct_sdf` primitive. `main.py` at the repo root is a shim for
 this file, used by `Renders/generate_renders.py`.
 Startup: 7.9 s / 2.4 s.
 
-### `Advanced/example_cpu_cooler.py`
-**Optimised CPU Cooler** — a 92 mm top-down cooler for an AM4 socket:
-spreader, gyroid fin block, fan frame, one printed aluminium (AlSi10Mg) part
-of 401 g. Every 2 mm cell of the fin block has its own solid fraction and
-cell size (5–10 mm), and the gyroid type can vary too (planar, cylindrical
-round the fan axis, spherical round the die), chosen by adjoint gradient
-optimisation run to convergence. The model couples Darcy airflow with
-conduction and convection and trades die temperature against fin mass, with
-the minimum wall counted so the mass it trades is the mass that prints. The
-result is a dense trunk over the die feeding fine fins, 28% lower thermal
-resistance than the best uniform gyroid of the same mass. The base has four
-screw pads at the AM4 54 x 90 mm pattern, with access wells through the fins
-and frame. `--fit` checks the real part against Intel and AMD sockets
-(pattern, mass, centre of gravity; the sources are secondary, so check them).
-Each build seals closed powder pockets and writes air velocity / temperature /
-heat flux plots to `Renders/cpu_cooler_fields.png`; `--video` renders the
-evolution to `Renders/cpu_cooler_evolution.mp4` (not tracked). The design is
-cached; `--fresh` re-optimises (~30 s). Needs scipy.
+### `Advanced/example_midsole.py`
+**Graded Lattice Midsole** — a running-shoe midsole (right foot, about US
+men's 9) whose core is one strut gyroid, graded from a plantar pressure map:
+each point gets the solid fraction that compresses by the same strain under
+its own peak pressure (E/E_s ~ phi^2), so the heel and the ball of the foot
+have thick struts and the arch thin ones, never below a printable 1.3 mm.
+Heel-to-toe drop, toe spring, a raised rim and arch support; a footbed skin
+on top, an outsole skin underneath, the lattice open round the sides. The
+whole sole is one `CustomSDF` (WGSL plus NumPy) whose numbers are live, so a
+heavier runner or a softer target strain redraws without recompiling.
+`--cut` cuts away the lateral half to show the grading in section. The
+pressure map is illustrative (Gaussians shaped like published maps); swap in
+a real scan.
 
 ### `Advanced/example_coral_vent.py`
 **Coral Vent** — a vent adapter, round duct to rectangular register, with a

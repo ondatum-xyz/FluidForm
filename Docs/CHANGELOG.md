@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A graded lattice midsole replaces the CPU cooler example (plan step 6).** `Examples/Advanced/example_midsole.py`
+  is a running-shoe midsole whose core is one strut gyroid graded from a plantar pressure map: each point gets the
+  solid fraction that compresses by the same strain under its own peak pressure (E/E_s ~ phi^2), never below a
+  printable 1.3 mm strut. The whole sole is one `CustomSDF` (WGSL plus NumPy, no Taichi, 1-Lipschitz) with live
+  parameters, renders in about 5 s headless, and `--cut` shows the grading in section. `Tests/test_midsole.py`
+  checks WGSL/NumPy parity (2e-5), that the solid fraction drawn is the one asked for, strut size, the Lipschitz
+  bound and the skins. The CPU cooler (its example, `Tests/test_cpu_cooler.py` and `CaseStudies/cpu-cooler/`) is
+  removed: its closed-form port was slow to render (about 12 s a sample) and not a clear example.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.
@@ -21,7 +29,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `closest_point` and `evaluate()` all use it. `EXACT = True` says the field is the true distance outside the solid,
   which lets a smooth union get a bounding box; `LIPSCHITZ` feeds the safety analyses. It has no Taichi or Slang
   form, so a scene that also holds an unported `Native` object still needs the Taichi fallbacks for the Taichi-only
-  paths; port a whole example at once. The 13 examples are ported in later PRs, the CPU cooler last.
+  paths; port a whole example at once. The 13 examples are ported in later PRs.
 
 - **The backdrop and the light it casts are separate (#255).** Classic's path-traced scenes washed out because the
   pale camera-visible backdrop doubled as an emitting dome: every escaped bounce and the ambient term read it at

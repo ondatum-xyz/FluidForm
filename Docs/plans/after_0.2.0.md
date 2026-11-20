@@ -185,7 +185,8 @@ Status: the node and the `CustomSDF` base class landed (`Custom` in `ir/nodes.py
 `Tests/test_custom_sdf.py`). Ported a whole example per PR, because a half-ported scene fails in the Taichi
 fallbacks (a `CustomSDF` has no `@ti.func`). Done: fractal_mixer. Remaining: radial_engine, rocket_engine, pipe_engineering,
 organic_mixer, coral_vent, mesh_lattice_mould, conformal_cooling, am_showcase (5 classes),
-mechanical_assembly, heat_exchanger, then cpu_cooler last.
+mechanical_assembly, heat_exchanger. The cpu_cooler is not ported: it is removed and replaced by a new example
+written as a `CustomSDF` from the start (`example_midsole.py`, a graded lattice midsole).
 
 ### 7. Storage and utilities off Taichi (stage 5 remainder)
 
