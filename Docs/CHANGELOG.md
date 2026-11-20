@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
+  cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
+  bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi
+  geometry to 5e-5 mm, which is the mesh grid's own f32 interpolation. (Two imports of the same STL differ by
+  3e-4 mm, so the voxeliser isn't bit-deterministic.) New suite `example_mesh_lattice_mould`
+  (`Tests/test_example_mesh_lattice_mould.py`): NumPy = WGSL, bounds, the skin, lattice, powder holes and
+  cutaway, and the mould's cavity, block, parting plane, keys, sprue and vents.
 - **A `CustomSDF` can read other shapes' distances (plan step 6).** `sdf_inputs()` lists them (GeometryObjects or
   IR nodes, in the object's frame). In WGSL `PFX_in0(q)`, `PFX_in1(q)`, ... are their distances at any point,
   callable from `HELPERS` too, and `sdf_numpy(p, k, in0, ...)` gets one function per input. Underneath, the

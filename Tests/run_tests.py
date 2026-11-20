@@ -646,6 +646,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_mesh_lattice_mould",
+        "file":    "test_example_mesh_lattice_mould.py",
+        "desc":    "Mesh lattice and mould example (CustomSDF reading the imported bunny as an input, on WGSL, no Taichi): NumPy = WGSL, bounds; lattice skin solid, nothing outside, open graded Gyroid, powder holes, cut-away quarter; mould cavity open, block solid, parting plane, keys into sockets, sprue and vents open",
+        "timeout": 300,
+    },
+    {
         "name":    "example_mechanical_assembly",
         "file":    "test_example_mechanical_assembly.py",
         "desc":    "Gearbox assembly example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; tooth counts and mesh; no overlaps among housing, lid, gears, shafts, keys, bearings and fasteners; lid bolt holes line up; threaded bolts and filler plug",

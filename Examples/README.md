@@ -273,7 +273,8 @@ used three ways: a 2 mm skin round a graded Gyroid core with powder-escape
 holes, and a two-part casting mould (drag and lifted cope) split at the
 bunny's widest section, with a sprue and pouring cup, ear vents and
 registration keys placed from the mesh. `--export [--res N]` writes each part
-to `exports/` as STL. Startup: 6.5 s / 1.7 s.
+to `exports/` as STL. Every part is a `CustomSDF` that reads the bunny's distance
+as an input (WGSL plus NumPy, no Taichi). Startup: 6.5 s / 1.7 s.
 
 ### `Advanced/example_am_showcase.py`
 **Additive-Manufacturing Showcase** — an A-frame bearing bracket prepared
