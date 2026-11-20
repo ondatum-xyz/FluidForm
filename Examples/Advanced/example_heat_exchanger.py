@@ -27,7 +27,7 @@ large shared wall between them.
 The baseline is a compact shell-and-tube exchanger with the same ports, duty
 and mounting plate (`ShellAndTube`: 19 tubes of 6 mm in a 2 in 316L shell,
 segmental baffles, cast end caps). At the same total pumping power the gyroid
-core gives about 5x its UA per kilogram (2.2x with the gyroid's heat transfer
+core gives about 5x its UA per kilogram (2.3x with the gyroid's heat transfer
 halved and its pressure drop doubled). Per litre of envelope it is only about
 1.7x, and below 1x in that pessimistic case: the gain is in mass, not size.
 The model is `thermal_report()`; run this file with --report to print it.
@@ -74,8 +74,15 @@ Printing
 The part prints the way it stands: plate on the bed, cold ports up. Outside,
 every downward face is at least 50 deg from horizontal (the keels, the cold
 bosses' prop cones). Inside: the hot bores have full teardrop crowns, the
-cold headers' ceilings are 55 deg flanks, and the threaded sections are
-printed undersize as teardrops whose crown the tap drill removes. The gyroid
+cold headers' ceilings are 55 deg flanks. The port threads are printed, full
+form (`_thread`): the vertical cold threads all the way round, their
+downward flanks the Whitworth form's own 27.5 deg (0.86 mm of overhang a
+turn, which LPBF builds, rougher); the horizontal hot threads round the
+lower 260 deg, under a teardrop crown that stops 2 mm inside the face, so
+the seal face is whole and the last 2 mm of thread is round, under a
+19 mm arch (the test bounds its span; expect dross on its top crests).
+Chase the threads with a tap. The fluids stop inside the minor diameter,
+so no fluid fills a thread. The gyroid
 itself has horizontal points, as any periodic surface must, but on a minimal
 surface height is a harmonic function, so it has no local low point: every
 horizontal point is a saddle, an arch held up on two sides. They are small
@@ -109,10 +116,13 @@ Numbers and assumptions
     material    printed AlSi10Mg, 2.67 g/cm^3, k 130 W/m K as built; gyroid
                 wall about 0.6 mm (the test checks >= 0.4 mm everywhere;
                 the least is about 0.47), housing 2 mm.
-    ports       ISO 228-1 G threads with ISO 1179-1 spot faces: G1/2 hot (tap
-                drill 19.0, thread depth 14, spot face 34), G3/8 cold (15.25,
-                12, 28). Bores printed undersize, faces 0.5 mm long, for
-                drilling, tapping and facing after printing. M5 ISO 4762
+    ports       ISO 228-1 G threads with ISO 1179-1 spot faces: G1/2 hot (14
+                tpi, thread depth 14, spot face 34), G3/8 cold (19 tpi, 12,
+                28). Threads printed right-hand, Whitworth form (55 deg,
+                rounded crest and root) grown 0.1 mm radially, so the minor
+                dia is 0.2 over basic (ISO 228-1 allows +0.45 / +0.54);
+                2 mm of full thread past the depth. Faces printed 0.5 mm
+                long for facing after printing. M5 ISO 4762
                 screws: 5.5 clearance (ISO 273 medium), counterbore 10 x 5.4.
                 Rounded values: check the standards before cutting metal.
     rating      pressure: the wall is about 0.6 mm and unbraced only across a
@@ -154,15 +164,22 @@ RHO_STEEL = 7.98e3       # kg/m^3, 316L
 K_STEEL = 16.0           # W/m K
 
 # ISO 228-1 G threads and ISO 1179-1 port dimensions, mm (rounded: check the
-# standards before cutting metal): major dia, tap drill, thread depth,
-# spot-face dia.
+# standards before cutting metal): major dia, threads per inch, thread depth,
+# spot-face dia. The minor dia follows from the Whitworth form (WHIT).
 G_PORTS = {
-    "G3/8": dict(major=16.662, drill=15.25, depth=12.0, spot=28.0),
-    "G1/2": dict(major=20.955, drill=19.0, depth=14.0, spot=34.0),
+    "G3/8": dict(major=16.662, tpi=19, depth=12.0, spot=28.0),
+    "G1/2": dict(major=20.955, tpi=14, depth=14.0, spot=34.0),
 }
+for _g in G_PORTS.values():
+    _g["pitch"] = 25.4 / _g["tpi"]
+    _g["minor"] = _g["major"] - 1.280654 * _g["pitch"]
+# The Whitworth form (ISO 228-1, BS 84), per unit pitch: fundamental triangle
+# height H, thread depth h, crest and root radius r; flanks at 27.5 deg.
+WHIT = dict(H=0.960491, h=0.640327, r=0.137329, half_angle=27.5)
+THREAD_CLR = 0.1         # mm: the printed thread's form grown by this, radially
 # M5 socket-head cap screw, ISO 4762: clearance (ISO 273 medium), counterbore.
 M5 = dict(clear=5.5, cbore=10.0, cbore_depth=5.4)
-STOCK = 0.5              # mm of machining stock on bores (radial) and faces
+STOCK = 0.5              # mm of machining stock on the spot faces
 
 _HOT, _COLD, _WALL, _HOUSING, _SCAN = range(5)
 _MAX_PLUGS = 32
@@ -181,7 +198,7 @@ def _glass(color, ior, metallic=0.0) -> Material:
 
 class _NP:
     sin, cos, sqrt, abs = np.sin, np.cos, np.sqrt, np.abs
-    min, max = np.minimum, np.maximum
+    min, max, floor, atan2 = np.minimum, np.maximum, np.floor, np.arctan2
 
     @staticmethod
     def where(c, a, b):
@@ -253,6 +270,8 @@ class _Trace:
     def cos(self, x): return self._f("cos", x)
     def sqrt(self, x): return self._f("sqrt", x)
     def abs(self, x): return self._f("abs", x)
+    def floor(self, x): return self._f("floor", x)
+    def atan2(self, y, x): return self._f("atan2", y, x)
     def min(self, a, b): return self._f("min", a, b)
     def max(self, a, b): return self._f("max", a, b)
     def clamp(self, x, lo, hi): return self._f("clamp", x, lo, hi)
@@ -305,14 +324,21 @@ class Design:
     flare_k: float        # 1 / tan(print angle): the cold bosses' prop cones
     # hot ports (axial)
     hot_r: float          # flow bore
-    hot_thread_r: float   # printed threaded bore (teardrop, crown inside the drill)
+    hot_thread_r: float   # printed threaded bore: the thread's minor radius + THREAD_CLR
+    hot_min_r: float      # the thread's basic minor radius (D1 / 2)
+    hot_pitch: float
+    hot_tk: float         # the thread groove's Lipschitz scale (the helix's lead)
     hot_boss_r: float
     hot_thread_x: float   # |x| where the thread starts
+    hot_land_x: float     # |x| where the crown stops: the thread is round from here out
     collar_end: float     # |x| of the printed boss face (machined face + STOCK)
     hot_pipe_end: float
     # cold ports (vertical, tangential)
     cold_r: float
     cold_thread_r: float
+    cold_min_r: float
+    cold_pitch: float
+    cold_tk: float
     cold_boss_r: float
     cold_z: float
     cold_thread_y: float
@@ -393,8 +419,8 @@ def design(length=130.0, diameter=48.0, waist_ratio=0.72, cell_size=5.0, wall_le
                        faces are designed 5 deg steeper
     """
     hp, cp = G_PORTS[hot_port], G_PORTS[cold_port]
-    if hot_bore >= hp["drill"] or cold_bore >= cp["drill"]:
-        raise ValueError("a flow bore must be smaller than its port's tap drill")
+    if hot_bore >= hp["minor"] or cold_bore >= cp["minor"]:
+        raise ValueError("a flow bore must be smaller than its port's thread minor diameter")
     half_len, plenum_r = length / 2.0, diameter / 2.0
     waist_r = plenum_r * waist_ratio
     xp = half_len - 0.4 * diameter      # the plenums: a fixed length from each end
@@ -411,16 +437,24 @@ def design(length=130.0, diameter=48.0, waist_ratio=0.72, cell_size=5.0, wall_le
     header_angle = math.radians(overhang_deg + 10.0)
     reach = plenum_r + header_h + wall / math.cos(header_angle)
     boss_blend = 0.75 * cold_r
-    # Ports. A boss is the spot face plus 1.5 mm; the threaded bore is printed
-    # STOCK under the tap drill (vertical bores, round) or as a teardrop whose
-    # crown stays 0.3 mm inside the drill (horizontal bores), so the drill
-    # removes every printed surface of it.
+    # Ports. A boss is the spot face plus 1.5 mm. The threads are printed:
+    # the Whitworth form grown by THREAD_CLR (the minor dia comes out 0.2 mm
+    # over basic, inside ISO 228-1's class tolerance; chase with a tap). The
+    # horizontal hot threads keep a teardrop crown (it would be a 19 mm
+    # ceiling), which stops a land short of the face so the seal face
+    # stays whole.
     hot_boss_r = hp["spot"] / 2.0 + 1.5
     cold_boss_r = cp["spot"] / 2.0 + 1.5
-    hot_thread_r = (hp["drill"] / 2.0 - 0.3) * math.cos(angle)   # crown tip at r / cos
-    cold_thread_r = cp["drill"] / 2.0 - STOCK
+    hot_thread_r = hp["minor"] / 2.0 + THREAD_CLR
+    cold_thread_r = cp["minor"] / 2.0 + THREAD_CLR
+
+    def lead_k(g):
+        # The groove is a 2D profile in (axial phase, radius); the phase's
+        # angular gradient adds pitch / (2 pi r) (r >= minor - 0.2 where the
+        # profile is read), so scale by 1 / sqrt(1 + that^2).
+        return 1.0 / math.sqrt(1.0 + (g["pitch"] / (2.0 * math.pi * (g["minor"] / 2.0 - 0.2))) ** 2)
     # The hot boss runs from the dome's end face for a wall, then the thread
-    # depth plus 2 mm (the tap's run-out), then STOCK for facing.
+    # depth plus 2 mm of full thread, then STOCK for facing.
     face_x = half_len + wall + hp["depth"] + 2.0
     collar_end = face_x + STOCK
     # Cold port: its axis on the core's surface (tangential), the boss face a
@@ -477,10 +511,12 @@ def design(length=130.0, diameter=48.0, waist_ratio=0.72, cell_size=5.0, wall_le
         wall=wall, header_h=header_h, hcos=math.sin(header_angle), hsin=math.cos(header_angle),
         header_round=header_h, header_blend=1.5 * header_h, join_round=0.35 * cold_r,
         reach=reach, keel_c=keel_c, keel_s=keel_s, flare_k=1.0 / steep,
-        hot_r=hot_r, hot_thread_r=hot_thread_r, hot_boss_r=hot_boss_r,
-        hot_thread_x=face_x - hp["depth"] - 2.0, collar_end=collar_end,
+        hot_r=hot_r, hot_thread_r=hot_thread_r, hot_min_r=hp["minor"] / 2.0,
+        hot_pitch=hp["pitch"], hot_tk=lead_k(hp), hot_boss_r=hot_boss_r,
+        hot_thread_x=face_x - hp["depth"] - 2.0, hot_land_x=face_x - 2.0, collar_end=collar_end,
         hot_pipe_end=collar_end + 1.8 * hot_r,
-        cold_r=cold_r, cold_thread_r=cold_thread_r, cold_boss_r=cold_boss_r, cold_z=cold_z,
+        cold_r=cold_r, cold_thread_r=cold_thread_r, cold_min_r=cp["minor"] / 2.0,
+        cold_pitch=cp["pitch"], cold_tk=lead_k(cp), cold_boss_r=cold_boss_r, cold_z=cold_z,
         cold_thread_y=face_y - cp["depth"] - 2.0, boss_end=boss_end,
         # The prop cone's tip: on the boss axis where it meets the header's
         # outer apex, inside the body, so the cone grows out of it (a tip
@@ -710,13 +746,66 @@ def _field(m, P, x, y, z, env):
     return _plugs_np(P, x, y, z, val)
 
 
-def _hot_bore(m, P, x, y, z, r_flow, r_thread, end, crown=True):
-    """Both hot bores: the flow bore out to the thread, the threaded bore from
-    there to `end`; with teardrop crowns (`crown`) or round."""
+def _thread(m, a, r, th, pitch, r_min, tk, a0, a1):
+    """An internal ISO 228-1 (Whitworth) thread's groove: the signed distance
+    (Lipschitz 1, > 0 in metal) of the space the thread cuts beyond its
+    minor radius, from axial position `a` to `a1`, at radius `r` and angle
+    `th` in a right-handed frame about the axis (so the thread is right-hand).
+
+    The form is 2D in (phase, r): the phase t = a - pitch th / 2 pi, folded
+    to u = |t| in [0, pitch / 2]. The groove is a wedge round its outer tip
+    (the male crest) with 27.5 deg flanks, less the housing's ridge, a wedge
+    round its inner tip (each wedge is exact: the eroded wedge's distance
+    less the radius), so both the root and the crest carry WHIT's radius.
+    The form is grown by THREAD_CLR. Deeper in than the minor less 0.2 the
+    radial distance takes over, so the phase is read only near the thread."""
+    H, h, rho = WHIT["H"] * pitch, WHIT["h"] * pitch, WHIT["r"] * pitch
+    b = math.radians(WHIT["half_angle"])
+    cb, sb = math.cos(b), math.sin(b)
+    t = a - (pitch / (2.0 * math.pi)) * th
+    u = m.abs(t - pitch * m.floor(t / pitch + 0.5))
+    r_maj = r_min + h
+    qr = r - (r_maj - rho)                               # from the root round's centre
+    groove = m.where(m.and_(qr > 0.0, u * sb <= qr * cb), m.hypot(u, qr), u * cb + qr * sb) - rho
+    vu, vr = 0.5 * pitch - u, r - (r_min + rho)          # from the crest round's centre
+    ridge = m.where(m.and_(vr < 0.0, vu * sb <= -vr * cb), m.hypot(vu, vr), vu * cb - vr * sb) - rho
+    d = (m.max(groove, -ridge) - THREAD_CLR) * tk
+    d = m.max(d, (r_min - 0.2) - r)
+    return m.max(d, _slab(m, a, a0, a1))
+
+
+def _hot_threads(m, P, x, y, z):
+    """Both hot ports' threads, from the thread start out past the face. The
+    frame (y, sign(x) z, sign(x) x) is right-handed at either end."""
+    sg = m.where(x < 0.0, -1.0, 1.0)
+    return _thread(m, m.abs(x), m.hypot(y, z), m.atan2(sg * z, y), P.hot_pitch, P.hot_min_r,
+                   P.hot_tk, P.hot_thread_x, P.collar_end + 1.0)
+
+
+def _cold_threads(m, P, x, y, z):
+    d = None
+    for side in (1.0, -1.0):
+        u, v, w = _cold_local(m, P, x, y, z, side)     # (w, u, v) is right-handed
+        e = _thread(m, v, m.hypot(u, w), m.atan2(u, w), P.cold_pitch, P.cold_min_r,
+                    P.cold_tk, P.cold_thread_y, P.boss_end + 1.0)
+        d = e if d is None else m.min(d, e)
+    return d
+
+
+def _hot_bore(m, P, x, y, z, r_flow, r_thread, end):
+    """Both hot bores: the flow bore out to the thread, with a teardrop crown;
+    the threaded bore (round) from there to `end`, and over it, out to the
+    land, a crown at the thread's printed major radius: a wedge 50 deg either
+    side of the top, with the teardrop's faces (the thread is cut away
+    under it, the rest of the way round it is whole)."""
     ax = m.abs(x)
-    rf = _teardrop_r(m, -y, z, P.keel_c, P.keel_s) if crown else m.hypot(y, z)
-    return m.min(_capped(m, rf - r_flow, _slab(m, ax, 0.0, P.hot_thread_x)),
-                 _capped(m, rf - r_thread, _slab(m, ax, P.hot_thread_x - 1.0, end)))
+    rf = _teardrop_r(m, -y, z, P.keel_c, P.keel_s)
+    r_maj = P.hot_min_r + WHIT["h"] * P.hot_pitch + THREAD_CLR
+    crown = m.max(m.max(rf - r_maj, m.abs(z) * P.keel_c - y * P.keel_s),
+                  _slab(m, ax, P.hot_thread_x - 1.0, P.hot_land_x))
+    bore = m.min(_capped(m, rf - r_flow, _slab(m, ax, 0.0, P.hot_thread_x)),
+                 _capped(m, m.hypot(y, z) - r_thread, _slab(m, ax, P.hot_thread_x - 1.0, end)))
+    return m.min(bore, crown)
 
 
 def _cold_boss(m, P, x, y, z):
@@ -774,6 +863,7 @@ def _housing(m, P, x, y, z, cutaway):
     collar = _capped(m, keel - P.hot_boss_r, _slab(m, ax, 0.0, P.collar_end))
     body = _smin(m, _smin(m, body, _cold_boss(m, P, x, y, z), P.boss_blend), collar, P.boss_blend)
     solid = m.min(body, _rib(m, P, x, y, z))
+    cavity = m.min(cavity, m.min(_hot_threads(m, P, x, y, z), _cold_threads(m, P, x, y, z)))
     d = m.max(solid, -cavity)
     if cutaway:
         # Keep the -Z half; round each cold port the cut steps to the port's
@@ -802,12 +892,13 @@ def _part(m, P, x, y, z, part, cutaway=False):
         d = _smax(m, (v + P.level) * P.inv_lip, env_f, P.edge_round)
         pipe = m.min(_capped(m, m.hypot(y, z) - 0.98 * P.hot_r,
                              _slab(m, m.abs(x), P.half_len, P.hot_thread_x)),
-                     _capped(m, m.hypot(y, z) - 0.98 * P.hot_thread_r,
+                     _capped(m, m.hypot(y, z) - (P.hot_min_r - 0.1),
                              _slab(m, m.abs(x), P.hot_thread_x - 0.5, P.hot_pipe_end)))
         return m.min(d, pipe)       # a blend would reach into the wall
     if part == _COLD:
         d = _smax(m, (P.level - v) * P.inv_lip, env_f, P.edge_round)
-        return m.min(d, _cold_bore(m, P, x, y, z, 0.98 * P.cold_r, 0.98 * P.cold_thread_r,
+        # Inside the thread's minor dia: the fluid never fills the thread.
+        return m.min(d, _cold_bore(m, P, x, y, z, 0.98 * P.cold_r, P.cold_min_r - 0.1,
                                    P.cold_pipe_end, P.col_top))
     if part == _WALL:
         return m.max((m.abs(v) - P.level) * P.inv_lip, env_f)

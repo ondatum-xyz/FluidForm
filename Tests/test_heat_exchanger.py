@@ -23,7 +23,10 @@ S6  An independent count of the voids (from the housing and the wall alone,
 S7  The housing prints without support: no face of it, inside or out,
     overhangs more than 45 deg (the bed, creases where two faces meet, and
     the faces the lattice stands against, held by its sheets, excepted: S8
-    and S9 check those still print)
+    and S9 check those still print). Two named exceptions, bounded: the
+    vertical cold threads' downward flanks are the Whitworth form's 27.5 deg
+    (under a millimetre of overhang a turn), and the hot threads' round
+    land at the face is an arch (S8 bounds its span)
 S8  Every overhang the layer scan finds (the gyroid's saddles, plate edges)
     reaches its support within MAX_SPAN (half a cell)
 S9  No islands: every layer stands on the one below (within a 45 deg step);
@@ -33,8 +36,10 @@ S10 Against the shell-and-tube baseline: at least 2x the UA per kilogram at
     equal pumping power, and still at least 2x with the gyroid's heat
     transfer halved and its pressure drop doubled
 S11 Every part's field is Lipschitz 1, so the tracer can't tunnel
-S12 The interfaces: undersize threaded bores the tap drill cleans up, with
-    metal for the thread; flat spot faces with machining stock; counterbored
+S12 The interfaces: printed right-hand ISO 228-1 threads of the right
+    pitch and form, the full thread depth, with no fluid in them (the
+    fluids stop inside the minor dia); the hot threads' crowns stop short of
+    the face; flat spot faces with machining stock; counterbored
     bolt holes through the plate with a clear column above; a flat bed with
     nothing below it
 S13 Every part is positive outside the bounds it reports
@@ -315,11 +320,39 @@ def test_housing_overhang():
     # its sheets every half cell or less: S8 checks those spans.
     env = hx._envelope(hx._NP, _field_params(), *Q.T)
     face = (gm > 0.9) & (Q[:, 1] > D.bed + 0.05) & (np.abs(env) > 0.05)
+    cold_thr, hot_land = _thread_zone(Q, "cold"), _thread_zone(Q, "land")
     bad = face & (ny < -lim)
-    worst = Q[bad][:3].round(1).tolist() if bad.any() else []
-    _assert(not bad.any(), f"no housing face overhangs more than {OVERHANG:.0f} deg",
-            f"{int(bad.sum())} of {int(face.sum())} face samples; shallowest ceiling "
-            f"{math.degrees(math.acos(min(1.0, -ny[face].min()))):.0f} deg from horizontal {worst}")
+    rest = bad & ~cold_thr & ~hot_land
+    worst = Q[rest][:3].round(1).tolist() if rest.any() else []
+    _assert(not rest.any(), f"no housing face overhangs more than {OVERHANG:.0f} deg",
+            f"{int(rest.sum())} of {int(face.sum())} face samples; shallowest ceiling "
+            f"{math.degrees(math.acos(min(1.0, -ny[face & ~cold_thr & ~hot_land].min()))):.0f} deg "
+            f"from horizontal {worst}")
+
+    def deg(mask):
+        return math.degrees(math.acos(min(1.0, -ny[face & mask].min())))
+
+    flank = math.radians(hx.WHIT["half_angle"])
+    reach = hx.WHIT["h"] * hx.G_PORTS["G3/8"]["pitch"]
+    _assert(bad[cold_thr].any() and deg(cold_thr) >= hx.WHIT["half_angle"] - 3.0,
+            "cold threads: the ceilings are the 27.5 deg flanks, no flatter",
+            f"shallowest {deg(cold_thr):.1f} deg, {reach:.2f} mm reach a turn")
+    print(f"      (hot threads' land, {D.collar_end - D.hot_land_x:.1f} mm long: an arch, "
+          f"shallowest {deg(hot_land):.0f} deg; S8 bounds its span)")
+
+
+def _thread_zone(Q, which):
+    """Points round the cold threads (`cold`) or the hot threads' land (`land`)."""
+    x, y, z = Q.T
+    if which == "land":
+        r_maj = D.hot_min_r + hx.WHIT["h"] * D.hot_pitch + hx.THREAD_CLR
+        return (np.abs(x) > D.hot_land_x - 0.1) & (np.hypot(y, z) < r_maj + 0.2)
+    r_maj = D.cold_min_r + hx.WHIT["h"] * D.cold_pitch + hx.THREAD_CLR
+    m = np.zeros(len(Q), bool)
+    for sx in (1.0, -1.0):
+        r = np.hypot(sx * x - D.xp, sx * z - D.cold_z)
+        m |= (r > D.cold_thread_r - 0.1) & (r < r_maj + 0.2) & (y > D.cold_thread_y - 0.1)
+    return m
 
 
 def test_layers():
@@ -374,34 +407,74 @@ def test_interfaces():
     print("\nS12 Interfaces (rounded values: check the standards)")
     hp, cp = hx.G_PORTS["G1/2"], hx.G_PORTS["G3/8"]
     Hf = HOUSING.local
-    # Hot threaded bores: a teardrop inside the tap drill, metal for the thread.
+    # The threads: points on the form, port by port, in each port's
+    # right-handed frame (a along the axis, outwards; angle th).
+    def frame(port, side, a, r, th):
+        if port == "hot":
+            return np.c_[side * a, r * np.cos(th), side * r * np.sin(th)]
+        u, w = r * np.sin(th), r * np.cos(th)
+        return np.c_[side * (u + D.xp), a, side * (w + D.cold_z)]
+
+    ports = (("hot", hp, D.hot_min_r, D.hot_pitch, D.hot_thread_x, D.collar_end),
+             ("cold", cp, D.cold_min_r, D.cold_pitch, D.cold_thread_y, D.boss_end))
+    for port, g, r_min, pitch, a0, a1 in ports:
+        r_maj = r_min + hx.WHIT["h"] * pitch
+        clr = hx.THREAD_CLR
+        _assert(abs(pitch - 25.4 / g["tpi"]) < 1e-9 and abs(2 * r_maj - g["major"]) < 1e-3
+                and abs(2 * r_min - (g["major"] - 1.280654 * pitch)) < 1e-6,
+                f"{port}: {g['tpi']} tpi, major {g['major']}, minor {2 * r_min:.3f} (ISO 228-1)")
+        for side in (1.0, -1.0):
+            tag = f"{port} thread {'+' if side > 0 else '-'}x"
+            s0 = pitch * math.ceil((a0 + 0.3) / pitch)       # the groove's centre: a = s0 + pitch th / 2 pi
+            th = np.linspace(0, 2 * np.pi * (a1 - s0 - 0.3 - 0.5 * pitch) / pitch, 4000)
+            a = s0 + pitch * th / (2 * np.pi)                # one helix, end to end
+            keep = np.ones_like(th, bool)
+            if port == "hot":                                # away from the crown
+                keep = (np.cos(th) < np.cos(np.radians(55.0))) | (a > D.hot_land_x + 0.3)
+            th, a = th[keep], a[keep]
+            root_in = HOUSING.local(frame(port, side, a, r_maj + clr - 0.05, th)).min()
+            root_out = HOUSING.local(frame(port, side, a, r_maj + clr + 0.05, th)).max()
+            crest = HOUSING.local(frame(port, side, a + 0.5 * pitch, r_min + clr + 0.05, th)).max()
+            bore = HOUSING.local(frame(port, side, a + 0.5 * pitch, r_min + clr - 0.05, th)).min()
+            left = HOUSING.local(frame(port, side, s0 + pitch * (th[-1] - th) / (2 * np.pi),
+                                       r_maj + clr - 0.05, th)).min()   # a left-hand one hits metal
+            _assert(root_in > 0 and root_out < 0 and crest < 0 and bore > 0 and left < 0,
+                    f"{tag}: right-hand Whitworth form, {a1 - a0 - hx.STOCK:.1f} mm of full thread "
+                    f"(depth {g['depth']})", f"root {root_in:.3f} / {root_out:.3f}, crest {crest:.3f}, "
+                    f"bore {bore:.3f}, left-hand {left:.3f}")
+            fluid = HOT if port == "hot" else COLD
+            th2 = np.linspace(0, 2 * np.pi, 64)
+            aa = np.linspace(a0 + 0.2, a1 - 0.2, 40)
+            A, T = np.meshgrid(aa, th2)
+            dry = min(fluid.local(frame(port, side, A.ravel(), r, T.ravel())).min()
+                      for r in (r_min, r_min + 0.5 * (r_maj - r_min), r_maj))
+            wet = fluid.local(frame(port, side, A.ravel(), r_min - 0.3, T.ravel())).max()
+            _assert(dry > 0 and wet < 0, f"{tag}: the fluid stops inside the minor dia",
+                    f"fluid at the minor {dry:.2f}")
+    # Hot crowns: a teardrop over the thread, stopping a land short of the face.
+    r_maj = D.hot_min_r + hx.WHIT["h"] * D.hot_pitch + hx.THREAD_CLR
+    tip = r_maj / D.keel_c
     for sx in (1.0, -1.0):
         x = sx * (D.hot_thread_x + 0.5 * hp["depth"])
-        crown = D.hot_thread_r / D.keel_c
-        ok = (Hf(_ring((x, 0, 0), 0, hp["drill"] / 2 + 0.05)).max() < 0
-              and Hf(_ring((x, 0, 0), 0, D.hot_thread_r - 0.05)).min() > 0
-              and Hf(_ring((x, 0, 0), 0, hp["major"] / 2 + 1.0)).max() < 0
-              and Hf([(x, crown - 0.05, 0)]).min() > 0 and crown <= hp["drill"] / 2 - 0.25)
-        _assert(ok, f"hot thread {'+' if sx > 0 else '-'}x: printed inside the {hp['drill']} drill, "
-                f"teardrop crown {crown:.2f} <= {hp['drill'] / 2 - 0.25:.2f}")
+        _assert(HOUSING.local([(x, tip - 0.05, 0.0)]).min() > 0
+                and HOUSING.local([(x, tip + 0.05, 0.0)]).max() < 0
+                and HOUSING.local([(sx * (D.hot_land_x + 0.3), r_maj + 0.3, 0.0)]).max() < 0
+                and D.collar_end - D.hot_land_x >= hx.STOCK + 1.5,
+                f"hot crown {'+' if sx > 0 else '-'}x: tip at {tip:.2f}, stops "
+                f"{D.collar_end - D.hot_land_x - hx.STOCK:.1f} mm inside the face")
         f = D.collar_end
         ann = np.vstack([_ring((sx * (f - 0.05), 0, 0), 0, r) for r in
-                         np.linspace(hp["drill"] / 2 + 0.3, hp["spot"] / 2, 5)])
+                         np.linspace(r_maj + 0.3, hp["spot"] / 2, 5)])
         above = ann + np.array([sx * 0.1, 0, 0])
-        _assert(Hf(ann).max() < 0 and Hf(above).min() > 0
+        _assert(HOUSING.local(ann).max() < 0 and HOUSING.local(above).min() > 0
                 and abs((f - D.hot_thread_x) - (hp["depth"] + 2.0 + hx.STOCK)) < 1e-6,
-                f"hot spot face {'+' if sx > 0 else '-'}x: flat to {hp['spot']} with {hx.STOCK} mm stock")
-    # Cold threaded bores: round, STOCK under the drill.
+                f"hot spot face {'+' if sx > 0 else '-'}x: whole and flat to {hp['spot']} "
+                f"with {hx.STOCK} mm stock")
     for sx in (1.0, -1.0):
         c = np.array([sx * D.xp, 0.0, sx * D.cold_z])
-        y = D.cold_thread_y + 0.5 * cp["depth"]
-        ok = (Hf(_ring(c + (0, y, 0), 1, D.cold_thread_r + 0.05)).max() < 0
-              and Hf(_ring(c + (0, y, 0), 1, D.cold_thread_r - 0.05)).min() > 0
-              and Hf(_ring(c + (0, y, 0), 1, cp["major"] / 2 + 1.0)).max() < 0
-              and abs(D.cold_thread_r - (cp["drill"] / 2 - hx.STOCK)) < 1e-6)
-        _assert(ok, f"cold thread {'+' if sx > 0 else '-'}x: {hx.STOCK} mm under the {cp['drill']} drill")
+        r_maj = D.cold_min_r + hx.WHIT["h"] * D.cold_pitch + hx.THREAD_CLR
         ann = np.vstack([_ring(c + (0, D.boss_end - 0.05, 0), 1, r) for r in
-                         np.linspace(cp["drill"] / 2 + 0.3, cp["spot"] / 2, 5)])
+                         np.linspace(r_maj + 0.3, cp["spot"] / 2, 5)])
         _assert(Hf(ann).max() < 0 and Hf(ann + (0, 0.1, 0)).min() > 0,
                 f"cold spot face {'+' if sx > 0 else '-'}x: flat to {cp['spot']} with stock")
     # Bolt holes: through the plate, counterbored, with a clear column above.
