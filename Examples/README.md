@@ -262,6 +262,7 @@ show: a DN50 manifold with three DN25 tees and a long-radius elbow, a DN50 /
 PN16 flanged spool, a copper coil in a DN150 shell, a round-to-rectangular
 duct with a 90° bend, and a DN250 vessel with a DN50 nozzle, reinforcement
 pad and saddles. Prints pressure-wall and nozzle-area checks at startup.
+Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
 Startup: 4.2 s / 0.9 s.
 
 ### `Advanced/example_mesh_lattice_mould.py`
