@@ -11,7 +11,7 @@ boss ports sized to their fittings, and four feet on the base carry tapped
 holes for bolting it to the machine.
 
 Against the drilled 6061 block (`drilled_block()`, same ports and flows):
-about 2.7x lighter, and 2.3x to 8.8x less pressure lost per path (smooth
+about 2.7x lighter, and 2.4x to 8.8x less pressure lost per path (smooth
 bends instead of drilled cross-holes with dead-end turns).
 
 How it is generated (after LEAP 71's ManyManifolds process)

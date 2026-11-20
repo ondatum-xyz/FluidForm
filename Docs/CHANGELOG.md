@@ -18,7 +18,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   to the fitting: a spot-faced boss with a printed teardrop pre-bore drawn inside the tap-drill circle, kept a wall
   clear of other nets by the router. Four feet on the base, placed clear of the bores, carry M8 holes tapped from
   below. Against the same envelope drilled from 6061 it
-  is 2.7x lighter (462 g vs 1233 g) and loses 2.3x to 8.8x less pressure per path (Churchill friction plus Darby 3-K
+  is 2.7x lighter (462 g vs 1233 g) and loses 2.4x to 8.8x less pressure per path (Churchill friction plus Darby 3-K
   fittings). `--stl` writes the print-ready part (flow volumes subtracted) and `--batch N --stl-dir` routes and
   exports N random port sets, about 21 s each. One `CustomSDF`; needs scipy. `Tests/test_manifold.py`.
 - **A `CustomSDF` body that only indexes `k` now reads the parameter buffer in place.** The WGSL emitter used to
