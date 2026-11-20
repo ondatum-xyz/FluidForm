@@ -1,7 +1,7 @@
 """FluidForm organic micromixer: two branching trees sized for two fluids of different viscosity and volume.
 
 Fluid A (water-like, 1.2 mPa s) and fluid B (a thicker reagent, 4.0 mPa s) are wanted in the ratio 1 : 3. Each is
-split by a tree of round tubes (A: a `PlanarFractal`, three smooth forks into 8 leaves; B: nine leaves, see below). Both inlets are on the left, side
+split by a tree of round tubes (A: a planar fractal, three smooth forks into 8 leaves; B: nine leaves, see below). Both inlets are on the left, side
 by side; each trunk then eases onto its own layer, A below and B above. Near the end every leaf flattens from a round
 tube into a rectangular slot as wide as its fluid's share of the flow, and the 16 slots meet the flat mixing channel
 edge to edge as alternating stripes. B's whole slots sit between A's and half a B slot closes each wall, so the
@@ -17,6 +17,9 @@ resistances, so the radii are not Murray's: B's tree is much wider, A's is fine,
 
 Every dimension is in mm and to scale except the layer gap, which is stretched (the layers are 0.5 mm apart here;
 the flow channel itself is 0.1 mm deep).
+
+Each part is a `CustomSDF`: its formula is written once in WGSL (the renderer) and once in NumPy (everything else),
+with the design's numbers baked into the text as constants.
 
 Run:
     python Examples/Advanced/example_organic_mixer.py              # interactive
@@ -34,10 +37,9 @@ import taichi as ti
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-sys.setrecursionlimit(20000)
 
-from fluidform.fractal_manifold import PlanarFractal, _smin          # noqa: E402
-from fluidform.geometry_object import GeometryObject, Material       # noqa: E402
+from fluidform.custom_sdf import CustomSDF                           # noqa: E402
+from fluidform.geometry_object import Material                       # noqa: E402
 from fluidform.scene_renderer import Camera, Scene                   # noqa: E402
 
 DESIGN = ROOT / "CaseStudies" / "micromixer" / "organic" / "organic_design.json"
@@ -57,37 +59,111 @@ def load_design():
     return d
 
 
+class PlanarTree:
+    """A flat fractal tree (the shape of `fluidform.fractal_manifold.PlanarFractal`) with the optimiser's
+    diameters instead of Murray's: a stem, then `levels` forks in one plane into 2**levels parallel leaves.
+    Frame: a along the flow from the root, b across, c through the plane."""
+
+    def __init__(self, diam, width, leaf_length, stem_length, branch_angle_deg, blend=BLEND):
+        self.levels = K = len(diam) - 1
+        self.width, self.leaf_length, self.stem_length, self.blend = float(width), float(leaf_length), \
+            float(stem_length), float(blend)
+        cot = 1.0 / math.tan(math.radians(branch_angle_deg))
+        self.dv = [width / 2.0 ** (k + 2) for k in range(K)]
+        self.dx = [d * cot for d in self.dv]
+        self.trunk_radius = diam[0] / 2.0
+        self.radii = [diam[1 + k] / 2.0 for k in range(K)]
+        self.leaf_radius = diam[-1] / 2.0
+
+    @property
+    def fork_length(self):
+        """How far the forks take the tree along a (root to the leaves' start)."""
+        return float(sum(self.dx))
+
+    def leaf_positions(self):
+        """Leaf centres across b, sorted."""
+        v = np.zeros(1)
+        for k in range(self.levels):
+            v = np.concatenate([v + self.dv[k], v - self.dv[k]])
+        return np.sort(v)
+
+
 def make_tree(diam, span, leaf_len, stem, angle, blend=BLEND):
-    """A PlanarFractal with the optimiser's diameters instead of Murray's: diam = [stem, level 0 .. leaf]."""
-    K = len(diam) - 1
+    """The tree for diam = [stem, level 0 .. leaf] diameters."""
     # the optimiser's leaf length is the whole leaf; the last LD of it is the curve into the channel (about 10% longer)
     leaf_len = max(leaf_len - 1.1 * LD - TR, 0.05)
-    tree = PlanarFractal(levels=K, width=span, leaf_radius=0.01, branch_angle_deg=angle, leaf_length=leaf_len,
-                         stem_length=stem, blend=blend)
-    tree.trunk_radius = diam[0] / 2.0
-    tree.radii = [diam[1 + k] / 2.0 for k in range(K)]
-    tree.leaf_radius = diam[-1] / 2.0
-    rows = np.array([[tree.dx[k], tree.dv[k], tree.radii[k]] for k in range(K)], np.float32)
-    tree._lv.from_numpy(rows)
-    return tree
+    return PlanarTree(diam, span, leaf_len, stem, angle, blend)
 
 
-@ti.func
-def _capsule(p, a, b, r):
-    ba = b - a
-    h = ti.math.clamp((p - a).dot(ba) / ba.dot(ba), 0.0, 1.0)
-    return (p - a - ba * h).norm() - r
+# ═══════════════════════════════════════════════════════════════════════════
+#  The formula: NumPy here, WGSL text below (the same steps, line for line)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _norm(*c):
+    return np.sqrt(sum(v * v for v in c))
+
+
+def _smin(a, b, k):
+    """Cubic smooth min (a fillet over ~k); never more than min(a, b)."""
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * h * k / 6.0
+
+
+def _ss(t):
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
+
+
+def _capsule(x, y, z, a, b, r):
+    """Capsule from a to b (3-tuples, each entry a scalar or an array) of radius r."""
+    bx, by, bz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    px, py, pz = x - a[0], y - a[1], z - a[2]
+    h = np.clip((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz), 0.0, 1.0)
+    return _norm(px - bx * h, py - by * h, pz - bz * h) - r
+
+
+def _rrect(u, v, hw, hh, cr):
+    """Rounded rectangle in the (u, v) section: half-sizes hw, hh, corner radius cr."""
+    qu = np.abs(u) - (hw - cr)
+    qv = np.abs(v) - (hh - cr)
+    return _norm(np.maximum(qu, 0.0), np.maximum(qv, 0.0)) + np.minimum(np.maximum(qu, qv), 0.0) - cr
 
 
 _A, _B, _M = range(3)
 
 
-@ti.data_oriented
-class MixerPart(GeometryObject):
+def _f(v):
+    """A WGSL f32 literal."""
+    return f"({float(v)!r})"
+
+
+_WGSL_COMMON = """
+fn PFX_smin(a: f32, c: f32, kk: f32) -> f32 {
+    let h = max(kk - abs(a - c), 0.0) / kk;
+    return min(a, c) - h * h * h * kk / 6.0;
+}
+fn PFX_ss(t: f32) -> f32 {
+    let u = clamp(t, 0.0, 1.0);
+    return u * u * (3.0 - 2.0 * u);
+}
+fn PFX_cap(p: vec3<f32>, a: vec3<f32>, c: vec3<f32>, r: f32) -> f32 {
+    let ca = c - a;
+    let h = clamp(dot(p - a, ca) / dot(ca, ca), 0.0, 1.0);
+    return length(p - a - ca * h) - r;
+}
+fn PFX_rrect(u: f32, v: f32, hw: f32, hh: f32, cr: f32) -> f32 {
+    let qu = abs(u) - (hw - cr);
+    let qv = abs(v) - (hh - cr);
+    return length(vec2<f32>(max(qu, 0.0), max(qv, 0.0))) + min(max(qu, qv), 0.0) - cr;
+}
+"""
+
+
+class MixerPart(CustomSDF):
     """The sample tree (_A), the reagent tree (_B) or the mixed channel (_M), in the chip frame: x along the flow,
     y up, the mixing plane at y = 0, the sample's layer at y = -LAYER and the reagent's at y = +LAYER."""
 
-    direct_sdf = True
+    LIPSCHITZ = 1.0
 
     def __init__(self, part, design, tree=None, **kwargs):
         super().__init__(**kwargs)
@@ -97,14 +173,11 @@ class MixerPart(GeometryObject):
         self.xj = 0.0                                   # the leaves reach the channel here
         bt = g["b_tree"] if part == _B else None
         self.bt = bt
-        self.has_btree = 1 if bt else 0
         fork = bt["fork_mm"] if bt else (tree.fork_length if tree is not None else 0.0)
         leaf_len = tree.leaf_length if tree is not None else 0.0
         self.x_root = -(fork + leaf_len + LD + TR) if tree is not None else 0.0
         self.stem_len = g["stem_mm"][0]
-        # the slots tile the channel edge from wall to wall, mirror-symmetric about both walls: A's eight sit at
-        # (i - 3.5) pitches, B's fill the rest, with half a slot against each wall
-        self.shift = 0.0
+        self.segs, self.seg_k = [], []
         if bt:
             # the root's branches start back inside the stem, so the centre leaf has no blunt nose of its own
             self.segs = [(a0 - (0.35 if abs(a0) < 1e-9 else 0.0), z0, a1 + (leaf_len if abs(a1 - fork) < 1e-9 else 0.0), z1, r)
@@ -141,117 +214,186 @@ class MixerPart(GeometryObject):
             self.bounds_min = (-0.2, -0.6, -0.5 * self.W - 0.3)
             self.bounds_max = (self.L + LO + 1.4, 0.6, 0.5 * self.W + 0.3)
         else:
-            self.bounds_min = (self.x_root - self.stem_len - 1.0, -ymax, -zmax)
+            # the inlet port's rounded end reaches its radius past the port
+            port_r = max(self.trunk_r, OUT_R)
+            self.bounds_min = (self.x_root - self.stem_len - 1.0 - port_r - 0.1, -ymax, -zmax)
             self.bounds_max = (self.xj + 0.6, ymax, zmax)
+        self.HELPERS = _WGSL_COMMON + self.wgsl_fn("")
+        self.WGSL = "return PFX_part(p);"
 
-    def aabb_hint(self):
+    def sdf_bounds(self):
         return self.bounds_min, self.bounds_max
 
-    @ti.func
-    def _channel(self, p: ti.math.vec3) -> ti.f32:
+    # ── NumPy ──────────────────────────────────────────────────────────────
+
+    def _channel(self, x, y, z):
         """The flat mixing channel: a rounded slab, narrowing from W to Wn after the leaves, then the outlet tube."""
-        x = p.x - self.xj
-        hw = self.W / 2.0
-        s = 0.0
-        if x > 0.0:
-            if x < self.Lt:
-                hw = self.W / 2.0 + self.slope * x
-                s = self.slope
-            else:
-                hw = self.Wn / 2.0
-        d_side = (ti.abs(p.z) - hw) / ti.sqrt(1.0 + s * s)
-        d_y = ti.abs(p.y) - self.depth / 2.0
-        d_x = ti.max(-x, x - self.L)
-        q = ti.Vector([ti.max(d_x, 0.0), ti.max(d_side, 0.0), ti.max(d_y, 0.0)])
-        slab = q.norm() + ti.min(ti.max(d_x, ti.max(d_side, d_y)), 0.0)
+        x = x - self.xj
+        inside = (x > 0.0) & (x < self.Lt)
+        hw = np.where(x > 0.0, np.where(inside, self.W / 2.0 + self.slope * x, self.Wn / 2.0), self.W / 2.0)
+        s = np.where(inside, self.slope, 0.0)
+        d_side = (np.abs(z) - hw) / np.sqrt(1.0 + s * s)
+        d_y = np.abs(y) - self.depth / 2.0
+        d_x = np.maximum(-x, x - self.L)
+        slab = _norm(np.maximum(d_x, 0.0), np.maximum(d_side, 0.0), np.maximum(d_y, 0.0)) + \
+            np.minimum(np.maximum(d_x, np.maximum(d_side, d_y)), 0.0)
         # the narrow channel end opens smoothly into the round outlet port (same rounded-rectangle morph as the leaves)
         xr = x - self.L
-        u = ti.math.clamp(xr / LO, 0.0, 1.0)
-        u = u * u * (3.0 - 2.0 * u)
+        u = _ss(xr / LO)
         ohw = self.Wn / 2.0 + (OUT_R - self.Wn / 2.0) * u
         ohh = self.depth / 2.0 + (OUT_R - self.depth / 2.0) * u
-        ocr = ti.min(0.012 + (OUT_R - 0.012) * u, ti.min(ohw, ohh))
-        oz = ti.abs(p.z) - (ohw - ocr)
-        oy = ti.abs(p.y) - (ohh - ocr)
-        dm = ti.Vector([ti.max(oz, 0.0), ti.max(oy, 0.0)]).norm() + ti.min(ti.max(oz, oy), 0.0) - ocr
-        dm = ti.max(dm, ti.max(-xr, xr - (LO + 1.0)))
-        return ti.min(slab, dm)
+        ocr = np.minimum(0.012 + (OUT_R - 0.012) * u, np.minimum(ohw, ohh))
+        dm = np.maximum(_rrect(z, y, ohw, ohh, ocr), np.maximum(-xr, xr - (LO + 1.0)))
+        return np.minimum(slab, dm)
 
-    @ti.func
-    def _btree(self, q: ti.math.vec3) -> ti.f32:
+    def _ftree(self, a, b, c):
+        """The sample tree, folded across each fork's mirror plane (PlanarFractal.channel)."""
+        t = self.tree
+        b = np.abs(b)
+        d = np.full_like(a, 1e9)
+        if t.stem_length > 0.0:
+            d = _capsule(a, b, c, (-t.stem_length, 0.0, 0.0), (0.0, 0.0, 0.0), t.trunk_radius)
+        for dx, dv, r in zip(t.dx, t.dv, t.radii):
+            d = _smin(d, _capsule(a, b, c, (0.0, 0.0, 0.0), (dx, dv, 0.0), r), t.blend * r)
+            a, b = a - dx, np.abs(b - dv)           # into the kept child's frame, folded across its own axis
+        dl = _norm(a - np.clip(a, 0.0, t.leaf_length), b, c) - t.leaf_radius
+        return _smin(d, dl, t.blend * t.leaf_radius)
+
+    def _btree(self, a, b, c):
         """The reagent tree: a stem, then a three-way split into nine leaves (the end two at half flow), as capsules
-        smoothly unioned. q = (along the flow from the root, across, through the layer)."""
-        d = _capsule(q, ti.Vector([-self.stem_len, 0.0, 0.0]), ti.Vector([0.0, 0.0, 0.0]), self.stem_r)
-        for j in ti.static(range(len(self.segs))):
-            a = ti.Vector([self.segs[j][0], self.segs[j][1], 0.0])
-            b = ti.Vector([self.segs[j][2], self.segs[j][3], 0.0])
-            d = _smin(d, _capsule(q, a, b, self.segs[j][4]), self.seg_k[j])
+        smoothly unioned."""
+        d = _capsule(a, b, c, (-self.stem_len, 0.0, 0.0), (0.0, 0.0, 0.0), self.stem_r)
+        for (a0, z0, a1, z1, r), k in zip(self.segs, self.seg_k):
+            d = _smin(d, _capsule(a, b, c, (a0, z0, 0.0), (a1, z1, 0.0), r), k)
         return d
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        d = 0.0
-        if ti.static(self.part == _M):
-            d = self._channel(p)
+    def _tree_part(self, x, y, z):
+        # The inlet ports sit side by side in the mixing plane; along the stem the trunk eases onto its own layer
+        # (sample below, reagent above) and onto the tree's axis, where the forks start.
+        f = _ss((x - (self.x_root - self.stem_len + 0.5)) / (self.stem_len - 0.7))
+        zc0 = self.side * ZS * (1.0 - f)
+        a, b, c = x - self.x_root, z - zc0, y - self.y_plane * f
+        d = 0.9 * (self._btree(a, b, c) if self.bt else self._ftree(a, b, c))   # 0.9: the bend is not Euclidean
+        # each leaf eases (smoothstep) from its layer into the mixing plane and enters the channel flat; the
+        # curve is shared, so find the nearest leaf and use its position, radius and slot
+        j = np.argmin(np.abs(z[:, None] - np.array(self.leaf_z)[None, :]), axis=1)
+        zc, lr, lhw = (np.array(v)[j] for v in (self.leaf_z, self.leaf_r, self.leaf_hw))
+        dc = np.full_like(x, 1e9)
+        for i in range(NSEG):
+            t0, t1 = i / NSEG, (i + 1) / NSEG
+            s0, s1 = _ss(t0), _ss(t1)
+            dc = np.minimum(dc, _capsule(x, y, z, (self.leaf_x + LD * t0, self.y_plane * (1.0 - s0), zc),
+                                         (self.leaf_x + LD * t1, self.y_plane * (1.0 - s1), zc), lr))
+        # the last stretch: round tube -> rounded rectangle, ending flush on the channel's inlet face
+        u = _ss((x + TR) / TR)
+        hw = lr + (lhw - lr) * u
+        hh = lr + (0.5 * self.depth - lr) * u
+        cr = np.minimum(lr + (0.012 - lr) * u, np.minimum(hw, hh))
+        dm = np.maximum(_rrect(z - zc, y, hw, hh, cr), np.maximum(-TR - x, x - self.xj))
+        d = _smin(d, np.minimum(dc, dm), self.k_blend * lr)
+        # a flared port at the stem's start
+        x0 = self.x_root - self.stem_len
+        port = _capsule(x, y, z, (x0, 0.0, self.side * ZS), (x0 - 1.0, 0.0, self.side * ZS), max(self.trunk_r, OUT_R))
+        return _smin(d, port, 0.3)
+
+    def sdf_xyz(self, x, y, z):
+        return self._channel(x, y, z) if self.part == _M else self._tree_part(x, y, z)
+
+    def sdf_numpy(self, p, k):
+        return self.sdf_xyz(p[:, 0], p[:, 1], p[:, 2])
+
+    # ── WGSL ───────────────────────────────────────────────────────────────
+
+    def wgsl_fn(self, tag):
+        """WGSL for `fn PFX_part<tag>(p: vec3<f32>) -> f32`, the same formula with the numbers baked in."""
+        F = _f
+        if self.part == _M:
+            body = f"""
+    let x = p.x - {F(self.xj)};
+    var hw = {F(self.W / 2.0)};
+    var s = 0.0;
+    if (x > 0.0) {{
+        if (x < {F(self.Lt)}) {{
+            hw = {F(self.W / 2.0)} + {F(self.slope)} * x;
+            s = {F(self.slope)};
+        }} else {{
+            hw = {F(self.Wn / 2.0)};
+        }}
+    }}
+    let d_side = (abs(p.z) - hw) / sqrt(1.0 + s * s);
+    let d_y = abs(p.y) - {F(self.depth / 2.0)};
+    let d_x = max(-x, x - {F(self.L)});
+    let slab = length(vec3<f32>(max(d_x, 0.0), max(d_side, 0.0), max(d_y, 0.0))) + min(max(d_x, max(d_side, d_y)), 0.0);
+    let xr = x - {F(self.L)};
+    let u = PFX_ss(xr / {F(LO)});
+    let ohw = {F(self.Wn / 2.0)} + {F(OUT_R - self.Wn / 2.0)} * u;
+    let ohh = {F(self.depth / 2.0)} + {F(OUT_R - self.depth / 2.0)} * u;
+    let ocr = min({F(0.012)} + {F(OUT_R - 0.012)} * u, min(ohw, ohh));
+    let dm = max(PFX_rrect(p.z, p.y, ohw, ohh, ocr), max(-xr, xr - {F(LO + 1.0)}));
+    return min(slab, dm);"""
+            return f"fn PFX_part{tag}(p: vec3<f32>) -> f32 {{{body}\n}}\n"
+
+        # the tree, in its frame q = (a, b, c)
+        if self.bt:
+            tree = [f"    var d = PFX_cap(q, vec3<f32>({F(-self.stem_len)}, 0.0, 0.0), vec3<f32>(0.0), {F(self.stem_r)});"]
+            for (a0, z0, a1, z1, r), k in zip(self.segs, self.seg_k):
+                tree.append(f"    d = PFX_smin(d, PFX_cap(q, vec3<f32>({F(a0)}, {F(z0)}, 0.0), "
+                            f"vec3<f32>({F(a1)}, {F(z1)}, 0.0), {F(r)}), {F(k)});")
         else:
-            # PlanarFractal frame: a along the flow from the root, b across (z), c through the layer (y)
-            # The inlet ports sit side by side in the mixing plane; along the stem the trunk eases onto its own layer
-            # (sample below, reagent above) and onto the tree's axis, where the forks start.
-            f = ti.math.clamp((p.x - (self.x_root - self.stem_len + 0.5)) / (self.stem_len - 0.7), 0.0, 1.0)
-            f = f * f * (3.0 - 2.0 * f)
-            zc0 = self.shift * f + self.side * ZS * (1.0 - f)
-            q = ti.Vector([p.x - self.x_root, p.z - zc0, p.y - self.y_plane * f])
-            if ti.static(self.has_btree == 0):
-                d = 0.9 * self.tree.channel(q)       # 0.9: the bend makes the field slightly non-Euclidean
-            else:
-                d = 0.9 * self._btree(q)
-            # each leaf eases (smoothstep) from its layer into the mixing plane and enters the channel flat; the
-            # curve is shared, so find the nearest leaf and use its position, radius and slot
-            zc = 0.0
-            lr = 0.0
-            lhw = 0.0
-            best = 1e9
-            for j in ti.static(range(len(self.leaf_z))):
-                dz = ti.abs(p.z - self.leaf_z[j])
-                if dz < best:
-                    best = dz
-                    zc = self.leaf_z[j]
-                    lr = self.leaf_r[j]
-                    lhw = self.leaf_hw[j]
-            dc = 1e9
-            for j in ti.static(range(NSEG)):
-                t0 = j / NSEG
-                t1 = (j + 1) / NSEG
-                s0 = t0 * t0 * (3.0 - 2.0 * t0)
-                s1 = t1 * t1 * (3.0 - 2.0 * t1)
-                a = ti.Vector([self.leaf_x + LD * t0, self.y_plane * (1.0 - s0), zc])
-                b = ti.Vector([self.leaf_x + LD * t1, self.y_plane * (1.0 - s1), zc])
-                dc = ti.min(dc, _capsule(p, a, b, lr))
-            # the last stretch: round tube -> rounded rectangle, ending flush on the channel's inlet face
-            u = ti.math.clamp((p.x + TR) / TR, 0.0, 1.0)
-            u = u * u * (3.0 - 2.0 * u)
-            hw = lr + (lhw - lr) * u
-            hh = lr + (0.5 * self.depth - lr) * u
-            cr = ti.min(lr + (0.012 - lr) * u, ti.min(hw, hh))
-            qz = ti.abs(p.z - zc) - (hw - cr)
-            qy = ti.abs(p.y) - (hh - cr)
-            dm = ti.Vector([ti.max(qz, 0.0), ti.max(qy, 0.0)]).norm() + ti.min(ti.max(qz, qy), 0.0) - cr
-            dm = ti.max(dm, ti.max(-TR - p.x, p.x - self.xj))
-            dc = ti.min(dc, dm)
-            d = _smin(d, dc, self.k_blend * lr)
-            # a flared port at the stem's start
-            port0 = ti.Vector([self.x_root - self.stem_len, 0.0, self.side * ZS])
-            port1 = ti.Vector([self.x_root - self.stem_len - 1.0, 0.0, self.side * ZS])
-            d = _smin(d, _capsule(p, port0, port1, ti.max(self.trunk_r, OUT_R)), 0.3)
-        return d
+            t = self.tree
+            tree = ["    var r = vec3<f32>(q.x, abs(q.y), q.z);", "    var d = 1e9;"]
+            if t.stem_length > 0.0:
+                tree.append(f"    d = PFX_cap(r, vec3<f32>({F(-t.stem_length)}, 0.0, 0.0), vec3<f32>(0.0), "
+                            f"{F(t.trunk_radius)});")
+            for dx, dv, rad in zip(t.dx, t.dv, t.radii):
+                tree.append(f"    d = PFX_smin(d, PFX_cap(r, vec3<f32>(0.0), vec3<f32>({F(dx)}, {F(dv)}, 0.0), "
+                            f"{F(rad)}), {F(t.blend * rad)});")
+                tree.append(f"    r = vec3<f32>(r.x - {F(dx)}, abs(r.y - {F(dv)}), r.z);")
+            tree.append(f"    let dl = length(vec3<f32>(r.x - clamp(r.x, 0.0, {F(t.leaf_length)}), r.y, r.z)) - "
+                        f"{F(t.leaf_radius)};")
+            tree.append(f"    d = PFX_smin(d, dl, {F(t.blend * t.leaf_radius)});")
+        tree.append("    return d;")
+        fn_tree = f"fn PFX_tree{tag}(q: vec3<f32>) -> f32 {{\n" + "\n".join(tree) + "\n}\n"
+
+        # nearest leaf: strictly closer wins, so ties go to the first, as in NumPy's argmin
+        pick = [f"    var zc = {F(self.leaf_z[0])};", f"    var lr = {F(self.leaf_r[0])};",
+                f"    var lhw = {F(self.leaf_hw[0])};", f"    var best = abs(p.z - {F(self.leaf_z[0])});"]
+        for zj, rj, hj in list(zip(self.leaf_z, self.leaf_r, self.leaf_hw))[1:]:
+            pick.append(f"    if (abs(p.z - {F(zj)}) < best) {{ best = abs(p.z - {F(zj)}); zc = {F(zj)}; "
+                        f"lr = {F(rj)}; lhw = {F(hj)}; }}")
+        x0 = self.x_root - self.stem_len
+        yp = self.y_plane
+        body = f"""
+    let f = PFX_ss((p.x - {F(x0 + 0.5)}) / {F(self.stem_len - 0.7)});
+    let zc0 = {F(self.side * ZS)} * (1.0 - f);
+    var d = 0.9 * PFX_tree{tag}(vec3<f32>(p.x - {F(self.x_root)}, p.z - zc0, p.y - {F(yp)} * f));
+{chr(10).join(pick)}
+    var dc = 1e9;
+    for (var i = 0; i < {NSEG}; i = i + 1) {{
+        let t0 = f32(i) / {F(NSEG)};
+        let t1 = f32(i + 1) / {F(NSEG)};
+        let s0 = PFX_ss(t0);
+        let s1 = PFX_ss(t1);
+        dc = min(dc, PFX_cap(p, vec3<f32>({F(self.leaf_x)} + {F(LD)} * t0, {F(yp)} * (1.0 - s0), zc),
+                             vec3<f32>({F(self.leaf_x)} + {F(LD)} * t1, {F(yp)} * (1.0 - s1), zc), lr));
+    }}
+    let u = PFX_ss((p.x + {F(TR)}) / {F(TR)});
+    let hw = lr + (lhw - lr) * u;
+    let hh = lr + ({F(0.5 * self.depth)} - lr) * u;
+    let cr = min(lr + ({F(0.012)} - lr) * u, min(hw, hh));
+    let dm = max(PFX_rrect(p.z - zc, p.y, hw, hh, cr), max({F(-TR)} - p.x, p.x - {F(self.xj)}));
+    d = PFX_smin(d, min(dc, dm), {F(self.k_blend)} * lr);
+    let port = PFX_cap(p, vec3<f32>({F(x0)}, 0.0, {F(self.side * ZS)}), vec3<f32>({F(x0 - 1.0)}, 0.0, {F(self.side * ZS)}),
+                       {F(max(self.trunk_r, OUT_R))});
+    return PFX_smin(d, port, 0.3);"""
+        return fn_tree + f"fn PFX_part{tag}(p: vec3<f32>) -> f32 {{{body}\n}}\n"
 
 
-@ti.data_oriented
-class ChipBody(GeometryObject):
+class ChipBody(CustomSDF):
     """The clear chip the channels are cut into: a rounded block with the three fluid parts subtracted (and a hair
     more, so the glass and the fluid don't share a surface). The ports and the outlet tube run out through its ends."""
 
-    direct_sdf = True
+    LIPSCHITZ = 1.0
 
     def __init__(self, parts, g, **kwargs):
         super().__init__(**kwargs)
@@ -259,23 +401,30 @@ class ChipBody(GeometryObject):
         L = g["L_taper_mm"] + g["L_straight_mm"]
         x0 = min(self.pa.x_root, self.pb.x_root) - self.pa.stem_len - 0.25
         x1 = L + LO + 0.55
-        self.c = ti.Vector([0.5 * (x0 + x1), 0.0, 0.0])
-        self.h = ti.Vector([0.5 * (x1 - x0), LAYER + 0.42, 0.5 * g["W_mix_mm"] + 0.55])
+        self.c = np.array([0.5 * (x0 + x1), 0.0, 0.0])
+        self.h = np.array([0.5 * (x1 - x0), LAYER + 0.42, 0.5 * g["W_mix_mm"] + 0.55])
         self.r = 0.12
         self.gap = 0.004
         self.bounds_min = tuple(float(v) for v in (self.c - self.h - 0.05))
         self.bounds_max = tuple(float(v) for v in (self.c + self.h + 0.05))
+        F = _f
+        c, hr = self.c, self.h - self.r
+        self.HELPERS = _WGSL_COMMON + self.pa.wgsl_fn("A") + self.pb.wgsl_fn("B") + self.pm.wgsl_fn("M")
+        self.WGSL = f"""
+    let q = abs(p - vec3<f32>({F(c[0])}, {F(c[1])}, {F(c[2])})) - vec3<f32>({F(hr[0])}, {F(hr[1])}, {F(hr[2])});
+    let box = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0) - {F(self.r)};
+    let fluid = min(PFX_partA(p), min(PFX_partB(p), PFX_partM(p)));
+    return max(box, -(fluid - {F(self.gap)}));"""
 
-    def aabb_hint(self):
+    def sdf_bounds(self):
         return self.bounds_min, self.bounds_max
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        q = ti.abs(p - self.c) - (self.h - self.r)
-        box = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + \
-            ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0) - self.r
-        fluid = ti.min(self.pa.SDF(p), ti.min(self.pb.SDF(p), self.pm.SDF(p)))
-        return ti.max(box, -(fluid - self.gap))
+    def sdf_numpy(self, p, k):
+        q = np.abs(p - self.c) - (self.h - self.r)
+        box = np.linalg.norm(np.maximum(q, 0.0), axis=1) + np.minimum(q.max(axis=1), 0.0) - self.r
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        fluid = np.minimum(self.pa.sdf_xyz(x, y, z), np.minimum(self.pb.sdf_xyz(x, y, z), self.pm.sdf_xyz(x, y, z)))
+        return np.maximum(box, -(fluid - self.gap))
 
 
 def build_objects(design=None, body=False):

@@ -575,7 +575,7 @@ SUITES: list[dict] = [
     {
         "name":    "coral_vent",
         "file":    "test_coral_vent.py",
-        "desc":    "TransitionSection: disc-then-move field, optimal matching, no closer than 2 mm on the way, envelope twins / holds every channel / 1-Lipschitz; coral vent example: 1 -> 64 channels, cold one piece, walls and lean, partition, bolted flanges, bounds, filmstrip, section plane through a channel row",
+        "desc":    "TransitionSection: disc-then-move field, optimal matching, no closer than 2 mm on the way, envelope twins / holds every channel / 1-Lipschitz; coral vent example (CustomSDF, on WGSL, no Taichi): NumPy = WGSL, 1 -> 64 channels, cold one piece, walls and lean, partition, bolted flanges, bounds, filmstrip, section plane through a channel row",
         "timeout": 600,
     },
     {
@@ -649,6 +649,18 @@ SUITES: list[dict] = [
         "name":    "example_conformal_cooling",
         "file":    "test_example_conformal_cooling.py",
         "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; water in the spiral, risers and galleries; water, lattice, steel and brass apart; the cutaway removes the +X/+Z quarter",
+        "timeout": 300,
+    },
+    {
+        "name":    "example_organic_mixer",
+        "file":    "test_example_organic_mixer.py",
+        "desc":    "Organic micromixer example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; both ports, each trunk on its own layer, every slot open at the channel face, channel depth, chip open round the fluid; fluids don't overlap; 17 slots tile the channel edge, alternating, with a wall between",
+        "timeout": 300,
+    },
+    {
+        "name":    "example_pipe_engineering",
+        "file":    "test_example_pipe_engineering.py",
+        "desc":    "Pipe engineering example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the header, drop, tee, spool, coil, duct and nozzle; no overlaps; the engineering checks",
         "timeout": 300,
     },
     {
