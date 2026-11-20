@@ -172,11 +172,12 @@ fins, behind a 0.8 mm plate, and each hot port's end of the dome is all hot
 behind a steep plane. The part prints as it stands, with no support: outside
 faces are 50-55 deg, bores have teardrop crowns, no layer starts in the air,
 and closed cells (trapped powder) are found and plugged at build time. Ports
-are ISO 228-1 / ISO 1179-1 G threads printed undersize for the tap drill,
-with faced bosses (0.5 mm stock); four M5 counterbores bolt it down from
+are ISO 228-1 / ISO 1179-1 G threads, printed full form (the Whitworth
+profile, right-hand; the fluids stop inside the minor diameter), with faced
+bosses (0.5 mm stock); four M5 counterbores bolt it down from
 above. `--report` compares it with a compact shell-and-tube exchanger (Wakao &
 Kaguei plus Ergun for the gyroid; Hausen, Gnielinski and Kern for the
-baseline): at equal pumping power about 5x the UA per kilogram (2.2x with the
+baseline): at equal pumping power about 5x the UA per kilogram (2.3x with the
 gyroid's heat transfer halved and its pressure drop doubled). It is no
 smaller: about 1.7x per litre. Rounded port values: check the standards.
 `--render out.png` path-traces it headlessly. Four `CustomSDF`s; needs scipy.
