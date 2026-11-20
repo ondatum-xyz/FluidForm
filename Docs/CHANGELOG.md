@@ -6,6 +6,15 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The AM showcase is a real part: a printed bearing pedestal.** `Examples/Advanced/example_am_showcase.py` is now
+  an AlSi10Mg LPBF pedestal for a 608 bearing that replaces a 6061-T6 machined one with the same interfaces (22 H7
+  seat, M5 ISO 4762 counterbores on 100 x 28, axis 70 above the face). Two truss legs, a 1.2 mm skin round a BCC
+  lattice graded at the leg ends; support-free by construction (overhangs within 45 deg, an undersize teardrop
+  bore bored round, face stock, no islands, drain holes, no sealed pockets). A 2D Timoshenko frame model with
+  Gibson-Ashby core stiffness, Euler buckling, Roark ring ovalisation and VDI 2230 head pressure reports 108 g vs
+  280 g (2.6x lighter) and 2.2x the weakest radial stiffness (`--report`); `--render PATH` path-traces it headless.
+  `Tests/test_example_am_showcase.py` is rewritten as specs S1-S10 (parity, seat, screws, overhang, islands,
+  walls, sealed pockets, frame model, Lipschitz, cutaway).
 - **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
   cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
   bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi
