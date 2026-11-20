@@ -65,7 +65,7 @@ from pathlib import Path
 import numpy as np
 import taichi as ti
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Basic"))   # example_coral_cores
 import example_coral_cores as cc  # noqa: E402
 
 from fluidform.evolving_section import (DiscSplittingSection, EvolvingSection, SectionStrip,  # noqa: E402

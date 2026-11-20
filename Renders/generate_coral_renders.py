@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Ray-traced hero renders of the coral cores (Examples/Advanced/example_coral_cores.py).
+"""Ray-traced hero renders of the coral cores (Examples/Basic/example_coral_cores.py).
 
     python Renders/generate_coral_renders.py budding Dark
     python Renders/generate_coral_renders.py chain Classic --res 1920 1080 --samples 512
@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-sys.path.insert(0, str(HERE.parent / "Examples" / "Advanced"))
+sys.path.insert(0, str(HERE.parent / "Examples" / "Basic"))
 sys.path.insert(0, str(HERE))
 
 import taichi as ti  # noqa: E402
