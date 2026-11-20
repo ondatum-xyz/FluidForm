@@ -581,8 +581,8 @@ SUITES: list[dict] = [
     {
         "name":    "fractal_mixer",
         "file":    "test_fractal_mixer.py",
-        "desc":    "Fractal micromixer example: sample / reagent / mixed fluid / body never overlap, fluids connected through the chamber only, ports open, jets alternate, mixing estimate consistent, bounds",
-        "timeout": 300,
+        "desc":    "Fractal lamination mixer cartridge (S1-S10): WGSL/NumPy parity, parts tile, circuits and walls, 1/4-28 ports and M3 holes, 45 deg overhang, voxel island scan, feature sizes, >=2x vs a plenum and a T-mixer, Lipschitz",
+        "timeout": 600,
     },
     {
         "name":    "issue208_min_feature_check",
