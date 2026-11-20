@@ -6,6 +6,32 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Fixed: an imported mesh's field is no longer a band radius too shallow deep inside.** Beyond the
+  exact band (4 voxels from the surface), `MeshObject` stored only the distance to the band, so every
+  deeper value came out short by most of the band radius. An inward offset, shell or skin of an imported
+  mesh therefore landed that much too deep, and the field stepped back up where the band ended (on the
+  128^3 bunny, -3.2 mm at the band edge rising to -1.2 mm 4.7 mm deep). The fill now adds the band
+  radius less one voxel diagonal, which provably keeps it a lower bound (`_fill_beyond_band` has the
+  argument). On a radius-2 test sphere with 0.1 voxels, deep values were 0.26-0.44 short (the band radius
+  is 0.41); now 0.10-0.21 (a voxel diagonal is 0.18), and never over. The field is monotone going inwards, and its measured Lipschitz
+  constant drops from 4.8 to 1.18. This changes every deep inward offset of an imported mesh.
+  `Tests/test_issue86_mesh_import_sdf.py`: the deep inward offset against trimesh's brute-force
+  distance, and monotonicity along an inward ray.
+- **The mesh lattice and mould example is a real application with a measured 2x (plan step 6).**
+  `Examples/Advanced/example_mesh_lattice_mould.py` makes the scanned bunny into an SLS PA12 lattice part
+  (a 2 mm skin round a graded skeletal gyroid, two escape holes, two M4 insert bosses) and a binder-jet
+  sand mould for an A356 casting (shrinkage-grown cavity with machining stock, Bernoulli-tapered sprue,
+  standard ceramic foam filter, bottom-gated runner and ingates, Chvorinov riser, vents and keys), and
+  prints a report against the conventional ways. The lattice part is 2.6x lighter than the solid
+  sintered bunny and at least as stiff per gram. Metal enters the cavity at 0.40 m/s, under Campbell's
+  0.5 m/s, against 1.54 m/s (3.9x) in a top-poured block mould. Each part is one `CustomSDF` reading the
+  bunny. Off the import grid the mould takes the larger of the nearest grid value and the box bound,
+  because `MeshObject`'s own fallback steps down at the grid's edge. `Tests/test_example_mesh_lattice_mould.py`
+  is rewritten as a spec'd S1-S8 suite: NumPy = WGSL and bounds; measured Lipschitz; no sealed powder on
+  two voxel grids and exactly one labyrinth with the holes plugged; one solid, strut and skin thickness,
+  insert bosses; the 2x mass and stiffness per gram; the cavity, stock, one metal body, ingates and
+  filter seat; mould drainage, 20 mm sand walls and keys; the gating velocity against the baseline, and
+  riser feeding.
 - **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
   cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
   bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi
