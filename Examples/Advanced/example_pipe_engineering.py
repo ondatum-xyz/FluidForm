@@ -33,9 +33,9 @@ the excess shell, nozzle and pad areas). They use the `pressure_bar` and
 `allowable_mpa` arguments and are illustrations, not code calculations:
 no corrosion allowance, mill tolerance, weld areas or temperature derating.
 
-Every part is a `direct_sdf` GeometryObject subclass (as in
-example_mechanical_assembly.py): plain-float dimensions folded into the
-kernel, `ti.static` picking each part's branch, no grid bakes.
+Every part is a `CustomSDF`: its formula once in WGSL (drawn exactly by the
+renderer) and once in NumPy (evaluate, export, closest_point), with the
+design's dimensions as WGSL constants. No Taichi, no grid bakes.
 
 Driving parameters (build_scene keyword arguments)
 --------------------------------------------------
@@ -49,15 +49,14 @@ Run:
 Turn the section off in the Slicing tab (slice 0, State: Off) to see the
 parts whole.
 
-Startup: about 4 s on a cold kernel cache, under 1 s once cached; about
-20 ms a frame at 1280x720 in Direct mode.
 """
 
 import math
 
+import numpy as np
 import taichi as ti
 
-from fluidform.geometry_object import GeometryObject
+from fluidform.custom_sdf import CustomSDF
 from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 
@@ -91,73 +90,118 @@ def _pipe(dn):
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-#  SDF building blocks
+#  SDF building blocks, in WGSL (the renderer) and NumPy (everything else)
 # ═══════════════════════════════════════════════════════════════════════════
 
-@ti.func
-def _smin(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
+_WGSL_BLOCKS = """
+// Polynomial smooth minimum: a weld fillet of size ~kk at the junction.
+fn PFX_smin(a: f32, c: f32, kk: f32) -> f32 {
+    let h = max(kk - abs(a - c), 0.0) / kk;
+    return min(a, c) - h * h * kk * 0.25;
+}
+fn PFX_box2(x: f32, y: f32, hx: f32, hy: f32) -> f32 {
+    let dx = abs(x) - hx;
+    let dy = abs(y) - hy;
+    return length(vec2<f32>(max(dx, 0.0), max(dy, 0.0))) + min(max(dx, dy), 0.0);
+}
+// Rounded rectangle, half-sizes hx, hy, corner radius r.
+fn PFX_rbox2(x: f32, y: f32, hx: f32, hy: f32, r: f32) -> f32 { return PFX_box2(x, y, hx - r, hy - r) - r; }
+// Straight solid cylinder of radius r along the local axis a, from a0 to a1; (u, v) the section.
+fn PFX_run(a: f32, u: f32, v: f32, a0: f32, a1: f32, r: f32) -> f32 {
+    return max(length(vec2<f32>(u, v)) - r, abs(a - 0.5 * (a0 + a1)) - 0.5 * (a1 - a0));
+}
+// Quarter torus: a 90 degree bend of centreline radius rb and tube radius r, in the
+// quadrant x >= 0, y >= 0 of its own frame (bend centre at the origin, bend plane z = 0).
+fn PFX_bend(x: f32, y: f32, z: f32, rb: f32, r: f32) -> f32 {
+    let ring = length(vec2<f32>(length(vec2<f32>(x, y)) - rb, z)) - r;
+    return max(ring, max(-x, -y));
+}
+// Four-bolt weld-neck flange without its bore: a is the axial distance from the
+// gasket face, increasing toward the pipe; (u, v) the section. Holes at 45 degrees.
+fn PFX_flange(a: f32, u: f32, v: f32, r_pipe: f32) -> f32 {
+    let r = length(vec2<f32>(u, v));
+    let face = max(r - 0.5 * PFX_fl_d1, abs(a - 0.5 * PFX_fl_f1) - 0.5 * PFX_fl_f1);
+    let disc = max(r - 0.5 * PFX_fl_D, abs(a - (PFX_fl_f1 + 0.5 * PFX_fl_C)) - 0.5 * PFX_fl_C);
+    // Hub: a cone from N1 at the back of the disc to the pipe OD over H.
+    let a_hub = a - (PFX_fl_f1 + PFX_fl_C);
+    let taper = (0.5 * PFX_fl_N1 - r_pipe) / PFX_fl_H;
+    let r_hub = 0.5 * PFX_fl_N1 - taper * min(max(a_hub, 0.0), PFX_fl_H);
+    let hub = max((r - r_hub) / sqrt(1.0 + taper * taper), abs(a_hub - 0.5 * PFX_fl_H) - 0.5 * PFX_fl_H - 0.5);
+    let body = PFX_smin(min(face, disc), hub, 4.0);
+    let kh = 0.5 * PFX_fl_K * 0.70710678;
+    let hole = length(vec2<f32>(abs(u) - kh, abs(v) - kh)) - 0.5 * PFX_fl_L;
+    return max(body, -hole);
+}
+// Approximate ellipsoid distance (good near the surface, which is all a vessel head needs).
+fn PFX_ellipsoid(x: f32, y: f32, z: f32, ea: f32, eb: f32, ec: f32) -> f32 {
+    let k0 = length(vec3<f32>(x / ea, y / eb, z / ec));
+    let k1 = length(vec3<f32>(x / (ea * ea), y / (eb * eb), z / (ec * ec)));
+    return k0 * (k0 - 1.0) / max(k1, 1e-6);
+}
+"""
+
+
+def _hyp(u, v):
+    return np.sqrt(u * u + v * v)
+
+
+def _smin(a, b, k):
     """Polynomial smooth minimum: a weld fillet of size ~k at the junction."""
-    h = ti.max(k - ti.abs(a - b), 0.0) / k
-    return ti.min(a, b) - h * h * k * 0.25
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * k * 0.25
 
 
-@ti.func
-def _box2(x: ti.f32, y: ti.f32, hx: ti.f32, hy: ti.f32) -> ti.f32:
-    dx = ti.abs(x) - hx
-    dy = ti.abs(y) - hy
-    return ti.sqrt(ti.max(dx, 0.0) ** 2 + ti.max(dy, 0.0) ** 2) + ti.min(ti.max(dx, dy), 0.0)
+def _box2(x, y, hx, hy):
+    dx = np.abs(x) - hx
+    dy = np.abs(y) - hy
+    return _hyp(np.maximum(dx, 0.0), np.maximum(dy, 0.0)) + np.minimum(np.maximum(dx, dy), 0.0)
 
 
-@ti.func
-def _rbox2(x: ti.f32, y: ti.f32, hx: ti.f32, hy: ti.f32, r: ti.f32) -> ti.f32:
+def _rbox2(x, y, hx, hy, r):
     """Rounded rectangle, half-sizes hx, hy, corner radius r."""
     return _box2(x, y, hx - r, hy - r) - r
 
 
-@ti.func
-def _run(a: ti.f32, u: ti.f32, v: ti.f32, a0: ti.f32, a1: ti.f32, r: ti.f32) -> ti.f32:
+def _run(a, u, v, a0, a1, r):
     """Straight solid cylinder of radius r along the local axis a, from a0 to
     a1; (u, v) are the cross-section coordinates."""
-    return ti.max(ti.sqrt(u * u + v * v) - r, ti.abs(a - 0.5 * (a0 + a1)) - 0.5 * (a1 - a0))
+    return np.maximum(_hyp(u, v) - r, np.abs(a - 0.5 * (a0 + a1)) - 0.5 * (a1 - a0))
 
 
-@ti.func
-def _bend(x: ti.f32, y: ti.f32, z: ti.f32, rb: ti.f32, r: ti.f32) -> ti.f32:
+def _bend(x, y, z, rb, r):
     """Quarter torus: a 90° bend of centreline radius rb and tube radius r,
     in the local quadrant x >= 0, y >= 0 of its own frame (bend centre at the
     origin, bend plane z = 0)."""
-    ring = ti.sqrt((ti.sqrt(x * x + y * y) - rb) ** 2 + z * z) - r
-    return ti.max(ring, ti.max(-x, -y))
+    ring = _hyp(_hyp(x, y) - rb, z) - r
+    return np.maximum(ring, np.maximum(-x, -y))
 
 
-@ti.func
-def _flange(a: ti.f32, u: ti.f32, v: ti.f32, D: ti.f32, K: ti.f32, L: ti.f32, C: ti.f32,
-            d1: ti.f32, f1: ti.f32, N1: ti.f32, H: ti.f32, r_pipe: ti.f32) -> ti.f32:
+def _flange(a, u, v, fl, r_pipe):
     """Four-bolt weld-neck flange, without its bore. a is the axial distance
     from the gasket face, increasing toward the pipe; (u, v) the
     cross-section. Bolt holes sit at 45° off the u/v centrelines."""
-    r = ti.sqrt(u * u + v * v)
-    face = ti.max(r - 0.5 * d1, ti.abs(a - 0.5 * f1) - 0.5 * f1)
-    disc = ti.max(r - 0.5 * D, ti.abs(a - (f1 + 0.5 * C)) - 0.5 * C)
+    D, K, L, C, d1, f1, N1, H = fl
+    r = _hyp(u, v)
+    face = np.maximum(r - 0.5 * d1, np.abs(a - 0.5 * f1) - 0.5 * f1)
+    disc = np.maximum(r - 0.5 * D, np.abs(a - (f1 + 0.5 * C)) - 0.5 * C)
     # Hub: a cone from N1 at the back of the disc to the pipe OD over H.
     a_hub = a - (f1 + C)
     taper = (0.5 * N1 - r_pipe) / H
-    r_hub = 0.5 * N1 - taper * ti.min(ti.max(a_hub, 0.0), H)
-    hub = ti.max((r - r_hub) / ti.sqrt(1.0 + taper * taper), ti.abs(a_hub - 0.5 * H) - 0.5 * H - 0.5)
-    body = _smin(ti.min(face, disc), hub, 4.0)
+    r_hub = 0.5 * N1 - taper * np.clip(a_hub, 0.0, H)
+    hub = np.maximum((r - r_hub) / math.sqrt(1.0 + taper * taper), np.abs(a_hub - 0.5 * H) - 0.5 * H - 0.5)
+    body = _smin(np.minimum(face, disc), hub, 4.0)
     # Fold into one quadrant: the four holes sit at (±k, ±k).
     k = 0.5 * K * 0.70710678
-    hole = ti.sqrt((ti.abs(u) - k) ** 2 + (ti.abs(v) - k) ** 2) - 0.5 * L
-    return ti.max(body, -hole)
+    hole = _hyp(np.abs(u) - k, np.abs(v) - k) - 0.5 * L
+    return np.maximum(body, -hole)
 
 
-@ti.func
-def _ellipsoid(x: ti.f32, y: ti.f32, z: ti.f32, a: ti.f32, b: ti.f32, c: ti.f32) -> ti.f32:
+def _ellipsoid(x, y, z, a, b, c):
     """Approximate ellipsoid distance (good near the surface, which is all a
     vessel head needs)."""
-    k0 = ti.sqrt((x / a) ** 2 + (y / b) ** 2 + (z / c) ** 2)
-    k1 = ti.sqrt((x / (a * a)) ** 2 + (y / (b * b)) ** 2 + (z / (c * c)) ** 2)
-    return k0 * (k0 - 1.0) / ti.max(k1, 1e-6)
+    k0 = np.sqrt((x / a) ** 2 + (y / b) ** 2 + (z / c) ** 2)
+    k1 = np.sqrt((x / (a * a)) ** 2 + (y / (b * b)) ** 2 + (z / (c * c)) ** 2)
+    return k0 * (k0 - 1.0) / np.maximum(k1, 1e-6)
 
 
 # Part selectors.
@@ -272,247 +316,356 @@ class _Design:
 #  Parts
 # ═══════════════════════════════════════════════════════════════════════════
 
-@ti.data_oriented
-class PipePart(GeometryObject):
-    """One piece of pipework, selected by `part`. Every dimension is a
-    Python float folded into the kernel; `ti.static` picks the part's branch,
-    so each instance compiles only its own geometry."""
+def _design_consts(g):
+    """The design's dimensions as WGSL module constants ``PFX_<name>``."""
+    v = dict(
+        fl_D=g.fl[0], fl_K=g.fl[1], fl_L=g.fl[2], fl_C=g.fl[3], fl_d1=g.fl[4], fl_f1=g.fl[5],
+        fl_N1=g.fl[6], fl_H=g.fl[7], fl_len=g.fl_len,
+        r50=g.r50, ri50=g.ri50, r25=g.r25, ri25=g.ri25, r15=g.r15, ri15=g.ri15,
+        r150=g.r150, ri150=g.ri150, r250=g.r250, ri250=g.ri250,
+        m_h=g.m_h, m_x0=g.m_x0, m_x1=g.m_x1, m_rb=g.m_rb, m_drop_x=g.m_drop_x,
+        m_branch_top=g.m_branch_top, m_fillet=g.m_fillet,
+        s_half=0.5 * g.s_len, s_h=g.s_h,
+        c_top=g.c_top, c_plate=g.c_plate, c_rc=g.c_rc, c_pitch=g.c_pitch, c_turns=float(g.c_turns),
+        c_y0=g.c_y0, c_y1=g.c_y1, c_stub=g.c_stub, c_port0=g.c_ports[0], c_port1=g.c_ports[1],
+        c_cos=1.0 / math.sqrt(1.0 + (g.c_pitch / (2.0 * math.pi * g.c_rc)) ** 2),
+        d_a=g.d_a, d_wall=g.d_wall, d_riser=g.d_riser, d_rb=g.d_rb, d_y=g.d_y, d_x0=g.d_x0,
+        d_len=g.d_len, d_x1=g.d_x1, d_hw=g.d_hw, d_hh=g.d_hh, d_rr=g.d_rr,
+        d_fw=g.d_frame[0], d_fh=g.d_frame[1], d_ft=g.d_frame[2], d_ring_r=g.d_ring[0], d_ring_t=g.d_ring[1],
+        v_len=g.v_len, v_hi=g.v_hi, v_t=g.v_t, v_axis=g.v_axis, v_saddle_x=g.v_saddle_x,
+        v_web_t=g.v_saddle[0], v_half_w=g.v_saddle[1], v_base_t=g.v_saddle[2],
+        n_r=g.n_r, n_ri=g.n_ri, n_face=g.n_face, pad_r=g.pad_r, pad_t=g.pad_t,
+    )
+    return "".join(f"const PFX_{k}: f32 = {float(x)!r};\n" for k, x in v.items())
 
-    direct_sdf = True
 
-    def __init__(self, part, design, bounds, **kwargs):
-        super().__init__(**kwargs)
-        g = design
-        self.part = part
-        self.center = ti.Vector([0.0, 0.0, 0.0])
-        self.bounds_min, self.bounds_max = bounds
-        self.ox = {_MANIFOLD: g.m_ox, _SPOOL: g.s_ox, _SHELL: g.c_ox, _COIL: g.c_ox,
-                   _DUCT: g.d_ox, _VESSEL: g.v_ox, _SADDLES: g.v_ox}[part]
-        self.fl = g.fl
-        self.fl_D, self.fl_len = g.fl_D, g.fl_len
-        self.r50, self.ri50 = g.r50, g.ri50
-        self.r25, self.ri25 = g.r25, g.ri25
-        self.r15, self.ri15 = g.r15, g.ri15
-        self.r150, self.ri150 = g.r150, g.ri150
-        self.r250, self.ri250 = g.r250, g.ri250
-        # Manifold
-        self.m_h, self.m_x0, self.m_x1, self.m_rb = g.m_h, g.m_x0, g.m_x1, g.m_rb
-        self.m_drop_x, self.m_branches, self.m_branch_top = g.m_drop_x, g.m_branches, g.m_branch_top
-        self.m_fillet = g.m_fillet
-        # Spool
-        self.s_half, self.s_h = 0.5 * g.s_len, g.s_h
-        # Coil / shell
-        self.c_top, self.c_plate, self.c_rc, self.c_pitch = g.c_top, g.c_plate, g.c_rc, g.c_pitch
-        self.c_turns, self.c_y0, self.c_y1 = g.c_turns, g.c_y0, g.c_y1
-        self.c_stub, self.c_ports = g.c_stub, g.c_ports
-        self.c_ends = [g.c_y0, g.c_y1]
-        self.c_turns_f = float(g.c_turns)
-        self.c_cos = 1.0 / math.sqrt(1.0 + (g.c_pitch / (2.0 * math.pi * g.c_rc)) ** 2)
-        # Duct
-        self.d_a, self.d_wall, self.d_riser, self.d_rb = g.d_a, g.d_wall, g.d_riser, g.d_rb
-        self.d_y, self.d_x0, self.d_len, self.d_x1 = g.d_y, g.d_x0, g.d_len, g.d_x1
-        self.d_hw, self.d_hh, self.d_rr = g.d_hw, g.d_hh, g.d_rr
-        self.d_frame, self.d_ring = g.d_frame, g.d_ring
-        # Vessel
-        self.v_len, self.v_hi, self.v_t, self.v_axis = g.v_len, g.v_hi, g.v_t, g.v_axis
-        self.v_saddle_x, self.v_saddle = g.v_saddle_x, g.v_saddle
-        self.n_r, self.n_ri, self.n_face = g.n_r, g.n_ri, g.n_face
-        self.pad_r, self.pad_t = g.pad_r, g.pad_t
+class PipePart(CustomSDF):
+    """One piece of pipework, a CustomSDF: the subclass's WGSL (``PART``) and
+    ``part_numpy`` are the same formula. Dimensions come from the design, as
+    WGSL constants and Python floats; the part sits at ``x = ox`` (its
+    ``center``), so each part's formula is in its own local frame."""
 
-    @ti.func
-    def _fl(self, a: ti.f32, u: ti.f32, v: ti.f32, r_pipe: ti.f32) -> ti.f32:
-        fl = self.fl
-        return _flange(a, u, v, fl[0], fl[1], fl[2], fl[3], fl[4], fl[5], fl[6], fl[7], r_pipe)
+    PART = ""                       # WGSL helper defining fn PFX_part(p) -> f32
+    WGSL = "return PFX_part(p);"
 
-    # --- manifold --------------------------------------------------------
+    def __init__(self, design, ox, bounds, **kwargs):
+        super().__init__(center=(ox, 0.0, 0.0), **kwargs)
+        self.g, self.ox = design, ox
+        lo, hi = bounds
+        self.bounds_min = (lo[0] - ox, lo[1], lo[2])
+        self.bounds_max = (hi[0] - ox, hi[1], hi[2])
+        self.HELPERS = _design_consts(design) + _WGSL_BLOCKS + self.PART
 
-    @ti.func
-    def _manifold(self, p: ti.math.vec3) -> ti.f32:
-        x, y, z = p.x, p.y - self.m_h, p.z
-        ro, ri = self.r50, self.ri50
-        # Header: from behind the end flange's weld bevel to the elbow.
-        outer = _run(x, y, z, self.m_x0 + self.fl_len - 1.0, self.m_x1, ro)
-        bore = _run(x, y, z, self.m_x0 - 1.0, self.m_x1 + 0.5, ri)
-        # Elbow: bend centre below the header end, turning down.
-        bx, by = y + self.m_rb, x - self.m_x1      # local: +x' up the start leg, +y' along the run
-        outer = ti.min(outer, _bend(bx, by, z, self.m_rb, ro))
-        bore = ti.min(bore, _bend(bx, by, z, self.m_rb, ri))
-        # Drop leg from the elbow down to the floor flange.
-        dx = x - self.m_drop_x
-        y_abs = p.y
-        outer = ti.min(outer, _run(y_abs, dx, z, self.fl_len - 1.0, self.m_h - self.m_rb, ro))
-        bore = ti.min(bore, _run(y_abs, dx, z, -1.0, self.m_h - self.m_rb + 0.5, ri))
-        # Branch tees: welded on with an outside fillet only.
-        for i in ti.static(range(len(self.m_branches))):
-            bxi = x - self.m_branches[i]
-            outer = _smin(outer, _run(p.y, bxi, z, self.m_h, self.m_branch_top, self.r25), self.m_fillet)
-            bore = ti.min(bore, _run(p.y, bxi, z, self.m_h, self.m_branch_top + 1.0, self.ri25))
-        # Flanges: on the open end (axis x) and the drop's floor end (axis y).
-        outer = ti.min(outer, self._fl(x - self.m_x0, y, z, ro))
-        outer = ti.min(outer, self._fl(p.y, dx, z, ro))
-        return ti.max(outer, -bore)
+    def sdf_bounds(self):
+        return self.bounds_min, self.bounds_max
 
-    # --- spool -----------------------------------------------------------
+    def sdf_numpy(self, p, k):
+        return self.part_numpy(p[:, 0], p[:, 1], p[:, 2])
 
-    @ti.func
-    def _spool(self, p: ti.math.vec3) -> ti.f32:
-        x, y, z = p.x, p.y - self.s_h, p.z
-        a = self.s_half - ti.abs(x)                 # both ends at once
-        outer = ti.min(_run(x, y, z, -self.s_half + self.fl_len - 1.0, self.s_half - self.fl_len + 1.0, self.r50),
-                       self._fl(a, y, z, self.r50))
-        bore = ti.sqrt(y * y + z * z) - self.ri50
-        return ti.max(outer, -bore)
+    def _fl(self, a, u, v, r_pipe):
+        return _flange(a, u, v, self.g.fl, r_pipe)
 
-    # --- coil in shell ---------------------------------------------------
 
-    @ti.func
-    def _shell(self, p: ti.math.vec3) -> ti.f32:
-        x, y, z = p.x, p.y, p.z
-        r = ti.sqrt(x * x + z * z)
-        body = ti.max(r - self.r150, ti.abs(y - 0.5 * self.c_top) - 0.5 * self.c_top)
-        cavity = ti.max(r - self.ri150, ti.abs(y - 0.5 * self.c_top) - (0.5 * self.c_top - self.c_plate))
-        d = ti.max(body, -cavity)
-        bore = 1e9
-        for i in ti.static(range(2)):
-            # Shell-side DN25 ports on the -x side.
-            yp = self.c_ports[i]
-            d = _smin(d, _run(-x, y - yp, z, self.ri150, self.c_stub, self.r25), 4.0)
-            bore = ti.min(bore, _run(-x, y - yp, z, 0.0, self.c_stub + 1.0, self.ri25))
-            # Clearance for the coil stubs on the +x side.
-            bore = ti.min(bore, _run(x, y - self.c_ends[i], z, 0.0, self.c_stub + 1.0, self.r15))
-        return ti.max(d, -bore)
+class Manifold(PipePart):
+    PART = """
+fn PFX_part(p: vec3<f32>) -> f32 {
+    let x = p.x; let y = p.y - PFX_m_h; let z = p.z;
+    // Header: from behind the end flange's weld bevel to the elbow.
+    var outer = PFX_run(x, y, z, PFX_m_x0 + PFX_fl_len - 1.0, PFX_m_x1, PFX_r50);
+    var bore = PFX_run(x, y, z, PFX_m_x0 - 1.0, PFX_m_x1 + 0.5, PFX_ri50);
+    // Elbow: bend centre below the header end, turning down.
+    let ex = y + PFX_m_rb; let ey = x - PFX_m_x1;
+    outer = min(outer, PFX_bend(ex, ey, z, PFX_m_rb, PFX_r50));
+    bore = min(bore, PFX_bend(ex, ey, z, PFX_m_rb, PFX_ri50));
+    // Drop leg from the elbow down to the floor flange.
+    let dx = x - PFX_m_drop_x;
+    outer = min(outer, PFX_run(p.y, dx, z, PFX_fl_len - 1.0, PFX_m_h - PFX_m_rb, PFX_r50));
+    bore = min(bore, PFX_run(p.y, dx, z, -1.0, PFX_m_h - PFX_m_rb + 0.5, PFX_ri50));
+    // Branch tees: welded on with an outside fillet only.
+    for (var i = 0u; i < 3u; i++) {
+        let bxi = x - PFX_BRANCH[i];
+        outer = PFX_smin(outer, PFX_run(p.y, bxi, z, PFX_m_h, PFX_m_branch_top, PFX_r25), PFX_m_fillet);
+        bore = min(bore, PFX_run(p.y, bxi, z, PFX_m_h, PFX_m_branch_top + 1.0, PFX_ri25));
+    }
+    // Flanges: on the open end (axis x) and the drop's floor end (axis y).
+    outer = min(outer, PFX_flange(x - PFX_m_x0, y, z, PFX_r50));
+    outer = min(outer, PFX_flange(p.y, dx, z, PFX_r50));
+    return max(outer, -bore);
+}"""
 
-    @ti.func
-    def _helix_dist(self, p: ti.math.vec3) -> ti.f32:
-        """Distance to the coil centreline: turns 0..N-1 from (rc, y0, 0),
-        anticlockwise seen from above, rising one pitch per turn. The ends
-        are the true 3D distance to the end points."""
-        r = ti.sqrt(p.x * p.x + p.z * p.z)
-        th = ti.atan2(p.z, p.x)
-        th = th + 2.0 * math.pi * ti.cast(th < 0.0, ti.f32)
+    def __init__(self, design, ox, bounds, **kwargs):
+        if len(design.m_branches) != 3:
+            raise ValueError("the manifold's WGSL has three branch tees")
+        super().__init__(design, ox, bounds, **kwargs)
+        br = ", ".join(repr(float(v)) for v in design.m_branches)
+        self.HELPERS += f"\nvar<private> PFX_BRANCH: array<f32, 3> = array<f32, 3>({br});\n"
+
+    def part_numpy(self, x, py, z):
+        g = self.g
+        y = py - g.m_h
+        outer = _run(x, y, z, g.m_x0 + g.fl_len - 1.0, g.m_x1, g.r50)
+        bore = _run(x, y, z, g.m_x0 - 1.0, g.m_x1 + 0.5, g.ri50)
+        ex, ey = y + g.m_rb, x - g.m_x1
+        outer = np.minimum(outer, _bend(ex, ey, z, g.m_rb, g.r50))
+        bore = np.minimum(bore, _bend(ex, ey, z, g.m_rb, g.ri50))
+        dx = x - g.m_drop_x
+        outer = np.minimum(outer, _run(py, dx, z, g.fl_len - 1.0, g.m_h - g.m_rb, g.r50))
+        bore = np.minimum(bore, _run(py, dx, z, -1.0, g.m_h - g.m_rb + 0.5, g.ri50))
+        for xb in g.m_branches:
+            outer = _smin(outer, _run(py, x - xb, z, g.m_h, g.m_branch_top, g.r25), g.m_fillet)
+            bore = np.minimum(bore, _run(py, x - xb, z, g.m_h, g.m_branch_top + 1.0, g.ri25))
+        outer = np.minimum(outer, self._fl(x - g.m_x0, y, z, g.r50))
+        outer = np.minimum(outer, self._fl(py, dx, z, g.r50))
+        return np.maximum(outer, -bore)
+
+
+class Spool(PipePart):
+    PART = """
+fn PFX_part(p: vec3<f32>) -> f32 {
+    let x = p.x; let y = p.y - PFX_s_h; let z = p.z;
+    let a = PFX_s_half - abs(x);                 // both ends at once
+    let outer = min(PFX_run(x, y, z, -PFX_s_half + PFX_fl_len - 1.0, PFX_s_half - PFX_fl_len + 1.0, PFX_r50),
+                    PFX_flange(a, y, z, PFX_r50));
+    return max(outer, -(length(vec2<f32>(y, z)) - PFX_ri50));
+}"""
+
+    def part_numpy(self, x, py, z):
+        g = self.g
+        y, h = py - g.s_h, 0.5 * g.s_len
+        outer = np.minimum(_run(x, y, z, -h + g.fl_len - 1.0, h - g.fl_len + 1.0, g.r50),
+                           self._fl(h - np.abs(x), y, z, g.r50))
+        return np.maximum(outer, -(_hyp(y, z) - g.ri50))
+
+
+class Shell(PipePart):
+    PART = """
+fn PFX_port(x: f32, y: f32, z: f32, yp: f32, ye: f32, d: ptr<function, f32>, bore: ptr<function, f32>) {
+    // A shell-side DN25 port on the -x side, and clearance for a coil stub on +x.
+    *d = PFX_smin(*d, PFX_run(-x, y - yp, z, PFX_ri150, PFX_c_stub, PFX_r25), 4.0);
+    *bore = min(*bore, PFX_run(-x, y - yp, z, 0.0, PFX_c_stub + 1.0, PFX_ri25));
+    *bore = min(*bore, PFX_run(x, y - ye, z, 0.0, PFX_c_stub + 1.0, PFX_r15));
+}
+fn PFX_part(p: vec3<f32>) -> f32 {
+    let r = length(p.xz);
+    let body = max(r - PFX_r150, abs(p.y - 0.5 * PFX_c_top) - 0.5 * PFX_c_top);
+    let cavity = max(r - PFX_ri150, abs(p.y - 0.5 * PFX_c_top) - (0.5 * PFX_c_top - PFX_c_plate));
+    var d = max(body, -cavity);
+    var bore = 1e9;
+    PFX_port(p.x, p.y, p.z, PFX_c_port0, PFX_c_y0, &d, &bore);
+    PFX_port(p.x, p.y, p.z, PFX_c_port1, PFX_c_y1, &d, &bore);
+    return max(d, -bore);
+}"""
+
+    def part_numpy(self, x, y, z):
+        g = self.g
+        r = _hyp(x, z)
+        body = np.maximum(r - g.r150, np.abs(y - 0.5 * g.c_top) - 0.5 * g.c_top)
+        cavity = np.maximum(r - g.ri150, np.abs(y - 0.5 * g.c_top) - (0.5 * g.c_top - g.c_plate))
+        d = np.maximum(body, -cavity)
+        bore = np.full_like(x, 1e9)
+        for yp, ye in zip(g.c_ports, (g.c_y0, g.c_y1)):
+            d = _smin(d, _run(-x, y - yp, z, g.ri150, g.c_stub, g.r25), 4.0)
+            bore = np.minimum(bore, _run(-x, y - yp, z, 0.0, g.c_stub + 1.0, g.ri25))
+            bore = np.minimum(bore, _run(x, y - ye, z, 0.0, g.c_stub + 1.0, g.r15))
+        return np.maximum(d, -bore)
+
+
+class Coil(PipePart):
+    PART = """
+// Distance to the coil centreline: turns 0..N-1 from (rc, y0, 0), anticlockwise seen
+// from above, rising one pitch per turn. The ends are the true 3D distance to the end points.
+fn PFX_helix(p: vec3<f32>) -> f32 {
+    let r = length(p.xz);
+    var th = atan2(p.z, p.x);
+    if (th < 0.0) { th = th + 6.283185307179586; }
+    let f = th / 6.283185307179586;
+    let v = (p.y - PFX_c_y0) / PFX_c_pitch - f;
+    var d = 1e9;
+    for (var j = 0; j < 2; j++) {
+        let u = floor(v) + f32(j) + f;
+        let uc = min(max(u, 0.0), PFX_c_turns);
+        var dd = 0.0;
+        if (uc == u) {
+            let dy = p.y - (PFX_c_y0 + PFX_c_pitch * u);
+            dd = length(vec2<f32>(r - PFX_c_rc, dy * PFX_c_cos));
+        } else {
+            let ang = 6.283185307179586 * uc;
+            dd = length(p - vec3<f32>(PFX_c_rc * cos(ang), PFX_c_y0 + PFX_c_pitch * uc, PFX_c_rc * sin(ang)));
+        }
+        d = min(d, dd);
+    }
+    return d;
+}
+fn PFX_part(p: vec3<f32>) -> f32 {
+    let hd = PFX_helix(p);
+    var outer = hd - PFX_r15;
+    var bore = hd - PFX_ri15;
+    outer = min(outer, PFX_run(p.x, p.y - PFX_c_y0, p.z, PFX_c_rc, PFX_c_stub, PFX_r15));
+    bore = min(bore, PFX_run(p.x, p.y - PFX_c_y0, p.z, PFX_c_rc, PFX_c_stub + 1.0, PFX_ri15));
+    outer = min(outer, PFX_run(p.x, p.y - PFX_c_y1, p.z, PFX_c_rc, PFX_c_stub, PFX_r15));
+    bore = min(bore, PFX_run(p.x, p.y - PFX_c_y1, p.z, PFX_c_rc, PFX_c_stub + 1.0, PFX_ri15));
+    return max(outer, -bore) * 0.95;
+}"""
+
+    def _helix(self, x, y, z):
+        g = self.g
+        r = _hyp(x, z)
+        th = np.arctan2(z, x)
+        th = th + 2.0 * math.pi * (th < 0.0)
         f = th / (2.0 * math.pi)
-        v = (p.y - self.c_y0) / self.c_pitch - f
-        d = 1e9
-        for j in ti.static(range(2)):
-            u = ti.floor(v) + j + f
-            uc = ti.min(ti.max(u, 0.0), self.c_turns_f)
-            dd = 0.0
-            if uc == u:
-                dy = p.y - (self.c_y0 + self.c_pitch * u)
-                dd = ti.sqrt((r - self.c_rc) ** 2 + (dy * self.c_cos) ** 2)
-            else:
-                ang = 2.0 * math.pi * uc
-                h = ti.Vector([self.c_rc * ti.cos(ang), self.c_y0 + self.c_pitch * uc, self.c_rc * ti.sin(ang)])
-                dd = (p - h).norm()
-            d = ti.min(d, dd)
+        v = (y - g.c_y0) / g.c_pitch - f
+        cos_lead = 1.0 / math.sqrt(1.0 + (g.c_pitch / (2.0 * math.pi * g.c_rc)) ** 2)
+        d = np.full_like(x, 1e9)
+        for j in (0, 1):
+            u = np.floor(v) + j + f
+            uc = np.clip(u, 0.0, float(g.c_turns))
+            on = np.hypot(r - g.c_rc, (y - (g.c_y0 + g.c_pitch * u)) * cos_lead)
+            ang = 2.0 * math.pi * uc
+            end = np.sqrt((x - g.c_rc * np.cos(ang)) ** 2 + (y - (g.c_y0 + g.c_pitch * uc)) ** 2
+                          + (z - g.c_rc * np.sin(ang)) ** 2)
+            d = np.minimum(d, np.where(uc == u, on, end))
         return d
 
-    @ti.func
-    def _coil(self, p: ti.math.vec3) -> ti.f32:
-        hd = self._helix_dist(p)
-        outer = hd - self.r15
-        bore = hd - self.ri15
-        for i in ti.static(range(2)):
-            yc = self.c_ends[i]
-            outer = ti.min(outer, _run(p.x, p.y - yc, p.z, self.c_rc, self.c_stub, self.r15))
-            bore = ti.min(bore, _run(p.x, p.y - yc, p.z, self.c_rc, self.c_stub + 1.0, self.ri15))
-        return ti.max(outer, -bore) * 0.95
+    def part_numpy(self, x, y, z):
+        g = self.g
+        hd = self._helix(x, y, z)
+        outer, bore = hd - g.r15, hd - g.ri15
+        for yc in (g.c_y0, g.c_y1):
+            outer = np.minimum(outer, _run(x, y - yc, z, g.c_rc, g.c_stub, g.r15))
+            bore = np.minimum(bore, _run(x, y - yc, z, g.c_rc, g.c_stub + 1.0, g.ri15))
+        return np.maximum(outer, -bore) * 0.95
 
-    # --- duct ------------------------------------------------------------
 
-    @ti.func
-    def _duct(self, p: ti.math.vec3) -> ti.f32:
-        x, y, z = p.x, p.y, p.z
-        a, w = self.d_a, self.d_wall
-        # Riser and bend: round section.
-        outer = _run(y, x, z, 0.0, self.d_riser, a + w)
-        bore = _run(y, x, z, -1.0, self.d_riser + 0.5, a)
-        # Bend centre at (rb, riser): +x' toward the riser, +y' up.
-        bx, by = self.d_rb - x, y - self.d_riser
-        outer = ti.min(outer, _bend(bx, by, z, self.d_rb, a + w))
-        bore = ti.min(bore, _bend(bx, by, z, self.d_rb, a))
-        # Transition: blend the round and rectangular section distances.
-        s = ti.min(ti.max((x - self.d_x0) / self.d_len, 0.0), 1.0)
+class Duct(PipePart):
+    PART = """
+fn PFX_part(p: vec3<f32>) -> f32 {
+    let x = p.x; let y = p.y; let z = p.z;
+    let a = PFX_d_a; let w = PFX_d_wall;
+    // Riser and bend: round section.
+    var outer = PFX_run(y, x, z, 0.0, PFX_d_riser, a + w);
+    var bore = PFX_run(y, x, z, -1.0, PFX_d_riser + 0.5, a);
+    // Bend centre at (rb, riser): +x' toward the riser, +y' up.
+    let ex = PFX_d_rb - x; let ey = y - PFX_d_riser;
+    outer = min(outer, PFX_bend(ex, ey, z, PFX_d_rb, a + w));
+    bore = min(bore, PFX_bend(ex, ey, z, PFX_d_rb, a));
+    // Transition: blend the round and rectangular section distances.
+    let s = min(max((x - PFX_d_x0) / PFX_d_len, 0.0), 1.0);
+    let t = s * s * (3.0 - 2.0 * s);
+    let yl = y - PFX_d_y;
+    let prof = (1.0 - t) * (length(vec2<f32>(yl, z)) - a) + t * PFX_rbox2(z, yl, PFX_d_hw, PFX_d_hh, PFX_d_rr);
+    let along = abs(x - (PFX_d_x0 + 0.5 * PFX_d_len)) - 0.5 * PFX_d_len;
+    outer = min(outer, max(prof - w, along));
+    bore = min(bore, max(prof, along - 1.0));
+    // Rectangular flange frame at the outlet.
+    let frame = max(PFX_rbox2(z, yl, PFX_d_fw, PFX_d_fh, 6.0), abs(x - (PFX_d_x1 - 0.5 * PFX_d_ft)) - 0.5 * PFX_d_ft);
+    let holes = length(vec2<f32>(abs(z) - (PFX_d_fw - 9.0), abs(yl) - (PFX_d_fh - 9.0))) - 3.5;
+    outer = min(outer, max(frame, -holes));
+    // Floor ring flange under the riser.
+    let ring = max(length(vec2<f32>(x, z)) - PFX_d_ring_r, abs(y - 0.5 * PFX_d_ring_t) - 0.5 * PFX_d_ring_t);
+    let kr = (PFX_d_ring_r - 9.0) * 0.70710678;
+    let rholes = length(vec2<f32>(abs(x) - kr, abs(z) - kr)) - 3.5;
+    outer = PFX_smin(outer, max(ring, -rholes), 3.0);
+    // The blended section distance is slightly over-steep along the run.
+    return max(outer, -bore) * 0.9;
+}"""
+
+    def part_numpy(self, x, y, z):
+        g = self.g
+        a, w = g.d_a, g.d_wall
+        outer = _run(y, x, z, 0.0, g.d_riser, a + w)
+        bore = _run(y, x, z, -1.0, g.d_riser + 0.5, a)
+        ex, ey = g.d_rb - x, y - g.d_riser
+        outer = np.minimum(outer, _bend(ex, ey, z, g.d_rb, a + w))
+        bore = np.minimum(bore, _bend(ex, ey, z, g.d_rb, a))
+        s = np.clip((x - g.d_x0) / g.d_len, 0.0, 1.0)
         t = s * s * (3.0 - 2.0 * s)
-        yl = y - self.d_y
-        prof = (1.0 - t) * (ti.sqrt(yl * yl + z * z) - a) + t * _rbox2(z, yl, self.d_hw, self.d_hh, self.d_rr)
-        along = ti.abs(x - (self.d_x0 + 0.5 * self.d_len)) - 0.5 * self.d_len
-        outer = ti.min(outer, ti.max(prof - w, along))
-        bore = ti.min(bore, ti.max(prof, along - 1.0))
-        # Rectangular flange frame at the outlet.
-        fw, fh, ft = self.d_frame[0], self.d_frame[1], self.d_frame[2]
-        frame = ti.max(_rbox2(z, yl, fw, fh, 6.0), ti.abs(x - (self.d_x1 - 0.5 * ft)) - 0.5 * ft)
-        holes = ti.sqrt((ti.abs(z) - (fw - 9.0)) ** 2 + (ti.abs(yl) - (fh - 9.0)) ** 2) - 3.5
-        outer = ti.min(outer, ti.max(frame, -holes))
-        # Floor ring flange under the riser.
-        rr, rt = self.d_ring[0], self.d_ring[1]
-        ring = ti.max(ti.sqrt(x * x + z * z) - rr, ti.abs(y - 0.5 * rt) - 0.5 * rt)
+        yl = y - g.d_y
+        prof = (1.0 - t) * (_hyp(yl, z) - a) + t * _rbox2(z, yl, g.d_hw, g.d_hh, g.d_rr)
+        along = np.abs(x - (g.d_x0 + 0.5 * g.d_len)) - 0.5 * g.d_len
+        outer = np.minimum(outer, np.maximum(prof - w, along))
+        bore = np.minimum(bore, np.maximum(prof, along - 1.0))
+        fw, fh, ft = g.d_frame
+        frame = np.maximum(_rbox2(z, yl, fw, fh, 6.0), np.abs(x - (g.d_x1 - 0.5 * ft)) - 0.5 * ft)
+        holes = _hyp(np.abs(z) - (fw - 9.0), np.abs(yl) - (fh - 9.0)) - 3.5
+        outer = np.minimum(outer, np.maximum(frame, -holes))
+        rr, rt = g.d_ring
+        ring = np.maximum(_hyp(x, z) - rr, np.abs(y - 0.5 * rt) - 0.5 * rt)
         k = (rr - 9.0) * 0.70710678
-        rholes = ti.sqrt((ti.abs(x) - k) ** 2 + (ti.abs(z) - k) ** 2) - 3.5
-        outer = _smin(outer, ti.max(ring, -rholes), 3.0)
-        # The blended section distance is slightly over-steep along the run.
-        return ti.max(outer, -bore) * 0.9
+        rholes = _hyp(np.abs(x) - k, np.abs(z) - k) - 3.5
+        outer = _smin(outer, np.maximum(ring, -rholes), 3.0)
+        return np.maximum(outer, -bore) * 0.9
 
-    # --- vessel ----------------------------------------------------------
 
-    @ti.func
-    def _vessel(self, p: ti.math.vec3) -> ti.f32:
-        x, y, z = p.x, p.y - self.v_axis, p.z
-        ax = ti.abs(x)
-        ryz = ti.sqrt(y * y + z * z)
-        half = 0.5 * self.v_len
-        hx = ax - half
-        outer = ti.min(ti.max(ryz - self.r250, hx),
-                       _ellipsoid(hx, y, z, self.v_hi + self.v_t, self.r250, self.r250))
-        cavity = ti.min(ti.max(ryz - self.ri250, hx),
-                        _ellipsoid(hx, y, z, self.v_hi, self.ri250, self.ri250))
-        # Nozzle on top, at x = 0, with a pad curved to the shell.
-        rn = ti.sqrt(x * x + z * z)
-        neck = _run(y, x, z, 0.0, self.n_face - self.v_axis - self.fl_len + 1.0, self.n_r)
-        pad = ti.max(rn - self.pad_r, ti.abs(ryz - (self.r250 + 0.5 * self.pad_t)) - 0.5 * self.pad_t)
-        pad = ti.max(pad, -y)
-        # Telltale hole: a small radial vent through the pad only.
-        tell = ti.sqrt((x - 0.5 * (self.n_r + self.pad_r)) ** 2 + z * z) - 3.0
-        pad = ti.max(pad, -tell)
-        d = ti.max(outer, -cavity)
+class Vessel(PipePart):
+    PART = """
+fn PFX_part(p: vec3<f32>) -> f32 {
+    let x = p.x; let y = p.y - PFX_v_axis; let z = p.z;
+    let ryz = length(vec2<f32>(y, z));
+    let hx = abs(x) - 0.5 * PFX_v_len;
+    let outer = min(max(ryz - PFX_r250, hx), PFX_ellipsoid(hx, y, z, PFX_v_hi + PFX_v_t, PFX_r250, PFX_r250));
+    let cavity = min(max(ryz - PFX_ri250, hx), PFX_ellipsoid(hx, y, z, PFX_v_hi, PFX_ri250, PFX_ri250));
+    // Nozzle on top, at x = 0, with a pad curved to the shell.
+    let rn = length(vec2<f32>(x, z));
+    let neck = PFX_run(y, x, z, 0.0, PFX_n_face - PFX_v_axis - PFX_fl_len + 1.0, PFX_n_r);
+    var pad = max(rn - PFX_pad_r, abs(ryz - (PFX_r250 + 0.5 * PFX_pad_t)) - 0.5 * PFX_pad_t);
+    pad = max(pad, -y);
+    // Telltale hole: a small radial vent through the pad only.
+    let tell = length(vec2<f32>(x - 0.5 * (PFX_n_r + PFX_pad_r), z)) - 3.0;
+    pad = max(pad, -tell);
+    var d = max(outer, -cavity);
+    d = PFX_smin(d, pad, 3.0);
+    d = PFX_smin(d, max(neck, PFX_ri250 - ryz), 5.0);
+    d = min(d, PFX_flange(PFX_n_face - p.y, x, z, PFX_n_r));
+    let bore = PFX_run(y, x, z, 0.0, PFX_n_face - PFX_v_axis + 1.0, PFX_n_ri);
+    return max(d, -bore);
+}"""
+
+    def part_numpy(self, x, py, z):
+        g = self.g
+        y = py - g.v_axis
+        ryz = _hyp(y, z)
+        hx = np.abs(x) - 0.5 * g.v_len
+        outer = np.minimum(np.maximum(ryz - g.r250, hx), _ellipsoid(hx, y, z, g.v_hi + g.v_t, g.r250, g.r250))
+        cavity = np.minimum(np.maximum(ryz - g.ri250, hx), _ellipsoid(hx, y, z, g.v_hi, g.ri250, g.ri250))
+        rn = _hyp(x, z)
+        neck = _run(y, x, z, 0.0, g.n_face - g.v_axis - g.fl_len + 1.0, g.n_r)
+        pad = np.maximum(rn - g.pad_r, np.abs(ryz - (g.r250 + 0.5 * g.pad_t)) - 0.5 * g.pad_t)
+        pad = np.maximum(pad, -y)
+        tell = _hyp(x - 0.5 * (g.n_r + g.pad_r), z) - 3.0
+        pad = np.maximum(pad, -tell)
+        d = np.maximum(outer, -cavity)
         d = _smin(d, pad, 3.0)
-        d = _smin(d, ti.max(neck, self.ri250 - ryz), 5.0)
-        d = ti.min(d, self._fl(self.n_face - p.y, x, z, self.n_r))
-        bore = _run(y, x, z, 0.0, self.n_face - self.v_axis + 1.0, self.n_ri)
-        return ti.max(d, -bore)
+        d = _smin(d, np.maximum(neck, g.ri250 - ryz), 5.0)
+        d = np.minimum(d, self._fl(g.n_face - py, x, z, g.n_r))
+        bore = _run(y, x, z, 0.0, g.n_face - g.v_axis + 1.0, g.n_ri)
+        return np.maximum(d, -bore)
 
-    @ti.func
-    def _saddles(self, p: ti.math.vec3) -> ti.f32:
-        x, y, z = p.x, p.y, p.z
-        web_t, half_w, base_t = self.v_saddle[0], self.v_saddle[1], self.v_saddle[2]
-        xs = ti.abs(x) - self.v_saddle_x
-        ryz = ti.sqrt((y - self.v_axis) ** 2 + z * z)
-        # Web up to just under the vessel's equator, cradling it.
-        web = ti.max(_box2(xs, z, web_t, half_w), y - (self.v_axis - 0.35 * self.r250))
-        web = ti.max(web, -y)
-        base = ti.max(_box2(xs, z, 8.0 * web_t, half_w + 10.0), ti.abs(y - 0.5 * base_t) - 0.5 * base_t)
-        d = _smin(web, base, 4.0)
-        return ti.max(d, self.r250 - ryz)
 
-    @ti.func
-    def SDF(self, p_world: ti.math.vec3) -> ti.f32:
-        p = p_world - ti.Vector([self.ox, 0.0, 0.0])
-        d = 0.0
-        if ti.static(self.part == _MANIFOLD):
-            d = self._manifold(p)
-        elif ti.static(self.part == _SPOOL):
-            d = self._spool(p)
-        elif ti.static(self.part == _SHELL):
-            d = self._shell(p)
-        elif ti.static(self.part == _COIL):
-            d = self._coil(p)
-        elif ti.static(self.part == _DUCT):
-            d = self._duct(p)
-        elif ti.static(self.part == _VESSEL):
-            d = self._vessel(p)
-        else:
-            d = self._saddles(p)
-        return d
+class Saddles(PipePart):
+    PART = """
+fn PFX_part(p: vec3<f32>) -> f32 {
+    let xs = abs(p.x) - PFX_v_saddle_x;
+    let ryz = length(vec2<f32>(p.y - PFX_v_axis, p.z));
+    // Web up to just under the vessel's equator, cradling it.
+    var web = max(PFX_box2(xs, p.z, PFX_v_web_t, PFX_v_half_w), p.y - (PFX_v_axis - 0.35 * PFX_r250));
+    web = max(web, -p.y);
+    let base = max(PFX_box2(xs, p.z, 8.0 * PFX_v_web_t, PFX_v_half_w + 10.0), abs(p.y - 0.5 * PFX_v_base_t) - 0.5 * PFX_v_base_t);
+    return max(PFX_smin(web, base, 4.0), PFX_r250 - ryz);
+}"""
+
+    def part_numpy(self, x, y, z):
+        g = self.g
+        web_t, half_w, base_t = g.v_saddle
+        xs = np.abs(x) - g.v_saddle_x
+        ryz = _hyp(y - g.v_axis, z)
+        web = np.maximum(_box2(xs, z, web_t, half_w), y - (g.v_axis - 0.35 * g.r250))
+        web = np.maximum(web, -y)
+        base = np.maximum(_box2(xs, z, 8.0 * web_t, half_w + 10.0), np.abs(y - 0.5 * base_t) - 0.5 * base_t)
+        return np.maximum(_smin(web, base, 4.0), g.r250 - ryz)
+
+
+_PART_CLASS = {_MANIFOLD: Manifold, _SPOOL: Spool, _SHELL: Shell, _COIL: Coil,
+               _DUCT: Duct, _VESSEL: Vessel, _SADDLES: Saddles}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -556,7 +709,9 @@ def build_pipe_objects(pressure_bar=16.0, allowable_mpa=115.0):
              (g.v_saddle_x + 60.0, g.v_axis + 1.0, g.v_saddle[1] + 12.0)),
          "Two saddle supports"),
     ]
-    objects = [PipePart(part, g, bounds, name=name, info={"role": role}, **mat)
+    ox = {_MANIFOLD: g.m_ox, _SPOOL: g.s_ox, _SHELL: g.c_ox, _COIL: g.c_ox,
+          _DUCT: g.d_ox, _VESSEL: g.v_ox, _SADDLES: g.v_ox}
+    objects = [_PART_CLASS[part](g, ox[part], bounds, name=name, info={"role": role}, **mat)
                for part, name, mat, bounds, role in parts]
     return objects, g
 
