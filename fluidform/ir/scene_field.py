@@ -51,7 +51,7 @@ def with_field(tree, scene, influence=None):
 
 
 def _give(node, vol, lo, hi, strength):
-    kids = {c: _give(getattr(node, c), vol, lo, hi, strength) for c in node.CHILDREN}
+    kids = {c: n.map_child(getattr(node, c), lambda x: _give(x, vol, lo, hi, strength)) for c in node.CHILDREN}
     if isinstance(node, (n.FieldThickness, n.FieldBlend)):
         return dataclasses.replace(node, **kids, field=vol, lo=lo, hi=hi, strength=strength)
     if all(kids[c] is getattr(node, c) for c in node.CHILDREN):

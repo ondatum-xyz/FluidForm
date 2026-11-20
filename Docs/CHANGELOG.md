@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A `CustomSDF` can read other shapes' distances (plan step 6).** `sdf_inputs()` lists them (GeometryObjects or
+  IR nodes, in the object's frame). In WGSL `PFX_in0(q)`, `PFX_in1(q)`, ... are their distances at any point,
+  callable from `HELPERS` too, and `sdf_numpy(p, k, in0, ...)` gets one function per input. Underneath, the
+  `Custom` IR node has an `inputs` tuple of child nodes, and an IR `CHILDREN` field may now hold a tuple of
+  nodes. The inputs' params stay live and come after the node's own in the buffer. The bake and scene-field
+  passes reach inside. This is what the mesh lattice and mould example needs: a skin and a graded Gyroid built
+  from the imported mesh's distance. `Tests/test_custom_sdf.py` C8: a library input, a nested `CustomSDF`
+  and a mesh input, NumPy = WGSL, live input params, placement.
 - **The gearbox example is ported to `CustomSDF` (plan step 6).** Every part of
   `Examples/Advanced/example_mechanical_assembly.py` is written in WGSL plus NumPy, with no Taichi (the bolt and
   plug threads stay `Thread` primitives). The port matches the old Taichi geometry to 1e-5, except where the old

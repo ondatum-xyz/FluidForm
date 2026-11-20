@@ -170,7 +170,7 @@ def _replace(node, swap):
         return swap.get(id(node), node)
     if not node.CHILDREN:
         return node
-    kids = {c: _replace(getattr(node, c), swap) for c in node.CHILDREN}
+    kids = {c: n.map_child(getattr(node, c), lambda x: _replace(x, swap)) for c in node.CHILDREN}
     if all(kids[c] is getattr(node, c) for c in node.CHILDREN):
         return node
     import dataclasses
