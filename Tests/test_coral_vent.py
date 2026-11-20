@@ -66,6 +66,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
+sys.path.insert(0, str(ROOT / "Examples" / "Basic"))      # example_coral_cores
 
 import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
