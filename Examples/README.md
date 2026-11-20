@@ -37,7 +37,7 @@ python Tests/run_examples_headless.py
 4. `Basic/example_materials.py` — how objects look
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
 6. `Basic/example_noise.py` — surface noise
-7. `Basic/example_pipes.py`, `Basic/example_evolving_section.py`, `Basic/example_fractal_manifold.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
+7. `Basic/example_pipes.py`, `Basic/example_evolving_section.py`, `Basic/example_fractal_manifold.py`, `Basic/example_pipe_fittings.py`, `Basic/example_threads.py`, `Basic/example_mesh_import.py`, `Basic/example_references.py` — routing, imported meshes, construction aids
 8. `Basic/example_grid_edits.py`, `Basic/example_slicing.py`, `Basic/example_printability.py`, `Basic/example_min_feature.py`, `Basic/example_export.py` — editing, inspecting, checking and exporting a part
 9. `Advanced/example_conformal_cooling.py` — your first full part built from custom SDFs
 10. `Advanced/example_heat_exchanger.py` — the flagship
@@ -138,6 +138,14 @@ an inlet that splits four times, H-tree fashion, into 16 tubes standing on
 the plate, every branch descending at 50°. Startup prints the generation
 table (count, length and diameter per level) and checks Murray's law,
 r_parent³ = 2 r_child³, at every split. Startup: 3.8 s / 0.8 s.
+
+### `Basic/example_pipe_fittings.py`
+**Pipe Fittings** — four pieces of pipework sized from abridged ASME B36.10 /
+EN 1092-1 tables and sectioned at z = 0 so the bores show: a DN50 / PN16
+flanged spool, a copper coil in a DN150 shell, a round-to-rectangular duct
+with a 90° bend, and a DN250 vessel with a DN50 nozzle, reinforcement pad and
+saddles. Prints pressure-wall and nozzle-area checks at startup. Every part
+is a `CustomSDF` (WGSL plus NumPy, no Taichi).
 
 ### `Basic/example_threads.py`
 **Threads** — the `Thread` primitive: one external thread per standard
@@ -258,14 +266,19 @@ pinion axis. Bearings, keys, shaft sizes and the bolt pattern all follow from
 Startup: 5.0 s / 1.0 s.
 
 ### `Advanced/example_pipe_engineering.py`
-**Pipe Engineering** — five recognisable pieces of pipework sized from
-abridged ASME B36.10 / EN 1092-1 tables and sectioned at z = 0 so the bores
-show: a DN50 manifold with three DN25 tees and a long-radius elbow, a DN50 /
-PN16 flanged spool, a copper coil in a DN150 shell, a round-to-rectangular
-duct with a 90° bend, and a DN250 vessel with a DN50 nozzle, reinforcement
-pad and saddles. Prints pressure-wall and nozzle-area checks at startup.
-Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
-Startup: 4.2 s / 0.9 s.
+**Printed Distribution Header** — a DN50 PN16 cooling-water header, one
+inlet to three DN25 outlets, printed in one piece in 316L beside the
+fabricated header it replaces (Sch 40 run, welded cap, three set-on
+branches with weld-neck flanges: nine welds). Same EN 1092-1 flanges in the
+same places; inside, the branches leave the run as 50° swept laterals, the
+run narrows after each one and the last outlet is the run turning up, so no
+dead end. A Darcy / 3-K model (Churchill friction, Darby fittings, Crane
+contractions) puts the pressure lost to every outlet 2.3-3.9x lower, printed
+at startup with the masses and wall checks. Printable standing as
+installed: teardrop bores, a keel and windowed web down to two feet,
+flanges on 45° chins and cones, no supports. Two `CustomSDF`s, sectioned at
+z = 0. `--render PATH` path-traces it headlessly, `--stl PATH` exports the
+printed part. Tests: `Tests/test_pipe_engineering.py`.
 
 ### `Advanced/example_mesh_lattice_mould.py`
 **Imported Mesh: Lattice Part and Casting Mould** — the Stanford Bunny's SDF
