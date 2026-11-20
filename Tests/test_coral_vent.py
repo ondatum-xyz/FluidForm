@@ -3,9 +3,9 @@
 test_coral_vent.py — the coral injector example and TransitionSection
 =====================================================================
 Examples/Advanced/example_coral_vent.py: a 64-point fuel-gas injector and
-premix head for a DN50 duct burner, against a drilled 4-arm spider.
+premix head for a DN80 duct burner, against a drilled 4-arm spider.
 
-S1  One CustomSDF per part (fuel, body, air, DN50 flange, outlet frame), no
+S1  One CustomSDF per part (fuel, body, air, DN80 flange, outlet frame), no
     Native (Taichi) part; NumPy and WGSL agree to f32 precision (~1e-5)
 S2  The section generator (TransitionSection, fluidform/evolving_section.py):
     up to morph_start the field is the DiscSplittingSection's own, after it
@@ -17,13 +17,13 @@ S2  The section generator (TransitionSection, fluidform/evolving_section.py):
     section's field never moves faster along the axis than the rate it
     reports, including where the crotch webs close (it used to jump there)
 S3  Section report: 1 fuel channel in, 64 out; the air one piece at every
-    station; walls 0.6-0.9 mm; walls lean <= 40° from the axis at 207 mm
+    station; walls 0.6-0.9 mm; walls lean <= 40° from the axis at 276 mm
 S4  Fuel, body, air, flange and frame never overlap (bar the deliberate
     half-millimetre seams with the skin), fuel + body + air fill the
     envelope; every part is positive outside its reported bounds; a
     filmstrip of the transition builds
-S5  Interfaces, to the standards' tables: the EN 1092-1 DN50 PN16 flange
-    (OD 165, 16 thick, 4 x 18 mm holes on a 125 mm PCD, between the axes);
+S5  Interfaces, to the standards' tables: the EN 1092-1 DN80 PN16 flange
+    (OD 200, 20 thick, 8 x 18 mm holes on a 160 mm PCD, between the axes);
     the G1/4 port printed undersize (a teardrop whose crown stays inside the
     11.8 mm tap drill, so the seal face comes out whole), 12 mm deep, opening
     into the fuel, on a boss with a 20 mm flat face; the outlet
@@ -188,7 +188,7 @@ def test_s2_section_generator():
     _assert(np.abs(a - b).max() < 0.05, "S2 the two stages meet", f"{np.abs(a - b).max():.3f}")
 
     # The matching and the gaps on the way.
-    rect = SplittingSection(levels=6, start_diameter=8.0, width=50.0)
+    rect = SplittingSection(levels=6, start_diameter=vent.START_D, width=vent.RECT_W)
     sites = rect.centers_py(1.0)
     used = {tuple(np.round(c, 6)) for c in t.cb}
     _assert(used == {tuple(np.round(c, 6)) for c in sites} and len(used) == 64, "S2 every site is taken exactly once")
@@ -316,20 +316,21 @@ def _ring(cx, cz, r, y, n=24, start=0.0):
 
 
 def test_s5_interfaces():
-    # EN 1092-1 DN50 PN16 plate flange.
+    # EN 1092-1 DN80 PN16 plate flange.
     holes = np.array(vent.flange_holes(SEC, top=False))
     ang = np.degrees(np.arctan2(holes[:, 1], holes[:, 0])) % 360
-    _assert(len(holes) == 4 and np.allclose(np.hypot(*holes.T), 62.5) and np.allclose(np.sort(ang), [45, 135, 225, 315]),
-            "S5 DN50 flange: 4 holes on the 125 mm PCD, between the axes")
+    _assert(len(holes) == 8 and np.allclose(np.hypot(*holes.T), 80.0)
+            and np.allclose(np.sort(ang), 22.5 + 45.0 * np.arange(8)),
+            "S5 DN80 flange: 8 holes on the 160 mm PCD, between the axes")
     y = 0.5 * vent.FL_T
     ok = True
     for hx, hz in holes:
         ok &= bool(_sdf([FLANGE], [(hx, y, hz)])[0, 0] > 0)
         ok &= bool((_sdf([FLANGE], _ring(hx, hz, 8.9, y))[:, 0] > 0).all())
         ok &= bool((_sdf([FLANGE], _ring(hx, hz, 9.2, y))[:, 0] < 0).all())
-    _assert(ok, "S5 DN50 flange: the holes are 18 mm through")
-    d = _sdf([FLANGE], [(82.2, y, 0.0), (82.8, y, 0.0), (70.0, 0.2, 0.0), (70.0, 15.8, 0.0), (70.0, 16.2, 0.0)])[:, 0]
-    _assert(d[0] < 0 < d[1] and d[2] < 0 and d[3] < 0 < d[4], "S5 DN50 flange: OD 165, 16 mm thick, on the bed",
+    _assert(ok, "S5 DN80 flange: the holes are 18 mm through")
+    d = _sdf([FLANGE], [(99.7, y, 0.0), (100.3, y, 0.0), (90.0, 0.2, 0.0), (90.0, 19.8, 0.0), (90.0, 20.2, 0.0)])[:, 0]
+    _assert(d[0] < 0 < d[1] and d[2] < 0 and d[3] < 0 < d[4], "S5 DN80 flange: OD 200, 20 mm thick, on the bed",
             str(d.round(2).tolist()))
 
     # G1/4 port.

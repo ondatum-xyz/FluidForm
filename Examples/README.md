@@ -193,8 +193,8 @@ evolution to `Renders/cpu_cooler_evolution.mp4` (not tracked). The design is
 cached; `--fresh` re-optimises (~30 s). Needs scipy.
 
 ### `Advanced/example_coral_vent.py`
-**Coral Injector**: a 64-point fuel-gas injector and premix head for a 20 kW
-duct burner. It bolts into a DN50 air line (EN 1092-1 PN16 flange) and hands
+**Coral Injector**: a 64-point fuel-gas injector and premix head for a 40 kW
+duct burner. It bolts into a DN80 air line (EN 1092-1 PN16 flange) and hands
 a fully fuelled stream to a rectangular burner (an outlet frame with 8 M5
 tapped holes). Gas comes in through a G1/4 side port. One channel buds into
 64 laid out to fill the circle (`DiscSplittingSection`); the 64 then glide
@@ -202,11 +202,11 @@ to an 8 x 8 grid of tips while the housing morphs from round to rectangular
 (`TransitionSection`, matched by least total squared move). The report runs
 a reduced-order model (eddy diffusion from Churchill friction, Darby 3-K
 fittings, Bajura manifold regain) against a drilled 4-arm, 16-hole spider:
-about 6x shorter mixing (105 mm against 602 mm to a 5% CoV), the flow to
-each tip about 100x more even, and a third of the fuel pressure drop.
+about 7x shorter mixing (142 mm against 948 mm to a 5% CoV), the flow to
+each tip about 100x more even, and about a third of the fuel pressure drop.
 Holes that get machined are printed undersize. It prints axis-up with no
 support: hexagonal pipe and boss, a teardrop bore, a 45° chamfer under the
-frame, walls leaning at most ~38°, and no sealed pockets. `--render path`
+frame, walls leaning at most ~34°, and no sealed pockets. `--render path`
 writes a headless path-traced image.
 Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
 Startup: 11 s / 2.9 s.
