@@ -52,8 +52,10 @@ Slice 0 cuts the vent lengthwise, through the row of channels nearest the
 axis (an 8 x 8 grid has no row on z = 0); drag slice 1 (Slicing tab) up and
 down the axis to watch the section turn from round to rectangular.
 
-Startup: about 11 s on a cold kernel cache, about 3 s once cached; about
-50 ms a frame at 1280x720 in Direct mode.
+The parts are `CustomSDF`s, with no Taichi form: each of the three
+fluids/solids is the library's section solid above the manifold zone,
+joined to the manifold's own formula (WGSL and NumPy) below it; the
+flanges are formulas of their own.
 """
 
 import math
@@ -68,6 +70,7 @@ import example_coral_cores as cc  # noqa: E402
 
 from fluidform.evolving_section import (DiscSplittingSection, EvolvingSection, SectionStrip,  # noqa: E402
                                        SplittingSection, TransitionSection)
+from fluidform.custom_sdf import CustomSDF  # noqa: E402
 from fluidform.geometry_object import GeometryObject  # noqa: E402
 from fluidform.scene_renderer import BuildVolume, Camera, Scene  # noqa: E402
 
@@ -95,6 +98,7 @@ COLLAR_FLOOR = FLANGE_T + 2.0       # lowest point of the boss: above the round 
 RIB_W = 2.0 * WALL      # the web under the pipe, down to the bed
 PORT_Y = COLLAR_FLOOR + COLLAR_R / _COS_A            # height of the pipe's axis
 ZONE_TOP = PORT_Y + BEND_R + 4.0    # below this height the manifold's own geometry replaces the section's
+SEAM = 1.0              # the two overlap this far each side of ZONE_TOP, where both are the plain trunk
 
 
 def vent_section(radius=28.0, rect_width=50.0, levels=6, bud=BUD, morph=MORPH) -> TransitionSection:
@@ -105,37 +109,94 @@ def vent_section(radius=28.0, rect_width=50.0, levels=6, bud=BUD, morph=MORPH) -
     return TransitionSection(disc, rect, morph_start=morph[0], morph_end=morph[1])
 
 
-@ti.data_oriented
-class VentPart(GeometryObject):
+def _f(v):
+    """A WGSL f32 literal."""
+    return f"({float(v)!r})"
+
+
+def _backend():
+    """'wgsl' when a GPU adapter is there, else 'numpy'."""
+    try:
+        from fluidform.ir import wgsl_run
+        return "wgsl" if wgsl_run.available() else "numpy"
+    except Exception:
+        return "numpy"
+
+
+# The manifold zone's formula, in WGSL; the NumPy twin is VentPart._lower_numpy.
+_MANIFOLD_WGSL = """
+// Section of the pipe: vertical sides, then flanks at SIDE_DEG up to a point (a hexagon).
+fn PFX_hex(u: f32, v: f32, r: f32) -> f32 {
+    let au = abs(u);
+    return max(au - r, au * PFX_SIN + abs(v) * PFX_COS - r);
+}
+// The manifold grown by `grow` (0 hot, the wall's outer face), its trunk's cone foot at `apex`.
+fn PFX_manifold(q: vec3<f32>, grow: f32, apex: f32) -> f32 {
+    let rho = length(q.xz);
+    let cone = (apex + rho * PFX_TAN - q.y) * PFX_COS;
+    let d = max(rho - PFX_TRUNK_R - grow, cone);
+    var r = PFX_PIPE_R + grow;
+    if (grow > 0.0) {
+        r = min(PFX_COLLAR_R, r + 0.5 * max(q.x - PFX_X_RAMP, 0.0));
+    }
+    let run = max(PFX_hex(q.z, q.y - PFX_Y_M, r), max(PFX_BEND_R - q.x, q.x - PFX_X_END));
+    let cx = q.x - PFX_BEND_R;
+    let cy = q.y - PFX_Y_C;
+    let arc = max(PFX_hex(q.z, PFX_BEND_R - sqrt(cx * cx + cy * cy), r), max(cx, cy));
+    let stub = max(PFX_hex(q.z, q.x, r), max(-cy, cy - 2.5));
+    return min(d, 0.85 * min(run, min(arc, stub)));
+}
+// The web under the pipe, from the bed (past the skin: the flange's top) up to its axis line.
+fn PFX_web(q: vec3<f32>) -> f32 {
+    let cx = q.x - PFX_BEND_R;
+    var top = PFX_Y_M;
+    if (q.x < PFX_BEND_R) {
+        top = PFX_Y_C - sqrt(max(PFX_BEND_R * PFX_BEND_R - cx * cx, 0.0));
+    }
+    var lo = -1.0;
+    if (q.x > PFX_SKIN_R - 0.5) {
+        lo = PFX_FLANGE_T;
+    }
+    return max(max(abs(q.z) - 0.5 * PFX_RIB_W, q.y - top), max(lo - q.y, max(-q.x, q.x - PFX_X_END)));
+}
+"""
+
+
+class VentPart(CustomSDF):
     """One of the vent's three fluids/solids (kind 0 hot, 1 wall + skin,
     2 cold) with the hot inlet manifold built in.
 
     Above `ZONE_TOP` it is the plain `EvolvingSection` part. Below, where
-    the section is one straight channel of radius `trunk_r`, the geometry is
-    analytic: a pipe comes in from the +x side at `PORT_Y`, turns up along
-    an arc of radius `BEND_R` and ends in the trunk, whose foot is a cone.
-    The pipe's section is a hexagon, pointed above and below (`SIDE_DEG`),
-    so no face looks down at less than that; the cone does the same where
-    the round trunk takes over from it. The wall is the hot shape grown by
-    `wall`, with a web under the pipe down to the bed; the cold fluid is
-    whatever else is inside the skin, so the bottom face is cold-only and
-    the pipe crosses the cold annulus sealed in its wall. Hot, wall and cold
-    partition space exactly as the section's parts do.
+    the section is one straight channel of radius `trunk_r` and the
+    envelope a circle, the geometry is analytic: a pipe comes in from the
+    +x side at `PORT_Y`, turns up along an arc of radius `BEND_R` and ends
+    in the trunk, whose foot is a cone. The pipe's section is a hexagon,
+    pointed above and below (`SIDE_DEG`), so no face looks down at less
+    than that; the cone does the same where the round trunk takes over
+    from it. The wall is the hot shape grown by `wall`, with a web under
+    the pipe down to the bed; the cold fluid is whatever else is inside the
+    skin, so the bottom face is cold-only and the pipe crosses the cold
+    annulus sealed in its wall. Hot, wall and cold partition space exactly
+    as the section's parts do.
 
     The boss stands out only `COLLAR_LEN` past the skin and clear above the
     round flange, which it never touches.
-    """
 
-    direct_sdf = True
+    In the IR it is the section solid cut off below `ZONE_TOP`, unioned
+    with the manifold zone's formula (a `Custom` node) cut off above it.
+    The two overlap by `SEAM` each side, where both are the same straight
+    trunk, so no seam shows at the cut.
+    """
 
     def __init__(self, base: EvolvingSection, kind: int, wall: float, skin: float, trunk_r: float, r_env: float,
                  **kwargs):
-        super().__init__(**kwargs)
+        super().__init__(center=tuple(float(c) for c in base.center), **kwargs)
         self.base = base
         self.kind = kind
         self.wall = wall
         self.skin = skin
         self.trunk_r = trunk_r
+        self.r_env = r_env                                      # the round envelope below ZONE_TOP
         self.y_m = PORT_Y                                       # pipe axis height
         self.y_c = PORT_Y + BEND_R                              # where the bend ends and the pipe runs up
         # The trunk's cone foot: the outer cone is as wide as the grown pipe where the bend ends.
@@ -145,106 +206,141 @@ class VentPart(GeometryObject):
         self.x_ramp = self.skin_r - 0.5                         # where the boss starts to flare (at ~27°)
         self.bounds_min = base.bounds_min
         self.bounds_max = (max(base.bounds_max[0], self.x_end + 1.0), base.bounds_max[1], base.bounds_max[2])
-        self.center = base.center
 
-    def aabb_hint(self):
+    def sdf_bounds(self):
         return self.bounds_min, self.bounds_max
 
-    @ti.func
-    def _hex(self, u: ti.f32, v: ti.f32, r: ti.f32) -> ti.f32:
-        """Section of the pipe: vertical sides, then flanks at SIDE_DEG up
-        to a point (a hexagon), `r` from the axis to the side."""
-        au = ti.abs(u)
-        return ti.max(au - r, au * _SIN_A + ti.abs(v) * _COS_A - r)
+    # ── NumPy ──────────────────────────────────────────────────────────────
 
-    @ti.func
-    def _manifold(self, q: ti.math.vec3, grow: ti.f32) -> ti.f32:
-        """Distance to the manifold grown by `grow` (0 hot, wall outer)."""
-        rho = ti.Vector([q.x, q.z]).norm()
-        # The trunk: round, kept above a cone foot.
-        apex = self.y_co
-        if grow == 0.0:
-            apex = self.y_co + self.wall / _COS_A
-        cone = (apex + rho * _TAN_A - q.y) * _COS_A
-        d = ti.max(rho - self.trunk_r - grow, cone)
-        # The pipe: out along +x at the port's height, round the bend (centre
-        # (BEND_R, y_c)), then a stub up the axis. The boss flares at ~27°.
+    @staticmethod
+    def _hex(u, v, r):
+        au = np.abs(u)
+        return np.maximum(au - r, au * _SIN_A + np.abs(v) * _COS_A - r)
+
+    def _manifold(self, x, y, z, grow):
+        rho = np.hypot(x, z)
+        apex = self.y_co + (self.wall / _COS_A if grow == 0.0 else 0.0)
+        cone = (apex + rho * _TAN_A - y) * _COS_A
+        d = np.maximum(rho - self.trunk_r - grow, cone)
         r = PIPE_R + grow
         if grow > 0.0:
-            r = ti.min(COLLAR_R, r + 0.5 * ti.max(q.x - self.x_ramp, 0.0))
-        run = ti.max(self._hex(q.z, q.y - self.y_m, r), ti.max(BEND_R - q.x, q.x - self.x_end))
-        cx, cy = q.x - BEND_R, q.y - self.y_c
-        arc = ti.max(self._hex(q.z, BEND_R - ti.sqrt(cx * cx + cy * cy), r), ti.max(cx, cy))
-        stub = ti.max(self._hex(q.z, q.x, r), ti.max(-cy, cy - 2.5))
-        return ti.min(d, 0.85 * ti.min(run, ti.min(arc, stub)))
+            r = np.minimum(COLLAR_R, r + 0.5 * np.maximum(x - self.x_ramp, 0.0))
+        run = np.maximum(self._hex(z, y - self.y_m, r), np.maximum(BEND_R - x, x - self.x_end))
+        cx, cy = x - BEND_R, y - self.y_c
+        arc = np.maximum(self._hex(z, BEND_R - np.sqrt(cx * cx + cy * cy), r), np.maximum(cx, cy))
+        stub = np.maximum(self._hex(z, x, r), np.maximum(-cy, cy - 2.5))
+        return np.minimum(d, 0.85 * np.minimum(run, np.minimum(arc, stub)))
 
-    @ti.func
-    def _web(self, q: ti.math.vec3) -> ti.f32:
-        """The web under the pipe: a rib RIB_W thick along it, from the bed
-        up to its axis line (round the bend, out to the boss). Past the
-        skin it stands on the round flange's top face instead, and only as
-        wide as the rib: the flange itself is untouched."""
-        cx = q.x - BEND_R
-        top = self.y_m
-        if q.x < BEND_R:
-            top = self.y_c - ti.sqrt(ti.max(BEND_R * BEND_R - cx * cx, 0.0))
-        floor = -1.0
-        if q.x > self.skin_r - 0.5:
-            floor = FLANGE_T
-        return ti.max(ti.max(ti.abs(q.z) - 0.5 * RIB_W, q.y - top), ti.max(floor - q.y, ti.max(-q.x, q.x - self.x_end)))
+    def _web(self, x, y, z):
+        cx = x - BEND_R
+        top = np.where(x < BEND_R, self.y_c - np.sqrt(np.maximum(BEND_R * BEND_R - cx * cx, 0.0)), self.y_m)
+        lo = np.where(x > self.skin_r - 0.5, FLANGE_T, -1.0)
+        return np.maximum(np.maximum(np.abs(z) - 0.5 * RIB_W, y - top),
+                          np.maximum(lo - y, np.maximum(-x, x - self.x_end)))
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        d = 0.0
-        if p.y > ZONE_TOP:
-            d = self.base.SDF(p)
+    def _lower_numpy(self, p, k=()):
+        """The manifold zone (y < ZONE_TOP), in the local frame."""
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        env = np.hypot(x, z) - self.r_env
+        hot = self._manifold(x, y, z, 0.0)
+        if self.kind == 0:
+            d = hot
         else:
-            q = p - self.center
-            env = self.base.envelope_distance(q)
-            hot = self._manifold(q, 0.0)
-            out = ti.min(self._manifold(q, self.wall), self._web(q))
-            if ti.static(self.kind == 0):
-                d = hot
-            elif ti.static(self.kind == 1):
-                d = ti.max(ti.min(out, ti.max(env - self.skin, -env)), -hot)
+            out = np.minimum(self._manifold(x, y, z, self.wall), self._web(x, y, z))
+            if self.kind == 1:
+                d = np.maximum(np.minimum(out, np.maximum(env - self.skin, -env)), -hot)
             else:
-                d = ti.max(env, -out)
-            d = ti.max(d, -q.y)
-        return d
+                d = np.maximum(env, -out)
+        return np.maximum(np.maximum(d, -y), y - (ZONE_TOP + SEAM))
+
+    # ── WGSL ───────────────────────────────────────────────────────────────
+
+    def _lower_wgsl(self):
+        consts = dict(SIN=_SIN_A, COS=_COS_A, TAN=_TAN_A, TRUNK_R=self.trunk_r, PIPE_R=PIPE_R, COLLAR_R=COLLAR_R,
+                      X_RAMP=self.x_ramp, Y_M=self.y_m, Y_C=self.y_c, BEND_R=BEND_R, X_END=self.x_end,
+                      SKIN_R=self.skin_r, FLANGE_T=FLANGE_T, RIB_W=RIB_W)
+        helpers = "".join(f"const PFX_{k}: f32 = {float(v)!r};\n" for k, v in consts.items()) + _MANIFOLD_WGSL
+        F = _f
+        if self.kind == 0:
+            d = "hot"
+        else:
+            out = f"min(PFX_manifold(p, {F(self.wall)}, {F(self.y_co)}), PFX_web(p))"
+            d = (f"max(min({out}, max(env - {F(self.skin)}, -env)), -hot)" if self.kind == 1
+                 else f"max(env, -({out}))")
+        body = f"""
+    let env = length(p.xz) - {F(self.r_env)};
+    let hot = PFX_manifold(p, 0.0, {F(self.y_co + self.wall / _COS_A)});
+    let d = {d};
+    return max(max(d, -p.y), p.y - {F(ZONE_TOP + SEAM)});"""
+        return body, helpers
+
+    # ── The IR ─────────────────────────────────────────────────────────────
+
+    def custom_ir(self):
+        from fluidform.ir import nodes as n
+        from fluidform.ir.sections import spec_for
+        lo, hi = self.bounds_min, self.bounds_max
+        upper = n.Intersect(n.SectionSolid(spec_for(self.base)),
+                            n.Custom(f"return {_f(ZONE_TOP - SEAM)} - p.y;", lambda p, k: (ZONE_TOP - SEAM) - p[:, 1],
+                                     exact=True, lipschitz=1.0))
+        body, helpers = self._lower_wgsl()
+        lower = n.Custom(body, self._lower_numpy, (), helpers,
+                         ((lo[0], -0.5, lo[2]), (hi[0], ZONE_TOP + SEAM + 0.5, hi[2])))
+        return n.Union(upper, lower)
 
 
-@ti.data_oriented
-class VentFlange(GeometryObject):
+class VentFlange(CustomSDF):
     """A bolted flange round one end of the vent: the band of the end
     section's envelope beyond the skin, `FLANGE_W` wide and `FLANGE_T` thick,
     with a ring of bolt holes. `top=False` is the round end, `top=True` the
     rectangular one."""
 
-    direct_sdf = True
+    EXACT = False
 
     def __init__(self, section: TransitionSection, length: float, top: bool, holes, **kwargs):
         super().__init__(**kwargs)
         self.section = section
-        self.s_end = 1.0 if top else 0.0
+        self.top = bool(top)
         self.y_mid = length - 0.5 * FLANGE_T if top else 0.5 * FLANGE_T
         self.holes = [(float(x), float(z)) for x, z in holes]
+        # The end section's envelope: a circle of R_disc at the round end; at the top, where the move is over,
+        # the rounded rectangle inflated by the last entry of its table.
+        self.delta = float(section._delta_np[-1])
         R = section.max_radius + SKIN + FLANGE_W + 1.0
-        self.bounds_min = (-R, -1.0, -R)
-        self.bounds_max = (R, length + 1.0, R)
-        self.center = ti.Vector([0.0, 0.0, 0.0])
+        self.bounds_min = (-R, self.y_mid - 0.5 * FLANGE_T - 0.5, -R)
+        self.bounds_max = (R, self.y_mid + 0.5 * FLANGE_T + 0.5, R)
+        F = _f
+        s = section
+        if self.top:
+            env = (f"let qe = abs(p.xz) - vec2<f32>({F(s.hx - s.corner)}, {F(s.hz - s.corner)});\n"
+                   f"    let env = length(max(qe, vec2<f32>(0.0))) + min(max(qe.x, qe.y), 0.0) - "
+                   f"{F(s.corner)} - {F(self.delta)};")
+        else:
+            env = f"let env = length(p.xz) - {F(s.R_disc)};"
+        holes = "".join(f"\n    d = max(d, {F(BOLT_R)} - length(p.xz - vec2<f32>({F(hx)}, {F(hz)})));"
+                        for hx, hz in self.holes)
+        self.WGSL = f"""
+    {env}
+    let ring = max(env - {F(SKIN + FLANGE_W)}, {F(SKIN - 0.5)} - env);
+    var d = max(ring, abs(p.y - {F(self.y_mid)}) - {F(0.5 * FLANGE_T)});{holes}
+    return d;"""
 
-    def aabb_hint(self):
+    def sdf_bounds(self):
         return self.bounds_min, self.bounds_max
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        q = p - self.center
-        env = self.section.envelope_dist(ti.Vector([q.x, q.z]), self.s_end).x
-        ring = ti.max(env - (SKIN + FLANGE_W), SKIN - 0.5 - env)       # overlaps the skin by half a mm
-        d = ti.max(ring, ti.abs(q.y - self.y_mid) - 0.5 * FLANGE_T)
-        for i in ti.static(range(len(self.holes))):
-            hx, hz = ti.static(self.holes[i])
-            d = ti.max(d, BOLT_R - ti.Vector([q.x - hx, q.z - hz]).norm())
+    def sdf_numpy(self, p, k):
+        s = self.section
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        if self.top:
+            qx, qz = np.abs(x) - (s.hx - s.corner), np.abs(z) - (s.hz - s.corner)
+            env = np.hypot(np.maximum(qx, 0.0), np.maximum(qz, 0.0)) + np.minimum(np.maximum(qx, qz), 0.0) \
+                - s.corner - self.delta
+        else:
+            env = np.hypot(x, z) - s.R_disc
+        ring = np.maximum(env - (SKIN + FLANGE_W), SKIN - 0.5 - env)       # overlaps the skin by half a mm
+        d = np.maximum(ring, np.abs(y - self.y_mid) - 0.5 * FLANGE_T)
+        for hx, hz in self.holes:
+            d = np.maximum(d, BOLT_R - np.hypot(x - hx, z - hz))
         return d
 
 
@@ -305,27 +401,22 @@ def build_vent_objects(sections=False, report=True, length=LENGTH, wall=WALL, sk
     return objs, sec
 
 
-@ti.kernel
-def _free_area(part: ti.template(), y: ti.f32, r: ti.f32, h: ti.f32, n: ti.i32) -> ti.i32:
-    free = 0
-    for i, k in ti.ndrange(n, n):
-        x, z = (i + 0.5) * h - r, (k + 0.5) * h - r
-        if x * x + z * z < r * r and part.SDF(ti.Vector([x, y, z])) < 0.0:
-            free += 1
-    return free
-
-
 def manifold_blockage(cold: GeometryObject, radius: float, h: float = 0.4, steps: int = 40):
     """The share of the round inlet's area (a disc of `radius`) that is not
     cold fluid, at its worst height below `ZONE_TOP`: the hot pipe, its wall
     and the web under it. Returns (share, height)."""
     n = int(2.0 * radius / h)
+    xs = (np.arange(n) + 0.5) * h - radius
+    X, Z = np.meshgrid(xs, xs, indexing="ij")
+    disc = X * X + Z * Z < radius * radius
     total = math.pi * radius * radius / (h * h)
-    worst = (0.0, 0.0)
-    for y in np.linspace(0.3, ZONE_TOP, steps):
-        share = 1.0 - _free_area(cold, float(y), radius, h, n) / total
-        worst = max(worst, (share, float(y)))
-    return worst
+    ys = np.linspace(0.3, ZONE_TOP, steps)
+    m = int(disc.sum())
+    P = np.column_stack([np.tile(X[disc], steps), np.repeat(ys, m), np.tile(Z[disc], steps)])
+    free = (np.asarray(cold.evaluate(P, backend=_backend())) < 0.0).reshape(steps, m).sum(axis=1)
+    share = 1.0 - free / total
+    i = int(np.argmax(share))
+    return float(share[i]), float(ys[i])
 
 
 def section_z(sec) -> float:

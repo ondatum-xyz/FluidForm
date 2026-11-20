@@ -565,7 +565,8 @@ def _shell(node, p):
 
 
 def _custom(node, p):
-    d = np.asarray(node.fn(p, node.params), dtype=np.float64)
+    ins = tuple((lambda q, c=c: evaluate(c, np.asarray(q, dtype=np.float64).reshape(-1, 3))) for c in node.inputs)
+    d = np.asarray(node.fn(p, node.params, *ins), dtype=np.float64)
     if d.shape != (len(p),):
         raise ValueError(f"{node!r}: fn returned shape {d.shape}, expected ({len(p)},)")
     return d

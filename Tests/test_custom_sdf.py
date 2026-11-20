@@ -8,7 +8,9 @@ NumPy, with no Taichi (step 6 of Docs/plans/after_0.2.0.md).
   C5  two objects whose helpers share a name, and two classes in one scene, compile together
   C6  the analyses: bounds, a smooth union needing EXACT, the Lipschitz constant
   C7  refusals: a wrong-shaped NumPy result, no WGSL string, the Taichi and Slang backends
-  C8  a body that only indexes k reads the parameter buffer in place (no private copy),
+  C8  inputs: a formula reading other shapes' distances (a sphere, a nested CustomSDF,
+      an imported mesh) agrees on NumPy and WGSL, keeps the inputs' params live, and draws
+  C9  a body that only indexes k reads the parameter buffer in place (no private copy),
       nested and computed indices included; one that passes k whole keeps the copy
 """
 import sys
@@ -246,6 +248,104 @@ def test_refusals():
         check("the legacy SDF attribute exists", False)
 
 
+class Skinned(CustomSDF):
+    """A skin of k[0] inside input 0, filled with a gyroid whose wall thickens with
+    depth below input 0's surface, minus input 1 if there is one. The helper samples
+    input 0 off the point, so inputs are callable from helpers too."""
+    HELPERS = """
+fn PFX_depth(q: vec3<f32>) -> f32 { return -0.5 * (PFX_in0(q + vec3<f32>(0.1, 0.0, 0.0)) + PFX_in0(q - vec3<f32>(0.1, 0.0, 0.0))); }"""
+    WGSL = """
+    let d = PFX_in0(p);
+    let g = sin(p.x) * cos(p.y) + sin(p.y) * cos(p.z) + sin(p.z) * cos(p.x);
+    let t = 0.2 + 0.05 * clamp(PFX_depth(p), 0.0, 4.0);
+    var r = max(d, min(-(d + k[0]), abs(g) - t));
+    CUT
+    return r;"""
+
+    def __init__(self, inputs, skin, **kw):
+        super().__init__(**kw)
+        self.inputs, self.skin = tuple(inputs), skin
+        if len(self.inputs) > 1:
+            self.WGSL = Skinned.WGSL.replace("CUT", "r = max(r, -PFX_in1(p));")
+        else:
+            self.WGSL = Skinned.WGSL.replace("CUT", "")
+
+    def sdf_inputs(self):
+        return self.inputs
+
+    def sdf_params(self):
+        return (self.skin,)
+
+    def sdf_numpy(self, p, k, *ins):
+        d = ins[0](p)
+        e = np.array([0.1, 0.0, 0.0])
+        depth = -0.5 * (ins[0](p + e) + ins[0](p - e))
+        g = np.sin(p[:, 0]) * np.cos(p[:, 1]) + np.sin(p[:, 1]) * np.cos(p[:, 2]) + np.sin(p[:, 2]) * np.cos(p[:, 0])
+        r = np.maximum(d, np.minimum(-(d + k[0]), np.abs(g) - (0.2 + 0.05 * np.clip(depth, 0.0, 4.0))))
+        if len(ins) > 1:
+            r = np.maximum(r, -ins[1](p))
+        return r
+
+    def sdf_bounds(self):
+        return None
+
+
+def test_inputs():
+    print("C8 inputs")
+    ball = Sphere(center=V(1.0, 0.0, 0.0), radius=8.0)
+    hole = Washer(5, 2, 20, center=(1.0, 0.0, 0.0))
+    s = Skinned((ball, hole), 1.0)
+    tree = s.to_ir()
+    node = next(x for x in ir.walk(tree) if isinstance(x, ir.Custom) and x.inputs)
+    check("the Custom carries its inputs as children", len(node.inputs) == 2 and node.children() == node.inputs
+          and sum(isinstance(x, ir.Custom) for x in ir.walk(tree)) == 2)
+    pts = RNG.uniform(-10, 10, (6000, 3))
+    db, dh = ball.evaluate(pts), hole.evaluate(pts)
+    e = np.array([0.1, 0.0, 0.0])
+    depth = -0.5 * (ball.evaluate(pts + e) + ball.evaluate(pts - e))
+    g = np.sin(pts[:, 0]) * np.cos(pts[:, 1]) + np.sin(pts[:, 1]) * np.cos(pts[:, 2]) + np.sin(pts[:, 2]) * np.cos(pts[:, 0])
+    want = np.maximum(np.maximum(db, np.minimum(-(db + 1.0), np.abs(g) - (0.2 + 0.05 * np.clip(depth, 0.0, 4.0)))), -dh)
+    a = s.evaluate(pts)
+    check("NumPy reads the inputs' own fields", float(np.abs(a - want).max()) < 1e-9, f"{np.abs(a - want).max():.1e}")
+    if _wgpu():
+        w = s.evaluate(pts, backend="wgsl")
+        check("WGSL equals NumPy (a library input and a nested CustomSDF, read from a helper too)",
+              float(np.abs(w - a).max()) < 5e-5, f"{np.abs(w - a).max():.1e}")
+    k0 = ir.structural_key(s.to_ir())
+    vals = ir.param_values(s.to_ir())
+    # Transform (7) and the skin, then the ball (its placement and radius), then the washer
+    check("params: the Custom's own, then its inputs' in pre-order",
+          vals[7] == 1.0 and vals[8:11] == [1.0, 0.0, 0.0] and vals[15] == 8.0 and vals[-3:] == [5.0, 2.0, 20.0], str(vals[:16]))
+    ball.radius = 9.0
+    hole.inner = 3.0
+    check("an input's params are live: the field changes", float(np.abs(s.evaluate(pts) - a).max()) > 0.5)
+    check("and the structure doesn't", ir.structural_key(s.to_ir()) == k0)
+    if _wgpu():
+        a2 = s.evaluate(pts)
+        w2 = s.evaluate(pts, backend="wgsl")
+        check("WGSL follows the new values", float(np.abs(w2 - a2).max()) < 5e-5, f"{np.abs(w2 - a2).max():.1e}")
+    # placement: the inputs are read in the Custom's frame
+    moved = Skinned((ir.Sphere(8.0),), 1.0, center=(5.0, 0.0, 0.0))
+    ref = Skinned((ir.Sphere(8.0),), 1.0).evaluate(pts - np.array([5.0, 0.0, 0.0]))
+    check("an IR-node input sits in the object's frame", float(np.abs(moved.evaluate(pts) - ref).max()) < 1e-9)
+    if not _wgpu():
+        print("  [SKIP] wgpu unavailable: the mesh input and the scene")
+        return
+    from fluidform.mesh_object import MeshObject
+    stl = Path(__file__).resolve().parents[1] / "Examples" / "Models" / "Stanford_Bunny_sample.stl"
+    bunny = MeshObject(mesh_path=str(stl), grid_res=48, up_axis="z", place_on_floor=True)
+    bunny.printed = False
+    lo, hi = (np.array(v, float) for v in analysis.bounds(bunny.to_ir()))
+    m = Skinned((bunny,), 1.5)
+    P = RNG.uniform(lo, hi, (20000, 3))
+    a = m.evaluate(P)
+    w = m.evaluate(P, backend="wgsl")
+    check("a mesh (grid) input: WGSL equals NumPy", float(np.abs(w - a).max()) < 1e-3, f"{np.abs(w - a).max():.1e}")
+    sc = _scene([m, bunny], res=(64, 36))
+    img = np.asarray(sc.render_image(samples=1))[..., :3]
+    check("the scene with a mesh input draws", float(np.abs(img - img[0, 0]).max()) > 0.05)
+
+
 class Picker(CustomSDF):
     """A ball whose radius is picked by a computed, nested index: k[u32(k[0])]."""
     WGSL = """
@@ -270,7 +370,7 @@ class Picker(CustomSDF):
 
 
 def test_direct_params():
-    print("C8 direct parameter reads")
+    print("C9 direct parameter reads")
     from fluidform.ir import wgsl_emit
     buf = wgsl_emit.PARAM_BUFFER
     got = wgsl_emit._index_params("return k[0] + k[ 1 ];", 5)
@@ -300,6 +400,7 @@ if __name__ == "__main__":
     test_names()
     test_analysis()
     test_refusals()
+    test_inputs()
     test_direct_params()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
