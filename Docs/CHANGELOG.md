@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **`Advanced/example_pipe_engineering.py` is now a printed distribution header.** A DN50 PN16 cooling-water header,
+  one inlet to three DN25 outlets, printed in one piece in 316L, beside the fabricated header it replaces (Sch 40 run,
+  welded cap, three set-on branches with weld-neck flanges: nine welds). Same EN 1092-1 flanges in the same places;
+  inside, 50 deg swept laterals, a run that narrows after each branch, and the last outlet as the run turning up
+  (no dead end). A Darcy / 3-K model (Churchill 1977, Darby 2001, Crane TP-410) gives 2.3-3.9x less pressure lost to
+  every outlet. Printable standing as installed with no supports: teardrop bores, a keel on a windowed web, flanges
+  on 45 deg chins and cones, gasket faces with 1 mm stock and tapped holes printed undersize. Each header is one
+  `CustomSDF`; `--render` path-traces it headlessly, `--stl` exports it. New suite `pipe_engineering`
+  (`Tests/test_pipe_engineering.py`): NumPy = WGSL, one sealed circuit with 3 mm walls, the flange interfaces, no face
+  over 45 deg, no islands, no sealed pockets, the 2x headline, Lipschitz, bounds. The five-piece example becomes
+  `Basic/example_pipe_fittings.py` (four pieces, the manifold dropped) and its suite `example_pipe_fittings`.
 - **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
   cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
   bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi
