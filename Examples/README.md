@@ -207,7 +207,8 @@ clear of the flange, a pipe with a pointed roof and floor, a smooth turn up into
 the trunk, a web down to the bed), so the bottom face is cold-only and nothing
 needs support.
 Slice 0 cuts it lengthwise through a row of channels; drag slice 1 along the
-axis to watch the section turn rectangular. Startup: 11 s / 2.9 s.
+axis to watch the section turn rectangular. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+Startup: 11 s / 2.9 s.
 
 ### `Advanced/example_fractal_mixer.py`
 **Fractal Micromixer** (a mock diagnostic cartridge) — a sample and a reagent
@@ -244,7 +245,8 @@ the walls lean. Startup: 17 s / 4.8 s (default 3 cores; more with `--sections`).
 with a spiral cooling channel held at constant depth under the moulding
 surface, risers and galleries derived from the spiral, a graded gyroid
 interior, brass fittings and dowels, and the ejected moulding.
-Quarter-section cutaway. Startup: 5.9 s / 1.0 s.
+Quarter-section cutaway. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+Startup: 5.9 s / 1.0 s.
 
 ### `Advanced/example_mechanical_assembly.py`
 **Single-Stage Gearbox Assembly** — a parametric spur-gear reducer: a
@@ -261,6 +263,7 @@ show: a DN50 manifold with three DN25 tees and a long-radius elbow, a DN50 /
 PN16 flanged spool, a copper coil in a DN150 shell, a round-to-rectangular
 duct with a 90° bend, and a DN250 vessel with a DN50 nozzle, reinforcement
 pad and saddles. Prints pressure-wall and nozzle-area checks at startup.
+Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
 Startup: 4.2 s / 0.9 s.
 
 ### `Advanced/example_mesh_lattice_mould.py`
