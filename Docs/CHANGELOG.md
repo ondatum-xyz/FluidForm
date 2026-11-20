@@ -11,10 +11,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   channel starts as a smooth curve between its ports. L-BFGS then minimises length and bending, with penalties for
   clearance between nets, the valve bolt holes and a 1.5 D least bend radius, over five rounds, resampling the curve
   between rounds. Channels of one net share a trunk and branch in a Y. Bores hold the larger port size and narrow
-  near the smaller port. They grow a teardrop crown where they run flatter than 45 deg, and joints get a cap spun
-  about the vertical, so no ceiling overhangs. Struts drop from the tube undersides, sized by tube radius and spaced
-  by slope; port bosses get keels and the pads sit on 45 deg hoppers. Against the same envelope drilled from 6061 it
-  is 3.1x lighter (404 g vs 1233 g) and loses 2.6x to 8.8x less pressure per path (Churchill friction plus Darby 3-K
+  near the smaller port. They grow a teardrop crown where they run flatter than 45 deg, joints get a cap spun
+  about the vertical, and each crown runs 0.6 mm past its node so neighbouring crowns close over a bend, so no
+  ceiling overhangs and the bore has no notches at the nodes. Struts drop from the tube undersides, sized by tube radius and spaced
+  by slope; port bosses get keels and the pads sit on 45 deg hoppers. Side ports are ISO 6149 O-ring boss ports sized
+  to the fitting: a spot-faced boss with a printed teardrop pre-bore drawn inside the tap-drill circle, kept a wall
+  clear of other nets by the router. Four feet on the base, placed clear of the bores, carry M8 holes tapped from
+  below. Against the same envelope drilled from 6061 it
+  is 2.7x lighter (462 g vs 1233 g) and loses 2.3x to 8.8x less pressure per path (Churchill friction plus Darby 3-K
   fittings). `--stl` writes the print-ready part (flow volumes subtracted) and `--batch N --stl-dir` routes and
   exports N random port sets, about 21 s each. One `CustomSDF`; needs scipy. `Tests/test_manifold.py`.
 - **A `CustomSDF` body that only indexes `k` now reads the parameter buffer in place.** The WGSL emitter used to

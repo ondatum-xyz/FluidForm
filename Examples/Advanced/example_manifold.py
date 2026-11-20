@@ -6,10 +6,12 @@ are routed by a solver rather than drilled. Same block envelope, same port
 positions and the same valve pads as the drilled aluminium block it replaces;
 inside, every channel is a smooth tube that takes its own path from port to
 port, the tubes merge where they run side by side, and the part is only as big
-as the tubes, the pads and the port bosses.
+as the tubes, the pads and the port bosses. The side ports are ISO 6149 O-ring
+boss ports sized to their fittings, and four feet on the base carry tapped
+holes for bolting it to the machine.
 
 Against the drilled 6061 block (`drilled_block()`, same ports and flows):
-about 2.5x lighter, and about 2x less pressure lost on every path (smooth
+about 2.7x lighter, and 2.3x to 8.8x less pressure lost per path (smooth
 bends instead of drilled cross-holes with dead-end turns).
 
 How it is generated (after LEAP 71's ManyManifolds process)
@@ -36,9 +38,16 @@ How it is generated (after LEAP 71's ManyManifolds process)
              tube or the build plate. Horizontal port bosses get a keel
              (a teardrop pointing down) and a strut under it; the valve pads sit
              on 45 deg hoppers.
-5. Booleans  the walls, pads, bosses and struts are unioned, clipped to the
-             volume, and the flow volumes (and the valve bolt holes) are
-             subtracted, so `export_stl` gives a print-ready part.
+5. Mounting  each side port is a boss as wide as its ISO 6149 spot face, with
+             a printed teardrop pre-bore drawn inside the tap-drill circle (the
+             drill takes it all, so nothing printed is left in the O-ring seal);
+             the router keeps other nets a wall clear of the tapped hole. Four
+             feet on the base, one per quadrant and as far out as the bores
+             allow, each a disc and a column up into the part with an M8 hole
+             tapped from below.
+6. Booleans  the walls, pads, bosses, feet and struts are unioned, clipped to the
+             volume, and the flow volumes (and the valve bolt, port and foot
+             holes) are subtracted, so `export_stl` gives a print-ready part.
 
 `random_spec(seed)` swaps the valve stack for random port pairs on the faces of
 a box; `--batch N` routes and exports N of them (LEAP 71 quote 25 manifolds
@@ -56,8 +65,10 @@ Numbers and assumptions
     material    printed AlSi10Mg (2.67 g/cm^3), WALL = 2.5 mm: hoop stress
                 p r / t = 42 MPa at 210 bar in the 10 mm trunk, over 5x margin
                 on its yield; the drilled block 6061-T6 (2.70 g/cm^3).
-    ports       pad ports from ISO 4401-03 (check against the standard before
-                cutting metal); P and T G1/2, A and B G3/8, tapped after printing.
+    ports       pad ports from ISO 4401-03, side ports ISO 6149-1 (P and T
+                M18x1.5, A and B M14x1.5) and M8 mounting holes, all drilled
+                and tapped after printing (check the standards before cutting
+                metal).
 
 Run:
     python Examples/Advanced/example_manifold.py
@@ -87,6 +98,7 @@ CROWN_MARGIN = 1.06     # crowns 6% taller than the bare 45 deg needs: bends bet
 TAPER = 0.25            # share of a channel's free curve over which its bore narrows to the smaller port
 BLEND = 3.0           # mm, fillet where struts, bosses and pads meet the tubes
 DS = 2.0              # mm, node spacing along a channel
+SEG_EXT = 0.6         # mm, each segment runs on past its nodes: closes the crown wedge outside a bend
 RHO_PRINT = 2.67      # g/cm^3, AlSi10Mg
 RHO_BAR = 2.70        # g/cm^3, 6061-T6
 NU = 28e-6            # m^2/s, ISO VG 46 at 50 C
@@ -107,6 +119,47 @@ K_TEE_LR = (800.0, 0.14, 4.0)        # long-radius tee used as an elbow: the pri
 
 
 # ── The problem: a volume, ports and channels ────────────────────────────────
+# Side ports: ISO 6149-1 metric O-ring boss ports (values rounded; check the
+# standard before cutting metal). The printed pre-bore is a teardrop drawn
+# inside the tap-drill circle (crown tip MACHINE_STOCK under it), so it prints
+# without support and the drill takes all of it, crown too, before the port is
+# spot-faced and tapped: nothing printed is left in the O-ring seal.
+#   (largest bore radius, thread, major, pitch, full-thread depth, spot-face radius)
+PORT_THREADS = (
+    (2.5, "M10x1",   10.0, 1.0,  9.0, 10.0),
+    (3.5, "M14x1.5", 14.0, 1.5, 11.5, 12.5),
+    (4.5, "M16x1.5", 16.0, 1.5, 13.0, 14.0),
+    (5.5, "M18x1.5", 18.0, 1.5, 14.5, 15.0),
+    (7.0, "M22x1.5", 22.0, 1.5, 15.5, 17.0),
+)
+MACHINE_STOCK = 0.4     # mm left on a printed pre-bore for the drill
+BOSS_MARGIN = 1.5       # mm of boss beyond the spot face
+
+# Mounting: feet on the build-plate face, each a disc with a column up into the
+# part and a tapped hole from below (printed as a pre-bore, then tapped).
+MOUNT_THREAD = ("M8", 8.0, 1.25, 14.0)   # thread, major, pitch, depth
+FOOT_R, FOOT_H, COLUMN_R = 9.0, 6.0, 5.0
+
+
+def port_thread(r: float) -> dict:
+    """The ISO 6149 port for a bore of radius r: thread name, printed pre-bore
+    radius, tap-drill radius, thread depth, spot-face and boss radii, and the
+    lead-in it needs."""
+    for rmax, name, major, pitch, depth, spot in PORT_THREADS:
+        if r <= rmax + 1e-9:
+            break
+    drill_r = 0.5 * (major - pitch)
+    rt = max((drill_r - MACHINE_STOCK) / H_MAX, r)
+    return {"name": name, "rt": rt, "drill_r": drill_r, "depth": depth, "spot_r": spot, "boss_r": spot + BOSS_MARGIN,
+            "lead": depth + (rt - r) + 2.0}
+
+
+def side_port(name, point, inward, r) -> "Port":
+    """A port through a side face: a threaded boss port sized from its bore."""
+    t = port_thread(r)
+    return Port(name, point, inward, r, t["boss_r"], t["lead"])
+
+
 @dataclass
 class Port:
     name: str
@@ -160,16 +213,16 @@ def iso4401_two_station(q: float = 20.0) -> ManifoldSpec:
     end, each station's A on the front face (z = 0) and B on the back (z = 70)."""
     X, Y, Z = BLOCK
     ports = {
-        "P": Port("P", (0.0, 26.0, 49.0), (1, 0, 0), 5.0, 15.0, 16.0),
-        "T": Port("T", (X, 26.0, 21.0), (-1, 0, 0), 5.0, 15.0, 16.0),
+        "P": side_port("P", (0.0, 26.0, 49.0), (1, 0, 0), 5.0),
+        "T": side_port("T", (X, 26.0, 21.0), (-1, 0, 0), 5.0),
     }
     channels, pads = [], []
     for s, x0 in enumerate(STATIONS, 1):
         z0 = 20.0
         for name, (u, v) in ISO_PORTS.items():
             ports[f"{s}{name}"] = Port(f"{s}{name}", (x0 + u, Y, z0 + v), (0, -1, 0), 3.5, 0.0, 12.0)
-        ports[f"A{s}"] = Port(f"A{s}", (x0 + 12.7, 12.0, 0.0), (0, 0, 1), 3.5, 12.5, 14.0)
-        ports[f"B{s}"] = Port(f"B{s}", (x0 + 30.2, 12.0, Z), (0, 0, -1), 3.5, 12.5, 14.0)
+        ports[f"A{s}"] = side_port(f"A{s}", (x0 + 12.7, 13.0, 0.0), (0, 0, 1), 3.5)
+        ports[f"B{s}"] = side_port(f"B{s}", (x0 + 30.2, 13.0, Z), (0, 0, -1), 3.5)
         channels += [Channel("P", "P", f"{s}P", q), Channel("T", f"{s}T", "T", q),
                      Channel(f"A{s}", f"A{s}", f"{s}A", q), Channel(f"B{s}", f"B{s}", f"{s}B", q)]
         pads.append(Pad(x0 + 20.25, z0 + 15.5, 26.0, 22.0,
@@ -204,7 +257,8 @@ def random_spec(seed: int, n_channels: int = 6, size=(120.0, 60.0, 90.0)) -> Man
     for c in range(n_channels):
         names = []
         r = float(rng.choice([3.0, 4.0, 5.0]))
-        R, lead = r + 8.0, 12.0
+        th = port_thread(r)
+        R, lead = th["boss_r"], th["lead"]
         used = []
         for _ in range(2):
             for _try in range(2000):
@@ -217,7 +271,7 @@ def random_spec(seed: int, n_channels: int = 6, size=(120.0, 60.0, 90.0)) -> Man
                     if a == axis:
                         pt[a] = 0.0 if side < 0 else size[a]
                     elif a == 1:
-                        pt[a] = rng.uniform(r + WALL + 4.0, size[1] - R - 2.0)
+                        pt[a] = rng.uniform(th["spot_r"] + 0.5, size[1] - R - 2.0)   # spot face clear of the base
                     else:
                         pt[a] = rng.uniform(R + 2.0, size[a] - R - 2.0)
                 n = np.zeros(3)
@@ -229,7 +283,7 @@ def random_spec(seed: int, n_channels: int = 6, size=(120.0, 60.0, 90.0)) -> Man
             used.append(f)
             placed.append((pt, n, R, r, lead))
             name = f"c{c}{'ab'[len(names)]}"
-            ports[name] = Port(name, tuple(pt), tuple(n), r, R, lead)
+            ports[name] = side_port(name, tuple(pt), tuple(n), r)
             names.append(name)
         channels.append(Channel(f"n{c}", names[0], names[1]))
     return ManifoldSpec(f"random manifold {seed}", (0.0, 0.0, 0.0), tuple(size), ports, channels)
@@ -340,6 +394,22 @@ class Router:
         k = max(int(math.ceil(port.lead / self.ds)), 1)
         return np.concatenate([[p - 2.0 * n], p + n * np.linspace(0.0, port.lead, k + 1)[:, None]])
 
+    def _widen_for_ports(self, xs, reff):
+        """Lead-in nodes inside a threaded port's pre-bore keep clear of it, not
+        just of the bore (in place on reff, the concatenated clearance radii)."""
+        off = 0
+        for i, x in enumerate(xs):
+            ch = self.spec.channels[i]
+            for port in (self.spec.ports[ch.a], self.spec.ports[ch.b]):
+                if port.boss_r <= 0:
+                    continue
+                t = port_thread(port.r)
+                s = (x - np.asarray(port.point, float)) @ np.asarray(port.inward, float)
+                near = np.linalg.norm(x - np.asarray(port.point, float), axis=1) <= t["depth"] + t["rt"] + 2.0
+                inside = near & (s <= t["depth"] + (t["rt"] - port.r))
+                reff[off:off + len(x)][inside] = np.maximum(reff[off:off + len(x)][inside], t["rt"] * H_MAX)
+            off += len(x)
+
     def _radius(self, i: int, n_free: int) -> np.ndarray:
         """Bore radius along channel i: each port's radius through its lead-in;
         along the free curve the larger of the two, narrowing smoothly to the
@@ -444,6 +514,7 @@ class Router:
             self._r_nodes = rs
             w = np.concatenate([_node_crown(x) for x in xs])
             reff = np.concatenate(rs) * (1.0 + w * (H_MAX - 1.0))
+            self._widen_for_ports(xs, reff)
             shapes, parts, z0, lo_b, hi_b = [], [], [], [], []
             for i, x in enumerate(xs):
                 la = len(self.lead_a[i])
@@ -559,15 +630,61 @@ def place_struts(routes, spec, body_fn, step=0.5):
     return np.asarray(struts, float).reshape(-1, 5)
 
 
+def place_feet(spec, body_fn, bore_fn, inset=12.0, step=2.0):
+    """Four mounting feet on the build-plate face, one per quadrant, each as far
+    out as it can go where its column reaches the part and its tapped hole and
+    disc keep a wall's clearance from every bore. body_fn(P) is the part without
+    feet, bore_fn(P) the bore field. Rows are (x, z, column top, column r, foot r,
+    hole r, hole depth)."""
+    _, major, pitch, depth = MOUNT_THREAD
+    rh = 0.5 * (major - pitch) - MACHINE_STOCK
+    lo, hi = np.asarray(spec.lo, float), np.asarray(spec.hi, float)
+    mid = 0.5 * (lo + hi)
+    ys = np.arange(lo[1] + 0.25, hi[1], 0.5)
+    # clearance probes, relative to the foot centre: the hole wall up to its cone
+    # tip, and the disc (foot radius, foot height) over the plate
+    ang = np.linspace(0.0, 2.0 * math.pi, 12, endpoint=False)
+    ring = lambda r, y: np.stack([r * np.cos(ang), np.full_like(ang, y), r * np.sin(ang)], 1)
+    probe = np.concatenate([ring(rh, y) for y in np.arange(0.0, depth + rh + 0.1, 1.0)]
+                           + [ring(r, y) for r in (FOOT_R - 2.0, FOOT_R) for y in (0.5, FOOT_H)]
+                           + [np.array([[0.0, depth + rh, 0.0]])])
+    feet = []
+    for sx in (-1, 1):
+        for sz in (-1, 1):
+            best = None
+            for x in np.arange(lo[0] + inset, hi[0] - inset + 1e-6, step):
+                for z in np.arange(lo[2] + inset, hi[2] - inset + 1e-6, step):
+                    if (x - mid[0]) * sx <= 0 or (z - mid[2]) * sz <= 0:
+                        continue
+                    col = np.stack([np.full_like(ys, x), ys, np.full_like(ys, z)], 1)
+                    solid = body_fn(col) < -0.3
+                    if not solid.any():
+                        continue
+                    y_hit = ys[np.argmax(solid)]
+                    top = max(y_hit + COLUMN_R, lo[1] + depth + rh + 2.0)
+                    P = probe + np.array([x, lo[1], z])
+                    if top > hi[1] - 2.0 or bore_fn(P).min() < WALL:
+                        continue
+                    # spread wide, but not on a tall column (1 mm of column ~ 1% of spread)
+                    score = np.hypot((x - mid[0]) / (hi[0] - lo[0]), (z - mid[2]) / (hi[2] - lo[2])) - 0.01 * (top - lo[1])
+                    if best is None or score > best[0]:
+                        best = (score, (x, z, top, COLUMN_R, FOOT_R, rh, depth))
+            if best is not None:
+                feet.append(best[1])
+    return np.asarray(feet, float).reshape(-1, 7)
+
+
 # ── The part ─────────────────────────────────────────────────────────────────
-N_HEAD = 16
+N_HEAD = 20
 
 
-def pack_params(routes, spec, struts, blend=BLEND, flow=False):
+def pack_params(routes, spec, struts, blend=BLEND, flow=False, feet=None):
     """Params: a header of counts, then per channel (first node, node count,
     bounding box of its bore), the nodes (x, y, z, r, w), struts (x, z, y top,
     y bottom, r), pads (cx, cz, y top, hx, hz, plate, depth, 0), bosses (point,
-    axis, R, length, keel weight) and bolt holes (x, z, y top, r, depth)."""
+    axis, R, length, keel weight, threaded pre-bore radius, thread depth), bolt
+    holes (x, z, y top, r, depth) and mounting feet (x, z, column top, column r,
+    foot r, hole r, hole depth)."""
     k = [0.0] * N_HEAD
     lo, hi = spec.lo, spec.hi
     bosses = [p for p in spec.ports.values() if p.boss_r > 0]
@@ -576,6 +693,8 @@ def pack_params(routes, spec, struts, blend=BLEND, flow=False):
     k[8:14] = [*lo, *hi]
     k[14] = 1.0 if flow else 0.0      # 1: draw the flow volume (the oil) instead of the part
     k[15] = cap_weight(H_MAX - 1.0)
+    feet = np.zeros((0, 7)) if feet is None else np.asarray(feet, float).reshape(-1, 7)
+    k[16] = len(feet)
     table, nodes = [], []
     start = 0
     for rt in routes:
@@ -591,9 +710,11 @@ def pack_params(routes, spec, struts, blend=BLEND, flow=False):
         k += [pad.cx, pad.cz, hi[1], pad.hx, pad.hz, pad.t, pad.t + min(pad.hx, pad.hz), 0.0]
     for p in bosses:
         n = np.asarray(p.inward, float)
-        k += [*p.point, *n, p.boss_r, p.lead, 1.0 if abs(n[1]) < 0.5 else 0.0]
+        t = port_thread(p.r)
+        k += [*p.point, *n, p.boss_r, p.lead, 1.0 if abs(n[1]) < 0.5 else 0.0, t["rt"], t["depth"]]
     for b in bolts:
         k += list(b)
+    k += feet.ravel().tolist()
     return k
 
 
@@ -641,8 +762,13 @@ def _seg_bore(P, a, b, ra, rb, wa, wb, hm, wc):
     w = np.broadcast_to(wa[None], h.shape) * (~deg)[None]
     qv = (v * up[None]).sum(2)
     qu = np.linalg.norm(v - qv[..., None] * up[None], axis=2)
-    d2 = _tear(qu, qv, ra + h * (rb - ra), w, hm)
-    ex = (np.abs(hr - 0.5) - 0.5) * ln                   # past the square end
+    rh = ra + h * (rb - ra)
+    d2 = _tear(qu, qv, rh, w, hm)
+    # the crown (not the round lower half, which the caps close) runs on past each node, so the crowns
+    # of neighbouring segments overlap outside a bend; not where the end face (normal +-t) would be a
+    # ceiling flatter than 45 deg: |t_y| < 0.7 keeps it steeper
+    run = SEG_EXT * np.clip((0.7 - np.abs(t[:, 1])) * 10.0, 0.0, 1.0)[None] * np.clip(qv / rh, 0.0, 1.0)
+    ex = (np.abs(hr - 0.5) - 0.5) * ln - run             # past the square end
     tube = np.minimum(np.maximum(d2, ex), 0.0) + np.hypot(np.maximum(d2, 0.0), np.maximum(ex, 0.0))
     for e, re, we in ((a, ra, wa), (b, rb, wb)):
         d = P[:, None, :] - e[None]
@@ -666,12 +792,47 @@ def _boss(P, o, ax, R, L, w, hm):
     return np.maximum(np.maximum(d2, (d2 + al - L) * math.sqrt(0.5)), -al - 2.0)
 
 
-def manifold_sdf(P, k, parts=("struts", "pads", "bosses", "bolts")):
+def _port_hole(P, o, ax, rt, depth, w, hm):
+    """A threaded port's printed pre-bore: a teardrop (crown up) of radius rt to
+    the thread depth, ending in a 45 deg cone, open 2 mm out of the face."""
+    v = P - o
+    al = (v * ax).sum(1)
+    up = np.array([0.0, 1.0, 0.0]) - ax[1] * ax
+    ul = np.linalg.norm(up)
+    if ul < 1e-4:
+        up, w = np.array([1.0, 0.0, 0.0]), 0.0
+    else:
+        up = up / ul
+    qv = (v * up).sum(1)
+    side = v - al[:, None] * ax - qv[:, None] * up
+    d2 = _tear(np.linalg.norm(side, axis=1), qv, rt, w, hm)
+    return np.maximum(np.maximum(d2, (d2 + al - depth) * math.sqrt(0.5)), -al - 2.0)
+
+
+def _foot(P, ft, lo_y):
+    """A mounting foot: a disc on the plate with a 45 deg shoulder up to a column."""
+    x, z, ytop, rc, rf = ft[:5]
+    rad = np.sqrt((P[:, 0] - x) ** 2 + (P[:, 2] - z) ** 2)
+    yy = np.clip(P[:, 1], lo_y - 1.0, ytop)
+    column = np.sqrt(rad ** 2 + (P[:, 1] - yy) ** 2) - rc
+    disc = np.maximum(np.maximum(rad - rf, (rad - rf + P[:, 1] - lo_y - FOOT_H) * math.sqrt(0.5)), lo_y - 1.0 - P[:, 1])
+    return np.minimum(column, disc)
+
+
+def _foot_hole(P, ft, lo_y):
+    """The foot's tapped hole, from below: pre-bore to the depth, 45 deg cone end."""
+    x, z, _, _, _, rh, depth = ft
+    d = np.sqrt((P[:, 0] - x) ** 2 + (P[:, 2] - z) ** 2) - rh
+    return np.maximum(np.maximum(d, (d + P[:, 1] - lo_y - depth) * math.sqrt(0.5)), lo_y - 2.0 - P[:, 1])
+
+
+def manifold_sdf(P, k, parts=("struts", "pads", "bosses", "bolts", "feet")):
     """The part: tube walls (the bore field offset by WALL), with struts, pads
     and bosses blended on, clipped to the volume, minus the bores and bolt holes."""
     P = np.asarray(P, float)
     k = np.asarray(k, float)
     wall, nch, nst, npd, nbs, nbl, kb, hm = k[0], *k[1:6].astype(int), k[6], k[7]
+    nft = int(k[16])
     lo, hi = k[8:11], k[11:14]
     oc = N_HEAD
     on = oc + 8 * nch
@@ -679,7 +840,8 @@ def manifold_sdf(P, k, parts=("struts", "pads", "bosses", "bolts")):
     os_ = on + 5 * nn
     op = os_ + 5 * nst
     ob = op + 8 * npd
-    ol = ob + 9 * nbs
+    ol = ob + 11 * nbs
+    of = ol + 5 * nbl
     nodes = k[on:os_].reshape(-1, 5)
     bore = np.full(len(P), 1e9)
     for c in range(nch):
@@ -720,8 +882,11 @@ def manifold_sdf(P, k, parts=("struts", "pads", "bosses", "bolts")):
             hop_z = ((np.abs(P[:, 2] - cz) - hz) - (P[:, 1] - yf)) * math.sqrt(0.5)
             body = _smin(body, np.maximum(box, np.maximum(hop_x, hop_z)), kb)
     if "bosses" in parts:
-        for bs in k[ob:ol].reshape(-1, 9):
+        for bs in k[ob:ol].reshape(-1, 11):
             body = _smin(body, _boss(P, bs[0:3], bs[3:6], bs[6], bs[7], bs[8], hm), kb)
+    if "feet" in parts:
+        for ft in k[of:of + 7 * nft].reshape(-1, 7):
+            body = _smin(body, _foot(P, ft, lo[1]), kb)
     body = np.maximum(body, env)
     holes = bore
     if "bolts" in parts:
@@ -730,6 +895,13 @@ def manifold_sdf(P, k, parts=("struts", "pads", "bosses", "bolts")):
             d = np.maximum(np.sqrt((P[:, 0] - x) ** 2 + (P[:, 2] - z) ** 2) - r,
                            np.maximum(ytop - depth - P[:, 1], P[:, 1] - ytop - 1.0))
             holes = np.minimum(holes, d)
+    if "bosses" in parts:
+        for bs in k[ob:ol].reshape(-1, 11):
+            if bs[9] > 0.0:
+                holes = np.minimum(holes, _port_hole(P, bs[0:3], bs[3:6], bs[9], bs[10], k[15], hm))
+    if "feet" in parts:
+        for ft in k[of:of + 7 * nft].reshape(-1, 7):
+            holes = np.minimum(holes, _foot_hole(P, ft, lo[1]))
     return np.maximum(body, -holes)
 
 
@@ -784,8 +956,10 @@ fn PFX_seg(p: vec3<f32>, qa: vec3<f32>, qb: vec3<f32>, ra: f32, rb: f32, wa: f32
     if (ul < 1e-4) { up = vec3<f32>(1.0, 0.0, 0.0); w = 0.0; } else { up = up / ul; }
     let qv = dot(v, up);
     let qu = length(v - qv * up);
-    let d2 = PFX_tear(qu, qv, ra + h * (rb - ra), w, hm);
-    let ex = (abs(hr - 0.5) - 0.5) * ln;
+    let rh = ra + h * (rb - ra);
+    let d2 = PFX_tear(qu, qv, rh, w, hm);
+    let run = SEG_EXT * clamp((0.7 - abs(t.y)) * 10.0, 0.0, 1.0) * clamp(qv / rh, 0.0, 1.0);
+    let ex = (abs(hr - 0.5) - 0.5) * ln - run;
     let tube = min(max(d2, ex), 0.0) + length(max(vec2<f32>(d2, ex), vec2<f32>(0.0)));
     return min(tube, min(PFX_cap(p, qa, ra, max(wa, wc), hm), PFX_cap(p, qb, rb, max(wb, wc), hm)));
 }
@@ -807,6 +981,19 @@ fn PFX_boss(p: vec3<f32>, o: vec3<f32>, ax: vec3<f32>, R: f32, L: f32, w0: f32, 
     let d2 = PFX_tear(length(side), -qv, R, w, hm);
     return max(max(d2, (d2 + al - L) * 0.70710678), -al - 2.0);
 }
+
+fn PFX_port_hole(p: vec3<f32>, o: vec3<f32>, ax: vec3<f32>, rt: f32, depth: f32, w0: f32, hm: f32) -> f32 {
+    let v = p - o;
+    let al = dot(v, ax);
+    var up = vec3<f32>(0.0, 1.0, 0.0) - ax.y * ax;
+    let ul = length(up);
+    var w = w0;
+    if (ul < 1e-4) { up = vec3<f32>(1.0, 0.0, 0.0); w = 0.0; } else { up = up / ul; }
+    let qv = dot(v, up);
+    let side = v - al * ax - qv * up;
+    let d2 = PFX_tear(length(side), qv, rt, w, hm);
+    return max(max(d2, (d2 + al - depth) * 0.70710678), -al - 2.0);
+}
 """
 
 WGSL_BODY = """
@@ -821,14 +1008,16 @@ WGSL_BODY = """
     let wc = k[15];
     let lo = vec3<f32>(k[8], k[9], k[10]);
     let hi = vec3<f32>(k[11], k[12], k[13]);
-    let oc = 16u;
+    let nft = u32(k[16]);
+    let oc = 20u;
     let on = oc + 8u * nch;
     var nn = 0u;
     if (nch > 0u) { nn = u32(k[oc + 8u * (nch - 1u)]) + u32(k[oc + 8u * (nch - 1u) + 1u]); }
     let os = on + 5u * nn;
     let op = os + 5u * nst;
     let ob = op + 8u * npd;
-    let ol = ob + 9u * nbs;
+    let ol = ob + 11u * nbs;
+    let oft = ol + 5u * nbl;
     var bore = 1e9;
     for (var c = 0u; c < nch; c = c + 1u) {
         let t = oc + 8u * c;
@@ -846,7 +1035,7 @@ WGSL_BODY = """
             let ra = k[ia + 3u];
             let rb = k[ib + 3u];
             // a sphere round the segment holds its bore: skip it if it can't win (never changes the min)
-            if (length(p - 0.5 * (qa + qb)) - 0.5 * length(qb - qa) - max(ra, rb) * (1.0 + hm) > max(bore, 0.0)) {
+            if (length(p - 0.5 * (qa + qb)) - 0.5 * length(qb - qa) - max(ra, rb) * (1.0 + hm) - SEG_EXT > max(bore, 0.0)) {
                 continue;
             }
             bore = min(bore, PFX_seg(p, qa, qb, ra, rb, k[ia + 4u], k[ib + 4u], hm, wc));
@@ -878,10 +1067,19 @@ WGSL_BODY = """
         body = PFX_smin(body, max(bx, max(hop_x, hop_z)), kb);
     }
     for (var i = 0u; i < nbs; i = i + 1u) {
-        let s = ob + 9u * i;
+        let s = ob + 11u * i;
         let d = PFX_boss(p, vec3<f32>(k[s], k[s + 1u], k[s + 2u]), vec3<f32>(k[s + 3u], k[s + 4u], k[s + 5u]),
                          k[s + 6u], k[s + 7u], k[s + 8u], hm);
         body = PFX_smin(body, d, kb);
+    }
+    for (var i = 0u; i < nft; i = i + 1u) {
+        let s = oft + 7u * i;
+        let rad = length(vec2<f32>(p.x - k[s], p.z - k[s + 1u]));
+        let yy = clamp(p.y, lo.y - 1.0, k[s + 2u]);
+        let column = length(vec2<f32>(rad, p.y - yy)) - k[s + 3u];
+        let rf = k[s + 4u];
+        let disc = max(max(rad - rf, (rad - rf + p.y - lo.y - 6.0) * 0.70710678), lo.y - 1.0 - p.y);
+        body = PFX_smin(body, min(column, disc), kb);
     }
     body = max(body, env);
     var holes = bore;
@@ -891,8 +1089,24 @@ WGSL_BODY = """
                     max(k[s + 2u] - k[s + 4u] - p.y, p.y - k[s + 2u] - 1.0));
         holes = min(holes, d);
     }
+    for (var i = 0u; i < nbs; i = i + 1u) {
+        let s = ob + 11u * i;
+        if (k[s + 9u] > 0.0) {
+            holes = min(holes, PFX_port_hole(p, vec3<f32>(k[s], k[s + 1u], k[s + 2u]),
+                                             vec3<f32>(k[s + 3u], k[s + 4u], k[s + 5u]), k[s + 9u], k[s + 10u], wc, hm));
+        }
+    }
+    for (var i = 0u; i < nft; i = i + 1u) {
+        let s = oft + 7u * i;
+        let d = length(vec2<f32>(p.x - k[s], p.z - k[s + 1u])) - k[s + 5u];
+        holes = min(holes, max(max(d, (d + p.y - lo.y - k[s + 6u]) * 0.70710678), lo.y - 2.0 - p.y));
+    }
     return max(body, -holes);
 """
+
+
+WGSL_HELPERS = WGSL_HELPERS.replace("SEG_EXT", f"{SEG_EXT:.6f}")
+WGSL_BODY = WGSL_BODY.replace("SEG_EXT", f"{SEG_EXT:.6f}")
 
 
 class Manifold(CustomSDF):
@@ -901,15 +1115,16 @@ class Manifold(CustomSDF):
     HELPERS = WGSL_HELPERS
     LIPSCHITZ = 1.1             # margin over the measured 1.0 (an exact union of exact shapes)
 
-    def __init__(self, spec: ManifoldSpec, routes, struts, flow=False, **kw):
+    def __init__(self, spec: ManifoldSpec, routes, struts, flow=False, feet=None, **kw):
         super().__init__(**kw)
         self.spec, self.routes, self.struts = spec, routes, struts
+        self.feet = np.zeros((0, 7)) if feet is None else np.asarray(feet, float).reshape(-1, 7)
         self.iterations = 0              # optimiser steps that routed it (build_manifold sets it)
-        self._k = pack_params(routes, spec, struts, flow=flow)
+        self._k = pack_params(routes, spec, struts, flow=flow, feet=self.feet)
 
     def flow_volume(self, **kw) -> "Manifold":
         """The oil: the bores alone, clipped to the volume (same formula, one flag)."""
-        f = Manifold(self.spec, self.routes, self.struts, flow=True, name="Flow volume", **kw)
+        f = Manifold(self.spec, self.routes, self.struts, flow=True, feet=self.feet, name="Flow volume", **kw)
         f.material = Material(color=ti.Vector(list(OIL)), alpha=1.0, metallic=0.0, roughness=0.35, ior=1.5)
         return f
 
@@ -936,7 +1151,11 @@ def build_manifold(spec: ManifoldSpec | None = None, verbose: bool = False, **kw
     routes = router.solve(verbose=verbose)
     k0 = pack_params(routes, spec, np.zeros((0, 5)))
     struts = place_struts(routes, spec, lambda P: manifold_sdf(P, k0, parts=("pads", "bosses")))
-    m = Manifold(spec, routes, struts, name=spec.name, info={"role": "Auto-routed manifold, AlSi10Mg"}, **kw)
+    k1 = pack_params(routes, spec, struts)
+    feet = place_feet(spec, lambda P: manifold_sdf(P, k1, parts=("struts", "pads", "bosses", "bolts")),
+                      lambda P: bore_field(P, k1))
+    m = Manifold(spec, routes, struts, feet=feet, name=spec.name, info={"role": "Auto-routed manifold, AlSi10Mg"},
+                 **kw)
     m.iterations = router.iterations
     m.material = Material(color=ti.Vector(list(ALLOY)), alpha=1.0, metallic=0.9, roughness=0.45, ior=1.5)
     return m
@@ -1034,7 +1253,7 @@ def drilled_block():
     """The conventional block it replaces: 6061, same envelope, ports and pads.
     P and T galleries (10 mm) drilled in from their end ports, 7 mm cross-holes
     down from each pad port; A and B drilled in from the front and back faces at
-    12 mm and met by a cross-hole from the pad. Returns the holes (diameter,
+    13 mm and met by a cross-hole from the pad. Returns the holes (diameter,
     length) and the losses along each path at 20 L/min per station."""
     q, R = 20.0, ROUGH_DRILLED
     holes = [(10.0, 104.0), (10.0, 101.0)]            # P and T galleries
@@ -1048,8 +1267,8 @@ def drilled_block():
         "1T": [("p", q, 7, 24), ("k", K_MITRE, q, 7), ("p", q, 10, 60), ("k", K_STUB_RUN, 2 * q, 10),
                ("p", 2 * q, 10, 38.5)],
         "2T": [("p", q, 7, 24), ("k", K_STUB_BRANCH, q, 7), ("p", 2 * q, 10, 38.5)],
-        "1A": [("p", q, 7, 38), ("k", K_MITRE, q, 7), ("p", q, 7, 35.5)],
-        "1B": [("p", q, 7, 38), ("k", K_MITRE, q, 7), ("p", q, 7, 34.5)],
+        "1A": [("p", q, 7, 37), ("k", K_MITRE, q, 7), ("p", q, 7, 35.5)],
+        "1B": [("p", q, 7, 37), ("k", K_MITRE, q, 7), ("p", q, 7, 34.5)],
     }
     paths["2A"], paths["2B"] = paths["1A"], paths["1B"]
     loss = {}
@@ -1112,6 +1331,11 @@ def print_report(m: Manifold, cmp: dict | None = None) -> None:
           f"{len(m.struts)} struts; least web {g['web']:.1f} mm, tightest bend r/D {g['bend_r_over_d']:.1f}")
     print(f"  Mass: {cmp['mass_g']:.0f} g printed vs {d['mass_g']:.0f} g drilled "
           f"({cmp['mass_ratio']:.1f}x lighter)")
+    ports = sorted({f"{p.name} {port_thread(p.r)['name']}" for p in m.spec.ports.values() if p.boss_r > 0})
+    print(f"  Side ports (ISO 6149, drill and tap after printing): {', '.join(ports)}")
+    if len(m.feet):
+        xz = ", ".join(f"({x:.0f}, {z:.0f})" for x, z in m.feet[:, :2])
+        print(f"  Mounting: {len(m.feet)} x {MOUNT_THREAD[0]} x {MOUNT_THREAD[3]:.0f} tapped from the base at x, z = {xz}")
     print("  Pressure lost at 20 L/min per station (bar), drilled -> printed:")
     for p in sorted(cmp["loss_bar"]):
         print(f"    {p}: {d['loss_bar'][p]:.3f} -> {cmp['loss_bar'][p]:.3f}  ({cmp['loss_ratio'][p]:.1f}x)")
