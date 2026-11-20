@@ -8,6 +8,8 @@ NumPy, with no Taichi (step 6 of Docs/plans/after_0.2.0.md).
   C5  two objects whose helpers share a name, and two classes in one scene, compile together
   C6  the analyses: bounds, a smooth union needing EXACT, the Lipschitz constant
   C7  refusals: a wrong-shaped NumPy result, no WGSL string, the Taichi and Slang backends
+  C8  a body that only indexes k reads the parameter buffer in place (no private copy),
+      nested and computed indices included; one that passes k whole keeps the copy
 """
 import sys
 from pathlib import Path
@@ -244,6 +246,52 @@ def test_refusals():
         check("the legacy SDF attribute exists", False)
 
 
+class Picker(CustomSDF):
+    """A ball whose radius is picked by a computed, nested index: k[u32(k[0])]."""
+    WGSL = """
+    let i = u32(k[0]);
+    return length(p) - k[i] * k [ 4 ];"""
+    LIPSCHITZ = 1.0
+    EXACT = True
+
+    def __init__(self, pick, **kw):
+        super().__init__(**kw)
+        self.pick = pick
+
+    def sdf_params(self):
+        return [float(self.pick), 3.0, 5.0, 7.0, 1.0]
+
+    def sdf_numpy(self, p, k):
+        return np.linalg.norm(p, axis=1) - k[int(k[0])] * k[4]
+
+    def sdf_bounds(self):
+        r = 7.0
+        return (-r, -r, -r), (r, r, r)
+
+
+def test_direct_params():
+    print("C8 direct parameter reads")
+    from fluidform.ir import wgsl_emit
+    buf = wgsl_emit.PARAM_BUFFER
+    got = wgsl_emit._index_params("return k[0] + k[ 1 ];", 5)
+    check("indexed k reads the buffer", got == f"return {buf}[b + 5u + u32(0)] + {buf}[b + 5u + u32( 1 )];", got)
+    got = wgsl_emit._index_params("return k[u32(k[2])];", 0)
+    check("a nested index is rewritten inside out", got == f"return {buf}[b + 0u + u32(u32({buf}[b + 0u + u32(2)]))];", got)
+    check("k passed whole keeps the copy", wgsl_emit._index_params("return PFX_f(p, k);", 0) is None)
+    check("names that only contain k are left alone",
+          wgsl_emit._index_params("let kk = k[0]; let s = v.k; return kk;", 0) == f"let kk = {buf}[b + 0u + u32(0)]; let s = v.k; return kk;")
+    src = wgsl_emit.emit_sdf(Picker(2).to_ir()) if hasattr(wgsl_emit, "emit_sdf") else ""
+    check("the emitted shape declares no private k", "var k" not in src)
+    if not _wgpu():
+        print("  [SKIP] wgpu unavailable")
+        return
+    for pick in (1, 3):
+        b = Picker(pick)
+        pts = RNG.uniform(-8, 8, (2000, 3))
+        err = float(np.abs(np.asarray(b.evaluate(pts, backend="wgsl"), float) - b.evaluate(pts, backend="numpy")).max())
+        check(f"computed index {pick}: WGSL matches NumPy", err < 1e-5, f"{err:.1e}")
+
+
 if __name__ == "__main__":
     test_forms()
     test_live()
@@ -252,6 +300,7 @@ if __name__ == "__main__":
     test_names()
     test_analysis()
     test_refusals()
+    test_direct_params()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
