@@ -1,0 +1,1204 @@
+"""
+Auto-routed Hydraulic Manifold
+==============================
+A two-station ISO 4401-03 (CETOP 3, NG6) valve manifold whose oil channels
+are routed by a solver rather than drilled. Same block envelope, same port
+positions and the same valve pads as the drilled aluminium block it replaces;
+inside, every channel is a smooth tube that takes its own path from port to
+port, the tubes merge where they run side by side, and the part is only as big
+as the tubes, the pads and the port bosses.
+
+Against the drilled 6061 block (`drilled_block()`, same ports and flows):
+about 2.5x lighter, and about 2x less pressure lost on every path (smooth
+bends instead of drilled cross-holes with dead-end turns).
+
+How it is generated (after LEAP 71's ManyManifolds process)
+-----------------------------------------------------------
+1. Setup     a bounding volume and pairs of ports; each channel starts as a
+             straight line between its ports. A port holds its channel straight
+             along the port axis for a lead-in (through the boss or the pad).
+2. Routing   differential growth: the channels are polylines of nodes 2 mm
+             apart. Each step, nodes of different nets that are closer than
+             r_a + r_b + web push apart; a tension term (shortens, so less
+             friction) and a bending term (keeps bends wide, at least
+             1.5 diameters, and leaves each lead-in tangentially) smooth them;
+             the curves are resampled so they grow and shrink freely; nodes
+             stay inside the volume and clear of the valve bolt holes. Channels
+             of one net (P to both stations, both stations to T) don't repel:
+             they share a trunk and branch in a smooth Y.
+3. Shaping   the bore is round where the channel climbs at 45 deg or more and
+             grows a teardrop crown where it runs flatter, just enough that
+             its ceiling never overhangs more than 45 deg (prints without
+             support inside). The tube wall is the bore offset by WALL.
+4. Supports  struts drop from the underside of the tubes wherever the tube
+             runs flatter than 45 deg: at every low point and then at a spacing
+             set by the tube radius and how flat it runs, down to the next
+             tube or the build plate. Horizontal port bosses get a keel
+             (a teardrop pointing down) and a strut under it; the valve pads sit
+             on 45 deg hoppers.
+5. Booleans  the walls, pads, bosses and struts are unioned, clipped to the
+             volume, and the flow volumes (and the valve bolt holes) are
+             subtracted, so `export_stl` gives a print-ready part.
+
+`random_spec(seed)` swaps the valve stack for random port pairs on the faces of
+a box; `--batch N` routes and exports N of them (LEAP 71 quote 25 manifolds
+in about 10 minutes).
+
+Numbers and assumptions
+-----------------------
+    oil         ISO VG 46 at 50 C: nu = 28 mm^2/s, rho = 860 kg/m^3
+    flow        20 L/min per valve station (40 in the P and T trunks)
+    losses      Darcy friction (Churchill) plus Darby's 3-K fittings: drilled
+                cross-holes are stub-in tees and mitred (dead-end) turns, the
+                printed bends long-radius elbows scaled by their turning
+                angle, the printed Y a long-radius tee used as an elbow
+                (pessimistic). Roughness 3 um drilled, 15 um as-printed.
+    material    printed AlSi10Mg (2.67 g/cm^3), WALL = 2.5 mm: hoop stress
+                p r / t = 42 MPa at 210 bar in the 10 mm trunk, over 5x margin
+                on its yield; the drilled block 6061-T6 (2.70 g/cm^3).
+    ports       pad ports from ISO 4401-03 (check against the standard before
+                cutting metal); P and T G1/2, A and B G3/8, tapped after printing.
+
+Run:
+    python Examples/Advanced/example_manifold.py
+    python Examples/Advanced/example_manifold.py --part-only    # without the flow volume beside it
+    python Examples/Advanced/example_manifold.py --stl manifold.stl
+    python Examples/Advanced/example_manifold.py --batch 25 --stl-dir out/
+"""
+
+import math
+import sys
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+import taichi as ti
+
+from fluidform.custom_sdf import CustomSDF
+from fluidform.geometry_object import Material
+from fluidform.scene_renderer import BuildVolume, Camera, Scene
+
+# ── Process and material ─────────────────────────────────────────────────────
+WALL = 2.5            # mm, tube wall (bore offset)
+WEB = 3.0             # mm, least metal routed between two bores (WALL + margin)
+OVERHANG = 45.0       # deg from horizontal: the steepest overhang that prints unsupported
+H_MAX = 1.5           # teardrop crown height / bore radius at full teardrop (48 deg flanks)
+CROWN_MARGIN = 1.06     # crowns 6% taller than the bare 45 deg needs: bends between nodes
+TAPER = 0.25            # share of a channel's free curve over which its bore narrows to the smaller port
+BLEND = 3.0           # mm, fillet where struts, bosses and pads meet the tubes
+DS = 2.0              # mm, node spacing along a channel
+RHO_PRINT = 2.67      # g/cm^3, AlSi10Mg
+RHO_BAR = 2.70        # g/cm^3, 6061-T6
+NU = 28e-6            # m^2/s, ISO VG 46 at 50 C
+RHO_OIL = 860.0       # kg/m^3
+ROUGH_DRILLED = 3e-3  # mm
+ROUGH_PRINTED = 15e-3  # mm
+ALLOY = (0.72, 0.74, 0.78)
+OIL = (0.95, 0.55, 0.12)
+
+# Darby 3-K fittings (K1, Ki, Kd); K = K1/Re + Ki (1 + Kd / D_in^0.3)
+K_MITRE = (1000.0, 0.27, 4.0)       # mitred 90 deg: a drilled corner
+K_STUB_BRANCH = (1000.0, 0.34, 4.0)  # stub-in tee through the branch: a drilled cross-hole
+K_STUB_RUN = (100.0, 0.0, 0.0)       # stub-in tee straight through
+K_BEND_45 = (500.0, 0.052, 4.0)      # long-radius elbow, 45 deg
+K_BEND_90 = (800.0, 0.056, 3.9)      # long-radius elbow (r/D >= 1.5), 90 deg
+K_BEND_180 = (1000.0, 0.10, 4.0)     # long-radius return bend
+K_TEE_LR = (800.0, 0.14, 4.0)        # long-radius tee used as an elbow: the printed Y
+
+
+# ── The problem: a volume, ports and channels ────────────────────────────────
+@dataclass
+class Port:
+    name: str
+    point: tuple          # on a face of the volume, mm
+    inward: tuple         # unit vector into the part
+    r: float              # bore radius
+    boss_r: float = 0.0   # port boss radius; 0 for a port in a valve pad
+    lead: float = 14.0    # straight lead-in held along `inward`
+
+
+@dataclass
+class Channel:
+    net: str
+    a: str                # port names
+    b: str
+    q: float = 20.0       # L/min
+
+
+@dataclass
+class Pad:
+    """A valve mounting pad on the top face: a plate on a 45 deg hopper, with
+    tapped holes for the valve bolts."""
+    cx: float
+    cz: float
+    hx: float
+    hz: float
+    t: float = 9.0                      # plate thickness under the seal face
+    bolts: tuple = ()                   # (x, z) of the bolt holes
+    bolt_r: float = 2.1                 # M5 tap drill
+    bolt_depth: float = 11.0
+
+
+@dataclass
+class ManifoldSpec:
+    name: str
+    lo: tuple
+    hi: tuple
+    ports: dict
+    channels: list
+    pads: list = field(default_factory=list)
+
+
+ISO_PORTS = {"P": (21.5, 25.9), "A": (12.7, 15.5), "B": (30.2, 15.5), "T": (21.5, 5.1)}
+ISO_BOLTS = ((0.0, 0.0), (40.5, -0.75), (40.5, 31.75), (0.0, 31.0))
+STATIONS = (20.0, 80.0)        # x of each station's bolt origin; z = 20
+BLOCK = (140.0, 50.0, 70.0)    # x, y (up), z
+
+
+def iso4401_two_station(q: float = 20.0) -> ManifoldSpec:
+    """Two CETOP 3 stations on top; P in at the x = 0 end, T out at the x = 140
+    end, each station's A on the front face (z = 0) and B on the back (z = 70)."""
+    X, Y, Z = BLOCK
+    ports = {
+        "P": Port("P", (0.0, 26.0, 49.0), (1, 0, 0), 5.0, 15.0, 16.0),
+        "T": Port("T", (X, 26.0, 21.0), (-1, 0, 0), 5.0, 15.0, 16.0),
+    }
+    channels, pads = [], []
+    for s, x0 in enumerate(STATIONS, 1):
+        z0 = 20.0
+        for name, (u, v) in ISO_PORTS.items():
+            ports[f"{s}{name}"] = Port(f"{s}{name}", (x0 + u, Y, z0 + v), (0, -1, 0), 3.5, 0.0, 12.0)
+        ports[f"A{s}"] = Port(f"A{s}", (x0 + 12.7, 12.0, 0.0), (0, 0, 1), 3.5, 12.5, 14.0)
+        ports[f"B{s}"] = Port(f"B{s}", (x0 + 30.2, 12.0, Z), (0, 0, -1), 3.5, 12.5, 14.0)
+        channels += [Channel("P", "P", f"{s}P", q), Channel("T", f"{s}T", "T", q),
+                     Channel(f"A{s}", f"A{s}", f"{s}A", q), Channel(f"B{s}", f"B{s}", f"{s}B", q)]
+        pads.append(Pad(x0 + 20.25, z0 + 15.5, 26.0, 22.0,
+                        bolts=tuple((x0 + u, z0 + v) for u, v in ISO_BOLTS)))
+    return ManifoldSpec("ISO 4401-03 two-station manifold", (0.0, 0.0, 0.0), BLOCK, ports, channels, pads)
+
+
+_FACES = ((0, -1), (0, 1), (2, -1), (2, 1), (1, 1))   # (axis, side): no ports on the build plate
+
+
+def random_spec(seed: int, n_channels: int = 6, size=(120.0, 60.0, 90.0)) -> ManifoldSpec:
+    """Random port pairs on the faces of a box (not the bottom: that's the build
+    plate), one net per channel, bores 3-5 mm radius. Ports are placed so their
+    bosses don't overlap and their lead-ins keep routing clearance."""
+    rng = np.random.default_rng(seed)
+    size = np.asarray(size, float)
+    ports, channels = {}, []
+    placed = []                        # (point, inward, boss radius, bore radius, lead)
+
+    def lead_pts(p, n, lead):
+        return p + n * np.linspace(0.0, lead, 8)[:, None]
+
+    def fits(pt, n, R, r, lead):
+        for q, nq, Rq, rq, lq in placed:
+            if np.linalg.norm(pt - q) < R + Rq + 4.0:
+                return False
+            gap = np.linalg.norm(lead_pts(pt, n, lead)[:, None] - lead_pts(q, nq, lq)[None], axis=2).min()
+            if gap < H_MAX * (r + rq) + WEB + 2.0:
+                return False
+        return True
+
+    for c in range(n_channels):
+        names = []
+        r = float(rng.choice([3.0, 4.0, 5.0]))
+        R, lead = r + 8.0, 12.0
+        used = []
+        for _ in range(2):
+            for _try in range(2000):
+                f = int(rng.integers(len(_FACES)))
+                if f in used:
+                    continue
+                axis, side = _FACES[f]
+                pt = np.empty(3)
+                for a in range(3):
+                    if a == axis:
+                        pt[a] = 0.0 if side < 0 else size[a]
+                    elif a == 1:
+                        pt[a] = rng.uniform(r + WALL + 4.0, size[1] - R - 2.0)
+                    else:
+                        pt[a] = rng.uniform(R + 2.0, size[a] - R - 2.0)
+                n = np.zeros(3)
+                n[axis] = 1.0 if side < 0 else -1.0
+                if fits(pt, n, R, r, lead):
+                    break
+            else:
+                raise RuntimeError(f"seed {seed}: no room for channel {c}; try fewer channels or a bigger box")
+            used.append(f)
+            placed.append((pt, n, R, r, lead))
+            name = f"c{c}{'ab'[len(names)]}"
+            ports[name] = Port(name, tuple(pt), tuple(n), r, R, lead)
+            names.append(name)
+        channels.append(Channel(f"n{c}", names[0], names[1]))
+    return ManifoldSpec(f"random manifold {seed}", (0.0, 0.0, 0.0), tuple(size), ports, channels)
+
+
+# ── Routing ──────────────────────────────────────────────────────────────────
+def _crown(t: np.ndarray) -> np.ndarray:
+    """Teardrop weight from the channel direction: 0 where it climbs at OVERHANG
+    or steeper, rising so the crown flanks never overhang more than OVERHANG.
+    A round bore tilted by alpha has a ceiling normal cos(alpha) off vertical;
+    a crown of height h has cos(phi) cos(alpha) with cos(phi) = r / h."""
+    cos_a = np.sqrt(np.clip(1.0 - t[..., 1] ** 2, 0.0, 1.0))
+    need = CROWN_MARGIN * cos_a / math.cos(math.radians(OVERHANG))
+    return np.clip((need - 1.0) / (H_MAX - 1.0), 0.0, 1.0)
+
+
+def _seg_crown(x: np.ndarray) -> np.ndarray:
+    """Crown weight of each segment, from its own slope, stored at its first
+    node (the last node repeats the last segment's). Constant along a segment:
+    a crown that shrank along a climbing segment would tilt its ceiling flatter."""
+    e = np.diff(x, axis=0)
+    c = _crown(e / np.maximum(np.linalg.norm(e, axis=1, keepdims=True), 1e-12))
+    return np.concatenate([c, c[-1:]])
+
+
+def _node_crown(x: np.ndarray) -> np.ndarray:
+    """The tallest crown at each node (of the segments either side): for clearance."""
+    c = _seg_crown(x)
+    return np.maximum(c, np.concatenate([c[:1], c[:-1]]))
+
+
+def _tangents(x: np.ndarray) -> np.ndarray:
+    t = np.empty_like(x)
+    t[1:-1] = x[2:] - x[:-2]
+    t[0], t[-1] = x[1] - x[0], x[-1] - x[-2]
+    return t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
+
+
+def _resample(x: np.ndarray, ds: float) -> np.ndarray:
+    seg = np.linalg.norm(np.diff(x, axis=0), axis=1)
+    s = np.concatenate([[0.0], np.cumsum(seg)])
+    n = max(int(math.ceil(s[-1] / ds)), 2)
+    si = np.linspace(0.0, s[-1], n + 1)
+    return np.stack([np.interp(si, s, x[:, a]) for a in range(3)], 1)
+
+
+def _hermite(a, ta, b, tb, n=64):
+    """A cubic from a (leaving along ta) to b (arriving along tb): the straight
+    path between the ports, bent only enough to leave and enter each lead-in
+    tangentially."""
+    L = np.linalg.norm(b - a)
+    s = np.linspace(0.0, 1.0, n)[:, None]
+    h00, h10 = 2 * s ** 3 - 3 * s ** 2 + 1, s ** 3 - 2 * s ** 2 + s
+    h01, h11 = -2 * s ** 3 + 3 * s ** 2, s ** 3 - s ** 2
+    return h00 * a + h10 * ta * L + h01 * b + h11 * tb * L
+
+
+def _turns(x):
+    """Turning angle (rad) at each interior node of a polyline."""
+    t = np.diff(x, axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
+    return np.arccos(np.clip((t[1:] * t[:-1]).sum(1), -1.0, 1.0))
+
+
+MIN_BEND = 1.5        # least bend radius over bore diameter (Darby's long-radius elbows)
+
+
+@dataclass
+class Route:
+    """One routed channel: nodes (outside extension, lead-in, free curve,
+    lead-in, outside extension) with the bore radius and crown weight at each."""
+    channel: Channel
+    x: np.ndarray
+    r: np.ndarray
+    w: np.ndarray
+    n_lead: tuple         # fixed nodes at each end
+
+
+class Router:
+    """Differential-growth router: straight lines in, collision-free smooth
+    channels out."""
+
+    def __init__(self, spec: ManifoldSpec, ds: float = DS, seed: int = 0):
+        self.spec, self.ds = spec, ds
+        self.lo, self.hi = np.asarray(spec.lo, float), np.asarray(spec.hi, float)
+        rng = np.random.default_rng(seed)
+        self.lead_a, self.lead_b, self.free = [], [], []
+        for ch in spec.channels:
+            pa, pb = spec.ports[ch.a], spec.ports[ch.b]
+            la, lb = self._lead(pa), self._lead(pb)[::-1]
+            line = _resample(_hermite(la[-1], np.asarray(pa.inward, float), lb[0], -np.asarray(pb.inward, float)), ds)
+            line[1:-1] += rng.normal(scale=0.05, size=line[1:-1].shape)   # break exact symmetry
+            self.lead_a.append(la)
+            self.lead_b.append(lb)
+            self.free.append(line)
+        # the valve bolt holes are obstacles: fixed points down each hole
+        obs = []
+        for pad in spec.pads:
+            for bx, bz in pad.bolts:
+                for y in np.arange(self.hi[1] - pad.bolt_depth - 1.0, self.hi[1] + 0.01, ds):
+                    obs.append((bx, y, bz, pad.bolt_r))
+        self.obstacles = np.asarray(obs, float).reshape(-1, 4)
+
+    def _lead(self, port: Port) -> np.ndarray:
+        """Fixed nodes: 2 mm outside the face (so the bore opens cleanly), then
+        along the port axis for the lead-in."""
+        p, n = np.asarray(port.point, float), np.asarray(port.inward, float)
+        k = max(int(math.ceil(port.lead / self.ds)), 1)
+        return np.concatenate([[p - 2.0 * n], p + n * np.linspace(0.0, port.lead, k + 1)[:, None]])
+
+    def _radius(self, i: int, n_free: int) -> np.ndarray:
+        """Bore radius along channel i: each port's radius through its lead-in;
+        along the free curve the larger of the two, narrowing smoothly to the
+        smaller port over the last TAPER of the curve (a drill can't do that)."""
+        ch = self.spec.channels[i]
+        ra, rb = self.spec.ports[ch.a].r, self.spec.ports[ch.b].r
+        la, lb = len(self.lead_a[i]), len(self.lead_b[i])
+        u = np.linspace(0.0, 1.0, n_free)
+        if rb > ra:
+            u = 1.0 - u
+        g = np.clip((u - (1.0 - TAPER)) / TAPER, 0.0, 1.0)
+        free = max(ra, rb) - abs(ra - rb) * g * g * (3.0 - 2.0 * g)
+        return np.concatenate([np.full(la - 1, ra), free, np.full(lb - 1, rb)])
+
+    def _assemble(self):
+        xs, rs, own, net, fixed = [], [], [], [], []
+        nets = {}
+        for i, ch in enumerate(self.spec.channels):
+            x = np.concatenate([self.lead_a[i][:-1], self.free[i], self.lead_b[i][1:]])
+            r = self._radius(i, len(self.free[i]))
+            f = np.ones(len(x), bool)
+            f[len(self.lead_a[i]):len(x) - len(self.lead_b[i])] = False
+            xs.append(x)
+            rs.append(r)
+            own.append(np.full(len(x), i))
+            net.append(np.full(len(x), nets.setdefault(ch.net, len(nets))))
+            fixed.append(f)
+        return xs, rs, np.concatenate(own), np.concatenate(net), np.concatenate(fixed)
+
+    def _energy(self, z, shapes, fixed_parts, reff, routs, wc):
+        """Length, bending, clearance and bend-radius terms, and their gradient
+        with respect to the free nodes (flattened in z)."""
+        E, G, off = 0.0, [], 0
+        xs = []
+        for i, n in enumerate(shapes):
+            f = z[off:off + 3 * n].reshape(n, 3)
+            off += 3 * n
+            la, lb = fixed_parts[i]
+            xs.append(np.concatenate([la, f, lb]))
+        X = np.concatenate(xs)
+        grad = np.zeros_like(X)
+        start = 0
+        for i, x in enumerate(xs):
+            g = grad[start:start + len(x)]
+            e = np.diff(x, axis=0)                              # length: sum |e|^2
+            E += self.w_len * (e * e).sum()
+            g[:-1] -= 2 * self.w_len * e
+            g[1:] += 2 * self.w_len * e
+            v = x[:-2] - 2 * x[1:-1] + x[2:]                    # bending: sum |v|^2
+            E += self.w_bend * (v * v).sum()
+            gv = 2 * self.w_bend * v
+            # bend radius cap: curvature |v| / l^2 <= 1 / (MIN_BEND D), l^2 the mean of the two segments' squares
+            vn = np.linalg.norm(v, axis=1)
+            c = 1.0 / (2.0 * 1.1 * MIN_BEND * self._r_nodes[i][1:-1])      # 10% margin
+            ex = np.maximum(vn - c * 0.5 * ((e[:-1] ** 2).sum(1) + (e[1:] ** 2).sum(1)), 0.0)
+            E += self.w_cap * (ex * ex).sum()
+            gx = 2 * self.w_cap * ex
+            gv += (gx / np.maximum(vn, 1e-12))[:, None] * v
+            g[:-2] += gv
+            g[1:-1] -= 2 * gv
+            g[2:] += gv
+            ge = (gx * c)[:, None]                               # minus d(cap)/dx through the segment lengths
+            g[:-2] += ge * e[:-1]
+            g[1:-1] -= ge * e[:-1]
+            g[1:-1] += ge * e[1:]
+            g[2:] -= ge * e[1:]
+            start += len(x)
+        # clearance between nets, and from the bolt holes
+        P = np.concatenate([X, self.obstacles[:, :3]])
+        Rp = np.concatenate([reff, self.obstacles[:, 3]])
+        netp = np.concatenate([self._net, np.full(len(self.obstacles), -1)])
+        d = X[:, None, :] - P[None]
+        dist = np.sqrt((d * d).sum(2)) + 1e-12
+        over = np.maximum(reff[:, None] + Rp[None] + WEB - dist, 0.0)
+        over[netp[None, :] == self._net[:, None]] = 0.0
+        over[:, :len(X)] *= np.triu(np.ones((len(X), len(X)), bool), 1)   # each node pair once
+        E += wc * (over * over).sum()
+        gp = (-2 * wc * over / dist)[:, :, None] * d
+        grad += gp.sum(1)
+        grad -= gp[:, :len(X)].sum(0)
+        # keep the free nodes only
+        G, start = [], 0
+        for i, x in enumerate(xs):
+            la, lb = fixed_parts[i]
+            G.append(grad[start + len(la):start + len(x) - len(lb)].ravel())
+            start += len(x)
+        return E, np.concatenate(G)
+
+    def solve(self, rounds: int = 5, w_len: float = 1.0, w_bend: float = 4.0, w_cap: float = 4000.0,
+              verbose: bool = False):
+        """Minimise length + bending subject to clearance and the bend-radius
+        cap (as penalties that stiffen each round); between rounds the curves
+        are resampled to the node spacing, so they grow where pushed out."""
+        from scipy.optimize import minimize
+        self.w_len, self.w_bend, self.w_cap = w_len, w_bend, w_cap
+        self.iterations = 0
+        for rnd in range(rounds):
+            wc = 30.0 * 4.0 ** rnd
+            self.free = [_resample(f, self.ds) for f in self.free]
+            xs, rs, own, net, fixed = self._assemble()
+            self._net = net
+            self._r_nodes = rs
+            w = np.concatenate([_node_crown(x) for x in xs])
+            reff = np.concatenate(rs) * (1.0 + w * (H_MAX - 1.0))
+            shapes, parts, z0, lo_b, hi_b = [], [], [], [], []
+            for i, x in enumerate(xs):
+                la = len(self.lead_a[i])
+                lb = len(self.lead_b[i])
+                f = x[la:len(x) - lb]
+                shapes.append(len(f))
+                parts.append((x[:la], x[len(x) - lb:]))
+                z0.append(f.ravel())
+                rout = rs[i][la:len(x) - lb][:, None] + WALL
+                lo_b.append(np.broadcast_to(self.lo + rout, f.shape).ravel())
+                hi_b.append(np.broadcast_to(self.hi - rout, f.shape).ravel())
+            z0 = np.clip(np.concatenate(z0), np.concatenate(lo_b), np.concatenate(hi_b))
+            res = minimize(self._energy, z0, args=(shapes, parts, reff, None, wc), jac=True, method="L-BFGS-B",
+                           bounds=list(zip(np.concatenate(lo_b), np.concatenate(hi_b))),
+                           options={"maxiter": 800})
+            self.iterations += res.nit
+            off = 0
+            for i, n in enumerate(shapes):
+                f = res.x[off:off + 3 * n].reshape(n, 3)
+                off += 3 * n
+                self.free[i] = np.concatenate([self.lead_a[i][-1:], f, self.lead_b[i][:1]])
+            if verbose:
+                g = geometry_checks_routes(self.routes())
+                print(f"    round {rnd}: {res.nit} steps, web {g['web']:.2f} mm, bend r/D {g['bend_r_over_d']:.2f}")
+        return self.routes(simplify=True)
+
+    def routes(self, simplify: bool = False) -> list:
+        """The channels as Routes. simplify drops the nodes inside the straight
+        lead-ins (they only mattered for clearance while routing), which keeps
+        the part's parameter block small."""
+        out = []
+        for i, ch in enumerate(self.spec.channels):
+            la, lb = self.lead_a[i], self.lead_b[i]
+            x = np.concatenate([la[:-1], self.free[i], lb[1:]])
+            r = self._radius(i, len(self.free[i]))
+            w = _seg_crown(x)
+            n_a, n_b = len(la), len(lb)
+            if simplify:
+                keep = np.ones(len(x), bool)
+                keep[2:n_a - 1] = False                       # ext, port, ..., tip
+                keep[len(x) - n_b + 1:len(x) - 2] = False     # tip, ..., port, ext
+                x, r, w = x[keep], r[keep], w[keep]
+                n_a, n_b = min(n_a, 3), min(n_b, 3)
+            out.append(Route(ch, x, r, w, (n_a, n_b)))
+        return out
+
+
+# ── Supports ─────────────────────────────────────────────────────────────────
+def strut_candidates(routes, spec):
+    """Points on the underside of the part that need holding up: (x, y, z, R).
+    Tubes: wherever they run flatter than OVERHANG, at every low point and then
+    every 4 R (1 + 2 sin(alpha) / sin(OVERHANG)) along the run. Horizontal port
+    bosses: under the keel. Pads: along the bottom of the hopper."""
+    out = []
+    lim = math.sin(math.radians(OVERHANG))
+    for rt in routes:
+        x, r = rt.x, rt.r
+        t = _tangents(x)
+        sin_a = np.abs(t[:, 1])
+        R = r + WALL
+        flat = sin_a < lim
+        flat[:2] = flat[-2:] = False                # outside the face
+        s_since = 1e9
+        for i in range(2, len(x) - 2):
+            if not flat[i]:
+                s_since = 1e9
+                continue
+            low = x[i, 1] <= x[i - 1, 1] and x[i, 1] <= x[i + 1, 1]
+            gap = 4.0 * R[i] * (1.0 + 2.0 * sin_a[i] / lim)
+            s_since += np.linalg.norm(x[i] - x[i - 1])
+            if low or s_since >= gap:
+                out.append((x[i, 0], x[i, 1] - R[i] * 0.98, x[i, 2], R[i]))
+                s_since = 0.0
+    for p in spec.ports.values():
+        n = np.asarray(p.inward, float)
+        if p.boss_r > 0 and abs(n[1]) < 0.5:
+            c = np.asarray(p.point, float) + n * 0.45 * p.lead
+            out.append((c[0], c[1] - p.boss_r * H_MAX * 0.98, c[2], p.boss_r * 0.5))
+    for pad in spec.pads:
+        y = spec.hi[1] - pad.t - min(pad.hx, pad.hz)
+        half = abs(pad.hx - pad.hz)
+        along = 0 if pad.hx >= pad.hz else 2
+        for u in (-half, 0.0, half):
+            c = [pad.cx, y + 0.5, pad.cz]
+            c[along] += u
+            out.append((c[0], c[1], c[2], 6.0))
+    return np.asarray(out, float).reshape(-1, 4)
+
+
+def place_struts(routes, spec, body_fn, step=0.5):
+    """Drop a strut from each candidate to the first solid below (or the build
+    plate). body_fn(P) is the part without struts."""
+    cand = strut_candidates(routes, spec)
+    floor = spec.lo[1]
+    struts = []
+    if not len(cand):
+        return np.zeros((0, 5))
+    ys = np.arange(spec.hi[1], floor - step, -step)
+    for x, y, z, R in cand:
+        col = ys[ys < y - 0.3]
+        if len(col) == 0:
+            continue
+        solid = body_fn(np.stack([np.full_like(col, x), col, np.full_like(col, z)], 1)) < -0.3
+        on = int(np.argmin(solid)) if not solid.all() else len(solid)
+        if on * step > 1.0:              # already sits on metal (another tube's wall): nothing to hold
+            continue
+        hit = on + np.flatnonzero(solid[on:])
+        y_bot = col[hit[0]] - 0.5 if len(hit) else floor - 1.0
+        if y - y_bot < 1.5:
+            continue
+        rs = float(np.clip(0.3 * R, 1.2, 2.5))
+        struts.append((x, z, y + 0.6 * rs, y_bot, rs))
+    return np.asarray(struts, float).reshape(-1, 5)
+
+
+# ── The part ─────────────────────────────────────────────────────────────────
+N_HEAD = 16
+
+
+def pack_params(routes, spec, struts, blend=BLEND, flow=False):
+    """Params: a header of counts, then per channel (first node, node count,
+    bounding box of its bore), the nodes (x, y, z, r, w), struts (x, z, y top,
+    y bottom, r), pads (cx, cz, y top, hx, hz, plate, depth, 0), bosses (point,
+    axis, R, length, keel weight) and bolt holes (x, z, y top, r, depth)."""
+    k = [0.0] * N_HEAD
+    lo, hi = spec.lo, spec.hi
+    bosses = [p for p in spec.ports.values() if p.boss_r > 0]
+    bolts = [(bx, bz, hi[1], pad.bolt_r, pad.bolt_depth) for pad in spec.pads for bx, bz in pad.bolts]
+    k[0:8] = [WALL, len(routes), len(struts), len(spec.pads), len(bosses), len(bolts), blend, H_MAX - 1.0]
+    k[8:14] = [*lo, *hi]
+    k[14] = 1.0 if flow else 0.0      # 1: draw the flow volume (the oil) instead of the part
+    k[15] = cap_weight(H_MAX - 1.0)
+    table, nodes = [], []
+    start = 0
+    for rt in routes:
+        ext = rt.r * H_MAX
+        blo = (rt.x - ext[:, None]).min(0)
+        bhi = (rt.x + ext[:, None]).max(0)
+        table += [start, len(rt.x), *blo, *bhi]
+        nodes += np.column_stack([rt.x, rt.r, rt.w]).ravel().tolist()
+        start += len(rt.x)
+    k += table + nodes
+    k += np.asarray(struts, float).ravel().tolist()
+    for pad in spec.pads:
+        k += [pad.cx, pad.cz, hi[1], pad.hx, pad.hz, pad.t, pad.t + min(pad.hx, pad.hz), 0.0]
+    for p in bosses:
+        n = np.asarray(p.inward, float)
+        k += [*p.point, *n, p.boss_r, p.lead, 1.0 if abs(n[1]) < 0.5 else 0.0]
+    for b in bolts:
+        k += list(b)
+    return k
+
+
+def _smin(a, b, k):
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * k * 0.25
+
+
+def _tear(u, v, r, w, hm):
+    """2D teardrop, crown up: a circle of radius r with tangent flanks meeting at
+    height r (1 + w hm)."""
+    hh = r * (1.0 + w * hm)
+    c = r / hh
+    s = np.sqrt(np.maximum(1.0 - c * c, 0.0))
+    e = s * v - c * u
+    circle = np.sqrt(u * u + v * v) - r
+    apex = np.sqrt(u * u + (v - hh) ** 2)
+    flank = s * u + c * v - r
+    return np.where(e <= 0.0, circle, np.where(e >= hh * s, apex, flank))
+
+
+def cap_weight(hm):
+    """Least crown weight of a joint cap: the 45 deg crown a level bore gets."""
+    return min((CROWN_MARGIN * math.sqrt(2.0) - 1.0) / hm, 1.0)
+
+
+def _seg_bore(P, a, b, ra, rb, wa, wb, hm, wc):
+    """Distance to the bore of each segment: P (N, 3); a, b (M, 3) -> (N, M).
+    A segment is its teardrop prism cut square at the nodes, and each node gets a
+    cap: the teardrop spun about the vertical, a ball under a 45 deg cone. Caps
+    fill the outside of each bend; spun about the vertical (not about the
+    segment's own crown direction) they never overhang, at a bend or a dead end."""
+    ba = b - a
+    l2 = np.maximum((ba * ba).sum(1), 1e-12)
+    ln = np.sqrt(l2)
+    pa = P[:, None, :] - a[None]
+    hr = (pa * ba[None]).sum(2) / l2
+    h = np.clip(hr, 0.0, 1.0)
+    v = pa - hr[..., None] * ba[None]
+    t = ba / ln[:, None]
+    up = np.array([0.0, 1.0, 0.0])[None] - t[:, 1:2] * t
+    ul = np.linalg.norm(up, axis=1)
+    deg = ul < 1e-4
+    up = np.where(deg[:, None], np.array([1.0, 0.0, 0.0]), up / np.maximum(ul, 1e-12)[:, None])
+    w = np.broadcast_to(wa[None], h.shape) * (~deg)[None]
+    qv = (v * up[None]).sum(2)
+    qu = np.linalg.norm(v - qv[..., None] * up[None], axis=2)
+    d2 = _tear(qu, qv, ra + h * (rb - ra), w, hm)
+    ex = (np.abs(hr - 0.5) - 0.5) * ln                   # past the square end
+    tube = np.minimum(np.maximum(d2, ex), 0.0) + np.hypot(np.maximum(d2, 0.0), np.maximum(ex, 0.0))
+    for e, re, we in ((a, ra, wa), (b, rb, wb)):
+        d = P[:, None, :] - e[None]
+        cap = _tear(np.sqrt(d[..., 0] ** 2 + d[..., 2] ** 2), d[..., 1], re, np.maximum(we, wc), hm)
+        tube = np.minimum(tube, cap)
+    return tube
+
+
+def _boss(P, o, ax, R, L, w, hm):
+    v = P - o
+    al = (v * ax).sum(1)
+    up = np.array([0.0, 1.0, 0.0]) - ax[1] * ax
+    ul = np.linalg.norm(up)
+    if ul < 1e-4:
+        up, w = np.array([1.0, 0.0, 0.0]), 0.0
+    else:
+        up = up / ul
+    qv = (v * up).sum(1)
+    side = v - al[:, None] * ax - qv[:, None] * up
+    d2 = _tear(np.linalg.norm(side, axis=1), -qv, R, w, hm)
+    return np.maximum(np.maximum(d2, (d2 + al - L) * math.sqrt(0.5)), -al - 2.0)
+
+
+def manifold_sdf(P, k, parts=("struts", "pads", "bosses", "bolts")):
+    """The part: tube walls (the bore field offset by WALL), with struts, pads
+    and bosses blended on, clipped to the volume, minus the bores and bolt holes."""
+    P = np.asarray(P, float)
+    k = np.asarray(k, float)
+    wall, nch, nst, npd, nbs, nbl, kb, hm = k[0], *k[1:6].astype(int), k[6], k[7]
+    lo, hi = k[8:11], k[11:14]
+    oc = N_HEAD
+    on = oc + 8 * nch
+    nn = int(k[oc + 8 * (nch - 1)] + k[oc + 8 * (nch - 1) + 1]) if nch else 0
+    os_ = on + 5 * nn
+    op = os_ + 5 * nst
+    ob = op + 8 * npd
+    ol = ob + 9 * nbs
+    nodes = k[on:os_].reshape(-1, 5)
+    bore = np.full(len(P), 1e9)
+    for c in range(nch):
+        t = oc + 8 * c
+        blo, bhi = k[t + 2:t + 5], k[t + 5:t + 8]
+        dq = np.maximum(np.maximum(blo - P, P - bhi), 0.0)
+        # the box holds the bore: skip a channel whose box is farther than the nearest bore so far
+        # (never from inside the box, where bores of one net overlap and the deepest must win)
+        live = np.linalg.norm(dq, axis=1) <= np.maximum(bore, 0.0)
+        if not live.any():
+            continue
+        s0, n = int(k[t]), int(k[t + 1])
+        nd = nodes[s0:s0 + n]
+        Q = P[live]
+        best = bore[live]
+        for j in range(0, n - 1, 64):                      # chunks keep the (N, M) arrays small
+            a, b = nd[j:j + 65][:-1], nd[j + 1:j + 65]
+            d = _seg_bore(Q, a[:, :3], b[:, :3], a[:, 3], b[:, 3], a[:, 4], b[:, 4], hm, k[15])
+            best = np.minimum(best, d.min(1))
+        bore[live] = best
+    q = np.abs(P - 0.5 * (lo + hi)) - 0.5 * (hi - lo)
+    env = np.linalg.norm(np.maximum(q, 0.0), axis=1) + np.minimum(q.max(1), 0.0)
+    if k[14] > 0.5:
+        return np.maximum(bore, env)
+    body = bore - wall
+    if "struts" in parts:
+        for s in k[os_:op].reshape(-1, 5):
+            yy = np.clip(P[:, 1], s[3], s[2])
+            d = np.sqrt((P[:, 0] - s[0]) ** 2 + (P[:, 1] - yy) ** 2 + (P[:, 2] - s[1]) ** 2) - s[4]
+            body = _smin(body, d, kb)
+    if "pads" in parts:
+        for pd in k[op:ob].reshape(-1, 8):
+            cx, cz, ytop, hx, hz, tp, depth = pd[:7]
+            q = np.abs(P - np.array([cx, ytop - 0.5 * depth, cz])) - np.array([hx, 0.5 * depth, hz])
+            box = np.linalg.norm(np.maximum(q, 0.0), axis=1) + np.minimum(q.max(1), 0.0)
+            yf = ytop - tp
+            hop_x = ((np.abs(P[:, 0] - cx) - hx) - (P[:, 1] - yf)) * math.sqrt(0.5)
+            hop_z = ((np.abs(P[:, 2] - cz) - hz) - (P[:, 1] - yf)) * math.sqrt(0.5)
+            body = _smin(body, np.maximum(box, np.maximum(hop_x, hop_z)), kb)
+    if "bosses" in parts:
+        for bs in k[ob:ol].reshape(-1, 9):
+            body = _smin(body, _boss(P, bs[0:3], bs[3:6], bs[6], bs[7], bs[8], hm), kb)
+    body = np.maximum(body, env)
+    holes = bore
+    if "bolts" in parts:
+        for bl in k[ol:ol + 5 * nbl].reshape(-1, 5):
+            x, z, ytop, r, depth = bl
+            d = np.maximum(np.sqrt((P[:, 0] - x) ** 2 + (P[:, 2] - z) ** 2) - r,
+                           np.maximum(ytop - depth - P[:, 1], P[:, 1] - ytop - 1.0))
+            holes = np.minimum(holes, d)
+    return np.maximum(body, -holes)
+
+
+def bore_field(P, k):
+    """The flow volume alone (negative in the oil), from the packed params."""
+    P = np.asarray(P, float)
+    k = np.asarray(k, float)
+    nch = int(k[1])
+    oc = N_HEAD
+    on = oc + 8 * nch
+    nn = int(k[oc + 8 * (nch - 1)] + k[oc + 8 * (nch - 1) + 1])
+    nodes = k[on:on + 5 * nn].reshape(-1, 5)
+    bore = np.full(len(P), 1e9)
+    for c in range(nch):
+        t = oc + 8 * c
+        s0, n = int(k[t]), int(k[t + 1])
+        nd = nodes[s0:s0 + n]
+        for j in range(0, n - 1, 64):
+            a, b = nd[j:j + 65][:-1], nd[j + 1:j + 65]
+            d = _seg_bore(P, a[:, :3], b[:, :3], a[:, 3], b[:, 3], a[:, 4], b[:, 4], k[7], k[15])
+            bore = np.minimum(bore, d.min(1))
+    return bore
+
+
+WGSL_HELPERS = """
+fn PFX_tear(u: f32, v: f32, r: f32, w: f32, hm: f32) -> f32 {
+    let hh = r * (1.0 + w * hm);
+    let c = r / hh;
+    let s = sqrt(max(1.0 - c * c, 0.0));
+    let e = s * v - c * u;
+    if (e <= 0.0) { return length(vec2<f32>(u, v)) - r; }
+    if (e >= hh * s) { return length(vec2<f32>(u, v - hh)); }
+    return s * u + c * v - r;
+}
+
+fn PFX_cap(p: vec3<f32>, q: vec3<f32>, r: f32, w: f32, hm: f32) -> f32 {
+    let d = p - q;
+    return PFX_tear(length(d.xz), d.y, r, w, hm);
+}
+
+fn PFX_seg(p: vec3<f32>, qa: vec3<f32>, qb: vec3<f32>, ra: f32, rb: f32, wa: f32, wb: f32, hm: f32, wc: f32) -> f32 {
+    let ba = qb - qa;
+    let l2 = max(dot(ba, ba), 1e-12);
+    let ln = sqrt(l2);
+    let hr = dot(p - qa, ba) / l2;
+    let h = clamp(hr, 0.0, 1.0);
+    let v = p - (qa + hr * ba);
+    let t = ba / ln;
+    var up = vec3<f32>(0.0, 1.0, 0.0) - t.y * t;
+    let ul = length(up);
+    var w = wa;
+    if (ul < 1e-4) { up = vec3<f32>(1.0, 0.0, 0.0); w = 0.0; } else { up = up / ul; }
+    let qv = dot(v, up);
+    let qu = length(v - qv * up);
+    let d2 = PFX_tear(qu, qv, ra + h * (rb - ra), w, hm);
+    let ex = (abs(hr - 0.5) - 0.5) * ln;
+    let tube = min(max(d2, ex), 0.0) + length(max(vec2<f32>(d2, ex), vec2<f32>(0.0)));
+    return min(tube, min(PFX_cap(p, qa, ra, max(wa, wc), hm), PFX_cap(p, qb, rb, max(wb, wc), hm)));
+}
+
+fn PFX_smin(a: f32, c: f32, k: f32) -> f32 {
+    let h = max(k - abs(a - c), 0.0) / k;
+    return min(a, c) - h * h * k * 0.25;
+}
+
+fn PFX_boss(p: vec3<f32>, o: vec3<f32>, ax: vec3<f32>, R: f32, L: f32, w0: f32, hm: f32) -> f32 {
+    let v = p - o;
+    let al = dot(v, ax);
+    var up = vec3<f32>(0.0, 1.0, 0.0) - ax.y * ax;
+    let ul = length(up);
+    var w = w0;
+    if (ul < 1e-4) { up = vec3<f32>(1.0, 0.0, 0.0); w = 0.0; } else { up = up / ul; }
+    let qv = dot(v, up);
+    let side = v - al * ax - qv * up;
+    let d2 = PFX_tear(length(side), -qv, R, w, hm);
+    return max(max(d2, (d2 + al - L) * 0.70710678), -al - 2.0);
+}
+"""
+
+WGSL_BODY = """
+    let wall = k[0];
+    let nch = u32(k[1]);
+    let nst = u32(k[2]);
+    let npd = u32(k[3]);
+    let nbs = u32(k[4]);
+    let nbl = u32(k[5]);
+    let kb = k[6];
+    let hm = k[7];
+    let wc = k[15];
+    let lo = vec3<f32>(k[8], k[9], k[10]);
+    let hi = vec3<f32>(k[11], k[12], k[13]);
+    let oc = 16u;
+    let on = oc + 8u * nch;
+    var nn = 0u;
+    if (nch > 0u) { nn = u32(k[oc + 8u * (nch - 1u)]) + u32(k[oc + 8u * (nch - 1u) + 1u]); }
+    let os = on + 5u * nn;
+    let op = os + 5u * nst;
+    let ob = op + 8u * npd;
+    let ol = ob + 9u * nbs;
+    var bore = 1e9;
+    for (var c = 0u; c < nch; c = c + 1u) {
+        let t = oc + 8u * c;
+        let blo = vec3<f32>(k[t + 2u], k[t + 3u], k[t + 4u]);
+        let bhi = vec3<f32>(k[t + 5u], k[t + 6u], k[t + 7u]);
+        let dq = max(max(blo - p, p - bhi), vec3<f32>(0.0));
+        if (length(dq) > max(bore, 0.0)) { continue; }
+        let s0 = u32(k[t]);
+        let n = u32(k[t + 1u]);
+        for (var i = s0; i + 1u < s0 + n; i = i + 1u) {
+            let ia = on + 5u * i;
+            let ib = ia + 5u;
+            let qa = vec3<f32>(k[ia], k[ia + 1u], k[ia + 2u]);
+            let qb = vec3<f32>(k[ib], k[ib + 1u], k[ib + 2u]);
+            let ra = k[ia + 3u];
+            let rb = k[ib + 3u];
+            // a sphere round the segment holds its bore: skip it if it can't win (never changes the min)
+            if (length(p - 0.5 * (qa + qb)) - 0.5 * length(qb - qa) - max(ra, rb) * (1.0 + hm) > max(bore, 0.0)) {
+                continue;
+            }
+            bore = min(bore, PFX_seg(p, qa, qb, ra, rb, k[ia + 4u], k[ib + 4u], hm, wc));
+        }
+    }
+    let qe = abs(p - 0.5 * (lo + hi)) - 0.5 * (hi - lo);
+    let env = length(max(qe, vec3<f32>(0.0))) + min(max(qe.x, max(qe.y, qe.z)), 0.0);
+    if (k[14] > 0.5) { return max(bore, env); }
+    var body = bore - wall;
+    for (var i = 0u; i < nst; i = i + 1u) {
+        let s = os + 5u * i;
+        let yy = clamp(p.y, k[s + 3u], k[s + 2u]);
+        let d = length(vec3<f32>(p.x - k[s], p.y - yy, p.z - k[s + 1u])) - k[s + 4u];
+        body = PFX_smin(body, d, kb);
+    }
+    for (var i = 0u; i < npd; i = i + 1u) {
+        let s = op + 8u * i;
+        let cx = k[s];
+        let cz = k[s + 1u];
+        let ytop = k[s + 2u];
+        let hx = k[s + 3u];
+        let hz = k[s + 4u];
+        let depth = k[s + 6u];
+        let q = abs(p - vec3<f32>(cx, ytop - 0.5 * depth, cz)) - vec3<f32>(hx, 0.5 * depth, hz);
+        let bx = length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+        let yf = ytop - k[s + 5u];
+        let hop_x = ((abs(p.x - cx) - hx) - (p.y - yf)) * 0.70710678;
+        let hop_z = ((abs(p.z - cz) - hz) - (p.y - yf)) * 0.70710678;
+        body = PFX_smin(body, max(bx, max(hop_x, hop_z)), kb);
+    }
+    for (var i = 0u; i < nbs; i = i + 1u) {
+        let s = ob + 9u * i;
+        let d = PFX_boss(p, vec3<f32>(k[s], k[s + 1u], k[s + 2u]), vec3<f32>(k[s + 3u], k[s + 4u], k[s + 5u]),
+                         k[s + 6u], k[s + 7u], k[s + 8u], hm);
+        body = PFX_smin(body, d, kb);
+    }
+    body = max(body, env);
+    var holes = bore;
+    for (var i = 0u; i < nbl; i = i + 1u) {
+        let s = ol + 5u * i;
+        let d = max(length(vec2<f32>(p.x - k[s], p.z - k[s + 1u])) - k[s + 3u],
+                    max(k[s + 2u] - k[s + 4u] - p.y, p.y - k[s + 2u] - 1.0));
+        holes = min(holes, d);
+    }
+    return max(body, -holes);
+"""
+
+
+class Manifold(CustomSDF):
+    """A routed manifold: tube walls, struts, pads and bosses, minus the bores."""
+    WGSL = WGSL_BODY
+    HELPERS = WGSL_HELPERS
+    LIPSCHITZ = 1.1             # margin over the measured 1.0 (an exact union of exact shapes)
+
+    def __init__(self, spec: ManifoldSpec, routes, struts, flow=False, **kw):
+        super().__init__(**kw)
+        self.spec, self.routes, self.struts = spec, routes, struts
+        self.iterations = 0              # optimiser steps that routed it (build_manifold sets it)
+        self._k = pack_params(routes, spec, struts, flow=flow)
+
+    def flow_volume(self, **kw) -> "Manifold":
+        """The oil: the bores alone, clipped to the volume (same formula, one flag)."""
+        f = Manifold(self.spec, self.routes, self.struts, flow=True, name="Flow volume", **kw)
+        f.material = Material(color=ti.Vector(list(OIL)), alpha=1.0, metallic=0.0, roughness=0.35, ior=1.5)
+        return f
+
+    def sdf_params(self):
+        return self._k
+
+    def sdf_numpy(self, p, k):
+        return manifold_sdf(p, k)
+
+    def sdf_bounds(self):
+        return tuple(self.spec.lo), tuple(self.spec.hi)
+
+    # -- analysis --
+    def volume_cm3(self, samples: int = 200_000, seed: int = 0, backend: str = "numpy") -> float:
+        lo, hi = map(np.asarray, self.sdf_bounds())
+        P = lo + np.random.default_rng(seed).random((samples, 3)) * (hi - lo)
+        d = manifold_sdf(P, self._k) if backend == "numpy" else np.asarray(self.evaluate(P, backend=backend))
+        return float((d < 0).mean() * np.prod(hi - lo) / 1000.0)
+
+
+def build_manifold(spec: ManifoldSpec | None = None, verbose: bool = False, **kw) -> Manifold:
+    spec = spec or iso4401_two_station()
+    router = Router(spec)
+    routes = router.solve(verbose=verbose)
+    k0 = pack_params(routes, spec, np.zeros((0, 5)))
+    struts = place_struts(routes, spec, lambda P: manifold_sdf(P, k0, parts=("pads", "bosses")))
+    m = Manifold(spec, routes, struts, name=spec.name, info={"role": "Auto-routed manifold, AlSi10Mg"}, **kw)
+    m.iterations = router.iterations
+    m.material = Material(color=ti.Vector(list(ALLOY)), alpha=1.0, metallic=0.9, roughness=0.45, ior=1.5)
+    return m
+
+
+# ── Hydraulics ───────────────────────────────────────────────────────────────
+def _churchill(re, rel):
+    a = (2.457 * math.log(1.0 / ((7.0 / re) ** 0.9 + 0.27 * rel))) ** 16
+    b = (37530.0 / re) ** 16
+    return 8.0 * ((8.0 / re) ** 12 + 1.0 / (a + b) ** 1.5) ** (1.0 / 12.0)
+
+
+def _vel_re(q_lpm, d_mm):
+    v = q_lpm / 60000.0 / (math.pi * (d_mm * 1e-3) ** 2 / 4.0)
+    return v, v * d_mm * 1e-3 / NU
+
+
+def pipe_loss(q_lpm, d_mm, l_mm, rough_mm):
+    v, re = _vel_re(q_lpm, d_mm)
+    return _churchill(re, rough_mm / d_mm) * (l_mm / d_mm) * 0.5 * RHO_OIL * v * v
+
+
+def fitting_loss(K, q_lpm, d_mm):
+    v, re = _vel_re(q_lpm, d_mm)
+    K1, Ki, Kd = K
+    return (K1 / re + Ki * (1.0 + Kd / (d_mm / 25.4) ** 0.3)) * 0.5 * RHO_OIL * v * v
+
+
+def _bend_K(theta_deg):
+    """Long-radius bend of total turn theta: Darby's 45, 90 and 180 deg values,
+    interpolated (and linear to zero below 45)."""
+    th = np.array([0.0, 45.0, 90.0, 180.0])
+    tab = np.array([[0.0, 0.0, 4.0], K_BEND_45, K_BEND_90, K_BEND_180])
+    t = min(theta_deg, 180.0)
+    return tuple(float(np.interp(t, th, tab[:, j])) for j in range(3))
+
+
+def _path_flow(routes, i):
+    """Flow multiplier at each node of route i: channels of one net that run on
+    top of each other from a shared port (the P and T trunks) carry both flows."""
+    rt = routes[i]
+    mult = np.ones(len(rt.x))
+    for j, other in enumerate(routes):
+        if j == i or other.channel.net != rt.channel.net:
+            continue
+        for end in (0, -1):
+            xs = rt.x if end == 0 else rt.x[::-1]
+            ys = other.x if (other.channel.a == rt.channel.a) == (end == 0) else other.x[::-1]
+            if np.linalg.norm(xs[0] - ys[0]) > 1e-6:
+                continue
+            m = min(len(xs), len(ys))
+            same = np.linalg.norm(xs[:m] - ys[:m], axis=1) < 0.3 * rt.r.min()
+            n = int(np.argmin(same)) if not same.all() else m
+            if end == 0:
+                mult[:n] += 1
+            else:
+                mult[len(mult) - n:] += 1
+    return mult
+
+
+def printed_loss(routes, i, rough=ROUGH_PRINTED):
+    """Pressure lost along route i (bar): friction in every segment at its own
+    diameter and flow, a long-radius bend for each run of turning, and a Y where
+    a shared trunk branches."""
+    rt = routes[i]
+    q = rt.channel.q
+    mult = _path_flow(routes, i)
+    x = rt.x[1:-1]                    # face to face
+    r, mult = rt.r[1:-1], mult[1:-1]
+    seg = np.linalg.norm(np.diff(x, axis=0), axis=1)
+    dp = 0.0
+    for j, L in enumerate(seg):
+        dp += pipe_loss(q * mult[j], 2.0 * 0.5 * (r[j] + r[j + 1]), L, rough)
+    t = np.diff(x, axis=0) / np.maximum(seg[:, None], 1e-12)
+    turn = np.degrees(np.arccos(np.clip((t[1:] * t[:-1]).sum(1), -1.0, 1.0)))
+    bending = turn > 0.5
+    j = 0
+    while j < len(turn):
+        if not bending[j]:
+            j += 1
+            continue
+        k0, total = j, 0.0
+        while j < len(turn) and (bending[j] or (j + 1 < len(turn) and bending[j + 1])):
+            total += turn[j]
+            j += 1
+        mid = (k0 + j) // 2 + 1
+        dp += fitting_loss(_bend_K(total), q * mult[mid], 2.0 * r[mid])
+    for j in range(1, len(mult)):
+        if mult[j] != mult[j - 1]:
+            dp += fitting_loss(K_TEE_LR, q, 2.0 * r[j])
+    return dp / 1e5
+
+
+def drilled_block():
+    """The conventional block it replaces: 6061, same envelope, ports and pads.
+    P and T galleries (10 mm) drilled in from their end ports, 7 mm cross-holes
+    down from each pad port; A and B drilled in from the front and back faces at
+    12 mm and met by a cross-hole from the pad. Returns the holes (diameter,
+    length) and the losses along each path at 20 L/min per station."""
+    q, R = 20.0, ROUGH_DRILLED
+    holes = [(10.0, 104.0), (10.0, 101.0)]            # P and T galleries
+    holes += [(7.0, 24.0)] * 4                        # P and T cross-holes, pad to gallery
+    holes += [(7.0, 41.5)] * 4 + [(7.0, 39.0)] * 2 + [(7.0, 38.0)] * 2   # A, B: down and across
+    holes += [(4.2, 11.0)] * 8                        # valve bolt holes
+    paths = {
+        "1P": [("p", 2 * q, 10, 41.5), ("k", K_STUB_BRANCH, q, 7), ("p", q, 7, 24)],
+        "2P": [("p", 2 * q, 10, 41.5), ("k", K_STUB_RUN, 2 * q, 10), ("p", q, 10, 60),
+               ("k", K_MITRE, q, 7), ("p", q, 7, 24)],
+        "1T": [("p", q, 7, 24), ("k", K_MITRE, q, 7), ("p", q, 10, 60), ("k", K_STUB_RUN, 2 * q, 10),
+               ("p", 2 * q, 10, 38.5)],
+        "2T": [("p", q, 7, 24), ("k", K_STUB_BRANCH, q, 7), ("p", 2 * q, 10, 38.5)],
+        "1A": [("p", q, 7, 38), ("k", K_MITRE, q, 7), ("p", q, 7, 35.5)],
+        "1B": [("p", q, 7, 38), ("k", K_MITRE, q, 7), ("p", q, 7, 34.5)],
+    }
+    paths["2A"], paths["2B"] = paths["1A"], paths["1B"]
+    loss = {}
+    for name, els in paths.items():
+        dp = 0.0
+        for e in els:
+            dp += pipe_loss(e[1], e[2], e[3], R) if e[0] == "p" else fitting_loss(e[1], e[2], e[3])
+        loss[name] = dp / 1e5
+    vol = np.prod(BLOCK) / 1000.0 - sum(math.pi * d * d / 4.0 * L for d, L in holes) / 1000.0
+    return {"volume_cm3": vol, "mass_g": vol * RHO_BAR, "loss_bar": loss}
+
+
+def _pad_port(rt):
+    """The valve-side port name of a route ('1P', '2A', ...), or its b port."""
+    ch = rt.channel
+    return ch.b if ch.b[0].isdigit() else ch.a
+
+
+def compare(m: Manifold, samples: int = 200_000, backend: str = "numpy") -> dict:
+    vol = m.volume_cm3(samples, backend=backend)
+    drilled = drilled_block()
+    loss = {_pad_port(rt): printed_loss(m.routes, i) for i, rt in enumerate(m.routes)}
+    return {"volume_cm3": vol, "mass_g": vol * RHO_PRINT, "loss_bar": loss, "drilled": drilled,
+            "mass_ratio": drilled["mass_g"] / (vol * RHO_PRINT),
+            "loss_ratio": {p: drilled["loss_bar"][p] / loss[p] for p in loss}}
+
+
+def geometry_checks(m: Manifold) -> dict:
+    """Least web between bores of different nets, and the tightest bend
+    (radius over diameter) on any channel."""
+    return geometry_checks_routes(m.routes)
+
+
+def geometry_checks_routes(rts) -> dict:
+    web, bend = 1e9, 1e9
+    for i, a in enumerate(rts):
+        for j, b in enumerate(rts):
+            if j <= i or a.channel.net == b.channel.net:
+                continue
+            d = np.linalg.norm(a.x[:, None] - b.x[None], axis=2)
+            ra = a.r * (1.0 + a.w * (H_MAX - 1.0))
+            rb = b.r * (1.0 + b.w * (H_MAX - 1.0))
+            web = min(web, float((d - ra[:, None] - rb[None]).min()))
+        x = a.x[1:-1]                               # face to face
+        if len(x) > 4:
+            for s in range(1, len(x) - 1):
+                p0, p1, p2 = x[s - 1], x[s], x[s + 1]
+                ang = math.acos(np.clip(np.dot(p1 - p0, p2 - p1) / (np.linalg.norm(p1 - p0) * np.linalg.norm(p2 - p1)), -1, 1))
+                if ang > 1e-3:
+                    R = 0.5 * (np.linalg.norm(p1 - p0) + np.linalg.norm(p2 - p1)) / ang
+                    bend = min(bend, R / (2.0 * a.r[s + 1]))
+    return {"web": web, "bend_r_over_d": bend}
+
+
+def print_report(m: Manifold, cmp: dict | None = None) -> None:
+    cmp = cmp or compare(m)
+    d = cmp["drilled"]
+    g = geometry_checks(m)
+    print(f"  {m.spec.name}: {len(m.routes)} channels routed in {m.iterations} steps, "
+          f"{len(m.struts)} struts; least web {g['web']:.1f} mm, tightest bend r/D {g['bend_r_over_d']:.1f}")
+    print(f"  Mass: {cmp['mass_g']:.0f} g printed vs {d['mass_g']:.0f} g drilled "
+          f"({cmp['mass_ratio']:.1f}x lighter)")
+    print("  Pressure lost at 20 L/min per station (bar), drilled -> printed:")
+    for p in sorted(cmp["loss_bar"]):
+        print(f"    {p}: {d['loss_bar'][p]:.3f} -> {cmp['loss_bar'][p]:.3f}  ({cmp['loss_ratio'][p]:.1f}x)")
+
+
+# ── Scene, export, batch ─────────────────────────────────────────────────────
+def build_manifold_scene(*, res=(1280, 720), show_controls=False, headless=False, theme="Classic",
+                         spec=None, manifold=None, flow=True) -> Scene:
+    """The part, and (flow=True) its flow volume beside it, behind the part."""
+    m = manifold or build_manifold(spec)
+    if m.spec.pads:
+        print_report(m)
+    lo, hi = map(np.asarray, m.sdf_bounds())
+    size = hi - lo
+    objects = [m]
+    span = size.copy()
+    if flow:
+        gap = size[2] + 25.0
+        objects.append(m.flow_volume(center=(0.0, 0.0, gap)))
+        span[2] += gap
+    c = lo + 0.5 * span
+    build_volume = BuildVolume(center=[c[0], 0.5 * hi[1] + 5.0, c[2]], size=[span[0] + 30, hi[1] + 10, span[2] + 30],
+                               shape="box", self_supporting_angle_deg=OVERHANG)
+    d = max(span[0], span[2])
+    camera = Camera(pos=(c[0] + 0.75 * d, hi[1] + 0.8 * d, lo[2] - 0.9 * d), target=(c[0], 0.3 * hi[1], c[2]))
+    return Scene(name="Auto-routed Hydraulic Manifold", res=res, camera=camera, build_volume=build_volume,
+                 theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False, headless=headless)
+
+
+def export_stl(m: Manifold, path: str, step: float = 0.5, backend: str | None = None):
+    """Mesh the part (marching cubes at `step` mm) and write an STL."""
+    import trimesh
+    from skimage import measure
+    lo, hi = map(np.asarray, m.sdf_bounds())
+    lo, hi = lo - 2 * step, hi + 2 * step
+    shape = np.ceil((hi - lo) / step).astype(int) + 1
+    axes = [lo[a] + step * np.arange(shape[a]) for a in range(3)]
+    P = np.stack(np.meshgrid(*axes, indexing="ij"), -1).reshape(-1, 3)
+    if backend is None:
+        try:
+            from fluidform.ir import wgsl_run
+            backend = "wgsl" if wgsl_run.available() else "numpy"
+        except Exception:
+            backend = "numpy"
+    d = np.concatenate([np.asarray(m.evaluate(P[i:i + 2_000_000], backend=backend), np.float32)
+                        for i in range(0, len(P), 2_000_000)]).reshape(shape)
+    verts, faces, _, _ = measure.marching_cubes(d, 0.0, spacing=(step,) * 3)
+    mesh = trimesh.Trimesh(verts + lo, faces[:, ::-1])
+    mesh.export(path)
+    return mesh
+
+
+def batch(n: int, stl_dir: str | None = None, start_seed: int = 0) -> list:
+    """Route n random manifolds (and export each if stl_dir); returns a row per one."""
+    import os
+    rows = []
+    t_all = time.time()
+    for seed in range(start_seed, start_seed + n):
+        t0 = time.time()
+        m = build_manifold(random_spec(seed))
+        g = geometry_checks(m)
+        row = {"seed": seed, "steps": m.iterations, "struts": len(m.struts), "web": g["web"],
+               "bend": g["bend_r_over_d"], "mass_g": m.volume_cm3(60_000) * RHO_PRINT}
+        if stl_dir:
+            os.makedirs(stl_dir, exist_ok=True)
+            export_stl(m, os.path.join(stl_dir, f"manifold_{seed:03d}.stl"), step=0.6)
+        row["seconds"] = time.time() - t0
+        rows.append(row)
+        ok = ("ok" if g["bend_r_over_d"] >= MIN_BEND - 0.05 else "TIGHT BEND") if g["web"] >= WALL - 0.05 else "CLASH"
+        print(f"  seed {seed:3d}: {row['steps']:4d} steps, {row['struts']:2d} struts, web {g['web']:.1f} mm, "
+              f"bend r/D {g['bend_r_over_d']:.1f}, {row['mass_g']:.0f} g, {row['seconds']:.1f} s  {ok}")
+    print(f"  {n} manifolds in {time.time() - t_all:.0f} s")
+    return rows
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+
+    def _opt(name, default=None):
+        return args[args.index(name) + 1] if name in args else default
+
+    if "--batch" in args:
+        batch(int(_opt("--batch")), _opt("--stl-dir"))
+    elif "--stl" in args:
+        m = build_manifold()
+        print_report(m)
+        mesh = export_stl(m, _opt("--stl"))
+        print(f"  wrote {_opt('--stl')}: {len(mesh.faces):,} triangles")
+    else:
+        build_manifold_scene(show_controls=True, flow="--part-only" not in args).start()

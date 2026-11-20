@@ -220,6 +220,25 @@ Reynolds number and a first-order diffusive mixing time, and says plainly
 how much too big this model is to actually mix (it is a model).
 Startup: 6.6 s / 1.0 s.
 
+### `Advanced/example_manifold.py`
+**Auto-routed Hydraulic Manifold**: a two-station ISO 4401-03 (CETOP 3) valve
+manifold whose oil channels are routed by a solver, after LEAP 71's
+ManyManifolds process. It has the same envelope, ports and valve pads as a
+drilled 6061 block. Inside, each channel starts as a curve between its ports. It
+is optimised by L-BFGS on length plus bending, with penalties for clearance
+between nets, the valve bolt holes and a 1.5 D least bend radius. The curves are
+resampled between rounds so they grow where they are pushed. Channels of one net
+share a trunk and branch in a smooth Y; each bore holds the larger port size and
+narrows near the smaller one. Bores grow a teardrop crown where they run flatter
+than 45 deg, so they print without support. Struts drop from the tube undersides
+by tube radius and slope; port bosses have keels and the pads sit on 45 deg
+hoppers. The flow volumes are subtracted last, so `--stl` writes a print-ready
+part. The report compares it with the drilled block: 3.1x lighter and 2.6-8.8x
+less pressure lost per path (Churchill friction plus Darby 3-K fittings).
+`--batch N` routes N random port sets (`random_spec`, about 21 s each) and
+`--stl-dir` exports them. One `CustomSDF`; needs scipy. Routing takes about
+25 s at startup.
+
 ### `Advanced/example_coral_cores.py`
 **Coral Heat-Exchanger Cores** — cores from the new
 `fluidform.evolving_section`, a solid whose 2D cross-section evolves
