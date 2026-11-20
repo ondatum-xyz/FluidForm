@@ -6,6 +6,22 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The conformal cooling example is now a real tool against a named baseline.** The core insert
+  (`Examples/Advanced/example_conformal_cooling.py`) is printed in maraging steel 1.2709 for a 2.5 mm PP tray and
+  compared with the machined H13 insert it replaces, which has two baffled wells fed by drillings and the same holes
+  and ports. `compare()` / `--report` solves steady, cycle-averaged 3D conduction at 1 mm cells on the voxelised SDFs,
+  with Dittus-Boelter films, Churchill friction plus 3-K fittings, and the standard cooling-time formula set by the
+  hottest surface point. Result: 3.7x less surface temperature spread under the plastic (9.6 K vs 35.6 K), a hottest
+  spot of 46.6 C vs 78.6 C, a 1.33x shorter cycle (15.4 s vs 20.5 s) and a 1.79 bar pressure drop at 4 L/min. The
+  channel is a single 6-turn spiral 7 mm under the surface, with a Ø4.1 teardrop bore and a 50 deg crown drawn in
+  true offsets from its path, so the crown points up round the fillet too. It drops down the axis to the outlet. The
+  interfaces come from the tables: G1/8 ports with spot faces, M8 tapped from the back, Ø8 H7 dowels and Ø3 H7
+  ejector holes. All are printed undersize; `machined=False` gives the part as printed and `--stl` exports it. The
+  gyroid sits under a 50 deg roof and drains through two Ø5 holes. `--render out.png` path-traces the cutaway
+  headless. Measured Lipschitz constant 1.09 (declared 1.2). The suite
+  `example_conformal_cooling` is replaced by `conformal_cooling` (`Tests/test_conformal_cooling.py`, S1-S10, about
+  1 min): parity, bounds, one water volume from port to port with 2 mm of steel to every other void, fits, undersize
+  holes, face overhangs, a voxel island scan, no sealed pockets, gyroid sheet thickness, the 2x headline and Lipschitz.
 - **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
   cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
   bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi
