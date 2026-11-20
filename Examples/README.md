@@ -211,15 +211,21 @@ axis to watch the section turn rectangular. Every part is a `CustomSDF` (WGSL pl
 Startup: 11 s / 2.9 s.
 
 ### `Advanced/example_fractal_mixer.py`
-**Fractal Micromixer** (a mock diagnostic cartridge) — a sample and a reagent
-each enter through a fractal distributor (`FractalManifold`, 4 levels, 16
-jets, every path the same length, Murray radii) and meet across a 3 mm
-lamination chamber where the two banks of jets face each other, staggered so
-every jet has the other fluid for neighbours; one outlet. A clear printed
-cartridge body with luer-style collars, front half cut away. Prints jet
-Reynolds number and a first-order diffusive mixing time, and says plainly
-how much too big this model is to actually mix (it is a model).
-Startup: 6.6 s / 1.0 s.
+**Fractal Lamination Mixer Cartridge** — a clear resin cartridge for a
+diagnostic assay. A sample and a reagent each split through a 5-level fractal
+tree (every path the same length and volume) into 32 jets, which open
+alternately into the crests and troughs of a 45° corrugated band, so the two
+fluids lie in 64 stripes about 1 mm wide and mix by diffusion along a 20 mm
+run. Against a centre-fed plenum of the same volume, the tree gives 2.1x more
+uniform jet flow and about 50x less spread in arrival time, with every channel
+diameter scattered by the printer's tolerance (resistance network plus Monte
+Carlo). Against a plain 1/4-28 PEEK tee it mixes 2.3x faster in a 17x shorter
+run. Three 1/4-28 flat-bottom ports on top, printed undersize for the #3 tap
+drill ("check the standard"); M3 clearance holes in the flange. Prints flange
+down with no support: every ceiling leans at most 45°, no islands, and every
+void drains. One `CustomSDF` per part (NumPy and WGSL, Lipschitz 1). `--report`
+prints the comparison; `--render out.png` path-traces it headless; `--stl`
+exports the body.
 
 ### `Advanced/example_coral_cores.py`
 **Coral Heat-Exchanger Cores** — cores from the new
