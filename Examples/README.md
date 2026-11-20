@@ -277,15 +277,18 @@ to `exports/` as STL. Every part is a `CustomSDF` that reads the bunny's distanc
 as an input (WGSL plus NumPy, no Taichi). Startup: 6.5 s / 1.7 s.
 
 ### `Advanced/example_am_showcase.py`
-**Additive-Manufacturing Showcase** — an A-frame bearing bracket prepared
-for printing: on the bed of a build volume with the overhang overlay on,
-designed with no support needed (legs at the print angle, pointed window
-apex, a keeled housing round a round bearing seat), an even skin round one Gyroid
-that fills plate, legs and bearing housing, graded in closed form to be
-densest at the loads (bearing seat, leg feet, bolts),
-and non-printed reference parts (`printed = False`). Four `CustomSDF`
-objects (WGSL plus NumPy, no Taichi), one per material, each with the cutaway inside its SDF.
-Startup: 9 s / 1.2 s.
+**Printed Bearing Pedestal (Additive-Manufacturing Showcase)** — a pedestal
+for a 608 bearing, printed in AlSi10Mg (LPBF) to replace one machined from
+6061-T6, with the same interfaces: the axis 70 mm above the face, a 22 H7
+seat over a 19 mm shoulder, and four M5 ISO 4762 screws in counterbores on a
+100 x 28 pattern. Two truss legs aimed at the axis, a 1.2 mm skin round a
+load-graded BCC strut lattice, printed with no support (every face within
+45 deg, a teardrop bore printed undersize and bored round, no islands, drain
+holes so no pocket is sealed). A 2D Timoshenko frame model with cited
+correlations (Gibson-Ashby, Roark, VDI 2230) reports 2.6x lighter and 2.2x
+stiffer, 5.7x the stiffness per gram (`--report`). `--printed` shows the
+as-built part with the overhang overlay; `--render PATH` path-traces it
+headless. Four `CustomSDF` objects (WGSL plus NumPy, no Taichi).
 
 ### `Advanced/example_radial_engine.py`
 **Nine-Cylinder Radial Engine** — a radial aero engine seen front-on: a
