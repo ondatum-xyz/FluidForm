@@ -593,14 +593,22 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
             f"{node!r} is an opaque Taichi function: it has no WGSL form")
     if t is n.Custom:
         pre = name + "_"
+        end, head = o + len(node.params), ""
+        if node.inputs:
+            # The inputs read the tree's base slot b; a helper has no b, so the
+            # Custom stores it (per invocation) before its body runs.
+            out.append(f"var<private> {pre}inb: u32;\n")
+            for i, c in enumerate(node.inputs):
+                name_c, end = _emit(c, end, counter, out, prefix)
+                out.append(f"fn {pre}in{i}(q: vec3<f32>) -> f32 {{ return {name_c}(q, {pre}inb); }}\n")
+            head = f"    {pre}inb = b;\n"
         if node.helpers:
             out.append(node.helpers.replace("PFX_", pre) + "\n")
-        k = ""
         if node.params:
             slots = ", ".join(_p(o + i) for i in range(len(node.params)))
-            k = f"    var k = array<f32, {len(node.params)}>({slots});\n"
-        out.append(f"{sig} {{\n{k}{node.wgsl.replace('PFX_', pre)}\n}}\n")
-        return name, o + len(node.params)
+            head += f"    var k = array<f32, {len(node.params)}>({slots});\n"
+        out.append(f"{sig} {{\n{head}{node.wgsl.replace('PFX_', pre)}\n}}\n")
+        return name, end
     if t is n.Sphere:
         out.append(f"{sig} {{ return length(p) - {_p(o)}; }}\n")
         return name, o + 1

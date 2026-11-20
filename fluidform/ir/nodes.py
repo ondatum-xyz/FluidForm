@@ -2,7 +2,7 @@
 
 A shape is a tree of immutable nodes. Each node has three kinds of field:
 
-- ``CHILDREN``: sub-shapes (other nodes).
+- ``CHILDREN``: sub-shapes (other nodes), or a field holding a tuple of them.
 - ``STATIC``: values that change the generated code (an axis, a mode
   flag). Changing one is a different *structure* and needs a new compile.
 - ``PARAMS``: numbers the generated code reads from a parameter buffer at
@@ -46,11 +46,16 @@ class Node:
             v = getattr(self, name)
             object.__setattr__(self, name, float(v) if size == 1 else _vec(v, size, name))
         for name in self.CHILDREN:
-            if not isinstance(getattr(self, name), Node):
-                raise TypeError(f"{type(self).__name__}.{name} must be a Node")
+            v = getattr(self, name)
+            if not (isinstance(v, Node) or (isinstance(v, tuple) and all(isinstance(c, Node) for c in v))):
+                raise TypeError(f"{type(self).__name__}.{name} must be a Node or a tuple of Nodes")
 
     def children(self) -> tuple[Node, ...]:
-        return tuple(getattr(self, n) for n in self.CHILDREN)
+        out = []
+        for name in self.CHILDREN:
+            v = getattr(self, name)
+            out.extend(v if isinstance(v, tuple) else (v,))
+        return tuple(out)
 
     @property
     def n_params(self) -> int:
@@ -707,6 +712,14 @@ class Custom(Node):
     lies within ``bounds`` grown by ``level``; without it only the solid's own box is
     known, and a smooth union with it has no box).
 
+    ``inputs`` are child shapes whose distances the formula reads: in WGSL,
+    ``PFX_in0(q)`` is input 0's distance at ``q`` (``PFX_in1`` the next, and so on;
+    callable from ``helpers`` too), and ``fn`` is called as ``fn(p, k, in0, in1, ...)``
+    with each ``in`` a function from (M, 3) points to M distances. Both read the
+    input in the Custom's own frame. Their params come after the Custom's own, in
+    the usual pre-order. ``bounds`` and ``lipschitz`` are still the formula's own:
+    the analyses don't look through to the inputs.
+
     ``params`` are live: change one and nothing recompiles. The WGSL text,
     helpers and ``fn`` are the structure."""
     wgsl: str
@@ -716,10 +729,13 @@ class Custom(Node):
     bounds: object = None      # metadata only
     lipschitz: object = None   # metadata only
     exact: bool = False        # metadata only: the field is the true distance outside the solid
+    inputs: tuple = ()
+    CHILDREN = ("inputs",)
     STATIC = ("wgsl", "helpers", "fn", "n_k")
 
     def __post_init__(self):
         object.__setattr__(self, "params", tuple(float(x) for x in self.params))
+        object.__setattr__(self, "inputs", tuple(self.inputs))
         super().__post_init__()   # the class's PARAMS is empty: params is already a float tuple
         # the slot count follows the tuple: an instance attribute shadows the class's
         object.__setattr__(self, "PARAMS", (("params", len(self.params)),) if self.params else ())
@@ -756,6 +772,15 @@ class Intersect(_Binary):
 
 
 # --- Tree utilities ---
+
+def map_child(value, f):
+    """``f`` applied to a CHILDREN field: a node, or each node of a tuple. The
+    same object back when nothing changed, so a rebuild can be skipped."""
+    if isinstance(value, tuple):
+        out = tuple(f(c) for c in value)
+        return value if all(a is b for a, b in zip(out, value)) else out
+    return f(value)
+
 
 def walk(node: Node) -> Iterator[Node]:
     """Pre-order traversal: the order PARAMS are assigned buffer slots."""
