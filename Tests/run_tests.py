@@ -646,6 +646,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_pipe_engineering",
+        "file":    "test_example_pipe_engineering.py",
+        "desc":    "Pipe engineering example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the header, drop, tee, spool, coil, duct and nozzle; no overlaps; the engineering checks",
+        "timeout": 300,
+    },
+    {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
         "desc":    "AM showcase example: four direct-SDF parts; round bearing seat, skin hollow throughout the cavity, one Gyroid in plate, legs and housing up to the bore's skin, denser near the loads, none outside the cavity, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",
