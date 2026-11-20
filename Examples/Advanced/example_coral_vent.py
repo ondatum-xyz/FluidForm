@@ -1,6 +1,6 @@
 """Coral injector: a 64-point fuel-gas injector and premix head for a duct burner.
 
-A printed head that bolts into a DN50 combustion-air line and hands a fully
+A printed head that bolts into a DN80 combustion-air line and hands a fully
 fuelled stream to a rectangular burner. Air comes in through the round end
 and leaves through the rectangular one; fuel gas comes in through a
 threaded side port and leaves through 64 small tips spread evenly across the
@@ -14,7 +14,7 @@ rectangular outlet. Along the axis, from the bottom:
        of a rectangular grid (`SplittingSection`'s layout), while the
        housing morphs from the circle to a rounded rectangle
        (`TransitionSection`).
-    3. The head ends in a face of 64 fuel tips on a 7.1 x 5.1 mm grid, with
+    3. The head ends in a face of 64 fuel tips on a 10.6 x 7.5 mm grid, with
        the air flowing out between them.
 
 The air (blue) fills the duct round the fuel channels from the round inlet
@@ -23,19 +23,20 @@ is a split upside down, which needs support), so the fuel circuit runs one
 way, from one inlet to 64 outlets. That is exactly what an injector does.
 
 Against a conventional drilled "spider" injector (four drilled radial arms
-with sixteen holes, in the same DN50 duct, fed the same way), the coral
-head mixes about 6x faster: the fuel/air mixture is even to 5% about
-10 cm downstream instead of 60 cm. Every tip also gets the same flow to
-within a fraction of a percent, against 4% for the drilled spider, and the
-fuel side loses a third of the spider's pressure. The price is on the air
-side: the long core costs more air pressure than the spider's arms. `compare()` runs the model below and prints the
-report against the spider.
+with sixteen holes, in the same DN80 duct, fed the same way), the coral
+head mixes about 7x faster: the fuel/air mixture is even to 5% about
+14 cm downstream instead of 95 cm. Every tip also gets the same flow to
+within a fraction of a percent, against 4.5% for the drilled spider, and
+the fuel side loses about a third of the spider's pressure. The price is on
+the air side: the long core costs more air pressure than the spider's
+arms. `compare()` runs the model below and prints the report against the
+spider.
 
 Interfaces
 ----------
-    round end    EN 1092-1 DN50 PN16 plate flange: OD 165, 4 x 18 mm holes
-                 on a 125 mm PCD, 16 mm thick; the bore (53 mm) matches DN50
-                 Sch 40 pipe (52.5 mm)
+    round end    EN 1092-1 DN80 PN16 plate flange (type 01): OD 200,
+                 8 x 18 mm holes (M16) on a 160 mm PCD, 20 mm thick; the
+                 bore (78 mm) matches DN80 Sch 40 pipe (77.9 mm)
     fuel port    G1/4 (ISO 228-1) on a side boss: printed as a 6.9 mm
                  teardrop whose crown stays 0.5 mm inside the 11.8 mm tap
                  drill, so drilling clears it; then tapped 12 mm deep. A
@@ -49,21 +50,21 @@ Interfaces
 
 Printing
 --------
-Axis-up in AlSi10Mg, with no support anywhere. The DN50 flange sits on the
+Axis-up in AlSi10Mg, with no support anywhere. The DN80 flange sits on the
 plate. The fuel boss is a hexagonal prism pointed above and below, so its
 flanks lean at 50° and its keel stands on the flange. Its bore is a
 teardrop with a 50° crown, small enough for the tap drill to take all of it. The side pipe is a pointed hexagon too, carried
 on a web down to the bed. The trunk's foot is a 50° cone. The budding
 splits are 2-way with pointed crotches, and every wall of the core leans
-at most ~38° from the axis. The outlet frame sits on a 45° chamfer. No
+at most ~34° from the axis. The outlet frame sits on a 45° chamfer. No
 pocket is sealed: every void is open to a port, so the powder drains.
 
 Numbers and assumptions
 -----------------------
-    firing      20 kW of natural gas (taken as methane: LHV 50.0 MJ/kg,
+    firing      40 kW of natural gas (taken as methane: LHV 50.0 MJ/kg,
                 rho 0.668 kg/m^3, mu 1.10e-5 Pa s at 15 °C) at 1.3 times
                 stoichiometric air (air/fuel 17.2 by mass), air rho 1.204
-                kg/m^3, mu 1.81e-5 Pa s: 0.60 L/s fuel, 7.4 L/s air, about
+                kg/m^3, mu 1.81e-5 Pa s: 1.20 L/s fuel, 14.9 L/s air, about
                 3 m/s in the duct
     mixing      plug flow carrying a passive scalar that spreads by eddy
                 diffusion. The eddy viscosity is the log law's cross-section
@@ -80,7 +81,9 @@ Numbers and assumptions
                 until their excess velocity is gone, and that distance is
                 added to their length. The coral tips run at the air's
                 speed, so they get no jet credit. Neither gets credit for
-                the turbulence its own wakes add.
+                the turbulence its own wakes add. The spider is sized
+                for the DN80 firing: 8 x 1 mm arms and 2.1 mm holes, twice
+                the area of a DN50 spider's 1.5 mm holes.
     fuel flow   friction is Churchill (1977), with roughness 15 um as printed
                 and 3 um drilled; fittings are Darby's 3-K (each printed split
                 is a long-radius tee used as an elbow; the spider's arms meet
@@ -93,8 +96,8 @@ Numbers and assumptions
                 plus a Borda-Carnot loss where the core opens into the outlet
                 duct. The spider costs a drag coefficient of 1.2 on its
                 frontal area, with a blockage correction.
-    geometry    walls 0.7 mm, skin 1.6 mm, 64 tips of 2.0 mm bore; the
-                core 207 mm long.
+    geometry    walls 0.7 mm, skin 1.6 mm, a 11.8 mm trunk, 64 tips of
+                2.95 mm bore; the core 276 mm long.
 
 Run:
     python Examples/Advanced/example_coral_vent.py               # the head, with the report
@@ -128,22 +131,26 @@ from fluidform.geometry_object import GeometryObject, Material  # noqa: E402
 from fluidform.scene_renderer import BuildVolume, Camera, Scene  # noqa: E402
 
 # ── Layout along the axis (mm) ───────────────────────────────────────────────
-Y_BUD0 = 50.0           # the budding starts (the inlet zone, with the side port, sits in the trunk below)
-Y_BUD1 = 136.7          # ... and ends; the glide to the rectangular grid starts
-Y_MORPH1 = 187.7        # the glide ends; straight rectangular channels from here up
-LENGTH = 207.0          # the outlet face (including FACE_STOCK)
+Y_BUD0 = 54.0           # the budding starts (the inlet zone, with the side port, sits in the trunk below)
+Y_BUD1 = 181.0          # ... and ends; the glide to the rectangular grid starts
+Y_MORPH1 = 256.0        # the glide ends; straight rectangular channels from here up
+LENGTH = 276.0          # the outlet face (including FACE_STOCK)
 BUD = (Y_BUD0 / LENGTH, Y_BUD1 / LENGTH)
 MORPH = (Y_BUD1 / LENGTH, Y_MORPH1 / LENGTH)
 WALL = 0.7
 SKIN = 1.6
+# ── The core's size: a DN80 duct ─────────────────────────────────────────────
+DISC_R = 41.3           # the budding's disc (the round bore comes out at ~78 mm, DN80 Sch 40 pipe is 77.9 mm)
+RECT_W = 74.0           # the rectangular grid's width
+START_D = 11.8          # the trunk's diameter; six 2-way levels take it to 64 tips of START_D / 4
 
 # ── Interfaces (rounded from the standards: check before cutting metal) ──────
-# EN 1092-1 DN50 PN16 plate flange
-FL_OD = 165.0
-FL_PCD = 125.0
+# EN 1092-1 DN80 PN16 plate flange (type 01)
+FL_OD = 200.0
+FL_PCD = 160.0
 FL_HOLE = 18.0          # for M16 bolts
-FL_N = 4
-FL_T = 16.0
+FL_N = 8
+FL_T = 20.0
 # G1/4 (ISO 228-1) fuel port on the side boss
 G14_TAP_DRILL = 11.8
 STOCK_D = 1.0           # printed undersize on diameter, for the drill to clean up
@@ -170,10 +177,14 @@ FACE_STOCK = 0.5        # the frame face is printed this far proud, then face-mi
 SIDE_DEG = 50.0
 _SIN_A, _COS_A, _TAN_A = (f(math.radians(SIDE_DEG)) for f in (math.sin, math.cos, math.tan))
 BORE_R = BORE_APEX * _COS_A     # the teardrop's round part: 6.9 mm, crown to 5.4 mm above the axis
-PIPE_R = 2.5            # fuel pipe half-width (its points reach PIPE_R / cos 50° = 3.9 mm, inside the 4 mm trunk)
+PIPE_R = 3.2            # fuel pipe half-width (its points reach PIPE_R / cos 50° = 5.0 mm, inside the 5.9 mm trunk
+                        # and under the 5.4 mm shoulder at the bottom of the thread)
 BEND_R = 9.0            # radius of the turn, on the pipe's axis
-COLLAR_R = 4.5          # the pipe's wall flares to this where it meets the skin
+COLLAR_R = 5.5          # the pipe's wall flares to this where it meets the skin
 RIB_W = 2.0 * WALL      # the web under the pipe, down to the bed
+# The web starts where the bend's outer keel turns past 45° from the vertical: below
+# that the keel faces down, so the web carries it (it reaches 2-3 mm past the axis).
+X_WEB = BEND_R - (BEND_R + (PIPE_R + WALL) / _COS_A) * math.sqrt(0.5) - 0.5
 PORT_Y = FL_T + BOSS_R / _COS_A - 0.5   # the port's axis: the boss's keel sits 0.5 mm into the flange's top
 ZONE_TOP = max(PORT_Y + BEND_R + 4.0, PORT_Y + BOSS_R / _COS_A + 1.0)   # below this the inlet zone's formula takes over
 SEAM = 1.0              # the two overlap this far each side of ZONE_TOP, where both are the plain trunk
@@ -187,11 +198,13 @@ def _alloy() -> Material:
     return Material(color=ti.Vector([0.74, 0.75, 0.78]), alpha=1.0, metallic=1.0, roughness=0.35, ior=1.45)
 
 
-def vent_section(radius=28.0, rect_width=50.0, levels=6, bud=BUD, morph=MORPH) -> TransitionSection:
+def vent_section(radius=DISC_R, rect_width=RECT_W, levels=6, bud=BUD, morph=MORPH,
+                 start_diameter=START_D) -> TransitionSection:
     """Budding in a disc of `radius`, then the channels move to the sites of
     a rectangular grid `rect_width` mm across."""
-    disc = DiscSplittingSection(levels=levels, radius=radius, start_diameter=8.0, s_start=bud[0], s_end=bud[1])
-    rect = SplittingSection(levels=levels, start_diameter=8.0, width=rect_width)
+    disc = DiscSplittingSection(levels=levels, radius=radius, start_diameter=start_diameter,
+                                s_start=bud[0], s_end=bud[1])
+    rect = SplittingSection(levels=levels, start_diameter=start_diameter, width=rect_width)
     return TransitionSection(disc, rect, morph_start=morph[0], morph_end=morph[1])
 
 
@@ -253,7 +266,7 @@ fn PFX_web(q: vec3<f32>) -> f32 {
         top = max(q.y - PFX_Y_C, PFX_BEND_R - length(vec2<f32>(q.x - PFX_BEND_R, q.y - PFX_Y_C)));
     }
     let cut = max(PFX_SKIN_R - 0.5 - q.x, q.y - PFX_FLANGE_T);
-    return max(max(max(abs(q.z) - 0.5 * PFX_RIB_W, top), max(-1.0 - q.y, max(-q.x, q.x - PFX_X_END))), -cut);
+    return max(max(max(abs(q.z) - 0.5 * PFX_RIB_W, top), max(-1.0 - q.y, max(PFX_X_WEB - q.x, q.x - PFX_X_END))), -cut);
 }
 """
 
@@ -343,7 +356,7 @@ class VentPart(CustomSDF):
         top = np.where(x < BEND_R, np.maximum(y - self.y_c, BEND_R - np.hypot(x - BEND_R, y - self.y_c)), y - self.y_m)
         cut = np.maximum(self.skin_r - 0.5 - x, y - FL_T)
         return np.maximum(np.maximum(np.maximum(np.abs(z) - 0.5 * RIB_W, top),
-                                     np.maximum(-1.0 - y, np.maximum(-x, x - self.x_end))), -cut)
+                                     np.maximum(-1.0 - y, np.maximum(X_WEB - x, x - self.x_end))), -cut)
 
     def _lower_numpy(self, p, k=()):
         """The inlet zone (y < ZONE_TOP), in the local frame."""
@@ -367,7 +380,7 @@ class VentPart(CustomSDF):
         consts = dict(SIN=_SIN_A, COS=_COS_A, TAN=_TAN_A, TRUNK_R=self.trunk_r, PIPE_R=PIPE_R, COLLAR_R=COLLAR_R,
                       X_RAMP=self.x_ramp, Y_M=self.y_m, Y_C=self.y_c, BEND_R=BEND_R, X_END=self.x_end,
                       X_BORE=self.x_bore, BORE_R=BORE_R, BOSS_R=BOSS_R, SKIN_R=self.skin_r, FLANGE_T=FL_T,
-                      RIB_W=RIB_W)
+                      RIB_W=RIB_W, X_WEB=X_WEB)
         helpers = "".join(f"const PFX_{k}: f32 = {float(v)!r};\n" for k, v in consts.items()) + _MANIFOLD_WGSL
         F = _f
         if self.kind == 0:
@@ -399,7 +412,7 @@ class VentPart(CustomSDF):
 
 
 class RoundFlange(CustomSDF):
-    """The EN 1092-1 DN50 PN16 plate flange at the round end: a disc of
+    """The EN 1092-1 DN80 PN16 plate flange at the round end: a disc of
     `FL_OD` from the skin out, `FL_T` thick on the bed, with `FL_N` bolt
     holes on the `FL_PCD` circle (between the axes, clear of the fuel
     boss on +x)."""
@@ -519,7 +532,7 @@ def build_vent_objects(sections=False, report=True, length=LENGTH, wall=WALL, sk
             o.printed = b.printed
         o.info["core"] = "Coral injector"
         parts.append(o)
-    flange = RoundFlange(sec, name="DN50 flange", info={"role": "EN 1092-1 DN50 PN16 flange"})
+    flange = RoundFlange(sec, name="DN80 flange", info={"role": "EN 1092-1 DN80 PN16 flange"})
     frame = TopFrame(sec, length, name="Outlet frame", info={"role": "Bolted outlet frame, 8 x M5"})
     flange.material, frame.material = _alloy(), _alloy()
     objs = parts + [flange, frame]
@@ -567,7 +580,7 @@ def manifold_blockage(cold: GeometryObject, radius: float, h: float = 0.4, steps
 # The reduced-order model: the coral head against a drilled spider injector
 # ═════════════════════════════════════════════════════════════════════════════
 
-POWER = 20e3            # W
+POWER = 40e3            # W (about 3 m/s of air in the DN80 bore)
 LHV = 50.0e6            # J/kg, methane
 AFR = 17.2              # stoichiometric air/fuel, by mass
 LAMBDA = 1.3            # excess-air ratio
@@ -589,15 +602,15 @@ K_MITRE = (1000.0, 0.27, 4.0)       # mitred 90°: a drilled corner
 K_STUB_BRANCH = (1000.0, 0.34, 4.0)  # stub-in tee through the branch
 K_STUB_RUN = (100.0, 0.0, 0.0)       # stub-in tee straight through
 
-# The spider: four drilled arms of 6 x 0.75 mm tube from a hub on the axis; four
+# The spider: four drilled arms of 8 x 1 mm tube from a hub on the axis; four
 # holes per arm, facing downstream, at the radii of equal-area rings. Fed
 # from the side wall through one of the arms (as the coral head is).
 SPIDER_ARMS = 4
 SPIDER_HOLES = 4
-SPIDER_BORE = 4.5       # mm (6 x 0.75 tube)
-SPIDER_OD = 6.0
-SPIDER_HOLE_D = 1.5
-SPIDER_HUB_R = 5.0
+SPIDER_BORE = 6.0       # mm (8 x 1 tube)
+SPIDER_OD = 8.0
+SPIDER_HOLE_D = 2.1     # twice the DN50 spider's 1.5 mm holes in area, for twice the fuel
+SPIDER_HUB_R = 6.0
 
 
 def flows():
@@ -885,7 +898,7 @@ def compare(sec: TransitionSection = None, cold: GeometryObject = None, h_coral=
     u_rect = q_a * 1e-3 / (a_rect * 1e-6)
     src = [(x, z, q, tree["tip_d"], q / tip_a) for (x, z), q in zip(tree["tips"], tree["q"])]
     L_coral, xj_coral, curve_coral = mixing_length(rect, h_coral, src, u_rect, dh_rect)
-    # The spider: in the DN50 bore, its holes facing downstream.
+    # The spider: in the DN80 bore, its holes facing downstream.
     R = sec.R_disc
     spider = spider_hydraulics(R)
     disc = _section_grid(lambda P: np.linalg.norm(P, axis=1) - R, R, h_spider)
@@ -917,10 +930,10 @@ def compare(sec: TransitionSection = None, cold: GeometryObject = None, h_coral=
 
 
 def print_report(c: dict) -> None:
-    print("\n  Against a drilled 4-arm spider (16 holes of 1.5 mm) in the same DN50 duct, "
+    print(f"\n  Against a drilled 4-arm spider (16 holes of {SPIDER_HOLE_D:g} mm) in the same DN80 duct, "
           f"{POWER / 1e3:.0f} kW of natural gas at lambda {LAMBDA}:")
     print(f"    fuel {c['fuel_l_s']:.2f} L/s, air {c['air_l_s']:.1f} L/s "
-          f"({c['u_disc']:.1f} m/s in the DN50 bore, {c['u_rect']:.1f} m/s at the outlet); "
+          f"({c['u_disc']:.1f} m/s in the DN80 bore, {c['u_rect']:.1f} m/s at the outlet); "
           f"tips leave at {c['tip_v']:.1f} m/s")
     print(f"    mixing length to CoV < {TARGET_COV:.0%}:  spider {c['L_spider']:.0f} mm "
           f"(incl. {c['xjet_spider']:.0f} mm of jet)  ->  coral {c['L_coral']:.0f} mm   ({c['mix_ratio']:.1f}x shorter)")

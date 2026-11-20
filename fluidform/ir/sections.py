@@ -46,7 +46,10 @@ class SectionSpec:
     def reach(self) -> float:
         """How far {d <= level} extends radially past {d <= 0} per unit level:
         the envelope's distance is divided by sqrt(1 + (dR/ds / length)^2),
-        so a level grows the radius by level * sqrt(1 + slope^2) (sampled)."""
+        so a level grows the radius by level * sqrt(1 + slope^2) (sampled).
+        With no envelope the far field is the band's own distance, divided by
+        sqrt(1 + lean^2) and scaled by the safety factor, so the reach is the
+        largest sqrt(1 + lean^2) / safety met just outside the section."""
         if self._reach is None:
             s = self.solid
             if self.is_strip:
@@ -57,8 +60,25 @@ class SectionSpec:
                 ss = np.linspace(0.0, 1.0, 401)
                 _, dr = self.gen.np_envelope(ss)
                 k = math.sqrt(1.0 + (float(np.abs(dr).max()) / s.length) ** 2)
+                if not s.use_envelope:
+                    k = max(k, self._band_reach(ss))
             self._reach = 1.02 * k
         return self._reach
+
+    def _band_reach(self, ss) -> float:
+        """max sqrt(1 + lean^2) / safety on rings just outside the section, over ss."""
+        s = self.solid
+        R = float(s.section.max_radius)
+        a = np.linspace(0.0, 2.0 * math.pi, 48, endpoint=False)
+        ring = np.concatenate([np.column_stack([r * np.cos(a), r * np.sin(a)]) for r in (R + 1.0, R + 4.0, R + 12.0)])
+        rho = np.hypot(ring[:, 0], ring[:, 1])
+        k = 1.0
+        for sv in ss:
+            _, g, rate = self.gen.np_eval(ring, np.full(len(ring), sv))
+            g = np.maximum(g, 1e-6)
+            lean = (rate + abs(s.section_twist) * rho * g) / (s.length * g)
+            k = max(k, float(np.sqrt(1.0 + lean * lean).max()))
+        return k / float(getattr(s, "safety", 1.0))
 
     def __repr__(self):
         return f"SectionSpec({type(self.solid.section).__name__}, table {self.table.size})"
@@ -372,13 +392,14 @@ class _Splitting(_Gen):
         return e + r * k + g.gap, de - dr * k
 
     def np_fold(self, p, s):
-        """(u (N, 2), web, |dF/ds| bound, r): p in its nearest channel's frame (``SplittingSection._fold``)."""
+        """(u (N, 2), web, |dF/ds| bound, r, lift rate): p in its nearest channel's frame (``SplittingSection._fold``)."""
         g, rows = self.section, self._rows
         s = np.asarray(s, dtype=np.float64)
         r, drs = self._radius(s)
         u = p.astype(np.float64).copy()
         gs = drs * (1.0 + g.lobe_depth)
         web = np.full(len(u), 1e9)
+        wg = np.zeros(len(u))
         for k in range(g.levels):
             pw, pd = _progress(rows[k, 0], rows[k, 1], s, g.symmetric)
             length = rows[k, 2]
@@ -389,14 +410,18 @@ class _Splitting(_Gen):
                     nn = rows[k, 5 + 2 * f:7 + 2 * f]
                     d = u @ nn
                     u = u + (np.abs(d) - d)[:, None] * nn
-                half = r * np.maximum(1.0 - pw / g.web_close, 0.0)
+                half = r * (1.0 - pw / g.web_close)
+                lw, ld = _ramp(g.web_close, 1.0, pw)
                 t0 = np.array([-dirk[1], dirk[0]])
-                ok = (half > 1e-4) & (o > 1e-4)
+                ok = (o > 1e-4) & (lw < 1.0)
                 rb = np.stack([u @ dirk, u @ t0], axis=1)
                 with np.errstate(invalid="ignore", divide="ignore"):
-                    wd = _rhombus_v(rb, o, half)
+                    wr = _rhombus_v(rb, o, np.maximum(half, 1e-9))
+                wsg = np.hypot(np.maximum(np.abs(rb[:, 0]) - o, 0.0), rb[:, 1]) + lw * (length + r)
+                wd = np.where(half > 0.0, wr, wsg)
                 web = np.where(ok, np.minimum(web, wd), web)
                 gs = gs + (length + r / g.web_close) * np.abs(pd) + drs
+                wg = wg + np.abs(ld * pd) * (length + r)
             else:
                 e = g.blend * r * pw * (1.0 - pw) * 4.0
                 for f in range(g.n_folds):
@@ -406,11 +431,16 @@ class _Splitting(_Gen):
                 gs = gs + g.n_folds * 2.0 * g.blend * (r * np.abs(pd) + drs)
             u = u - o[:, None] * dirk
             gs = gs + length * np.abs(pd)
-        return u, web, gs, r
+        return u, web, gs, r, wg
+
+    @staticmethod
+    def with_lift(d, web, gs, r, wg):
+        """``SplittingSection._with_lift``: the lift rate counts where the web is nearest."""
+        return gs + np.where(web < d, wg, 0.0)
 
     def np_eval(self, p, s):
         g = self.section
-        u, web, gs, r = self.np_fold(p, s)
+        u, web, gs, r, wg = self.np_fold(p, s)
         rho = np.linalg.norm(u, axis=1)
         d = rho - r
         if g.motif == 1:
@@ -418,7 +448,7 @@ class _Splitting(_Gen):
             amp = r * g.lobe_depth
             d = (rho - r - amp * np.cos(g.lobes * th)) / np.sqrt(
                 1.0 + (amp * g.lobes / np.maximum(rho, 0.5 * r)) ** 2)
-        return np.minimum(d, web), np.ones_like(d), gs
+        return np.minimum(d, web), np.ones_like(d), self.with_lift(d, web, gs, r, wg)
 
     def wgsl(self, g, at):
         sec = self.section
@@ -487,12 +517,21 @@ fn {g}_radius(s: f32) -> vec2<f32> {{
         if sec.pointed:
             fold_body = "\n".join(
                 f"        {{ let d = dot(u, nn{f}); u = u + (abs(d) - d) * nn{f}; }}" for f in range(sec.n_folds))
-            web = f"""        let half = r * max(1.0 - pr.x / {_f(sec.web_close)}, 0.0);
-        if (half > 1e-4 && o > 1e-4) {{
+            web = f"""        let half = r * (1.0 - pr.x / {_f(sec.web_close)});
+        let lf = {g}_ramp({_f(sec.web_close)}, 1.0, pr.x);
+        if (o > 1e-4 && lf.x < 1.0) {{
             let t0 = vec2<f32>(-dirk.y, dirk.x);
-            web = min(web, ir_rhombus(vec2<f32>(dot(u, dirk), dot(u, t0)), vec2<f32>(o, half)));
+            let rb = vec2<f32>(dot(u, dirk), dot(u, t0));
+            var wd = 0.0;
+            if (half > 0.0) {{
+                wd = ir_rhombus(rb, vec2<f32>(o, half));
+            }} else {{
+                wd = length(vec2<f32>(max(abs(rb.x) - o, 0.0), rb.y)) + lf.x * (len + r);
+            }}
+            web = min(web, wd);
         }}
-        gs = gs + (len + r / {_f(sec.web_close)}) * abs(pr.y) + rr.y;"""
+        gs = gs + (len + r / {_f(sec.web_close)}) * abs(pr.y) + rr.y;
+        wg = wg + abs(lf.y * pr.y) * (len + r);"""
         else:
             fold_body = "\n".join(
                 f"        {{ let d = dot(u, nn{f}); u = u + (ir_soft_abs(d, e) - d) * nn{f}; }}" for f in range(sec.n_folds))
@@ -504,13 +543,14 @@ fn {g}_radius(s: f32) -> vec2<f32> {{
     let amp = r * {_f(sec.lobe_depth)};
     d = (rho - r - amp * cos({_f(sec.lobes)} * th)) / sqrt(1.0 + pow(amp * {_f(sec.lobes)} / max(rho, 0.5 * r), 2.0));
 """
-        L.append(f"""struct {g}_Fold {{ u: vec2<f32>, web: f32, gs: f32, r: f32 }}
+        L.append(f"""struct {g}_Fold {{ u: vec2<f32>, web: f32, gs: f32, r: f32, wg: f32 }}
 fn {g}_fold(p: vec2<f32>, s: f32) -> {g}_Fold {{
     let rr = {g}_radius(s);
     let r = rr.x;
     var u = p;
     var gs = rr.y * {_f(1.0 + sec.lobe_depth)};
     var web = 1e9;
+    var wg = 0.0;
     for (var k = 0u; k < {sec.levels}u; k = k + 1u) {{
         let pr = {g}_prog(k, s);
         let len = P[{at}u + k * {W}u + 2u];
@@ -522,7 +562,10 @@ fn {g}_fold(p: vec2<f32>, s: f32) -> {g}_Fold {{
         u = u - dirk * o;
         gs = gs + len * abs(pr.y);
     }}
-    return {g}_Fold(u, web, gs, r);
+    return {g}_Fold(u, web, gs, r, wg);
+}}
+fn {g}_with_lift(d: f32, f: {g}_Fold) -> f32 {{
+    return f.gs + select(0.0, f.wg, f.web < d);
 }}
 fn {g}_eval(p: vec2<f32>, s: f32) -> vec3<f32> {{
     let f = {g}_fold(p, s);
@@ -530,7 +573,7 @@ fn {g}_eval(p: vec2<f32>, s: f32) -> vec3<f32> {{
     let r = f.r;
     let rho = length(u);
     var d = rho - r;
-{motif}    return vec3<f32>(min(d, f.web), 1.0, f.gs);
+{motif}    return vec3<f32>(min(d, f.web), 1.0, {g}_with_lift(d, f));
 }}""")
         return "\n".join(L) + "\n"
 
@@ -885,8 +928,10 @@ class _Chain(_Gen):
     def np_eval(self, p, s):
         c = self.section
         s = np.asarray(s, dtype=np.float64)
-        u, web, gs, r = self.split.np_fold(p, np.minimum(s, c.maze_start))
-        d0 = np.minimum(np.linalg.norm(u, axis=1) - r, web)
+        u, web, gs, r, wg = self.split.np_fold(p, np.minimum(s, c.maze_start))
+        dc = np.linalg.norm(u, axis=1) - r
+        d0 = np.minimum(dc, web)
+        gs = self.split.with_lift(dc, web, gs, r, wg)
         sm = (s - c.maze_start) / (1.0 - c.maze_start)
         d1, g1, z1 = self.maze.np_eval(u, sm)
         early = s <= c.maze_start
@@ -903,7 +948,8 @@ class _Chain(_Gen):
 fn {g}_eval(p: vec2<f32>, s: f32) -> vec3<f32> {{
     let fo = {gs}_fold(p, min(s, {ms}));
     if (s <= {ms}) {{
-        return vec3<f32>(min(length(fo.u) - fo.r, fo.web), 1.0, fo.gs);
+        let dc = length(fo.u) - fo.r;
+        return vec3<f32>(min(dc, fo.web), 1.0, {gs}_with_lift(dc, fo));
     }}
     let m = {gm}_eval(fo.u, (s - {ms}) / (1.0 - {ms}));
     return vec3<f32>(m.x, m.y, m.z / (1.0 - {ms}));
