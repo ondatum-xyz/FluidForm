@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The gearbox example is ported to `CustomSDF` (plan step 6).** Every part of
+  `Examples/Advanced/example_mechanical_assembly.py` is written in WGSL plus NumPy, with no Taichi (the bolt and
+  plug threads stay `Thread` primitives). The port matches the old Taichi geometry to 1e-5, except where the old
+  one was wrong: the gear flanks use a stable form of the involute (the old f32 one was noisy to 1e-4), the housing
+  no longer bulges 1.25 mm below the bed, its bounds take in the flange, and the lid's bounds no longer clip the
+  wheel's hump. New suite `example_mechanical_assembly` (`Tests/test_example_mechanical_assembly.py`): NumPy =
+  WGSL, bounds, the gears, no overlaps, lid and housing line up, the threads.
 - **The AM showcase is ported to `CustomSDF` (plan step 6).** Its four parts
   (`Examples/Advanced/example_am_showcase.py`) are written in WGSL plus NumPy, with no Taichi. The port matches the
   old Taichi geometry to 5e-6. `Tests/test_example_am_showcase.py` evaluates on WGSL (NumPy without wgpu) and
