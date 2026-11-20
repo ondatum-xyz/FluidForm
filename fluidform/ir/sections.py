@@ -582,13 +582,19 @@ class _Disc(_Gen):
         r = g.r0 * np.exp(-g.shrink * ws.sum(axis=1))
         gs = r * g.shrink * np.abs(dws).sum(axis=1)
         gs = gs + (np.abs(dws) * (self._lvl[:, 2][None, :] + r[:, None] / g.web_close)).sum(axis=1)
+        lift = np.empty((len(s), K))
+        for k in range(K):
+            a, b = self._lvl[k, 0], self._lvl[k, 1]
+            sc = a + g.t_close * (b - a)
+            lift[:, k], dl = _ramp(sc, b, s)
+            gs = gs + np.abs(dl) * (self._lvl[k, 2] + r)
         c = np.einsum("mk,jkc->mjc", ws, self._off)
         d = np.linalg.norm(p[:, None, :] - c, axis=2).min(axis=1) - r
         if g.pointed:
             for k in range(K):
                 wk = ws[:, k]
-                half = r * np.maximum(1.0 - wk / g.web_close, 0.0)
-                ok = (half > 1e-4) & (wk > 1e-4)
+                half = r * (1.0 - wk / g.web_close)
+                ok = (wk > 1e-4) & (lift[:, k] < 1.0)
                 for nd in range((1 << k) - 1, (2 << k) - 1):
                     first = int(self._nodes[nd, 0])
                     cc = np.einsum("mi,ic->mc", ws[:, :k], self._off[first, :k])
@@ -598,7 +604,9 @@ class _Disc(_Gen):
                     q = p - cc
                     rb = np.stack([q @ u, q @ np.array([-u[1], u[0]])], axis=1)
                     with np.errstate(invalid="ignore", divide="ignore"):
-                        wd = _rhombus_v(rb, ln * wk, half)
+                        wd = _rhombus_v(rb, ln * wk, np.maximum(half, 1e-9))
+                    seg = np.hypot(np.maximum(np.abs(rb[:, 0]) - ln * wk, 0.0), rb[:, 1]) + lift[:, k] * (ln + r)
+                    wd = np.where(half > 0.0, wd, seg)
                     d = np.where(ok, np.minimum(d, wd), d)
         return d, np.ones_like(d), gs
 
@@ -611,8 +619,12 @@ class _Disc(_Gen):
         if sec.pointed:
             pointed = f"""    for (var k = 0u; k < {K}u; k = k + 1u) {{
         let wk = ws[k];
-        let half = r * max(1.0 - wk / {_f(sec.web_close)}, 0.0);
-        if (half > 1e-4 && wk > 1e-4) {{
+        let half = r * (1.0 - wk / {_f(sec.web_close)});
+        let a = P[{lvl}u + k * 3u];
+        let b = P[{lvl}u + k * 3u + 1u];
+        let sc = a + {_f(sec.t_close)} * (b - a);
+        let lift = {g}_ramp(sc, b, s).x;
+        if (wk > 1e-4 && lift < 1.0) {{
             for (var nd = (1u << k) - 1u; nd < (2u << k) - 1u; nd = nd + 1u) {{
                 let first = u32(P[{nodes}u + nd * 3u]);
                 var c = vec2<f32>(0.0);
@@ -623,7 +635,12 @@ class _Disc(_Gen):
                 let ln = length(dl);
                 let u = dl / max(ln, 1e-9);
                 let q = p - c;
-                d = min(d, ir_rhombus(vec2<f32>(dot(q, u), dot(q, vec2<f32>(-u.y, u.x))), vec2<f32>(ln * wk, half)));
+                let qr = vec2<f32>(dot(q, u), dot(q, vec2<f32>(-u.y, u.x)));
+                var wd = length(vec2<f32>(max(abs(qr.x) - ln * wk, 0.0), qr.y)) + lift * (ln + r);
+                if (half > 0.0) {{
+                    wd = ir_rhombus(qr, vec2<f32>(ln * wk, half));
+                }}
+                d = min(d, wd);
             }}
         }}
     }}
@@ -655,6 +672,9 @@ fn {g}_eval(p: vec2<f32>, s: f32) -> vec3<f32> {{
     for (var k = 0u; k < {K}u; k = k + 1u) {{
         let w = {g}_ramp(P[{lvl}u + k * 3u], P[{lvl}u + k * 3u + 1u], s);
         gs = gs + abs(w.y) * (P[{lvl}u + k * 3u + 2u] + r / {_f(sec.web_close)});
+        let sc = P[{lvl}u + k * 3u] + {_f(sec.t_close)} * (P[{lvl}u + k * 3u + 1u] - P[{lvl}u + k * 3u]);
+        let lr = {g}_ramp(sc, P[{lvl}u + k * 3u + 1u], s);
+        gs = gs + abs(lr.y) * (P[{lvl}u + k * 3u + 2u] + r);
     }}
     var d = 1e9;
     for (var j = 0u; j < {N}u; j = j + 1u) {{

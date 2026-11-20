@@ -765,7 +765,10 @@ class DiscSplittingSection:
     s_start, s_end, overlap : when the splits happen (as `SplittingSection`).
     gap : cold fluid between the outermost channel and the envelope
         (default: the finished radius).
-    pointed, web_close : the pointed crotch (as `SplittingSection`).
+    pointed, web_close : the pointed crotch (as `SplittingSection`). Once a
+        web has closed, the bare line it leaves between the two children is
+        lifted off the field over the rest of its split window (a
+        smoothstep), so the distance never jumps where a web ends.
     """
 
     exact = True
@@ -785,6 +788,12 @@ class DiscSplittingSection:
         self.murray_exponent = float(murray_exponent)
         self.pointed = 1 if pointed else 0
         self.web_close = float(web_close)
+        # Where in its split window a web closes: smoothstep(t) = web_close.
+        lo_t, hi_t = 0.0, 1.0
+        for _ in range(60):
+            mid_t = 0.5 * (lo_t + hi_t)
+            lo_t, hi_t = (mid_t, hi_t) if mid_t * mid_t * (3.0 - 2.0 * mid_t) < self.web_close else (lo_t, mid_t)
+        self.t_close = 0.5 * (lo_t + hi_t)
         self.r0 = 0.5 * float(start_diameter)
         self.shrink = math.log(2.0) / self.murray_exponent
         self.r_end = self.r0 * 2.0 ** (-K / self.murray_exponent)
@@ -877,6 +886,7 @@ class DiscSplittingSection:
         for k in range(K):
             w = _ramp(self._lvl[k, 0], self._lvl[k, 1], s)
             gs += ti.abs(w.y) * (self._lvl[k, 2] + r / self.web_close)
+            gs += ti.abs(self._lift(k, s).y) * (self._lvl[k, 2] + r)
         d = 1e9
         for j in range(2 ** K):
             c = ti.Vector([0.0, 0.0])
@@ -887,8 +897,9 @@ class DiscSplittingSection:
         if ti.static(self.pointed):
             for k in range(K):
                 wk = _ramp(self._lvl[k, 0], self._lvl[k, 1], s).x
-                half = r * ti.max(1.0 - wk / self.web_close, 0.0)
-                if half > 1e-4 and wk > 1e-4:
+                half = r * (1.0 - wk / self.web_close)
+                lift = self._lift(k, s).x
+                if wk > 1e-4 and lift < 1.0:
                     for n in range((1 << k) - 1, (2 << k) - 1):
                         nd = self._nodes[n]
                         first = ti.cast(nd.x, ti.i32)
@@ -900,9 +911,22 @@ class DiscSplittingSection:
                         ln = dl.norm()
                         u = dl / ti.max(ln, 1e-9)
                         q = p - c
-                        d = ti.min(d, _rhombus(ti.Vector([q.dot(u), q.dot(ti.Vector([-u.y, u.x]))]),
-                                               ti.Vector([ln * wk, half])))
+                        qr = ti.Vector([q.dot(u), q.dot(ti.Vector([-u.y, u.x]))])
+                        wd = 0.0
+                        if half > 0.0:
+                            wd = _rhombus(qr, ti.Vector([ln * wk, half]))
+                        else:
+                            # closed: the bare segment, lifted by up to ln + r (then clear of everything)
+                            wd = ti.Vector([ti.max(ti.abs(qr.x) - ln * wk, 0.0), qr.y]).norm() + lift * (ln + r)
+                        d = ti.min(d, wd)
         return ti.Vector([d, 1.0, gs])
+
+    @ti.func
+    def _lift(self, k, s: ti.f32) -> ti.math.vec2:
+        """How far level k's closed webs have been lifted off (0..1), and its rate."""
+        a, b = self._lvl[k, 0], self._lvl[k, 1]
+        sc = a + self.t_close * (b - a)
+        return _ramp(sc, b, s)
 
 
 # ---------------------------------------------------------------------------

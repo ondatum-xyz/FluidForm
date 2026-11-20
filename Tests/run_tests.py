@@ -575,8 +575,8 @@ SUITES: list[dict] = [
     {
         "name":    "coral_vent",
         "file":    "test_coral_vent.py",
-        "desc":    "TransitionSection: disc-then-move field, optimal matching, no closer than 2 mm on the way, envelope twins / holds every channel / 1-Lipschitz; coral vent example (CustomSDF, on WGSL, no Taichi): NumPy = WGSL, 1 -> 64 channels, cold one piece, walls and lean, partition, bolted flanges, bounds, filmstrip, section plane through a channel row",
-        "timeout": 600,
+        "desc":    "Coral injector (S1-S9): CustomSDF parts, NumPy = WGSL; TransitionSection field, matching, gaps, envelope, disc field never outruns its axis rate (web close); report 1 -> 64, walls, lean; partition and bounds; DN50 PN16 flange, G1/4 port and M5 frame holes printed undersize; fuel port -> 64 tips, air one piece, no closed cells; no face under 45°, layer and island scans; >= 2x faster mixing and >= 2x more even flow than a drilled spider; measured Lipschitz <= declared",
+        "timeout": 900,
     },
     {
         "name":    "fractal_mixer",
