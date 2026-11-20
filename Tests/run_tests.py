@@ -575,7 +575,7 @@ SUITES: list[dict] = [
     {
         "name":    "coral_vent",
         "file":    "test_coral_vent.py",
-        "desc":    "TransitionSection: disc-then-move field, optimal matching, no closer than 2 mm on the way, envelope twins / holds every channel / 1-Lipschitz; coral vent example: 1 -> 64 channels, cold one piece, walls and lean, partition, bolted flanges, bounds, filmstrip, section plane through a channel row",
+        "desc":    "TransitionSection: disc-then-move field, optimal matching, no closer than 2 mm on the way, envelope twins / holds every channel / 1-Lipschitz; coral vent example (CustomSDF, on WGSL, no Taichi): NumPy = WGSL, 1 -> 64 channels, cold one piece, walls and lean, partition, bolted flanges, bounds, filmstrip, section plane through a channel row",
         "timeout": 600,
     },
     {
