@@ -2,8 +2,9 @@
 """
 test_example_am_showcase.py — Examples/Advanced/example_am_showcase.py
 ======================================================================
-Probes the bearing bracket's four direct-SDF parts at points whose answer
-follows from its dimensions (the example's _Spec).
+Probes the bearing bracket's four CustomSDF parts at points whose answer
+follows from its dimensions (the example's _Spec), on NumPy or WGSL (no
+Taichi).
 
 1  Skin: solid all round a round bearing seat, in the plate's top wall and
    round a bolt hole; hollow throughout the cavity
@@ -16,7 +17,8 @@ follows from its dimensions (the example's _Spec).
    and bearing; the four screws stay whole
 5  References: the bearing/shaft and shield/screws aren't printed, the skin
    and core are; references=False leaves them out; four objects in all
-6  Bounds: every part is empty just outside its bounds_min / bounds_max
+6  Bounds: every part is empty just outside its bounds
+7  Every part is a CustomSDF (no Native part), and its NumPy and WGSL forms agree
 
 Run:
     python Tests/run_tests.py example_am_showcase
@@ -31,13 +33,11 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "Examples", "Advanced"))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 import example_am_showcase as E
+from fluidform.custom_sdf import CustomSDF
+from fluidform.ir import nodes
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -53,24 +53,21 @@ def _assert(cond, label, detail=""):
         print(f"  {FAIL} {label}  {detail}")
 
 
-def evaluate(fn, pts):
-    """fn(p) (a ti.func) at each point."""
-    pts = np.asarray(pts, dtype=np.float32).reshape(-1, 3)
-    out = ti.ndarray(ti.f32, shape=pts.shape[0])
-    inp = ti.ndarray(ti.math.vec3, shape=pts.shape[0])
-    inp.from_numpy(pts)
+def _backend():
+    try:
+        from fluidform.ir import wgsl_run
+        return "wgsl" if wgsl_run.available() else "numpy"
+    except Exception:
+        return "numpy"
 
-    @ti.kernel
-    def k(a: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), b: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(a.shape[0]):
-            b[i] = fn(a[i])
 
-    k(inp, out)
-    return out.to_numpy()
+BACKEND = _backend()
 
 
 def sdf(obj, pts):
-    return evaluate(obj.SDF, pts)
+    """The part's signed distance at each point, on the GPU (WGSL) or, without wgpu, NumPy."""
+    pts = np.asarray(pts, dtype=np.float64).reshape(-1, 3)
+    return np.asarray(obj.evaluate(pts, backend=BACKEND), dtype=np.float64)
 
 
 RNG = np.random.default_rng(0)
@@ -80,7 +77,7 @@ S = SPEC
 
 # Points well inside the lattice cavity, rear half (z < 0, clear of the cut).
 _P = RNG.uniform((-S.plate_hx, 0.0, -S.plate_hz), (S.plate_hx, S.top, 0.0), (400000, 3))
-CAVITY = _P[evaluate(SKIN.cavity, _P) < -0.5]
+CAVITY = _P[SKIN.cavity(_P) < -0.5]
 R_AXIS = np.hypot(CAVITY[:, 0], CAVITY[:, 1] - S.axis_y)
 PLATE = CAVITY[CAVITY[:, 1] < S.plate_t]
 HOUSING = CAVITY[R_AXIS < S.boss_r]
@@ -111,7 +108,7 @@ def test_2_core():
             "2 the lattice fills the housing right up to the skin round the bore")
 
     # Graded by load: denser near a load than far from every one.
-    d = evaluate(CORE.load_distance, CAVITY)
+    d = CORE.load_distance(CAVITY)
     near, far = solid_fraction(CAVITY[d < 3.0]), solid_fraction(CAVITY[d > 15.0])
     _assert(near > 1.5 * far, "2 one Gyroid, denser near the loads than away from them",
             f"near {near:.2f}, far {far:.2f}")
@@ -157,13 +154,27 @@ def test_5_references():
 def test_6_bounds():
     bad = []
     for obj in OBJECTS:
-        lo = np.asarray(obj.bounds_min, float) + obj.center.to_numpy()
-        hi = np.asarray(obj.bounds_max, float) + obj.center.to_numpy()
+        lo, hi = (np.asarray(v, float) for v in obj.aabb_hint())
         pts = RNG.uniform(lo - 5.0, hi + 5.0, (20000, 3))
         out = ((pts < lo) | (pts > hi)).any(1)
         if sdf(obj, pts[out]).min() <= 0:
             bad.append(obj.name)
     _assert(not bad, "6 every part empty outside its bounds", str(bad))
+
+
+def test_7_custom_sdf():
+    for obj in OBJECTS:
+        _assert(isinstance(obj, CustomSDF) and not any(isinstance(n, nodes.Native) for n in nodes.walk(obj.to_ir())),
+                f"7 {obj.name}: a CustomSDF, no Native part")
+        if BACKEND != "wgsl":
+            continue
+        lo, hi = (np.asarray(v, float) for v in obj.aabb_hint())
+        pts = RNG.uniform(lo - 2.0, hi + 2.0, (50000, 3))
+        a = obj.evaluate(pts, backend="numpy")
+        w = np.asarray(obj.evaluate(pts, backend="wgsl"), float)
+        tol = 1e-5 * np.maximum(1.0, np.abs(a)) + 4e-7 * np.abs(pts).max(axis=1)
+        err = float(np.max(np.abs(a - w) / tol))
+        _assert(err < 1.0, f"7 {obj.name}: NumPy and WGSL agree", f"{err:.2f} of the f32 tolerance")
 
 
 if __name__ == "__main__":
@@ -176,6 +187,7 @@ if __name__ == "__main__":
     test_4_cutaway()
     test_5_references()
     test_6_bounds()
+    test_7_custom_sdf()
     print()
     if _failures:
         print(f"FAILED  {_failures} check(s)")

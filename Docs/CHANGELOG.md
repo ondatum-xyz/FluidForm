@@ -6,6 +6,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The AM showcase is ported to `CustomSDF` (plan step 6).** Its four parts
+  (`Examples/Advanced/example_am_showcase.py`) are written in WGSL plus NumPy, with no Taichi. The port matches the
+  old Taichi geometry to 5e-6. `Tests/test_example_am_showcase.py` evaluates on WGSL (NumPy without wgpu) and
+  checks NumPy = WGSL.
 - **The conformal cooling example is ported to `CustomSDF` (plan step 6).** The core insert, graded gyroid,
   coolant, fittings and moulding (`Examples/Advanced/example_conformal_cooling.py`) are written in WGSL plus NumPy,
   with the design's dimensions as WGSL constants, and no Taichi. The port matches the old Taichi geometry to 6e-6.
