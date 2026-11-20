@@ -646,6 +646,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_conformal_cooling",
+        "file":    "test_example_conformal_cooling.py",
+        "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; water in the spiral, risers and galleries; water, lattice, steel and brass apart; the cutaway removes the +X/+Z quarter",
+        "timeout": 300,
+    },
+    {
         "name":    "example_organic_mixer",
         "file":    "test_example_organic_mixer.py",
         "desc":    "Organic micromixer example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; both ports, each trunk on its own layer, every slot open at the channel face, channel depth, chip open round the fluid; fluids don't overlap; 17 slots tile the channel edge, alternating, with a wall between",
