@@ -6,6 +6,19 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The organic micromixer example becomes a printable multilamination chip with a headline.**
+  `Examples/Advanced/example_organic_mixer.py` is now a 1 : 3 sample/reagent mixer chip, scored against a PEEK tee
+  feeding the same 0.5 x 0.5 mm channel at 200 uL/min. The Fourier stripe-segregation model (Crank, sec. 4.3)
+  says it is about 110x shorter to 99 % mixed (40 mm vs 4.3 m) and about 6x faster. Each fluid splits down a
+  Murray tree whose leaf radii are solved for equal path pressure. The leaves flatten into 17 alternating slots,
+  and a taper squeezes the 28 mm sheet to the narrow channel. The chip has 1/4-28 flat-bottom ports with
+  undersize pilots (check the fitting maker's drawing before cutting), and prints upright with no support: every
+  ceiling is within 45°, it has knife-edge slot walls and a teardrop outlet. It is pump-driven, because the trees
+  lose only a few pascals, too little to meter the ratio. `--report`, `--render` and `--stl` flags. It has four
+  `CustomSDF` parts, all 1-Lipschitz. New suite `organic_mixer` (`Tests/test_organic_mixer.py`, S1–S10: parity,
+  ports, flood-filled connectivity and stripe order, minimum walls, sizes, overhang, islands, drainage, headline,
+  Lipschitz) replaces `example_organic_mixer`. The old research geometry the micromixer case study renders moved
+  to `CaseStudies/micromixer/organic/organic_geometry.py`.
 - **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
   cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
   bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi

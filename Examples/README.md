@@ -221,6 +221,20 @@ Reynolds number and a first-order diffusive mixing time, and says plainly
 how much too big this model is to actually mix (it is a model).
 Startup: 6.6 s / 1.0 s.
 
+### `Advanced/example_organic_mixer.py`
+**Multilamination Micromixer Chip** — a resin-printed chip that mixes an
+aqueous sample into a thicker reagent at 1 : 3, fed by two syringe pumps
+through 1/4-28 flat-bottom ports. Each fluid splits down its own planar tree
+(Murray radii, leaf radii solved for equal path pressure) into 8 and 9 leaves.
+Each leaf flattens into a slot as wide as its share of the flow, so 17
+alternating stripes enter a 28 mm sheet that a taper squeezes into a
+0.5 mm channel. Scored with a Fourier stripe-segregation model against a PEEK
+tee feeding the same channel: about 110x shorter to 99 % mixed, about 6x
+faster. Prints upright with no support (every ceiling within 45°, knife-edge
+slot walls, teardrop outlet bore). `--report` prints the numbers, `--render`
+a path-traced picture and `--stl` the chip. Four `CustomSDF` parts.
+Startup: 4.1 s import, 0.4 s build.
+
 ### `Advanced/example_coral_cores.py`
 **Coral Heat-Exchanger Cores** — cores from the new
 `fluidform.evolving_section`, a solid whose 2D cross-section evolves
