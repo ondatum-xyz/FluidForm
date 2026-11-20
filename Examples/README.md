@@ -232,8 +232,10 @@ share a trunk and branch in a smooth Y; each bore holds the larger port size and
 narrows near the smaller one. Bores grow a teardrop crown where they run flatter
 than 45 deg, so they print without support. Struts drop from the tube undersides
 by tube radius and slope; port bosses have keels and the pads sit on 45 deg
-hoppers. The flow volumes are subtracted last, so `--stl` writes a print-ready
-part. The report compares it with the drilled block: 3.1x lighter and 2.6-8.8x
+hoppers. Side ports are ISO 6149 O-ring boss ports (spot face, and a printed
+pre-bore inside the tap-drill circle), and four feet on the base carry M8
+holes tapped from below for mounting. The flow volumes are subtracted last, so `--stl` writes a print-ready
+part. The report compares it with the drilled block: 2.7x lighter and 2.3-8.8x
 less pressure lost per path (Churchill friction plus Darby 3-K fittings).
 `--batch N` routes N random port sets (`random_spec`, about 21 s each) and
 `--stl-dir` exports them. One `CustomSDF`; needs scipy. Routing takes about

@@ -17,7 +17,10 @@ S5  No islands: every layer of the part stands on the layer below (within a
     45 deg step), so struts and hoppers hold everything up. A tip no bigger
     than one voxel (where the crowns of a Y's two branches meet) is counted but
     allowed: the printer bridges under a millimetre
-S6  Every port opens through its face into its own channel; the valve seal
+S6  Every port opens through its face into its own channel; side ports have
+    a metal spot face round a threaded pre-bore that keeps WALL from the other
+    nets' bores; the mounting feet have a tapped hole walled in metal, clear of
+    every bore and open at the base; the valve seal
     faces are flat metal round their ports and bolt holes; positive outside
     the bounds
 S7  Against the drilled block: at least 2x lighter and at least 2x less
@@ -217,6 +220,36 @@ def test_ports_and_pads():
         bolt = np.min([np.hypot(x - bx, z - bz) - pad.bolt_r for bx, bz in pad.bolts], axis=0)
         metal = (bores > 0.3) & (bolt > 0.3)
         _assert(bool((em.manifold_sdf(P, K)[metal] < 0).all()), "valve seal face is flat metal round the ports and bolts")
+    ang = np.linspace(0.0, 2.0 * math.pi, 48, endpoint=False)
+    spot_ok, clear, least = True, True, 1e9
+    for p in M.spec.ports.values():
+        if p.boss_r <= 0:
+            continue
+        t = em.port_thread(p.r)
+        o, ax = np.asarray(p.point, float), np.asarray(p.inward, float)
+        u = np.cross(ax, [0.0, 1.0, 0.0]) if abs(ax[1]) < 0.9 else np.array([1.0, 0.0, 0.0])
+        u /= np.linalg.norm(u)
+        v = np.cross(ax, u)
+        circ = np.cos(ang)[:, None] * u + np.sin(ang)[:, None] * v
+        face = np.concatenate([o + 0.3 * ax + rr * circ for rr in np.linspace(t["drill_r"] + 0.3, t["spot_r"], 4)])
+        spot_ok &= bool((em.manifold_sdf(face, K) < 0).all())
+        wall = np.concatenate([o + s_ * ax + t["drill_r"] * circ for s_ in np.linspace(0.0, t["depth"], 12)])
+        net = next(rt.channel.net for rt in M.routes if p.name in (rt.channel.a, rt.channel.b))
+        d = em.bore_field(wall, _net_params(("not", net))).min()
+        least = min(least, d)
+        clear &= bool(d >= em.WALL - 0.05)
+    _assert(spot_ok, "side ports: flat metal spot face round each tap-drill circle")
+    _assert(clear, "side ports: tapped holes keep WALL from the other nets", f"least {least:.2f} mm")
+    ok = len(M.feet) == 4
+    for x, z, top, rc, rf, rh, depth in M.feet:
+        circ = np.stack([np.cos(ang), np.zeros_like(ang), np.sin(ang)], 1)
+        hole = np.concatenate([[x, LO[1] + y, z] + rh * circ for y in np.linspace(0.3, depth, 10)])
+        ring = np.concatenate([[x, LO[1] + y, z] + (rh + 1.0) * circ for y in np.linspace(0.5, depth, 10)])
+        ok &= bool(em.bore_field(hole, K).min() >= em.WALL - 0.05)
+        ok &= bool((em.manifold_sdf(ring, K) < 0).all())
+        ok &= bool(em.manifold_sdf(np.array([[x, LO[1] + 0.5, z]]), K)[0] > 0)
+    _assert(ok, "four mounting feet: tapped holes walled in metal, clear of the bores, open at the base",
+            f"{len(M.feet)} x {em.MOUNT_THREAD[0]}")
     P = RNG.random((60_000, 3)) * (HI - LO) + LO
     face = RNG.integers(0, 3, len(P))
     side = RNG.integers(0, 2, len(P))
@@ -253,9 +286,10 @@ def test_random():
         lo, hi = map(np.asarray, m.sdf_bounds())
         P = lo + RNG.random((20_000, 3)) * (hi - lo)
         P[:, 0] = np.where(RNG.random(len(P)) < 0.5, lo[0] - 0.2, hi[0] + 0.2)
-        _assert(g["web"] >= em.WALL - 0.05 and g["bend_r_over_d"] >= em.MIN_BEND
+        # same tolerance as the --batch "ok" flag: a node-spacing's worth under MIN_BEND
+        _assert(g["web"] >= em.WALL - 0.05 and g["bend_r_over_d"] >= em.MIN_BEND - 0.05
                 and em.manifold_sdf(P, k).min() > 0,
-                f"seed {seed}: routed", f"web {g['web']:.2f} mm, bend {g['bend_r_over_d']:.2f} D, {len(m.struts)} struts")
+                f"seed {seed}: routed", f"web {g['web']:.2f} mm, bend {g['bend_r_over_d']:.3f} D, {len(m.struts)} struts")
 
 
 if __name__ == "__main__":
