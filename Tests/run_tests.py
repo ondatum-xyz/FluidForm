@@ -575,7 +575,7 @@ SUITES: list[dict] = [
     {
         "name":    "coral_vent",
         "file":    "test_coral_vent.py",
-        "desc":    "TransitionSection: disc-then-move field, optimal matching, no closer than 2 mm on the way, envelope twins / holds every channel / 1-Lipschitz; coral vent example: 1 -> 64 channels, cold one piece, walls and lean, partition, bolted flanges, bounds, filmstrip, section plane through a channel row",
+        "desc":    "TransitionSection: disc-then-move field, optimal matching, no closer than 2 mm on the way, envelope twins / holds every channel / 1-Lipschitz; coral vent example (CustomSDF, on WGSL, no Taichi): NumPy = WGSL, 1 -> 64 channels, cold one piece, walls and lean, partition, bolted flanges, bounds, filmstrip, section plane through a channel row",
         "timeout": 600,
     },
     {
@@ -652,9 +652,33 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_mechanical_assembly",
+        "file":    "test_example_mechanical_assembly.py",
+        "desc":    "Gearbox assembly example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; tooth counts and mesh; no overlaps among housing, lid, gears, shafts, keys, bearings and fasteners; lid bolt holes line up; threaded bolts and filler plug",
+        "timeout": 300,
+    },
+    {
+        "name":    "example_conformal_cooling",
+        "file":    "test_example_conformal_cooling.py",
+        "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; water in the spiral, risers and galleries; water, lattice, steel and brass apart; the cutaway removes the +X/+Z quarter",
+        "timeout": 300,
+    },
+    {
+        "name":    "example_organic_mixer",
+        "file":    "test_example_organic_mixer.py",
+        "desc":    "Organic micromixer example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; both ports, each trunk on its own layer, every slot open at the channel face, channel depth, chip open round the fluid; fluids don't overlap; 17 slots tile the channel edge, alternating, with a wall between",
+        "timeout": 300,
+    },
+    {
+        "name":    "example_pipe_engineering",
+        "file":    "test_example_pipe_engineering.py",
+        "desc":    "Pipe engineering example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the header, drop, tee, spool, coil, duct and nozzle; no overlaps; the engineering checks",
+        "timeout": 300,
+    },
+    {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
-        "desc":    "AM showcase example: four direct-SDF parts; round bearing seat, skin hollow throughout the cavity, one Gyroid in plate, legs and housing up to the bore's skin, denser near the loads, none outside the cavity, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",
+        "desc":    "AM showcase example (CustomSDF, on WGSL, no Taichi): four parts, NumPy = WGSL; round bearing seat, skin hollow throughout the cavity, one Gyroid in plate, legs and housing up to the bore's skin, denser near the loads, none outside the cavity, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",
         "timeout": 300,
     },
     {

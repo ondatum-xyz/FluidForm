@@ -47,6 +47,12 @@ V11 Hot is one piece from the side port to all 64 outlets; cold is one
 V12 The manifold's facts: the bottom face is cold only, the port opens on
     the +x side past the skin, the pipe crosses the cold annulus without
     blocking more than 20% of it, and the vent stands on the bed
+V13 Every part is a CustomSDF with no Native (Taichi) part; NumPy and WGSL
+    agree
+
+V1-V4 read the section generator through Taichi kernels; the example's
+parts (V5-V13) are evaluated without Taichi, on WGSL when there is a GPU,
+else NumPy (V10/V11 voxelise the whole vent and are skipped on NumPy).
 
 Run:
     python Tests/run_tests.py coral_vent
@@ -71,6 +77,8 @@ from fluidform.evolving_section import (DiscSplittingSection, EvolvingSection, S
                                        TransitionSection)
 import example_coral_cores as cc
 import example_coral_vent as vent
+from fluidform.custom_sdf import CustomSDF
+from fluidform.ir import nodes
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -89,19 +97,21 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 _KERNELS = {}
 
 
+def _backend():
+    try:
+        from fluidform.ir import wgsl_run
+        return "wgsl" if wgsl_run.available() else "numpy"
+    except Exception:
+        return "numpy"
+
+
+BACKEND = _backend()
+
+
 def _sdf(objs, pts) -> np.ndarray:
-    pts = np.ascontiguousarray(np.asarray(pts, np.float32).reshape(-1, 3))
-    out = np.zeros((len(pts), len(objs)), np.float32)
-    key = ("sdf",) + tuple(id(o) for o in objs)
-    if key not in _KERNELS:
-        @ti.kernel
-        def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), o: ti.types.ndarray(dtype=ti.f32, ndim=2)):
-            for i in range(p.shape[0]):
-                for j in ti.static(range(len(objs))):
-                    o[i, j] = objs[j].SDF(p[i])
-        _KERNELS[key] = (run, objs)
-    _KERNELS[key][0](pts, out)
-    return out
+    """Each object's signed distance at each point, (N, len(objs)), on WGSL or NumPy."""
+    pts = np.asarray(pts, np.float64).reshape(-1, 3)
+    return np.stack([np.asarray(o.evaluate(pts, backend=BACKEND), np.float32) for o in objs], axis=1)
 
 
 def _section(gen, pts2, s, which="eval") -> np.ndarray:
@@ -317,20 +327,21 @@ def test_v9_section_plane():
 
 import math
 
-@ti.kernel
-def _vent_voxels(nx: int, ny: int, nz: int, x0: float, y0: float, z0: float, h: float,
-                 out: ti.types.ndarray(dtype=ti.u8, ndim=3)):
-    # 1 printed (wall, skin, flanges), 2 hot fluid, 3 cold fluid, 0 air.
-    for i, j, k in ti.ndrange(nx, ny, nz):
-        p = ti.Vector([x0 + (i + 0.5) * h, y0 + (j + 0.5) * h, z0 + (k + 0.5) * h])
-        v = ti.u8(0)
-        if OBJS[1].SDF(p) < 0.0 or OBJS[3].SDF(p) < 0.0 or OBJS[4].SDF(p) < 0.0:
-            v = ti.u8(1)
-        elif OBJS[0].SDF(p) < 0.0:
-            v = ti.u8(2)
-        elif OBJS[2].SDF(p) < 0.0:
-            v = ti.u8(3)
-        out[i, j, k] = v
+def _vent_voxels(n, lo, h):
+    """1 printed (wall, skin, flanges), 2 hot fluid, 3 cold fluid, 0 air, at voxel centres."""
+    xs, ys, zs = (lo[a] + (np.arange(n[a]) + 0.5) * h for a in range(3))
+    X, Z = np.meshgrid(xs, zs, indexing="ij")
+    g = np.zeros(n, np.uint8)
+    step = max(1, 3_000_000 // (n[0] * n[2]))
+    for j0 in range(0, n[1], step):
+        yy = ys[j0:j0 + step]
+        P = np.column_stack([np.tile(X.ravel(), len(yy)), np.repeat(yy, X.size), np.tile(Z.ravel(), len(yy))])
+        v = np.zeros(len(P), np.uint8)
+        for code, objs in ((3, [OBJS[2]]), (2, [OBJS[0]]), (1, [OBJS[1], OBJS[3], OBJS[4]])):
+            for o in objs:      # later codes win: printed over hot over cold, as before
+                v[_sdf([o], P)[:, 0] < 0.0] = code
+        g[:, j0:j0 + step, :] = v.reshape(len(yy), n[0], n[2]).transpose(1, 0, 2)
+    return g
 
 
 _VOX = {}
@@ -345,9 +356,7 @@ def _vent_grid(h=0.3):
         lo = np.array([-R, -2.0 - 0.27 * h, -R])
         hi = np.array([xmax, vent.LENGTH + 2.0, R])
         n = np.ceil((hi - lo) / h).astype(int)
-        g = np.zeros(n, np.uint8)
-        _vent_voxels(int(n[0]), int(n[1]), int(n[2]), *map(float, lo), h, g)
-        _VOX[h] = (g, lo)
+        _VOX[h] = (_vent_voxels(n, lo, h), lo)
     return _VOX[h]
 
 
@@ -367,6 +376,9 @@ def _unsupported(solid, h, k=4, angle=50.0):
 
 
 def test_v10_prints_as_it_stands():
+    if BACKEND != "wgsl":
+        print("  SKIP  V10 voxelising the whole vent needs the GPU (WGSL)")
+        return
     try:
         import scipy  # noqa: F401
     except ImportError:
@@ -396,6 +408,9 @@ def test_v10_prints_as_it_stands():
 
 
 def test_v11_connectivity_and_cells():
+    if BACKEND != "wgsl":
+        print("  SKIP  V11 voxelising the whole vent needs the GPU (WGSL)")
+        return
     try:
         from scipy import ndimage
     except ImportError:
@@ -484,6 +499,21 @@ def test_v12_manifold_facts():
             "V12 stands on the bed (y = 0)")
 
 
+def test_v13_custom_sdf():
+    rng = np.random.default_rng(13)
+    for o in OBJS:
+        _assert(isinstance(o, CustomSDF) and not any(isinstance(nd, nodes.Native) for nd in nodes.walk(o.to_ir())),
+                f"V13 {o.name}: a CustomSDF, no Native part")
+        if BACKEND == "wgsl":
+            lo, hi = np.array(o.bounds_min), np.array(o.bounds_max)
+            P = rng.uniform(lo - 2.0, hi + 2.0, size=(40000, 3))
+            a = o.evaluate(P, backend="numpy")
+            w = np.asarray(o.evaluate(P, backend="wgsl"), float)
+            tol = 1e-5 * np.maximum(1.0, np.abs(a)) + 4e-7 * np.abs(P).max(axis=1)
+            err = float(np.max(np.abs(a - w) / tol))
+            _assert(err < 1.0, f"V13 {o.name}: NumPy and WGSL agree", f"{err:.2f} of the f32 tolerance")
+
+
 if __name__ == "__main__":
     print("=" * 60)
     print("TransitionSection / coral vent tests")
@@ -500,6 +530,7 @@ if __name__ == "__main__":
     test_v10_prints_as_it_stands()
     test_v11_connectivity_and_cells()
     test_v12_manifold_facts()
+    test_v13_custom_sdf()
     print()
     if _failures:
         print(f"FAILED  {len(_failures)} test(s):")

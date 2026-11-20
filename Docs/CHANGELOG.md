@@ -21,6 +21,37 @@ Most recent work at the top. Dates are approximate (derived from git log).
   passes reach inside. This is what the mesh lattice and mould example needs: a skin and a graded Gyroid built
   from the imported mesh's distance. `Tests/test_custom_sdf.py` C8: a library input, a nested `CustomSDF`
   and a mesh input, NumPy = WGSL, live input params, placement.
+- **The gearbox example is ported to `CustomSDF` (plan step 6).** Every part of
+  `Examples/Advanced/example_mechanical_assembly.py` is written in WGSL plus NumPy, with no Taichi (the bolt and
+  plug threads stay `Thread` primitives). The port matches the old Taichi geometry to 1e-5, except where the old
+  one was wrong: the gear flanks use a stable form of the involute (the old f32 one was noisy to 1e-4), the housing
+  no longer bulges 1.25 mm below the bed, its bounds take in the flange, and the lid's bounds no longer clip the
+  wheel's hump. New suite `example_mechanical_assembly` (`Tests/test_example_mechanical_assembly.py`): NumPy =
+  WGSL, bounds, the gears, no overlaps, lid and housing line up, the threads.
+- **The AM showcase is ported to `CustomSDF` (plan step 6).** Its four parts
+  (`Examples/Advanced/example_am_showcase.py`) are written in WGSL plus NumPy, with no Taichi. The port matches the
+  old Taichi geometry to 5e-6. `Tests/test_example_am_showcase.py` evaluates on WGSL (NumPy without wgpu) and
+  checks NumPy = WGSL.
+- **The conformal cooling example is ported to `CustomSDF` (plan step 6).** The core insert, graded gyroid,
+  coolant, fittings and moulding (`Examples/Advanced/example_conformal_cooling.py`) are written in WGSL plus NumPy,
+  with the design's dimensions as WGSL constants, and no Taichi. The port matches the old Taichi geometry to 6e-6.
+  New suite `example_conformal_cooling` (`Tests/test_example_conformal_cooling.py`): NumPy = WGSL, bounds, the
+  water where the circuit is, no overlaps, the cutaway.
+- **The coral vent example is ported to `CustomSDF` (plan step 6).** Its parts
+  (`Examples/Advanced/example_coral_vent.py`) are written in WGSL plus NumPy, with no Taichi. The port matches the
+  old Taichi geometry to 8e-6, except at the plane where the budding core hands over to the transition: the old
+  field jumped there, and the two now overlap by 1 mm so it is continuous. `Tests/test_coral_vent.py` evaluates on
+  WGSL (NumPy without wgpu) and checks NumPy = WGSL.
+- **The organic micromixer example is ported to `CustomSDF` (plan step 6).** Its two branching trees, the
+  mixing channel and the chip (`Examples/Advanced/example_organic_mixer.py`) are written in WGSL plus NumPy, with
+  no Taichi. The port matches the old Taichi geometry to 6e-7. New suite `example_organic_mixer`
+  (`Tests/test_example_organic_mixer.py`): NumPy = WGSL, bounds, ports, layers and slots where the design puts
+  them, no overlaps, the slots tile the channel edge.
+- **The pipe engineering example is ported to `CustomSDF` (plan step 6).** Its five pieces of pipework
+  (`Examples/Advanced/example_pipe_engineering.py`) are written in WGSL plus NumPy, with the design's dimensions as
+  WGSL constants, and no Taichi. The port matches the old (f32) Taichi geometry to 1e-4 mm, its rounding on a 2 m layout. New suite
+  `example_pipe_engineering` (`Tests/test_example_pipe_engineering.py`): NumPy = WGSL, bounds, bores open and walls
+  solid, no overlaps, the engineering checks.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.

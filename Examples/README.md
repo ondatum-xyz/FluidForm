@@ -207,7 +207,8 @@ clear of the flange, a pipe with a pointed roof and floor, a smooth turn up into
 the trunk, a web down to the bed), so the bottom face is cold-only and nothing
 needs support.
 Slice 0 cuts it lengthwise through a row of channels; drag slice 1 along the
-axis to watch the section turn rectangular. Startup: 11 s / 2.9 s.
+axis to watch the section turn rectangular. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+Startup: 11 s / 2.9 s.
 
 ### `Advanced/example_fractal_mixer.py`
 **Fractal Micromixer** (a mock diagnostic cartridge) — a sample and a reagent
@@ -244,7 +245,8 @@ the walls lean. Startup: 17 s / 4.8 s (default 3 cores; more with `--sections`).
 with a spiral cooling channel held at constant depth under the moulding
 surface, risers and galleries derived from the spiral, a graded gyroid
 interior, brass fittings and dowels, and the ejected moulding.
-Quarter-section cutaway. Startup: 5.9 s / 1.0 s.
+Quarter-section cutaway. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+Startup: 5.9 s / 1.0 s.
 
 ### `Advanced/example_mechanical_assembly.py`
 **Single-Stage Gearbox Assembly** — a parametric spur-gear reducer: a
@@ -252,7 +254,8 @@ cast-iron housing split at the shaft line with its lid exploded upward,
 involute pinion and wheel phased to mesh, stepped shafts with ISO 6885 keys,
 62xx ball bearings and threaded flange bolts, with a quarter cut through the
 pinion axis. Bearings, keys, shaft sizes and the bolt pattern all follow from
-`module`, tooth counts and input shaft diameter. Startup: 5.0 s / 1.0 s.
+`module`, tooth counts and input shaft diameter. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+Startup: 5.0 s / 1.0 s.
 
 ### `Advanced/example_pipe_engineering.py`
 **Pipe Engineering** — five recognisable pieces of pipework sized from
@@ -261,6 +264,7 @@ show: a DN50 manifold with three DN25 tees and a long-radius elbow, a DN50 /
 PN16 flanged spool, a copper coil in a DN150 shell, a round-to-rectangular
 duct with a 90° bend, and a DN250 vessel with a DN50 nozzle, reinforcement
 pad and saddles. Prints pressure-wall and nozzle-area checks at startup.
+Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
 Startup: 4.2 s / 0.9 s.
 
 ### `Advanced/example_mesh_lattice_mould.py`
@@ -279,8 +283,8 @@ designed with no support needed (legs at the print angle, pointed window
 apex, a keeled housing round a round bearing seat), an even skin round one Gyroid
 that fills plate, legs and bearing housing, graded in closed form to be
 densest at the loads (bearing seat, leg feet, bolts),
-and non-printed reference parts (`printed = False`). Four `direct_sdf`
-objects, one per material, each with the cutaway inside its SDF.
+and non-printed reference parts (`printed = False`). Four `CustomSDF`
+objects (WGSL plus NumPy, no Taichi), one per material, each with the cutaway inside its SDF.
 Startup: 9 s / 1.2 s.
 
 ### `Advanced/example_radial_engine.py`
