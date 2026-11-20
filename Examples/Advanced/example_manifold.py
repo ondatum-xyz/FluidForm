@@ -116,6 +116,7 @@ K_BEND_45 = (500.0, 0.052, 4.0)      # long-radius elbow, 45 deg
 K_BEND_90 = (800.0, 0.056, 3.9)      # long-radius elbow (r/D >= 1.5), 90 deg
 K_BEND_180 = (1000.0, 0.10, 4.0)     # long-radius return bend
 K_TEE_LR = (800.0, 0.14, 4.0)        # long-radius tee used as an elbow: the printed Y
+BEND_GAP = 2.0                       # straight shorter than this many diameters joins two bends into one
 
 
 # ── The problem: a volume, ports and channels ────────────────────────────────
@@ -1231,17 +1232,19 @@ def printed_loss(routes, i, rough=ROUGH_PRINTED):
         dp += pipe_loss(q * mult[j], 2.0 * 0.5 * (r[j] + r[j + 1]), L, rough)
     t = np.diff(x, axis=0) / np.maximum(seg[:, None], 1e-12)
     turn = np.degrees(np.arccos(np.clip((t[1:] * t[:-1]).sum(1), -1.0, 1.0)))
-    bending = turn > 0.5
-    j = 0
-    while j < len(turn):
-        if not bending[j]:
-            j += 1
-            continue
-        k0, total = j, 0.0
-        while j < len(turn) and (bending[j] or (j + 1 < len(turn) and bending[j + 1])):
-            total += turn[j]
-            j += 1
-        mid = (k0 + j) // 2 + 1
+    # One fitting per bend: turning nodes separated by less than BEND_GAP
+    # diameters of straight are one close-coupled bend, so a node that happens
+    # to sit almost straight partway round a turn doesn't split it in two
+    bend_nodes = np.flatnonzero(turn > 0.5)
+    groups = []
+    for n in bend_nodes:
+        if groups and seg[groups[-1][-1] + 1:n + 1].sum() < BEND_GAP * 2.0 * r[n + 1]:
+            groups[-1].append(n)
+        else:
+            groups.append([n])
+    for g in groups:
+        total = turn[g[0]:g[-1] + 1].sum()
+        mid = (g[0] + g[-1]) // 2 + 1
         dp += fitting_loss(_bend_K(total), q * mult[mid], 2.0 * r[mid])
     for j in range(1, len(mult)):
         if mult[j] != mult[j - 1]:
