@@ -646,6 +646,12 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
+        "name":    "example_mechanical_assembly",
+        "file":    "test_example_mechanical_assembly.py",
+        "desc":    "Gearbox assembly example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; tooth counts and mesh; no overlaps among housing, lid, gears, shafts, keys, bearings and fasteners; lid bolt holes line up; threaded bolts and filler plug",
+        "timeout": 300,
+    },
+    {
         "name":    "example_conformal_cooling",
         "file":    "test_example_conformal_cooling.py",
         "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; water in the spiral, risers and galleries; water, lattice, steel and brass apart; the cutaway removes the +X/+Z quarter",
