@@ -161,17 +161,28 @@ from the controls panel's Reference tab). Startup: 10.6 s / 1.1 s.
 ## Advanced — engineering-scale scenes
 
 ### `Advanced/example_heat_exchanger.py`
-**Gyroid Heat Exchanger** — a counterflow heat exchanger whose core is one
-graded gyroid field: hot and cold labyrinths and the wall between them are
-thresholds of the same field, so they can never mix. Housing with volute
-cold headers, port fittings, a printable cradle and a section cut, on a
-mounting frame: counterbored M5 bosses at the corners, bolted from above,
-with gussets up into the plenums and lightening windows. The core is
-scanned at build time and any closed cell (a pocket that would trap
-powder) is plugged with wall. Every part is a
-custom `direct_sdf` primitive. `main.py` at the repo root is a shim for
-this file, used by `Renders/generate_renders.py`.
-Startup: 7.9 s / 2.4 s.
+**Gyroid Counterflow Heat Exchanger**: a printed AlSi10Mg liquid-to-liquid
+exchanger for a 2 L/min water loop. The core is one graded gyroid field: the
+hot and cold labyrinths and the wall between them are thresholds of the same
+field, so they can never mix. Hot water runs axially through G1/2 ports; cold
+water drops through G3/8 ports into volute headers and runs against it. Each
+port owns its end of the lattice without sweeping the gyroid through its
+levels: in each cold header the hot channels turn cold, but the sheets stay as
+fins, behind a 0.8 mm plate, and each hot port's end of the dome is all hot
+behind a steep plane. The part prints as it stands, with no support: outside
+faces are 50-55 deg, bores have teardrop crowns, no layer starts in the air,
+and closed cells (trapped powder) are found and plugged at build time. Ports
+are ISO 228-1 / ISO 1179-1 G threads printed undersize for the tap drill,
+with faced bosses (0.5 mm stock); four M5 counterbores bolt it down from
+above. `--report` compares it with a compact shell-and-tube exchanger (Wakao &
+Kaguei plus Ergun for the gyroid; Hausen, Gnielinski and Kern for the
+baseline): at equal pumping power about 5x the UA per kilogram (2.2x with the
+gyroid's heat transfer halved and its pressure drop doubled). It is no
+smaller: about 1.7x per litre. Rounded port values: check the standards.
+`--render out.png` path-traces it headlessly. Four `CustomSDF`s; needs scipy.
+`main.py` at the repo root is a shim for this file, used by
+`Renders/generate_renders.py`. `Tests/test_heat_exchanger.py`. Build: about
+12 s (mostly the closed-cell scan).
 
 ### `Advanced/example_cpu_cooler.py`
 **Optimised CPU Cooler** — a 92 mm top-down cooler for an AM4 socket:

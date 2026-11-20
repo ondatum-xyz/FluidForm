@@ -554,9 +554,9 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
-        "name":    "heat_exchanger_geometry",
-        "file":    "test_heat_exchanger_geometry.py",
-        "desc":    "main.py gyroid heat exchanger: port continuity, hot/cold/wall/housing partition, distributor rings, counterbored bolt holes clear from above, mounting frame (beams, gussets, windows, rim), flat bed, bounds, circuit connectivity, no closed cells (trapped powder) in the default and a 5 mm-cell design",
+        "name":    "heat_exchanger",
+        "file":    "test_heat_exchanger.py",
+        "desc":    "Gyroid counterflow heat exchanger: WGSL == NumPy, no part overlaps, fluids sealed, wall >= 0.4 mm, ports open into their own circuits, independent void count (no trapped pockets, planted-void self-check), housing overhangs <= 45 deg, layer scan spans <= half a cell and no islands, >= 2x UA/kg vs shell-and-tube (and pessimistic), Lipschitz, G-port threads/spot faces/M5 counterbores/flat bed, bounds",
         "timeout": 600,
     },
     {
