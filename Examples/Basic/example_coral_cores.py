@@ -22,7 +22,11 @@ core's sections in front of it.
       ends are plain halves again: one simple port per fluid at each end,
       counterflow, and a labyrinth in between. The vortices are twist maps,
       continuous and invertible, so each fluid stays one connected region in
-      every section: there's nowhere for a dead pocket to form.
+      every section: there's nowhere for a dead pocket to form. It twists
+      harder than the first version (swirl 1.25 turns, not 1.0, with a
+      0.55 mm wall, not 0.7): the interface peaks at 7.2x its plain length
+      (was 5.4x), in a 240 mm core (was 230 mm, set by the 45° lean limit).
+      Past this the stripes outgrow the wall and pinch a fluid into pieces.
 
     * Budding that fills a circle (`disc`, optional) — the budding core's
       channels sit on a grid and fill a rectangle in a round skin; this
@@ -146,7 +150,7 @@ def tri_section(levels=3, width=72.0):
                             lobes=6, lobe_depth=0.12, s_start=0.08, s_end=0.85)
 
 
-def labyrinth_section(radius=24.0, levels=3, branching=4, swirl=1.0, decay=0.5, wall=0.7):
+def labyrinth_section(radius=24.0, levels=3, branching=4, swirl=1.25, decay=0.5, wall=0.55):
     """Two fluids either side of an interface that grows nested spirals,
     with its wall's faces (±wall/2) baked for the distance bound."""
     return FingeringSection(radius=radius, levels=levels, branching=branching, swirl=swirl,
@@ -260,12 +264,16 @@ def print_report(title, rows, length):
 # ── Scene ────────────────────────────────────────────────────────────────────
 
 # name: (section factory, two fluids?, length mm, twist rad, title, filmstrip s range)
+# Wall thickness a core wants when it isn't given one (mm); the others use build_coral_objects' `wall`.
+# The labyrinth's finer stripes need a thinner wall (see labyrinth_section).
+CORE_WALL = {"labyrinth": 0.55}
+
 CORES = {
     "budding": (lambda wall: budding_section(), False, 160.0, 0.5,
                 "Budding coral: one circuit + shell", (0.0, 1.0)),
     "maze": (lambda wall: maze_section(), False, 180.0, 0.0,
              "Coral maze: one channel grown into a labyrinth, and back", (0.0, 0.5)),
-    "labyrinth": (lambda wall: labyrinth_section(wall=wall), True, 230.0, 0.0,
+    "labyrinth": (lambda wall: labyrinth_section(wall=wall), True, 240.0, 0.0,
                   "Vortex labyrinth: two circuits", (0.0, 0.5)),
     "disc": (lambda wall: disc_section(), False, 120.0, 0.0,
              "Budding coral that fills a circle: 64 channels in equal-area cells", (0.0, 1.0)),
@@ -276,7 +284,7 @@ CORES = {
 }
 
 
-def build_coral_objects(cores=("budding", "maze", "labyrinth"), wall=0.7, skin=1.6, sections=False,
+def build_coral_objects(cores=("budding", "maze", "labyrinth"), wall=None, skin=1.6, sections=False,
                         report=True):
     """The chosen cores (see CORES) in a row along X, and with `sections`
     a filmstrip of each lying in front of it. Each core is long enough
@@ -285,13 +293,14 @@ def build_coral_objects(cores=("budding", "maze", "labyrinth"), wall=0.7, skin=1
     built = []
     for name in cores:
         make, two, length, twist, title, film = CORES[name]
-        sec = make(wall)
-        built.append((name, sec, two, length, twist, title, film))
+        w = wall if wall is not None else CORE_WALL.get(name, 0.7)
+        sec = make(w)
+        built.append((name, sec, two, length, twist, title, film, w))
     width = sum(2.0 * (b[1].max_radius + skin) for b in built) + 14.0 * (len(built) - 1)
     x = -0.5 * width
-    for k, (name, sec, two, length, twist, title, film) in enumerate(built):
+    for k, (name, sec, two, length, twist, title, film, w) in enumerate(built):
         x += sec.max_radius + skin
-        parts, band = core_parts(sec, length, wall, skin, two, x, twist=twist)
+        parts, band = core_parts(sec, length, w, skin, two, x, twist=twist)
         for o in parts:
             o.info["core"] = title
         objects += parts
