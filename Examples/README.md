@@ -386,32 +386,6 @@ stiffer, 5.7x the stiffness per gram (`--report`). `--printed` shows the
 as-built part with the overhang overlay; `--render PATH` path-traces it
 headless. Four `CustomSDF` objects (WGSL plus NumPy, no Taichi).
 
-### `Advanced/example_radial_engine.py`
-**Nine-Cylinder Radial Engine** — a radial aero engine seen front-on: a
-ribbed crankcase and nose case on a prop shaft, nine cylinders with heads,
-rocker boxes and spark plugs, and copper pipework snaking from every head
-round to a manifold ring, plus looping exhaust stacks, on a bracket and
-base plate. Each barrel wears a gyroid cooling jacket graded densest at the
-head (`--fins` for cast fins, `--compare` for one of each per half). Each
-part is one `direct_sdf` object folded into a 40-degree sector, so nine
-cylinders and 18 pipes compile like one and two; pipe routes come from
-Catmull-Rom splines through control points generated per sector.
-Startup: 7.9 s / 1.3 s.
-
-### `Advanced/advanced_rocket_engine.py`
-**Rocket Engine — Chamber and Injector Head** — a quarter-sectioned liquid
-rocket engine: an injector head (oxidiser dome over a fuel plenum, a face
-plate with 19 coaxial elements by polar domain repetition, `Thread` AN fuel
-and oxidiser inlets and an NPT transducer port) bolted with 12 studs and an
-O-ring to a copper chamber and bell nozzle whose liner is wrapped in a
-gyroid cooling jacket graded densest at the throat, under a closeout with
-coolant inlet and outlet manifolds. Each part is one `direct_sdf` object
-with the cutaway inside its SDF. `--exploded` lifts the head off; the
-camera orbits slowly until you click. `build_engine()` is reused headlessly
-by `Renders/generate_rocket_engine_render.py`. Replaces the separate
-injector-head example (its thread survey now lives in
-`Basic/example_threads.py`). Startup: 14 s / 1.5 s.
-
 ---
 
 ## Features — single-subsystem demos

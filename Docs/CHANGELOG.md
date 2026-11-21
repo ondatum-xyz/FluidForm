@@ -14,6 +14,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
   checks WGSL/NumPy parity (2e-5), that the solid fraction drawn is the one asked for, strut size, the Lipschitz
   bound and the skins. The CPU cooler (its example, `Tests/test_cpu_cooler.py` and `CaseStudies/cpu-cooler/`) is
   removed: its closed-form port was slow to render (about 12 s a sample) and not a clear example.
+- **The coral labyrinth core mixes harder.** The vortex labyrinth in `Basic/example_coral_cores.py` now twists 1.25 turns (was 1.0) through a
+  0.55 mm wall (was 0.7), in a 240 mm core (was 230, the length the 45 degree lean limit needs). Its interface peaks
+  at 7.2x the plain interface's length (was 5.4x), still one piece per fluid at every station, with the thinnest wall
+  about 0.4 mm. A sweep found no more headroom: at swirl 1.5 the stripes pinch a fluid into pieces, and more swirl
+  needs a longer core. `build_coral_objects(wall=None)` now takes each core's own wall (`CORE_WALL`); the labyrinth's
+  tightest vortices bound the sphere-tracing step to about 1/8 of the true distance, so they render slower. The
+  `coral_cores` suite now builds each core at its own wall and takes 0.35 mm as the labyrinth's thinnest wall.
+- **The radial engine and rocket engine examples are removed.** `Examples/Advanced/example_radial_engine.py`
+  (#142), `Examples/Advanced/advanced_rocket_engine.py` (#150), `Renders/generate_rocket_engine_render.py` and
+  their tests (`issue142_radial_engine`, `issue150_rocket_engine`) are deleted rather than ported to `CustomSDF`
+  (plan step 6): they were not good examples. The CPU cooler, the last `direct_sdf` example, is replaced by the
+  midsole rather than ported.
 - **New example: an auto-routed hydraulic manifold (`Examples/Advanced/example_manifold.py`).** A two-station
   ISO 4401-03 valve manifold whose oil channels are routed by a solver, after LEAP 71's ManyManifolds process. Each
   channel starts as a smooth curve between its ports. L-BFGS then minimises length and bending, with penalties for

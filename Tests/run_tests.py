@@ -616,12 +616,6 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
-        "name":    "issue150_rocket_engine",
-        "file":    "test_issue150_rocket_engine.py",
-        "desc":    "Issue #150: merged rocket example: liner and graded gyroid jacket, injector head plenums and 19 coaxial elements, quarter cutaway and exploded view, render script builds and renders from build_engine()",
-        "timeout": 600,
-    },
-    {
         "name":    "issue153_live_loading",
         "file":    "test_issue153_live_loading.py",
         "desc":    "Issue #153: loading screen progress is time-based from recorded step timings, finished steps show duration and compiled/cached, frames render without a window, and the SDF cache switched on mid-session compiles inside a live boot sequence",
@@ -704,12 +698,6 @@ SUITES: list[dict] = [
         "file":    "test_example_am_showcase.py",
         "desc":    "AM showcase (printed 608 bearing pedestal, CustomSDF on WGSL): S1 NumPy = WGSL, S2 H7 seat and stock, S3 screws and access, S4 overhang <= 45 deg, S5 no islands, S6 skin/strut walls, S7 no sealed pockets (drains), S8 frame model vs closed form and >= 2x claim, S9 Lipschitz, S10 cutaway and bounds",
         "timeout": 300,
-    },
-    {
-        "name":    "issue142_radial_engine",
-        "file":    "test_issue142_radial_engine.py",
-        "desc":    "Issue #142: radial engine example: nine solid cylinders with open gaps, graded lattice / pitched fins / compare split, pipe centrelines clear of the castings in every sector and inside their sector, intake ends in the manifold ring",
-        "timeout": 600,
     },
     {
         "name":    "issue139_grid_bool_align",
