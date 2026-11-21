@@ -94,6 +94,22 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `example_coral_vent.py`, `test_coral_vent.py`, `test_evolving_section.py` and `Renders/generate_coral_renders.py`
   import it from its new place.
 
+- **The gyroid heat exchanger example is ported to `CustomSDF` and brought up to the manifold's bar.** Hot fluid,
+  cold fluid, wall and housing are four `CustomSDF`s whose WGSL and NumPy come from one Python formula, so they
+  agree to about 1e-5. The parts print as they stand, with no support. Outside faces are at 50-55 deg, bores have
+  teardrop crowns, and the layer scan finds no islands and no overhang wider than 2 mm. Port ownership no
+  longer biases the gyroid (sweeping it through its levels left blobs whose walls hung in the air): in each cold
+  header the hot channels turn cold, but the sheets stay as fins behind a 0.8 mm plate, and each hot port owns the
+  end of its dome beyond a steep plane. The ports are G1/2 and G3/8 threads (ISO 228-1, ISO 1179-1 spot faces),
+  printed full form: a right-hand Whitworth groove (55 deg, rounded crest and root) cut into the housing only, so
+  the fluids stop inside the minor diameter. The horizontal hot threads keep a teardrop crown that stops 2 mm inside
+  the face, so the seal face stays whole. The faces have 0.5 mm of machining stock, and four M5 counterbores bolt the
+  part down from above.
+  `--report` compares it with a compact 316L shell-and-tube exchanger on the same duty. The gyroid uses Wakao &
+  Kaguei plus Ergun; the baseline uses Hausen or Gnielinski for the tubes and Kern for the shell. At equal pumping
+  power it gives 5.1x the UA per kilogram, or 2.3x with the gyroid's heat transfer halved and its pressure drop
+  doubled. `--render` path-traces it headlessly. `Tests/test_heat_exchanger.py` (suite `heat_exchanger`, S1-S13)
+  replaces `test_heat_exchanger_geometry.py` and `measure_hx_support.py`.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.
