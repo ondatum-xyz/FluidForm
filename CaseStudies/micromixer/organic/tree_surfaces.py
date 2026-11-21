@@ -17,12 +17,13 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
 sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(HERE))
 
 X_CUT = -0.03        # leaves are cut here, mm (the slots end flush at 0)
 
 
 def tree_mesh(which, resolution):
-    import example_organic_mixer as ex
+    import organic_geometry as ex
     from fluidform.marching_cubes import MarchingCubes
     from fluidform.scene_renderer import Camera, Scene
     objs, g = ex.build_objects()
@@ -55,7 +56,7 @@ def device_main(resolution):
     out.mkdir(parents=True, exist_ok=True)
     mesh, _, g = tree_mesh("ALL", resolution)
     print("raw mesh: %d faces, watertight %s" % (len(mesh.faces), mesh.is_watertight), flush=True)
-    import example_organic_mixer as ex
+    import organic_geometry as ex
     x_in = -6.0                                                     # inside both ports' flares
     x_out = g["L_taper_mm"] + g["L_straight_mm"] + ex.LO + 0.6      # in the outlet tube
     mesh = mesh.slice_plane([x_in, 0, 0], [1, 0, 0], cap=True)

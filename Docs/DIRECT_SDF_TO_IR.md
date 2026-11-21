@@ -170,6 +170,15 @@ then a smooth union or offset still gets a bounding box. Keep `LIPSCHITZ` honest
 `None`. A `CustomSDF` has no Taichi or Slang form: in a scene with an unported `Native`
 object the Taichi-only paths fail, so port a scene's classes together.
 
+A formula that needs another shape's distance (a skin inside an imported mesh, a lattice
+graded by depth below a surface) lists that shape in `sdf_inputs()`: a tuple of
+GeometryObjects or IR nodes, in this object's frame. In WGSL, `PFX_in0(q)` is input 0's
+distance at `q` (`PFX_in1` the next, and so on; helpers can call them too), and
+`sdf_numpy(p, k, in0, ...)` gets one function per input that maps (M, 3) points to M
+distances. Sample the input wherever you like (a gradient by differences, say). The
+inputs' parameters stay live like the object's own. `sdf_bounds` and `LIPSCHITZ` are
+still the formula's: the analyses don't look through to the inputs.
+
 ## 4. Write the IR node (when you want it everywhere)
 
 The IR has no plugin registry yet: a node lives in the package, with one rule

@@ -183,9 +183,10 @@ Decided: A. Port the examples over several PRs, largest last.
 
 Status: the node and the `CustomSDF` base class landed (`Custom` in `ir/nodes.py`, `fluidform/custom_sdf.py`,
 `Tests/test_custom_sdf.py`). Ported a whole example per PR, because a half-ported scene fails in the Taichi
-fallbacks (a `CustomSDF` has no `@ti.func`). Done: fractal_mixer. Removed rather than ported: radial_engine, rocket_engine (not good examples). Remaining: pipe_engineering,
-organic_mixer, coral_vent, mesh_lattice_mould, conformal_cooling, am_showcase (5 classes),
-mechanical_assembly, heat_exchanger, then cpu_cooler last.
+fallbacks (a `CustomSDF` has no `@ti.func`). A `CustomSDF` can read other shapes' distances (`sdf_inputs`, the
+`Custom` node's `inputs`), for the parts built on an imported mesh. Done: fractal_mixer, pipe_engineering,
+organic_mixer, coral_vent, conformal_cooling, am_showcase, mechanical_assembly, mesh_lattice_mould,
+heat_exchanger. Removed rather than ported: radial_engine, rocket_engine (not good examples). Remaining: cpu_cooler.
 
 ### 7. Storage and utilities off Taichi (stage 5 remainder)
 

@@ -1,5 +1,5 @@
 """Path-trace the organic micromixer with FluidForm's own renderer (headless).
-    python Examples/Advanced/example_organic_mixer.py --render out.png [--quick]"""
+    python CaseStudies/micromixer/organic/organic_geometry.py --render out.png [--quick]"""
 import sys
 from pathlib import Path
 import numpy as np
@@ -8,6 +8,7 @@ from PIL import Image
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import taichi as ti
 
 
@@ -31,7 +32,7 @@ C_B, C_MIX, C_A = (0.08, 0.28, 0.92), (0.55, 0.32, 0.85), (0.92, 0.38, 0.08)
 def cfd_objects(body=False):
     """The device coloured by the end-to-end CFD's mixture fraction (device_cfd.py): each tree its own pole colour,
     the channel and outlet coloured point by point from the depth-averaged map."""
-    import example_organic_mixer as ex
+    import organic_geometry as ex
     from fluidform.geometry_object import Material
     m = np.load(HERE / "cfd_device" / "mixture_map.npz")
     c = m["c"].copy()
@@ -88,7 +89,7 @@ def cfd_objects(body=False):
 
 
 def main(out, quick=False, view="hero", res=None, spp=None):
-    import example_organic_mixer as ex
+    import organic_geometry as ex
     if view in ("cfd", "hero", "hero_bare"):
         objs, g = cfd_objects(body=(view == "hero"))
     else:
