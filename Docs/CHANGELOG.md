@@ -72,6 +72,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
   WGSL constants, and no Taichi. The port matches the old (f32) Taichi geometry to 1e-4 mm, its rounding on a 2 m layout. New suite
   `example_pipe_engineering` (`Tests/test_example_pipe_engineering.py`): NumPy = WGSL, bounds, bores open and walls
   solid, no overlaps, the engineering checks.
+- **The coral cores example moves from Advanced to Basic (`Examples/Basic/example_coral_cores.py`), with a spec'd
+  test.** Advanced examples have to beat a conventional part by at least 2x on a modelled metric, and these cores,
+  modelled as oil coolers against a 1/4"-tube shell-and-tube in the same envelope, don't. Model: Shah & London laminar
+  developing flow with apparent friction, epsilon-NTU, TEMA fouling. The vortex labyrinth came out about 7x worse
+  (UA ~5.6 vs ~39 W/K, with passages no finer than ~12 mm hydraulic diameter in its 48 mm disc). The budding core,
+  tuned to 256 Murray channels in a square shell, came out about 1.4x better per volume against a Kern-method baseline,
+  and about 2x only with a Bell-Delaware derate. Unchanged otherwise, it stays as the `EvolvingSection` feature demo.
+  New `Tests/test_coral_cores.py` (suite `coral_cores`): WGSL/NumPy parity, pieces per fluid per station, wall
+  thickness and lean, a voxel island scan, no sealed pockets, partition, and the distance bound against an EDT.
+  `example_coral_vent.py`, `test_coral_vent.py`, `test_evolving_section.py` and `Renders/generate_coral_renders.py`
+  import it from its new place.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.

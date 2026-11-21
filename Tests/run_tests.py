@@ -579,6 +579,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "coral_cores",
+        "file":    "test_coral_cores.py",
+        "desc":    "Coral cores example (Basic) as printable parts: WGSL == NumPy on every part; budding 1 -> 64 hot channels with cold one piece, maze and labyrinth one piece per fluid per station; walls >= 0.5 mm leaning <= 45 deg; voxel island scan of each wall; no sealed pocket in either fluid; parts partition the envelope; no overshoot > 0.1 mm vs EDT, no Lipschitz claim (scans need wgpu)",
+        "timeout": 600,
+    },
+    {
         "name":    "fractal_mixer",
         "file":    "test_fractal_mixer.py",
         "desc":    "Fractal micromixer example: sample / reagent / mixed fluid / body never overlap, fluids connected through the chamber only, ports open, jets alternate, mixing estimate consistent, bounds",

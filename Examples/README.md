@@ -132,6 +132,28 @@ generator, cut lengthwise by slice 0. Prints how far the channels move and
 the closest they come. `Advanced/example_coral_vent.py` is the full
 version. Startup: 5.3 s / 1.1 s.
 
+### `Basic/example_coral_cores.py`
+**Coral Heat-Exchanger Cores** — cores from the new
+`fluidform.evolving_section`, a solid whose 2D cross-section evolves
+continuously along its length. *Budding coral*: one round channel pinches
+and divides, again and again, into 64 lobed channels (Murray's-law
+diameters) inside a flaring skin; one circuit plus a shell. *Vortex
+labyrinth*: a two-fluid interface twisted by nested vortices into spirals
+on spirals and back, so both ends are plain halves with one port per
+fluid; each fluid provably stays one connected piece. Sectioned by two
+slice planes: drag slice 1 up and down the cores to watch the section
+evolve (`--sections` adds a filmstrip of slices too). A third core, *coral
+maze*, grows a spanning-tree maze from a single channel and retracts it;
+name cores on the command line (`budding`, `maze`, `labyrinth`, `tri` for a
+3-way-splitting core, `chain` for one channel budding into 8 and then a
+maze growing in every bud, and `disc` for 64 channels laid out to fill a
+circle instead of a rectangle) to choose. At startup each core prints a report
+per station: pieces per fluid, wetted perimeter, wall thickness and how far
+the walls lean. A feature demo, moved from Advanced: as oil coolers against a
+same-envelope shell-and-tube, the labyrinth measured about 7x worse and the
+budding core about 1.4x (2x only with a Bell-Delaware derate), short of the
+Advanced bar of 2x (the module docstring has the numbers). Startup: 17 s / 4.8 s (default 3 cores; more with `--sections`).
+
 ### `Basic/example_fractal_manifold.py`
 **Fractal Manifold** — one equal-path `FractalManifold` tree (`mirror=False`):
 an inlet that splits four times, H-tree fashion, into 16 tubes standing on
@@ -241,25 +263,6 @@ less pressure lost per path (Churchill friction plus Darby 3-K fittings).
 `--batch N` routes N random port sets (`random_spec`, about 21 s each) and
 `--stl-dir` exports them. One `CustomSDF`; needs scipy. Routing takes about
 25 s at startup.
-
-### `Advanced/example_coral_cores.py`
-**Coral Heat-Exchanger Cores** — cores from the new
-`fluidform.evolving_section`, a solid whose 2D cross-section evolves
-continuously along its length. *Budding coral*: one round channel pinches
-and divides, again and again, into 64 lobed channels (Murray's-law
-diameters) inside a flaring skin; one circuit plus a shell. *Vortex
-labyrinth*: a two-fluid interface twisted by nested vortices into spirals
-on spirals and back, so both ends are plain halves with one port per
-fluid; each fluid provably stays one connected piece. Sectioned by two
-slice planes: drag slice 1 up and down the cores to watch the section
-evolve (`--sections` adds a filmstrip of slices too). A third core, *coral
-maze*, grows a spanning-tree maze from a single channel and retracts it;
-name cores on the command line (`budding`, `maze`, `labyrinth`, `tri` for a
-3-way-splitting core, `chain` for one channel budding into 8 and then a
-maze growing in every bud, and `disc` for 64 channels laid out to fill a
-circle instead of a rectangle) to choose. At startup each core prints a report
-per station: pieces per fluid, wetted perimeter, wall thickness and how far
-the walls lean. Startup: 17 s / 4.8 s (default 3 cores; more with `--sections`).
 
 ### `Advanced/example_conformal_cooling.py`
 **Conformal-Cooled Mould Core Insert** — a printed tool-steel core insert
