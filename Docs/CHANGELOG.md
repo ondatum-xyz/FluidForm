@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The test runner cleans up after every suite.** `Tests/run_tests.py` gives each suite its own temp folder
+  (`TMPDIR`, `TEMP` and `TMP` point at it) and deletes it when the suite ends, whether it passes, fails or times
+  out. At the start of a run it also deletes `fluidform-test-*` folders over an hour old that a killed run left.
+  Tests that wrote with `tempfile` and never removed it had left about 25 GB in the user temp folder over a week
+  of runs: `issue99_grid_edit_export` alone left a 200 MB STEP file each run, which is what filled the CI
+  machine's disk. That test and `issue98_printability_controls` now also clean up when run on their own.
 - **A graded lattice midsole replaces the CPU cooler example (plan step 6).** `Examples/Advanced/example_midsole.py`
   is a running-shoe midsole whose core is one strut gyroid graded from a plantar pressure map: each point gets the
   solid fraction that compresses by the same strain under its own peak pressure (E/E_s ~ phi^2), never below a
