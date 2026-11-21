@@ -102,6 +102,19 @@ Most recent work at the top. Dates are approximate (derived from git log).
   ports, flood-filled connectivity and stripe order, minimum walls, sizes, overhang, islands, drainage, headline,
   Lipschitz) replaces `example_organic_mixer`. The old research geometry the micromixer case study renders moved
   to `CaseStudies/micromixer/organic/organic_geometry.py`.
+- **The gearbox example now has a printed AlSi10Mg housing measured against a cast-iron one.**
+  `Examples/Advanced/example_mechanical_assembly.py` puts the same 14:34, m3 gears, shafts and 6204/6206 bearings
+  in two housings. One is a 6 mm-wall grey-iron casting (`--cast`). The other is printed, with a 3 mm skin and
+  30 mm fins trimmed back around the bosses, an oil gutter, a sump with a flush drain, M8 cap screws (ISO 4762)
+  into blind taps, and M16x1.5 plugs. Bearing seats, taps and the plug print undersize with 0.5 mm stock. Bores
+  have teardrop crowns and no face overhangs past 45 deg. `--report` compares them: 2.7x lighter (1.91 vs
+  5.16 kg) and 2.5x the thermal rating (13.4 vs 5.3 kW). The heat balance is ISO/TR 14179 with Churchill-Chu and
+  Bar-Cohen-Rohsenow convection and fin efficiency; losses use Ohlendorf mesh loss plus SKF bearing and seal
+  losses. The gears are rated to simplified ISO 6336 and the seats deflect 6.0 um against a 7.9 um limit. The
+  report says the 6204 input bearing limits the gearbox to 5.4 kW until larger bearings are fitted. `--render`
+  writes a headless path-traced image. `Tests/test_example_mechanical_assembly.py` (S1-S12) adds the gear
+  undercut, interfaces and stock, overhang, islands, minimum wall, sealed pockets, the comparison with the cast
+  housing, and Lipschitz checks.
 - **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
   cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
   bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi

@@ -324,13 +324,25 @@ Quarter-section cutaway. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi
 Startup: 5.9 s / 1.0 s.
 
 ### `Advanced/example_mechanical_assembly.py`
-**Single-Stage Gearbox Assembly** — a parametric spur-gear reducer: a
-cast-iron housing split at the shaft line with its lid exploded upward,
-involute pinion and wheel phased to mesh, stepped shafts with ISO 6885 keys,
-62xx ball bearings and threaded flange bolts, with a quarter cut through the
-pinion axis. Bearings, keys, shaft sizes and the bolt pattern all follow from
-`module`, tooth counts and input shaft diameter. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
-Startup: 5.0 s / 1.0 s.
+**Printed Gearbox Housing**: a 14:34, m3 spur-gear reducer (1450 rpm in) whose
+housing is printed in AlSi10Mg instead of cast in grey iron. The cast baseline
+(`--cast`) is a plain 6 mm-wall box. The printed housing has a 3 mm skin and
+30 mm cooling fins on the walls and lid, trimmed back around the bearing bosses.
+It has an oil gutter feeding the bearings, a sump that drains flush to an
+M16x1.5 plug, and lugs for M8 cap screws (ISO 4762) going into blind tapped
+holes. Bearing seats, taps and the plug print undersize with 0.5 mm stock to
+machine out. Every bore has a teardrop crown, and every face is within 45 deg
+of vertical: it prints without support, without islands or walls under 2 mm,
+and with no sealed pockets. Interfaces (62xx bearings, ISO 273 clearance, tap
+drills) come from abridged tables: check the standard before cutting metal.
+`--report` compares the two housings around the same gears and bearings. The
+printed one is 2.7x lighter (1.91 vs 5.16 kg) and has 2.5x the thermal rating
+(13.4 vs 5.3 kW). The heat balance follows ISO/TR 14179, using Churchill-Chu and
+Bar-Cohen-Rohsenow convection with fin efficiency. Gears are rated to ISO 6336
+and seat deflection is held under half the ISO 1328 class 7 helix tolerance.
+The report also says plainly that past 5.4 kW the 6204 input bearing, not the
+housing, is the limit. `--render out.png` writes a path-traced image. Every
+part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
 
 ### `Advanced/example_pipe_engineering.py`
 **Pipe Engineering** — five recognisable pieces of pipework sized from
