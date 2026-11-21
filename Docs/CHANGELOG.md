@@ -13,6 +13,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
   needs a longer core. `build_coral_objects(wall=None)` now takes each core's own wall (`CORE_WALL`); the labyrinth's
   tightest vortices bound the sphere-tracing step to about 1/8 of the true distance, so they render slower. The
   `coral_cores` suite now builds each core at its own wall and takes 0.35 mm as the labyrinth's thinnest wall.
+- **The radial engine and rocket engine examples are removed.** `Examples/Advanced/example_radial_engine.py`
+  (#142), `Examples/Advanced/advanced_rocket_engine.py` (#150), `Renders/generate_rocket_engine_render.py` and
+  their tests (`issue142_radial_engine`, `issue150_rocket_engine`) are deleted rather than ported to `CustomSDF`
+  (plan step 6): they were not good examples. The CPU cooler is the last `direct_sdf` example left to port.
 - **New example: an auto-routed hydraulic manifold (`Examples/Advanced/example_manifold.py`).** A two-station
   ISO 4401-03 valve manifold whose oil channels are routed by a solver, after LEAP 71's ManyManifolds process. Each
   channel starts as a smooth curve between its ports. L-BFGS then minimises length and bending, with penalties for

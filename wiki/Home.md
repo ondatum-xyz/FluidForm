@@ -13,7 +13,7 @@ This wiki is the detailed reference. The [README](https://github.com/GibbinsJosh
 - New to the project? Read **[Installation](Installation)** then **[Quickstart](Quickstart)**.
 - Want to understand how geometry is represented? Read **[Core Concepts](Core-Concepts)**.
 - Looking for a specific shape, lattice, or material? Jump to **[Primitives](Primitives)**, **[Infills & Lattices](Infills-and-Lattices)**, or **[Materials](Materials)**.
-- Want to see it in action first? Browse **[Examples](Examples)** — 20+ runnable scenes, from a primitive reference gallery to a rocket injector head.
+- Want to see it in action first? Browse **[Examples](Examples)** — 20+ runnable scenes, from a primitive reference gallery to a CPU cooler.
 
 ## How the docs are organised
 

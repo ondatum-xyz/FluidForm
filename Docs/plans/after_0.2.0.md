@@ -62,7 +62,7 @@ headless scene gets a `Viewer` on a `viewer.HeadlessWindow` on its first `render
 `precompile()` or pick; `Scene.frame_image()` reads the frame back. It falls back to Taichi
 with no wgpu adapter or an unboxed `direct_sdf` part. `Tests/test_wgsl_headless.py`.
 
-**3b. Scripts.** `Renders/generate_renders.py`, `generate_rocket_engine_render.py`,
+**3b. Scripts.** `Renders/generate_renders.py`, `generate_rocket_engine_render.py` (since removed),
 `generate_cinematic_orbit.py`: replace the `render_raytrace_sample` loops with
 `render_image` / `save_image`. `CaseStudies/micromixer/organic/render_organic.py`
 (`render_view`): the same, coordinated with whoever owns the micromixer branch (another
@@ -185,8 +185,8 @@ Status: the node and the `CustomSDF` base class landed (`Custom` in `ir/nodes.py
 `Tests/test_custom_sdf.py`). Ported a whole example per PR, because a half-ported scene fails in the Taichi
 fallbacks (a `CustomSDF` has no `@ti.func`). A `CustomSDF` can read other shapes' distances (`sdf_inputs`, the
 `Custom` node's `inputs`), for the parts built on an imported mesh. Done: fractal_mixer, pipe_engineering,
-organic_mixer, coral_vent, conformal_cooling, am_showcase, mechanical_assembly, mesh_lattice_mould. Remaining:
-radial_engine, rocket_engine, heat_exchanger, then cpu_cooler last.
+organic_mixer, coral_vent, conformal_cooling, am_showcase, mechanical_assembly, mesh_lattice_mould,
+heat_exchanger. Removed rather than ported: radial_engine, rocket_engine (not good examples). Remaining: cpu_cooler.
 
 ### 7. Storage and utilities off Taichi (stage 5 remainder)
 
