@@ -676,10 +676,10 @@ SUITES: list[dict] = [
         "timeout": 300,
     },
     {
-        "name":    "example_organic_mixer",
-        "file":    "test_example_organic_mixer.py",
-        "desc":    "Organic micromixer example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; both ports, each trunk on its own layer, every slot open at the channel face, channel depth, chip open round the fluid; fluids don't overlap; 17 slots tile the channel edge, alternating, with a wall between",
-        "timeout": 300,
+        "name":    "organic_mixer",
+        "file":    "test_organic_mixer.py",
+        "desc":    "Multilamination micromixer chip (CustomSDF, on WGSL): every part NumPy = WGSL and empty outside its bounds; ports open into their own fluid on flat seats; each fluid reaches all its slots, which alternate across the channel face; MIN_WALL between sample and reagent; printable sizes and slopes; no ceiling past 45 deg; no islands; no sealed pockets; over 2x shorter to 99 % mixed than a PEEK tee; stripes within 1 % of their shares; Lipschitz",
+        "timeout": 600,
     },
     {
         "name":    "example_pipe_engineering",
