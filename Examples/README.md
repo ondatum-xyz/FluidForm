@@ -227,21 +227,22 @@ evolution to `Renders/cpu_cooler_evolution.mp4` (not tracked). The design is
 cached; `--fresh` re-optimises (~30 s). Needs scipy.
 
 ### `Advanced/example_coral_vent.py`
-**Coral Vent** — a vent adapter, round duct to rectangular register, with a
-coral core that changes layout to match. One hot channel buds into 64
-channels laid out to fill the circle (`DiscSplittingSection`); the 64 then
-glide, each in a straight line, to an 8 x 8 rectangular grid (the budding
-core's layout) while the housing's envelope morphs from a circle to a
-rounded rectangle (`TransitionSection`). Channels are matched to sites by
-the assignment of least total squared move, so no two collide on the way (the
-report shows the closest approach). Bolted round flange at the bottom,
-rectangular frame at the top; prints axis-up with walls leaning at most ~38°
-at 170 mm. The hot inlet comes in through the side of the housing (a short boss
-clear of the flange, a pipe with a pointed roof and floor, a smooth turn up into
-the trunk, a web down to the bed), so the bottom face is cold-only and nothing
-needs support.
-Slice 0 cuts it lengthwise through a row of channels; drag slice 1 along the
-axis to watch the section turn rectangular. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+**Coral Injector**: a 64-point fuel-gas injector and premix head for a 40 kW
+duct burner. It bolts into a DN80 air line (EN 1092-1 PN16 flange) and hands
+a fully fuelled stream to a rectangular burner (an outlet frame with 8 M5
+tapped holes). Gas comes in through a G1/4 side port. One channel buds into
+64 laid out to fill the circle (`DiscSplittingSection`); the 64 then glide
+to an 8 x 8 grid of tips while the housing morphs from round to rectangular
+(`TransitionSection`, matched by least total squared move). The report runs
+a reduced-order model (eddy diffusion from Churchill friction, Darby 3-K
+fittings, Bajura manifold regain) against a drilled 4-arm, 16-hole spider:
+about 7x shorter mixing (142 mm against 948 mm to a 5% CoV), the flow to
+each tip about 100x more even, and about a third of the fuel pressure drop.
+Holes that get machined are printed undersize. It prints axis-up with no
+support: hexagonal pipe and boss, a teardrop bore, a 45° chamfer under the
+frame, walls leaning at most ~34°, and no sealed pockets. `--render path`
+writes a headless path-traced image.
+Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
 Startup: 11 s / 2.9 s.
 
 ### `Advanced/example_fractal_mixer.py`
