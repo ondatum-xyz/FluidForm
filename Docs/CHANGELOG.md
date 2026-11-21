@@ -6,6 +6,26 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **New example: an auto-routed hydraulic manifold (`Examples/Advanced/example_manifold.py`).** A two-station
+  ISO 4401-03 valve manifold whose oil channels are routed by a solver, after LEAP 71's ManyManifolds process. Each
+  channel starts as a smooth curve between its ports. L-BFGS then minimises length and bending, with penalties for
+  clearance between nets, the valve bolt holes and a 1.5 D least bend radius, over five rounds, resampling the curve
+  between rounds. Channels of one net share a trunk and branch in a Y. Bores hold the larger port size and narrow
+  near the smaller port. They grow a teardrop crown where they run flatter than 45 deg, joints get a cap spun
+  about the vertical, and each crown runs 0.6 mm past its node so neighbouring crowns close over a bend, so no
+  ceiling overhangs and the bore has no notches at the nodes. Struts drop from the tube undersides, sized by tube radius and spaced
+  by slope; port bosses get keels and the pads sit on 45 deg hoppers. Side ports are ISO 6149 O-ring boss ports sized
+  to the fitting: a spot-faced boss with a printed teardrop pre-bore drawn inside the tap-drill circle, kept a wall
+  clear of other nets by the router. Four feet on the base, placed clear of the bores, carry M8 holes tapped from
+  below. Against the same envelope drilled from 6061 it
+  is 2.7x lighter (462 g vs 1233 g) and loses 2.4x to 8.8x less pressure per path (Churchill friction plus Darby 3-K
+  fittings, with bends less than two diameters apart counted as one). `--stl` writes the print-ready part (flow volumes subtracted) and `--batch N --stl-dir` routes and
+  exports N random port sets, about 21 s each. One `CustomSDF`; needs scipy. `Tests/test_manifold.py`.
+- **A `CustomSDF` body that only indexes `k` now reads the parameter buffer in place.** The WGSL emitter used to
+  copy every parameter into a private `var k = array<f32, N>` on each call; for a large shape (the manifold has
+  about 1,000 parameters) the array spilled out of registers. Evaluation is about 12x faster and compiling about 5x.
+  `k[expr]` is rewritten to a direct buffer read, nested and computed indices included. A body that uses `k` any other
+  way (passes it to a helper, say) keeps the copy.
 - **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
   cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
   bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi
