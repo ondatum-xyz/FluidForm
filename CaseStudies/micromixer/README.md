@@ -6,7 +6,7 @@ Both inlets are held at one pressure, as in a pressurised cartridge, so the volu
 
 ![The mixer inside its clear printed body, path-traced in FluidForm; the channel is coloured by the end-to-end CFD's mixture fraction (orange A, blue B, violet fully mixed)](images/organic_hero.png)
 
-The geometry is `Examples/Advanced/example_organic_mixer.py`, built from FluidForm's smooth-blended planar tree and its path tracer (`organic/render_organic.py`).
+The geometry is `organic/organic_geometry.py`, built from FluidForm's smooth-blended planar tree and its path tracer (`organic/render_organic.py`). `Examples/Advanced/example_organic_mixer.py` takes the same stripe pattern to a printable resin chip (0.5 mm channels, 1/4-28 ports, upright and support-free) and scores it against a PEEK tee.
 
 ## What is optimised
 
@@ -111,6 +111,6 @@ python organic_cfd.py         # OpenFOAM mixing runs (needs Docker); then --plot
 python tree_surfaces.py A 800 && python tree_surfaces.py B 800 && python tree_cfd.py   # 3D flow through the trees (Docker)
 python tree_surfaces.py ALL 1600 && python device_cfd.py                              # end-to-end 3D (Docker, about an hour)
 cd ../../..
-python Examples/Advanced/example_organic_mixer.py                 # interactive
+python CaseStudies/micromixer/organic/organic_geometry.py        # interactive
 python CaseStudies/micromixer/organic/render_organic.py out.png hero   # also: branches, cfd (needs device_cfd.py)
 ```

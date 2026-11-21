@@ -165,6 +165,17 @@ def _rhombus(p: ti.math.vec2, b: ti.math.vec2) -> ti.f32:
 
 
 @ti.func
+def _with_lift(d: ti.f32, web: ti.f32, gs: ti.f32, r: ti.f32, wg: ti.f32) -> ti.f32:
+    """SplittingSection's axis rate for min(d, web): a closed web's lift (rate
+    wg) counts only where that web is the nearest surface, so the far field
+    keeps its rate (r is unused, kept for the twins' signature)."""
+    out = gs
+    if web < d:
+        out += wg
+    return out
+
+
+@ti.func
 def _soft_abs(x: ti.f32, e: ti.f32) -> ti.f32:
     """|x|, its corner at 0 replaced by a parabola over |x| < e (exact |x|
     for e = 0). C1 and 1-Lipschitz."""
@@ -269,6 +280,9 @@ class SplittingSection:
         Two round channels pinch apart with a vertical tangent, so the top
         of a round crotch is a flat arch, unsupported when printed
         axis-up; the web closes it at a finite slope, like a gothic arch.
+        Once it has closed, the bare line it leaves between the children is
+        lifted off over the rest of the split (a smoothstep in the split's
+        progress), so the distance never jumps where a web ends.
     gap : float, optional
         Clearance from the outermost channels to the envelope. Default: the
         final channel radius.
@@ -335,6 +349,8 @@ class SplittingSection:
         if self.pointed and self.arity != 2:
             raise ValueError("pointed crotches are for 2-way splits")
         self.web_close = float(web_close)
+        if not 0.0 < self.web_close < 1.0:
+            raise ValueError("web_close must be in (0, 1)")
         self.gap = float(gap) if gap is not None else self.r_end
         self.max_radius = float(max(self.envelope_py(s)[0] for s in np.linspace(0.0, 1.0, 201)))
         # Per-level constants for the kernels, in a field rather than baked
@@ -453,15 +469,18 @@ class SplittingSection:
         return ti.Vector([e + rr.x * k + self.gap, de - rr.y * k])
 
     @ti.func
-    def _fold(self, p: ti.math.vec2, s: ti.f32) -> ti.types.vector(5, ti.f32):
+    def _fold(self, p: ti.math.vec2, s: ti.f32) -> ti.types.vector(6, ti.f32):
         """Fold `p` into the frame of its nearest channel: (u.x, u.z, web,
-        |∂F/∂s| bound, channel radius). `eval` is a distance in that
-        frame; ChainSection grows a maze in it."""
+        |∂F/∂s| bound, channel radius, the closed webs' lift rate). `eval` is
+        a distance in that frame; ChainSection grows a maze in it. The lift
+        rate counts only where the web is the nearest surface:
+        `_with_lift`."""
         rr = self._radius(s)
         r = rr.x
         u = ti.Vector([p.x, p.y])
         gs = rr.y * (1.0 + self.lobe_depth)
         web = 1e9
+        wg = 0.0
         for k in range(self.levels):
             pr = _progress(self._lv[k, 0], self._lv[k, 1], s, self.symmetric)
             length = self._lv[k, 2]
@@ -473,13 +492,24 @@ class SplittingSection:
                     d = u.dot(nn)
                     u += (ti.abs(d) - d) * nn
                 # The web: a rhombus across the split, from child centre to
-                # child centre, its width shrinking linearly to nothing.
-                half = r * ti.max(1.0 - pr.x / self.web_close, 0.0)
-                if half > 1e-4 and o > 1e-4:
+                # child centre, its width shrinking linearly to nothing. Once
+                # closed it is the bare segment between the children, lifted
+                # off by up to length + r over the rest of the split, so it
+                # never vanishes in one step.
+                half = r * (1.0 - pr.x / self.web_close)
+                lf = _ramp(self.web_close, 1.0, pr.x)
+                if o > 1e-4 and lf.x < 1.0:
                     n0 = dirk
                     t0 = ti.Vector([-n0.y, n0.x])
-                    web = ti.min(web, _rhombus(ti.Vector([u.dot(n0), u.dot(t0)]), ti.Vector([o, half])))
+                    rb = ti.Vector([u.dot(n0), u.dot(t0)])
+                    wd = 0.0
+                    if half > 0.0:
+                        wd = _rhombus(rb, ti.Vector([o, half]))
+                    else:
+                        wd = ti.Vector([ti.max(ti.abs(rb.x) - o, 0.0), rb.y]).norm() + lf.x * (length + r)
+                    web = ti.min(web, wd)
                 gs += (length + r / self.web_close) * ti.abs(pr.y) + rr.y
+                wg += ti.abs(lf.y * pr.y) * (length + r)
             else:
                 # Soft folds only while the split is under way: before it,
                 # the channel is untouched; after it, the children are apart.
@@ -491,7 +521,7 @@ class SplittingSection:
                 gs += self.n_folds * 2.0 * self.blend * (r * ti.abs(pr.y) + rr.y)
             u -= dirk * o
             gs += length * ti.abs(pr.y)
-        return ti.Vector([u.x, u.y, web, gs, r])
+        return ti.Vector([u.x, u.y, web, gs, r, wg])
 
     @ti.func
     def eval(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec3:
@@ -504,7 +534,7 @@ class SplittingSection:
             amp = r * self.lobe_depth
             d = (rho - r - amp * ti.cos(self.lobes * th)) / ti.sqrt(
                 1.0 + (amp * self.lobes / ti.max(rho, 0.5 * r)) ** 2)
-        return ti.Vector([ti.min(d, web), 1.0, gs])
+        return ti.Vector([ti.min(d, web), 1.0, _with_lift(d, web, gs, r, fo[5])])
 
 
 # ---------------------------------------------------------------------------
@@ -765,7 +795,10 @@ class DiscSplittingSection:
     s_start, s_end, overlap : when the splits happen (as `SplittingSection`).
     gap : cold fluid between the outermost channel and the envelope
         (default: the finished radius).
-    pointed, web_close : the pointed crotch (as `SplittingSection`).
+    pointed, web_close : the pointed crotch (as `SplittingSection`). Once a
+        web has closed, the bare line it leaves between the two children is
+        lifted off the field over the rest of its split window (a
+        smoothstep), so the distance never jumps where a web ends.
     """
 
     exact = True
@@ -785,6 +818,12 @@ class DiscSplittingSection:
         self.murray_exponent = float(murray_exponent)
         self.pointed = 1 if pointed else 0
         self.web_close = float(web_close)
+        # Where in its split window a web closes: smoothstep(t) = web_close.
+        lo_t, hi_t = 0.0, 1.0
+        for _ in range(60):
+            mid_t = 0.5 * (lo_t + hi_t)
+            lo_t, hi_t = (mid_t, hi_t) if mid_t * mid_t * (3.0 - 2.0 * mid_t) < self.web_close else (lo_t, mid_t)
+        self.t_close = 0.5 * (lo_t + hi_t)
         self.r0 = 0.5 * float(start_diameter)
         self.shrink = math.log(2.0) / self.murray_exponent
         self.r_end = self.r0 * 2.0 ** (-K / self.murray_exponent)
@@ -877,6 +916,7 @@ class DiscSplittingSection:
         for k in range(K):
             w = _ramp(self._lvl[k, 0], self._lvl[k, 1], s)
             gs += ti.abs(w.y) * (self._lvl[k, 2] + r / self.web_close)
+            gs += ti.abs(self._lift(k, s).y) * (self._lvl[k, 2] + r)
         d = 1e9
         for j in range(2 ** K):
             c = ti.Vector([0.0, 0.0])
@@ -887,8 +927,9 @@ class DiscSplittingSection:
         if ti.static(self.pointed):
             for k in range(K):
                 wk = _ramp(self._lvl[k, 0], self._lvl[k, 1], s).x
-                half = r * ti.max(1.0 - wk / self.web_close, 0.0)
-                if half > 1e-4 and wk > 1e-4:
+                half = r * (1.0 - wk / self.web_close)
+                lift = self._lift(k, s).x
+                if wk > 1e-4 and lift < 1.0:
                     for n in range((1 << k) - 1, (2 << k) - 1):
                         nd = self._nodes[n]
                         first = ti.cast(nd.x, ti.i32)
@@ -900,9 +941,22 @@ class DiscSplittingSection:
                         ln = dl.norm()
                         u = dl / ti.max(ln, 1e-9)
                         q = p - c
-                        d = ti.min(d, _rhombus(ti.Vector([q.dot(u), q.dot(ti.Vector([-u.y, u.x]))]),
-                                               ti.Vector([ln * wk, half])))
+                        qr = ti.Vector([q.dot(u), q.dot(ti.Vector([-u.y, u.x]))])
+                        wd = 0.0
+                        if half > 0.0:
+                            wd = _rhombus(qr, ti.Vector([ln * wk, half]))
+                        else:
+                            # closed: the bare segment, lifted by up to ln + r (then clear of everything)
+                            wd = ti.Vector([ti.max(ti.abs(qr.x) - ln * wk, 0.0), qr.y]).norm() + lift * (ln + r)
+                        d = ti.min(d, wd)
         return ti.Vector([d, 1.0, gs])
+
+    @ti.func
+    def _lift(self, k, s: ti.f32) -> ti.math.vec2:
+        """How far level k's closed webs have been lifted off (0..1), and its rate."""
+        a, b = self._lvl[k, 0], self._lvl[k, 1]
+        sc = a + self.t_close * (b - a)
+        return _ramp(sc, b, s)
 
 
 # ---------------------------------------------------------------------------
@@ -1186,7 +1240,8 @@ class ChainSection:
         out = ti.Vector([0.0, 1.0, 0.0])
         if s <= self.maze_start:
             u = ti.Vector([fo[0], fo[1]])
-            out = ti.Vector([ti.min(u.norm() - fo[4], fo[2]), 1.0, fo[3]])
+            dc = u.norm() - fo[4]
+            out = ti.Vector([ti.min(dc, fo[2]), 1.0, _with_lift(dc, fo[2], fo[3], fo[4], fo[5])])
         else:
             m = self.maze.eval(ti.Vector([fo[0], fo[1]]), (s - self.maze_start) / (1.0 - self.maze_start))
             out = ti.Vector([m.x, m.y, m.z / (1.0 - self.maze_start)])

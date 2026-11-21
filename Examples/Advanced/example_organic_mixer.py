@@ -1,292 +1,881 @@
-"""FluidForm organic micromixer: two branching trees sized for two fluids of different viscosity and volume.
+"""
+Multilamination Micromixer Chip
+===============================
+A resin-printed chip that mixes an aqueous sample into a thicker reagent at
+1 : 3, continuously, for a flow cell downstream. Two syringe pumps (or flow
+controllers) feed it through 1/4-28 flat-bottom ports on its top face. Inside,
+each fluid is split by a branching tree of round tubes into its own set of
+leaves (sample: 8, reagent: 9). Every leaf flattens into a slot as wide as its
+share of the flow, and the 17 slots meet a wide, flat channel edge to edge, so
+the two fluids enter as 17 thin alternating stripes. A taper then squeezes the
+28 mm-wide sheet into a 0.5 mm channel. Since diffusion time goes as stripe
+width squared, the stripes finish mixing a few centimetres later, where two
+side-by-side streams from a tee would need metres.
 
-Fluid A (water-like, 1.2 mPa s) and fluid B (a thicker reagent, 4.0 mPa s) are wanted in the ratio 1 : 3. Each is
-split by a tree of round tubes (A: a `PlanarFractal`, three smooth forks into 8 leaves; B: nine leaves, see below). Both inlets are on the left, side
-by side; each trunk then eases onto its own layer, A below and B above. Near the end every leaf flattens from a round
-tube into a rectangular slot as wide as its fluid's share of the flow, and the 16 slots meet the flat mixing channel
-edge to edge as alternating stripes. B's whole slots sit between A's and half a B slot closes each wall, so the
-stripe pattern is mirror-symmetric at the walls and mixes as evenly as an infinite one (wall_tree.py sizes that tree:
-nine leaves, the end two at half flow). The channel narrows after the stripes form, which thins them and mixes the two in a
-few millimetres, then opens into the outlet port. At one shared pressure the volumes delivered are set by the trees'
-resistances, so the radii are not Murray's: B's tree is much wider, A's is fine, and the optimiser
-(CaseStudies/micromixer/organic) found the radii that deliver exactly 1 : 3.
+Against an off-the-shelf PEEK tee (1/4-28 flat-bottom, 0.5 mm bore) feeding a
+channel with the same 0.5 x 0.5 mm section, at the same 200 uL/min: about
+110x shorter to reach 99 % mixing (`report()` prints the numbers).
 
-    * Sample (orange) - the lower tree, 8 fine leaves.
-    * Reagent (blue)  - the upper tree, 9 leaves (the end two at half flow), wider tubes (it is thicker and three times the volume).
-    * Mixed (violet)  - the flat channel and the outlet.
+The chip prints standing on its end, with the flow running down the build
+direction (+y up). That's what makes it printable without support:
+    * fork crotches face up, and every branch runs within SLOPE of vertical;
+    * each leaf slides from its tree's layer into the mixing plane and turns
+      from a round tube into a slot over LM, within SLOPE;
+    * the walls between slots end as WEDGE_DEG knife edges (a 0.02 mm strip
+      faces down where they meet the channel, a crease rather than an area);
+    * the taper narrows downward, so its walls face up;
+    * the outlet bore and its port run horizontally, with teardrop crowns.
+Every channel runs to a port, so uncured resin drains and the chip can be
+flushed. There are no sealed pockets.
 
-Every dimension is in mm and to scale except the layer gap, which is stretched (the layers are 0.5 mm apart here;
-the flow channel itself is 0.1 mm deep).
+How it is sized
+---------------
+1. Stripes   N_PERIODS cells of width LAM across the channel, each a
+             sample stripe (SHARE_A of the cell) between two half reagent
+             stripes. The channel walls cut through the middle of a reagent
+             stripe, so the pattern is mirror-symmetric and the walls don't
+             slow the mixing: 8 sample slots, 7 whole reagent slots, and a
+             half slot at each wall.
+2. Trees     a planar tree per fluid, on its own layer (sample at
+             x = -LAYER, reagent at +LAYER). Each node sits at the
+             flow-weighted mean of its leaves; each level is just long enough
+             for every branch to stay within SLOPE of vertical. Branch radii
+             follow Murray's law (r ~ q^1/3). Then each leaf's radius is
+             solved so that every path from the port to the channel loses the
+             same pressure at its design flow (the reagent's half-flow end
+             leaves get narrower tubes). Stokes flow is linear, so the split
+             holds at any total flow.
+3. Mixing    the stripes thin as the taper squeezes the sheet (mass
+             conservation, depth-averaged plug flow in the wide sheet). The
+             segregation of a mirror-symmetric stripe pattern decays as a
+             Fourier series in tau = integral of D dt / period^2 (Crank,
+             The Mathematics of Diffusion, 2nd ed., sec. 4.3). The narrow
+             channel is MIX_MARGIN times the length that leaves 1 % of the
+             segregation.
+
+Numbers and assumptions
+-----------------------
+    fluids      sample 1.2 mPa s, reagent 4.0 mPa s (about 40 % glycerol),
+                1 : 3 by volume, 200 uL/min in total, density 1000 kg/m^3.
+                The mixed stream's viscosity is the Arrhenius log mixing rule
+                (2.96 mPa s).
+    diffusion   a small solute (dye-sized) at D = 1e-9 m^2/s in a 1 mPa s
+                liquid, scaled by Stokes-Einstein (D ~ 1/mu) to the mixed
+                viscosity throughout (3.4e-10 m^2/s): pessimistic upstream,
+                where the sample side is thinner.
+    hydraulics  Hagen-Poiseuille for round tubes; the exact series for a
+                rectangular duct (Bruus, Theoretical Microfluidics, eq. 4.47)
+                for the slots and channels, blended toward the round tube as
+                a slot's corners round off. Re < 3 everywhere, so fitting
+                losses are negligible.
+    metering    the trees lose only a few pascals, about a millimetre of
+                water head. A shared pressure source can't hold the 1 : 3
+                ratio against reservoir levels, so pumps set the two flows.
+                The trees' job is to split each flow evenly into its stripes.
+    baseline    a PEEK tee (1/4-28 flat-bottom, 0.5 mm through-holes) and a
+                channel of the chip's narrow section, 0.5 x 0.5 mm. The two
+                streams enter side by side, which is one mirror cell of width
+                2 x 0.5 mm, and are scored with the same Fourier model.
+    caveats     the model is depth-averaged. In the square narrow channel the
+                velocity varies across the width, so stripes near the side
+                walls are thicker than average. `report()` prints how much
+                thicker every stripe could be before the advantage drops
+                to 2x. The win is in length (and so in channel volume and
+                pressure). Mixing time gains less, about 6x, because the
+                fluid spends most of its time crossing the slow, wide taper.
+    process     desktop DLP/MSLA resin, 50 um pixels: channels >= 0.5 mm so
+                resin drains, walls >= 0.35 mm, overhangs <= 45 deg (designed
+                to SLOPE = 38 deg). Print upright on the chip's bottom face
+                and flush with IPA through the ports.
+    ports       1/4-28 UNF flat-bottom (IDEX/Upchurch style, 1/16" OD tube).
+                Printed pilot dia 5.0 x 6.0 deep; drill #3 (5.41 mm), face the
+                bottom flat with an end mill to 6.5 deep, tap 1/4-28. Check
+                the fitting maker's port drawing before cutting.
+
+Each part is a `CustomSDF`. Its formula is written once in WGSL (for the
+renderer) and once in NumPy (for everything else), with the design's numbers
+baked into the text as constants.
 
 Run:
-    python Examples/Advanced/example_organic_mixer.py              # interactive
+    python Examples/Advanced/example_organic_mixer.py                  # interactive
+    python Examples/Advanced/example_organic_mixer.py --report
     python Examples/Advanced/example_organic_mixer.py --render out.png [--quick]
+    python Examples/Advanced/example_organic_mixer.py --stl chip.stl
 """
 
-import argparse
-import json
 import math
 import sys
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
 import taichi as ti
+from scipy.optimize import brentq
 
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
-sys.setrecursionlimit(20000)
 
-from fluidform.fractal_manifold import PlanarFractal, _smin          # noqa: E402
-from fluidform.geometry_object import GeometryObject, Material       # noqa: E402
+from fluidform.custom_sdf import CustomSDF                           # noqa: E402
+from fluidform.geometry_object import Material                       # noqa: E402
 from fluidform.scene_renderer import Camera, Scene                   # noqa: E402
 
-DESIGN = ROOT / "CaseStudies" / "micromixer" / "organic" / "organic_design.json"
-LAYER = 0.4       # distance of each tree's plane from the mixing plane, mm (stretched)
-OUT_R = 0.30      # outlet / inlet port tube radius, mm
-LD = 0.7          # run over which each leaf eases down (or up) into the mixing plane, mm
-NSEG = 14         # segments in that curve
-TR = 0.7          # run over which each leaf tube turns into a rectangular slot matching the channel, mm
-LO = 1.2          # run over which the narrow channel end opens out into the outlet port, mm
-ZS = 0.9          # A and B enter side by side, each this far off the axis, mm
-BLEND = 1.3       # fillet at every fork, as a multiple of the branch radius it leaves
-WALL = 0.01       # wall left between neighbouring A and B slots at the channel face, mm
+# ── Process (desktop DLP / MSLA resin) ───────────────────────────────────────
+MIN_CHANNEL = 0.5     # mm, narrowest channel that drains
+MIN_WALL = 0.35       # mm, thinnest wall between two channels
+OVERHANG = 45.0       # deg from horizontal: the steepest ceiling that prints unsupported
+SLOPE = 38.0          # deg from vertical: the steepest a channel is designed to run (margin under OVERHANG)
+
+# ── Fluids and duty ──────────────────────────────────────────────────────────
+MU_A = 1.2e-3         # Pa s, sample (aqueous)
+MU_B = 4.0e-3         # Pa s, reagent (~40 % glycerol)
+SHARE_A = 0.25        # sample : reagent = 1 : 3 by volume
+Q_UL_MIN = 200.0      # uL/min, both together
+RHO = 1000.0          # kg/m^3
+D_REF = 1.0e-9        # m^2/s, solute diffusivity in a 1 mPa s liquid (Stokes-Einstein: D ~ 1/mu)
+TARGET = 0.99         # mixing index (1 - sigma / sigma0) counted as mixed
+MIX_MARGIN = 1.25     # narrow channel length / the length the model needs
+
+# ── Layout (mm; y up = build direction, flow runs down; channel face at y = 0) ─
+N_PERIODS = 8         # stripe cells across the channel
+LAM = 3.5             # mm, cell width (a sample slot is then SHARE_A LAM - FIN = 0.525 mm wide)
+W = N_PERIODS * LAM   # mm, wide channel
+H = 0.5               # mm, channel depth (x)
+WN = 0.5              # mm, narrow channel width (z)
+L_SLAB = 1.0          # mm, wide channel before the taper
+TAPER_DEG = 30.0      # taper half-angle
+LAYER = 1.2           # mm, each tree's plane off the mixing plane (sample -x, reagent +x)
+R0_A, R0_B = 0.30, 0.35   # mm, Murray base radius (one whole leaf's flow) of each tree
+L_LEAF = 1.0          # mm, straight leaf below the last fork
+LM = 3.0              # mm, run over which a leaf slides into the mixing plane and becomes a slot
+FIN = MIN_WALL        # mm, wall between slots above the knife edges
+EDGE = 0.02           # mm, what is left of that wall where it meets the channel
+WEDGE_DEG = 30.0      # half-angle of the knife edge
+CR = 0.05             # mm, corner radius of a slot
+BLEND = 1.0           # fillet at each fork, x the radius of the branch it leaves x sin(the turn)
+G_STEM = 1.0          # mm, straight stem above each tree's root
+L_SLEW = 12.0         # mm, run over which a stem swings from its port to its tree's axis
+L_SEAT_RUN = 2.0      # mm, straight stem below each port seat
+Z_PORT = 5.8          # mm, inlet ports either side of the axis (sample -z, reagent +z)
+
+# ── Ports (1/4-28 UNF flat-bottom; check the fitting maker's drawing before cutting) ─
+PILOT_R = 2.5         # mm, printed pilot (dia 5.0; #3 drill is 5.41)
+PORT_DEPTH = 6.0      # mm, printed pilot depth (finished 6.5 flat)
+OUT_BORE_R = 0.4      # mm, outlet bore radius (teardrop crowned)
+X_SEAT = 1.5          # mm, outlet port seat plane (the port opens on the +x face)
+CHIP_T = 7.5          # mm, chip half-thickness (x): the outlet port's depth sets it
+CHIP_EDGE = 2.0       # mm, least resin round the channels at the chip's sides
+CHIP_CORNER = 1.5     # mm, vertical edges rounded
+GAP = 0.004           # mm, the chip's cavity is this much bigger than the fluid (no shared render surface)
+
+# topologies: nested leaf indices, root first (a bare int is a leaf)
+TOPO_A = [[[0, 1], [2, 3]], [[4, 5], [6, 7]]]
+TOPO_B = [[[0, 1], [2, 3]], 4, [[5, 6], [7, 8]]]
 
 
-def load_design():
-    d = json.loads(DESIGN.read_text())
+# ═══════════════════════════════════════════════════════════════════════════
+#  Reduced-order model
+# ═══════════════════════════════════════════════════════════════════════════
+
+def tube_resistance(r_mm, length_mm, mu):
+    """Hagen-Poiseuille resistance (Pa s / m^3) of a round tube: 8 mu L / (pi r^4)."""
+    r, L = r_mm * 1e-3, length_mm * 1e-3
+    return 8.0 * mu * L / (math.pi * r ** 4)
+
+
+def duct_resistance(w_mm, h_mm, length_mm, mu):
+    """Exact series for a w x h rectangular duct (Bruus eq. 4.47):
+    R = 12 mu L / (a^3 b [1 - (192 a / pi^5 b) sum_odd tanh(n pi b / 2a) / n^5]), a <= b."""
+    a, b = sorted((w_mm * 1e-3, h_mm * 1e-3))
+    s = sum(math.tanh(n * math.pi * b / (2 * a)) / n ** 5 for n in (1, 3, 5, 7, 9, 11))
+    return 12.0 * mu * length_mm * 1e-3 / (a ** 3 * b * (1.0 - 192.0 * a / (math.pi ** 5 * b) * s))
+
+
+def section_resistance(hx, hz, cr, length_mm, mu):
+    """A rounded-rectangle section (half-sizes hx, hz, corner cr): the rectangle's duct resistance, blended toward
+    the round tube of the same area as the corners round off (cr -> min(hx, hz))."""
+    rect = duct_resistance(2 * hx, 2 * hz, length_mm, mu)
+    rho = cr / max(min(hx, hz), 1e-9)
+    if rho < 1e-6:
+        return rect
+    area = 4 * hx * hz - (4 - math.pi) * cr * cr
+    tube = tube_resistance(math.sqrt(area / math.pi), length_mm, mu)
+    return (1 - rho) * rect + rho * tube
+
+
+def mix_viscosity(f=SHARE_A):
+    """Arrhenius log mixing by volume fraction."""
+    return math.exp(f * math.log(MU_A) + (1 - f) * math.log(MU_B))
+
+
+def diffusivity():
+    """Solute diffusivity in the mixed stream, m^2/s (Stokes-Einstein from D_REF at 1 mPa s)."""
+    return D_REF * 1e-3 / mix_viscosity()
+
+
+def segregation(tau, f=SHARE_A, nterms=400):
+    """sigma / sigma0 of a mirror-symmetric stripe cell (width f of one fluid centred, no flux at the cell edges)
+    after tau = integral D dt / period^2 (Crank, sec. 4.3: each cosine mode's variance decays as
+    exp(-8 pi^2 n^2 tau))."""
+    n = np.arange(1, nterms + 1)
+    var = np.sum(2.0 * np.sin(n * math.pi * f) ** 2 / (n * math.pi) ** 2 * np.exp(-8.0 * math.pi ** 2 * n ** 2 * tau))
+    return math.sqrt(max(var, 0.0) / (f * (1 - f)))
+
+
+def tau_needed(target=TARGET, f=SHARE_A):
+    """The tau at which the mixing index 1 - sigma/sigma0 reaches target."""
+    return brentq(lambda t: 1.0 - segregation(t, f) - target, 1e-6, 10.0, xtol=1e-12)
+
+
+def q_total():
+    """Total flow, m^3/s."""
+    return Q_UL_MIN * 1e-9 / 60.0
+
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  The design: stripes, trees, channel and chip
+# ═══════════════════════════════════════════════════════════════════════════
+
+@dataclass
+class Leaf:
+    z: float              # mm, centre across the channel
+    q: float              # flow, in whole leaves
+    share: float          # mm, stripe width at the channel face
+    r: float = 0.0        # mm, tube radius (solved)
+    a: float = 0.0        # mm, slot half-width above the knife edges
+    b: float = 0.0        # mm, slot half-width at the channel face
+    k: float = 1.0        # Lipschitz scale of its morph zone
+
+
+@dataclass
+class Seg:
+    y0: float
+    z0: float
+    y1: float
+    z1: float
+    r: float
+    q: float
+    leaf: int = -1        # the leaf it ends in, or -1 for an inner branch
+    parent: int = -1      # index of the segment it grows from (-1: the stem)
+
+
+@dataclass
+class Tree:
+    name: str
+    mu: float
+    x: float              # its layer
+    z_port: float
+    r0: float
+    leaves: list
+    segs: list = field(default_factory=list)
+    stem_r: float = 0.0
+    q_m3s: float = 0.0    # its fluid's flow
+
+
+def _leaves():
+    """Leaf positions and flows: sample at the cell centres; reagent whole slots between, a half slot at each wall."""
+    sa, sb = SHARE_A * LAM, (1 - SHARE_A) * LAM
+    A = [Leaf((i - (N_PERIODS - 1) / 2) * LAM, 1.0, sa) for i in range(N_PERIODS)]
+    zh = W / 2 - sb / 4
+    B = [Leaf(-zh, 0.5, sb / 2)] + [Leaf(k * LAM, 1.0, sb) for k in range(-(N_PERIODS // 2 - 1), N_PERIODS // 2)] \
+        + [Leaf(zh, 0.5, sb / 2)]
+    for lf in A + B:
+        lf.a = lf.share / 2 - FIN / 2
+        lf.b = lf.share / 2 - EDGE / 2
+    return A, B
+
+
+def _group(t, leaves):
+    idx = [t] if isinstance(t, int) else [i for c in t for i in _group(c, leaves)[0]]
+    q = sum(leaves[i].q for i in idx)
+    z = sum(leaves[i].q * leaves[i].z for i in idx) / q
+    return idx, q, z
+
+
+def _level_runs(trees_topos):
+    """Run of each fork level: just enough for every branch to stay within SLOPE of vertical."""
+    tan = math.tan(math.radians(SLOPE))
+    runs = [0.0, 0.0, 0.0]
+
+    def walk(t, leaves, level):
+        _, _, zp = _group(t, leaves)
+        for c in t:
+            _, _, zc = _group(c, leaves)
+            if isinstance(c, int):
+                # a leaf child spans every remaining level; its slope over the last level alone is the bound
+                if level == len(runs) - 1:
+                    runs[level] = max(runs[level], abs(zc - zp) / tan)
+            else:
+                runs[level] = max(runs[level], abs(zc - zp) / tan)
+                walk(c, leaves, level + 1)
+
+    for topo, leaves in trees_topos:
+        walk(topo, leaves, 0)
+    return runs
+
+
+@dataclass
+class Design:
+    A: Tree
+    B: Tree
+    runs: list
+    h_w: float            # knife-edge height
+    y_m: float            # top of the morph zone
+    y_node: float         # leaf nodes (end of the forks)
+    y_root: float
+    y_seat: float         # inlet port seats
+    y_top: float
+    L_T: float            # taper length
+    L_N: float            # narrow channel length
+    y_te: float           # taper end
+    y_out: float          # outlet bore axis
+    y_bot: float
+    chip_hz: float        # chip half-width (z)
+    model: dict
+
+
+def _stem_z(tree, d, y):
+    """z of a stem's centreline at height y: on the tree's axis at the root, swinging to its port over L_SLEW."""
+    t = (y - (d.y_root + G_STEM)) / L_SLEW
+    t = np.clip(t, 0.0, 1.0)
+    return tree.z_port * t * t * (3 - 2 * t)
+
+
+def _stem_length(tree, d):
+    y = np.linspace(d.y_root, d.y_seat, 2001)
+    z = _stem_z(tree, d, y)
+    return float(np.sum(np.hypot(np.diff(y), np.diff(z))))
+
+
+def _build_segs(tree, topo, d):
+    """Segments of a tree, parent before child; inner radii by Murray's law."""
+    segs = []
+
+    def walk(t, y, z, level, parent):
+        for c in t:
+            idx, q, zc = _group(c, tree.leaves)
+            if isinstance(c, int):
+                segs.append(Seg(y, z, d.y_node, zc, 0.0, q, leaf=c, parent=parent))
+            else:
+                y1 = y - d.runs[level]
+                segs.append(Seg(y, z, y1, zc, tree.r0 * q ** (1 / 3), q, parent=parent))
+                walk(c, y1, zc, level + 1, len(segs) - 1)
+
+    walk(topo, d.y_root, 0.0, 0, -1)
+    tree.segs = segs
+    tree.stem_r = tree.r0 * sum(lf.q for lf in tree.leaves) ** (1 / 3)
+
+
+def _morph_sections(lf, x_layer, r, n=24):
+    """(hx, hz, cr, dy) slices through a leaf's morph zone and knife edge, top down, for its resistance."""
+    out = []
+    for i in range(n):
+        u = _ss_scalar((i + 0.5) / n)
+        hx, hz = r + (H / 2 - r) * u, r + (lf.a - r) * u
+        cr = min(r + (CR - r) * u, hx, hz)
+        out.append((hx, hz, cr, LM / n))
+    return out
+
+
+def _ss_scalar(t):
+    t = min(max(t, 0.0), 1.0)
+    return t * t * (3 - 2 * t)
+
+
+def leaf_path_resistance(tree, i, r, d, dr=0.0):
+    """Resistance (Pa s/m^3) of leaf i from its last fork to the channel face, at tube radius r (+dr everywhere)."""
+    lf = tree.leaves[i]
+    seg = next(s for s in tree.segs if s.leaf == i)
+    L_seg = math.hypot(seg.y1 - seg.y0, seg.z1 - seg.z0)
+    R = tube_resistance(r + dr, L_seg + L_LEAF, tree.mu)
+    for hx, hz, cr, dy in _morph_sections(lf, tree.x, r):
+        R += section_resistance(hx + dr, hz + dr, cr, dy, tree.mu)
+    # the knife edge: the slot widens from a to b
+    for j in range(8):
+        hz = lf.a + (lf.b - lf.a) * (j + 0.5) / 8
+        R += section_resistance(H / 2 + dr, hz + dr, CR, d.h_w / 8, tree.mu)
+    return R
+
+
+def _seg_resistance(tree, s, dr=0.0):
+    return tube_resistance(s.r + dr, math.hypot(s.y1 - s.y0, s.z1 - s.z0), tree.mu)
+
+
+def _solve_leaves(tree, d):
+    """Each leaf's radius, so every port-to-channel path loses the same pressure at its design flow."""
+    q_leaf = tree.q_m3s / sum(lf.q for lf in tree.leaves)
+
+    def upstream(i):
+        s = next(k for k, sg in enumerate(tree.segs) if sg.leaf == i)
+        dp = 0.0
+        s = tree.segs[s].parent
+        while s >= 0:
+            sg = tree.segs[s]
+            dp += _seg_resistance(tree, sg) * sg.q * q_leaf
+            s = sg.parent
+        return dp
+
+    ups = [upstream(i) for i in range(len(tree.leaves))]
+    nominal = [tree.r0 * lf.q ** (1 / 3) for lf in tree.leaves]
+    # the path that loses least at Murray radii sets the target; every other leaf widens to match (never narrower
+    # than Murray, so never under MIN_CHANNEL)
+    target = min(u + lf.q * q_leaf * leaf_path_resistance(tree, i, rn, d)
+                 for i, (u, lf, rn) in enumerate(zip(ups, tree.leaves, nominal)))
+    for i, lf in enumerate(tree.leaves):
+        f = lambda r: ups[i] + lf.q * q_leaf * leaf_path_resistance(tree, i, r, d) - target
+        lf.r = brentq(f, nominal[i] * 0.999, 3.0 * nominal[i], xtol=1e-12)
+        next(s for s in tree.segs if s.leaf == i).r = lf.r
+        # Lipschitz scale of its morph zone (|d/dy| of centre and half-sizes, smoothstep peak slope 1.5)
+        s = 1.5 * (abs(tree.x) + abs(H / 2 - lf.r) + abs(lf.a - lf.r) + abs(CR - lf.r)) / LM
+        lf.k = 1.0 / math.sqrt(1.0 + s * s)
+    return ups, target
+
+
+def tree_flows(tree, d, dr=0.0):
+    """Leaf flows (shares of the tree's flow) from the network at one inlet pressure, every leaf into the channel
+    face at one pressure; dr grows every radius (a print that over-cures)."""
+    q_leaf = None
+    kids = {}
+    for k, s in enumerate(tree.segs):
+        kids.setdefault(s.parent, []).append(k)
+
+    def cond(k):
+        """Conductance of segment k and everything below it."""
+        s = tree.segs[k]
+        if s.leaf >= 0:
+            R = leaf_path_resistance(tree, s.leaf, s.r, d, dr)          # from the last fork, its segment included
+            return 1.0 / R
+        below = sum(cond(c) for c in kids[k])
+        return 1.0 / (_seg_resistance(tree, s, dr) + 1.0 / below)
+
+    flows = np.zeros(len(tree.leaves))
+
+    def split(k, q):
+        s = tree.segs[k]
+        if s.leaf >= 0:
+            flows[s.leaf] = q
+            return
+        cs = kids[k]
+        g = np.array([cond(c) for c in cs])
+        for c, gc in zip(cs, g):
+            split(c, q * gc / g.sum())
+
+    g = np.array([cond(c) for c in kids[-1]])
+    for c, gc in zip(kids[-1], g):
+        split(c, gc / g.sum())
+    del q_leaf
+    return flows
+
+
+def _model(d):
+    """Mixing, pressure and stripe numbers against the tee."""
+    Q = q_total()
+    D = diffusivity()
+    mu_m = mix_viscosity()
+    tau_req = tau_needed()
+    tan = math.tan(math.radians(TAPER_DEG))
+
+    # tau along the chip, from the channel face: d tau / dy = D H W^2 / (Q lam^2 w(y)) (stripes thin with w)
+    def dtau(w_mm):
+        return D * (H * 1e-3) * (W / LAM) ** 2 / (Q * w_mm * 1e-3)        # per metre
+
+    tau_slab = dtau(W) * L_SLAB * 1e-3
+    tau_taper = D * (H * 1e-3) * (W / LAM) ** 2 / Q * (d.L_T * 1e-3) / ((W - WN) * 1e-3) * math.log(W / WN)
+    rest = tau_req - tau_slab - tau_taper
+    L99_narrow = max(rest, 0.0) / dtau(WN) * 1e3                            # mm into the narrow channel
+    L99 = L_SLAB + d.L_T + L99_narrow
+    U_n = Q / (WN * H * 1e-6)
+    period_end = LAM * WN / W
+    # time to mix: residence in slab, taper and narrow channel up to L99
+    t_slab = (W * H * 1e-6) * L_SLAB * 1e-3 / Q
+    t_taper = H * 1e-3 * 0.5 * (W + WN) * 1e-3 * d.L_T * 1e-3 / Q
+    t99 = t_slab + t_taper + L99_narrow * 1e-3 / U_n
+
+    # the tee: two side-by-side streams in the 0.5 x 0.5 channel = one mirror cell of width 2 WN
+    p_tee = 2 * WN * 1e-3
+    L99_tee = tau_req * U_n * p_tee ** 2 / D * 1e3
+    t99_tee = L99_tee * 1e-3 / U_n
+
+    # pressure: each tree, then the mixed path (slab, taper in slices, narrow channel to L99 and to the outlet)
+    dp_tree = {}
+    for t in (d.A, d.B):
+        q_leaf = t.q_m3s / sum(lf.q for lf in t.leaves)
+        lf = t.leaves[0]
+        s = next(sg for sg in t.segs if sg.leaf == 0)
+        dp = q_leaf * lf.q * leaf_path_resistance(t, 0, lf.r, d)
+        k = s.parent
+        while k >= 0:
+            sg = t.segs[k]
+            dp += _seg_resistance(t, sg) * sg.q * q_leaf
+            k = sg.parent
+        dp += tube_resistance(t.stem_r, _stem_length(t, d), t.mu) * t.q_m3s
+        dp_tree[t.name] = dp
+    n = 40
+    R_taper = sum(duct_resistance(WN + (W - WN) * (j + 0.5) / n, H, d.L_T / n, mu_m) for j in range(n))
+    R_mix = duct_resistance(W, H, L_SLAB, mu_m) + R_taper + duct_resistance(WN, H, d.L_N, mu_m)
+    dp_mix = R_mix * Q
+    dp_tee = duct_resistance(WN, H, L99_tee, mu_m) * Q
+
+    # stripe widths from the networks: nominal and printed 25 um fat
+    shares = {}
+    for t in (d.A, d.B):
+        want = np.array([lf.q for lf in t.leaves]) / sum(lf.q for lf in t.leaves)
+        shares[t.name] = {dr: float(np.max(np.abs(tree_flows(t, d, dr) / want - 1.0))) for dr in (0.0, 0.025)}
+
+    ratio = L99_tee / L99
+    # every stripe x thicker: tau needed x^2 more; the break-even x where the chip is only 2x shorter
+    def l99_thick(x):
+        need = tau_req * x * x
+        rest = need - tau_slab - tau_taper
+        if rest <= 0:
+            return L_SLAB + d.L_T * 0.5
+        return L_SLAB + d.L_T + rest / dtau(WN) * 1e3
+    thick = brentq(lambda x: L99_tee / l99_thick(x) - 2.0, 1.0, 100.0)
+    Re = RHO * U_n * (2 * WN * H / (WN + H)) * 1e-3 / mu_m
+    return dict(D=D, mu_mix=mu_m, tau_req=tau_req, tau_slab=tau_slab, tau_taper=tau_taper, L99=L99,
+                L99_narrow=L99_narrow, t99=t99, L99_tee=L99_tee, t99_tee=t99_tee, ratio=ratio,
+                period_end_um=period_end * 1e3, period_tee_um=p_tee * 1e6, dp_tree=dp_tree, dp_mix=dp_mix,
+                dp_tee=dp_tee, shares=shares, break_even_thickening=thick, Re=Re, U_narrow=U_n)
+
+
+def design():
+    """Size everything: stripes, trees (layout and radii), channel, ports and chip."""
+    A_l, B_l = _leaves()
+    A = Tree("sample", MU_A, -LAYER, -Z_PORT, R0_A, A_l, q_m3s=q_total() * SHARE_A)
+    B = Tree("reagent", MU_B, +LAYER, +Z_PORT, R0_B, B_l, q_m3s=q_total() * (1 - SHARE_A))
+    runs = _level_runs([(TOPO_A, A_l), (TOPO_B, B_l)])
+    h_w = (FIN - EDGE) / 2 / math.tan(math.radians(WEDGE_DEG))
+    y_m = h_w + LM
+    y_node = y_m + L_LEAF
+    y_root = y_node + sum(runs)
+    y_seat = y_root + G_STEM + L_SLEW + L_SEAT_RUN
+    y_top = y_seat + PORT_DEPTH
+    L_T = (W - WN) / 2 / math.tan(math.radians(TAPER_DEG))
+    y_te = -L_SLAB - L_T
+    d = Design(A, B, runs, h_w, y_m, y_node, y_root, y_seat, y_top, L_T, 0.0, y_te, 0.0, 0.0,
+               max(W / 2 + CHIP_EDGE, abs(Z_PORT) + PILOT_R + CHIP_EDGE), {})
+    _build_segs(A, TOPO_A, d)
+    _build_segs(B, TOPO_B, d)
+    _solve_leaves(A, d)
+    _solve_leaves(B, d)
+    # the narrow channel: MIX_MARGIN x what the model needs, whole mm
+    d.L_N = 1.0
+    m = _model(d)
+    d.L_N = float(max(5.0, math.ceil(MIX_MARGIN * m["L99_narrow"])))
+    d.y_out = d.y_te - d.L_N
+    d.y_bot = d.y_out - PILOT_R * math.sqrt(2) - CHIP_EDGE
+    d.model = _model(d)
     return d
 
 
-def make_tree(diam, span, leaf_len, stem, angle, blend=BLEND):
-    """A PlanarFractal with the optimiser's diameters instead of Murray's: diam = [stem, level 0 .. leaf]."""
-    K = len(diam) - 1
-    # the optimiser's leaf length is the whole leaf; the last LD of it is the curve into the channel (about 10% longer)
-    leaf_len = max(leaf_len - 1.1 * LD - TR, 0.05)
-    tree = PlanarFractal(levels=K, width=span, leaf_radius=0.01, branch_angle_deg=angle, leaf_length=leaf_len,
-                         stem_length=stem, blend=blend)
-    tree.trunk_radius = diam[0] / 2.0
-    tree.radii = [diam[1 + k] / 2.0 for k in range(K)]
-    tree.leaf_radius = diam[-1] / 2.0
-    rows = np.array([[tree.dx[k], tree.dv[k], tree.radii[k]] for k in range(K)], np.float32)
-    tree._lv.from_numpy(rows)
-    return tree
+# ═══════════════════════════════════════════════════════════════════════════
+#  The formula: NumPy here, WGSL text below (the same steps, line for line)
+# ═══════════════════════════════════════════════════════════════════════════
+
+def _norm(*c):
+    return np.sqrt(sum(v * v for v in c))
 
 
-@ti.func
-def _capsule(p, a, b, r):
-    ba = b - a
-    h = ti.math.clamp((p - a).dot(ba) / ba.dot(ba), 0.0, 1.0)
-    return (p - a - ba * h).norm() - r
+def _smin(a, b, k):
+    """Cubic smooth min (a fillet over ~k); never more than min(a, b)."""
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * h * k / 6.0
 
 
-_A, _B, _M = range(3)
+def _ss(t):
+    t = np.clip(t, 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
-@ti.data_oriented
-class MixerPart(GeometryObject):
-    """The sample tree (_A), the reagent tree (_B) or the mixed channel (_M), in the chip frame: x along the flow,
-    y up, the mixing plane at y = 0, the sample's layer at y = -LAYER and the reagent's at y = +LAYER."""
+def _capsule(x, y, z, a, b, r):
+    """Capsule from a to b (3-tuples of scalars) of radius r."""
+    bx, by, bz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    px, py, pz = x - a[0], y - a[1], z - a[2]
+    h = np.clip((px * bx + py * by + pz * bz) / (bx * bx + by * by + bz * bz), 0.0, 1.0)
+    return _norm(px - bx * h, py - by * h, pz - bz * h) - r
 
-    direct_sdf = True
 
-    def __init__(self, part, design, tree=None, **kwargs):
+def _rrect(u, v, hu, hv, cr):
+    """Rounded rectangle in the (u, v) section: half-sizes hu, hv, corner radius cr."""
+    qu = np.abs(u) - (hu - cr)
+    qv = np.abs(v) - (hv - cr)
+    return _norm(np.maximum(qu, 0.0), np.maximum(qv, 0.0)) + np.minimum(np.maximum(qu, qv), 0.0) - cr
+
+
+def _box(x, y, z, lo, hi):
+    """Exact box from lo to hi."""
+    cx, cy, cz = [(lo[i] + hi[i]) / 2 for i in range(3)]
+    hx, hy, hz = [(hi[i] - lo[i]) / 2 for i in range(3)]
+    qx, qy, qz = np.abs(x - cx) - hx, np.abs(y - cy) - hy, np.abs(z - cz) - hz
+    return _norm(np.maximum(qx, 0.0), np.maximum(qy, 0.0), np.maximum(qz, 0.0)) + \
+        np.minimum(np.maximum(qx, np.maximum(qy, qz)), 0.0)
+
+
+def _tear(u, v, r):
+    """Teardrop section, crown up (+v): a circle of radius r under a 45 deg roof."""
+    return np.minimum(_norm(u, v) - r, np.maximum((np.abs(u) + v) / math.sqrt(2.0) - r, -v))
+
+
+def _f(v):
+    """A WGSL f32 literal."""
+    return f"({float(v)!r})"
+
+
+_WGSL_COMMON = """
+fn PFX_smin(a: f32, c: f32, kk: f32) -> f32 {
+    let h = max(kk - abs(a - c), 0.0) / kk;
+    return min(a, c) - h * h * h * kk / 6.0;
+}
+fn PFX_ss(t: f32) -> f32 {
+    let u = clamp(t, 0.0, 1.0);
+    return u * u * (3.0 - 2.0 * u);
+}
+fn PFX_cap(p: vec3<f32>, a: vec3<f32>, c: vec3<f32>, r: f32) -> f32 {
+    let ca = c - a;
+    let h = clamp(dot(p - a, ca) / dot(ca, ca), 0.0, 1.0);
+    return length(p - a - ca * h) - r;
+}
+fn PFX_rrect(u: f32, v: f32, hu: f32, hv: f32, cr: f32) -> f32 {
+    let qu = abs(u) - (hu - cr);
+    let qv = abs(v) - (hv - cr);
+    return length(vec2<f32>(max(qu, 0.0), max(qv, 0.0))) + min(max(qu, qv), 0.0) - cr;
+}
+fn PFX_box(p: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>) -> f32 {
+    let q = abs(p - 0.5 * (lo + hi)) - 0.5 * (hi - lo);
+    return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+}
+fn PFX_tear(u: f32, v: f32, r: f32) -> f32 {
+    return min(length(vec2<f32>(u, v)) - r, max((abs(u) + v) / sqrt(2.0) - r, -v));
+}
+"""
+
+
+class TreePart(CustomSDF):
+    """One fluid's volume: its port stem, its tree, its leaves and their slots, in the chip frame (y up, the flow
+    running down, the channel face at y = 0)."""
+
+    LIPSCHITZ = 1.0
+
+    def __init__(self, tree, d, **kwargs):
         super().__init__(**kwargs)
-        g = design
-        self.part, self.tree = part, tree
-        lam, span = g["lam_mm"], g["lam_mm"] * 2 ** g["K"]
-        self.xj = 0.0                                   # the leaves reach the channel here
-        bt = g["b_tree"] if part == _B else None
-        self.bt = bt
-        self.has_btree = 1 if bt else 0
-        fork = bt["fork_mm"] if bt else (tree.fork_length if tree is not None else 0.0)
-        leaf_len = tree.leaf_length if tree is not None else 0.0
-        self.x_root = -(fork + leaf_len + LD + TR) if tree is not None else 0.0
-        self.stem_len = g["stem_mm"][0]
-        # the slots tile the channel edge from wall to wall, mirror-symmetric about both walls: A's eight sit at
-        # (i - 3.5) pitches, B's fill the rest, with half a slot against each wall
-        self.shift = 0.0
-        if bt:
-            # the root's branches start back inside the stem, so the centre leaf has no blunt nose of its own
-            self.segs = [(a0 - (0.35 if abs(a0) < 1e-9 else 0.0), z0, a1 + (leaf_len if abs(a1 - fork) < 1e-9 else 0.0), z1, r)
-                         for a0, z0, a1, z1, r in bt["segs"]]
-            # fillet at each fork, as wide as the branch it leaves: each segment blends into the one it grows from
-            r_in = {(round(a1, 6), round(z1, 6)): r for a0, z0, a1, z1, r in bt["segs"]}
-            self.seg_k = [BLEND * r_in.get((round(a0, 6), round(z0, 6)), bt["stem_r_mm"]) for a0, z0, a1, z1, r in bt["segs"]]
-        self.stem_r = float(bt["stem_r_mm"]) if bt else 0.0
-        self.trunk_r = float(bt["stem_r_mm"]) if bt else (float(tree.trunk_radius) if tree is not None else 0.0)
-        self.y_plane = {_A: -LAYER, _B: +LAYER}.get(part, 0.0)
-        self.side = {_A: -1.0, _B: 1.0}.get(part, 0.0)
-        self.W, self.Wn = g["W_mix_mm"], g["W_narrow_mm"]
-        self.Lt, self.L = g["L_taper_mm"], g["L_taper_mm"] + g["L_straight_mm"]
-        self.slope = (self.Wn - self.W) / (2.0 * self.Lt)
-        self.depth = g["depth_mm"]
-        self.k_blend = 0.18
-        # each leaf: where it meets the channel, its tube radius and its slot's half-width (a slot is its fluid's
-        # share of the flow wide: A the fraction f of the pitch, B's whole slots the rest, B's end slots half that)
-        if bt:
-            self.leaf_z = list(bt["leaf_z_mm"])
-            self.leaf_r = list(bt["leaf_r_mm"])
-            self.leaf_hw = [0.5 * w - 0.5 * WALL for w in bt["slot_w_mm"]]
-        elif tree is not None:
-            n = 2 ** g["K"]
-            self.leaf_z = [float(v) for v in tree.leaf_positions()]
-            self.leaf_r = [float(tree.leaf_radius)] * n
-            self.leaf_hw = [0.5 * g["f"] * lam - 0.5 * WALL] * n
-        else:
-            self.leaf_z, self.leaf_r, self.leaf_hw = [], [], []
-        self.leaf_x = -LD - TR                               # where the straight leaves end and the curve starts
-        ymax = LAYER + 0.6
-        zmax = max(0.5 * span, ZS + OUT_R) + 0.6
-        if part == _M:
-            self.bounds_min = (-0.2, -0.6, -0.5 * self.W - 0.3)
-            self.bounds_max = (self.L + LO + 1.4, 0.6, 0.5 * self.W + 0.3)
-        else:
-            self.bounds_min = (self.x_root - self.stem_len - 1.0, -ymax, -zmax)
-            self.bounds_max = (self.xj + 0.6, ymax, zmax)
+        self.t, self.d = tree, d
+        s = 1.5 * abs(tree.z_port) / L_SLEW
+        self.k_stem = 1.0 / math.sqrt(1.0 + s * s)
+        self.k_wedge = 1.0 / math.sqrt(1.0 + ((FIN - EDGE) / 2 / d.h_w) ** 2)
+        rmax = max([tree.stem_r] + [sg.r for sg in tree.segs]) * (1 + BLEND / 6) + 0.05
+        zs = [lf.z for lf in tree.leaves]
+        self.bounds_min = (min(tree.x, -H / 2) - rmax, -0.1,
+                           min(min(zs) - max(lf.b for lf in tree.leaves), tree.z_port - tree.stem_r) - rmax)
+        self.bounds_max = (max(tree.x, H / 2) + rmax, d.y_seat + 0.2,
+                           max(max(zs) + max(lf.b for lf in tree.leaves), tree.z_port + tree.stem_r) + rmax)
+        # fillet at each fork, scaled by how sharply the branch turns off the one it grows from: a smooth min
+        # thickens two nearly coincident surfaces (a bump on the outside of a straight-on branch would overhang)
+        self.seg_k = []
+        for sg in tree.segs:
+            u = np.array([sg.z1 - sg.z0, sg.y1 - sg.y0])
+            if sg.parent < 0:
+                v, r_par = np.array([0.0, -1.0]), tree.stem_r
+            else:
+                pa = tree.segs[sg.parent]
+                v, r_par = np.array([pa.z1 - pa.z0, pa.y1 - pa.y0]), pa.r
+            sin = abs(u[0] * v[1] - u[1] * v[0]) / (np.linalg.norm(u) * np.linalg.norm(v))
+            self.seg_k.append(max(BLEND * r_par * sin, 0.01))
+        self.HELPERS = _WGSL_COMMON + self.wgsl_fn("")
+        self.WGSL = "return PFX_part(p);"
 
-    def aabb_hint(self):
+    def sdf_bounds(self):
         return self.bounds_min, self.bounds_max
 
-    @ti.func
-    def _channel(self, p: ti.math.vec3) -> ti.f32:
-        """The flat mixing channel: a rounded slab, narrowing from W to Wn after the leaves, then the outlet tube."""
-        x = p.x - self.xj
-        hw = self.W / 2.0
-        s = 0.0
-        if x > 0.0:
-            if x < self.Lt:
-                hw = self.W / 2.0 + self.slope * x
-                s = self.slope
-            else:
-                hw = self.Wn / 2.0
-        d_side = (ti.abs(p.z) - hw) / ti.sqrt(1.0 + s * s)
-        d_y = ti.abs(p.y) - self.depth / 2.0
-        d_x = ti.max(-x, x - self.L)
-        q = ti.Vector([ti.max(d_x, 0.0), ti.max(d_side, 0.0), ti.max(d_y, 0.0)])
-        slab = q.norm() + ti.min(ti.max(d_x, ti.max(d_side, d_y)), 0.0)
-        # the narrow channel end opens smoothly into the round outlet port (same rounded-rectangle morph as the leaves)
-        xr = x - self.L
-        u = ti.math.clamp(xr / LO, 0.0, 1.0)
-        u = u * u * (3.0 - 2.0 * u)
-        ohw = self.Wn / 2.0 + (OUT_R - self.Wn / 2.0) * u
-        ohh = self.depth / 2.0 + (OUT_R - self.depth / 2.0) * u
-        ocr = ti.min(0.012 + (OUT_R - 0.012) * u, ti.min(ohw, ohh))
-        oz = ti.abs(p.z) - (ohw - ocr)
-        oy = ti.abs(p.y) - (ohh - ocr)
-        dm = ti.Vector([ti.max(oz, 0.0), ti.max(oy, 0.0)]).norm() + ti.min(ti.max(oz, oy), 0.0) - ocr
-        dm = ti.max(dm, ti.max(-xr, xr - (LO + 1.0)))
-        return ti.min(slab, dm)
+    # ── NumPy ──────────────────────────────────────────────────────────────
 
-    @ti.func
-    def _btree(self, q: ti.math.vec3) -> ti.f32:
-        """The reagent tree: a stem, then a three-way split into nine leaves (the end two at half flow), as capsules
-        smoothly unioned. q = (along the flow from the root, across, through the layer)."""
-        d = _capsule(q, ti.Vector([-self.stem_len, 0.0, 0.0]), ti.Vector([0.0, 0.0, 0.0]), self.stem_r)
-        for j in ti.static(range(len(self.segs))):
-            a = ti.Vector([self.segs[j][0], self.segs[j][1], 0.0])
-            b = ti.Vector([self.segs[j][2], self.segs[j][3], 0.0])
-            d = _smin(d, _capsule(q, a, b, self.segs[j][4]), self.seg_k[j])
-        return d
+    def sdf_xyz(self, x, y, z):
+        t, d = self.t, self.d
+        # the stem, swinging from its port to the tree's axis
+        u = _ss((y - (d.y_root + G_STEM)) / L_SLEW)
+        zc = t.z_port * u
+        ds = np.maximum(self.k_stem * (_norm(x - t.x, z - zc) - t.stem_r), np.maximum(d.y_root - y, y - (d.y_seat + 0.1)))
+        dd = ds
+        # the forks, each filleted into the branch it grows from
+        for sg, k in zip(t.segs, self.seg_k):
+            c = _capsule(x, y, z, (t.x, sg.y0, sg.z0), (t.x, sg.y1, sg.z1), sg.r)
+            dd = _smin(dd, c, k)
+        # the leaves: straight down, then sliding into the mixing plane as they turn into slots, then knife edges
+        for lf in t.leaves:
+            c = _capsule(x, y, z, (t.x, d.y_node, lf.z), (t.x, d.y_m, lf.z), lf.r)
+            v = _ss((d.y_m - y) / LM)
+            xc = t.x * (1.0 - v)
+            hx = lf.r + (H / 2 - lf.r) * v
+            hz = lf.r + (lf.a - lf.r) * v
+            cr = np.minimum(lf.r + (CR - lf.r) * v, np.minimum(hx, hz))
+            dm = np.maximum(_rrect(x - xc, z - lf.z, hx, hz, cr), np.maximum(y - d.y_m, d.h_w - y))
+            w = np.clip(y / d.h_w, 0.0, 1.0)
+            hzw = lf.b + (lf.a - lf.b) * w
+            dw = np.maximum(_rrect(x, z - lf.z, H / 2, hzw, CR), np.maximum(y - d.h_w, -0.05 - y))
+            # the whole leaf scaled at once (its pieces meet on one scale, so no cap shows through the gradient)
+            dd = np.minimum(dd, min(lf.k, self.k_wedge) * np.minimum(c, np.minimum(dm, dw)))
+        return dd
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        d = 0.0
-        if ti.static(self.part == _M):
-            d = self._channel(p)
-        else:
-            # PlanarFractal frame: a along the flow from the root, b across (z), c through the layer (y)
-            # The inlet ports sit side by side in the mixing plane; along the stem the trunk eases onto its own layer
-            # (sample below, reagent above) and onto the tree's axis, where the forks start.
-            f = ti.math.clamp((p.x - (self.x_root - self.stem_len + 0.5)) / (self.stem_len - 0.7), 0.0, 1.0)
-            f = f * f * (3.0 - 2.0 * f)
-            zc0 = self.shift * f + self.side * ZS * (1.0 - f)
-            q = ti.Vector([p.x - self.x_root, p.z - zc0, p.y - self.y_plane * f])
-            if ti.static(self.has_btree == 0):
-                d = 0.9 * self.tree.channel(q)       # 0.9: the bend makes the field slightly non-Euclidean
-            else:
-                d = 0.9 * self._btree(q)
-            # each leaf eases (smoothstep) from its layer into the mixing plane and enters the channel flat; the
-            # curve is shared, so find the nearest leaf and use its position, radius and slot
-            zc = 0.0
-            lr = 0.0
-            lhw = 0.0
-            best = 1e9
-            for j in ti.static(range(len(self.leaf_z))):
-                dz = ti.abs(p.z - self.leaf_z[j])
-                if dz < best:
-                    best = dz
-                    zc = self.leaf_z[j]
-                    lr = self.leaf_r[j]
-                    lhw = self.leaf_hw[j]
-            dc = 1e9
-            for j in ti.static(range(NSEG)):
-                t0 = j / NSEG
-                t1 = (j + 1) / NSEG
-                s0 = t0 * t0 * (3.0 - 2.0 * t0)
-                s1 = t1 * t1 * (3.0 - 2.0 * t1)
-                a = ti.Vector([self.leaf_x + LD * t0, self.y_plane * (1.0 - s0), zc])
-                b = ti.Vector([self.leaf_x + LD * t1, self.y_plane * (1.0 - s1), zc])
-                dc = ti.min(dc, _capsule(p, a, b, lr))
-            # the last stretch: round tube -> rounded rectangle, ending flush on the channel's inlet face
-            u = ti.math.clamp((p.x + TR) / TR, 0.0, 1.0)
-            u = u * u * (3.0 - 2.0 * u)
-            hw = lr + (lhw - lr) * u
-            hh = lr + (0.5 * self.depth - lr) * u
-            cr = ti.min(lr + (0.012 - lr) * u, ti.min(hw, hh))
-            qz = ti.abs(p.z - zc) - (hw - cr)
-            qy = ti.abs(p.y) - (hh - cr)
-            dm = ti.Vector([ti.max(qz, 0.0), ti.max(qy, 0.0)]).norm() + ti.min(ti.max(qz, qy), 0.0) - cr
-            dm = ti.max(dm, ti.max(-TR - p.x, p.x - self.xj))
-            dc = ti.min(dc, dm)
-            d = _smin(d, dc, self.k_blend * lr)
-            # a flared port at the stem's start
-            port0 = ti.Vector([self.x_root - self.stem_len, 0.0, self.side * ZS])
-            port1 = ti.Vector([self.x_root - self.stem_len - 1.0, 0.0, self.side * ZS])
-            d = _smin(d, _capsule(p, port0, port1, ti.max(self.trunk_r, OUT_R)), 0.3)
-        return d
+    def sdf_numpy(self, p, k):
+        return self.sdf_xyz(p[:, 0], p[:, 1], p[:, 2])
+
+    # ── WGSL ───────────────────────────────────────────────────────────────
+
+    def wgsl_fn(self, tag):
+        """WGSL for `fn PFX_part<tag>(p: vec3<f32>) -> f32`, the same formula with the numbers baked in."""
+        F, t, d = _f, self.t, self.d
+        L = [f"fn PFX_part{tag}(p: vec3<f32>) -> f32 {{",
+             f"    let u = PFX_ss((p.y - {F(d.y_root + G_STEM)}) / {F(L_SLEW)});",
+             f"    let zc = {F(t.z_port)} * u;",
+             f"    var dd = max({F(self.k_stem)} * (length(vec2<f32>(p.x - {F(t.x)}, p.z - zc)) - {F(t.stem_r)}), "
+             f"max({F(d.y_root)} - p.y, p.y - {F(d.y_seat + 0.1)}));"]
+        for sg, k in zip(t.segs, self.seg_k):
+            L.append(f"    dd = PFX_smin(dd, PFX_cap(p, vec3<f32>({F(t.x)}, {F(sg.y0)}, {F(sg.z0)}), "
+                     f"vec3<f32>({F(t.x)}, {F(sg.y1)}, {F(sg.z1)}), {F(sg.r)}), {F(k)});")
+        L.append(f"    let v = PFX_ss(({F(d.y_m)} - p.y) / {F(LM)});")
+        L.append(f"    let xc = {F(t.x)} * (1.0 - v);")
+        L.append(f"    let ycap = max(p.y - {F(d.y_m)}, {F(d.h_w)} - p.y);")
+        L.append(f"    let w = clamp(p.y / {F(d.h_w)}, 0.0, 1.0);")
+        L.append(f"    let ywcap = max(p.y - {F(d.h_w)}, {F(-0.05)} - p.y);")
+        for lf in t.leaves:
+            L.append("    {")
+            L.append(f"        let c = PFX_cap(p, vec3<f32>({F(t.x)}, {F(d.y_node)}, {F(lf.z)}), "
+                     f"vec3<f32>({F(t.x)}, {F(d.y_m)}, {F(lf.z)}), {F(lf.r)});")
+            L.append(f"        let hx = {F(lf.r)} + {F(H / 2 - lf.r)} * v;")
+            L.append(f"        let hz = {F(lf.r)} + {F(lf.a - lf.r)} * v;")
+            L.append(f"        let cr = min({F(lf.r)} + {F(CR - lf.r)} * v, min(hx, hz));")
+            L.append(f"        let dm = max(PFX_rrect(p.x - xc, p.z - {F(lf.z)}, hx, hz, cr), ycap);")
+            L.append(f"        let hzw = {F(lf.b)} + {F(lf.a - lf.b)} * w;")
+            L.append(f"        let dw = max(PFX_rrect(p.x, p.z - {F(lf.z)}, {F(H / 2)}, hzw, {F(CR)}), ywcap);")
+            L.append(f"        dd = min(dd, {F(min(lf.k, self.k_wedge))} * min(c, min(dm, dw)));")
+            L.append("    }")
+        L.append("    return dd;")
+        L.append("}")
+        return "\n".join(L) + "\n"
 
 
-@ti.data_oriented
-class ChipBody(GeometryObject):
-    """The clear chip the channels are cut into: a rounded block with the three fluid parts subtracted (and a hair
-    more, so the glass and the fluid don't share a surface). The ports and the outlet tube run out through its ends."""
+class MixPart(CustomSDF):
+    """The mixed stream: the wide channel, the taper, the narrow channel and the outlet bore (to its port seat)."""
 
-    direct_sdf = True
+    LIPSCHITZ = 1.0
 
-    def __init__(self, parts, g, **kwargs):
+    def __init__(self, d, **kwargs):
+        super().__init__(**kwargs)
+        self.d = d
+        self.tan = math.tan(math.radians(TAPER_DEG))
+        self.cos = math.cos(math.radians(TAPER_DEG))
+        self.bounds_min = (-H / 2 - 0.05, d.y_out - OUT_BORE_R - 0.05, -W / 2 - 0.05)
+        self.bounds_max = (X_SEAT + 0.15, 0.05, W / 2 + 0.05)
+        self.HELPERS = _WGSL_COMMON + self.wgsl_fn("")
+        self.WGSL = "return PFX_part(p);"
+
+    def sdf_bounds(self):
+        return self.bounds_min, self.bounds_max
+
+    def sdf_xyz(self, x, y, z):
+        d = self.d
+        slab = _box(x, y, z, (-H / 2, -L_SLAB, -W / 2), (H / 2, 0.0, W / 2))
+        hw = WN / 2 + (y - d.y_te) * self.tan
+        trap = np.maximum(np.maximum((np.abs(z) - hw) * self.cos, np.abs(x) - H / 2),
+                          np.maximum(y - (-L_SLAB), d.y_te - y))
+        narrow = _box(x, y, z, (-H / 2, d.y_out, -WN / 2), (H / 2, d.y_te, WN / 2))
+        bore = np.maximum(_tear(z, y - d.y_out, OUT_BORE_R), np.maximum(-H / 2 - x, x - (X_SEAT + 0.1)))
+        return np.minimum(np.minimum(slab, trap), np.minimum(narrow, bore))
+
+    def sdf_numpy(self, p, k):
+        return self.sdf_xyz(p[:, 0], p[:, 1], p[:, 2])
+
+    def wgsl_fn(self, tag):
+        F, d = _f, self.d
+        return f"""fn PFX_part{tag}(p: vec3<f32>) -> f32 {{
+    let slab = PFX_box(p, vec3<f32>({F(-H / 2)}, {F(-L_SLAB)}, {F(-W / 2)}), vec3<f32>({F(H / 2)}, 0.0, {F(W / 2)}));
+    let hw = {F(WN / 2)} + (p.y - {F(d.y_te)}) * {F(self.tan)};
+    let trap = max(max((abs(p.z) - hw) * {F(self.cos)}, abs(p.x) - {F(H / 2)}), max(p.y - {F(-L_SLAB)}, {F(d.y_te)} - p.y));
+    let narrow = PFX_box(p, vec3<f32>({F(-H / 2)}, {F(d.y_out)}, {F(-WN / 2)}), vec3<f32>({F(H / 2)}, {F(d.y_te)}, {F(WN / 2)}));
+    let bore = max(PFX_tear(p.z, p.y - {F(d.y_out)}, {F(OUT_BORE_R)}), max({F(-H / 2)} - p.x, p.x - {F(X_SEAT + 0.1)}));
+    return min(min(slab, trap), min(narrow, bore));
+}}
+"""
+
+
+def _pilots_np(d, x, y, z):
+    """The port pilots: two vertical from the top face, one horizontal (teardrop) from the +x face."""
+    out = np.full_like(x, 1e9)
+    for t in (d.A, d.B):
+        out = np.minimum(out, np.maximum(_norm(x - t.x, z - t.z_port) - PILOT_R, d.y_seat - y))
+    return np.minimum(out, np.maximum(_tear(z, y - d.y_out, PILOT_R), X_SEAT - x))
+
+
+class ChipBody(CustomSDF):
+    """The printed chip: a block with rounded vertical edges, minus the fluid (and GAP) and the port pilots."""
+
+    LIPSCHITZ = 1.0
+
+    def __init__(self, parts, d, **kwargs):
         super().__init__(**kwargs)
         self.pa, self.pb, self.pm = parts
-        L = g["L_taper_mm"] + g["L_straight_mm"]
-        x0 = min(self.pa.x_root, self.pb.x_root) - self.pa.stem_len - 0.25
-        x1 = L + LO + 0.55
-        self.c = ti.Vector([0.5 * (x0 + x1), 0.0, 0.0])
-        self.h = ti.Vector([0.5 * (x1 - x0), LAYER + 0.42, 0.5 * g["W_mix_mm"] + 0.55])
-        self.r = 0.12
-        self.gap = 0.004
-        self.bounds_min = tuple(float(v) for v in (self.c - self.h - 0.05))
-        self.bounds_max = tuple(float(v) for v in (self.c + self.h + 0.05))
+        self.d = d
+        self.bounds_min = (-CHIP_T, d.y_bot, -d.chip_hz)
+        self.bounds_max = (CHIP_T, d.y_top, d.chip_hz)
+        F = _f
+        ext = [f"max(PFX_rrect(p.x, p.z, {F(CHIP_T)}, {F(d.chip_hz)}, {F(CHIP_CORNER)}), "
+               f"max({F(d.y_bot)} - p.y, p.y - {F(d.y_top)}))"]
+        pil = []
+        for t in (d.A, d.B):
+            pil.append(f"max(length(vec2<f32>(p.x - {F(t.x)}, p.z - {F(t.z_port)})) - {F(PILOT_R)}, {F(d.y_seat)} - p.y)")
+        pil.append(f"max(PFX_tear(p.z, p.y - {F(d.y_out)}, {F(PILOT_R)}), {F(X_SEAT)} - p.x)")
+        self.HELPERS = _WGSL_COMMON + self.pa.wgsl_fn("A") + self.pb.wgsl_fn("B") + self.pm.wgsl_fn("M")
+        self.WGSL = f"""
+    let body = {ext[0]};
+    let pilots = min(min({pil[0]}, {pil[1]}), {pil[2]});
+    let fluid = min(PFX_partA(p), min(PFX_partB(p), PFX_partM(p))) - {F(GAP)};
+    return max(body, -min(fluid, pilots));"""
 
-    def aabb_hint(self):
+    def sdf_bounds(self):
         return self.bounds_min, self.bounds_max
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        q = ti.abs(p - self.c) - (self.h - self.r)
-        box = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + \
-            ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0) - self.r
-        fluid = ti.min(self.pa.SDF(p), ti.min(self.pb.SDF(p), self.pm.SDF(p)))
-        return ti.max(box, -(fluid - self.gap))
+    def cavity(self, x, y, z):
+        """Everything the chip leaves open: fluid (with GAP) and port pilots."""
+        fluid = np.minimum(self.pa.sdf_xyz(x, y, z), np.minimum(self.pb.sdf_xyz(x, y, z), self.pm.sdf_xyz(x, y, z)))
+        return np.minimum(fluid - GAP, _pilots_np(self.d, x, y, z))
+
+    def sdf_numpy(self, p, k):
+        x, y, z = p[:, 0], p[:, 1], p[:, 2]
+        d = self.d
+        body = np.maximum(_rrect(x, z, CHIP_T, d.chip_hz, CHIP_CORNER), np.maximum(d.y_bot - y, y - d.y_top))
+        return np.maximum(body, -self.cavity(x, y, z))
 
 
-def build_objects(design=None, body=False):
-    g = design or load_design()
-    span = g["lam_mm"] * 2 ** g["K"]
-    angle = g["angle_deg"]
-    ta = make_tree(g["a_diam_mm"], span, g["leaf_len_mm"], g["stem_mm"][0], angle)
-    tb = make_tree(g["b_diam_mm"], span, g["leaf_len_mm"], g["stem_mm"][1], angle)
-    sample = MixerPart(_A, g, ta, name="Sample")
-    reagent = MixerPart(_B, g, tb, name="Reagent")
-    mixed = MixerPart(_M, g, None, name="Mixed")
+# ═══════════════════════════════════════════════════════════════════════════
+#  Report, scene, export
+# ═══════════════════════════════════════════════════════════════════════════
+
+def report(d=None):
+    """Print the design against the tee; returns the model's numbers."""
+    d = d or design()
+    m = d.model
+    print("Multilamination micromixer vs PEEK tee + 0.5 x 0.5 mm channel, at "
+          f"{Q_UL_MIN:.0f} uL/min (1 : 3, {MU_A * 1e3:.1f} / {MU_B * 1e3:.1f} mPa s)")
+    print(f"  mixed viscosity {m['mu_mix'] * 1e3:.2f} mPa s, D {m['D']:.2e} m^2/s, Re {m['Re']:.1f} in the narrow channel")
+    print(f"  stripe period at the end      {m['period_end_um']:8.1f} um     tee {m['period_tee_um']:8.0f} um")
+    print(f"  length to {100 * TARGET:.0f} % mixed          {m['L99']:8.1f} mm     tee {m['L99_tee']:8.0f} mm"
+          f"   -> {m['ratio']:.0f}x shorter")
+    print(f"  time to {100 * TARGET:.0f} % mixed            {m['t99']:8.2f} s      tee {m['t99_tee']:8.0f} s")
+    print(f"  pressure, mixing path         {m['dp_mix']:8.0f} Pa     tee {m['dp_tee']:8.0f} Pa (to mixed)")
+    print(f"  trees: {', '.join(f'{k} {v:.1f} Pa' for k, v in m['dp_tree'].items())} "
+          f"(~{max(m['dp_tree'].values()) / 9.81:.1f} mm of water: pumps, not one pressure, set 1 : 3)")
+    for k, v in m["shares"].items():
+        print(f"  {k:8s} stripes within {100 * v[0.0]:.3f} % of their share (printed 25 um fat: {100 * v[0.025]:.2f} %)")
+    print(f"  every stripe could be {m['break_even_thickening']:.1f}x thicker than modelled before the chip is only 2x "
+          f"shorter")
+    print(f"  chip {2 * CHIP_T:.0f} x {2 * d.chip_hz:.1f} x {d.y_top - d.y_bot:.1f} mm (x, z, height), narrow channel "
+          f"{d.L_N:.0f} mm; ports 1/4-28 flat-bottom (check the drawing before cutting)")
+    return m
+
+
+def build_objects(d=None, body=True):
+    d = d or design()
+    sample = TreePart(d.A, d, name="Sample")
+    reagent = TreePart(d.B, d, name="Reagent")
+    mixed = MixPart(d, name="Mixed")
 
     def mat(color, emis=0.05, alpha=1.0, rough=0.1):
         m = Material(color=ti.Vector(list(color)), alpha=alpha, metallic=0.0, roughness=rough, ior=1.4)
@@ -296,37 +885,84 @@ def build_objects(design=None, body=False):
 
     sample.material = mat((0.92, 0.38, 0.08))
     reagent.material = mat((0.08, 0.28, 0.92))
-    mixed.material = mat((0.55, 0.32, 0.85), emis=0.03, alpha=0.6, rough=0.04)
+    mixed.material = mat((0.55, 0.32, 0.85), emis=0.04)
     objs = [sample, reagent, mixed]
     if body:
-        chip = ChipBody(objs, g, name="Chip")
-        # clear printed resin: a glass with a pale tint and a faint milky glow at every surface, so the block reads
-        # as a slightly cloudy solid rather than vanishing
+        chip = ChipBody(objs, d, name="Chip")
         chip.material = Material(color=ti.Vector([0.9, 0.92, 0.94]), alpha=0.1, metallic=0.0, roughness=0.0, ior=1.5)
         chip.material.emissivity = 0.01
         chip.material.radiance = [0.55, 0.58, 0.62]
         objs.append(chip)
-    return objs, g
+    return objs, d
+
+
+def _camera(d):
+    cy = 0.5 * (d.y_top + d.y_bot)
+    span = d.y_top - d.y_bot
+    return Camera(pos=(1.55 * span, cy + 0.3 * span, 0.85 * span), target=(0.0, cy, 0.0))
 
 
 def build_scene(*, res=(1280, 720), headless=False, show_controls=False):
-    objs, g = build_objects()
-    L = g["L_taper_mm"] + g["L_straight_mm"]
-    x_lo = -(3.0 + 0.9 + g["lam_mm"] * 8 * 0.5)
-    cx = 0.5 * (x_lo + L)
-    cam = Camera(pos=(cx - 2.0, 7.5, 9.0), target=(cx, 0.0, 0.0))
-    return Scene(name="Organic Micromixer", res=res, camera=cam, objects=objs, show_controls=show_controls,
-                 rt_enabled=False, headless=headless)
+    objs, d = build_objects()
+    return Scene(name="Multilamination Micromixer", res=res, camera=_camera(d), objects=objs,
+                 show_controls=show_controls, rt_enabled=False, headless=headless)
+
+
+def render(path, quick=False):
+    """A headless path-traced picture of the chip."""
+    res, spp = ((480, 640), 24) if quick else ((960, 1280), 192)
+    objs, d = build_objects()
+    scene = Scene(name="Multilamination Micromixer", res=res, camera=_camera(d), objects=objs, headless=True,
+                  build_volume=None, background_color=(0.02, 0.02, 0.03))
+    scene.show_bbox = False
+    scene.show_floor = False
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
+    scene.set_sun_lighting(direction=(0.6, 0.8, 0.4), color=(1.0, 0.97, 0.92), intensity=5.0)
+    scene.save_image(path, samples=spp, bounces=6)
+    print(f"  wrote {path}")
+
+
+def export_stl(path, step=0.1, backend=None):
+    """Mesh the chip (marching cubes at `step` mm) and write an STL."""
+    import trimesh
+    from skimage import measure
+    objs, d = build_objects()
+    chip = objs[-1]
+    lo, hi = map(np.asarray, chip.sdf_bounds())
+    lo, hi = lo - 2 * step, hi + 2 * step
+    shape = np.ceil((hi - lo) / step).astype(int) + 1
+    axes = [lo[a] + step * np.arange(shape[a]) for a in range(3)]
+    if backend is None:
+        try:
+            from fluidform.ir import wgsl_run
+            backend = "wgsl" if wgsl_run.available() else "numpy"
+        except Exception:
+            backend = "numpy"
+    vol = np.empty(shape, np.float32)
+    for i in range(shape[0]):                                # a slice at a time: the grid is large at 0.1 mm
+        P = np.stack(np.meshgrid([axes[0][i]], axes[1], axes[2], indexing="ij"), -1).reshape(-1, 3)
+        vol[i] = np.asarray(chip.evaluate(P, backend=backend), np.float32).reshape(shape[1], shape[2])
+    verts, faces, _, _ = measure.marching_cubes(vol, 0.0, spacing=(step,) * 3)
+    mesh = trimesh.Trimesh(verts + lo, faces[:, ::-1])
+    mesh.export(path)
+    print(f"  wrote {path}: {len(mesh.faces):,} triangles")
+    return mesh
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--render")
-    ap.add_argument("--quick", action="store_true")
-    a = ap.parse_args()
-    if a.render:
-        sys.path.insert(0, str(ROOT / "CaseStudies" / "micromixer" / "organic"))
-        import render_organic
-        render_organic.main(a.render, quick=a.quick)
+    args = sys.argv[1:]
+
+    def _opt(name):
+        return args[args.index(name) + 1] if name in args else None
+
+    if "--render" in args:
+        report()
+        render(_opt("--render"), quick="--quick" in args)
+    elif "--stl" in args:
+        report()
+        export_stl(_opt("--stl"))
+    elif "--report" in args:
+        report()
     else:
+        report()
         build_scene(show_controls=True).start()
