@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """
-test_example_pipe_engineering.py — the pipe engineering example
-================================================================
-Examples/Advanced/example_pipe_engineering.py, on NumPy or WGSL (no Taichi):
+test_example_pipe_fittings.py — the pipe fittings example
+=========================================================
+Examples/Basic/example_pipe_fittings.py, on NumPy or WGSL (no Taichi):
 
 P1  Every part is a CustomSDF: no Native part, and its NumPy and WGSL forms agree
 P2  Every part's SDF is positive outside the bounds it reports
-P3  Bores are open and walls solid: the header, drop, branch tee, spool,
-    coil, duct riser and vessel nozzle carry air on their axes and metal at
+P3  Bores are open and walls solid: the spool, coil, duct riser and vessel nozzle carry air on their axes and metal at
     mid-wall
 P4  No point is deep inside two parts
 P5  The engineering checks print one line per pipe size and the nozzle
 
 Run:
-    python Tests/run_tests.py example_pipe_engineering
-    python Tests/test_example_pipe_engineering.py
+    python Tests/run_tests.py example_pipe_fittings
+    python Tests/test_example_pipe_fittings.py
 """
 
 import os
@@ -22,11 +21,11 @@ import sys
 
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, ROOT)
-sys.path.insert(0, os.path.join(ROOT, "Examples", "Advanced"))
+sys.path.insert(0, os.path.join(ROOT, "Examples", "Basic"))
 
 import numpy as np
 
-import example_pipe_engineering as E
+import example_pipe_fittings as E
 from fluidform.custom_sdf import CustomSDF
 from fluidform.ir import nodes
 
@@ -80,8 +79,10 @@ def test_custom_and_bounds():
         if BACKEND == "wgsl":
             a = o.evaluate(pts, backend="numpy")
             w = np.asarray(o.evaluate(pts, backend="wgsl"), float)
-            # f32 on the GPU: a few ulps of the value and of the coordinates (up to ~2 m here).
-            tol = 1e-5 * np.maximum(1.0, np.abs(a)) + 4e-7 * np.abs(pts).max(axis=1)
+            # f32 on the GPU: a few ulps of the value and of the coordinates, world and
+            # local (p - center, up to ~2 m here).
+            c = np.abs(np.array([float(v) for v in o.center])).max()
+            tol = 1e-5 * np.maximum(1.0, np.abs(a)) + 4e-7 * (np.abs(pts).max(axis=1) + c)
             err = float(np.max(np.abs(a - w) / tol))
             _assert(err < 1.0, f"{o.name}: NumPy and WGSL agree", f"{err:.2f} of the f32 tolerance")
         out = pts[np.any((pts < lo - 0.2) | (pts > hi + 0.2), axis=1)]
@@ -95,12 +96,6 @@ def test_bores_and_walls():
     mid50 = 0.5 * (g.r50 + g.ri50)
     mid15 = 0.5 * (g.r15 + g.ri15)
     cases = [
-        ("Manifold", "header", (g.m_ox + 200.0, g.m_h, 0.0), (g.m_ox + 200.0, g.m_h - mid50, 0.0)),
-        # The drop is the elbow straight into the floor flange's hub (no straight run).
-        ("Manifold", "drop through the hub", (g.m_ox + g.m_drop_x, 30.0, 0.0),
-         (g.m_ox + g.m_drop_x + mid50, 30.0, 0.0)),
-        ("Manifold", "branch tee", (g.m_ox + g.m_branches[1], g.m_branch_top - 20.0, 0.0),
-         (g.m_ox + g.m_branches[1], g.m_branch_top - 20.0, 0.5 * (g.r25 + g.ri25))),
         ("Flanged spool", "spool", (g.s_ox, g.s_h, 0.0), (g.s_ox, g.s_h + mid50, 0.0)),
         ("Coil", "coil", (g.c_ox + g.c_rc, g.c_y0 + 2.0 * g.c_pitch, 0.0),
          (g.c_ox + g.c_rc + mid15, g.c_y0 + 2.0 * g.c_pitch, 0.0)),
