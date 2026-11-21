@@ -62,7 +62,7 @@ S8  Every part and strip is positive outside the bounds it reports
 S9  Each SectionStrip slice is the section at its station
 S10 A band face that isn't baked is refused, with the fix in the message
 
-Example (Examples/Advanced/example_coral_cores.py)
+Example (Examples/Basic/example_coral_cores.py)
 
 S11 Section reports: the budding core's cold fluid is one piece all the
     way and ends in 64 channels; the labyrinth is one piece per fluid at
@@ -80,7 +80,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
+sys.path.insert(0, str(ROOT / "Examples" / "Basic"))
 
 import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
