@@ -283,3 +283,51 @@ def test_3mf_import_matches_stl_import(sphere_paths):
     assert np.abs(a - b).max() < 1e-3, (
         f".3mf and .stl SDFs differ by {np.abs(a - b).max():.5f}"
     )
+
+
+# ── 5. Beyond the band the field still tracks the distance ───────────────────
+
+def _deep_points(obj, n, seed):
+    """Points inside the sphere, deeper than the exact band reaches."""
+    import fluidform.mesh_object as mo
+    band = float(np.max(obj.spacing)) * mo._BAND_VOXELS
+    rng = np.random.default_rng(seed)
+    dirs = rng.normal(size=(n, 3))
+    dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
+    return (dirs * rng.uniform(0.05, _RADIUS - band - 0.05, size=(n, 1))).astype(np.float32)
+
+
+def test_deep_inward_offset_matches_brute_force(gpu, sphere_paths):
+    """An inward offset deeper than the band is where it should be.
+
+    Beyond the exact band the fill used to store only the distance to the
+    band, so every deep value came out about a band radius (`_BAND_VOXELS`
+    voxels) too shallow, and an inward offset or shell of an imported mesh
+    landed that much too deep. It now adds the band radius less one voxel
+    diagonal, which provably keeps it a lower bound. Checked against
+    trimesh's brute-force distance to the triangles.
+    """
+    import trimesh
+    mesh = trimesh.load(sphere_paths["stl"])
+    pts = _deep_points(gpu, 1500, seed=5)
+    got = _probe(gpu, pts).astype(np.float64)
+    truth = -trimesh.proximity.signed_distance(mesh, pts)    # trimesh is positive inside
+    short = got - truth                                      # > 0: shallower than the truth
+    diag = float(np.linalg.norm(gpu.spacing))
+
+    assert short.min() > -1e-3, (
+        f"a deep value over-estimates the distance by {-short.min():.4f} (tunneling risk)")
+    assert short.max() < 1.25 * diag, (
+        f"deep values are up to {short.max():.4f} too shallow (more than 1.25 voxel diagonals, "
+        f"{1.25 * diag:.4f}): an inward offset of the mesh lands too deep")
+
+
+def test_deep_interior_deepens_monotonically(gpu):
+    """Walking inwards from the surface to the centre, the field never rises
+    by more than float noise: the old fill stepped back up by most of a band
+    radius where it took over from the band."""
+    t = np.linspace(_RADIUS * 0.98, 0.0, 300)
+    d = np.array([0.3, 0.9, 0.2]) / np.linalg.norm([0.3, 0.9, 0.2])
+    got = _probe(gpu, (t[:, None] * d).astype(np.float32))
+    rise = (got - np.minimum.accumulate(got)).max()
+    assert rise < 0.25 * float(np.linalg.norm(gpu.spacing)), f"the field rises by {rise:.4f} going inwards"

@@ -660,7 +660,7 @@ SUITES: list[dict] = [
     {
         "name":    "example_mesh_lattice_mould",
         "file":    "test_example_mesh_lattice_mould.py",
-        "desc":    "Mesh lattice and mould example (CustomSDF reading the imported bunny as an input, on WGSL, no Taichi): NumPy = WGSL, bounds; lattice skin solid, nothing outside, open graded Gyroid, powder holes, cut-away quarter; mould cavity open, block solid, parting plane, keys into sockets, sprue and vents open",
+        "desc":    "Scanned bunny to an SLS PA12 lattice part and a binder-jet sand mould for A356 (CustomSDF reading the imported bunny, on WGSL, no Taichi): NumPy = WGSL, bounds, measured Lipschitz; no sealed powder, one solid, struts and skin, insert bosses; 2x lighter and as stiff per gram; cavity, stock, one metal body, filter seat; mould drains, sand walls, keys; under 0.5 m/s into the cavity vs a top-poured baseline over 2x faster, riser feeds",
         "timeout": 300,
     },
     {

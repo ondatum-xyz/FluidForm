@@ -546,9 +546,20 @@ class MeshObject(GeometryObject):
         Inside the band both magnitude and sign are already exact. Outside
         it, neither is known, and both are cheap to supply approximately:
 
-        * magnitude -- distance to the band. The band encloses the surface,
-          so this under-estimates the distance to the surface, which is the
-          direction sphere tracing needs it to err in (issue #86).
+        * magnitude -- distance to the band, plus the band radius less one
+          voxel diagonal. Take a point p beyond the band and the segment to
+          its nearest surface point: the distance falls along it at unit
+          rate, so the point on it at distance `radius - diag/2` from the
+          surface is `d(p) - radius + diag/2` from p, and the grid vertex
+          nearest that point is within `diag/2` of it, so at most `radius`
+          from the surface: a band vertex. Hence
+          `to_band <= d(p) - radius + diag`, and the stored value never
+          over-estimates the distance, which is the direction sphere tracing
+          needs it to err in (issue #86). The distance to the band alone,
+          as before, was short by most of the band radius everywhere deep,
+          so an inward offset or shell of an imported mesh landed that much
+          too deep, and the field stepped back up by as much where the band
+          ended.
         * sign -- connectivity. Beyond the band every voxel is at least
           `_BAND_VOXELS` from the surface, so "which side" is unambiguous:
           the component touching the padded border is the outside. This is
@@ -575,7 +586,9 @@ class MeshObject(GeometryObject):
         out = signed.astype(np.float32)
         if outside_band.any():
             to_band = self._distance_to_band(outside_band, spacing, ndi)
-            out = np.where(outside_band, sign * to_band, signed).astype(np.float32)
+            radius = float(np.max(spacing)) * _BAND_VOXELS
+            beyond = to_band + max(radius - float(np.linalg.norm(spacing)), 0.0)
+            out = np.where(outside_band, sign * beyond, signed).astype(np.float32)
         return out
 
     def _voxelize_dense(self):
