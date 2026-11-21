@@ -682,10 +682,16 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
-        "name":    "example_pipe_engineering",
-        "file":    "test_example_pipe_engineering.py",
-        "desc":    "Pipe engineering example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the header, drop, tee, spool, coil, duct and nozzle; no overlaps; the engineering checks",
+        "name":    "example_pipe_fittings",
+        "file":    "test_example_pipe_fittings.py",
+        "desc":    "Basic pipe fittings example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the spool, coil, duct and nozzle; no overlaps; the engineering checks",
         "timeout": 300,
+    },
+    {
+        "name":    "pipe_engineering",
+        "file":    "test_pipe_engineering.py",
+        "desc":    "Printed distribution header example (CustomSDF): NumPy = WGSL for the printed and fabricated headers; one sealed circuit inlet to every outlet with WALL of metal round every bore; EN 1092-1 flange patterns, gasket faces with stock, tapped holes printed undersize; no face over 45 deg, no islands, no sealed pockets; at least 2x less pressure lost to every outlet; Lipschitz; bounds and build envelope",
+        "timeout": 900,
     },
     {
         "name":    "example_am_showcase",
