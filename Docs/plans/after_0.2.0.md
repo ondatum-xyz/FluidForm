@@ -186,7 +186,9 @@ Status: the node and the `CustomSDF` base class landed (`Custom` in `ir/nodes.py
 fallbacks (a `CustomSDF` has no `@ti.func`). A `CustomSDF` can read other shapes' distances (`sdf_inputs`, the
 `Custom` node's `inputs`), for the parts built on an imported mesh. Done: fractal_mixer, pipe_engineering,
 organic_mixer, coral_vent, conformal_cooling, am_showcase, mechanical_assembly, mesh_lattice_mould,
-heat_exchanger. Removed rather than ported: radial_engine, rocket_engine (not good examples). Remaining: cpu_cooler.
+heat_exchanger. Removed rather than ported: radial_engine, rocket_engine (not good examples). The cpu_cooler is not
+ported either: it is removed and replaced by a new example written as a `CustomSDF` from the start
+(`example_midsole.py`, a graded lattice midsole). No `direct_sdf` example is left to port.
 
 ### 7. Storage and utilities off Taichi (stage 5 remainder)
 

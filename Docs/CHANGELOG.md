@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A graded lattice midsole replaces the CPU cooler example (plan step 6).** `Examples/Advanced/example_midsole.py`
+  is a running-shoe midsole whose core is one strut gyroid graded from a plantar pressure map: each point gets the
+  solid fraction that compresses by the same strain under its own peak pressure (E/E_s ~ phi^2), never below a
+  printable 1.3 mm strut. The whole sole is one `CustomSDF` (WGSL plus NumPy, no Taichi, 1-Lipschitz) with live
+  parameters, renders in about 5 s headless, and `--cut` shows the grading in section. `Tests/test_midsole.py`
+  checks WGSL/NumPy parity (2e-5), that the solid fraction drawn is the one asked for, strut size, the Lipschitz
+  bound and the skins. The CPU cooler (its example, `Tests/test_cpu_cooler.py` and `CaseStudies/cpu-cooler/`) is
+  removed: its closed-form port was slow to render (about 12 s a sample) and not a clear example.
 - **The coral labyrinth core mixes harder.** The vortex labyrinth in `Basic/example_coral_cores.py` now twists 1.25 turns (was 1.0) through a
   0.55 mm wall (was 0.7), in a 240 mm core (was 230, the length the 45 degree lean limit needs). Its interface peaks
   at 7.2x the plain interface's length (was 5.4x), still one piece per fluid at every station, with the thinnest wall
@@ -16,7 +24,8 @@ Most recent work at the top. Dates are approximate (derived from git log).
 - **The radial engine and rocket engine examples are removed.** `Examples/Advanced/example_radial_engine.py`
   (#142), `Examples/Advanced/advanced_rocket_engine.py` (#150), `Renders/generate_rocket_engine_render.py` and
   their tests (`issue142_radial_engine`, `issue150_rocket_engine`) are deleted rather than ported to `CustomSDF`
-  (plan step 6): they were not good examples. The CPU cooler is the last `direct_sdf` example left to port.
+  (plan step 6): they were not good examples. The CPU cooler, the last `direct_sdf` example, is replaced by the
+  midsole rather than ported.
 - **New example: an auto-routed hydraulic manifold (`Examples/Advanced/example_manifold.py`).** A two-station
   ISO 4401-03 valve manifold whose oil channels are routed by a solver, after LEAP 71's ManyManifolds process. Each
   channel starts as a smooth curve between its ports. L-BFGS then minimises length and bending, with penalties for
@@ -242,7 +251,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   `closest_point` and `evaluate()` all use it. `EXACT = True` says the field is the true distance outside the solid,
   which lets a smooth union get a bounding box; `LIPSCHITZ` feeds the safety analyses. It has no Taichi or Slang
   form, so a scene that also holds an unported `Native` object still needs the Taichi fallbacks for the Taichi-only
-  paths; port a whole example at once. The 13 examples are ported in later PRs, the CPU cooler last.
+  paths; port a whole example at once. The 13 examples are ported in later PRs.
 
 - **The backdrop and the light it casts are separate (#255).** Classic's path-traced scenes washed out because the
   pale camera-visible backdrop doubled as an emitting dome: every escaped bounce and the ambient term read it at
