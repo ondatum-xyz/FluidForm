@@ -16,6 +16,8 @@ has no WGSL form: :func:`emit_sdf` raises ``NotImplementedError`` for it.
 """
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from . import nodes as n
@@ -576,6 +578,42 @@ def _p(o: int) -> str:
     return f"{PARAM_BUFFER}[b + {o}u]"
 
 
+_K_WORD = re.compile(r"(?<![\w.])k(?!\w)")
+
+
+def _index_params(body: str, o: int) -> str | None:
+    """A Custom body with every ``k[expr]`` rewritten to read the parameter
+    buffer directly, or None if ``k`` appears any other way (passed whole,
+    declared, shadowed). Copying the parameters into a private array costs one
+    load and one store per parameter on every call, and a large array spills
+    out of registers: a body that only indexes ``k`` doesn't need it."""
+    out, i = [], 0
+    for m in _K_WORD.finditer(body):
+        if m.start() < i:
+            continue
+        j = m.end()
+        while j < len(body) and body[j] in " \t":
+            j += 1
+        if j >= len(body) or body[j] != "[":
+            return None
+        depth, e = 0, j
+        while e < len(body):
+            depth += {"[": 1, "]": -1}.get(body[e], 0)
+            if depth == 0:
+                break
+            e += 1
+        if e >= len(body):
+            return None
+        inner = _index_params(body[j + 1:e], o)
+        if inner is None:
+            return None
+        out.append(body[i:m.start()])
+        out.append(f"{PARAM_BUFFER}[b + {o}u + u32({inner})]")
+        i = e + 1
+    out.append(body[i:])
+    return "".join(out)
+
+
 def _vec3(o: int) -> str:
     return f"vec3<f32>({_p(o)}, {_p(o + 1)}, {_p(o + 2)})"
 
@@ -593,14 +631,27 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
             f"{node!r} is an opaque Taichi function: it has no WGSL form")
     if t is n.Custom:
         pre = name + "_"
+        end, head = o + len(node.params), ""
+        if node.inputs:
+            # The inputs read the tree's base slot b; a helper has no b, so the
+            # Custom stores it (per invocation) before its body runs.
+            out.append(f"var<private> {pre}inb: u32;\n")
+            for i, c in enumerate(node.inputs):
+                name_c, end = _emit(c, end, counter, out, prefix)
+                out.append(f"fn {pre}in{i}(q: vec3<f32>) -> f32 {{ return {name_c}(q, {pre}inb); }}\n")
+            head = f"    {pre}inb = b;\n"
         if node.helpers:
             out.append(node.helpers.replace("PFX_", pre) + "\n")
-        k = ""
+        body = node.wgsl.replace("PFX_", pre)
         if node.params:
-            slots = ", ".join(_p(o + i) for i in range(len(node.params)))
-            k = f"    var k = array<f32, {len(node.params)}>({slots});\n"
-        out.append(f"{sig} {{\n{k}{node.wgsl.replace('PFX_', pre)}\n}}\n")
-        return name, o + len(node.params)
+            direct = _index_params(body, o)
+            if direct is not None:   # k only ever indexed: read the slots in place
+                body = direct
+            else:                    # k used whole (passed on, say): a private copy
+                slots = ", ".join(_p(o + i) for i in range(len(node.params)))
+                head += f"    var k = array<f32, {len(node.params)}>({slots});\n"
+        out.append(f"{sig} {{\n{head}{body}\n}}\n")
+        return name, end
     if t is n.Sphere:
         out.append(f"{sig} {{ return length(p) - {_p(o)}; }}\n")
         return name, o + 1

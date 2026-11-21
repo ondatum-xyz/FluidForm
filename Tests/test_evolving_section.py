@@ -13,6 +13,9 @@ S3  The envelope (Taichi and Python twins agree) holds every channel with
     its gap, all along the axis
 S3b 3- and 4-way splits and symmetric re-merging fold exactly too; a
     ratio too large for the fold is refused
+S3f The field never moves faster along the axis than the rate it reports,
+    through every split window, including where a pointed crotch's web
+    closes (it used to vanish in one step there); the NumPy twin agrees
 
 MazeSection
 
@@ -62,7 +65,7 @@ S8  Every part and strip is positive outside the bounds it reports
 S9  Each SectionStrip slice is the section at its station
 S10 A band face that isn't baked is refused, with the fix in the message
 
-Example (Examples/Advanced/example_coral_cores.py)
+Example (Examples/Basic/example_coral_cores.py)
 
 S11 Section reports: the budding core's cold fluid is one piece all the
     way and ends in 64 channels; the labyrinth is one piece per fluid at
@@ -80,7 +83,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
+sys.path.insert(0, str(ROOT / "Examples" / "Basic"))
 
 import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
@@ -175,6 +178,36 @@ def test_s1_split_fold_exact():
     after = float(np.abs(got - ref).max())
     _assert(extra < 1e-3 and after < 1e-3, "S1 pointed crotch webs only add, and vanish once split",
             f"web removes {extra:.2e}, residual after {after:.2e}")
+
+
+def test_s3f_split_web_continuity():
+    from fluidform.ir.sections import _GENS
+    rng = np.random.default_rng(3)
+    for name, g, R in (("pointed", SplittingSection(levels=5), 30.0),
+                       ("pointed, symmetric", SplittingSection(levels=3, symmetric=True, s_end=0.45), 30.0)):
+        P = rng.uniform(-R, R, (300, 2))
+        rows = g._lv.to_numpy().astype(np.float64)
+        ds = 2e-4
+        worst, at = 0.0, None
+        for k in range(g.levels):
+            a, b = rows[k, 0], rows[k, 1]
+            for lo, hi in [(a, b)] + ([(1.0 - b, 1.0 - a)] if g.symmetric else []):
+                ss = np.arange(lo - 2 * ds, hi + 3 * ds, ds)
+                out = np.stack([_section(g, P, sv) for sv in ss]).astype(np.float64)
+                bound = np.maximum(out[1:, :, 2], out[:-1, :, 2]) * ds * 1.05 + 2e-5
+                ratio = np.abs(np.diff(out[:, :, 0], axis=0)) / bound
+                if ratio.max() > worst:
+                    worst = float(ratio.max())
+                    at = float(ss[np.unravel_index(ratio.argmax(), ratio.shape)[0]])
+        _assert(worst <= 1.0, f"S3f {name}: |dF| <= reported rate * ds through every split (no jump where a web closes)",
+                f"worst {worst:.2f} of the bound, at s = {at:.4f}")
+        gen = _GENS[SplittingSection](g)
+        err = 0.0
+        for sv in np.linspace(0.0, 1.0, 41):
+            ti_out = _section(g, P, sv)
+            f, _, rate = gen.np_eval(P, np.full(len(P), sv))
+            err = max(err, float(np.abs(ti_out[:, 0] - f).max()), float(np.abs(ti_out[:, 2] - rate).max() / max(1.0, rate.max())))
+        _assert(err < 1e-3, f"S3f {name}: the NumPy twin agrees with Taichi (field and rate)", f"max err {err:.2e}")
 
 
 def test_s2_split_endpoints():
@@ -618,6 +651,7 @@ if __name__ == "__main__":
     test_s2_split_endpoints()
     test_s3_split_envelope()
     test_s3b_split_arity()
+    test_s3f_split_web_continuity()
     test_s3c_maze_exact()
     test_s3d_maze_report()
     test_s3e_maze_rules()

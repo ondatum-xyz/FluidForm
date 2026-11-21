@@ -58,9 +58,31 @@ Printing: each core prints axis-up, and is long enough that its walls
 lean at most ~41° from the axis (the report's last column). The walls are
 `wall` thick in every cross-section, i.e. in every printed layer.
 
+Why this is a Basic example (a feature demo, not an engineering claim):
+it used to sit in Examples/Advanced, where every example has to beat a
+conventional part by at least 2x on a modelled metric. As oil coolers
+(ISO VG 46 oil against 50/50 water-glycol, Shah & London laminar
+developing-flow Nu and apparent friction, epsilon-NTU, TEMA fouling) these
+cores don't, against a 1/4"-tube shell-and-tube in the same envelope:
+
+    * the vortex labyrinth: about 7x WORSE. Its passages bottom out at a
+      hydraulic diameter of about 12 mm in the 48 mm disc (UA ~5.6 W/K vs
+      ~39 W/K). Twisting harder pinches each fluid into 80-2000 pieces
+      once the 0.7 mm wall is carved.
+    * the budding core, tuned to 256 Murray channels, 0.7 mm walls and 1 mm
+      coolant gaps in a square shell (UA ~35 W/K in 71 x 71 x 300 mm):
+      about 1.4x per volume against a Kern-method shell-and-tube, and about
+      2x only if the baseline is derated with Bell-Delaware leakage
+      factors.
+
+Laminar viscous oil in straight ducts, plus a printable 0.7 mm wall, caps
+the surface density near a shell-and-tube's. What budding does win at,
+splitting one flow evenly into many, is the subject of
+Advanced/example_coral_vent.py.
+
 Run:
-    python Examples/Advanced/example_coral_cores.py              # cores
-    python Examples/Advanced/example_coral_cores.py --sections   # + filmstrips
+    python Examples/Basic/example_coral_cores.py              # cores
+    python Examples/Basic/example_coral_cores.py --sections   # + filmstrips
 
 Startup: about 17 s on a cold kernel cache (more with --sections), about
 5 s once cached. The labyrinth bakes its distance table (a second or

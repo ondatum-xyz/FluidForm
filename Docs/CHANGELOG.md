@@ -6,12 +6,223 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
-- **The coral labyrinth core mixes harder.** `coral_cores`' vortex labyrinth now twists 1.25 turns (was 1.0) through a
+- **The coral labyrinth core mixes harder.** The vortex labyrinth in `Basic/example_coral_cores.py` now twists 1.25 turns (was 1.0) through a
   0.55 mm wall (was 0.7), in a 240 mm core (was 230, the length the 45 degree lean limit needs). Its interface peaks
   at 7.2x the plain interface's length (was 5.4x), still one piece per fluid at every station, with the thinnest wall
   about 0.4 mm. A sweep found no more headroom: at swirl 1.5 the stripes pinch a fluid into pieces, and more swirl
   needs a longer core. `build_coral_objects(wall=None)` now takes each core's own wall (`CORE_WALL`); the labyrinth's
-  tightest vortices bound the sphere-tracing step to about 1/8 of the true distance, so they render slower.
+  tightest vortices bound the sphere-tracing step to about 1/8 of the true distance, so they render slower. The
+  `coral_cores` suite now builds each core at its own wall and takes 0.35 mm as the labyrinth's thinnest wall.
+- **New example: an auto-routed hydraulic manifold (`Examples/Advanced/example_manifold.py`).** A two-station
+  ISO 4401-03 valve manifold whose oil channels are routed by a solver, after LEAP 71's ManyManifolds process. Each
+  channel starts as a smooth curve between its ports. L-BFGS then minimises length and bending, with penalties for
+  clearance between nets, the valve bolt holes and a 1.5 D least bend radius, over five rounds, resampling the curve
+  between rounds. Channels of one net share a trunk and branch in a Y. Bores hold the larger port size and narrow
+  near the smaller port. They grow a teardrop crown where they run flatter than 45 deg, joints get a cap spun
+  about the vertical, and each crown runs 0.6 mm past its node so neighbouring crowns close over a bend, so no
+  ceiling overhangs and the bore has no notches at the nodes. Struts drop from the tube undersides, sized by tube radius and spaced
+  by slope; port bosses get keels and the pads sit on 45 deg hoppers. Side ports are ISO 6149 O-ring boss ports sized
+  to the fitting: a spot-faced boss with a printed teardrop pre-bore drawn inside the tap-drill circle, kept a wall
+  clear of other nets by the router. Four feet on the base, placed clear of the bores, carry M8 holes tapped from
+  below. Against the same envelope drilled from 6061 it
+  is 2.7x lighter (462 g vs 1233 g) and loses 2.4x to 8.8x less pressure per path (Churchill friction plus Darby 3-K
+  fittings, with bends less than two diameters apart counted as one). `--stl` writes the print-ready part (flow volumes subtracted) and `--batch N --stl-dir` routes and
+  exports N random port sets, about 21 s each. One `CustomSDF`; needs scipy. `Tests/test_manifold.py`.
+- **A `CustomSDF` body that only indexes `k` now reads the parameter buffer in place.** The WGSL emitter used to
+  copy every parameter into a private `var k = array<f32, N>` on each call; for a large shape (the manifold has
+  about 1,000 parameters) the array spilled out of registers. Evaluation is about 12x faster and compiling about 5x.
+  `k[expr]` is rewritten to a direct buffer read, nested and computed indices included. A body that uses `k` any other
+  way (passes it to a helper, say) keeps the copy.
+- **The fractal mixer example is now a real cartridge with a measured claim.** `example_fractal_mixer.py` is
+  rebuilt as one `CustomSDF` (NumPy and WGSL agree to 6e-6, Lipschitz 1): two 5-level fractal trees feed 32 jets
+  each into the crests and troughs of a 45° corrugated band. A resistance network (Hagen–Poiseuille plus Darby
+  3-K fittings, Monte Carlo over a 0.02 mm diameter tolerance) shows 2.1x more uniform jet flow and about 50x less
+  arrival-time spread than a same-volume centre-fed plenum; a diffusion model shows 2.3x faster mixing in a 17x
+  shorter run than a 1/4-28 PEEK tee. 1/4-28 flat-bottom ports are printed undersize for tapping and the body
+  prints without support (45° ceilings, no islands, every void drains). `--report`, `--render` and `--stl` flags.
+  `Tests/test_fractal_mixer.py` is respecified as S1-S10 (parity, tiling, circuits, ports, overhang, voxel island
+  scan, feature sizes, both 2x claims, Lipschitz).
+
+- **Fixed: an imported mesh's field is no longer a band radius too shallow deep inside.** Beyond the
+  exact band (4 voxels from the surface), `MeshObject` stored only the distance to the band, so every
+  deeper value came out short by most of the band radius. An inward offset, shell or skin of an imported
+  mesh therefore landed that much too deep, and the field stepped back up where the band ended (on the
+  128^3 bunny, -3.2 mm at the band edge rising to -1.2 mm 4.7 mm deep). The fill now adds the band
+  radius less one voxel diagonal, which provably keeps it a lower bound (`_fill_beyond_band` has the
+  argument). On a radius-2 test sphere with 0.1 voxels, deep values were 0.26-0.44 short (the band radius
+  is 0.41); now 0.10-0.21 (a voxel diagonal is 0.18), and never over. The field is monotone going inwards, and its measured Lipschitz
+  constant drops from 4.8 to 1.18. This changes every deep inward offset of an imported mesh.
+  `Tests/test_issue86_mesh_import_sdf.py`: the deep inward offset against trimesh's brute-force
+  distance, and monotonicity along an inward ray.
+- **The mesh lattice and mould example is a real application with a measured 2x (plan step 6).**
+  `Examples/Advanced/example_mesh_lattice_mould.py` makes the scanned bunny into an SLS PA12 lattice part
+  (a 2 mm skin round a graded skeletal gyroid, two escape holes, two M4 insert bosses) and a binder-jet
+  sand mould for an A356 casting (shrinkage-grown cavity with machining stock, Bernoulli-tapered sprue,
+  standard ceramic foam filter, bottom-gated runner and ingates, Chvorinov riser, vents and keys), and
+  prints a report against the conventional ways. The lattice part is 2.6x lighter than the solid
+  sintered bunny and at least as stiff per gram. Metal enters the cavity at 0.40 m/s, under Campbell's
+  0.5 m/s, against 1.54 m/s (3.9x) in a top-poured block mould. Each part is one `CustomSDF` reading the
+  bunny. Off the import grid the mould takes the larger of the nearest grid value and the box bound,
+  because `MeshObject`'s own fallback steps down at the grid's edge. `Tests/test_example_mesh_lattice_mould.py`
+  is rewritten as a spec'd S1-S8 suite: NumPy = WGSL and bounds; measured Lipschitz; no sealed powder on
+  two voxel grids and exactly one labyrinth with the holes plugged; one solid, strut and skin thickness,
+  insert bosses; the 2x mass and stiffness per gram; the cavity, stock, one metal body, ingates and
+  filter seat; mould drainage, 20 mm sand walls and keys; the gating velocity against the baseline, and
+  riser feeding.
+- **The coral vent becomes a coral injector, with a model, real interfaces and a spec'd test.**
+  `Examples/Advanced/example_coral_vent.py` is now a 64-point fuel-gas injector and premix head for a 40 kW DN80
+  duct burner. It has an EN 1092-1 DN80 PN16 flange (OD 200, 8 x M16), a G1/4 side port printed as a teardrop inside the tap drill (so the seal face comes out whole), and
+  an outlet frame with 8 M5 holes printed at 3.7 mm and a face printed 0.5 mm proud. `compare()` runs a
+  reduced-order model against a drilled 4-arm, 16-hole spider: eddy diffusion with Churchill friction and jet
+  credit for the spider, Darby 3-K fittings, Bajura regain and equal-pressure tree flows. The head mixes about
+  7x faster (142 mm against 948 mm to a 5% CoV), spreads the fuel over its tips about 100x more evenly, and
+  loses about a third of the fuel pressure. The inlet zone, flange and frame are 1-Lipschitz. `Tests/test_coral_vent.py`
+  is rewritten as S1-S9: parity, section generator, report, partition, interfaces, function, printability
+  (sampled face overhang, 45° layer check, island scan), the headline, and Lipschitz. Library fix: the
+  `DiscSplittingSection` crotch web used to vanish in one step when it closed, leaving a bare segment between
+  the children, and the field jumped (up to 68 mm per mm). Now the segment is lifted off over the rest of
+  its split window, in all three twins (Taichi, NumPy, WGSL), and the axis rate counts the lift.
+  `SplittingSection`'s pointed crotch had the same jump (51-134x its reported axis rate) and gets the same fix,
+  lifted over the rest of the split's progress so symmetric re-merges lower it again; `web_close` must now be
+  in (0, 1). The lift's axis rate counts only where the lifted web is the nearest surface, so the far field
+  keeps its rate. New check S3f in `evolving_section`. The IR bounds of a section solid with no envelope now
+  grow with the band's own lean (they used the envelope's slope, which such a solid doesn't have).
+- **The AM showcase is a real part: a printed bearing pedestal.** `Examples/Advanced/example_am_showcase.py` is now
+  an AlSi10Mg LPBF pedestal for a 608 bearing that replaces a 6061-T6 machined one with the same interfaces (22 H7
+  seat, M5 ISO 4762 counterbores on 100 x 28, axis 70 above the face). Two truss legs, a 1.2 mm skin round a BCC
+  lattice graded at the leg ends; support-free by construction (overhangs within 45 deg, an undersize teardrop
+  bore bored round, face stock, no islands, drain holes, no sealed pockets). A 2D Timoshenko frame model with
+  Gibson-Ashby core stiffness, Euler buckling, Roark ring ovalisation and VDI 2230 head pressure reports 108 g vs
+  280 g (2.6x lighter) and 2.2x the weakest radial stiffness (`--report`); `--render PATH` path-traces it headless.
+  `Tests/test_example_am_showcase.py` is rewritten as specs S1-S10 (parity, seat, screws, overhang, islands,
+  walls, sealed pockets, frame model, Lipschitz, cutaway).
+- **The organic micromixer example becomes a printable multilamination chip with a headline.**
+  `Examples/Advanced/example_organic_mixer.py` is now a 1 : 3 sample/reagent mixer chip, scored against a PEEK tee
+  feeding the same 0.5 x 0.5 mm channel at 200 uL/min. The Fourier stripe-segregation model (Crank, sec. 4.3)
+  says it is about 110x shorter to 99 % mixed (40 mm vs 4.3 m) and about 6x faster. Each fluid splits down a
+  Murray tree whose leaf radii are solved for equal path pressure. The leaves flatten into 17 alternating slots,
+  and a taper squeezes the 28 mm sheet to the narrow channel. The chip has 1/4-28 flat-bottom ports with
+  undersize pilots (check the fitting maker's drawing before cutting), and prints upright with no support: every
+  ceiling is within 45°, it has knife-edge slot walls and a teardrop outlet. It is pump-driven, because the trees
+  lose only a few pascals, too little to meter the ratio. `--report`, `--render` and `--stl` flags. It has four
+  `CustomSDF` parts, all 1-Lipschitz. New suite `organic_mixer` (`Tests/test_organic_mixer.py`, S1–S10: parity,
+  ports, flood-filled connectivity and stripe order, minimum walls, sizes, overhang, islands, drainage, headline,
+  Lipschitz) replaces `example_organic_mixer`. The old research geometry the micromixer case study renders moved
+  to `CaseStudies/micromixer/organic/organic_geometry.py`.
+- **The gearbox example now has a printed AlSi10Mg housing measured against a cast-iron one.**
+  `Examples/Advanced/example_mechanical_assembly.py` puts the same 14:34, m3 gears, shafts and 6204/6206 bearings
+  in two housings. One is a 6 mm-wall grey-iron casting (`--cast`). The other is printed, with a 3 mm skin and
+  30 mm fins trimmed back around the bosses, an oil gutter, a sump with a flush drain, M8 cap screws (ISO 4762)
+  into blind taps, and M16x1.5 plugs. Bearing seats, taps and the plug print undersize with 0.5 mm stock. Bores
+  have teardrop crowns and no face overhangs past 45 deg. `--report` compares them: 2.7x lighter (1.91 vs
+  5.16 kg) and 2.5x the thermal rating (13.4 vs 5.3 kW). The heat balance is ISO/TR 14179 with Churchill-Chu and
+  Bar-Cohen-Rohsenow convection and fin efficiency; losses use Ohlendorf mesh loss plus SKF bearing and seal
+  losses. The gears are rated to simplified ISO 6336 and the seats deflect 6.0 um against a 7.9 um limit. The
+  report says the 6204 input bearing limits the gearbox to 5.4 kW until larger bearings are fitted. `--render`
+  writes a headless path-traced image. `Tests/test_example_mechanical_assembly.py` (S1-S12) adds the gear
+  undercut, interfaces and stock, overhang, islands, minimum wall, sealed pockets, the comparison with the cast
+  housing, and Lipschitz checks.
+- **The conformal cooling example is now a real tool against a named baseline.** The core insert
+  (`Examples/Advanced/example_conformal_cooling.py`) is printed in maraging steel 1.2709 for a 2.5 mm PP tray and
+  compared with the machined H13 insert it replaces, which has two baffled wells fed by drillings and the same holes
+  and ports. `compare()` / `--report` solves steady, cycle-averaged 3D conduction at 1 mm cells on the voxelised SDFs,
+  with Dittus-Boelter films, Churchill friction plus 3-K fittings, and the standard cooling-time formula set by the
+  hottest surface point. Result: 3.7x less surface temperature spread under the plastic (9.6 K vs 35.6 K), a hottest
+  spot of 46.6 C vs 78.6 C, a 1.33x shorter cycle (15.4 s vs 20.5 s) and a 1.79 bar pressure drop at 4 L/min. The
+  channel is a single 6-turn spiral 7 mm under the surface, with a Ø4.1 teardrop bore and a 50 deg crown drawn in
+  true offsets from its path, so the crown points up round the fillet too. It drops down the axis to the outlet. The
+  interfaces come from the tables: G1/8 ports with spot faces, M8 tapped from the back, Ø8 H7 dowels and Ø3 H7
+  ejector holes. All are printed undersize; `machined=False` gives the part as printed and `--stl` exports it. The
+  gyroid sits under a 50 deg roof and drains through two Ø5 holes. `--render out.png` path-traces the cutaway
+  headless. Measured Lipschitz constant 1.09 (declared 1.2). The suite
+  `example_conformal_cooling` is replaced by `conformal_cooling` (`Tests/test_conformal_cooling.py`, S1-S10, about
+  1 min): parity, bounds, one water volume from port to port with 2 mm of steel to every other void, fits, undersize
+  holes, face overhangs, a voxel island scan, no sealed pockets, gyroid sheet thickness, the 2x headline and Lipschitz.
+- **`Advanced/example_pipe_engineering.py` is now a printed distribution header.** A DN50 PN16 cooling-water header,
+  one inlet to three DN25 outlets, printed in one piece in 316L, beside the fabricated header it replaces (Sch 40 run,
+  welded cap, three set-on branches with weld-neck flanges: nine welds). Same EN 1092-1 flanges in the same places;
+  inside, 50 deg swept laterals, a run that narrows after each branch, and the last outlet as the run turning up
+  (no dead end). A Darcy / 3-K model (Churchill 1977, Darby 2001, Crane TP-410) gives 2.3-3.9x less pressure lost to
+  every outlet. Printable standing as installed with no supports: teardrop bores, a keel on a windowed web, flanges
+  on 45 deg chins and cones, gasket faces with 1 mm stock and tapped holes printed undersize. Each header is one
+  `CustomSDF`; `--render` path-traces it headlessly, `--stl` exports it. New suite `pipe_engineering`
+  (`Tests/test_pipe_engineering.py`): NumPy = WGSL, one sealed circuit with 3 mm walls, the flange interfaces, no face
+  over 45 deg, no islands, no sealed pockets, the 2x headline, Lipschitz, bounds. The five-piece example becomes
+  `Basic/example_pipe_fittings.py` (four pieces, the manifold dropped) and its suite `example_pipe_fittings`.
+- **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
+  cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
+  bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi
+  geometry to 5e-5 mm, which is the mesh grid's own f32 interpolation. (Two imports of the same STL differ by
+  3e-4 mm, so the voxeliser isn't bit-deterministic.) New suite `example_mesh_lattice_mould`
+  (`Tests/test_example_mesh_lattice_mould.py`): NumPy = WGSL, bounds, the skin, lattice, powder holes and
+  cutaway, and the mould's cavity, block, parting plane, keys, sprue and vents.
+- **A `CustomSDF` can read other shapes' distances (plan step 6).** `sdf_inputs()` lists them (GeometryObjects or
+  IR nodes, in the object's frame). In WGSL `PFX_in0(q)`, `PFX_in1(q)`, ... are their distances at any point,
+  callable from `HELPERS` too, and `sdf_numpy(p, k, in0, ...)` gets one function per input. Underneath, the
+  `Custom` IR node has an `inputs` tuple of child nodes, and an IR `CHILDREN` field may now hold a tuple of
+  nodes. The inputs' params stay live and come after the node's own in the buffer. The bake and scene-field
+  passes reach inside. This is what the mesh lattice and mould example needs: a skin and a graded Gyroid built
+  from the imported mesh's distance. `Tests/test_custom_sdf.py` C8: a library input, a nested `CustomSDF`
+  and a mesh input, NumPy = WGSL, live input params, placement.
+- **The gearbox example is ported to `CustomSDF` (plan step 6).** Every part of
+  `Examples/Advanced/example_mechanical_assembly.py` is written in WGSL plus NumPy, with no Taichi (the bolt and
+  plug threads stay `Thread` primitives). The port matches the old Taichi geometry to 1e-5, except where the old
+  one was wrong: the gear flanks use a stable form of the involute (the old f32 one was noisy to 1e-4), the housing
+  no longer bulges 1.25 mm below the bed, its bounds take in the flange, and the lid's bounds no longer clip the
+  wheel's hump. New suite `example_mechanical_assembly` (`Tests/test_example_mechanical_assembly.py`): NumPy =
+  WGSL, bounds, the gears, no overlaps, lid and housing line up, the threads.
+- **The AM showcase is ported to `CustomSDF` (plan step 6).** Its four parts
+  (`Examples/Advanced/example_am_showcase.py`) are written in WGSL plus NumPy, with no Taichi. The port matches the
+  old Taichi geometry to 5e-6. `Tests/test_example_am_showcase.py` evaluates on WGSL (NumPy without wgpu) and
+  checks NumPy = WGSL.
+- **The conformal cooling example is ported to `CustomSDF` (plan step 6).** The core insert, graded gyroid,
+  coolant, fittings and moulding (`Examples/Advanced/example_conformal_cooling.py`) are written in WGSL plus NumPy,
+  with the design's dimensions as WGSL constants, and no Taichi. The port matches the old Taichi geometry to 6e-6.
+  New suite `example_conformal_cooling` (`Tests/test_example_conformal_cooling.py`): NumPy = WGSL, bounds, the
+  water where the circuit is, no overlaps, the cutaway.
+- **The coral vent example is ported to `CustomSDF` (plan step 6).** Its parts
+  (`Examples/Advanced/example_coral_vent.py`) are written in WGSL plus NumPy, with no Taichi. The port matches the
+  old Taichi geometry to 8e-6, except at the plane where the budding core hands over to the transition: the old
+  field jumped there, and the two now overlap by 1 mm so it is continuous. `Tests/test_coral_vent.py` evaluates on
+  WGSL (NumPy without wgpu) and checks NumPy = WGSL.
+- **The organic micromixer example is ported to `CustomSDF` (plan step 6).** Its two branching trees, the
+  mixing channel and the chip (`Examples/Advanced/example_organic_mixer.py`) are written in WGSL plus NumPy, with
+  no Taichi. The port matches the old Taichi geometry to 6e-7. New suite `example_organic_mixer`
+  (`Tests/test_example_organic_mixer.py`): NumPy = WGSL, bounds, ports, layers and slots where the design puts
+  them, no overlaps, the slots tile the channel edge.
+- **The pipe engineering example is ported to `CustomSDF` (plan step 6).** Its five pieces of pipework
+  (`Examples/Advanced/example_pipe_engineering.py`) are written in WGSL plus NumPy, with the design's dimensions as
+  WGSL constants, and no Taichi. The port matches the old (f32) Taichi geometry to 1e-4 mm, its rounding on a 2 m layout. New suite
+  `example_pipe_engineering` (`Tests/test_example_pipe_engineering.py`): NumPy = WGSL, bounds, bores open and walls
+  solid, no overlaps, the engineering checks.
+- **The coral cores example moves from Advanced to Basic (`Examples/Basic/example_coral_cores.py`), with a spec'd
+  test.** Advanced examples have to beat a conventional part by at least 2x on a modelled metric, and these cores,
+  modelled as oil coolers against a 1/4"-tube shell-and-tube in the same envelope, don't. Model: Shah & London laminar
+  developing flow with apparent friction, epsilon-NTU, TEMA fouling. The vortex labyrinth came out about 7x worse
+  (UA ~5.6 vs ~39 W/K, with passages no finer than ~12 mm hydraulic diameter in its 48 mm disc). The budding core,
+  tuned to 256 Murray channels in a square shell, came out about 1.4x better per volume against a Kern-method baseline,
+  and about 2x only with a Bell-Delaware derate. Unchanged otherwise, it stays as the `EvolvingSection` feature demo.
+  New `Tests/test_coral_cores.py` (suite `coral_cores`): WGSL/NumPy parity, pieces per fluid per station, wall
+  thickness and lean, a voxel island scan, no sealed pockets, partition, and the distance bound against an EDT.
+  `example_coral_vent.py`, `test_coral_vent.py`, `test_evolving_section.py` and `Renders/generate_coral_renders.py`
+  import it from its new place.
+
+- **The gyroid heat exchanger example is ported to `CustomSDF` and brought up to the manifold's bar.** Hot fluid,
+  cold fluid, wall and housing are four `CustomSDF`s whose WGSL and NumPy come from one Python formula, so they
+  agree to about 1e-5. The parts print as they stand, with no support. Outside faces are at 50-55 deg, bores have
+  teardrop crowns, and the layer scan finds no islands and no overhang wider than 2 mm. Port ownership no
+  longer biases the gyroid (sweeping it through its levels left blobs whose walls hung in the air): in each cold
+  header the hot channels turn cold, but the sheets stay as fins behind a 0.8 mm plate, and each hot port owns the
+  end of its dome beyond a steep plane. The ports are G1/2 and G3/8 threads (ISO 228-1, ISO 1179-1 spot faces),
+  printed full form: a right-hand Whitworth groove (55 deg, rounded crest and root) cut into the housing only, so
+  the fluids stop inside the minor diameter. The horizontal hot threads keep a teardrop crown that stops 2 mm inside
+  the face, so the seal face stays whole. The faces have 0.5 mm of machining stock, and four M5 counterbores bolt the
+  part down from above.
+  `--report` compares it with a compact 316L shell-and-tube exchanger on the same duty. The gyroid uses Wakao &
+  Kaguei plus Ergun; the baseline uses Hausen or Gnielinski for the tubes and Kern for the shell. At equal pumping
+  power it gives 5.1x the UA per kilogram, or 2.3x with the gyroid's heat transfer halved and its pressure drop
+  doubled. `--render` path-traces it headlessly. `Tests/test_heat_exchanger.py` (suite `heat_exchanger`, S1-S13)
+  replaces `test_heat_exchanger_geometry.py` and `measure_hx_support.py`.
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.
