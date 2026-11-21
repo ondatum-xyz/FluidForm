@@ -690,7 +690,7 @@ SUITES: list[dict] = [
     {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
-        "desc":    "AM showcase example (CustomSDF, on WGSL, no Taichi): four parts, NumPy = WGSL; round bearing seat, skin hollow throughout the cavity, one Gyroid in plate, legs and housing up to the bore's skin, denser near the loads, none outside the cavity, bore and bolt holes open, cut-away quarter empty (screws whole), references not printed, every part empty outside its bounds",
+        "desc":    "AM showcase (printed 608 bearing pedestal, CustomSDF on WGSL): S1 NumPy = WGSL, S2 H7 seat and stock, S3 screws and access, S4 overhang <= 45 deg, S5 no islands, S6 skin/strut walls, S7 no sealed pockets (drains), S8 frame model vs closed form and >= 2x claim, S9 Lipschitz, S10 cutaway and bounds",
         "timeout": 300,
     },
     {
