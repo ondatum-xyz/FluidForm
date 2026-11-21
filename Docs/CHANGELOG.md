@@ -26,6 +26,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
   about 1,000 parameters) the array spilled out of registers. Evaluation is about 12x faster and compiling about 5x.
   `k[expr]` is rewritten to a direct buffer read, nested and computed indices included. A body that uses `k` any other
   way (passes it to a helper, say) keeps the copy.
+- **The fractal mixer example is now a real cartridge with a measured claim.** `example_fractal_mixer.py` is
+  rebuilt as one `CustomSDF` (NumPy and WGSL agree to 6e-6, Lipschitz 1): two 5-level fractal trees feed 32 jets
+  each into the crests and troughs of a 45° corrugated band. A resistance network (Hagen–Poiseuille plus Darby
+  3-K fittings, Monte Carlo over a 0.02 mm diameter tolerance) shows 2.1x more uniform jet flow and about 50x less
+  arrival-time spread than a same-volume centre-fed plenum; a diffusion model shows 2.3x faster mixing in a 17x
+  shorter run than a 1/4-28 PEEK tee. 1/4-28 flat-bottom ports are printed undersize for tapping and the body
+  prints without support (45° ceilings, no islands, every void drains). `--report`, `--render` and `--stl` flags.
+  `Tests/test_fractal_mixer.py` is respecified as S1-S10 (parity, tiling, circuits, ports, overhang, voxel island
+  scan, feature sizes, both 2x claims, Lipschitz).
+
 - **The mesh lattice and mould example is ported to `CustomSDF` (plan step 6).** The lattice bunny, drag and
   cope (`Examples/Advanced/example_mesh_lattice_mould.py`) are written in WGSL plus NumPy and read the imported
   bunny as their input (`sdf_inputs`), with no Taichi. With one shared bunny, the port matches the old Taichi
@@ -83,6 +93,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
   thickness and lean, a voxel island scan, no sealed pockets, partition, and the distance bound against an EDT.
   `example_coral_vent.py`, `test_coral_vent.py`, `test_evolving_section.py` and `Renders/generate_coral_renders.py`
   import it from its new place.
+
 - **The fractal mixer example is ported to `CustomSDF` and made smaller and more aggressive (plan step 6).** Its
   chamber and cartridge block are `CustomSDF`s (WGSL plus NumPy, no Taichi); the cartridge is that block minus the
   two trees and the chamber, built with `subtraction(..., k=0)`. The port matches the old Taichi geometry to 2e-6.
