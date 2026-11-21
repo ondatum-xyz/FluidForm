@@ -310,13 +310,21 @@ Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
 Startup: 4.2 s / 0.9 s.
 
 ### `Advanced/example_mesh_lattice_mould.py`
-**Imported Mesh: Lattice Part and Casting Mould** — the Stanford Bunny's SDF
-used three ways: a 2 mm skin round a graded Gyroid core with powder-escape
-holes, and a two-part casting mould (drag and lifted cope) split at the
-bunny's widest section, with a sprue and pouring cup, ear vents and
-registration keys placed from the mesh. `--export [--res N]` writes each part
-to `exports/` as STL. Every part is a `CustomSDF` that reads the bunny's distance
-as an input (WGSL plus NumPy, no Taichi). Startup: 6.5 s / 1.7 s.
+**From a Scan to Two Production Parts**: the Stanford Bunny's STL, imported as
+an SDF, made into two parts a bureau would make, each against the
+conventional way. An SLS PA12 lattice part has a 2 mm skin round a skeletal
+gyroid that thickens towards it, two powder-escape holes and two M4 insert
+bosses. It is 2.6x lighter than the bunny sintered solid and at least as stiff
+per gram in bending and compression (slice sandwich model, Gibson-Ashby core),
+with no sealed powder. A binder-jet sand mould casts it in A356: a cavity grown
+1.3% for shrinkage with 2 mm machining stock, a Bernoulli-tapered sprue, a
+50 mm ceramic foam filter and a bottom-gated runner. Metal enters the cavity at
+0.40 m/s, under Campbell's 0.5 m/s, against 1.54 m/s in a conventional
+top-poured block mould (3.9x). A Chvorinov riser feeds the thickest section.
+The middle object is the casting as poured. Every part is one `CustomSDF`
+reading the bunny's distance (WGSL plus NumPy, no Taichi). `--export [--res N]`
+writes the lattice, drag and cope as STL, and `--render out.png` path-traces
+the scene.
 
 ### `Advanced/example_am_showcase.py`
 **Additive-Manufacturing Showcase** — an A-frame bearing bracket prepared
