@@ -290,6 +290,7 @@ less pressure lost per path (Churchill friction plus Darby 3-K fittings).
 `--batch N` routes N random port sets (`random_spec`, about 21 s each) and
 `--stl-dir` exports them. One `CustomSDF`; needs scipy. Routing takes about
 25 s at startup.
+
 ### `Advanced/example_organic_mixer.py`
 **Multilamination Micromixer Chip** — a resin-printed chip that mixes an
 aqueous sample into a thicker reagent at 1 : 3, fed by two syringe pumps
@@ -303,25 +304,6 @@ faster. Prints upright with no support (every ceiling within 45°, knife-edge
 slot walls, teardrop outlet bore). `--report` prints the numbers, `--render`
 a path-traced picture and `--stl` the chip. Four `CustomSDF` parts.
 Startup: 4.1 s import, 0.4 s build.
-
-### `Advanced/example_coral_cores.py`
-**Coral Heat-Exchanger Cores** — cores from the new
-`fluidform.evolving_section`, a solid whose 2D cross-section evolves
-continuously along its length. *Budding coral*: one round channel pinches
-and divides, again and again, into 64 lobed channels (Murray's-law
-diameters) inside a flaring skin; one circuit plus a shell. *Vortex
-labyrinth*: a two-fluid interface twisted by nested vortices into spirals
-on spirals and back, so both ends are plain halves with one port per
-fluid; each fluid provably stays one connected piece. Sectioned by two
-slice planes: drag slice 1 up and down the cores to watch the section
-evolve (`--sections` adds a filmstrip of slices too). A third core, *coral
-maze*, grows a spanning-tree maze from a single channel and retracts it;
-name cores on the command line (`budding`, `maze`, `labyrinth`, `tri` for a
-3-way-splitting core, `chain` for one channel budding into 8 and then a
-maze growing in every bud, and `disc` for 64 channels laid out to fill a
-circle instead of a rectangle) to choose. At startup each core prints a report
-per station: pieces per fluid, wetted perimeter, wall thickness and how far
-the walls lean. Startup: 17 s / 4.8 s (default 3 cores; more with `--sections`).
 
 ### `Advanced/example_conformal_cooling.py`
 **Conformal-Cooled Mould Core Insert** — the core insert of an injection
