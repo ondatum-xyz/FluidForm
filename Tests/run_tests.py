@@ -240,7 +240,7 @@ SUITES: list[dict] = [
     {
         "name":    "custom_sdf",
         "file":    "test_custom_sdf.py",
-        "desc":    "CustomSDF and the Custom IR node (plan step 6): a user shape as WGSL plus NumPy with no Taichi; the two forms agree and match the composed shape, live parameters, twist and smooth union on top, render/closest_point/mesh/voxelizer/bake in a Scene, helpers that share a name, bounds with EXACT, the refusals (needs wgpu)",
+        "desc":    "CustomSDF and the Custom IR node (plan step 6): a user shape as WGSL plus NumPy with no Taichi; the two forms agree and match the composed shape, live parameters, twist and smooth union on top, render/closest_point/mesh/voxelizer/bake in a Scene, helpers that share a name, bounds with EXACT, the refusals, a body that only indexes k reads the buffer in place (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
@@ -644,6 +644,12 @@ SUITES: list[dict] = [
         "file":    "test_example_pipes.py",
         "desc":    "Basic pipes example: Pipe wall/bore and tilted pipe on the plate, hollow Spline open along its bore and at both ends with a solid wall, branching Spline union and crotch, PipeNetwork pipes per edge and joints only where edges meet, objects build in seconds",
         "timeout": 300,
+    },
+    {
+        "name":    "manifold",
+        "file":    "test_manifold.py",
+        "desc":    "Auto-routed hydraulic manifold example: WGSL matches NumPy, a wall of metal between nets and clear of the bolt holes, bends >= 1.5 D and straight lead-ins, no bore ceiling face flatter than 45 deg, no islands, ports open and seal faces flat, >= 2x lighter and >= 2x less pressure lost than the drilled block, Lipschitz, random port sets route",
+        "timeout": 600,
     },
     {
         "name":    "example_mesh_lattice_mould",
