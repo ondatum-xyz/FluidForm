@@ -21,7 +21,7 @@ from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
 )
-from ._runtime import enable_console_logging, ensure_init
+from ._runtime import enable_console_logging, ensure_taichi as ensure_init
 
 log = logging.getLogger("fluidform")
 
@@ -2761,12 +2761,10 @@ class Scene:
                 else:
                     setattr(obj, attr, val)
             # Restore CSG state. Reset first: obj may hold a different
-            # composed op than the snapshot's. Dropping the instance `.SDF`
-            # (the func lowered from to_ir()) returns the object to its
-            # class shape (GeometryObject._ir_state), so the CSG rebuild
-            # below composes onto the primitive, not onto a stale tree.
-            if 'SDF' in vars(obj):
-                del obj.SDF
+            # composed op than the snapshot's. _ir_reset() returns the object
+            # to its class shape, so the CSG rebuild below composes onto the
+            # primitive, not onto a stale tree.
+            obj._ir_reset()
             obj.csg_type  = 0
             obj.csg_other = None
             obj.csg_k     = 0.0

@@ -44,7 +44,7 @@ from typing import List, Optional, Tuple
 
 import numpy as np
 import taichi as ti
-from ._runtime import ensure_init
+from ._runtime import ensure_taichi as ensure_init
 
 
 # ─────────────────────────────────────────────────────────────────────────────
