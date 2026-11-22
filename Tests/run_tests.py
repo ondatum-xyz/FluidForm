@@ -44,8 +44,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -782,6 +784,23 @@ TIME_STR = _col("31", "TIMEOUT")
 # Runner
 # ---------------------------------------------------------------------------
 
+_TEMP_PREFIX = "fluidform-test-"
+
+
+def _sweep_stale_temp(max_age_s: float = 3600.0) -> None:
+    """Delete per-suite temp folders an earlier run left behind (it was killed
+    before its `finally` ran). Only our own prefix, and only folders older
+    than an hour, so a run going on alongside this one keeps its files."""
+    root = Path(tempfile.gettempdir())
+    now = time.time()
+    for d in root.glob(_TEMP_PREFIX + "*"):
+        try:
+            if d.is_dir() and now - d.stat().st_mtime > max_age_s:
+                shutil.rmtree(d, ignore_errors=True)
+        except OSError:
+            pass
+
+
 def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
               verbose: bool, timeout: int | None) -> str:
     """
@@ -795,6 +814,11 @@ def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
     env = os.environ.copy()
     pp  = env.get("PYTHONPATH", "")
     env["PYTHONPATH"] = str(repo_root) + (os.pathsep + pp if pp else "")
+    # Each suite gets its own temp folder, deleted when it ends, so files a
+    # test writes with `tempfile` and never removes (a 200 MB STEP export,
+    # say) don't pile up run after run. See _sweep_stale_temp for killed runs.
+    tmp = tempfile.mkdtemp(prefix=_TEMP_PREFIX + suite["name"] + "-")
+    env["TMPDIR"] = env["TEMP"] = env["TMP"] = tmp
 
     t_max = timeout if timeout is not None else suite["timeout"]
 
@@ -816,6 +840,8 @@ def run_suite(suite: dict, tests_dir: Path, repo_root: Path,
         )
     except subprocess.TimeoutExpired:
         return "timeout"
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
 
     if result.returncode == 0:
         return "pass"
@@ -931,6 +957,7 @@ def main() -> int:
     print("=" * 62)
 
     results: list[tuple[str, str, float]] = []   # (name, status, elapsed_s)
+    _sweep_stale_temp()
 
     for suite in targets:
         label = f"[{suite['name']}]"
