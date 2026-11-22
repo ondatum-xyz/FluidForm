@@ -2,19 +2,18 @@
 Tests/test_fluid_numpy.py
 =========================
 FluidSystem's simulation on NumPy (``FluidSystem.update``; the Taichi kernel
-``step_physics`` it replaced is gone), and the state's Taichi copy.
+``step_physics`` it replaced is gone).
 
   N1  gravity, the floor bounce and the box walls: a step matches the rules
       written out per particle, and 40 steps keep everything in the box
   N2  an obstacle (a box and a sphere, through the IR) pushes particles out
   N2b a plain-Python obstacle with only ``evaluate`` (example_fluid_gyroid's rig)
       steps on NumPy
-  N3  an obstacle with no IR form (a class with only a Taichi ``SDF``) raises
-      the direct_sdf TypeError
+  N3  an obstacle with no IR form (a class with only an ``SDF`` method, as the
+      old Taichi obstacles were) raises the direct_sdf TypeError
   N4  ``spawn_cube`` with a seed repeats; it stops at ``max_particles``;
       ``set_particles`` and ``reset``; ``version`` counts changes
-  N5  ``taichi_mirror``: on, the fields and cell lists follow every change; off,
-      they are left alone and the IR (FluidSet) still sees the particles
+  N5  the IR (FluidSet) sees the particles, and follows them as they move
   N6  the WGSL window steps a fluid each frame and re-reads it (the scene's
       field moves with the particles); paused, nothing restarts
 
@@ -28,10 +27,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR, random_seed=0)
-
 from fluidform.fluid_system import FluidSystem
 from fluidform.primitives import Box, Sphere
 
@@ -43,7 +38,7 @@ def check(name, ok, detail=""):
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: [float(x) for x in a]
 
 
 def _start(n=400, seed=1):
@@ -105,11 +100,10 @@ def test_obstacle():
         check(f"{name}: nothing ends inside", not inside.any(), f"{int(inside.sum())} inside")
 
 
-@ti.data_oriented
-class _TaichiOnly:
-    """An obstacle with only a Taichi SDF (a slab under y = 2)."""
+class _SDFOnly:
+    """An obstacle with only an SDF method (a slab under y = 2), like the old
+    Taichi-func obstacles: no evaluate, no IR form."""
 
-    @ti.func
     def SDF(self, p):
         return p.y - 2.0
 
@@ -136,11 +130,11 @@ def test_rig():
     check("it steps on NumPy, nothing ends inside", not inside.any(), f"{int(inside.sum())} inside")
 
 
-def test_taichi_obstacle():
-    print("N3 an obstacle only Taichi can evaluate")
+def test_sdf_only_obstacle():
+    print("N3 an obstacle with no IR form")
     p, v = _start(200, 5)
     try:
-        _numpy_run(p, v, 1, 1 / 60, _TaichiOnly())
+        _numpy_run(p, v, 1, 1 / 60, _SDFOnly())
         msg = ""
     except TypeError as e:
         msg = str(e)
@@ -165,22 +159,19 @@ def test_spawn():
     check("reset", a.count == 0 and int(a.num_particles[None]) == 0)
 
 
-def test_mirror():
-    print("N5 the Taichi copy")
+def test_ir_follows():
+    print("N5 the IR follows the particles")
     f = FluidSystem(max_particles=64, domain_size=(8, 8, 8), radius=0.3, seed=2)
     f.spawn_cube(30, V(4, 4, 4), 2.0)
     f.update(1 / 60)
-    check("on: the fields follow", np.allclose(f.pos.to_numpy()[:30], f.positions[:30])
-          and int(f.num_particles[None]) == 30)
+    check("num_particles[None] still reads the count", int(f.num_particles[None]) == 30)
     pts = f.positions[:30].astype(np.float64)
     from fluidform.ir import numpy_eval
     ir = numpy_eval.evaluate(f.to_ir(), pts)
     check("the IR sees them", (ir < 0).all())
-    f.taichi_mirror = False
-    before = f.pos.to_numpy()[:30].copy()
+    before = f.positions[:30].copy()
     f.update(1 / 60)
-    check("off: the fields are left alone", np.array_equal(f.pos.to_numpy()[:30], before)
-          and not np.array_equal(f.positions[:30], before))
+    check("they move", not np.array_equal(f.positions[:30], before))
     ir = numpy_eval.evaluate(f.to_ir(), f.positions[:30].astype(np.float64))
     check("and the IR still sees the moved particles", (ir < 0).all())
 
@@ -199,8 +190,7 @@ def test_window():
     fluid.spawn_cube(200, V(0, 6, 0), 2.0)
     sc, win, vw = TV._scene([Box(center=V(0, -0.5, 0), bounds=V(4, 0.5, 4)), fluid])
     TV._frame(sc, win)
-    check("the window takes it", sc.backend != "taichi" or vw is not None)
-    check("the Taichi copy is off", fluid.taichi_mirror is False)
+    check("the window takes it", vw is not None)
     probe = np.array([fluid.positions[:200].mean(axis=0)], np.float32)
     y0 = float(probe[0, 1])
     for _ in range(8):
@@ -222,9 +212,9 @@ if __name__ == "__main__":
     test_free()
     test_obstacle()
     test_rig()
-    test_taichi_obstacle()
+    test_sdf_only_obstacle()
     test_spawn()
-    test_mirror()
+    test_ir_follows()
     test_window()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")

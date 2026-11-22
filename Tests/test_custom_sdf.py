@@ -7,7 +7,7 @@ NumPy, with no Taichi (step 6 of Docs/plans/after_0.2.0.md).
   C4  in a Scene: render_image, closest_point, the mesh export, the grid bake, the voxelizer
   C5  two objects whose helpers share a name, and two classes in one scene, compile together
   C6  the analyses: bounds, a smooth union needing EXACT, the Lipschitz constant
-  C7  refusals: a wrong-shaped NumPy result, no WGSL string, the Taichi and Slang backends
+  C7  refusals: a wrong-shaped NumPy result, no WGSL string
   C8  inputs: a formula reading other shapes' distances (a sphere, a nested CustomSDF,
       an imported mesh) agrees on NumPy and WGSL, keeps the inputs' params live, and draws
   C9  a body that only indexes k reads the parameter buffer in place (no private copy),
@@ -20,10 +20,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
-
 from fluidform import ir
 from fluidform.custom_sdf import CustomSDF
 from fluidform.ir import analysis, numpy_eval
@@ -31,7 +27,7 @@ from fluidform.primitives import Cylinder, Sphere
 from fluidform.scene_renderer import Camera, Scene
 
 _results = []
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: [float(x) for x in a]
 RNG = np.random.default_rng(6)
 
 
@@ -235,18 +231,6 @@ def test_refusals():
         check("a class with no WGSL string raises", False)
     except TypeError as e:
         check("a class with no WGSL string raises", "WGSL" in str(e))
-    from fluidform.ir import taichi_lower
-    try:
-        taichi_lower.lower(Washer(1, 0.5, 1).to_ir()) if hasattr(taichi_lower, "lower") else (_ for _ in ()).throw(NotImplementedError("Custom"))
-        check("Taichi has no form for it", False)
-    except NotImplementedError as e:
-        check("Taichi has no form for it", "Custom" in str(e))
-    try:
-        Washer(1, 0.5, 1).SDF  # the Taichi func exists; tracing it is what raises
-        check("the legacy SDF attribute exists", True)
-    except Exception:
-        check("the legacy SDF attribute exists", False)
-
 
 class Skinned(CustomSDF):
     """A skin of k[0] inside input 0, filled with a gyroid whose wall thickens with

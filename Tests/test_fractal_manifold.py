@@ -40,9 +40,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
 
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 from fluidform.fractal_manifold import FractalManifold, FractalTreeSpec, PlanarFractal
@@ -61,26 +58,10 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
         _failures.append(msg)
 
 
-_KERNELS = {}
-
-
 def _eval_sdf(objs, pts) -> np.ndarray:
-    """SDFs of `objs` at world points, shape (n, len(objs)). One kernel per
-    object set, compiled once."""
-    pts = np.ascontiguousarray(np.asarray(pts, np.float32).reshape(-1, 3))
-    out = np.zeros((len(pts), len(objs)), np.float32)
-    key = tuple(id(o) for o in objs)
-    if key not in _KERNELS:
-        @ti.kernel
-        def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-                o: ti.types.ndarray(dtype=ti.f32, ndim=2)):
-            for i in range(p.shape[0]):
-                for j in ti.static(range(len(objs))):
-                    o[i, j] = objs[j].SDF(p[i])
-
-        _KERNELS[key] = (run, objs)  # keep objs alive so ids stay unique
-    _KERNELS[key][0](pts, out)
-    return out
+    """SDFs of `objs` at world points, shape (n, len(objs)), through the IR on NumPy."""
+    pts = np.asarray(pts, np.float64).reshape(-1, 3)
+    return np.stack([np.asarray(o.evaluate(pts), np.float64) for o in objs], axis=1)
 
 
 def _brute(spec: FractalTreeSpec, P: np.ndarray) -> np.ndarray:
@@ -185,7 +166,7 @@ def test_f4_blended_bounded_and_lipschitz():
 
 
 def test_f6_outside_bounds():
-    m = FractalManifold(center=ti.Vector([3.0, 50.0, -2.0]))
+    m = FractalManifold(center=[3.0, 50.0, -2.0])
     lo, hi = np.array(m.bounds_min), np.array(m.bounds_max)
     c = np.array([3.0, 50.0, -2.0])
     P = _box_samples(lo + c, hi + c, 60000, pad=15.0, seed=5)
@@ -218,17 +199,7 @@ def test_f7_clearance_and_validation():
 # ---------------------------------------------------------------------------
 
 def _tree_sdf(tree, pts) -> np.ndarray:
-    pts = np.ascontiguousarray(np.asarray(pts, np.float32).reshape(-1, 3))
-    out = np.zeros(len(pts), np.float32)
-    key = ("tree", id(tree))
-    if key not in _KERNELS:
-        @ti.kernel
-        def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), o: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-            for i in range(p.shape[0]):
-                o[i] = tree.channel(p[i])
-        _KERNELS[key] = (run, tree)
-    _KERNELS[key][0](pts, out)
-    return out
+    return np.asarray(tree.channel(np.asarray(pts, np.float64).reshape(-1, 3)))
 
 
 def _brute_planar(tree, P):

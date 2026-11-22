@@ -12,9 +12,6 @@ Covers the parts that don't need a window:
     position whatever the frame rate.
   * An idle ControlsWindow stops running its tab code between idle polls.
   * Draw-list band binning matches a brute-force overlap test.
-  * GPU (Taichi CPU backend): the present kernel is bit-identical to
-    canvas.set_image's own f32->RGBA8 conversion outside the panel, and the
-    rasteriser writes the panel where it was drawn.
   * The CPU loading screen renders a full frame.
 
 Usage
@@ -28,13 +25,10 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
 
 from fluidform.controls import style as S
 from fluidform.controls.anim import Animator, Spring
-from fluidform.controls.canvas import DrawList, NF, bin_bands, UIOverlay, _present, BAND_H
+from fluidform.controls.canvas import DrawList, bin_bands, BAND_H
 from fluidform.controls.panel import Input, Panel
 from fluidform.controls.text import Fonts, TextAtlas
 from fluidform.controls import loading
@@ -297,7 +291,7 @@ class _FakeWindow:
         return self.pos
 
     def is_pressed(self, *keys):
-        return self.down if keys and keys[0] == ti.ui.LMB else False
+        return self.down if keys and keys[0] == "LMB" else False
 
 
 class _FakeRenderer:
@@ -418,35 +412,6 @@ def test_band_binning_matches_brute_force():
     _assert(ok, "every band lists exactly the overlapping primitives, in painter order")
 
 
-def test_present_bit_identical_and_raster():
-    print("\n[test_present_bit_identical_and_raster]")
-    from taichi.ui.staging_buffer import copy_image_f32_to_rgba8
-    W, H = 96, 64
-    src = ti.Vector.field(3, ti.f32, shape=(W, H))
-    src.from_numpy(np.random.default_rng(1).uniform(-0.2, 1.2, (W, H, 3)).astype(np.float32))
-    atlas = TextAtlas(_FONTS, size=(256, 64))
-    ov = UIOverlay((W, H), atlas)
-    dl = DrawList()
-    dl.rect(10, 10, 50, 40, (1.0, 0.0, 0.0, 1.0), radius=6)
-    prims, bbox = dl.finalize(atlas)
-    ov.submit("panel", prims, bbox)
-    ov.flush()
-    ref = np.zeros((W, H), np.uint32)
-    copy_image_f32_to_rgba8(src, ref, 3, False)
-    layer = ov._fields[0]
-    x0, y0, x1, y1 = ov._bbox
-    _present(src, layer, ov._staging, x0, H - y1, x1, H - y0)
-    out = ov._staging
-    inside = np.zeros((W, H), bool)
-    inside[x0:x1, H - y1:H - y0] = True
-    _assert(np.array_equal(out[~inside], ref[~inside]), "bit-identical to set_image's conversion outside the panel")
-    centre = out[30, H - 1 - 25]
-    _assert((centre & 0xFF) == 255 and ((centre >> 8) & 0xFF) == 0,
-            "panel pixels are written where the rect was drawn", hex(int(centre)))
-    lay = layer.to_numpy()
-    _assert(lay[2, H - 1 - 2] == 0, "layer stays clear outside the primitives")
-
-
 def test_loading_screen_renders():
     print("\n[test_loading_screen_renders]")
     log = [{"message": "Compiling Direct kernel (2/2)", "detail": "RT motion-preview", "progress": 0.5}]
@@ -467,7 +432,6 @@ if __name__ == "__main__":
     test_camera_preset_views()
     test_idle_panel_stops_drawing()
     test_band_binning_matches_brute_force()
-    test_present_bit_identical_and_raster()
     test_loading_screen_renders()
     print()
     if _failures:

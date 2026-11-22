@@ -52,8 +52,8 @@ S9  Lipschitz: the flange, the frame and the inlet zone's formula never
     random points); near the surface, the section parts' fields have no
     jumps (gradient <= 1.5)
 
-S2 reads the section generator through Taichi kernels; the parts are
-evaluated without Taichi, on WGSL when there is a GPU, else NumPy (S6/S7's
+S2 reads the section generator through its IR form (NumPy); the parts are
+evaluated on WGSL when there is a GPU, else NumPy (S6/S7's
 voxel checks voxelise the whole head and are skipped on NumPy).
 
 Run:
@@ -69,9 +69,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
 sys.path.insert(0, str(ROOT / "Examples" / "Basic"))      # example_coral_cores
-
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 from scipy import ndimage
@@ -115,29 +112,14 @@ def _sdf(objs, pts) -> np.ndarray:
     return np.stack([np.asarray(o.evaluate(pts, backend=BACKEND), np.float64) for o in objs], axis=1)
 
 
-_KERNELS = {}
-
-
 def _section(gen, pts2, s, which="eval") -> np.ndarray:
-    pts2 = np.ascontiguousarray(np.asarray(pts2, np.float32).reshape(-1, 2))
-    out = np.zeros((len(pts2), 3 if which == "eval" else 2), np.float32)
-    key = (which, id(gen))
-    if key not in _KERNELS:
-        if which == "eval":
-            @ti.kernel
-            def run(p: ti.types.ndarray(dtype=ti.math.vec2, ndim=1), s: ti.f32,
-                    o: ti.types.ndarray(dtype=ti.math.vec3, ndim=1)):
-                for i in range(p.shape[0]):
-                    o[i] = gen.eval(p[i], s)
-        else:
-            @ti.kernel
-            def run(p: ti.types.ndarray(dtype=ti.math.vec2, ndim=1), s: ti.f32,
-                    o: ti.types.ndarray(dtype=ti.math.vec2, ndim=1)):
-                for i in range(p.shape[0]):
-                    o[i] = gen.envelope_dist(p[i], s)
-        _KERNELS[key] = (run, gen)
-    _KERNELS[key][0](pts2, float(s), out)
-    return out
+    """The section generator's IR form at 2D points: (F, |grad F|, |dF/ds|) for
+    ``eval``, (envelope distance, d/ds) for ``env``."""
+    pts2 = np.asarray(pts2, np.float64).reshape(-1, 2)
+    g = _GENS[type(gen)](gen)
+    ss = np.full(len(pts2), float(s))
+    out = g.np_eval(pts2, ss) if which == "eval" else g.np_envelope_dist(pts2, ss)
+    return np.stack([np.broadcast_to(np.asarray(c, np.float64), ss.shape) for c in out], axis=1)
 
 
 def _grid(R, n):
@@ -303,7 +285,7 @@ def test_s4_partition_and_bounds():
             bad.append(o.name)
     _assert(not bad, "S4 every part's SDF is positive outside its reported bounds", str(bad))
     strip = SectionStrip(SEC, count=4, s_first=0.0, s_last=1.0, thickness=1.2, scale=0.4,
-                         band=(0.0, vent.WALL), skin=vent.SKIN, center=ti.Vector([0.0, 0.6, 120.0]))
+                         band=(0.0, vent.WALL), skin=vent.SKIN, center=(0.0, 0.6, 120.0))
     _assert(np.isfinite(float(np.min(_sdf([strip], [(0.0, 0.6, 120.0)])))),
             "S4 a filmstrip of the transition builds (custom envelope in SectionStrip)")
 

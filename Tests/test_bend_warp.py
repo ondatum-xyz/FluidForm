@@ -14,9 +14,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 from fluidform.primitives import Box
@@ -34,25 +31,9 @@ def _assert(cond, name, detail=""):
         _failures.append(name)
 
 
-N = 4096
-_pts = ti.Vector.field(3, ti.f32, shape=N)
-_out = ti.field(ti.f32, shape=N)
-
-
 def _sampler(obj):
-    @ti.kernel
-    def run(n: ti.i32):
-        for i in range(n):
-            _out[i] = obj.SDF(_pts[i])
-
     def sample(points):
-        pts = np.asarray(points, dtype=np.float32).reshape(-1, 3)
-        assert len(pts) <= N
-        buf = np.zeros((N, 3), np.float32)
-        buf[:len(pts)] = pts
-        _pts.from_numpy(buf)
-        run(len(pts))
-        return _out.to_numpy()[:len(pts)]
+        return obj.evaluate(np.asarray(points, dtype=np.float64).reshape(-1, 3))
     return sample
 
 
@@ -62,7 +43,7 @@ HALF_LEN, HALF_T = 2.0, 0.25
 
 
 def _bent(center=(0.0, 0.0, 0.0), k=K):
-    return Box(center=ti.Vector(list(center)), bounds=ti.Vector([HALF_LEN, HALF_T, 1.0])).apply_bend(k)
+    return Box(center=list(center), bounds=[HALF_LEN, HALF_T, 1.0]).apply_bend(k)
 
 
 def test_arc_shape():
@@ -147,7 +128,7 @@ def test_pivots_about_object_center():
 def test_zero_curvature_is_identity():
     print("\nk = 0 leaves the shape flat")
     f = _sampler(_bent(k=0.0))
-    plain = _sampler(Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([HALF_LEN, HALF_T, 1.0])))
+    plain = _sampler(Box(center=[0.0, 0.0, 0.0], bounds=[HALF_LEN, HALF_T, 1.0]))
     p = np.random.default_rng(2).uniform(-4, 4, size=(200, 3))
     _assert(np.allclose(f(p), plain(p), atol=1e-5), "matches the unbent box")
 

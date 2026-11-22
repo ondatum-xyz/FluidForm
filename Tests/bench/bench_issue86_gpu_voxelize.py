@@ -8,7 +8,8 @@ then query every band voxel through `trimesh.proximity.signed_distance`,
 which walks an rtree on the CPU. Profiling put 95-98% of total voxelisation
 time in that one call, at roughly 8-17k points/sec.
 
-**Current**: two Taichi kernels parallel over *triangles*. Each triangle
+**Current**: two passes parallel over *triangles* (WGSL on the GPU, with
+a NumPy fallback; they were Taichi kernels until 0.4.0). Each triangle
 min-reduces its exact point-to-triangle distance into the voxels of its own
 AABB dilated by the band radius, so the work scales with surface area
 instead of grid volume and runs on the GPU. A second pass signs those
@@ -43,10 +44,6 @@ import numpy as np
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
-
-import taichi as ti  # noqa: E402
-
-ti.init(arch=ti.gpu, offline_cache=True)
 
 import trimesh  # noqa: E402
 import scipy.ndimage  # noqa: E402
@@ -89,17 +86,7 @@ def cpu_baseline_seconds(mesh, res):
 
 
 def probe(obj, pts):
-    field = ti.Vector.field(3, ti.f32, shape=len(pts))
-    field.from_numpy(np.ascontiguousarray(pts, dtype=np.float32))
-    out = ti.field(ti.f32, shape=len(pts))
-
-    @ti.kernel
-    def run():
-        for i in range(field.shape[0]):
-            out[i] = obj.SDF(field[i])
-
-    run()
-    return out.to_numpy()
+    return obj.evaluate(np.asarray(pts, dtype=np.float64))
 
 
 def near_surface_points(mesh, n, spread):

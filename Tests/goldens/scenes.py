@@ -293,13 +293,9 @@ def _fluid_cube() -> Tuple[list, Vec3]:
     from fluidform.fluid_system import FluidSystem
     fluid = FluidSystem(max_particles=2000, radius=0.3)
     count = 1500
-    # Placed via a seeded numpy RNG rather than FluidSystem.spawn_cube()'s
-    # ti.random() kernel: Taichi's RNG isn't seeded reproducibly across
-    # process runs, so particle positions (and thus the render) differed
-    # golden-to-golden even with no code change, exceeding pixel tolerance.
+    # Placed via a seeded numpy RNG (the goldens predate FluidSystem's own
+    # `seed`: spawn_cube used Taichi's RNG, not reproducible across runs).
     offsets = (np.random.default_rng(0).random((count, 3)) - 0.5) * 6.0
-    # set_particles also fills the Taichi copy and its spatial hash grid,
-    # which FluidSystem.SDF's metaball lookup reads.
     fluid.set_particles(offsets)
     return [fluid], _BG
 
@@ -384,7 +380,7 @@ def _icosphere_stl() -> str:
 
 
 def _grid_with_mesh() -> Tuple[list, Vec3]:
-    """A mesh is not bakeable, so the scene has Taichi's analytic layer: the
+    """A mesh is not bakeable, so the scene has an analytic layer: the
     march takes min(grid, every object), so the objects as built override the
     grid's shrinking offset and the scene renders unedited
     (Docs/plans/baked_grid_wgsl.md, risk 2, reproduced)."""
@@ -408,17 +404,10 @@ def _offset_with_mesh(sc):
 # rendering has slightly more numerical noise than analytic SDFs.
 #
 # fluid_cube's particle *positions* are seeded deterministically (see
-# _fluid_cube below), but a handful of silhouette-edge pixels still flip
-# between runs (max diff up to ~0.87 with MAE staying under ~0.015). Root
-# cause: SpatialHash.build() (fluidform/spatial_hash.py) assigns each
-# particle's slot within a cell via `ti.atomic_add(cell_offsets[...], 1)`,
-# so particle_ids order within a cell depends on GPU thread-scheduling
-# order and isn't reproducible run-to-run. FluidSystem.SDF's smooth_union
-# over a cell's particles is then order-dependent under floating-point
-# non-associativity, which only matters within ~1e-4 of a metaball
-# boundary -- enough to occasionally flip which side of the surface a
-# silhouette pixel lands on. tol_max is widened to cover this rather than
-# make SpatialHash deterministic (a bigger change, out of scope here).
+# _fluid_cube below). Its wide tol_max dates from Taichi's SpatialHash,
+# whose atomic slot order made a few silhouette pixels flip run to run
+# (max diff up to ~0.87, MAE under ~0.015); spatial_hash.py is gone, but the
+# tolerance is kept until the goldens are regenerated on the WGSL path.
 _TOL_FLUID_MAE = 0.015
 _TOL_FLUID_MAX = 0.90
 _TOL_MESH_MAE  = 0.030
