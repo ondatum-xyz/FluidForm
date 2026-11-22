@@ -77,8 +77,11 @@ class OddBox(Box):
 
 So a subclass that only adds defaults, methods or metadata stays fully IR, and
 one that replaces the formula raises: it is never given a formula that is not
-its own. The same holds if you override `to_local`, `rotate_vector` or
-`quat_inv` (a changed transform means the IR cannot assume the stock one).
+its own. The same holds for the other formula hooks (`to_local`, `rotate_vector`,
+`quat_inv`, `apply_coords`, `_level_set`, `_field`, ...) when you give one as a
+`@ti.func`; a plain Python method that only shares a hook's name is left alone. A
+subclass of `GeometryObject`, `Primitives` or `Lattice` that adds no formula raises
+too. The error is `fluidform.ir.from_objects.DirectSDFError`, a `TypeError`.
 
 ## 3. Write it as a `CustomSDF` (exact, no Taichi, no IR plumbing)
 

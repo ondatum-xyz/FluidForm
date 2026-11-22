@@ -152,6 +152,44 @@ def test_refusal():
     o.SDF = mine
     check("an .SDF set on an object raises", refused(o.to_ir))
 
+    from fluidform.ir.from_objects import DirectSDFError
+    from fluidform.infills import Gyroid
+    from fluidform.primitives import Primitives
+
+    class TaggedBox(Box):        # plain Python methods that share hook names
+        def _field(self, key):
+            return key
+
+        def to_local(self, p):
+            return p
+
+    c, b = ti.Vector([0.0, 0.0, 0.0]), ti.Vector([1.0, 1.0, 1.0])
+    pts = RNG.uniform(-2, 2, (200, 3))
+    check("a plain method named like a hook (_field, to_local) keeps the Box form",
+          np.abs(TaggedBox(c, b).evaluate(pts) - Box(c, b).evaluate(pts)).max() < 1e-9)
+
+    class Swirl(Gyroid):
+        @ti.func
+        def apply_coords(self, p):
+            return p
+
+    check("a hook given as a @ti.func (apply_coords) raises", refused(lambda: Swirl(1.7, 0.2).to_ir()))
+    check("a bare GeometryObject / Primitives gets the CustomSDF guidance, not 'degenerate input'",
+          refused(GeometryObject().to_ir) and refused(Primitives().to_ir))
+    check("the error is a DirectSDFError (a TypeError)",
+          issubclass(DirectSDFError, TypeError) and not refused(lambda: (_ for _ in ()).throw(TypeError("x"))))
+
+    class Unset(Box):            # an unrelated TypeError from to_ir()
+        def to_ir(self):
+            return float(None)
+
+    try:
+        s2 = Scene(headless=True, objects=[Unset(c, b)])
+        ok = len(s2.objects) == 1
+    except DirectSDFError:
+        ok = False
+    check("an unrelated TypeError in to_ir() doesn't abort Scene()", ok)
+
 
 def test_backends():
     print("G4 backends")

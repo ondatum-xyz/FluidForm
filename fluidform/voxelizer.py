@@ -25,6 +25,9 @@ from ._runtime import ensure_init
 log = logging.getLogger("fluidform")
 
 
+_DEFAULT_COLOR = (0.7, 0.7, 0.7)   # GeometryObject's default colour
+
+
 class SceneVoxelizer:
     """Voxelise a FluidForm Scene into a solid-fill grid with material colours.
 
@@ -118,9 +121,14 @@ class SceneVoxelizer:
             scene, mn + 0.5 * cell, cell, (N, N, N), with_ids=True, rendered=from_grid)
         solid = d < 0.0
         ids = np.where(solid, ids, -1).astype(np.int32)
-        palette = np.array([[float(c) for c in o.material.color] for o in scene.objects], np.float32)
+        palette = np.array([[float(c) for c in o.material.color] for o in scene.objects],
+                           np.float32).reshape(-1, 3)
         colors = np.zeros((N, N, N, 3), np.float32)
-        colors[solid] = palette[ids[solid]]
+        # A solid voxel with no owning object (grid edits beside no enabled
+        # object) gets the default material grey, not a wrapped palette index.
+        known = solid & (ids >= 0) & (ids < len(palette))
+        colors[known] = palette[ids[known]]
+        colors[solid & ~known] = _DEFAULT_COLOR
         log.info(f"[Voxelizer] Voxelised scene at {N}³ in {time.time() - t0:.2f}s")
         return self._finish(solid, ids, colors, N)
 

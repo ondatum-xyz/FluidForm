@@ -212,9 +212,25 @@ def test_step_default_path():
     _assert("grid edits (shell) are not exported" in out, "forcing analytic=True still warns", repr(out))
 
 
+def test_voxelizer_unowned():
+    print("\n2b A solid voxel with no owning object gets the default colour")
+    cube = _cube(color=(1.0, 0.0, 0.0))
+    s = Scene(name="test_issue99_unowned", headless=True, objects=[cube])
+    s.sync_objects_to_gpu()
+    s.shell(1.0)
+    cube.enabled = False           # no sync: the edited grid is still solid
+    res = SceneVoxelizer(s, resolution=32).voxelize()
+    solid = res["solid"]
+    _assert(solid.any() and (res["obj_ids"][solid] == -1).all(), "solid voxels, none owned")
+    _assert(np.allclose(res["colors"][solid], 0.7),
+            "grey, not the last object's red (a wrapped palette[-1])",
+            f"{np.unique(res['colors'][solid].reshape(-1, 3), axis=0)}")
+
+
 def main() -> int:
     test_shell_stl()
     test_voxelizer()
+    test_voxelizer_unowned()
     test_offset_room()
     test_multi_material()
     test_printed_only()

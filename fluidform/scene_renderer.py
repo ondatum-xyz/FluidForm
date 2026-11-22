@@ -51,10 +51,11 @@ def _require_ir(objects):
     """Raise for an object FluidForm can't evaluate (a user class with a
     Taichi `.SDF` of its own): the error names CustomSDF. Other failures
     are left for the viewer to report."""
+    from .ir.from_objects import DirectSDFError
     for obj in objects:
         try:
             obj.to_ir()
-        except TypeError:
+        except DirectSDFError:
             raise
         except Exception:
             pass
@@ -632,6 +633,10 @@ class Scene:
         # them in order at _flush_init(), after the fields they touch exist.
         self._init_queue = []
 
+        # Size of the Taichi overhang_skip field only (the overhang flags of
+        # the first max_objects objects; the WGSL renderer reads `printed`
+        # from the objects themselves). Not a limit on the scene: goes with
+        # the field in plan step 8.
         self.max_objects = 128
         # The scene's box: the union of every object's box (_update_bounds),
         # on the CPU; None for an empty scene. The grid bake fits it.
@@ -1535,13 +1540,7 @@ class Scene:
         self.sync_objects_to_gpu()
 
     def add_object(self, obj):
-        """Append an object to the scene and sync it to the GPU.
-
-        Raises ValueError at capacity — sync_objects_to_gpu() would otherwise
-        silently truncate the extra object rather than upload it.
-        """
-        if len(self.objects) >= self.max_objects:
-            raise ValueError(f"Scene is full (max {self.max_objects} objects)")
+        """Append an object to the scene and sync it."""
         self.replace_objects(self.objects + [obj])
 
     def remove_object(self, index: int):
