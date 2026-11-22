@@ -398,7 +398,7 @@ this fix, that is the next concrete data point needed.
   ratio, but that wasn't measurable on this machine. Not blocking — the
   acceptance criteria are the correctness/no-`to_numpy()` gates, both met.
 
-- **[ ] `Tests/bench/profile_phase20.py` ratio thresholds stale after #40** (S)
+- **[x] `Tests/bench/profile_phase20.py` ratio thresholds stale after #40** (S) — moot: the script was deleted in plan step 5 (the BVH refit it profiled is gone)
   See the #40 correction above: `RATIO_CEILING = {10: 0.50, 50: 0.20, 200:
   0.20}` (line ~75) was calibrated against the old `to_numpy()`-based fluid
   AABB cost, which #40 shrank so much the full-rebuild path is no longer a

@@ -1,17 +1,16 @@
 """
 Tests/test_direct_sdf_guide.py
 ==============================
-The code in Docs/DIRECT_SDF_TO_IR.md, run: a user `direct_sdf` class is a
-`Native` node; the composed equivalent is pure IR with the same field; a
-subclass keeps its IR form unless it overrides `SDF`; bounds need `center` plus
-`aabb_hint` (or a declared box); `Native` is refused by the WGSL and Slang
-backends and its parts can be listed.
+The code in Docs/DIRECT_SDF_TO_IR.md, run: a user `direct_sdf` class (its own
+Taichi `SDF`) raises a TypeError that names CustomSDF, in a Scene, as a CSG
+operand and from to_ir(); the composed equivalent and the CustomSDF version
+have the same field; a subclass keeps its IR form unless it overrides `SDF`.
 
-  G1  the direct class vs the composed shape: same field, different IR
+  G1  the composed shape vs the CustomSDF washer: same field, pure IR
   G2  subclass without / with an SDF override
-  G3  bounds: aabb_hint + center, aabb_hint without center, set_sdf_bounds
-  G4  the backends: composed runs on WGSL (and Slang), Native is refused
-  G5  IR operators on top of a Native, and listing the opaque parts
+  G3  the refusal: to_ir(), Scene(objects=...), replace_objects, a CSG operand,
+      an operator on top, an .SDF set on an object
+  G4  the backends: the composition runs on WGSL (and Slang)
 
 Run standalone:
     python Tests/test_direct_sdf_guide.py
@@ -27,10 +26,10 @@ import taichi as ti
 
 ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 
-from fluidform import ir
+from fluidform import CustomSDF
 from fluidform.geometry_object import GeometryObject
-from fluidform.ir import analysis, numpy_eval, wgsl_emit
-from fluidform.primitives import Box, Cylinder
+from fluidform.ir import analysis, numpy_eval
+from fluidform.primitives import Box, Cylinder, Sphere
 
 RNG = np.random.default_rng(5)
 _results = []
@@ -50,22 +49,11 @@ class Washer(GeometryObject):
     def __init__(self, outer, inner, height, center=ti.Vector([0.0, 0.0, 0.0])):
         super().__init__()
         self.outer, self.inner, self.height, self.center = outer, inner, height, center
-        self.grid_min = (-outer, -height / 2, -outer)
-        self.grid_max = (outer, height / 2, outer)
-
-    @ti.func
-    def _cyl(self, q, r, hh):
-        d = ti.abs(ti.Vector([ti.Vector([q.x, q.z]).norm(), q.y])) - ti.Vector([r, hh])
-        return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
 
     @ti.func
     def SDF(self, p):
         q = p - self.center
-        return ti.max(self._cyl(q, self.outer, self.height * 0.5),
-                      -self._cyl(q, self.inner, self.height))
-
-    def aabb_hint(self):
-        return ((-self.outer, -self.height / 2, -self.outer), (self.outer, self.height / 2, self.outer))
+        return q.norm() - self.outer
 
 
 def washer(outer, inner, height, center=(0.0, 0.0, 0.0)):
@@ -83,76 +71,92 @@ class OddBox(Box):
         return Box.SDF(self, p)
 
 
-class NoCenter(GeometryObject):
-    direct_sdf = True
-
-    @ti.func
-    def SDF(self, p):
-        return p.norm() - 1.0
-
-    def aabb_hint(self):
-        return ((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0))
+def _np_cyl(q, r, hh):
+    d = np.abs(np.stack([np.linalg.norm(q[:, [0, 2]], axis=1), q[:, 1]], 1)) - np.array([r, hh])
+    return np.minimum(np.maximum(d[:, 0], d[:, 1]), 0.0) + np.linalg.norm(np.maximum(d, 0.0), axis=1)
 
 
-def class_sdf(obj, pts):
-    @ti.kernel
-    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(p[i])
+class CustomWasher(CustomSDF):
+    HELPERS = """
+fn PFX_cyl(q: vec3<f32>, r: f32, hh: f32) -> f32 {
+    let d = abs(vec2<f32>(length(q.xz), q.y)) - vec2<f32>(r, hh);
+    return min(max(d.x, d.y), 0.0) + length(max(d, vec2<f32>(0.0)));
+}"""
+    WGSL = "return max(PFX_cyl(p, k[0], k[2] * 0.5), -PFX_cyl(p, k[1], k[2]));"
+    LIPSCHITZ, EXACT = 1.0, True
 
-    out = np.empty(len(pts), np.float32)
-    run(np.ascontiguousarray(pts, np.float32), out)
-    return out
+    def __init__(self, outer, inner, height, **kw):
+        super().__init__(**kw)
+        self.outer, self.inner, self.height = outer, inner, height
+
+    def sdf_params(self):
+        return (self.outer, self.inner, self.height)
+
+    def sdf_numpy(self, p, k):
+        return np.maximum(_np_cyl(p, k[0], k[2] / 2), -_np_cyl(p, k[1], k[2]))
+
+    def sdf_bounds(self):
+        return (-self.outer, -self.height / 2, -self.outer), (self.outer, self.height / 2, self.outer)
+
+
+def refused(fn):
+    """Whether fn() raises the direct_sdf TypeError (it names CustomSDF)."""
+    try:
+        fn()
+    except TypeError as e:
+        return "CustomSDF" in str(e)
+    return False
 
 
 def test_equivalence():
-    print("G1 the direct class and the composed shape")
-    direct, composed = Washer(2.0, 0.8, 0.5), washer(2.0, 0.8, 0.5)
-    td, tc = direct.to_ir(), composed.to_ir()
+    print("G1 the composed shape and the CustomSDF washer")
+    composed, custom = washer(2.0, 0.8, 0.5), CustomWasher(2.0, 0.8, 0.5)
+    tc, tu = composed.to_ir(), custom.to_ir()
     pts = RNG.uniform(-3, 3, (3000, 3))
-    err = np.abs(class_sdf(direct, pts) - numpy_eval.evaluate(tc, pts)).max()
-    check("same field (max difference < 1e-5)", err < 1e-5, f"{err:.1e}")
-    check("the class is Native, the composition has none",
-          isinstance(td, ir.Native) and not any(isinstance(x, ir.Native) for x in ir.walk(tc)),
-          f"{type(td).__name__} vs {type(tc).__name__}")
-    check("only the composition is supported by the WGSL emitter",
-          not wgsl_emit.supported(td) and wgsl_emit.supported(tc))
-    moved = washer(2.0, 0.8, 0.5, center=(1.0, 2.0, 3.0))
-    err = np.abs(class_sdf(Washer(2.0, 0.8, 0.5, ti.Vector([1.0, 2.0, 3.0])), pts)
-                 - numpy_eval.evaluate(moved.to_ir(), pts)).max()
-    check("and with a centre", err < 1e-5, f"{err:.1e}")
+    err = np.abs(numpy_eval.evaluate(tc, pts) - numpy_eval.evaluate(tu, pts)).max()
+    check("same field (max difference < 1e-6)", err < 1e-6, f"{err:.1e}")
+    lo, hi = analysis.bounds(tc)
+    check("and has bounds", np.all(np.asarray(lo) <= [-2, -0.25, -2]) and np.all(np.asarray(hi) >= [2, 0.25, 2]))
+    moved, moved_c = washer(2.0, 0.8, 0.5, center=(1.0, 2.0, 3.0)), CustomWasher(2.0, 0.8, 0.5, center=(1.0, 2.0, 3.0))
+    err = np.abs(numpy_eval.evaluate(moved.to_ir(), pts) - numpy_eval.evaluate(moved_c.to_ir(), pts)).max()
+    check("and with a centre", err < 1e-6, f"{err:.1e}")
 
 
 def test_subclass():
     print("G2 subclasses")
     c, b = ti.Vector([0.0, 0.0, 0.0]), ti.Vector([1.0, 1.0, 1.0])
-    check("a subclass that does not override SDF is IR (no Native)",
-          not any(isinstance(x, ir.Native) for x in ir.walk(MyBox(c, b).to_ir())))
-    check("one that overrides SDF is Native", isinstance(OddBox(c, b).to_ir(), ir.Native))
+    tree = MyBox(c, b).to_ir()
+    pts = RNG.uniform(-2, 2, (500, 3))
+    err = np.abs(numpy_eval.evaluate(tree, pts) - Box(c, b).evaluate(pts)).max()
+    check("a subclass that does not override SDF keeps the Box form", err < 1e-9, f"{err:.1e}")
+    check("one that overrides SDF raises", refused(lambda: OddBox(c, b).to_ir()))
 
 
-def test_bounds():
-    print("G3 bounds")
-    w = Washer(2.0, 0.8, 0.5).to_ir()
-    lo, hi = analysis.bounds(w)
-    check("aabb_hint with a centre gives the IR a box", np.allclose(lo, [-2, -0.25, -2]) and np.allclose(hi, [2, 0.25, 2]))
-    o = NoCenter()
-    check("aabb_hint without a centre gives none (unbounded)", analysis.bounds(o.to_ir()) is None
-          and o.sdf_bounds_hint() is None)
-    o.set_sdf_bounds((-1, -1, -1), (1, 1, 1))
-    check("set_sdf_bounds declares a world box", o.sdf_bounds_hint() == ((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)))
+def test_refusal():
+    print("G3 the refusal")
+    from fluidform import Scene
+    check("to_ir() raises, naming CustomSDF", refused(lambda: Washer(2.0, 0.8, 0.5).to_ir()))
+    check("Scene(objects=...) raises", refused(lambda: Scene(headless=True, objects=[Washer(2.0, 0.8, 0.5)])))
+    s = Scene(headless=True, objects=[Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0)])
+    check("replace_objects raises", refused(lambda: s.replace_objects([Washer(2.0, 0.8, 0.5)])))
+    check("and leaves the scene as it was", len(s.objects) == 1 and isinstance(s.objects[0], Sphere))
+    check("a CSG operand raises", refused(
+        lambda: Box(ti.Vector([0.0, 0.0, 0.0]), ti.Vector([1.0, 1.0, 1.0])).union(Washer(2.0, 0.8, 0.5)).to_ir()))
+    check("an operator on top raises", refused(lambda: Washer(2.0, 0.8, 0.5).apply_twist(0.3).to_ir()))
+    o = Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0)
+
+    @ti.func
+    def mine(p):
+        return p.norm() - 2.0
+
+    o.SDF = mine
+    check("an .SDF set on an object raises", refused(o.to_ir))
 
 
 def test_backends():
     print("G4 backends")
     from fluidform.ir import wgsl_run
-    td, tc = Washer(2.0, 0.8, 0.5).to_ir(), washer(2.0, 0.8, 0.5).to_ir()
-    try:
-        wgsl_run.compile(td)
-        refused = False
-    except NotImplementedError as e:
-        refused = "no WGSL form" in str(e)
-    check("the WGSL runner refuses a Native tree", refused)
+    tc = washer(2.0, 0.8, 0.5).to_ir()
     if not wgsl_run.available():
         print("  [SKIP] no wgpu adapter")
         return
@@ -168,22 +172,11 @@ def test_backends():
         print("  [SKIP] Slang: slangpy is not installed")
 
 
-def test_operators():
-    print("G5 operators over a Native, listing the opaque parts")
-    t = Washer(2.0, 0.8, 0.5).apply_twist(0.3).to_ir()
-    check("apply_twist over a Native is a Twist over it", isinstance(t, ir.Twist) and isinstance(t.child, ir.Native))
-    check("its Lipschitz constant counts only the stretch the IR adds (native = 1)",
-          1.0 < analysis.lipschitz(t, analysis.bounds(t), native=1.0) < float("inf"))
-    check("and is unknown otherwise", analysis.lipschitz(t, analysis.bounds(t)) == float("inf"))
-    check("ir.walk lists the opaque parts", [type(x).__name__ for x in ir.walk(t) if isinstance(x, ir.Native)] == ["Native"])
-
-
 if __name__ == "__main__":
     test_equivalence()
     test_subclass()
-    test_bounds()
+    test_refusal()
     test_backends()
-    test_operators()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

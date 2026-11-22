@@ -183,8 +183,11 @@ part.to_ir()   # Twist(Intersect(Transform(Box), Transform(Gyroid)))
   `ir.Native(my_func)` composes one into a tree directly.
 - **Opt-out**: `FLUIDFORM_IR=0`, or `fluidform.ir.set_routing(False)`
   before composing, restores the closures.
+  (Removed in plan step 5, 2026-11-22, with the `Native` node, the closures and
+  the renderer's type-id dispatch: every operator records IR, and a user Taichi
+  `SDF` raises a TypeError pointing to `CustomSDF`. See Docs/DIRECT_SDF_TO_IR.md.)
 
-`Tests/test_sdf_ir_routing.py` (suite `sdf_ir_routing`, 54 checks) builds 20
+`Tests/test_sdf_ir_routing.py` (suite `sdf_ir_routing`, 54 checks; removed in step 5) built 20
 compositions both ways, covering IR-only, Native bases and closure/IR mixes
 in both orders, and requires the two `.SDF`s to agree on 8k points. They
 agree **bit for bit** in every case. For the fully IR cases, NumPy evaluating
@@ -199,6 +202,8 @@ printability and the examples' geometry suites all go through the routed
 operators. The Metal-only goldens and timing suites weren't run here.
 
 ## Phase 3: the renderer uses the IR
+
+*(Historical: the IR entries, `ir_params` and type_id 33 described here were removed in plan step 5.)*
 
 Four changes, all limited to objects whose `.SDF` the IR built; with
 `FLUIDFORM_IR=0` the renderer behaves exactly as before. `obj.SDF` itself

@@ -33,11 +33,11 @@ def wgsl_inputs(scene, **kw):
 
 
 def trees(scene, fields=None):
-    """The objects' trees as the WGSL renderer draws them: Taichi-only parts baked
-    (``bake.wgsl_tree``) and field-driven lattices given the scene's field."""
-    from . import bake, scene_field
+    """The objects' trees as the WGSL renderer draws them: field-driven lattices
+    given the scene's field."""
+    from . import scene_field
     show, density, on, strength, version = (fields or read_fields(scene, ("field",)))["field"]
-    return [scene_field.with_field(bake.wgsl_tree(o), scene, (on, strength)) for o in scene.objects]
+    return [scene_field.with_field(o.to_ir(), scene, (on, strength)) for o in scene.objects]
 
 
 def hidden(scene, fields=None):

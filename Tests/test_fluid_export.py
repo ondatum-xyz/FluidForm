@@ -12,8 +12,6 @@ I2  freeze_fluid on a spherical cluster returns a trimesh.Trimesh
 I3  Mesh volume is within 20% of the analytic sphere volume (4/3)πR³
     where R = particle cluster radius + smooth-union reach (~0.35)
 I4  freeze_fluid writes a valid STL file to disk when filename is given
-I5  MarchingCubes.export_sdf_to_stl calls scene_sdf_with_id with the
-    correct three-argument signature (Phase 10 regression check)
 
 Run:
     python Tests/test_fluid_export.py
@@ -213,41 +211,6 @@ def test_i4_stl_file_written():
                     f"disk={len(reloaded.faces)}  mem={len(mesh.faces)}")
 
 
-def test_i5_marching_cubes_phase10_signature():
-    """I5 — MarchingCubes calls scene_sdf_with_id with d_total=0.0 (Phase 10 fix).
-
-    Verifies statically that the Phase 10 regression introduced in
-    MarchingCubes.export_sdf_to_stl and export_multi_material_stl
-    (missing third argument) is fixed.
-    """
-    print("\nI5  MarchingCubes Phase 10 signature regression")
-    import ast
-    import inspect
-    from fluidform.marching_cubes import MarchingCubes
-
-    src = inspect.getsource(MarchingCubes)
-    tree = ast.parse(src)
-
-    bad_calls = []
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        # Look for scene_sdf_with_id(...) calls
-        func = node.func
-        func_name = ""
-        if isinstance(func, ast.Attribute):
-            func_name = func.attr
-        if func_name == "scene_sdf_with_id" and len(node.args) < 3:
-            bad_calls.append(f"line {node.lineno}: {ast.unparse(node)}")
-        # Look for get_object_sdf(...) calls
-        if func_name == "get_object_sdf" and len(node.args) < 3:
-            bad_calls.append(f"line {node.lineno}: {ast.unparse(node)}")
-
-    _assert(len(bad_calls) == 0,
-            "All SDF calls in MarchingCubes.py pass d_total argument",
-            "; ".join(bad_calls) if bad_calls else "")
-
-
 # ─────────────────────────────────────────────────────────────────────────────
 # Entry point
 # ─────────────────────────────────────────────────────────────────────────────
@@ -261,7 +224,6 @@ if __name__ == "__main__":
     test_i2_spherical_cluster_produces_mesh()
     test_i3_volume_within_tolerance()
     test_i4_stl_file_written()
-    test_i5_marching_cubes_phase10_signature()
 
     print()
     if _failures:

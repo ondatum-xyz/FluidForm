@@ -2,7 +2,6 @@ import logging
 import contextlib
 
 import numpy as np
-import taichi as ti
 import trimesh
 from skimage import measure
 
@@ -12,39 +11,11 @@ from .fluid_system import FluidSystem
 log = logging.getLogger("fluidform")
 
 
-# Sampling kernels. The grids are ndarrays, not fields: an ndarray is freed
-# with its last reference, where every field allocation is a new SNode tree
-# that lives as long as the process (512 at most). So exporting again, from
-# a button say, compiles nothing new (kernels are instantiated once per
-# scene) and allocates nothing that outlives the call.
-@ti.kernel
-def _sample_scene(scene: ti.template(), out: ti.types.ndarray(dtype=ti.f32, ndim=3),
-                  b_min: ti.types.vector(3, ti.f32), step: ti.types.vector(3, ti.f32)):
-    for i, j, k in ti.ndrange(out.shape[0], out.shape[1], out.shape[2]):
-        d, _ = scene.scene_sdf_with_id(b_min + ti.Vector([i, j, k], dt=ti.f32) * step, 0, 0.0)
-        out[i, j, k] = d
-
-
-@ti.kernel
-def _sample_rendered(scene: ti.template(), out: ti.types.ndarray(dtype=ti.f32, ndim=3),
-                     b_min: ti.types.vector(3, ti.f32), step: ti.types.vector(3, ti.f32)):
-    """The SDF as rendered, grid edits included (Scene.rendered_sdf)."""
-    for i, j, k in ti.ndrange(out.shape[0], out.shape[1], out.shape[2]):
-        out[i, j, k] = scene.rendered_sdf(b_min + ti.Vector([i, j, k], dt=ti.f32) * step)
-
-
-@ti.kernel
-def _sample_object(scene: ti.template(), obj_idx: ti.i32, out: ti.types.ndarray(dtype=ti.f32, ndim=3),
-                   b_min: ti.types.vector(3, ti.f32), step: ti.types.vector(3, ti.f32)):
-    for i, j, k in ti.ndrange(out.shape[0], out.shape[1], out.shape[2]):
-        out[i, j, k] = scene.get_object_sdf(obj_idx, b_min + ti.Vector([i, j, k], dt=ti.f32) * step, 0.0)
-
-
 def _sampling_grid(scene, resolution):
     """Where to sample: (origin, step, shape). Cubic voxels, `resolution`
     samples along the longest axis, over the scene's geometry.
 
-    The bounds are the BVH root's (the objects' own boxes, so tight on the
+    The bounds are the scene box's (the objects' own boxes, so tight on the
     part, issue #92), clipped to the build volume when there is one (it
     bounds unbounded objects such as infills), with 5% padding: marching
     cubes needs an outside sample past the last surface voxel to place the
@@ -58,11 +29,11 @@ def _sampling_grid(scene, resolution):
     build volume (below the plate, #174), so it isn't clipped to it.
     """
     lo = hi = None
-    scene._build_bvh()  # no-op if the BVH is already current
-    # The BVH holds disabled objects too (printed_only() just switches them
+    scene._update_bounds()  # no-op if the scene box is current
+    # The scene box holds disabled objects too (printed_only() just switches them
     # off), so when some are off, bound the enabled ones instead: exporting
     # one part of a wide scene shouldn't spend the resolution on the rest.
-    # Fluids and unbounded objects (lattices) fall back to the root box.
+    # Fluids and unbounded objects (lattices) fall back to the scene box.
     # Grid edits (shell, offset, booleans) have their own bounds.
     live = [o for o in scene.objects if getattr(o, "enabled", True)]
     if scene.has_grid_edits:
@@ -72,10 +43,8 @@ def _sampling_grid(scene, resolution):
         if not any(unb for _, _, unb in boxes):
             lo = np.min([np.asarray(b[0], dtype=np.float64) for b in boxes], axis=0)
             hi = np.max([np.asarray(b[1], dtype=np.float64) for b in boxes], axis=0)
-    if lo is None and scene.num_bvh_nodes > 0 and int(scene.root_idx[None]) >= 0:
-        root = scene.bvh_nodes[int(scene.root_idx[None])]
-        lo = np.array([float(root.min.x), float(root.min.y), float(root.min.z)])
-        hi = np.array([float(root.max.x), float(root.max.y), float(root.max.z)])
+    if lo is None and scene.scene_aabb is not None:
+        lo, hi = (np.asarray(v, np.float64) for v in scene.scene_aabb)
     # Not with grid edits: the grid is already bounded (build volume plus
     # the room an edit needed, issue #174), and a part on the plate that
     # was shelled or offset has wall below the plate.
@@ -111,11 +80,6 @@ class MarchingCubes:
         with scene.printed_only() if printed_only else contextlib.nullcontext():
             origin, step, shape = _sampling_grid(scene, resolution)
             data = scene_sampling.sample_grid(scene, origin, step, shape, rendered=True)
-            if data is None:  # a Native object, or grid edits beside non-bakeable ones: the Taichi kernels
-                grid = ti.ndarray(ti.f32, shape=shape)
-                sample = _sample_rendered if scene.has_grid_edits else _sample_scene
-                sample(scene, grid, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
-                data = grid.to_numpy()
         return _to_mesh(data, origin, step)
 
     @staticmethod
@@ -190,23 +154,15 @@ class MarchingCubes:
 
         with scene.printed_only() if printed_only else contextlib.nullcontext():
             origin, step, shape = _sampling_grid(scene, resolution)
-            grid = ti.ndarray(ti.f32, shape=shape)
-            o_v, s_v = ti.Vector(origin.tolist()), ti.Vector(step.tolist())
             log.info(f"[MarchingCubes] Multi-material export: {len(groups)} material group(s), "
                   f"resolution={resolution}")
             # Each group's SDF: the union (minimum) of its objects' SDFs.
             group_sdfs = []
             for obj_indices in groups.values():
-                combined = None
-                for obj_idx in obj_indices:
-                    _sample_object(scene, obj_idx, grid, o_v, s_v)
-                    d = grid.to_numpy()
-                    combined = d if combined is None else np.minimum(combined, d)
-                group_sdfs.append(combined)
+                group_sdfs.append(scene_sampling.sample_grid(scene, origin, step, shape, only=set(obj_indices)))
             edited = None
             if scene.has_grid_edits:
-                _sample_rendered(scene, grid, o_v, s_v)
-                edited = grid.to_numpy()
+                edited = scene_sampling.sample_grid(scene, origin, step, shape, rendered=True)
             written = []
             for mat_idx, color_key in enumerate(groups):
                 combined = group_sdfs[mat_idx]

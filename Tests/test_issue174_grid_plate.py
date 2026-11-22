@@ -62,18 +62,11 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
         _failures.append(msg)
 
 
-@ti.kernel
-def _probe(s: ti.template(), pts: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-           out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-    for i in pts:
-        out[i] = s.sample_sdf_grid(pts[i])
-
-
 def _column(s, x, z, ys):
-    pts = np.array([[x, y, z] for y in ys], np.float32)
-    out = np.zeros(len(pts), np.float32)
-    _probe(s, pts, out)
-    return out
+    """The baked grid up a column (the renderer's lookup, on NumPy)."""
+    from fluidform.scene_sampling import _grid_values
+    pts = np.array([[x, y, z] for y in ys], np.float64)
+    return _grid_values(s, pts).astype(np.float32)
 
 
 def _scene(center_y):

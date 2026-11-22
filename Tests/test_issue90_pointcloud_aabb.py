@@ -17,8 +17,9 @@ center"; PointCloud used to store bounds in WORLD space while having
 leaf -- not just a loose bound, but one that fails to contain the geometry
 it's supposed to cull for.
 
-This test drives the real `_build_bvh` via a headless Scene and checks the
-actual leaf AABB contains every loaded point, for both load_from_numpy (CPU
+This test drives the scene's box (Scene._object_leaf_aabb; the GPU BVH and
+`_build_bvh` went in plan step 5) via a headless Scene and checks the leaf
+AABB contains every loaded point, for both load_from_numpy (CPU
 path) and add_points (GPU path), at a center far from the origin.
 
 Usage
@@ -66,14 +67,10 @@ _POINTS = np.array(
 
 
 def _leaf_aabb(scene, obj):
-    idx = scene.objects.index(obj)
-    for n in range(scene.num_bvh_nodes):
-        node = scene.bvh_nodes[n]
-        if int(node.obj_id) == idx:
-            lo = np.array([float(node.min[0]), float(node.min[1]), float(node.min[2])])
-            hi = np.array([float(node.max[0]), float(node.max[1]), float(node.max[2])])
-            return lo, hi
-    return None
+    """The object's world box as the scene box uses it (Scene._object_leaf_aabb,
+    which replaced the GPU BVH leaf in plan step 5)."""
+    lo, hi, _ = scene._object_leaf_aabb(obj)
+    return np.asarray(lo, np.float64), np.asarray(hi, np.float64)
 
 
 def _points_inside(pts, lo, hi, tol=1e-4):
@@ -95,17 +92,17 @@ def test_load_from_numpy_bounds_are_local():
 
     scene = Scene(name="test_issue90_load", res=(64, 64), objects=[pc], headless=True)
     leaf = _leaf_aabb(scene, pc)
-    _assert(leaf is not None, "PointCloud has a BVH leaf")
+    _assert(leaf is not None, "PointCloud has a scene box")
     if leaf is not None:
         lo, hi = leaf
         _assert(_points_inside(_POINTS, lo, hi),
-                "every loaded point falls inside its own BVH leaf AABB",
+                "every loaded point falls inside its own scene box",
                 f"points={_POINTS.tolist()}, leaf=({lo.tolist()}, {hi.tolist()})")
         # The leaf must be centered near `center`, not near 2*center (the
         # double-count's signature) or near the origin (bounds ignored).
         leaf_mid = (lo + hi) * 0.5
         _assert(np.linalg.norm(leaf_mid - np.array(_CENTER)) < 1.0,
-                "BVH leaf is centered near `center`, not double-offset",
+                "its box is centered near `center`, not double-offset",
                 f"leaf_mid={leaf_mid}, center={_CENTER}")
 
 
@@ -124,12 +121,12 @@ def test_add_points_gpu_path_bounds_are_local():
 
     scene = Scene(name="test_issue90_add", res=(64, 64), objects=[pc], headless=True)
     leaf = _leaf_aabb(scene, pc)
-    _assert(leaf is not None, "PointCloud has a BVH leaf")
+    _assert(leaf is not None, "PointCloud has a scene box")
     if leaf is not None:
         lo, hi = leaf
         world_pts = local_offsets.to_numpy() + np.array(_CENTER)
         _assert(_points_inside(world_pts, lo, hi),
-                "every GPU-inserted point falls inside its own BVH leaf AABB",
+                "every GPU-inserted point falls inside its own scene box",
                 f"points={world_pts.tolist()}, leaf=({lo.tolist()}, {hi.tolist()})")
 
 

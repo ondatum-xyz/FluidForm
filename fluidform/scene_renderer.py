@@ -25,124 +25,39 @@ from ._runtime import enable_console_logging, ensure_init
 
 log = logging.getLogger("fluidform")
 
-# Class-name → type_id mapping used by evaluate_primitive's compile-time
-# branch gating.  Mirror of the dispatch table in sync_objects_to_gpu — keep
-# the two in lock-step.  See _collect_used_type_ids() for usage.
-# type_id 11 is permanently retired: Capsule used to be its own analytic
-# primitive, but it's mathematically a RoundCone with r1 == r2, so
-# Primitives.Capsule is now a thin factory that returns a RoundCone (type_id
-# 26) instead — no Python object is ever named 'Capsule' at runtime anymore.
-# Old saved scenes with "class": "Capsule" still load fine (SceneIO's loader
-# calls the factory, which hands back a RoundCone), so the gap is left
-# unused rather than renumbering every subsequent id.
-_TYPE_ID_MAP = {
-    'Box': 0, 'Sphere': 1, 'Cylinder': 2,
-    'Gyroid': 3, 'SchwarzP': 4, 'SchwarzD': 5, 'GridLattice': 6,
-    'Lidinoid': 7, 'Neovius': 8, 'Thread': 9, 'Torus': 10,
-    'Cone': 12, 'Helix': 13, 'Pipe': 14,
-    'Pyramid': 15, 'RoundedBox': 16, 'Ellipsoid': 17, 'HexPrism': 18,
-    'Octahedron': 19, 'RoundedCylinder': 20, 'Link': 21,
-    'TriangularPrism': 22, 'CutSphere': 23, 'CutHollowSphere': 24,
-    'SolidAngle': 25, 'RoundCone': 26, 'DeathStar': 27, 'Vesica': 28,
-    'FischerKoch': 29, 'SplitP': 30, 'GyroidShell': 31,
-    'FluidSystem': 32,
-    'Polyhedron': 33, 'Spline': 33, 'Sweep': 33, 'LineSegments': 33,
-    'RevolutionSolid': 33, 'MeshObject': 33,
-}
-
-# Classes that bake their own private SDF grid at construction time (Python-
-# side, via trimesh/quickhull/Catmull-Rom baking) rather than being evaluated
-# through evaluate_primitive's per-type analytic branches. They all share
-# type_id 33: params.x is an index into Scene.grid_objects, resolved via a
-# ti.static-unrolled loop (same pattern as FluidSystem/type_id 32) that calls
-# the object's own `SDF(p)` — its private grid lookup — directly.
+# Classes whose SDF reads a grid or table of their own baked at construction
+# (Python-side, via trimesh/quickhull/Catmull-Rom baking). Their box comes
+# from that grid's grid_min/grid_max (or bounds_min/bounds_max).
 _GRID_BACKED_TYPE_NAMES = {
     'Polyhedron', 'Spline', 'Sweep', 'LineSegments', 'RevolutionSolid', 'MeshObject',
 }
 
 
 def _is_grid_backed(obj) -> bool:
-    """True for objects that must be dispatched via type_id=33 rather than
-    an analytic type_id branch: the six classes above, any object that
-    opts in via `direct_sdf = True` (see below), OR any object whose `SDF`
-    has been replaced by one of GeometryObject's closure-based operators
-    (`tile`, `surface_roughen`, `apply_twist`/`apply_bend`/..., `as_surface`/
-    `thicken`).
-
-    `direct_sdf` (a class or instance attribute, default False on
-    GeometryObject) is the duck-typed escape hatch for third-party analytic
-    primitives outside this module's whitelist: a class with its own
-    class-level `@ti.func SDF` (not an instance-level closure) that wants
-    the same direct-`.SDF(p)` dispatch this project's six grid classes get,
-    without being renamed into `_GRID_BACKED_TYPE_NAMES` (which this module
-    would have no way to know about) or faked into looking like a
-    closure-wrapped object. Such an object must still set its own
-    `grid_min`/`grid_max` (or `bounds_min`/`bounds_max`) for `_build_bvh` to
-    compute a correct AABB — see the grid-backed branch there.
-
-    Every closure operator does `self.SDF = new_sdf`, which — because no
-    primitive class ever assigns `self.SDF` itself (they all define it as
-    a class-level @ti.func method) — shows up as `'SDF' in vars(obj)` only
-    once an instance has been wrapped. Detecting this matters: analytic
-    type_ids (0-31) are dispatched in evaluate_primitive via a hardcoded
-    formula reading `params` from obj_buffer — they never call the Python
-    object's own `.SDF()` at all, so a plain analytic dispatch silently
-    ignores any closure-based wrapping applied to it (confirmed empirically:
-    a twisted Box baked byte-identical to a plain Box before this check
-    existed). Routing wrapped objects through type_id=33's `.SDF(p)` call
-    instead makes the wrapping actually take effect on the GPU.
-
-    Deliberately EXCLUDES `union`/`subtraction`/`intersection`: those also
-    reassign `self.SDF`, but CSG already has its own correct, efficient
-    GPU-native representation (`obj.csg_type`/`csg_other`, blended in
-    `_eval_obj_sdf` via two evaluate_primitive calls on `type_id`/
-    `aux_type_id`). Routing a CSG object through type_id=33 as well would
-    double-apply the blend — once inside the closure (which itself already
-    computes the full union/subtraction/intersection), once again via
-    `csg_mode` on top of that — silently producing wrong geometry, on top of
-    inlining a full closure chain per CSG object that balloons compile time.
-    A CSG aux operand that is itself further CSG-composed gets caught by
-    `sync_objects_to_gpu`'s `_csg_sync_error` check before it ever reaches
-    here (see `GeometryObject._record_csg_sync_hazard`), so this guard is a
-    no-op for aux objects and only matters for the main slot. `direct_sdf`
-    objects are subject to the same CSG-on-GPU caveat as the six grid
-    classes: a *single* GPU-side CSG op against a `direct_sdf` main object
-    would double-apply for the same reason, so callers should not
-    boolean-compose `direct_sdf` scene objects — this function doesn't (and
-    can't) prevent that, it only handles dispatch.
-    """
-    if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES:
-        return True
-    if getattr(obj, 'direct_sdf', False):
-        return True
-    if _ir_rerouted(obj):
-        return True
-    if getattr(obj, 'csg_type', 0) != 0:
-        return False
-    return 'SDF' in vars(obj)
+    """True for the classes above and any library object that sets
+    `direct_sdf = True` (references, point clouds, evolving sections, the
+    fractal manifold): their box is their own grid_min/grid_max."""
+    return obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or bool(getattr(obj, 'direct_sdf', False))
 
 
-def _ir_rerouted(obj) -> bool:
-    """A CSG-composed object whose IR-built `.SDF` the obj_buffer CSG slot
-    can't express (CSG then a warp, chained CSG, a composed operand — see
-    GeometryObject._ir_renders_whole). It renders through type_id 33 with
-    its whole `.SDF`; its csg_* attributes are not encoded on the GPU."""
-    whole = getattr(obj, '_ir_renders_whole', None)
-    return getattr(obj, 'csg_type', 0) != 0 and whole is not None and whole()
+def _is_composed(obj) -> bool:
+    """True once an operator (CSG, a warp, tile...) has been applied: the
+    object's box is then the one proven from its IR."""
+    built = getattr(obj, '_ir_built', None)
+    return bool(built is not None and built())
 
 
-# csg_mode offset marking a rerouted object's composition (10 + csg_type):
-# its `.SDF` already applies it, so _eval_obj_sdf must not blend again, but
-# relaxed tracing still needs to know the field came from a subtraction or
-# intersection.
-_IR_CSG_MODE_OFFSET = 10
-
-
-def _ir_guard_values(tree):
-    """analysis.guard_values: the sphere-tracing guard for an IR tree whose
-    field overestimates distance (Docs/SDF_IR.md)."""
-    from .ir import analysis
-    return analysis.guard_values(tree)
+def _require_ir(objects):
+    """Raise for an object FluidForm can't evaluate (a user class with a
+    Taichi `.SDF` of its own): the error names CustomSDF. Other failures
+    are left for the viewer to report."""
+    for obj in objects:
+        try:
+            obj.to_ir()
+        except TypeError:
+            raise
+        except Exception:
+            pass
 
 
 def _ir_finite_bounds(tree):
@@ -151,117 +66,11 @@ def _ir_finite_bounds(tree):
     return analysis.finite_bounds(tree)
 
 
-def _ir_twist_child_lipschitz(tree, region):
-    """Lipschitz bound of the child under a root twist stack, over what
-    `region` maps to: the region swept round the twist axis (see
-    analysis.point_guard_child_lipschitz). The per-point guard multiplies it
-    by the stack's own stretch at each point's radius."""
-    from .ir import analysis
-    return analysis.point_guard_child_lipschitz(tree, region)
-
-
-# A guard whose region never ends and whose scale is 1: the unguarded field.
-_IR_GUARD_OFF = ((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), 1e30, 1.0)
-
-
-class _IREntry:
-    """A grid object whose `.SDF` the IR built, as one Scene renders it.
-
-    `live` (the tree has no Native part): the scene evaluates the tree's
-    structure, captured here, with its values read from `Scene.ir_params`
-    at [offset, offset + size): PARAMs, then 9 guard slots (lo, hi, margin,
-    1/L, child L) when the structure has a twist or shear. `twist_point`
-    (the root is a stack of Twists over a child with no warp) makes the guard per point:
-    the twist's stretch at each point's radius times child L, capped at L. sync_objects_to_gpu
-    rewrites them from `obj.to_ir()`, so moving or re-parameterising the
-    object needs no recompile, and `bounds` is always the bounds of what was
-    last uploaded, which is what the BVH certifies.
-
-    Not live: a Native part bakes its own values at trace time, like the
-    closures. The scene calls `.SDF` as before, with a guard computed at
-    trace time from the same attributes, and certifies no bounds (the BVH
-    leaf stays unbounded), since later edits can't reach the kernel.
-    """
-
-    GUARD_SLOTS = 9
-
-    def __init__(self, obj, offset):
-        from .ir import nodes as irn
-        self.obj = obj
-        self.tree = obj.to_ir()
-        self.key = irn.structural_key(self.tree)
-        nodes = list(irn.walk(self.tree))
-        self.live = not any(isinstance(nd, irn.Native) for nd in nodes)
-        self.offset = offset
-        self.n_params = len(irn.param_values(self.tree)) if self.live else 0
-        self.guarded = self.live and any(isinstance(nd, (irn.Twist, irn.Shear)) for nd in nodes)
-        self.size = self.n_params + (self.GUARD_SLOTS if self.guarded else 0)
-        from .ir import analysis
-        self.twist_point = self.guarded and analysis.point_guard(self.tree) is not None
-        self.bounds = None
-        self._warned = False
-
-    def current_values(self):
-        """(slot values, bounds) from obj's current tree, or None when its
-        structure no longer matches the compiled one."""
-        from .ir import nodes as irn
-        tree = self.obj.to_ir()
-        if irn.structural_key(tree) != self.key:
-            if not self._warned:
-                self._warned = True
-                log.warning(
-                    f"[FluidForm] {self.obj.display_name}'s composition changed after "
-                    f"this scene collected it; it keeps rendering the old one "
-                    f"(re-create the scene to pick up the new structure).")
-            return None
-        values = list(irn.param_values(tree))
-        if self.guarded:
-            g = _ir_guard_values(tree)
-            lo, hi, margin, inv_l = g or _IR_GUARD_OFF
-            child_l = 1.0
-            if g is not None and self.twist_point:
-                region = (np.asarray(lo) - margin, np.asarray(hi) + margin)
-                child_l = _ir_twist_child_lipschitz(tree, region)
-            values += [*lo, *hi, margin, inv_l, child_l]
-        return values, _ir_finite_bounds(tree)
-
-
-# Offset added to a TPMS lattice's packed `lattice_type` param (params.z)
-# when `Lattice.invert` is set. evaluate_primitive strips it before the
-# field-driven +10/+20 modes are decoded and flips the level set's sign.
-_LATTICE_INVERT_OFFSET = 100.0
-
-
-def _thread_params(obj):
-    """Pack a Thread into evaluate_primitive's 4 float params (type_id 9).
-
-    (major_r, half_len, pitch, taper_r) leaves no slot for the two remaining
-    Python-side constants, so they ride on signs (both fields are otherwise
-    always positive): major_r < 0 -> internal thread (tapped pocket);
-    half_len < 0 -> 55 deg Whitworth/BSP form (depth 2H/3, H = 0.9605p)
-    instead of 60 deg ISO/UN (depth 5/8 * sqrt(3)/2 * p).
-    """
-    whitworth = obj.thread_depth > 0.6 * obj.pitch  # 0.6403p vs 0.5413p
-    return (obj.major_r if obj.external else -obj.major_r,
-            -obj.half_len if whitworth else obj.half_len,
-            obj.pitch, obj.taper_r)
-
-
-def _lattice_mode_param(obj) -> float:
-    """params.z for a TPMS lattice: lattice_type (+10/+20 field modes),
-    plus _LATTICE_INVERT_OFFSET when the lattice is inverted, so the GPU
-    evaluates the same labyrinth as `Lattice.SDF`."""
-    mode = float(obj.lattice_type)
-    if getattr(obj, 'invert', 0):
-        mode += _LATTICE_INVERT_OFFSET
-    return mode
-
-
 def _quat_rotate_np(q, v):
     """Rotate a numpy vec3 `v` by quaternion `q` = [x, y, z, w] (numpy, CPU-side).
 
     Mirrors GeometryObject.rotate_vector's @ti.func formula exactly, for use
-    in _build_bvh's Python-side AABB computation (no Taichi kernel needed).
+    in _update_bounds' Python-side box computation.
     """
     q_xyz = q[:3]
     uv = np.cross(q_xyz, v)
@@ -276,7 +85,7 @@ def _world_aabb_from_local(center, orientation, local_min, local_max):
 
     Transforms all 8 corners (rather than e.g. a circumscribing-sphere
     shortcut) so the box stays exactly conservative — no looser than it has
-    to be — under an arbitrary rotation, which matters for BVH SAH quality.
+    to be — under an arbitrary rotation.
     """
     c = np.array([float(center[0]), float(center[1]), float(center[2])])
     lo = np.array([float(local_min[0]), float(local_min[1]), float(local_min[2])])
@@ -294,225 +103,6 @@ def _world_aabb_from_local(center, orientation, local_min, local_max):
     world_corners = c + np.array([_quat_rotate_np(q, corner) for corner in corners])
     return world_corners.min(axis=0), world_corners.max(axis=0)
 
-
-def _collect_grid_objects(objects):
-    """Grid-backed objects reachable from a scene's object list, including
-    CSG aux operands (e.g. `box.union(spline)` — `spline` never appears in
-    `self.objects` itself, only as `box.csg_other`, but still needs a slot
-    in evaluate_primitive's grid_objects dispatch list). Order must match
-    between sync_objects_to_gpu's index assignment and this collector, so
-    both Scene.__init__ and Scene.replace_objects call this single function.
-    """
-    result = []
-    seen = set()
-    for obj in objects:
-        if _is_grid_backed(obj) and id(obj) not in seen:
-            result.append(obj)
-            seen.add(id(obj))
-        aux = getattr(obj, 'csg_other', None)
-        if (aux is not None and not _ir_rerouted(obj) and _is_grid_backed(aux)
-                and id(aux) not in seen):
-            result.append(aux)
-            seen.add(id(aux))
-    # Issue #59 (finding 5): evaluate_primitive dispatches grid-backed
-    # objects through a ti.static-unrolled loop over this list, so kernel
-    # code size grows linearly with its length. Taichi's own SyntaxWarning
-    # fires past 32 unrolled iterations, and in practice compile time climbs
-    # from seconds into the tens of minutes somewhere past ~32-40 entries.
-    if len(result) > 32:
-        _warnings.warn(
-            f"[FluidForm] Scene has {len(result)} grid-backed/direct_sdf objects; "
-            "each is ti.static-unrolled into every render kernel, and beyond "
-            "~32 compile time grows sharply (possibly to tens of minutes). "
-            "Consider merging objects (e.g. one primitive evaluating many "
-            "stations in a runtime loop) or reducing the number of distinct "
-            "grid-backed objects per scene.",
-            stacklevel=3,
-        )
-    _warn_if_near_metal_buffer_limit(result)
-    return result
-
-
-# Metal binds one buffer per SNode tree that a kernel actually references and
-# caps compute-kernel bindings at 31 (indices 0-30). evaluate_primitive's
-# type_id=33 branch ti.static-unrolls over every grid-backed object, so ONE
-# scene-sampling kernel references all of their fields at once -- their
-# distinct SNode trees all count against that single budget, on top of the
-# Scene's own fields in the same kernel.
-#
-# Calibrated on this repo (Taichi 1.7.4, arch=ti.metal, Apple Silicon), with
-# a headless Scene sampling N one-tree Splines: 21 grid trees compiles, 22
-# fails. The exact ceiling shifts with how many of the Scene's own trees a
-# given kernel touches, so warn well below it.
-_METAL_GRID_TREE_WARN_AT = 16
-
-
-def _grid_object_snode_trees(grid_objects):
-    """Distinct SNode tree ids spanned by grid-backed objects' Taichi fields.
-
-    This -- not the field count -- is what consumes Metal buffer bindings
-    (issue #94). Taichi accumulates ti.field() calls into one pending
-    FieldsBuilder and materializes them as a SINGLE tree at the next kernel
-    launch or Python-scope field access, so a primitive that allocates ten
-    fields up front and then bakes costs one binding, while one that
-    interleaves allocate/bake/allocate/bake costs one per round.
-    """
-    tree_ids = set()
-    for obj in grid_objects:
-        for value in vars(obj).values():
-            snode = getattr(value, "snode", None)
-            if snode is None:
-                continue
-            try:
-                tree_ids.add(snode.ptr.get_snode_tree_id())
-            except Exception:
-                # Diagnostics must never break a render: any Taichi version
-                # without this accessor just means no warning.
-                continue
-    return tree_ids
-
-
-def _warn_if_near_metal_buffer_limit(grid_objects):
-    """Warn before a scene trips Metal's ~31-buffer-per-kernel cap (#94).
-
-    Without this the failure surfaces as a Metal compile error naming
-    nothing in this codebase ("'buffer' attribute parameter is out of
-    bounds: must be between 0 and 30", then "computeFunction must not be
-    nil"), pointing into generated shader source rather than at the scene
-    construction that caused it.
-    """
-    try:
-        if ti.lang.impl.current_cfg().arch != ti.metal:
-            return  # the cap is a Metal API limit; other backends differ
-        n_trees = len(_grid_object_snode_trees(grid_objects))
-    except Exception:
-        return
-    if n_trees >= _METAL_GRID_TREE_WARN_AT:
-        _warnings.warn(
-            f"[FluidForm] This scene's {len(grid_objects)} grid-backed/direct_sdf "
-            f"object(s) span {n_trees} Taichi SNode trees. Metal binds one buffer "
-            f"per tree referenced by a kernel and allows at most 31, and the "
-            f"scene-sampling kernel references all of them at once -- past ~22 "
-            f"(measured) compilation fails inside generated Metal source with "
-            f"\"'buffer' attribute parameter is out of bounds\", which names "
-            f"nothing in your code. Note this counts SNode TREES, not fields: a "
-            f"primitive that allocates all its ti.field()s before its first "
-            f"kernel launch / Python-scope field write costs ONE tree no matter "
-            f"how many fields it has, while one that interleaves allocate-and-bake "
-            f"costs one per round. Allocating up front, or merging many instances "
-            f"into a single array-style primitive, both reduce this.",
-            stacklevel=4,
-        )
-
-
-def _grid_objects_have_custom_material(grid_objects):
-    """Per-entry bool: does this grid_objects[i] override get_material(p)?
-
-    Issue #89: get_object_material's type_id==33 dispatch needs to skip any
-    grid object that does NOT define its own get_material (MeshObject/
-    Spline/etc. — GeometryObject.get_material has never been called from a
-    kernel and comparing `type(obj).get_material is not
-    GeometryObject.get_material` directly inside `ti.static(...)` fails to
-    compile ("is not" unsupported in Taichi scope even under ti.static), so
-    this comparison is done here in plain Python and the resulting bool list
-    is what the kernel's ti.static() actually indexes.
-    """
-    return [type(obj).get_material is not GeometryObject.get_material for obj in grid_objects]
-
-
-def _estimate_sdf_cost(obj):
-    """Relative per-call SDF evaluation cost, used to weight the SAH BVH
-    split (issue #59).
-
-    An object can advertise an explicit ``sdf_cost_hint`` (float, roughly
-    "how many standard-primitive SDF calls is one call to me worth" — a
-    station-loop primitive would report its station count). Without a hint:
-    grid-backed / ``direct_sdf`` / closure-wrapped objects (the type_id=33
-    dispatch path, whose SDFs are runtime loops or grid fetches rather than
-    a handful of FLOPs) and fluids get a conservative default; standard
-    analytic primitives cost 1.
-    """
-    hint = getattr(obj, 'sdf_cost_hint', None)
-    if hint is not None:
-        try:
-            return max(float(hint), 1.0)
-        except (TypeError, ValueError):
-            pass
-    if isinstance(obj, FluidSystem):
-        return 8.0
-    if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or _is_grid_backed(obj):
-        return 4.0
-    return 1.0
-
-
-def _compute_scene_type_info(objects):
-    """Derive evaluate_primitive's compile-time gating info from an object list.
-
-    Returns (used_type_ids, has_csg). used_type_ids always includes the
-    staple primitives {0, 1, 2} (Box/Sphere/Cylinder) so a scene can gain one
-    for debugging without invalidating the kernel cache. Shared by
-    Scene.__init__ and Scene.replace_objects so the two stay in lock-step.
-    """
-    used_ids = {0, 1, 2}
-    has_csg = False
-    for o in objects:
-        # A closure-wrapped object (tile/twist/as_surface/... — see
-        # _is_grid_backed) dispatches via type_id=33 regardless of its
-        # class's normal _TYPE_ID_MAP entry, so check that first.
-        if _is_grid_backed(o):
-            used_ids.add(33)
-        else:
-            tid = _TYPE_ID_MAP.get(o.__class__.__name__)
-            if tid is not None:
-                used_ids.add(tid)
-        if _ir_rerouted(o):
-            continue  # whole .SDF via type_id 33: no aux slot, no GPU CSG
-        aux = getattr(o, 'csg_other', None)
-        if aux is not None:
-            if _is_grid_backed(aux):
-                used_ids.add(33)
-            else:
-                aux_tid = _TYPE_ID_MAP.get(aux.__class__.__name__)
-                if aux_tid is not None:
-                    used_ids.add(aux_tid)
-        if getattr(o, 'csg_type', 0) != 0:
-            has_csg = True
-    return frozenset(used_ids), has_csg
-
-ObjectData = ti.types.struct(
-    type_id=ti.i32,
-    center=ti.math.vec3,
-    orientation=ti.math.vec4,
-    params=ti.math.vec4,
-    material=Material,
-    is_ref=ti.i32,
-    is_enabled=ti.i32,
-    csg_mode=ti.i32,
-    csg_k=ti.f32,
-    aux_type_id=ti.i32,
-    aux_params=ti.math.vec4,
-    aux_center=ti.math.vec3,
-    aux_orientation=ti.math.vec4
-)
-
-BVHNodeStruct = ti.types.struct(
-    min=ti.math.vec3,
-    max=ti.math.vec3,
-    left=ti.i32,
-    right=ti.i32,
-    obj_id=ti.i32,
-    # Bit 0 (BVH_FLAG_UNBOUNDED): the box is NOT a guaranteed bound on the
-    # surface of everything below this node (a TPMS lattice or other
-    # aabb_hint()==None object on its fallback box, a FluidSystem, ...).
-    # Both ray and point-distance pruning are disabled for such nodes.
-    # Bit 1 (BVH_FLAG_POINT_UNSAFE): a finite zero-set enclosure does not
-    # prove that box distance is a lower bound on positive field values.
-    # Ray/tile pruning remains valid, but exact point queries must evaluate.
-    flags=ti.i32
-)
-
-BVH_FLAG_UNBOUNDED = 1
-BVH_FLAG_POINT_UNSAFE = 2
 
 LightStruct = ti.types.struct(
     pos=ti.math.vec3,
@@ -770,7 +360,6 @@ class Camera:
         self.last_mouse_pos = curr_mouse_pos
         
 
-
     def _zoom(self, delta):
         # Use list() to ensure Taichi recognizes the input as an array-like object
         pos = ti.math.vec3(list(self.cam.curr_position))
@@ -946,7 +535,6 @@ def _announce_version():
         log.info(f"[FluidForm] {version_banner()}")
 
 
-
 @ti.data_oriented
 class Scene:
     def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False, verbose=False, backend=None):
@@ -989,17 +577,8 @@ class Scene:
         self.field_obj = field
         self.has_field = field is not None
 
-        # --- Compile-time gating flags (Apr 2026) ---
-        # `ti.static()` reads these as Python constants when evaluate_primitive
-        # is inlined into each kernel, so unused branches are dead-code
-        # eliminated.  Slashes ~30–60s off cold compile when scenes use only a
-        # handful of primitive types.  Trade-off: changing scene composition
-        # (new type, adding CSG, adding active slices) invalidates the offline
-        # kernel cache and triggers a recompile.
-        self.used_type_ids, self.has_csg = _compute_scene_type_info(self.objects)
-        # Slicing is a runtime UI feature so we leave it always-compiled by
-        # default.  Set Scene(..., enable_slicing=False) for a pure-geometry
-        # scene to drop the apply_slicing() body.
+        # Slicing is a runtime UI feature; Scene(..., enable_slicing=False)
+        # turns it off for a pure-geometry scene.
         self.has_slices = bool(enable_slicing)
         
         self.headless = headless
@@ -1030,10 +609,7 @@ class Scene:
 
         self.point_clouds = [obj for obj in self.objects if isinstance(obj, PointCloud)]
         self.fluid_systems = [obj for obj in self.objects if isinstance(obj, FluidSystem)]
-        self.grid_objects = _collect_grid_objects(self.objects)
-        self._grid_objects_have_custom_material = _grid_objects_have_custom_material(self.grid_objects)
-        self.ir_params = None
-        self._build_ir_entries()
+        _require_ir(self.objects)
         self.particle_vertices = None
         self.particle_colors = None
         self._after_alloc(self._prepare_point_clouds)
@@ -1057,85 +633,12 @@ class Scene:
         self._init_queue = []
 
         self.max_objects = 128
-        self.obj_buffer = ObjectData.field(shape=(self.max_objects,))
-        self.num_objects = ti.field(dtype=ti.i32, shape=())
-        self.root_idx = ti.field(dtype=ti.i32, shape=())
-        
-        self.max_bvh_nodes = self.max_objects * 2
-        self.bvh_nodes = BVHNodeStruct.field(shape=self.max_bvh_nodes)
+        # The scene's box: the union of every object's box (_update_bounds),
+        # on the CPU; None for an empty scene. The grid bake fits it.
+        self.scene_aabb = None
+        self._bounds_dirty = True
+        self._after_alloc(self._update_bounds)
 
-        # Per-screen-tile primary-ray candidate lists (see _build_tile_lists /
-        # scene_sdf_ray_bvh's `tile` argument). Rebuilt at the top of every
-        # primary-ray kernel from the current camera, so they never go stale.
-        # Runtime copy of num_bvh_nodes: that Python int is baked into
-        # kernels at first trace, so a loop bound over live nodes must read
-        # this instead or it would go stale after objects are added.
-
-        # Phase 22 (#40): scratch field for GPU-side FluidSystem particle
-        # AABB reduction — read back is 2 vec3s (24 bytes) instead of a full
-        # obj.pos.to_numpy() transfer of the entire max_particles buffer.
-        self._fluid_aabb = ti.Vector.field(3, ti.f32, shape=2)
-
-        # BVH construction moved into Scene
-        self.nodes = []
-        self.num_bvh_nodes = 0
-        self._bvh_dirty = True
-        # Phase 20: _bvh_dirty alone means "needs some update" (refit or
-        # rebuild); _bvh_topology_dirty means the object set/bounds actually
-        # changed and a full sort-and-split rebuild is required. Only a
-        # FluidSystem's particle AABB changing (render()'s physics-step path)
-        # sets _bvh_dirty without _bvh_topology_dirty, which permits a cheap
-        # bottom-up refit instead. _bvh_parent/_bvh_leaf_of_obj are populated
-        # by a full rebuild and consumed by the refit path.
-        self._bvh_topology_dirty = True
-        self._bvh_parent = None
-        self._bvh_leaf_of_obj = {}
-
-        # --- Issue #65 Phase C: per-cell candidate lists ---------------------
-        # Off by default, like sdf_cache — an exact-but-experimental alternate
-        # accelerator to scene_sdf_with_id_bvh's per-sample BVH walk. Where the
-        # BVH culls per query by AABB, this culls per *region* by actual SDF
-        # proximity, which is where the BVH is weakest: objects like Spline/
-        # Sweep/Helix/LineSegments have AABBs enclosing far more volume than
-        # their geometry, so many BVH leaves get visited (and each pays a full
-        # evaluate_primitive dispatch) for objects that are nowhere near a
-        # given query point. Candidate lists are built once at BVH-rebuild
-        # time by sampling each object's actual SDF at each cell's centre
-        # (Lipschitz-1 bound for exact analytic primitives; TPMS lattices,
-        # type_id=33 grid-backed/closure objects, and CSG-composed objects are
-        # marked "always include" rather than trusting an unverified Lipschitz
-        # constant — see _cell_always_include). Correctness: a cell's omitted
-        # object has no surface inside it, so distance from any point in the
-        # cell to that surface is at least the distance to the cell's own
-        # boundary — the query path returns min(candidates, boundary distance)
-        # and therefore never overestimates, keeping sphere tracing sound; it
-        # can only underestimate (costing steps), never break the invariant.
-        # Dim/cap are internal tuning constants, not part of the public API.
-        self.cell_lists_dim = 12
-        self.cell_lists_cap = 16
-        D = self.cell_lists_dim
-        self.cell_domain_min = ti.Vector.field(3, dtype=ti.f32, shape=())
-        self.cell_domain_max = ti.Vector.field(3, dtype=ti.f32, shape=())
-        self.cell_step       = ti.Vector.field(3, dtype=ti.f32, shape=())
-        self.cell_count      = ti.field(dtype=ti.i32, shape=(D, D, D))
-        self.cell_overflow   = ti.field(dtype=ti.i32, shape=(D, D, D))
-        self.cell_candidates = ti.field(dtype=ti.i32, shape=(D, D, D, self.cell_lists_cap))
-        self.use_cell_lists  = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.use_cell_lists, 0)
-        self._cell_lists_pref = bool(cell_lists)
-        self._warned_cell_lists_fluid = False
-        # _build_cell_lists' kernel calls into evaluate_primitive, which
-        # touches scene-state fields (e.g. enable_field_influence) not
-        # allocated until later in __init__ — this bootstrap _build_bvh()
-        # call happens before that. Gate the actual candidate-list build out
-        # until __init__ finishes (set True just after sync_objects_to_gpu()
-        # below); every later _build_bvh() call (the only ones that matter —
-        # render()/precompile()/ray_cast()/etc. all call it after a Scene is
-        # fully constructed) runs with this True.
-        self._cell_lists_ready = False
-
-        self._after_alloc(self._build_bvh)
-        
         self.show_references = ti.field(dtype=ti.i32, shape=())
         self._init_set(self.show_references, 1) # Default to shown
 
@@ -1355,15 +858,6 @@ class Scene:
         # MIS / NEE groundwork: flag controls whether future MIS weights are
         # applied to direct-light (NEE) and BSDF-scatter contributions.
 
-        # Phase 12 (freeze_fluid): pre-allocated 128³ scratch grid avoids
-        # allocating a new ti.field (and triggering Taichi JIT recompilation)
-        # on every freeze_fluid() call at the default resolution.
-        self._FREEZE_RES = 128
-        self._freeze_grid = ti.field(dtype=ti.f32,
-                                     shape=(self._FREEZE_RES,
-                                            self._FREEZE_RES,
-                                            self._FREEZE_RES))
-
         # Initialize background color vector for kernel
         if self.background_color is not None:
             # Queued, not assigned: it must land after the queued set_theme()
@@ -1376,7 +870,7 @@ class Scene:
         
         self.slice_sdf_density = 10.0
 
-        # The slice auto-fit below reads the bootstrap BVH, so replay the
+        # The slice auto-fit below reads the scene box, so replay the
         # queued writes now: everything allocated so far lands in one tree.
         self._flush_init(final=False)
 
@@ -1384,12 +878,11 @@ class Scene:
         scene_min_y = -10.0
         scene_max_y = 10.0
         has_bounds = False
-        
-        # 1. Get bounds from objects via BVH root
-        if self.num_bvh_nodes > 0 and self.root_idx[None] != -1:
-            root_node = self.temp_nodes[self.root_idx[None]]
-            scene_min_y = root_node['min'].y
-            scene_max_y = root_node['max'].y
+
+        # 1. Bounds of the objects
+        if self.scene_aabb is not None:
+            scene_min_y = float(self.scene_aabb[0][1])
+            scene_max_y = float(self.scene_aabb[1][1])
             has_bounds = True
 
         # 2. Get bounds from BuildVolume and merge with object bounds
@@ -1413,7 +906,7 @@ class Scene:
             self.slice_height_max = 50.0
             
         # Grid bounds are runtime-mutable Taichi fields so the SDF cache can be
-        # baked over a tight BVH-derived AABB rather than the (often much
+        # baked over the tight scene box rather than the (often much
         # larger) build volume.  Updated by _update_grid_bounds() before each
         # bake — voxel size shrinks proportionally when geometry occupies only
         # a fraction of the build volume, killing trilinear ripple artifacts on
@@ -1444,14 +937,14 @@ class Scene:
         self._grid_bv_min = _gmin
         self._grid_bv_max = _gmax
 
-        # Derive scene extent for SDF density: prefer BVH bounds when no build
+        # Derive scene extent for SDF density: prefer the scene box when no build
         # volume, so contour-line spacing is proportional to object size.
         _gsize_init = (_gmax - _gmin)
         if self.build_volume:
             bbox_max = max(_gsize_init.to_numpy()) if _gsize_init.norm() > 0 else 50.0
         elif has_bounds:
-            bvh_extent = scene_max_y - scene_min_y
-            bbox_max = max(bvh_extent, 1.0)
+            extent_y = scene_max_y - scene_min_y
+            bbox_max = max(extent_y, 1.0)
         else:
             bbox_max = 50.0
         self.slice_sdf_density_nom = 60.0 / bbox_max
@@ -1476,7 +969,7 @@ class Scene:
         # the scene.sdf_cache property, or the controls checkbox) survives
         # scene edits and tier switches instead of being stomped back to 0.
         self._sdf_cache_pref = bool(sdf_cache)
-        self._grid_dirty = True   # Phase 2: paired with _bvh_dirty
+        self._grid_dirty = True   # paired with _bounds_dirty
         # Grid-level edits (shell/offset/booleans/filters) applied since the
         # last bake, in order. They live only in sdf_grid: a rebake from the
         # objects discards them, so while this is non-empty the exports
@@ -1488,18 +981,16 @@ class Scene:
         # grid's edge. 0 for a plain bake.
         self._grid_pad = 0.0
         # GPU-side flag: 1 when the scene contains non-bakeable objects that
-        # need the analytic BVH alongside the grid. Set in sync_objects_to_gpu.
+        # the analytic layer alongside the grid. Set in sync_objects_to_gpu.
         self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
         self._init_set(self.has_analytic_layer, 0)
 
         # SDF voxel grid — dense 256³ (RISC Phase 2/3 operators).
         # ti.root.pointer (sparse) is not supported on Metal/CPU backends,
         # so we use a plain dense field.
-        # sdf_scratch: pre-allocated 256³ temp buffer for filter ops.
         _n = 256
         self.grid_res = (_n, _n, _n)
         self.sdf_grid    = ti.field(dtype=ti.f32, shape=self.grid_res)
-        self.sdf_scratch = ti.field(dtype=ti.f32, shape=self.grid_res)
         # The grid on the CPU (bakes, edits, exports and the WGSL renderer
         # read it; the Taichi kernels read sdf_grid). See grid_store.py.
         self.grid_store = GridStore(self.sdf_grid)
@@ -1532,17 +1023,7 @@ class Scene:
         self._boot_log = []
         # Fields allocated since the first flush become the second tree.
         self._flush_init(final=True)
-        self._cell_lists_ready = True
         self.sync_objects_to_gpu()
-        if self._cell_lists_pref:
-            # sync_objects_to_gpu() marks the BVH dirty but doesn't rebuild
-            # it — normally harmless (the next real _build_bvh() call picks
-            # it up before any query can observe staleness), but candidate
-            # lists were skipped during the bootstrap _build_bvh() above
-            # (state _build_cell_lists' kernel depends on wasn't allocated
-            # yet), so an opted-in scene needs one more real rebuild here to
-            # actually populate them before Scene() returns.
-            self._build_bvh()
 
         if self.show_controls and not self.headless:
             self._open_controls_window()
@@ -1571,75 +1052,40 @@ class Scene:
 
     # ── SDF grid baking ───────────────────────────────────────────────────────
 
-    @ti.kernel
-    def _bake_dense_pass(self):
-        """Bake the full 256³ SDF grid via BVH queries."""
-        res_f = ti.Vector([float(self.grid_res[0]),
-                           float(self.grid_res[1]),
-                           float(self.grid_res[2])])
-        gmin  = self.grid_bounds_min[None]
-        gsize = self.grid_size[None]
-        for i, j, k in ti.ndrange(self.grid_res[0], self.grid_res[1], self.grid_res[2]):
-            uvw = ti.Vector([float(i), float(j), float(k)]) / (res_f - 1.0)
-            pos = gmin + uvw * gsize
-            dist, _ = self.scene_sdf_with_id_bvh(pos, 0, 0.0)
-            self.sdf_grid[i, j, k] = dist
-
     def bake_sdf_grid(self):
-        """(Re)bake the SDF grid from scratch. BVH must be up to date.
-
-        The bake kernel is traced without the IR step guard: grid edits
-        (offset, shell, smoothen) read the grid as distances, and near the
-        surface a twisted field is close to one while the guard's single
-        1/L is not (offset(0.1) on a twist of 1.2 rad/unit grew ~0.2 with
-        it). Marching through the cached grid is therefore as before phase
-        3 for warped objects; analytic marching is guarded.
-        """
+        """(Re)bake the SDF grid from scratch over the current grid bounds:
+        the objects' IR on NumPy, exact (unguarded) distances. Grid edits
+        (offset, shell, smoothen) read the grid as distances."""
         gmin = self.grid_bounds_min[None].to_numpy().astype(np.float64)
         gsize = self.grid_size[None].to_numpy().astype(np.float64)
         res = tuple(self.grid_res)
-        # The IR on NumPy/WGSL: exact (unguarded) distances, no Taichi. None when an object has
-        # a Taichi-only (direct_sdf) part: the Taichi kernel bakes it (step 6 of
-        # Docs/plans/after_0.2.0.md retires that).
-        data = scene_sampling.sample_grid(self, gmin, gsize / (np.array(res) - 1.0), res)
-        if data is not None:
-            self.grid_store.set(data)
-            return
-        self._ir_guard_on = False
-        try:
-            self._bake_dense_pass()
-        finally:
-            self._ir_guard_on = True
-            self.grid_store.baked()
+        self.grid_store.set(scene_sampling.sample_grid(self, gmin, gsize / (np.array(res) - 1.0), res))
 
     def _update_grid_bounds(self, pad=0.0):
-        """Tighten grid_bounds to the BVH AABB before each bake, plus `pad`
+        """Tighten grid_bounds to the scene box before each bake, plus `pad`
         on every side (room for a grid edit that grows the surface).
 
         The build volume is often much larger than the geometry it contains;
         baking 256³ over the build volume wastes resolution on empty space and
         produces visible trilinear ripple artifacts on small primitives.
-        Shrinking the grid to the BVH AABB (with a small inflate margin so
+        Shrinking the grid to the scene box (with a small inflate margin so
         sphere-tracing samples just outside the surface still get useful
         distances) recovers that resolution.
 
-        For example_box.py: 60×25×20 build volume → ~17×7×6 BVH AABB → voxel
+        For example_box.py: 60×25×20 build volume → ~17×7×6 scene box → voxel
         size shrinks from ~0.10 to ~0.03, killing the contour-ring artifact.
         """
-        if not self.objects or self.num_bvh_nodes == 0 or self.root_idx[None] < 0:
+        self._update_bounds()
+        if not self.objects or self.scene_aabb is None:
             # Fallback: no geometry → leave bounds at the build-volume defaults.
             return
 
-        root = self.temp_nodes[self.root_idx[None]]
-        b_min = root['min']
-        b_max = root['max']
+        b_min = ti.Vector([float(v) for v in self.scene_aabb[0]])
+        b_max = ti.Vector([float(v) for v in self.scene_aabb[1]])
 
         # Inflate by 2 voxels worth — that's the trilinear-with-smoothstep
-        # reach, so any sample point inside the BVH AABB has 8 valid grid
+        # reach, so any sample point inside the scene box has 8 valid grid
         # neighbours to interpolate from.  Anything larger wastes resolution.
-        # Sphere-trace samples that land *outside* the grid AABB are handled
-        # by sample_sdf_grid's else-branch (returns distance-to-grid-AABB), so
-        # we don't need extra padding for ray entry.
         extent = b_max - b_min
         max_extent = max(float(extent.x), float(extent.y), float(extent.z), 1e-3)
         inflate = max_extent * (2.0 / 256.0) + float(pad)
@@ -1676,8 +1122,7 @@ class Scene:
         `pad`: room past the objects' box for a grid edit (see _require_grid).
         """
         if self._grid_dirty and self.use_sdf_cache[None]:
-            self._build_bvh()          # grid samples via BVH, so ensure that's fresh
-            self._update_grid_bounds(pad)  # tighten grid to BVH AABB before bake
+            self._update_grid_bounds(pad)  # tighten grid to the scene box before bake
             self.bake_sdf_grid()
             self._grid_dirty = False
             self._grid_edits = []
@@ -1721,121 +1166,6 @@ class Scene:
         # already baked, in which case no rebake is needed).
         self._scene_dirty = True
 
-    @property
-    def cell_lists(self) -> bool:
-        """Whether scene_sdf_with_id_bvh accelerates via per-cell candidate
-        lists (issue #65 Phase C) instead of relying purely on the BVH's
-        per-sample AABB culling.
-
-        Off by default. Unlike sdf_cache, this is exact (no trilinear
-        rounding) — it changes which objects get evaluated per query, never
-        the returned distance's fidelity — so there's no visual-quality
-        tradeoff to opt into. It's off by default anyway because it doesn't
-        help every scene: TPMS-lattice-heavy scenes get ~no benefit (lattices
-        are marked "always include" in every cell, since they're genuinely
-        space-filling — see _cell_always_include), and it does not refit like
-        the BVH does, so a scene with a FluidSystem disables it automatically
-        (see _build_cell_lists). Best case is scenes with several objects
-        whose BVH leaf AABBs are much larger than their actual geometry
-        (Spline/Sweep/Helix/LineSegments/RevolutionSolid), especially when
-        those AABBs overlap.
-        """
-        return bool(self._cell_lists_pref)
-
-    @cell_lists.setter
-    def cell_lists(self, value: bool) -> None:
-        value = bool(value)
-        if value == self._cell_lists_pref:
-            return
-        self._cell_lists_pref = value
-        # Candidate lists are rebuilt lazily inside _build_bvh's full-rebuild
-        # branch, not eagerly here — force that branch to run next time by
-        # marking the BVH dirty (cheap: _build_bvh no-ops if nothing else
-        # changed, but this guarantees _build_cell_lists() gets called at
-        # least once with the new preference, including turning it back off
-        # cleanly if it was on).
-        self._bvh_dirty = True
-        self._bvh_topology_dirty = True
-        self._scene_dirty = True
-        # Issue #82 B2: scene_sdf_with_id_bvh gates the whole candidate-list
-        # block on ti.static(self._cell_lists_pref). Taichi's kernel cache
-        # key is (func, instance_id, autodiff_mode) derived from TEMPLATE
-        # ARGUMENTS only (kernel_impl.py) — this._cell_lists_pref is a plain
-        # instance attribute, not a template arg, so flipping it here does
-        # NOT invalidate or recompile any kernel that already traced
-        # scene_sdf_with_id_bvh with the old value baked in. If render() has
-        # already run once, this flip is a silent no-op for every
-        # already-compiled kernel; it only takes effect if set before the
-        # first render/precompile() call. Same contract as used_type_ids and
-        # has_csg — see replace_objects().
-        log.info(f"[FluidForm] cell_lists set to {value} — this only takes effect "
-              f"if no kernel using scene_sdf_with_id_bvh has compiled yet "
-              f"(ti.static bakes it at first trace; flipping it later is a "
-              f"silent no-op on already-compiled kernels).")
-
-
-
-    @ti.func
-    def _safe_grid_fetch(self, idx):
-        """Bounds-guarded grid fetch. Returns 100.0 for out-of-bounds."""
-        val = 100.0
-        if (idx.x >= 0 and idx.y >= 0 and idx.z >= 0 and
-                idx.x < self.grid_res[0] and
-                idx.y < self.grid_res[1] and
-                idx.z < self.grid_res[2]):
-            val = self.sdf_grid[idx]
-        return val
-
-    @ti.func
-    def sample_sdf_grid(self, p):
-        d = 0.0
-        # Hoist field reads — `grid_bounds_min/max/size` are now ti.Vector.field
-        # so each component access is a memory load.  Reading once per call
-        # avoids 9+ redundant loads.
-        gmin = self.grid_bounds_min[None]
-        gmax = self.grid_bounds_max[None]
-        gsize = self.grid_size[None]
-        # Check bounds
-        if (p.x >= gmin.x and p.x <= gmax.x and
-            p.y >= gmin.y and p.y <= gmax.y and
-            p.z >= gmin.z and p.z <= gmax.z):
-
-            res_f = ti.Vector([float(self.grid_res[0]),
-                               float(self.grid_res[1]),
-                               float(self.grid_res[2])])
-            uvw = (p - gmin) / gsize
-            grid_pos = uvw * (res_f - 1.0)
-
-            base = ti.floor(grid_pos)
-            frac = grid_pos - base
-            frac = frac * frac * (3.0 - 2.0 * frac)  # Smoothstep for C1 continuity
-            base_i = ti.cast(base, ti.i32)
-
-            c000 = self._safe_grid_fetch(base_i)
-            c100 = self._safe_grid_fetch(base_i + ti.Vector([1, 0, 0]))
-            c010 = self._safe_grid_fetch(base_i + ti.Vector([0, 1, 0]))
-            c110 = self._safe_grid_fetch(base_i + ti.Vector([1, 1, 0]))
-            c001 = self._safe_grid_fetch(base_i + ti.Vector([0, 0, 1]))
-            c101 = self._safe_grid_fetch(base_i + ti.Vector([1, 0, 1]))
-            c011 = self._safe_grid_fetch(base_i + ti.Vector([0, 1, 1]))
-            c111 = self._safe_grid_fetch(base_i + ti.Vector([1, 1, 1]))
-
-            c00 = ti.math.mix(c000, c100, frac.x)
-            c10 = ti.math.mix(c010, c110, frac.x)
-            c01 = ti.math.mix(c001, c101, frac.x)
-            c11 = ti.math.mix(c011, c111, frac.x)
-
-            c0 = ti.math.mix(c00, c10, frac.y)
-            c1 = ti.math.mix(c01, c11, frac.y)
-
-            d = ti.math.mix(c0, c1, frac.z)
-        else:
-            # Distance to bounding box
-            center = (gmin + gmax) * 0.5
-            extent = (gmax - gmin) * 0.5
-            q = ti.abs(p - center) - extent
-            d = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + 0.1
-        return d
 
     # ──────────────────────────────────────────────────────────────────────
     # RISC voxel operators  (Phase 3)
@@ -2070,8 +1400,8 @@ class Scene:
     # ──────────────────────────────────────────────────────────────────────
     # RISC query API  (Phase 5)
     # ──────────────────────────────────────────────────────────────────────
-    # Public Python methods backed by the voxel grid (when available) or
-    # the analytic BVH fallback. Return plain Python values (not Taichi
+    # Public Python methods on the objects' IR (NumPy) or the WGSL scene.
+    # Return plain Python values (not Taichi
     # fields) so they're easy to use in scripts and tools.
 
     def ray_cast(self, origin, direction, max_dist: float = 5000.0):
@@ -2153,31 +1483,15 @@ class Scene:
           obj_id : int   — index into self.objects.
         """
         q = np.array([float(point[0]), float(point[1]), float(point[2])], np.float64)
-        got = scene_sampling.sample_points(self, q[None, :], backend="numpy", with_ids=True)
-        if got is not None:
-            d, ids = float(got[0][0]), int(got[1][0])
-            n = self._object_normal(q, ids) if ids >= 0 else np.array([0.0, 1.0, 0.0])
-            return {'point': tuple(float(x) for x in q - n * d), 'normal': tuple(float(x) for x in n),
-                    'dist': d, 'obj_id': ids}
-        # A direct_sdf (Taichi-only) object: the Taichi kernel, until step 6 of Docs/plans/after_0.2.0.md.
-        self._build_bvh()
-        self._ensure_grid_clean()
-        p = ti.Vector([float(point[0]), float(point[1]), float(point[2])])
-        result = ti.Vector.field(3, dtype=ti.f32, shape=3)  # [closest_pt, normal, (obj_id, dist, 0)]
-        self._closest_point_kernel(p, result)
-        cp = result[0].to_numpy()
-        n  = result[1].to_numpy()
-        meta = result[2].to_numpy()
-        return {
-            'point': tuple(cp),
-            'normal': tuple(n),
-            'dist': float(meta[1]),
-            'obj_id': int(meta[0]),
-        }
+        d, ids = scene_sampling.sample_points(self, q[None, :], backend="numpy", with_ids=True)
+        d, ids = float(d[0]), int(ids[0])
+        n = self._object_normal(q, ids) if ids >= 0 else np.array([0.0, 1.0, 0.0])
+        return {'point': tuple(float(x) for x in q - n * d), 'normal': tuple(float(x) for x in n),
+                'dist': d, 'obj_id': ids}
 
     def _object_normal(self, p, obj_idx):
         """Unit normal of ``self.objects[obj_idx]`` at ``p``: the tetrahedral 4-tap gradient
-        ``get_normal_optimized`` uses (h = 0.0005), on the object's IR in NumPy."""
+        the renderer uses (h = 0.0005), on the object's IR in NumPy."""
         from .ir import numpy_eval, scene_field
         tree = scene_field.with_field(self.objects[obj_idx].to_ir(), self, scene_field.state(self))
         k = np.array([[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]])
@@ -2185,18 +1499,6 @@ class Scene:
         v = np.asarray(numpy_eval.evaluate(tree, np.asarray(p, np.float64)[None, :] + k * h), np.float64)
         n = (k * v[:, None]).sum(axis=0)
         return n / (np.linalg.norm(n) or 1.0)
-
-    @ti.kernel
-    def _closest_point_kernel(self, p: ti.math.vec3, result: ti.template()):
-        d, obj_id = self.scene_sdf_with_id_bvh(p, 0, 0.0)
-        n = ti.Vector([0.0, 1.0, 0.0])
-        if obj_id >= 0:
-            n = self.get_normal_optimized(p, obj_id)
-        # Project from p along -n by distance d to reach surface
-        cp = p - n * d
-        result[0] = cp
-        result[1] = n
-        result[2] = ti.Vector([float(obj_id), d, 0.0])
 
     def surface_normal(self, point):
         """Compute the surface normal at `point`.
@@ -2211,65 +1513,25 @@ class Scene:
         tuple — (nx, ny, nz) normalised surface normal.
         """
         q = np.array([float(point[0]), float(point[1]), float(point[2])], np.float64)
-        got = scene_sampling.sample_points(self, q[None, :], backend="numpy", with_ids=True)
-        if got is not None:
-            ids = int(got[1][0])
-            n = self._object_normal(q, ids) if ids >= 0 else np.array([0.0, 1.0, 0.0])
-            return tuple(float(x) for x in n)
-        # A direct_sdf (Taichi-only) object: the Taichi kernel, until step 6 of Docs/plans/after_0.2.0.md.
-        self._build_bvh()
-        p = ti.Vector([float(point[0]), float(point[1]), float(point[2])])
-        result = ti.Vector.field(3, dtype=ti.f32, shape=2)  # [normal, (obj_id, 0, 0)]
-        self._surface_normal_kernel(p, result)
-        n = result[0].to_numpy()
-        return tuple(n)
-
-    @ti.kernel
-    def _surface_normal_kernel(self, p: ti.math.vec3, result: ti.template()):
-        _, obj_id = self.scene_sdf_with_id_bvh(p, 0, 0.0)
-        n = ti.Vector([0.0, 1.0, 0.0])
-        if obj_id >= 0:
-            n = self.get_normal_optimized(p, obj_id)
-        result[0] = n
-        result[1] = ti.Vector([float(obj_id), 0.0, 0.0])
+        _, ids = scene_sampling.sample_points(self, q[None, :], backend="numpy", with_ids=True)
+        ids = int(ids[0])
+        n = self._object_normal(q, ids) if ids >= 0 else np.array([0.0, 1.0, 0.0])
+        return tuple(float(x) for x in n)
 
     @property
     def has_analytic_objects(self) -> bool:
         """True when any scene object is non-bakeable (fluids, references,
-        fine-period TPMS, meshes). Phase 2 uses this to decide whether the
-        render inner loop needs the analytic BVH fallback on top of the
-        voxel grid sample."""
+        fine-period TPMS, meshes): the renderer then evaluates the objects
+        alongside the voxel grid sample."""
         return any(not getattr(obj, 'bakeable', True) for obj in self.objects)
 
     def replace_objects(self, new_objects):
-        """Swap the scene's object list and re-upload to GPU.
-
-        Cheap when the *set* of primitive types is unchanged — only obj_buffer
-        and the BVH rebuild. If a new primitive type appears, that does NOT
-        by itself force a recompile: used_type_ids is a plain instance
-        attribute wrapped in ti.static(N in self.used_type_ids) at each
-        dispatch site, and Taichi's kernel cache key is derived from template
-        arguments only, not instance attributes (kernel_impl.py). So a kernel
-        that already traced with the old used_type_ids keeps that baked
-        frozenset; a primitive type added afterward will not get a dispatch
-        branch until the process starts fresh (or the kernel is re-templated
-        with used_type_ids as an explicit ti.template() arg, which it is
-        not). Same contract as cell_lists — see its setter.
-        """
-        new_ids, has_csg = _compute_scene_type_info(new_objects)
-        if new_ids != self.used_type_ids:
-            log.info(f"[FluidForm] used_type_ids changed {sorted(self.used_type_ids)} → "
-                  f"{sorted(new_ids)} — new types will not be renderable by "
-                  f"already-compiled kernels in this process (ti.static bakes "
-                  f"used_type_ids at first trace).")
-            self.used_type_ids = new_ids
-        self.has_csg = has_csg
+        """Swap the scene's object list and resync. Every object must have
+        an IR form (a user `.SDF` of its own raises; see CustomSDF)."""
+        _require_ir(new_objects)
         self.objects = list(new_objects)
         self.point_clouds = [o for o in self.objects if isinstance(o, PointCloud)]
         self.fluid_systems = [o for o in self.objects if isinstance(o, FluidSystem)]
-        self.grid_objects = _collect_grid_objects(self.objects)
-        self._grid_objects_have_custom_material = _grid_objects_have_custom_material(self.grid_objects)
-        self._build_ir_entries()
         self.sync_objects_to_gpu()
 
     def add_object(self, obj):
@@ -2300,329 +1562,15 @@ class Scene:
         self.replace_objects(new_objects)
 
     def sync_objects_to_gpu(self):
-        self._bvh_dirty  = True
-        self._bvh_topology_dirty = True  # Phase 20: object set/bounds changed, force a full rebuild
+        """Mark the objects changed: the scene box, the SDF grid and the
+        renderer's accumulation are rebuilt from the objects' IR lazily."""
+        self._bounds_dirty = True
         self._grid_dirty = True
         # Phase 8: signal render() to restart RT accumulation gracefully.
-        # render() will clear buffers and reset to stride=4 on the next frame
-        # rather than clearing here (which would wipe samples mid-composite).
         self._scene_dirty = True
-        n = min(len(self.objects), self.max_objects)
-        self.num_objects[None] = n
-        self._sync_ir_params()
-
-        # Phase 21 (#38): stage every per-object field into NumPy arrays here —
-        # pure Python/CPU work, no device round-trips — and upload them all to
-        # obj_buffer with a single bulk kernel launch (_upload_obj_buffer)
-        # after this loop. This replaces what used to be ~20-30 individual
-        # Python-scope Taichi field writes per object (self.obj_buffer[i].x =
-        # ...), each of which is its own device round-trip: ~1000-1500 round
-        # trips per sync at 50 objects, now a single kernel launch.
-        # type_id/aux_type_id default to -1 (matches the previous "no match ->
-        # -1" fallback below); everything else defaults to zero.
-        a_type_id         = np.full(n, -1, dtype=np.int32)
-        a_center           = np.zeros((n, 3), dtype=np.float32)
-        a_orientation       = np.zeros((n, 4), dtype=np.float32)
-        a_params            = np.zeros((n, 4), dtype=np.float32)
-        a_mat_color         = np.zeros((n, 3), dtype=np.float32)
-        a_mat_alpha         = np.zeros(n, dtype=np.float32)
-        a_mat_metallic      = np.zeros(n, dtype=np.float32)
-        a_mat_roughness     = np.zeros(n, dtype=np.float32)
-        a_mat_ior           = np.zeros(n, dtype=np.float32)
-        a_mat_diffusivity   = np.zeros(n, dtype=np.float32)
-        a_mat_emissivity    = np.zeros(n, dtype=np.float32)
-        a_mat_radiance      = np.zeros((n, 3), dtype=np.float32)
-        a_mat_coat          = np.zeros((n, 2), dtype=np.float32)   # coat, coat_roughness
-        a_is_ref            = np.zeros(n, dtype=np.int32)
-        a_is_enabled        = np.zeros(n, dtype=np.int32)
-        a_csg_mode          = np.zeros(n, dtype=np.int32)
-        a_csg_k             = np.zeros(n, dtype=np.float32)
-        a_aux_type_id       = np.full(n, -1, dtype=np.int32)
-        a_aux_params        = np.zeros((n, 4), dtype=np.float32)
-        a_aux_center        = np.zeros((n, 3), dtype=np.float32)
-        a_aux_orientation   = np.zeros((n, 4), dtype=np.float32)
-
-        for i in range(n):
-            obj = self.objects[i]
-            c = getattr(obj, 'center', ti.Vector([0.0, 0.0, 0.0]))
-            a_center[i] = (float(c[0]), float(c[1]), float(c[2]))
-            if hasattr(obj, 'orientation'):
-                a_orientation[i] = (float(obj.orientation[0]), float(obj.orientation[1]), float(obj.orientation[2]), float(obj.orientation[3]))
-            else:
-                a_orientation[i] = (0.0, 0.0, 0.0, 1.0)
-
-            a_mat_color[i]       = (float(obj.material.color[0]), float(obj.material.color[1]), float(obj.material.color[2]))
-            a_mat_alpha[i]       = float(obj.material.alpha)
-            a_mat_metallic[i]    = float(obj.material.metallic)
-            a_mat_roughness[i]   = float(obj.material.roughness)
-            a_mat_ior[i]         = float(obj.material.ior)
-            a_mat_diffusivity[i] = float(obj.material.diffusivity)
-            a_mat_emissivity[i]  = float(obj.material.emissivity)
-            a_mat_radiance[i]    = (float(obj.material.radiance[0]), float(obj.material.radiance[1]), float(obj.material.radiance[2]))
-            a_mat_coat[i]        = (float(obj.material.coat), float(obj.material.coat_roughness))
-            a_is_ref[i]     = 1 if isinstance(obj, References) else 0
-            a_is_enabled[i] = 1 if getattr(obj, 'enabled', True) else 0
-
-            # CSG Sync
-            #
-            # obj_buffer stores exactly one base primitive + one aux operand
-            # + one CSG mode per object, so a boolean tree deeper than one
-            # op (or an aux operand that is itself CSG-composed) can't be
-            # encoded here and would silently render wrong. Composing such
-            # an object's .SDF closure (GeometryObject.union/subtraction/
-            # intersection) flags this via self._csg_sync_error rather than
-            # raising at composition time, since deep .SDF composition is
-            # itself correct and used directly by callers that never sync
-            # to a Scene. This is where that deferred check actually fires.
-            rerouted = self._ir_rerouted(obj)
-            if _ir_rerouted(obj) and not rerouted:
-                log.warning(
-                    f"[FluidForm] {obj.display_name} was composed after this scene "
-                    f"collected its objects; only its last CSG op renders. Re-create "
-                    f"the scene (or call replace_objects before its first render) to "
-                    f"render the whole composition.")
-            sync_error = getattr(obj, '_csg_sync_error', None)
-            if sync_error and not rerouted:  # rerouted: its .SDF has the whole tree
-                raise ValueError(sync_error)
-
-            a_csg_mode[i] = obj.csg_type + (_IR_CSG_MODE_OFFSET if rerouted else 0)
-            a_csg_k[i]    = 0.0 if rerouted else obj.csg_k
-
-            if obj.csg_other and not rerouted:
-                aux = obj.csg_other
-                aux_c = getattr(aux, 'center', ti.Vector([0.0, 0.0, 0.0]))
-                a_aux_center[i] = (float(aux_c[0]), float(aux_c[1]), float(aux_c[2]))
-                if hasattr(aux, 'orientation'):
-                     a_aux_orientation[i] = (float(aux.orientation[0]), float(aux.orientation[1]), float(aux.orientation[2]), float(aux.orientation[3]))
-                else:
-                     a_aux_orientation[i] = (0.0, 0.0, 0.0, 1.0)
-
-                aux_name = aux.__class__.__name__
-                if _is_grid_backed(aux):
-                    # Grid-backed class, or a closure-wrapped object (tile/
-                    # twist/as_surface/... — see _is_grid_backed) — dispatch
-                    # via type_id=33 instead of any analytic branch below.
-                    aux_grid_idx = self.grid_objects.index(aux)
-                    a_aux_type_id[i] = 33
-                    a_aux_params[i] = self._ir_type33_params(aux_grid_idx)
-                elif aux_name == 'Box':
-                    a_aux_type_id[i] = 0
-                    a_aux_params[i] = (float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), 0.0)
-                elif aux_name == 'Sphere':
-                    a_aux_type_id[i] = 1
-                    a_aux_params[i] = (aux.radius, 0.0, 0.0, 0.0)
-                elif aux_name == 'Gyroid':
-                    a_aux_type_id[i] = 3
-                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
-                elif aux_name == 'SchwarzP':
-                    a_aux_type_id[i] = 4
-                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
-                elif aux_name == 'SchwarzD':
-                    a_aux_type_id[i] = 5
-                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
-                elif aux_name == 'GridLattice':
-                    a_aux_type_id[i] = 6
-                    a_aux_params[i] = (aux.period, aux.thickness, float(aux.grid_type_id), float(aux.coord_type))
-                elif aux_name == 'Lidinoid':
-                    a_aux_type_id[i] = 7
-                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
-                elif aux_name == 'Neovius':
-                    a_aux_type_id[i] = 8
-                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
-                elif aux_name == 'FischerKoch':
-                    a_aux_type_id[i] = 29
-                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
-                elif aux_name == 'SplitP':
-                    a_aux_type_id[i] = 30
-                    a_aux_params[i] = (aux.period, aux.thickness, _lattice_mode_param(aux), float(aux.coord_type))
-                elif aux_name == 'GyroidShell':
-                    a_aux_type_id[i] = 31
-                    a_aux_params[i] = (aux.period, aux.thickness, 0.0, float(aux.coord_type))
-                elif aux_name == 'Pipe':
-                    a_aux_type_id[i] = 14
-                    a_aux_params[i] = (aux.height, aux.radius, aux.thickness, 0.0)
-                elif aux_name == 'Torus':
-                    a_aux_type_id[i] = 10
-                    a_aux_params[i] = (float(aux.tx), float(aux.ty), 0.0, 0.0)
-                elif aux_name == 'Cone':
-                    a_aux_type_id[i] = 12
-                    a_aux_params[i] = (float(aux.r1), float(aux.r2), float(aux.h), 0.0)
-                elif aux_name == 'Thread':
-                    a_aux_type_id[i] = 9
-                    a_aux_params[i] = _thread_params(aux)
-                elif aux_name == 'Helix':
-                    a_aux_type_id[i] = 13
-                    a_aux_params[i] = (float(aux.radius), float(aux.height), float(aux.pitch), float(aux.thickness))
-                elif aux_name == 'Pyramid':
-                    a_aux_type_id[i] = 15
-                    a_aux_params[i] = (float(aux.h), float(aux.base), 0.0, 0.0)
-                elif aux_name == 'RoundedBox':
-                    a_aux_type_id[i] = 16
-                    a_aux_params[i] = (float(aux.bounds[0]), float(aux.bounds[1]), float(aux.bounds[2]), float(aux.radius))
-                elif aux_name == 'Ellipsoid':
-                    a_aux_type_id[i] = 17
-                    a_aux_params[i] = (float(aux.radii[0]), float(aux.radii[1]), float(aux.radii[2]), 0.0)
-                elif aux_name == 'HexPrism':
-                    a_aux_type_id[i] = 18
-                    a_aux_params[i] = (float(aux.radius), float(aux.height), 0.0, 0.0)
-                elif aux_name == 'Octahedron':
-                    a_aux_type_id[i] = 19
-                    a_aux_params[i] = (float(aux.size), 0.0, 0.0, 0.0)
-                elif aux_name == 'RoundedCylinder':
-                    a_aux_type_id[i] = 20
-                    a_aux_params[i] = (float(aux.radius), float(aux.rounding), float(aux.height), 0.0)
-                elif aux_name == 'Link':
-                    a_aux_type_id[i] = 21
-                    a_aux_params[i] = (float(aux.length), float(aux.ring_r), float(aux.tube_r), 0.0)
-                elif aux_name == 'TriangularPrism':
-                    a_aux_type_id[i] = 22
-                    a_aux_params[i] = (float(aux.base_radius), float(aux.height), 0.0, 0.0)
-                elif aux_name == 'CutSphere':
-                    a_aux_type_id[i] = 23
-                    a_aux_params[i] = (float(aux.radius), float(aux.cut_height), 0.0, 0.0)
-                elif aux_name == 'CutHollowSphere':
-                    a_aux_type_id[i] = 24
-                    a_aux_params[i] = (float(aux.radius), float(aux.cut_height), float(aux.thickness), 0.0)
-                elif aux_name == 'SolidAngle':
-                    a_aux_type_id[i] = 25
-                    a_aux_params[i] = (float(aux.radius), float(aux.half_angle), 0.0, 0.0)
-                elif aux_name == 'RoundCone':
-                    a_aux_type_id[i] = 26
-                    a_aux_params[i] = (float(aux.r1), float(aux.r2), float(aux.height), 0.0)
-                elif aux_name == 'DeathStar':
-                    a_aux_type_id[i] = 27
-                    a_aux_params[i] = (float(aux.ra), float(aux.rb), float(aux.d), 0.0)
-                elif aux_name == 'Vesica':
-                    a_aux_type_id[i] = 28
-                    a_aux_params[i] = (float(aux.r), float(aux.d), 0.0, 0.0)
-
-            name = obj.__class__.__name__
-            if _is_grid_backed(obj) and (rerouted or not _ir_rerouted(obj)):
-                # See the aux branch above for why this check comes first.
-                grid_idx = self.grid_objects.index(obj)
-                a_type_id[i] = 33
-                a_params[i] = self._ir_type33_params(grid_idx)
-            elif name == 'Box':
-                a_type_id[i] = 0
-                a_params[i] = (float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), 0.0)
-            elif name == 'Sphere':
-                a_type_id[i] = 1
-                a_params[i] = (obj.radius, 0.0, 0.0, 0.0)
-            elif name == 'Cylinder':
-                a_type_id[i] = 2
-                a_params[i] = (obj.radius, obj.height, 0.0, 0.0)
-            elif name == 'Gyroid':
-                a_type_id[i] = 3
-                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
-            elif name == 'SchwarzP':
-                a_type_id[i] = 4
-                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
-            elif name == 'SchwarzD':
-                a_type_id[i] = 5
-                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
-            elif name == 'GridLattice':
-                a_type_id[i] = 6
-                a_params[i] = (obj.period, obj.thickness, float(obj.grid_type_id), float(obj.coord_type))
-            elif name == 'Lidinoid':
-                a_type_id[i] = 7
-                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
-            elif name == 'Neovius':
-                a_type_id[i] = 8
-                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
-            elif name == 'FischerKoch':
-                a_type_id[i] = 29
-                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
-            elif name == 'SplitP':
-                a_type_id[i] = 30
-                a_params[i] = (obj.period, obj.thickness, _lattice_mode_param(obj), float(obj.coord_type))
-            elif name == 'GyroidShell':
-                a_type_id[i] = 31
-                a_params[i] = (obj.period, obj.thickness, 0.0, float(obj.coord_type))
-            elif name == 'Pipe':
-                a_type_id[i] = 14
-                a_params[i] = (obj.height, obj.radius, obj.thickness, 0.0)
-            elif name == 'Thread':
-                # type_id 9: [±major_r, ±half_len, pitch, taper_r] — signs carry
-                # internal/Whitworth flags, see _thread_params.
-                # obj.bounds is already set to (major_r, half_len, major_r) for BVH
-                a_type_id[i] = 9
-                a_params[i]  = _thread_params(obj)
-            elif name == 'Torus':
-                a_type_id[i] = 10
-                a_params[i] = (float(obj.tx), float(obj.ty), 0.0, 0.0)
-            elif name == 'Cone':
-                a_type_id[i] = 12
-                a_params[i] = (float(obj.r1), float(obj.r2), float(obj.h), 0.0)
-            elif name == 'Helix':
-                a_type_id[i] = 13
-                a_params[i] = (float(obj.radius), float(obj.height), float(obj.pitch), float(obj.thickness))
-            elif name == 'Pyramid':
-                a_type_id[i] = 15
-                a_params[i] = (float(obj.h), float(obj.base), 0.0, 0.0)
-            elif name == 'RoundedBox':
-                a_type_id[i] = 16
-                a_params[i] = (float(obj.bounds[0]), float(obj.bounds[1]), float(obj.bounds[2]), float(obj.radius))
-            elif name == 'Ellipsoid':
-                a_type_id[i] = 17
-                a_params[i] = (float(obj.radii[0]), float(obj.radii[1]), float(obj.radii[2]), 0.0)
-            elif name == 'HexPrism':
-                a_type_id[i] = 18
-                a_params[i] = (float(obj.radius), float(obj.height), 0.0, 0.0)
-            elif name == 'Octahedron':
-                a_type_id[i] = 19
-                a_params[i] = (float(obj.size), 0.0, 0.0, 0.0)
-            elif name == 'RoundedCylinder':
-                a_type_id[i] = 20
-                a_params[i] = (float(obj.radius), float(obj.rounding), float(obj.height), 0.0)
-            elif name == 'Link':
-                a_type_id[i] = 21
-                a_params[i] = (float(obj.length), float(obj.ring_r), float(obj.tube_r), 0.0)
-            elif name == 'TriangularPrism':
-                a_type_id[i] = 22
-                a_params[i] = (float(obj.base_radius), float(obj.height), 0.0, 0.0)
-            elif name == 'CutSphere':
-                a_type_id[i] = 23
-                a_params[i] = (float(obj.radius), float(obj.cut_height), 0.0, 0.0)
-            elif name == 'CutHollowSphere':
-                a_type_id[i] = 24
-                a_params[i] = (float(obj.radius), float(obj.cut_height), float(obj.thickness), 0.0)
-            elif name == 'SolidAngle':
-                a_type_id[i] = 25
-                a_params[i] = (float(obj.radius), float(obj.half_angle), 0.0, 0.0)
-            elif name == 'RoundCone':
-                a_type_id[i] = 26
-                a_params[i] = (float(obj.r1), float(obj.r2), float(obj.height), 0.0)
-            elif name == 'DeathStar':
-                a_type_id[i] = 27
-                a_params[i] = (float(obj.ra), float(obj.rb), float(obj.d), 0.0)
-            elif name == 'Vesica':
-                a_type_id[i] = 28
-                a_params[i] = (float(obj.r), float(obj.d), 0.0, 0.0)
-            elif name == 'FluidSystem':
-                # Phase 11: Fluid metaball SDF — type_id 32.
-                # params.x = index into self.fluid_systems (for ti.static unroll dispatch)
-                # params.y = particle radius (informational; AABB inflation reference)
-                fluid_idx = self.fluid_systems.index(obj)
-                a_type_id[i] = 32
-                a_params[i] = (float(fluid_idx), float(obj.radius), 0.0, 0.0)
-            else:
-                # Default or fallback
-                a_type_id[i] = -1
-                a_params[i] = (0.0, 0.0, 0.0, 0.0)
-
-        # Single bulk kernel launch replaces the O(N * fields) Python-scope
-        # writes this loop used to do directly against obj_buffer.
-        if n > 0:
-            self._upload_obj_buffer(
-                n, a_type_id, a_center, a_orientation, a_params,
-                a_mat_color, a_mat_alpha, a_mat_metallic, a_mat_roughness,
-                a_mat_ior, a_mat_diffusivity, a_mat_emissivity, a_mat_radiance, a_mat_coat,
-                a_is_ref, a_is_enabled, a_csg_mode, a_csg_k,
-                a_aux_type_id, a_aux_params, a_aux_center, a_aux_orientation,
-            )
 
         # has_analytic_layer tells render kernels whether to supplement the
-        # grid sample with the analytic BVH (needed when non-bakeable
+        # grid sample with the objects themselves (needed when non-bakeable
         # refs/meshes/fluids are present).
         has_analytic = self.has_analytic_objects
         self.has_analytic_layer[None] = 1 if has_analytic else 0
@@ -2639,11 +1587,8 @@ class Scene:
         self.use_sdf_cache[None] = 1 if self._sdf_cache_pref else 0
         self.sync_overhang_mask()
 
-        # PointCloud objects render via gui_scene.particles(...) — a separate
-        # draw path that never touches obj_buffer/evaluate_primitive, so the
-        # is_enabled flag set above has no effect on them by itself. Rebuild
-        # the concatenated particle buffer (filtering out disabled clouds)
-        # every sync so toggling one live actually hides its points.
+        # Rebuild the concatenated particle buffer (filtering out disabled
+        # clouds) every sync so toggling one live actually hides its points.
         self._prepare_point_clouds()
 
     def sync_overhang_mask(self):
@@ -2686,134 +1631,11 @@ class Scene:
             if skipped:
                 self.sync_objects_to_gpu()
 
-    @ti.kernel
-    def _upload_obj_buffer(
-        self,
-        n: ti.i32,
-        type_id: ti.types.ndarray(),
-        center: ti.types.ndarray(),
-        orientation: ti.types.ndarray(),
-        params: ti.types.ndarray(),
-        mat_color: ti.types.ndarray(),
-        mat_alpha: ti.types.ndarray(),
-        mat_metallic: ti.types.ndarray(),
-        mat_roughness: ti.types.ndarray(),
-        mat_ior: ti.types.ndarray(),
-        mat_diffusivity: ti.types.ndarray(),
-        mat_emissivity: ti.types.ndarray(),
-        mat_radiance: ti.types.ndarray(),
-        mat_coat: ti.types.ndarray(),
-        is_ref: ti.types.ndarray(),
-        is_enabled: ti.types.ndarray(),
-        csg_mode: ti.types.ndarray(),
-        csg_k: ti.types.ndarray(),
-        aux_type_id: ti.types.ndarray(),
-        aux_params: ti.types.ndarray(),
-        aux_center: ti.types.ndarray(),
-        aux_orientation: ti.types.ndarray(),
-    ):
-        """Phase 21 (#38): bulk-scatter staged NumPy object data into
-        obj_buffer with one kernel launch, instead of O(N * fields)
-        Python-scope field writes (each its own device round-trip)."""
-        for i in range(n):
-            self.obj_buffer[i].type_id = type_id[i]
-            self.obj_buffer[i].center = ti.Vector([center[i, 0], center[i, 1], center[i, 2]])
-            self.obj_buffer[i].orientation = ti.Vector([orientation[i, 0], orientation[i, 1], orientation[i, 2], orientation[i, 3]])
-            self.obj_buffer[i].params = ti.Vector([params[i, 0], params[i, 1], params[i, 2], params[i, 3]])
-            self.obj_buffer[i].material.color = ti.Vector([mat_color[i, 0], mat_color[i, 1], mat_color[i, 2]])
-            self.obj_buffer[i].material.alpha = mat_alpha[i]
-            self.obj_buffer[i].material.metallic = mat_metallic[i]
-            self.obj_buffer[i].material.roughness = mat_roughness[i]
-            self.obj_buffer[i].material.ior = mat_ior[i]
-            self.obj_buffer[i].material.diffusivity = mat_diffusivity[i]
-            self.obj_buffer[i].material.emissivity = mat_emissivity[i]
-            self.obj_buffer[i].material.radiance = ti.Vector([mat_radiance[i, 0], mat_radiance[i, 1], mat_radiance[i, 2]])
-            self.obj_buffer[i].material.coat = mat_coat[i, 0]
-            self.obj_buffer[i].material.coat_roughness = mat_coat[i, 1]
-            self.obj_buffer[i].is_ref = is_ref[i]
-            self.obj_buffer[i].is_enabled = is_enabled[i]
-            self.obj_buffer[i].csg_mode = csg_mode[i]
-            self.obj_buffer[i].csg_k = csg_k[i]
-            self.obj_buffer[i].aux_type_id = aux_type_id[i]
-            self.obj_buffer[i].aux_params = ti.Vector([aux_params[i, 0], aux_params[i, 1], aux_params[i, 2], aux_params[i, 3]])
-            self.obj_buffer[i].aux_center = ti.Vector([aux_center[i, 0], aux_center[i, 1], aux_center[i, 2]])
-            self.obj_buffer[i].aux_orientation = ti.Vector([aux_orientation[i, 0], aux_orientation[i, 1], aux_orientation[i, 2], aux_orientation[i, 3]])
-
     def sync_materials(self):
-        """Phase 21 (#38): cheap material-only sync for live editing (Material
-        tab slider drags). Bulk-uploads just the `material` struct fields via
-        a single kernel launch — unlike sync_objects_to_gpu() it does NOT
-        touch type_id/params/center/csg/aux_* (geometry/topology), and
-        crucially does NOT set _bvh_dirty / _bvh_topology_dirty / _grid_dirty:
-        a material edit never moves geometry, so neither the BVH (bounds
-        unchanged) nor the RISC SDF-cache grid (which stores distances only,
-        never material) need to be rebuilt.
-
-        It DOES set _scene_dirty so the RT path tracer restarts accumulation
-        on the next frame — the new color/roughness/etc. must show up in the
-        path-traced image (see the _scene_dirty comment in
-        sync_objects_to_gpu for why this is handled as a flag rather than
-        clearing accumulation buffers here).
-        """
+        """Cheap material-only sync for live editing (Material tab slider
+        drags): restarts the renderer's accumulation without marking the
+        scene box or the SDF grid (which holds distances only) stale."""
         self._scene_dirty = True
-        n = min(len(self.objects), self.max_objects)
-        if n == 0:
-            return
-
-        a_mat_color       = np.zeros((n, 3), dtype=np.float32)
-        a_mat_alpha        = np.zeros(n, dtype=np.float32)
-        a_mat_metallic     = np.zeros(n, dtype=np.float32)
-        a_mat_roughness    = np.zeros(n, dtype=np.float32)
-        a_mat_ior          = np.zeros(n, dtype=np.float32)
-        a_mat_diffusivity  = np.zeros(n, dtype=np.float32)
-        a_mat_emissivity   = np.zeros(n, dtype=np.float32)
-        a_mat_radiance     = np.zeros((n, 3), dtype=np.float32)
-        a_mat_coat         = np.zeros((n, 2), dtype=np.float32)    # coat, coat_roughness
-
-        for i in range(n):
-            obj = self.objects[i]
-            a_mat_color[i]       = (float(obj.material.color[0]), float(obj.material.color[1]), float(obj.material.color[2]))
-            a_mat_alpha[i]       = float(obj.material.alpha)
-            a_mat_metallic[i]    = float(obj.material.metallic)
-            a_mat_roughness[i]   = float(obj.material.roughness)
-            a_mat_ior[i]         = float(obj.material.ior)
-            a_mat_diffusivity[i] = float(obj.material.diffusivity)
-            a_mat_emissivity[i]  = float(obj.material.emissivity)
-            a_mat_radiance[i]    = (float(obj.material.radiance[0]), float(obj.material.radiance[1]), float(obj.material.radiance[2]))
-            a_mat_coat[i]        = (float(obj.material.coat), float(obj.material.coat_roughness))
-
-        self._upload_materials(
-            n, a_mat_color, a_mat_alpha, a_mat_metallic, a_mat_roughness,
-            a_mat_ior, a_mat_diffusivity, a_mat_emissivity, a_mat_radiance, a_mat_coat,
-        )
-
-    @ti.kernel
-    def _upload_materials(
-        self,
-        n: ti.i32,
-        mat_color: ti.types.ndarray(),
-        mat_alpha: ti.types.ndarray(),
-        mat_metallic: ti.types.ndarray(),
-        mat_roughness: ti.types.ndarray(),
-        mat_ior: ti.types.ndarray(),
-        mat_diffusivity: ti.types.ndarray(),
-        mat_emissivity: ti.types.ndarray(),
-        mat_radiance: ti.types.ndarray(),
-        mat_coat: ti.types.ndarray(),
-    ):
-        """Phase 21 (#38): bulk-scatter only the material struct fields into
-        obj_buffer — the cheap path used by sync_materials()."""
-        for i in range(n):
-            self.obj_buffer[i].material.color = ti.Vector([mat_color[i, 0], mat_color[i, 1], mat_color[i, 2]])
-            self.obj_buffer[i].material.alpha = mat_alpha[i]
-            self.obj_buffer[i].material.metallic = mat_metallic[i]
-            self.obj_buffer[i].material.roughness = mat_roughness[i]
-            self.obj_buffer[i].material.ior = mat_ior[i]
-            self.obj_buffer[i].material.diffusivity = mat_diffusivity[i]
-            self.obj_buffer[i].material.emissivity = mat_emissivity[i]
-            self.obj_buffer[i].material.radiance = ti.Vector([mat_radiance[i, 0], mat_radiance[i, 1], mat_radiance[i, 2]])
-            self.obj_buffer[i].material.coat = mat_coat[i, 0]
-            self.obj_buffer[i].material.coat_roughness = mat_coat[i, 1]
 
     def _prepare_point_clouds(self):
         if not self.point_clouds:
@@ -2850,27 +1672,6 @@ class Scene:
             dest_col[offset + i] = src_col[i]
 
     # ── Phase 12: Fluid Particle → SDF Export ────────────────────────────────
-
-    @ti.kernel
-    def _fluid_sdf_to_freeze_grid(self, fluid_idx: ti.i32,
-                                   b_min_v: ti.types.vector(3, ti.f32),
-                                   b_max_v: ti.types.vector(3, ti.f32)):
-        """Sample fluid metaball SDF into the pre-allocated _freeze_grid (128³).
-
-        Using a class-level kernel avoids Taichi JIT recompilation on every
-        freeze_fluid() call; the first call compiles once and subsequent calls
-        reuse the compiled kernel.
-        """
-        if ti.static(len(self.fluid_systems) > 0):
-            res_f = float(self._FREEZE_RES - 1)
-            for I in ti.grouped(self._freeze_grid):
-                uvw = ti.cast(I, ti.f32) / res_f
-                pos = b_min_v + uvw * (b_max_v - b_min_v)
-                d   = 1e10
-                for fi in ti.static(range(len(self.fluid_systems))):
-                    if fluid_idx == fi:
-                        d = self.fluid_systems[fi].SDF(pos)
-                self._freeze_grid[I] = d
 
     def freeze_fluid(self, fluid_system, filename=None, resolution=128, bounds=None):
         """Freeze a FluidSystem's current particle state into a static STL mesh.
@@ -2928,34 +1729,10 @@ class Scene:
 
         log.info(f"[freeze_fluid] Sampling {n} particles at resolution={resolution}³ …")
 
-        # ── Sample fluid SDF into a grid ─────────────────────────────────
-        b_min_v = ti.Vector(b_min.tolist())
-        b_max_v = ti.Vector(b_max.tolist())
-
-        if resolution == self._FREEZE_RES and fluid_system in self.fluid_systems:
-            # Fast path: reuse the pre-allocated class-level field and kernel.
-            # Compiled once on first call; no JIT overhead on subsequent calls.
-            fluid_idx = self.fluid_systems.index(fluid_system)
-            self._fluid_sdf_to_freeze_grid(fluid_idx, b_min_v, b_max_v)
-            ti.sync()
-            grid_data = self._freeze_grid.to_numpy()
-        else:
-            # Slow path: allocate a custom-resolution field.
-            # This triggers a one-time JIT compilation per unique resolution.
-            temp_grid = ti.field(dtype=ti.f32,
-                                 shape=(resolution, resolution, resolution))
-
-            @ti.kernel
-            def _sample_fluid_grid(b_min_k: ti.types.vector(3, ti.f32),
-                                   b_max_k: ti.types.vector(3, ti.f32)):
-                for I in ti.grouped(temp_grid):
-                    uvw = ti.cast(I, ti.f32) / (resolution - 1.0)
-                    pos = b_min_k + uvw * (b_max_k - b_min_k)
-                    temp_grid[I] = fluid_system.SDF(pos)
-
-            _sample_fluid_grid(b_min_v, b_max_v)
-            ti.sync()
-            grid_data = temp_grid.to_numpy()
+        # ── Sample fluid SDF into a grid (its IR, on NumPy) ──────────────
+        axes = [np.linspace(float(b_min[a]), float(b_max[a]), resolution) for a in range(3)]
+        pts = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+        grid_data = np.asarray(fluid_system.evaluate(pts), np.float32).reshape((resolution,) * 3)
 
         # ── Marching cubes at the zero isocontour ─────────────────────────
         try:
@@ -3312,46 +2089,18 @@ class Scene:
         self.exposure = float(max(exposure, 0.0))
         self._view_dirty = True
 
-    @ti.kernel
-    def _reduce_particle_aabb(self, pos: ti.template(), n: ti.i32):
-        """Phase 22 (#40): GPU-side min/max reduction over live particles.
-        Component-wise ti.atomic_min/max on a Vector.field element is
-        supported by Taichi 1.7.4 (verified standalone). Caller must only
-        invoke this when n > 0 — with n == 0 the loop body never runs and
-        _fluid_aabb is left at its 1e10/-1e10 sentinel init, which would be
-        a degenerate (min > max) box if read back as-is."""
-        self._fluid_aabb[0] = ti.Vector([1e10, 1e10, 1e10])
-        self._fluid_aabb[1] = ti.Vector([-1e10, -1e10, -1e10])
-        for i in range(n):
-            ti.atomic_min(self._fluid_aabb[0], pos[i])
-            ti.atomic_max(self._fluid_aabb[1], pos[i])
-
     def _compute_fluid_aabb(self, obj):
-        """Phase 22 (#40): FluidSystem particle AABB via GPU reduction
-        (_reduce_particle_aabb) instead of obj.pos.to_numpy()[:n], which
-        copied the entire max_particles buffer GPU->CPU (with a forced
-        device sync) every frame the fluid is unpaused, only to slice it
-        down to the live n particles and reduce to 6 floats on the CPU.
-        Read-back here is 2 vec3s (24 bytes). Returns (pmin, pmax) tuples
-        already inflated by the metaball smooth-union reach, matching the
-        old NumPy computation's semantics (including the n == 0 placeholder
-        box fallback)."""
-        n = int(obj.num_particles[None])
-        # metaball smooth-union reach ≈ radius + smoothing k (0.35)
-        inflate = float(obj.radius) + 0.35
+        """FluidSystem particle box, inflated by the metaball smooth-union
+        reach; a placeholder box with no particles."""
+        n = int(obj.count)
+        inflate = float(obj.radius) + 0.35   # radius + smoothing k (0.35)
         if n > 0:
-            self._reduce_particle_aabb(obj.pos, n)
-            raw_min = self._fluid_aabb[0]
-            raw_max = self._fluid_aabb[1]
-            pmin = (raw_min[0] - inflate, raw_min[1] - inflate, raw_min[2] - inflate)
-            pmax = (raw_max[0] + inflate, raw_max[1] + inflate, raw_max[2] + inflate)
-        else:
-            pmin = (-1.0, -1.0, -1.0)
-            pmax = (1.0, 1.0, 1.0)
-        return pmin, pmax
+            pos = np.asarray(obj.positions[:n], np.float64)
+            return tuple(pos.min(axis=0) - inflate), tuple(pos.max(axis=0) + inflate)
+        return (-1.0, -1.0, -1.0), (1.0, 1.0, 1.0)
 
     def _unbounded_fallback_aabb_np(self):
-        """Sentinel world-space (min, max) numpy arrays for a BVH leaf with
+        """Sentinel world-space (min, max) numpy arrays for an object with
         no finite bound — the scene's build volume if one exists, else a
         large sentinel box. Used for objects with no grid AABB at all and
         for GeometryObject.aabb_hint() returning None (unbounded — TPMS
@@ -3368,311 +2117,55 @@ class Scene:
             cen = np.zeros(3)
         return cen - half, cen + half
 
-    def _build_bvh(self):
-        """BVH construction via cost-weighted sweep SAH (issue #59), with a
-        longest-axis-median fallback for depth-capped/degenerate splits —
-        see _build_bvh_recursive. N ≤ max_objects=128, so the O(N² log N)
-        worst-case sweep is sub-millisecond Python work per full rebuild.
-
-        Phase 20: when only FluidSystem particle positions changed since the
-        last full rebuild (_bvh_topology_dirty is False), refits bounds
-        bottom-up in place instead — see _can_refit()/_refit_bvh().
-        """
-        if not self._bvh_dirty:
+    def _update_bounds(self):
+        """Recompute `scene_aabb`, the union of every object's box (see
+        _object_leaf_aabb), when the objects changed. The grid bake and the
+        exports fit it."""
+        if not self._bounds_dirty:
             return
-        if not self.objects:
-            self.num_bvh_nodes = 0
-            self.root_idx[None] = -1
-            # Scene just emptied out — a stale use_cell_lists=1 from a prior
-            # non-empty build would otherwise leave the query path trusting a
-            # cell_domain/candidate table that no longer corresponds to any
-            # object in obj_buffer.
-            self.use_cell_lists[None] = 0
-            return
-
-        if self._can_refit():
-            self._refit_bvh()
-            self._bvh_dirty = False
-            return
-
-        obj_aabbs = []
-        for i, obj in enumerate(self.objects):
-            # Issue #59: per-object evaluation-cost weight for the SAH split.
-            cost_w = _estimate_sdf_cost(obj)
-            # Phase 11: FluidSystem AABB from live particle positions.
+        self._bounds_dirty = False
+        boxes = []
+        for obj in self.objects:
             if isinstance(obj, FluidSystem):
-                pmin, pmax = self._compute_fluid_aabb(obj)
-                obj_aabbs.append({
-                    'min': ti.Vector([float(pmin[0]), float(pmin[1]), float(pmin[2])]),
-                    'max': ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])]),
-                    'id': i,
-                    'cost': cost_w,
-                    # The inflate in _compute_fluid_aabb is a heuristic reach
-                    # for a chain of smooth-min metaballs, not a proven bound —
-                    # fine for the point cull, not for ray culling.
-                    'unbounded': True,
-                })
-                continue
-
-            wmin, wmax, unbounded = self._object_leaf_aabb(obj)
-
-            obj_aabbs.append({
-                'min': ti.Vector([float(wmin[0]), float(wmin[1]), float(wmin[2])]),
-                'max': ti.Vector([float(wmax[0]), float(wmax[1]), float(wmax[2])]),
-                'id': i,
-                'cost': cost_w,
-                'unbounded': bool(unbounded),
-                # Explicit bounds certify the zero set only. A scaled field
-                # can be smaller than box distance outside this enclosure.
-                'point_unsafe': self._object_point_bound_unsafe(obj),
-            })
-
-        # Clear and rebuild
-        self.temp_nodes = []
-        root_idx = self._build_bvh_recursive(obj_aabbs)
-        self.root_idx[None] = root_idx
-
-        # Flatten to Taichi fields — Phase 21 (#38): stage into NumPy arrays
-        # here (pure Python/CPU work) and upload with a single bulk kernel
-        # launch below, instead of 5 Python-scope Taichi field writes per
-        # node (each its own device round-trip — up to ~255 nodes per full
-        # rebuild, i.e. up to ~1275 round-trips before this change).
-        self.num_bvh_nodes = len(self.temp_nodes)
-        nb = self.num_bvh_nodes
-        if nb > 0:
-            b_min_arr    = np.zeros((nb, 3), dtype=np.float32)
-            b_max_arr    = np.zeros((nb, 3), dtype=np.float32)
-            b_left_arr   = np.zeros(nb, dtype=np.int32)
-            b_right_arr  = np.zeros(nb, dtype=np.int32)
-            b_obj_id_arr = np.zeros(nb, dtype=np.int32)
-            b_flags_arr  = np.zeros(nb, dtype=np.int32)
-            for i, node in enumerate(self.temp_nodes):
-                nmin, nmax = node['min'], node['max']
-                b_min_arr[i]    = (float(nmin[0]), float(nmin[1]), float(nmin[2]))
-                b_max_arr[i]    = (float(nmax[0]), float(nmax[1]), float(nmax[2]))
-                b_left_arr[i]   = node['left']
-                b_right_arr[i]  = node['right']
-                b_obj_id_arr[i] = node['id']
-                b_flags_arr[i]  = ((BVH_FLAG_UNBOUNDED if node['unbounded'] else 0)
-                                   | (BVH_FLAG_POINT_UNSAFE if node.get('point_unsafe', False) else 0))
-            self._upload_bvh_nodes(nb, b_min_arr, b_max_arr, b_left_arr, b_right_arr,
-                                   b_obj_id_arr, b_flags_arr)
-
-        # Phase 20: cache parent pointers + leaf-node-per-object lookup so a
-        # future fluid-only frame can refit instead of rebuilding. The node
-        # struct itself carries no parent field (GPU side never needs one);
-        # this is Python-side bookkeeping only, rebuilt every full rebuild.
-        self._bvh_parent = [-1] * len(self.temp_nodes)
-        self._bvh_leaf_of_obj = {}
-        for i, node in enumerate(self.temp_nodes):
-            if node['left'] >= 0:
-                self._bvh_parent[node['left']] = i
-            if node['right'] >= 0:
-                self._bvh_parent[node['right']] = i
-            if node['id'] >= 0:
-                self._bvh_leaf_of_obj[node['id']] = i
-
-        self._bvh_dirty = False
-        self._bvh_topology_dirty = False
-
-        self._build_cell_lists()
-
-    def _build_ir_entries(self):
-        """One _IREntry per IR-built grid object (None for the others), with
-        consecutive slot ranges in `self.ir_params`, (re)allocated when the
-        layout outgrows it. Kernels already traced keep the layout they saw,
-        the same contract as `grid_objects` itself (see replace_objects)."""
-        self._ir_entries, self._ir_entry_of, offset = [], {}, 0
-        self._ir_groups, group_of = [], {}
-        for obj in self.grid_objects:
-            entry = None
-            built = getattr(obj, '_ir_built', None)
-            if built is not None and built():
-                entry = _IREntry(obj, offset)
-                offset += entry.size
-                self._ir_entry_of[id(obj)] = entry
-                if entry.live:
-                    # Live entries of one structure (and guard kind) share
-                    # one compiled block; each reads its own slot range.
-                    gkey = (entry.key, entry.guarded, entry.twist_point)
-                    if gkey not in group_of:
-                        group_of[gkey] = len(self._ir_groups)
-                        self._ir_groups.append(entry)
-                    entry.group = group_of[gkey]
-            self._ir_entries.append(entry)
-        if self.ir_params is None or self.ir_params.shape[0] < max(offset, 1):
-            self.ir_params = ti.field(ti.f32, shape=max(offset, 1))
-
-    def _sync_ir_params(self):
-        """Upload every live IR entry's current values (one transfer)."""
-        buf = None
-        for entry in self._ir_entries:
-            if entry is None or not entry.live:
-                continue
-            current = entry.current_values()
-            if current is None:
-                continue
-            values, entry.bounds = current
-            if buf is None:
-                buf = self.ir_params.to_numpy()
-            buf[entry.offset:entry.offset + len(values)] = values
-        if buf is not None:
-            self.ir_params.from_numpy(buf)
-
-    def _ir_grid_entry(self, gi):
-        return self._ir_entries[gi] if gi < len(self._ir_entries) else None
-
-    def _ir_live(self, gi) -> bool:
-        entry = self._ir_grid_entry(gi)
-        return entry is not None and entry.live
-
-    def _ir_group_sdf(self, grp):
-        """Trace time: share group grp's structure as f(p, base), reading
-        self.ir_params from a run-time base (params.y)."""
-        from .ir import taichi_lower
-        return taichi_lower.lower_shared(self._ir_groups[grp].tree, self.ir_params)
-
-    def _ir_type33_params(self, grid_idx):
-        """obj_buffer params for a type_id 33 object: (grid index, slot base,
-        share group + 1, 0); base and group are 0 unless it is live."""
-        entry = self._ir_grid_entry(grid_idx)
-        if entry is None or not entry.live:
-            return (float(grid_idx), 0.0, 0.0, 0.0)
-        return (float(grid_idx), float(entry.offset), float(entry.group + 1), 0.0)
-
-    # Read while a kernel is traced: False only while bake_sdf_grid traces
-    # its kernel (see there).
-    _ir_guard_on = True
-
-    def _ir_group_guard(self, grp):
-        """Trace time: (guarded, per-point twist, guard slot past base, twist
-        axis, same-axis depth, per-twist axes or ()) for share group grp. A per-point twist is the root, so its
-        PARAMS come first: k at base, pivot at base + 1..3."""
-        e = self._ir_groups[grp]
-        on = self._ir_guard_on and e.guarded
-        from .ir import analysis
-        same_axis = e.twist_point and analysis.twist_chain(e.tree) is not None
-        depth = len(analysis.twist_chain(e.tree)) if same_axis else 1
-        # Twists about different axes: each one's axis, outermost first.
-        axes = tuple(t.axis for t in analysis.warp_chain(e.tree)) if e.twist_point and not same_axis else ()
-        return (on, on and e.twist_point, e.n_params, e.tree.axis if e.twist_point else 0, depth, axes)
-
-    def _ir_frozen_guard(self, gi):
-        """Trace time, for a non-live IR entry: (enabled, lo, hi, margin,
-        inv_l) from the same attributes its `.SDF` bakes now. A tuple even
-        when off, since kernels can't test `is None`."""
-        entry = self._ir_grid_entry(gi)
-        g = None
-        if self._ir_guard_on and entry is not None and not entry.live:
-            g = _ir_guard_values(entry.obj.to_ir())
-        return (False,) + _IR_GUARD_OFF if g is None else (True,) + g
-
-    def _ir_rerouted(self, obj):
-        """_ir_rerouted, for objects this scene collected as grid objects:
-        one composed into that state afterwards keeps its obj_buffer CSG
-        encoding until replace_objects() re-collects (see sync)."""
-        return _ir_rerouted(obj) and any(g is obj for g in self.grid_objects)
-
-    def _bounds_hint(self, obj):
-        """An explicit set_sdf_bounds certificate, else the bounds of what
-        this scene last uploaded for a live IR entry. IR bounds from the
-        object's current attributes alone could describe something the
-        compiled kernels don't render (an edit they can't see)."""
-        explicit = obj.sdf_bounds_hint(include_ir=False)
-        if explicit is not None:
-            return explicit
-        entry = self._ir_entry_of.get(id(obj))
-        return entry.bounds if entry is not None and entry.live else None
-
-    def _object_point_bound_unsafe(self, obj):
-        """A declared zero-set enclosure supplies no exterior field bound.
-
-        Keep this separate from surface boundedness so declared closures still
-        participate in ray/tile rejection. Any current CSG certificate operand
-        disables point pruning for the whole leaf; no norm-bound contract is
-        inferred from native placement or the shape of its grid box.
-        """
-        if self._bounds_hint(obj) is not None:
-            return True
-        aux = getattr(obj, 'csg_other', None)
-        return (getattr(obj, 'csg_type', 0) != 0 and aux is not None
-                and not self._ir_rerouted(obj)
-                and self._object_point_bound_unsafe(aux))
+                boxes.append(tuple(np.asarray(v, np.float64) for v in self._compute_fluid_aabb(obj)))
+            else:
+                boxes.append(self._object_leaf_aabb(obj)[:2])
+        if not boxes:
+            self.scene_aabb = None
+            return
+        self.scene_aabb = (np.min([b[0] for b in boxes], axis=0), np.max([b[1] for b in boxes], axis=0))
 
     def _object_leaf_aabb(self, obj):
-        """World-space (min, max, unbounded) for one non-fluid object,
-        including its CSG operand: the box its BVH leaf gets."""
-        wmin, wmax, unbounded = self._object_world_aabb(obj)
+        """World-space (min, max, unbounded) for one non-fluid object.
 
-        # CSG: the GPU evaluates base ∘ aux (see _eval_obj_sdf), so the
-        # leaf box has to bound the *combined* surface, not just the base
-        # primitive's. Union can reach anywhere either operand reaches,
-        # plus up to k/4 of smooth-min bulge; subtraction/intersection can
-        # only shrink the base, and an intersection with an unbounded
-        # base (Gyroid.intersection(Box)) is bounded by the other operand.
-        aux = getattr(obj, 'csg_other', None)
-        csg = getattr(obj, 'csg_type', 0)
-        if aux is not None and csg != 0 and not self._ir_rerouted(obj):
-            amin, amax, a_unb = self._object_world_aabb(aux)
-            if csg == 1:
-                pad = max(float(getattr(obj, 'csg_k', 0.0)), 0.0) * 0.25
-                wmin = np.minimum(wmin, amin) - pad
-                wmax = np.maximum(wmax, amax) + pad
-                unbounded = unbounded or a_unb
-            elif csg == 3 and unbounded and not a_unb:
-                wmin, wmax, unbounded = amin, amax, False
-        return wmin, wmax, unbounded
+        ``unbounded`` is True when the box is a stand-in rather than a
+        bound on the surface: no box could be derived (TPMS lattices), or
+        an operator's IR bounds aren't finite. An explicit set_sdf_bounds
+        certificate wins; a composed object (CSG, warps...) gets the bounds
+        proven from its IR."""
+        explicit = obj.sdf_bounds_hint(include_ir=False)
+        if explicit is not None:
+            return np.asarray(explicit[0], np.float64), np.asarray(explicit[1], np.float64), False
+        if _is_composed(obj):
+            b = _ir_finite_bounds(obj.to_ir())
+            if b is not None:
+                return np.asarray(b[0], np.float64), np.asarray(b[1], np.float64), False
+            lo, hi = self._unbounded_fallback_aabb_np()
+            return lo, hi, True
+        return self._object_world_aabb(obj)
 
     def _object_world_aabb(self, obj):
-        """World-space (min, max, unbounded) for one non-fluid object's own
-        primitive — CSG operands are combined by the caller (_build_bvh).
-
-        ``unbounded`` is True whenever the box is a stand-in rather than a
-        guaranteed bound on the object's surface: aabb_hint() returned None
-        (TPMS lattices), a grid-backed object with no grid AABB, or a
-        closure-wrapped object (tile/twist/roughen/thicken can all move the
-        surface outside the pre-wrap box). The box itself is still what the
-        point-distance BVH cull has always used; scene_sdf_ray_bvh just
-        refuses to ray-cull through it.
-        """
-        # Explicit world bounds are tied to the current SDF and placement.
-        # Ordinary grid boxes alone still do not certify arbitrary closures.
-        declared = self._bounds_hint(obj)
-        if declared is not None:
-            return np.asarray(declared[0], dtype=np.float64), np.asarray(declared[1], dtype=np.float64), False
-
-        # Closure operators reassign the instance's SDF (see _is_grid_backed);
-        # CSG does too but is tracked separately via csg_type.
-        wrapped = ('SDF' in vars(obj)) and (getattr(obj, 'csg_type', 0) == 0 or self._ir_rerouted(obj))
-
-        # Grid-backed primitives (Polyhedron/Spline/Sweep/LineSegments/
-        # RevolutionSolid/MeshObject, any `direct_sdf=True` object, or a
-        # closure-wrapped object routed through the same type_id=33
-        # path — see `_is_grid_backed`): the generic center+bounds/radius
-        # fallback below is wrong for these — none of them set `bounds`
-        # or a representative `radius`, and Spline in particular has no
-        # `center` at all, so the fallback silently degenerated to
-        # center=[0,0,0] with a near-zero box, dropping most of the
-        # object outside the BVH's culling region. Use each object's own
-        # baked grid_min/grid_max (world-space already for Spline/Sweep/
-        # LineSegments/MeshObject; local-frame for Polyhedron/
-        # RevolutionSolid, which apply center+orientation at SDF-eval
-        # time — bounded conservatively there via a circumscribing
-        # sphere so an arbitrary rotation can't escape the AABB).
-        grid = _is_grid_backed(obj) and (self._ir_rerouted(obj) or not _ir_rerouted(obj))
-        if obj.__class__.__name__ in _GRID_BACKED_TYPE_NAMES or grid:
-            unbounded = wrapped
+        """World-space (min, max, unbounded) for one bare (uncomposed)
+        object: its own grid's box for a grid-backed object, else its
+        aabb_hint() placed by center/orientation."""
+        if _is_grid_backed(obj):
+            unbounded = False
             gmin = getattr(obj, 'grid_min', None)
             gmax = getattr(obj, 'grid_max', None)
             if gmin is None:
                 gmin = getattr(obj, 'bounds_min', None)
                 gmax = getattr(obj, 'bounds_max', None)
             if gmin is None:
-                # No AABB hint at all (e.g. a bare closure-wrapped object
-                # that never set grid_min/bounds_min) — fall back to the
-                # scene's build volume if one exists, else a large
-                # sentinel box, rather than the degenerate near-zero box
-                # this branch exists to avoid in the first place.
                 fb_min, fb_max = self._unbounded_fallback_aabb_np()
                 gmin, gmax = fb_min.tolist(), fb_max.tolist()
                 unbounded = True
@@ -3680,8 +2173,11 @@ class Scene:
             gmax_np = np.array([float(gmax[0]), float(gmax[1]), float(gmax[2])])
             center = getattr(obj, 'center', None)
             if center is None:
+                # world-space already (Spline/Sweep/LineSegments/MeshObject)
                 wmin, wmax = gmin_np, gmax_np
             else:
+                # local-frame (Polyhedron/RevolutionSolid): a circumscribing
+                # sphere, so an arbitrary rotation can't escape the box
                 c = np.array([float(center[0]), float(center[1]), float(center[2])])
                 local_mid = (gmin_np + gmax_np) * 0.5
                 local_half_radius = float(np.linalg.norm((gmax_np - gmin_np) * 0.5))
@@ -3696,13 +2192,9 @@ class Scene:
                 wmax = world_mid + local_half_radius
             return np.asarray(wmin, dtype=np.float64), np.asarray(wmax, dtype=np.float64), unbounded
 
-        # Issue #66: GeometryObject.aabb_hint() is the single source of
-        # truth for a leaf's conservative bound — every concrete
-        # analytic primitive overrides it with a derived box; the
-        # default (None) means genuinely unbounded (TPMS lattices) or
-        # not-yet-bounded, and must never be culled, so it gets the same
-        # large-sentinel/build-volume fallback as the grid-backed branch
-        # above rather than degenerating to a zero-size point.
+        # Issue #66: aabb_hint() is the conservative bound of every analytic
+        # primitive; None means unbounded (TPMS lattices), which gets the
+        # build-volume/sentinel fallback rather than a zero-size point.
         center = getattr(obj, 'center', [0.0, 0.0, 0.0])
         orientation = getattr(obj, 'orientation', None)
         hint = obj.aabb_hint()
@@ -3712,306 +2204,8 @@ class Scene:
         else:
             local_min, local_max = hint
             wmin, wmax = _world_aabb_from_local(center, orientation, local_min, local_max)
-            unbounded = wrapped
+            unbounded = False
         return np.asarray(wmin, dtype=np.float64), np.asarray(wmax, dtype=np.float64), unbounded
-
-    def _build_cell_lists(self):
-        """Issue #65 Phase C: (re)build the per-cell candidate lists over the
-        just-rebuilt BVH's root AABB. Called only from the full-rebuild branch
-        of _build_bvh (never the fluid refit branch), so it always sees a
-        fresh obj_buffer/BVH before any query can observe it — same ordering
-        guarantee _build_bvh itself already relies on (every render/query
-        entry point calls _build_bvh before issuing SDF queries).
-        """
-        if not self._cell_lists_ready:
-            # __init__'s bootstrap _build_bvh() call — scene state the build
-            # kernel depends on isn't allocated yet. use_cell_lists is
-            # already 0 at this point; leave it and let the next real
-            # _build_bvh() (guaranteed to happen after __init__ finishes,
-            # before any query) do the actual build.
-            return
-        if not self._cell_lists_pref:
-            self.use_cell_lists[None] = 0
-            return
-        if self.num_bvh_nodes == 0 or self.root_idx[None] < 0:
-            self.use_cell_lists[None] = 0
-            return
-        if self.fluid_systems:
-            # Candidate membership can't track per-frame particle motion (no
-            # refit, unlike the BVH's Phase 20 path) — opt out rather than
-            # serve stale or silently-wrong lists. Matches this issue's own
-            # "dynamic scenes may be net-negative" caveat.
-            if not self._warned_cell_lists_fluid:
-                _warnings.warn(
-                    "[FluidForm] cell_lists is enabled but the scene contains "
-                    "a FluidSystem; per-cell candidate lists cannot track "
-                    "per-frame particle motion, so cell_lists is disabled "
-                    "for this scene.",
-                    stacklevel=3,
-                )
-                self._warned_cell_lists_fluid = True
-            self.use_cell_lists[None] = 0
-            return
-
-        root = self.temp_nodes[self.root_idx[None]]
-        b_min, b_max = root['min'], root['max']
-        extent = b_max - b_min
-        max_extent = max(float(extent.x), float(extent.y), float(extent.z))
-        if max_extent < 1e-4:
-            # Degenerate AABB (e.g. a single TPMS object's BVH root can report
-            # a zero-extent box) — no safe cell size exists here. This is
-            # exactly the failure mode that sank issue #65's Phase B
-            # occupancy grid; opt out rather than divide by ~0.
-            self.use_cell_lists[None] = 0
-            return
-
-        inflate = max_extent * 0.02
-        inflate_v = ti.Vector([inflate, inflate, inflate])
-        b_min = b_min - inflate_v
-        b_max = b_max + inflate_v
-        D = self.cell_lists_dim
-        raw_step = (b_max - b_min) / float(D)
-        step = ti.Vector([
-            max(float(raw_step.x), 1e-4),
-            max(float(raw_step.y), 1e-4),
-            max(float(raw_step.z), 1e-4),
-        ])
-
-        self.cell_domain_min[None] = b_min
-        self.cell_domain_max[None] = b_max
-        self.cell_step[None] = step
-
-        n = int(self.num_objects[None])
-        self._build_cell_lists_kernel(n)
-        self.use_cell_lists[None] = 1
-
-    @ti.func
-    def _cell_always_include(self, type_id: ti.i32, csg_mode: ti.i32) -> ti.i32:
-        """True when an object's cell membership can't be trusted to a
-        Lipschitz-1 SDF-sampling test, so it's included in every cell rather
-        than risk a false exclusion:
-
-        - CSG-composed objects (smooth min/max blending can locally raise the
-          effective Lipschitz constant above 1 near the blend region).
-        - TPMS lattices (Gyroid=3, SchwarzP=4, SchwarzD=5, GridLattice=6,
-          Lidinoid=7, Neovius=8, FischerKoch=29, SplitP=30, GyroidShell=31) —
-          genuinely space-filling, so "always include" is also just correct,
-          not merely conservative.
-        - type_id=33 (grid-backed/direct_sdf/closure-wrapped objects) — no
-          general Lipschitz guarantee for an arbitrary closure chain
-          (apply_twist/apply_bend/tile/...) or a baked grid's own gradient.
-        """
-        result = 0
-        if csg_mode != 0:
-            result = 1
-        elif (type_id == 3 or type_id == 4 or type_id == 5 or type_id == 6 or
-              type_id == 7 or type_id == 8 or type_id == 29 or type_id == 30 or
-              type_id == 31 or type_id == 33):
-            result = 1
-        return result
-
-    @ti.kernel
-    def _build_cell_lists_kernel(self, n: ti.i32):
-        dmin = self.cell_domain_min[None]
-        step = self.cell_step[None]
-        cap = self.cell_lists_cap
-        for i, j, k in ti.ndrange(self.cell_lists_dim, self.cell_lists_dim, self.cell_lists_dim):
-            cell_min = dmin + ti.Vector([float(i), float(j), float(k)]) * step
-            cell_max = cell_min + step
-            center = (cell_min + cell_max) * 0.5
-            half_diag = (cell_max - cell_min).norm() * 0.5
-            cnt = 0
-            overflow = 0
-            for oi in range(n):
-                obj = self.obj_buffer[oi]
-                if obj.is_enabled != 0:
-                    include = self._cell_always_include(obj.type_id, obj.csg_mode)
-                    if include == 0:
-                        d = self._eval_obj_sdf(obj, center, 0.0)
-                        if d <= half_diag:
-                            include = 1
-                    if include != 0:
-                        if cnt < cap:
-                            self.cell_candidates[i, j, k, cnt] = oi
-                        else:
-                            overflow = 1
-                        cnt += 1
-            self.cell_count[i, j, k] = ti.min(cnt, cap)
-            self.cell_overflow[i, j, k] = overflow
-
-    @ti.kernel
-    def _upload_bvh_nodes(
-        self,
-        n: ti.i32,
-        bmin: ti.types.ndarray(),
-        bmax: ti.types.ndarray(),
-        left: ti.types.ndarray(),
-        right: ti.types.ndarray(),
-        obj_id: ti.types.ndarray(),
-        flags: ti.types.ndarray(),
-    ):
-        """Phase 21 (#38): bulk-scatter the flattened BVH node arrays into
-        bvh_nodes with one kernel launch, instead of 5 Python-scope field
-        writes per node."""
-        for i in range(n):
-            self.bvh_nodes[i].min = ti.Vector([bmin[i, 0], bmin[i, 1], bmin[i, 2]])
-            self.bvh_nodes[i].max = ti.Vector([bmax[i, 0], bmax[i, 1], bmax[i, 2]])
-            self.bvh_nodes[i].left = left[i]
-            self.bvh_nodes[i].right = right[i]
-            self.bvh_nodes[i].obj_id = obj_id[i]
-            self.bvh_nodes[i].flags = flags[i]
-
-    def _build_bvh_recursive(self, items, depth=0):
-        if not items:
-            return -1
-
-        n = len(items)
-        # Calculate Bounding Box of all items in this branch
-        b_min = ti.Vector([min(i['min'].x for i in items), min(i['min'].y for i in items), min(i['min'].z for i in items)])
-        b_max = ti.Vector([max(i['max'].x for i in items), max(i['max'].y for i in items), max(i['max'].z for i in items)])
-
-        if n == 1:
-            # Create Leaf
-            node = {'min': b_min, 'max': b_max, 'left': -1, 'right': -1, 'id': items[0]['id'],
-                    'unbounded': items[0].get('unbounded', True),
-                    'point_unsafe': items[0].get('point_unsafe', False)}
-            self.temp_nodes.append(node)
-            return len(self.temp_nodes) - 1
-
-        # ── Cost-weighted sweep SAH (issue #59) ──────────────────────────
-        # The old axis-median split can't tell a good partition from a bad
-        # one when AABBs overlap heavily, and it treated an 86-station
-        # polyline the same as a sphere. Sweep every axis (objects sorted
-        # by AABB centroid) minimising
-        #     SA(L)·W(L) + SA(R)·W(R)
-        # where SA is child surface area and W the summed per-object
-        # evaluation cost (_estimate_sdf_cost) — separating an expensive
-        # loop primitive from cheap ones is worth more than separating two
-        # cheap ones. Near-ties break toward the most balanced split, so
-        # degenerate scenes (e.g. 16 fully-overlapping helical channels,
-        # where every split costs the same) keep the old median behaviour
-        # instead of degrading into a 1-vs-(n-1) chain. Past depth 8 the
-        # split is forced to the median: the GPU traversal stack
-        # (scene_sdf_with_id_bvh) is 16 deep and silently drops the far
-        # child on overflow, and 8 + log2(max_objects=128) = 15 keeps every
-        # reachable tree inside it.
-        def _sa(mn, mx):
-            dx = max(mx[0] - mn[0], 0.0)
-            dy = max(mx[1] - mn[1], 0.0)
-            dz = max(mx[2] - mn[2], 0.0)
-            return 2.0 * (dx * dy + dy * dz + dz * dx)
-
-        best_cost    = float('inf')
-        best_balance = float('inf')
-        best_split   = -1
-        best_sorted  = None
-
-        if depth < 8:
-            inf = float('inf')
-            for axis in range(3):
-                srt = sorted(items, key=lambda it: float(it['min'][axis]) + float(it['max'][axis]))
-                # Suffix sweep: bounds/weight of srt[i:] for every i.
-                right_sa = [0.0] * (n + 1)
-                right_w  = [0.0] * (n + 1)
-                mn = [inf, inf, inf]
-                mx = [-inf, -inf, -inf]
-                w = 0.0
-                for i in range(n - 1, 0, -1):
-                    it = srt[i]
-                    for k in range(3):
-                        mn[k] = min(mn[k], float(it['min'][k]))
-                        mx[k] = max(mx[k], float(it['max'][k]))
-                    w += it['cost']
-                    right_sa[i] = _sa(mn, mx)
-                    right_w[i]  = w
-                # Prefix sweep: evaluate split i ⇒ left = srt[:i], right = srt[i:].
-                mn = [inf, inf, inf]
-                mx = [-inf, -inf, -inf]
-                w = 0.0
-                for i in range(1, n):
-                    it = srt[i - 1]
-                    for k in range(3):
-                        mn[k] = min(mn[k], float(it['min'][k]))
-                        mx[k] = max(mx[k], float(it['max'][k]))
-                    w += it['cost']
-                    cost = _sa(mn, mx) * w + right_sa[i] * right_w[i]
-                    balance = abs(2 * i - n)
-                    # Relative tolerance so "equal cost, more balanced" wins.
-                    if (cost < best_cost * (1.0 - 1e-6) - 1e-12 or
-                            (cost <= best_cost * (1.0 + 1e-6) + 1e-12 and balance < best_balance)):
-                        best_cost    = cost
-                        best_balance = balance
-                        best_split   = i
-                        best_sorted  = srt
-
-        if best_sorted is None:
-            # Depth-capped (or degenerate) fallback: longest-axis median,
-            # exactly the pre-#59 behaviour.
-            extent = b_max - b_min
-            axis = 0
-            if extent.y > extent.x and extent.y > extent.z: axis = 1
-            elif extent.z > extent.x: axis = 2
-            best_sorted = sorted(items, key=lambda x: float(x['min'][axis]))
-            best_split = n // 2
-
-        curr_idx = len(self.temp_nodes)
-        self.temp_nodes.append({}) # Placeholder
-
-        # Recurse
-        left_child = self._build_bvh_recursive(best_sorted[:best_split], depth + 1)
-        right_child = self._build_bvh_recursive(best_sorted[best_split:], depth + 1)
-
-        # Create Internal Node
-        self.temp_nodes[curr_idx] = {'min': b_min, 'max': b_max, 'left': left_child, 'right': right_child, 'id': -1,
-                                     'unbounded': any(it.get('unbounded', True) for it in items),
-                                     'point_unsafe': any(it.get('point_unsafe', False) for it in items)}
-        return curr_idx
-
-    def _can_refit(self):
-        """Phase 20: True when a bottom-up refit is valid in place of a full
-        rebuild — topology unchanged since the last full rebuild, a parent
-        map exists for the current tree, and at least one FluidSystem leaf
-        is present to refit from."""
-        return (
-            not self._bvh_topology_dirty
-            and self._bvh_parent is not None
-            and len(self._bvh_parent) == self.num_bvh_nodes
-            and bool(self.fluid_systems)
-        )
-
-    def _refit_bvh(self):
-        """Phase 20: recompute bounds bottom-up from each FluidSystem's leaf
-        to the root, skipping the sort/split rebuild entirely. Only valid
-        when nothing but FluidSystem particle positions changed since the
-        last full rebuild (enforced by _can_refit() / _bvh_topology_dirty)."""
-        for i, obj in enumerate(self.objects):
-            if not isinstance(obj, FluidSystem):
-                continue
-            leaf_idx = self._bvh_leaf_of_obj.get(i)
-            if leaf_idx is None:
-                continue
-
-            pmin, pmax = self._compute_fluid_aabb(obj)
-            self.bvh_nodes[leaf_idx].min = ti.Vector([float(pmin[0]), float(pmin[1]), float(pmin[2])])
-            self.bvh_nodes[leaf_idx].max = ti.Vector([float(pmax[0]), float(pmax[1]), float(pmax[2])])
-
-            # Walk to the root, recomputing each ancestor as the union of its
-            # two children's current bounds. Chains from different fluid
-            # leaves may share a suffix (a common ancestor) — that's fine,
-            # each leaf's walk always reaches the root last-write-correct.
-            node_idx = self._bvh_parent[leaf_idx]
-            while node_idx != -1:
-                left = self.bvh_nodes[node_idx].left
-                right = self.bvh_nodes[node_idx].right
-                lmin, lmax = self.bvh_nodes[left].min, self.bvh_nodes[left].max
-                rmin, rmax = self.bvh_nodes[right].min, self.bvh_nodes[right].max
-                self.bvh_nodes[node_idx].min = ti.Vector([
-                    min(lmin[0], rmin[0]), min(lmin[1], rmin[1]), min(lmin[2], rmin[2])
-                ])
-                self.bvh_nodes[node_idx].max = ti.Vector([
-                    max(lmax[0], rmax[0]), max(lmax[1], rmax[1]), max(lmax[2], rmax[2])
-                ])
-                node_idx = self._bvh_parent[node_idx]
 
     def _open_controls_window(self):
         """Create (or recreate) the controls window."""
@@ -4129,11 +2323,6 @@ class Scene:
     _boot_fingerprint = None
 
 
-
-
-
-
-
     def sync_uniforms(self):
         """Write CPU-side scene state into self.uniforms[None] before kernel dispatch."""
         u = self.uniforms
@@ -4179,18 +2368,6 @@ class Scene:
         import warnings
         warnings.warn("Scene.set_render_tier() does nothing: the window path-traces progressively. "
                       "It will be removed in 0.4.", DeprecationWarning, stacklevel=2)
-
-
-
-
-    # Number of textual call sites at which `_eval_obj_sdf` (and with it the
-    # whole `evaluate_primitive` dispatch tree) is inlined across the render
-    # kernels. Taichi inlines every `@ti.func` at its call site, so one extra
-    # *type* in `used_type_ids` adds a branch at each of these — which is why
-    # compile time tracks type diversity, not object count. Measured on a
-    # 19-type scene: 14.2s vs 6.0s for 250 objects of one type.
-    _SDF_INLINE_SITES = 16
-
 
 
     def precompile(self):
@@ -4282,1135 +2459,9 @@ class Scene:
         Image.fromarray((np.clip(img, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)).save(path)
         return img
 
-    @ti.func
-    def quat_inv(self, q):
-        return ti.Vector([-q[0], -q[1], -q[2], q[3]])
-
-    @ti.func
-    def rotate_vector(self, v, q):
-        q_xyz = ti.Vector([q[0], q[1], q[2]])
-        uv = q_xyz.cross(v)
-        uuv = q_xyz.cross(uv)
-        return v + 2.0 * (q[3] * uv + uuv)
-
     # ── Per-primitive SDF helpers ─────────────────────────────────────────────
     # Each primitive lives in its own @ti.func so Taichi can share compiled
     # bodies across call sites instead of inlining a 200-line dispatch tree.
-
-    @ti.func
-    def _apply_coord_transform(self, p_local: ti.math.vec3, c_type: ti.i32) -> ti.math.vec3:
-        """Cylindrical (c_type=1) or spherical (c_type=2) coordinate remap."""
-        out = p_local
-        if c_type == 1:
-            r     = ti.Vector([p_local.x, p_local.z]).norm()
-            theta = ti.atan2(p_local.z, p_local.x)
-            out   = ti.Vector([r, theta, p_local.y])
-        elif c_type == 2:
-            r     = p_local.norm()
-            theta = ti.atan2(p_local.z, p_local.x)
-            phi   = ti.acos(p_local.y / (r + 1e-6))
-            out   = ti.Vector([r, theta, phi])
-        return out
-
-    @ti.func
-    def _coord_safety_factor(self, p_mapped: ti.math.vec3, c_type: ti.i32) -> ti.f32:
-        """Conservative distance-scale correction near a cylindrical/polar origin.
-
-        _apply_coord_transform() maps (x,y,z) -> (r, theta, ...); theta is an
-        angle, so a fixed change in theta corresponds to a physical
-        (Cartesian) arc length of only r*dtheta. Each _sdf_* TPMS function
-        below assumes the level-set's Cartesian gradient magnitude is ~freq
-        (true for the untransformed Cartesian mapping, where every mapped
-        axis is already a Euclidean length), but for the angular axis the
-        true gradient is ~freq/r. As r -> 0 that blows up while the formula
-        keeps dividing by the constant freq, so the reported "distance"
-        becomes a large overestimate close to the axis/center — the sphere
-        tracer overshoots and steps clean through lattice walls there,
-        rendering the core as falsely solid regardless of thickness (see
-        Examples/Basic/example_lattices.py row 3's cylindrical/polar Gyroid).
-        Scaling the divisor by max(1, 1/r) keeps the estimate conservative
-        (never overshoots) at the cost of smaller/slower steps very close to
-        the axis; it does not move the zero-level surface itself.
-        """
-        safety = 1.0
-        if c_type == 1 or c_type == 2:
-            r = p_mapped.x
-            safety = ti.max(1.0, 1.0 / ti.max(r, 1e-3))
-        return safety
-
-    @ti.func
-    def _lattice_blend(self, val_raw: ti.f32, thickness: ti.f32,
-                       l_type: ti.f32, type_blend: ti.f32, val_sign: ti.f32) -> ti.f32:
-        """Apply skeletal/sheet blending for TPMS lattice types.
-
-        `val_sign` is -1 for an inverted lattice (`Lattice.invert`): the
-        level set is negated before thresholding, selecting the other
-        labyrinth, exactly as `Lattice.SDF` does on the CPU side.
-        """
-        val = val_raw * val_sign
-        d = val - thickness  # default: sheet
-        if type_blend >= 0.0:
-            d = ti.math.mix(ti.abs(val) - thickness, val - thickness, type_blend)
-        else:
-            if l_type < 0.5:
-                d = ti.abs(val) - thickness  # skeletal
-        return d
-
-    @ti.func
-    def _sdf_box(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        bounds = ti.Vector([params.x, params.y, params.z])
-        q = ti.abs(p_local) - bounds
-        return ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm() + ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0)
-
-    @ti.func
-    def _sdf_sphere(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        return p_local.norm() - params.x
-
-    @ti.func
-    def _sdf_cylinder(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        d = ti.abs(ti.Vector([ti.Vector([p_local.x, p_local.z]).norm(), p_local.y])) - ti.Vector([params.x, params.y * 0.5])
-        return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
-
-    @ti.func
-    def _sdf_gyroid(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                    thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
-                    val_sign: ti.f32) -> ti.f32:
-        p_local = self._apply_coord_transform(p_local, int(params.w))
-        safety = self._coord_safety_factor(p_local, int(params.w))
-        freq = 2.0 * ti.math.pi / params.x
-        sp   = p_local * freq
-        val  = ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
-
-    @ti.func
-    def _sdf_schwarzp(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
-                    val_sign: ti.f32) -> ti.f32:
-        p_local = self._apply_coord_transform(p_local, int(params.w))
-        safety = self._coord_safety_factor(p_local, int(params.w))
-        freq = 2.0 * ti.math.pi / params.x
-        sp   = p_local * freq
-        val  = ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
-
-    @ti.func
-    def _sdf_schwarzd(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
-                    val_sign: ti.f32) -> ti.f32:
-        p_local = self._apply_coord_transform(p_local, int(params.w))
-        safety = self._coord_safety_factor(p_local, int(params.w))
-        freq = 2.0 * ti.math.pi / params.x
-        sp   = p_local * freq
-        val  = (ti.sin(sp.x) * ti.sin(sp.y) * ti.sin(sp.z)
-                + ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z)
-                + ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z)
-                + ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z))
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
-
-    @ti.func
-    def _sdf_gridlattice(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                         thickness_mult: ti.f32, l_mode: ti.f32) -> ti.f32:
-        p_local   = self._apply_coord_transform(p_local, int(params.w))
-        period    = params.x
-        thickness = params.y * thickness_mult
-        grid_type = int(l_mode)
-        q  = (ti.math.fract(p_local / period + 0.5) - 0.5) * period
-        qa = ti.abs(q)
-        d  = 1e10
-        if grid_type == 0 or grid_type == 2:
-            d = ti.min(d, ti.min(ti.Vector([qa.y, qa.z]).norm(),
-                        ti.min(ti.Vector([qa.x, qa.z]).norm(), ti.Vector([qa.x, qa.y]).norm())))
-        if grid_type == 1 or grid_type == 2:
-            corner = ti.Vector([0.5, 0.5, 0.5]) * period
-            h = ti.math.clamp(qa.dot(corner) / corner.dot(corner), 0.0, 1.0)
-            d = ti.min(d, (qa - corner * h).norm())
-        return d - thickness
-
-    @ti.func
-    def _sdf_lidinoid(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                      thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
-                    val_sign: ti.f32) -> ti.f32:
-        p_local = self._apply_coord_transform(p_local, int(params.w))
-        safety = self._coord_safety_factor(p_local, int(params.w))
-        freq = 2.0 * ti.math.pi / params.x
-        sp   = p_local * freq
-        sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
-        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
-        c2x = ti.cos(2.0 * sp.x)
-        c2y = ti.cos(2.0 * sp.y)
-        c2z = ti.cos(2.0 * sp.z)
-        val = 0.5 * (sx*cy*cz + cx*sy*cz + cx*cy*sz) - 0.5 * (c2x*c2y + c2y*c2z + c2z*c2x)
-        return 0.5 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
-
-    @ti.func
-    def _sdf_neovius(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                     thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
-                    val_sign: ti.f32) -> ti.f32:
-        p_local = self._apply_coord_transform(p_local, int(params.w))
-        safety = self._coord_safety_factor(p_local, int(params.w))
-        freq = 2.0 * ti.math.pi / params.x
-        sp   = p_local * freq
-        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
-        val = 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
-        return 0.25 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
-
-    @ti.func
-    def _sdf_fischerkoch(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                         thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
-                    val_sign: ti.f32) -> ti.f32:
-        # Fischer–Koch S surface. params: [period, thickness, lattice_type, coord_type]
-        p_local = self._apply_coord_transform(p_local, int(params.w))
-        safety = self._coord_safety_factor(p_local, int(params.w))
-        freq = 2.0 * ti.math.pi / params.x
-        sp   = p_local * freq
-        sx, sy, sz   = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
-        cx, cy, cz   = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
-        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
-        val = c2x*sy*cz + cx*c2y*sz + sx*cy*c2z
-        # 0.4 (not the shared 0.5): gradient reaches ~2.44, see FischerKoch._norm_const
-        return 0.4 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
-
-    @ti.func
-    def _sdf_splitp(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                    thickness_mult: ti.f32, l_mode: ti.f32, type_blend: ti.f32,
-                    val_sign: ti.f32) -> ti.f32:
-        # Split-P surface. params: [period, thickness, lattice_type, coord_type]
-        p_local = self._apply_coord_transform(p_local, int(params.w))
-        safety = self._coord_safety_factor(p_local, int(params.w))
-        freq = 2.0 * ti.math.pi / params.x
-        sp   = p_local * freq
-        sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
-        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
-        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
-        val = (1.1 * (ti.sin(2.0*sp.x)*sz*cy + ti.sin(2.0*sp.y)*sx*cz + ti.sin(2.0*sp.z)*sy*cx)
-               - 0.2 * (c2x*c2y + c2y*c2z + c2z*c2x)
-               - 0.4 * (c2x + c2y + c2z))
-        # 0.25: gradient reaches ~3.6, see SplitP._norm_const
-        return 0.25 * self._lattice_blend(val, params.y * thickness_mult, l_mode, type_blend, val_sign) / (freq * safety)
-
-    @ti.func
-    def _sdf_gyroidshell(self, p_local: ti.math.vec3, params: ti.math.vec4,
-                         thickness_mult: ti.f32) -> ti.f32:
-        # Gyroid-Shell: symmetric two-sided membrane. params: [period, thickness, 0, coord_type]
-        p_local = self._apply_coord_transform(p_local, int(params.w))
-        safety = self._coord_safety_factor(p_local, int(params.w))
-        freq = 2.0 * ti.math.pi / params.x
-        sp   = p_local * freq
-        val  = (ti.sin(sp.x) * ti.cos(sp.y) +
-                ti.sin(sp.y) * ti.cos(sp.z) +
-                ti.sin(sp.z) * ti.cos(sp.x))
-        half_t = params.y * thickness_mult * 0.5
-        d = ti.abs(val) - half_t
-        return 0.5 * d / (freq * safety)
-
-    @ti.func
-    def _sdf_pipe(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        r     = ti.Vector([p_local.x, p_local.z]).norm()
-        # params: [height, radius, thickness, 0]. `radius` is the MEAN radius
-        # (middle of the wall), as Pipe.SDF, aabb_hint and the docs have it;
-        # this used to treat it as the outer radius (issue #172).
-        r_mid = params.y
-        d_r   = ti.abs(r - r_mid) - params.z * 0.5
-        d_y   = ti.abs(p_local.y) - params.x * 0.5
-        d_vec = ti.Vector([d_r, d_y])
-        return ti.min(ti.max(d_vec.x, d_vec.y), 0.0) + ti.Vector([ti.max(d_vec.x, 0.0), ti.max(d_vec.y, 0.0)]).norm()
-
-    @ti.func
-    def _sdf_torus(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [tx (major r), ty (tube r), 0, 0]
-        q = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm() - params.x, p_local.y])
-        return q.norm() - params.y
-
-    @ti.func
-    def _sdf_cone(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [r1 (bottom), r2 (top), height, 0]  — IQ sdCappedCone
-        r1, r2, h_full = params.x, params.y, params.z
-        h = h_full * 0.5
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = p_local.y
-        k1x = r2;  k1y = h
-        k2x = r2 - r1;  k2y = 2.0 * h
-        cax = qx - ti.min(qx, r1 if qy < 0.0 else r2)
-        cay = ti.abs(qy) - h
-        dot_num = (k1x - qx) * k2x + (k1y - qy) * k2y
-        dot_den = k2x * k2x + k2y * k2y
-        t = ti.math.clamp(dot_num / (dot_den + 1e-8), 0.0, 1.0)
-        # cb = q - k1 + k2 t (IQ sdCappedCone, as Cone.SDF). This once read
-        # q - (k1 + k2 t), which drew every Cone as a ghost or a broken block.
-        cbx = qx - k1x + k2x * t
-        cby = qy - k1y + k2y * t
-        s = -1.0 if (cbx < 0.0 and cay < 0.0) else 1.0
-        return s * ti.sqrt(ti.min(cax*cax + cay*cay, cbx*cbx + cby*cby))
-
-    @ti.func
-    def _sdf_thread(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [±major_r, ±half_len, pitch, taper_r] — mirrors Thread.SDF.
-        # major_r < 0: internal thread; half_len < 0: 55 deg Whitworth depth.
-        major_r = ti.abs(params.x)
-        half_len = ti.abs(params.y)
-        pitch = params.z
-        depth_k = 0.5412658773652741   # 5/8 * sqrt(3)/2  (60 deg ISO/UN)
-        if params.y < 0.0:
-            depth_k = 0.6403333333333333   # 2/3 * 0.9605     (55 deg Whitworth)
-        r = ti.sqrt(p_local.x * p_local.x + p_local.z * p_local.z)
-        h = p_local.y
-        two_pi = 2.0 * ti.math.pi
-        phi = ti.atan2(p_local.z, p_local.x) - (two_pi / pitch) * h
-        phi = phi - two_pi * ti.floor(phi / two_pi + 0.5)
-        t = ti.abs(phi) / ti.math.pi
-        r_surf = major_r + params.w * h - depth_k * pitch * t
-        d_radial = r - r_surf
-        if params.x < 0.0:
-            d_radial = -d_radial
-        return ti.max(d_radial, ti.abs(h) - half_len)
-
-    @ti.func
-    def _sdf_helix(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [radius, height, pitch, thickness]
-        radius, height, pitch, thickness = params.x, params.y, params.z, params.w
-        d_clip = ti.abs(p_local.y) - height * 0.5
-        angle = ti.atan2(p_local.z, p_local.x)
-        len_xz = ti.Vector([p_local.x, p_local.z]).norm()
-        val = p_local.y / (pitch + 1e-8) - angle / (2.0 * ti.math.pi)
-        k = ti.floor(val + 0.5)
-        y_dist = p_local.y - (angle + k * 2.0 * ti.math.pi) * pitch / (2.0 * ti.math.pi)
-        d_helix = ti.Vector([len_xz - radius, y_dist]).norm() - thickness
-        return ti.max(d_helix, d_clip)
-
-    @ti.func
-    def _sdf_pyramid(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # IQ sdPyramid — params: [height, base_size, 0, 0]
-        # Square-base pyramid: base_size × base_size in XZ, apex at y = +height/2,
-        # base at y = -height/2 (object centred at origin).
-        h = params.x
-        b = ti.max(params.y, 1e-6)
-        # Normalise into unit-base space (IQ formula assumes base = 1)
-        inv_b = 1.0 / b
-        h_n = h * inv_b
-        # Shift so base sits at y = 0, then scale XZ to unit space
-        px = p_local.x * inv_b
-        py = (p_local.y + h * 0.5) * inv_b
-        pz = p_local.z * inv_b
-
-        m2 = h_n * h_n + 0.25
-
-        # Fold to positive octant and swap so px >= pz
-        px = ti.abs(px); pz = ti.abs(pz)
-        if pz > px:
-            tmp = px; px = pz; pz = tmp
-        px -= 0.5; pz -= 0.5
-
-        # Project into the face plane
-        qx = pz
-        qy = h_n * py - 0.5 * px
-        qz = h_n * px + 0.5 * py
-
-        s  = ti.max(-qx, 0.0)
-        t  = ti.math.clamp((qy - 0.5 * pz) / (m2 + 0.25), 0.0, 1.0)
-
-        a  = m2 * (qx + s) * (qx + s) + qy * qy
-        bv = m2 * (qx + 0.5 * t) * (qx + 0.5 * t) + (qy - m2 * t) * (qy - m2 * t)
-
-        d2 = 0.0
-        if ti.min(qy, -qx * m2 - qy * 0.5) <= 0.0:
-            d2 = ti.min(a, bv)
-
-        # Inside/outside sign — avoid ti.sign() which doesn't exist in Taichi.
-        # Issue #72: this was `ti.max(qy, -py)`, a transcription bug against
-        # the IQ reference (`sign(max(q.z, -p.y))` — sign uses q.z, not
-        # q.y). qy is one of the two candidate squared-distance terms (`a`/
-        # `bv` above), not a signed quantity the outside test can use on its
-        # own; using it here let far-exterior points where qy happens to be
-        # very negative (e.g. straight out along the base's ridge
-        # direction) get classified as "inside", returning a large-
-        # magnitude *negative* distance instead of the correct positive
-        # one — magnitude was already numerically correct (sqrt term
-        # matches the true Euclidean distance), only the sign was wrong.
-        val = ti.max(qz, -py)
-        sign_val = 1.0
-        if val < 0.0:
-            sign_val = -1.0
-        d = ti.sqrt((d2 + qz * qz) / m2) * sign_val
-        # Issue #172: IQ's sdPyramid ignores the base face. Below the base
-        # plane the nearest point is on the base square; inside, the base
-        # plane may be nearer than any side face.
-        if py < 0.0:
-            d = ti.sqrt(ti.max(px, 0.0) ** 2 + ti.max(pz, 0.0) ** 2 + py * py)
-        elif d < 0.0:
-            d = ti.max(d, -py)
-
-        # Scale result back to world units
-        return d * b
-
-    @ti.func
-    def _sdf_rounded_box(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [hx, hy, hz, radius]
-        bounds = ti.Vector([params.x, params.y, params.z])
-        r = params.w
-        q = ti.abs(p_local) - bounds + r
-        return (ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm()
-                + ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0) - r)
-
-    @ti.func
-    def _sdf_ellipsoid(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [rx, ry, rz, 0]  — IQ approximate ellipsoid SDF
-        r = ti.Vector([params.x, params.y, params.z])
-        k0 = (p_local / r).norm()
-        k1 = (p_local / (r * r)).norm()
-        return k0 * (k0 - 1.0) / (k1 + 1e-8)
-
-    @ti.func
-    def _sdf_hex_prism(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [radius, height, 0, 0]  — IQ sdHexPrism, prism along Y
-        r = params.x; h = params.y * 0.5
-        kx = -0.8660254; ky = 0.5; kz = 0.57735027
-        qx = ti.abs(p_local.x); qz = ti.abs(p_local.z)
-        dot_val = ti.min(kx * qx + ky * qz, 0.0)
-        qx -= 2.0 * dot_val * kx
-        qz -= 2.0 * dot_val * ky
-        dx = ti.Vector([qx - ti.math.clamp(qx, -kz * r, kz * r), qz - r]).norm() * (1.0 if qz - r > 0.0 else -1.0)
-        dy = ti.abs(p_local.y) - h
-        return ti.min(ti.max(dx, dy), 0.0) + ti.Vector([ti.max(dx, 0.0), ti.max(dy, 0.0)]).norm()
-
-    @ti.func
-    def _sdf_octahedron(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [size, 0, 0, 0]  — IQ exact sdOctahedron
-        s = params.x
-        q = ti.abs(p_local)
-        m = q.x + q.y + q.z - s
-        dist = m * 0.57735027  # default: interior diagonal case
-        if 3.0 * q.x < m:
-            qr = ti.Vector([q.x, q.y, q.z])
-            k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
-            dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
-        elif 3.0 * q.y < m:
-            qr = ti.Vector([q.y, q.z, q.x])
-            k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
-            dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
-        elif 3.0 * q.z < m:
-            qr = ti.Vector([q.z, q.x, q.y])
-            k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
-            dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
-        return dist
-
-    @ti.func
-    def _sdf_rounded_cylinder(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [radius, rounding, height, 0] — outer radius / total height,
-        # rounding inset (issue #171; must match RoundedCylinder.SDF)
-        ra = params.x; rb = params.y; h = params.z * 0.5
-        d = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm() - ra + rb, ti.abs(p_local.y) - h + rb])
-        return (ti.min(ti.max(d.x, d.y), 0.0)
-                + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm() - rb)
-
-    @ti.func
-    def _sdf_link(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [length (half), ring_r, tube_r, 0]  — IQ sdLink
-        le = params.x; ring_r = params.y; tube_r = params.z
-        q = ti.Vector([p_local.x, ti.max(ti.abs(p_local.y) - le, 0.0), p_local.z])
-        return ti.Vector([ti.Vector([q.x, q.y]).norm() - ring_r, q.z]).norm() - tube_r
-
-    @ti.func
-    def _sdf_triangular_prism(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [base_radius, height, 0, 0]  — IQ sdTriPrism, triangle in XY, prism along Z
-        hx = params.x; hy = params.y * 0.5
-        q = ti.abs(p_local)
-        d_z = q.z - hy
-        d_xy = ti.max(q.x * 0.866025 + p_local.y * 0.5, -p_local.y) - hx * 0.5
-        return ti.max(d_z, d_xy)
-
-    @ti.func
-    def _sdf_cut_sphere(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [radius, cut_height, 0, 0]  — IQ sdCutSphere
-        r = params.x; h = params.y
-        w = ti.sqrt(ti.max(r * r - h * h, 0.0))
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = p_local.y
-        s = (h - r) * qx * qx + w * w * (h + r - 2.0 * qy)
-        dist = 0.0
-        if s < 0.0:
-            dist = ti.sqrt(qx * qx + qy * qy) - r
-        elif qx < w:
-            dist = h - qy
-        else:
-            dist = ti.sqrt((qx - w) * (qx - w) + (qy - h) * (qy - h))
-        return dist
-
-    @ti.func
-    def _sdf_cut_hollow_sphere(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [radius, cut_height, thickness, 0]  — IQ sdCutHollowSphere
-        r = params.x; h = params.y; t = params.z
-        w = ti.sqrt(ti.max(r * r - h * h, 0.0))
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = p_local.y
-        d = ti.abs(ti.sqrt(qx * qx + qy * qy) - r)
-        if h * qx < w * qy:
-            d = ti.sqrt((qx - w) * (qx - w) + (qy - h) * (qy - h))
-        return d - t
-
-    @ti.func
-    def _sdf_solid_angle(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # params: [radius, half_angle, 0, 0]  — IQ sdSolidAngle
-        ra = params.x; ha = params.y
-        cx = ti.sin(ha); cy = ti.cos(ha)
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = p_local.y
-        l = ti.sqrt(qx * qx + qy * qy) - ra
-        dot_qc = qx * cx + qy * cy
-        clamped = ti.math.clamp(dot_qc, 0.0, ra)
-        mx = qx - cx * clamped
-        my = qy - cy * clamped
-        m = ti.sqrt(mx * mx + my * my)
-        sgn = 1.0 if cy * qx - cx * qy > 0.0 else -1.0
-        return ti.max(l, m * sgn)
-
-    @ti.func
-    def _sdf_round_cone(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # IQ sdRoundCone — params: [r1 (base), r2 (apex), height, 0]
-        # Axis along Y; base at y = -height/2, apex at y = +height/2.
-        r1, r2, h = params.x, params.y, params.z
-        b  = (r1 - r2) / h
-        a  = ti.sqrt(ti.max(1.0 - b * b, 0.0))
-        # Shift so base sits at py = 0
-        py = p_local.y + h * 0.5
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = py
-        k  = qx * (-b) + qy * a
-        dist = qx * a + qy * b - r1  # lateral surface default
-        if k < 0.0:
-            dist = ti.sqrt(qx * qx + qy * qy) - r1
-        elif k > a * h:
-            dist = ti.sqrt(qx * qx + (qy - h) * (qy - h)) - r2
-        return dist
-
-    @ti.func
-    def _sdf_death_star(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # IQ sdDeathStar — params: [ra (outer r), rb (cut r), d (separation), 0]
-        # Main sphere centred at origin; cutting sphere at (d, 0, 0).
-        ra, rb, d = params.x, params.y, params.z
-        a  = (ra * ra - rb * rb + d * d) / (2.0 * d)
-        b  = ti.sqrt(ti.max(ra * ra - a * a, 0.0))
-        px = p_local.x
-        py = ti.Vector([p_local.y, p_local.z]).norm()
-        # Default: outer shell minus the hollow
-        d1 = ti.sqrt(px * px + py * py) - ra
-        d2 = ti.sqrt((px - d) * (px - d) + py * py) - rb
-        dist = ti.max(d1, -d2)
-        if px * b - py * a > d * ti.max(b - py, 0.0):
-            dist = ti.sqrt((px - a) * (px - a) + (py - b) * (py - b))
-        return dist
-
-    @ti.func
-    def _sdf_vesica(self, p_local: ti.math.vec3, params: ti.math.vec4) -> ti.f32:
-        # IQ sdVesica — params: [r (sphere r), d (half-separation), 0, 0]
-        # Lens formed by two spheres of radius r with centres at ±d on Y axis.
-        r, d = params.x, params.y
-        b  = ti.sqrt(ti.max(r * r - d * d, 0.0))
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = p_local.y
-        # Default: outer sphere distance
-        dist = ti.sqrt((qx + d) * (qx + d) + qy * qy) - r
-        if (qy - b) * d > qx * b:
-            dist = ti.sqrt(qx * qx + (qy - b) * (qy - b))
-        return dist
-
-    # ──────────────────────────────────────────────────────────────────────
-    # RISC dispatch catalog  (see Docs/ROADMAP.md → RISC Optimisation Overhaul)
-    # ──────────────────────────────────────────────────────────────────────
-    # The four functions below are the canonical SDF call sites used by every
-    # render kernel. Future phases will progressively replace them with a
-    # baked narrow-band voxel sample, until only `bake_scene_to_grid` still
-    # calls `evaluate_primitive`.
-    #
-    #   evaluate_primitive(type_id, p, center, orientation, params)
-    #       Leaf primitive dispatch — the 32-way if/elif that inlines every
-    #       `_sdf_*` body. To be confined to bake-time in Phase 6.
-    #
-    #   evaluate_single_sdf(obj_idx, p)
-    #       One object including its 2-operand CSG. Phase 4 will lift the
-    #       2-operand cap into a flat csg_nodes[] tree.
-    #
-    #   scene_sdf_with_id(p, show_refs)
-    #       O(N) linear scan over obj_buffer. Used as the BVH fallback.
-    #
-    #   scene_sdf_with_id_bvh(p, show_refs)
-    #       Canonical scene query — stack-based BVH traversal, falls through
-    #       to the linear scan when no BVH is built.
-    # ──────────────────────────────────────────────────────────────────────
-    @ti.func
-    def evaluate_primitive(self, type_id, p, center, orientation, params, d_total: ti.f32):
-        """Evaluate the signed-distance function for a single primitive.
-
-        d_total : ignored. It drove the adaptive lattice LOD, removed in
-                  October 2026; the argument stays so existing callers
-                  (MarchingCubes, user kernels) keep their signatures.
-        """
-        p_local = self.rotate_vector(p - center, self.quat_inv(orientation))
-        dist    = 1e10
-
-        # --- Field influence (lattice thickness / type blending) ---
-        field_val = 0.0
-        if ti.static(self.has_field):
-            if self.enable_field_influence[None]:
-                field_val = self.field_obj.sample(p) * self.field_influence_strength[None]
-
-        l_mode         = params.z
-        thickness_mult = 1.0
-        type_blend     = -1.0
-        val_sign       = 1.0
-
-        # Lattice.invert rides on params.z as a +_LATTICE_INVERT_OFFSET
-        # (see _lattice_mode_param); strip it before the field modes below.
-        if l_mode >= _LATTICE_INVERT_OFFSET - 0.5:
-            l_mode -= _LATTICE_INVERT_OFFSET
-            val_sign = -1.0
-
-        if l_mode >= 19.5:
-            l_mode -= 20.0
-            if ti.static(self.has_field) and self.enable_field_influence[None]:
-                type_blend = ti.math.clamp(field_val, 0.0, 1.0)
-        elif l_mode >= 9.5:
-            l_mode -= 10.0
-            if ti.static(self.has_field) and self.enable_field_influence[None]:
-                thickness_mult = ti.math.clamp(field_val, 0.1, 2.0)
-
-        # Per-type compile-time gating (Apr 2026).  Each branch is wrapped in
-        # `ti.static(N in self.used_type_ids)` so types absent from the scene
-        # are dead-code eliminated when evaluate_primitive is inlined.  Saves
-        # 30–60s on cold compile for typical scenes.  Always-compiled staples
-        # (Box/Sphere/Cylinder) are forced into used_type_ids in __init__.
-        if ti.static(0 in self.used_type_ids):
-            if type_id == 0:
-                dist = self._sdf_box(p_local, params)
-        if ti.static(1 in self.used_type_ids):
-            if type_id == 1:
-                dist = self._sdf_sphere(p_local, params)
-        if ti.static(2 in self.used_type_ids):
-            if type_id == 2:
-                dist = self._sdf_cylinder(p_local, params)
-        if ti.static(3 in self.used_type_ids):
-            if type_id == 3:
-                dist = self._sdf_gyroid(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
-        if ti.static(4 in self.used_type_ids):
-            if type_id == 4:
-                dist = self._sdf_schwarzp(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
-        if ti.static(5 in self.used_type_ids):
-            if type_id == 5:
-                dist = self._sdf_schwarzd(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
-        if ti.static(6 in self.used_type_ids):
-            if type_id == 6:
-                dist = self._sdf_gridlattice(p_local, params, thickness_mult, l_mode)
-        if ti.static(7 in self.used_type_ids):
-            if type_id == 7:
-                dist = self._sdf_lidinoid(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
-        if ti.static(8 in self.used_type_ids):
-            if type_id == 8:
-                dist = self._sdf_neovius(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
-        if ti.static(9 in self.used_type_ids):
-            if type_id == 9:
-                dist = self._sdf_thread(p_local, params)
-        if ti.static(14 in self.used_type_ids):
-            if type_id == 14:
-                dist = self._sdf_pipe(p_local, params)
-        if ti.static(10 in self.used_type_ids):
-            if type_id == 10:
-                dist = self._sdf_torus(p_local, params)
-        if ti.static(12 in self.used_type_ids):
-            if type_id == 12:
-                dist = self._sdf_cone(p_local, params)
-        if ti.static(13 in self.used_type_ids):
-            if type_id == 13:
-                dist = self._sdf_helix(p_local, params)
-        if ti.static(15 in self.used_type_ids):
-            if type_id == 15:
-                dist = self._sdf_pyramid(p_local, params)
-        if ti.static(16 in self.used_type_ids):
-            if type_id == 16:
-                dist = self._sdf_rounded_box(p_local, params)
-        if ti.static(17 in self.used_type_ids):
-            if type_id == 17:
-                dist = self._sdf_ellipsoid(p_local, params)
-        if ti.static(18 in self.used_type_ids):
-            if type_id == 18:
-                dist = self._sdf_hex_prism(p_local, params)
-        if ti.static(19 in self.used_type_ids):
-            if type_id == 19:
-                dist = self._sdf_octahedron(p_local, params)
-        if ti.static(20 in self.used_type_ids):
-            if type_id == 20:
-                dist = self._sdf_rounded_cylinder(p_local, params)
-        if ti.static(21 in self.used_type_ids):
-            if type_id == 21:
-                dist = self._sdf_link(p_local, params)
-        if ti.static(22 in self.used_type_ids):
-            if type_id == 22:
-                dist = self._sdf_triangular_prism(p_local, params)
-        if ti.static(23 in self.used_type_ids):
-            if type_id == 23:
-                dist = self._sdf_cut_sphere(p_local, params)
-        if ti.static(24 in self.used_type_ids):
-            if type_id == 24:
-                dist = self._sdf_cut_hollow_sphere(p_local, params)
-        if ti.static(25 in self.used_type_ids):
-            if type_id == 25:
-                dist = self._sdf_solid_angle(p_local, params)
-        if ti.static(26 in self.used_type_ids):
-            if type_id == 26:
-                dist = self._sdf_round_cone(p_local, params)
-        if ti.static(27 in self.used_type_ids):
-            if type_id == 27:
-                dist = self._sdf_death_star(p_local, params)
-        if ti.static(28 in self.used_type_ids):
-            if type_id == 28:
-                dist = self._sdf_vesica(p_local, params)
-        if ti.static(29 in self.used_type_ids):
-            if type_id == 29:
-                dist = self._sdf_fischerkoch(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
-        if ti.static(30 in self.used_type_ids):
-            if type_id == 30:
-                dist = self._sdf_splitp(p_local, params, thickness_mult, l_mode, type_blend, val_sign)
-        if ti.static(31 in self.used_type_ids):
-            if type_id == 31:
-                dist = self._sdf_gyroidshell(p_local, params, thickness_mult)
-        if ti.static(32 in self.used_type_ids) and type_id == 32:
-            # Phase 11: Fluid metaball SDF.
-            # Particle positions are in world space, so query with the original
-            # world-space point p (not p_local, which would subtract the fluid
-            # center — kept at [0,0,0] so they are equal, but explicit is safer).
-            # params.x holds the fluid system index stored at sync time.
-            # ti.static unrolls the loop at compile time so each branch is a
-            # direct method call with no runtime overhead.
-            if ti.static(len(self.fluid_systems) > 0):
-                for fi in ti.static(range(len(self.fluid_systems))):
-                    if int(params.x) == fi:
-                        dist = self.fluid_systems[fi].SDF(p)
-
-        if ti.static(33 in self.used_type_ids) and type_id == 33:
-            # Polyhedron/Spline/Sweep/LineSegments/RevolutionSolid/MeshObject —
-            # each bakes its own private SDF grid at construction time and
-            # implements its own center/orientation handling internally (or,
-            # for Spline/Sweep/LineSegments, takes world-space points directly
-            # with no center at all) — so query with the original world-space
-            # point p, not p_local. params.x holds the index into
-            # self.grid_objects assigned at sync time.
-            # Live IR entries: one block per share group (structure and
-            # guard kind), not per object. Each object reads its values and
-            # guard from ir_params at its own base (params.y), so edits need
-            # no recompile and repeated structures compile once (_IREntry).
-            # Twisted/sheared fields overestimate distance: see
-            # _ir_guard_values.
-            for grp in ti.static(range(len(self._ir_groups))):
-                if int(params.z) == grp + 1:
-                    base = int(params.y)
-                    dist = ti.static(self._ir_group_sdf(grp))(p, base)
-                    gd = ti.static(self._ir_group_guard(grp))
-                    if ti.static(gd[0]):
-                        g = base + ti.static(gd[2])
-                        lo = ti.Vector([self.ir_params[g], self.ir_params[g + 1], self.ir_params[g + 2]])
-                        hi = ti.Vector([self.ir_params[g + 3], self.ir_params[g + 4], self.ir_params[g + 5]])
-                        outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
-                        if outside > self.ir_params[g + 6]:
-                            dist = outside
-                        elif ti.static(gd[1] and len(gd[5]) > 0):
-                            # Twists about different axes: carry the point and
-                            # the step's radius through the stack, outermost
-                            # first. Each twist stretches a ball of radius rho
-                            # about q by at most (w + sqrt(w^2 + 4)) / 2,
-                            # w = |k| (r + rho), r = q's distance from its axis.
-                            q = p
-                            rho = ti.abs(dist)
-                            l_p = self.ir_params[g + 8]
-                            for ti_d in ti.static(range(len(gd[5]))):
-                                ax = ti.static(gd[5][ti_d])
-                                u = ti.static(0 if ax != 0 else 1)
-                                v = ti.static(2 if ax != 2 else 1)
-                                kk = self.ir_params[base + 4 * ti_d]
-                                c = ti.Vector([self.ir_params[base + 4 * ti_d + 1], self.ir_params[base + 4 * ti_d + 2],
-                                               self.ir_params[base + 4 * ti_d + 3]])
-                                rr = q - c
-                                w = ti.abs(kk) * (ti.sqrt(rr[u] * rr[u] + rr[v] * rr[v]) + rho)
-                                l_i = 0.5 * (w + ti.sqrt(w * w + 4.0))
-                                l_p *= l_i
-                                rho *= l_i
-                                ang = kk * rr[ax]
-                                cs = ti.cos(ang)
-                                sn = ti.sin(ang)
-                                q_new = rr
-                                q_new[u] = cs * rr[u] - sn * rr[v]
-                                q_new[v] = sn * rr[u] + cs * rr[v]
-                                q = q_new + c
-                            dist /= ti.min(l_p, 1.0 / self.ir_params[g + 7])
-                        elif ti.static(gd[1]):
-                            # A step of at most |dist| stays within
-                            # radius r + |dist| of the twist axis,
-                            # where the twist stretches space by at
-                            # most (a + sqrt(a^2 + 4)) / 2, a = |k|(r + |dist|).
-                            q = p - ti.Vector([self.ir_params[base + 1], self.ir_params[base + 2], self.ir_params[base + 3]])
-                            r2 = 0.0
-                            for ax in ti.static(range(3)):
-                                if ti.static(ax != gd[3]):
-                                    r2 += q[ax] * q[ax]
-                            # A stack of same-axis twists is one twist of
-                            # rate sum(k_i); each twist's PARAMs are 4 slots.
-                            k_sum = 0.0
-                            for ti_d in ti.static(range(gd[4])):
-                                k_sum += self.ir_params[base + 4 * ti_d]
-                            a = ti.abs(k_sum) * (ti.sqrt(r2) + ti.abs(dist))
-                            l_p = 0.5 * (a + ti.sqrt(a * a + 4.0)) * self.ir_params[g + 8]
-                            dist /= ti.min(l_p, 1.0 / self.ir_params[g + 7])
-                        else:
-                            dist *= self.ir_params[g + 7]
-            if ti.static(len(self.grid_objects) > 0):
-                for gi in ti.static(range(len(self.grid_objects))):
-                    # Anything not live bakes its values in at trace time,
-                    # as before: one block per object.
-                    if ti.static(not self._ir_live(gi)):
-                        if int(params.x) == gi:
-                            dist = self.grid_objects[gi].SDF(p)
-                            guard = ti.static(self._ir_frozen_guard(gi))
-                            if ti.static(guard[0]):
-                                lo = ti.Vector(ti.static(guard[1]))
-                                hi = ti.Vector(ti.static(guard[2]))
-                                outside = ti.max(ti.max(lo - p, p - hi), 0.0).norm()
-                                if outside > ti.static(guard[3]):
-                                    dist = outside
-                                else:
-                                    dist *= ti.static(guard[4])
-
-        return dist
-
-    @ti.func
-    def _eval_obj_sdf(self, obj, p, d_total: ti.f32):
-        """Evaluate a single object's SDF given a pre-fetched ObjectData struct.
-
-        Split from evaluate_single_sdf so callers that need to evaluate the same
-        object at multiple points (e.g. the normal stencil) can fetch the
-        obj_buffer entry once instead of N times.
-        """
-        d1 = 1e10
-        # Live enable/disable toggle: a disabled object reports "no hit"
-        # everywhere. Every SDF query in the renderer (visibility, shadows,
-        # reflections/glass, the SDF-cache bake, voxel export) funnels
-        # through this one function, so this single check hides the object
-        # uniformly across all of them.
-        if obj.is_enabled != 0:
-            d1 = self.evaluate_primitive(obj.type_id, p, obj.center, obj.orientation, obj.params, d_total)
-
-            # Compile-time gate (Apr 2026): if no object in the scene was
-            # constructed with a CSG operation the entire block — including the
-            # second evaluate_primitive() call which would otherwise inline the
-            # whole 33-branch dispatch a second time — is dead-code eliminated.
-            if ti.static(self.has_csg):
-                if obj.csg_mode != 0 and obj.csg_mode < _IR_CSG_MODE_OFFSET:
-                    d2 = self.evaluate_primitive(obj.aux_type_id, p, obj.aux_center, obj.aux_orientation, obj.aux_params, d_total)
-                    k = obj.csg_k
-                    if obj.csg_mode == 1: # Union
-                        h = ti.math.clamp(0.5 + 0.5 * (d2 - d1) / k, 0.0, 1.0) if k > 0 else 0.0
-                        if k > 0: d1 = ti.math.mix(d2, d1, h) - k * h * (1.0 - h)
-                        else: d1 = ti.min(d1, d2)
-                    elif obj.csg_mode == 2: # Subtraction
-                        if k > 0:
-                            h = ti.math.clamp(0.5 - 0.5 * (d1 + d2) / k, 0.0, 1.0)
-                            d1 = ti.math.mix(d1, -d2, h) + k * h * (1.0 - h)
-                        else:
-                            d1 = ti.max(d1, -d2)
-                    elif obj.csg_mode == 3: # Intersection
-                        if k > 0:
-                            h = ti.math.clamp(0.5 - 0.5 * (d2 - d1) / k, 0.0, 1.0)
-                            d1 = ti.math.mix(d2, d1, h) + k * h * (1.0 - h)
-                        else:
-                            d1 = ti.max(d1, d2)
-        return d1
-
-    @ti.func
-    def evaluate_single_sdf(self, obj_idx, p, d_total: ti.f32):
-        obj = self.obj_buffer[obj_idx]
-        return self._eval_obj_sdf(obj, p, d_total)
-
-    @ti.func
-    def get_object_sdf(self, obj_idx: ti.i32, p: ti.math.vec3, d_total: ti.f32):
-        # Runtime dispatch via obj_buffer — eliminates ti.static unroll over N objects.
-        # d_total: ignored (see evaluate_primitive).
-        return self.evaluate_single_sdf(obj_idx, p, d_total)
-
-
-    @ti.func
-    def scene_sdf_with_id(self, p, show_refs: ti.i32, d_total: ti.f32, forced_obj: ti.i32 = -1):
-        """Linear scan using runtime obj_buffer dispatch — no ti.static unrolling.
-
-        `ti.loop_config(serialize=True)` is required here: Taichi auto-
-        parallelises a range-for across GPU threads whenever it ends up as
-        the outermost loop of the compiled kernel — which happens whenever
-        this @ti.func is called with no other enclosing loop (e.g. every
-        real render path, which always calls this nested inside a march/
-        pixel loop, never hit it; but any direct call — object picking,
-        tests, tooling — does). Parallel threads then race on the shared
-        `min_dist`/`target_id` locals, so on GPU backends the "min" update
-        below silently loses every object but the one whichever thread
-        wins the race last happens to have (observed: always index 0 on
-        Metal). Forcing serial execution makes the reduction well-defined
-        regardless of call-site nesting, matching scene_sdf_with_id_bvh's
-        while-loop (never auto-parallelised) which was unaffected.
-        """
-        min_dist  = 1e10
-        target_id = -1
-        begin, end = 0, self.num_objects[None]
-        if forced_obj >= 0:
-            begin, end = forced_obj, forced_obj + 1
-        ti.loop_config(serialize=True)
-        for i in range(begin, end):
-            if forced_obj >= 0 or show_refs or self.obj_buffer[i].is_ref == 0:
-                d = self.evaluate_single_sdf(i, p, d_total)
-                if d < min_dist:
-                    min_dist  = d
-                    target_id = i
-        return min_dist, target_id
-
-    @ti.func
-    def apply_slicing(self, d, p):
-        # Compile-time gate (Apr 2026): when Scene(enable_slicing=False) the
-        # entire 6-iteration loop disappears, removing ~6× plane-eval inlines
-        # from every kernel that calls apply_slicing.  Slice state itself is
-        # still UI-toggleable at runtime when enabled.
-        #
-        # `ti.loop_config(serialize=True)` is required here for the same
-        # reason as scene_sdf_with_id (#53): this range-for mutates the
-        # running `d` across iterations, and becomes the outermost loop of
-        # the compiled kernel whenever apply_slicing (directly, or via
-        # get_normal_optimized/get_normal_forward_diff) is called with no
-        # enclosing loop. That path is live today: _closest_point_kernel
-        # and _surface_normal_kernel (used by the public closest_point()/
-        # surface_normal() APIs) call get_normal_optimized straight from
-        # kernel top-level scope with no wrapping loop, unlike every render
-        # path which nests it inside a march/pixel loop. On GPU backends
-        # this races the `d` accumulation across slice planes, silently
-        # collapsing multi-plane slicing to a single plane's contribution.
-        if ti.static(self.has_slices):
-            ti.loop_config(serialize=True)
-            for i in range(self.num_slices):
-                state = self.slices[i].state
-                if state != 0:
-                    plane = self.slices[i].data
-                    n = ti.Vector([plane.x, plane.y, plane.z])
-                    dist = plane.w
-
-                    plane_d = p.dot(n) - dist
-                    if state == 1: # Normal
-                        d = ti.max(d, plane_d)
-                    elif state == 2: # Reverse
-                        d = ti.max(d, -plane_d)
-                    elif state == 3: # Cut
-                        d = ti.max(d, ti.abs(plane_d) - 0.025)
-        return d
-
-    # --- OPTIMIZATION: Optimized Normal Calculation ---
-    @ti.func
-    def get_normal_optimized(self, p, obj_idx: ti.i32):
-        # Hoist the obj_buffer fetch: the 4 stencil samples all evaluate the
-        # same object, so fetching the struct once avoids 3 redundant field
-        # reads per normal.
-        obj = self.obj_buffer[obj_idx]
-        h = 0.0005
-        k = ti.Matrix([[1.0, -1.0, -1.0], [-1.0, -1.0, 1.0], [-1.0, 1.0, -1.0], [1.0, 1.0, 1.0]])
-
-        # Issue #61: a runtime loop over the 4 stencil taps instead of 4
-        # separately-written calls — the previous form gave the compiler 4
-        # independent call sites to `_eval_obj_sdf`, each inlining the full
-        # evaluate_primitive() dispatch tree (one branch per type ID plus
-        # the grid_objects/fluid_systems ti.static unrolls), quadrupling
-        # this function's contribution to compiled IR size at every one of
-        # its ~5 call sites project-wide. That duplication is what pushed a
-        # large downstream scene over a Taichi-internal AST-transformer
-        # crash threshold in the Direct-tier kernel. A real (non-
-        # ti.static) loop compiles the body once; `serialize=True` is
-        # required because two call sites (_closest_point_kernel,
-        # _surface_normal_kernel) invoke this with no enclosing pixel loop,
-        # so on GPU backends this loop would otherwise become the kernel's
-        # outermost loop and get auto-parallelised, racing the `n`
-        # accumulation across threads (same hazard documented on
-        # apply_slicing above).
-        n = ti.Vector([0.0, 0.0, 0.0])
-        ti.loop_config(serialize=True)
-        for s in range(4):
-            tap = ti.Vector([k[s, 0], k[s, 1], k[s, 2]])
-            p_s = p + tap * h
-            d_s = self.apply_slicing(self._eval_obj_sdf(obj, p_s, 0.0), p_s)
-            n += tap * d_s
-
-        return n.normalized()
-
-
-    @ti.func
-    def point_to_aabb_distance(self, p: ti.math.vec3, box_min: ti.math.vec3, box_max: ti.math.vec3) -> ti.f32:
-        """Distance from point p to the surface of an AABB (0 if inside)."""
-        dx = ti.max(box_min.x - p.x, p.x - box_max.x, 0.0)
-        dy = ti.max(box_min.y - p.y, p.y - box_max.y, 0.0)
-        dz = ti.max(box_min.z - p.z, p.z - box_max.z, 0.0)
-        return ti.sqrt(dx * dx + dy * dy + dz * dz)
-
-    @ti.func
-    def scene_sdf_with_id_bvh(self, p: ti.math.vec3, show_refs: ti.i32, d_total: ti.f32):
-        """BVH-accelerated SDF evaluation — stack-based iterative traversal.
-
-        Reduces SDF evaluations from O(N) to O(log N) for well-separated objects.
-        Falls back to linear scan when BVH is not built.
-
-        d_total : ignored (see evaluate_primitive).
-        """
-        min_dist = 1e10
-        target_id = -1
-        used_cell_path = 0
-
-        # Issue #65 Phase C: opt-in per-cell candidate lists. Off by default
-        # (use_cell_lists[None] == 0), in which case this whole block is a
-        # single false branch read and falls straight through to the
-        # unmodified BVH walk below.
-        #
-        # Issue #82 B2: _cell_lists_pref is fixed at Scene construction (the
-        # cell_lists setter warns it cannot change a kernel already traced —
-        # see the setter below), so ti.static(self._cell_lists_pref) is a
-        # legitimate compile-time gate, unlike the runtime use_cell_lists[None]
-        # check it wraps (which still must stay, since _build_cell_lists can
-        # dynamically disable cell lists for fluid scenes, degenerate AABBs,
-        # or a missing BVH even when the pref is on). Without this outer
-        # ti.static, every one of scene_sdf_with_id_bvh's 16 call sites paid
-        # to compile this whole candidate-loop block — including its own
-        # copy of _eval_obj_sdf — even though it is dead in every scene that
-        # doesn't opt in (the large majority).
-        if ti.static(self._cell_lists_pref):
-            if self.use_cell_lists[None] != 0:
-                dmin = self.cell_domain_min[None]
-                dmax = self.cell_domain_max[None]
-                if (p.x >= dmin.x and p.x <= dmax.x and
-                        p.y >= dmin.y and p.y <= dmax.y and
-                        p.z >= dmin.z and p.z <= dmax.z):
-                    step = self.cell_step[None]
-                    D = self.cell_lists_dim
-                    ci = ti.min(ti.cast((p.x - dmin.x) / step.x, ti.i32), D - 1)
-                    cj = ti.min(ti.cast((p.y - dmin.y) / step.y, ti.i32), D - 1)
-                    ck = ti.min(ti.cast((p.z - dmin.z) / step.z, ti.i32), D - 1)
-                    if self.cell_overflow[ci, cj, ck] == 0:
-                        cell_min = dmin + ti.Vector([float(ci), float(cj), float(ck)]) * step
-                        cell_max = cell_min + step
-                        # Correctness floor: any object NOT in this cell's
-                        # candidate list has no surface inside the cell, so the
-                        # true distance from p to that object's surface is at
-                        # least the distance from p to the cell's own boundary.
-                        boundary_dist = ti.min(
-                            ti.min(p.x - cell_min.x, cell_max.x - p.x),
-                            ti.min(
-                                ti.min(p.y - cell_min.y, cell_max.y - p.y),
-                                ti.min(p.z - cell_min.z, cell_max.z - p.z),
-                            ),
-                        )
-                        min_dist = boundary_dist
-                        cnt = self.cell_count[ci, cj, ck]
-                        # ti.loop_config(serialize=True) required here for the
-                        # same reason as scene_sdf_with_id (#53): this range-for
-                        # mutates the running min_dist/target_id across
-                        # iterations and becomes the outermost loop of the
-                        # compiled kernel whenever this @ti.func is called with
-                        # no other enclosing loop (object picking, tests,
-                        # ray_cast) — Taichi would otherwise auto-parallelise it
-                        # across GPU threads and race the reduction.
-                        ti.loop_config(serialize=True)
-                        for s in range(cnt):
-                            oid = self.cell_candidates[ci, cj, ck, s]
-                            obj = self.obj_buffer[oid]
-                            if show_refs or obj.is_ref == 0:
-                                d = self._eval_obj_sdf(obj, p, d_total)
-                                if d < min_dist:
-                                    min_dist = d
-                                    target_id = oid
-                        used_cell_path = 1
-
-        if used_cell_path != 0:
-            pass
-        elif ti.static(self.num_bvh_nodes == 0):
-            # Issue #82 B1: num_bvh_nodes is a baked Python int, so this
-            # condition was already a compile-time constant — but without
-            # ti.static, Taichi's build_If still traces BOTH branches into
-            # the frontend IR (see ast_transformer.py build_If: only a
-            # literal ti.static(...) wrapper makes a branch compile-time).
-            # That meant every one of scene_sdf_with_id_bvh's 16 call sites
-            # was paying to compile a full second copy of _eval_obj_sdf
-            # (linear-scan fallback) that can never execute once a BVH
-            # exists. ti.static here drops that dead copy from the IR
-            # entirely in the (default) BVH-present case.
-            min_dist, target_id = self.scene_sdf_with_id(p, show_refs, d_total)
-        else:
-            # Fixed-size stack (depth 16 handles up to 2^15 objects; max_objects=128 needs ~7)
-            stack = ti.Vector([0] * 16, dt=ti.i32)
-            stack_ptr = 0
-            stack[0] = self.root_idx[None]
-
-            while stack_ptr >= 0:
-                node_idx = stack[stack_ptr]
-                stack_ptr -= 1
-
-                if node_idx == -1:
-                    continue
-
-                node = self.bvh_nodes[node_idx]
-
-                # Cull subtree: if the closest point on the AABB is already farther
-                # than our current best distance, no geometry inside can be closer.
-                #
-                # Issue #71: point_to_aabb_distance is unsigned (0 whenever p is
-                # inside the box), but min_dist can be negative (p already found
-                # inside some other object's solid interior). Comparing those
-                # directly — d_box >= min_dist — would cull this leaf as soon as
-                # ANY earlier object reports a negative distance, even though a
-                # box-distance of 0 means p is inside THIS leaf's AABB too and its
-                # object could report an arbitrarily more negative distance still.
-                # Only the d_box > 0 (p strictly outside the box) case is a valid
-                # lower bound to cull against; d_box == 0 must always be visited.
-                # Unbounded fields and enclosure-only certificates cannot
-                # justify this exact-field lower-bound comparison.
-                d_box = self.point_to_aabb_distance(p, node.min, node.max)
-                if (node.flags & (BVH_FLAG_UNBOUNDED | BVH_FLAG_POINT_UNSAFE)) == 0 and d_box > 0.0 and d_box >= min_dist:
-                    continue
-
-                if node.obj_id != -1:
-                    # Leaf node: evaluate this object's full SDF
-                    obj = self.obj_buffer[node.obj_id]
-                    if show_refs or obj.is_ref == 0:
-                        d = self._eval_obj_sdf(obj, p, d_total)
-                        if d < min_dist:
-                            min_dist = d
-                            target_id = node.obj_id
-                else:
-                    # Internal node: push farther child first so nearer pops first (tighter min_dist sooner)
-                    d_l = 1e10  # sentinel: -1 child must never win the near comparison
-                    if node.left != -1:
-                        d_l = self.point_to_aabb_distance(p, self.bvh_nodes[node.left].min, self.bvh_nodes[node.left].max)
-                    d_r = 1e10
-                    if node.right != -1:
-                        d_r = self.point_to_aabb_distance(p, self.bvh_nodes[node.right].min, self.bvh_nodes[node.right].max)
-
-                    near, far = node.left, node.right
-                    if d_r < d_l:
-                        near, far = node.right, node.left
-
-                    if far != -1 and stack_ptr < 15:
-                        stack_ptr += 1
-                        stack[stack_ptr] = far
-                    if near != -1 and stack_ptr < 15:
-                        stack_ptr += 1
-                        stack[stack_ptr] = near
-
-        return min_dist, target_id
-
-
-
-
-
-
-
-
-
-
-
-
 
 
     # --- PASS 1: VISIBILITY KERNEL (Lean & Fast) ---
@@ -5418,10 +2469,7 @@ class Scene:
     # --- Helper: Render Overlays (Extracted to keep kernel clean) ---
 
 
-
-
     # ── Rendering Mode Helpers ────────────────────────────────────────────────
-
 
 
     # ── RAY TRACE MODE ────────────────────────────────────────────────────────
@@ -5432,99 +2480,7 @@ class Scene:
     # hundreds of samples (~10 s at 60 fps).
 
 
-
-
-
-
-
-    def _needs_visibility(self) -> bool:
-        """True when something will actually read the visibility G-buffer.
-
-        The raster image never does — render_raytrace_motion traces its own
-        primary rays. The only *per-frame* consumers of ``vis_id``/``vis_depth``
-        are:
-
-          * ``apply_overhang_overlay`` (gated on ``show_overhang`` + a build volume)
-          * ``apply_feature_overlay`` (gated on ``show_feature_overlay`` + a check)
-          * ``_apply_highlight_overlay`` — only once something is selected;
-            with no selection its per-pixel test can never fire (the same
-            ``picked_object_id >= 0`` gate the display path already applies).
-
-        All default to off, so the common case skips the pass entirely — saving
-        both a full per-frame sphere-trace and, because an uncalled Taichi
-        kernel is never traced, roughly half of tier 0's cold compile.
-
-        Issue #81: this used to return True for ``material_selection`` alone,
-        i.e. whenever picking was *enabled* rather than whenever anything was
-        actually *picked*. That cost such scenes twice over — 9.0 s of cold
-        compile warmed at startup (measured, 19-distinct-type scene: 15.0 s
-        total vs 5.5 s with the pass skipped) plus a full-resolution
-        sphere-trace every frame that nothing read. Picking does not need the
-        pass to run speculatively: ``pick_object_at`` populates the G-buffer on
-        demand. So the gate is now the selection itself, and the compile is
-        deferred to the first click that needs it.
-
-        Deliberately permissive within that: it returns True whenever a
-        consumer *could* run this frame, not only when one definitely will, so
-        the G-buffer is never stale for something that reads it.
-        """
-        return bool(
-            (self.show_overhang and self.build_volume is not None)
-            or self._feature_overlay_ready()
-            or self.picked_object_id >= 0
-        )
-
-
-
-
-
-
     # ── Printability / Overhang ───────────────────────────────────────────────
-
-    @ti.kernel
-    def fill_printability_grid(self,
-                               out:  ti.template(),
-                               gmin: ti.types.vector(3, ti.f32),
-                               cell: ti.types.vector(3, ti.f32),
-                               nx: ti.i32, ny: ti.i32, nz: ti.i32):
-        """
-        Sample the scene SDF at cell centres into *out* (a 3-D ti.field of f32).
-
-        Used by PrintabilityAnalyser to voxelise the scene for overhang
-        detection without requiring Python-level SDF access.
-
-        Parameters
-        ----------
-        out        : ti.field(ti.f32, shape=(N, N, N))
-            Output grid — caller allocates with the desired resolution.
-        gmin       : vec3   — world-space position of the (0,0,0) corner of the grid.
-        cell       : vec3   — cell size in each axis (grid_extent / resolution).
-        nx, ny, nz : int    — grid dimensions (must match out.shape).
-
-        Note: explicit nx/ny/nz are used instead of a struct-for loop so that
-        Taichi can compile this kernel without a concrete field type (Taichi 1.7
-        eager compilation fails on struct-for over a ti.template() placeholder).
-        """
-        for i, j, k in ti.ndrange(nx, ny, nz):
-            p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
-            d, _ = self.scene_sdf_with_id_bvh(p, 0, 0.0)
-            out[i, j, k] = d
-
-    @ti.func
-    def rendered_sdf(self, p):
-        """The scene SDF as the render kernels march it: the baked grid when
-        the cache is on, with the analytic BVH on top when there are
-        non-bakeable objects (or instead, with the cache off). Includes grid
-        edits, which the objects' own SDFs don't, so the exports sample
-        this while edits are pending (issue #99)."""
-        use_grid = self.use_sdf_cache[None]
-        d = 1e10
-        if use_grid == 1:
-            d = self.sample_sdf_grid(p)
-        if self.has_analytic_layer[None] == 1 or use_grid == 0:
-            d_a, _ = self.scene_sdf_with_id_bvh(p, 0, 0.0)
-            d = ti.min(d, d_a)
-        return d
 
     @property
     def has_grid_edits(self) -> bool:
@@ -5536,62 +2492,6 @@ class Scene:
         """The baked grid's world-space box, as two numpy arrays."""
         return (self.grid_bounds_min[None].to_numpy().astype(np.float64),
                 self.grid_bounds_max[None].to_numpy().astype(np.float64))
-
-    @ti.kernel
-    def fill_voxel_grid(self,
-                        solid:  ti.template(),
-                        obj_id: ti.template(),
-                        gmin:   ti.types.vector(3, ti.f32),
-                        cell:   ti.types.vector(3, ti.f32),
-                        nx: ti.i32, ny: ti.i32, nz: ti.i32,
-                        from_grid: ti.template()):
-        """Voxelise the scene: mark solid voxels and record which object owns them.
-
-        Parameters
-        ----------
-        solid, obj_id : ti.field(ti.i32, shape=(N,N,N))
-        gmin          : vec3  — world-space corner of grid
-        cell          : vec3  — cell size per axis
-        nx, ny, nz    : int   — grid dimensions (must match field shape)
-        from_grid     : bool (compile-time) — take solidity from
-                        rendered_sdf (grid edits included) instead of the
-                        objects; the owner is still the nearest object.
-
-        Note: explicit nx/ny/nz replace the struct-for so Taichi can compile
-        this kernel without a concrete field type (Taichi 1.7 compatibility).
-        """
-        for i, j, k in ti.ndrange(nx, ny, nz):
-            p = gmin + (ti.Vector([i, j, k], dt=ti.f32) + 0.5) * cell
-            d, oid = self.scene_sdf_with_id_bvh(p, 0, 0.0)
-            if ti.static(from_grid):
-                d = self.rendered_sdf(p)
-            if d < 0.0:
-                solid[i, j, k]  = 1
-                obj_id[i, j, k] = oid
-            else:
-                solid[i, j, k]  = 0
-                obj_id[i, j, k] = -1
-
-    @ti.kernel
-    def fill_voxel_colors(self,
-                          solid:    ti.template(),
-                          obj_id:   ti.template(),
-                          colors_r: ti.template(),
-                          colors_g: ti.template(),
-                          colors_b: ti.template(),
-                          nx: ti.i32, ny: ti.i32, nz: ti.i32):
-        """Look up material colour for every solid voxel on the GPU.
-
-        Note: explicit nx/ny/nz replace the struct-for so Taichi can compile
-        this kernel without a concrete field type (Taichi 1.7 compatibility).
-        """
-        for i, j, k in ti.ndrange(nx, ny, nz):
-            if solid[i, j, k] == 1:
-                oid = obj_id[i, j, k]
-                col = self.obj_buffer[oid].material.color
-                colors_r[i, j, k] = col.x
-                colors_g[i, j, k] = col.y
-                colors_b[i, j, k] = col.z
 
     def _plate_tolerance(self):
         """How far above the build plate a downward face still rests on it
@@ -5637,36 +2537,11 @@ class Scene:
             return self._viewer.render(camera)
 
     
-
-
     # ── Phase 15: MIS PDF helpers ─────────────────────────────────────────────
     # These functions return the probability density (in solid-angle measure) for
     # sampling direction *l* given surface normal *n*, half-vector *h*, view
     # direction *v*, and surface roughness.  Used by future MIS weight computation
     # to balance BSDF sampling against NEE direct-light sampling.
-
-
-
-
-
-
-
-    @ti.func
-    def reflect(self, I, N):
-        return I - 2.0 * N.dot(I) * N
-
-
-
-
-
-
-    @ti.func
-    def sd_box(self, p, b):
-        d = ti.abs(p) - b
-        return ti.Vector([ti.max(d.x, 0), ti.max(d.y, 0), ti.max(d.z, 0)]).norm() + \
-               ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
-
-
 
 
     def show(self):
@@ -5866,7 +2741,7 @@ class Scene:
         """Apply a state snapshot in-place without reconstructing objects.
 
         Restores each object's material and geometric attributes, then calls
-        ``sync_objects_to_gpu()`` and rebuilds the BVH.  The render accumulation
+        ``sync_objects_to_gpu()``.  The render accumulation
         buffers are cleared so the display reflects the restored state immediately.
 
         Parameters
@@ -5886,36 +2761,16 @@ class Scene:
                     setattr(obj, attr, type(current)(val))
                 else:
                     setattr(obj, attr, val)
-            # Restore CSG state. Reset first: obj.csg_type may currently hold
-            # a *different* pending op than the one being restored (e.g. undo
-            # after the user tried union, didn't like it, and the snapshot
-            # being restored is an earlier subtraction) — union/subtraction/
-            # intersection() below flag _csg_sync_error (raised later at
-            # sync_objects_to_gpu, see GeometryObject._record_csg_sync_hazard)
-            # if called on an object that already has a pending CSG op, since
-            # that guard exists to catch exactly this "re-chain onto an
-            # already-composed object" pattern in user code. Here it's not a
-            # mistake, it's the restore mechanism deliberately rebuilding a
-            # known target state, so clear the current op first.
-            #
-            # union/subtraction/intersection() also reassign an *instance*
-            # `self.SDF` closure over the object's original class-level SDF
-            # (see GeometryObject.py). That closure must be dropped here too,
-            # not just csg_type/csg_other/csg_k: _is_grid_backed() (used by
-            # sync_objects_to_gpu's type_id=33 dispatch) treats any object
-            # with `'SDF' in vars(obj)` and csg_type==0 as closure-wrapped,
-            # so a stale closure left behind by an undone CSG op gets
-            # misclassified as grid-backed and crashes on
-            # `self.grid_objects.index(obj)`. Left in place, it would also
-            # silently double-compose: a CSG rebuild below reads `self.SDF`
-            # as its "base", so a stale closure — not the true primitive SDF
-            # — would get wrapped again.
+            # Restore CSG state. Reset first: obj may hold a different
+            # composed op than the snapshot's. Dropping the instance `.SDF`
+            # (the func lowered from to_ir()) returns the object to its
+            # class shape (GeometryObject._ir_state), so the CSG rebuild
+            # below composes onto the primitive, not onto a stale tree.
             if 'SDF' in vars(obj):
                 del obj.SDF
             obj.csg_type  = 0
             obj.csg_other = None
             obj.csg_k     = 0.0
-            obj._csg_sync_error = None
             csg_type = snap.get("csg_type", 0)
             csg_k    = snap.get("csg_k", 0.0)
             other_snap = snap.get("csg_other")
@@ -5935,7 +2790,6 @@ class Scene:
                 obj.csg_other = None
                 obj.csg_k     = 0.0
         self.sync_objects_to_gpu()
-        self._build_bvh()
         self._scene_dirty = True          # the window restarts its accumulation
         self._rt_frame_count = 0
         self._accum_count    = 0

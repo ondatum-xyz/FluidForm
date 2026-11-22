@@ -86,7 +86,7 @@ class SectionSpec:
 
 def spec_for(solid):
     """A SectionSpec for an ``EvolvingSection``, or None when its generator
-    has no IR form yet (the solid then stays a ``Native``)."""
+    has no IR form (the solid then raises: a Taichi section of its own)."""
     gen = _GENS.get(type(solid.section))
     if gen is None:
         return None

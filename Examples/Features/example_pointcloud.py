@@ -93,7 +93,7 @@ pc = PointCloud(max_points=max_pts, theme_color=(1.0, 0.9, 0.75), radius=1.5)
 #
 # generate_galaxy's per-point color gradient (warm center -> blue edge) is
 # computed and uploaded below, but the SDF-based renderer has no per-point
-# color path -- type_id=33 dispatch (see SceneRenderer._is_grid_backed) shades
+# color path -- the renderer shades
 # the whole object from its single `material.color` (set via theme_color
 # above), the same as every other primitive. `cols` only feeds the colors
 # field GGUI's direct particle-draw path would use, which this project's

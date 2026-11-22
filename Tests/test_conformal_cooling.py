@@ -54,7 +54,6 @@ from scipy import ndimage
 
 import example_conformal_cooling as E
 from fluidform.custom_sdf import CustomSDF
-from fluidform.ir import nodes
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -139,8 +138,8 @@ def test_parity():
     print("\nS1  CustomSDF parts, NumPy = WGSL, bounds")
     for o in OBJS + [PBODY]:
         label = o.name + (" (as printed)" if o is PBODY else "")
-        _assert(isinstance(o, CustomSDF) and not any(isinstance(n, nodes.Native) for n in nodes.walk(o.to_ir())),
-                f"{label}: a CustomSDF, no Native part")
+        _assert(isinstance(o, CustomSDF) and o.to_ir() is not None,
+                f"{label}: a CustomSDF with an IR form")
         lo, hi = _bounds(o)
         ext = hi - lo
         pts = RNG.uniform(lo - 0.2 * ext, hi + 0.2 * ext, size=(20_000, 3))

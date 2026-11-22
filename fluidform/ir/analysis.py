@@ -298,7 +298,7 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
     if t is n.Custom and node.bounds is not None and node.exact:
         lo, hi = node.bounds
         return np.asarray(lo, dtype=float) - max(level, 0.0), np.asarray(hi, dtype=float) + max(level, 0.0)
-    if t in (n.Native, n.Custom):
+    if t is n.Custom:
         # Only the solid's own box is known: nothing about {d <= level > 0}.
         if node.bounds is None or level > 0.0:
             return None
@@ -405,9 +405,9 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
 
     Domain operations carry the region into their child's frame, so a twist
     is charged for the largest radius the region reaches, not the solid's.
-    ``native`` is the value assumed for a Native node (unknown by default);
-    1.0 measures only the stretch the IR's own operators add on top of
-    however far a Native field is already trusted.
+    ``native`` is the value assumed for a node with no proven constant
+    (unknown by default); 1.0 measures only the stretch the IR's own
+    operators add on top of however far such a field is already trusted.
     """
     if region is None:
         region = bounds(node)
@@ -430,7 +430,7 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         return native
     if t is n.Custom:
         return native if node.lipschitz is None else float(node.lipschitz)
-    if t in (n.Native, n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF, n.SectionSolid, n.GizmoAxes, n.FluidSet):
+    if t in (n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF, n.SectionSolid, n.GizmoAxes, n.FluidSet):
         # IQ's ellipsoid is only approximate and its interior is steep
         # (gradients of 3 to 300 for 2:1 to 10:1 radii): no proven constant.
         # Helix and Thread measure along a helix, so the angular term has a
@@ -563,9 +563,9 @@ def guard_values(tree):
     inv_l): within the solid's IR bounds [lo, hi] grown by `margin` the field
     is scaled by inv_l = 1/L, L its Lipschitz bound over that region; outside
     it the distance to [lo, hi] is used, which bounds the distance to
-    anything inside. Native parts count as L = 1: only the stretch the IR's
-    own operators add is corrected, on top of however far the renderer
-    already trusts them.
+    anything inside. Parts with no proven constant count as L = 1: only the
+    stretch the IR's own operators add is corrected, on top of however far
+    the renderer already trusts them.
     """
     b = finite_bounds(tree)
     if b is None:
