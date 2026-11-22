@@ -20,10 +20,6 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 from PIL import Image
 
@@ -57,7 +53,7 @@ def test_texture_decode():
     path = _png([[[0, 0, 0, 255], [188, 188, 188, 255],
                   [255, 255, 255, 255], [255, 0, 0, 128]]])
     try:
-        tex = RefImage(path).texture.to_numpy()
+        tex = np.asarray(RefImage(path).texture)
     finally:
         os.remove(path)
     _assert(np.allclose(tex[0, 0, :3], 0.0, atol=1e-6), "black stays 0", tex[0, 0])

@@ -19,10 +19,8 @@ import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
-import taichi as ti
 
-ti.init(arch=ti.cpu, offline_cache=False)
-
+from fluidform.vec import Vec
 from fluidform.primitives import Sphere, Box
 from fluidform.scene_renderer import Scene
 
@@ -55,7 +53,7 @@ def test_add_object():
     sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
     scene = _make_scene([sphere])
 
-    box = Box(center=[3.0, 0.0, 0.0], bounds=ti.Vector([1.0, 1.0, 1.0]))
+    box = Box(center=[3.0, 0.0, 0.0], bounds=Vec([1.0, 1.0, 1.0]))
     scene.add_object(box)
 
     _assert(len(scene.objects) == 2, "object appended", f"got {len(scene.objects)}")
@@ -68,7 +66,7 @@ def test_add_object_past_128():
     print("\n[test_add_object_past_128]")
     scene = _make_scene([Sphere(radius=1.0, center=[0.0, 0.0, 0.0])])
     for i in range(140):   # the old obj_buffer cap was 128
-        scene.add_object(Box(center=[float(i), 0.0, 0.0], bounds=ti.Vector([0.4, 0.4, 0.4])))
+        scene.add_object(Box(center=[float(i), 0.0, 0.0], bounds=Vec([0.4, 0.4, 0.4])))
     _assert(len(scene.objects) == 141, "add_object has no 128-object cap", f"got {len(scene.objects)}")
     scene._update_bounds()
     lo, hi = scene.scene_aabb
@@ -118,7 +116,7 @@ def test_replace_object():
     b = Sphere(radius=1.0, center=[1.0, 0.0, 0.0])
     scene = _make_scene([a, b])
 
-    box = Box(center=[1.0, 0.0, 0.0], bounds=ti.Vector([1.0, 1.0, 1.0]))
+    box = Box(center=[1.0, 0.0, 0.0], bounds=Vec([1.0, 1.0, 1.0]))
     scene.replace_object(1, box)
 
     _assert(len(scene.objects) == 2, "object count unchanged")
@@ -142,7 +140,7 @@ def test_add_then_render_no_crash():
     cam = ((0.0, 0.0, -15.0), (0.0, 0.0, 0.0))
     before = scene.render_image(samples=4, seed=0, backend="wgsl", camera=cam)
 
-    box = Box(center=[3.0, 0.0, 0.0], bounds=ti.Vector([1.0, 1.0, 1.0]))
+    box = Box(center=[3.0, 0.0, 0.0], bounds=Vec([1.0, 1.0, 1.0]))
     scene.add_object(box)
 
     ok, detail = True, ""

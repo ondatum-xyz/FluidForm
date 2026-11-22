@@ -1,7 +1,7 @@
 """
 Tests/test_sdf_ir_wgsl.py
 =========================
-SDF IR phase 4: a second backend that does not go through Taichi.
+SDF IR phase 4: the WGSL backend.
 
   W1  emitter (text only): one structure emits one text whatever the values;
       a different structure or STATIC field emits different text
@@ -12,7 +12,7 @@ SDF IR phase 4: a second backend that does not go through Taichi.
       and only rewrites the parameter buffer; the new values take effect
   W4  tracing: the WGSL sphere tracer, with the step guard the Taichi renderer had,
       against a brute-force march of the exact field on thin twisted ribbons
-      (which tunnel without the guard); and the Taichi class objects lower to the
+      (which tunnel without the guard); and the class objects lower to the
       same tree
 
 W2-W4 need the optional `wgpu` package and an adapter; without them they are
@@ -174,21 +174,10 @@ def test_trace(wgsl_run):
     d_ref = numpy_eval.evaluate(scene, pos)
     check("hit points lie on the surface (|d| small)", float(np.percentile(np.abs(d_ref), 99)) < 0.05,
           f"p99 |d| = {np.percentile(np.abs(d_ref), 99):.3f}")
-    try:
-        import taichi as ti
-        from fluidform.ir import taichi_lower
-    except Exception:
-        print("  [SKIP] Taichi not importable: no cross-backend checks")
-        return
-    pts = RNG.uniform(-3.5, 3.5, (20_000, 3))
-    tai = taichi_lower.compile(scene).evaluate(pts)
-    wg = prog.evaluate(pts)
-    check("WGSL and Taichi fields agree on the same tree", float(np.abs(tai - wg).max()) < 5e-4,
-          f"max diff {np.abs(tai - wg).max():.1e}")
     # the objects the scene is built from lower to this hand-built tree
-    ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
     from fluidform.primitives import Box
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    from fluidform.vec import Vec
+    V = lambda *a: Vec([float(x) for x in a])
     ys = (-0.9, -0.3, 0.3, 0.9)
     objs = [Box(center=V(0, y, 0), bounds=V(3.0, 0.03, 1.2)).apply_twist(1.2, axis=0) for y in ys]
     check("the hand-built tree is the objects' to_ir()",

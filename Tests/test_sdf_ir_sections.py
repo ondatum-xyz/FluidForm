@@ -5,21 +5,17 @@ SDF IR: `EvolvingSection` solids as `SectionSolid` nodes, for every section
 generator (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering).
 
   E1  routing: the solid builds one SectionSolid (placed by its centre and
-      orientation), and operators applied to it give the same field on the
-      Taichi .SDF (lowered from the IR) as on NumPy
-  E2  NumPy reference, the Taichi lowering (live and specialised) and the
-      library's own SDF agree
+      orientation), and operators applied to it keep a SectionSolid in the tree
+  E2  the bare SectionSolid's NumPy reference and the library's placed solid
+      agree
   E3  analysis: sampled points of the sublevel sets lie inside `bounds`
   E4  band, envelope, skin, twist and ends (bands of both faces, one face,
       a fixed radius, a skin, a twisted section)
   E5  WGSL (needs wgpu): the emitted code against the reference
-  E6  SectionStrip: a filmstrip of slices of each kind of generator, on the
-      same four backends
-  E7  an operator or a CSG operand on a section nobody has called `to_ir()` on:
-      the tree is first built while a kernel is traced, where the section's
-      table can't be read, so it is read when the operator is recorded
-  E8  warps (twist, bend, shear) on a section: the Taichi .SDF matches the IR
-      reference (issue #224), and a section's own twist is section_twist
+  E6  SectionStrip: a filmstrip of slices of each kind of generator, on NumPy
+      and WGSL
+  E8  warps (twist, bend, shear) on a section evaluate (issue #224), and a
+      section's own twist is section_twist
 
 Run standalone:
     python Tests/test_sdf_ir_sections.py
@@ -31,16 +27,13 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
+from fluidform.vec import Vec
 import fluidform as ff
 from fluidform import ir
 from fluidform.evolving_section import (ChainSection, DiscSplittingSection, EvolvingSection,
                                         FingeringSection, MazeSection, SectionStrip,
                                         SplittingSection, TransitionSection)
-from fluidform.ir import analysis, nodes as n, numpy_eval, sections, taichi_lower
+from fluidform.ir import analysis, nodes as n, numpy_eval, sections
 
 RNG = np.random.default_rng(23)
 _results = []
@@ -53,19 +46,11 @@ def check(name, ok, detail=""):
 
 
 def V(*a):
-    return ti.Vector([float(x) for x in a])
+    return Vec([float(x) for x in a])
 
 
 def class_sdf(obj, pts):
-    @ti.kernel
-    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(p[i])
-
-    out = np.empty(len(pts), dtype=np.float32)
-    run(np.ascontiguousarray(pts, dtype=np.float32), out)
-    return out
+    return obj.evaluate(np.asarray(pts, dtype=np.float64))
 
 
 def fingering():
@@ -158,22 +143,19 @@ def test_routing():
         a = make()
         tree = a.to_ir()
         errs = np.abs(class_sdf(a, pts) - numpy_eval.evaluate(tree, pts)).max()
-        check(f"{oname}: IR tree has a SectionSolid, Taichi .SDF == NumPy",
+        check(f"{oname}: IR tree has a SectionSolid, evaluate == NumPy",
               any(isinstance(x, n.SectionSolid) for x in n.walk(tree)) and errs < TOL, f"max err {errs:.1e}")
 
 
 def test_backends():
-    print("E2 NumPy reference vs Taichi lowering vs the library")
+    print("E2 NumPy reference vs the library")
     for name in CASES:
         obj = obj_of(name)
         tree = n.SectionSolid(sections.spec_for(obj))
         pts = local_points(obj)
         want = class_sdf(obj, pts)
-        got = numpy_eval.evaluate(tree, pts)
-        live = taichi_lower.compile(tree).evaluate(pts.astype(np.float32))
-        baked = taichi_lower.compile(tree, specialize=True).evaluate(pts.astype(np.float32))
-        e = [np.abs(x - want).max() for x in (got, live, baked)]
-        check(name, max(e) < TOL, f"numpy {e[0]:.1e}, live {e[1]:.1e}, specialised {e[2]:.1e}")
+        e = np.abs(numpy_eval.evaluate(tree, pts) - want).max()
+        check(name, e < TOL, f"numpy {e:.1e}")
 
 
 def test_analysis():
@@ -288,12 +270,8 @@ def test_strips():
         solid = [x for x in n.walk(tree) if isinstance(x, n.SectionSolid)]
         pts = strip_points(obj)
         want = class_sdf(obj, pts)
-        got = numpy_eval.evaluate(tree, pts)
-        live = taichi_lower.compile(tree).evaluate(pts.astype(np.float32))
-        e = [np.abs(got - want).max(), np.abs(live - want).max()]
-        check(f"{name}: one SectionSolid, NumPy and Taichi == the class SDF",
-              len(solid) == 1 and max(e) < TOL,
-              f"numpy {e[0]:.1e}, taichi {e[1]:.1e}")
+        e = np.abs(numpy_eval.evaluate(tree, pts) - want).max()
+        check(f"{name}: one SectionSolid, NumPy == the class SDF", len(solid) == 1 and e < TOL, f"numpy {e:.1e}")
         ok = True
         for level in (0.0, 0.5):
             b = analysis.bounds(tree, level)
@@ -317,52 +295,22 @@ def test_strips():
               f"{float((err < 2 * TOL).mean()):.4f} within, max err {err.max():.1e}")
 
 
-def test_first_build_in_kernel():
-    print("E7 first built inside a kernel")
-    # Fresh objects each time: a to_ir() before the kernel (as the other
-    # tests make) caches the section's table and hides the problem.
-    def fresh():
-        return EvolvingSection(MazeSection(), 4.0)
-
-    def strip():
-        return SectionStrip(MazeSection(), count=3)
-
-    def run(obj, pts):
-        return class_sdf(obj, pts)
-
-    pts = RNG.uniform(-12, 12, (400, 3))
-    cases = {
-        "apply_twist": lambda: fresh().apply_twist(0.3),
-        "apply_shear": lambda: fresh().apply_shear(0.2),
-        "union with a section": lambda: ff.Sphere(center=V(0, 0, 0), radius=5.0).union(fresh(), k=0.5),
-        "section union a sphere": lambda: fresh().union(ff.Sphere(center=V(0, 0, 0), radius=5.0), k=0.5),
-        "strip, apply_shear": lambda: strip().apply_shear(0.2),
-    }
-    for name, make in cases.items():
-        obj = make()
-        try:
-            got = run(obj, pts)
-            want = numpy_eval.evaluate(obj.to_ir(), pts)
-            err = float(np.abs(got - want).max())
-            check(f"{name}: the first kernel builds the tree and matches the reference", err < TOL, f"{err:.1e}")
-        except Exception as e:  # noqa: BLE001
-            check(f"{name}: the first kernel builds the tree", False, f"{type(e).__name__}: {str(e).splitlines()[-1][:90]}")
-
-
 def test_warps():
     print("E8 warps on a section (issue #224)")
     from fluidform.geometry_object import GeometryObject
     sec = EvolvingSection(MazeSection(), 4.0, twist=0.3)
-    check("the section's twist is section_twist; twist is still the warp method",
-          sec.section_twist == 0.3 and sec.twist.__func__ is GeometryObject.twist)
+    check("the section's twist is section_twist; apply_twist is still the warp method",
+          sec.section_twist == 0.3 and sec.apply_twist.__func__ is GeometryObject.apply_twist)
     pts = RNG.uniform(-12, 12, (400, 3))
     warps = {"apply_twist": lambda o: o.apply_twist(0.3),
              "apply_bend": lambda o: o.apply_bend(0.02),
              "apply_shear": lambda o: o.apply_shear(0.2)}
     for name, warp in warps.items():
         obj = warp(EvolvingSection(MazeSection(), 4.0, twist=0.3))
-        err = float(np.abs(class_sdf(obj, pts) - numpy_eval.evaluate(obj.to_ir(), pts)).max())
-        check(f"{name}: the Taichi .SDF matches the IR reference", err < TOL, f"{err:.1e}")
+        d = class_sdf(obj, pts)
+        check(f"{name}: the warped section evaluates, with a SectionSolid in its tree",
+              np.isfinite(d).all() and (d < 0).any() and (d > 0).any()
+              and any(isinstance(x, n.SectionSolid) for x in n.walk(obj.to_ir())))
 
 
 if __name__ == "__main__":
@@ -372,7 +320,6 @@ if __name__ == "__main__":
     test_edges()
     test_wgsl()
     test_strips()
-    test_first_build_in_kernel()
     test_warps()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")

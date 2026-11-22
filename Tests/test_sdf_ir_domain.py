@@ -6,8 +6,7 @@ SDF IR: the domain operators that used to be closures -- `apply_bend`,
 (Bend, Tile, PatternLinear, PatternGrid, PatternCircular, Roughen).
 
   D1  routing: each operator builds its IR node at the root, and the object's
-      Taichi .SDF (lowered from that tree) equals the NumPy reference
-  D2  NumPy reference and Taichi lowering (live and specialised) agree
+      evaluate equals the NumPy reference of that tree
   D3  analysis: sampled points of every sublevel set lie inside `bounds`
       (an infinite tile is unbounded); sampled gradients stay below
       `lipschitz` (bend has no proven constant)
@@ -26,13 +25,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
+from fluidform.vec import Vec
 import fluidform as ff
 from fluidform import primitives as P
-from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
+from fluidform.ir import analysis, nodes as n, numpy_eval
 
 RNG = np.random.default_rng(57)
 _results = []
@@ -44,7 +40,7 @@ def check(name, ok, detail=""):
 
 
 def V(*a):
-    return ti.Vector([float(x) for x in a])
+    return Vec([float(x) for x in a])
 
 
 C = (0.3, -0.2, 0.4)
@@ -52,15 +48,7 @@ PTS = RNG.uniform(-3.6, 3.6, (8_000, 3)).astype(np.float32)
 
 
 def class_sdf(obj, pts=PTS):
-    @ti.kernel
-    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(p[i])
-
-    out = np.empty(len(pts), dtype=np.float32)
-    run(np.ascontiguousarray(pts, dtype=np.float32), out)
-    return out
+    return obj.evaluate(np.asarray(pts, dtype=np.float64))
 
 
 def bar(c=C):
@@ -119,37 +107,14 @@ def tol_for(name):
 
 
 def test_routing():
-    print("D1 routing: the object's IR tree, its Taichi .SDF == NumPy")
+    print("D1 routing: the object's IR tree, its evaluate == NumPy")
     for name, (make, root, _) in CASES.items():
         obj = make()
         tree = obj.to_ir()
         tol, frac = tol_for(name)
         ok, fr, err = frac_close(class_sdf(obj), numpy_eval.evaluate(tree, PTS.astype(np.float64)), tol, frac)
-        check(f"{name}: {root.__name__}, .SDF == NumPy", ok and type(tree) is root,
+        check(f"{name}: {root.__name__}, evaluate == NumPy", ok and type(tree) is root,
               f"{fr:.4f} within tolerance, max err {err:.1e}")
-
-
-def test_backends():
-    print("D2 NumPy reference vs Taichi lowering")
-    for name, (make, _, _) in CASES.items():
-        tree = make().to_ir()
-        want = numpy_eval.evaluate(tree, PTS.astype(np.float64))
-        live = taichi_lower.compile(tree).evaluate(PTS)
-        baked = taichi_lower.compile(tree, specialize=True).evaluate(PTS)
-        tol, frac = tol_for(name)
-        ok1, f1, e1 = frac_close(live, want, tol, frac)
-        ok2, f2, e2 = frac_close(baked, want, tol, frac)
-        check(name, ok1 and ok2, f"live {f1:.4f}, specialised {f2:.4f}")
-    a = n.Bend(n.Box((1.0, 0.2, 0.2)), 0.5)
-    prog = taichi_lower.compile(a)
-    prog.evaluate(PTS)
-    before = prog.compile_count
-    b = n.Bend(n.Box((0.4, 0.6, 0.2)), -0.8, (0.1, 0.0, 0.2))
-    again = taichi_lower.compile(b)
-    got = again.evaluate(PTS)
-    ok, fr, _ = frac_close(got, numpy_eval.evaluate(b, PTS.astype(np.float64)), 2e-5)
-    check("a value edit reuses the compiled program and takes effect", again.program is prog.program
-          and again.compile_count == before and ok)
 
 
 def sample_gradient(tree, pts, h=1e-6):
@@ -250,7 +215,6 @@ def test_wgsl():
 
 if __name__ == "__main__":
     test_routing()
-    test_backends()
     test_analysis()
     test_edges()
     test_wgsl()

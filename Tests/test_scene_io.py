@@ -28,10 +28,7 @@ import warnings
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
+from fluidform.vec import Vec
 from fluidform.geometry_object import Material
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_io import _serialise_obj, load_scene, save_scene
@@ -95,7 +92,7 @@ def test_primitive_attrs_roundtrip():
     print("\n[test_primitive_attrs_roundtrip]")
 
     sphere = Sphere(center=[1.0, 2.0, 3.0], radius=2.5)
-    box = Box(center=[-1.0, 0.0, 1.0], bounds=ti.Vector([4.0, 5.0, 6.0]))
+    box = Box(center=[-1.0, 0.0, 1.0], bounds=Vec([4.0, 5.0, 6.0]))
     scene = _make_scene([sphere, box])
 
     path = _tmp_path()
@@ -138,7 +135,7 @@ def test_csg_survives_roundtrip():
     print("\n[test_csg_survives_roundtrip]")
 
     sphere = Sphere(center=[0.0, 0.0, 0.0], radius=2.0)
-    box = Box(center=[0.5, 0.0, 0.0], bounds=ti.Vector([1.0, 1.0, 1.0]))
+    box = Box(center=[0.5, 0.0, 0.0], bounds=Vec([1.0, 1.0, 1.0]))
     sphere.union(box, k=0.15)
     scene = _make_scene([sphere])
 
@@ -172,14 +169,14 @@ def test_all_material_fields_survive():
 
     sphere = Sphere(center=[0.0, 0.0, 0.0], radius=1.0)
     sphere.material = Material(
-        color=ti.Vector([0.8, 0.3, 0.1]),
+        color=Vec([0.8, 0.3, 0.1]),
         alpha=0.75,
         metallic=0.5,
         roughness=0.4,
         ior=1.5,
         diffusivity=0.2,
         emissivity=0.05,
-        radiance=ti.Vector([0.1, 0.2, 0.3]),
+        radiance=Vec([0.1, 0.2, 0.3]),
     )
     scene = _make_scene([sphere])
 
@@ -293,7 +290,7 @@ def test_loaded_scene_sync_no_crash():
     print("\n[test_loaded_scene_sync_no_crash]")
 
     sphere = Sphere(center=[0.0, 0.0, 0.0], radius=1.5)
-    box = Box(center=[2.0, 0.0, 0.0], bounds=ti.Vector([1.0, 1.0, 1.0]))
+    box = Box(center=[2.0, 0.0, 0.0], bounds=Vec([1.0, 1.0, 1.0]))
     scene = _make_scene([sphere, box])
 
     path = _tmp_path()
@@ -395,7 +392,7 @@ def test_output_is_valid_json():
 
     sphere = Sphere(center=[0.0, 0.0, 0.0], radius=1.0)
     sphere.material = Material(
-        color=ti.Vector([0.2, 0.6, 1.0]),
+        color=Vec([0.2, 0.6, 1.0]),
         roughness=0.5,
     )
     scene = _make_scene([sphere])
