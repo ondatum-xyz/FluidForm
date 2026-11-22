@@ -261,8 +261,9 @@ class FieldView:
 @dataclass
 class Editor:
     """The editor's view state: the build volume (its frame and floor, and
-    with ``clip`` the objects cut to it, Taichi's ``oob_mode`` 0), the slice
-    planes, and the picked object tinted on the display (-1: none)."""
+    with ``clip`` the objects cut to it, Taichi's ``oob_mode`` 0, and with ``red``
+    their parts outside it tinted red, ``oob_mode`` 1), the slice planes, and the
+    picked object tinted on the display (-1: none)."""
     volume: BuildVolume | None = None
     show_bbox: bool = True
     show_floor: bool = True
@@ -274,6 +275,7 @@ class Editor:
     highlight: int = -1
     field: FieldView | None = None
     printability: Printability | None = None
+    red: bool = False
 
     @property
     def overlays(self) -> bool:
@@ -327,7 +329,7 @@ def editor_cfg(editor: Editor | None, cfg: np.ndarray, layout: "SceneLayout") ->
     v = editor.volume
     lo, hi = np.full(3, 1e10), np.full(3, -1e10)
     if v is not None:
-        cfg[40], cfg[41], cfg[42] = 1.0, v.shape, float(editor.clip)
+        cfg[40], cfg[41], cfg[42], cfg[71] = 1.0, v.shape, float(editor.clip), float(editor.red)
         cfg[44:47], cfg[47], cfg[48:51] = v.center, v.thickness, v.bounds
         cfg[51], cfg[52:55], cfg[55] = float(editor.show_bbox), v.bbox_color, v.bbox_alpha
         cfg[56:59], cfg[59], cfg[60] = v.floor_color, v.floor_alpha, float(editor.show_floor)
@@ -639,7 +641,7 @@ fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
 # C[52..54] frame colour, C[55] its alpha, C[56..58] floor colour, C[59] its
 # alpha, C[60] show floor, C[61] contour density, C[62] the picked object (-1),
 # C[63] objects, C[64..66] / C[67..69] contour colours in / out, C[70] overlays
-# on, C[72 + 6k ...] slice k: normal(3), pos, state, visuals, C[108..110] and
+# on, C[71] tint outside the volume red (``oob_mode`` 1), C[72 + 6k ...] slice k: normal(3), pos, state, visuals, C[108..110] and
 # C[112..114] the scene's box (the BVH root's and the volume's, grown by 20 as
 # Scene.get_scene_bounds), C[120] the field's volumetric view on, C[121] its
 # density, C[122] its samples' offset in P, C[123..125] their shape, C[126] the
@@ -990,6 +992,14 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
     var prev_d = 0.0;
     var prev_step = 0.0;
     var prev_base = 0.0;
+    // A sample under the surface after one over it (a field that overestimates distance:
+    // a baked grid's trilinear samples, a mesh's, a blend) brackets the surface: close in
+    // on it by secant steps (REFINE_TRIPS, as march), keeping the bracket [a_t, b_t].
+    var a_t = -1.0;
+    var a_d = 0.0;
+    var b_t = 0.0;
+    var b_d = 0.0;
+    var refining = 0;
     for (var k = 0u; k < u32(C[20]); k = k + 1u) {{
         steps = steps + 1u;
         let p = cam + t * rd;
@@ -1017,13 +1027,30 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }} else {{
             r = scene_field(p, cam, inv, t, eps);
         }}
+        if (refining > 0) {{
+            if (r.x < 0.0 && r.y >= 0.0) {{ b_t = t; b_d = r.x; hit_id = r.y; }}
+            else if (r.x < 1e20) {{ a_t = t; a_d = r.x; }}
+            if (refining == REFINE_TRIPS || (r.y >= 0.0 && abs(r.x) < eps)) {{ hit = t; break; }}
+            refining = refining + 1;
+            t = a_t + a_d * (b_t - a_t) / (a_d - b_d);
+            continue;
+        }}
         if (RELAX && prev_step > prev_base && prev_step > prev_d + r.x) {{
             t = t - (prev_step - prev_base);
             prev_step = prev_base;
             omega = 1.0;
             continue;
         }}
-        if (r.x < eps && r.y >= 0.0) {{ hit = t; hit_id = r.y; break; }}
+        if (r.x < eps && r.y >= 0.0) {{
+            hit_id = r.y;
+            if (r.x >= 0.0 || a_t < 0.0) {{ hit = t; break; }}
+            b_t = t;
+            b_d = r.x;
+            refining = 1;
+            t = a_t + a_d * (b_t - a_t) / (a_d - b_d);
+            continue;
+        }}
+        if (r.x < 1e20) {{ a_t = t; a_d = r.x; }}   // a box bound is a lower bound: over it too
         var step = max(r.x, eps);
         if (RELAX) {{
             var risky = false;
@@ -1040,6 +1067,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         t = t + step;
         if (t > t_max) {{ break; }}
     }}
+    if (refining > 0 && hit < 0.0) {{ hit = t; }}   // out of steps mid-refine: the last estimate
     OUT[idx] = vec4<f32>(hit, hit_id, f32(steps), 0.0);
 }}
 """
@@ -1101,15 +1129,22 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 }}
 """
 
-SHADOW_STEPS = 48
+SHADOW_STEPS = 256   # a runtime loop bound: rays stop at the light or an occluder long before
 SHADOW_CAP = 8      # leaves kept per shadow ray; more means the ray walks the BVH
 SHADOW_BIAS = 0.01   # origin offset along the normal, scene units
 SHADOW_MIN_STEP = 0.004
+SHADOW_EXHAUSTED = 0.0  # a ray still short of the light after SHADOW_STEPS: shadowed (#286)
 
 # Hard shadow ray: sphere-trace the guarded scene field toward the light,
 # with a per-ray leaf list (as the trace's), bounded by the light's distance (or the scene's t_max for a sun). Like the
 # Taichi ``calc_hard_shadow_q0`` it is binary; unlike it, it keeps a small
-# minimum step and more steps so thin occluders are not stepped over.
+# minimum step and more steps so thin occluders are not stepped over. Any
+# object sample under the surface (a sign change since the last one: a field
+# that overestimates distance can land a step inside a thin wall) is an
+# occluder. A ray that runs out of steps before ``reach`` is still grazing
+# geometry, and counts as shadowed (SHADOW_EXHAUSTED; counted lit at 48
+# steps, it leaked light through lattices, #286 / #218); SHADOW_STEPS is a
+# runtime loop bound, so raising it costs no compile time.
 # The BVH leaves a segment [0, reach] crosses, in no order, as (object, entry,
 # exit); more than ``cap`` returns -1 and the caller walks the BVH instead.
 _LEAVES_FN = """
@@ -1174,10 +1209,11 @@ fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 {{
         }} else {{
             r = scene_field(p, ro, inv, t, 0.001);
         }}
-        if (r.x < 0.001 && r.y >= 0.0) {{ return 0.0; }}
+        if (r.x < 0.001 && r.y >= 0.0) {{ return 0.0; }}   // at or under the surface
         t = t + max(r.x, {min_step});
     }}
-    return 1.0;
+    if (t >= reach) {{ return 1.0; }}
+    return {exhausted};
 }}
 """
 
@@ -1393,6 +1429,8 @@ fn paint_axes(row: u32, p: vec3<f32>) -> Mat {{
 
 {tex_fn}
 
+const OOB_RED: vec3<f32> = vec3<f32>(1.0, 0.08, 0.08);
+
 fn material(obj: u32, p: vec3<f32>) -> Mat {{
     let k = 4u * obj;
     if (PAINT) {{
@@ -1401,7 +1439,11 @@ fn material(obj: u32, p: vec3<f32>) -> Mat {{
         if (pr.x > 1.5 && pr.x < 2.5) {{ return paint_image(u32(pr.y), p); }}
         if (pr.x > 2.5) {{ return paint_volume(u32(pr.y), p); }}
     }}
-    return Mat(MAT[k], MAT[k + 1u], MAT[k + 2u]);
+    var a = MAT[k];
+    if (C[71] > 0.5 && volume_dist(p) > 0.0) {{       // outside the build volume (oob_mode 1)
+        a = vec4<f32>(mix(a.xyz, OOB_RED, 0.8), a.w);
+    }}
+    return Mat(a, MAT[k + 1u], MAT[k + 2u]);
 }}
 """
 _TEX_FN = """
@@ -2305,7 +2347,8 @@ def emit_scene(layout: SceneLayout, kind: str, ray_aware: bool = True, workgroup
         if shadowing or glassy:
             field = _FIELD.format(cases=cases, stack=BVH_STACK) + field
             shadow_fn = _LEAVES_FN.format(name="shadow_leaves", cap=SHADOW_CAP, stack=BVH_STACK) \
-                + _SHADOW_FN.format(steps=SHADOW_STEPS, min_step=SHADOW_MIN_STEP, cap=SHADOW_CAP)
+                + _SHADOW_FN.format(steps=SHADOW_STEPS, min_step=SHADOW_MIN_STEP, cap=SHADOW_CAP,
+                                  exhausted=SHADOW_EXHAUSTED)
         if shadowing is False:
             shadow_fn = ("fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
                          if not glassy else _SHADOW_STUB)

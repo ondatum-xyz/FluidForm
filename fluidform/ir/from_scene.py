@@ -93,7 +93,7 @@ def editor(scene, fields=None):
     return Editor(vol, bool(scene.show_bbox), bool(scene.show_floor), scene.oob_mode == 0 and vol is not None,
                   f["slices"], _vec(scene.active_theme_slice_in), _vec(scene.active_theme_slice_out),
                   float(scene.slice_sdf_density), int(scene.picked_object_id), field=view,
-                  printability=printability(scene))
+                  printability=printability(scene), red=scene.oob_mode == 1 and vol is not None)
 
 
 def printability(scene):
