@@ -1,9 +1,8 @@
-import taichi as ti
+import numpy as np
 
 from .geometry_object import GeometryObject, Material
-from ._runtime import ensure_init
+from .vec import Vec, as_vec
 
-@ti.data_oriented
 class References(GeometryObject):
     """
     Base class for reference geometries used in CAD-like workflows.
@@ -19,20 +18,18 @@ class References(GeometryObject):
     direct_sdf = True
 
     def __init__(self, **kwargs):
-        ensure_init()
         super().__init__(**kwargs)
         self.bakeable = False  # visual guides, not baked geometry
 
-@ti.data_oriented
 class RefPlane(References):
     """
     A reference plane defined by a center point and a normal vector.
     Rendered as a thin infinite sheet.
     """
-    def __init__(self, center=ti.Vector([0.0, 0.0, 0.0]), normal=ti.Vector([0.0, 1.0, 0.0]), thickness=0.01, clip_center=None, clip_size=None, **kwargs):
+    def __init__(self, center=(0.0, 0.0, 0.0), normal=(0.0, 1.0, 0.0), thickness=0.01, clip_center=None, clip_size=None, **kwargs):
         super().__init__(**kwargs)
         self.center = center
-        self.normal = normal.normalized()
+        self.normal = as_vec(normal, 3).normalized()
         self.thickness = thickness
         self.clip_center = clip_center
         self.clip_size = clip_size
@@ -57,37 +54,11 @@ class RefPlane(References):
             self.bounds_min = (local_center[0] - half[0], local_center[1] - half[1], local_center[2] - half[2])
             self.bounds_max = (local_center[0] + half[0], local_center[1] + half[1], local_center[2] + half[2])
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        d_plane = ti.abs((p - self.center).dot(self.normal)) - self.thickness
-        
-        if ti.static(self.has_clip):
-            c = self.center
-            if ti.static(self.has_clip_center):
-                c = self.clip_center
-            d_box = self.sd_box(p - c, self.clip_size * 0.5)
-            d_plane = ti.max(d_plane, d_box)
-            
-        return d_plane
-
-    @ti.func
-    def cut(self, p: ti.math.vec3, d_obj: ti.f32, invert: int = 0) -> ti.f32:
-        h = (p - self.center).dot(self.normal)
-        if invert: h = -h
-        return ti.max(d_obj, h)
-
-    @ti.func
-    def sd_box(self, p, b):
-        d = ti.abs(p) - b
-        return ti.Vector([ti.max(d.x, 0), ti.max(d.y, 0), ti.max(d.z, 0)]).norm() + \
-               ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
-
-@ti.data_oriented
 class RefLine(References):
     """
     A reference line segment defined by start and end points.
     """
-    def __init__(self, start=ti.Vector([0.0, 0.0, 0.0]), end=ti.Vector([0.0, 1.0, 0.0]), thickness=0.02, **kwargs):
+    def __init__(self, start=(0.0, 0.0, 0.0), end=(0.0, 1.0, 0.0), thickness=0.02, **kwargs):
         super().__init__(**kwargs)
         self.start = start
         self.end = end
@@ -103,29 +74,21 @@ class RefLine(References):
         self.bounds_min = (min(sx, ex) - t, min(sy, ey) - t, min(sz, ez) - t)
         self.bounds_max = (max(sx, ex) + t, max(sy, ey) + t, max(sz, ez) + t)
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        pa = p - self.start
-        ba = self.end - self.start
-        h = ti.math.clamp(pa.dot(ba) / (ba.dot(ba) + 1e-6), 0.0, 1.0)
-        return (pa - ba * h).norm() - self.thickness
-
-@ti.data_oriented
 class Gizmo(References):
     """
     A coordinate frame gizmo with X, Y, Z axes.
     """
-    def __init__(self, center=ti.Vector([0.0, 0.0, 0.0]), size=1.0, thickness=0.02, **kwargs):
+    def __init__(self, center=(0.0, 0.0, 0.0), size=1.0, thickness=0.02, **kwargs):
         super().__init__(**kwargs)
         self.center = center
         self.size = size
         self.thickness = thickness
         
         # Axis Materials: Red (X), Green (Y), Blue (Z)
-        self.mat_x = Material(color=ti.Vector([0.8, 0.1, 0.1]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
-        self.mat_y = Material(color=ti.Vector([0.1, 0.8, 0.1]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
-        self.mat_z = Material(color=ti.Vector([0.1, 0.1, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
-        self.mat_origin = Material(color=ti.Vector([0.9, 0.9, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
+        self.mat_x = Material(color=(0.8, 0.1, 0.1), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=(0.0, 0.0, 0.0))
+        self.mat_y = Material(color=(0.1, 0.8, 0.1), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=(0.0, 0.0, 0.0))
+        self.mat_z = Material(color=(0.1, 0.1, 0.9), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=(0.0, 0.0, 0.0))
+        self.mat_origin = Material(color=(0.9, 0.9, 0.9), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=(0.0, 0.0, 0.0))
 
         # Scene-box bound: Gizmo HAS a `center` attribute, so
         # Scene._object_world_aabb's grid-backed branch reads bounds_min/max
@@ -133,7 +96,7 @@ class Gizmo(References):
         # -2.5*thickness..size+10*thickness per axis conservatively covers
         # the origin sphere (radius 2*thickness) and each arrow tip. The
         # 10*thickness/2.5*thickness constants MUST match arrow_h/arrow_r
-        # derived inside SDF_with_material below -- keep them in sync.
+        # in the IR's GizmoAxes (ir/nodes.py) -- keep them in sync.
         t = float(thickness)
         s = float(size)
         lo = -2.5 * t
@@ -141,91 +104,29 @@ class Gizmo(References):
         self.bounds_min = (lo, lo, lo)
         self.bounds_max = (hi, hi, hi)
 
-    @ti.func
-    def sd_arrow(self, p, axis, base, h, r):
-        # Transform to local frame: Cone base at (0,0,0), pointing +Y
-        q_pos = ti.Vector([0.0, 0.0, 0.0])
-        if axis == 0: # X
-            q_pos = ti.Vector([p.y, p.x - base, p.z])
-        elif axis == 1: # Y
-            q_pos = ti.Vector([p.x, p.y - base, p.z])
-        else: # Z
-            q_pos = ti.Vector([p.x, p.z - base, p.y])
-            
-        # 2D Profile: x=radial, y=axial
-        q = ti.Vector([ti.Vector([q_pos.x, q_pos.z]).norm(), q_pos.y])
-        
-        # Distance to segment (r,0)-(0,h)
-        k = ti.Vector([-r, h])
-        w = ti.Vector([q.x - r, q.y])
-        
-        t = ti.math.clamp(w.dot(k) / k.norm_sqr(), 0.0, 1.0)
-        closest = ti.Vector([r, 0.0]) + k * t
-        d = (ti.Vector([q.x, q.y]) - closest).norm()
-        
-        # Cap at base (y < 0)
-        if q.y < 0.0:
-            if q.x < r:
-                d = -q.y
-            else:
-                d = ti.Vector([q.x - r, q.y]).norm()
-        return d
+    def get_material(self, p):
+        """The axis colours (red X, green Y, blue Z, grey origin): at each point
+        ``p`` (N, 3), the material of the nearest part."""
+        from .ir.numpy_eval import _gizmo_arrow
+        p = np.asarray(p, np.float64).reshape(-1, 3) - np.asarray(self.center, np.float64)
+        t, s = float(self.thickness), float(self.size)
+        # Arrow params -- kept in sync with bounds_min/bounds_max in __init__.
+        parts = []
+        for k in range(3):
+            along = np.zeros_like(p)
+            along[:, k] = np.clip(p[:, k], 0.0, s)
+            line = np.linalg.norm(p - along, axis=1) - t
+            parts.append(np.minimum(line, _gizmo_arrow(p, k, s, 10.0 * t, 2.5 * t)))
+        parts.append(np.linalg.norm(p, axis=1) - 2.0 * t)
+        pick = np.argmin(np.stack(parts, axis=1), axis=1)   # ties go to the earlier part
+        mats = (self.mat_x, self.mat_y, self.mat_z, self.mat_origin)
+        out = self.mat_origin.copy()
+        for f in ("color", "radiance"):
+            setattr(out, f, np.stack([np.asarray(getattr(m, f), np.float64) for m in mats])[pick])
+        for f in ("alpha", "metallic", "roughness", "ior", "diffusivity", "emissivity", "coat", "coat_roughness"):
+            setattr(out, f, np.array([float(getattr(m, f)) for m in mats])[pick])
+        return out
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        d, _ = self.SDF_with_material(p)
-        return d
-
-    @ti.func
-    def get_material(self, p: ti.math.vec3) -> Material:
-        _, mat = self.SDF_with_material(p)
-        return mat
-
-    @ti.func
-    def SDF_with_material(self, p: ti.math.vec3):
-        p_rel = p - self.center
-        
-        # Origin Sphere
-        d_origin = p_rel.norm() - self.thickness * 2.0
-        
-        # Arrow Params -- kept in sync with bounds_min/bounds_max in __init__.
-        arrow_h = self.thickness * 10.0
-        arrow_r = self.thickness * 2.5
-        
-        # X Axis
-        px = p_rel - ti.Vector([ti.math.clamp(p_rel.x, 0.0, self.size), 0.0, 0.0])
-        dx_line = px.norm() - self.thickness
-        dx_arrow = self.sd_arrow(p_rel, 0, self.size, arrow_h, arrow_r)
-        dx = ti.min(dx_line, dx_arrow)
-        
-        # Y Axis
-        py = p_rel - ti.Vector([0.0, ti.math.clamp(p_rel.y, 0.0, self.size), 0.0])
-        dy_line = py.norm() - self.thickness
-        dy_arrow = self.sd_arrow(p_rel, 1, self.size, arrow_h, arrow_r)
-        dy = ti.min(dy_line, dy_arrow)
-        
-        # Z Axis
-        pz = p_rel - ti.Vector([0.0, 0.0, ti.math.clamp(p_rel.z, 0.0, self.size)])
-        dz_line = pz.norm() - self.thickness
-        dz_arrow = self.sd_arrow(p_rel, 2, self.size, arrow_h, arrow_r)
-        dz = ti.min(dz_line, dz_arrow)
-        
-        res_d = dx
-        res_m = self.mat_x
-        
-        if dy < res_d:
-            res_d = dy
-            res_m = self.mat_y
-            
-        if dz < res_d:
-            res_d = dz
-            res_m = self.mat_z
-            
-        if d_origin < res_d:
-            res_d = d_origin
-            res_m = self.mat_origin
-            
-        return res_d, res_m
 
 def _srgb_to_linear(c):
     """sRGB-encoded values in [0, 1] -> linear light (the standard sRGB curve)."""
@@ -252,7 +153,6 @@ def _load_rgba(path):
     return np.ascontiguousarray(img, dtype=np.float32)
 
 
-@ti.data_oriented
 class RefImage(References):
     """
     A reference image fixed in the scene: a thin textured rectangle with a
@@ -267,16 +167,16 @@ class RefImage(References):
     path : str
         Image file (anything Pillow reads). Its colours are taken as sRGB,
         as ordinary PNG/JPEG images are, and decoded to linear on load.
-    center : ti.Vector
+    center : (x, y, z)
         World position of the image centre.
     width : float
         World width of the image; height follows the image's aspect ratio
         unless `height` is given.
-    normal : ti.Vector
+    normal : (x, y, z)
         Direction the image faces (default +Z). The image reads correctly
         when viewed from the side the normal points to; from behind it is
         mirrored.
-    up : ti.Vector
+    up : (x, y, z)
         Which way is "up" in the image (default +Y). Re-orthogonalised
         against `normal`; if it is (anti)parallel to `normal` (e.g. an image
         lying flat facing +Y) pass the direction the image's top edge should
@@ -287,12 +187,10 @@ class RefImage(References):
         1 = opaque; lower values blend with the background (best in Ray
         Trace mode).
     """
-    def __init__(self, path, center=ti.Vector([0.0, 0.0, 0.0]), width=40.0, height=None,
-                 normal=ti.Vector([0.0, 0.0, 1.0]), up=ti.Vector([0.0, 1.0, 0.0]),
+    def __init__(self, path, center=(0.0, 0.0, 0.0), width=40.0, height=None,
+                 normal=(0.0, 0.0, 1.0), up=(0.0, 1.0, 0.0),
                  thickness=0.05, opacity=1.0, **kwargs):
-        ensure_init()
         super().__init__(**kwargs)
-        import numpy as np
 
         img = _load_rgba(path)
         h_px, w_px = img.shape[:2]
@@ -312,13 +210,11 @@ class RefImage(References):
             raise ValueError("RefImage: `up` must not be parallel to `normal`")
         u = u / np.linalg.norm(u)
         r = np.cross(u, n)  # image "right" as seen from the side the normal faces
-        self.basis_n = ti.Vector([float(n[0]), float(n[1]), float(n[2])])
-        self.basis_u = ti.Vector([float(u[0]), float(u[1]), float(u[2])])
-        self.basis_r = ti.Vector([float(r[0]), float(r[1]), float(r[2])])
+        self.basis_n = Vec(n)
+        self.basis_u = Vec(u)
+        self.basis_r = Vec(r)
 
-        self.texture = ti.Vector.field(4, dtype=ti.f32, shape=(h_px, w_px))
-        self.texture.from_numpy(img)
-        self.texture_image = img        # the same pixels on the CPU (the WGSL renderer's paint)
+        self.texture_image = img        # (H, W, 4) float32 RGBA, linear (the WGSL renderer's paint)
 
         # Scene-box bound: RefImage HAS a `center`, so bounds are LOCAL and get
         # re-offset by center + circumscribed-sphere expansion. A sphere-
@@ -327,38 +223,30 @@ class RefImage(References):
         self.bounds_min = (-rad, -rad, -rad)
         self.bounds_max = (rad, rad, rad)
 
-    @ti.func
-    def _local(self, p: ti.math.vec3):
-        q = p - self.center
-        return ti.Vector([q.dot(self.basis_r), q.dot(self.basis_u), q.dot(self.basis_n)])
+    @property
+    def texture(self):
+        """The image pixels, (H, W, 4) float32 RGBA (linear)."""
+        return self.texture_image
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        q = self._local(p)
-        b = ti.Vector([self.width * 0.5, self.height * 0.5, self.thickness])
-        d = ti.abs(q) - b
-        return ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0), ti.max(d.z, 0.0)]).norm() + \
-               ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
+    def _local(self, p):
+        q = np.asarray(p, np.float64).reshape(-1, 3) - np.asarray(self.center, np.float64)
+        return np.stack([q @ np.asarray(self.basis_r), q @ np.asarray(self.basis_u),
+                         q @ np.asarray(self.basis_n)], axis=1)
 
-    @ti.func
-    def get_material(self, p: ti.math.vec3) -> Material:
+    def get_material(self, p):
+        """The image's colour (bilinear) and alpha at each point ``p`` (N, 3),
+        projected along the normal onto the picture."""
         q = self._local(p)
+        tex = self.texture_image
         # Image row 0 is the top edge.
-        u = ti.math.clamp(q.x / self.width + 0.5, 0.0, 1.0)
-        v = ti.math.clamp(0.5 - q.y / self.height, 0.0, 1.0)
-        xf = u * (self.tex_w - 1)
-        yf = v * (self.tex_h - 1)
-        x0 = ti.min(ti.cast(ti.floor(xf), ti.i32), self.tex_w - 2)
-        y0 = ti.min(ti.cast(ti.floor(yf), ti.i32), self.tex_h - 2)
-        x0 = ti.max(x0, 0)
-        y0 = ti.max(y0, 0)
-        fx = xf - x0
-        fy = yf - y0
-        c00 = self.texture[y0, x0]
-        c10 = self.texture[y0, x0 + 1]
-        c01 = self.texture[y0 + 1, x0]
-        c11 = self.texture[y0 + 1, x0 + 1]
-        c = ti.math.mix(ti.math.mix(c00, c10, fx), ti.math.mix(c01, c11, fx), fy)
-        return Material(color=ti.Vector([c.x, c.y, c.z]), alpha=c.w * self.opacity,
-                        metallic=0.0, roughness=1.0, ior=1.5, diffusivity=1.0,
-                        emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
+        u = np.clip(q[:, 0] / self.width + 0.5, 0.0, 1.0)
+        v = np.clip(0.5 - q[:, 1] / self.height, 0.0, 1.0)
+        xf, yf = u * (self.tex_w - 1), v * (self.tex_h - 1)
+        x0 = np.maximum(np.minimum(np.floor(xf).astype(np.int64), self.tex_w - 2), 0)
+        y0 = np.maximum(np.minimum(np.floor(yf).astype(np.int64), self.tex_h - 2), 0)
+        x1, y1 = np.minimum(x0 + 1, self.tex_w - 1), np.minimum(y0 + 1, self.tex_h - 1)
+        fx, fy = (xf - x0)[:, None], (yf - y0)[:, None]
+        c = ((tex[y0, x0] * (1 - fx) + tex[y0, x1] * fx) * (1 - fy)
+             + (tex[y1, x0] * (1 - fx) + tex[y1, x1] * fx) * fy)
+        return Material(color=c[:, :3], alpha=c[:, 3] * self.opacity, metallic=0.0, roughness=1.0,
+                        ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=(0.0, 0.0, 0.0))

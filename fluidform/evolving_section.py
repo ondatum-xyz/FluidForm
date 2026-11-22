@@ -107,22 +107,10 @@ Generators
     plain halves: one simple port per fluid at each end.
 
 Your own
-    Any ``@ti.data_oriented`` object with
-
-    * ``@ti.func eval(self, p: vec2, s: f32) -> vec3``: ``(F, |∇xy F|,
-      |∂F/∂s|)`` at section point ``p = (x, z)``;
-    * ``@ti.func envelope(self, s: f32) -> vec2``: ``(R, dR/ds)``, the
-      outer radius the section is meant to fill;
-    * ``max_radius``: a float bounding ``R`` (for the AABB);
-    * ``exact``: True if ``F / |∇F|`` never overshoots the true distance
-      by much (then ``safety``, default 1, scales it). Otherwise also
-      ``level_index(c)`` and ``@ti.func level_distance(self, p, s, i, d) ->
-      vec3``: lower and upper bounds on the in-section distance to the
-      level set ``F / |∇F| = c`` (each band face), and a bound on how fast
-      it moves (mm per unit s), valid within ``bake_cell`` mm and
-      ``bake_ds`` of the point. ``d`` is ``F / |∇F|`` at the point, which
-      the caller has already evaluated (so the generator needn't again).
-      See ``FingeringSection`` for why and how.
+    Not any more: a generator is evaluated by FluidForm's SDF IR, which has a
+    NumPy and a WGSL form of each one above (``fluidform/ir/sections.py``).
+    A Taichi generator of your own (``@ti.func eval`` / ``envelope``) raises
+    ``DirectSDFError``; write the shape as a ``fluidform.CustomSDF`` instead.
 
 ``SectionStrip`` lays a row of thin slices of a generator at evenly spaced
 stations side by side, as one object: a filmstrip of how the section
@@ -132,21 +120,13 @@ evolves.
 import math
 
 import numpy as np
-import taichi as ti
 
 from .geometry_object import GeometryObject
-from ._runtime import ensure_init
 
 
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
-
-@ti.func
-def _ramp(a: ti.f32, b: ti.f32, s: ti.f32) -> ti.math.vec2:
-    """Smoothstep from a to b and its derivative: (w, dw/ds)."""
-    t = ti.math.clamp((s - a) / (b - a), 0.0, 1.0)
-    return ti.Vector([t * t * (3.0 - 2.0 * t), 6.0 * t * (1.0 - t) / (b - a)])
 
 
 def _ramp_np(a, b, s):
@@ -154,53 +134,11 @@ def _ramp_np(a, b, s):
     return t * t * (3.0 - 2.0 * t), 6.0 * t * (1.0 - t) / (b - a)
 
 
-@ti.func
-def _rhombus(p: ti.math.vec2, b: ti.math.vec2) -> ti.f32:
-    """Exact SDF of a rhombus with half-diagonals b (Quilez)."""
-    q = ti.abs(p)
-    nd = b.x * (b.x - 2.0 * q.x) - b.y * (b.y - 2.0 * q.y)
-    h = ti.math.clamp(nd / b.dot(b), -1.0, 1.0)
-    d = (q - 0.5 * b * ti.Vector([1.0 - h, 1.0 + h])).norm()
-    return d * ti.math.sign(q.x * b.y + q.y * b.x - b.x * b.y)
-
-
-@ti.func
-def _with_lift(d: ti.f32, web: ti.f32, gs: ti.f32, r: ti.f32, wg: ti.f32) -> ti.f32:
-    """SplittingSection's axis rate for min(d, web): a closed web's lift (rate
-    wg) counts only where that web is the nearest surface, so the far field
-    keeps its rate (r is unused, kept for the twins' signature)."""
-    out = gs
-    if web < d:
-        out += wg
-    return out
-
-
-@ti.func
-def _soft_abs(x: ti.f32, e: ti.f32) -> ti.f32:
-    """|x|, its corner at 0 replaced by a parabola over |x| < e (exact |x|
-    for e = 0). C1 and 1-Lipschitz."""
-    a = ti.abs(x)
-    if e > 1e-6 and a < e:
-        a = 0.5 * (x * x / ti.max(e, 1e-6) + e)
-    return a
-
-
 # ---------------------------------------------------------------------------
 # SplittingSection — coral budding
 # ---------------------------------------------------------------------------
 
 _MOTIFS = {"circle": 0, "lobed": 1}
-
-
-@ti.func
-def _progress(a: ti.f32, b: ti.f32, s: ti.f32, symmetric: ti.template()) -> ti.math.vec2:
-    """A split's progress (w, dw/ds): up over [a, b]; with `symmetric`,
-    back down over [1 - b, 1 - a] too."""
-    w = _ramp(a, b, s)
-    if ti.static(symmetric):
-        dn = _ramp(a, b, 1.0 - s)
-        w = ti.Vector([w.x * dn.x, w.y * dn.x - w.x * dn.y])
-    return w
 
 
 def _progress_np(a, b, s, symmetric):
@@ -226,7 +164,6 @@ _FOLDS = {
 _DEFAULT_RATIO = {2: 2.0 ** -0.5, 3: 0.45, 4: 0.5}
 
 
-@ti.data_oriented
 class SplittingSection:
     """Channels that pinch and divide along the axis (see the module
     docstring).
@@ -298,7 +235,6 @@ class SplittingSection:
                  motif="circle", lobes=4, lobe_depth=0.15, s_start=0.1, s_end=0.85,
                  overlap=0.6, blend=0.5, gap=None, arity=2, ratio=None, symmetric=False,
                  pointed=None, web_close=0.75):
-        ensure_init()
         K = int(levels)
         if K < 1:
             raise ValueError("levels must be at least 1")
@@ -362,8 +298,7 @@ class SplittingSection:
         for k in range(K):
             rows[k, :5] = [*self.zones[k], self.lengths[k], *self.dirs[k]]
             rows[k, 5:] = np.array(self.folds[k], float).ravel()
-        self._lv = ti.field(ti.f32, shape=rows.shape)
-        self._lv.from_numpy(rows)
+        self._lv = rows
 
     # ── Python twins (tests, sizing) ────────────────────────────────────────
 
@@ -431,117 +366,11 @@ class SplittingSection:
         d = d[d > 1e-6]
         return float(d.min() - 2.0 * r) if len(d) else math.inf
 
-    # ── Taichi ─────────────────────────────────────────────────────────────
-
-    @ti.func
-    def _radius(self, s: ti.f32) -> ti.math.vec2:
-        w, dw = 0.0, 0.0
-        for k in range(self.levels):
-            p = _progress(self._lv[k, 0], self._lv[k, 1], s, self.symmetric)
-            w += p.x
-            dw += ti.abs(p.y)
-        r = self.r0 * ti.exp(-self.shrink * w)
-        return ti.Vector([r, r * self.shrink * dw])
-
-    @ti.func
-    def envelope(self, s: ti.f32) -> ti.math.vec2:
-        e, de = 0.0, 0.0
-        if ti.static(self.arity == 2):
-            ex, ez, dex, dez = 0.0, 0.0, 0.0, 0.0
-            for k in range(self.levels):
-                p = _progress(self._lv[k, 0], self._lv[k, 1], s, self.symmetric)
-                if k % 2 == 0:
-                    ex += self._lv[k, 2] * p.x
-                    dex += self._lv[k, 2] * p.y
-                else:
-                    ez += self._lv[k, 2] * p.x
-                    dez += self._lv[k, 2] * p.y
-            e = ti.sqrt(ex * ex + ez * ez)
-            if e > 1e-6:
-                de = (ex * dex + ez * dez) / e
-        else:
-            for k in range(self.levels):
-                p = _progress(self._lv[k, 0], self._lv[k, 1], s, self.symmetric)
-                e += self._lv[k, 2] * p.x
-                de += self._lv[k, 2] * p.y
-        rr = self._radius(s)
-        k = 1.0 + self.lobe_depth
-        return ti.Vector([e + rr.x * k + self.gap, de - rr.y * k])
-
-    @ti.func
-    def _fold(self, p: ti.math.vec2, s: ti.f32) -> ti.types.vector(6, ti.f32):
-        """Fold `p` into the frame of its nearest channel: (u.x, u.z, web,
-        |∂F/∂s| bound, channel radius, the closed webs' lift rate). `eval` is
-        a distance in that frame; ChainSection grows a maze in it. The lift
-        rate counts only where the web is the nearest surface:
-        `_with_lift`."""
-        rr = self._radius(s)
-        r = rr.x
-        u = ti.Vector([p.x, p.y])
-        gs = rr.y * (1.0 + self.lobe_depth)
-        web = 1e9
-        wg = 0.0
-        for k in range(self.levels):
-            pr = _progress(self._lv[k, 0], self._lv[k, 1], s, self.symmetric)
-            length = self._lv[k, 2]
-            o = length * pr.x
-            dirk = ti.Vector([self._lv[k, 3], self._lv[k, 4]])
-            if ti.static(self.pointed):
-                for f in ti.static(range(self.n_folds)):
-                    nn = ti.Vector([self._lv[k, 5 + 2 * f], self._lv[k, 6 + 2 * f]])
-                    d = u.dot(nn)
-                    u += (ti.abs(d) - d) * nn
-                # The web: a rhombus across the split, from child centre to
-                # child centre, its width shrinking linearly to nothing. Once
-                # closed it is the bare segment between the children, lifted
-                # off by up to length + r over the rest of the split, so it
-                # never vanishes in one step.
-                half = r * (1.0 - pr.x / self.web_close)
-                lf = _ramp(self.web_close, 1.0, pr.x)
-                if o > 1e-4 and lf.x < 1.0:
-                    n0 = dirk
-                    t0 = ti.Vector([-n0.y, n0.x])
-                    rb = ti.Vector([u.dot(n0), u.dot(t0)])
-                    wd = 0.0
-                    if half > 0.0:
-                        wd = _rhombus(rb, ti.Vector([o, half]))
-                    else:
-                        wd = ti.Vector([ti.max(ti.abs(rb.x) - o, 0.0), rb.y]).norm() + lf.x * (length + r)
-                    web = ti.min(web, wd)
-                gs += (length + r / self.web_close) * ti.abs(pr.y) + rr.y
-                wg += ti.abs(lf.y * pr.y) * (length + r)
-            else:
-                # Soft folds only while the split is under way: before it,
-                # the channel is untouched; after it, the children are apart.
-                e = self.blend * r * pr.x * (1.0 - pr.x) * 4.0
-                for f in ti.static(range(self.n_folds)):
-                    nn = ti.Vector([self._lv[k, 5 + 2 * f], self._lv[k, 6 + 2 * f]])
-                    d = u.dot(nn)
-                    u += (_soft_abs(d, e) - d) * nn
-                gs += self.n_folds * 2.0 * self.blend * (r * ti.abs(pr.y) + rr.y)
-            u -= dirk * o
-            gs += length * ti.abs(pr.y)
-        return ti.Vector([u.x, u.y, web, gs, r, wg])
-
-    @ti.func
-    def eval(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec3:
-        fo = self._fold(p, s)
-        u, web, gs, r = ti.Vector([fo[0], fo[1]]), fo[2], fo[3], fo[4]
-        rho = u.norm()
-        d = rho - r
-        if ti.static(self.motif == 1):
-            th = ti.atan2(u.y, u.x)
-            amp = r * self.lobe_depth
-            d = (rho - r - amp * ti.cos(self.lobes * th)) / ti.sqrt(
-                1.0 + (amp * self.lobes / ti.max(rho, 0.5 * r)) ** 2)
-        return ti.Vector([ti.min(d, web), 1.0, _with_lift(d, web, gs, r, fo[5])])
-
 
 # ---------------------------------------------------------------------------
 # MazeSection — coral growth into a labyrinth
 # ---------------------------------------------------------------------------
 
-@ti.data_oriented
 class MazeSection:
     """One channel that grows coral-like branches until it fills the
     section as a maze (see the module docstring).
@@ -595,7 +424,6 @@ class MazeSection:
 
     def __init__(self, radius=24.0, cell=3.6, channel_width=1.4, hub_diameter=8.0, branchiness=0.6,
                  straightness=0.0, grain=0.0, seed=1, s_start=0.05, s_end=0.45, symmetric=True):
-        ensure_init()
         if not 0.0 < channel_width < cell:
             raise ValueError("need 0 < channel_width < cell")
         if not 0.0 <= s_start < s_end <= 1.0:
@@ -667,8 +495,7 @@ class MazeSection:
         for c, pt in parent.items():
             a, b = self.windows[c]
             rec[c[0] + n, c[1] + n] = (pt[0], pt[1], a, b)
-        self._rec = ti.Vector.field(4, ti.f32, shape=(2 * n + 1, 2 * n + 1))
-        self._rec.from_numpy(rec)
+        self._rec = rec
         self.tip_speed = cell / step      # mm per unit s while a branch grows
 
     # ── Python twins ───────────────────────────────────────────────────────
@@ -687,41 +514,6 @@ class MazeSection:
                 cc = np.array([c[0] * self.cell, c[1] * self.cell])
                 out.append((pt, pt + t * (cc - pt)))
         return out
-
-    # ── Taichi ─────────────────────────────────────────────────────────────
-
-    @ti.func
-    def envelope(self, s: ti.f32) -> ti.math.vec2:
-        return ti.Vector([self.radius, 0.0])
-
-    @ti.func
-    def eval(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec3:
-        g = s
-        if ti.static(self.symmetric):
-            g = ti.min(s, 1.0 - s)
-        # The hub, then the branches recorded in the 3 x 3 cells round p
-        # (each cell records the branch growing into it). Anything further
-        # is at least a cell away, so the distance is capped there.
-        d = ti.min(p.norm() - (self.hub_r - self.half_w), self.cell)
-        i0 = ti.cast(ti.round(p.x / self.cell), ti.i32)
-        j0 = ti.cast(ti.round(p.y / self.cell), ti.i32)
-        growing = 0.0
-        n = ti.static(self.n)
-        for k in range(9):
-            i, j = i0 + k // 3 - 1, j0 + k % 3 - 1
-            if -n <= i <= n and -n <= j <= n:
-                r = self._rec[i + n, j + n]
-                if r.z >= 0.0:
-                    t = ti.math.clamp((g - r.z) / (r.w - r.z), 0.0, 1.0)
-                    if t > 0.0:
-                        pa = ti.Vector([r.x, r.y])
-                        tip = pa + t * (ti.Vector([i, j]) * self.cell - pa)
-                        ab = tip - pa
-                        h = ti.math.clamp((p - pa).dot(ab) / ti.max(ab.dot(ab), 1e-12), 0.0, 1.0)
-                        d = ti.min(d, (p - pa - ab * h).norm())
-                        if t < 1.0:
-                            growing = 1.0
-        return ti.Vector([d - self.half_w, 1.0, growing * self.tip_speed])
 
 
 # ---------------------------------------------------------------------------
@@ -761,7 +553,6 @@ def _bisect_disc(levels):
     return np.array(deltas)
 
 
-@ti.data_oriented
 class DiscSplittingSection:
     """Coral budding that fills a circular cross-section.
 
@@ -806,7 +597,6 @@ class DiscSplittingSection:
 
     def __init__(self, levels=6, radius=26.0, start_diameter=8.0, murray_exponent=3.0, s_start=0.08,
                  s_end=0.85, overlap=0.6, gap=None, pointed=True, web_close=0.75):
-        ensure_init()
         K = int(levels)
         if not 1 <= K <= 8:
             raise ValueError("levels must be between 1 and 8")
@@ -854,15 +644,11 @@ class DiscSplittingSection:
         ss = np.linspace(0.0, 1.0, self._env_n)
         env = np.array([self._envelope_exact(x) for x in ss], np.float32)
         self.max_radius = float(env.max())
-        self._off = ti.field(ti.f32, shape=off.shape)
-        self._off.from_numpy(off.astype(np.float32))
-        self._nodes = ti.Vector.field(3, ti.f32, shape=N - 1)
-        self._nodes.from_numpy(np.column_stack([self.node_first, self.deltas]).astype(np.float32))
-        self._env = ti.field(ti.f32, shape=self._env_n)
-        self._env.from_numpy(env)
+        self._off = off.astype(np.float32)
+        self._nodes = np.column_stack([self.node_first, self.deltas]).astype(np.float32).reshape(N - 1, 3)
+        self._env = env
         # Per level: split window a, b, and the largest child offset.
-        self._lvl = ti.field(ti.f32, shape=(K, 3))
-        self._lvl.from_numpy(np.array([[a, b, md] for (a, b), md in zip(self.zones, self.max_delta)], np.float32))
+        self._lvl = np.array([[a, b, md] for (a, b), md in zip(self.zones, self.max_delta)], np.float32).reshape(K, 3)
 
     # ── Python twins ───────────────────────────────────────────────────────
 
@@ -893,71 +679,6 @@ class DiscSplittingSection:
         d = d[d > 1e-6]
         return float(d.min() - 2.0 * self.radius_py(s)) if len(d) else math.inf
 
-    # ── Taichi ─────────────────────────────────────────────────────────────
-
-    @ti.func
-    def envelope(self, s: ti.f32) -> ti.math.vec2:
-        n = ti.static(self._env_n - 1)
-        t = ti.math.clamp(s, 0.0, 1.0) * n
-        i = ti.min(ti.cast(t, ti.i32), n - 1)
-        a, b = self._env[i], self._env[i + 1]
-        return ti.Vector([a + (b - a) * (t - i), (b - a) * n])
-
-    @ti.func
-    def eval(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec3:
-        K = self.levels
-        wsum, dwsum, gs = 0.0, 0.0, 0.0
-        for k in range(K):
-            w = _ramp(self._lvl[k, 0], self._lvl[k, 1], s)
-            wsum += w.x
-            dwsum += ti.abs(w.y)
-        r = self.r0 * ti.exp(-self.shrink * wsum)
-        gs = r * self.shrink * dwsum
-        for k in range(K):
-            w = _ramp(self._lvl[k, 0], self._lvl[k, 1], s)
-            gs += ti.abs(w.y) * (self._lvl[k, 2] + r / self.web_close)
-            gs += ti.abs(self._lift(k, s).y) * (self._lvl[k, 2] + r)
-        d = 1e9
-        for j in range(2 ** K):
-            c = ti.Vector([0.0, 0.0])
-            for k in range(K):
-                w = _ramp(self._lvl[k, 0], self._lvl[k, 1], s)
-                c += w.x * ti.Vector([self._off[j, k, 0], self._off[j, k, 1]])
-            d = ti.min(d, (p - c).norm() - r)
-        if ti.static(self.pointed):
-            for k in range(K):
-                wk = _ramp(self._lvl[k, 0], self._lvl[k, 1], s).x
-                half = r * (1.0 - wk / self.web_close)
-                lift = self._lift(k, s).x
-                if wk > 1e-4 and lift < 1.0:
-                    for n in range((1 << k) - 1, (2 << k) - 1):
-                        nd = self._nodes[n]
-                        first = ti.cast(nd.x, ti.i32)
-                        c = ti.Vector([0.0, 0.0])
-                        for i in range(k):
-                            wi = _ramp(self._lvl[i, 0], self._lvl[i, 1], s).x
-                            c += wi * ti.Vector([self._off[first, i, 0], self._off[first, i, 1]])
-                        dl = ti.Vector([nd.y, nd.z])
-                        ln = dl.norm()
-                        u = dl / ti.max(ln, 1e-9)
-                        q = p - c
-                        qr = ti.Vector([q.dot(u), q.dot(ti.Vector([-u.y, u.x]))])
-                        wd = 0.0
-                        if half > 0.0:
-                            wd = _rhombus(qr, ti.Vector([ln * wk, half]))
-                        else:
-                            # closed: the bare segment, lifted by up to ln + r (then clear of everything)
-                            wd = ti.Vector([ti.max(ti.abs(qr.x) - ln * wk, 0.0), qr.y]).norm() + lift * (ln + r)
-                        d = ti.min(d, wd)
-        return ti.Vector([d, 1.0, gs])
-
-    @ti.func
-    def _lift(self, k, s: ti.f32) -> ti.math.vec2:
-        """How far level k's closed webs have been lifted off (0..1), and its rate."""
-        a, b = self._lvl[k, 0], self._lvl[k, 1]
-        sc = a + self.t_close * (b - a)
-        return _ramp(sc, b, s)
-
 
 # ---------------------------------------------------------------------------
 # TransitionSection — a round coral core becomes a rectangular one
@@ -968,13 +689,6 @@ def _rrect_np(P, hx, hz, rc):
     return np.linalg.norm(np.maximum(q, 0.0), axis=-1) + np.minimum(np.maximum(q[..., 0], q[..., 1]), 0.0) - rc
 
 
-@ti.func
-def _rrect(p: ti.math.vec2, hx: ti.f32, hz: ti.f32, rc: ti.f32) -> ti.f32:
-    q = ti.Vector([ti.abs(p.x) - hx + rc, ti.abs(p.y) - hz + rc])
-    return ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0)]).norm() + ti.min(ti.max(q.x, q.y), 0.0) - rc
-
-
-@ti.data_oriented
 class TransitionSection:
     """A round coral core that becomes a rectangular one: the shape of a
     vent adapter. One channel buds into 2**K channels filling a circle
@@ -1019,7 +733,6 @@ class TransitionSection:
     safety = 0.9
 
     def __init__(self, disc, target, morph_start=None, morph_end=0.9, corner=6.0, gap=None, full_start=True):
-        ensure_init()
         try:
             from scipy.optimize import linear_sum_assignment
         except ImportError as e:
@@ -1059,12 +772,9 @@ class TransitionSection:
         self.radius = self.max_radius
         N = len(ca)
         self.leaf_count = N
-        self._ca = ti.Vector.field(2, ti.f32, shape=N)
-        self._cb = ti.Vector.field(2, ti.f32, shape=N)
-        self._ca.from_numpy(ca.astype(np.float32))
-        self._cb.from_numpy(cb.astype(np.float32))
-        self._delta = ti.field(ti.f32, shape=self._n_tab)
-        self._delta.from_numpy(delta)
+        self._ca = ca.astype(np.float32).reshape(N, 2)
+        self._cb = cb.astype(np.float32).reshape(N, 2)
+        self._delta = np.asarray(delta, np.float32)
 
     # ── Python twins ───────────────────────────────────────────────────────
 
@@ -1105,55 +815,11 @@ class TransitionSection:
         delta = np.interp(s, np.linspace(0.0, 1.0, self._n_tab), self._delta_np)
         return self._blend_py(P, s) - delta
 
-    # ── Taichi ─────────────────────────────────────────────────────────────
-
-    @ti.func
-    def envelope(self, s: ti.f32) -> ti.math.vec2:
-        """A circle holding the envelope (for callers that want a radius)."""
-        return ti.Vector([self.max_radius, 0.0])
-
-    @ti.func
-    def envelope_dist(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec2:
-        """(d, rate): the envelope's field at p (negative inside) and how
-        fast it changes along the axis, per unit s."""
-        out = ti.Vector([0.0, 0.0])
-        if s <= self.morph_start:
-            e = self.disc.envelope(s)
-            if ti.static(self.full_start):
-                e = ti.Vector([self.R_disc, 0.0])
-            out = ti.Vector([p.norm() - e.x, e.y])
-        else:
-            m = _ramp(self.morph_start, self.morph_end, s)
-            n = ti.static(self._n_tab - 1)
-            t = ti.math.clamp(s, 0.0, 1.0) * n
-            i = ti.min(ti.cast(t, ti.i32), n - 1)
-            a, b = self._delta[i], self._delta[i + 1]
-            dc = p.norm() - self.R_disc
-            dr = _rrect(p, self.hx, self.hz, self.corner)
-            out = ti.Vector([(1.0 - m.x) * dc + m.x * dr - (a + (b - a) * (t - i)),
-                             ti.abs(dr - dc) * m.y + ti.abs(b - a) * n])
-        return out
-
-    @ti.func
-    def eval(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec3:
-        out = ti.Vector([0.0, 1.0, 0.0])
-        if s <= self.morph_start:
-            out = self.disc.eval(p, s)
-        else:
-            m = _ramp(self.morph_start, self.morph_end, s)
-            d = 1e9
-            for j in range(self.leaf_count):
-                c = self._ca[j] + m.x * (self._cb[j] - self._ca[j])
-                d = ti.min(d, (p - c).norm() - self.r)
-            out = ti.Vector([d, 1.0, self.max_move * m.y])
-        return out
-
 
 # ---------------------------------------------------------------------------
 # ChainSection — budding, then a labyrinth in every bud
 # ---------------------------------------------------------------------------
 
-@ti.data_oriented
 class ChainSection:
     """Two growth rules in a row: one channel buds into ``arity**levels``
     (a `SplittingSection`), then every bud grows its own maze (a
@@ -1227,32 +893,11 @@ class ChainSection:
         e, de = self.split.envelope_py(min(s, self.maze_start))
         return e, (de if s < self.maze_start else 0.0)
 
-    # ── Taichi ─────────────────────────────────────────────────────────────
-
-    @ti.func
-    def envelope(self, s: ti.f32) -> ti.math.vec2:
-        e = self.split.envelope(ti.min(s, self.maze_start))
-        return ti.Vector([e.x, e.y if s < self.maze_start else 0.0])
-
-    @ti.func
-    def eval(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec3:
-        fo = self.split._fold(p, ti.min(s, self.maze_start))
-        out = ti.Vector([0.0, 1.0, 0.0])
-        if s <= self.maze_start:
-            u = ti.Vector([fo[0], fo[1]])
-            dc = u.norm() - fo[4]
-            out = ti.Vector([ti.min(dc, fo[2]), 1.0, _with_lift(dc, fo[2], fo[3], fo[4], fo[5])])
-        else:
-            m = self.maze.eval(ti.Vector([fo[0], fo[1]]), (s - self.maze_start) / (1.0 - self.maze_start))
-            out = ti.Vector([m.x, m.y, m.z / (1.0 - self.maze_start)])
-        return out
-
 
 # ---------------------------------------------------------------------------
 # FingeringSection — two fluids, fingers on fingers
 # ---------------------------------------------------------------------------
 
-@ti.data_oriented
 class FingeringSection:
     """An interface between two fluids, twisted into a fractal labyrinth by
     nested vortices (see the module docstring).
@@ -1304,7 +949,6 @@ class FingeringSection:
     def __init__(self, radius=24.0, levels=3, branching=4, swirl=1.0, decay=0.5, scale=0.4,
                  s_start=0.05, s_end=0.45, symmetric=True, interface_angle=0.0,
                  bake_levels=(-0.35, 0.35), bake_res=256, bake_stations=81):
-        ensure_init()
         if levels < 1 or branching < 1:
             raise ValueError("levels and branching must be at least 1")
         if not 0.0 < scale <= 0.45:
@@ -1338,10 +982,8 @@ class FingeringSection:
         self.vortices = vort
         self.windows = [(s_start + g * step, min(s_start + (g + 1.5) * step, s_end)) for g in range(levels)]
         self.n = len(vort)
-        self._vort = ti.Vector.field(4, ti.f32, shape=self.n)
-        self._win = ti.Vector.field(2, ti.f32, shape=self.n)
-        self._vort.from_numpy(np.array([v[:4] for v in vort], np.float32))
-        self._win.from_numpy(np.array([self.windows[v[4]] for v in vort], np.float32))
+        self._vort = np.array([v[:4] for v in vort], np.float32).reshape(self.n, 4)
+        self._win = np.array([self.windows[v[4]] for v in vort], np.float32).reshape(self.n, 2)
         self._bake(bake_levels, bake_res, bake_stations)
 
     # ── Distance bounds ────────────────────────────────────────────────────
@@ -1375,13 +1017,18 @@ class FingeringSection:
         self.bake_cell = cell * self._bake_h
         self.bake_ds = 1.0 / (stations - 1)
 
-        dgf = ti.field(ti.f32, shape=(res, res))
-        spf = ti.field(ti.f32, shape=(res, res))
+        from .ir.sections import _Fingering
+        gen = _Fingering(self)                      # the vortex tree in NumPy
+        ij = (np.arange(res) + 0.5) * self._bake_h - self._bake_r
+        px, pz = np.meshgrid(ij, ij, indexing="ij")
+        pts = np.stack([px.ravel(), pz.ravel()], axis=1)
         dist = np.zeros((nl, res, res, stations), np.float32)
         speed = np.zeros((nc, nc, stations), np.float32)
         for k in range(stations):
-            self._bake_slice(dgf, spf, k * self.bake_ds)
-            dg, sp = dgf.to_numpy(), spf.to_numpy()
+            f, grad, fs = gen.np_eval(pts, k * self.bake_ds)
+            g = np.maximum(grad, 1e-6)
+            dg = (f / g).reshape(res, res).astype(np.float32)
+            sp = (fs / g).reshape(res, res).astype(np.float32)
             near = np.zeros_like(dg, bool)
             for li, c in enumerate(self.bake_levels):
                 pos = dg > c
@@ -1391,8 +1038,7 @@ class FingeringSection:
             # How fast the faces move along the axis (|dF/ds| / |∇F|, mm per
             # unit s), near them, per cell.
             speed[:, :, k] = np.where(near, sp, 0.0).reshape(nc, cell, nc, cell).max(axis=(1, 3))
-        self._dist = ti.field(ti.f32, shape=(nl, res, res, stations))
-        self._dist.from_numpy(dist)
+        self._dist = dist
         # Max over each cell's 3 x 3 x 3 neighbourhood, with a margin for
         # sampling: it holds within `bake_cell` mm and one station of any
         # point in the cell.
@@ -1402,8 +1048,7 @@ class FingeringSection:
             for b in range(3):
                 for c in range(3):
                     dil = np.maximum(dil, pad[a:a + nc, b:b + nc, c:c + stations])
-        self._spd = ti.field(ti.f32, shape=(nc, nc, stations))
-        self._spd.from_numpy(1.5 * dil)
+        self._spd = (1.5 * dil).astype(np.float32)
         self.face_speed = float(1.5 * speed.max())
 
     def level_index(self, c: float) -> int:
@@ -1413,92 +1058,6 @@ class FingeringSection:
                 return i
         raise ValueError(f"band face {c:g} isn't baked: pass bake_levels={tuple(sorted(set(self.bake_levels + (c,))))} "
                          f"to FingeringSection (the band's faces must be baked)")
-
-    @ti.kernel
-    def _bake_slice(self, dgf: ti.template(), spf: ti.template(), s: ti.f32):
-        for i, j in dgf:
-            p = (ti.Vector([i, j]) + 0.5) * self._bake_h - self._bake_r
-            f = self.eval(p, s)
-            dgf[i, j] = f.x / ti.max(f.y, 1e-6)
-            spf[i, j] = f.z / ti.max(f.y, 1e-6)
-
-    @ti.func
-    def level_distance(self, p: ti.math.vec2, s: ti.f32, li: ti.template(), dg: ti.f32) -> ti.math.vec3:
-        """(lo, hi, v) for the baked level `li`: lo <= d <= hi, d the
-        in-section distance from p to that level set at s, signed positive
-        where F / |∇F| is above the level; and a bound on how fast
-        the level set moves (mm per unit s) within `bake_cell` mm and
-        `bake_ds` of (p, s)."""
-        out = ti.Vector([0.0, 0.0, 0.0])
-        n, ns, nc = ti.static(self._bake_n, self._bake_ns, self._bake_nc)
-        if ti.abs(p.x) < self._bake_r and ti.abs(p.y) < self._bake_r:
-            g = ti.math.clamp((p + self._bake_r) / self._bake_h - 0.5, 0.0, n - 1.001)
-            t = ti.min(ti.math.clamp(s, 0.0, 1.0) * (ns - 1), ns - 1.001)
-            i, j, k = ti.cast(g.x, ti.i32), ti.cast(g.y, ti.i32), ti.cast(t, ti.i32)
-            fx, fy, fs = g.x - i, g.y - j, t - k
-            v = 0.0
-            for corner in range(8):     # a runtime loop: unrolled, it costs compile time per call site
-                a, b, c = corner & 1, (corner >> 1) & 1, (corner >> 2) & 1
-                w = (fx if a else 1.0 - fx) * (fy if b else 1.0 - fy) * (fs if c else 1.0 - fs)
-                v += w * self._dist[li, i + a, j + b, k + c]
-            ci = ti.math.clamp(ti.cast((p.x + self._bake_r) / self.bake_cell, ti.i32), 0, nc - 1)
-            cj = ti.math.clamp(ti.cast((p.y + self._bake_r) / self.bake_cell, ti.i32), 0, nc - 1)
-            ck = ti.cast(ti.round(ti.math.clamp(s, 0.0, 1.0) * (ns - 1)), ti.i32)
-            speed = self._spd[ci, cj, ck]
-            # Slack: a pixel (EDT of pixel-centre signs), half a pixel
-            # diagonal (interpolation), half a station of movement.
-            err = self._bake_h * 1.71 + 0.5 * speed * self.bake_ds
-            out = ti.Vector([v - err, v + err, speed])
-        else:
-            # Outside the vortices the map is the identity, F / |∇F| - c is
-            # the exact distance to the straight part of the level set, and
-            # the twisted part is at least |p| - 0.92 R - |c| away: the true
-            # distance is between those, on the same side.
-            c = ti.static(self.bake_levels[li])
-            d = dg - c
-            near = ti.min(ti.abs(d), ti.max(p.norm() - 0.92 * self.radius - ti.abs(c), 0.0))
-            out = ti.Vector([d, ti.math.sign(d) * near, 0.0])
-            if d > 0.0:
-                out = ti.Vector([near, d, 0.0])
-        return out
-
-    @ti.func
-    def envelope(self, s: ti.f32) -> ti.math.vec2:
-        return ti.Vector([self.radius, 0.0])
-
-    @ti.func
-    def eval(self, p: ti.math.vec2, s: ti.f32) -> ti.math.vec3:
-        u = ti.Vector([p.x, p.y])
-        J = ti.Matrix([[1.0, 0.0], [0.0, 1.0]])   # d u / d p
-        us = ti.Vector([0.0, 0.0])                # d u / d s
-        for i in range(self.n):
-            v = self._vort[i]
-            d = u - ti.Vector([v.x, v.y])
-            r2 = d.dot(d)
-            rho2 = v.z * v.z
-            if r2 < rho2:
-                win = self._win[i]
-                w = _ramp(win.x, win.y, s)
-                if ti.static(self.symmetric):
-                    dn = _ramp(win.x, win.y, 1.0 - s)
-                    w = ti.Vector([w.x * dn.x, w.y * dn.x - w.x * dn.y])
-                if w.x > 0.0 or w.y != 0.0:
-                    x = r2 / rho2
-                    g = (1.0 - x) * (1.0 - x)
-                    g_r_over_r = -4.0 * (1.0 - x) / rho2      # g'(r) / r
-                    alpha = v.w * w.x * g
-                    ca, sa = ti.cos(alpha), ti.sin(alpha)
-                    q = ti.Vector([ca * d.x - sa * d.y, sa * d.x + ca * d.y])
-                    dq = ti.Vector([-q.y, q.x])               # d q / d alpha
-                    ga = v.w * w.x * g_r_over_r * d           # grad alpha
-                    M = ti.Matrix([[ca + dq.x * ga.x, -sa + dq.x * ga.y],
-                                   [sa + dq.y * ga.x, ca + dq.y * ga.y]])
-                    J = M @ J
-                    us = M @ us + dq * (v.w * w.y * g)
-                    u = ti.Vector([v.x, v.y]) + q
-        n = ti.Vector([self.normal[0], self.normal[1]])
-        grad = J.transpose() @ n
-        return ti.Vector([u.dot(n), grad.norm(), ti.abs(us.dot(n))])
 
 
 # ---------------------------------------------------------------------------
@@ -1532,53 +1091,7 @@ class _BandMixin:
             if self.has_hi:
                 self.hi_i = section.level_index(self.hi)
 
-    @ti.func
-    def _band_distance(self, p: ti.math.vec2, s: ti.f32, inv_len: ti.f32, twist: ti.f32) -> ti.f32:
-        # The band's faces are offsets *in the section*: F / |∇xy F| = lo,
-        # hi. So a wall is (hi - lo) thick in every cross-section, which,
-        # printed axis-up, is the width every layer prints. Where the faces
-        # lean along the axis, the distance to them in 3D is the
-        # in-section distance over sqrt(1 + lean²).
-        f = self.section.eval(p, s)
-        rate = f.z + ti.abs(twist) * p.norm() * f.y
-        gxy = ti.max(f.y, 1e-6)
-        dg = f.x / gxy
-        lean_here = rate * inv_len / gxy
-        band = -1e9
-        if ti.static(self.has_lo):
-            band = ti.max(band, self.lo - dg)
-        if ti.static(self.has_hi):
-            band = ti.max(band, dg - self.hi)
-        out = band * self.safety / ti.sqrt(1.0 + lean_here * lean_here)
-        if ti.static(not self.exact):
-            # Baked in-section bounds on the distance to the band region:
-            # max(-d_lo, d_hi) over its faces, as for any intersection.
-            lo_b, hi_b, speed = -1e9, -1e9, 0.0
-            if ti.static(self.has_lo):
-                r = self.section.level_distance(p, s, self.lo_i, dg)
-                lo_b, hi_b, speed = ti.max(lo_b, -r.y), ti.max(hi_b, -r.x), ti.max(speed, r.z)
-            if ti.static(self.has_hi):
-                r = self.section.level_distance(p, s, self.hi_i, dg)
-                lo_b, hi_b, speed = ti.max(lo_b, r.x), ti.max(hi_b, r.y), ti.max(speed, r.z)
-            # lo_b <= in-section signed distance <= hi_b. Into 3D: the bound
-            # on face speed holds within one cell (and one station), so the
-            # step is capped there, and divided by the faces' lean.
-            cap = ti.min(self.section.bake_cell, self.section.bake_ds / ti.max(inv_len, 1e-9))
-            lean = (ti.max(speed, rate / gxy) + ti.abs(twist) * (p.norm() + cap)) * inv_len
-            k = 1.0 / ti.sqrt(1.0 + lean * lean)
-            if lo_b > 0.0:
-                out = ti.min(lo_b, cap) * k
-            elif hi_b < 0.0:
-                out = -ti.min(-hi_b, cap) * k
-            else:
-                # Within the bake's error of a face: the local estimate,
-                # never beyond what the bake allows, in short steps.
-                out = ti.math.clamp(band * self._NEAR_SAFETY, ti.max(lo_b, -self._NEAR_CAP),
-                                    ti.min(hi_b, self._NEAR_CAP)) * k
-        return out
 
-
-@ti.data_oriented
 class EvolvingSection(_BandMixin, GeometryObject):
     """A solid whose cross-section evolves along its axis (local +Y, from
     y = 0 to y = length; see the module docstring).
@@ -1622,8 +1135,8 @@ class EvolvingSection(_BandMixin, GeometryObject):
         self.custom_env = 1 if hasattr(section, "envelope_dist") else 0
         self.skin = float(skin)
         self.section_twist = float(twist)
-        self.center = center if center is not None else ti.Vector([0.0, 0.0, 0.0])
-        self.orientation = orientation if orientation is not None else ti.Vector([0.0, 0.0, 0.0, 1.0])
+        self.center = center if center is not None else (0.0, 0.0, 0.0)
+        self.orientation = orientation if orientation is not None else (0.0, 0.0, 0.0, 1.0)
         R = max(section.max_radius, self.fixed_radius) + self.skin + 0.5
         self.bounds_min = (-R, -0.5, -R)
         self.bounds_max = (R, self.length + 0.5, R)
@@ -1631,54 +1144,7 @@ class EvolvingSection(_BandMixin, GeometryObject):
     def aabb_hint(self):
         return self.bounds_min, self.bounds_max
 
-    @ti.func
-    def band_distance(self, q: ti.math.vec3) -> ti.f32:
-        """Conservative distance to the band region, `q` in the local
-        frame (ignoring the envelope and the ends)."""
-        s = ti.math.clamp(q.y / self.length, 0.0, 1.0)
-        p = ti.Vector([q.x, q.z])
-        if ti.static(self.section_twist != 0.0):
-            a = -self.section_twist * s
-            p = ti.Vector([ti.cos(a) * p.x - ti.sin(a) * p.y, ti.sin(a) * p.x + ti.cos(a) * p.y])
-        return self._band_distance(p, s, 1.0 / self.length, self.section_twist)
 
-    @ti.func
-    def envelope_distance(self, q: ti.math.vec3) -> ti.f32:
-        d = 0.0
-        if ti.static(self.fixed_radius > 0.0):
-            d = ti.Vector([q.x, q.z]).norm() - self.fixed_radius
-        elif ti.static(self.custom_env):
-            # The section's own shape: (d, rate of d along the axis, per unit s).
-            # |∇d| <= 1, so dividing by sqrt(1 + (rate / length)²) is conservative.
-            s = ti.math.clamp(q.y / self.length, 0.0, 1.0)
-            e = self.section.envelope_dist(ti.Vector([q.x, q.z]), s)
-            d = e.x / ti.sqrt(1.0 + (e.y / self.length) ** 2)
-        else:
-            s = ti.math.clamp(q.y / self.length, 0.0, 1.0)
-            e = self.section.envelope(s)
-            d = (ti.Vector([q.x, q.z]).norm() - e.x) / ti.sqrt(1.0 + (e.y / self.length) ** 2)
-        return d
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        return self.local_sdf(self.to_local(p, self.center, self.orientation))
-
-    @ti.func
-    def local_sdf(self, q: ti.math.vec3) -> ti.f32:
-        """The solid's distance at `q`, in its local frame (the SDF IR places it)."""
-        d = -1e9
-        if ti.static(self.has_lo or self.has_hi):
-            d = self.band_distance(q)
-        if ti.static(self.use_envelope or self.skin > 0.0):
-            env = self.envelope_distance(q)
-            if ti.static(self.use_envelope):
-                d = ti.max(d, env)
-            if ti.static(self.skin > 0.0):
-                d = ti.min(d, ti.max(env - self.skin, -env))
-        return ti.max(d, ti.abs(q.y - 0.5 * self.length) - 0.5 * self.length)
-
-
-@ti.data_oriented
 class SectionStrip(_BandMixin, GeometryObject):
     """A filmstrip: thin slices of a section generator at ``count`` evenly
     spaced stations from ``s_first`` to ``s_last``, laid side by side along
@@ -1707,7 +1173,7 @@ class SectionStrip(_BandMixin, GeometryObject):
         self.use_envelope = 1 if envelope else 0
         self.custom_env = 1 if hasattr(section, "envelope_dist") else 0
         self.skin = float(skin)
-        self.center = center if center is not None else ti.Vector([0.0, 0.0, 0.0])
+        self.center = center if center is not None else (0.0, 0.0, 0.0)
         half = 0.5 * (self.count - 1) * self.spacing + R * self.scale + 0.5
         self.bounds_min = (-half, -self.half_t - 0.5, -R * self.scale - 0.5)
         self.bounds_max = (half, self.half_t + 0.5, R * self.scale + 0.5)
@@ -1717,33 +1183,3 @@ class SectionStrip(_BandMixin, GeometryObject):
 
     def station(self, i: int) -> float:
         return self.s_first + i * self.ds
-
-    @ti.func
-    def _slice(self, q: ti.math.vec3, i: ti.i32) -> ti.f32:
-        s = self.s_first + i * self.ds
-        x0 = (i - 0.5 * (self.count - 1)) * self.spacing
-        p = ti.Vector([q.x - x0, q.z]) / self.scale
-        d = -1e9
-        if ti.static(self.has_lo or self.has_hi):
-            d = self._band_distance(p, s, 0.0, 0.0)
-        if ti.static(self.use_envelope or self.skin > 0.0):
-            env = p.norm() - self.section.envelope(s).x
-            if ti.static(self.custom_env):
-                env = self.section.envelope_dist(p, s).x
-            if ti.static(self.use_envelope):
-                d = ti.max(d, env)
-            if ti.static(self.skin > 0.0):
-                d = ti.min(d, ti.max(env - self.skin, -env))
-        return ti.max(d * self.scale, ti.abs(q.y) - self.half_t)
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        return self.local_sdf(p - self.center)
-
-    @ti.func
-    def local_sdf(self, q: ti.math.vec3) -> ti.f32:
-        t = q.x / self.spacing + 0.5 * (self.count - 1)
-        i = ti.math.clamp(ti.cast(ti.round(t), ti.i32), 0, self.count - 1)
-        # The nearest slice, and its neighbour on the point's side.
-        j = ti.math.clamp(i + (1 if t > i else -1), 0, self.count - 1)
-        return ti.min(self._slice(q, i), self._slice(q, j))

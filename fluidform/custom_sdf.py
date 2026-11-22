@@ -63,15 +63,7 @@ inside an imported mesh, say:
 
 Docs/DIRECT_SDF_TO_IR.md has the details.
 """
-import taichi as ti
-
 from .geometry_object import GeometryObject
-
-
-def _no_taichi(name):
-    raise NotImplementedError(
-        f"{name} is a CustomSDF: its formula is WGSL plus NumPy and has no Taichi form. "
-        "Use it through the Scene's renderer, evaluate() or the exporters.")
 
 
 class CustomSDF(GeometryObject):
@@ -86,7 +78,7 @@ class CustomSDF(GeometryObject):
 
     def __init__(self, center=(0.0, 0.0, 0.0), **kwargs):
         super().__init__(**kwargs)
-        self.center = ti.Vector([float(c) for c in center])
+        self.center = center
 
     # -- what a subclass provides ------------------------------------------------
 
@@ -127,8 +119,3 @@ class CustomSDF(GeometryObject):
         return n.Custom(self.WGSL, fn, tuple(self.sdf_params()), self.HELPERS,
                         None if b is None else (tuple(map(float, b[0])), tuple(map(float, b[1]))),
                         self.LIPSCHITZ, bool(self.EXACT), ins)
-
-    @ti.func
-    def SDF(self, p):
-        ti.static(_no_taichi(type(self).__name__))
-        return 0.0
