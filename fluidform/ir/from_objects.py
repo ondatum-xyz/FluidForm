@@ -33,6 +33,21 @@ _HOOKS = ("SDF", "to_local", "rotate_vector", "quat_inv", "_level_set", "_norm_c
 _ABSTRACT = frozenset({"GeometryObject", "Primitives", "Lattice"})
 
 
+class _NotLoaded:
+    """Stands in for a class whose module isn't imported: no object is one."""
+
+
+def _loaded(module, *names):
+    """Classes from ``fluidform.<module>`` if it is already imported, else
+    ``_NotLoaded`` (an object of the class implies its module is loaded).
+    Keeps a plain scene from paying for trimesh (mesh_object, ~1.3 s) and the
+    section tables (evolving_section, ~0.5 s) the first time it builds IR."""
+    import sys
+    mod = sys.modules.get("fluidform." + module)
+    out = tuple(getattr(mod, nm) if mod is not None else _NotLoaded for nm in names)
+    return out if len(out) > 1 else out[0]
+
+
 def _is_library(c) -> bool:
     return c.__module__.startswith("fluidform.")
 
@@ -199,7 +214,7 @@ def prepare(obj):
     """Read a grid-backed or section object's baked data now, in Python scope.
     Its IR tree is built while a kernel is traced, where Taichi fields can't be
     read; this caches what that build needs."""
-    from ..evolving_section import EvolvingSection, SectionStrip
+    EvolvingSection, SectionStrip = _loaded("evolving_section", "EvolvingSection", "SectionStrip")
     if isinstance(obj, (EvolvingSection, SectionStrip)):
         from .sections import spec_for
         try:
@@ -234,10 +249,10 @@ def _curvilinear(obj, cls):
 
 def _known(obj):
     from .. import infills as I
-    from ..evolving_section import EvolvingSection, SectionStrip
     from ..fluid_system import FluidSystem
     from ..fractal_manifold import FractalManifold
-    from ..mesh_object import MeshObject
+    EvolvingSection, SectionStrip = _loaded("evolving_section", "EvolvingSection", "SectionStrip")
+    MeshObject = _loaded("mesh_object", "MeshObject")
     from ..point_cloud import PointCloud
     from ..primitives import (Box, LineSegments, Polyhedron, RevolutionSolid, Sphere,
                               Spline)
