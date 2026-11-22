@@ -41,7 +41,6 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional, Sequence, Union
 
 import numpy as np
-import taichi as ti
 
 from .materials import G_MM_S2, MechanicalMaterial
 
@@ -227,13 +226,11 @@ class RasterisedLoads:
     def total_force(self) -> np.ndarray:
         return self.force.reshape(-1, 3).sum(axis=0)
 
-    def to_taichi(self):
-        """(force, fixed) as ti.ndarray (f32 vec3, i32 vec3) for the GPU solver."""
-        f = ti.ndarray(ti.math.vec3, shape=self.force.shape[:3])
-        f.from_numpy(self.force.astype(np.float32))
-        x = ti.ndarray(ti.types.vector(3, ti.i32), shape=self.fixed.shape[:3])
-        x.from_numpy(self.fixed.astype(np.int32))
-        return f, x
+    def solver_arrays(self):
+        """(force, fixed) as contiguous float32 and int32 arrays, (nx+1, ny+1, nz+1, 3)
+        each: the dtypes a GPU solver (S2) uploads."""
+        return (np.ascontiguousarray(self.force, np.float32),
+                np.ascontiguousarray(self.fixed, np.int32))
 
 
 @dataclass

@@ -1,134 +1,98 @@
-import taichi as ti
-from ._runtime import ensure_taichi as ensure_init
+"""A density field splatted from a point cloud (Gaussian RBF), on NumPy.
 
-@ti.data_oriented
-class SpatialHashGrid:
-    def __init__(self, grid_res, max_points):
-        ensure_init()
-        self.grid_res = ti.Vector(grid_res)
-        self.num_cells = grid_res[0] * grid_res[1] * grid_res[2]
-        self.max_points = max_points
+``PointCloudField`` holds ``res`` samples at the cell centres of its box. Each
+point adds ``exp(-d^2 / (2 sigma^2))`` to the samples within 3 sigma of it whose
+cell is next to (or is) the point's own cell (a 3x3x3 block; a point outside
+the box counts as in the edge cell nearest it). The field-driven lattices and
+the WGSL renderer read ``field`` (``ir.scene_field``); ``sample`` interpolates it.
+"""
+import numpy as np
 
-        # 1. Point metadata
-        self.point_cell_id = ti.field(dtype=ti.i32, shape=max_points)
-        self.point_buffer_idx = ti.field(dtype=ti.i32, shape=max_points)
-        
-        # 2. Grid metadata for O(log n) lookup
-        self.cell_count = ti.field(dtype=ti.i32, shape=self.num_cells)
-        self.cell_offset = ti.field(dtype=ti.i32, shape=self.num_cells)
-        
-        # 3. Sorted indices for contiguous memory access
-        self.sorted_point_ids = ti.field(dtype=ti.i32, shape=max_points)
+_CHUNK = 200_000   # points per splat pass
 
-    @ti.func
-    def get_cell_id(self, pos, bounds_min, cell_size):
-        grid_idx = ti.cast((pos - bounds_min) / cell_size, ti.i32)
-        # Clamp to grid bounds
-        grid_idx = ti.max(0, ti.min(grid_idx, self.grid_res - 1))
-        return grid_idx.x + grid_idx.y * self.grid_res.x + grid_idx.z * self.grid_res.x * self.grid_res.y
 
-    @ti.kernel
-    def build(self, points: ti.template(), count: ti.i32, bounds_min: ti.math.vec3, cell_size: ti.math.vec3):
-        # Clear counts
-        for i in range(self.num_cells):
-            self.cell_count[i] = 0
+def _points_array(points, count=None) -> np.ndarray:
+    """``points`` (an (N, 3) array, or anything with ``to_numpy()``) as float64, the
+    first ``count`` rows."""
+    arr = points.to_numpy() if hasattr(points, "to_numpy") and not isinstance(points, np.ndarray) else points
+    arr = np.asarray(arr, np.float64).reshape(-1, 3)
+    if count is not None:
+        arr = arr[:max(0, int(count))]
+    return arr
 
-        # Step 1: Count points per cell
-        for i in range(count):
-            cell_id = self.get_cell_id(points[i], bounds_min, cell_size)
-            self.point_cell_id[i] = cell_id
-            self.point_buffer_idx[i] = ti.atomic_add(self.cell_count[cell_id], 1)
 
-        # Step 2: Compute Prefix Sum (Serial on one thread)
-        ti.loop_config(serialize=True)
-        curr_offset = 0
-        for i in range(self.num_cells):
-            self.cell_offset[i] = curr_offset
-            curr_offset += self.cell_count[i]
-
-        # Step 3: Reorder point IDs for contiguous memory access
-        for i in range(count):
-            cell_id = self.point_cell_id[i]
-            slot = self.cell_offset[cell_id] + self.point_buffer_idx[i]
-            self.sorted_point_ids[slot] = i
-
-@ti.data_oriented
 class PointCloudField:
-    def __init__(self, res=(64, 64, 64), bounds_min=(-50, -50, -50), bounds_max=(50, 50, 50), sigma=5.0, max_points=1000000):
-        ensure_init()
-        self.res = ti.Vector(res)
-        self.bounds_min = ti.Vector(bounds_min)
-        self.bounds_max = ti.Vector(bounds_max)
-        self.sigma = sigma
-        self.field = ti.field(dtype=ti.f32, shape=res)
-        
-        self.grid_size = (self.bounds_max - self.bounds_min) / self.res
-        self.hash_grid = SpatialHashGrid(res, max_points)
+    """A Gaussian density of a point cloud on a ``res`` grid over
+    ``bounds_min..bounds_max``. ``field`` is a float32 NumPy array of shape
+    ``res``, rewritten in place by :meth:`update_field`. ``max_points`` is
+    accepted for compatibility and not needed."""
+
+    def __init__(self, res=(64, 64, 64), bounds_min=(-50, -50, -50), bounds_max=(50, 50, 50), sigma=5.0,
+                 max_points=1000000):
+        self.res = tuple(int(r) for r in res)
+        self.bounds_min = np.asarray(bounds_min, np.float64).reshape(3)
+        self.bounds_max = np.asarray(bounds_max, np.float64).reshape(3)
+        self.sigma = float(sigma)
+        self.max_points = int(max_points)
+        self.field = np.zeros(self.res, np.float32)
+        self.grid_size = (self.bounds_max - self.bounds_min) / np.asarray(self.res, np.float64)
         self.version = 0   # bumped when update_field rewrites the samples (the WGSL renderer re-reads them)
 
-    @ti.func
-    def voxel_to_world(self, I):
-        return self.bounds_min + (ti.cast(I, ti.f32) + 0.5) * self.grid_size
+    def voxel_to_world(self, index):
+        """The world position of the centre of cell ``index`` ((3,) or (N, 3) integers)."""
+        return self.bounds_min + (np.asarray(index, np.float64) + 0.5) * self.grid_size
 
-    def update_field(self, points: ti.template(), count: ti.i32):
-        self.hash_grid.build(points, count, self.bounds_min, self.grid_size)
-        self._update_field_kernel(points, count)
+    def update_field(self, points, count=None):
+        """Rewrite ``field`` from the first ``count`` rows of ``points`` (an (N, 3)
+        array or anything with ``to_numpy()``; all of them when ``count`` is None)."""
+        self.field[...] = self.splat(_points_array(points, count))
         self.version += 1
 
-    @ti.kernel
-    def _update_field_kernel(self, points: ti.template(), count: ti.i32):
-        for I in ti.grouped(self.field):
-            p_voxel = self.voxel_to_world(I)
-            # Since grid resolution matches field resolution, I is the grid coordinate
-            grid_pos = I 
-            
-            val = 0.0
-            # Search 3x3x3 neighborhood
-            for offset in ti.grouped(ti.ndrange((-1, 2), (-1, 2), (-1, 2))):
-                neighbor_idx = grid_pos + offset
-                
-                if (neighbor_idx >= 0).all() and (neighbor_idx < self.res).all():
-                    cell_id = neighbor_idx.x + neighbor_idx.y * self.res.x + neighbor_idx.z * self.res.x * self.res.y
-                    
-                    # Iterate through points in this specific cell only
-                    start = self.hash_grid.cell_offset[cell_id]
-                    end = start + self.hash_grid.cell_count[cell_id]
-                    
-                    for k in range(start, end):
-                        pt_idx = self.hash_grid.sorted_point_ids[k]
-                        p = points[pt_idx]
-                        dist_sq = (p_voxel - p).norm_sqr()
-                        
-                        # Optimization: Cutoff at 3 sigma
-                        if dist_sq < 9.0 * self.sigma * self.sigma:
-                            val += ti.exp(-dist_sq / (2.0 * self.sigma * self.sigma))
-            
-            self.field[I] = val
+    def splat(self, pts: np.ndarray) -> np.ndarray:
+        """The density of the points ``pts`` (M, 3) on this grid, float32 ``res``."""
+        res = np.asarray(self.res)
+        n_cells = int(np.prod(res))
+        out = np.zeros(n_cells, np.float64)
+        if len(pts) == 0:
+            return out.reshape(self.res).astype(np.float32)
+        for at in range(0, len(pts), _CHUNK):     # bounds the temporaries (27 rows per point)
+            out += self._splat_chunk(pts[at:at + _CHUNK], res, n_cells)
+        return out.reshape(self.res).astype(np.float32)
 
-    @ti.func
-    def _safe_fetch(self, idx):
-        val = 0.0
-        if idx.x >= 0 and idx.x < self.res.x and \
-           idx.y >= 0 and idx.y < self.res.y and \
-           idx.z >= 0 and idx.z < self.res.z:
-            val = self.field[idx]
-        return val
+    def _splat_chunk(self, pts, res, n_cells):
+        inv2s2 = 1.0 / (2.0 * self.sigma * self.sigma)
+        cut = 9.0 * self.sigma * self.sigma
+        gs, lo = self.grid_size, self.bounds_min
+        cell = np.clip(np.floor((pts - lo) / gs).astype(np.int64), 0, res - 1)
+        # Per axis and offset -1, 0, 1: the neighbour cell index, whether it is in the
+        # grid, the squared distance to its centre and that axis's Gaussian factor
+        # (the weight is separable; only the 3-sigma cutoff needs the sum).
+        idx, ok, d2, g = [], [], [], []
+        for ax in range(3):
+            j = cell[:, ax, None] + np.arange(-1, 2)                         # (M, 3)
+            dd = (lo[ax] + (j + 0.5) * gs[ax] - pts[:, ax, None]) ** 2
+            idx.append(j)
+            ok.append((j >= 0) & (j < res[ax]))
+            d2.append(dd)
+            g.append(np.exp(-dd * inv2s2))
+        sx, sy, sz = int(res[1] * res[2]), int(res[2]), 1   # C order: field[i, j, k]
+        flat, weight = [], []
+        for a in range(3):
+            for b in range(3):
+                dxy = d2[0][:, a] + d2[1][:, b]
+                gxy = g[0][:, a] * g[1][:, b]
+                okxy = ok[0][:, a] & ok[1][:, b]
+                fxy = idx[0][:, a] * sx + idx[1][:, b] * sy
+                for c in range(3):
+                    m = okxy & ok[2][:, c] & (dxy + d2[2][:, c] < cut)
+                    flat.append((fxy + idx[2][:, c] * sz)[m])
+                    weight.append((gxy * g[2][:, c])[m])
+        return np.bincount(np.concatenate(flat), np.concatenate(weight), minlength=n_cells)
 
-    @ti.func
     def sample(self, p):
-        # Trilinear interpolation
-        uvw = (p - self.bounds_min) / (self.bounds_max - self.bounds_min)
-        # Map to [0, res]
-        pos_grid = uvw * ti.cast(self.res, ti.f32) - 0.5
-        
-        base = ti.floor(pos_grid)
-        frac = pos_grid - base
-        frac = frac * frac * (3.0 - 2.0 * frac) # Smoothstep for C1 continuity
-        base_i = ti.cast(base, ti.i32)
-        
-        c00 = ti.math.mix(self._safe_fetch(base_i), self._safe_fetch(base_i + ti.Vector([1, 0, 0])), frac.x)
-        c10 = ti.math.mix(self._safe_fetch(base_i + ti.Vector([0, 1, 0])), self._safe_fetch(base_i + ti.Vector([1, 1, 0])), frac.x)
-        c01 = ti.math.mix(self._safe_fetch(base_i + ti.Vector([0, 0, 1])), self._safe_fetch(base_i + ti.Vector([1, 0, 1])), frac.x)
-        c11 = ti.math.mix(self._safe_fetch(base_i + ti.Vector([0, 1, 1])), self._safe_fetch(base_i + ti.Vector([1, 1, 1])), frac.x)
-        
-        return ti.math.mix(ti.math.mix(c00, c10, frac.y), ti.math.mix(c01, c11, frac.y), frac.z)
+        """The field at ``p`` (one point or an (N, 3) array): smoothstep-trilinear
+        between cell centres, zero past the box (``ir.grids.sample_volume``)."""
+        from .ir.grids import sample_volume
+        pts = np.asarray(p.to_numpy() if hasattr(p, "to_numpy") else p, np.float64)
+        v = sample_volume(self.field, self.bounds_min, self.bounds_max, pts.reshape(-1, 3))
+        return float(v[0]) if pts.ndim == 1 else v
