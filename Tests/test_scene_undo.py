@@ -22,12 +22,9 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
+from fluidform.vec import Vec
 from fluidform.primitives import Sphere, Box
 from fluidform.scene_renderer import Scene
 from fluidform.geometry_object import Material
@@ -62,7 +59,7 @@ CAM_TARGET = (0.0, 0.0,   0.0)
 def _dark_sphere() -> Sphere:
     """A dark red sphere: against the default light background it makes a clear picture."""
     sphere = Sphere(radius=3.0, center=[0.0, 0.0, 0.0])
-    sphere.material = Material(color=ti.Vector([0.5, 0.05, 0.05]), metallic=0.0, roughness=0.6, alpha=1.0)
+    sphere.material = Material(color=Vec([0.5, 0.05, 0.05]), metallic=0.0, roughness=0.6, alpha=1.0)
     return sphere
 
 
@@ -101,7 +98,7 @@ def test_geometry_snapshot_roundtrip():
 
     scene.push_undo_state()
 
-    sphere.center = ti.Vector([5.0, 5.0, 5.0])
+    sphere.center = Vec([5.0, 5.0, 5.0])
     sphere.radius = 3.0
     scene.sync_objects_to_gpu()
 
@@ -125,7 +122,7 @@ def test_csg_state_roundtrip():
     """BUG-01 regression: csg_type, csg_k, and csg_other are restored after undo()."""
     print("\n[test_csg_state_roundtrip]")
     sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
-    box    = Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([2.0, 2.0, 2.0]))
+    box    = Box(center=[0.0, 0.0, 0.0], bounds=Vec([2.0, 2.0, 2.0]))
     scene  = _make_scene([sphere])
 
     # Verify initial CSG state
@@ -173,7 +170,7 @@ def test_csg_subtraction_roundtrip():
 
     sphere.csg_type  = 0
     sphere.csg_other = None
-    outer2 = Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([3.0, 3.0, 3.0]))
+    outer2 = Box(center=[0.0, 0.0, 0.0], bounds=Vec([3.0, 3.0, 3.0]))
     sphere.union(outer2, k=0.2)
     scene.sync_objects_to_gpu()
 
@@ -198,7 +195,7 @@ def test_material_roundtrip():
     print("\n[test_material_roundtrip]")
     sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
     sphere.material = Material(
-        color=ti.Vector([1.0, 0.0, 0.0]),
+        color=Vec([1.0, 0.0, 0.0]),
         roughness=0.3,
         metallic=0.0,
     )
@@ -207,7 +204,7 @@ def test_material_roundtrip():
     scene.push_undo_state()
 
     sphere.material = Material(
-        color=ti.Vector([0.0, 0.0, 1.0]),
+        color=Vec([0.0, 0.0, 1.0]),
         roughness=0.9,
         metallic=1.0,
     )

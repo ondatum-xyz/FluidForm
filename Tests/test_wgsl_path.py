@@ -17,8 +17,7 @@ shader's direct term at each hit).
   P5  a clearcoated diffuse sphere matches the formulas in NumPy (the coat's direct
       highlight and its sampled reflection), and differs from the uncoated one
 
-Needs the optional `wgpu` package; P4 also needs Taichi (a Scene is built only to read the
-default lights and environment, nothing is rendered by it).
+Needs the optional `wgpu` package.
 
 Run standalone:
     python Tests/test_wgsl_path.py
@@ -31,6 +30,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from fluidform.vec import Vec
 from fluidform.ir.wgsl_scene import Environment, Light, Material
 
 _results = []
@@ -113,15 +113,9 @@ _GOLDENS = ("sphere", "box", "cylinder", "torus", "capsule", "cone", "csg_hard_u
 
 def test_goldens(wgsl_run):
     print("P4 committed goldens")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=True, log_level=ti.ERROR)
-        from fluidform.scene_renderer import Scene
-        from Tests.goldens.harness import load_golden
-        from Tests.goldens.scenes import SCENES
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
+    from fluidform.scene_renderer import Scene
+    from Tests.goldens.harness import load_golden
+    from Tests.goldens.scenes import SCENES
     from fluidform.ir.from_scene import wgsl_inputs
     for spec in SCENES:
         if spec.name not in _GOLDENS:
@@ -152,16 +146,11 @@ def test_goldens(wgsl_run):
 
 def test_coat(wgsl_run):
     print("P5 clearcoat vs the formulas in NumPy")
-    try:
-        import taichi as ti
-        from fluidform.scene_renderer import Scene
-        from fluidform.primitives import Sphere
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
+    from fluidform.scene_renderer import Scene
+    from fluidform.primitives import Sphere
     from fluidform.ir.from_scene import wgsl_inputs
     from test_sdf_ir_wgsl_scene import _shade_np
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    V = lambda *a: Vec([float(x) for x in a])
     cam, tgt, res = np.array([0.0, 2.5, -7.0]), np.array([0.0, 0.6, 0.0]), (96, 72)
     ball = Sphere(center=V(0, 1.0, 0), radius=2.0)
     ball.material.color = V(0.5, 0.08, 0.05)
@@ -234,18 +223,13 @@ def test_range(wgsl_run):
 
 def test_build_plate(wgsl_run):
     print("P7 the build plate in Scene.render_image")
-    try:
-        import taichi as ti
-        from fluidform.scene_renderer import BuildVolume, Scene
-        from fluidform.primitives import Sphere
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
+    from fluidform.scene_renderer import BuildVolume, Scene
+    from fluidform.primitives import Sphere
     cam = ((0.0, 4.0, 8.0), (0.0, 0.0, 0.0))
 
     def render(floor, bbox, volume=True):
-        bv = BuildVolume(center=ti.Vector([0, 0, 0]), size=ti.Vector([6.0, 6.0, 6.0])) if volume else None
-        sc = Scene(objects=[Sphere(center=ti.Vector([0, 0.5, 0]), radius=1.0)], res=(96, 64), headless=True,
+        bv = BuildVolume(center=Vec([0, 0, 0]), size=Vec([6.0, 6.0, 6.0])) if volume else None
+        sc = Scene(objects=[Sphere(center=Vec([0, 0.5, 0]), radius=1.0)], res=(96, 64), headless=True,
                    build_volume=bv, sdf_cache=False)
         sc.show_floor, sc.show_bbox = floor, bbox
         return sc.render_image(samples=8, camera=cam, backend="wgsl")
@@ -267,16 +251,11 @@ def test_build_plate(wgsl_run):
 
 def test_themes(wgsl_run):
     print("P8 every built-in theme renders")
-    try:
-        import taichi as ti
-        from fluidform.assets.themes import themes
-        from fluidform.scene_renderer import Scene
-        from fluidform.primitives import Sphere
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
+    from fluidform.assets.themes import themes
+    from fluidform.scene_renderer import Scene
+    from fluidform.primitives import Sphere
     for name in themes:
-        sc = Scene(objects=[Sphere(center=ti.Vector([0, 0, 0]), radius=1.0)], res=(48, 32), headless=True,
+        sc = Scene(objects=[Sphere(center=Vec([0, 0, 0]), radius=1.0)], res=(48, 32), headless=True,
                    theme=name, sdf_cache=False)
         img = sc.render_image(samples=2, backend="wgsl", camera=((0.0, 1.0, -6.0), (0.0, 0.0, 0.0)))
         check(f"{name}: finite and in [0, 1]", bool(np.isfinite(img).all()) and float(img.min()) >= 0.0 and float(img.max()) <= 1.0,

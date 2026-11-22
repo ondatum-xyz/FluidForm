@@ -11,7 +11,7 @@ Headless scenes on the WGSL renderer: ``Scene(headless=True)`` renders through a
   H3  a script's edits land on the next frame: an object moved, a material recoloured;
       setting ``res`` resizes the render
   H4  picking, ``show()`` (nothing to present) and ``start()`` (no loop) on a headless scene
-  H5  a direct_sdf part (a Taichi SDF of its own) is refused when the scene is built,
+  H5  a direct_sdf part (an SDF of its own) is refused when the scene is built,
       with a TypeError naming the part and CustomSDF (plan step 5; it used to build and
       raise on the first render)
 
@@ -26,16 +26,13 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
-
 from fluidform.geometry_object import GeometryObject, Material
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Camera, Scene
+from fluidform.vec import Vec
 
 _results = []
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: Vec([float(x) for x in a])
 RES = (96, 64)
 
 
@@ -66,12 +63,10 @@ def _scene(objs=None, **kw):
     return sc
 
 
-@ti.data_oriented
 class Blob(GeometryObject):
-    """A direct_sdf part (its own Taichi SDF)."""
+    """A direct_sdf part (an SDF of its own, as a Taichi function once was)."""
     direct_sdf = True
 
-    @ti.func
     def SDF(self, p):
         return p.norm() - 1.0
 

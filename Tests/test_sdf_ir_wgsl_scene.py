@@ -42,8 +42,7 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
   M7  shading a whole image: the M5 scene with a sun, a point light, a metal and
       a skylight, every interior pixel against `shade_surface` written out in NumPy
 
-M2-M15 need the optional `wgpu` package; the class-object scenes (M5, M7, M11-M14) also
-need Taichi, which builds the objects. Otherwise skipped.
+M2-M15 need the optional `wgpu` package; otherwise skipped.
 
 Run standalone:
     python Tests/test_sdf_ir_wgsl_scene.py
@@ -55,6 +54,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from fluidform.vec import Vec
 from fluidform import ir
 from fluidform.ir import analysis, numpy_eval, wgsl_scene
 from fluidform.ir.wgsl_scene import Environment, Light, Material
@@ -371,14 +371,8 @@ def _shade_np(p, rd, n, m, lights, env):
 
 def test_shading_image(wgsl_run):
     print("M7 shading a whole image against the formulas in NumPy")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        from fluidform.primitives import Box, Sphere
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    from fluidform.primitives import Box, Sphere
+    V = lambda *a: Vec([float(x) for x in a])
     trees = [o.to_ir() for o in _mixed_objects(V, Box, Sphere)]
     mats = [Material(color=c, metallic=m, roughness=r) for c, (m, r) in zip(
         [(0.8, 0.3, 0.2), (0.2, 0.6, 0.9), (0.9, 0.8, 0.3), (0.5, 0.5, 0.5)],
@@ -599,14 +593,8 @@ def _mixed_objects(V, Box, Sphere):
 
 def test_mixed(wgsl_run):
     print("M5 a mixed scene against the brute-force march")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        from fluidform.primitives import Box, Sphere
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    from fluidform.primitives import Box, Sphere
+    V = lambda *a: Vec([float(x) for x in a])
     trees = [o.to_ir() for o in _mixed_objects(V, Box, Sphere)]
     res, cam, tgt = (120, 75), np.array([0, 2, -10.0]), np.zeros(3)
     s = wgsl_run.WgslScene(trees)
@@ -981,15 +969,9 @@ def test_new_nodes(wgsl_run):
 
 def test_new_nodes_twisted(wgsl_run):
     print("M11 the new nodes as twisted class objects, against the brute-force march")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        from fluidform import primitives as P
-        from fluidform import infills as I
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    from fluidform import primitives as P
+    from fluidform import infills as I
+    V = lambda *a: Vec([float(x) for x in a])
     q = V(0.0, 0.0, 0.0, 1.0)
     objs = [P.Torus(V(-4.5, 1.5, 0), 0.9, 0.3, orientation=q).apply_twist(0.2, axis=1),
             P.HexPrism(V(-1.5, 1.5, 0), 0.6, 0.8, q).apply_twist(0.3, axis=1),
@@ -1023,14 +1005,8 @@ def _stl_mesh():
 
 def test_grid_nodes(wgsl_run):
     print("M12 grid-backed primitives (GridSDF): the data rides in the parameter buffer")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        from fluidform import primitives as P
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    from fluidform import primitives as P
+    V = lambda *a: Vec([float(x) for x in a])
     q = V(0.0, 0.38, 0.0, 0.925)
     hull = [(1.2, 1.0, 1.0), (1.0, -1.1, -1.0), (-1.0, 1.0, -1.2), (-1.0, -1.0, 1.1)]
     objs = [P.Polyhedron(hull, V(-3.5, 0.0, 0.0), q, grid_res=24),
@@ -1072,14 +1048,8 @@ def test_grid_nodes(wgsl_run):
 
 def test_grid_twisted(wgsl_run):
     print("M12 grid-backed primitives under a twist or an operator, against the brute-force march")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        from fluidform import primitives as P
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    from fluidform import primitives as P
+    V = lambda *a: Vec([float(x) for x in a])
     q = V(0.0, 0.38, 0.0, 0.925)
     hull = [(1.2, 1.0, 1.0), (1.0, -1.1, -1.0), (-1.0, 1.0, -1.2), (-1.0, -1.0, 1.1)]
     objs = [P.Polyhedron(hull, V(-3.5, 0.0, 0.0), q, grid_res=24).apply_twist(0.2, axis=1),
@@ -1108,16 +1078,10 @@ def _domain_objects(ff, P, V, twist=True):
 
 def test_domain_nodes(wgsl_run):
     print("M13 bend, tile and the patterns: bounded and infinite objects in one scene")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        import fluidform as ff
-        from fluidform import primitives as P
-        from fluidform.ir import analysis as ir_analysis
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    import fluidform as ff
+    from fluidform import primitives as P
+    from fluidform.ir import analysis as ir_analysis
+    V = lambda *a: Vec([float(x) for x in a])
     objs = _domain_objects(ff, P, V, twist=False)  # a twist or a roughen rescales the scene field (the guard)
     trees = [o.to_ir() for o in objs]
     check("the infinite tile has no bounds, the others do",
@@ -1138,15 +1102,9 @@ def test_domain_nodes(wgsl_run):
 
 def test_domain_march(wgsl_run):
     print("M13 bend, tile and the patterns against the brute-force march")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        import fluidform as ff
-        from fluidform import primitives as P
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    import fluidform as ff
+    from fluidform import primitives as P
+    V = lambda *a: Vec([float(x) for x in a])
     objs = _domain_objects(ff, P, V)
     trees = [o.to_ir() for o in objs]
     res, cam, tgt = (120, 75), np.array([0.0, 0.0, -13.0]), np.array([0.0, -0.5, 0.0])
@@ -1169,15 +1127,9 @@ def _section_objects(ff, V):
 
 def test_section_nodes(wgsl_run):
     print("M14 section solids (Splitting, Maze, Fingering): their tables share one parameter buffer")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        import fluidform as ff
-        from fluidform.ir import analysis as ir_analysis
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    import fluidform as ff
+    from fluidform.ir import analysis as ir_analysis
+    V = lambda *a: Vec([float(x) for x in a])
     objs = _section_objects(ff, V)
     trees = [o.to_ir() for o in objs]
     check("each is bounded", all(ir_analysis.finite_bounds(t) is not None for t in trees))
@@ -1196,14 +1148,8 @@ def test_section_nodes(wgsl_run):
 
 def test_section_march(wgsl_run):
     print("M14 section solids against a brute-force march")
-    try:
-        import taichi as ti
-        ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-        import fluidform as ff
-    except Exception as e:
-        print(f"  [SKIP] Taichi not importable ({e})")
-        return
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    import fluidform as ff
+    V = lambda *a: Vec([float(x) for x in a])
     trees = [o.to_ir() for o in _section_objects(ff, V)]
     res, cam, tgt = (80, 50), np.array([0.0, 6.0, -36.0]), np.array([0.0, 6.0, 0.0])
     s = wgsl_run.WgslScene(trees)

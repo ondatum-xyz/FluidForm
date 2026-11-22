@@ -23,11 +23,6 @@ import subprocess
 # Ensure repo root on path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-# Initialise Taichi once — headless CPU is fast and avoids display deps.
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 from fluidform import scene_sampling
@@ -249,7 +244,7 @@ def test_every_primitive_is_real_geometry():
         ("Helix",    Helix(radius=3.0, height=6.0, pitch=1.0, thickness=0.3, center=[0, 0, 0]), (0, 0, 0), 5.0),
         ("Spline",   Spline(points=[[-5, 0, 0], [5, 0, 0]], radius=2.0, subdivisions=4), (0, 0, 0), 7.0),
         ("Sweep",    Sweep(path_points=[[-5, 0, 0], [5, 0, 0]],
-                           primitive=Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0)), (0, 0, 0), 7.0),
+                           primitive=Sphere(center=[0.0, 0.0, 0.0], radius=1.0)), (0, 0, 0), 7.0),
         ("LineSegments", LineSegments(vertices=[[-5, 0, 0], [5, 0, 0]], indices=[[0, 1]], thickness=1.0),
          (0, 0, 0), 7.0),
         ("RevolutionSolid", RevolutionSolid(profile=[(0, -2), (2, -2), (2, 2), (0, 2)], center=[0, 0, 0]),
@@ -276,8 +271,6 @@ def test_every_primitive_is_real_geometry():
     script = r"""
 import sys, os
 sys.path.insert(0, %r)
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 import trimesh
 from fluidform import scene_sampling

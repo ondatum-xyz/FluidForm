@@ -36,10 +36,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR, random_seed=0)
-
+from fluidform.vec import Vec
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
 
@@ -51,7 +48,7 @@ def check(name, ok, detail=""):
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: Vec([float(x) for x in a])
 RES = (160, 120)
 
 
@@ -139,7 +136,7 @@ def test_sync():
     sc.lights[0].intensity = 7.0
     _frame(sc, win)
     check("a script's light edit waits for the poll", len(ups) == 1)
-    vw._full_t -= vw.FULL_POLL_S      # as if the poll's interval had passed with the camera still
+    vw._view_t -= vw.VIEW_POLL_S      # as if the poll's interval had passed with the camera still
     _frame(sc, win)
     check("then reaches the session", len(ups) == 2 and abs(ups[1][1][0].intensity - 7.0) < 1e-6)
     sc.set_skylight(intensity=0.9)

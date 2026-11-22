@@ -32,10 +32,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
-
+from fluidform.vec import Vec
 from fluidform import ir
 from fluidform.ir import numpy_eval
 from fluidform.primitives import Box, Sphere
@@ -49,7 +46,7 @@ def check(name, ok, detail=""):
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: Vec([float(x) for x in a])
 CAM, TGT = (22.0, 14.0, -26.0), (0.0, 0.0, 0.0)
 RES = (120, 75)
 
@@ -261,7 +258,7 @@ def _scene(bv=None, slices=()):
     objs = _objects()
     sc = Scene(name="e", res=RES, objects=objs, headless=True, build_volume=bv)
     for k, (n, pos, state, vis) in enumerate(slices):
-        sc.slices[k].data = ti.Vector([*n, pos])
+        sc.slices[k].data = Vec([*n, pos])
         sc.slices[k].state = state
         sc.slices[k].visuals = vis
     sc.sync_objects_to_gpu()

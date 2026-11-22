@@ -6,11 +6,8 @@ SDF IR prototype (phase 1, Docs/SDF_IR.md).
   I1  structural_key ignores PARAM values, sees node types and STATIC fields
   I0  closed-form NumPy formulas (sphere, rotated box, gyroids, written out
       here as the old hand-written Taichi SDFs had them) match the objects
-  I2  the GeometryObject API's .SDF (Taichi, lowered from its to_ir()) matches
-      the hand-built tree's NumPy reference
-  I3  IR lowered to Taichi matches the NumPy reference
-  I4  changing PARAMs reuses the compiled kernel; new structure compiles anew;
-      specialize=True bakes values in and matches too
+  I2  the GeometryObject API's evaluate (its to_ir() on NumPy) matches the
+      hand-built tree's NumPy reference
   I5  bounds() contains every point with SDF <= 0, incl. twist & smooth blends
   I6  lipschitz() bounds the finite-difference gradient inside bounds()
 
@@ -25,13 +22,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import fluidform as ff
 from fluidform import ir
-from fluidform.ir import analysis, numpy_eval, taichi_lower
+from fluidform.ir import analysis, numpy_eval
 
 RNG = np.random.default_rng(1234)
 N = 20_000
@@ -42,7 +35,7 @@ C = (0.5, -0.25, 0.75)
 
 
 def _v(t):
-    return ti.Vector(list(t))
+    return ff.Vec(list(t))
 
 
 # --- Each case: (name, IR tree, factory building the same shape with the
@@ -93,19 +86,7 @@ def _points(half, n=N, center=C):
     return RNG.uniform(-half, half, (n, 3)) + np.asarray(center)
 
 
-def _eval_existing(obj, pts):
-    @ti.kernel
-    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(p[i])
-
-    out = np.empty(len(pts), dtype=np.float32)
-    run(np.ascontiguousarray(pts, dtype=np.float32), out)
-    return out
-
-
-# f32 Taichi vs f64 NumPy: a few ulps of the largest |SDF| in the sample.
+# f32 vs f64: a few ulps of the largest |SDF| in the sample.
 def _tol(ref):
     return 2e-6 * max(1.0, float(np.abs(ref).max())) * 8
 
@@ -151,9 +132,7 @@ def test_closed_form():
         pts = _points(half)
         want = CLOSED[name](pts)
         e_np = float(np.abs(existing().evaluate(pts) - want).max())
-        e_ti = float(np.abs(_eval_existing(existing(), pts) - want).max())
-        check(f"I0 {name}: NumPy and Taichi == closed form", e_np < 1e-9 and e_ti <= _tol(want),
-              f"numpy {e_np:.1e}, taichi {e_ti:.1e}")
+        check(f"I0 {name}: the object == closed form", e_np < 1e-9, f"max err {e_np:.1e}")
 
 
 def test_structural_key():
@@ -174,58 +153,13 @@ def test_structural_key():
 
 
 def test_backends_agree():
-    print("I2/I3 the object API vs NumPy reference vs IR->Taichi")
+    print("I2 the object API vs the hand-built tree's NumPy reference")
     for name, tree, existing, half in CASES:
         pts = _points(half)
         ref = numpy_eval.evaluate(tree, pts)
-        old = _eval_existing(existing(), pts)
-        new = taichi_lower.compile(tree).evaluate(pts)
-        tol = _tol(ref)
-        e_old, e_new = float(np.abs(old - ref).max()), float(np.abs(new - ref).max())
-        inside = float((ref < 0).mean())
-        check(f"I2 {name}: object .SDF == NumPy", e_old <= tol, f"max err {e_old:.2e}")
-        check(f"I3 {name}: IR Taichi == NumPy", e_new <= tol,
-              f"max err {e_new:.2e}, {inside:.0%} inside")
-        spec = taichi_lower.compile(tree, specialize=True).evaluate(pts)
-        e_spec = float(np.abs(spec - ref).max())
-        check(f"I3 {name}: IR Taichi specialized == NumPy", e_spec <= tol, f"max err {e_spec:.2e}")
-
-
-def test_no_recompile_on_value_change():
-    print("I4 compile cache")
-    taichi_lower._cache.clear()
-    make = lambda r, k, t: (ir.Sphere(r).at(C).union(ir.Box((0.5, 0.5, 0.5)).at((1, 0, 0)), k=k)
-                            .twist(t, pivot=C))
-    pts = _points(2.5, 2000)
-    p1 = taichi_lower.compile(make(1.0, 0.0, 0.1))
-    p1.evaluate(pts)
-    for r, k, t in [(1.5, 0.2, 0.5), (0.7, 0.4, -0.3), (2.0, 0.0, 1.2)]:
-        tree = make(r, k, t)
-        p = taichi_lower.compile(tree)
-        got = p.evaluate(pts)
-        ok = np.abs(got - numpy_eval.evaluate(tree, pts)).max() <= _tol(got)
-        check(f"r={r} k={k} twist={t}: same program, new values used",
-              p.program is p1.program and ok and p.compile_count == 1, f"compiles={p.compile_count}")
-    p2 = taichi_lower.compile(make(1.0, 0.0, 0.1).twist(0.0, axis=0))
-    check("new structure gets its own program", p2.program is not p1.program and len(taichi_lower._cache) == 2)
-    s1 = taichi_lower.compile(make(1.0, 0.0, 0.1), specialize=True)
-    s2 = taichi_lower.compile(make(1.5, 0.0, 0.1), specialize=True)
-    check("specialized: new values are a new program",
-          s1.program is not s2.program and s1.program is not p1.program
-          and s1.program is taichi_lower.compile(make(1.0, 0.0, 0.1), specialize=True).program)
-    # Two live shapes of one structure: each handle keeps its own values.
-    a, b = taichi_lower.compile(make(1.0, 0.1, 0.2)), taichi_lower.compile(make(2.0, 0.3, -0.4))
-    ta, tb = make(1.0, 0.1, 0.2), make(2.0, 0.3, -0.4)
-    ea = np.abs(a.evaluate(pts) - numpy_eval.evaluate(ta, pts)).max()
-    eb = np.abs(b.evaluate(pts) - numpy_eval.evaluate(tb, pts)).max()
-    ea2 = np.abs(a.evaluate(pts) - numpy_eval.evaluate(ta, pts)).max()
-    check("two handles of one structure keep their own values (no set_params dance)",
-          a.program is b.program and max(ea, eb, ea2) <= 2e-4, f"{ea:.1e} {eb:.1e} {ea2:.1e}")
-    try:
-        p1.set_params(ir.Sphere(1.0))
-        check("set_params rejects a different structure", False)
-    except ValueError:
-        check("set_params rejects a different structure", True)
+        old = existing().evaluate(pts)
+        e_old = float(np.abs(old - ref).max())
+        check(f"I2 {name}: object evaluate == NumPy", e_old <= _tol(ref), f"max err {e_old:.2e}")
 
 
 def test_bounds():
@@ -299,7 +233,6 @@ if __name__ == "__main__":
     test_closed_form()
     test_structural_key()
     test_backends_agree()
-    test_no_recompile_on_value_change()
     test_bounds()
     test_lipschitz()
     failed = _results.count(False)

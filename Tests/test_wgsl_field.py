@@ -1,12 +1,12 @@
 """
 Tests/test_wgsl_field.py
 ========================
-A Scene's point-cloud field (``Scene(field=PointCloudField)``) off Taichi's
+A Scene's point-cloud field (``Scene(field=PointCloudField)``) on the WGSL
 renderer: field-driven lattices as ``FieldThickness`` / ``FieldBlend`` IR nodes
 (``ir.scene_field.with_field``) and the field's volumetric view in the WGSL
 editor overlay.
 
-  F1  the nodes on NumPy, Taichi and WGSL match a NumPy reference written from
+  F1  the nodes on NumPy and WGSL match a NumPy reference written from
       the field's raw samples (``_field_np``: padded smoothstep-trilinear; the
       lattice's distance is linear in its thickness, so thickness ``m * t`` is
       ``d(t) + (m - 1) * (d(2t) - d(t))`` from two plain lattices) for a
@@ -32,20 +32,16 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
-
 from fluidform.field import PointCloudField
 from fluidform.infills import GridLattice, Gyroid, GyroidShell, SchwarzP
-from fluidform.ir import nodes as n, numpy_eval, scene_field, taichi_lower
+from fluidform.ir import nodes as n, numpy_eval, scene_field
 from fluidform.point_cloud import PointCloud
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene
 
 _results = []
 RNG = np.random.default_rng(0)
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: [float(x) for x in a]
 
 
 def check(name, ok, detail=""):
@@ -66,7 +62,7 @@ def _field(scale=6.0):
     pts = (RNG.standard_normal((300, 3)) * scale).astype(np.float32)
     pc.load_from_numpy(pts, np.ones((300, 3), np.float32))
     f = PointCloudField(res=(32, 32, 32), bounds_min=(-20, -20, -20), bounds_max=(20, 20, 20), sigma=2.0)
-    f.update_field(pc.points, pc.current_count[None])
+    f.update_field(pc.points, int(pc.current_count))
     return f, pc
 
 
@@ -74,7 +70,7 @@ def _field_np(fld, pts):
     """The field at ``pts``: smoothstep-trilinear between cell centres, zero past
     the grid. Written separately from ``grids.sample_volume`` (a zero-padded copy
     indexed per axis), so NumPy's field nodes are checked against it."""
-    a = np.pad(fld.field.to_numpy().astype(np.float64), 1)
+    a = np.pad(np.asarray(fld.field, np.float64), 1)
     lo, hi = np.asarray(fld.bounds_min, np.float64), np.asarray(fld.bounds_max, np.float64)
     g = (pts - lo) / (hi - lo) * np.array(fld.res) - 0.5
     i0 = np.floor(g)
@@ -126,11 +122,10 @@ def test_nodes():
              ("grid lattice (not driven)", grid, n.Transform, 1.0, lambda s: _plain(grid, pts))]
     for name, obj, kind, strength, ref in cases:
         sc = Scene(name="f", res=(64, 40), objects=[obj], headless=True, field=fld)
-        sc.field_influence_strength[None] = strength
+        sc.field_influence_strength = strength
         want = ref(strength)
         tree = scene_field.with_field(obj.to_ir(), sc)
-        errs = [np.abs(numpy_eval.evaluate(tree, pts.astype(np.float64)) - want).max(),
-                np.abs(taichi_lower.compile(tree).evaluate(pts) - want).max()]
+        errs = [np.abs(numpy_eval.evaluate(tree, pts.astype(np.float64)) - want).max()]
         if _wgpu():
             from fluidform.ir import wgsl_run
             errs.append(np.abs(wgsl_run.WgslScene([tree]).evaluate(pts)[0] - want).max())
@@ -141,7 +136,7 @@ def test_nodes():
     check("the field moves the distance (the reference is not the plain lattice)", drift > 0.05, f"{drift:.2f}")
     obj = Gyroid(period=6.0, thickness=0.4).set_field_driven()
     sc = Scene(name="f", res=(64, 40), objects=[obj], headless=True, field=fld)
-    sc.enable_field_influence[None] = 0
+    sc.enable_field_influence = 0
     off = scene_field.with_field(obj.to_ir(), sc)
     d = np.abs(numpy_eval.evaluate(off, pts.astype(np.float64)) - _plain(Gyroid(period=6.0, thickness=0.4), pts)).max()
     check("influence off: the plain lattice", off.field is None and d < 1e-9, f"{d:.1e}")
@@ -153,14 +148,14 @@ def test_state():
     obj = Gyroid(period=6.0, thickness=0.4).set_field_driven()
     sc = Scene(name="f", res=(64, 40), objects=[obj], headless=True, field=fld)
     a = scene_field.with_field(obj.to_ir(), sc)
-    sc.field_influence_strength[None] = 0.5
+    sc.field_influence_strength = 0.5
     b = scene_field.with_field(obj.to_ir(), sc)
     check("strength: a parameter", n.structural_key(a) == n.structural_key(b) and b.strength == 0.5)
-    sc.enable_field_influence[None] = 0
+    sc.enable_field_influence = 0
     c = scene_field.with_field(obj.to_ir(), sc)
     check("influence off: another structure", n.structural_key(c) != n.structural_key(a))
     v0 = fld.version
-    fld.update_field(pc.points, pc.current_count[None])
+    fld.update_field(pc.points, int(pc.current_count))
     check("update_field bumps version", fld.version == v0 + 1)
 
 
@@ -187,7 +182,7 @@ def test_render():
     blocks = lambda im: im.reshape(20, 5, 32, 5, 3).mean(axis=(1, 3))   # 5x5 means: the noise averages out
     w = blocks(sc.render_image(samples=16, seed=0, backend="wgsl"))
     w2 = blocks(sc.render_image(samples=16, seed=1, backend="wgsl"))
-    sc.enable_field_influence[None] = 0
+    sc.enable_field_influence = 0
     plain = blocks(sc.render_image(samples=16, seed=0, backend="wgsl"))
     noise, e = np.abs(w - w2).mean(), np.abs(w - plain).mean()
     check("the field changes the picture, well past the noise", e > 3 * noise, f"{e:.4f} vs noise {noise:.4f}")
@@ -210,15 +205,14 @@ def test_window():
     TV._frame(sc, win, 2)
     tree = vw.sync.ws.layout.trees[0]
     check("the window's tree has the field", any(isinstance(x, n.FieldThickness) and x.field is not None for x in n.walk(tree)))
-    sc.field_influence_strength[None] = 0.5
-    vw._view_t = -1e9            # the next frame polls the Taichi fields
-    vw._full_t = -1e9
+    sc.field_influence_strength = 0.5
+    vw._view_t = -1e9            # the next frame polls the scene
     sess = vw.session
     TV._frame(sc, win, 2)
     ft = [x for x in n.walk(vw.sync.ws.layout.trees[0]) if isinstance(x, n.FieldThickness)][0]
     check("strength: no new session", vw.session is sess and abs(ft.strength - 0.5) < 1e-6, f"{ft.strength}")
-    sc.enable_field_influence[None] = 0
-    vw._view_t = vw._full_t = -1e9
+    sc.enable_field_influence = 0
+    vw._view_t = -1e9
     TV._frame(sc, win, 2)
     ft = [x for x in n.walk(vw.sync.ws.layout.trees[0]) if isinstance(x, n.FieldThickness)][0]
     check("influence off: rebuilt without the field", ft.field is None)
@@ -232,8 +226,8 @@ def test_volume():
     fld, _ = _field(scale=4.0)
     sc = _scene(fld, objs=[Box(center=V(0, -30, 0), bounds=V(1, 1, 1))])
     off = sc.render_image(samples=4, seed=0, backend="wgsl")
-    sc.show_field_volumetric[None] = 1
-    sc.field_viz_density[None] = 1.0
+    sc.show_field_volumetric = 1
+    sc.field_viz_density = 1.0
     on = sc.render_image(samples=4, seed=0, backend="wgsl")
     tint = (on - off)
     colored = np.mean(np.abs(tint).max(axis=2) > 0.1)

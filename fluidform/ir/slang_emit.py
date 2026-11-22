@@ -119,7 +119,7 @@ def translate(wgsl: str) -> str:
     for w in _RESERVED:  # first: the rewrites below introduce some of these words
         s = re.sub(rf"(?<![\w.]){w}(?![\w(])", w + "_", s)
     # module-level const
-    s = re.sub(r"^const (\w+): (\w+) = ([^;]+);", lambda m: f"static const {m.group(2)} {m.group(1)} = {m.group(3)};",
+    s = re.sub(r"^const (\w+): ([\w<>]+) = ([^;]+);", lambda m: f"static const {m.group(2)} {m.group(1)} = {m.group(3)};",
                s, flags=re.M)
     # structs: fields "a: T," -> "T a;"
     def struct(m):
