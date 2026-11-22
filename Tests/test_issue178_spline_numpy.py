@@ -22,6 +22,12 @@ grid box contains the tube, the baked ``sdf_field`` equals the minimum over
 interpolation error. A `Sweep` (which reuses Spline's construction with
 adaptive=True) is checked the same way, minus the bake (its own).
 
+The bakes (``fluidform.segment_bake``) are checked on both backends -- the
+WGSL compute pass when there is a GPU, and the NumPy fallback always: the
+Spline cases, ``LineSegments`` (random segments, some zero-length, odd and
+tiny grids) and ``Sweep`` (sphere and box cross-sections) each against the
+brute-force minimum over every segment at every cell centre.
+
 Usage
 -----
     python Tests/test_issue178_spline_numpy.py
@@ -35,7 +41,8 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
-from fluidform.primitives import Sphere, Spline, Sweep
+from fluidform import primitives, segment_bake
+from fluidform.primitives import Box, LineSegments, Sphere, Spline, Sweep, _capsule_dist
 from fluidform.vec import as_vec
 
 PASS = "\033[32mPASS\033[0m"
@@ -145,8 +152,7 @@ def _check_field(obj):
     res = obj.grid_res
     gmin = np.asarray(obj.grid_min, np.float64)
     gsize = np.asarray(obj.grid_size, np.float64)
-    ax = [gmin[k] + (np.arange(res) + 0.5) / res * gsize[k] for k in range(3)]
-    centres = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    centres = _cell_centres(obj)
     want = _brute_tube(obj, centres).reshape(res, res, res)
     d = float(np.abs(obj.sdf_field.astype(np.float64) - want).max())
     _assert(obj.sdf_field.shape == (res, res, res) and d <= 1e-4,
@@ -207,10 +213,33 @@ CASES = [
 ]
 
 
+def _backends():
+    """The bake backends to check: NumPy always, WGSL when there is a GPU."""
+    from fluidform.ir import wgsl_run
+    return ["numpy"] + (["wgsl"] if wgsl_run.available() else [])
+
+
+def _cell_centres(obj):
+    res = obj.grid_res
+    gmin = np.asarray(obj.grid_min, np.float64)
+    gsize = np.asarray(obj.grid_size, np.float64)
+    ax = [gmin[k] + (np.arange(res) + 0.5) / res * gsize[k] for k in range(3)]
+    return np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+
+
 def test_spline_cases():
+    for backend in _backends():
+        segment_bake.BACKEND = backend
+        try:
+            _spline_cases(backend)
+        finally:
+            segment_bake.BACKEND = "auto"
+
+
+def _spline_cases(backend):
     for label, kw in CASES:
         kw = dict(kw, grid_res=GRID_RES)
-        print(f"\n[{label}]")
+        print(f"\n[{label}] ({backend} bake)")
         with np.errstate(all="ignore"):
             obj = Spline(**kw)
         closed = bool(kw.get("closed")) or (
@@ -240,9 +269,71 @@ def test_sweep_construction():
     _assert(np.allclose(np.asarray(ref.grid_min), np.asarray(sw.grid_min)), "grid_min matches the Spline's")
 
 
+def test_line_segments_bake():
+    rng = np.random.default_rng(1780)
+    for backend in _backends():
+        segment_bake.BACKEND = backend
+        try:
+            print(f"\n[LineSegments bake] ({backend})")
+            worst = 0.0
+            for trial in range(12):
+                n = int(rng.integers(1, 40))
+                res = [1, 2, 5, 13, 24][trial % 5]
+                v = rng.uniform(-3.0, 3.0, (2 * n, 3))
+                if trial % 4 == 0:
+                    v[1::2] = v[0::2]                     # zero-length segments
+                t = float(rng.uniform(0.01, 0.5))
+                obj = LineSegments(v, np.arange(2 * n).reshape(-1, 2), thickness=t, grid_res=res)
+                a, b = obj.seg_a.astype(np.float64), obj.seg_b.astype(np.float64)
+                d = _capsule_dist(a, b, np.full(n, t), np.full(n, t))
+                p = _cell_centres(obj)
+                want = np.min([d(p, np.full(len(p), s)) for s in range(n)], axis=0)
+                worst = max(worst, float(np.abs(obj.sdf_field.reshape(-1) - want).max()))
+            _assert(worst <= 1e-4, "sdf_field = brute-force min over every tube (12 random sets, grids 1-24)",
+                    f"max diff {worst}")
+        finally:
+            segment_bake.BACKEND = "auto"
+
+
+def test_sweep_bake():
+    # The swept distance is Sweep.bake_sdf's own per-segment function; grab it
+    # from the bake call and take the minimum over every segment by brute force.
+    path = _wave(8)
+    shapes = [("sphere", Sphere(center=as_vec([0.0, 0.0, 0.0]), radius=0.3)),
+              ("box", Box(center=as_vec([0.0, 0.0, 0.0]), bounds=as_vec([0.3, 0.15, 0.2])))]
+    for backend in _backends():
+        segment_bake.BACKEND = backend
+        try:
+            for name, prim in shapes:
+                print(f"\n[Sweep bake, {name} section] ({backend})")
+                seen = {}
+                real = primitives._bake_segments
+
+                def spy(*args):
+                    seen["dist"] = args[5]
+                    return real(*args)
+                with np.errstate(all="ignore"):
+                    sw = Sweep(path, prim, radii=[1.0 + 0.1 * i for i in range(8)], grid_res=GRID_RES)
+                    primitives._bake_segments = spy
+                    try:
+                        sw.bake_sdf()
+                    finally:
+                        primitives._bake_segments = real
+                    p = _cell_centres(sw)
+                    ds = np.array([seen["dist"](p, np.full(len(p), s)) for s in range(sw.num_segments)])
+                    want = np.min(np.where(np.isnan(ds), np.inf, ds), axis=0)
+                d = float(np.abs(sw.sdf_field.reshape(-1).astype(np.float64) - want).max())
+                _assert(d <= 1e-4, "sdf_field = brute-force min of the swept section over every segment",
+                        f"max diff {d}")
+        finally:
+            segment_bake.BACKEND = "auto"
+
+
 def main() -> int:
     test_spline_cases()
     test_sweep_construction()
+    test_line_segments_bake()
+    test_sweep_bake()
 
     print()
     if _failures:

@@ -18,8 +18,8 @@ Layout (2 rows x 3, back to front):
 Run:
     python Examples/Basic/example_pipes.py
 
-Startup: about 2 minutes, most of it baking the spline pipes'
-distance tables in NumPy on every start.
+Startup: about 3 s (the spline pipes' distance tables bake on the GPU;
+about 15 s without one, where they bake in NumPy).
 """
 
 import math

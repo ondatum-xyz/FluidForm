@@ -348,7 +348,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue178_spline_numpy",
         "file":    "test_issue178_spline_numpy.py",
-        "desc":    "Issue #178 regression: NumPy Spline construction matches the frozen pre-#178 reference (open/closed, uniform/adaptive, radii, degenerate, Sweep) — segments, frames, BVH, grid bounds, sampled SDF",
+        "desc":    "Issue #178 regression: NumPy Spline construction checked against brute force (open/closed, uniform/adaptive, radii, degenerate, Sweep) — segments, frames, BVH, grid bounds, sampled SDF; Spline/LineSegments/Sweep bakes = brute-force min on the NumPy and WGSL backends",
         "timeout": 180,
     },
     {

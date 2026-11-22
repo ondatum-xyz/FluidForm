@@ -16,8 +16,8 @@ Highlights:
 Run:
     python Examples/Features/example_procedural_tree.py
 
-Startup: about 2.5 minutes, nearly all of it baking the branches' distance
-grids (exact, in NumPy) on every start.
+Startup: about 4 s (the branches' distance grids bake on the GPU; about
+25 s without one, where they bake in NumPy).
 """
 
 import sys
@@ -128,8 +128,8 @@ def main():
     scene_objects = []
     
     # The finest levels all clamp to the same thickness (below), so they share
-    # one baked grid: each grid is an exact NumPy bake, and its cost grows with
-    # the cube of its resolution.
+    # one baked grid: each grid is an exact bake (a GPU compute pass, or NumPy
+    # where there is no GPU), and its cost grows with the cube of its resolution.
     merge_from = 7
     for level in range(merge_from + 1, max_depth):
         segments_by_level[merge_from] += segments_by_level.pop(level)

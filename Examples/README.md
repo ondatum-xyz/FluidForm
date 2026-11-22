@@ -90,7 +90,7 @@ Startup: about 10 s.
 tilted with `orientation=`), `Helix`, `Spline` (a variable-radius hollow
 coil, and two Splines smooth-unioned into a branch) and
 `PipeNetworkBuilder` (nodes and edges in, connected pipes out).
-Startup: about 2 min (the spline pipes' distance tables bake in NumPy every start).
+Startup: about 3 s (the spline pipes' distance tables bake on the GPU; about 15 s in NumPy without one).
 
 ### `Basic/example_grid_edits.py`
 **Grid Edits** — bake the scene to a voxel grid of distances and edit it:
@@ -431,12 +431,12 @@ point-render preview in the system image viewer. Startup: about 3 s.
 ### `Features/example_polyhex_meshing.py`
 **PolyHex Volume Meshing** — an implicit SDF converted to a hybrid
 hex/polyhedral volume mesh, rendered as a wireframe.
-Startup: about 1 min (the wireframe grid is an exact NumPy bake; the meshing takes about a second).
+Startup: about 5 s (the wireframe grid bakes on the GPU, about 75 s in NumPy without one; the meshing takes about a second).
 
 ### `Features/example_procedural_tree.py`
 **Procedural Fractal Tree** — a 10-level recursive tree from tapered
 `LineSegments`, with emissive glass leaves; BVH acceleration keeps hundreds
-of primitives interactive. Startup: about 2.5 min (the branch grids are exact NumPy bakes, every start).
+of primitives interactive. Startup: about 4 s (the branch grids bake on the GPU; about 25 s in NumPy without one).
 
 ---
 

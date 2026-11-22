@@ -63,14 +63,19 @@ exporting, the fluid step) is NumPy through the SDF IR. Scripts mostly keep work
   `SectionStrip` looked for the section's Taichi `envelope_dist`, deleted with the closures, so a vent adapter
   clipped to a circle; they now find `envelope_dist_py`.
 - **Performance.** The fluid update is about 16 ms → 0.75 ms a step, and poly-hex meshing about 800 → 100 ms,
-  on NumPy. Slower: `Spline`/segment bakes are about 5-8x slower in NumPy (a kd-tree
-  segment bake, exact minimum), a 500k-point `PointCloudField` splat about 12x slower than warm Taichi, and the
+  on NumPy. `Spline`, `LineSegments` and `Sweep` bake their distance grids in a WGSL compute pass when wgpu
+  finds a GPU (`fluidform/segment_bake.py`: a BVH walk per cell, as the Taichi kernel did): 5-30 ms a bake, e.g.
+  16 ms for a 128³ spline where Taichi took ~30 ms warm (0.2-0.4 s with its cache) and the first NumPy port 16 s.
+  Without a GPU they fall back to an exact coarse-to-fine NumPy bake: 0.5-5 s (3-4x faster than that first port on
+  128³ grids, about 1.5x slower on very dense segment sets). Slower than Taichi: a 500k-point `PointCloudField`
+  splat about 12x slower than warm Taichi, and the
   `FingeringSection` station bake (the coral labyrinth) about 20 s at construction. Startup no longer pays a kernel
-  JIT, so most examples start in 3-15 s on every run, where they took tens of seconds to minutes cold. Those that do
+  JIT, so most examples start in 3-15 s on every run, where they took tens of seconds to minutes cold;
+  `example_pipes` (about 3 s), `example_procedural_tree` (about 4 s; it shares one grid across its three finest
+  levels) and `example_polyhex_meshing` (about 5 s; its wireframe without duplicate edges, and a NumPy BVH build)
+  start in seconds with a GPU and take about 15 s, 25 s and 75 s on the NumPy fallback. Those that do
   their own geometry work before the window opens now do it in NumPy and are slower than warm Taichi:
-  `example_pipes` about 2 min and `example_procedural_tree` about 2.5 min (segment bakes; the tree now shares one grid across its
-  three finest levels at lower resolutions), `example_polyhex_meshing` about 1 min (its wireframe bake, now without duplicate
-  edges), `example_coral_vent` about 80 s and `example_coral_cores` about 30 s
+  `example_coral_vent` about 80 s and `example_coral_cores` about 30 s
   (section reports), `example_printability` about 30 s (orientation search); measured headlessly under load.
   `DiscSplittingSection` and `TransitionSection` evaluate 4-7x faster on NumPy (a BLAS matmul for the leaf centres,
   and the disc field only where it is used).
