@@ -54,7 +54,7 @@ def test_auto_enable_all_bakeable():
 def test_mixed_bakeable_and_analytic():
     """Mixed scene (bakeable + non-bakeable) should run the dual grid+analytic
     path: grid stays on for the bakeable object, has_analytic_layer flags the
-    kernels to also run the BVH analytic path for the non-bakeable one.
+    kernels to also run the analytic path for the non-bakeable one.
 
     `sync_objects_to_gpu` (SceneRenderer.py:1611-1619) auto-enables
     `use_sdf_cache` whenever the scene has *at least one* bakeable object
@@ -63,7 +63,7 @@ def test_mixed_bakeable_and_analytic():
     than disabling the cache outright when any non-bakeable object is
     present. This dual-path design is what Phase 19 in Docs/ROADMAP.md
     targets: kernels currently pay for both the grid sample and a full exact
-    BVH query wherever has_analytic_layer is set.
+    analytic query wherever has_analytic_layer is set.
     """
     print("\n[test_mixed_bakeable_and_analytic]")
     from fluidform.references import RefPlane
@@ -118,8 +118,7 @@ def test_grid_resolution():
     Phase 9's narrow-band sparse grid (which would have made this a coarse
     32³ block grid over sparse fine cells) was reverted in a1a52f8 — pointer
     SNodes aren't supported on Metal/CPU. sdf_grid is a plain dense 256³
-    field; sdf_scratch (checked separately below) is its same-shape scratch
-    buffer for filter passes.
+    field.
     """
     print("\n[test_grid_resolution]")
     b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
@@ -163,9 +162,6 @@ def bench_bake_time():
     ]
     scene = Scene(objects=objects, headless=True, res=(128, 128))
 
-    # Warm up BVH
-    scene._build_bvh()
-
     t0 = time.perf_counter()
     scene.bake_sdf_grid()
     ti.sync()
@@ -176,28 +172,6 @@ def bench_bake_time():
     # Sanity: bake should complete in under 30s on any GPU
     assert bake_ms < 30000, f"Bake took too long: {bake_ms:.1f} ms"
     print("  PASS")
-
-
-# ── Dense grid scratch buffer ────────────────────────────────────────────────
-# Phase 9's narrow-band sparse grid (sdf_coarse/_narrow_band_world/_BLOCK_SIZE)
-# was reverted in a1a52f8 (pointer SNodes unsupported on Metal/CPU backends).
-# The tests that measured sparse activation/memory savings no longer apply —
-# only the scratch-buffer prealloc check and memory-footprint report below
-# still hold against the current plain-dense 256³ implementation.
-
-def test_sdf_scratch_prealloc():
-    """sdf_scratch should be pre-allocated at grid_res, not per-call.
-
-    Guards against the memory leak this fixed: gaussian()/mean()/median()
-    used to allocate a fresh `ti.field(shape=grid_res)` on every call.
-    """
-    print("\n[test_sdf_scratch_prealloc]")
-    b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
-    scene = Scene(objects=[b], headless=True, res=(64, 64))
-    assert hasattr(scene, 'sdf_scratch'), "scene.sdf_scratch not found"
-    assert scene.sdf_scratch.shape == scene.grid_res, \
-        f"sdf_scratch shape {scene.sdf_scratch.shape} != grid_res {scene.grid_res}"
-    print(f"  sdf_scratch shape: {scene.sdf_scratch.shape}  PASS")
 
 
 def bench_grid_memory_footprint():
@@ -214,12 +188,7 @@ def bench_grid_memory_footprint():
 
     n = scene.grid_res[0]
     dense_bytes = (n ** 3) * 4          # sdf_grid: f32
-    scratch_bytes = (n ** 3) * 4        # sdf_scratch: f32, same shape
-    total_bytes = dense_bytes + scratch_bytes
-
     print(f"  sdf_grid:     {dense_bytes / 1e6:.1f} MB  ({n}³ f32)")
-    print(f"  sdf_scratch:  {scratch_bytes / 1e6:.1f} MB  ({n}³ f32)")
-    print(f"  Total:        {total_bytes / 1e6:.1f} MB")
     assert dense_bytes == 256**3 * 4, \
         f"Expected 256³ f32 grid (64MB), got {n}³ ({dense_bytes/1e6:.1f}MB) — grid_res changed?"
     print("  PASS")
@@ -240,7 +209,6 @@ if __name__ == "__main__":
 
     print()
     print("── Grid storage invariants ──────────────────────────────────")
-    test_sdf_scratch_prealloc()
     bench_grid_memory_footprint()
 
     print("\n" + "=" * 60)

@@ -84,31 +84,25 @@ SUITES: list[dict] = [
         "name":    "scene_sdf",
         "tags":    ["gpu"],
         "file":    "test_scene_sdf.py",
-        "desc":    "GPU SDF dispatch, type_id coverage, BVH vs. linear-scan agreement",
+        "desc":    "Scene SDF queries through the IR: per-object distances, nearest id / union min, every primitive (incl. field-backed, CSG, MeshObject) is real geometry, Pyramid far-field sign",
         "timeout": 180,
     },
     {
         "name":    "sdf_ir",
         "file":    "test_sdf_ir.py",
-        "desc":    "SDF IR prototype: NumPy/Taichi backends vs existing SDFs, compile cache, bounds, Lipschitz",
-        "timeout": 120,
-    },
-    {
-        "name":    "sdf_ir_routing",
-        "file":    "test_sdf_ir_routing.py",
-        "desc":    "SDF IR phase 2: GeometryObject operators build IR; same SDF as the closures",
+        "desc":    "SDF IR prototype: closed-form NumPy formulas vs the objects, NumPy/Taichi backends vs the object API, compile cache, bounds, Lipschitz",
         "timeout": 120,
     },
     {
         "name":    "sdf_ir_nodes",
         "file":    "test_sdf_ir_nodes.py",
-        "desc":    "SDF IR: closed-form primitives and lattices as IR nodes, vs the class SDFs on NumPy/Taichi/WGSL, with sampled bounds and Lipschitz checks",
+        "desc":    "SDF IR: closed-form primitives and lattices as IR nodes, vs the pre-step-5 Taichi SDFs (frozen goldens) and the field-backed class SDFs on NumPy/Taichi/WGSL, operators vs the old closures, sampled bounds and Lipschitz, user hooks raise",
         "timeout": 300,
     },
     {
         "name":    "sdf_ir_domain",
         "file":    "test_sdf_ir_domain.py",
-        "desc":    "SDF IR: bend, tile and the pattern operators as IR nodes, vs the closure path on NumPy/Taichi/WGSL, with sampled bounds and Lipschitz checks",
+        "desc":    "SDF IR: bend, tile and the pattern operators as IR nodes, the object's .SDF vs NumPy/Taichi/WGSL, with sampled bounds and Lipschitz checks",
         "timeout": 300,
     },
     {
@@ -138,13 +132,13 @@ SUITES: list[dict] = [
     {
         "name":    "geometry_evaluate",
         "file":    "test_geometry_evaluate.py",
-        "desc":    "GeometryObject.evaluate(points): Taichi-free SDF sampling through the IR (NumPy, WGSL) vs the object's own Taichi .SDF; Native parts raise",
+        "desc":    "GeometryObject.evaluate(points): Taichi-free SDF sampling through the IR (NumPy, WGSL) vs the object's .SDF and a closed-form box; a user Taichi SDF raises the direct_sdf TypeError; region_distance",
         "timeout": 300,
     },
     {
         "name":    "scene_sampling",
         "file":    "test_scene_sampling.py",
-        "desc":    "scene_sampling.sample_grid: a Scene's SDF on a grid through the IR (NumPy, WGSL) vs the Taichi export kernel, unions/subtractions/disabled/reference objects; declines Native objects; mesh_scene unchanged",
+        "desc":    "scene_sampling.sample_points/sample_grid vs NumPy references (unions/subtractions/disabled/reference objects), WGSL sign, min(grid, union) beside non-bakeable objects, rendered grid, mesh/printability/voxelizer",
         "timeout": 300,
     },
     {
@@ -162,7 +156,7 @@ SUITES: list[dict] = [
     {
         "name":    "grid_store",
         "file":    "test_grid_store.py",
-        "desc":    "GridStore: the scene's baked grid on the CPU (lazy read-back after a bake, edits write through to sdf_grid, versions), Scene edits keep both equal, the WGSL grid sampler vs scene_sampling.grid_values and Taichi's sample_sdf_grid, buffer re-upload only after a change (WGSL checks need wgpu)",
+        "desc":    "GridStore: the scene's baked grid on the CPU (lazy read-back after a bake, edits write through to sdf_grid, versions), Scene edits keep both equal, the WGSL grid sampler vs scene_sampling.grid_values (a synthetic grid and a shelled scene), buffer re-upload only after a change (WGSL checks need wgpu)",
         "timeout": 300,
     },
     {
@@ -180,7 +174,7 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_thin_wall",
         "file":    "test_wgsl_thin_wall.py",
-        "desc":    "Rays and light through thin walls on WGSL (#286): a baked shell half a cell thick round a cavity shows no cavity and casts its full shadow (bake.keep_thin), shadow rays converge on the lattice goldens, trace hits on an over-estimating field are refined onto the surface (needs wgpu)",
+        "desc":    "Rays and light through thin walls on WGSL (#286): shadow rays converge on the lattice goldens, trace hits on an over-estimating field are refined onto the surface (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
@@ -222,7 +216,7 @@ SUITES: list[dict] = [
     {
         "name":    "fluid_numpy",
         "file":    "test_fluid_numpy.py",
-        "desc":    "FluidSystem's NumPy simulation vs the Taichi kernel (walls, IR obstacles, a Taichi-only obstacle), spawn/set/reset, the Taichi copy on and off, a fluid stepping in the WGSL window",
+        "desc":    "FluidSystem's NumPy simulation (walls and floor vs the rules per particle, IR obstacles, a Taichi-only obstacle raises), spawn/set/reset, the Taichi copy on and off, a fluid stepping in the WGSL window",
         "timeout": 900,
     },
     {
@@ -235,7 +229,7 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_headless",
         "file":    "test_wgsl_headless.py",
-        "desc":    "Headless scenes on the WGSL renderer: the backend choice, render() accumulating to render_image with no Taichi render kernel, a script's edits and res on the next frame, picking/show/start, the Taichi fallback for an unbounded direct_sdf part (needs wgpu)",
+        "desc":    "Headless scenes on the WGSL renderer: the backend choice, render() accumulating to render_image with no Taichi render kernel, a script's edits and res on the next frame, picking/show/start, a direct_sdf part refused at Scene build (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
@@ -256,7 +250,7 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_bake",
         "file":    "test_wgsl_bake.py",
-        "desc":    "direct_sdf (Native) parts baked into grids for the WGSL renderer: the field to a cell inside the box and a lower bound outside, a loose box tightened, swapped leaves under IR operators and a reused bake, the backend check, a path trace vs the composed shape, a get_material override baked as a paint vs Taichi (needs wgpu)",
+        "desc":    "What the WGSL renderer still bakes: a get_material override as a paint (colours, cache, rendered grade), the path tracer's reach past 1000 units, glass over an opaque part keeps its tint (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
@@ -295,7 +289,7 @@ SUITES: list[dict] = [
     {
         "name":    "direct_sdf_guide",
         "file":    "test_direct_sdf_guide.py",
-        "desc":    "Docs/DIRECT_SDF_TO_IR.md run: a user direct_sdf class is Native, the composed equivalent is IR with the same field, subclass rules, bounds, WGSL/Slang refusal of Native",
+        "desc":    "Docs/DIRECT_SDF_TO_IR.md run: a user direct_sdf class raises a TypeError naming CustomSDF (to_ir, Scene, replace_objects, CSG operand, operators, an .SDF set on an object); the composed and CustomSDF washers agree; subclass rules; the composition on WGSL/Slang",
         "timeout": 300,
     },
     {
@@ -373,7 +367,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue171_rounded_cylinder",
         "file":    "test_issue171_rounded_cylinder.py",
-        "desc":    "Issue #171 regression: RoundedCylinder is `radius` wide and `height` tall — SDF probes (side, top, rounded corner, centre) on the primitive and the GPU dispatch, tight aabb_hint",
+        "desc":    "Issue #171 regression: RoundedCylinder is `radius` wide and `height` tall — SDF probes (side, top, rounded corner, centre) on .SDF and evaluate(), tight aabb_hint",
         "timeout": 180,
     },
     {
@@ -399,13 +393,13 @@ SUITES: list[dict] = [
     {
         "name":    "issue172_primitive_sdfs",
         "file":    "test_issue172_primitive_sdfs.py",
-        "desc":    "Issue #172 regression: Pyramid, Pipe (mean radius) and Octahedron are exact SDFs on both SDF() and the GPU dispatch, vs brute-force triangle / annulus ground truth; aabb_hint contains the solid",
+        "desc":    "Issue #172 regression: Pyramid, Pipe (mean radius) and Octahedron are exact SDFs on both SDF() and evaluate(), vs brute-force triangle / annulus ground truth; aabb_hint contains the solid",
         "timeout": 180,
     },
     {
         "name":    "lattice_invert_gpu",
         "file":    "test_lattice_invert_gpu.py",
-        "desc":    "Lattice.invert reaches the GPU: inverted/non-inverted sheet TPMS are disjoint via the scene path, main and CSG aux slots",
+        "desc":    "Lattice.invert on the GPU: WGSL evaluate of inverted/non-inverted sheet TPMS (incl. CSG) matches NumPy (needs wgpu)",
         "timeout": 600,
     },
     {
@@ -417,26 +411,26 @@ SUITES: list[dict] = [
     {
         "name":    "direct_sdf_objects",
         "file":    "test_direct_sdf_objects.py",
-        "desc":    "direct_sdf duck-typed dispatch protocol (type_id=33, BVH AABB, queries) + name/describe() identity + SceneIO round-trip",
+        "desc":    "A direct_sdf class is refused with a TypeError naming CustomSDF; a CustomSDF replacement's queries and scene box; name/describe() identity + SceneIO round-trip",
         "timeout": 60,
     },
     {
         "name":    "issue59_sdf_cache_sah",
         "file":    "test_issue59_sdf_cache_sah.py",
-        "desc":    "Issue #59: persistent sdf_cache preference across sync/tier switch, cost-weighted SAH BVH invariants (depth ≤ GPU stack, tie-break balance), >32 grid-object unroll warning",
+        "desc":    "Issue #59: persistent sdf_cache preference across sync/tier switch, _require_grid pin; scene_aabb holds every object (overlapping, mixed, nested)",
         "timeout": 120,
     },
     {
         "name":    "fluid_sdf",
         "tags":    ["slow"],
         "file":    "test_fluid_sdf.py",
-        "desc":    "Phase 11 fluid SDF: type_id assignment, metaball SDF sign, BVH AABB tracking, per-frame dirty flag, visibility hit",
+        "desc":    "Phase 11 fluid SDF: the scene registers the fluid, metaball SDF sign, the scene box tracks the particles (spawn and physics steps), visibility hit",
         "timeout": 180,
     },
     {
         "name":    "fluid_export",
         "file":    "test_fluid_export.py",
-        "desc":    "Phase 12 fluid export: freeze_fluid no-particle None, spherical cluster mesh, volume tolerance, STL file write, Phase 10 signature regression",
+        "desc":    "Phase 12 fluid export: freeze_fluid no-particle None, spherical cluster mesh, volume tolerance, STL file write",
         "timeout": 300,
     },
     {
@@ -485,7 +479,7 @@ SUITES: list[dict] = [
     {
         "name":    "csg_sync_hazard",
         "file":    "test_csg_sync_hazard.py",
-        "desc":    "Deep CSG chains stay valid for direct .SDF sampling, only rejected once actually synced to a GPU Scene",
+        "desc":    "Deep CSG chains and composed operands compose, evaluate correctly and render whole in a Scene",
         "timeout": 30,
     },
     {
@@ -508,12 +502,6 @@ SUITES: list[dict] = [
         "timeout": 45,
     },
     {
-        "name":    "issue65_phase_c_cell_lists",
-        "file":    "test_issue65_phase_c_cell_lists.py",
-        "desc":    "Issue #65 Phase C: per-cell candidate lists never overestimate ground-truth SDF, disabled for fluid/empty scenes",
-        "timeout": 60,
-    },
-    {
         "name":    "material_editor",
         "file":    "test_material_editor.py",
         "desc":    "Material editor / f32-epsilon fix: _f32_eq correctness, controls-window Material tab presence and ordering",
@@ -529,7 +517,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue89_references_render",
         "file":    "test_issue89_references_render.py",
-        "desc":    "Issue #89 regression: References (Gizmo/RefPlane/RefLine) direct_sdf dispatch, BVH bounds, ray_cast, headless render, per-axis Gizmo materials",
+        "desc":    "Issue #89 regression: References (Gizmo/RefPlane/RefLine) IR forms, scene box, ray_cast, headless render, per-axis Gizmo materials",
         "timeout": 60,
     },
     {
@@ -547,7 +535,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue90_pointcloud_aabb",
         "file":    "test_issue90_pointcloud_aabb.py",
-        "desc":    "Issue #90 regression: PointCloud BVH leaf AABB no longer double-counts center (load_from_numpy + add_points paths)",
+        "desc":    "Issue #90 regression: PointCloud scene box no longer double-counts center (load_from_numpy + add_points paths)",
         "timeout": 60,
     },
     {
@@ -635,12 +623,6 @@ SUITES: list[dict] = [
         "file":    "test_issue114_s1_materials_loads.py",
         "desc":    "Issue #114 S1: mechanical material library and constants; supports, forces, pressure and gravity rasterised onto voxel-grid nodes (face support, force sums, pressure = p*pi*r^2, rho*V*g); Scene -> SceneVoxelizer -> per-object densities -> ti.ndarray",
         "timeout": 300,
-    },
-    {
-        "name":    "primitive_dispatch_parity",
-        "file":    "test_primitive_dispatch_parity.py",
-        "desc":    "Renderer primitive dispatch (evaluate_single_sdf) == each primitive's own SDF(p) at random points, rotated and translated, for every dispatched type (cones up, down and truncated); Pyramid, Pipe, Octahedron reported as known mismatches",
-        "timeout": 600,
     },
     {
         "name":    "example_basic_new",
@@ -759,7 +741,7 @@ SUITES: list[dict] = [
     {
         "name":    "certified_bounds",
         "file":    "test_certified_bounds.py",
-        "desc":    "Bounds certificates: point queries and first hits preserved after edits, stale grids never prune, unbounded objects outside the root box",
+        "desc":    "Bounds certificates: validated and invalidated after edits, a certificate wins over the shape box and falls back when stale, the scene box holds unions",
         "timeout": 180,  # ~27 s locally
         "runner":  "pytest",
     },

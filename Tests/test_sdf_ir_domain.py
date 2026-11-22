@@ -5,8 +5,8 @@ SDF IR: the domain operators that used to be closures -- `apply_bend`,
 `tile`, the three `apply_pattern_*` and `surface_roughen` -- as IR nodes
 (Bend, Tile, PatternLinear, PatternGrid, PatternCircular, Roughen).
 
-  D1  routing: each operator builds an IR tree with no Native part, and the
-      same field as the closure path (routing off)
+  D1  routing: each operator builds its IR node at the root, and the object's
+      Taichi .SDF (lowered from that tree) equals the NumPy reference
   D2  NumPy reference and Taichi lowering (live and specialised) agree
   D3  analysis: sampled points of every sublevel set lie inside `bounds`
       (an infinite tile is unbounded); sampled gradients stay below
@@ -31,7 +31,6 @@ import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 
 import fluidform as ff
-from fluidform import ir
 from fluidform import primitives as P
 from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
 
@@ -103,14 +102,6 @@ CASES = {
 }
 
 
-def pair(make, routing):
-    ir.set_routing(routing)
-    try:
-        return make()
-    finally:
-        ir.set_routing(True)
-
-
 def frac_close(a, b, tol, frac=0.999):
     """Folds jump at cell and sector edges, where f32 and f64 round a point to
     different copies; everywhere else the fields must agree."""
@@ -128,14 +119,13 @@ def tol_for(name):
 
 
 def test_routing():
-    print("D1 routing: IR tree == closure path")
+    print("D1 routing: the object's IR tree, its Taichi .SDF == NumPy")
     for name, (make, root, _) in CASES.items():
-        new, old = pair(make, True), pair(make, False)
-        tree = new.to_ir()
-        no_native = not any(isinstance(x, n.Native) for x in n.walk(tree))
+        obj = make()
+        tree = obj.to_ir()
         tol, frac = tol_for(name)
-        ok, fr, err = frac_close(class_sdf(new), class_sdf(old), tol, frac)
-        check(f"{name}: {root.__name__}, no Native part, == closure", ok and no_native and type(tree) is root,
+        ok, fr, err = frac_close(class_sdf(obj), numpy_eval.evaluate(tree, PTS.astype(np.float64)), tol, frac)
+        check(f"{name}: {root.__name__}, .SDF == NumPy", ok and type(tree) is root,
               f"{fr:.4f} within tolerance, max err {err:.1e}")
 
 
@@ -193,7 +183,7 @@ def test_analysis():
         tree = make().to_ir()
         lip = analysis.lipschitz(tree, native=math.nan)
         if any(isinstance(x, n.Bend) for x in n.walk(tree)) or math.isnan(lip):
-            check(f"{name}: no proven Lipschitz constant (treated like Native)", math.isnan(lip))
+            check(f"{name}: no proven Lipschitz constant", math.isnan(lip))
             continue
         pts_l = RNG.uniform(-3.5, 3.5, (60_000, 3))
         _, grad = sample_gradient(tree, pts_l)
@@ -231,7 +221,7 @@ def test_edges():
         obj = ff.Sphere(center=V(0, 0, 0), radius=0.3).apply_pattern_linear((1.0, 0.0, 0.0), 1.0, c)
         line = np.array([[x, 0.0, 0.0] for x in range(-6, 7)], dtype=np.float32)
         copies = int((class_sdf(obj, line) < 0).sum())
-        check(f"the class closure's pattern_linear count {c} gives {c} copies", copies == c, f"{copies}")
+        check(f"the object's pattern_linear count {c} gives {c} copies", copies == c, f"{copies}")
     # an infinite tile of a bounded thing leaves a periodic field
     tl = n.Tile(n.Sphere(0.4), (1.5, 0.0, 0.0))
     d = numpy_eval.evaluate(tl, np.array([[0.0, 0.0, 0.0], [1.5, 0.0, 0.0], [-7.5, 0.0, 0.0], [0.75, 0.0, 0.0]]))

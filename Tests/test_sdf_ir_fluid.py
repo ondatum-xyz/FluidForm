@@ -3,7 +3,7 @@ Tests/test_sdf_ir_fluid.py
 ==========================
 SDF IR: `FluidSystem` as a `FluidSet` node over its live particles.
 
-  F1  routing: a FluidSystem builds one FluidSet (no Native) equal to the
+  F1  routing: a FluidSystem builds one FluidSet equal to the
       class SDF (a lower-bound start value, order-dependent smooth union,
       neighbour cells only); negative coordinates are in reach with an origin
       below zero (issue #225); an empty fluid is the start value
@@ -86,8 +86,8 @@ def test_routing():
     pts = sample()
     d = class_sdf(f, pts)
     err = np.abs(numpy_eval.evaluate(tree, pts) - d).max()
-    check("a FluidSystem: one FluidSet, no Native, == the class SDF",
-          isinstance(tree, n.FluidSet) and not any(isinstance(x, n.Native) for x in n.walk(tree)) and err < TOL,
+    check("a FluidSystem: one FluidSet == the class SDF",
+          isinstance(tree, n.FluidSet) and err < TOL,
           f"max err {err:.1e}")
     pos = f.pos.to_numpy()[:150].astype(np.float64)
     a_p = np.linalg.norm(pts[:, None, :] - pos[None], axis=2).min(axis=1) - f.radius

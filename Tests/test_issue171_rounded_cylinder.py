@@ -8,11 +8,11 @@ Background
 RoundedCylinder used IQ's sdRoundedCylinder verbatim. Its outer radius is
 ``2*ra`` and its height grows by ``2*rb``, so
 ``RoundedCylinder(radius=3, rounding=1, height=8)`` was 12 across and 10
-tall instead of 6 x 8. The primitive's SDF, the GPU dispatch
-(``_sdf_rounded_cylinder``, type_id 20) and ``aabb_hint`` all now use the
+tall instead of 6 x 8. The primitive's IR (and so its Taichi ``.SDF``,
+lowered from it, and ``evaluate``) and ``aabb_hint`` all now use the
 documented outer dimensions with the rounding inset.
 
-This probes both SDF paths at known points: side wall, top face, the
+This probes the Taichi ``.SDF`` and NumPy ``evaluate`` at known points: side wall, top face, the
 rounded corner, the centre and the axis above the top. It also checks
 aabb_hint is tight.
 
@@ -33,7 +33,6 @@ import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
 
 from fluidform.primitives import RoundedCylinder
-from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -75,22 +74,13 @@ def _probe_prim(obj: ti.template(), pts: ti.types.ndarray(dtype=ti.math.vec3, nd
         out[i] = obj.SDF(pts[i])
 
 
-@ti.kernel
-def _probe_dispatch(s: ti.template(), pts: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-                    out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-    for i in pts:
-        out[i] = s._sdf_rounded_cylinder(pts[i], ti.math.vec4(R, RB, H, 0.0))
-
-
 def test_probes():
     obj = RoundedCylinder(center=ti.Vector([0.0, 0.0, 0.0]), radius=R, rounding=RB, height=H)
-    scene = Scene(headless=True, res=(16, 16))
     pts = np.array([p for _, p, _ in PROBES], dtype=np.float32)
     prim = np.zeros(len(pts), dtype=np.float32)
-    disp = np.zeros(len(pts), dtype=np.float32)
     _probe_prim(obj, pts, prim)
-    _probe_dispatch(scene, pts, disp)
-    for path, vals in (("RoundedCylinder.SDF", prim), ("_sdf_rounded_cylinder", disp)):
+    numpy_vals = obj.evaluate(pts.astype(np.float64))
+    for path, vals in (("RoundedCylinder.SDF", prim), ("RoundedCylinder.evaluate", numpy_vals)):
         print(f"\n[{path}]")
         for (label, _, want), got in zip(PROBES, vals):
             _assert(abs(got - want) < 1e-5, f"{label}: {want:+.4f}", f"got {got:+.6f}")

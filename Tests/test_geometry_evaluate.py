@@ -3,13 +3,15 @@ Tests/test_geometry_evaluate.py
 ===============================
 `GeometryObject.evaluate(points)`: the Taichi-free way to sample an object's
 SDF (stage 1 of Docs/plans/taichi_removal.md). It goes through the IR on NumPy
-or WGSL, and must agree with the object's own Taichi `.SDF`.
+or WGSL, and must agree with the object's Taichi `.SDF` (lowered from the
+same IR) and, for a box, with the closed form.
 
-  E1  library primitives and CSG: NumPy and WGSL agree with `.SDF` in float32
-  E2  an object with a Native part raises instead of returning a wrong value
+  E1  library primitives and CSG: NumPy and WGSL agree with `.SDF` in float32;
+      a box agrees with its closed-form distance
+  E2  a user class with its own Taichi SDF raises the direct_sdf TypeError
   E3  a bad backend name raises
-  E4  physics `region_distance` samples through evaluate() and keeps the
-      Taichi path for a Native part
+  E4  physics `region_distance` samples through evaluate(), takes a plain
+      callable, and raises the direct_sdf TypeError for a user Taichi class
 
 Run standalone:
     python Tests/test_geometry_evaluate.py
@@ -76,6 +78,10 @@ def test_backends():
         have_wgsl = wgsl_run.available()
     except Exception:
         have_wgsl = False
+    q = np.abs(pts) - np.array([1.0, 0.5, 0.7])
+    closed = np.linalg.norm(np.maximum(q, 0.0), axis=1) + np.minimum(q.max(axis=1), 0.0)
+    err = float(np.abs(cases()["box"].evaluate(pts) - closed).max())
+    check("box: numpy == the closed form", err < 1e-12, f"max err {err:.1e}")
     for name, obj in cases().items():
         ref = taichi_values(obj, pts)
         err = float(np.abs(obj.evaluate(pts) - ref).max())
@@ -111,9 +117,9 @@ def test_errors():
     c = Custom()
     try:
         c.evaluate(np.zeros((1, 3)))
-        check("a Native part raises", False)
-    except NotImplementedError:
-        check("a Native part raises", True)
+        check("a user Taichi SDF raises the direct_sdf TypeError", False)
+    except TypeError as e:
+        check("a user Taichi SDF raises the direct_sdf TypeError", "CustomSDF" in str(e))
     try:
         Sphere(center=V(0, 0, 0), radius=1.0).evaluate(np.zeros((1, 3)), backend="cuda")
         check("a bad backend raises", False)
@@ -137,8 +143,13 @@ def test_region_distance():
         def SDF(self, p):
             return p.norm() - 1.0
 
-    got = region_distance(Ball(), pts)
-    check("Native object: Taichi fallback", float(np.abs(got - (np.linalg.norm(pts, axis=1) - 1.0)).max()) < 2e-4)
+    try:
+        region_distance(Ball(), pts)
+        check("a user Taichi class raises the direct_sdf TypeError", False)
+    except TypeError as e:
+        check("a user Taichi class raises the direct_sdf TypeError", "CustomSDF" in str(e))
+    got = region_distance(lambda p: np.linalg.norm(p, axis=1) - 1.0, pts)
+    check("a plain callable region", float(np.abs(got - (np.linalg.norm(pts, axis=1) - 1.0)).max()) < 1e-12)
 
 
 if __name__ == "__main__":

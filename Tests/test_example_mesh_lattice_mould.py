@@ -4,7 +4,7 @@ test_example_mesh_lattice_mould.py — scan to SLS lattice part and printed sand
 ===================================================================================
 Examples/Advanced/example_mesh_lattice_mould.py, on NumPy or WGSL (no Taichi):
 
-S1  Every part is a CustomSDF reading the bunny as an input (no Native part),
+S1  Every part is a CustomSDF reading the bunny as an input,
     its NumPy and WGSL forms agree, and it is positive outside its bounds
 S2  Every part's field is LIPSCHITZ-Lipschitz (measured), so the tracer can't
     tunnel; this also catches a non-monotonic import field
@@ -52,7 +52,6 @@ from scipy import ndimage
 
 import example_mesh_lattice_mould as E
 from fluidform.custom_sdf import CustomSDF
-from fluidform.ir import nodes
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -135,7 +134,7 @@ def _thin_note(n_thin, what):
 def test_parity():
     print("\nS1  CustomSDF, NumPy vs WGSL, bounds")
     for key, o in PART.items():
-        _assert(isinstance(o, CustomSDF) and not any(isinstance(nd, nodes.Native) for nd in nodes.walk(o.to_ir())),
+        _assert(isinstance(o, CustomSDF) and o.to_ir() is not None,
                 f"{NAMES[key]}: a CustomSDF with the bunny as input")
         lo, hi = map(np.asarray, o.sdf_bounds())
         P = lo - 2.0 + RNG.random((150_000, 3)) * (hi - lo + 4.0)

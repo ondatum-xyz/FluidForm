@@ -5,7 +5,7 @@ test_example_mechanical_assembly.py — the printed gearbox housing example
 Examples/Advanced/example_mechanical_assembly.py, on WGSL where there's an
 adapter (NumPy otherwise), no Taichi kernels:
 
-S1  Every part is a CustomSDF with no Native node, and its NumPy and WGSL
+S1  Every part is a CustomSDF (it has an IR form), and its NumPy and WGSL
     forms agree to f32 precision (printed, as-printed and cast builds)
 S2  Every part's field is positive outside the bounds it reports
 S3  Gears: each has its tooth count round the pitch circle, a pinion tooth
@@ -109,8 +109,8 @@ def test_parity():
               ("cast", E.build_gearbox_objects(baseline="cast")[0])]
     for tag, objs in builds:
         for o in objs:
-            _assert(isinstance(o, CustomSDF) and not any(isinstance(n, nodes.Native) for n in nodes.walk(o.to_ir())),
-                    f"{tag} {o.name}: a CustomSDF, no Native node")
+            _assert(isinstance(o, CustomSDF) and o.to_ir() is not None,
+                    f"{tag} {o.name}: a CustomSDF with an IR form")
             if not WGSL:
                 continue
             lo, hi = _box(o)

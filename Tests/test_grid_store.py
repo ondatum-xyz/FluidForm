@@ -130,17 +130,11 @@ def test_wgsl_sampler():
     g_lo, g_hi = sc.grid_bounds_min[None].to_numpy(), sc.grid_bounds_max[None].to_numpy()
     rng = np.random.default_rng(5)
     q = (g_lo - 0.3 + rng.random((20000, 3)) * (g_hi - g_lo + 0.6)).astype(np.float32)
-    taichi = np.zeros(len(q), np.float32)
-
-    @ti.kernel
-    def probe(a: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), b: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(a.shape[0]):
-            b[i] = sc.sample_sdf_grid(a[i])
-
-    probe(q, taichi)
+    from fluidform.scene_sampling import _grid_values
+    taichi = _grid_values(sc, q)
     wg = sc.grid_store.sample_wgsl(q, g_lo, g_hi, sc.grid_size[None].to_numpy())
     e = float(np.abs(wg - taichi).max())
-    check("Taichi's sample_sdf_grid on a shelled 256^3 grid, to 1e-5", e < 1e-5, f"max {e:.2e}")
+    check("the NumPy grid lookup on a shelled 256^3 grid, to 1e-5", e < 1e-5, f"max {e:.2e}")
     buf = store.buffer()
     check("the buffer is reused while the grid is unchanged", store.buffer() is buf)
     store.set(store.array - 0.5)

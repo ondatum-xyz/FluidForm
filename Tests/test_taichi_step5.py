@@ -82,7 +82,6 @@ def test_bake_from_ir():
     print("\n[3 bake_sdf_grid]")
     s = _scene()
     s.sync_objects_to_gpu()
-    s._build_bvh()
     s._update_grid_bounds()
     s.bake_sdf_grid()
     grid = s.grid_store.array

@@ -2,12 +2,9 @@
 Docs/plans/taichi_removal.md).
 
 `sample_grid(scene, origin, step, shape)` returns the scene's signed distance
-(the union of its non-reference objects, as `Scene.scene_sdf_with_id` computes
-it) on a (nx, ny, nz) float32 grid, through the IR on NumPy or WGSL, or None
-when the scene can't be described that way: an object with a Native part (a
-user direct_sdf class, or routing switched off), or, for ``rendered=True``, a
-scene that mixes grid edits with non-bakeable objects. Callers then use
-their Taichi kernel.
+(the union of its non-reference objects) on a (nx, ny, nz) float32 grid,
+through the IR on NumPy or WGSL; with ``rendered=True`` the field as the
+renderer marches it, which includes the baked grid's edits.
 """
 import numpy as np
 
@@ -17,26 +14,26 @@ from .references import References
 _WGSL_MIN_SAMPLES = 200_000
 
 
-def _trees(scene):
-    """(trees, object indices) of the scene's SDF objects, or None if any
-    can't be used. Indices are positions in ``scene.objects``, the ids the
-    renderer's object buffer uses."""
-    from .ir import nodes as n, scene_field
+def _trees(scene, only=None):
+    """(trees, object indices) of the scene's SDF objects (``only``: these
+    indices instead). Indices are positions in ``scene.objects``, the ids
+    the renderer reports."""
+    from .ir import scene_field
     trees, idx = [], []
     influence = scene_field.state(scene)
     for i, obj in enumerate(scene.objects):
-        if isinstance(obj, References) or not getattr(obj, "enabled", True):
+        if only is not None:
+            if i not in only:
+                continue
+        elif isinstance(obj, References) or not getattr(obj, "enabled", True):
             continue
-        tree = scene_field.with_field(obj.to_ir(), scene, influence)   # a field-driven lattice as rendered
-        if any(isinstance(nd, n.Native) for nd in n.walk(tree)):
-            return None
-        trees.append(tree)
+        trees.append(scene_field.with_field(obj.to_ir(), scene, influence))   # a field-driven lattice as rendered
         idx.append(i)
     return trees, idx
 
 
 def grid_values(grid, gmin, gmax, pts):
-    """``Scene.sample_sdf_grid`` on NumPy: the baked ``grid`` (an (n, n, n)
+    """The renderer's grid lookup on NumPy: the baked ``grid`` (an (n, n, n)
     array over the box ``gmin..gmax``) at each row of ``pts``, smoothstep-
     trilinear inside the box, the distance to the box (+ 0.1) outside it, and
     the kernel's value 100 for a neighbour fetched past the last index."""
@@ -111,47 +108,42 @@ def _evaluate_points(scene, trees, idx, pts, backend, with_ids):
 
 
 def sample_points(scene, points, backend="auto", with_ids=False):
-    """The objects' union (``Scene.scene_sdf_with_id``) at each row of ``points``;
-    ``(distance, ids)`` with ``with_ids``. None if the scene can't be sampled this way
-    (an object with a Native part)."""
-    got = _trees(scene)
-    if got is None:
-        return None
+    """The objects' union at each row of ``points``; ``(distance, ids)`` with
+    ``with_ids``."""
     pts = np.asarray(points, np.float64).reshape(-1, 3)
-    d, ids = _evaluate_points(scene, *got, pts, backend, with_ids)
+    d, ids = _evaluate_points(scene, *_trees(scene), pts, backend, with_ids)
     return (d, ids) if with_ids else d
 
 
-def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rendered=False):
+def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rendered=False, only=None):
     """The scene's SDF on the grid ``origin + (i, j, k) * step``: the objects'
-    union (``Scene.scene_sdf_with_id``), or with ``rendered=True`` the field
-    as the renderer marches it (``Scene.rendered_sdf``), which includes the
-    baked grid's edits (offset, shell, smoothen, booleans). With ``with_ids``
-    also the index in ``scene.objects`` of the object with the lowest value
-    at each sample (-1 where there is none); returns ``(distance, ids)``.
-    None if the scene can't be sampled this way."""
+    union, or with ``rendered=True`` the field as the renderer marches it,
+    which includes the baked grid's edits (offset, shell, smoothen,
+    booleans): the grid when the cache is on, min()ed with the objects'
+    union when there are non-bakeable objects (or instead of the grid, with
+    the cache off). With ``with_ids`` also the index in ``scene.objects`` of
+    the object with the lowest value at each sample (-1 where there is
+    none); returns ``(distance, ids)``. ``only``: the indices in
+    ``scene.objects`` to sample (their union; references included), instead
+    of every enabled object."""
     use_grid = rendered and scene.has_grid_edits
-    if use_grid and (scene.has_analytic_objects or not int(scene.use_sdf_cache[None])):
-        return None   # the renderer min()s the grid with an analytic layer there
-    got = _trees(scene) if (not use_grid or with_ids) else ([], [])
-    if got is None:
-        return None
-    trees, idx = got
+    cache = bool(int(scene.use_sdf_cache[None]))
+    analytic = not use_grid or scene.has_analytic_objects or not cache
+    trees, idx = _trees(scene, only) if (analytic or with_ids) else ([], [])
     nx, ny, nz = (int(s) for s in shape)
     o = np.asarray(origin, np.float64)
     st = np.asarray(step, np.float64)
     ijk = np.stack(np.meshgrid(np.arange(nx), np.arange(ny), np.arange(nz), indexing="ij"), -1)
     pts = o + ijk.reshape(-1, 3) * st
-    if use_grid:
-        d = _grid_values(scene, pts)
-        ids = np.full(len(pts), -1, np.int32)
-        if with_ids:
-            ids = _evaluate_points(scene, trees, idx, pts, backend, True)[1]
-    else:
-        d = np.empty(len(pts), np.float32)
-        ids = np.empty(len(pts), np.int32)
+    d = np.full(len(pts), 1e10, np.float32)
+    ids = np.full(len(pts), -1, np.int32)
+    if with_ids or analytic:
         for lo in range(0, len(pts), _CHUNK):
             d[lo:lo + _CHUNK], ids[lo:lo + _CHUNK] = _evaluate_points(
                 scene, trees, idx, pts[lo:lo + _CHUNK], backend, with_ids)
+        if not analytic:
+            d[:] = 1e10      # only the ids were wanted
+    if use_grid and cache:
+        d = np.minimum(d, _grid_values(scene, pts))
     d = d.reshape(nx, ny, nz)
     return (d, ids.reshape(nx, ny, nz)) if with_ids else d

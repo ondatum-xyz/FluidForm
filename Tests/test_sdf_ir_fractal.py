@@ -4,7 +4,7 @@ Tests/test_sdf_ir_fractal.py
 SDF IR: `FractalManifold` as a `FractalTree` node.
 
   F1  routing: a manifold builds one FractalTree (placed by centre and
-      orientation), no Native part, and equals the class SDF; two manifolds
+      orientation), and equals the class SDF; two manifolds
       of one spec share a structure
   F2  NumPy reference, Taichi lowering (live and specialised) and the class
       agree, for mirrored and unmirrored trees, sharp and filleted
@@ -84,8 +84,8 @@ def test_routing():
         trees = [x for x in n.walk(tree) if isinstance(x, n.FractalTree)]
         pts = points(obj)
         err = np.abs(numpy_eval.evaluate(tree, pts) - class_sdf(obj, pts)).max()
-        check(f"{name}: one FractalTree, no Native, == the class SDF",
-              len(trees) == 1 and not any(isinstance(x, n.Native) for x in n.walk(tree)) and err < TOL,
+        check(f"{name}: one FractalTree == the class SDF",
+              len(trees) == 1 and err < TOL,
               f"max err {err:.1e}")
     obj = build("3 levels, mirrored, filleted", center=V(2.0, -1.0, 0.5), orientation=V(0.2588, 0.0, 0.0, 0.9659))
     pts = RNG.uniform(-15, 15, (3000, 3))

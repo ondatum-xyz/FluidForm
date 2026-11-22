@@ -29,7 +29,10 @@ allocations sat next to their bakes rather than with their other
 allocations. Reordering the allocations -- no behaviour change -- brought
 all three to 1.
 
-This test pins that: it asserts trees-per-instance rather than any Metal
+The type-id dispatch (and its Metal-budget warning, `_grid_object_snode_trees`)
+went with plan step 5, but Taichi's 512-tree-per-process cap still applies
+while these classes keep Taichi fields (until plan step 7), so this test pins
+that: it asserts trees-per-instance rather than any Metal
 behaviour, so it is meaningful on every backend (the tree accounting is
 arch-independent; only the consequence of exceeding it is Metal-specific).
 
@@ -49,7 +52,6 @@ import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
 
 from fluidform.primitives import LineSegments, Polyhedron, Spline
-from fluidform.scene_renderer import _grid_object_snode_trees
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -97,23 +99,8 @@ def test_grid_backed_primitives_cost_one_tree_each():
                 f"got {per} trees/instance")
 
 
-def test_tree_counter_sees_grid_object_fields():
-    print("\n[test_tree_counter_sees_grid_object_fields]")
-    # _grid_object_snode_trees is what the Metal-budget warning is built on;
-    # if it silently found nothing the guard would never fire.
-    sp = Spline(points=[[0.0, float(j), 99.0] for j in range(4)],
-                radius=0.4, subdivisions=8, grid_res=16)
-    trees = _grid_object_snode_trees([sp])
-    _assert(len(trees) == 1,
-            "_grid_object_snode_trees reports exactly 1 tree for one Spline",
-            f"got {trees}")
-    _assert(len(_grid_object_snode_trees([])) == 0,
-            "_grid_object_snode_trees is empty for no objects")
-
-
 def main() -> int:
     test_grid_backed_primitives_cost_one_tree_each()
-    test_tree_counter_sees_grid_object_fields()
 
     print()
     if _failures:

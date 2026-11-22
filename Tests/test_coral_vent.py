@@ -5,8 +5,8 @@ test_coral_vent.py — the coral injector example and TransitionSection
 Examples/Advanced/example_coral_vent.py: a 64-point fuel-gas injector and
 premix head for a DN80 duct burner, against a drilled 4-arm spider.
 
-S1  One CustomSDF per part (fuel, body, air, DN80 flange, outlet frame), no
-    Native (Taichi) part; NumPy and WGSL agree to f32 precision (~1e-5)
+S1  One CustomSDF per part (fuel, body, air, DN80 flange, outlet frame), each
+    with an IR form; NumPy and WGSL agree to f32 precision (~1e-5)
 S2  The section generator (TransitionSection, fluidform/evolving_section.py):
     up to morph_start the field is the DiscSplittingSection's own, after it
     the exact distance to the channels at their moved centres, and the two
@@ -81,7 +81,6 @@ from fluidform.evolving_section import DiscSplittingSection, SectionStrip, Split
 import example_coral_cores as cc
 import example_coral_vent as vent
 from fluidform.custom_sdf import CustomSDF
-from fluidform.ir import nodes
 from fluidform.ir import analysis
 from fluidform.ir.sections import _GENS
 
@@ -157,8 +156,8 @@ PRINTED = (BODY, FLANGE, FRAME)
 def test_s1_custom_sdf_parity():
     rng = np.random.default_rng(13)
     for o in OBJS:
-        _assert(isinstance(o, CustomSDF) and not any(isinstance(nd, nodes.Native) for nd in nodes.walk(o.to_ir())),
-                f"S1 {o.name}: a CustomSDF, no Native part")
+        _assert(isinstance(o, CustomSDF) and o.to_ir() is not None,
+                f"S1 {o.name}: a CustomSDF with an IR form")
         if BACKEND == "wgsl":
             lo, hi = np.array(o.bounds_min), np.array(o.bounds_max)
             P = rng.uniform(lo - 2.0, hi + 2.0, size=(60000, 3))

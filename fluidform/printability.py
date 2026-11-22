@@ -159,12 +159,10 @@ class PrintabilityAnalyser:
                 "`build_volume` argument or attached to the scene."
             )
 
-        # Grids (fixed resolution; crop/pad if user asks for != _RES). NumPy: the
-        # Taichi fields these were are only allocated for a scene the IR can't sample.
+        # Grids (fixed resolution; crop/pad if user asks for != _RES), on NumPy.
         self._sdf   = np.zeros((self._RES,) * 3, np.float32)
         self._state = np.zeros((self._RES,) * 3, np.int32)    # 0=bulk 1=ok 2=overhang
         self._angle = np.zeros((self._RES,) * 3, np.float32)  # overhang angle beyond θ
-        self._ti_sdf = None
 
         # Grid geometry (Python-side numpy)
         c  = [float(self._bv.center_val[i]) for i in range(3)]
@@ -219,13 +217,6 @@ class PrintabilityAnalyser:
         from . import scene_sampling
         n = (self._RES,) * 3
         d = scene_sampling.sample_grid(scene, self._gmin + 0.5 * self._cell, self._cell, n)
-        if d is None:  # grid edits or a Native object: the scene's Taichi kernel
-            if self._ti_sdf is None:
-                self._ti_sdf = ti.field(ti.f32, shape=n)
-            scene.fill_printability_grid(
-                self._ti_sdf, ti.math.vec3(*self._gmin.tolist()),
-                ti.math.vec3(*self._cell.tolist()), *n)
-            d = self._ti_sdf.to_numpy()
         self._sdf = np.asarray(d, np.float32)
 
     # ── Python API ────────────────────────────────────────────────────────────

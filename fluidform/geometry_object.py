@@ -3,7 +3,6 @@ import math
 from typing import Any, Dict, Optional, Tuple
 import taichi as ti
 from ._runtime import ensure_init
-from . import ir as _ir
 from .ir import nodes as _irn
 from .ir import taichi_lower as _irt
 
@@ -28,31 +27,23 @@ Material = ti.types.struct(
 @ti.data_oriented
 class GeometryObject:
 
-    # RISC/direct-SDF dispatch: False for every stock analytic primitive
-    # (Box, Sphere, Cylinder, ...), which are dispatched on the GPU by
-    # reading `params` out of `obj_buffer` via a hardcoded type_id switch —
-    # `evaluate_primitive` never calls their Python `.SDF`. Subclasses whose
-    # `.SDF` is the *only* correct way to evaluate them (a custom analytic
-    # primitive with a class-level `@ti.func SDF`, e.g. a native-Taichi-loop
-    # primitive baking arbitrarily many stations/points) set this True to
-    # request the same `type_id=33` direct-`.SDF(p)` dispatch that
-    # Polyhedron/Spline/Sweep/LineSegments/RevolutionSolid/MeshObject and
-    # closure-wrapped objects already get (see SceneRenderer._is_grid_backed
-    # and _collect_grid_objects) — the object's own `grid_min`/`grid_max`
-    # (or `bounds_min`/`bounds_max`) must be set for a correct BVH AABB.
+    # True for the library classes whose box comes from a grid or table of
+    # their own (references, point clouds, sections, the fractal manifold);
+    # the scene reads their grid_min/grid_max (or bounds_min/bounds_max).
+    # A user class can't evaluate through a Taichi SDF of its own any more:
+    # write it as a CustomSDF (Docs/DIRECT_SDF_TO_IR.md).
     direct_sdf = False
 
     # Mechanical properties for structural analysis (fluidform.physics,
     # issue #114): a MechanicalMaterial, or None when unset. Python-side
-    # only, like `name`/`info` — never uploaded to obj_buffer or read by a
+    # only, like `name`/`info` — never read by a
     # render kernel.
     mechanical = None
 
-    # SDF IR (Docs/SDF_IR.md). Operators the IR can describe append to
-    # `_ir_ops` and point `self.SDF` at a func lowered from `to_ir()`,
-    # instead of wrapping it in a closure. `_ir_native` is the closure-built
-    # SDF the ops apply to, when an operator the IR can't describe (tile,
-    # bend, ...) came first; None means this object's class-level SDF.
+    # SDF IR (Docs/SDF_IR.md). Every operator appends to `_ir_ops` and
+    # points `self.SDF` at a func lowered from `to_ir()`. `_ir_native` is an
+    # `.SDF` function of the user's own the ops would apply to (to_ir() then
+    # raises the direct_sdf error); None means this object's class shape.
     _ir_ops = ()
     _ir_native = None
     _ir_sdf_func = None
@@ -76,7 +67,7 @@ class GeometryObject:
         self.orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
 
         # Identity for interrogation / picking. Purely a Python-side label —
-        # never uploaded to the GPU obj_buffer, never read by any kernel.
+        # never read by any kernel.
         # `name=None` falls back to the class name via `display_name`, so
         # every object is describable even if the caller never sets one.
         self.name = name
@@ -101,8 +92,6 @@ class GeometryObject:
             radiance=ti.Vector(radiance)
         )
 
-        self.SDF: ti.func
-
         # RISC overhaul (Phase 1): bakeable=True means this object's analytic
         # SDF can be sampled into a voxel narrow-band grid at scene-prep time,
         # so the render inner loop never has to dispatch on its type. Subclasses
@@ -114,13 +103,6 @@ class GeometryObject:
         self.csg_type = 0 # 0: None, 1: Union, 2: Subtraction, 3: Intersection
         self.csg_other = None
         self.csg_k = 0.0
-        # Set by _record_csg_sync_hazard when a union()/subtraction()/
-        # intersection() call composes something the GPU obj_buffer can't
-        # represent (a chained second op, or a composed operand). Sticky —
-        # SceneRenderer.sync_objects_to_gpu raises this if it ever encounters
-        # a flagged object; direct .SDF sampling never checks it.
-        self._csg_sync_error = None
-
         # Live scene visibility toggle (runtime-only — not persisted by
         # SceneIO). When False, this object is skipped by every SDF query
         # (visibility, shadows, reflections/glass, the SDF-cache bake, and
@@ -131,9 +113,9 @@ class GeometryObject:
         self.enabled = True
 
     def aabb_hint(self) -> Optional[Tuple[Tuple[float, float, float], Tuple[float, float, float]]]:
-        """Conservative local-frame bounding box for BVH leaf construction:
+        """Conservative local-frame bounding box for the scene box:
         ``((min_x, min_y, min_z), (max_x, max_y, max_z))``, expressed before
-        `center`/`orientation` are applied (SceneRenderer._build_bvh rotates
+        `center`/`orientation` are applied (Scene._object_world_aabb rotates
         and translates it into world space).
 
         Default is ``None``, meaning *unbounded* — the caller must never cull
@@ -211,6 +193,14 @@ class GeometryObject:
         scene.sync_objects_to_gpu() afterward."""
         self.enabled = False
         return self
+
+    @ti.func
+    def SDF(self, p: ti.math.vec3) -> ti.f32:
+        """The signed distance at ``p`` in a Taichi kernel: ``to_ir()`` lowered
+        to Taichi at trace time (taichi_lower; goes with Taichi in step 9 of
+        Docs/plans/after_0.2.0.md). Library code evaluates ``to_ir()`` on
+        NumPy or WGSL instead."""
+        return ti.static(_irt.lower_constant(self.to_ir()))(p)
 
     @ti.func
     def get_material(self, p: ti.math.vec3) -> Material:
@@ -323,82 +313,20 @@ class GeometryObject:
         """
         return self.smooth_union(self.smooth_intersection(d1, mask, k), self.smooth_intersection(d2, -mask, k), k)
 
-    _CSG_OP_NAMES = {0: "none", 1: "union", 2: "subtraction", 3: "intersection"}
-
-    def _record_csg_sync_hazard(self, op_name: str, other: "GeometryObject") -> None:
-        """Flag CSG compositions that the GPU scene format cannot represent.
-
-        The GPU scene representation (``obj_buffer`` in SceneRenderer) stores,
-        per object, exactly one base primitive + one "aux" operand + one CSG
-        mode — it does not encode an arbitrary boolean tree. ``union`` /
-        ``subtraction`` / ``intersection`` below overwrite ``self.csg_type`` /
-        ``self.csg_other`` / ``self.csg_k`` in place, so chaining a second
-        operation onto an already-composed object (e.g.
-        ``a.intersection(b).subtraction(c)``) would silently discard the
-        first operation once synced to the GPU — only the *last* call in the
-        chain would ever be rendered. Likewise, passing an *other* that is
-        itself already CSG-composed only bakes its bare base primitive into
-        the aux slot, discarding whatever it was combined with.
-
-        This only matters for objects that actually reach the GPU scene
-        buffer (``Scene.sync_objects_to_gpu``); composing the ``.SDF``
-        closure directly (as ``union``/``subtraction``/``intersection`` do
-        below, and as callers who sample ``.SDF`` themselves rely on) stays
-        correct to arbitrary depth. So rather than raising here at
-        composition time — which would also reject perfectly valid deep
-        ``.SDF`` compositions that are never synced to a ``Scene`` — this
-        just records the hazard; ``SceneRenderer.sync_objects_to_gpu`` raises
-        if it actually encounters a flagged object.
-        """
-        if self.csg_type != 0:
-            prior = self._CSG_OP_NAMES[self.csg_type]
-            self._csg_sync_error = (
-                f"Cannot sync an object to the GPU scene that chained "
-                f"{op_name}() onto an already-pending {prior}() — the GPU "
-                f"scene format only stores one CSG operation per object, so "
-                f"this second call would silently overwrite and discard the "
-                f"{prior}() and its operand once synced to the renderer. "
-                f"Combine into a single boolean op, or keep intermediate "
-                f"results as separate scene objects instead of re-chaining "
-                f"onto the same instance. (Sampling this object's composed "
-                f".SDF directly, without adding it to a Scene, is unaffected "
-                f"and remains correct.)"
-            )
-            return
-        if getattr(other, 'csg_type', 0) != 0:
-            other_op = self._CSG_OP_NAMES[other.csg_type]
-            self._csg_sync_error = (
-                f"Cannot sync an object to the GPU scene that {op_name}()'d "
-                f"with an operand that is itself already CSG-composed (a "
-                f"pending {other_op}()) — the GPU aux slot only stores the "
-                f"operand's bare base primitive, so its own {other_op}() "
-                f"would be silently dropped once synced to the renderer. "
-                f"Flatten the operand to a single boolean op first, or "
-                f"restructure the composition order. (Sampling this "
-                f"object's composed .SDF directly, without adding it to a "
-                f"Scene, is unaffected and remains correct.)"
-            )
-
     # --- SDF IR ---
 
     def to_ir(self) -> "_irn.Node":
         """This object's SDF as an IR tree (fluidform.ir), read from its
-        current attributes. Parts the IR can't describe yet are `Native`
-        nodes wrapping the Taichi function that computes them."""
+        current attributes. Raises TypeError for a shape only a Taichi
+        function describes (a user ``direct_sdf`` class): write it as a
+        ``CustomSDF`` instead (Docs/DIRECT_SDF_TO_IR.md)."""
         return self._ir_snapshot()()
 
     def evaluate(self, points, backend: str = "numpy"):
         """Signed distance at each row of ``points`` (shape (N, 3)), without
         Taichi: through the IR on NumPy (float64) or, with
-        ``backend="wgsl"``, on the GPU through wgpu. Raises for an object
-        with a ``Native`` part (a user ``direct_sdf`` class), which only
-        Taichi can evaluate."""
-        from .ir import nodes as _n
+        ``backend="wgsl"``, on the GPU through wgpu."""
         tree = self.to_ir()
-        if any(isinstance(nd, _n.Native) for nd in _n.walk(tree)):
-            raise NotImplementedError(
-                f"{type(self).__name__} has a Native (Taichi-only) part; "
-                "describe it with IR nodes (Docs/DIRECT_SDF_TO_IR.md) to evaluate it here")
         if backend == "numpy":
             from .ir import numpy_eval
             return numpy_eval.evaluate(tree, points)
@@ -415,21 +343,22 @@ class GeometryObject:
             # object with `del obj.SDF` (SceneRenderer's snapshot restore).
             return None, ()
         if current is not self._ir_sdf_func:
-            # A closure operator wrapped whatever was here: it is the base.
+            # An `.SDF` function of the user's own set on the object: to_ir()
+            # raises (no IR form).
             return current, ()
         return self._ir_native, tuple(self._ir_ops)
 
     def _ir_snapshot(self):
-        """A builder for the tree as composed *now*, like the `base_sdf` a
-        closure operator captures: later operators on this object don't
-        change it, but attributes are read when it's called (at kernel trace
-        time, when the closures read them too)."""
+        """A builder for the tree as composed *now*: later operators on this
+        object don't change it, but attributes are read when it's called."""
         return self._ir_builder(*self._ir_state())
 
     def _ir_builder(self, native, ops):
         def build():
             from .ir import from_objects
-            node = _irn.Native(native) if native is not None else from_objects.primitive(self)
+            if native is not None:
+                raise from_objects.direct_sdf_error(self, "has an .SDF function of its own set on it")
+            node = from_objects.primitive(self)
             for op in ops:
                 node = op(node)
             return node
@@ -442,11 +371,13 @@ class GeometryObject:
             from .ir import from_objects
             from_objects.prepare(other)  # its tree is built at kernel trace time
             return other._ir_snapshot()
-        sdf = other.SDF
-        return lambda: _irn.Native(sdf)
+        if callable(getattr(other, "to_ir", None)):
+            return other.to_ir
+        from .ir import from_objects
+        raise from_objects.direct_sdf_error(other, "is not a GeometryObject (a CSG operand needs an IR form)")
 
     def _ir_pivot(self):
-        """Pivot for twist/shear, like `_warp_center`: `center`, or the origin."""
+        """Pivot for twist/bend/shear: the object's `center`, or the origin."""
         if hasattr(self, "center"):
             return tuple(float(v) for v in self.center)
         return (0.0, 0.0, 0.0)
@@ -456,25 +387,10 @@ class GeometryObject:
         sdf = vars(self).get("SDF")
         return sdf is not None and sdf is self._ir_sdf_func
 
-    def _ir_gpu_csg(self) -> bool:
-        """Whether the renderer's obj_buffer CSG slot (this object's class
-        SDF composed with one bare operand) describes this object exactly:
-        a single CSG op, nothing before or after it."""
-        native, ops = self._ir_state()
-        return native is None and len(ops) == 1 and getattr(ops[0], "gpu_csg", False)
-
-    def _ir_renders_whole(self) -> bool:
-        """Whether the renderer should evaluate this object's IR-built `.SDF`
-        as a whole (type_id 33) rather than through the obj_buffer CSG slot,
-        because the slot can't express it: CSG followed by a warp, chained
-        CSG, an operand that is itself CSG-composed. Those used to render
-        the slot's base ∘ operand only, dropping the rest."""
-        return self._ir_built() and not (self.csg_type != 0 and self._ir_gpu_csg())
-
     def _ir_bounds(self):
-        """World (lo, hi) of the solid, proven from `to_ir()`, when the
-        renderer evaluates this IR-built SDF as a whole; else None."""
-        if not self._ir_renders_whole():
+        """World (lo, hi) of the solid, proven from `to_ir()`, once an
+        operator has been applied; else None."""
+        if not self._ir_built():
             return None
         from .ir import analysis
         b = analysis.bounds(self.to_ir())
@@ -485,20 +401,9 @@ class GeometryObject:
             return None
         return lo, hi
 
-    @staticmethod
-    def _ir_csg_op(other, fn):
-        """Mark a CSG op the obj_buffer slot can hold: a bare operand."""
-        fn.gpu_csg = getattr(other, "csg_type", 0) == 0
-        return fn
-
-    def _ir_record(self, op) -> bool:
-        """Compose `op` (a function: base node -> node) onto this object's SDF.
-
-        Returns False, changing nothing, when IR routing is off: the caller
-        then builds its closure as before.
-        """
-        if not _ir.routing_enabled():
-            return False
+    def _ir_record(self, op) -> None:
+        """Compose `op` (a function: base node -> node) onto this object's
+        SDF; `.SDF` becomes the function lowered from the new `to_ir()`."""
         from .ir import from_objects
         from_objects.prepare(self)
         native, ops = self._ir_state()
@@ -512,7 +417,6 @@ class GeometryObject:
 
         self._ir_sdf_func = ir_sdf
         self.SDF = ir_sdf
-        return True
 
     def union(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
         """Return self modified to be the smooth union of self and *other*.
@@ -524,19 +428,11 @@ class GeometryObject:
                 pass 0 for the hard min(d1, d2) fallback, or a larger value for
                 a more pronounced blend.
         """
-        self._record_csg_sync_hazard("union", other)
         self.csg_type = 1
         self.csg_other = other
         self.csg_k = k
         operand, k_ = self._ir_operand(other), float(k)
-        if self._ir_record(self._ir_csg_op(other, lambda base: _irn.Union(base, operand(), k_))):
-            return self
-        base_sdf = self.SDF
-        other_sdf = other.SDF
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return self.smooth_union(base_sdf(p), other_sdf(p), k)
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Union(base, operand(), k_))
         return self
 
     def subtraction(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
@@ -550,19 +446,11 @@ class GeometryObject:
                 SDFs are exactly coincident; pass 0 for the pure max(d1,-d2)
                 fallback, or a larger value for a more pronounced fillet.
         """
-        self._record_csg_sync_hazard("subtraction", other)
         self.csg_type = 2
         self.csg_other = other
         self.csg_k = k
         operand, k_ = self._ir_operand(other), float(k)
-        if self._ir_record(self._ir_csg_op(other, lambda base: _irn.Subtract(base, operand(), k_))):
-            return self
-        base_sdf = self.SDF
-        other_sdf = other.SDF
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return self.smooth_subtraction(base_sdf(p), other_sdf(p), k)
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Subtract(base, operand(), k_))
         return self
 
     def intersection(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
@@ -575,19 +463,11 @@ class GeometryObject:
                 pass 0 for the hard max(d1, d2) fallback, or a larger value for
                 a more pronounced blend.
         """
-        self._record_csg_sync_hazard("intersection", other)
         self.csg_type = 3
         self.csg_other = other
         self.csg_k = k
         operand, k_ = self._ir_operand(other), float(k)
-        if self._ir_record(self._ir_csg_op(other, lambda base: _irn.Intersect(base, operand(), k_))):
-            return self
-        base_sdf = self.SDF
-        other_sdf = other.SDF
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return self.smooth_intersection(base_sdf(p), other_sdf(p), k)
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Intersect(base, operand(), k_))
         return self
 
     # --- Noise & Displacement ---
@@ -644,14 +524,7 @@ class GeometryObject:
         octaves   : int   — number of noise octaves; higher = finer detail.
         """
         scale_, magnitude_, octaves_ = float(scale), float(magnitude), int(octaves)
-        if self._ir_record(lambda base: _irn.Roughen(base, scale_, magnitude_, float(octaves_))):
-            return self
-        base_sdf = self.SDF
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            d = base_sdf(p)
-            return self.roughen(p, d, scale, magnitude, octaves)
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Roughen(base, scale_, magnitude_, float(octaves_)))
         return self
     
     @ti.func
@@ -885,57 +758,10 @@ class GeometryObject:
         cy = int(count_y) // 2 if count_y is not None else -1
         cz = int(count_z) // 2 if count_z is not None else -1
 
-        if self._ir_record(lambda base: _irn.Tile(base, (px, py, pz), (float(cx), float(cy), float(cz)))):
-            return self
-        base_sdf = self.SDF
-
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            q = p
-            if px > 0.0:
-                rx = ti.math.fract(p.x / px + 0.5) - 0.5
-                if cx >= 0:
-                    rx = p.x / px
-                    rx = rx - ti.math.clamp(ti.round(rx), float(-cx), float(cx))
-                q = ti.Vector([rx * px, q.y, q.z])
-            if py > 0.0:
-                ry = ti.math.fract(p.y / py + 0.5) - 0.5
-                if cy >= 0:
-                    ry = p.y / py
-                    ry = ry - ti.math.clamp(ti.round(ry), float(-cy), float(cy))
-                q = ti.Vector([q.x, ry * py, q.z])
-            if pz > 0.0:
-                rz = ti.math.fract(p.z / pz + 0.5) - 0.5
-                if cz >= 0:
-                    rz = p.z / pz
-                    rz = rz - ti.math.clamp(ti.round(rz), float(-cz), float(cz))
-                q = ti.Vector([q.x, q.y, rz * pz])
-            return base_sdf(q)
-
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Tile(base, (px, py, pz), (float(cx), float(cy), float(cz))))
         return self
 
-    # ── Python wrappers for domain-warp @ti.func operators ─────────────────────
-    # The @ti.func versions above (twist/bend/shear/pattern_*) are only
-    # reachable from hand-written SDF closures — there was no way to call them
-    # from user code, unlike tile()/surface_roughen(). These wrap the same
-    # operators as SDF-closure transforms (mirrors tile()'s pattern) under an
-    # `apply_` prefix so they don't shadow the @ti.func of the same name.
-
-    @property
-    def _warp_center(self):
-        """Compile-time pivot for apply_twist/bend/shear: a @ti.func returning
-        the object's current `center` (live, so moving the object moves the
-        warp), or the world origin for objects without one."""
-        if hasattr(self, "center"):
-            @ti.func
-            def c():
-                return ti.Vector([self.center[0], self.center[1], self.center[2]])
-        else:
-            @ti.func
-            def c():
-                return ti.Vector([0.0, 0.0, 0.0])
-        return c
+    # ── Domain warps (recorded as IR) ─────────────────────────────────────────
 
     def apply_twist(self, k: float, axis: int = 1) -> "GeometryObject":
         """Twist space along an axis before evaluating the SDF.
@@ -950,14 +776,7 @@ class GeometryObject:
         """
         k_ = float(k)
         axis_ = int(axis)
-        if self._ir_record(lambda base: _irn.Twist(base, k_, self._ir_pivot(), axis_)):
-            return self
-        base_sdf = self.SDF
-        c = self._warp_center
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return base_sdf(self.twist(p - c(), k_, axis_) + c())
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Twist(base, k_, self._ir_pivot(), axis_))
         return self
 
     def apply_bend(self, k: float) -> "GeometryObject":
@@ -976,15 +795,7 @@ class GeometryObject:
         its bend; objects without a `center` warp about the world origin.
         """
         k_ = float(k)
-        if self._ir_record(lambda base: _irn.Bend(base, k_, self._ir_pivot())):
-            return self
-        base_sdf = self.SDF
-        c = self._warp_center
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            q = p - c()
-            return base_sdf(self.bend(q, k_) + c()) * self.bend_lipschitz(q, k_)
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Bend(base, k_, self._ir_pivot()))
         return self
 
     def apply_shear(self, k_xy: float = 0.0, k_xz: float = 0.0, k_yx: float = 0.0,
@@ -993,14 +804,7 @@ class GeometryObject:
         k_ab * (coordinate b). Shears about the object's own `center` (world
         axes), like twist and bend."""
         a, b, c, d, e, f = float(k_xy), float(k_xz), float(k_yx), float(k_yz), float(k_zx), float(k_zy)
-        if self._ir_record(lambda base: _irn.Shear(base, (a, b, c, d, e, f), self._ir_pivot())):
-            return self
-        base_sdf = self.SDF
-        cen = self._warp_center
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return base_sdf(self.shear(p - cen(), a, b, c, d, e, f) + cen())
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Shear(base, (a, b, c, d, e, f), self._ir_pivot()))
         return self
 
     def apply_pattern_linear(self, direction: Tuple[float, float, float],
@@ -1010,14 +814,7 @@ class GeometryObject:
         dir_t = (float(direction[0]), float(direction[1]), float(direction[2]))
         spacing_ = float(spacing)
         count_ = int(count)
-        if self._ir_record(lambda base: _irn.PatternLinear(base, dir_t, spacing_, float(count_))):
-            return self
-        base_sdf = self.SDF
-        dir_v = ti.Vector(dir_t)
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return base_sdf(self.pattern_linear(p, dir_v, spacing_, count_))
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.PatternLinear(base, dir_t, spacing_, float(count_)))
         return self
 
     def apply_pattern_grid(self, spacing: Tuple[float, float, float],
@@ -1025,27 +822,13 @@ class GeometryObject:
         """Repeat this object on a finite rectangular grid."""
         sp_t = (float(spacing[0]), float(spacing[1]), float(spacing[2]))
         cnt_t = (float(count[0]), float(count[1]), float(count[2]))
-        if self._ir_record(lambda base: _irn.PatternGrid(base, sp_t, cnt_t)):
-            return self
-        base_sdf = self.SDF
-        spacing_v = ti.Vector(sp_t)
-        count_v = ti.Vector(cnt_t)
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return base_sdf(self.pattern_grid(p, spacing_v, count_v))
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.PatternGrid(base, sp_t, cnt_t))
         return self
 
     def apply_pattern_circular(self, count: int) -> "GeometryObject":
         """Repeat this object `count` times around the Y axis."""
         count_ = float(count)
-        if self._ir_record(lambda base: _irn.PatternCircular(base, count_)):
-            return self
-        base_sdf = self.SDF
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return base_sdf(self.pattern_circular(p, count_))
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.PatternCircular(base, count_))
         return self
 
     # ── Surfaces (visualization-only, zero-thickness) ──────────────────────────
@@ -1080,13 +863,7 @@ class GeometryObject:
                   f"{self.material.alpha:.2f} — a zero-thickness surface has "
                   f"no 'inside' for glass/refraction shading to use.")
             self.material.alpha = 1.0
-        if self._ir_record(lambda base: _irn.Shell(base, 0.0)):
-            return self
-        base_sdf = self.SDF
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return ti.abs(base_sdf(p))
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Shell(base, 0.0))
         return self
 
     def thicken(self, thickness: float) -> "GeometryObject":
@@ -1099,11 +876,5 @@ class GeometryObject:
         `as_surface().thicken(t)`.
         """
         half_t = float(thickness) * 0.5
-        if self._ir_record(lambda base: _irn.Shell(base, half_t)):
-            return self
-        base_sdf = self.SDF
-        @ti.func
-        def new_sdf(p: ti.math.vec3) -> ti.f32:
-            return ti.abs(base_sdf(p)) - half_t
-        self.SDF = new_sdf
+        self._ir_record(lambda base: _irn.Shell(base, half_t))
         return self

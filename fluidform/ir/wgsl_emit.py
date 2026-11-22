@@ -11,8 +11,7 @@ The emitted text defines, for a tree:
 
     fn ir_sdf(p: vec3<f32>, b: u32) -> f32
 
-and expects the host module to declare ``P`` (``wgsl_run`` does). ``Native``
-has no WGSL form: :func:`emit_sdf` raises ``NotImplementedError`` for it.
+and expects the host module to declare ``P`` (``wgsl_run`` does).
 """
 from __future__ import annotations
 
@@ -569,11 +568,6 @@ def emit_nodes(tree: n.Node, prefix: str, grids: dict | None = None) -> str:
             + f"\nfn {prefix}_sdf(p: vec3<f32>, b: u32) -> f32 {{ return {prefix}_n0(p, b); }}\n")
 
 
-def supported(tree: n.Node) -> bool:
-    """Whether every node of ``tree`` has a WGSL form (no ``Native``)."""
-    return not any(isinstance(nd, n.Native) for nd in n.walk(tree))
-
-
 def _p(o: int) -> str:
     return f"{PARAM_BUFFER}[b + {o}u]"
 
@@ -626,9 +620,6 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
     counter[0] += 1
     sig = f"fn {name}(p: vec3<f32>, b: u32) -> f32"
     t = type(node)
-    if t is n.Native:
-        raise NotImplementedError(
-            f"{node!r} is an opaque Taichi function: it has no WGSL form")
     if t is n.Custom:
         pre = name + "_"
         end, head = o + len(node.params), ""

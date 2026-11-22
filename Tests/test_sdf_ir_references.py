@@ -5,7 +5,7 @@ SDF IR: the reference objects (`RefPlane`, `RefLine`, `Gizmo`, `RefImage`)
 as IR trees: `Slab` for the plane, a `RoundCone` for the line, a `Box` for the
 image and a `GizmoAxes` node, each placed by a `Transform`.
 
-  R1  routing: each builds an IR tree with no Native part, equal to the class SDF
+  R1  routing: each builds an IR tree equal to the class SDF
   R2  NumPy reference and the Taichi lowering (live and specialised) agree
   R3  analysis: sampled sublevel sets lie inside `bounds` (a plane is
       unbounded unless clipped); sampled gradients stay below the Lipschitz
@@ -106,8 +106,8 @@ def test_routing():
         tree = obj.to_ir()
         pts = points()
         ok, fr, err = frac_ok(numpy_eval.evaluate(tree, pts), class_sdf(obj, pts))
-        check(f"{name}: no Native part, == the class SDF",
-              not any(isinstance(x, n.Native) for x in n.walk(tree)) and ok, f"{fr:.4f} within, max err {err:.1e}")
+        check(f"{name} == the class SDF",
+              ok, f"{fr:.4f} within, max err {err:.1e}")
 
 
 def test_backends():

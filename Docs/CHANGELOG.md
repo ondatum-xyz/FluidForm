@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Taichi no longer evaluates scene SDFs (plan step 5).** A user class with its own Taichi `SDF` (a
+  `direct_sdf` class, or an `.SDF` function set on an object) now raises a `DirectSDFError` (a `TypeError`) naming `CustomSDF` and
+  `Docs/DIRECT_SDF_TO_IR.md` when it enters a `Scene` or a CSG operation; the `Native` IR node is gone. Removed
+  with it: the Taichi fallbacks of `closest_point`, `surface_normal`, the grid bake, printability, the voxelizer,
+  marching cubes, `freeze_fluid`, the fluid obstacle step and `physics.loads`; the type-id dispatch, `obj_buffer`,
+  the GPU BVH, cell lists and IR entries in `scene_renderer.py`; the `FLUIDFORM_IR=0` / `ir.set_routing` opt-out;
+  and the hand-written `@ti.func SDF`s of the analytic primitives and lattices (`GeometryObject.SDF` lowers
+  `to_ir()` for a kernel that still calls it). The scene box is `Scene.scene_aabb` (NumPy). A scene with grid
+  edits beside objects the grid can't hold now exports and samples as min(grid, objects), as it renders, where
+  `sample_grid(rendered=True)` used to return None. `Scene.add_object` loses its 128-object cap. `bake.keep_thin` (0.3.1) goes with the `direct_sdf` bake it served. About 5,900 lines out.
+
 ---
 
 ## 0.3.1 (22 November 2026)

@@ -129,34 +129,17 @@ class VoxelGrid:
 #  Regions
 # ═══════════════════════════════════════════════════════════════════════════
 
-@ti.kernel
-def _sample_sdf(obj: ti.template(), pts: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-                out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-    for i in range(pts.shape[0]):
-        out[i] = obj.SDF(pts[i])
-
-
 def region_distance(region: Region, points: np.ndarray) -> np.ndarray:
     """Region SDF at each of `points` (M, 3)."""
     pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
     if len(pts) == 0:
         return np.zeros(0)
     if hasattr(region, "evaluate"):
-        # Through the IR (NumPy), no Taichi kernel; an object with a Native part
-        # (a user direct_sdf class) can only be sampled by its Taichi SDF.
-        try:
-            return np.asarray(region.evaluate(pts), dtype=np.float64)
-        except NotImplementedError:
-            pass
-    if hasattr(region, "SDF"):
-        src = ti.ndarray(ti.math.vec3, shape=len(pts))
-        src.from_numpy(pts.astype(np.float32))
-        out = ti.ndarray(ti.f32, shape=len(pts))
-        _sample_sdf(region, src, out)
-        return out.to_numpy().astype(np.float64)
+        # Through the IR (NumPy).
+        return np.asarray(region.evaluate(pts), dtype=np.float64)
     if callable(region):
         return np.asarray(region(pts), dtype=np.float64).reshape(-1)
-    raise TypeError("a region is a FluidForm object (with .SDF) or a callable f(points) -> distances")
+    raise TypeError("a region is a FluidForm object or a callable f(points) -> distances")
 
 
 def _boundary_faces(solid: np.ndarray):

@@ -4,8 +4,7 @@ Tests/test_sdf_ir_wgsl.py
 SDF IR phase 4: a second backend that does not go through Taichi.
 
   W1  emitter (text only): one structure emits one text whatever the values;
-      a different structure or STATIC field emits different text; Native has
-      no WGSL form
+      a different structure or STATIC field emits different text
   W2  evaluate: the emitted WGSL, run on the GPU through wgpu, against the
       float64 NumPy reference for every node type, hard and smooth CSG, a
       twist about each axis, a rotated placement, a sheared and a shelled tree
@@ -84,15 +83,6 @@ def test_emitter():
     src = wgsl_emit.emit_sdf(a)
     check("one function per node plus ir_sdf",
           len(re.findall(r"fn ir_n\d+\(", src)) == len(list(ir.walk(a))) and "fn ir_sdf" in src)
-    native = ir.Native(lambda p: p.norm())
-    check("Native: unsupported, and emit_sdf says so",
-          not wgsl_emit.supported(ir.Sphere(1.0).union(native)))
-    try:
-        wgsl_emit.emit_sdf(ir.Sphere(1.0).union(native))
-        raised = False
-    except NotImplementedError:
-        raised = True
-    check("... raises NotImplementedError", raised)
 
 
 def test_evaluate(wgsl_run):

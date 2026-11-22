@@ -4,7 +4,7 @@ test_example_pipe_fittings.py — the pipe fittings example
 =========================================================
 Examples/Basic/example_pipe_fittings.py, on NumPy or WGSL (no Taichi):
 
-P1  Every part is a CustomSDF: no Native part, and its NumPy and WGSL forms agree
+P1  Every part is a CustomSDF with an IR form, and its NumPy and WGSL forms agree
 P2  Every part's SDF is positive outside the bounds it reports
 P3  Bores are open and walls solid: the spool, coil, duct riser and vessel nozzle carry air on their axes and metal at
     mid-wall
@@ -27,7 +27,6 @@ import numpy as np
 
 import example_pipe_fittings as E
 from fluidform.custom_sdf import CustomSDF
-from fluidform.ir import nodes
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -72,8 +71,8 @@ def test_custom_and_bounds():
     print("\nP1/P2  CustomSDF parts, NumPy = WGSL, bounds")
     rng = np.random.default_rng(7)
     for o in OBJS:
-        _assert(isinstance(o, CustomSDF) and not any(isinstance(n, nodes.Native) for n in nodes.walk(o.to_ir())),
-                f"{o.name}: a CustomSDF, no Native part")
+        _assert(isinstance(o, CustomSDF) and o.to_ir() is not None,
+                f"{o.name}: a CustomSDF with an IR form")
         lo, hi = _world_box(o)
         pts = rng.uniform(lo - 30.0, hi + 30.0, size=(20000, 3))
         if BACKEND == "wgsl":

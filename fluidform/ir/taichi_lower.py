@@ -369,9 +369,61 @@ def _grid_sdf(node, P, o):
     return f, o + 10
 
 
+# The curvilinear gyroid fields (moved here from infills.py in plan step 5;
+# NumPy's are in numpy_eval, WGSL's in wgsl_emit).
+
+@ti.func
+def _gyroid_abc(a: ti.f32, b: ti.f32, c: ti.f32):
+    """(G, dG/da, dG/db, dG/dc) of the gyroid level set."""
+    sa, ca = ti.sin(a), ti.cos(a)
+    sb, cb = ti.sin(b), ti.cos(b)
+    sc, cc = ti.sin(c), ti.cos(c)
+    return ti.Vector([sa * cb + sb * cc + sc * ca,
+                      ca * cb - sc * sa,
+                      cb * cc - sa * sb,
+                      cc * ca - sb * sc])
+
+
+@ti.func
+def gyroid_planar_field(p: ti.math.vec3, f: ti.f32) -> ti.math.vec2:
+    """Planar gyroid at frequency f (rad/mm): (G, |grad G|)."""
+    q = _gyroid_abc(p.x * f, p.y * f, p.z * f)
+    return ti.Vector([q[0], f * ti.sqrt(q[1] * q[1] + q[2] * q[2] + q[3] * q[3])])
+
+
+@ti.func
+def gyroid_cylindrical_field(p: ti.math.vec3, f: ti.f32, n_theta: ti.f32,
+                             axis_floor: ti.f32) -> ti.math.vec2:
+    """Cylindrical gyroid about the y axis: (G, |grad G|).
+
+    n_theta is the (integer-valued) number of gyroid periods round the axis.
+    """
+    r = ti.sqrt(p.x * p.x + p.z * p.z)
+    theta = ti.atan2(p.z, p.x)
+    q = _gyroid_abc(r * f, n_theta * theta, p.y * f)
+    gt = n_theta / ti.max(r, axis_floor)
+    return ti.Vector([q[0], ti.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * f) ** 2)])
+
+
+@ti.func
+def gyroid_spherical_field(p: ti.math.vec3, f: ti.f32, n_theta: ti.f32, m_phi: ti.f32,
+                           axis_floor: ti.f32) -> ti.math.vec2:
+    """Spherical gyroid about the origin, pole along +y: (G, |grad G|).
+
+    n_theta (integer-valued) periods in azimuth, m_phi periods per radian of
+    polar angle.
+    """
+    rho = ti.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) + 1e-6
+    d_axis = ti.sqrt(p.x * p.x + p.z * p.z)
+    theta = ti.atan2(p.z, p.x)
+    phi = ti.atan2(d_axis, p.y)
+    q = _gyroid_abc(rho * f, n_theta * theta, m_phi * phi)
+    gt = n_theta / ti.max(d_axis, axis_floor)
+    gp = m_phi / rho
+    return ti.Vector([q[0], ti.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * gp) ** 2)])
+
+
 def _curvilinear(node, P, o):
-    from ..infills import (gyroid_cylindrical_field, gyroid_planar_field,
-                           gyroid_spherical_field)
     mask, sheet, invert = int(node.mask), bool(node.sheet), bool(node.invert)
     trust = float(node.TRUST)
 
@@ -1004,15 +1056,6 @@ def _custom(node, P, o):
         f"{node!r} is a Custom (WGSL + NumPy) formula: it has no Taichi form")
 
 
-def _native(node, P, o):
-    native = node.func
-
-    @ti.func
-    def f(p: ti.math.vec3, b: ti.template()) -> ti.f32:
-        return native(p)
-    return f, o
-
-
 def _binary(blend):
     def rule(node, P, o):
         fa, mid = _lower(node.a, P, o + 1)
@@ -1057,7 +1100,7 @@ _RULES = {
     n.Transform: _transform, n.Twist: _twist, n.Shear: _shear,
     n.Bend: _bend, n.Roughen: _roughen, n.Tile: _tile, n.PatternLinear: _pattern_linear,
     n.PatternGrid: _pattern_grid, n.PatternCircular: _pattern_circular,
-    n.Shell: _shell, n.Native: _native, n.Custom: _custom,
+    n.Shell: _shell, n.Custom: _custom,
     n.Union: _binary(_union), n.Subtract: _binary(_subtract),
     n.Intersect: _binary(_intersect),
 }
