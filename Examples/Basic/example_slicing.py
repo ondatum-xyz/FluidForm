@@ -23,10 +23,9 @@ map instead.
 Run:
     python Examples/Basic/example_slicing.py
 
-Startup: about 4.5 s on a cold kernel cache, under 1 s once cached.
+Startup: about 5 s.
 """
 
-import taichi as ti
 
 from fluidform.primitives import Sphere
 from fluidform.infills import Gyroid
@@ -34,7 +33,7 @@ from fluidform.scene_renderer import Scene, BuildVolume, Camera
 from fluidform.assets.library import MaterialsLibrary
 
 R, SKIN = 14.0, 1.5          # mm
-C = ti.Vector([0.0, R, 0.0])  # resting on the plate
+C = (0.0, R, 0.0)  # resting on the plate
 
 
 def build_ball():
@@ -49,7 +48,7 @@ def build_ball():
 
 def set_slice(scene, i, normal, pos, state=1, visuals=0):
     """Configure slice `i`: plane normal (x, y, z), position along it, state, visuals."""
-    scene.slices[i].data = ti.Vector([float(normal[0]), float(normal[1]), float(normal[2]), float(pos)])
+    scene.slices[i].data = (float(normal[0]), float(normal[1]), float(normal[2]), float(pos))
     scene.slices[i].state = state
     scene.slices[i].visuals = visuals
 

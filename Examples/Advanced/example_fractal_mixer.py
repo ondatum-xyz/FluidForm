@@ -110,7 +110,6 @@ import sys
 from dataclasses import dataclass
 
 import numpy as np
-import taichi as ti
 
 from fluidform.custom_sdf import CustomSDF
 from fluidform.fractal_manifold import FractalTreeSpec
@@ -152,7 +151,7 @@ SQ2 = math.sqrt(2.0)
 
 
 def _glass(color, ior, alpha=0.3) -> Material:
-    return Material(color=ti.Vector(list(color)), alpha=alpha, metallic=0.0, roughness=0.0, ior=ior)
+    return Material(color=tuple(color), alpha=alpha, metallic=0.0, roughness=0.0, ior=ior)
 
 
 # ── Design ───────────────────────────────────────────────────────────────────

@@ -183,8 +183,8 @@ class Particles:
     contents are read when needed, so a physics step needs no recompile.
 
     A particle's cell is the library's: ``(pos - origin) / spacing`` floored
-    and clamped into the grid (``SpatialHash.get_cell_idx``). Within a cell
-    the order is the particle index (``SpatialHash.build`` sorts each cell)."""
+    and clamped into the grid (``fluid_system.CellGrid``). Within a cell the
+    order is the particle index."""
 
     def __init__(self, system):
         self.system = system

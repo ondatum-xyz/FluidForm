@@ -14,12 +14,13 @@ python Examples/<Basic|Advanced|Features>/<example_name>.py
 | `Benchmark/` | Performance-regression scenes; not written as user examples. |
 | `Models/` | Sample mesh assets (`Stanford_Bunny_sample.stl`). |
 
-**Startup times.** The first run of an example compiles its Taichi
-kernels; later runs load them from the offline cache. The times below are
-first-run (cold) / cached (warm) to the first rendered frame, measured
-headlessly on Apple Silicon (Metal). Ray Trace mode compiles separately the
-first time you switch to it (controls panel → Render → Ray Traced), which
-adds roughly a minute.
+**Startup times.** There is no kernel cache to warm: the render shaders
+compile in a second or two on every start, so first and later runs take
+the same time. The times below are to the first rendered frame, measured
+headlessly on Apple Silicon (Metal) with other work running, so treat them
+as upper bounds. Where an example takes longer, the extra is its own
+geometry work (baking distance tables, running reports) in NumPy before
+the window opens.
 
 To smoke-test every example without opening windows:
 
@@ -51,77 +52,77 @@ python Tests/run_examples_headless.py
 **Primitive Gallery** — twenty built-in shapes, one of each, standing on the
 plate: basic solids, rounded shapes, rings and prisms, and cut and special
 shapes (CutSphere, CutHollowSphere, SolidAngle, DeathStar, Polyhedron).
-The recommended first script. Startup: 5.7 s / 0.9 s.
+The recommended first script. Startup: about 10 s.
 
 ### `Basic/example_booleans.py`
 **Boolean Operations** — hard and smooth union, subtraction (notched and
 dimpled boxes), intersection (rounded die, lens), a hollow sphere by
 subtraction and the same wall made with `thicken()`. Each object carries
-exactly one CSG op. Startup: 4.1 s / 0.8 s.
+exactly one CSG op. Startup: about 3 s.
 
 ### `Basic/example_transforms.py`
 **Transforms & Patterns** — `center=` translation, quaternion `orientation=`
 rotation, a mirrored pair, `apply_bend`, `apply_shear`, `apply_twist`, and
 the linear/grid/circular patterns and `tile()`. Twist, bend and shear pivot
 about the object's centre; patterns repeat about the world origin.
-Startup: 4.8 s / 0.9 s.
+Startup: about 4 s.
 
 ### `Basic/example_materials.py`
 **Materials** — the same sphere in every material family: dielectric
 roughness sweep, metals (presets and raw kwargs), glass (clear, tinted,
 frosted, high-IOR) and emitters. Best in Ray Trace mode.
-Startup: 3.4 s / 0.8 s.
+Startup: about 4 s.
 
 ### `Basic/example_lattices.py`
 **TPMS Lattices** — skeletal and sheet forms of Gyroid, Schwarz P/D,
 GridLattice, Fischer–Koch and Split-P, a GyroidShell, a lattice clipped to
 a sphere, and a Gyroid wrapped round a cylinder (`set_cylindrical`) and
-into spherical shells (`set_polar`). Startup: 9.3 s / 1.0 s.
+into spherical shells (`set_polar`). Startup: about 6 s.
 
 ### `Basic/example_noise.py`
 **Surface Noise** — `surface_roughen` on one sphere five ways (gentle,
 deep, fine grain, one octave), then on parts: a sand-cast block, a
 fine-grained bar, and a twisted-then-roughened pillar (modifiers stack).
-Startup: 8.0 s / 1.1 s.
+Startup: about 10 s.
 
 ### `Basic/example_pipes.py`
 **Pipes and Paths** — four ways to make a tube: `Pipe` (upright, and
 tilted with `orientation=`), `Helix`, `Spline` (a variable-radius hollow
 coil, and two Splines smooth-unioned into a branch) and
 `PipeNetworkBuilder` (nodes and edges in, connected pipes out).
-Startup: 16 s / 4.5 s.
+Startup: about 2 min (the spline pipes' distance tables bake in NumPy every start).
 
 ### `Basic/example_grid_edits.py`
 **Grid Edits** — bake the scene to a voxel grid of distances and edit it:
 `fillet` rounds every edge of a three-box bracket, joints included, a grid
 boolean (`bool_subtract` with a second scene) drills two holes, and `shell`
 hollows it; a slice shows the wall. Explains why fillet erases anything
-thinner than twice its radius. Startup: 8.9 s / 1.6 s.
+thinner than twice its radius. Startup: about 17 s.
 
 ### `Basic/example_printability.py`
 **Printability** — the classic overhang test (arms at 60°, 50°, 35° and flat)
 on a build volume with a 45° self-supporting limit: the overhang overlay
 shows the two arms that need support, `PrintabilityAnalyser` reports it,
 searches 60 build directions and counts the support pillars.
-Startup: 6.7 s / 6.7 s (the orientation search runs every start).
+Startup: about 30 s (the orientation search runs every start).
 
 ### `Basic/example_min_feature.py`
 **Minimum feature size** — two blocks with a 0.3 mm slot between them, a
 0.4 mm fin and a 0.5 mm pin, checked against a 0.8 mm printer minimum:
 `scene.check_min_feature` tints thin walls magenta and narrow gaps cyan, and
 returns a report.
-Startup: about 9 s.
+Startup: about 15 s.
 
 ### `Basic/example_export.py`
 **Export** — a locating pin written to `exports/` as STL (MarchingCubes),
 exact STEP (`export_step`, plain Box/Sphere/Cylinder) and JSON
 (`save_scene`), then reopened from the JSON with `load_scene`.
-Startup: 3.9 s / 1.3 s.
+Startup: about 6 s.
 
 ### `Basic/example_slicing.py`
 **Slice Planes** — a ball with a 1.5 mm skin round a gyroid core, cut in
 half by slice 0; the docstring covers the four states and the distance-map
-visual. Startup: 4.5 s / 0.8 s.
+visual. Startup: about 5 s.
 
 ### `Basic/example_evolving_section.py`
 **Evolving Section** — one `TransitionSection` as a vent adapter: a round
@@ -130,7 +131,7 @@ the duct morphs from a circle to a rounded rectangle. Copper wall (with
 skin) and blue channels, as two `EvolvingSection` bands of the same
 generator, cut lengthwise by slice 0. Prints how far the channels move and
 the closest they come. `Advanced/example_coral_vent.py` is the full
-version. Startup: 5.3 s / 1.1 s.
+version. Startup: about 4 s.
 
 ### `Basic/example_coral_cores.py`
 **Coral Heat-Exchanger Cores** — cores from the new
@@ -152,14 +153,14 @@ per station: pieces per fluid, wetted perimeter, wall thickness and how far
 the walls lean. A feature demo, moved from Advanced: as oil coolers against a
 same-envelope shell-and-tube, the labyrinth measured about 7x worse and the
 budding core about 1.4x (2x only with a Bell-Delaware derate), short of the
-Advanced bar of 2x (the module docstring has the numbers). Startup: 17 s / 4.8 s (default 3 cores; more with `--sections`).
+Advanced bar of 2x (the module docstring has the numbers). Startup: about 30 s (default 3 cores; more with `--sections`).
 
 ### `Basic/example_fractal_manifold.py`
 **Fractal Manifold** — one equal-path `FractalManifold` tree (`mirror=False`):
 an inlet that splits four times, H-tree fashion, into 16 tubes standing on
 the plate, every branch descending at 50°. Startup prints the generation
 table (count, length and diameter per level) and checks Murray's law,
-r_parent³ = 2 r_child³, at every split. Startup: 3.8 s / 0.8 s.
+r_parent³ = 2 r_child³, at every split. Startup: about 3 s.
 
 ### `Basic/example_pipe_fittings.py`
 **Pipe Fittings** — four pieces of pipework sized from abridged ASME B36.10 /
@@ -167,24 +168,24 @@ EN 1092-1 tables and sectioned at z = 0 so the bores show: a DN50 / PN16
 flanged spool, a copper coil in a DN150 shell, a round-to-rectangular duct
 with a 90° bend, and a DN250 vessel with a DN50 nozzle, reinforcement pad and
 saddles. Prints pressure-wall and nozzle-area checks at startup. Every part
-is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+is a `CustomSDF` (WGSL plus NumPy).
 
 ### `Basic/example_threads.py`
 **Threads** — the `Thread` primitive: one external thread per standard
 (ISO metric, UNC, UNF, tapered NPT, BSP, AN), a tapped M10 hole made by
 subtracting a thread from a block with its matching bolt, and a tilted
-tapped hole using `orientation=`. Startup: 4.4 s / 0.8 s.
+tapped hole using `orientation=`. Startup: about 4 s.
 
 ### `Basic/example_mesh_import.py`
 **Mesh Import Round-Trip** — the Stanford Bunny STL voxelised into a 128³
 SDF, stood upright on the plate, and exported back to STL (press `E`).
-Press `H` for the overhang heat-map. Startup: 4.8 s / 1.6 s.
+Press `H` for the overhang heat-map. Startup: about 14 s.
 
 ### `Basic/example_references.py`
 **Reference Geometry** — Gizmos, datum planes clipped to the build chamber,
 construction lines, a reference image fixed in the scene (`RefImage`) and the
 same picture as a window overlay (`import_reference_image`, panned and faded
-from the controls panel's Reference tab). Startup: 10.6 s / 1.1 s.
+from the controls panel's Reference tab). Startup: about 4 s.
 
 ---
 
@@ -245,8 +246,8 @@ Holes that get machined are printed undersize. It prints axis-up with no
 support: hexagonal pipe and boss, a teardrop bore, a 45° chamfer under the
 frame, walls leaning at most ~34°, and no sealed pockets. `--render path`
 writes a headless path-traced image.
-Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
-Startup: 11 s / 2.9 s.
+Every part is a `CustomSDF` (WGSL plus NumPy).
+Startup: about 80 s (the section and flow reports run in NumPy every start; `report=False` skips them).
 
 ### `Advanced/example_fractal_mixer.py`
 **Fractal Lamination Mixer Cartridge** — a clear resin cartridge for a
@@ -298,7 +299,7 @@ tee feeding the same channel: about 110x shorter to 99 % mixed, about 6x
 faster. Prints upright with no support (every ceiling within 45°, knife-edge
 slot walls, teardrop outlet bore). `--report` prints the numbers, `--render`
 a path-traced picture and `--stl` the chip. Four `CustomSDF` parts.
-Startup: 4.1 s import, 0.4 s build.
+Startup: about 3 s.
 
 ### `Advanced/example_conformal_cooling.py`
 **Conformal-Cooled Mould Core Insert** — the core insert of an injection
@@ -316,8 +317,8 @@ Dittus-Boelter water films, Churchill friction and the standard cooling-time
 formula. Result: 3.7x less surface temperature spread under the plastic
 (9.6 K vs 35.6 K) and a 1.33x shorter cycle (15.4 s vs 20.5 s), at 1.8 bar.
 `--render out.png` path-traces it headless and `--stl` exports the print.
-Quarter-section cutaway. Every part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
-`Tests/test_conformal_cooling.py`. Startup: 5.9 s / 1.0 s.
+Quarter-section cutaway. Every part is a `CustomSDF` (WGSL plus NumPy).
+`Tests/test_conformal_cooling.py`. Startup: about 6 s.
 
 ### `Advanced/example_mechanical_assembly.py`
 **Printed Gearbox Housing**: a 14:34, m3 spur-gear reducer (1450 rpm in) whose
@@ -338,7 +339,7 @@ Bar-Cohen-Rohsenow convection with fin efficiency. Gears are rated to ISO 6336
 and seat deflection is held under half the ISO 1328 class 7 helix tolerance.
 The report also says plainly that past 5.4 kW the 6204 input bearing, not the
 housing, is the limit. `--render out.png` writes a path-traced image. Every
-part is a `CustomSDF` (WGSL plus NumPy, no Taichi).
+part is a `CustomSDF` (WGSL plus NumPy).
 
 ### `Advanced/example_pipe_engineering.py`
 **Printed Distribution Header** — a DN50 PN16 cooling-water header, one
@@ -368,7 +369,7 @@ with no sealed powder. A binder-jet sand mould casts it in A356: a cavity grown
 0.40 m/s, under Campbell's 0.5 m/s, against 1.54 m/s in a conventional
 top-poured block mould (3.9x). A Chvorinov riser feeds the thickest section.
 The middle object is the casting as poured. Every part is one `CustomSDF`
-reading the bunny's distance (WGSL plus NumPy, no Taichi). `--export [--res N]`
+reading the bunny's distance (WGSL plus NumPy). `--export [--res N]`
 writes the lattice, drag and cope as STL, and `--render out.png` path-traces
 the scene.
 
@@ -384,7 +385,7 @@ holes so no pocket is sealed). A 2D Timoshenko frame model with cited
 correlations (Gibson-Ashby, Roark, VDI 2230) reports 2.6x lighter and 2.2x
 stiffer, 5.7x the stiffness per gram (`--report`). `--printed` shows the
 as-built part with the overhang overlay; `--render PATH` path-traces it
-headless. Four `CustomSDF` objects (WGSL plus NumPy, no Taichi).
+headless. Four `CustomSDF` objects (WGSL plus NumPy).
 
 ---
 
@@ -393,15 +394,15 @@ headless. Four `CustomSDF` objects (WGSL plus NumPy, no Taichi).
 ### `Features/example_field_infill.py`
 **Field-Driven Infill** — a `PointCloudField` bakes a Gaussian RBF density
 into a voxel grid that modulates Gyroid thickness: reinforce only where
-stress concentrators demand it. Startup: 20 s / 1.2 s.
+stress concentrators demand it. Startup: about 3 s.
 
 ### `Features/example_fluid_gyroid.py`
 **Gyroid Packed-Bed Filter** — a recirculating rig: particle fluid from a
 nozzle hits a deflector, runs down a funnel, trickles through a gyroid
 packed bed in a glass housing and drains into a sump, from which a "pump"
 recycles it. The lattice is both rendered geometry and the collision
-obstacle; Darcy-style bed drag is a small per-frame Taichi kernel.
-Startup: 44 s / 2.5 s.
+obstacle; Darcy-style bed drag is a small per-frame NumPy step.
+Startup: about 3 s.
 
 ### `Features/example_lens_refraction.py`
 **Lens Refraction** — a biconvex lens, a plano-concave lens and a ball lens
@@ -411,31 +412,31 @@ picture read at a glance. Starts in Ray Trace mode, which refraction needs.
 Also the pattern for animated scenes: the biconvex lens glides toward the
 chart and back (its "F" flips from inverted to upright) by attribute
 mutation + `sync_objects_to_gpu()` from a custom loop.
-Startup: 80 s / 1.8 s (includes the Ray Trace compile).
+Startup: about 3 s.
 
 ### `Features/example_lenses.py`
 **Optical Lenses** — 8 lens profiles from CSG (biconvex, plano-concave,
 plano-convex, meniscus, ball, vesica, dome, bowl) in front of a red sphere
-so refraction is visible. Startup: 5.5 s / 0.9 s.
+so refraction is visible. Startup: about 4 s.
 
 ### `Features/example_pointcloud.py`
 **Point Cloud Galaxy** — a procedural spiral galaxy generated in NumPy and
-rendered with the `PointCloud` system. Startup: 3.8 s / 0.8 s.
+rendered with the `PointCloud` system. Startup: about 3 s.
 
 ### `Features/example_voxelizer.py`
 **Voxelizer Showcase** — a multi-object scene converted to a solid voxel
-grid on the GPU, fill statistics, CSV export, and an interactive rotating
-point-cloud viewer. Startup: ~9 min / 10 s (voxeliser kernels are slow to compile).
+grid in NumPy, fill statistics, CSV export, and a still
+point-render preview in the system image viewer. Startup: about 3 s.
 
 ### `Features/example_polyhex_meshing.py`
 **PolyHex Volume Meshing** — an implicit SDF converted to a hybrid
 hex/polyhedral volume mesh, rendered as a wireframe.
-Startup: ~100 s every run (volume meshing runs before the window opens).
+Startup: about 1 min (the wireframe grid is an exact NumPy bake; the meshing takes about a second).
 
 ### `Features/example_procedural_tree.py`
 **Procedural Fractal Tree** — a 10-level recursive tree from tapered
 `LineSegments`, with emissive glass leaves; BVH acceleration keeps hundreds
-of primitives interactive. Startup: 23 s / 5.2 s.
+of primitives interactive. Startup: about 2.5 min (the branch grids are exact NumPy bakes, every start).
 
 ---
 

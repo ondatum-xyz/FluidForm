@@ -16,12 +16,12 @@ Highlights:
 Run:
     python Examples/Features/example_procedural_tree.py
 
-Startup: about 25 s on a cold kernel cache, about 5 s once cached.
+Startup: about 2.5 minutes, nearly all of it baking the branches' distance
+grids (exact, in NumPy) on every start.
 """
 
 import sys
 import os
-import taichi as ti
 import numpy as np
 import math
 
@@ -35,14 +35,14 @@ def main():
     
     # Define local emerald material
     emerald = Material(
-        color=ti.Vector([0.1, 0.7, 0.3]),
+        color=(0.1, 0.7, 0.3),
         alpha=0.6,
         metallic=0.0,
         roughness=0.1,
         ior=1.5,
         diffusivity=0.2,
         emissivity=0.0,
-        radiance=ti.Vector([0.0, 0.0, 0.0])
+        radiance=(0.0, 0.0, 0.0)
     )
 
     # Dictionary to store segments by level: level -> list of (start_pos, end_pos)
@@ -127,6 +127,13 @@ def main():
     # --- Create Scene Objects ---
     scene_objects = []
     
+    # The finest levels all clamp to the same thickness (below), so they share
+    # one baked grid: each grid is an exact NumPy bake, and its cost grows with
+    # the cube of its resolution.
+    merge_from = 7
+    for level in range(merge_from + 1, max_depth):
+        segments_by_level[merge_from] += segments_by_level.pop(level)
+
     print("Baking SDFs for each level...")
     for level in sorted(segments_by_level.keys()):
         segs = segments_by_level[level]
@@ -147,9 +154,9 @@ def main():
         
         # Create LineSegments object
         # We use a higher grid resolution for finer branches to ensure they don't disappear
-        res = 128
-        if level >= 4: res = 256
-        if level >= 7: res = 384
+        res = 96
+        if level >= 4: res = 160
+        if level >= merge_from: res = 256
         
         lines_obj = LineSegments(vertices=vertices, indices=indices, thickness=thickness, grid_res=res)
         
@@ -157,9 +164,9 @@ def main():
         lines_obj.material = emerald
         
         # Make leaves slightly emissive for a magical look
-        if level == max_depth - 1:
+        if level == merge_from:
             lines_obj.material.emissivity = 0.2
-            lines_obj.material.radiance = ti.Vector([0.0, 0.3, 0.1])
+            lines_obj.material.radiance = (0.0, 0.3, 0.1)
 
         scene_objects.append(lines_obj)
 

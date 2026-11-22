@@ -109,7 +109,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
-import taichi as ti
 from scipy.optimize import brentq
 
 ROOT = Path(__file__).resolve().parent.parent.parent
@@ -878,7 +877,7 @@ def build_objects(d=None, body=True):
     mixed = MixPart(d, name="Mixed")
 
     def mat(color, emis=0.05, alpha=1.0, rough=0.1):
-        m = Material(color=ti.Vector(list(color)), alpha=alpha, metallic=0.0, roughness=rough, ior=1.4)
+        m = Material(color=tuple(color), alpha=alpha, metallic=0.0, roughness=rough, ior=1.4)
         m.emissivity = emis
         m.radiance = [0.35 * float(c) for c in color]
         return m
@@ -889,7 +888,7 @@ def build_objects(d=None, body=True):
     objs = [sample, reagent, mixed]
     if body:
         chip = ChipBody(objs, d, name="Chip")
-        chip.material = Material(color=ti.Vector([0.9, 0.92, 0.94]), alpha=0.1, metallic=0.0, roughness=0.0, ior=1.5)
+        chip.material = Material(color=(0.9, 0.92, 0.94), alpha=0.1, metallic=0.0, roughness=0.0, ior=1.5)
         chip.material.emissivity = 0.01
         chip.material.radiance = [0.55, 0.58, 0.62]
         objs.append(chip)

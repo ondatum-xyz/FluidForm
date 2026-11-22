@@ -8,7 +8,7 @@
 
 **GPU-accelerated implicit geometry for 3D printing and visualisation.**
 
-FluidForm is a Python library for building solid geometry out of math instead of triangles. Every shape — a box, a Gyroid lattice, an imported STL — is represented as a Signed Distance Field (SDF) and evaluated in real time on the GPU. Combine primitives, TPMS infills, and meshes with boolean CSG, then watch the result update live in a progressive GPU path tracer with physically-based materials. The window's renderer is WGSL on [wgpu](https://github.com/pygfx/wgpu-py); [Taichi](https://taichi-lang.org/) still runs the Taichi window, the voxel bakes and the grid edits' storage. Headless, `scene.render_image()` / `scene.save_image(path)` path-trace an image.
+FluidForm is a Python library for building solid geometry out of math instead of triangles. Every shape — a box, a Gyroid lattice, an imported STL — is represented as a Signed Distance Field (SDF) and evaluated in real time on the GPU. Combine primitives, TPMS infills, and meshes with boolean CSG, then watch the result update live in a progressive GPU path tracer with physically-based materials. Rendering is a WGSL path tracer on [wgpu](https://github.com/pygfx/wgpu-py); everything else (evaluating, baking, meshing, exporting) runs on NumPy. Headless, `scene.render_image()` / `scene.save_image(path)` path-trace an image.
 
 It's built for two audiences at once: engineers who need precise, printable lattice infill and CSG for additive manufacturing, and anyone who wants an interactive, code-first alternative to a mesh modeller.
 
@@ -34,26 +34,25 @@ pip install -e .
 To use a tagged version from another project without cloning:
 
 ```bash
-pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.2.0"
+pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.4.0"
 ```
 
 FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) is the plan for getting there.
 
-**Requirements:** Python 3.10–3.13 and, for interactive rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu; `Scene(backend="taichi")` raises and `FLUIDFORM_BACKEND=taichi` is ignored with a warning. Taichi picks its own backend at startup; `fluidform.init(arch=ti.cpu)` runs the Taichi side on the CPU (slower, no GPU needed).
+**Requirements:** Python 3.10–3.13 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/STEP export run on NumPy and need no GPU.
 
-**What's tested where:** CI runs the test suite on Taichi's CPU backend (Linux, Python 3.10–3.13, and at the minimum dependency versions) and an install-and-export smoke test on Linux, Windows and macOS. Hosted CI has no GPU, so the GPU backends are tested only on macOS/Metal by hand; CUDA and Vulkan are untested. Reports from those platforms are welcome.
+**What's tested where:** CI runs the test suite on the CPU (Linux, Python 3.10–3.13, and at the minimum dependency versions) and an install-and-export smoke test on Linux, Windows and macOS. Hosted CI has no GPU, so the GPU backends are tested only on macOS/Metal by hand; CUDA and Vulkan are untested. Reports from those platforms are welcome.
 
 ---
 
 ## Quickstart
 
 ```python
-import taichi as ti
 from fluidform import Box, Gyroid, Scene, BuildVolume, MaterialsLibrary
 
 mat = MaterialsLibrary()
 
-box    = Box(center=ti.Vector([0, 25, 0]), bounds=ti.Vector([20, 20, 20]))
+box    = Box(center=(0, 25, 0), bounds=(20, 20, 20))
 gyroid = Gyroid(period=10.0, thickness=0.8, lattice_type='skeletal')
 part   = box.intersection(gyroid)
 part.material = mat.copper
@@ -64,6 +63,8 @@ scene = Scene(name="Hello FluidForm", res=(1280, 720),
 scene.start()
 ```
 
+Positions, sizes and colours take any 3-sequence (tuple, list, NumPy array);
+they're stored as `fluidform.Vec`, a small NumPy array with `.x/.y/.z`.
 Everything public is importable from `fluidform` directly. The pre-0.2
 module names (`fluidform.SceneRenderer`, `fluidform.Primitives`, ...) still
 import, with a `DeprecationWarning`; use `fluidform.scene_renderer` etc. or
@@ -86,7 +87,7 @@ For everything else — the full primitive and lattice catalogue, materials, mes
 | **Materials** | PBR (metallic, roughness, IOR, alpha, emissivity), 18 built-in presets, procedural surface roughening |
 | **Import / export** | STL, OBJ, 3MF, glTF → SDF voxel grid; SDF → STL / multi-material STL via marching cubes |
 | **Simulation** | Point-cloud density fields that drive infill thickness; SPH-style particle fluid with SDF collision |
-| **Rendering** | GPU ray marcher, BVH acceleration, two modes — instant raster and a progressive multi-bounce path tracer |
+| **Rendering** | GPU sphere tracing with BVH acceleration in a progressive multi-bounce path tracer (WGSL on wgpu) |
 | **UI** | Built-in controls panel (rendering, lighting, slicing, per-object, materials, fields, fluid) with typed numeric entry and live readouts — no code changes needed to tweak a scene |
 
 See the [Wiki Home](https://github.com/GibbinsJosh/FluidForm/wiki) page for a full tour, or jump straight to [Examples](Examples/README.md) for 20+ runnable scenes.
@@ -99,7 +100,7 @@ See the [Wiki Home](https://github.com/GibbinsJosh/FluidForm/wiki) page for a fu
 |-------|--------|
 | `LMB drag` | Orbit camera |
 | `Shift + LMB` / `MMB` | Pan |
-| `RMB drag` / wheel | Zoom (the wheel needs the WGSL window; over the panel it scrolls the panel) |
+| `RMB drag` / wheel | Zoom (over the panel, the wheel scrolls the panel) |
 | `R` | Reset camera |
 | `O` | Toggle auto-orbit |
 | `B` | Cycle out-of-bounds mode |
@@ -113,21 +114,17 @@ The **Controls panel** (`show_controls=True`) exposes rendering quality, lightin
 
 ## Using FluidForm as a library
 
-- **Taichi initialisation.** Importing `fluidform` doesn't initialise Taichi.
-  It's initialised on first use (the first `Scene`, primitive or mesh) with
-  `arch=ti.gpu, offline_cache=True`, unless your application has already
-  called `ti.init()`. To pick the backend yourself, call
-  `fluidform.init(arch=ti.cpu)` (any `ti.init` keyword) before creating anything.
+- **No runtime to initialise.** Importing `fluidform` starts nothing; the GPU
+  is opened the first time something renders. `fluidform.init()` is a
+  deprecated no-op kept for scripts written against 0.3 (it warns).
 - **Logging.** Messages go to the `fluidform` logger and are silent by default
   in headless use. Configure `logging` as usual, or call
   `fluidform.enable_console_logging()`. A windowed `Scene` turns console
   logging on itself so startup progress is visible.
-- **First run is slow.** The WGSL window compiles in a second or two; Taichi's
-  kernels (headless rendering, the Taichi window) JIT-compile on first use,
-  tens of seconds for the ray tracer, and the offline cache makes later runs fast.
-- **Hard limits.** 128 objects per scene; BVH traversal is 16 levels deep
-  (the builder keeps within it); Taichi allows 512 SNode trees per process
-  and each `Scene` uses about two, so a process can create roughly 250 scenes.
+- **Startup.** The WGSL renderer compiles its shaders in a second or two
+  when a scene first renders; there's no kernel cache to warm.
+- **Custom shapes.** Write your own SDF as a `CustomSDF` (WGSL plus a NumPy
+  twin); see [Docs/DIRECT_SDF_TO_IR.md](Docs/DIRECT_SDF_TO_IR.md).
 
 ---
 

@@ -30,10 +30,9 @@ comes out solid.
 Run:
     python Examples/Basic/example_lattices.py
 
-Startup: about 9 s on a cold kernel cache, about 1 s once cached.
+Startup: about 6 s.
 """
 
-import taichi as ti
 
 from fluidform.primitives import Box, Cylinder, Sphere
 from fluidform.infills import (
@@ -51,12 +50,12 @@ Y = S                             # containers rest on the plate
 
 
 def cell(col, row):
-    return ti.Vector([XS[col], Y, ZS[row]])
+    return (XS[col], Y, ZS[row])
 
 
 def in_box(col, row, lattice, material):
     """Clip `lattice` to a cube at grid cell (col, row)."""
-    box = Box(center=cell(col, row), bounds=ti.Vector([S, S, S]))
+    box = Box(center=cell(col, row), bounds=(S, S, S))
     box.intersection(lattice)
     box.material = material
     return box

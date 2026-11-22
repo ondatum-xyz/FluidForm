@@ -20,7 +20,6 @@ Run:
     python Examples/Basic/example_min_feature.py
 """
 
-import taichi as ti
 
 from fluidform.primitives import Box, Cylinder
 from fluidform.scene_renderer import Scene, BuildVolume, Camera
@@ -32,11 +31,11 @@ MIN_FEATURE = 0.8        # mm: the smallest wall or gap the printer can make
 def build_part():
     mat = MaterialsLibrary()
     parts = [
-        Box(center=ti.Vector([0.0, 0.5, 0.0]), bounds=ti.Vector([17.0, 0.5, 6.0])),       # base
-        Box(center=ti.Vector([-9.15, 4.0, 0.0]), bounds=ti.Vector([7.85, 3.0, 5.0])),    # left block
-        Box(center=ti.Vector([8.15, 4.0, 0.0]), bounds=ti.Vector([8.85, 3.0, 5.0])),     # right block
-        Box(center=ti.Vector([10.0, 11.0, 0.0]), bounds=ti.Vector([0.2, 4.0, 4.0])),     # 0.4 mm fin
-        Cylinder(radius=0.25, height=8.0, center=ti.Vector([-9.0, 11.0, 0.0])),          # 0.5 mm pin
+        Box(center=(0.0, 0.5, 0.0), bounds=(17.0, 0.5, 6.0)),       # base
+        Box(center=(-9.15, 4.0, 0.0), bounds=(7.85, 3.0, 5.0)),    # left block
+        Box(center=(8.15, 4.0, 0.0), bounds=(8.85, 3.0, 5.0)),     # right block
+        Box(center=(10.0, 11.0, 0.0), bounds=(0.2, 4.0, 4.0)),     # 0.4 mm fin
+        Cylinder(radius=0.25, height=8.0, center=(-9.0, 11.0, 0.0)),          # 0.5 mm pin
     ]
     for p in parts:
         p.material = mat.matte_white

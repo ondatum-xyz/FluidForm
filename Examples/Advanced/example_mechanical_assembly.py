@@ -108,7 +108,6 @@ import math
 import sys
 
 import numpy as np
-import taichi as ti
 
 from fluidform.custom_sdf import CustomSDF
 from fluidform.primitives import Thread, lookup_thread
@@ -1306,7 +1305,7 @@ def build_gearbox_objects(module=3.0, pinion_teeth=14, wheel_teeth=34, input_sha
     zmax = housing_box[1][2]
     if cast:
         y_top = g.ys + g.flange_t + g.explode + g.bolt_lift
-        threads = [Thread(g.bolt, length=g.bolt_len, center=ti.Vector([bx, y_top - 0.5 * g.bolt_len, bz]))
+        threads = [Thread(g.bolt, length=g.bolt_len, center=(bx, y_top - 0.5 * g.bolt_len, bz))
                    for bx, bz in g.bolts]
         fill_top = g.plug_top + 2.0 * g.explode
         drain_face = g.x_hi + g.drain_len + g.explode
@@ -1315,7 +1314,7 @@ def build_gearbox_objects(module=3.0, pinion_teeth=14, wheel_teeth=34, input_sha
         bolt_lo = g.ys - g.flange_t - g.nut_m
     else:
         y_top = g.ys + LAND_T + g.explode + g.bolt_lift
-        threads = [Thread(g.bolt, length=g.p_bolt_len, center=ti.Vector([bx, y_top - 0.5 * g.p_bolt_len, bz]))
+        threads = [Thread(g.bolt, length=g.p_bolt_len, center=(bx, y_top - 0.5 * g.p_bolt_len, bz))
                    for bx, bz in g.p_bolts]
         fill_top = g.p_plug_top + 2.0 * g.explode
         drain_face = g.p_x_hi + g.drain_len + g.explode
@@ -1323,10 +1322,10 @@ def build_gearbox_objects(module=3.0, pinion_teeth=14, wheel_teeth=34, input_sha
         bolts, head_top = g.p_bolts, y_top + HEAD_K
         bolt_lo = y_top - g.p_bolt_len
     threads.append(Thread(g.plug, length=g.plug_len,
-                          center=ti.Vector([g.plug_x, fill_top - 0.5 * g.plug_len, 0.0])))
+                          center=(g.plug_x, fill_top - 0.5 * g.plug_len, 0.0)))
     s2 = math.sqrt(0.5)
-    threads.append(Thread(g.plug, length=g.plug_len, orientation=ti.Vector([0.0, 0.0, s2, s2]),
-                          center=ti.Vector([drain_face - 0.5 * g.plug_len, drain_y, 0.0])))
+    threads.append(Thread(g.plug, length=g.plug_len, orientation=(0.0, 0.0, s2, s2),
+                          center=(drain_face - 0.5 * g.plug_len, drain_y, 0.0)))
     bx = [b[0] for b in bolts] + [g.plug_x]
     fastener_box = ((min(min(bx) - 10.0, g.plug_x - 14.0), min(bolt_lo, drain_y - 14.0) - 1.0, -zmax),
                     (max(max(bx) + 10.0, drain_face + g.plug_collar_h + 1.0), max(head_top, fill_top + 4.0) + 1.0, zmax))

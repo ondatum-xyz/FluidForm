@@ -630,7 +630,9 @@ class _Disc(_Gen):
             sc = a + g.t_close * (b - a)
             lift[:, k], dl = _ramp(sc, b, s)
             gs = gs + np.abs(dl) * (self._lvl[k, 2] + r)
-        c = np.einsum("mk,jkc->mjc", ws, self._off)
+        N = self._off.shape[0]
+        # (M, K) @ (K, N*2): a BLAS matmul, far faster than the equivalent einsum.
+        c = (ws @ self._off.transpose(1, 0, 2).reshape(K, N * 2)).reshape(len(s), N, 2)
         d = np.linalg.norm(p[:, None, :] - c, axis=2).min(axis=1) - r
         if g.pointed:
             for k in range(K):
@@ -639,7 +641,7 @@ class _Disc(_Gen):
                 ok = (wk > 1e-4) & (lift[:, k] < 1.0)
                 for nd in range((1 << k) - 1, (2 << k) - 1):
                     first = int(self._nodes[nd, 0])
-                    cc = np.einsum("mi,ic->mc", ws[:, :k], self._off[first, :k])
+                    cc = ws[:, :k] @ self._off[first, :k]
                     dl = self._nodes[nd, 1:3]
                     ln = float(np.linalg.norm(dl))
                     u = dl / max(ln, 1e-9)
@@ -835,13 +837,16 @@ class _Transition(_Gen):
     def np_eval(self, p, s):
         t = self.section
         s = np.asarray(s, dtype=np.float64)
-        d0, g0, z0 = self.disc.np_eval(p, s)
+        early = s <= t.morph_start
+        # The disc field is only used before the morph starts: evaluate it there alone.
+        d0, z0 = np.zeros(len(s)), np.zeros(len(s))
+        if early.any():
+            d0[early], _, z0[early] = self.disc.np_eval(p[early], s[early])
         w, dw = _ramp(t.morph_start, t.morph_end, s)
         ca = np.asarray(t._ca).astype(np.float64)
         cb = np.asarray(t._cb).astype(np.float64)
         c = ca[None] + w[:, None, None] * (cb - ca)[None]
         d1 = np.linalg.norm(p[:, None, :] - c, axis=2).min(axis=1) - t.r
-        early = s <= t.morph_start
         return (np.where(early, d0, d1), np.ones_like(d0), np.where(early, z0, t.max_move * dw))
 
     def np_envelope_dist(self, p, s):

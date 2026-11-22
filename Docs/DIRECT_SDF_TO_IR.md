@@ -1,15 +1,16 @@
 # Writing your own shape: from `direct_sdf` classes to the IR
 
 FluidForm describes every library shape as a tree of IR nodes (see
-[SDF_IR.md](SDF_IR.md)), which runs on NumPy, WGSL and Slang. A class you write
-yourself with its own `@ti.func SDF(self, p)` (a `direct_sdf` class), or an
-`.SDF` function set on an object, has no IR form, and FluidForm no longer
-evaluates Taichi SDFs. Such an object raises a `TypeError` that points here when
+[SDF_IR.md](SDF_IR.md)), which runs on NumPy, WGSL and Slang. Before 0.4 you
+could write a class with its own Taichi `SDF(self, p)` method (a `direct_sdf`
+class), or set an `.SDF` function on an object. FluidForm no longer uses Taichi,
+so such a shape has no form it can evaluate. It raises
+`fluidform.ir.from_objects.DirectSDFError` (a `TypeError`) that points here when
 it enters a `Scene` (`Scene(objects=...)`, `replace_objects`), when it is a CSG
 operand, or when anything calls its `to_ir()`:
 
 ```python
-my_object.to_ir()   # TypeError: Washer defines its own Taichi SDF. ... CustomSDF ...
+my_object.to_ir()   # DirectSDFError: Washer defines its own Taichi SDF. ... CustomSDF ...
 ```
 
 This guide gives the ways to write the shape instead, in order of preference.
@@ -24,7 +25,8 @@ Primitives, `union` / `subtraction` / `intersection` (with a smoothing `k`),
 the pattern operators, `surface_roughen` and the lattices are all IR nodes, so
 the result runs everywhere and gets certified bounds for free.
 
-A washer as a `direct_sdf` class (this raises now):
+A washer as a pre-0.4 `direct_sdf` class (shown for recognition; it raises now,
+and needs Taichi to even define):
 
 ```python
 @ti.data_oriented
@@ -53,8 +55,7 @@ and the same shape composed:
 
 ```python
 def washer(outer, inner, height, center=(0.0, 0.0, 0.0)):
-    c = ti.Vector(center)
-    return Cylinder(outer, height, center=c).subtraction(Cylinder(inner, 2 * height, center=c), k=0)
+    return Cylinder(outer, height, center=center).subtraction(Cylinder(inner, 2 * height, center=center), k=0)
 ```
 
 `washer(...)` is a `Subtract` of two `Cylinder` nodes (hard edge with `k=0`) with
@@ -71,19 +72,17 @@ its name.
 ```python
 class MyBox(Box): ...            # to_ir() -> a Transform over a Box node
 class OddBox(Box):
-    @ti.func
-    def SDF(self, p): ...        # to_ir() raises the TypeError
+    def SDF(self, p): ...        # to_ir() raises DirectSDFError
 ```
 
 So a subclass that only adds defaults, methods or metadata stays fully IR, and
 one that replaces the formula raises: it is never given a formula that is not
-its own. The same holds for the other formula hooks (`to_local`, `rotate_vector`,
-`quat_inv`, `apply_coords`, `_level_set`, `_field`, ...) when you give one as a
-`@ti.func`; a plain Python method that only shares a hook's name is left alone. A
-subclass of `GeometryObject`, `Primitives` or `Lattice` that adds no formula raises
-too. The error is `fluidform.ir.from_objects.DirectSDFError`, a `TypeError`.
+its own. A subclass of `GeometryObject`, `Primitives` or `Lattice` that adds no
+formula raises too. For a per-point material, override `get_material(p)` instead:
+it is NumPy ((N, 3) points in, a `Material` with per-point fields out) and the
+renderer bakes it to a grid.
 
-## 3. Write it as a `CustomSDF` (exact, no Taichi, no IR plumbing)
+## 3. Write it as a `CustomSDF` (exact, no IR plumbing)
 
 When composing isn't enough, give the shape twice: once as WGSL for the renderer and
 once as NumPy for everything else. No file in the package changes.
@@ -152,23 +151,20 @@ shape; `Slab` and `Torus` are good ones to copy):
    value in `PARAMS` if a user will animate it.
 2. **`ir/numpy_eval.py`**: `_EVAL[n.MyNode] = lambda node, p: ...` in float64.
    This is the oracle every other backend is tested against; write it first.
-3. **`ir/taichi_lower.py`** (until Taichi goes, plan step 9): `_RULES[n.MyNode] = rule`,
-   where `rule(node, P, o)` returns `(f, o + n_params)` and `f(p, b)` is a `@ti.func`
-   reading its parameters from `P[b + o + i]`.
-4. **`ir/wgsl_emit.py`**: a branch in `_emit` that appends the node's
+3. **`ir/wgsl_emit.py`**: a branch in `_emit` that appends the node's
    `fn name(p: vec3<f32>, b: u32) -> f32` text, reading parameters with
    `_p(o + i)`, and returns `(name, o + n_params)`. The Slang backend is a
    translation of this text, so it needs nothing of its own; if the WGSL uses
    something new, add the rewrite to `slang_emit.translate` and run
    `Tests/test_sdf_ir_slang_targets.py`.
-5. **`ir/analysis.py`**: `bounds` (a box containing `{d <= level}`, or `None`)
+4. **`ir/analysis.py`**: `bounds` (a box containing `{d <= level}`, or `None`)
    and `lipschitz` (an upper bound on the gradient, or the `native` value when
    unproven). An unproven rule is allowed; a wrong one is not. Say in a comment
    why each holds.
-6. **`ir/from_objects.py`**: route your class to the node (an entry in the
+5. **`ir/from_objects.py`**: route your class to the node (an entry in the
    class tables `_known` reads, keyed by the class).
-7. **Tests**: copy `Tests/test_sdf_ir_nodes.py`'s pattern (the node against the
-   reference formula on NumPy, Taichi and WGSL; sampled sublevel sets inside `bounds`;
+6. **Tests**: copy `Tests/test_sdf_ir_nodes.py`'s pattern (the node against the
+   reference formula on NumPy and WGSL; sampled sublevel sets inside `bounds`;
    sampled gradients under `lipschitz`), and `Tests/test_sdf_ir_slang.py` for
    Slang.
 
@@ -180,7 +176,7 @@ recompile. See the point-cloud and fluid sections of `Docs/SDF_IR.md`.
 ## Checking what you got
 
 ```python
-tree = obj.to_ir()                               # raises TypeError for a Taichi SDF
+tree = obj.to_ir()                               # raises DirectSDFError for a Taichi SDF
 print(type(tree).__name__)                       # the node(s) you wanted
 print(analysis.bounds(tree))                     # None = unbounded
 print(analysis.lipschitz(tree, analysis.bounds(tree)))

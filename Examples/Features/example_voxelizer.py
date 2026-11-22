@@ -4,17 +4,16 @@ Voxelizer Showcase
 Demonstrates the FluidForm SceneVoxelizer:
 
   1. Build a multi-object scene (gyroid lattice cube, sphere, torus column)
-  2. Voxelise at 64³ resolution using the GPU
+  2. Voxelise at 64³ resolution (NumPy, through the SDF IR)
   3. Print fill statistics and export a CSV point cloud
-  4. Open the interactive rotating point-cloud viewer (press Q to exit)
+  4. Show a still preview of the voxels in the system image viewer
 
 The voxeliser converts the full SDF scene into a solid-fill voxel grid
 with per-voxel material colours, ready for slicing, export, or analysis.
 
-Startup: about 9 minutes on a cold kernel cache (the voxeliser kernels are slow to compile), about 10 s once cached.
+Startup: about 3 s.
 """
 
-import taichi as ti
 
 from fluidform.infills   import Gyroid, SchwarzP
 from fluidform.primitives import Box, Sphere, Torus, Cylinder
@@ -25,28 +24,28 @@ from fluidform.assets.library import MaterialsLibrary
 mat = MaterialsLibrary()
 
 # ─── 1. Gyroid-infilled cube (centre-left) ────────────────────────────────────
-cube_center = ti.Vector([-30.0, 20.0, 0.0])
-cube  = Box(center=cube_center, bounds=ti.Vector([18.0, 18.0, 18.0]))
+cube_center = (-30.0, 20.0, 0.0)
+cube  = Box(center=cube_center, bounds=(18.0, 18.0, 18.0))
 gyr   = Gyroid(period=14.0, thickness=2.0, center=cube_center, lattice_type='sheet')
 gyroid_cube = cube.intersection(gyr)
 gyroid_cube.material = mat.copper
 
 # ─── 2. Schwarz-P sphere (centre) ─────────────────────────────────────────────
-sph_center = ti.Vector([0.0, 20.0, 0.0])
+sph_center = (0.0, 20.0, 0.0)
 sph   = Sphere(center=sph_center, radius=18.0)
 schwp = SchwarzP(period=12.0, thickness=1.8, center=sph_center, lattice_type='skeletal')
 schwarz_sphere = sph.intersection(schwp)
 schwarz_sphere.material = mat.stainless_steel
 
 # ─── 3. Solid torus column (centre-right) ─────────────────────────────────────
-torus_center = ti.Vector([30.0, 20.0, 0.0])
+torus_center = (30.0, 20.0, 0.0)
 torus = Torus(center=torus_center, tx=12.0, ty=5.0)
 torus.material = mat.gold
 
 # ─── 4. Thin base plate spanning all objects ──────────────────────────────────
 base = Box(
-    center=ti.Vector([0.0, 1.0, 0.0]),
-    bounds=ti.Vector([55.0, 1.0, 20.0]),
+    center=(0.0, 1.0, 0.0),
+    bounds=(55.0, 1.0, 20.0),
 )
 base.material = mat.matte_white
 
@@ -111,10 +110,10 @@ rgba = vox.to_numpy_rgba()
 print(f"  RGBA array shape: {rgba.shape}  dtype: {rgba.dtype}")
 
 print("\n" + "="*60)
-print("  Opening interactive voxel viewer  (press Q or Escape to exit)")
+print("  Opening a still preview of the voxels")
 print("="*60 + "\n")
 
-# ─── Interactive viewer ───────────────────────────────────────────────────────
+# ─── Preview (a PIL image, opened in the system viewer) ───────────────────────
 vox.show()
 
 print("\nDone.")

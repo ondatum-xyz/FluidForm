@@ -1,5 +1,5 @@
-import taichi as ti
 
+from fluidform import vec3
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.assets.library import MaterialsLibrary
@@ -11,7 +11,7 @@ mat_lib = MaterialsLibrary()
 rows = 10  # Z-axis (Color)
 cols = 10  # X-axis (Alpha)
 spacing = 5.0
-cube_size = ti.Vector([2.0, 2.0, 2.0])
+cube_size = (2.0, 2.0, 2.0)
 
 # Calculate offsets to center the grid
 grid_width = (cols - 1) * spacing
@@ -25,11 +25,11 @@ cubes = []
 for y_idx in range(rows):
     for x_idx in range(cols):
         # Position
-        pos = ti.Vector([
+        pos = (
             start_x + x_idx * spacing,
             start_y,
             start_z + y_idx * spacing
-        ])
+        )
 
         # Create the box
         box = Box(center=pos, bounds=cube_size)
@@ -40,8 +40,8 @@ for y_idx in range(rows):
 
         # Color varies on Z-axis
         t_color = y_idx / max(1, rows - 1)
-        c1 = ti.Vector([0.1, 0.2, 0.9]) # Blue
-        c2 = ti.Vector([0.9, 0.1, 0.2]) # Red
+        c1 = vec3(0.1, 0.2, 0.9)  # Blue
+        c2 = vec3(0.9, 0.1, 0.2)  # Red
         color = c1 * (1.0 - t_color) + c2 * t_color
 
         # Assign a glass material

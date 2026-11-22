@@ -20,27 +20,26 @@ Run:
     python Examples/Benchmark/example_risc_ops.py
 """
 
-import taichi as ti
 from fluidform.primitives import Box, Sphere, Cylinder
 from fluidform.scene_renderer import Scene
 
 # ── Build a simple multi-primitive scene ─────────────────────────────────
 
 box = Box(
-    center=ti.Vector([0.0, 10.0, 0.0]),
-    bounds=ti.Vector([8.0, 8.0, 8.0]),
+    center=(0.0, 10.0, 0.0),
+    bounds=(8.0, 8.0, 8.0),
     color=(0.9, 0.4, 0.2),
     roughness=0.3,
 )
 sphere = Sphere(
-    center=ti.Vector([10.0, 10.0, 0.0]),
+    center=(10.0, 10.0, 0.0),
     radius=6.0,
     color=(0.2, 0.6, 0.9),
     roughness=0.2,
     metallic=0.8,
 )
 cyl = Cylinder(
-    center=ti.Vector([-10.0, 10.0, 0.0]),
+    center=(-10.0, 10.0, 0.0),
     radius=4.0,
     height=12.0,
     color=(0.3, 0.8, 0.3),
@@ -60,7 +59,7 @@ print("RISC Voxel Operator Demo")
 print(f"{'=' * 50}")
 print(f"Objects:         {len(scene.objects)}")
 print(f"All bakeable:    {not scene.has_analytic_objects}")
-print(f"Grid active:     {bool(scene.use_sdf_cache[None])}")
+print(f"Grid active:     {bool(scene.use_sdf_cache)}")
 print(f"Grid resolution: {scene.sdf_grid.shape}")
 
 # ── Bake and apply operators ─────────────────────────────────────────────

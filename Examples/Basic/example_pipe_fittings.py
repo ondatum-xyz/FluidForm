@@ -51,7 +51,6 @@ parts whole.
 import math
 
 import numpy as np
-import taichi as ti
 
 from fluidform.custom_sdf import CustomSDF
 from fluidform.scene_renderer import BuildVolume, Camera, Scene
@@ -661,7 +660,7 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, section=Tru
                   headless=headless, rt_enabled=False)
     if section:
         # Slice 0, Normal: keep z <= 0, i.e. remove the half facing the camera.
-        scene.slices[0].data = ti.Vector([0.0, 0.0, 1.0, 0.0])
+        scene.slices[0].data = (0.0, 0.0, 1.0, 0.0)
         scene.slices[0].state = 1
         scene.slices[0].visuals = 0
     return scene
