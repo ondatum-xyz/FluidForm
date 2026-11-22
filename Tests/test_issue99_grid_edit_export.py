@@ -36,14 +36,11 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 import trimesh
 
 from fluidform.geometry_object import Material
+from fluidform.vec import vec3
 from fluidform.marching_cubes import MarchingCubes
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene
@@ -88,9 +85,9 @@ def _close(value, want, rel):
 
 
 def _cube(center=(0.0, 0.0, 0.0), color=None):
-    box = Box(center=ti.Vector(list(center)), bounds=ti.Vector([5.0, 5.0, 5.0]))  # 10 mm cube
+    box = Box(center=vec3(list(center)), bounds=vec3([5.0, 5.0, 5.0]))  # 10 mm cube
     if color is not None:
-        box.material = Material(color=ti.Vector(list(color)))
+        box.material = Material(color=vec3(list(color)))
     return box
 
 
