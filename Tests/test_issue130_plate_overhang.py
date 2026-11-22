@@ -29,9 +29,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
+from fluidform.vec import as_vec
 
 import numpy as np
 
@@ -69,14 +67,14 @@ def test_plate_height():
 
 
 # One scene, the box moved between cases (each Scene costs SNode trees).
-_BOX = Box(center=ti.Vector([0.0, -40.0, 0.0]), bounds=ti.Vector([15.0, 10.0, 20.0]))  # bottom at y = -50
+_BOX = Box(center=as_vec([0.0, -40.0, 0.0]), bounds=as_vec([15.0, 10.0, 20.0]))  # bottom at y = -50
 _SCENE = Scene(name="test_issue130", res=(64, 64), headless=True, build_volume=_bv(), objects=[_BOX])
 _SCENE.show_floor = False
 _SCENE.show_bbox = False
 
 
 def _place(bottom_y):
-    _BOX.center = ti.Vector([0.0, bottom_y + 10.0, 0.0])
+    _BOX.center = as_vec([0.0, bottom_y + 10.0, 0.0])
     _SCENE.sync_objects_to_gpu()
 
 

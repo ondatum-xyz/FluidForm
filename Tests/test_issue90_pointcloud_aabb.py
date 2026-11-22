@@ -19,8 +19,8 @@ it's supposed to cull for.
 
 This test drives the scene's box (Scene._object_leaf_aabb; the GPU BVH and
 `_build_bvh` went in plan step 5) via a headless Scene and checks the leaf
-AABB contains every loaded point, for both load_from_numpy (CPU
-path) and add_points (GPU path), at a center far from the origin.
+AABB contains every loaded point, for both load_from_numpy (world
+frame) and add_points (offset by center), at a center far from the origin.
 
 Usage
 -----
@@ -32,10 +32,6 @@ import sys
 import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
@@ -108,15 +104,13 @@ def test_load_from_numpy_bounds_are_local():
 
 def test_add_points_gpu_path_bounds_are_local():
     print("\n[test_add_points_gpu_path_bounds_are_local]")
-    # add_points() is the interactive GPU-insertion path (distinct from
+    # add_points() is the interactive insertion path (distinct from
     # load_from_numpy) -- it does not tighten bounds_min/max at all, so this
     # exercises the __init__ default (now local ±radius) rather than the
     # load_from_numpy tightening path exercised above.
     pc = PointCloud(max_points=64, center=_CENTER, radius=0.5)
-    local_offsets = ti.Vector.field(3, dtype=ti.f32, shape=3)
-    local_offsets.from_numpy(np.array([[0.0, 0.0, 0.0], [0.3, 0.1, 0.0], [-0.2, 0.0, 0.1]], dtype=np.float32))
-    colors = ti.Vector.field(3, dtype=ti.f32, shape=3)
-    colors.fill(1.0)
+    local_offsets = np.array([[0.0, 0.0, 0.0], [0.3, 0.1, 0.0], [-0.2, 0.0, 0.1]], dtype=np.float32)
+    colors = np.ones((3, 3), np.float32)
     pc.add_points(local_offsets, colors)
 
     scene = Scene(name="test_issue90_add", res=(64, 64), objects=[pc], headless=True)
@@ -124,9 +118,9 @@ def test_add_points_gpu_path_bounds_are_local():
     _assert(leaf is not None, "PointCloud has a scene box")
     if leaf is not None:
         lo, hi = leaf
-        world_pts = local_offsets.to_numpy() + np.array(_CENTER)
+        world_pts = local_offsets + np.array(_CENTER)
         _assert(_points_inside(world_pts, lo, hi),
-                "every GPU-inserted point falls inside its own scene box",
+                "every inserted point falls inside its own scene box",
                 f"points={world_pts.tolist()}, leaf=({lo.tolist()}, {hi.tolist()})")
 
 

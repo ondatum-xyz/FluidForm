@@ -32,11 +32,9 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from fluidform.vec import as_vec
+
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
 from fluidform.primitives import Sphere
 from fluidform.scene_io import load_scene, save_scene
 from fluidform.scene_renderer import Scene
@@ -59,7 +57,7 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 
 def _scene(**kw):
     return Scene(headless=True, res=(32, 32),
-                 objects=[Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0)], **kw)
+                 objects=[Sphere(center=as_vec([0.0, 0.0, 0.0]), radius=1.0)], **kw)
 
 
 def _look(s):

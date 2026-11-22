@@ -2,7 +2,7 @@
 """
 test_issue172_primitive_sdfs.py — Issue #172 regression: Pyramid, Pipe and
 Octahedron are exact SDFs of their documented shapes, on both the
-object's Taichi SDF() (lowered from its IR) and NumPy evaluate().
+object's IR evaluated on NumPy and (with a GPU adapter) WGSL.
 
 Background
 ----------
@@ -15,7 +15,7 @@ test_primitive_dispatch_parity listed these three as KNOWN mismatches:
 - Octahedron.SDF had a `return` inside a non-static `if`, so it did not
   compile.
 
-Parity alone couldn't say which side was right, so this compares both paths
+Parity alone couldn't say which side was right, so this compares the IR
 with brute-force ground truth (the GPU dispatch is gone since plan step 5;
 everything evaluates the IR now): the distance to the pyramid's and
 octahedron's faces as triangles, and the 2D annulus x slab for the Pipe.
@@ -32,11 +32,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from fluidform.vec import as_vec
+
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 from fluidform.primitives import Octahedron, Pipe, Pyramid
 
 PASS = "\033[32mPASS\033[0m"
@@ -130,18 +128,17 @@ CASES = [
      lambda p: pyramid_truth(p, 8.0, 4.0), 6.0),
     ("Pipe(height=6, radius=2, thickness=0.5)", Pipe(height=6.0, radius=2.0, thickness=0.5),
      lambda p: pipe_truth(p, 6.0, 2.0, 0.5), 5.0),
-    ("Octahedron(size=2)", Octahedron(center=ti.Vector([0.0, 0.0, 0.0]), size=2.0),
+    ("Octahedron(size=2)", Octahedron(center=as_vec([0.0, 0.0, 0.0]), size=2.0),
      lambda p: octahedron_truth(p, 2.0), 4.0),
 ]
-def _own(obj, pts):
-    @ti.kernel
-    def k(a: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), b: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in a:
-            b[i] = obj.SDF(a[i])
 
-    out = np.zeros(len(pts), np.float32)
-    k(pts, out)
-    return out
+
+def _wgsl_available() -> bool:
+    try:
+        from fluidform.ir import wgsl_run
+        return wgsl_run.available()
+    except Exception:
+        return False
 
 
 def test_exact():
@@ -153,8 +150,10 @@ def test_exact():
         print(f"\n[{label}]")
         pts = rng.uniform(-extent, extent, (N, 3)).astype(np.float32)
         want = truth(pts.astype(np.float64))
-        own = _own(obj, pts)
-        for path, got in (("SDF()", own), ("evaluate()", obj.evaluate(pts.astype(np.float64)))):
+        paths = [("evaluate()", obj.evaluate(pts.astype(np.float64)))]
+        if _wgsl_available():   # the GPU path the renderer marches
+            paths.append(("evaluate(wgsl)", obj.evaluate(pts.astype(np.float64), backend="wgsl")))
+        for path, got in paths:
             err = np.abs(got - want)
             k = int(err.argmax())
             _assert(err.max() < TOL, f"{path} is exact",

@@ -5,8 +5,9 @@ A2  every name in fluidform.__all__ resolves
 A3  the old CamelCase module names still import, with a DeprecationWarning,
     and give back the renamed module (with its own __spec__ intact)
 A4  fluidform.api is an alias for the top-level names
-A5  Taichi isn't initialised until something allocates fields, and
-    fluidform.init() refuses to re-initialise
+A5  0.4.0 has no Taichi: fluidform.init() is a deprecated no-op (warns, may
+    be called again, imports nothing), Scene.set_render_tier() warns, Vec /
+    vec3 / vec4 are exported and fluidform.SpatialHash is gone
 """
 import subprocess
 import sys
@@ -14,6 +15,8 @@ import warnings
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from fluidform.vec import as_vec
 
 _failures = []
 
@@ -26,7 +29,7 @@ def _assert(cond, name, detail=""):
 
 def test_a1_lazy_import():
     out = subprocess.run(
-        [sys.executable, "-c", "import sys, fluidform; print('taichi' in sys.modules)"],
+        [sys.executable, "-c", "import sys, fluidform; print(sys.modules.get('taichi') is not None)"],
         capture_output=True, text=True, cwd=Path(__file__).resolve().parents[1])
     _assert(out.stdout.strip() == "False", "import fluidform doesn't import taichi", out.stderr[-300:])
 
@@ -57,25 +60,39 @@ def test_a4_api_alias():
     _assert(Scene is fluidform.Scene and Gyroid is fluidform.Gyroid, "fluidform.api re-exports")
 
 
-def test_a5_lazy_init():
-    import taichi as ti
+def test_a5_no_taichi():
     import fluidform
-    from fluidform._runtime import is_initialised
-    _assert(not is_initialised(), "Taichi not initialised by importing classes")
-    fluidform.init(arch=ti.cpu)
-    _assert(is_initialised(), "fluidform.init() initialises it")
-    try:
-        fluidform.init(arch=ti.cpu)
-        _assert(False, "second fluidform.init() raises")
-    except RuntimeError:
-        _assert(True, "second fluidform.init() raises")
-    fluidform.Sphere(center=ti.Vector([0, 0, 0]), radius=1.0)
-    _assert(True, "primitives construct after init")
+    for attempt in ("init() warns it's deprecated", "a second init() warns too, no error"):
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            try:
+                fluidform.init(arch="cpu")
+                ok = any(issubclass(x.category, DeprecationWarning) for x in w)
+            except Exception as exc:     # noqa: BLE001
+                ok = False
+                print(f"    raised {exc!r}")
+        _assert(ok, attempt)
+    sphere = fluidform.Sphere(center=as_vec([0, 0, 0]), radius=1.0)
+    _assert(abs(float(sphere.evaluate([[2.0, 0.0, 0.0]])[0]) - 1.0) < 1e-9, "primitives construct and evaluate")
+    _assert(sys.modules.get("taichi") is None, "nothing imported Taichi")
+
+    v = fluidform.vec3(1, 2, 3)
+    _assert(isinstance(v, fluidform.Vec) and (v.x, v.y, v.z) == (1.0, 2.0, 3.0)
+            and len(fluidform.vec4(0, 0, 0, 1)) == 4, "Vec / vec3 / vec4 are exported")
+    _assert({"Vec", "vec3", "vec4"} <= set(fluidform.__all__), "and listed in __all__")
+    _assert(not hasattr(fluidform, "SpatialHash") and "SpatialHash" not in fluidform.__all__,
+            "fluidform.SpatialHash is gone")
+
+    scene = fluidform.Scene(name="public_api", headless=True, objects=[sphere])
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        scene.set_render_tier(2)
+    _assert(any(issubclass(x.category, DeprecationWarning) for x in w), "Scene.set_render_tier() warns")
 
 
 if __name__ == "__main__":
     for t in (test_a1_lazy_import, test_a2_all_names, test_a3_legacy_modules,
-              test_a4_api_alias, test_a5_lazy_init):
+              test_a4_api_alias, test_a5_no_taichi):
         t()
     if _failures:
         print(f"{len(_failures)} failed")

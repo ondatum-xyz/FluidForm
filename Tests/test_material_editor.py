@@ -4,7 +4,7 @@ test_material_editor.py — Tests for the material editor and its f32-epsilon fi
 
 Covers three areas:
 
-  1. _f32_eq helper correctness — pure-Python, no Taichi kernels.
+  1. _f32_eq helper correctness — pure Python.
      Verifies that f32 round-trip noise (the root cause of the 6fps regression)
      is absorbed, while genuine slider moves are still detected.
 
@@ -39,16 +39,8 @@ import numpy as np
 # Ensure repo root is importable.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-# ---------------------------------------------------------------------------
-# Taichi must be initialised before any FluidForm import.
-# Use CPU arch + no offline cache so this test is fast and self-contained.
-# ---------------------------------------------------------------------------
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
-from fluidform.controls_window import ControlsWindow  # noqa: E402 — after ti.init
-from fluidform.scene_renderer import Scene            # noqa: E402 — after ti.init
+from fluidform.controls_window import ControlsWindow  # noqa: E402
+from fluidform.scene_renderer import Scene            # noqa: E402
 
 
 # ---------------------------------------------------------------------------

@@ -45,9 +45,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
+from fluidform.vec import as_vec
 
 import numpy as np
 
@@ -111,8 +109,8 @@ class FakeGui:
 
 OPEN = {"printability": True, "printed_objects": True}
 
-# One scene for every test: a Scene per test would spend Taichi's SNode-tree
-# budget for nothing. Each test resets what it touches.
+# One scene for every test (cheaper than one each). Each test resets what
+# it touches.
 _SPHERE = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
 SCENE = Scene(name="test_issue98", res=(32, 32), objects=[_SPHERE], headless=True)
 _BV = BuildVolume(center=(0, 0, 0), size=(10, 10, 10))
@@ -122,7 +120,7 @@ def _reset(build_volume=True):
     r = SCENE
     r.build_volume = _BV if build_volume else None
     _BV.self_supporting_angle_deg, _BV.self_supporting_angle = 45.0, math.radians(45.0)
-    _BV.build_direction = ti.Vector([0.0, 1.0, 0.0])
+    _BV.build_direction = as_vec([0.0, 1.0, 0.0])
     r.show_overhang = False
     r.overhang_overlay_alpha = 0.75
     _SPHERE.printed = True

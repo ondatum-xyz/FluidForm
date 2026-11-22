@@ -29,14 +29,15 @@ The three defects this pins down, all in `MeshObject`:
    one here — an over-estimate anywhere is a tunneling bug.
 
 3. **Index convention mismatch.** The narrow band wrote voxel-*centre*
-   samples (``(i + 0.5) / res``) into a grid that `SDF()` and
+   samples (``(i + 0.5) / res``) into a grid that the SDF and
    `_voxelize_dense` both read with a *node* convention (``i / (res - 1)``),
    shearing the band by up to half a voxel against the geometry it
    describes. All three now agree, which is what
    `test_dense_and_gpu_agree_near_surface` measures.
 
-Note on backends: the production path is now a Taichi GPU scatter with
-angle-weighted pseudonormal signs, not the original CPU
+Note on backends: the production path is now a band voxelisation (on the
+GPU through WGSL when there is an adapter) with angle-weighted pseudonormal
+signs, not the original CPU
 `trimesh.proximity.signed_distance` loop. The `dense` fixture still forces
 that CPU path (by hiding scipy), which makes
 `test_dense_and_gpu_agree_near_surface` a genuine cross-check of the GPU
@@ -65,13 +66,6 @@ _RADIUS = 2.0
 _RES = 48
 
 
-@pytest.fixture(scope="module", autouse=True)
-def _taichi_init():
-    import taichi as ti
-    ti.init(arch=ti.cpu, offline_cache=True, random_seed=0)
-    yield
-
-
 @pytest.fixture(scope="module")
 def sphere_paths(tmp_path_factory):
     """The same icosphere written out as .stl and as .3mf."""
@@ -88,7 +82,7 @@ def sphere_paths(tmp_path_factory):
 
 @pytest.fixture(scope="module")
 def gpu(sphere_paths):
-    """The production path: Taichi scatter + pseudonormal signs."""
+    """The production path: band voxelisation (WGSL when there's an adapter) + pseudonormal signs."""
     from fluidform.mesh_object import MeshObject
     return MeshObject(sphere_paths["stl"], grid_res=_RES)
 
@@ -122,21 +116,9 @@ def monkeypatch_module():
 
 
 def _probe(obj, points):
-    """Sample `obj.SDF` at `points` through a real Taichi kernel."""
-    import taichi as ti
-
-    pts = np.asarray(points, dtype=np.float32).reshape(-1, 3)
-    field = ti.Vector.field(3, ti.f32, shape=len(pts))
-    field.from_numpy(pts)
-    out = ti.field(ti.f32, shape=len(pts))
-
-    @ti.kernel
-    def run():
-        for i in range(field.shape[0]):
-            out[i] = obj.SDF(field[i])
-
-    run()
-    return out.to_numpy()
+    """Sample `obj`'s SDF (its IR, the field the renderer marches) at `points`."""
+    pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+    return np.asarray(obj.evaluate(pts), np.float32)
 
 
 def _sample_points(n, radius, seed=0):

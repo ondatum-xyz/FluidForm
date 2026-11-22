@@ -41,9 +41,7 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
+from fluidform.vec import as_vec
 
 import numpy as np
 
@@ -75,13 +73,13 @@ _LINE_START = (5.0, 5.0, 5.0)
 _LINE_END = (5.0, 5.0, 0.0)
 _LINE_THICKNESS = 0.1
 
-_refline = RefLine(start=ti.Vector(_LINE_START), end=ti.Vector(_LINE_END), thickness=_LINE_THICKNESS)
-_gizmo = Gizmo(center=ti.Vector([0.0, 0.0, 0.0]), size=2.0, thickness=0.05)
+_refline = RefLine(start=as_vec(_LINE_START), end=as_vec(_LINE_END), thickness=_LINE_THICKNESS)
+_gizmo = Gizmo(center=as_vec([0.0, 0.0, 0.0]), size=2.0, thickness=0.05)
 _refplane = RefPlane(
-    center=ti.Vector([0.0, -3.0, 0.0]), normal=ti.Vector([0.0, 1.0, 0.0]), thickness=0.05,
-    clip_center=ti.Vector([0.0, -3.0, 0.0]), clip_size=ti.Vector([4.0, 4.0, 4.0]),
+    center=as_vec([0.0, -3.0, 0.0]), normal=as_vec([0.0, 1.0, 0.0]), thickness=0.05,
+    clip_center=as_vec([0.0, -3.0, 0.0]), clip_size=as_vec([4.0, 4.0, 4.0]),
 )
-_box = Box(center=ti.Vector([-5.0, -5.0, -5.0]), bounds=ti.Vector([0.5, 0.5, 0.5]))
+_box = Box(center=as_vec([-5.0, -5.0, -5.0]), bounds=as_vec([0.5, 0.5, 0.5]))
 
 _bv = BuildVolume(center=(0, 0, 0), size=(30, 30, 30))
 _scene = Scene(
@@ -144,7 +142,7 @@ def test_r4_ray_cast_hits_refline():
 def test_r5_headless_render_nonbackground():
     print("\n[R5] headless render produces non-background pixels")
     _scene.render()
-    pixels = _scene.frame_image()            # WGSL or Taichi, whichever renders headless here
+    pixels = _scene.frame_image()            # the WGSL renderer, headless
     diff = np.abs(pixels - pixels[0, 0])
     nonbg_count = int(np.sum(np.any(diff > 0.02, axis=-1)))
     _assert(nonbg_count > 0, "at least one non-background pixel after render()", f"nonbg_count={nonbg_count}")

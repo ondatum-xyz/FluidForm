@@ -23,10 +23,6 @@ import trimesh
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
 import scipy.ndimage as ndi
 
 from fluidform import mesh_object as mo
@@ -48,7 +44,7 @@ def grid(path, res, wgsl):
         obj = mo.MeshObject(path, grid_res=res)
     finally:
         mo.MeshObject._voxelize_band = real
-    return obj, obj.mesh_sdf_grid.to_numpy()
+    return obj, np.asarray(obj.mesh_sdf_grid)
 
 
 def test_backends():
@@ -72,7 +68,7 @@ def test_backends():
         # beyond the band the grid deliberately underestimates the distance
         rng = np.random.default_rng(5)
         pick = np.stack([rng.integers(0, 40, 3000) for _ in range(3)], axis=1)
-        pts = obj.bounds_min.to_numpy() + pick * obj.spacing
+        pts = np.asarray(obj.bounds_min) + pick * obj.spacing
         ref = -trimesh.proximity.signed_distance(m, pts)
         keep = np.abs(ref) < 3 * obj.spacing.max()        # inside the exact band
         pick, ref = pick[keep], ref[keep]
