@@ -230,6 +230,23 @@ keep accepting `ti.Vector` while Taichi is importable. Then delete `taichi_lower
 `_runtime.ensure_init`, `fluidform.init()`, and `taichi` from `setup.cfg`. Slang stays
 as the export path.
 
+## Epics and PRs to 0.4.0 (2026-11-22)
+
+Each epic lands as **one PR**. The full CI suite takes about 75 minutes per PR on the
+single runner, so related work goes on one branch rather than a PR per module. Open the
+PR as a draft early (drafts skip the suites; run the touched suites locally), and mark
+it ready once the epic is done. Split an epic only if a piece must ship on its own (a
+regression fix, a release blocker).
+
+| Epic | Steps | PR | Contents |
+|---|---|---|---|
+| 1. Scene SDFs off Taichi | 5 | #287 | IR-only evaluation; the type-id dispatch, BVH upload and `.SDF` closures deleted |
+| 2. Data off Taichi | 7 (all but the canvas) | one | `field.py` RBF splat, `point_cloud`, `spatial_hash`, `voxelizer`, `poly_hex_grid`, `marching_cubes`, `physics/loads`, `evolving_section` station tables, `references` textures, `mesh_object` grid |
+| 3. Scene state off Taichi | 8, plus `controls/canvas.py` | one | lights, slices, skylight, HDRI, theme, uniforms and field-tab state as Python attributes; drop the 2-second polling in `viewer.py`; the GGUI raster goes with the Taichi window |
+| 4. Drop the dependency | 9 | one, then release 0.4.0 | tuples/NumPy everywhere; the 40 examples off `ti.Vector` and `example_polyhex_meshing` off `ti.func`/`ti.field`; delete `taichi_lower.py`, `_runtime.ensure_init`, `fluidform.init()`, `set_render_tier`; `taichi` out of `setup.cfg`. Needs step 9's decision first |
+
+Epics 2 and 3 touch different files and can run in parallel; epic 4 waits for both.
+
 ## Decisions (2026-11-12)
 
 1. **0.2.0 waits for step 1**: the printability overlays are ported before #243 merges.

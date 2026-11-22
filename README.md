@@ -41,7 +41,7 @@ FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) 
 
 **Requirements:** Python 3.10–3.13 and, for interactive rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu; `Scene(backend="taichi")` raises and `FLUIDFORM_BACKEND=taichi` is ignored with a warning. Taichi picks its own backend at startup; `fluidform.init(arch=ti.cpu)` runs the Taichi side on the CPU (slower, no GPU needed).
 
-**What's tested where:** CI runs the test suite on Taichi's CPU backend (Linux, Python 3.10–3.13, and at the minimum dependency versions) and an install-and-export smoke test on Linux, Windows and macOS. Hosted CI has no GPU, so the GPU backends are tested only on macOS/Metal by hand; CUDA and Vulkan are untested. Reports from those platforms are welcome.
+**What's tested where:** CI runs the test suite on Taichi's CPU backend on macOS (Python 3.10 at the minimum dependency versions, Python 3.13 at the latest) and an install-and-export smoke test on Python 3.10 and 3.13. The Metal backend is tested on a self-hosted Mac; CUDA and Vulkan are untested. Reports from those platforms are welcome.
 
 ---
 
