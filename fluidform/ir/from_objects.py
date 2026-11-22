@@ -7,8 +7,8 @@ when the IR knows its class's formula. Operators (``union``,
 A class is described by the formula of the nearest library class in its
 MRO (:func:`library_class`); a user subclass that defines a Taichi SDF or
 one of the helpers the library's formulas used to call (``_HOOKS``) has a
-formula of its own, which raises (:func:`direct_sdf_error`), never a wrong
-one.
+formula of its own FluidForm can't run, which raises :class:`DirectSDFError`
+(pointing at ``CustomSDF``), never a wrong one.
 """
 import numpy as np
 
@@ -22,8 +22,9 @@ def _vec(v, size):
     return t
 
 
-#: Names a user subclass may not define: an SDF of its own, or a helper
-#: the stock formulas were built from (a Taichi function or constant).
+#: Names a user subclass may not define: an SDF of its own, or (as a Taichi
+#: function, recognised without importing Taichi) a helper the stock formulas
+#: were once built from.
 _HOOKS = ("SDF", "to_local", "rotate_vector", "quat_inv", "_level_set", "_norm_const",
           "apply_coords", "_coord_safety_factor", "_field", "_trust")
 
@@ -193,12 +194,9 @@ def _grid_node(obj, mode):
     if grid is None or grid.field is not field:
         planes = None
         if mode == 1:
-            try:  # reading a field is Python-scope only; see prepare()
-                planes = np.concatenate([obj.plane_normals.to_numpy(), obj.plane_dists.to_numpy()[:, None]], axis=1)
-            except AssertionError:
-                return None
-        grid = obj._ir_grid = Grid(field=field, planes=planes,
-                                   plane_fields=(obj.plane_normals, obj.plane_dists) if mode == 1 else None)  # one Grid per baked field: a stable structure
+            planes = np.concatenate([np.asarray(obj.plane_normals, np.float64).reshape(-1, 3),
+                                     np.asarray(obj.plane_dists, np.float64).reshape(-1, 1)], axis=1)
+        grid = obj._ir_grid = Grid(field=field, planes=planes)  # one Grid per baked field: a stable structure
     if not (grid.shape[0] == grid.shape[1] == grid.shape[2]):
         return None
     if hasattr(obj, "mesh_sdf_grid"):  # MeshObject: vertex samples, a padding_min margin
@@ -211,9 +209,8 @@ def _grid_node(obj, mode):
 
 
 def prepare(obj):
-    """Read a grid-backed or section object's baked data now, in Python scope.
-    Its IR tree is built while a kernel is traced, where Taichi fields can't be
-    read; this caches what that build needs."""
+    """Build and cache a grid-backed or section object's IR data (its Grid, its
+    SectionSpec) ahead of the first ``to_ir()``."""
     EvolvingSection, SectionStrip = _loaded("evolving_section", "EvolvingSection", "SectionStrip")
     if isinstance(obj, (EvolvingSection, SectionStrip)):
         from .sections import spec_for
@@ -249,11 +246,13 @@ def _curvilinear(obj, cls):
 
 def _known(obj):
     from .. import infills as I
-    from ..fluid_system import FluidSystem
     from ..fractal_manifold import FractalManifold
     EvolvingSection, SectionStrip = _loaded("evolving_section", "EvolvingSection", "SectionStrip")
     MeshObject = _loaded("mesh_object", "MeshObject")
-    from ..point_cloud import PointCloud
+    # (these two still store their state in Taichi fields: only an object of one
+    # implies Taichi is there)
+    FluidSystem = _loaded("fluid_system", "FluidSystem")
+    PointCloud = _loaded("point_cloud", "PointCloud")
     from ..primitives import (Box, LineSegments, Polyhedron, RevolutionSolid, Sphere,
                               Spline)
 
@@ -339,10 +338,11 @@ def _known(obj):
     if field_backed in (SectionStrip, EvolvingSection):
         from .sections import spec_for
         spec = spec_for(obj)
-        if spec is not None:
-            node = n.SectionSolid(spec)
-            return node.at(_vec(obj.center, 3)) if field_backed is SectionStrip else placed(node)
-        return None
+        if spec is None:
+            raise direct_sdf_error(obj, f"uses a section generator FluidForm can't evaluate "
+                                        f"({type(obj.section).__name__})")
+        node = n.SectionSolid(spec)
+        return node.at(_vec(obj.center, 3)) if field_backed is SectionStrip else placed(node)
     if field_backed is MeshObject:  # world frame
         return _grid_node(obj, 2)
     return None
