@@ -1,7 +1,5 @@
 """Fluid tab — physics playback and particle spawn controls."""
 
-import taichi as ti
-
 from .widgets import section, slider, DANGER
 
 
@@ -25,7 +23,7 @@ def draw(gui, renderer, state, spawn_state):
         spawn_state["size"] = slider(gui, "Size", spawn_state["size"], 0.5, 5.0, unit="mm")
 
         if gui.button("Spawn Particles"):
-            center = ti.Vector([0.0, spawn_state["height"], 0.0])
+            center = (0.0, spawn_state["height"], 0.0)
             for fs in r.fluid_systems:
                 fs.spawn_cube(spawn_state["count"], center, spawn_state["size"])
 

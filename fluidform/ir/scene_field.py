@@ -33,10 +33,10 @@ def box(scene):
 
 
 def state(scene):
-    """(enabled, strength): the Field tab's Geometry Influence (two Taichi reads)."""
+    """(enabled, strength): the Field tab's Geometry Influence."""
     if not getattr(scene, "has_field", False):
         return False, 0.0
-    return bool(scene.enable_field_influence[None]), float(scene.field_influence_strength[None])
+    return bool(scene.enable_field_influence), float(scene.field_influence_strength)
 
 
 def with_field(tree, scene, influence=None):

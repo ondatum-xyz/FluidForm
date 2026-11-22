@@ -1,16 +1,15 @@
 """The Scene's window on wgpu: the WGSL path tracer, the controls panel and camera input.
 
-``Scene(backend="wgsl")`` (the default when wgpu and rendercanvas are installed) opens a
-:class:`Window` instead of a Taichi GGUI window. The window offers the slice of
-``ti.ui.Window`` that ``Camera.update`` and the controls panel read (``running``,
-``get_events``, ``is_pressed``, ``get_cursor_pos``, GGUI's key names), so they work
-unchanged, and adds what GGUI lacks: wheel zoom and resizing.
+A windowed ``Scene`` opens a :class:`Window` (rendercanvas on glfw). The window offers
+what ``Camera.update`` and the controls panel read (``running``, ``get_events``,
+``is_pressed``, ``get_cursor_pos``, with GGUI's key names: "LMB",
+"Shift", "Escape", ...), plus wheel zoom and resizing.
 
 A :class:`Viewer` per scene does each frame's work: ``SceneSync`` keeps a
 ``PathSession`` in step with the scene's objects, materials, lights and editor state;
 the session renders on the GPU; the panel and selection HUD rasterise into a
 ``WgpuOverlay`` layer; :class:`Presenter` blends the layer over the session's display
-buffer as ``controls.canvas._present`` does, in place on the same device. Ctrl+click
+buffer, in place on the same device. Ctrl+click
 picks through a WGSL trace. ``Scene.render()``, ``show()``, ``precompile()`` and
 ``start()`` delegate here, so the usual loop runs as before. A headless scene gets a
 Viewer on a :class:`HeadlessWindow` on its first render (:func:`headless`): the same
@@ -31,24 +30,20 @@ import numpy as np
 
 log = logging.getLogger(__name__)
 
-# rendercanvas key names -> GGUI's (ti.ui.UP, ti.ui.RETURN, ...); letters arrive lower case
+# rendercanvas key names -> the names Camera and the panel use (GGUI's); letters arrive lower case
 KEYS = {"ArrowUp": "Up", "ArrowDown": "Down", "ArrowLeft": "Left", "ArrowRight": "Right",
         "Enter": "Return", "Backspace": "BackSpace", "Escape": "Escape", "Shift": "Shift",
         "Control": "Control", "Alt": "Alt", "Meta": "Super", "Tab": "Tab", "Delete": "Delete"}
 BUTTONS = {1: "LMB", 2: "RMB", 3: "MMB"}
 PRESS, RELEASE = "Press", "Release"
 
-# the Taichi-field parts of the view (from_scene.FIELD_PARTS) each panel tab edits
-TAB_FIELDS = {"Lighting": ("lights", "sky", "hdri"), "Slicing": ("slices",), "Render": ("refs",), "Field": ("field",)}
-
 WHEEL_ZOOM = 0.0015      # Camera._zoom delta per wheel unit (a notch is about 100)
 WHEEL_SCROLL = 0.5       # panel scroll (pixels) per wheel unit
 
 
 def available() -> bool:
-    """True if the WGSL window can open: wgpu with an adapter, and rendercanvas with glfw.
-    glfw is looked for, not imported: its library loaded next to the GLFW inside Taichi's
-    wheel crashes Taichi's GGUI window (macOS), which a scene may still open."""
+    """True if the WGSL window can open: wgpu with an adapter, and rendercanvas with glfw
+    (looked for, not imported)."""
     import importlib.util
     try:
         if importlib.util.find_spec("rendercanvas") is None or importlib.util.find_spec("glfw") is None:
@@ -100,7 +95,7 @@ def resolve_backend(backend, headless) -> str:
 
 
 class Event:
-    """A key or button event, as ``ti.ui.Window.get_events`` returns them."""
+    """A key or button event, as :meth:`Window.get_events` returns them."""
 
     __slots__ = ("key", "type")
 
@@ -113,7 +108,7 @@ class Event:
 
 class InputState:
     """Pointer, buttons, keys and wheel, fed with rendercanvas events (:meth:`feed`) and
-    read the way GGUI's window is read. Separate from :class:`Window` so tests can drive it."""
+    read by ``Camera.update`` and the panel. Separate from :class:`Window` so tests can drive it."""
 
     def __init__(self, size):
         self.size = (float(size[0]), float(size[1]))
@@ -121,7 +116,7 @@ class InputState:
         self.down = set()
         self.events = []
         self.wheel = 0.0
-        self.presses = 0          # key presses so far (one may toggle a Taichi-held setting)
+        self.presses = 0          # key presses so far (one may toggle a setting the view reads)
 
     def feed(self, ev):
         k = ev["event_type"]
@@ -172,7 +167,7 @@ class InputState:
         return any(k in self.down for k in keys)
 
     def cursor(self):
-        """The pointer as GGUI reports it: (x, y) in [0, 1], y up; None before it is seen."""
+        """The pointer: (x, y) in [0, 1], y up; None before it is seen."""
         if self.pos is None:
             return None
         w, h = self.size
@@ -180,7 +175,7 @@ class InputState:
 
 
 class Window:
-    """A rendercanvas (glfw) window on the WGSL renderer's device, read like ``ti.ui.Window``."""
+    """A rendercanvas (glfw) window on the WGSL renderer's device."""
 
     def __init__(self, title, res, vsync=False):
         from rendercanvas.glfw import RenderCanvas
@@ -199,7 +194,7 @@ class Window:
                                       "wheel", "key_down", "key_up")
         self.canvas.request_draw(self._paint)
 
-    # ---- ti.ui.Window's surface -------------------------------------------------
+    # ---- what Camera.update and the panel read ------------------------------------
     @property
     def running(self):
         return not self.canvas.get_closed()
@@ -285,7 +280,7 @@ struct VOut { @builtin(position) pos: vec4<f32> };
             c = c * (1.0 - u.rimg.z * t.w) + t.xyz * (u.rimg.z * t.w);
         }
     }
-    // controls.canvas._present: the premultiplied layer over the picture, then truncate to 8 bits
+    // the premultiplied panel layer over the picture, then truncate to 8 bits
     let l = LAYER[px.y * u32(u.lw) + px.x];
     if (l != 0u) {
         let a = f32((l >> 24u) & 255u) / 255.0;
@@ -379,8 +374,7 @@ class Viewer:
     ``input``, ``logical_size``, ``physical_size``, ``present``)."""
 
     BUDGET_MS = 14.0          # the frame governor's budget while the camera moves
-    VIEW_POLL_S = 0.25        # how often the Python-side view (materials, editor state) is compared
-    FULL_POLL_S = 2.0         # and the Taichi-field side, while the camera is still
+    VIEW_POLL_S = 0.25        # how often the view (materials, lights, editor state) is compared unprompted
     RESIZE_SETTLE_S = 0.15    # a window size must hold this long before the render follows it
 
     def __init__(self, scene, window):
@@ -392,7 +386,6 @@ class Viewer:
         self.idle = False
         self._view_t = -1.0
         self._passes_key = (None, None, None)
-        self._full_t = time.perf_counter()
         self._size_want = (tuple(scene.res), 0.0)
         self._frame_layer = None
         self._ref_buf, self._ref_key = None, None
@@ -418,8 +411,6 @@ class Viewer:
         sc = self.scene
         t0 = time.perf_counter()
         sc.show_loading("Compiling the WGSL renderer", 0.0, "Path tracer, BVH and shading shaders")
-        for fs in sc.fluid_systems:
-            fs.taichi_mirror = False         # nothing Taichi reads the particles here
         sc.sync_objects_to_gpu()
         self.sync = SceneSync(sc, sc.res, budget_ms=self.BUDGET_MS, max_bounces=int(sc.rt_max_bounces))
         self.session.frame(sc.camera.pos, sc.camera.target)
@@ -452,32 +443,19 @@ class Viewer:
             cw._force = True
 
     def _view_check(self, now, cam):
-        """What of the view (materials, lights, editor state) to compare this frame. The
-        Python-side state is cheap; each Taichi field costs a few ms to read on Metal, so
-        a panel edit re-reads only its tab's fields, and everything is re-read after a
-        key press, ``scene._view_dirty`` or, while the camera is still, every FULL_POLL_S
-        (a script's edits)."""
-        from .ir.from_scene import FIELD_PARTS
+        """Whether to compare the view (materials, lights, editor state; all plain Python
+        state on the scene) this frame: at once after a panel edit, a key press, a pick or
+        ``scene._view_dirty``, else every VIEW_POLL_S (a script's edits)."""
         if isinstance(self.window, HeadlessWindow):        # a script's edits land before its next frame
-            return dict(check_view=True, parts=FIELD_PARTS)
+            return dict(check_view=True)
         sc = self.scene
         cw = sc._controls_window
-        edits = cw.input_passes if cw is not None else 0
-        key = (edits, sc.picked_object_id, self.window.input.presses)
-        full = (getattr(sc, "_view_dirty", False) or key[2] != self._passes_key[2]
-                or (now - self._full_t > self.FULL_POLL_S and not cam.is_moving))
-        if full:
+        key = (cw.input_passes if cw is not None else 0, sc.picked_object_id, self.window.input.presses)
+        if getattr(sc, "_view_dirty", False) or key != self._passes_key or now - self._view_t > self.VIEW_POLL_S:
             sc._view_dirty = False
-            self._full_t = now
-            parts = FIELD_PARTS
-        elif key[0] != self._passes_key[0]:
-            parts = TAB_FIELDS.get(cw.current_tab, ())
-        elif key[1] != self._passes_key[1] or now - self._view_t > self.VIEW_POLL_S:
-            parts = ()
-        else:
-            return dict(check_view=False)
-        self._passes_key, self._view_t = key, now
-        return dict(check_view=True, parts=parts)
+            self._passes_key, self._view_t = key, now
+            return dict(check_view=True)
+        return dict(check_view=False)
 
     def render(self, camera=None):
         """``Scene.render``: wheel zoom, then the scene's edits, then one session frame."""

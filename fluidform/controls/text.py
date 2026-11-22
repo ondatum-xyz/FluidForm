@@ -19,14 +19,7 @@ _MONO = {400: "IBMPlexMono-Regular.ttf", 500: "IBMPlexMono-Medium.ttf"}
 
 
 def _fallback_font(size):
-    """Taichi ships Go-Regular; Pillow >= 10.1 ships a scalable default."""
-    try:
-        import taichi
-        go = os.path.join(os.path.dirname(taichi.__file__), "assets", "Go-Regular.ttf")
-        if os.path.exists(go):
-            return ImageFont.truetype(go, size)
-    except Exception:
-        pass
+    """Pillow >= 10.1 ships a scalable default; older Pillow a bitmap one."""
     try:
         return ImageFont.load_default(size=size)
     except TypeError:
