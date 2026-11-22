@@ -7,7 +7,7 @@ Most recent work at the top. Dates are approximate (derived from git log).
 ## Unreleased
 
 - **Taichi no longer evaluates scene SDFs (plan step 5).** A user class with its own Taichi `SDF` (a
-  `direct_sdf` class, or an `.SDF` function set on an object) now raises a `TypeError` naming `CustomSDF` and
+  `direct_sdf` class, or an `.SDF` function set on an object) now raises a `DirectSDFError` (a `TypeError`) naming `CustomSDF` and
   `Docs/DIRECT_SDF_TO_IR.md` when it enters a `Scene` or a CSG operation; the `Native` IR node is gone. Removed
   with it: the Taichi fallbacks of `closest_point`, `surface_normal`, the grid bake, printability, the voxelizer,
   marching cubes, `freeze_fluid`, the fluid obstacle step and `physics.loads`; the type-id dispatch, `obj_buffer`,
@@ -15,7 +15,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
   and the hand-written `@ti.func SDF`s of the analytic primitives and lattices (`GeometryObject.SDF` lowers
   `to_ir()` for a kernel that still calls it). The scene box is `Scene.scene_aabb` (NumPy). A scene with grid
   edits beside objects the grid can't hold now exports and samples as min(grid, objects), as it renders, where
-  `sample_grid(rendered=True)` used to return None. About 4,800 lines out.
+  `sample_grid(rendered=True)` used to return None. `Scene.add_object` loses its 128-object cap. About 5,900 lines out.
+- **The test runner cleans up after every suite.** `Tests/run_tests.py` gives each suite its own temp folder
+  (`TMPDIR`, `TEMP` and `TMP` point at it) and deletes it when the suite ends, whether it passes, fails or times
+  out. At the start of a run it also deletes `fluidform-test-*` folders over an hour old that a killed run left.
+  Tests that wrote with `tempfile` and never removed it had left about 25 GB in the user temp folder over a week
+  of runs: `issue99_grid_edit_export` alone left a 200 MB STEP file each run, which is what filled the CI
+  machine's disk. That test and `issue98_printability_controls` now also clean up when run on their own.
 - **A graded lattice midsole replaces the CPU cooler example (plan step 6).** `Examples/Advanced/example_midsole.py`
   is a running-shoe midsole whose core is one strut gyroid graded from a plantar pressure map: each point gets the
   solid fraction that compresses by the same strain under its own peak pressure (E/E_s ~ phi^2), never below a
