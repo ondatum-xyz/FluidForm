@@ -13,8 +13,7 @@ import os
 import re
 import traceback
 
-import taichi as ti
-
+from ..vec import Vec
 from .widgets import colour_bar, cycle_button, f32_eq, hint, item_row, readout, section, slider
 
 # Build directions the Printability section offers (GGUI has no dropdown).
@@ -76,7 +75,7 @@ def _printability(gui, r, state):
     current = max(range(len(_AXES)), key=lambda k: sum(a * b for a, b in zip(_AXES[k][1], (d[0], d[1], d[2]))))
     picked = cycle_button(gui, current, [name for name, _ in _AXES], prefix="Build Direction: ")
     if picked != current:
-        bv.build_direction = ti.Vector(list(_AXES[picked][1]))
+        bv.build_direction = Vec(_AXES[picked][1])
 
     if on:
         _overhang_scale(gui, deg, state)
@@ -130,8 +129,7 @@ def _analysis_key(r):
 
 def _analyse(r):
     """Run PrintabilityAnalyser over the printed objects and keep its report
-    on the scene. The analyser (its grids are Taichi fields) is made once
-    per build volume and reused."""
+    on the scene. The analyser is made once per build volume and reused."""
     from ..printability import PrintabilityAnalyser
     analyser = getattr(r, "_printability_analyser", None)
     if analyser is None or analyser._bv is not r.build_volume:

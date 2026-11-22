@@ -1,10 +1,11 @@
-"""A Taichi ``Scene`` as the WGSL renderer's inputs.
+"""A ``Scene`` as the WGSL renderer's inputs.
 
 ``wgsl_inputs(scene)`` reads what ``wgsl_run.WgslScene`` and its shading need
 from a ``scene_renderer.Scene``: the objects' IR trees, the scene's baked grid
 when its cache is on (``grid_store.scene_grid``), one ``wgsl_scene.Material``
-per object, the lights and the environment, as the Taichi uniforms hold them,
-and the editor state (``editor``: build volume, slices, picked object).
+per object, the lights and the environment, and the editor state (``editor``:
+build volume, slices, picked object). All of it is plain Python state on the
+scene, read straight off its attributes.
 Needs wgpu.
 """
 from __future__ import annotations
@@ -20,7 +21,6 @@ def wgsl_inputs(scene, **kw):
     from . import scene_field, wgsl_run
     from ..grid_store import scene_grid
     scene._ensure_grid_clean()
-    scene.sync_uniforms()          # once, at build: Taichi kernels run after this may read them
     f = read_fields(scene)
     mats, lights, env = materials(scene), f["lights"], environment(scene, f)
     grid = scene_grid(scene)
@@ -70,8 +70,8 @@ def _texture(obj):
 
 
 def editor(scene, fields=None):
-    """The scene's ``wgsl_scene.Editor``, from the values ``sync_uniforms`` would
-    write (the build volume, the theme) and the slices (``fields``: ``read_fields``)."""
+    """The scene's ``wgsl_scene.Editor``: the build volume, the theme's editor colours
+    and the slices (``fields``: ``read_fields``)."""
     from .wgsl_scene import BuildVolume, Editor
     bv = scene.build_volume
     vol = None
@@ -115,39 +115,37 @@ def printability(scene):
     return pr
 
 
-# The scene state held in Taichi fields, by part (each read costs a few ms on Metal)
+# The parts of the view read_fields() returns
 FIELD_PARTS = ("lights", "slices", "sky", "hdri", "refs", "field")
 
 
 def read_fields(scene, parts=FIELD_PARTS, into=None):
-    """The Taichi-field parts of the view (``FIELD_PARTS``) as Python values, into ``into``."""
+    """The lights, slices, skylight, HDRI switch, reference visibility and field-tab
+    state (``FIELD_PARTS``) as the WGSL side's values, into ``into``."""
     from .wgsl_scene import Light, Slice
     out = {} if into is None else into
     if "lights" in parts:
-        L = scene.lights.to_numpy()
-        out["lights"] = [Light(tuple(map(float, L["pos"][i])), tuple(map(float, L["color"][i])),
-                               float(L["intensity"][i]), int(L["type"][i])) for i in range(scene.num_lights)]
+        out["lights"] = [Light(_vec(L.pos), _vec(L.color), float(L.intensity), int(L.type))
+                         for L in scene.lights[:scene.num_lights]]
     if "slices" in parts:
         sl = []
         if scene.has_slices:
-            S = scene.slices.to_numpy()
-            for i in range(scene.num_slices):
-                if int(S["state"][i]):
-                    d = tuple(map(float, S["data"][i]))
-                    sl.append(Slice(d[:3], d[3], int(S["state"][i]), int(S["visuals"][i])))
+            for S in scene.slices[:scene.num_slices]:
+                if int(S.state):
+                    d = _vec(S.data)
+                    sl.append(Slice(d[:3], d[3], int(S.state), int(S.visuals)))
         out["slices"] = tuple(sl)
     if "sky" in parts:
-        out["sky"] = (bool(scene.skylight_enabled[None]), _vec(scene.skylight_color[None]),
-                      float(scene.skylight_intensity[None]))
+        out["sky"] = (bool(scene.skylight_enabled), _vec(scene.skylight_color), float(scene.skylight_intensity))
     if "hdri" in parts:
-        out["hdri"] = (int(scene.hdri_enabled[None]) == 1, float(scene.hdri_exposure[None]))
+        out["hdri"] = (int(scene.hdri_enabled) == 1, float(scene.hdri_exposure))
     if "refs" in parts:
-        out["refs"] = int(scene.show_references[None]) != 0
+        out["refs"] = int(scene.show_references) != 0
     if "field" in parts:   # (show volumetric, its density, influence on, strength, the samples' version)
         out["field"] = (False, 0.2, False, 0.0, 0)
         if scene.has_field:
-            out["field"] = (bool(scene.show_field_volumetric[None]), float(scene.field_viz_density[None]),
-                            bool(scene.enable_field_influence[None]), float(scene.field_influence_strength[None]),
+            out["field"] = (bool(scene.show_field_volumetric), float(scene.field_viz_density),
+                            bool(scene.enable_field_influence), float(scene.field_influence_strength),
                             int(getattr(scene.field_obj, "version", 0)))
     return out
 
@@ -214,7 +212,7 @@ class SceneSync:
         sc._scene_dirty = False
 
     def _read_view(self, parts=FIELD_PARTS):
-        """The view: Python state every call, the Taichi-field ``parts`` re-read (the rest kept)."""
+        """The view, with the ``read_fields`` ``parts`` re-read (the rest kept)."""
         sc = self.scene
         f = read_fields(sc, parts, getattr(self, "_fields", None))
         self._fields = f
@@ -228,7 +226,7 @@ class SceneSync:
 
     def update(self, check_view=True, parts=None) -> bool:
         """Bring the WGSL side up to date. True if ``session`` is a new object.
-        ``check_view``: compare the view, re-reading the Taichi-field ``parts`` of it
+        ``check_view``: compare the view, re-reading the ``read_fields`` ``parts`` of it
         (default all, ``FIELD_PARTS``)."""
         from .wgsl_scene import group_key
         sc = self.scene
@@ -238,7 +236,7 @@ class SceneSync:
             sc._ensure_grid_clean()
             new_trees = trees(sc, self._fields)
             keys = [group_key(t) for t in new_trees]
-            grid_now = sc.use_sdf_cache[None] == 1
+            grid_now = int(sc.use_sdf_cache) == 1
             if keys != self._keys or grid_now != (self.ws.layout.grid is not None):
                 cam = self.session._cam
                 self._rebuild()
@@ -289,9 +287,5 @@ def _param_values(tree):
 
 
 def _hdri_image(scene):
-    """The scene's HDRI as (H, W, 3): ``load_hdri``'s image, or read back from
-    ``hdri_pixels`` once (pixels set directly) and kept, so it stays one array."""
-    img = getattr(scene, "hdri_image", None)
-    if img is None:
-        img = scene.hdri_image = scene.hdri_pixels.to_numpy().transpose(1, 0, 2)
-    return img
+    """The scene's HDRI as (H, W, 3) (``load_hdri``'s image), or None if none is loaded."""
+    return getattr(scene, "hdri_image", None)

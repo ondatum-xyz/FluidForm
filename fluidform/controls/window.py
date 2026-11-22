@@ -1,11 +1,11 @@
 """ControlsWindow — the in-viewport controls panel for FluidForm.
 
 The panel is drawn by FluidForm itself (``panel.Panel``: SDF shapes and
-FreeType text rasterised into an overlay layer, composited during the
-display conversion — see ``canvas.py``) rather than with Taichi GGUI
-widgets, which expose no styling at all. It stays in the same window and
-the same process: a separate OS-level toolkit was tried once (tkinter) and
-reverted over conflicts with the single-threaded GPU render loop.
+FreeType text rasterised into an overlay layer on wgpu — ``wgpu_overlay.py``
+— which the window's presenter blends over the picture). It stays in the
+same window and the same process: a separate OS-level toolkit was tried
+once (tkinter) and reverted over conflicts with the single-threaded GPU
+render loop.
 
 Cost model: the tab code only runs when something could have changed —
 pointer/keyboard activity over the panel, an animation in flight, or an
@@ -20,6 +20,10 @@ from . import (build_tab, field_tab, fluid_tab, lighting_tab, material_tab, obje
                render_tab, slicing_tab)
 from . import style as S
 from .widgets import f32_eq
+
+# Key and button names as the window reports them (viewer.InputState)
+_LMB, _MMB, _RMB, _SHIFT = "LMB", "MMB", "RMB", "Shift"
+_LEFT, _RIGHT, _UP, _DOWN = "Left", "Right", "Up", "Down"
 
 
 class ControlsWindow:
@@ -115,43 +119,41 @@ class ControlsWindow:
         ours (so typing 'r' doesn't reset the camera and Escape cancels the
         edit instead of closing the window).
         """
-        import taichi as ti
         if not self.visible or self.panel is None:
             return False
         key = event.key
-        if key == ti.ui.LMB:
+        if key == _LMB:
             pos = self.renderer.window.get_cursor_pos()
             if pos is not None and self.contains(pos[0], pos[1]):
                 self._press_events += 1
                 return True
             return False
-        if key in (ti.ui.MMB, ti.ui.RMB):
+        if key in (_MMB, _RMB):
             return False
         if self.panel.wants_keyboard:
             self._keys.append(key)
             return True
-        if key in (ti.ui.LEFT, ti.ui.RIGHT) and self.panel.hot_kind == "slider":
+        if key in (_LEFT, _RIGHT) and self.panel.hot_kind == "slider":
             self._keys.append(key)
             return True
-        if key in (ti.ui.UP, ti.ui.DOWN) and self._was_over:
+        if key in (_UP, _DOWN) and self._was_over:
             self._keys.append(key)
             return True
         return False
 
     def _poll_input(self):
-        import taichi as ti
         from .panel import Input
         w = self.renderer.window
         pos = w.get_cursor_pos()
         mx = my = None
         if pos is not None:
             mx, my = self._to_px(pos[0], pos[1])
-        down = bool(w.is_pressed(ti.ui.LMB))
+        down = bool(w.is_pressed(_LMB))
         fast = self._press_events
         self._press_events = 0
         pressed = (down and not self._prev_down) or fast > 0
         released = (not down) and (self._prev_down or fast > 0)
-        shift = bool(w.is_pressed(ti.ui.SHIFT))
+        shift = bool(w.is_pressed(_SHIFT))
         moved = (mx, my) != self._prev_mouse
         keys, self._keys = self._keys, []
         inp = Input(mx, my, down, pressed, released, shift, keys, moved)

@@ -1,7 +1,5 @@
 """Material tab — live material editor for the picked object."""
 
-import taichi as ti
-
 from .widgets import f32_eq, hint, heading, FORM
 
 
@@ -53,14 +51,14 @@ def draw(gui, renderer, state):
     )
     if changed:
         obj.material = Material(
-            color       = ti.Vector([new_cr, new_cg, new_cb]),
+            color       = (new_cr, new_cg, new_cb),
             alpha       = new_alpha,
             metallic    = new_metallic,
             roughness   = new_roughness,
             ior         = new_ior,
             diffusivity = mat.diffusivity,
             emissivity  = new_emissivity,
-            radiance    = ti.Vector([new_rr, new_rg, new_rb]),
+            radiance    = (new_rr, new_rg, new_rb),
         )
         # Phase 21 (#38): material-only edit — cheap path bulk-uploads just
         # the material struct fields and skips BVH/grid invalidation (no
