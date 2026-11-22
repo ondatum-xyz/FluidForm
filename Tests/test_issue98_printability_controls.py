@@ -424,6 +424,8 @@ def test_p12_export():
         _SPHERE.printed = True
     finally:
         build_tab.EXPORT_DIR = old_dir
+        import shutil
+        shutil.rmtree(out, ignore_errors=True)
 
     # A custom object type: STEP isn't offered and the scene file can't hold it.
     gui = FakeGui()
