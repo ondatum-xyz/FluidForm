@@ -1,44 +1,41 @@
-"""Taichi runtime initialisation.
+"""Runtime set-up: logging, and the deprecated Taichi initialisation.
 
-FluidForm no longer calls ``ti.init()`` when it's imported. Taichi is
-initialised the first time something allocates GPU memory (a ``Scene``, a
-primitive, a mesh, ...) via :func:`ensure_init`, and only if the host
-application hasn't initialised it already. Call :func:`init` first to pick
-the backend yourself.
+FluidForm's geometry no longer uses Taichi: :func:`init` and :func:`ensure_init`
+do nothing and stay importable for one release (0.4.x). :func:`ensure_taichi` is
+private, for the modules that still allocate Taichi fields until they move off it.
 """
 import logging
-
-import taichi as ti
+import warnings
 
 log = logging.getLogger("fluidform")
 
-DEFAULT_INIT = {"arch": ti.gpu, "offline_cache": True}
-
-
-def is_initialised():
-    return ti.lang.impl.get_runtime().prog is not None
-
 
 def init(**kwargs):
-    """Initialise Taichi for FluidForm.
-
-    Keyword arguments are passed to ``ti.init`` on top of the defaults
-    (``arch=ti.gpu, offline_cache=True``). Raises ``RuntimeError`` if Taichi
-    is already initialised, since a second ``ti.init`` would silently
-    discard every field allocated so far.
-    """
-    if is_initialised():
-        raise RuntimeError(
-            "Taichi is already initialised; call fluidform.init() before "
-            "creating any FluidForm object, or initialise Taichi yourself.")
-    ti.init(**{**DEFAULT_INIT, **kwargs})
+    """Deprecated: does nothing. FluidForm no longer uses Taichi."""
+    warnings.warn("FluidForm no longer uses Taichi; init() does nothing and will be removed",
+                  DeprecationWarning, stacklevel=2)
 
 
 def ensure_init():
-    """Initialise Taichi with FluidForm's defaults unless it already is."""
+    """Deprecated no-op (FluidForm's geometry needs no runtime initialisation)."""
+
+
+def is_initialised():
+    """Whether Taichi is initialised (False when it isn't installed or imported)."""
+    import sys
+    ti = sys.modules.get("taichi")
+    if ti is None:
+        return False
+    return ti.lang.impl.get_runtime().prog is not None
+
+
+def ensure_taichi():
+    """Initialise Taichi (``arch=ti.gpu, offline_cache=True``) unless it already is.
+    Only for the modules not yet off Taichi; goes with the last of them."""
     if not is_initialised():
-        log.debug("Initialising Taichi with %s", DEFAULT_INIT)
-        ti.init(**DEFAULT_INIT)
+        import taichi as ti
+        log.debug("Initialising Taichi")
+        ti.init(arch=ti.gpu, offline_cache=True)
 
 
 def enable_console_logging(level=logging.INFO):
