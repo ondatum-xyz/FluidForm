@@ -385,13 +385,13 @@ def step_unsupported_reason(obj) -> Optional[str]:
 
     A supported class is not enough: union/subtraction/intersection, the
     apply_* deformations, tile() and surface_roughen() all rewrite the
-    object's SDF in place (an instance-level ``SDF`` attribute) without
-    changing its class, and writing the bare primitive would drop them.
+    object's SDF in place (an IR operator in ``_ir_ops``) without changing
+    its class, and writing the bare primitive would drop them.
     """
     cls = obj.__class__.__name__
     if cls not in SUPPORTED_PRIMITIVES:
         return "unsupported type"
-    if "SDF" in vars(obj):
+    if getattr(obj, "_ir_ops", ()) or "SDF" in vars(obj):
         return "modified by CSG/deformation"
     return None
 

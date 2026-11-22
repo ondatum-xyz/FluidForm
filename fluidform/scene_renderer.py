@@ -2330,9 +2330,10 @@ class Scene:
         return bool(self._grid_edits)
 
     def grid_bounds(self):
-        """The baked grid's world-space box, as two numpy arrays."""
-        return (np.asarray(self.grid_bounds_min, np.float64),
-                np.asarray(self.grid_bounds_max, np.float64))
+        """The baked grid's world-space box, as two numpy arrays (copies:
+        callers pad them in place, which mustn't move the scene's box)."""
+        return (np.array(self.grid_bounds_min, np.float64),
+                np.array(self.grid_bounds_max, np.float64))
 
     def _plate_tolerance(self):
         """How far above the build plate a downward face still rests on it
