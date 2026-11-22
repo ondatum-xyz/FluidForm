@@ -9,7 +9,7 @@ Usage
     from fluidform.voxelizer import SceneVoxelizer
 
     vox = SceneVoxelizer(scene, resolution=128)
-    result = vox.voxelize()                           # GPU voxelisation
+    result = vox.voxelize()                           # voxelisation (the IR)
     vox.show()                                        # interactive 3-D viewer
     vox.to_csv("output.csv")                          # x,y,z,r,g,b export
     vox.to_slice_png("slices/", axis='z')             # layer-by-layer PNGs
@@ -25,13 +25,16 @@ from ._runtime import ensure_init
 log = logging.getLogger("fluidform")
 
 
+_DEFAULT_COLOR = (0.7, 0.7, 0.7)   # GeometryObject's default colour
+
+
 class SceneVoxelizer:
     """Voxelise a FluidForm Scene into a solid-fill grid with material colours.
 
     Parameters
     ----------
     scene : fluidform.scene_renderer.Scene
-        An initialised Scene with objects already added and BVH built.
+        An initialised Scene with objects already added.
     resolution : int
         Number of voxels along each axis (default 128).
     padding : float
@@ -43,13 +46,6 @@ class SceneVoxelizer:
         self.scene = scene
         self.resolution = resolution
         self.padding = padding
-
-        # Taichi fields allocated lazily in voxelize()
-        self._solid = None
-        self._obj_id = None
-        self._colors_r = None
-        self._colors_g = None
-        self._colors_b = None
 
         # Numpy results populated by voxelize()
         self.solid = None       # (N,N,N) bool
@@ -64,7 +60,7 @@ class SceneVoxelizer:
     # ------------------------------------------------------------------
 
     def _compute_bounds(self):
-        """Determine world-space AABB from build volume or BVH root (the
+        """Determine world-space AABB from build volume or the scene box (the
         baked grid's box with grid edits pending: an edit can move the
         surface past the objects' boxes)."""
         scene = self.scene
@@ -78,12 +74,10 @@ class SceneVoxelizer:
             b = np.array(scene.build_volume.bounds_val)
             mn = c - b
             mx = c + b
-        elif scene.num_bvh_nodes > 0:
-            root = scene.root_idx[None]
-            if root >= 0:
-                r = scene.bvh_nodes[root]
-                mn = np.array([r.min.x, r.min.y, r.min.z])
-                mx = np.array([r.max.x, r.max.y, r.max.z])
+        else:
+            scene._update_bounds()
+            if scene.scene_aabb is not None:
+                mn, mx = (np.array(v, np.float64) for v in scene.scene_aabb)
 
         # Apply padding
         pad = (mx - mn) * self.padding
@@ -92,7 +86,7 @@ class SceneVoxelizer:
         return mn, mx
 
     def voxelize(self):
-        """Run the GPU voxelisation and colour lookup.
+        """Run the voxelisation and colour lookup.
 
         Returns
         -------
@@ -101,7 +95,7 @@ class SceneVoxelizer:
         scene = self.scene
         N = self.resolution
 
-        # Ensure BVH and GPU buffers are up to date. With grid edits
+        # Resync the objects first. With grid edits
         # pending, don't sync: that marks the grid for a rebake from the
         # objects, which would discard the edits (issue #99). The voxels
         # come from the edited grid instead.
@@ -111,7 +105,6 @@ class SceneVoxelizer:
                   f"({', '.join(dict.fromkeys(scene._grid_edits))})")
         else:
             scene.sync_objects_to_gpu()
-        scene._build_bvh()
 
         mn, mx = self._compute_bounds()
         cell = (mx - mn) / N
@@ -122,50 +115,22 @@ class SceneVoxelizer:
         import time
         t0 = time.time()
 
-        sampled = scene_sampling.sample_grid(
+        # Through the IR: each solid voxel's owner is the object with the
+        # lowest value there, its colour that object's material colour.
+        d, ids = scene_sampling.sample_grid(
             scene, mn + 0.5 * cell, cell, (N, N, N), with_ids=True, rendered=from_grid)
-        if sampled is not None:
-            # Through the IR: no Taichi fields or kernels. Each solid voxel's
-            # owner is the object with the lowest value there, its colour that
-            # object's material colour.
-            d, ids = sampled
-            solid = d < 0.0
-            ids = np.where(solid, ids, -1).astype(np.int32)
-            palette = np.array([[float(c) for c in o.material.color] for o in scene.objects], np.float32)
-            colors = np.zeros((N, N, N, 3), np.float32)
-            colors[solid] = palette[ids[solid]]
-            log.info(f"[Voxelizer] Voxelised scene at {N}³ through the IR in {time.time() - t0:.2f}s")
-            return self._finish(solid, ids, colors, N)
-
-        gmin_v = ti.Vector(mn.tolist())
-        cell_v = ti.Vector(cell.tolist())
-
-        # Allocate Taichi fields
-        self._solid    = ti.field(ti.i32, shape=(N, N, N))
-        self._obj_id   = ti.field(ti.i32, shape=(N, N, N))
-        self._colors_r = ti.field(ti.f32, shape=(N, N, N))
-        self._colors_g = ti.field(ti.f32, shape=(N, N, N))
-        self._colors_b = ti.field(ti.f32, shape=(N, N, N))
-
-        log.info(f"[Voxelizer] Voxelising scene at {N}³ ({N**3:,} voxels) …")
-
-        scene.fill_voxel_grid(self._solid, self._obj_id, gmin_v, cell_v, N, N, N, from_grid)
-        scene.fill_voxel_colors(
-            self._solid, self._obj_id,
-            self._colors_r, self._colors_g, self._colors_b,
-            N, N, N,
-        )
-        ti.sync()
-
-        elapsed = time.time() - t0
-        log.info(f"[Voxelizer] Done in {elapsed:.2f}s")
-
-        # Copy to numpy
-        r = self._colors_r.to_numpy()
-        g = self._colors_g.to_numpy()
-        b = self._colors_b.to_numpy()
-        return self._finish(self._solid.to_numpy().astype(bool), self._obj_id.to_numpy(),
-                            np.stack([r, g, b], axis=-1), N)  # colours (N,N,N,3)
+        solid = d < 0.0
+        ids = np.where(solid, ids, -1).astype(np.int32)
+        palette = np.array([[float(c) for c in o.material.color] for o in scene.objects],
+                           np.float32).reshape(-1, 3)
+        colors = np.zeros((N, N, N, 3), np.float32)
+        # A solid voxel with no owning object (grid edits beside no enabled
+        # object) gets the default material grey, not a wrapped palette index.
+        known = solid & (ids >= 0) & (ids < len(palette))
+        colors[known] = palette[ids[known]]
+        colors[solid & ~known] = _DEFAULT_COLOR
+        log.info(f"[Voxelizer] Voxelised scene at {N}³ in {time.time() - t0:.2f}s")
+        return self._finish(solid, ids, colors, N)
 
     def _finish(self, solid, obj_ids, colors, N):
         self.solid, self.obj_ids, self.colors = solid, obj_ids, colors

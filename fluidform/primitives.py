@@ -19,13 +19,6 @@ class Box(Primitives):
         self.bounds = bounds
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        d = ti.abs(p_local) - self.bounds
-        return ti.Vector([ti.max(d.x, 0), ti.max(d.y, 0), ti.max(d.z, 0)]).norm() + \
-               ti.min(ti.max(d.x, ti.max(d.y, d.z)), 0.0)
-
     def aabb_hint(self):
         b = self.bounds
         return ((-float(b[0]), -float(b[1]), -float(b[2])),
@@ -37,10 +30,6 @@ class Sphere(Primitives):
         super().__init__(**kwargs)
         self.center = center
         self.radius = radius
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        return (p - self.center).norm() - self.radius
 
     def aabb_hint(self):
         r = float(self.radius)
@@ -54,12 +43,6 @@ class Torus(Primitives):
         self.tx = tx
         self.ty = ty
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        q = ti.math.vec2(ti.math.vec2(p_local.x, p_local.z).norm() - self.tx, p_local.y)
-        return q.norm() - self.ty
 
     def aabb_hint(self):
         rr = float(self.tx) + float(self.ty)
@@ -75,12 +58,6 @@ class Cylinder(Primitives):
         self.center = center
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        d = ti.abs(ti.Vector([ti.Vector([p_local.x, p_local.z]).norm(), p_local.y])) - ti.Vector([self.radius, self.height * 0.5])
-        return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
-
     def aabb_hint(self):
         r = float(self.radius)
         hh = float(self.height) * 0.5
@@ -95,18 +72,6 @@ class Pipe(Primitives):
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-
-        r = ti.Vector([p_local.x, p_local.z]).norm()
-        r_mid = self.radius
-        d_r = ti.abs(r - r_mid) - self.thickness * 0.5
-        d_y = ti.abs(p_local.y) - self.height * 0.5
-
-        d = ti.Vector([d_r, d_y])
-        return ti.min(ti.max(d.x, d.y), 0.0) + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
 
     def aabb_hint(self):
         r = float(self.radius) + float(self.thickness) * 0.5
@@ -144,25 +109,6 @@ class Cone(Primitives):
         self.center = center
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        q = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm(), p_local.y])
-        
-        h = self.h * 0.5
-        r1 = self.r1
-        r2 = self.r2
-        
-        vec2_q = ti.Vector([q.x, q.y])
-        k1 = ti.Vector([r2, h])
-        k2 = ti.Vector([r2 - r1, 2.0 * h])
-        
-        ca = ti.Vector([vec2_q.x - ti.min(vec2_q.x, r1 if vec2_q.y < 0.0 else r2), ti.abs(vec2_q.y) - h])
-        cb = vec2_q - k1 + k2 * ti.math.clamp( (k1 - vec2_q).dot(k2) / k2.dot(k2), 0.0, 1.0 )
-        
-        s = -1.0 if (cb.x < 0.0 and ca.y < 0.0) else 1.0
-        return s * ti.sqrt(ti.min(ca.norm_sqr(), cb.norm_sqr()))
-
     def aabb_hint(self):
         rr = max(float(self.r1), float(self.r2))
         hh = float(self.h) * 0.5
@@ -178,26 +124,6 @@ class Helix(Primitives):
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        
-        # Clip to height
-        d_clip = ti.abs(p_local.y) - self.height * 0.5
-        
-        # Helix distance approximation
-        angle = ti.atan2(p_local.z, p_local.x)
-        len_xz = ti.Vector([p_local.x, p_local.z]).norm()
-        
-        # Find the closest turn
-        val = p_local.y / self.pitch - angle / (2.0 * math.pi)
-        k = ti.floor(val + 0.5)
-        
-        y_dist = p_local.y - (angle + k * 2.0 * math.pi) * self.pitch / (2.0 * math.pi)
-        d_helix = ti.Vector([len_xz - self.radius, y_dist]).norm() - self.thickness
-
-        return ti.max(d_helix, d_clip)
 
     def aabb_hint(self):
         r = float(self.radius) + float(self.thickness)
@@ -222,50 +148,6 @@ class Pyramid(Primitives):
         self.base = base_size
         self.center = center
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        # Same maths as SceneRenderer._sdf_pyramid (keep them in step).
-        h = self.h
-        b = ti.max(self.base, 1e-6)
-        inv_b = 1.0 / b
-        h_n = h * inv_b
-        # Unit-base space, base at y = 0
-        px = ti.abs(p_local.x * inv_b)
-        py = (p_local.y + h * 0.5) * inv_b
-        pz = ti.abs(p_local.z * inv_b)
-        m2 = h_n * h_n + 0.25
-        if pz > px:
-            tmp = px; px = pz; pz = tmp
-        px -= 0.5; pz -= 0.5
-
-        qx = pz
-        qy = h_n * py - 0.5 * px
-        qz = h_n * px + 0.5 * py
-
-        s  = ti.max(-qx, 0.0)
-        t  = ti.math.clamp((qy - 0.5 * pz) / (m2 + 0.25), 0.0, 1.0)
-        a  = m2 * (qx + s) * (qx + s) + qy * qy
-        bv = m2 * (qx + 0.5 * t) * (qx + 0.5 * t) + (qy - m2 * t) * (qy - m2 * t)
-
-        d2 = 0.0
-        if ti.min(qy, -qx * m2 - qy * 0.5) <= 0.0:
-            d2 = ti.min(a, bv)
-        sign_val = 1.0
-        if ti.max(qz, -py) < 0.0:
-            sign_val = -1.0
-        d = ti.sqrt((d2 + qz * qz) / m2) * sign_val
-        # Issue #172: IQ's sdPyramid ignores the base face. Below the base
-        # plane the nearest point is on the base square; inside, the base
-        # plane may be nearer than any side face.
-        if py < 0.0:
-            d = ti.sqrt(ti.max(px, 0.0) ** 2 + ti.max(pz, 0.0) ** 2 + py * py)
-        elif d < 0.0:
-            d = ti.max(d, -py)
-
-        # Scale result back to world units
-        return d * b
 
     def aabb_hint(self):
         # Widest cross-section is the base (y = -h/2): a square of side
@@ -425,7 +307,6 @@ class Polyhedron(Primitives):
                 dist = p_local.dot(self.plane_normals[i]) - self.plane_dists[i]
                 d = ti.max(d, dist)
         return d
-
 
 
 def _cross3(a, b):
@@ -1754,56 +1635,6 @@ class Thread(Primitives):
 
     # ── SDF ───────────────────────────────────────────────────────────────────
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        """
-        Signed distance to the threaded surface.
-
-        The SDF models a triangular thread form (simplified ISO 60° / Whitworth
-        55° profile) wound around a cylinder.  The result is an accurate
-        implicit representation suitable for real-time ray-marching and CSG.
-
-        Physics of the helix phase unwrap
-        ----------------------------------
-        For a point at cylindrical coordinates (r, θ, h):
-
-            φ  = θ - (2π / pitch) · h       ← unwrap helix into flat phase
-            φ′ = fmod(φ, 2π) ∈ [−π, π]      ← fold back to one period
-            t  = |φ′| / π ∈ [0, 1]           ← 0 = crest, 1 = root
-            r_surface = major_r − thread_depth · t + taper · h
-
-        For external threads:  d = r − r_surface  (negative inside the screw)
-        For internal threads:  d = r_surface − r  (negative *outside* the
-                               thread surface: a nut of unbounded radius)
-        Both capped by |h| − half_len to give finite length.
-        """
-        # Transform to local frame (thread axis = local +Y)
-        p_local = self.to_local(p, self.center, self.orientation)
-
-        r = ti.math.sqrt(p_local.x * p_local.x + p_local.z * p_local.z)
-        h = p_local.y
-
-        # Unwrap helix phase and fold into [−π, π]
-        phi  = ti.math.atan2(p_local.z, p_local.x)
-        phi -= (2.0 * math.pi / self.pitch) * h
-        phi  = phi - 2.0 * math.pi * ti.math.floor(phi / (2.0 * math.pi) + 0.5)
-
-        # Thread profile: 0 = crest (r = major_r), 1 = root (r = minor_r)
-        t = ti.abs(phi) / math.pi
-
-        # Surface radius (with axial taper for NPT / BSPT)
-        r_surf = self.major_r + self.taper_r * h - self.thread_depth * t
-
-        # Axial clamp
-        d_axial = ti.abs(h) - self.half_len
-
-        # Radial distance: positive outside the thread surface for external,
-        # positive inside the bore for internal.  Sign is baked in at JIT time.
-        _sign = ti.static(1.0 if self.external else -1.0)
-        d_radial = _sign * (r - r_surf)
-
-        return ti.max(d_radial, d_axial)
-
     # ── Helpers ───────────────────────────────────────────────────────────────
 
     def print_spec(self):
@@ -1849,16 +1680,6 @@ class RoundedBox(Primitives):
         self.radius      = float(radius)
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        q = ti.abs(p_local) - self.bounds + self.radius
-        return (ti.Vector([ti.max(q.x, 0.0),
-                           ti.max(q.y, 0.0),
-                           ti.max(q.z, 0.0)]).norm()
-                + ti.min(ti.max(q.x, ti.max(q.y, q.z)), 0.0)
-                - self.radius)
-
     def aabb_hint(self):
         b = self.bounds
         return ((-float(b[0]), -float(b[1]), -float(b[2])),
@@ -1882,14 +1703,6 @@ class Ellipsoid(Primitives):
         self.center      = center
         self.radii       = radii
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        q  = self.to_local(p, self.center, self.orientation)
-        r  = self.radii
-        k0 = (q / r).norm()
-        k1 = (q / (r * r)).norm()
-        return k0 * (k0 - 1.0) / k1
 
     def aabb_hint(self):
         r = self.radii
@@ -1916,25 +1729,6 @@ class HexPrism(Primitives):
         self.height      = float(height)
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        # Hex in XZ plane, prism along Y
-        kx = -0.8660254  # -sqrt(3)/2
-        ky =  0.5
-        kz =  0.57735027  # 1/sqrt(3)
-        qx = ti.abs(p_local.x)
-        qz = ti.abs(p_local.z)
-        dot_val   = ti.min(kx * qx + ky * qz, 0.0)
-        qx        = qx - 2.0 * dot_val * kx
-        qz        = qz - 2.0 * dot_val * ky
-        r         = self.radius
-        dx        = ti.Vector([qx - ti.math.clamp(qx, -kz * r, kz * r),
-                               qz - r]).norm() * (1.0 if qz - r > 0.0 else -1.0)
-        dy        = ti.abs(p_local.y) - self.height * 0.5
-        return ti.min(ti.max(dx, dy), 0.0) + ti.Vector([ti.max(dx, 0.0),
-                                                         ti.max(dy, 0.0)]).norm()
-
     def aabb_hint(self):
         # Circumradius bounds the hexagon within a square of the same
         # half-width on each axis.
@@ -1959,31 +1753,6 @@ class Octahedron(Primitives):
         self.center      = center
         self.size        = float(size)
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        q  = ti.abs(p_local)
-        s  = self.size
-        m  = q.x + q.y + q.z - s
-        # Closest region selection
-        # One return at the end: Taichi rejects a `return` inside a
-        # non-static `if` (issue #172). Same structure as the GPU dispatch's
-        # _sdf_octahedron.
-        dist = m * 0.57735027  # default: interior / face-diagonal case
-        if 3.0 * q.x < m:
-            qr = ti.Vector([q.x, q.y, q.z])
-            k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
-            dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
-        elif 3.0 * q.y < m:
-            qr = ti.Vector([q.y, q.z, q.x])
-            k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
-            dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
-        elif 3.0 * q.z < m:
-            qr = ti.Vector([q.z, q.x, q.y])
-            k = ti.math.clamp(0.5 * (qr.z - qr.y + s), 0.0, s)
-            dist = ti.Vector([qr.x, qr.y - s + k, qr.z - k]).norm()
-        return dist
 
     def aabb_hint(self):
         s = float(self.size)
@@ -2016,18 +1785,6 @@ class RoundedCylinder(Primitives):
         self.height      = float(height)
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        ra = self.radius
-        rb = self.rounding
-        h  = self.height * 0.5
-        d  = ti.Vector([ti.Vector([p_local.x, p_local.z]).norm() - ra + rb,
-                        ti.abs(p_local.y) - h + rb])
-        return (ti.min(ti.max(d.x, d.y), 0.0)
-                + ti.Vector([ti.max(d.x, 0.0), ti.max(d.y, 0.0)]).norm()
-                - rb)
-
     def aabb_hint(self):
         rr = float(self.radius)
         hh = float(self.height) * 0.5
@@ -2055,17 +1812,6 @@ class Link(Primitives):
         self.tube_r      = float(tube_radius)
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        le = self.length
-        q  = ti.Vector([p_local.x,
-                        ti.max(ti.abs(p_local.y) - le, 0.0),
-                        p_local.z])
-        return (ti.Vector([ti.Vector([q.x, q.y]).norm() - self.ring_r,
-                           q.z]).norm()
-                - self.tube_r)
-
     def aabb_hint(self):
         xy = float(self.ring_r) + float(self.tube_r)
         yy = float(self.length) + float(self.ring_r) + float(self.tube_r)
@@ -2091,15 +1837,6 @@ class TriangularPrism(Primitives):
         self.base_radius = float(base_radius)
         self.height      = float(height)
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        hx = self.base_radius       # circumradius  → IQ h.x
-        hy = self.height * 0.5     # half-length along Z → IQ h.y
-        q  = ti.abs(p_local)
-        return ti.max(q.z - hy,
-                      ti.max(q.x * 0.866025 + p_local.y * 0.5, -p_local.y) - hx * 0.5)
 
     def aabb_hint(self):
         # Interior constraints (q.x*0.866025 + y*0.5 <= hx*0.5, y >= -hx*0.5)
@@ -2134,24 +1871,6 @@ class CutSphere(Primitives):
         self.cut_height  = float(cut_height)
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        r  = self.radius
-        h  = self.cut_height
-        w  = ti.sqrt(r * r - h * h)   # radius of the cut circle
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = p_local.y
-        s  = (h - r) * qx * qx + w * w * (h + r - 2.0 * qy)
-        result = 0.0
-        if s < 0.0:
-            result = ti.sqrt(qx * qx + qy * qy) - r
-        elif qx < w:
-            result = h - qy
-        else:
-            result = ti.sqrt((qx - w) * (qx - w) + (qy - h) * (qy - h))
-        return result
-
     def aabb_hint(self):
         r = float(self.radius)
         return ((-r, -r, -r), (r, r, r))
@@ -2177,24 +1896,6 @@ class CutHollowSphere(Primitives):
         self.cut_height  = float(cut_height)
         self.thickness   = float(thickness)
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        r  = self.radius
-        h  = self.cut_height
-        t  = self.thickness
-        w  = ti.sqrt(r * r - h * h)   # radius of the cut circle
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = p_local.y
-        result = 0.0
-        if h * qx < w * qy:
-            dx = qx - w
-            dy = qy - h
-            result = ti.sqrt(dx * dx + dy * dy) - t
-        else:
-            result = ti.abs(ti.sqrt(qx * qx + qy * qy) - r) - t
-        return result
 
     def aabb_hint(self):
         # The `else` branch's outer-wall zero-crossing is at radius r+t
@@ -2222,24 +1923,6 @@ class SolidAngle(Primitives):
         self.radius      = float(radius)
         self.half_angle  = float(half_angle)
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        ra  = self.radius
-        ang = self.half_angle
-        cx  = ti.sin(ang)   # c = (sin, cos)
-        cy  = ti.cos(ang)
-        qx  = ti.Vector([p_local.x, p_local.z]).norm()
-        qy  = p_local.y
-        l   = ti.sqrt(qx * qx + qy * qy) - ra
-        # clamp dot(q, c) to [0, ra]
-        dot_qc = ti.math.clamp(qx * cx + qy * cy, 0.0, ra)
-        mx  = qx - cx * dot_qc
-        my  = qy - cy * dot_qc
-        m   = ti.sqrt(mx * mx + my * my)
-        sgn = 1.0 if (cy * qx - cx * qy) > 0.0 else -1.0
-        return ti.max(l, m * sgn)
 
     def aabb_hint(self):
         r = float(self.radius)
@@ -2273,26 +1956,6 @@ class RoundCone(Primitives):
         self.height      = float(height)
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        r1, r2, h = self.r1, self.r2, self.height
-        # Shift so base at y=0, apex at y=h
-        py = p_local.y + h * 0.5
-        b  = (r1 - r2) / h
-        a  = ti.sqrt(ti.max(1.0 - b * b, 0.0))
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = py
-        k  = qx * (-b) + qy * a
-        dist = 0.0
-        if k < 0.0:
-            dist = ti.sqrt(qx * qx + qy * qy) - r1
-        elif k > a * h:
-            dist = ti.sqrt(qx * qx + (qy - h) * (qy - h)) - r2
-        else:
-            dist = qx * a + qy * b - r1
-        return dist
-
     def aabb_hint(self):
         rr = max(float(self.r1), float(self.r2))
         hh = float(self.height) * 0.5
@@ -2324,23 +1987,6 @@ class DeathStar(Primitives):
         self.d           = float(d)
         self.orientation = orientation
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        ra, rb, d = self.ra, self.rb, self.d
-        a  = (ra * ra - rb * rb + d * d) / (2.0 * d)
-        b  = ti.sqrt(ti.max(ra * ra - a * a, 0.0))
-        px = p_local.x
-        py = ti.Vector([p_local.y, p_local.z]).norm()
-        dist = 0.0
-        if px * b - py * a > d * ti.max(b - py, 0.0):
-            dist = ti.sqrt((px - a) * (px - a) + (py - b) * (py - b))
-        else:
-            d1 = ti.sqrt(px * px + py * py) - ra
-            d2 = ti.sqrt((px - d) * (px - d) + py * py) - rb
-            dist = ti.max(d1, -d2)
-        return dist
-
     def aabb_hint(self):
         # Subtracting the second sphere only removes material, so the
         # result is always a subset of the outer sphere of radius `ra`.
@@ -2367,20 +2013,6 @@ class Vesica(Primitives):
         self.r           = float(r)
         self.d           = float(d)
         self.orientation = orientation
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        r, d = self.r, self.d
-        b  = ti.sqrt(ti.max(r * r - d * d, 0.0))
-        qx = ti.Vector([p_local.x, p_local.z]).norm()
-        qy = p_local.y
-        dist = 0.0
-        if (qy - b) * d > qx * b:
-            dist = ti.sqrt(qx * qx + (qy - b) * (qy - b))
-        else:
-            dist = ti.sqrt((qx + d) * (qx + d) + qy * qy) - r
-        return dist
 
     def aabb_hint(self):
         # Intersection of two spheres of radius r centred at y=+-d: subset

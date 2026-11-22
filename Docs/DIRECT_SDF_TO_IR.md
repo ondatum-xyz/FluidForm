@@ -1,41 +1,20 @@
-# Writing your own shape: `direct_sdf` classes and the IR
+# Writing your own shape: from `direct_sdf` classes to the IR
 
 FluidForm describes every library shape as a tree of IR nodes (see
-[SDF_IR.md](SDF_IR.md)), and the IR runs on Taichi, WGSL and Slang. A class you
-write yourself, with its own `@ti.func SDF(self, p)`, is the one thing the IR
-cannot see inside: it becomes a single opaque `Native` node. This guide says
-what that costs, how to avoid it, and what to do when you can't.
-
-Every snippet below is run by `Tests/test_direct_sdf_guide.py`.
-
-## What you get with a `Native` object
+[SDF_IR.md](SDF_IR.md)), which runs on NumPy, WGSL and Slang. A class you write
+yourself with its own `@ti.func SDF(self, p)` (a `direct_sdf` class), or an
+`.SDF` function set on an object, has no IR form, and FluidForm no longer
+evaluates Taichi SDFs. Such an object raises a `TypeError` that points here when
+it enters a `Scene` (`Scene(objects=...)`, `replace_objects`), when it is a CSG
+operand, or when anything calls its `to_ir()`:
 
 ```python
-tree = my_object.to_ir()          # type(tree).__name__ == "Native"
+my_object.to_ir()   # TypeError: Washer defines its own Taichi SDF. ... CustomSDF ...
 ```
 
-- Its formula runs on **Taichi only**. `wgsl_run.WgslScene([tree])`,
-  `slang_run.SlangScene([tree])` and `wgsl_run.compile(tree)` raise
-  `NotImplementedError: ... Native part: no WGSL form`.
-- The Scene's window and `Scene.render_image` draw it anyway, from a grid:
-  `ir.bake.wgsl_tree(obj)` samples the Native part once with Taichi over its box
-  (the bounds below) and swaps it for a `GridSDF`. That is accurate to about a
-  cell (8M samples per part by default, about 200 per side), so fine detail on a
-  large part softens; without a box it can't be baked and the scene opens the
-  Taichi window instead.
-- A `get_material(p)` override (a colour that varies over the part) is baked the
-  same way: `ir.bake.paint(obj)` samples it with Taichi at about 64 points per
-  side over the part's box, and the WGSL renderer interpolates between them. It
-  is re-sampled when the box or the base `material` changes; other attributes
-  it reads are read when it is sampled, as Taichi reads them when it traces.
-- IR operators still work on top of it (`apply_twist`, `union`, `tile`, ...), but
-  the analyses know nothing about your formula: no Lipschitz constant (the step
-  guard treats it as 1, correcting only the stretch the IR's own operators add)
-  and no bounds unless you provide them (below).
-- It is evaluated from the closure, so its values are read when the kernel is
-  traced, not from the scene's live parameter buffer.
+This guide gives the ways to write the shape instead, in order of preference.
 
-Everything below is about getting out of that, in order of preference.
+Every snippet below is run by `Tests/test_direct_sdf_guide.py`.
 
 ## 1. Compose library objects (best: nothing to maintain)
 
@@ -45,7 +24,7 @@ Primitives, `union` / `subtraction` / `intersection` (with a smoothing `k`),
 the pattern operators, `surface_roughen` and the lattices are all IR nodes, so
 the result runs everywhere and gets certified bounds for free.
 
-A washer as a direct SDF:
+A washer as a `direct_sdf` class (this raises now):
 
 ```python
 @ti.data_oriented
@@ -78,60 +57,33 @@ def washer(outer, inner, height, center=(0.0, 0.0, 0.0)):
     return Cylinder(outer, height, center=c).subtraction(Cylinder(inner, 2 * height, center=c), k=0)
 ```
 
-`washer(...)` is a `Subtract` of two `Cylinder` nodes (hard edge with `k=0`), has
-the same field as the class (the test compares them to 1e-6) and, unlike the
-class, evaluates on WGSL and Slang and has bounds. A factory function like this
+`washer(...)` is a `Subtract` of two `Cylinder` nodes (hard edge with `k=0`) with
+the same field as the class had (the test compares it with the `CustomSDF` washer
+below to 1e-6); it evaluates on NumPy, WGSL and Slang and has bounds. A factory function like this
 is also how to hand a composed shape around: it returns an ordinary library
 object, so everything that takes one (scenes, voxelisation, export) takes it.
 
 ## 2. Subclass, but don't override `SDF`
 
-The IR recognises a class by its SDF function (`cls.SDF is Box.SDF`), never by
+The IR finds a class's form by its nearest library class in the MRO, never by
 its name.
 
 ```python
 class MyBox(Box): ...            # to_ir() -> a Transform over a Box node
 class OddBox(Box):
     @ti.func
-    def SDF(self, p): ...        # to_ir() -> Native
+    def SDF(self, p): ...        # to_ir() raises the TypeError
 ```
 
 So a subclass that only adds defaults, methods or metadata stays fully IR, and
-one that replaces the formula is `Native`: it is never given a formula that is
-not its own. The same holds if you override `to_local`, `rotate_vector` or
-`quat_inv` (a changed transform means the IR cannot assume the stock one).
+one that replaces the formula raises: it is never given a formula that is not
+its own. The same holds for the other formula hooks (`to_local`, `rotate_vector`,
+`quat_inv`, `apply_coords`, `_level_set`, `_field`, ...) when you give one as a
+`@ti.func`; a plain Python method that only shares a hook's name is left alone. A
+subclass of `GeometryObject`, `Primitives` or `Lattice` that adds no formula raises
+too. The error is `fluidform.ir.from_objects.DirectSDFError`, a `TypeError`.
 
-## 3. Keep it `Native`, and make it behave
-
-When the formula really is new Taichi code (loops over baked station data, a
-custom field), keep the class and tell the renderer what it needs.
-
-- **`direct_sdf = True`** on the class, and a class-level `@ti.func SDF`. This
-  routes the object through the scene's `type_id` 33 dispatch (the one the
-  library's own grid-backed classes use). Do not boolean-compose a
-  `direct_sdf` object on the GPU: a single CSG op against it applies the blend
-  twice (the renderer's docstring in `_is_grid_backed` has the reason).
-- **Bounds**, so rays and tiles can skip it. Either of:
-  - `aabb_hint()` returning the local-frame box `((x0, y0, z0), (x1, y1, z1))`,
-    **and** a `center` attribute (the IR places the box with `center` and
-    `orientation`; without `center` it gives up and the object is unbounded);
-  - `set_sdf_bounds(lo, hi)` for a world-space box you certify yourself. It must
-    contain the whole non-positive region, including any blend growth, and it is
-    dropped if the SDF or placement changes afterwards. It is also the box the
-    WGSL window bakes the part over when the class has no `grid_min` / `grid_max`
-    (those win if both are set).
-
-  A box that is too small makes the tracer step through your solid; there is no
-  default because a wrong one is worse than none.
-- **A field that is a lower bound on the distance.** Sphere tracing steps by
-  your value. If the formula overestimates (a `max` of distances, a stretched
-  space, a clamped field), scale it down, or rays will tunnel. The library's own
-  fix for warped fields is the step guard in `Docs/SDF_IR.md`; for your own
-  field, check it with a brute-force march before trusting it.
-- `grid_min` / `grid_max` (or `bounds_min` / `bounds_max`) for objects without
-  `center`, as in the washer above.
-
-## 3b. Write it as a `CustomSDF` (exact, no Taichi, no IR plumbing)
+## 3. Write it as a `CustomSDF` (exact, no Taichi, no IR plumbing)
 
 When composing isn't enough, give the shape twice: once as WGSL for the renderer and
 once as NumPy for everything else. No file in the package changes.
@@ -167,8 +119,17 @@ fn PFX_cyl(q: vec3<f32>, r: f32, hh: f32) -> f32 {
 `PFX_` in `WGSL` and `HELPERS` becomes a prefix unique to the object, so two shapes' helpers
 never clash. Set `EXACT = True` only when the field is the true distance outside the solid:
 then a smooth union or offset still gets a bounding box. Keep `LIPSCHITZ` honest or leave it
-`None`. A `CustomSDF` has no Taichi or Slang form: in a scene with an unported `Native`
-object the Taichi-only paths fail, so port a scene's classes together.
+`None`. A `CustomSDF` has no Slang form yet (WGSL and NumPy only).
+
+Two things the renderer relies on, as for any shape:
+
+- **A field that is a lower bound on the distance.** Sphere tracing steps by
+  your value. If the formula overestimates (a `max` of distances, a stretched
+  space, a clamped field), scale it down or set `LIPSCHITZ`, or rays will
+  tunnel. Check it with a brute-force march before trusting it.
+- **Bounds**, so the scene box and the renderer's tiles can skip it:
+  `sdf_bounds()` above, or `set_sdf_bounds(lo, hi)` for a world box you certify
+  yourself. A box that is too small makes the tracer step through your solid.
 
 A formula that needs another shape's distance (a skin inside an imported mesh, a lattice
 graded by depth below a surface) lists that shape in `sdf_inputs()`: a tuple of
@@ -191,8 +152,8 @@ shape; `Slab` and `Torus` are good ones to copy):
    value in `PARAMS` if a user will animate it.
 2. **`ir/numpy_eval.py`**: `_EVAL[n.MyNode] = lambda node, p: ...` in float64.
    This is the oracle every other backend is tested against; write it first.
-3. **`ir/taichi_lower.py`**: `_RULES[n.MyNode] = rule`, where
-   `rule(node, P, o)` returns `(f, o + n_params)` and `f(p, b)` is a `@ti.func`
+3. **`ir/taichi_lower.py`** (until Taichi goes, plan step 9): `_RULES[n.MyNode] = rule`,
+   where `rule(node, P, o)` returns `(f, o + n_params)` and `f(p, b)` is a `@ti.func`
    reading its parameters from `P[b + o + i]`.
 4. **`ir/wgsl_emit.py`**: a branch in `_emit` that appends the node's
    `fn name(p: vec3<f32>, b: u32) -> f32` text, reading parameters with
@@ -204,10 +165,10 @@ shape; `Slab` and `Torus` are good ones to copy):
    and `lipschitz` (an upper bound on the gradient, or the `native` value when
    unproven). An unproven rule is allowed; a wrong one is not. Say in a comment
    why each holds.
-6. **`ir/from_objects.py`**: route your class to the node
-   (`if cls.SDF is MyClass.SDF: return placed(n.MyNode(...))`).
+6. **`ir/from_objects.py`**: route your class to the node (an entry in the
+   class tables `_known` reads, keyed by the class).
 7. **Tests**: copy `Tests/test_sdf_ir_nodes.py`'s pattern (the node against the
-   class SDF on NumPy, Taichi and WGSL; sampled sublevel sets inside `bounds`;
+   reference formula on NumPy, Taichi and WGSL; sampled sublevel sets inside `bounds`;
    sampled gradients under `lipschitz`), and `Tests/test_sdf_ir_slang.py` for
    Slang.
 
@@ -219,12 +180,8 @@ recompile. See the point-cloud and fluid sections of `Docs/SDF_IR.md`.
 ## Checking what you got
 
 ```python
-tree = obj.to_ir()
-print(type(tree).__name__)                       # Native, or the node(s) you wanted
-print(wgsl_emit.supported(tree))                 # False if any part is Native
+tree = obj.to_ir()                               # raises TypeError for a Taichi SDF
+print(type(tree).__name__)                       # the node(s) you wanted
 print(analysis.bounds(tree))                     # None = unbounded
-print(analysis.lipschitz(tree, analysis.bounds(tree), native=1.0))
+print(analysis.lipschitz(tree, analysis.bounds(tree)))
 ```
-
-`supported` is the test for "will this run on WGSL and Slang". If it is `False`,
-`[n for n in ir.walk(tree) if isinstance(n, ir.Native)]` lists the opaque parts.

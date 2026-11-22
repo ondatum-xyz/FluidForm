@@ -4,9 +4,9 @@ Tests/test_sdf_ir_sections.py
 SDF IR: `EvolvingSection` solids as `SectionSolid` nodes, for every section
 generator (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering).
 
-  E1  routing: the solid builds an IR tree with no Native part (placed by
-      its centre and orientation), and operators applied to it reach the
-      same field as the closure path
+  E1  routing: the solid builds one SectionSolid (placed by its centre and
+      orientation), and operators applied to it give the same field on the
+      Taichi .SDF (lowered from the IR) as on NumPy
   E2  NumPy reference, the Taichi lowering (live and specialised) and the
       library's own SDF agree
   E3  analysis: sampled points of the sublevel sets lie inside `bounds`
@@ -18,6 +18,8 @@ generator (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering).
   E7  an operator or a CSG operand on a section nobody has called `to_ir()` on:
       the tree is first built while a kernel is traced, where the section's
       table can't be read, so it is read when the operator is recorded
+  E8  warps (twist, bend, shear) on a section: the Taichi .SDF matches the IR
+      reference (issue #224), and a section's own twist is section_twist
 
 Run standalone:
     python Tests/test_sdf_ir_sections.py
@@ -135,11 +137,10 @@ def test_routing():
         obj = obj_of(name)
         tree = obj.to_ir()
         solid = [x for x in n.walk(tree) if isinstance(x, n.SectionSolid)]
-        no_native = not any(isinstance(x, n.Native) for x in n.walk(tree))
         pts = local_points(obj, 1500)
         err = np.abs(numpy_eval.evaluate(tree, pts) - class_sdf(obj, pts)).max()
-        check(f"{name}: one SectionSolid, no Native, == the class SDF",
-              len(solid) == 1 and no_native and err < TOL, f"max err {err:.1e}")
+        check(f"{name}: one SectionSolid, == the class SDF",
+              len(solid) == 1 and err < TOL, f"max err {err:.1e}")
     # placement and operators
     obj = EvolvingSection(SplittingSection(levels=2), 30.0, band=(None, 0.0),
                           center=V(2.0, -1.0, 0.5), orientation=V(0.2588, 0.0, 0.0, 0.9659))
@@ -154,16 +155,11 @@ def test_routing():
     for oname, op in ops.items():
         def make():
             return op(EvolvingSection(SplittingSection(levels=2), 30.0, band=(None, 0.0)))
-        ir.set_routing(True)
         a = make()
-        ir.set_routing(False)
-        b = make()
-        ir.set_routing(True)
         tree = a.to_ir()
-        errs = np.abs(class_sdf(a, pts) - class_sdf(b, pts)).max()
-        check(f"{oname}: IR tree has a SectionSolid, no Native, == closure path",
-              any(isinstance(x, n.SectionSolid) for x in n.walk(tree))
-              and not any(isinstance(x, n.Native) for x in n.walk(tree)) and errs < TOL, f"max err {errs:.1e}")
+        errs = np.abs(class_sdf(a, pts) - numpy_eval.evaluate(tree, pts)).max()
+        check(f"{oname}: IR tree has a SectionSolid, Taichi .SDF == NumPy",
+              any(isinstance(x, n.SectionSolid) for x in n.walk(tree)) and errs < TOL, f"max err {errs:.1e}")
 
 
 def test_backends():
@@ -203,7 +199,7 @@ def test_analysis():
             parts.append(f"{int(inside.sum())} in / {int(out.sum())} out")
         check(f"{name}: bounds hold", ok, "; ".join(parts))
     lip = analysis.lipschitz(obj_of("splitting wall").to_ir(), native=float("nan"))
-    check("a section solid has no proven Lipschitz constant (treated like Native)", np.isnan(lip))
+    check("a section solid has no proven Lipschitz constant", np.isnan(lip))
 
 
 def test_edges():
@@ -216,7 +212,7 @@ def test_edges():
     other = build("splitting wall")
     check("another solid: another structure",
           n.structural_key(n.SectionSolid(sections.spec_for(other))) != n.structural_key(t1))
-    check("a generator with no IR form stays a Native", ir.sections.spec_for(
+    check("a generator with no IR form has no spec", ir.sections.spec_for(
         EvolvingSection(_NoIR(), 10.0, band=(None, 0.0))) is None)
     check("the band bounds of a table: Fingering's table is the vortices, windows, distances, speeds",
           sections.spec_for(obj_of("fingering, wall")).table.size
@@ -295,8 +291,8 @@ def test_strips():
         got = numpy_eval.evaluate(tree, pts)
         live = taichi_lower.compile(tree).evaluate(pts.astype(np.float32))
         e = [np.abs(got - want).max(), np.abs(live - want).max()]
-        check(f"{name}: one SectionSolid, no Native, NumPy and Taichi == the class SDF",
-              len(solid) == 1 and not any(isinstance(x, n.Native) for x in n.walk(tree)) and max(e) < TOL,
+        check(f"{name}: one SectionSolid, NumPy and Taichi == the class SDF",
+              len(solid) == 1 and max(e) < TOL,
               f"numpy {e[0]:.1e}, taichi {e[1]:.1e}")
         ok = True
         for level in (0.0, 0.5):
@@ -353,9 +349,8 @@ def test_first_build_in_kernel():
             check(f"{name}: the first kernel builds the tree", False, f"{type(e).__name__}: {str(e).splitlines()[-1][:90]}")
 
 
-def test_warps_without_routing():
-    print("E8 warps on a section with routing on and off (issue #224)")
-    from fluidform import ir
+def test_warps():
+    print("E8 warps on a section (issue #224)")
     from fluidform.geometry_object import GeometryObject
     sec = EvolvingSection(MazeSection(), 4.0, twist=0.3)
     check("the section's twist is section_twist; twist is still the warp method",
@@ -365,25 +360,9 @@ def test_warps_without_routing():
              "apply_bend": lambda o: o.apply_bend(0.02),
              "apply_shear": lambda o: o.apply_shear(0.2)}
     for name, warp in warps.items():
-        got = {}
-        for routing in (True, False):
-            ir.set_routing(routing)
-            try:
-                obj = warp(EvolvingSection(MazeSection(), 4.0, twist=0.3))
-                got[routing] = class_sdf(obj, pts)
-                if routing:
-                    want = numpy_eval.evaluate(obj.to_ir(), pts)
-            except Exception as e:  # noqa: BLE001
-                got[routing] = e
-            finally:
-                ir.set_routing(True)
-        if isinstance(got[False], Exception):
-            check(f"{name}: routing off", False, f"{type(got[False]).__name__}: {str(got[False]).splitlines()[-1][:90]}")
-            continue
-        err_on = float(np.abs(got[True] - want).max())
-        err_off = float(np.abs(got[False] - want).max())
-        check(f"{name}: routing on and off both match the IR reference", max(err_on, err_off) < TOL,
-              f"on {err_on:.1e}, off {err_off:.1e}")
+        obj = warp(EvolvingSection(MazeSection(), 4.0, twist=0.3))
+        err = float(np.abs(class_sdf(obj, pts) - numpy_eval.evaluate(obj.to_ir(), pts)).max())
+        check(f"{name}: the Taichi .SDF matches the IR reference", err < TOL, f"{err:.1e}")
 
 
 if __name__ == "__main__":
@@ -394,7 +373,7 @@ if __name__ == "__main__":
     test_wgsl()
     test_strips()
     test_first_build_in_kernel()
-    test_warps_without_routing()
+    test_warps()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

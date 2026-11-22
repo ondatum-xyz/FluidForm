@@ -105,7 +105,7 @@ class TestF32Eq(unittest.TestCase):
         This is the exact source of the 6fps regression: a Python float64 stored
         in a Taichi GGUI slider (f32) and read back produces a value that differs
         by up to ~1e-7.  A raw ``!=`` comparison would see these as different
-        every frame, triggering sync_objects_to_gpu() + _rt_clear() + _build_bvh()
+        every frame, triggering sync_objects_to_gpu() + _rt_clear() (and then a BVH rebuild)
         on every render tick.
         """
         for raw in (0.0, 0.25, 0.5, 0.75, 1.0, 0.123456789, 1.5, 3.0, 5.0):

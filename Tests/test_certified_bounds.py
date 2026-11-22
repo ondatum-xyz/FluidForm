@@ -1,7 +1,8 @@
-"""Bounds certificates preserve point queries after edits, and are validated and invalidated.
+"""Bounds certificates (``set_sdf_bounds``) are validated, invalidated by edits, and used for the scene box.
 
-The ray-aware first-hit checks (the Taichi BVH half) retired with Taichi's renderer (plan step 4); the
-WGSL scene's own bounds are checked in ``sdf_ir_wgsl_scene`` M1 and ``wgsl_bake`` B2/B9.
+The ray-aware first-hit checks (the Taichi BVH half) retired with Taichi's renderer (plan step 4), and
+the BVH point-query checks with the GPU BVH and the direct_sdf wrapper they used (plan step 5); the
+WGSL scene's own bounds are checked in ``sdf_ir_wgsl_scene`` M1.
 
 Run this module in its own process: Taichi fields persist until exit.
 """
@@ -18,66 +19,38 @@ ti.init(arch=ti.cpu, offline_cache=False,
             "TI_OFFLINE_CACHE_FILE_PATH",
             str(Path(tempfile.gettempdir()) / "fluidform-certified-bounds-tests")))
 
-from fluidform.geometry_object import GeometryObject
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Scene
 
 
-class WrappedField(GeometryObject):
-    direct_sdf = True
-
-    def __init__(self, sdf, lo, hi):
-        super().__init__()
-        self.SDF = sdf
-        self.grid_min = tuple(lo)
-        self.grid_max = tuple(hi)
-        self.set_sdf_bounds(lo, hi)
-
-
-def replaced_field():
-    # The grid describes the old field, not the new field at the origin.
-    obj = WrappedField(Sphere(center=[50., 0., 0.], radius=1.).SDF,
-                       (49., -1., -1.), (51., 1., 1.))
-    obj.SDF = Sphere(center=[0., 0., 0.], radius=1.).SDF
-    assert obj.sdf_bounds_hint() is None
-    return obj
-
-
 def make_scene(objects):
-    scene = Scene(objects=objects, res=(8, 8), headless=True,
-                  build_volume=None, sdf_cache=False)
-    scene._build_bvh()
-    return scene
+    return Scene(objects=objects, res=(8, 8), headless=True,
+                 build_volume=None, sdf_cache=False)
 
 
-@ti.kernel
-def queries(scene: ti.template(), out: ti.types.ndarray()):
-    # A real enclosing loop permits serial ray marching inside helpers.
-    for i in range(1):
-        ro = ti.Vector([0., 0., -10.])
-        rd = ti.Vector([0., 0., 1.])
-        d, oid = scene.scene_sdf_with_id(ro, 1, 0.)
-        out[0, 0], out[0, 1] = d, oid
-        d, oid = scene.scene_sdf_with_id_bvh(ro, 1, 0.)
-        out[1, 0], out[1, 1] = d, oid
-
-
-@ti.kernel
-def sample(obj: ti.template(), p: ti.types.ndarray(), out: ti.types.ndarray()):
-    for i in range(p.shape[0]):
-        out[i] = obj.SDF(ti.Vector([p[i, 0], p[i, 1], p[i, 2]]))
-
-
-def test_invalidated_certificate_never_point_prunes_stale_grid():
-    obj = replaced_field()
+def test_invalidated_certificate_falls_back_to_the_shape():
+    # A certificate dropped by a move must not keep the old box: the scene box
+    # follows the sphere to its new place.
+    obj = Sphere(center=[50., 0., 0.], radius=1.)
+    obj.set_sdf_bounds((49., -1., -1.), (51., 1., 1.))
+    obj.center[0] = 0.
+    assert obj.sdf_bounds_hint() is None
     scene = make_scene([obj, Sphere(center=[0., 0., 10.], radius=1.)])
-    assert scene._object_leaf_aabb(obj)[2]
-    out = np.empty((2, 2), np.float32)
-    queries(scene, out)
-    # The competing sphere is 19 units away and visited before the stale
-    # box at x=50; previously it made the BVH point path omit the nearer field.
-    np.testing.assert_allclose(out[:, 0], [9., 9.], atol=1e-5)
-    np.testing.assert_array_equal(out[:, 1], [0., 0.])
+    lo, hi, unbounded = scene._object_leaf_aabb(obj)
+    assert not unbounded
+    np.testing.assert_allclose(lo, [-1., -1., -1.], atol=1e-5)
+    np.testing.assert_allclose(hi, [1., 1., 1.], atol=1e-5)
+    s_lo, s_hi = scene.scene_aabb
+    assert s_hi[0] < 2.
+
+
+def test_certificate_wins_over_the_shape_box():
+    obj = Sphere(center=[0., 0., 0.], radius=1.)
+    obj.set_sdf_bounds((-2., -2., -2.), (2., 2., 2.))
+    lo, hi, unbounded = make_scene([obj])._object_leaf_aabb(obj)
+    assert not unbounded
+    np.testing.assert_allclose(lo, [-2., -2., -2.])
+    np.testing.assert_allclose(hi, [2., 2., 2.])
 
 
 def test_placement_orientation_and_boolean_edits_invalidate_certificate():
@@ -91,7 +64,10 @@ def test_placement_orientation_and_boolean_edits_invalidate_certificate():
     obj.orientation = ti.Vector([0., 0., 0., 1.])
     obj.set_sdf_bounds((2., -1., -1.), (4., 1., 1.))
     obj.union(Sphere(center=[12., 0., 0.], radius=1.), k=2.)
-    assert obj.sdf_bounds_hint() is None
+    assert obj.sdf_bounds_hint(include_ir=False) is None
+    # Without the certificate the IR's proven box stands in, and it holds the union.
+    lo, hi = obj.sdf_bounds_hint()
+    assert lo[0] <= 2. and hi[0] >= 13.   # spheres at x=3 and x=12, radius 1
 
 
 @pytest.mark.parametrize("lo,hi", [
@@ -110,60 +86,12 @@ def test_certified_smooth_union_includes_blend_outside_operand_boxes():
     right = Sphere(center=[.8, 0., 0.], radius=1.)
     blended = left.union(right, k=2.)
     # Exact sphere fields: k/4=.5 is a conservative smooth-min expansion.
-    obj = WrappedField(blended.SDF, (-2.3, -1.5, -1.5), (2.3, 1.5, 1.5))
-    p = np.asarray([[0., 1.1, 0.], [0., 1.6, 0.]], np.float32)
-    out = np.empty(2, np.float32)
-    sample(obj, p, out)
+    blended.set_sdf_bounds((-2.3, -1.5, -1.5), (2.3, 1.5, 1.5))
+    p = np.asarray([[0., 1.1, 0.], [0., 1.6, 0.]], np.float64)
+    out = blended.evaluate(p)
     assert out[0] < 0.  # blend is solid beyond both spheres' y=1 boxes
     assert out[1] > 0.
-    scene = make_scene([obj])
-    lo, hi, unbounded = scene._object_leaf_aabb(obj)
+    scene = make_scene([blended])
+    lo, hi, unbounded = scene._object_leaf_aabb(blended)
     assert not unbounded
     assert np.all(p[0] >= lo) and np.all(p[0] <= hi)
-
-
-@ti.func
-def scaled_sphere_field(p):
-    return ((p - ti.Vector([0., 0., 0.])).norm() - 1.) * .1
-
-
-@ti.kernel
-def scaled_point_queries(scene: ti.template(), out: ti.types.ndarray()):
-    for i in range(1):
-        p = ti.Vector([3., 0., 0.])
-        d, oid = scene.scene_sdf_with_id(p, 1, 0.)
-        out[0, 0], out[0, 1] = d, oid
-        d, oid = scene.scene_sdf_with_id_bvh(p, 1, 0.)
-        out[1, 0], out[1, 1] = d, oid
-
-
-def test_zero_set_certificate_does_not_imply_point_distance_lower_bound():
-    from fluidform.scene_renderer import BVH_FLAG_POINT_UNSAFE, BVH_FLAG_UNBOUNDED
-    scaled = WrappedField(scaled_sphere_field, (-1., -1., -1.), (1., 1., 1.))
-    # Its box distance is 2 at the query, while its positive field is .2.
-    # The competing sphere has box distance=field=1 and is visited first.
-    scene = make_scene([scaled, Sphere(center=[3., 2., 0.], radius=1.)])
-    assert not scene._object_leaf_aabb(scaled)[2]
-    root = scene.root_idx[None]
-    scaled_leaf = scene._bvh_leaf_of_obj[0]
-    analytic_leaf = scene._bvh_leaf_of_obj[1]
-    assert scene.bvh_nodes[root].flags & BVH_FLAG_POINT_UNSAFE
-    assert scene.bvh_nodes[scaled_leaf].flags & BVH_FLAG_POINT_UNSAFE
-    assert not scene.bvh_nodes[analytic_leaf].flags & BVH_FLAG_POINT_UNSAFE
-    assert not scene.bvh_nodes[root].flags & BVH_FLAG_UNBOUNDED
-    out = np.empty((2, 2), np.float32)
-    scaled_point_queries(scene, out)
-    np.testing.assert_allclose(out[:, 0], [.2, .2], atol=1e-6)
-    np.testing.assert_array_equal(out[:, 1], [0., 0.])
-
-
-def test_point_unsafe_flag_propagates_from_certified_csg_operand():
-    from fluidform.scene_renderer import BVH_FLAG_POINT_UNSAFE, BVH_FLAG_UNBOUNDED
-    scaled = WrappedField(scaled_sphere_field, (-1., -1., -1.), (1., 1., 1.))
-    composed = Sphere(center=[20., 0., 0.], radius=1.).union(scaled)
-    scene = make_scene([composed, Sphere(center=[30., 0., 0.], radius=1.)])
-    root = scene.root_idx[None]
-    leaf = scene._bvh_leaf_of_obj[0]
-    assert scene.bvh_nodes[leaf].flags & BVH_FLAG_POINT_UNSAFE
-    assert scene.bvh_nodes[root].flags & BVH_FLAG_POINT_UNSAFE
-    assert not scene.bvh_nodes[root].flags & BVH_FLAG_UNBOUNDED

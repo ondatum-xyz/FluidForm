@@ -165,6 +165,23 @@ obstacle paths were already IR-first. What still reaches a Taichi kernel, all of
 (`sample_grid(rendered=True)` returns None, since the renderer `min()`s the grid with an analytic layer there).
 The type-id dispatch and the closures themselves go after step 6.
 
+**Status (2026-11-22): done.** With step 6 finished, the `Native` IR node is gone and a user class with its own
+Taichi `SDF` (a `direct_sdf` class, or an `.SDF` set on an object) raises a `TypeError` that points to `CustomSDF`
+and `Docs/DIRECT_SDF_TO_IR.md`, when the object enters a `Scene` (`Scene(objects=...)`, `replace_objects`) or is
+used as a CSG operand. Removed: every Taichi fallback listed above, `ray_cast`'s Taichi kernel (`ray_cast` is
+WGSL), the type-id dispatch, `obj_buffer`, the GPU BVH and its upload, the cell lists, the IR entries and
+`ir_params`, the freeze grid, the IR routing toggle (`FLUIDFORM_IR=0`, `ir.set_routing`), and the hand-written
+`@ti.func SDF`s of the analytic primitives and lattices (with `Lattice.apply_coords`/`_level_set`/`_field`).
+`from_objects` now finds an object's IR form by its nearest library class in the MRO. The scene box is a CPU
+pair, `Scene.scene_aabb`. With grid edits beside objects the grid can't hold, `sample_grid(rendered=True)` returns
+min(grid, union of the objects), as the renderer draws it.
+
+Still on Taichi, for later steps: `GeometryObject.SDF` is now one generic `@ti.func` that lowers `to_ir()` with
+`taichi_lower` (only a user kernel calling `obj.SDF(p)` reaches it; goes in step 9 with `taichi_lower`); the
+field-backed classes keep their `@ti.func SDF`s over their fields (Polyhedron, Spline, LineSegments,
+RevolutionSolid, MeshObject, the sections, FractalManifold, References, PointCloud, FluidSystem: step 7); a
+`get_material` override is still baked to a paint on Taichi (`ir/bake.py`, step 7/9).
+
 ### 6. User `direct_sdf` classes (decided: A)
 
 Without Taichi a user formula needs another way in. Options:

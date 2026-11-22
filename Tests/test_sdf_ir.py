@@ -4,7 +4,10 @@ Tests/test_sdf_ir.py
 SDF IR prototype (phase 1, Docs/SDF_IR.md).
 
   I1  structural_key ignores PARAM values, sees node types and STATIC fields
-  I2  NumPy reference matches the existing GeometryObject SDFs (Taichi)
+  I0  closed-form NumPy formulas (sphere, rotated box, gyroids, written out
+      here as the old hand-written Taichi SDFs had them) match the objects
+  I2  the GeometryObject API's .SDF (Taichi, lowered from its to_ir()) matches
+      the hand-built tree's NumPy reference
   I3  IR lowered to Taichi matches the NumPy reference
   I4  changing PARAMs reuses the compiled kernel; new structure compiles anew;
       specialize=True bakes values in and matches too
@@ -107,6 +110,52 @@ def _tol(ref):
     return 2e-6 * max(1.0, float(np.abs(ref).max())) * 8
 
 
+def _local(pts, center=C, quat=(0.0, 0.0, 0.0, 1.0)):
+    """World -> local: inverse-translate then inverse-rotate (quat is x, y, z, w)."""
+    x, y, z, w = quat
+    R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
+                  [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
+                  [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+    return (pts - np.asarray(center)) @ R          # R^T (p - c), row-wise
+
+
+def _box(q, b):
+    d = np.abs(q) - np.asarray(b)
+    return np.linalg.norm(np.maximum(d, 0.0), axis=1) + np.minimum(d.max(axis=1), 0.0)
+
+
+def _gyroid(q, period, thickness, sheet=False, invert=False):
+    freq = 2.0 * math.pi / period
+    s = q * freq
+    val = (np.sin(s[:, 0]) * np.cos(s[:, 1]) + np.sin(s[:, 1]) * np.cos(s[:, 2])
+           + np.sin(s[:, 2]) * np.cos(s[:, 0]))
+    if invert:
+        val = -val
+    d = val - thickness if sheet else np.abs(val) - thickness
+    return 0.5 * d / freq
+
+
+CLOSED = {
+    "sphere": lambda p: np.linalg.norm(_local(p), axis=1) - 1.3,
+    "rotated box": lambda p: _box(_local(p, quat=QUAT2), (1.0, 2.0, 0.5)),
+    "gyroid skeletal": lambda p: _gyroid(_local(p, quat=QUAT), 2.0, 0.3),
+    "gyroid sheet inverted": lambda p: _gyroid(_local(p), 2.0, -0.2, sheet=True, invert=True),
+}
+
+
+def test_closed_form():
+    print("I0 closed-form formulas vs the objects")
+    for name, tree, existing, half in CASES:
+        if name not in CLOSED:
+            continue
+        pts = _points(half)
+        want = CLOSED[name](pts)
+        e_np = float(np.abs(existing().evaluate(pts) - want).max())
+        e_ti = float(np.abs(_eval_existing(existing(), pts) - want).max())
+        check(f"I0 {name}: NumPy and Taichi == closed form", e_np < 1e-9 and e_ti <= _tol(want),
+              f"numpy {e_np:.1e}, taichi {e_ti:.1e}")
+
+
 def test_structural_key():
     print("I1 structural key")
     a = ir.Sphere(1.0).at((0, 0, 0)).twist(0.1)
@@ -125,7 +174,7 @@ def test_structural_key():
 
 
 def test_backends_agree():
-    print("I2/I3 existing API vs NumPy reference vs IR->Taichi")
+    print("I2/I3 the object API vs NumPy reference vs IR->Taichi")
     for name, tree, existing, half in CASES:
         pts = _points(half)
         ref = numpy_eval.evaluate(tree, pts)
@@ -134,7 +183,7 @@ def test_backends_agree():
         tol = _tol(ref)
         e_old, e_new = float(np.abs(old - ref).max()), float(np.abs(new - ref).max())
         inside = float((ref < 0).mean())
-        check(f"I2 {name}: existing == NumPy", e_old <= tol, f"max err {e_old:.2e}")
+        check(f"I2 {name}: object .SDF == NumPy", e_old <= tol, f"max err {e_old:.2e}")
         check(f"I3 {name}: IR Taichi == NumPy", e_new <= tol,
               f"max err {e_new:.2e}, {inside:.0%} inside")
         spec = taichi_lower.compile(tree, specialize=True).evaluate(pts)
@@ -240,10 +289,6 @@ def test_lipschitz():
         L = analysis.lipschitz(tree, region)
         g = float(_grad_norm(tree, pts).max())
         check(f"{name}, region +1: max|grad| {g:.3f} <= L {L:.3f}", g <= L * (1 + 1e-4))
-    nat = ir.Native(object()).twist(0.5).union(ir.Sphere(1.0))
-    check("Native: unknown (inf) by default, the given value otherwise",
-          analysis.lipschitz(nat, (np.full(3, -1.0), np.ones(3))) == math.inf
-          and analysis.lipschitz(nat, (np.full(3, -1.0), np.ones(3)), native=1.0) > 1.0)
     # The finding that motivates the metadata: a twist overestimates distance.
     tree = ir.Box((2.0, 0.4, 0.6)).twist(0.8, axis=0)
     g = float(_grad_norm(tree, RNG.uniform(*analysis.bounds(tree), (50_000, 3))).max())
@@ -251,6 +296,7 @@ def test_lipschitz():
 
 
 if __name__ == "__main__":
+    test_closed_form()
     test_structural_key()
     test_backends_agree()
     test_no_recompile_on_value_change()

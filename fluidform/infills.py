@@ -67,76 +67,6 @@ class Lattice(GeometryObject):
         self.lattice_type += 20.0
         return self
 
-    @ti.func
-    def apply_coords(self, p: ti.math.vec3) -> ti.math.vec3:
-        res = p
-        if self.coord_type == 1:
-            r = ti.Vector([p.x, p.z]).norm()
-            theta = ti.atan2(p.z, p.x)
-            res = ti.Vector([r, theta, p.y])
-        elif self.coord_type == 2:
-            r = p.norm()
-            theta = ti.atan2(p.z, p.x)
-            phi = ti.acos(p.y / (r + 1e-6))
-            res = ti.Vector([r, theta, phi])
-        return res
-
-    @ti.func
-    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
-        """Raw TPMS level-set value at scaled, mapped local coordinates.
-
-        Every concrete TPMS subclass overrides this with its own trig
-        formula; SDF() below turns the shared value into a signed distance
-        so the period scaling / skeletal-vs-sheet thickening logic only
-        exists once instead of once per surface type.
-        """
-        return 0.0
-
-    @ti.func
-    def _coord_safety_factor(self, p_mapped: ti.math.vec3) -> ti.f32:
-        """Conservative distance-scale correction near a cylindrical/polar origin.
-
-        apply_coords() maps (x,y,z) -> (r, theta, ...); theta is an angle, so
-        a fixed change in theta corresponds to a *physical* (Cartesian) arc
-        length of only r*dtheta. The plain SDF below assumes the level-set's
-        Cartesian gradient magnitude is ~freq (true for the Cartesian
-        mapping, where every mapped axis is already a Euclidean length), but
-        for the angular axis the true gradient is ~freq/r. As r -> 0 that
-        blows up while the formula keeps dividing by the constant freq, so
-        the reported "distance" becomes a large overestimate close to the
-        axis/center — the sphere tracer overshoots and steps clean through
-        lattice walls there, rendering the core as falsely solid regardless
-        of thickness (see Examples/Basic/example_lattices.py row 3).
-        Scaling the divisor by max(1, 1/r) keeps the estimate conservative
-        (never overshoots) at the cost of smaller/slower steps very close to
-        the axis; it does not move the zero-level surface itself.
-        """
-        safety = 1.0
-        if self.coord_type == 1 or self.coord_type == 2:
-            r = p_mapped.x
-            safety = ti.max(1.0, 1.0 / ti.max(r, 1e-3))
-        return safety
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        p_mapped = self.apply_coords(p_local)
-        safety = self._coord_safety_factor(p_mapped)
-
-        freq = 2.0 * ti.math.pi / self.period
-        sp = p_mapped * freq
-        val = self._level_set(sp)
-        if self.invert:
-            val = -val
-
-        d = val
-        if self.lattice_type == 0: # Skeletal
-            d = ti.abs(val) - self.thickness
-        else: # Sheet
-            d = val - self.thickness
-
-        return self._norm_const * d / (freq * safety)
-
 # Alias for backward compatibility
 Infills = Lattice
 
@@ -149,10 +79,6 @@ class Gyroid(Lattice):
         self.center = center
         self.orientation = orientation
 
-    @ti.func
-    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
-        return ti.sin(sp.x) * ti.cos(sp.y) + ti.sin(sp.y) * ti.cos(sp.z) + ti.sin(sp.z) * ti.cos(sp.x)
-
 @ti.data_oriented
 class SchwarzP(Lattice):
     def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
@@ -161,10 +87,6 @@ class SchwarzP(Lattice):
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
-
-    @ti.func
-    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
-        return ti.cos(sp.x) + ti.cos(sp.y) + ti.cos(sp.z)
 
 @ti.data_oriented
 class SchwarzD(Lattice):
@@ -175,21 +97,14 @@ class SchwarzD(Lattice):
         self.center = center
         self.orientation = orientation
 
-    @ti.func
-    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
-        return (ti.sin(sp.x) * ti.sin(sp.y) * ti.sin(sp.z) +
-                ti.sin(sp.x) * ti.cos(sp.y) * ti.cos(sp.z) +
-                ti.cos(sp.x) * ti.sin(sp.y) * ti.cos(sp.z) +
-                ti.cos(sp.x) * ti.cos(sp.y) * ti.sin(sp.z))
-
 @ti.data_oriented
 class GridLattice(Lattice):
     """
     A strut-based lattice composed of an infinite grid of connected rods.
 
-    Not a TPMS level-set surface (no `_level_set` override) — the strut
+    Not a TPMS level-set surface (no level-set formula) — the strut
     distance field needs its own domain-repetition + segment-distance SDF,
-    so this overrides SDF() directly instead of using Lattice's template.
+    so its IR is its own GridLattice node (fluidform.ir.from_objects).
     """
     def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), grid_type='orthogonal', **kwargs):
         kwargs.pop('lattice_type', None)
@@ -203,32 +118,6 @@ class GridLattice(Lattice):
         if grid_type == 'diagonal': self.grid_type_id = 1
         elif grid_type == 'reinforced': self.grid_type_id = 2
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        p_mapped = self.apply_coords(p_local)
-
-        # Domain repetition
-        q = (ti.math.fract(p_mapped / self.period + 0.5) - 0.5) * self.period
-        qa = ti.abs(q)
-
-        dist = 1e10
-
-        # Distance to axes (struts)
-        if ti.static(self.grid_type_id == 0 or self.grid_type_id == 2):
-            d_ortho = ti.min(ti.Vector([qa.y, qa.z]).norm(), ti.min(ti.Vector([qa.x, qa.z]).norm(), ti.Vector([qa.x, qa.y]).norm()))
-            dist = ti.min(dist, d_ortho)
-
-        # Diagonal struts (Center to Corners)
-        if ti.static(self.grid_type_id == 1 or self.grid_type_id == 2):
-            # Segment from (0,0,0) to (0.5, 0.5, 0.5) * period in folded space
-            corner = ti.Vector([0.5, 0.5, 0.5]) * self.period
-            h = ti.math.clamp(qa.dot(corner) / corner.dot(corner), 0.0, 1.0)
-            d_diag = (qa - corner * h).norm()
-            dist = ti.min(dist, d_diag)
-
-        return dist - self.thickness
-
 @ti.data_oriented
 class Lidinoid(Lattice):
     def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
@@ -237,13 +126,6 @@ class Lidinoid(Lattice):
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
-
-    @ti.func
-    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
-        sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
-        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
-        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
-        return 0.5 * (sx*cy*cz + cx*sy*cz + cx*cy*sz) - 0.5 * (c2x*c2y + c2y*c2z + c2z*c2x)
 
 @ti.data_oriented
 class Neovius(Lattice):
@@ -255,11 +137,6 @@ class Neovius(Lattice):
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
-
-    @ti.func
-    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
-        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
-        return 3.0 * (cx + cy + cz) + 4.0 * cx * cy * cz
 
 
 # ── Additional TPMS types ─────────────────────────────────────────────────────
@@ -288,13 +165,6 @@ class FischerKoch(Lattice):
         self.thickness   = thickness
         self.center      = center
         self.orientation = orientation
-
-    @ti.func
-    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
-        sx, sy, sz   = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
-        cx, cy, cz   = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
-        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
-        return c2x*sy*cz + cx*c2y*sz + sx*cy*c2z
 
 
 @ti.data_oriented
@@ -326,15 +196,6 @@ class SplitP(Lattice):
         self.center      = center
         self.orientation = orientation
 
-    @ti.func
-    def _level_set(self, sp: ti.math.vec3) -> ti.f32:
-        sx, sy, sz = ti.sin(sp.x), ti.sin(sp.y), ti.sin(sp.z)
-        cx, cy, cz = ti.cos(sp.x), ti.cos(sp.y), ti.cos(sp.z)
-        c2x, c2y, c2z = ti.cos(2.0*sp.x), ti.cos(2.0*sp.y), ti.cos(2.0*sp.z)
-        return (1.1 * (ti.sin(2.0*sp.x)*sz*cy + ti.sin(2.0*sp.y)*sx*cz + ti.sin(2.0*sp.z)*sy*cx)
-                - 0.2 * (c2x*c2y + c2y*c2z + c2z*c2x)
-                - 0.4 * (c2x + c2y + c2z))
-
 
 @ti.data_oriented
 class GyroidShell(Gyroid):
@@ -350,10 +211,9 @@ class GyroidShell(Gyroid):
     lattice structures in 3D printing.
 
     Parameters match the other Lattice classes.  ``lattice_type`` is ignored
-    (always shell behaviour). Subclasses Gyroid to reuse its ``_level_set``
-    trig formula; overrides SDF() because the shell's symmetric two-sided
-    thickness clamp is a different combination step than the base template's
-    skeletal/sheet switch.
+    (always shell behaviour). Subclasses Gyroid for its parameters;
+    its IR is a GyroidShell node, whose symmetric two-sided thickness clamp
+    differs from the skeletal/sheet switch of the other lattices.
     """
     def __init__(self, period, thickness,
                  center=ti.Vector([0.0, 0.0, 0.0]),
@@ -362,22 +222,6 @@ class GyroidShell(Gyroid):
         # Force skeletal mode — SDF is overridden with symmetric shell logic
         super().__init__(period, thickness, center=center, orientation=orientation,
                           lattice_type='skeletal', **kwargs)
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        p_mapped = self.apply_coords(p_local)
-        safety = self._coord_safety_factor(p_mapped)
-
-        freq = 2.0 * ti.math.pi / self.period
-        sp   = p_mapped * freq
-        val  = self._level_set(sp)
-
-        # Symmetric two-sided shell: |val| - half_thickness
-        half_t = self.thickness * 0.5
-        d = ti.abs(val) - half_t
-
-        return self._norm_const * d / (freq * safety)
 
 
 # ── Curvilinear gyroids ───────────────────────────────────────────────────────
@@ -409,56 +253,6 @@ class GyroidShell(Gyroid):
 # the pole line (sphere) are mathematically singular: there the angular
 # cells shrink to nothing and the gradient floors out at `axis_floor`.
 
-@ti.func
-def _gyroid_abc(a: ti.f32, b: ti.f32, c: ti.f32):
-    """(G, dG/da, dG/db, dG/dc) of the gyroid level set."""
-    sa, ca = ti.sin(a), ti.cos(a)
-    sb, cb = ti.sin(b), ti.cos(b)
-    sc, cc = ti.sin(c), ti.cos(c)
-    return ti.Vector([sa * cb + sb * cc + sc * ca,
-                      ca * cb - sc * sa,
-                      cb * cc - sa * sb,
-                      cc * ca - sb * sc])
-
-
-@ti.func
-def gyroid_planar_field(p: ti.math.vec3, f: ti.f32) -> ti.math.vec2:
-    """Planar gyroid at frequency f (rad/mm): (G, |grad G|)."""
-    q = _gyroid_abc(p.x * f, p.y * f, p.z * f)
-    return ti.Vector([q[0], f * ti.sqrt(q[1] * q[1] + q[2] * q[2] + q[3] * q[3])])
-
-
-@ti.func
-def gyroid_cylindrical_field(p: ti.math.vec3, f: ti.f32, n_theta: ti.f32,
-                             axis_floor: ti.f32) -> ti.math.vec2:
-    """Cylindrical gyroid about the y axis: (G, |grad G|).
-
-    n_theta is the (integer-valued) number of gyroid periods round the axis.
-    """
-    r = ti.sqrt(p.x * p.x + p.z * p.z)
-    theta = ti.atan2(p.z, p.x)
-    q = _gyroid_abc(r * f, n_theta * theta, p.y * f)
-    gt = n_theta / ti.max(r, axis_floor)
-    return ti.Vector([q[0], ti.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * f) ** 2)])
-
-
-@ti.func
-def gyroid_spherical_field(p: ti.math.vec3, f: ti.f32, n_theta: ti.f32, m_phi: ti.f32,
-                           axis_floor: ti.f32) -> ti.math.vec2:
-    """Spherical gyroid about the origin, pole along +y: (G, |grad G|).
-
-    n_theta (integer-valued) periods in azimuth, m_phi periods per radian of
-    polar angle.
-    """
-    rho = ti.sqrt(p.x * p.x + p.y * p.y + p.z * p.z) + 1e-6
-    d_axis = ti.sqrt(p.x * p.x + p.z * p.z)
-    theta = ti.atan2(p.z, p.x)
-    phi = ti.atan2(d_axis, p.y)
-    q = _gyroid_abc(rho * f, n_theta * theta, m_phi * phi)
-    gt = n_theta / ti.max(d_axis, axis_floor)
-    gp = m_phi / rho
-    return ti.Vector([q[0], ti.sqrt((q[1] * f) ** 2 + (q[2] * gt) ** 2 + (q[3] * gp) ** 2)])
-
 
 def even_periods(radius, period):
     """Integer number of gyroid periods round a circle of `radius`, rounded to
@@ -476,24 +270,6 @@ class _CurvilinearGyroid(Lattice):
     # Fraction of the first-order distance to trust: the level set is not
     # linear, and sphere tracing must never overshoot.
     _trust = 0.6
-
-    @ti.func
-    def _field(self, p_local: ti.math.vec3) -> ti.math.vec2:
-        return ti.Vector([0.0, 1.0])
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-        fg = self._field(p_local)
-        val = fg.x
-        if self.invert:
-            val = -val
-        d = val
-        if self.lattice_type == 0:    # skeletal
-            d = ti.abs(val) - self.thickness
-        else:                         # sheet
-            d = val - self.thickness
-        return self._trust * d / ti.max(fg.y, 0.5 * self.freq)
 
 
 @ti.data_oriented
@@ -520,10 +296,6 @@ class CircularGyroid(_CurvilinearGyroid):
         self.n_theta = float(n_theta if n_theta is not None else even_periods(ref_radius, period))
         self.axis_floor = 0.25 * period
 
-    @ti.func
-    def _field(self, p_local: ti.math.vec3) -> ti.math.vec2:
-        return gyroid_cylindrical_field(p_local, self.freq, self.n_theta, self.axis_floor)
-
 
 @ti.data_oriented
 class SphericalGyroid(_CurvilinearGyroid):
@@ -547,10 +319,6 @@ class SphericalGyroid(_CurvilinearGyroid):
         self.n_theta = float(n_theta if n_theta is not None else even_periods(ref_radius, period))
         self.m_phi = float(m_phi if m_phi is not None else 2.0 * ti.math.pi * ref_radius / period)
         self.axis_floor = 0.25 * period
-
-    @ti.func
-    def _field(self, p_local: ti.math.vec3) -> ti.math.vec2:
-        return gyroid_spherical_field(p_local, self.freq, self.n_theta, self.m_phi, self.axis_floor)
 
 
 @ti.data_oriented
@@ -578,14 +346,3 @@ class BlendedGyroid(_CurvilinearGyroid):
         self.n_theta = float(even_periods(ref_radius, period))
         self.m_phi = float(2.0 * ti.math.pi * ref_radius / period)
         self.axis_floor = 0.25 * period
-
-    @ti.func
-    def _field(self, p_local: ti.math.vec3) -> ti.math.vec2:
-        fg = ti.Vector([0.0, 0.0])
-        if ti.static(self.w_planar > 0.0):
-            fg += self.w_planar * gyroid_planar_field(p_local, self.freq)
-        if ti.static(self.w_cyl > 0.0):
-            fg += self.w_cyl * gyroid_cylindrical_field(p_local, self.freq, self.n_theta, self.axis_floor)
-        if ti.static(self.w_sph > 0.0):
-            fg += self.w_sph * gyroid_spherical_field(p_local, self.freq, self.n_theta, self.m_phi, self.axis_floor)
-        return fg

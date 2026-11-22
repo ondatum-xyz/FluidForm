@@ -70,8 +70,6 @@ class WgslProgram:
     distances); see :func:`compile`. Tracing is :class:`WgslScene`."""
 
     def __init__(self, node: n.Node):
-        if not wgsl_emit.supported(node):
-            raise NotImplementedError("a Native part has no WGSL form")
         import wgpu
         self._wgpu = wgpu
         self.device = _get_device()

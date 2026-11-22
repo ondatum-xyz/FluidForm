@@ -54,16 +54,9 @@ def _assert(cond, label, detail=""):
 
 
 def grid_line(scene, pts):
-    pts = np.asarray(pts, np.float32).reshape(-1, 3)
-    out = np.zeros(len(pts), np.float32)
-
-    @ti.kernel
-    def k(a: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), b: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(a.shape[0]):
-            b[i] = scene.sample_sdf_grid(a[i])
-
-    k(pts, out)
-    return out
+    """The baked grid along `pts` (the renderer's lookup, on NumPy)."""
+    from fluidform.scene_sampling import _grid_values
+    return _grid_values(scene, np.asarray(pts, np.float64).reshape(-1, 3)).astype(np.float32)
 
 
 def test_grid_edits():

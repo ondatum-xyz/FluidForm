@@ -4,7 +4,7 @@ from .geometry_object import GeometryObject, Material
 from .spatial_hash import SpatialHash
 from ._runtime import ensure_init
 
-# Half-width of the box step_physics keeps particles in (x and z).
+# Half-width of the box update() keeps particles in (x and z).
 BOX_HALF = 20.0
 
 # FluidSystem.SDF: the smooth-union blend width and the field's far value.
@@ -67,7 +67,7 @@ class FluidSystem(GeometryObject):
                       else (0.0, 0.0, 0.0))
         self.grid = SpatialHash(max_particles, domain_size, 1.0, origin)
 
-        # Optional obstacle geometry object (any GeometryObject with .SDF(p)).
+        # Optional obstacle geometry object (any GeometryObject).
         # When set, particles collide with the obstacle's SDF surface each step.
         # Set before adding to a Scene: fluid.obstacle = my_box
         self.obstacle = None
@@ -111,51 +111,6 @@ class FluidSystem(GeometryObject):
         self.num_particles[None] = self.count
         self.grid.build(self.pos, self.count)
 
-    @ti.func
-    def get_normal(self, sdf_obj: ti.template(), p):
-        d = sdf_obj.SDF(p)
-        e = 1e-3
-        dx = sdf_obj.SDF(p + ti.Vector([e, 0, 0])) - d
-        dy = sdf_obj.SDF(p + ti.Vector([0, e, 0])) - d
-        dz = sdf_obj.SDF(p + ti.Vector([0, 0, e])) - d
-        return ti.Vector([dx, dy, dz]).normalized()
-
-    @ti.kernel
-    def step_physics(self, dt: float, obstacle: ti.template(), has_obstacle: ti.template()):
-        # 1. Integration & Boundary
-        for i in range(self.num_particles[None]):
-            self.vel[i].y -= 9.8 * dt # Gravity
-            self.pos[i] += self.vel[i] * dt
-            
-            # Floor Bounce
-            if self.pos[i].y < 0.0:
-                self.pos[i].y = 0.0
-                self.vel[i].y *= -0.4 # Dampened bounce
-                self.vel[i].x *= 0.9  # Friction
-                self.vel[i].z *= 0.9
-
-            # Box Containment (-20 to 20)
-            if self.pos[i].x < -20: self.pos[i].x = -20; self.vel[i].x *= -0.5
-            if self.pos[i].x > 20: self.pos[i].x = 20; self.vel[i].x *= -0.5
-            if self.pos[i].z < -20: self.pos[i].z = -20; self.vel[i].z *= -0.5
-            if self.pos[i].z > 20: self.pos[i].z = 20; self.vel[i].z *= -0.5
-
-            # SDF Obstacle Collision
-            if ti.static(has_obstacle):
-                d = obstacle.SDF(self.pos[i])
-                if d < self.radius:
-                    n = self.get_normal(obstacle, self.pos[i])
-                    # Push out
-                    self.pos[i] += n * (self.radius - d)
-                    
-                    # Reflect velocity
-                    v_dot_n = self.vel[i].dot(n)
-                    if v_dot_n < 0:
-                        vn = v_dot_n * n
-                        vt = self.vel[i] - vn
-                        # Restitution 0.3, Friction 0.1
-                        self.vel[i] = vt * 0.9 - vn * 0.3
-
     def reset(self):
         """Remove all particles from the simulation."""
         self.count = 0
@@ -164,15 +119,15 @@ class FluidSystem(GeometryObject):
     def update(self, dt, obstacle=None):
         """One step of ``dt`` seconds: gravity, the floor, the box and the obstacle
         (``obstacle``, else ``self.obstacle``), on NumPy; the obstacle's distance
-        comes from its IR (``GeometryObject.evaluate``). An obstacle with a Taichi-only
-        (``direct_sdf``) part steps in Taichi's kernel instead."""
+        comes from its IR (``GeometryObject.evaluate``), or the ``evaluate(points,
+        backend)`` of an obstacle that isn't a GeometryObject (a composite rig)."""
         obs = obstacle if obstacle is not None else self.obstacle
         n = self.count
         if n == 0:
             return
-        if obs is not None and not _ir_evaluable(obs):
-            self._step_taichi(dt, obs)
-            return
+        if obs is not None and not callable(getattr(obs, "evaluate", None)):
+            from .ir import from_objects
+            raise from_objects.direct_sdf_error(obs, "has no evaluate(points) (an obstacle needs an IR form)")
         dt = np.float32(dt)
         p, v = self.positions[:n], self.velocities[:n]
         v[:, 1] -= np.float32(9.8) * dt
@@ -191,7 +146,7 @@ class FluidSystem(GeometryObject):
         self._mirror()
 
     def _collide(self, obs, p, v):
-        """``step_physics``'s obstacle response: push out along the forward-difference
+        """The obstacle response: push out along the forward-difference
         normal to ``radius`` from the surface, then restitution 0.3, tangential 0.9."""
         backend = "wgsl" if len(p) > 20000 and _wgpu() else "numpy"
         d = obs.evaluate(p.astype(np.float64), backend=backend).astype(np.float32)
@@ -211,16 +166,6 @@ class FluidSystem(GeometryObject):
         vh[into] = (vh[into] - vn) * np.float32(0.9) - vn * np.float32(0.3)
         v[hit] = vh
 
-    def _step_taichi(self, dt, obs):
-        """The step in Taichi's kernel, for an obstacle only Taichi can evaluate."""
-        mirror, self.taichi_mirror = self.taichi_mirror, True
-        self._mirror(vel=True)
-        self.taichi_mirror = mirror
-        self.step_physics(dt, obs, True)
-        self.positions[:] = self.pos.to_numpy()
-        self.velocities[:] = self.vel.to_numpy()
-        self._mirror()
-    
     @ti.func
     def SDF(self, p):
         k = ti.static(SMOOTH_K)
@@ -257,19 +202,6 @@ class FluidSystem(GeometryObject):
                             min_dist = self.smooth_union(min_dist, dist, k)
 
         return min_dist
-
-def _ir_evaluable(obj) -> bool:
-    """True if ``obj``'s SDF has no Taichi-only part (``GeometryObject.evaluate`` takes it),
-    or ``obj`` is not a GeometryObject but has an ``evaluate(points, backend)`` of its own
-    (a composite rig in plain Python)."""
-    from .ir import nodes as n
-    if not hasattr(obj, "to_ir"):
-        return callable(getattr(obj, "evaluate", None))
-    try:
-        return not any(isinstance(x, n.Native) for x in n.walk(obj.to_ir()))
-    except Exception:  # noqa: BLE001
-        return False
-
 
 def _wgpu() -> bool:
     try:

@@ -17,15 +17,16 @@ render path (`Examples/Basic/example_references.py` showed an empty scene).
 The fix (same shape as issue #85's PointCloud fix) is `direct_sdf = True` on
 the `References` base, plus BVH bounds per subclass, plus restoring
 `Gizmo.get_material`'s per-axis colours through `get_object_material`.
-(That Taichi dispatch went with Taichi's renderer; the per-axis colours are checked on the
-WGSL renderer by `test_wgsl_refs` R2.)
+(That Taichi dispatch went with Taichi's renderer, and the type-id dispatch
+and grid-object list with plan step 5; the per-axis colours are checked on the
+WGSL renderer by `test_wgsl_refs` R2. References render through their IR now.)
 
 This test covers:
-  R1  _is_grid_backed() True for Gizmo/RefPlane/RefLine; grid_objects non-empty
+  R1  Gizmo/RefPlane/RefLine each have an IR form, inside on their own surface
   R2  RefLine's world AABB (bounds_min/bounds_max) is the plain capsule box,
       not re-offset by a phantom `center` (RefLine has none) -- guards the
-      coordinate-space trap in _build_bvh
-  R3  after sync, obj_buffer[i].type_id == 33 for all three References objects
+      coordinate-space trap in Scene._object_world_aabb
+  R3  the scene box (scene_aabb) holds every References object
   R4  scene.ray_cast() hits a RefLine aimed down its axis, misses aimed away
   R5  a headless render produces non-background pixels
 
@@ -47,7 +48,7 @@ ti.init(arch=ti.cpu, offline_cache=False)
 import numpy as np
 
 from fluidform.references import RefLine, RefPlane, Gizmo
-from fluidform.scene_renderer import Scene, BuildVolume, _is_grid_backed, _collect_grid_objects
+from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.primitives import Box
 
 PASS = "\033[32mPASS\033[0m"
@@ -95,17 +96,14 @@ _scene.camera.cam.position(0.0, 0.0, 8.0)
 _scene.camera.cam.lookat(0.0, 0.0, 0.0)
 
 
-def test_r1_is_grid_backed_and_collected():
-    print("\n[R1] _is_grid_backed() True for all three References subclasses")
-    _assert(_is_grid_backed(_refline), "_is_grid_backed(RefLine) is True")
-    _assert(_is_grid_backed(_gizmo), "_is_grid_backed(Gizmo) is True")
-    _assert(_is_grid_backed(_refplane), "_is_grid_backed(RefPlane) is True")
-    _assert(not _is_grid_backed(_box), "_is_grid_backed(Box) is False (control)")
-
-    collected = _collect_grid_objects(_scene.objects)
-    _assert(len(collected) > 0, "_collect_grid_objects(...) is non-empty", f"got {collected}")
-    for obj in (_refline, _gizmo, _refplane):
-        _assert(obj in collected, f"{obj.__class__.__name__} is in grid_objects")
+def test_r1_ir_forms():
+    print("\n[R1] Gizmo/RefPlane/RefLine have IR forms, inside on their own surface")
+    on = {_refline: (5.0, 5.0, 2.5), _gizmo: (1.0, 0.0, 0.0), _refplane: (0.0, -3.0, 0.0)}
+    for obj, p in on.items():
+        d = float(obj.evaluate(np.array([p]))[0])
+        _assert(d <= 0.0, f"{obj.__class__.__name__}.evaluate <= 0 on it", f"got {d}")
+    far = float(_refline.evaluate(np.array([[5.0, 5.0, 10.0]]))[0])
+    _assert(abs(far - (5.0 - _LINE_THICKNESS)) < 1e-4, "RefLine distance past its end", f"got {far}")
 
 
 def test_r2_refline_world_aabb_not_reoffset():
@@ -124,15 +122,13 @@ def test_r2_refline_world_aabb_not_reoffset():
             "bounds_max matches expected capsule box", f"got {got_max}, expected {expected_max}")
 
 
-def test_r3_type_id_33_after_sync():
-    print("\n[R3] obj_buffer[i].type_id == 33 for all three References objects (was -1)")
-    for obj in (_refline, _gizmo, _refplane):
-        idx = _scene.objects.index(obj)
-        tid = int(_scene.obj_buffer[idx].type_id)
-        _assert(tid == 33, f"{obj.__class__.__name__}.type_id == 33", f"got {tid}")
-    box_idx = _scene.objects.index(_box)
-    box_tid = int(_scene.obj_buffer[box_idx].type_id)
-    _assert(box_tid == 0, "control Box.type_id unaffected (still 0)", f"got {box_tid}")
+def test_r3_scene_box_holds_refs():
+    print("\n[R3] the scene box holds every References object")
+    lo, hi = _scene.scene_aabb
+    for obj in (_refline, _gizmo, _refplane, _box):
+        olo, ohi = _scene._object_leaf_aabb(obj)[:2]
+        ok = np.all(np.asarray(olo) >= lo - 1e-6) and np.all(np.asarray(ohi) <= hi + 1e-6)
+        _assert(ok, f"{obj.__class__.__name__}'s box is inside scene_aabb", f"{olo} {ohi} vs {lo} {hi}")
 
 
 def test_r4_ray_cast_hits_refline():
@@ -155,9 +151,9 @@ def test_r5_headless_render_nonbackground():
 
 
 def main() -> int:
-    test_r1_is_grid_backed_and_collected()
+    test_r1_ir_forms()
     test_r2_refline_world_aabb_not_reoffset()
-    test_r3_type_id_33_after_sync()
+    test_r3_scene_box_holds_refs()
     test_r4_ray_cast_hits_refline()
     test_r5_headless_render_nonbackground()
 

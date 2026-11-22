@@ -238,12 +238,11 @@ VIEW.sync_objects_to_gpu()
 def test_overlay():
     print("\n[8 viewport overlay state]")
     s = VIEW
-    _assert(not s._feature_overlay_ready() and not s._needs_visibility(),
-            "off by default; the G-buffer pass isn't asked for")
+    _assert(not s._feature_overlay_ready(), "off by default")
     with contextlib.redirect_stdout(io.StringIO()):
         report = s.check_min_feature(1.0, resolution=120)
-    _assert(s.show_feature_overlay and s.feature_report is report and s._needs_visibility(),
-            "check_min_feature turns the overlay on and asks for the G-buffer")
+    _assert(s.show_feature_overlay and s.feature_report is report,
+            "check_min_feature turns the overlay on")
     mask = s._feature_mask.to_numpy()
     _assert(set(np.unique(mask)) == {0, 1, 2}, "mask holds thin walls (1) and gaps (2)", f"{np.unique(mask)}")
     s.set_feature_report(None)

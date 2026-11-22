@@ -1,16 +1,16 @@
 """
 Tests/test_fluid_numpy.py
 =========================
-FluidSystem's simulation on NumPy (``FluidSystem.update``) against the Taichi
-kernel it replaced (``step_physics``), and the state's Taichi copy.
+FluidSystem's simulation on NumPy (``FluidSystem.update``; the Taichi kernel
+``step_physics`` it replaced is gone), and the state's Taichi copy.
 
-  N1  gravity, the floor bounce and the box walls: 40 steps match the kernel
-  N2  an obstacle (a box and a sphere, through the IR) pushes particles out and
-      reflects them as the kernel does with the objects' Taichi SDF
+  N1  gravity, the floor bounce and the box walls: a step matches the rules
+      written out per particle, and 40 steps keep everything in the box
+  N2  an obstacle (a box and a sphere, through the IR) pushes particles out
   N2b a plain-Python obstacle with only ``evaluate`` (example_fluid_gyroid's rig)
       steps on NumPy
-  N3  an obstacle with no IR form (a class with only a Taichi ``SDF``) steps in
-      the kernel, and the NumPy state follows it
+  N3  an obstacle with no IR form (a class with only a Taichi ``SDF``) raises
+      the direct_sdf TypeError
   N4  ``spawn_cube`` with a seed repeats; it stops at ``max_particles``;
       ``set_particles`` and ``reset``; ``version`` counts changes
   N5  ``taichi_mirror``: on, the fields and cell lists follow every change; off,
@@ -53,15 +53,22 @@ def _start(n=400, seed=1):
     return p.astype(np.float32), v.astype(np.float32)
 
 
-def _kernel_run(p, v, steps, dt, obstacle=None):
-    """The Taichi kernel from the same state: (positions, velocities) after ``steps``."""
-    f = FluidSystem(max_particles=len(p) + 16)
-    f.set_particles(p, v)
-    f.vel.from_numpy(f.velocities)
-    for _ in range(steps):
-        f.step_physics(dt, obstacle, obstacle is not None)
-    n = len(p)
-    return f.pos.to_numpy()[:n], f.vel.to_numpy()[:n]
+def _reference_step(p, v, dt):
+    """One step of gravity, the floor and the walls, per particle (no obstacle)."""
+    p, v = p.copy(), v.copy()
+    for i in range(len(p)):
+        v[i, 1] -= np.float32(9.8) * np.float32(dt)
+        p[i] += v[i] * np.float32(dt)
+        if p[i, 1] < 0.0:
+            p[i, 1] = 0.0
+            v[i, 1] *= np.float32(-0.4)
+            v[i, 0] *= np.float32(0.9)
+            v[i, 2] *= np.float32(0.9)
+        for ax in (0, 2):
+            if abs(p[i, ax]) > 20.0:
+                p[i, ax] = np.clip(p[i, ax], -20.0, 20.0)
+                v[i, ax] *= np.float32(-0.5)
+    return p, v
 
 
 def _numpy_run(p, v, steps, dt, obstacle=None):
@@ -75,10 +82,11 @@ def _numpy_run(p, v, steps, dt, obstacle=None):
 def test_free():
     print("N1 gravity, floor and walls")
     p, v = _start()
-    a = _kernel_run(p, v, 40, 1 / 60)
-    b = _numpy_run(p, v, 40, 1 / 60)
+    a = _reference_step(p, v, 1 / 60)
+    b = _numpy_run(p, v, 1, 1 / 60)
     dp, dv = np.abs(a[0] - b[0]).max(), np.abs(a[1] - b[1]).max()
-    check("positions and velocities match the kernel", dp < 1e-4 and dv < 1e-3, f"max {dp:.1e}, {dv:.1e}")
+    check("a step matches the rules per particle", dp < 1e-5 and dv < 1e-5, f"max {dp:.1e}, {dv:.1e}")
+    b = _numpy_run(p, v, 40, 1 / 60)
     check("the walls held", np.abs(b[0][:, [0, 2]]).max() <= 20.0 and b[0][:, 1].min() >= 0.0)
 
 
@@ -90,12 +98,10 @@ def test_obstacle():
         n = 300
         p = np.column_stack([rng.uniform(-5, 5, n), rng.uniform(3.0, 7.0, n), rng.uniform(-5, 5, n)]).astype(np.float32)
         v = np.zeros((n, 3), np.float32)
-        a = _kernel_run(p, v, 30, 1 / 60, obs)
         b = _numpy_run(p, v, 30, 1 / 60, obs)
-        d = np.abs(a[0] - b[0])
         inside = obs.evaluate(b[0].astype(np.float64)) < 0.15 - 1e-3
-        check(f"{name}: matches the kernel", np.median(d) < 1e-4 and d.max() < 0.05,
-              f"median {np.median(d):.1e}, max {d.max():.1e}")
+        check(f"{name}: some particles reached it", (np.abs(b[0] - p).max(axis=1) > 0).all()
+              and (obs.evaluate(b[0].astype(np.float64)) < 0.5).any())
         check(f"{name}: nothing ends inside", not inside.any(), f"{int(inside.sum())} inside")
 
 
@@ -133,12 +139,12 @@ def test_rig():
 def test_taichi_obstacle():
     print("N3 an obstacle only Taichi can evaluate")
     p, v = _start(200, 5)
-    p[:, 1] += 3.0
-    obs = _TaichiOnly()
-    a = _kernel_run(p, v, 20, 1 / 60, obs)
-    b = _numpy_run(p, v, 20, 1 / 60, obs)
-    check("it steps in the kernel", np.abs(a[0] - b[0]).max() < 1e-5, f"{np.abs(a[0] - b[0]).max():.1e}")
-    check("the slab holds them", b[0][:, 1].min() > 2.0 - 1e-3)
+    try:
+        _numpy_run(p, v, 1, 1 / 60, _TaichiOnly())
+        msg = ""
+    except TypeError as e:
+        msg = str(e)
+    check("it raises the direct_sdf TypeError", "CustomSDF" in msg, msg[:80])
 
 
 def test_spawn():

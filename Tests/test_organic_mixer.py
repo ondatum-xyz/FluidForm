@@ -4,7 +4,7 @@ test_organic_mixer.py — the multilamination micromixer chip
 ===========================================================
 Example (Examples/Advanced/example_organic_mixer.py):
 
-S1  Every part is a CustomSDF with no Native part; its WGSL and NumPy formulas
+S1  Every part is a CustomSDF (it has an IR form); its WGSL and NumPy formulas
     agree (2e-5, no sign flips); it is positive outside the bounds it reports
 S2  Every port opens into its own fluid: each inlet seat into its stem, the
     outlet seat into the outlet bore; the seat round each opening is flat resin
@@ -48,7 +48,6 @@ from scipy import ndimage
 
 import example_organic_mixer as E
 from fluidform.custom_sdf import CustomSDF
-from fluidform.ir import nodes
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -99,8 +98,8 @@ def cavity(P):
 def test_parity_bounds():
     print("\nS1  CustomSDF, WGSL = NumPy, bounds")
     for o in OBJS:
-        _assert(isinstance(o, CustomSDF) and not any(isinstance(n, nodes.Native) for n in nodes.walk(o.to_ir())),
-                f"{o.name}: a CustomSDF, no Native part")
+        _assert(isinstance(o, CustomSDF) and o.to_ir() is not None,
+                f"{o.name}: a CustomSDF with an IR form")
         lo, hi = map(np.asarray, o.sdf_bounds())
         if WGSL:
             P = lo - 1.0 + RNG.random((200_000, 3)) * (hi - lo + 2.0)
