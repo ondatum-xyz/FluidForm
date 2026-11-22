@@ -60,23 +60,19 @@ def test_add_object():
 
     _assert(len(scene.objects) == 2, "object appended", f"got {len(scene.objects)}")
     _assert(scene.objects[1] is box, "new object is at the end")
-    _assert(scene.num_objects[None] == 2, "num_objects synced to GPU", f"got {scene.num_objects[None]}")
-    _assert(scene._bvh_dirty, "sync_objects_to_gpu() marks BVH dirty so it rebuilds next render")
+    _assert(scene._bounds_dirty and scene._grid_dirty,
+            "sync_objects_to_gpu() marks the scene box and the grid dirty")
 
 
-def test_add_object_at_capacity_raises():
-    print("\n[test_add_object_at_capacity_raises]")
-    sphere = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
-    scene = _make_scene([sphere])
-    scene.max_objects = 1  # shrink capacity for the test
-
-    raised = False
-    try:
-        scene.add_object(Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([1.0, 1.0, 1.0])))
-    except ValueError:
-        raised = True
-    _assert(raised, "add_object raises ValueError when scene is full")
-    _assert(len(scene.objects) == 1, "object list unchanged after failed add")
+def test_add_object_past_128():
+    print("\n[test_add_object_past_128]")
+    scene = _make_scene([Sphere(radius=1.0, center=[0.0, 0.0, 0.0])])
+    for i in range(140):   # the old obj_buffer cap was 128
+        scene.add_object(Box(center=[float(i), 0.0, 0.0], bounds=ti.Vector([0.4, 0.4, 0.4])))
+    _assert(len(scene.objects) == 141, "add_object has no 128-object cap", f"got {len(scene.objects)}")
+    scene._update_bounds()
+    lo, hi = scene.scene_aabb
+    _assert(hi[0] >= 139.4, "the scene box holds the last one", f"hi.x {hi[0]}")
 
 
 def test_remove_object():
@@ -90,7 +86,7 @@ def test_remove_object():
 
     _assert(len(scene.objects) == 2, "object removed", f"got {len(scene.objects)}")
     _assert(scene.objects == [a, c], "remaining objects in order")
-    _assert(scene.num_objects[None] == 2, "num_objects synced to GPU", f"got {scene.num_objects[None]}")
+    _assert(scene._bounds_dirty, "the scene box is marked dirty")
 
 
 def test_remove_object_adjusts_picked_id():
@@ -128,7 +124,7 @@ def test_replace_object():
     _assert(len(scene.objects) == 2, "object count unchanged")
     _assert(scene.objects[0] is a, "untouched object left in place")
     _assert(scene.objects[1] is box, "object at index replaced")
-    _assert(scene.num_objects[None] == 2, "num_objects synced to GPU", f"got {scene.num_objects[None]}")
+    _assert(scene._bounds_dirty, "the scene box is marked dirty")
 
 
 def test_add_then_render_no_crash():
@@ -162,7 +158,7 @@ def test_add_then_render_no_crash():
 
 def main() -> int:
     test_add_object()
-    test_add_object_at_capacity_raises()
+    test_add_object_past_128()
     test_remove_object()
     test_remove_object_adjusts_picked_id()
     test_replace_object()

@@ -28,17 +28,32 @@ _HOOKS = ("SDF", "to_local", "rotate_vector", "quat_inv", "_level_set", "_norm_c
           "apply_coords", "_coord_safety_factor", "_field", "_trust")
 
 
+# Library base classes with no formula of their own: a user subclass that
+# adds none gets the direct_sdf guidance, not "degenerate input".
+_ABSTRACT = frozenset({"GeometryObject", "Primitives", "Lattice"})
+
+
 def _is_library(c) -> bool:
     return c.__module__.startswith("fluidform.")
 
 
+def _overrides_formula(c) -> bool:
+    """Whether class ``c`` itself gives a formula: an ``SDF`` of any kind, or
+    one of the other ``_HOOKS`` as a ``@ti.func`` (a plain Python method that
+    happens to share a hook's name is left alone)."""
+    v = vars(c)
+    if "SDF" in v:
+        return True
+    return any(getattr(v.get(h), "_is_taichi_function", False) for h in _HOOKS[1:])
+
+
 def library_class(cls):
     """The nearest fluidform class in ``cls``'s MRO, or None when a user
-    class before it defines one of ``_HOOKS`` (a formula of its own)."""
+    class before it overrides the formula (:func:`_overrides_formula`)."""
     for c in cls.__mro__:
         if _is_library(c):
             return c
-        if any(h in vars(c) for h in _HOOKS):
+        if _overrides_formula(c):
             return None
     return None
 
@@ -325,10 +340,16 @@ DIRECT_SDF_HELP = (
     "Docs/DIRECT_SDF_TO_IR.md shows how.")
 
 
-def direct_sdf_error(obj, what=None) -> TypeError:
+class DirectSDFError(TypeError):
+    """A shape FluidForm can't evaluate: only a Taichi function of the user's
+    own describes it (see DIRECT_SDF_HELP). A TypeError, so code catching
+    that still works; Scene re-raises only this one."""
+
+
+def direct_sdf_error(obj, what=None) -> DirectSDFError:
     """The error for a shape only a Taichi function describes (see DIRECT_SDF_HELP)."""
     name = obj.__name__ if isinstance(obj, type) else type(obj).__name__
-    return TypeError(f"{name} {what or 'defines its own Taichi SDF'}. {DIRECT_SDF_HELP}")
+    return DirectSDFError(f"{name} {what or 'defines its own Taichi SDF'}. {DIRECT_SDF_HELP}")
 
 
 def primitive(obj) -> n.Node:
@@ -338,12 +359,12 @@ def primitive(obj) -> n.Node:
     custom = getattr(obj, "custom_ir", None)
     if custom is not None:   # a CustomSDF: its own WGSL + NumPy formula, in the local frame
         return custom().at(_vec(obj.center, 3), _vec(obj.orientation, 4))
-    if library_class(type(obj)) is None:   # a user class overrides a hook
+    lib = library_class(type(obj))
+    if lib is None:   # a user class overrides the formula
         raise direct_sdf_error(obj)
     node = _known(obj)
     if node is None:
-        owner = next((c for c in type(obj).__mro__ if "SDF" in vars(c)), None)
-        if owner is not None and owner.__module__.startswith("fluidform."):
-            raise ValueError(f"this {type(obj).__name__} has no IR form (degenerate input?)")
-        raise direct_sdf_error(obj)
+        if lib.__name__ in _ABSTRACT:   # a user shape with no formula FluidForm knows
+            raise direct_sdf_error(obj, "has no formula FluidForm can evaluate")
+        raise ValueError(f"this {type(obj).__name__} has no IR form (degenerate input?)")
     return node
