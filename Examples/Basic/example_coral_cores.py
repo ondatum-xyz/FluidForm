@@ -49,7 +49,9 @@ leave a gap.
 At startup each core prints a section report: at each station, how many
 pieces each fluid is in (after the wall is carved), and the wetted
 perimeter, the interface length that the wall spans. The perimeter
-integrated along the axis is the heat-transfer area.
+integrated along the axis is the heat-transfer area. The startup report
+samples at 0.1 mm (`REPORT_RESOLUTION`) to start quickly; the default 0.05 mm
+is twice as fine on the wall thickness.
 Use `section_report` to check your own settings: a fluid that splits into
 more pieces than it should means the section has been pushed past what the
 wall thickness allows.
@@ -84,21 +86,18 @@ Run:
     python Examples/Basic/example_coral_cores.py              # cores
     python Examples/Basic/example_coral_cores.py --sections   # + filmstrips
 
-Startup: about 17 s on a cold kernel cache (more with --sections), about
-5 s once cached. The labyrinth bakes its distance table (a second or
-two) on every start. Ray Trace mode compiles separately on first toggle:
-a few minutes the first time (the section generators run their loops at
-runtime, not unrolled, which cut this roughly 3x).
+Startup: about 30 s, most of it the section reports (NumPy) and the
+labyrinth's distance-table bake (about 20 s) on every start.
 """
 
 import math
 
 import numpy as np
-import taichi as ti
 
 from fluidform.evolving_section import (ChainSection, DiscSplittingSection, EvolvingSection, FingeringSection, MazeSection, SectionStrip,
                                        SplittingSection)
 from fluidform.geometry_object import Material
+from fluidform.ir.sections import _GENS
 from fluidform.scene_renderer import BuildVolume, Camera, Scene
 
 # ── Materials (as the other heat-exchanger examples) ─────────────────────────
@@ -107,11 +106,11 @@ COLD = dict(color=(0.08, 0.22, 0.90), ior=1.33)
 
 
 def _glass(color, ior) -> Material:
-    return Material(color=ti.Vector(list(color)), alpha=0.3, metallic=0.0, roughness=0.0, ior=ior)
+    return Material(color=tuple(color), alpha=0.3, metallic=0.0, roughness=0.0, ior=ior)
 
 
 def _copper() -> Material:
-    return Material(color=ti.Vector([0.86, 0.45, 0.28]), alpha=1.0, metallic=1.0, roughness=0.3, ior=1.45)
+    return Material(color=(0.86, 0.45, 0.28), alpha=1.0, metallic=1.0, roughness=0.3, ior=1.45)
 
 
 # ── Cores ────────────────────────────────────────────────────────────────────
@@ -162,7 +161,7 @@ def core_parts(section, length, wall, skin, two_fluid, x, twist=0.0):
     on the floor at (x, 0, 0). One circuit: channels are F < 0, the wall
     is outside them. Two circuits: the wall is centred on the interface."""
     lo, hi = (-0.5 * wall, 0.5 * wall) if two_fluid else (0.0, wall)
-    common = dict(length=length, twist=twist, center=ti.Vector([x, 0.0, 0.0]))
+    common = dict(length=length, twist=twist, center=(x, 0.0, 0.0))
     hot = EvolvingSection(section, band=(None, lo), name="Hot fluid", **common)
     walls = EvolvingSection(section, band=(lo, hi), skin=skin, name="Wall", **common)
     cold = EvolvingSection(section, band=(hi, None), name="Cold fluid", **common)
@@ -172,6 +171,8 @@ def core_parts(section, length, wall, skin, two_fluid, x, twist=0.0):
 
 
 # ── Section report ───────────────────────────────────────────────────────────
+
+REPORT_RESOLUTION = 0.1     # mm: the startup report's grid (section_report's default is 0.05)
 
 def section_report(section, band, length, twist=0.0, stations=11, resolution=0.05):
     """Sample the section at `stations` points along the axis on a grid of
@@ -195,32 +196,40 @@ def section_report(section, band, length, twist=0.0, stations=11, resolution=0.0
     h = 2.0 * R / (n - 2)
     lo, hi = band
 
-    @ti.kernel
-    def sample(s: ti.f32, d: ti.types.ndarray(dtype=ti.f32, ndim=2),
-               env: ti.types.ndarray(dtype=ti.f32, ndim=2), lean: ti.types.ndarray(dtype=ti.f32, ndim=2)):
-        for i, j in ti.ndrange(n, n):
-            p = ti.Vector([(i - 0.5 * (n - 1)) * h, (j - 0.5 * (n - 1)) * h])
-            f = section.eval(p, s)
-            d[i, j] = f.x / ti.max(f.y, 1e-6)
-            if ti.static(hasattr(section, "envelope_dist")):
-                env[i, j] = section.envelope_dist(p, s).x
-            else:
-                env[i, j] = p.norm() - section.envelope(s).x
-            # How far the wall's faces move per mm of axis: the actual rate
-            # of change of F along the axis (by central difference; a
-            # generator's own |dF/ds| may be a loose bound), over its
-            # in-section slope. Twist moves points |p| per radian.
-            ds = 1e-3
-            df = (section.eval(p, ti.min(s + ds, 1.0)).x - section.eval(p, ti.max(s - ds, 0.0)).x) \
-                / (ti.min(s + ds, 1.0) - ti.max(s - ds, 0.0))
-            lean[i, j] = (ti.abs(df) + ti.abs(twist) * p.norm() * f.y) / ti.max(f.y, 1e-6) / length
+    gen = _GENS[type(section)](section)
+    ij = (np.arange(n) - 0.5 * (n - 1)) * h
+    pts = np.stack(np.meshgrid(ij, ij, indexing="ij"), axis=-1).reshape(-1, 2)
+    rho = np.linalg.norm(pts, axis=1)
+    custom_env = hasattr(section, "envelope_dist_py")
+
+    def sample(s):
+        """F / |grad F|, the envelope distance and the wall's lean on the grid at
+        station s. The generator runs only inside the envelope, and the lean only
+        on the wall, which is all the report reads."""
+        sv = np.full(len(pts), s)
+        env = gen.np_envelope_dist(pts, sv)[0] if custom_env else rho - gen.np_envelope(np.array([s]))[0][0]
+        inside = env < -h
+        q = pts[inside]
+        f, g, _ = gen.np_eval(q, sv[:len(q)])
+        g = np.maximum(g, 1e-6)
+        d = np.full(len(pts), np.nan)
+        d[inside] = f / g
+        # How far the wall's faces move per mm of axis: the actual rate
+        # of change of F along the axis (by central difference; a
+        # generator's own |dF/ds| may be a loose bound), over its
+        # in-section slope. Twist moves points |p| per radian.
+        wall = (d[inside] >= lo) & (d[inside] <= hi)
+        qw, gw = q[wall], g[wall]
+        s0, s1 = max(s - 1e-3, 0.0), min(s + 1e-3, 1.0)
+        df = (gen.np_eval(qw, np.full(len(qw), s1))[0] - gen.np_eval(qw, np.full(len(qw), s0))[0]) / (s1 - s0)
+        lean = np.zeros(len(pts))
+        idx = np.flatnonzero(inside)[wall]
+        lean[idx] = (np.abs(df) + abs(twist) * rho[idx] * gw) / gw / length
+        return d.reshape(n, n), env.reshape(n, n), lean.reshape(n, n)
 
     rows = []
-    d = np.zeros((n, n), np.float32)
-    env = np.zeros((n, n), np.float32)
-    lean = np.zeros((n, n), np.float32)
     for s in np.linspace(0.0, 1.0, stations):
-        sample(float(s), d, env, lean)
+        d, env, lean = sample(float(s))
         inside = env < -h
         hot, cold = inside & (d < lo), inside & (d > hi)
         # 8-connected: a finger tip narrower than a grid cell touches its
@@ -309,11 +318,11 @@ def build_coral_objects(cores=("budding", "maze", "labyrinth"), wall=None, skin=
             # cold compile: the slice planes show the same, live.)
             strip = SectionStrip(sec, count=6, s_first=film[0], s_last=film[1], thickness=1.2,
                                  scale=0.45, band=band, skin=skin,
-                                 center=ti.Vector([0.0, 0.6, 70.0 + 38.0 * k]), name=f"Sections: {name}")
+                                 center=(0.0, 0.6, 70.0 + 38.0 * k), name=f"Sections: {name}")
             strip.material = _copper()
             strips.append(strip)
         if report:
-            print_report(title, section_report(sec, band, length, twist), length)
+            print_report(title, section_report(sec, band, length, twist, resolution=REPORT_RESOLUTION), length)
         x += sec.max_radius + skin + 14.0
     return objects + strips
 
@@ -341,11 +350,11 @@ def build_coral_scene(*, res=(1280, 720), show_controls=False, headless=False, t
                   theme=theme, show_controls=show_controls, objects=objects, rt_enabled=False,
                   headless=headless)
     if not sections:
-        scene.slices[0].data = ti.Vector([0.0, 0.0, 1.0, 0.0])      # keep z <= 0
+        scene.slices[0].data = (0.0, 0.0, 1.0, 0.0)      # keep z <= 0
         scene.slices[0].state = 1
         scene.slices[0].visuals = 0
     if section_height is not None:
-        scene.slices[1].data = ti.Vector([0.0, 1.0, 0.0, float(section_height)])  # keep y <= h
+        scene.slices[1].data = (0.0, 1.0, 0.0, float(section_height))  # keep y <= h
         scene.slices[1].state = 1
         scene.slices[1].visuals = 0
     return scene

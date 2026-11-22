@@ -31,13 +31,12 @@ grid is what's drawn and exported (MarchingCubes / export_step mesh it).
 Run:
     python Examples/Basic/example_grid_edits.py
 
-Startup: about 9 s on a cold kernel cache, about 1.6 s once cached (the
+Startup: about 17 s (the
 grid is baked and edited on every run).
 """
 
 import time
 
-import taichi as ti
 
 from fluidform.primitives import Box, Cylinder
 from fluidform.scene_renderer import Scene, BuildVolume, Camera
@@ -54,12 +53,12 @@ def build_bracket():
     mat = MaterialsLibrary()
     # Sits on the plate. fillet() briefly grows the surface by its radius,
     # and the grid makes room for that below the plate too.
-    base = Box(center=ti.Vector([-4.0, 2.0, 0.0]), bounds=ti.Vector([18.0, 2.0, 8.0]))
-    upright = Box(center=ti.Vector([12.0, 12.0, 0.0]), bounds=ti.Vector([2.0, 12.0, 8.0]))
+    base = Box(center=(-4.0, 2.0, 0.0), bounds=(18.0, 2.0, 8.0))
+    upright = Box(center=(12.0, 12.0, 0.0), bounds=(2.0, 12.0, 8.0))
     # A brace across the inside corner, at 45 degrees (a rotation about Z).
     # 5 mm thick: fillet() erases anything thinner than twice its radius.
-    gusset = Box(center=ti.Vector([6.0, 8.0, 0.0]), bounds=ti.Vector([5.6, 2.5, 3.0]),
-                 orientation=ti.Vector([0.0, 0.0, 0.3827, 0.9239]))
+    gusset = Box(center=(6.0, 8.0, 0.0), bounds=(5.6, 2.5, 3.0),
+                 orientation=(0.0, 0.0, 0.3827, 0.9239))
     for part in (base, upright, gusset):
         part.material = mat.aluminum
     return [base, upright, gusset]
@@ -67,7 +66,7 @@ def build_bracket():
 
 def build_holes():
     """The cutter for the grid boolean: two vertical cylinders through the base."""
-    return [Cylinder(center=ti.Vector([x, 2.0, 0.0]), radius=HOLE_R, height=10.0) for x in BOLTS_X]
+    return [Cylinder(center=(x, 2.0, 0.0), radius=HOLE_R, height=10.0) for x in BOLTS_X]
 
 
 def build_scene(headless=False, res=(1280, 720)):
@@ -87,7 +86,7 @@ def build_scene(headless=False, res=(1280, 720)):
     print(f"[Grid edits] fillet {FILLET} mm, 2 holes, shell {WALL} mm: {time.perf_counter() - t0:.1f} s")
 
     # Slice 0, Normal: keep z <= 0, so the near half is cut away.
-    scene.slices[0].data = ti.Vector([0.0, 0.0, 1.0, 0.0])
+    scene.slices[0].data = (0.0, 0.0, 1.0, 0.0)
     scene.slices[0].state = 1
     scene.slices[0].visuals = 0
     return scene

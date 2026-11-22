@@ -25,10 +25,14 @@ They can always be run directly: `python Tests/test_<name>.py`.
 
 ---
 
-## Taichi Initialisation Rules
+## No runtime initialisation
 
-Every test file that touches GPU kernels must call `ti.init(arch=ti.cpu)` **once at module level**.
-Tests that are pure Python (no kernels, no Scene) must **not** call `ti.init` — Taichi 1.7.x raises an error on double-init within the same process.  Pure-Python tests are safe to run with pytest directly.
+Since 0.4.0 FluidForm has no Taichi and nothing to initialise: a test imports
+what it uses and runs. Geometry checks go through NumPy (`obj.evaluate(points)`,
+`fluidform.scene_sampling`); anything that renders needs a wgpu adapter and is
+tagged `needs_gpu` (or `gpu`). No test should import `taichi`; a quick check is
+to run a suite with a `sitecustomize.py` on `PYTHONPATH` that sets
+`sys.modules['taichi'] = None`.
 
 ---
 
@@ -53,13 +57,13 @@ Benchmarks and profiling scripts are not suites: they live in `Tests/bench/` (ru
 
 | Workflow | Runs on | When | What |
 |---|---|---|---|
-| `ci.yml` | self-hosted Mac (`ci`) | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS × py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10–3.13 and at minimum dependency versions, CPU backend, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
+| `ci.yml` | self-hosted Mac (`ci`) | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS × py3.10/3.13 (`Tests/ci_smoke.py`); suites on py3.10–3.13 and at minimum dependency versions, skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
 | `weekly.yml` | self-hosted Mac (`ci`) | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
 | `gpu-metal.yml` | self-hosted Mac (`metal`) | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
 
 Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
-A suite that only fails without a GPU gets `needs_gpu`; one that asks for
-`ti.gpu`/`ti.metal` gets `gpu` so the Metal job runs it on the real backend.
+A suite that only fails without a GPU gets `needs_gpu`; one that should run
+on the real GPU (Metal) gets `gpu` so the Metal job runs it there.
 
 ### Running CI locally
 
@@ -74,9 +78,7 @@ Tests/ci_local.sh -- sdf_ir      # only suites matching sdf_ir
 ```
 
 Each job gets its own venv under `~/.cache/fluidform-ci/local` (override with
-`FF_CI_DIR`), with a Taichi kernel cache of its own and one log per job in
-`logs/`. The test jobs set `TI_ARCH` to the CPU backend (`arm64` or `x64`), which overrides the arch every
-`ti.init` asks for, so they run on the CPU backend as `ci.yml` does.
+`FF_CI_DIR`), with one log per job in `logs/`.
 Not covered: the wheel smoke jobs, and Python 3.13 (it defaults
 to the 3.10 framework build; `--python` picks another interpreter).
 
@@ -102,7 +104,7 @@ can take hours. Each runner takes one job at a time. To set one up (use
    ./svc.sh install && ./svc.sh start
    ```
 4. Run the workflow once by hand (**Actions → GPU (Metal, self-hosted) →
-   Run workflow**); its first step fails unless Taichi gets the Metal backend.
+   Run workflow**); its first step fails unless the runner can reach the GPU.
 
 The job needs the 3.10 framework Python at
 `/Library/Frameworks/Python.framework/Versions/3.10/bin/python3` and builds a
@@ -120,7 +122,7 @@ runners) first, and consider restricting the runners to this repository.
 ## Adding a New Test Suite
 
 1. Create `Tests/test_<name>.py`.
-2. If it uses Taichi kernels: add `ti.init(arch=ti.cpu)` at module level.
+2. If it renders (needs a wgpu adapter), tag it `needs_gpu`.
 3. Register in `Tests/run_tests.py`:
    ```python
    {

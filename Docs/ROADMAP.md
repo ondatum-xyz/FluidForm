@@ -6,6 +6,9 @@ reference; open bugs are tracked as GitHub issues plus follow-up items in
 this file instead).
 Effort annotations: S = hours, M = days, L = week+.
 
+As of 0.4.0 FluidForm has no Taichi: entries below that name Taichi kernels,
+fields or compile times describe the pre-0.4 renderer and are kept as history.
+
 ---
 
 ## Structural Optimisation — a new `fluidform/physics/` (L)

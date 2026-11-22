@@ -6,6 +6,12 @@ to the IR, so every example scene opens the WGSL window. What remains is Taichi 
 (1) a second renderer nobody needs, (2) the evaluator of `.SDF` closures for a few
 non-render features, (3) storage for scene state, and (4) part of the public API.
 
+**Status (2026-11-22): all nine steps done; FluidForm 0.4.0 has no Taichi.** Step 5 landed
+in PR #287; steps 6-9 on `feature/v0.4.0`. At the user's request the remaining epics (7: storage
+and utilities, 8: scene state, 9: public API and the dependency, plus the test, example and docs
+ports) landed together as one PR rather than one per step. See decision 4 and the 0.4.0 entry in
+`Docs/CHANGELOG.md`.
+
 ## Where Taichi still is (counted on the branch)
 
 | Where | Taichi | Notes |
@@ -137,7 +143,7 @@ edits). Expect roughly 5,000 lines out of `scene_renderer.py`.
 Gate: the suite and goldens pass; the examples sweep opens every example; cold start of
 a plain scene is no slower.
 
-### 5. The `.SDF` closures' last Taichi-scope callers (stage 1b)
+### 5. The `.SDF` closures' last Taichi-scope callers (stage 1b) — done (PR #287)
 
 After step 4, Taichi still evaluates scene SDFs for:
 
@@ -182,7 +188,7 @@ field-backed classes keep their `@ti.func SDF`s over their fields (Polyhedron, S
 RevolutionSolid, MeshObject, the sections, FractalManifold, References, PointCloud, FluidSystem: step 7); a
 `get_material` override is still baked to a paint on Taichi (`ir/bake.py`, step 7/9).
 
-### 6. User `direct_sdf` classes (decided: A)
+### 6. User `direct_sdf` classes (decided: A) — done
 
 Without Taichi a user formula needs another way in. Options:
 
@@ -207,7 +213,11 @@ heat_exchanger. Removed rather than ported: radial_engine, rocket_engine (not go
 ported either: it is removed and replaced by a new example written as a `CustomSDF` from the start
 (`example_midsole.py`, a graded lattice midsole). No `direct_sdf` example is left to port.
 
-### 7. Storage and utilities off Taichi (stage 5 remainder)
+**Status (2026-11-22): done.** A user `SDF` override raises `DirectSDFError` (a `TypeError`) pointing at
+`CustomSDF`; the last Taichi code in the examples (`example_coral_cores.section_report`'s sampling kernel, the
+micromixer case study's per-point material) is NumPy.
+
+### 7. Storage and utilities off Taichi (stage 5 remainder) — done (`feature/v0.4.0`)
 
 `field.py` (the RBF splat → NumPy/SciPy), `point_cloud` storage (NumPy, as
 `FluidSystem` already is), `spatial_hash` (only the fluid mirror uses it; goes with the
@@ -216,19 +226,34 @@ mirror), `voxelizer` fields, `poly_hex_grid` (5 kernels), `marching_cubes` (3), 
 textures, `mesh_object`'s grid, `controls/canvas.py`'s GGUI raster (only the Taichi window
 uses it).
 
-### 8. Scene state off Taichi fields
+**Status (2026-11-22): done.** All of the above is NumPy: `PointCloudField.field`, `PointCloud.points`/`colors`
+(`current_count` a `Count` that still reads as `[None]`), `FluidSystem` without its Taichi mirror (`grid` a
+`CellGrid`), `spatial_hash.py` deleted, `PolyHexGrid.count_voxels()`/`extract_visualization_lines()` return arrays,
+`SceneVoxelizer.show()` a still preview, `RasterisedLoads.solver_arrays()`, and the baked tables of the
+grid-backed primitives, sections and references. `controls/canvas.py` keeps only `DrawList` and band binning.
+
+### 8. Scene state off Taichi fields — done (`feature/v0.4.0`)
 
 Lights, slices, skylight, HDRI, theme, uniforms, field-tab state: Python attributes
 (the WGSL side already reads them into Python each poll, at 2-15 ms per field on
 Metal). This also removes the 2-second polling in `viewer.py`.
 
-### 9. The public API and the dependency (decision needed)
+**Status (2026-11-22): done.** Scene state is plain attributes (no `[None]` reads), `scene.lights[i]` a
+`SceneLight`, `scene.slices[i]` a `SceneSlice`, `hdri_image`, the grid in a NumPy `GridStore`; `uniforms` and
+`max_objects` are gone; the camera is a plain `CameraState`. The viewer's 2 s poll is gone (it checks on input,
+on a dirty flag or every 0.25 s).
+
+### 9. The public API and the dependency — done (`feature/v0.4.0`, decision 4)
 
 43 of 45 examples write `center=ti.Vector([...])`. Accept plain tuples and NumPy
 arrays everywhere (most constructors already convert), update the examples and docs, and
 keep accepting `ti.Vector` while Taichi is importable. Then delete `taichi_lower.py`,
 `_runtime.ensure_init`, `fluidform.init()`, and `taichi` from `setup.cfg`. Slang stays
 as the export path.
+
+**Status (2026-11-22): done.** `Vec`/`vec3`/`vec4`/`as_vec` are the vector type; every example and doc passes
+tuples; `taichi_lower.py` is deleted and `taichi` is out of `setup.cfg`. `fluidform.init()` and
+`Scene.set_render_tier` stay one release as warn-only no-ops (decision 4).
 
 ## Decisions (2026-11-12)
 
@@ -238,6 +263,15 @@ as the export path.
    it or to compositions over several PRs, largest last; the bake stays until the last
    one is ported.
 3. **Release cadence** (proposed, not yet confirmed): 0.3.0 after step 4, 0.4.0 after step 9.
+   (As it happened: 0.3.0 after step 4, 0.4.0 after step 9.)
+
+## Decisions (2026-11-22)
+
+4. **Step 9's decision: Taichi is removed fully.** `taichi` leaves `setup.cfg` and the package
+   imports and works with Taichi absent (`sys.modules['taichi'] = None`). A `ti.Vector` passed by
+   user code is still accepted by duck typing (anything indexable or with `to_numpy()`), without
+   FluidForm ever importing Taichi. `fluidform.init()` and `Scene.set_render_tier` are warn-only
+   no-ops for one release, then removed. The epics landed as one PR at the user's request.
 
 ## Risks
 

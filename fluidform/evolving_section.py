@@ -65,7 +65,7 @@ Generators
     then the channels glide (by optimal assignment, so they never collide)
     to the sites of a rectangular layout while the envelope morphs from a
     circle to a rounded rectangle. A section may supply its own envelope
-    shape with ``envelope_dist(p, s) -> (d, rate)``; `EvolvingSection` then
+    shape with ``envelope_dist_py(P, s)``; `EvolvingSection` then
     uses it instead of a radius.
 
 ``MazeSection``
@@ -1131,8 +1131,8 @@ class EvolvingSection(_BandMixin, GeometryObject):
         self._setup_band(section, band)
         self.use_envelope = 1 if envelope is not False else 0
         self.fixed_radius = float(envelope) if not isinstance(envelope, bool) else -1.0
-        # A section with its own envelope shape (not a circle): see `envelope_dist`.
-        self.custom_env = 1 if hasattr(section, "envelope_dist") else 0
+        # A section with its own envelope shape (not a circle): see `envelope_dist_py`.
+        self.custom_env = 1 if hasattr(section, "envelope_dist_py") else 0
         self.skin = float(skin)
         self.section_twist = float(twist)
         self.center = center if center is not None else (0.0, 0.0, 0.0)
@@ -1171,7 +1171,7 @@ class SectionStrip(_BandMixin, GeometryObject):
         self.half_t = 0.5 * float(thickness)
         self._setup_band(section, band)
         self.use_envelope = 1 if envelope else 0
-        self.custom_env = 1 if hasattr(section, "envelope_dist") else 0
+        self.custom_env = 1 if hasattr(section, "envelope_dist_py") else 0
         self.skin = float(skin)
         self.center = center if center is not None else (0.0, 0.0, 0.0)
         half = 0.5 * (self.count - 1) * self.spacing + R * self.scale + 0.5

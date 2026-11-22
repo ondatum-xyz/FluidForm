@@ -119,7 +119,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import taichi as ti
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Basic"))   # example_coral_cores
 import example_coral_cores as cc  # noqa: E402
@@ -195,7 +194,7 @@ AIR = dict(color=(0.10, 0.30, 0.90), ior=1.33)
 
 
 def _alloy() -> Material:
-    return Material(color=ti.Vector([0.74, 0.75, 0.78]), alpha=1.0, metallic=1.0, roughness=0.35, ior=1.45)
+    return Material(color=(0.74, 0.75, 0.78), alpha=1.0, metallic=1.0, roughness=0.35, ior=1.45)
 
 
 def vent_section(radius=DISC_R, rect_width=RECT_W, levels=6, bud=BUD, morph=MORPH,
@@ -538,11 +537,11 @@ def build_vent_objects(sections=False, report=True, length=LENGTH, wall=WALL, sk
     objs = parts + [flange, frame]
     if sections:
         strip = SectionStrip(sec, count=6, s_first=0.0, s_last=1.0, thickness=1.2, scale=0.4, band=band,
-                             skin=skin, center=ti.Vector([0.0, 0.6, 140.0]), name="Sections")
+                             skin=skin, center=(0.0, 0.6, 140.0), name="Sections")
         strip.material = _alloy()
         objs.append(strip)
     if report:
-        rows = cc.section_report(sec, band, length)
+        rows = cc.section_report(sec, band, length, resolution=cc.REPORT_RESOLUTION)
         cc.print_report("Coral injector: the section from round to rectangular", rows, length)
         worst_lean = max(r["lean"] for r in rows)
         blocked, at = manifold_blockage(parts[2], sec.R_disc)
@@ -968,11 +967,11 @@ def build_vent_scene(*, res=(1280, 720), show_controls=False, headless=False, th
     scene = Scene(name="Coral Injector", res=res, camera=camera, build_volume=build_volume, theme=theme,
                   show_controls=show_controls, objects=objs, rt_enabled=False, headless=headless)
     if not sections:
-        scene.slices[0].data = ti.Vector([0.0, 0.0, 1.0, section_z(sec)])   # keep z <= the channel row
+        scene.slices[0].data = (0.0, 0.0, 1.0, section_z(sec))   # keep z <= the channel row
         scene.slices[0].state = 1
         scene.slices[0].visuals = 0
     if section_height is not None:
-        scene.slices[1].data = ti.Vector([0.0, 1.0, 0.0, float(section_height)])   # keep y <= h
+        scene.slices[1].data = (0.0, 1.0, 0.0, float(section_height))   # keep y <= h
         scene.slices[1].state = 1
         scene.slices[1].visuals = 0
     return scene

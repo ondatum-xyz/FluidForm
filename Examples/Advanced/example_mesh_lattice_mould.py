@@ -503,11 +503,11 @@ class BunnyPart(CustomSDF):
         self.cut_z = float(g.sprue_z)
         # The import grid: inside it the bunny field is sampled; the mould reaches well beyond it.
         b = g.bunny
-        self._glo = np.asarray(b.bounds_min.to_numpy(), np.float64) + 1e-3
-        self._ghi = np.asarray(b.bounds_max.to_numpy(), np.float64) - 1e-3
+        self._glo = np.asarray(b.bounds_min, np.float64) + 1e-3
+        self._ghi = np.asarray(b.bounds_max, np.float64) - 1e-3
         # Off it, the bunny is at least the box distance plus the least distance at the box:
         # the padding, or less if a border sample says so (it then meets the grid continuously).
-        gr = b.mesh_sdf_grid.to_numpy()
+        gr = b.mesh_sdf_grid
         border = min(gr[0].min(), gr[-1].min(), gr[:, 0].min(), gr[:, -1].min(), gr[:, :, 0].min(), gr[:, :, -1].min())
         self._gpad = float(min(b.padding_min, border))
         self.HELPERS, self.WGSL = _WGSL_HELPERS, self._wgsl()

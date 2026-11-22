@@ -24,12 +24,11 @@ elsewhere. `length` defaults to five full turns.
 Run:
     python Examples/Basic/example_threads.py
 
-Startup: about 4.5 s on a cold kernel cache, under 1 s once cached.
+Startup: about 4 s.
 """
 
 import math
 
-import taichi as ti
 
 from fluidform.primitives import Thread, Cylinder, Box, HexPrism, list_threads
 from fluidform.scene_renderer import Scene, BuildVolume, Camera
@@ -63,10 +62,10 @@ x0 = -SPACING * (len(families) - 1) / 2.0
 for i, (designation, material) in enumerate(families):
     x = x0 + i * SPACING
     t = Thread(designation, length=LEN,
-               center=ti.Vector([x, Y + PED_H + LEN / 2.0, -26.0]))
+               center=(x, Y + PED_H + LEN / 2.0, -26.0))
     t.material = material
     ped = Cylinder(radius=t.major_r + 2.0, height=PED_H,
-                   center=ti.Vector([x, Y + PED_H / 2.0, -26.0]))
+                   center=(x, Y + PED_H / 2.0, -26.0))
     ped.material = mat.aluminum
     objects += [t, ped]
 
@@ -76,8 +75,8 @@ for i, (designation, material) in enumerate(families):
 # as the tapped hole. The cutter is a little longer than the block so the hole
 # breaks through both faces.
 BLOCK_H = 8.0
-block_c = ti.Vector([-26.0, Y + BLOCK_H / 2.0, 28.0])
-block = Box(center=block_c, bounds=ti.Vector([11.0, BLOCK_H / 2.0, 11.0]))
+block_c = (-26.0, Y + BLOCK_H / 2.0, 28.0)
+block = Box(center=block_c, bounds=(11.0, BLOCK_H / 2.0, 11.0))
 block.material = mat.aluminum
 block.subtraction(Thread("M10", length=BLOCK_H + 4.0, center=block_c))
 objects.append(block)
@@ -85,9 +84,9 @@ objects.append(block)
 # The matching M10 bolt: threaded shank on a hex head.
 bolt_x, shank_len = 0.0, 14.0
 bolt = Thread("M10", length=shank_len,
-              center=ti.Vector([bolt_x, Y + shank_len / 2.0, 28.0]))
+              center=(bolt_x, Y + shank_len / 2.0, 28.0))
 bolt.material = mat.stainless_steel
-head = HexPrism(center=ti.Vector([bolt_x, Y + shank_len + 2.5, 28.0]),
+head = HexPrism(center=(bolt_x, Y + shank_len + 2.5, 28.0),
                 radius=7.0, height=5.0)
 head.material = mat.stainless_steel
 objects += [bolt, head]
@@ -95,9 +94,9 @@ objects += [bolt, head]
 # A second tapped block with the thread tilted 30° about Z, showing the
 # `orientation=` quaternion. The cutter and its axis tilt together.
 tilt = math.radians(30.0)
-q_tilt = ti.Vector([0.0, 0.0, math.sin(tilt / 2.0), math.cos(tilt / 2.0)])
-block2_c = ti.Vector([26.0, Y + BLOCK_H / 2.0, 28.0])
-block2 = Box(center=block2_c, bounds=ti.Vector([11.0, BLOCK_H / 2.0, 11.0]))
+q_tilt = (0.0, 0.0, math.sin(tilt / 2.0), math.cos(tilt / 2.0))
+block2_c = (26.0, Y + BLOCK_H / 2.0, 28.0)
+block2 = Box(center=block2_c, bounds=(11.0, BLOCK_H / 2.0, 11.0))
 block2.material = mat.copper
 block2.subtraction(Thread("M8", length=BLOCK_H + 10.0, center=block2_c,
                           orientation=q_tilt))

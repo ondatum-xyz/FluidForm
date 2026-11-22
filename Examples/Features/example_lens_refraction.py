@@ -35,15 +35,13 @@ Controls (standard):
 Run:
     python Examples/Features/example_lens_refraction.py
 
-Startup: about 80 s on a cold kernel cache, most of it the Ray Trace
-compile; about 2 s once cached.
+Startup: about 3 s.
 """
 
 import math
 import os
 import time
 
-import taichi as ti
 
 from fluidform.primitives import Sphere, Cylinder
 from fluidform.references import RefImage
@@ -76,10 +74,10 @@ LENS_X = sight_x(0.0)
 _repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 chart = RefImage(
     os.path.join(_repo, "Library", "Images", "Lens_test_chart.png"),
-    center=ti.Vector([0.0, 0.0, CHART_Z]),
+    center=(0.0, 0.0, CHART_Z),
     width=CHART_W,                            # 2:1 image, so 80 tall
-    normal=ti.Vector([0.0, 0.0, 1.0]),        # faces the camera (+Z)
-    up=ti.Vector([0.0, 1.0, 0.0]),
+    normal=(0.0, 0.0, 1.0),        # faces the camera (+Z)
+    up=(0.0, 1.0, 0.0),
 )
 
 # ── Biconvex — intersection of two spheres offset along the optical axis ───
@@ -88,16 +86,16 @@ chart = RefImage(
 # magnified) and FAR_Z (beyond it: inverted), along its line of sight.
 BI_R, BI_OFFSET = 20.0, 16.0
 BI_FAR_Z, BI_NEAR_Z = 12.0, CHART_Z + 6.0
-_bi_front = Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=BI_R)
-_bi_back  = Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=BI_R)
+_bi_front = Sphere(center=(0.0, 0.0, 0.0), radius=BI_R)
+_bi_back  = Sphere(center=(0.0, 0.0, 0.0), radius=BI_R)
 biconvex = _bi_front.intersection(_bi_back, k=0.0)
 biconvex.material = glass
 
 
 def place_biconvex(z):
     x = -sight_x(z)
-    _bi_front.center = ti.Vector([x, 0.0, z - BI_OFFSET])
-    _bi_back.center  = ti.Vector([x, 0.0, z + BI_OFFSET])
+    _bi_front.center = (x, 0.0, z - BI_OFFSET)
+    _bi_back.center  = (x, 0.0, z + BI_OFFSET)
 
 
 place_biconvex(BI_FAR_Z)
@@ -108,16 +106,16 @@ place_biconvex(BI_FAR_Z)
 # isn't representable in one CSG op.)
 PC_HALF_T, PC_CUT_R, PC_DISH = 3.0, 14.0, 2.5
 _pc_body = Cylinder(
-    center=ti.Vector([0.0, 0.0, 0.0]), radius=10.0, height=2.0 * PC_HALF_T,
-    orientation=ti.Vector([0.707, 0.0, 0.0, 0.707]),   # axis along z
+    center=(0.0, 0.0, 0.0), radius=10.0, height=2.0 * PC_HALF_T,
+    orientation=(0.707, 0.0, 0.0, 0.707),   # axis along z
 )
-_pc_cutter = Sphere(center=ti.Vector([0.0, 0.0, PC_HALF_T + PC_CUT_R - PC_DISH]),
+_pc_cutter = Sphere(center=(0.0, 0.0, PC_HALF_T + PC_CUT_R - PC_DISH),
                     radius=PC_CUT_R)
 plano_concave = _pc_body.subtraction(_pc_cutter, k=0.0)
 plano_concave.material = glass
 
 # ── Ball lens — a plain glass sphere ────────────────────────────────────────
-ball = Sphere(center=ti.Vector([LENS_X, 0.0, 0.0]), radius=9.0)
+ball = Sphere(center=(LENS_X, 0.0, 0.0), radius=9.0)
 ball.material = glass
 
 OBJECTS = [chart, biconvex, plano_concave, ball]

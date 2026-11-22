@@ -14,6 +14,11 @@ package (`fluidform.api` kept as an alias); modules renamed to lowercase with
 the CamelCase names kept as deprecated aliases. Phase 3 (CI) in progress on
 `release/phase3-ci`.
 
+**Update (22 November 2026, 0.4.0):** FluidForm no longer depends on Taichi
+(`Docs/plans/after_0.2.0.md`). The Taichi-specific items below (`ti.init` on
+import, SNode-tree limits, the Taichi pace risk) are resolved by removal; the
+rest of this page is the record as written.
+
 ---
 
 ## Where it stands (0.1.0)
@@ -137,7 +142,7 @@ Things that are fine in an app but surprise someone importing the package.
 
 ## Risks
 
-- **Taichi's pace.** The last Taichi release is 1.7.4 (31 July 2025), over a
+- **Taichi's pace.** (Resolved in 0.4.0: Taichi is no longer a dependency.) The last Taichi release is 1.7.4 (31 July 2025), over a
   year ago. FluidForm is built on it end to end, and the controls panel
   also uses Taichi internals (`fluidform/controls/canvas.py` presents
   through the canvas's internal `set_image` path), which is why

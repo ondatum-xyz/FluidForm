@@ -33,12 +33,11 @@ Layout (back to front, y up, floor at y = 0):
 Run:
     python Examples/Basic/example_transforms.py
 
-Startup: about 5 s on a cold kernel cache, under 1 s once cached.
+Startup: about 4 s.
 """
 
 import math
 
-import taichi as ti
 
 from fluidform.primitives import Box, Sphere, Cylinder, RoundCone
 from fluidform.scene_renderer import Scene, BuildVolume, Camera
@@ -51,70 +50,70 @@ def quat_axis_angle(axis, deg):
     """Unit quaternion (x, y, z, w) rotating `deg` degrees about `axis`."""
     n = math.sqrt(sum(a * a for a in axis))
     s = math.sin(math.radians(deg) / 2.0) / n
-    return ti.Vector([axis[0] * s, axis[1] * s, axis[2] * s,
-                      math.cos(math.radians(deg) / 2.0)])
+    return (axis[0] * s, axis[1] * s, axis[2] * s,
+                      math.cos(math.radians(deg) / 2.0))
 
 
-CUBE = ti.Vector([3.0, 3.0, 3.0])
+CUBE = (3.0, 3.0, 3.0)
 
 # ── Row 1 — Placement: translation, rotation, mirroring ──────────────────────
-moved = Box(center=ti.Vector([-36.0, 3.0, -35.0]), bounds=CUBE)
+moved = Box(center=(-36.0, 3.0, -35.0), bounds=CUBE)
 moved.material = mat.matte_white
 
-yawed = Box(center=ti.Vector([-20.0, 3.0, -35.0]), bounds=CUBE,
+yawed = Box(center=(-20.0, 3.0, -35.0), bounds=CUBE,
             orientation=quat_axis_angle([0, 1, 0], 45))
 yawed.material = mat.aluminum
 
-rolled = Box(center=ti.Vector([-4.0, 4.5, -35.0]), bounds=CUBE,
+rolled = Box(center=(-4.0, 4.5, -35.0), bounds=CUBE,
              orientation=quat_axis_angle([0, 0, 1], 30))
 rolled.material = mat.stainless_steel
 
 # Mirror across the plane x = 24: negate the x offset and the Z rotation
 taper_r = RoundCone(r1=2.2, r2=0.8, height=6.0,
-                   center=ti.Vector([24.0 + 6.0, 5.0, -35.0]),
+                   center=(24.0 + 6.0, 5.0, -35.0),
                    orientation=quat_axis_angle([0, 0, 1], 30))
 taper_l = RoundCone(r1=2.2, r2=0.8, height=6.0,
-                   center=ti.Vector([24.0 - 6.0, 5.0, -35.0]),
+                   center=(24.0 - 6.0, 5.0, -35.0),
                    orientation=quat_axis_angle([0, 0, 1], -30))
 taper_r.material = mat.copper
 taper_l.material = mat.copper
 
 # ── Row 2 — Bend and shear ────────────────────────────────────────────────────
 # apply_bend(k): a bar along X curves into an arc of radius 1/k, ends up
-bent = Box(center=ti.Vector([-14.0, 1.2, -20.0]), bounds=ti.Vector([8.0, 1.0, 1.5]))
+bent = Box(center=(-14.0, 1.2, -20.0), bounds=(8.0, 1.0, 1.5))
 bent.apply_bend(0.12)
 bent.material = mat.copper
 
 # k_xy = 0.4: x shifts by 0.4 x (height above the block's centre), so the
 # block leans about its middle
-sheared = Box(center=ti.Vector([14.0, 5.0, -20.0]), bounds=ti.Vector([2.0, 5.0, 2.0]))
+sheared = Box(center=(14.0, 5.0, -20.0), bounds=(2.0, 5.0, 2.0))
 sheared.apply_shear(k_xy=0.4)
 sheared.material = mat.aluminum
 
 # ── Centre — Grid, twist, circular (all about the Y axis) ────────────────────
 # 3 x 3 grid of pads in XZ; count 1 along Y means no repetition there
-plinth = Box(center=ti.Vector([0.0, 0.5, 0.0]), bounds=ti.Vector([2.0, 0.5, 2.0]))
+plinth = Box(center=(0.0, 0.5, 0.0), bounds=(2.0, 0.5, 2.0))
 plinth.apply_pattern_grid(spacing=(6.0, 1.0, 6.0), count=(3, 1, 3))
 plinth.material = mat.matte_white
 
 # Twist rate is radians per unit height: 0.3 rad/unit = about 200° over 12
-column = Box(center=ti.Vector([0.0, 7.0, 0.0]), bounds=ti.Vector([1.8, 6.0, 1.8]))
+column = Box(center=(0.0, 7.0, 0.0), bounds=(1.8, 6.0, 1.8))
 column.apply_twist(0.3, axis=1)
 column.material = mat.gold
 
 # Circular copies orbit the Y axis; the base must sit on +X (angle 0)
-colonnade = Cylinder(radius=1.0, height=8.0, center=ti.Vector([13.0, 4.0, 0.0]))
+colonnade = Cylinder(radius=1.0, height=8.0, center=(13.0, 4.0, 0.0))
 colonnade.apply_pattern_circular(12)
 colonnade.material = mat.platinum
 
 # ── Row 3 — Repetition ───────────────────────────────────────────────────────
 # Linear pattern: 7 copies along a direction vector, centred on x = 0
-row = Sphere(center=ti.Vector([0.0, 1.8, 24.0]), radius=1.8)
+row = Sphere(center=(0.0, 1.8, 24.0), radius=1.8)
 row.apply_pattern_linear(direction=(1.0, 0.0, 0.0), spacing=5.0, count=7)
 row.material = mat.copper
 
 # tile(): domain repetition per axis; drop count_z to repeat forever
-studs = Cylinder(radius=1.0, height=3.0, center=ti.Vector([38.0, 1.5, 0.0]))
+studs = Cylinder(radius=1.0, height=3.0, center=(38.0, 1.5, 0.0))
 studs.tile(period_z=5.0, count_z=9)
 studs.material = mat.bronze
 

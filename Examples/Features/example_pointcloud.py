@@ -13,10 +13,9 @@ Key parameters (generate_galaxy):
 Run:
     python Examples/Features/example_pointcloud.py
 
-Startup: about 4 s on a cold kernel cache, under 1 s once cached.
+Startup: about 3 s.
 """
 
-import taichi as ti
 import numpy as np
 
 from fluidform.point_cloud import PointCloud
@@ -75,10 +74,11 @@ def generate_galaxy(n_points=10000, arms=5, radius=40.0):
 # --- Setup ---
 # 1. Create PointCloud Object
 #
-# PointCloud.SDF (fluidform/point_cloud.py) is a per-point linear scan with no
-# spatial acceleration structure (unlike FluidSystem, which buckets particles
-# into a SpatialHash so its metaball SDF only checks nearby ones) -- every ray
-# march step queries the distance to *every* point. Measured on this machine:
+# PointCloud's distance (fluidform/point_cloud.py, the IR's PointSet) is a
+# per-point linear scan with no spatial acceleration structure (unlike
+# FluidSystem, which bins particles into a CellGrid so its metaball field only
+# checks nearby ones) -- every ray march step queries the distance to *every*
+# point. Measured on this machine:
 # ~5.7 fps at 500 points / 640x360, ~0.1 fps at 20,000. The 100,000-point
 # galaxy this example used to ask for was never actually reachable -- it also
 # predates issue #85, when PointCloud wasn't wired into the GPU dispatch
@@ -118,7 +118,7 @@ renderer = Scene(
 
 # Customize scene for space look
 renderer.show_floor = False
-renderer.active_theme_bg = ti.Vector([0.01, 0.01, 0.03]) 
+renderer.active_theme_bg = (0.01, 0.01, 0.03) 
 
 # Boilerplate for the execution loop
 # --- Setup ---

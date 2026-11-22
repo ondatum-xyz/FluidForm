@@ -25,12 +25,11 @@ This is the recommended starting point for new users.
 Run:
     python Examples/Basic/example_primitives.py
 
-Startup: about 6 s on a cold kernel cache, about 1 s once cached.
+Startup: about 10 s.
 """
 
 import math
 
-import taichi as ti
 
 from fluidform.primitives import (
     Sphere, Box, Cylinder, Cone, Pyramid,
@@ -46,7 +45,7 @@ ZS = [-24.0, -8.0, 8.0, 24.0]             # rows, back to front
 
 def at(col, row, y):
     """Position of grid cell (col, row), `y` above the plate."""
-    return ti.Vector([XS[col], y, ZS[row]])
+    return (XS[col], y, ZS[row])
 
 
 # One colour per row, as matte plastic, so the shapes are easy to tell apart.
@@ -60,7 +59,7 @@ def plastic(row):
 # ── Row 1 — Basic solids ────────────────────────────────────────────────────
 row1 = [
     Sphere(center=at(0, 0, 4.0), radius=4.0, **plastic(0)),
-    Box(center=at(1, 0, 3.5), bounds=ti.Vector([3.5, 3.5, 3.5]), **plastic(0)),   # bounds = half-extents
+    Box(center=at(1, 0, 3.5), bounds=(3.5, 3.5, 3.5), **plastic(0)),   # bounds = half-extents
     Cylinder(center=at(2, 0, 4.0), radius=3.5, height=8.0, **plastic(0)),
     Cone(center=at(3, 0, 4.0), radius_1=4.0, radius_2=0.0, height=8.0, **plastic(0)),
     Pyramid(center=at(4, 0, 4.0), height=8.0, base_size=4.0, **plastic(0)),
@@ -69,9 +68,9 @@ row1 = [
 # ── Row 2 — Rounded ─────────────────────────────────────────────────────────
 row2 = [
     Capsule(center=at(0, 1, 5.0), height=6.0, radius=2.5, **plastic(1)),
-    RoundedBox(center=at(1, 1, 3.5), bounds=ti.Vector([3.5, 3.5, 3.5]), radius=1.2, **plastic(1)),
+    RoundedBox(center=at(1, 1, 3.5), bounds=(3.5, 3.5, 3.5), radius=1.2, **plastic(1)),
     RoundedCylinder(center=at(2, 1, 4.0), radius=3.0, rounding=1.0, height=8.0, **plastic(1)),
-    Ellipsoid(center=at(3, 1, 5.0), radii=ti.Vector([3.0, 5.0, 3.0]), **plastic(1)),
+    Ellipsoid(center=at(3, 1, 5.0), radii=(3.0, 5.0, 3.0), **plastic(1)),
     RoundCone(center=at(4, 1, 3.0), r1=3.0, r2=1.2, height=6.0, **plastic(1)),
 ]
 
@@ -87,14 +86,14 @@ row3 = [
 # ── Row 4 — Cut & special ───────────────────────────────────────────────────
 # A tetrahedron standing on one face: three base corners on the plate, one apex.
 tetrahedron = [[4.0, 0.0, -2.3], [-4.0, 0.0, -2.3], [0.0, 0.0, 4.6], [0.0, 6.5, 0.0]]
-on_side = ti.Vector([math.sin(-math.pi / 4), 0.0, 0.0, math.cos(-math.pi / 4)])   # -90 deg about X
+on_side = (math.sin(-math.pi / 4), 0.0, 0.0, math.cos(-math.pi / 4))   # -90 deg about X
 row4 = [
     CutSphere(center=at(0, 3, 2.0), radius=4.0, cut_height=-2.0, **plastic(3)),     # flat-bottomed
     CutHollowSphere(center=at(1, 3, 4.0), radius=4.0, cut_height=2.0, thickness=0.5, **plastic(3)),  # a bowl
     SolidAngle(center=at(2, 3, 3.5), radius=6.0, half_angle=math.radians(35.0),       # an ice-cream cone,
                orientation=on_side, **plastic(3)),                                     # lying on its side
     DeathStar(center=at(3, 3, 4.0), ra=4.0, rb=2.5, d=4.0,                            # sphere with a spherical bite,
-              orientation=ti.Vector([0.0, math.sin(-math.pi / 4), 0.0, math.cos(-math.pi / 4)]),  # turned to face you
+              orientation=(0.0, math.sin(-math.pi / 4), 0.0, math.cos(-math.pi / 4)),  # turned to face you
               **plastic(3)),
     Polyhedron(center=at(4, 3, 0.0), points=tetrahedron, **plastic(3)),             # convex hull of the points
 ]

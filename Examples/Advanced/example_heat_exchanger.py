@@ -142,7 +142,6 @@ import sys
 from dataclasses import dataclass, fields
 
 import numpy as np
-import taichi as ti
 
 from fluidform.custom_sdf import CustomSDF
 from fluidform.geometry_object import Material
@@ -186,7 +185,7 @@ _MAX_PLUGS = 32
 
 
 def _glass(color, ior, metallic=0.0) -> Material:
-    return Material(color=ti.Vector(list(color)), alpha=0.3, metallic=metallic,
+    return Material(color=tuple(color), alpha=0.3, metallic=metallic,
                     roughness=0.0, ior=ior)
 
 
@@ -1075,7 +1074,7 @@ def build_heat_exchanger_objects(cutaway: bool = True, show_wall: bool = True,
     hot.material, cold.material = _glass(**HOT_GLASS), _glass(**COLD_GLASS)
     hot.printed = cold.printed = False
     housing = HeatExchangerPart(_HOUSING, d, plugs, cutaway=cutaway, info={"role": "Housing"})
-    housing.material = Material(color=ti.Vector(list(COPPER["color"])), alpha=1.0,
+    housing.material = Material(color=tuple(COPPER["color"]), alpha=1.0,
                                 metallic=1.0, roughness=COPPER["roughness"], ior=1.45)
     objects = [hot, cold, housing]
     if show_wall:
@@ -1387,8 +1386,6 @@ def build_heat_exchanger_scene(*, name="Gyroid Heat Exchanger", res=(1280, 720),
 
 
 if __name__ == "__main__":
-    import fluidform
-    fluidform.init()
     if "--report" in sys.argv:
         thermal_report()
     elif "--render" in sys.argv:

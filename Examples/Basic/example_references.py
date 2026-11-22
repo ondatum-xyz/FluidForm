@@ -29,12 +29,11 @@ laid out as one small worked example instead of scattered props:
 Run:
     python Examples/Basic/example_references.py
 
-Startup: about 11 s on a cold kernel cache, about 1 s once cached.
+Startup: about 4 s.
 """
 
 import os
 
-import taichi as ti
 
 from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.geometry_object import Material
@@ -46,13 +45,13 @@ mat = MaterialsLibrary()
 
 def solid(r, g, b):
     """Opaque matte colour — thin guide lines read better solid than glassy."""
-    return Material(color=ti.Vector([r, g, b]), alpha=1.0, metallic=0.0,
+    return Material(color=(r, g, b), alpha=1.0, metallic=0.0,
                     roughness=0.6, ior=1.5)
 
 
 def tinted_glass(r, g, b, alpha=0.12):
     """Very light translucent sheet so planes don't hide what's behind them."""
-    return Material(color=ti.Vector([r, g, b]), alpha=alpha, metallic=0.0,
+    return Material(color=(r, g, b), alpha=alpha, metallic=0.0,
                     roughness=0.0, ior=1.5)
 
 # ── Build volume ────────────────────────────────────────────────────────────
@@ -60,14 +59,14 @@ chamber = BuildVolume(center=[0.0, 50.0, 0.0], size=[100.0, 100.0, 100.0], shape
 
 # The located point P and its coordinates, relative to the world origin.
 PX, PY, PZ = 30.0, 25.0, -20.0
-ORIGIN = ti.Vector([0.0, 0.0, 0.0])
-P = ti.Vector([PX, PY, PZ])
+ORIGIN = (0.0, 0.0, 0.0)
+P = (PX, PY, PZ)
 
 # ── World origin ────────────────────────────────────────────────────────────
 gizmo_origin = Gizmo(center=ORIGIN, size=18.0, thickness=0.45)
 
 # ── Datum A: the build plate ────────────────────────────────────────────────
-plane_plate = RefPlane(center=ORIGIN, normal=ti.Vector([0.0, 1.0, 0.0]), thickness=0.02,
+plane_plate = RefPlane(center=ORIGIN, normal=(0.0, 1.0, 0.0), thickness=0.02,
                        clip_center=chamber.center_val, clip_size=chamber.size_val)
 plane_plate.material = mat.default_grey
 
@@ -75,11 +74,11 @@ plane_plate.material = mat.default_grey
 gizmo_p = Gizmo(center=P, size=7.0, thickness=0.22)
 
 # Walk the three axes: X to (PX, 0, 0), then Z to (PX, 0, PZ), then Y up to P.
-leg_x = RefLine(start=ORIGIN, end=ti.Vector([PX, 0.0, 0.0]), thickness=0.4)
+leg_x = RefLine(start=ORIGIN, end=(PX, 0.0, 0.0), thickness=0.4)
 leg_x.material = solid(0.85, 0.12, 0.12)
-leg_z = RefLine(start=ti.Vector([PX, 0.0, 0.0]), end=ti.Vector([PX, 0.0, PZ]), thickness=0.4)
+leg_z = RefLine(start=(PX, 0.0, 0.0), end=(PX, 0.0, PZ), thickness=0.4)
 leg_z.material = solid(0.15, 0.2, 0.9)
-leg_y = RefLine(start=ti.Vector([PX, 0.0, PZ]), end=P, thickness=0.4)
+leg_y = RefLine(start=(PX, 0.0, PZ), end=P, thickness=0.4)
 leg_y.material = solid(0.12, 0.7, 0.15)
 
 # Position vector straight from the origin to P.
@@ -90,13 +89,13 @@ line_vector.material = solid(0.95, 0.8, 0.1)
 # Clipped to a patch around P (rather than the whole chamber) so it frames the
 # point instead of covering the dimension chain. The vertical leg lies in this
 # plane; the X and Z legs meet it at right angles.
-plane_section = RefPlane(center=P, normal=ti.Vector([0.0, 0.0, 1.0]), thickness=0.02,
-                         clip_center=P, clip_size=ti.Vector([40.0, 40.0, 40.0]))
+plane_section = RefPlane(center=P, normal=(0.0, 0.0, 1.0), thickness=0.02,
+                         clip_center=P, clip_size=(40.0, 40.0, 40.0))
 plane_section.material = tinted_glass(0.2, 0.4, 0.95)
 
 # ── Height ruler, back-left corner ──────────────────────────────────────────
-ruler_base = ti.Vector([-40.0, 0.0, 40.0])
-ruler = RefLine(start=ruler_base, end=ti.Vector([-40.0, 80.0, 40.0]), thickness=0.45)
+ruler_base = (-40.0, 0.0, 40.0)
+ruler = RefLine(start=ruler_base, end=(-40.0, 80.0, 40.0), thickness=0.45)
 ruler.material = solid(0.95, 0.5, 0.1)
 gizmo_ruler = Gizmo(center=ruler_base, size=5.0, thickness=0.18)
 
@@ -104,8 +103,8 @@ gizmo_ruler = Gizmo(center=ruler_base, size=5.0, thickness=0.18)
 # Stands against the back wall (z = -45), facing +Z toward the default camera.
 image_path = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
                           "Library", "Images", "Checkerboard_pattern.png")
-ref_image = RefImage(image_path, center=ti.Vector([-22.0, 24.0, -45.0]), width=40.0,
-                     normal=ti.Vector([0.0, 0.0, 1.0]), up=ti.Vector([0.0, 1.0, 0.0]))
+ref_image = RefImage(image_path, center=(-22.0, 24.0, -45.0), width=40.0,
+                     normal=(0.0, 0.0, 1.0), up=(0.0, 1.0, 0.0))
 
 all_objects = [
     gizmo_origin, plane_plate, ref_image,
