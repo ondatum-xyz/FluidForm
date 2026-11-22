@@ -65,11 +65,8 @@ def _paint(obj):
 
 
 def _texture(obj):
-    """A RefImage's pixels as one array per texture (a fresh read would count as a change)."""
-    img = getattr(obj, "texture_image", None)
-    if img is None:
-        img = obj.texture_image = obj.texture.to_numpy()
-    return img
+    """A RefImage's pixels, (H, W, 4) float32."""
+    return obj.texture_image
 
 
 def editor(scene, fields=None):

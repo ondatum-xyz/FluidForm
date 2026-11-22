@@ -1,9 +1,8 @@
 """Emit an SDF IR tree as WGSL.
 
 The second backend (phase 4 of Docs/SDF_IR.md): text generation only, so it
-imports neither Taichi nor wgpu. The rules mirror ``taichi_lower`` node for
-node: the tree's *structure* (node types and STATIC fields) becomes code, and
-every PARAM is read from a storage buffer ``P`` at ``P[b + slot]``, with
+imports neither Taichi nor wgpu. The tree's *structure* (node types and
+STATIC fields) becomes code, and every PARAM is read from a storage buffer ``P`` at ``P[b + slot]``, with
 slots in ``nodes.param_values`` order and ``b`` a run-time base. Two trees of
 one structure therefore emit identical text, whatever their values.
 
