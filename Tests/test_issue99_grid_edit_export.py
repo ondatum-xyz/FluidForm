@@ -26,9 +26,11 @@ Run:
     python Tests/test_issue99_grid_edit_export.py
 """
 
+import atexit
 import contextlib
 import io
 import os
+import shutil
 import sys
 import tempfile
 
@@ -68,6 +70,7 @@ PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
 _failures = 0
 _TMP = tempfile.mkdtemp()
+atexit.register(shutil.rmtree, _TMP, ignore_errors=True)   # the STEP export alone is ~200 MB
 RES = 64  # export samples along the longest side
 
 
