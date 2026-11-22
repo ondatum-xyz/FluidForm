@@ -2,7 +2,7 @@ import numpy as np
 import taichi as ti
 from .geometry_object import GeometryObject, Material
 from .spatial_hash import SpatialHash
-from ._runtime import ensure_init
+from ._runtime import ensure_taichi as ensure_init
 
 # Half-width of the box update() keeps particles in (x and z).
 BOX_HALF = 20.0

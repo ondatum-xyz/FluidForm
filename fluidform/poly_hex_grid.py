@@ -1,5 +1,5 @@
 import taichi as ti
-from ._runtime import ensure_init
+from ._runtime import ensure_taichi as ensure_init
 
 @ti.data_oriented
 class PolyHexGrid:

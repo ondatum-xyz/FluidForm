@@ -20,7 +20,7 @@ import logging
 import taichi as ti
 import numpy as np
 from . import scene_sampling
-from ._runtime import ensure_init
+from ._runtime import ensure_taichi as ensure_init
 
 log = logging.getLogger("fluidform")
 
