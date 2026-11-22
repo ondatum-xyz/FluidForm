@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+---
+
+## 0.3.1 (22 November 2026)
+
+Rendering fixes for thin walls on WGSL (#286) and the red out-of-volume tint (#285). Shadows in lattice scenes
+are darker where light used to leak; bakes of `direct_sdf` parts keep walls thinner than a grid cell.
+
 - **The test runner cleans up after every suite.** `Tests/run_tests.py` gives each suite its own temp folder
   (`TMPDIR`, `TEMP` and `TMP` point at it) and deletes it when the suite ends, whether it passes, fails or times
   out. At the start of a run it also deletes `fluidform-test-*` folders over an hour old that a killed run left.
