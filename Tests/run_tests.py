@@ -178,6 +178,13 @@ SUITES: list[dict] = [
         "timeout": 900,
     },
     {
+        "name":    "wgsl_thin_wall",
+        "file":    "test_wgsl_thin_wall.py",
+        "desc":    "Rays and light through thin walls on WGSL (#286): a baked shell half a cell thick round a cavity shows no cavity and casts its full shadow (bake.keep_thin), shadow rays converge on the lattice goldens, trace hits on an over-estimating field are refined onto the surface (needs wgpu)",
+        "timeout": 600,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_grid",
         "file":    "test_wgsl_grid.py",
         "desc":    "The scene's baked grid in the WGSL renderer: the grid leaf and both cache modes, the field vs Taichi's sampler, nearest-object materials and grid normals, path tracing vs the analytic scene and Taichi's grid render, edits without a recompile, device limits (needs wgpu)",
@@ -187,7 +194,7 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_editor",
         "file":    "test_wgsl_editor.py",
-        "desc":    "The editor's view state in the WGSL renderer: slice and build-volume cuts, cut faces, the frame/floor/slice overlay vs Taichi's composite_overlays, occlusion, the picked object's tint, from_scene.editor (needs wgpu)",
+        "desc":    "The editor's view state in the WGSL renderer: slice and build-volume cuts, cut faces, the frame/floor/slice overlay vs Taichi's composite_overlays, occlusion, the picked object's tint, from_scene.editor, oob_mode 0/1/2 on box and cylinder volumes (#285) (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },

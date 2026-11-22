@@ -138,11 +138,141 @@ def _faces_reached(a) -> np.ndarray:
 
 
 GROW = 4               # times a box the part reaches past is grown before the bake gives up
+THIN_STEPS = 16        # sphere-trace steps along a cell edge looking for a wall
+THIN_MIN_STEP = 0.05   # of a cell: the thinnest wall the trace is sure to find
+THIN_DEPTH = 0.5       # of a cell: how far under a thin wall its vertices are pushed
 
+
+def _evaluate(prog, pts):
+    out = np.empty(len(pts), np.float32)
+    for s in range(0, len(pts), _CHUNK):
+        out[s:s + _CHUNK] = prog.evaluate(pts[s:s + _CHUNK])
+    return out
+
+
+def _trace(prog, org, dirs, start, limit, inside, min_step):
+    """Sphere-trace from each ``org`` along its unit ``dirs`` from ``start`` until
+    ``limit``: where the field first changes side (comes up over the surface where
+    ``inside``, else goes under it). Returns (found, distance). One evaluation per
+    step for every ray (a Taichi launch costs milliseconds)."""
+    s = start.astype(np.float64)
+    found = np.zeros(len(org), bool)
+    live = np.arange(len(org))
+    for _ in range(THIN_STEPS):
+        live = live[s[live] < limit[live]]
+        if not len(live):
+            break
+        f = _evaluate(prog, org[live] + s[live, None] * dirs[live])
+        crossed = np.where(inside[live], f > 0.0, f <= 0.0)
+        found[live[crossed]] = True
+        live = live[~crossed]
+        s[live] += np.maximum(np.abs(f[~crossed]), min_step[live])
+    return found, s
+
+
+def _thin_across(prog, q, h):
+    """Whether the part is under a cell thick across its surface at each ``q`` (in or
+    just under it): a cell in from ``q`` against the field's gradient is outside
+    again. An edge or an axis line grazing a curved surface also cuts through the
+    part over a short run, but the part is thick there, and is left alone."""
+    if not len(q):
+        return np.zeros(0, bool)
+    e = 0.1 * float(np.min(h))
+    off = np.concatenate([np.eye(3), -np.eye(3)]) * e
+    f = _evaluate(prog, (q[:, None, :] + off[None]).reshape(-1, 3)).reshape(len(q), 6)
+    g = f[:, :3] - f[:, 3:]
+    g /= np.maximum(np.linalg.norm(g, axis=1, keepdims=True), 1e-30)
+    return _evaluate(prog, q - g * float(np.max(h))) > 0.0
+
+
+def keep_thin(node, a, lo, h) -> int:
+    """Keep walls thinner than a cell in the vertex samples ``a`` (over ``lo`` with
+    cell ``h``), in place; returns the number of vertices changed.
+
+    Trilinear samples lose a wall thinner than a cell. One that lies between
+    two vertices on a cell edge leaves both positive, and the field between
+    them never goes under zero; one that holds a vertex just under its face
+    gives a pocket a fraction of a cell wide, and where the wall runs
+    diagonally through a cell the pockets of its corners don't meet. Either
+    way rays pass through the part and light leaks past it (#286). So the
+    vertices of a thin wall are pushed to at least ``THIN_DEPTH`` cells under
+    it, which holds the wall about a cell thick, within half a cell of where
+    it is. The field is a lower bound on the distance, so a sphere trace
+    along an edge can't step over a wall thicker than ``THIN_MIN_STEP`` cells:
+
+    - an edge whose ends are both over the surface but whose spheres don't
+      cover it (``a[v] + a[u] < h``) is traced; where it meets the surface,
+      both ends are pushed. A surface beside the edge (parallel to it, or
+      round a corner) has the same signature but no crossing.
+    - a vertex under the surface whose two neighbours along an axis are both
+      over it is traced both ways along the axis to where it comes out; if
+      the wall there is under a cell across, it is pushed.
+
+    Either way the part must also be under a cell thick across its surface
+    there (:func:`_thin_across`): a line grazing a curved surface cuts the
+    part over a short run too. A part thicker than a cell is left as it was."""
+    from . import taichi_lower
+    prog = taichi_lower.compile(node)
+    shape = np.asarray(a.shape)
+    flat = a.reshape(-1)
+    strides = np.array([shape[1] * shape[2], shape[2], 1])
+    eye = np.eye(3)
+    # every vertex involved is within a cell of the surface
+    near = np.flatnonzero(np.abs(flat) < float(np.max(h)))
+    coord = np.stack(np.unravel_index(near, a.shape), axis=1)
+    fn = flat[near]
+    mark = []
+    edges, inner = [], []      # (vertex, axis, start, limit [, below, above]) per trace
+    for k in range(3):
+        hk = float(h[k])
+        # a wall between two vertices over the surface: v, and u one cell on
+        v = near[(fn > 0.0) & (coord[:, k] < shape[k] - 1)]
+        fv, fu = flat[v], flat[v + strides[k]]
+        sel = (fu > 0.0) & (fv + fu < hk * (1.0 - 1e-4))
+        edges.append((v[sel], np.full(sel.sum(), k), fv[sel], hk - fu[sel]))
+        # a vertex in a wall with both neighbours along the axis outside it
+        m = near[(fn <= 0.0) & (coord[:, k] > 0) & (coord[:, k] < shape[k] - 1)]
+        f0, fm, fp = -flat[m], flat[m - strides[k]], flat[m + strides[k]]
+        sel = (fm > 0.0) & (fp > 0.0)
+        m, f0, fm, fp = m[sel], f0[sel], fm[sel], fp[sel]
+        # it comes out between |a[m]| and h - a[+] above (and as much below)
+        sure = (hk - fp) + (hk - fm) < hk
+        mark.append(m[sure][_thin_across(prog, lo + np.stack(np.unravel_index(m[sure], a.shape), axis=1) * h, h)])
+        sel = ~sure & (2.0 * f0 < hk)
+        inner.append((m[sel], np.full(sel.sum(), k), f0[sel], hk - fp[sel], hk - fm[sel]))
+    ev, ek, es, el = (np.concatenate(x) for x in zip(*edges))
+    iv, ik, i_s, iup, idn = (np.concatenate(x) for x in zip(*inner))
+    ne = len(ev)
+    if ne + len(iv):
+        # over the surface along each edge, and up out of the wall from each inner vertex
+        vs, ks = np.concatenate([ev, iv]), np.concatenate([ek, ik])
+        org = lo + np.stack(np.unravel_index(vs, a.shape), axis=1) * h
+        hit, dist = _trace(prog, org, eye[ks], np.concatenate([es, i_s]), np.concatenate([el, iup]),
+                           np.arange(len(vs)) >= ne, THIN_MIN_STEP * h[ks])
+        hit_e = np.flatnonzero(hit[:ne])
+        q = org[hit_e] + dist[hit_e, None] * eye[ek[hit_e]]
+        thin = _thin_across(prog, q, h)
+        mark += [ev[hit_e[thin]], ev[hit_e[thin]] + strides[ek[hit_e[thin]]]]
+        up = np.minimum(dist[ne:], iup)
+        hk = h[ik]
+        sel = up + i_s < hk
+        # and down
+        iv, ik, i_s, idn, up, hk, org = iv[sel], ik[sel], i_s[sel], idn[sel], up[sel], hk[sel], org[ne:][sel]
+        if len(iv):
+            _, dn = _trace(prog, org, -eye[ik], i_s, np.minimum(idn, hk - up), np.ones(len(iv), bool),
+                           THIN_MIN_STEP * hk)
+            sel = up + np.minimum(dn, idn) < hk
+            mark.append(iv[sel][_thin_across(prog, org[sel], h)])
+    idx = np.unique(np.concatenate(mark))
+    depth = np.float32(-THIN_DEPTH * float(np.min(h)))
+    idx = idx[flat[idx] > depth]
+    flat[idx] = depth
+    return int(len(idx))
 
 def bake(node, lo, hi, cells=CELLS) -> n.GridSDF:
     """A GridSDF (vertex samples, mode 2) of ``node`` over lo..hi (tightened to the
-    surface) padded by PAD cells; grown on the sides the part reaches past."""
+    surface) padded by PAD cells; grown on the sides the part reaches past. Walls
+    thinner than a cell are kept (:func:`keep_thin`)."""
     from .grids import Grid
     lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
     for attempt in range(GROW + 1):
@@ -161,6 +291,7 @@ def bake(node, lo, hi, cells=CELLS) -> n.GridSDF:
         ext = np.maximum(hi - lo, 1e-3)
         lo, hi = lo - reached[:, 0] * ext, hi + reached[:, 1] * ext
     lo, hi = glo, ghi
+    keep_thin(node, a, lo, (hi - lo) / (np.asarray(shape) - 1))
     scale = tuple(float(v) for v in (np.asarray(shape) - 1) / (hi - lo))
     return n.GridSDF(tuple(lo), scale, tuple(hi), Grid(array=a), 2, max(_face_min(a), 0.0))
 

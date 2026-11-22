@@ -18,6 +18,9 @@ build volume's frame and floor, the slice planes, the build-volume clip
   E5  the picked object is tinted on the display; changing only the pick
       re-tints without a restart
   E6  from_scene.editor reads a Scene's volume, slices, clip and pick
+  E7  oob_mode on a box half inside a box and a cylinder volume (#285): mode 0
+      clips the outside half away, mode 1 tints it red and leaves the inside half
+      as mode 2 draws it, and mode 2 draws as with no volume
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_editor.py
@@ -360,6 +363,62 @@ def test_from_scene(W):
     check("no clip, no pick", not e.clip and e.highlight == -1)
 
 
+def _sd_volume(p, v):
+    q = p - np.asarray(v.center)
+    if v.shape == 1:
+        return _sd_cylinder(q, v.bounds[1], v.bounds[0])
+    return _sd_box(q, np.asarray(v.bounds))
+
+
+def test_oob_modes(wgsl_run, W):
+    print("E7 oob_mode 0 / 1 / 2 on a box half inside the volume")
+    from fluidform.ir.from_scene import editor
+    cam, tgt, res = (-6.0, 10.0, -22.0), (0.0, 0.0, 0.0), (160, 100)
+    m = [W.Material((0.6, 0.6, 0.6))]
+    L = [W.Light((0.3, 1.0, -0.6))]
+    for name, bv in (("box", BuildVolume((5, 0, 0), (10, 12, 12))),
+                     ("cylinder", BuildVolume((5, 0, 0), (10, 12, 10), shape="cylinder"))):
+        objs = [Box(center=V(0, 0, 0), bounds=V(10, 4, 4))]
+        sc = Scene(name="oob", res=RES, objects=objs, headless=True, build_volume=bv)
+        sc.show_bbox = sc.show_floor = False
+        sc.sync_objects_to_gpu()
+        sc.sync_uniforms()
+        ws = wgsl_run.WgslScene([o.to_ir() for o in objs])
+        ws.set_editor(W.Editor())
+        none = ws.render(cam, tgt, m, L, res=res, t_max=200)
+        depth, ids, _ = ws.trace(cam, tgt, res=res, t_max=200)
+        hit = ids >= 0
+        pts = np.zeros(hit.shape + (3,))
+        for i, j in np.argwhere(hit):
+            o, d = ws.pixel_ray(cam, tgt, res, i, j)
+            pts[i, j] = np.asarray(o) + depth[i, j] * np.asarray(d)
+        e = editor(sc)
+        vd = _sd_volume(pts.reshape(-1, 3), e.volume).reshape(hit.shape)
+        out, inn = hit & (vd > 0.3), hit & (vd < -0.3)
+        imgs = {}
+        for mode in (0, 1, 2):
+            sc.oob_mode = mode
+            ws.set_editor(editor(sc))
+            imgs[mode] = ws.render(cam, tgt, m, L, res=res, t_max=200)
+            if mode == 0:
+                clipped = ws.trace(cam, tgt, res=res, t_max=200)
+        img0, img1, img2 = imgs[0], imgs[1], imgs[2]
+        d_c, i_c, _ = clipped
+        kept = np.zeros(hit.shape, bool)
+        for i, j in np.argwhere(i_c >= 0):
+            o, d = ws.pixel_ray(cam, tgt, res, i, j)
+            kept[i, j] = _sd_volume((np.asarray(o) + d_c[i, j] * np.asarray(d))[None], e.volume)[0] > 1e-2
+        check(f"{name}: both halves in view", out.sum() > 300 and inn.sum() > 300, f"{out.sum()} out, {inn.sum()} in")
+        check(f"{name}, mode 0: nothing drawn outside the volume", int(kept.sum()) == 0
+              and (i_c[inn] >= 0).all(), f"{int(kept.sum())} hits outside")
+        red = (img1[..., 0] > 1.5 * img1[..., 1] + 0.02) & (img1[..., 0] > 1.5 * img1[..., 2] + 0.02)
+        check(f"{name}, mode 1: the outside half is red", red[out].mean() > 0.98, f"{red[out].mean():.3f}")
+        check(f"{name}, mode 1: the inside half as mode 2", np.abs(img1 - img2).max(-1)[inn].max() < 1e-5
+              and not red[inn].any(), f"max {np.abs(img1 - img2).max(-1)[inn].max():.2e}")
+        check(f"{name}, mode 2: as with no volume", np.abs(img2 - none).max() < 1e-5,
+              f"max {np.abs(img2 - none).max():.2e}")
+
+
 if __name__ == "__main__":
     try:
         from fluidform.ir import wgsl_run
@@ -375,6 +434,7 @@ if __name__ == "__main__":
     test_occlusion(wgsl_run, W)
     test_pick(wgsl_run, W)
     test_from_scene(W)
+    test_oob_modes(wgsl_run, W)
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
