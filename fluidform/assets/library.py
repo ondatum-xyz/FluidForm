@@ -1,7 +1,5 @@
-import taichi as ti
 from ..geometry_object import Material
 
-@ti.data_oriented
 class MaterialsLibrary:
     def __init__(self):
         pass
@@ -9,7 +7,7 @@ class MaterialsLibrary:
     @property
     def red_glass(self):
         return Material(
-            color=ti.Vector([0.8, 0.05, 0.05]), # Deep red
+            color=(0.8, 0.05, 0.05), # Deep red
             alpha=0.3,                        # Transparent
             metallic=0.0,                     # Dielectric
             roughness=0.00,                   # Very smooth
@@ -19,7 +17,7 @@ class MaterialsLibrary:
     @property
     def cyan_glass(self):
         return Material(
-            color=ti.Vector([0.1, 0.9, 0.95]), # Cyan/Water
+            color=(0.1, 0.9, 0.95), # Cyan/Water
             alpha=0.3,                        # Very Transparent
             metallic=0.0,
             roughness=0.02,                   # Ultra smooth
@@ -29,7 +27,7 @@ class MaterialsLibrary:
     @property
     def green_glass(self):
         return Material(
-            color=ti.Vector([0.1, 0.8, 0.2]),
+            color=(0.1, 0.8, 0.2),
             alpha=0.3,
             metallic=0.0,
             roughness=0.00,
@@ -39,7 +37,7 @@ class MaterialsLibrary:
     @property
     def blue_glass(self):
         return Material(
-            color=ti.Vector([0.1, 0.2, 0.9]),
+            color=(0.1, 0.2, 0.9),
             alpha=0.3,
             metallic=0.0,
             roughness=0.05,
@@ -49,7 +47,7 @@ class MaterialsLibrary:
     @property
     def yellow_glass(self):
         return Material(
-            color=ti.Vector([0.9, 0.9, 0.1]),
+            color=(0.9, 0.9, 0.1),
             alpha=0.4,
             metallic=0.0,
             roughness=0.00,
@@ -59,7 +57,7 @@ class MaterialsLibrary:
     @property
     def purple_glass(self):
         return Material(
-            color=ti.Vector([0.6, 0.1, 0.8]),
+            color=(0.6, 0.1, 0.8),
             alpha=0.3,
             metallic=0.0,
             roughness=0.00,
@@ -69,7 +67,7 @@ class MaterialsLibrary:
     @property
     def orange_glass(self):
         return Material(
-            color=ti.Vector([0.9, 0.5, 0.1]),
+            color=(0.9, 0.5, 0.1),
             alpha=0.3,
             metallic=0.0,
             roughness=0.00,
@@ -79,7 +77,7 @@ class MaterialsLibrary:
     @property
     def clear_glass(self):
         return Material(
-            color=ti.Vector([0.95, 0.95, 0.95]),
+            color=(0.95, 0.95, 0.95),
             alpha=0.1,
             metallic=0.0,
             roughness=0.00,
@@ -89,7 +87,7 @@ class MaterialsLibrary:
     @property
     def matte_white(self):
         return Material(
-            color=ti.Vector([0.9, 0.9, 0.9]),
+            color=(0.9, 0.9, 0.9),
             alpha=1.0,
             metallic=0.0,
             roughness=1.0,
@@ -99,7 +97,7 @@ class MaterialsLibrary:
     @property
     def default_grey(self):
         return Material(
-            color=ti.Vector([0.7, 0.7, 0.7]),
+            color=(0.7, 0.7, 0.7),
             alpha=1.0,
             metallic=0.0,
             roughness=0.0,
@@ -110,7 +108,7 @@ class MaterialsLibrary:
         # Patinated, aged copper — desaturated from the rosy chrome preset and
         # noticeably rough so it reads as "dull metal" rather than mirror.
         return Material(
-            color=ti.Vector([0.78, 0.50, 0.36]),
+            color=(0.78, 0.50, 0.36),
             alpha=1.0,
             metallic=1.0,
             roughness=0.55,
@@ -120,7 +118,7 @@ class MaterialsLibrary:
     @property
     def stainless_steel(self):
         return Material(
-            color=ti.Vector([0.75, 0.75, 0.75]),
+            color=(0.75, 0.75, 0.75),
             alpha=1.0,
             metallic=1.0,
             roughness=0.22,
@@ -130,7 +128,7 @@ class MaterialsLibrary:
     @property
     def platinum(self):
         return Material(
-            color=ti.Vector([0.85, 0.85, 0.88]),
+            color=(0.85, 0.85, 0.88),
             alpha=1.0,
             metallic=1.0,
             roughness=0.12,
@@ -140,7 +138,7 @@ class MaterialsLibrary:
     @property
     def black_anodized(self):
         return Material(
-            color=ti.Vector([0.05, 0.05, 0.05]),
+            color=(0.05, 0.05, 0.05),
             alpha=1.0,
             metallic=0.9,
             roughness=0.35,
@@ -150,7 +148,7 @@ class MaterialsLibrary:
     @property
     def gold(self):
         return Material(
-            color=ti.Vector([1.0, 0.78, 0.34]),
+            color=(1.0, 0.78, 0.34),
             alpha=1.0,
             metallic=1.0,
             roughness=0.22,
@@ -160,7 +158,7 @@ class MaterialsLibrary:
     @property
     def aluminum(self):
         return Material(
-            color=ti.Vector([0.8, 0.82, 0.85]),
+            color=(0.8, 0.82, 0.85),
             alpha=1.0,
             metallic=1.0,
             roughness=0.28,
@@ -172,7 +170,7 @@ class MaterialsLibrary:
         # As-printed LPBF AlSi10Mg: darker and far rougher than polished
         # `aluminum` (Ra ~6-12 um reads as a broad microfacet lobe).
         return Material(
-            color=ti.Vector([0.28, 0.285, 0.29]),
+            color=(0.28, 0.285, 0.29),
             alpha=1.0,
             metallic=1.0,
             roughness=0.75,
@@ -183,7 +181,7 @@ class MaterialsLibrary:
     def bronze(self):
         # Aged bronze — noticeably matte.
         return Material(
-            color=ti.Vector([0.72, 0.48, 0.22]),
+            color=(0.72, 0.48, 0.22),
             alpha=1.0,
             metallic=1.0,
             roughness=0.50,
@@ -193,7 +191,7 @@ class MaterialsLibrary:
     @property
     def vapor(self):
         return Material(
-            color=ti.Vector([0.9, 0.95, 1.0]), # Pale blue-white
+            color=(0.9, 0.95, 1.0), # Pale blue-white
             alpha=0.05,                        # Very transparent base
             metallic=0.0,
             roughness=0.5,

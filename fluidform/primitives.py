@@ -1,19 +1,16 @@
-import taichi as ti
 import math
 import numpy as np
 from .geometry_object import GeometryObject
 from dataclasses import dataclass
 from typing import Optional
-from ._runtime import ensure_init
+from .vec import Vec
 
-@ti.data_oriented
 class Primitives(GeometryObject):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
-@ti.data_oriented
 class Box(Primitives):
-    def __init__(self, center, bounds, orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+    def __init__(self, center, bounds, orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center = center
         self.bounds = bounds
@@ -24,7 +21,6 @@ class Box(Primitives):
         return ((-float(b[0]), -float(b[1]), -float(b[2])),
                 (float(b[0]), float(b[1]), float(b[2])))
 
-@ti.data_oriented
 class Sphere(Primitives):
     def __init__(self, center, radius, **kwargs):
         super().__init__(**kwargs)
@@ -35,9 +31,8 @@ class Sphere(Primitives):
         r = float(self.radius)
         return ((-r, -r, -r), (r, r, r))
 
-@ti.data_oriented
 class Torus(Primitives):
-    def __init__(self, center, tx, ty, orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+    def __init__(self, center, tx, ty, orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center = center
         self.tx = tx
@@ -49,9 +44,8 @@ class Torus(Primitives):
         ty = float(self.ty)
         return ((-rr, -ty, -rr), (rr, ty, rr))
 
-@ti.data_oriented
 class Cylinder(Primitives):
-    def __init__(self, radius, height, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+    def __init__(self, radius, height, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.radius = radius
         self.height = height
@@ -63,9 +57,8 @@ class Cylinder(Primitives):
         hh = float(self.height) * 0.5
         return ((-r, -hh, -r), (r, hh, r))
 
-@ti.data_oriented
 class Pipe(Primitives):
-    def __init__(self, height, radius, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+    def __init__(self, height, radius, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.height = height
         self.radius = radius
@@ -78,8 +71,8 @@ class Pipe(Primitives):
         hh = float(self.height) * 0.5
         return ((-r, -hh, -r), (r, hh, r))
 
-def Capsule(height, radius, center=ti.Vector([0.0, 0.0, 0.0]),
-            orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+def Capsule(height, radius, center=(0.0, 0.0, 0.0),
+            orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
     """Capsule (cylinder capped with hemispheres), along the local Y axis.
 
     A capsule is mathematically a RoundCone with equal end radii
@@ -93,15 +86,14 @@ def Capsule(height, radius, center=ti.Vector([0.0, 0.0, 0.0]),
     ----------
     height      : float — distance between the two hemisphere centres
     radius      : float — capsule radius
-    center      : ti.Vector([x, y, z])
+    center      : (x, y, z)
     orientation : quaternion (xyzw)
     """
     return RoundCone(center=center, r1=radius, r2=radius, height=height,
                       orientation=orientation, **kwargs)
 
-@ti.data_oriented
 class Cone(Primitives):
-    def __init__(self, radius_1, radius_2, height, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+    def __init__(self, radius_1, radius_2, height, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.r1 = radius_1
         self.r2 = radius_2
@@ -114,9 +106,8 @@ class Cone(Primitives):
         hh = float(self.h) * 0.5
         return ((-rr, -hh, -rr), (rr, hh, rr))
 
-@ti.data_oriented
 class Helix(Primitives):
-    def __init__(self, radius, height, pitch, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+    def __init__(self, radius, height, pitch, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.radius = radius
         self.height = height
@@ -130,7 +121,6 @@ class Helix(Primitives):
         hh = float(self.height) * 0.5
         return ((-r, -hh, -r), (r, hh, r))
 
-@ti.data_oriented
 class Pyramid(Primitives):
     """Square-base pyramid, exact SDF (IQ sdPyramid).
 
@@ -142,7 +132,7 @@ class Pyramid(Primitives):
     renders and exports) used the exact SDF at ``base_size`` across. Both
     now use the exact one, so the rendered shape is unchanged.
     """
-    def __init__(self, height, base_size, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+    def __init__(self, height, base_size, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.h = height
         self.base = base_size
@@ -156,7 +146,6 @@ class Pyramid(Primitives):
         hh = float(self.h) * 0.5
         return ((-hb, -hh, -hb), (hb, hh, hb))
 
-@ti.data_oriented
 def _hull_planes(points):
     """Outward face planes (normals, offsets) of the convex hull of ``points``.
 
@@ -180,135 +169,67 @@ def _hull_planes(points):
             continue
         normals.append(n)
         dists.append(d)
-    return ([ti.Vector([float(c) for c in n]) for n in normals],
+    return ([Vec(n) for n in normals],
             [float(d) for d in dists])
 
 
 class Polyhedron(Primitives):
-    def __init__(self, points, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), grid_res=32, **kwargs):
-        ensure_init()
+    """The convex hull of ``points``: its face planes, and their distance baked
+    into a ``grid_res``-cubed grid (the IR samples the grid inside it and the
+    planes outside)."""
+
+    def __init__(self, points, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), grid_res=32, **kwargs):
         super().__init__(**kwargs)
         self.center = center
         self.orientation = orientation
         self.grid_res = grid_res
-        self.bounds = ti.Vector([0.0, 0.0, 0.0])
+        self.bounds = Vec(0.0, 0.0, 0.0)
 
         # --- 3D convex hull -> face planes ---
         planes_n, planes_d = _hull_planes(points)
         if not planes_n:
             # Fewer than 4 points, or all coplanar/collinear: no solid.
             self.num_planes = 0
-            self.plane_normals = ti.Vector.field(3, dtype=ti.f32, shape=1)
-            self.plane_dists = ti.field(dtype=ti.f32, shape=1)
-            self.grid_min = ti.Vector([0.0, 0.0, 0.0])
-            self.grid_max = ti.Vector([0.0, 0.0, 0.0])
-            self.grid_size = ti.Vector([0.0, 0.0, 0.0])
-            self.inv_grid_size = ti.Vector([0.0, 0.0, 0.0])
-            self.sdf_field = ti.field(dtype=ti.f32, shape=(1, 1, 1))
+            self.plane_normals = np.zeros((1, 3), np.float32)
+            self.plane_dists = np.zeros(1, np.float32)
+            self.grid_min = Vec(0.0, 0.0, 0.0)
+            self.grid_max = Vec(0.0, 0.0, 0.0)
+            self.grid_size = Vec(0.0, 0.0, 0.0)
+            self.inv_grid_size = Vec(0.0, 0.0, 0.0)
+            self.sdf_field = np.zeros((1, 1, 1), np.float32)
             return
 
-        pts = [ti.Vector(p) for p in points]
-
         self.num_planes = len(planes_n)
-        self.plane_normals = ti.Vector.field(3, dtype=ti.f32, shape=self.num_planes)
-        self.plane_dists = ti.field(dtype=ti.f32, shape=self.num_planes)
-        # Allocated here rather than beside bake_sdf() below -- same
-        # placement constraint as Spline (issue #94): the Python-scope
-        # writes just below materialize every pending field as one SNode
-        # tree, and on Metal each tree costs a buffer binding against a hard
-        # ~30 cap. Allocating sdf_field after those writes made it a second
-        # tree, halving how many Polyhedra a scene can hold (~14 -> ~29 with
-        # this ordering). self.grid_res is set at the top of __init__.
-        self.sdf_field = ti.field(dtype=ti.f32, shape=(self.grid_res, self.grid_res, self.grid_res))
-
-        for i in range(self.num_planes):
-            self.plane_normals[i] = planes_n[i]
-            self.plane_dists[i] = planes_d[i]
+        self.plane_normals = np.array(planes_n, np.float32).reshape(-1, 3)
+        self.plane_dists = np.array(planes_d, np.float32)
 
         # --- Voxel Grid Setup for SDF Baking ---
-        min_b = ti.Vector([1e10, 1e10, 1e10])
-        max_b = ti.Vector([-1e10, -1e10, -1e10])
-        for p in pts:
-            for k in range(3):
-                min_b[k] = min(min_b[k], p[k])
-                max_b[k] = max(max_b[k], p[k])
-        
+        pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
+        min_b, max_b = pts.min(axis=0), pts.max(axis=0)
+
         # Calculate bounds for SceneRenderer
-        self.bounds = ti.Vector([
-            max(abs(min_b.x), abs(max_b.x)),
-            max(abs(min_b.y), abs(max_b.y)),
-            max(abs(min_b.z), abs(max_b.z))
-        ])
-        
+        self.bounds = Vec(np.maximum(np.abs(min_b), np.abs(max_b)))
+
         padding = 1.0
-        self.grid_min = min_b - padding
-        self.grid_max = max_b + padding
+        self.grid_min = Vec(min_b - padding)
+        self.grid_max = Vec(max_b + padding)
         self.grid_size = self.grid_max - self.grid_min
-        self.inv_grid_size = ti.Vector([1.0 / self.grid_size[0] if self.grid_size[0] > 1e-6 else 0.0, 
-                                        1.0 / self.grid_size[1] if self.grid_size[1] > 1e-6 else 0.0,
-                                        1.0 / self.grid_size[2] if self.grid_size[2] > 1e-6 else 0.0])
-        
-        # (sdf_field allocated above, before the plane-field writes -- #94.)
+        self.inv_grid_size = Vec([1.0 / s if s > 1e-6 else 0.0 for s in self.grid_size])
         self.bake_sdf()
 
-    @ti.kernel
     def bake_sdf(self):
-        for I in ti.grouped(self.sdf_field):
-            uvw = (I + 0.5) / self.grid_res
-            p = self.grid_min + uvw * self.grid_size
-            
-            d = -1e10
-            # The SDF of a convex polyhedron is the max distance to any of its planes
-            for i in range(self.num_planes):
-                dist = p.dot(self.plane_normals[i]) - self.plane_dists[i]
-                d = ti.max(d, dist)
-            self.sdf_field[I] = d
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-
-        # Map world position to grid coordinates
-        p_grid = (p_local - self.grid_min) * self.inv_grid_size * self.grid_res
-        
-        d = 0.0
-        # Check if inside the grid for interpolation
-        if p_grid.x >= 0.5 and p_grid.x < self.grid_res - 1.5 and \
-           p_grid.y >= 0.5 and p_grid.y < self.grid_res - 1.5 and \
-           p_grid.z >= 0.5 and p_grid.z < self.grid_res - 1.5:
-            
-            # Trilinear Interpolation
-            base = ti.floor(p_grid - 0.5)
-            frac = p_grid - 0.5 - base
-            base_i = ti.cast(base, ti.i32)
-            
-            c000 = self.sdf_field[base_i]
-            c100 = self.sdf_field[base_i + ti.Vector([1, 0, 0])]
-            c010 = self.sdf_field[base_i + ti.Vector([0, 1, 0])]
-            c110 = self.sdf_field[base_i + ti.Vector([1, 1, 0])]
-            c001 = self.sdf_field[base_i + ti.Vector([0, 0, 1])]
-            c101 = self.sdf_field[base_i + ti.Vector([1, 0, 1])]
-            c011 = self.sdf_field[base_i + ti.Vector([0, 1, 1])]
-            c111 = self.sdf_field[base_i + ti.Vector([1, 1, 1])]
-            
-            c00 = ti.math.mix(c000, c100, frac.x)
-            c10 = ti.math.mix(c010, c110, frac.x)
-            c01 = ti.math.mix(c001, c101, frac.x)
-            c11 = ti.math.mix(c011, c111, frac.x)
-            
-            c0 = ti.math.mix(c00, c10, frac.y)
-            c1 = ti.math.mix(c01, c11, frac.y)
-            
-            d = ti.math.mix(c0, c1, frac.z)
-        else:
-            # Fallback to exact SDF calculation if outside the grid
-            d = -1e10
-            for i in range(self.num_planes):
-                dist = p_local.dot(self.plane_normals[i]) - self.plane_dists[i]
-                d = ti.max(d, dist)
-        return d
-
-
+        """Fill ``sdf_field``: the max of the plane distances at each cell centre."""
+        res = self.grid_res
+        c = (np.arange(res, dtype=np.float32) + 0.5) / res
+        n = self.plane_normals
+        gmin = np.asarray(self.grid_min, np.float32)
+        gsize = np.asarray(self.grid_size, np.float32)
+        x, y, z = (gmin[k] + c * gsize[k] for k in range(3))
+        d = np.full((res, res, res), -1e10, np.float32)
+        for i in range(self.num_planes):
+            np.maximum(d, (x[:, None, None] * n[i, 0] + y[None, :, None] * n[i, 1]
+                           + z[None, None, :] * n[i, 2]) - self.plane_dists[i], out=d)
+        self.sdf_field = d
 def _cross3(a, b):
     """3-vector cross product; np.cross's per-call overhead dominated
     Spline's frame loop."""
@@ -317,10 +238,92 @@ def _cross3(a, b):
     return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0])
 
 
-@ti.data_oriented
+def _flatten_bvh(obj, nodes):
+    """``obj.bvh_min``/``bvh_max`` (float32) and ``bvh_left``/``bvh_right``/``bvh_seg``
+    (int32) arrays from a list of BVH node dicts."""
+    k = len(nodes)
+    obj.bvh_min = np.array([np.asarray(nd['min'], np.float64) for nd in nodes], np.float32).reshape(k, 3)
+    obj.bvh_max = np.array([np.asarray(nd['max'], np.float64) for nd in nodes], np.float32).reshape(k, 3)
+    obj.bvh_left = np.array([nd['left'] for nd in nodes], np.int32)
+    obj.bvh_right = np.array([nd['right'] for nd in nodes], np.int32)
+    obj.bvh_seg = np.array([nd['seg'] for nd in nodes], np.int32)
+
+
+def _capsule_dist(seg_a, seg_b, r_a, r_b):
+    """``dist(p, s)``: from points ``p`` (M, 3) to the tapered capsules ``s`` (M,),
+    radius ``r_a`` at ``seg_a`` running to ``r_b`` at ``seg_b``."""
+    a, b = np.asarray(seg_a, np.float64), np.asarray(seg_b, np.float64)
+    ra, rb = np.asarray(r_a, np.float64), np.asarray(r_b, np.float64)
+    ba = b - a
+    bb = np.einsum("ij,ij->i", ba, ba)
+    inv_bb = np.where(bb > 0.0, 1.0 / np.where(bb > 0.0, bb, 1.0), 0.0)   # a zero-length segment is its point
+
+    def dist(p, s):
+        pa = p - a[s]
+        h = np.clip(np.einsum("ij,ij->i", pa, ba[s]) * inv_bb[s], 0.0, 1.0)
+        return np.linalg.norm(pa - ba[s] * h[:, None], axis=1) - (ra[s] * (1.0 - h) + rb[s] * h)
+    return dist
+
+
+def _bake_segments(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off, chunk=1 << 16):
+    """A ``res``-cubed float32 grid of the min over segments of ``dist(p, s)`` at
+    the cell centres ``grid_min + (I + 0.5) / res * grid_size``.
+
+    ``dist(p, s)`` is the shape around segment ``s`` (points ``p`` (M, 3), one
+    segment index per point), bracketed by the distance ``dl`` to its centre
+    line: ``dl - hi_off[s] <= dist <= dl - lo_off[s]``.
+
+    Exact, without trying every segment at every cell: the segments are cut
+    into pieces no longer than a cell, and a k-d tree over the pieces' middles
+    gives each cell its nearest segment (distance ``f0``) and then every piece
+    within ``f0 + max(hi_off) + half a piece`` -- the only segments that can
+    come closer.
+    """
+    from scipy.spatial import cKDTree
+
+    a = np.asarray(seg_a, np.float64).reshape(-1, 3)
+    b = np.asarray(seg_b, np.float64).reshape(-1, 3)
+    nseg = len(a)
+    if nseg == 0 or res <= 0:
+        return np.full((res, res, res), 1e10, np.float32)
+    hi_off = np.broadcast_to(np.asarray(hi_off, np.float64), (nseg,))
+    gmin = np.asarray(grid_min, np.float64).reshape(3)
+    cell = np.asarray(grid_size, np.float64).reshape(3) / res
+
+    ba = b - a
+    length = np.linalg.norm(ba, axis=1)
+    piece = max(float(cell.min()), 1e-9)
+    n_pieces = np.maximum(1, np.ceil(length / piece)).astype(np.int64)
+    seg_of = np.repeat(np.arange(nseg), n_pieces)
+    first = np.cumsum(n_pieces) - n_pieces
+    t = (np.arange(len(seg_of)) - first[seg_of] + 0.5) / n_pieces[seg_of]
+    tree = cKDTree(a[seg_of] + ba[seg_of] * t[:, None])
+    slack = float(hi_off.max()) + 0.5 * float(np.max(length / n_pieces))
+
+    ax = [gmin[k] + (np.arange(res) + 0.5) * cell[k] for k in range(3)]
+    grid = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
+    out = np.empty(len(grid))
+    for c0 in range(0, len(grid), chunk):
+        p = grid[c0:c0 + chunk]
+        _, i0 = tree.query(p, workers=-1)
+        f0 = np.asarray(dist(p, seg_of[i0]), np.float64)
+        f0 = np.where(np.isnan(f0), np.inf, f0)
+        radius = np.maximum(np.where(np.isfinite(f0), f0, 1e30) + slack, 0.0)
+        near = tree.query_ball_point(p, radius, workers=-1)
+        counts = np.fromiter((len(x) for x in near), np.int64, len(near))
+        if counts.sum():
+            vox = np.repeat(np.arange(len(p)), counts)
+            segs = seg_of[np.concatenate([np.asarray(x, np.int64) for x in near if x])]
+            pair = np.unique(vox * nseg + segs)          # one try per (cell, segment)
+            vox, segs = pair // nseg, pair % nseg
+            d = np.asarray(dist(p[vox], segs), np.float64)
+            np.minimum.at(f0, vox, np.where(np.isnan(d), np.inf, d))
+        out[c0:c0 + chunk] = f0
+    out[~np.isfinite(out)] = 1e10
+    return out.reshape(res, res, res).astype(np.float32)
+
 class Spline(Primitives):
     def __init__(self, points, radius=0.1, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=False, tolerance=0.01, **kwargs):
-        ensure_init()
         super().__init__(**kwargs)
         
         # Construction maths is NumPy float64 (issue #178). It used to be
@@ -396,63 +399,28 @@ class Spline(Primitives):
                 tangents[-1] = self._normalized(spine[-1] - spine[-2])
             frames_n, frames_b = self._transport_frames(tangents)
 
-        # --- Store Segments ---
-        self.seg_a = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
-        self.seg_b = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
-        self.seg_n_a = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
-        self.seg_n_b = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
-        self.seg_b_a = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
-        self.seg_b_b = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
-        self.seg_r_a = ti.field(dtype=ti.f32, shape=self.num_segments)
-        self.seg_r_b = ti.field(dtype=ti.f32, shape=self.num_segments)
-
-        # Allocated HERE, not next to bake_sdf() below, and this placement is
-        # load-bearing (issue #94). Taichi accumulates ti.field() calls into
-        # one pending FieldsBuilder and materializes it as a single SNode
-        # tree at the next kernel launch *or Python-scope field access*. On
-        # Metal each SNode tree costs one buffer binding in every kernel that
-        # samples the scene, and the hard cap is ~30 -- past it, compilation
-        # fails inside generated Metal source with "'buffer' attribute
-        # parameter is out of bounds", naming nothing in this codebase.
-        #
-        # _build_bvh() below writes its fields (from_numpy, a kernel launch),
-        # which materializes everything pending. Allocating sdf_field after
-        # that (where it reads more naturally, beside its bake) put it in a
-        # second tree, costing 2 trees per Spline and capping a scene at
-        # ~14 Splines. Allocating it before that first write folds it into
-        # the same tree as the segment/BVH fields: 1 tree, ~29 Splines.
-        # Only grid_res is needed here; grid_min/size are computed below and
-        # consumed by bake_sdf(), which runs after both.
-        self.sdf_field = ti.field(dtype=ti.f32, shape=(grid_res, grid_res, grid_res))
-
-        # --- BVH Construction ---
-        # (allocates the bvh_* fields, then performs the first field write)
-        self._build_bvh(spine)
-
-        # Bulk uploads, all after the first write above (#94).
+        # --- Store Segments (float32, as the GPU reads them) ---
         f32 = np.float32
-        self.seg_a.from_numpy(spine[:-1].astype(f32))
-        self.seg_b.from_numpy(spine[1:].astype(f32))
-        self.seg_n_a.from_numpy(frames_n[:-1].astype(f32))
-        self.seg_n_b.from_numpy(frames_n[1:].astype(f32))
-        self.seg_b_a.from_numpy(frames_b[:-1].astype(f32))
-        self.seg_b_b.from_numpy(frames_b[1:].astype(f32))
-        self.seg_r_a.from_numpy(spine_r[:-1].astype(f32))
-        self.seg_r_b.from_numpy(spine_r[1:].astype(f32))
+        self.seg_a, self.seg_b = spine[:-1].astype(f32), spine[1:].astype(f32)
+        self.seg_n_a, self.seg_n_b = frames_n[:-1].astype(f32), frames_n[1:].astype(f32)
+        self.seg_b_a, self.seg_b_b = frames_b[:-1].astype(f32), frames_b[1:].astype(f32)
+        self.seg_r_a, self.seg_r_b = spine_r[:-1].astype(f32), spine_r[1:].astype(f32)
+
+        # --- BVH over the segments ---
+        self._build_bvh(spine)
 
         # --- Voxel Grid Setup ---
         # 1. Bounding Box of the spine points
-        min_b = ti.Vector([float(v) for v in spine.min(axis=0)])
-        max_b = ti.Vector([float(v) for v in spine.max(axis=0)])
+        min_b = Vec(spine.min(axis=0))
+        max_b = Vec(spine.max(axis=0))
 
         # Add padding for the radius + some margin for the SDF field
         padding = self.radius * 2.0 + 2.0
         self.grid_min = min_b - padding
         self.grid_max = max_b + padding
         self.grid_size = self.grid_max - self.grid_min
-        self.inv_grid_size = ti.Vector([1.0 / self.grid_size[0], 1.0 / self.grid_size[1], 1.0 / self.grid_size[2]])
+        self.inv_grid_size = Vec(1.0 / self.grid_size)
         self.grid_res = grid_res
-
         # 2. Bake the SDF
         self.bake_sdf()
 
@@ -562,84 +530,14 @@ class Spline(Primitives):
             for (mn, mx, l, r, s) in nodes
         ]
 
-        # Flatten to Taichi Fields
-        num_nodes = len(nodes)
-        self.bvh_min = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
-        self.bvh_max = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
-        self.bvh_left = ti.field(dtype=ti.i32, shape=num_nodes)
-        self.bvh_right = ti.field(dtype=ti.i32, shape=num_nodes)
-        self.bvh_seg = ti.field(dtype=ti.i32, shape=num_nodes)
-
-        self.bvh_min.from_numpy(np.array([nd[0] for nd in nodes], dtype=np.float32).reshape(num_nodes, 3))
-        self.bvh_max.from_numpy(np.array([nd[1] for nd in nodes], dtype=np.float32).reshape(num_nodes, 3))
-        self.bvh_left.from_numpy(np.array([nd[2] for nd in nodes], dtype=np.int32))
-        self.bvh_right.from_numpy(np.array([nd[3] for nd in nodes], dtype=np.int32))
-        self.bvh_seg.from_numpy(np.array([nd[4] for nd in nodes], dtype=np.int32))
-
-    @ti.kernel
+        _flatten_bvh(self, self.bvh_nodes)
     def bake_sdf(self):
-        # Iterate over every voxel in the grid
-        for I in ti.grouped(self.sdf_field):
-            # Convert grid index to world position
-            uvw = (I + 0.5) / self.grid_res
-            p = self.grid_min + uvw * self.grid_size
-            
-            min_dist = 1e10
-            
-            # BVH Traversal (Stack-based)
-            # Stack size 32 is sufficient for ~4 billion segments
-            stack = ti.Vector([0] * 32)
-            stack_ptr = 0
-            
-            # Push root
-            stack[stack_ptr] = 0
-            stack_ptr += 1
-            
-            while stack_ptr > 0:
-                stack_ptr -= 1
-                node_idx = stack[stack_ptr]
-                
-                # AABB Distance Check
-                # Calculate distance from p to the node's AABB
-                # If dist > min_dist + radius, we can prune. 
-                # But here we track centerline distance, so prune if dist > min_dist
-                
-                mn = self.bvh_min[node_idx]
-                mx = self.bvh_max[node_idx]
-                
-                # Max(0, dist) per axis
-                d_box = 0.0
-                for k in ti.static(range(3)):
-                    d_box += ti.max(0.0, mn[k] - p[k])**2 + ti.max(0.0, p[k] - mx[k])**2
-                
-                # Optimization: Compare squared distances to avoid sqrt
-                if d_box < (min_dist + self.radius)**2:
-                    seg_idx = self.bvh_seg[node_idx]
-                    
-                    if seg_idx != -1:
-                        # Leaf: Check Segment
-                        pa = p - self.seg_a[seg_idx]
-                        ba = self.seg_b[seg_idx] - self.seg_a[seg_idx]
-                        h = ti.math.clamp(pa.dot(ba) / ba.dot(ba), 0.0, 1.0)
-                        r = self.seg_r_a[seg_idx] * (1.0 - h) + self.seg_r_b[seg_idx] * h
-                        dist = (pa - ba * h).norm() - r
-                        if dist < min_dist:
-                            min_dist = dist
-                    else:
-                        # Internal: Push Children
-                        # Push right then left (so left is processed first)
-                        # Could sort by distance for better pruning, but simple traversal is fast enough
-                        l = self.bvh_left[node_idx]
-                        r = self.bvh_right[node_idx]
-                        if r != -1:
-                            stack[stack_ptr] = r
-                            stack_ptr += 1
-                        if l != -1:
-                            stack[stack_ptr] = l
-                            stack_ptr += 1
-            
-            self.sdf_field[I] = min_dist
-
+        """Fill ``sdf_field`` with the distance to the tapered tube at each cell
+        centre (the nearest segment's capsule, its radius interpolated along it)."""
+        ra, rb = self.seg_r_a.astype(np.float64), self.seg_r_b.astype(np.float64)
+        self.sdf_field = _bake_segments(self.grid_min, self.grid_size, self.grid_res, self.seg_a, self.seg_b,
+                                        _capsule_dist(self.seg_a, self.seg_b, ra, rb),
+                                        np.minimum(ra, rb), np.maximum(ra, rb))
     def catmull_rom(self, p0, p1, p2, p3, t):
         return 0.5 * (
             (2.0 * p1) +
@@ -692,62 +590,7 @@ class Spline(Primitives):
             radii.append(r_mid)
             self.recursive_subdivide(p0, p1, p2, p3, r0, r1, r2, r3, t_mid, t2, points, radii, tol, level + 1)
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        # 1. Map world position p to grid coordinates (0 to grid_res)
-        # Optimization: Use precomputed inverse grid size for multiplication
-        p_local = (p - self.grid_min) * self.inv_grid_size * self.grid_res
-        
-        d = 0.0
-        
-        # 2. Check if inside the grid (with margin for interpolation)
-        # We need indices [0, res-2] for trilinear interpolation
-        if p_local.x >= 0.5 and p_local.x < self.grid_res - 1.5 and \
-           p_local.y >= 0.5 and p_local.y < self.grid_res - 1.5 and \
-           p_local.z >= 0.5 and p_local.z < self.grid_res - 1.5:
-            
-            # Trilinear Interpolation
-            base = ti.floor(p_local - 0.5)
-            frac = p_local - 0.5 - base
-            base_i = ti.cast(base, ti.i32)
-            
-            # Fetch 8 neighbors
-            c000 = self.sdf_field[base_i]
-            c100 = self.sdf_field[base_i + ti.Vector([1, 0, 0])]
-            c010 = self.sdf_field[base_i + ti.Vector([0, 1, 0])]
-            c110 = self.sdf_field[base_i + ti.Vector([1, 1, 0])]
-            c001 = self.sdf_field[base_i + ti.Vector([0, 0, 1])]
-            c101 = self.sdf_field[base_i + ti.Vector([1, 0, 1])]
-            c011 = self.sdf_field[base_i + ti.Vector([0, 1, 1])]
-            c111 = self.sdf_field[base_i + ti.Vector([1, 1, 1])]
-            
-            # Mix X
-            c00 = ti.math.mix(c000, c100, frac.x)
-            c10 = ti.math.mix(c010, c110, frac.x)
-            c01 = ti.math.mix(c001, c101, frac.x)
-            c11 = ti.math.mix(c011, c111, frac.x)
-            
-            # Mix Y
-            c0 = ti.math.mix(c00, c10, frac.y)
-            c1 = ti.math.mix(c01, c11, frac.y)
-            
-            # Mix Z
-            d = ti.math.mix(c0, c1, frac.z)
-            
-        else:
-            # Fallback: Distance to the grid's bounding box
-            # This ensures the raymarcher steps safely towards the grid
-            center = (self.grid_min + self.grid_max) * 0.5
-            extent = (self.grid_max - self.grid_min) * 0.5
-            q = ti.abs(p - center) - extent
-            dist_box = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm()
-            
-            # Return distance to box + a safe margin (since SDF inside is signed)
-            d = dist_box + 1.0
-            
-        return d
 
-@ti.data_oriented
 class Sweep(Spline):
     def __init__(self, path_points, primitive, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=True, tolerance=0.05, **kwargs):
         self.primitive = primitive
@@ -766,7 +609,7 @@ class Sweep(Spline):
         
         # 2. Try Bounds (e.g., Box)
         elif hasattr(primitive, 'bounds'):
-            max_r = primitive.bounds.norm()
+            max_r = float(np.linalg.norm(np.asarray(primitive.bounds, dtype=float)))
             
         # 3. Try Torus specific (Major + Minor radius)
         elif hasattr(primitive, 'tx') and hasattr(primitive, 'ty'):
@@ -784,7 +627,7 @@ class Sweep(Spline):
         # 6. Account for Center Offset
         # If the primitive is offset from (0,0,0), the sweep radius increases.
         if hasattr(primitive, 'center'):
-            max_r += primitive.center.norm()
+            max_r += float(np.linalg.norm(np.asarray(primitive.center, dtype=float)))
             
         # Fallback safety
         if max_r < 1e-4: max_r = 1.0
@@ -797,306 +640,122 @@ class Sweep(Spline):
         # Initialize Spline with the calculated radius
         super().__init__(points=path_points, radius=max_r * max_scale, radii=radii, closed=closed, subdivisions=subdivisions, grid_res=grid_res, adaptive=adaptive, tolerance=tolerance, **kwargs)
 
-    @ti.kernel
     def bake_sdf(self):
-        for I in ti.grouped(self.sdf_field):
-            # Map grid index to world position
-            uvw = (I + 0.5) / self.grid_res
-            p = self.grid_min + uvw * self.grid_size
-            
-            min_dist = 1e10
-            
-            # BVH Traversal (Stack-based)
-            stack = ti.Vector([0] * 32)
-            stack_ptr = 0
-            
-            # Push root
-            stack[stack_ptr] = 0
-            stack_ptr += 1
-            
-            while stack_ptr > 0:
-                stack_ptr -= 1
-                node_idx = stack[stack_ptr]
-                
-                mn = self.bvh_min[node_idx]
-                mx = self.bvh_max[node_idx]
-                
-                # Max(0, dist) per axis
-                d_box = 0.0
-                for k in ti.static(range(3)):
-                    d_box += ti.max(0.0, mn[k] - p[k])**2 + ti.max(0.0, p[k] - mx[k])**2
-                
-                # Pruning condition: d_box is sq dist to centerline. 
-                # Surface is approx radius away.
-                if d_box < (min_dist + self.radius)**2:
-                    seg_idx = self.bvh_seg[node_idx]
-                    
-                    if seg_idx != -1:
-                        # Leaf: Check Segment
-                        i = seg_idx
-                        a = self.seg_a[i]
-                        b = self.seg_b[i]
-                        ba = b - a
-                        pa = p - a
-                        
-                        ba_len_sq = ba.dot(ba)
-                        ba_len = ti.sqrt(ba_len_sq)
-                        ba_dir = ba / ba_len
-                        
-                        dot_val = pa.dot(ba_dir)
-                        z_signed = ti.max(-dot_val, dot_val - ba_len)
-                        
-                        h = 0.0
-                        if ba_len_sq > 1e-8:
-                            h = ti.math.clamp(dot_val / ba_len, 0.0, 1.0)
-                        
-                        scale = ti.max(1e-4, self.seg_r_a[i] * (1.0 - h) + self.seg_r_b[i] * h)
-                        
-                        n_vec = (self.seg_n_a[i] * (1.0 - h) + self.seg_n_b[i] * h).normalized()
-                        b_vec = (self.seg_b_a[i] * (1.0 - h) + self.seg_b_b[i] * h).normalized()
-                        
-                        vec = pa - ba * h
-                        u = vec.dot(n_vec)
-                        v = vec.dot(b_vec)
-                        
-                        d_2d = self.primitive.SDF(ti.Vector([u, v, 0.0]) / scale) * scale
-                        
-                        w = ti.Vector([d_2d, z_signed])
-                        inside_dist = ti.min(ti.max(w.x, w.y), 0.0)
-                        outside_dist = ti.Vector([ti.max(w.x, 0.0), ti.max(w.y, 0.0)]).norm()
-                        d_seg = inside_dist + outside_dist
-                        
-                        if d_seg < min_dist:
-                            min_dist = d_seg
-                    else:
-                        # Internal: Push Children
-                        l = self.bvh_left[node_idx]
-                        r = self.bvh_right[node_idx]
-                        if r != -1:
-                            stack[stack_ptr] = r
-                            stack_ptr += 1
-                        if l != -1:
-                            stack[stack_ptr] = l
-                            stack_ptr += 1
-            
-            self.sdf_field[I] = min_dist
+        """Fill ``sdf_field``: at each cell centre, the nearest segment's swept
+        cross-section -- the primitive's SDF in the segment's (normal, binormal)
+        plane, scaled by the segment radius, capped at the segment ends."""
+        prim = self.primitive.to_ir()
+        from .ir.numpy_eval import evaluate
+        a, b = self.seg_a.astype(np.float64), self.seg_b.astype(np.float64)
+        n_a, n_b = self.seg_n_a.astype(np.float64), self.seg_n_b.astype(np.float64)
+        b_a, b_b = self.seg_b_a.astype(np.float64), self.seg_b_b.astype(np.float64)
+        r_a, r_b = self.seg_r_a.astype(np.float64), self.seg_r_b.astype(np.float64)
 
-@ti.data_oriented
+        def dist(p, s):
+            ba = b[s] - a[s]
+            pa = p - a[s]
+            ba_len_sq = np.einsum("ij,ij->i", ba, ba)
+            ba_len = np.sqrt(ba_len_sq)
+            with np.errstate(divide="ignore", invalid="ignore"):
+                dot_val = np.einsum("ij,ij->i", pa, ba) / ba_len
+                h = np.where(ba_len_sq > 1e-8, np.clip(dot_val / ba_len, 0.0, 1.0), 0.0)
+            z_signed = np.maximum(-dot_val, dot_val - ba_len)
+            scale = np.maximum(1e-4, r_a[s] * (1.0 - h) + r_b[s] * h)
+            hh = h[:, None]
+            nv = n_a[s] * (1.0 - hh) + n_b[s] * hh
+            bv = b_a[s] * (1.0 - hh) + b_b[s] * hh
+            nv /= np.linalg.norm(nv, axis=1, keepdims=True)
+            bv /= np.linalg.norm(bv, axis=1, keepdims=True)
+            vec = pa - ba * hh
+            uv0 = np.stack([np.einsum("ij,ij->i", vec, nv), np.einsum("ij,ij->i", vec, bv),
+                            np.zeros(len(s))], axis=1)
+            d2d = np.asarray(evaluate(prim, uv0 / scale[:, None]), np.float64) * scale
+            inside = np.minimum(np.maximum(d2d, z_signed), 0.0)
+            outside = np.hypot(np.maximum(d2d, 0.0), np.maximum(z_signed, 0.0))
+            return inside + outside
+
+        reach = float(self.radius)   # the cross-section lies within it of the centre line
+        self.sdf_field = _bake_segments(self.grid_min, self.grid_size, self.grid_res,
+                                        self.seg_a, self.seg_b, dist, -reach, reach)
 class LineSegments(Primitives):
+    """Line segments ``vertices[indices[i, 0]] -> vertices[indices[i, 1]]`` as
+    round tubes of radius ``thickness``, baked into a ``grid_res``-cubed distance
+    grid (unlit and flat-shaded by default)."""
+
     def __init__(self, vertices, indices, thickness=0.02, grid_res=128, **kwargs):
-        # Default to unlit/flat shading for minimal overhead
-        ensure_init()
         if 'diffusivity' not in kwargs: kwargs['diffusivity'] = 0.0
         if 'emissivity' not in kwargs: kwargs['emissivity'] = 1.0
         if 'roughness' not in kwargs: kwargs['roughness'] = 1.0
         if 'metallic' not in kwargs: kwargs['metallic'] = 0.0
         color = kwargs.get('color', (1.0, 1.0, 1.0))
         if 'radiance' not in kwargs: kwargs['radiance'] = color
-        
+
         super().__init__(**kwargs)
         self.thickness = thickness
-        
-        self.num_segments = len(indices)
-        self.seg_a = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
-        self.seg_b = ti.Vector.field(3, dtype=ti.f32, shape=self.num_segments)
-        
-        # Convert to numpy for processing
-        verts_np = np.array(vertices, dtype=np.float32)
-        inds_np = np.array(indices, dtype=np.int32)
-        
-        seg_a_np = verts_np[inds_np[:, 0]]
-        seg_b_np = verts_np[inds_np[:, 1]]
 
-        # Ordering here is load-bearing (issue #94). Taichi materializes all
-        # pending ti.field()s as ONE SNode tree at the next kernel launch or
-        # Python-scope field access -- and from_numpy() is a kernel launch.
-        # On Metal every SNode tree costs a buffer binding in each kernel
-        # that samples the scene, against a hard ~30 cap; past it,
-        # compilation dies inside generated Metal source with "'buffer'
-        # attribute parameter is out of bounds", naming nothing in this
-        # codebase.
-        #
-        # This used to read alloc -> upload -> _build_bvh(alloc+upload) ->
-        # _setup_grid(alloc) -> bake, i.e. THREE interleaved
-        # allocate/materialize rounds and so 3 trees per instance -- the
-        # worst of the grid-backed primitives, capping a scene at ~9
-        # LineSegments. Doing every allocation first and only then uploading
-        # folds them into one tree (~29 instances). _setup_grid is pure
-        # numpy + one allocation and touches no field, so it is safe to run
-        # before the uploads; _build_bvh allocates and uploads internally,
-        # so it must come last of the three.
-        self._setup_grid(seg_a_np, seg_b_np, grid_res)
+        verts_np = np.array(vertices, dtype=np.float32).reshape(-1, 3)
+        inds_np = np.array(indices, dtype=np.int32).reshape(-1, 2)
+        self.num_segments = len(inds_np)
+        self.seg_a = verts_np[inds_np[:, 0]]
+        self.seg_b = verts_np[inds_np[:, 1]]
 
-        # Build BVH (allocates its own fields, then uploads -- this upload is
-        # what materializes seg_a/seg_b/sdf_field/bvh_* together).
-        self._build_bvh(seg_a_np, seg_b_np)
-
-        self.seg_a.from_numpy(seg_a_np)
-        self.seg_b.from_numpy(seg_b_np)
-
-        # Bake
+        self._setup_grid(self.seg_a, self.seg_b, grid_res)
+        self._build_bvh(self.seg_a, self.seg_b)
         self.bake_sdf()
 
     def _build_bvh(self, seg_a, seg_b):
-        mn = np.minimum(seg_a, seg_b)
-        mx = np.maximum(seg_a, seg_b)
-        
-        items = []
-        for i in range(self.num_segments):
-            items.append((ti.Vector([float(mn[i][0]), float(mn[i][1]), float(mn[i][2])]), 
-                          ti.Vector([float(mx[i][0]), float(mx[i][1]), float(mx[i][2])]), 
-                          i))
-
+        """Median-split BVH over the segment AABBs: ``bvh_nodes`` (dicts) and
+        the flat ``bvh_min``/``bvh_max``/``bvh_left``/``bvh_right``/``bvh_seg`` arrays."""
+        mn = np.minimum(seg_a, seg_b).astype(np.float64)
+        mx = np.maximum(seg_a, seg_b).astype(np.float64)
+        centres = (mn + mx) * 0.5
         self.bvh_nodes = []
-        
+
         def build_recursive(items):
-            if not items: return -1
-            
-            node_min = ti.Vector([1e10, 1e10, 1e10])
-            node_max = ti.Vector([-1e10, -1e10, -1e10])
-            
-            for (mn_i, mx_i, _) in items:
-                for k in range(3):
-                    if mn_i[k] < node_min[k]: node_min[k] = mn_i[k]
-                    if mx_i[k] > node_max[k]: node_max[k] = mx_i[k]
-            
+            if len(items) == 0:
+                return -1
+            node_min, node_max = mn[items].min(axis=0), mx[items].max(axis=0)
             if len(items) == 1:
-                self.bvh_nodes.append({
-                    'min': node_min, 'max': node_max, 
-                    'left': -1, 'right': -1, 'seg': items[0][2]
-                })
+                self.bvh_nodes.append({'min': Vec(node_min), 'max': Vec(node_max),
+                                       'left': -1, 'right': -1, 'seg': int(items[0])})
                 return len(self.bvh_nodes) - 1
-            
-            extent = node_max - node_min
+            ex, ey, ez = node_max - node_min
             axis = 0
-            if extent.y > extent.x and extent.y > extent.z: axis = 1
-            if extent.z > extent.x and extent.z > extent.y: axis = 2
-            
-            items.sort(key=lambda x: (x[0][axis] + x[1][axis]) * 0.5)
+            if ey > ex and ey > ez: axis = 1
+            if ez > ex and ez > ey: axis = 2
+            items = items[np.argsort(centres[items, axis], kind='stable')]
             mid = len(items) // 2
-            
-            curr_idx = len(self.bvh_nodes)
+            curr = len(self.bvh_nodes)
             self.bvh_nodes.append(None)
-            
-            left_idx = build_recursive(items[:mid])
-            right_idx = build_recursive(items[mid:])
-            
-            self.bvh_nodes[curr_idx] = {
-                'min': node_min, 'max': node_max,
-                'left': left_idx, 'right': right_idx, 'seg': -1
-            }
-            return curr_idx
+            left, right = build_recursive(items[:mid]), build_recursive(items[mid:])
+            self.bvh_nodes[curr] = {'min': Vec(node_min), 'max': Vec(node_max),
+                                    'left': left, 'right': right, 'seg': -1}
+            return curr
 
-        build_recursive(items)
-        
-        num_nodes = len(self.bvh_nodes)
-        self.bvh_min = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
-        self.bvh_max = ti.Vector.field(3, dtype=ti.f32, shape=num_nodes)
-        self.bvh_left = ti.field(dtype=ti.i32, shape=num_nodes)
-        self.bvh_right = ti.field(dtype=ti.i32, shape=num_nodes)
-        self.bvh_seg = ti.field(dtype=ti.i32, shape=num_nodes)
-        
-        np_min = np.zeros((num_nodes, 3), dtype=np.float32)
-        np_max = np.zeros((num_nodes, 3), dtype=np.float32)
-        np_left = np.zeros(num_nodes, dtype=np.int32)
-        np_right = np.zeros(num_nodes, dtype=np.int32)
-        np_seg = np.zeros(num_nodes, dtype=np.int32)
-
-        for i, node in enumerate(self.bvh_nodes):
-            np_min[i] = node['min']
-            np_max[i] = node['max']
-            np_left[i] = node['left']
-            np_right[i] = node['right']
-            np_seg[i] = node['seg']
-
-        self.bvh_min.from_numpy(np_min)
-        self.bvh_max.from_numpy(np_max)
-        self.bvh_left.from_numpy(np_left)
-        self.bvh_right.from_numpy(np_right)
-        self.bvh_seg.from_numpy(np_seg)
+        build_recursive(np.arange(self.num_segments))
+        _flatten_bvh(self, self.bvh_nodes)
 
     def _setup_grid(self, seg_a, seg_b, res):
-        min_b = np.min(np.minimum(seg_a, seg_b), axis=0)
-        max_b = np.max(np.maximum(seg_a, seg_b), axis=0)
-        
+        min_b = np.min(np.minimum(seg_a, seg_b), axis=0).astype(np.float64)
+        max_b = np.max(np.maximum(seg_a, seg_b), axis=0).astype(np.float64)
+
         padding = self.thickness * 2.0 + 2.0
-        self.grid_min = ti.Vector([min_b[0], min_b[1], min_b[2]]) - padding
-        self.grid_max = ti.Vector([max_b[0], max_b[1], max_b[2]]) + padding
+        self.grid_min = Vec(min_b - padding)
+        self.grid_max = Vec(max_b + padding)
         self.grid_size = self.grid_max - self.grid_min
-        self.inv_grid_size = ti.Vector([1.0 / self.grid_size[0], 1.0 / self.grid_size[1], 1.0 / self.grid_size[2]])
+        self.inv_grid_size = Vec(1.0 / self.grid_size)
         self.grid_res = res
-        
-        self.sdf_field = ti.field(dtype=ti.f32, shape=(res, res, res))
 
-    @ti.kernel
     def bake_sdf(self):
-        for I in ti.grouped(self.sdf_field):
-            uvw = (I + 0.5) / self.grid_res
-            p = self.grid_min + uvw * self.grid_size
-            min_dist = 1e10
-            stack = ti.Vector([0] * 32)
-            stack_ptr = 1
-            stack[0] = 0
-            while stack_ptr > 0:
-                stack_ptr -= 1
-                node_idx = stack[stack_ptr]
-                mn, mx = self.bvh_min[node_idx], self.bvh_max[node_idx]
-                d_box = 0.0
-                for k in ti.static(range(3)):
-                    d_box += ti.max(0.0, mn[k] - p[k])**2 + ti.max(0.0, p[k] - mx[k])**2
-                if d_box < (min_dist + self.thickness)**2:
-                    seg_idx = self.bvh_seg[node_idx]
-                    if seg_idx != -1:
-                        a, b = self.seg_a[seg_idx], self.seg_b[seg_idx]
-                        pa, ba = p - a, b - a
-                        h = ti.math.clamp(pa.dot(ba) / ba.dot(ba), 0.0, 1.0)
-                        dist = (pa - ba * h).norm() - self.thickness
-                        if dist < min_dist: min_dist = dist
-                    else:
-                        l, r = self.bvh_left[node_idx], self.bvh_right[node_idx]
-                        if r != -1: stack[stack_ptr], stack_ptr = r, stack_ptr + 1
-                        if l != -1: stack[stack_ptr], stack_ptr = l, stack_ptr + 1
-            self.sdf_field[I] = min_dist
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = (p - self.grid_min) * self.inv_grid_size * self.grid_res
-        d = 0.0
-        if p_local.x >= 0.5 and p_local.x < self.grid_res - 1.5 and \
-           p_local.y >= 0.5 and p_local.y < self.grid_res - 1.5 and \
-           p_local.z >= 0.5 and p_local.z < self.grid_res - 1.5:
-            base = ti.floor(p_local - 0.5)
-            frac = p_local - 0.5 - base
-            base_i = ti.cast(base, ti.i32)
-            c000 = self.sdf_field[base_i]
-            c100 = self.sdf_field[base_i + ti.Vector([1, 0, 0])]
-            c010 = self.sdf_field[base_i + ti.Vector([0, 1, 0])]
-            c110 = self.sdf_field[base_i + ti.Vector([1, 1, 0])]
-            c001 = self.sdf_field[base_i + ti.Vector([0, 0, 1])]
-            c101 = self.sdf_field[base_i + ti.Vector([1, 0, 1])]
-            c011 = self.sdf_field[base_i + ti.Vector([0, 1, 1])]
-            c111 = self.sdf_field[base_i + ti.Vector([1, 1, 1])]
-            c00 = ti.math.mix(c000, c100, frac.x)
-            c10 = ti.math.mix(c010, c110, frac.x)
-            c01 = ti.math.mix(c001, c101, frac.x)
-            c11 = ti.math.mix(c011, c111, frac.x)
-            c0 = ti.math.mix(c00, c10, frac.y)
-            c1 = ti.math.mix(c01, c11, frac.y)
-            d = ti.math.mix(c0, c1, frac.z)
-        else:
-            center = (self.grid_min + self.grid_max) * 0.5
-            extent = (self.grid_max - self.grid_min) * 0.5
-            q = ti.abs(p - center) - extent
-            dist_box = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0), ti.max(q.z, 0.0)]).norm()
-            d = dist_box + 1.0
-        return d
-
-
+        """Fill ``sdf_field`` with the distance to the nearest tube at each cell centre."""
+        t = float(self.thickness)
+        r = np.full(self.num_segments, t)
+        self.sdf_field = _bake_segments(self.grid_min, self.grid_size, self.grid_res, self.seg_a, self.seg_b,
+                                        _capsule_dist(self.seg_a, self.seg_b, r, r), t, t)
 # ---------------------------------------------------------------------------
 # RevolutionSolid — sweep a 2D (r, z) profile around the Y axis
 # ---------------------------------------------------------------------------
 
-@ti.data_oriented
 class RevolutionSolid(Primitives):
     """
     Solid of revolution: sweeps a closed 2D polygon [(r, z)] around the Y axis.
@@ -1115,18 +774,18 @@ class RevolutionSolid(Primitives):
     profile : list of (r, z) tuples
         Closed polygon in the r-z half-plane.  The first and last points
         are automatically connected.  Units: metres (scene units).
-    center : ti.Vector([x, y, z])
+    center : Vec([x, y, z])
         World-space origin for the solid (maps to z=0 in the profile).
     grid_res : int
         Resolution of the baked SDF grid on the longest axis. Default 64.
-    orientation : ti.Vector([qx, qy, qz, qw])
+    orientation : Vec([qx, qy, qz, qw])
         Quaternion orientation of the revolution axis (default identity = Y axis).
 
     Examples
     --------
     >>> profile = [(r, z) for r, z in nozzle.full_profile()]
     >>> wall = RevolutionSolid(profile=profile,
-    ...                        center=ti.Vector([0, 0, 0]),
+    ...                        center=Vec([0, 0, 0]),
     ...                        grid_res=96)
     >>> wall.material = mat.Inconel_625
     """
@@ -1137,19 +796,18 @@ class RevolutionSolid(Primitives):
                  grid_res: int = 64,
                  orientation=None,
                  **kwargs):
-        ensure_init()
         super().__init__(**kwargs)
 
         if center is None:
-            center = ti.Vector([0.0, 0.0, 0.0])
+            center = Vec([0.0, 0.0, 0.0])
         if orientation is None:
-            orientation = ti.Vector([0.0, 0.0, 0.0, 1.0])
+            orientation = Vec([0.0, 0.0, 0.0, 1.0])
 
         self.center = center
         self.orientation = orientation
         self.grid_res = grid_res
 
-        # Bake SDF grid on the CPU, then upload to Taichi field
+        # Bake the SDF grid (NumPy)
         self._bake(profile, grid_res)
 
     # --- Python-side baking --------------------------------------------------
@@ -1171,14 +829,14 @@ class RevolutionSolid(Primitives):
         z_min = z_lo - pad
         z_max = z_hi + pad
 
-        self.grid_min = ti.Vector([-r_max, z_min, -r_max])
-        self.grid_max = ti.Vector([ r_max, z_max,  r_max])
+        self.grid_min = Vec([-r_max, z_min, -r_max])
+        self.grid_max = Vec([ r_max, z_max,  r_max])
 
         dx = (2.0 * r_max) / grid_res
         dy = (z_max - z_min) / grid_res
         dz = (2.0 * r_max) / grid_res
-        self.grid_size = ti.Vector([dx, dy, dz])
-        self.inv_grid_size = ti.Vector([1.0 / dx, 1.0 / dy, 1.0 / dz])
+        self.grid_size = Vec([dx, dy, dz])
+        self.inv_grid_size = Vec([1.0 / dx, 1.0 / dy, 1.0 / dz])
 
         # Compute SDF values at each grid vertex
         nx = grid_res + 1
@@ -1196,61 +854,8 @@ class RevolutionSolid(Primitives):
                     wy = z_min + iy * dy
                     sdf_np[ix, iy, iz] = _poly2d_sdf(r_cyl, wy, rs, zs)
 
-        # Upload to Taichi field
-        self.sdf_field = ti.field(dtype=ti.f32, shape=(nx, ny, nz))
-        self.sdf_field.from_numpy(sdf_np)
+        self.sdf_field = sdf_np   # (nx, ny, nz) vertex samples, float32
         self.valid = True
-
-    # --- GPU evaluation ------------------------------------------------------
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        p_local = self.to_local(p, self.center, self.orientation)
-
-        d = ti.f32(0.0)
-        gmin = self.grid_min
-        gmax = self.grid_max
-
-        within = (p_local.x >= gmin.x and p_local.x <= gmax.x and
-                  p_local.y >= gmin.y and p_local.y <= gmax.y and
-                  p_local.z >= gmin.z and p_local.z <= gmax.z)
-
-        if within:
-            frac = (p_local - gmin) * self.inv_grid_size
-            base_i = ti.cast(ti.floor(frac), ti.i32)
-            frac   = frac - ti.cast(base_i, ti.f32)
-
-            nx = self.sdf_field.shape[0] - 1
-            ny = self.sdf_field.shape[1] - 1
-            nz = self.sdf_field.shape[2] - 1
-            base_i = ti.math.clamp(base_i, 0, ti.Vector([nx - 1, ny - 1, nz - 1]))
-
-            c000 = self.sdf_field[base_i + ti.Vector([0, 0, 0])]
-            c100 = self.sdf_field[base_i + ti.Vector([1, 0, 0])]
-            c010 = self.sdf_field[base_i + ti.Vector([0, 1, 0])]
-            c110 = self.sdf_field[base_i + ti.Vector([1, 1, 0])]
-            c001 = self.sdf_field[base_i + ti.Vector([0, 0, 1])]
-            c101 = self.sdf_field[base_i + ti.Vector([1, 0, 1])]
-            c011 = self.sdf_field[base_i + ti.Vector([0, 1, 1])]
-            c111 = self.sdf_field[base_i + ti.Vector([1, 1, 1])]
-            c00 = ti.math.mix(c000, c100, frac.x)
-            c10 = ti.math.mix(c010, c110, frac.x)
-            c01 = ti.math.mix(c001, c101, frac.x)
-            c11 = ti.math.mix(c011, c111, frac.x)
-            c0  = ti.math.mix(c00,  c10,  frac.y)
-            c1  = ti.math.mix(c01,  c11,  frac.y)
-            d   = ti.math.mix(c0,   c1,   frac.z)
-        else:
-            # Fallback AABB exterior distance
-            gcentre = (gmin + gmax) * 0.5
-            gextent = (gmax - gmin) * 0.5
-            q = ti.abs(p_local - gcentre) - gextent
-            d = ti.Vector([ti.max(q.x, 0.0),
-                           ti.max(q.y, 0.0),
-                           ti.max(q.z, 0.0)]).norm() + self.grid_margin
-        return d
-
-
 def _poly2d_sdf(r: float, z: float, rs: np.ndarray, zs: np.ndarray) -> float:
     """
     Signed distance from point (r, z) to a closed 2D polygon in the r-z plane.
@@ -1526,7 +1131,6 @@ def list_threads(pattern: str = "") -> list:
 
 # ── Thread SDF primitive ───────────────────────────────────────────────────────
 
-@ti.data_oriented
 class Thread(Primitives):
     """
     Analytically-defined threaded interface geometry.
@@ -1557,8 +1161,8 @@ class Thread(Primitives):
         whole slab and keep only the threaded plug.  To tap a hole by
         subtracting, subtract an ordinary external ``Thread`` instead: its
         negative is the tapped hole.
-    center : ti.Vector([x, y, z]), optional
-    orientation : ti.Vector([qx, qy, qz, qw]), optional
+    center : (x, y, z), optional
+    orientation : (qx, qy, qz, qw), optional
 
     Examples
     --------
@@ -1570,7 +1174,7 @@ class Thread(Primitives):
     Tapped M10 hole (cut into a flange): subtract the external thread, longer
     than the flange so the hole breaks through both faces::
 
-        flange = Cylinder(radius=20, height=25, center=ti.Vector([0, 0, 0]))
+        flange = Cylinder(radius=20, height=25, center=(0, 0, 0))
         flange.subtraction(Thread("M10", length=29.0))
 
     The same hole from the internal form, by intersection::
@@ -1580,7 +1184,7 @@ class Thread(Primitives):
 
     AN-6 (3/8-24 UNF) fuel-line boss::
 
-        boss = Thread("AN6", length=20.0, center=ti.Vector([0, 80, 0]))
+        boss = Thread("AN6", length=20.0, center=(0, 80, 0))
         boss.material = mat.Al6061_T6
 
     1/4 NPT pressure transducer port (tapered, external)::
@@ -1622,11 +1226,11 @@ class Thread(Primitives):
         self.length   = length
 
         # Centre and orientation
-        self.center      = center      if center      is not None else ti.Vector([0.0, 0.0, 0.0])
-        self.orientation = orientation if orientation is not None else ti.Vector([0.0, 0.0, 0.0, 1.0])
+        self.center      = center      if center      is not None else Vec([0.0, 0.0, 0.0])
+        self.orientation = orientation if orientation is not None else Vec([0.0, 0.0, 0.0, 1.0])
 
         # BVH half-extents (cylinder that bounds the thread, used by _build_bvh)
-        self.bounds = ti.Vector([self.major_r, self.half_len, self.major_r])
+        self.bounds = Vec([self.major_r, self.half_len, self.major_r])
 
     def aabb_hint(self):
         b = self.bounds
@@ -1661,19 +1265,18 @@ class Thread(Primitives):
 # IQ-inspired SDF primitives  (iquilezles.org/articles/distfunctions)
 # ===========================================================================
 
-@ti.data_oriented
 class RoundedBox(Primitives):
     """Box with uniformly rounded edges and corners.
 
     Parameters
     ----------
-    center : ti.Vector([x, y, z])
-    bounds : ti.Vector([hx, hy, hz])  — half-extents (before rounding)
+    center : (x, y, z)
+    bounds : (hx, hy, hz)  — half-extents (before rounding)
     radius : float                     — edge/corner rounding radius
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, bounds, radius=1.0,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.bounds      = bounds
@@ -1686,19 +1289,18 @@ class RoundedBox(Primitives):
                 (float(b[0]), float(b[1]), float(b[2])))
 
 
-@ti.data_oriented
 class Ellipsoid(Primitives):
     """Ellipsoid (approximate exact SDF — IQ sdEllipsoid).
 
     Parameters
     ----------
-    center : ti.Vector([x, y, z])
-    radii  : ti.Vector([rx, ry, rz])  — per-axis radii, along the local axes
+    center : (x, y, z)
+    radii  : (rx, ry, rz)  — per-axis radii, along the local axes
              before `orientation` is applied
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, radii,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.radii       = radii
@@ -1710,19 +1312,18 @@ class Ellipsoid(Primitives):
                 (float(r[0]), float(r[1]), float(r[2])))
 
 
-@ti.data_oriented
 class HexPrism(Primitives):
     """Regular hexagonal prism standing upright along Y (IQ sdHexPrism).
 
     Parameters
     ----------
-    center : ti.Vector([x, y, z])
+    center : (x, y, z)
     radius : float  — circumradius (centre to vertex)
     height : float  — total height along Y
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, radius, height,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.radius      = float(radius)
@@ -1737,18 +1338,17 @@ class HexPrism(Primitives):
         return ((-r, -hh, -r), (r, hh, r))
 
 
-@ti.data_oriented
 class Octahedron(Primitives):
     """Regular octahedron (exact SDF — IQ sdOctahedron).
 
     Parameters
     ----------
-    center : ti.Vector([x, y, z])
+    center : (x, y, z)
     size   : float  — half-extent along each axis (vertex distance from centre)
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, size,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.size        = float(size)
@@ -1759,13 +1359,12 @@ class Octahedron(Primitives):
         return ((-s, -s, -s), (s, s, s))
 
 
-@ti.data_oriented
 class RoundedCylinder(Primitives):
     """Cylinder with rounded top/bottom edges.
 
     Parameters
     ----------
-    center      : ti.Vector([x, y, z])
+    center      : (x, y, z)
     radius      : float  — cylinder radius (outer, including the rounding)
     rounding    : float  — edge rounding radius (<= radius and <= height/2)
     height      : float  — total height (including the rounding)
@@ -1777,7 +1376,7 @@ class RoundedCylinder(Primitives):
     now inset so ``radius`` and ``height`` are the outer dimensions.
     """
     def __init__(self, center, radius, rounding, height,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.radius      = float(radius)
@@ -1791,20 +1390,19 @@ class RoundedCylinder(Primitives):
         return ((-rr, -hh, -rr), (rr, hh, rr))
 
 
-@ti.data_oriented
 class Link(Primitives):
     """Chain link — a torus bent into a U shape (IQ sdLink).
 
     Parameters
     ----------
-    center      : ti.Vector([x, y, z])
+    center      : (x, y, z)
     length      : float  — half-length of the straight section
     ring_radius : float  — radius of the torus ring centreline
     tube_radius : float  — radius of the tube cross-section
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, length, ring_radius, tube_radius,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.length      = float(length)
@@ -1819,19 +1417,18 @@ class Link(Primitives):
         return ((-xy, -yy, -z), (xy, yy, z))
 
 
-@ti.data_oriented
 class TriangularPrism(Primitives):
     """Equilateral triangular prism along Z axis (IQ sdTriPrism).
 
     Parameters
     ----------
-    center      : ti.Vector([x, y, z])
+    center      : (x, y, z)
     base_radius : float  — circumradius of the equilateral triangle cross-section
     height      : float  — total length along Z
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, base_radius, height,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.base_radius = float(base_radius)
@@ -1847,7 +1444,6 @@ class TriangularPrism(Primitives):
         return ((-hx, -0.5 * hx, -hy), (hx, hx, hy))
 
 
-@ti.data_oriented
 class CutSphere(Primitives):
     """Sphere with a flat planar cap (IQ sdCutSphere).
 
@@ -1858,13 +1454,13 @@ class CutSphere(Primitives):
 
     Parameters
     ----------
-    center     : ti.Vector([x, y, z])
+    center     : (x, y, z)
     radius     : float  — sphere radius
     cut_height : float  — y-coordinate of the cut plane (|cut_height| < radius)
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, radius, cut_height,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.radius      = float(radius)
@@ -1876,20 +1472,19 @@ class CutSphere(Primitives):
         return ((-r, -r, -r), (r, r, r))
 
 
-@ti.data_oriented
 class CutHollowSphere(Primitives):
     """Hollow spherical shell with a top opening (IQ sdCutHollowSphere).
 
     Parameters
     ----------
-    center     : ti.Vector([x, y, z])
+    center     : (x, y, z)
     radius     : float  — sphere radius
     cut_height : float  — height of the cut plane (cut_height > -radius)
     thickness  : float  — shell wall thickness
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, radius, cut_height, thickness,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.radius      = float(radius)
@@ -1905,19 +1500,18 @@ class CutHollowSphere(Primitives):
         return ((-rr, -rr, -rr), (rr, rr, rr))
 
 
-@ti.data_oriented
 class SolidAngle(Primitives):
     """Cone-capped sphere sector — a pac-man wedge from a sphere (IQ sdSolidAngle).
 
     Parameters
     ----------
-    center     : ti.Vector([x, y, z])
+    center     : (x, y, z)
     radius     : float  — sphere radius
     half_angle : float  — half opening angle in radians (e.g. math.pi/4 for 45°)
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, radius, half_angle,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.radius      = float(radius)
@@ -1931,7 +1525,6 @@ class SolidAngle(Primitives):
 
 # ── IQ Set 3 ──────────────────────────────────────────────────────────────────
 
-@ti.data_oriented
 class RoundCone(Primitives):
     """Tapered round cone — a capsule with different end radii (IQ sdRoundCone).
 
@@ -1941,14 +1534,14 @@ class RoundCone(Primitives):
 
     Parameters
     ----------
-    center      : ti.Vector([x, y, z])
+    center      : (x, y, z)
     r1          : float — base radius (bottom, y = -height/2)
     r2          : float — apex radius (top,  y = +height/2)
     height      : float — total height
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, r1, r2, height,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.r1          = float(r1)
@@ -1962,7 +1555,6 @@ class RoundCone(Primitives):
         return ((-rr, -hh - float(self.r1), -rr), (rr, hh + float(self.r2), rr))
 
 
-@ti.data_oriented
 class DeathStar(Primitives):
     """Sphere with a spherical hollow carved from one side (IQ sdDeathStar).
 
@@ -1972,14 +1564,14 @@ class DeathStar(Primitives):
 
     Parameters
     ----------
-    center      : ti.Vector([x, y, z])
+    center      : (x, y, z)
     ra          : float — outer sphere radius
     rb          : float — cutting sphere radius  (must be < ra + d)
     d           : float — distance from centre to cutting sphere centre
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, ra, rb, d,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.ra          = float(ra)
@@ -1994,20 +1586,19 @@ class DeathStar(Primitives):
         return ((-ra, -ra, -ra), (ra, ra, ra))
 
 
-@ti.data_oriented
 class Vesica(Primitives):
     """Vesica piscis — lens shape formed by the intersection of two offset spheres
     (IQ sdVesica), rotationally symmetric about the Y axis.
 
     Parameters
     ----------
-    center      : ti.Vector([x, y, z])
+    center      : (x, y, z)
     r           : float — radius of each constituent sphere
     d           : float — half-distance between sphere centres (d < r required)
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, r, d,
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), **kwargs):
+                 orientation=(0.0, 0.0, 0.0, 1.0), **kwargs):
         super().__init__(**kwargs)
         self.center      = center
         self.r           = float(r)

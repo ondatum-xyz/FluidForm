@@ -9,19 +9,15 @@ No GPU kernels are invoked; this module purely constructs geometry specs
 
 Separation of concerns
 -----------------------
-``_compute_specs()`` is pure Python (no Taichi).  All geometry maths live
-there and can be tested without ``ti.init()``.
+``_compute_specs()`` is pure Python.  All geometry maths live there and can
+be tested on their own.
 
 ``build()`` calls ``_compute_specs()`` and then creates ``Pipe`` /
-``Sphere`` Taichi objects.  It requires ``ti.init()`` to have been called
-first.
+``Sphere`` objects.
 
 Usage
 -----
 ::
-
-    import taichi as ti
-    ti.init(arch=ti.cpu)
 
     from fluidform.pipe_network import PipeNetworkBuilder
 
@@ -146,8 +142,6 @@ class PipeNetworkBuilder:
         """
         Compute segment and joint geometry as plain Python dicts.
 
-        No Taichi dependency — safe to call without ``ti.init()``.
-
         Returns
         -------
         segment_specs : list[dict]
@@ -197,14 +191,12 @@ class PipeNetworkBuilder:
 
         return segment_specs, joint_specs
 
-    # ── Taichi object construction ──────────────────────────────────────────────
+    # ── Object construction ──────────────────────────────────────────────
 
     def build(self):
         """
-        Construct all ``Pipe`` segments and ``Sphere`` joints as Taichi
+        Construct all ``Pipe`` segments and ``Sphere`` joints as
         ``GeometryObject`` instances.
-
-        Must be called **after** ``ti.init()`` has been executed.
 
         Returns
         -------
@@ -213,8 +205,6 @@ class PipeNetworkBuilder:
         joints : list[Sphere]
             One ``Sphere`` per node with ≥ 2 incident edges.
         """
-        # Lazy import so the module is importable before ti.init.
-        import taichi as ti
         from .primitives import Pipe, Sphere
 
         segment_specs, joint_specs = self._compute_specs()
@@ -224,8 +214,8 @@ class PipeNetworkBuilder:
                 height=s["height"],
                 radius=s["mean_radius"],
                 thickness=s["thickness"],
-                center=ti.Vector(s["center"]),
-                orientation=ti.Vector(s["orientation"]),
+                center=s["center"],
+                orientation=s["orientation"],
                 **self._material_kwargs,
             )
             for s in segment_specs
@@ -233,7 +223,7 @@ class PipeNetworkBuilder:
 
         joints = [
             Sphere(
-                center=ti.Vector(j["center"]),
+                center=j["center"],
                 radius=j["radius"],
                 **self._material_kwargs,
             )
