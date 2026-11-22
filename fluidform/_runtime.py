@@ -1,8 +1,7 @@
 """Runtime set-up: logging, and the deprecated Taichi initialisation.
 
 FluidForm's geometry no longer uses Taichi: :func:`init` and :func:`ensure_init`
-do nothing and stay importable for one release (0.4.x). :func:`ensure_taichi` is
-private, for the modules that still allocate Taichi fields until they move off it.
+do nothing and stay importable for one release (0.4.x).
 """
 import logging
 import warnings
@@ -18,24 +17,6 @@ def init(**kwargs):
 
 def ensure_init():
     """Deprecated no-op (FluidForm's geometry needs no runtime initialisation)."""
-
-
-def is_initialised():
-    """Whether Taichi is initialised (False when it isn't installed or imported)."""
-    import sys
-    ti = sys.modules.get("taichi")
-    if ti is None:
-        return False
-    return ti.lang.impl.get_runtime().prog is not None
-
-
-def ensure_taichi():
-    """Initialise Taichi (``arch=ti.gpu, offline_cache=True``) unless it already is.
-    Only for the modules not yet off Taichi; goes with the last of them."""
-    if not is_initialised():
-        import taichi as ti
-        log.debug("Initialising Taichi")
-        ti.init(arch=ti.gpu, offline_cache=True)
 
 
 def enable_console_logging(level=logging.INFO):
