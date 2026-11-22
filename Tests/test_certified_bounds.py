@@ -3,21 +3,9 @@
 The ray-aware first-hit checks (the Taichi BVH half) retired with Taichi's renderer (plan step 4), and
 the BVH point-query checks with the GPU BVH and the direct_sdf wrapper they used (plan step 5); the
 WGSL scene's own bounds are checked in ``sdf_ir_wgsl_scene`` M1.
-
-Run this module in its own process: Taichi fields persist until exit.
 """
-import os
-from pathlib import Path
-import tempfile
-
 import numpy as np
 import pytest
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False,
-        offline_cache_file_path=os.environ.get(
-            "TI_OFFLINE_CACHE_FILE_PATH",
-            str(Path(tempfile.gettempdir()) / "fluidform-certified-bounds-tests")))
 
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Scene
@@ -61,7 +49,7 @@ def test_placement_orientation_and_boolean_edits_invalidate_certificate():
     obj.set_sdf_bounds((2., -1., -1.), (4., 1., 1.))
     obj.orientation[0] = .25
     assert obj.sdf_bounds_hint() is None
-    obj.orientation = ti.Vector([0., 0., 0., 1.])
+    obj.orientation = [0., 0., 0., 1.]
     obj.set_sdf_bounds((2., -1., -1.), (4., 1., 1.))
     obj.union(Sphere(center=[12., 0., 0.], radius=1.), k=2.)
     assert obj.sdf_bounds_hint(include_ir=False) is None

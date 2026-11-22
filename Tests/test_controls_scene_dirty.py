@@ -31,10 +31,6 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Scene
 from fluidform.controls import slicing_tab, render_tab
@@ -121,7 +117,7 @@ def test_slicing_tab_snap_axis():
     print("\n[test_slicing_tab_snap_axis]")
     for label, want in (("X", (1, 0, 0)), ("Y", (0, 1, 0)), ("Z", (0, 0, 1))):
         r = _make_scene()
-        r.slices[0].data = ti.Vector([0.6, 0.0, -0.8, 3.0])
+        r.slices[0].data = [0.6, 0.0, -0.8, 3.0]
         r._scene_dirty = False
         gui = FakeGui()
         gui.press(label)
@@ -171,7 +167,7 @@ def test_render_tab_sdf_cache_toggle_marks_dirty():
     render_tab.draw(gui, r, state)
 
     _assert(r._scene_dirty, "_scene_dirty set after SDF cache toggled on")
-    _assert(bool(r.use_sdf_cache[None]), "use_sdf_cache actually enabled")
+    _assert(bool(r.use_sdf_cache), "use_sdf_cache actually enabled")
 
 
 def test_render_tab_idle_frame_does_not_mark_dirty():

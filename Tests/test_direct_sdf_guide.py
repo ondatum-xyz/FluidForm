@@ -2,7 +2,7 @@
 Tests/test_direct_sdf_guide.py
 ==============================
 The code in Docs/DIRECT_SDF_TO_IR.md, run: a user `direct_sdf` class (its own
-Taichi `SDF`) raises a TypeError that names CustomSDF, in a Scene, as a CSG
+`SDF` method, once a Taichi func) raises a TypeError that names CustomSDF, in a Scene, as a CSG
 operand and from to_ir(); the composed equivalent and the CustomSDF version
 have the same field; a subclass keeps its IR form unless it overrides `SDF`.
 
@@ -22,10 +22,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
 from fluidform import CustomSDF
 from fluidform.geometry_object import GeometryObject
 from fluidform.ir import analysis, numpy_eval
@@ -42,22 +38,20 @@ def check(name, ok, detail=""):
 
 # --- the guide's code ------------------------------------------------------
 
-@ti.data_oriented
 class Washer(GeometryObject):
     direct_sdf = True
 
-    def __init__(self, outer, inner, height, center=ti.Vector([0.0, 0.0, 0.0])):
+    def __init__(self, outer, inner, height, center=[0.0, 0.0, 0.0]):
         super().__init__()
         self.outer, self.inner, self.height, self.center = outer, inner, height, center
 
-    @ti.func
     def SDF(self, p):
         q = p - self.center
         return q.norm() - self.outer
 
 
 def washer(outer, inner, height, center=(0.0, 0.0, 0.0)):
-    c = ti.Vector(center)
+    c = center
     return Cylinder(outer, height, center=c).subtraction(Cylinder(inner, 2 * height, center=c), k=0)
 
 
@@ -66,7 +60,6 @@ class MyBox(Box):
 
 
 class OddBox(Box):
-    @ti.func
     def SDF(self, p):
         return Box.SDF(self, p)
 
@@ -99,6 +92,13 @@ fn PFX_cyl(q: vec3<f32>, r: f32, hh: f32) -> f32 {
         return (-self.outer, -self.height / 2, -self.outer), (self.outer, self.height / 2, self.outer)
 
 
+def _ti_func(f):
+    """Stands in for ``@ti.func`` on a user's hook: the marker the library
+    checks (``_is_taichi_function``), without importing Taichi."""
+    f._is_taichi_function = True
+    return f
+
+
 def refused(fn):
     """Whether fn() raises the direct_sdf TypeError (it names CustomSDF)."""
     try:
@@ -124,7 +124,7 @@ def test_equivalence():
 
 def test_subclass():
     print("G2 subclasses")
-    c, b = ti.Vector([0.0, 0.0, 0.0]), ti.Vector([1.0, 1.0, 1.0])
+    c, b = [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]
     tree = MyBox(c, b).to_ir()
     pts = RNG.uniform(-2, 2, (500, 3))
     err = np.abs(numpy_eval.evaluate(tree, pts) - Box(c, b).evaluate(pts)).max()
@@ -137,15 +137,14 @@ def test_refusal():
     from fluidform import Scene
     check("to_ir() raises, naming CustomSDF", refused(lambda: Washer(2.0, 0.8, 0.5).to_ir()))
     check("Scene(objects=...) raises", refused(lambda: Scene(headless=True, objects=[Washer(2.0, 0.8, 0.5)])))
-    s = Scene(headless=True, objects=[Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0)])
+    s = Scene(headless=True, objects=[Sphere(center=[0.0, 0.0, 0.0], radius=1.0)])
     check("replace_objects raises", refused(lambda: s.replace_objects([Washer(2.0, 0.8, 0.5)])))
     check("and leaves the scene as it was", len(s.objects) == 1 and isinstance(s.objects[0], Sphere))
     check("a CSG operand raises", refused(
-        lambda: Box(ti.Vector([0.0, 0.0, 0.0]), ti.Vector([1.0, 1.0, 1.0])).union(Washer(2.0, 0.8, 0.5)).to_ir()))
+        lambda: Box([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]).union(Washer(2.0, 0.8, 0.5)).to_ir()))
     check("an operator on top raises", refused(lambda: Washer(2.0, 0.8, 0.5).apply_twist(0.3).to_ir()))
-    o = Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0)
+    o = Sphere(center=[0.0, 0.0, 0.0], radius=1.0)
 
-    @ti.func
     def mine(p):
         return p.norm() - 2.0
 
@@ -163,13 +162,13 @@ def test_refusal():
         def to_local(self, p):
             return p
 
-    c, b = ti.Vector([0.0, 0.0, 0.0]), ti.Vector([1.0, 1.0, 1.0])
+    c, b = [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]
     pts = RNG.uniform(-2, 2, (200, 3))
     check("a plain method named like a hook (_field, to_local) keeps the Box form",
           np.abs(TaggedBox(c, b).evaluate(pts) - Box(c, b).evaluate(pts)).max() < 1e-9)
 
     class Swirl(Gyroid):
-        @ti.func
+        @_ti_func
         def apply_coords(self, p):
             return p
 

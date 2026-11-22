@@ -8,9 +8,9 @@ bakeable+analytic dual path) and grid invalidation.
 
 Note on Phase 9: a narrow-band sparse `sdf_grid` (`ti.root.pointer` block
 layout, `sdf_coarse`/`_narrow_band_world`/`_BLOCK_SIZE`) was implemented in
-`29fc373` and reverted in `a1a52f8` because `ti.root.pointer` SNodes aren't
-supported on Metal or CPU Taichi backends, which are real deployment targets
-here. `sdf_grid` is a plain dense `ti.field(f32, shape=(256,256,256))` today.
+`29fc373` and reverted in `a1a52f8` because `ti.root.pointer` SNodes weren't
+supported on Taichi's Metal or CPU backends. `sdf_grid` is a plain dense
+float32 NumPy array of shape (256, 256, 256) today (`Scene.grid_store`).
 The Phase-9-specific tests that referenced the removed sparse attributes have
 been dropped from this file; see `Docs/ROADMAP.md` Phase 18 for the status
 correction and Phase 17 for baseline timing recorded against the dense grid.
@@ -25,25 +25,23 @@ import time
 # Ensure fluidform is importable from the repo root
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
-import taichi as ti
-ti.init(arch=ti.gpu, offline_cache=True)
-
 from fluidform.primitives import Box, Sphere, Cylinder
 from fluidform.infills import Gyroid
 from fluidform.scene_renderer import Scene
 
 
 def test_auto_enable_all_bakeable():
-    """All-bakeable scene should auto-enable the voxel grid."""
+    """An all-bakeable scene with the cache opted in (issue #59: the SDF
+    cache is a preference, default off) uses the voxel grid."""
     print("\n[test_auto_enable_all_bakeable]")
-    b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([10, 10, 10]))
-    s = Sphere(center=ti.Vector([20, 0, 0]), radius=5.0)
-    scene = Scene(objects=[b, s], headless=True, res=(64, 64))
+    b = Box(center=[0, 0, 0], bounds=[10, 10, 10])
+    s = Sphere(center=[20, 0, 0], radius=5.0)
+    scene = Scene(objects=[b, s], headless=True, res=(64, 64), sdf_cache=True)
 
-    assert scene.use_sdf_cache[None] == 1, \
-        f"Expected use_sdf_cache=1 for all-bakeable, got {scene.use_sdf_cache[None]}"
-    assert scene.has_analytic_layer[None] == 0, \
-        f"Expected has_analytic_layer=0, got {scene.has_analytic_layer[None]}"
+    assert scene.use_sdf_cache == 1, \
+        f"Expected use_sdf_cache=1 for all-bakeable, got {scene.use_sdf_cache}"
+    assert scene.has_analytic_layer == 0, \
+        f"Expected has_analytic_layer=0, got {scene.has_analytic_layer}"
     assert scene._grid_dirty, "Grid should be dirty before first bake"
 
     scene._ensure_grid_clean()
@@ -67,42 +65,42 @@ def test_mixed_bakeable_and_analytic():
     """
     print("\n[test_mixed_bakeable_and_analytic]")
     from fluidform.references import RefPlane
-    b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
+    b = Box(center=[0, 0, 0], bounds=[5, 5, 5])
     ref = RefPlane()
-    scene = Scene(objects=[b, ref], headless=True, res=(64, 64))
+    scene = Scene(objects=[b, ref], headless=True, res=(64, 64), sdf_cache=True)
 
-    assert scene.use_sdf_cache[None] == 1, \
-        f"Expected use_sdf_cache=1 (grid stays primary for the bakeable Box), got {scene.use_sdf_cache[None]}"
-    assert scene.has_analytic_layer[None] == 1, \
-        f"Expected has_analytic_layer=1 (RefPlane needs the analytic path), got {scene.has_analytic_layer[None]}"
+    assert scene.use_sdf_cache == 1, \
+        f"Expected use_sdf_cache=1 (grid stays primary for the bakeable Box), got {scene.use_sdf_cache}"
+    assert scene.has_analytic_layer == 1, \
+        f"Expected has_analytic_layer=1 (RefPlane needs the analytic path), got {scene.has_analytic_layer}"
     print("  PASS")
 
 
 def test_auto_disable_all_non_bakeable():
-    """Scene with zero bakeable objects should disable the voxel grid entirely
-    (nothing to bake, so skip the unnecessary bake in _ensure_grid_clean)."""
+    """Without the opt-in (the default since issue #59) the voxel grid is off;
+    a scene of only non-bakeable objects runs the analytic layer."""
     print("\n[test_auto_disable_all_non_bakeable]")
     from fluidform.references import RefPlane
     scene = Scene(objects=[RefPlane()], headless=True, res=(64, 64))
 
-    assert scene.use_sdf_cache[None] == 0, \
-        f"Expected use_sdf_cache=0 with only non-bakeable objects, got {scene.use_sdf_cache[None]}"
-    assert scene.has_analytic_layer[None] == 1, \
-        f"Expected has_analytic_layer=1 (RefPlane is not bakeable), got {scene.has_analytic_layer[None]}"
+    assert scene.use_sdf_cache == 0, \
+        f"Expected use_sdf_cache=0 by default, got {scene.use_sdf_cache}"
+    assert scene.has_analytic_layer == 1, \
+        f"Expected has_analytic_layer=1 (RefPlane is not bakeable), got {scene.has_analytic_layer}"
     print("  PASS")
 
 
 def test_grid_invalidation():
     """Adding an object should mark the grid dirty and re-bake."""
     print("\n[test_grid_invalidation]")
-    b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
-    scene = Scene(objects=[b], headless=True, res=(64, 64))
+    b = Box(center=[0, 0, 0], bounds=[5, 5, 5])
+    scene = Scene(objects=[b], headless=True, res=(64, 64), sdf_cache=True)
 
     scene._ensure_grid_clean()
     assert not scene._grid_dirty
 
     # Add a sphere → triggers sync → should re-dirty
-    s = Sphere(center=ti.Vector([10, 0, 0]), radius=3.0)
+    s = Sphere(center=[10, 0, 0], radius=3.0)
     scene.objects.append(s)
     scene.sync_objects_to_gpu()
     assert scene._grid_dirty, "Grid should be dirty after sync_objects_to_gpu"
@@ -117,12 +115,12 @@ def test_grid_resolution():
 
     Phase 9's narrow-band sparse grid (which would have made this a coarse
     32³ block grid over sparse fine cells) was reverted in a1a52f8 — pointer
-    SNodes aren't supported on Metal/CPU. sdf_grid is a plain dense 256³
-    field.
+    SNodes weren't supported on Metal/CPU. sdf_grid is a plain dense 256³
+    array.
     """
     print("\n[test_grid_resolution]")
-    b = Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([5, 5, 5]))
-    scene = Scene(objects=[b], headless=True, res=(64, 64))
+    b = Box(center=[0, 0, 0], bounds=[5, 5, 5])
+    scene = Scene(objects=[b], headless=True, res=(64, 64), sdf_cache=True)
 
     assert scene.grid_res == (256, 256, 256), \
         f"Expected 256³ addressable grid, got {scene.grid_res}"
@@ -156,15 +154,14 @@ def bench_bake_time():
     """Benchmark: time to bake a multi-primitive scene (dense 256³ pass)."""
     print("\n[bench_bake_time]")
     objects = [
-        Box(center=ti.Vector([0, 0, 0]), bounds=ti.Vector([10, 10, 10])),
-        Sphere(center=ti.Vector([15, 0, 0]), radius=5.0),
-        Cylinder(center=ti.Vector([-15, 0, 0]), radius=3.0, height=8.0),
+        Box(center=[0, 0, 0], bounds=[10, 10, 10]),
+        Sphere(center=[15, 0, 0], radius=5.0),
+        Cylinder(center=[-15, 0, 0], radius=3.0, height=8.0),
     ]
     scene = Scene(objects=objects, headless=True, res=(128, 128))
 
     t0 = time.perf_counter()
     scene.bake_sdf_grid()
-    ti.sync()
     t1 = time.perf_counter()
     bake_ms = (t1 - t0) * 1000
 
@@ -182,7 +179,7 @@ def bench_grid_memory_footprint():
     reduce it; see the module docstring for why).
     """
     print("\n[bench_grid_memory_footprint]")
-    objects = [Sphere(center=ti.Vector([0, 0, 0]), radius=10.0)]
+    objects = [Sphere(center=[0, 0, 0], radius=10.0)]
     scene = Scene(objects=objects, headless=True, res=(128, 128))
     scene._ensure_grid_clean()
 

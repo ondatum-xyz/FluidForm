@@ -9,7 +9,7 @@ path: the scene registers it, metaball SDF correctness, and the scene box
 Section H — Fluid SDF integration
 ----------------------------------
 H1  the scene lists the FluidSystem and sets has_analytic_layer
-H2  FluidSystem.SDF returns negative at a known particle centre
+H2  the fluid's SDF (evaluate) is negative at a known particle centre
 H3  the scene box encompasses spawned particles
 H4  the scene box follows the particles after a physics step
 H5  Primary rays (WGSL trace) return the fluid object id at pixels covered by particles
@@ -23,9 +23,6 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
@@ -54,8 +51,8 @@ def _make_fluid_scene(cam_pos=(0, 10, 40), cam_target=(0, 5, 0)):
     """Headless scene with one FluidSystem and a floor box."""
     bv = BuildVolume(center=[0, 15, 0], size=[40, 30, 40])
     fluid = FluidSystem(max_particles=500, domain_size=(32, 32, 32), radius=0.5)
-    floor = Box(center=ti.Vector([0.0, -1.0, 0.0]),
-                bounds=ti.Vector([20.0, 1.0, 20.0]))
+    floor = Box(center=[0.0, -1.0, 0.0],
+                bounds=[20.0, 1.0, 20.0])
     scene = Scene(
         name="fluid_test",
         res=(160, 120),
@@ -79,43 +76,34 @@ def test_h1_registered():
     scene, fluid = _make_fluid_scene()
     _assert(scene.fluid_systems == [fluid], "scene.fluid_systems == [fluid]")
     # has_analytic_layer must be set because FluidSystem is non-bakeable
-    _assert(bool(scene.has_analytic_layer[None]),
+    _assert(bool(scene.has_analytic_layer),
             "has_analytic_layer == 1 when FluidSystem present")
 
 
 def test_h2_sdf_negative_at_particle_centre():
-    """H2 — FluidSystem.SDF returns negative value at a particle's centre.
+    """H2 — the fluid's SDF (FluidSystem.evaluate, through its IR) returns negative value at a particle's centre.
 
-    We spawn one particle at a known world position, build the spatial hash,
-    then sample the SDF at that exact position.  The expected value is
+    We spawn one particle at a known world position, then sample the SDF at that exact position.  The expected value is
     approximately -radius (smooth_union with a distant background of 2.0
     will give a slightly shallower well; the key requirement is d < 0).
     """
-    print("\nH2  FluidSystem.SDF negative inside particle")
+    print("\nH2  the fluid's SDF is negative inside a particle")
     fluid = FluidSystem(max_particles=100, domain_size=(32, 32, 32), radius=0.5)
 
     # Spawn one particle at (5, 5, 5)
-    centre = ti.Vector([5.0, 5.0, 5.0])
+    centre = [5.0, 5.0, 5.0]
     fluid.spawn_cube(1, centre, 0.0)   # size=0 → particle lands exactly at centre
-    # Build spatial hash so SDF can look up neighbours
-    fluid.grid.build(fluid.pos, fluid.num_particles[None])
 
-    # Wrap the @ti.func SDF in a kernel for Python-callable evaluation
-    result = ti.field(dtype=ti.f32, shape=())
+    def _sample(px, py, pz):
+        return float(fluid.evaluate(np.array([[px, py, pz]], np.float64))[0])
 
-    @ti.kernel
-    def _sample(px: ti.f32, py: ti.f32, pz: ti.f32):
-        result[None] = fluid.SDF(ti.Vector([px, py, pz]))
-
-    _sample(5.0, 5.0, 5.0)
-    d_centre = float(result[None])
+    d_centre = _sample(5.0, 5.0, 5.0)
     _assert(d_centre < 0.0,
             "SDF at particle centre < 0  (inside metaball)",
             f"d = {d_centre:.4f}")
 
     # Also check a point clearly outside (100 mm away) returns positive
-    _sample(100.0, 100.0, 100.0)
-    d_outside = float(result[None])
+    d_outside = _sample(100.0, 100.0, 100.0)
     _assert(d_outside > 0.0,
             "SDF far from particles > 0  (outside metaball)",
             f"d = {d_outside:.4f}")
@@ -130,7 +118,7 @@ def test_h3_scene_box_encompasses_particles():
     """H3 — the scene box covers all spawned particles."""
     print("\nH3  the scene box encompasses the particle cloud")
     scene, fluid = _make_fluid_scene()
-    fluid.spawn_cube(50, ti.Vector([3.0, 7.0, -2.0]), 2.0)
+    fluid.spawn_cube(50, [3.0, 7.0, -2.0], 2.0)
     scene._update_bounds()
     n = fluid.count
     pos = fluid.positions[:n]
@@ -146,7 +134,7 @@ def test_h4_box_follows_physics_step():
     """H4 — the scene box follows the particles after physics steps."""
     print("\nH4  the scene box after fluid physics steps")
     scene, fluid = _make_fluid_scene()
-    fluid.spawn_cube(20, ti.Vector([0.0, 25.0, 0.0]), 1.0)
+    fluid.spawn_cube(20, [0.0, 25.0, 0.0], 1.0)
     scene._update_bounds()
     top0 = float(scene._compute_fluid_aabb(fluid)[1][1])
     for _ in range(30):
@@ -170,8 +158,7 @@ def test_h5_visibility_pass_hits_fluid():
     scene, fluid = _make_fluid_scene(cam_pos=(0, 5, 20), cam_target=(0, 5, 0))
 
     # Spawn a dense cluster of particles right in front of the camera
-    fluid.spawn_cube(200, ti.Vector([0.0, 5.0, 0.0]), 1.5)
-    fluid.grid.build(fluid.pos, fluid.num_particles[None])
+    fluid.spawn_cube(200, [0.0, 5.0, 0.0], 1.5)
 
     # Sphere-trace the primary rays on the WGSL renderer (the scene's live particles
     # are the fluid's FluidSet node). Hit ids are scene object indices.

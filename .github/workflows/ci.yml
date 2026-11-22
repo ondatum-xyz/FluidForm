@@ -13,12 +13,11 @@ concurrency:
 
 # Runs on the maintainer's Mac mini (self-hosted runner labelled `ci`, see
 # Docs/TESTING.md), not GitHub-hosted runners. Jobs queue while it's offline.
-# Everything runs on Taichi's CPU backend, as it did on the hosted runners:
-# TI_ARCH overrides whatever arch a suite passes to ti.init (gpu-metal.yml
-# covers Metal).
+# Suites tagged needs_gpu (they assert on a wgpu adapter) are left to
+# gpu-metal.yml; the rest use wgpu when the runner has an adapter and fall
+# back to NumPy otherwise.
 env:
   PYTHONUNBUFFERED: "1"
-  TI_ARCH: arm64
   # Suites that can't run here, or are too slow per PR (weekly.yml runs these).
   SKIP_TAGS: --exclude-tag slow --exclude-tag needs_gpu --exclude-tag macos --exclude-tag timing
 

@@ -1,7 +1,7 @@
 name: GPU (Metal, self-hosted)
 
 # Runs on a self-hosted runner on the maintainer's Apple Silicon Mac: the
-# only place the real GPU backend gets tested (hosted runners have no GPU).
+# only place the wgpu (WGSL) renderer is tested on a real GPU adapter.
 # Setup: Docs/TESTING.md, "Self-hosted Metal runner".
 #
 # Self-hosted runners execute the workflow's code on that machine, so this
@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 240
     env:
       PYTHONUNBUFFERED: "1"
-      # Taichi is installed only in the 3.10 framework build on this Mac.
+      # The 3.10 framework build: the interpreter the maintainer's own runs use.
       FF_PYTHON: /Library/Frameworks/Python.framework/Versions/3.10/bin/python3
     steps:
       - uses: actions/checkout@v4
@@ -44,25 +44,13 @@ jobs:
           "$FF_PYTHON" -m venv "$RUNNER_TEMP/venv"
           echo "$RUNNER_TEMP/venv/bin" >> "$GITHUB_PATH"
 
-      # Taichi's kernel cache defaults to ~/.cache/taichi/ticache capped at
-      # 100 MB with LRU eviction, shared with the maintainer's own runs; it
-      # stays full, so CI kept recompiling every kernel (goldens: ~31 min
-      # vs ~45 s warm). Give CI its own persistent cache with room to keep
-      # everything. ti.init reads any setting it isn't passed from TI_<NAME>;
-      # the size limit is a 32-bit int in Taichi 1.7.4, so 2 GB, not 4.
-      - name: Persistent Taichi kernel cache
-        run: |
-          echo "TI_OFFLINE_CACHE_FILE_PATH=$HOME/.cache/fluidform-ci/ticache" >> "$GITHUB_ENV"
-          echo "TI_OFFLINE_CACHE_MAX_SIZE_OF_FILES=2000000000" >> "$GITHUB_ENV"
-          mkdir -p "$HOME/.cache/fluidform-ci/ticache"
-          du -sh "$HOME/.cache/fluidform-ci/ticache"
       # pytest 9.2.0 dies at session start on Python 3.10 (AttributeError: 'NodeId' has
       # no attribute '_str_cache'), even on an empty test: stay below it.
       - run: pip install -q --upgrade pip && pip install -q -e . "pytest<9.2"
 
-      - name: Check Taichi gets Metal
+      - name: Check wgpu gets a Metal adapter
         run: |
-          python -c "import taichi as ti; ti.init(arch=ti.gpu); a = ti.lang.impl.current_cfg().arch; print(a); assert a == ti.metal, a"
+          python -c "import wgpu; a = wgpu.gpu.request_adapter_sync(power_preference='high-performance'); i = dict(a.info); print(i); assert i['backend_type'] == 'Metal', i"
 
       - name: GPU, GPU-only and timing suites
         run: python Tests/run_tests.py --tag gpu --tag needs_gpu --tag timing
