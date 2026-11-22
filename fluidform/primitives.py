@@ -238,15 +238,73 @@ def _cross3(a, b):
     return np.array([a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0])
 
 
-def _flatten_bvh(obj, nodes):
-    """``obj.bvh_min``/``bvh_max`` (float32) and ``bvh_left``/``bvh_right``/``bvh_seg``
-    (int32) arrays from a list of BVH node dicts."""
-    k = len(nodes)
-    obj.bvh_min = np.array([np.asarray(nd['min'], np.float64) for nd in nodes], np.float32).reshape(k, 3)
-    obj.bvh_max = np.array([np.asarray(nd['max'], np.float64) for nd in nodes], np.float32).reshape(k, 3)
-    obj.bvh_left = np.array([nd['left'] for nd in nodes], np.int32)
-    obj.bvh_right = np.array([nd['right'] for nd in nodes], np.int32)
-    obj.bvh_seg = np.array([nd['seg'] for nd in nodes], np.int32)
+def _median_bvh(obj, seg_min, seg_max):
+    """Median-split BVH over segment boxes ``seg_min``/``seg_max`` (n, 3) into
+    ``obj.bvh_min``/``bvh_max`` (float32) and ``bvh_left``/``bvh_right``/``bvh_seg``
+    (int32, -1 where none).
+
+    Each node splits its segments at the median along its box's longest axis
+    (y on a tie with x only when strictly longest, likewise z) after a stable
+    sort by box centre; nodes are laid out in preorder (node, left subtree,
+    right subtree), root 0. Built a level at a time in NumPy: a recursive
+    Python build took ~6 s on a 200k-segment wireframe.
+    """
+    seg_min = np.asarray(seg_min, np.float64).reshape(-1, 3)
+    seg_max = np.asarray(seg_max, np.float64).reshape(-1, 3)
+    n = len(seg_min)
+    total = max(2 * n - 1, 0)
+    bmin = np.zeros((total, 3))
+    bmax = np.zeros((total, 3))
+    left = np.full(total, -1, np.int32)
+    right = np.full(total, -1, np.int32)
+    seg = np.full(total, -1, np.int32)
+    centres = (seg_min + seg_max) * 0.5
+    perm = np.arange(n)
+    s = np.zeros(1 if n else 0, np.int64)
+    e = np.full(len(s), n, np.int64)
+    ix = np.zeros(len(s), np.int64)
+    while len(s):
+        # Ranges in order, so reduceat's in-between spans (e_i, s_i+1) are empty.
+        o = np.argsort(s, kind="stable")
+        s, e, ix = s[o], e[o], ix[o]
+        bounds = np.ravel(np.column_stack([s, e]))
+        # (3, n + 1) rows: reduceat along a contiguous axis (axis 0 of (n, 3) is ~50x slower).
+        pad_min = np.ascontiguousarray(np.vstack([seg_min[perm], seg_min[:1]]).T)
+        pad_max = np.ascontiguousarray(np.vstack([seg_max[perm], seg_max[:1]]).T)
+        mn = np.minimum.reduceat(pad_min, bounds, axis=1)[:, ::2].T
+        mx = np.maximum.reduceat(pad_max, bounds, axis=1)[:, ::2].T
+        bmin[ix], bmax[ix] = mn, mx
+        m = e - s
+        leaf = m == 1
+        seg[ix[leaf]] = perm[s[leaf]]
+        s, e, ix, m, mn, mx = s[~leaf], e[~leaf], ix[~leaf], m[~leaf], mn[~leaf], mx[~leaf]
+        if not len(s):
+            break
+        ex, ey, ez = (mx - mn).T
+        axis = np.where((ey > ex) & (ey > ez), 1, 0)
+        axis = np.where((ez > ex) & (ez > ey), 2, axis)
+        # Stable sort of each node's segments by centre along its axis.
+        node = np.repeat(np.arange(len(s)), m)
+        pos = np.repeat(s, m) + np.arange(int(m.sum())) - np.repeat(np.cumsum(m) - m, m)
+        items = perm[pos]
+        order = np.lexsort((centres[items, axis[node]], node))
+        perm[pos] = items[order]
+        half = m // 2
+        mid = s + half
+        li, ri = ix + 1, ix + 2 * half      # left subtree has 2*half - 1 nodes
+        left[ix], right[ix] = li, ri
+        s, e, ix = np.concatenate([s, mid]), np.concatenate([mid, e]), np.concatenate([li, ri])
+    obj.bvh_min = bmin.astype(np.float32)
+    obj.bvh_max = bmax.astype(np.float32)
+    obj.bvh_left, obj.bvh_right, obj.bvh_seg = left, right, seg
+
+
+def _bvh_dicts(obj, wrap=lambda v: v):
+    """``obj``'s BVH as a list of node dicts (``min``, ``max``, ``left``,
+    ``right``, ``seg``), the shape it had before #178, for anything inspecting it."""
+    return [{'min': wrap(mn.astype(np.float64)), 'max': wrap(mx.astype(np.float64)),
+             'left': int(l), 'right': int(r), 'seg': int(sg)}
+            for mn, mx, l, r, sg in zip(obj.bvh_min, obj.bvh_max, obj.bvh_left, obj.bvh_right, obj.bvh_seg)]
 
 
 def _capsule_dist(seg_a, seg_b, r_a, r_b):
@@ -265,62 +323,24 @@ def _capsule_dist(seg_a, seg_b, r_a, r_b):
     return dist
 
 
-def _bake_segments(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off, chunk=1 << 16):
-    """A ``res``-cubed float32 grid of the min over segments of ``dist(p, s)`` at
-    the cell centres ``grid_min + (I + 0.5) / res * grid_size``.
+def _bake_segments(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off, gpu=None):
+    """The exact segment bake (``segment_bake.bake``): on the GPU when ``gpu``
+    is given and there is one, else coarse-to-fine in NumPy."""
+    from . import segment_bake
+    return segment_bake.bake(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off, gpu)
 
-    ``dist(p, s)`` is the shape around segment ``s`` (points ``p`` (M, 3), one
-    segment index per point), bracketed by the distance ``dl`` to its centre
-    line: ``dl - hi_off[s] <= dist <= dl - lo_off[s]``.
 
-    Exact, without trying every segment at every cell: the segments are cut
-    into pieces no longer than a cell, and a k-d tree over the pieces' middles
-    gives each cell its nearest segment (distance ``f0``) and then every piece
-    within ``f0 + max(hi_off) + half a piece`` -- the only segments that can
-    come closer.
-    """
-    from scipy.spatial import cKDTree
-
-    a = np.asarray(seg_a, np.float64).reshape(-1, 3)
-    b = np.asarray(seg_b, np.float64).reshape(-1, 3)
-    nseg = len(a)
-    if nseg == 0 or res <= 0:
-        return np.full((res, res, res), 1e10, np.float32)
-    hi_off = np.broadcast_to(np.asarray(hi_off, np.float64), (nseg,))
-    gmin = np.asarray(grid_min, np.float64).reshape(3)
-    cell = np.asarray(grid_size, np.float64).reshape(3) / res
-
-    ba = b - a
-    length = np.linalg.norm(ba, axis=1)
-    piece = max(float(cell.min()), 1e-9)
-    n_pieces = np.maximum(1, np.ceil(length / piece)).astype(np.int64)
-    seg_of = np.repeat(np.arange(nseg), n_pieces)
-    first = np.cumsum(n_pieces) - n_pieces
-    t = (np.arange(len(seg_of)) - first[seg_of] + 0.5) / n_pieces[seg_of]
-    tree = cKDTree(a[seg_of] + ba[seg_of] * t[:, None])
-    slack = float(hi_off.max()) + 0.5 * float(np.max(length / n_pieces))
-
-    ax = [gmin[k] + (np.arange(res) + 0.5) * cell[k] for k in range(3)]
-    grid = np.stack(np.meshgrid(*ax, indexing="ij"), -1).reshape(-1, 3)
-    out = np.empty(len(grid))
-    for c0 in range(0, len(grid), chunk):
-        p = grid[c0:c0 + chunk]
-        _, i0 = tree.query(p, workers=-1)
-        f0 = np.asarray(dist(p, seg_of[i0]), np.float64)
-        f0 = np.where(np.isnan(f0), np.inf, f0)
-        radius = np.maximum(np.where(np.isfinite(f0), f0, 1e30) + slack, 0.0)
-        near = tree.query_ball_point(p, radius, workers=-1)
-        counts = np.fromiter((len(x) for x in near), np.int64, len(near))
-        if counts.sum():
-            vox = np.repeat(np.arange(len(p)), counts)
-            segs = seg_of[np.concatenate([np.asarray(x, np.int64) for x in near if x])]
-            pair = np.unique(vox * nseg + segs)          # one try per (cell, segment)
-            vox, segs = pair // nseg, pair % nseg
-            d = np.asarray(dist(p[vox], segs), np.float64)
-            np.minimum.at(f0, vox, np.where(np.isnan(d), np.inf, d))
-        out[c0:c0 + chunk] = f0
-    out[~np.isfinite(out)] = 1e10
-    return out.reshape(res, res, res).astype(np.float32)
+def _gpu_capsules(obj, r_a, r_b):
+    """A zero-argument GPU bake of ``obj``'s segments as tapered capsules over its BVH."""
+    def run():
+        from . import segment_bake
+        segs = np.zeros((len(obj.seg_a), 2, 4), np.float32)
+        segs[:, 0, :3], segs[:, 0, 3] = obj.seg_a, r_a
+        segs[:, 1, :3], segs[:, 1, 3] = obj.seg_b, r_b
+        reach = float(max(np.max(r_a), np.max(r_b))) if len(segs) else 0.0
+        return segment_bake.bake_gpu(obj.grid_min, obj.grid_size, obj.grid_res, segs, obj.bvh_min,
+                                     obj.bvh_max, obj.bvh_left, obj.bvh_right, obj.bvh_seg, reach)
+    return run
 
 class Spline(Primitives):
     def __init__(self, points, radius=0.1, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=False, tolerance=0.01, **kwargs):
@@ -484,60 +504,22 @@ class Spline(Primitives):
         return frames_n, frames_b
 
     def _build_bvh(self, spine_points):
-        # Python-side BVH construction over the segment AABBs (NumPy, #178)
+        """Median-split BVH over the segment AABBs (``_median_bvh``)."""
         P = np.asarray(spine_points, dtype=np.float64)
-        seg_min = np.minimum(P[:-1], P[1:])
-        seg_max = np.maximum(P[:-1], P[1:])
-        centers = (seg_min + seg_max) * 0.5
+        _median_bvh(self, np.minimum(P[:-1], P[1:]), np.maximum(P[:-1], P[1:]))
 
-        # Recursive build. Node layout is preorder (parent, left subtree,
-        # right subtree); each node splits at the median along its longest
-        # axis after a stable sort by segment AABB centre.
-        nodes = []   # [min, max, left, right, seg]
+    @property
+    def bvh_nodes(self):
+        """The BVH as node dicts (built on demand from the flat arrays)."""
+        return _bvh_dicts(self)
 
-        def build_recursive(items):
-            if len(items) == 0: return -1
-
-            node_min = seg_min[items].min(axis=0)
-            node_max = seg_max[items].max(axis=0)
-
-            # Leaf node
-            if len(items) == 1:
-                nodes.append([node_min, node_max, -1, -1, int(items[0])])
-                return len(nodes) - 1
-
-            # Split (Longest Axis)
-            ex, ey, ez = node_max - node_min
-            axis = 0
-            if ey > ex and ey > ez: axis = 1
-            if ez > ex and ez > ey: axis = 2
-
-            items = items[np.argsort(centers[items, axis], kind='stable')]
-            mid = len(items) // 2
-
-            curr_idx = len(nodes)
-            nodes.append(None)  # Placeholder
-            left_idx = build_recursive(items[:mid])
-            right_idx = build_recursive(items[mid:])
-            nodes[curr_idx] = [node_min, node_max, left_idx, right_idx, -1]
-            return curr_idx
-
-        build_recursive(np.arange(self.num_segments))
-
-        # Same list-of-dicts shape as before #178, for anything inspecting it.
-        self.bvh_nodes = [
-            {'min': mn, 'max': mx, 'left': l, 'right': r, 'seg': s}
-            for (mn, mx, l, r, s) in nodes
-        ]
-
-        _flatten_bvh(self, self.bvh_nodes)
     def bake_sdf(self):
         """Fill ``sdf_field`` with the distance to the tapered tube at each cell
         centre (the nearest segment's capsule, its radius interpolated along it)."""
         ra, rb = self.seg_r_a.astype(np.float64), self.seg_r_b.astype(np.float64)
         self.sdf_field = _bake_segments(self.grid_min, self.grid_size, self.grid_res, self.seg_a, self.seg_b,
                                         _capsule_dist(self.seg_a, self.seg_b, ra, rb),
-                                        np.minimum(ra, rb), np.maximum(ra, rb))
+                                        np.minimum(ra, rb), np.maximum(ra, rb), _gpu_capsules(self, ra, rb))
     def catmull_rom(self, p0, p1, p2, p3, t):
         return 0.5 * (
             (2.0 * p1) +
@@ -675,8 +657,19 @@ class Sweep(Spline):
             return inside + outside
 
         reach = float(self.radius)   # the cross-section lies within it of the centre line
+
+        def gpu():
+            from . import segment_bake
+            segs = np.zeros((len(a), 6, 4), np.float32)
+            segs[:, 0, :3], segs[:, 0, 3] = a, r_a
+            segs[:, 1, :3], segs[:, 1, 3] = b, r_b
+            segs[:, 2, :3], segs[:, 3, :3] = n_a, n_b
+            segs[:, 4, :3], segs[:, 5, :3] = b_a, b_b
+            return segment_bake.bake_gpu(self.grid_min, self.grid_size, self.grid_res, segs, self.bvh_min,
+                                         self.bvh_max, self.bvh_left, self.bvh_right, self.bvh_seg,
+                                         reach, section=prim)
         self.sdf_field = _bake_segments(self.grid_min, self.grid_size, self.grid_res,
-                                        self.seg_a, self.seg_b, dist, -reach, reach)
+                                        self.seg_a, self.seg_b, dist, -reach, reach, gpu)
 class LineSegments(Primitives):
     """Line segments ``vertices[indices[i, 0]] -> vertices[indices[i, 1]]`` as
     round tubes of radius ``thickness``, baked into a ``grid_res``-cubed distance
@@ -704,36 +697,14 @@ class LineSegments(Primitives):
         self.bake_sdf()
 
     def _build_bvh(self, seg_a, seg_b):
-        """Median-split BVH over the segment AABBs: ``bvh_nodes`` (dicts) and
-        the flat ``bvh_min``/``bvh_max``/``bvh_left``/``bvh_right``/``bvh_seg`` arrays."""
-        mn = np.minimum(seg_a, seg_b).astype(np.float64)
-        mx = np.maximum(seg_a, seg_b).astype(np.float64)
-        centres = (mn + mx) * 0.5
-        self.bvh_nodes = []
+        """Median-split BVH over the segment AABBs (``_median_bvh``): the flat
+        ``bvh_min``/``bvh_max``/``bvh_left``/``bvh_right``/``bvh_seg`` arrays."""
+        _median_bvh(self, np.minimum(seg_a, seg_b), np.maximum(seg_a, seg_b))
 
-        def build_recursive(items):
-            if len(items) == 0:
-                return -1
-            node_min, node_max = mn[items].min(axis=0), mx[items].max(axis=0)
-            if len(items) == 1:
-                self.bvh_nodes.append({'min': Vec(node_min), 'max': Vec(node_max),
-                                       'left': -1, 'right': -1, 'seg': int(items[0])})
-                return len(self.bvh_nodes) - 1
-            ex, ey, ez = node_max - node_min
-            axis = 0
-            if ey > ex and ey > ez: axis = 1
-            if ez > ex and ez > ey: axis = 2
-            items = items[np.argsort(centres[items, axis], kind='stable')]
-            mid = len(items) // 2
-            curr = len(self.bvh_nodes)
-            self.bvh_nodes.append(None)
-            left, right = build_recursive(items[:mid]), build_recursive(items[mid:])
-            self.bvh_nodes[curr] = {'min': Vec(node_min), 'max': Vec(node_max),
-                                    'left': left, 'right': right, 'seg': -1}
-            return curr
-
-        build_recursive(np.arange(self.num_segments))
-        _flatten_bvh(self, self.bvh_nodes)
+    @property
+    def bvh_nodes(self):
+        """The BVH as node dicts (built on demand from the flat arrays)."""
+        return _bvh_dicts(self, Vec)
 
     def _setup_grid(self, seg_a, seg_b, res):
         min_b = np.min(np.minimum(seg_a, seg_b), axis=0).astype(np.float64)
@@ -751,7 +722,8 @@ class LineSegments(Primitives):
         t = float(self.thickness)
         r = np.full(self.num_segments, t)
         self.sdf_field = _bake_segments(self.grid_min, self.grid_size, self.grid_res, self.seg_a, self.seg_b,
-                                        _capsule_dist(self.seg_a, self.seg_b, r, r), t, t)
+                                        _capsule_dist(self.seg_a, self.seg_b, r, r), t, t,
+                                        _gpu_capsules(self, r, r))
 # ---------------------------------------------------------------------------
 # RevolutionSolid — sweep a 2D (r, z) profile around the Y axis
 # ---------------------------------------------------------------------------

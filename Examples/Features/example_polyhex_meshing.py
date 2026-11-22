@@ -9,8 +9,8 @@ topology is visible.
 Run:
     python Examples/Features/example_polyhex_meshing.py
 
-Startup: about a minute, nearly all of it baking the wireframe's distance grid
-(exact, in NumPy); the volume meshing itself takes about a second.
+Startup: about 5 s (the wireframe's distance grid bakes on the GPU; about 75 s
+without one, where it bakes in NumPy); the volume meshing itself takes about a second.
 """
 
 import os
