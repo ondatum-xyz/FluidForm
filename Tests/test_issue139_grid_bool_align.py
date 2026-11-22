@@ -25,9 +25,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
+from fluidform.vec import as_vec
 
 import numpy as np
 
@@ -51,12 +49,12 @@ def _assert(cond, label, detail=""):
 
 def _cube_scene(name):
     return Scene(name=name, headless=True,
-                 objects=[Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([5.0, 5.0, 5.0]))])
+                 objects=[Box(center=as_vec([0.0, 0.0, 0.0]), bounds=as_vec([5.0, 5.0, 5.0]))])
 
 
 def _sphere_scene(name, center, radius):
     return Scene(name=name, headless=True,
-                 objects=[Sphere(center=ti.Vector(list(center)), radius=radius)])
+                 objects=[Sphere(center=as_vec(list(center)), radius=radius)])
 
 
 def _at(scene, p):

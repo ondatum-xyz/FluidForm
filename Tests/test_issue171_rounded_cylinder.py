@@ -8,11 +8,10 @@ Background
 RoundedCylinder used IQ's sdRoundedCylinder verbatim. Its outer radius is
 ``2*ra`` and its height grows by ``2*rb``, so
 ``RoundedCylinder(radius=3, rounding=1, height=8)`` was 12 across and 10
-tall instead of 6 x 8. The primitive's IR (and so its Taichi ``.SDF``,
-lowered from it, and ``evaluate``) and ``aabb_hint`` all now use the
+tall instead of 6 x 8. The primitive's IR (and so ``evaluate``) and ``aabb_hint`` all now use the
 documented outer dimensions with the rounding inset.
 
-This probes the Taichi ``.SDF`` and NumPy ``evaluate`` at known points: side wall, top face, the
+This probes ``evaluate`` (NumPy, and WGSL when a GPU adapter is there) at known points: side wall, top face, the
 rounded corner, the centre and the axis above the top. It also checks
 aabb_hint is tight.
 
@@ -27,11 +26,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from fluidform.vec import as_vec
+
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 from fluidform.primitives import RoundedCylinder
 
 PASS = "\033[32mPASS\033[0m"
@@ -67,28 +64,29 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
         _failures.append(msg)
 
 
-@ti.kernel
-def _probe_prim(obj: ti.template(), pts: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-                out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-    for i in pts:
-        out[i] = obj.SDF(pts[i])
+def _wgsl_available() -> bool:
+    try:
+        from fluidform.ir import wgsl_run
+        return wgsl_run.available()
+    except Exception:
+        return False
 
 
 def test_probes():
-    obj = RoundedCylinder(center=ti.Vector([0.0, 0.0, 0.0]), radius=R, rounding=RB, height=H)
-    pts = np.array([p for _, p, _ in PROBES], dtype=np.float32)
-    prim = np.zeros(len(pts), dtype=np.float32)
-    _probe_prim(obj, pts, prim)
-    numpy_vals = obj.evaluate(pts.astype(np.float64))
-    for path, vals in (("RoundedCylinder.SDF", prim), ("RoundedCylinder.evaluate", numpy_vals)):
+    obj = RoundedCylinder(center=as_vec([0.0, 0.0, 0.0]), radius=R, rounding=RB, height=H)
+    pts = np.array([p for _, p, _ in PROBES], dtype=np.float64)
+    paths = [("RoundedCylinder.evaluate", obj.evaluate(pts), 1e-5)]
+    if _wgsl_available():   # the GPU path (float32)
+        paths.append(("RoundedCylinder.evaluate(wgsl)", obj.evaluate(pts, backend="wgsl"), 1e-4))
+    for path, vals, tol in paths:
         print(f"\n[{path}]")
         for (label, _, want), got in zip(PROBES, vals):
-            _assert(abs(got - want) < 1e-5, f"{label}: {want:+.4f}", f"got {got:+.6f}")
+            _assert(abs(got - want) < tol, f"{label}: {want:+.4f}", f"got {got:+.6f}")
 
 
 def test_aabb_hint_is_tight():
     print("\n[aabb_hint]")
-    obj = RoundedCylinder(center=ti.Vector([0.0, 0.0, 0.0]), radius=R, rounding=RB, height=H)
+    obj = RoundedCylinder(center=as_vec([0.0, 0.0, 0.0]), radius=R, rounding=RB, height=H)
     mn, mx = obj.aabb_hint()
     _assert(tuple(mn) == (-R, -HH, -R) and tuple(mx) == (R, HH, R),
             "aabb_hint is (+-radius, +-height/2, +-radius)", f"got {mn}, {mx}")

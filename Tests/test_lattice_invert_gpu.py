@@ -36,9 +36,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
+from fluidform.vec import as_vec
 
 import numpy as np
 
@@ -115,8 +113,8 @@ def test_aux_slot():
     print("\n[test_aux_slot] Box ∩ sheet lattice (lattice as CSG operand)")
 
     def box():
-        return Box(center=ti.Vector([0.0, 0.0, 0.0]),
-                   bounds=ti.Vector([_HALF, _HALF, _HALF]))
+        return Box(center=as_vec([0.0, 0.0, 0.0]),
+                   bounds=as_vec([_HALF, _HALF, _HALF]))
 
     for cls in (Gyroid, SchwarzP):
         _check_pair(f"Box ∩ {cls.__name__}", lambda cls=cls: (

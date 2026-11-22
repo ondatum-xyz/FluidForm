@@ -3,7 +3,7 @@
 test_issue134_hdri_srgb.py — load_hdri decodes LDR images from sRGB.
 
 Regression (issue #134): load_hdri divided 8-bit images by 255 but did not
-decode them from sRGB, and the renderer treats hdri_pixels as linear light
+decode them from sRGB, and the renderer treats the HDRI (now hdri_image) as linear light
 and gamma-encodes the final image itself — so an LDR environment map was
 encoded twice (washed-out, too-bright sky and IBL). 16-bit PNGs weren't
 normalised at all (values up to 65535).
@@ -20,10 +20,6 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
-
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
 
 import numpy as np
 
@@ -46,7 +42,7 @@ _scene = None
 
 
 def _load(img, suffix):
-    """Write `img` to a temp file, load_hdri it, return hdri_pixels (W, H, 3)."""
+    """Write `img` to a temp file, load_hdri it, return hdri_image (H, W, 3)."""
     import imageio.v2 as imageio
     global _scene
     if _scene is None:
@@ -59,7 +55,7 @@ def _load(img, suffix):
         _scene.load_hdri(path)
     finally:
         os.remove(path)
-    return _scene.hdri_pixels.to_numpy()
+    return _scene.hdri_image
 
 
 def _stripes(dtype, values):
@@ -72,9 +68,9 @@ def _stripes(dtype, values):
 
 
 def _stripe_means(px, n):
-    """Mean of each stripe's interior in hdri_pixels [x, y, c] layout."""
-    w = px.shape[0] // n
-    return [float(px[i * w + 8:(i + 1) * w - 8].mean()) for i in range(n)]
+    """Mean of each stripe's interior in hdri_image [y, x, c] layout."""
+    w = px.shape[1] // n
+    return [float(px[:, i * w + 8:(i + 1) * w - 8].mean()) for i in range(n)]
 
 
 def test_8bit():

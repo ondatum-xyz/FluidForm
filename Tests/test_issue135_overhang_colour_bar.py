@@ -31,11 +31,9 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from fluidform.vec import as_vec
+
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import (OVERHANG_NEAR, OVERHANG_OK, OVERHANG_OVER, BuildVolume, Scene,
                                      overhang_ramp)
@@ -87,7 +85,7 @@ def test_overlay_matches_ramp():
     bv = BuildVolume(center=[0, 0, 0], size=[60, 60, 60], self_supporting_angle_deg=45.0)
     centre = np.array([0.0, 5.0, 0.0])
     scene = Scene(name="test_issue135", res=(64, 64), headless=True, build_volume=bv,
-                  objects=[Sphere(center=ti.Vector(centre.tolist()), radius=10.0)])
+                  objects=[Sphere(center=as_vec(centre.tolist()), radius=10.0)])
     scene.show_floor = scene.show_bbox = False
     try:
         from fluidform.ir import wgsl_run

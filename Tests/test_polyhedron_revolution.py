@@ -23,8 +23,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import taichi as ti
-
 from fluidform import primitives as P
 from fluidform._runtime import ensure_init
 
@@ -45,20 +43,9 @@ def _assert(cond, name, detail=""):
 
 
 def sampler(obj, n):
-    """A function evaluating obj.SDF at n points. Fields and kernel are made
-    once: each new field adds a Taichi SNode tree, and a process is capped at 512."""
-    src = ti.Vector.field(3, ti.f32, shape=n)
-    out = ti.field(ti.f32, shape=n)
-
-    @ti.kernel
-    def k():
-        for i in range(n):
-            out[i] = obj.SDF(src[i])
-
+    """A function evaluating obj's SDF (its IR, on NumPy) at n points."""
     def sample(pts):
-        src.from_numpy(np.asarray(pts, dtype=np.float32))
-        k()
-        return out.to_numpy().astype(np.float64)
+        return np.asarray(obj.evaluate(np.asarray(pts, dtype=np.float64)), np.float64)
 
     return sample
 
