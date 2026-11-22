@@ -12,6 +12,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
   Tests that wrote with `tempfile` and never removed it had left about 25 GB in the user temp folder over a week
   of runs: `issue99_grid_edit_export` alone left a 200 MB STEP file each run, which is what filled the CI
   machine's disk. That test and `issue98_printability_controls` now also clean up when run on their own.
+- **WGSL: no light or rays through thin walls (#286), and the red out-of-volume tint (#285).** A shadow ray that
+  ran out of steps counted as lit, so light leaked through lattices (`infill_*` up to 5,800 pixels off a converged
+  reference); it now counts as shadowed and the march runs up to 256 steps (`SHADOW_STEPS`, a runtime loop bound:
+  no extra compile). The trace kernel closes in on a sample under the surface after one over it with secant steps,
+  so its hits lie on over-estimating fields (the scene grid). `bake.keep_thin` keeps walls thinner than a cell in a
+  bake: a wall the vertex samples step over (both ends outside) has its vertices pushed half a cell under it, so a
+  0.8 mm wall baked at 0.42 mm cells no longer lets camera rays or light into the cavity behind it. Solid parts and
+  walls two cells thick bake to the same samples as before. `oob_mode` 1 (Red, the default) now tints geometry
+  outside a box or cylinder `BuildVolume` red on WGSL (`Editor.red`). Supersedes the Taichi-only
+  `fix/issue218-shadow-convergence`. Tests: `Tests/test_wgsl_thin_wall.py`, `test_wgsl_editor` E7.
 - **A graded lattice midsole replaces the CPU cooler example (plan step 6).** `Examples/Advanced/example_midsole.py`
   is a running-shoe midsole whose core is one strut gyroid graded from a plantar pressure map: each point gets the
   solid fraction that compresses by the same strain under its own peak pressure (E/E_s ~ phi^2), never below a
