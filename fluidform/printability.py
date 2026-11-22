@@ -43,8 +43,6 @@ import math
 from typing import List, Optional, Tuple
 
 import numpy as np
-import taichi as ti
-from ._runtime import ensure_taichi as ensure_init
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -149,7 +147,6 @@ class PrintabilityAnalyser:
     _RES = 64  # fixed compile-time field size
 
     def __init__(self, scene, build_volume=None, resolution: int = 64):
-        ensure_init()
         self._scene = scene
         self._bv    = build_volume or scene.build_volume
 
@@ -495,8 +492,8 @@ class PrintabilityAnalyser:
             cyl = Cylinder(
                 radius=pillar_radius,
                 height=h_dist,
-                center=ti.Vector(mid_pt.tolist()),
-                orientation=ti.Vector(quat),
+                center=tuple(float(x) for x in mid_pt),
+                orientation=tuple(float(x) for x in quat),
                 color=(1.0, 0.55, 0.1),
                 alpha=0.55,
                 roughness=0.7,

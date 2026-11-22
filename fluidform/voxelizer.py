@@ -10,17 +10,15 @@ Usage
 
     vox = SceneVoxelizer(scene, resolution=128)
     result = vox.voxelize()                           # voxelisation (the IR)
-    vox.show()                                        # interactive 3-D viewer
+    vox.show()                                        # a 3-D preview image
     vox.to_csv("output.csv")                          # x,y,z,r,g,b export
     vox.to_slice_png("slices/", axis='z')             # layer-by-layer PNGs
 """
 
 import logging
 
-import taichi as ti
 import numpy as np
 from . import scene_sampling
-from ._runtime import ensure_taichi as ensure_init
 
 log = logging.getLogger("fluidform")
 
@@ -42,7 +40,6 @@ class SceneVoxelizer:
     """
 
     def __init__(self, scene, resolution: int = 128, padding: float = 0.05):
-        ensure_init()
         self.scene = scene
         self.resolution = resolution
         self.padding = padding
@@ -254,72 +251,53 @@ class SceneVoxelizer:
     # Visualisation
     # ------------------------------------------------------------------
 
-    def show(self):
-        """Open an interactive Taichi GUI window showing the voxel grid.
-
-        Renders a top-down orthographic slice sweep or a 3-D point-cloud
-        projection.  Press Q / ESC to close.
-        """
+    def show(self, angle: float = 35.0, elevation: float = 25.0, size: int = 800, open_viewer: bool = True):
+        """A preview of the solid voxels: a perspective point render, ``angle``
+        degrees about Y and ``elevation`` degrees down, nearer voxels drawn over
+        farther ones, on a ``size`` px square. Opens it in the system image
+        viewer (``open_viewer``) and returns it as a ``PIL.Image``; None when
+        no voxel is solid."""
         if self.solid is None:
             raise RuntimeError("Call voxelize() first")
-        self._show_pointcloud()
-
-    def _show_pointcloud(self):
-        """Render solid voxels as a rotating 3-D point cloud in a Taichi window."""
-        idxs = np.argwhere(self.solid).astype(np.float32)  # (M, 3)
-        if len(idxs) == 0:
+        img = self.render_preview(angle, elevation, size)
+        if img is None:
             log.warning("[Voxelizer] No solid voxels to display.")
-            return
+        elif open_viewer:
+            img.show(title="FluidForm voxels")
+        return img
 
-        cols = self.colors[self.solid].astype(np.float32)  # (M, 3)
+    def render_preview(self, angle: float = 35.0, elevation: float = 25.0, size: int = 800):
+        """The image :meth:`show` opens (a ``PIL.Image``), or None with no solid voxel."""
+        from PIL import Image
+        from scipy import ndimage
+        # Only the shell can be seen: solid voxels with an empty face neighbour.
+        shell = self.solid & ~ndimage.binary_erosion(self.solid, border_value=0)
+        idxs = np.argwhere(shell)
+        if len(idxs) == 0:
+            return None
         N = self.resolution
-
-        # Normalise positions to [-1, 1]
-        centres = (idxs - N / 2.0) / (N / 2.0)
-
-        n_pts = len(centres)
-        pos_field   = ti.Vector.field(3, dtype=ti.f32, shape=n_pts)
-        color_field = ti.Vector.field(3, dtype=ti.f32, shape=n_pts)
-        proj_field  = ti.Vector.field(2, dtype=ti.f32, shape=n_pts)
-        depth_field = ti.field(dtype=ti.f32, shape=n_pts)
-
-        pos_field.from_numpy(centres)
-        color_field.from_numpy(cols)
-
-        win_res = 800
-
-        @ti.kernel
-        def project(angle: ti.f32):
-            ca = ti.cos(angle)
-            sa = ti.sin(angle)
-            for i in range(n_pts):
-                p = pos_field[i]
-                # Rotate around Y axis
-                rx = p.x * ca + p.z * sa
-                rz = -p.x * sa + p.z * ca
-                ry = p.y
-                # Simple perspective
-                d = 3.0 - rz
-                sx = rx / d * 1.2 + 0.5
-                sy = ry / d * 1.2 + 0.5
-                proj_field[i] = ti.Vector([sx, sy])
-                depth_field[i] = d
-
-        window = ti.ui.Window("FluidForm Voxel Viewer", (win_res, win_res))
-        canvas = window.get_canvas()
-
-        angle = 0.0
-        while window.running:
-            for e in window.get_events(ti.ui.PRESS):
-                if e.key in [ti.ui.ESCAPE, 'q']:
-                    window.running = False
-
-            angle += 0.01
-            project(angle)
-
-            canvas.set_background_color((0.12, 0.12, 0.14))
-            canvas.circles(proj_field, radius=0.002, per_vertex_color=color_field)
-            window.show()
-
-        # Clean up window (Taichi handles this on garbage collection)
-        log.info("[Voxelizer] Viewer closed.")
+        p = (idxs.astype(np.float64) - (N - 1) / 2.0) / (N / 2.0)        # [-1, 1]
+        cols = self.colors[shell]
+        a, e = np.radians(angle), np.radians(elevation)
+        x = p[:, 0] * np.cos(a) + p[:, 2] * np.sin(a)
+        z = -p[:, 0] * np.sin(a) + p[:, 2] * np.cos(a)
+        y = p[:, 1] * np.cos(e) - z * np.sin(e)
+        z = p[:, 1] * np.sin(e) + z * np.cos(e)
+        d = 3.0 - z                                                       # depth from the eye
+        scale = 0.42 * size * 2.6
+        px = np.round(x / d * scale + size / 2).astype(np.int64)
+        py = np.round(size / 2 - y / d * scale).astype(np.int64)
+        # Simple depth cue: farther voxels a little darker.
+        shade = np.clip(1.15 - 0.25 * (d - 2.0), 0.55, 1.0)[:, None]
+        rgb = (np.clip(cols * shade, 0.0, 1.0) * 255).astype(np.uint8)
+        img = np.empty((size, size, 3), np.uint8)
+        img[...] = (31, 31, 36)
+        r = max(1, int(round(size / (N * 1.6))))                         # splat radius, px
+        order = np.argsort(-d, kind="stable")                             # far first, near overwrite
+        px, py, rgb = px[order], py[order], rgb[order]
+        for dx in range(-r + 1, r):
+            for dy in range(-r + 1, r):
+                qx, qy = px + dx, py + dy
+                ok = (qx >= 0) & (qx < size) & (qy >= 0) & (qy < size)
+                img[qy[ok], qx[ok]] = rgb[ok]
+        return Image.fromarray(img)

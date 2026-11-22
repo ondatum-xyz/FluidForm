@@ -84,7 +84,7 @@ _LEGACY_MODULES = {
     "MeshObject": "mesh_object", "PipeNetwork": "pipe_network", "PointCloud": "point_cloud",
     "PolyHexGrid": "poly_hex_grid", "Primitives": "primitives", "Printability": "printability",
     "References": "references", "SceneIO": "scene_io", "SceneRenderer": "scene_renderer",
-    "SpatialHash": "spatial_hash", "StepWriter": "step_writer", "Voxelizer": "voxelizer",
+    "StepWriter": "step_writer", "Voxelizer": "voxelizer",
     "Assets": "assets", "Assets.Library": "assets.library", "Assets.Themes": "assets.themes",
     "Physics": "physics",
 }

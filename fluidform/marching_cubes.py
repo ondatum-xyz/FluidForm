@@ -11,6 +11,11 @@ from .fluid_system import FluidSystem
 log = logging.getLogger("fluidform")
 
 
+def _array(v) -> np.ndarray:
+    """A vector (a ``Vec``, tuple, array or anything with ``to_numpy()``) as float64."""
+    return np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v, np.float64)
+
+
 def _sampling_grid(scene, resolution):
     """Where to sample: (origin, step, shape). Cubic voxels, `resolution`
     samples along the longest axis, over the scene's geometry.
@@ -49,8 +54,8 @@ def _sampling_grid(scene, resolution):
     # the room an edit needed, issue #174), and a part on the plate that
     # was shelled or offset has wall below the plate.
     if scene.build_volume and not scene.has_grid_edits:
-        c = scene.build_volume.center_val.to_numpy()
-        b = scene.build_volume.bounds_val.to_numpy()
+        c = _array(scene.build_volume.center_val)
+        b = _array(scene.build_volume.bounds_val)
         lo = c - b if lo is None else np.maximum(lo, c - b)
         hi = c + b if hi is None else np.minimum(hi, c + b)
     if lo is None or np.any(hi <= lo):
@@ -150,7 +155,7 @@ class MarchingCubes:
         from collections import defaultdict
         groups = defaultdict(list)
         for idx, obj in objects:
-            groups[tuple(np.round(obj.material.color.to_numpy(), 2))].append(idx)
+            groups[tuple(np.round(_array(obj.material.color), 2))].append(idx)
 
         with scene.printed_only() if printed_only else contextlib.nullcontext():
             origin, step, shape = _sampling_grid(scene, resolution)
