@@ -18,9 +18,8 @@ session and sync with nothing on screen, read back with ``Scene.frame_image()``.
 
 Fluids step on NumPy (``FluidSystem.update``) each frame, as ``Scene.render`` steps
 them; their particles, and a point cloud's points, are re-read into the WGSL scene
-when they change (``version``). Scenes the WGSL renderer can't draw yet (a user
-``direct_sdf`` part with no box to bake it over) keep the Taichi window:
-:func:`unsupported` says why.
+when they change (``version``). :func:`unsupported` says why a scene can't be drawn
+(an object with no IR form, such as a user ``direct_sdf`` class).
 """
 from __future__ import annotations
 
@@ -63,14 +62,11 @@ def available() -> bool:
 def unsupported(scene) -> str | None:
     """Why the WGSL renderer can't draw ``scene`` yet, or None if it can (reads only
     ``objects``, so it works part way through ``Scene.__init__``)."""
-    from .ir import bake
     for o in scene.objects:
         try:
-            tree = o.to_ir()
+            o.to_ir()
         except Exception as e:                       # noqa: BLE001
             return f"{type(o).__name__} has no IR form ({e})"
-        if bake.unbounded(o, tree):
-            return f"{type(o).__name__} has a Taichi-only (direct_sdf) part with no bounds to bake it over (give it grid_min / grid_max or set_sdf_bounds)"
     return None
 
 

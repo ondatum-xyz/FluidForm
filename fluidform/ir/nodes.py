@@ -9,7 +9,7 @@ A shape is a tree of immutable nodes. Each node has three kinds of field:
   run time (a radius, a blend radius, a transform). Changing one never
   recompiles.
 
-A field in none of the three (``Native.bounds``) is metadata for the
+A field in none of the three (``Custom.bounds``) is metadata for the
 analyses: it never reaches generated code.
 
 ``structural_key(node)`` hashes only the node types and STATIC values, so
@@ -679,23 +679,6 @@ class Shell(Node):
     half: float = 0.0
     CHILDREN = ("child",)
     PARAMS = (("half", 1),)
-
-
-# --- Escape hatch ---
-
-@dataclass(frozen=True, repr=False)
-class Native(Node):
-    """An opaque ``@ti.func SDF(p) -> f32``: a primitive or operator the IR
-    doesn't describe yet, or user code. Runs on the Taichi backend only;
-    the analyses know only the optional world ``bounds`` (lo, hi) of its
-    solid, and nothing about its Lipschitz constant."""
-    func: object
-    bounds: object = None  # metadata only
-    STATIC = ("func",)
-
-    def __repr__(self):
-        name = getattr(self.func, "__qualname__", type(self.func).__name__)
-        return f"Native({name})"
 
 
 @dataclass(frozen=True, repr=False)

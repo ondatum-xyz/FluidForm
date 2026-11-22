@@ -2,7 +2,7 @@
 """
 test_issue172_primitive_sdfs.py — Issue #172 regression: Pyramid, Pipe and
 Octahedron are exact SDFs of their documented shapes, on both the
-primitive's own SDF() and the GPU dispatch (evaluate_single_sdf).
+object's Taichi SDF() (lowered from its IR) and NumPy evaluate().
 
 Background
 ----------
@@ -15,8 +15,9 @@ test_primitive_dispatch_parity listed these three as KNOWN mismatches:
 - Octahedron.SDF had a `return` inside a non-static `if`, so it did not
   compile.
 
-Parity alone can't say which side is right, so this compares both paths
-with brute-force ground truth: the distance to the pyramid's and
+Parity alone couldn't say which side was right, so this compares both paths
+with brute-force ground truth (the GPU dispatch is gone since plan step 5;
+everything evaluates the IR now): the distance to the pyramid's and
 octahedron's faces as triangles, and the 2D annulus x slab for the Pipe.
 Each shape is checked at 4,000 points spread inside, near and far from
 the surface.
@@ -37,7 +38,6 @@ import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False)
 
 from fluidform.primitives import Octahedron, Pipe, Pyramid
-from fluidform.scene_renderer import Scene
 
 PASS = "\033[32mPASS\033[0m"
 FAIL = "\033[31mFAIL\033[0m"
@@ -121,7 +121,7 @@ def pipe_truth(p, h, r, t):
     return np.minimum(np.maximum(dr, dy), 0.0) + np.hypot(np.maximum(dr, 0), np.maximum(dy, 0))
 
 
-# ── the two implementations ────────────────────────────────────────────────
+# ── the cases ────────────────────────────────────────────────
 
 CASES = [
     ("Pyramid(height=4, base_size=2)", Pyramid(height=4.0, base_size=2.0),
@@ -133,17 +133,6 @@ CASES = [
     ("Octahedron(size=2)", Octahedron(center=ti.Vector([0.0, 0.0, 0.0]), size=2.0),
      lambda p: octahedron_truth(p, 2.0), 4.0),
 ]
-SCENE = Scene(name="issue172", res=(16, 16), objects=[c[1] for c in CASES], headless=True)
-SCENE.sync_objects_to_gpu()
-
-
-@ti.kernel
-def _dispatch(s: ti.template(), idx: ti.i32, pts: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-              out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-    for i in pts:
-        out[i] = s.evaluate_single_sdf(idx, pts[i], 0.0)
-
-
 def _own(obj, pts):
     @ti.kernel
     def k(a: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), b: ti.types.ndarray(dtype=ti.f32, ndim=1)):
@@ -164,10 +153,8 @@ def test_exact():
         print(f"\n[{label}]")
         pts = rng.uniform(-extent, extent, (N, 3)).astype(np.float32)
         want = truth(pts.astype(np.float64))
-        disp = np.zeros(N, np.float32)
-        _dispatch(SCENE, idx, pts, disp)
         own = _own(obj, pts)
-        for path, got in (("SDF()", own), ("dispatch", disp)):
+        for path, got in (("SDF()", own), ("evaluate()", obj.evaluate(pts.astype(np.float64)))):
             err = np.abs(got - want)
             k = int(err.argmax())
             _assert(err.max() < TOL, f"{path} is exact",

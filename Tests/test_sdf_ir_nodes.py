@@ -1,22 +1,25 @@
 """
 Tests/test_sdf_ir_nodes.py
 ==========================
-SDF IR: the closed-form primitives and the level-set / strut lattices that
-used to be `Native` (everything in `fluidform.primitives` and
-`fluidform.infills` with a formula the IR can write down).
+SDF IR: the closed-form primitives and the level-set / strut lattices
+(everything in `fluidform.primitives` and `fluidform.infills` with a formula
+the IR can write down).
 
-  N1  mapping: every class becomes its IR node (not Native) through
-      `to_ir()`, with the object's own centre and orientation; a subclass
-      that changes the SDF, or a lattice in cylindrical coordinates, stays
-      Native
-  N2  NumPy reference vs the class's own Taichi `SDF`, placed and rotated
+  N1  mapping: every class becomes its IR node through `to_ir()`, with the
+      object's own centre and orientation; a subclass that changes the SDF or
+      a lattice's coordinate map raises the direct_sdf TypeError, an unknown
+      coord_type has no IR form
+  N2  NumPy reference and the object's Taichi `.SDF` vs the hand-written
+      Taichi SDFs these classes had before plan step 5 (values frozen in
+      Tests/goldens/sdf/ir_nodes_taichi_reference.npz, from main at 47cab3c);
+      the field-backed classes against their own Taichi `SDF`
   N3  Taichi lowering (parameter field and specialised) vs the reference,
       and a value edit reuses the compiled program
   N4  analysis: sampled points of every sublevel set lie inside `bounds`;
       sampled finite-difference gradients stay below `lipschitz`
-  N5  routing: an operator on one of these classes builds the same SDF as
-      the closure path, and the result has no Native part (so the renderer
-      keeps it live and bounded)
+  N5  operators on these classes: the object's `.SDF` and NumPy match the
+      closure path they replaced (frozen in the same file) and have proven
+      bounds (so the renderer can cull them)
   N6  WGSL (needs wgpu): the emitted code against the reference
 
 Run standalone:
@@ -36,7 +39,6 @@ ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 
 import fluidform as ff
 from fluidform import infills as I
-from fluidform import ir
 from fluidform import primitives as P
 from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
 
@@ -155,6 +157,17 @@ def class_sdf(obj, pts=PTS):
     return out
 
 
+def raises(fn, exc, text=""):
+    try:
+        fn()
+    except Exception as e:  # noqa: BLE001
+        return isinstance(e, exc) and text in str(e)
+    return False
+
+
+REF = np.load(Path(__file__).resolve().parent / "goldens" / "sdf" / "ir_nodes_taichi_reference.npz")
+
+
 def local_node(tree):
     """The primitive under the Transform that `to_ir()` places it with."""
     return tree.child if isinstance(tree, n.Transform) else tree
@@ -170,8 +183,7 @@ def test_mapping(objs):
     for name, (obj, want) in objs.items():
         tree = obj.to_ir()
         node = local_node(tree)
-        check(f"{name}: {want.__name__}", type(node) is want and not any(
-            isinstance(x, n.Native) for x in n.walk(tree)))
+        check(f"{name}: {want.__name__}", type(node) is want)
     # one structure per STATIC field, the same structure whatever the values
     a, b = n.GridLattice(1.0, 0.1, 0), n.GridLattice(2.0, 0.3, 0)
     check("same structure, different values: one structural key",
@@ -184,17 +196,17 @@ def test_mapping(objs):
         def SDF(self, p: ti.math.vec3) -> ti.f32:
             return P.Torus.SDF(self, p) + 0.1
 
-    check("a subclass with its own SDF stays Native",
-          isinstance(local_node(Fancy(V(*C), 1.2, 0.35).to_ir()), n.Native))
+    check("a subclass with its own SDF raises the direct_sdf TypeError",
+          raises(lambda: Fancy(V(*C), 1.2, 0.35).to_ir(), TypeError, "CustomSDF"))
     class Swirl(I.Gyroid):  # a lattice with its own coordinate map
         @ti.func
         def apply_coords(self, p: ti.math.vec3) -> ti.math.vec3:
             return ti.Vector([p.x + 0.3 * p.y, p.y, p.z])
 
-    check("a lattice with its own apply_coords stays Native",
-          isinstance(Swirl(1.7, 0.2, V(*C)).to_ir(), n.Native))
-    check("a lattice with an unknown coord_type stays Native",
-          isinstance(_with_coord_type(I.Gyroid(1.7, 0.2, V(*C)), 3).to_ir(), n.Native))
+    check("a lattice with its own apply_coords raises the direct_sdf TypeError",
+          raises(lambda: Swirl(1.7, 0.2, V(*C)).to_ir(), TypeError, "CustomSDF"))
+    check("a lattice with an unknown coord_type has no IR form",
+          raises(lambda: _with_coord_type(I.Gyroid(1.7, 0.2, V(*C)), 3).to_ir(), ValueError))
     check("a cylindrical lattice is the same node with coords = 1",
           local_node(I.Gyroid(1.7, 0.2, V(*C)).set_cylindrical().to_ir()).coords == 1)
     check("coords is STATIC: another coordinate system, another structure",
@@ -206,13 +218,21 @@ def test_mapping(objs):
 
 
 def test_numpy_vs_class(objs):
-    print("N2 NumPy reference vs the class SDF in Taichi")
+    print("N2 NumPy reference and the object's .SDF vs the pre-step-5 Taichi SDFs")
     for name, (obj, _) in objs.items():
-        want = class_sdf(obj)
-        got = numpy_eval.evaluate(obj.to_ir(), PTS.astype(np.float64))
-        err = np.abs(got - want)
-        check(name, float(err.max()) <= 2e-5 * max(1.0, float(np.abs(want).max())),
-              f"max err {err.max():.1e}")
+        key = "class:" + name
+        if key in REF:   # an analytic class: its old hand-written Taichi SDF, frozen
+            pts = REF["points"]
+            want = REF[key].astype(np.float64)
+            got_ti = class_sdf(obj, pts)
+        else:            # field-backed: its Taichi SDF is still its own
+            pts = PTS
+            want = class_sdf(obj, pts).astype(np.float64)
+            got_ti = want
+        got = numpy_eval.evaluate(obj.to_ir(), pts.astype(np.float64))
+        tol = 2e-5 * max(1.0, float(np.abs(want).max()))
+        e_np, e_ti = float(np.abs(got - want).max()), float(np.abs(got_ti - want).max())
+        check(name, e_np <= tol and e_ti <= tol, f"numpy {e_np:.1e}, .SDF {e_ti:.1e}")
 
 
 def test_taichi_lowering(objs):
@@ -277,7 +297,7 @@ def test_analysis(objs):
         lip = analysis.lipschitz(tree, native=math.nan)
         if (isinstance(tree, (n.Ellipsoid, n.Helix, n.Thread, n.CurvilinearGyroid, n.GridSDF))
                 or getattr(tree, "coords", 0) != 0):
-            check(f"{name}: no proven Lipschitz constant (treated like Native)", math.isnan(lip))
+            check(f"{name}: no proven Lipschitz constant", math.isnan(lip))
             continue
         pts_l = RNG.uniform(-3.0, 3.0, (60_000, 3))
         _, grad = sample_gradient(tree, pts_l)
@@ -300,14 +320,6 @@ def test_analysis(objs):
           ves.aabb_hint()[1][1] < tip and analysis.bounds(n.Vesica(1.0, 0.5))[1][1] >= tip - 1e-12)
 
 
-def pair(make, routing):
-    ir.set_routing(routing)
-    try:
-        return make()
-    finally:
-        ir.set_routing(True)
-
-
 def test_routing(objs):
     print("N5 operators on these classes")
     cases = {
@@ -328,16 +340,16 @@ def test_routing(objs):
         "RoundCone twisted + unioned": lambda: P.RoundCone(V(0, 0, 0), 0.6, 0.3, 2.0).apply_twist(0.4).union(
             ff.Sphere(center=V(0.8, 0.5, 0), radius=0.7), k=0.15),
     }
-    pts = (RNG.uniform(-3.0, 3.0, (6_000, 3)) + C).astype(np.float32)
+    pts = REF["points_ops"]
     for name, make in cases.items():
-        new, old = pair(make, True), pair(make, False)
-        a, b = class_sdf(new, pts), class_sdf(old, pts)
-        scale = max(1.0, float(np.abs(b).max()))
-        err = float(np.abs(a - b).max())
+        new = make()
+        b = REF["closure:" + name].astype(np.float64)
         tree = new.to_ir()
-        check(f"{name}: routed == closure, no Native part", err <= 1e-6 * scale
-              and not any(isinstance(x, n.Native) for x in n.walk(tree)),
-              f"max err {err:.1e}")
+        a, a_np = class_sdf(new, pts), numpy_eval.evaluate(tree, pts.astype(np.float64))
+        scale = max(1.0, float(np.abs(b).max()))
+        err, err_np = float(np.abs(a - b).max()), float(np.abs(a_np - b).max())
+        check(f"{name}: .SDF and NumPy == the old closure", err <= 1e-6 * scale and err_np <= 2e-5 * scale,
+              f".SDF {err:.1e}, numpy {err_np:.1e}")
         check(f"{name}: bounds proven (the renderer can cull it)", analysis.finite_bounds(tree) is not None)
 
 

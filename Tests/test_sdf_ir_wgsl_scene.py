@@ -5,8 +5,7 @@ SDF IR phase 4, part 2: a multi-object scene on the WGSL backend.
 
   M1  layout (no wgpu): objects of one structure share a group and get their
       own slot ranges; the BVH has every bounded object in exactly one leaf
-      and boxes that contain their children; unbounded objects are listed;
-      a Native part is rejected
+      and boxes that contain their children; unbounded objects are listed
   M2  field: the BVH-pruned scene field equals a linear scan of the objects,
       and (without warps) the NumPy minimum, with the right object id
   M3  tracing: eight thin twisted ribbons (one share group) against the
@@ -110,12 +109,6 @@ def test_layout():
     L2 = wgsl_scene.SceneLayout([ir.Gyroid(1.0, 0.2), ir.Sphere(1.0)])
     check("an unbounded object is listed outside the BVH",
           list(L2.unbounded) == [0] and L2.n_nodes == 1)
-    try:
-        wgsl_scene.SceneLayout([ir.Sphere(1.0).union(ir.Native(lambda p: p.norm()))])
-        raised = False
-    except NotImplementedError:
-        raised = True
-    check("a Native part is rejected", raised)
 
 
 def _depth(ints, k):
@@ -1010,7 +1003,7 @@ def test_new_nodes_twisted(wgsl_run):
             I.Gyroid(1.0, 0.2, V(4.5, -1.5, 0), q).intersection(P.Box(center=V(4.5, -1.5, 0), bounds=V(0.8, 0.8, 0.8)))]
     res, cam, tgt = (120, 75), np.array([0, 0, -12.0]), np.zeros(3)
     trees = [o.to_ir() for o in objs]
-    check("the twisted classes route through the IR (finite bounds, no Native part)",
+    check("the twisted classes route through the IR (finite bounds)",
           all(ir.analysis.finite_bounds(t) is not None for t in trees))
     s = wgsl_run.WgslScene(trees)
     _vs_march(s, trees, cam, tgt, res, 18.0, ((False, False), (True, True)))

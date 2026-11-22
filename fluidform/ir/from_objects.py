@@ -1,14 +1,14 @@
 """IR for an existing GeometryObject's base shape.
 
 :func:`primitive` describes an object *before* any operator: an IR node
-when the IR knows its class's formula, else a :class:`~.nodes.Native`
-wrapping the class's own ``@ti.func SDF``, which computes exactly what
-the closures called. Operators (``union``, ``apply_twist``, ...) are
-layered on top by ``GeometryObject.to_ir``.
+when the IR knows its class's formula. Operators (``union``,
+``apply_twist``, ...) are layered on top by ``GeometryObject.to_ir``.
 
-A class is only described by an IR node when its SDF *is* the stock one
-(``cls.SDF is Box.SDF``, ...) and so are the helpers that SDF calls: a
-subclass overriding any of them gets ``Native``, never a wrong formula.
+A class is described by the formula of the nearest library class in its
+MRO (:func:`library_class`); a user subclass that defines a Taichi SDF or
+one of the helpers the library's formulas used to call (``_HOOKS``) has a
+formula of its own, which raises (:func:`direct_sdf_error`), never a wrong
+one.
 """
 import numpy as np
 
@@ -22,11 +22,30 @@ def _vec(v, size):
     return t
 
 
-def _stock_transform(cls):
-    """True if to_local and the quaternion helpers it calls are unmodified."""
-    from ..geometry_object import GeometryObject as G
-    return (cls.to_local is G.to_local and cls.rotate_vector is G.rotate_vector
-            and cls.quat_inv is G.quat_inv)
+#: Names a user subclass may not define: an SDF of its own, or a helper
+#: the stock formulas were built from (a Taichi function or constant).
+_HOOKS = ("SDF", "to_local", "rotate_vector", "quat_inv", "_level_set", "_norm_const",
+          "apply_coords", "_coord_safety_factor", "_field", "_trust")
+
+
+def _is_library(c) -> bool:
+    return c.__module__.startswith("fluidform.")
+
+
+def library_class(cls):
+    """The nearest fluidform class in ``cls``'s MRO, or None when a user
+    class before it defines one of ``_HOOKS`` (a formula of its own)."""
+    for c in cls.__mro__:
+        if _is_library(c):
+            return c
+        if any(h in vars(c) for h in _HOOKS):
+            return None
+    return None
+
+
+def _formula(lib, table):
+    """The first class of ``lib``'s MRO that is a key of ``table``, or None."""
+    return next((c for c in lib.__mro__ if c in table), None)
 
 
 #: PointClouds with at least this many slots get a spatial hash in WGSL.
@@ -66,25 +85,25 @@ def _quat_from_axes(r, u, nrm):
 def _reference(obj):
     """IR for a References subclass (visual guides in the world frame), or None."""
     from ..references import Gizmo, RefImage, RefLine, RefPlane
-    cls = type(obj)
+    cls = _formula(library_class(type(obj)) or object, (RefPlane, RefLine, Gizmo, RefImage))
     v3 = lambda v: _vec(v, 3)
-    if cls.SDF is RefPlane.SDF:
+    if cls is RefPlane:
         plane = n.Slab(float(obj.thickness)).at(v3(obj.center), _quat_y_to(v3(obj.normal)))
         if not obj.has_clip:
             return plane
         c = obj.clip_center if obj.has_clip_center else obj.center
         half = tuple(0.5 * float(x) for x in v3(obj.clip_size))
         return n.Intersect(plane, n.Box(half).at(v3(c)), 0.0)
-    if cls.SDF is RefLine.SDF:
+    if cls is RefLine:
         a, b = np.asarray(v3(obj.start)), np.asarray(v3(obj.end))
         length = float(np.linalg.norm(b - a))
         t = float(obj.thickness)
         if length < 1e-9:
             return n.Sphere(t).at(tuple(a))  # the library's segment degenerates to a point
         return n.RoundCone(t, t, length).at(tuple(0.5 * (a + b)), _quat_y_to(b - a))
-    if cls.SDF is Gizmo.SDF:
+    if cls is Gizmo:
         return n.GizmoAxes(float(obj.size), float(obj.thickness)).at(v3(obj.center))
-    if cls.SDF is RefImage.SDF:
+    if cls is RefImage:
         half = (0.5 * float(obj.width), 0.5 * float(obj.height), float(obj.thickness))
         return n.Box(half).at(v3(obj.center), _quat_from_axes(v3(obj.basis_r), v3(obj.basis_u), v3(obj.basis_n)))
     return None
@@ -183,14 +202,12 @@ def prepare(obj):
 def _curvilinear(obj, cls):
     """CircularGyroid / SphericalGyroid / BlendedGyroid -> CurvilinearGyroid, or None."""
     from .. import infills as I
-    if cls.SDF is not I._CurvilinearGyroid.SDF or float(cls._trust) != n.CurvilinearGyroid.TRUST:
-        return None
     f = float
-    if cls._field is I.CircularGyroid._field:
+    if cls is I.CircularGyroid:
         w, mask, m_phi = (0.0, 1.0, 0.0), 2, 0.0
-    elif cls._field is I.SphericalGyroid._field:
+    elif cls is I.SphericalGyroid:
         w, mask, m_phi = (0.0, 0.0, 1.0), 4, f(obj.m_phi)
-    elif cls._field is I.BlendedGyroid._field:
+    elif cls is I.BlendedGyroid:
         w = (f(obj.w_planar), f(obj.w_cyl), f(obj.w_sph))
         mask = (1 if w[0] > 0 else 0) | (2 if w[1] > 0 else 0) | (4 if w[2] > 0 else 0)
         m_phi = f(obj.m_phi)
@@ -201,8 +218,7 @@ def _curvilinear(obj, cls):
 
 
 def _known(obj):
-    from ..infills import (Gyroid, GridLattice, GyroidShell, Lattice,
-                           _CurvilinearGyroid)
+    from .. import infills as I
     from ..evolving_section import EvolvingSection, SectionStrip
     from ..fluid_system import FluidSystem
     from ..fractal_manifold import FractalManifold
@@ -211,21 +227,20 @@ def _known(obj):
     from ..primitives import (Box, LineSegments, Polyhedron, RevolutionSolid, Sphere,
                               Spline)
 
-    cls = type(obj)
-    if cls.SDF is Sphere.SDF:  # (p - center).norm() - radius: no rotation
-        return n.Sphere(float(obj.radius)).at(_vec(obj.center, 3))
-    if not _stock_transform(cls):
+    lib = library_class(type(obj))
+    if lib is None:
         return None
+    if _formula(lib, (Sphere,)) is Sphere:  # (p - center).norm() - radius: no rotation
+        return n.Sphere(float(obj.radius)).at(_vec(obj.center, 3))
     placed = lambda node: node.at(_vec(obj.center, 3), _vec(obj.orientation, 4))
-    if cls.SDF is Box.SDF:
+    builders = _builders()
+    base = _formula(lib, {Box: None, **builders})
+    if base is Box:
         return placed(n.Box(_vec(obj.bounds, 3)))
-    for base, make in _builders().items():
-        if cls.SDF is base.SDF:
-            return placed(make(obj))
-    stock_coords = (getattr(cls, "apply_coords", None) is Lattice.apply_coords
-                    and getattr(cls, "_coord_safety_factor", None) is Lattice._coord_safety_factor
-                    and getattr(obj, "coord_type", None) in (0, 1, 2))
+    if base is not None:
+        return placed(builders[base](obj))
     coords = int(getattr(obj, "coord_type", 0))
+    stock_coords = coords in (0, 1, 2) and getattr(obj, "coord_type", None) is not None
     # set_field_driven adds 10 to lattice_type, set_field_type_driven 20: the
     # renderer strips the code and lets the scene's field drive the thickness or
     # the skeletal/sheet blend (FieldThickness / FieldBlend; no field until the
@@ -233,33 +248,38 @@ def _known(obj):
     code = float(getattr(obj, "lattice_type", 0))
     drive = 2 if code >= 19.5 else 1 if code >= 9.5 else 0
     base_type = code - 10.0 * drive
-    if cls.SDF is Lattice.SDF and stock_coords:
-        for base, node in _tpms_classes().items():
-            if cls._level_set is base._level_set and cls._norm_const == base._norm_const:
-                lattice = lambda sheet: node(float(obj.period), float(obj.thickness),
-                                             sheet=sheet, invert=bool(obj.invert), coords=coords)
-                where = (_vec(obj.center, 3), _vec(obj.orientation, 4))
-                if drive == 2:
-                    return n.FieldBlend(lattice(False), lattice(True), *where, base=int(base_type > 0.5))
-                if drive == 1:
-                    return n.FieldThickness(lattice(base_type > 0.5), *where)
-                # Lattice.SDF thresholds |val| when lattice_type == 0 and val otherwise.
-                return placed(lattice(obj.lattice_type != 0))
-    if cls.SDF is GyroidShell.SDF and stock_coords and cls._level_set is Gyroid._level_set \
-            and cls._norm_const == Gyroid._norm_const:
+    tpms = _tpms_classes()
+    lattice = _formula(lib, {I.GyroidShell: None, I.GridLattice: None, I._CurvilinearGyroid: None, **tpms})
+    if lattice is I.GyroidShell and stock_coords:
         # (the renderer packs the shell's and the grid lattice's params.z without the
         # field codes, so a field never drives them)
         return placed(n.GyroidShell(float(obj.period), float(obj.thickness), coords=coords))
-    if cls.SDF is GridLattice.SDF and stock_coords:
+    if lattice is I.GridLattice and stock_coords:
         return placed(n.GridLattice(float(obj.period), float(obj.thickness), int(obj.grid_type_id), coords))
-    if cls.SDF is Polyhedron.SDF:
+    if lattice is I._CurvilinearGyroid:
+        node = _curvilinear(obj, lib)
+        return None if node is None else placed(node)
+    if lattice in tpms and stock_coords:
+        node = tpms[lattice]
+        make = lambda sheet: node(float(obj.period), float(obj.thickness),
+                                  sheet=sheet, invert=bool(obj.invert), coords=coords)
+        where = (_vec(obj.center, 3), _vec(obj.orientation, 4))
+        if drive == 2:
+            return n.FieldBlend(make(False), make(True), *where, base=int(base_type > 0.5))
+        if drive == 1:
+            return n.FieldThickness(make(base_type > 0.5), *where)
+        # skeletal (|val| - t) when lattice_type == 0, sheet otherwise
+        return placed(make(obj.lattice_type != 0))
+    field_backed = _formula(lib, (Polyhedron, RevolutionSolid, Spline, LineSegments, FractalManifold,
+                                  PointCloud, FluidSystem, SectionStrip, EvolvingSection, MeshObject))
+    if field_backed is Polyhedron:
         node = _grid_node(obj, 1)
         return None if node is None else placed(node)
-    if cls.SDF is RevolutionSolid.SDF:
+    if field_backed is RevolutionSolid:
         return placed(_grid_node(obj, 2))
-    if cls.SDF is Spline.SDF or cls.SDF is LineSegments.SDF:  # a Sweep samples as a Spline; world frame
+    if field_backed in (Spline, LineSegments):  # a Sweep samples as a Spline; world frame
         return _grid_node(obj, 0)
-    if cls.SDF is FractalManifold.SDF:
+    if field_backed is FractalManifold:
         t = lambda v: tuple(float(x) for x in v)
         return placed(n.FractalTree(
             int(obj.levels), bool(obj.mirror), float(obj.root_y), float(obj.end_y), float(obj.leaf_y),
@@ -268,7 +288,7 @@ def _known(obj):
     ref = _reference(obj)
     if ref is not None:
         return ref
-    if cls.SDF is PointCloud.SDF:  # points are stored in the world frame
+    if field_backed is PointCloud:  # points are stored in the world frame
         from .grids import Cloud
         cloud = getattr(obj, "_ir_cloud", None)
         if cloud is None:
@@ -280,60 +300,50 @@ def _known(obj):
         # which bounds the field's error near the surface by k eps (nodes.PointSet).
         cutoff = r + 0.5 * r * float(np.log(obj.max_points / 1e-3))
         return n.PointSet(r, cloud, 32, cutoff)
-    if cls.SDF is FluidSystem.SDF:  # particles are stored in the world frame
+    if field_backed is FluidSystem:  # particles are stored in the world frame
         from .grids import Particles
         particles = getattr(obj, "_ir_particles", None)
         if particles is None:
             particles = obj._ir_particles = Particles(obj)
         return n.FluidSet(float(obj.radius), particles)
-    if cls.SDF is SectionStrip.SDF:
+    if field_backed in (SectionStrip, EvolvingSection):
         from .sections import spec_for
         spec = spec_for(obj)
         if spec is not None:
-            return n.SectionSolid(spec).at(_vec(obj.center, 3))
-    if cls.SDF is EvolvingSection.SDF:
-        from .sections import spec_for
-        spec = spec_for(obj)
-        if spec is not None:
-            return placed(n.SectionSolid(spec))
-    if cls.SDF is MeshObject.SDF:  # world frame
+            node = n.SectionSolid(spec)
+            return node.at(_vec(obj.center, 3)) if field_backed is SectionStrip else placed(node)
+        return None
+    if field_backed is MeshObject:  # world frame
         return _grid_node(obj, 2)
-    if issubclass(cls, _CurvilinearGyroid):
-        node = _curvilinear(obj, cls)
-        if node is not None:
-            return placed(node)
     return None
 
 
-def native_bounds(obj):
-    """World AABB of obj's class SDF from ``aabb_hint`` (local frame, placed
-    by center/orientation as SceneRenderer._build_bvh does), or None."""
-    from . import analysis
-    hint = obj.aabb_hint()
-    if hint is None or not hasattr(obj, "center"):
-        return None
-    q = _vec(getattr(obj, "orientation", n.IDENTITY_QUAT), 4)
-    box = n.Box(tuple((hi - lo) / 2 for lo, hi in zip(*hint)))
-    mid = tuple((lo + hi) / 2 for lo, hi in zip(*hint))
-    # The hint box's centre is mid in the local frame: place it like a child.
-    placed = n.Transform(n.Transform(box, mid), _vec(obj.center, 3), q)
-    return analysis.bounds(placed)
+DIRECT_SDF_HELP = (
+    "FluidForm no longer evaluates Taichi SDFs (a `direct_sdf` class, or an `.SDF` "
+    "function of your own). Write the shape as a fluidform.CustomSDF (its formula as WGSL "
+    "text plus a NumPy function) or compose it from library shapes; "
+    "Docs/DIRECT_SDF_TO_IR.md shows how.")
+
+
+def direct_sdf_error(obj, what=None) -> TypeError:
+    """The error for a shape only a Taichi function describes (see DIRECT_SDF_HELP)."""
+    name = obj.__name__ if isinstance(obj, type) else type(obj).__name__
+    return TypeError(f"{name} {what or 'defines its own Taichi SDF'}. {DIRECT_SDF_HELP}")
 
 
 def primitive(obj) -> n.Node:
-    """IR for obj's class-level SDF, ignoring any operators applied to it."""
-    try:
-        node = _known(obj)
-    except (TypeError, ValueError, AttributeError):
-        node = None  # unusual attribute types: the class SDF still works
-    if node is not None:
-        return node
+    """IR for obj's class-level SDF, ignoring any operators applied to it.
+    Raises TypeError for a class whose SDF the IR doesn't describe (a user
+    ``direct_sdf`` class: see :func:`direct_sdf_error`)."""
     custom = getattr(obj, "custom_ir", None)
     if custom is not None:   # a CustomSDF: its own WGSL + NumPy formula, in the local frame
         return custom().at(_vec(obj.center, 3), _vec(obj.orientation, 4))
-    cls = type(obj)
-    try:
-        bounds = native_bounds(obj)
-    except (TypeError, ValueError, AttributeError):
-        bounds = None
-    return n.Native(cls.SDF.__get__(obj, cls), bounds)
+    if library_class(type(obj)) is None:   # a user class overrides a hook
+        raise direct_sdf_error(obj)
+    node = _known(obj)
+    if node is None:
+        owner = next((c for c in type(obj).__mro__ if "SDF" in vars(c)), None)
+        if owner is not None and owner.__module__.startswith("fluidform."):
+            raise ValueError(f"this {type(obj).__name__} has no IR form (degenerate input?)")
+        raise direct_sdf_error(obj)
+    return node

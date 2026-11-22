@@ -370,9 +370,6 @@ class SceneLayout:
         self.volumes = tuple(volumes)   # data no node reads (the editor's field view)
         if not self.trees:
             raise ValueError("a scene needs at least one object")
-        for i, t in enumerate(self.trees):
-            if not wgsl_emit.supported(t):
-                raise NotImplementedError(f"object {i} has a Native part: no WGSL form")
         self.groups: list[Group] = []
         self.group_of: list[int] = []   # per object
         self.base: list[int] = []       # per object: first slot

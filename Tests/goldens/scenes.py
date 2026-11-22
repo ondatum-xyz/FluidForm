@@ -6,7 +6,7 @@ Scene registry for the golden-image regression harness.
 Each entry is a SceneSpec with a zero-arg `build` callable that returns
 (list_of_objects, background_rgb). Kept small & deterministic:
 
-* Analytic primitives   — one per type_id in the dispatch catalog, and the
+* Analytic primitives   — one per primitive IR node type, and the
                           Thread fitting (external, and a tapped boss cut away)
 * Infills               — one per TPMS/lattice type
 * CSG                   — hard union, smooth union, subtract+intersect

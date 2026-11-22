@@ -39,7 +39,7 @@ def pytest_collection_modifyitems(config, items):
     """Warn when a run spans multiple Taichi-touching modules (issue #83).
 
     Taichi 1.7.4 has no field-destruction API, so every `Scene()` built in
-    this process leaves its GPU allocations (obj_buffer, bvh_nodes,
+    this process leaves its GPU allocations (grid store,
     sdf_grid, per-res pixel/G-buffer fields, ...) live until the process
     exits. Run enough `Scene()`s in one process -- which happens the moment
     a pytest invocation spans more than one module that constructs scenes,

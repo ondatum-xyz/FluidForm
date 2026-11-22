@@ -3,7 +3,7 @@ Tests/test_sdf_ir_pointcloud.py
 ===============================
 SDF IR: `PointCloud` as a `PointSet` node over a live `Cloud`.
 
-  P1  routing: a PointCloud builds one PointSet (no Native) equal to the class
+  P1  routing: a PointCloud builds one PointSet equal to the class
       SDF; an empty cloud is +inf (no surface)
   P2  NumPy reference and the Taichi lowering (live and specialised) agree,
       and follow edits (add_points, load_from_numpy, clear) with no recompile
@@ -76,8 +76,8 @@ def test_routing():
     pts = sample(pc)
     err = np.abs(numpy_eval.evaluate(tree, pts) - class_sdf(pc, pts))
     err = err[np.isfinite(err)].max()
-    check("a PointCloud: one PointSet, no Native, == the class SDF",
-          isinstance(tree, n.PointSet) and not any(isinstance(x, n.Native) for x in n.walk(tree)) and err < TOL,
+    check("a PointCloud: one PointSet == the class SDF",
+          isinstance(tree, n.PointSet) and err < TOL,
           f"max err {err:.1e}")
     check("the cloud is cached: one structure per PointCloud", pc.to_ir().cloud is tree.cloud)
     a, b = cloud(10), cloud(10)

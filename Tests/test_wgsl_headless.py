@@ -11,8 +11,9 @@ Headless scenes on the WGSL renderer: ``Scene(headless=True)`` renders through a
   H3  a script's edits land on the next frame: an object moved, a material recoloured;
       setting ``res`` resizes the render
   H4  picking, ``show()`` (nothing to present) and ``start()`` (no loop) on a headless scene
-  H5  a scene the WGSL renderer can't render (an unbounded direct_sdf part) is built (it can
-      be exported) and raises, naming the part, on its first render
+  H5  a direct_sdf part (a Taichi SDF of its own) is refused when the scene is built,
+      with a TypeError naming the part and CustomSDF (plan step 5; it used to build and
+      raise on the first render)
 
 Needs wgpu (skips without it). Run standalone:
     python Tests/test_wgsl_headless.py
@@ -67,7 +68,7 @@ def _scene(objs=None, **kw):
 
 @ti.data_oriented
 class Blob(GeometryObject):
-    """A direct_sdf part with no box to bake it over."""
+    """A direct_sdf part (its own Taichi SDF)."""
     direct_sdf = True
 
     @ti.func
@@ -164,19 +165,13 @@ def test_window_calls():
 
 
 def test_fallback():
-    print("H5 a scene it can't render")
-    sc = _scene([Blob()])
-    check("built, wgsl until the first render", sc.backend == "wgsl")
+    print("H5 a direct_sdf part")
     try:
-        sc.render()
-        check("the first render raises, naming the part", False)
-    except RuntimeError as e:
-        check("the first render raises, naming the part", "Blob" in str(e), str(e))
-    try:
-        _scene([Blob()]).render_image(samples=1)
-        check("render_image raises too", False)
-    except RuntimeError as e:
-        check("render_image raises too", "Blob" in str(e), str(e))
+        _scene([Blob()])
+        check("building the scene raises", False)
+    except TypeError as e:
+        check("building the scene raises, naming the part and CustomSDF",
+              "Blob" in str(e) and "CustomSDF" in str(e), str(e)[:90])
 
 
 if __name__ == "__main__":

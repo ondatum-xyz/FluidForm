@@ -1,34 +1,12 @@
-"""Taichi-only parts as baked grids, so the WGSL renderer can draw them.
-
-A user ``direct_sdf`` class is a :class:`~.nodes.Native` node: its formula is
-Taichi code the other backends can't run. :func:`wgsl_tree` returns an
-object's tree with each Native leaf replaced by a :class:`~.nodes.GridSDF` of
-its field, sampled once by Taichi (``taichi_lower``) at the vertices of a grid
-over the leaf's box, so the rest of the tree (operators, CSG with IR shapes)
-stays exact and only the Native part is an approximation.
-
-The box is the Native's own ``bounds``, else the object's ``grid_min`` /
-``grid_max`` or ``bounds_min`` / ``bounds_max`` (local to ``center`` and
-``orientation`` when it has them, as ``Scene._object_world_aabb`` reads them),
-else the world box it declared with ``set_sdf_bounds`` (dropped when its SDF or
-placement changes), padded by two cells. A Native with none stays Native (the
-WGSL renderer refuses it). Outside the box the field is the distance to the box plus the
-smallest sample on its faces: for a field whose surface lies inside the box,
-the path to the surface crosses a face, so that is still a lower bound. A box
-the part reaches past (a face sample at or under zero: hand-set ``grid_min`` /
-``grid_max`` too tight) is grown on those sides and baked again, or the box's
-surface would draw as a wall.
-
-The grid's cells are as near cubic as the box allows, with ``cells`` samples
-(default :data:`CELLS`) in all; a bake is kept on the object and redone only
-when its box or ``cells`` changes (a direct_sdf class reads its attributes when
-Taichi traces it, so the Taichi renderer doesn't see other edits either).
+"""A class's own ``get_material(p)`` as a baked grid, so the WGSL renderer can draw it.
 
 A class that overrides ``get_material(p)`` (a colour that varies over the part) is
-baked the same way by :func:`paint`: Taichi samples its material at the vertices of
-a coarser grid (:data:`PAINT_CELLS`) over the part's box, and the WGSL renderer
-interpolates it (``wgsl_scene.VolumePaint``). It is redone when the box or the
-base ``material`` changes.
+baked by :func:`paint`: Taichi samples its material at the vertices of a grid
+(:data:`PAINT_CELLS`) over the part's box, and the WGSL renderer interpolates it
+(``wgsl_scene.VolumePaint``). It is redone when the box or the base ``material``
+changes. ``get_material`` is a ``@ti.func``, so this goes with Taichi (step 9 of
+Docs/plans/after_0.2.0.md); the shape itself never comes from Taichi any more
+(a user ``direct_sdf`` class raises: write it as a ``CustomSDF``).
 """
 from __future__ import annotations
 
@@ -36,25 +14,11 @@ import logging
 
 import numpy as np
 
-from . import nodes as n
-
 log = logging.getLogger(__name__)
 
-CELLS = 8_000_000      # samples per baked part: 200^3, 32 MB of float32
 MAX_SIDE = 512         # samples along any one axis
 PAD = 2                # cells of padding round the box
-_CHUNK = 1 << 21       # points per Taichi evaluation
 PAINT_CELLS = 262_144  # material samples per painted part: 64^3, 12 MB (three vec4 each)
-
-
-def natives(tree) -> list:
-    return [nd for nd in n.walk(tree) if isinstance(nd, n.Native)]
-
-
-def unbounded(obj, tree=None) -> list:
-    """The Native leaves of ``obj``'s tree that have no box to bake over."""
-    tree = obj.to_ir() if tree is None else tree
-    return [nd for nd in natives(tree) if box(obj, nd, nd is tree) is None]
 
 
 def _attr_box(obj):
@@ -84,123 +48,11 @@ def _attr_box(obj):
     return pts.min(axis=0), pts.max(axis=0)
 
 
-def box(obj, node, top: bool):
-    """The box to bake ``node`` over: its bounds, else (for the object's own
-    primitive, ``top``) the object's attributes; None if neither."""
-    if node.bounds is not None:
-        lo, hi = node.bounds
-        return np.asarray(lo, np.float64), np.asarray(hi, np.float64)
-    return _attr_box(obj) if top else None
-
-
-def grid_shape(lo, hi, cells=CELLS):
+def grid_shape(lo, hi, cells):
     """Samples per axis (each >= 2 PAD + 4, <= MAX_SIDE) for near-cubic cells over lo..hi."""
     ext = np.maximum(np.asarray(hi) - np.asarray(lo), 1e-6)
     h = (float(np.prod(ext)) / cells) ** (1.0 / 3.0)
     return tuple(int(v) for v in np.clip(np.ceil(ext / h) + 1, 2 * PAD + 4, MAX_SIDE))
-
-
-def sample(node, lo, hi, shape) -> np.ndarray:
-    """``node`` (any tree, Native included) at the vertices of the grid, on Taichi."""
-    from . import taichi_lower
-    prog = taichi_lower.compile(node)
-    axes = [np.linspace(lo[i], hi[i], shape[i], dtype=np.float32) for i in range(3)]
-    out = np.empty(int(np.prod(shape)), np.float32)
-    nyz = shape[1] * shape[2]
-    for s in range(0, out.size, _CHUNK):
-        idx = np.arange(s, min(s + _CHUNK, out.size))
-        pts = np.column_stack([axes[0][idx // nyz], axes[1][(idx // shape[2]) % shape[1]], axes[2][idx % shape[2]]])
-        out[s:s + len(idx)] = prog.evaluate(pts)
-    return out.reshape(shape)
-
-
-def _face_min(a):
-    return float(min(a[0].min(), a[-1].min(), a[:, 0].min(), a[:, -1].min(), a[:, :, 0].min(), a[:, :, -1].min()))
-
-
-def tighten(node, lo, hi, cells=CELLS):
-    """lo..hi shrunk to the surface, from a coarse pass of ``cells / 64`` samples.
-    A field that is a lower bound on the distance (as the tracer needs) is at most
-    half a cell diagonal at the vertex nearest any surface point, so the vertices
-    at or under that, grown by a cell, hold the surface."""
-    shape = grid_shape(lo, hi, max(cells // 64, 4096))
-    a = sample(node, lo, hi, shape)
-    h = (hi - lo) / (np.asarray(shape) - 1)
-    near = np.argwhere(a <= 0.5 * float(np.linalg.norm(h)))
-    if not len(near):
-        return lo, hi
-    return np.maximum(lo + (near.min(axis=0) - 1) * h, lo), np.minimum(lo + (near.max(axis=0) + 1) * h, hi)
-
-
-def _faces_reached(a) -> np.ndarray:
-    """(3, 2) bool: whether the part reaches each face (low, high per axis) of the grid."""
-    return np.array([[a.take(0, axis=k).min() <= 0.0, a.take(-1, axis=k).min() <= 0.0] for k in range(3)])
-
-
-GROW = 4               # times a box the part reaches past is grown before the bake gives up
-
-
-def bake(node, lo, hi, cells=CELLS) -> n.GridSDF:
-    """A GridSDF (vertex samples, mode 2) of ``node`` over lo..hi (tightened to the
-    surface) padded by PAD cells; grown on the sides the part reaches past."""
-    from .grids import Grid
-    lo, hi = np.asarray(lo, np.float64), np.asarray(hi, np.float64)
-    for attempt in range(GROW + 1):
-        tlo, thi = tighten(node, lo, hi, cells)
-        shape = grid_shape(tlo, thi, cells)
-        h = (thi - tlo) / (np.asarray(shape) - 1 - 2 * PAD).clip(1)
-        glo, ghi = tlo - PAD * h, thi + PAD * h
-        a = sample(node, glo, ghi, shape)
-        reached = _faces_reached(a)
-        if not reached.any():
-            break
-        if attempt == GROW:
-            log.warning("[FluidForm] a Taichi-only part reaches past its box on every try: the WGSL "
-                        "renderer draws it clipped there (set grid_min / grid_max to hold it)")
-            break
-        ext = np.maximum(hi - lo, 1e-3)
-        lo, hi = lo - reached[:, 0] * ext, hi + reached[:, 1] * ext
-    lo, hi = glo, ghi
-    scale = tuple(float(v) for v in (np.asarray(shape) - 1) / (hi - lo))
-    return n.GridSDF(tuple(lo), scale, tuple(hi), Grid(array=a), 2, max(_face_min(a), 0.0))
-
-
-def _replace(node, swap):
-    if isinstance(node, n.Native):
-        return swap.get(id(node), node)
-    if not node.CHILDREN:
-        return node
-    kids = {c: n.map_child(getattr(node, c), lambda x: _replace(x, swap)) for c in node.CHILDREN}
-    if all(kids[c] is getattr(node, c) for c in node.CHILDREN):
-        return node
-    import dataclasses
-    return dataclasses.replace(node, **kids)
-
-
-def wgsl_tree(obj, cells=CELLS):
-    """``obj.to_ir()`` with every Native it can bound baked into a grid
-    (cached on ``obj`` by box and ``cells``)."""
-    tree = obj.to_ir()
-    found = natives(tree)
-    if not found:
-        return tree
-    cache = obj.__dict__.setdefault("_ir_bakes", {})
-    swap = {}
-    for i, nd in enumerate(found):
-        b = box(obj, nd, nd is tree)
-        if b is None:
-            continue
-        key = (i, tuple(map(float, b[0])), tuple(map(float, b[1])), cells)
-        g = cache.get(key)
-        if g is None:
-            import time
-            t = time.perf_counter()
-            g = cache[key] = bake(nd, *b, cells=cells)
-            log.info(f"[FluidForm] baked {type(obj).__name__}'s Taichi SDF for the WGSL renderer: "
-                     f"{'x'.join(map(str, g.grid.shape))} samples, cell {1.0 / min(g.gscale):.3g} "
-                     f"({time.perf_counter() - t:.1f}s)")
-        swap[id(nd)] = g
-    return _replace(tree, swap)
 
 
 # -- materials ----------------------------------------------------------------------------
@@ -248,7 +100,7 @@ def paint(obj, cells=PAINT_CELLS):
     override gives one material everywhere (the base material then draws it)."""
     from . import analysis
     from .wgsl_scene import VolumePaint
-    b = analysis.bounds(wgsl_tree(obj))
+    b = analysis.bounds(obj.to_ir())
     if b is None:
         b = _attr_box(obj)
     if b is None:

@@ -39,7 +39,7 @@ class RefPlane(References):
         self.has_clip = clip_size is not None
         self.has_clip_center = clip_center is not None
 
-        # BVH bound (SceneRenderer._build_bvh, grid-backed branch): RefPlane
+        # Scene-box bound (Scene._object_world_aabb, grid-backed branch): RefPlane
         # HAS a `center` attribute, so bounds_min/bounds_max here are read as
         # LOCAL (re-offset by center + circumscribed-sphere expansion), not
         # world space. Only set them when clipped -- an unclipped plane is a
@@ -93,8 +93,8 @@ class RefLine(References):
         self.end = end
         self.thickness = thickness
 
-        # BVH bound: RefLine has NO `center` attribute, so
-        # SceneRenderer._build_bvh's grid-backed branch reads bounds_min/max
+        # Scene-box bound: RefLine has NO `center` attribute, so
+        # Scene._object_world_aabb's grid-backed branch reads bounds_min/max
         # directly as WORLD space (not re-offset) -- this is the exact
         # capsule AABB, not a local-frame box.
         sx, sy, sz = float(start[0]), float(start[1]), float(start[2])
@@ -127,8 +127,8 @@ class Gizmo(References):
         self.mat_z = Material(color=ti.Vector([0.1, 0.1, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
         self.mat_origin = Material(color=ti.Vector([0.9, 0.9, 0.9]), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.5, diffusivity=1.0, emissivity=0.0, radiance=ti.Vector([0.0, 0.0, 0.0]))
 
-        # BVH bound: Gizmo HAS a `center` attribute, so
-        # SceneRenderer._build_bvh's grid-backed branch reads bounds_min/max
+        # Scene-box bound: Gizmo HAS a `center` attribute, so
+        # Scene._object_world_aabb's grid-backed branch reads bounds_min/max
         # as LOCAL (re-offset by center + circumscribed-sphere expansion).
         # -2.5*thickness..size+10*thickness per axis conservatively covers
         # the origin sphere (radius 2*thickness) and each arrow tip. The
@@ -320,7 +320,7 @@ class RefImage(References):
         self.texture.from_numpy(img)
         self.texture_image = img        # the same pixels on the CPU (the WGSL renderer's paint)
 
-        # BVH bound: RefImage HAS a `center`, so bounds are LOCAL and get
+        # Scene-box bound: RefImage HAS a `center`, so bounds are LOCAL and get
         # re-offset by center + circumscribed-sphere expansion. A sphere-
         # radius cube is a conservative bound for any orientation.
         rad = 0.5 * float(np.sqrt(self.width ** 2 + self.height ** 2)) + self.thickness

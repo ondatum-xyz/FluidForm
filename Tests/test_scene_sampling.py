@@ -1,21 +1,20 @@
 """
 Tests/test_scene_sampling.py
 ============================
-`scene_sampling.sample_grid`: a Scene's SDF on a grid without Taichi, against
-the Taichi kernel the exports used before (`marching_cubes._sample_scene`).
+`scene_sampling.sample_grid`: a Scene's SDF on a grid, against NumPy
+references built from the objects themselves (`obj.evaluate`). The Taichi
+kernels it was first checked against went in plan step 5.
 
-  S1  zero level set agrees: same sign on every grid sample not within a voxel
-      of the surface, for unions, subtraction, a disabled object and references
+  S1  the objects' union: equals the min of the enabled, non-reference
+      objects' own fields, for unions, subtraction, a disabled object and references
   S2  WGSL and NumPy backends agree on the sign
-  S3  the sampler declines (returns None) with a Native object or grid edits
-  S4  mesh_scene through the new path gives the Taichi path's mesh (same
-      vertex count within 1%)
-  S5  PrintabilityAnalyser: the IR-sampled analysis equals the one from the
-      scene's Taichi kernel (same overhang voxels and report)
-  S6  SceneVoxelizer: solid, owner ids and colours through the IR equal the
-      Taichi kernels' (owners compared where objects don't overlap)
-  S7  grid edits (shell, offset): rendered sampling equals the Taichi
-      `_sample_rendered` kernel, for the mesh, the voxels and the owners
+  S3  grid edits beside a non-bakeable object: rendered sampling is
+      min(grid, objects' union) (it used to decline and return None)
+  S4  mesh_scene meshes the sampled field (same vertex count as meshing the reference)
+  S5  PrintabilityAnalyser classifies the surface and finds the torus's overhang
+  S6  SceneVoxelizer: solid, owner ids and colours equal the per-object reference
+  S7  grid edits (shell, offset): rendered sampling is the baked grid's field,
+      for the mesh, and differs from the plain union
 
 Run standalone:
     python Tests/test_scene_sampling.py
@@ -32,9 +31,8 @@ import taichi as ti
 ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 
 from fluidform import marching_cubes as mc, scene_sampling
-from fluidform.geometry_object import GeometryObject
 from fluidform.primitives import Box, Cylinder, Sphere
-from fluidform.references import RefPlane
+from fluidform.references import References, RefPlane
 from fluidform.scene_renderer import Scene
 
 _results = []
@@ -66,17 +64,33 @@ def make_scene(kind):
     return Scene(objects=objs, res=(64, 48), headless=True, build_volume=None, sdf_cache=False)
 
 
-def taichi_grid(scene, origin, step, shape):
-    g = ti.ndarray(ti.f32, shape=shape)
-    mc._sample_scene(scene, g, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
-    return g.to_numpy()
+def grid_points(origin, step, shape):
+    ijk = np.stack(np.meshgrid(*[np.arange(s) for s in shape], indexing="ij"), -1).reshape(-1, 3)
+    return np.asarray(origin, np.float64) + ijk * np.asarray(step, np.float64)
+
+
+def reference(scene, origin, step, shape, with_ids=False):
+    """min over the enabled non-reference objects of obj.evaluate, and the argmin's index."""
+    pts = grid_points(origin, step, shape)
+    d = np.full(len(pts), 1e10)
+    ids = np.full(len(pts), -1)
+    for i, o in enumerate(scene.objects):
+        if isinstance(o, References) or not getattr(o, "enabled", True):
+            continue
+        di = o.evaluate(pts)
+        ids = np.where(di < d, i, ids)
+        d = np.minimum(d, di)
+    d = d.reshape(shape)
+    return (d, ids.reshape(shape)) if with_ids else d
+
+
+ORIGIN = np.array([-2.5, -1.5, -1.5], np.float32)
+STEP = np.full(3, 0.1, np.float32)
+SHAPE = (50, 30, 30)
 
 
 def test_agreement():
-    print("S1/S2 sign agreement with the Taichi kernel")
-    origin = np.array([-2.5, -1.5, -1.5], np.float32)
-    step = np.full(3, 0.1, np.float32)
-    shape = (50, 30, 30)
+    print("S1/S2 the objects' union vs the per-object reference")
     try:
         from fluidform.ir import wgsl_run
         have_wgsl = wgsl_run.available()
@@ -84,33 +98,37 @@ def test_agreement():
         have_wgsl = False
     for kind in ("union", "subtraction", "disabled", "refs"):
         sc = make_scene(kind)
-        ref = taichi_grid(sc, origin, step, shape)
-        for backend in ("numpy",) + (("wgsl",) if have_wgsl else ()):
-            got = scene_sampling.sample_grid(sc, origin, step, shape, backend=backend)
-            if got is None:
-                check(f"{kind}: {backend} sampled", False, "declined")
-                continue
-            far = np.abs(ref) > 0.15
+        ref = reference(sc, ORIGIN, STEP, SHAPE)
+        got = scene_sampling.sample_grid(sc, ORIGIN, STEP, SHAPE, backend="numpy")
+        err = float(np.abs(got - ref).max())
+        check(f"{kind}: numpy equals the reference", err < 1e-5, f"max err {err:.1e}")
+        if have_wgsl:
+            got = scene_sampling.sample_grid(sc, ORIGIN, STEP, SHAPE, backend="wgsl")
+            far = np.abs(ref) > 0.05
             bad = int(((np.sign(got) != np.sign(ref)) & far).sum())
-            check(f"{kind}: {backend} sign matches", bad == 0, f"{bad} of {int(far.sum())} off-surface samples differ")
+            check(f"{kind}: wgsl sign matches", bad == 0, f"{bad} of {int(far.sum())} off-surface samples differ")
 
 
-def test_decline():
-    print("S3 the sampler declines what it can't describe")
-
-    @ti.data_oriented
-    class Ball(GeometryObject):
-        direct_sdf = True
-
-        @ti.func
-        def SDF(self, p):
-            return p.norm() - 1.0
-
-        def aabb_hint(self):
-            return ((-1.0, -1.0, -1.0), (1.0, 1.0, 1.0))
-
-    sc = Scene(objects=[Ball()], res=(64, 48), headless=True, build_volume=None, sdf_cache=False)
-    check("Native object: None", scene_sampling.sample_grid(sc, (0, 0, 0), (0.1,) * 3, (4, 4, 4)) is None)
+def test_grid_beside_analytic():
+    print("S3 grid edits beside a non-bakeable object")
+    box = Box(center=V(0, 0, 0), bounds=V(1.0, 0.6, 0.8))
+    ball = Sphere(center=V(1.6, 0, 0), radius=0.5)
+    ball.bakeable = False
+    sc = Scene(headless=True, objects=[box, ball], res=(64, 48))
+    sc.sync_objects_to_gpu()
+    sc.shell(0.2)
+    check("the scene holds grid edits and an analytic object", sc.has_grid_edits and sc.has_analytic_objects)
+    origin, step, shape = mc._sampling_grid(sc, 32)
+    got = scene_sampling.sample_grid(sc, origin, step, shape, rendered=True)
+    check("rendered sampling returns a field (was None)", got is not None)
+    if got is None:
+        return
+    pts = grid_points(origin, step, shape)
+    want = np.minimum(scene_sampling._grid_values(sc, pts).reshape(shape), reference(sc, origin, step, shape))
+    err = float(np.abs(got - want).max())
+    check("it is min(grid, the objects' union)", err < 1e-5, f"max err {err:.1e}")
+    mesh = mc.MarchingCubes.mesh_scene(sc, resolution=32)
+    check("and mesh_scene meshes it", mesh is not None and len(mesh.vertices) > 0)
 
 
 def test_mesh():
@@ -118,15 +136,14 @@ def test_mesh():
     sc = make_scene("union")
     mesh = mc.MarchingCubes.mesh_scene(sc, resolution=48)
     origin, step, shape = mc._sampling_grid(sc, 48)
-    data = taichi_grid(sc, origin, step, shape)
-    ref = mc._to_mesh(data, origin, step)
-    check("same mesh size as the Taichi path",
+    ref = mc._to_mesh(reference(sc, origin, step, shape).astype(np.float32), origin, step)
+    check("same mesh size as meshing the reference",
           mesh is not None and ref is not None and abs(len(mesh.vertices) - len(ref.vertices)) <= 0.01 * len(ref.vertices),
           f"{len(mesh.vertices)} vs {len(ref.vertices)} vertices")
 
 
 def test_printability():
-    print("S5 printability: IR sampling vs the Taichi fill kernel")
+    print("S5 printability on the IR sampling")
     from fluidform.printability import PrintabilityAnalyser
     from fluidform.primitives import Torus
     from fluidform.scene_renderer import BuildVolume
@@ -135,49 +152,33 @@ def test_printability():
                res=(64, 48), headless=True, build_volume=bv, sdf_cache=False)
     sc.sync_objects_to_gpu()
     a = PrintabilityAnalyser(sc)
-    ra = a.analyse()
-    real = scene_sampling.sample_grid
-    scene_sampling.sample_grid = lambda *args, **kw: None   # force the Taichi kernel
-    try:
-        b = PrintabilityAnalyser(sc)
-        rb = b.analyse()
-    finally:
-        scene_sampling.sample_grid = real
-    check("overhang voxels identical", int((a._state != b._state).sum()) == 0,
+    a.analyse()
+    check("the surface was classified", int((a._state > 0).sum()) > 1000)
+    check("the torus's underside is an overhang", int((a._state == 2).sum()) > 0,
           f"{int((a._state == 2).sum())} overhang voxels")
-    check("the surface was classified at all", int((a._state > 0).sum()) > 1000)
-    check("reports equal", ra == rb)
 
 
 def test_voxelizer():
-    print("S6 voxelizer: IR vs the Taichi kernels")
+    print("S6 voxelizer vs the per-object reference")
     from fluidform.voxelizer import SceneVoxelizer
     a = Box(center=V(-1.0, 0, 0), bounds=V(0.8, 0.5, 0.6))
     b = Sphere(center=V(1.2, 0, 0), radius=0.7)
     b.material.color = V(0.9, 0.2, 0.1)
     c = Cylinder(center=V(0, 1.6, 0), radius=0.4, height=0.8)
     sc = Scene(objects=[a, b, c], res=(64, 48), headless=True, build_volume=None, sdf_cache=False)
-    ir = SceneVoxelizer(sc, resolution=40)
-    got = ir.voxelize()
-    real = scene_sampling.sample_grid
-    scene_sampling.sample_grid = lambda *args, **kw: None
-    try:
-        tc = SceneVoxelizer(sc, resolution=40)
-        ref = tc.voxelize()
-    finally:
-        scene_sampling.sample_grid = real
-    diff = int((got["solid"] != ref["solid"]).sum())
-    check("solid voxels equal", diff <= 0.001 * int(ref["solid"].sum()),
-          f"{diff} of {int(ref['solid'].sum())} differ")
-    both = got["solid"] & ref["solid"]
-    check("owner ids equal", int((got["obj_ids"][both] != ref["obj_ids"][both]).sum()) == 0)
-    check("colours equal", float(np.abs(got["colors"][both] - ref["colors"][both]).max()) < 1e-6)
+    vox = SceneVoxelizer(sc, resolution=40)
+    got = vox.voxelize()
     check("three owners present", set(np.unique(got["obj_ids"][got["solid"]]).tolist()) == {0, 1, 2})
+    cols = np.array([[float(x) for x in o.material.color] for o in sc.objects])
+    ids = got["obj_ids"][got["solid"]]
+    err = float(np.abs(got["colors"][got["solid"]][..., :3] - cols[ids]).max())
+    check("each solid voxel has its owner's colour", err < 1e-5, f"max err {err:.1e}")
+    n = int(got["solid"].sum())
+    check("a plausible solid count", n > 1000, f"{n} voxels")
 
 
 def test_grid_edits():
-    print("S7 grid edits: rendered sampling vs the Taichi kernel")
-    from fluidform.voxelizer import SceneVoxelizer
+    print("S7 grid edits: rendered sampling is the grid")
     sc = Scene(headless=True, objects=[Box(center=V(0, 0, 0), bounds=V(1.0, 0.6, 0.8)),
                                        Sphere(center=V(1.4, 0, 0), radius=0.5)])
     sc.sync_objects_to_gpu()
@@ -185,35 +186,20 @@ def test_grid_edits():
     sc.offset(0.1)
     check("the scene holds grid edits", sc.has_grid_edits)
     origin, step, shape = mc._sampling_grid(sc, 40)
-    g = ti.ndarray(ti.f32, shape=shape)
-    mc._sample_rendered(sc, g, ti.Vector(origin.tolist()), ti.Vector(step.tolist()))
-    ref = g.to_numpy()
+    ref = scene_sampling._grid_values(sc, grid_points(origin, step, shape)).reshape(shape)
     got = scene_sampling.sample_grid(sc, origin, step, shape, rendered=True)
-    check("sampled (not declined)", got is not None)
     err = float(np.abs(got - ref).max())
-    check("values equal the kernel's", err < 1e-4, f"max err {err:.1e}")
+    check("values equal the grid lookup", err < 1e-5, f"max err {err:.1e}")
     plain = scene_sampling.sample_grid(sc, origin, step, shape)
     check("without rendered= the edits are ignored (the objects' union)",
           float(np.abs(plain - ref).max()) > 0.05)
     mesh = mc.MarchingCubes.mesh_scene(sc, resolution=40)
     check("mesh_scene through the grid", mesh is not None and len(mesh.vertices) == len(mc._to_mesh(ref, origin, step).vertices))
-    v_ir = SceneVoxelizer(sc, resolution=32).voxelize()
-    real = scene_sampling.sample_grid
-    scene_sampling.sample_grid = lambda *a, **k: None
-    try:
-        v_ti = SceneVoxelizer(sc, resolution=32).voxelize()
-    finally:
-        scene_sampling.sample_grid = real
-    diff = int((v_ir["solid"] != v_ti["solid"]).sum())
-    check("voxelizer: solid voxels equal", diff <= 0.001 * int(v_ti["solid"].sum()),
-          f"{diff} of {int(v_ti['solid'].sum())} differ")
-    both = v_ir["solid"] & v_ti["solid"]
-    check("voxelizer: owners equal", int((v_ir["obj_ids"][both] != v_ti["obj_ids"][both]).sum()) == 0)
 
 
 if __name__ == "__main__":
     test_agreement()
-    test_decline()
+    test_grid_beside_analytic()
     test_mesh()
     test_printability()
     test_voxelizer()

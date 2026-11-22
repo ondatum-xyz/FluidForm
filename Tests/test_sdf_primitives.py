@@ -588,69 +588,6 @@ def test_sdf_negation_at_centre() -> list[Result]:
     return results
 
 
-def test_type_id_coverage() -> list[Result]:
-    """
-    Verify that every primitive class in Primitives.py has a corresponding
-    type_id mapping in sync_objects_to_gpu.  This catches the known bug where
-    Torus, Helix, Cone, and Pyramid fall through to type_id=-1.
-
-    Capsule is deliberately absent from `must_have`: it's mathematically a
-    RoundCone with r1 == r2, so Primitives.Capsule is now a thin factory that
-    returns a RoundCone instance rather than its own class — sync_objects_to_gpu
-    never sees the name 'Capsule' at runtime, by design, not by omission.
-    See test_capsule_is_roundcone_factory below.
-    """
-    results = []
-
-    # Read sync_objects_to_gpu source and check for each class name
-    renderer_path = Path(__file__).resolve().parents[1] / "fluidform" / "scene_renderer.py"
-    src = renderer_path.read_text()
-
-    # Primitives that MUST have a type_id mapping
-    must_have = {
-        "Box": 0,
-        "Sphere": 1,
-        "Cylinder": 2,
-        "Gyroid": 3,
-        "SchwarzP": 4,
-        "SchwarzD": 5,
-        "GridLattice": 6,
-        "Lidinoid": 7,
-        "Neovius": 8,
-        "Thread": 9,
-        "Pipe": 14,
-        # These currently fall through to type_id=-1 → KNOWN BUGS:
-        "Torus": None,
-        "Helix": None,
-        "Cone": None,
-        "Pyramid": None,
-    }
-
-    import re
-    # Find all "elif name == 'X':" patterns inside sync_objects_to_gpu
-    mapped_names = set(re.findall(r"(?:if|elif) name == '(\w+)':", src))
-
-    for name, expected_id in must_have.items():
-        is_mapped = name in mapped_names
-        if expected_id is not None:
-            # Must be mapped
-            results.append(Result(
-                f"sync_objects_to_gpu maps '{name}'",
-                is_mapped,
-                "mapped" if is_mapped else "MISSING — will render as type_id=-1 (invisible)"
-            ))
-        else:
-            # Currently known to be missing — report as informational failure
-            results.append(Result(
-                f"sync_objects_to_gpu maps '{name}' (known bug)",
-                is_mapped,
-                "mapped (fixed!)" if is_mapped
-                else "not mapped — objects of this type will be invisible"
-            ))
-
-    return results
-
-
 def test_capsule_is_roundcone_factory() -> list[Result]:
     """
     Capsule(height, radius) is mathematically a RoundCone with r1 == r2 (same
@@ -781,7 +718,6 @@ def run_all() -> tuple[list[Result], list[Result]]:
 
     all_results.extend(test_sdf_sign_consistency())
     all_results.extend(test_sdf_negation_at_centre())
-    all_results.extend(test_type_id_coverage())
     all_results.extend(test_capsule_is_roundcone_factory())
     all_results.extend(test_grid_lattice_accepts_lattice_type_kwarg())
     all_results.extend(test_sdf_csgo_mode_signs())
