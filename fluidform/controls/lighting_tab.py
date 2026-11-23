@@ -4,8 +4,7 @@ The theme owns the rest of the lighting rig (background colours, the fill
 and rim lights, the ambient colour), so those stay theme-driven and are
 settable from code (``set_theme``, ``scene.lights``, ``set_skylight``)
 rather than duplicated here. Light 0 is the key light. Every write happens
-only when a control actually changed: reading and writing Taichi fields
-from Python is a device round-trip each.
+only when a control actually changed.
 """
 
 from .widgets import section, cycle_button, hint, slider
@@ -51,16 +50,16 @@ def draw(gui, renderer, state):
             if new_type != ltype:
                 r.lights[0].type = new_type
 
-    sky_on = bool(r.skylight_enabled[None])
-    sky_i = float(r.skylight_intensity[None])
+    sky_on = bool(r.skylight_enabled)
+    sky_i = float(r.skylight_intensity)
     if section(gui, state, "ambient", "Ambient", summary=f"{sky_i:.2f}" if sky_on else "Off"):
         new_sky = gui.checkbox("Enabled", sky_on)
         if new_sky != sky_on:
-            r.skylight_enabled[None] = int(new_sky)
+            r.skylight_enabled = int(new_sky)
         if new_sky:
             new_i = slider(gui, "Intensity", sky_i, 0.0, 2.0, unit="×")
             if new_i != sky_i:
-                r.skylight_intensity[None] = new_i
+                r.skylight_intensity = new_i
             hint(gui, "Adds on top of the background/HDRI, not gated by it")
 
     exp = float(getattr(r, "exposure", 1.0))
@@ -73,13 +72,13 @@ def draw(gui, renderer, state):
     # HDRI only once load_hdri(path) has been called: before that the toggle
     # could only swap the background for black (issue #50).
     if r._hdri_loaded:
-        hdri_on = bool(r.hdri_enabled[None])
+        hdri_on = bool(r.hdri_enabled)
         if section(gui, state, "hdri", "HDRI", summary="On" if hdri_on else "Off"):
             new_hdri = gui.checkbox("Enabled", hdri_on)
             if new_hdri != hdri_on:
-                r.hdri_enabled[None] = int(new_hdri)
+                r.hdri_enabled = int(new_hdri)
             if new_hdri:
-                exp = float(r.hdri_exposure[None])
+                exp = float(r.hdri_exposure)
                 new_exp = slider(gui, "Exposure", exp, 0.0, 4.0, unit="×")
                 if new_exp != exp:
-                    r.hdri_exposure[None] = new_exp
+                    r.hdri_exposure = new_exp

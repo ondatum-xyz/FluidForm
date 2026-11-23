@@ -18,14 +18,10 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.WARN)
-
 from fluidform.primitives import Box, Sphere
 from fluidform.ir import wgsl_run, wgsl_scene
 
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: [float(x) for x in a]
 RES = (640, 400)
 REPEAT = 20
 T_MAX = 64.0

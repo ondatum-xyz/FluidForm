@@ -16,7 +16,7 @@ quantities known in closed form.
 4  Gravity on a PLA cube is rho V g, downwards
 5  End to end: a Scene with two parts, SceneVoxelizer, densities from each
    object's `mechanical`, a region given as a FluidForm object, and the
-   arrays handed over as ti.ndarray
+   arrays handed over as contiguous float32/int32 (solver_arrays)
 
 Run:
     python Tests/run_tests.py issue114_s1_materials_loads
@@ -29,9 +29,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
+from fluidform.vec import as_vec
 
 import numpy as np
 
@@ -79,7 +77,7 @@ def test_materials():
     except KeyError:
         found = False
     _assert(not found, "unknown material raises KeyError")
-    b = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([1.0, 1.0, 1.0]))
+    b = Box(center=as_vec([0.0, 0.0, 0.0]), bounds=as_vec([1.0, 1.0, 1.0]))
     _assert(b.mechanical is None, "objects start with no mechanical material")
     b.mechanical = PLA
     _assert(b.mechanical is PLA, "and take one by assignment")
@@ -169,9 +167,9 @@ def test_end_to_end():
     print("\n5  Scene -> SceneVoxelizer -> load case")
     from fluidform.scene_renderer import Scene
     from fluidform.voxelizer import SceneVoxelizer
-    beam = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([20.0, 3.0, 3.0]))
+    beam = Box(center=as_vec([0.0, 0.0, 0.0]), bounds=as_vec([20.0, 3.0, 3.0]))
     beam.mechanical = PLA
-    ball = Sphere(center=ti.Vector([22.0, 0.0, 0.0]), radius=4.0)
+    ball = Sphere(center=as_vec([22.0, 0.0, 0.0]), radius=4.0)
     ball.mechanical = SS316L
     sc = Scene(name="test_issue114", res=(32, 32), headless=True, objects=[beam, ball])
     vox = SceneVoxelizer(sc, resolution=64)
@@ -179,7 +177,7 @@ def test_end_to_end():
     grid = VoxelGrid.from_voxelizer(vox, sc.objects)
     dens = set(np.unique(grid.density[grid.solid]).round(3))
     _assert(dens == {PLA.density, SS316L.density}, "each part's voxels take its density", f"{dens}")
-    root = Box(center=ti.Vector([-20.0, 0.0, 0.0]), bounds=ti.Vector([1.0, 5.0, 5.0]))
+    root = Box(center=as_vec([-20.0, 0.0, 0.0]), bounds=as_vec([1.0, 5.0, 5.0]))
     loads = LoadCase().add(FixedSupport(root), Force(lambda q: q[:, 0] - 24.0, (0.0, -10.0, 0.0)),
                            Gravity()).rasterise(grid)
     xs = grid.nodes()[loads.fixed[..., 0]][:, 0]
@@ -188,10 +186,13 @@ def test_end_to_end():
     w = PLA.weight_n(grid.solid.sum() * grid.voxel_volume)
     _assert(loads.total_force[1] < -10.0 and loads.total_force[1] > -10.0 - 10 * w,
             "force plus self-weight", f"{loads.total_force[1]:.3f} N")
-    f, x = loads.to_taichi()
-    _assert(f.shape == grid.node_shape and x.shape == grid.node_shape, "handed over as ti.ndarray",
-            f"{f.shape} {x.shape}")
-    _assert(np.allclose(f.to_numpy(), loads.force, atol=1e-5), "values survive the hand-over")
+    f, x = loads.solver_arrays()
+    _assert(f.shape[:3] == grid.node_shape and x.shape[:3] == grid.node_shape
+            and f.dtype == np.float32 and x.dtype == np.int32
+            and f.flags.c_contiguous and x.flags.c_contiguous,
+            "handed over as contiguous float32 / int32", f"{f.shape} {f.dtype} {x.shape} {x.dtype}")
+    _assert(np.allclose(f, loads.force, atol=1e-5) and np.array_equal(x, loads.fixed.astype(np.int32)),
+            "values survive the hand-over")
 
 
 if __name__ == "__main__":

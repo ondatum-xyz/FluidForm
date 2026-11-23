@@ -1,15 +1,13 @@
 """The scene's baked SDF grid, held on the CPU (Docs/plans/baked_grid_wgsl.md).
 
-``Scene.sdf_grid`` is a Taichi field that the Taichi render kernels read. The
-grid edits (``grid_ops``) work on NumPy arrays, and the WGSL renderer needs the
-grid in a wgpu buffer, so :class:`GridStore` keeps the NumPy array as the copy
-everyone but the Taichi kernels reads:
+The grid edits (``grid_ops``) work on NumPy arrays, and the WGSL renderer needs
+the grid in a wgpu buffer, so :class:`GridStore` keeps the NumPy array:
 
-* a bake (a Taichi kernel writing the field) calls :meth:`GridStore.baked`;
-  the array is read back from the field only when someone asks for it;
-* an edit calls :meth:`GridStore.set`, which writes through to the field;
-* :attr:`GridStore.version` counts both, so a wgpu buffer
+* a bake or an edit calls :meth:`GridStore.set`;
+* :attr:`GridStore.version` counts them, so a wgpu buffer
   (:meth:`GridStore.buffer`) is re-uploaded only when the grid changed.
+
+The array (64 MB at 256³) is allocated, zero-filled, on first use.
 """
 from __future__ import annotations
 
@@ -17,33 +15,26 @@ import numpy as np
 
 
 class GridStore:
-    def __init__(self, field):
-        self.field = field
-        self.shape = tuple(field.shape)
+    def __init__(self, shape):
+        self.shape = tuple(int(n) for n in shape)
         self.version = 0
-        self._array = None          # None: the field is newer (a bake)
+        self._array = None          # allocated on first read or set
         self._gpu = None            # (device, buffer, version uploaded)
         self._sample_pipe = None
 
-    def baked(self) -> None:
-        """The Taichi field was just written (a bake): drop the CPU copy."""
-        self._array = None
-        self.version += 1
-
     @property
     def array(self) -> np.ndarray:
-        """The grid as a C-order float32 array. Treat it as read-only:
-        change the grid with :meth:`set`."""
+        """The grid as a C-order float32 array (zeros before the first bake). Treat
+        it as read-only: change the grid with :meth:`set`."""
         if self._array is None:
-            self._array = np.ascontiguousarray(self.field.to_numpy(), dtype=np.float32)
+            self._array = np.zeros(self.shape, np.float32)
         return self._array
 
     def set(self, values) -> None:
-        """Replace the grid (an edit); the Taichi field follows."""
+        """Replace the grid (a bake or an edit)."""
         arr = np.ascontiguousarray(values, dtype=np.float32)
         if arr.shape != self.shape:
             raise ValueError(f"grid of shape {arr.shape}, expected {self.shape}")
-        self.field.from_numpy(arr)
         self._array = arr
         self.version += 1
 
@@ -104,16 +95,16 @@ class GridStore:
 
 def scene_grid(scene):
     """``scene``'s baked grid as the WGSL scene draws it: a
-    ``wgsl_scene.SceneGrid`` (box, Taichi's ``grid_size``, and
-    ``has_analytic_layer``), to pass with ``scene.grid_store`` to
-    ``wgsl_run.WgslScene``. None while the scene's grid cache is off."""
+    ``wgsl_scene.SceneGrid`` (box, ``grid_size``, and ``has_analytic_layer``),
+    to pass with ``scene.grid_store`` to ``wgsl_run.WgslScene``. None while the
+    scene's grid cache is off."""
     from .ir.wgsl_scene import SceneGrid
-    if not scene.use_sdf_cache[None]:
+    if not scene.use_sdf_cache:
         return None
-    f = lambda v: tuple(float(x) for x in v.to_numpy())
-    return SceneGrid(f(scene.grid_bounds_min[None]), f(scene.grid_bounds_max[None]),
-                     f(scene.grid_size[None]), tuple(scene.grid_res),
-                     bool(scene.has_analytic_layer[None]))
+    f = lambda v: tuple(float(x) for x in v)
+    return SceneGrid(f(scene.grid_bounds_min), f(scene.grid_bounds_max),
+                     f(scene.grid_size), tuple(scene.grid_res),
+                     bool(scene.has_analytic_layer))
 
 
 _SAMPLE_MAIN = """

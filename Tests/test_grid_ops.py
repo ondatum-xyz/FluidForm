@@ -21,10 +21,6 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
 from fluidform import grid_ops
 from fluidform.ir import wgsl_run
 
@@ -100,19 +96,19 @@ def test_scene():
     print("G6 Scene edits end to end")
     from fluidform.primitives import Box
     from fluidform.scene_renderer import Scene
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    V = lambda *a: [float(x) for x in a]
     sc = Scene(headless=True, objects=[Box(center=V(0, 0, 0), bounds=V(1.0, 0.6, 0.8))])
     sc.sync_objects_to_gpu()
     sc.offset(0.1)
-    inside = float((sc.sdf_grid.to_numpy() < 0).sum())
+    inside = float((sc.sdf_grid < 0).sum())
     sc2 = Scene(headless=True, objects=[Box(center=V(0, 0, 0), bounds=V(1.0, 0.6, 0.8))])
     sc2.sync_objects_to_gpu()
     sc2.offset(-0.1)
-    check("offset grows and shrinks the solid", inside > float((sc2.sdf_grid.to_numpy() < 0).sum()))
-    before = float((sc.sdf_grid.to_numpy() < 0).sum())
+    check("offset grows and shrinks the solid", inside > float((sc2.sdf_grid < 0).sum()))
+    before = float((sc.sdf_grid < 0).sum())
     sc.smoothen(0.1)
-    after = float((sc.sdf_grid.to_numpy() < 0).sum())
-    g = sc.sdf_grid.to_numpy()
+    after = float((sc.sdf_grid < 0).sum())
+    g = sc.sdf_grid.copy()
     # The box nearly fills its fitted grid, so the grid edge clips a closing a little
     # (the same as the Taichi kernels did); what must hold is that a surface survives.
     check("smoothen keeps a surface and the volume to ~10%", (g < 0).any() and (g > 0).any()

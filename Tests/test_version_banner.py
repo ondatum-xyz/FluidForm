@@ -19,10 +19,6 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import fluidform
 from fluidform.scene_renderer import version_banner
 from fluidform.controls import loading, text
@@ -45,13 +41,15 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 def test_banner_names_versions_and_backend():
     print("\n[test_banner_names_versions_and_backend]")
     line = version_banner()
-    _assert(f"FluidForm {fluidform.__version__}" in line,
+    _assert(line.startswith(f"FluidForm {fluidform.__version__} · "),
             "banner names the FluidForm version", line)
-    _assert("Taichi " + ".".join(map(str, ti.__version__)) in line,
-            "banner names the Taichi version", line)
-    arch = ti.lang.impl.current_cfg().arch
-    _assert(line.endswith(getattr(arch, "name", str(arch))),
-            "banner names the backend", line)
+    try:
+        from importlib.metadata import version
+        want = f"wgpu {version('wgpu')}"
+    except Exception:  # noqa: BLE001 (not installed)
+        want = "wgpu not installed"
+    _assert(line.endswith(want), "banner names the renderer (wgpu and its version)", line)
+    _assert("Taichi" not in line, "banner no longer names Taichi", line)
 
 
 def test_headless_scene_declares_version_once():

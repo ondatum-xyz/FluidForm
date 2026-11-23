@@ -25,9 +25,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 from fluidform.fluid_system import FluidSystem
@@ -104,8 +101,7 @@ def test_i2_spherical_cluster_produces_mesh():
 
     scene, fluid = _make_fluid_scene()
     # Spawn a tight cluster at origin — approximates a sphere of radius ~1.5
-    fluid.spawn_cube(200, ti.Vector([0.0, 0.0, 0.0]), 0.5)
-    fluid.grid.build(fluid.pos, fluid.num_particles[None])
+    fluid.spawn_cube(200, [0.0, 0.0, 0.0], 0.5)
 
     mesh = scene.freeze_fluid(fluid, resolution=32)
 
@@ -149,8 +145,7 @@ def test_i3_volume_within_tolerance():
     expected_r  = cluster_r + particle_r + 0.35
     expected_vol = (4.0 / 3.0) * math.pi * expected_r ** 3
 
-    fluid.spawn_cube(300, ti.Vector([0.0, 0.0, 0.0]), cluster_r * 2)
-    fluid.grid.build(fluid.pos, fluid.num_particles[None])
+    fluid.spawn_cube(300, [0.0, 0.0, 0.0], cluster_r * 2)
 
     # Use explicit symmetric bounds centred on the cluster
     pad = expected_r + 1.0
@@ -186,8 +181,7 @@ def test_i4_stl_file_written():
         return
 
     scene, fluid = _make_fluid_scene()
-    fluid.spawn_cube(100, ti.Vector([0.0, 0.0, 0.0]), 0.5)
-    fluid.grid.build(fluid.pos, fluid.num_particles[None])
+    fluid.spawn_cube(100, [0.0, 0.0, 0.0], 0.5)
 
     with tempfile.TemporaryDirectory() as tmpdir:
         out_path = str(Path(tmpdir) / "frozen_fluid.stl")

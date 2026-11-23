@@ -30,10 +30,6 @@ ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "Examples", "Basic"))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 import example_pipes as E
@@ -53,18 +49,7 @@ def _assert(cond, label, detail=""):
 
 
 def sdf(obj, pts):
-    pts = np.asarray(pts, dtype=np.float32).reshape(-1, 3)
-    out = ti.ndarray(ti.f32, shape=pts.shape[0])
-    inp = ti.ndarray(ti.math.vec3, shape=pts.shape[0])
-    inp.from_numpy(pts)
-
-    @ti.kernel
-    def k(a: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), b: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(a.shape[0]):
-            b[i] = obj.SDF(a[i])
-
-    k(inp, out)
-    return out.to_numpy()
+    return np.asarray(obj.evaluate(np.asarray(pts, dtype=np.float64).reshape(-1, 3)))
 
 
 def ring(center, axis, r, n=24):

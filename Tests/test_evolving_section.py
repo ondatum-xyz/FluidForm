@@ -9,7 +9,7 @@ S1  With blending off, the folded field equals the exact distance to the
     with pointed crotches, the webs only add, and vanish once split
 S2  One channel of the start radius at s = 0; 2**levels distinct channels
     at s = 1, each Murray's law smaller per split
-S3  The envelope (Taichi and Python twins agree) holds every channel with
+S3  The envelope (IR and Python twins agree) holds every channel with
     its gap, all along the axis
 S3b 3- and 4-way splits and symmetric re-merging fold exactly too; a
     ratio too large for the fold is refused
@@ -28,7 +28,7 @@ DiscSplittingSection (budding that fills a circle)
 S13 With the webs off the field is the exact distance to the channel
     circles (Python twin); the webs only add; 1 channel at the start, 2**K
     distinct at the end, all inside the disc and at least 2 mm apart; each
-    internal node is the midpoint of its children; the envelope (Taichi and
+    internal node is the midpoint of its children; the envelope (IR and
     Python twins agree) holds every channel; 1-Lipschitz in space; one
     piece of cold fluid at every station, walls 0.5-1.0 mm, lean <= 45° at
     120 mm; hot / wall / cold never overlap; bad values refused
@@ -85,9 +85,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "Examples" / "Basic"))
 
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 from scipy import ndimage
 
@@ -109,39 +106,28 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
         _failures.append(msg)
 
 
-_KERNELS = {}
-
-
 def _sdf(objs, pts) -> np.ndarray:
-    """SDFs of `objs` at world points, (n, len(objs)); one kernel per set."""
-    pts = np.ascontiguousarray(np.asarray(pts, np.float32).reshape(-1, 3))
-    out = np.zeros((len(pts), len(objs)), np.float32)
-    key = ("sdf",) + tuple(id(o) for o in objs)
-    if key not in _KERNELS:
-        @ti.kernel
-        def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1), o: ti.types.ndarray(dtype=ti.f32, ndim=2)):
-            for i in range(p.shape[0]):
-                for j in ti.static(range(len(objs))):
-                    o[i, j] = objs[j].SDF(p[i])
-        _KERNELS[key] = (run, objs)
-    _KERNELS[key][0](pts, out)
-    return out
+    """SDFs of `objs` at world points, (n, len(objs)), through the IR on NumPy."""
+    pts = np.asarray(pts, np.float64).reshape(-1, 3)
+    return np.stack([np.asarray(o.evaluate(pts), np.float64) for o in objs], axis=1)
+
+
+def _gen(section):
+    from fluidform.ir.sections import _GENS
+    return _GENS[type(section)](section)
 
 
 def _section(gen, pts2, s) -> np.ndarray:
-    """gen.eval at 2D points and one s: (n, 3) = (F, |∇xy F|, |∂F/∂s|)."""
-    pts2 = np.ascontiguousarray(np.asarray(pts2, np.float32).reshape(-1, 2))
-    out = np.zeros((len(pts2), 3), np.float32)
-    key = ("eval", id(gen))
-    if key not in _KERNELS:
-        @ti.kernel
-        def run(p: ti.types.ndarray(dtype=ti.math.vec2, ndim=1), s: ti.f32,
-                o: ti.types.ndarray(dtype=ti.math.vec3, ndim=1)):
-            for i in range(p.shape[0]):
-                o[i] = gen.eval(p[i], s)
-        _KERNELS[key] = (run, gen)
-    _KERNELS[key][0](pts2, float(s), out)
-    return out
+    """The generator's field at 2D points and one s, through its IR form:
+    (n, 3) = (F, |∇xy F|, |∂F/∂s|)."""
+    pts2 = np.asarray(pts2, np.float64).reshape(-1, 2)
+    ss = np.full(len(pts2), float(s))
+    return np.stack([np.broadcast_to(np.asarray(c, np.float64), ss.shape) for c in _gen(gen).np_eval(pts2, ss)], axis=1)
+
+
+def _section_env(gen, s) -> float:
+    """The IR form's envelope radius at one s."""
+    return float(np.asarray(_gen(gen).np_envelope(np.array([float(s)]))[0]).reshape(-1)[0])
 
 
 def _grid2(R, n):
@@ -181,12 +167,11 @@ def test_s1_split_fold_exact():
 
 
 def test_s3f_split_web_continuity():
-    from fluidform.ir.sections import _GENS
     rng = np.random.default_rng(3)
     for name, g, R in (("pointed", SplittingSection(levels=5), 30.0),
                        ("pointed, symmetric", SplittingSection(levels=3, symmetric=True, s_end=0.45), 30.0)):
         P = rng.uniform(-R, R, (300, 2))
-        rows = g._lv.to_numpy().astype(np.float64)
+        rows = np.asarray(g._lv, np.float64)
         ds = 2e-4
         worst, at = 0.0, None
         for k in range(g.levels):
@@ -201,13 +186,6 @@ def test_s3f_split_web_continuity():
                     at = float(ss[np.unravel_index(ratio.argmax(), ratio.shape)[0]])
         _assert(worst <= 1.0, f"S3f {name}: |dF| <= reported rate * ds through every split (no jump where a web closes)",
                 f"worst {worst:.2f} of the bound, at s = {at:.4f}")
-        gen = _GENS[SplittingSection](g)
-        err = 0.0
-        for sv in np.linspace(0.0, 1.0, 41):
-            ti_out = _section(g, P, sv)
-            f, _, rate = gen.np_eval(P, np.full(len(P), sv))
-            err = max(err, float(np.abs(ti_out[:, 0] - f).max()), float(np.abs(ti_out[:, 2] - rate).max() / max(1.0, rate.max())))
-        _assert(err < 1e-3, f"S3f {name}: the NumPy twin agrees with Taichi (field and rate)", f"max err {err:.2e}")
 
 
 def test_s2_split_endpoints():
@@ -226,15 +204,9 @@ def test_s3_split_envelope():
     g = SplittingSection(levels=6, motif="lobed")
     ss = np.linspace(0.0, 1.0, 41)
 
-    @ti.kernel
-    def env(s: ti.types.ndarray(dtype=ti.f32, ndim=1), o: ti.types.ndarray(dtype=ti.math.vec2, ndim=1)):
-        for i in range(s.shape[0]):
-            o[i] = g.envelope(s[i])
-
-    o = np.zeros((len(ss), 2), np.float32)
-    env(ss.astype(np.float32), o)
+    o = np.array([_section_env(g, s) for s in ss])[:, None]
     py = np.array([g.envelope_py(s) for s in ss])
-    _assert(np.allclose(o[:, 0], py[:, 0], atol=1e-3), "S3 envelope: Taichi and Python agree",
+    _assert(np.allclose(o[:, 0], py[:, 0], atol=1e-3), "S3 envelope: the IR form and Python agree",
             f"max diff {np.abs(o[:, 0] - py[:, 0]).max():.2e}")
     ok = all(np.linalg.norm(g.centers_py(s), axis=1).max() + g.radius_py(s) * (1 + g.lobe_depth) + g.gap
              <= g.envelope_py(s)[0] + 1e-6 for s in ss)
@@ -377,7 +349,7 @@ def test_s13_disc():
     _assert(np.allclose(c1[:32].mean(axis=0) + c1[32:].mean(axis=0), 0.0, atol=1e-6) and
             np.allclose(c1[:32].mean(axis=0) - c1[32:].mean(axis=0), -2.0 * d.deltas[0], atol=1e-6),
             "S13 each split is +-delta about its parent")
-    # Envelope, Taichi vs Python, holds every channel.
+    # Envelope, IR form vs Python, holds every channel.
     ss = np.linspace(0.0, 1.0, 41)
     env_py = np.array([d.envelope_py(x)[0] for x in ss])
     env_ti = np.array([float(_section_env(d, x)) for x in ss])
@@ -412,16 +384,6 @@ def test_s13_disc():
             _assert(False, f"S13 {kw} is refused")
         except ValueError:
             _assert(True, f"S13 {kw} is refused")
-
-
-def _section_env(gen, s):
-    key = ("env", id(gen))
-    if key not in _KERNELS:
-        @ti.kernel
-        def run(s: ti.f32) -> ti.f32:
-            return gen.envelope(s).x
-        _KERNELS[key] = (run, gen)
-    return _KERNELS[key][0](float(s))
 
 
 def test_s12_chain():
@@ -586,7 +548,7 @@ def test_s7_partition():
 
 def test_s8_bounds():
     strip = SectionStrip(LAB, count=4, s_first=0.0, s_last=0.5, scale=0.5, band=LAB_BAND, skin=1.6,
-                         center=ti.Vector([5.0, 1.0, -3.0]))
+                         center=[5.0, 1.0, -3.0])
     for obj in BUD_PARTS + LAB_PARTS + [strip]:
         c = np.array([float(v) for v in obj.center])
         lo, hi = np.array(obj.bounds_min) + c, np.array(obj.bounds_max) + c
@@ -598,7 +560,7 @@ def test_s8_bounds():
 
 def test_s9_strip_slices():
     strip = SectionStrip(LAB, count=5, s_first=0.1, s_last=0.5, scale=1.0, band=(-0.275, 0.275),
-                         envelope=True, center=ti.Vector([0.0, 0.0, 0.0]))
+                         envelope=True, center=[0.0, 0.0, 0.0])
     core = EvolvingSection(LAB, 240.0, band=(-0.275, 0.275))
     agree = []
     rng = np.random.default_rng(3)

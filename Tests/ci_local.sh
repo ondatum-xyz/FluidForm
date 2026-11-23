@@ -85,16 +85,9 @@ job_package() {
     fi
 }
 
-# Hosted runners have no GPU, so the suites run on Taichi's CPU backend there;
-# TI_ARCH overrides whatever arch a suite passes to ti.init. It takes the CPU
-# backend's own name (Taichi aborts on "cpu").
-case "$(uname -m)" in
-    arm64|aarch64) CPU_ARCH=arm64 ;;
-    *) CPU_ARCH=x64 ;;
-esac
 job_tests() {
     venv tests || return 1
-    (cd "$SRC" && TI_ARCH="$CPU_ARCH" "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" ${SUITES[@]+"${SUITES[@]}"})
+    (cd "$SRC" && "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" ${SUITES[@]+"${SUITES[@]}"})
 }
 
 job_min_versions() {
@@ -105,13 +98,13 @@ job_min_versions() {
     rm -rf "$CI_DIR/venv-min"
     venv min -c "$pins" || return 1
     "$VPY" -m pip list
-    (cd "$SRC" && TI_ARCH="$CPU_ARCH" "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" ${SUITES[@]+"${SUITES[@]}"})
+    (cd "$SRC" && "$VPY" Tests/run_tests.py "${SKIP_TAGS[@]}" ${SUITES[@]+"${SUITES[@]}"})
 }
 
 # gpu-metal.yml: the real GPU backend, with the wgpu extra for the WGSL suites.
 job_metal() {
     venv metal "wgpu>=0.31" || return 1
-    "$VPY" -c "import taichi as ti; ti.init(arch=ti.gpu); a = ti.lang.impl.current_cfg().arch; print(a); assert a == ti.metal, a" || return 1
+    "$VPY" -c "import wgpu; a = wgpu.gpu.request_adapter_sync(power_preference='high-performance'); i = dict(a.info); print(i); assert i['backend_type'] == 'Metal', i" || return 1
     (cd "$SRC" && "$VPY" Tests/run_tests.py --tag gpu --tag needs_gpu --tag timing ${SUITES[@]+"${SUITES[@]}"})
     local rc=$?
     (cd "$SRC" && "$VPY" -m pytest Tests/test_goldens.py -q) || rc=1

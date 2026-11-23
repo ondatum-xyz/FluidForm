@@ -1,4 +1,3 @@
-import taichi as ti
 
 from fluidform.infills import Gyroid
 from fluidform.primitives import Box, Cylinder, Sphere
@@ -11,8 +10,8 @@ def main():
     
     # --- 1. Cartesian Gyroid (Left) ---
     # Standard grid-like gyroid
-    pos_cart = ti.Vector([-25.0, 10.0, 0.0])
-    box_bounds = ti.Vector([10.0, 10.0, 10.0])
+    pos_cart = (-25.0, 10.0, 0.0)
+    box_bounds = (10.0, 10.0, 10.0)
     
     # Container
     container_cart = Box(center=pos_cart, bounds=box_bounds)
@@ -28,7 +27,7 @@ def main():
 
     # --- 2. Cylindrical Gyroid (Center) ---
     # Radial gyroid
-    pos_cyl = ti.Vector([0.0, 10.0, 0.0])
+    pos_cyl = (0.0, 10.0, 0.0)
     
     # Container
     container_cyl = Cylinder(radius=10.0, height=20.0, center=pos_cyl)
@@ -44,7 +43,7 @@ def main():
 
     # --- 3. Spherical/Polar Gyroid (Right) ---
     # Spherical gyroid
-    pos_sph = ti.Vector([25.0, 10.0, 0.0])
+    pos_sph = (25.0, 10.0, 0.0)
     
     # Container
     container_sph = Sphere(center=pos_sph, radius=10.0)

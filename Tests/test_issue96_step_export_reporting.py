@@ -45,12 +45,9 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
+from fluidform.vec import as_vec
 from fluidform.primitives import Box, Sphere, Cylinder, Torus, HexPrism
 from fluidform.step_writer import write_scene_step, step_unsupported_reason
 import logging
@@ -86,7 +83,7 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 
 
 def V(*a):
-    return ti.Vector([float(x) for x in a])
+    return as_vec([float(x) for x in a])
 
 
 def _quat_axis_angle(axis, deg):

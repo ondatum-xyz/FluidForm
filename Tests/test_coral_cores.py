@@ -42,9 +42,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / "Examples" / "Basic"))
 
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 from scipy import ndimage
 

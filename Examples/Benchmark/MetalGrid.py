@@ -1,4 +1,3 @@
-import taichi as ti
 
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene, BuildVolume
@@ -11,7 +10,7 @@ mat_lib = MaterialsLibrary()
 rows = 5
 cols = 5
 spacing = 5.0
-cube_size = ti.Vector([2.0, 2.0, 2.0])
+cube_size = (2.0, 2.0, 2.0)
 
 grid_width = (cols - 1) * spacing
 grid_depth = (rows - 1) * spacing
@@ -21,15 +20,15 @@ start_y = 2.0
 
 # --- Create Objects ---
 objects = []
-silver_color = ti.Vector([0.97, 0.96, 0.91])
+silver_color = (0.97, 0.96, 0.91)
 
 for y_idx in range(rows):
     for x_idx in range(cols):
-        pos = ti.Vector([
+        pos = (
             start_x + x_idx * spacing,
             start_y,
             start_z + y_idx * spacing
-        ])
+        )
 
         box = Box(center=pos, bounds=cube_size)
 
@@ -45,8 +44,8 @@ for y_idx in range(rows):
         objects.append(box)
 
 # Add a reflective sphere above the grid
-sphere = Sphere(center=ti.Vector([0.0, 15.0, 0.0]), radius=4.0)
-sphere.material.color = ti.Vector([0.8, 0.1, 0.1]) # Shiny Red
+sphere = Sphere(center=(0.0, 15.0, 0.0), radius=4.0)
+sphere.material.color = (0.8, 0.1, 0.1) # Shiny Red
 sphere.material.alpha = 1.0
 sphere.material.metallic = 1.0
 sphere.material.roughness = 0.05

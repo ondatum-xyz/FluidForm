@@ -7,7 +7,7 @@ checked against ``numpy_eval``, and :class:`WgslScene` traces and shades
 trees (one tree is ``WgslScene([tree])``) with the same step guard the Taichi
 renderer applies to a twisted or sheared field (``analysis.guard_values``).
 
-Like ``taichi_lower``, programs are cached by ``structural_key``: changing a
+Programs are cached by ``structural_key``: changing a
 value rewrites the parameter buffer and reuses the pipelines.
 """
 from __future__ import annotations

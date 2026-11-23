@@ -6,7 +6,6 @@ as IR trees: `Slab` for the plane, a `RoundCone` for the line, a `Box` for the
 image and a `GizmoAxes` node, each placed by a `Transform`.
 
   R1  routing: each builds an IR tree equal to the class SDF
-  R2  NumPy reference and the Taichi lowering (live and specialised) agree
   R3  analysis: sampled sublevel sets lie inside `bounds` (a plane is
       unbounded unless clipped); sampled gradients stay below the Lipschitz
       constant (the gizmo's arrow heads have none)
@@ -24,11 +23,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
-from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
+from fluidform.vec import Vec
+from fluidform.ir import analysis, nodes as n, numpy_eval
 from fluidform.references import Gizmo, RefImage, RefLine, RefPlane
 
 RNG = np.random.default_rng(53)
@@ -42,19 +38,11 @@ def check(name, ok, detail=""):
 
 
 def V(*a):
-    return ti.Vector([float(x) for x in a])
+    return Vec([float(x) for x in a])
 
 
 def class_sdf(obj, pts):
-    @ti.kernel
-    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(p[i])
-
-    out = np.empty(len(pts), dtype=np.float32)
-    run(np.ascontiguousarray(pts, dtype=np.float32), out)
-    return out
+    return obj.evaluate(np.asarray(pts, dtype=np.float64))
 
 
 _PNG = Path(tempfile.mkdtemp()) / "ref.png"
@@ -110,20 +98,6 @@ def test_routing():
               ok, f"{fr:.4f} within, max err {err:.1e}")
 
 
-def test_backends():
-    print("R2 NumPy reference vs Taichi lowering")
-    for name in CASES:
-        obj = obj_of(name)
-        tree = obj.to_ir()
-        pts = points()
-        want = numpy_eval.evaluate(tree, pts)
-        live = taichi_lower.compile(tree).evaluate(pts.astype(np.float32))
-        baked = taichi_lower.compile(tree, specialize=True).evaluate(pts.astype(np.float32))
-        o1, f1, _ = frac_ok(live, want)
-        o2, f2, _ = frac_ok(baked, want)
-        check(name, o1 and o2, f"live {f1:.4f}, specialised {f2:.4f}")
-
-
 def test_analysis():
     print("R3 bounds and Lipschitz")
     for name in CASES:
@@ -175,7 +149,6 @@ def test_wgsl():
 
 if __name__ == "__main__":
     test_routing()
-    test_backends()
     test_analysis()
     test_wgsl()
     failed = _results.count(False)

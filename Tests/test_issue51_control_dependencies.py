@@ -30,10 +30,6 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.controls import render_tab, lighting_tab, slicing_tab, material_tab, reference_tab, field_tab
@@ -273,8 +269,8 @@ def test_reference_tab_hint_when_overlay_off():
 def test_field_tab_has_sections():
     print("\n[test_field_tab_has_sections]")
     r = _make_scene()
-    r.show_field_volumetric[None] = 0
-    r.enable_field_influence[None] = 0
+    r.show_field_volumetric = 0
+    r.enable_field_influence = 0
     gui = FakeGui()
     field_tab.draw(gui, r, _open("field_visualization", "field_influence"))
     _assert("Show Volumetric" in gui.widget_labels and "Enabled" in gui.widget_labels,

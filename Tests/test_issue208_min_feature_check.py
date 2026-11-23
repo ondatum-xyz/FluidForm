@@ -35,11 +35,9 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from fluidform.vec import as_vec
+
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
 from fluidform.primitives import Box, Sphere
 from fluidform.printability import FeatureSizeChecker
 from fluidform.scene_renderer import Scene
@@ -176,9 +174,9 @@ def _scene(objs):
 def test_scene():
     print("\n[6 real scene]")
     objs = [
-        Box(center=ti.Vector([-6.0, 0.0, 0.0]), bounds=ti.Vector([1.5, 1.5, 1.5])),    # 3 thick block
-        Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([0.2, 1.5, 1.5])),      # 0.4 plate
-        Sphere(center=ti.Vector([6.0, 0.0, 0.0]), radius=1.5),
+        Box(center=as_vec([-6.0, 0.0, 0.0]), bounds=as_vec([1.5, 1.5, 1.5])),    # 3 thick block
+        Box(center=as_vec([0.0, 0.0, 0.0]), bounds=as_vec([0.2, 1.5, 1.5])),      # 0.4 plate
+        Sphere(center=as_vec([6.0, 0.0, 0.0]), radius=1.5),
     ]
     s = _scene(objs)
     buf = io.StringIO()
@@ -192,8 +190,8 @@ def test_scene():
     _assert(not r.regions_of("thin_gap"), "no narrow gaps")
 
     objs2 = [
-        Box(center=ti.Vector([-1.25, 0.0, 0.0]), bounds=ti.Vector([1.0, 1.5, 1.5])),
-        Box(center=ti.Vector([1.25, 0.0, 0.0]), bounds=ti.Vector([1.0, 1.5, 1.5])),    # 0.5 slot between
+        Box(center=as_vec([-1.25, 0.0, 0.0]), bounds=as_vec([1.0, 1.5, 1.5])),
+        Box(center=as_vec([1.25, 0.0, 0.0]), bounds=as_vec([1.0, 1.5, 1.5])),    # 0.5 slot between
     ]
     with contextlib.redirect_stdout(buf):
         r2 = FeatureSizeChecker(_scene(objs2), min_feature_size=1.0, resolution=96).check()
@@ -205,8 +203,8 @@ def test_scene():
 
 def test_ok_scene():
     print("\n[7 all-thick scene]")
-    s = _scene([Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([2.0, 2.0, 2.0])),
-                Sphere(center=ti.Vector([6.0, 0.0, 0.0]), radius=2.0)])
+    s = _scene([Box(center=as_vec([0.0, 0.0, 0.0]), bounds=as_vec([2.0, 2.0, 2.0])),
+                Sphere(center=as_vec([6.0, 0.0, 0.0]), radius=2.0)])
     with contextlib.redirect_stdout(io.StringIO()):
         r = FeatureSizeChecker(s, min_feature_size=1.0).check()   # automatic resolution
     _assert(r.is_ok, "ok", f"{r.n_thin_solid_voxels} thin, {r.n_thin_gap_voxels} gap")
@@ -227,10 +225,10 @@ class FakeGui:
     def color_edit_3(self, label, v): self.labels.add(label); return self._over.get(label, v)
 
 
-_PLATE = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([0.2, 1.5, 1.5]))      # 0.4 thick
-_BLOCK = Box(center=ti.Vector([-6.0, 0.0, 0.0]), bounds=ti.Vector([1.5, 1.5, 1.5]))
-_SLOT_A = Box(center=ti.Vector([5.25, 0.0, 0.0]), bounds=ti.Vector([1.0, 1.5, 1.5]))
-_SLOT_B = Box(center=ti.Vector([7.75, 0.0, 0.0]), bounds=ti.Vector([1.0, 1.5, 1.5]))   # 0.5 gap at x = 6.5
+_PLATE = Box(center=as_vec([0.0, 0.0, 0.0]), bounds=as_vec([0.2, 1.5, 1.5]))      # 0.4 thick
+_BLOCK = Box(center=as_vec([-6.0, 0.0, 0.0]), bounds=as_vec([1.5, 1.5, 1.5]))
+_SLOT_A = Box(center=as_vec([5.25, 0.0, 0.0]), bounds=as_vec([1.0, 1.5, 1.5]))
+_SLOT_B = Box(center=as_vec([7.75, 0.0, 0.0]), bounds=as_vec([1.0, 1.5, 1.5]))   # 0.5 gap at x = 6.5
 VIEW = Scene(headless=True, res=(32, 32), objects=[_PLATE, _BLOCK, _SLOT_A, _SLOT_B])
 VIEW.sync_objects_to_gpu()
 
@@ -243,7 +241,7 @@ def test_overlay():
         report = s.check_min_feature(1.0, resolution=120)
     _assert(s.show_feature_overlay and s.feature_report is report,
             "check_min_feature turns the overlay on")
-    mask = s._feature_mask.to_numpy()
+    mask = np.asarray(s._feature_mask)
     _assert(set(np.unique(mask)) == {0, 1, 2}, "mask holds thin walls (1) and gaps (2)", f"{np.unique(mask)}")
     s.set_feature_report(None)
     _assert(not s.show_feature_overlay and not s._feature_overlay_ready(), "clearing the report turns it off")

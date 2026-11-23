@@ -9,15 +9,12 @@ the IR can write down).
       object's own centre and orientation; a subclass that changes the SDF or
       a lattice's coordinate map raises the direct_sdf TypeError, an unknown
       coord_type has no IR form
-  N2  NumPy reference and the object's Taichi `.SDF` vs the hand-written
-      Taichi SDFs these classes had before plan step 5 (values frozen in
-      Tests/goldens/sdf/ir_nodes_taichi_reference.npz, from main at 47cab3c);
-      the field-backed classes against their own Taichi `SDF`
-  N3  Taichi lowering (parameter field and specialised) vs the reference,
-      and a value edit reuses the compiled program
+  N2  the IR's NumPy reference vs the hand-written Taichi SDFs these classes
+      had before plan step 5 (values frozen in
+      Tests/goldens/sdf/ir_nodes_taichi_reference.npz, from main at 47cab3c)
   N4  analysis: sampled points of every sublevel set lie inside `bounds`;
       sampled finite-difference gradients stay below `lipschitz`
-  N5  operators on these classes: the object's `.SDF` and NumPy match the
+  N5  operators on these classes: the object's evaluate (NumPy) matches the
       closure path they replaced (frozen in the same file) and have proven
       bounds (so the renderer can cull them)
   N6  WGSL (needs wgpu): the emitted code against the reference
@@ -33,14 +30,11 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
+from fluidform.vec import Vec
 import fluidform as ff
 from fluidform import infills as I
 from fluidform import primitives as P
-from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
+from fluidform.ir import analysis, nodes as n, numpy_eval
 
 RNG = np.random.default_rng(31)
 _results = []
@@ -52,7 +46,7 @@ def check(name, ok, detail=""):
 
 
 def V(*a):
-    return ti.Vector([float(x) for x in a])
+    return Vec([float(x) for x in a])
 
 
 C = (0.3, -0.2, 0.4)
@@ -146,15 +140,7 @@ def objects():
 
 
 def class_sdf(obj, pts=PTS):
-    @ti.kernel
-    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(p[i])
-
-    out = np.empty(len(pts), dtype=np.float32)
-    run(np.ascontiguousarray(pts, dtype=np.float32), out)
-    return out
+    return obj.evaluate(np.asarray(pts, dtype=np.float64))
 
 
 def raises(fn, exc, text=""):
@@ -192,16 +178,17 @@ def test_mapping(objs):
           n.structural_key(a) != n.structural_key(n.GridLattice(1.0, 0.1, 2)))
 
     class Fancy(P.Torus):  # overrides the SDF: the IR must not describe it
-        @ti.func
-        def SDF(self, p: ti.math.vec3) -> ti.f32:
-            return P.Torus.SDF(self, p) + 0.1
+        def SDF(self, p):
+            return 0.1
 
     check("a subclass with its own SDF raises the direct_sdf TypeError",
           raises(lambda: Fancy(V(*C), 1.2, 0.35).to_ir(), TypeError, "CustomSDF"))
-    class Swirl(I.Gyroid):  # a lattice with its own coordinate map
-        @ti.func
-        def apply_coords(self, p: ti.math.vec3) -> ti.math.vec3:
-            return ti.Vector([p.x + 0.3 * p.y, p.y, p.z])
+    def _swirl(self, p):
+        return Vec([p.x + 0.3 * p.y, p.y, p.z])
+    _swirl._is_taichi_function = True   # what @ti.func marks (recognised without importing Taichi)
+
+    class Swirl(I.Gyroid):  # a lattice with its own coordinate map, as an old @ti.func
+        apply_coords = _swirl
 
     check("a lattice with its own apply_coords raises the direct_sdf TypeError",
           raises(lambda: Swirl(1.7, 0.2, V(*C)).to_ir(), TypeError, "CustomSDF"))
@@ -218,45 +205,17 @@ def test_mapping(objs):
 
 
 def test_numpy_vs_class(objs):
-    print("N2 NumPy reference and the object's .SDF vs the pre-step-5 Taichi SDFs")
+    print("N2 NumPy reference vs the pre-step-5 Taichi SDFs (frozen)")
     for name, (obj, _) in objs.items():
         key = "class:" + name
-        if key in REF:   # an analytic class: its old hand-written Taichi SDF, frozen
-            pts = REF["points"]
-            want = REF[key].astype(np.float64)
-            got_ti = class_sdf(obj, pts)
-        else:            # field-backed: its Taichi SDF is still its own
-            pts = PTS
-            want = class_sdf(obj, pts).astype(np.float64)
-            got_ti = want
+        if key not in REF:   # field-backed: no frozen values; N1/N4/N6 cover it
+            continue
+        pts = REF["points"]
+        want = REF[key].astype(np.float64)
         got = numpy_eval.evaluate(obj.to_ir(), pts.astype(np.float64))
         tol = 2e-5 * max(1.0, float(np.abs(want).max()))
-        e_np, e_ti = float(np.abs(got - want).max()), float(np.abs(got_ti - want).max())
-        check(name, e_np <= tol and e_ti <= tol, f"numpy {e_np:.1e}, .SDF {e_ti:.1e}")
-
-
-def test_taichi_lowering(objs):
-    print("N3 Taichi lowering")
-    for name, (obj, _) in objs.items():
-        tree = obj.to_ir()
-        want = numpy_eval.evaluate(tree, PTS.astype(np.float64))
-        live = taichi_lower.compile(tree).evaluate(PTS)
-        baked = taichi_lower.compile(tree, specialize=True).evaluate(PTS)
-        tol = 2e-5 * max(1.0, float(np.abs(want).max()))
-        check(name, float(np.abs(live - want).max()) <= tol and float(np.abs(baked - want).max()) <= tol,
-              f"live {np.abs(live - want).max():.1e}, specialised {np.abs(baked - want).max():.1e}")
-    # editing a value reuses the program
-    a = n.Torus(1.2, 0.35).at(C)
-    prog = taichi_lower.compile(a)
-    prog.evaluate(PTS)
-    before = prog.compile_count
-    b = n.Torus(0.8, 0.5).at((0.1, 0.2, 0.3), Q)
-    again = taichi_lower.compile(b)
-    got = again.evaluate(PTS)
-    check("a value edit reuses the compiled program",
-          again.program is prog.program and again.compile_count == before)
-    check("... and the new values take effect",
-          float(np.abs(got - numpy_eval.evaluate(b, PTS.astype(np.float64))).max()) < 2e-5)
+        e_np = float(np.abs(got - want).max())
+        check(name, e_np <= tol, f"numpy {e_np:.1e}")
 
 
 def sample_gradient(tree, pts, h=1e-6):
@@ -345,11 +304,10 @@ def test_routing(objs):
         new = make()
         b = REF["closure:" + name].astype(np.float64)
         tree = new.to_ir()
-        a, a_np = class_sdf(new, pts), numpy_eval.evaluate(tree, pts.astype(np.float64))
+        a = class_sdf(new, pts)
         scale = max(1.0, float(np.abs(b).max()))
-        err, err_np = float(np.abs(a - b).max()), float(np.abs(a_np - b).max())
-        check(f"{name}: .SDF and NumPy == the old closure", err <= 1e-6 * scale and err_np <= 2e-5 * scale,
-              f".SDF {err:.1e}, numpy {err_np:.1e}")
+        err = float(np.abs(a - b).max())
+        check(f"{name}: evaluate == the old closure", err <= 2e-5 * scale, f"numpy {err:.1e}")
         check(f"{name}: bounds proven (the renderer can cull it)", analysis.finite_bounds(tree) is not None)
 
 
@@ -378,7 +336,6 @@ if __name__ == "__main__":
     objs = objects()
     test_mapping(objs)
     test_numpy_vs_class(objs)
-    test_taichi_lowering(objs)
     test_analysis(objs)
     test_routing(objs)
     test_wgsl(objs)

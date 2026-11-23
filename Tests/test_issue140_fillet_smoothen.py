@@ -24,9 +24,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
+from fluidform.vec import as_vec
 
 import numpy as np
 
@@ -48,7 +46,7 @@ def _assert(cond, label, detail=""):
 
 
 def _box(center, half):
-    return Box(center=ti.Vector(list(center)), bounds=ti.Vector(list(half)))
+    return Box(center=as_vec(list(center)), bounds=as_vec(list(half)))
 
 
 def _grid(scene):
@@ -56,7 +54,7 @@ def _grid(scene):
     lo, hi = scene.grid_bounds()
     n = scene.grid_res
     axes = [np.linspace(lo[a], hi[a], n[a]) for a in range(3)]
-    return scene.sdf_grid.to_numpy(), axes
+    return np.asarray(scene.sdf_grid), axes
 
 
 def _at(scene, p):

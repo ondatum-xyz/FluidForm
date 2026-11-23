@@ -1,5 +1,6 @@
 """Path-trace the organic micromixer with FluidForm's own renderer (headless).
     python CaseStudies/micromixer/organic/organic_geometry.py --render out.png [--quick]"""
+import dataclasses
 import sys
 from pathlib import Path
 import numpy as np
@@ -9,7 +10,6 @@ ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT)); sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import taichi as ti
 
 
 def render_view(objs, eye, target, res, spp, bounces=6, bg=(0.0, 0.0, 0.0), zenith=None, sky=0.35):
@@ -19,7 +19,7 @@ def render_view(objs, eye, target, res, spp, bounces=6, bg=(0.0, 0.0, 0.0), zeni
     scene = Scene(name="organic", res=(W, H), camera=cam, objects=objs, headless=True, sdf_cache=False,
                   build_volume=None, background_color=bg, use_gradient=zenith is not None)
     scene.show_bbox = False; scene.show_floor = False
-    scene.active_theme_bg = ti.Vector(list(bg)); scene.active_theme_sky = ti.Vector(list(zenith or bg))
+    scene.active_theme_bg = tuple(bg); scene.active_theme_sky = tuple(zenith or bg)
     scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=sky)
     scene.set_sun_lighting(direction=(-0.6, 0.8, 0.5), color=(1.0, 0.97, 0.92), intensity=5.0)
     return scene.render_image(samples=spp, bounces=bounces)    # (H, W, 3), top row first
@@ -50,40 +50,34 @@ def cfd_objects(body=False):
             col[~ok] = np.interp(np.flatnonzero(~ok), np.flatnonzero(ok), col[ok])
     c = np.nan_to_num(c, nan=0.25).astype(np.float32)
 
-    @ti.data_oriented
     class MixedCFD(ex.MixerPart):
         def setup(self, cmap, x0, x1, z0, z1, f):
-            self.cf = ti.field(ti.f32, shape=cmap.shape)
-            self.cf.from_numpy(cmap)
+            self.cf = np.asarray(cmap, np.float64)
             self.mx0, self.mx1, self.mz0, self.mz1, self.fmix = float(x0), float(x1), float(z0), float(z1), float(f)
             self.nx, self.nz = cmap.shape
 
-        @ti.func
-        def get_material(self, p: ti.math.vec3) -> Material:
-            mat = self.material
-            u = ti.math.clamp((p.x - self.mx0) / (self.mx1 - self.mx0) * self.nx - 0.5, 0.0, self.nx - 1.001)
-            v = ti.math.clamp((p.z - self.mz0) / (self.mz1 - self.mz0) * self.nz - 0.5, 0.0, self.nz - 1.001)
-            i, j = int(u), int(v)
+        def get_material(self, p):
+            """NumPy, per point: (N, 3) world points -> colour from the bilinear mixture map."""
+            u = np.clip((p[:, 0] - self.mx0) / (self.mx1 - self.mx0) * self.nx - 0.5, 0.0, self.nx - 1.001)
+            v = np.clip((p[:, 2] - self.mz0) / (self.mz1 - self.mz0) * self.nz - 0.5, 0.0, self.nz - 1.001)
+            i, j = u.astype(int), v.astype(int)
             fu, fv = u - i, v - j
-            cv = (self.cf[i, j] * (1 - fu) * (1 - fv) + self.cf[i + 1, j] * fu * (1 - fv) +
-                  self.cf[i, j + 1] * (1 - fu) * fv + self.cf[i + 1, j + 1] * fu * fv)
-            cb, cm, ca = ti.Vector(list(C_B)), ti.Vector(list(C_MIX)), ti.Vector(list(C_A))
-            col = cm
-            if cv < self.fmix:
-                col = cb + (cm - cb) * ti.math.clamp(cv / self.fmix, 0.0, 1.0)
-            else:
-                col = cm + (ca - cm) * ti.math.clamp((cv - self.fmix) / (1.0 - self.fmix), 0.0, 1.0)
-            mat.color = col
-            mat.radiance = col * 0.35
-            return mat
+            cf = self.cf
+            cv = (cf[i, j] * (1 - fu) * (1 - fv) + cf[i + 1, j] * fu * (1 - fv) +
+                  cf[i, j + 1] * (1 - fu) * fv + cf[i + 1, j + 1] * fu * fv)
+            cb, cm, ca = np.array(C_B), np.array(C_MIX), np.array(C_A)
+            lo = cb + (cm - cb) * np.clip(cv / self.fmix, 0.0, 1.0)[:, None]
+            hi = cm + (ca - cm) * np.clip((cv - self.fmix) / (1.0 - self.fmix), 0.0, 1.0)[:, None]
+            col = np.where((cv < self.fmix)[:, None], lo, hi)
+            return dataclasses.replace(self.material, color=col, radiance=col * 0.35)
 
     objs, g = ex.build_objects(body=body)
     mixed = MixedCFD(ex._M, g, None, name="Mixed")
     mixed.setup(c, m["x0"], m["x1"], m["z0"], m["z1"], g["f"])
-    mixed.material = Material(color=ti.Vector(list(C_MIX)), alpha=1.0, metallic=0.0, roughness=0.15, ior=1.4)
+    mixed.material = Material(color=tuple(C_MIX), alpha=1.0, metallic=0.0, roughness=0.15, ior=1.4)
     mixed.material.emissivity = 0.05
     for obj, col in ((objs[0], C_A), (objs[1], C_B)):
-        obj.material.color = ti.Vector(list(col))
+        obj.material.color = tuple(col)
         obj.material.radiance = [0.35 * v for v in col]
     return [objs[0], objs[1], mixed] + objs[3:], g
 

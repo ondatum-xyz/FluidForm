@@ -26,13 +26,12 @@ loaded back from the JSON file: what you see is what came back from disk.
 Run:
     python Examples/Basic/example_export.py
 
-Startup: about 4 s on a cold kernel cache, about 1.3 s once cached (the
+Startup: about 6 s (the
 files are written on every run).
 """
 
 import os
 
-import taichi as ti
 
 from fluidform.primitives import Cylinder, Sphere
 from fluidform.scene_renderer import Scene, BuildVolume, Camera
@@ -48,9 +47,9 @@ def build_pin():
     """A locating pin: a base flange, a shank and a dome, all plain primitives
     (no CSG), so the STEP export is exact."""
     mat = MaterialsLibrary()
-    flange = Cylinder(center=ti.Vector([0.0, 1.5, 0.0]), radius=12.0, height=3.0)
-    shank = Cylinder(center=ti.Vector([0.0, 9.0, 0.0]), radius=6.0, height=12.0)
-    dome = Sphere(center=ti.Vector([0.0, 15.0, 0.0]), radius=6.0)
+    flange = Cylinder(center=(0.0, 1.5, 0.0), radius=12.0, height=3.0)
+    shank = Cylinder(center=(0.0, 9.0, 0.0), radius=6.0, height=12.0)
+    dome = Sphere(center=(0.0, 15.0, 0.0), radius=6.0)
     for part in (flange, shank, dome):
         part.material = mat.bronze
     return [flange, shank, dome]

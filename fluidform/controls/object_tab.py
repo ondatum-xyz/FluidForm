@@ -32,7 +32,7 @@ def draw(gui, renderer, state):
         if select:
             r.picked_object_id = i
             r.picked_object = obj
-            r.highlight_obj_id[None] = i
+            r.highlight_obj_id = i
 
     if changed:
         # Enabling/disabling doesn't move geometry, but it does change the

@@ -4,9 +4,87 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
-## Unreleased
+## 0.4.0 (22 November 2026)
 
-- **Taichi no longer evaluates scene SDFs (plan step 5).** A user class with its own Taichi `SDF` (a
+FluidForm no longer uses Taichi. `taichi` is out of the dependencies and the package imports and runs with it
+absent: rendering is the WGSL path tracer on wgpu, and everything else (evaluating, baking, voxelising, meshing,
+exporting, the fluid step) is NumPy through the SDF IR. Scripts mostly keep working: pass tuples where they passed
+`ti.Vector` (a `ti.Vector` is still accepted), and drop `[None]` from scene reads. Plan steps 5-9 of
+`Docs/plans/after_0.2.0.md`; step 5 landed as PR #287, the rest together in one PR.
+
+- **Taichi is no longer a dependency.** `taichi` leaves `install_requires`; nothing in `fluidform` imports it, and
+  the wheel installs, builds a lattice part and exports a watertight STL in a venv without it (`Tests/ci_smoke.py`).
+  `fluidform.init()` and `Scene.set_render_tier()` are deprecated no-ops that warn, and go in the next release;
+  `Scene.sync_uniforms()` does nothing. `version_banner()` reads "FluidForm X · wgpu Y". `Utilities/precompile.py`
+  and `Utilities/clear_cache.py` are deleted: there is no kernel cache to warm or clear (the WGSL shaders compile
+  in a second or two when a scene first renders).
+- **Vectors are `Vec`.** `fluidform.Vec` is a float64 NumPy array subclass with `.x/.y/.z/.w`, `.r/.g/.b`,
+  swizzles and `norm()`/`normalized()`/`dot()`/`cross()`/`to_numpy()`/`to_list()`; `vec3`, `vec4` and
+  `as_vec(value, n=None)` make one. Every vector attribute (`center`, `bounds`, `orientation`, colours, grid
+  bounds) is stored as a `Vec` and accepts a tuple, list, array, or anything with `to_numpy()` (so a `ti.Vector`
+  from old code still works, without FluidForm importing Taichi). All examples and docs pass tuples.
+- **`Material` is a dataclass.** Same fields (`color`, `alpha`, `metallic`, `roughness`, `ior`, `diffusivity`,
+  `emissivity`, `radiance`, `coat`, `coat_roughness`); `color`/`radiance` are `Vec`. A `get_material(p)` override
+  is NumPy: `(N, 3)` world points in, a `Material` with single or per-point fields out; the renderer bakes it.
+- **User Taichi SDF classes raise `DirectSDFError`.** A class that overrides `SDF` (a 0.3 `direct_sdf` class, an
+  `@ti.func SDF`), or an `.SDF` set on an object, raises `fluidform.ir.from_objects.DirectSDFError` (a
+  `TypeError`) when it enters a `Scene`, is a CSG operand, or `to_ir()` is called. Write the shape as a
+  `CustomSDF` (WGSL plus a NumPy twin) or compose it from library shapes: `Docs/DIRECT_SDF_TO_IR.md`. The
+  library's own `@ti.func`/`@ti.kernel` code and `ir/taichi_lower.py` are deleted; the IR (`obj.to_ir()`,
+  `obj.evaluate(points)`, `scene_sampling`) is the only evaluator.
+- **Scene state is plain attributes.** Every former Taichi field on `Scene` is an ordinary attribute, so the
+  `[None]` reads are gone: `scene.use_sdf_cache`, not `scene.use_sdf_cache[None]` (likewise `show_bbox`,
+  `show_floor`, `show_field_volumetric`, the theme colours and the rest; scalars are numbers, colours and the
+  grid bounds `Vec`). `scene.lights[i]` is a `SceneLight` (`.pos .color .intensity .type`), `scene.slices[i]` a
+  `SceneSlice` (`.data .state .visuals`). Renamed or replaced: `hdri_pixels` → `scene.hdri_image` (an `(H, W, 3)`
+  array, or `None`); `sdf_grid` is a NumPy array (`scene.grid_store.array`; `GridStore(shape)` with `.array` and
+  `.set()`); `overhang_skip` and the feature mask are arrays. Removed: `scene.uniforms`, `scene.max_objects`, and
+  the deferred `_init_set`/`_after_alloc`/`_flush_init` field writes. The `Camera` wraps a plain `CameraState`;
+  `position()/lookat()/up()/fov()`, `curr_*`, `pos`, `target`, `set_view`, `reset_camera` and orbit/pan/zoom work
+  as before. `controls/canvas.py` keeps the `DrawList`, its constants and `bin_bands` (`UIOverlay` and the Taichi
+  raster are gone; the panel rasterises on wgpu).
+- **Utilities return NumPy.** `PointCloudField.field` is a float32 array (the RBF splat is NumPy); `PointCloud`'s
+  `points`/`colors` are arrays and `current_count` a `Count` (an int that still reads and writes as
+  `count[None]`). `PolyHexGrid.count_voxels()` returns `(hex, poly, layer)` and `extract_visualization_lines()`
+  returns `(verts, colors)` (the old output-field arguments are optional NumPy arrays). The baked tables of
+  `Polyhedron`, `Spline`, `LineSegments`, `Sweep`, `RevolutionSolid`, `MeshObject` (`mesh_sdf_grid`), the
+  evolving sections and `RefImage` (`texture`, `(H, W, 4)`) are arrays.
+- **`spatial_hash` is removed, and so is `FluidSystem`'s Taichi mirror.** `FluidSystem` runs on NumPy only
+  (`positions`, `velocities`, `particle_colors`, `count`); `pos`/`vel`/`colors`/`taichi_mirror` are gone, `grid`
+  is a `CellGrid` (no `build()`), and `num_particles` is a read-only `Count`. `fluidform/spatial_hash.py`, which
+  only the mirror used, is deleted.
+- **`RasterisedLoads.to_taichi()` → `solver_arrays()`** (NumPy).
+- **The voxeliser's `show()` is a still preview.** `SceneVoxelizer.show(angle, elevation, size, open_viewer)`
+  returns a Pillow image of the voxels (and opens it in the system viewer unless `open_viewer=False`) instead of
+  a rotating Taichi window.
+- **The viewer no longer polls every 2 s.** It re-reads the scene on input, when a change marks it dirty, or every
+  0.25 s (`_view_t`/`VIEW_POLL_S` replace `_full_t`/`FULL_POLL_S`); there are no GPU field reads left to poll.
+- **Fixed: `TransitionSection` used a round envelope instead of its own shape.** `EvolvingSection` and
+  `SectionStrip` looked for the section's Taichi `envelope_dist`, deleted with the closures, so a vent adapter
+  clipped to a circle; they now find `envelope_dist_py`.
+- **Performance.** The fluid update is about 16 ms → 0.75 ms a step, and poly-hex meshing about 800 → 100 ms,
+  on NumPy. `Spline`, `LineSegments` and `Sweep` bake their distance grids in a WGSL compute pass when wgpu
+  finds a GPU (`fluidform/segment_bake.py`: a BVH walk per cell, as the Taichi kernel did): 5-30 ms a bake, e.g.
+  16 ms for a 128³ spline where Taichi took ~30 ms warm (0.2-0.4 s with its cache) and the first NumPy port 16 s.
+  Without a GPU they fall back to an exact coarse-to-fine NumPy bake: 0.5-5 s (3-4x faster than that first port on
+  128³ grids, about 1.5x slower on very dense segment sets). Slower than Taichi: a 500k-point `PointCloudField`
+  splat about 12x slower than warm Taichi, and the
+  `FingeringSection` station bake (the coral labyrinth) about 20 s at construction. Startup no longer pays a kernel
+  JIT, so most examples start in 3-15 s on every run, where they took tens of seconds to minutes cold;
+  `example_pipes` (about 3 s), `example_procedural_tree` (about 4 s; it shares one grid across its three finest
+  levels) and `example_polyhex_meshing` (about 5 s; its wireframe without duplicate edges, and a NumPy BVH build)
+  start in seconds with a GPU and take about 15 s, 25 s and 75 s on the NumPy fallback. Those that do
+  their own geometry work before the window opens now do it in NumPy and are slower than warm Taichi:
+  `example_coral_vent` about 80 s and `example_coral_cores` about 30 s
+  (section reports), `example_printability` about 30 s (orientation search); measured headlessly under load.
+  `DiscSplittingSection` and `TransitionSection` evaluate 4-7x faster on NumPy (a BLAS matmul for the leaf centres,
+  and the disc field only where it is used).
+- **Examples, case studies and docs are Taichi-free.** Tuples instead of `ti.Vector`, no `import taichi`,
+  `ti.init` or `fluidform.init()`; `example_coral_cores.section_report` samples its sections on NumPy;
+  `example_polyhex_meshing` uses the NumPy return values; the micromixer case study's per-point mixture colour is
+  a NumPy `get_material`. README, `Docs/ARCHITECTURE.md`, `Docs/TESTING.md`, `Docs/SDF_IR.md` and
+  `Docs/DIRECT_SDF_TO_IR.md` describe the Taichi-free library.
+- **Taichi no longer evaluates scene SDFs (plan step 5, PR #287).** A user class with its own Taichi `SDF` (a
   `direct_sdf` class, or an `.SDF` function set on an object) now raises a `DirectSDFError` (a `TypeError`) naming `CustomSDF` and
   `Docs/DIRECT_SDF_TO_IR.md` when it enters a `Scene` or a CSG operation; the `Native` IR node is gone. Removed
   with it: the Taichi fallbacks of `closest_point`, `surface_normal`, the grid bake, printability, the voxelizer,

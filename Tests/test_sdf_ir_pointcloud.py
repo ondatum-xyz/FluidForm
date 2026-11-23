@@ -5,8 +5,8 @@ SDF IR: `PointCloud` as a `PointSet` node over a live `Cloud`.
 
   P1  routing: a PointCloud builds one PointSet equal to the class
       SDF; an empty cloud is +inf (no surface)
-  P2  NumPy reference and the Taichi lowering (live and specialised) agree,
-      and follow edits (add_points, load_from_numpy, clear) with no recompile
+  P2  the cached tree's NumPy reference follows edits (add_points,
+      load_from_numpy, clear)
   P3  analysis: sampled sublevel sets lie inside `bounds` as the cloud
       changes; sampled gradients stay below the Lipschitz constant (1)
   P5  the spatial hash (big clouds, WGSL): the bounded error of dropping far points
@@ -25,12 +25,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
+from fluidform.vec import Vec
 import fluidform as ff
-from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
+from fluidform.ir import analysis, nodes as n, numpy_eval
 from fluidform.point_cloud import PointCloud
 
 RNG = np.random.default_rng(41)
@@ -44,15 +41,7 @@ def check(name, ok, detail=""):
 
 
 def class_sdf(obj, pts):
-    @ti.kernel
-    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(p[i])
-
-    out = np.empty(len(pts), dtype=np.float32)
-    run(np.ascontiguousarray(pts, dtype=np.float32), out)
-    return out
+    return obj.evaluate(np.asarray(pts, dtype=np.float64))
 
 
 def cloud(count, radius=0.5, spread=3.0, center=(0.0, 0.0, 0.0), capacity=64):
@@ -89,33 +78,23 @@ def test_routing():
 
 
 def test_backends():
-    print("P2 NumPy and Taichi, with edits")
+    print("P2 the cached tree follows edits")
     pc = cloud(25, radius=0.7)
     tree = pc.to_ir()
-    prog = taichi_lower.compile(tree)
     pts = sample(pc)
     want = class_sdf(pc, pts)
-    got = numpy_eval.evaluate(tree, pts)
-    live = prog.evaluate(pts.astype(np.float32))
-    baked = taichi_lower.compile(tree, specialize=True).evaluate(pts.astype(np.float32))
-    e = [np.abs(x - want).max() for x in (got, live, baked)]
-    check("25 points", max(e) < TOL, f"numpy {e[0]:.1e}, live {e[1]:.1e}, specialised {e[2]:.1e}")
-    before = prog.compile_count
+    e = np.abs(numpy_eval.evaluate(tree, pts) - want).max()
+    check("25 points", e < TOL, f"numpy {e:.1e}")
     pc.load_from_numpy(RNG.normal(1.0, 2.0, (40, 3)))
     want = class_sdf(pc, pts)
-    e = [np.abs(numpy_eval.evaluate(tree, pts) - want).max(), np.abs(prog.evaluate(pts.astype(np.float32)) - want).max()]
-    check("load_from_numpy: both backends follow, no recompile",
-          max(e) < TOL and prog.compile_count == before, f"numpy {e[0]:.1e}, taichi {e[1]:.1e}")
-    newp, newc = ti.Vector.field(3, ti.f32, shape=5), ti.Vector.field(3, ti.f32, shape=5)
-    newp.from_numpy(RNG.normal(0.0, 1.0, (5, 3)).astype(np.float32))
-    newc.from_numpy(np.ones((5, 3), np.float32))
-    pc.add_points(newp, newc)
+    e = np.abs(numpy_eval.evaluate(tree, pts) - want).max()
+    check("load_from_numpy: the tree follows", pc.to_ir().cloud is tree.cloud and e < TOL, f"numpy {e:.1e}")
+    pc.add_points(RNG.normal(0.0, 1.0, (5, 3)).astype(np.float32), np.ones((5, 3), np.float32))
     want = class_sdf(pc, pts)
-    e = [np.abs(numpy_eval.evaluate(tree, pts) - want).max(), np.abs(prog.evaluate(pts.astype(np.float32)) - want).max()]
-    check("add_points: both backends follow", max(e) < TOL and prog.compile_count == before,
-          f"numpy {e[0]:.1e}, taichi {e[1]:.1e}")
+    e = np.abs(numpy_eval.evaluate(tree, pts) - want).max()
+    check("add_points: the tree follows", int(pc.current_count) == 45 and e < TOL, f"numpy {e:.1e}")
     pc.clear()
-    check("clear: Taichi reads +inf", bool(np.isinf(prog.evaluate(pts[:20].astype(np.float32))).all()))
+    check("clear: the tree reads +inf", bool(np.isinf(numpy_eval.evaluate(tree, pts[:20])).all()))
     one = cloud(1, radius=0.4)
     t1 = one.to_ir()
     pts1 = sample(one)
@@ -183,7 +162,7 @@ def test_wgsl():
     check("clear then refresh: +inf, same pipeline", bool(np.isinf(prog.evaluate(pts[:50])).all()) and prog._pipeline_ is pipe)
     # a scene: a moving cloud and a box
     pc = cloud(20, radius=0.5, spread=1.0, center=(-6.0, 0.0, 0.0), capacity=64)
-    box = ff.Box(center=ti.Vector([6.0, 0.0, 0.0]), bounds=ti.Vector([1.5, 1.5, 1.5]))
+    box = ff.Box(center=Vec([6.0, 0.0, 0.0]), bounds=Vec([1.5, 1.5, 1.5]))
     trees = [pc.to_ir(), box.to_ir()]
     s = wgsl_run.WgslScene(trees)
     cam, tgt, res = np.array([0.0, 2.0, -26.0]), np.array([0.0, 0.0, 0.0]), (80, 50)
@@ -222,7 +201,7 @@ def test_hash():
     prog = wgsl_run.compile(tree)
     pts = RNG.uniform(-20.0, 20.0, (6000, 3))
     # points whose nearest cloud point is close, so the sum is dominated by the kept terms
-    cp = pc.points.to_numpy()[:2500]
+    cp = np.asarray(pc.points)[:2500]
     dmin = np.sqrt(((pts[:, None, :] - cp[None]) ** 2).sum(axis=2)).min(axis=1)
     exact = numpy_eval.evaluate(tree, pts)
     got = prog.evaluate(pts)
@@ -253,7 +232,7 @@ def test_hash():
     pipe = prog._pipeline_
     pc.load_from_numpy(RNG.uniform(-10.0, 10.0, (3000, 3)))
     prog.refresh(tree)
-    cp = pc.points.to_numpy()[:3000]
+    cp = np.asarray(pc.points)[:3000]
     pts = RNG.uniform(-12.0, 12.0, (3000, 3))
     dmin = np.sqrt(((pts[:, None, :] - cp[None]) ** 2).sum(axis=2)).min(axis=1)
     near = dmin < 2.0 * r

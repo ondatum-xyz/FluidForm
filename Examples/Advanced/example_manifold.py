@@ -83,7 +83,6 @@ import time
 from dataclasses import dataclass, field
 
 import numpy as np
-import taichi as ti
 
 from fluidform.custom_sdf import CustomSDF
 from fluidform.geometry_object import Material
@@ -1126,7 +1125,7 @@ class Manifold(CustomSDF):
     def flow_volume(self, **kw) -> "Manifold":
         """The oil: the bores alone, clipped to the volume (same formula, one flag)."""
         f = Manifold(self.spec, self.routes, self.struts, flow=True, feet=self.feet, name="Flow volume", **kw)
-        f.material = Material(color=ti.Vector(list(OIL)), alpha=1.0, metallic=0.0, roughness=0.35, ior=1.5)
+        f.material = Material(color=tuple(OIL), alpha=1.0, metallic=0.0, roughness=0.35, ior=1.5)
         return f
 
     def sdf_params(self):
@@ -1158,7 +1157,7 @@ def build_manifold(spec: ManifoldSpec | None = None, verbose: bool = False, **kw
     m = Manifold(spec, routes, struts, feet=feet, name=spec.name, info={"role": "Auto-routed manifold, AlSi10Mg"},
                  **kw)
     m.iterations = router.iterations
-    m.material = Material(color=ti.Vector(list(ALLOY)), alpha=1.0, metallic=0.9, roughness=0.45, ior=1.5)
+    m.material = Material(color=tuple(ALLOY), alpha=1.0, metallic=0.9, roughness=0.45, ior=1.5)
     return m
 
 

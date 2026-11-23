@@ -1,12 +1,13 @@
 """
 Tests/test_wgpu_overlay.py
 ==========================
-The controls panel's layer rasterised on wgpu (``controls.wgpu_overlay.WgpuOverlay``)
-against the Taichi raster (``controls.canvas.UIOverlay``).
+The controls panel's layer rasterised on wgpu (``controls.wgpu_overlay.WgpuOverlay``).
+(It was once compared byte for byte against the Taichi raster, ``UIOverlay``,
+which went with Taichi in 0.4.0.)
 
   O1  a panel (header, tabs, a section with a slider, a checkbox, a segmented
-      control, a colour picker's ramps and hue bar, hints) rasterises to the
-      same RGBA8 layer, to a byte
+      control, a colour picker's ramps and hue bar, hints) rasterises: its layer
+      covers the panel's pixel box, is drawn inside it and empty outside it
   O2  only changed content re-rasters; a removed producer clears its box;
       a resize gives an empty layer that the next flush redraws
 
@@ -20,12 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=True, log_level=ti.ERROR)
-
 from fluidform.controls.anim import Animator
-from fluidform.controls.canvas import UIOverlay
 from fluidform.controls.context import UIContext
 from fluidform.controls.panel import Input, Panel
 
@@ -62,20 +58,18 @@ def test_raster(dev):
     from fluidform.controls.wgpu_overlay import WgpuOverlay
     ctx = UIContext(RES)
     prims, bbox = _panel_prims(ctx)
-    ti_ov = UIOverlay(RES, ctx.atlas)
-    ti_ov.submit("panel", prims, bbox)
-    ti_ov.flush()
     gp = WgpuOverlay(dev, RES, ctx.atlas)
     gp.submit("panel", prims, bbox)
     gp.flush()
-    check("the same box", gp.bbox == ti_ov._bbox, f"{gp.bbox} vs {ti_ov._bbox}")
-    x0, y0, x1, y1 = ti_ov._bbox
-    a = ti_ov.read_region(x0, y0, x1, y1).view(np.uint8).astype(int)
-    b = gp.read_region(x0, y0, x1, y1).view(np.uint8).astype(int)
-    d = np.abs(a - b)
-    check("drawn", (a.reshape(-1, 4)[:, 3] > 0).mean() > 0.3, f"{(a.reshape(-1, 4)[:, 3] > 0).mean():.2f} covered")
-    check("the same bytes, to one level", d.max() <= 1 and (d > 0).mean() < 0.01,
-          f"max {d.max()}, {100 * (d > 0).mean():.3f}% differ")
+    want = (max(0, int(np.floor(bbox[0]))), max(0, int(np.floor(bbox[1]))),
+            min(RES[0], int(np.ceil(bbox[2]))), min(RES[1], int(np.ceil(bbox[3]))))
+    check("the layer's box is the panel's, in whole pixels", tuple(gp.bbox) == want, f"{gp.bbox} vs {want}")
+    x0, y0, x1, y1 = gp.bbox
+    a = gp.read_region(x0, y0, x1, y1).view(np.uint8).reshape(-1, 4)
+    check("drawn", (a[:, 3] > 0).mean() > 0.3, f"{(a[:, 3] > 0).mean():.2f} covered")
+    outside = gp.read_region(0, 0, RES[0], RES[1])
+    outside[y0:y1, x0:x1] = 0
+    check("nothing outside the box", not outside.any())
 
 
 def test_updates(dev):

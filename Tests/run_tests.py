@@ -2,20 +2,14 @@
 """
 run_tests.py — CLI test runner for the FluidForm renderer test suite.
 
-Executes each test module in its own subprocess so Taichi is initialised
-fresh per suite (avoids arch/cache conflicts between modules).
-
-This isolation isn't just convenience: it's the only reliable way to run the
-full suite. Taichi 1.7.4 has no field-destruction API, so every `Scene()`
-built in a process leaves its GPU allocations live until the process exits;
-run enough of them in one process (i.e. `pytest Tests/` invoked directly
-across multiple Taichi-touching modules) and it eventually segfaults inside
-a kernel launch (issue #83). `pytest-forked` was tried as a fix and made
-things worse -- os.fork() after a Metal GPU context is initialised
-deadlocks silently instead. This script's subprocess-per-suite model (real
-processes via `subprocess.run`, not fork) is the correct full-suite entry
-point; `Tests/conftest.py` warns if a plain `pytest` invocation spans
-multiple Taichi-touching modules, but can't prevent the crash.
+Executes each test module in its own subprocess, so every suite starts
+with a fresh interpreter, wgpu device and temp folder: nothing one suite
+leaves behind (module state, GPU buffers, files) can change another's result.
+Most suites are plain scripts with a `__main__` block (their own `_assert`
+summary sets the exit code); a few run under pytest (`"runner": "pytest"`).
+(The isolation was first needed for Taichi, which could not free GPU fields
+and segfaulted after enough Scenes in one process -- issue #83; Taichi is
+gone since 0.4.0.)
 
 Usage
 -----
@@ -57,14 +51,13 @@ from pathlib import Path
 
 # Optional "tags" on a suite, used by CI to pick what runs where:
 #   slow       -- over ~40s locally; weekly CI (weekly.yml) only, not per-PR
-#   gpu        -- runs on the GPU backend when there is one (ti.gpu/metal);
-#                 hosted CI gets the CPU fallback, the self-hosted Metal job
-#                 (.github/workflows/gpu-metal.yml) the real thing
-#   needs_gpu  -- asserts on a real GPU backend (Metal/CUDA/Vulkan); hosted
-#                 CI runners have none
+#   gpu        -- runs on wgpu (WGSL) when there is an adapter and falls back
+#                 to NumPy without one; the self-hosted Metal job
+#                 (.github/workflows/gpu-metal.yml) runs these on the GPU
+#   needs_gpu  -- asserts on a real wgpu GPU adapter (Metal/Vulkan/D3D12);
+#                 per-PR CI (ci.yml) leaves these to the Metal job
 #   macos      -- uses macOS-only APIs
-#   timing     -- asserts on wall-clock/compile-time budgets, too noisy on
-#                 shared CI runners
+#   timing     -- asserts on wall-clock budgets, too noisy on shared runners
 SUITE_TAGS = {"slow", "gpu", "needs_gpu", "macos", "timing"}
 
 SUITES: list[dict] = [
@@ -90,49 +83,49 @@ SUITES: list[dict] = [
     {
         "name":    "sdf_ir",
         "file":    "test_sdf_ir.py",
-        "desc":    "SDF IR prototype: closed-form NumPy formulas vs the objects, NumPy/Taichi backends vs the object API, compile cache, bounds, Lipschitz",
+        "desc":    "SDF IR prototype: closed-form NumPy formulas vs the objects, NumPy/WGSL backends vs the object API, compile cache, bounds, Lipschitz",
         "timeout": 120,
     },
     {
         "name":    "sdf_ir_nodes",
         "file":    "test_sdf_ir_nodes.py",
-        "desc":    "SDF IR: closed-form primitives and lattices as IR nodes, vs the pre-step-5 Taichi SDFs (frozen goldens) and the field-backed class SDFs on NumPy/Taichi/WGSL, operators vs the old closures, sampled bounds and Lipschitz, user hooks raise",
+        "desc":    "SDF IR: closed-form primitives and lattices as IR nodes, vs frozen reference values (the pre-step-5 SDFs) and the field-backed shapes on NumPy/WGSL, operators vs the old closures, sampled bounds and Lipschitz, user hooks raise",
         "timeout": 300,
     },
     {
         "name":    "sdf_ir_domain",
         "file":    "test_sdf_ir_domain.py",
-        "desc":    "SDF IR: bend, tile and the pattern operators as IR nodes, the object's .SDF vs NumPy/Taichi/WGSL, with sampled bounds and Lipschitz checks",
+        "desc":    "SDF IR: bend, tile and the pattern operators as IR nodes, NumPy vs WGSL, with sampled bounds and Lipschitz checks",
         "timeout": 300,
     },
     {
         "name":    "sdf_ir_sections",
         "file":    "test_sdf_ir_sections.py",
-        "desc":    "SDF IR: EvolvingSection solids (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering) as SectionSolid nodes (and SectionStrip), vs the library on NumPy/Taichi/WGSL, with sampled bounds",
+        "desc":    "SDF IR: EvolvingSection solids (Splitting, DiscSplitting, Maze, Transition, Chain, Fingering) as SectionSolid nodes (and SectionStrip), vs the library on NumPy/WGSL, with sampled bounds",
         "timeout": 900,
     },
     {
         "name":    "sdf_ir_fractal",
         "file":    "test_sdf_ir_fractal.py",
-        "desc":    "SDF IR: FractalManifold as a FractalTree node, vs the class SDF on NumPy/Taichi/WGSL, with sampled bounds and the Lipschitz constant",
+        "desc":    "SDF IR: FractalManifold as a FractalTree node, vs the reference formula on NumPy/WGSL, with sampled bounds and the Lipschitz constant",
         "timeout": 300,
     },
     {
         "name":    "sdf_ir_pointcloud",
         "file":    "test_sdf_ir_pointcloud.py",
-        "desc":    "SDF IR: PointCloud as a PointSet node over a live Cloud: vs the class SDF on NumPy/Taichi/WGSL, edits without recompiles, WGSL refresh in a program and a scene, sampled bounds",
+        "desc":    "SDF IR: PointCloud as a PointSet node over a live Cloud: vs the reference formula on NumPy/WGSL, edits without recompiles, WGSL refresh in a program and a scene, sampled bounds",
         "timeout": 300,
     },
     {
         "name":    "sdf_ir_references",
         "file":    "test_sdf_ir_references.py",
-        "desc":    "SDF IR: RefPlane, RefLine, Gizmo and RefImage as IR trees (Slab, RoundCone, Box, GizmoAxes under a Transform), vs the class SDF on NumPy/Taichi/WGSL, with sampled bounds and Lipschitz checks",
+        "desc":    "SDF IR: RefPlane, RefLine, Gizmo and RefImage as IR trees (Slab, RoundCone, Box, GizmoAxes under a Transform), vs the reference formula on NumPy/WGSL, with sampled bounds and Lipschitz checks",
         "timeout": 300,
     },
     {
         "name":    "geometry_evaluate",
         "file":    "test_geometry_evaluate.py",
-        "desc":    "GeometryObject.evaluate(points): Taichi-free SDF sampling through the IR (NumPy, WGSL) vs the object's .SDF and a closed-form box; a user Taichi SDF raises the direct_sdf TypeError; region_distance",
+        "desc":    "GeometryObject.evaluate(points): SDF sampling through the IR (NumPy, WGSL) vs closed-form primitives and CSG, 4.4M points chunked on WGSL; a user SDF method raises the direct_sdf TypeError; region_distance",
         "timeout": 300,
     },
     {
@@ -144,13 +137,13 @@ SUITES: list[dict] = [
     {
         "name":    "mesh_voxelize_backends",
         "file":    "test_mesh_voxelize_backends.py",
-        "desc":    "MeshObject band voxelisation without Taichi: WGSL passes vs the NumPy fallback vs trimesh's signed distance, and the GPU exact distance transform vs scipy's",
+        "desc":    "MeshObject band voxelisation: WGSL passes vs the NumPy fallback vs trimesh's signed distance, and the GPU exact distance transform vs scipy's",
         "timeout": 300,
     },
     {
         "name":    "grid_ops",
         "file":    "test_grid_ops.py",
-        "desc":    "grid_ops: the Scene's voxel-grid edits without Taichi kernels: GPU jump-flood re-distancing vs the NumPy fallback vs an analytic sphere, offset/shell/filters, booleans by world position, Scene edits end to end",
+        "desc":    "grid_ops: the Scene's voxel-grid edits: GPU jump-flood re-distancing vs the NumPy fallback vs an analytic sphere, offset/shell/filters, booleans by world position, Scene edits end to end",
         "timeout": 300,
     },
     {
@@ -162,7 +155,7 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_path",
         "file":    "test_wgsl_path.py",
-        "desc":    "WGSL path tracer (WgslScene.path_trace): background, seeded random streams and 1/sqrt(n) noise, global illumination from bounces, no bias against the committed Taichi goldens of plain opaque scenes; the tone map is finite and in [0, 1]; the build plate and every theme through Scene.render_image (needs wgpu)",
+        "desc":    "WGSL path tracer (WgslScene.path_trace): background, seeded random streams and 1/sqrt(n) noise, global illumination from bounces, no bias against the committed goldens of plain opaque scenes; the tone map is finite and in [0, 1]; the build plate and every theme through Scene.render_image (needs wgpu)",
         "timeout": 600,
     },
     {
@@ -181,42 +174,42 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_grid",
         "file":    "test_wgsl_grid.py",
-        "desc":    "The scene's baked grid in the WGSL renderer: the grid leaf and both cache modes, the field vs Taichi's sampler, nearest-object materials and grid normals, path tracing vs the analytic scene and Taichi's grid render, edits without a recompile, device limits (needs wgpu)",
+        "desc":    "The scene's baked grid in the WGSL renderer: the grid leaf and both cache modes, the field vs the NumPy grid lookup, nearest-object materials and grid normals, path tracing vs the analytic scene, edits without a recompile, device limits (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
     {
         "name":    "wgsl_editor",
         "file":    "test_wgsl_editor.py",
-        "desc":    "The editor's view state in the WGSL renderer: slice and build-volume cuts, cut faces, the frame/floor/slice overlay vs Taichi's composite_overlays, occlusion, the picked object's tint, from_scene.editor, oob_mode 0/1/2 on box and cylinder volumes (#285) (needs wgpu)",
+        "desc":    "The editor's view state in the WGSL renderer: slice and build-volume cuts, cut faces, the frame/floor/slice overlay, occlusion, the picked object's tint, from_scene.editor, oob_mode 0/1/2 on box and cylinder volumes (#285) (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
     {
         "name":    "wgsl_hdri",
         "file":    "test_wgsl_hdri.py",
-        "desc":    "The HDRI environment in the WGSL renderer: the sky vs Scene.sample_hdri, path tracing vs Taichi with an HDRI, the session taking and dropping one (needs wgpu)",
+        "desc":    "The HDRI environment in the WGSL renderer: the sky vs Scene.sample_hdri, path tracing with an HDRI, the session taking and dropping one (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
     {
         "name":    "wgsl_refs",
         "file":    "test_wgsl_refs.py",
-        "desc":    "Visibility and the reference objects' colours in the WGSL renderer: disabled objects and hidden references, the Gizmo's axis colours and a RefImage's texture vs Taichi's path tracer (needs wgpu)",
+        "desc":    "Visibility and the reference objects' colours in the WGSL renderer: disabled objects and hidden references, the Gizmo's axis colours and a RefImage's texture (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
     {
         "name":    "wgpu_overlay",
         "file":    "test_wgpu_overlay.py",
-        "desc":    "The controls panel's layer rasterised on wgpu vs the Taichi raster (byte for byte), re-raster only on change, clearing and resizing (needs wgpu)",
+        "desc":    "The controls panel's layer rasterised on wgpu, re-raster only on change, clearing and resizing (needs wgpu)",
         "timeout": 300,
         "tags":    ["gpu"],
     },
     {
         "name":    "fluid_numpy",
         "file":    "test_fluid_numpy.py",
-        "desc":    "FluidSystem's NumPy simulation (walls and floor vs the rules per particle, IR obstacles, a Taichi-only obstacle raises), spawn/set/reset, the Taichi copy on and off, a fluid stepping in the WGSL window",
+        "desc":    "FluidSystem's NumPy simulation (walls and floor vs the rules per particle, IR obstacles, an obstacle with no IR form raises), spawn/set/reset, the IR following the particles, a fluid stepping in the WGSL window",
         "timeout": 900,
     },
     {
@@ -229,7 +222,7 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_headless",
         "file":    "test_wgsl_headless.py",
-        "desc":    "Headless scenes on the WGSL renderer: the backend choice, render() accumulating to render_image with no Taichi render kernel, a script's edits and res on the next frame, picking/show/start, a direct_sdf part refused at Scene build (needs wgpu)",
+        "desc":    "Headless scenes on the WGSL renderer: the backend choice, render() accumulating to render_image, a script's edits and res on the next frame, picking/show/start, a direct_sdf part refused at Scene build (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
@@ -243,7 +236,7 @@ SUITES: list[dict] = [
     {
         "name":    "custom_sdf",
         "file":    "test_custom_sdf.py",
-        "desc":    "CustomSDF and the Custom IR node (plan step 6): a user shape as WGSL plus NumPy with no Taichi; the two forms agree and match the composed shape, live parameters, twist and smooth union on top, render/closest_point/mesh/voxelizer/bake in a Scene, helpers that share a name, bounds with EXACT, the refusals, a body that only indexes k reads the buffer in place (needs wgpu)",
+        "desc":    "CustomSDF and the Custom IR node (plan step 6): a user shape as WGSL plus NumPy; the two forms agree and match the composed shape, live parameters, twist and smooth union on top, render/closest_point/mesh/voxelizer/bake in a Scene, helpers that share a name, bounds with EXACT, the refusals, a body that only indexes k reads the buffer in place (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
@@ -257,14 +250,14 @@ SUITES: list[dict] = [
     {
         "name":    "wgsl_printability",
         "file":    "test_wgsl_printability.py",
-        "desc":    "The Build tab's overhang and minimum-feature tints in the WGSL renderer: the plate isn't an overhang, per-pixel agreement with Taichi's overlay, thin walls magenta and gaps cyan, unprinted objects untouched, the window following the toggle (needs wgpu)",
+        "desc":    "The Build tab's overhang and minimum-feature tints in the WGSL renderer: the plate isn't an overhang, per-pixel agreement with the NumPy overhang/feature masks, thin walls magenta and gaps cyan, unprinted objects untouched, the window following the toggle (needs wgpu)",
         "timeout": 600,
         "tags":    ["gpu"],
     },
     {
         "name":    "wgsl_field",
         "file":    "test_wgsl_field.py",
-        "desc":    "A Scene's point-cloud field off Taichi's renderer: field-driven lattices as FieldThickness/FieldBlend nodes on NumPy/Taichi/WGSL vs Scene.rendered_sdf, the Field tab (strength, influence) and update_field in the window, Show Volumetric's heat map, export sampling (needs wgpu)",
+        "desc":    "A Scene's point-cloud field in the WGSL renderer: field-driven lattices as FieldThickness/FieldBlend nodes on NumPy/WGSL vs Scene.rendered_sdf, the Field tab (strength, influence) and update_field in the window, Show Volumetric's heat map, export sampling (needs wgpu)",
         "timeout": 900,
         "tags":    ["gpu"],
     },
@@ -277,7 +270,7 @@ SUITES: list[dict] = [
     {
         "name":    "sdf_ir_fluid",
         "file":    "test_sdf_ir_fluid.py",
-        "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the class SDF (quirks included) on NumPy/Taichi/WGSL/Slang, refresh without recompile",
+        "desc":    "SDF IR: FluidSystem as a FluidSet node over live particles, vs the reference formula (quirks included) on NumPy/WGSL/Slang, refresh without recompile",
         "timeout": 600,
     },
     {
@@ -313,7 +306,7 @@ SUITES: list[dict] = [
     {
         "name":    "sdf_ir_wgsl_scene",
         "file":    "test_sdf_ir_wgsl_scene.py",
-        "desc":    "SDF IR phase 4: multi-object WGSL scene: share groups, BVH, per-point twist guard, ray-aware culling vs a brute-force march and the Taichi renderer (needs wgpu)",
+        "desc":    "SDF IR phase 4: multi-object WGSL scene: share groups, BVH, per-point twist guard, ray-aware culling vs a brute-force march (needs wgpu)",
         "timeout": 600,
     },
     {
@@ -347,21 +340,15 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
-        "name":    "issue94_snode_tree_budget",
-        "file":    "test_issue94_snode_tree_budget.py",
-        "desc":    "Issue #94 regression: Spline/Polyhedron/LineSegments each cost 1 Taichi SNode tree (not 2/2/3) against Metal's ~31-buffer-per-kernel cap",
-        "timeout": 60,
-    },
-    {
         "name":    "version_banner",
         "file":    "test_version_banner.py",
-        "desc":    "Start-up declares the version: version_banner() names FluidForm/Taichi versions and backend; loading card renders with v<version>",
+        "desc":    "Start-up declares the version: version_banner() names the FluidForm and wgpu versions; loading card renders with v<version>",
         "timeout": 60,
     },
     {
         "name":    "issue178_spline_numpy",
         "file":    "test_issue178_spline_numpy.py",
-        "desc":    "Issue #178 regression: NumPy Spline construction matches the frozen ti.Vector reference (open/closed, uniform/adaptive, radii, degenerate, Sweep) — segments, frames, BVH, grid bounds, sampled SDF",
+        "desc":    "Issue #178 regression: NumPy Spline construction checked against brute force (open/closed, uniform/adaptive, radii, degenerate, Sweep) — segments, frames, BVH, grid bounds, sampled SDF; Spline/LineSegments/Sweep bakes = brute-force min on the NumPy and WGSL backends",
         "timeout": 180,
     },
     {
@@ -442,7 +429,7 @@ SUITES: list[dict] = [
     {
         "name":    "taichi_step5",
         "file":    "test_taichi_step5.py",
-        "desc":    "Step 5 of the Taichi removal: closest_point/surface_normal, chunked sampling, the grid bake and overhang_ramp without Taichi kernels",
+        "desc":    "closest_point/surface_normal, chunked sampling, the grid bake and overhang_ramp on NumPy/WGSL (step 5 of the Taichi removal)",
         "timeout": 120,
     },
     {
@@ -454,7 +441,7 @@ SUITES: list[dict] = [
     # ── Issue-regression suites added after the initial registry pass ────────
     # These existed as runnable test files but were never added here, so
     # `run_tests.py` (each suite in its own subprocess — the whole point is
-    # to avoid exactly the cross-file Taichi/Metal-backend crash you get
+    # to avoid the cross-file GPU-backend crashes (historically Taichi/Metal) you got
     # from running multiple GPU-backed test files in one process/pytest
     # session) never covered them. Timeouts below are ~3x the measured
     # standalone runtime at the time each was added.
@@ -541,7 +528,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue95_module_imports",
         "file":    "test_issue95_module_imports.py",
-        "desc":    "Issue #95 regression: every fluidform module imports, no PEP 563 alongside Taichi kernels, PrintabilityAnalyser overhang fraction/angle on a sphere",
+        "desc":    "Issue #95 regression: every fluidform module imports, every module imports with Taichi blocked, PrintabilityAnalyser overhang fraction/angle on a sphere",
         "timeout": 120,
     },
     {
@@ -621,7 +608,7 @@ SUITES: list[dict] = [
     {
         "name":    "issue114_s1_materials_loads",
         "file":    "test_issue114_s1_materials_loads.py",
-        "desc":    "Issue #114 S1: mechanical material library and constants; supports, forces, pressure and gravity rasterised onto voxel-grid nodes (face support, force sums, pressure = p*pi*r^2, rho*V*g); Scene -> SceneVoxelizer -> per-object densities -> ti.ndarray",
+        "desc":    "Issue #114 S1: mechanical material library and constants; supports, forces, pressure and gravity rasterised onto voxel-grid nodes (face support, force sums, pressure = p*pi*r^2, rho*V*g); Scene -> SceneVoxelizer -> per-object densities -> solver_arrays()",
         "timeout": 300,
     },
     {
@@ -644,14 +631,15 @@ SUITES: list[dict] = [
     },
     {
         "name":    "manifold",
+        "tags":    ["slow"],
         "file":    "test_manifold.py",
         "desc":    "Auto-routed hydraulic manifold example: WGSL matches NumPy, a wall of metal between nets and clear of the bolt holes, bends >= 1.5 D and straight lead-ins, no bore ceiling face flatter than 45 deg, no islands, ports open and seal faces flat, >= 2x lighter and >= 2x less pressure lost than the drilled block, Lipschitz, random port sets route",
-        "timeout": 600,
+        "timeout": 1200,  # 673 s seen under heavy parallel load
     },
     {
         "name":    "example_mesh_lattice_mould",
         "file":    "test_example_mesh_lattice_mould.py",
-        "desc":    "Scanned bunny to an SLS PA12 lattice part and a binder-jet sand mould for A356 (CustomSDF reading the imported bunny, on WGSL, no Taichi): NumPy = WGSL, bounds, measured Lipschitz; no sealed powder, one solid, struts and skin, insert bosses; 2x lighter and as stiff per gram; cavity, stock, one metal body, filter seat; mould drains, sand walls, keys; under 0.5 m/s into the cavity vs a top-poured baseline over 2x faster, riser feeds",
+        "desc":    "Scanned bunny to an SLS PA12 lattice part and a binder-jet sand mould for A356 (CustomSDF reading the imported bunny, on WGSL): NumPy = WGSL, bounds, measured Lipschitz; no sealed powder, one solid, struts and skin, insert bosses; 2x lighter and as stiff per gram; cavity, stock, one metal body, filter seat; mould drains, sand walls, keys; under 0.5 m/s into the cavity vs a top-poured baseline over 2x faster, riser feeds",
         "timeout": 300,
     },
     {
@@ -663,7 +651,7 @@ SUITES: list[dict] = [
     {
         "name":    "conformal_cooling",
         "file":    "test_conformal_cooling.py",
-        "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL, no Taichi): parts NumPy = WGSL and empty outside bounds; one water volume port to port, spiral at depth, MIN_WEB steel to other voids; parts apart, fittings and dowels seated; machined holes printed undersize; no face over 45 deg, no islands, no sealed pockets; >=2x less surface spread than a baffled H13 insert; Lipschitz within declared",
+        "desc":    "Conformal-cooled core insert example (CustomSDF, on WGSL): parts NumPy = WGSL and empty outside bounds; one water volume port to port, spiral at depth, MIN_WEB steel to other voids; parts apart, fittings and dowels seated; machined holes printed undersize; no face over 45 deg, no islands, no sealed pockets; >=2x less surface spread than a baffled H13 insert; Lipschitz within declared",
         "timeout": 900,
     },
     {
@@ -675,7 +663,7 @@ SUITES: list[dict] = [
     {
         "name":    "example_pipe_fittings",
         "file":    "test_example_pipe_fittings.py",
-        "desc":    "Basic pipe fittings example (CustomSDF, on WGSL, no Taichi): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the spool, coil, duct and nozzle; no overlaps; the engineering checks",
+        "desc":    "Basic pipe fittings example (CustomSDF, on WGSL): every part NumPy = WGSL and empty outside its bounds; bores open and walls solid on the spool, coil, duct and nozzle; no overlaps; the engineering checks",
         "timeout": 300,
     },
     {
@@ -729,7 +717,7 @@ SUITES: list[dict] = [
     {
         "name":    "public_api",
         "file":    "test_public_api.py",
-        "desc":    "Release prep: top-level lazy API, deprecated CamelCase module aliases, fluidform.api alias, no ti.init at import",
+        "desc":    "Release prep: top-level lazy API, deprecated CamelCase module aliases, fluidform.api alias, import works with Taichi blocked",
         "timeout": 120,
     },
     {

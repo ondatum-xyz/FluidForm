@@ -18,12 +18,12 @@ Layout (2 rows x 3, back to front):
 Run:
     python Examples/Basic/example_pipes.py
 
-Startup: about 14 s on a cold kernel cache, about 2 s once cached.
+Startup: about 3 s (the spline pipes' distance tables bake on the GPU;
+about 15 s without one, where they bake in NumPy).
 """
 
 import math
 
-import taichi as ti
 
 from fluidform.primitives import Pipe, Helix, Spline
 from fluidform.pipe_network import PipeNetworkBuilder
@@ -56,7 +56,7 @@ EDGES = [(0, 1), (1, 2), (1, 3), (2, 4)]
 def quat_z(deg):
     """Unit quaternion (x, y, z, w) for a rotation of `deg` about the Z axis."""
     h = math.radians(deg) / 2.0
-    return ti.Vector([0.0, 0.0, math.sin(h), math.cos(h)])
+    return (0.0, 0.0, math.sin(h), math.cos(h))
 
 
 def extend(pts, by=2.0):
@@ -75,17 +75,17 @@ def build_pipe_objects():
     # ── Back row ────────────────────────────────────────────────────────────
     # Pipe: `radius` is the MEAN radius (the middle of the wall), so this one
     # is 4.4 outside and 3.6 inside. The axis is local +Y.
-    upright = Pipe(center=ti.Vector([XS[0], H / 2, BACK]), height=H, radius=4.0, thickness=0.8)
+    upright = Pipe(center=(XS[0], H / 2, BACK), height=H, radius=4.0, thickness=0.8)
     upright.material = mat.copper
 
     # orientation= turns the local +Y axis: here 45 degrees about Z. Lifted
     # 0.7 so its lowest rim just touches the plate.
-    tilted = Pipe(center=ti.Vector([XS[1], H / 2 + 0.7, BACK]), height=H, radius=3.0, thickness=0.8,
+    tilted = Pipe(center=(XS[1], H / 2 + 0.7, BACK), height=H, radius=3.0, thickness=0.8,
                   orientation=quat_z(45.0))
     tilted.material = mat.stainless_steel
 
     # Helix: coil radius, total height, rise per turn (pitch), wire thickness.
-    coil = Helix(center=ti.Vector([XS[2], H / 2, BACK]), radius=3.5, height=H, pitch=2.0, thickness=0.5)
+    coil = Helix(center=(XS[2], H / 2, BACK), radius=3.5, height=H, pitch=2.0, thickness=0.5)
     coil.material = mat.bronze
 
     # ── Front row ───────────────────────────────────────────────────────────

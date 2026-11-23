@@ -6,8 +6,8 @@ SDF IR: `FractalManifold` as a `FractalTree` node.
   F1  routing: a manifold builds one FractalTree (placed by centre and
       orientation), and equals the class SDF; two manifolds
       of one spec share a structure
-  F2  NumPy reference, Taichi lowering (live and specialised) and the class
-      agree, for mirrored and unmirrored trees, sharp and filleted
+  F2  the FractalTree node's NumPy reference and the class agree, for
+      mirrored and unmirrored trees, sharp and filleted
   F3  analysis: sampled sublevel sets lie inside `bounds`; sampled gradients
       stay below the Lipschitz constant (1)
   F4  WGSL (needs wgpu): the emitted code against the reference, and two
@@ -24,12 +24,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
+from fluidform.vec import Vec
 from fluidform.fractal_manifold import FractalManifold
-from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
+from fluidform.ir import analysis, nodes as n, numpy_eval
 
 RNG = np.random.default_rng(31)
 _results = []
@@ -42,19 +39,11 @@ def check(name, ok, detail=""):
 
 
 def V(*a):
-    return ti.Vector([float(x) for x in a])
+    return Vec([float(x) for x in a])
 
 
 def class_sdf(obj, pts):
-    @ti.kernel
-    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(p[i])
-
-    out = np.empty(len(pts), dtype=np.float32)
-    run(np.ascontiguousarray(pts, dtype=np.float32), out)
-    return out
+    return obj.evaluate(np.asarray(pts, dtype=np.float64))
 
 
 CASES = {
@@ -98,16 +87,14 @@ def test_routing():
 
 
 def test_backends():
-    print("F2 NumPy reference vs Taichi lowering")
+    print("F2 the FractalTree node vs the class")
     for name in CASES:
         obj = build(name)
         tree = [x for x in n.walk(obj.to_ir()) if isinstance(x, n.FractalTree)][0]
         pts = points(obj)
         want = class_sdf(obj, pts)
-        e = [np.abs(numpy_eval.evaluate(tree, pts) - want).max(),
-             np.abs(taichi_lower.compile(tree).evaluate(pts.astype(np.float32)) - want).max(),
-             np.abs(taichi_lower.compile(tree, specialize=True).evaluate(pts.astype(np.float32)) - want).max()]
-        check(name, max(e) < TOL, f"numpy {e[0]:.1e}, live {e[1]:.1e}, specialised {e[2]:.1e}")
+        e = np.abs(numpy_eval.evaluate(tree, pts) - want).max()
+        check(name, e < TOL, f"numpy {e:.1e}")
 
 
 def test_analysis():

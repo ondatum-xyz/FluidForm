@@ -82,7 +82,6 @@ import math
 import sys
 
 import numpy as np
-import taichi as ti
 
 from fluidform.custom_sdf import CustomSDF
 from fluidform.primitives import Box
@@ -900,8 +899,8 @@ def build_scene(headless=False, res=(1280, 720), show_controls=True, section=Tru
         # geometry, not a slice plane: the headless path tracer draws it too.
         big = 2.0 * span
         for o in objects:
-            o.subtraction(Box(center=ti.Vector([0.5 * span, 0.5 * g.y_top, 0.5 * big]),
-                              bounds=ti.Vector([big, big, 0.5 * big])), k=0)
+            o.subtraction(Box(center=(0.5 * span, 0.5 * g.y_top, 0.5 * big),
+                              bounds=(big, big, 0.5 * big)), k=0)
     if report:
         print_report()
     bv = BuildVolume(center=[0.5 * span, 0.5 * g.y_top + 5.0, 0.0], size=[span + 60.0, g.y_top + 10.0, 2.0 * g.R50 + 60.0],

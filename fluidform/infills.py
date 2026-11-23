@@ -1,7 +1,6 @@
-import taichi as ti
+import math
 from .geometry_object import GeometryObject
 
-@ti.data_oriented
 class Lattice(GeometryObject):
     # TPMS periods finer than this (mm) cannot be resolved by the scene's
     # narrow-band bake grid, so they fall back to analytic evaluation.
@@ -70,34 +69,30 @@ class Lattice(GeometryObject):
 # Alias for backward compatibility
 Infills = Lattice
 
-@ti.data_oriented
 class Gyroid(Lattice):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+    def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
 
-@ti.data_oriented
 class SchwarzP(Lattice):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+    def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
 
-@ti.data_oriented
 class SchwarzD(Lattice):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+    def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
 
-@ti.data_oriented
 class GridLattice(Lattice):
     """
     A strut-based lattice composed of an infinite grid of connected rods.
@@ -106,7 +101,7 @@ class GridLattice(Lattice):
     distance field needs its own domain-repetition + segment-distance SDF,
     so its IR is its own GridLattice node (fluidform.ir.from_objects).
     """
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), grid_type='orthogonal', **kwargs):
+    def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), grid_type='orthogonal', **kwargs):
         kwargs.pop('lattice_type', None)
         super().__init__(lattice_type='skeletal', **kwargs)
         self.period = period
@@ -118,20 +113,18 @@ class GridLattice(Lattice):
         if grid_type == 'diagonal': self.grid_type_id = 1
         elif grid_type == 'reinforced': self.grid_type_id = 2
 
-@ti.data_oriented
 class Lidinoid(Lattice):
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+    def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
 
-@ti.data_oriented
 class Neovius(Lattice):
     _norm_const = 0.25
 
-    def __init__(self, period, thickness, center=ti.Vector([0.0, 0.0, 0.0]), orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]), lattice_type='skeletal', **kwargs):
+    def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
         self.thickness = thickness
@@ -141,7 +134,6 @@ class Neovius(Lattice):
 
 # ── Additional TPMS types ─────────────────────────────────────────────────────
 
-@ti.data_oriented
 class FischerKoch(Lattice):
     """Fischer–Koch S surface — a triply periodic minimal surface with
     six-fold local symmetry.  Formula (level-set approximation):
@@ -157,8 +149,8 @@ class FischerKoch(Lattice):
     _norm_const = 0.4
 
     def __init__(self, period, thickness,
-                 center=ti.Vector([0.0, 0.0, 0.0]),
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 center=(0.0, 0.0, 0.0),
+                 orientation=(0.0, 0.0, 0.0, 1.0),
                  lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period      = period
@@ -167,7 +159,6 @@ class FischerKoch(Lattice):
         self.orientation = orientation
 
 
-@ti.data_oriented
 class SplitP(Lattice):
     """Split-P surface — a genuine TPMS (two interpenetrating, connected
     channels).  Level-set:
@@ -187,8 +178,8 @@ class SplitP(Lattice):
     _norm_const = 0.25
 
     def __init__(self, period, thickness,
-                 center=ti.Vector([0.0, 0.0, 0.0]),
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 center=(0.0, 0.0, 0.0),
+                 orientation=(0.0, 0.0, 0.0, 1.0),
                  lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period      = period
@@ -197,7 +188,6 @@ class SplitP(Lattice):
         self.orientation = orientation
 
 
-@ti.data_oriented
 class GyroidShell(Gyroid):
     """Gyroid-Shell — a solid-shell variant of the Gyroid where material fills
     a symmetric slab around the gyroid iso-surface rather than the skeletal
@@ -216,8 +206,8 @@ class GyroidShell(Gyroid):
     differs from the skeletal/sheet switch of the other lattices.
     """
     def __init__(self, period, thickness,
-                 center=ti.Vector([0.0, 0.0, 0.0]),
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 center=(0.0, 0.0, 0.0),
+                 orientation=(0.0, 0.0, 0.0, 1.0),
                  **kwargs):
         # Force skeletal mode — SDF is overridden with symmetric shell logic
         super().__init__(period, thickness, center=center, orientation=orientation,
@@ -272,7 +262,6 @@ class _CurvilinearGyroid(Lattice):
     _trust = 0.6
 
 
-@ti.data_oriented
 class CircularGyroid(_CurvilinearGyroid):
     """Cylindrical gyroid: cells wrap round the y (fan) axis.
 
@@ -283,8 +272,8 @@ class CircularGyroid(_CurvilinearGyroid):
     """
 
     def __init__(self, period, thickness,
-                 center=ti.Vector([0.0, 0.0, 0.0]),
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 center=(0.0, 0.0, 0.0),
+                 orientation=(0.0, 0.0, 0.0, 1.0),
                  ref_radius=25.0, n_theta=None,
                  lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
@@ -292,12 +281,11 @@ class CircularGyroid(_CurvilinearGyroid):
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
-        self.freq = 2.0 * ti.math.pi / period
+        self.freq = 2.0 * math.pi / period
         self.n_theta = float(n_theta if n_theta is not None else even_periods(ref_radius, period))
         self.axis_floor = 0.25 * period
 
 
-@ti.data_oriented
 class SphericalGyroid(_CurvilinearGyroid):
     """Spherical gyroid: cells radiate from the origin, pole along +y.
 
@@ -306,8 +294,8 @@ class SphericalGyroid(_CurvilinearGyroid):
     """
 
     def __init__(self, period, thickness,
-                 center=ti.Vector([0.0, 0.0, 0.0]),
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 center=(0.0, 0.0, 0.0),
+                 orientation=(0.0, 0.0, 0.0, 1.0),
                  ref_radius=25.0, n_theta=None, m_phi=None,
                  lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
@@ -315,13 +303,12 @@ class SphericalGyroid(_CurvilinearGyroid):
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
-        self.freq = 2.0 * ti.math.pi / period
+        self.freq = 2.0 * math.pi / period
         self.n_theta = float(n_theta if n_theta is not None else even_periods(ref_radius, period))
-        self.m_phi = float(m_phi if m_phi is not None else 2.0 * ti.math.pi * ref_radius / period)
+        self.m_phi = float(m_phi if m_phi is not None else 2.0 * math.pi * ref_radius / period)
         self.axis_floor = 0.25 * period
 
 
-@ti.data_oriented
 class BlendedGyroid(_CurvilinearGyroid):
     """Constant-weight blend of the planar, cylindrical and spherical gyroids.
 
@@ -332,17 +319,17 @@ class BlendedGyroid(_CurvilinearGyroid):
     """
 
     def __init__(self, period, thickness, weights=(1.0, 0.0, 0.0),
-                 center=ti.Vector([0.0, 0.0, 0.0]),
-                 orientation=ti.Vector([0.0, 0.0, 0.0, 1.0]),
+                 center=(0.0, 0.0, 0.0),
+                 orientation=(0.0, 0.0, 0.0, 1.0),
                  ref_radius=25.0, lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
         self.thickness = thickness
         self.center = center
         self.orientation = orientation
-        self.freq = 2.0 * ti.math.pi / period
+        self.freq = 2.0 * math.pi / period
         total = float(sum(weights)) or 1.0
         self.w_planar, self.w_cyl, self.w_sph = (float(x) / total for x in weights)
         self.n_theta = float(even_periods(ref_radius, period))
-        self.m_phi = float(2.0 * ti.math.pi * ref_radius / period)
+        self.m_phi = float(2.0 * math.pi * ref_radius / period)
         self.axis_floor = 0.25 * period

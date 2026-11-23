@@ -38,11 +38,9 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
+from fluidform.vec import as_vec
+
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
-
 from fluidform.marching_cubes import MarchingCubes
 from fluidform.primitives import Box
 from fluidform.scene_renderer import BuildVolume, Scene
@@ -73,7 +71,7 @@ def _scene(center_y):
     # Box bounds are half-extents: 36 x 4 x 16, bottom face at center_y - 2.
     s = Scene(headless=True, res=(32, 32),
               build_volume=BuildVolume(center=[0, 15, 0], size=[48, 30, 24]),
-              objects=[Box(center=ti.Vector([-4.0, center_y, 0.0]), bounds=ti.Vector([18.0, 2.0, 8.0]))])
+              objects=[Box(center=as_vec([-4.0, center_y, 0.0]), bounds=as_vec([18.0, 2.0, 8.0]))])
     s.sync_objects_to_gpu()
     return s
 

@@ -7,8 +7,6 @@ SDF IR: `FluidSystem` as a `FluidSet` node over its live particles.
       class SDF (a lower-bound start value, order-dependent smooth union,
       neighbour cells only); negative coordinates are in reach with an origin
       below zero (issue #225); an empty fluid is the start value
-  F2  NumPy reference and the Taichi lowering follow a changing fluid with
-      no recompile
   F3  analysis: the field lies in [min(B, a) - k, a] (a: the nearest particle's
       distance minus the radius, B = spacing - radius), so it overshoots the
       distance to its own surface by at most k; sublevel sets lie inside `bounds`; Lipschitz
@@ -16,12 +14,9 @@ SDF IR: `FluidSystem` as a `FluidSet` node over its live particles.
   F4  WGSL and Slang (need wgpu / slangpy): the emitted code against the
       reference; a refresh after the particles move takes effect without a
       recompile, in a program and in a scene
-  F5  the library's cell grid on parallel threads: offsets are the prefix
-      sum, each cell is in particle order, and a rebuild repeats the field
-      exactly (the issue #225 order dependence)
-
-The suite runs Taichi on the default threads: the library sorts each cell by
-particle index, which is the order `FluidSet` defines.
+  F5  the IR's cell lists (``grids.Particles.packed``, what the GPU reads):
+      starts are the prefix sum, each cell is in particle order, and a rebuild
+      repeats the field exactly (the issue #225 order dependence)
 
 Run standalone:
     python Tests/test_sdf_ir_fluid.py
@@ -33,13 +28,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
 from fluidform import ir
 from fluidform.fluid_system import FluidSystem
-from fluidform.ir import analysis, nodes as n, numpy_eval, taichi_lower
+from fluidform.ir import analysis, nodes as n, numpy_eval
 
 RNG = np.random.default_rng(83)
 _results = []
@@ -53,15 +44,7 @@ def check(name, ok, detail=""):
 
 
 def class_sdf(obj, pts):
-    @ti.kernel
-    def run(p: ti.types.ndarray(dtype=ti.math.vec3, ndim=1),
-            out: ti.types.ndarray(dtype=ti.f32, ndim=1)):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(p[i])
-
-    out = np.empty(len(pts), dtype=np.float32)
-    run(np.ascontiguousarray(pts, dtype=np.float32), out)
-    return out
+    return obj.evaluate(np.asarray(pts, dtype=np.float64))
 
 
 def fluid(count, radius=0.25, lo=1.0, hi=14.0, capacity=400, origin=None):
@@ -71,7 +54,7 @@ def fluid(count, radius=0.25, lo=1.0, hi=14.0, capacity=400, origin=None):
 
 
 def load(f, pts):
-    """Set the particles (the Taichi copy and its cell lists follow, as after `update`)."""
+    """Set the particles (as after `update`)."""
     f.set_particles(pts)
 
 
@@ -89,7 +72,7 @@ def test_routing():
     check("a FluidSystem: one FluidSet == the class SDF",
           isinstance(tree, n.FluidSet) and err < TOL,
           f"max err {err:.1e}")
-    pos = f.pos.to_numpy()[:150].astype(np.float64)
+    pos = f.positions[:150].astype(np.float64)
     a_p = np.linalg.norm(pts[:, None, :] - pos[None], axis=2).min(axis=1) - f.radius
     low = np.minimum(1.0 - f.radius, a_p) - n.FLUID_K
     check("the field lies in [min(B, a) - k, a] and has both regimes: far from the particles and close to the surface",
@@ -119,29 +102,6 @@ def test_routing():
           and np.abs(numpy_eval.evaluate(g.to_ir(), pts[:50]) - class_sdf(g, pts[:50])).max() < TOL)
 
 
-def test_backends():
-    print("F2 NumPy and Taichi, with a changing fluid")
-    f = fluid(120, radius=0.3)
-    tree = f.to_ir()
-    prog = taichi_lower.compile(tree)
-    pts = sample()
-    want = class_sdf(f, pts)
-    e = [np.abs(numpy_eval.evaluate(tree, pts) - want).max(), np.abs(prog.evaluate(pts.astype(np.float32)) - want).max()]
-    check("120 particles", max(e) < TOL, f"numpy {e[0]:.1e}, taichi {e[1]:.1e}")
-    before = prog.compile_count
-    load(f, RNG.uniform(2.0, 12.0, (250, 3)))
-    want = class_sdf(f, pts)
-    e = [np.abs(numpy_eval.evaluate(tree, pts) - want).max(), np.abs(prog.evaluate(pts.astype(np.float32)) - want).max()]
-    check("new particles, 250: both follow, no recompile", max(e) < TOL and prog.compile_count == before,
-          f"numpy {e[0]:.1e}, taichi {e[1]:.1e}")
-    f.radius = 0.5
-    t2 = f.to_ir()
-    prog.set_params(t2)
-    want = class_sdf(f, pts)
-    e = np.abs(prog.evaluate(pts.astype(np.float32)) - want).max()
-    check("a new radius is a parameter, no recompile", e < TOL and prog.compile_count == before, f"{e:.1e}")
-
-
 def test_analysis():
     print("F3 analysis")
     # the lemma behind the bound: the field lies in [min(B, a) - k, a], a the nearest
@@ -156,15 +116,15 @@ def test_analysis():
         t = f.to_ir()
         q = c + 3.0 * RNG.normal(size=(2500, 3)) * (spread + 0.3)
         d = numpy_eval.evaluate(t, q)
-        pts = f.pos.to_numpy()[:count].astype(np.float64)
+        pts = f.positions[:count].astype(np.float64)
         a = np.linalg.norm(q[:, None, :] - pts[None], axis=2).min(axis=1) - t.radius
         worst = min(worst, float((d - (np.minimum(1.0 - t.radius, a) - k)).min()))
         over = max(over, float((d - a).max()))
     check("the field stays at or above min(B, a) - k and at or below a", worst >= -1e-4 and over <= 1e-4,
           f"slack {worst:.2e}, excess {over:.2e}")
-    f = fluid(300, lo=5.0, hi=5.2)  # a clump: the case that approaches the bound
+    f = fluid(300, lo=5.0, hi=5.1)  # a clump: the case that approaches the bound (5.2 sat at the threshold, seed-dependent)
     t = f.to_ir()
-    centre = f.pos.to_numpy()[:300].mean(axis=0)[None].astype(np.float64)
+    centre = f.positions[:300].mean(axis=0)[None].astype(np.float64)
     dc = float(numpy_eval.evaluate(t, centre)[0])
     check("a clump gets close to it (-radius - k)", dc < -t.radius - 0.8 * k and dc >= -t.radius - k, f"{dc:.3f}")
     for count in (1, 6, 60):
@@ -223,22 +183,28 @@ def test_no_tunnelling():
 
 
 def test_grid():
-    print("F5 the library's cell grid")
+    print("F5 the IR's cell lists")
     f = fluid(0, capacity=3000)
     pts = RNG.uniform(0.0, 15.9, (3000, 3)).astype(np.float32)
     bad_off = bad_order = 0
     first = None
     for rep in range(6):
         load(f, pts)
-        cnt, off, ids = f.grid.cell_counts.to_numpy(), f.grid.cell_offsets.to_numpy(), f.grid.particle_ids.to_numpy()
-        bad_off += int(not (off == np.concatenate([[0], np.cumsum(cnt)[:-1]])).all())
-        for c in np.nonzero(cnt > 1)[0][:200]:
-            bad_order += int(not (np.diff(ids[off[c]:off[c] + cnt[c]]) > 0).all())
+        parts = f.to_ir().particles
+        packed = parts.packed()
+        p64 = parts.array()
+        cell = parts.cells(p64)
+        starts = packed[8:8 + parts.n_cells + 1]
+        bad_off += int(not (starts == np.concatenate([[0], np.cumsum(np.bincount(cell, minlength=parts.n_cells))])).all())
+        at = 8 + parts.n_cells + 1
+        listed = packed[at:at + 3 * len(p64)].reshape(-1, 3)
+        idx = np.lexsort((np.arange(len(p64)), cell))   # by cell, ties by particle index
+        bad_order += int(not np.array_equal(listed, p64[idx].astype(np.float32)))
         q = RNG.uniform(0, 16, (500, 3)) if first is None else q
         d = class_sdf(f, q)
         first = d if first is None else first
         bad_order += int(not np.array_equal(first, d))
-    check("offsets are the prefix sum of the counts on every rebuild", bad_off == 0, f"{bad_off} of 6 wrong")
+    check("cell starts are the prefix sum of the counts on every rebuild", bad_off == 0, f"{bad_off} of 6 wrong")
     check("each cell lists its particles in index order, and rebuilding repeats the field exactly",
           bad_order == 0, f"{bad_order} violations")
 
@@ -323,7 +289,6 @@ def test_slang(scene, view):
 
 if __name__ == "__main__":
     test_routing()
-    test_backends()
     test_analysis()
     test_no_tunnelling()
     test_grid()

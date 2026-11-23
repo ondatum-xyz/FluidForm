@@ -1,10 +1,9 @@
 import logging
 import math
-import taichi as ti
 import numpy as np
 import trimesh
 from .geometry_object import GeometryObject
-from ._runtime import ensure_init
+from .vec import Vec
 
 log = logging.getLogger("fluidform")
 
@@ -220,10 +219,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 """
 
-@ti.data_oriented
 class MeshObject(GeometryObject):
     def __init__(self, mesh_path, grid_res=64, up_axis='y', place_on_floor=False, **kwargs):
-        ensure_init()
         material = kwargs.pop('material', None)
         super().__init__(**kwargs)
         # MeshObject owns its own voxel grid and bypasses evaluate_primitive
@@ -261,8 +258,8 @@ class MeshObject(GeometryObject):
             self.mesh.apply_translation([-(lo[0] + hi[0]) * 0.5, -lo[1],
                                          -(lo[2] + hi[2]) * 0.5])
 
-        self.bounds_min = ti.Vector(list(self.mesh.bounds[0]))
-        self.bounds_max = ti.Vector(list(self.mesh.bounds[1]))
+        self.bounds_min = Vec(self.mesh.bounds[0])
+        self.bounds_max = Vec(self.mesh.bounds[1])
         
         # Add padding to grid to ensure SDF is valid around the object
         padding = (self.bounds_max - self.bounds_min) * 0.1
@@ -282,7 +279,8 @@ class MeshObject(GeometryObject):
         # scatter and SDF() must all agree on this -- they did not before
         # (issue #86), leaving the band a half-voxel out.
         self.spacing = self.grid_size.to_numpy().astype(np.float64) / (grid_res - 1)
-        self.mesh_sdf_grid = ti.field(dtype=ti.f32, shape=(grid_res, grid_res, grid_res))
+        # Written in place by voxelize_mesh(), so the IR's Grid sees a re-bake.
+        self.mesh_sdf_grid = np.zeros((grid_res, grid_res, grid_res), np.float32)
         
         # Pre-compute the SDF grid
         self.voxelize_mesh()
@@ -429,7 +427,7 @@ class MeshObject(GeometryObject):
             udf, signed = got
             udf, signed = udf.reshape(res, res, res), signed.reshape(res, res, res)
             band = udf < radius * 0.999   # voxels a triangle actually reached
-            self.mesh_sdf_grid.from_numpy(self._fill_beyond_band(signed, band, self.spacing, scipy.ndimage))
+            self.mesh_sdf_grid[...] = self._fill_beyond_band(signed, band, self.spacing, scipy.ndimage)
             return
 
         def pairs():
@@ -453,8 +451,8 @@ class MeshObject(GeometryObject):
 
         udf = udf.reshape(res, res, res)
         band = udf < radius * 0.999   # voxels a triangle actually reached
-        self.mesh_sdf_grid.from_numpy(
-            self._fill_beyond_band(signed.reshape(res, res, res), band, self.spacing, scipy.ndimage))
+        self.mesh_sdf_grid[...] = self._fill_beyond_band(signed.reshape(res, res, res), band, self.spacing,
+                                                         scipy.ndimage)
 
     def _pseudonormals(self):
         """Per-face, per-edge and per-vertex pseudonormals.
@@ -597,16 +595,14 @@ class MeshObject(GeometryObject):
         y = np.linspace(self.bounds_min[1], self.bounds_max[1], self.res)
         z = np.linspace(self.bounds_min[2], self.bounds_max[2], self.res)
         
-        # Create meshgrid (indexing='ij' matches Taichi layout)
+        # Create meshgrid (indexing='ij': grid[i, j, k] is (x_i, y_j, z_k))
         grid_x, grid_y, grid_z = np.meshgrid(x, y, z, indexing='ij')
         points = np.stack([grid_x.flatten(), grid_y.flatten(), grid_z.flatten()], axis=1)
         
         log.info(f"Voxelizing Dense Mesh ({len(points)} points)...")
         sdf = self._compute_sdf_batch(points)
         
-        # Reshape and upload to GPU
-        sdf_reshaped = sdf.reshape((self.res, self.res, self.res))
-        self.mesh_sdf_grid.from_numpy(sdf_reshaped.astype(np.float32))
+        self.mesh_sdf_grid[...] = sdf.reshape((self.res, self.res, self.res))
 
     def _compute_sdf_batch(self, points):
         
@@ -637,49 +633,3 @@ class MeshObject(GeometryObject):
                 log.warning("Please install it using: pip install rtree")
                 log.warning("Note: You may also need 'libspatialindex' (brew install spatialindex or apt-get install libspatialindex-dev)\n")
             raise e
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        # Map world position to grid coordinates [0, res-1]
-        uvw = (p - self.bounds_min) / self.grid_size
-        
-        d = 0.0
-        # Check if inside grid bounds
-        if (uvw >= 0.0).all() and (uvw <= 1.0).all():
-            grid_pos = uvw * (float(self.res) - 1.0)
-            
-            # Trilinear interpolation
-            base = ti.floor(grid_pos)
-            frac = grid_pos - base
-            base_i = ti.cast(base, ti.i32)
-            
-            # Clamp indices to avoid OOB
-            base_i = ti.math.clamp(base_i, 0, self.res - 2)
-            
-            c000 = self.mesh_sdf_grid[base_i]
-            c100 = self.mesh_sdf_grid[base_i + ti.Vector([1, 0, 0])]
-            c010 = self.mesh_sdf_grid[base_i + ti.Vector([0, 1, 0])]
-            c110 = self.mesh_sdf_grid[base_i + ti.Vector([1, 1, 0])]
-            c001 = self.mesh_sdf_grid[base_i + ti.Vector([0, 0, 1])]
-            c101 = self.mesh_sdf_grid[base_i + ti.Vector([1, 0, 1])]
-            c011 = self.mesh_sdf_grid[base_i + ti.Vector([0, 1, 1])]
-            c111 = self.mesh_sdf_grid[base_i + ti.Vector([1, 1, 1])]
-            
-            c00 = ti.math.mix(c000, c100, frac.x)
-            c10 = ti.math.mix(c010, c110, frac.x)
-            c01 = ti.math.mix(c001, c101, frac.x)
-            c11 = ti.math.mix(c011, c111, frac.x)
-            
-            c0 = ti.math.mix(c00, c10, frac.y)
-            c1 = ti.math.mix(c01, c11, frac.y)
-            
-            d = ti.math.mix(c0, c1, frac.z)
-        else:
-            # Fallback: Distance to bounding box + margin
-            center = (self.bounds_min + self.bounds_max) * 0.5
-            extent = (self.bounds_max - self.bounds_min) * 0.5
-            q = ti.abs(p - center) - extent
-            d = ti.Vector([ti.max(q.x, 0.0), ti.max(q.y, 0.0),
-                           ti.max(q.z, 0.0)]).norm() + self.padding_min
-            
-        return d

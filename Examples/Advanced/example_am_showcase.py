@@ -130,7 +130,6 @@ import sys
 from dataclasses import dataclass
 
 import numpy as np
-import taichi as ti
 
 from fluidform.custom_sdf import CustomSDF
 from fluidform.geometry_object import Material
@@ -166,13 +165,13 @@ MIN_WALL, MIN_STRUT = 0.4, 0.5           # mm, LPBF AlSi10Mg
 # ── Materials (render) ───────────────────────────────────────────────────────
 # Pale grey skin and blue lattice (one print, coloured apart so the core
 # reads), steel references. No reds: the overhang overlay paints in red.
-SKIN = Material(color=ti.Vector([0.80, 0.82, 0.84]), alpha=1.0, metallic=0.0,
+SKIN = Material(color=(0.80, 0.82, 0.84), alpha=1.0, metallic=0.0,
                 roughness=0.6, ior=1.45)
-LATTICE = Material(color=ti.Vector([0.30, 0.56, 0.85]), alpha=1.0, metallic=0.0,
+LATTICE = Material(color=(0.30, 0.56, 0.85), alpha=1.0, metallic=0.0,
                    roughness=0.5, ior=1.45)
-STEEL = Material(color=ti.Vector([0.72, 0.73, 0.75]), alpha=1.0, metallic=1.0,
+STEEL = Material(color=(0.72, 0.73, 0.75), alpha=1.0, metallic=1.0,
                  roughness=0.25, ior=1.45)
-BLACK_OXIDE = Material(color=ti.Vector([0.12, 0.12, 0.13]), alpha=1.0, metallic=1.0,
+BLACK_OXIDE = Material(color=(0.12, 0.12, 0.13), alpha=1.0, metallic=1.0,
                        roughness=0.4, ior=1.45)
 
 # From the cut-away side and above.

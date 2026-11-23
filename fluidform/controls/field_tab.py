@@ -7,27 +7,27 @@ def draw(gui, renderer, state):
     r = renderer
 
     if section(gui, state, "field_visualization", "Visualization"):
-        vol = bool(r.show_field_volumetric[None])
+        vol = bool(r.show_field_volumetric)
         new_vol = gui.checkbox("Show Volumetric", vol)
         if new_vol != vol:
-            r.show_field_volumetric[None] = 1 if new_vol else 0
+            r.show_field_volumetric = 1 if new_vol else 0
 
-        val = float(r.field_viz_density[None])
+        val = float(r.field_viz_density)
         new_val = gui.slider_float("Density", val, 0.01, 2.0)
         if new_val != val:
-            r.field_viz_density[None] = new_val
+            r.field_viz_density = new_val
         if not new_vol:
             hint(gui, "Density only affects Show Volumetric, currently off", caution=True)
 
     if section(gui, state, "field_influence", "Geometry Influence"):
-        active = bool(r.enable_field_influence[None])
+        active = bool(r.enable_field_influence)
         new_active = gui.checkbox("Enabled", active)
         if new_active != active:
-            r.enable_field_influence[None] = 1 if new_active else 0
+            r.enable_field_influence = 1 if new_active else 0
 
-        strength = float(r.field_influence_strength[None])
+        strength = float(r.field_influence_strength)
         new_strength = gui.slider_float("Strength", strength, 0.0, 2.0)
         if new_strength != strength:
-            r.field_influence_strength[None] = new_strength
+            r.field_influence_strength = new_strength
         if not new_active:
             hint(gui, "Strength has no effect while Geometry Influence is off", caution=True)

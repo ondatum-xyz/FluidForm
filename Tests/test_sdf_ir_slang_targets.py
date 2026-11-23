@@ -26,12 +26,10 @@ Run standalone:
 import sys
 from pathlib import Path
 
+import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 
 import _slang_targets as T
 from fluidform import ir
@@ -68,7 +66,7 @@ def test_trees():
     trees = {k: v for k, v in S.trees().items()}
     from fluidform.fluid_system import FluidSystem
     fl = FluidSystem(max_particles=50, domain_size=(8, 8, 8), radius=0.3)
-    fl.num_particles[None] = 3
+    fl.set_particles(np.zeros((3, 3)))
     trees["fluid: FluidSet"] = (fl.to_ir(), None, None)
     failed = {t: [] for t in T.TARGETS}
     first = {}

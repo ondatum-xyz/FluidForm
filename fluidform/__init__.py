@@ -4,8 +4,9 @@ The public API is importable straight from the package::
 
     from fluidform import Scene, Box, Gyroid, MaterialsLibrary
 
-Names are resolved lazily, so ``import fluidform`` doesn't import Taichi.
-Taichi itself is initialised on first use (see :func:`fluidform.init`).
+Names are resolved lazily, so ``import fluidform`` imports only what you use.
+Vectors (``center``, ``bounds``, colours, ...) are stored as :class:`Vec`, a small
+NumPy array; pass a tuple, list or array (``vec3(x, y, z)`` makes one).
 """
 import importlib
 import importlib.abc
@@ -14,7 +15,7 @@ import logging
 import sys
 import warnings
 
-__version__ = "0.3.1"
+__version__ = "0.4.0"
 
 logging.getLogger("fluidform").addHandler(logging.NullHandler())
 
@@ -25,6 +26,7 @@ _EXPORTS = {
     # Base classes and materials
     "GeometryObject": "geometry_object", "Material": "geometry_object",
     "CustomSDF": "custom_sdf",
+    "Vec": "vec", "vec3": "vec", "vec4": "vec",
     "MaterialsLibrary": "assets.library",
     # Primitives
     **{n: "primitives" for n in (
@@ -82,7 +84,7 @@ _LEGACY_MODULES = {
     "MeshObject": "mesh_object", "PipeNetwork": "pipe_network", "PointCloud": "point_cloud",
     "PolyHexGrid": "poly_hex_grid", "Primitives": "primitives", "Printability": "printability",
     "References": "references", "SceneIO": "scene_io", "SceneRenderer": "scene_renderer",
-    "SpatialHash": "spatial_hash", "StepWriter": "step_writer", "Voxelizer": "voxelizer",
+    "StepWriter": "step_writer", "Voxelizer": "voxelizer",
     "Assets": "assets", "Assets.Library": "assets.library", "Assets.Themes": "assets.themes",
     "Physics": "physics",
 }

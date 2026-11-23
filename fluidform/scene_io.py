@@ -14,7 +14,7 @@ Saves and restores:
 **What is NOT saved**:
   • FluidSystem, MeshObject, PointCloud — these depend on external data or
     dynamic state; they are skipped with a warning.
-  • Compiled Taichi kernels — the restored scene will recompile on first use.
+  • Compiled shaders — the restored scene compiles its own on first render.
   • Field objects — these are skipped (field data may be large / GPU-resident).
 
 Usage
@@ -33,7 +33,7 @@ import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-import taichi as ti
+from .vec import Vec
 
 log = logging.getLogger("fluidform")
 
@@ -42,19 +42,19 @@ log = logging.getLogger("fluidform")
 # ---------------------------------------------------------------------------
 
 def _vec_to_list(v) -> list:
-    """Convert a ti.Vector or sequence to a plain Python list."""
-    try:
-        return list(v.to_numpy())
-    except AttributeError:
-        return list(v)
+    """Convert a vector (a Vec, array, sequence, or anything with ``to_numpy()``) to a
+    list of floats; raises TypeError for a scalar."""
+    if hasattr(v, "to_numpy"):
+        v = v.to_numpy()
+    return [float(x) for x in v]
 
 
-def _list_to_vec(lst: list) -> ti.math.vec3:
-    return ti.Vector(lst)
+def _list_to_vec(lst: list) -> Vec:
+    return Vec(lst)
 
 
 def _extract_material(mat) -> Dict[str, Any]:
-    """Serialise a Taichi Material struct to a plain dict."""
+    """Serialise a Material to a plain dict."""
     return {
         "color":       _vec_to_list(mat.color),
         "alpha":       float(mat.alpha),
@@ -73,14 +73,14 @@ def _apply_material(obj, mat_dict: Dict[str, Any]) -> None:
     """Apply a serialised material dict back onto an object's .material."""
     from fluidform.geometry_object import Material
     obj.material = Material(
-        color=ti.Vector(mat_dict["color"]),
+        color=Vec(mat_dict["color"]),
         alpha=mat_dict["alpha"],
         metallic=mat_dict["metallic"],
         roughness=mat_dict["roughness"],
         ior=mat_dict["ior"],
         diffusivity=mat_dict["diffusivity"],
         emissivity=mat_dict["emissivity"],
-        radiance=ti.Vector(mat_dict["radiance"]),
+        radiance=Vec(mat_dict["radiance"]),
         coat=mat_dict.get("coat", 0.0),
         coat_roughness=mat_dict.get("coat_roughness", 0.0),
     )
@@ -159,7 +159,7 @@ def _serialise_obj(obj) -> Optional[Dict[str, Any]]:
         val = getattr(obj, attr, None)
         if val is None:
             continue
-        # Try to convert ti.Vector / numpy to list; leave scalars as-is
+        # Vectors to lists; scalars as they are
         try:
             attrs[attr] = _vec_to_list(val)
         except Exception:
@@ -222,12 +222,11 @@ def save_scene(scene, path: str) -> None:
             "layer_height": float(bv.layer_height),
         }
 
-    # Camera — position/lookat live on the inner ti.ui.Camera object (.cam)
+    # Camera
     cam = scene.camera
-    ti_cam = cam.cam
     data["camera"] = {
-        "pos":    _vec_to_list(ti_cam.curr_position),
-        "target": _vec_to_list(ti_cam.curr_lookat),
+        "pos":    _vec_to_list(cam.pos),
+        "target": _vec_to_list(cam.target),
     }
 
     # Scene settings. Issue #176: these used to be read from scene.uniforms,
@@ -383,18 +382,18 @@ def _make_obj(cls_name: str, attrs: Dict[str, Any]):
     # Normalise vectors
     def v3(key, default=(0, 0, 0)):
         val = attrs.get(key, default)
-        return ti.Vector(val) if isinstance(val, (list, tuple)) else val
+        return Vec(val) if isinstance(val, (list, tuple)) else val
 
     def v4(key, default=(0, 0, 0, 1)):
         val = attrs.get(key, default)
-        return ti.Vector(val) if isinstance(val, (list, tuple)) else val
+        return Vec(val) if isinstance(val, (list, tuple)) else val
 
     ori = v4("orientation")
 
     class_map = {
         # Primitives
         "Box":               lambda: P.Box(
-            center=v3("center"), bounds=ti.Vector(attrs["bounds"]), orientation=ori),
+            center=v3("center"), bounds=Vec(attrs["bounds"]), orientation=ori),
         "Sphere":            lambda: P.Sphere(
             center=v3("center"), radius=attrs["radius"]),
         "Cylinder":          lambda: P.Cylinder(
@@ -420,10 +419,10 @@ def _make_obj(cls_name: str, attrs: Dict[str, Any]):
             height=attrs["h"], base_size=attrs["base"],
             center=v3("center"), orientation=ori),
         "RoundedBox":        lambda: P.RoundedBox(
-            center=v3("center"), bounds=ti.Vector(attrs["bounds"]),
+            center=v3("center"), bounds=Vec(attrs["bounds"]),
             radius=attrs["radius"], orientation=ori),
         "Ellipsoid":         lambda: P.Ellipsoid(
-            center=v3("center"), radii=ti.Vector(attrs["radii"]), orientation=ori),
+            center=v3("center"), radii=Vec(attrs["radii"]), orientation=ori),
         "HexPrism":          lambda: P.HexPrism(
             center=v3("center"), radius=attrs["radius"],
             height=attrs["height"], orientation=ori),

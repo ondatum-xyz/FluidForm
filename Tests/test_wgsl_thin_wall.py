@@ -21,10 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
-
+from fluidform.vec import Vec
 from fluidform.ir import wgsl_scene as ws
 
 _results = []
@@ -68,7 +65,7 @@ def test_trace_refine(wgsl_run):
     from fluidform.primitives import Box, Sphere
     from fluidform.scene_renderer import Scene
     from fluidform.scene_sampling import grid_values
-    V = lambda *a: ti.Vector([float(x) for x in a])
+    V = lambda *a: Vec([float(x) for x in a])
     objs = [Box(center=V(0, 0, 0), bounds=V(1.0, 0.6, 0.8)), Sphere(center=V(1.2, 0.4, 0.0), radius=0.5)]
     sc = Scene(name="t", res=(64, 64), objects=objs, headless=True, sdf_cache=True)
     sc.sync_objects_to_gpu()

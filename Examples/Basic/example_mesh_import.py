@@ -22,13 +22,12 @@ Requires model file:
 Run:
     python Examples/Basic/example_mesh_import.py
 
-Startup: about 5 s on a cold kernel cache, about 1.6 s once cached (the
+Startup: about 14 s (the
 mesh is voxelised on every run).
 """
 
 import os
 
-import taichi as ti
 
 from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.mesh_object import MeshObject

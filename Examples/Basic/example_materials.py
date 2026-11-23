@@ -27,10 +27,9 @@ raster mode approximates them.
 Run:
     python Examples/Basic/example_materials.py
 
-Startup: about 3.5 s on a cold kernel cache, under 1 s once cached.
+Startup: about 4 s.
 """
 
-import taichi as ti
 
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Scene, BuildVolume, Camera
@@ -44,7 +43,7 @@ XS = [-30.0, -15.0, 0.0, 15.0, 30.0]      # column positions
 
 
 def ball(x, z, **material):
-    return Sphere(center=ti.Vector([x, Y, z]), radius=R, **material)
+    return Sphere(center=(x, Y, z), radius=R, **material)
 
 
 # ── Row 1 — Dielectric (non-metal) roughness sweep ──────────────────────────

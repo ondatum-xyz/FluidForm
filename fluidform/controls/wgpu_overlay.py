@@ -1,11 +1,11 @@
-"""The controls panel's layer rasterised on wgpu: ``canvas.UIOverlay`` without Taichi.
+"""The controls panel's layer, rasterised on wgpu.
 
-Same producers and the same primitive records (``canvas.DrawList``, binned into
-bands by ``canvas.bin_bands``); the raster kernel is ``canvas._raster`` in WGSL.
-The layer is a storage buffer of packed premultiplied RGBA8, one u32 per window
-pixel, rows top-down (``LAYER[y * W + x]``), which a presenter blends over the
-picture as ``canvas._present`` does (see ``viewer.PRESENT_WGSL``). Unlike the
-Taichi layer it can be reallocated, so it follows the window's size.
+The producers (the panel, the selection HUD) record primitives in a
+``canvas.DrawList``, binned into bands by ``canvas.bin_bands``; ``RASTER_WGSL``
+draws them. The layer is a storage buffer of packed premultiplied RGBA8, one u32
+per window pixel, rows top-down (``LAYER[y * W + x]``), which a presenter blends
+over the picture (``viewer.PRESENT_WGSL``). It is reallocated on resize, so it
+follows the window's size.
 """
 
 import numpy as np
@@ -109,7 +109,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 
 class WgpuOverlay:
-    """``canvas.UIOverlay`` on a wgpu device: ``submit``/``remove`` producers'
+    """The panel layer on a wgpu device: ``submit``/``remove`` producers'
     primitives, ``flush`` re-rasters the layer when they changed, and ``layer``
     is the buffer a presenter reads (``bbox`` is the screen box it covers)."""
 
@@ -229,7 +229,7 @@ class WgpuOverlay:
 
     def read_region(self, x0, y0, x1, y1):
         """The layer's pixels in rows [y0, y1), columns [x0, x1) as a (y1 - y0, x1 - x0) uint32
-        array, top row first (``UIOverlay.read_region``)."""
+        array, top row first."""
         W = self.res[0]
         data = np.frombuffer(self.device.queue.read_buffer(self.layer), np.uint32).reshape(self.res[1], W)
         return np.ascontiguousarray(data[y0:y1, x0:x1])
