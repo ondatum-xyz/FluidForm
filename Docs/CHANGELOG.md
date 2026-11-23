@@ -4,6 +4,51 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## 0.4.1 (23 November 2026)
+
+A patch release after 0.4.0, with no breaking changes. It fixes distance bounds and bounding boxes, makes tessellated
+STEP files far smaller, closes the speed gaps 0.4.0 left, and adds Python 3.14. Plan: `Docs/plans/0.4.1.md`.
+
+- **Python 3.14 (#251).** Every dependency ships 3.14 wheels for macOS arm64, Linux and Windows, and the full suite
+  passes on 3.14.2. The supported range is 3.10-3.14, and CI's newest leg (tests and smoke) is now 3.14.
+- **Lidinoid and Neovius no longer overestimate distance (#186).** Their gradients reach 2.42 and 7.0, so the old
+  scale factors (0.5 and 0.25) gave Lipschitz constants of 1.21 and 1.75. 1.2% and 13.7% of rays stepped through a
+  wall, which showed as bright specks in the Neovius golden. The factors are now 0.41 and 0.14 (constants 0.99 and
+  0.98), and no rays tunnel. Scenes made only of these two lattices render about 24% slower; other lattices are
+  unchanged. Their goldens were regenerated. `Tests/test_issue186_tpms_bounds.py` checks every Cartesian TPMS.
+- **Tighter scene box for parts placed in a local frame (#177).** `Polyhedron`, `RevolutionSolid`,
+  `FractalManifold` and evolving sections were bounded by a rotation-safe cube 5-8x too big by volume. They now get
+  their exact box, or the 8 placed corners when rotated. The scene box, slice range, export grid and voxelizer are
+  2-3x tighter, so meshes are finer at the same resolution. Renders are unchanged; the WGSL BVH already used the
+  8-corner box.
+- **Tessellated STEP merges coplanar faces (#202).** Edge-connected marching-cubes triangles on one plane are written
+  as a single planar face with its holes. A shelled cube at resolution 128 goes from 261,688 faces (202 MB) to 1,612
+  (8.9 MB), and OpenCascade reads the resolution-64 cube in 1.2 s instead of 555 s. Anything that doesn't merge
+  cleanly stays as triangles. Curved TPMS lattices barely shrink, because they have almost nothing flat.
+  `write_mesh_step(..., merge_coplanar=False)` gives the old output.
+- **The point-cloud field splat runs on the GPU.** `PointCloudField` splats with a WGSL compute pass using exact
+  fixed-point atomics: 500k points take 15 ms instead of 290 ms, and 50k take 9 ms instead of 29 ms. Results match
+  the NumPy splat to 6.5e-7. Points float32 can't place exactly go to the float64 NumPy path. `field.BACKEND`
+  chooses "auto", "wgsl" or "numpy"; clouds under 20k points stay on NumPy.
+- **Faster NumPy fallback for spline and wireframe bakes.** Without a GPU, the 204k-segment polyhex wireframe bakes
+  in 34.5 s (was 63 s), and a dense 3,160-segment spline in 1.2 s (was 2.1 s). The grids are bit-identical.
+- **Coral examples start 2-3x faster.** The section generators now do per-station work once per station, not once
+  per point: `example_coral_vent` builds in 13 s (was 40 s) and `example_coral_cores` in 7 s (was 14 s). The printed
+  reports and the labyrinth's baked tables are unchanged.
+- **No spurious matmul warnings (#184).** numpy 2's Accelerate matmul raised false divide-by-zero and overflow
+  warnings in `_bisect_disc`, the section generators (printed at coral startup) and `FractalTree`. Those
+  projections are now written out. Tests run them with warnings as errors.
+- **Deep boolean chains render.** `walk` and `structural_key` in `fluidform/ir/nodes.py` are iterative. A chain
+  about 500 levels deep used to raise `RecursionError`; 600 now renders. Past about 1,000 levels the recursive
+  bounds analysis is the next limit. Deep CSG compiles fast on WGSL: a 60-deep chain draws its first frame in about
+  2.5 s, against 29 minutes to over 108 minutes on Taichi (#241).
+- Comments and docstrings that described the Taichi renderer are updated or removed.
+
+New suites: `field_splat`, `section_stations`, `issue184_bisect_disc_warnings`, `issue186_tpms_bounds`,
+`issue177_leaf_boxes` and `issue202_step_merge`.
+
+---
+
 ## 0.4.0 (22 November 2026)
 
 FluidForm no longer uses Taichi. `taichi` is out of the dependencies and the package imports and runs with it
