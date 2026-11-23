@@ -364,6 +364,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "section_stations",
+        "file":    "test_section_stations.py",
+        "desc":    "Section generators at one station (coral reports, FingeringSection bake): nearest-centre = least norm bit for bit; _Disc/_Transition = the pre-0.4.1 formulas to 1e-12; one-s grid = same points among other s, bit for bit, for every coral section; no FP warnings under warnings-as-errors",
+        "timeout": 120,
+    },
+    {
         "name":    "issue177_leaf_boxes",
         "file":    "test_issue177_leaf_boxes.py",
         "desc":    "Issue #177 regression: a local-frame grid-backed object's scene box (Polyhedron, RevolutionSolid, EvolvingSection, FractalManifold; unrotated and rotated) is its local box's 8 placed corners, not a rotation-safe cube, and still holds the solid",
