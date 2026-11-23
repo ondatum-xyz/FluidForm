@@ -44,7 +44,7 @@ def _rows(values) -> np.ndarray:
 
 
 class PointCloud(GeometryObject):
-    # The scene reads this class's box from bounds_min/bounds_max (see
+    # The scene box reads this class's bounds_min/bounds_max (see
     # GeometryObject.direct_sdf); the distance is the IR's PointSet.
     direct_sdf = True
 

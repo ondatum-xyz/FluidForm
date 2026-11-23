@@ -36,7 +36,8 @@ def grid_values(grid, gmin, gmax, pts):
     """The renderer's grid lookup on NumPy: the baked ``grid`` (an (n, n, n)
     array over the box ``gmin..gmax``) at each row of ``pts``, smoothstep-
     trilinear inside the box, the distance to the box (+ 0.1) outside it, and
-    the kernel's value 100 for a neighbour fetched past the last index."""
+    100 for a neighbour fetched past the last index (as the WGSL
+    ``scene_grid_fetch``)."""
     gmin = np.asarray(gmin, np.float64)
     gmax = np.asarray(gmax, np.float64)
     res = np.array(grid.shape, np.int64)
@@ -55,7 +56,7 @@ def grid_values(grid, gmin, gmax, pts):
     def fetch(di, dj, dk):
         i, j, k = b[:, 0] + di, b[:, 1] + dj, b[:, 2] + dk
         ok = (i >= 0) & (j >= 0) & (k >= 0) & (i < res[0]) & (j < res[1]) & (k < res[2])
-        v = np.full(len(p), 100.0, np.float32)      # the kernel's out-of-range value
+        v = np.full(len(p), 100.0, np.float32)      # the out-of-range value
         v[ok] = grid[i[ok], j[ok], k[ok]]
         return v
 

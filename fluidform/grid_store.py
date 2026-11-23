@@ -56,7 +56,7 @@ class GridStore:
         return buf
 
     def sample_wgsl(self, points, gmin, gmax, gsize=None) -> np.ndarray:
-        """``Scene.sample_sdf_grid`` at each row of ``points``, evaluated by
+        """The baked grid's lookup (``scene_sampling.grid_values``) at each row of ``points``, evaluated by
         the WGSL renderer's sampler (``wgsl_scene.SCENE_GRID_FN``) on the GPU.
         ``gsize`` defaults to ``gmax - gmin`` in float32."""
         import wgpu

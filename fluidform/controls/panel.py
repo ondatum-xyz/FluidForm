@@ -1,9 +1,10 @@
 """Immediate-mode controls panel drawn with SDF primitives.
 
-``Panel`` implements the same call surface the tab modules already use
-with Taichi GGUI (``text / button / checkbox / slider_int / slider_float /
+``Panel`` implements the call surface the tab modules were written against
+(Taichi GGUI's ``text / button / checkbox / slider_int / slider_float /
 color_edit_3``) plus native extras (``section / segmented / hint``), so a
-tab's ``draw(gui, renderer, state)`` runs unchanged against either. Layout
+tab's ``draw(gui, renderer, state)`` runs unchanged against it or the
+GGUI-style fakes in Tests/. Layout
 is a single top-down pass: each call places its row at the cursor, hit-tests
 it against this frame's input, emits primitives and returns the (possibly
 edited) value — returning the caller's *own* object when nothing changed, so

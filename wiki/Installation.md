@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Python 3.10–3.13
+- Python 3.10–3.14
 - A GPU with a CUDA, Metal (macOS), or Vulkan backend. [Taichi](https://taichi-lang.org/) auto-selects the best available backend at startup — you don't configure this yourself.
 
 ## Install

@@ -3,8 +3,8 @@
 A field-driven lattice lowers to :class:`~.nodes.FieldThickness` or
 :class:`~.nodes.FieldBlend` with no field (``from_objects``): the lattice as it
 is. :func:`with_field` gives those nodes the scene's field while its Geometry
-Influence is on, as the Taichi renderer's ``evaluate_primitive`` samples
-``field_obj`` times ``field_influence_strength``. The field's samples are a
+Influence is on: ``field_obj`` sampled and scaled by
+``field_influence_strength``. The field's samples are a
 :class:`~.grids.Volume` kept on the field object, so one field is one structure;
 ``PointCloudField.update_field`` bumps ``version`` when it rewrites them.
 """

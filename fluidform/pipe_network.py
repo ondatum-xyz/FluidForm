@@ -269,8 +269,8 @@ def _direction_to_quat(direction) -> list:
     Returns
     -------
     list[float]
-        Quaternion ``[x, y, z, w]`` (matching the Taichi convention used
-        throughout FluidForm).
+        Quaternion ``[x, y, z, w]`` (the convention used throughout
+        FluidForm).
 
     Notes
     -----

@@ -3,7 +3,7 @@
 Tabs call these helpers instead of the raw gui methods where the custom
 panel (``panel.Panel``, ``gui.native == True``) has a richer control than
 GGUI's basic set — sections with summaries, segmented choices, wrapped
-hints, sliders with units. Against any other ``gui`` (Taichi GGUI, or the
+hints, sliders with units. Against any other ``gui`` (the GGUI-style
 fakes in Tests/) each helper falls back to exactly the plain calls and
 labels it always made, so the GGUI path and its tests are unchanged.
 
@@ -169,10 +169,10 @@ def requires(gui, ok: bool, message: str) -> bool:
 def f32_eq(a: float, b: float) -> bool:
     """Compare two floats with f32 epsilon tolerance.
 
-    Taichi GGUI sliders return values with float32 precision.  Reading
-    material properties from Python gives float64.  A direct ``!=``
-    comparison can return True every frame even when no slider has moved
-    (due to the f32->f64 round-trip), causing a spurious sync_objects_to_gpu
-    call and full BVH rebuild on every render() call.
+    Slider values can come back with float32 precision (GGUI's always did)
+    while material properties read from Python are float64. A direct ``!=``
+    comparison can then return True every frame even when no slider has
+    moved (the f32->f64 round-trip), causing a spurious
+    sync_objects_to_gpu() call on every frame.
     """
     return abs(a - b) < 1e-6

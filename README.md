@@ -39,9 +39,9 @@ pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.4.0"
 
 FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) is the plan for getting there.
 
-**Requirements:** Python 3.10–3.13 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/STEP export run on NumPy and need no GPU.
+**Requirements:** Python 3.10–3.14 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/STEP export run on NumPy and need no GPU.
 
-**What's tested where:** CI runs the test suite on macOS (Python 3.10 at the minimum dependency versions, Python 3.13 at the latest) and an install-and-export smoke test on Python 3.10 and 3.13. The GPU path (wgpu) is tested on Metal on a self-hosted Mac; Vulkan and DirectX 12 are untested. Reports from those platforms are welcome.
+**What's tested where:** CI runs the test suite on macOS (Python 3.10 at the minimum dependency versions, Python 3.14 at the latest) and an install-and-export smoke test on Python 3.10 and 3.14. The GPU path (wgpu) is tested on Metal on a self-hosted Mac; Vulkan and DirectX 12 are untested. Reports from those platforms are welcome.
 
 ---
 

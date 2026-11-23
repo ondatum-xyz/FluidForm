@@ -27,7 +27,7 @@ BACKEND = "auto"
 # Pairs (block, segment) the NumPy bake holds at once before it splits the work.
 _PAIR_LIMIT = 1 << 20
 # A group of segments splits while its box diagonal exceeds this many block half-diagonals.
-_SPLIT = 2.0
+_SPLIT = 4.0
 
 
 # ---------------------------------------------------------------------------
@@ -38,11 +38,11 @@ def _segment_tree(a, b, lo_off, hi_off):
     """Groups of segments for :func:`bake_numpy`: the segments sorted along a
     Morton curve of their midpoints, then runs of 1, 2, 4, ... of them.
 
-    Returns flat per-node arrays over every level (``node = start[level] + k``
+    Returns flat per-node arrays over every level (``node = first[level] + k``
     for run ``k`` of length ``2**level``): box ``lo``/``hi``, box diagonal,
-    the largest ``hi_off``, a representative segment (the run's first) and the
-    two children (-1 where none), and the run's place in ``order`` (the
-    sorted segments): ``order[start:start + count]``.
+    the largest ``hi_off``, a representative segment (the run's middle one)
+    and the two children (-1 where none), the level, the root, ``order`` (the
+    sorted segments) and each run's place in it: ``order[start:start + count]``.
     """
     n = len(a)
     mid = (a + b) * 0.5
@@ -60,7 +60,7 @@ def _segment_tree(a, b, lo_off, hi_off):
     while True:
         starts = np.arange(0, n, size)
         levels.append((np.minimum.reduceat(smin, starts), np.maximum.reduceat(smax, starts),
-                       np.maximum.reduceat(hi, starts), order[starts]))
+                       np.maximum.reduceat(hi, starts), order[np.minimum(starts + size // 2, n - 1)]))
         if len(starts) == 1:
             break
         size *= 2
@@ -85,6 +85,11 @@ def _segment_tree(a, b, lo_off, hi_off):
     return box_lo, box_hi, diag, hi_max, rep, child, level, int(first[-1]), order, start, count
 
 
+def _cols(x):
+    """The columns of an (N, 3) array as three contiguous float64 arrays."""
+    return tuple(np.ascontiguousarray(x[:, k], np.float64) for k in range(3))
+
+
 def bake_numpy(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off):
     """A ``res``-cubed float32 grid of ``min_s dist(p, s)`` at the cell centres.
 
@@ -102,10 +107,15 @@ def bake_numpy(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off):
     no point of the block is nearer it than that distance less the block's
     extent along the plane normal (less the group's largest ``hi_off``). The
     upper bound is the distance to the group's representative segment plus
-    the block's half-diagonal, less its ``lo_off``. Groups split while bigger
+    the block's half-diagonal, less its ``lo_off``; a block starts from its
+    parent's best (its points are the parent's). Groups split while bigger
     than their block. In each 2x2x2 block the nearest segment to the centre is
     evaluated at the eight cells, the plane bound per cell drops the rest
     that cannot beat it, and the survivors are evaluated.
+
+    The arithmetic runs on per-coordinate arrays (one gather per column)
+    rather than (M, 3) rows, and a descent step only revisits the pairs that
+    split.
     """
     a = np.asarray(seg_a, np.float64).reshape(-1, 3)
     b = np.asarray(seg_b, np.float64).reshape(-1, 3)
@@ -121,46 +131,46 @@ def bake_numpy(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off):
     inv_bb = np.where(bb > 0.0, 1.0 / np.where(bb > 0.0, bb, 1.0), 0.0)
     box_lo, box_hi, diag, hi_max, rep, child, level, root, order, run_start, run_count = \
         _segment_tree(a, b, lo_off, hi_off)
-    rep_lo = lo_off[rep]
+    # Per segment and per node, a column at a time.
+    SA, SB = _cols(a), _cols(ba)
+    NA, NB = _cols(a[rep]), _cols(ba[rep])
+    NI, NRLO = inv_bb[rep], lo_off[rep]
+    NLO, NHI = _cols(box_lo), _cols(box_hi)
+    leaf_node = level == 0
+    child0, child1 = child[:, 0].copy(), child[:, 1].copy()
     # Rounding slack: a leaf's box distance and its segment distance can tie.
     tol = 1e-9 * (1.0 + float(np.abs(gmin).max() + np.abs(cell).max() * res))
 
-    def seg_vec(p, s):
-        """``p`` less its nearest point on segment ``s`` (both (M, 3) / (M,))."""
-        pa = p - a[s]
-        bas = ba[s]
-        h = np.clip(np.einsum("ij,ij->i", pa, bas) * inv_bb[s], 0.0, 1.0)
-        pa -= bas * h[:, None]
-        return pa
+    def nearest_vec(cx, cy, cz, ax, ay, az, bx, by, bz, ib):
+        """The point less its nearest point on the segment ``a + t ba``, by column."""
+        px, py, pz = cx - ax, cy - ay, cz - az
+        h = (px * bx + py * by + pz * bz) * ib
+        np.clip(h, 0.0, 1.0, out=h)
+        px -= bx * h
+        py -= by * h
+        pz -= bz * h
+        return px, py, pz
 
-    def lower_shift(v, e):
-        """How much nearer than ``|v|`` a convex set can come to any point within
-        half-extents ``e`` of the point ``v`` away from its nearest point:
-        the set lies behind the plane through that point normal to ``v``."""
-        n = np.sqrt(np.einsum("ij,ij->i", v, v))
-        return n, np.einsum("ij,ij->i", np.abs(v), e) / np.where(n > 0.0, n, 1.0)
-
-    def bounds(c, e, hb, pb, pn):
+    def bounds(C, E, hb, pb, pn):
         """Per pair (block ``pb``, group ``pn``): a lower bound on the distance
         from any point of the block to any segment of the group, and an upper
         bound on the block's minimum (through the group's representative)."""
-        cp = c[pb]
-        v = seg_vec(cp, rep[pn])
+        cx, cy, cz = C[0][pb], C[1][pb], C[2][pb]
+        vx, vy, vz = nearest_vec(cx, cy, cz, NA[0][pn], NA[1][pn], NA[2][pn],
+                                 NB[0][pn], NB[1][pn], NB[2][pn], NI[pn])
+        dl = np.sqrt(vx * vx + vy * vy + vz * vz)
+        upper = dl + hb[pb] - NRLO[pn]
         # A single segment is its own tightest convex set; a group uses its box.
-        q = np.maximum(box_lo[pn] - cp, 0.0) + np.maximum(cp - box_hi[pn], 0.0)
-        q = np.where((level[pn] == 0)[:, None], v, q)
-        bd, shift = lower_shift(q, e[pb])
+        lf = leaf_node[pn]
+        q = []
+        for k, (c, v) in enumerate(((cx, vx), (cy, vy), (cz, vz))):
+            qk = np.maximum(NLO[k][pn] - c, 0.0) + np.maximum(c - NHI[k][pn], 0.0)
+            q.append(np.where(lf, np.abs(v), qk))
+        bd = np.sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2])
+        shift = (q[0] * E[0][pb] + q[1] * E[1][pb] + q[2] * E[2][pb]) / np.where(bd > 0.0, bd, 1.0)
         lower = np.maximum(bd - shift, 0.0) - hi_max[pn]
-        dl = np.sqrt(np.einsum("ij,ij->i", v, v))
-        upper = dl + hb[pb] - rep_lo[pn]
         # NaN (degenerate input): no upper bound, and never dropped.
         return np.where(np.isnan(lower), -np.inf, lower), np.where(np.isnan(upper), np.inf, upper)
-
-    def prune(pb, lower, upper):
-        """Which pairs (grouped by block) may hold their block's minimum."""
-        new = np.r_[True, pb[1:] != pb[:-1]]
-        best = np.fmin.reduceat(upper, np.flatnonzero(new))
-        return lower <= best[np.cumsum(new) - 1] + tol
 
     def leaves(pb, pn):
         """(block, leaf group) pairs: every single segment of each pair's group
@@ -169,20 +179,24 @@ def bake_numpy(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off):
         src = np.repeat(np.arange(len(pn)), k)
         return pb[src], np.repeat(run_start[pn], k) + np.arange(len(src)) - np.repeat(np.cumsum(k) - k, k)
 
-    def cells(bc, ext, c, pb, seg):
+    offs = np.array([[i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)])
+    out = np.full((res, res, res), np.inf)
+
+    def cells(bc, ext, C, pb, seg):
         """Fill the (up to 8) cells of the side-2 blocks ``bc`` (``ext`` 0/1 per
         axis: one or two cells along it) from candidate pairs (block ``pb``,
-        segment ``seg``). Each block's likeliest segment (nearest its centre)
-        is evaluated at its cells for an upper bound; the plane bound at the
-        block centre then gives every other pair a lower bound per cell, and
-        only the pairs under the upper bound are evaluated."""
+        segment ``seg``), grouped by block. Each block's likeliest segment
+        (nearest its centre) is evaluated at its cells for an upper bound; the
+        plane bound at the block centre then gives every other pair a lower
+        bound per cell, and only the pairs under the upper bound are evaluated."""
         new = np.r_[True, pb[1:] != pb[:-1]]
         starts = np.flatnonzero(new)
         rank = np.cumsum(new) - 1
         blk = pb[starts]
         nb = len(starts)
-        v = seg_vec(c[pb], seg)
-        dl = np.sqrt(np.einsum("ij,ij->i", v, v))
+        vx, vy, vz = nearest_vec(C[0][pb], C[1][pb], C[2][pb], SA[0][seg], SA[1][seg], SA[2][seg],
+                                 SB[0][seg], SB[1][seg], SB[2][seg], inv_bb[seg])
+        dl = np.sqrt(vx * vx + vy * vy + vz * vz)
         ok = np.all(offs[None] <= ext[blk][:, None, :], axis=2)            # (nb, 8)
         cc = 2 * bc[blk][:, None, :] + offs[None]                          # (nb, 8, 3)
         p_cell = gmin + (cc + 0.5) * cell
@@ -192,54 +206,90 @@ def bake_numpy(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off):
         first = np.minimum.reduceat(key, starts)
         cand = np.flatnonzero(key <= first[rank])
         likely = seg[cand[np.unique(rank[cand], return_index=True)[1]]]    # (nb,)
-        best = np.asarray(dist(p_cell.reshape(-1, 3), np.repeat(likely, 8)), np.float64).reshape(nb, 8)
-        best = np.where(np.isnan(best), np.inf, best)
+        best = np.asarray(dist(p_cell.reshape(-1, 3), np.repeat(likely, 8)), np.float64)
+        best = np.where(np.isnan(best), np.inf, best)                      # (nb * 8,)
 
-        # Lower bounds: n . delta_j at each cell j, n the unit vector from the
-        # segment's nearest point to the block centre.
-        w = v / np.where(dl > 0.0, dl, 1.0)[:, None] * cell
-        w0, w1, w2 = w[:, 0], w[:, 1], w[:, 2]
-        nd = np.stack([np.zeros_like(w0), w2, w1, w1 + w2, w0, w0 + w2, w0 + w1, w0 + w1 + w2], axis=1)
-        nd -= 0.5 * np.einsum("ij,ij->i", w, ext[pb])[:, None]
-        lower = np.maximum(dl[:, None] + nd, 0.0) - hi_off[seg][:, None]
-        r, j = np.nonzero((lower <= best[rank] + tol) & ok[rank] & (seg != likely[rank])[:, None])
+        # A pair that cannot beat the block's worst cell at any of its cells
+        # (no point of the block is nearer than dl less the half-diagonal) goes
+        # before the per-cell bounds.
+        worst = np.where(ok, best.reshape(nb, 8), -np.inf).max(axis=1)
+        hd = 0.5 * np.sqrt(((ext[blk] * cell) ** 2).sum(axis=1))
+        keep = ~(dl - hd[rank] - hi_off[seg] - tol > worst[rank])     # NaN stays
+        if not keep.all():
+            seg, rank, dl = seg[keep], rank[keep], dl[keep]
+            vx, vy, vz = vx[keep], vy[keep], vz[keep]
+
+        # Lower bounds: dl + n . delta_j at each cell j, n the unit vector from
+        # the segment's nearest point to the block centre, delta_j the cell's
+        # offset from the centre.
+        inv = 1.0 / np.where(dl > 0.0, dl, 1.0)
+        wx, wy, wz = vx * (inv * cell[0]), vy * (inv * cell[1]), vz * (inv * cell[2])
+        e = ext[blk][rank]
+        base = dl - 0.5 * (wx * e[:, 0] + wy * e[:, 1] + wz * e[:, 2])
+        L = np.empty((len(seg), 8))
+        L[:, 0] = base
+        L[:, 1] = base + wz
+        L[:, 2] = base + wy
+        L[:, 3] = L[:, 2] + wz
+        L[:, 4] = base + wx
+        L[:, 5] = L[:, 4] + wz
+        L[:, 6] = L[:, 4] + wy
+        L[:, 7] = L[:, 6] + wz
+        np.maximum(L, 0.0, out=L)
+        L -= hi_off[seg][:, None]
+        L -= tol
+        flat8 = rank[:, None] * 8 + np.arange(8)
+        m = (L <= best[flat8]) & ok[rank] & (seg != likely[rank])[:, None]
+        r, j = np.nonzero(m)
         if len(r):
             d = np.asarray(dist(p_cell[rank[r], j], seg[r]), np.float64)
-            D = np.full(lower.shape, np.inf)
-            D[r, j] = np.where(np.isnan(d), np.inf, d)
-            best = np.minimum(best, np.minimum.reduceat(D, starts, axis=0))
+            np.minimum.at(best, rank[r] * 8 + j, np.where(np.isnan(d), np.inf, d))
+        best = best.reshape(nb, 8)
         out[cc[ok][:, 0], cc[ok][:, 1], cc[ok][:, 2]] = best[ok]
 
-    out = np.full((res, res, res), np.inf)
-    offs = np.array([[i, j, k] for i in (0, 1) for j in (0, 1) for k in (0, 1)])
-
-    def refine(bc, bs, pb, pn):
-        # bc: (nB, 3) block coords at side bs; pairs (pb, pn) grouped by block.
+    def refine(bc, bs, pb, pn, ubest):
+        # bc: (nB, 3) block coords at side bs; pairs (pb, pn) grouped by block;
+        # ubest: an upper bound on each block's minimum (its parent's).
         lo = bc * bs
         hi = np.minimum(lo + bs, res) - 1
         c = gmin + ((lo + hi) * 0.5 + 0.5) * cell
         e = (hi - lo) * 0.5 * cell
         hb = np.linalg.norm(e, axis=1)
+        C, E = _cols(c), _cols(e)
         if bs == 1:                          # a 1-cell grid
             pb, pn = leaves(pb, pn)
             d = np.asarray(dist(c[pb], order[pn]), np.float64)
             out[0, 0, 0] = np.nanmin(np.r_[d, np.inf])
             return
-        lower, upper = bounds(c, e, hb, pb, pn)
+        lower, upper = bounds(C, E, hb, pb, pn)
+        best = ubest.copy()
+        np.minimum.at(best, pb, upper)
+        done = []
         while True:
-            keep = prune(pb, lower, upper)
-            pb, pn, lower, upper = pb[keep], pn[keep], lower[keep], upper[keep]
-            split = (level[pn] > 0) & (diag[pn] > _SPLIT * hb[pb])
+            keep = lower <= best[pb] + tol
+            pb, pn, lower = pb[keep], pn[keep], lower[keep]
+            split = ~leaf_node[pn]
+            split[split] = diag[pn[split]] > _SPLIT * hb[pb[split]]
+            if not split.all():
+                ns = ~split
+                done.append((pb[ns], pn[ns], lower[ns]))
             if not split.any():
                 break
-            # Split groups in place: each becomes its one or two children.
-            k = np.where(split, np.where(child[pn, 1] >= 0, 2, 1), 1)
-            src = np.repeat(np.arange(len(pn)), k)
-            j = np.arange(len(src)) - (np.cumsum(k) - k)[src]
-            fresh = split[src]
-            pb, pn = pb[src], np.where(fresh, child[pn[src], j], pn[src])
-            lower, upper = lower[src], upper[src]
-            lower[fresh], upper[fresh] = bounds(c, e, hb, pb[fresh], pn[fresh])
+            # Split groups: each becomes its one or two children.
+            sb, sn = pb[split], pn[split]
+            c1 = child1[sn]
+            two = c1 >= 0
+            pb = np.concatenate([sb, sb[two]])
+            pn = np.concatenate([child0[sn], c1[two]])
+            lower, upper = bounds(C, E, hb, pb, pn)
+            np.minimum.at(best, pb, upper)
+        pb = np.concatenate([d[0] for d in done])
+        pn = np.concatenate([d[1] for d in done])
+        lower = np.concatenate([d[2] for d in done])
+        keep = lower <= best[pb] + tol
+        pb, pn = pb[keep], pn[keep]
+        srt = np.argsort(pb, kind="stable")            # back to grouped by block
+        pb, pn = pb[srt], pn[srt]
         if bs == 2:
             # The blocks' cells, a batch of blocks at a time.
             ext = hi - lo
@@ -248,12 +298,12 @@ def bake_numpy(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off):
             pstart = np.searchsorted(pb, np.arange(len(bc)))
             b0 = 0
             while b0 < len(bc):
-                done = cum[b0 - 1] if b0 else 0.0
-                b1 = min(len(bc), max(int(np.searchsorted(cum, done + _PAIR_LIMIT, side="right")), b0 + 1))
+                done_n = cum[b0 - 1] if b0 else 0.0
+                b1 = min(len(bc), max(int(np.searchsorted(cum, done_n + _PAIR_LIMIT, side="right")), b0 + 1))
                 p0, p1 = pstart[b0], (pstart[b1] if b1 < len(bc) else len(pb))
                 qb, qn = leaves(pb[p0:p1] - b0, pn[p0:p1])
-                keep = prune(qb, *bounds(c[b0:b1], e[b0:b1], hb[b0:b1], qb, qn))
-                cells(bc[b0:b1], ext[b0:b1], c[b0:b1], qb[keep], order[qn[keep]])
+                Cb = tuple(col[b0:b1] for col in C)
+                cells(bc[b0:b1], ext[b0:b1], Cb, qb, order[qn])
                 b0 = b1
             return
         # Children: up to 8 blocks of side bs/2, each inheriting its parent's pairs.
@@ -263,6 +313,7 @@ def bake_numpy(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off):
         n_ch = valid.sum(axis=1)
         kids = ch[valid]                                             # grouped by parent
         parent = np.repeat(np.arange(len(bc)), n_ch)
+        kid_best = best[parent]
         cnt = np.bincount(pb, minlength=len(bc))
         cnt_start = np.cumsum(cnt) - cnt
         per_kid = cnt[parent]
@@ -275,16 +326,16 @@ def bake_numpy(grid_min, grid_size, res, seg_a, seg_b, dist, lo_off, hi_off):
             cum = np.cumsum(per_kid)
             e0 = 0
             while e0 < len(kids):
-                done = cum[e0 - 1] if e0 else 0
-                e1 = min(len(kids), max(int(np.searchsorted(cum, done + _PAIR_LIMIT, side="right")), e0 + 1))
+                done_n = cum[e0 - 1] if e0 else 0
+                e1 = min(len(kids), max(int(np.searchsorted(cum, done_n + _PAIR_LIMIT, side="right")), e0 + 1))
                 p0, p1 = new_start[e0], (new_start[e1] if e1 < len(kids) else total)
-                refine(kids[e0:e1], cs, new_pb[p0:p1] - e0, new_pn[p0:p1])
+                refine(kids[e0:e1], cs, new_pb[p0:p1] - e0, new_pn[p0:p1], kid_best[e0:e1])
                 e0 = e1
             return
-        refine(kids, cs, new_pb, new_pn)
+        refine(kids, cs, new_pb, new_pn, kid_best)
 
     top = 1 << max(0, int(np.ceil(np.log2(res))))
-    refine(np.zeros((1, 3), np.int64), top, np.zeros(1, np.int64), np.array([root]))
+    refine(np.zeros((1, 3), np.int64), top, np.zeros(1, np.int64), np.array([root]), np.full(1, np.inf))
 
     bad = ~np.isfinite(out)
     if bad.any():

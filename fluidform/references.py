@@ -8,13 +8,11 @@ class References(GeometryObject):
     Base class for reference geometries used in CAD-like workflows.
     These objects are typically used for visual guides and spatial reference.
     """
-    # SceneRenderer's `_is_grid_backed` duck-typed escape hatch (issue #85,
-    # same fix as PointCloud.py:13): every References subclass defines its
-    # `SDF` at class level (not per-instance), so `_is_grid_backed` couldn't
-    # detect it and `sync_objects_to_gpu` left type_id at its pre-filled -1 --
-    # dispatched nowhere, so RefPlane/RefLine/Gizmo never rendered (issue #89)
-    # regardless of scene or camera state. This opts them into the same
-    # type_id=33 direct-SDF dispatch grid-backed objects use.
+    # Marks these as grid-backed for the scene box (scene_renderer's
+    # `_is_grid_backed`, as for PointCloud): Scene._object_world_aabb then
+    # reads each subclass's bounds_min/bounds_max below, or falls back to the
+    # build volume when it has none (an unclipped RefPlane). The distance
+    # itself is each class's IR node (ir/from_objects.py).
     direct_sdf = True
 
     def __init__(self, **kwargs):
@@ -38,7 +36,7 @@ class RefPlane(References):
 
         # Scene-box bound (Scene._object_world_aabb, grid-backed branch): RefPlane
         # HAS a `center` attribute, so bounds_min/bounds_max here are read as
-        # LOCAL (re-offset by center + circumscribed-sphere expansion), not
+        # LOCAL (placed by center/orientation, all 8 corners), not
         # world space. Only set them when clipped -- an unclipped plane is a
         # genuinely infinite slab, and the sentinel/build-volume fallback
         # (used when no bounds attrs are present at all) is the correct,
@@ -92,7 +90,7 @@ class Gizmo(References):
 
         # Scene-box bound: Gizmo HAS a `center` attribute, so
         # Scene._object_world_aabb's grid-backed branch reads bounds_min/max
-        # as LOCAL (re-offset by center + circumscribed-sphere expansion).
+        # as LOCAL (placed by center/orientation, all 8 corners).
         # -2.5*thickness..size+10*thickness per axis conservatively covers
         # the origin sphere (radius 2*thickness) and each arrow tip. The
         # 10*thickness/2.5*thickness constants MUST match arrow_h/arrow_r
@@ -217,8 +215,9 @@ class RefImage(References):
         self.texture_image = img        # (H, W, 4) float32 RGBA, linear (the WGSL renderer's paint)
 
         # Scene-box bound: RefImage HAS a `center`, so bounds are LOCAL and get
-        # re-offset by center + circumscribed-sphere expansion. A sphere-
-        # radius cube is a conservative bound for any orientation.
+        # placed by center. The picture's plane comes from basis_u/basis_r,
+        # not `orientation`, so a sphere-radius cube is used: a conservative
+        # bound whatever the basis.
         rad = 0.5 * float(np.sqrt(self.width ** 2 + self.height ** 2)) + self.thickness
         self.bounds_min = (-rad, -rad, -rad)
         self.bounds_max = (rad, rad, rad)

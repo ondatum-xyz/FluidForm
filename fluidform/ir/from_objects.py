@@ -249,8 +249,6 @@ def _known(obj):
     from ..fractal_manifold import FractalManifold
     EvolvingSection, SectionStrip = _loaded("evolving_section", "EvolvingSection", "SectionStrip")
     MeshObject = _loaded("mesh_object", "MeshObject")
-    # (these two still store their state in Taichi fields: only an object of one
-    # implies Taichi is there)
     FluidSystem = _loaded("fluid_system", "FluidSystem")
     PointCloud = _loaded("point_cloud", "PointCloud")
     from ..primitives import (Box, LineSegments, Polyhedron, RevolutionSolid, Sphere,

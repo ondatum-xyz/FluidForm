@@ -207,7 +207,7 @@ class Polyhedron(Primitives):
         pts = np.asarray(points, dtype=np.float64).reshape(-1, 3)
         min_b, max_b = pts.min(axis=0), pts.max(axis=0)
 
-        # Calculate bounds for SceneRenderer
+        # Half-extent of the points about the origin
         self.bounds = Vec(np.maximum(np.abs(min_b), np.abs(max_b)))
 
         padding = 1.0
@@ -346,11 +346,9 @@ class Spline(Primitives):
     def __init__(self, points, radius=0.1, radii=None, closed=None, subdivisions=40, grid_res=64, adaptive=False, tolerance=0.01, **kwargs):
         super().__init__(**kwargs)
         
-        # Construction maths is NumPy float64 (issue #178). It used to be
-        # Python-scope ti.Vector arithmetic -- every op a Taichi call -- and an
-        # 80-point spline at subdivisions=40 took ~22 s. Python-scope
-        # ti.Vector elements are float64 too, so the results match the old
-        # code (Tests/test_issue178_spline_numpy.py pins that).
+        # Construction maths is NumPy float64 (issue #178); before that, an
+        # 80-point spline at subdivisions=40 took ~22 s.
+        # Tests/test_issue178_spline_numpy.py pins the results.
         ctrl_points = [np.asarray(p, dtype=np.float64).reshape(3) for p in points]
 
         if closed is None:
@@ -446,8 +444,8 @@ class Spline(Primitives):
 
     @staticmethod
     def _normalized(v):
-        """v / |v| along the last axis, the way ti.Vector.normalized() did
-        it (1/|v| times v, NaN for zero-length -- no epsilon)."""
+        """v / |v| along the last axis: 1/|v| times v, NaN for zero-length
+        (no epsilon)."""
         v = np.asarray(v, dtype=np.float64)
         return (1.0 / np.sqrt(np.sum(v * v, axis=-1, keepdims=True))) * v
 
@@ -469,7 +467,7 @@ class Spline(Primitives):
 
     def _transport_frames(self, tangents):
         """Parallel-transport normal/binormal along ``tangents`` (N, 3).
-        Sequential by nature; scalar-for-scalar the old ti.Vector loop."""
+        Sequential by nature."""
         num_spine = len(tangents)
         frames_n = np.empty((num_spine, 3))
         frames_b = np.empty((num_spine, 3))
