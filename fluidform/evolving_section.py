@@ -544,7 +544,9 @@ def _bisect_disc(levels):
             Q = P - c
             w, v = np.linalg.eigh(np.cov(Q.T))
             ax = v[:, 1] if w[1] > 1.05 * w[0] else np.array([-prev[1], prev[0]])
-            t = Q @ ax
+            # Not ``Q @ ax``: numpy 2's Accelerate matmul raises spurious
+            # divide/overflow/invalid flags here on Apple Silicon (#184).
+            t = Q[:, 0] * ax[0] + Q[:, 1] * ax[1]
             med = np.median(t)
             A, B = P[t <= med], P[t > med]
             deltas.append(0.5 * (B.mean(axis=0) - A.mean(axis=0)))     # A is at -delta, B at +delta
