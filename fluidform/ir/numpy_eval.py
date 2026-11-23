@@ -633,7 +633,9 @@ _EVAL[n.SectionSolid] = _section_solid
 
 def _fractal_segment(p, b, r):
     b = np.asarray(b, dtype=np.float64)
-    h = np.clip(p @ b / (b @ b), 0.0, 1.0)
+    # Written out, not `p @ b`: numpy 2's Accelerate matmul raises spurious
+    # overflow flags on this (the #184 family).
+    h = np.clip((p[:, 0] * b[0] + p[:, 1] * b[1] + p[:, 2] * b[2]) / (b @ b), 0.0, 1.0)
     return np.linalg.norm(p - h[:, None] * b, axis=1) - r
 
 
