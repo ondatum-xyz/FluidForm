@@ -223,10 +223,8 @@ class MeshObject(GeometryObject):
     def __init__(self, mesh_path, grid_res=64, up_axis='y', place_on_floor=False, **kwargs):
         material = kwargs.pop('material', None)
         super().__init__(**kwargs)
-        # MeshObject owns its own voxel grid and bypasses evaluate_primitive
-        # via the type_id=33 grid-backed dispatch. Phase 2 will unify it with
-        # the scene-level narrow-band grid; until then, keep on the analytic
-        # path.
+        # MeshObject owns its own voxel grid (the IR's GridSDF), so it stays
+        # out of the scene's baked SDF grid and is evaluated alongside it.
         self.bakeable = False
 
         if material is not None:

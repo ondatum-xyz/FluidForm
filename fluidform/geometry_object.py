@@ -29,11 +29,11 @@ def _mat_value(name, value):
 @dataclass(eq=False)
 class Material:
     """An object's surface: base colour, opacity, metal/roughness, index of
-    refraction, emission and a clear coat. Every field defaults to zero, as the
-    Taichi struct it replaces did (``GeometryObject`` passes its own defaults).
+    refraction, emission and a clear coat. Every field defaults to zero
+    (``GeometryObject`` passes its own defaults).
 
     ``color`` and ``radiance`` are stored as :class:`~fluidform.vec.Vec` (a
-    tuple, list, array or ``ti.Vector`` is accepted); the rest as floats.
+    tuple, list or array is accepted); the rest as floats.
 
     Clearcoat: a clear dielectric layer (F0 = 0.04) over the base, e.g. a glossy
     glaze over ceramic. ``coat`` = layer weight (0 = off, the default);
@@ -63,8 +63,8 @@ class Material:
         return Material(**{f.name: np.copy(getattr(self, f.name)) for f in fields(self)})
 
 
-#: Attributes stored as a Vec when set to a vector (a tuple, list, 1-D array or
-#: ``ti.Vector``): ``obj.center = (1, 2, 3)`` then reads back as ``obj.center.x``.
+#: Attributes stored as a Vec when set to a vector (a tuple, list or 1-D array):
+#: ``obj.center = (1, 2, 3)`` then reads back as ``obj.center.x``.
 VECTOR_ATTRS = frozenset({
     "center", "orientation", "position", "bounds", "radii", "normal", "start", "end",
     "grid_min", "grid_max", "grid_size", "inv_grid_size", "bounds_min", "bounds_max",
@@ -100,8 +100,7 @@ class GeometryObject:
 
     # Mechanical properties for structural analysis (fluidform.physics,
     # issue #114): a MechanicalMaterial, or None when unset. Python-side
-    # only, like `name`/`info` — never read by a
-    # render kernel.
+    # only, like `name`/`info` — never read by the renderer.
     mechanical = None
 
     # SDF IR (Docs/SDF_IR.md): every operator appends a function (base node ->
@@ -133,7 +132,7 @@ class GeometryObject:
         self.orientation = Vec(0.0, 0.0, 0.0, 1.0)
 
         # Identity for interrogation / picking. Purely a Python-side label —
-        # never read by any kernel.
+        # never read by the renderer.
         # `name=None` falls back to the class name via `display_name`, so
         # every object is describable even if the caller never sets one.
         self.name = name
@@ -170,10 +169,10 @@ class GeometryObject:
         self.csg_other = None
         self.csg_k = 0.0
         # Live scene visibility toggle (runtime-only — not persisted by
-        # SceneIO). When False, this object is skipped by every SDF query
-        # (visibility, shadows, reflections/glass, the SDF-cache bake, and
-        # voxel export all funnel through Scene._eval_obj_sdf, so a single
-        # flag there covers all of them) without removing it from the scene.
+        # SceneIO). When False, the renderer doesn't draw this object
+        # (ir.from_scene.hidden), and the grid sampling behind the SDF-cache
+        # bake and the exports (scene_sampling) leaves it out, without
+        # removing it from the scene.
         # Call scene.sync_objects_to_gpu() after changing this for it to
         # take effect, same as any other live object edit.
         self.enabled = True
@@ -289,8 +288,8 @@ class GeometryObject:
         return self._ir_snapshot()()
 
     def evaluate(self, points, backend: str = "numpy"):
-        """Signed distance at each row of ``points`` (shape (N, 3)), without
-        Taichi: through the IR on NumPy (float64) or, with
+        """Signed distance at each row of ``points`` (shape (N, 3)), through
+        the IR on NumPy (float64) or, with
         ``backend="wgsl"``, on the GPU through wgpu."""
         tree = self.to_ir()
         if backend == "numpy":
@@ -332,7 +331,7 @@ class GeometryObject:
         """Builder for a CSG operand's tree, captured at composition time."""
         if isinstance(other, GeometryObject):
             from .ir import from_objects
-            from_objects.prepare(other)  # its tree is built at kernel trace time
+            from_objects.prepare(other)  # caches its grid / section data before to_ir()
             return other._ir_snapshot()
         if callable(getattr(other, "to_ir", None)):
             return other.to_ir

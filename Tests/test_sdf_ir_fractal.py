@@ -149,11 +149,30 @@ def test_wgsl():
           float(ok.mean()) >= 0.999, f"{int(near.sum())} points")
 
 
+def test_no_spurious_warnings():
+    """The segment projection used `p @ b`, whose Accelerate matmul raised
+    spurious overflow flags under numpy 2 (the #184 family)."""
+    import warnings
+    for name in CASES:
+        obj = build(name)
+        tree = obj.to_ir()
+        pts = points(obj)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            try:
+                d = numpy_eval.evaluate(tree, pts)
+                ok, detail = bool(np.isfinite(d).all()), ""
+            except RuntimeWarning as e:
+                ok, detail = False, str(e)
+        check(f"{name}: evaluates clean under warnings-as-errors", ok, detail)
+
+
 if __name__ == "__main__":
     test_routing()
     test_backends()
     test_analysis()
     test_wgsl()
+    test_no_spurious_warnings()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

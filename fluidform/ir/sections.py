@@ -344,6 +344,41 @@ def _soft_abs(x, e):
     return np.where((e > 1e-6) & (a < e), soft, a)
 
 
+def _stations(s):
+    """(the distinct s values, each point's index into them -- or None when
+    there is only one). The section reports and bakes evaluate a whole grid
+    at one s, so whatever depends on s alone is worked out once."""
+    s = np.atleast_1d(np.asarray(s, dtype=np.float64))
+    if len(s) and s.min() == s.max():
+        return s[:1], None
+    return np.unique(s, return_inverse=True)
+
+
+def _at(a, inv, sel=slice(None)):
+    """Per-station values ``a`` for the points: the one row when ``inv`` is None, else gathered."""
+    return a[0] if inv is None else a[inv[sel]]
+
+
+def _nearest(p, cx, cy):
+    """Distance from each point to its nearest centre (cx, cy: (N,) shared, or
+    (M, N) per point): the square root of the least squared distance -- the
+    same number as the least ``norm`` -- one centre at a time, so no (M, N, 2)
+    block is built. Points go in cache-sized runs."""
+    best = np.full(len(p), np.inf)
+    for a in range(0, len(p), _NEAREST_RUN):
+        run = slice(a, a + _NEAREST_RUN)
+        px, py, b = p[run, 0], p[run, 1], best[run]
+        rx, ry = (cx, cy) if cx.ndim == 1 else (cx[run], cy[run])
+        for j in range(cx.shape[-1]):
+            dx = px - rx[..., j]
+            dy = py - ry[..., j]
+            np.minimum(b, dx * dx + dy * dy, out=b)
+    return np.sqrt(best)
+
+
+_NEAREST_RUN = 16384
+
+
 class _Splitting(_Gen):
     def table(self):
         return np.asarray(self.section._lv)
@@ -393,44 +428,48 @@ class _Splitting(_Gen):
     def np_fold(self, p, s):
         """(u (N, 2), web, |dF/ds| bound, r, lift rate): p in its nearest channel's frame (``SplittingSection._fold``)."""
         g, rows = self.section, self._rows
-        s = np.asarray(s, dtype=np.float64)
-        r, drs = self._radius(s)
+        # What depends on s alone is worked out per distinct s (usually one).
+        su, inv = _stations(s)
+        r, drs = (_at(v, inv) for v in self._radius(su))
         u = p.astype(np.float64).copy()
         gs = drs * (1.0 + g.lobe_depth)
         web = np.full(len(u), 1e9)
         wg = np.zeros(len(u))
         for k in range(g.levels):
-            pw, pd = _progress(rows[k, 0], rows[k, 1], s, g.symmetric)
+            pw, pd = (_at(v, inv) for v in _progress(rows[k, 0], rows[k, 1], su, g.symmetric))
             length = rows[k, 2]
             o = length * pw
             dirk = rows[k, 3:5]
+            # Projections by hand, not ``u @ nn``: numpy 2's Accelerate matmul
+            # raises spurious FP flags (#184).
             if g.pointed:
                 for f in range(g.n_folds):
                     nn = rows[k, 5 + 2 * f:7 + 2 * f]
-                    d = u @ nn
+                    d = u[:, 0] * nn[0] + u[:, 1] * nn[1]
                     u = u + (np.abs(d) - d)[:, None] * nn
                 half = r * (1.0 - pw / g.web_close)
                 lw, ld = _ramp(g.web_close, 1.0, pw)
-                t0 = np.array([-dirk[1], dirk[0]])
                 ok = (o > 1e-4) & (lw < 1.0)
-                rb = np.stack([u @ dirk, u @ t0], axis=1)
-                with np.errstate(invalid="ignore", divide="ignore"):
-                    wr = _rhombus_v(rb, o, np.maximum(half, 1e-9))
-                wsg = np.hypot(np.maximum(np.abs(rb[:, 0]) - o, 0.0), rb[:, 1]) + lw * (length + r)
-                wd = np.where(half > 0.0, wr, wsg)
-                web = np.where(ok, np.minimum(web, wd), web)
+                if np.any(ok):
+                    rb = np.stack([u[:, 0] * dirk[0] + u[:, 1] * dirk[1], u[:, 1] * dirk[0] - u[:, 0] * dirk[1]], axis=1)
+                    with np.errstate(invalid="ignore", divide="ignore"):
+                        wr = _rhombus_v(rb, o, np.maximum(half, 1e-9))
+                    wsg = np.hypot(np.maximum(np.abs(rb[:, 0]) - o, 0.0), rb[:, 1]) + lw * (length + r)
+                    wd = np.where(half > 0.0, wr, wsg)
+                    web = np.where(ok, np.minimum(web, wd), web)
                 gs = gs + (length + r / g.web_close) * np.abs(pd) + drs
                 wg = wg + np.abs(ld * pd) * (length + r)
             else:
                 e = g.blend * r * pw * (1.0 - pw) * 4.0
                 for f in range(g.n_folds):
                     nn = rows[k, 5 + 2 * f:7 + 2 * f]
-                    d = u @ nn
+                    d = u[:, 0] * nn[0] + u[:, 1] * nn[1]
                     u = u + (_soft_abs(d, e) - d)[:, None] * nn
                 gs = gs + g.n_folds * 2.0 * g.blend * (r * np.abs(pd) + drs)
-            u = u - o[:, None] * dirk
+            u = u - np.asarray(o)[..., None] * dirk
             gs = gs + length * np.abs(pd)
-        return u, web, gs, r, wg
+        n = len(u)
+        return u, web, np.broadcast_to(gs, n).copy(), np.broadcast_to(r, n).copy(), np.broadcast_to(wg, n).copy()
 
     @staticmethod
     def with_lift(d, web, gs, r, wg):
@@ -616,7 +655,9 @@ class _Disc(_Gen):
     def np_eval(self, p, s):
         g = self.section
         K = g.levels
-        s = np.asarray(s, dtype=np.float64)
+        # Everything but the points' own distances depends on s alone: work it
+        # out per distinct s (usually one), then read it per point.
+        s, inv = _stations(s)
         ws = np.empty((len(s), K))
         dws = np.empty((len(s), K))
         for k in range(K):
@@ -630,29 +671,39 @@ class _Disc(_Gen):
             sc = a + g.t_close * (b - a)
             lift[:, k], dl = _ramp(sc, b, s)
             gs = gs + np.abs(dl) * (self._lvl[k, 2] + r)
-        N = self._off.shape[0]
-        # (M, K) @ (K, N*2): a BLAS matmul, far faster than the equivalent einsum.
-        c = (ws @ self._off.transpose(1, 0, 2).reshape(K, N * 2)).reshape(len(s), N, 2)
-        d = np.linalg.norm(p[:, None, :] - c, axis=2).min(axis=1) - r
+        # Leaf centres per station, summed level by level. (Not a BLAS matmul:
+        # numpy 2's Accelerate one raises spurious FP flags, as in #184.)
+        c = ws[:, 0, None, None] * self._off[None, :, 0, :]
+        for k in range(1, K):
+            c = c + ws[:, k, None, None] * self._off[None, :, k, :]
+        rp = _at(r, inv)
+        d = _nearest(p, _at(c[..., 0], inv), _at(c[..., 1], inv)) - rp
         if g.pointed:
             for k in range(K):
-                wk = ws[:, k]
-                half = r * (1.0 - wk / g.web_close)
-                ok = (wk > 1e-4) & (lift[:, k] < 1.0)
+                wk = _at(ws[:, k], inv)
+                half = rp * (1.0 - wk / g.web_close)
+                ok = (wk > 1e-4) & (_at(lift[:, k], inv) < 1.0)
+                if not np.any(ok):
+                    continue
                 for nd in range((1 << k) - 1, (2 << k) - 1):
                     first = int(self._nodes[nd, 0])
-                    cc = ws[:, :k] @ self._off[first, :k]
+                    cc = np.zeros((len(s), 2))
+                    for j in range(k):
+                        cc = cc + ws[:, j, None] * self._off[first, j]
+                    cc = _at(cc, inv)
                     dl = self._nodes[nd, 1:3]
                     ln = float(np.linalg.norm(dl))
                     u = dl / max(ln, 1e-9)
                     q = p - cc
-                    rb = np.stack([q @ u, q @ np.array([-u[1], u[0]])], axis=1)
+                    rb = np.stack([q[:, 0] * u[0] + q[:, 1] * u[1], q[:, 1] * u[0] - q[:, 0] * u[1]], axis=1)
                     with np.errstate(invalid="ignore", divide="ignore"):
                         wd = _rhombus_v(rb, ln * wk, np.maximum(half, 1e-9))
-                    seg = np.hypot(np.maximum(np.abs(rb[:, 0]) - ln * wk, 0.0), rb[:, 1]) + lift[:, k] * (ln + r)
-                    wd = np.where(half > 0.0, wd, seg)
+                    if not np.all(half > 0.0):
+                        seg = (np.hypot(np.maximum(np.abs(rb[:, 0]) - ln * wk, 0.0), rb[:, 1])
+                               + _at(lift[:, k], inv) * (ln + rp))
+                        wd = np.where(half > 0.0, wd, seg)
                     d = np.where(ok, np.minimum(d, wd), d)
-        return d, np.ones_like(d), gs
+        return d, np.ones_like(d), np.broadcast_to(_at(gs, inv), d.shape).copy()
 
     def wgsl(self, g, at):
         sec = self.section
@@ -842,11 +893,17 @@ class _Transition(_Gen):
         d0, z0 = np.zeros(len(s)), np.zeros(len(s))
         if early.any():
             d0[early], _, z0[early] = self.disc.np_eval(p[early], s[early])
-        w, dw = _ramp(t.morph_start, t.morph_end, s)
+        su, inv = _stations(s)
+        w, dw = _ramp(t.morph_start, t.morph_end, su)
         ca = np.asarray(t._ca).astype(np.float64)
         cb = np.asarray(t._cb).astype(np.float64)
         c = ca[None] + w[:, None, None] * (cb - ca)[None]
-        d1 = np.linalg.norm(p[:, None, :] - c, axis=2).min(axis=1) - t.r
+        # The leaf field only after the morph starts, likewise.
+        late = ~early
+        d1 = np.zeros(len(s))
+        if late.any():
+            d1[late] = _nearest(p[late], _at(c[..., 0], inv, late), _at(c[..., 1], inv, late)) - t.r
+        dw = np.broadcast_to(_at(dw, inv), s.shape)
         return (np.where(early, d0, d1), np.ones_like(d0), np.where(early, z0, t.max_move * dw))
 
     def np_envelope_dist(self, p, s):
@@ -988,12 +1045,24 @@ class _Fingering(_Gen):
         win = np.asarray(g._win).astype(np.float64)
         m = len(p)
         s = np.broadcast_to(np.asarray(s, dtype=np.float64), (m,))
-        u = p.astype(np.float64).copy()
-        J = np.tile(np.eye(2), (m, 1, 1))
-        us = np.zeros((m, 2))
+        # Point, Jacobian and s-derivative as columns (no (m, 2, 2) einsums).
+        ux, uy = p[:, 0].astype(np.float64), p[:, 1].astype(np.float64)
+        j00, j01, j10, j11 = np.ones(m), np.zeros(m), np.zeros(m), np.ones(m)
+        usx, usy = np.zeros(m), np.zeros(m)
+        su, inv = _stations(s)
         for i in range(g.n):
+            if inv is None:
+                # One s (a bake or report station): a vortex outside its
+                # window moves nothing, so skip it before touching the points.
+                w, dw = _ramp(win[i, 0], win[i, 1], su)
+                if g.symmetric:
+                    dn, ddn = _ramp(win[i, 0], win[i, 1], 1.0 - su)
+                    w, dw = w * dn, dw * dn - w * ddn
+                if not ((w[0] > 0.0) or (dw[0] != 0.0)):
+                    continue
             v = vort[i]
-            r2 = ((u - v[:2]) ** 2).sum(axis=1)
+            dx, dy = ux - v[0], uy - v[1]
+            r2 = dx * dx + dy * dy
             rho2 = v[2] * v[2]
             idx = np.flatnonzero(r2 < rho2)          # the vortex moves only its own disc
             if not len(idx):
@@ -1007,27 +1076,28 @@ class _Fingering(_Gen):
             idx, w, dw = idx[keep], w[keep], dw[keep]
             if not len(idx):
                 continue
-            d = u[idx] - v[:2]
+            dx, dy = dx[idx], dy[idx]
             x = r2[idx] / rho2
             gg = (1.0 - x) ** 2
             g_r = -4.0 * (1.0 - x) / rho2
             alpha = v[3] * w * gg
             ca, sa = np.cos(alpha), np.sin(alpha)
-            q = np.stack([ca * d[:, 0] - sa * d[:, 1], sa * d[:, 0] + ca * d[:, 1]], axis=1)
-            dq = np.stack([-q[:, 1], q[:, 0]], axis=1)
-            ga = (v[3] * w * g_r)[:, None] * d
-            M = np.empty((len(idx), 2, 2))
-            M[:, 0, 0] = ca + dq[:, 0] * ga[:, 0]
-            M[:, 0, 1] = -sa + dq[:, 0] * ga[:, 1]
-            M[:, 1, 0] = sa + dq[:, 1] * ga[:, 0]
-            M[:, 1, 1] = ca + dq[:, 1] * ga[:, 1]
-            J[idx] = np.einsum("mab,mbc->mac", M, J[idx])
-            us[idx] = np.einsum("mab,mb->ma", M, us[idx]) + dq * (v[3] * dw * gg)[:, None]
-            u[idx] = v[:2] + q
+            qx, qy = ca * dx - sa * dy, sa * dx + ca * dy
+            gr = v[3] * w * g_r
+            gax, gay = gr * dx, gr * dy
+            m00, m01 = ca - qy * gax, -sa - qy * gay
+            m10, m11 = sa + qx * gax, ca + qx * gay
+            a00, a01, a10, a11 = j00[idx], j01[idx], j10[idx], j11[idx]
+            j00[idx], j01[idx] = m00 * a00 + m01 * a10, m00 * a01 + m01 * a11
+            j10[idx], j11[idx] = m10 * a00 + m11 * a10, m10 * a01 + m11 * a11
+            e = v[3] * dw * gg
+            bx, by = usx[idx], usy[idx]
+            usx[idx], usy[idx] = (m00 * bx + m01 * by) - qy * e, (m10 * bx + m11 * by) + qx * e
+            ux[idx], uy[idx] = v[0] + qx, v[1] + qy
         nv = np.array(g.normal, dtype=np.float64)
-        grad = np.einsum("mba,b->ma", J, nv)
-        return (u[:, 0] * nv[0] + u[:, 1] * nv[1], np.linalg.norm(grad, axis=1),
-                np.abs(us[:, 0] * nv[0] + us[:, 1] * nv[1]))
+        gx, gy = j00 * nv[0] + j10 * nv[1], j01 * nv[0] + j11 * nv[1]
+        return (ux * nv[0] + uy * nv[1], np.sqrt(gx * gx + gy * gy),
+                np.abs(usx * nv[0] + usy * nv[1]))
 
     def np_level_distance(self, p, s, li, dg):
         g = self.section

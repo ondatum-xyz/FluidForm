@@ -255,6 +255,12 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "field_splat",
+        "file":    "test_field_splat.py",
+        "desc":    "PointCloudField splat: NumPy = brute force; WGSL = NumPy to float32 rounding with the same empty cells (50k/500k clouds, random far-off boxes, float64/NaN/inf/far points, boundary points and cutoff pairs handed back, chunks, slabs, hand-back overflow); BACKEND numpy/wgsl/auto (WGSL cases need wgpu)",
+        "timeout": 120,
+    },
+    {
         "name":    "wgsl_field",
         "file":    "test_wgsl_field.py",
         "desc":    "A Scene's point-cloud field in the WGSL renderer: field-driven lattices as FieldThickness/FieldBlend nodes on NumPy/WGSL vs Scene.rendered_sdf, the Field tab (strength, influence) and update_field in the window, Show Volumetric's heat map, export sampling (needs wgpu)",
@@ -352,6 +358,31 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "issue184_bisect_disc_warnings",
+        "file":    "test_issue184_bisect_disc_warnings.py",
+        "desc":    "Issue #184 regression: _bisect_disc (levels 1-8) and DiscSplittingSection build under warnings-as-errors (no spurious Accelerate matmul FP flags); the elementwise projection equals Q @ ax",
+        "timeout": 60,
+    },
+    {
+        "name":    "section_stations",
+        "file":    "test_section_stations.py",
+        "desc":    "Section generators at one station (coral reports, FingeringSection bake): nearest-centre = least norm bit for bit; _Disc/_Transition = the pre-0.4.1 formulas to 1e-12; one-s grid = same points among other s, bit for bit, for every coral section; no FP warnings under warnings-as-errors",
+        "timeout": 120,
+    },
+    {
+        "name":    "issue177_leaf_boxes",
+        "file":    "test_issue177_leaf_boxes.py",
+        "desc":    "Issue #177 regression: a local-frame grid-backed object's scene box (Polyhedron, RevolutionSolid, EvolvingSection, FractalManifold; unrotated and rotated) is its local box's 8 placed corners, not a rotation-safe cube, and still holds the solid",
+        "timeout": 180,
+    },
+    {
+        "name":    "issue186_tpms_bounds",
+        "tags":    ["gpu"],
+        "file":    "test_issue186_tpms_bounds.py",
+        "desc":    "Issue #186 regression: every TPMS lattice's distance is a lower bound (sampled max |grad| <= GRAD, NORM * GRAD <= 1, pairwise slope <= 1, d <= fine-march first hit) and sphere tracing never steps through a thin wall; WGSL = NumPy",
+        "timeout": 180,
+    },
+    {
         "name":    "issue171_rounded_cylinder",
         "file":    "test_issue171_rounded_cylinder.py",
         "desc":    "Issue #171 regression: RoundedCylinder is `radius` wide and `height` tall — SDF probes (side, top, rounded corner, centre) on .SDF and evaluate(), tight aabb_hint",
@@ -369,6 +400,13 @@ SUITES: list[dict] = [
         "file":    "test_issue175_step_tessellated.py",
         "desc":    "Issue #175 regression: export_step writes faceted STEP solids (voids for cavities) for grid edits and CSG, no PLY/temp files; STEP length unit is millimetres; OpenCascade read-back when OCP is installed",
         "timeout": 600,
+    },
+    {
+        "name":    "issue202_step_merge",
+        "tags":    ["gpu"],
+        "file":    "test_issue202_step_merge.py",
+        "desc":    "Issue #202 regression: tessellated STEP writes coplanar marching-cubes triangles as polygon faces (outer loop + holes, tight plane tolerance; pinches and off-plane vertices stay triangles); shelled cube and holed box shrink >5x in faces and read back in OpenCascade as valid solids of the mesh's volume when OCP is installed",
+        "timeout": 300,
     },
     {
         "name":    "issue174_grid_plate",

@@ -566,12 +566,8 @@ class Scene:
         #           tracer in a wgpu window, fluidform/viewer.py); "taichi" raises.
         #           A headless scene renders on it too (render(), precompile(),
         #           frame_image()), with no window, wherever wgpu finds an adapter.
-        # verbose : print the compile-cost breakdown (compile_profile()) at the
-        #           top of precompile(). Compile time is driven by *kernel*
-        #           complexity — distinct primitive types, CSG, grid-backed
-        #           objects — not by object count or render quality, and none
-        #           of those are visible from the scene script. See
-        #           compile_profile() for what each row costs.
+        # verbose : kept for old scripts; nothing reads it now (it printed the
+        #           Taichi renderer's compile-cost breakdown).
         self.verbose = bool(verbose)
         # Every Scene, headless or windowed, declares the version (once per
         # process); a windowed one prints it under the ASCII banner below.
@@ -785,13 +781,8 @@ class Scene:
         #   path-trace for its entire lane group, so per-pixel skipping saved
         #   little real time. Whole tiles converging together let entire warps
         #   exit early.
-        # Primary-ray hit distance written by render_raytrace_motion, read by
-        # composite_overlays (issue #81). The build-volume/slice overlay used
-        # to be composited inside the motion kernel, which pulled a full copy
-        # of render_overlays — and with it a third copy of the BVH walk — into
-        # the tier-0 kernel's IR (13.4 s of a 25.2 s cold compile). Running it
-        # as a separate pass over rt_accum needs only the depth the motion
-        # kernel already computed, so the overlay is pixel-identical.
+        # rt_tile, _rt_tile_res and _rt_compiled are left from the Taichi
+        # renderer; the WGSL renderer (ir/progressive.py) doesn't read them.
         self.rt_tile         = 8  # NxN block size for tile-aggregated convergence
         self._rt_tile_res    = ((res[0] + self.rt_tile - 1) // self.rt_tile,
                                  (res[1] + self.rt_tile - 1) // self.rt_tile)
@@ -814,10 +805,8 @@ class Scene:
         #                  some inner reflections — accept the trade for ~2×
         #                  speedup.  Bounce 0 is the primary hit, so 3 = up to
         #                  2 indirect bounces.
-        # rt_motion_max_bounces : depth for the cheap motion-preview kernel
-        #                         used while the camera is panning / zooming.
-        # rt_motion_max_steps   : sphere-trace step budget for the motion kernel
-        #                         (vs 256 for the quality kernel).
+        # rt_motion_max_bounces : depth for the cheap motion preview used
+        #                         while the camera is panning / zooming.
         self.rt_max_bounces        = 3
         self.rt_motion_max_bounces = 1
 
@@ -854,7 +843,7 @@ class Scene:
         # MIS / NEE groundwork: flag controls whether future MIS weights are
         # applied to direct-light (NEE) and BSDF-scatter contributions.
 
-        # Initialize background color vector for kernel
+        # Background colour (an explicit one overrides the theme's)
         if self.background_color is not None:
             # After set_theme() above, which sets active_theme_bg from the theme.
             self.active_theme_bg = as_vec(self.background_color, 3)
@@ -933,8 +922,8 @@ class Scene:
         self.slice_sdf_density = self.slice_sdf_density_nom
 
         # --- SDF Voxel Grid (RISC Phase 2) ---
-        # The grid caches the scene's SDF so render kernels can replace
-        # per-step analytic dispatch with a single trilinear sample.
+        # The grid caches the scene's SDF so the renderer can replace
+        # per-step analytic evaluation with a single trilinear sample.
         # `_grid_dirty` tracks staleness; `render()` auto-rebakes lazily.
         self.use_sdf_cache = 0
         # Issue #59: Python-side persistent preference behind use_sdf_cache.
@@ -1070,7 +1059,7 @@ class Scene:
 
     @property
     def sdf_cache(self) -> bool:
-        """Whether render kernels sample the baked 256³ SDF grid instead of
+        """Whether the renderer samples the baked 256³ SDF grid instead of
         evaluating the analytic BVH live at every sphere-trace step.
 
         Off by default: the grid's trilinear filtering softens sharp edges,
@@ -1498,7 +1487,7 @@ class Scene:
         # Phase 8: signal render() to restart RT accumulation gracefully.
         self._scene_dirty = True
 
-        # has_analytic_layer tells render kernels whether to supplement the
+        # has_analytic_layer tells the renderer whether to supplement the
         # grid sample with the objects themselves (needed when non-bakeable
         # refs/meshes/fluids are present).
         has_analytic = self.has_analytic_objects
@@ -1590,7 +1579,7 @@ class Scene:
     def freeze_fluid(self, fluid_system, filename=None, resolution=128, bounds=None):
         """Freeze a FluidSystem's current particle state into a static STL mesh.
 
-        Evaluates `fluid_system.SDF(p)` over a dense voxel grid, extracts the
+        Evaluates the fluid's IR over a dense voxel grid, extracts the
         isosurface at level 0 via marching cubes, and optionally writes an STL.
 
         Parameters
@@ -2086,20 +2075,13 @@ class Scene:
                 # world-space already (Spline/Sweep/LineSegments/MeshObject)
                 wmin, wmax = gmin_np, gmax_np
             else:
-                # local-frame (Polyhedron/RevolutionSolid): a circumscribing
-                # sphere, so an arbitrary rotation can't escape the box
-                c = np.array([float(center[0]), float(center[1]), float(center[2])])
-                local_mid = (gmin_np + gmax_np) * 0.5
-                local_half_radius = float(np.linalg.norm((gmax_np - gmin_np) * 0.5))
-                orientation = getattr(obj, 'orientation', None)
-                if orientation is not None:
-                    q = np.array([float(orientation[0]), float(orientation[1]),
-                                  float(orientation[2]), float(orientation[3])])
-                    world_mid = c + _quat_rotate_np(q, local_mid)
-                else:
-                    world_mid = c + local_mid
-                wmin = world_mid - local_half_radius
-                wmax = world_mid + local_half_radius
+                # local-frame (Polyhedron, RevolutionSolid, evolving sections,
+                # the fractal manifold): the box's 8 corners placed by
+                # center/orientation -- the exact box unrotated. (It was a
+                # circumscribing sphere's cube whatever the rotation, up to
+                # 5x the volume: #177.)
+                wmin, wmax = _world_aabb_from_local(center, getattr(obj, 'orientation', None),
+                                                    gmin_np, gmax_np)
             return np.asarray(wmin, dtype=np.float64), np.asarray(wmax, dtype=np.float64), unbounded
 
         # Issue #66: aabb_hint() is the conservative bound of every analytic
@@ -2203,11 +2185,10 @@ class Scene:
             # and friends call this unconditionally regardless of mode, so this
             # must no-op rather than raise on self.canvas/self.window being None.
             return
-        # Every real call site starts a new boot sequence at progress=None or
-        # 0.0 and ends it at 1.0 (precompile()'s 3 stages, the one-time RT
-        # kernel compile's 2 calls, the one-shot "Initializing Renderer..."
-        # flash) — so a fresh/near-zero progress value is our cue to start
-        # accumulating a new log rather than appending to the old one.
+        # Every call site starts a new boot sequence at progress=None or 0.0
+        # and ends it at 1.0 (viewer.Viewer.precompile's two calls), so a
+        # fresh/near-zero progress value is our cue to start accumulating a
+        # new log rather than appending to the old one.
         if progress is None or progress <= 0.0:
             self._boot_log = []
         self._boot_log.append({"message": message, "detail": detail, "progress": progress})
@@ -2233,12 +2214,8 @@ class Scene:
 
 
     def precompile(self):
-        """Triggers compilation of kernels with a loading screen update.
-
-        With ``Scene(preview=True)`` (the default) the flat-shaded preview
-        kernel compiles and displays first — geometry appears in ~1-2s and
-        stays on screen as the backdrop to the loading panel while the full
-        Visibility/Direct kernels compile behind it.
+        """Compile the WGSL renderer's shaders now (behind the loading screen
+        in a window) rather than on the first frame. Does nothing once compiled.
         """
         if self._wgsl_view() is not None:
             return self._viewer.precompile()

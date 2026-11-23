@@ -101,7 +101,7 @@ def _printability(gui, r, state):
 def _overhang_scale(gui, deg, state):
     """The overlay's colour scale, from a vertical face (0°) to a flat
     ceiling (90°), with the self-supporting limit marked. The colours come
-    from the overlay's own colour function (SceneRenderer.overhang_ramp),
+    from the overlay's own colour function (scene_renderer.overhang_ramp),
     re-sampled only when the limit changes."""
     cached = state.get("_overhang_ramp")
     if cached is None or not f32_eq(cached[0], deg):

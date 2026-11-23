@@ -104,7 +104,7 @@ class Box(Node):
 
 @dataclass(frozen=True, repr=False)
 class _Tpms(Node):
-    """A triply periodic level-set lattice, as ``infills.Lattice.SDF``:
+    """A triply periodic level-set lattice (``infills.Lattice``):
     ``NORM * (|val| - thickness) / freq`` (skeletal) or ``NORM * (val -
     thickness) / freq`` (``sheet``), with ``val`` the subclass's level set at
     ``p * freq``, negated when ``invert``. ``GRAD`` is the largest |grad| of
@@ -140,14 +140,18 @@ class SchwarzD(_Tpms):
 
 
 class Lidinoid(_Tpms):
-    """``infills.Lidinoid``. Its level set is steeper than the shared 0.5
-    scale assumes (NORM * GRAD = 1.21): the field overestimates distance."""
+    """``infills.Lidinoid`` (NORM 0.41; NORM * GRAD = 0.99). Its level set is
+    steeper than the Gyroid's: the shared 0.5 gave L = 1.21 and sphere tracing
+    stepped through thin walls (#186)."""
+    NORM: ClassVar[float] = 0.41
     GRAD: ClassVar[float] = 2.42
 
 
 class Neovius(_Tpms):
-    """``infills.Neovius`` (NORM 0.25; NORM * GRAD = 1.75)."""
-    NORM: ClassVar[float] = 0.25
+    """``infills.Neovius`` (NORM 0.14; NORM * GRAD = 0.98). |grad| reaches 7
+    (at x = pi/2, y = z = 0): the old 0.25 gave L = 1.75 and sphere tracing
+    stepped through thin walls (#186)."""
+    NORM: ClassVar[float] = 0.14
     GRAD: ClassVar[float] = 7.0
 
 
@@ -298,7 +302,7 @@ class GizmoAxes(Node):
 
 @dataclass(frozen=True, repr=False)
 class PointSet(Node):
-    """``point_cloud.PointCloud.SDF``: spheres of ``radius`` at a changing list
+    """``point_cloud.PointCloud``: spheres of ``radius`` at a changing list
     of points (``grids.Cloud``, world frame), joined by an exponential smooth
     minimum with ``k = radius / 2``: ``-k log sum exp(-(|p - p_i| - radius) / k)``.
     No point: no surface (the field is +inf).
@@ -309,8 +313,8 @@ class PointSet(Node):
     ``cutoff`` away (a relative error of ``N exp(-(cutoff - radius) / k)`` in
     the sum, so ``cutoff = radius + k ln(N / eps)`` bounds the field by
     ``k eps`` near the surface); where no point is that close the field is the
-    lower bound ``cutoff - radius - k ln N``, floored at ``k``. NumPy and
-    Taichi always sum every point."""
+    lower bound ``cutoff - radius - k ln N``, floored at ``k``. NumPy always
+    sums every point."""
     radius: float
     cloud: object
     cells: int = 0
@@ -321,7 +325,7 @@ class PointSet(Node):
 
 @dataclass(frozen=True, repr=False)
 class FluidSet(Node):
-    """``fluid_system.FluidSystem.SDF``: the metaball field of a fluid's
+    """``fluid_system.FluidSystem``: the metaball field of a fluid's
     particles (``grids.Particles``, world frame). It starts from
     ``min(FLUID_BACKGROUND, margin - radius)``, ``margin`` the distance from
     ``p`` to the boundary of the block of cells it searches (so no particle
@@ -342,8 +346,7 @@ class FluidSet(Node):
 
 @dataclass(frozen=True, repr=False)
 class FieldThickness(Node):
-    """A field-driven lattice (``Lattice.set_field_driven``), as the Taichi
-    renderer draws it: ``child`` (a level-set lattice, ``GyroidShell`` or
+    """A field-driven lattice (``Lattice.set_field_driven``): ``child`` (a level-set lattice, ``GyroidShell`` or
     ``GridLattice`` in its own frame) placed at ``center`` / ``quat``, its
     thickness times ``m = clamp(v, 0.1, 2)`` with ``v = strength`` times the
     scene field's sample (``grids.Volume`` over ``lo..hi``, smoothstep-trilinear,
@@ -366,8 +369,8 @@ class FieldThickness(Node):
 
 @dataclass(frozen=True, repr=False)
 class FieldBlend(Node):
-    """A field-type-driven level-set lattice (``Lattice.set_field_type_driven``),
-    as the Taichi renderer draws it: ``mix(skeletal, sheet, clamp(v, 0, 1))``
+    """A field-type-driven level-set lattice (``Lattice.set_field_type_driven``):
+    ``mix(skeletal, sheet, clamp(v, 0, 1))``
     (the two children: the same lattice thresholded at ``|val|`` and at
     ``val``, in its own frame) placed at ``center`` / ``quat``, ``v`` as for
     :class:`FieldThickness`. ``field`` None: the ``sheet`` child if ``base``
@@ -766,17 +769,34 @@ def map_child(value, f):
 
 
 def walk(node: Node) -> Iterator[Node]:
-    """Pre-order traversal: the order PARAMS are assigned buffer slots."""
-    yield node
-    for c in node.children():
-        yield from walk(c)
+    """Pre-order traversal: the order PARAMS are assigned buffer slots.
+    Iterative, so a deep boolean chain doesn't hit the recursion limit."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(reversed(n.children()))
 
 
 def structural_key(node: Node) -> tuple:
-    """Hashable description of everything that changes generated code."""
-    return (type(node).__name__,
-            tuple(getattr(node, s) for s in node.STATIC),
-            tuple(structural_key(c) for c in node.children()))
+    """Hashable description of everything that changes generated code.
+    Built bottom-up with an explicit stack: recursing two frames per level hit
+    Python's limit at about 500-deep boolean chains."""
+    keys: dict[int, tuple] = {}
+    stack = [(node, False)]
+    while stack:
+        n, ready = stack.pop()
+        if id(n) in keys:
+            continue
+        kids = n.children()
+        if not ready:
+            stack.append((n, True))
+            stack.extend((c, False) for c in kids if id(c) not in keys)
+            continue
+        keys[id(n)] = (type(n).__name__,
+                       tuple(getattr(n, s) for s in n.STATIC),
+                       tuple(keys[id(c)] for c in kids))
+    return keys[id(node)]
 
 
 def param_values(node: Node) -> list[float]:

@@ -1,11 +1,10 @@
 """Run emitted WGSL (``wgsl_emit``) on the GPU through wgpu-py.
 
 Optional: needs the ``wgpu`` package (``pip install wgpu``); nothing else in
-FluidForm imports this module. It exists to prove the IR has a second
-backend that does not go through Taichi: :meth:`WgslProgram.evaluate` is
-checked against ``numpy_eval``, and :class:`WgslScene` traces and shades
-trees (one tree is ``WgslScene([tree])``) with the same step guard the Taichi
-renderer applies to a twisted or sheared field (``analysis.guard_values``).
+FluidForm imports this module. :meth:`WgslProgram.evaluate` is checked
+against ``numpy_eval``, and :class:`WgslScene` traces and shades trees (one
+tree is ``WgslScene([tree])``) with a step guard on a twisted or sheared
+field (``analysis.guard_values``).
 
 Programs are cached by ``structural_key``: changing a
 value rewrites the parameter buffer and reuses the pipelines.
@@ -200,7 +199,7 @@ def _hdri_data(env) -> np.ndarray:
 
 class WgslScene:
     """Many IR objects as one WGSL scene (see ``wgsl_scene``): share groups,
-    per-object parameter slots, a BVH, and the Taichi renderer's step guard.
+    per-object parameter slots, a BVH, and the step guard.
 
     ``ray_aware`` (traces only) drops BVH boxes the ray misses and bounds the
     step by the entry distance of boxes ahead; it returns a bound along that
@@ -208,7 +207,7 @@ class WgslScene:
 
     ``grid`` (a ``wgsl_scene.SceneGrid``) and ``grid_store`` (the
     ``grid_store.GridStore`` holding its samples) draw the scene's baked grid
-    as Taichi does with ``sdf_cache`` on: it is one more object, index
+    (``Scene.sdf_cache`` on): it is one more object, index
     ``len(trees)``, which a hit resolves to the nearest tree (its material and
     normal); see ``SceneGrid.analytic`` for the two modes. The samples are
     uploaded again when the store changes; a new box is :meth:`set_grid`.
@@ -237,8 +236,8 @@ class WgslScene:
     def reach(self, cam, floor=1000.0) -> float:
         """How far a ray from ``cam`` must march to pass every object with finite bounds
         (the farthest corner of each box, plus 1), and at least ``floor``: the path
-        tracer's ``t_max`` when none is given. Taichi clips its march to the scene's box
-        the same way, so a scene thousands of units across still draws."""
+        tracer's ``t_max`` when none is given, so a scene thousands of units across
+        still draws."""
         cam = np.asarray(cam, np.float64)
         far = [np.linalg.norm(np.maximum(np.abs(cam - b[0]), np.abs(cam - b[1])))
                for b in self.layout.bounds if b is not None]
@@ -402,8 +401,8 @@ class WgslScene:
         per-tile leaf lists first (and the ray-aware culling they imply): each
         ray then marches a short list of the leaves it crosses instead of walking
         the BVH. ``relaxed`` advances by ``omega * d`` with ``omega`` adapted along
-        the ray, up to ``omega_max`` (auto-relaxed sphere tracing, as the Taichi
-        visibility pass); it evaluates every object a ray can meet rather than
+        the ray, up to ``omega_max`` (auto-relaxed sphere tracing, Bán & Valasek
+        2023); it evaluates every object a ray can meet rather than
         bounding some by their boxes' entry distance, so it does fewer, dearer steps."""
         cfg = self._camera_cfg(cam, target, res, t_max, eps, max_steps)
         cfg[29] = omega_max
@@ -517,8 +516,8 @@ class WgslScene:
                shadows=False, glass=False, max_bounces=3, glass_lists=True,
                relaxed=False, omega_max=1.6):
         """Trace and shade: an (w, h, 3) float image in [0, 1], indexed [i, j]
-        like :meth:`trace`. Opaque surfaces only, lit as the Taichi
-        renderer's motion-preview tier lights them: per-light Lambert (or
+        like :meth:`trace`. Opaque surfaces only, lit as the old Taichi
+        motion-preview tier lit them: per-light Lambert (or
         Cook-Torrance for metals), unshadowed, plus the 0.15-weighted ambient
         term, then ACES and gamma 2.2. ``materials`` is one
         ``wgsl_scene.Material`` per object, ``lights`` a list of
@@ -610,7 +609,7 @@ class PathSession:
         self.device = scene.device
         self.max_bounces, self.t_max, self.seed, self.threshold = int(max_bounces), t_max, seed, threshold
         # budget_ms: while the camera moves, one direct-light sample (one bounce) per frame at
-        # the finest stride that fits the budget, instead of Taichi's two full samples
+        # the finest stride that fits the budget
         self.governor = progressive.Governor(budget_ms) if budget_ms else None
         self._motion = (1, 1) if budget_ms else ()
         self.b_cfg = self.device.create_buffer(size=4 * self._ws.CFG_LEN, usage=self._wgpu.BufferUsage.STORAGE
