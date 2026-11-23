@@ -26,7 +26,9 @@ The bakes (``fluidform.segment_bake``) are checked on both backends -- the
 WGSL compute pass when there is a GPU, and the NumPy fallback always: the
 Spline cases, ``LineSegments`` (random segments, some zero-length, odd and
 tiny grids) and ``Sweep`` (sphere and box cross-sections) each against the
-brute-force minimum over every segment at every cell centre.
+brute-force minimum over every segment at every cell centre, and the NumPy
+bake alone on two dense inputs (a jittered 3-D wireframe, a chain of
+segments much shorter than a cell).
 
 Usage
 -----
@@ -295,6 +297,43 @@ def test_line_segments_bake():
             segment_bake.BACKEND = "auto"
 
 
+def test_dense_numpy_bake():
+    # The NumPy bake on the inputs 0.4.1 sped it up for: a dense wireframe
+    # (segments a few cells long, many near every cell, a far field round
+    # it) and a chain of segments much shorter than a cell, each against the
+    # brute-force minimum over every segment.
+    print("\n[dense inputs, NumPy bake]")
+    rng = np.random.default_rng(4178)
+    k = np.arange(9) * 0.7
+    X, Y, Z = np.meshgrid(k, k, k, indexing="ij")
+    v = np.stack([X, Y, Z], -1).reshape(-1, 3) + rng.normal(0, 0.05, (729, 3))
+    idx = np.arange(729).reshape(9, 9, 9)
+    pairs = np.concatenate([np.stack([idx[:-1].ravel(), idx[1:].ravel()], 1),
+                            np.stack([idx[:, :-1].ravel(), idx[:, 1:].ravel()], 1),
+                            np.stack([idx[:, :, :-1].ravel(), idx[:, :, 1:].ravel()], 1)])
+    t = np.linspace(0, 6 * math.pi, 1500)
+    chain = np.stack([np.cos(t), 0.05 * t, np.sin(t)], 1)
+    cases = [("wireframe, 1944 segments, 32^3", v, pairs, 0.08, 32),
+             ("chain of 1499 tiny segments, 28^3", chain, np.stack([np.arange(1499), np.arange(1, 1500)], 1),
+              0.1, 28)]
+    segment_bake.BACKEND = "numpy"
+    try:
+        for label, verts, ind, thick, res in cases:
+            obj = LineSegments(verts, ind, thickness=thick, grid_res=res)
+            a, b = obj.seg_a.astype(np.float64), obj.seg_b.astype(np.float64)
+            n = len(a)
+            d = _capsule_dist(a, b, np.full(n, thick), np.full(n, thick))
+            p = _cell_centres(obj)
+            want = np.full(len(p), np.inf)
+            for s0 in range(0, n, 64):
+                for s in range(s0, min(n, s0 + 64)):
+                    want = np.minimum(want, d(p, np.full(len(p), s)))
+            diff = float(np.abs(obj.sdf_field.reshape(-1).astype(np.float64) - want).max())
+            _assert(diff <= 1e-5, f"{label}: sdf_field = brute-force min", f"max diff {diff}")
+    finally:
+        segment_bake.BACKEND = "auto"
+
+
 def test_sweep_bake():
     # The swept distance is Sweep.bake_sdf's own per-segment function; grab it
     # from the bake call and take the minimum over every segment by brute force.
@@ -333,6 +372,7 @@ def main() -> int:
     test_spline_cases()
     test_sweep_construction()
     test_line_segments_bake()
+    test_dense_numpy_bake()
     test_sweep_bake()
 
     print()
