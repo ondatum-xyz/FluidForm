@@ -8,9 +8,10 @@ Background
 Scene.export_step documented a tessellated path for CSG parts, lattices
 and grid edits. In practice trimesh can't write STEP, so it printed "Mesh
 written as PLY instead", wrote no .step, left <name>.step.tmp.stl behind
-and returned False. It now writes faceted B-rep solids (one planar face per
-marching-cubes triangle, cavities as voids) with StepWriter, from
-MarchingCubes.mesh_scene, without any temp file.
+and returned False. It now writes faceted B-rep solids (planar faces from the
+marching-cubes triangles, coplanar ones merged since #202, cavities as
+voids) with StepWriter, from MarchingCubes.mesh_scene, without any temp
+file.
 
 Fixing it turned up a second bug: StepWriter declared its length unit as
 SI_UNIT($,.MILLI.), which isn't millimetres. CAD readers fell back to

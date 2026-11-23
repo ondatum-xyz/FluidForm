@@ -396,6 +396,13 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "issue202_step_merge",
+        "tags":    ["gpu"],
+        "file":    "test_issue202_step_merge.py",
+        "desc":    "Issue #202 regression: tessellated STEP writes coplanar marching-cubes triangles as polygon faces (outer loop + holes, tight plane tolerance; pinches and off-plane vertices stay triangles); shelled cube and holed box shrink >5x in faces and read back in OpenCascade as valid solids of the mesh's volume when OCP is installed",
+        "timeout": 300,
+    },
+    {
         "name":    "issue174_grid_plate",
         "tags":    ["gpu"],
         "file":    "test_issue174_grid_plate.py",

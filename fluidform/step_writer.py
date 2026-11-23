@@ -535,12 +535,167 @@ def _finish(sf: _StepFile, path: str, name: str, rep_type: str,
 # Tessellated (faceted) solids — issue #175
 # ─────────────────────────────────────────────────────────────────────────────
 
-def _faceted_shell(sf: _StepFile, verts, tris, flip: bool) -> int:
-    """CLOSED_SHELL of planar triangular ADVANCED_FACEs with shared
-    topology: one VERTEX_POINT per mesh vertex and one EDGE_CURVE per mesh
-    edge, used by both triangles on it. Readers then get a connected B-rep
-    and don't have to sew ~10^5 loose faces back together (OpenCascade
-    took minutes on POLY_LOOP faces; seconds on this)."""
+def _plane_fit(pts):
+    """(unit normal, centroid) of the least-squares plane through pts."""
+    import numpy as np
+    c = pts.mean(axis=0)
+    return np.linalg.svd(pts - c, full_matrices=False)[2][2], c
+
+
+def _coplanar_faces(verts, tris):
+    """Group a closed mesh's triangles into planar polygon faces (#202).
+
+    Marching cubes leaves flat parts of a surface as many exactly coplanar
+    triangles (to float32 rounding). Each face here is a set of triangles
+    joined across shared edges whose vertices all lie within a tight
+    tolerance (1e-6 of the part's size) of one least-squares plane, bounded
+    by a single outer loop and any number of holes. A set that fails any
+    check (a vertex the boundary passes twice, more than one outer loop,
+    loop areas that don't add up) stays as triangles.
+
+    Returns (faces, singles): faces as (normal, point, loops) with loops
+    lists of mesh vertex indices, the outer loop first (anticlockwise about
+    the normal, holes clockwise: the face is on each loop's left), and
+    singles the indices of the triangles left as they are.
+    """
+    import numpy as np
+    m = len(tris)
+    scale = max(float(np.abs(verts).max()), 1.0)
+    tight, loose = 1e-6 * scale, 1e-4 * scale
+    p = verts[tris]
+    nrm = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    area2 = np.linalg.norm(nrm, axis=1)
+    good = area2 > 1e-12
+    unit = np.where(good[:, None], nrm / np.maximum(area2, 1e-300)[:, None], 0.0)
+
+    # Pairs of triangles across each edge (a closed mesh: two per edge).
+    nv = len(verts)
+    a = tris.reshape(-1)
+    b = tris[:, [1, 2, 0]].reshape(-1)
+    opp = tris[:, [2, 0, 1]].reshape(-1)            # the vertex off each edge
+    tri = np.repeat(np.arange(m), 3)
+    key = np.minimum(a, b).astype(np.int64) * nv + np.maximum(a, b)
+    order = np.argsort(key, kind="stable")
+    ks = key[order]
+    same = np.nonzero(ks[1:] == ks[:-1])[0]
+    e1, e2 = order[same], order[same + 1]
+    t1, t2 = tri[e1], tri[e2]
+    # Candidates: each triangle's far vertex near the other's plane, normals agreeing.
+    d12 = np.abs(np.einsum("ij,ij->i", unit[t1], verts[opp[e2]] - p[t1, 0]))
+    d21 = np.abs(np.einsum("ij,ij->i", unit[t2], verts[opp[e1]] - p[t2, 0]))
+    cand = (d12 < loose) & (d21 < loose) & (np.einsum("ij,ij->i", unit[t1], unit[t2]) > 0.0)
+    t1, t2 = t1[cand], t2[cand]
+    if not len(t1):
+        return [], np.arange(m)
+    nbr = [[] for _ in range(m)]
+    for x, y in zip(t1.tolist(), t2.tolist()):
+        nbr[x].append(y)
+        nbr[y].append(x)
+
+    def grow(seed, n, c, allowed):
+        """Triangles reachable from seed through candidates, every vertex within tight of the plane."""
+        off = lambda t: np.abs((verts[tris[t]] - c) @ n).max() <= tight
+        if not off(seed):
+            return [seed]
+        out, seen, stack = [seed], {seed}, [seed]
+        while stack:
+            t = stack.pop()
+            for u in nbr[t]:
+                if u not in seen and u in allowed:
+                    seen.add(u)
+                    if off(u):
+                        out.append(u)
+                        stack.append(u)
+        return out
+
+    faces, singles = [], []
+    assigned = np.zeros(m, bool)
+    for start in np.nonzero([len(x) > 0 for x in nbr])[0].tolist():
+        if assigned[start]:
+            continue
+        # The candidate component, then planar regions inside it.
+        comp, stack = {start}, [start]
+        while stack:
+            for u in nbr[stack.pop()]:
+                if u not in comp:
+                    comp.add(u)
+                    stack.append(u)
+        assigned[list(comp)] = True
+        left = set(comp)
+        while left:
+            seed = max(left, key=lambda t: area2[t])
+            n, c = unit[seed], p[seed, 0]
+            region = [seed]
+            for _ in range(4):                  # refit until the region stops growing
+                n, c = _plane_fit(verts[np.unique(tris[region])])
+                grown = grow(seed, n, c, left)
+                if len(grown) <= len(region):
+                    break
+                region = grown
+            left.difference_update(region)
+            face = _polygon(verts, tris, region, n, c, unit, area2) if len(region) > 1 else None
+            if face is None:
+                singles.extend(region)
+            else:
+                faces.append(face)
+    singles.extend(np.nonzero(~assigned)[0].tolist())
+    return faces, np.asarray(sorted(singles), dtype=np.int64)
+
+
+def _polygon(verts, tris, region, n, c, unit, area2):
+    """(normal, point, loops) of a planar triangle set, or None (see _coplanar_faces)."""
+    import numpy as np
+    region = np.asarray(region)
+    if float(unit[region].sum(axis=0) @ n) < 0.0:
+        n = -n                                  # the triangles' side
+    t = tris[region]
+    da = np.concatenate([t[:, 0], t[:, 1], t[:, 2]])
+    db = np.concatenate([t[:, 1], t[:, 2], t[:, 0]])
+    inner = set(zip(da.tolist(), db.tolist()))
+    nxt = {}
+    for x, y in zip(da.tolist(), db.tolist()):
+        if (y, x) not in inner:                 # a boundary edge, face on its left
+            if x in nxt:
+                return None                     # the boundary passes x twice
+            nxt[x] = y
+    loops = []
+    while nxt:
+        v0, v = next(iter(nxt.items()))
+        loop = [v0]
+        del nxt[v0]
+        while v != v0:
+            loop.append(v)
+            v = nxt.pop(v, None)
+            if v is None:
+                return None
+        loops.append(loop)
+    u = np.cross(n, (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0))
+    u /= np.linalg.norm(u)
+    w = np.cross(n, u)
+
+    def signed_area(loop):
+        q = verts[loop] - c
+        x, y = q @ u, q @ w
+        return 0.5 * float(np.dot(x, np.roll(y, -1)) - np.dot(np.roll(x, -1), y))
+
+    areas = [signed_area(lp) for lp in loops]
+    outer = [i for i, s in enumerate(areas) if s > 0.0]
+    total = 0.5 * float(area2[region].sum())
+    if len(outer) != 1 or abs(sum(areas) - total) > 1e-6 * max(total, 1e-12) + 1e-12:
+        return None
+    k = outer[0]
+    return n, c, [loops[k]] + loops[:k] + loops[k + 1:]
+
+
+def _faceted_shell(sf: _StepFile, verts, tris, flip: bool, merge: bool = True) -> int:
+    """CLOSED_SHELL of planar ADVANCED_FACEs with shared topology: one
+    VERTEX_POINT per mesh vertex and one EDGE_CURVE per mesh edge, used by
+    both faces on it. Readers then get a connected B-rep and don't have to
+    sew ~10^5 loose faces back together (OpenCascade took minutes on
+    POLY_LOOP faces; seconds on this).
+
+    With ``merge`` the coplanar triangles of flat regions become one
+    polygon face each (_coplanar_faces, #202); the rest stay triangles."""
     import numpy as np
     pids = {}                          # mesh vertex -> CARTESIAN_POINT id
     vids = {}                          # mesh vertex -> VERTEX_POINT id
@@ -571,9 +726,27 @@ def _faceted_shell(sf: _StepFile, verts, tris, flip: bool) -> int:
             e = edges[key] = sf.edge_curve(vertex(lo), vertex(hi), line)
         return sf.oriented_edge(e, i < j)
 
+    def direction(v):
+        return sf.e("DIRECTION", f"'',({_f(v[0])},{_f(v[1])},{_f(v[2])})")
+
+    tris = np.asarray(tris, dtype=np.int64)
+    if flip:
+        tris = tris[:, [0, 2, 1]]
     faces = []
+    if merge:
+        polys, singles = _coplanar_faces(verts, tris)
+        for n, c, loops in polys:
+            bounds = []
+            for k, loop in enumerate(loops):
+                el = sf.edge_loop([edge(loop[i], loop[(i + 1) % len(loop)]) for i in range(len(loop))])
+                bounds.append(sf.face_outer_bound(el) if k == 0 else sf.e("FACE_BOUND", f"'',#{el},.T."))
+            u = np.cross(n, (1.0, 0.0, 0.0) if abs(n[0]) < 0.9 else (0.0, 1.0, 0.0))
+            u /= np.linalg.norm(u)
+            origin = sf.e("CARTESIAN_POINT", f"'',({_f(c[0])},{_f(c[1])},{_f(c[2])})")
+            faces.append(sf.advanced_face(bounds, sf.plane(sf.axis2(origin, direction(n), direction(u))), True))
+        tris = tris[singles]
     for t in tris:
-        a, b, c = (int(t[0]), int(t[2]), int(t[1])) if flip else (int(t[0]), int(t[1]), int(t[2]))
+        a, b, c = int(t[0]), int(t[1]), int(t[2])
         pa, pb, pc = verts[a], verts[b], verts[c]
         n = np.cross(pb - pa, pc - pa)
         ln = float(np.linalg.norm(n))
@@ -589,7 +762,7 @@ def _faceted_shell(sf: _StepFile, verts, tris, flip: bool) -> int:
     return sf.closed_shell(faces)
 
 
-def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene") -> bool:
+def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene", merge_coplanar: bool = True) -> bool:
     """Write a closed triangle mesh (trimesh.Trimesh, outward normals) as a
     tessellated STEP file: one B-rep solid per body, every triangle a planar
     face, inner surfaces (cavities, e.g. after Scene.shell) as voids of the
@@ -599,6 +772,11 @@ def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene") -> bool:
     writer does (MANIFOLD_SOLID_BREP / BREP_WITH_VOIDS of ADVANCED_FACEs),
     so CAD tools import it as ordinary solids. Returns False when the mesh
     has no closed bodies.
+
+    ``merge_coplanar`` (default) writes each flat region's coplanar
+    triangles as one polygon face (#202): a shelled cube's 262k triangles
+    become a few thousand faces, mostly the rounded edges. False writes
+    one face per triangle.
     """
     import numpy as np
 
@@ -625,7 +803,7 @@ def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene") -> bool:
     items = []
     for oi, o in enumerate(outers):
         verts = np.asarray(o.vertices, dtype=np.float64)
-        shell = _faceted_shell(sf, verts, o.faces, flip=False)
+        shell = _faceted_shell(sf, verts, o.faces, flip=False, merge=merge_coplanar)
         mine = [vi for vi, owner_i in owner.items() if owner_i == oi]
         if not mine:
             items.append(sf.manifold_solid(shell))
@@ -635,7 +813,8 @@ def write_mesh_step(mesh, path: str, name: str = "FluidForm Scene") -> bool:
             v = voids[vi]
             # A void's CLOSED_SHELL is written facing out of the cavity
             # (flipped from the mesh), then referenced reversed.
-            vs = _faceted_shell(sf, np.asarray(v.vertices, dtype=np.float64), v.faces, flip=True)
+            vs = _faceted_shell(sf, np.asarray(v.vertices, dtype=np.float64), v.faces, flip=True,
+                                 merge=merge_coplanar)
             void_refs.append(sf.e("ORIENTED_CLOSED_SHELL", f"'',*,#{vs},.F."))
         items.append(sf.e("BREP_WITH_VOIDS", f"'solid',#{shell},{_list_refs(void_refs)}"))
     orphans = [vi for vi, oi in owner.items() if oi is None]
