@@ -36,7 +36,7 @@ class RefPlane(References):
 
         # Scene-box bound (Scene._object_world_aabb, grid-backed branch): RefPlane
         # HAS a `center` attribute, so bounds_min/bounds_max here are read as
-        # LOCAL (re-offset by center + circumscribed-sphere expansion), not
+        # LOCAL (placed by center/orientation, all 8 corners), not
         # world space. Only set them when clipped -- an unclipped plane is a
         # genuinely infinite slab, and the sentinel/build-volume fallback
         # (used when no bounds attrs are present at all) is the correct,
@@ -90,7 +90,7 @@ class Gizmo(References):
 
         # Scene-box bound: Gizmo HAS a `center` attribute, so
         # Scene._object_world_aabb's grid-backed branch reads bounds_min/max
-        # as LOCAL (re-offset by center + circumscribed-sphere expansion).
+        # as LOCAL (placed by center/orientation, all 8 corners).
         # -2.5*thickness..size+10*thickness per axis conservatively covers
         # the origin sphere (radius 2*thickness) and each arrow tip. The
         # 10*thickness/2.5*thickness constants MUST match arrow_h/arrow_r
@@ -215,8 +215,9 @@ class RefImage(References):
         self.texture_image = img        # (H, W, 4) float32 RGBA, linear (the WGSL renderer's paint)
 
         # Scene-box bound: RefImage HAS a `center`, so bounds are LOCAL and get
-        # re-offset by center + circumscribed-sphere expansion. A sphere-
-        # radius cube is a conservative bound for any orientation.
+        # placed by center. The picture's plane comes from basis_u/basis_r,
+        # not `orientation`, so a sphere-radius cube is used: a conservative
+        # bound whatever the basis.
         rad = 0.5 * float(np.sqrt(self.width ** 2 + self.height ** 2)) + self.thickness
         self.bounds_min = (-rad, -rad, -rad)
         self.bounds_max = (rad, rad, rad)
