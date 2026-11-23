@@ -769,17 +769,34 @@ def map_child(value, f):
 
 
 def walk(node: Node) -> Iterator[Node]:
-    """Pre-order traversal: the order PARAMS are assigned buffer slots."""
-    yield node
-    for c in node.children():
-        yield from walk(c)
+    """Pre-order traversal: the order PARAMS are assigned buffer slots.
+    Iterative, so a deep boolean chain doesn't hit the recursion limit."""
+    stack = [node]
+    while stack:
+        n = stack.pop()
+        yield n
+        stack.extend(reversed(n.children()))
 
 
 def structural_key(node: Node) -> tuple:
-    """Hashable description of everything that changes generated code."""
-    return (type(node).__name__,
-            tuple(getattr(node, s) for s in node.STATIC),
-            tuple(structural_key(c) for c in node.children()))
+    """Hashable description of everything that changes generated code.
+    Built bottom-up with an explicit stack: recursing two frames per level hit
+    Python's limit at about 500-deep boolean chains."""
+    keys: dict[int, tuple] = {}
+    stack = [(node, False)]
+    while stack:
+        n, ready = stack.pop()
+        if id(n) in keys:
+            continue
+        kids = n.children()
+        if not ready:
+            stack.append((n, True))
+            stack.extend((c, False) for c in kids if id(c) not in keys)
+            continue
+        keys[id(n)] = (type(n).__name__,
+                       tuple(getattr(n, s) for s in n.STATIC),
+                       tuple(keys[id(c)] for c in kids))
+    return keys[id(node)]
 
 
 def param_values(node: Node) -> list[float]:
