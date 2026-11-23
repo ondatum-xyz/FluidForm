@@ -1,7 +1,5 @@
 """Slicing tab — slice selection, state, visuals, plane parameters."""
 
-import taichi as ti
-
 from .widgets import (section, f32_eq, hint, heading, cycle_button, slider,
                       button_row, FORM, DANGER)
 
@@ -75,7 +73,7 @@ def draw(gui, renderer, state):
         snap = button_row(gui, list(_AXES), cols=3, active=active)
         if snap is not None:
             nx, ny, nz = _AXES[snap]
-            r.slices[idx].data = ti.Vector([nx, ny, nz, pos])
+            r.slices[idx].data = (nx, ny, nz, pos)
             r._scene_dirty = True
 
         new_nx = gui.slider_float("X", nx, -1.0, 1.0)
@@ -83,17 +81,18 @@ def draw(gui, renderer, state):
         new_nz = gui.slider_float("Z", nz, -1.0, 1.0)
 
         # Normalize
-        n = ti.Vector([new_nx, new_ny, new_nz])
-        if n.norm_sqr() > 0.001:
-            n = n.normalized()
+        n = (new_nx, new_ny, new_nz)
+        n2 = sum(c * c for c in n)
+        if n2 > 0.001:
+            n = tuple(c / n2 ** 0.5 for c in n)
 
         if (not f32_eq(new_pos, pos) or not f32_eq(new_nx, nx)
                 or not f32_eq(new_ny, ny) or not f32_eq(new_nz, nz)):
-            r.slices[idx].data = ti.Vector([n.x, n.y, n.z, new_pos])
+            r.slices[idx].data = (n[0], n[1], n[2], new_pos)
             r._scene_dirty = True
 
         gui.text("Resets position, normal and state", color=DANGER)
         if gui.button("Reset Slice"):
-            r.slices[idx].data = ti.Vector([0.0, 1.0, 0.0, r.default_slice_pos])
+            r.slices[idx].data = (0.0, 1.0, 0.0, r.default_slice_pos)
             r.slices[idx].state = 0
             r._scene_dirty = True

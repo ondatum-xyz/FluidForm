@@ -19,10 +19,6 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, random_seed=101)
-
 from fluidform.geometry_object import Material
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene
@@ -39,13 +35,13 @@ def _wgpu():
 
 
 def _mat(color, alpha=1.0, ior=1.45):
-    return Material(color=ti.Vector(list(color)), alpha=alpha, metallic=0.0,
+    return Material(color=(list(color)), alpha=alpha, metallic=0.0,
                     roughness=0.5 if alpha >= 0.99 else 0.0, ior=ior)
 
 
-RED = Box(center=ti.Vector([-3.0, 0.0, -6.0]), bounds=ti.Vector([2.0, 2.0, 2.0]))
+RED = Box(center=[-3.0, 0.0, -6.0], bounds=[2.0, 2.0, 2.0])
 RED.material = _mat((0.9, 0.05, 0.05))
-SLAB = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([8.0, 4.0, 0.3]))
+SLAB = Box(center=[0.0, 0.0, 0.0], bounds=[8.0, 4.0, 0.3])
 SCENE = Scene(name="test_issue101", res=(W, H), headless=True, objects=[RED, SLAB],
               background_color=[0.2, 0.6, 0.2], use_gradient=False)
 CAM = ((-1.5, 0.0, 14.0), (-1.5, 0.0, 0.0))

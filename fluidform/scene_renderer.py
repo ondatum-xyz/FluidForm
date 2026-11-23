@@ -2,7 +2,6 @@ import logging
 import os
 import contextlib
 
-import taichi as ti
 import numpy as np
 import time as _time
 import math as _math
@@ -21,7 +20,8 @@ from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material, _make_obj,
 )
-from ._runtime import enable_console_logging, ensure_init
+from ._runtime import enable_console_logging
+from .vec import Vec, as_vec
 
 log = logging.getLogger("fluidform")
 
@@ -70,8 +70,8 @@ def _ir_finite_bounds(tree):
 def _quat_rotate_np(q, v):
     """Rotate a numpy vec3 `v` by quaternion `q` = [x, y, z, w] (numpy, CPU-side).
 
-    Mirrors GeometryObject.rotate_vector's @ti.func formula exactly, for use
-    in _update_bounds' Python-side box computation.
+    Mirrors GeometryObject.rotate_vector's formula exactly, for use in
+    _update_bounds' box computation.
     """
     q_xyz = q[:3]
     uv = np.cross(q_xyz, v)
@@ -105,48 +105,49 @@ def _world_aabb_from_local(center, orientation, local_min, local_max):
     return world_corners.min(axis=0), world_corners.max(axis=0)
 
 
-LightStruct = ti.types.struct(
-    pos=ti.math.vec3,
-    color=ti.math.vec3,
-    intensity=ti.f32,
-    type=ti.i32
-)
+class SceneLight:
+    """One of ``Scene.lights``: ``pos`` (a point light's position, or the direction a
+    directional light comes from), ``color``, ``intensity`` and ``type`` (0 point,
+    1 directional). Plain Python state: assign tuples, lists or arrays."""
 
-SliceStruct = ti.types.struct(
-    data=ti.math.vec4,
-    state=ti.i32,
-    visuals=ti.i32
-)
+    __slots__ = ("_pos", "_color", "_intensity", "_type")
 
-# Scene-wide uniforms written by sync_uniforms() on the CPU and read inside
-# kernels via self.uniforms[None].  Packing these into a struct eliminates the
-# 17 extra kernel parameters that were previously causing long compile times
-# and a large number of compiled specialisations.
-SceneUniforms = ti.types.struct(
-    has_bv          = ti.i32,
-    bv_center       = ti.math.vec3,
-    bv_bounds       = ti.math.vec3,
-    bv_shape        = ti.i32,
-    bv_bbox_color   = ti.math.vec3,
-    bv_floor_color  = ti.math.vec3,
-    bv_thickness    = ti.f32,
-    bv_bbox_alpha   = ti.f32,
-    bv_floor_alpha  = ti.f32,
-    show_bbox       = ti.i32,
-    show_floor      = ti.i32,
-    bg_color        = ti.math.vec3,
-    sky_zenith_color = ti.math.vec3,
-    slice_color_in  = ti.math.vec3,
-    slice_color_out = ti.math.vec3,
-    theme_diffuse   = ti.math.vec3,
-    theme_specular  = ti.math.vec3,
-    use_gradient    = ti.i32,
-    slice_sdf_density = ti.f32,
-    # Skylight: constant diffuse ambient fill independent of HDRI/bg_color.
-    skylight_enabled   = ti.i32,
-    skylight_color     = ti.math.vec3,
-    skylight_intensity = ti.f32,
-)
+    def __init__(self, pos=(0.0, 0.0, 0.0), color=(1.0, 1.0, 1.0), intensity=1.0, type=0):
+        self.pos, self.color, self.intensity, self.type = pos, color, intensity, type
+
+    pos = property(lambda s: s._pos, lambda s, v: setattr(s, "_pos", as_vec(v, 3)))
+    color = property(lambda s: s._color, lambda s, v: setattr(s, "_color", as_vec(v, 3)))
+    intensity = property(lambda s: s._intensity, lambda s, v: setattr(s, "_intensity", float(v)))
+    type = property(lambda s: s._type, lambda s, v: setattr(s, "_type", int(v)))
+
+    def __repr__(self):
+        return (f"SceneLight(pos={self.pos.to_list()}, color={self.color.to_list()}, "
+                f"intensity={self.intensity}, type={self.type})")
+
+
+class SceneSlice:
+    """One of ``Scene.slices``: ``data`` = (nx, ny, nz, pos), the plane
+    ``dot(p, n) = pos``; ``state`` 0 off, 1 normal, 2 reverse, 3 cut; ``visuals``
+    bits 1 plane, 2 SDF contours, 4 field."""
+
+    __slots__ = ("_data", "_state", "_visuals")
+
+    def __init__(self, data=(0.0, 1.0, 0.0, 0.0), state=0, visuals=1):
+        self.data, self.state, self.visuals = data, state, visuals
+
+    data = property(lambda s: s._data, lambda s, v: setattr(s, "_data", as_vec(v, 4)))
+    state = property(lambda s: s._state, lambda s, v: setattr(s, "_state", int(v)))
+    visuals = property(lambda s: s._visuals, lambda s, v: setattr(s, "_visuals", int(v)))
+
+    def __repr__(self):
+        return f"SceneSlice(data={self.data.to_list()}, state={self.state}, visuals={self.visuals})"
+
+
+def _f32vec(v):
+    """``v`` rounded to float32, as a Vec: the grid box is drawn in float32 on the GPU,
+    so the CPU bake samples the same points."""
+    return Vec(np.asarray([float(x) for x in v], np.float32))
+
 
 # ── Overhang overlay colour ramp ────────────────────────────────────────────
 # One definition, used by the viewport overlay (Scene.apply_overhang_overlay)
@@ -195,7 +196,6 @@ def overhang_ramp(n, threshold):
     return np.concatenate([col, weight[:, None]], axis=1).astype(np.float32)
 
 
-@ti.data_oriented
 class BuildVolume:
     """
     Defines the usable print volume of a 3D printer or CNC machine.
@@ -227,8 +227,8 @@ class BuildVolume:
                  build_direction=(0, 1, 0),
                  self_supporting_angle_deg=45.0,
                  layer_height=0.2):
-        self.center_val = ti.Vector(list(center))
-        self.size_val = ti.Vector(list(size))
+        self.center_val = as_vec(center, 3)
+        self.size_val = as_vec(size, 3)
         self.bounds_val = self.size_val * 0.5
         self.shape_id = 1 if shape == 'cylinder' else 0
         self.line_thickness = 0.25
@@ -236,11 +236,11 @@ class BuildVolume:
         self.floor_alpha = 0.8
 
         # --- Build direction ---
-        bd = list(build_direction)
+        bd = [float(v) for v in as_vec(build_direction, 3)]
         mag = _math.sqrt(bd[0]**2 + bd[1]**2 + bd[2]**2)
         if mag < 1e-9:
             mag = 1.0
-        self.build_direction = ti.Vector([bd[0]/mag, bd[1]/mag, bd[2]/mag])
+        self.build_direction = Vec(bd[0]/mag, bd[1]/mag, bd[2]/mag)
         self.self_supporting_angle = _math.radians(self_supporting_angle_deg)
         self.self_supporting_angle_deg = float(self_supporting_angle_deg)
         self.layer_height = float(layer_height)
@@ -254,19 +254,50 @@ class BuildVolume:
         return sum(float(self.center_val[i]) * d[i] - float(self.bounds_val[i]) * abs(d[i])
                    for i in range(3))
 
+class CameraState:
+    """Where the camera is: position, look-at point, up vector and field of view.
+
+    The setters and ``curr_*`` readers are those ``ti.ui.Camera`` had, so scripts
+    that write ``scene.camera.cam.position(x, y, z)`` keep working."""
+
+    def __init__(self, pos=(0.0, 0.0, 5.0), target=(0.0, 0.0, 0.0), up=(0.0, 1.0, 0.0), fov=60.0):
+        self.curr_position = as_vec(pos, 3)
+        self.curr_lookat = as_vec(target, 3)
+        self.curr_up = as_vec(up, 3)
+        self.curr_fov = float(fov)
+
+    def position(self, x, y, z):
+        self.curr_position = Vec(float(x), float(y), float(z))
+
+    def lookat(self, x, y, z):
+        self.curr_lookat = Vec(float(x), float(y), float(z))
+
+    def up(self, x, y, z):
+        self.curr_up = Vec(float(x), float(y), float(z))
+
+    def fov(self, fov):
+        self.curr_fov = float(fov)
+
+
+# Key and button names as the window reports them (viewer.InputState; GGUI's names)
+_PRESS, _ESCAPE, _CTRL, _SHIFT = "Press", "Escape", "Control", "Shift"
+_LMB, _MMB, _RMB = "LMB", "MMB", "RMB"
+
+
 class Camera:
+    """An orbit camera: ``pos`` and ``target``, moved by orbit/pan/zoom, preset views
+    (``set_view``) and ``reset_camera``. ``update(window)`` maps a window's mouse and
+    keys onto it once per frame (the WGSL window, ``viewer.Window``)."""
+
     def __init__(self, pos=(0, 0, 5), target=(0, 0, 0)):
-        self.cam = ti.ui.Camera()
-        self.cam.position(pos[0], pos[1], pos[2])
-        self.cam.lookat(target[0], target[1], target[2])
-        self.cam.up(0, 1, 0)
+        self.cam = CameraState(pos, target)
 
         self.orbit_mode = False
 
         # Save default positions for reset
-        self.default_pos = ti.math.vec3(pos)
-        self.default_target = ti.math.vec3(target)  
-        
+        self.default_pos = as_vec(pos, 3)
+        self.default_target = as_vec(target, 3)
+
         # Internal state for smooth transitions
         self.last_mouse_pos = None
         self.mouse_over_ui_callback = None
@@ -291,18 +322,18 @@ class Camera:
         # motion) still has to restart RT accumulation this frame.
         self.is_moving = self._jumped
         self._jumped = False
-        
+
         # 1. Handle "One-Shot" Events (Press)
-        for event in window.get_events(ti.ui.PRESS):
+        for event in window.get_events(_PRESS):
             if self.ui_event_filter is not None and self.ui_event_filter(event):
                 continue
-            if event.key == ti.ui.ESCAPE:
+            if event.key == _ESCAPE:
                 window.running = False
             elif event.key == 'r':
                 self.reset_camera()
             elif event.key == 'o':
                 self.orbit_mode = not self.orbit_mode
-            elif event.key == ti.ui.LMB and window.is_pressed(ti.ui.CTRL):
+            elif event.key == _LMB and window.is_pressed(_CTRL):
                 # Ctrl+click: fire the object-picker callback with the cursor position
                 if self.pick_callback is not None:
                     pos = window.get_cursor_pos()
@@ -319,14 +350,14 @@ class Camera:
                 self._orbit(0.001, 0.0)
                 self.is_moving = True
             return
-            
+
         # Check if mouse is over UI (prevent camera movement)
         if self.mouse_over_ui_callback is not None and self.mouse_over_ui_callback(curr_mouse_pos):
             self.is_over_ui = True
             self.last_mouse_pos = None
             return
         self.is_over_ui = False
-        
+
         # Check if the mouse is within the window bounds
         if self.orbit_mode:
             # Automatic Orbiting Mode
@@ -335,129 +366,111 @@ class Camera:
         elif not (0 <= curr_mouse_pos[0] < 1 and 0 <= curr_mouse_pos[1] < 1):
             self.last_mouse_pos = None
             return
-            
+
         # 2. Handle Continuous "Held" Inputs (LMB)
         if self.last_mouse_pos is not None:
             dx = curr_mouse_pos[0] - self.last_mouse_pos[0]
             dy = curr_mouse_pos[1] - self.last_mouse_pos[1]
-            
-            is_shift = window.is_pressed(ti.ui.SHIFT)
-            
+
+            is_shift = window.is_pressed(_SHIFT)
+
             has_delta = dx != 0.0 or dy != 0.0
-            if window.is_pressed(ti.ui.LMB):
+            if window.is_pressed(_LMB):
                 if is_shift:
                     self._pan(dx, dy)
                 else:
                     self._orbit(-dx, -dy)
                 self.is_moving = has_delta
-            elif window.is_pressed(ti.ui.MMB):
+            elif window.is_pressed(_MMB):
                 self._pan(dx, dy)
                 self.is_moving = has_delta
-            elif window.is_pressed(ti.ui.RMB):
+            elif window.is_pressed(_RMB):
                 self._zoom(-dy * 5.0)
                 self.is_moving = has_delta
 
-         # Update last mouse position for next frame                     
+        # Update last mouse position for next frame
         self.last_mouse_pos = curr_mouse_pos
-        
 
     def _zoom(self, delta):
-        # Use list() to ensure Taichi recognizes the input as an array-like object
-        pos = ti.math.vec3(list(self.cam.curr_position))
-        target = ti.math.vec3(list(self.cam.curr_lookat))
-        
+        pos, target = self.cam.curr_position, self.cam.curr_lookat
+
         vec = target - pos
         dist = vec.norm()
-        
+
         if dist < 0.001:
             dist = 0.001
-            vec = ti.math.vec3([0, 0, 1]) * dist
-            
+            vec = Vec(0.0, 0.0, 1.0) * dist
+
         fwd = vec.normalized()
-        
-        step_scale = max(dist, 2.0)
+
         step_scale = dist
         if step_scale < 0.2: step_scale = 0.2
-        
+
         new_pos = pos + fwd * delta * step_scale
-        
+
         if delta > 0:
             dist_to_target = (target - new_pos).dot(fwd)
-            if dist_to_target < 2.0:
-                new_target = new_pos + fwd * 2.0
             if dist_to_target < 0.5:
                 new_target = new_pos + fwd * 0.5
                 self.cam.lookat(new_target.x, new_target.y, new_target.z)
-        
+
         self.cam.position(new_pos.x, new_pos.y, new_pos.z)
 
     def _pan(self, dx, dy):
-        pos = ti.math.vec3(list(self.cam.curr_position))
-        target = ti.math.vec3(list(self.cam.curr_lookat))
-        
-        fwd = (target - pos).normalized()
+        pos, target = self.cam.curr_position, self.cam.curr_lookat
+
         vec = target - pos
         dist = vec.norm()
-        
+
         if dist < 0.001:
-            fwd = ti.math.vec3(0, 0, 1)
+            fwd = Vec(0.0, 0.0, 1.0)
         else:
             fwd = vec.normalized()
-            
-        # Ensure Up is a vec3 for cross product
-        up_global = ti.math.vec3(0, 1, 0)
+
+        up_global = Vec(0.0, 1.0, 0.0)
         right = fwd.cross(up_global).normalized()
         up = right.cross(fwd)
-        
+
         # Scale offset by distance to keep panning speed intuitive
-        dist = (pos - target).norm()
         offset = (right * -dx + up * -dy) * dist
-        
+
         new_pos = pos + offset
         new_target = target + offset
-        
+
         self.cam.position(new_pos.x, new_pos.y, new_pos.z)
         self.cam.lookat(new_target.x, new_target.y, new_target.z)
 
     def _orbit(self, dx, dy):
-        # 1. Extract position and target as Python-scope math vectors
-        # We use list() because GGUI returns an internal vector type that ti.math.vec3 needs to parse
-        pos = ti.math.vec3(list(self.cam.curr_position))
-        target = ti.math.vec3(list(self.cam.curr_lookat))
+        pos, target = self.cam.curr_position, self.cam.curr_lookat
         rel_pos = pos - target
-        
-        # 2. Calculate spherical coordinates
+
+        # Spherical coordinates
         radius = rel_pos.norm()
         if radius < 0.001: radius = 0.001
-        
-        # Use Python's math module for Host-scope calculations
-        theta = ti.math.atan2(rel_pos.z, rel_pos.x) - dx * 5.0
-        phi = ti.math.acos(rel_pos.y / radius) - dy * 5.0
-        
-        # 3. Numerical Stability: Clamp phi to prevent flipping at poles
-        # This prevents the "Gimbal Lock" or jumping artifacts
-        # A preset Top/Bottom view (set_view) sits closer to the pole than
-        # this clamp; don't yank it out to 0.1 rad on the first drag.
-        phi_old = ti.math.acos(rel_pos.y / radius)
+
+        theta = _math.atan2(rel_pos.z, rel_pos.x) - dx * 5.0
+        phi_old = _math.acos(max(-1.0, min(1.0, rel_pos.y / radius)))
+        phi = phi_old - dy * 5.0
+
+        # Clamp phi to prevent flipping at the poles. A preset Top/Bottom
+        # view (set_view) sits closer to the pole than this clamp; don't yank
+        # it out to 0.1 rad on the first drag.
         lo = min(0.1, phi_old)
-        hi = max(ti.math.pi - 0.1, phi_old)
+        hi = max(_math.pi - 0.1, phi_old)
         phi = max(lo, min(hi, phi))
-        
-        # 4. Reconstruct Cartesian position
-        new_rel_pos = ti.math.vec3(
-            radius * ti.math.sin(phi) * ti.math.cos(theta),
-            radius * ti.math.cos(phi),
-            radius * ti.math.sin(phi) * ti.math.sin(theta)
+
+        new_rel_pos = Vec(
+            radius * _math.sin(phi) * _math.cos(theta),
+            radius * _math.cos(phi),
+            radius * _math.sin(phi) * _math.sin(theta)
         )
-        
+
         new_pos = target + new_rel_pos
-        
-        # 5. Update the GGUI camera
         self.cam.position(new_pos.x, new_pos.y, new_pos.z)
 
     # Preset views: direction from the target to the camera (+Y up, front
-    # faces +Z). Top/Bottom sit 0.001 rad off the pole: the render kernels
-    # build the camera basis from a fixed world-up of +Y, which is degenerate
+    # faces +Z). Top/Bottom sit 0.001 rad off the pole: the renderer builds
+    # the camera basis from a fixed world-up of +Y, which is degenerate
     # exactly on the axis. Their screen-up is -Z / +Z, so the front of the
     # part is at the bottom of the Top view, as in most CAD tools.
     VIEWS = {
@@ -473,9 +486,8 @@ class Camera:
     def set_view(self, name):
         """Snap to a preset view around the current target, keeping the
         current distance (zoom). ``name`` is a key of ``Camera.VIEWS``."""
-        d = ti.math.vec3(self.VIEWS[name]).normalized()
-        pos = ti.math.vec3(list(self.cam.curr_position))
-        target = ti.math.vec3(list(self.cam.curr_lookat))
+        d = Vec(self.VIEWS[name]).normalized()
+        pos, target = self.cam.curr_position, self.cam.curr_lookat
         dist = max((pos - target).norm(), 0.01)
         new_pos = target + d * dist
         self.orbit_mode = False
@@ -486,14 +498,12 @@ class Camera:
 
     def current_view(self, tol=0.002):
         """Name of the preset view the camera is at, or None."""
-        pos = ti.math.vec3(list(self.cam.curr_position))
-        target = ti.math.vec3(list(self.cam.curr_lookat))
-        rel = pos - target
+        rel = self.cam.curr_position - self.cam.curr_lookat
         if rel.norm() < 1e-6:
             return None
         rel = rel.normalized()
         for name, v in self.VIEWS.items():
-            if (rel - ti.math.vec3(v).normalized()).norm() < tol:
+            if (rel - Vec(v).normalized()).norm() < tol:
                 return name
         return None
 
@@ -505,10 +515,21 @@ class Camera:
         self._jumped = True
 
     @property
-    def pos(self): return self.cam.curr_position
-    
+    def pos(self):
+        return self.cam.curr_position
+
+    @pos.setter
+    def pos(self, value):
+        self.cam.position(*as_vec(value, 3))
+
     @property
-    def target(self): return self.cam.curr_lookat
+    def target(self):
+        return self.cam.curr_lookat
+
+    @target.setter
+    def target(self, value):
+        self.cam.lookat(*as_vec(value, 3))
+
 
 _STARTUP_BANNER = r""" ____  __    __  __  ____  ____  ____  _____  ____  __  __
 ( ___)(  )  (  )(  )(_  _)(  _ \( ___)(  _  )(  _ \(  \/  )
@@ -517,12 +538,15 @@ _STARTUP_BANNER = r""" ____  __    __  __  ____  ____  ____  _____  ____  __  __
 
 
 def version_banner():
-    """One line naming the FluidForm and Taichi versions and the backend,
-    e.g. ``FluidForm 0.1.1 · Taichi 1.7.4 · metal``. Printed under
-    _STARTUP_BANNER; the loading card shows the FluidForm version."""
-    arch = ti.lang.impl.current_cfg().arch
-    taichi = ".".join(map(str, ti.__version__))
-    return f"FluidForm {__version__} · Taichi {taichi} · {getattr(arch, 'name', arch)}"
+    """One line naming the FluidForm version and the renderer, e.g.
+    ``FluidForm 0.4.0 · wgpu 0.19.3``. Printed under _STARTUP_BANNER; the
+    loading card shows the FluidForm version. Doesn't open a GPU device."""
+    try:
+        from importlib.metadata import version
+        wgpu = f"wgpu {version('wgpu')}"
+    except Exception:                                   # noqa: BLE001 (not installed)
+        wgpu = "wgpu not installed"
+    return f"FluidForm {__version__} · {wgpu}"
 
 
 _version_announced = False
@@ -536,7 +560,6 @@ def _announce_version():
         log.info(f"[FluidForm] {version_banner()}")
 
 
-@ti.data_oriented
 class Scene:
     def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False, verbose=False, backend=None):
         # backend : kept for old scripts: the only renderer is "wgsl" (the WGSL path
@@ -549,7 +572,6 @@ class Scene:
         #           objects — not by object count or render quality, and none
         #           of those are visible from the scene script. See
         #           compile_profile() for what each row costs.
-        ensure_init()
         self.verbose = bool(verbose)
         # Every Scene, headless or windowed, declares the version (once per
         # process); a windowed one prints it under the ASCII banner below.
@@ -571,7 +593,7 @@ class Scene:
         self.feature_overlay_alpha = 0.85
         self.feature_report = None
         self._feature_view = None       # the same mask for the WGSL window (wgsl_scene.FeatureMask)
-        self._feature_mask = None       # ti.ndarray u8: 1 thin wall, 2 narrow gap
+        self._feature_mask = None       # uint8 array: 1 thin wall, 2 narrow gap
         self.background_color = background_color
         self.use_gradient = use_gradient
         self.objects = objects if objects else []
@@ -611,9 +633,8 @@ class Scene:
         self.point_clouds = [obj for obj in self.objects if isinstance(obj, PointCloud)]
         self.fluid_systems = [obj for obj in self.objects if isinstance(obj, FluidSystem)]
         _require_ir(self.objects)
-        self.particle_vertices = None
+        self.particle_vertices = None   # the enabled point clouds' points, (n, 3) float32
         self.particle_colors = None
-        self._after_alloc(self._prepare_point_clouds)
         # Fluid simulation controls
         self.fluid_paused = False   # pause/resume physics stepping
         self.fluid_speed  = 1.0    # time-scale multiplier (0.1 = slow-mo, 2.0 = fast)
@@ -623,36 +644,20 @@ class Scene:
         self._ui_ctx = None           # Shared custom-UI drawing state (controls panel, pick HUD)
         self._pick_hud = None
 
-        # Issue #83 / #94: every Python-scope write to a Taichi field
-        # materialises all fields allocated so far into a new SNode tree.
-        # Writing each field's default right after allocating it split a
-        # Scene into 26 trees — which both hits Taichi's per-process tree
-        # cap after ~20 Scene()s (the exit-139 crash in the long RT test
-        # suites) and eats into Metal's 31-buffers-per-kernel budget. So
-        # __init__ queues those writes (_init_set / _after_alloc) and replays
-        # them in order at _flush_init(), after the fields they touch exist.
-        self._init_queue = []
-
-        # Size of the Taichi overhang_skip field only (the overhang flags of
-        # the first max_objects objects; the WGSL renderer reads `printed`
-        # from the objects themselves). Not a limit on the scene: goes with
-        # the field in plan step 8.
-        self.max_objects = 128
         # The scene's box: the union of every object's box (_update_bounds),
         # on the CPU; None for an empty scene. The grid bake fits it.
         self.scene_aabb = None
         self._bounds_dirty = True
-        self._after_alloc(self._update_bounds)
+        self._update_bounds()
 
-        self.show_references = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.show_references, 1) # Default to shown
+        # Whether references (gizmos, reference images) are drawn: 1 shown, 0 hidden
+        self.show_references = 1
 
         # Object Picker — Ctrl+click to identify and highlight a scene object.
         # highlight_obj_id: the Object tab's hover highlight; -1 = no selection.
         # picked_object_id: Python int (index into self.objects), -1 = none.
         # picked_object   : the GeometryObject instance last clicked, or None.
-        self.highlight_obj_id = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.highlight_obj_id, -1)
+        self.highlight_obj_id = -1
         self.picked_object_id = -1
         self.picked_object    = None
 
@@ -690,17 +695,17 @@ class Scene:
         
         # --- Lighting Setup ---
         self.num_lights = 3
-        self.lights = LightStruct.field(shape=self.num_lights)
-        
+        self.lights = [SceneLight() for _ in range(self.num_lights)]
+
         # Default initialization to prevent AttributeError if theme is missing
-        self.active_theme_bg = ti.Vector([0.0, 0.0, 0.0])
-        self.active_theme_sky = ti.Vector([0.0, 0.0, 0.0])
-        self.active_theme_floor = ti.Vector([0.5, 0.5, 0.5])
-        self.active_theme_bbox = ti.Vector([0.8, 0.8, 0.8])
-        self.active_theme_slice_in = ti.Vector([1.0, 0.5, 0.0])
-        self.active_theme_slice_out = ti.Vector([0.0, 0.5, 1.0])
-        self.active_theme_diffuse = ti.Vector([1.0, 1.0, 1.0])
-        self.active_theme_specular = ti.Vector([1.0, 1.0, 1.0])
+        self.active_theme_bg = Vec(0.0, 0.0, 0.0)
+        self.active_theme_sky = Vec(0.0, 0.0, 0.0)
+        self.active_theme_floor = Vec(0.5, 0.5, 0.5)
+        self.active_theme_bbox = Vec(0.8, 0.8, 0.8)
+        self.active_theme_slice_in = Vec(1.0, 0.5, 0.0)
+        self.active_theme_slice_out = Vec(0.0, 0.5, 1.0)
+        self.active_theme_diffuse = Vec(1.0, 1.0, 1.0)
+        self.active_theme_specular = Vec(1.0, 1.0, 1.0)
 
         # --- Render Mode ---
         # 0 = Standard (cel-shaded, no compile delay)
@@ -717,12 +722,9 @@ class Scene:
         # previously this defaulted to a hardcoded cool grey regardless of
         # theme, fighting every warm theme's palette (e.g. Classic's warm
         # background reading cold once the skylight was added on top).
-        self.skylight_enabled       = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.skylight_enabled, 1)
-        self.skylight_color         = ti.Vector.field(3, dtype=ti.f32, shape=())
-        self._init_set(self.skylight_color, ti.Vector([0.55, 0.62, 0.72]))
-        self.skylight_intensity       = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.skylight_intensity, 0.40)
+        self.skylight_enabled   = 1
+        self.skylight_color     = Vec(0.55, 0.62, 0.72)
+        self.skylight_intensity = 0.40
 
         # The light the scene sits in, apart from the backdrop the camera sees
         # (the WGSL renderer; theme key 'light_env'), and the exposure before
@@ -731,7 +733,7 @@ class Scene:
         self.exposure = 1.0
 
         self.current_theme = theme
-        self._after_alloc(self.set_theme, theme)
+        self.set_theme(theme)
         # Note: set_theme() above already populates all 3 lights from the
         # theme's 'lights' list — do NOT also call set_sun_lighting() here.
         # It used to run unconditionally after set_theme() and silently
@@ -742,15 +744,13 @@ class Scene:
 
         # Override lights if provided explicitly in init
         if lights is not None:
-            def _override_lights():
-                for i, light in enumerate(lights):
-                    if i < self.num_lights:
-                        self.lights[i].pos = light['pos']
-                        self.lights[i].color = light['color']
-                        self.lights[i].intensity = light.get('intensity', 1.0)
-                        l_type = light.get('type', 'point')
-                        self.lights[i].type = 1 if l_type == 'directional' else 0
-            self._after_alloc(_override_lights)
+            for i, light in enumerate(lights):
+                if i < self.num_lights:
+                    self.lights[i].pos = light['pos']
+                    self.lights[i].color = light['color']
+                    self.lights[i].intensity = light.get('intensity', 1.0)
+                    l_type = light.get('type', 'point')
+                    self.lights[i].type = 1 if l_type == 'directional' else 0
 
         # TAA: accumulation buffer blends successive still-camera frames for free AA
         self._accum_count = 0
@@ -769,10 +769,9 @@ class Scene:
         self.ref_image_offset  = [0.0, 0.0]  # pixels, from the bottom-left margin
 
         # Overhang overlay: 1 for objects that aren't part of the print (an
-        # object's `printed = False`, e.g. a fluid), indexed like vis_id.
-        # Zero-initialised, so every object is checked until
-        # sync_objects_to_gpu() uploads the flags.
-        self.overhang_skip = ti.field(dtype=ti.i32, shape=self.max_objects)
+        # object's `printed = False`, e.g. a fluid), one per object; set by
+        # sync_overhang_mask().
+        self.overhang_skip = np.zeros(0, np.int32)
 
 
         # --- Ray Trace Accumulation ---
@@ -837,22 +836,14 @@ class Scene:
         # load_hdri(path) resamples any HDRI to this resolution.
         self._HDRI_W = 1024
         self._HDRI_H = 512
-        self.hdri_pixels  = ti.Vector.field(3, dtype=ti.f32,
-                                            shape=(self._HDRI_W, self._HDRI_H))
-        self.hdri_enabled = ti.field(dtype=ti.i32, shape=())
-        # Off until load_hdri() actually populates hdri_pixels. This defaulted
-        # to 1 for a while (7c8cc9d) with no explanation and no default bake —
-        # get_background()/the ambient IBL terms in every render kernel read
-        # hdri_enabled and, when it's 1, sample hdri_pixels unconditionally
-        # (see sample_hdri()); with no HDRI ever loaded that field is all
-        # zeros, so bg_color and the sky gradient were silently discarded and
-        # replaced with black on every scene that never calls load_hdri().
-        self._init_set(self.hdri_enabled, 0)
-        self.hdri_exposure = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.hdri_exposure, 1.0)
+        # The HDRI as (H, W, 3) float32 linear RGB, row 0 straight up; None until
+        # load_hdri(). hdri_enabled stays 0 until then: on with no image, the
+        # background would be black.
+        self.hdri_image = None
+        self.hdri_enabled = 0
+        self.hdri_exposure = 1.0
         # Python-side flag so the Controls UI can warn when HDRI is enabled
-        # but load_hdri() was never called (issue #50) — hdri_pixels being
-        # all-zero is otherwise indistinguishable from a loaded black image.
+        # but load_hdri() was never called (issue #50).
         self._hdri_loaded = False
 
         # --- Phase 15: Temporal Denoiser + MIS groundwork ---
@@ -865,19 +856,12 @@ class Scene:
 
         # Initialize background color vector for kernel
         if self.background_color is not None:
-            # Queued, not assigned: it must land after the queued set_theme()
-            # above, which sets active_theme_bg from the theme.
-            self._after_alloc(setattr, self, 'active_theme_bg', ti.Vector(self.background_color))
-            
+            # After set_theme() above, which sets active_theme_bg from the theme.
+            self.active_theme_bg = as_vec(self.background_color, 3)
+
         # --- Slicing Setup ---
         self.num_slices = 6
-        self.slices = SliceStruct.field(shape=self.num_slices)
-        
         self.slice_sdf_density = 10.0
-
-        # The slice auto-fit below reads the scene box, so replay the
-        # queued writes now: everything allocated so far lands in one tree.
-        self._flush_init(final=False)
 
         # --- Auto-fit slicing bounds ---
         scene_min_y = -10.0
@@ -910,33 +894,19 @@ class Scene:
             self.default_slice_pos = 0.0
             self.slice_height_max = 50.0
             
-        # Grid bounds are runtime-mutable Taichi fields so the SDF cache can be
+        # The SDF grid's box (Vecs, float32-rounded) so the cache can be
         # baked over the tight scene box rather than the (often much
         # larger) build volume.  Updated by _update_grid_bounds() before each
         # bake — voxel size shrinks proportionally when geometry occupies only
         # a fraction of the build volume, killing trilinear ripple artifacts on
-        # small primitives.  Backwards-compat: the old `.grid_bounds_min` etc.
-        # Python attributes are mirrored as fallbacks for external callers
-        # (MarchingCubes) that read them directly.
-        self.grid_bounds_min = ti.Vector.field(3, dtype=ti.f32, shape=())
-        self.grid_bounds_max = ti.Vector.field(3, dtype=ti.f32, shape=())
-        self.grid_size       = ti.Vector.field(3, dtype=ti.f32, shape=())
-
-        # Pre-allocated result buffer for ray_cast()/_ray_cast_kernel().
-        # Allocating a fresh ti.Vector.field on every call is expensive once
-        # Taichi has materialized (field allocation isn't a cheap op) and
-        # accumulates across repeated ray_cast() calls; reuse one field.
-
-        # Initial values: full build volume (or ±50 fallback).  Overwritten by
-        # _update_grid_bounds() right before the first bake.
-        _gmin = ti.Vector([-50.0, -50.0, -50.0])
-        _gmax = ti.Vector([50.0, 50.0, 50.0])
+        # small primitives. grid_bounds() returns the box as arrays.
+        # Initial values: full build volume (or ±50 fallback).
+        _gmin = Vec(-50.0, -50.0, -50.0)
+        _gmax = Vec(50.0, 50.0, 50.0)
         if self.build_volume:
              _gmin = self.build_volume.center_val - self.build_volume.bounds_val
              _gmax = self.build_volume.center_val + self.build_volume.bounds_val
-        self._init_set(self.grid_bounds_min, _gmin)
-        self._init_set(self.grid_bounds_max, _gmax)
-        self._init_set(self.grid_size, _gmax - _gmin)
+        self._set_grid_box(_gmin, _gmax)
         # Stash the build-volume bounds for _update_grid_bounds() to clamp
         # against (we never want the grid to extend outside the build volume).
         self._grid_bv_min = _gmin
@@ -966,8 +936,7 @@ class Scene:
         # The grid caches the scene's SDF so render kernels can replace
         # per-step analytic dispatch with a single trilinear sample.
         # `_grid_dirty` tracks staleness; `render()` auto-rebakes lazily.
-        self.use_sdf_cache = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.use_sdf_cache, 0)
+        self.use_sdf_cache = 0
         # Issue #59: Python-side persistent preference behind use_sdf_cache.
         # The GPU flag is re-derived from this on every sync_objects_to_gpu()
         # call, so an opt-in (Scene(sdf_cache=True),
@@ -985,75 +954,46 @@ class Scene:
         # grows the surface (offset, shell), so it isn't clipped at the
         # grid's edge. 0 for a plain bake.
         self._grid_pad = 0.0
-        # GPU-side flag: 1 when the scene contains non-bakeable objects that
-        # the analytic layer alongside the grid. Set in sync_objects_to_gpu.
-        self.has_analytic_layer = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.has_analytic_layer, 0)
+        # 1 when the scene contains non-bakeable objects, which the renderer
+        # evaluates alongside the grid. Set in sync_objects_to_gpu.
+        self.has_analytic_layer = 0
 
-        # SDF voxel grid — dense 256³ (RISC Phase 2/3 operators).
-        # ti.root.pointer (sparse) is not supported on Metal/CPU backends,
-        # so we use a plain dense field.
+        # SDF voxel grid — dense 256³ (RISC Phase 2/3 operators), held on the
+        # CPU (bakes, edits, exports; the WGSL renderer uploads it). See grid_store.py.
         _n = 256
         self.grid_res = (_n, _n, _n)
-        self.sdf_grid    = ti.field(dtype=ti.f32, shape=self.grid_res)
-        # The grid on the CPU (bakes, edits, exports and the WGSL renderer
-        # read it; the Taichi kernels read sdf_grid). See grid_store.py.
-        self.grid_store = GridStore(self.sdf_grid)
-        
-        # --- Volumetric Field Visualization ---
-        self.show_field_volumetric = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.show_field_volumetric, 0)
-        self.field_viz_density = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.field_viz_density, 0.2)
-        self.enable_field_influence = ti.field(dtype=ti.i32, shape=())
-        self._init_set(self.enable_field_influence, 1)
-        self.field_influence_strength = ti.field(dtype=ti.f32, shape=())
-        self._init_set(self.field_influence_strength, 1.0)
+        self.grid_store = GridStore(self.grid_res)
 
-        # Initialize slices
-        def _init_slices():
-            for i in range(self.num_slices):
-                self.slices[i].data = ti.Vector([0.0, 1.0, 0.0, self.default_slice_pos])
-                self.slices[i].state = 0
-                self.slices[i].visuals = 1 # Show Plane by default
-        self._after_alloc(_init_slices)
-            
+        # --- Volumetric Field Visualization (the Field tab) ---
+        self.show_field_volumetric = 0
+        self.field_viz_density = 0.2
+        self.enable_field_influence = 1
+        self.field_influence_strength = 1.0
+
+        # Slices: off, showing their plane once turned on
+        self.slices = [SceneSlice((0.0, 1.0, 0.0, self.default_slice_pos), 0, 1)
+                       for _ in range(self.num_slices)]
         self.selected_slice = 0
-
-        # Uniforms field — populated each frame by sync_uniforms()
-        self.uniforms = SceneUniforms.field(shape=())
 
         # Accumulating boot-sequence log for show_loading() — list of
         # {"message", "detail", "progress"} dicts, newest last.
         self._boot_log = []
-        # Fields allocated since the first flush become the second tree.
-        self._flush_init(final=True)
         self.sync_objects_to_gpu()
 
         if self.show_controls and not self.headless:
             self._open_controls_window()
 
-    def _after_alloc(self, fn, *args):
-        """Run fn(*args) now, or — while Scene.__init__ is still allocating
-        fields — queue it for _flush_init() (see the note at the top of
-        __init__ on SNode-tree batching)."""
-        if getattr(self, '_init_queue', None) is not None:
-            self._init_queue.append((fn, args))
-        else:
-            fn(*args)
+    @property
+    def sdf_grid(self):
+        """The baked SDF grid as a float32 array of shape ``grid_res`` (read-only;
+        edits go through ``grid_store.set``)."""
+        return self.grid_store.array
 
-    def _init_set(self, field, value):
-        """`field[None] = value`, deferred the same way as _after_alloc."""
-        self._after_alloc(field.__setitem__, None, value)
-
-    def _flush_init(self, final: bool):
-        """Replay queued init writes in their original order. With
-        final=False the queue stays active for the rest of __init__."""
-        queue, self._init_queue = self._init_queue, None
-        for fn, args in queue:
-            fn(*args)
-        if not final:
-            self._init_queue = []
+    def _set_grid_box(self, lo, hi):
+        """Move the grid's box to [lo, hi] (float32-rounded, as the GPU reads it)."""
+        self.grid_bounds_min = _f32vec(lo)
+        self.grid_bounds_max = _f32vec(hi)
+        self.grid_size = _f32vec(np.asarray([float(x) for x in hi]) - np.asarray([float(x) for x in lo]))
 
     # ── SDF grid baking ───────────────────────────────────────────────────────
 
@@ -1061,8 +1001,8 @@ class Scene:
         """(Re)bake the SDF grid from scratch over the current grid bounds:
         the objects' IR on NumPy, exact (unguarded) distances. Grid edits
         (offset, shell, smoothen) read the grid as distances."""
-        gmin = self.grid_bounds_min[None].to_numpy().astype(np.float64)
-        gsize = self.grid_size[None].to_numpy().astype(np.float64)
+        gmin = np.asarray(self.grid_bounds_min, np.float64)
+        gsize = np.asarray(self.grid_size, np.float64)
         res = tuple(self.grid_res)
         self.grid_store.set(scene_sampling.sample_grid(self, gmin, gsize / (np.array(res) - 1.0), res))
 
@@ -1085,8 +1025,8 @@ class Scene:
             # Fallback: no geometry → leave bounds at the build-volume defaults.
             return
 
-        b_min = ti.Vector([float(v) for v in self.scene_aabb[0]])
-        b_max = ti.Vector([float(v) for v in self.scene_aabb[1]])
+        b_min = Vec(self.scene_aabb[0])
+        b_max = Vec(self.scene_aabb[1])
 
         # Inflate by 2 voxels worth — that's the trilinear-with-smoothstep
         # reach, so any sample point inside the scene box has 8 valid grid
@@ -1094,7 +1034,7 @@ class Scene:
         extent = b_max - b_min
         max_extent = max(float(extent.x), float(extent.y), float(extent.z), 1e-3)
         inflate = max_extent * (2.0 / 256.0) + float(pad)
-        inflate_v = ti.Vector([inflate, inflate, inflate])
+        inflate_v = Vec(inflate, inflate, inflate)
         b_min = b_min - inflate_v
         b_max = b_max + inflate_v
 
@@ -1108,14 +1048,9 @@ class Scene:
         # bottom face, where float rounding (CPU vs Metal) decided whether
         # re-distancing saw it.
         room = max_extent * (2.0 / 256.0) + float(pad) if pad > 0.0 else 0.0
-        lo_bv = self._grid_bv_min - ti.Vector([room] * 3)
-        hi_bv = self._grid_bv_max + ti.Vector([room] * 3)
-        b_min = ti.Vector([max(float(b_min[a]), float(lo_bv[a])) for a in range(3)])
-        b_max = ti.Vector([min(float(b_max[a]), float(hi_bv[a])) for a in range(3)])
-
-        self.grid_bounds_min[None] = b_min
-        self.grid_bounds_max[None] = b_max
-        self.grid_size[None]       = b_max - b_min
+        lo_bv = self._grid_bv_min - room
+        hi_bv = self._grid_bv_max + room
+        self._set_grid_box(np.maximum(b_min, lo_bv), np.minimum(b_max, hi_bv))
 
     def _ensure_grid_clean(self, pad=0.0):
         """Rebake the SDF grid if stale. Called at the start of render().
@@ -1126,7 +1061,7 @@ class Scene:
         Grid is rebaked whenever _grid_dirty is set and use_sdf_cache is enabled.
         `pad`: room past the objects' box for a grid edit (see _require_grid).
         """
-        if self._grid_dirty and self.use_sdf_cache[None]:
+        if self._grid_dirty and self.use_sdf_cache:
             self._update_grid_bounds(pad)  # tighten grid to the scene box before bake
             self.bake_sdf_grid()
             self._grid_dirty = False
@@ -1159,10 +1094,10 @@ class Scene:
     @sdf_cache.setter
     def sdf_cache(self, value: bool) -> None:
         value = bool(value)
-        if value == self._sdf_cache_pref and bool(self.use_sdf_cache[None]) == value:
+        if value == self._sdf_cache_pref and bool(self.use_sdf_cache) == value:
             return
         self._sdf_cache_pref = value
-        self.use_sdf_cache[None] = 1 if value else 0
+        self.use_sdf_cache = 1 if value else 0
         # Grid vs. analytic SDF evaluation is read every march step; RT mode
         # accumulates progressively, so restart accumulation rather than
         # blending pre-toggle and post-toggle samples (issue #7). The bake
@@ -1200,8 +1135,8 @@ class Scene:
         back to 0, rendering the pre-op analytic geometry as if the op
         never happened.
         """
-        if not self.use_sdf_cache[None]:
-            self.use_sdf_cache[None] = 1
+        if not self.use_sdf_cache:
+            self.use_sdf_cache = 1
             self._grid_dirty = True
         self._sdf_cache_pref = True
         if not self._grid_edits and grow > self._grid_pad:
@@ -1220,8 +1155,8 @@ class Scene:
         don't count."""
         after = self._grid_edge_inside_count()
         if after > self._edge_inside_before:
-            gmin = self.grid_bounds_min[None]
-            gmax = self.grid_bounds_max[None]
+            gmin = self.grid_bounds_min
+            gmax = self.grid_bounds_max
             log.warning(f"[Scene.{self._grid_edits[-1]}] WARNING: the edited surface reaches the edge of "
                   f"the SDF grid ({gmin.x:.3g}, {gmin.y:.3g}, {gmin.z:.3g}) to "
                   f"({gmax.x:.3g}, {gmax.y:.3g}, {gmax.z:.3g}) and is clipped there. The grid "
@@ -1354,11 +1289,9 @@ class Scene:
         if np.all(new_lo >= old_lo) and np.all(new_hi <= old_hi):
             return
         if self._grid_edits:
-            self._grid_resample(ti.Vector(list(new_lo)), ti.Vector(list(new_hi)))
+            self._grid_resample(new_lo, new_hi)
         else:
-            self.grid_bounds_min[None] = ti.Vector(list(new_lo))
-            self.grid_bounds_max[None] = ti.Vector(list(new_hi))
-            self.grid_size[None] = ti.Vector(list(new_hi - new_lo))
+            self._set_grid_box(new_lo, new_hi)
             self.bake_sdf_grid()
 
     def _grid_resample(self, lo, hi):
@@ -1367,9 +1300,7 @@ class Scene:
         hi = np.asarray([float(x) for x in hi], np.float64)
         old_lo, old_hi = self._grid_box()
         self._grid_edit(lambda g: grid_ops.resample(g, old_lo, old_hi, lo, hi))
-        self.grid_bounds_min[None] = ti.Vector(list(lo))
-        self.grid_bounds_max[None] = ti.Vector(list(hi))
-        self.grid_size[None] = ti.Vector(list(hi - lo))
+        self._set_grid_box(lo, hi)
 
     def _grid_bool(self, other, op):
         """Combine `other`'s grid into self's, voxel by world position.
@@ -1406,16 +1337,15 @@ class Scene:
     # RISC query API  (Phase 5)
     # ──────────────────────────────────────────────────────────────────────
     # Public Python methods on the objects' IR (NumPy) or the WGSL scene.
-    # Return plain Python values (not Taichi
-    # fields) so they're easy to use in scripts and tools.
+    # Return plain Python values so they're easy to use in scripts and tools.
 
     def ray_cast(self, origin, direction, max_dist: float = 5000.0):
         """Cast a ray into the scene and return a dict (hit, point, normal, obj_id, depth).
 
         Parameters
         ----------
-        origin    : 3-tuple or ti.Vector — ray origin in world space.
-        direction : 3-tuple or ti.Vector — ray direction (will be normalised).
+        origin    : 3-tuple or array — ray origin in world space.
+        direction : 3-tuple or array — ray direction (will be normalised).
         max_dist  : float — maximum travel distance.
 
         Returns
@@ -1477,7 +1407,7 @@ class Scene:
 
         Parameters
         ----------
-        point : 3-tuple or ti.Vector — query position in world space.
+        point : 3-tuple or array — query position in world space.
 
         Returns
         -------
@@ -1510,7 +1440,7 @@ class Scene:
 
         Parameters
         ----------
-        point : 3-tuple or ti.Vector — position in world space (ideally on
+        point : 3-tuple or array — position in world space (ideally on
                 or near a surface).
 
         Returns
@@ -1572,7 +1502,7 @@ class Scene:
         # grid sample with the objects themselves (needed when non-bakeable
         # refs/meshes/fluids are present).
         has_analytic = self.has_analytic_objects
-        self.has_analytic_layer[None] = 1 if has_analytic else 0
+        self.has_analytic_layer = 1 if has_analytic else 0
         # Default OFF: both render tiers trace reflection/refraction rays,
         # which amplify the SDF cache's trilinear-rounded box edges and
         # lattice ripples into visibly fuzzy surfaces — the analytic path's
@@ -1583,7 +1513,7 @@ class Scene:
         # checkbox to turn every march step into an O(1) grid sample, and
         # that choice must survive scene edits. _grid_dirty was set above,
         # so _ensure_grid_clean() rebakes lazily on the next frame.
-        self.use_sdf_cache[None] = 1 if self._sdf_cache_pref else 0
+        self.use_sdf_cache = 1 if self._sdf_cache_pref else 0
         self.sync_overhang_mask()
 
         # Rebuild the concatenated particle buffer (filtering out disabled
@@ -1591,13 +1521,12 @@ class Scene:
         self._prepare_point_clouds()
 
     def sync_overhang_mask(self):
-        """Upload which objects the overhang overlay checks: the printed
-        ones (an object's `printed` attribute, true by default). Call after
-        changing one; sync_objects_to_gpu() calls it too."""
-        skip = np.zeros(self.max_objects, dtype=np.int32)
-        for i, obj in enumerate(self.objects[:self.max_objects]):
-            skip[i] = 0 if getattr(obj, "printed", True) else 1
-        self.overhang_skip.from_numpy(skip)
+        """Record which objects the overhang overlay checks: the printed
+        ones (an object's `printed` attribute, true by default), as
+        ``overhang_skip`` (1 = skipped). Call after changing one;
+        sync_objects_to_gpu() calls it too."""
+        self.overhang_skip = np.array([0 if getattr(obj, "printed", True) else 1 for obj in self.objects],
+                                      dtype=np.int32)
 
     @contextlib.contextmanager
     def printed_only(self):
@@ -1637,38 +1566,24 @@ class Scene:
         self._scene_dirty = True
 
     def _prepare_point_clouds(self):
-        if not self.point_clouds:
-            return
-
-        active_clouds = [pc for pc in self.point_clouds if getattr(pc, 'enabled', True)]
-
-        total_particles = 0
-        for pc in active_clouds:
-            _, _, count = pc.get_active_particles()
-            total_particles += count
-
-        if total_particles > 0:
-            self.particle_vertices = ti.Vector.field(3, dtype=ti.f32, shape=total_particles)
-            self.particle_colors = ti.Vector.field(3, dtype=ti.f32, shape=total_particles)
-
-            offset = 0
-            for pc in active_clouds:
-                points, colors, count = pc.get_active_particles()
-                if points is not None and count > 0:
-                    self._copy_particles(self.particle_vertices, self.particle_colors, points, colors, offset, count)
-                    offset += count
+        """``particle_vertices``/``particle_colors``: the enabled point clouds'
+        active points and colours, concatenated ((n, 3) float32), or None."""
+        pts, cols = [], []
+        for pc in self.point_clouds:
+            if not getattr(pc, 'enabled', True):
+                continue
+            points, colors, count = pc.get_active_particles()
+            if points is None or not count:
+                continue
+            as_np = lambda a: np.asarray(a.to_numpy() if hasattr(a, "to_numpy") else a, np.float32)
+            pts.append(as_np(points).reshape(-1, 3)[:count])
+            cols.append(as_np(colors).reshape(-1, 3)[:count])
+        if pts:
+            self.particle_vertices = np.concatenate(pts)
+            self.particle_colors = np.concatenate(cols)
         else:
-            # All point clouds disabled (or none had active particles) —
-            # clear any stale buffer from a previous sync so gui_scene.particles
-            # (gated on `self.particle_vertices is not None`) stops drawing.
             self.particle_vertices = None
             self.particle_colors = None
-
-    @ti.kernel
-    def _copy_particles(self, dest_pos: ti.template(), dest_col: ti.template(), src_pos: ti.template(), src_col: ti.template(), offset: ti.i32, count: ti.i32):
-        for i in range(count):
-            dest_pos[offset + i] = src_pos[i]
-            dest_col[offset + i] = src_col[i]
 
     # ── Phase 12: Fluid Particle → SDF Export ────────────────────────────────
 
@@ -1866,7 +1781,7 @@ class Scene:
 
         Supports any format readable by imageio (including .hdr, .exr) or PIL
         (.jpg, .png, .tiff, …).  The image is resampled to the fixed internal
-        resolution (1024 × 512) and stored in ``hdri_pixels``.  After the call,
+        resolution (1024 × 512) and stored in ``hdri_image``.  After the call,
         ``hdri_enabled`` is set to 1 so rendering automatically picks it up.
 
         HDR/EXR files (float32, values may exceed 1.0) are preserved in linear
@@ -1938,11 +1853,9 @@ class Scene:
 
         img = np.ascontiguousarray(img, dtype=np.float32)
 
-        # hdri_pixels is [x, y] = [col, row]; img is [row, col, 3] — transpose
-        self.hdri_pixels.from_numpy(np.ascontiguousarray(np.transpose(img, (1, 0, 2))))
         self.hdri_image = img            # (H, W, 3), as the WGSL renderer takes it (ir.from_scene)
         self._view_dirty = True
-        self.hdri_enabled[None] = 1
+        self.hdri_enabled = 1
         self._hdri_loaded = True
         log.info(f"[load_hdri] Loaded '{path}' → {self._HDRI_W}×{self._HDRI_H} HDRI texture.")
 
@@ -2037,8 +1950,8 @@ class Scene:
         Also resets ``hdri_exposure`` to 1.0 so the next ``load_hdri`` call
         starts from a neutral exposure rather than inheriting a previous setting.
         """
-        self.hdri_enabled[None] = 0
-        self.hdri_exposure[None] = 1.0
+        self.hdri_enabled = 0
+        self.hdri_exposure = 1.0
 
     def set_skylight(self, color=None, intensity=None, enabled=None) -> None:
         """Configure the diffuse-ambient skylight fill.
@@ -2060,15 +1973,13 @@ class Scene:
             Hard on/off switch.  Equivalent to setting intensity to 0 but
             preserves the configured colour/intensity for later toggling.
         """
-        self._view_dirty = True          # the WGSL window re-reads its Taichi-held settings
+        self._view_dirty = True
         if color is not None:
-            self.skylight_color[None] = ti.Vector([float(color[0]),
-                                                    float(color[1]),
-                                                    float(color[2])])
+            self.skylight_color = as_vec(color, 3)
         if intensity is not None:
-            self.skylight_intensity[None] = float(max(intensity, 0.0))
+            self.skylight_intensity = float(max(intensity, 0.0))
         if enabled is not None:
-            self.skylight_enabled[None] = 1 if enabled else 0
+            self.skylight_enabled = 1 if enabled else 0
 
     def set_light_env(self, scale):
         """How much of the background colour lights the scene (WGSL renderer).
@@ -2225,26 +2136,26 @@ class Scene:
         if theme_name in self.themes:
             self.current_theme = theme_name
             t = self.themes[theme_name]
-            self.active_theme_bg = ti.Vector(t['bg_color'])
+            self.active_theme_bg = as_vec(t['bg_color'], 3)
             # sky_color is the zenith tone for the horizon->zenith background
             # gradient in get_background(); falls back to bg_color for themes
             # that don't define one so the gradient degenerates to a flat fill.
-            self.active_theme_sky = ti.Vector(t.get('sky_color', t['bg_color']))
-            self.active_theme_floor = ti.Vector(t['floor_color'])
-            self.active_theme_bbox = ti.Vector(t['bbox_color'])
-            self.active_theme_slice_in = ti.Vector(t['slice_in'])
-            self.active_theme_slice_out = ti.Vector(t['slice_out'])
-            self.active_theme_diffuse = ti.Vector(t.get('diffuse', [1.0, 1.0, 1.0]))
-            self.active_theme_specular = ti.Vector(t.get('specular', [1.0, 1.0, 1.0]))
+            self.active_theme_sky = as_vec(t.get('sky_color', t['bg_color']), 3)
+            self.active_theme_floor = as_vec(t['floor_color'], 3)
+            self.active_theme_bbox = as_vec(t['bbox_color'], 3)
+            self.active_theme_slice_in = as_vec(t['slice_in'], 3)
+            self.active_theme_slice_out = as_vec(t['slice_out'], 3)
+            self.active_theme_diffuse = as_vec(t.get('diffuse', [1.0, 1.0, 1.0]), 3)
+            self.active_theme_specular = as_vec(t.get('specular', [1.0, 1.0, 1.0]), 3)
 
             # Skylight: theme-owned so it complements bg_color instead of
             # fighting it. Falls back to the constructor's cool-grey default
             # for themes that don't define one, and set_skylight() can still
             # override afterwards for scene-specific tuning.
-            if hasattr(self, 'skylight_color') and 'skylight_color' in t:
-                self.skylight_color[None] = ti.Vector(t['skylight_color'])
-            if hasattr(self, 'skylight_intensity') and 'skylight_intensity' in t:
-                self.skylight_intensity[None] = float(t['skylight_intensity'])
+            if 'skylight_color' in t:
+                self.skylight_color = as_vec(t['skylight_color'], 3)
+            if 'skylight_intensity' in t:
+                self.skylight_intensity = float(t['skylight_intensity'])
             self.light_env_scale = float(t.get('light_env', 1.0))
             self._view_dirty = True
 
@@ -2263,20 +2174,20 @@ class Scene:
         Light 2 becomes a Ground Bounce.
         """
         # Light 0: Sun
-        self.lights[0].pos = ti.Vector(direction).normalized()
-        self.lights[0].color = ti.Vector(color)
+        self.lights[0].pos = as_vec(direction, 3).normalized()
+        self.lights[0].color = color
         self.lights[0].intensity = intensity
         self.lights[0].type = 1 # Directional
         
         # Light 1: Sky Fill (Cool Blue)
-        self.lights[1].pos = ti.Vector([0.0, 100.0, 0.0])
-        self.lights[1].color = ti.Vector([0.2, 0.5, 0.9])
+        self.lights[1].pos = (0.0, 100.0, 0.0)
+        self.lights[1].color = (0.2, 0.5, 0.9)
         self.lights[1].intensity = 1.2
         self.lights[1].type = 0 # Point
         
         # Light 2: Ground Bounce (Warm Earth)
-        self.lights[2].pos = ti.Vector([0.0, -50.0, 0.0])
-        self.lights[2].color = ti.Vector([0.7, 0.5, 0.3])
+        self.lights[2].pos = (0.0, -50.0, 0.0)
+        self.lights[2].color = (0.7, 0.5, 0.3)
         self.lights[2].intensity = 0.8
         self.lights[2].type = 0 # Point
 
@@ -2302,71 +2213,23 @@ class Scene:
         self._boot_log.append({"message": message, "detail": detail, "progress": progress})
 
         # Drawn on the CPU (controls/loading.py): this screen is up while
-        # kernels compile, so it must not need a kernel of its own.
-        from taichi.ui.utils import get_field_info
+        # shaders compile, so it must not need a shader of its own.
         from .controls import loading
         ctx = self._ui_context()
         self._loading_frame = loading.render(self.res, ctx.fonts, self._boot_log, elapsed, ctx.scale)
         if self._viewer is not None:
             self._viewer.show_frame(self._loading_frame)
-            return
-        self.canvas.canvas.set_image(get_field_info(self._loading_frame))
-        self.window.show()
-
-    # ── Live boot sequence (issue #153) ────────────────────────────────────
-    # Taichi compiles each kernel in one GIL-holding C++ call, so nothing can
-    # redraw *during* it. These helpers redraw at every boundary we do
-    # control — step start and, via _boot_watch_kernels, right before each
-    # kernel's C++ compile — with time-based progress estimated from the
-    # durations recorded on the previous run.
-    _boot_fingerprint = None
-
 
     def sync_uniforms(self):
-        """Write CPU-side scene state into self.uniforms[None] before kernel dispatch."""
-        u = self.uniforms
-        bv = self.build_volume
-        if bv is not None:
-            u[None].has_bv         = 1
-            u[None].bv_center      = bv.center_val
-            u[None].bv_bounds      = bv.bounds_val
-            u[None].bv_shape       = bv.shape_id
-            u[None].bv_thickness   = bv.line_thickness
-            u[None].bv_bbox_alpha  = bv.bbox_alpha
-            u[None].bv_floor_alpha = bv.floor_alpha
-            u[None].bv_bbox_color  = self.active_theme_bbox
-            u[None].bv_floor_color = self.active_theme_floor
-        else:
-            u[None].has_bv         = 0
-            u[None].bv_center      = ti.Vector([0.0, 0.0, 0.0])
-            u[None].bv_bounds      = ti.Vector([0.0, 0.0, 0.0])
-            u[None].bv_shape       = 0
-            u[None].bv_thickness   = 0.25
-            u[None].bv_bbox_alpha  = 1.0
-            u[None].bv_floor_alpha = 1.0
-            u[None].bv_bbox_color  = ti.Vector([0.0, 0.0, 0.0])
-            u[None].bv_floor_color = ti.Vector([0.0, 0.0, 0.0])
-        u[None].show_bbox         = int(self.show_bbox)
-        u[None].show_floor        = int(self.show_floor)
-        u[None].bg_color          = self.active_theme_bg
-        u[None].sky_zenith_color  = self.active_theme_sky
-        u[None].slice_color_in    = self.active_theme_slice_in
-        u[None].slice_color_out   = self.active_theme_slice_out
-        u[None].theme_diffuse     = self.active_theme_diffuse
-        u[None].theme_specular    = self.active_theme_specular
-        u[None].use_gradient      = int(self.use_gradient)
-        u[None].slice_sdf_density = float(self.slice_sdf_density)
-        u[None].skylight_enabled   = int(self.skylight_enabled[None])
-        u[None].skylight_color     = self.skylight_color[None]
-        u[None].skylight_intensity = float(self.skylight_intensity[None])
-
+        """Does nothing (kept for old scripts): the scene's settings are plain attributes
+        the renderer reads directly. Will be removed in the next release."""
 
     def set_render_tier(self, tier: int):
         """Deprecated no-op: there is one render tier now (the progressive path tracer),
-        so there is nothing to set. Removed in 0.4."""
+        so there is nothing to set. Will be removed in the next release."""
         import warnings
         warnings.warn("Scene.set_render_tier() does nothing: the window path-traces progressively. "
-                      "It will be removed in 0.4.", DeprecationWarning, stacklevel=2)
+                      "It will be removed in the next release.", DeprecationWarning, stacklevel=2)
 
 
     def precompile(self):
@@ -2458,27 +2321,6 @@ class Scene:
         Image.fromarray((np.clip(img, 0.0, 1.0) * 255.0 + 0.5).astype(np.uint8)).save(path)
         return img
 
-    # ── Per-primitive SDF helpers ─────────────────────────────────────────────
-    # Each primitive lives in its own @ti.func so Taichi can share compiled
-    # bodies across call sites instead of inlining a 200-line dispatch tree.
-
-
-    # --- PASS 1: VISIBILITY KERNEL (Lean & Fast) ---
-
-    # --- Helper: Render Overlays (Extracted to keep kernel clean) ---
-
-
-    # ── Rendering Mode Helpers ────────────────────────────────────────────────
-
-
-    # ── RAY TRACE MODE ────────────────────────────────────────────────────────
-    # Progressive path tracer.  Each call shoots one sample per pixel and
-    # accumulates into rt_accum / rt_sample_count.  _rt_tonemap() then
-    # averages the buffer and writes an ACES-tonemapped result to pixels_accum.
-    # The image starts noisy on frame 1 and converges toward photorealism over
-    # hundreds of samples (~10 s at 60 fps).
-
-
     # ── Printability / Overhang ───────────────────────────────────────────────
 
     @property
@@ -2488,9 +2330,10 @@ class Scene:
         return bool(self._grid_edits)
 
     def grid_bounds(self):
-        """The baked grid's world-space box, as two numpy arrays."""
-        return (self.grid_bounds_min[None].to_numpy().astype(np.float64),
-                self.grid_bounds_max[None].to_numpy().astype(np.float64))
+        """The baked grid's world-space box, as two numpy arrays (copies:
+        callers pad them in place, which mustn't move the scene's box)."""
+        return (np.array(self.grid_bounds_min, np.float64),
+                np.array(self.grid_bounds_max, np.float64))
 
     def _plate_tolerance(self):
         """How far above the build plate a downward face still rests on it
@@ -2512,9 +2355,7 @@ class Scene:
         mask = np.zeros(report.thin_solid.shape, dtype=np.uint8)
         mask[report.thin_gap] = 2
         mask[report.thin_solid] = 1
-        if self._feature_mask is None or tuple(self._feature_mask.shape) != mask.shape:
-            self._feature_mask = ti.ndarray(ti.u8, mask.shape)
-        self._feature_mask.from_numpy(mask)
+        self._feature_mask = mask
         from .ir.wgsl_scene import FeatureMask
         self._feature_view = FeatureMask(mask, report.gmin, report.cell)   # the WGSL window's copy
         self.show_feature_overlay = True
@@ -2535,12 +2376,6 @@ class Scene:
         if self._wgsl_view() is not None:
             return self._viewer.render(camera)
 
-    
-    # ── Phase 15: MIS PDF helpers ─────────────────────────────────────────────
-    # These functions return the probability density (in solid-angle measure) for
-    # sampling direction *l* given surface normal *n*, half-vector *h*, view
-    # direction *v*, and surface roughness.  Used by future MIS weight computation
-    # to balance BSDF sampling against NEE direct-light sampling.
 
 
     def show(self):
@@ -2616,8 +2451,7 @@ class Scene:
         ----------
         norm_x, norm_y : float
             Cursor position in [0, 1] normalised screen coordinates, as returned
-            by ``window.get_cursor_pos()``.  The y-axis increases upward
-            (Taichi convention).
+            by ``window.get_cursor_pos()``.  The y-axis increases upward.
 
         Returns
         -------
@@ -2627,7 +2461,7 @@ class Scene:
         Side effects
         ------------
         • Sets ``self.picked_object_id`` (int) and ``self.picked_object``.
-        • Sets ``self.highlight_obj_id[None]`` for GPU highlight rendering.
+        • Sets ``self.highlight_obj_id`` for the highlight.
         • Prints a one-line summary to the console.
 
         """
@@ -2638,7 +2472,7 @@ class Scene:
 
         obj_id = self._wgsl_view().pick(px, py)
         self.picked_object_id       = obj_id
-        self.highlight_obj_id[None] = obj_id
+        self.highlight_obj_id = obj_id
 
         if obj_id < 0:
             self.picked_object = None
@@ -2675,7 +2509,7 @@ class Scene:
         """Deselect the currently picked object and remove the highlight."""
         self.picked_object_id       = -1
         self.picked_object          = None
-        self.highlight_obj_id[None] = -1
+        self.highlight_obj_id = -1
 
     # ── Undo / Redo ───────────────────────────────────────────────────────────
 
@@ -2761,12 +2595,10 @@ class Scene:
                 else:
                     setattr(obj, attr, val)
             # Restore CSG state. Reset first: obj may hold a different
-            # composed op than the snapshot's. Dropping the instance `.SDF`
-            # (the func lowered from to_ir()) returns the object to its
-            # class shape (GeometryObject._ir_state), so the CSG rebuild
-            # below composes onto the primitive, not onto a stale tree.
-            if 'SDF' in vars(obj):
-                del obj.SDF
+            # composed op than the snapshot's. _ir_reset() returns the object
+            # to its class shape, so the CSG rebuild below composes onto the
+            # primitive, not onto a stale tree.
+            obj._ir_reset()
             obj.csg_type  = 0
             obj.csg_other = None
             obj.csg_k     = 0.0
@@ -2805,7 +2637,7 @@ class Scene:
         ::
 
             scene.push_undo_state()
-            my_sphere.center = ti.Vector([1.0, 0.0, 0.0])
+            my_sphere.center = (1.0, 0.0, 0.0)
             scene.sync_objects_to_gpu()
             # later:
             scene.undo()   # restores the sphere to its original position
@@ -2855,7 +2687,7 @@ class Scene:
         elif event.key == 'p':
             self.show_floor = not self.show_floor
         elif event.key == 'g':
-            self.show_references[None] = 1 - self.show_references[None]
+            self.show_references = 1 - int(self.show_references)
         elif event.key == 'x':
             # Clear the object selection / highlight
             self.clear_pick()

@@ -22,10 +22,6 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 import trimesh
 
@@ -152,10 +148,10 @@ def test_multi_material_stl_two_files():
     print("\n[test_multi_material_stl_two_files]")
 
     sphere = Sphere(center=[-3.0, 0.0, 0.0], radius=3.0)
-    sphere.material = Material(color=ti.Vector([1.0, 0.0, 0.0]))  # red
+    sphere.material = Material(color=[1.0, 0.0, 0.0])  # red
 
-    box = Box(center=[3.0, 0.0, 0.0], bounds=ti.Vector([2.0, 2.0, 2.0]))
-    box.material = Material(color=ti.Vector([0.0, 0.0, 1.0]))  # blue
+    box = Box(center=[3.0, 0.0, 0.0], bounds=[2.0, 2.0, 2.0])
+    box.material = Material(color=[0.0, 0.0, 1.0])  # blue
 
     # export_multi_material_stl only ever samples scene.build_volume when set,
     # else a hardcoded +/-50mm box (MarchingCubes.py:97-103) — no grid_bounds

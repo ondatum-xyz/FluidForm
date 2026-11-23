@@ -1,17 +1,17 @@
 """
 Tests/test_geometry_evaluate.py
 ===============================
-`GeometryObject.evaluate(points)`: the Taichi-free way to sample an object's
-SDF (stage 1 of Docs/plans/taichi_removal.md). It goes through the IR on NumPy
-or WGSL, and must agree with the object's Taichi `.SDF` (lowered from the
-same IR) and, for a box, with the closed form.
+`GeometryObject.evaluate(points)`: the way to sample an object's SDF
+(stage 1 of Docs/plans/taichi_removal.md). It goes through the IR on NumPy
+or WGSL, and must agree with the closed-form distances written out here
+(the Taichi `.SDF` oracle this used to compare with is gone).
 
-  E1  library primitives and CSG: NumPy and WGSL agree with `.SDF` in float32;
-      a box agrees with its closed-form distance
-  E2  a user class with its own Taichi SDF raises the direct_sdf TypeError
+  E1  library primitives and CSG: NumPy and WGSL agree with the closed forms
+      (float32 tolerance on WGSL); a box agrees to float64 precision
+  E2  a user class with its own SDF method raises the direct_sdf TypeError
   E3  a bad backend name raises
   E4  physics `region_distance` samples through evaluate(), takes a plain
-      callable, and raises the direct_sdf TypeError for a user Taichi class
+      callable, and raises the direct_sdf TypeError for a user SDF class
 
 Run standalone:
     python Tests/test_geometry_evaluate.py
@@ -22,10 +22,6 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
 
 from fluidform.geometry_object import GeometryObject
 from fluidform.primitives import Box, Cylinder, Sphere, Torus
@@ -38,23 +34,41 @@ def check(name, ok, detail=""):
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: [float(x) for x in a]
 
 
-def taichi_values(obj, pts):
-    """The object's own `.SDF` at each point (the oracle)."""
-    n = len(pts)
-    p = ti.ndarray(ti.f32, shape=(n, 3))
-    out = ti.ndarray(ti.f32, shape=n)
-    p.from_numpy(pts.astype(np.float32))
+def _smin(a, b, k):
+    h = np.clip(0.5 + 0.5 * (b - a) / k, 0.0, 1.0)
+    return b + (a - b) * h - k * h * (1.0 - h)
 
-    @ti.kernel
-    def run(p: ti.types.ndarray(), out: ti.types.ndarray()):
-        for i in range(p.shape[0]):
-            out[i] = obj.SDF(ti.Vector([p[i, 0], p[i, 1], p[i, 2]]))
 
-    run(p, out)
-    return out.to_numpy()
+def _ref_box(p):
+    q = np.abs(p) - np.array([1.0, 0.5, 0.7])
+    return np.linalg.norm(np.maximum(q, 0.0), axis=1) + np.minimum(q.max(axis=1), 0.0)
+
+
+def _ref_sphere(p):
+    return np.linalg.norm(p - np.array([0.4, 0.1, 0.0]), axis=1) - 0.6
+
+
+def _ref_cylinder(p):
+    d = np.stack([np.hypot(p[:, 0], p[:, 2]) - 0.5, np.abs(p[:, 1]) - 0.6], axis=1)
+    return np.minimum(d.max(axis=1), 0.0) + np.linalg.norm(np.maximum(d, 0.0), axis=1)
+
+
+REFERENCE = {   # closed forms of cases(), float64; CSG with the default blend k = 0.1
+    "box": _ref_box,
+    "torus": lambda p: np.hypot(np.hypot(p[:, 0], p[:, 2]) - 1.0, p[:, 1]) - 0.3,
+    "cylinder": _ref_cylinder,
+    "union": lambda p: _smin(_ref_box(p), _ref_sphere(p), 0.1),
+    "subtraction": lambda p: -_smin(-_ref_box(p), _ref_sphere(p), 0.1),
+    "intersection": lambda p: -_smin(-_ref_box(p), -_ref_sphere(p), 0.1),
+}
+
+
+def reference_values(name, pts):
+    """The closed-form distance of cases()[name] at each point (the oracle)."""
+    return REFERENCE[name](np.asarray(pts, np.float64))
 
 
 def cases():
@@ -71,7 +85,7 @@ def cases():
 
 
 def test_backends():
-    print("E1 evaluate vs the Taichi .SDF")
+    print("E1 evaluate vs the closed forms")
     pts = np.random.default_rng(7).uniform(-2.0, 2.0, (800, 3))
     try:
         from fluidform.ir import wgsl_run
@@ -83,9 +97,9 @@ def test_backends():
     err = float(np.abs(cases()["box"].evaluate(pts) - closed).max())
     check("box: numpy == the closed form", err < 1e-12, f"max err {err:.1e}")
     for name, obj in cases().items():
-        ref = taichi_values(obj, pts)
+        ref = reference_values(name, pts)
         err = float(np.abs(obj.evaluate(pts) - ref).max())
-        check(f"{name}: numpy", err < 2e-4, f"max err {err:.1e}")
+        check(f"{name}: numpy", err < 1e-9, f"max err {err:.1e}")
         if have_wgsl:
             err = float(np.abs(obj.evaluate(pts, backend="wgsl") - ref).max())
             check(f"{name}: wgsl", err < 5e-4, f"max err {err:.1e}")
@@ -106,20 +120,18 @@ def test_backends():
 def test_errors():
     print("E2/E3 failure modes")
 
-    @ti.data_oriented
     class Custom(GeometryObject):
         direct_sdf = True
 
-        @ti.func
         def SDF(self, p):
             return p.norm() - 1.0
 
     c = Custom()
     try:
         c.evaluate(np.zeros((1, 3)))
-        check("a user Taichi SDF raises the direct_sdf TypeError", False)
+        check("a user SDF method raises the direct_sdf TypeError", False)
     except TypeError as e:
-        check("a user Taichi SDF raises the direct_sdf TypeError", "CustomSDF" in str(e))
+        check("a user SDF method raises the direct_sdf TypeError", "CustomSDF" in str(e))
     try:
         Sphere(center=V(0, 0, 0), radius=1.0).evaluate(np.zeros((1, 3)), backend="cuda")
         check("a bad backend raises", False)
@@ -132,22 +144,20 @@ def test_region_distance():
     from fluidform.physics.loads import region_distance
     pts = np.random.default_rng(11).uniform(-2.0, 2.0, (300, 3))
     obj = cases()["union"]
-    err = float(np.abs(region_distance(obj, pts) - taichi_values(obj, pts)).max())
-    check("library object: matches the Taichi SDF", err < 2e-4, f"max err {err:.1e}")
+    err = float(np.abs(region_distance(obj, pts) - reference_values("union", pts)).max())
+    check("library object: matches its closed form", err < 2e-4, f"max err {err:.1e}")
 
-    @ti.data_oriented
     class Ball(GeometryObject):
         direct_sdf = True
 
-        @ti.func
         def SDF(self, p):
             return p.norm() - 1.0
 
     try:
         region_distance(Ball(), pts)
-        check("a user Taichi class raises the direct_sdf TypeError", False)
+        check("a user SDF class raises the direct_sdf TypeError", False)
     except TypeError as e:
-        check("a user Taichi class raises the direct_sdf TypeError", "CustomSDF" in str(e))
+        check("a user SDF class raises the direct_sdf TypeError", "CustomSDF" in str(e))
     got = region_distance(lambda p: np.linalg.norm(p, axis=1) - 1.0, pts)
     check("a plain callable region", float(np.abs(got - (np.linalg.norm(pts, axis=1) - 1.0)).max()) < 1e-12)
 

@@ -9,9 +9,8 @@ solid is one structure, as for a ``Grid``), so its numbers are baked into the
 generated code and its table is appended to the WGSL parameter buffer.
 
 Each generator has a :class:`_Gen` entry here: its table, a NumPy
-``eval``/``envelope`` (float64, mirroring the Taichi ones line for line) and
-the WGSL for the same. The band, envelope, skin, twist and ends are shared.
-Taichi needs no port: the lowering calls the solid's own ``local_sdf``.
+``eval``/``envelope`` (float64) and the WGSL for the same. The band,
+envelope, skin, twist and ends are shared.
 """
 from __future__ import annotations
 
@@ -86,7 +85,7 @@ class SectionSpec:
 
 def spec_for(solid):
     """A SectionSpec for an ``EvolvingSection``, or None when its generator
-    has no IR form (the solid then raises: a Taichi section of its own)."""
+    has no IR form (a section generator of the user's own: the solid then raises)."""
     gen = _GENS.get(type(solid.section))
     if gen is None:
         return None
@@ -347,11 +346,11 @@ def _soft_abs(x, e):
 
 class _Splitting(_Gen):
     def table(self):
-        return self.section._lv.to_numpy()
+        return np.asarray(self.section._lv)
 
     @property
     def _rows(self):
-        return self.section._lv.to_numpy().astype(np.float64)
+        return np.asarray(self.section._lv).astype(np.float64)
 
     def _radius(self, s):
         g, rows = self.section, self._rows
@@ -594,10 +593,10 @@ class _Disc(_Gen):
     def __init__(self, section):
         super().__init__(section)
         g = section
-        self._lvl = g._lvl.to_numpy().astype(np.float64)
-        self._off = g._off.to_numpy().astype(np.float64)
-        self._nodes = g._nodes.to_numpy().astype(np.float64)
-        self._env = g._env.to_numpy().astype(np.float64)
+        self._lvl = np.asarray(g._lvl).astype(np.float64)
+        self._off = np.asarray(g._off).astype(np.float64)
+        self._nodes = np.asarray(g._nodes).astype(np.float64)
+        self._env = np.asarray(g._env).astype(np.float64)
         K, N = g.levels, 2 ** g.levels
         self.o_lvl = 0
         self.o_off = self.o_lvl + K * 3
@@ -631,7 +630,9 @@ class _Disc(_Gen):
             sc = a + g.t_close * (b - a)
             lift[:, k], dl = _ramp(sc, b, s)
             gs = gs + np.abs(dl) * (self._lvl[k, 2] + r)
-        c = np.einsum("mk,jkc->mjc", ws, self._off)
+        N = self._off.shape[0]
+        # (M, K) @ (K, N*2): a BLAS matmul, far faster than the equivalent einsum.
+        c = (ws @ self._off.transpose(1, 0, 2).reshape(K, N * 2)).reshape(len(s), N, 2)
         d = np.linalg.norm(p[:, None, :] - c, axis=2).min(axis=1) - r
         if g.pointed:
             for k in range(K):
@@ -640,7 +641,7 @@ class _Disc(_Gen):
                 ok = (wk > 1e-4) & (lift[:, k] < 1.0)
                 for nd in range((1 << k) - 1, (2 << k) - 1):
                     first = int(self._nodes[nd, 0])
-                    cc = np.einsum("mi,ic->mc", ws[:, :k], self._off[first, :k])
+                    cc = ws[:, :k] @ self._off[first, :k]
                     dl = self._nodes[nd, 1:3]
                     ln = float(np.linalg.norm(dl))
                     u = dl / max(ln, 1e-9)
@@ -740,7 +741,7 @@ class _Maze(_Gen):
     """MazeSection: the (2n+1)^2 records (parent x, parent z, grow start, end)."""
 
     def table(self):
-        return self.section._rec.to_numpy().astype(np.float32)
+        return np.asarray(self.section._rec).astype(np.float32)
 
     def np_envelope(self, s):
         s = np.asarray(s, dtype=np.float64)
@@ -748,7 +749,7 @@ class _Maze(_Gen):
 
     def np_eval(self, p, s):
         g = self.section
-        rec = g._rec.to_numpy().astype(np.float64)
+        rec = np.asarray(g._rec).astype(np.float64)
         n = g.n
         s = np.asarray(s, dtype=np.float64)
         gg = np.minimum(s, 1.0 - s) if g.symmetric else s
@@ -826,8 +827,8 @@ class _Transition(_Gen):
 
     def table(self):
         t = self.section
-        return np.concatenate([self.disc.table().ravel(), t._ca.to_numpy().ravel(), t._cb.to_numpy().ravel(),
-                               t._delta.to_numpy()]).astype(np.float32)
+        return np.concatenate([self.disc.table().ravel(), np.asarray(t._ca).ravel(), np.asarray(t._cb).ravel(),
+                               np.asarray(t._delta)]).astype(np.float32)
 
     def np_envelope(self, s):
         s = np.asarray(s, dtype=np.float64)
@@ -836,13 +837,16 @@ class _Transition(_Gen):
     def np_eval(self, p, s):
         t = self.section
         s = np.asarray(s, dtype=np.float64)
-        d0, g0, z0 = self.disc.np_eval(p, s)
+        early = s <= t.morph_start
+        # The disc field is only used before the morph starts: evaluate it there alone.
+        d0, z0 = np.zeros(len(s)), np.zeros(len(s))
+        if early.any():
+            d0[early], _, z0[early] = self.disc.np_eval(p[early], s[early])
         w, dw = _ramp(t.morph_start, t.morph_end, s)
-        ca = t._ca.to_numpy().astype(np.float64)
-        cb = t._cb.to_numpy().astype(np.float64)
+        ca = np.asarray(t._ca).astype(np.float64)
+        cb = np.asarray(t._cb).astype(np.float64)
         c = ca[None] + w[:, None, None] * (cb - ca)[None]
         d1 = np.linalg.norm(p[:, None, :] - c, axis=2).min(axis=1) - t.r
-        early = s <= t.morph_start
         return (np.where(early, d0, d1), np.ones_like(d0), np.where(early, z0, t.max_move * dw))
 
     def np_envelope_dist(self, p, s):
@@ -854,7 +858,7 @@ class _Transition(_Gen):
             e0, de0 = np.full_like(s, t.R_disc), np.zeros_like(s)
         early = (r - e0, de0)
         w, dw = _ramp(t.morph_start, t.morph_end, s)
-        delta = t._delta.to_numpy().astype(np.float64)
+        delta = np.asarray(t._delta).astype(np.float64)
         n = t._n_tab - 1
         tt = np.clip(s, 0.0, 1.0) * n
         i = np.minimum(tt.astype(np.int64), n - 1)
@@ -971,8 +975,8 @@ class _Fingering(_Gen):
 
     def table(self):
         g = self.section
-        return np.concatenate([g._vort.to_numpy().ravel(), g._win.to_numpy().ravel(),
-                               g._dist.to_numpy().ravel(), g._spd.to_numpy().ravel()]).astype(np.float32)
+        return np.concatenate([np.asarray(g._vort).ravel(), np.asarray(g._win).ravel(),
+                               np.asarray(g._dist).ravel(), np.asarray(g._spd).ravel()]).astype(np.float32)
 
     def np_envelope(self, s):
         s = np.asarray(s, dtype=np.float64)
@@ -980,24 +984,31 @@ class _Fingering(_Gen):
 
     def np_eval(self, p, s):
         g = self.section
-        vort = g._vort.to_numpy().astype(np.float64)
-        win = g._win.to_numpy().astype(np.float64)
-        s = np.asarray(s, dtype=np.float64)
+        vort = np.asarray(g._vort).astype(np.float64)
+        win = np.asarray(g._win).astype(np.float64)
         m = len(p)
+        s = np.broadcast_to(np.asarray(s, dtype=np.float64), (m,))
         u = p.astype(np.float64).copy()
         J = np.tile(np.eye(2), (m, 1, 1))
         us = np.zeros((m, 2))
         for i in range(g.n):
             v = vort[i]
-            d = u - v[:2]
-            r2 = (d * d).sum(axis=1)
+            r2 = ((u - v[:2]) ** 2).sum(axis=1)
             rho2 = v[2] * v[2]
-            w, dw = _ramp(win[i, 0], win[i, 1], s)
+            idx = np.flatnonzero(r2 < rho2)          # the vortex moves only its own disc
+            if not len(idx):
+                continue
+            si = s[idx]
+            w, dw = _ramp(win[i, 0], win[i, 1], si)
             if g.symmetric:
-                dn, ddn = _ramp(win[i, 0], win[i, 1], 1.0 - s)
+                dn, ddn = _ramp(win[i, 0], win[i, 1], 1.0 - si)
                 w, dw = w * dn, dw * dn - w * ddn
-            act = (r2 < rho2) & ((w > 0.0) | (dw != 0.0))
-            x = r2 / rho2
+            keep = (w > 0.0) | (dw != 0.0)
+            idx, w, dw = idx[keep], w[keep], dw[keep]
+            if not len(idx):
+                continue
+            d = u[idx] - v[:2]
+            x = r2[idx] / rho2
             gg = (1.0 - x) ** 2
             g_r = -4.0 * (1.0 - x) / rho2
             alpha = v[3] * w * gg
@@ -1005,25 +1016,23 @@ class _Fingering(_Gen):
             q = np.stack([ca * d[:, 0] - sa * d[:, 1], sa * d[:, 0] + ca * d[:, 1]], axis=1)
             dq = np.stack([-q[:, 1], q[:, 0]], axis=1)
             ga = (v[3] * w * g_r)[:, None] * d
-            M = np.empty((m, 2, 2))
+            M = np.empty((len(idx), 2, 2))
             M[:, 0, 0] = ca + dq[:, 0] * ga[:, 0]
             M[:, 0, 1] = -sa + dq[:, 0] * ga[:, 1]
             M[:, 1, 0] = sa + dq[:, 1] * ga[:, 0]
             M[:, 1, 1] = ca + dq[:, 1] * ga[:, 1]
-            J2 = M @ J
-            us2 = np.einsum("mab,mb->ma", M, us) + dq * (v[3] * dw * gg)[:, None]
-            u2 = v[:2] + q
-            J = np.where(act[:, None, None], J2, J)
-            us = np.where(act[:, None], us2, us)
-            u = np.where(act[:, None], u2, u)
-        nv = np.array(g.normal)
+            J[idx] = np.einsum("mab,mbc->mac", M, J[idx])
+            us[idx] = np.einsum("mab,mb->ma", M, us[idx]) + dq * (v[3] * dw * gg)[:, None]
+            u[idx] = v[:2] + q
+        nv = np.array(g.normal, dtype=np.float64)
         grad = np.einsum("mba,b->ma", J, nv)
-        return u @ nv, np.linalg.norm(grad, axis=1), np.abs(us @ nv)
+        return (u[:, 0] * nv[0] + u[:, 1] * nv[1], np.linalg.norm(grad, axis=1),
+                np.abs(us[:, 0] * nv[0] + us[:, 1] * nv[1]))
 
     def np_level_distance(self, p, s, li, dg):
         g = self.section
-        dist = g._dist.to_numpy()
-        spd = g._spd.to_numpy()
+        dist = np.asarray(g._dist)
+        spd = np.asarray(g._spd)
         n, ns, nc = g._bake_n, g._bake_ns, g._bake_nc
         R, h = g._bake_r, g._bake_h
         inside = (np.abs(p[:, 0]) < R) & (np.abs(p[:, 1]) < R)

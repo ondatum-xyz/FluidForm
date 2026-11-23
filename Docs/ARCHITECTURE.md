@@ -2,7 +2,7 @@
 
 ## Overview
 
-FluidForm is a GPU-accelerated implicit geometry engine. Every shape is a **Signed Distance Field (SDF)**: a function `f(p) → ℝ` where negative values are inside the object and zero is the surface. All SDFs are evaluated in real-time on the GPU via [Taichi](https://taichi-lang.org/).
+FluidForm is a GPU-accelerated implicit geometry engine. Every shape is a **Signed Distance Field (SDF)**: a function `f(p) → ℝ` where negative values are inside the object and zero is the surface. Every shape is described as a tree of IR nodes (`fluidform/ir/`, see [SDF_IR.md](SDF_IR.md)) that runs as WGSL on the GPU through [wgpu](https://github.com/pygfx/wgpu-py) for rendering, and as NumPy (float64) on the CPU for everything else: evaluation, grid bakes, voxelising, meshing and export. Since 0.4.0 there is no Taichi.
 
 The library is structured in four layers:
 
@@ -10,15 +10,16 @@ The library is structured in four layers:
 ┌─────────────────────────────────────────────────────┐
 │  Examples / User Scripts                            │
 ├─────────────────────────────────────────────────────┤
-│  Scene / Renderer  (SceneRenderer.py)               │
+│  Scene / Renderer  (scene_renderer.py, viewer.py)   │
 │  Controls UI       (controls/, custom-drawn)        │
 ├─────────────────────────────────────────────────────┤
-│  Geometry Objects  (Primitives, Infills, MeshObject,│
-│                     GeometryObject, References)     │
-│  Fluid Simulation  (FluidSystem.py)                 │
-│  Voxelizer         (Voxelizer.py)                   │
+│  Geometry Objects  (primitives, infills, mesh_object│
+│                     geometry_object, references)    │
+│  Fluid Simulation  (fluid_system.py)                │
+│  Voxelizer         (voxelizer.py)                   │
 ├─────────────────────────────────────────────────────┤
-│  Taichi GPU backend  (CUDA / Metal / Vulkan)        │
+│  SDF IR  (ir/): NumPy on the CPU, WGSL on wgpu      │
+│          (Metal / Vulkan / Direct3D 12)             │
 └─────────────────────────────────────────────────────┘
 ```
 
@@ -28,7 +29,7 @@ The library is structured in four layers:
 
 ### Signed Distance Fields
 
-The SDF of every object is a `@ti.func` method that takes a world-space point `p` and returns a signed distance. Boolean operations compose SDFs:
+Every object's SDF is its IR tree (`obj.to_ir()`): a function of a world-space point `p` that returns a signed distance, evaluated by `obj.evaluate(points)` on NumPy or emitted as WGSL. Boolean operations compose SDFs:
 
 ```
 union(a, b)        = min(a, b)
@@ -60,13 +61,14 @@ All rendering uses sphere tracing: advance the ray by `d = SDF(p)` at each step.
 ### `fluidform/geometry_object.py`
 
 Base class for all geometry. Defines:
-- `Material` — Taichi struct: `color`, `alpha`, `metallic`, `roughness`, `ior`, `diffusivity`, `emissivity`, `radiance`
+- `Material` — a dataclass: `color`, `alpha`, `metallic`, `roughness`, `ior`, `diffusivity`, `emissivity`, `radiance`, `coat`, `coat_roughness` (colours stored as `Vec`)
 - `GeometryObject` — quaternion transform helpers (`translate`, `rotate`, `scale`), CSG composition (`csg_type`, `csg_other`, `csg_k`)
-- `get_material(p)` — default returns uniform material; override for spatially-varying materials
+- `get_material(p)` — default returns uniform material; override (NumPy: `(N, 3)` points in, per-point fields out) for spatially-varying materials; the renderer bakes it to a grid
+- `to_ir()` / `evaluate(points)` / `sample(p)` — the SDF as IR, and its value on NumPy (or `backend="wgsl"`)
 
 ### `fluidform/primitives.py`
 
-All built-in geometry primitives — each implements `SDF(p)` in the local frame after applying position/orientation/scale transforms:
+All built-in geometry primitives — each maps to an IR node in its local frame, placed by a `Transform` (position/orientation):
 
 | Class | Description |
 |-------|-------------|
@@ -121,7 +123,7 @@ Coordinate modes: Cartesian (default), cylindrical, polar.
 
 ### `fluidform/fractal_manifold.py`
 
-`FractalManifold`, a `direct_sdf` branching flow manifold: an inlet stem
+`FractalManifold`, a branching flow manifold (the IR's `FractalTree` node): an inlet stem
 that bifurcates `levels` times (alternating local X and Z, each branch
 descending at `branch_angle_deg`) into `2**levels` parallel tubes, plus an
 optional mirrored collector. Lengths shrink by 2^-1/2 per level (an
@@ -145,7 +147,7 @@ Tested against a brute-force union (`Tests/test_fractal_manifold.py`, P1).
 
 `Examples/Advanced/example_fractal_mixer.py` (two staggered 16-jet
 `FractalManifold` banks facing across a 3 mm lamination chamber, one clear
-cartridge body) is built the same way: custom `direct_sdf` parts that read
+cartridge body) is built the same way: `CustomSDF` parts that read
 shared channel fields, so the fluids and the structure tile space without
 overlap. It puts its first-order flow estimate in the example
 (`mixing_estimate`), not the library.
@@ -190,7 +192,7 @@ rectangular layout (a `SplittingSection`'s finished centres), matched by the
 assignment of least total squared move (Hungarian), for which straight paths
 can't cross; the field is the exact distance to the circles at the moved
 centres. A section may supply an **envelope shape** instead of a radius:
-`envelope_dist(p, s) -> (d, rate)` (|∇d| <= 1; `rate` is d's change per unit
+`envelope_dist_py(P, s)` (its IR form returns `(d, rate)`; |∇d| <= 1; `rate` is d's change per unit
 s, so `EvolvingSection` can divide by `sqrt(1 + (rate/L)²)`), which
 `EvolvingSection` and `SectionStrip` use when present. Here it is the circle's
 and a rounded rectangle's distances blended by the move's progress and
@@ -203,14 +205,10 @@ after the budding ends the maze grows in that frame (mirror-image mazes
 that stay inside their cells, so neither fluid ever disconnects). The split's
 `gap` is raised so its envelope holds the mazes, or the envelope would cut
 the trees. It can't retract (a merge is an upside-down split).
-Level loops in the generators (`SplittingSection`'s levels, `MazeSection`'s
-3 x 3 cells, `FingeringSection`'s trilinear corners) run at runtime over
-per-level fields rather than unrolled with `ti.static`: the scene inlines
-each generator in many kernels, once per hot/wall/cold part, so unrolling
-multiplied the compile cost. `level_distance` takes the caller's
-`F / |∇F|` so it never re-evaluates the generator. Cold raster compile of
-the three-core gallery fell 110 s -> 34 s, the maze exchanger's RT kernel
-112 s and the labyrinth's 198 s (both about 7 min before).
+Each generator's IR form (`fluidform/ir/sections.py`) is a NumPy `np_eval`
+and the same in WGSL, reading the generator's tables from the parameter
+buffer; level loops run at run time rather than unrolled, which kept the
+(pre-0.4, Taichi) compile cost down and keeps the WGSL small.
 `FingeringSection` is `exact = False`: F/|∇F| overshoots up to
 200x mid-labyrinth, so it bakes, with scipy, the exact in-section distance
 to each band face at stations along the axis (EDT) plus per-cell bounds on
@@ -220,34 +218,30 @@ step, only within the bake's error of a face. Ground-truthed in
 `Tests/test_evolving_section.py` (S6, with a mutation check). `SectionStrip`
 lays slices at evenly spaced stations side by side as one object.
 
-### Primitive dispatch gates
+### How an object reaches the renderer
 
-A `GeometryObject` subclass only renders if it clears two independent
-gates in `SceneRenderer.py`: it needs a `type_id` entry in `_TYPE_ID_MAP`
-(see the *Type ID Mapping* table below) so `evaluate_primitive`'s dispatch
-reaches it, and — for the six classes that bake their own private SDF grid
+`GeometryObject.to_ir()` (via `fluidform/ir/from_objects.py`) turns any library
+object, its transform, CSG operands and warps into an IR tree. The class tables
+in `from_objects.py` route each library class (found by its nearest library
+class in the MRO) to its node; a user class that overrides `SDF` raises
+`DirectSDFError` and should be a `CustomSDF`. Grid-backed primitives
 (`Polyhedron`, `Spline`, `Sweep`, `LineSegments`, `RevolutionSolid`,
-`MeshObject`) — a slot in `Scene.grid_objects` as well. Those six share one
-`type_id` (33), resolved via a `ti.static`-unrolled loop over
-`Scene.grid_objects` that calls each object's own `SDF(p)` — the private
-grid built at construction time (quickhull planes, Catmull-Rom spine
-segments, trimesh voxelization, …) rather than an analytic formula. The
-same pattern is used for `FluidSystem` (`type_id=32`). `Scene.grid_objects`
-also includes CSG aux operands (`box.union(spline)` — `spline` is reachable
-only via `box.csg_other`, never `Scene.objects` directly), and each such
-object's world-space AABB for the scene BVH comes from its own
-`grid_min`/`grid_max` rather than the generic `center + bounds/radius`
-fallback (several of these types have no `.center` attribute at all).
+`MeshObject`) carry a NumPy distance grid baked at construction (`GridSDF`
+node); `FluidSystem` and `PointCloud` are `FluidSet` / `PointSet` nodes over
+live NumPy buffers, so a physics step or a point edit needs no recompile.
 
 ### `fluidform/scene_renderer.py`
 
-The main class `Scene` is a `@ti.data_oriented` class containing all GPU buffers and Taichi kernels. It owns:
+`Scene` is a plain Python class. Its state is ordinary attributes: scalars as
+numbers (`scene.use_sdf_cache`, `scene.show_bbox`), colours and grid bounds as
+`Vec`, `scene.lights[i]` a `SceneLight` (`.pos .color .intensity .type`),
+`scene.slices[i]` a `SceneSlice`, `scene.hdri_image` an `(H, W, 3)` array or
+`None`, and the SDF grid a NumPy array in a `GridStore` (`scene.grid_store.array`).
+The `Camera` wraps a plain `CameraState`.
 
-**Rendering** (since 0.3, Taichi no longer renders; see `Docs/plans/after_0.2.0.md` step 4)
+**Rendering**
 
-`Scene` holds the scene's Taichi state (`obj_buffer`, `bvh_nodes`, `sdf_grid`, `lights`, `uniforms`) and the
-`.SDF` evaluators that the grid bake, `ray_cast`-style queries and exports still use. It draws nothing itself:
-`render()`, `precompile()`, `show()`, `pick_object_at()` and `render_image()` go to the WGSL renderer.
+`render()`, `precompile()`, `show()`, `pick_object_at()` and `render_image()` go to the WGSL renderer:
 
 ```
 Scene.render() / show() / pick_object_at() / render_image()
@@ -258,52 +252,15 @@ Scene.render() / show() / pick_object_at() / render_image()
 ```
 
 - One render mode: a progressive path tracer (a cheap preview while the camera moves). `Scene(rt_enabled=...)`
-  and `Scene(backend="wgsl")` are accepted for old scripts and ignored; `backend="taichi"` raises and
-  `FLUIDFORM_BACKEND=taichi` is ignored with a warning. `set_render_tier` is a deprecated no-op (removed in 0.4).
+  and `Scene(backend="wgsl")` are accepted for old scripts and ignored; `backend="taichi"` raises.
+  `set_render_tier` and `fluidform.init()` are deprecated no-ops that warn (removed in the next release).
 - `Scene.render_image(samples, camera, seed, bounces)` path-traces to a float image on a headless scene; the
   same seed repeats the image. A window needs wgpu with an adapter, rendercanvas and glfw; a headless scene needs
   wgpu only when it renders (building, exporting and voxelising it need none).
 - `Scene.ray_cast(origin, direction)` sphere-traces one ray on the same WGSL scene (`WgslScene.trace_ray`).
-- Taichi still runs the SDF closures for the grid bake, `closest_point`, the voxeliser and marching cubes
-  (plan steps 5-9 move those off it).
-
-**Type ID Mapping** (`sync_objects_to_gpu`, `evaluate_primitive`)
-
-| ID | Type | params layout |
-|----|------|---------------|
-| 0 | Box | [hx, hy, hz, 0] |
-| 1 | Sphere | [radius, 0, 0, 0] |
-| 2 | Cylinder | [radius, height, 0, 0] |
-| 3 | Gyroid | [period, thickness, lattice_type, coord_type] |
-| 4 | SchwarzP | [period, thickness, lattice_type, coord_type] |
-| 5 | SchwarzD | [period, thickness, lattice_type, coord_type] |
-| 6 | GridLattice | [period, thickness, grid_type_id, coord_type] |
-| 7 | Lidinoid | [period, thickness, lattice_type, coord_type] |
-| 8 | Neovius | [period, thickness, lattice_type, coord_type] |
-| 9 | Thread | [major_r, half_len, pitch, taper_r] |
-| 10 | Torus | [tx (major r), ty (tube r), 0, 0] |
-| 11 | Capsule | [height, radius, 0, 0] |
-| 12 | Cone | [r_bottom, r_top, height, 0] |
-| 13 | Helix | [radius, height, pitch, thickness] |
-| 14 | Pipe | [height, radius, thickness, 0] |
-| 15 | Pyramid | [height, base_size, 0, 0] |
-| 16 | RoundedBox | [hx, hy, hz, corner_radius] |
-| 17 | Ellipsoid | [rx, ry, rz, 0] |
-| 18 | HexPrism | [radius, height, 0, 0] |
-| 19 | Octahedron | [size, 0, 0, 0] |
-| 20 | RoundedCylinder | [radius, rounding, height, 0] |
-| 21 | Link | [half_length, ring_r, tube_r, 0] |
-| 22 | TriangularPrism | [base_radius, height, 0, 0] |
-| 23 | CutSphere | [radius, cut_height, 0, 0] |
-| 24 | CutHollowSphere | [radius, cut_height, thickness, 0] |
-| 25 | SolidAngle | [radius, half_angle, 0, 0] |
-| 26 | RoundCone | [r1 (base), r2 (apex), height, 0] |
-| 27 | DeathStar | [ra (outer r), rb (cut r), d (separation), 0] |
-| 28 | Vesica | [r (sphere r), d (half-separation), 0, 0] |
-| 29 | FischerKoch | [period, thickness, lattice_type, coord_type] |
-| 30 | SplitP | [period, thickness, lattice_type, coord_type] |
-| 31 | GyroidShell | [period, thickness, 0, coord_type] |
-| -1 | Fallback | MeshObject, FluidSystem, References — billboard/grid only |
+- The grid bake (`bake_sdf_grid`), the grid edits (`offset`, `shell`, `fillet`, `smoothen`, filters,
+  booleans; `fluidform/grid_ops.py`), `closest_point` / `surface_normal`, the voxeliser and marching
+  cubes evaluate the IR on NumPy (`fluidform/scene_sampling.py`).
 
 **Fluid simulation controls** (Python-side, on Scene):
 - `fluid_paused: bool` — pause/resume automatic physics stepping
@@ -311,29 +268,30 @@ Scene.render() / show() / pick_object_at() / render_image()
 
 ### `fluidform/controls/` (re-exported as `ControlsWindow`)
 
-An in-viewport panel that FluidForm draws itself. It is not built from Taichi GGUI widgets, which expose no styling hooks (ImGui is linked statically into Taichi with no exported symbols), and it is not a separate OS window: a `tkinter` window was tried once and reverted because it conflicted with the single-threaded GPU render loop. `ControlsWindow.py` is a thin re-export shim.
+An in-viewport panel that FluidForm draws itself (it began as a replacement for Taichi's GGUI widgets, which had no styling hooks). It is not a separate OS window: a `tkinter` window was tried once and reverted because it conflicted with the single-threaded GPU render loop. `ControlsWindow.py` is a thin re-export shim.
 
 | Module | Role |
 |-----|----------|
 | `window.py` | `ControlsWindow`: tab list, input polling, the camera event filter, and the decision to redraw |
 | `panel.py` | `Panel`: an immediate-mode GUI with GGUI's call surface (`text/checkbox/slider_*/color_edit_3/button`) plus `section/segmented/hint` |
 | `widgets.py` | Helpers the tabs call. They use the native panel widgets when `gui.native`, otherwise they make the plain GGUI calls (which is what the tests' fake GUIs use) |
-| `canvas.py` | `DrawList` (SDF rects, capsules, colour ramps, text quads), CPU band binning, and the `_raster` / `_present` kernels in `UIOverlay` |
+| `canvas.py` | `DrawList` (SDF rects, capsules, colour ramps, text quads), its layout constants, and CPU band binning (`bin_bands`) |
+| `wgpu_overlay.py` | Rasterises the draw list on wgpu into the window's premultiplied RGBA8 panel layer, which the viewer's presenter blends over the picture |
 | `text.py` | IBM Plex (`Assets/Fonts`, OFL) via Pillow/FreeType; whole strings are cached in one 8-bit atlas |
 | `anim.py` | Critically damped springs stepped in closed form, so motion depends on wall time rather than frame rate |
 | `style.py` | Colour tokens (Docs/BRAND.md), metrics, motion constants |
 | `hud.py` / `loading.py` | The selection card, and the boot screen (drawn on the CPU because it shows while kernels compile) |
 | `*_tab.py` | One `draw(gui, renderer, state)` per tab |
 
-**Per-frame cost.** Tab code runs only when needed: pointer or keyboard activity over the panel, an animation in flight, or an idle poll every 250 ms for live readouts. The layer is re-rasterised only when the primitives actually changed, and only over the panel's bounding box. `UIOverlay.present` replaces `canvas.set_image`: it performs the same f32→RGBA8 conversion Taichi runs inside `set_image` (bit-identical outside the panel) and blends the panel layer in the same pass. An idle panel therefore costs a bounds test per pixel plus one layer read inside the panel, and never touches the accumulation buffers. A scene without the panel or the HUD keeps the plain `set_image` path and compiles nothing extra.
+**Per-frame cost.** Tab code runs only when needed: pointer or keyboard activity over the panel, an animation in flight, or an idle poll every 250 ms for live readouts. The layer is re-rasterised only when the primitives actually changed, and only over the panel's bounding box; the presenter blends it over the frame in the same pass that writes the swapchain, so an idle panel never touches the accumulation buffers.
 
-**Input.** `Camera.ui_event_filter` sees every PRESS event first. The panel consumes LMB presses over itself, so Ctrl+click picking never fires through it, and consumes every key while a numeric field is being edited. Mouse state is polled with `is_pressed`. `ti.ui.Window` reports no wheel events, so a tall tab scrolls with a rail or the ↑/↓ keys.
+**Input.** `Camera.ui_event_filter` sees every PRESS event first. The panel consumes LMB presses over itself, so Ctrl+click picking never fires through it, and consumes every key while a numeric field is being edited. Mouse state is polled with `is_pressed`. A tall tab scrolls with the wheel, a rail or the ↑/↓ keys.
 
-**Limitations.** The panel is drawn into the render-resolution buffer, so on a HiDPI display that upsamples the buffer, its text is only as sharp as the buffer. Geometry that GGUI draws with `canvas.scene` (fluid particles, debug lines) is composited after the image, so it can draw over the panel.
+**Limitations.** Text is rasterised by Pillow into one atlas at a fixed size per style.
 
 ### `fluidform/mesh_object.py`
 
-Converts STL/3MF meshes to a voxel SDF grid via `trimesh` + signed distance baking. Inherits `GeometryObject`; the `SDF(p)` method tri-linearly interpolates the grid. Resolution controlled by `grid_res` (default 128).
+Converts STL/3MF meshes to a voxel SDF grid via `trimesh` + signed distance baking (`mesh_sdf_grid`, NumPy). Inherits `GeometryObject`; its IR is a `GridSDF` node that tri-linearly interpolates the grid. Resolution controlled by `grid_res` (default 128).
 
 ### `fluidform/marching_cubes.py`
 
@@ -341,23 +299,22 @@ Exports any scene's SDF back to a polygon mesh (STL) using marching cubes. Usefu
 
 ### `fluidform/voxelizer.py`
 
-GPU kernel converts any FluidForm scene to a solid-fill voxel grid. API:
+Converts any FluidForm scene to a solid-fill voxel grid (NumPy, through the IR). API:
 - `voxelize()` → returns `(solid, obj_ids, colors)` numpy arrays
 - `to_csv(path)` → exports solid voxels as `x,y,z,r,g,b` CSV
 - `to_numpy_rgba()` → returns `(N,N,N,4)` uint8 RGBA array
-- `show()` → interactive rotating 3D point-cloud viewer
+- `show()` → a still PIL preview of the voxels (rotated by `angle`/`elevation`), opened in the system viewer unless `open_viewer=False`
 
 ### `fluidform/fluid_system.py`
 
-FLIP/PIC-inspired particle fluid simulation on the GPU. Rendered as billboard particles via `gui_scene.particles()` (not ray-marched). Key API:
-- `spawn_cube(count, center, size)` — spawn particles
-- `obstacle = geometry_obj` — set SDF collision obstacle
+Particle fluid simulation on NumPy (`positions`, `velocities`, `particle_colors`, `count`), rendered as metaballs through the IR's `FluidSet` node over a `CellGrid`. Key API:
+- `spawn_cube(count, center, size)` / `set_particles(...)` — place particles
+- `obstacle = geometry_obj` — set SDF collision obstacle (its distance from `evaluate`)
 - `update(dt)` — step physics (called automatically by `Scene.render()`)
-- `SDF(p)` — metaball SDF via spatial hash (available but not wired into render pipeline)
 
 ### `fluidform/field.py` / `fluidform/point_cloud.py`
 
-`PointCloudField` bakes a point-cloud density into a 3D grid; the field value modulates infill thickness of TPMS lattices at render time.
+`PointCloudField` splats a point-cloud density into a 3D NumPy grid (`.field`); the field value modulates infill thickness of TPMS lattices at render time. `PointCloud` holds `points`/`colors` arrays and a `current_count`.
 
 ---
 
@@ -381,14 +338,14 @@ Tests/
 ├── run_tests.py                        # CLI runner — subprocess per suite with timeout
 ├── test_sdf_primitives.py              # SDF value correctness for all 28+ primitive types
 ├── test_scene_sdf.py                   # BVH vs linear scan; CSG composition
-├── test_sdf_ir_*.py / test_wgsl_*.py   # the IR, its NumPy/Taichi/WGSL backends, the WGSL renderer
+├── test_sdf_ir_*.py / test_wgsl_*.py   # the IR, its NumPy/WGSL/Slang backends, the WGSL renderer
 ├── test_ray_cast.py                    # Scene.ray_cast on the WGSL scene
 ├── test_issue*.py                      # one regression suite per fixed issue
 ├── bench/                              # benchmarks and profiling scripts (not suites)
 └── goldens/                            # 42 scenes rendered on WGSL (128 samples, seed 0), compared to PNGs
 ```
 
-`run_tests.py` runs each suite in a fresh subprocess (one `ti.init` per suite) with a configurable timeout.
+`run_tests.py` runs each suite in a fresh subprocess with a configurable timeout.
 
 ---------|--------------|
 | A | Intersection CSG SDF values at known probe points |
@@ -407,8 +364,8 @@ Tests/
 box = Box(center=..., bounds=...)    # 1. Python object — stores params
 box.material = mat.copper            # 2. Set material
 scene = Scene(objects=[box])         # 3. Scene.__init__ calls sync_objects_to_gpu()
-                                     #    → packs GeometryObject fields into obj_buffer[]
-                                     #    → _build_bvh() constructs AABB tree
+                                     #    → marks the scene box, grid and renderer dirty;
+                                     #      the objects' IR is rebuilt lazily
 scene.precompile()                   # 4. builds the WGSL scene and compiles its shaders
 scene.render()                       # 5. the WGSL renderer path-traces one more sample
 scene.show()                         # 6. the wgpu window presents the frame and the panel
@@ -420,10 +377,9 @@ scene.show()                         # 6. the wgpu window presents the frame and
 
 ### Add a new primitive
 
-1. Subclass `Primitives` in `Primitives.py`.
-2. Implement `@ti.func SDF(self, p) -> ti.f32` in the object's local frame.
-3. Register the type ID in `SceneRenderer.evaluate_primitive()`.
-4. Add `sync_objects_to_gpu` entry for the new type ID.
+Outside the package, write it as a `CustomSDF` (WGSL plus a NumPy twin). Inside it, add an IR node:
+see the checklist in [DIRECT_SDF_TO_IR.md](DIRECT_SDF_TO_IR.md) §4 (`ir/nodes.py`, `ir/numpy_eval.py`,
+`ir/wgsl_emit.py`, `ir/analysis.py`, `ir/from_objects.py`, tests).
 
 ### Add a new rendering feature
 
@@ -434,6 +390,11 @@ There is one render mode, so there is no dispatch to extend.
 ---
 
 ## RISC Optimisation Overhaul
+
+> **History.** This section describes the pre-0.4 Taichi renderer (its kernels,
+> `type_id` dispatch and `ti.field` grid). The grid ops it introduced survive as
+> NumPy (`fluidform/grid_ops.py`, the grid a NumPy array in `GridStore`), and the
+> renderer is now the WGSL path tracer; the rest is kept as the design record.
 
 Inspired by [PicoGK](https://github.com/leap71/PicoGK) and the RISC-for-geometry
 argument in Lissner/Kayser, *[The Power of Reduced Instruction Sets](https://jlk.ae/2023/12/06/the-power-of-reduced-instruction-sets/)*.

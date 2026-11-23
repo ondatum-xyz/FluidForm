@@ -1,4 +1,3 @@
-import taichi as ti
 
 from fluidform.infills import Gyroid
 from fluidform.primitives import Box
@@ -8,7 +7,7 @@ from fluidform.assets.library import MaterialsLibrary
 def main():
     # Define Build Volume parameters (200mm cube)
     bv_size = 200.0
-    bv_center_vec = ti.Vector([0.0, bv_size / 2.0, 0.0])
+    bv_center_vec = (0.0, bv_size / 2.0, 0.0)
     
     # Create Build Volume visualization
     build_vol = BuildVolume(center=bv_center_vec, size=[bv_size, bv_size, bv_size], shape='box')
@@ -18,7 +17,7 @@ def main():
     
     # Create the container box (Full volume)
     # Bounds are half-extents
-    container = Box(center=bv_center_vec, bounds=ti.Vector([bv_size/2.0, bv_size/2.0, bv_size/2.0]))
+    container = Box(center=bv_center_vec, bounds=(bv_size/2.0, bv_size/2.0, bv_size/2.0))
     container.material = mat_lib.copper # Complex reflection
 
     # Create dense Gyroid infill

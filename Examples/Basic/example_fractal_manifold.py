@@ -24,11 +24,10 @@ round trees like this one.
 Run:
     python Examples/Basic/example_fractal_manifold.py
 
-Startup: about 3.8 s on a cold kernel cache, about 0.8 s once cached; about
+Startup: about 3 s; about
 18 ms a frame at 1280x720 in Direct mode.
 """
 
-import taichi as ti
 
 from fluidform.assets.library import MaterialsLibrary
 from fluidform.fractal_manifold import FractalManifold

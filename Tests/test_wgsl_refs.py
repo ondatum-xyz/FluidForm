@@ -26,10 +26,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR, random_seed=0)
-
+from fluidform.vec import Vec
 from fluidform.primitives import Box, Sphere
 from fluidform.references import Gizmo, RefImage
 from fluidform.scene_renderer import Scene
@@ -42,7 +39,7 @@ def check(name, ok, detail=""):
     print(f"  [{'PASS' if ok else 'FAIL'}] {name}" + (f"  ({detail})" if detail else ""))
 
 
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: Vec([float(x) for x in a])
 
 
 def _interior(d, ids, res, cross=False):
@@ -106,7 +103,7 @@ def test_hidden(wgsl_run):
     all_on = ws.path_trace(cam, tgt, mats, L, env, res, samples=16)
     pipes = set(ws._pipelines)
     objs[1].enabled = False
-    sc.show_references[None] = 0
+    sc.show_references = 0
     ws2, mats2, L2, env2 = wgsl_inputs(sc)
     check("from_scene hides the disabled object and the reference",
           list(ws2.layout.hidden) == [0, 1, 1], f"{list(ws2.layout.hidden)}")

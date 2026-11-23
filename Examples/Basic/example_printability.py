@@ -25,13 +25,12 @@ looks up at them).
 Run:
     python Examples/Basic/example_printability.py
 
-Startup: about 7 s, cached or not: the 60-direction orientation search
-runs on every start (drop it to start in about 1.5 s once cached).
+Startup: about 30 s: the 60-direction orientation search
+runs on every start.
 """
 
 import math
 
-import taichi as ti
 
 from fluidform.primitives import Box
 from fluidform.scene_renderer import Scene, BuildVolume, Camera
@@ -52,30 +51,30 @@ COL_H = 34.0
 def quat(axis, deg):
     """Unit quaternion (x, y, z, w) for a rotation of `deg` about `axis`."""
     s = math.sin(math.radians(deg) / 2.0)
-    return ti.Vector([axis[0] * s, axis[1] * s, axis[2] * s, math.cos(math.radians(deg) / 2.0)])
+    return (axis[0] * s, axis[1] * s, axis[2] * s, math.cos(math.radians(deg) / 2.0))
 
 
 def build_part():
     """The column and its four arms, as plain boxes."""
     mat = MaterialsLibrary()
-    column = Box(center=ti.Vector([0.0, COL_H / 2, 0.0]), bounds=ti.Vector([3.0, COL_H / 2, 3.0]))
+    column = Box(center=(0.0, COL_H / 2, 0.0), bounds=(3.0, COL_H / 2, 3.0))
     parts = [column]
     for i, (rise, (dx, dz)) in enumerate(ARMS):
         r = math.radians(rise)
         y = 8.0 + 7.0 * i                       # stagger the arms up the column
         # Arm along +x before rotating; tilt it up by `rise`, then turn it to face (dx, dz).
         mid = ARM_LEN / 2 * math.cos(r) + 2.0
-        center = ti.Vector([dx * mid, y + ARM_LEN / 2 * math.sin(r), dz * mid])
+        center = (dx * mid, y + ARM_LEN / 2 * math.sin(r), dz * mid)
         heading = math.degrees(math.atan2(-dz, dx))   # rotation about Y that points +x at (dx, dz)
         tilt, turn = quat((0, 0, 1), rise), quat((0, 1, 0), heading)
         # orientation = turn * tilt (tilt first, then turn)
-        q = ti.Vector([
+        q = (
             turn[3] * tilt[0] + turn[0] * tilt[3] + turn[1] * tilt[2] - turn[2] * tilt[1],
             turn[3] * tilt[1] - turn[0] * tilt[2] + turn[1] * tilt[3] + turn[2] * tilt[0],
             turn[3] * tilt[2] + turn[0] * tilt[1] - turn[1] * tilt[0] + turn[2] * tilt[3],
             turn[3] * tilt[3] - turn[0] * tilt[0] - turn[1] * tilt[1] - turn[2] * tilt[2],
-        ])
-        parts.append(Box(center=center, bounds=ti.Vector([ARM_LEN / 2, ARM_T / 2, ARM_W / 2]), orientation=q))
+        )
+        parts.append(Box(center=center, bounds=(ARM_LEN / 2, ARM_T / 2, ARM_W / 2), orientation=q))
     for p in parts:
         p.material = mat.matte_white
     return parts

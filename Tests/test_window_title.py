@@ -2,13 +2,13 @@
 """
 test_window_title.py — issue #102: no frame rate in the window title
 ====================================================================
-Taichi's GGUI rewrites its window's title as "<name>  <fps> FPS" about once a
-second; `fluidform.window_title` overrides `setTitle:` / `setMiniwindowTitle:`
+A GLFW window title can carry a frame rate ("<name>  <fps> FPS", as Taichi's
+GGUI wrote once a second); `fluidform.window_title` overrides `setTitle:` / `setMiniwindowTitle:`
 on GLFW's `GLFWWindow` class (macOS) to strip it.
 
 W1  `strip_fps` removes GGUI's suffix (and a bracketed variant), and leaves
     any other title alone
-W2  (macOS) The override installs once Taichi is loaded, and installing again
+W2  (macOS) The override installs once GLFW is loaded, and installing again
     is a no-op
 W3  (macOS) On a real `GLFWWindow` (created off-screen, never shown), a title
     or Dock title with a frame rate is stored without it; others unchanged
@@ -25,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import taichi  # noqa: F401  (loads the native library that registers GLFWWindow)
+import glfw  # noqa: F401  (loads the native library that registers GLFWWindow)
 
 from fluidform import window_title
 

@@ -2,10 +2,9 @@
 """
 test_direct_sdf_objects.py — direct_sdf refusal + its CustomSDF replacement + object identity
 =============================================================================================
-A third-party class with its own class-level `@ti.func SDF` (`direct_sdf`,
-e.g. a downstream project's native-Taichi-loop primitive) used to get a
-type_id=33 GPU dispatch. Since plan step 5 FluidForm doesn't evaluate Taichi
-SDFs: such a class raises a TypeError naming CustomSDF when it enters a
+A third-party class with its own class-level `SDF` (`direct_sdf`, e.g. a
+downstream project's native-Taichi-loop primitive) used to get a type_id=33
+GPU dispatch. Since plan step 5 FluidForm doesn't evaluate user SDF methods: such a class raises a TypeError naming CustomSDF when it enters a
 Scene, and the same shape written as a CustomSDF answers the scene queries.
 
 Also tests the `name`/`display_name`/`describe()`/`info` identity fields
@@ -39,9 +38,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 from fluidform import CustomSDF
@@ -67,14 +63,13 @@ def _assert(cond: bool, name: str, detail: str = "") -> None:
 # Test fixture: a minimal third-party direct-SDF primitive.
 #
 # Mirrors the shape of Lander's PolylineStadium/VoluteRing/RevolvedProfile:
-# a Primitives subclass with a class-level @ti.func SDF that bakes its own
-# data into Taichi fields at construction, sets `direct_sdf = True`, and
+# a Primitives subclass with a class-level SDF (a @ti.func there; plain
+# Python here, which the library refuses the same way), `direct_sdf = True`, and
 # exposes world-space `grid_min`/`grid_max` for the BVH — deliberately with
 # NO `center`/`orientation` attribute, so _build_bvh must take the
 # world-space (no-rotation) branch, same as Spline/Sweep.
 # ---------------------------------------------------------------------------
 
-@ti.data_oriented
 class _WorldSphereBlob(Primitives):
     """A single sphere, evaluated only through its own SDF() — never through
     an analytic type_id branch — to stand in for a real third-party
@@ -86,18 +81,13 @@ class _WorldSphereBlob(Primitives):
         super().__init__(**kwargs)
         self._c = np.asarray(center, dtype=np.float64)
         self._r = float(radius)
-        self.center_field = ti.Vector.field(3, dtype=ti.f32, shape=())
-        self.center_field[None] = ti.Vector([float(center[0]), float(center[1]), float(center[2])])
-        self.radius_field = ti.field(dtype=ti.f32, shape=())
-        self.radius_field[None] = self._r
         # World-space AABB, exactly like PolylineStadium/RevolvedProfile
         # would compute from baked station/profile data.
         self.grid_min = (self._c - self._r).tolist()
         self.grid_max = (self._c + self._r).tolist()
 
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        return (p - self.center_field[None]).norm() - self.radius_field[None]
+    def SDF(self, p):
+        return float(np.linalg.norm(np.asarray(p, dtype=np.float64) - self._c)) - self._r
 
 
 class _CustomBlob(CustomSDF):
@@ -196,13 +186,13 @@ def test_d6_scene_box():
 
 def test_n1_default_display_name():
     print("\nN1  Default display_name falls back to class name")
-    sph = Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0)
+    sph = Sphere(center=[0.0, 0.0, 0.0], radius=1.0)
     _assert(sph.display_name == "Sphere", "display_name == 'Sphere'", f"got {sph.display_name!r}")
 
 
 def test_n2_explicit_name():
     print("\nN2  Explicit name= kwarg honoured")
-    sph = Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0, name="fuel_riser_03")
+    sph = Sphere(center=[0.0, 0.0, 0.0], radius=1.0, name="fuel_riser_03")
     _assert(sph.display_name == "fuel_riser_03", "display_name == 'fuel_riser_03'",
             f"got {sph.display_name!r}")
     sph.name = "renamed"
@@ -211,7 +201,7 @@ def test_n2_explicit_name():
 
 def test_n3_describe_returns_info():
     print("\nN3  describe() returns the info dict")
-    sph = Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0,
+    sph = Sphere(center=[0.0, 0.0, 0.0], radius=1.0,
                  info={"length_mm": 42.5, "n_stations": 12})
     d = sph.describe()
     _assert(d == {"length_mm": 42.5, "n_stations": 12}, "describe() == info dict", f"got {d}")
@@ -220,7 +210,7 @@ def test_n3_describe_returns_info():
 
 def test_n4_scene_io_name_roundtrip():
     print("\nN4  SceneIO save/load round-trips name")
-    sph = Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=1.0, name="channel_07")
+    sph = Sphere(center=[0.0, 0.0, 0.0], radius=1.0, name="channel_07")
     scene = _make_scene([sph])
 
     with tempfile.TemporaryDirectory() as td:

@@ -1,12 +1,11 @@
 """A class's own ``get_material(p)`` as a baked grid, so the WGSL renderer can draw it.
 
 A class that overrides ``get_material(p)`` (a colour that varies over the part) is
-baked by :func:`paint`: Taichi samples its material at the vertices of a grid
+baked by :func:`paint`: its material is sampled, on NumPy, at the vertices of a grid
 (:data:`PAINT_CELLS`) over the part's box, and the WGSL renderer interpolates it
 (``wgsl_scene.VolumePaint``). It is redone when the box or the base ``material``
-changes. ``get_material`` is a ``@ti.func``, so this goes with Taichi (step 9 of
-Docs/plans/after_0.2.0.md); the shape itself never comes from Taichi any more
-(a user ``direct_sdf`` class raises: write it as a ``CustomSDF``).
+changes. The override takes an (N, 3) array of points and returns a ``Material``
+whose fields are single values or one per point (``GeometryObject.get_material``).
 """
 from __future__ import annotations
 
@@ -64,27 +63,31 @@ def custom_material(obj) -> bool:
     return fn is not None and fn is not GeometryObject.get_material
 
 
-def _materials_at(obj, pts) -> np.ndarray:
-    """``obj.get_material(p)`` at each point, on Taichi: (N, 3, 4) float32, the rows the
-    WGSL renderer reads (``WgslScene._shade_inputs``): (colour, metallic), (emission,
-    roughness), (alpha, ior, coat, coat roughness). A new kernel each call: Taichi reads
-    the object's attributes (its ``material`` among them) when it traces one."""
-    import taichi as ti
+def _per_point(v, n, width):
+    """A material field as (n,) (``width`` 1) or (n, width) float32: one value
+    broadcast, or one per point."""
+    a = np.asarray(v.to_numpy() if hasattr(v, "to_numpy") else v, dtype=np.float32)
+    if width == 1:
+        return np.broadcast_to(a.reshape(-1), (n,))
+    return np.broadcast_to(a.reshape(-1, width), (n, width))
 
-    def k(o, p, out):
-        for i in range(p.shape[0]):
-            m = o.get_material(ti.Vector([p[i, 0], p[i, 1], p[i, 2]]))
-            e = ti.Vector([0.0, 0.0, 0.0])
-            if m.emissivity > 0.001:
-                e = m.radiance * m.emissivity * 10.0
-            out[i, 0, 0], out[i, 0, 1], out[i, 0, 2], out[i, 0, 3] = m.color[0], m.color[1], m.color[2], m.metallic
-            out[i, 1, 0], out[i, 1, 1], out[i, 1, 2], out[i, 1, 3] = e[0], e[1], e[2], m.roughness
-            out[i, 2, 0], out[i, 2, 1], out[i, 2, 2], out[i, 2, 3] = m.alpha, m.ior, m.coat, m.coat_roughness
-    # this module's annotations are strings (``from __future__``), which Taichi can't read
-    k.__annotations__ = {"o": ti.template(), "p": ti.types.ndarray(), "out": ti.types.ndarray()}
-    pts = np.ascontiguousarray(pts, np.float32)
-    out = np.zeros((len(pts), 3, 4), np.float32)
-    ti.kernel(k)(obj, pts, out)
+
+def _materials_at(obj, pts) -> np.ndarray:
+    """``obj.get_material(pts)`` at each point: (N, 3, 4) float32, the rows the WGSL
+    renderer reads (``WgslScene._shade_inputs``): (colour, metallic), (emission,
+    roughness), (alpha, ior, coat, coat roughness)."""
+    pts = np.ascontiguousarray(pts, np.float64)
+    n = len(pts)
+    m = obj.get_material(pts)
+    col = _per_point(m.color, n, 3)
+    rad = _per_point(m.radiance, n, 3)
+    f = {k: _per_point(getattr(m, k), n, 1) for k in
+         ("metallic", "roughness", "alpha", "ior", "coat", "coat_roughness", "emissivity")}
+    emit = np.where((f["emissivity"] > 0.001)[:, None], rad * f["emissivity"][:, None] * 10.0, 0.0)
+    out = np.zeros((n, 3, 4), np.float32)
+    out[:, 0, :3], out[:, 0, 3] = col, f["metallic"]
+    out[:, 1, :3], out[:, 1, 3] = emit, f["roughness"]
+    out[:, 2, 0], out[:, 2, 1], out[:, 2, 2], out[:, 2, 3] = f["alpha"], f["ior"], f["coat"], f["coat_roughness"]
     return out
 
 

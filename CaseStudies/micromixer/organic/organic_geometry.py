@@ -34,7 +34,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-import taichi as ti
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
@@ -439,7 +438,7 @@ def build_objects(design=None, body=False):
     mixed = MixerPart(_M, g, None, name="Mixed")
 
     def mat(color, emis=0.05, alpha=1.0, rough=0.1):
-        m = Material(color=ti.Vector(list(color)), alpha=alpha, metallic=0.0, roughness=rough, ior=1.4)
+        m = Material(color=tuple(color), alpha=alpha, metallic=0.0, roughness=rough, ior=1.4)
         m.emissivity = emis
         m.radiance = [0.35 * float(c) for c in color]
         return m
@@ -452,7 +451,7 @@ def build_objects(design=None, body=False):
         chip = ChipBody(objs, g, name="Chip")
         # clear printed resin: a glass with a pale tint and a faint milky glow at every surface, so the block reads
         # as a slightly cloudy solid rather than vanishing
-        chip.material = Material(color=ti.Vector([0.9, 0.92, 0.94]), alpha=0.1, metallic=0.0, roughness=0.0, ior=1.5)
+        chip.material = Material(color=(0.9, 0.92, 0.94), alpha=0.1, metallic=0.0, roughness=0.0, ior=1.5)
         chip.material.emissivity = 0.01
         chip.material.radiance = [0.55, 0.58, 0.62]
         objs.append(chip)

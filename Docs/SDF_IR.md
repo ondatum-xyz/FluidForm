@@ -1,5 +1,13 @@
 # SDF IR (prototype, phases 1–4)
 
+> **Status (0.4.0).** The IR is now the only way FluidForm evaluates a shape:
+> NumPy (`numpy_eval`) on the CPU and WGSL on the GPU, with Slang as an
+> optional backend. Taichi, the `taichi_lower` backend and the `Native` node
+> were removed in 0.4.0, and a user `direct_sdf` class raises `DirectSDFError`
+> (write it as a `CustomSDF`). The phase sections below are the design record
+> and keep their original measurements; where they compare against "Taichi" or
+> "the Taichi renderer", that is the pre-0.4 renderer.
+
 `fluidform/ir/` describes a shape as a tree of immutable nodes instead of
 a chain of traced `@ti.func` closures. Backends turn the same tree into
 code; analyses read the tree directly. Phase 1 proved the representation
@@ -35,6 +43,9 @@ part = (ir.Box((2.0, 3.0, 1.5)).at(C)
         .intersect(ir.Gyroid(1.7, 0.25).at(C), k=0.15)
         .twist(0.4, axis=1, pivot=C))
 ```
+
+(These are the IR node builders in `fluidform.ir`. On a library object the
+same operations are `GeometryObject.intersection(...)` and `.apply_twist(k, axis)`.)
 
 ```
 Twist(k, pivot; axis=Y)
@@ -84,18 +95,17 @@ Nodes:
   `Transform`).
 - `Custom(wgsl, fn, params, helpers, bounds, lipschitz, exact)`: a user shape as WGSL text plus a NumPy
   function, with live `params` (`k[i]` in the WGSL), written through `CustomSDF`
-  (`Docs/DIRECT_SDF_TO_IR.md`). NumPy and WGSL only; the Taichi and Slang backends refuse it.
-- `Native`: an opaque `@ti.func`, for anything the IR doesn't describe: a user
-  `direct_sdf` class. `Native` runs on the Taichi backend only;
-  the analyses know only its optional bounds.
+  (`Docs/DIRECT_SDF_TO_IR.md`). NumPy and WGSL only; the Slang backend refuses it.
+- (Removed in 0.4.0: `Native`, an opaque Taichi function for a user
+  `direct_sdf` class, which ran on the Taichi backend only.)
 
 ## Backends and analyses
 
 | Module | Does |
 |---|---|
-| `numpy_eval.py` | float64 reference evaluator, no Taichi. Formulas mirror the existing ones exactly, so it doubles as a spec. |
-| `taichi_lower.py` | `compile(tree)` → an `Instance` of a cached `Program` (a `@ti.func` + batch kernel); every handle of a structure shares the kernel and owns its values. Values come from a parameter field; `specialize=True` bakes them in as constants instead. |
-| `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, same rules and slot layout as `taichi_lower`; no Taichi or wgpu import. |
+| `numpy_eval.py` | float64 reference evaluator. Formulas mirror the library's exactly, so it doubles as a spec. |
+| `taichi_lower.py` | (Removed in 0.4.0.) Lowered a tree to a Taichi function and batch kernel. |
+| `wgsl_emit.py` | `emit_sdf(tree)` → WGSL text, one slot layout shared with every backend; no wgpu import. |
 | `sections.py`, `grids.py` | The data some nodes carry: a section generator's tables (`SectionSpec`), baked grids (`Grid`) and changing point lists (`Cloud`), each compared by identity and packed after the parameter slots. |
 | `slang_emit.py`, `slang_run.py` | Slang from the WGSL text (one set of rules), a runner for single trees and `SlangScene`, the scene tracer on slangpy (Metal). See [A Slang backend](#a-slang-backend). |
 | `wgsl_run.py` | Optional (`pip install fluidform[wgpu]`, or `pip install wgpu`): `WgslProgram.evaluate(points)` for one tree, and `WgslScene` (many trees: `evaluate`, `trace`, `render` with shadows and glass). |
@@ -818,7 +828,7 @@ Ray Trace mode, kept in `ir/progressive.py` without any GPU so the tests can dri
   window's frame time was dominated by the panel (a 33 MB read-back for the sample readout, full-layer
   uploads, uncached Pillow text widths), fixed in the spike and `controls/text.py`;
 - `resize(res)` (a window resize) reallocates the buffers for the new size and restarts; `display` is a
-  new buffer, so a presenter re-binds it. `window_path.py` follows the window: it renders at the logical
+  new buffer, so a presenter re-binds it. `window_path.py` (a spike, deleted in 0.4.0; `fluidform/viewer.py` is its successor) follows the window: it renders at the logical
   size, maps surface pixels to render pixels in the shader (HiDPI, and the stretched old render while a
   drag settles), and applies a new size once it has been stable for 0.15 s. The panel's Taichi layer is
   allocated once at a capacity (704 x 2560), since Taichi cannot free fields and a resize per frame would

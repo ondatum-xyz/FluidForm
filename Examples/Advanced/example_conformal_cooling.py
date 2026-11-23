@@ -110,7 +110,6 @@ import math
 import sys
 from dataclasses import dataclass, replace
 
-import taichi as ti
 
 import numpy as np
 
@@ -124,7 +123,7 @@ from fluidform.scene_renderer import BuildVolume, Camera, Scene
 # ═══════════════════════════════════════════════════════════════════════════
 
 def _mat(color, alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45) -> Material:
-    return Material(color=ti.Vector(list(color)), alpha=alpha, metallic=metallic,
+    return Material(color=tuple(color), alpha=alpha, metallic=metallic,
                     roughness=roughness, ior=ior)
 
 

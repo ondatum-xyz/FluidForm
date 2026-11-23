@@ -1,18 +1,30 @@
 import numpy as np
-import taichi as ti
 from .geometry_object import GeometryObject, Material
-from .spatial_hash import SpatialHash
-from ._runtime import ensure_init
+from .point_cloud import Count
 
 # Half-width of the box update() keeps particles in (x and z).
 BOX_HALF = 20.0
 
-# FluidSystem.SDF: the smooth-union blend width and the field's far value.
+# The metaball field (ir.nodes.FluidSet): the smooth-union blend width and the far value.
 SMOOTH_K = 0.35
 BACKGROUND = 2.0
 
 
-@ti.data_oriented
+class CellGrid:
+    """The cells the metaball field bins particles into: ``grid_res`` cells of
+    ``grid_spacing``, cell (0, 0, 0) starting at ``origin``. A particle's cell is
+    ``floor((pos - origin) / spacing)`` clamped into the grid (``ir.grids.Particles``)."""
+
+    def __init__(self, grid_res, grid_spacing, origin=(0.0, 0.0, 0.0)):
+        self.grid_res = tuple(int(x) for x in grid_res)
+        self.grid_spacing = float(grid_spacing)
+        self.origin = tuple(float(x) for x in origin)
+        self.num_cells = self.grid_res[0] * self.grid_res[1] * self.grid_res[2]
+
+    def __repr__(self):
+        return f"CellGrid({self.grid_res}, spacing {self.grid_spacing}, origin {self.origin})"
+
+
 class FluidSystem(GeometryObject):
     """Particles rendered as metaballs.
 
@@ -25,21 +37,18 @@ class FluidSystem(GeometryObject):
     from queries elsewhere: keep the particles inside.
 
     The simulation runs on NumPy: ``positions``, ``velocities`` and
-    ``particle_colors`` (``max_particles`` rows) and ``count`` are its state.
-    ``pos``, ``vel``, ``colors``, ``num_particles`` and ``grid`` are a Taichi
-    copy for Taichi's renderer and kernels, rewritten after each change while
-    ``taichi_mirror`` is on (the WGSL window turns it off). To place particles
-    use ``set_particles``; writing the Taichi fields directly is not seen by
-    the simulation or the IR. ``seed`` makes ``spawn_cube`` repeatable.
+    ``particle_colors`` (``max_particles`` rows) and ``count`` are its state;
+    ``grid`` is the cell grid (:class:`CellGrid`). The distance is the IR's
+    (``ir.nodes.FluidSet``), read from that state when needed. To place particles
+    use ``set_particles``. ``seed`` makes ``spawn_cube`` repeatable.
     """
 
     def __init__(self, max_particles=100000, domain_size=(64,64,64), radius=0.15, origin=None, seed=None):
-        ensure_init()
         super().__init__()
         self.bakeable = False  # particle state changes every frame
         # Water-like material
         self.material = Material(
-            color=ti.Vector([0.1, 0.6, 0.9]),
+            color=(0.1, 0.6, 0.9),
             alpha=0.4,
             metallic=0.1,
             roughness=0.1,
@@ -47,25 +56,19 @@ class FluidSystem(GeometryObject):
         )
         self.radius = radius
         self.max_particles = max_particles
-        self.pos = ti.Vector.field(3, dtype=ti.f32, shape=max_particles)
-        self.vel = ti.Vector.field(3, dtype=ti.f32, shape=max_particles)
-        self.colors = ti.Vector.field(3, dtype=ti.f32, shape=max_particles)
-        self.num_particles = ti.field(dtype=ti.i32, shape=())
-        self.num_particles[None] = 0
         self.positions = np.zeros((max_particles, 3), np.float32)
         self.velocities = np.zeros((max_particles, 3), np.float32)
         self.particle_colors = np.zeros((max_particles, 3), np.float32)
         self.count = 0
-        self.taichi_mirror = True
-        self.version = 0          # bumped by every change to the particles
+        self.version = 0          # bumped by every change to the particles (the WGSL window re-reads them)
         self._rng = np.random.default_rng(seed)
         
-        # Init Spatial Hash (spacing = 1.0)
+        # The cell grid (spacing 1.0)
         if origin is None:
             origin = ((-BOX_HALF, 0.0, -BOX_HALF)
                       if domain_size[0] >= 2 * BOX_HALF and domain_size[2] >= 2 * BOX_HALF
                       else (0.0, 0.0, 0.0))
-        self.grid = SpatialHash(max_particles, domain_size, 1.0, origin)
+        self.grid = CellGrid(domain_size, 1.0, origin)
 
         # Optional obstacle geometry object (any GeometryObject).
         # When set, particles collide with the obstacle's SDF surface each step.
@@ -82,7 +85,7 @@ class FluidSystem(GeometryObject):
         self.velocities[n0:n0 + k] = (0.0, -5.0, 0.0)
         self.particle_colors[n0:n0 + k] = (0.2, 0.6, 1.0)
         self.count = n0 + k
-        self._mirror(colors=True)
+        self.version += 1
 
     def set_particles(self, positions, velocities=None, colors=None):
         """Replace the particles: ``positions`` (n, 3); velocities zero and colours
@@ -95,26 +98,17 @@ class FluidSystem(GeometryObject):
         self.velocities[:n] = 0.0 if velocities is None else np.asarray(velocities, np.float32).reshape(-1, 3)
         self.particle_colors[:n] = (0.2, 0.6, 1.0) if colors is None else np.asarray(colors, np.float32).reshape(-1, 3)
         self.count = n
-        self._mirror(colors=True)
-
-    def _mirror(self, colors=False, vel=False):
-        """After a change: bump ``version``, copy the state to the Taichi fields and rebuild
-        their cell lists (``taichi_mirror``)."""
         self.version += 1
-        if not self.taichi_mirror:
-            return
-        self.pos.from_numpy(self.positions)
-        if colors:
-            self.colors.from_numpy(self.particle_colors)
-        if vel:
-            self.vel.from_numpy(self.velocities)
-        self.num_particles[None] = self.count
-        self.grid.build(self.pos, self.count)
+
+    @property
+    def num_particles(self) -> Count:
+        """``count`` as ``num_particles[None]`` (the form of the Taichi field it replaces)."""
+        return Count(self.count)
 
     def reset(self):
         """Remove all particles from the simulation."""
         self.count = 0
-        self._mirror()
+        self.version += 1
 
     def update(self, dt, obstacle=None):
         """One step of ``dt`` seconds: gravity, the floor, the box and the obstacle
@@ -143,7 +137,7 @@ class FluidSystem(GeometryObject):
             v[out, ax] *= np.float32(-0.5)
         if obs is not None:
             self._collide(obs, p, v)
-        self._mirror()
+        self.version += 1
 
     def _collide(self, obs, p, v):
         """The obstacle response: push out along the forward-difference
@@ -166,42 +160,6 @@ class FluidSystem(GeometryObject):
         vh[into] = (vh[into] - vn) * np.float32(0.9) - vn * np.float32(0.3)
         v[hit] = vh
 
-    @ti.func
-    def SDF(self, p):
-        k = ti.static(SMOOTH_K)
-
-        # Grid lookup for Metaballs (Smooth Union)
-        inv_spacing = 1.0 / self.grid.grid_spacing
-        grid_pos = (p - ti.Vector(ti.static(self.grid.origin))) * inv_spacing
-        base_coord = ti.floor(grid_pos, ti.i32)
-
-        # Far from every particle the field is a lower bound on the distance to
-        # one, not a constant: a particle outside the 3x3x3 cells searched is
-        # at least `margin` away (the distance to the block's boundary), so the
-        # value never exceeds how close the nearest unseen one can be.
-        margin = 1e30
-        for ax in ti.static(range(3)):
-            margin = ti.min(margin, ti.min(grid_pos[ax] - (base_coord[ax] - 1.0),
-                                           (base_coord[ax] + 2.0) - grid_pos[ax]))
-        min_dist = ti.min(ti.static(BACKGROUND), margin * self.grid.grid_spacing - self.radius)
-
-        # Search 3x3x3 neighborhood; the fold runs in cell order, then particle
-        # index (SpatialHash.build sorts each cell), so it is repeatable.
-        for i in ti.static(range(-1, 2)):
-            for j in ti.static(range(-1, 2)):
-                for m in ti.static(range(-1, 2)):
-                    coord = base_coord + ti.Vector([i, j, m])
-                    if (coord >= 0).all() and (coord < self.grid.grid_res).all():
-                        idx = self.grid.get_cell_idx(coord)
-                        start = self.grid.cell_offsets[idx]
-                        count = self.grid.cell_counts[idx]
-
-                        for l in range(count):
-                            p_idx = self.grid.particle_ids[start + l]
-                            dist = (p - self.pos[p_idx]).norm() - self.radius
-                            min_dist = self.smooth_union(min_dist, dist, k)
-
-        return min_dist
 
 def _wgpu() -> bool:
     try:

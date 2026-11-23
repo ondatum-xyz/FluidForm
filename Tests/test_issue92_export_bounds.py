@@ -47,9 +47,7 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
+from fluidform.vec import as_vec
 
 import numpy as np
 import trimesh
@@ -82,8 +80,8 @@ def test_sphere_volume_tight_tolerance_no_build_volume():
     # Deliberately do NOT call _ensure_grid_clean() or touch the SDF cache --
     # the whole point is that export must be correct without either.
 
-    before_min = tuple(float(v) for v in scene.grid_bounds_min[None])
-    before_max = tuple(float(v) for v in scene.grid_bounds_max[None])
+    before_min = tuple(float(v) for v in scene.grid_bounds_min)
+    before_max = tuple(float(v) for v in scene.grid_bounds_max)
 
     fd, path = tempfile.mkstemp(suffix=".stl")
     os.close(fd)
@@ -103,8 +101,8 @@ def test_sphere_volume_tight_tolerance_no_build_volume():
                 f"got {got_vol:.2f}, rel_err={rel_err:.4f}")
 
         # R2: export must not mutate persistent renderer state.
-        after_min = tuple(float(v) for v in scene.grid_bounds_min[None])
-        after_max = tuple(float(v) for v in scene.grid_bounds_max[None])
+        after_min = tuple(float(v) for v in scene.grid_bounds_min)
+        after_max = tuple(float(v) for v in scene.grid_bounds_max)
         _assert(before_min == after_min and before_max == after_max,
                 "export_sdf_to_stl does not mutate scene.grid_bounds_min/max",
                 f"before=({before_min},{before_max}) after=({after_min},{after_max})")
@@ -122,9 +120,9 @@ def test_multi_material_bounds_proportional_to_geometry():
     # would fail the file-count/non-degenerate checks below directly; the
     # bounding-box check afterward is a secondary tightness guard.
     box_a = Box(center=[-3.0, 0.0, 0.0], bounds=[1.0, 1.0, 1.0])
-    box_a.material = Material(color=ti.Vector([1.0, 0.0, 0.0]))
+    box_a.material = Material(color=as_vec([1.0, 0.0, 0.0]))
     box_b = Box(center=[3.0, 0.0, 0.0], bounds=[1.0, 1.0, 1.0])
-    box_b.material = Material(color=ti.Vector([0.0, 0.0, 1.0]))
+    box_b.material = Material(color=as_vec([0.0, 0.0, 1.0]))
     scene = Scene(name="test_issue92_r3", res=(64, 64), objects=[box_a, box_b], headless=True)
 
     with tempfile.TemporaryDirectory() as tmpdir:

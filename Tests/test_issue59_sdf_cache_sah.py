@@ -33,10 +33,6 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 from fluidform.primitives import Box, Sphere, Cylinder
 import numpy as np
 
@@ -65,27 +61,27 @@ def test_a_sdf_cache_persistence():
 
     s = Scene(objects=[Sphere(center=(0.0, 0.0, 0.0), radius=2.0)],
               headless=True, sdf_cache=True)
-    _assert(s.use_sdf_cache[None] == 1, "A1 Scene(sdf_cache=True) enables the GPU flag")
+    _assert(s.use_sdf_cache == 1, "A1 Scene(sdf_cache=True) enables the GPU flag")
     _assert(s.sdf_cache is True, "A2 property getter reflects the preference")
 
     s.add_object(Box(center=(3.0, 0.0, 0.0), bounds=(1.0, 1.0, 1.0)))
-    _assert(s.use_sdf_cache[None] == 1, "A3 opt-in survives add_object/sync_objects_to_gpu")
+    _assert(s.use_sdf_cache == 1, "A3 opt-in survives add_object/sync_objects_to_gpu")
 
 
     s._scene_dirty = False
     s.sdf_cache = False
-    _assert(s.use_sdf_cache[None] == 0, "A5 property setter disables the GPU flag")
+    _assert(s.use_sdf_cache == 0, "A5 property setter disables the GPU flag")
     _assert(s._scene_dirty, "A6 toggling resets RT accumulation (_scene_dirty)")
 
     s.add_object(Sphere(center=(-3.0, 0.0, 0.0), radius=1.0))
-    _assert(s.use_sdf_cache[None] == 0, "A7 off preference is sticky across sync")
+    _assert(s.use_sdf_cache == 0, "A7 off preference is sticky across sync")
 
     s2 = Scene(objects=[Sphere(center=(0.0, 0.0, 0.0), radius=2.0)], headless=True)
-    _assert(s2.use_sdf_cache[None] == 0 and s2.sdf_cache is False,
+    _assert(s2.use_sdf_cache == 0 and s2.sdf_cache is False,
             "A8 default stays off (crisp analytic path preserved)")
     s2.sdf_cache = True
     s2.replace_objects(s2.objects + [Box(center=(2.0, 0.0, 0.0), bounds=(1.0, 1.0, 1.0))])
-    _assert(s2.use_sdf_cache[None] == 1, "A9 property opt-in survives replace_objects")
+    _assert(s2.use_sdf_cache == 1, "A9 property opt-in survives replace_objects")
 
 
 # ---------------------------------------------------------------------------
@@ -94,11 +90,11 @@ def test_a_sdf_cache_persistence():
 def test_b_require_grid_pins_pref():
     print("\n[B] _require_grid pins the preference")
     s = Scene(objects=[Sphere(center=(0.0, 0.0, 0.0), radius=2.0)], headless=True)
-    _assert(s.use_sdf_cache[None] == 0, "B1 cache off before voxel op")
+    _assert(s.use_sdf_cache == 0, "B1 cache off before voxel op")
     s.offset(0.1)
-    _assert(s.use_sdf_cache[None] == 1, "B2 voxel op enables the cache")
+    _assert(s.use_sdf_cache == 1, "B2 voxel op enables the cache")
     s.sync_objects_to_gpu()
-    _assert(s.use_sdf_cache[None] == 1,
+    _assert(s.use_sdf_cache == 1,
             "B3 sync after voxel op keeps the cache on (grid is source of truth)")
 
 

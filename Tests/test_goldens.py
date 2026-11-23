@@ -46,15 +46,6 @@ from Tests.goldens.harness import (       # noqa: E402 — after sys.path munge
 from Tests.goldens.scenes import SCENES   # noqa: E402
 
 
-@pytest.fixture(scope="session", autouse=True)
-def _taichi_init():
-    """Initialise Taichi once for the session: the scenes are still built as
-    Scenes (and their grid edits run) on it. The render itself is WGSL."""
-    import taichi as ti
-    ti.init(arch=ti.gpu, offline_cache=True)
-    yield
-
-
 @pytest.mark.parametrize("spec", SCENES, ids=[s.name for s in SCENES])
 def test_golden(spec, request):
     if spec.skip:

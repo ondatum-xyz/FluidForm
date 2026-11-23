@@ -19,9 +19,11 @@ was the 0.0 of the non-overhang voxels.
 
 Checks
 ------
-1. No module under fluidform/ that defines a @ti.kernel / @ti.func also has
-   `from __future__ import annotations` (static, via ast).
-2. Every module under fluidform/ imports.
+1. No module under fluidform/ imports Taichi at module level (static, via
+   ast). This replaced the 0.3 check that no module mixed PEP 563 with
+   @ti.kernel / @ti.func: there are no kernels left (0.4.0).
+2. Every module under fluidform/ imports (run with Taichi blocked, this
+   proves the package works without it).
 3. PrintabilityAnalyser on a sphere: overhang fraction matches the analytic
    cap fraction (1 - sin θ) / 2, and the max overhang angle is near
    90° - θ (the flat underside), not 0.
@@ -42,9 +44,7 @@ import traceback
 ROOT = os.path.join(os.path.dirname(__file__), "..")
 sys.path.insert(0, ROOT)
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
+from fluidform.vec import as_vec
 
 import fluidform
 
@@ -72,33 +72,35 @@ def _module_path(name: str) -> str:
     return os.path.join(base, "__init__.py") if os.path.isdir(base) else base + ".py"
 
 
-def _is_taichi_decorator(dec: ast.expr) -> bool:
-    # @ti.kernel, @ti.func, @ti.real_func (optionally called, e.g. @ti.func())
-    if isinstance(dec, ast.Call):
-        dec = dec.func
-    return (isinstance(dec, ast.Attribute) and dec.attr in ("kernel", "func", "real_func")
-            and isinstance(dec.value, ast.Name) and dec.value.id == "ti")
+def _imports_taichi(node: ast.AST) -> bool:
+    if isinstance(node, ast.Import):
+        return any(a.name == "taichi" or a.name.startswith("taichi.") for a in node.names)
+    if isinstance(node, ast.ImportFrom):
+        return bool(node.module) and (node.module == "taichi" or node.module.startswith("taichi."))
+    return False
 
 
-def test_no_future_annotations_with_taichi_kernels():
-    print("\n1  No `from __future__ import annotations` in modules with Taichi kernels")
+def _module_level(body):
+    """Statements run at import time: the module body and its if/try blocks
+    (not function or class bodies' functions)."""
+    for node in body:
+        yield node
+        if isinstance(node, (ast.If, ast.Try, ast.With)):
+            for field in ("body", "orelse", "finalbody"):
+                yield from _module_level(getattr(node, field, []))
+            for h in getattr(node, "handlers", []):
+                yield from _module_level(h.body)
+
+
+def test_no_module_level_taichi_import():
+    print("\n1  No fluidform module imports Taichi when it's imported")
     offenders = []
     for name in _module_names():
         with open(_module_path(name), encoding="utf-8") as fh:
             tree = ast.parse(fh.read())
-        has_future = any(
-            isinstance(node, ast.ImportFrom) and node.module == "__future__"
-            and any(a.name == "annotations" for a in node.names)
-            for node in tree.body)
-        has_kernel = any(
-            isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and any(_is_taichi_decorator(d) for d in node.decorator_list)
-            for node in ast.walk(tree))
-        if has_future and has_kernel:
+        if any(_imports_taichi(node) for node in _module_level(tree.body)):
             offenders.append(name)
-    _assert(not offenders,
-            "no module mixes PEP 563 with @ti.kernel/@ti.func",
-            f"offenders={offenders}")
+    _assert(not offenders, "no module-level `import taichi`", f"offenders={offenders}")
 
 
 def test_every_module_imports():
@@ -125,7 +127,7 @@ def test_printability_analyser_runs():
     bv = BuildVolume(center=[0, 0, 0], size=[100, 100, 100],
                      self_supporting_angle_deg=theta)
     scene = Scene(headless=True, build_volume=bv,
-                  objects=[Sphere(center=ti.Vector([0.0, 0.0, 0.0]), radius=20.0)])
+                  objects=[Sphere(center=as_vec([0.0, 0.0, 0.0]), radius=20.0)])
     scene.sync_objects_to_gpu()
 
     report = PrintabilityAnalyser(scene).analyse()
@@ -161,8 +163,8 @@ def test_printability_report_fixes():
     from fluidform.printability import PrintabilityAnalyser
 
     bv = BuildVolume(center=[0, 0, 0], size=[100, 100, 100], self_supporting_angle_deg=45.0)
-    box = Box(center=ti.Vector([0.0, -40.0, 0.0]), bounds=ti.Vector([15.0, 10.0, 20.0]))  # 30 x 20 x 40
-    ball = Sphere(center=ti.Vector([0.0, 20.0, 0.0]), radius=10.0)
+    box = Box(center=as_vec([0.0, -40.0, 0.0]), bounds=as_vec([15.0, 10.0, 20.0]))  # 30 x 20 x 40
+    ball = Sphere(center=as_vec([0.0, 20.0, 0.0]), radius=10.0)
     scene = Scene(headless=True, build_volume=bv, objects=[box, ball])
     scene.sync_objects_to_gpu()
     a = PrintabilityAnalyser(scene)
@@ -189,7 +191,7 @@ def test_printability_report_fixes():
 
 
 def main() -> int:
-    test_no_future_annotations_with_taichi_kernels()
+    test_no_module_level_taichi_import()
     test_every_module_imports()
     test_printability_analyser_runs()
     test_printability_report_fixes()

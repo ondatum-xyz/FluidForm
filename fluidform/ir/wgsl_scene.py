@@ -173,8 +173,8 @@ class Environment:
     skylight_enabled: bool = True
     skylight_color: tuple = (0.55, 0.62, 0.72)
     skylight_intensity: float = 0.40
-    # An equirectangular HDRI, (H, W, 3) linear RGB, row 0 straight up (Scene.load_hdri's
-    # image, hdri_pixels transposed), scaled by hdri_exposure; None: the colours above.
+    # An equirectangular HDRI, (H, W, 3) linear RGB, row 0 straight up
+    # (Scene.hdri_image), scaled by hdri_exposure; None: the colours above.
     hdri: object = None
     hdri_exposure: float = 1.0
     # The light the scene sits in, apart from the backdrop the camera sees: the

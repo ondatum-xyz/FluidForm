@@ -18,9 +18,6 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
 
 from fluidform import scene_sampling
 from fluidform.primitives import Box, Sphere
@@ -85,14 +82,14 @@ def test_bake_from_ir():
     s._update_grid_bounds()
     s.bake_sdf_grid()
     grid = s.grid_store.array
-    gmin = s.grid_bounds_min[None].to_numpy().astype(np.float64)
-    gsize = s.grid_size[None].to_numpy().astype(np.float64)
+    gmin = np.asarray(s.grid_bounds_min).astype(np.float64)
+    gsize = np.asarray(s.grid_size).astype(np.float64)
     res = np.array(s.grid_res)
     ref = scene_sampling.sample_grid(s, gmin, gsize / (res - 1.0), tuple(res), backend="numpy")
     _assert(grid.shape == ref.shape, "grid shape is the scene's grid_res", str(grid.shape))
     _assert(np.abs(grid - ref).max() < 1e-3, "grid equals the IR sampled on the same lattice",
             f"max diff {np.abs(grid - ref).max():.2e}")
-    _assert(np.abs(s.sdf_grid.to_numpy() - grid).max() == 0, "the Taichi field carries the same values")
+    _assert(s.sdf_grid is grid or np.abs(np.asarray(s.sdf_grid) - grid).max() == 0, "scene.sdf_grid is the baked array")
     _assert(grid.min() < 0 < grid.max(), "the grid has an inside and an outside")
 
 

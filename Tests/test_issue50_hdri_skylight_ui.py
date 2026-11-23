@@ -33,9 +33,6 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 from fluidform.primitives import Sphere
@@ -132,7 +129,7 @@ def test_hdri_section_hidden_until_loaded():
 def test_hdri_section_shown_once_loaded():
     print("\n[test_hdri_section_shown_once_loaded]")
     r = _make_scene()
-    r.hdri_enabled[None] = 1
+    r.hdri_enabled = 1
     r._hdri_loaded = True
     gui = FakeGui()
     lighting_tab.draw(gui, r, {"hdri": True})
@@ -145,7 +142,7 @@ def test_hdri_section_shown_once_loaded():
 def test_skylight_section_clarifies_stacking():
     print("\n[test_skylight_section_clarifies_stacking]")
     r = _make_scene()
-    r.skylight_enabled[None] = 1
+    r.skylight_enabled = 1
     gui = FakeGui()
     state = {}  # skylight section defaults to open
 

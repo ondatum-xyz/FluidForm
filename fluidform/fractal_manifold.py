@@ -62,9 +62,9 @@ Separation of concerns
 ----------------------
 ``FractalTreeSpec`` is pure Python/NumPy: dimensions, every segment, the
 clearance between channels, and the channels' length, wetted area and
-volume. It's safe to use without ``ti.init()``. (It's geometry only: the
-examples that use it add their own flow estimates on top.) ``FractalManifold`` wraps a spec as a
-``direct_sdf`` geometry object.
+volume. (It's geometry only: the examples that use it add their own flow
+estimates on top.) ``FractalManifold`` wraps a spec as a geometry object, and
+its ``channel(q)`` is the distance in NumPy.
 
 Usage
 -----
@@ -84,7 +84,6 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Tuple
 
 import numpy as np
-from ._runtime import ensure_init
 
 
 # ---------------------------------------------------------------------------
@@ -357,40 +356,37 @@ class FractalTreeSpec:
 
 
 # ---------------------------------------------------------------------------
-# Taichi geometry object
+# Geometry object
 # ---------------------------------------------------------------------------
-# Imported after the spec so the spec stays usable without Taichi kernels.
-
-import taichi as ti  # noqa: E402
 
 from .geometry_object import GeometryObject  # noqa: E402
 
 
-@ti.func
-def _segment(p, b, r: ti.f32) -> ti.f32:
-    """Capsule from the origin to `b` (a compile-time vector), radius r."""
-    h = ti.math.clamp(p.dot(b) / b.dot(b), 0.0, 1.0)
-    return (p - b * h).norm() - r
+def _segment(p, b, r):
+    """Capsule from the origin to ``b``, radius ``r``, at the points ``p`` (N, 3)."""
+    b = np.asarray(b, np.float64)
+    h = np.clip((p[:, 0] * b[0] + p[:, 1] * b[1] + p[:, 2] * b[2]) / b.dot(b), 0.0, 1.0)
+    return np.linalg.norm(p - h[:, None] * b, axis=1) - r
 
 
-@ti.func
-def _soft_abs(x: ti.f32, e: ti.f32) -> ti.f32:
+def _soft_abs(x, e):
     """|x|, with the corner at 0 replaced by a parabola over |x| < e. C1,
     1-Lipschitz, and exact for |x| >= e."""
-    a = ti.abs(x)
-    if a < e:
-        a = 0.5 * (x * x / e + e)
-    return a
+    a = np.abs(x)
+    return np.where(a < e, 0.5 * (x * x / e + e), a)
 
 
-@ti.func
-def _smin(a: ti.f32, b: ti.f32, k: ti.f32) -> ti.f32:
+def _smin(a, b, k):
     """Cubic smooth min (a fillet over ~k); never more than min(a, b)."""
-    h = ti.max(k - ti.abs(a - b), 0.0) / k
-    return ti.min(a, b) - h * h * h * k / 6.0
+    h = np.maximum(k - np.abs(a - b), 0.0) / k
+    return np.minimum(a, b) - h * h * h * k / 6.0
 
 
-@ti.data_oriented
+def _points(q):
+    q = np.asarray(q, np.float64)
+    return q.reshape(-1, 3), q.ndim == 1
+
+
 class FractalManifold(GeometryObject):
     """Fractal branching manifold (see the module docstring).
 
@@ -423,10 +419,10 @@ class FractalManifold(GeometryObject):
         super().__init__(**kwargs)
         self.spec = spec if spec is not None else FractalTreeSpec(**spec_kwargs)
         s = self.spec
-        self.center = center if center is not None else ti.Vector([0.0, 0.0, 0.0])
-        self.orientation = orientation if orientation is not None else ti.Vector([0.0, 0.0, 0.0, 1.0])
+        self.center = center if center is not None else (0.0, 0.0, 0.0)
+        self.orientation = orientation if orientation is not None else (0.0, 0.0, 0.0, 1.0)
 
-        # Flat Python constants for the @ti.func body (compile-time).
+        # Flat constants (the IR's FractalTree reads these).
         self.levels = s.levels
         self.mirror = 1 if s.mirror else 0
         self.root_y, self.end_y, self.leaf_y = s.root_y, s.end_y, s.leaf_y
@@ -456,57 +452,39 @@ class FractalManifold(GeometryObject):
         })
         return info
 
-    @ti.func
-    def channel(self, q: ti.math.vec3) -> ti.f32:
-        """Signed distance to the channels, `q` in the local frame."""
-        u = ti.Vector([q.x, q.y, q.z])
-        if ti.static(self.mirror):
-            u.y = ti.abs(u.y)
-        y_abs = u.y
-        u.y -= self.root_y
-        d = _segment(u, ti.Vector([0.0, self.stem_len, 0.0]), self.stem_r)
-        for k in ti.static(range(self.levels)):
-            r = ti.static(self.radii[k])
-            e = ti.static(self.blend * r)
-            if ti.static(e > 0.0):
-                if ti.static(k % 2 == 0):
-                    u.x = _soft_abs(u.x, e)
-                else:
-                    u.z = _soft_abs(u.z, e)
-            else:
-                if ti.static(k % 2 == 0):
-                    u.x = ti.abs(u.x)
-                else:
-                    u.z = ti.abs(u.z)
-            step = ti.Vector(ti.static(self.steps[k]))
+    def channel(self, q):
+        """Signed distance to the channels, ``q`` in the local frame: one point
+        (a float back) or an (N, 3) array (N distances)."""
+        q, single = _points(q)
+        u = q.copy()
+        if self.mirror:
+            u[:, 1] = np.abs(u[:, 1])
+        y_abs = u[:, 1].copy()
+        u[:, 1] -= self.root_y
+        d = _segment(u, (0.0, self.stem_len, 0.0), self.stem_r)
+        for k in range(self.levels):
+            r = self.radii[k]
+            e = self.blend * r
+            axis = 0 if k % 2 == 0 else 2
+            u[:, axis] = _soft_abs(u[:, axis], e) if e > 0.0 else np.abs(u[:, axis])
+            step = np.asarray(self.steps[k], np.float64)
             branch = _segment(u, step, r)
-            if ti.static(e > 0.0):
-                d = _smin(d, branch, e)
-            else:
-                d = ti.min(d, branch)
+            d = _smin(d, branch, e) if e > 0.0 else np.minimum(d, branch)
             u -= step
         # Tube: from the leaf node down past the mid-plane.
-        tube = _segment(u, ti.Vector([0.0, -(self.leaf_y + self.tube_r), 0.0]), self.tube_r)
-        if ti.static(self.blend > 0.0):
-            d = _smin(d, tube, self.blend * self.tube_r)
-        else:
-            d = ti.min(d, tube)
+        tube = _segment(u, (0.0, -(self.leaf_y + self.tube_r), 0.0), self.tube_r)
+        d = _smin(d, tube, self.blend * self.tube_r) if self.blend > 0.0 else np.minimum(d, tube)
         # Flat inlet / outlet faces, and (unmirrored) flat tube ends at y = 0.
-        d = ti.max(d, y_abs - self.end_y)
-        if ti.static(not self.mirror):
-            d = ti.max(d, -q.y)
-        return d
-
-    @ti.func
-    def SDF(self, p: ti.math.vec3) -> ti.f32:
-        return self.channel(self.to_local(p, self.center, self.orientation))
+        d = np.maximum(d, y_abs - self.end_y)
+        if not self.mirror:
+            d = np.maximum(d, -q[:, 1])
+        return float(d[0]) if single else d
 
 
 # ---------------------------------------------------------------------------
 # PlanarFractal — the same idea, flat
 # ---------------------------------------------------------------------------
 
-@ti.data_oriented
 class PlanarFractal:
     """A flat fractal tree: a trunk that forks in two, again and again,
     all in one plane, into ``2**levels`` parallel leaf channels.
@@ -555,7 +533,6 @@ class PlanarFractal:
     def __init__(self, levels: int = 4, width: float = 36.0, leaf_radius: float = 0.8,
                  branch_angle_deg: float = 40.0, leaf_length: float = 20.0, stem_length: float = 0.0,
                  murray_exponent: float = 3.0, blend: float = 0.5):
-        ensure_init()
         if levels < 1:
             raise ValueError("levels must be at least 1")
         if not 5.0 <= branch_angle_deg <= 85.0:
@@ -576,8 +553,7 @@ class PlanarFractal:
                              f"{K} levels with leaf radius {leaf_radius:g} (clearance "
                              f"{self.min_clearance():.2f} mm); widen it or use fewer levels")
         rows = np.array([[self.dx[k], self.dv[k], self.radii[k]] for k in range(K)], np.float32)
-        self._lv = ti.field(ti.f32, shape=rows.shape)
-        self._lv.from_numpy(rows)
+        self._lv = rows   # (levels, 3): dx, dv, radius per level
 
     # ── Dimensions ─────────────────────────────────────────────────────────
 
@@ -658,32 +634,23 @@ class PlanarFractal:
             v = np.concatenate([v + self.dv[k], v - self.dv[k]])
         return np.sort(v)
 
-    # ── Taichi ─────────────────────────────────────────────────────────────
+    # ── Distance ───────────────────────────────────────────────────────────
 
-    @ti.func
-    def channel(self, q: ti.math.vec3) -> ti.f32:
-        """Signed distance to the channels at ``q = (a, b, c)``."""
-        p = ti.Vector([q.x, ti.abs(q.y), q.z])
-        d = 1e9
-        if ti.static(self.stem_length > 0.0):
-            stem = ti.Vector([self.stem_length, 0.0, 0.0])
-            h = ti.math.clamp((p.x + self.stem_length) / self.stem_length, 0.0, 1.0)
-            d = (p - ti.Vector([-self.stem_length, 0.0, 0.0]) - stem * h).norm() - self.trunk_radius
+    def channel(self, q):
+        """Signed distance to the channels at ``q = (a, b, c)``: one point (a
+        float back) or an (N, 3) array (N distances)."""
+        q, single = _points(q)
+        p = np.stack([q[:, 0], np.abs(q[:, 1]), q[:, 2]], axis=1)
+        d = np.full(len(p), 1e9)
+        if self.stem_length > 0.0:
+            d = _segment(p + (self.stem_length, 0.0, 0.0), (self.stem_length, 0.0, 0.0), self.trunk_radius)
         for k in range(self.levels):
-            dx, dv, r = self._lv[k, 0], self._lv[k, 1], self._lv[k, 2]
-            seg = ti.Vector([dx, dv, 0.0])
-            h = ti.math.clamp(p.dot(seg) / seg.dot(seg), 0.0, 1.0)
-            dk = (p - seg * h).norm() - r
-            if ti.static(self.blend > 0.0):
-                d = _smin(d, dk, self.blend * r)
-            else:
-                d = ti.min(d, dk)
+            dx, dv, r = (float(v) for v in self._lv[k])
+            dk = _segment(p, (dx, dv, 0.0), r)
+            d = _smin(d, dk, self.blend * r) if self.blend > 0.0 else np.minimum(d, dk)
             # Into the kept child's frame, folded across its own axis.
-            p = ti.Vector([p.x - dx, ti.abs(p.y - dv), p.z])
-        leaf = ti.Vector([ti.math.clamp(p.x, 0.0, self.leaf_length), 0.0, 0.0])
-        dl = (p - leaf).norm() - self.leaf_radius
-        if ti.static(self.blend > 0.0):
-            d = _smin(d, dl, self.blend * self.leaf_radius)
-        else:
-            d = ti.min(d, dl)
-        return d
+            p = np.stack([p[:, 0] - dx, np.abs(p[:, 1] - dv), p[:, 2]], axis=1)
+        leaf = np.stack([np.clip(p[:, 0], 0.0, self.leaf_length), np.zeros(len(p)), np.zeros(len(p))], axis=1)
+        dl = np.linalg.norm(p - leaf, axis=1) - self.leaf_radius
+        d = _smin(d, dl, self.blend * self.leaf_radius) if self.blend > 0.0 else np.minimum(d, dl)
+        return float(d[0]) if single else d

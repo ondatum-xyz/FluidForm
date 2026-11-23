@@ -25,12 +25,12 @@ def draw(gui, renderer, state):
         if r.build_volume is None:
             hint(gui, "No build volume in this scene — both are no-ops", caution=True)
 
-        refs = bool(r.show_references[None])
+        refs = bool(r.show_references)
         new_refs = gui.checkbox("Show References", refs)
         if new_refs != refs:
-            r.show_references[None] = int(new_refs)
+            r.show_references = int(new_refs)
 
-    use_cache = bool(r.use_sdf_cache[None])
+    use_cache = bool(r.use_sdf_cache)
     if section(gui, state, "sdf_cache", "SDF Cache", default_open=False, summary="On" if use_cache else "Off"):
         new_cache = gui.checkbox("Enabled", use_cache)
         if new_cache != use_cache:

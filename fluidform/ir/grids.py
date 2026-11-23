@@ -14,13 +14,19 @@ from __future__ import annotations
 import numpy as np
 
 
-class Grid:
-    """Distance samples ``(nx, ny, nz)`` in C order, from a Taichi field
-    (read when needed, so a re-bake in place is seen) or a NumPy array, plus
-    optional bounding ``planes`` ``(n, 4)`` rows ``(nx, ny, nz, d)`` for
-    ``n . p - d``."""
+def _read(source) -> np.ndarray:
+    """A grid's samples now: a NumPy array as it is (so an in-place re-bake is
+    seen), or anything with ``to_numpy()``."""
+    return source if isinstance(source, np.ndarray) else source.to_numpy()
 
-    def __init__(self, field=None, array=None, planes=None, plane_fields=None):
+
+class Grid:
+    """Distance samples ``(nx, ny, nz)`` in C order, from a ``field`` (a NumPy
+    array read when needed, so a re-bake in place is seen) or a copied
+    ``array``, plus optional bounding ``planes`` ``(n, 4)`` rows
+    ``(nx, ny, nz, d)`` for ``n . p - d``."""
+
+    def __init__(self, field=None, array=None, planes=None):
         if (field is None) == (array is None):
             raise ValueError("give a field or an array")
         self.field = field
@@ -29,37 +35,14 @@ class Grid:
         if len(self.shape) != 3:
             raise ValueError("a grid is 3-D")
         self.planes = None if planes is None else np.ascontiguousarray(planes, dtype=np.float32).reshape(-1, 4)
-        self._ti_field = field
-        self._plane_fields = plane_fields  # (normals vec3 field, dists field) of the source object
         self._bounds_cache: dict = {}
 
     def array(self) -> np.ndarray:
-        return self.field.to_numpy() if self.field is not None else self._array
+        return _read(self.field) if self.field is not None else self._array
 
     @property
     def n_planes(self) -> int:
         return 0 if self.planes is None else len(self.planes)
-
-    def taichi_field(self):
-        """The samples as a Taichi field (the source field itself if there is one)."""
-        if self._ti_field is None:
-            import taichi as ti
-            self._ti_field = ti.field(ti.f32, shape=self.shape)
-            self._ti_field.from_numpy(self._array)
-        return self._ti_field
-
-    def plane_fields(self):
-        """(normals, dists) as Taichi fields: the source object's own, or new
-        ones (created in Python scope, so call this before a kernel traces)."""
-        if self._plane_fields is None:
-            import taichi as ti
-            nf = ti.Vector.field(3, ti.f32, shape=max(self.n_planes, 1))
-            df = ti.field(ti.f32, shape=max(self.n_planes, 1))
-            if self.n_planes:
-                nf.from_numpy(self.planes[:, :3])
-                df.from_numpy(self.planes[:, 3])
-            self._plane_fields = (nf, df)
-        return self._plane_fields
 
     def __repr__(self):
         return f"Grid{self.shape}" + (f"+{self.n_planes} planes" if self.n_planes else "")
@@ -82,14 +65,7 @@ class Volume:
             raise ValueError("a volume is 3-D")
 
     def array(self) -> np.ndarray:
-        return self.field.to_numpy() if self.field is not None else self._array
-
-    def taichi_field(self):
-        if self.field is None:
-            import taichi as ti
-            self.field = ti.field(ti.f32, shape=self.shape)
-            self.field.from_numpy(self._array)
-        return self.field
+        return _read(self.field) if self.field is not None else self._array
 
     def __repr__(self):
         return f"Volume{self.shape}"
@@ -123,8 +99,9 @@ def sample_volume(arr, lo, hi, p):
 
 class Cloud:
     """A changing point list for a :class:`~fluidform.ir.nodes.PointSet`: the
-    Taichi ``points`` field (``max_points`` rows) and the ``count`` field
-    holding how many are live. Compares and hashes by identity, so one cloud
+    ``points`` storage (``max_points`` rows: a NumPy array, or anything with
+    ``to_numpy()``) and the ``count`` (an int-like, or a 0-d field read with
+    ``[None]``) holding how many are live. Compares and hashes by identity, so one cloud
     is one structure; its contents are read when needed, never baked, so an
     edit (``add_points``, ``clear``, ``load_from_numpy``) needs no recompile.
     WGSL keeps a fixed-capacity copy in the parameter buffer, refreshed by
@@ -138,7 +115,13 @@ class Cloud:
 
     def array(self) -> np.ndarray:
         """The live points, shape (count, 3)."""
-        return self.points.to_numpy()[:int(self.count_field[None])].astype(np.float64)
+        count = self.count_field
+        if isinstance(count, np.ndarray):
+            count = count[()]
+        elif hasattr(count, "__getitem__"):
+            count = count[None]          # a 0-d Taichi field
+        count = int(count)
+        return _read(self.points)[:count].astype(np.float64)
 
     def packed(self) -> np.ndarray:
         """``[count, x0, y0, z0, ...]`` padded to the capacity, float32: the WGSL layout."""
@@ -179,9 +162,8 @@ class Cloud:
         return out
 
     def extent(self):
-        """(lo, hi) of the live points, None when empty. Reading a field only
-        works in Python scope; inside a kernel trace the last value read is
-        returned (None if there is none)."""
+        """(lo, hi) of the live points, None when empty (or, when the points
+        can't be read just now, the last value read)."""
         try:
             pts = self.array()
         except (AssertionError, RuntimeError, TypeError):
@@ -201,8 +183,8 @@ class Particles:
     contents are read when needed, so a physics step needs no recompile.
 
     A particle's cell is the library's: ``(pos - origin) / spacing`` floored
-    and clamped into the grid (``SpatialHash.get_cell_idx``). Within a cell
-    the order is the particle index (``SpatialHash.build`` sorts each cell)."""
+    and clamped into the grid (``fluid_system.CellGrid``). Within a cell the
+    order is the particle index."""
 
     def __init__(self, system):
         self.system = system

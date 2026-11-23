@@ -50,9 +50,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import taichi as ti
-ti.init(arch=ti.cpu, offline_cache=False)
-
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
 

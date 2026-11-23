@@ -28,10 +28,6 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False, log_level=ti.ERROR)
-
 from fluidform.ir import nodes as n, numpy_eval, slang_emit, wgsl_emit
 
 RNG = np.random.default_rng(67)

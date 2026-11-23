@@ -69,8 +69,8 @@ def grid_values(grid, gmin, gmax, pts):
 
 
 def _grid_values(scene, pts):
-    return grid_values(scene.grid_store.array, scene.grid_bounds_min[None].to_numpy(),
-                       scene.grid_bounds_max[None].to_numpy(), pts)
+    return grid_values(scene.grid_store.array, np.asarray(scene.grid_bounds_min, np.float32),
+                       np.asarray(scene.grid_bounds_max, np.float32), pts)
 
 
 # Points per evaluation chunk: bounds the NumPy path's temporaries (a 256^3 bake is 16.7M points).
@@ -127,7 +127,7 @@ def sample_grid(scene, origin, step, shape, backend="auto", with_ids=False, rend
     ``scene.objects`` to sample (their union; references included), instead
     of every enabled object."""
     use_grid = rendered and scene.has_grid_edits
-    cache = bool(int(scene.use_sdf_cache[None]))
+    cache = bool(int(scene.use_sdf_cache))
     analytic = not use_grid or scene.has_analytic_objects or not cache
     trees, idx = _trees(scene, only) if (analytic or with_ids) else ([], [])
     nx, ny, nz = (int(s) for s in shape)

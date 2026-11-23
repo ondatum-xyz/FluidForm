@@ -14,16 +14,14 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
+from fluidform.vec import as_vec
 
 from fluidform.geometry_object import Material
 from fluidform.primitives import Sphere
 from fluidform.scene_renderer import Camera, Scene
 
 _results = []
-V = lambda *a: ti.Vector([float(x) for x in a])
+V = lambda *a: as_vec([float(x) for x in a])
 RES = (160, 90)
 COPPER = (0.95, 0.64, 0.54)
 

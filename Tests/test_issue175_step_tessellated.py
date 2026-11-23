@@ -38,9 +38,7 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True, log_level=ti.ERROR)
+from fluidform.vec import as_vec
 
 from fluidform.marching_cubes import MarchingCubes
 from fluidform.primitives import Box, Sphere
@@ -106,7 +104,7 @@ def _scene(obj):
 
 
 def _cube():
-    return Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([5.0, 5.0, 5.0]))
+    return Box(center=as_vec([0.0, 0.0, 0.0]), bounds=as_vec([5.0, 5.0, 5.0]))
 
 
 def test_shelled_box():
@@ -135,7 +133,7 @@ def test_shelled_box():
 
 def test_csg_default_path():
     print("\n[2 CSG part, default path]")
-    s = _scene(_cube().subtraction(Sphere(center=ti.Vector([5.0, 5.0, 5.0]), radius=3.0)))
+    s = _scene(_cube().subtraction(Sphere(center=as_vec([5.0, 5.0, 5.0]), radius=3.0)))
     path = os.path.join(tempfile.mkdtemp(), "csg.step")
     _assert(s.export_step(path, resolution=RES) is True, "export_step returns True")
     if not HAVE_OCP:

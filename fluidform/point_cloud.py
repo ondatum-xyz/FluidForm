@@ -1,24 +1,58 @@
-import taichi as ti
+"""Spheres at a list of points, joined by an exponential smooth minimum.
+
+The distance is the IR's (``ir.nodes.PointSet``: NumPy and WGSL); the points are
+NumPy arrays, read when the IR needs them, so editing them needs no recompile.
+"""
 import numpy as np
 from .geometry_object import GeometryObject
-from ._runtime import ensure_init
 
-@ti.data_oriented
+
+class Count:
+    """How many points are live: an int that also reads and writes as
+    ``count[None]`` (the form the Taichi 0-d field it replaces had)."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value=0):
+        self.value = int(value)
+
+    def __getitem__(self, key):
+        return self.value
+
+    def __setitem__(self, key, value):
+        self.value = int(value)
+
+    def __int__(self):
+        return self.value
+
+    __index__ = __int__
+
+    def __eq__(self, other):
+        return self.value == (other.value if isinstance(other, Count) else other)
+
+    __hash__ = None
+
+    def __repr__(self):
+        return f"Count({self.value})"
+
+
+def _rows(values) -> np.ndarray:
+    """(n, 3) float32 from an array, a list or anything with ``to_numpy()``."""
+    if hasattr(values, "to_numpy") and not isinstance(values, np.ndarray):
+        values = values.to_numpy()
+    return np.asarray(values, np.float32).reshape(-1, 3)
+
+
 class PointCloud(GeometryObject):
-    # SceneRenderer's `_is_grid_backed` duck-typed escape hatch (issue #85):
-    # PointCloud has its own class-level `@ti.func SDF` (a runtime loop over
-    # `points`/`current_count`, not one of the six built-in grid classes and
-    # not registered in `_TYPE_ID_MAP`), so without this it silently got
-    # `type_id = -1` in `sync_objects_to_gpu` — dispatched nowhere, and thus
-    # never visible on the GPU regardless of scene or camera state.
+    # The scene reads this class's box from bounds_min/bounds_max (see
+    # GeometryObject.direct_sdf); the distance is the IR's PointSet.
     direct_sdf = True
 
     def __init__(self, max_points, center=(0, 0, 0), theme_color=(1, 1, 1), radius=0.1, **kwargs):
-        ensure_init()
         super().__init__(color=theme_color, **kwargs)
         self.bakeable = False  # mutable point set
         self.max_points = max_points
-        self.center = ti.Vector(center)
+        self.center = center
         self.radius = radius
         # AABB hint for the scene box (Scene._object_world_aabb): without
         # these, an object with no grid_min/bounds_min falls back to
@@ -43,53 +77,37 @@ class PointCloud(GeometryObject):
         self.bounds_min = (-radius, -radius, -radius)
         self.bounds_max = (radius, radius, radius)
 
-        # O(1) Memory Allocation on GPU
-        # Positions and Colors stored separately for GPU cache efficiency (SoA)
-        self.points = ti.Vector.field(3, dtype=ti.f32, shape=max_points)
-        self.colors = ti.Vector.field(3, dtype=ti.f32, shape=max_points)
-        
-        # Atomic counter for dynamic point insertion
-        self.current_count = ti.field(dtype=ti.i32, shape=())
-        self.current_count[None] = 0
+        # Positions and colours, max_points rows each (float32); the first
+        # current_count[None] are live.
+        self.points = np.zeros((max_points, 3), np.float32)
+        self.colors = np.zeros((max_points, 3), np.float32)
+        self.current_count = Count()
         self.version = 0          # bumped by every change to the points (the WGSL window re-reads them)
 
     def add_points(self, new_points, new_colors):
-        """Append points (fields of vec3, offset by ``center``) and their colours."""
-        self._add_points(new_points, new_colors)
+        """Append points ((n, 3), offset by ``center``) and their colours, as many as fit."""
+        pts, cols = _rows(new_points), _rows(new_colors)
+        n0 = int(self.current_count)
+        k = max(0, min(len(pts), self.max_points - n0))
+        self.points[n0:n0 + k] = pts[:k] + np.asarray(self.center, np.float32)
+        self.colors[n0:n0 + k] = cols[:k]
+        self.current_count.value = n0 + k
         self.version += 1
 
     def clear(self):
         """Remove every point."""
-        self._clear()
+        self.current_count.value = 0
         self.version += 1
 
-    @ti.kernel
-    def _add_points(self, new_points: ti.template(), new_colors: ti.template()):
-        """
-        O(n) Parallel Insertion. 
-        Uses atomic increments to allow multiple points to be added simultaneously.
-        """
-        for i in range(new_points.shape[0]):
-            idx = ti.atomic_add(self.current_count[None], 1)
-            if idx < self.max_points:
-                self.points[idx] = new_points[i] + self.center
-                self.colors[idx] = new_colors[i]
-
-    @ti.kernel
-    def _clear(self):
-        """O(1) logical clear."""
-        self.current_count[None] = 0
-
     def load_from_numpy(self, np_points, np_colors=None):
-        """
-        Fast host-to-device transfer.
-        """
-        num_new = min(len(np_points), self.max_points)
-        pts = np_points[:num_new].astype(np.float32)
-        self.points.from_numpy(pts)
+        """Replace the points with ``np_points`` ((n, 3), world frame, as many as
+        fit) and optionally their colours."""
+        pts = _rows(np_points)[:self.max_points]
+        num_new = len(pts)
+        self.points[:num_new] = pts
         if np_colors is not None:
-            self.colors.from_numpy(np_colors[:num_new].astype(np.float32))
-        self.current_count[None] = num_new
+            self.colors[:num_new] = _rows(np_colors)[:num_new]
+        self.current_count.value = num_new
         self.version += 1
         if num_new > 0:
             # Tighten the AABB hint to the actual point extents (padded
@@ -104,38 +122,9 @@ class PointCloud(GeometryObject):
             self.bounds_max = (float(hi[0]), float(hi[1]), float(hi[2]))
 
     def get_active_particles(self):
-        """Returns only the points currently in use for the renderer."""
-        count = self.current_count[None]
+        """(points, colors, count): the storage arrays and how many rows are live;
+        (None, None, 0) when there are none."""
+        count = int(self.current_count)
         if count == 0:
             return None, None, 0
-        # Returns a view of the fields up to the current count
         return self.points, self.colors, count
-
-    @ti.func
-    def SDF(self, p):
-        # A plain running ti.min (or GeometryObject.smooth_union applied
-        # iteratively, one point at a time) is not just non-smooth at the
-        # Voronoi ridges between points -- it's *order-dependent*: pairwise
-        # smin(smin(smin(d1,d2),d3),d4)... isn't the same surface as a true
-        # N-way smooth minimum, and get_normal_forward_diff estimates
-        # normals from a fixed-epsilon finite difference of whatever this
-        # returns. Empirically (issue #85 follow-up), that produced flat,
-        # unshaded-looking spheres for points that even *looked* isolated
-        # on screen -- with this distribution's center-biased point density,
-        # most points are still near several others in actual 3D depth, so
-        # the running-min accumulator kept hitting fresh non-smooth
-        # transitions as the loop progressed through them.
-        #
-        # exponential smooth-min (LogSumExp) is a true, order-independent
-        # N-ary smooth minimum -- every point's distance contributes to one
-        # symmetric sum, not a left-to-right chain -- so it doesn't have
-        # that failure mode regardless of point count or density. k is
-        # scaled off radius so the blend stays proportional whatever radius
-        # a caller picks.
-        k = self.radius * 0.5
-        sum_exp = 0.0
-        for i in range(self.current_count[None]):
-            dist = (p - self.points[i]).norm() - self.radius
-            sum_exp += ti.exp(-dist / k)
-        return -k * ti.log(sum_exp)
-

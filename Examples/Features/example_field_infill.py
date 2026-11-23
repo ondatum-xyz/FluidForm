@@ -13,10 +13,9 @@ attachment points demand it, with smooth transitions to open lattice regions.
 Run:
     python Examples/Features/example_field_infill.py
 
-Startup: about 20 s on a cold kernel cache, about 1 s once cached.
+Startup: about 3 s.
 """
 
-import taichi as ti
 import numpy as np
 
 from fluidform.point_cloud import PointCloud
@@ -59,22 +58,22 @@ bounds_max = (40.0, 40.0, 40.0)
 pc_field = PointCloudField(res=res, bounds_min=bounds_min, bounds_max=bounds_max, sigma=3.0)
 
 # 3. Pre-compute the field
-# This uses the Spatial Hash Grid to efficiently splat 50k points into the voxel grid
-print("Updating Field (Spatial Hash Grid)...")
-pc_field.update_field(pc.points, pc.current_count[None])
+# Splats the points into the field's voxel grid (NumPy)
+print("Updating Field...")
+pc_field.update_field(pc.points, int(pc.current_count))
 print("Field Updated.")
 
 # 4. Create the Geometry
 mat_lib = MaterialsLibrary()
 
 # Container Box
-container = Box(center=ti.Vector([0.0, 0.0, 0.0]), bounds=ti.Vector([25.0, 25.0, 25.0]))
+container = Box(center=(0.0, 0.0, 0.0), bounds=(25.0, 25.0, 25.0))
 
 # Field-Driven Gyroid
 # Base thickness is 0.5. The field will modulate this multiplier.
 # High density areas (center) -> Thicker struts
 # Low density areas (edges) -> Thinner struts
-gyroid = Gyroid(period=8.0, thickness=0.5, center=ti.Vector([0.0, 0.0, 0.0]))
+gyroid = Gyroid(period=8.0, thickness=0.5, center=(0.0, 0.0, 0.0))
 gyroid.set_field_driven()
 
 # Intersection: The Gyroid exists only inside the Box
@@ -95,7 +94,7 @@ renderer = Scene(
 )
 
 # Enable Volumetric Field
-renderer.show_field_volumetric[None] = 1
+renderer.show_field_volumetric = 1
 
 # Boilerplate for the execution loop
 # --- Setup ---

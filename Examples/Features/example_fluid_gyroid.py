@@ -18,8 +18,8 @@ What it demonstrates
     with an `evaluate(points)` distance, and `obj.evaluate` is that object's
     own primitive only (CSG is blended by the Scene, not inside it), so
     `FilterRig` below combines the lattice, housing, funnel, deflector, nozzle and sump itself
-  - Extra per-frame process physics written as small Taichi kernels over
-    the fluid's own fields: Darcy-style drag and dispersion inside the bed,
+  - Extra per-frame process physics written as NumPy over the fluid's own
+    arrays: Darcy-style drag and dispersion inside the bed,
     a metered feed, and a pump that recycles settled sump fluid
   - Derived geometry: the bed bore, height and cells-across set the gyroid
     period; the funnel, flanges, sump and nozzle all follow from them
@@ -33,15 +33,13 @@ Key parameters
                             superficial velocity g / BED_DRAG
   POOL_SIZE, FEED_RATE      particles in the loop and nozzle flow (1/s)
 
-Layout limits: FluidSystem's spatial hash starts at the origin and its walls
+Layout limits: FluidSystem's cell grid starts at the origin and its walls
 clamp |x|, |z| <= 20, so the rig sits in the +x/+z quadrant around (10, 10).
 
 Run:
     python Examples/Features/example_fluid_gyroid.py
 
-Startup: about 45 s on the first (cold) run while Taichi compiles the
-metaball fluid, glass and lattice shaders; about 2.5 s once cached.
-About 67 ms a frame at 1280x720 in Direct mode.
+Startup: about 3 s.
 
 build_rig() returns everything a headless script needs; step_process() is
 the per-frame process step the run loop below calls before render().
@@ -52,7 +50,6 @@ import time
 
 import numpy as np
 
-import taichi as ti
 
 from fluidform.fluid_system import FluidSystem
 from fluidform.infills import Gyroid
@@ -106,7 +103,7 @@ DRAG_ABOVE_BED = 1.0
 
 def _at(y):
     """World position on the rig axis at height y."""
-    return ti.Vector([AXIS_X, y, AXIS_Z])
+    return (AXIS_X, y, AXIS_Z)
 
 
 class FilterRig:
@@ -217,8 +214,8 @@ def build_rig():
         a = 2.0 * math.pi * k / 3.0
         r = flange_r
         leg = Cylinder(radius=0.35, height=DRAIN_GAP,
-                       center=ti.Vector([AXIS_X + r * math.cos(a), SUMP_HEIGHT + 0.5 * DRAIN_GAP,
-                                         AXIS_Z + r * math.sin(a)]))
+                       center=(AXIS_X + r * math.cos(a), SUMP_HEIGHT + 0.5 * DRAIN_GAP,
+                                         AXIS_Z + r * math.sin(a)))
         leg.material = mat.black_anodized
         legs.append(leg)
 

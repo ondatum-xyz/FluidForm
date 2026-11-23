@@ -51,7 +51,6 @@ import sys
 from dataclasses import dataclass
 
 import numpy as np
-import taichi as ti
 
 from fluidform.custom_sdf import CustomSDF
 from fluidform.geometry_object import Material
@@ -330,7 +329,7 @@ TPU_COLOUR = (0.95, 0.42, 0.18)
 def build_midsole(cut: bool = False, **design) -> Midsole:
     sole = Midsole(MidsoleDesign(**design), cut=cut, name="Midsole",
                    info={"role": "Graded strut-gyroid midsole, TPU"})
-    sole.material = Material(color=ti.Vector(list(TPU_COLOUR)), alpha=1.0, metallic=0.0, roughness=0.55, ior=1.5)
+    sole.material = Material(color=tuple(TPU_COLOUR), alpha=1.0, metallic=0.0, roughness=0.55, ior=1.5)
     return sole
 
 

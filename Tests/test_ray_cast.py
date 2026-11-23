@@ -23,9 +23,6 @@ import sys
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
 
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene
@@ -117,7 +114,7 @@ def test_same_with_the_grid_baked():
     scene = _make_scene()
     before = scene.ray_cast((0.0, 20.0, 0.0), (0.0, -1.0, 0.0), max_dist=100.0)
     scene._require_grid()
-    _assert(int(scene.use_sdf_cache[None]) == 1, "grid forced on via _require_grid")
+    _assert(int(scene.use_sdf_cache) == 1, "grid forced on via _require_grid")
     after = scene.ray_cast((0.0, 20.0, 0.0), (0.0, -1.0, 0.0), max_dist=100.0)
     _assert(bool(after['hit']) and after['obj_id'] == before['obj_id'] and abs(after['depth'] - before['depth']) < 0.05,
             "the same hit", f"{before['depth']:.3f} vs {after['depth']:.3f}")

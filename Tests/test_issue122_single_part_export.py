@@ -30,10 +30,6 @@ import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 from fluidform.marching_cubes import MarchingCubes, _sampling_grid
 from fluidform.primitives import Box, Sphere
 from fluidform.scene_renderer import Scene

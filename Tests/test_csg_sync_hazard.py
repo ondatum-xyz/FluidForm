@@ -19,10 +19,6 @@ import os
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-import taichi as ti
-
-ti.init(arch=ti.cpu, offline_cache=False)
-
 import numpy as np
 
 from fluidform import scene_sampling
@@ -85,7 +81,7 @@ def test_composed_operand_composition_does_not_raise():
     b = Sphere(radius=1.0, center=[1.5, 0.0, 0.0])
     composed_operand = a.union(b, 0.1)
 
-    fresh = Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([0.5, 0.5, 0.5]))
+    fresh = Box(center=[0.0, 0.0, 0.0], bounds=[0.5, 0.5, 0.5])
     try:
         fresh.subtraction(composed_operand, 0.1)
         _assert(True, "subtraction() with a composed operand composes without raising")
@@ -123,7 +119,7 @@ def _chain():
 def _composed_operand():
     a = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
     b = Sphere(radius=1.0, center=[1.5, 0.0, 0.0])
-    fresh = Box(center=[0.0, 0.0, 0.0], bounds=ti.Vector([0.5, 0.5, 0.5]))
+    fresh = Box(center=[0.0, 0.0, 0.0], bounds=[0.5, 0.5, 0.5])
     return fresh.subtraction(a.union(b, 0.1), 0.1)
 
 

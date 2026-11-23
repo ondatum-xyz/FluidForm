@@ -20,12 +20,11 @@ and a section filmstrip.
 Run:
     python Examples/Basic/example_evolving_section.py
 
-Startup: about 5.3 s on a cold kernel cache, about 1.1 s once cached; about
+Startup: about 4 s; about
 20 ms a frame at 1280x720 in Direct mode.
 """
 
 import numpy as np
-import taichi as ti
 
 from fluidform.assets.library import MaterialsLibrary
 from fluidform.evolving_section import (DiscSplittingSection, EvolvingSection, SplittingSection,
@@ -54,7 +53,7 @@ def build_objects(section):
     wall = EvolvingSection(section, LENGTH, band=(0.0, WALL), skin=SKIN, name="Wall")
     wall.material = mat.copper
     channels = EvolvingSection(section, LENGTH, band=(None, 0.0), name="Channels")
-    channels.material = Material(color=ti.Vector([0.25, 0.5, 0.9]), alpha=1.0, metallic=0.0,
+    channels.material = Material(color=(0.25, 0.5, 0.9), alpha=1.0, metallic=0.0,
                                  roughness=0.4, ior=1.45)
     channels.printed = False   # the fluid, not part of the print
     return [wall, channels]
@@ -78,7 +77,7 @@ def build_scene(headless=False, res=(1280, 720)):
     # Cut lengthwise through the row of channels nearest the axis (the
     # grid has an even number of rows, so z = 0 runs between two).
     z = -float(np.abs(section.cb[:, 1]).min())
-    scene.slices[0].data = ti.Vector([0.0, 0.0, 1.0, z])   # keep z <= the row
+    scene.slices[0].data = (0.0, 0.0, 1.0, z)   # keep z <= the row
     scene.slices[0].state = 1
     scene.slices[0].visuals = 0
     return scene
