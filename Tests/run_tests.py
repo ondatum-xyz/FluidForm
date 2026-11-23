@@ -255,6 +255,12 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "field_splat",
+        "file":    "test_field_splat.py",
+        "desc":    "PointCloudField splat: NumPy = brute force; WGSL = NumPy to float32 rounding with the same empty cells (50k/500k clouds, random far-off boxes, float64/NaN/inf/far points, boundary points and cutoff pairs handed back, chunks, slabs, hand-back overflow); BACKEND numpy/wgsl/auto (WGSL cases need wgpu)",
+        "timeout": 120,
+    },
+    {
         "name":    "wgsl_field",
         "file":    "test_wgsl_field.py",
         "desc":    "A Scene's point-cloud field in the WGSL renderer: field-driven lattices as FieldThickness/FieldBlend nodes on NumPy/WGSL vs Scene.rendered_sdf, the Field tab (strength, influence) and update_field in the window, Show Volumetric's heat map, export sampling (needs wgpu)",
