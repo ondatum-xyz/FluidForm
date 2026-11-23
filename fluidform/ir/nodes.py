@@ -104,7 +104,7 @@ class Box(Node):
 
 @dataclass(frozen=True, repr=False)
 class _Tpms(Node):
-    """A triply periodic level-set lattice, as ``infills.Lattice.SDF``:
+    """A triply periodic level-set lattice (``infills.Lattice``):
     ``NORM * (|val| - thickness) / freq`` (skeletal) or ``NORM * (val -
     thickness) / freq`` (``sheet``), with ``val`` the subclass's level set at
     ``p * freq``, negated when ``invert``. ``GRAD`` is the largest |grad| of
@@ -298,7 +298,7 @@ class GizmoAxes(Node):
 
 @dataclass(frozen=True, repr=False)
 class PointSet(Node):
-    """``point_cloud.PointCloud.SDF``: spheres of ``radius`` at a changing list
+    """``point_cloud.PointCloud``: spheres of ``radius`` at a changing list
     of points (``grids.Cloud``, world frame), joined by an exponential smooth
     minimum with ``k = radius / 2``: ``-k log sum exp(-(|p - p_i| - radius) / k)``.
     No point: no surface (the field is +inf).
@@ -309,8 +309,8 @@ class PointSet(Node):
     ``cutoff`` away (a relative error of ``N exp(-(cutoff - radius) / k)`` in
     the sum, so ``cutoff = radius + k ln(N / eps)`` bounds the field by
     ``k eps`` near the surface); where no point is that close the field is the
-    lower bound ``cutoff - radius - k ln N``, floored at ``k``. NumPy and
-    Taichi always sum every point."""
+    lower bound ``cutoff - radius - k ln N``, floored at ``k``. NumPy always
+    sums every point."""
     radius: float
     cloud: object
     cells: int = 0
@@ -321,7 +321,7 @@ class PointSet(Node):
 
 @dataclass(frozen=True, repr=False)
 class FluidSet(Node):
-    """``fluid_system.FluidSystem.SDF``: the metaball field of a fluid's
+    """``fluid_system.FluidSystem``: the metaball field of a fluid's
     particles (``grids.Particles``, world frame). It starts from
     ``min(FLUID_BACKGROUND, margin - radius)``, ``margin`` the distance from
     ``p`` to the boundary of the block of cells it searches (so no particle
@@ -342,8 +342,7 @@ class FluidSet(Node):
 
 @dataclass(frozen=True, repr=False)
 class FieldThickness(Node):
-    """A field-driven lattice (``Lattice.set_field_driven``), as the Taichi
-    renderer draws it: ``child`` (a level-set lattice, ``GyroidShell`` or
+    """A field-driven lattice (``Lattice.set_field_driven``): ``child`` (a level-set lattice, ``GyroidShell`` or
     ``GridLattice`` in its own frame) placed at ``center`` / ``quat``, its
     thickness times ``m = clamp(v, 0.1, 2)`` with ``v = strength`` times the
     scene field's sample (``grids.Volume`` over ``lo..hi``, smoothstep-trilinear,
@@ -366,8 +365,8 @@ class FieldThickness(Node):
 
 @dataclass(frozen=True, repr=False)
 class FieldBlend(Node):
-    """A field-type-driven level-set lattice (``Lattice.set_field_type_driven``),
-    as the Taichi renderer draws it: ``mix(skeletal, sheet, clamp(v, 0, 1))``
+    """A field-type-driven level-set lattice (``Lattice.set_field_type_driven``):
+    ``mix(skeletal, sheet, clamp(v, 0, 1))``
     (the two children: the same lattice thresholded at ``|val|`` and at
     ``val``, in its own frame) placed at ``center`` / ``quat``, ``v`` as for
     :class:`FieldThickness`. ``field`` None: the ``sheet`` child if ``base``

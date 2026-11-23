@@ -1,7 +1,6 @@
 """A scene of many IR objects for the WGSL backend: layout and shader text.
 
-No wgpu or Taichi here; ``wgsl_run.WgslScene`` uploads what this builds. It
-mirrors what ``Scene`` does for IR-built grid objects on the Taichi side:
+No wgpu here; ``wgsl_run.WgslScene`` uploads what this builds:
 
 * **Share groups.** Objects with the same ``(structural key, guarded,
   twist_point)`` share one compiled function, ``g{k}_sdf(p, base)``; each
@@ -143,10 +142,10 @@ class Light:
 class SceneGrid:
     """The scene's baked grid as the WGSL scene draws it (``Scene.sdf_grid``;
     the samples are a ``grid_store.GridStore``'s, bound as GRID). ``gsize`` is
-    Taichi's ``grid_size`` field (it divides by it), ``res`` the sample counts.
-    ``analytic`` is Taichi's ``has_analytic_layer``: the march then takes the
+    the box size the lookup divides by, ``res`` the sample counts.
+    ``analytic`` is ``Scene.has_analytic_layer``: the march then takes the
     minimum of the grid and every object (so the objects as they are override
-    the grid's edits, as on Taichi); without it only the grid is marched and
+    the grid's edits); without it only the grid is marched and
     the objects are kept to say which one owns a grid hit."""
     lo: tuple
     hi: tuple
@@ -156,7 +155,7 @@ class SceneGrid:
 
     @property
     def tap(self) -> float:
-        """The grid normal's central-difference tap: a voxel (Taichi's tap_grid)."""
+        """The grid normal's central-difference tap: a voxel."""
         return float(max(np.asarray(self.gsize, np.float32) / (np.asarray(self.res, np.float32) - 1.0)))
 
 
@@ -165,7 +164,7 @@ GRID_SLOTS = 13   # lo(3) hi(3) gsize(3) res(3) tap
 
 @dataclass
 class Environment:
-    """Background and ambient, as the Taichi uniforms: horizon colour, zenith
+    """Background and ambient: horizon colour, zenith
     colour (used when ``use_gradient``), and the skylight fill."""
     bg_color: tuple = (0.05, 0.05, 0.08)
     sky_zenith_color: tuple = (0.0, 0.0, 0.0)
@@ -261,7 +260,7 @@ class FieldView:
 @dataclass
 class Editor:
     """The editor's view state: the build volume (its frame and floor, and
-    with ``clip`` the objects cut to it, Taichi's ``oob_mode`` 0, and with ``red``
+    with ``clip`` the objects cut to it, ``Scene.oob_mode`` 0, and with ``red``
     their parts outside it tinted red, ``oob_mode`` 1), the slice planes, and the
     picked object tinted on the display (-1: none)."""
     volume: BuildVolume | None = None
@@ -344,8 +343,8 @@ def editor_cfg(editor: Editor | None, cfg: np.ndarray, layout: "SceneLayout") ->
         b = 72 + 6 * k
         cfg[b:b + 3], cfg[b + 3], cfg[b + 4], cfg[b + 5] = s.normal, s.pos, s.state, s.visuals
     if not np.all(lo <= hi):
-        lo, hi = np.full(3, -100.0), np.full(3, 100.0)     # Scene.get_scene_bounds with nothing found
-    cfg[108:111], cfg[112:115] = lo - 20.0, hi + 20.0       # and its 20-unit margin
+        lo, hi = np.full(3, -100.0), np.full(3, 100.0)     # nothing bounded: a fixed box
+    cfg[108:111], cfg[112:115] = lo - 20.0, hi + 20.0       # with a 20-unit margin
     f = editor.field
     if f is not None and f.volume in layout.grid_offsets:
         cfg[120], cfg[121], cfg[122] = 1.0, f.density, layout.grid_offsets[f.volume][0]
@@ -523,7 +522,7 @@ class SceneLayout:
         self.obj_table[:nt, 1] = self.base
         self.obj_table[:nt, 3] = self.hidden
         # 1: the tree intersects or subtracts, whose max() overestimates distance;
-        # relaxed tracing must not relax a step it sets (as Taichi's csg_risky).
+        # relaxed tracing must not relax a step it sets.
         self.obj_table[:nt, 2] = [int(any(isinstance(nd, (n.Subtract, n.Intersect)) for nd in n.walk(t)))
                                   for t in self.trees]
         if self.grid is not None:
@@ -639,8 +638,8 @@ fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
 # alpha, C[60] show floor, C[61] contour density, C[62] the picked object (-1),
 # C[63] objects, C[64..66] / C[67..69] contour colours in / out, C[70] overlays
 # on, C[71] tint outside the volume red (``oob_mode`` 1), C[72 + 6k ...] slice k: normal(3), pos, state, visuals, C[108..110] and
-# C[112..114] the scene's box (the BVH root's and the volume's, grown by 20 as
-# Scene.get_scene_bounds), C[120] the field's volumetric view on, C[121] its
+# C[112..114] the scene's box (the BVH root's and the volume's, grown by 20),
+# C[120] the field's volumetric view on, C[121] its
 # density, C[122] its samples' offset in P, C[123..125] their shape, C[126] the
 # step, C[127] the most steps (128), C[128..130] / C[132..134] its box.
 # Printability (PRINT kernels, ``print_tint``): C[136]
@@ -980,7 +979,7 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
         }}
     }}
     let n_unb = u32(C[21]);
-    // Auto-relaxed sphere tracing (RELAX; Ban & Valasek 2023, as render_visibility):
+    // Auto-relaxed sphere tracing (RELAX; Ban & Valasek 2023):
     // advance by omega * d, omega adapted from 1 + d / prev_d along the ray, and a
     // step whose unbounding spheres no longer overlap the next sample's is rewound
     // to the unrelaxed advance without a hit test. Every d is a real object field
@@ -1133,9 +1132,9 @@ SHADOW_MIN_STEP = 0.004
 SHADOW_EXHAUSTED = 0.0  # a ray still short of the light after SHADOW_STEPS: shadowed (#286)
 
 # Hard shadow ray: sphere-trace the guarded scene field toward the light,
-# with a per-ray leaf list (as the trace's), bounded by the light's distance (or the scene's t_max for a sun). Like the
-# Taichi ``calc_hard_shadow_q0`` it is binary; unlike it, it keeps a small
-# minimum step and more steps so thin occluders are not stepped over. Any
+# with a per-ray leaf list (as the trace's), bounded by the light's distance (or the scene's t_max for a sun). It is
+# binary, and keeps a small minimum step and many steps so thin occluders are
+# not stepped over. Any
 # object sample under the surface (a sign change since the last one: a field
 # that overestimates distance can land a step inside a thin wall) is an
 # occluder. A ray that runs out of steps before ``reach`` is still grazing
@@ -1226,11 +1225,11 @@ fn eval_obj_bare(i: u32, p: vec3<f32>) -> f32 {{
 fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{ return cut(p, eval_obj_bare(i, p)); }}
 """
 
-# The scene's baked grid (``Scene.sample_sdf_grid``, ``grid_store.GridStore``):
+# The scene's baked grid (``Scene.sdf_grid``, ``grid_store.GridStore``):
 # GRID is the (res.x, res.y, res.z) vertex samples over the closed box
 # gmin..gmax in C order. Smoothstep-trilinear inside the box, 100 for a
 # neighbour past the last index, the distance to the box + 0.1 outside it.
-# gsize is passed rather than derived: Taichi divides by its grid_size field.
+# gsize is passed rather than derived, as the box size the lookup divides by.
 # Plain WGSL (no format braces).
 SCENE_GRID_FN = """
 fn scene_grid_fetch(I: vec3<i32>, res: vec3<i32>) -> f32 {
@@ -1259,7 +1258,7 @@ fn sample_scene_grid(p: vec3<f32>, gmin: vec3<f32>, gmax: vec3<f32>, gsize: vec3
 
 # A scene grid's object: its box in slots P[b ...] (SceneLayout._load_grid).
 # Outside the box it is the box distance + one voxel (P[b + 12]), not
-# Taichi's + 0.1: a ray stepped to the box's entry can round to just outside
+# + 0.1: a ray stepped to the box's entry can round to just outside
 # it, and a 0.1 step from there jumps the grid's 2-voxel margin into a surface
 # near the face; with nothing added it would read as a hit there.
 _GRID_OBJ_FN = """
@@ -1284,7 +1283,7 @@ fn hit_owner(id: u32, p: vec3<f32>) -> u32 { return id; }
 fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> { return surface_normal(o, p, fallback); }
 """
 
-# A grid hit (Taichi's resolving trip, #143): the nearest object by its own
+# A grid hit (the resolving trip, #143): the nearest object by its own
 # field owns it, found by a point query over the objects' own tree (root
 # C[37]; the C[38] unbounded ones follow the marched ones in UNB). Its normal
 # is a central difference a voxel wide (P[b + 12]) of what the march saw
@@ -1714,9 +1713,9 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
 _SHADOW_STUB = "fn shadow(ro: vec3<f32>, rd: vec3<f32>, reach: f32) -> f32 { return 1.0; }\n"
 GLASS_STACK = 8     # pending reflected rays; bounds max_bounces
 GLASS_STEPS = 256
-REFINE_TRIPS = 5    # secant samples closing in on a crossed surface (Taichi's REFINE_TRIPS)
+REFINE_TRIPS = 5    # secant samples closing in on a crossed surface
 GLASS_CAP = 16      # leaves kept per glass ray; more means the ray walks the BVH
-GLASS_BIAS = 0.005  # origin offset off the interface, as the Taichi path tracer
+GLASS_BIAS = 0.005  # origin offset off the interface
 
 # Glass, mirroring the opaque-object-free part of ``render_raytrace_sample``
 # without its randomness: at a glass hit the Fresnel split is followed both
@@ -1887,7 +1886,7 @@ fn glass_color(obj0: u32, p0: vec3<f32>, rd0: vec3<f32>, n0: vec3<f32>) -> vec3<
         r0 = r0 * r0;
         let fr = r0 + (1.0 - r0) * pow(max(1.0 - cos_i, 0.0), 5.0);
         let refl = (1.0 - m0.w) * vec3<f32>(fr) + m0.w * fresnel_schlick(cos_i, m0.xyz);
-        // refract (Taichi's convention: zero vector on total internal reflection)
+        // refract (zero vector on total internal reflection, as GLSL's refract)
         let k = 1.0 - eta * eta * (1.0 - dot(rd, nl) * dot(rd, nl));
         var rd_refr = vec3<f32>(0.0);
         if (k >= 0.0) {{ rd_refr = eta * rd - (eta * dot(rd, nl) + sqrt(k)) * nl; }}
@@ -2271,7 +2270,7 @@ def emit_progressive(kind: str, printing: bool = False) -> str:
     if kind == "tonemap":
         if not printing:
             return _PROG_HEAD + _TONEMAP_MAIN
-        # the printability tints (premultiplied), blended as Taichi does after tone mapping
+        # the printability tints (premultiplied), blended after tone mapping
         blend = "    if (a.w > 0.0) { let o = OVL[src]; shown = shown * (1.0 - o.w) + o.xyz; }\n"
         return (_PROG_HEAD + "@group(0) @binding(10) var<storage, read> OVL: array<vec4<f32>>;\n"
                 + _TONEMAP_MAIN.replace("    // PRINT_BLEND\n", blend))

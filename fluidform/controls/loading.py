@@ -1,6 +1,6 @@
 """Boot/loading screen, drawn on the CPU with Pillow.
 
-It is shown *while kernels compile*, so it must not need any kernel of its
+It is shown *while shaders compile*, so it must not need any shader of its
 own: the frame is rasterised with Pillow and handed to the canvas as the
 same packed-RGBA8 host buffer ``canvas.set_image`` builds internally.
 
@@ -10,11 +10,11 @@ against the durations recorded on the previous run, and a cold/cached
 verdict per finished step. It is pure Python so tests can drive it with a
 fake clock and no window.
 
-Taichi 1.7 compiles a kernel inside one C++ call that holds the GIL, so no
-thread can redraw the window while it runs. The screen is redrawn at every
-boundary the renderer controls instead — each step start, and just before
-each kernel's C++ compile (after its Python AST pass) — which is what makes
-the bar move *within* a step rather than only between steps.
+``BootSequence``, the step estimates and ``source_fingerprint`` were built
+for the Taichi renderer's multi-step kernel compile (0.3 and earlier). The
+WGSL renderer draws the screen twice, before and after its one compile
+(``viewer.Viewer.precompile``), through :func:`render`; the rest is kept
+for its tests.
 """
 
 import json
@@ -42,7 +42,8 @@ DEFAULT_ESTIMATES = {
 _DEFAULT_EST = 5.0
 
 # A finished step faster than this fraction of its recorded cold time was
-# served by Taichi's offline cache. Cached loads are typically 5-15% of cold.
+# served by a compile cache (Taichi's offline cache, when this was written).
+# Cached loads were typically 5-15% of cold.
 _CACHED_FRACTION = 0.35
 # Within a step the bar never claims more than this share of the step until
 # the step actually finishes — an estimate that runs long parks short of full.
@@ -58,8 +59,8 @@ def _c8(c, a=1.0):
 def source_fingerprint(paths):
     """Newest mtime across *paths* (files or directories of .py files).
 
-    Taichi's offline cache is keyed on kernel source, so if nothing here has
-    changed since the last run the coming compile will most likely hit the
+    Taichi's offline cache was keyed on kernel source, so if nothing here had
+    changed since the last run the coming compile would most likely hit the
     cache. Cheap: one stat per file, no hashing.
     """
     newest = 0.0

@@ -8,13 +8,11 @@ class References(GeometryObject):
     Base class for reference geometries used in CAD-like workflows.
     These objects are typically used for visual guides and spatial reference.
     """
-    # SceneRenderer's `_is_grid_backed` duck-typed escape hatch (issue #85,
-    # same fix as PointCloud.py:13): every References subclass defines its
-    # `SDF` at class level (not per-instance), so `_is_grid_backed` couldn't
-    # detect it and `sync_objects_to_gpu` left type_id at its pre-filled -1 --
-    # dispatched nowhere, so RefPlane/RefLine/Gizmo never rendered (issue #89)
-    # regardless of scene or camera state. This opts them into the same
-    # type_id=33 direct-SDF dispatch grid-backed objects use.
+    # Marks these as grid-backed for the scene box (scene_renderer's
+    # `_is_grid_backed`, as for PointCloud): Scene._object_world_aabb then
+    # reads each subclass's bounds_min/bounds_max below, or falls back to the
+    # build volume when it has none (an unclipped RefPlane). The distance
+    # itself is each class's IR node (ir/from_objects.py).
     direct_sdf = True
 
     def __init__(self, **kwargs):

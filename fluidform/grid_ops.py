@@ -76,7 +76,7 @@ def _voxel_points(n, gmin, gmax, lo, hi):
 
 def sample_into(src, src_min, src_max, n, dst_min, dst_max):
     """``src`` (a baked grid over src_min..src_max) sampled at the nodes of an
-    ``n``-sized grid over dst_min..dst_max, as ``Scene.sample_sdf_grid`` does."""
+    ``n``-sized grid over dst_min..dst_max, with the renderer's grid lookup."""
     out = np.empty(n, np.float32)
     for lo in range(0, n[0], _SLAB):
         hi = min(lo + _SLAB, n[0])
@@ -113,7 +113,7 @@ def resample(g, old_min, old_max, new_min, new_max):
 
 def _seeds(g, h):
     """(seed mask, the surface point's offset back from the voxel centre): the
-    estimate the jump-flood kernel used."""
+    jump flood's seed estimate."""
     seed = np.zeros(g.shape, bool)
     for a in range(3):
         hi = tuple(slice(1, None) if i == a else slice(None) for i in range(3))
@@ -260,8 +260,8 @@ _JFA_MAX_VOXELS = (128 << 20) // 4
 
 
 def _redistance_wgsl(g, gmin, gmax):
-    """Jump flooding on the GPU (JFA+2, the passes the Taichi kernels ran,
-    double-buffered so each pass is deterministic). None if wgpu can't take it."""
+    """Jump flooding on the GPU (JFA+2, double-buffered so each pass is
+    deterministic). None if wgpu can't take it."""
     try:
         import wgpu
         from .ir import wgsl_run
