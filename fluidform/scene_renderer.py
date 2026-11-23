@@ -2075,20 +2075,13 @@ class Scene:
                 # world-space already (Spline/Sweep/LineSegments/MeshObject)
                 wmin, wmax = gmin_np, gmax_np
             else:
-                # local-frame (Polyhedron/RevolutionSolid): a circumscribing
-                # sphere, so an arbitrary rotation can't escape the box
-                c = np.array([float(center[0]), float(center[1]), float(center[2])])
-                local_mid = (gmin_np + gmax_np) * 0.5
-                local_half_radius = float(np.linalg.norm((gmax_np - gmin_np) * 0.5))
-                orientation = getattr(obj, 'orientation', None)
-                if orientation is not None:
-                    q = np.array([float(orientation[0]), float(orientation[1]),
-                                  float(orientation[2]), float(orientation[3])])
-                    world_mid = c + _quat_rotate_np(q, local_mid)
-                else:
-                    world_mid = c + local_mid
-                wmin = world_mid - local_half_radius
-                wmax = world_mid + local_half_radius
+                # local-frame (Polyhedron, RevolutionSolid, evolving sections,
+                # the fractal manifold): the box's 8 corners placed by
+                # center/orientation -- the exact box unrotated. (It was a
+                # circumscribing sphere's cube whatever the rotation, up to
+                # 5x the volume: #177.)
+                wmin, wmax = _world_aabb_from_local(center, getattr(obj, 'orientation', None),
+                                                    gmin_np, gmax_np)
             return np.asarray(wmin, dtype=np.float64), np.asarray(wmax, dtype=np.float64), unbounded
 
         # Issue #66: aabb_hint() is the conservative bound of every analytic
