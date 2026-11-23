@@ -56,7 +56,7 @@ jobs:
       fail-fast: false
       matrix:
         # Oldest and newest Python; the tests job covers the rest.
-        python: ["3.10", "3.13"]
+        python: ["3.10", "3.14"]
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mac-venv
@@ -73,8 +73,8 @@ jobs:
   # The full suite takes 35-45 min and the runner takes one job at a time, so
   # it runs at most twice per PR push:
   #   py3.10 with every dependency pinned to its lower bound (oldest + oldest),
-  #   py3.13 with the latest dependencies (newest + newest).
-  # A push to main runs py3.13 only (the PR already ran both; weekly.yml runs
+  #   py3.14 with the latest dependencies (newest + newest).
+  # A push to main runs py3.14 only (the PR already ran both; weekly.yml runs
   # everything). Draft PRs skip it; package and smoke still run.
   tests:
     name: Tests (py${{ matrix.python }}${{ matrix.python == '3.10' && ', minimum dependency versions' || '' }})
@@ -83,7 +83,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ${{ github.event_name == 'push' && fromJSON('["3.13"]') || fromJSON('["3.10", "3.13"]') }}
+        python: ${{ github.event_name == 'push' && fromJSON('["3.14"]') || fromJSON('["3.10", "3.14"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/mac-venv
