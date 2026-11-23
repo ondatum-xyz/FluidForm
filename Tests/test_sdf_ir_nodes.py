@@ -339,6 +339,27 @@ def test_wgsl(objs):
           and wgsl_emit.emit_sdf(n.GridLattice(1, .1, 0)) != wgsl_emit.emit_sdf(n.GridLattice(1, .1, 1)))
 
 
+def test_deep_chain_utilities():
+    """walk and structural_key are iterative: a 600-deep boolean chain used to
+    raise RecursionError in structural_key (two frames per level)."""
+    leaf = n.Sphere(1.0)
+    tree = leaf
+    for i in range(3000):
+        tree = n.Box((1.0, 1.0, 1.0)).union(tree) if i % 2 else tree.subtract(n.Sphere(0.5))
+    nodes = list(n.walk(tree))
+    check("walk visits every node of a 3000-deep chain", len(nodes) == 6001, f"{len(nodes)}")
+    check("walk is pre-order, first child first", nodes[0] is tree and nodes[1] is tree.a)
+    key = n.structural_key(tree)
+    check("structural_key handles a 3000-deep chain", key[0] == type(tree).__name__)
+    small = n.Box((1, 1, 1)).union(n.Sphere(2.0))
+    check("structural_key unchanged in shape",
+          n.structural_key(small) == ("Union", tuple(getattr(small, s) for s in small.STATIC),
+                                      (("Box", (), ()), ("Sphere", (), ()))))
+    shared = n.Sphere(1.0)
+    check("a shared child keys the same in both places",
+          n.structural_key(shared.union(shared))[2][0] == n.structural_key(shared))
+
+
 if __name__ == "__main__":
     objs = objects()
     test_mapping(objs)
@@ -346,6 +367,7 @@ if __name__ == "__main__":
     test_analysis(objs)
     test_routing(objs)
     test_wgsl(objs)
+    test_deep_chain_utilities()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)
