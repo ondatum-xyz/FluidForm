@@ -143,8 +143,8 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
     if t is n.PointSet:
         # -k log sum_i exp(-a_i / k) lies within k ln N below min_i a_i (and
         # never above it), so {d <= level} is in the points' box grown by
-        # radius + level + k ln N. The points are read live (the last value
-        # seen inside a kernel trace); none means an empty field.
+        # radius + level + k ln N. The points are read live; none means an
+        # empty field.
         ext = node.cloud.extent()
         if ext is None:
             return np.zeros(3), np.zeros(3)
@@ -426,7 +426,7 @@ def lipschitz(node: n.Node, region: AABB = None, native: float = math.inf) -> fl
         return lipschitz(node.children()[getattr(node, "base", 0)], None, native)
     if t in (n.FieldThickness, n.FieldBlend):
         # The thickness (or blend) follows the field, whose gradient adds to the
-        # lattice's: nothing is proven, as the Taichi renderer assumed none.
+        # lattice's: nothing is proven.
         return native
     if t is n.Custom:
         return native if node.lipschitz is None else float(node.lipschitz)

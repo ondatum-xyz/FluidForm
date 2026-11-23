@@ -3,8 +3,8 @@
 Beside an object's visual ``Material`` (a GPU struct of colour, roughness
 and so on) sits a Python-side ``MechanicalMaterial``: what the structural
 solver needs. Assign one with ``obj.mechanical = PLA`` (or
-``get_material("pla")``). Nothing here is uploaded to the GPU or read by a
-render kernel.
+``get_material("pla")``). Nothing here is uploaded to the GPU or read by
+the renderer.
 
 Units
 -----

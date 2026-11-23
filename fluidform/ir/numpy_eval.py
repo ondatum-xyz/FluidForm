@@ -1,9 +1,9 @@
 """Reference CPU evaluator for the SDF IR.
 
-Vectorised NumPy, float64, no Taichi. Every backend is checked against
-this, so the formulas here mirror the existing Taichi ones exactly
-(``primitives.Box.SDF``, ``infills.Lattice.SDF``,
-``GeometryObject.twist`` / ``smooth_*``) rather than improving on them.
+Vectorised NumPy, float64. Every backend is checked against this. The
+formulas mirror the Taichi ones they replaced exactly (the primitives, the
+lattices, ``GeometryObject.twist`` / ``smooth_*``) rather than improving on
+them.
 """
 from __future__ import annotations
 
