@@ -204,6 +204,9 @@ def test_mapping(objs):
           t.center == (1.0, 2.0, 3.0) and (t.child.major, t.child.minor) == (1.5, 0.25))
 
 
+_NORM_SINCE_REF = {"Lidinoid": n.Lidinoid.NORM / 0.5, "Neovius": n.Neovius.NORM / 0.25}
+
+
 def test_numpy_vs_class(objs):
     print("N2 NumPy reference vs the pre-step-5 Taichi SDFs (frozen)")
     for name, (obj, _) in objs.items():
@@ -211,7 +214,9 @@ def test_numpy_vs_class(objs):
         if key not in REF:   # field-backed: no frozen values; N1/N4/N6 cover it
             continue
         pts = REF["points"]
-        want = REF[key].astype(np.float64)
+        # #186 lowered these lattices' NORM (the frozen values used 0.5 and
+        # 0.25): the same zero set, the distance rescaled
+        want = REF[key].astype(np.float64) * _NORM_SINCE_REF.get(name, 1.0)
         got = numpy_eval.evaluate(obj.to_ir(), pts.astype(np.float64))
         tol = 2e-5 * max(1.0, float(np.abs(want).max()))
         e_np = float(np.abs(got - want).max())
@@ -262,9 +267,11 @@ def test_analysis(objs):
         _, grad = sample_gradient(tree, pts_l)
         grad = grad[np.isfinite(grad)]
         check(f"{name}: sampled |grad| {grad.max():.3f} <= L = {lip:.3f}", grad.max() <= lip * 1.002 + 1e-4)
-    # the two lattices whose level sets are steeper than their scale assumes
-    check("Lidinoid and Neovius overestimate distance (L > 1), as the renderer already assumes",
-          analysis.lipschitz(n.Lidinoid(1.0, 0.1)) > 1.0 and analysis.lipschitz(n.Neovius(1.0, 0.1)) > 1.0)
+    # every Cartesian TPMS is a lower bound on distance (L <= 1); Lidinoid and
+    # Neovius were 1.21 and 1.75 until #186 lowered their NORM
+    tpms = (n.Gyroid, n.GyroidShell, n.SchwarzP, n.SchwarzD, n.Lidinoid, n.Neovius, n.FischerKoch, n.SplitP)
+    worst = max(analysis.lipschitz(t(1.0, 0.1)) for t in tpms)
+    check(f"every Cartesian TPMS has L <= 1 (largest {worst:.3f}; #186)", worst <= 1.0)
     check("the Gyroid's constant is unchanged", abs(analysis.lipschitz(n.Gyroid(1.0, 0.1)) - 0.5 * math.sqrt(3)) < 1e-12)
     # What the library's own aabb_hint says about the two solids whose box was wrong.
     hex_ = P.HexPrism(V(0, 0, 0), 1.0, 1.4)
