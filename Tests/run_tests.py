@@ -352,6 +352,12 @@ SUITES: list[dict] = [
         "timeout": 180,
     },
     {
+        "name":    "issue184_bisect_disc_warnings",
+        "file":    "test_issue184_bisect_disc_warnings.py",
+        "desc":    "Issue #184 regression: _bisect_disc (levels 1-8) and DiscSplittingSection build under warnings-as-errors (no spurious Accelerate matmul FP flags); the elementwise projection equals Q @ ax",
+        "timeout": 60,
+    },
+    {
         "name":    "issue171_rounded_cylinder",
         "file":    "test_issue171_rounded_cylinder.py",
         "desc":    "Issue #171 regression: RoundedCylinder is `radius` wide and `height` tall — SDF probes (side, top, rounded corner, centre) on .SDF and evaluate(), tight aabb_hint",
