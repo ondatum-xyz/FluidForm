@@ -364,6 +364,12 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "issue177_leaf_boxes",
+        "file":    "test_issue177_leaf_boxes.py",
+        "desc":    "Issue #177 regression: a local-frame grid-backed object's scene box (Polyhedron, RevolutionSolid, EvolvingSection, FractalManifold; unrotated and rotated) is its local box's 8 placed corners, not a rotation-safe cube, and still holds the solid",
+        "timeout": 180,
+    },
+    {
         "name":    "issue186_tpms_bounds",
         "tags":    ["gpu"],
         "file":    "test_issue186_tpms_bounds.py",
