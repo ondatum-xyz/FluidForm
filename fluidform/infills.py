@@ -8,9 +8,11 @@ class Lattice(GeometryObject):
     # per period over a 100 mm build volume (~0.4 mm/voxel).
     BAKEABLE_MIN_PERIOD = 4.0
 
-    # Normalisation constant in the shared TPMS SDF() below (val -> distance
-    # scaling). 0.5 is correct for every 3-term level-set formula; Neovius'
-    # 4-term formula has steeper gradients and overrides this to 0.25.
+    # Normalisation constant of the TPMS distance, NORM * (|val| - t) / freq
+    # (val -> distance scaling; the IR node's NORM, fluidform.ir.nodes). It
+    # must stay <= 1 / max|grad val| or sphere tracing steps through thin
+    # walls (#186). 0.5 suits the Gyroid, Schwarz P and Schwarz D (|grad| up
+    # to sqrt(3)); the steeper level sets override it.
     _norm_const = 0.5
 
     def __init__(self, lattice_type='skeletal', invert=False, **kwargs):
@@ -114,6 +116,10 @@ class GridLattice(Lattice):
         elif grid_type == 'reinforced': self.grid_type_id = 2
 
 class Lidinoid(Lattice):
+    # |grad val| reaches 2.42: 1 / 2.42 ~= 0.413 (the shared 0.5 overestimated
+    # distance by up to 21%, #186).
+    _norm_const = 0.41
+
     def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)
         self.period = period
@@ -122,7 +128,10 @@ class Lidinoid(Lattice):
         self.orientation = orientation
 
 class Neovius(Lattice):
-    _norm_const = 0.25
+    # 3 (cos x + cos y + cos z) + 4 cos x cos y cos z: |grad| reaches 7 (at
+    # x = pi/2, y = z = 0), so 1/7 ~= 0.143. The old 0.25 overestimated
+    # distance by up to 75% and sphere tracing tunnelled (#186).
+    _norm_const = 0.14
 
     def __init__(self, period, thickness, center=(0.0, 0.0, 0.0), orientation=(0.0, 0.0, 0.0, 1.0), lattice_type='skeletal', **kwargs):
         super().__init__(lattice_type=lattice_type, **kwargs)

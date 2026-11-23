@@ -140,14 +140,18 @@ class SchwarzD(_Tpms):
 
 
 class Lidinoid(_Tpms):
-    """``infills.Lidinoid``. Its level set is steeper than the shared 0.5
-    scale assumes (NORM * GRAD = 1.21): the field overestimates distance."""
+    """``infills.Lidinoid`` (NORM 0.41; NORM * GRAD = 0.99). Its level set is
+    steeper than the Gyroid's: the shared 0.5 gave L = 1.21 and sphere tracing
+    stepped through thin walls (#186)."""
+    NORM: ClassVar[float] = 0.41
     GRAD: ClassVar[float] = 2.42
 
 
 class Neovius(_Tpms):
-    """``infills.Neovius`` (NORM 0.25; NORM * GRAD = 1.75)."""
-    NORM: ClassVar[float] = 0.25
+    """``infills.Neovius`` (NORM 0.14; NORM * GRAD = 0.98). |grad| reaches 7
+    (at x = pi/2, y = z = 0): the old 0.25 gave L = 1.75 and sphere tracing
+    stepped through thin walls (#186)."""
+    NORM: ClassVar[float] = 0.14
     GRAD: ClassVar[float] = 7.0
 
 

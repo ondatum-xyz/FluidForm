@@ -364,6 +364,13 @@ SUITES: list[dict] = [
         "timeout": 60,
     },
     {
+        "name":    "issue186_tpms_bounds",
+        "tags":    ["gpu"],
+        "file":    "test_issue186_tpms_bounds.py",
+        "desc":    "Issue #186 regression: every TPMS lattice's distance is a lower bound (sampled max |grad| <= GRAD, NORM * GRAD <= 1, pairwise slope <= 1, d <= fine-march first hit) and sphere tracing never steps through a thin wall; WGSL = NumPy",
+        "timeout": 180,
+    },
+    {
         "name":    "issue171_rounded_cylinder",
         "file":    "test_issue171_rounded_cylinder.py",
         "desc":    "Issue #171 regression: RoundedCylinder is `radius` wide and `height` tall — SDF probes (side, top, rounded corner, centre) on .SDF and evaluate(), tight aabb_hint",
