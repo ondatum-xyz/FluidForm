@@ -16,3 +16,6 @@ dist/
 
 # Written by Taichi GGUI (ImGui window layout) in the working directory
 imgui.ini
+
+# Written by Examples/Features/example_voxelizer.py in older versions (it now writes under exports/)
+voxelizer_output.csv

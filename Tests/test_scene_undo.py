@@ -313,6 +313,28 @@ def test_redo_pixel_matches_mutated():
 # Main
 # ---------------------------------------------------------------------------
 
+def test_undo_keeps_operator_chain():
+    """Undo restores every operator, not only the last CSG: undoing a material
+    edit on a chained, twisted object used to strip the twist and the first union."""
+    print("\n[test_undo_keeps_operator_chain]")
+    part = Box(center=[0.0, 0.0, 0.0], bounds=Vec([1.5, 0.4, 0.4]))
+    part.union(Sphere(radius=0.5, center=[1.5, 0.0, 0.0]), k=0.0)
+    part.subtraction(Sphere(radius=0.3, center=[0.0, 0.4, 0.0]), k=0.0)
+    part.apply_twist(0.8)
+    scene = _make_scene([part])
+    pts = np.random.RandomState(1).uniform(-2.5, 2.5, (1500, 3))
+    before = part.evaluate(pts)
+
+    scene.push_undo_state()
+    part.material = Material(color=Vec([0.1, 0.8, 0.2]))
+    scene.sync_objects_to_gpu()
+    scene.undo()
+
+    err = float(np.abs(part.evaluate(pts) - before).max())
+    _assert(err < 1e-9, "SDF unchanged by undo of a material edit", f"max error {err}")
+    _assert(part.csg_type == 2, "csg_type still subtraction", f"got {part.csg_type}")
+
+
 def main() -> int:
     test_geometry_snapshot_roundtrip()
     test_csg_state_roundtrip()
@@ -322,6 +344,7 @@ def main() -> int:
     test_undo_then_redo()
     test_undo_pixel_differs_from_mutated()
     test_redo_pixel_matches_mutated()
+    test_undo_keeps_operator_chain()
 
     print()
     if _failures:
@@ -330,7 +353,7 @@ def main() -> int:
             print(f"  - {f}")
         return 1
     else:
-        print(f"All 8 tests passed.")
+        print(f"All 9 tests passed.")
         return 0
 
 

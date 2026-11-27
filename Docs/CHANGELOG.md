@@ -4,6 +4,30 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## Unreleased
+
+- **Scene files keep every operator (format 2).** `save_scene` wrote only an object's last union/subtraction/
+  intersection and dropped twist, bend, shear, patterns, `tile`, `surface_roughen`, `as_surface` and `thicken`, so
+  `box.union(a).subtraction(b)` reloaded without `a`, with no warning. Each object now saves its whole operator chain
+  (CSG operands nested, as they were when composed) and `load_scene` replays it. An object that can't be saved
+  exactly (a CSG operand of an unsaved class, an `.SDF` of its own) is skipped with a warning naming why, rather than
+  written as the wrong shape, and `can_save()` reports it. Format 1 files still load; the format 1 CSG fields are
+  still written for older FluidForm versions.
+- **`Link` loads back.** The loader passed `ring_r`/`tube_r` where the constructor takes `ring_radius`/
+  `tube_radius`, so every saved `Link` was dropped on load.
+- **Lattices load with their coordinate mode, `invert` and field-driven type.** `set_cylindrical()`/`set_polar()`,
+  `invert=True` and `set_field_driven()`/`set_field_type_driven()` were lost on load.
+- **Scene files record `format_version`.** `fluidform_version` is now the release that wrote the file (it was a
+  fixed `"1.0"`), and `load_scene` warns on a file newer than it reads. `Tests/test_scene_io.py` checks that every
+  saved class and operator reloads with the same SDF.
+- **Flat meshes import.** A mesh with no thickness on one axis (a plane, an open sheet) got no grid padding along
+  it, so evaluating the `MeshObject` raised `ZeroDivisionError`. Each axis is now padded by at least 5% of the longest
+  one; a mesh whose vertices are all at one point raises a `ValueError` naming the file.
+- **`Scene(lights=...)` warns past 3 lights.** A scene has 3 light slots and extra lights were dropped silently. The
+  lights given replace the theme's first slots; the theme's lights fill any left.
+- **`voxelizer_output.csv` is no longer tracked.** A 2.8 MB output of `Examples/Features/example_voxelizer.py` had
+  been committed at the repository root; the example now writes it under `exports/`.
+
 ## 0.4.1 (23 November 2026)
 
 A patch release after 0.4.0, with no breaking changes. It fixes distance bounds and bounding boxes, makes tessellated
