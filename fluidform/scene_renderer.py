@@ -738,8 +738,19 @@ class Scene:
         # populates 3 lights already. set_sun_lighting() remains available
         # as an explicit opt-in for callers who want that generic preset.
 
-        # Override lights if provided explicitly in init
+        # Override lights if provided explicitly in init. The scene has
+        # num_lights (3) slots: the lights given replace the theme's first
+        # ones, and any slots left keep the theme's lights.
         if lights is not None:
+            lights = list(lights)
+            if len(lights) > self.num_lights:
+                _warnings.warn(
+                    f"Scene(lights=...): {len(lights)} lights given but a scene has "
+                    f"{self.num_lights}; only the first {self.num_lights} are used",
+                    stacklevel=2)
+            elif len(lights) < self.num_lights:
+                log.info(f"[Scene] {len(lights)} light(s) given: the theme's lights fill "
+                         f"the other {self.num_lights - len(lights)} slot(s)")
             for i, light in enumerate(lights):
                 if i < self.num_lights:
                     self.lights[i].pos = light['pos']

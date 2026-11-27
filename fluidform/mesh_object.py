@@ -259,8 +259,15 @@ class MeshObject(GeometryObject):
         self.bounds_min = Vec(self.mesh.bounds[0])
         self.bounds_max = Vec(self.mesh.bounds[1])
         
-        # Add padding to grid to ensure SDF is valid around the object
-        padding = (self.bounds_max - self.bounds_min) * 0.1
+        # Add padding to grid to ensure SDF is valid around the object: 10% of
+        # each axis, and at least 5% of the longest one, so a flat mesh (a
+        # plane, a sheet with zero thickness) still gets a grid of non-zero
+        # size along its thin axis (the IR divides by grid_size).
+        extent = self.bounds_max - self.bounds_min
+        longest = float(max(extent[0], extent[1], extent[2]))
+        if not longest > 0.0:
+            raise ValueError(f"{mesh_path!r} has no extent: its vertices are all at one point")
+        padding = Vec(np.maximum(extent.to_numpy() * 0.1, longest * 0.05))
         self.bounds_min -= padding
         self.bounds_max += padding
         self.grid_size = self.bounds_max - self.bounds_min

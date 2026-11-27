@@ -560,6 +560,22 @@ def test_format_version_written():
         os.unlink(path)
 
 
+def test_too_many_lights_warns():
+    """Scene(lights=...) warns when given more lights than its 3 slots (they were dropped silently)."""
+    print("\n[test_too_many_lights_warns]")
+    light = {"type": "point", "pos": (1.0, 2.0, 3.0), "color": (1.0, 1.0, 1.0)}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _make_scene([], lights=[light] * 5)
+    msgs = [str(w.message) for w in caught if not issubclass(w.category, DeprecationWarning)]
+    _assert(any("5 lights given" in m for m in msgs), "warning for 5 lights", f"warnings: {msgs}")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _make_scene([], lights=[light] * 3)
+    msgs = [str(w.message) for w in caught if not issubclass(w.category, DeprecationWarning)]
+    _assert(not any("lights given" in m for m in msgs), "no warning for 3 lights", f"warnings: {msgs}")
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -580,6 +596,7 @@ def main() -> int:
     test_lattice_state_reloads()
     test_unsavable_operand_skips_whole_object()
     test_format_version_written()
+    test_too_many_lights_warns()
 
     print()
     if _failures:
@@ -588,7 +605,7 @@ def main() -> int:
             print(f"  - {f}")
         return 1
     else:
-        n = 14
+        n = 15
         print(f"All {n} tests passed.")
         return 0
 
