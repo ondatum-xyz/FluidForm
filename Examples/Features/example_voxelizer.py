@@ -14,6 +14,7 @@ with per-voxel material colours, ready for slicing, export, or analysis.
 Startup: about 3 s.
 """
 
+import os
 
 from fluidform.infills   import Gyroid, SchwarzP
 from fluidform.primitives import Box, Sphere, Torus, Cylinder
@@ -101,7 +102,9 @@ for uid in sorted(unique_ids):
           f"mean colour rgb({mean_col[0]:.2f}, {mean_col[1]:.2f}, {mean_col[2]:.2f})")
 
 # Export CSV
-csv_path = "voxelizer_output.csv"
+# exports/ is git-ignored, so running the example leaves the checkout clean.
+os.makedirs("exports", exist_ok=True)
+csv_path = os.path.join("exports", "voxelizer_output.csv")
 vox.to_csv(csv_path)
 print(f"\n  CSV exported → {csv_path}")
 
