@@ -5,7 +5,7 @@ Demonstrates spatially-varying lattice infill density using a point cloud field.
 
 A PointCloudField bakes a Gaussian RBF density from a set of 3D points into a
 voxel grid. That density field is then used to modulate the thickness of a
-Gyroid infill — thin near field sources, thick away from them.
+Gyroid infill — thick near field sources, thin away from them.
 
 Practical use: reinforce 3D-printed parts only where stress concentrators or
 attachment points demand it, with smooth transitions to open lattice regions.

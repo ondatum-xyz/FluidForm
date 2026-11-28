@@ -33,7 +33,7 @@ python Tests/run_examples_headless.py
 ## Suggested learning order
 
 1. `Basic/example_primitives.py` — the shape vocabulary
-2. `Basic/example_booleans.py` — combining shapes (and the one-op-per-object rule)
+2. `Basic/example_booleans.py` — combining shapes
 3. `Basic/example_transforms.py` — placing, rotating, warping and repeating
 4. `Basic/example_materials.py` — how objects look
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
@@ -57,8 +57,7 @@ The recommended first script. Startup: about 10 s.
 ### `Basic/example_booleans.py`
 **Boolean Operations** — hard and smooth union, subtraction (notched and
 dimpled boxes), intersection (rounded die, lens), a hollow sphere by
-subtraction and the same wall made with `thicken()`. Each object carries
-exactly one CSG op. Startup: about 3 s.
+subtraction and the same wall made with `thicken()`. Startup: about 3 s.
 
 ### `Basic/example_transforms.py`
 **Transforms & Patterns** — `center=` translation, quaternion `orientation=`
@@ -70,7 +69,7 @@ Startup: about 4 s.
 ### `Basic/example_materials.py`
 **Materials** — the same sphere in every material family: dielectric
 roughness sweep, metals (presets and raw kwargs), glass (clear, tinted,
-frosted, high-IOR) and emitters. Best in Ray Trace mode.
+frosted, high-IOR) and emitters.
 Startup: about 4 s.
 
 ### `Basic/example_lattices.py`
@@ -178,8 +177,8 @@ tapped hole using `orientation=`. Startup: about 4 s.
 
 ### `Basic/example_mesh_import.py`
 **Mesh Import Round-Trip** — the Stanford Bunny STL voxelised into a 128³
-SDF, stood upright on the plate, and exported back to STL (press `E`).
-Press `H` for the overhang heat-map. Startup: about 14 s.
+SDF and stood upright on the plate. The controls panel's Build tab has the
+overhang overlay ("Show Overhangs") and "Export STL". Startup: about 14 s.
 
 ### `Basic/example_references.py`
 **Reference Geometry** — Gizmos, datum planes clipped to the build chamber,
@@ -408,7 +407,7 @@ Startup: about 3 s.
 **Lens Refraction** — a biconvex lens, a plano-concave lens and a ball lens
 in front of a test chart (a `RefImage` fixed in the scene: a grid with an
 "F" behind each lens), so inversion, magnification and distortion of the
-picture read at a glance. Starts in Ray Trace mode, which refraction needs.
+picture read at a glance.
 Also the pattern for animated scenes: the biconvex lens glides toward the
 chart and back (its "F" flips from inverted to upright) by attribute
 mutation + `sync_objects_to_gpu()` from a custom loop.

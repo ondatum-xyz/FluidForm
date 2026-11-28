@@ -621,7 +621,8 @@ class Bend(Node):
 class Tile(Node):
     """``GeometryObject.tile``: domain repetition in world coordinates.
     ``period`` is the spacing per axis (0 = no repetition on that axis);
-    ``half`` is the copy limit per side (``count // 2``; -1 = infinite)."""
+    ``half`` is ``(count - 1) / 2`` copies each side (an even count has its extra copy on the
+    negative side; -1 = infinite)."""
     child: Node
     period: tuple = (0.0, 0.0, 0.0)
     half: tuple = (-1.0, -1.0, -1.0)

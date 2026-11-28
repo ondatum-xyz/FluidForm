@@ -268,7 +268,7 @@ def test_scene_detail():
     check("a new factor rebakes the layer", sc.grid_store.factor == 2)
     sc.offset(0.05)
     check("a grid edit drops the layer", sc.grid_store.detail is None and scene_grid(sc).detail == 1)
-    # the live renderer follows (render() keeps grid edits; render_image's sync rebakes from the objects)
+    # the live renderer follows: its grid slots and box are those of the edited grid, with no layer
     def frames(detail):
         v = Scene(headless=True, sdf_cache=True, grid_detail=detail, res=(96, 96), objects=objs())
         v.render()

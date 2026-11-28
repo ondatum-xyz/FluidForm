@@ -84,9 +84,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from fluidform.custom_sdf import CustomSDF
-from fluidform.geometry_object import Material
-from fluidform.scene_renderer import BuildVolume, Camera, Scene
+from fluidform import BuildVolume, Camera, CustomSDF, Material, Scene
 
 # ── Process and material ─────────────────────────────────────────────────────
 WALL = 2.5            # mm, tube wall (bore offset)

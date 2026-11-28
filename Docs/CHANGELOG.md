@@ -21,9 +21,6 @@ Most recent work at the top. Dates are approximate (derived from git log).
   A layer that would pass `scene.grid_detail_max_bytes` (2 GB by default) is left out with a warning: a lattice
   that fills the grid has surface in nearly every cell. Default 1: nothing changes for existing scenes. Checks
   S6-S8 of the `grid_store` suite.
-- **A grid edit reaches the live renderer whole.** `offset` and `shell` refit the grid's box before they edit
-  it, but the window (and headless `render()`) kept the box of the bake before, so the edited surface was drawn
-  out of place until something else marked the scene changed. Every grid edit now marks it.
 - **Scene files keep every operator (format 2).** `save_scene` wrote only an object's last union/subtraction/
   intersection and dropped twist, bend, shear, patterns, `tile`, `surface_roughen`, `as_surface` and `thicken`, so
   `box.union(a).subtraction(b)` reloaded without `a`, with no warning. Each object now saves its whole operator chain
@@ -45,6 +42,29 @@ Most recent work at the top. Dates are approximate (derived from git log).
   lights given replace the theme's first slots; the theme's lights fill any left.
 - **`voxelizer_output.csv` is no longer tracked.** A 2.8 MB output of `Examples/Features/example_voxelizer.py` had
   been committed at the repository root; the example now writes it under `exports/`.
+
+- **Grid edits show in the viewer.** `Scene.offset`, `shell`, `smoothen`, `fillet`, the `bool_*` edits and the
+  filters changed the baked grid, but an edit made before the first frame was thrown away by the viewer's first sync,
+  and one made after it never reached the renderer. `render_image` and `ray_cast` discarded pending edits too. All
+  three now keep and draw them; `closest_point` still measures the objects, and its docstring says so.
+- **`tile(count_*=n)` and `apply_pattern_grid` make `n` copies for even `n`.** An even count made `n + 1` (the
+  clamp rounded the half-count up on both sides). Even counts now put the extra copy on the negative side; odd
+  counts are unchanged. The IR bounds follow.
+- **Scene files keep `enabled`.** A disabled object reloaded enabled.
+- **`lookup_thread` and `list_threads` import from `fluidform`.** They were only in `fluidform.primitives`.
+- **`PointCloud(color=...)` works.** It raised `TypeError` (two values for `color`); it now means the same as
+  `theme_color=`.
+- **The Material tab keeps clear coat.** Editing any material field in the panel rebuilt the material without
+  `coat` and `coat_roughness`.
+- **`HexPrism` and `Vesica` `aabb_hint` contain the solid.** `HexPrism.radius` is the inradius (the docstring said
+  circumradius), so the hint was 13% short along X; the `Vesica` hint was too short along Y.
+- **Docstrings corrected:** `RoundCone.height` (distance between the sphere centres), `CutHollowSphere.thickness`
+  (half the wall), `Scene.start()` (no precompile loop), `push_undo_state()` (call it after a change, not before:
+  pushing before breaks `redo()`), and material presets that don't exist in three `primitives.py` examples.
+- **No Taichi left in the tooling.** `requirements.txt` no longer pins `taichi`; `Renders/generate_renders.py`
+  and `generate_coral_renders.py` run without it; HDRI and reference images load through `imageio.v2` (no
+  deprecation warning). `Renders/generate_cinematic_orbit.py` still targets the old renderer.
+- **Examples:** docstrings no longer point at a Ray Trace mode, a Direct tier or `E`/`H` keys that 0.4.0 removed.
 
 ## 0.4.1 (23 November 2026)
 

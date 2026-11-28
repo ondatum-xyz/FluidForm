@@ -105,8 +105,10 @@ samples along each part's longest axis (default 320; the struts are about
 Requires:
     Examples/Models/Stanford_Bunny_sample.stl
 
-Run:
-    python Examples/Advanced/example_mesh_lattice_mould.py
+Run (from the repository root; the bunny's path is relative to it):
+    python Examples/Advanced/example_mesh_lattice_mould.py                       # viewer
+    python Examples/Advanced/example_mesh_lattice_mould.py --export [--res 320]  # STLs of the printed parts, in exports/
+    python Examples/Advanced/example_mesh_lattice_mould.py --render out.png [--samples 128]
 """
 
 import argparse
@@ -115,10 +117,9 @@ import os
 
 import numpy as np
 
-from fluidform.custom_sdf import CustomSDF
-from fluidform.marching_cubes import MarchingCubes
-from fluidform.mesh_object import MeshObject
-from fluidform.scene_renderer import BuildVolume, Camera, Scene
+from fluidform import (
+    BuildVolume, Camera, CustomSDF, MarchingCubes, MeshObject, Scene,
+)
 
 STL_PATH = "Examples/Models/Stanford_Bunny_sample.stl"
 

@@ -1,58 +1,147 @@
 # Quickstart
 
-## The five pieces of every scene
+This page builds one part, shows it in a window, animates it, and renders it to an image file without a window. It assumes FluidForm is installed (see [Installation](Installation)).
 
-1. **Geometry** — one or more `GeometryObject` subclasses (a `Box`, a `Gyroid`, an imported mesh, …).
-2. **Materials** — assign a `Material` (or a preset from `MaterialsLibrary`) to `obj.material`.
-3. **A `BuildVolume`** (optional) — the printable/visible bounding chamber.
-4. **A `Camera`** (optional — `Scene` creates a default one if you don't pass one).
-5. **A `Scene`** — holds everything and drives the render loop.
-
-## Minimal example
+## A minimal scene
 
 ```python
-import taichi as ti
-from fluidform.primitives import Box
-from fluidform.infills import Gyroid
-from fluidform.scene_renderer import Scene, BuildVolume
-from fluidform.assets.library import MaterialsLibrary
+from fluidform import Box, Gyroid, Scene, BuildVolume, MaterialsLibrary
 
 mat = MaterialsLibrary()
 
-box    = Box(center=ti.Vector([0, 25, 0]), bounds=ti.Vector([20, 20, 20]))
+box = Box(center=(0, 25, 0), bounds=(20, 20, 20))           # bounds are half-extents
 gyroid = Gyroid(period=10.0, thickness=0.8, lattice_type='skeletal')
-part   = box.intersection(gyroid)      # CSG: keep only where both overlap
+part = box.intersection(gyroid)                              # keep the lattice inside the box
 part.material = mat.copper
 
-bv = BuildVolume(center=[0, 25, 0], size=[60, 60, 60])
+bv = BuildVolume(center=(0, 25, 0), size=(60, 60, 60))
 scene = Scene(name="Hello FluidForm", res=(1280, 720),
               build_volume=bv, show_controls=True, objects=[part])
 scene.start()
 ```
 
-`Scene.start()` is a convenience loop: it calls `precompile()` once (warms the GPU kernels behind a loading screen), then repeatedly calls `camera.update()` → `render()` → `show()` until the window closes.
+What each line does:
 
-## The manual loop (what `start()` does)
+| Line | Meaning |
+|---|---|
+| `Box(...)` | A box centred at `(0, 25, 0)`. `bounds` are half-extents, so it is 40 units on each side. |
+| `Gyroid(...)` | A gyroid lattice that fills all of space. `period` is the size of one cell and `thickness` controls how thick the lattice members are. |
+| `box.intersection(gyroid)` | Changes `box` into the part of the lattice that lies inside the box, and returns `box`. |
+| `part.material = mat.copper` | Assigns one of the built-in materials. |
+| `BuildVolume(...)` | The printer's working volume. It is drawn as a frame and a floor, and it positions the default camera. |
+| `Scene(...)` | Opens a window and takes the list of objects. `show_controls=True` adds the controls panel. |
+| `scene.start()` | Runs the render loop until the window closes. |
 
-Useful if you want to hook in your own per-frame logic (animating a parameter, for example — see `Examples/Features/example_lens_refraction.py`, which moves a lens by mutating its attributes and calling `scene.sync_objects_to_gpu()`):
+Vectors (`center`, `bounds`, `size`, colours) accept any sequence of three numbers: a tuple, a list or a NumPy array. Y is up. Lengths are in scene units. The thread tables and the examples treat one unit as one millimetre.
+
+In the window: drag with the left mouse button to orbit, hold `Shift` and drag (or use the middle button) to pan, and use the wheel or drag with the right button to zoom. `Esc` quits. See [Camera and Keyboard](Camera-and-Keyboard) for the full list.
+
+## What `scene.start()` does
+
+`start()` repeats three calls until the window closes:
+
+1. `scene.camera.update(scene.window, scene.handle_input)` reads the mouse and keyboard, moves the camera and passes key presses to the scene.
+2. `scene.render()` draws one frame. The first call compiles the scene's shaders behind a loading screen.
+3. `scene.show()` draws the controls panel and puts the frame on screen.
+
+The renderer is a progressive path tracer. While the camera is still, each frame adds samples to the image, so it starts noisy and becomes clean. Moving the camera or changing the scene restarts the accumulation. Once the image has converged and nothing is changing, `start()` sleeps between frames.
+
+`start()` raises `RuntimeError` on a scene created with `headless=True`, because there is no window to drive.
+
+## The manual loop
+
+Write the loop yourself when something must change every frame. This example moves a sphere from side to side:
 
 ```python
-is_compiled = False
+import math
+import time
+
+from fluidform import Box, Camera, Scene, Sphere
+
+plate = Box(center=(0, -0.5, 0), bounds=(8, 0.5, 8), color=(0.8, 0.8, 0.8))
+ball = Sphere(center=(0, 2, 0), radius=2, color=(0.9, 0.4, 0.1))
+
+scene = Scene(name="Manual loop", res=(1280, 720),
+              camera=Camera(pos=(0, 8, 20), target=(0, 2, 0)),
+              objects=[plate, ball])
+scene.precompile()                     # compile the shaders now, not on the first frame
+
+t0 = time.perf_counter()
 while scene.window.running:
-    if not is_compiled:
-        scene.precompile()
-        is_compiled = True
-    else:
-        scene.camera.update(scene.window, scene.handle_input)
-        scene.render()
-        scene.show()
+    ball.center = (4.0 * math.sin(time.perf_counter() - t0), 2, 0)
+    scene.sync_objects_to_gpu()        # tell the scene its objects changed
+
+    scene.camera.update(scene.window, scene.handle_input)
+    scene.render()
+    scene.show()
+```
+
+Points to note:
+
+- `scene.precompile()` is optional. It compiles the shaders immediately. Without it, the first `render()` does the same work.
+- After changing an object's attributes, call `scene.sync_objects_to_gpu()`. Every call restarts the image accumulation, so call it only on frames where something changed.
+- Changing a number (a centre, a radius, a thickness) does not recompile the shaders. Changing the structure of the scene (adding an object, applying a new operator) does.
+
+`Examples/Features/example_lens_refraction.py` is a complete animated scene written this way.
+
+## Rendering to an image without a window
+
+Create the scene with `headless=True`. No window opens. `render_image` path-traces the scene and returns the picture; `save_image` does the same and writes a file.
+
+```python
+from fluidform import Box, Camera, Gyroid, Scene, MaterialsLibrary
+
+mat = MaterialsLibrary()
+
+part = Box(center=(0, 10, 0), bounds=(10, 10, 10)).intersection(
+    Gyroid(period=8.0, thickness=0.8))
+part.material = mat.copper
+
+scene = Scene(objects=[part], headless=True, res=(640, 360),
+              camera=Camera(pos=(25, 28, 40), target=(0, 10, 0)))
+
+image = scene.render_image(samples=32)       # float32 array, shape (360, 640, 3), values 0 to 1
+print(image.shape, image.dtype)
+
+scene.save_image("part.png", samples=32)     # the same render, written as an 8-bit PNG
+```
+
+| Method | Signature | Returns |
+|---|---|---|
+| `render_image` | `render_image(samples=64, res=None, camera=None, bounces=None, seed=0)` | `float32` array of shape `(height, width, 3)`, values in 0 to 1, top row first |
+| `save_image` | `save_image(path, **kw)` | The same array. Also writes `path`. The file extension selects the format (PNG, JPEG and others that Pillow writes). `**kw` are the `render_image` arguments. |
+
+| Argument | Default | Meaning |
+|---|---|---|
+| `samples` | `64` | Paths traced per pixel. More samples give less noise and take longer. |
+| `res` | the scene's `res` | `(width, height)` of the image |
+| `camera` | the scene's camera | A `Camera`, or a `(position, target)` pair of 3-vectors |
+| `bounces` | `scene.rt_max_bounces` (3) | Maximum path depth |
+| `seed` | `0` | Random seed. The same seed gives the same image. |
+
+Both methods also work on a windowed scene. They need a GPU that wgpu can open and raise `RuntimeError` if there is none.
+
+A headless scene can also be driven frame by frame. Each `scene.render()` call adds samples to an internal image, and `scene.frame_image()` returns what has accumulated so far:
+
+```python
+from fluidform import Camera, Scene, Sphere
+
+scene = Scene(objects=[Sphere(center=(0, 0, 0), radius=2)], headless=True, res=(320, 180),
+              camera=Camera(pos=(0, 3, 9), target=(0, 0, 0)))
+for _ in range(8):
+    scene.render()
+frame = scene.frame_image()          # float32, shape (180, 320, 3)
+print(frame.shape)
 ```
 
 ## Next steps
 
-- Add more shapes and combine them — see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms).
-- Swap the Gyroid for another TPMS surface — see [Infills & Lattices](Infills-and-Lattices).
-- Pick from 18 built-in materials or build your own — see [Materials](Materials).
-- Turn on the built-in UI panel (`show_controls=True`, already on above) — see [Controls Panel](Controls-Panel).
-- Import your own STL instead of a primitive — see [Mesh Import & Export](Mesh-Import-and-Export).
-- Browse 20+ ready-made scenes — see [Examples](Examples).
+- [Core Concepts](Core-Concepts): what an SDF is and how objects, materials and scenes fit together.
+- [Primitives](Primitives): every built-in shape.
+- [Boolean CSG and Transforms](Boolean-CSG-and-Transforms): combining and deforming shapes.
+- [Infills and Lattices](Infills-and-Lattices): the other lattice types and their options.
+- [Materials](Materials): the material model and the built-in presets.
+- [Custom SDFs](Custom-SDFs): writing a shape of your own.
+- [Mesh Import and Export](Mesh-Import-and-Export): bringing in an STL and writing one out.
+- [Controls Panel](Controls-Panel): what the panel opened by `show_controls=True` contains.
+- [Examples](Examples): the scripts in `Examples/`.

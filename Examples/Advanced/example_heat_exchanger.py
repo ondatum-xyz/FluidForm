@@ -143,9 +143,7 @@ from dataclasses import dataclass, fields
 
 import numpy as np
 
-from fluidform.custom_sdf import CustomSDF
-from fluidform.geometry_object import Material
-from fluidform.scene_renderer import BuildVolume, Camera, Scene
+from fluidform import BuildVolume, Camera, CustomSDF, Material, Scene
 
 # ── Materials ────────────────────────────────────────────────────────────────
 # Red and blue glass fluids either side of a copper-coated glass wall, in a
@@ -707,10 +705,10 @@ def _plugs_wgsl(tr, P, x, y, z, val):
         f"for (var i = 0u; i < u32(k[{n0}] + 0.5); i++) {{",
         f"    let o = {n0 + 1}u + 5u * i;",
         f"    let q = vec3<f32>({_lit(x)}, {_lit(y)}, {_lit(z)}) - vec3<f32>(k[o], k[o + 1u], k[o + 2u]);",
-        f"    let r3 = length(q);",
+        "    let r3 = length(q);",
         f"    let d = select(r3, length(q.xz) * {_lit(P.keel_s)} + abs(q.y) * {_lit(P.keel_c)}, abs(q.y) > r3 * {_lit(P.keel_c)}) - k[o + 3u];",
         f"    let t = clamp(d / {_lit(P.plug_band)}, 0.0, 1.0);",
-        f"    let sg = k[o + 4u];",
+        "    let sg = k[o + 4u];",
         f"    {name} = sg * min(sg * {name}, {_lit(P.level)} + {_lit(P.bias)} * t * t * (3.0 - 2.0 * t));",
         "}",
     ]
@@ -758,7 +756,7 @@ def _thread(m, a, r, th, pitch, r_min, tk, a0, a1):
     less the radius), so both the root and the crest carry WHIT's radius.
     The form is grown by THREAD_CLR. Deeper in than the minor less 0.2 the
     radial distance takes over, so the phase is read only near the thread."""
-    H, h, rho = WHIT["H"] * pitch, WHIT["h"] * pitch, WHIT["r"] * pitch
+    h, rho = WHIT["h"] * pitch, WHIT["r"] * pitch
     b = math.radians(WHIT["half_angle"])
     cb, sb = math.cos(b), math.sin(b)
     t = a - (pitch / (2.0 * math.pi)) * th

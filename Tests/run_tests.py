@@ -638,6 +638,12 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
+        "name":    "release_review_fixes",
+        "file":    "test_release_review_fixes.py",
+        "desc":    "Pre-release review fixes: tile/apply_pattern_grid make exactly `count` copies for even counts, disabled objects survive scene files, PointCloud(color=), top-level lookup_thread/list_threads, HexPrism/Vesica aabb_hint, undo/redo with push-after",
+        "timeout": 300,
+    },
+    {
         "name":    "issue153_live_loading",
         "file":    "test_issue153_live_loading.py",
         "desc":    "Issue #153: loading screen progress is time-based from recorded step timings, finished steps show duration and compiled/cached, frames render without a window, and the SDF cache switched on mid-session compiles inside a live boot sequence",

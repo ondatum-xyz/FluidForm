@@ -130,6 +130,33 @@ Things that are fine in an app but surprise someone importing the package.
 3. **Dry run** on TestPyPI first: install from it into a clean venv on
    macOS, Linux and Windows.
 
+## Features to land before the public release
+
+Added 28 November 2026.
+
+1. **Adaptive SDF cache (`Scene.grid_detail`, PR #294, M).** With the SDF
+   cache on, the surface is only as sharp as the 256³ grid's pitch.
+   `grid_detail = f` adds bricks of samples at 1/f of that pitch in the
+   cells the surface passes through, so memory grows with the surface's
+   area instead of the cube of the refinement. Settled on the PR's branch:
+   - **A grid edit after a detail bake** no longer corrupts the render:
+     every grid edit marks the scene changed, and a `grid_store` check
+     edits a baked detail grid and compares the live frame against
+     `grid_detail=1`.
+   - **Memory is bounded.** The detail bake stops with a warning once the
+     bricks would pass `Scene.grid_detail_max_bytes` (2 GiB by default) or
+     2^24 bricks, and the scene renders from the plain grid. It does not
+     lower the factor by itself.
+   - **The tap slot is split:** `SceneGrid.tap` is a voxel, `normal_tap`
+     the brick's pitch.
+   - **The limits are documented** (the `grid_detail` docstring; the wiki's
+     Performance page for the first): fields that overstate distance can
+     miss cells, and `grid_detail` is not written to scene files.
+   - **The full suite and the goldens pass** on the branch.
+
+   Still open: writing `grid_detail` to scene files, a controls-panel
+   control, and the detail bake's time (150 s on a 13-object assembly).
+
 ## Phase 6 — Public release
 
 1. **0.2.0 on PyPI (alpha):** Phases 1–5 done. Announce as alpha: API may
