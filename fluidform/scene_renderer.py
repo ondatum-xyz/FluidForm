@@ -673,7 +673,7 @@ class Scene:
             
         # --- Undo / Redo ---
         # Stores lightweight per-object state snapshots (center, material, params).
-        # Call push_undo_state() before any mutating operation.  Keyboard: 'z'/'y'.
+        # Call push_undo_state() after each mutating operation.  Keyboard: 'z'/'y'.
         self._undo_stack = UndoStack(max_depth=32)
         self.push_undo_state()  # seed the stack with the initial scene state
 
@@ -1418,7 +1418,7 @@ class Scene:
         o = np.array([float(origin[0]), float(origin[1]), float(origin[2])], np.float64)
         d = np.array([float(direction[0]), float(direction[1]), float(direction[2])], np.float64)
         d /= np.linalg.norm(d)
-        self.sync_objects_to_gpu()
+        self.sync_objects_to_gpu(_keep_grid_edits=True)
         ws = wgsl_inputs(self)[0]
         depth, obj = ws.trace_ray(o, d, t_max=float(max_dist))
         if obj < 0 or depth < 0:
@@ -1453,6 +1453,8 @@ class Scene:
 
     def closest_point(self, point):
         """Find the closest surface point to `point`.
+
+        Measured on the objects: grid edits (offset, shell...) are not included.
 
         Parameters
         ----------
@@ -1539,11 +1541,17 @@ class Scene:
         new_objects[index] = obj
         self.replace_objects(new_objects)
 
-    def sync_objects_to_gpu(self):
+    def sync_objects_to_gpu(self, _keep_grid_edits=False):
         """Mark the objects changed: the scene box, the SDF grid and the
-        renderer's accumulation are rebuilt from the objects' IR lazily."""
+        renderer's accumulation are rebuilt from the objects' IR lazily.
+
+        A rebake of the grid discards its edits (offset, shell...).
+        ``_keep_grid_edits`` is for the renderer's own sync before a first
+        frame or an image, where nothing changed the objects: a grid that
+        holds edits is then left as it is."""
         self._bounds_dirty = True
-        self._grid_dirty = True
+        if not (_keep_grid_edits and self._grid_edits):
+            self._grid_dirty = True
         # Phase 8: signal render() to restart RT accumulation gracefully.
         self._scene_dirty = True
 
@@ -1844,7 +1852,7 @@ class Scene:
         raw_dtype = None
         img = None
         try:
-            import imageio
+            import imageio.v2 as imageio          # the v2 call: plain `imageio.imread` is deprecated
             raw = imageio.imread(path)
             raw_dtype = raw.dtype
             img = np.asarray(raw, dtype=np.float32)
@@ -1937,7 +1945,7 @@ class Scene:
 
         img = None
         try:
-            import imageio
+            import imageio.v2 as imageio          # the v2 call: plain `imageio.imread` is deprecated
             raw = imageio.imread(path)
             img = np.asarray(raw, dtype=np.float32)
             if np.asarray(raw).dtype == np.uint8:
@@ -2283,19 +2291,15 @@ class Scene:
     def start(self):
         """Run the standard interactive render loop until the window closes.
 
-        Equivalent to the boilerplate every example repeats:
+        Equivalent to:
 
-            is_compiled = False
-            while renderer.window.running:
-                if not is_compiled:
-                    renderer.precompile()
-                    is_compiled = True
-                else:
-                    renderer.camera.update(renderer.window, renderer.handle_input)
-                    renderer.render()
-                    renderer.show()
+            while scene.window.running:
+                scene.camera.update(scene.window, scene.handle_input)
+                scene.render()
+                scene.show()
 
-        so a script can just call `renderer.start()` instead.
+        The shaders compile on the first frame; call ``precompile()`` first
+        to pay that cost before the window loop starts.
         """
         if not self.headless:
             while self.window.running:
@@ -2344,7 +2348,7 @@ class Scene:
         if why is not None:
             raise RuntimeError(f"the WGSL renderer can't render this scene ({why})")
         from .ir.from_scene import wgsl_inputs
-        self.sync_objects_to_gpu()
+        self.sync_objects_to_gpu(_keep_grid_edits=True)
         ws, mats, lights, env = wgsl_inputs(self)
         img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
                             max_bounces=bounces, seed=int(seed))
@@ -2630,19 +2634,23 @@ class Scene:
     def push_undo_state(self) -> None:
         """Snapshot the current scene and push it onto the undo stack.
 
-        Call this **before** any mutating operation (moving an object, changing
-        material, adding/removing geometry) so the previous state can be restored
-        with ``undo()``.
+        Call this **after** each change you want to be able to step back from
+        (moving an object, changing a material, adding or removing geometry).
+        The constructor pushes the initial state, so ``undo()`` returns to the
+        snapshot before the latest one and ``redo()`` steps forward again.
+        Nothing is recorded automatically: edits with no push in between are
+        undone together.
 
         Example
         -------
         ::
 
-            scene.push_undo_state()
             my_sphere.center = (1.0, 0.0, 0.0)
             scene.sync_objects_to_gpu()
+            scene.push_undo_state()
             # later:
             scene.undo()   # restores the sphere to its original position
+            scene.redo()   # moves it back to (1, 0, 0)
         """
         self._undo_stack.push(self._snapshot_state())
 

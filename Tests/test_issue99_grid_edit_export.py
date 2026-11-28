@@ -20,6 +20,8 @@ rebake that threw the edits away for rendering too.
 5  printed_only() with edits pending leaves the objects alone (warns, the
    grid isn't marked dirty)
 6  export_step with edits pending takes the tessellated path by default
+7  The renderer draws the edits whether they were made before or after its
+   first frame; ray_cast and render_image see them and leave them in place
 
 Run:
     python Tests/run_tests.py issue99_grid_edit_export
@@ -227,6 +229,49 @@ def test_voxelizer_unowned():
             f"{np.unique(res['colors'][solid].reshape(-1, 3), axis=0)}")
 
 
+def _covered(img):
+    """Fraction of an image's pixels that differ from its corner (the background)."""
+    return float((np.abs(img - img[0, 0]).max(-1) > 0.02).mean())
+
+
+def _ball_scene():
+    from fluidform import Camera, Sphere
+    return Scene(name="test_issue99_view", headless=True, res=(160, 90),
+                 objects=[Sphere(center=(0, 0, 0), radius=5)],
+                 camera=Camera(pos=(0, 0, -30), target=(0, 0, 0)))
+
+
+def test_edits_reach_the_renderer():
+    print("\n7 Grid edits are drawn, traced and kept by the renderer's own sync")
+    def frames(s):
+        for _ in range(4):
+            s.render()
+        return _covered(s.frame_image())
+    plain = frames(_ball_scene())
+    s = _ball_scene()
+    s.offset(3.0)                  # before the first frame: the viewer's sync kept the edits
+    before = frames(s)
+    _assert(s.has_grid_edits and before > 2.0 * plain, "an edit made before the first frame is drawn",
+            f"covered {before:.3f} vs {plain:.3f} plain")
+    s = _ball_scene()
+    s.precompile()
+    s.render()
+    s.offset(3.0)                  # after it: the edit marks the scene changed
+    after = frames(s)
+    _assert(after > 2.0 * plain, "an edit made after the first frame is drawn",
+            f"covered {after:.3f} vs {plain:.3f} plain")
+    hit = s.ray_cast((0, 0, -30), (0, 0, 1))
+    _assert(hit["hit"] and abs(hit["point"][2] + 8.0) < 0.1 and s.has_grid_edits,
+            "ray_cast hits the offset surface and keeps the edits", f"z = {hit['point'][2]:.3f}")
+    img = np.asarray(s.render_image(samples=2, res=(160, 90)), np.float32)
+    _assert(_covered(img) > 2.0 * plain and s.has_grid_edits, "render_image draws the edits and keeps them",
+            f"covered {_covered(img):.3f}")
+    s.sync_objects_to_gpu()        # the user's own sync still means "the objects changed"
+    back = frames(s)
+    _assert(not s.has_grid_edits and abs(back - plain) < 0.02, "sync_objects_to_gpu() rebakes from the objects",
+            f"covered {back:.3f}")
+
+
 def main() -> int:
     test_shell_stl()
     test_voxelizer()
@@ -235,6 +280,7 @@ def main() -> int:
     test_multi_material()
     test_printed_only()
     test_step_default_path()
+    test_edits_reach_the_renderer()
     print(f"\n{'All passed' if _failures == 0 else f'{_failures} failed'}")
     return 1 if _failures else 0
 

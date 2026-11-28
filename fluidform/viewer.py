@@ -411,7 +411,7 @@ class Viewer:
         sc = self.scene
         t0 = time.perf_counter()
         sc.show_loading("Compiling the WGSL renderer", 0.0, "Path tracer, BVH and shading shaders")
-        sc.sync_objects_to_gpu()
+        sc.sync_objects_to_gpu(_keep_grid_edits=True)
         self.sync = SceneSync(sc, sc.res, budget_ms=self.BUDGET_MS, max_bounces=int(sc.rt_max_bounces))
         self.session.frame(sc.camera.pos, sc.camera.target)
         self.device.queue.read_buffer(self.session.display, 0, 16)       # waits for the compile

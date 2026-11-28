@@ -20,9 +20,8 @@ Layout (4 rows x 5 spheres, back to front):
   Row 3 — Glass:       clear · red presets, raw tinted, frosted, high-IOR
   Row 4 — Emissive:    emissivity sweep (warm white) + coloured emitters
 
-Glass refraction, metal reflections and emitted light are path-traced, so
-they look best in Ray Trace mode (R key or the controls panel). The default
-raster mode approximates them.
+Glass refraction, metal reflections and emitted light are all path-traced;
+the image sharpens over the first second or so as samples accumulate.
 
 Run:
     python Examples/Basic/example_materials.py
@@ -89,7 +88,7 @@ row3 = [clear, red, tinted, frosted, diamond]
 
 # ── Row 4 — Emissive ────────────────────────────────────────────────────────
 # Emitted light = radiance * emissivity * 10, so small emissivity values are
-# already bright. In Ray Trace mode emitters also light their neighbours.
+# already bright. Emitters also light their neighbours.
 warm = (1.0, 0.85, 0.6)
 row4 = [
     ball(XS[0], 30.0, color=warm, roughness=1.0, emissivity=0.02, radiance=warm),

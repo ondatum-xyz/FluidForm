@@ -1,21 +1,95 @@
 # Performance
 
-FluidForm's performance model rests on three pillars: BVH spatial acceleration, an optional SDF bake grid, and level-of-detail (LOD) for lattices. All of it applies underneath the WGSL path tracer (see [Rendering](Rendering-Modes)).
+This page explains what a frame costs in the path tracer and which settings change it. It gives few numbers: frame times depend on the scene, the GPU and what else the machine is doing. The figures quoted are from `Docs/SDF_IR.md` and say where they were measured.
 
-## BVH acceleration
+## What a frame costs
 
-`_build_bvh()` builds a median-split BVH (O(N log N)) over the scene's objects, stored in a Taichi field (`bvh_nodes`). Every hot path — visibility, shading, shadows — traverses this tree (stack-based, 16-deep, AABB-culled) instead of testing every object's SDF for every ray, turning per-ray object tests from O(N) into O(log N). `num_bvh_nodes` is a Python `int`, so whether the BVH branch exists at all is baked in at Taichi compile time, not decided per-frame.
+Each sample sends one ray per pixel. A ray is marched: the renderer evaluates the scene's distance formula at a point, steps forward by that distance, and repeats until it hits a surface or leaves the scene. At the hit it sends shadow rays to the lights and a bounce ray onward, each marched the same way.
 
-A fast **refit** path (`_refit_bvh()`) updates node bounds without a full rebuild for frames where only fluid particles moved — since fluid geometry changes every frame but doesn't need the BVH's *topology* rebuilt, only its bounds refreshed.
+So the cost of a frame is roughly:
 
-## Sphere tracing tuning
+```
+pixels x samples x rays per sample x march steps x cost of one distance evaluation
+```
 
-- **Over-relaxation** — the march step multiplies by 1.2× once the current distance estimate exceeds 1.0, bounded by `1.5×` the previous step, to close distance faster in open space without overshooting near a surface.
-- **Shadow rays** use the BVH too, with a minimum step of `max(d, 0.05)` and early exit the moment full occlusion is detected — shadow rays don't need the same precision as primary rays.
+| Factor | Set by |
+|---|---|
+| Pixels | `res`, or the window size. |
+| Samples | One per frame. More frames give less noise, not a slower frame. |
+| Rays per sample | `scene.rt_max_bounces` (default 3) and the number of lights. |
+| March steps | The geometry. Rays that graze a surface, thin lattice walls and twisted or roughened shapes take more steps. |
+| Cost of one evaluation | How many objects the ray has to test and how expensive each formula is. |
 
-## The SDF cache grid
+`Docs/SDF_IR.md` records that changing how rays find their objects moved the cost of a sample by under 5% on its test scene: the march and the shading are the cost, not the tree traversal.
 
-A 256³ voxel grid (`sdf_grid`) that can hold a baked SDF for faster-but-fuzzier evaluation than the exact analytic path. In practice it's **off by default and rarely engaged** — `sync_objects_to_gpu()` forces `use_sdf_cache[None] = 0` on every sync because the analytic path is preferred (grid trilinear interpolation visibly fuzzes reflections and fine lattice detail). It only activates for voxel-requiring operations (`offset`/`shell`/`smoothen`/certain booleans via `_require_grid`) or if you explicitly enable **SDF Cache** in the Render tab. Baked objects (`MeshObject`, `Spline`/`Sweep`/`Polyhedron`/`RevolutionSolid`) always use their own dedicated bake grid regardless of this global toggle — this only affects whether *analytic* primitives additionally get grid-cached.
+## What the renderer does for you
+
+### Bounding volume hierarchy
+
+Objects with a finite bounding box go into a binary tree, built on the CPU by median split and rebuilt when the scene changes. A ray only evaluates the objects whose boxes it passes through, nearest first.
+
+Objects without a finite box, such as a lattice that has not been intersected with a solid, cannot go in the tree. Every ray evaluates them at every step. Bound a lattice by intersecting it with the shape it fills.
+
+### Per-tile and per-ray object lists
+
+Camera rays use a list of candidate objects made for each 8 x 8 pixel tile. Bounce, shadow and glass rays collect a short list of the objects along their own path. A ray with more candidates than the list holds walks the tree instead. None of this needs setting up.
+
+### Shared code and live parameters
+
+Objects with the same structure share one compiled function and differ only in their numbers. This has two effects:
+
+| Change | Cost |
+|---|---|
+| A parameter: a centre, a radius, a lattice period, a material, a light | A buffer write. The next frame shows it. |
+| An object's `enabled` flag | A buffer write. |
+| The structure: an object added or removed, an operator added, the SDF cache switched | The scene's shader is rebuilt and recompiled. The README puts the compile at a second or two. |
+
+For an animation, change parameters and call `scene.sync_objects_to_gpu()`. Do not rebuild objects each frame.
+
+### The frame budget
+
+While the camera moves, the window draws a one-bounce preview and aims to keep each frame under 14 ms. When a full frame would take longer, it draws every 2nd, 3rd or 4th pixel instead. Once the camera stops, it refines at full resolution and stops working when the image has converged. See [Rendering](Rendering-Modes).
+
+`Docs/SDF_IR.md` reports 93 to 97 frames per second while moving and 40 for the three-bounce refinement frames, at 1920 x 1080 over 64 objects on Metal with other work running.
+
+## The SDF cache
+
+The SDF cache bakes the scene's distance field into a 256 x 256 x 256 grid (64 MB). The renderer then reads the grid instead of evaluating the formulas.
+
+```python
+from fluidform import Scene, BuildVolume, Sphere
+
+balls = [Sphere(center=(x * 6 - 9, 5, z * 6 - 9), radius=3.5)
+         for x in range(4) for z in range(4)]
+blob = balls[0]
+for b in balls[1:]:
+    blob = blob.union(b, k=1.5)            # one object, sixteen smooth unions
+
+scene = Scene(build_volume=BuildVolume(center=(0, 5, 0), size=(40, 10, 40)),
+              objects=[blob], sdf_cache=True)
+print(scene.sdf_cache)                     # True
+scene.sdf_cache = False                    # back to the exact formula
+scene.start()
+```
+
+| Item | Detail |
+|---|---|
+| Turn on | `Scene(sdf_cache=True)`, `scene.sdf_cache = True`, or Render tab, SDF Cache, Enabled. |
+| Default | Off. |
+| Region | The scene's bounding box plus a small margin, clamped to the build volume. |
+| When it bakes | At the first frame that needs it, and again after `sync_objects_to_gpu()`. |
+| Cost of a ray | No longer depends on how complicated the cached objects are. |
+| Cost of an edit | A full rebake. |
+
+Trade-offs:
+
+- The grid has a fixed resolution. Sharp edges are rounded slightly and details smaller than a cell are lost. This shows most in reflections and through glass. A larger build volume means larger cells.
+- Some objects are never cached and are drawn exactly beside the grid: fluids, point clouds, reference geometry, imported meshes and fine lattices.
+- Switching the cache on or off rebuilds the shader.
+
+Use it for a still scene made of many overlapping, expensive shapes. Leave it off for scenes that are already fast, for close-up renders with sharp edges, and while animating.
+
+The grid edits (`offset`, `shell`, `smoothen`, `fillet` and the grid booleans) work on this grid and switch the cache on. Switching it off discards them. See [Grid Edits](Grid-Edits).
 
 ### Finer where the surface is: `grid_detail`
 
@@ -30,21 +104,38 @@ The cache makes a march step one lookup whatever the scene, which is what a scen
 
 The detail bake evaluates the objects at every fine sample of the near-surface cells (150 s for the assembly above, after an 8 s grid bake), so it suits a scene that is looked at more than it is edited. Grid edits (`offset`, `shell`, grid booleans) work on the grid alone and drop the bricks; the next bake from the objects restores them. The layer's size follows the surface's area, so a lattice that fills the grid would ask for several GB: a layer past `scene.grid_detail_max_bytes` (2 GB by default) is left out with a warning and the grid is drawn alone. The bake takes each object's field as a distance bound; where a field overstates distance (a strong twist or bend) a surface cell can be missed and is drawn from the grid alone.
 
-## Compile-time costs, not runtime
+### `cell_lists`
 
-`ti.init(arch=ti.gpu, offline_cache=True)` runs automatically the first time `Scene` needs it. `offline_cache=True` persists compiled kernels to disk, so the **first** run after installing or editing `fluidform/` source is slow (full JIT compile), and every run after that is fast. The WGSL renderer compiles its shaders on first use too — a one-time cost per process, not per frame. See [Installation](Installation) and [Rendering Modes](Rendering-Modes).
+`Scene(cell_lists=True)` is accepted and has no effect. It belonged to an earlier renderer. The per-tile and per-ray lists described above replace it and are always on.
 
-## What actually costs GPU time
+## Resolution and samples
 
-Roughly, in order of impact for a typical scene:
-1. The path tracer's per-bounce cost (more bounces and more samples mean a slower, cleaner frame)
-2. Fine-period, high-thickness-gradient TPMS lattices evaluated at full detail across the whole frame
-3. Large numbers of un-BVH-friendly overlapping objects (the BVH helps most when objects are spatially separated; deeply overlapping AABBs degrade toward linear)
-4. Fluid particle count (`FluidSystem.max_particles`) — more particles means more neighbor lookups per step
+Frame time scales with the pixel count. Noise falls with the square root of the sample count, so halving the noise takes four times the samples.
 
-If a scene is unexpectedly slow, check the Bounces setting first, then lattice period/LOD settings, before assuming it's a primitive-count problem — the BVH usually makes primitive count itself a non-issue.
+```python
+from fluidform import Scene, Sphere
 
-## See also
+scene = Scene(headless=True, res=(480, 270),
+              objects=[Sphere(center=(0, 0, 0), radius=1.0)])
+draft = scene.render_image(samples=16, bounces=2)
+final = scene.render_image(samples=256, res=(1920, 1080), bounces=4)
+print(draft.shape, final.shape)
+```
 
-- [Rendering](Rendering-Modes) — the path tracer this all sits underneath
-- [Architecture](Architecture) — internals, for anyone extending the renderer itself
+`Docs/SDF_IR.md` gives 0.1 to 1.2 s for 256 samples at 256 x 256 on Metal, across its test scenes.
+
+## Tips
+
+| Symptom | Try |
+|---|---|
+| Slow while orbiting | A smaller window. Check for unbounded objects. |
+| Slow to clear up | Fewer bounces. Opaque scenes need 2 or 3; stacked glass needs more. |
+| Slow with a bare lattice | Intersect the lattice with a solid so that it has a bounding box. |
+| Slow with many overlapping custom shapes | `sdf_cache=True`. |
+| A pause on every edit | You are changing structure. Keep the objects and change their parameters. |
+| Slow start | Work done before the first frame is the script's own: mesh import, grid bakes, printability reports. Lower `MeshObject(grid_res=...)` or skip the reports. |
+| Slow stills | Lower `res` and `samples` while composing; raise them for the final image. |
+
+## Measuring
+
+`Tests/bench/` and `Tests/bench_sdf_ir_*.py` hold the benchmark scripts the figures in `Docs/SDF_IR.md` came from. `Examples/Benchmark/` holds scenes built to stress the renderer. Measure on your own machine before and after a change; shared machines give noisy timings.

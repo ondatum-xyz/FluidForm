@@ -212,6 +212,8 @@ def _record(obj, n_calls=None) -> Dict[str, Any]:
     }
     if getattr(obj, "name", None):
         record["name"] = obj.name
+    if not getattr(obj, "enabled", True):
+        record["enabled"] = False
     ops = []
     last_csg = None
     for call in _calls(obj, n_calls):
@@ -589,6 +591,8 @@ def _deserialise_obj(rec: Dict[str, Any]):
 
     if rec.get("name"):
         obj.name = rec["name"]
+    if rec.get("enabled") is False:
+        obj.enabled = False
 
     if "ops" in rec:
         for op in rec["ops"]:

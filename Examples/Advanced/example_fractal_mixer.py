@@ -111,10 +111,9 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from fluidform.custom_sdf import CustomSDF
-from fluidform.fractal_manifold import FractalTreeSpec
-from fluidform.geometry_object import Material
-from fluidform.scene_renderer import BuildVolume, Camera, Scene
+from fluidform import (
+    BuildVolume, Camera, CustomSDF, FractalTreeSpec, Material, Scene,
+)
 
 # ── Process, fluids, standards ───────────────────────────────────────────────
 OVERHANG = 45.0          # deg from horizontal: the steepest overhang that prints unsupported

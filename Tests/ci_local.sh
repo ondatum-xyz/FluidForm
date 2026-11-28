@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run the CI jobs on this machine, without GitHub (Docs/TESTING.md, "Running CI
 # locally"). Mirrors .github/workflows/ci.yml: the package build and checks,
-# then the suites with CI's skip tags on Taichi's CPU backend. Optional jobs
+# then the suites with CI's skip tags. Optional jobs
 # add the minimum-versions run and the Metal suites and goldens
 # (gpu-metal.yml).
 #
@@ -40,10 +40,6 @@ LOGS="$CI_DIR/logs"
 mkdir -p "$LOGS"
 SKIP_TAGS=(--exclude-tag slow --exclude-tag needs_gpu --exclude-tag macos --exclude-tag timing)
 export PYTHONUNBUFFERED=1
-# A kernel cache of its own, as in gpu-metal.yml: Taichi's default one is
-# capped at 100 MB and shared with your own runs, so it would keep evicting.
-export TI_OFFLINE_CACHE_FILE_PATH="$CI_DIR/ticache"
-export TI_OFFLINE_CACHE_MAX_SIZE_OF_FILES=2000000000
 
 # --head: a throwaway worktree of HEAD, so untracked and uncommitted files
 # don't leak into the run (CI only sees what is committed).
