@@ -18,7 +18,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
   The detail bake took 150 s there, after an 8 s grid bake. The bricks describe the objects: a grid edit (offset,
   shell, a boolean) drops them, and exports, grid edits and `sample_sdf_grid` read the grid as before.
   `scene_sampling.grid_values` takes the layer as `detail=`, and the WGSL sampler matches it to float32 rounding.
-  Default 1: nothing changes for existing scenes. Checks S6-S8 of the `grid_store` suite.
+  A layer that would pass `scene.grid_detail_max_bytes` (2 GB by default) is left out with a warning: a lattice
+  that fills the grid has surface in nearly every cell. Default 1: nothing changes for existing scenes. Checks
+  S6-S8 of the `grid_store` suite.
+- **A grid edit reaches the live renderer whole.** `offset` and `shell` refit the grid's box before they edit
+  it, but the window (and headless `render()`) kept the box of the bake before, so the edited surface was drawn
+  out of place until something else marked the scene changed. Every grid edit now marks it.
 - **Scene files keep every operator (format 2).** `save_scene` wrote only an object's last union/subtraction/
   intersection and dropped twist, bend, shear, patterns, `tile`, `surface_roughen`, `as_surface` and `thicken`, so
   `box.union(a).subtraction(b)` reloaded without `a`, with no warning. Each object now saves its whole operator chain

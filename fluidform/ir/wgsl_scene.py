@@ -157,9 +157,14 @@ class SceneGrid:
 
     @property
     def tap(self) -> float:
-        """The grid normal's central-difference tap: a voxel (a detail brick's, with a detail layer)."""
-        return float(max(np.asarray(self.gsize, np.float32) / (np.asarray(self.res, np.float32) - 1.0))
-                     / max(int(self.detail), 1))
+        """A voxel: the grid normal's central-difference tap (over ``detail``, with a detail layer:
+        ``normal_tap``), and what the grid's field adds to the box distance outside the grid."""
+        return float(max(np.asarray(self.gsize, np.float32) / (np.asarray(self.res, np.float32) - 1.0)))
+
+    @property
+    def normal_tap(self) -> float:
+        """The grid normal's central-difference tap: a voxel, or a detail brick's with a detail layer."""
+        return self.tap / max(int(self.detail), 1)
 
 
 GRID_SLOTS = 14   # lo(3) hi(3) gsize(3) res(3) tap detail
@@ -1364,7 +1369,7 @@ fn grid_tap_field(p: vec3<f32>) -> f32 {{
 
 fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
     if (id != GRID_OBJ) {{ return surface_normal(o, p, fallback); }}
-    let h = P[OBJ[GRID_OBJ].y + 12u];
+    let h = P[OBJ[GRID_OBJ].y + 12u] / max(P[OBJ[GRID_OBJ].y + 13u], 1.0);   // a voxel, or a detail brick's
     let g = vec3<f32>(
         grid_tap_field(p + vec3<f32>(h, 0.0, 0.0)) - grid_tap_field(p - vec3<f32>(h, 0.0, 0.0)),
         grid_tap_field(p + vec3<f32>(0.0, h, 0.0)) - grid_tap_field(p - vec3<f32>(0.0, h, 0.0)),
