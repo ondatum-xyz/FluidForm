@@ -3,10 +3,10 @@
 FluidForm is a Python library for implicit geometry, aimed at design for 3D printing. Every shape is a signed distance field (SDF): a box, a gyroid lattice and an imported STL are all functions of position, so booleans, lattice infills and offsets compose without meshing. Scenes are drawn by a WGSL path tracer running on [wgpu](https://github.com/pygfx/wgpu-py); evaluating, meshing and exporting run on NumPy.
 
 <p align="center">
-  <img width="70%" alt="A graded-gyroid heat exchanger with a glass wall and a cut-away housing, path traced in FluidForm" src="https://raw.githubusercontent.com/GibbinsJosh/FluidForm/main/Renders/Light.png" />
+  <img width="70%" alt="A graded-gyroid heat exchanger with a glass wall and a cut-away housing, path traced in FluidForm" src="https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/Light.png" />
 </p>
 
-The [README](https://github.com/GibbinsJosh/FluidForm#readme) is the overview. This wiki is the manual.
+The [README](https://github.com/ondatum-xyz/FluidForm#readme) is the overview. This wiki is the manual.
 
 ## Where to start
 

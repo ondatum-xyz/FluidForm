@@ -21,7 +21,7 @@ Security problems go through a private report instead: see
 ## Setting up
 
 ```bash
-git clone https://github.com/GibbinsJosh/FluidForm.git
+git clone https://github.com/ondatum-xyz/FluidForm.git
 cd FluidForm
 python -m venv .venv && source .venv/bin/activate
 pip install -e .

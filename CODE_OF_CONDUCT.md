@@ -8,6 +8,6 @@ and not the person, and no harassment of any kind. This applies in issues,
 pull requests, discussions and anywhere else the project is represented.
 
 To report behaviour that breaks it, contact the maintainer privately
-through their [GitHub profile](https://github.com/GibbinsJosh). Reports are
+through the [ondatum-xyz organisation](https://github.com/ondatum-xyz). Reports are
 kept confidential. The maintainer may remove comments, commits and other
 contributions that break this code, and block people who repeat it.

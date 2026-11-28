@@ -103,7 +103,7 @@ can take hours. Each runner takes one job at a time. To set one up (use
    `~/actions-runner`.
 2. Configure with the token it shows, adding the label:
    ```bash
-   ./config.sh --url https://github.com/GibbinsJosh/FluidForm --token <TOKEN> --labels metal
+   ./config.sh --url https://github.com/ondatum-xyz/FluidForm --token <TOKEN> --labels metal
    ```
 3. Install it as a login service so it starts with your session (a launch
    agent runs in the GUI session, which Metal needs):
