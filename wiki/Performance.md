@@ -28,7 +28,7 @@ The cache makes a march step one lookup whatever the scene, which is what a scen
 | 2 mm grid, `grid_detail=4` (0.5 mm at the surface) | 107 + 800 MB | 31 | 52 |
 | 0.5 mm grid | 6.9 GB | not run | not run |
 
-The detail bake evaluates the objects at every fine sample of the near-surface cells (150 s for the assembly above, after an 8 s grid bake), so it suits a scene that is looked at more than it is edited. Grid edits (`offset`, `shell`, grid booleans) work on the grid alone and drop the bricks; the next bake from the objects restores them.
+The detail bake evaluates the objects at every fine sample of the near-surface cells (150 s for the assembly above, after an 8 s grid bake), so it suits a scene that is looked at more than it is edited. Grid edits (`offset`, `shell`, grid booleans) work on the grid alone and drop the bricks; the next bake from the objects restores them. The layer's size follows the surface's area, so a lattice that fills the grid would ask for several GB: a layer past `scene.grid_detail_max_bytes` (2 GB by default) is left out with a warning and the grid is drawn alone. The bake takes each object's field as a distance bound; where a field overstates distance (a strong twist or bend) a surface cell can be missed and is drawn from the grid alone.
 
 ## Compile-time costs, not runtime
 

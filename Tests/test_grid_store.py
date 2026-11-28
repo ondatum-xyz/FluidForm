@@ -23,12 +23,14 @@ renderer's grid sampler (Docs/plans/baked_grid_wgsl.md, step 1).
   S8  Scene.grid_detail: the bake adds the layer, the renderer's grid carries
       its factor and a finer normal tap, the lookup is nearer the objects, a
       render with the layer turned on after a first one is nearer the exact
-      render, and a grid edit drops the layer
+      render, a grid edit drops the layer and the render after it is the plain
+      grid's, and a layer past the memory limit is left out with a warning
 
 Run standalone:
     python Tests/test_grid_store.py
 """
 import sys
+import warnings
 from pathlib import Path
 
 import numpy as np
@@ -243,7 +245,8 @@ def test_scene_detail():
           and len(sc.grid_store.detail.bricks) > 0)
     g0, g1 = scene_grid(plain), scene_grid(sc)
     check("the renderer's grid carries the factor and a finer tap", g1.detail == 4 and g0.detail == 1
-          and abs(g1.tap * 4.0 - g0.tap) < 1e-6 * g0.tap, f"tap {g0.tap:.4f} -> {g1.tap:.4f}")
+          and g1.tap == g0.tap and abs(g1.normal_tap * 4.0 - g0.tap) < 1e-6 * g0.tap,
+          f"tap {g0.normal_tap:.4f} -> {g1.normal_tap:.4f}")
     lo, hi = np.asarray(sc.grid_bounds_min, np.float64), np.asarray(sc.grid_bounds_max, np.float64)
     q = lo + np.random.default_rng(13).random((200000, 3)) * (hi - lo)
     exact = sample_points(sc, q)
@@ -265,6 +268,31 @@ def test_scene_detail():
     check("a new factor rebakes the layer", sc.grid_store.factor == 2)
     sc.offset(0.05)
     check("a grid edit drops the layer", sc.grid_store.detail is None and scene_grid(sc).detail == 1)
+    # the live renderer follows (render() keeps grid edits; render_image's sync rebakes from the objects)
+    def frames(detail):
+        v = Scene(headless=True, sdf_cache=True, grid_detail=detail, res=(96, 96), objects=objs())
+        v.render()
+        v.offset(0.05)
+        for _ in range(40):                  # to the same sample count: the frames are then comparable
+            if v._rt_frame_count >= 8:
+                break
+            v.render()
+        return v, v.frame_image()
+    (lv, with_layer), (_, without) = frames(4), frames(1)
+    slot = lv._viewer.sync.ws.layout.grid
+    check("after a grid edit the renderer has the grid's refitted box", slot == scene_grid(lv))
+    d = float(np.abs(with_layer - without).mean())
+    check("after a grid edit the renderer's grid has no layer", lv.grid_store.detail is None and slot.detail == 1,
+          f"detail {slot.detail}")
+    check("... and its frame is the plain grid's", d < 1e-3, f"mean difference {d:.5f}")
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        small = Scene(headless=True, sdf_cache=True, grid_detail=4, objects=objs())
+        small.grid_detail_max_bytes = 1 << 20
+        small.sync_objects_to_gpu()
+        small._ensure_grid_clean()
+    check("a layer past the memory limit is left out with a warning",
+          small.grid_store.detail is None and any("detail layer" in str(x.message) for x in w))
     try:
         sc.grid_detail = 0
         check("a factor under 1 is refused", False)

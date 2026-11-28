@@ -15,7 +15,7 @@ from .fluid_system import FluidSystem
 from .undo_stack import UndoStack
 from .window_title import strip_fps_from_window_titles
 from . import __version__, grid_ops, scene_sampling
-from .grid_store import GridStore
+from .grid_store import DETAIL_MAX_BYTES, GridStore
 from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
     _apply_material,
@@ -965,6 +965,7 @@ class Scene:
         self.grid_store = GridStore(self.grid_res)
         self._grid_detail = 1
         self.grid_detail = grid_detail
+        self.grid_detail_max_bytes = DETAIL_MAX_BYTES   # most memory a detail layer may take
 
         # --- Volumetric Field Visualization (the Field tab) ---
         self.show_field_volumetric = 0
@@ -1020,7 +1021,8 @@ class Scene:
         reach = 2.0 * float(np.linalg.norm((gmax - gmin) / (np.array(self.grid_res) - 1.0)))
         evaluate = lambda pts: scene_sampling._evaluate_points(self, trees, idx, pts, "auto", False, reach)[0]
         self.grid_store.set_detail(
-            grid_store.bake_detail(self.grid_store.array, gmin, gmax, self._grid_detail, evaluate))
+            grid_store.bake_detail(self.grid_store.array, gmin, gmax, self._grid_detail, evaluate,
+                                   max_bytes=self.grid_detail_max_bytes))
 
     @property
     def grid_detail(self) -> int:
@@ -1032,7 +1034,12 @@ class Scene:
         grid as it is and adds, in the cells the surface passes through, bricks of samples at 1/f of its
         pitch (``grid_store.bake_detail``): the surface is drawn at that pitch, for memory that grows with
         the surface's area. The bricks describe the objects: a grid edit (offset, shell, a boolean) drops
-        them, and the next bake from the objects restores them."""
+        them, and the next bake from the objects restores them. Setting a new factor rebakes the grid from
+        the objects, like any other change to them, so grid edits made before it are lost. A layer that
+        would take more than ``grid_detail_max_bytes`` is not kept (a warning says so) and the grid is drawn
+        alone: a lattice that fills the grid has surface in nearly every cell. The bake takes the objects'
+        fields as distance bounds; where one overstates distance (a strong twist or bend, noise) a surface
+        cell can be missed and is then drawn from the grid alone. The factor is not saved in scene files."""
         return self._grid_detail
 
     @grid_detail.setter
@@ -1209,6 +1216,9 @@ class Scene:
     def _grid_edit(self, fn):
         """Apply ``fn`` (NumPy array -> array) to the baked grid (grid_ops)."""
         self.grid_store.set(fn(self.grid_store.array))
+        # The renderer's record of the grid follows on the next frame: the edit dropped any detail layer, and
+        # a growing edit refitted the grid's box before it (_require_grid).
+        self._scene_dirty = True
 
     def _grid_box(self):
         """The baked grid's world-space box, as float64 arrays."""

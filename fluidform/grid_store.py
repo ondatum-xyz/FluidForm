@@ -17,6 +17,7 @@ everywhere. It describes the objects as baked, so any :meth:`GridStore.set`
 """
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 
 import numpy as np
@@ -30,6 +31,10 @@ DETAIL_TOL = 0.05
 DETAIL_NEAR = 1.0
 #: The least slope a field is credited with when its values are turned into distances.
 DETAIL_SLOPE = 0.25
+#: The most memory a detail layer's bricks may take by default (``bake_detail``'s ``max_bytes``).
+DETAIL_MAX_BYTES = 2 << 30
+#: The most bricks a layer can index: the index is float32, exact to 2^24.
+DETAIL_MAX_BRICKS = 1 << 24
 
 
 @dataclass(eq=False)
@@ -50,7 +55,8 @@ class GridDetail:
         return self.index.nbytes + self.bricks.nbytes
 
 
-def bake_detail(grid, gmin, gmax, factor, evaluate, tol=DETAIL_TOL, near=DETAIL_NEAR, chunk=1 << 20):
+def bake_detail(grid, gmin, gmax, factor, evaluate, tol=DETAIL_TOL, near=DETAIL_NEAR, chunk=1 << 20,
+                max_bytes=DETAIL_MAX_BYTES):
     """A :class:`GridDetail` for ``grid`` (vertex samples over ``gmin..gmax``) from ``evaluate``, the field
     the grid was baked from ((n, 3) points -> distances).
 
@@ -63,7 +69,12 @@ def bake_detail(grid, gmin, gmax, factor, evaluate, tol=DETAIL_TOL, near=DETAIL_
     reach from it) and the cell's own smoothstep-trilinear interpolant misses a fine sample by more than
     ``tol`` fine pitches. A sample's distance is its value over the brick's slope there (central differences,
     held to ``DETAIL_SLOPE``..1), so a field scaled down to stay a bound keeps no more bricks than a true
-    distance."""
+    distance. A field that overstates distance can have a surface cell passed over here; it is then drawn
+    from the grid alone.
+
+    Returns None, with a warning, once the bricks would pass ``max_bytes`` (or ``DETAIL_MAX_BRICKS``): the
+    layer grows with the surface's area, and a lattice that fills the grid has surface in nearly every
+    cell."""
     f = int(factor)
     if f < 2:
         raise ValueError(f"a detail factor of at least 2, got {factor}")
@@ -98,20 +109,27 @@ def bake_detail(grid, gmin, gmax, factor, evaluate, tol=DETAIL_TOL, near=DETAIL_
     W = np.stack([np.prod(np.where([i, j, k], S, 1.0 - S), 1) for i in (0, 1) for j in (0, 1) for k in (0, 1)],
                  1).astype(np.float32)
     index = np.full(tuple(nc), -1.0, np.float32)
-    kept, bricks = [], []
+    kept, bricks, count = [], [], 0
+    most = min(DETAIL_MAX_BRICKS, int(max_bytes) // (4 * len(U)))
     step = max(1, int(chunk) // len(U))
-    for a in range(0, len(cells), step):
-        c = cells[a:a + step]
+    for start in range(0, len(cells), step):
+        c = cells[start:start + step]
         fv = np.asarray(evaluate((gmin + (c[:, None, :] + U[None]) * h).reshape(-1, 3)), np.float32)
         fv = fv.reshape(len(c), -1)
         cube = fv.reshape(len(c), f + 1, f + 1, f + 1)
-        slope = np.sqrt(sum(np.gradient(cube, h[a] / f, axis=a + 1) ** 2 for a in range(3))).reshape(len(c), -1)
+        slope = np.sqrt(sum(np.gradient(cube, h[ax] / f, axis=ax + 1) ** 2 for ax in range(3))).reshape(len(c), -1)
         dist = np.abs(fv) / np.clip(slope, DETAIL_SLOPE, 1.0)
         cv = np.stack([q[c[:, 0], c[:, 1], c[:, 2]] for q in corner], 1)
         coarse = sum(cv[:, q:q + 1] * W[None, :, q] for q in range(8))
         keep = (dist.min(1) <= near * diag / f) & (np.abs(fv - coarse).max(1) > tol * h.min() / f)
         kept.append(c[keep])
         bricks.append(fv[keep])
+        count += int(keep.sum())
+        if count > most:
+            warnings.warn(f"the grid's detail layer (factor {f}) needs over {most} bricks "
+                          f"({most * 4 * len(U) / 2 ** 20:.0f} MB) and is left out: the grid is drawn alone. "
+                          f"Use a lower factor, or raise the limit (Scene.grid_detail_max_bytes).", stacklevel=2)
+            return None
     kept = np.concatenate(kept) if kept else np.zeros((0, 3), np.int64)
     index[kept[:, 0], kept[:, 1], kept[:, 2]] = np.arange(len(kept), dtype=np.float32)
     data = np.concatenate(bricks) if bricks else np.zeros((0, len(U)), np.float32)
