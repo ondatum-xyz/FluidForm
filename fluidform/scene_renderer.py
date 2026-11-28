@@ -1170,6 +1170,7 @@ class Scene:
     def _grid_edit(self, fn):
         """Apply ``fn`` (NumPy array -> array) to the baked grid (grid_ops)."""
         self.grid_store.set(fn(self.grid_store.array))
+        self._scene_dirty = True      # the renderer redraws from the edited grid
 
     def _grid_box(self):
         """The baked grid's world-space box, as float64 arrays."""
@@ -1369,7 +1370,7 @@ class Scene:
         o = np.array([float(origin[0]), float(origin[1]), float(origin[2])], np.float64)
         d = np.array([float(direction[0]), float(direction[1]), float(direction[2])], np.float64)
         d /= np.linalg.norm(d)
-        self.sync_objects_to_gpu()
+        self.sync_objects_to_gpu(_keep_grid_edits=True)
         ws = wgsl_inputs(self)[0]
         depth, obj = ws.trace_ray(o, d, t_max=float(max_dist))
         if obj < 0 or depth < 0:
@@ -1404,6 +1405,8 @@ class Scene:
 
     def closest_point(self, point):
         """Find the closest surface point to `point`.
+
+        Measured on the objects: grid edits (offset, shell...) are not included.
 
         Parameters
         ----------
@@ -1490,11 +1493,17 @@ class Scene:
         new_objects[index] = obj
         self.replace_objects(new_objects)
 
-    def sync_objects_to_gpu(self):
+    def sync_objects_to_gpu(self, _keep_grid_edits=False):
         """Mark the objects changed: the scene box, the SDF grid and the
-        renderer's accumulation are rebuilt from the objects' IR lazily."""
+        renderer's accumulation are rebuilt from the objects' IR lazily.
+
+        A rebake of the grid discards its edits (offset, shell...).
+        ``_keep_grid_edits`` is for the renderer's own sync before a first
+        frame or an image, where nothing changed the objects: a grid that
+        holds edits is then left as it is."""
         self._bounds_dirty = True
-        self._grid_dirty = True
+        if not (_keep_grid_edits and self._grid_edits):
+            self._grid_dirty = True
         # Phase 8: signal render() to restart RT accumulation gracefully.
         self._scene_dirty = True
 
@@ -2295,7 +2304,7 @@ class Scene:
         if why is not None:
             raise RuntimeError(f"the WGSL renderer can't render this scene ({why})")
         from .ir.from_scene import wgsl_inputs
-        self.sync_objects_to_gpu()
+        self.sync_objects_to_gpu(_keep_grid_edits=True)
         ws, mats, lights, env = wgsl_inputs(self)
         img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
                             max_bounces=bounces, seed=int(seed))
