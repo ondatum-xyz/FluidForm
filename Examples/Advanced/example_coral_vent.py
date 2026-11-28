@@ -123,11 +123,11 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "Basic"))   # example_coral_cores
 import example_coral_cores as cc  # noqa: E402
 
-from fluidform.evolving_section import (DiscSplittingSection, EvolvingSection, SectionStrip,  # noqa: E402
-                                       SplittingSection, TransitionSection)
-from fluidform.custom_sdf import CustomSDF  # noqa: E402
-from fluidform.geometry_object import GeometryObject, Material  # noqa: E402
-from fluidform.scene_renderer import BuildVolume, Camera, Scene  # noqa: E402
+from fluidform import (  # noqa: E402
+    BuildVolume, Camera, CustomSDF, DiscSplittingSection, EvolvingSection,
+    GeometryObject, Material, Scene, SectionStrip, SplittingSection,
+    TransitionSection,
+)
 
 # ── Layout along the axis (mm) ───────────────────────────────────────────────
 Y_BUD0 = 54.0           # the budding starts (the inlet zone, with the side port, sits in the trunk below)
