@@ -143,24 +143,24 @@ Added 28 November 2026.
    cache on, the surface is only as sharp as the 256³ grid's pitch.
    `grid_detail = f` adds bricks of samples at 1/f of that pitch in the
    cells the surface passes through, so memory grows with the surface's
-   area instead of the cube of the refinement. Open before it merges:
-   - **A grid edit after a detail bake corrupts the render.** `offset`,
-     `shell`, booleans and smoothing drop the bricks, but the renderer's
-     grid slots still say they exist and the shader reads past the buffer.
-     Resync the grid on every edit, and add a test that edits a baked
-     detail grid and compares against `grid_detail=1`.
-   - **Bound the memory.** One radius-5 sphere at `grid_detail=4` takes
-     about 270 MB; a lattice infill would ask for several GB. Estimate
-     from the candidate cells before the fine pass, then warn or lower the
-     factor.
-   - **Split the tap slot.** The grid's normal tap and the one-voxel offset
-     outside the grid box share a parameter slot; the offset now shrinks
-     with the tap.
-   - **Document the limits:** fields that overstate distance (twist, bend,
-     noise) can miss cells, and `grid_detail` is not written to scene
-     files.
-   - **Run the full suite and the goldens** on the branch; only the grid,
-     sampling and renderer suites have been run.
+   area instead of the cube of the refinement. Settled on the PR's branch:
+   - **A grid edit after a detail bake** no longer corrupts the render:
+     every grid edit marks the scene changed, and a `grid_store` check
+     edits a baked detail grid and compares the live frame against
+     `grid_detail=1`.
+   - **Memory is bounded.** The detail bake stops with a warning once the
+     bricks would pass `Scene.grid_detail_max_bytes` (2 GiB by default) or
+     2^24 bricks, and the scene renders from the plain grid. It does not
+     lower the factor by itself.
+   - **The tap slot is split:** `SceneGrid.tap` is a voxel, `normal_tap`
+     the brick's pitch.
+   - **The limits are documented** (the `grid_detail` docstring; the wiki's
+     Performance page for the first): fields that overstate distance can
+     miss cells, and `grid_detail` is not written to scene files.
+   - **The full suite and the goldens pass** on the branch.
+
+   Still open: writing `grid_detail` to scene files, a controls-panel
+   control, and the detail bake's time (150 s on a 13-object assembly).
 
 ## Before the repository goes public
 

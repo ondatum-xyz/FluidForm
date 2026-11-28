@@ -146,20 +146,28 @@ class SceneGrid:
     ``analytic`` is ``Scene.has_analytic_layer``: the march then takes the
     minimum of the grid and every object (so the objects as they are override
     the grid's edits); without it only the grid is marched and
-    the objects are kept to say which one owns a grid hit."""
+    the objects are kept to say which one owns a grid hit. ``detail`` is the
+    factor of the store's detail layer (``grid_store.GridDetail``), 1 without one."""
     lo: tuple
     hi: tuple
     gsize: tuple
     res: tuple = (256, 256, 256)
     analytic: bool = False
+    detail: int = 1
 
     @property
     def tap(self) -> float:
-        """The grid normal's central-difference tap: a voxel."""
+        """A voxel: the grid normal's central-difference tap (over ``detail``, with a detail layer:
+        ``normal_tap``), and what the grid's field adds to the box distance outside the grid."""
         return float(max(np.asarray(self.gsize, np.float32) / (np.asarray(self.res, np.float32) - 1.0)))
 
+    @property
+    def normal_tap(self) -> float:
+        """The grid normal's central-difference tap: a voxel, or a detail brick's with a detail layer."""
+        return self.tap / max(int(self.detail), 1)
 
-GRID_SLOTS = 13   # lo(3) hi(3) gsize(3) res(3) tap
+
+GRID_SLOTS = 14   # lo(3) hi(3) gsize(3) res(3) tap detail
 
 
 @dataclass
@@ -417,7 +425,7 @@ class SceneLayout:
         lo, hi = np.asarray(g.lo, np.float32), np.asarray(g.hi, np.float32)
         b = self.grid_base
         self.params[b:b + GRID_SLOTS] = [*lo, *hi, *np.asarray(g.gsize, np.float32),
-                                         *np.asarray(g.res, np.float32), g.tap]
+                                         *np.asarray(g.res, np.float32), g.tap, float(g.detail)]
         self.bounds[self.grid_obj] = (lo - _PAD, hi + _PAD)
 
     def set_grid(self, grid: SceneGrid) -> None:
@@ -1230,6 +1238,9 @@ fn eval_obj_raw(i: u32, p: vec3<f32>) -> f32 {{ return cut(p, eval_obj_bare(i, p
 # gmin..gmax in C order. Smoothstep-trilinear inside the box, 100 for a
 # neighbour past the last index, the distance to the box + 0.1 outside it.
 # gsize is passed rather than derived, as the box size the lookup divides by.
+# With a detail layer (detail > 1, grid_store.GridDetail) GRID continues with one
+# value a cell (its brick's row, or -1) and then the bricks, (detail + 1)^3 vertex
+# samples each; a cell with a brick is plain trilinear in it.
 # Plain WGSL (no format braces).
 SCENE_GRID_FN = """
 fn scene_grid_fetch(I: vec3<i32>, res: vec3<i32>) -> f32 {
@@ -1237,11 +1248,34 @@ fn scene_grid_fetch(I: vec3<i32>, res: vec3<i32>) -> f32 {
     return GRID[u32((I.x * res.y + I.y) * res.z + I.z)];
 }
 
+fn scene_grid_brick(at: u32, n1: u32, u: vec3<f32>) -> f32 {
+    let top = f32(n1) - 2.0;
+    let b = clamp(floor(u), vec3<f32>(0.0), vec3<f32>(top));
+    let f = u - b;
+    let k = at + (u32(b.x) * n1 + u32(b.y)) * n1 + u32(b.z);
+    let c00 = mix(GRID[k], GRID[k + n1 * n1], f.x);
+    let c10 = mix(GRID[k + n1], GRID[k + n1 * n1 + n1], f.x);
+    let c01 = mix(GRID[k + 1u], GRID[k + n1 * n1 + 1u], f.x);
+    let c11 = mix(GRID[k + n1 + 1u], GRID[k + n1 * n1 + n1 + 1u], f.x);
+    return mix(mix(c00, c10, f.y), mix(c01, c11, f.y), f.z);
+}
+
 fn sample_scene_grid(p: vec3<f32>, gmin: vec3<f32>, gmax: vec3<f32>, gsize: vec3<f32>,
-                     res: vec3<i32>) -> f32 {
+                     res: vec3<i32>, detail: i32) -> f32 {
     if (all(p >= gmin) && all(p <= gmax)) {
         let gp = (p - gmin) / gsize * (vec3<f32>(res) - 1.0);
         let base = floor(gp);
+        if (detail > 1) {
+            let cells = res - vec3<i32>(1);
+            let c = clamp(vec3<i32>(base), vec3<i32>(0), cells - vec3<i32>(1));
+            let n_grid = u32(res.x) * u32(res.y) * u32(res.z);
+            let row = GRID[n_grid + (u32(c.x) * u32(cells.y) + u32(c.y)) * u32(cells.z) + u32(c.z)];
+            if (row >= 0.0) {
+                let n1 = u32(detail) + 1u;
+                let at = n_grid + u32(cells.x) * u32(cells.y) * u32(cells.z) + u32(row) * n1 * n1 * n1;
+                return scene_grid_brick(at, n1, (gp - vec3<f32>(c)) * f32(detail));
+            }
+        }
         var f = gp - base;
         f = f * f * (3.0 - 2.0 * f);
         let b = vec3<i32>(base);
@@ -1272,7 +1306,7 @@ fn scene_grid_obj(p: vec3<f32>, b: u32) -> f32 {{
     if (any(q > vec3<f32>(0.0))) {{ return length(q) + P[b + 12u]; }}
     return sample_scene_grid(p, vec3<f32>(P[b], P[b + 1u], P[b + 2u]), vec3<f32>(P[b + 3u], P[b + 4u], P[b + 5u]),
                              vec3<f32>(P[b + 6u], P[b + 7u], P[b + 8u]),
-                             vec3<i32>(i32(P[b + 9u]), i32(P[b + 10u]), i32(P[b + 11u])));
+                             vec3<i32>(i32(P[b + 9u]), i32(P[b + 10u]), i32(P[b + 11u])), i32(P[b + 13u]));
 }}
 """
 
@@ -1335,7 +1369,7 @@ fn grid_tap_field(p: vec3<f32>) -> f32 {{
 
 fn hit_normal(id: u32, o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
     if (id != GRID_OBJ) {{ return surface_normal(o, p, fallback); }}
-    let h = P[OBJ[GRID_OBJ].y + 12u];
+    let h = P[OBJ[GRID_OBJ].y + 12u] / max(P[OBJ[GRID_OBJ].y + 13u], 1.0);   // a voxel, or a detail brick's
     let g = vec3<f32>(
         grid_tap_field(p + vec3<f32>(h, 0.0, 0.0)) - grid_tap_field(p - vec3<f32>(h, 0.0, 0.0)),
         grid_tap_field(p + vec3<f32>(0.0, h, 0.0)) - grid_tap_field(p - vec3<f32>(0.0, h, 0.0)),
