@@ -655,7 +655,8 @@ fn env(k: u32) -> vec4<f32> { return MAT[u32(C[27]) + k]; }
 # C[141] its alpha, C[142] the plate height, C[143] its tolerance; C[144] the
 # feature tint on, C[145..147] the mask's shape, C[148..150] its corner,
 # C[152..154] its cell, C[155] its alpha; C[156] where the mask starts in FEAT
-# (after one skip flag per object).
+# (after one skip flag per object). C[157] the exposure (progressive kernels), C[158] the
+# low-resolution look (``material``, the path kernel).
 # Plain WGSL.
 _EDIT_FN = """
 fn sd_box(p: vec3<f32>, b: vec3<f32>) -> f32 {
@@ -1461,7 +1462,7 @@ fn paint_axes(row: u32, p: vec3<f32>) -> Mat {{
 
 const OOB_RED: vec3<f32> = vec3<f32>(1.0, 0.08, 0.08);
 
-fn material(obj: u32, p: vec3<f32>) -> Mat {{
+fn material_full(obj: u32, p: vec3<f32>) -> Mat {{
     let k = 4u * obj;
     if (PAINT) {{
         let pr = MAT[k + 3u];
@@ -1474,6 +1475,18 @@ fn material(obj: u32, p: vec3<f32>) -> Mat {{
         a = vec4<f32>(mix(a.xyz, OOB_RED, 0.8), a.w);
     }}
     return Mat(a, MAT[k + 1u], MAT[k + 2u]);
+}}
+
+// C[158] > 0: the low-resolution look (``Scene.render_mode = "low"``): every surface
+// opaque, non-metallic and uncoated, so it shades as plain Lambert plus ambient. A
+// reference image (paint kind 2) keeps its see-through opacity.
+fn material(obj: u32, p: vec3<f32>) -> Mat {{
+    var m = material_full(obj, p);
+    if (C[158] > 0.5 && !(PAINT && abs(MAT[4u * obj + 3u].x - 2.0) < 0.5)) {{
+        m.a.w = 0.0;
+        m.c = vec4<f32>(1.0, m.c.y, 0.0, 0.0);
+    }}
+    return m;
 }}
 """
 _TEX_FN = """
@@ -2120,6 +2133,8 @@ fn main(@builtin(global_invocation_id) gid: vec3<u32>) {{
             thr = thr * medium;
             medium = vec3<f32>(1.0);
             color = color + thr * shade_surface(obj, p, rd, n);
+            // the low-resolution look (C[158]): direct light and ambient only, no bounce
+            if (C[158] > 0.5) {{ terminated = true; break; }}
         }} else {{
             color = color + thr * m1.xyz;
         }}

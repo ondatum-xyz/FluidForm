@@ -6,6 +6,13 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A low-resolution render mode for quick previews.** `scene.render_mode = "low"` (or `Scene(render_mode="low")`,
+  or Look: Low on the Render tab) draws every surface opaque, non-metallic and without clearcoat, and ends each
+  path at its first hit: direct light with shadows plus ambient, no glass, refraction or reflections. A pixel's
+  inside settles in about 4 samples, so the window goes idle quickly; `render_image` follows the mode too. The
+  materials are not changed, and `"full"` (the default) gives back the path-traced look exactly. A reference
+  image keeps its opacity. The path kernel reads the mode from `C[158]` (`PathSession.low`). Checks L1-L7 of
+  the new `low_res_mode` suite.
 - **`Scene.grid_detail`: a finer SDF cache where the surface is.** With `sdf_cache=True` a march step is one grid
   lookup however many objects the scene has, but the surface is only as sharp as the grid's pitch, and a finer grid
   costs memory and bake time with the cube of the refinement. `Scene(sdf_cache=True, grid_detail=f)` (or

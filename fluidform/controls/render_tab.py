@@ -1,4 +1,4 @@
-"""Render tab — quality, OOB mode, visibility, SDF cache, camera, shortcuts."""
+"""Render tab — quality (full or low-resolution look), OOB mode, visibility, SDF cache, camera, shortcuts."""
 
 from .widgets import section, hint, readout, cycle_button, button_row, slider_int
 
@@ -6,15 +6,25 @@ from .widgets import section, hint, readout, cycle_button, button_row, slider_in
 def draw(gui, renderer, state):
     r = renderer
 
-    if section(gui, state, "render_quality", "Render Quality", summary="Path traced"):
+    low = r.render_mode == "low"
+    if section(gui, state, "render_quality", "Render Quality", summary="Low resolution" if low else "Path traced"):
         # The window always path traces progressively (a cheap preview while the
-        # camera moves), so there is no tier to pick; the bounces still apply.
+        # camera moves); the look picks full path tracing or the low-resolution
+        # preview (Scene.render_mode), and the bounces apply to the full look.
+        looks = ["Full", "Low"]
+        picked = cycle_button(gui, int(low), looks, prefix="Look: ")
+        if picked != int(low):
+            r.render_mode = "low" if picked == 1 else "full"
+            low = picked == 1
         readout(gui, f"Samples: {r._rt_frame_count}")
-        bounces = int(r.rt_max_bounces)
-        new_bounces = slider_int(gui, "Bounces", bounces, 1, 8)
-        if new_bounces != bounces:
-            r.rt_max_bounces = int(new_bounces)
-        hint(gui, "More bounces show more through glass and reflections, but each sample is slower")
+        if low:
+            hint(gui, "Low: opaque and unreflective, direct light only. Settles in a few samples")
+        else:
+            bounces = int(r.rt_max_bounces)
+            new_bounces = slider_int(gui, "Bounces", bounces, 1, 8)
+            if new_bounces != bounces:
+                r.rt_max_bounces = int(new_bounces)
+            hint(gui, "More bounces show more through glass and reflections, but each sample is slower")
 
     modes = ["Clip", "Red", "On"]
     if section(gui, state, "oob_visibility", "OOB & Visibility", summary=f"OOB {modes[r.oob_mode]}"):

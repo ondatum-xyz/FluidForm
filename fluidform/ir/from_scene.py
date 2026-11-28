@@ -205,7 +205,8 @@ class SceneSync:
         self.ws = ws
         self._keys = [group_key(t) for t in ws.layout.trees]
         self._values = [list(map(float, _param_values(t))) for t in ws.layout.trees]
-        self.session = ws.session(self.res, mats, lights, env, **self.session_kw)
+        self.session = ws.session(self.res, mats, lights, env, low=getattr(sc, "render_mode", "full") == "low",
+                                  **self.session_kw)
         self._view = self._read_view()
         self._pushed = self._view
         self._field_state = self._fields["field"]
