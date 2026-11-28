@@ -48,8 +48,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   pushing before breaks `redo()`), and material presets that don't exist in three `primitives.py` examples.
 - **No Taichi left in the tooling.** `requirements.txt` no longer pins `taichi`; `Renders/generate_renders.py`
   and `generate_coral_renders.py` run without it; HDRI and reference images load through `imageio.v2` (no
-  deprecation warning). `Renders/generate_cinematic_orbit.py` still targets the old renderer.
+  deprecation warning).
 - **Examples:** docstrings no longer point at a Ray Trace mode, a Direct tier or `E`/`H` keys that 0.4.0 removed.
+
+- **Ready for outside contributors.** `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue templates and
+  a pull request template. Pull requests from forks run on a GitHub-hosted runner, never on the self-hosted Mac
+  (`Docs/TESTING.md`). `Docs/RELEASE_ROADMAP.md` lists what is left before the repository is made public.
+- **`Renders/generate_cinematic_orbit.py` runs on the current renderer** (it still imported Taichi). Writing the
+  `.mp4` needs `imageio[ffmpeg]`, and the script says so.
 
 ## 0.4.1 (23 November 2026)
 

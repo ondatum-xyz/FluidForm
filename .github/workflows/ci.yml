@@ -10,12 +10,19 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
     paths-ignore: ["**.md", "Docs/**", "wiki/**", "Renders/**", "LICENSE"]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 # Runs on the maintainer's Mac mini (self-hosted runner labelled `ci`, see
 # Docs/TESTING.md), not GitHub-hosted runners. Jobs queue while it's offline.
+# A pull request from a fork never reaches that machine: every self-hosted
+# job is limited to this repository's own branches (a fork's code would run
+# with the runner's user account), and the `fork` job at the bottom runs the
+# same checks for forks on a GitHub-hosted runner instead.
 # Suites tagged needs_gpu (they assert on a wgpu adapter) are left to
 # gpu-metal.yml; the rest use wgpu when the runner has an adapter and fall
 # back to NumPy otherwise.
@@ -27,6 +34,7 @@ env:
 jobs:
   package:
     name: Build and check the package
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64, ci]
     steps:
       - uses: actions/checkout@v4
@@ -51,6 +59,7 @@ jobs:
   # Windows wheels are no longer smoke-tested (the package is pure Python).
   smoke:
     name: Smoke (macOS, py${{ matrix.python }})
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, macOS, ARM64, ci]
     strategy:
       fail-fast: false
@@ -78,7 +87,10 @@ jobs:
   # everything). Draft PRs skip it; package and smoke still run.
   tests:
     name: Tests (py${{ matrix.python }}${{ matrix.python == '3.10' && ', minimum dependency versions' || '' }})
-    if: github.event_name == 'push' || !github.event.pull_request.draft
+    if: >-
+      github.event_name == 'push' ||
+      (!github.event.pull_request.draft &&
+       github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: [self-hosted, macOS, ARM64, ci]
     strategy:
       fail-fast: false
@@ -99,5 +111,29 @@ jobs:
       - name: Install with the latest dependencies
         if: matrix.python != '3.10'
         run: pip install -e . "pytest<9.2"
+      - name: Run suites
+        run: python Tests/run_tests.py $SKIP_TAGS
+
+  # Pull requests from forks: GitHub-hosted, so nothing from a fork runs on
+  # the maintainer's machine. One Python, latest dependencies. The hosted
+  # macOS runners have no usable GPU adapter, so the renderer suites fall back
+  # or are skipped by tag as above.
+  fork:
+    name: Fork PR (GitHub-hosted, py3.12)
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name != github.repository &&
+      !github.event.pull_request.draft
+    runs-on: macos-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e . "pytest<9.2" build twine
+      - run: python -m build && twine check --strict dist/*
       - name: Run suites
         run: python Tests/run_tests.py $SKIP_TAGS
