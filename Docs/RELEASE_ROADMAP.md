@@ -43,7 +43,7 @@ API reference and an examples gallery; Phase 5 (PyPI) has not started.
 Install a tagged version from another project:
 
 ```bash
-pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.0"
+pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.1.0"
 ```
 
 ---

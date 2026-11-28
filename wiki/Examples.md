@@ -128,9 +128,9 @@ Three renders are kept in the repository under `Renders/`.
 
 | Image | Scene |
 |---|---|
-| ![Heat exchanger, Classic theme](https://raw.githubusercontent.com/GibbinsJosh/FluidForm/main/Renders/Light.png) | `Advanced/example_heat_exchanger.py`, Classic theme. |
-| ![Heat exchanger, Dark theme](https://raw.githubusercontent.com/GibbinsJosh/FluidForm/main/Renders/Dark.png) | The same scene, Dark theme. |
-| ![Chain coral core](https://raw.githubusercontent.com/GibbinsJosh/FluidForm/main/Renders/coral/chain_dark.png) | The `chain` core from `Basic/example_coral_cores.py`. |
+| ![Heat exchanger, Classic theme](https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/Light.png) | `Advanced/example_heat_exchanger.py`, Classic theme. |
+| ![Heat exchanger, Dark theme](https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/Dark.png) | The same scene, Dark theme. |
+| ![Chain coral core](https://raw.githubusercontent.com/ondatum-xyz/FluidForm/main/Renders/coral/chain_dark.png) | The `chain` core from `Basic/example_coral_cores.py`. |
 
 ## Writing your own
 
