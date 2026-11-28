@@ -114,9 +114,7 @@ from scipy.optimize import brentq
 ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(ROOT))
 
-from fluidform.custom_sdf import CustomSDF                           # noqa: E402
-from fluidform.geometry_object import Material                       # noqa: E402
-from fluidform.scene_renderer import Camera, Scene                   # noqa: E402
+from fluidform import Camera, CustomSDF, Material, Scene  # noqa: E402
 
 # ── Process (desktop DLP / MSLA resin) ───────────────────────────────────────
 MIN_CHANNEL = 0.5     # mm, narrowest channel that drains
@@ -471,7 +469,6 @@ def _model(d):
     D = diffusivity()
     mu_m = mix_viscosity()
     tau_req = tau_needed()
-    tan = math.tan(math.radians(TAPER_DEG))
 
     # tau along the chip, from the channel face: d tau / dy = D H W^2 / (Q lam^2 w(y)) (stripes thin with w)
     def dtau(w_mm):
