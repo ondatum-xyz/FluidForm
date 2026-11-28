@@ -33,7 +33,7 @@ There is no Taichi dependency. Versions before 0.4 used Taichi; 0.4.0 removed it
 ## Install
 
 ```bash
-git clone https://github.com/GibbinsJosh/FluidForm.git
+git clone https://github.com/ondatum-xyz/FluidForm.git
 cd FluidForm
 python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
@@ -45,7 +45,7 @@ pip install -e .
 To use a tagged version from another project without keeping a clone:
 
 ```bash
-pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.4.0"
+pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.1"
 ```
 
 One optional extra exists: `pip install -e ".[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing on this wiki needs it.

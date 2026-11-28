@@ -19,6 +19,11 @@ the CamelCase names kept as deprecated aliases. Phase 3 (CI) in progress on
 import, SNode-tree limits, the Taichi pace risk) are resolved by removal; the
 rest of this page is the record as written.
 
+**Update (28 November 2026, 0.4.1 plus unreleased fixes):** what is left
+before the repository is made public is in "Before the repository goes
+public" below. Phases 1 to 3 are done; Phase 4 is done except the generated
+API reference and an examples gallery; Phase 5 (PyPI) has not started.
+
 ---
 
 ## Where it stands (0.1.0)
@@ -38,7 +43,7 @@ rest of this page is the record as written.
 Install a tagged version from another project:
 
 ```bash
-pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.0"
+pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.1.0"
 ```
 
 ---
@@ -156,6 +161,50 @@ Added 28 November 2026.
      files.
    - **Run the full suite and the goldens** on the branch; only the grid,
      sampling and renderer suites have been run.
+
+## Before the repository goes public
+
+Added 28 November 2026. Making the repository public is separate from, and
+comes before, the PyPI release in Phase 6.
+
+Done:
+
+- Code review of the package, the examples and the wiki, with the fixes
+  merged (#293, #295, #297). The wiki in `wiki/` describes 0.4.1.
+- `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue templates
+  and a pull request template.
+- Fork pull requests no longer run on the self-hosted Mac (`ci.yml`).
+- History checked for credentials and personal paths: none found.
+
+For the owner:
+
+1. **Actions settings.** A public repository with a self-hosted runner
+   depends on fork pull requests needing approval before they run
+   (`Docs/TESTING.md`). GitHub only shows that setting on a public
+   repository, and its default covers first-time contributors only, so:
+   stop the runners on the Mac, make the repository public, set
+   Settings → Actions → General → "Approval for running fork pull request
+   workflows from contributors" to require approval for all outside
+   collaborators, then start the runners again.
+2. **Private vulnerability reporting.** Settings → Code security: turn it
+   on; `SECURITY.md` sends reporters there.
+3. **Author emails in history.** Commits carry two personal addresses.
+   Rewriting them means rewriting all history and every tag; leaving them
+   is the usual choice. Set a `noreply` address for future commits if
+   wanted.
+4. **Repository size.** The pack is about 165 MB, mostly two old versions
+   of `Renders/cinematic_orbit.mp4` (57 MB and 20 MB) that are no longer
+   in the tree. Removing them also means rewriting history; do it before
+   going public or not at all.
+5. **Where the wiki is published.** `wiki/` uses GitHub-wiki links
+   (`[Installation](Installation)`), which only resolve on a GitHub wiki.
+   Either enable the wiki and push `wiki/` to it, or convert the links and
+   publish with MkDocs on GitHub Pages.
+6. **Stale branches and issues.** Delete the merged remote branches;
+   close #202 (done in bede1b1), and #210 and #235 if the branches they
+   refer to are abandoned.
+7. **Description and topics** on the repository page.
+8. **Tag 0.4.2** once `Scene.grid_detail` (above) is merged or deferred.
 
 ## Phase 6 — Public release
 

@@ -19,14 +19,14 @@ It's built for two audiences at once: engineers who need precise, printable latt
 - **No topology to manage.** Booleans, blends, and lattices are just SDF math — no mesh cleanup, no non-manifold errors.
 - **Infinite resolution.** Geometry is evaluated analytically at render time, then only meshed (via marching cubes) when you actually need an STL.
 - **Physically accurate infill.** TPMS lattices (Gyroid, Schwarz P/D, Lidinoid, Neovius, …) are the same surfaces used in real AM lattice design — not an approximation.
-- **Everything is live.** Change a parameter, drag a slider, and the GPU ray marcher redraws at interactive frame rates.
+- **Everything is live.** Change a parameter, drag a slider, and the GPU path tracer redraws at interactive frame rates.
 
 ---
 
 ## Installation
 
 ```bash
-git clone https://github.com/GibbinsJosh/FluidForm.git
+git clone https://github.com/ondatum-xyz/FluidForm.git
 cd FluidForm
 pip install -e .
 ```
@@ -34,10 +34,10 @@ pip install -e .
 To use a tagged version from another project without cloning:
 
 ```bash
-pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.4.0"
+pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.4.1"
 ```
 
-FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) is the plan for getting there.
+FluidForm isn't on PyPI yet; [Docs/RELEASE_ROADMAP.md](Docs/RELEASE_ROADMAP.md) is the plan for getting there. It is alpha software: the API can change between minor versions, and [Docs/CHANGELOG.md](Docs/CHANGELOG.md) records what did.
 
 **Requirements:** Python 3.10–3.14 and, for rendering, a GPU that wgpu can drive (Metal, Vulkan or Direct3D 12). The window and `Scene.render_image` are a WGSL path tracer on wgpu. Building geometry, `obj.evaluate(points)`, voxel bakes and STL/STEP export run on NumPy and need no GPU.
 
@@ -74,7 +74,7 @@ the top-level names instead.
 python main.py
 ```
 
-For everything else — the full primitive and lattice catalogue, materials, mesh import/export, fields, fluid simulation, the controls panel, and 20+ runnable examples — see **the [Wiki](https://github.com/GibbinsJosh/FluidForm/wiki)**.
+For everything else (the full primitive and lattice catalogue, materials, mesh import/export, fields, fluid simulation, the controls panel, and 35+ runnable examples) see **the [wiki](wiki/Home.md)**.
 
 ---
 
@@ -90,7 +90,7 @@ For everything else — the full primitive and lattice catalogue, materials, mes
 | **Rendering** | GPU sphere tracing with BVH acceleration in a progressive multi-bounce path tracer (WGSL on wgpu) |
 | **UI** | Built-in controls panel (rendering, lighting, slicing, per-object, materials, fields, fluid) with typed numeric entry and live readouts — no code changes needed to tweak a scene |
 
-See the [Wiki Home](https://github.com/GibbinsJosh/FluidForm/wiki) page for a full tour, or jump straight to [Examples](Examples/README.md) for 20+ runnable scenes.
+See the [wiki home page](wiki/Home.md) for a full tour, or jump straight to [Examples](Examples/README.md) for 35+ runnable scenes.
 
 ---
 
@@ -108,7 +108,7 @@ See the [Wiki Home](https://github.com/GibbinsJosh/FluidForm/wiki) page for a fu
 | `G` | Toggle reference objects |
 | `ESC` | Quit |
 
-The **Controls panel** (`show_controls=True`) exposes rendering quality, lighting, slicing, per-object toggles, and more live — see [Controls Panel](https://github.com/GibbinsJosh/FluidForm/wiki/Controls-Panel) on the wiki.
+The **Controls panel** (`show_controls=True`) exposes rendering quality, lighting, slicing, per-object toggles, and more live — see [Controls Panel](wiki/Controls-Panel.md) on the wiki.
 
 ---
 
@@ -125,6 +125,15 @@ The **Controls panel** (`show_controls=True`) exposes rendering quality, lightin
   when a scene first renders; there's no kernel cache to warm.
 - **Custom shapes.** Write your own SDF as a `CustomSDF` (WGSL plus a NumPy
   twin); see [Docs/DIRECT_SDF_TO_IR.md](Docs/DIRECT_SDF_TO_IR.md).
+
+---
+
+## Contributing
+
+Bug reports, and reports from Vulkan and Direct3D 12 machines, are the most
+useful thing right now. [CONTRIBUTING.md](CONTRIBUTING.md) covers setting up,
+running the tests and what a pull request needs;
+[SECURITY.md](SECURITY.md) covers reporting a vulnerability privately.
 
 ---
 

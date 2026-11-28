@@ -10,7 +10,8 @@ Scene._setup_default_lights in fluidform/scene_renderer.py) — for an
 under-lit, glass-glowing-in-the-dark look.
 
 No window is opened — a headless Scene renders through wgpu with no OS
-window, so this runs on any machine with a GPU, display or not.
+window, so this runs on any machine with a GPU, display or not. Writing the
+.mp4 needs imageio's ffmpeg plugin: pip install "imageio[ffmpeg]".
 
 Usage:
     python Renders/generate_cinematic_orbit.py
@@ -24,9 +25,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True)
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -49,9 +47,9 @@ def build_scene(res: tuple[int, int]) -> Scene:
 
     gyroid_sheet = Gyroid(period=10.0, thickness=0.5, lattice_type='sheet')
 
-    box_1 = Box(center=ti.Vector([-25.0, 25.0, 0.0]), bounds=ti.Vector([12.5, 25.0, 25.0]))
-    box_2 = Box(center=ti.Vector([25.0, 25.0, 0.0]), bounds=ti.Vector([12.5, 25.0, 25.0]))
-    box_3 = Box(center=ti.Vector([0.0, 25.0, 0.0]), bounds=ti.Vector([12.5, 25.0, 25.0]))
+    box_1 = Box(center=(-25.0, 25.0, 0.0), bounds=(12.5, 25.0, 25.0))
+    box_2 = Box(center=(25.0, 25.0, 0.0), bounds=(12.5, 25.0, 25.0))
+    box_3 = Box(center=(0.0, 25.0, 0.0), bounds=(12.5, 25.0, 25.0))
 
     box_1.material = mat.red_glass
     box_2.material = mat.cyan_glass
@@ -66,7 +64,7 @@ def build_scene(res: tuple[int, int]) -> Scene:
 
     scene = Scene(name="Implicit Engine", res=res, camera=camera,
                   build_volume=build_volume, theme="Classic", show_controls=False,
-                  objects=[box_1, box_2, box_3], rt_enabled=True, headless=True)
+                  objects=[box_1, box_2, box_3], headless=True)
 
     # Background off: no floor, no bounding box, no sky gradient, no skylight
     # fill. What's left lighting the scene is the default 3-light rig set up
@@ -74,12 +72,14 @@ def build_scene(res: tuple[int, int]) -> Scene:
     # glass reads as under-lit against a black void instead of washed out by
     # a bright backdrop.
     scene.show_bbox = scene.show_floor = False
-    scene.skylight_enabled[None] = 0
+    scene.set_skylight(enabled=False)
 
-    # HDRI Enabled (Lighting tab setting) — no texture has been loaded via
-    # load_hdri(), so hdri_pixels is still all zeros; this just switches the
-    # background/IBL source from the sky gradient to that (black) texture.
-    scene.hdri_enabled[None] = 1
+    # A black environment in place of the theme's sky gradient: the
+    # background and the image-based light both read it.
+    scene.hdri_image = np.zeros((2, 4, 3), dtype=np.float32)
+    scene._view_dirty = True
+    scene.hdri_enabled = 1
+    scene._hdri_loaded = True
 
     return scene
 
@@ -164,7 +164,11 @@ def main() -> None:
     is_full_circle = abs(args.degrees % 360.0) < 1e-9
     step_divisor = num_frames if is_full_circle else max(1, num_frames - 1)
 
-    import imageio
+    try:
+        import imageio_ffmpeg  # noqa: F401  (imageio's mp4 writer)
+    except ImportError:
+        sys.exit("Writing .mp4 needs imageio's ffmpeg plugin: pip install \"imageio[ffmpeg]\"")
+    import imageio.v2 as imageio
     writer = imageio.get_writer(args.out, fps=args.fps, codec="libx264",
                                  quality=8, macro_block_size=None)
     try:
