@@ -10,11 +10,11 @@ End-to-end implicit geometry pipeline using an imported polygon mesh:
   2. Orient and place it — the STL is Z-up, so `up_axis='z'` stands it upright
      (scene is Y-up) and `place_on_floor=True` centres it on the build plate
      with its lowest point resting on y = 0.
-  3. Overhang analysis — press 'H' to toggle the heat-map overlay that
-     flags faces steeper than the self-supporting angle (red = needs
-     support structures in FDM/SLM printing).
-  4. Export back to STL — press 'E' and Marching Cubes extracts a polygon
-     mesh from the current scene SDF, ready for slicing.
+  3. Overhang analysis — tick "Show Overhangs" in the controls panel's
+     Build tab for the overlay that flags faces steeper than the
+     self-supporting angle (red = needs support in FDM/SLM printing).
+  4. Export back to STL — "Export STL" in the same tab extracts a polygon
+     mesh from the scene SDF with Marching Cubes, ready for slicing.
 
 Requires model file:
     Examples/Models/Stanford_Bunny_sample.stl
@@ -31,7 +31,6 @@ import os
 
 from fluidform.scene_renderer import Scene, BuildVolume
 from fluidform.mesh_object import MeshObject
-from fluidform.marching_cubes import MarchingCubes
 
 STL_PATH = "Examples/Models/Stanford_Bunny_sample.stl"
 

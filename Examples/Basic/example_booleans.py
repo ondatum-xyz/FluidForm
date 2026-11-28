@@ -21,8 +21,8 @@ Layout (2 rows x 4 columns, back to front):
                                 · hollow sphere (subtraction) · shell (thicken)
 
 The two glass spheres in row 2 have the same 0.8 wall made two ways:
-switch to Ray Trace mode to see the cavity through the glass (the default
-Direct mode draws glass almost opaque).
+the path tracer refracts through both, so the cavity shows through the
+glass.
 
 Run:
     python Examples/Basic/example_booleans.py

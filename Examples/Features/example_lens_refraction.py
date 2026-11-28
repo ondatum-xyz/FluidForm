@@ -19,12 +19,10 @@ scene behind the lenses, so the refraction changes as you orbit around it.
 
 Dynamic scene: the biconvex lens moves by mutating its spheres' centres and
 calling scene.sync_objects_to_gpu() — the pattern for animating any object
-from your own loop. Each sync restarts Ray Trace accumulation, so the lens
+from your own loop. Each sync restarts the path tracer's accumulation, so the lens
 glides, then holds still for a few seconds while the image converges.
 
-Refraction only reads in Ray Trace mode, so the example starts in it (the
-path tracer compiles on first use — expect a one-off wait on the first run).
-The Direct tier (controls panel → Render) draws glass as almost solid.
+The shaders compile on first use, so expect a one-off wait on the first run.
 
 Controls (standard):
   LMB drag  — orbit camera

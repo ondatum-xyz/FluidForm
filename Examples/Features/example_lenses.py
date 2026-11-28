@@ -13,7 +13,7 @@ Layout (2 rows x 4 columns):
       Ball lens · Vesica piscis · CutSphere dome · CutHollowSphere bowl
 
 A red background sphere sits behind the gallery so you can see real
-refraction through each lens — in Ray Trace mode (IOR 1.52, roughness 0.0)
+refraction through each lens: with IOR 1.52 and roughness 0.0
 the image of the red sphere inverts / shifts / smears characteristically
 per lens type.
 

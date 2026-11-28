@@ -968,7 +968,7 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
                         f"        var r = 0.0;\n"
                         f"        if ({half} >= 0.0) {{\n"
                         f"            let t = p.{ax} / {per};\n"
-                        f"            r = t - clamp(ir_round(t), -{half}, {half});\n"
+                        f"            r = t - clamp(ir_round(t), floor(-{half}), floor({half}));\n"
                         f"        }} else {{\n"
                         f"            let t = p.{ax} / {per} + 0.5;\n"
                         f"            r = (t - floor(t)) - 0.5;\n"
@@ -992,7 +992,7 @@ def _emit(node: n.Node, o: int, counter: list[int], out: list[str],
         out.append(f"{sig} {{\n"
                    f"    let sp = {_vec3(o)};\n"
                    f"    let lim = ({_vec3(o + 3)} - vec3<f32>(1.0)) / 2.0;\n"
-                   f"    let idx = clamp(vec3<f32>(ir_round(p.x / sp.x), ir_round(p.y / sp.y), ir_round(p.z / sp.z)), -lim, lim);\n"
+                   f"    let idx = clamp(vec3<f32>(ir_round(p.x / sp.x), ir_round(p.y / sp.y), ir_round(p.z / sp.z)), floor(-lim), floor(lim));\n"
                    f"    return {child}(p - sp * idx, b);\n"
                    f"}}\n")
         return name, end

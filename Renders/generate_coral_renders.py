@@ -4,9 +4,7 @@
     python Renders/generate_coral_renders.py budding Dark
     python Renders/generate_coral_renders.py chain Classic --res 1920 1080 --samples 512
 
-One scene per process (Taichi can't build a second Scene's kernels in the
-same process). The first ray-trace compile takes minutes. PNGs go to
-Renders/coral/.
+One scene per run. PNGs go to Renders/coral/.
 """
 import argparse
 import sys
@@ -16,10 +14,6 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 sys.path.insert(0, str(HERE.parent / "Examples" / "Basic"))
 sys.path.insert(0, str(HERE))
-
-import taichi as ti  # noqa: E402
-
-ti.init(arch=ti.gpu, offline_cache=True)
 
 from generate_renders import render_high_quality, save_png, studio_environment  # noqa: E402
 
@@ -54,7 +48,7 @@ def main():
     if a.kind == "chain":
         # Cut high up, where all 8 mazes are grown, and look down on them.
         cut = 0.85 * 170.0
-        scene.slices[0].data = ti.Vector([0.0, 1.0, 0.0, cut])
+        scene.slices[0].data = (0.0, 1.0, 0.0, cut)
         scene.slices[0].state = 1
         scene.slices[0].visuals = 0
         scene.camera.pos[0], scene.camera.pos[1], scene.camera.pos[2] = 55.0, cut + 105.0, 105.0

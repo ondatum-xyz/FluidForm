@@ -757,7 +757,7 @@ class RevolutionSolid(Primitives):
     >>> wall = RevolutionSolid(profile=profile,
     ...                        center=Vec([0, 0, 0]),
     ...                        grid_res=96)
-    >>> wall.material = mat.Inconel_625
+    >>> wall.material = mat.stainless_steel
     """
 
     def __init__(self,
@@ -1139,7 +1139,7 @@ class Thread(Primitives):
     External M10 thread boss on an injector port::
 
         thread = Thread("M10", length=12.0)
-        thread.material = mat.stainless_316
+        thread.material = mat.stainless_steel
 
     Tapped M10 hole (cut into a flange): subtract the external thread, longer
     than the flange so the hole breaks through both faces::
@@ -1155,7 +1155,7 @@ class Thread(Primitives):
     AN-6 (3/8-24 UNF) fuel-line boss::
 
         boss = Thread("AN6", length=20.0, center=(0, 80, 0))
-        boss.material = mat.Al6061_T6
+        boss.material = mat.aluminum
 
     1/4 NPT pressure transducer port (tapered, external)::
 
@@ -1288,7 +1288,9 @@ class HexPrism(Primitives):
     Parameters
     ----------
     center : (x, y, z)
-    radius : float  — circumradius (centre to vertex)
+    radius : float  — inradius (centre to the middle of a flat, i.e. half
+                      the across-flats width); the vertices sit at
+                      ``radius * 2 / sqrt(3)`` along X
     height : float  — total height along Y
     orientation : quaternion (xyzw)
     """
@@ -1301,11 +1303,12 @@ class HexPrism(Primitives):
         self.orientation = orientation
 
     def aabb_hint(self):
-        # Circumradius bounds the hexagon within a square of the same
-        # half-width on each axis.
+        # `radius` is the inradius: flats at z = +-r, vertices at
+        # x = +-2r/sqrt(3).
         r = float(self.radius)
+        rx = r * 2.0 / math.sqrt(3.0)
         hh = float(self.height) * 0.5
-        return ((-r, -hh, -r), (r, hh, r))
+        return ((-rx, -hh, -r), (rx, hh, r))
 
 
 class Octahedron(Primitives):
@@ -1450,7 +1453,8 @@ class CutHollowSphere(Primitives):
     center     : (x, y, z)
     radius     : float  — sphere radius
     cut_height : float  — height of the cut plane (cut_height > -radius)
-    thickness  : float  — shell wall thickness
+    thickness  : float  — half the shell wall thickness (the wall spans
+                          radius - thickness to radius + thickness)
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, radius, cut_height, thickness,
@@ -1498,8 +1502,9 @@ class SolidAngle(Primitives):
 class RoundCone(Primitives):
     """Tapered round cone — a capsule with different end radii (IQ sdRoundCone).
 
-    The axis runs along +Y.  The base disc (radius ``r1``) sits at y = -height/2
-    and the apex disc (radius ``r2``) sits at y = +height/2.  When ``r2 == 0``
+    The axis runs along +Y.  The base sphere (radius ``r1``) is centred at
+    y = -height/2 and the apex sphere (radius ``r2``) at y = +height/2, so the
+    solid spans y = -height/2 - r1 to +height/2 + r2.  When ``r2 == 0``
     it is a pointed cone; when ``r1 == r2`` it becomes a capsule.
 
     Parameters
@@ -1507,7 +1512,7 @@ class RoundCone(Primitives):
     center      : (x, y, z)
     r1          : float — base radius (bottom, y = -height/2)
     r2          : float — apex radius (top,  y = +height/2)
-    height      : float — total height
+    height      : float — distance between the two sphere centres
     orientation : quaternion (xyzw)
     """
     def __init__(self, center, r1, r2, height,
@@ -1576,9 +1581,10 @@ class Vesica(Primitives):
         self.orientation = orientation
 
     def aabb_hint(self):
-        # Intersection of two spheres of radius r centred at y=+-d: subset
-        # of either sphere, so x/z in [-r, r] and y in [-(r-d), r-d].
+        # The lens is r - d wide across x/z and its tips sit at
+        # y = +-sqrt(r^2 - d^2).
         r = float(self.r)
         d = float(self.d)
-        yy = max(r - d, 0.0)
-        return ((-r, -yy, -r), (r, yy, r))
+        w = max(r - d, 0.0)
+        yy = math.sqrt(max(r * r - d * d, 0.0))
+        return ((-w, -yy, -w), (w, yy, w))
