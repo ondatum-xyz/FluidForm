@@ -178,10 +178,14 @@ Done:
 
 For the owner:
 
-1. **Actions settings.** Settings → Actions → General: require approval
-   for all outside collaborators, and keep the workflow token read-only.
-   A public repository with a self-hosted runner depends on this
-   (`Docs/TESTING.md`).
+1. **Actions settings.** A public repository with a self-hosted runner
+   depends on fork pull requests needing approval before they run
+   (`Docs/TESTING.md`). GitHub only shows that setting on a public
+   repository, and its default covers first-time contributors only, so:
+   stop the runners on the Mac, make the repository public, set
+   Settings → Actions → General → "Approval for running fork pull request
+   workflows from contributors" to require approval for all outside
+   collaborators, then start the runners again.
 2. **Private vulnerability reporting.** Settings → Code security: turn it
    on; `SECURITY.md` sends reporters there.
 3. **Author emails in history.** Commits carry two personal addresses.
