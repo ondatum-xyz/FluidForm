@@ -102,7 +102,7 @@ Numbers and assumptions (`compare()`)
 Run:
     python Examples/Advanced/example_conformal_cooling.py              # viewer
     python Examples/Advanced/example_conformal_cooling.py --report     # the comparison
-    python Examples/Advanced/example_conformal_cooling.py --render out.png
+    python Examples/Advanced/example_conformal_cooling.py --render out.png [--samples 256]
     python Examples/Advanced/example_conformal_cooling.py --stl insert.stl   # as printed
 """
 
@@ -113,9 +113,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from fluidform.custom_sdf import CustomSDF
-from fluidform.geometry_object import Material
-from fluidform.scene_renderer import BuildVolume, Camera, Scene
+from fluidform import BuildVolume, Camera, CustomSDF, Material, Scene
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -1002,7 +1000,7 @@ def _solve(k_cell, h_cell, plastic, a_contact, h):
     N = int(solid.sum())
     rows, cols, vals = [], [], []
     diag = np.zeros(N)
-    contact_cells, contact_k = [], []
+    contact_k = []
     faces = []
     for ax in range(3):
         sl_a = [slice(None)] * 3

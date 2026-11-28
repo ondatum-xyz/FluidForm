@@ -101,7 +101,7 @@ Run:
     python Examples/Advanced/example_mechanical_assembly.py              # viewer
     python Examples/Advanced/example_mechanical_assembly.py --cast       # the cast-iron baseline
     python Examples/Advanced/example_mechanical_assembly.py --report     # the comparison only
-    python Examples/Advanced/example_mechanical_assembly.py --render out.png [--samples 256]
+    python Examples/Advanced/example_mechanical_assembly.py --render out.png [--samples 256] [--width 1600] [--height 1000]
 """
 
 import math
@@ -109,9 +109,8 @@ import sys
 
 import numpy as np
 
-from fluidform.custom_sdf import CustomSDF
-from fluidform.primitives import Thread, lookup_thread
-from fluidform.scene_renderer import BuildVolume, Camera, Scene
+from fluidform import BuildVolume, Camera, CustomSDF, Scene, Thread
+from fluidform.primitives import lookup_thread
 
 
 # ═══════════════════════════════════════════════════════════════════════════

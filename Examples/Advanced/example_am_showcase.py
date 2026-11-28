@@ -131,9 +131,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from fluidform.custom_sdf import CustomSDF
-from fluidform.geometry_object import Material
-from fluidform.scene_renderer import BuildVolume, Camera, Scene
+from fluidform import BuildVolume, Camera, CustomSDF, Material, Scene
 
 # ── Numbers (see "Numbers and assumptions") ──────────────────────────────────
 

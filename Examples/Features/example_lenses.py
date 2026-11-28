@@ -52,14 +52,8 @@ biconvex = _bi_a.intersection(_bi_b, k=0.0)
 biconvex.material = glass
 
 # 2. Plano-concave — cylinder body, flat front face, one spherical cut into
-#    the back face. A true double-concave "biconcave" lens needs a flat
-#    body plus two independent spherical cutters on opposite faces — three
-#    shapes combined with two boolean ops — but the GPU scene format stores
-#    only one CSG op per object (see GeometryObject._check_csg_chain_depth),
-#    and a single cutter centred on the lens axis would drill straight
-#    through rather than leaving the thin solid web a real biconcave lens
-#    needs at its centre. This is the closest lens actually representable
-#    in one op.
+#    the back face. (A biconcave lens is the same body with a second
+#    cutter chained on for the front face.)
 _pcv_c = vec3(-10.0, Y, Z_ROW_1)
 # Cylinder oriented with its axis along z (rotate 90° about X).
 _pcv_body = Cylinder(

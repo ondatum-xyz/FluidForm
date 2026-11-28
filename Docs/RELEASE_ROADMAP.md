@@ -130,6 +130,33 @@ Things that are fine in an app but surprise someone importing the package.
 3. **Dry run** on TestPyPI first: install from it into a clean venv on
    macOS, Linux and Windows.
 
+## Features to land before the public release
+
+Added 28 November 2026.
+
+1. **Adaptive SDF cache (`Scene.grid_detail`, PR #294, M).** With the SDF
+   cache on, the surface is only as sharp as the 256³ grid's pitch.
+   `grid_detail = f` adds bricks of samples at 1/f of that pitch in the
+   cells the surface passes through, so memory grows with the surface's
+   area instead of the cube of the refinement. Open before it merges:
+   - **A grid edit after a detail bake corrupts the render.** `offset`,
+     `shell`, booleans and smoothing drop the bricks, but the renderer's
+     grid slots still say they exist and the shader reads past the buffer.
+     Resync the grid on every edit, and add a test that edits a baked
+     detail grid and compares against `grid_detail=1`.
+   - **Bound the memory.** One radius-5 sphere at `grid_detail=4` takes
+     about 270 MB; a lattice infill would ask for several GB. Estimate
+     from the candidate cells before the fine pass, then warn or lower the
+     factor.
+   - **Split the tap slot.** The grid's normal tap and the one-voxel offset
+     outside the grid box share a parameter slot; the offset now shrinks
+     with the tap.
+   - **Document the limits:** fields that overstate distance (twist, bend,
+     noise) can miss cells, and `grid_detail` is not written to scene
+     files.
+   - **Run the full suite and the goldens** on the branch; only the grid,
+     sampling and renderer suites have been run.
+
 ## Phase 6 — Public release
 
 1. **0.2.0 on PyPI (alpha):** Phases 1–5 done. Announce as alpha: API may
