@@ -14,6 +14,16 @@ renderer's grid sampler (Docs/plans/baked_grid_wgsl.md, step 1).
       weight 0), in the last cell and outside the box; and the scene's NumPy
       lookup (scene_sampling._grid_values) on a shelled scene's 256^3 grid
   S5  the wgpu buffer is uploaded again only after a change
+  S6  a detail layer (grid_store.bake_detail): bricks only in cells near the
+      surface, each brick's corners the field's own values; the lookup with it
+      is several times nearer the field at the surface than the grid alone; a
+      set (a rebake or an edit) drops it
+  S7  the WGSL sampler with a detail layer matches the NumPy twin, and the
+      buffer is made again when the layer changes its size
+  S8  Scene.grid_detail: the bake adds the layer, the renderer's grid carries
+      its factor and a finer normal tap, the lookup is nearer the objects, a
+      render with the layer turned on after a first one is nearer the exact
+      render, and a grid edit drops the layer
 
 Run standalone:
     python Tests/test_grid_store.py
@@ -25,7 +35,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from fluidform.grid_store import GridStore
+from fluidform.grid_store import GridStore, bake_detail
 from fluidform.ir import wgsl_run
 from fluidform.scene_sampling import grid_values
 
@@ -140,10 +150,135 @@ def test_wgsl_sampler():
           float(np.abs(store.sample_wgsl(pts[:64], lo32, hi32) - (got[:64] - 0.5)).max()) < 1e-5)
 
 
+CENTRE, RADIUS, FACTOR = np.array([0.2, 0.1, -0.6]), 0.6, 4
+
+
+def sphere(p):
+    return (np.linalg.norm(np.asarray(p, np.float64) - CENTRE, axis=1) - RADIUS).astype(np.float32)
+
+
+def _near_surface(rng, n=20000):
+    d = rng.normal(size=(n, 3))
+    d /= np.linalg.norm(d, axis=1, keepdims=True)
+    p = CENTRE + d * (RADIUS + rng.uniform(-0.01, 0.01, (n, 1)))
+    return p[np.all((p > LO + 0.05) & (p < HI - 0.05), axis=1)].astype(np.float32)   # the sphere touches a face
+
+
+def test_detail():
+    print("S6 the detail layer")
+    store = GridStore((N, N, N))
+    store.set(sphere_grid())
+    lo32, hi32 = LO.astype(np.float32), HI.astype(np.float32)
+    det = bake_detail(store.array, LO, HI, FACTOR, sphere)
+    k = len(det.bricks)
+    cells = (N - 1) ** 3
+    check("bricks only near the surface", 0 < k < 0.2 * cells, f"{k} of {cells} cells")
+    check("the index names each brick once", det.index.shape == (N - 1,) * 3
+          and np.array_equal(np.sort(det.index[det.index >= 0]), np.arange(k)))
+    c = np.argwhere(det.index >= 0)
+    rows = det.index[det.index >= 0].astype(int)
+    e = float(np.abs(det.bricks[rows, 0, 0, 0] - store.array[c[:, 0], c[:, 1], c[:, 2]]).max())
+    e = max(e, float(np.abs(det.bricks[rows, -1, -1, -1] - store.array[c[:, 0] + 1, c[:, 1] + 1, c[:, 2] + 1]).max()))
+    check("a brick's corners are the grid's samples, to 1e-5", e < 1e-5, f"max {e:.2e}")
+    pts = _near_surface(np.random.default_rng(7))
+    exact = sphere(pts)
+    plain = np.abs(grid_values(store.array, lo32, hi32, pts) - exact)
+    fine = np.abs(grid_values(store.array, lo32, hi32, pts, det) - exact)
+    check("the lookup at the surface is over 5x nearer the field", float(fine.max()) * 5.0 < float(plain.max()),
+          f"max error {plain.max():.2e} -> {fine.max():.2e}")
+    v = store.version
+    store.set_detail(det)
+    check("set_detail counts a version", store.version == v + 1 and store.factor == FACTOR)
+    try:
+        GridStore((N, N, N + 1)).set_detail(det)
+        check("a detail layer of another grid is refused", False)
+    except ValueError:
+        check("a detail layer of another grid is refused", True)
+    store.set(store.array + 0.1)
+    check("an edit drops the detail layer", store.detail is None and store.factor == 1)
+
+
+def test_wgsl_detail():
+    print("S7 the WGSL sampler with a detail layer")
+    if not wgsl_run.available():
+        print("  [SKIP] wgpu not available")
+        return
+    store = GridStore((N, N, N))
+    store.set(sphere_grid())
+    lo32, hi32 = LO.astype(np.float32), HI.astype(np.float32)
+    plain_buf = store.buffer()
+    store.set_detail(bake_detail(store.array, LO, HI, FACTOR, sphere))
+    check("the buffer is made again for the layer", store.buffer() is not plain_buf
+          and store.buffer().size == store.packed().nbytes)
+    rng = np.random.default_rng(11)
+    pts = np.concatenate([_sample_points(rng), _near_surface(rng)])
+    want = grid_values(store.array, lo32, hi32, pts, store.detail)
+    got = store.sample_wgsl(pts, lo32, hi32)
+    e = float(np.abs(got - want).max())
+    check("matches the NumPy twin, to 1e-5", e < 1e-5, f"max {e:.2e}")
+    in_brick = np.abs(want - grid_values(store.array, lo32, hi32, pts)) > 1e-6
+    check("the points cover cells with and without a brick", 0.05 < in_brick.mean() < 0.95, f"{in_brick.mean():.2f}")
+
+
+def test_scene_detail():
+    print("S8 Scene.grid_detail")
+    if not wgsl_run.available():
+        print("  [SKIP] wgpu not available")
+        return
+    from fluidform.grid_store import scene_grid
+    from fluidform.primitives import Box, Sphere
+    from fluidform.scene_renderer import Scene
+    from fluidform.scene_sampling import _grid_values, sample_points
+    V = lambda *a: [float(x) for x in a]
+
+    def scene(detail):
+        sc = Scene(headless=True, sdf_cache=True, grid_detail=detail,
+                   objects=[Box(center=V(0, 0, 0), bounds=V(1.0, 0.6, 0.8)), Sphere(center=V(0.8, 0.3, 0.0), radius=0.5)])
+        sc.sync_objects_to_gpu()
+        sc._ensure_grid_clean()
+        return sc
+
+    plain, sc = scene(1), scene(4)
+    check("the bake adds the layer", plain.grid_store.detail is None and sc.grid_store.detail is not None
+          and len(sc.grid_store.detail.bricks) > 0)
+    g0, g1 = scene_grid(plain), scene_grid(sc)
+    check("the renderer's grid carries the factor and a finer tap", g1.detail == 4 and g0.detail == 1
+          and abs(g1.tap * 4.0 - g0.tap) < 1e-6 * g0.tap, f"tap {g0.tap:.4f} -> {g1.tap:.4f}")
+    lo, hi = np.asarray(sc.grid_bounds_min, np.float64), np.asarray(sc.grid_bounds_max, np.float64)
+    q = lo + np.random.default_rng(13).random((200000, 3)) * (hi - lo)
+    exact = sample_points(sc, q)
+    q, exact = q[np.abs(exact) < 0.002], exact[np.abs(exact) < 0.002]     # at the surface: inside the bricks
+    e0 = float(np.abs(_grid_values(plain, q.astype(np.float32)) - exact).max())
+    e1 = float(np.abs(_grid_values(sc, q.astype(np.float32)) - exact).max())
+    check("the lookup at the surface is over 3x nearer the objects", e1 * 3.0 < e0, f"max error {e0:.2e} -> {e1:.2e}")
+    objs = lambda: [Box(center=V(0, 0, 0), bounds=V(1.0, 0.6, 0.8)), Sphere(center=V(0.8, 0.3, 0.0), radius=0.5)]
+    shot = lambda s: s.render_image(samples=8, res=(128, 128), camera=((2.2, 1.6, 2.6), (0.3, 0.1, 0.0)), bounces=1)
+    exact = shot(Scene(headless=True, objects=objs()))
+    live = Scene(headless=True, sdf_cache=True, objects=objs())
+    r0 = float(np.abs(shot(live) - exact).mean())
+    live.grid_detail = 4                     # after a first render: the grid buffer grows and is bound again
+    r1 = float(np.abs(shot(live) - exact).mean())
+    check("a render with the layer is nearer the exact one", live.grid_store.detail is not None and r1 < r0,
+          f"mean error {r0:.4f} -> {r1:.4f}")
+    sc.grid_detail = 2
+    sc._ensure_grid_clean()
+    check("a new factor rebakes the layer", sc.grid_store.factor == 2)
+    sc.offset(0.05)
+    check("a grid edit drops the layer", sc.grid_store.detail is None and scene_grid(sc).detail == 1)
+    try:
+        sc.grid_detail = 0
+        check("a factor under 1 is refused", False)
+    except ValueError:
+        check("a factor under 1 is refused", True)
+
+
 if __name__ == "__main__":
     test_store()
     test_scene()
     test_wgsl_sampler()
+    test_detail()
+    test_wgsl_detail()
+    test_scene_detail()
     failed = _results.count(False)
     print(f"\n{len(_results) - failed}/{len(_results)} checks passed")
     sys.exit(1 if failed else 0)

@@ -561,7 +561,7 @@ def _announce_version():
 
 
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, cell_lists=False, verbose=False, backend=None):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=False, verbose=False, backend=None):
         # backend : kept for old scripts: the only renderer is "wgsl" (the WGSL path
         #           tracer in a wgpu window, fluidform/viewer.py); "taichi" raises.
         #           A headless scene renders on it too (render(), precompile(),
@@ -952,6 +952,8 @@ class Scene:
         _n = 256
         self.grid_res = (_n, _n, _n)
         self.grid_store = GridStore(self.grid_res)
+        self._grid_detail = 1
+        self.grid_detail = grid_detail
 
         # --- Volumetric Field Visualization (the Field tab) ---
         self.show_field_volumetric = 0
@@ -994,6 +996,43 @@ class Scene:
         gsize = np.asarray(self.grid_size, np.float64)
         res = tuple(self.grid_res)
         self.grid_store.set(scene_sampling.sample_grid(self, gmin, gsize / (np.array(res) - 1.0), res))
+        if self._grid_detail > 1:
+            self.bake_grid_detail()
+
+    def bake_grid_detail(self):
+        """Bake the grid's detail layer (``grid_detail``) from the objects, over the grid as just baked."""
+        from . import grid_store
+        gmin, gmax = self.grid_bounds()
+        trees, idx = scene_sampling._trees(self)
+        # A sampled cell has a corner within a cell diagonal of the surface, so the union is under two
+        # diagonals anywhere in it: an object whose box is further than that is not the nearest there.
+        reach = 2.0 * float(np.linalg.norm((gmax - gmin) / (np.array(self.grid_res) - 1.0)))
+        evaluate = lambda pts: scene_sampling._evaluate_points(self, trees, idx, pts, "auto", False, reach)[0]
+        self.grid_store.set_detail(
+            grid_store.bake_detail(self.grid_store.array, gmin, gmax, self._grid_detail, evaluate))
+
+    @property
+    def grid_detail(self) -> int:
+        """How many times finer than the SDF grid the renderer draws the surface (1: the grid alone).
+
+        With the SDF cache on, a march step is one grid sample whatever the scene, but the surface is only
+        as sharp as the grid's pitch, and a finer grid costs memory and bake time with the cube of the
+        refinement, nearly all of it spent on empty space and solid interiors. ``grid_detail = f`` keeps the
+        grid as it is and adds, in the cells the surface passes through, bricks of samples at 1/f of its
+        pitch (``grid_store.bake_detail``): the surface is drawn at that pitch, for memory that grows with
+        the surface's area. The bricks describe the objects: a grid edit (offset, shell, a boolean) drops
+        them, and the next bake from the objects restores them."""
+        return self._grid_detail
+
+    @grid_detail.setter
+    def grid_detail(self, value) -> None:
+        value = int(value)
+        if value < 1:
+            raise ValueError(f"grid_detail must be >= 1, got {value}")
+        if value != self._grid_detail:
+            self._grid_detail = value
+            self._grid_dirty = True
+            self._scene_dirty = True
 
     def _update_grid_bounds(self, pad=0.0):
         """Tighten grid_bounds to the scene box before each bake, plus `pad`

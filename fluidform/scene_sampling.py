@@ -32,12 +32,13 @@ def _trees(scene, only=None):
     return trees, idx
 
 
-def grid_values(grid, gmin, gmax, pts):
+def grid_values(grid, gmin, gmax, pts, detail=None):
     """The renderer's grid lookup on NumPy: the baked ``grid`` (an (n, n, n)
     array over the box ``gmin..gmax``) at each row of ``pts``, smoothstep-
     trilinear inside the box, the distance to the box (+ 0.1) outside it, and
     100 for a neighbour fetched past the last index (as the WGSL
-    ``scene_grid_fetch``)."""
+    ``scene_grid_fetch``). With ``detail`` (a ``grid_store.GridDetail``) a
+    point in a cell that has a brick is plain trilinear in the brick."""
     gmin = np.asarray(gmin, np.float64)
     gmax = np.asarray(gmax, np.float64)
     res = np.array(grid.shape, np.int64)
@@ -65,23 +66,42 @@ def grid_values(grid, gmin, gmax, pts):
     c10 = mix(fetch(0, 1, 0), fetch(1, 1, 0), f[:, 0])
     c01 = mix(fetch(0, 0, 1), fetch(1, 0, 1), f[:, 0])
     c11 = mix(fetch(0, 1, 1), fetch(1, 1, 1), f[:, 0])
-    out[inside] = mix(mix(c00, c10, f[:, 1]), mix(c01, c11, f[:, 1]), f[:, 2])
+    val = mix(mix(c00, c10, f[:, 1]), mix(c01, c11, f[:, 1]), f[:, 2])
+    if detail is not None and len(p):
+        n = int(detail.factor)
+        c = np.clip(b, 0, res - 2)
+        row = detail.index[c[:, 0], c[:, 1], c[:, 2]].astype(np.int64)
+        m = row >= 0
+        u = ((gp[m] - c[m]) * n).astype(np.float32)
+        ub = np.clip(np.floor(u), 0, n - 1)
+        t = u - ub
+        i, j, k = (ub[:, a].astype(np.int64) for a in range(3))
+        B = detail.bricks
+        r = row[m]
+        c00 = mix(B[r, i, j, k], B[r, i + 1, j, k], t[:, 0])
+        c10 = mix(B[r, i, j + 1, k], B[r, i + 1, j + 1, k], t[:, 0])
+        c01 = mix(B[r, i, j, k + 1], B[r, i + 1, j, k + 1], t[:, 0])
+        c11 = mix(B[r, i, j + 1, k + 1], B[r, i + 1, j + 1, k + 1], t[:, 0])
+        val[m] = mix(mix(c00, c10, t[:, 1]), mix(c01, c11, t[:, 1]), t[:, 2])
+    out[inside] = val
     return out
 
 
 def _grid_values(scene, pts):
     return grid_values(scene.grid_store.array, np.asarray(scene.grid_bounds_min, np.float32),
-                       np.asarray(scene.grid_bounds_max, np.float32), pts)
+                       np.asarray(scene.grid_bounds_max, np.float32), pts, scene.grid_store.detail)
 
 
 # Points per evaluation chunk: bounds the NumPy path's temporaries (a 256^3 bake is 16.7M points).
 _CHUNK = 1 << 20
 
 
-def _evaluate_points(scene, trees, idx, pts, backend, with_ids):
+def _evaluate_points(scene, trees, idx, pts, backend, with_ids, reach=None):
     """(distance, ids) of the objects' union at ``pts`` (n, 3): float32 distances
     (1e10 with no objects) and, with ``with_ids``, the index in ``scene.objects`` of the
-    object with the lowest value (-1 where none)."""
+    object with the lowest value (-1 where none). ``reach``: an object with a finite
+    box is evaluated only at the points within this of the box, and is absent (1e10)
+    at the others: for points known to be nearer than ``reach`` to the union."""
     d = np.full(len(pts), 1e10, np.float32)
     ids = np.full(len(pts), -1, np.int32)
     evaluate = None
@@ -99,8 +119,27 @@ def _evaluate_points(scene, trees, idx, pts, backend, with_ids):
     if evaluate is None:
         from .ir import numpy_eval
         evaluate = lambda t, q: numpy_eval.evaluate(t, q)
+    span = None
     for t, i in zip(trees, idx):
-        di = np.asarray(evaluate(t, pts), np.float32)
+        box = None
+        if reach is not None:
+            from .ir import analysis
+            box = analysis.finite_bounds(t)
+        if box is not None:
+            lo, hi = np.asarray(box[0], np.float64) - reach, np.asarray(box[1], np.float64) + reach
+            if span is None:
+                span = pts.min(0), pts.max(0)
+            if np.any(span[1] < lo) or np.any(span[0] > hi):
+                continue                             # every point is out of the object's reach
+            if np.all(span[0] >= lo) and np.all(span[1] <= hi):
+                di = np.asarray(evaluate(t, pts), np.float32)
+            else:
+                m = np.all((pts >= lo) & (pts <= hi), axis=1)
+                di = np.full(len(pts), 1e10, np.float32)
+                if m.any():
+                    di[m] = np.asarray(evaluate(t, pts[m]), np.float32)
+        else:
+            di = np.asarray(evaluate(t, pts), np.float32)
         better = di < d
         d = np.where(better, di, d)
         if with_ids:
@@ -108,11 +147,11 @@ def _evaluate_points(scene, trees, idx, pts, backend, with_ids):
     return d, ids
 
 
-def sample_points(scene, points, backend="auto", with_ids=False):
+def sample_points(scene, points, backend="auto", with_ids=False, reach=None):
     """The objects' union at each row of ``points``; ``(distance, ids)`` with
-    ``with_ids``."""
+    ``with_ids``. ``reach``: see ``_evaluate_points``."""
     pts = np.asarray(points, np.float64).reshape(-1, 3)
-    d, ids = _evaluate_points(scene, *_trees(scene), pts, backend, with_ids)
+    d, ids = _evaluate_points(scene, *_trees(scene), pts, backend, with_ids, reach)
     return (d, ids) if with_ids else d
 
 
