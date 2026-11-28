@@ -1,89 +1,142 @@
 # Examples
 
-`Examples/` has three user-facing tiers plus benchmarks. Run anything from the project root:
+Every script in `Examples/` is a complete scene. Run one from the repository root:
 
 ```bash
-python Examples/<Basic|Advanced|Features>/<example_name>.py
+python Examples/Basic/example_primitives.py
 ```
 
-`Examples/README.md` in the repo covers the same ground with longer descriptions; this page is kept in sync with what's actually in the folder. `python Tests/run_examples_headless.py` smoke-runs every example without opening windows.
+Each opens a window with the controls panel. The docstring at the top of each script explains the scene. `Examples/README.md` has a longer description of each one and its start-up time.
 
-**Startup** is cold (first run, kernels compiled) / warm (loaded from Taichi's offline cache), to the first rendered frame, measured headlessly on Apple Silicon. Ray Trace mode compiles separately on first toggle (controls panel → Render → Ray Traced), adding roughly a minute.
+| Folder | Contents |
+|---|---|
+| `Examples/Basic/` | One idea per script. Start here. |
+| `Examples/Features/` | One subsystem per script. |
+| `Examples/Advanced/` | Whole engineering parts, with reports and off-screen renders. |
+| `Examples/Benchmark/` | Scenes for measuring the renderer. Not written as examples. |
+| `Examples/Models/` | Sample meshes. |
 
-## Suggested learning order
-
-1. `Basic/example_primitives.py` → 2. `Basic/example_booleans.py` → 3. `Basic/example_transforms.py` → 4. `Basic/example_materials.py` → 5. `Basic/example_lattices.py` → 6. `Basic/example_noise.py` → 7. the rest of `Basic/` → 8. `Advanced/example_conformal_cooling.py` → 9. `Advanced/example_heat_exchanger.py` → 10. the rest of `Advanced/` and `Features/`.
-
-## Basic — building blocks
-
-One concept per script, short and fast to start.
-
-| File | What it demonstrates | Startup |
-|---|---|---|
-| `Basic/example_primitives.py` | Twenty built-in shapes, one of each, on the plate: basic solids, rounded, rings and prisms, cut and special | 5.7 s / 0.9 s |
-| `Basic/example_booleans.py` | Hard/smooth union, subtraction, intersection, hollow-by-subtraction vs `thicken()` — one CSG op per object | 3.9 s / 0.7 s |
-| `Basic/example_transforms.py` | `center=`, quaternion `orientation=`, mirroring, bend, shear, twist (about the object's centre), linear/grid/circular patterns, `tile()` | 4.8 s / 0.9 s |
-| `Basic/example_materials.py` | Dielectric roughness sweep, metals, glass (clear/tinted/frosted/high-IOR), emitters — presets and raw kwargs | 3.4 s / 0.7 s |
-| `Basic/example_lattices.py` | Skeletal and sheet TPMS infills, GyroidShell, a lattice in a sphere, cylindrical and polar Gyroids | 9.3 s / 1.0 s |
-| `Basic/example_noise.py` | `surface_roughen` settings side by side, and on parts (cast block, bar, twisted-then-roughened pillar) | 8.0 s / 1.1 s |
-| `Basic/example_pipes.py` | Four ways to make a tube: `Pipe` (upright and tilted), `Helix`, `Spline` (variable-radius hollow coil, smooth-unioned branch), `PipeNetworkBuilder` | 16 s / 4.5 s |
-| `Basic/example_grid_edits.py` | Grid edits on a baked scene: fillet (joints included), a grid boolean drilling holes, shell; sliced to show the wall | 8.9 s / 1.6 s |
-| `Basic/example_printability.py` | Overhang test part, 45° limit: overhang overlay, `PrintabilityAnalyser` report, orientation search, support pillars | 6.7 s / 6.7 s |
-| `Basic/example_export.py` | STL, exact STEP and JSON export, then the scene reopened from the JSON | 3.9 s / 1.3 s |
-| `Basic/example_slicing.py` | Slice planes: a skinned gyroid ball cut in half; states and the distance-map visual | 4.5 s / 0.8 s |
-| `Basic/example_evolving_section.py` | One `TransitionSection`: round duct budding to 16 channels that glide to a rectangular grid; wall and channels as two bands, sectioned by a slice plane | 5.3 s / 1.1 s |
-| `Basic/example_coral_cores.py` | Coral heat-exchanger cores from `EvolvingSection`: one channel budding into 64 lobed channels inside a flaring skin (one circuit + shell), a coral maze grown from a single channel, and a two-circuit vortex labyrinth whose interface grows spirals on spirals and untwists again (add `tri` for a 3-way-splitting core, `chain` for budding into a maze in every bud, or `disc` for budding that fills a circle). Sectioned by slice planes (drag slice 1 along the axis to watch the section evolve); prints a per-station report (pieces per fluid, wetted perimeter, wall thickness, wall lean). Moved from Advanced: not 2x better than a shell-and-tube as an oil cooler | 17 s / 4.8 s (default 3 cores; more with `--sections`) |
-| `Basic/example_fractal_manifold.py` | One equal-path `FractalManifold` tree: inlet to 16 tubes on the plate; prints the generation radii and checks Murray's law at each split | 3.8 s / 0.8 s |
-| `Basic/example_pipe_fittings.py` | Four sectioned pipework pieces from standard tables: DN50/PN16 flanged spool, coil in a shell, round-to-rectangular duct with a bend, vessel nozzle with reinforcement pad; prints wall and area checks | 6 s |
-| `Basic/example_threads.py` | `Thread` across metric, UNC/UNF, NPT, BSP and AN standards, a CSG-tapped hole with its matching bolt, tilted via `orientation=` | 4.6 s / 0.8 s |
-| `Basic/example_mesh_import.py` | Stanford Bunny STL → 128³ SDF, upright on the plate, STL export (`E`), overhang heat-map (`H`) | 5.0 s / 1.6 s |
-| `Basic/example_references.py` | Gizmos, datum planes clipped to the build chamber, construction lines, a `RefImage` in the scene and the same picture as a window overlay | 10.6 s / 1.1 s |
-
-## Advanced — engineering-scale scenes
-
-Several coordinated parts, derived geometry, presentation-quality rendering.
-
-| File | What it demonstrates | Startup |
-|---|---|---|
-| `Advanced/example_heat_exchanger.py` | Graded-gyroid counterflow heat exchanger: hot, cold and wall domains are thresholds of one field, so the fluids can't mix; printable housing, volute headers, section cut, gusseted mounting frame with counterbored bolt bosses, closed cells sealed at build time. `main.py` is a shim for it | 7.9 s / 2.4 s |
-| `Advanced/example_coral_vent.py` | Vent adapter with a coral core: one hot channel buds into 64 laid out to fill a circle, then the 64 glide (optimal assignment, no collisions) to an 8 x 8 rectangular grid while the housing morphs from a round duct to a rounded rectangle; bolted round flange and rectangular frame; the hot inlet enters through the housing's side (smooth bend, pointed roof and floor, web to the bed), 170 mm long; prints the section report. `--sections` adds a filmstrip | 11 s / 2.9 s |
-| `Advanced/example_fractal_mixer.py` | Mock diagnostic micromixer: sample and reagent each fed through a fractal distributor (4 levels, 16 jets, equal paths, Murray radii); the two banks face each other across a 3 mm chamber, staggered, so every jet has the other fluid for neighbours; one clear cartridge body with luer-style collars, front half cut away. Prints jet Re and a diffusive mixing-time estimate (and how much too big the model is to mix) | 6.6 s / 1.0 s |
-| `Advanced/example_conformal_cooling.py` | Printed mould core insert with a spiral cooling channel at constant depth under the moulding surface, derived risers/galleries, graded gyroid interior, fittings and the ejected moulding | 5.9 s / 1.0 s |
-| `Advanced/example_mechanical_assembly.py` | Parametric spur-gear reducer: split housing with exploded lid, meshing involute gears, keyed shafts, 62xx bearings, threaded bolts — all derived from module, tooth counts and shaft size | 5.0 s / 1.0 s |
-| `Advanced/example_pipe_engineering.py` | Printed DN50 distribution header (one inlet, three DN25 outlets, 316L) beside the welded header it replaces: same EN 1092-1 flanges, swept laterals and a narrowing run inside; prints 2.3-3.9x less pressure loss to every outlet from a Darcy / 3-K model, masses and wall checks; printable unsupported, sectioned | 11 s |
-| `Advanced/example_mesh_lattice_mould.py` | Imported bunny SDF → skin + graded Gyroid lattice part, and a two-half casting mould with sprue, vents and registration keys; `--export` writes STLs | 6.5 s / 1.7 s |
-| `Advanced/example_am_showcase.py` | Printed AlSi10Mg bearing pedestal (608, M5 ISO 4762) replacing a machined 6061 one: support-free truss legs, skin round a load-graded BCC lattice, teardrop bore machined to 22 H7, powder drains; frame model reports 2.6x lighter, 2.2x stiffer | 9 s / 1.2 s |
-
-## Features — single-subsystem demos
-
-| File | What it demonstrates | Startup |
-|---|---|---|
-| `Features/example_field_infill.py` | `PointCloudField` density modulating Gyroid thickness | 20 s / 1.2 s |
-| `Features/example_fluid_gyroid.py` | Recirculating gyroid packed-bed filter rig: particle fluid through a funnel and lattice into a sump, lattice as render geometry and collision obstacle, Darcy drag kernel | 44 s / 2.5 s |
-| `Features/example_lens_refraction.py` | Biconvex, plano-concave and ball lenses in front of a world-fixed `RefImage` test chart; the biconvex lens glides toward the chart via attribute mutation + `sync_objects_to_gpu()` — the animated-scene pattern | 80 s / 1.8 s |
-| `Features/example_lenses.py` | 8 lens profiles from CSG with a red backdrop sphere to show refraction | 5.5 s / 0.9 s |
-| `Features/example_pointcloud.py` | Procedural spiral galaxy rendered with `PointCloud` | 3.8 s / 0.8 s |
-| `Features/example_voxelizer.py` | Scene → solid voxel grid on GPU, statistics, CSV export, rotating point-cloud viewer | ~9 min / 10 s (voxeliser kernels are slow to compile) |
-| `Features/example_polyhex_meshing.py` | Implicit SDF → hybrid hex/polyhedral volume mesh, rendered as wireframe | ~100 s every run (volume meshing runs before the window opens) |
-| `Features/example_procedural_tree.py` | 10-level recursive tree from tapered `LineSegments`, emissive glass leaves, BVH across hundreds of primitives | 23 s / 5.2 s |
-
-## Benchmark
-
-`Examples/Benchmark/` holds performance-regression and stress scenes (`ComplexGyroid.py`, `GlassGrid.py`, `GyroidCoordinates.py`, `MetalGrid.py`, `example_risc_ops.py`) — not maintained as user-facing examples and not run by the smoke runner, but useful for stress-testing or reproducing a performance scenario.
-
-## Models
-
-`Examples/Models/` holds the sample mesh assets used by the import examples (e.g. `Stanford_Bunny_sample.stl`).
-
-## Regenerating the showcase renders
-
-The hero images at the top of the README and this wiki's [Home](Home) page aren't hand-captured screenshots — they're produced by [`Renders/generate_renders.py`](https://github.com/GibbinsJosh/FluidForm/blob/main/Renders/generate_renders.py), a headless script that builds the heat exchanger scene (`Examples/Advanced/example_heat_exchanger.py`, imported through the `main.py` shim), runs it in Ray Traced mode to convergence, and writes a PNG per theme with no window opened:
+To run every example without opening a window:
 
 ```bash
-python Renders/generate_renders.py                       # both themes, full quality
-python Renders/generate_renders.py --res 1280 720 --samples 16   # faster draft
+python Tests/run_examples_headless.py
 ```
 
-The Dark render is written as a transparent RGBA cutout — no backdrop, floor, or bounding box, just the geometry — so it sits cleanly on a page in either light or dark viewer theme instead of showing a solid rectangle. `compute_alpha_mask()` gets this right for glass: it masks on whether the primary ray hit *any* object (a second `render_visibility` pass), not on pixel color, so a glass box stays opaque even though its color legitimately shows background through refraction.
+## Basic
 
-Useful as a template for generating your own headless renders of a scene — see `render_high_quality()` in that file for the accumulate-until-converged loop, `compute_alpha_mask()` for a hit-based transparency cutout, and `save_png()` for the pixel-buffer-to-PNG conversion (Taichi's field layout needs a transpose + vertical flip to come out right-side-up).
+A suggested order is top to bottom.
+
+| Script | Shows |
+|---|---|
+| `example_primitives.py` | Twenty built-in shapes standing on the plate. The first script to run. |
+| `example_booleans.py` | Hard and smooth union, subtraction and intersection; a hollow sphere made two ways. |
+| `example_transforms.py` | Position, rotation, bend, shear, twist, the linear, grid and circular patterns, and `tile()`. |
+| `example_materials.py` | One sphere in every material family: rough to glossy, metals, glass, emitters. |
+| `example_lattices.py` | Skeletal and sheet TPMS lattices, a `GyroidShell`, a clipped lattice, and lattices in cylindrical and spherical coordinates. |
+| `example_noise.py` | `surface_roughen` at several settings, alone and stacked on a twist. |
+| `example_pipes.py` | Four ways to make a tube: `Pipe`, `Helix`, `Spline` and `PipeNetworkBuilder`. |
+| `example_evolving_section.py` | A `TransitionSection` vent adapter: one round channel becomes a grid of 16. |
+| `example_coral_cores.py` | Heat-exchanger cores whose cross-section divides along their length. |
+| `example_fractal_manifold.py` | A `FractalManifold` tree that splits one inlet into 16 equal-length tubes. |
+| `example_pipe_fittings.py` | A flanged spool, a coil in a shell, a round-to-rectangular duct and a vessel nozzle, sized from standard tables. |
+| `example_threads.py` | The `Thread` primitive: six thread standards, a tapped hole and its bolt. |
+| `example_mesh_import.py` | The Stanford Bunny STL imported as an SDF and stood on the plate. Needs `Examples/Models/Stanford_Bunny_sample.stl`. |
+| `example_references.py` | Gizmos, datum planes, construction lines and reference images. |
+| `example_grid_edits.py` | `fillet`, a grid boolean and `shell` on a baked bracket. |
+| `example_slicing.py` | A slice plane through a ball with a gyroid core. |
+| `example_printability.py` | The overhang overlay and `PrintabilityAnalyser` on a test piece. |
+| `example_min_feature.py` | `scene.check_min_feature` on thin walls and narrow gaps. |
+| `example_export.py` | Writes STL, STEP and a scene file to `exports/`, then opens the scene file. |
+
+Command line arguments:
+
+| Script | Argument | Effect |
+|---|---|---|
+| `example_coral_cores.py` | `budding`, `maze`, `labyrinth`, `tri`, `chain`, `disc` | Which cores to show. Any number of names. Default: `budding maze labyrinth`. |
+| | `--sections` | Also show cross-section strips. |
+
+## Features
+
+These take no arguments.
+
+| Script | Shows |
+|---|---|
+| `example_field_infill.py` | A `PointCloudField` that thickens a gyroid where it is needed. |
+| `example_fluid_gyroid.py` | Particle fluid running through a gyroid packed bed. |
+| `example_lens_refraction.py` | Three glass lenses in front of a test chart; one lens moves, driven from the script's own render loop. |
+| `example_lenses.py` | Eight lens shapes made by CSG. |
+| `example_pointcloud.py` | A spiral galaxy drawn with `PointCloud`. |
+| `example_voxelizer.py` | A scene turned into a voxel grid, with statistics and a CSV file. |
+| `example_polyhex_meshing.py` | An SDF turned into a hex and polyhedral volume mesh. |
+| `example_procedural_tree.py` | A ten-level branching tree made of `LineSegments`. |
+
+## Advanced
+
+Each is a real part, designed against a conventional baseline. With no arguments each opens the viewer. Most also print an engineering report or write an image or an STL without a window. These scenes take longer to start than the basic ones.
+
+| Script | Part |
+|---|---|
+| `example_heat_exchanger.py` | A gyroid counterflow heat exchanger for a water loop. |
+| `example_midsole.py` | A running-shoe midsole with a lattice graded from a pressure map. |
+| `example_coral_vent.py` | A 64-point fuel-gas injector whose channel divides like coral. |
+| `example_fractal_mixer.py` | A mixer cartridge fed by two fractal trees of 32 jets. |
+| `example_manifold.py` | A hydraulic valve manifold with solver-routed channels. |
+| `example_organic_mixer.py` | A micromixer chip with two interleaved planar trees. |
+| `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
+| `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
+| `example_pipe_engineering.py` | A one-piece distribution header with three outlets. |
+| `example_mesh_lattice_mould.py` | A scanned mesh made into a lattice-filled part and a mould. Needs the Stanford Bunny STL. |
+| `example_am_showcase.py` | A bearing pedestal redesigned for metal printing. |
+
+Command line arguments:
+
+| Script | Argument | Effect |
+|---|---|---|
+| `example_heat_exchanger.py` | `--report` | Print the comparison and exit. |
+| | `--render PATH` | Write an image. |
+| `example_midsole.py` | `--cut` | Cut the lateral half away. |
+| `example_coral_vent.py` | `--sections` | Also show cross-section strips. |
+| | `--render PATH` | Write an image. |
+| `example_fractal_mixer.py` | `--report` | Print the report. |
+| | `--render PATH`, `--samples N` | Write an image. |
+| | `--stl PATH` | Write an STL. |
+| `example_manifold.py` | `--part-only` | Show the part without the flow volume beside it. |
+| | `--stl PATH` | Write an STL. |
+| | `--batch N`, `--stl-dir DIR` | Generate N variants as STLs. |
+| `example_organic_mixer.py` | `--report` | Print the report. |
+| | `--render PATH`, `--quick` | Write an image; `--quick` for a faster draft. |
+| | `--stl PATH` | Write an STL. |
+| `example_conformal_cooling.py` | `--report` | Print the report. |
+| | `--render PATH`, `--samples N` | Write an image. |
+| | `--stl PATH` | Write an STL. |
+| `example_mechanical_assembly.py` | `--cast` | Show the cast baseline. |
+| | `--report` | Print the report. |
+| | `--render PATH`, `--samples N`, `--width W`, `--height H` | Write an image. |
+| `example_pipe_engineering.py` | `--render PATH` | Write an image. |
+| | `--stl PATH` | Write an STL. |
+| `example_mesh_lattice_mould.py` | `--export`, `--res N` | Write STLs of the printed parts to `exports/`. `--res` defaults to 320. |
+| | `--render PATH`, `--samples N` | Write an image. `--samples` defaults to 128. |
+| `example_am_showcase.py` | `--printed` | Show the part as built, with the overhang overlay. |
+| | `--report` | Print the report. |
+| | `--render PATH` | Write an image. |
+
+Each script's docstring gives the exact usage.
+
+## Renders
+
+Three renders are kept in the repository under `Renders/`.
+
+| Image | Scene |
+|---|---|
+| ![Heat exchanger, Classic theme](https://raw.githubusercontent.com/GibbinsJosh/FluidForm/main/Renders/Light.png) | `Advanced/example_heat_exchanger.py`, Classic theme. |
+| ![Heat exchanger, Dark theme](https://raw.githubusercontent.com/GibbinsJosh/FluidForm/main/Renders/Dark.png) | The same scene, Dark theme. |
+| ![Chain coral core](https://raw.githubusercontent.com/GibbinsJosh/FluidForm/main/Renders/coral/chain_dark.png) | The `chain` core from `Basic/example_coral_cores.py`. |
+
+## Writing your own
+
+Start from the script closest to what you want. The usual shape of a script:
+
+1. Build objects from [Primitives](Primitives) and [Infills & Lattices](Infills-and-Lattices).
+2. Combine them. See [Boolean CSG & Transforms](Boolean-CSG-and-Transforms).
+3. Give them [Materials](Materials).
+4. Put them in a `Scene` with a `BuildVolume` and call `scene.start()`. See [Quickstart](Quickstart).

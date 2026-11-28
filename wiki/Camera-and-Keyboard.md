@@ -1,53 +1,113 @@
 # Camera & Keyboard
 
-## `Camera`
+This page lists every mouse and key binding in the render window, and the `Camera` calls that do the same from Python.
 
-```python
-from fluidform.scene_renderer import Camera
-camera = Camera(pos=(0, 0, 5), target=(0, 0, 0))
-```
-
-A thin wrapper around Taichi's own `ti.ui.Camera()`. Up is hardcoded to `(0, 1, 0)` — Y is always up. Pass a `Camera` instance into `Scene(camera=camera, ...)`, or let `Scene` create a default one.
-
-`camera.update(window, event_callback=None)` is called once per frame (`Scene.start()` does this for you) and drives all mouse/keyboard input for the camera itself. If you're driving the render loop manually, call it yourself before `scene.render()`. `event_callback` — normally `scene.handle_input` — receives events the camera doesn't consume itself (see below).
-
-## Mouse controls
+## Mouse
 
 | Input | Action |
 |---|---|
-| `LMB` drag | Orbit |
-| `Shift + LMB` drag, or `MMB` drag | Pan |
-| `RMB` drag, or scroll wheel | Zoom |
-| `Ctrl + LMB` click | Object pick (fires `pick_callback`, wired to `Scene.pick_object_at` — only active when `material_selection=True`) |
+| Left drag | Orbit around the target. |
+| Shift + left drag | Pan. |
+| Middle drag | Pan. |
+| Right drag, up or down | Zoom. |
+| Wheel | Zoom. Over the controls panel it scrolls the panel. |
+| Ctrl + left click | Pick the object under the pointer. Needs `Scene(material_selection=True)`. |
 
-## Keyboard controls
+The camera ignores the mouse while the pointer is over the controls panel.
 
-Handled directly by `Camera.update()`:
-
-| Key | Action |
-|---|---|
-| `R` | Reset camera to its initial position/target |
-| `O` | Toggle auto-orbit mode |
-| `ESC` | Quit (`window.running = False`) |
-
-Handled by `Scene.handle_input()` (passed in as `Camera.update()`'s `event_callback` — this is what `show_controls`/`renderer.start()`-style scenes wire up by default):
+## Keyboard
 
 | Key | Action |
 |---|---|
-| `B` | Cycle out-of-bounds visualisation mode (Clip → Red → On) |
-| `V` | Toggle Show Overlap |
-| `L` | Toggle bounding-box display |
-| `P` | Toggle floor display |
-| `G` | Toggle reference-object display |
-| `X` | Clear the current object pick |
-| `Z` | Undo (`scene.undo()`) |
-| `Y` | Redo (`scene.redo()`) |
+| `Esc` | Close the window. |
+| `R` | Reset the camera to its starting position, target and field of view. |
+| `O` | Toggle auto-orbit. |
+| `B` | Cycle how geometry outside the build volume is drawn: Clip, Red, On. |
+| `L` | Toggle the build volume outline. |
+| `P` | Toggle the floor (build plate). |
+| `G` | Toggle reference geometry. |
+| `X` | Clear the picked object. |
+| `Z` | Undo. |
+| `Y` | Redo. |
 
-## Undo/redo
+Notes:
 
-`Scene.push_undo_state()` / `undo()` / `redo()` back the `Z`/`Y` keys above — call `push_undo_state()` yourself after a programmatic edit if you want that edit to be undoable, the same way the controls panel does after slider changes.
+- Letter keys are not case sensitive.
+- `Z` and `Y` step through states that the script recorded with `scene.push_undo_state()`. Nothing is recorded automatically. See [Scene Files](Scene-Files).
+- `L` and `P` have no visible effect without a build volume.
+- Some examples add keys of their own. Their docstrings list them.
 
-## See also
+### Keys in the controls panel
 
-- [Controls Panel](Controls-Panel) — the GGUI panel that sits alongside camera/keyboard input, including a Reset Camera button and Auto-Orbit checkbox duplicating `R`/`O`.
-- [Core Concepts](Core-Concepts) — `Scene`/`Camera`/`BuildVolume` constructor reference.
+| Input | Action |
+|---|---|
+| Shift + drag a slider | Fine adjustment. |
+| Left / Right while hovering a slider | Nudge the value. |
+| Click a slider's number | Type a value. Enter accepts, Esc cancels. Every key goes to the panel until then, so `Esc` does not close the window. |
+| Up / Down with the pointer over the panel | Scroll the panel. |
+
+See [Controls Panel](Controls-Panel).
+
+## The Camera object
+
+A scene makes its own camera unless you pass one.
+
+| Situation | Default camera |
+|---|---|
+| No build volume | Position `(0, 0, 5)`, looking at the origin. |
+| With a build volume | Looking at the volume's centre from above and in front of it: one longest side up and two back along +Z. |
+
+```python
+from fluidform import Scene, Camera, Sphere
+
+camera = Camera(pos=(0, 20, 60), target=(0, 10, 0))
+scene = Scene(camera=camera, objects=[Sphere(center=(0, 10, 0), radius=8)])
+
+camera.set_view("Iso")            # Front, Back, Left, Right, Top, Bottom or Iso
+print(camera.current_view())      # "Iso"
+camera.cam.fov = 45               # vertical field of view in degrees
+camera.orbit_mode = True          # same as pressing O
+print(camera.pos, camera.target)
+scene.start()
+```
+
+| Member | Meaning |
+|---|---|
+| `Camera(pos=(0, 0, 5), target=(0, 0, 0))` | Constructor. |
+| `camera.pos`, `camera.target` | Current position and look-at point. |
+| `camera.cam.fov` | Field of view in degrees. Default 60. |
+| `camera.set_view(name)` | Snap to a preset view around the current target, keeping the distance. Turns auto-orbit off. |
+| `camera.current_view()` | Name of the preset the camera is at, or `None`. |
+| `Camera.VIEWS` | The presets: Front, Back, Left, Right, Top, Bottom, Iso. |
+| `camera.orbit_mode` | `True` while auto-orbit is on. |
+| `camera.reset_camera()` | Same as `R`. |
+| `camera.update(window, event_callback=None)` | Reads the mouse and keyboard for one frame. `start()` calls it for you. |
+
+The scene is Y-up. The build plate is the bottom face of the build volume.
+
+Moving the camera restarts the image. See [Rendering](Rendering-Modes) for what is drawn while it moves.
+
+## Adding your own keys
+
+`Camera.update` handles `Esc`, `R`, `O` and Ctrl+click itself and passes every other press to a callback. `start()` passes `scene.handle_input`, which handles the rest of the table above. To add keys, write the loop yourself and pass your own callback:
+
+```python
+from fluidform import Scene, Sphere
+
+ball = Sphere(center=(0, 0, 0), radius=1.0)
+scene = Scene(objects=[ball])
+
+def on_key(event):
+    scene.handle_input(event)                 # keep the built-in keys
+    if event.key == "k":
+        ball.radius = 1.5 if ball.radius < 1.5 else 1.0
+        scene.sync_objects_to_gpu()
+
+scene.precompile()
+while scene.window.running:
+    scene.camera.update(scene.window, on_key)
+    scene.render()
+    scene.show()
+```
+
+`event.key` is a lower-case letter for letter keys.
