@@ -49,7 +49,8 @@ class PointCloud(GeometryObject):
     direct_sdf = True
 
     def __init__(self, max_points, center=(0, 0, 0), theme_color=(1, 1, 1), radius=0.1, **kwargs):
-        super().__init__(color=theme_color, **kwargs)
+        kwargs.setdefault("color", theme_color)      # color= is the same thing as theme_color=
+        super().__init__(**kwargs)
         self.bakeable = False  # mutable point set
         self.max_points = max_points
         self.center = center

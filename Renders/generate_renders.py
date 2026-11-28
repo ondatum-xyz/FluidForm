@@ -24,10 +24,6 @@ import time
 from pathlib import Path
 
 import numpy as np
-import taichi as ti
-
-ti.init(arch=ti.gpu, offline_cache=True)
-
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from main import build_heat_exchanger_scene
@@ -83,7 +79,7 @@ def studio_environment(scene: Scene, theme: str, strip_radiance: float) -> None:
     camera looks directly (so each render keeps its theme's backdrop), plus
     soft-edged light strips overhead and behind the camera, out of shot,
     for the glass to refract and reflect. It's written straight into
-    `hdri_pixels` as linear float, so the strips can be brighter than 1.0,
+    `Scene.hdri_image` as linear float, so the strips can be brighter than 1.0,
     which no LDR file on disk could express.
     """
     from fluidform.assets.themes import themes
@@ -126,9 +122,10 @@ def studio_environment(scene: Scene, theme: str, strip_radiance: float) -> None:
     dim = np.minimum(base, 0.12)
     env = (base * (1.0 - behind) + dim * behind
            + strips * np.array([1.0, 0.98, 0.95], dtype=np.float32))
-    # hdri_pixels is [x, y] = [col, row]; env is [row, col, 3].
-    scene.hdri_pixels.from_numpy(np.ascontiguousarray(env.transpose(1, 0, 2), dtype=np.float32))
-    scene.hdri_enabled[None] = 1
+    # Scene.hdri_image is (rows, cols, 3) linear radiance, as load_hdri() leaves it.
+    scene.hdri_image = np.ascontiguousarray(env, dtype=np.float32)
+    scene._view_dirty = True
+    scene.hdri_enabled = 1
     scene._hdri_loaded = True
 
 
@@ -229,10 +226,8 @@ def main() -> None:
     args = parser.parse_args()
 
     if len(args.themes) > 1:
-        # One subprocess per theme: a second Scene in one process re-traces
-        # its Taichi scene kernels (sync_objects_to_gpu), which trips a Taichi
-        # AST-compiler assertion (ast_transformer.py's build_FunctionDef), so
-        # this still runs as a single command with no arguments.
+        # One subprocess per theme, so each render starts from a fresh process
+        # and this still runs as a single command with no arguments.
         import subprocess
         script = str(Path(__file__).resolve())
         for name in args.themes:

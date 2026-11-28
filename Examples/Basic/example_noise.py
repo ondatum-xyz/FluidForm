@@ -20,7 +20,7 @@ Layout (2 rows, back to front):
 The noise only ever pushes the surface inward, so roughening also shrinks
 a shape slightly. Keep magnitudes moderate: deep noise stretches the
 distance field and the ray marcher can overstep. On glass, a little
-roughening reads as frosted glass in Ray Trace mode.
+roughening reads as frosted glass.
 
 Run:
     python Examples/Basic/example_noise.py
