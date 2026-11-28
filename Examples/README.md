@@ -33,7 +33,7 @@ python Tests/run_examples_headless.py
 ## Suggested learning order
 
 1. `Basic/example_primitives.py` — the shape vocabulary
-2. `Basic/example_booleans.py` — combining shapes (and the one-op-per-object rule)
+2. `Basic/example_booleans.py` — combining shapes
 3. `Basic/example_transforms.py` — placing, rotating, warping and repeating
 4. `Basic/example_materials.py` — how objects look
 5. `Basic/example_lattices.py` — TPMS infills, the reason FluidForm exists
@@ -57,8 +57,7 @@ The recommended first script. Startup: about 10 s.
 ### `Basic/example_booleans.py`
 **Boolean Operations** — hard and smooth union, subtraction (notched and
 dimpled boxes), intersection (rounded die, lens), a hollow sphere by
-subtraction and the same wall made with `thicken()`. Each object carries
-exactly one CSG op. Startup: about 3 s.
+subtraction and the same wall made with `thicken()`. Startup: about 3 s.
 
 ### `Basic/example_transforms.py`
 **Transforms & Patterns** — `center=` translation, quaternion `orientation=`

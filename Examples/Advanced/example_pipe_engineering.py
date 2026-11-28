@@ -83,9 +83,7 @@ import sys
 
 import numpy as np
 
-from fluidform.custom_sdf import CustomSDF
-from fluidform.primitives import Box
-from fluidform.scene_renderer import BuildVolume, Camera, Scene
+from fluidform import Box, BuildVolume, Camera, CustomSDF, Scene
 
 # ═══════════════════════════════════════════════════════════════════════════
 #  Catalogue data (rounded: check the standards before cutting metal)

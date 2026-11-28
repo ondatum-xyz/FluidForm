@@ -9,9 +9,9 @@ k=0 gives a hard, machined crease; k>0 fillets the seam smoothly.
     a.subtraction(b, k)    a − b
     a.intersection(b, k)   a ∩ b
 
-Each op modifies `a` in place and returns it. An object holds ONE CSG op —
-to combine more shapes, add further objects to the scene (objects in a
-scene are already unioned together by the renderer).
+Each op modifies `a` in place and returns it, so ops chain:
+`a.subtraction(b).subtraction(c)` cuts both b and c out of a. Separate
+objects in a scene are unioned together by the renderer.
 
 Layout (2 rows x 4 columns, back to front):
 
