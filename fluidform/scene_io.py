@@ -8,7 +8,9 @@ Saves and restores:
   • Camera pose (position, target)
   • Scene settings (name, resolution, background colour, theme)
   • All primitive objects with their constructor parameters and materials
-  • CSG relationships (union, subtraction, intersection, blend radius)
+  • Every operator on an object, in order: CSG (union, subtraction,
+    intersection, blend radius, with nested operands), twist/bend/shear,
+    patterns, tile, surface_roughen, as_surface/thicken (format 2)
   • Lights
 
 **What is NOT saved**:
@@ -16,6 +18,9 @@ Saves and restores:
     dynamic state; they are skipped with a warning.
   • Compiled shaders — the restored scene compiles its own on first render.
   • Field objects — these are skipped (field data may be large / GPU-resident).
+  • Objects that can't be written exactly (a CSG operand of an unsaved class,
+    an ``.SDF`` set on the object) — skipped with a warning, not saved as the
+    wrong shape; ``can_save()`` reports them.
 
 Usage
 -----
@@ -33,6 +38,7 @@ import warnings
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from . import __version__
 from .vec import Vec
 
 log = logging.getLogger("fluidform")
@@ -115,47 +121,77 @@ _PRIMITIVE_ATTRS: Dict[str, List[str]] = {
     "DeathStar":         ["center", "ra", "rb", "d", "orientation"],
     "Vesica":            ["center", "r", "d", "orientation"],
     # TPMS / lattice
-    "Gyroid":            ["center", "period", "thickness", "orientation", "lattice_type", "coord_type"],
-    "SchwarzP":          ["center", "period", "thickness", "orientation", "lattice_type", "coord_type"],
-    "SchwarzD":          ["center", "period", "thickness", "orientation", "lattice_type", "coord_type"],
-    "Lidinoid":          ["center", "period", "thickness", "orientation", "lattice_type", "coord_type"],
-    "Neovius":           ["center", "period", "thickness", "orientation", "lattice_type", "coord_type"],
-    "FischerKoch":       ["center", "period", "thickness", "orientation", "lattice_type", "coord_type"],
-    "SplitP":            ["center", "period", "thickness", "orientation", "lattice_type", "coord_type"],
-    "GyroidShell":       ["center", "period", "thickness", "orientation", "coord_type"],
-    "GridLattice":       ["center", "period", "thickness", "orientation", "grid_type_id", "coord_type"],
+    "Gyroid":            ["center", "period", "thickness", "orientation", "lattice_type", "coord_type", "invert"],
+    "SchwarzP":          ["center", "period", "thickness", "orientation", "lattice_type", "coord_type", "invert"],
+    "SchwarzD":          ["center", "period", "thickness", "orientation", "lattice_type", "coord_type", "invert"],
+    "Lidinoid":          ["center", "period", "thickness", "orientation", "lattice_type", "coord_type", "invert"],
+    "Neovius":           ["center", "period", "thickness", "orientation", "lattice_type", "coord_type", "invert"],
+    "FischerKoch":       ["center", "period", "thickness", "orientation", "lattice_type", "coord_type", "invert"],
+    "SplitP":            ["center", "period", "thickness", "orientation", "lattice_type", "coord_type", "invert"],
+    "GyroidShell":       ["center", "period", "thickness", "orientation", "coord_type", "invert"],
+    "GridLattice":       ["center", "period", "thickness", "orientation", "grid_type_id", "coord_type", "lattice_type", "invert"],
 }
 
 _SKIP_CLASSES = {"MeshObject", "FluidSystem", "PointCloud"}
 
 
-def can_save(obj) -> bool:
-    """Whether save_scene() can write *obj* (a built-in primitive or
-    infill); other objects are skipped with a warning."""
+# The operators a saved object may carry: GeometryObject methods, replayed
+# by name on load. A whitelist, so a file can't call anything else.
+_CSG_METHODS = {"union": 1, "subtraction": 2, "intersection": 3}
+_OP_METHODS = set(_CSG_METHODS) | {
+    "surface_roughen", "tile", "apply_twist", "apply_bend", "apply_shear",
+    "apply_pattern_linear", "apply_pattern_grid", "apply_pattern_circular",
+    "as_surface", "thicken",
+}
+
+# Newest file format load_scene() reads. 2 added the per-object "ops" list
+# (every CSG and deformation call, in order); 1 kept only the last CSG.
+FORMAT_VERSION = 2
+
+
+def _calls(obj, n_calls=None):
+    calls = tuple(getattr(obj, "_ir_calls", ()))
+    return calls if n_calls is None else calls[:n_calls]
+
+
+def _unsavable_reason(obj, n_calls=None) -> Optional[str]:
+    """Why save_scene() can't write *obj* exactly (None if it can).
+    ``n_calls`` limits it to its first operators (a CSG operand as it was
+    when it was composed)."""
     cls = obj.__class__.__name__
-    return cls in _PRIMITIVE_ATTRS and cls not in _SKIP_CLASSES
-
-
-def _serialise_obj(obj) -> Optional[Dict[str, Any]]:
-    """Serialise a single geometry object to a dict.  Returns None for unsupported types."""
-    cls = obj.__class__.__name__
-
     if cls in _SKIP_CLASSES:
-        warnings.warn(
-            f"[SceneIO] {cls} objects cannot be serialised — skipped.",
-            stacklevel=4,
-        )
-        return None
-
+        return f"{cls} objects cannot be serialised"
     if cls not in _PRIMITIVE_ATTRS:
-        warnings.warn(
-            f"[SceneIO] Unknown primitive class '{cls}' — skipped.",
-            stacklevel=4,
-        )
-        return None
+        return f"unknown primitive class '{cls}'"
+    if "SDF" in vars(obj):
+        return "it has an .SDF function of its own"
+    calls = _calls(obj, n_calls)
+    n_ops = len(getattr(obj, "_ir_ops", ()))
+    if n_calls is None and len(calls) != n_ops:
+        return "its SDF was modified outside the operator methods"
+    for call in calls:
+        if call is None or call["method"] not in _OP_METHODS:
+            return "it carries an operator scene files can't store"
+        if call["method"] in _CSG_METHODS:
+            operand = call.get("operand")
+            if operand is None:
+                return "a CSG operand is not a GeometryObject"
+            why = _unsavable_reason(operand, call.get("operand_calls"))
+            if why is not None:
+                return f"its {call['method']} operand can't be saved ({why})"
+    return None
 
+
+def can_save(obj) -> bool:
+    """Whether save_scene() can write *obj* exactly: a built-in primitive or
+    infill whose CSG operands and deformations can all be saved too. Other
+    objects are skipped with a warning."""
+    return _unsavable_reason(obj) is None
+
+
+def _serialise_attrs(obj) -> Dict[str, Any]:
     attrs = {}
-    for attr in _PRIMITIVE_ATTRS[cls]:
+    for attr in _PRIMITIVE_ATTRS.get(obj.__class__.__name__, []):
         val = getattr(obj, attr, None)
         if val is None:
             continue
@@ -164,32 +200,51 @@ def _serialise_obj(obj) -> Optional[Dict[str, Any]]:
             attrs[attr] = _vec_to_list(val)
         except Exception:
             attrs[attr] = float(val) if not isinstance(val, (bool, int)) else val
+    return attrs
 
+
+def _record(obj, n_calls=None) -> Dict[str, Any]:
+    """*obj* (already checked by _unsavable_reason) as a dict."""
     record: Dict[str, Any] = {
-        "class":    cls,
-        "attrs":    attrs,
+        "class":    obj.__class__.__name__,
+        "attrs":    _serialise_attrs(obj),
         "material": _extract_material(obj.material),
-        "csg_type": obj.csg_type,
-        "csg_k":    float(obj.csg_k),
     }
     if getattr(obj, "name", None):
         record["name"] = obj.name
-
-    # CSG child reference — stored by index; resolved during load
-    if obj.csg_other is not None:
-        record["csg_other_class"] = obj.csg_other.__class__.__name__
-        record["csg_other_attrs"] = {}
-        for attr in _PRIMITIVE_ATTRS.get(obj.csg_other.__class__.__name__, []):
-            val = getattr(obj.csg_other, attr, None)
-            if val is None:
-                continue
-            try:
-                record["csg_other_attrs"][attr] = _vec_to_list(val)
-            except Exception:
-                record["csg_other_attrs"][attr] = float(val) if not isinstance(val, (bool, int)) else val
-        record["csg_other_material"] = _extract_material(obj.csg_other.material)
-
+    ops = []
+    last_csg = None
+    for call in _calls(obj, n_calls):
+        op = {"method": call["method"], "kwargs": dict(call["kwargs"])}
+        if call["method"] in _CSG_METHODS:
+            op["operand"] = _record(call["operand"], call.get("operand_calls"))
+            last_csg = (call, op)
+        ops.append(op)
+    record["ops"] = ops
+    # Format 1 fields, for older FluidForm versions (they apply only this
+    # last CSG). load_scene reads "ops" when it's there.
+    if last_csg is None:
+        record["csg_type"], record["csg_k"] = 0, 0.0
+    else:
+        call, op = last_csg
+        record["csg_type"] = _CSG_METHODS[call["method"]]
+        record["csg_k"] = float(call["kwargs"].get("k", 0.0))
+        record["csg_other_class"] = op["operand"]["class"]
+        record["csg_other_attrs"] = op["operand"]["attrs"]
+        record["csg_other_material"] = op["operand"]["material"]
     return record
+
+
+def _serialise_obj(obj) -> Optional[Dict[str, Any]]:
+    """Serialise a single geometry object to a dict. Returns None (with a
+    warning) for one that can't be written exactly."""
+    why = _unsavable_reason(obj)
+    if why is not None:
+        name = getattr(obj, "name", None)
+        label = f"{obj.__class__.__name__} '{name}'" if name else obj.__class__.__name__
+        warnings.warn(f"[SceneIO] {label} skipped: {why}.", stacklevel=4)
+        return None
+    return _record(obj)
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +260,10 @@ def save_scene(scene, path: str) -> None:
     path  : str   — output path, e.g. ``"design.json"``.
     """
     data: Dict[str, Any] = {
-        "fluidform_version": "1.0",
+        "format_version": FORMAT_VERSION,
+        # The FluidForm release that wrote the file (format 1 files have
+        # "1.0" here, which was never a release).
+        "fluidform_version": __version__,
         "name": scene.name if hasattr(scene, "name") else "untitled",
         "resolution": list(scene.res),
     }
@@ -299,6 +357,11 @@ def load_scene(path: str, show_controls: bool = False, headless: bool = False):
     """
     with open(path) as f:
         data = json.load(f)
+    if int(data.get("format_version", 1)) > FORMAT_VERSION:
+        warnings.warn(
+            f"[SceneIO] '{path}' is scene format {data['format_version']}, newer than "
+            f"this FluidForm reads ({FORMAT_VERSION}); some of it may not load.",
+            stacklevel=2)
 
     # Lazy imports to avoid circular issues
     from fluidform.scene_renderer import Scene, BuildVolume, Camera
@@ -433,7 +496,7 @@ def _make_obj(cls_name: str, attrs: Dict[str, Any]):
             rounding=attrs["rounding"], height=attrs["height"], orientation=ori),
         "Link":              lambda: P.Link(
             center=v3("center"), length=attrs["length"],
-            ring_r=attrs["ring_r"], tube_r=attrs["tube_r"], orientation=ori),
+            ring_radius=attrs["ring_r"], tube_radius=attrs["tube_r"], orientation=ori),
         "TriangularPrism":   lambda: P.TriangularPrism(
             center=v3("center"), base_radius=attrs["base_radius"],
             height=attrs["height"], orientation=ori),
@@ -500,14 +563,26 @@ def _make_obj(cls_name: str, attrs: Dict[str, Any]):
         return None
 
     try:
-        return factory()
+        obj = factory()
     except Exception as e:
         warnings.warn(f"[SceneIO] Failed to construct '{cls_name}': {e}")
         return None
 
+    # Lattice state the constructors don't take: set_cylindrical()/
+    # set_polar() (coord_type), invert, and the raw lattice_type, which
+    # set_field_driven()/set_field_type_driven() offset by 10/20.
+    for attr in ("coord_type", "invert"):
+        if attr in attrs and hasattr(obj, attr):
+            setattr(obj, attr, int(attrs[attr]))
+    if "lattice_type" in attrs and hasattr(obj, "lattice_type"):
+        obj.lattice_type = attrs["lattice_type"]
+    return obj
+
 
 def _deserialise_obj(rec: Dict[str, Any]):
-    """Reconstruct a geometry object (and its CSG child) from a dict."""
+    """Reconstruct a geometry object (with its CSG operands and
+    deformations) from a dict; None, with a warning, if any part of it
+    can't be built (a partial object would be the wrong shape)."""
     obj = _make_obj(rec["class"], rec.get("attrs", {}))
     if obj is None:
         return None
@@ -515,9 +590,31 @@ def _deserialise_obj(rec: Dict[str, Any]):
     if rec.get("name"):
         obj.name = rec["name"]
 
-    _apply_material(obj, rec["material"])
+    if "ops" in rec:
+        for op in rec["ops"]:
+            method = op.get("method")
+            if method not in _OP_METHODS:
+                warnings.warn(f"[SceneIO] '{rec['class']}' skipped: unknown operator {method!r}.")
+                return None
+            args = ()
+            if method in _CSG_METHODS:
+                operand = _deserialise_obj(op.get("operand") or {"class": None})
+                if operand is None:
+                    warnings.warn(f"[SceneIO] '{rec['class']}' skipped: its {method} operand failed to load.")
+                    return None
+                args = (operand,)
+            try:
+                getattr(obj, method)(*args, **op.get("kwargs", {}))
+            except Exception as e:
+                warnings.warn(f"[SceneIO] '{rec['class']}' skipped: {method}() failed: {e}")
+                return None
+        # After the operators: as_surface() changes the material's alpha,
+        # and the saved material is already the final one.
+        _apply_material(obj, rec["material"])
+        return obj
 
-    # Restore CSG
+    # Format 1: only the last CSG was saved.
+    _apply_material(obj, rec["material"])
     csg_type = rec.get("csg_type", 0)
     csg_k    = rec.get("csg_k", 0.0)
     if csg_type != 0 and rec.get("csg_other_class"):

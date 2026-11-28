@@ -313,3 +313,29 @@ def test_deep_interior_deepens_monotonically(gpu):
     got = _probe(gpu, (t[:, None] * d).astype(np.float32))
     rise = (got - np.minimum.accumulate(got)).max()
     assert rise < 0.25 * float(np.linalg.norm(gpu.spacing)), f"the field rises by {rise:.4f} going inwards"
+
+
+def test_flat_mesh_has_a_grid_along_its_thin_axis(tmp_path):
+    """A mesh with zero extent on one axis (a plane) used to get zero padding
+    there, so grid_size was 0 and evaluating it raised ZeroDivisionError."""
+    import trimesh
+    from fluidform.mesh_object import MeshObject
+
+    path = tmp_path / "plane.stl"
+    trimesh.Trimesh(vertices=[[0, 0, 0], [1, 0, 0], [0, 0, 1], [1, 0, 1]],
+                    faces=[[0, 1, 2], [1, 3, 2]]).export(path)
+    plane = MeshObject(str(path), grid_res=16)
+    assert np.all(np.asarray(plane.spacing) > 0), f"spacing {plane.spacing}"
+    d = plane.evaluate(np.array([[0.5, 0.0, 0.5], [0.5, 0.3, 0.5], [0.5, -0.2, 0.5]]))
+    assert np.allclose(np.abs(d), [0.0, 0.3, 0.2], atol=0.02), f"distances {d}"
+
+
+def test_single_point_mesh_raises(tmp_path):
+    """A mesh whose vertices are all at one point has no size to grid."""
+    import trimesh
+    from fluidform.mesh_object import MeshObject
+
+    path = tmp_path / "point.stl"
+    trimesh.Trimesh(vertices=[[1, 1, 1]] * 3, faces=[[0, 1, 2]], process=False).export(path)
+    with pytest.raises(ValueError, match="no extent"):
+        MeshObject(str(path), grid_res=8)

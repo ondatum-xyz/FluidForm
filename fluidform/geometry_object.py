@@ -108,6 +108,11 @@ class GeometryObject:
     # set on an object (a Taichi function of the user's own) makes to_ir()
     # raise the direct_sdf error.
     _ir_ops = ()
+    # One entry per `_ir_ops` entry: the public call that recorded it, as
+    # {"method", "kwargs"} (plus "operand"/"operand_calls" for CSG), or None
+    # for an operator with no public call to replay. scene_io saves and
+    # replays these; nothing else reads them.
+    _ir_calls = ()
 
     def __setattr__(self, name, value):
         if name in VECTOR_ATTRS:
@@ -324,6 +329,7 @@ class GeometryObject:
     def _ir_reset(self) -> None:
         """Back to the class shape: drop every operator (and an `.SDF` set on the object)."""
         self._ir_ops = ()
+        self._ir_calls = ()
         vars(self).pop("SDF", None)
 
     @staticmethod
@@ -362,11 +368,23 @@ class GeometryObject:
             return None
         return lo, hi
 
-    def _ir_record(self, op) -> None:
-        """Compose `op` (a function: base node -> node) onto this object's SDF."""
+    def _ir_record(self, op, method=None, operand=None, **kwargs) -> None:
+        """Compose `op` (a function: base node -> node) onto this object's SDF.
+
+        `method` and `kwargs` name the public call that made it (and
+        `operand` the CSG operand), so scene_io can save and replay it."""
         from .ir import from_objects
         from_objects.prepare(self)
         self._ir_ops = tuple(self._ir_ops) + (op,)
+        call = None
+        if method is not None:
+            call = {"method": method, "kwargs": kwargs}
+            if operand is not None:
+                # The operand's tree is captured now; its later operators
+                # aren't part of this one.
+                call["operand"] = operand
+                call["operand_calls"] = len(getattr(operand, "_ir_calls", ()))
+        self._ir_calls = tuple(self._ir_calls) + (call,)
 
     def union(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
         """Return self modified to be the smooth union of self and *other*.
@@ -382,7 +400,8 @@ class GeometryObject:
         self.csg_other = other
         self.csg_k = k
         operand, k_ = self._ir_operand(other), float(k)
-        self._ir_record(lambda base: _irn.Union(base, operand(), k_))
+        self._ir_record(lambda base: _irn.Union(base, operand(), k_),
+                         "union", other, k=k_)
         return self
 
     def subtraction(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
@@ -400,7 +419,8 @@ class GeometryObject:
         self.csg_other = other
         self.csg_k = k
         operand, k_ = self._ir_operand(other), float(k)
-        self._ir_record(lambda base: _irn.Subtract(base, operand(), k_))
+        self._ir_record(lambda base: _irn.Subtract(base, operand(), k_),
+                         "subtraction", other, k=k_)
         return self
 
     def intersection(self, other: "GeometryObject", k: float = 0.1) -> "GeometryObject":
@@ -417,7 +437,8 @@ class GeometryObject:
         self.csg_other = other
         self.csg_k = k
         operand, k_ = self._ir_operand(other), float(k)
-        self._ir_record(lambda base: _irn.Intersect(base, operand(), k_))
+        self._ir_record(lambda base: _irn.Intersect(base, operand(), k_),
+                         "intersection", other, k=k_)
         return self
 
     # --- Surface Modulators ---
@@ -432,7 +453,8 @@ class GeometryObject:
         octaves   : int   — number of noise octaves; higher = finer detail.
         """
         scale_, magnitude_, octaves_ = float(scale), float(magnitude), int(octaves)
-        self._ir_record(lambda base: _irn.Roughen(base, scale_, magnitude_, float(octaves_)))
+        self._ir_record(lambda base: _irn.Roughen(base, scale_, magnitude_, float(octaves_)),
+                         "surface_roughen", scale=scale_, magnitude=magnitude_, octaves=octaves_)
         return self
     
     # ── Domain Repetition / Instancing ────────────────────────────────────────
@@ -478,7 +500,9 @@ class GeometryObject:
         cy = int(count_y) // 2 if count_y is not None else -1
         cz = int(count_z) // 2 if count_z is not None else -1
 
-        self._ir_record(lambda base: _irn.Tile(base, (px, py, pz), (float(cx), float(cy), float(cz))))
+        self._ir_record(lambda base: _irn.Tile(base, (px, py, pz), (float(cx), float(cy), float(cz))),
+                         "tile", period_x=period_x, period_y=period_y, period_z=period_z,
+                         count_x=count_x, count_y=count_y, count_z=count_z)
         return self
 
     # ── Domain warps (recorded as IR) ─────────────────────────────────────────
@@ -496,7 +520,8 @@ class GeometryObject:
         """
         k_ = float(k)
         axis_ = int(axis)
-        self._ir_record(lambda base: _irn.Twist(base, k_, self._ir_pivot(), axis_))
+        self._ir_record(lambda base: _irn.Twist(base, k_, self._ir_pivot(), axis_),
+                         "apply_twist", k=k_, axis=axis_)
         return self
 
     def apply_bend(self, k: float) -> "GeometryObject":
@@ -515,7 +540,7 @@ class GeometryObject:
         its bend; objects without a `center` warp about the world origin.
         """
         k_ = float(k)
-        self._ir_record(lambda base: _irn.Bend(base, k_, self._ir_pivot()))
+        self._ir_record(lambda base: _irn.Bend(base, k_, self._ir_pivot()), "apply_bend", k=k_)
         return self
 
     def apply_shear(self, k_xy: float = 0.0, k_xz: float = 0.0, k_yx: float = 0.0,
@@ -524,7 +549,8 @@ class GeometryObject:
         k_ab * (coordinate b). Shears about the object's own `center` (world
         axes), like twist and bend."""
         a, b, c, d, e, f = float(k_xy), float(k_xz), float(k_yx), float(k_yz), float(k_zx), float(k_zy)
-        self._ir_record(lambda base: _irn.Shear(base, (a, b, c, d, e, f), self._ir_pivot()))
+        self._ir_record(lambda base: _irn.Shear(base, (a, b, c, d, e, f), self._ir_pivot()),
+                         "apply_shear", k_xy=a, k_xz=b, k_yx=c, k_yz=d, k_zx=e, k_zy=f)
         return self
 
     def apply_pattern_linear(self, direction: Tuple[float, float, float],
@@ -534,7 +560,8 @@ class GeometryObject:
         dir_t = (float(direction[0]), float(direction[1]), float(direction[2]))
         spacing_ = float(spacing)
         count_ = int(count)
-        self._ir_record(lambda base: _irn.PatternLinear(base, dir_t, spacing_, float(count_)))
+        self._ir_record(lambda base: _irn.PatternLinear(base, dir_t, spacing_, float(count_)),
+                         "apply_pattern_linear", direction=dir_t, spacing=spacing_, count=count_)
         return self
 
     def apply_pattern_grid(self, spacing: Tuple[float, float, float],
@@ -542,13 +569,15 @@ class GeometryObject:
         """Repeat this object on a finite rectangular grid."""
         sp_t = (float(spacing[0]), float(spacing[1]), float(spacing[2]))
         cnt_t = (float(count[0]), float(count[1]), float(count[2]))
-        self._ir_record(lambda base: _irn.PatternGrid(base, sp_t, cnt_t))
+        self._ir_record(lambda base: _irn.PatternGrid(base, sp_t, cnt_t),
+                         "apply_pattern_grid", spacing=sp_t, count=tuple(int(c) for c in count))
         return self
 
     def apply_pattern_circular(self, count: int) -> "GeometryObject":
         """Repeat this object `count` times around the Y axis."""
         count_ = float(count)
-        self._ir_record(lambda base: _irn.PatternCircular(base, count_))
+        self._ir_record(lambda base: _irn.PatternCircular(base, count_),
+                         "apply_pattern_circular", count=int(count))
         return self
 
     # ── Surfaces (visualization-only, zero-thickness) ──────────────────────────
@@ -583,7 +612,7 @@ class GeometryObject:
                   f"{self.material.alpha:.2f} — a zero-thickness surface has "
                   f"no 'inside' for glass/refraction shading to use.")
             self.material.alpha = 1.0
-        self._ir_record(lambda base: _irn.Shell(base, 0.0))
+        self._ir_record(lambda base: _irn.Shell(base, 0.0), "as_surface")
         return self
 
     def thicken(self, thickness: float) -> "GeometryObject":
@@ -596,5 +625,5 @@ class GeometryObject:
         `as_surface().thicken(t)`.
         """
         half_t = float(thickness) * 0.5
-        self._ir_record(lambda base: _irn.Shell(base, half_t))
+        self._ir_record(lambda base: _irn.Shell(base, half_t), "thicken", thickness=float(thickness))
         return self

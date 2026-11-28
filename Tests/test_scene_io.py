@@ -421,6 +421,161 @@ def test_output_is_valid_json():
         os.unlink(path)
 
 
+
+# ---------------------------------------------------------------------------
+# Shape round-trips: the loaded object's SDF must match the saved one's
+# ---------------------------------------------------------------------------
+
+import inspect
+
+import numpy as np
+
+import fluidform as _ff
+from fluidform import scene_io as _sio
+
+_POINTS = np.random.RandomState(0).uniform(-3.0, 3.0, (1500, 3))
+# A rotation (20, 30, 40 degrees XYZ) as a unit quaternion (x, y, z, w).
+_QUAT = (0.2392983, 0.1893928, 0.3922192, 0.8681973)
+_CTOR_VALUES = dict(
+    center=(0.1, 0.2, 0.3), bounds=(1.0, 0.7, 0.5), radii=(1.0, 0.7, 0.5), radius=1.0,
+    height=1.5, tx=1.0, ty=0.3, radius_1=0.8, radius_2=0.3, pitch=0.5, thickness=0.15,
+    base_size=1.0, size=1.0, rounding=0.1, length=1.0, ring_radius=0.5, tube_radius=0.1,
+    base_radius=0.7, cut_height=0.3, half_angle=0.6, r1=0.6, r2=0.3, ra=1.0, rb=0.8,
+    d=0.9, r=1.0, period=1.3)
+
+
+def _file_roundtrip(objects):
+    """Save *objects* in a scene file and load them back (warnings captured)."""
+    path = _tmp_path()
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            save_scene(_make_scene(objects), path)
+            loaded = load_scene(path, headless=True)
+        return loaded.objects, [str(w.message) for w in caught
+                                if not issubclass(w.category, DeprecationWarning)]
+    finally:
+        os.unlink(path)
+
+
+def _sdf_error(a, b) -> float:
+    return float(np.abs(a.evaluate(_POINTS) - b.evaluate(_POINTS)).max())
+
+
+def test_every_saved_class_reloads_same_shape():
+    """Every class save_scene writes loads back with the same SDF (Link used to fail to load)."""
+    print("\n[test_every_saved_class_reloads_same_shape]")
+    objs = []
+    for name in _sio._PRIMITIVE_ATTRS:
+        cls = getattr(_ff, name)
+        params = inspect.signature(cls).parameters
+        kw = {k: v for k, v in _CTOR_VALUES.items() if k in params}
+        if "orientation" in params:
+            kw["orientation"] = _QUAT
+        objs.append(cls(**kw))
+    loaded, warned = _file_roundtrip(objs)
+    _assert(len(loaded) == len(objs), f"all {len(objs)} classes reload",
+            f"got {len(loaded)}; warnings: {warned}")
+    for a, b in zip(objs, loaded):
+        err = _sdf_error(a, b)
+        _assert(err < 1e-5, f"{a.__class__.__name__} SDF matches", f"max error {err}")
+
+
+def test_operator_chains_reload_same_shape():
+    """Chained CSG, nested operands and deformations survive (only the last CSG used to)."""
+    print("\n[test_operator_chains_reload_same_shape]")
+    chain = Box(center=(0, 0, 0), bounds=(1, 1, 1))
+    chain.union(Sphere(center=(1, 0, 0), radius=0.5), k=0.0)
+    chain.subtraction(Sphere(center=(0, 1, 0), radius=0.5), k=0.1)
+
+    nested_operand = Sphere(center=(1, 0, 0), radius=0.5)
+    nested_operand.subtraction(Sphere(center=(1, 0, 0), radius=0.3), k=0.0)
+    nested = Box(center=(0, 0, 0), bounds=(1, 1, 1)).union(nested_operand, k=0.0)
+    # Operators added to the operand after composition aren't part of `nested`.
+    nested_operand.apply_twist(2.0)
+
+    deformed = Box(center=(0.2, 0, 0), bounds=(1.5, 0.3, 0.3))
+    deformed.apply_twist(0.8).apply_bend(0.3).apply_shear(k_xy=0.2)
+    patterned = Sphere(center=(0, 0, 0), radius=0.3)
+    patterned.apply_pattern_linear((1, 0, 0), 0.8, 3).apply_pattern_circular(4)
+    grid = Sphere(center=(0, 0, 0), radius=0.2).apply_pattern_grid((0.7, 0.7, 0.7), (2, 2, 2))
+    tiled = Sphere(center=(0, 0, 0), radius=0.3).tile(period_x=1.2, count_x=3, period_z=1.0)
+    shell = Sphere(center=(0, 0, 0), radius=1.0).as_surface().thicken(0.2)
+    rough = Box(center=(0, 0, 0), bounds=(1, 1, 1)).surface_roughen(2.0, 0.05, 3)
+
+    objs = [chain, nested, deformed, patterned, grid, tiled, shell, rough]
+    labels = ["chained CSG", "nested operand", "twist/bend/shear", "linear+circular pattern",
+              "grid pattern", "tile", "as_surface+thicken", "surface_roughen"]
+    loaded, warned = _file_roundtrip(objs)
+    _assert(len(loaded) == len(objs), "all operator objects reload",
+            f"got {len(loaded)}; warnings: {warned}")
+    for label, a, b in zip(labels, objs, loaded):
+        err = _sdf_error(a, b)
+        _assert(err < 1e-5, f"{label} SDF matches", f"max error {err}")
+
+
+def test_lattice_state_reloads():
+    """coord_type, invert and field-driven lattice_type survive a round-trip."""
+    print("\n[test_lattice_state_reloads]")
+    cyl = _ff.Gyroid(period=2.0, thickness=0.3).set_cylindrical()
+    polar = _ff.SchwarzP(period=2.0, thickness=0.3).set_polar()
+    inv = _ff.Gyroid(period=2.0, thickness=0.3, lattice_type="sheet", invert=True)
+    field = _ff.Gyroid(period=2.0, thickness=0.3, lattice_type="sheet").set_field_driven()
+    loaded, warned = _file_roundtrip([cyl, polar, inv, field])
+    _assert(len(loaded) == 4, "all lattices reload", f"warnings: {warned}")
+    for label, a, b in zip(["cylindrical", "polar", "invert"], [cyl, polar, inv], loaded):
+        err = _sdf_error(a, b)
+        _assert(err < 1e-5, f"{label} lattice SDF matches", f"max error {err}")
+    _assert(loaded[3].lattice_type == field.lattice_type, "field-driven lattice_type preserved",
+            f"got {loaded[3].lattice_type}, expected {field.lattice_type}")
+
+
+def test_unsavable_operand_skips_whole_object():
+    """An object whose CSG operand can't be saved is skipped with a warning, not saved without it."""
+    print("\n[test_unsavable_operand_skips_whole_object]")
+
+    class Custom(Sphere):
+        pass
+
+    host = Box(center=(0, 0, 0), bounds=(1, 1, 1))
+    host.subtraction(Custom(center=(0, 0, 0), radius=0.5), k=0.0)
+    _assert(not _sio.can_save(host), "can_save() is False")
+    loaded, warned = _file_roundtrip([host, Sphere(center=(3, 0, 0), radius=1.0)])
+    _assert(len(loaded) == 1 and loaded[0].__class__.__name__ == "Sphere",
+            "only the savable object is written", f"got {[o.__class__.__name__ for o in loaded]}")
+    _assert(any("operand" in w for w in warned), "warning names the operand", f"warnings: {warned}")
+
+
+def test_format_version_written():
+    """The file records its format version and the FluidForm release that wrote it."""
+    print("\n[test_format_version_written]")
+    path = _tmp_path()
+    try:
+        save_scene(_make_scene([Sphere(center=(0, 0, 0), radius=1.0)]), path)
+        with open(path) as f:
+            data = json.load(f)
+        _assert(data.get("format_version") == _sio.FORMAT_VERSION, "format_version written")
+        _assert(data.get("fluidform_version") == _ff.__version__, "fluidform_version is the release")
+    finally:
+        os.unlink(path)
+
+
+def test_too_many_lights_warns():
+    """Scene(lights=...) warns when given more lights than its 3 slots (they were dropped silently)."""
+    print("\n[test_too_many_lights_warns]")
+    light = {"type": "point", "pos": (1.0, 2.0, 3.0), "color": (1.0, 1.0, 1.0)}
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _make_scene([], lights=[light] * 5)
+    msgs = [str(w.message) for w in caught if not issubclass(w.category, DeprecationWarning)]
+    _assert(any("5 lights given" in m for m in msgs), "warning for 5 lights", f"warnings: {msgs}")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        _make_scene([], lights=[light] * 3)
+    msgs = [str(w.message) for w in caught if not issubclass(w.category, DeprecationWarning)]
+    _assert(not any("lights given" in m for m in msgs), "no warning for 3 lights", f"warnings: {msgs}")
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -436,6 +591,12 @@ def main() -> int:
     test_unknown_class_graceful_skip()
     test_unknown_class_in_json_load()
     test_output_is_valid_json()
+    test_every_saved_class_reloads_same_shape()
+    test_operator_chains_reload_same_shape()
+    test_lattice_state_reloads()
+    test_unsavable_operand_skips_whole_object()
+    test_format_version_written()
+    test_too_many_lights_warns()
 
     print()
     if _failures:
@@ -444,7 +605,7 @@ def main() -> int:
             print(f"  - {f}")
         return 1
     else:
-        n = 9
+        n = 15
         print(f"All {n} tests passed.")
         return 0
 
