@@ -167,7 +167,7 @@ Edits the material of the picked object. Pick with Ctrl+click in the view or by 
 | Emissivity | 0 to 1 |
 | Radiance | RGB |
 
-The tab has no clear coat controls. Editing a material here resets its `coat` and `coat_roughness` to 0. See [Materials](Materials).
+The tab has no clear coat controls; a material's `coat` and `coat_roughness` are kept when you edit its other fields here. See [Materials](Materials).
 
 ### Fluid
 

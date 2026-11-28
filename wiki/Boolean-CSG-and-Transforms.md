@@ -141,14 +141,14 @@ All of them fold space about the **world origin**, not about the object. Each co
 | `period_x`, `period_y`, `period_z` | Spacing along each axis. `None` means no repetition along that axis. |
 | `count_x`, `count_y`, `count_z` | Limits the number of copies along an axis. `None` repeats without end. |
 
-The object must fit within half a period either side of the origin on each tiled axis. Finite tiling is symmetric about the original: there are `count // 2` extra copies on each side. An odd `count` therefore gives exactly `count` copies. An even `count` gives `count + 1`.
+The object must fit within half a period either side of the origin on each tiled axis. Finite tiling makes exactly `count` copies, centred on the original. For an even `count` the extra copy is on the negative side.
 
 ### Patterns
 
 | Method | Copies |
 |---|---|
 | `apply_pattern_linear(direction, spacing, count)` | `count` copies along `direction` (it is normalised), `spacing` apart. The row is centred on the original. For an even `count` the extra copy is on the negative side. |
-| `apply_pattern_grid(spacing, count)` | A rectangular grid centred on the original. `spacing` is `(sx, sy, sz)` and `count` is `(nx, ny, nz)`. Use `1` for an axis that should not repeat. Use odd counts: an even count does not give whole copies at the ends of that axis. |
+| `apply_pattern_grid(spacing, count)` | A rectangular grid centred on the original. `spacing` is `(sx, sy, sz)` and `count` is `(nx, ny, nz)`. Use `1` for an axis that should not repeat. For an even count the extra copy is on the negative side. |
 | `apply_pattern_circular(count)` | `count` copies equally spaced around the world Y axis. Place the original on the +X side of the axis. |
 
 ```python
