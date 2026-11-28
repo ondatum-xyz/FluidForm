@@ -673,7 +673,7 @@ class Scene:
             
         # --- Undo / Redo ---
         # Stores lightweight per-object state snapshots (center, material, params).
-        # Call push_undo_state() before any mutating operation.  Keyboard: 'z'/'y'.
+        # Call push_undo_state() after each mutating operation.  Keyboard: 'z'/'y'.
         self._undo_stack = UndoStack(max_depth=32)
         self.push_undo_state()  # seed the stack with the initial scene state
 
@@ -1804,7 +1804,7 @@ class Scene:
         raw_dtype = None
         img = None
         try:
-            import imageio
+            import imageio.v2 as imageio          # the v2 call: plain `imageio.imread` is deprecated
             raw = imageio.imread(path)
             raw_dtype = raw.dtype
             img = np.asarray(raw, dtype=np.float32)
@@ -1897,7 +1897,7 @@ class Scene:
 
         img = None
         try:
-            import imageio
+            import imageio.v2 as imageio          # the v2 call: plain `imageio.imread` is deprecated
             raw = imageio.imread(path)
             img = np.asarray(raw, dtype=np.float32)
             if np.asarray(raw).dtype == np.uint8:
@@ -2243,19 +2243,15 @@ class Scene:
     def start(self):
         """Run the standard interactive render loop until the window closes.
 
-        Equivalent to the boilerplate every example repeats:
+        Equivalent to:
 
-            is_compiled = False
-            while renderer.window.running:
-                if not is_compiled:
-                    renderer.precompile()
-                    is_compiled = True
-                else:
-                    renderer.camera.update(renderer.window, renderer.handle_input)
-                    renderer.render()
-                    renderer.show()
+            while scene.window.running:
+                scene.camera.update(scene.window, scene.handle_input)
+                scene.render()
+                scene.show()
 
-        so a script can just call `renderer.start()` instead.
+        The shaders compile on the first frame; call ``precompile()`` first
+        to pay that cost before the window loop starts.
         """
         if not self.headless:
             while self.window.running:
@@ -2590,19 +2586,23 @@ class Scene:
     def push_undo_state(self) -> None:
         """Snapshot the current scene and push it onto the undo stack.
 
-        Call this **before** any mutating operation (moving an object, changing
-        material, adding/removing geometry) so the previous state can be restored
-        with ``undo()``.
+        Call this **after** each change you want to be able to step back from
+        (moving an object, changing a material, adding or removing geometry).
+        The constructor pushes the initial state, so ``undo()`` returns to the
+        snapshot before the latest one and ``redo()`` steps forward again.
+        Nothing is recorded automatically: edits with no push in between are
+        undone together.
 
         Example
         -------
         ::
 
-            scene.push_undo_state()
             my_sphere.center = (1.0, 0.0, 0.0)
             scene.sync_objects_to_gpu()
+            scene.push_undo_state()
             # later:
             scene.undo()   # restores the sphere to its original position
+            scene.redo()   # moves it back to (1, 0, 0)
         """
         self._undo_stack.push(self._snapshot_state())
 

@@ -273,17 +273,17 @@ def test_analysis(objs):
     worst = max(analysis.lipschitz(t(1.0, 0.1)) for t in tpms)
     check(f"every Cartesian TPMS has L <= 1 (largest {worst:.3f}; #186)", worst <= 1.0)
     check("the Gyroid's constant is unchanged", abs(analysis.lipschitz(n.Gyroid(1.0, 0.1)) - 0.5 * math.sqrt(3)) < 1e-12)
-    # What the library's own aabb_hint says about the two solids whose box was wrong.
+    # The two solids whose aabb_hint used to be too small: hint and IR bound both cover them.
     hex_ = P.HexPrism(V(0, 0, 0), 1.0, 1.4)
     hint = hex_.aabb_hint()
     wide = float(numpy_eval.evaluate(n.HexPrism(1.0, 1.4), np.array([[1.1, 0.0, 0.0]]))[0])
-    check("HexPrism is wider than its aabb_hint (a vertex at x = 2r/sqrt(3)); the IR bound covers it",
-          hint[1][0] < 2.0 / math.sqrt(3) and wide < 0.0
+    check("HexPrism's aabb_hint and IR bound reach its vertex at x = 2r/sqrt(3)",
+          hint[1][0] >= 2.0 / math.sqrt(3) - 1e-12 and wide < 0.0
           and analysis.bounds(n.HexPrism(1.0, 1.4))[1][0] >= 2.0 / math.sqrt(3) - 1e-12)
     ves = P.Vesica(V(0, 0, 0), 1.0, 0.5)
     tip = math.sqrt(1.0 - 0.25)
-    check("Vesica's tips lie beyond its aabb_hint in y; the IR bound covers them",
-          ves.aabb_hint()[1][1] < tip and analysis.bounds(n.Vesica(1.0, 0.5))[1][1] >= tip - 1e-12)
+    check("Vesica's aabb_hint and IR bound reach its tips in y",
+          ves.aabb_hint()[1][1] >= tip - 1e-12 and analysis.bounds(n.Vesica(1.0, 0.5))[1][1] >= tip - 1e-12)
 
 
 def test_routing(objs):

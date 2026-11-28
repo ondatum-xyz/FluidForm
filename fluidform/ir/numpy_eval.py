@@ -530,7 +530,7 @@ def _tile(node, p):
         if per > 0.0:
             if half >= 0.0:
                 r = p[:, i] / per
-                r = r - np.clip(_rnd(r), -half, half)
+                r = r - np.clip(_rnd(r), np.floor(-half), np.floor(half))
             else:
                 r = p[:, i] / per + 0.5
                 r = (r - np.floor(r)) - 0.5
@@ -548,7 +548,7 @@ def _pattern_linear(node, p):
 
 def _pattern_grid(node, p):
     sp, lim = np.asarray(node.spacing), (np.asarray(node.count) - 1.0) / 2.0
-    idx = np.clip(_rnd(p / sp), -lim, lim)
+    idx = np.clip(_rnd(p / sp), np.floor(-lim), np.floor(lim))     # whole copies for an even count too
     return evaluate(node.child, p - sp * idx)
 
 

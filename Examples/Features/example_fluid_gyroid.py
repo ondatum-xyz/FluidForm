@@ -247,7 +247,7 @@ def step_process(fluid, rig, dt):
     """
     n_new = int(FEED_RATE * dt)
     # Fill the loop from the nozzle until the pool is used up, then the
-    # pump takes over at the same rate. spawn_cube doesn't clamp its count.
+    # pump takes over at the same rate.
     n_new = min(n_new, POOL_SIZE - rig.fed)
     if n_new > 0:
         fluid.spawn_cube(n_new, _at(NOZZLE_EXIT + 1.0), 1.8)

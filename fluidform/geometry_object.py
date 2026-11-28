@@ -496,9 +496,11 @@ class GeometryObject:
         px = float(period_x) if period_x is not None else 0.0
         py = float(period_y) if period_y is not None else 0.0
         pz = float(period_z) if period_z is not None else 0.0
-        cx = int(count_x) // 2 if count_x is not None else -1   # -1 = infinite
-        cy = int(count_y) // 2 if count_y is not None else -1
-        cz = int(count_z) // 2 if count_z is not None else -1
+        # (count - 1) / 2 copies each side of the origin; an even count has its extra copy on the
+        # negative side. -1 = infinite.
+        cx = (max(int(count_x), 1) - 1) / 2.0 if count_x is not None else -1
+        cy = (max(int(count_y), 1) - 1) / 2.0 if count_y is not None else -1
+        cz = (max(int(count_z), 1) - 1) / 2.0 if count_z is not None else -1
 
         self._ir_record(lambda base: _irn.Tile(base, (px, py, pz), (float(cx), float(cy), float(cz))),
                          "tile", period_x=period_x, period_y=period_y, period_z=period_z,

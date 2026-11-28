@@ -267,8 +267,8 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
             if node.period[i] > 0.0:
                 if node.half[i] < 0.0:
                     return None  # infinite along this axis
-                lo[i] -= node.half[i] * node.period[i]
-                hi[i] += node.half[i] * node.period[i]
+                lo[i] -= math.ceil(node.half[i]) * node.period[i]      # an even count: one more below
+                hi[i] += math.floor(node.half[i]) * node.period[i]
         return lo, hi
     if t is n.PatternLinear:
         b = bounds(node.child, level)
@@ -283,8 +283,8 @@ def bounds(node: n.Node, level: float = 0.0) -> AABB:
         b = bounds(node.child, level)
         if b is None:
             return None
-        ext = np.maximum((np.asarray(node.count) - 1.0) / 2.0, 0.0) * np.abs(node.spacing)
-        return b[0] - ext, b[1] + ext
+        ext = np.ceil(np.maximum((np.asarray(node.count) - 1.0) / 2.0, 0.0)) * np.abs(node.spacing)
+        return b[0] - ext, b[1] + ext     # an even count has one more copy on one side: cover both
     if t is n.PatternCircular:
         b = bounds(node.child, level)
         if b is None:
