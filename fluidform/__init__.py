@@ -34,7 +34,7 @@ _EXPORTS = {
         "Helix", "Pyramid", "Polyhedron", "Spline", "Sweep", "LineSegments",
         "RevolutionSolid", "Thread", "RoundedBox", "Ellipsoid", "HexPrism", "Octahedron",
         "RoundedCylinder", "Link", "TriangularPrism", "CutSphere", "CutHollowSphere",
-        "SolidAngle", "RoundCone", "DeathStar", "Vesica")},
+        "SolidAngle", "RoundCone", "DeathStar", "Vesica", "lookup_thread", "list_threads")},
     # Lattice infills
     **{n: "infills" for n in (
         "Lattice", "Gyroid", "SchwarzP", "SchwarzD", "GridLattice", "Lidinoid", "Neovius",

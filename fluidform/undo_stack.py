@@ -16,7 +16,7 @@ class UndoStack:
 
     Usage (via the Scene helper methods)::
 
-        scene.push_undo_state()   # call before any mutating operation
+        scene.push_undo_state()   # call after each mutating operation
         scene.undo()              # step backwards (returns True if available)
         scene.redo()              # step forwards  (returns True if available)
     """

@@ -69,7 +69,7 @@ Startup: about 4 s.
 ### `Basic/example_materials.py`
 **Materials** — the same sphere in every material family: dielectric
 roughness sweep, metals (presets and raw kwargs), glass (clear, tinted,
-frosted, high-IOR) and emitters. Best in Ray Trace mode.
+frosted, high-IOR) and emitters.
 Startup: about 4 s.
 
 ### `Basic/example_lattices.py`
@@ -177,8 +177,8 @@ tapped hole using `orientation=`. Startup: about 4 s.
 
 ### `Basic/example_mesh_import.py`
 **Mesh Import Round-Trip** — the Stanford Bunny STL voxelised into a 128³
-SDF, stood upright on the plate, and exported back to STL (press `E`).
-Press `H` for the overhang heat-map. Startup: about 14 s.
+SDF and stood upright on the plate. The controls panel's Build tab has the
+overhang overlay ("Show Overhangs") and "Export STL". Startup: about 14 s.
 
 ### `Basic/example_references.py`
 **Reference Geometry** — Gizmos, datum planes clipped to the build chamber,
@@ -407,7 +407,7 @@ Startup: about 3 s.
 **Lens Refraction** — a biconvex lens, a plano-concave lens and a ball lens
 in front of a test chart (a `RefImage` fixed in the scene: a grid with an
 "F" behind each lens), so inversion, magnification and distortion of the
-picture read at a glance. Starts in Ray Trace mode, which refraction needs.
+picture read at a glance.
 Also the pattern for animated scenes: the biconvex lens glides toward the
 chart and back (its "F" flips from inverted to upright) by attribute
 mutation + `sync_objects_to_gpu()` from a custom loop.

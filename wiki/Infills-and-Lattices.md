@@ -1,84 +1,226 @@
-# Infills & Lattices
+# Infills and Lattices
 
-`fluidform/infills.py` implements Triply Periodic Minimal Surfaces (TPMS) and other lattice infills as `GeometryObject`s — the same real surfaces used for AM lattice design, not approximations. Every lattice can be intersected/subtracted with a container shape (see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms)) to confine it, e.g. `box.intersection(gyroid)`.
+A lattice is a `GeometryObject` like any other, but it has no outer boundary: it fills all of space. To use one as an infill, intersect it with the shape it should fill.
 
-## Shared base: `Lattice`
+All lattice classes are exported at the top level: `from fluidform import Gyroid, GridLattice, ...`.
 
-```python
-Lattice(lattice_type='skeletal', **kwargs)
-```
-(`Infills` is a back-compat alias for `Lattice`.) Every TPMS class below subclasses this and shares its `lattice_type` and coordinate/driving-mode methods.
-
-- **`lattice_type='skeletal'`** — thickened surface / strut network: `d = |val| - thickness`. This is a lattice of struts along the zero-level-set.
-- **`lattice_type='sheet'`** — a solid labyrinth volume: `d = val - thickness`. This fills one side of the surface, giving a solid region rather than a thin strut network — used for infill-as-volume rather than infill-as-struts (see the sheet rows of `Examples/Basic/example_lattices.py`).
-
-`BAKEABLE_MIN_PERIOD = 4.0` — periods finer than this fall back to analytic (per-ray) evaluation rather than the GPU SDF bake grid, since a coarse bake grid can't resolve very fine periods accurately.
-
-### Coordinate warping & driving modes (chainable, return `self`)
+## A lattice inside a shape
 
 ```python
-set_cartesian()      # coord_type = 0 (default)
-set_cylindrical()     # coord_type = 1 — warps the lattice around a cylindrical axis
-set_polar()           # coord_type = 2 — warps around a polar axis
-set_field_driven()    # lattice_type += 10 — thickness is modulated by a PointCloudField
-set_field_type_driven()  # lattice_type += 20
+from fluidform import Scene, BuildVolume, Camera, Box, Gyroid, MaterialsLibrary
+
+block = Box(center=(0.0, 10.0, 0.0), bounds=(10.0, 10.0, 10.0))
+block.intersection(Gyroid(period=8.0, thickness=0.5, center=(0.0, 10.0, 0.0)), k=0.0)
+block.material = MaterialsLibrary().copper
+
+scene = Scene(
+    name="Gyroid block",
+    build_volume=BuildVolume(center=[0.0, 10.0, 0.0], size=[40.0, 20.0, 40.0]),
+    camera=Camera(pos=(30.0, 30.0, 40.0), target=(0.0, 10.0, 0.0)),
+    objects=[block],
+)
+scene.start()
 ```
 
-`set_cylindrical()`/`set_polar()` are what let you wrap a Gyroid around a `Cylinder`, rather than only ever getting straight Cartesian infill — see the cylindrical Gyroid example in `Examples/Basic/example_lattices.py`. `set_field_driven()` is the entry point for variable-density infill — see [Fields & Point Clouds](Fields-and-Point-Clouds).
+`intersection` modifies `block` in place and returns it. `k` is the blend radius in millimetres; `k=0.0` gives a sharp cut where the lattice meets the box faces. See [Boolean CSG and Transforms](Boolean-CSG-and-Transforms).
 
-## TPMS surfaces
+## TPMS lattices
 
-All take `(period, thickness, center=(0,0,0), orientation=identity, lattice_type='skeletal', invert=False, **kwargs)` unless noted:
+Seven triply periodic minimal surfaces share one signature:
 
-| Class | Surface |
+```text
+Gyroid(period, thickness, center=(0, 0, 0), orientation=(0, 0, 0, 1), lattice_type='skeletal', **kwargs)
+```
+
+| Parameter | Meaning |
 |---|---|
-| `Gyroid` | `sin(x)cos(y) + sin(y)cos(z) + sin(z)cos(x)` — the best-known TPMS, good stiffness-to-weight, self-supporting; balanced (see `invert` below), used as a two-fluid heat-exchanger partition in `Examples/Advanced/example_heat_exchanger.py` |
-| `SchwarzP` | `cos(x) + cos(y) + cos(z)` — cubic symmetry, larger flat regions than Gyroid |
-| `SchwarzD` | Diamond surface — four-term sin/cos product sum |
-| `Lidinoid` | Lidinoid level-set — high surface area, good for heat exchangers |
-| `Neovius` | `3(cos x + cos y + cos z) + 4·cos x·cos y·cos z` — steeper gradient than the 3-term surfaces (overrides an internal normalisation constant to compensate) |
-| `FischerKoch` | Fischer–Koch S surface |
-| `SplitP` | Split-P surface (two connected channels) |
+| `period` | Edge length of one unit cell, in mm. |
+| `thickness` | Level-set offset that sets how much material there is. It is not a wall thickness in mm. See below. |
+| `center` | Origin of the pattern. Moving it slides the pattern through the part. |
+| `orientation` | Quaternion `(x, y, z, w)` that rotates the pattern. |
+| `lattice_type` | `'skeletal'` or `'sheet'`. See below. |
+| `invert` | Keyword. `True` negates the surface function before the offset is applied. |
+| `**kwargs` | The usual `GeometryObject` material keywords (`color`, `metallic`, `roughness`, `name`, ...). |
 
-`GyroidShell(period, thickness, center=(0,0,0), orientation=identity, **kwargs)` is a distinct subclass of `Gyroid` — it has **no `lattice_type` parameter**; it's always a symmetric two-sided shell (`|val| - thickness/2`), for when you want a constant-thickness membrane following the Gyroid surface rather than either the skeletal or sheet mode.
+| Class | Surface function `f(x, y, z)`, with `x, y, z` scaled by `2π / period` | Range of `f` |
+|---|---|---|
+| `Gyroid` | `sin x cos y + sin y cos z + sin z cos x` | ±1.5 |
+| `SchwarzP` | `cos x + cos y + cos z` | ±3.0 |
+| `SchwarzD` | `sin x sin y sin z + sin x cos y cos z + cos x sin y cos z + cos x cos y sin z` | ±1.41 |
+| `Neovius` | `3 (cos x + cos y + cos z) + 4 cos x cos y cos z` | ±13 |
+| `FischerKoch` | `cos 2x sin y cos z + cos x cos 2y sin z + sin x cos y cos 2z` | ±1.41 |
+| `Lidinoid` | Lidinoid approximation | −1.59 to 1.0 |
+| `SplitP` | Split-P approximation | ±1.8 |
 
-All of the above inherit `set_cylindrical()`/`set_polar()`/`set_field_driven()` from `Lattice`.
+The ranges were measured by sampling each function. They matter because `thickness` is compared with `f` directly.
 
-## Strut-based lattice
+### Skeletal and sheet
+
+| `lattice_type` | Solid where | Result |
+|---|---|---|
+| `'skeletal'` (default) | `abs(f) < thickness` | A wall that follows the minimal surface. It divides space into two separate channel networks. |
+| `'sheet'` | `f < thickness` | One of the two volumes the surface separates, filled solid. One channel network remains. |
+
+In both cases the distance returned is the level-set value divided by the spatial frequency and by a per-surface gradient bound, so it is a safe estimate of the true distance, not the exact distance.
+
+### Choosing a thickness
+
+`thickness` is in the units of `f`, so the same number gives different amounts of material on different surfaces. A thickness at or beyond the range of `f` in the table fills space completely.
+
+Measured solid volume fractions for `Gyroid(period=10.0)`:
+
+| `thickness` | `'skeletal'` | `'sheet'` | `GyroidShell` |
+|---|---|---|---|
+| 0.2 | 0.13 | 0.56 | 0.06 |
+| 0.5 | 0.32 | 0.66 | 0.16 |
+| 1.0 | 0.66 | 0.83 | 0.32 |
+
+The fraction does not depend on `period`. To find the thickness for a target density on another surface, measure it:
 
 ```python
-GridLattice(period, thickness, center=(0,0,0), orientation=identity,
-            grid_type='orthogonal', **kwargs)
+import numpy as np
+from fluidform import SchwarzP
+
+lattice = SchwarzP(period=10.0, thickness=0.6)
+points = np.random.default_rng(0).uniform(0.0, 10.0, size=(20000, 3))
+fraction = float((lattice.evaluate(points) < 0.0).mean())
+print(f"solid fraction {fraction:.2f}")
 ```
-Not a TPMS level-set — an explicit strut lattice. `grid_type`:
-- `'orthogonal'` (default) — struts along X/Y/Z
-- `'diagonal'` — diagonal bracing
-- `'reinforced'` — orthogonal + diagonal combined
 
-## Choosing skeletal vs. sheet
+`evaluate` returns the signed distance at each point; negative is inside.
 
-- **Skeletal** gives you a strut network — lower relative density, good for lightweighting, but each strut needs to be printable (self-supporting angle, minimum wall thickness for your process).
-- **Sheet** gives you a solid labyrinthine volume — higher relative density, but a continuous connected solid with no isolated struts, often easier to print reliably and better for containment (e.g. filtering, heat exchange channels where you need a sealed wall).
+## GyroidShell
 
-## Splitting a volume in two: `invert`
+```text
+GyroidShell(period, thickness, center=(0, 0, 0), orientation=(0, 0, 0, 1), **kwargs)
+```
 
-A *balanced* TPMS (`Gyroid`, `SchwarzP`, `SchwarzD`) divides space into two
-congruent, mutually non-mixing labyrinths on either side of its zero level
-set. `Lattice(..., invert=True)` negates the level-set value before
-thresholding, carving the *other* labyrinth of the same surface instead of
-the one `invert=False` carves.
+A gyroid wall: solid where `abs(f) < thickness / 2`. It is the skeletal gyroid at half the offset. It takes no `lattice_type`, and `invert` and field driving have no effect on it.
 
-Pairing a `'sheet'` lattice with its `invert=True` twin — both using the
-same negative `thickness` (a half-wall margin) — and a `'skeletal'` lattice
-of the same field at a positive `thickness` gives you a clean three-way
-partition: two non-overlapping fluid channel networks and the thin
-skeletal wall separating them everywhere they meet. This is how a real
-TPMS heat-exchanger core works. `Examples/Advanced/example_heat_exchanger.py`
-applies the same idea with thresholds of one graded gyroid field (hot
-`field < -t`, cold `field > +t`, wall `|field| <= t`) in custom SDF parts.
+## GridLattice
+
+```text
+GridLattice(period, thickness, center=(0, 0, 0), orientation=(0, 0, 0, 1), grid_type='orthogonal', **kwargs)
+```
+
+A strut lattice of round bars. Here `thickness` is the strut radius in mm, and `period` is the cell edge length.
+
+| `grid_type` | Struts | Solid fraction at `period=5.0, thickness=0.5` |
+|---|---|---|
+| `'orthogonal'` | Along the three cell axes. | 0.08 |
+| `'diagonal'` | Along the four body diagonals of each cell. | 0.18 |
+| `'reinforced'` | Both sets. | 0.24 |
+
+`GridLattice` ignores `lattice_type`, `invert` and field driving.
+
+## Cylindrical and spherical coordinates
+
+Any TPMS lattice can be evaluated in another coordinate system. Each method returns the lattice, so calls chain.
+
+| Method | Coordinates fed to the surface function |
+|---|---|
+| `set_cartesian()` | `(x, y, z)`. The default. |
+| `set_cylindrical()` | `(r, θ, y)` about the lattice's local Y axis through `center`. |
+| `set_polar()` | `(r, θ, φ)` about `center`. |
+
+The angle `θ` jumps by 2π across the half-plane `x < 0, z = 0` in the lattice's local frame. The pattern is continuous across that plane only when `period` equals `2π / n` for a whole number `n`. With any other period there is a visible seam. If the seam matters, use the curvilinear gyroids below, which have none.
+
+## Curvilinear gyroids
+
+Three gyroids whose cells bend to follow a cylinder or a sphere, with a whole number of cells round the axis so that the pattern closes on itself.
+
+```text
+CircularGyroid(period, thickness, center=(0, 0, 0), orientation=(0, 0, 0, 1),
+               ref_radius=25.0, n_theta=None, lattice_type='skeletal', **kwargs)
+SphericalGyroid(period, thickness, center=(0, 0, 0), orientation=(0, 0, 0, 1),
+                ref_radius=25.0, n_theta=None, m_phi=None, lattice_type='skeletal', **kwargs)
+BlendedGyroid(period, thickness, weights=(1.0, 0.0, 0.0), center=(0, 0, 0),
+              orientation=(0, 0, 0, 1), ref_radius=25.0, lattice_type='skeletal', **kwargs)
+```
+
+| Class | Behaviour |
+|---|---|
+| `CircularGyroid` | Cells wrap round the local Y axis. At `ref_radius` a cell is `period` wide round the circumference. `n_theta` is the number of cells round the axis. The default is the even number nearest to `2π · ref_radius / period`, and at least 2. |
+| `SphericalGyroid` | Cells wrap round a sphere, with the pole along local +Y. `m_phi` sets the cell count from pole to pole and defaults from `ref_radius` and `period`. |
+| `BlendedGyroid` | A weighted blend of the planar, cylindrical and spherical gyroids. `weights` is `(planar, cylindrical, spherical)` and is normalised. A blend can pinch off closed cavities, so check a blended part before printing it. |
+
+Cells get narrower towards the axis and wider away from it. These classes honour `lattice_type` and `invert`. They ignore `set_cylindrical()`, `set_polar()` and field driving.
+
+```python
+from fluidform import Scene, BuildVolume, Camera, Pipe, CircularGyroid
+
+sleeve = Pipe(height=20.0, radius=12.0, thickness=6.0, center=(0.0, 10.0, 0.0))
+sleeve.intersection(
+    CircularGyroid(period=8.0, thickness=0.5, center=(0.0, 10.0, 0.0), ref_radius=12.0),
+    k=0.0,
+)
+
+scene = Scene(
+    name="Circular gyroid sleeve",
+    build_volume=BuildVolume(center=[0.0, 10.0, 0.0], size=[40.0, 20.0, 40.0]),
+    camera=Camera(pos=(30.0, 35.0, 40.0), target=(0.0, 10.0, 0.0)),
+    objects=[sleeve],
+)
+scene.start()
+```
+
+## Field-driven lattices
+
+A `PointCloudField` attached to the scene can vary a TPMS lattice from place to place. See [Fields and Point Clouds](Fields-and-Point-Clouds) for how to build the field.
+
+| Method | Effect |
+|---|---|
+| `set_field_driven()` | The local thickness is `thickness × m`, where `m = clamp(strength × field value, 0.1, 2.0)`. The lattice is thicker where the field is higher. |
+| `set_field_type_driven()` | The field value, clamped to 0..1, blends the lattice from skeletal (0) to sheet (1). |
+
+Scene attributes that control it:
+
+| Attribute | Default | Meaning |
+|---|---|---|
+| `scene.enable_field_influence` | `1` | Set to `0` to ignore the field. |
+| `scene.field_influence_strength` | `1.0` | The `strength` multiplier above. |
+| `scene.show_field_volumetric` | `0` | Set to `1` to draw the field as a glow in the viewport. |
+| `scene.field_viz_density` | `0.2` | Density of that glow. |
+
+```python
+import numpy as np
+from fluidform import Scene, BuildVolume, Camera, Box, Gyroid, PointCloudField
+
+# A field that is high near one corner of the block.
+rng = np.random.default_rng(0)
+points = rng.normal(loc=(6.0, 16.0, 6.0), scale=3.0, size=(200, 3)).astype(np.float32)
+field = PointCloudField(res=(32, 32, 32), bounds_min=(-10.0, 0.0, -10.0),
+                        bounds_max=(10.0, 20.0, 10.0), sigma=3.0)
+field.update_field(points)
+
+lattice = Gyroid(period=8.0, thickness=0.5, center=(0.0, 10.0, 0.0)).set_field_driven()
+block = Box(center=(0.0, 10.0, 0.0), bounds=(10.0, 10.0, 10.0))
+block.intersection(lattice, k=0.0)
+
+scene = Scene(
+    name="Field-driven gyroid",
+    build_volume=BuildVolume(center=[0.0, 10.0, 0.0], size=[40.0, 20.0, 40.0]),
+    camera=Camera(pos=(30.0, 30.0, 40.0), target=(0.0, 10.0, 0.0)),
+    objects=[block],
+    field=field,
+)
+scene.field_influence_strength = 0.5
+scene.start()
+```
+
+Points to know:
+
+- The field is zero outside its bounds, so the multiplier there is the minimum, 0.1. Make the field bounds cover the part.
+- The field belongs to the scene. `lattice.evaluate(points)` on its own has no field and returns the plain lattice. Sampling done through the scene, such as a `MarchingCubes` export, includes the field.
+- Call `set_field_driven()` once. Each call advances an internal mode number, so a second call silently switches the lattice to type-driven.
+- Field driving applies to the seven TPMS classes only. `GyroidShell`, `GridLattice` and the curvilinear gyroids ignore it without warning.
+
+## Fine lattices and the baked grid
+
+A lattice with `period` below 4 mm sets its `bakeable` attribute to `False`. Such a lattice is left out of the scene's baked distance grid, because the grid cannot resolve it, and is evaluated directly instead. The practical effect is that grid edits do not act on it. See [Grid Edits](Grid-Edits).
 
 ## See also
 
-- [Boolean CSG & Transforms](Boolean-CSG-and-Transforms) — confining a lattice to a container shape, smoothing seams
-- [Fields & Point Clouds](Fields-and-Point-Clouds) — variable-density infill via `set_field_driven()`
-- [Examples](Examples) — `example_lattices.py` (every TPMS type, skeletal/sheet, cylindrical/polar) and `example_heat_exchanger.py` (graded-gyroid counterflow heat exchanger)
+- `Examples/Basic/example_lattices.py`: several lattice types side by side.
+- `Examples/Features/example_field_infill.py`: a field-driven infill.
+- [Printability](Printability) for checking wall thickness and overhangs of a lattice part.
