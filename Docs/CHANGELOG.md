@@ -6,6 +6,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Examples.** The printed bearing pedestal (`example_am_showcase.py`): below the feet's tops the legs ran on to
+  the bed and stuck out 3 mm past each foot's outer face, beyond the bolts; they now stop inside the feet. The
+  multilamination micromixer (`example_organic_mixer.py`): the outlet port moves from the chip's side to its bottom
+  face, on the inlets' axis, so the chip sits inline (the outlet bore and the upward-facing pilot are crowned with
+  45 deg cones, and the chip is 3 mm thinner); the forks blend over 2.5x the parent branch's radius, up from 1x.
+  `example_fractal_mixer.py` and its suite are removed: the organic mixer covers the same ground.
 - **`Scene.grid_detail`: a finer SDF cache where the surface is.** With `sdf_cache=True` a march step is one grid
   lookup however many objects the scene has, but the surface is only as sharp as the grid's pitch, and a finer grid
   costs memory and bake time with the cube of the refinement. `Scene(sdf_cache=True, grid_detail=f)` (or

@@ -16,7 +16,7 @@ and four M5 socket-head cap screws (ISO 4762) go in counterbores on a
 Against the machined pedestal (`baseline()`: a 116 x 44 x 12 base plate and a
 40 x 16 mm upright milled from one billet, the same bore and the same bolts):
 about 2.6x lighter (108 g against 280 g) and 2.2x stiffer in the weakest
-radial direction, so about 5.7x the stiffness per gram. The report
+radial direction, so about 5.8x the stiffness per gram. The report
 (`print_report`) gives the numbers, from the reduced-order model under
 "Numbers and assumptions".
 
@@ -239,8 +239,7 @@ class Spec:
 
     @property
     def x_max(self):
-        foot = (0.5 * self.leg_w + self.axis_y * self.cl) / self.sl     # leg's outer edge at the bed
-        return max(foot, self.bolt_x + self.pad_hx)
+        return self.bolt_x + self.pad_hx          # the legs are cut at the feet's outer faces
 
 
 def make_spec(axis_height=70.0, bolt_pitch=(100.0, 28.0), leg_width=18.0, depth=16.0,
@@ -343,7 +342,11 @@ def outer(p, s: Spec):
     ax, az, dy = np.abs(x), np.abs(z), y - s.axis_y
     o = ax * s.sl + dy * s.cl                        # across the right leg (folded)
     inner = s.in_c - (ax * s.in_nx + y * s.in_ny)    # < 0 on the leg side of the inner face
-    legs = np.maximum(np.maximum(np.maximum(o - 0.5 * s.leg_w, inner), az - s.hd), -y)
+    # Cut a fillet's width inside the feet's outer faces: below the feet's
+    # tops a leg's outer face would otherwise run on outboard of the foot,
+    # past the bolts (and cut flush, the fillet would bulge it proud).
+    legs = np.maximum(np.maximum(np.maximum(np.maximum(o - 0.5 * s.leg_w, inner), az - s.hd), -y),
+                      ax - (s.bolt_x + s.pad_hx - s.pad_fillet))
     boss = np.maximum(_hyp(x, dy) - s.boss_r, az - s.hd)
     pads = np.maximum(np.maximum(_rrect(ax - s.bolt_x, z, s.pad_hx, s.pad_hz, s.pad_corner), y - s.pad_top), -y)
     # Clipped at the bed again: the fillet between legs and pads would
@@ -468,7 +471,8 @@ fn PFX_outer(p: vec3<f32>) -> f32 {
     let dy = p.y - PFX_axis_y;
     let o = ax * PFX_sl + dy * PFX_cl;
     let inner = PFX_in_c - (ax * PFX_in_nx + p.y * PFX_in_ny);
-    let legs = max(max(max(o - 0.5 * PFX_leg_w, inner), az - PFX_hd), -p.y);
+    let legs = max(max(max(max(o - 0.5 * PFX_leg_w, inner), az - PFX_hd), -p.y),
+                   ax - (PFX_bolt_x + PFX_pad_hx - PFX_pad_fillet));
     let boss = max(length(vec2<f32>(p.x, dy)) - PFX_boss_r, az - PFX_hd);
     let pads = max(max(PFX_rrect(ax - PFX_bolt_x, p.z, PFX_pad_hx, PFX_pad_hz, PFX_pad_corner),
                        p.y - PFX_pad_top), -p.y);

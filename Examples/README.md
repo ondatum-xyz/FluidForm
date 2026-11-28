@@ -248,23 +248,6 @@ writes a headless path-traced image.
 Every part is a `CustomSDF` (WGSL plus NumPy).
 Startup: about 80 s (the section and flow reports run in NumPy every start; `report=False` skips them).
 
-### `Advanced/example_fractal_mixer.py`
-**Fractal Lamination Mixer Cartridge** — a clear resin cartridge for a
-diagnostic assay. A sample and a reagent each split through a 5-level fractal
-tree (every path the same length and volume) into 32 jets, which open
-alternately into the crests and troughs of a 45° corrugated band, so the two
-fluids lie in 64 stripes about 1 mm wide and mix by diffusion along a 20 mm
-run. Against a centre-fed plenum of the same volume, the tree gives 2.1x more
-uniform jet flow and about 50x less spread in arrival time, with every channel
-diameter scattered by the printer's tolerance (resistance network plus Monte
-Carlo). Against a plain 1/4-28 PEEK tee it mixes 2.3x faster in a 17x shorter
-run. Three 1/4-28 flat-bottom ports on top, printed undersize for the #3 tap
-drill ("check the standard"); M3 clearance holes in the flange. Prints flange
-down with no support: every ceiling leans at most 45°, no islands, and every
-void drains. One `CustomSDF` per part (NumPy and WGSL, Lipschitz 1). `--report`
-prints the comparison; `--render out.png` path-traces it headless; `--stl`
-exports the body.
-
 ### `Advanced/example_manifold.py`
 **Auto-routed Hydraulic Manifold**: a two-station ISO 4401-03 (CETOP 3) valve
 manifold whose oil channels are routed by a solver, after LEAP 71's
@@ -295,9 +278,11 @@ Each leaf flattens into a slot as wide as its share of the flow, so 17
 alternating stripes enter a 28 mm sheet that a taper squeezes into a
 0.5 mm channel. Scored with a Fourier stripe-segregation model against a PEEK
 tee feeding the same channel: about 110x shorter to 99 % mixed, about 6x
-faster. Prints upright with no support (every ceiling within 45°, knife-edge
-slot walls, teardrop outlet bore). `--report` prints the numbers, `--render`
-a path-traced picture and `--stl` the chip. Four `CustomSDF` parts.
+faster. The outlet port is in the bottom face, on the inlets' axis, so the
+chip sits inline. Prints upright with no support (every ceiling within 45°,
+knife-edge slot walls, cone-crowned outlet bore and pilot). `--report` prints
+the numbers, `--render` a path-traced picture and `--stl` the chip. Four
+`CustomSDF` parts.
 Startup: about 3 s.
 
 ### `Advanced/example_conformal_cooling.py`
@@ -382,7 +367,7 @@ load-graded BCC strut lattice, printed with no support (every face within
 45 deg, a teardrop bore printed undersize and bored round, no islands, drain
 holes so no pocket is sealed). A 2D Timoshenko frame model with cited
 correlations (Gibson-Ashby, Roark, VDI 2230) reports 2.6x lighter and 2.2x
-stiffer, 5.7x the stiffness per gram (`--report`). `--printed` shows the
+stiffer, 5.8x the stiffness per gram (`--report`). `--printed` shows the
 as-built part with the overhang overlay; `--render PATH` path-traces it
 headless. Four `CustomSDF` objects (WGSL plus NumPy).
 

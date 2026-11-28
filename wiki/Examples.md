@@ -79,7 +79,6 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_heat_exchanger.py` | A gyroid counterflow heat exchanger for a water loop. |
 | `example_midsole.py` | A running-shoe midsole with a lattice graded from a pressure map. |
 | `example_coral_vent.py` | A 64-point fuel-gas injector whose channel divides like coral. |
-| `example_fractal_mixer.py` | A mixer cartridge fed by two fractal trees of 32 jets. |
 | `example_manifold.py` | A hydraulic valve manifold with solver-routed channels. |
 | `example_organic_mixer.py` | A micromixer chip with two interleaved planar trees. |
 | `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
@@ -97,9 +96,6 @@ Command line arguments:
 | `example_midsole.py` | `--cut` | Cut the lateral half away. |
 | `example_coral_vent.py` | `--sections` | Also show cross-section strips. |
 | | `--render PATH` | Write an image. |
-| `example_fractal_mixer.py` | `--report` | Print the report. |
-| | `--render PATH`, `--samples N` | Write an image. |
-| | `--stl PATH` | Write an STL. |
 | `example_manifold.py` | `--part-only` | Show the part without the flow volume beside it. |
 | | `--stl PATH` | Write an STL. |
 | | `--batch N`, `--stl-dir DIR` | Generate N variants as STLs. |
