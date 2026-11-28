@@ -57,9 +57,15 @@ Benchmarks and profiling scripts are not suites: they live in `Tests/bench/` (ru
 
 | Workflow | Runs on | When | What |
 |---|---|---|---|
-| `ci.yml` | self-hosted Mac (`ci`) | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS × py3.10/3.14 (`Tests/ci_smoke.py`); suites on py3.10 at minimum dependency versions and py3.14 at the latest (py3.14 only on pushes to `main`; skipped on draft PRs), skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
+| `ci.yml` | self-hosted Mac (`ci`); GitHub-hosted `macos-latest` for fork PRs | every PR, pushes to `main` | package build + `twine check`; wheel smoke test on macOS × py3.10/3.14 (`Tests/ci_smoke.py`); suites on py3.10 at minimum dependency versions and py3.14 at the latest (py3.14 only on pushes to `main`; skipped on draft PRs), skipping tags `slow`, `needs_gpu`, `macos`, `timing` |
 | `weekly.yml` | self-hosted Mac (`ci`) | 03:00 UTC Sundays, manual | every suite including `slow`, in 4 shards (`--shard K/4`) |
 | `gpu-metal.yml` | self-hosted Mac (`metal`) | 02:00 UTC Sundays, pushes to `main`, manual, same-repo PRs labelled `gpu` | suites tagged `gpu`, `needs_gpu`, `timing` on Metal, plus the golden images |
+
+**Fork pull requests never run on the self-hosted Mac.** Every self-hosted job in `ci.yml` is limited to this
+repository's own branches, and the `fork` job runs the build and the suites for forks on a GitHub-hosted runner
+(py3.12, latest dependencies). A fork can edit the workflow file in its own pull request, so the `if:` guards are
+not enough alone: keep **Settings → Actions → General → "Require approval for all outside collaborators"** on, and
+read a fork's changes to `.github/` before approving its run.
 
 Suite tags live in `SUITES` in `Tests/run_tests.py` (`--tag`, `--exclude-tag`).
 A suite that only fails without a GPU gets `needs_gpu`; one that should run
