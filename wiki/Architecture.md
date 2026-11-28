@@ -1,54 +1,238 @@
 # Architecture
 
-This page is a short map for anyone extending FluidForm itself, not just using it. The authoritative, detailed version lives in the repo at [`Docs/ARCHITECTURE.md`](https://github.com/GibbinsJosh/FluidForm/blob/main/Docs/ARCHITECTURE.md) — read that for the full module-by-module breakdown, the RISC data-driven dispatch overhaul, and test structure. This page is the orientation pass.
+This page is for contributors. It maps the package, follows an object from Python to pixels, and lists the steps to add a primitive. `Docs/SDF_IR.md` is the full design record; `Docs/DIRECT_SDF_TO_IR.md` covers custom shapes.
 
-## Layers
+## The short version
 
-```
-Examples / user scripts
-        │
-Scene / Renderer (scene_renderer.py) + Controls UI (fluidform/controls/)
-        │
-Geometry Objects (Primitives, Infills, MeshObject, GeometryObject, References)
-Fluid Simulation (fluid_system.py)     Voxelizer
-        │
-Taichi GPU backend (CUDA / Metal / Vulkan)
-```
+1. A geometry object is plain Python: attributes plus a list of the operators applied to it.
+2. `obj.to_ir()` turns it into an IR tree, a small tree of frozen dataclass nodes.
+3. The IR has two backends that must agree: NumPy on the CPU and WGSL on the GPU.
+4. The scene's trees are compiled into one WGSL shader, and a path tracer marches it.
 
-## The core idea
+No part of the library depends on Taichi.
 
-Every shape's SDF is a `@ti.func` — a GPU-side function from a world-space point to a signed distance (negative inside, zero on the surface). Booleans compose SDFs directly:
+## Package map
 
-```
-union(a, b)        = min(a, b)
-subtraction(a, b)  = max(a, -b)
-intersection(a, b) = max(a, b)        ← conservative bound, not an exact SDF
-smooth_union(a, b) = smin(a, b, k)    ← polynomial smooth-min
-```
+Everything is in `fluidform/`. Public names are re-exported lazily from `fluidform/__init__.py`.
 
-`intersection`'s `max(d1, d2)` is a valid conservative lower bound for sphere tracing (the tracer never overshoots), but it isn't the true Euclidean distance to the intersected surface — it can underestimate, so the tracer approaches more slowly than optimal near an intersection seam. This is a known, accepted tradeoff, not a bug.
+### Geometry
 
-Rendering is sphere tracing: step the ray by `d = SDF(p)` each iteration; since `d` is a conservative lower bound, the ray can never step through a surface. An adaptive LOD minimum step kicks in past a within-scene depth threshold to avoid wasting iterations on sub-pixel lattice detail deep in a scene (see `Docs/ARCHITECTURE.md` for the exact mechanism and a past bug it fixed).
-
-## Where things live
-
-| Layer | Files |
+| Module | Holds |
 |---|---|
-| Geometry | `geometry_object.py` (base + CSG + transforms), `primitives.py`, `infills.py`, `mesh_object.py`, `references.py` |
-| Rendering | `scene_renderer.py` — `Scene`, `Camera`, `BuildVolume`, the visibility/shading/RT kernels, BVH build |
-| UI | `controls_window.py` (thin re-export shim) → `fluidform/controls/` (`window.py` + one `*_tab.py` per tab) |
-| Simulation | `fluid_system.py` (particles), `field.py`/`point_cloud.py` (density fields, point rendering) |
-| Data | `voxelizer.py` (scene → voxel grid), `marching_cubes.py` (SDF → mesh) |
+| `geometry_object.py` | `GeometryObject`, the base class: material, CSG, transforms, patterns, `to_ir()`, `evaluate()`, `sample()`. Also `Material`. |
+| `primitives.py` | The built-in shapes. |
+| `infills.py` | TPMS lattices and `GridLattice`. |
+| `custom_sdf.py` | `CustomSDF`: a user shape written as WGSL plus NumPy. |
+| `mesh_object.py` | `MeshObject`: an STL, OBJ or 3MF baked to a distance grid. |
+| `evolving_section.py` | Solids whose 2D cross-section changes along their length. |
+| `fractal_manifold.py`, `pipe_network.py` | Branching pipework. |
+| `fluid_system.py`, `point_cloud.py`, `field.py` | Particles, point clouds and density fields. |
+| `references.py` | Gizmos, datum planes, construction lines, reference images. |
+| `vec.py` | `Vec`, `vec3`, `vec4`: the small vector type used throughout. |
 
-## Testing
+### Scene and rendering
 
-`Tests/` covers SDF correctness per primitive, BVH-vs-linear-scan agreement, visibility/shading pass correctness, RT convergence, render-quality-tier agreement, and LOD diagnostics — see `Docs/TESTING.md` in the repo for how to run suites and the current coverage map. `run_tests.py` runs each suite in its own subprocess (one `ti.init` per suite) with a timeout, since Taichi only supports one GPU context per process.
+| Module | Holds |
+|---|---|
+| `scene_renderer.py` | `Scene`, `Camera`, `BuildVolume`, `SceneLight`, `SceneSlice`. Scene state, the public render calls, input handling. |
+| `viewer.py` | `Window` (rendercanvas and glfw), `HeadlessWindow`, `Viewer` (keeps the GPU scene in step with the `Scene`), `Presenter` (puts the image and the panel on screen). |
+| `ir/` | The IR and its backends. See below. |
+| `controls/` | The controls panel, drawn by FluidForm itself: `panel.py` (widgets), one `*_tab.py` per tab, `hud.py` (selection card), `text.py`, `canvas.py`, `wgpu_overlay.py`. |
+| `assets/` | `library.py` (material presets), `themes.py`, fonts. |
 
-## Extending FluidForm
+### Analysis and output
 
-Adding a new primitive or a new render mode are both covered step-by-step in `Docs/ARCHITECTURE.md` under "Extending the Library" — that's the better reference if you're about to write one, since it walks through the exact registration points (type ID table, dispatch switch, controls tab wiring) rather than just describing them.
+| Module | Holds |
+|---|---|
+| `scene_sampling.py` | `sample_points`, `sample_grid`: the scene's distance field at points or on a grid, in NumPy or WGSL. |
+| `grid_store.py`, `grid_ops.py` | The SDF cache grid and the grid edits (offset, shell, fillet, grid booleans). |
+| `marching_cubes.py` | Mesh extraction and STL export. |
+| `step_writer.py` | STEP export. |
+| `voxelizer.py`, `poly_hex_grid.py` | Voxel grids and hex/polyhedral volume meshes. |
+| `printability.py` | `PrintabilityAnalyser`, `FeatureSizeChecker`. |
+| `scene_io.py`, `undo_stack.py` | Scene files and undo. |
+| `physics/` | Material data and loads for the engineering examples. |
 
-## Further reading
+### `fluidform/ir/`
 
-- [Performance](Performance) — the BVH/SDF-cache/LOD mechanisms from a user-facing "why is my scene slow" angle
-- [Core Concepts](Core-Concepts) — the `GeometryObject`/`Material`/`Scene` API from a usage angle
+| Module | Holds |
+|---|---|
+| `nodes.py` | The node types. `structural_key(node)` and `param_values(node)` split a tree into its shape and its numbers. |
+| `from_objects.py` | Library object to IR tree. One table of builders per family of classes. |
+| `numpy_eval.py` | The NumPy backend: `float64`, the reference. |
+| `wgsl_emit.py` | WGSL for one tree. |
+| `analysis.py` | `bounds(tree)`, `lipschitz(tree)` and the step-size guards for twist, shear and roughening. |
+| `from_scene.py` | `Scene` to renderer inputs: trees, materials, lights, environment. `SceneSync` detects what changed. |
+| `wgsl_scene.py` | The whole-scene shader: layout, shared functions, the BVH, the path tracing kernels. |
+| `wgsl_run.py` | The wgpu device, `WgslScene` and `PathSession` (the progressive renderer). |
+| `progressive.py` | The accumulation schedule and the frame budget. |
+| `bake.py`, `grids.py`, `sections.py`, `scene_field.py` | Baked tables: distance grids, section profiles, the scene field. |
+| `slang_emit.py`, `slang_run.py` | An optional Slang backend. |
+
+## From object to pixels
+
+```
+GeometryObject        attributes + operator list            geometry_object.py, primitives.py
+      |  obj.to_ir()
+IR tree               frozen dataclass nodes                ir/nodes.py, ir/from_objects.py
+      |  wgsl_inputs(scene)
+Renderer inputs       trees, materials, lights              ir/from_scene.py
+      |  emit_scene(...)
+WGSL scene            one shader + parameter buffers + BVH  ir/wgsl_scene.py, ir/wgsl_emit.py
+      |  WgslScene, PathSession
+Path tracer           progressive accumulation              ir/wgsl_run.py, ir/progressive.py
+      |  Viewer, Presenter
+Window or array       image + controls panel                viewer.py
+```
+
+### Objects
+
+A `GeometryObject` stores its parameters as ordinary attributes (`center`, `radius`, ...). Calling an operator such as `subtraction()` or `apply_twist()` appends to the object's operator list and returns the object. Nothing is computed.
+
+### IR nodes
+
+`obj.to_ir()` looks the object's class up in the builder tables in `ir/from_objects.py`, builds the node for the bare shape, wraps it in a `Transform` for `center` and `orientation`, and then wraps one node per operator.
+
+Each node class declares three kinds of field:
+
+| Kind | Example | Changing it |
+|---|---|---|
+| Children | The two sides of a `Subtract` | Changes the structure. |
+| Static | A lattice's type | Changes the structure. |
+| Params | A radius | Does not change the structure. |
+
+`structural_key(tree)` is the tree with its params removed. `param_values(tree)` is the params as a flat list. Two objects with the same key share one compiled WGSL function and read their params from a buffer, so editing a param is a buffer write.
+
+A user class that overrides `SDF` with its own Python formula has no builder and raises `DirectSDFError` from `to_ir()`. Such a shape must be a `CustomSDF`.
+
+### The WGSL scene
+
+`Viewer` asks `SceneSync` what changed since the last frame:
+
+| Change | Action |
+|---|---|
+| Params, materials, lights, environment | Buffers are rewritten. |
+| Structure | `emit_scene` runs again and the shader is recompiled. |
+| Nothing | The frame continues the accumulation. |
+
+Scripts can change objects at any time. The viewer checks for edits every 0.25 s; `scene.sync_objects_to_gpu()` makes it check at the next frame.
+
+`wgsl_scene.py` also builds the bounding volume hierarchy over the objects whose trees have finite bounds. See [Performance](Performance).
+
+### The path tracer
+
+`PathSession` owns the accumulation buffers and runs the kernels: camera rays, bounces, shadow rays, the convergence scan and the tone map. `progressive.py` decides what each frame does. See [Rendering](Rendering-Modes).
+
+## The NumPy twin
+
+Every node has a NumPy implementation in `ir/numpy_eval.py` beside its WGSL in `ir/wgsl_emit.py`. NumPy is the reference: it is `float64` and easy to read. The tests compare the two.
+
+```python
+import numpy as np
+from fluidform import Box, Sphere
+from fluidform.ir import analysis
+
+part = Box(center=(0, 0, 0), bounds=(10, 10, 10)).subtraction(Sphere(center=(0, 5, 0), radius=4))
+
+tree = part.to_ir()                       # the IR tree: frozen dataclass nodes
+print(type(tree).__name__)
+print(analysis.bounds(tree))              # ((lo), (hi)) of the solid
+print(analysis.lipschitz(tree))           # how far |gradient| can exceed 1
+
+points = np.array([[0.0, 0.0, 0.0], [0.0, 5.0, 0.0], [20.0, 0.0, 0.0]])
+print(part.evaluate(points))                    # NumPy reference, float64
+print(part.evaluate(points, backend="wgsl"))    # the same formula on the GPU
+print(part.sample((0.0, 0.0, 0.0)))             # one point
+```
+
+Everything that is not rendering reads distances through this path: grid bakes, marching cubes, the voxeliser, the printability checks and `closest_point`. `scene_sampling.sample_grid` uses the GPU for large grids when wgpu is available and NumPy otherwise.
+
+## Tests
+
+| Command | Runs |
+|---|---|
+| `python Tests/run_tests.py` | Every suite, each in a fresh subprocess. |
+| `python Tests/run_tests.py NAME ...` | Suites whose names contain `NAME`. |
+| `python Tests/run_tests.py --list` | Lists the suites. |
+| `python Tests/run_examples_headless.py [path ...]` | Every example in `Basic`, `Advanced` and `Features`, headless at 160 x 90 for 3 frames. |
+| `Tests/ci_local.sh` | What CI runs. |
+
+`run_tests.py` options:
+
+| Option | Meaning |
+|---|---|
+| `--list`, `-l` | List suites and exit. |
+| `--fail-fast`, `-x` | Stop at the first failure. |
+| `--verbose`, `-v` | Show each suite's output. |
+| `--tag TAG` | Only suites with this tag. |
+| `--exclude-tag TAG` | Skip suites with this tag. |
+| `--shard K/N` | Run the K-th of N slices. |
+| `--timeout SEC` | Per-suite time limit. |
+
+Tags in use: `slow`, `needs_gpu`, `gpu`, `macos`, `timing`.
+
+A suite is an entry in the `SUITES` list in `Tests/run_tests.py`. The `goldens` suite renders the scenes in `Tests/goldens/scenes.py` and compares them with stored images. `Docs/TESTING.md` describes the layout and how to add a suite.
+
+Benchmarks are in `Tests/bench/` and `Tests/bench_sdf_ir_*.py`. They are not part of the test run.
+
+## Adding a primitive
+
+### Outside the library
+
+Write a `CustomSDF`. It needs no change to the package:
+
+```python
+import numpy as np
+from fluidform import CustomSDF, Scene
+
+
+class Lens(CustomSDF):
+    """Two spheres of radius k[0] whose centres are k[1] apart, intersected."""
+    WGSL = """
+    let d1 = length(p - vec3<f32>(0.0, 0.0, k[1] * 0.5)) - k[0];
+    let d2 = length(p + vec3<f32>(0.0, 0.0, k[1] * 0.5)) - k[0];
+    return max(d1, d2);"""
+
+    def __init__(self, radius, spacing, **kw):
+        super().__init__(**kw)
+        self.radius, self.spacing = radius, spacing
+
+    def sdf_params(self):
+        return (self.radius, self.spacing)
+
+    def sdf_numpy(self, p, k):
+        off = np.array([0.0, 0.0, k[1] * 0.5])
+        a = np.linalg.norm(p - off, axis=1) - k[0]
+        b = np.linalg.norm(p + off, axis=1) - k[0]
+        return np.maximum(a, b)
+
+    def sdf_bounds(self):
+        r = self.radius
+        return (-r, -r, -r), (r, r, r)
+
+
+lens = Lens(radius=5.0, spacing=6.0, color=(0.9, 0.95, 1.0), alpha=0.1, roughness=0.0)
+print(lens.evaluate(np.zeros((1, 3))))    # [-2.]
+scene = Scene(objects=[lens])
+scene.start()
+```
+
+In the WGSL body, `p` is the point in the object's own frame and `k` is the tuple from `sdf_params()`. The body is pasted into a function whose arguments are `p` and `b`, so do not declare a local called `b`. See [Custom SDFs](Custom-SDFs).
+
+### Inside the library
+
+A built-in primitive touches these places. `Torus` is a short one to copy; search each file for it.
+
+| Step | File | What to add |
+|---|---|---|
+| 1 | `fluidform/primitives.py` | The class. Store the constructor arguments as attributes and give `aabb_hint()`. |
+| 2 | `fluidform/ir/nodes.py` | A frozen dataclass node with its `PARAMS`. Export it from `fluidform/ir/__init__.py`. |
+| 3 | `fluidform/ir/numpy_eval.py` | The formula in NumPy, registered in `_EVAL`. |
+| 4 | `fluidform/ir/wgsl_emit.py` | The formula as a WGSL helper function, registered in `_PRIMITIVE`. |
+| 5 | `fluidform/ir/analysis.py` | The bounding box, and the Lipschitz constant if the formula is not an exact distance. |
+| 6 | `fluidform/ir/from_objects.py` | A line in `_builders()` that maps the class to the node. |
+| 7 | `fluidform/__init__.py` | The name in the export table. |
+| 8 | `fluidform/scene_io.py` | Optional. An entry in `_PRIMITIVE_ATTRS` and in the constructor table so that scene files and undo can hold it. |
+| 9 | `Tests/` | A test that compares NumPy with WGSL and checks the bounds. `Tests/test_sdf_ir_nodes.py` is the pattern. Register a new file in `SUITES`. |
+
+Keep the NumPy and WGSL formulas line for line the same. The formula must never report a distance larger than the true one, or rays step through the surface.

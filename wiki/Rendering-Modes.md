@@ -1,43 +1,232 @@
 # Rendering
 
-FluidForm renders with one progressive path tracer, written in WGSL and run through wgpu (Metal, Vulkan or Direct3D 12). There is no mode to pick: the window and `Scene.render_image` use the same renderer. Earlier versions also had a Taichi raster tier ("Direct") and a separate Taichi path tracer, switched with `Scene.set_render_tier`; those were removed in 0.3.
+FluidForm has one renderer: a progressive path tracer written in WGSL and run through [wgpu](https://github.com/pygfx/wgpu-py). The window, `render()` and `render_image()` all use it. There is no mode or quality tier to choose.
 
-## How a frame builds up
-
-Each still frame adds one more sample per pixel, so the image converges while the camera is held still. While the camera moves, a cheap low-sample preview is shown, and accumulation restarts when it stops. The Render tab shows the sample count; changing **Bounces** (how many times a ray may bounce, 1 to 8) restarts the accumulation at the new depth. More bounces show more through glass and reflections, and each sample costs more.
-
-```python
-scene = Scene(...)       # opens the window; show() and start() drive the frames
-scene.start()
-```
-
-`Scene(..., rt_enabled=...)` is still accepted and does nothing. `Scene.set_render_tier()` is a deprecated no-op that warns, and goes in 0.4.
-
-## Rendering to a file
-
-`Scene.render_image` path-traces without a window, so a headless scene works:
-
-```python
-scene = Scene(..., headless=True)
-image = scene.render_image(samples=128, seed=0)      # float32 (H, W, 3) in [0, 1], top row first
-scene.save_image("part.png", samples=128)
-```
-
-The same `seed` gives the same image. It needs wgpu with an adapter; building, exporting and voxelising a headless scene do not.
+`Scene.set_render_tier()` and `Scene.sync_uniforms()` remain so that old scripts keep running. Both do nothing; `set_render_tier()` raises a `DeprecationWarning`. The `rt_enabled`, `cell_lists` and `verbose` arguments of `Scene` are accepted and ignored for the same reason.
 
 ## Requirements
 
-A window needs wgpu with a GPU adapter, `rendercanvas` and `glfw` (`pip install 'fluidform[wgpu]'`). If the window cannot open, or the scene has a part the renderer cannot draw (a `direct_sdf` part with no bounds to bake it over: give it `grid_min` / `grid_max` or call `set_sdf_bounds`), `Scene` raises with the reason. `Scene(backend="taichi")` raises, and `FLUIDFORM_BACKEND=taichi` is ignored with a warning.
-
-## Performance
-
-| | Typical behavior |
+| Need | Detail |
 |---|---|
-| Moving the camera | A low-sample preview at interactive rates, even on complex lattice scenes |
-| Holding still | Starts noisy and converges over seconds |
+| A GPU that wgpu can open | Metal, Vulkan or Direct3D 12. Only Metal (Apple Silicon) is tested. |
+| `wgpu` | Needed for every render, windowed or headless. |
+| `rendercanvas` and `glfw` | Needed for the window only. `pip install 'fluidform[wgpu]'` installs all three. |
+| Storage buffers | The path tracer binds 10 storage buffers, and the SDF cache is a 64 MiB buffer. FluidForm asks the adapter for its own limits, so a device with a low limit fails when the renderer is created. |
 
-The BVH and the optional SDF bake grid apply underneath; see [Performance](Performance).
+The only backend is `"wgsl"`. `Scene(backend="taichi")` raises `ValueError`.
 
-## Other render controls
+Geometry code that does not render needs no GPU: `obj.evaluate()`, the grid bakes, the printability checks and the STL and STEP exports run in NumPy.
 
-The **Render** and **Lighting** tabs expose out-of-bounds visualisation, the SDF cache toggle, theme, key light, ambient light, and (once an HDRI is loaded) HDRI exposure; see [Controls Panel](Controls-Panel).
+## A first render
+
+```python
+from fluidform import Scene, BuildVolume, Box, Sphere
+
+block = Box(center=(0, 5, 0), bounds=(20, 10, 20), color=(0.8, 0.8, 0.8))
+ball = Sphere(center=(0, 16, 0), radius=6,
+              color=(0.9, 0.95, 1.0), alpha=0.1, roughness=0.0, ior=1.5)
+
+scene = Scene(name="Path tracer", res=(1280, 720),
+              build_volume=BuildVolume(center=(0, 15, 0), size=(60, 30, 60)),
+              objects=[block, ball])
+scene.rt_max_bounces = 5      # glass behind glass needs more bounces
+scene.start()
+```
+
+`start()` opens the window and runs until it is closed. The shaders compile at the first frame.
+
+## Samples and accumulation
+
+The image is built up one sample per pixel per frame. Frames are averaged, so noise falls while the view stays still.
+
+| Event | What the renderer does |
+|---|---|
+| Camera moves (window) | Draws a preview: one sample with one bounce (direct light plus ambient) on every pixel, or on every 2nd, 3rd or 4th pixel when a full frame would take longer than 14 ms. |
+| Camera stops | Drops the preview samples and starts the accumulation again. The last moving frame fades out as the new image comes in. |
+| First 8 frames after a restart | 4 frames at every 4th pixel, then 4 at every 2nd, so a whole image appears quickly. |
+| After that | One full-resolution sample per frame, with `rt_max_bounces` bounces. |
+| Every 8th full-resolution sample | Checks each 8 x 8 pixel tile. A tile whose pixels all have more than 8 samples and a low variance is marked as converged and skipped from then on. |
+| Every tile converged | Frames do no work. `start()` sleeps between them. |
+| Scene edit | Any change to an object, material, light or setting restarts the accumulation. |
+
+Settings:
+
+| Attribute | Default | Meaning |
+|---|---|---|
+| `scene.rt_max_bounces` | `3` | Longest light path while the image refines. The panel slider runs from 1 to 8. |
+| `scene.exposure` | `1.0` | Brightness multiplier applied before tone mapping. `scene.set_exposure(x)` sets it. |
+
+The image is tone mapped (ACES) and gamma corrected (2.2) for display. With the controls panel open, its header shows the frame rate and the samples per pixel so far.
+
+## Lights
+
+A scene has three lights, in `scene.lights`. Each is a `SceneLight`:
+
+| Attribute | Meaning |
+|---|---|
+| `pos` | Position of a point light. For a directional light, the direction the light comes from. |
+| `color` | RGB, 0 to 1. |
+| `intensity` | Brightness multiplier. |
+| `type` | `0` point, `1` directional. |
+
+Every theme sets all three lights. Pass `lights=` to `Scene` to replace them:
+
+```python
+from fluidform import Scene, Sphere
+
+lights = [
+    {"pos": (40, 60, 40), "color": (1.0, 0.95, 0.9), "intensity": 1.5},
+    {"pos": (-1, 1, 0.5), "color": (0.6, 0.7, 1.0), "intensity": 0.5,
+     "type": "directional"},
+]
+scene = Scene(theme="Dark", lights=lights, objects=[Sphere(center=(0, 0, 0), radius=1.0)])
+
+scene.lights[0].intensity = 2.0             # edit a light in place
+scene.set_skylight(color=(0.5, 0.6, 0.8), intensity=0.4)
+scene.set_exposure(1.2)
+scene.start()
+```
+
+Each entry needs `pos` and `color`. `intensity` defaults to `1.0` and `type` to `"point"`.
+
+- With fewer than three entries, the theme's lights keep the remaining slots.
+- With more than three, FluidForm warns and uses the first three.
+
+Other light sources:
+
+| Call | Effect |
+|---|---|
+| `scene.set_skylight(color=None, intensity=None, enabled=None)` | Ambient light from all directions. On by default; the theme sets its colour and strength. Arguments left as `None` are not changed. |
+| `scene.set_sun_lighting(direction=(-0.5, 0.8, 0.5), color=(1.0, 0.92, 0.85), intensity=4.5)` | Outdoor preset. Light 0 becomes a directional sun, light 1 a sky fill and light 2 a ground bounce. |
+| `scene.set_light_env(scale)` | How much the backdrop colour lights the scene. `0` gives none. The theme sets the default. |
+| A material with `emissivity` above 0 | The object glows and lights its neighbours. See [Materials](Materials). |
+
+```python
+from fluidform import Scene, Sphere
+
+scene = Scene(theme="Golden Hour", objects=[Sphere(center=(0, 0, 0), radius=1.0)])
+scene.set_sun_lighting(direction=(-0.5, 0.8, 0.5), color=(1.0, 0.92, 0.85), intensity=4.5)
+scene.start()
+```
+
+## Background and themes
+
+| Theme | Look |
+|---|---|
+| `"Classic"` | Warm white backdrop. The default. |
+| `"Dark"` | Black backdrop. |
+| `"Golden Hour"` | Warm, low sun. |
+
+A theme sets the backdrop, the floor and build volume colours, the slice colours, the skylight and the three lights.
+
+| `Scene` argument | Default | Meaning |
+|---|---|---|
+| `theme` | `"Classic"` | Starting theme. |
+| `background_color` | `None` | RGB that replaces the theme's backdrop colour. |
+| `use_gradient` | `True` | Blend from the backdrop colour at the horizon to the theme's sky colour overhead. `False` gives a flat backdrop. |
+
+```python
+from fluidform import Scene, Sphere
+
+scene = Scene(theme="Classic", background_color=(0.02, 0.02, 0.03), use_gradient=False,
+              objects=[Sphere(center=(0, 0, 0), radius=1.0)])
+scene.set_theme("Dark")       # switch later; resets lights and skylight too
+scene.set_light_env(0.5)      # halve the light the backdrop casts
+scene.start()
+```
+
+`set_theme()` ignores a name it does not know, without an error.
+
+## HDRI environment
+
+`scene.load_hdri(path)` loads an equirectangular image and uses it as the sky. It replaces the backdrop colours for the background, for reflections and for ambient light.
+
+```python
+from fluidform import Scene, Sphere
+
+ball = Sphere(center=(0, 0, 0), radius=1.0, color=(0.9, 0.9, 0.9), metallic=1.0, roughness=0.1)
+scene = Scene(objects=[ball])
+scene.load_hdri("studio.hdr")
+scene.hdri_exposure = 0.8
+scene.start()
+```
+
+| Item | Detail |
+|---|---|
+| File types | Anything `imageio` or Pillow can read. `.hdr` and `.exr` keep their linear values. 8 and 16 bit images are converted from sRGB. |
+| Size | Resampled to 1024 x 512. |
+| `scene.hdri_exposure` | Brightness multiplier, default `1.0`. |
+| `scene.hdri_enabled` | `1` after loading. Set `0` to go back to the theme backdrop without unloading. |
+| `scene.clear_hdri()` | Turns the HDRI off and resets its exposure. |
+
+## Rendering without a window
+
+`Scene(headless=True)` creates no window. Three ways to get an image:
+
+```python
+from fluidform import Scene, Sphere
+
+scene = Scene(headless=True, res=(640, 360),
+              objects=[Sphere(center=(0, 0, 0), radius=1.0, color=(0.8, 0.3, 0.2))])
+
+# 1. One call: a finished image.
+image = scene.render_image(samples=64, res=(1280, 720),
+                           camera=((0, 2, 6), (0, 0, 0)), seed=1)
+print(image.shape, image.dtype)          # (720, 1280, 3) float32
+
+# 2. The same, written to disk as an 8-bit image.
+scene.save_image("sphere.png", samples=64)
+
+# 3. Frame by frame, as the window does it.
+scene.precompile()
+for _ in range(32):
+    scene.render()
+frame = scene.frame_image()              # (360, 640, 3) float32
+print(frame.shape, float(frame.max()))
+```
+
+| Call | Returns |
+|---|---|
+| `scene.render_image(samples=64, res=None, camera=None, bounces=None, seed=0)` | `float32` array `(H, W, 3)` in 0 to 1, top row first. `res` is `(W, H)` and defaults to the scene's. `camera` is a `Camera` or a `(pos, target)` pair and defaults to the scene's. `bounces` defaults to `rt_max_bounces`. The same `seed` gives the same image. |
+| `scene.save_image(path, **kwargs)` | Calls `render_image(**kwargs)`, saves it with Pillow, and returns the array. |
+| `scene.precompile()` | Builds the renderer now, so the first `render()` does not pay for it. |
+| `scene.render()` | Adds one frame to the accumulation, following the schedule above. |
+| `scene.frame_image()` | What `render()` has accumulated so far, in the same format as `render_image`. |
+
+Notes:
+
+- `render_image` and `save_image` also work on a windowed scene.
+- `render_image` does not draw the reference image overlay.
+- `render()` and `render_image()` raise `RuntimeError` when wgpu finds no adapter.
+- `start()` raises `RuntimeError` on a headless scene.
+- Setting `scene.res` on a headless scene resizes the next render.
+
+## Your own render loop
+
+`start()` is this loop. Write it out to change the scene between frames:
+
+```python
+from fluidform import Scene, Sphere
+
+ball = Sphere(center=(0, 0, 0), radius=1.0)
+scene = Scene(objects=[ball])
+
+scene.precompile()
+frame = 0
+while scene.window.running:
+    scene.camera.update(scene.window, scene.handle_input)
+    if frame % 120 == 0:                       # an edit restarts accumulation
+        ball.radius = 1.0 if ball.radius > 1.0 else 1.2
+        scene.sync_objects_to_gpu()
+    scene.render()
+    scene.show()
+    frame += 1
+```
+
+A scene that changes every frame never accumulates, so it stays at preview quality. Leave still frames between edits if the image should refine.
+
+## See also
+
+- [Controls Panel](Controls-Panel) for the same settings in the window.
+- [Camera & Keyboard](Camera-and-Keyboard) for navigation.
+- [Performance](Performance) for what makes a frame slow.
