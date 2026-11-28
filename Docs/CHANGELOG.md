@@ -4,6 +4,24 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ---
 
+## Unreleased
+
+- **`Scene.grid_detail`: a finer SDF cache where the surface is.** With `sdf_cache=True` a march step is one grid
+  lookup however many objects the scene has, but the surface is only as sharp as the grid's pitch, and a finer grid
+  costs memory and bake time with the cube of the refinement. `Scene(sdf_cache=True, grid_detail=f)` (or
+  `scene.grid_detail = f`) keeps the grid and adds bricks of samples at 1/f of its pitch in the cells the surface
+  passes through (`grid_store.GridDetail`, `grid_store.bake_detail`); the renderer's lookup reads a cell's brick
+  when it has one, and the grid normal's tap shrinks to the brick's pitch. Memory grows with the surface's area,
+  not the volume. On a 13-object engine assembly (520 x 930 x 460 mm, formulas of up to 2,300 nodes), a 2 mm grid
+  with `grid_detail=4` draws the surface at 0.5 mm in 107 MB + 800 MB (1.45 M bricks); a uniform 0.5 mm grid
+  would be 6.9 GB. At 900 x 900 a sample takes 31 ms at one bounce, against 25 ms on a plain 1.5 mm grid (254 MB).
+  The detail bake took 150 s there, after an 8 s grid bake. The bricks describe the objects: a grid edit (offset,
+  shell, a boolean) drops them, and exports, grid edits and `sample_sdf_grid` read the grid as before.
+  `scene_sampling.grid_values` takes the layer as `detail=`, and the WGSL sampler matches it to float32 rounding.
+  Default 1: nothing changes for existing scenes. Checks S6-S8 of the `grid_store` suite.
+
+---
+
 ## 0.4.1 (23 November 2026)
 
 A patch release after 0.4.0, with no breaking changes. It fixes distance bounds and bounding boxes, makes tessellated
