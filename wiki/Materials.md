@@ -1,58 +1,209 @@
 # Materials
 
-## The model
+Every object has a `material` that tells the renderer how its surface looks. This page lists the fields of `Material`, the ways to set one, and the presets in `MaterialsLibrary`.
 
-`Material` (`fluidform/geometry_object.py`) is a Taichi struct — GPU-resident, not a plain Python object. Fields:
+```python
+from fluidform import Box, Camera, Scene, Sphere, MaterialsLibrary
+
+mat = MaterialsLibrary()
+
+floor = Box(center=(0, -0.5, 0), bounds=(14, 0.5, 8))
+floor.material = mat.matte_white
+
+metal = Sphere(center=(-8, 3, 0), radius=3)
+metal.material = mat.gold
+
+glass = Sphere(center=(0, 3, 0), radius=3)
+glass.material = mat.blue_glass
+
+plastic = Sphere(center=(8, 3, 0), radius=3, color=(0.8, 0.15, 0.1), roughness=0.4)
+
+scene = Scene(name="Materials", camera=Camera(pos=(0, 10, 28), target=(0, 2, 0)),
+              objects=[floor, metal, glass, plastic])
+scene.start()
+```
+
+## The `Material` fields
+
+`Material` is a Python dataclass, importable as `from fluidform import Material`.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `color` | vec3 | Base albedo. For metals (`metallic=1`), this doubles as the Fresnel F0 reflectance color |
-| `alpha` | f32 | Opacity. `1.0` = fully opaque, `0.0` = fully transparent. There is no separate "transparency" field — `alpha` is it |
-| `metallic` | f32 | `0` = dielectric (plastic/glass-like), `1` = conductor (metal-like specular response) |
-| `roughness` | f32 | Microfacet roughness — `0` mirror-sharp, `1` fully diffuse-looking specular |
-| `ior` | f32 | Index of refraction, used when `alpha < 1` (glass) to bend rays through the surface |
-| `diffusivity` | f32 | Weight of the Lambertian (diffuse) lighting term |
-| `emissivity` | f32 | Self-illumination weight |
-| `radiance` | vec3 | Emitted color, used when `emissivity > 0` |
+| `color` | RGB, 0 to 1 | Base colour. For a metal it is the colour of the reflection. For glass it is the tint of light passing through. |
+| `alpha` | float | Opacity. At `0.99` and above the surface is opaque. Below `0.99` the object is rendered as glass: light is refracted through it. |
+| `metallic` | float | Above `0.5` the surface is rendered as a metal. Otherwise it is a non-metal (plastic, ceramic, paint). |
+| `roughness` | float, 0 to 1 | `0` is a mirror finish. `1` is fully matt. |
+| `ior` | float | Index of refraction of glass. About 1.5 for glass and 1.33 for water. |
+| `emissivity` | float | Strength of light emitted by the surface. `0` emits nothing. |
+| `radiance` | RGB | Colour of the emitted light. The emission is `radiance` scaled by `emissivity`. |
+| `coat` | float, 0 to 1 | Weight of a clear glossy layer over the base, such as a glaze or lacquer. `0` is off. It applies to opaque non-metals only. |
+| `coat_roughness` | float, 0 to 1 | Roughness of the clear coat |
+| `diffusivity` | float | Stored on the material and saved in scene files. The current renderer does not read it. |
 
-`GeometryObject.__init__` accepts all of these as kwargs with defaults `color=(0.7,0.7,0.7), alpha=1.0, metallic=0.0, roughness=0.5, ior=1.45, diffusivity=1.0, emissivity=0.0, radiance=(0,0,0)` — so the common path is setting them at construction time:
+`color` and `radiance` accept any sequence of three numbers and are stored as `Vec`.
+
+There are two sets of defaults, depending on how the material is created:
+
+| Field | Object constructor (`Box(...)`, `Sphere(...)`, ...) | `Material()` on its own |
+|---|---|---|
+| `color` | `(0.7, 0.7, 0.7)` | `(0, 0, 0)` |
+| `alpha` | `1.0` | `0.0` |
+| `metallic` | `0.0` | `0.0` |
+| `roughness` | `0.5` | `0.0` |
+| `ior` | `1.45` | `0.0` |
+| `diffusivity` | `1.0` | `0.0` |
+| `emissivity` | `0.0` | `0.0` |
+| `radiance` | `(0, 0, 0)` | `(0, 0, 0)` |
+| `coat` | not a constructor argument | `0.0` |
+| `coat_roughness` | not a constructor argument | `0.0` |
+
+A bare `Material()` has every field at zero, including `alpha` and `ior`. When you construct one by hand, set at least `color`, `alpha` and `ior`.
+
+## Setting a material
 
 ```python
-Box(center=..., bounds=..., color=(0.8, 0.1, 0.1), alpha=0.3, ior=1.5, roughness=0.05)
+from fluidform import Box, Material, MaterialsLibrary
+
+# 1. Constructor keyword arguments
+a = Box(center=(0, 1, 0), bounds=(1, 1, 1), color=(0.1, 0.4, 0.8), roughness=0.2)
+
+# 2. A preset
+b = Box(center=(3, 1, 0), bounds=(1, 1, 1))
+b.material = MaterialsLibrary().stainless_steel
+
+# 3. A Material built by hand
+c = Box(center=(6, 1, 0), bounds=(1, 1, 1))
+c.material = Material(color=(0.9, 0.9, 0.85), alpha=1.0, roughness=0.6, ior=1.45,
+                      coat=1.0, coat_roughness=0.05)          # glazed ceramic
+
+# 4. Editing fields in place
+a.material.roughness = 0.05
+a.material.coat = 0.5
+
+# Copying, so that two objects do not share one Material
+d = Box(center=(9, 1, 0), bounds=(1, 1, 1))
+d.material = c.material.copy()
+d.material.color = (0.2, 0.6, 0.3)
+
+print(c.material == d.material)      # False
 ```
 
-or after the fact:
+A running scene checks its objects' materials regularly and picks up edits made from a script. Call `scene.sync_materials()` to apply an edit on the next frame.
+
+## Recipes
+
+| Look | Settings |
+|---|---|
+| Matt plastic | `color=...`, `roughness=0.8` |
+| Glossy plastic | `color=...`, `roughness=0.1` |
+| Glazed or lacquered | A non-metal with `coat=1.0`, `coat_roughness=0.05` |
+| Polished metal | `metallic=1.0`, `roughness=0.1`, `color` set to the metal's colour |
+| Brushed or cast metal | `metallic=1.0`, `roughness=0.5` |
+| Clear glass | `alpha=0.1`, `ior=1.5`, `roughness=0.0`, a near-white `color` |
+| Tinted glass | `alpha=0.3`, `ior=1.5`, a saturated `color` |
+| Water | `alpha=0.3`, `ior=1.33` |
+| Light source | `emissivity=1.0`, `radiance=(1.0, 0.9, 0.7)` |
 
 ```python
-obj.material = mat.copper
+from fluidform import Box, Camera, Scene, Sphere
+
+floor = Box(center=(0, -0.5, 0), bounds=(12, 0.5, 8), color=(0.8, 0.8, 0.8), roughness=0.9)
+lamp = Sphere(center=(-6, 2, 0), radius=2, color=(1.0, 0.9, 0.7), emissivity=1.0, radiance=(1.0, 0.9, 0.7))
+lens = Sphere(center=(0, 2, 0), radius=2, color=(0.95, 0.95, 0.95), alpha=0.1, ior=1.5, roughness=0.0)
+chrome = Sphere(center=(6, 2, 0), radius=2, color=(0.9, 0.9, 0.9), metallic=1.0, roughness=0.05)
+
+scene = Scene(name="Material recipes", camera=Camera(pos=(0, 8, 22), target=(0, 2, 0)),
+              objects=[floor, lamp, lens, chrome])
+scene.start()
 ```
 
-## Built-in presets — `MaterialsLibrary`
+## Presets: `MaterialsLibrary`
+
+`MaterialsLibrary()` takes no arguments. Each preset is a property that returns a new `Material` every time it is read, so editing the material of one object never affects another.
+
+There are 19 presets.
+
+**Glass**
+
+| Preset | `color` | `alpha` | `roughness` | `ior` |
+|---|---|---|---|---|
+| `clear_glass` | `(0.95, 0.95, 0.95)` | 0.1 | 0.0 | 1.5 |
+| `red_glass` | `(0.8, 0.05, 0.05)` | 0.3 | 0.0 | 1.5 |
+| `orange_glass` | `(0.9, 0.5, 0.1)` | 0.3 | 0.0 | 1.5 |
+| `yellow_glass` | `(0.9, 0.9, 0.1)` | 0.4 | 0.0 | 1.5 |
+| `green_glass` | `(0.1, 0.8, 0.2)` | 0.3 | 0.0 | 1.5 |
+| `cyan_glass` | `(0.1, 0.9, 0.95)` | 0.3 | 0.02 | 1.33 |
+| `blue_glass` | `(0.1, 0.2, 0.9)` | 0.3 | 0.05 | 1.5 |
+| `purple_glass` | `(0.6, 0.1, 0.8)` | 0.3 | 0.0 | 1.5 |
+| `vapor` | `(0.9, 0.95, 1.0)` | 0.05 | 0.5 | 1.01 |
+
+**Metal**
+
+| Preset | `color` | `metallic` | `roughness` |
+|---|---|---|---|
+| `aluminum` | `(0.8, 0.82, 0.85)` | 1.0 | 0.28 |
+| `printed_aluminum` | `(0.28, 0.285, 0.29)` | 1.0 | 0.75 |
+| `stainless_steel` | `(0.75, 0.75, 0.75)` | 1.0 | 0.22 |
+| `platinum` | `(0.85, 0.85, 0.88)` | 1.0 | 0.12 |
+| `gold` | `(1.0, 0.78, 0.34)` | 1.0 | 0.22 |
+| `copper` | `(0.78, 0.50, 0.36)` | 1.0 | 0.55 |
+| `bronze` | `(0.72, 0.48, 0.22)` | 1.0 | 0.50 |
+| `black_anodized` | `(0.05, 0.05, 0.05)` | 0.9 | 0.35 |
+
+**Opaque non-metal**
+
+| Preset | `color` | `roughness` |
+|---|---|---|
+| `matte_white` | `(0.9, 0.9, 0.9)` | 1.0 |
+| `default_grey` | `(0.7, 0.7, 0.7)` | 0.0 |
+
+The opaque presets have `alpha=1.0` and `ior=1.45`. Fields not listed are zero.
+
+The spelling is American for `aluminum`, `printed_aluminum`, `black_anodized` and `default_grey`.
+
+To list the presets from code:
 
 ```python
-from fluidform.assets.library import MaterialsLibrary
+from fluidform import MaterialsLibrary
+
 mat = MaterialsLibrary()
-obj.material = mat.copper
+names = [n for n in dir(mat) if not n.startswith("_")]
+print(len(names))            # 19
+for name in names:
+    m = getattr(mat, name)
+    print(f"{name:18s} color={m.color.to_list()} alpha={m.alpha} metallic={m.metallic} roughness={m.roughness}")
 ```
 
-No-arg constructor; each preset is a Python `@property` that returns a fresh `Material`, so mutating one instance never affects another object using the "same" preset. The full list (18 presets):
+## A material that varies over a part
 
-**Glass** — `red_glass`, `cyan_glass`, `green_glass`, `blue_glass`, `yellow_glass`, `purple_glass`, `orange_glass`, `clear_glass`
+Override `get_material(p)` in a subclass of a library shape to give each point of the surface its own material. The method receives an `(N, 3)` NumPy array of world points. It returns one `Material` whose fields are either single values or arrays with one entry per point: shape `(N,)` for numbers and `(N, 3)` for `color` and `radiance`.
 
-**Metal** — `copper`, `stainless_steel`, `platinum`, `black_anodized`, `gold`, `aluminum`, `bronze`
+```python
+import numpy as np
 
-**Other** — `matte_white`, `default_grey`, `vapor`
+from fluidform import Box, Camera, Material, Scene
 
-> Only these 18 attribute names exist on `MaterialsLibrary`. Names like `stainless_316` or `Inconel_625` that occasionally appear in docstring examples elsewhere in the codebase are illustrative, not real presets — check `fluidform/assets/library.py` directly if you're unsure.
+class StripedBox(Box):
+    """A box with stripes 2 units wide along X."""
 
-## Live editing
+    def get_material(self, p):
+        stripe = (np.floor(p[:, 0] / 2.0) % 2 == 0)[:, None]
+        color = np.where(stripe, (0.9, 0.2, 0.1), (0.95, 0.95, 0.9))
+        return Material(color=color, alpha=1.0, roughness=0.4, ior=1.45)
 
-If a `Scene` is constructed with `material_selection=True`, Ctrl+Click any object in the viewport to select it, then use the **Material** tab in the controls panel to edit color/alpha/metallic/roughness/IOR/diffusivity/emissivity/radiance live and see the result immediately — see [Controls Panel](Controls-Panel).
+box = StripedBox(center=(0, 3, 0), bounds=(8, 3, 3))
+scene = Scene(name="Striped box", camera=Camera(pos=(10, 12, 20), target=(0, 3, 0)), objects=[box])
+scene.start()
+```
 
-## Texturing without textures
+The subclass must not replace the shape itself, only `get_material`.
 
-`obj.surface_roughen(scale=1.0, magnitude=0.1, octaves=4)` (see [Boolean CSG & Transforms](Boolean-CSG-and-Transforms)) procedurally displaces the surface with fractal noise — combined with a glass material and a slight color tint, this is how frosted/etched/iced glass looks are produced without any texture maps (`Examples/Basic/example_noise.py` shows the roughen settings; `Examples/Basic/example_materials.py` the glass presets).
+## Editing materials in the window
 
-## Rendering fidelity note
+Create the scene with `material_selection=True`. Then `Ctrl`+click an object in the window to select it, and edit its material in the controls panel. See [Controls Panel](Controls-Panel).
 
-Glass (`alpha < 1`) and reflections read most accurately in **Ray Trace** mode, which path-traces refraction/reflection with multiple bounces, rather than the faster raster mode — see [Rendering Modes](Rendering-Modes).
+## Related
+
+- `surface_roughen()` adds geometric texture to a surface. With a glass material it gives a frosted look. See [Boolean CSG and Transforms](Boolean-CSG-and-Transforms).
+- [Rendering Modes](Rendering-Modes) covers lighting, themes and HDRI environments.
+- `Examples/Basic/example_materials.py` shows the presets in one scene.

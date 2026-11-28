@@ -1,34 +1,124 @@
 # Installation
 
+FluidForm is installed from a clone of the repository. It is not on PyPI.
+
 ## Requirements
 
-- Python 3.10–3.14
-- A GPU with a CUDA, Metal (macOS), or Vulkan backend. [Taichi](https://taichi-lang.org/) auto-selects the best available backend at startup — you don't configure this yourself.
+| Requirement | Detail |
+|---|---|
+| Python | 3.10 or newer (`python_requires = >=3.10`; 3.10 to 3.14 are the declared versions) |
+| GPU, for rendering only | Any adapter that [wgpu](https://github.com/pygfx/wgpu-py) can open: Metal (macOS), Vulkan (Linux, Windows) or Direct3D 12 (Windows) |
+| GPU, for everything else | None. Building geometry, `obj.evaluate(points)`, voxel bakes and mesh export run on NumPy |
+
+The renderer has been tested on Metal. Vulkan and Direct3D 12 are supported by wgpu but have not been tested with FluidForm.
+
+`pip` installs these dependencies (from `setup.cfg`):
+
+| Package | Minimum | Used for |
+|---|---|---|
+| `numpy` | 1.24 | All geometry evaluation |
+| `scipy` | 1.12 | Fast voxelisation in mesh import |
+| `scikit-image` | 0.21 | Marching cubes (STL export) |
+| `trimesh` | 4.0 | Mesh import |
+| `lxml` | 4.9 | 3MF import through trimesh |
+| `rtree` | 1.0 | Signed distance to an imported mesh |
+| `Pillow` | 10.0 | Panel text, loading screen, `Scene.save_image` |
+| `imageio` | 2.30 | `Scene.load_hdri` |
+| `wgpu` | 0.31 | The renderer |
+| `rendercanvas` | 2.7 | The window |
+| `glfw` | 2.9 | The window |
+
+There is no Taichi dependency. Versions before 0.4 used Taichi; 0.4.0 removed it.
 
 ## Install
 
 ```bash
 git clone https://github.com/GibbinsJosh/FluidForm.git
 cd FluidForm
+python -m venv .venv
+source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -e .
 ```
 
-This installs FluidForm in editable mode, plus the dependencies listed in `setup.cfg` (`requirements.txt` pins the exact versions of the tested environment) — notably `taichi`, `numpy`, `trimesh`, `scikit-image` (marching cubes), and `Pillow` (voxel slice export).
+`pip install -e .` installs the package in editable mode, so the clone is the installed code. The examples in `Examples/` are part of the clone, not of the installed package.
 
-## Verify it works
+To use a tagged version from another project without keeping a clone:
 
 ```bash
-python main.py
+pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.4.0"
 ```
 
-This runs the demo scene at the top of the README — the graded-gyroid heat exchanger, which lives in `Examples/Advanced/example_heat_exchanger.py` (`main.py` is a shim for it). The first run compiles its kernels, so expect around ten seconds before the window is interactive. If a window opens and you can orbit the camera with the left mouse button, the install is good.
+One optional extra exists: `pip install -e ".[slang]"` adds `slangpy` for the Slang backend of the SDF IR. Nothing on this wiki needs it.
 
-## First-run compile time
+## Verify the install
 
-Taichi JIT-compiles kernels the first time they run. Taichi is initialised on first use (the first `Scene` or object that allocates GPU fields) with `ti.init(arch=ti.gpu, offline_cache=True)` unless you called `fluidform.init(...)` first, and `offline_cache=True` means the compiled kernels are cached to disk — the **first** run after a fresh install (or after editing `fluidform/` source) is slow; subsequent runs are fast. Switching into Ray Trace mode compiles its own kernel on demand the first time you use it (see [Rendering Modes](Rendering-Modes)).
+Check each layer in turn. Stop at the first one that fails and see [Troubleshooting](#troubleshooting).
+
+**1. The package imports and evaluates geometry (no GPU needed).**
+
+```python
+import numpy as np
+import fluidform
+from fluidform import Sphere
+
+print(fluidform.__version__)
+ball = Sphere(center=(0, 0, 0), radius=2)
+print(ball.evaluate(np.array([[3.0, 0.0, 0.0]])))    # [1.]: one unit outside the surface
+```
+
+**2. wgpu finds a GPU adapter.**
+
+```python
+import wgpu
+
+adapter = wgpu.gpu.request_adapter_sync(power_preference="high-performance")
+print(adapter.info)      # backend_type is Metal, Vulkan or D3D12
+```
+
+**3. The renderer works without a window.**
+
+```python
+from fluidform import Camera, Scene, Sphere
+
+ball = Sphere(center=(0, 0, 0), radius=2, color=(0.8, 0.3, 0.2))
+scene = Scene(objects=[ball], headless=True, res=(320, 180),
+              camera=Camera(pos=(0, 3, 9), target=(0, 0, 0)))
+scene.save_image("check.png", samples=16)
+```
+
+This writes `check.png`, a small path-traced picture of a sphere.
+
+**4. A window opens.**
+
+```bash
+python Examples/Basic/example_primitives.py
+```
+
+A window shows a gallery of the built-in shapes. Drag with the left mouse button to orbit. Press `Esc` to quit.
+
+`python main.py` from the repository root runs the scene shown in the README, a gyroid heat exchanger. `main.py` is a shim for `Examples/Advanced/example_heat_exchanger.py`. It does more geometry work before the window opens than the basic examples do.
+
+## What happens on first run
+
+- **Importing `fluidform` starts nothing.** Names are loaded on first use and no GPU device is opened.
+- **The GPU is opened when a scene first renders.** A windowed `Scene` opens its window in the constructor. A headless `Scene` opens the GPU on its first `render()`, `precompile()` or `render_image()` call.
+- **Shaders are compiled on every start.** The renderer generates WGSL for the scene and compiles it when the scene first renders. A window shows a loading screen ("Compiling the WGSL renderer") while this happens, and the console prints `WGSL renderer ready` with the time taken. There is no on-disk cache, so the first run and later runs behave the same.
+- **A windowed scene prints to the console.** It prints a banner and the FluidForm and wgpu versions. A headless scene is silent. Call `fluidform.enable_console_logging()` to see the same messages, or configure the `fluidform` logger with the standard `logging` module.
+- **`fluidform.init()` does nothing.** It is kept for scripts written for older versions and emits a `DeprecationWarning`.
 
 ## Troubleshooting
 
-- **No window appears / crashes on startup** — your GPU driver likely doesn't expose a backend Taichi can use. Check `ti.init()` output in the terminal for the backend it picked.
-- **Slow first frame** — expected; see "First-run compile time" above.
-- **`ModuleNotFoundError` for `trimesh`/`skimage`/`PIL`** — these are required dependencies; reinstall with `pip install -e .` (or `pip install -r requirements.txt` for the exact tested versions).
+| Symptom | Cause and fix |
+|---|---|
+| `pip install -e .` refuses to install | The Python version is below 3.10. Create the virtual environment with a newer interpreter. |
+| `RuntimeError: the window needs wgpu (with a GPU adapter), rendercanvas and glfw` | Raised when a windowed `Scene` is created and wgpu cannot find an adapter, or `rendercanvas` or `glfw` is missing. Run verification step 2. Update the GPU driver, or on Linux install a Vulkan driver. |
+| `RuntimeError: the WGSL renderer can't render this scene (no wgpu adapter)` | The same cause on a headless scene. The error appears at the first render, not at construction. |
+| Geometry works but nothing renders on a machine with no GPU | Expected. `evaluate`, voxelisation and export do not need a GPU. Rendering does. |
+| `ValueError` mentioning `backend='taichi'` | The script passes `backend="taichi"` to `Scene`. Remove the argument. The WGSL path tracer is the only renderer. |
+| `DirectSDFError` (a `TypeError`) when an object enters a scene | The class defines its own Taichi `SDF` method, which FluidForm can no longer evaluate. Rewrite it as described in [Custom SDFs](Custom-SDFs). |
+| `DeprecationWarning: 'fluidform.SceneRenderer' is deprecated` | The script imports a pre-0.2 module name. Import from the top-level package: `from fluidform import Scene`. |
+| `ModuleNotFoundError: No module named 'taichi'` | The script is written for a version before 0.4 and imports Taichi itself. Remove `import taichi`, `ti.init(...)` and `ti.Vector(...)`. Pass tuples for vectors, or use `fluidform.vec3`. |
+
+## Next
+
+Go to the [Quickstart](Quickstart).
