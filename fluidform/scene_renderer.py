@@ -18,7 +18,7 @@ from . import __version__, grid_ops, scene_sampling
 from .grid_store import GridStore
 from .scene_io import (
     _PRIMITIVE_ATTRS, _extract_material, _SKIP_CLASSES, _vec_to_list,
-    _apply_material, _make_obj,
+    _apply_material,
 )
 from ._runtime import enable_console_logging
 from .vec import Vec, as_vec
@@ -738,8 +738,19 @@ class Scene:
         # populates 3 lights already. set_sun_lighting() remains available
         # as an explicit opt-in for callers who want that generic preset.
 
-        # Override lights if provided explicitly in init
+        # Override lights if provided explicitly in init. The scene has
+        # num_lights (3) slots: the lights given replace the theme's first
+        # ones, and any slots left keep the theme's lights.
         if lights is not None:
+            lights = list(lights)
+            if len(lights) > self.num_lights:
+                _warnings.warn(
+                    f"Scene(lights=...): {len(lights)} lights given but a scene has "
+                    f"{self.num_lights}; only the first {self.num_lights} are used",
+                    stacklevel=2)
+            elif len(lights) < self.num_lights:
+                log.info(f"[Scene] {len(lights)} light(s) given: the theme's lights fill "
+                         f"the other {self.num_lights - len(lights)} slot(s)")
             for i, light in enumerate(lights):
                 if i < self.num_lights:
                     self.lights[i].pos = light['pos']
@@ -2557,32 +2568,15 @@ class Scene:
                     attrs[attr] = _vec_to_list(val)
                 except Exception:
                     attrs[attr] = float(val) if not isinstance(val, (bool, int)) else val
-            # Capture CSG state (mirrors _serialise_obj in SceneIO)
-            csg_other_snap = None
-            if obj.csg_other is not None:
-                other = obj.csg_other
-                other_cls = other.__class__.__name__
-                other_attrs = {}
-                for attr in _PRIMITIVE_ATTRS.get(other_cls, []):
-                    val = getattr(other, attr, None)
-                    if val is None:
-                        continue
-                    try:
-                        other_attrs[attr] = _vec_to_list(val)
-                    except Exception:
-                        other_attrs[attr] = float(val) if not isinstance(val, (bool, int)) else val
-                csg_other_snap = {
-                    "class":    other_cls,
-                    "attrs":    other_attrs,
-                    "material": _extract_material(other.material),
-                }
             snapshot.append({
                 "class":    cls,
                 "attrs":    attrs,
                 "material": _extract_material(obj.material),
-                "csg_type": obj.csg_type,
-                "csg_k":    float(obj.csg_k),
-                "csg_other": csg_other_snap,
+                # The composed SDF as it is now: every operator (CSG and
+                # deformations, operands captured at composition), not just
+                # the last CSG, so undo can't strip earlier operators.
+                "ir": (tuple(obj._ir_ops), tuple(obj._ir_calls), vars(obj).get("SDF"),
+                       obj.csg_type, obj.csg_other, obj.csg_k),
             })
         return snapshot
 
@@ -2610,32 +2604,14 @@ class Scene:
                     setattr(obj, attr, type(current)(val))
                 else:
                     setattr(obj, attr, val)
-            # Restore CSG state. Reset first: obj may hold a different
-            # composed op than the snapshot's. _ir_reset() returns the object
-            # to its class shape, so the CSG rebuild below composes onto the
-            # primitive, not onto a stale tree.
+            # Restore the composed SDF exactly as snapshotted (the operator
+            # tuples are immutable, and their operands were captured when
+            # composed, so sharing them is safe).
             obj._ir_reset()
-            obj.csg_type  = 0
-            obj.csg_other = None
-            obj.csg_k     = 0.0
-            csg_type = snap.get("csg_type", 0)
-            csg_k    = snap.get("csg_k", 0.0)
-            other_snap = snap.get("csg_other")
-            if csg_type != 0 and other_snap is not None:
-                other = _make_obj(other_snap["class"], other_snap["attrs"])
-                if other is not None:
-                    _apply_material(other, other_snap["material"])
-                    if csg_type == 1:
-                        obj.union(other, k=csg_k)
-                    elif csg_type == 2:
-                        obj.subtraction(other, k=csg_k)
-                    elif csg_type == 3:
-                        obj.intersection(other, k=csg_k)
-            else:
-                # No CSG in snapshot — clear any active CSG relationship
-                obj.csg_type  = 0
-                obj.csg_other = None
-                obj.csg_k     = 0.0
+            ops, calls, native, obj.csg_type, obj.csg_other, obj.csg_k = snap["ir"]
+            obj._ir_ops, obj._ir_calls = ops, calls
+            if native is not None:
+                obj.SDF = native
         self.sync_objects_to_gpu()
         self._scene_dirty = True          # the window restarts its accumulation
         self._rt_frame_count = 0
