@@ -1,76 +1,224 @@
 # Controls Panel
 
-FluidForm ships a built-in controls panel (`fluidform/controls/`) so you can tune a scene without editing code and re-running. Turn it on with `Scene(show_controls=True, ...)`.
+The controls panel is a set of tabs drawn inside the render window. It changes render settings, lights, slices and materials while the scene is running, and it holds the printability checks and the export buttons.
 
-The panel is drawn by FluidForm itself inside the render window, with rounded cards, animated sections and live numeric readouts. It works the same way on macOS (Metal), Windows and Linux.
+## Turning it on
 
-## Using the panel
+```python
+from fluidform import Scene, BuildVolume, Box, Gyroid
 
-| Action | How |
+box = Box(center=(0, 15, 0), bounds=(20, 20, 20), name="Block")
+part = box.intersection(Gyroid(period=10.0, thickness=0.8))
+part.name = "Lattice block"
+
+scene = Scene(name="Panel demo", res=(1280, 720),
+              build_volume=BuildVolume(center=(0, 15, 0), size=(60, 30, 60)),
+              objects=[part],
+              show_controls=True,          # the panel
+              material_selection=True)     # Ctrl+click picking, Material tab, selection card
+scene.start()
+```
+
+| `Scene` argument | Default | Effect |
+|---|---|---|
+| `show_controls` | `False` | Draw the panel. |
+| `material_selection` | `False` | Allow picking with Ctrl+click. Adds the Material tab and the selection card. |
+| `enable_slicing` | `True` | `False` turns slice planes off. |
+
+`scene.set_control_window(False)` hides the panel and `scene.set_control_window(True)` shows it again.
+
+The panel opens at the top left of the window. Its header shows the frame rate and the samples per pixel accumulated so far. It scales with the window height, in quarter steps, and is at its base size at 720 lines.
+
+## Using the widgets
+
+| Action | Effect |
 |---|---|
-| Change a value precisely | Click the number on the right of a slider (or a colour channel), type, then press **Return**. **Escape** cancels the edit. Values outside the slider range are clamped. |
-| Drag a slider | Drag anywhere on the track. Hold **Shift** for 10× finer control. |
-| Nudge a slider | Hover it and press **←** / **→** (1 % of its range; hold **Shift** for 0.1 %). |
-| Pick a colour | Click the swatch to open the picker: drag in the square for saturation and brightness, and along the bar for hue. |
-| Open or close a section | Click its header. While a section is collapsed, its header shows a one-line summary of its state. |
-| Move the panel | Drag its header. |
-| Collapse the panel | Click the round chevron button at the top right. |
-| Scroll a tall tab | Drag the rail on the right, or press **↑** / **↓** while hovering the panel. |
+| Drag a slider | Change the value. |
+| Shift + drag a slider | Fine adjustment. |
+| Hover a slider, then Left / Right | Nudge the value. |
+| Click a slider's number | Type a value. Enter accepts, Esc cancels. While you type, every key goes to the panel. |
+| Mouse wheel over the panel | Scroll the panel. |
+| Up / Down with the pointer over the panel | Scroll the panel. |
+| Click a section title | Collapse or expand the section. |
+| Click the chevron in the panel header | Collapse or expand the whole panel. |
 
-The header shows the live frame rate and frame time, and the sample count. While a value is being typed, keystrokes go to the panel: **R** won't reset the camera, and **Escape** won't close the window.
+The camera does not move while the pointer is over the panel.
 
-With `material_selection=True`, a small **Selection** card at the top right shows the picked object's identity and its `describe()` values, whether or not the controls panel is open.
+## Tabs
 
-The panel always shows **Render**, **Lighting**, **Slicing**, **Object**, and **Reference** tabs, plus these conditionally:
-- **Field** — only if the scene has a field (`field=` was passed to `Scene`)
-- **Material** — only if `material_selection=True`
-- **Fluid** — only if the scene's `objects` include at least one `FluidSystem`
+| Tab | Shown when |
+|---|---|
+| Render | Always |
+| Build | Always |
+| Lighting | Always |
+| Slicing | Always |
+| Object | Always |
+| Reference | Always |
+| Field | The scene was built with `field=` |
+| Material | `material_selection=True` |
+| Fluid | The scene holds a `FluidSystem` |
 
-## Render
+### Render
 
-- **Render Quality** — the accumulated sample count and the Bounces slider (see [Rendering](Rendering-Modes)).
-- **OOB & Visibility** — a Clip / Red / On choice for out-of-bounds geometry, plus Show BBox, Show Floor and Show References toggles.
-- **SDF Cache** — a checkbox that triggers `bake_sdf_grid()` when enabled.
-- **Camera** — preset views (Front, Back, Left, Right, Top, Bottom, Iso), the Auto-Orbit toggle and Reset Camera. A preset keeps the current target and zoom, and the view the camera is in is highlighted. Top looks straight down with the front (+Z) of the part toward the bottom of the screen. From code: `scene.camera.set_view("Top")`.
+| Section | Control | Notes |
+|---|---|---|
+| Render Quality | Samples | Read-out of the samples per pixel so far. |
+| | Bounces | 1 to 8. Sets `scene.rt_max_bounces`. |
+| OOB & Visibility | Mode: Clip / Red / On | How geometry outside the build volume is drawn. Clip hides it, Red tints it, On draws it normally. Same as the `B` key. |
+| | Show BBox | Build volume outline. No effect without a build volume. |
+| | Show Floor | Build plate. No effect without a build volume. |
+| | Show References | Reference geometry (gizmos, datum planes, construction lines). |
+| SDF Cache (collapsed) | Enabled | Sets `scene.sdf_cache`. See [Performance](Performance). |
+| Camera | Front, Back, Left, Right, Top, Bottom, Iso | Preset views. |
+| | Auto-Orbit | Same as the `O` key. |
+| | Reset Camera | Same as the `R` key. |
+| Shortcuts (collapsed) | | A list of the key bindings. |
 
-## Lighting
+### Build
 
-- **Theme** — a choice over the scene's themes (`renderer.themes`). The theme sets the background, the fill and rim lights and the ambient colour; switching it resets them.
-- **Key Light** — Light 0's colour, intensity (0–10) and type (Point / Directional).
-- **Ambient** — skylight Enabled toggle and intensity (0–2).
-- **HDRI** — enabled toggle and exposure (0–4). Only shown once an HDRI has been loaded with `load_hdri(path)`; the panel has no file picker.
+The printability tools need a build volume. See [Printability](Printability) for what the numbers mean.
 
-Theme-owned settings that aren't in the panel can still be changed from code: `scene.lights[i]` for the other lights, `set_skylight(color=...)` for the ambient colour, and `scene.active_theme_bg` / `active_theme_sky` with `use_gradient` for the background.
+| Section | Control | Notes |
+|---|---|---|
+| Printability | Show Overhangs | Colours surfaces by overhang angle. A colour bar appears while it is on. |
+| | Max Overhang | 20 to 70 degrees. |
+| | Opacity | 0.1 to 1.0. |
+| | Build Direction | +Y, -Y, +X, -X, +Z, -Z. |
+| | Analyse | Runs `PrintabilityAnalyser` and shows Needs Support (%), Worst Overhang and Part Height. The figures come from a 64 x 64 x 64 sample grid and are approximate. |
+| Minimum Feature (collapsed) | Min Size | 0.1 to 5.0 mm, default 0.4. |
+| | Check | Runs the check. |
+| | Show Flagged Features | Thin walls are tinted magenta, narrow gaps cyan. |
+| Printed Objects (collapsed) | One toggle per object | Whether the object counts as printed material in the checks and exports. |
+| Export (collapsed) | Resolution | 128, 256, 384 or 512. Default 256. |
+| | Export STL | One mesh of the printed objects. |
+| | Export Material STLs | One STL per material. |
+| | Export STEP | Shown only when every printed object is a plain `Box`, `Sphere` or `Cylinder` and the scene has no grid edits. |
+| | Save Scene | Writes a scene file. See below. |
 
-## Slicing
+Files go to an `exports/` folder in the working directory. They are named from the scene name: `exports/<name>.stl`, `exports/<name>.step`, `exports/<name>.json`, and `exports/<name>_mat*.stl` for the material STLs.
 
-- Slice Index slider (0..`num_slices - 1`), and a State choice: Off / Normal / Reverse / Cut.
-- **Visuals** — Show Plane / Show SDF / Show Field checkboxes (bitmask).
-- **Parameters** — SDF Density slider, Position slider (mm), Normal Direction X/Y/Z sliders (-1 to 1, auto-normalized), Reset Slice button.
+### Lighting
 
-The slice plane clips to the scene's `BuildVolume` AABB when one is present, or to the BVH-computed scene bounds otherwise.
+| Section | Control | Notes |
+|---|---|---|
+| Theme | One button per theme | Switching resets the lights and the skylight to the theme's. |
+| Key Light | Color, Intensity (0 to 10), Type (Point / Directional) | Edits light 0. Lights 1 and 2 are set from Python. |
+| Ambient | Enabled, Intensity (0 to 2) | The skylight. |
+| Exposure | 0.1 to 4.0 | `scene.exposure`. |
+| HDRI | Enabled, Exposure (0 to 4) | Shown only after `scene.load_hdri()`. |
 
-## Object
+See [Rendering](Rendering-Modes) for the Python calls behind these.
 
-One row per object: its index and name, with an inline Enabled toggle that sets `obj.enabled` and re-syncs the GPU buffer. A disabled object's name is dimmed. With `material_selection=True`, clicking a name selects that object for the Material tab and the selection card, the same as Ctrl+clicking it in the viewport. The selected row is tinted amber.
+### Slicing
 
-## Reference
+A scene has 6 slice planes. The tab edits one at a time.
 
-Controls for the picture-in-picture reference-image overlay loaded via `scene.import_reference_image(path)`: Show Overlay checkbox, Scale slider (0.2–3.0), Opacity slider (0–1), Pan X/Y sliders, Reset Placement and Clear Image buttons. See `Examples/Basic/example_references.py`.
+| Control | Notes |
+|---|---|
+| Index | 0 to 5. Picks the slice to edit. |
+| State: Off / Normal / Reverse / Cut | Normal and Reverse hide one side of the plane. Cut removes it from the solid. |
+| Show Plane | Draw the cut face. |
+| Show SDF | Draw the distance field on the plane. |
+| Show Field | Draw the scene's field on the plane. Shown only with `field=`. |
+| SDF Density | Spacing of the distance bands. |
+| Position | Offset of the plane along its normal, in mm. |
+| Normal Direction | X, Y and Z buttons snap to an axis. Three sliders (-1 to 1) set any direction; it is normalised. |
+| Reset Slice | Back to the defaults. |
 
-## Field *(conditional)*
+### Object
 
-Show Volumetric checkbox, Viz Density slider (0.01–2.0), Apply to Geometry checkbox, Influence Strength slider (0–2). See [Fields & Point Clouds](Fields-and-Point-Clouds).
+One row per object: its name and an Enabled toggle. A disabled object is not drawn. With `material_selection=True`, clicking a name selects that object.
 
-## Material *(conditional on `material_selection=True`)*
+### Reference
 
-A live editor for whatever object is currently picked (`renderer.picked_object`): Color picker, Alpha / Metallic / Roughness sliders (0–1), IOR slider (1–3), Diffusivity / Emissivity sliders (0–1), Radiance color picker. Edits write a new `Material` struct and call `sync_materials()` immediately. See [Materials](Materials).
+Controls for the window overlay loaded with `scene.import_reference_image(path)`. Without an image the tab is empty of controls.
 
-## Fluid *(conditional — appears whenever the scene has a `FluidSystem`)*
+| Control | Range |
+|---|---|
+| Show Overlay | on / off |
+| Scale | 0.2 to 3.0 |
+| Opacity | 0 to 1 |
+| Pan X, Pan Y | 0 to the window width and height, in pixels |
+| Reset Placement | |
+| Clear Image | |
 
-- **Physics** — Paused checkbox, a Step button (visible when paused), Speed slider (0.1–3.0).
-- **Spawn Controls** — Count (50–1000), Height (1–15), Size (0.5–5) sliders, Spawn Particles and Reset Particles buttons (calling `spawn_cube()`/`reset()`). See [Fluid Simulation](Fluid-Simulation).
+### Field
 
-## Second, independent GGUI panels
+| Section | Control | Range |
+|---|---|---|
+| Visualization | Show Volumetric | on / off |
+| | Density | 0.01 to 2.0 |
+| Geometry Influence | Enabled | on / off |
+| | Strength | 0 to 2 |
 
-Your own Taichi GGUI `gui.sub_window` panels still work alongside the built-in one, which is useful for scene-specific parameters (a radius, a blend `k`, an animation speed) that don't belong in the built-in tabs. GGUI windows draw on top of the FluidForm panel and use ImGui's default styling. GGUI's widget set is limited to text, checkbox, slider_int, slider_float, color_edit_3 and button.
+See [Fields & Point Clouds](Fields-and-Point-Clouds).
+
+### Material
+
+Edits the material of the picked object. Pick with Ctrl+click in the view or by clicking a name in the Object tab.
+
+| Control | Range |
+|---|---|
+| Color | RGB |
+| Alpha | 0 to 1 |
+| Metallic | 0 to 1 |
+| Roughness | 0 to 1 |
+| IOR | 1 to 3 |
+| Emissivity | 0 to 1 |
+| Radiance | RGB |
+
+The tab has no clear coat controls. Editing a material here resets its `coat` and `coat_roughness` to 0. See [Materials](Materials).
+
+### Fluid
+
+| Section | Control | Range |
+|---|---|---|
+| Physics | Paused | on / off |
+| | Step | One step. Shown while paused. |
+| | Speed | 0.1 to 3.0 |
+| Spawn Controls | Count | 50 to 1000 |
+| | Height | 1 to 15 mm |
+| | Size | 0.5 to 5 mm |
+| | Spawn Particles | |
+| | Reset Particles | |
+
+See [Fluid Simulation](Fluid-Simulation).
+
+## The selection card
+
+With `material_selection=True`, a card appears at the top right of the window while an object is picked. It does not need `show_controls`.
+
+It shows the object's index and name, its type, whether it is enabled, and up to 12 of the values from `obj.describe()`.
+
+| Action | Effect |
+|---|---|
+| Ctrl + left click on an object | Pick it. |
+| `X` | Clear the pick. |
+
+The same from Python:
+
+```python
+from fluidform import Scene, Sphere
+
+scene = Scene(objects=[Sphere(center=(0, 0, 0), radius=1.0, name="Ball")],
+              show_controls=True, material_selection=True)
+scene.set_control_window(False)            # hide the panel
+scene.set_control_window(True)             # show it again
+
+scene.pick_object_at(0.5, 0.5)             # same as Ctrl+click at the window centre
+print(scene.picked_object_id, scene.picked_object)
+scene.clear_pick()                         # same as the X key
+scene.start()
+```
+
+`pick_object_at(x, y)` takes window coordinates from 0 to 1.
+
+## Saving a scene from the panel
+
+Build tab, Export section, Save Scene. It writes `exports/<name>.json` with `save_scene`.
+
+- The button appears only when at least one object can be saved.
+- When some objects cannot be saved, a note under the button says how many of them the file will hold.
+- The panel has no Load button. Load a file from Python with `load_scene`.
+
+[Scene Files](Scene-Files) lists what a file holds and what it leaves out.

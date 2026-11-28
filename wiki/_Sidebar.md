@@ -9,12 +9,17 @@
 * [Primitives](Primitives)
 * [Boolean CSG & Transforms](Boolean-CSG-and-Transforms)
 * [Infills & Lattices](Infills-and-Lattices)
+* [Pipes & Sweeps](Pipes-and-Sweeps)
+* [Custom SDFs](Custom-SDFs)
 * [Materials](Materials)
 
-**Data**
+**Data in and out**
 * [Mesh Import & Export](Mesh-Import-and-Export)
+* [Grid Edits](Grid-Edits)
+* [Printability](Printability)
 * [Fields & Point Clouds](Fields-and-Point-Clouds)
 * [Fluid Simulation](Fluid-Simulation)
+* [Scene Files](Scene-Files)
 
 **Rendering**
 * [Rendering](Rendering-Modes)

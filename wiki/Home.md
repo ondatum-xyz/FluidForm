@@ -1,39 +1,60 @@
 # FluidForm Wiki
 
-FluidForm is a GPU-accelerated implicit geometry engine for 3D printing and visualisation, built in Python on top of [Taichi](https://taichi-lang.org/). Every shape is a **Signed Distance Field (SDF)**, evaluated live on the GPU — booleans, TPMS lattices, and mesh imports all compose into one scene that a ray marcher renders at interactive frame rates.
+FluidForm is a Python library for implicit geometry, aimed at design for 3D printing. Every shape is a signed distance field (SDF): a box, a gyroid lattice and an imported STL are all functions of position, so booleans, lattice infills and offsets compose without meshing. Scenes are drawn by a WGSL path tracer running on [wgpu](https://github.com/pygfx/wgpu-py); evaluating, meshing and exporting run on NumPy.
 
 <p align="center">
-  <img width="70%" alt="FluidForm renderer — boolean CSG with glass, copper and gyroid infill" src="https://raw.githubusercontent.com/GibbinsJosh/FluidForm/main/Renders/Light.png" />
+  <img width="70%" alt="A graded-gyroid heat exchanger with a glass wall and a cut-away housing, path traced in FluidForm" src="https://raw.githubusercontent.com/GibbinsJosh/FluidForm/main/Renders/Light.png" />
 </p>
 
-This wiki is the detailed reference. The [README](https://github.com/GibbinsJosh/FluidForm#readme) is the pitch; this is the manual.
+The [README](https://github.com/GibbinsJosh/FluidForm#readme) is the overview. This wiki is the manual.
 
 ## Where to start
 
-- New to the project? Read **[Installation](Installation)** then **[Quickstart](Quickstart)**.
-- Want to understand how geometry is represented? Read **[Core Concepts](Core-Concepts)**.
-- Looking for a specific shape, lattice, or material? Jump to **[Primitives](Primitives)**, **[Infills & Lattices](Infills-and-Lattices)**, or **[Materials](Materials)**.
-- Want to see it in action first? Browse **[Examples](Examples)** — 20+ runnable scenes, from a primitive reference gallery to a CPU cooler.
+1. [Installation](Installation): requirements, installing from a clone, checking that it works.
+2. [Quickstart](Quickstart): a first scene, in a window and as an image file.
+3. [Core Concepts](Core-Concepts): `GeometryObject`, `Scene`, `Material`, `BuildVolume` and `Camera`.
+4. [Examples](Examples): every example script and what it shows.
 
-## How the docs are organised
+## Pages
 
-| Section | Covers |
+### Geometry
+
+| Page | Covers |
 |---|---|
-| [Core Concepts](Core-Concepts) | `GeometryObject`, `Scene`, `Material` — the three classes everything else builds on |
-| [Primitives](Primitives) | Every built-in SDF shape and its constructor |
-| [Boolean CSG & Transforms](Boolean-CSG-and-Transforms) | `union`/`subtraction`/`intersection`, smooth blends, twist/bend/shear, tiling & patterns |
-| [Infills & Lattices](Infills-and-Lattices) | TPMS surfaces (Gyroid, Schwarz P/D, Lidinoid, Neovius, …), skeletal vs. sheet, coordinate warping |
-| [Materials](Materials) | The PBR material model and the 18 built-in presets |
-| [Mesh Import & Export](Mesh-Import-and-Export) | STL/OBJ/3MF → SDF, and SDF → STL via marching cubes |
-| [Fields & Point Clouds](Fields-and-Point-Clouds) | Density fields that drive variable infill thickness |
-| [Fluid Simulation](Fluid-Simulation) | The particle-based fluid system |
-| [Rendering](Rendering-Modes) | The WGSL path tracer, `render_image`, requirements |
-| [Controls Panel](Controls-Panel) | The built-in GGUI panel — every tab, what it controls |
-| [Camera & Keyboard](Camera-and-Keyboard) | Orbit/pan/zoom and every keybinding |
-| [Examples](Examples) | What each example script demonstrates |
-| [Performance](Performance) | BVH acceleration, SDF caching, LOD, and what actually costs GPU time |
-| [Architecture](Architecture) | How the pieces fit together internally, for contributors |
+| [Primitives](Primitives) | Every built-in shape and its constructor |
+| [Boolean CSG & Transforms](Boolean-CSG-and-Transforms) | `union`, `subtraction`, `intersection`, smooth blends, shells, twist, bend, shear, tiling and patterns |
+| [Infills & Lattices](Infills-and-Lattices) | Gyroid, Schwarz P and D, Lidinoid, Neovius and the other lattices; skeletal and sheet forms; field-driven thickness |
+| [Pipes & Sweeps](Pipes-and-Sweeps) | Pipes, splines, sweeps, pipe networks, fractal manifolds and evolving sections |
+| [Custom SDFs](Custom-SDFs) | Writing your own shape with `CustomSDF` |
+| [Materials](Materials) | The material model and the built-in presets |
 
-## A note on accuracy
+### Data in and out
 
-This wiki documents the code as it exists in the `fluidform/` package today — constructor signatures, method names, and defaults are read directly from source, not aspirational. If you find a mismatch, the source is always the tiebreaker.
+| Page | Covers |
+|---|---|
+| [Mesh Import & Export](Mesh-Import-and-Export) | STL, OBJ and 3MF in; STL and STEP out; voxel export |
+| [Grid Edits](Grid-Edits) | Offset, shell, smoothing and booleans on the baked SDF grid |
+| [Printability](Printability) | Overhang analysis and minimum feature size checks |
+| [Fields & Point Clouds](Fields-and-Point-Clouds) | Point clouds and the fields that drive lattice thickness |
+| [Fluid Simulation](Fluid-Simulation) | The particle system, and what it does not model |
+| [Scene Files](Scene-Files) | Saving and loading scenes, and undo |
+
+### Rendering and the viewer
+
+| Page | Covers |
+|---|---|
+| [Rendering](Rendering-Modes) | The path tracer, lights, HDRI, themes, rendering without a window |
+| [Controls Panel](Controls-Panel) | Every tab of the built-in panel |
+| [Camera & Keyboard](Camera-and-Keyboard) | Mouse controls and key bindings |
+
+### Reference
+
+| Page | Covers |
+|---|---|
+| [Examples](Examples) | The scripts in `Examples/`, with their command-line flags |
+| [Performance](Performance) | What costs time, the BVH, the SDF cache, tips for heavy scenes |
+| [Architecture](Architecture) | How the package fits together, for contributors |
+
+## Accuracy
+
+These pages describe version 0.4.1. Signatures and defaults were read from the source, and every Python snippet was run. Where a page and the code disagree, the code is right; please open an issue.
