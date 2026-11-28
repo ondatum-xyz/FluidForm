@@ -142,8 +142,7 @@ Two helper functions live in `fluidform.primitives` (they are not exported from 
 **Tapping a hole.** Subtract an external thread from the part. Make the thread longer than the part so that the hole breaks through both faces.
 
 ```python
-from fluidform import Cylinder, Thread
-from fluidform.primitives import list_threads, lookup_thread
+from fluidform import Cylinder, Thread, list_threads, lookup_thread
 
 print(list_threads("M8"))                   # ['M8', 'M8x1']
 print(lookup_thread("M10").pitch_mm)        # 1.5

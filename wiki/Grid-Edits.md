@@ -54,13 +54,6 @@ The first edit bakes the grid, and every edit processes the full 256³ array, so
 
 ## Example
 
-In this version the viewer needs two extra calls to show an edit:
-
-1. Call `scene.precompile()` before the edits. The renderer syncs the objects when it starts, and that discards edits made earlier.
-2. Call `scene.sync_materials()` after the edits. Grid edits do not tell the renderer that the scene changed; this call does, without marking the grid stale.
-
-Exports do not need either call. See "A rebake discards the edits" below.
-
 ```python
 from fluidform import Scene, BuildVolume, Camera, Box, Cylinder
 
@@ -83,10 +76,8 @@ holes = Scene(
     headless=True,
 )
 
-scene.precompile()
 scene.fillet(1.0)            # round every edge
 scene.bool_subtract(holes)   # then drill two sharp-edged holes
-scene.sync_materials()       # tell the renderer to redraw from the grid
 print("edits pending:", scene.has_grid_edits, "cache on:", scene.sdf_cache)
 scene.start()
 ```
@@ -158,13 +149,8 @@ These mark the grid stale:
 - `add_object`, `remove_object`, `replace_object`, `replace_objects`.
 - `sync_objects_to_gpu()`.
 - Editing an object in the controls panel.
-- `render_image()` and `save_image()`, which sync the objects before rendering.
-- The first `render()` of a scene, because the renderer syncs the objects when it starts up. `scene.start()` begins with that first render.
 
-The last two are easy to trip over:
-
-- Make edits after `scene.precompile()`, as in the example above. Edits made before the renderer has started are discarded by the first frame, and the viewer shows the unedited shape.
-- `render_image()` and `save_image()` return the unedited scene. To get a picture of an edited scene from a script, call `scene.render()` a number of times and read `scene.frame_image()`.
+Rendering does not: `render()`, `start()`, `render_image()`, `save_image()` and `ray_cast()` all draw the edited grid and leave the edits in place. (Up to 0.4.1 the viewer's first frame and `render_image()` discarded them.)
 
 ```python
 from fluidform import Scene, BuildVolume, Box
@@ -175,10 +161,8 @@ scene = Scene(
     headless=True,
     res=(160, 90),
 )
-scene.precompile()
 
 scene.offset(1.0)
-scene.sync_materials()
 scene.render()
 print("after render:", scene.has_grid_edits)          # True: the edit is kept
 
@@ -188,7 +172,7 @@ scene.render()
 print("after the next render:", scene.has_grid_edits)  # False: rebaked, edit gone
 ```
 
-Treat grid edits as the last step: finish the objects, call `precompile()`, apply the edits, call `sync_materials()`, then view. For an export, apply the edits and export straight away.
+Treat grid edits as the last step: finish the objects, apply the edits, then view or export.
 
 ### Other limits
 

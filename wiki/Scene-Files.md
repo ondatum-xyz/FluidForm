@@ -70,7 +70,7 @@ The panel has no Load button. Load a file with `load_scene`. See [Controls Panel
 | Camera | Position and target. |
 | Theme | Name and `use_gradient`. `background_color` only when the script set one. |
 | Lights | All three: position, colour, intensity, type. |
-| Objects | Class, constructor attributes, `name`, material (clear coat included) and the operator chain. |
+| Objects | Class, constructor attributes, `name`, `enabled`, material (clear coat included) and the operator chain. |
 
 ### Object types
 
@@ -103,7 +103,6 @@ An object is skipped when its chain uses an operator outside this list, or when 
 | `MeshObject`, `FluidSystem`, `PointCloud` | Skipped with a warning. Add them again after loading. |
 | `CustomSDF` subclasses and other classes of your own | Skipped with a warning. |
 | Library shapes outside the tables above: `Polyhedron`, `Spline`, `Sweep`, `LineSegments`, `RevolutionSolid`, `Thread`, `CircularGyroid`, `SphericalGyroid`, `BlendedGyroid`, the evolving sections, fractal manifolds, reference geometry | Skipped with a warning. |
-| An object's `enabled` flag | Every loaded object is enabled. |
 | Grid edits (`offset`, `shell`, `smoothen`, `fillet`, grid booleans) | The scene loads without them. |
 | The `sdf_cache` setting | Off. |
 | Slice planes | Defaults. |
