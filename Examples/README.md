@@ -364,20 +364,21 @@ the scene.
 link of a SCARA arm, printed in AlSi10Mg (LPBF) to replace one built from
 6061-T6 stock (two hub rings and a 50 x 30 x 3 tube), with the same
 interfaces: axes 200 mm apart, 56 mm deep, 42 H7 and 32 H7 pilot bores with
-8 and 6 M4 tapped holes, both actuator flanges on one face. It prints the
-way it is mounted: a flat base plate on the bed, sandwich sides and a 50 deg
-gable roof (two 1.5 mm skins round a load-graded BCC lattice), a cable
-channel through it that narrows to a slot between the bolt holes in each
-hub, and no support anywhere (every face within 45 deg, bores printed
-undersize and bored, tapped holes ending in cones inside solid bosses, no
-islands, drains so no pocket is sealed). A Timoshenko cantilever integrated
-over sections sampled from the SDFs (Gibson-Ashby core, Bredt torsion,
-Allen wrinkling, VDI 2230 head pressure) reports 1.8x lighter, 1.07x the
-sag and twist stiffness and 1.5x in-plane: 1.9x the sag stiffness per gram
-(`--report`). `--printed` shows the as-built part with the overhang
-overlay; `--render PATH` path-traces it headless. Four `CustomSDF` objects
-(WGSL plus NumPy): skin, lattice, and the actuators and cable loom as
-unprinted references.
+8 and 6 M4 holes, both actuator flanges on one face. It is a hollow bone: a
+thin-walled shaft (2.1 to 1.9 mm, split by a web into two cells) that necks
+into both hubs, swells and slims between them, and runs into slim hub tubes
+through large blends. The cables run inside, through ports into the cells;
+nothing goes through the walls, so it keeps a tube's twist stiffness. It
+prints standing on end with no support (every face within 45 deg: teardrop
+keels under the hubs, bores printed with a pointed roof and bored, holes
+drilled after; every layer supported; the ports drain every cell). A
+Timoshenko cantilever integrated over sections sampled from the SDF (Bredt
+torsion, panel buckling, VDI 2230 head pressure) reports 475 g against
+753 g (1.6x lighter), 1.02x the sag, 1.07x the twist and 1.31x the
+in-plane stiffness (`--report`). `--printed` shows the as-built part with
+the overhang overlay; `--render PATH` path-traces it headless. Three
+`CustomSDF` objects (WGSL plus NumPy): the link, and the actuators and
+cable bundle as unprinted references.
 
 ---
 
