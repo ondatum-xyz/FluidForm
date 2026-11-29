@@ -25,6 +25,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   (cut off when the base is faced); the ingates rise into the head, and the vents move from the ear tips to the
   pose's one air trap (under the chin) and the base face. The metal poured falls from 1,173 g to 849 g. The suite
   checks the cavity in the new pose, measures the sleeved riser's modulus and checks its sleeve clears the casting.
+  The hydraulic manifold (`example_manifold.py`): its bores rippled, with a crease and a step at every 2 mm node
+  where a channel bent, narrowed or changed its crown. The bores are now swept: the section plane turns smoothly
+  between the nodes along a Hermite centre line, with the radius and crown blended, so the walls are smooth. The
+  crown fades two nodes further up a climb (a crown shrinking uphill flattened the ceiling past 45 deg), and the
+  router plans for that crown. Channels narrow to their smaller port over half the free curve, up from a quarter.
+  The router's bend cap stiffens with its clearance penalty. Deep in the metal the holes are capped a millimetre
+  past the wall. `Manifold.LIPSCHITZ` goes from 1.1 to 1.35: on the inside of the bends down into the valve pads,
+  the plane distance overestimates (measured 1.27, inside the pads' metal).
 - **`Scene.grid_detail`: a finer SDF cache where the surface is.** With `sdf_cache=True` a march step is one grid
   lookup however many objects the scene has, but the surface is only as sharp as the grid's pitch, and a finer grid
   costs memory and bake time with the cube of the refinement. `Scene(sdf_cache=True, grid_detail=f)` (or
