@@ -1639,6 +1639,9 @@ fn surface_normal(o: u32, p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {{
 
 // Everything a hit contributes, before tone mapping: emission, per-light
 // direct lighting (shadowed when SHADOWS), the 0.15-weighted ambient.
+const LOW_SHADOW: f32 = 0.5;     // light a cast shadow keeps in the low-resolution look
+const LOW_AMBIENT: f32 = 0.45;   // its ambient weight (0.15 in the full look)
+
 fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f32> {{
     var color = vec3<f32>(0.0);
     let view_dir = -rd;
@@ -1678,7 +1681,10 @@ fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f3
         if (SHADOWS && n_dot_l > 0.0) {{
             var reach = C[18];
             if (lp.w < 0.5) {{ reach = length(lp.xyz - p); }}
-            radiance = radiance * shadow(p + n * SHADOW_BIAS, l_dir, reach);
+            var lit = shadow(p + n * SHADOW_BIAS, l_dir, reach);
+            // the low-resolution look has no bounced fill light: a cast shadow keeps LOW_SHADOW of the light
+            if (C[158] > 0.5) {{ lit = mix(LOW_SHADOW, 1.0, lit); }}
+            radiance = radiance * lit;
         }}
         if (metallic > 0.5) {{
             let hv = normalize(view_dir + l_dir);
@@ -1704,11 +1710,13 @@ fn shade_surface(obj: u32, p: vec3<f32>, rd: vec3<f32>, n: vec3<f32>) -> vec3<f3
         }}
     }}
     if (sky_on) {{
+        // the low-resolution look lifts the ambient (LOW_AMBIENT for 0.15) to stand in for bounced light
+        let amb = select(0.15, LOW_AMBIENT, C[158] > 0.5);
         if (metallic > 0.5) {{
             color = color + ibl_spec * fresnel_schlick(n_dot_v, albedo) * 0.15;
         }} else {{
             let f_d = fresnel_schlick(n_dot_v, vec3<f32>(0.04));
-            color = color + ibl_diff * albedo * (vec3<f32>(1.0) - f_d) * 0.15;
+            color = color + ibl_diff * albedo * (vec3<f32>(1.0) - f_d) * amb;
         }}
     }}
     return color;

@@ -67,7 +67,7 @@ The image is tone mapped (ACES) and gamma corrected (2.2) for display. With the 
 | Glass (`alpha` below 0.99) | Refracts and reflects | Opaque |
 | Metals (`metallic` above 0.5) | Mirror-like, with highlights | Plain diffuse in their colour |
 | Clearcoat | Glossy layer | None |
-| Light | Direct, shadows, ambient and bounced light | Direct light with shadows, plus ambient |
+| Light | Direct, shadows, ambient and bounced light | Direct light plus ambient. With no bounced light to fill them, shadows keep half the light and the ambient is 3 times stronger, so shaded sides stay readable |
 | Samples to settle | Hundreds, more with glass | About 4 inside a surface; edges take a few more |
 
 ```python
