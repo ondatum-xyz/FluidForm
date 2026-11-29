@@ -14,9 +14,18 @@ Most recent work at the top. Dates are approximate (derived from git log).
   default: the materials are not changed, and `"full"` gives back the path-traced look exactly. A reference
   image keeps its opacity. The path kernel reads the mode from `C[158]` (`PathSession.low`). Checks L1-L7 of
   the new `low_res_mode` suite.
-- **Examples.** The printed bearing pedestal (`example_am_showcase.py`): below the feet's tops the legs ran on to
-  the bed and stuck out 3 mm past each foot's outer face, beyond the bolts; they now stop inside the feet. The
-  multilamination micromixer (`example_organic_mixer.py`): the outlet port moves from the chip's side to its bottom
+- **The AM showcase is now a printed SCARA arm link.** `Examples/Advanced/example_am_showcase.py` replaces the
+  bearing pedestal with the inner link of a SCARA arm in AlSi10Mg (LPBF). It replaces a link built from 6061-T6
+  stock (hub rings and a 50 x 30 x 3 tube) with the same interfaces: axes 200 mm apart, 56 mm deep, 42 H7 and
+  32 H7 pilot bores with 8 and 6 M4 tapped holes, both flanges on one face, finished in one setup. The link prints
+  as mounted: a flat 3.5 mm base plate on the bed, sandwich sides and a 50 deg gable roof (1.5 mm skins round a
+  BCC lattice graded from 1.0 to 0.8 mm struts), a cable channel that narrows to a slot between the bolt holes
+  through each hub, tapped holes in solid bosses ending in cones, and a drain each side of each hub. A Timoshenko
+  cantilever integrated over sections sampled from the SDFs reports 425 g against 753 g, 1.07x the sag and twist
+  stiffness, 1.5x in-plane: 1.9x the sag stiffness per gram. The actuators and a cable loom are unprinted
+  references on the finished part. `Tests/test_example_am_showcase.py` is rewritten as S1-S10 (parity, bores and
+  stock, tapped holes, overhang, islands, walls, powder, the comparison, Lipschitz, cutaway and bounds).
+- **Examples.** The multilamination micromixer (`example_organic_mixer.py`): the outlet port moves from the chip's side to its bottom
   face, on the inlets' axis, so the chip sits inline (the outlet bore and the upward-facing pilot are crowned with
   45 deg cones, and the chip is 3 mm thinner); the forks blend over 2.5x the parent branch's radius, up from 1x.
   `example_fractal_mixer.py` and its suite are removed: the organic mixer covers the same ground. The scan-to-mould

@@ -360,18 +360,24 @@ writes the lattice, drag and cope as STL, and `--render out.png` path-traces
 the scene.
 
 ### `Advanced/example_am_showcase.py`
-**Printed Bearing Pedestal (Additive-Manufacturing Showcase)** — a pedestal
-for a 608 bearing, printed in AlSi10Mg (LPBF) to replace one machined from
-6061-T6, with the same interfaces: the axis 70 mm above the face, a 22 H7
-seat over a 19 mm shoulder, and four M5 ISO 4762 screws in counterbores on a
-100 x 28 pattern. Two truss legs aimed at the axis, a 1.2 mm skin round a
-load-graded BCC strut lattice, printed with no support (every face within
-45 deg, a teardrop bore printed undersize and bored round, no islands, drain
-holes so no pocket is sealed). A 2D Timoshenko frame model with cited
-correlations (Gibson-Ashby, Roark, VDI 2230) reports 2.6x lighter and 2.2x
-stiffer, 5.8x the stiffness per gram (`--report`). `--printed` shows the
-as-built part with the overhang overlay; `--render PATH` path-traces it
-headless. Four `CustomSDF` objects (WGSL plus NumPy).
+**Printed SCARA Arm Link (Additive-Manufacturing Showcase)** — the inner
+link of a SCARA arm, printed in AlSi10Mg (LPBF) to replace one built from
+6061-T6 stock (two hub rings and a 50 x 30 x 3 tube), with the same
+interfaces: axes 200 mm apart, 56 mm deep, 42 H7 and 32 H7 pilot bores with
+8 and 6 M4 tapped holes, both actuator flanges on one face. It prints the
+way it is mounted: a flat base plate on the bed, sandwich sides and a 50 deg
+gable roof (two 1.5 mm skins round a load-graded BCC lattice), a cable
+channel through it that narrows to a slot between the bolt holes in each
+hub, and no support anywhere (every face within 45 deg, bores printed
+undersize and bored, tapped holes ending in cones inside solid bosses, no
+islands, drains so no pocket is sealed). A Timoshenko cantilever integrated
+over sections sampled from the SDFs (Gibson-Ashby core, Bredt torsion,
+Allen wrinkling, VDI 2230 head pressure) reports 1.8x lighter, 1.07x the
+sag and twist stiffness and 1.5x in-plane: 1.9x the sag stiffness per gram
+(`--report`). `--printed` shows the as-built part with the overhang
+overlay; `--render PATH` path-traces it headless. Four `CustomSDF` objects
+(WGSL plus NumPy): skin, lattice, and the actuators and cable loom as
+unprinted references.
 
 ---
 

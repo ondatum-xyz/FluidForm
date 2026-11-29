@@ -85,7 +85,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
 | `example_pipe_engineering.py` | A one-piece distribution header with three outlets. |
 | `example_mesh_lattice_mould.py` | A scanned mesh made into a lattice-filled part and a mould. Needs the Stanford Bunny STL. |
-| `example_am_showcase.py` | A bearing pedestal redesigned for metal printing. |
+| `example_am_showcase.py` | A SCARA arm link redesigned for metal printing. |
 
 Command line arguments:
 
