@@ -1,6 +1,6 @@
 # Rendering
 
-FluidForm has one renderer: a progressive path tracer written in WGSL and run through [wgpu](https://github.com/pygfx/wgpu-py). The window, `render()` and `render_image()` all use it. There is no mode or quality tier to choose.
+FluidForm has one renderer: a progressive path tracer written in WGSL and run through [wgpu](https://github.com/pygfx/wgpu-py). The window, `render()` and `render_image()` all use it. It has two looks: a cheap [low-resolution mode](#low-resolution-mode) (the default) for quick previews, and the full path-traced one.
 
 `Scene.set_render_tier()` and `Scene.sync_uniforms()` remain so that old scripts keep running. Both do nothing; `set_render_tier()` raises a `DeprecationWarning`. The `rt_enabled`, `cell_lists` and `verbose` arguments of `Scene` are accepted and ignored for the same reason.
 
@@ -57,6 +57,38 @@ Settings:
 | `scene.exposure` | `1.0` | Brightness multiplier applied before tone mapping. `scene.set_exposure(x)` sets it. |
 
 The image is tone mapped (ACES) and gamma corrected (2.2) for display. With the controls panel open, its header shows the frame rate and the samples per pixel so far.
+
+## Low-resolution mode
+
+`scene.render_mode = "low"`, the default, gives a lightweight, flat look for previewing a design quickly. Set `"full"` for glass, reflections and bounced light:
+
+| | `"full"` | `"low"` (default) |
+|---|---|---|
+| Glass (`alpha` below 0.99) | Refracts and reflects | Opaque |
+| Metals (`metallic` above 0.5) | Mirror-like, with highlights | Plain diffuse in their colour |
+| Clearcoat | Glossy layer | None |
+| Light | Direct, shadows, ambient and bounced light | Direct light plus ambient. With no bounced light to fill them, shadows keep half the light and the ambient is 3 times stronger, so shaded sides stay readable |
+| Samples to settle | Hundreds, more with glass | About 4 inside a surface; edges take a few more |
+
+```python
+from fluidform import Scene, Box, Sphere
+
+block = Box(center=(0, 5, 0), bounds=(20, 10, 20), color=(0.8, 0.8, 0.8))
+ball = Sphere(center=(0, 16, 0), radius=6,
+              color=(0.9, 0.95, 1.0), alpha=0.1, roughness=0.0, ior=1.5)
+
+scene = Scene(objects=[block, ball], render_mode="full")  # or scene.render_mode = "full"
+scene.start()
+```
+
+Notes:
+
+- The mode changes how materials are drawn, not the materials themselves. Set `scene.render_mode = "full"` to get the full look back, identical to before.
+- `render_image()` and `save_image()` follow the mode. In `"low"` a few samples are enough: `scene.render_image(samples=4)`.
+- `rt_max_bounces` has no effect in `"low"`, except that a ray still passes through a reference image to the surface behind it. A reference image keeps its opacity.
+- Emissive objects still glow, but no longer light their neighbours.
+- The Render tab's Look control (Full or Low) sets the same attribute.
+- Any other value raises `ValueError`.
 
 ## Lights
 

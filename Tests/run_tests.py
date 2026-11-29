@@ -172,6 +172,13 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "low_res_mode",
+        "file":    "test_low_res_mode.py",
+        "desc":    "Scene.render_mode = 'low' (the low-resolution look): the API, glass drawn opaque, glass/metal/coat rendered exactly as plain diffuse, materials untouched and the full look restored, settles in 4 samples, render() follows the mode, the Render tab's Look control (rendering checks need wgpu)",
+        "timeout": 300,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_grid",
         "file":    "test_wgsl_grid.py",
         "desc":    "The scene's baked grid in the WGSL renderer: the grid leaf and both cache modes, the field vs the NumPy grid lookup, nearest-object materials and grid normals, path tracing vs the analytic scene, edits without a recompile, device limits (needs wgpu)",

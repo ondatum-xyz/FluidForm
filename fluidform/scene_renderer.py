@@ -561,7 +561,11 @@ def _announce_version():
 
 
 class Scene:
-    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=False, verbose=False, backend=None):
+    def __init__(self, name="Implicit Engine", res=(1280, 720), camera=None, build_volume=None, theme="Classic", lights=None, background_color=None, use_gradient=True, show_controls=False, objects=None, field=None, headless=False, rt_enabled=False, material_selection=False, enable_slicing=True, sdf_cache=False, grid_detail=1, cell_lists=False, verbose=False, backend=None, render_mode="low"):
+        # render_mode : "low" (the default: the low-resolution look, opaque,
+        #               unreflective, direct light only) or "full" (the path-traced
+        #               look); see the render_mode property.
+        self.render_mode = render_mode
         # backend : kept for old scripts: the only renderer is "wgsl" (the WGSL path
         #           tracer in a wgpu window, fluidform/viewer.py); "taichi" raises.
         #           A headless scene renders on it too (render(), precompile(),
@@ -2273,6 +2277,27 @@ class Scene:
         """Does nothing (kept for old scripts): the scene's settings are plain attributes
         the renderer reads directly. Will be removed in the next release."""
 
+    RENDER_MODES = ("full", "low")
+
+    @property
+    def render_mode(self) -> str:
+        """How the path tracer shades the scene: ``"low"`` (the default) or ``"full"``.
+
+        ``"low"`` is the low-resolution look, a cheap preview: every surface is drawn
+        opaque, non-metallic and without clearcoat (no glass, refraction or reflections),
+        and each path stops at its first hit, so a pixel is direct light (with shadows)
+        plus ambient. The image settles in a few samples. Materials are not changed:
+        set ``"full"`` for glass, reflections and bounced light. A reference image keeps its opacity.
+        """
+        return self._render_mode
+
+    @render_mode.setter
+    def render_mode(self, mode):
+        mode = str(mode).lower()
+        if mode not in self.RENDER_MODES:
+            raise ValueError(f"render_mode must be one of {self.RENDER_MODES}, not {mode!r}")
+        self._render_mode = mode
+
     def set_render_tier(self, tier: int):
         """Deprecated no-op: there is one render tier now (the progressive path tracer),
         so there is nothing to set. Will be removed in the next release."""
@@ -2327,7 +2352,8 @@ class Scene:
 
         Works on a headless Scene (no window needed). ``camera`` is a ``Camera`` or
         ``(pos, target)`` (default: the scene's camera); ``res`` (W, H) defaults to the
-        scene's; ``bounces`` to ``rt_max_bounces``. The WGSL path tracer renders it,
+        scene's; ``bounces`` to ``rt_max_bounces``. ``render_mode`` applies (``"low"``
+        needs only a few samples). The WGSL path tracer renders it,
         repeatable for a ``seed``; it raises where wgpu has no adapter or the scene has a
         part it can't draw (``viewer.unsupported``). ``backend`` is kept for old scripts
         ("wgsl" only; "taichi" raises).
@@ -2351,7 +2377,7 @@ class Scene:
         self.sync_objects_to_gpu(_keep_grid_edits=True)
         ws, mats, lights, env = wgsl_inputs(self)
         img = ws.path_trace(pos, target, mats, lights, env, res, samples=int(samples),
-                            max_bounces=bounces, seed=int(seed))
+                            max_bounces=bounces, seed=int(seed), low=self.render_mode == "low")
         return np.ascontiguousarray(np.asarray(img, np.float32).transpose(1, 0, 2)[::-1])
 
     def save_image(self, path, **kw):

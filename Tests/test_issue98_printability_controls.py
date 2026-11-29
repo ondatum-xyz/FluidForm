@@ -112,7 +112,7 @@ OPEN = {"printability": True, "printed_objects": True}
 # One scene for every test (cheaper than one each). Each test resets what
 # it touches.
 _SPHERE = Sphere(radius=1.0, center=[0.0, 0.0, 0.0])
-SCENE = Scene(name="test_issue98", res=(32, 32), objects=[_SPHERE], headless=True)
+SCENE = Scene(name="test_issue98", res=(32, 32), objects=[_SPHERE], headless=True, render_mode="full")   # the Bounces slider shows in the full look
 _BV = BuildVolume(center=(0, 0, 0), size=(10, 10, 10))
 
 

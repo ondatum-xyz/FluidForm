@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A low-resolution render mode for quick previews.** `scene.render_mode = "low"` (or `Scene(render_mode="low")`,
+  or Look: Low on the Render tab) draws every surface opaque, non-metallic and without clearcoat, and ends each
+  path at its first hit: direct light plus ambient, no glass, refraction or reflections. With no bounced light to
+  fill them, cast shadows keep half the light and the ambient is 3 times its full-look weight. A pixel's
+  inside settles in about 4 samples, so the window goes idle quickly; `render_image` follows the mode too. It is the
+  default: the materials are not changed, and `"full"` gives back the path-traced look exactly. A reference
+  image keeps its opacity. The path kernel reads the mode from `C[158]` (`PathSession.low`). Checks L1-L7 of
+  the new `low_res_mode` suite.
 - **Examples.** The printed bearing pedestal (`example_am_showcase.py`): below the feet's tops the legs ran on to
   the bed and stuck out 3 mm past each foot's outer face, beyond the bolts; they now stop inside the feet. The
   multilamination micromixer (`example_organic_mixer.py`): the outlet port moves from the chip's side to its bottom
