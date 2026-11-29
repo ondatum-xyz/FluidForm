@@ -43,7 +43,7 @@ RED = Box(center=[-3.0, 0.0, -6.0], bounds=[2.0, 2.0, 2.0])
 RED.material = _mat((0.9, 0.05, 0.05))
 SLAB = Box(center=[0.0, 0.0, 0.0], bounds=[8.0, 4.0, 0.3])
 SCENE = Scene(name="test_issue101", res=(W, H), headless=True, objects=[RED, SLAB],
-              background_color=[0.2, 0.6, 0.2], use_gradient=False)
+              background_color=[0.2, 0.6, 0.2], use_gradient=False, render_mode="full")
 CAM = ((-1.5, 0.0, 14.0), (-1.5, 0.0, 0.0))
 
 

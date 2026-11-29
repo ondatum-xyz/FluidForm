@@ -18,9 +18,6 @@ core). Its SDF folds the point across each split's mirror plane, so it
 costs O(levels), not O(branches). Startup prints the generation table and
 checks Murray's law at every split.
 
-Advanced/example_fractal_mixer.py and the heat exchanger build walls
-round trees like this one.
-
 Run:
     python Examples/Basic/example_fractal_manifold.py
 

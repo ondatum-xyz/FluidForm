@@ -10,7 +10,9 @@ share of the flow, and the 17 slots meet a wide, flat channel edge to edge, so
 the two fluids enter as 17 thin alternating stripes. A taper then squeezes the
 28 mm-wide sheet into a 0.5 mm channel. Since diffusion time goes as stripe
 width squared, the stripes finish mixing a few centimetres later, where two
-side-by-side streams from a tee would need metres.
+side-by-side streams from a tee would need metres. The mixed stream leaves
+through a third port in the bottom face, on the same axis as the inlets, so the
+chip sits inline: in at the top, out at the bottom.
 
 Against an off-the-shelf PEEK tee (1/4-28 flat-bottom, 0.5 mm bore) feeding a
 channel with the same 0.5 x 0.5 mm section, at the same 200 uL/min: about
@@ -24,7 +26,10 @@ direction (+y up). That's what makes it printable without support:
     * the walls between slots end as WEDGE_DEG knife edges (a 0.02 mm strip
       faces down where they meet the channel, a crease rather than an area);
     * the taper narrows downward, so its walls face up;
-    * the outlet bore and its port run horizontally, with teardrop crowns.
+    * the outlet bore runs on down the flow axis to its port in the bottom
+      face, and the bore and the port's pilot are each crowned with a 45 deg
+      cone (the pilot's cone is drilled and faced away when the port is
+      finished).
 Every channel runs to a port, so uncured resin drains and the chip can be
 flushed. There are no sealed pockets.
 
@@ -89,8 +94,11 @@ Numbers and assumptions
                 and flush with IPA through the ports.
     ports       1/4-28 UNF flat-bottom (IDEX/Upchurch style, 1/16" OD tube).
                 Printed pilot dia 5.0 x 6.0 deep; drill #3 (5.41 mm), face the
-                bottom flat with an end mill to 6.5 deep, tap 1/4-28. Check
-                the fitting maker's port drawing before cutting.
+                bottom flat with an end mill to 6.5 deep, tap 1/4-28. The
+                outlet's pilot points up from the build plate, so it is
+                printed with a 45 deg conical roof whose tip is at the
+                finished 6.5 depth. Check the fitting maker's port drawing
+                before cutting.
 
 Each part is a `CustomSDF`. Its formula is written once in WGSL (for the
 renderer) and once in NumPy (for everything else), with the design's numbers
@@ -148,7 +156,7 @@ FIN = MIN_WALL        # mm, wall between slots above the knife edges
 EDGE = 0.02           # mm, what is left of that wall where it meets the channel
 WEDGE_DEG = 30.0      # half-angle of the knife edge
 CR = 0.05             # mm, corner radius of a slot
-BLEND = 1.0           # fillet at each fork, x the radius of the branch it leaves x sin(the turn)
+BLEND = 2.5           # fillet at each fork, x the radius of the branch it leaves x sin(the turn)
 G_STEM = 1.0          # mm, straight stem above each tree's root
 L_SLEW = 12.0         # mm, run over which a stem swings from its port to its tree's axis
 L_SEAT_RUN = 2.0      # mm, straight stem below each port seat
@@ -157,9 +165,10 @@ Z_PORT = 5.8          # mm, inlet ports either side of the axis (sample -z, reag
 # ── Ports (1/4-28 UNF flat-bottom; check the fitting maker's drawing before cutting) ─
 PILOT_R = 2.5         # mm, printed pilot (dia 5.0; #3 drill is 5.41)
 PORT_DEPTH = 6.0      # mm, printed pilot depth (finished 6.5 flat)
-OUT_BORE_R = 0.4      # mm, outlet bore radius (teardrop crowned)
-X_SEAT = 1.5          # mm, outlet port seat plane (the port opens on the +x face)
-CHIP_T = 7.5          # mm, chip half-thickness (x): the outlet port's depth sets it
+PORT_FINISH = 6.5     # mm, finished flat-bottom depth of every port
+OUT_BORE_R = 0.4      # mm, outlet bore radius (cone crowned where it leaves the narrow channel)
+OUT_RUN = 2.0         # mm, outlet bore from the narrow channel's end down to its port's finished floor
+CHIP_T = 6.0          # mm, chip half-thickness (x): the inlet pilots on their layers set it
 CHIP_EDGE = 2.0       # mm, least resin round the channels at the chip's sides
 CHIP_CORNER = 1.5     # mm, vertical edges rounded
 GAP = 0.004           # mm, the chip's cavity is this much bigger than the fluid (no shared render surface)
@@ -324,7 +333,8 @@ class Design:
     L_T: float            # taper length
     L_N: float            # narrow channel length
     y_te: float           # taper end
-    y_out: float          # outlet bore axis
+    y_out: float          # narrow channel's end: the outlet bore starts here
+    y_oseat: float        # outlet port's finished floor (the bore ends here)
     y_bot: float
     chip_hz: float        # chip half-width (z)
     model: dict
@@ -547,7 +557,7 @@ def design():
     y_top = y_seat + PORT_DEPTH
     L_T = (W - WN) / 2 / math.tan(math.radians(TAPER_DEG))
     y_te = -L_SLAB - L_T
-    d = Design(A, B, runs, h_w, y_m, y_node, y_root, y_seat, y_top, L_T, 0.0, y_te, 0.0, 0.0,
+    d = Design(A, B, runs, h_w, y_m, y_node, y_root, y_seat, y_top, L_T, 0.0, y_te, 0.0, 0.0, 0.0,
                max(W / 2 + CHIP_EDGE, abs(Z_PORT) + PILOT_R + CHIP_EDGE), {})
     _build_segs(A, TOPO_A, d)
     _build_segs(B, TOPO_B, d)
@@ -558,7 +568,8 @@ def design():
     m = _model(d)
     d.L_N = float(max(5.0, math.ceil(MIX_MARGIN * m["L99_narrow"])))
     d.y_out = d.y_te - d.L_N
-    d.y_bot = d.y_out - PILOT_R * math.sqrt(2) - CHIP_EDGE
+    d.y_oseat = d.y_out - OUT_RUN
+    d.y_bot = d.y_oseat - PORT_FINISH
     d.model = _model(d)
     return d
 
@@ -606,9 +617,9 @@ def _box(x, y, z, lo, hi):
         np.minimum(np.maximum(qx, np.maximum(qy, qz)), 0.0)
 
 
-def _tear(u, v, r):
-    """Teardrop section, crown up (+v): a circle of radius r under a 45 deg roof."""
-    return np.minimum(_norm(u, v) - r, np.maximum((np.abs(u) + v) / math.sqrt(2.0) - r, -v))
+def _crowned(rad, y, r, y_tip):
+    """A vertical bore of radius r (rad: distance from its axis) under a 45 deg cone whose tip is at y_tip."""
+    return np.maximum(rad - r, (rad + y - y_tip) / math.sqrt(2.0))
 
 
 def _f(v):
@@ -639,8 +650,8 @@ fn PFX_box(p: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>) -> f32 {
     let q = abs(p - 0.5 * (lo + hi)) - 0.5 * (hi - lo);
     return length(max(q, vec3<f32>(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
-fn PFX_tear(u: f32, v: f32, r: f32) -> f32 {
-    return min(length(vec2<f32>(u, v)) - r, max((abs(u) + v) / sqrt(2.0) - r, -v));
+fn PFX_crowned(rad: f32, y: f32, r: f32, y_tip: f32) -> f32 {
+    return max(rad - r, (rad + y - y_tip) / sqrt(2.0));
 }
 """
 
@@ -749,7 +760,8 @@ class TreePart(CustomSDF):
 
 
 class MixPart(CustomSDF):
-    """The mixed stream: the wide channel, the taper, the narrow channel and the outlet bore (to its port seat)."""
+    """The mixed stream: the wide channel, the taper, the narrow channel and the outlet bore, straight on down
+    the flow axis to its port's floor."""
 
     LIPSCHITZ = 1.0
 
@@ -758,8 +770,13 @@ class MixPart(CustomSDF):
         self.d = d
         self.tan = math.tan(math.radians(TAPER_DEG))
         self.cos = math.cos(math.radians(TAPER_DEG))
-        self.bounds_min = (-H / 2 - 0.05, d.y_out - OUT_BORE_R - 0.05, -W / 2 - 0.05)
-        self.bounds_max = (X_SEAT + 0.15, 0.05, W / 2 + 0.05)
+        # the bore's crown: a 45 deg cone whose tip is OUT_BORE_R above the channel's end, so it meets the
+        # narrow channel at the bore's full radius and nothing faces down where the two join
+        self.y_btip = d.y_out + OUT_BORE_R
+        self.y_bend = d.y_oseat - 0.5                          # on into the pilot's cone (both open)
+        r = max(H / 2, OUT_BORE_R)
+        self.bounds_min = (-r - 0.05, self.y_bend - 0.05, -W / 2 - 0.05)
+        self.bounds_max = (r + 0.05, 0.05, W / 2 + 0.05)
         self.HELPERS = _WGSL_COMMON + self.wgsl_fn("")
         self.WGSL = "return PFX_part(p);"
 
@@ -773,7 +790,7 @@ class MixPart(CustomSDF):
         trap = np.maximum(np.maximum((np.abs(z) - hw) * self.cos, np.abs(x) - H / 2),
                           np.maximum(y - (-L_SLAB), d.y_te - y))
         narrow = _box(x, y, z, (-H / 2, d.y_out, -WN / 2), (H / 2, d.y_te, WN / 2))
-        bore = np.maximum(_tear(z, y - d.y_out, OUT_BORE_R), np.maximum(-H / 2 - x, x - (X_SEAT + 0.1)))
+        bore = np.maximum(_crowned(_norm(x, z), y, OUT_BORE_R, self.y_btip), self.y_bend - y)
         return np.minimum(np.minimum(slab, trap), np.minimum(narrow, bore))
 
     def sdf_numpy(self, p, k):
@@ -786,18 +803,18 @@ class MixPart(CustomSDF):
     let hw = {F(WN / 2)} + (p.y - {F(d.y_te)}) * {F(self.tan)};
     let trap = max(max((abs(p.z) - hw) * {F(self.cos)}, abs(p.x) - {F(H / 2)}), max(p.y - {F(-L_SLAB)}, {F(d.y_te)} - p.y));
     let narrow = PFX_box(p, vec3<f32>({F(-H / 2)}, {F(d.y_out)}, {F(-WN / 2)}), vec3<f32>({F(H / 2)}, {F(d.y_te)}, {F(WN / 2)}));
-    let bore = max(PFX_tear(p.z, p.y - {F(d.y_out)}, {F(OUT_BORE_R)}), max({F(-H / 2)} - p.x, p.x - {F(X_SEAT + 0.1)}));
+    let bore = max(PFX_crowned(length(p.xz), p.y, {F(OUT_BORE_R)}, {F(self.y_btip)}), {F(self.y_bend)} - p.y);
     return min(min(slab, trap), min(narrow, bore));
 }}
 """
 
 
 def _pilots_np(d, x, y, z):
-    """The port pilots: two vertical from the top face, one horizontal (teardrop) from the +x face."""
+    """The port pilots: two down from the top face, one up from the bottom face (crowned: it prints roof-first)."""
     out = np.full_like(x, 1e9)
     for t in (d.A, d.B):
         out = np.minimum(out, np.maximum(_norm(x - t.x, z - t.z_port) - PILOT_R, d.y_seat - y))
-    return np.minimum(out, np.maximum(_tear(z, y - d.y_out, PILOT_R), X_SEAT - x))
+    return np.minimum(out, _crowned(_norm(x, z), y, PILOT_R, d.y_oseat))
 
 
 class ChipBody(CustomSDF):
@@ -817,7 +834,7 @@ class ChipBody(CustomSDF):
         pil = []
         for t in (d.A, d.B):
             pil.append(f"max(length(vec2<f32>(p.x - {F(t.x)}, p.z - {F(t.z_port)})) - {F(PILOT_R)}, {F(d.y_seat)} - p.y)")
-        pil.append(f"max(PFX_tear(p.z, p.y - {F(d.y_out)}, {F(PILOT_R)}), {F(X_SEAT)} - p.x)")
+        pil.append(f"PFX_crowned(length(p.xz), p.y, {F(PILOT_R)}, {F(d.y_oseat)})")
         self.HELPERS = _WGSL_COMMON + self.pa.wgsl_fn("A") + self.pb.wgsl_fn("B") + self.pm.wgsl_fn("M")
         self.WGSL = f"""
     let body = {ext[0]};

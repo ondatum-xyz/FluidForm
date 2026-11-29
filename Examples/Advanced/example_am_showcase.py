@@ -1,55 +1,77 @@
 """
-Advanced: Printed Bearing Pedestal (Additive-Manufacturing Showcase)
-====================================================================
-A pedestal for a 608 bearing (8 mm shaft, 22 mm OD), printed in AlSi10Mg by
-laser powder-bed fusion (LPBF) to replace a pedestal machined from 6061. The
-interfaces are the same: the bearing axis sits 70 mm above the mounting face,
-and four M5 socket-head cap screws (ISO 4762) go in counterbores on a
-100 x 28 mm pattern. Inside the part:
+Advanced: Printed SCARA Arm Link (Additive-Manufacturing Showcase)
+==================================================================
+The inner link of a SCARA arm, from the shoulder axis to the elbow axis,
+printed in AlSi10Mg by laser powder-bed fusion (LPBF). It replaces a link
+built from 6061-T6 stock with the same interfaces: two hub rings milled
+from bar, joined by a 50 x 30 x 3 rectangular tube.
 
-  - two legs of a truss, whose centre lines run from the bolt lines straight
-    into the bearing axis, so the bearing load goes down the legs as tension
-    and compression rather than bending
-  - the legs and the boss are a 1.2 mm skin round one lattice core
-  - a round boss holds the bearing, and solid feet carry the counterbores
+The interfaces:
+  - The axes are 200 mm apart and 56 mm deep.
+  - The shoulder actuator's output flange bolts to the bottom face. It
+    locates in a 42 H7 pilot bore and uses 8 x M4 on a 56 mm circle.
+  - The elbow actuator's housing bolts to the same face. It locates in a
+    32 H7 bore and uses 6 x M4 on a 44 mm circle.
+  - Both flanges are on one face, so one face-milling setup finishes both.
 
-Against the machined pedestal (`baseline()`: a 116 x 44 x 12 base plate and a
-40 x 16 mm upright milled from one billet, the same bore and the same bolts):
-about 2.6x lighter (108 g against 280 g) and 2.2x stiffer in the weakest
-radial direction, so about 5.7x the stiffness per gram. The report
-(`print_report`) gives the numbers, from the reduced-order model under
-"Numbers and assumptions".
+A SCARA's joint axes are vertical. The link prints the way it is mounted,
+standing on its bottom face, and gravity loads it along the axes.
+
+Inside the part:
+  - The beam is a house-shaped tube that tapers from 44 mm wide at the
+    shoulder to 32 mm at the elbow. It has a flat base plate on the bed
+    (3.5 mm as printed, 3.0 after facing), vertical sides and a 50 deg
+    gable roof.
+  - The sides and roof are a sandwich, 6 mm thick: two 1.5 mm skins round a
+    graded BCC lattice.
+  - The inside of the tube is the cable channel, which opens into both
+    hollow bores. Through each hub it narrows to a 13.6 mm slot that passes
+    between the bolt holes.
+  - The hubs are sandwich rings as well. Solid bosses carry the tapped holes.
+
+Against the stock-built link (`baseline()`), the report (`print_report`)
+compares mass, vertical sag at the elbow, twist and in-plane stiffness. The
+numbers come from the reduced-order model under "Numbers and assumptions".
+With the defaults:
+
+                      printed   stock
+    mass (g)              425     753     1.8x lighter
+    sag (N/mm)           4907    4599     1.07x
+    twist (Nm/deg)        456     428     1.07x
+    in-plane (N/mm)      3163    2097     1.51x
+    yield safety           17      30
+
+so the printed link has 1.9x the sag stiffness per gram.
 
 It prints with no support anywhere: no printed face, inside or out, hangs out
-further than 45 deg from vertical:
-
-  - The legs lean 54.5 deg from horizontal. Their inner faces taper at
-    53 deg up to a crotch just under the boss, so the boss stands on them.
-  - The bearing bore is printed as an undersize teardrop: its crown points up
-    at 50 deg, and the finished bore is machined round from it.
-  - The cavity ceilings follow the legs' upper faces, and under the boss the
-    cavity is roofed by a 50 deg keel.
+further than 45 deg from vertical.
+  - The base plate stands on the bed along its whole length.
+  - The cable channel, and the lattice band round it, are roofed at 50 deg
+    and floored by the base plate.
+  - The hub cavities are roofed by 50 deg cones under the top face.
+  - The tapped holes end in 50 deg cones, not flat.
   - The lattice is a BCC strut lattice stretched 2:1 in the build direction,
     so every strut climbs at 54.7 deg.
 
-There are no islands: every layer stands on the one below it. Four 3 mm drain
-holes go up through the feet into the cavity floor, between the lattice's
-foot nodes, so loose powder pours out and no pocket is sealed.
+There are no islands: every layer stands on the one below it. A 3 mm drain
+on each side of each hub goes down through the base, between the lattice's
+floor nodes, so loose powder pours out and no pocket is sealed.
 
 What it shows about the library
 -------------------------------
-  - `BuildVolume` with `self_supporting_angle_deg` and the overhang overlay
+  - `BuildVolume` with `self_supporting_angle_deg`, and the overhang overlay
     (`scene.show_overhang`). Open it with `--printed` to see the as-built
     part: nothing outside the bed contact turns red.
-  - Four objects, one per material, each a `CustomSDF` (written once in WGSL
-    for the renderer and once in NumPy), with a declared Lipschitz bound:
-      * the skin (the outer solid minus its holes and minus the lattice cavity)
-      * the core (the graded lattice, clipped to the cavity)
-      * two unprinted reference parts: the bearing and shaft, and the screws
+  - Four objects, one per material. Each is a `CustomSDF`, written once in
+    WGSL for the renderer and once in NumPy, with a declared Lipschitz bound:
+      * the skin: the outer solid minus its holes and minus the lattice cavity
+      * the core: the graded lattice, clipped to the cavity
+      * two unprinted reference parts on the finished link: the actuators
+        and the cable loom
   - The same parts as built (`machined=False`) and as finished
-    (`machined=True`: bore and face machined).
-  - Load-graded infill in closed form: the struts are 1.0 mm across mid-leg
-    and thicken to 1.5 mm at the leg ends, where the frame's end moments sit.
+    (`machined=True`, with the face and bores machined).
+  - Load-graded infill in closed form: the struts are 1.0 mm across at the
+    shoulder, where the bending moment is largest, and 0.8 mm at the elbow.
   - References with `printed = False`: left out of the overhang check and of
     `with scene.printed_only():`.
 
@@ -58,71 +80,70 @@ Numbers and assumptions
 Check every value from a standard against that standard before cutting
 metal: they are rounded here.
 
-    bearing     608 (ISO 15): d 8, D 22, B 7 mm; C 3.45 kN, C0 1.37 kN.
-                Housing seat 22 H7 (+0/+21 um), 7 mm deep from the front face,
-                over a 19 mm shoulder (housing shoulder Da max 20 mm).
-    machining   The bore is printed as a teardrop, its crown 0.5 mm inside the
-                19 mm shoulder, so boring the seat and the shoulder leaves the
-                whole seat round. The feet are printed 0.5 mm deep into the
-                bed and face-milled flat to the datum: the axis is 70 mm above
-                the finished face.
-    screws      M5 ISO 4762 (head dk 8.5, k 5; bearing face dw 8.0).
-                Clearance 5.5 mm (ISO 273 medium); counterbore 10 x 5.4 deep.
-                VDI 2230 assembly preload, 8.8, mu_G 0.12, 90 % yield:
-                F_M 7.1 kN. Surface pressure under the head is checked against
-                p_G, taken as 0.9 R_m of each alloy (VDI 2230 Part 1 tabulates
-                p_G per alloy; use those values for a real joint).
-    load        design radial load 500 N in any direction in the bearing plane
-                (a third of C0); stresses also at C0.
-    materials   printed AlSi10Mg (LPBF, stress relieved): rho 2.67 g/cm^3,
+    interfaces  Shoulder: 42 H7 pilot bore (+0/+25 um), 8 x M4 on a 56 mm
+                circle. Elbow: 32 H7 (+0/+25 um), 6 x M4 on a 44 mm circle.
+                The axes are 200 mm apart and the link is 56 mm deep.
+    threads     M4 tapped into printed 3.3 mm tap-drill holes, 8 mm (2 D)
+                engagement, each in a solid boss. ISO 4762 8.8 screws:
+                VDI 2230 preload 4.5 kN (mu_G 0.12, 90 % of yield).
+    machining   The bores print 0.3 mm undersize and are bored to H7. The
+                bottom face prints 0.5 mm proud and is face-milled flat to
+                the datum, both flanges in one setup.
+    load        Gravity load at the elbow, along the axes: 100 N (a 3 kg
+                payload, the outer link and the elbow actuator, with
+                margin). An elbow moment of 25 Nm from the outer link's
+                reach, taken as bending or as twist, whichever is worse.
+                50 N in-plane, from acceleration.
+    materials   Printed AlSi10Mg (LPBF, stress relieved): rho 2.67 g/cm^3,
                 E 70 GPa, Rp0.2 180 MPa, R_m 330 MPa. Baseline 6061-T6:
                 rho 2.70, E 68.9 GPa, Rp0.2 276 MPa, R_m 310 MPa.
-    printing    LPBF. Self-supporting limit 45 deg from vertical; every
-                designed slope is at least 5 deg inside it. Minimum wall
-                0.4 mm, minimum strut 0.5 mm (skin 1.2, struts 1.0 to 1.5).
-    model       A 2D frame (direct stiffness, Timoshenko beams) for both parts,
-                in the bearing plane.
-                  - Printed: the legs are clamped at the feet and rigid inside
-                    the boss.
-                  - Baseline: the upright stands on the base plate, and the
-                    plate is clamped along its bolt lines (generous to the
-                    baseline: real bolted joints are softer).
-                  - Leg section: skin plus core. The core modulus comes from
-                    Gibson-Ashby scaling, E*/E = C (rho*)^2, with
-                    Gibson & Ashby, "Cellular Solids", 2nd ed., 1997, ch. 5.
-                    C is 0.3, below the open-cell foam value of 1, because
-                    printed strut lattices measure under it. rho* is measured
-                    from the geometry.
+    printing    LPBF. The self-supporting limit is 45 deg from vertical, and
+                every designed slope is at least 5 deg inside it. Minimum
+                wall 0.4 mm, minimum strut 0.5 mm (skins 1.5, struts 0.8 to
+                1.0).
+    model       Both links are cantilevers. The shoulder hub is clamped,
+                the elbow hub is rigid, and the load is applied at the elbow
+                axis. The span between the hubs is integrated as a
+                Timoshenko beam:
+                  - Printed: the section is sampled from the SDFs every few
+                    mm. The skins count in full. The lattice band counts
+                    with the Gibson-Ashby modulus, E*/E = C (rho*)^2. C is
+                    0.3, below the open-cell foam value of 1, because
+                    printed strut lattices measure under it (Gibson & Ashby,
+                    "Cellular Solids", 2nd ed., 1997, ch. 5). rho* is
+                    measured from the geometry. Torsion is by Bredt's
+                    formula: one closed cell, the side and roof skins in
+                    series with the base plate.
+                  - Baseline: the tube, with the joints taken as rigid. This
+                    is generous to the baseline: real bonded or bolted
+                    joints are softer.
                   - Checks:
-                      * Euler buckling of the legs (K = 1, pinned:
-                        conservative)
-                      * the bearing seat's out-of-roundness, from Roark's
-                        thin ring under diametral load: dD = 0.149 W R^3 / EI
-                        (Young & Budynas, "Roark's Formulas", 7th ed.,
-                        Table 9.2 case 1; a free ring, an upper bound),
-                        against half the H7 band
-                      * skin panel buckling (k = 4)
-                      * pressure under the screw heads
+                      * the peak stress at the root, with the bending stress
+                        and the twist shear taken together (von Mises)
+                      * the face sheets' wrinkling stress (Allen, "Analysis
+                        and Design of Structural Sandwich Panels", 1969:
+                        sigma_wr = 0.5 (E_f E_c G_c)^(1/3), G_c = 3/8 E_c)
+                      * the pressure under the screw heads
 
 Key parameters (make_spec)
 --------------------------
-  axis_height   bearing axis above the finished mounting face (mm)
-  bolt_pitch    (X, Z) bolt pattern; the legs land on the X bolt lines
-  leg_width     in-plane width of each leg; `depth` is the part's depth
-                along the axis
-  boss_r        outside radius of the bearing boss
-  skin          skin round the lattice
+  span          shoulder axis to elbow axis (mm)
+  depth         the link's depth along the axes (finished)
+  half_width    the beam's half-width (Z) at the shoulder and at the elbow
+  hubs          (outer radius, bore radius, bolt-circle radius, bolt count)
+                for the shoulder and the elbow
+  skin          each skin of the sandwich; `wall` is the sandwich's whole
+                thickness
   lattice_cell  the lattice's cell across (it is twice that tall)
-  strut_r       strut radius mid-leg; `strut_rise` is how much thicker it
-                gets at the leg ends
-  machined      bore and face as finished (True) or as built (False)
-  cutaway       cut away the front-right quarter to show the core
+  strut_r       strut radius at the shoulder and at the elbow
+  machined      face and bores as finished (True) or as built (False)
+  cutaway       cut away the near half of the elbow end to show the core
 
 Run:
-    python Examples/Advanced/example_am_showcase.py             # finished, cut away, with bearing and screws
+    python Examples/Advanced/example_am_showcase.py             # finished, cut away, with references
     python Examples/Advanced/example_am_showcase.py --printed   # as built, with the overhang overlay
     python Examples/Advanced/example_am_showcase.py --report    # the comparison only
-    python Examples/Advanced/example_am_showcase.py --render bracket.png
+    python Examples/Advanced/example_am_showcase.py --render link.png
 """
 
 import math
@@ -135,21 +156,22 @@ from fluidform import BuildVolume, Camera, CustomSDF, Material, Scene
 
 # ── Numbers (see "Numbers and assumptions") ──────────────────────────────────
 
-# 608 bearing (ISO 15) and its housing
-BRG_D, BRG_BORE, BRG_B = 22.0, 8.0, 7.0
-BRG_C, BRG_C0 = 3450.0, 1370.0           # N
-SEAT_H7_UM = 21.0                        # H7 band for 18-30 mm
-SHOULDER_D = 19.0                        # <= Da max 20
-# M5 x ISO 4762 in an ISO 273 medium clearance hole, counterbored
-M5_DK, M5_K, M5_DW = 8.5, 5.0, 8.0
-M5_CLEAR = 5.5
-M5_CB_D, M5_CB_DEPTH = 10.0, 5.4
-M5_PRELOAD = 7100.0                      # N, VDI 2230, 8.8, mu_G 0.12, 90 %
+# Interfaces: (finished bore radius, H7 band in um)
+SHOULDER_BORE, ELBOW_BORE = 21.0, 16.0
+BORE_H7_UM = 25.0                        # H7 band for 30-50 mm
+# M4 tapped holes and ISO 4762 screws
+M4_TAP_DRILL = 3.3
+M4_ENGAGE = 8.0
+M4_DW, M4_CLEAR = 6.5, 4.5               # head bearing face, clearance in the flange
+M4_PRELOAD = 4500.0                      # N, VDI 2230, 8.8, mu_G 0.12, 90 %
+BOSS_WALL = 2.0                          # solid metal round each tapped hole
 # Machining
-FACE_STOCK = 0.5                         # face-milled off the feet
-BORE_STOCK = 0.5                         # least stock at the teardrop crown
+FACE_STOCK = 0.5                         # face-milled off the bottom
+BORE_STOCK = 0.3                         # radial, bored to H7
 # Load
-DESIGN_LOAD = 500.0                      # N, radial, any direction
+DESIGN_LOAD_V = 100.0                    # N, along the axes, at the elbow
+DESIGN_MOMENT = 25.0                     # Nm at the elbow, bending or twist
+DESIGN_LOAD_H = 50.0                     # N, in-plane, at the elbow
 # Materials: (rho g/cm^3, E MPa, Rp0.2 MPa, R_m MPa)
 ALSI10MG = (2.67, 70.0e3, 180.0, 330.0)
 AL6061_T6 = (2.70, 68.9e3, 276.0, 310.0)
@@ -159,143 +181,174 @@ GIBSON_ASHBY_C = 0.3
 PRINT_LIMIT_DEG = 45.0                   # from vertical (BuildVolume's convention)
 OVERHANG_MARGIN_DEG = 5.0
 MIN_WALL, MIN_STRUT = 0.4, 0.5           # mm, LPBF AlSi10Mg
+DRAIN_R = 1.5
 
 # ── Materials (render) ───────────────────────────────────────────────────────
 # Pale grey skin and blue lattice (one print, coloured apart so the core
-# reads), steel references. No reds: the overhang overlay paints in red.
+# reads), dark anodised actuators, a pale cable loom. No reds: the overhang
+# overlay paints in red.
 SKIN = Material(color=(0.80, 0.82, 0.84), alpha=1.0, metallic=0.0,
                 roughness=0.6, ior=1.45)
 LATTICE = Material(color=(0.30, 0.56, 0.85), alpha=1.0, metallic=0.0,
                    roughness=0.5, ior=1.45)
-STEEL = Material(color=(0.72, 0.73, 0.75), alpha=1.0, metallic=1.0,
-                 roughness=0.25, ior=1.45)
-BLACK_OXIDE = Material(color=(0.12, 0.12, 0.13), alpha=1.0, metallic=1.0,
-                       roughness=0.4, ior=1.45)
+ANODISED = Material(color=(0.16, 0.17, 0.19), alpha=1.0, metallic=1.0,
+                    roughness=0.35, ior=1.45)
+CABLE = Material(color=(0.92, 0.78, 0.30), alpha=1.0, metallic=0.0,
+                 roughness=0.7, ior=1.45)
 
-# From the cut-away side and above.
-CAMERA_POS = (105.0, 95.0, 150.0)
+# From the cut-away side, above the elbow end.
+CAMERA_POS = (215.0, 150.0, 210.0)
 
 
 # ── Spec ─────────────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
 class Spec:
-    """Every derived dimension in mm. X across the frame, Y up (the build
-    direction; the bed at Y = 0, the finished face at Y = y0), Z along the
-    bearing axis (the bearing goes in from +Z)."""
+    """Every derived dimension in mm. X along the link (the shoulder axis at
+    x = 0, the elbow axis at x = L), Y up: the joint axes and the build
+    direction. The bed is at y = 0 and the finished face at y = y0. Z is
+    across the link."""
 
-    y0: float            # finished mounting face (datum)
-    axis_y: float
-    cl: float            # cos / sin of the legs' angle from horizontal
-    sl: float
-    cp: float            # cos / sin of the print angle (keel, bore crown)
+    y0: float            # finished bottom face (datum)
+    top: float           # top face
+    L: float
+    cp: float            # cos / sin of the print angle (keel, roof, cones)
     sp: float
-    leg_w: float
-    hd: float            # half-depth (Z) of legs and boss
+    w_s: float           # beam half-width at the shoulder and at the elbow
+    w_e: float
+    kw: float            # dw/dx
+    nk: float            # 1 / sqrt(1 + kw^2)
+    ro_s: float          # hub outer radii
+    ro_e: float
+    seat_s: float        # finished bore radii
+    seat_e: float
+    bore_s: float        # printed bore radii (undersize)
+    bore_e: float
+    rm_s: float          # mid-radius of each hub's cavity (its roof's ridge)
+    rm_e: float
+    rb_s: float          # bolt-circle radii and counts
+    rb_e: float
+    n_s: int
+    n_e: int
+    tap_r: float
+    tap_top: float       # full-diameter end of each tapped hole
+    tap_apex: float      # apex of its 50 deg cone
     boss_r: float
-    seat_r: float
-    seat_z0: float       # the seat runs from here to the front face (z = hd)
-    shoulder_r: float
-    bore_p: float        # printed teardrop bore radius
-    bolt_x: float
-    bolt_z: float
-    bolt_r: float
-    cb_r: float
-    cb_floor: float
-    pad_hx: float        # foot pad half-size, round each bolt line
-    pad_hz: float
-    pad_top: float
-    pad_corner: float
+    boss_top: float
+    slot: float          # the channel's half-width through each hub, between the bolt holes
     skin: float
-    floor_y: float       # lattice cavity floor
-    in_nx: float         # inner faces: the plane through the foot's inner edge
-    in_ny: float         # on the bed and the crotch under the boss,
-    in_c: float          # in-leg where in_nx*|x| + in_ny*y >= in_c
-    drain_x: float       # vertical drains up through each cavity floor,
-    drain_z: float       # at (+-drain_x, +-drain_z); none if drain_r is 0
+    wall: float
+    base: float          # the solid base plate's top: every cavity's floor
+    drain_xs: float      # drains at (drain_xs, +-drain_zs) and (L + drain_xe, +-drain_ze);
+    drain_zs: float      # none if drain_r is 0
+    drain_xe: float
+    drain_ze: float
     drain_r: float
     cell: float          # lattice cell across; 2x tall
-    strut_r: float
-    strut_rise: float
-    grade_r: float
-    a_joint: float       # along-leg distance from the axis to the boss edge
-    a_foot: float        # ... and to the top of the foot
-    boss_fillet: float
-    pad_fillet: float
+    strut_s: float       # strut radius at the shoulder and at the elbow
+    strut_e: float
+    fillet: float
+    x_cut: float         # cutaway: z > 0 beyond x_cut
     machined: bool
     cutaway: bool
 
-    def leg_x(self, y):
-        """X of the right leg's centre line at height y."""
-        return self.bolt_x * (self.axis_y - y) / (self.axis_y - self.y0)
+    def w(self, x):
+        """The beam's half-width at x."""
+        return self.w_s + self.kw * x
 
     @property
-    def top(self):
-        return self.axis_y + self.boss_r
+    def depth(self):
+        return self.top - self.y0
 
     @property
-    def leg_angle_deg(self):
-        return math.degrees(math.atan2(self.sl, self.cl))
+    def x_min(self):
+        return -self.ro_s
 
     @property
     def x_max(self):
-        foot = (0.5 * self.leg_w + self.axis_y * self.cl) / self.sl     # leg's outer edge at the bed
-        return max(foot, self.bolt_x + self.pad_hx)
+        return self.L + self.ro_e
+
+    @property
+    def z_max(self):
+        return max(self.ro_s, self.ro_e)
 
 
-def make_spec(axis_height=70.0, bolt_pitch=(100.0, 28.0), leg_width=18.0, depth=16.0,
-              boss_r=18.0, skin=1.2, pad_height=11.0, pad_size=(16.0, 44.0),
-              lattice_cell=6.0, strut_r=0.5, strut_rise=0.25, grade_radius=6.0,
+def _drain_site(ro, seat, rb, n, cell, side, skin):
+    """A drain column for one hub: on the lattice's body-centre columns
+    ((i + 1/2) cell, (k + 1/2) cell) from the shoulder axis, so it cuts no
+    strut where the struts leave the floor; inside the hub's cavity, on the
+    side away from the beam, clear of the bosses.
+    Returns (dx, dz) from the hub's axis, or None."""
+    best = None
+    for i in range(int(ro / cell) + 2):
+        for k in range(int(ro / cell) + 2):
+            dx, dz = side * (i + 0.5) * cell, (k + 0.5) * cell
+            r = math.hypot(dx, dz)
+            if not (seat + skin + DRAIN_R + 0.5 <= r <= ro - skin - DRAIN_R - 0.5):
+                continue
+            if side * dx < 0.0:
+                continue
+            boss = min(math.hypot(dx - rb * math.cos(a), dz - rb * math.sin(a))
+                       for a in (math.pi / n + 2 * math.pi * j / n for j in range(n)))
+            if boss < 0.5 * M4_TAP_DRILL + BOSS_WALL + DRAIN_R + 0.5:
+                continue
+            key = (abs(dz - 0.5 * (seat + ro)), dz)   # nearest the cavity's middle
+            if best is None or key < best[0]:
+                best = (key, dx, dz)
+    return None if best is None else best[1:]
+
+
+def make_spec(span=200.0, depth=56.0, half_width=(22.0, 16.0), base=3.5,
+              hubs=((34.0, SHOULDER_BORE, 28.0, 8), (28.0, ELBOW_BORE, 22.0, 6)),
+              skin=1.5, wall=6.0, lattice_cell=5.0, strut_r=(0.5, 0.4),
               drains=True, machined=False, cutaway=False) -> Spec:
     y0 = FACE_STOCK
-    axis_y = y0 + axis_height
-    bolt_x, bolt_z = 0.5 * bolt_pitch[0], 0.5 * bolt_pitch[1]
-    theta = math.atan2(axis_height, bolt_x)          # centre line: bolt line -> axis
-    print_angle = math.radians(90.0 - PRINT_LIMIT_DEG + OVERHANG_MARGIN_DEG)
-    if theta < print_angle:
-        raise ValueError(f"legs at {math.degrees(theta):.1f} deg would overhang: raise the axis or "
-                         "narrow the bolt pattern")
-    cp, sp = math.cos(print_angle), math.sin(print_angle)
-    hd = 0.5 * depth
-    cb_r = 0.5 * M5_CB_D
-    if bolt_z - cb_r < hd + 0.75:
-        raise ValueError("counterbores would cut into the legs: widen the Z bolt pitch")
-    seat_r, shoulder_r = 0.5 * BRG_D, 0.5 * SHOULDER_D
-    pad_top = y0 + pad_height
-    sl, cl = math.sin(theta), math.cos(theta)
-    # The inner faces taper the legs: from the foot's inner edge on the bed up
-    # to a crotch 1 mm under the boss, so the round boss sits wholly on the
-    # legs and nothing hangs below the crotch.
-    x_in = bolt_x - 0.5 * leg_width / sl
-    y_crotch = axis_y - boss_r - 1.0
-    L_in = math.hypot(x_in, y_crotch)
-    if math.atan2(y_crotch, x_in) < print_angle:
-        raise ValueError("the legs' inner faces would overhang")
-    floor_y = pad_top + skin
-    # Drains between the lattice's foot nodes (they sit on a cell-sized grid
-    # from the origin), so they cut no strut: inside the cavity floor, inside
-    # the leg's foot all the way down to the bed, clear of the counterbores.
-    drain_r, dz = 1.5, 0.5 * lattice_cell
-    floor_hi = (0.5 * leg_width - skin - (floor_y - axis_y) * cl) / sl
-    ok = [x for x in (lattice_cell * (i + 0.5) for i in range(int(bolt_x / lattice_cell) + 2))
-          if x - drain_r >= x_in + 0.5 and x + drain_r <= floor_hi - 0.5
-          and math.hypot(x - bolt_x, bolt_z - dz) >= 0.5 * M5_CB_D + drain_r + 1.0]
-    if drains and not ok:
+    top = y0 + depth
+    pa = math.radians(90.0 - PRINT_LIMIT_DEG + OVERHANG_MARGIN_DEG)
+    cp, sp = math.cos(pa), math.sin(pa)
+    w_s, w_e = half_width
+    if max(w_s, w_e) * sp / cp + wall / cp > top - base - 5.0:
+        raise ValueError("the roof would come down past the sides: deepen the link or narrow the beam")
+    (ro_s, seat_s, rb_s, n_s), (ro_e, seat_e, rb_e, n_e) = hubs
+    for w, ro, seat in ((w_s, ro_s, seat_s), (w_e, ro_e, seat_e)):
+        if w >= ro - 2.0:
+            raise ValueError("the beam is wider than its hub")
+        if w - wall >= seat - BORE_STOCK:
+            raise ValueError("the cable channel would run past the bore")
+    slot = CABLE_Z[-1] + CABLE_R + 0.6
+    tap_r = 0.5 * M4_TAP_DRILL
+    boss_r = tap_r + BOSS_WALL
+    for ro, seat, rb in ((ro_s, seat_s, rb_s), (ro_e, seat_e, rb_e)):
+        if rb - boss_r < seat + skin + 0.4 or rb + boss_r > ro - skin - 0.4:
+            raise ValueError("the bolt circle's bosses don't fit between the bore and the rim")
+    for rb, n, side in ((rb_s, n_s, 1.0), (rb_e, n_e, -1.0)):
+        for k in range(int(n)):
+            a = math.pi / n + 2.0 * math.pi * k / n
+            if side * math.cos(a) > 0.0 and abs(rb * math.sin(a)) - boss_r < slot:
+                raise ValueError("a bolt hole's boss would break into the cable slot through its hub")
+    tap_top = y0 + M4_ENGAGE
+    tap_apex = tap_top + tap_r * sp / cp
+    if base < y0 + 2.0 * skin:
+        raise ValueError("the base plate must keep two skins' metal after facing")
+    sites = [_drain_site(ro, seat, rb, n, lattice_cell, side, skin)
+             for (ro, seat, rb, n), side in (((ro_s, seat_s, rb_s, n_s), -1.0), ((ro_e, seat_e, rb_e, n_e), 1.0))]
+    if drains and None in sites:
         raise ValueError("no room for powder drains between the lattice nodes")
-    drain_x = ok[-1] if ok else 0.0
-    spec = Spec(
-        y0=y0, axis_y=axis_y, cl=cl, sl=sl, cp=cp, sp=sp, leg_w=leg_width, hd=hd,
-        boss_r=boss_r, seat_r=seat_r, seat_z0=hd - BRG_B, shoulder_r=shoulder_r,
-        bore_p=(shoulder_r - BORE_STOCK) * cp,
-        bolt_x=bolt_x, bolt_z=bolt_z, bolt_r=0.5 * M5_CLEAR, cb_r=cb_r, cb_floor=pad_top - M5_CB_DEPTH,
-        pad_hx=0.5 * pad_size[0], pad_hz=0.5 * pad_size[1], pad_top=pad_top, pad_corner=4.0,
-        skin=skin, floor_y=floor_y,
-        in_nx=y_crotch / L_in, in_ny=x_in / L_in, in_c=x_in * y_crotch / L_in,
-        drain_x=drain_x, drain_z=dz, drain_r=drain_r if drains else 0.0,
-        cell=lattice_cell, strut_r=strut_r, strut_rise=strut_rise, grade_r=grade_radius,
-        a_joint=boss_r, a_foot=(axis_y - pad_top) / sl,
-        boss_fillet=3.0, pad_fillet=2.0, machined=bool(machined), cutaway=bool(cutaway))
-    return spec
+    if abs(span / lattice_cell - round(span / lattice_cell)) > 1e-9:
+        raise ValueError("the span must be a whole number of lattice cells (the drains sit between nodes)")
+    (dxs, dzs), (dxe, dze) = sites if drains else ((0.0, 0.0), (0.0, 0.0))
+    return Spec(
+        y0=y0, top=top, L=span, cp=cp, sp=sp, w_s=w_s, w_e=w_e, kw=(w_e - w_s) / span,
+        nk=1.0 / math.sqrt(1.0 + ((w_e - w_s) / span) ** 2),
+        ro_s=ro_s, ro_e=ro_e, seat_s=seat_s, seat_e=seat_e,
+        bore_s=seat_s - BORE_STOCK, bore_e=seat_e - BORE_STOCK,
+        rm_s=0.5 * (seat_s + ro_s), rm_e=0.5 * (seat_e + ro_e),
+        rb_s=rb_s, rb_e=rb_e, n_s=int(n_s), n_e=int(n_e),
+        tap_r=tap_r, tap_top=tap_top, tap_apex=tap_apex, boss_r=boss_r, boss_top=tap_apex + 1.0,
+        slot=slot, skin=skin, wall=wall, base=base,
+        drain_xs=dxs, drain_zs=dzs, drain_xe=dxe, drain_ze=dze, drain_r=DRAIN_R if drains else 0.0,
+        cell=lattice_cell, strut_s=strut_r[0], strut_e=strut_r[1], fillet=4.0,
+        x_cut=0.62 * span, machined=bool(machined), cutaway=bool(cutaway))
 
 
 # ── SDF pieces, NumPy (each mirrored in WGSL below) ──────────────────────────
@@ -312,20 +365,6 @@ def _smin(a, b, k):
     return np.minimum(a, b) - h * h * h * k / 6.0
 
 
-def _teardrop_r(y, x, c, s):
-    """Teardrop "radius" pointing down (-y): plain radius above, and below
-    the tangent points the distance to two faces at acos(c) from horizontal
-    meeting in a V under the centre. 1-Lipschitz, like a radius."""
-    r = _hyp(x, y)
-    return np.where(-y > r * c, np.abs(x) * s - y * c, r)
-
-
-def _rrect(u, v, hx, hz, rc):
-    """Exact 2D distance to a rounded rectangle."""
-    qx, qz = np.abs(u) - hx + rc, np.abs(v) - hz + rc
-    return _hyp(np.maximum(qx, 0.0), np.maximum(qz, 0.0)) + np.minimum(np.maximum(qx, qz), 0.0) - rc
-
-
 def _ring(dr, h, half_h):
     """Exact distance to a solid of revolution with a rectangular section."""
     qx, qy = dr, np.abs(h) - half_h
@@ -337,83 +376,139 @@ def _xyz(p):
     return p[:, 0], p[:, 1], p[:, 2]
 
 
+def walls(p, s: Spec):
+    """The beam's sides and roof, unbounded along X and below: vertical
+    sides at +-w(x) and a roof falling at 50 deg from the ridge on the top
+    face. Exact inside (a max of planes), so offsetting it is exact too."""
+    x, y, z = _xyz(p)
+    az = np.abs(z)
+    roof = az * s.sp + (y - s.top) * s.cp
+    side = (az - s.w(x)) * s.nk
+    return np.maximum(roof, side)
+
+
+def _hub_r(p, s: Spec):
+    x, _, z = _xyz(p)
+    return _hyp(x, z), _hyp(x - s.L, z)
+
+
 def outer(p, s: Spec):
-    """The part's outer solid, as built, before any holes: legs, boss, feet."""
-    x, y, z = _xyz(p)
-    ax, az, dy = np.abs(x), np.abs(z), y - s.axis_y
-    o = ax * s.sl + dy * s.cl                        # across the right leg (folded)
-    inner = s.in_c - (ax * s.in_nx + y * s.in_ny)    # < 0 on the leg side of the inner face
-    legs = np.maximum(np.maximum(np.maximum(o - 0.5 * s.leg_w, inner), az - s.hd), -y)
-    boss = np.maximum(_hyp(x, dy) - s.boss_r, az - s.hd)
-    pads = np.maximum(np.maximum(_rrect(ax - s.bolt_x, z, s.pad_hx, s.pad_hz, s.pad_corner), y - s.pad_top), -y)
-    # Clipped at the bed again: the fillet between legs and pads would
-    # otherwise dip under it where both stand on it.
-    return np.maximum(_smin(_smin(legs, boss, s.boss_fillet), pads, s.pad_fillet), -y)
+    """The part's outer solid, as built, before any holes: beam and hubs,
+    filleted, between the bed and the top face."""
+    x, y, _ = _xyz(p)
+    r_s, r_e = _hub_r(p, s)
+    beam = np.maximum(np.maximum(walls(p, s), -x), x - s.L)
+    slab = np.maximum(-y, y - s.top)
+    hubs = np.maximum(np.minimum(r_s - s.ro_s, r_e - s.ro_e), slab)
+    return np.maximum(_smin(beam, hubs, s.fillet), slab)
 
 
-def bore(p, s: Spec):
-    """The bearing bore: a teardrop with its crown up as built; as finished,
-    the H7 seat from the front face over the shoulder bore."""
+def channel(p, s: Spec):
+    """The cable channel: the beam shrunk by the wall, over the base plate,
+    from axis to axis (it opens into both bores). Through each hub it
+    narrows to a slot `slot` either side of the centre line, which passes
+    between the bolt holes."""
     x, y, z = _xyz(p)
+    r_s, r_e = _hub_r(p, s)
+    d = np.maximum(np.maximum(walls(p, s) + s.wall, s.base - y), np.maximum(-x, x - s.L))
+    return np.maximum(d, np.minimum(np.abs(z) - s.slot, np.maximum(s.ro_s - r_s, s.ro_e - r_e)))
+
+
+def _fold(dx, z, n):
+    """Polar fold into one of n sectors, the holes at the sectors' centres
+    (pi / n + k 2 pi / n). Returns (along, across) the sector's centre line."""
+    r = _hyp(dx, z)
+    w = 2.0 * math.pi / n
+    a = np.arctan2(z, dx)
+    f = a - w * np.floor(a / w) - 0.5 * w
+    return r * np.cos(f), r * np.sin(f)
+
+
+def _tap_holes(p, s: Spec, rad, top_cone):
+    """Distance to each hub's bolt-circle holes of radius `rad`, from below
+    the bed up to tap_top. Above that, `top_cone` caps them with a 50 deg
+    cone (the tapped holes); otherwise they stop flat at `boss_top` (the bosses)."""
+    x, y, z = _xyz(p)
+    out = []
+    for dx, rb, n in ((x, s.rb_s, s.n_s), (x - s.L, s.rb_e, s.n_e)):
+        u, v = _fold(dx, z, n)
+        r = _hyp(u - rb, v)
+        cap = (y - s.tap_apex) * s.cp + r * s.sp if top_cone else y - s.boss_top
+        out.append(np.maximum(r - rad, cap))
+    return np.minimum(*out)
+
+
+def tapped_holes(p, s: Spec):
+    return _tap_holes(p, s, s.tap_r, True)
+
+
+def bosses(p, s: Spec):
+    return _tap_holes(p, s, s.boss_r, False)
+
+
+def bores(p, s: Spec):
+    """The pilot bores, through: printed undersize, bored to H7."""
+    r_s, r_e = _hub_r(p, s)
     if s.machined:
-        r = _hyp(x, y - s.axis_y)
-        return np.minimum(np.maximum(r - s.seat_r, s.seat_z0 - z), r - s.shoulder_r)
-    return _teardrop_r(s.axis_y - y, x, s.cp, s.sp) - s.bore_p
-
-
-def screw_holes(p, s: Spec):
-    """Clearance holes, counterbores, and the clear column above each
-    counterbore (room for the head and the hex key)."""
-    x, y, z = _xyz(p)
-    rb = _hyp(np.abs(x) - s.bolt_x, np.abs(z) - s.bolt_z)
-    return np.minimum(rb - s.bolt_r, np.maximum(rb - s.cb_r, s.cb_floor - y))
+        return np.minimum(r_s - s.seat_s, r_e - s.seat_e)
+    return np.minimum(r_s - s.bore_s, r_e - s.bore_e)
 
 
 def drains(p, s: Spec):
-    """Powder drains: vertical holes up from the bed through each leg's
-    foot, 0.5 mm into its cavity, between the lattice's foot nodes."""
+    """Powder drains: vertical holes up from the bed through each hub's
+    bottom skin, 0.5 mm into its cavity, between the lattice's floor nodes."""
     x, y, z = _xyz(p)
     if s.drain_r <= 0.0:
         return np.full_like(x, 1e9)
-    d = _hyp(np.abs(x) - s.drain_x, np.abs(z) - s.drain_z) - s.drain_r
-    return np.maximum(d, y - (s.floor_y + 0.5))
+    az = np.abs(z)
+    d = np.minimum(_hyp(x - s.drain_xs, az - s.drain_zs), _hyp(x - s.L - s.drain_xe, az - s.drain_ze))
+    return np.maximum(d - s.drain_r, y - (s.base + 0.5))
 
 
 def holes(p, s: Spec):
-    return np.minimum(np.minimum(bore(p, s), screw_holes(p, s)), drains(p, s))
+    return np.minimum(np.minimum(np.minimum(bores(p, s), channel(p, s)), tapped_holes(p, s)), drains(p, s))
 
 
 def cavity(p, s: Spec):
-    """Where the lattice goes: each leg shrunk by the skin, above a floor
-    over the foot, outside the boss grown by the skin (whose keel makes the
-    cavity's top end a 50 deg ceiling)."""
+    """Where the lattice goes.
+      - In the beam: the band between the two skins of the sides and roof,
+        outside both hubs.
+      - In each hub: the ring between the bore's skin and the rim's skin,
+        under a 50 deg cone that ridges at the top skin.
+    All of it over the base plate, a skin's width off the channel where it
+    runs through the hubs, and off the bosses."""
     x, y, z = _xyz(p)
-    ax, az, dy = np.abs(x), np.abs(z), y - s.axis_y
-    o = ax * s.sl + dy * s.cl
-    inner = s.in_c - (ax * s.in_nx + y * s.in_ny)
-    d = np.maximum(np.maximum(o - (0.5 * s.leg_w - s.skin), inner + s.skin), az - (s.hd - s.skin))
-    d = np.maximum(d, s.floor_y - y)
-    return np.maximum(d, s.boss_r + s.skin - _teardrop_r(dy, x, s.cp, s.sp))
+    r_s, r_e = _hub_r(p, s)
+    h = walls(p, s)
+    band = np.maximum(np.maximum(h + s.skin, -(h + s.wall - s.skin)), np.maximum(-x, x - s.L))
+    band = np.maximum(band, np.maximum(s.ro_s - s.skin - r_s, s.ro_e - s.skin - r_e))
+    hub = []
+    for r, ro, seat, rm in ((r_s, s.ro_s, s.seat_s, s.rm_s), (r_e, s.ro_e, s.seat_e, s.rm_e)):
+        ring = np.maximum(seat + s.skin - r, r - (ro - s.skin))
+        roof = (y - (s.top - s.skin)) * s.cp + np.abs(r - rm) * s.sp
+        hub.append(np.maximum(ring, roof))
+    d = np.maximum(np.minimum(band, np.minimum(*hub)), s.base - y)
+    d = np.maximum(d, s.skin - channel(p, s))
+    return np.maximum(d, -bosses(p, s))
 
 
 def strut_radius(p, s: Spec):
-    """Strut radius: strut_r mid-leg, + strut_rise over a Gaussian of grade_r
-    at each end of the leg (the boss and the foot)."""
-    x, y, _ = _xyz(p)
-    along = np.abs(x) * s.cl - (y - s.axis_y) * s.sl
-    dl = np.minimum(np.abs(along - s.a_joint), np.abs(along - s.a_foot))
-    return s.strut_r + s.strut_rise * np.exp(-dl * dl / (2.0 * s.grade_r ** 2))
+    """Strut radius: strut_s at the shoulder, falling linearly to strut_e at
+    the elbow, as the bending moment does."""
+    x, _, _ = _xyz(p)
+    t = np.clip(x / s.L, 0.0, 1.0)
+    return s.strut_s + (s.strut_e - s.strut_s) * t
 
 
 def lattice(p, s: Spec):
     """A body-centred strut lattice, cell `cell` across and 2 x `cell` tall,
-    nodes on the cavity floor. Folded into one octant of a cell, the only
+    nodes on the hub floors. Folded into one octant of a cell, the only
     strut is the half-diagonal from the node at the origin to the corner, so
     the distance is to one segment (exact: the cell's mirror planes are the
     lattice's). Every strut climbs at atan(2 / sqrt 2) = 54.7 deg."""
     x, y, z = _xyz(p)
     e = np.array([0.5 * s.cell, s.cell, 0.5 * s.cell])
-    q = np.stack([x, y - s.floor_y, z], 1)
+    q = np.stack([x, y - s.base, z], 1)
     f = q - np.floor(q / (2.0 * e) + 0.5) * (2.0 * e)
     a = np.abs(f)
     t = np.clip((a * e).sum(1) / (e @ e), 0.0, 1.0)
@@ -426,7 +521,7 @@ def _finish(d, p, s: Spec):
     if s.machined:
         d = np.maximum(d, s.y0 - y)
     if s.cutaway:
-        d = np.maximum(d, np.minimum(x, z))
+        d = np.maximum(d, np.minimum(z, x - s.x_cut))
     return d
 
 
@@ -453,64 +548,73 @@ fn PFX_smin(a: f32, b: f32, kk: f32) -> f32 {
     let h = max(kk - abs(a - b), 0.0) / kk;
     return min(a, b) - h * h * h * kk / 6.0;
 }
-fn PFX_teardrop_r(y: f32, x: f32, c: f32, s: f32) -> f32 {
-    let r = length(vec2<f32>(x, y));
-    return select(r, abs(x) * s - y * c, -y > r * c);
-}
-fn PFX_rrect(u: f32, v: f32, hx: f32, hz: f32, rc: f32) -> f32 {
-    let qx = abs(u) - hx + rc;
-    let qz = abs(v) - hz + rc;
-    return length(max(vec2<f32>(qx, qz), vec2<f32>(0.0))) + min(max(qx, qz), 0.0) - rc;
+fn PFX_walls(p: vec3<f32>) -> f32 {
+    let az = abs(p.z);
+    let roof = az * PFX_sp + (p.y - PFX_top) * PFX_cp;
+    let side = (az - (PFX_w_s + PFX_kw * p.x)) * PFX_nk;
+    return max(roof, side);
 }
 fn PFX_outer(p: vec3<f32>) -> f32 {
-    let ax = abs(p.x);
-    let az = abs(p.z);
-    let dy = p.y - PFX_axis_y;
-    let o = ax * PFX_sl + dy * PFX_cl;
-    let inner = PFX_in_c - (ax * PFX_in_nx + p.y * PFX_in_ny);
-    let legs = max(max(max(o - 0.5 * PFX_leg_w, inner), az - PFX_hd), -p.y);
-    let boss = max(length(vec2<f32>(p.x, dy)) - PFX_boss_r, az - PFX_hd);
-    let pads = max(max(PFX_rrect(ax - PFX_bolt_x, p.z, PFX_pad_hx, PFX_pad_hz, PFX_pad_corner),
-                       p.y - PFX_pad_top), -p.y);
-    return max(PFX_smin(PFX_smin(legs, boss, PFX_boss_fillet), pads, PFX_pad_fillet), -p.y);
+    let r_s = length(p.xz);
+    let r_e = length(vec2<f32>(p.x - PFX_L, p.z));
+    let beam = max(max(PFX_walls(p), -p.x), p.x - PFX_L);
+    let slab = max(-p.y, p.y - PFX_top);
+    let hubs = max(min(r_s - PFX_ro_s, r_e - PFX_ro_e), slab);
+    return max(PFX_smin(beam, hubs, PFX_fillet), slab);
 }
-fn PFX_screw_holes(p: vec3<f32>) -> f32 {
-    let rb = length(vec2<f32>(abs(p.x) - PFX_bolt_x, abs(p.z) - PFX_bolt_z));
-    return min(rb - PFX_bolt_r, max(rb - PFX_cb_r, PFX_cb_floor - p.y));
+fn PFX_channel(p: vec3<f32>) -> f32 {
+    let d = max(max(PFX_walls(p) + PFX_wall, PFX_base - p.y), max(-p.x, p.x - PFX_L));
+    let hubs = max(PFX_ro_s - length(p.xz), PFX_ro_e - length(vec2<f32>(p.x - PFX_L, p.z)));
+    return max(d, min(abs(p.z) - PFX_slot, hubs));
+}
+fn PFX_hole(dx: f32, p: vec3<f32>, rb: f32, n: f32, rad: f32, cone: bool) -> f32 {
+    let r0 = length(vec2<f32>(dx, p.z));
+    let w = 6.283185307179586 / n;
+    let a = atan2(p.z, dx);
+    let f = a - w * floor(a / w) - 0.5 * w;
+    let r = length(vec2<f32>(r0 * cos(f) - rb, r0 * sin(f)));
+    var cap = p.y - PFX_boss_top;
+    if (cone) {
+        cap = (p.y - PFX_tap_apex) * PFX_cp + r * PFX_sp;
+    }
+    return max(r - rad, cap);
+}
+fn PFX_taps(p: vec3<f32>, rad: f32, cone: bool) -> f32 {
+    return min(PFX_hole(p.x, p, PFX_rb_s, PFX_n_s, rad, cone),
+               PFX_hole(p.x - PFX_L, p, PFX_rb_e, PFX_n_e, rad, cone));
+}
+fn PFX_bores(p: vec3<f32>) -> f32 {
+    let r_s = length(p.xz);
+    let r_e = length(vec2<f32>(p.x - PFX_L, p.z));
+    return min(r_s - PFX_bore_s, r_e - PFX_bore_e);
+}
+fn PFX_holes(p: vec3<f32>) -> f32 {
+    return min(min(min(PFX_bores(p), PFX_channel(p)), PFX_taps(p, PFX_tap_r, true)), PFX_drains(p));
 }
 fn PFX_cavity(p: vec3<f32>) -> f32 {
-    let ax = abs(p.x);
-    let az = abs(p.z);
-    let dy = p.y - PFX_axis_y;
-    let o = ax * PFX_sl + dy * PFX_cl;
-    let inner = PFX_in_c - (ax * PFX_in_nx + p.y * PFX_in_ny);
-    var d = max(max(o - (0.5 * PFX_leg_w - PFX_skin), inner + PFX_skin), az - (PFX_hd - PFX_skin));
-    d = max(d, PFX_floor_y - p.y);
-    return max(d, PFX_boss_r + PFX_skin - PFX_teardrop_r(dy, p.x, PFX_cp, PFX_sp));
+    let r_s = length(p.xz);
+    let r_e = length(vec2<f32>(p.x - PFX_L, p.z));
+    let h = PFX_walls(p);
+    var band = max(max(h + PFX_skin, -(h + PFX_wall - PFX_skin)), max(-p.x, p.x - PFX_L));
+    band = max(band, max(PFX_ro_s - PFX_skin - r_s, PFX_ro_e - PFX_skin - r_e));
+    let ring_s = max(PFX_seat_s + PFX_skin - r_s, r_s - (PFX_ro_s - PFX_skin));
+    let roof_s = (p.y - (PFX_top - PFX_skin)) * PFX_cp + abs(r_s - PFX_rm_s) * PFX_sp;
+    let hub_s = max(ring_s, roof_s);
+    let ring_e = max(PFX_seat_e + PFX_skin - r_e, r_e - (PFX_ro_e - PFX_skin));
+    let roof_e = (p.y - (PFX_top - PFX_skin)) * PFX_cp + abs(r_e - PFX_rm_e) * PFX_sp;
+    let hub_e = max(ring_e, roof_e);
+    var d = max(min(band, min(hub_s, hub_e)), PFX_base - p.y);
+    d = max(d, PFX_skin - PFX_channel(p));
+    return max(d, -PFX_taps(p, PFX_boss_r, false));
 }
 fn PFX_lattice(p: vec3<f32>) -> f32 {
     let e = vec3<f32>(0.5 * PFX_cell, PFX_cell, 0.5 * PFX_cell);
-    let q = vec3<f32>(p.x, p.y - PFX_floor_y, p.z);
+    let q = vec3<f32>(p.x, p.y - PFX_base, p.z);
     let f = q - floor(q / (2.0 * e) + vec3<f32>(0.5)) * (2.0 * e);
     let a = abs(f);
     let t = clamp(dot(a, e) / dot(e, e), 0.0, 1.0);
-    let along = abs(p.x) * PFX_cl - (p.y - PFX_axis_y) * PFX_sl;
-    let dl = min(abs(along - PFX_a_joint), abs(along - PFX_a_foot));
-    let r = PFX_strut_r + PFX_strut_rise * exp(-dl * dl * PFX_inv_2g2);
+    let r = PFX_strut_s + (PFX_strut_e - PFX_strut_s) * clamp(p.x / PFX_L, 0.0, 1.0);
     return length(a - t * e) - r;
-}
-"""
-
-_WGSL_BORE_PRINTED = """
-fn PFX_bore(p: vec3<f32>) -> f32 {
-    return PFX_teardrop_r(PFX_axis_y - p.y, p.x, PFX_cp, PFX_sp) - PFX_bore_p;
-}
-"""
-
-_WGSL_BORE_MACHINED = """
-fn PFX_bore(p: vec3<f32>) -> f32 {
-    let r = length(vec2<f32>(p.x, p.y - PFX_axis_y));
-    return min(max(r - PFX_seat_r, PFX_seat_z0 - p.z), r - PFX_shoulder_r);
 }
 """
 
@@ -528,30 +632,29 @@ def _consts(values):
 
 
 def _spec_consts(s: Spec):
-    keys = ("y0", "axis_y", "cl", "sl", "cp", "sp", "leg_w", "hd", "boss_r", "seat_r", "seat_z0",
-            "shoulder_r", "bore_p", "bolt_x", "bolt_z", "bolt_r", "cb_r", "cb_floor", "pad_hx", "pad_hz",
-            "pad_top", "pad_corner", "skin", "floor_y", "in_nx", "in_ny", "in_c", "drain_x", "drain_z", "drain_r", "cell", "strut_r", "strut_rise",
-            "a_joint", "a_foot", "boss_fillet", "pad_fillet")
+    keys = ("y0", "top", "L", "cp", "sp", "w_s", "kw", "nk", "ro_s", "ro_e", "rm_s", "rm_e",
+            "seat_s", "seat_e", "rb_s", "rb_e", "n_s", "n_e", "tap_r", "tap_apex", "boss_r", "boss_top",
+            "slot", "skin", "wall", "base", "drain_xs", "drain_zs", "drain_xe", "drain_ze",
+            "drain_r", "cell", "strut_s", "strut_e", "fillet", "x_cut")
     v = {k: getattr(s, k) for k in keys}
-    v["inv_2g2"] = 1.0 / (2.0 * s.grade_r ** 2)
-    drains = ("let d = length(vec2<f32>(abs(p.x) - PFX_drain_x, abs(p.z) - PFX_drain_z)) - PFX_drain_r;\n"
-              "    return max(d, p.y - (PFX_floor_y + 0.5));" if s.drain_r > 0.0 else "return 1e9;")
+    v["bore_s"] = s.seat_s if s.machined else s.bore_s
+    v["bore_e"] = s.seat_e if s.machined else s.bore_e
+    drains = ("let az = abs(p.z);\n"
+              "    let d = min(length(vec2<f32>(p.x - PFX_drain_xs, az - PFX_drain_zs)),\n"
+              "                length(vec2<f32>(p.x - PFX_L - PFX_drain_xe, az - PFX_drain_ze)));\n"
+              "    return max(d - PFX_drain_r, p.y - (PFX_base + 0.5));" if s.drain_r > 0.0 else "return 1e9;")
     drains = f"fn PFX_drains(p: vec3<f32>) -> f32 {{\n    {drains}\n}}\n"
-    return (_consts(v) + _WGSL_COMMON + drains
-            + (_WGSL_BORE_MACHINED if s.machined else _WGSL_BORE_PRINTED))
+    return _consts(v) + drains + _WGSL_COMMON
 
 
 def _wgsl_finish(s: Spec):
     return (("\n    d = max(d, PFX_y0 - p.y);" if s.machined else "")
-            + ("\n    d = max(d, min(p.x, p.z));" if s.cutaway else "") + "\n    return d;")
+            + ("\n    d = max(d, min(p.z, p.x - PFX_x_cut));" if s.cutaway else "") + "\n    return d;")
 
 
-_WGSL_HOLES = "min(min(PFX_bore(p), PFX_screw_holes(p)), PFX_drains(p))"
-
-
-class BracketSkin(CustomSDF):
-    """The printed part minus its lattice: the outer solid with the bore,
-    screw holes and drains cut, hollowed by the lattice cavity."""
+class LinkSkin(CustomSDF):
+    """The printed link minus its lattice: the outer solid with the bores,
+    channel, tapped holes and drains cut, hollowed by the lattice cavity."""
 
     LIPSCHITZ = 1.05     # max/min of 1-Lipschitz pieces (measured 1.00 in the tests)
 
@@ -559,19 +662,18 @@ class BracketSkin(CustomSDF):
         super().__init__(**kwargs)
         self.spec = spec
         self.HELPERS = _spec_consts(spec)
-        self.WGSL = (f"var d = max(max(PFX_outer(p), -{_WGSL_HOLES}), -PFX_cavity(p));"
-                     + _wgsl_finish(spec))
+        self.WGSL = "var d = max(max(PFX_outer(p), -PFX_holes(p)), -PFX_cavity(p));" + _wgsl_finish(spec)
 
     def sdf_bounds(self):
         s = self.spec
-        return (-s.x_max - 0.5, -0.5, -s.pad_hz - 0.5), (s.x_max + 0.5, s.top + 0.5, s.pad_hz + 0.5)
+        return (s.x_min - 0.5, -0.5, -s.z_max - 0.5), (s.x_max + 0.5, s.top + 0.5, s.z_max + 0.5)
 
     def sdf_numpy(self, p, k):
         return skin_sdf(p, self.spec)
 
 
-class BracketCore(CustomSDF):
-    """The lattice in both legs' cavities, graded thicker at the leg ends."""
+class LinkCore(CustomSDF):
+    """The lattice in the beam's wall and the hubs, graded from the shoulder."""
 
     LIPSCHITZ = 1.1      # 1 + the radius grading's slope (measured in the tests)
 
@@ -579,13 +681,14 @@ class BracketCore(CustomSDF):
         super().__init__(**kwargs)
         self.spec = spec
         self.HELPERS = _spec_consts(spec)
-        self.WGSL = (f"var d = max(max(PFX_cavity(p) - 0.3, PFX_lattice(p)), -{_WGSL_HOLES});"
+        self.WGSL = ("var d = max(max(PFX_cavity(p) - 0.3, PFX_lattice(p)), -PFX_holes(p));"
                      + _wgsl_finish(spec))
 
     def sdf_bounds(self):
         s = self.spec
-        x = (0.5 * s.leg_w + (s.axis_y - s.floor_y) * s.cl) / s.sl + 0.5
-        return (-x, s.floor_y - 0.5, -s.hd - 0.5), (x, s.axis_y, s.hd + 0.5)
+        zm = s.z_max - s.skin + 0.5
+        return ((s.x_min + s.skin - 0.5, s.base - 0.5, -zm),
+                (s.x_max - s.skin + 0.5, s.top - s.skin + 0.5, zm))
 
     def sdf_numpy(self, p, k):
         return core_sdf(p, self.spec)
@@ -593,9 +696,14 @@ class BracketCore(CustomSDF):
 
 # ── Reference parts (not printed) ────────────────────────────────────────────
 
-class BearingAndShaft(CustomSDF):
-    """The 608's races and the 8 mm shaft, the bearing in its seat. Drawn in
-    the finished part only (the as-built bore is undersize)."""
+ACT_LEN = (42.0, 34.0)                   # shoulder and elbow actuator bodies under the face
+SPIGOT = (6.0, 3.0)                      # spigot length into the pilot bore, its wall
+
+
+class Actuators(CustomSDF):
+    """The two actuators, under the finished face: hollow-shaft bodies with
+    their spigots in the pilot bores. Drawn on the finished part only (as
+    built, the face has stock on it)."""
 
     LIPSCHITZ = 1.0
     EXACT = False
@@ -603,61 +711,23 @@ class BearingAndShaft(CustomSDF):
     def __init__(self, spec: Spec, **kwargs):
         super().__init__(**kwargs)
         s = spec
-        self.axis_y = s.axis_y
-        self.z_b = s.hd - 0.5 * BRG_B
-        self.outer = (s.seat_r - 0.9, 0.9)
-        self.inner = (5.0, 1.0)
-        z0, z1 = -s.hd - 8.0, s.hd + 22.0
-        self.shaft_mid, self.shaft_half = 0.5 * (z0 + z1), 0.5 * (z1 - z0)
-        self.cutaway = s.cutaway
-        R = s.seat_r + 0.5
-        self.bounds = ((-R, s.axis_y - R, z0 - 0.5), (R, s.axis_y + R, z1 + 0.5))
-        self.HELPERS = _consts(dict(axis_y=self.axis_y, z_b=self.z_b, o_mid=self.outer[0], o_half=self.outer[1],
-                                    i_mid=self.inner[0], i_half=self.inner[1], shaft_mid=self.shaft_mid,
-                                    shaft_half=self.shaft_half, bh=0.5 * BRG_B)) + _WGSL_RING
-        self.WGSL = """let r = length(vec2<f32>(p.x, p.y - PFX_axis_y));
-    let h = p.z - PFX_z_b;
-    let races = min(PFX_ring(abs(r - PFX_o_mid) - PFX_o_half, h, PFX_bh),
-                    PFX_ring(abs(r - PFX_i_mid) - PFX_i_half, h, PFX_bh));
-    var d = min(races, PFX_ring(r - 4.0, p.z - PFX_shaft_mid, PFX_shaft_half));""" + \
-            ("\n    d = max(d, min(p.x, p.z));" if self.cutaway else "") + "\n    return d;"
-
-    def sdf_bounds(self):
-        return self.bounds
-
-    def sdf_numpy(self, p, k):
-        x, y, z = _xyz(p)
-        r = _hyp(x, y - self.axis_y)
-        h = z - self.z_b
-        races = np.minimum(_ring(np.abs(r - self.outer[0]) - self.outer[1], h, 0.5 * BRG_B),
-                           _ring(np.abs(r - self.inner[0]) - self.inner[1], h, 0.5 * BRG_B))
-        d = np.minimum(races, _ring(r - 4.0, z - self.shaft_mid, self.shaft_half))
-        return np.maximum(d, np.minimum(x, z)) if self.cutaway else d
-
-
-class Screws(CustomSDF):
-    """Four M5 x 12 ISO 4762 cap screws, heads in the counterbores, shanks
-    running on into the machine frame under the mounting face."""
-
-    LIPSCHITZ = 1.0
-
-    def __init__(self, spec: Spec, **kwargs):
-        super().__init__(**kwargs)
-        s = spec
         self.s = s
-        self.y_bot = s.cb_floor - 12.0
-        hx, hz = s.bolt_x + 0.5 * M5_DK + 0.5, s.bolt_z + 0.5 * M5_DK + 0.5
-        self.bounds = ((-hx, self.y_bot - 0.5, -hz), (hx, s.cb_floor + M5_K + 0.5, hz))
-        self.HELPERS = _consts(dict(bolt_x=s.bolt_x, bolt_z=s.bolt_z, cb_floor=s.cb_floor,
-                                    hr=0.5 * M5_DK, hk=0.5 * M5_K, y_bot=self.y_bot)) + _WGSL_RING
-        self.WGSL = """let a = vec2<f32>(abs(p.x) - PFX_bolt_x, abs(p.z) - PFX_bolt_z);
-    let rs = length(a);
-    let yh = p.y - PFX_cb_floor;
-    var head = PFX_ring(rs - PFX_hr, yh - PFX_hk, PFX_hk);
-    let hexr = max(abs(a.x), 0.5 * abs(a.x) + 0.866 * abs(a.y)) - 2.0;
-    head = max(head, -max(hexr, 2.0 - yh));
-    let shank = PFX_ring(rs - 2.5, p.y - 0.5 * (PFX_cb_floor + PFX_y_bot), 0.5 * (PFX_cb_floor - PFX_y_bot));
-    return min(head, shank);"""
+        self.cutaway = s.cutaway
+        self.bounds = ((s.x_min - 0.5, s.y0 - max(ACT_LEN) - 0.5, -s.z_max - 0.5),
+                       (s.x_max + 0.5, s.y0 + SPIGOT[0] + 0.5, s.z_max + 0.5))
+        self.HELPERS = _consts(dict(L=s.L, y0=s.y0, ro_s=s.ro_s, ro_e=s.ro_e, seat_s=s.seat_s, seat_e=s.seat_e,
+                                    len_s=ACT_LEN[0], len_e=ACT_LEN[1], sp_l=SPIGOT[0], sp_t=SPIGOT[1],
+                                    x_cut=s.x_cut)) + _WGSL_RING
+        self.WGSL = """let r_s = length(p.xz);
+    let r_e = length(vec2<f32>(p.x - PFX_L, p.z));
+    let body_s = PFX_ring(abs(r_s - 0.5 * (PFX_ro_s + PFX_seat_s - PFX_sp_t)) - 0.5 * (PFX_ro_s - PFX_seat_s + PFX_sp_t),
+                          p.y - (PFX_y0 - 0.5 * PFX_len_s), 0.5 * PFX_len_s);
+    let body_e = PFX_ring(abs(r_e - 0.5 * (PFX_ro_e + PFX_seat_e - PFX_sp_t)) - 0.5 * (PFX_ro_e - PFX_seat_e + PFX_sp_t),
+                          p.y - (PFX_y0 - 0.5 * PFX_len_e), 0.5 * PFX_len_e);
+    let spig_s = PFX_ring(abs(r_s - (PFX_seat_s - 0.5 * PFX_sp_t)) - 0.5 * PFX_sp_t, p.y - (PFX_y0 + 0.5 * PFX_sp_l), 0.5 * PFX_sp_l);
+    let spig_e = PFX_ring(abs(r_e - (PFX_seat_e - 0.5 * PFX_sp_t)) - 0.5 * PFX_sp_t, p.y - (PFX_y0 + 0.5 * PFX_sp_l), 0.5 * PFX_sp_l);
+    var d = min(min(body_s, body_e), min(spig_s, spig_e));""" + \
+            ("\n    d = max(d, min(p.z, p.x - PFX_x_cut));" if self.cutaway else "") + "\n    return d;"
 
     def sdf_bounds(self):
         return self.bounds
@@ -665,37 +735,80 @@ class Screws(CustomSDF):
     def sdf_numpy(self, p, k):
         s = self.s
         x, y, z = _xyz(p)
-        ax, az = np.abs(x) - s.bolt_x, np.abs(z) - s.bolt_z
-        rs = _hyp(ax, az)
-        yh = y - s.cb_floor
-        head = _ring(rs - 0.5 * M5_DK, yh - 0.5 * M5_K, 0.5 * M5_K)
-        hexr = np.maximum(np.abs(ax), 0.5 * np.abs(ax) + 0.866 * np.abs(az)) - 2.0   # 4 mm hex socket
-        head = np.maximum(head, -np.maximum(hexr, 2.0 - yh))
-        shank = _ring(rs - 2.5, y - 0.5 * (s.cb_floor + self.y_bot), 0.5 * (s.cb_floor - self.y_bot))
-        return np.minimum(head, shank)
+        r_s, r_e = _hyp(x, z), _hyp(x - s.L, z)
+        out = []
+        for r, ro, seat, ln in ((r_s, s.ro_s, s.seat_s, ACT_LEN[0]), (r_e, s.ro_e, s.seat_e, ACT_LEN[1])):
+            body = _ring(np.abs(r - 0.5 * (ro + seat - SPIGOT[1])) - 0.5 * (ro - seat + SPIGOT[1]),
+                         y - (s.y0 - 0.5 * ln), 0.5 * ln)
+            spig = _ring(np.abs(r - (seat - 0.5 * SPIGOT[1])) - 0.5 * SPIGOT[1],
+                         y - (s.y0 + 0.5 * SPIGOT[0]), 0.5 * SPIGOT[0])
+            out.append(np.minimum(body, spig))
+        d = np.minimum(*out)
+        return np.maximum(d, np.minimum(z, x - s.x_cut)) if self.cutaway else d
+
+
+CABLE_R, CABLE_Z = 2.0, (-4.2, 0.0, 4.2)
+
+
+class CableLoom(CustomSDF):
+    """Three cables up the shoulder's hollow shaft, along the channel and
+    down the elbow's: capsules along a three-segment path."""
+
+    LIPSCHITZ = 1.0
+
+    def __init__(self, spec: Spec, **kwargs):
+        super().__init__(**kwargs)
+        s = spec
+        self.s = s
+        self.xa, self.xb = 8.0, s.L - 8.0
+        self.ym = 0.5 * (s.y0 + s.top)
+        self.yb = s.y0 - max(ACT_LEN) + 2.0
+        r = CABLE_R + 0.5
+        self.bounds = ((self.xa - r, self.yb - r, CABLE_Z[0] - r), (self.xb + r, self.ym + r, CABLE_Z[-1] + r))
+        self.HELPERS = _consts(dict(xa=self.xa, xb=self.xb, ym=self.ym, yb=self.yb, cr=CABLE_R,
+                                    pitch=CABLE_Z[1] - CABLE_Z[0]))
+        self.WGSL = """let zz = abs(p.z) - PFX_pitch * clamp(round(abs(p.z) / PFX_pitch), 0.0, 1.0);
+    let ya = clamp(p.y, PFX_yb, PFX_ym);
+    let va = length(vec3<f32>(p.x - PFX_xa, p.y - ya, zz));
+    let vb = length(vec3<f32>(p.x - PFX_xb, p.y - ya, zz));
+    let xh = clamp(p.x, PFX_xa, PFX_xb);
+    let hz = length(vec3<f32>(p.x - xh, p.y - PFX_ym, zz));
+    return min(min(va, vb), hz) - PFX_cr;"""
+
+    def sdf_bounds(self):
+        return self.bounds
+
+    def sdf_numpy(self, p, k):
+        x, y, z = _xyz(p)
+        pitch = CABLE_Z[1] - CABLE_Z[0]
+        az = np.abs(z)
+        zz = az - pitch * np.clip(np.round(az / pitch), 0.0, 1.0)
+        ya = np.clip(y, self.yb, self.ym)
+        va = np.sqrt((x - self.xa) ** 2 + (y - ya) ** 2 + zz ** 2)
+        vb = np.sqrt((x - self.xb) ** 2 + (y - ya) ** 2 + zz ** 2)
+        xh = np.clip(x, self.xa, self.xb)
+        hz = np.sqrt((x - xh) ** 2 + (y - self.ym) ** 2 + zz ** 2)
+        return np.minimum(np.minimum(va, vb), hz) - CABLE_R
 
 
 # ── Builders ─────────────────────────────────────────────────────────────────
 
-def build_bracket_objects(references: bool = True, **spec_kw):
-    """The skin, the core and (with `references`) the screws and, in the
-    finished part, the bearing and shaft. Returns (objects, spec)."""
+def build_link_objects(references: bool = True, **spec_kw):
+    """The skin, the core and, on the finished part with `references`, the
+    actuators and the cable loom (as built, nothing is mounted yet).
+    Returns (objects, spec)."""
     spec = make_spec(**spec_kw)
-    skin = BracketSkin(spec, name="Pedestal skin", info={"role": "Printed skin (AlSi10Mg)"})
+    skin = LinkSkin(spec, name="Link skin", info={"role": "Printed skin (AlSi10Mg)"})
     skin.material = SKIN
-    core = BracketCore(spec, name="Lattice core", info={"role": "Printed lattice"})
+    core = LinkCore(spec, name="Lattice core", info={"role": "Printed lattice"})
     core.material = LATTICE
     objects = [skin, core]
-    if references:
-        refs = []
-        if spec.machined:
-            steel = BearingAndShaft(spec, name="608 bearing races + 8 mm shaft")
-            steel.material = STEEL
-            refs.append(steel)
-        screws = Screws(spec, name="M5 x 12 ISO 4762 screws")
-        screws.material = BLACK_OXIDE
-        refs.append(screws)
-        for r in refs:
+    if references and spec.machined:
+        act = Actuators(spec, name="Shoulder and elbow actuators")
+        act.material = ANODISED
+        loom = CableLoom(spec, name="Cable loom")
+        loom.material = CABLE
+        for r in (act, loom):
             # Not part of the print: skipped by the overhang overlay and by
             # `with scene.printed_only():` (mesh export, printability checks).
             r.printed = False
@@ -708,211 +821,142 @@ def build_scene(*, headless: bool = False, res: tuple = (1280, 720), show_contro
                 references: bool = True, **spec_kw) -> Scene:
     """The scene: finished and cut away by default; `machined=False` for the
     part as built, with the overhang overlay on."""
-    objects, spec = build_bracket_objects(references=references, machined=machined, cutaway=cutaway, **spec_kw)
-    build_volume = BuildVolume(center=[0.0, 60.0, 0.0], size=[180.0, 120.0, 120.0],
-                               self_supporting_angle_deg=PRINT_LIMIT_DEG, layer_height=0.03)
-    camera = Camera(pos=CAMERA_POS, target=(0.0, 0.42 * spec.top, 0.0))
-    scene = Scene(name="Printed Bearing Pedestal", res=res, camera=camera, build_volume=build_volume,
+    objects, spec = build_link_objects(references=references, machined=machined, cutaway=cutaway, **spec_kw)
+    show = (not machined) if overhang is None else overhang
+    # The build plate only with the overhang overlay (it needs one): the
+    # finished link is shown as mounted, its actuators under the face.
+    build_volume = BuildVolume(center=[0.5 * spec.L, 60.0, 0.0], size=[300.0, 120.0, 120.0],
+                               self_supporting_angle_deg=PRINT_LIMIT_DEG, layer_height=0.03) if show else None
+    camera = Camera(pos=CAMERA_POS, target=(0.55 * spec.L, 0.3 * spec.top - (0.0 if show else 12.0), 0.0))
+    scene = Scene(name="Printed SCARA Arm Link", res=res, camera=camera, build_volume=build_volume,
                   theme="Classic", show_controls=show_controls, objects=objects, headless=headless)
     # Overhang overlay: printed faces past the limit get painted. As built,
-    # nothing but the bed contact should be. As finished, the round seat's
-    # crown is (it was machined there, not printed).
-    scene.show_overhang = (not machined) if overhang is None else overhang
+    # nothing but the bed contact should be.
+    scene.show_overhang = show
     scene.overhang_overlay_alpha = 0.6
     return scene
 
 
 # ── Reduced-order structural model ───────────────────────────────────────────
 
-def _frame_element(E, A, I, As, L, G):
-    """Local stiffness of a 2D Timoshenko beam (u, v, rot at both ends)."""
-    phi = 12.0 * E * I / (G * As * L * L)
-    a = E * A / L
-    b = E * I / (L ** 3 * (1.0 + phi))
-    k = np.zeros((6, 6))
-    k[0, 0] = k[3, 3] = a
-    k[0, 3] = k[3, 0] = -a
-    k[1, 1] = k[4, 4] = 12.0 * b
-    k[1, 4] = k[4, 1] = -12.0 * b
-    k[1, 2] = k[2, 1] = k[1, 5] = k[5, 1] = 6.0 * L * b
-    k[2, 4] = k[4, 2] = k[4, 5] = k[5, 4] = -6.0 * L * b
-    k[2, 2] = k[5, 5] = (4.0 + phi) * L * L * b
-    k[2, 5] = k[5, 2] = (2.0 - phi) * L * L * b
-    return k
-
-
 @dataclass
 class Section:
     E: float
     A: float          # E-weighted (stiffness) area, in the skin's material
-    I: float          # in-plane, E-weighted
+    I_v: float        # for bending along the axes (Y), E-weighted
+    I_h: float        # for bending in-plane (Z), E-weighted
     As: float         # shear area
-    c: float          # extreme fibre, in-plane
-    I_weak: float     # out-of-plane, for buckling
+    J: float          # torsion constant
+    c_v: float        # extreme fibres
+    c_h: float
+    A_m: float        # the outer skin's enclosed area and thickness, for
+    t: float          # its twist shear (Bredt)
+    J_share: float    # the outer skin's share of J
 
 
-def tube_section(E, w, d, t, core_ratio=0.0) -> Section:
-    """A w (in-plane) x d rectangular tube of wall t, its inside filled with
-    a core of modulus core_ratio * E."""
-    wi, di = w - 2.0 * t, d - 2.0 * t
-    A = w * d - wi * di * (1.0 - core_ratio)
-    I = (d * w ** 3 - di * wi ** 3 * (1.0 - core_ratio)) / 12.0
-    Iw = (w * d ** 3 - wi * di ** 3 * (1.0 - core_ratio)) / 12.0
-    return Section(E, A, I, 2.0 * t * w, 0.5 * w, Iw)
+def _poly(pts):
+    """Area and perimeter of a closed polygon."""
+    pts = np.asarray(pts, float)
+    x, y = pts[:, 0], pts[:, 1]
+    xn, yn = np.roll(x, -1), np.roll(y, -1)
+    return 0.5 * abs(np.sum(x * yn - xn * y)), float(np.sum(np.hypot(xn - x, yn - y)))
 
 
-def solid_section(E, w, d) -> Section:
-    return Section(E, w * d, d * w ** 3 / 12.0, 5.0 / 6.0 * w * d, 0.5 * w, w * d ** 3 / 12.0)
+def wall_cell(s: Spec, w: float):
+    """Bredt's single cell for the beam: area enclosed by the wall's
+    mid-line, and the integral of ds / t round it (the sides and roof are
+    two skins, the base is solid)."""
+    tb = s.base - s.y0
+    d = 0.5 * s.wall
+    wz = w - d
+    y_b = s.y0 + 0.5 * tb
+    y_s = s.top - (wz * s.sp + d) / s.cp
+    pts = [(-wz, y_b), (wz, y_b), (wz, y_s), (0.0, s.top - d / s.cp), (-wz, y_s)]
+    A, per = _poly(pts)
+    return A, (per - 2.0 * wz) / (2.0 * s.skin) + 2.0 * wz / tb
 
 
-_RIGID = Section(1e9, 1e6, 1e9, 1e6, 1.0, 1e9)
-
-
-class Frame:
-    """A 2D frame by the direct stiffness method: nodes (x, y), Timoshenko
-    elements, fixed nodes, a force at one node."""
-
-    def __init__(self):
-        self.nodes, self.fixed, self.elems = [], set(), []
-
-    def node(self, xy, fixed=False):
-        self.nodes.append(np.asarray(xy, float))
-        if fixed:
-            self.fixed.add(len(self.nodes) - 1)
-        return len(self.nodes) - 1
-
-    def elem(self, i, j, sec: Section, name=""):
-        self.elems.append((i, j, sec, name))
-
-    def _T(self, i, j):
-        d = self.nodes[j] - self.nodes[i]
-        L = float(np.hypot(*d))
-        c, s = d / L
-        R = np.array([[c, s, 0.0], [-s, c, 0.0], [0.0, 0.0, 1.0]])
-        T = np.zeros((6, 6))
-        T[:3, :3] = R
-        T[3:, 3:] = R
-        return T, L
-
-    def solve(self, load_node, F):
-        n = len(self.nodes)
-        K = np.zeros((3 * n, 3 * n))
-        for i, j, sec, _ in self.elems:
-            T, L = self._T(i, j)
-            k = T.T @ _frame_element(sec.E, sec.A, sec.I, sec.As, L, sec.E / (2.0 * (1.0 + NU))) @ T
-            dofs = [3 * i, 3 * i + 1, 3 * i + 2, 3 * j, 3 * j + 1, 3 * j + 2]
-            K[np.ix_(dofs, dofs)] += k
-        free = [d for d in range(3 * n) if d // 3 not in self.fixed]
-        f = np.zeros(3 * n)
-        f[3 * load_node:3 * load_node + 2] = F
-        u = np.zeros(3 * n)
-        u[free] = np.linalg.solve(K[np.ix_(free, free)], f[free])
-        return u
-
-    def stiffness(self, node):
-        """2x2 translational stiffness at a node (no moment applied there)."""
-        flex = np.stack([self.solve(node, e)[3 * node:3 * node + 2] for e in np.eye(2)], 1)
-        return np.linalg.inv(0.5 * (flex + flex.T))
-
-    def member_forces(self, u):
-        """(name, N, max |M|, section) per element, rigid links skipped."""
-        out = []
-        for i, j, sec, name in self.elems:
-            if sec is _RIGID:
-                continue
-            T, L = self._T(i, j)
-            ue = np.concatenate([u[3 * i:3 * i + 3], u[3 * j:3 * j + 3]])
-            f = _frame_element(sec.E, sec.A, sec.I, sec.As, L, sec.E / (2.0 * (1.0 + NU))) @ (T @ ue)
-            out.append((name, -f[0], max(abs(f[2]), abs(f[5])), sec, L))
-        return out
-
-
-def _frame_report(frame: Frame, node: int, load: float, E_skin: float):
-    """Stiffness and the worst stresses over every radial load direction."""
-    K = frame.stiffness(node)
-    sigma, n_comp = 0.0, 0.0
-    for ang in np.radians(np.arange(0.0, 360.0, 5.0)):
-        u = frame.solve(node, load * np.array([math.cos(ang), math.sin(ang)]))
-        for _, N, M, sec, L in frame.member_forces(u):
-            # Strain in the outer fibre, times the skin's modulus.
-            sigma = max(sigma, E_skin * (abs(N) / (sec.E * sec.A) + M * sec.c / (sec.E * sec.I)))
-            n_comp = max(n_comp, -N)
-    eig = np.linalg.eigvalsh(K)
-    return {"K": K, "k_min": float(eig[0]), "k_max": float(eig[1]), "sigma": sigma, "compression": n_comp}
-
-
-def leg_width_at(s: Spec, a: float) -> float:
-    """In-plane width of a leg at along-leg distance `a` from the axis,
-    across its centre line: from the inner face to the outer one."""
-    x, y = a * s.cl, s.axis_y - a * s.sl
-    inner = (x * s.in_nx + y * s.in_ny - s.in_c) / (s.in_nx * s.sl + s.in_ny * s.cl)
-    return 0.5 * s.leg_w + inner
-
-
-def printed_frame(s: Spec, core_density: float, segments: int = 6) -> tuple:
-    """The legs as `segments` Timoshenko beams each, clamped at the top of
-    the feet, their sections following the taper (each segment takes its
-    width at the end nearer the foot, the narrower one), rigid in the boss.
-    Returns (frame, load node, narrowest section)."""
+def section_at(s: Spec, x: float, core_density: float, h: float = 0.08) -> Section:
+    """The beam's section at station x, sampled from the finished SDFs: the
+    skins in full, the lattice band at the Gibson-Ashby modulus."""
+    fin = Spec(**{**s.__dict__, "machined": True, "cutaway": False})
     E = ALSI10MG[1]
-    ratio = GIBSON_ASHBY_C * core_density ** 2
-    f = Frame()
-    c = f.node((0.0, s.axis_y))
-    a = np.linspace(s.a_foot, s.a_joint, segments + 1)
-    secs = [tube_section(E, leg_width_at(s, a[i]), 2.0 * s.hd, s.skin, ratio) for i in range(segments)]
-    for sgn in (1.0, -1.0):
-        prev = f.node((sgn * a[0] * s.cl, s.axis_y - a[0] * s.sl), fixed=True)
-        for i in range(segments):
-            nxt = f.node((sgn * a[i + 1] * s.cl, s.axis_y - a[i + 1] * s.sl))
-            f.elem(prev, nxt, secs[i], "leg")
-            prev = nxt
-        f.elem(prev, c, _RIGID)
-    return f, c, secs[0]
+    w = fin.w(x)
+    ys = np.arange(fin.y0 + 0.5 * h, fin.top, h)
+    zs = np.arange(-w - 1.0 + 0.5 * h, w + 1.0, h)
+    Y, Z = np.meshgrid(ys, zs, indexing="ij")
+    P = np.stack([np.full(Y.size, x), Y.ravel(), Z.ravel()], 1)
+    sk = skin_sdf(P, fin) < 0.0
+    band = (cavity(P, fin) < 0.0) & ~sk
+    wt = sk + band * GIBSON_ASHBY_C * core_density ** 2
+    dA = h * h
+    A = wt.sum() * dA
+    yc = (wt * P[:, 1]).sum() * dA / A
+    zc = (wt * P[:, 2]).sum() * dA / A
+    I_v = (wt * (P[:, 1] - yc) ** 2).sum() * dA
+    I_h = (wt * (P[:, 2] - zc) ** 2).sum() * dA
+    A_m, ds_t = wall_cell(fin, w)
+    # Vertical shear goes down the sides (both skins of each).
+    sides = 2.0 * 2.0 * fin.skin * (fin.top - fin.base - (w * fin.sp + fin.wall) / fin.cp)
+    return Section(E, A, I_v, I_h, max(sides, 1e-6), 4.0 * A_m ** 2 / ds_t,
+                   c_v=max(yc - fin.y0, fin.top - yc), c_h=w, A_m=A_m, t=2.0 * fin.skin, J_share=1.0)
 
 
-# Baseline: a 6061-T6 pedestal milled from one billet: base plate with the
-# same footprint and counterbored M5 pattern, an upright as deep as the
-# printed part, the same bore. Same axis height above the mounting face.
-BASE_PLATE = (116.0, 44.0, 12.0)
-BASE_UPRIGHT = (40.0, 16.0)              # width (X), depth (Z)
-BASE_TOP_WALL = 9.0                      # metal over the bore
+def box_section(E, h, b, t) -> Section:
+    """A rectangular tube h (along the axes) x b (in-plane), wall t."""
+    hi, bi = h - 2.0 * t, b - 2.0 * t
+    A = h * b - hi * bi
+    A_m = (h - t) * (b - t)
+    J = 4.0 * A_m ** 2 * t / (2.0 * (h - t + b - t))
+    return Section(E, A, (b * h ** 3 - bi * hi ** 3) / 12.0, (h * b ** 3 - hi * bi ** 3) / 12.0,
+                   2.0 * t * h, J, 0.5 * h, 0.5 * b, A_m, t, 1.0)
+
+
+def cantilever(sections, xs, L):
+    """Tip compliances of a cantilever clamped at xs[0], rigid past xs[-1],
+    loaded at x = L: Timoshenko bending (along the axes and in-plane) by the
+    trapezium rule over the sections, and twist. Returns the stiffnesses
+    (k_v N/mm, k_h N/mm, k_t Nmm/rad)."""
+    xs = np.asarray(xs, float)
+    G = sections[0].E / (2.0 * (1.0 + NU))
+    f_v = np.array([(L - x) ** 2 / (sc.E * sc.I_v) + 1.0 / (G * sc.As) for x, sc in zip(xs, sections)])
+    f_h = np.array([(L - x) ** 2 / (sc.E * sc.I_h) + 1.0 / (G * sc.As) for x, sc in zip(xs, sections)])
+    f_t = np.array([1.0 / (G * sc.J) for sc in sections])
+    trap = lambda f: float(np.sum(0.5 * (f[1:] + f[:-1]) * np.diff(xs)))
+    return 1.0 / trap(f_v), 1.0 / trap(f_h), 1.0 / trap(f_t)
+
+
+def _root_stress(sec: Section, arm: float, mat):
+    """Worst stress at the root: the vertical load and the elbow moment as
+    bending, with the elbow moment as twist on top (von Mises), or the
+    in-plane load. Returns (sigma_vm MPa, sigma_bending MPa)."""
+    M_v = DESIGN_LOAD_V * arm + DESIGN_MOMENT * 1e3
+    s_v = M_v * sec.c_v / sec.I_v
+    tau = DESIGN_MOMENT * 1e3 * sec.J_share / (2.0 * sec.A_m * sec.t)
+    s_h = DESIGN_LOAD_H * arm * sec.c_h / sec.I_h
+    return max(math.sqrt(s_v ** 2 + 3.0 * tau ** 2), s_h + s_v), s_v
+
+
+# Baseline: built from 6061-T6 stock. Two hub rings milled from bar, as deep
+# as the link, with the same bores and tapped holes, bolted to a 50 x 30 x 3
+# rectangular tube between the hubs (the joints taken as rigid).
+BASE_TUBE = (50.0, 30.0, 3.0)            # along the axes, in-plane, wall
 
 
 def baseline(s: Spec | None = None) -> dict:
-    """The machined pedestal's mass and structural numbers."""
+    """The stock-built link's mass and stiffness."""
     s = s or make_spec()
     rho, E = AL6061_T6[0], AL6061_T6[1]
-    px, pz, pt = BASE_PLATE
-    bw, bd = BASE_UPRIGHT
-    h_ax = s.axis_y - s.y0
-    up_h = h_ax + s.seat_r + BASE_TOP_WALL - pt
-    seat = math.pi * (s.seat_r ** 2 * BRG_B + s.shoulder_r ** 2 * (bd - BRG_B))
-    screws = 4 * math.pi * (s.bolt_r ** 2 * (pt - M5_CB_DEPTH) + s.cb_r ** 2 * M5_CB_DEPTH)
-    vol = px * pz * pt + bw * bd * up_h - seat - screws
-    f = Frame()
-    c = f.node((0.0, h_ax))
-    base = f.node((0.0, 0.5 * pt))
-    below = f.node((0.0, h_ax - s.seat_r))
-    f.elem(base, below, solid_section(E, bw, bd), "upright")
-    f.elem(below, c, _RIGID)
-    plate = solid_section(E, pt, pz)
-    plate = Section(E, pz * pt, pz * pt ** 3 / 12.0, 5.0 / 6.0 * pz * pt, 0.5 * pt, pt * pz ** 3 / 12.0)
-    for sgn in (1.0, -1.0):
-        edge = f.node((sgn * 0.5 * bw, 0.5 * pt))
-        bolt = f.node((sgn * s.bolt_x, 0.5 * pt), fixed=True)
-        f.elem(base, edge, _RIGID)
-        f.elem(edge, bolt, plate, "plate")
-    r = _frame_report(f, c, DESIGN_LOAD, E)
-    r.update(volume_cm3=vol / 1000.0, mass_g=vol / 1000.0 * rho,
-             ring=(s.seat_r, BASE_TOP_WALL, bd), material=AL6061_T6)
-    return r
-
-
-def ring_ovalisation(load, r_in, t, b, E):
-    """Roark Table 9.2 case 1: change in diameter of a thin ring of mean
-    radius R under diametral loads W, 0.1488 W R^3 / EI."""
-    R = r_in + 0.5 * t
-    return 0.1488 * load * R ** 3 / (E * b * t ** 3 / 12.0)
+    th, tb, tt = BASE_TUBE
+    sec = box_section(E, th, tb, tt)
+    x0, x1 = s.ro_s, s.L - s.ro_e
+    taps = math.pi * (0.5 * M4_TAP_DRILL) ** 2 * M4_ENGAGE * (s.n_s + s.n_e)
+    hubs = math.pi * ((s.ro_s ** 2 - s.seat_s ** 2) + (s.ro_e ** 2 - s.seat_e ** 2)) * s.depth - taps
+    vol = hubs + sec.A * (x1 - x0)
+    k_v, k_h, k_t = cantilever([sec, sec], [x0, x1], s.L)
+    sig, sig_b = _root_stress(sec, s.L - x0, AL6061_T6)
+    return {"k_v": k_v, "k_h": k_h, "k_t": k_t, "sigma": sig, "sigma_bending": sig_b,
+            "volume_cm3": vol / 1000.0, "mass_g": vol / 1000.0 * rho, "section": sec, "material": AL6061_T6}
 
 
 def measure(s: Spec | None = None, samples: int = 400_000, backend: str = "numpy", seed: int = 1) -> dict:
@@ -920,12 +964,14 @@ def measure(s: Spec | None = None, samples: int = 400_000, backend: str = "numpy
     density, by sampling the SDFs (stratified on a jittered grid)."""
     s = s or make_spec()
     fin = Spec(**{**s.__dict__, "machined": True, "cutaway": False})
-    skin, core = BracketSkin(fin), BracketCore(fin)
+    skin, core = LinkSkin(fin), LinkCore(fin)
     rng = np.random.default_rng(seed)
     lo, hi = map(np.asarray, skin.sdf_bounds())
-    n = max(int(round(samples ** (1 / 3))), 8)
-    g = np.stack(np.meshgrid(*[np.arange(n)] * 3, indexing="ij"), -1).reshape(-1, 3)
-    P = lo + (g + rng.random(g.shape)) / n * (hi - lo)
+    ext = hi - lo
+    n = ext / np.prod(ext) ** (1 / 3) * samples ** (1 / 3)
+    n = np.maximum(np.round(n).astype(int), 8)
+    g = np.stack(np.meshgrid(*[np.arange(k) for k in n], indexing="ij"), -1).reshape(-1, 3)
+    P = lo + (g + rng.random(g.shape)) / n * ext
 
     def ev(obj, Q):
         if backend == "numpy":
@@ -933,70 +979,72 @@ def measure(s: Spec | None = None, samples: int = 400_000, backend: str = "numpy
         return np.asarray(obj.evaluate(Q, backend=backend), np.float64)
 
     solid = np.minimum(ev(skin, P), ev(core, P)) < 0.0
-    vol = float(solid.mean() * np.prod(hi - lo)) / 1000.0
-    # Relative density, deep inside the cavity (clear of the bonded seam).
+    vol = float(solid.mean() * np.prod(ext)) / 1000.0
+    # Relative density, inside the cavity clear of the bonded seam.
     clo, chi = map(np.asarray, core.sdf_bounds())
-    Q = clo + rng.random((samples // 2, 3)) * (chi - clo)
-    Q = Q[cavity(Q, fin) < -0.6]
+    Q = clo + rng.random((samples, 3)) * (chi - clo)
+    Q = Q[cavity(Q, fin) < -0.4]
     rho_rel = float((ev(core, Q) < 0.0).mean())
     return {"volume_cm3": vol, "mass_g": vol * ALSI10MG[0], "core_density": rho_rel}
 
 
+def printed_stiffness(s: Spec, core_density: float, stations: int = 21):
+    xs = np.linspace(s.ro_s, s.L - s.ro_e, stations)
+    secs = [section_at(s, float(x), core_density) for x in xs]
+    return cantilever(secs, xs, s.L), secs
+
+
 def compare(s: Spec | None = None, samples: int = 400_000, backend: str = "numpy") -> dict:
-    """The printed pedestal against the machined one."""
+    """The printed link against the stock-built one."""
     s = s or make_spec()
     m = measure(s, samples, backend)
-    frame, c, sec = printed_frame(s, m["core_density"])
-    p = _frame_report(frame, c, DESIGN_LOAD, ALSI10MG[1])
+    (k_v, k_h, k_t), secs = printed_stiffness(s, m["core_density"])
+    root = secs[0]
+    sig, sig_b = _root_stress(root, s.L - s.ro_s, ALSI10MG)
+    E_f = ALSI10MG[1]
+    E_c = GIBSON_ASHBY_C * m["core_density"] ** 2 * E_f
+    p = dict(m, k_v=k_v, k_h=k_h, k_t=k_t, sigma=sig, sigma_bending=sig_b, section=root,
+             wrinkling_mpa=0.5 * (E_f * E_c * 0.375 * E_c) ** (1.0 / 3.0), material=ALSI10MG)
     b = baseline(s)
-    E_p, E_b = ALSI10MG[1], AL6061_T6[1]
-    leg_L = s.a_foot - s.a_joint
-    p_cr = math.pi ** 2 * E_p * min(sec.I, sec.I_weak) / leg_L ** 2
-    panel = s.leg_w - 2.0 * s.skin
-    a_head = 0.25 * math.pi * (M5_DW ** 2 - M5_CLEAR ** 2)
-    p.update(m)
-    p["buckling_factor"] = p_cr / max(p["compression"], 1e-9)
-    p["skin_buckling_mpa"] = 4.0 * math.pi ** 2 * E_p / (12.0 * (1 - NU ** 2)) * (s.skin / panel) ** 2
-    p["ovalisation_um"] = 1e3 * ring_ovalisation(DESIGN_LOAD, s.seat_r, s.boss_r - s.seat_r, 2.0 * s.hd, E_p)
-    b["ovalisation_um"] = 1e3 * ring_ovalisation(DESIGN_LOAD, s.seat_r, BASE_TOP_WALL, BASE_UPRIGHT[1], E_b)
-    head_p = M5_PRELOAD / a_head
+    a_head = 0.25 * math.pi * (M4_DW ** 2 - M4_CLEAR ** 2)
     for r, mat in ((p, ALSI10MG), (b, AL6061_T6)):
-        r["deflection_um"] = 1e3 * DESIGN_LOAD / r["k_min"]
+        r["sag_um"] = 1e3 * DESIGN_LOAD_V / r["k_v"]
+        r["twist_mdeg"] = 1e3 * math.degrees(DESIGN_MOMENT * 1e3 / r["k_t"])
         r["safety_yield"] = mat[2] / r["sigma"]
-        r["safety_yield_c0"] = mat[2] / (r["sigma"] * BRG_C0 / DESIGN_LOAD)
-        r["head_pressure"] = head_p
+        r["head_pressure"] = M4_PRELOAD / a_head
         r["head_pressure_limit"] = 0.9 * mat[3]
-        r["specific_stiffness"] = r["k_min"] / r["mass_g"]
+        r["k_v_per_g"] = r["k_v"] / r["mass_g"]
     return {"printed": p, "baseline": b, "mass_ratio": b["mass_g"] / p["mass_g"],
-            "stiffness_ratio": p["k_min"] / b["k_min"],
-            "specific_stiffness_ratio": p["specific_stiffness"] / b["specific_stiffness"]}
+            "k_v_ratio": p["k_v"] / b["k_v"], "k_h_ratio": p["k_h"] / b["k_h"], "k_t_ratio": p["k_t"] / b["k_t"],
+            "specific_ratio": p["k_v_per_g"] / b["k_v_per_g"]}
 
 
 def print_report(cmp: dict | None = None, s: Spec | None = None) -> dict:
     s = s or make_spec()
     cmp = cmp or compare(s)
     p, b = cmp["printed"], cmp["baseline"]
-    lim = 0.5 * SEAT_H7_UM
-    print("  Printed bearing pedestal (LPBF AlSi10Mg) vs machined 6061-T6 pedestal, "
-          f"608 bearing, axis {s.axis_y - s.y0:.0f} mm, {DESIGN_LOAD:.0f} N radial")
-    print(f"    {'':28s}{'printed':>12s}{'machined':>12s}")
+    print("  Printed SCARA link (LPBF AlSi10Mg) vs stock-built 6061-T6 link, "
+          f"{s.L:.0f} mm between axes, {s.depth:.0f} mm deep")
+    print(f"    {'':30s}{'printed':>12s}{'stock':>12s}")
     rows = [("mass (g)", p["mass_g"], b["mass_g"], "{:.0f}"),
-            ("weakest radial k (kN/mm)", p["k_min"] / 1e3, b["k_min"] / 1e3, "{:.1f}"),
-            ("stiffest radial k (kN/mm)", p["k_max"] / 1e3, b["k_max"] / 1e3, "{:.1f}"),
-            ("k per gram (N/mm/g)", p["specific_stiffness"], b["specific_stiffness"], "{:.0f}"),
-            ("seat deflection (um)", p["deflection_um"], b["deflection_um"], "{:.1f}"),
+            ("sag stiffness k_v (N/mm)", p["k_v"], b["k_v"], "{:.0f}"),
+            ("in-plane stiffness k_h (N/mm)", p["k_h"], b["k_h"], "{:.0f}"),
+            ("twist stiffness (Nm/deg)", p["k_t"] * 1e-3 * math.pi / 180, b["k_t"] * 1e-3 * math.pi / 180,
+             "{:.0f}"),
+            ("k_v per gram (N/mm/g)", p["k_v_per_g"], b["k_v_per_g"], "{:.1f}"),
+            (f"sag at {DESIGN_LOAD_V:.0f} N (um)", p["sag_um"], b["sag_um"], "{:.0f}"),
+            (f"twist at {DESIGN_MOMENT:.0f} Nm (mdeg)", p["twist_mdeg"], b["twist_mdeg"], "{:.0f}"),
             ("peak stress (MPa)", p["sigma"], b["sigma"], "{:.1f}"),
-            ("yield safety at C0", p["safety_yield_c0"], b["safety_yield_c0"], "{:.0f}"),
-            (f"seat out-of-round (um, <{lim:.1f})", p["ovalisation_um"], b["ovalisation_um"], "{:.1f}"),
-            ("head pressure / p_G (MPa)", p["head_pressure"], b["head_pressure"], "{:.0f}")]
+            ("yield safety", p["safety_yield"], b["safety_yield"], "{:.0f}"),
+            ("head pressure (MPa)", p["head_pressure"], b["head_pressure"], "{:.0f}")]
     for name, a, c, fmt in rows:
-        print(f"    {name:28s}{fmt.format(a):>12s}{fmt.format(c):>12s}")
-    print(f"    {'':28s}{'/ ' + format(p['head_pressure_limit'], '.0f'):>12s}"
-          f"{'/ ' + format(b['head_pressure_limit'], '.0f'):>12s}")
-    print(f"    lattice relative density {p['core_density']:.2f}; leg buckling factor "
-          f"{p['buckling_factor']:.0f}; skin panel buckling {p['skin_buckling_mpa']:.0f} MPa")
-    print(f"  {cmp['mass_ratio']:.1f}x lighter, {cmp['stiffness_ratio']:.2f}x as stiff in the weakest direction: "
-          f"{cmp['specific_stiffness_ratio']:.1f}x the stiffness per gram")
+        print(f"    {name:30s}{fmt.format(a):>12s}{fmt.format(c):>12s}")
+    print(f"    {'  limit 0.9 R_m':30s}{p['head_pressure_limit']:>12.0f}{b['head_pressure_limit']:>12.0f}")
+    print(f"    lattice relative density {p['core_density']:.2f}; face wrinkling {p['wrinkling_mpa']:.0f} MPa "
+          f"against {p['sigma_bending']:.1f} MPa bending")
+    print(f"  {cmp['mass_ratio']:.1f}x lighter; {cmp['k_v_ratio']:.2f}x the sag stiffness, "
+          f"{cmp['k_t_ratio']:.2f}x the twist stiffness, {cmp['k_h_ratio']:.2f}x in-plane: "
+          f"{cmp['specific_ratio']:.1f}x the sag stiffness per gram")
     return cmp
 
 
@@ -1015,6 +1063,7 @@ if __name__ == "__main__":
     elif "--render" in args:
         path = args[args.index("--render") + 1]
         scene = build_scene(headless=True, res=(1280, 720), show_controls=False, overhang=False)
+        scene.render_mode = "full"                  # glossy anodising and the lattice's shadows
         scene.save_image(path, samples=256)
         print(f"  wrote {path}")
     else:

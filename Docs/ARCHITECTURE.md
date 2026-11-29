@@ -145,16 +145,10 @@ injector bar. Folded across each node's axis like `FractalManifold`, with
 the level loop at run time.
 Tested against a brute-force union (`Tests/test_fractal_manifold.py`, P1).
 
-`Examples/Advanced/example_fractal_mixer.py` (two staggered 16-jet
-`FractalManifold` banks facing across a 3 mm lamination chamber, one clear
-cartridge body) is built the same way: `CustomSDF` parts that read
-shared channel fields, so the fluids and the structure tile space without
-overlap. It puts its first-order flow estimate in the example
-(`mixing_estimate`), not the library.
 `FractalTreeSpec` is the pure-Python half: dimensions, every segment,
 clearance between unrelated channels, channel length/area/volume.
 `channel(q)` exposes the local-frame SDF for composing walls and shells
-around it (see `Examples/Advanced/example_fractal_mixer.py`).
+around it.
 
 ### `fluidform/evolving_section.py`
 

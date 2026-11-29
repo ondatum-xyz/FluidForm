@@ -172,6 +172,13 @@ SUITES: list[dict] = [
         "tags":    ["gpu"],
     },
     {
+        "name":    "low_res_mode",
+        "file":    "test_low_res_mode.py",
+        "desc":    "Scene.render_mode = 'low' (the low-resolution look): the API, glass drawn opaque, glass/metal/coat rendered exactly as plain diffuse, materials untouched and the full look restored, settles in 4 samples, render() follows the mode, the Render tab's Look control (rendering checks need wgpu)",
+        "timeout": 300,
+        "tags":    ["gpu"],
+    },
+    {
         "name":    "wgsl_grid",
         "file":    "test_wgsl_grid.py",
         "desc":    "The scene's baked grid in the WGSL renderer: the grid leaf and both cache modes, the field vs the NumPy grid lookup, nearest-object materials and grid normals, path tracing vs the analytic scene, edits without a recompile, device limits (needs wgpu)",
@@ -607,12 +614,6 @@ SUITES: list[dict] = [
         "timeout": 600,
     },
     {
-        "name":    "fractal_mixer",
-        "file":    "test_fractal_mixer.py",
-        "desc":    "Fractal lamination mixer cartridge (S1-S10): WGSL/NumPy parity, parts tile, circuits and walls, 1/4-28 ports and M3 holes, 45 deg overhang, voxel island scan, feature sizes, >=2x vs a plenum and a T-mixer, Lipschitz",
-        "timeout": 600,
-    },
-    {
         "name":    "issue208_min_feature_check",
         "file":    "test_issue208_min_feature_check.py",
         "desc":    "Issue #208: FeatureSizeChecker flags walls and gaps below a minimum size (thick blocks, edges and corners clean; just-under/over thresholds; anisotropic voxels; grid border; regions, CSV, resolution warning; real scenes via SceneVoxelizer; viewport overlay tints walls magenta and gaps cyan, skips thick and unprinted; Build tab Minimum Feature section)",
@@ -701,7 +702,7 @@ SUITES: list[dict] = [
     {
         "name":    "organic_mixer",
         "file":    "test_organic_mixer.py",
-        "desc":    "Multilamination micromixer chip (CustomSDF, on WGSL): every part NumPy = WGSL and empty outside its bounds; ports open into their own fluid on flat seats; each fluid reaches all its slots, which alternate across the channel face; MIN_WALL between sample and reagent; printable sizes and slopes; no ceiling past 45 deg; no islands; no sealed pockets; over 2x shorter to 99 % mixed than a PEEK tee; stripes within 1 % of their shares; Lipschitz",
+        "desc":    "Multilamination micromixer chip (CustomSDF, on WGSL): every part NumPy = WGSL and empty outside its bounds; ports open into their own fluid (inlets on flat seats, the outlet on their axis in the bottom face); each fluid reaches all its slots, which alternate across the channel face; MIN_WALL between sample and reagent; printable sizes and slopes; no ceiling past 45 deg; no islands; no sealed pockets; over 2x shorter to 99 % mixed than a PEEK tee; stripes within 1 % of their shares; Lipschitz",
         "timeout": 600,
     },
     {
@@ -719,7 +720,7 @@ SUITES: list[dict] = [
     {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
-        "desc":    "AM showcase (printed 608 bearing pedestal, CustomSDF on WGSL): S1 NumPy = WGSL, S2 H7 seat and stock, S3 screws and access, S4 overhang <= 45 deg, S5 no islands, S6 skin/strut walls, S7 no sealed pockets (drains), S8 frame model vs closed form and >= 2x claim, S9 Lipschitz, S10 cutaway and bounds",
+        "desc":    "AM showcase (printed SCARA arm link, CustomSDF on WGSL): S1 NumPy = WGSL, S2 H7 bores and machining stock, S3 tapped holes in bosses and reference clearance, S4 overhang <= 45 deg, S5 no islands, S6 skin/base/strut walls and lattice fill, S7 no sealed pockets (drains), S8 cantilever model vs closed form, >= 1.5x lighter and as stiff as the stock-built link, S9 Lipschitz, S10 cutaway, references and bounds",
         "timeout": 300,
     },
     {

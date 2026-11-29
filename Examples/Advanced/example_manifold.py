@@ -92,10 +92,9 @@ WEB = 3.0             # mm, least metal routed between two bores (WALL + margin)
 OVERHANG = 45.0       # deg from horizontal: the steepest overhang that prints unsupported
 H_MAX = 1.5           # teardrop crown height / bore radius at full teardrop (48 deg flanks)
 CROWN_MARGIN = 1.06     # crowns 6% taller than the bare 45 deg needs: bends between nodes
-TAPER = 0.25            # share of a channel's free curve over which its bore narrows to the smaller port
+TAPER = 0.5             # share of a channel's free curve over which its bore narrows to the smaller port
 BLEND = 3.0           # mm, fillet where struts, bosses and pads meet the tubes
 DS = 2.0              # mm, node spacing along a channel
-SEG_EXT = 0.6         # mm, each segment runs on past its nodes: closes the crown wedge outside a bend
 RHO_PRINT = 2.67      # g/cm^3, AlSi10Mg
 RHO_BAR = 2.70        # g/cm^3, 6061-T6
 NU = 28e-6            # m^2/s, ISO VG 46 at 50 C
@@ -308,9 +307,25 @@ def _seg_crown(x: np.ndarray) -> np.ndarray:
 
 
 def _node_crown(x: np.ndarray) -> np.ndarray:
-    """The tallest crown at each node (of the segments either side): for clearance."""
+    """The tallest crown at each node (of the segments either side): the crown the
+    bore blends between along each segment, and the clearance while routing."""
     c = _seg_crown(x)
     return np.maximum(c, np.concatenate([c[:1], c[:-1]]))
+
+
+def _bore_crown(x: np.ndarray) -> np.ndarray:
+    """The crown weight the bore is drawn with at each node. The bore blends the
+    node crowns smoothly, so where a climb steepens the crown shrinks along the
+    bore as it rises, and a crown shrinking uphill tilts the ceiling back towards
+    the flat. So a node takes the crown of the nodes up to two below it: the crown
+    fades two segments further up the climb, and is never larger going down."""
+    c = _node_crown(x)
+    y = x[:, 1]
+    for _ in range(2):
+        prev = np.where(y > np.concatenate([y[:1], y[:-1]]), np.concatenate([c[:1], c[:-1]]), 0.0)
+        nxt = np.where(y > np.concatenate([y[1:], y[-1:]]), np.concatenate([c[1:], c[-1:]]), 0.0)
+        c = np.maximum(c, np.maximum(prev, nxt))
+    return c
 
 
 def _tangents(x: np.ndarray) -> np.ndarray:
@@ -461,7 +476,7 @@ class Router:
             gv = 2 * self.w_bend * v
             # bend radius cap: curvature |v| / l^2 <= 1 / (MIN_BEND D), l^2 the mean of the two segments' squares
             vn = np.linalg.norm(v, axis=1)
-            c = 1.0 / (2.0 * 1.1 * MIN_BEND * self._r_nodes[i][1:-1])      # 10% margin
+            c = 1.0 / (2.0 * 1.15 * MIN_BEND * self._r_nodes[i][1:-1])     # 15% margin
             ex = np.maximum(vn - c * 0.5 * ((e[:-1] ** 2).sum(1) + (e[1:] ** 2).sum(1)), 0.0)
             E += self.w_cap * (ex * ex).sum()
             gx = 2 * self.w_cap * ex
@@ -506,11 +521,12 @@ class Router:
         self.iterations = 0
         for rnd in range(rounds):
             wc = 30.0 * 4.0 ** rnd
+            self.w_cap = w_cap * 2.0 ** rnd         # the cap stiffens too, or the clearance outweighs it late on
             self.free = [_resample(f, self.ds) for f in self.free]
             xs, rs, own, net, fixed = self._assemble()
             self._net = net
             self._r_nodes = rs
-            w = np.concatenate([_node_crown(x) for x in xs])
+            w = np.concatenate([_bore_crown(x) for x in xs])
             reff = np.concatenate(rs) * (1.0 + w * (H_MAX - 1.0))
             self._widen_for_ports(xs, reff)
             shapes, parts, z0, lo_b, hi_b = [], [], [], [], []
@@ -548,7 +564,7 @@ class Router:
             la, lb = self.lead_a[i], self.lead_b[i]
             x = np.concatenate([la[:-1], self.free[i], lb[1:]])
             r = self._radius(i, len(self.free[i]))
-            w = _seg_crown(x)
+            w = _bore_crown(x)
             n_a, n_b = len(la), len(lb)
             if simplify:
                 keep = np.ones(len(x), bool)
@@ -739,40 +755,147 @@ def cap_weight(hm):
     return min((CROWN_MARGIN * math.sqrt(2.0) - 1.0) / hm, 1.0)
 
 
-def _seg_bore(P, a, b, ra, rb, wa, wb, hm, wc):
-    """Distance to the bore of each segment: P (N, 3); a, b (M, 3) -> (N, M).
-    A segment is its teardrop prism cut square at the nodes, and each node gets a
-    cap: the teardrop spun about the vertical, a ball under a 45 deg cone. Caps
-    fill the outside of each bend; spun about the vertical (not about the
-    segment's own crown direction) they never overhang, at a bend or a dead end."""
-    ba = b - a
-    l2 = np.maximum((ba * ba).sum(1), 1e-12)
-    ln = np.sqrt(l2)
-    pa = P[:, None, :] - a[None]
-    hr = (pa * ba[None]).sum(2) / l2
-    h = np.clip(hr, 0.0, 1.0)
-    v = pa - hr[..., None] * ba[None]
-    t = ba / ln[:, None]
+def _prism(P, q, t, r, g, w, hm):
+    """The teardrop prism through q along the unit direction t, unbounded, of
+    crown weight w and radius r at q changing by g per mm along t (a taper
+    carried on): P (N, 3); q, t (M, 3) -> (N, M)."""
+    v = P[:, None, :] - q[None]
+    s = (v * t[None]).sum(2)
+    v = v - s[..., None] * t[None]
     up = np.array([0.0, 1.0, 0.0])[None] - t[:, 1:2] * t
     ul = np.linalg.norm(up, axis=1)
     deg = ul < 1e-4
     up = np.where(deg[:, None], np.array([1.0, 0.0, 0.0]), up / np.maximum(ul, 1e-12)[:, None])
-    w = np.broadcast_to(wa[None], h.shape) * (~deg)[None]
     qv = (v * up[None]).sum(2)
     qu = np.linalg.norm(v - qv[..., None] * up[None], axis=2)
-    rh = ra + h * (rb - ra)
-    d2 = _tear(qu, qv, rh, w, hm)
-    # the crown (not the round lower half, which the caps close) runs on past each node, so the crowns
-    # of neighbouring segments overlap outside a bend; not where the end face (normal +-t) would be a
-    # ceiling flatter than 45 deg: |t_y| < 0.7 keeps it steeper
-    run = SEG_EXT * np.clip((0.7 - np.abs(t[:, 1])) * 10.0, 0.0, 1.0)[None] * np.clip(qv / rh, 0.0, 1.0)
-    ex = (np.abs(hr - 0.5) - 0.5) * ln - run             # past the square end
-    tube = np.minimum(np.maximum(d2, ex), 0.0) + np.hypot(np.maximum(d2, 0.0), np.maximum(ex, 0.0))
-    for e, re, we in ((a, ra, wa), (b, rb, wb)):
+    return _tear(qu, qv, np.maximum(r[None] + g[None] * s, 0.05), np.broadcast_to(w[None], qv.shape) * (~deg)[None], hm)
+
+
+def _node_tangents(x):
+    """Unit tangent at each node: the bisector of the segments either side (the
+    segment's own direction at a channel's ends)."""
+    e = np.diff(x, axis=0)
+    e = e / np.maximum(np.linalg.norm(e, axis=1, keepdims=True), 1e-12)
+    t = np.concatenate([e[:1], e[:-1] + e[1:], e[-1:]])
+    return t / np.maximum(np.linalg.norm(t, axis=1, keepdims=True), 1e-12)
+
+
+def _crown_blend(h, wp, wa, wb, wn):
+    """Crown weight through a segment: a cubic through the node weights wa, wb
+    with slopes from their neighbours wp, wn (Catmull-Rom), held between wa and
+    wb so it never drops below either (each is the taller need of the segments
+    meeting at its node). A straight blend kinked at every node, and where a
+    crown grew or faded over a few nodes the wall showed bands."""
+    h2, h3 = h * h, h * h * h
+    ma, mb = 0.5 * (wb - wp), 0.5 * (wn - wa)
+    w = (2 * h3 - 3 * h2 + 1) * wa + (h3 - 2 * h2 + h) * ma + (-2 * h3 + 3 * h2) * wb + (h3 - h2) * mb
+    return np.clip(w, np.minimum(wa, wb), np.maximum(wa, wb))
+
+
+def _seg_bore(P, a, b, ra, rb, wa, wb, hm, wc, ta, tb, first, last, wp=None, wn=None, far=6.5):
+    """Distance to the bore of each segment: P (N, 3); a, b and the node
+    tangents ta, tb (M, 3) -> (N, M).
+
+    The bore is swept, not built from straight pieces: through a segment the
+    cross-section plane turns from the plane normal to ta (the bisector of the
+    bend at a) to the one normal to tb, with the radius and crown weight blended
+    between the nodes, so neighbouring segments meet on a shared plane with the
+    same section and the wall has no crease at the nodes. Pieces cut square at
+    the nodes, joined by caps, left a crease and a sliver at every node of a bend
+    and a step at every node of a taper: the ripples. A point's plane is the one
+    through it: (P - c(h)) . (ta + h (tb - ta)) = 0, with the centre c(h) on the
+    Hermite curve through a and b with tangents ta, tb, solved by two Newton
+    steps from the root for a straight chord (a quadratic); its distance is the teardrop's in that plane (exact for a torus). Past an
+    end plane the neighbour's value is exact, so the segment stands aside (past
+    a channel's end: the distance to the end section); farther off, a lower bound: the distance to the wedge between
+    the segment's two planes and to the capsule of its tallest section. A channel's first and last nodes get a cap: the teardrop
+    spun about the vertical (it never overhangs) clipped to the segment's prism,
+    so it closes a dead end without standing proud of the bore."""
+    ba = b - a
+    l2 = np.maximum((ba * ba).sum(1), 1e-12)
+    ln = np.sqrt(l2)
+    pa = P[:, None, :] - a[None]
+    dt = tb - ta
+    A = (pa * ta[None]).sum(2)
+    B = (pa * dt[None]).sum(2) - (ba * ta).sum(1)[None]
+    C = -(ba * dt).sum(1)[None]
+    disc = B * B - 4.0 * A * C
+    den = B + np.where(B < 0.0, -1.0, 1.0) * np.sqrt(np.maximum(disc, 0.0))
+    h = np.where(np.abs(den) > 1e-12, -2.0 * A / np.where(np.abs(den) > 1e-12, den, 1.0), -1.0)
+    # the centre runs on the Hermite curve through a and b with tangents ta, tb (a straight chord made
+    # the wall flat along each segment, kinked at the nodes): two Newton steps on its plane equation
+    La, Lb = ln[:, None] * ta, ln[:, None] * tb
+    for _ in range(2):
+        hh = np.clip(h, -0.5, 1.5)[..., None]
+        h2, h3 = hh * hh, hh * hh * hh
+        cen = (2 * h3 - 3 * h2 + 1) * a[None] + (h3 - 2 * h2 + hh) * La[None] + (-2 * h3 + 3 * h2) * b[None] + (h3 - h2) * Lb[None]
+        dcen = (6 * h2 - 6 * hh) * (a - b)[None] + (3 * h2 - 4 * hh + 1) * La[None] + (3 * h2 - 2 * hh) * Lb[None]
+        Th = ta[None] + hh * dt[None]
+        q = P[:, None, :] - cen
+        fv = (q * Th).sum(2)
+        fd = -(dcen * Th).sum(2) + (q * dt[None]).sum(2)
+        h = np.where(np.abs(fd) > 1e-9, hh[..., 0] - fv / np.where(np.abs(fd) > 1e-9, fd, 1.0), hh[..., 0])
+    hc = np.clip(h, 0.0, 1.0)[..., None]
+    h2, h3 = hc * hc, hc * hc * hc
+    cen = (2 * h3 - 3 * h2 + 1) * a[None] + (h3 - 2 * h2 + hc) * La[None] + (-2 * h3 + 3 * h2) * b[None] + (h3 - h2) * Lb[None]
+    hc = hc[..., 0]
+    T = ta[None] + hc[..., None] * dt[None]
+    T = T / np.maximum(np.linalg.norm(T, axis=2, keepdims=True), 1e-12)
+    v = P[:, None, :] - cen
+    v = v - (v * T).sum(2)[..., None] * T
+    up = np.array([0.0, 1.0, 0.0]) - T[..., 1:2] * T
+    ul = np.linalg.norm(up, axis=2)
+    deg = ul < 1e-4
+    up = np.where(deg[..., None], np.array([1.0, 0.0, 0.0]), up / np.maximum(ul, 1e-12)[..., None])
+    qv = (v * up).sum(2)
+    qu = np.linalg.norm(v - qv[..., None] * up, axis=2)
+    rr = ra[None] + hc * (rb - ra)[None]
+    wp = wa if wp is None else wp
+    wn = wb if wn is None else wn
+    w = _crown_blend(hc, wp[None], wa[None], wb[None], wn[None]) * (~deg)
+    d2 = _tear(qu, qv, rr, w, hm)
+    # lower bound: the piece lies in the wedge between its planes and inside the capsule of its tallest section
+    reach = np.maximum(ra, rb)[None] * (1.0 + hm) + 0.125 * (ln * np.linalg.norm(dt, axis=1))[None]  # + the curve's bow
+    hs = np.clip((pa * ba[None]).sum(2) / l2[None], 0.0, 1.0)
+    rad = np.linalg.norm(pa - hs[..., None] * ba[None], axis=2)
+    pb = P[:, None, :] - b[None]
+    first, last = np.asarray(first, bool)[None], np.asarray(last, bool)[None]
+    eb = (pb * tb[None]).sum(2)
+    ex = np.maximum(-A, eb)                              # past the segment's end planes
+    lb = np.maximum(rad - reach, ex)
+    # the exact distance holds out to far past the crown (the wall and its blends read it there); it is
+    # capped by lb + (edge - rad), which meets lb at the edge, so the field stays continuous
+    edge = reach + far
+    near = rad < edge
+    inside = near & (disc >= 0.0) & (h >= -1e-3) & (h <= 1.001)   # tolerance: a point on a node plane
+    # just past a plane inside the channel the neighbour's value is exact: leave it to that (cap_far; an
+    # estimate here undercut it on the inside of a bend and bent the wall's normals at every node). Past a
+    # channel's end: the distance to the end section, beside the cap.
+    open_end = ((-A > 0.0) & first) | ((eb > 0.0) & last)
+    past = np.where(d2 > 0.0, np.hypot(np.maximum(d2, 0.0), np.maximum(ex, 0.0)), np.maximum(ex, 0.0))
+    cap_far = lb + edge - rad
+    # (cap_far >= far wherever the point is outside the segment's slab: it never undercuts a neighbour's
+    # exact value at the wall or its blends)
+    tube = np.where(inside, np.minimum(d2, cap_far), np.where(near, np.where(open_end, np.minimum(past, cap_far), cap_far), lb))
+
+    def cap(e, te, re, we, g):
         d = P[:, None, :] - e[None]
-        cap = _tear(np.sqrt(d[..., 0] ** 2 + d[..., 2] ** 2), d[..., 1], re, np.maximum(we, wc), hm)
-        tube = np.minimum(tube, cap)
-    return tube
+        c = _tear(np.sqrt(d[..., 0] ** 2 + d[..., 2] ** 2), d[..., 1], re, np.maximum(we, wc), hm)
+        return np.maximum(c, _prism(P, e, te, re, g, we, hm))
+    g = (rb - ra) / ln
+    tube = np.where(first, np.minimum(tube, cap(a, ta, ra, wa, g)), tube)
+    return np.where(last, np.minimum(tube, cap(b, tb, rb, wb, g)), tube)
+
+
+def _chunk_bore(P, nd, j, hm, wc, far=6.5):
+    """_seg_bore for segments j .. j+63 of one channel's nodes nd (n, 5); far: how
+    far past the crown the distance must be exact (the wall plus its blend)."""
+    i = np.arange(j, min(j + 64, len(nd) - 1))
+    tn = _node_tangents(nd[:, :3])
+    a, b = nd[i], nd[i + 1]
+    wp, wn = nd[np.maximum(i - 1, 0), 4], nd[np.minimum(i + 2, len(nd) - 1), 4]
+    return _seg_bore(P, a[:, :3], b[:, :3], a[:, 3], b[:, 3], a[:, 4], b[:, 4], hm, wc,
+                     tn[i], tn[i + 1], i == 0, i == len(nd) - 2, wp, wn, far)
 
 
 def _boss(P, o, ax, R, L, w, hm):
@@ -856,8 +979,7 @@ def manifold_sdf(P, k, parts=("struts", "pads", "bosses", "bolts", "feet")):
         Q = P[live]
         best = bore[live]
         for j in range(0, n - 1, 64):                      # chunks keep the (N, M) arrays small
-            a, b = nd[j:j + 65][:-1], nd[j + 1:j + 65]
-            d = _seg_bore(Q, a[:, :3], b[:, :3], a[:, 3], b[:, 3], a[:, 4], b[:, 4], hm, k[15])
+            d = _chunk_bore(Q, nd, j, hm, k[15], k[0] + k[6] + 1.0)
             best = np.minimum(best, d.min(1))
         bore[live] = best
     q = np.abs(P - 0.5 * (lo + hi)) - 0.5 * (hi - lo)
@@ -900,7 +1022,9 @@ def manifold_sdf(P, k, parts=("struts", "pads", "bosses", "bolts", "feet")):
     if "feet" in parts:
         for ft in k[of:of + 7 * nft].reshape(-1, 7):
             holes = np.minimum(holes, _foot_hole(P, ft, lo[1]))
-    return np.maximum(body, -holes)
+    # deep in the metal the holes only bound the depth: capping them a millimetre past
+    # the wall keeps the estimate conservative and drops the sweep's error near bend centres
+    return np.maximum(body, -np.minimum(holes, wall + 1.0))
 
 
 def bore_field(P, k):
@@ -918,8 +1042,7 @@ def bore_field(P, k):
         s0, n = int(k[t]), int(k[t + 1])
         nd = nodes[s0:s0 + n]
         for j in range(0, n - 1, 64):
-            a, b = nd[j:j + 65][:-1], nd[j + 1:j + 65]
-            d = _seg_bore(P, a[:, :3], b[:, :3], a[:, 3], b[:, 3], a[:, 4], b[:, 4], k[7], k[15])
+            d = _chunk_bore(P, nd, j, k[7], k[15], k[0] + k[6] + 1.0)
             bore = np.minimum(bore, d.min(1))
     return bore
 
@@ -940,26 +1063,93 @@ fn PFX_cap(p: vec3<f32>, q: vec3<f32>, r: f32, w: f32, hm: f32) -> f32 {
     return PFX_tear(length(d.xz), d.y, r, w, hm);
 }
 
-fn PFX_seg(p: vec3<f32>, qa: vec3<f32>, qb: vec3<f32>, ra: f32, rb: f32, wa: f32, wb: f32, hm: f32, wc: f32) -> f32 {
-    let ba = qb - qa;
-    let l2 = max(dot(ba, ba), 1e-12);
-    let ln = sqrt(l2);
-    let hr = dot(p - qa, ba) / l2;
-    let h = clamp(hr, 0.0, 1.0);
-    let v = p - (qa + hr * ba);
-    let t = ba / ln;
+fn PFX_prism(p: vec3<f32>, q: vec3<f32>, t: vec3<f32>, r: f32, g: f32, w0: f32, hm: f32) -> f32 {
+    let d = p - q;
+    let s = dot(d, t);
+    let v = d - s * t;
     var up = vec3<f32>(0.0, 1.0, 0.0) - t.y * t;
     let ul = length(up);
-    var w = wa;
+    var w = w0;
     if (ul < 1e-4) { up = vec3<f32>(1.0, 0.0, 0.0); w = 0.0; } else { up = up / ul; }
     let qv = dot(v, up);
-    let qu = length(v - qv * up);
-    let rh = ra + h * (rb - ra);
-    let d2 = PFX_tear(qu, qv, rh, w, hm);
-    let run = SEG_EXT * clamp((0.7 - abs(t.y)) * 10.0, 0.0, 1.0) * clamp(qv / rh, 0.0, 1.0);
-    let ex = (abs(hr - 0.5) - 0.5) * ln - run;
-    let tube = min(max(d2, ex), 0.0) + length(max(vec2<f32>(d2, ex), vec2<f32>(0.0)));
-    return min(tube, min(PFX_cap(p, qa, ra, max(wa, wc), hm), PFX_cap(p, qb, rb, max(wb, wc), hm)));
+    return PFX_tear(length(v - qv * up), qv, max(r + g * s, 0.05), w, hm);
+}
+
+fn PFX_seg(p: vec3<f32>, qa: vec3<f32>, qb: vec3<f32>, ra: f32, rb: f32, wa: f32, wb: f32, hm: f32, wc: f32,
+           ta: vec3<f32>, tb: vec3<f32>, first: bool, last: bool, wp: f32, wn: f32, far: f32) -> f32 {
+    // the swept segment (see _seg_bore)
+    let ba = qb - qa;
+    let l2 = max(dot(ba, ba), 1e-12);
+    let pa = p - qa;
+    let dt = tb - ta;
+    let A = dot(pa, ta);
+    let B = dot(pa, dt) - dot(ba, ta);
+    let C = -dot(ba, dt);
+    let disc = B * B - 4.0 * A * C;
+    var sg = 1.0;
+    if (B < 0.0) { sg = -1.0; }
+    let den = B + sg * sqrt(max(disc, 0.0));
+    var h = -1.0;
+    if (abs(den) > 1e-12) { h = -2.0 * A / den; }
+    // the centre on the Hermite curve through qa, qb with tangents ta, tb: two Newton steps (see _seg_bore)
+    let ln = sqrt(l2);
+    let La = ln * ta;
+    let Lb = ln * tb;
+    for (var it = 0; it < 2; it = it + 1) {
+        let x = clamp(h, -0.5, 1.5);
+        let x2 = x * x;
+        let x3 = x2 * x;
+        let cen = (2.0 * x3 - 3.0 * x2 + 1.0) * qa + (x3 - 2.0 * x2 + x) * La + (-2.0 * x3 + 3.0 * x2) * qb + (x3 - x2) * Lb;
+        let dcen = (6.0 * x2 - 6.0 * x) * (qa - qb) + (3.0 * x2 - 4.0 * x + 1.0) * La + (3.0 * x2 - 2.0 * x) * Lb;
+        let Th = ta + x * dt;
+        let q = p - cen;
+        let fd = -dot(dcen, Th) + dot(q, dt);
+        h = x;
+        if (abs(fd) > 1e-9) { h = x - dot(q, Th) / fd; }
+    }
+    let hc = clamp(h, 0.0, 1.0);
+    let c2 = hc * hc;
+    let c3 = c2 * hc;
+    let cen = (2.0 * c3 - 3.0 * c2 + 1.0) * qa + (c3 - 2.0 * c2 + hc) * La + (-2.0 * c3 + 3.0 * c2) * qb + (c3 - c2) * Lb;
+    let T = normalize(ta + hc * dt);
+    var v = p - cen;
+    v = v - dot(v, T) * T;
+    var up = vec3<f32>(0.0, 1.0, 0.0) - T.y * T;
+    let ul = length(up);
+    // crown weight: Catmull-Rom through the nodes, held between wa and wb (see _crown_blend)
+    let h2 = hc * hc;
+    let h3 = h2 * hc;
+    var w = (2.0 * h3 - 3.0 * h2 + 1.0) * wa + (h3 - 2.0 * h2 + hc) * 0.5 * (wb - wp)
+          + (-2.0 * h3 + 3.0 * h2) * wb + (h3 - h2) * 0.5 * (wn - wa);
+    w = clamp(w, min(wa, wb), max(wa, wb));
+    if (ul < 1e-4) { up = vec3<f32>(1.0, 0.0, 0.0); w = 0.0; } else { up = up / ul; }
+    let qv = dot(v, up);
+    let d2 = PFX_tear(length(v - qv * up), qv, ra + hc * (rb - ra), w, hm);
+    let reach = max(ra, rb) * (1.0 + hm) + 0.125 * ln * length(dt);
+    let hs = clamp(dot(pa, ba) / l2, 0.0, 1.0);
+    let rad = length(pa - hs * ba);
+    let eb = dot(p - qb, tb);
+    let ex = max(-A, eb);
+    let lb = max(rad - reach, ex);
+    var res = lb;
+    let edge = reach + far;
+    let near = rad < edge;
+    if (near && disc >= 0.0 && h >= -1e-3 && h <= 1.001) {
+        res = min(d2, lb + edge - rad);
+    } else if (near) {
+        res = lb + edge - rad;      // >= far: the neighbour's value is exact here
+        if ((-A > 0.0 && first) || (eb > 0.0 && last)) {
+            res = min(select(ex, length(vec2<f32>(d2, ex)), d2 > 0.0), lb + edge - rad);
+        }
+    }
+    let g = (rb - ra) / ln;
+    if (first) {
+        res = min(res, max(PFX_cap(p, qa, ra, max(wa, wc), hm), PFX_prism(p, qa, ta, ra, g, wa, hm)));
+    }
+    if (last) {
+        res = min(res, max(PFX_cap(p, qb, rb, max(wb, wc), hm), PFX_prism(p, qb, tb, rb, g, wb, hm)));
+    }
+    return res;
 }
 
 fn PFX_smin(a: f32, c: f32, k: f32) -> f32 {
@@ -1033,10 +1223,21 @@ WGSL_BODY = """
             let ra = k[ia + 3u];
             let rb = k[ib + 3u];
             // a sphere round the segment holds its bore: skip it if it can't win (never changes the min)
-            if (length(p - 0.5 * (qa + qb)) - 0.5 * length(qb - qa) - max(ra, rb) * (1.0 + hm) - SEG_EXT > max(bore, 0.0)) {
+            if (length(p - 0.5 * (qa + qb)) - 0.5 * length(qb - qa) - max(ra, rb) * (1.0 + hm) > max(bore, 0.0)) {
                 continue;
             }
-            bore = min(bore, PFX_seg(p, qa, qb, ra, rb, k[ia + 4u], k[ib + 4u], hm, wc));
+            // node tangents: the bisector of the bend at each node, the segment itself at a channel's ends
+            let e = normalize(qb - qa);
+            var ta = e;
+            var tb = e;
+            if (i > s0) { ta = normalize(e + normalize(qa - vec3<f32>(k[ia - 5u], k[ia - 4u], k[ia - 3u]))); }
+            if (i + 2u < s0 + n) { tb = normalize(e + normalize(vec3<f32>(k[ib + 5u], k[ib + 6u], k[ib + 7u]) - qb)); }
+            var wp = k[ia + 4u];
+            var wn = k[ib + 4u];
+            if (i > s0) { wp = k[ia - 1u]; }
+            if (i + 2u < s0 + n) { wn = k[ib + 9u]; }
+            bore = min(bore, PFX_seg(p, qa, qb, ra, rb, k[ia + 4u], k[ib + 4u], hm, wc, ta, tb, i == s0, i + 2u == s0 + n,
+                                     wp, wn, k[0] + k[6] + 1.0));
         }
     }
     let qe = abs(p - 0.5 * (lo + hi)) - 0.5 * (hi - lo);
@@ -1099,19 +1300,20 @@ WGSL_BODY = """
         let d = length(vec2<f32>(p.x - k[s], p.z - k[s + 1u])) - k[s + 5u];
         holes = min(holes, max(max(d, (d + p.y - lo.y - k[s + 6u]) * 0.70710678), lo.y - 2.0 - p.y));
     }
-    return max(body, -holes);
+    return max(body, -min(holes, wall + 1.0));
 """
 
 
-WGSL_HELPERS = WGSL_HELPERS.replace("SEG_EXT", f"{SEG_EXT:.6f}")
-WGSL_BODY = WGSL_BODY.replace("SEG_EXT", f"{SEG_EXT:.6f}")
 
 
 class Manifold(CustomSDF):
     """A routed manifold: tube walls, struts, pads and bosses, minus the bores."""
     WGSL = WGSL_BODY
     HELPERS = WGSL_HELPERS
-    LIPSCHITZ = 1.1             # margin over the measured 1.0 (an exact union of exact shapes)
+    # The swept bore reads its distance in the section plane, which overestimates on
+    # the inside of a bend whose section narrows or loses its crown: measured 1.27 on
+    # the default part, in the bends down into the valve pads (inside the pads' metal).
+    LIPSCHITZ = 1.35
 
     def __init__(self, spec: ManifoldSpec, routes, struts, flow=False, feet=None, **kw):
         super().__init__(**kw)
