@@ -17,14 +17,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
 - **The AM showcase is now a printed SCARA arm link.** `Examples/Advanced/example_am_showcase.py` replaces the
   bearing pedestal with the inner link of a SCARA arm in AlSi10Mg (LPBF). It replaces a link built from 6061-T6
   stock (hub rings and a 50 x 30 x 3 tube) with the same interfaces: axes 200 mm apart, 56 mm deep, 42 H7 and
-  32 H7 pilot bores with 8 and 6 M4 tapped holes, both flanges on one face, finished in one setup. The link prints
-  as mounted: a flat 3.5 mm base plate on the bed, sandwich sides and a 50 deg gable roof (1.5 mm skins round a
-  BCC lattice graded from 1.0 to 0.8 mm struts), a cable channel that narrows to a slot between the bolt holes
-  through each hub, tapped holes in solid bosses ending in cones, and a drain each side of each hub. A Timoshenko
-  cantilever integrated over sections sampled from the SDFs reports 425 g against 753 g, 1.07x the sag and twist
-  stiffness, 1.5x in-plane: 1.9x the sag stiffness per gram. The actuators and a cable loom are unprinted
-  references on the finished part. `Tests/test_example_am_showcase.py` is rewritten as S1-S10 (parity, bores and
-  stock, tapped holes, overhang, islands, walls, powder, the comparison, Lipschitz, cutaway and bounds).
+  32 H7 pilot bores with 8 and 6 M4 holes, both flanges on one face, finished in one setup. The link is a hollow
+  bone: a thin-walled shaft (2.1 to 1.9 mm, a web splitting it into two cells) that necks into both hubs and
+  swells and slims between them, slim hub tubes with filleted flanges and rounded rims, and large blends between
+  them. The cables run inside through ports into the cells, and nothing goes through the walls. It prints
+  standing on end with no support: teardrop keels under the hubs and flanges, bores printed with a pointed roof
+  and bored, holes drilled after, and the ports drain the cells into the bores. A Timoshenko cantilever
+  integrated over sections sampled from the SDF reports 475 g against 753 g (1.6x lighter), 1.02x the sag,
+  1.07x the twist and 1.31x the in-plane stiffness. The actuators and the cable bundle are unprinted references
+  on the finished part. `Tests/test_example_am_showcase.py` is S1-S10 (parity, bores and stock, drilled holes,
+  overhang, layer support, walls, powder, the comparison, Lipschitz, mounting, cutaway and bounds).
 - **Examples.** The multilamination micromixer (`example_organic_mixer.py`): the outlet port moves from the chip's side to its bottom
   face, on the inlets' axis, so the chip sits inline (the outlet bore and the upward-facing pilot are crowned with
   45 deg cones, and the chip is 3 mm thinner); the forks blend over 2.5x the parent branch's radius, up from 1x.

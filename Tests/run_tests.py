@@ -720,7 +720,7 @@ SUITES: list[dict] = [
     {
         "name":    "example_am_showcase",
         "file":    "test_example_am_showcase.py",
-        "desc":    "AM showcase (printed SCARA arm link, CustomSDF on WGSL): S1 NumPy = WGSL, S2 H7 bores and machining stock, S3 tapped holes in bosses and reference clearance, S4 overhang <= 45 deg, S5 no islands, S6 skin/base/strut walls and lattice fill, S7 no sealed pockets (drains), S8 cantilever model vs closed form, >= 1.5x lighter and as stiff as the stock-built link, S9 Lipschitz, S10 cutaway, references and bounds",
+        "desc":    "AM showcase (printed SCARA arm link, a hollow bone; CustomSDF on WGSL): S1 NumPy = WGSL, S2 H7 bores and machining stock, S3 drilled holes and reference clearance, S4 overhang <= 45 deg, S5 every layer supported, S6 shaft walls, web and hub tubes, S7 no sealed pockets (cable ports drain the cells), S8 beam model vs closed form, >= 1.5x lighter and at least as stiff as the stock-built link, S9 Lipschitz, S10 mounting, cutaway, references and bounds",
         "timeout": 300,
     },
     {
