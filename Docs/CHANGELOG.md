@@ -11,7 +11,12 @@ Most recent work at the top. Dates are approximate (derived from git log).
   multilamination micromixer (`example_organic_mixer.py`): the outlet port moves from the chip's side to its bottom
   face, on the inlets' axis, so the chip sits inline (the outlet bore and the upward-facing pilot are crowned with
   45 deg cones, and the chip is 3 mm thinner); the forks blend over 2.5x the parent branch's radius, up from 1x.
-  `example_fractal_mixer.py` and its suite are removed: the organic mixer covers the same ground.
+  `example_fractal_mixer.py` and its suite are removed: the organic mixer covers the same ground. The scan-to-mould
+  example (`example_mesh_lattice_mould.py`) pours the bunny upside down: the open 55 x 82 mm riser on its back is now
+  a blind, dome-topped 45 mm riser in an insulating sleeve, with a printed pencil core, standing on the base face
+  (cut off when the base is faced); the ingates rise into the head, and the vents move from the ear tips to the
+  pose's one air trap (under the chin) and the base face. The metal poured falls from 1,173 g to 849 g. The suite
+  checks the cavity in the new pose, measures the sleeved riser's modulus and checks its sleeve clears the casting.
 - **`Scene.grid_detail`: a finer SDF cache where the surface is.** With `sdf_cache=True` a march step is one grid
   lookup however many objects the scene has, but the surface is only as sharp as the grid's pitch, and a finer grid
   costs memory and bake time with the cube of the refinement. `Scene(sdf_cache=True, grid_detail=f)` (or

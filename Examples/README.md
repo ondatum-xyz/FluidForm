@@ -351,7 +351,9 @@ with no sealed powder. A binder-jet sand mould casts it in A356: a cavity grown
 1.3% for shrinkage with 2 mm machining stock, a Bernoulli-tapered sprue, a
 50 mm ceramic foam filter and a bottom-gated runner. Metal enters the cavity at
 0.40 m/s, under Campbell's 0.5 m/s, against 1.54 m/s in a conventional
-top-poured block mould (3.9x). A Chvorinov riser feeds the thickest section.
+top-poured block mould (3.8x). The bunny is poured upside down, so a blind,
+dome-topped riser in an insulating sleeve (Chvorinov-sized, 45 mm) stands on
+the machined base, over the thickest section, and comes off when the base is faced.
 The middle object is the casting as poured. Every part is one `CustomSDF`
 reading the bunny's distance (WGSL plus NumPy). `--export [--res N]`
 writes the lattice, drag and cope as STL, and `--render out.png` path-traces
