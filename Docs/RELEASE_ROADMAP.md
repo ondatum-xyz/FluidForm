@@ -191,11 +191,20 @@ For the owner:
 
 1. **The account's commit email for merges.** A pull request merged on
    GitHub (the site or `gh pr merge`) is authored with the account's primary
-   email, which put a personal address back on two merge commits (#300,
-   #301). Settings → Emails: keep the address private and use the noreply
-   address for web-based operations. Then rewrite those two commits, or
-   leave them; do it before going public or not at all.
-2. **Actions settings.** A public repository with a self-hosted runner
+   email, which put a personal address on the merge commits of #300 and #301
+   (rewritten to `noreply@ondatum.xyz` on 30 November 2026). Settings →
+   Emails: keep the address private and use the noreply address for
+   web-based operations, or merge locally and push.
+2. **Pull request refs still hold the old history.** GitHub keeps
+   `refs/pull/N/head` and `refs/pull/N/merge` for every pull request, read
+   only, and they still point at the commits from before the 28 November
+   rewrite: 165 of them reach a personal address and 153 the old
+   `Renders/cinematic_orbit.mp4`. Anyone can fetch them once the repository
+   is public. Only GitHub Support can remove them (ask them to purge the
+   cached views and pull request refs after a history rewrite); the other
+   way out is a new repository with only the clean branches and tags pushed,
+   which loses the pull requests.
+3. **Actions settings.** A public repository with a self-hosted runner
    depends on fork pull requests needing approval before they run
    (`Docs/TESTING.md`). GitHub only shows that setting on a public
    repository, and its default covers first-time contributors only, so:
@@ -203,14 +212,14 @@ For the owner:
    Settings → Actions → General → "Approval for running fork pull request
    workflows from contributors" to require approval for all outside
    collaborators, then start the runners again.
-3. **Private vulnerability reporting.** Settings → Code security: turn it
+4. **Private vulnerability reporting.** Settings → Code security: turn it
    on; `SECURITY.md` sends reporters there.
-4. **Where the wiki is published.** `wiki/` uses GitHub-wiki links
+5. **Where the wiki is published.** `wiki/` uses GitHub-wiki links
    (`[Installation](Installation)`), which only resolve on a GitHub wiki.
    Either enable the wiki and push `wiki/` to it, or convert the links and
    publish with MkDocs on GitHub Pages.
-5. **Description and topics** on the repository page.
-6. **Open issues.** #114, #221: keep as the public roadmap or close.
+6. **Description and topics** on the repository page.
+7. **Open issues.** #114, #221: keep as the public roadmap or close.
 
 ## Phase 6 — Public release
 
