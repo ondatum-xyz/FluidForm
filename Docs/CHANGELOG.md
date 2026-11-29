@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+## 0.4.2 (30 November 2026)
+
+A patch release after 0.4.1. Scene files now keep every operator and record their format (format 2; format 1 files
+still load), `Scene.grid_detail` sharpens the SDF cache where the surface is, and a batch of load, import and UI
+fixes from the release review. One default changes: scenes open in the new low-resolution render mode
+(`render_mode="low"`); pass `render_mode="full"` for the path-traced look. The AM showcase is now a printed SCARA
+arm link, and the repository has the files outside contributors need.
+
 - **A low-resolution render mode for quick previews.** `scene.render_mode = "low"` (or `Scene(render_mode="low")`,
   or Look: Low on the Render tab) draws every surface opaque, non-metallic and without clearcoat, and ends each
   path at its first hit: direct light plus ambient, no glass, refraction or reflections. With no bounced light to
@@ -622,7 +630,7 @@ WGSL is the only renderer. Breaking for code that reached into Taichi's renderer
 
 ## 0.2.0 (12 November 2026)
 
-`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.2.0"`.
+`pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.2.0"`.
 
 The window renders with WGSL on wgpu: a progressive path tracer that compiles in about a second, with
 the controls panel, picking, the build volume and slices, HDRI, fluids and point clouds. Fluids
@@ -1270,7 +1278,7 @@ material conditions without a version bump).
 
 ## 0.1.1 (10 October 2026)
 
-`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.1"`.
+`pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.1.1"`.
 
 - **`fluidform.api` re-exports `MaterialsLibrary` and `Material`.** The
   material presets (aluminum, the glasses, ...) and the material struct were
@@ -1544,7 +1552,7 @@ propulsion analysis it carried is gone.
 ## 0.1.0 (2 October 2026, first tagged version)
 
 The first version other projects can install from a tag:
-`pip install "fluidform @ git+https://github.com/GibbinsJosh/FluidForm@v0.1.0"`.
+`pip install "fluidform @ git+https://github.com/ondatum-xyz/FluidForm@v0.1.0"`.
 
 - **Packaging:** the version is set once, in `fluidform/__init__.py`
   (`fluidform.__version__`). `setup.cfg` now lists every runtime dependency
