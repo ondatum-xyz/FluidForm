@@ -23,9 +23,9 @@ P3  Blended, it only ever gets smaller than the sharp union (a fillet adds
     material) and by less than the blend allows, and stays 1-Lipschitz
 P4  Too dense a tree (channels would collide) is refused
 
-(F5 and E1-E7 tested the fractal heat exchanger example, which was removed.
-The fractal mixer example has its own suite. P1-P4 were in the scramjet
-example's suite, also removed.)
+(F5 and E1-E7 tested the fractal heat exchanger example, and the fractal
+mixer example had its own suite; both were removed. P1-P4 were in the
+scramjet example's suite, also removed.)
 
 Run:
     python Tests/run_tests.py fractal_manifold

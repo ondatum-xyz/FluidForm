@@ -6,6 +6,42 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **A low-resolution render mode for quick previews.** `scene.render_mode = "low"` (or `Scene(render_mode="low")`,
+  or Look: Low on the Render tab) draws every surface opaque, non-metallic and without clearcoat, and ends each
+  path at its first hit: direct light plus ambient, no glass, refraction or reflections. With no bounced light to
+  fill them, cast shadows keep half the light and the ambient is 3 times its full-look weight. A pixel's
+  inside settles in about 4 samples, so the window goes idle quickly; `render_image` follows the mode too. It is the
+  default: the materials are not changed, and `"full"` gives back the path-traced look exactly. A reference
+  image keeps its opacity. The path kernel reads the mode from `C[158]` (`PathSession.low`). Checks L1-L7 of
+  the new `low_res_mode` suite.
+- **The AM showcase is now a printed SCARA arm link.** `Examples/Advanced/example_am_showcase.py` replaces the
+  bearing pedestal with the inner link of a SCARA arm in AlSi10Mg (LPBF). It replaces a link built from 6061-T6
+  stock (hub rings and a 50 x 30 x 3 tube) with the same interfaces: axes 200 mm apart, 56 mm deep, 42 H7 and
+  32 H7 pilot bores with 8 and 6 M4 tapped holes, both flanges on one face, finished in one setup. The link prints
+  as mounted: a flat 3.5 mm base plate on the bed, sandwich sides and a 50 deg gable roof (1.5 mm skins round a
+  BCC lattice graded from 1.0 to 0.8 mm struts), a cable channel that narrows to a slot between the bolt holes
+  through each hub, tapped holes in solid bosses ending in cones, and a drain each side of each hub. A Timoshenko
+  cantilever integrated over sections sampled from the SDFs reports 425 g against 753 g, 1.07x the sag and twist
+  stiffness, 1.5x in-plane: 1.9x the sag stiffness per gram. The actuators and a cable loom are unprinted
+  references on the finished part. `Tests/test_example_am_showcase.py` is rewritten as S1-S10 (parity, bores and
+  stock, tapped holes, overhang, islands, walls, powder, the comparison, Lipschitz, cutaway and bounds).
+- **Examples.** The multilamination micromixer (`example_organic_mixer.py`): the outlet port moves from the chip's side to its bottom
+  face, on the inlets' axis, so the chip sits inline (the outlet bore and the upward-facing pilot are crowned with
+  45 deg cones, and the chip is 3 mm thinner); the forks blend over 2.5x the parent branch's radius, up from 1x.
+  `example_fractal_mixer.py` and its suite are removed: the organic mixer covers the same ground. The scan-to-mould
+  example (`example_mesh_lattice_mould.py`) pours the bunny upside down: the open 55 x 82 mm riser on its back is now
+  a blind, dome-topped 45 mm riser in an insulating sleeve, with a printed pencil core, standing on the base face
+  (cut off when the base is faced); the ingates rise into the head, and the vents move from the ear tips to the
+  pose's one air trap (under the chin) and the base face. The metal poured falls from 1,173 g to 849 g. The suite
+  checks the cavity in the new pose, measures the sleeved riser's modulus and checks its sleeve clears the casting.
+  The hydraulic manifold (`example_manifold.py`): its bores rippled, with a crease and a step at every 2 mm node
+  where a channel bent, narrowed or changed its crown. The bores are now swept: the section plane turns smoothly
+  between the nodes along a Hermite centre line, with the radius and crown blended, so the walls are smooth. The
+  crown fades two nodes further up a climb (a crown shrinking uphill flattened the ceiling past 45 deg), and the
+  router plans for that crown. Channels narrow to their smaller port over half the free curve, up from a quarter.
+  The router's bend cap stiffens with its clearance penalty. Deep in the metal the holes are capped a millimetre
+  past the wall. `Manifold.LIPSCHITZ` goes from 1.1 to 1.35: on the inside of the bends down into the valve pads,
+  the plane distance overestimates (measured 1.27, inside the pads' metal).
 - **`Scene.grid_detail`: a finer SDF cache where the surface is.** With `sdf_cache=True` a march step is one grid
   lookup however many objects the scene has, but the surface is only as sharp as the grid's pitch, and a finer grid
   costs memory and bake time with the cube of the refinement. `Scene(sdf_cache=True, grid_detail=f)` (or

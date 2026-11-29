@@ -494,6 +494,10 @@ class Viewer:
         if self.session.max_bounces != int(sc.rt_max_bounces):        # the Render tab's slider
             self.session.max_bounces = int(sc.rt_max_bounces)
             self.session.mark_scene_dirty()
+        low = sc.render_mode == "low"
+        if self.session.low != low:                                   # Scene.render_mode
+            self.session.low = low
+            self.session.mark_scene_dirty()
         changed = self.session.frame(cam.pos, cam.target, moving=cam.is_moving, over_ui=cam.is_over_ui)
         sc._rt_frame_count = self.session.samples_per_pixel
         self.idle = not changed and not cam.is_moving

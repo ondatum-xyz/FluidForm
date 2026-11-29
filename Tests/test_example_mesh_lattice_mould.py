@@ -17,8 +17,8 @@ S4  Printable (lattice): one solid, no islands; the thinnest strut at least
     of wall
 S5  Against the same bunny sintered solid: at least 2x lighter, and at least
     as stiff per gram in bending (both ways) and compression
-S6  The casting: the cavity holds the scan grown by the shrinkage with the
-    machining stock under the base; the metal is one body from basin to
+S6  The casting: the cavity holds the scan grown by the shrinkage, upside
+    down, with the machining stock on the base; the metal is one body from basin to
     cavity, riser and vents; each ingate runs from the runner into the
     cavity; the filter seat fits the standard filter with its clearance and a
     ledge under it
@@ -29,8 +29,10 @@ S7  Printable (mould): drag and cope are each one solid; every cavity and
 S8  Against the conventional top-poured mould: metal enters the cavity under
     Campbell's 0.5 m/s (from the choke and ingate areas measured off the
     field), the baseline's falling stream is over it, and at least 2x faster;
-    the riser out-lasts the casting (modulus at least 1.2x, measured) and
-    holds the feed metal it needs
+    the sleeved riser out-lasts the casting (modulus at least 1.2x, from its
+    measured diameter) and holds the feed metal it needs; it stands wholly on
+    the base face over the hot spot (the mould is poured upside down), its
+    sleeve clears the casting and it stays inside the cope
 
 Run:
     python Tests/run_tests.py example_mesh_lattice_mould
@@ -256,11 +258,12 @@ def test_casting():
     B = E._bunny_fn(G.bunny)
     Q = G.lo + RNG.random((80_000, 3)) * (G.hi - G.lo)
     Q = Q[B(Q) < -0.05]
-    _assert((metal.local(Q * E.SHRINK, "numpy") < 0).all(), f"the cavity holds the scan grown {100 * (E.SHRINK - 1):.1f}%")
+    pose = lambda q: E.flip(q, G.flip_h) * E.SHRINK          # the bunny's frame to the mould's (poured upside down)
+    _assert((metal.local(pose(Q), "numpy") < 0).all(), f"the cavity holds the scan grown {100 * (E.SHRINK - 1):.1f}%, upside down")
     foot = Q[(Q[:, 1] < 1.0) & (B(Q + np.array([0.0, 1.0, 0.0])) < -1.0)][:500]
     st = foot.copy()
     st[:, 1] = -0.5 * E.STOCK
-    _assert(len(st) > 0 and (metal.local(st * E.SHRINK, "numpy") < 0).all(), f"{E.STOCK:g} mm machining stock under the base")
+    _assert(len(st) > 0 and (metal.local(pose(st), "numpy") < 0).all(), f"{E.STOCK:g} mm machining stock on the base")
 
     ax, P, shape = _metal_grid()
     solid = (_field(metal, P) < 0).reshape(shape)
@@ -268,8 +271,8 @@ def test_casting():
     _assert(n == 1, "the metal is one body: basin, sprue, filter, runner, ingates, cavity, riser, vents",
             f"{n} pieces" if n != 1 else "")
     ok = True
-    for x, z in G.gates:
-        ys = np.linspace(G.y_well_bot + E.RUNNER_H - 0.5, G.y_p + 1.0, 60)
+    for (x, z), yt in zip(G.gates, G.gate_tops):
+        ys = np.linspace(G.y_well_bot + E.RUNNER_H - 0.5, yt + 0.5, 80)
         ok &= (metal.local(np.stack([np.full_like(ys, x), ys, np.full_like(ys, z)], 1), "numpy") < 0).all()
     _assert(ok, "each ingate runs from the runner into the cavity")
 
@@ -324,7 +327,8 @@ def test_mould_printable():
         P = P[_field(metal, P) < 1.8]
         sub = np.stack(np.meshgrid(*[np.arange(-0.75, 1.0, h)] * 3, indexing="ij"), -1).reshape(-1, 3)
         P = (P[:, None, :] + sub[None]).reshape(-1, 3)
-        P = P[_field(metal, P) < 0]
+        if len(P):
+            P = P[_field(metal, P) < 0]
         if len(P):
             face = G.block_lo[axis] if side < 0 else G.block_hi[axis]
             wall = min(wall, np.abs(P[:, axis] - face).min())
@@ -361,14 +365,34 @@ def test_casting_headline():
             f"{v:.2f} m/s from a {a_c:.0f} mm^2 choke and {a_g:.0f} mm^2 of ingates")
     _assert(base["v_entry"] > E.V_CRIT and base["v_entry"] / v >= 2.0, "the top-poured stream is over it, at least 2x faster",
             f"{base['v_entry']:.2f} m/s after a {base['fall_mm']:.0f} mm fall, {base['v_entry'] / v:.1f}x")
-    a_r = _slice_area(metal, (G.hot[0], G.hot[2]), 0.5 * G.riser_d + 2.0, G.riser_contact + 5.0, h=0.25)
+    # The riser's diameter, measured inside the sleeve; its modulus and volume from that.
+    a_r = _slice_area(metal, G.riser_xz, 0.5 * G.riser_d + 2.0, G.riser_sleeve_y + 0.5, h=0.25)
     d_r = 2.0 * math.sqrt(a_r / math.pi)
-    m_r = 1.5 * d_r / 7.0
+    m_r, vol_r = E.riser_modulus(d_r, 0.0, G.riser_shoulder - G.riser_sleeve_y)
     m_c = G.volume_mm3 / G.area_mm2
-    need = E.SHRINK_VOL * G.v_cavity / (E.FEED_EFF - E.SHRINK_VOL)
-    vol_r = a_r * 1.5 * d_r
-    _assert(m_r >= E.MOD_FACTOR * m_c and vol_r >= need, "the riser out-lasts the casting and holds its feed metal",
-            f"modulus {m_r:.1f} vs {m_c:.1f} mm; {vol_r / 1e3:.0f} cm^3 vs {need / 1e3:.0f} needed")
+    need = E.SHRINK_VOL * G.v_cavity / (E.SLEEVE_EFF - E.SHRINK_VOL)
+    _assert(m_r >= E.MOD_FACTOR * m_c and vol_r >= need, "the sleeved riser out-lasts the casting and holds its feed metal",
+            f"{d_r:.1f} mm: modulus {m_r:.1f} vs {m_c:.1f} mm; {vol_r / 1e3:.0f} cm^3 vs {need / 1e3:.0f} needed")
+    # It stands on the base face over the thickest section; nothing of it hangs below the face;
+    # the sleeve's seat stays clear of the casting.
+    hot_ok = math.hypot(G.hot[0] - G.riser_xz[0], G.hot[2] - G.riser_xz[1]) <= 0.5 * G.riser_d - 8.0 \
+        and G.hot[1] < G.riser_sleeve_y
+    a = np.linspace(0.0, 2.0 * math.pi, 72, endpoint=False)
+    ring = np.stack([G.riser_xz[0] + (0.5 * G.riser_d - 0.5) * np.cos(a), np.full_like(a, G.riser_sleeve_y - 0.6),
+                     G.riser_xz[1] + (0.5 * G.riser_d - 0.5) * np.sin(a)], 1)
+    hot_ok &= bool(metal.local(ring, "numpy").max() < 0)    # just under the face: casting all round
+    rng = np.random.default_rng(3)
+    n = 20000
+    ang = rng.uniform(0.0, 2.0 * math.pi, n)
+    rad = 0.5 * G.riser_d + rng.uniform(0.3, E.SLEEVE_T, n)
+    ys = rng.uniform(G.riser_sleeve_y + 0.3, G.riser_shoulder, n)
+    P = np.stack([G.riser_xz[0] + rad * np.cos(ang), ys, G.riser_xz[1] + rad * np.sin(ang)], 1)
+    clear = (metal.local(P, "numpy") > 0).all()
+    inside = G.riser_apex + E.SLEEVE_T < G.cope_top
+    _assert(hot_ok and clear and inside, "the riser stands on the base face over the hot spot, its sleeve clears the casting, "
+            "it stays in the cope",
+            f"axis {math.hypot(G.hot[0] - G.riser_xz[0], G.hot[2] - G.riser_xz[1]):.1f} mm off the hot spot; "
+            f"apex {G.riser_apex:.0f} mm, cope top {G.cope_top:.0f} mm")
 
 
 if __name__ == "__main__":

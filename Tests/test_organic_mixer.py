@@ -7,7 +7,8 @@ Example (Examples/Advanced/example_organic_mixer.py):
 S1  Every part is a CustomSDF (it has an IR form); its WGSL and NumPy formulas
     agree (2e-5, no sign flips); it is positive outside the bounds it reports
 S2  Every port opens into its own fluid: each inlet seat into its stem, the
-    outlet seat into the outlet bore; the seat round each opening is flat resin
+    outlet's crowned pilot into the outlet bore; each inlet seat is a flat
+    resin ring; the outlet port is on the inlets' axis, in the bottom face
 S3  Each fluid reaches all its slots from its own port (voxel flood fill of
     that fluid alone), and every slot opens on the channel face, alternating
     sample and reagent with the reagent's half slots at the walls
@@ -132,17 +133,23 @@ def test_ports():
         P = np.stack([t.x + rr * np.cos(th), np.full_like(th, D.y_seat - 0.05), t.z_port + rr * np.sin(th)], 1)
         Pab = P + [0, 0.1, 0]
         _assert(bool((ev(CHIP, P) < 0).all() and (ev(CHIP, Pab) > 0).all()), f"{t.name} seat is a flat resin ring")
-    bore = np.array([[E.X_SEAT - 0.3, D.y_out, 0.0]])
-    _assert(ev(M, bore)[0] < -0.2 and ev(CHIP, bore)[0] > 0, "outlet seat opens into the outlet bore")
+    # the outlet: an open path straight up the axis from the bottom face, through the pilot and the bore, into
+    # the narrow channel
+    ys = np.linspace(D.y_bot + 0.05, D.y_out + 0.2, 400)
+    col = np.stack([np.zeros_like(ys), ys, np.zeros_like(ys)], 1)
+    _assert(bool((ev(CHIP, col) > 0).all()), "outlet pilot opens into the outlet bore, on into the narrow channel")
+    _assert(ev(M, np.array([[0.0, D.y_oseat - 0.2, 0.0]]))[0] < -0.2, "the bore reaches the port's finished floor")
+    # resin round the bore just above the finished floor, so facing the floor flat leaves a seat
     th = RNG.random(4000) * 2 * math.pi
-    rr = E.OUT_BORE_R * math.sqrt(2) + 0.1 + RNG.random(4000) * (E.PILOT_R - E.OUT_BORE_R * math.sqrt(2) - 0.2)
-    P = np.stack([np.full_like(th, E.X_SEAT - 0.05), D.y_out + rr * np.sin(th), rr * np.cos(th)], 1)
-    _assert(bool((ev(CHIP, P) < 0).all() and (ev(CHIP, P + [0.1, 0, 0]) > 0).all()),
-            "outlet seat is a flat resin ring")
-    # every port's pilot is open to the outside
+    rr = E.OUT_BORE_R + 0.1 + RNG.random(4000) * (E.PILOT_R - E.OUT_BORE_R - 0.2)
+    P = np.stack([rr * np.cos(th), np.full_like(th, D.y_oseat + 0.05), rr * np.sin(th)], 1)
+    _assert(bool((ev(CHIP, P) < 0).all()), "resin round the bore above the outlet's finished floor")
+    # every port's pilot is open to the outside, and the outlet sits on the inlets' axis (between them)
     for t in (D.A, D.B):
         _assert(ev(CHIP, np.array([[t.x, D.y_top - 0.05, t.z_port]]))[0] > 0, f"{t.name} pilot opens on the top face")
-    _assert(ev(CHIP, np.array([[E.CHIP_T - 0.05, D.y_out, 0.0]]))[0] > 0, "outlet pilot opens on the +x face")
+    _assert(ev(CHIP, np.array([[0.0, D.y_bot + 0.05, 0.0]]))[0] > 0, "outlet pilot opens on the bottom face")
+    mid = 0.5 * np.array([D.A.x + D.B.x, D.A.z_port + D.B.z_port])
+    _assert(bool(np.allclose(mid, 0.0)), "outlet on the inlets' axis", f"inlets centred on (x, z) = {mid}")
 
 
 def test_reach_and_slots():

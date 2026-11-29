@@ -20,13 +20,17 @@ conventional way of making it:
 
   Printed sand mould for an aluminium casting (right)
       A binder-jetted sand mould (drag and cope) to gravity-cast the bunny in
-      A356. The cavity is the scan grown by the alloy's pattern-maker's
-      shrinkage, plus machining stock on the base. Metal goes in through a
-      basin, a Bernoulli-tapered sprue, a standard 50 x 50 x 22 mm ceramic
-      foam filter and a runner in the drag, and rises into the cavity from
-      below through two ingates sized to keep the metal under Campbell's
-      0.5 m/s critical velocity; an open riser sized by Chvorinov's rule
-      feeds the thickest section, and vents rise from the ear tips. Against
+      A356, poured upside down: ears down, base up. The cavity is the scan
+      grown by the alloy's pattern-maker's shrinkage, plus machining stock on
+      the base. Metal goes in through a basin, a Bernoulli-tapered sprue, a
+      standard 50 x 50 x 22 mm ceramic foam filter and a runner in the drag,
+      and rises into the head from below through two ingates sized to keep
+      the metal under Campbell's 0.5 m/s critical velocity. A blind,
+      dome-topped riser in an insulating sleeve, sized by Chvorinov's rule,
+      stands on the base face over the thickest section, so it comes off
+      when the base is faced and leaves no scar on the bunny; vents rise from
+      the one air trap in this pose (under the chin) and the base face.
+      Against
       the conventional top-poured two-part block mould (a sprue straight down
       into the back, which is where an earlier version of this example
       poured): nearly 4x slower metal entering the cavity, so no surface
@@ -82,7 +86,16 @@ Numbers and assumptions
     feeding     Chvorinov t = B (V/A)^2: riser modulus at least 1.2x the
                 casting's (Wlodawer); feed volume for 5% volumetric
                 solidification shrinkage at 14% riser efficiency (plain sand
-                feeder, Campbell). Open cylindrical riser, height 1.5 D.
+                feeder, Campbell) as the conventional mould would need; here the
+                riser sits in an insulating sleeve instead: 30% efficiency and
+                a modulus extension factor of 1.25 (typical insulating-sleeve
+                values; check the sleeve maker's data), M = V / (A_bare +
+                A_sleeved / 1.25). It is blind and dome-topped (a sphere is the
+                most modulus for its volume) and stands wholly on the base face,
+                its axis within its radius less 8 mm of the hot spot's, which is
+                about 30 mm under the face. A printed pencil core through the sleeve's
+                crown keeps it open to the air. Smallest diameter first, then
+                lowest.
     mould       printed silica sand, 1.5 g/cm^3; at least 20 mm of sand round
                 every cavity and channel. Cope lift from the metal
                 F = rho g (A H - V) (projected area A, head H above the
@@ -152,7 +165,10 @@ CD = 0.8                # sprue discharge coefficient
 T_FILL = 8.0            # s
 G = 9.81                # m/s^2
 SHRINK_VOL = 0.05       # volumetric solidification shrinkage
-FEED_EFF = 0.14         # plain sand riser efficiency
+SLEEVE_EFF = 0.30       # feeding efficiency of a riser in an insulating sleeve (plain sand: 0.14)
+SLEEVE_MEF = 1.25       # the sleeve's modulus extension factor (check the sleeve maker's data)
+SLEEVE_T = 8.0          # mm, sleeve wall (side and dome)
+PENCIL_DEPTH, PENCIL_R = 0.3, 6.0   # Williams pencil core: depth into the dome (x D), radius at the apex
 MOD_FACTOR = 1.2        # riser modulus / casting modulus
 FILTER = (50.0, 22.0)   # mm, ceramic foam filter: square side, thickness
 FILTER_CLEAR = 0.5      # mm, seat clearance
@@ -207,6 +223,30 @@ def _bunny_fn(bunny):
     return lambda q: np.asarray(bunny.evaluate(np.asarray(q, np.float64)), np.float64)
 
 
+def flip(q, flip_h):
+    """The bunny's frame to the pouring pose and back (its own inverse): turned
+    180 deg about x, so the base (y = 0) goes to the top (y = flip_h)."""
+    return np.asarray(q, np.float64) * np.array([1.0, -1.0, -1.0]) + np.array([0.0, flip_h, 0.0])
+
+
+def cavity_field(bunny_fn, u):
+    """The cavity in the bunny's frame (unscaled): the scan, plus the machining
+    stock under the base (its footprint run STOCK down)."""
+    up = np.array([0.0, STOCK, 0.0])
+    return np.minimum(bunny_fn(u), np.maximum(bunny_fn(u + up), u[:, 1] - 0.5))
+
+
+def riser_modulus(d, neck, hc):
+    """Effective modulus (mm) and volume (mm^3) of the riser above the casting: a
+    bare neck of height `neck`, then, inside the sleeve, a cylinder of height
+    `hc` under a hemispherical dome, all of diameter d. The sleeve's surfaces
+    cool as if SLEEVE_MEF smaller in modulus terms: M = V / (A_bare + A_sleeve / MEF)."""
+    r = 0.5 * d
+    v = math.pi * r * r * (neck + hc) + 2.0 / 3.0 * math.pi * r ** 3
+    a = 2.0 * math.pi * r * neck + (2.0 * math.pi * r * hc + 2.0 * math.pi * r * r) / SLEEVE_MEF
+    return v / a, v
+
+
 class Design:
     """Everything placed from the scan: lattice features, the gating system and
     its sizes (from the casting models), the mould blocks."""
@@ -253,39 +293,60 @@ class Design:
 
     # -- casting and mould -------------------------------------------------------
     def _casting(self):
-        s = SHRINK
-        D, h, ax = self.D, self.h, self.axes
-        inside = D < 0
+        """The mould is poured with the bunny upside down: ears down, base (and its
+        machining stock) up. The riser then sits on the flat base face, where it is
+        cut off when the base is faced, and the metal comes in low, into the head."""
+        from scipy import ndimage
+        s, h = SHRINK, self.h
         # Casting (room temperature) and cavity volumes; the stock adds the base slice.
-        foot = inside[:, 0, :]
+        foot = self.D[:, 0, :] < 0
         self.stock_mm3 = float(foot.sum() * h * h * STOCK)
         self.v_cast = self.volume_mm3 + self.stock_mm3                  # mm^3, as machined + stock
         self.v_cavity = self.v_cast * s ** 3
         self.modulus = (self.volume_mm3 / self.area_mm2)                # mm, V/A of the casting
-        self.y_p = -STOCK * s                                           # parting plane: the stock's underside
 
-        # Riser: the larger of the modulus and feed-volume diameters, rounded up to 5 mm.
-        d_mod = 7.0 * MOD_FACTOR * self.modulus / 1.5
-        v_r = SHRINK_VOL * self.v_cavity / (FEED_EFF - SHRINK_VOL)
-        d_feed = (4.0 * v_r / (1.5 * math.pi)) ** (1.0 / 3.0)
-        self.riser_d = 5.0 * math.ceil(max(d_mod, d_feed) / 5.0)
-        self.riser_d_mod, self.riser_d_feed = d_mod, d_feed
-        # Over the thickest section (the deepest point of the scan), on the back.
-        i, j, k = np.unravel_index(np.argmin(D), D.shape)
-        self.hot = np.array([ax[0][i], ax[1][j], ax[2][k]]) * s
-        self.hot_depth = float(-D[i, j, k] * s)
-        col = np.nonzero(inside[i, :, k])[0]
-        self.riser_y0 = float(ax[1][j] * s)                             # starts inside the casting
-        self.riser_contact = float(ax[1][col.max()] * s)                # top of the casting there
-        self.riser_top_min = self.riser_contact + 1.5 * self.riser_d
+        # The cavity's field (scan + stock, bunny units) on a grid in the pouring pose.
+        lo, hi = self.lo, self.hi
+        self.flip_h = float(lo[1] + hi[1])
+        cax = [np.arange(lo[0] + 0.5 * h, hi[0], h),
+               np.arange(lo[1] - 1.5, hi[1] + STOCK + 1.5, h),
+               np.arange(-hi[2] + 0.5 * h, -lo[2], h)]
+        P = np.stack(np.meshgrid(*cax, indexing="ij"), -1).reshape(-1, 3)
+        self.cax = cax
+        self.Dc = cavity_field(_bunny_fn(self.bunny), flip(P, self.flip_h)).reshape(tuple(len(a) for a in cax))
+        inside = self.Dc < 0
+        ny = inside.shape[1]
+        self._col_top = np.where(inside.any(axis=1), cax[1][ny - 1 - np.argmax(inside[:, ::-1, :], axis=1)], -np.inf)
+        self.clo = np.array([lo[0], self.flip_h - hi[1], -hi[2]]) * s   # the cavity's box, mould frame
+        self.chi = np.array([hi[0], self.flip_h - lo[1] + STOCK, -lo[2]]) * s
+        self.y_p = float(self.clo[1])                                   # parting plane: the ear tips
 
-        # Vents from the two ear tips.
-        peaks = _height_peaks(np.asarray(self.bunny.mesh.vertices))
-        self.vents = [(p[1] * s, p[2] * s, p[0] * s) for p in peaks[:2]]  # (x, z, y tip)
+        # Riser: blind, dome-topped, in an insulating sleeve, on the base face over the
+        # thickest section (the deepest point of the scan).
+        i, j, k = np.unravel_index(np.argmin(self.Dc), self.Dc.shape)
+        self.hot = np.array([cax[0][i], cax[1][j], cax[2][k]]) * s
+        self.hot_depth = float(-self.Dc[i, j, k] * s)
+        self._size_riser()
+
+        # Vents: from every local high point of the cavity's ceiling below the base face
+        # (an air trap: in this pose, under the chin), and from the base face's corner
+        # farthest from the riser.
+        X, Z = np.meshgrid(cax[0], cax[2], indexing="ij")
+        top = self._col_top
+        face = float(top.max())
+        peak = (top == ndimage.maximum_filter(top, size=9)) & np.isfinite(top) & (top < face - 1.0)
+        lab, n = ndimage.label(peak)
+        self.vents = []
+        for c in ndimage.center_of_mass(peak, lab, range(1, n + 1)):
+            a, b = int(round(c[0])), int(round(c[1]))
+            self.vents.append((cax[0][a] * s, cax[2][b] * s, top[a, b] * s))
+        clear = ndimage.distance_transform_edt(top >= face - 0.5) * h
+        far = np.where(clear >= VENT_R + 2.0, np.hypot(X * s - self.riser_xz[0], Z * s - self.riser_xz[1]), -1.0)
+        a, b = np.unravel_index(np.argmax(far), far.shape)
+        self.vents.append((cax[0][a] * s, cax[2][b] * s, face * s))     # (x, z, y tip)
 
         # Heights.
-        cast_top = self.hi[1] * s
-        self.cope_top = max(cast_top + SAND_WALL, self.riser_top_min)
+        self.cope_top = max(self.chi[1], self.riser_apex + SLEEVE_T) + SAND_WALL
         self.basin_top = self.cope_top + BASIN_H
         self.y_level = self.basin_top - 5.0                             # metal level in the basin
         fs, ft = FILTER
@@ -295,54 +356,107 @@ class Design:
         self.y_well_bot = self.y_p - self.seat_h - WELL_H
         self.drag_bot = self.y_well_bot - SAND_WALL
 
-        # Sprue and filter beyond the casting's -x end, on the footprint's z centre.
-        fz = ax[2][np.nonzero(foot.any(axis=0))[0]]
-        fx = ax[0][np.nonzero(foot.any(axis=1))[0]]
-        self.sprue_z = 0.5 * (fz.min() + fz.max()) * s
-        self.sprue_x = self.lo[0] * s - SAND_WALL - 0.5 * fs - FILTER_CLEAR
-
-        # Ingates: two points inside the footprint near its -x edge, spread in z.
+        # Ingates: vertical, up from the runner into the cavity's underside where it is
+        # lowest and roomy enough for the gate (in this pose, the head), two of them
+        # spread in z on the side nearest the sprue.
         self._size_gating()
-        gl = self.gate_l
-        need = 0.5 * max(GATE_W, gl) + 3.0
-        from scipy import ndimage
-        clear = ndimage.distance_transform_edt(foot) * h
-        cand = np.argwhere(clear >= need)
-        if len(cand) < 2:
-            raise RuntimeError("footprint too small for the ingates")
-        cx = ax[0][cand[:, 0]]
+        hx = (0.5 * GATE_W + 3.0) / s
+        hz = (0.5 * self.gate_l + 3.0) / s
+        st = np.ones((2 * int(math.ceil(hx / h)) + 1, 2 * int(math.ceil(hz / h)) + 1), bool)
+        fit_y = np.full(top.shape, np.inf)
+        for jj in range(ny):
+            fit = ndimage.binary_erosion(inside[:, jj, :], st)
+            fit_y = np.where(fit & np.isinf(fit_y), cax[1][jj], fit_y)
+        ok = np.isfinite(fit_y)
+        if not ok.any():
+            raise RuntimeError("no room for the ingates")
+        ok &= fit_y <= fit_y[ok].min() + 10.0
+        cand = np.argwhere(ok)
+        cx = cax[0][cand[:, 0]]
         sel = cand[cx <= cx.min() + 6.0]
-        zz = ax[2][sel[:, 1]]
-        a, b = sel[np.argmin(zz)], sel[np.argmax(zz)]
-        self.gates = [(ax[0][a[0]] * s, ax[2][a[1]] * s), (ax[0][b[0]] * s, ax[2][b[1]] * s)]
-        self.foot_x = (fx.min() * s, fx.max() * s)
+        zz = cax[2][sel[:, 1]]
+        pair = (sel[np.argmin(zz)], sel[np.argmax(zz)])
+        self.gates = [(cax[0][a] * s, cax[2][b] * s) for a, b in pair]
+        self.gate_tops = [float(fit_y[a, b] * s + 1.0) for a, b in pair]
+
+        # Sprue and filter beyond the casting's -x end, level with the ingates in z.
+        self.sprue_z = 0.5 * (self.gates[0][1] + self.gates[1][1])
+        self.sprue_x = self.clo[0] - SAND_WALL - 0.5 * fs - FILTER_CLEAR
 
         # Mould block: SAND_WALL round the cavity and every channel.
         x0 = self.sprue_x - 0.5 * fs - FILTER_CLEAR - SAND_WALL
-        x1 = max(self.hi[0] * s, self.hot[0] + 0.5 * self.riser_d) + SAND_WALL
-        z0 = min(self.lo[2] * s, self.sprue_z - 0.5 * fs, self.hot[2] - 0.5 * self.riser_d) - SAND_WALL
-        z1 = max(self.hi[2] * s, self.sprue_z + 0.5 * fs, self.hot[2] + 0.5 * self.riser_d) + SAND_WALL
+        rs = 0.5 * self.riser_d + SLEEVE_T
+        x1 = max(self.chi[0], self.riser_xz[0] + rs) + SAND_WALL
+        z0 = min(self.clo[2], self.sprue_z - 0.5 * fs, self.riser_xz[1] - rs) - SAND_WALL
+        z1 = max(self.chi[2], self.sprue_z + 0.5 * fs, self.riser_xz[1] + rs) + SAND_WALL
         self.block_lo = np.array([x0, self.drag_bot, z0])
         self.block_hi = np.array([x1, self.cope_top, z1])
         kx, kz = KEY_R0 + 6.0, KEY_R0 + 6.0
         self.keys = [(x, z) for x in (x0 + kx, x1 - kx) for z in (z0 + kz, z1 - kz)]
         self.prims = self._primitives()
 
+    def _size_riser(self):
+        """The smallest-diameter, then lowest, riser that out-lasts the casting
+        (modulus MOD_FACTOR x its own) and holds the feed metal. It stands on the
+        base face, wholly on it, with its axis within its radius less 8 mm of the
+        hot spot's, so it sits over the thickest section; the sleeve rests on the
+        face too, and nothing of the riser reaches below it."""
+        s, h, ax = SHRINK, self.h, self.cax
+        X, Z = np.meshgrid(ax[0] * s, ax[2] * s, indexing="ij")
+        top = self._col_top * s
+        face = float(top.max())
+        need_m = MOD_FACTOR * self.modulus
+        need_v = SHRINK_VOL * self.v_cavity / (SLEEVE_EFF - SHRINK_VOL)
+        best = None
+        for d_r in np.arange(30.0, 100.0, 5.0):
+            r = 0.5 * d_r
+            for hc in (0.0, 0.25 * d_r, 0.5 * d_r, 0.75 * d_r):
+                m, v = riser_modulus(d_r, 0.0, hc)
+                if m < need_m or v < need_v:
+                    continue
+                for dx in np.arange(-15.0, 15.1, 2.5):
+                    for dz in np.arange(-15.0, 15.1, 2.5):
+                        if math.hypot(dx, dz) > r - 8.0:
+                            continue
+                        cx, cz = self.hot[0] + dx, self.hot[2] + dz
+                        if top[np.hypot(X - cx, Z - cz) <= r + h].min() < face - 0.5:
+                            continue                                    # it would hang off the face
+                        key = (hc, math.hypot(dx, dz))
+                        if best is None or key < best[0]:
+                            best = (key, cx, cz, hc, m, v)
+            if best is not None:
+                break
+        if best is None:
+            raise RuntimeError("no riser fits on the base face over the thickest section")
+        _, cx, cz, hc, m, v = best
+        face = float(self.chi[1])                                        # the stock's top face, exactly
+        self.riser_d = float(d_r)
+        self.riser_xz = (float(cx), float(cz))
+        self.riser_sleeve_y = face                                       # the base face: the sleeve's foot
+        self.riser_y0 = face - 1.0                                       # the riser starts just inside the casting
+        self.riser_shoulder = face + hc                                  # where the dome starts
+        self.riser_apex = self.riser_shoulder + 0.5 * d_r
+        self.riser_modulus, self.riser_volume, self.feed_need = m, v, need_v
+
+    def _riser_area(self, y):
+        """Riser radius at height y (0 outside it)."""
+        r = 0.5 * self.riser_d
+        if y < self.riser_y0 or y > self.riser_apex:
+            return 0.0
+        return r if y <= self.riser_shoulder else math.sqrt(max(r * r - (y - self.riser_shoulder) ** 2, 0.0))
+
     def _area_profile(self, dy=1.0):
         """Metal cross-section area (mm^2) against height above the parting
-        plane: the cavity (scaled scan + stock) union the riser disc."""
-        s, D, h, ax = SHRINK, self.D, self.h, self.axes
+        plane: the cavity (scaled scan + stock, pouring pose) union the riser."""
+        s, h, ax = SHRINK, self.h, self.cax
         X, Z = np.meshgrid(ax[0] * s, ax[2] * s, indexing="ij")
-        riser = np.hypot(X - self.hot[0], Z - self.hot[2]) <= 0.5 * self.riser_d
+        rr = np.hypot(X - self.riser_xz[0], Z - self.riser_xz[1])
         ys = np.arange(self.y_p + 0.5 * dy, self.cope_top, dy)
         area = []
         for y in ys:
-            j = int(np.clip(round((y / s - ax[1][0]) / h), 0, len(ax[1]) - 1))
-            sec = D[:, j, :] < 0 if (ax[1][0] - h <= y / s <= ax[1][-1] + h) else np.zeros_like(riser)
-            if y < 0.0:
-                sec = D[:, 0, :] < 0                                    # the stock
-            m = sec | (riser & (y >= self.riser_y0))
-            area.append(m.sum() * (h * s) ** 2)
+            j = int(round((y / s - ax[1][0]) / h))
+            sec = self.Dc[:, j, :] < 0 if 0 <= j < len(ax[1]) else np.zeros(rr.shape, bool)
+            area.append((sec | (rr <= self._riser_area(y))).sum() * (h * s) ** 2)
         return ys, np.array(area)
 
     def _size_gating(self):
@@ -376,7 +490,16 @@ class Design:
         yp, ywb = self.y_p, self.y_well_bot
         cope, drag = [], []
         # Cope: riser, vents, sprue, chamber over the filter, basin cup.
-        cope.append(("cyl", (self.hot[0], self.hot[2], self.riser_y0, self.cope_top + 2.0, 0.5 * self.riser_d)))
+        (rx, rz), r = self.riser_xz, 0.5 * self.riser_d
+        cope.append(("dome", (rx, rz, self.riser_y0, self.riser_shoulder, r)))
+        # The sleeve's seat (the sleeve fills it; it never reaches into the cavity), and the
+        # pencil core: a sand point through the sleeve's crown into the dome, so the blind riser
+        # stays open to the air through the permeable sand and keeps feeding.
+        seat = [("dome", (rx, rz, self.riser_sleeve_y, self.riser_shoulder, r + SLEEVE_T))]
+        ya = self.riser_apex
+        y0 = ya - PENCIL_DEPTH * self.riser_d
+        sl = (PENCIL_R - 1.5) / (ya - y0)
+        pencil = [("cone", (rx, rz, y0, ya + SLEEVE_T + 1.0, 1.5, PENCIL_R + sl * (SLEEVE_T + 1.0)))]
         for vx, vz, vy in self.vents:
             cope.append(("cyl", (vx, vz, vy - 3.0, self.cope_top + 2.0, VENT_R)))
         cope.append(("cone", (sx, sz, self.y_choke - 1.0, self.cope_top + 0.5, self.r_choke, self.r_sprue_top)))
@@ -392,12 +515,14 @@ class Design:
         drag.append(("box", (0.5 * (sx + gx), ry, sz, 0.5 * (gx - sx) + rw, 0.5 * RUNNER_H, rw)))
         z0, z1 = min(sz, *[g[1] for g in self.gates]), max(sz, *[g[1] for g in self.gates])
         drag.append(("box", (gx, ry, 0.5 * (z0 + z1), rw, 0.5 * RUNNER_H, 0.5 * (z1 - z0) + rw)))
-        for x, z in self.gates:
-            y0, y1 = ywb + RUNNER_H - 1.0, yp + 0.5
-            drag.append(("box", (x, 0.5 * (y0 + y1), z, 0.5 * GATE_W, 0.5 * (y1 - y0), 0.5 * self.gate_l)))
+        for (x, z), y1 in zip(self.gates, self.gate_tops):
+            y0 = ywb + RUNNER_H - 1.0
+            gate = ("box", (x, 0.5 * (y0 + y1), z, 0.5 * GATE_W, 0.5 * (y1 - y0), 0.5 * self.gate_l))
+            drag.append(gate)
+            cope.append(gate)                   # it rises past the parting plane into the cavity
         keys = [("cone", (x, z, yp - 1.0, yp + KEY_H, KEY_R0 + 1.0, KEY_R1)) for x, z in self.keys]
         boss = [("cyl", (sx, sz, self.cope_top - 1.0, self.basin_top, BASIN_R + 12.0))]
-        return {"cope": cope, "drag": drag, "keys": keys, "boss": boss}
+        return {"cope": cope, "drag": drag, "keys": keys, "boss": boss, "seat": seat, "pencil": pencil}
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -425,6 +550,11 @@ fn PFX_box(q: vec3<f32>, h: vec3<f32>) -> f32 {
 fn PFX_cyl(p: vec3<f32>, cx: f32, cz: f32, y0: f32, y1: f32, r: f32) -> f32 {
     return max(length(vec2<f32>(p.x - cx, p.z - cz)) - r, max(y0 - p.y, p.y - y1));
 }
+fn PFX_dome(p: vec3<f32>, cx: f32, cz: f32, y0: f32, ys: f32, r: f32) -> f32 {
+    let q = vec2<f32>(p.x - cx, p.z - cz);
+    if (p.y > ys) { return length(vec3<f32>(q.x, p.y - ys, q.y)) - r; }
+    return max(length(q) - r, y0 - p.y);
+}
 fn PFX_cone(p: vec3<f32>, cx: f32, cz: f32, y0: f32, y1: f32, r0: f32, r1: f32) -> f32 {
     let sl = (r1 - r0) / (y1 - y0);
     let r = r0 + (p.y - y0) * sl;
@@ -446,6 +576,9 @@ def _prim_np(kind, a, p):
     cap = np.maximum(a[2] - p[:, 1], p[:, 1] - a[3])
     if kind == "cyl":
         return np.maximum(rr - a[4], cap)
+    if kind == "dome":
+        ball = np.sqrt(rr * rr + (p[:, 1] - a[3]) ** 2) - a[4]
+        return np.where(p[:, 1] > a[3], ball, np.maximum(rr - a[4], a[2] - p[:, 1]))
     sl = (a[5] - a[4]) / (a[3] - a[2])
     return np.maximum((rr - (a[4] + (p[:, 1] - a[2]) * sl)) / math.sqrt(1.0 + sl * sl), cap)
 
@@ -594,20 +727,25 @@ class BunnyPart(CustomSDF):
 
     def _mould_wgsl(self):
         F, g, pr = _f, self.design, self.design.prims
-        s = [f"let sp = p / {F(SHRINK)};",
-             "// The cavity: the scan grown by the shrinkage, plus the machining stock under the base.",
-             f"let su = sp + vec3<f32>(0.0, {F(STOCK)}, 0.0);"]
-        s += self._far_bunny_wgsl("b0", "sp") + self._far_bunny_wgsl("b1", "su")
-        s.append(f"let cav = min(b0, max(b1, sp.y - 0.5)) * {F(SHRINK)};")
+        s = ["// The cavity: the scan grown by the shrinkage, plus the machining stock under the base,",
+             "// poured upside down (turned 180 deg about x).",
+             f"let sp = p / {F(SHRINK)};",
+             f"let u = vec3<f32>(sp.x, {F(g.flip_h)} - sp.y, -sp.z);",
+             f"let su = u + vec3<f32>(0.0, {F(STOCK)}, 0.0);"]
+        s += self._far_bunny_wgsl("b0", "u") + self._far_bunny_wgsl("b1", "su")
+        s.append(f"let cav = min(b0, max(b1, u.y - 0.5)) * {F(SHRINK)};")
         s += _group_wgsl("cv", pr["cope"])
         s += _group_wgsl("dv", pr["drag"])
-        s.append("let cope_void = min(cav, cv);")
+        s += _group_wgsl("seat", pr["seat"])
+        s += _group_wgsl("pencil", pr["pencil"])
+        s.append("let metal = max(min(cav, cv), -pencil);")
+        s.append("let cope_void = max(min(metal, seat), -pencil);")
         lo, hi = g.block_lo, g.block_hi
         c, h = 0.5 * (lo + hi), 0.5 * (hi - lo)
         s.append(f"let block = PFX_box(p - vec3<f32>({F(c[0])}, {F(c[1])}, {F(c[2])}), "
                  f"vec3<f32>({F(h[0])}, {F(h[1])}, {F(h[2])}));")
         if self.part == CASTING:
-            s.append(f"return max(min(cope_void, dv), p.y - {F(g.y_level)});")
+            s.append(f"return max(min(metal, dv), p.y - {F(g.y_level)});")
             return s
         s += _group_wgsl("keys", pr["keys"])
         if self.part == DRAG:
@@ -640,16 +778,15 @@ class BunnyPart(CustomSDF):
 
     def _mould_np(self, p, bunny):
         g, pr = self.design, self.design.prims
-        sp = p / SHRINK
-        up = np.array([0.0, STOCK, 0.0])
-        far = self._far_bunny(bunny)
-        cav = np.minimum(far(sp), np.maximum(far(sp + up), sp[:, 1] - 0.5)) * SHRINK
-        cope_void = np.minimum(cav, _group_np(pr["cope"], p))
+        cav = cavity_field(self._far_bunny(bunny), flip(p / SHRINK, g.flip_h)) * SHRINK
+        pencil = _group_np(pr["pencil"], p)
+        metal = np.maximum(np.minimum(cav, _group_np(pr["cope"], p)), -pencil)
+        cope_void = np.maximum(np.minimum(metal, _group_np(pr["seat"], p)), -pencil)
         dv = _group_np(pr["drag"], p)
         lo, hi = g.block_lo, g.block_hi
         block = _prim_np("box", tuple(0.5 * (lo + hi)) + tuple(0.5 * (hi - lo)), p)
         if self.part == CASTING:
-            return np.maximum(np.minimum(cope_void, dv), p[:, 1] - g.y_level)
+            return np.maximum(np.minimum(metal, dv), p[:, 1] - g.y_level)
         keys = _group_np(pr["keys"], p)
         if self.part == DRAG:
             d = np.maximum(block, p[:, 1] - g.y_p)
@@ -758,15 +895,13 @@ def casting_model(design):
     g = design
     base = conventional_top_pour(g)
     v_gate = g.q_max / (g.a_gates * 1e3)                       # m/s at the highest head
-    m_r = 1.5 * g.riser_d / 7.0                                 # open cylinder, H = 1.5 D, top and sides cooling
-    v_riser = 1.5 * math.pi * g.riser_d ** 3 / 4.0
-    feed_need = SHRINK_VOL * g.v_cavity / (FEED_EFF - SHRINK_VOL)
+    m_r, v_riser, feed_need = g.riser_modulus, g.riser_volume, g.feed_need
     # Cope lift: projected area of the metal on the parting plane, head over it, metal volume in the cope.
-    X, Z = np.meshgrid(g.axes[0] * SHRINK, g.axes[2] * SHRINK, indexing="ij")
-    riser_disc = np.hypot(X - g.hot[0], Z - g.hot[2]) <= 0.5 * g.riser_d
-    proj = ((g.D < 0).any(axis=1) | riser_disc).sum() * (g.h * SHRINK) ** 2
+    X, Z = np.meshgrid(g.cax[0] * SHRINK, g.cax[2] * SHRINK, indexing="ij")
+    riser_disc = np.hypot(X - g.riser_xz[0], Z - g.riser_xz[1]) <= 0.5 * g.riser_d
+    proj = ((g.Dc < 0).any(axis=1) | riser_disc).sum() * (g.h * SHRINK) ** 2
     head = g.y_level - g.y_p
-    v_cope_metal = g.v_cavity + math.pi * (0.5 * g.riser_d) ** 2 * max(g.cope_top - g.riser_contact, 0.0)
+    v_cope_metal = g.v_cavity + v_riser
     lift_n = RHO_AL_LIQ * 1e-6 * G * (proj * head - v_cope_metal)   # kg/mm^3 * m/s^2 * mm^3 = N
     lo, hi = g.block_lo, g.block_hi
     v_cope_box = (hi[0] - lo[0]) * (hi[2] - lo[2]) * (g.cope_top - g.y_p)
@@ -797,7 +932,8 @@ def print_report(design, lat=None, cast=None):
           f"critical {V_CRIT} m/s)")
     print(f"    fill {cast['fill_time']:.1f} s at up to {cast['q_max_cm3s']:.0f} cm^3/s; choke "
           f"{2 * g.r_choke:.1f} mm, sprue top {2 * g.r_sprue_top:.1f} mm, ingates 2 x {GATE_W:g} x {g.gate_l:.1f} mm")
-    print(f"    riser {g.riser_d:g} mm x {1.5 * g.riser_d:g} mm: modulus {cast['modulus_riser']:.1f} mm vs casting "
+    print(f"    riser {g.riser_d:g} mm, dome-topped in an insulating sleeve ({SLEEVE_T:g} mm wall), on the base face: "
+          f"modulus {cast['modulus_riser']:.1f} mm vs casting "
           f"{cast['modulus_cast']:.1f} mm, feeds {cast['riser_volume'] / 1e3:.0f} cm^3 (needs "
           f"{cast['feed_need'] / 1e3:.0f}); baseline unfed")
     print(f"    casting {cast['casting_g']:.0f} g, poured {cast['poured_g']:.0f} g; cope lift "
@@ -840,11 +976,11 @@ def build_objects(cutaway=True, design=None):
                   info={"role": f"{SKIN:g} mm skin, skeletal gyroid core ({CELL:g} mm cell), 2 escape holes, 2 M4 inserts"},
                   **NYLON),
         BunnyPart(CASTING, g, off[CASTING], name="Casting as poured (A356)",
-                  info={"role": "Metal in the cavity, riser, vents and gating"}, **ALUMINIUM),
+                  info={"role": "Metal in the cavity, riser, vents and gating, poured upside down"}, **ALUMINIUM),
         BunnyPart(DRAG, g, off[DRAG], name="Mould drag",
                   info={"role": "Filter seat, runner, ingates, locating cones"}, **SAND),
         BunnyPart(COPE, g, off[COPE], cutaway=cutaway, name="Mould cope",
-                  info={"role": f"Cavity, riser, ear vents, sprue, basin; lifted {LIFT:g} mm"}, **SAND),
+                  info={"role": f"Cavity (bunny upside down), sleeved riser, vents, sprue, basin; lifted {LIFT:g} mm"}, **SAND),
     ], g
 
 
