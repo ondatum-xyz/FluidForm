@@ -11,10 +11,11 @@ the two fluids enter as 17 thin alternating stripes. A taper then squeezes the
 28 mm-wide sheet into a 0.5 mm channel. Since diffusion time goes as stripe
 width squared, the stripes finish mixing a few centimetres later, where two
 side-by-side streams from a tee would need metres. That channel snakes from
-side to side across the chip's width, below the taper, so 88 mm of it fits in
+side to side across the chip's width, below the taper, so 68 mm of it fits in
 5 mm of chip: enough to mix even if every stripe were twice as thick as the
-model says. The mixed stream leaves through a third port in the bottom face, on the same axis
-as the inlets, so the chip sits inline: in at the top, out at the bottom.
+model says. The mixed stream leaves through a third port in the bottom face,
+on the same axis as the inlets, so the chip sits inline: in at the top, out at
+the bottom.
 
 Against an off-the-shelf PEEK tee (1/4-28 flat-bottom, 0.5 mm bore) feeding a
 channel with the same 0.5 x 0.5 mm section, at the same 200 uL/min: about
@@ -68,8 +69,8 @@ How it is sized
 4. Snake     the narrow channel must leave 1 % of the segregation even if
              every stripe is STRIPE_MARGIN (2x) thicker than modelled, which
              takes 4x the diffusion. A straight channel that long would add
-             65 mm to the chip; folded into legs across the chip's 28 mm of
-             usable width, one pitch apart, it takes 5 mm. Each turn
+             65 mm to the chip; folded into legs across the middle 21 mm of
+             the chip's width, one pitch apart, it takes 5 mm. Each turn
              bends the stream in the plane its stripes are stacked in, so
              the inner stripes run a little faster round it; the turns
              alternate, so each one largely undoes the last. At Re 2.3 the
@@ -190,6 +191,7 @@ Z_PORT = 5.8          # mm, inlet ports either side of the axis (sample -z, reag
 # ── The snake (the narrow channel, folded across the chip's width below the taper) ─
 STRIPE_MARGIN = 2.0   # the narrow channel reaches TARGET with every stripe this much thicker than modelled
 G_ENTRY = 1.0         # mm, straight run from the taper's end down into the first leg
+SNAKE_SPAN = 2 / 3    # the snake's legs span this share of the chip's width
 SNAKE_WALL = 0.6      # mm, least resin between a leg's floor and the ridge of the leg below
 ROOF_DEG = 90.0 - SLOPE   # each leg's gable roof, deg from horizontal (52)
 
@@ -593,8 +595,8 @@ def _pitch():
 
 
 def _z_turn(chip_hz):
-    """z of the snake's turns: the legs run across the chip's width to CHIP_EDGE from its sides."""
-    return chip_hz - CHIP_EDGE - WN / 2
+    """z of the snake's turns: the legs (outer walls included) span SNAKE_SPAN of the chip's width, centred."""
+    return min(SNAKE_SPAN * chip_hz, chip_hz - CHIP_EDGE) - WN / 2
 
 
 def design():
