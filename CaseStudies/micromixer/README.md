@@ -6,7 +6,7 @@ Both inlets are held at one pressure, as in a pressurised cartridge, so the volu
 
 ![The mixer inside its clear printed body, path-traced in FluidForm; the channel is coloured by the end-to-end CFD's mixture fraction (orange A, blue B, violet fully mixed)](images/organic_hero.png)
 
-The geometry is `organic/organic_geometry.py`, built from FluidForm's smooth-blended planar tree and its path tracer (`organic/render_organic.py`). `Examples/Advanced/example_organic_mixer.py` takes the same stripe pattern to a printable resin chip (0.5 mm channels, 1/4-28 ports, upright and support-free) and scores it against a PEEK tee.
+The geometry is `organic/organic_geometry.py`, built from FluidForm's smooth-blended planar tree and its path tracer (`organic/render_organic.py`). `Examples/Advanced/example_micromixer.py` takes the same stripe pattern to a printable resin chip (0.5 mm channels, 1/4-28 ports, upright and support-free) and scores it against a PEEK tee.
 
 ## What is optimised
 

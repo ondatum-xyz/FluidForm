@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-test_organic_mixer.py — the multilamination micromixer chip
+test_micromixer.py — the multilamination micromixer chip
 ===========================================================
-Example (Examples/Advanced/example_organic_mixer.py):
+Example (Examples/Advanced/example_micromixer.py):
 
 S1  Every part is a CustomSDF (it has an IR form); its WGSL and NumPy formulas
     agree (2e-5, no sign flips); it is positive outside the bounds it reports
@@ -32,8 +32,8 @@ S9  The headline: at least 2x shorter to 99 % mixed than the PEEK tee and
 S10 Every part's field is LIPSCHITZ-Lipschitz, so the tracer can't tunnel
 
 Run:
-    python Tests/run_tests.py organic_mixer
-    python Tests/test_organic_mixer.py
+    python Tests/run_tests.py micromixer
+    python Tests/test_micromixer.py
 """
 
 import math
@@ -47,7 +47,7 @@ sys.path.insert(0, str(ROOT / "Examples" / "Advanced"))
 import numpy as np
 from scipy import ndimage
 
-import example_organic_mixer as E
+import example_micromixer as E
 from fluidform.custom_sdf import CustomSDF
 
 PASS = "\033[32mPASS\033[0m"

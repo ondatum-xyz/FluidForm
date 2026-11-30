@@ -1,5 +1,5 @@
 """The case study's research-scale geometry (100 um deep, the optimiser's radii; moved here from
-Examples/Advanced/example_organic_mixer.py, which is now the printable chip). FluidForm organic micromixer: two branching trees sized for two fluids of different viscosity and volume.
+Examples/Advanced/example_micromixer.py, which is now the printable chip). FluidForm organic micromixer: two branching trees sized for two fluids of different viscosity and volume.
 
 Fluid A (water-like, 1.2 mPa s) and fluid B (a thicker reagent, 4.0 mPa s) are wanted in the ratio 1 : 3. Each is
 split by a tree of round tubes (A: a planar fractal, three smooth forks into 8 leaves; B: nine leaves, see below). Both inlets are on the left, side

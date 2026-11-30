@@ -6,6 +6,24 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **Advanced examples: fixes from a critical review.**
+  - **Headless renders keep their glass again.** Since the low-resolution mode became the default, every example's
+    `--render` drew transparent parts opaque: the micromixer came out as a blank white slab. The `--render` paths of
+    the heat exchanger, conformal cooling, coral vent, micromixer, gearbox and mould examples now set
+    `render_mode = "full"`; their windows still open in "low".
+  - **`example_organic_mixer.py` is now `example_micromixer.py`** (test `Tests/test_micromixer.py`, suite
+    `micromixer`).
+  - **The coral injector's mixing gain counts the head.** Both injectors are measured from the inlet flange: 418 mm
+    (the 276 mm head, where fuel and air are still apart, then 142 mm) against 948 mm, 2.3x, not the 6.7x measured
+    from the tips. The docstring and report add a flashback note: nothing can burn inside the head, the outlet flow
+    runs at about 12x methane's laminar burning velocity, and boundary-layer flashback is the burner's to handle.
+  - **The gearbox leads with what its report shows:** 2.7x lighter at the same rated power (5.3 kW, where the 6204
+    input bearing limits both housings), with 2.4x the heat shed as headroom that bigger bearings would use. The
+    docstring's "about 3x lighter" and contact safety factor of 2.4 are corrected (2.7x; 1.57), and the report
+    says the cast baseline has no fins.
+  - **`example_pipe_engineering.py` is removed.** Its printed header fed its outlets less evenly than the fabricated
+    one (a 66% spread in loss against 1%) and told the manifold's story less well. The pipe fittings stay in
+    `Examples/Basic/example_pipe_fittings.py`.
 - **A low-resolution render mode for quick previews.** `scene.render_mode = "low"` (or `Scene(render_mode="low")`,
   or Look: Low on the Render tab) draws every surface opaque, non-metallic and without clearcoat, and ends each
   path at its first hit: direct light plus ambient, no glass, refraction or reflections. With no bounced light to
