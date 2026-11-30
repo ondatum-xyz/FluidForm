@@ -3,16 +3,18 @@ Multilamination Micromixer Chip
 ===============================
 A resin-printed chip that mixes an aqueous sample into a thicker reagent at
 1 : 3, continuously, for a flow cell downstream. Two syringe pumps (or flow
-controllers) feed it through 1/4-28 flat-bottom ports on its top face. Inside,
+controllers) feed it through threaded 1/4-28 flat-bottom ports on its top face. Inside,
 each fluid is split by a branching tree of round tubes into its own set of
 leaves (sample: 8, reagent: 9). Every leaf flattens into a slot as wide as its
 share of the flow, and the 17 slots meet a wide, flat channel edge to edge, so
 the two fluids enter as 17 thin alternating stripes. A taper then squeezes the
 28 mm-wide sheet into a 0.5 mm channel. Since diffusion time goes as stripe
 width squared, the stripes finish mixing a few centimetres later, where two
-side-by-side streams from a tee would need metres. The mixed stream leaves
-through a third port in the bottom face, on the same axis as the inlets, so the
-chip sits inline: in at the top, out at the bottom.
+side-by-side streams from a tee would need metres. That channel snakes back
+and forth across the chip's thickness, so 70 mm of it fits in 11 mm of chip:
+enough to mix even if every stripe were twice as thick as the model says. The
+mixed stream leaves through a third port in the bottom face, on the same axis
+as the inlets, so the chip sits inline: in at the top, out at the bottom.
 
 Against an off-the-shelf PEEK tee (1/4-28 flat-bottom, 0.5 mm bore) feeding a
 channel with the same 0.5 x 0.5 mm section, at the same 200 uL/min: about
@@ -26,10 +28,15 @@ direction (+y up). That's what makes it printable without support:
     * the walls between slots end as WEDGE_DEG knife edges (a 0.02 mm strip
       faces down where they meet the channel, a crease rather than an area);
     * the taper narrows downward, so its walls face up;
+    * the snake's legs run level, across the chip's thickness (x), each under
+      a gable roof at 90 - SLOPE = 52 deg; each turn drops straight down to
+      the next leg;
+    * the threads are the full UN form: their downward flanks are the form's
+      own 30 deg, half a millimetre of overhang a turn, which resin prints
+      (chase them with a tap);
     * the outlet bore runs on down the flow axis to its port in the bottom
-      face, and the bore and the port's pilot are each crowned with a 45 deg
-      cone (the pilot's cone is drilled and faced away when the port is
-      finished).
+      face, and the bore and the port are each crowned with a 45 deg cone
+      (the port's cone is drilled and faced away when it is finished).
 Every channel runs to a port, so uncured resin drains and the chip can be
 flushed. There are no sealed pockets.
 
@@ -54,9 +61,16 @@ How it is sized
              conservation, depth-averaged plug flow in the wide sheet). The
              segregation of a mirror-symmetric stripe pattern decays as a
              Fourier series in tau = integral of D dt / period^2 (Crank,
-             The Mathematics of Diffusion, 2nd ed., sec. 4.3). The narrow
-             channel is MIX_MARGIN times the length that leaves 1 % of the
-             segregation.
+             The Mathematics of Diffusion, 2nd ed., sec. 4.3).
+4. Snake     the narrow channel must leave 1 % of the segregation even if
+             every stripe is STRIPE_MARGIN (2x) thicker than modelled, which
+             takes 4x the diffusion. A straight channel that long would add
+             65 mm to the chip; folded into legs across the chip's 9 mm of
+             usable thickness, one pitch apart, it takes 11 mm. The stripes
+             are stacked along z and every turn bends about z, so a stripe
+             keeps its width round them. At Re 2.3 the Dean number in
+             a turn is about 1, so the turns don't stir: the snake mixes by
+             holding the fluid longer, not by folding it.
 
 Numbers and assumptions
 -----------------------
@@ -83,22 +97,30 @@ Numbers and assumptions
                 2 x 0.5 mm, and are scored with the same Fourier model.
     caveats     the model is depth-averaged. In the square narrow channel the
                 velocity varies across the width, so stripes near the side
-                walls are thicker than average. `report()` prints how much
-                thicker every stripe could be before the advantage drops
-                to 2x. The win is in length (and so in channel volume and
-                pressure). Mixing time gains less, about 6x, because the
-                fluid spends most of its time crossing the slow, wide taper.
+                walls are thicker than average: that's what the snake's
+                margin is for. `report()` prints how much thicker every
+                stripe could be before the advantage drops to 2x. The win is
+                in length (and so in channel volume and pressure). Mixing
+                time gains less, about 6x, because the fluid spends most of
+                its time crossing the slow, wide taper. The legs' gables add
+                a third to their section; the model leaves them out, which
+                understates the time the fluid spends there and overstates
+                the pressure.
     process     desktop DLP/MSLA resin, 50 um pixels: channels >= 0.5 mm so
                 resin drains, walls >= 0.35 mm, overhangs <= 45 deg (designed
                 to SLOPE = 38 deg). Print upright on the chip's bottom face
                 and flush with IPA through the ports.
-    ports       1/4-28 UNF flat-bottom (IDEX/Upchurch style, 1/16" OD tube).
-                Printed pilot dia 5.0 x 6.0 deep; drill #3 (5.41 mm), face the
-                bottom flat with an end mill to 6.5 deep, tap 1/4-28. The
-                outlet's pilot points up from the build plate, so it is
-                printed with a 45 deg conical roof whose tip is at the
-                finished 6.5 depth. Check the fitting maker's port drawing
-                before cutting.
+    ports       1/4-28 UNF flat-bottom (IDEX/Upchurch style, 1/16" OD tube),
+                6.5 deep. The threads are printed: right-hand, basic UN form,
+                grown 0.05 mm radially. The inlets print finished: 4.5 mm of
+                full thread and a flat floor (it faces up as it prints, so it
+                is one layer's face). Chase the threads with a 1/4-28 tap.
+                The outlet opens on the build-plate face, so its floor faces
+                down as it prints: the bore is crowned with a 45 deg cone
+                whose tip is at the 6.5 depth, and its thread stops where the
+                crown starts, 3.1 mm in. Drill it #3 (5.41 mm) to 6.5, face
+                the floor flat with an end mill and run a bottoming tap on to
+                4.5 mm. Check the fitting maker's port drawing before cutting.
 
 Each part is a `CustomSDF`. Its formula is written once in WGSL (for the
 renderer) and once in NumPy (for everything else), with the design's numbers
@@ -138,7 +160,6 @@ Q_UL_MIN = 200.0      # uL/min, both together
 RHO = 1000.0          # kg/m^3
 D_REF = 1.0e-9        # m^2/s, solute diffusivity in a 1 mPa s liquid (Stokes-Einstein: D ~ 1/mu)
 TARGET = 0.99         # mixing index (1 - sigma / sigma0) counted as mixed
-MIX_MARGIN = 1.25     # narrow channel length / the length the model needs
 
 # ── Layout (mm; y up = build direction, flow runs down; channel face at y = 0) ─
 N_PERIODS = 8         # stripe cells across the channel
@@ -162,13 +183,23 @@ L_SLEW = 12.0         # mm, run over which a stem swings from its port to its tr
 L_SEAT_RUN = 2.0      # mm, straight stem below each port seat
 Z_PORT = 5.8          # mm, inlet ports either side of the axis (sample -z, reagent +z)
 
-# ── Ports (1/4-28 UNF flat-bottom; check the fitting maker's drawing before cutting) ─
-PILOT_R = 2.5         # mm, printed pilot (dia 5.0; #3 drill is 5.41)
-PORT_DEPTH = 6.0      # mm, printed pilot depth (finished 6.5 flat)
-PORT_FINISH = 6.5     # mm, finished flat-bottom depth of every port
-OUT_BORE_R = 0.4      # mm, outlet bore radius (cone crowned where it leaves the narrow channel)
-OUT_RUN = 2.0         # mm, outlet bore from the narrow channel's end down to its port's finished floor
-CHIP_T = 6.0          # mm, chip half-thickness (x): the inlet pilots on their layers set it
+# ── The snake (the narrow channel, folded across the chip's thickness below the taper) ─
+STRIPE_MARGIN = 2.0   # the narrow channel reaches TARGET with every stripe this much thicker than modelled
+G_ENTRY = 1.0         # mm, straight run from the taper's end down into the first leg
+SNAKE_WALL = 0.6      # mm, least resin between a leg's floor and the ridge of the leg below
+ROOF_DEG = 90.0 - SLOPE   # each leg's gable roof, deg from horizontal (52)
+
+# ── Ports (1/4-28 UNF flat-bottom, threads printed; check the fitting maker's drawing) ─
+PITCH = 25.4 / 28     # mm (28 tpi)
+MAJOR_R = 25.4 / 8    # mm, basic major radius (1/4")
+MINOR_R = MAJOR_R - 0.625 * math.sqrt(3) / 2 * PITCH   # internal thread's basic minor radius (5H/8 deep)
+THREAD_CLR = 0.05     # mm, the printed form grown by this, radially (chase it with a tap)
+THREAD_R = MINOR_R + THREAD_CLR   # mm, printed bore of every port
+THREAD_L = 4.5        # mm, full thread from each port's face (the outlet's prints shorter: see `design`)
+PORT_FINISH = 6.5     # mm, flat-bottom depth of every port
+OUT_BORE_R = 0.4      # mm, outlet bore radius (cone crowned where it leaves the snake)
+OUT_RUN = 2.0         # mm, outlet bore from the snake's last leg down to its port's finished floor
+CHIP_T = 6.5          # mm, chip half-thickness (x): the inlet threads on their layers set it
 CHIP_EDGE = 2.0       # mm, least resin round the channels at the chip's sides
 CHIP_CORNER = 1.5     # mm, vertical edges rounded
 GAP = 0.004           # mm, the chip's cavity is this much bigger than the fluid (no shared render surface)
@@ -333,11 +364,14 @@ class Design:
     L_T: float            # taper length
     L_N: float            # narrow channel length
     y_te: float           # taper end
-    y_out: float          # narrow channel's end: the outlet bore starts here
+    y_out: float          # narrow channel's end (the last leg's axis): the outlet bore starts here
     y_oseat: float        # outlet port's finished floor (the bore ends here)
     y_bot: float
     chip_hz: float        # chip half-width (z)
     model: dict
+    legs: list = field(default_factory=list)    # the snake: (y of its axis, x from, x to) per leg, top down
+    drops: list = field(default_factory=list)   # (x, y from, y to) of each turn down to the next leg
+    out_thread_l: float = 0.0                   # mm of full thread printed in the outlet (its crown limits it)
 
 
 def _stem_z(tree, d, y):
@@ -536,11 +570,26 @@ def _model(d):
             return L_SLAB + d.L_T * 0.5
         return L_SLAB + d.L_T + rest / dtau(WN) * 1e3
     thick = brentq(lambda x: L99_tee / l99_thick(x) - 2.0, 1.0, 100.0)
+    # the narrow channel the snake must hold: TARGET with every stripe STRIPE_MARGIN x thicker than modelled
+    L_need = (tau_req * STRIPE_MARGIN ** 2 - tau_slab - tau_taper) / dtau(WN) * 1e3
     Re = RHO * U_n * (2 * WN * H / (WN + H)) * 1e-3 / mu_m
+    # Dean number in the snake's turns (centreline radius about half the leg pitch)
+    De = Re * math.sqrt(0.5 * (WN + H) / 2 / max(0.5 * _pitch(), 1e-9))
     return dict(D=D, mu_mix=mu_m, tau_req=tau_req, tau_slab=tau_slab, tau_taper=tau_taper, L99=L99,
                 L99_narrow=L99_narrow, t99=t99, L99_tee=L99_tee, t99_tee=t99_tee, ratio=ratio,
                 period_end_um=period_end * 1e3, period_tee_um=p_tee * 1e6, dp_tree=dp_tree, dp_mix=dp_mix,
-                dp_tee=dp_tee, shares=shares, break_even_thickening=thick, Re=Re, U_narrow=U_n)
+                dp_tee=dp_tee, shares=shares, break_even_thickening=thick, Re=Re, U_narrow=U_n,
+                L_need=L_need, De=De)
+
+
+def _pitch():
+    """The snake's leg pitch: a leg's height and its gable, then SNAKE_WALL of resin."""
+    return H + WN / 2 * math.tan(math.radians(ROOF_DEG)) + SNAKE_WALL
+
+
+def _x_turn():
+    """x of the snake's turns: the legs run across the chip's thickness to CHIP_EDGE from its faces."""
+    return CHIP_T - CHIP_EDGE - H / 2
 
 
 def design():
@@ -554,22 +603,39 @@ def design():
     y_node = y_m + L_LEAF
     y_root = y_node + sum(runs)
     y_seat = y_root + G_STEM + L_SLEW + L_SEAT_RUN
-    y_top = y_seat + PORT_DEPTH
+    y_top = y_seat + PORT_FINISH
     L_T = (W - WN) / 2 / math.tan(math.radians(TAPER_DEG))
     y_te = -L_SLAB - L_T
     d = Design(A, B, runs, h_w, y_m, y_node, y_root, y_seat, y_top, L_T, 0.0, y_te, 0.0, 0.0, 0.0,
-               max(W / 2 + CHIP_EDGE, abs(Z_PORT) + PILOT_R + CHIP_EDGE), {})
+               max(W / 2 + CHIP_EDGE, abs(Z_PORT) + MAJOR_R + THREAD_CLR + CHIP_EDGE), {})
     _build_segs(A, TOPO_A, d)
     _build_segs(B, TOPO_B, d)
     _solve_leaves(A, d)
     _solve_leaves(B, d)
-    # the narrow channel: MIX_MARGIN x what the model needs, whole mm
+    # the narrow channel: a snake of legs across the chip's thickness (x), each turn dropping one pitch, the first
+    # and last legs half legs from and to the flow axis; as few legs as hold L_need
     d.L_N = 1.0
     m = _model(d)
-    d.L_N = float(max(5.0, math.ceil(MIX_MARGIN * m["L99_narrow"])))
-    d.y_out = d.y_te - d.L_N
+    X, p = _x_turn(), _pitch()
+    n = max(2, math.ceil((m["L_need"] - G_ENTRY) / (2 * X + p)) + 1)
+    d.L_N = G_ENTRY + (n - 1) * (2 * X + p)
+    y0 = d.y_te - G_ENTRY
+    ys = [y0 - k * p for k in range(n)]
+    for k, y in enumerate(ys):
+        if k == 0:
+            xa, xb = -H / 2, X + H / 2
+        elif k < n - 1:
+            xa, xb = -X - H / 2, X + H / 2
+        else:                                   # back to the axis from the side the last turn is on
+            s = 1.0 if (n - 2) % 2 == 0 else -1.0
+            xa, xb = (-H / 2, X + H / 2) if s > 0 else (-X - H / 2, H / 2)
+        d.legs.append((y, xa, xb))
+    d.drops = [((X if k % 2 == 0 else -X), ys[k + 1], ys[k]) for k in range(n - 1)]
+    d.y_out = ys[-1]
     d.y_oseat = d.y_out - OUT_RUN
     d.y_bot = d.y_oseat - PORT_FINISH
+    # the outlet's bore is crowned (its floor faces down as it prints), so its groove ends where the crown starts
+    d.out_thread_l = (PORT_FINISH - THREAD_R) - (MAJOR_R - MINOR_R) * math.tan(math.radians(ROOF_DEG))
     d.model = _model(d)
     return d
 
@@ -622,6 +688,39 @@ def _crowned(rad, y, r, y_tip):
     return np.maximum(rad - r, (rad + y - y_tip) / math.sqrt(2.0))
 
 
+_TAN_R = math.tan(math.radians(ROOF_DEG))
+_C_R, _S_R = math.cos(math.radians(ROOF_DEG)), math.sin(math.radians(ROOF_DEG))
+_C30, _S30 = math.cos(math.radians(30.0)), math.sin(math.radians(30.0))
+_R_LO = MINOR_R - 0.2                                   # the thread's phase is read only outside this radius
+_TK = 1.0 / math.sqrt(1.0 + (PITCH / (2.0 * math.pi * _R_LO)) ** 2)   # the helix's lead, in the groove's gradient
+
+
+def _groove(a, r, th, a_full):
+    """An internal 1/4-28 UNF thread's groove: the signed distance (> 0 in resin, Lipschitz 1) of the space it cuts
+    beyond the bore, at depth `a` from the port's face, radius `r` and angle `th` (right-handed about the direction
+    the fitting screws in, so the thread is right-hand).
+
+    The basic UN form in (phase, r): the phase t = a - pitch th / 2 pi, folded to u in [0, pitch / 2]; the groove
+    is the trapezoid of 30 deg flanks between the minor radius and the root flat (pitch / 8 wide) at the major,
+    grown by THREAD_CLR. It runs from 1 mm outside the face to `a_full` at the major radius, where a ROOF_DEG cone
+    ends it (in the outlet, which prints face down, that end is a ceiling)."""
+    t = a - (PITCH / (2.0 * math.pi)) * th
+    u = np.abs(t - PITCH * np.floor(t / PITCH + 0.5))
+    flank = u * _C30 + (r - MAJOR_R) * _S30 - (PITCH / 16.0) * _C30
+    d = (np.maximum(flank, r - MAJOR_R) - THREAD_CLR) * _TK
+    d = np.maximum(d, _R_LO - r)
+    d = np.maximum(d, (a - a_full) * _C_R + (r - (MAJOR_R + THREAD_CLR)) * _S_R)
+    return np.maximum(d, -1.0 - a)
+
+
+def _leg(x, y, z, yk, xa, xb):
+    """One leg of the snake: a WN (z) x H (y) duct along x from xa to xb, its axis at y = yk, under a ROOF_DEG
+    gable."""
+    side = np.maximum(np.abs(z) - WN / 2, (yk - H / 2) - y)
+    roof = (y - (yk + H / 2)) * _C_R + (np.abs(z) - WN / 2) * _S_R
+    return np.maximum(np.maximum(side, roof), np.maximum(xa - x, x - xb))
+
+
 def _f(v):
     """A WGSL f32 literal."""
     return f"({float(v)!r})"
@@ -653,6 +752,21 @@ fn PFX_box(p: vec3<f32>, lo: vec3<f32>, hi: vec3<f32>) -> f32 {
 fn PFX_crowned(rad: f32, y: f32, r: f32, y_tip: f32) -> f32 {
     return max(rad - r, (rad + y - y_tip) / sqrt(2.0));
 }
+"""
+_WGSL_COMMON += f"""fn PFX_leg(p: vec3<f32>, yk: f32, xa: f32, xb: f32) -> f32 {{
+    let side = max(abs(p.z) - {_f(WN / 2)}, (yk - {_f(H / 2)}) - p.y);
+    let roof = (p.y - (yk + {_f(H / 2)})) * {_f(_C_R)} + (abs(p.z) - {_f(WN / 2)}) * {_f(_S_R)};
+    return max(max(side, roof), max(xa - p.x, p.x - xb));
+}}
+fn PFX_groove(a: f32, r: f32, th: f32, a_full: f32) -> f32 {{
+    let t = a - {_f(PITCH / (2.0 * math.pi))} * th;
+    let u = abs(t - {_f(PITCH)} * floor(t / {_f(PITCH)} + 0.5));
+    let flank = u * {_f(_C30)} + (r - {_f(MAJOR_R)}) * {_f(_S30)} - {_f(PITCH / 16.0 * _C30)};
+    var d = (max(flank, r - {_f(MAJOR_R)}) - {_f(THREAD_CLR)}) * {_f(_TK)};
+    d = max(d, {_f(_R_LO)} - r);
+    d = max(d, (a - a_full) * {_f(_C_R)} + (r - {_f(MAJOR_R + THREAD_CLR)}) * {_f(_S_R)});
+    return max(d, -1.0 - a);
+}}
 """
 
 
@@ -760,8 +874,8 @@ class TreePart(CustomSDF):
 
 
 class MixPart(CustomSDF):
-    """The mixed stream: the wide channel, the taper, the narrow channel and the outlet bore, straight on down
-    the flow axis to its port's floor."""
+    """The mixed stream: the wide channel, the taper, the narrow channel snaking across the chip's thickness, and
+    the outlet bore on down the flow axis to its port's floor."""
 
     LIPSCHITZ = 1.0
 
@@ -770,13 +884,13 @@ class MixPart(CustomSDF):
         self.d = d
         self.tan = math.tan(math.radians(TAPER_DEG))
         self.cos = math.cos(math.radians(TAPER_DEG))
-        # the bore's crown: a 45 deg cone whose tip is OUT_BORE_R above the channel's end, so it meets the
-        # narrow channel at the bore's full radius and nothing faces down where the two join
+        # the bore's crown: a 45 deg cone whose tip is OUT_BORE_R above the last leg's axis, so it meets the
+        # leg at the bore's full radius and nothing faces down where the two join
         self.y_btip = d.y_out + OUT_BORE_R
-        self.y_bend = d.y_oseat - 0.5                          # on into the pilot's cone (both open)
-        r = max(H / 2, OUT_BORE_R)
-        self.bounds_min = (-r - 0.05, self.y_bend - 0.05, -W / 2 - 0.05)
-        self.bounds_max = (r + 0.05, 0.05, W / 2 + 0.05)
+        self.y_bend = d.y_oseat - 0.5                          # on into the port's crown (both open)
+        xr = max(OUT_BORE_R, max(abs(v) for lg in d.legs for v in lg[1:]))
+        self.bounds_min = (-xr - 0.05, self.y_bend - 0.05, -W / 2 - 0.05)
+        self.bounds_max = (xr + 0.05, 0.05, W / 2 + 0.05)
         self.HELPERS = _WGSL_COMMON + self.wgsl_fn("")
         self.WGSL = "return PFX_part(p);"
 
@@ -789,7 +903,11 @@ class MixPart(CustomSDF):
         hw = WN / 2 + (y - d.y_te) * self.tan
         trap = np.maximum(np.maximum((np.abs(z) - hw) * self.cos, np.abs(x) - H / 2),
                           np.maximum(y - (-L_SLAB), d.y_te - y))
-        narrow = _box(x, y, z, (-H / 2, d.y_out, -WN / 2), (H / 2, d.y_te, WN / 2))
+        narrow = _box(x, y, z, (-H / 2, d.legs[0][0], -WN / 2), (H / 2, d.y_te, WN / 2))
+        for yk, xa, xb in d.legs:
+            narrow = np.minimum(narrow, _leg(x, y, z, yk, xa, xb))
+        for xd, y0, y1 in d.drops:
+            narrow = np.minimum(narrow, _box(x, y, z, (xd - H / 2, y0, -WN / 2), (xd + H / 2, y1, WN / 2)))
         bore = np.maximum(_crowned(_norm(x, z), y, OUT_BORE_R, self.y_btip), self.y_bend - y)
         return np.minimum(np.minimum(slab, trap), np.minimum(narrow, bore))
 
@@ -798,27 +916,37 @@ class MixPart(CustomSDF):
 
     def wgsl_fn(self, tag):
         F, d = _f, self.d
+        snake = "\n".join([f"    narrow = min(narrow, PFX_leg(p, {F(yk)}, {F(xa)}, {F(xb)}));" for yk, xa, xb in d.legs]
+                           + [f"    narrow = min(narrow, PFX_box(p, vec3<f32>({F(xd - H / 2)}, {F(y0)}, {F(-WN / 2)}), "
+                              f"vec3<f32>({F(xd + H / 2)}, {F(y1)}, {F(WN / 2)})));" for xd, y0, y1 in d.drops])
         return f"""fn PFX_part{tag}(p: vec3<f32>) -> f32 {{
     let slab = PFX_box(p, vec3<f32>({F(-H / 2)}, {F(-L_SLAB)}, {F(-W / 2)}), vec3<f32>({F(H / 2)}, 0.0, {F(W / 2)}));
     let hw = {F(WN / 2)} + (p.y - {F(d.y_te)}) * {F(self.tan)};
     let trap = max(max((abs(p.z) - hw) * {F(self.cos)}, abs(p.x) - {F(H / 2)}), max(p.y - {F(-L_SLAB)}, {F(d.y_te)} - p.y));
-    let narrow = PFX_box(p, vec3<f32>({F(-H / 2)}, {F(d.y_out)}, {F(-WN / 2)}), vec3<f32>({F(H / 2)}, {F(d.y_te)}, {F(WN / 2)}));
+    var narrow = PFX_box(p, vec3<f32>({F(-H / 2)}, {F(d.legs[0][0])}, {F(-WN / 2)}), vec3<f32>({F(H / 2)}, {F(d.y_te)}, {F(WN / 2)}));
+{snake}
     let bore = max(PFX_crowned(length(p.xz), p.y, {F(OUT_BORE_R)}, {F(self.y_btip)}), {F(self.y_bend)} - p.y);
     return min(min(slab, trap), min(narrow, bore));
 }}
 """
 
 
-def _pilots_np(d, x, y, z):
-    """The port pilots: two down from the top face, one up from the bottom face (crowned: it prints roof-first)."""
+def _ports_np(d, x, y, z):
+    """The threaded ports: two down from the top face to their printed flat floors, one up from the bottom face
+    (crowned: its floor prints roof-first, so its thread stops where the crown starts)."""
     out = np.full_like(x, 1e9)
     for t in (d.A, d.B):
-        out = np.minimum(out, np.maximum(_norm(x - t.x, z - t.z_port) - PILOT_R, d.y_seat - y))
-    return np.minimum(out, _crowned(_norm(x, z), y, PILOT_R, d.y_oseat))
+        u, w = x - t.x, z - t.z_port                        # (x, z, -y) is right-handed: the fitting screws in -y
+        r = _norm(u, w)
+        out = np.minimum(out, np.minimum(np.maximum(r - THREAD_R, d.y_seat - y),
+                                         _groove(d.y_top - y, r, np.arctan2(w, u), THREAD_L)))
+    r = _norm(x, z)                                         # (z, x, y) is right-handed: the fitting screws in +y
+    out = np.minimum(out, _crowned(r, y, THREAD_R, d.y_oseat))
+    return np.minimum(out, _groove(y - d.y_bot, r, np.arctan2(x, z), d.out_thread_l))
 
 
 class ChipBody(CustomSDF):
-    """The printed chip: a block with rounded vertical edges, minus the fluid (and GAP) and the port pilots."""
+    """The printed chip: a block with rounded vertical edges, minus the fluid (and GAP) and the threaded ports."""
 
     LIPSCHITZ = 1.0
 
@@ -831,24 +959,33 @@ class ChipBody(CustomSDF):
         F = _f
         ext = [f"max(PFX_rrect(p.x, p.z, {F(CHIP_T)}, {F(d.chip_hz)}, {F(CHIP_CORNER)}), "
                f"max({F(d.y_bot)} - p.y, p.y - {F(d.y_top)}))"]
-        pil = []
+        L = ["fn PFX_ports(p: vec3<f32>) -> f32 {", "    var out = 1e9;"]
         for t in (d.A, d.B):
-            pil.append(f"max(length(vec2<f32>(p.x - {F(t.x)}, p.z - {F(t.z_port)})) - {F(PILOT_R)}, {F(d.y_seat)} - p.y)")
-        pil.append(f"PFX_crowned(length(p.xz), p.y, {F(PILOT_R)}, {F(d.y_oseat)})")
-        self.HELPERS = _WGSL_COMMON + self.pa.wgsl_fn("A") + self.pb.wgsl_fn("B") + self.pm.wgsl_fn("M")
+            L += ["    {",
+                  f"        let u = p.x - {F(t.x)};",
+                  f"        let w = p.z - {F(t.z_port)};",
+                  "        let r = length(vec2<f32>(u, w));",
+                  f"        out = min(out, min(max(r - {F(THREAD_R)}, {F(d.y_seat)} - p.y), "
+                  f"PFX_groove({F(d.y_top)} - p.y, r, atan2(w, u), {F(THREAD_L)})));",
+                  "    }"]
+        L += ["    let r = length(p.xz);",
+              f"    out = min(out, PFX_crowned(r, p.y, {F(THREAD_R)}, {F(d.y_oseat)}));",
+              f"    return min(out, PFX_groove(p.y - {F(d.y_bot)}, r, atan2(p.x, p.z), {F(d.out_thread_l)}));",
+              "}"]
+        self.HELPERS = (_WGSL_COMMON + "\n".join(L) + "\n" + self.pa.wgsl_fn("A") + self.pb.wgsl_fn("B")
+                        + self.pm.wgsl_fn("M"))
         self.WGSL = f"""
     let body = {ext[0]};
-    let pilots = min(min({pil[0]}, {pil[1]}), {pil[2]});
     let fluid = min(PFX_partA(p), min(PFX_partB(p), PFX_partM(p))) - {F(GAP)};
-    return max(body, -min(fluid, pilots));"""
+    return max(body, -min(fluid, PFX_ports(p)));"""
 
     def sdf_bounds(self):
         return self.bounds_min, self.bounds_max
 
     def cavity(self, x, y, z):
-        """Everything the chip leaves open: fluid (with GAP) and port pilots."""
+        """Everything the chip leaves open: fluid (with GAP) and the threaded ports."""
         fluid = np.minimum(self.pa.sdf_xyz(x, y, z), np.minimum(self.pb.sdf_xyz(x, y, z), self.pm.sdf_xyz(x, y, z)))
-        return np.minimum(fluid - GAP, _pilots_np(self.d, x, y, z))
+        return np.minimum(fluid - GAP, _ports_np(self.d, x, y, z))
 
     def sdf_numpy(self, p, k):
         x, y, z = p[:, 0], p[:, 1], p[:, 2]
@@ -879,8 +1016,14 @@ def report(d=None):
         print(f"  {k:8s} stripes within {100 * v[0.0]:.3f} % of their share (printed 25 um fat: {100 * v[0.025]:.2f} %)")
     print(f"  every stripe could be {m['break_even_thickening']:.1f}x thicker than modelled before the chip is only 2x "
           f"shorter")
-    print(f"  chip {2 * CHIP_T:.0f} x {2 * d.chip_hz:.1f} x {d.y_top - d.y_bot:.1f} mm (x, z, height), narrow channel "
-          f"{d.L_N:.0f} mm; ports 1/4-28 flat-bottom (check the drawing before cutting)")
+    h_snake = d.y_te - d.y_out
+    print(f"  narrow channel: a {len(d.legs)}-leg snake, {d.L_N:.1f} mm of channel in {h_snake:.1f} mm of chip, "
+          f"{100 * TARGET:.0f} % mixed even with every stripe {STRIPE_MARGIN:.0f}x thicker than modelled "
+          f"(needs {m['L_need']:.1f} mm)")
+    print(f"  Dean number in its turns {m['De']:.1f}: at this flow the turns don't stir, the snake's gain is length "
+          f"(residence) in a short chip")
+    print(f"  chip {2 * CHIP_T:.0f} x {2 * d.chip_hz:.1f} x {d.y_top - d.y_bot:.1f} mm (x, z, height); ports 1/4-28 "
+          f"flat-bottom, threads printed: inlets {THREAD_L:.1f} mm, outlet {d.out_thread_l:.1f} mm (check the drawing)")
     return m
 
 
