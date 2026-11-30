@@ -22,8 +22,7 @@ own merit.
   baseline, with a `report()` or `compare()` whose headline the tests check; at least 2x on a metric that
   matters, or a stated reason why less is accepted; a `--render` that sets `render_mode = "full"`; WGSL and NumPy
   agreeing where the example has a `CustomSDF`.
-- **Decisions marked ▶ need the user** before that item starts. Everything else follows the review's
-  recommendation.
+- **Decisions** are recorded at the end; everything else follows the review's recommendation.
 
 ## The order
 
@@ -35,7 +34,7 @@ own merit.
 | 4 | Conformal cooling | justify or remove the lattice | small |
 | 5 | Gearbox | the cast baseline still has no fins | medium |
 | 6 | AM showcase | a fairer baseline and a headline that reaches 2x | medium |
-| 7 | Mesh-lattice mould | rebuild around a scanned legacy casting | large |
+| 7 | Mesh-lattice mould | drop the SLS half, restage the mould | medium |
 | 8 | Renders as a set | last, once the geometry above has settled | medium |
 | — | Stress-graded bracket | new example; waits for the voxel solver | later |
 
@@ -85,9 +84,8 @@ point compresses by the same strain under its own peak pressure. Nothing checks 
 The insert's core is a graded lattice under the cooling skin. The review found nothing in the report that says
 what the lattice buys.
 
-- ▶ **Decision:** keep the lattice and justify it (print time and powder use, residual stress, thermal mass under
-  the plastic), or replace it with solid steel and drop the drain holes. The default, if there's no preference, is
-  to keep it and add the numbers, since a lattice under the skin is a real conformal-cooling practice.
+- **Decided: keep the lattice and justify it** in the report (print time and powder use, residual stress,
+  thermal mass under the plastic), since a lattice under the skin is a real conformal-cooling practice.
 - **Optional:** a temperature map of the moulding surface, printed against the machined insert's. It's the
   picture that sells conformal cooling.
 
@@ -95,9 +93,8 @@ what the lattice buys.
 
 The headline is now honest (2.7x lighter at the same 5.3 kW rating), but the cast housing it beats has no fins.
 
-- ▶ **Decision:** give the cast baseline cast fins and ribs (6.6 mm minimum wall, draft), or upsize the bearings
-  so the printed housing's 2.4x heat shedding becomes real power. The default is fins: it's the fairer comparison
-  and keeps the example's story about mass.
+- **Decided: give the cast baseline cast fins and ribs** (6.6 mm minimum wall, draft). It's the fairer
+  comparison and keeps the example's story about mass.
 - Reframe the duty as mass-critical (a robot joint or an eVTOL actuator reducer), which also justifies the
   bearings and the gear grade.
 - **`--render`:** one clean three-quarter view, lid on, a quarter cut, colour on the gears.
@@ -110,25 +107,23 @@ and the stock baseline has solid hubs.
 - **Baseline:** a link milled from plate, with pocketed hubs and an I-section web, at the same interfaces.
 - **Headline:** inertia about the shoulder axis, or the first natural frequency, which is what limits a SCARA
   arm's cycle time. The printed link's mass sits nearer the shoulder, so this is likely where 2x is.
-- ▶ **Decision, only if neither reaches 2x:** state plainly in the docstring why 1.6x is accepted, or rework the
+- **If neither reaches 2x** (bring the numbers back first): state plainly in the docstring why 1.6x is accepted, or rework the
   link further.
 - **Render:** a darker backdrop, anodised colour, the actuators as quiet translucent references, and a cutaway
   that follows the shaft's curve (or none, with the cable seen through a glass shaft). 1600 x 1000 like the rest.
 
-## 7. Mesh-lattice mould: from a scan to a casting
+## 7. Mesh-lattice mould: keep the bunny, tighten the rest
 
-Today it pours the Stanford bunny through a printed mould, beside an SLS lattice bunny. The review's verdict:
-keep the method, replace the subject.
+Today it pours the Stanford bunny through a printed mould, beside an SLS lattice bunny. The review suggested
+replacing the bunny with a scanned legacy casting; **decided 30 Nov 2026: the bunny stays.** It is itself a
+3D scan, so the story becomes "a part with no drawings, from a scan, to a casting" with the bunny as the part.
 
-- **The story:** "a part with no drawings, from a scan, to a casting". A scanned legacy component (a worn
-  aluminium pump cover, bracket or impeller) is imported as an SDF, given machining stock on its datum faces,
-  and cast through the printed mould with the gating and feeding the example already has.
-- ▶ **Decision:** which scan. It needs a permissive licence (CC0 or CC BY) and a download the user approves.
-  Alternatively the example builds a plausible "scanned" part itself (an analytic cover with scan-like noise),
-  which needs no download but is less convincing.
-- **Drop the SLS lattice half;** the midsole already shows grading.
+- **Drop the SLS lattice half;** it is under 2x per gram against the wrong baseline, and the midsole already
+  shows grading. The mould and its gating, filter, riser and cope lift are the example.
+- **Machining stock** on a flat datum face cut into the bunny's base, so the casting has something to machine.
+- **State the riser's margin as tight** (feeds 60 cm^3, needs 59), or size it up.
 - **Render:** the opened mould with the casting lifted out and a section through the gating, in sand and metal
-  colours.
+  colours, instead of today's scattered line-up; fix the bright artefact on the bunny's chest.
 
 ## 8. Renders as a set
 
@@ -144,11 +139,11 @@ The one capability no example shows is analysis driving shape: a real bracket so
 machined bracket on stiffness per mass. It waits for the voxel solver. After it, a multi-material example (a
 gripper finger graded rigid to soft) would use the voxelizer's RGBA export.
 
-## Decisions to make before starting
+## Decisions (30 Nov 2026)
 
-| Item | Question | Default if no preference |
+| Item | Question | Decided |
 |---|---|---|
 | 4 | Keep the conformal-cooling lattice (and justify it), or make the core solid? | keep and justify |
 | 5 | Gearbox: fins on the cast baseline, or bigger bearings? | fins |
 | 6 | AM showcase, if 2x isn't reached: accept 1.6x with a reason, or rework the link? | decide when the numbers are in |
-| 7 | Mould: download a licensed scan (which one), or build a scan-like part in code? | needs an answer |
+| 7 | Mould: replace the bunny with a scanned legacy casting? | no, the bunny stays |
