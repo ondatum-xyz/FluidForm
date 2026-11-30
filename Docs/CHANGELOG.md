@@ -6,6 +6,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The midsole is compared with the soles it replaces.** `Examples/Advanced/example_midsole.py --compare` sets
+  the graded TPU lattice beside three soles of the same outline and stack under the same pressure map: a uniform
+  lattice of the same mass compresses 3.6x as much where the foot presses hardest and bottoms out over 8 % of the
+  plan; a uniform lattice stiff enough there is 1.5x the mass (289 g against 197 g); and an EVA sole tuned for
+  the same peak compression is lighter (114 g) but sinks 3.9x unevenly, where the graded sole sinks 30 %
+  everywhere the foot loads it. `--pressure grid.csv` grades the sole from a measured pressure-plate grid,
+  fitted with the shader's Gaussians, and `--render` draws the medial half cut heel to toe on a dark backdrop.
+  Checks S10-S12 of the `midsole` suite.
 - **A low-resolution render mode for quick previews.** `scene.render_mode = "low"` (or `Scene(render_mode="low")`,
   or Look: Low on the Render tab) draws every surface opaque, non-metallic and without clearcoat, and ends each
   path at its first hit: direct light plus ambient, no glass, refraction or reflections. With no bounced light to

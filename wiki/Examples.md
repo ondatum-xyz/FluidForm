@@ -94,6 +94,9 @@ Command line arguments:
 | `example_heat_exchanger.py` | `--report` | Print the comparison and exit. |
 | | `--render PATH` | Write an image. |
 | `example_midsole.py` | `--cut` | Cut the lateral half away. |
+| | `--compare` | Print the comparison with uniform lattices and EVA. |
+| | `--render PATH`, `--quick` | Write an image of the cut sole. |
+| | `--pressure CSV` | Grade from a measured pressure-plate grid. |
 | `example_coral_vent.py` | `--sections` | Also show cross-section strips. |
 | | `--render PATH` | Write an image. |
 | `example_manifold.py` | `--part-only` | Show the part without the flow volume beside it. |
