@@ -239,8 +239,12 @@ to an 8 x 8 grid of tips while the housing morphs from round to rectangular
 (`TransitionSection`, matched by least total squared move). The report runs
 a reduced-order model (eddy diffusion from Churchill friction, Darby 3-K
 fittings, Bajura manifold regain) against a drilled 4-arm, 16-hole spider:
-about 7x shorter mixing (142 mm against 948 mm to a 5% CoV), the flow to
-each tip about 100x more even, and about a third of the fuel pressure drop.
+about 2.3x shorter mixing measured from the inlet flange (418 mm, of which
+the head is 276, against 948 mm to a 5% CoV), the flow to each tip over
+100x more even, and about a third of the fuel pressure drop.
+Fuel and air stay apart inside the head, so nothing can burn in it; the
+report gives the core-flow flashback margin (3 m/s against about 0.25 m/s),
+and boundary-layer flashback is left to the burner.
 Holes that get machined are printed undersize. It prints axis-up with no
 support: hexagonal pipe and boss, a teardrop bore, a 45° chamfer under the
 frame, walls leaning at most ~34°, and no sealed pockets. `--render path`
@@ -269,7 +273,7 @@ less pressure lost per path (Churchill friction plus Darby 3-K fittings).
 `--stl-dir` exports them. One `CustomSDF`; needs scipy. Routing takes about
 25 s at startup.
 
-### `Advanced/example_organic_mixer.py`
+### `Advanced/example_micromixer.py`
 **Multilamination Micromixer Chip** — a resin-printed chip that mixes an
 aqueous sample into a thicker reagent at 1 : 3, fed by two syringe pumps
 through 1/4-28 flat-bottom ports. Each fluid splits down its own planar tree
@@ -317,28 +321,16 @@ of vertical: it prints without support, without islands or walls under 2 mm,
 and with no sealed pockets. Interfaces (62xx bearings, ISO 273 clearance, tap
 drills) come from abridged tables: check the standard before cutting metal.
 `--report` compares the two housings around the same gears and bearings. The
-printed one is 2.7x lighter (1.91 vs 5.16 kg) and has 2.5x the thermal rating
-(13.4 vs 5.3 kW). The heat balance follows ISO/TR 14179, using Churchill-Chu and
+printed one is 2.7x lighter (1.91 vs 5.16 kg) at the same rated power (5.3 kW,
+where the 6204 input bearing's life limits both). It sheds 2.4x the heat, a
+thermal rating of 13.4 kW against 5.3, which bigger bearings would turn into
+power; the cast baseline has no fins, so a finned casting would close part of
+that gap. The heat balance follows ISO/TR 14179, using Churchill-Chu and
 Bar-Cohen-Rohsenow convection with fin efficiency. Gears are rated to ISO 6336
 and seat deflection is held under half the ISO 1328 class 7 helix tolerance.
 The report also says plainly that past 5.4 kW the 6204 input bearing, not the
 housing, is the limit. `--render out.png` writes a path-traced image. Every
 part is a `CustomSDF` (WGSL plus NumPy).
-
-### `Advanced/example_pipe_engineering.py`
-**Printed Distribution Header** — a DN50 PN16 cooling-water header, one
-inlet to three DN25 outlets, printed in one piece in 316L beside the
-fabricated header it replaces (Sch 40 run, welded cap, three set-on
-branches with weld-neck flanges: nine welds). Same EN 1092-1 flanges in the
-same places; inside, the branches leave the run as 50° swept laterals, the
-run narrows after each one and the last outlet is the run turning up, so no
-dead end. A Darcy / 3-K model (Churchill friction, Darby fittings, Crane
-contractions) puts the pressure lost to every outlet 2.3-3.9x lower, printed
-at startup with the masses and wall checks. Printable standing as
-installed: teardrop bores, a keel and windowed web down to two feet,
-flanges on 45° chins and cones, no supports. Two `CustomSDF`s, sectioned at
-z = 0. `--render PATH` path-traces it headlessly, `--stl PATH` exports the
-printed part. Tests: `Tests/test_pipe_engineering.py`.
 
 ### `Advanced/example_mesh_lattice_mould.py`
 **From a Scan to Two Production Parts**: the Stanford Bunny's STL, imported as
