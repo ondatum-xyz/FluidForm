@@ -11,11 +11,11 @@ the two fluids enter as 17 thin alternating stripes. A taper then squeezes the
 28 mm-wide sheet into a 0.5 mm channel. Since diffusion time goes as stripe
 width squared, the stripes finish mixing a few centimetres later, where two
 side-by-side streams from a tee would need metres. That channel snakes from
-side to side across the chip's width, below the taper, so 68 mm of it fits in
-5 mm of chip: enough to mix even if every stripe were twice as thick as the
-model says. The mixed stream leaves through a third port in the bottom face,
-on the same axis as the inlets, so the chip sits inline: in at the top, out at
-the bottom.
+side to side across the chip's width, below the taper, in smooth half-round
+bends, so 66 mm of it fits in 8 mm of chip: enough to mix even if every stripe
+were twice as thick as the model says. The mixed stream leaves through a third
+port in the bottom face, on the same axis as the inlets, so the chip sits
+inline: in at the top, out at the bottom.
 
 Against an off-the-shelf PEEK tee (1/4-28 flat-bottom, 0.5 mm bore) feeding a
 channel with the same 0.5 x 0.5 mm section, at the same 200 uL/min: about
@@ -33,8 +33,9 @@ direction (+y up). That's what makes it printable without support:
       faces down where they meet the channel, a crease rather than an area);
     * the taper narrows downward, so its walls face up;
     * the snake's legs run level, across the chip's width (z), each under a
-      gable roof at 90 - SLOPE = 52 deg; each turn drops straight down to the
-      next leg;
+      gable roof at 90 - SLOPE = 52 deg. Its bends are half rings, and low
+      on a ring the walls inside and outside the bend both face down, so a
+      bend's section is pointed at 52 deg on both sides;
     * the threads are the full UN form: their downward flanks are the form's
       own 30 deg, half a millimetre of overhang a turn, which resin prints
       (chase them with a tap);
@@ -67,15 +68,17 @@ How it is sized
              Fourier series in tau = integral of D dt / period^2 (Crank,
              The Mathematics of Diffusion, 2nd ed., sec. 4.3).
 4. Snake     the narrow channel must leave 1 % of the segregation even if
-             every stripe is STRIPE_MARGIN (2x) thicker than modelled, which
-             takes 4x the diffusion. A straight channel that long would add
-             65 mm to the chip; folded into legs across the middle 21 mm of
-             the chip's width, one pitch apart, it takes 5 mm. Each turn
-             bends the stream in the plane its stripes are stacked in, so
-             the inner stripes run a little faster round it; the turns
-             alternate, so each one largely undoes the last. At Re 2.3 the
-             Dean number in a turn is about 1, so the turns don't stir: the
-             snake mixes by holding the fluid longer, not by folding it.
+             every stripe is STRIPE_MARGIN (2x) thicker than modelled,
+             which takes 4x the diffusion. A straight channel that long
+             would add 65 mm to the chip; folded into legs across the
+             middle 21 mm of the chip's width, joined by half-round bends
+             whose diameter is the pitch (two bends' points and SNAKE_WALL
+             between them), it takes 8 mm. Each turn bends the stream in
+             the plane its stripes are stacked in, so the inner stripes
+             run a little faster round it; the turns alternate, so each
+             one largely undoes the last. At Re 2.3 the Dean number in a
+             turn is about 1, so the turns don't stir: the snake mixes by
+             holding the fluid longer, not by folding it.
 
 Numbers and assumptions
 -----------------------
@@ -102,15 +105,15 @@ Numbers and assumptions
                 2 x 0.5 mm, and are scored with the same Fourier model.
     caveats     the model is depth-averaged. In the square narrow channel the
                 velocity varies across the width, so stripes near the side
-                walls are thicker than average: that's what the snake's
-                margin is for. `report()` prints how much thicker every
-                stripe could be before the advantage drops to 2x. The win is
-                in length (and so in channel volume and pressure). Mixing
-                time gains less, about 6x, because the fluid spends most of
-                its time crossing the slow, wide taper. The legs' gables add
-                a third to their section; the model leaves them out, which
-                understates the time the fluid spends there and overstates
-                the pressure.
+                walls are thicker than average: that's what the snake's margin
+                is for. `report()` prints how much thicker every stripe could
+                be before the advantage drops to 2x. The win is in length (and
+                so in channel volume and pressure). Mixing time gains less,
+                about 6x, because the fluid spends most of its time crossing
+                the slow, wide taper. The legs' gables add a third to their
+                section (the bends' points two thirds); the model leaves them
+                out, which understates the time the fluid spends there and
+                overstates the pressure.
     process     desktop DLP/MSLA resin, 50 um pixels: channels >= 0.5 mm so
                 resin drains, walls >= 0.35 mm, overhangs <= 45 deg (designed
                 to SLOPE = 38 deg). Print upright on the chip's bottom face
@@ -190,9 +193,9 @@ Z_PORT = 5.8          # mm, inlet ports either side of the axis (sample -z, reag
 
 # ── The snake (the narrow channel, folded across the chip's width below the taper) ─
 STRIPE_MARGIN = 2.0   # the narrow channel reaches TARGET with every stripe this much thicker than modelled
-G_ENTRY = 1.0         # mm, straight run from the taper's end down into the first leg
-SNAKE_SPAN = 2 / 3    # the snake's legs span this share of the chip's width
-SNAKE_WALL = 0.6      # mm, least resin between a leg's floor and the ridge of the leg below
+G_ENTRY = 1.0         # mm, straight run from the taper's end down into the first bend
+SNAKE_SPAN = 2 / 3    # the snake (its bends' points included) spans this share of the chip's width
+SNAKE_WALL = 0.6      # mm, least resin between two passes of the snake, point to point
 ROOF_DEG = 90.0 - SLOPE   # each leg's gable roof, deg from horizontal (52)
 
 # ── Ports (1/4-28 UNF flat-bottom, threads printed; check the fitting maker's drawing) ─
@@ -370,13 +373,14 @@ class Design:
     L_T: float            # taper length
     L_N: float            # narrow channel length
     y_te: float           # taper end
-    y_out: float          # narrow channel's end (the last leg's axis): the outlet bore starts here
+    y_out: float          # narrow channel's end (the foot of its last bend): the outlet bore starts here
     y_oseat: float        # outlet port's finished floor (the bore ends here)
     y_bot: float
     chip_hz: float        # chip half-width (z)
     model: dict
-    legs: list = field(default_factory=list)    # the snake: (y of its axis, z from, z to) per leg, top down
-    drops: list = field(default_factory=list)   # (z, y from, y to) of each turn down to the next leg
+    legs: list = field(default_factory=list)    # the snake's straight legs: (y of its axis, z from, z to), top down
+    bends: list = field(default_factory=list)   # its bends: (kind, z and y of the centre, radius, side), in order
+    y_in: float = 0.0                           # top of the first bend (the straight entry runs down to it)
     out_thread_l: float = 0.0                   # mm of full thread printed in the outlet (its crown limits it)
 
 
@@ -588,15 +592,28 @@ def _model(d):
                 L_need=L_need, De=De)
 
 
+def _tip():
+    """How far a bend's section reaches from its centreline: half its height, then the ROOF_DEG point over the
+    channel's depth."""
+    return WN / 2 + H / 2 * math.tan(math.radians(ROOF_DEG))
+
+
 def _pitch():
-    """The snake's leg pitch: a leg's height (WN) and its gable over the channel's depth (H), then SNAKE_WALL of
-    resin."""
-    return WN + H / 2 * math.tan(math.radians(ROOF_DEG)) + SNAKE_WALL
+    """The snake's leg pitch, the diameter of each bend: two of the bends' points, then SNAKE_WALL of resin between
+    them at the bend's heart."""
+    return 2 * _tip() + SNAKE_WALL
 
 
 def _z_turn(chip_hz):
-    """z of the snake's turns: the legs (outer walls included) span SNAKE_SPAN of the chip's width, centred."""
-    return min(SNAKE_SPAN * chip_hz, chip_hz - CHIP_EDGE) - WN / 2
+    """z of the snake's bend centres: the bends, points included, span SNAKE_SPAN of the chip's width, centred."""
+    return min(SNAKE_SPAN * chip_hz, chip_hz - CHIP_EDGE) - _pitch() / 2 - _tip()
+
+
+def _snake_length(n, X):
+    """Centreline of an n-leg snake: the entry, a quarter bend into the first leg, the legs, a half bend between
+    each two, a quarter bend down out of the last."""
+    R = _pitch() / 2
+    return G_ENTRY + 2 * (X - R) + (n - 2) * 2 * X + math.pi * R + (n - 1) * math.pi * R
 
 
 def design():
@@ -619,26 +636,33 @@ def design():
     _build_segs(B, TOPO_B, d)
     _solve_leaves(A, d)
     _solve_leaves(B, d)
-    # the narrow channel: a snake of legs across the chip's width (z), each turn dropping one pitch, the first and
-    # last legs half legs from and to the flow axis; as few legs as hold L_need
+    # the narrow channel: a snake of legs across the chip's width (z) joined by half-round bends, a quarter bend
+    # in from the flow axis and one out to it; as few legs as hold L_need
     d.L_N = 1.0
     m = _model(d)
     X, p = _z_turn(d.chip_hz), _pitch()
-    n = max(2, math.ceil((m["L_need"] - G_ENTRY) / (2 * X + p)) + 1)
-    d.L_N = G_ENTRY + (n - 1) * (2 * X + p)
-    y0 = d.y_te - G_ENTRY
+    R = p / 2
+    n = 2
+    while _snake_length(n, X) < m["L_need"]:
+        n += 1
+    d.L_N = _snake_length(n, X)
+    d.y_in = d.y_te - G_ENTRY
+    y0 = d.y_in - R
     ys = [y0 - k * p for k in range(n)]
+    d.bends.append(("in", R, d.y_in, R, 1.0))
     for k, y in enumerate(ys):
+        s = 1.0 if k % 2 == 0 else -1.0                   # the side this leg runs to
         if k == 0:
-            za, zb = -WN / 2, X + WN / 2
+            d.legs.append((y, R, X))
         elif k < n - 1:
-            za, zb = -X - WN / 2, X + WN / 2
-        else:                                   # back to the axis from the side the last turn is on
-            s = 1.0 if (n - 2) % 2 == 0 else -1.0
-            za, zb = (-WN / 2, X + WN / 2) if s > 0 else (-X - WN / 2, WN / 2)
-        d.legs.append((y, za, zb))
-    d.drops = [((X if k % 2 == 0 else -X), ys[k + 1], ys[k]) for k in range(n - 1)]
-    d.y_out = ys[-1]
+            d.legs.append((y, -X, X))
+        else:                                             # back toward the axis from the side the last bend is on
+            s = -s
+            d.legs.append((y, R, X) if s > 0 else (y, -X, -R))
+            d.bends.append(("out", s * R, y - R, R, s))
+            break
+        d.bends.append(("u", s * X, y - R, R, s))
+    d.y_out = ys[-1] - R
     d.y_oseat = d.y_out - OUT_RUN
     d.y_bot = d.y_oseat - PORT_FINISH
     # the outlet's bore is crowned (its floor faces down as it prints), so its groove ends where the crown starts
@@ -728,6 +752,20 @@ def _leg(x, y, z, yk, za, zb):
     return np.maximum(np.maximum(side, roof), np.maximum(za - z, z - zb))
 
 
+def _bend(x, y, z, b):
+    """One of the snake's bends: a half (or quarter) ring in the (z, y) plane round (zc, yc), its section H (x) by
+    WN (radially) and pointed at ROOF_DEG on both sides, inside and outside the bend: low on the ring each of those
+    walls faces down as it prints. Cut where it meets its legs (planes) and, at the entry, under a gable."""
+    kind, zc, yc, R, s = b
+    rr = _norm(z - zc, y - yc) - R
+    d = np.maximum(np.abs(x) - H / 2, (np.abs(rr) - WN / 2) * _C_R + (np.abs(x) - H / 2) * _S_R)
+    if kind == "u":
+        return np.maximum(d, s * (zc - z))
+    if kind == "in":                                      # from the entry (y > yc, z = 0) round into the first leg
+        return np.maximum(d, np.maximum(z - zc, (y - yc) * _C_R + (np.abs(z) - WN / 2) * _S_R))
+    return np.maximum(d, np.maximum(s * (z - zc), yc - y))  # out of the last leg, down the axis
+
+
 def _f(v):
     """A WGSL f32 literal."""
     return f"({float(v)!r})"
@@ -764,6 +802,10 @@ _WGSL_COMMON += f"""fn PFX_leg(p: vec3<f32>, yk: f32, za: f32, zb: f32) -> f32 {
     let side = max(abs(p.x) - {_f(H / 2)}, (yk - {_f(WN / 2)}) - p.y);
     let roof = (p.y - (yk + {_f(WN / 2)})) * {_f(_C_R)} + (abs(p.x) - {_f(H / 2)}) * {_f(_S_R)};
     return max(max(side, roof), max(za - p.z, p.z - zb));
+}}
+fn PFX_ring(p: vec3<f32>, zc: f32, yc: f32, rad: f32) -> f32 {{
+    let rr = length(vec2<f32>(p.z - zc, p.y - yc)) - rad;
+    return max(abs(p.x) - {_f(H / 2)}, (abs(rr) - {_f(WN / 2)}) * {_f(_C_R)} + (abs(p.x) - {_f(H / 2)}) * {_f(_S_R)});
 }}
 fn PFX_groove(a: f32, r: f32, th: f32, a_full: f32) -> f32 {{
     let t = a - {_f(PITCH / (2.0 * math.pi))} * th;
@@ -930,7 +972,7 @@ class MixPart(CustomSDF):
         self.y_btip = d.y_out + OUT_BORE_R
         self.y_bend = d.y_oseat - 0.5                          # on into the port's crown (both open)
         xr = max(OUT_BORE_R, H / 2)
-        zr = max(W / 2, max(abs(v) for lg in d.legs for v in lg[1:]))
+        zr = max(W / 2, max(abs(b[1]) + b[3] + _tip() for b in d.bends))
         self.bounds_min = (-xr - 0.05, self.y_bend - 0.05, -zr - 0.05)
         self.bounds_max = (xr + 0.05, 0.05, zr + 0.05)
         self.HELPERS = _WGSL_COMMON + self.wgsl_fn("")
@@ -945,11 +987,11 @@ class MixPart(CustomSDF):
         hw = WN / 2 + (y - d.y_te) * self.tan
         trap = np.maximum(np.maximum((np.abs(z) - hw) * self.cos, np.abs(x) - H / 2),
                           np.maximum(y - (-L_SLAB), d.y_te - y))
-        narrow = _box(x, y, z, (-H / 2, d.legs[0][0], -WN / 2), (H / 2, d.y_te, WN / 2))
+        narrow = _box(x, y, z, (-H / 2, d.y_in, -WN / 2), (H / 2, d.y_te, WN / 2))
         for yk, za, zb in d.legs:
             narrow = np.minimum(narrow, _leg(x, y, z, yk, za, zb))
-        for zd, y0, y1 in d.drops:
-            narrow = np.minimum(narrow, _box(x, y, z, (-H / 2, y0, zd - WN / 2), (H / 2, y1, zd + WN / 2)))
+        for b in d.bends:
+            narrow = np.minimum(narrow, _bend(x, y, z, b))
         bore = np.maximum(_crowned(_norm(x, z), y, OUT_BORE_R, self.y_btip), self.y_bend - y)
         return np.minimum(np.minimum(slab, trap), np.minimum(narrow, bore))
 
@@ -958,14 +1000,22 @@ class MixPart(CustomSDF):
 
     def wgsl_fn(self, tag):
         F, d = _f, self.d
-        snake = "\n".join([f"    narrow = min(narrow, PFX_leg(p, {F(yk)}, {F(za)}, {F(zb)}));" for yk, za, zb in d.legs]
-                           + [f"    narrow = min(narrow, PFX_box(p, vec3<f32>({F(-H / 2)}, {F(y0)}, {F(zd - WN / 2)}), "
-                              f"vec3<f32>({F(H / 2)}, {F(y1)}, {F(zd + WN / 2)})));" for zd, y0, y1 in d.drops])
+        snake = [f"    narrow = min(narrow, PFX_leg(p, {F(yk)}, {F(za)}, {F(zb)}));" for yk, za, zb in d.legs]
+        for kind, zc, yc, R, s in d.bends:
+            ring = f"PFX_ring(p, {F(zc)}, {F(yc)}, {F(R)})"
+            if kind == "u":
+                cut = f"{F(s)} * ({F(zc)} - p.z)"
+            elif kind == "in":
+                cut = (f"max(p.z - {F(zc)}, (p.y - {F(yc)}) * {F(_C_R)} + (abs(p.z) - {F(WN / 2)}) * {F(_S_R)})")
+            else:
+                cut = f"max({F(s)} * (p.z - {F(zc)}), {F(yc)} - p.y)"
+            snake.append(f"    narrow = min(narrow, max({ring}, {cut}));")
+        snake = "\n".join(snake)
         return f"""fn PFX_part{tag}(p: vec3<f32>) -> f32 {{
     let slab = PFX_box(p, vec3<f32>({F(-H / 2)}, {F(-L_SLAB)}, {F(-W / 2)}), vec3<f32>({F(H / 2)}, 0.0, {F(W / 2)}));
     let hw = {F(WN / 2)} + (p.y - {F(d.y_te)}) * {F(self.tan)};
     let trap = max(max((abs(p.z) - hw) * {F(self.cos)}, abs(p.x) - {F(H / 2)}), max(p.y - {F(-L_SLAB)}, {F(d.y_te)} - p.y));
-    var narrow = PFX_box(p, vec3<f32>({F(-H / 2)}, {F(d.legs[0][0])}, {F(-WN / 2)}), vec3<f32>({F(H / 2)}, {F(d.y_te)}, {F(WN / 2)}));
+    var narrow = PFX_box(p, vec3<f32>({F(-H / 2)}, {F(d.y_in)}, {F(-WN / 2)}), vec3<f32>({F(H / 2)}, {F(d.y_te)}, {F(WN / 2)}));
 {snake}
     let bore = max(PFX_crowned(length(p.xz), p.y, {F(OUT_BORE_R)}, {F(self.y_btip)}), {F(self.y_bend)} - p.y);
     return min(min(slab, trap), min(narrow, bore));

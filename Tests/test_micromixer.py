@@ -311,6 +311,23 @@ def test_sizes():
         walls += gaps
     _assert(len(walls) >= len(ys) - 2 and min(walls) >= E.MIN_WALL, "at least MIN_WALL between the snake's legs",
             f"{len(D.legs)} legs, least {min(walls):.3f} mm")
+    # and at the heart of each half bend, where its inner points come closest across the resin
+    hearts = []
+    for kind, zc, yc, R, side in D.bends:
+        if kind != "u":
+            continue
+        y = np.linspace(yc - R, yc + R, 20001)
+        col = np.stack([np.zeros_like(y), y, np.full_like(y, zc + 0.01 * side)], 1)   # just inside the bend
+        resin = ev(M, col) >= 0
+        i = len(y) // 2                                   # the resin run through the bend's centre
+        lo, hi = i, i
+        while lo > 0 and resin[lo - 1]:
+            lo -= 1
+        while hi < len(y) - 1 and resin[hi + 1]:
+            hi += 1
+        hearts.append(y[hi] - y[lo] if resin[i] and 0 < lo and hi < len(y) - 1 else 0.0)
+    _assert(len(hearts) == len(D.legs) - 1 and min(hearts) >= E.MIN_WALL,
+            "at least MIN_WALL at the heart of each bend", f"{len(hearts)} bends, least {min(hearts):.3f} mm")
 
 
 def _grad(P, h):
@@ -415,10 +432,9 @@ def test_headline():
     _assert(D.L_N >= m["L_need"] and E.STRIPE_MARGIN >= 2.0,
             f"the snake mixes with every stripe {E.STRIPE_MARGIN:.0f}x thicker than modelled",
             f"{D.L_N:.1f} mm of channel vs {m['L_need']:.1f} mm needed, in {D.y_te - D.y_out:.1f} mm of chip")
-    # its length, measured along the snake's centreline: down the entry, along each leg, down each turn
-    X = E._z_turn(D.chip_hz)
-    path = E.G_ENTRY + sum(X if k in (0, len(D.legs) - 1) else 2 * X for k in range(len(D.legs))) \
-        + sum(y1 - y0 for _, y0, y1 in D.drops)
+    # its length, measured along the snake's centreline: down the entry, along each leg, round each bend
+    path = E.G_ENTRY + sum(zb - za for _, za, zb in D.legs) \
+        + sum((math.pi if kind == "u" else math.pi / 2) * R for kind, _, _, R, _ in D.bends)
     _assert(abs(path - D.L_N) < 0.3, "the snake is as long as the model says",
             f"centreline {path:.1f} mm vs {D.L_N:.1f} mm")
     for k, v in m["shares"].items():

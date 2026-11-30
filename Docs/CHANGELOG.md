@@ -16,11 +16,14 @@ Most recent work at the top. Dates are approximate (derived from git log).
   - **The micromixer's ports are threaded and its outlet channel snakes.** All three 1/4-28 ports have printed
     right-hand UN threads: the inlets print finished (4.5 mm of thread and a flat floor), and the outlet, whose
     floor faces down as it prints, gets 3.1 mm of thread under its crown, to be drilled, faced and tapped on.
-    The narrow channel folds into a 4-leg snake across the middle two thirds of the chip's width, below the taper,
-    legs under 52 deg gable roofs: 68 mm of channel in 5 mm of chip, enough to reach 99 % mixed with every stripe
-    twice as thick as modelled. The chip is 14 mm shorter. At Re 2.3 the turns' Dean number is about 1, so they add
-    length, not stirring; the docstring and report say so. The tests check the threads' pitch, groove width, hand
-    and length, the walls between legs and the snake's length.
+    The narrow channel folds into a 4-leg snake across the middle two thirds of the chip's width, below the taper:
+    level legs under 52 deg gable roofs, joined by smooth half-round bends (quarter bends in from and out to the
+    flow axis). Low on a bend both its walls face down as it prints, so its section is pointed at 52 deg inside and
+    outside; the pitch fits two points and 0.6 mm of resin at each bend's heart. 66 mm of channel in 8 mm of chip,
+    enough to reach 99 % mixed with every stripe twice as thick as modelled; the chip is 11 mm shorter. At Re 2.3
+    the bends' Dean number is about 1, so they add length, not stirring; the docstring and report say so. The tests
+    check the threads' pitch, groove width, hand and length, the resin between legs and at each bend's heart, and
+    the snake's length.
   - **The micromixer's forks blend 4x wider** (`BLEND` 2.5 to 10). Each fillet is kept inside its bend, between the
     parent's and branch's centrelines, and within the parent's width across the tree's plane: a fillet that wide
     anywhere else swells the tubes' flanks into overhangs or reaches the other fluid's layer. Fewer sampled
