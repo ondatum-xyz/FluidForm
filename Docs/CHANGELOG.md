@@ -16,9 +16,9 @@ Most recent work at the top. Dates are approximate (derived from git log).
   - **The micromixer's ports are threaded and its outlet channel snakes.** All three 1/4-28 ports have printed
     right-hand UN threads: the inlets print finished (4.5 mm of thread and a flat floor), and the outlet, whose
     floor faces down as it prints, gets 3.1 mm of thread under its crown, to be drilled, faced and tapped on.
-    The narrow channel folds into an 8-leg snake across the chip's thickness, legs under 52 deg gable roofs:
-    70 mm of channel in 11 mm of chip, enough to reach 99 % mixed with every stripe twice as thick as modelled.
-    The chip is 8 mm shorter. At Re 2.3 the turns' Dean number is about 1, so they add length, not stirring;
+    The narrow channel folds into a 4-leg snake across the chip's width below the taper, legs under 52 deg
+    gable roofs: 88 mm of channel in 5 mm of chip, enough to reach 99 % mixed with every stripe twice as thick as
+    modelled. The chip is 14 mm shorter. At Re 2.3 the turns' Dean number is about 1, so they add length, not stirring;
     the docstring and report say so. The tests check the threads' pitch, groove width, hand and length, the
     walls between legs and the snake's length.
   - **The coral injector's mixing gain counts the head.** Both injectors are measured from the inlet flange: 418 mm

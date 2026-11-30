@@ -298,12 +298,13 @@ def test_sizes():
             f"branches {math.degrees(math.atan(worst)):.1f}, stems {math.degrees(math.atan(stem)):.1f} deg")
     _assert(slide <= math.tan(math.radians(E.OVERHANG)), "every leaf slides into the mixing plane within 45 deg",
             f"{math.degrees(math.atan(slide)):.1f} deg")
-    # the snake: resin between each leg's floor and the ridge of the gable under it, along the flow axis' column
+    # the snake: resin between each leg's floor and the ridge of the gable under it, in columns either side of
+    # the flow axis (its legs run along z)
     ys = [lg[0] for lg in D.legs]
     walls = []
-    for xs in (-1.0, 1.0):
+    for zs in (-1.0, 1.0):
         y = np.linspace(ys[-1] - 0.5, ys[0] + 1.0, 40001)
-        col = np.stack([np.full_like(y, xs), y, np.zeros_like(y)], 1)
+        col = np.stack([np.zeros_like(y), y, np.full_like(y, zs)], 1)
         open_ = ev(M, col) < 0
         edges = np.flatnonzero(np.diff(open_.astype(np.int8)))
         gaps = [y[e1] - y[e0] for e0, e1 in zip(edges[:-1], edges[1:]) if not open_[e0 + 1]]
@@ -415,7 +416,7 @@ def test_headline():
             f"the snake mixes with every stripe {E.STRIPE_MARGIN:.0f}x thicker than modelled",
             f"{D.L_N:.1f} mm of channel vs {m['L_need']:.1f} mm needed, in {D.y_te - D.y_out:.1f} mm of chip")
     # its length, measured along the snake's centreline: down the entry, along each leg, down each turn
-    X = E._x_turn()
+    X = E._z_turn(D.chip_hz)
     path = E.G_ENTRY + sum(X if k in (0, len(D.legs) - 1) else 2 * X for k in range(len(D.legs))) \
         + sum(y1 - y0 for _, y0, y1 in D.drops)
     _assert(abs(path - D.L_N) < 0.3, "the snake is as long as the model says",
