@@ -21,6 +21,10 @@ Most recent work at the top. Dates are approximate (derived from git log).
     modelled. The chip is 14 mm shorter. At Re 2.3 the turns' Dean number is about 1, so they add length, not stirring;
     the docstring and report say so. The tests check the threads' pitch, groove width, hand and length, the
     walls between legs and the snake's length.
+  - **The micromixer's forks blend 4x wider** (`BLEND` 2.5 to 10). Each fillet is kept inside its bend, between the
+    parent's and branch's centrelines, and within the parent's width across the tree's plane: a fillet that wide
+    anywhere else swells the tubes' flanks into overhangs or reaches the other fluid's layer. Fewer sampled
+    ceilings break 45 deg than before (0.012 % against 0.078 %).
   - **The coral injector's mixing gain counts the head.** Both injectors are measured from the inlet flange: 418 mm
     (the 276 mm head, where fuel and air are still apart, then 142 mm) against 948 mm, 2.3x, not the 6.7x measured
     from the tips. The docstring and report add a flashback note: nothing can burn inside the head, the outlet flow

@@ -22,7 +22,10 @@ channel with the same 0.5 x 0.5 mm section, at the same 200 uL/min: about
 
 The chip prints standing on its end, with the flow running down the build
 direction (+y up). That's what makes it printable without support:
-    * fork crotches face up, and every branch runs within SLOPE of vertical;
+    * every branch runs within SLOPE of vertical, and each fork is filleted
+      only inside its bend (between the two centrelines), a concave corner
+      whose faces turn smoothly from wall to wall; outside it a fillet that
+      wide would swell the tubes' flanks into overhangs;
     * each leaf slides from its tree's layer into the mixing plane and turns
       from a round tube into a slot over LM, within SLOPE;
     * the walls between slots end as WEDGE_DEG knife edges (a 0.02 mm strip
@@ -178,7 +181,7 @@ FIN = MIN_WALL        # mm, wall between slots above the knife edges
 EDGE = 0.02           # mm, what is left of that wall where it meets the channel
 WEDGE_DEG = 30.0      # half-angle of the knife edge
 CR = 0.05             # mm, corner radius of a slot
-BLEND = 2.5           # fillet at each fork, x the radius of the branch it leaves x sin(the turn)
+BLEND = 10.0           # fillet at each fork, x the radius of the branch it leaves x sin(the turn)
 G_STEM = 1.0          # mm, straight stem above each tree's root
 L_SLEW = 12.0         # mm, run over which a stem swings from its port to its tree's axis
 L_SEAT_RUN = 2.0      # mm, straight stem below each port seat
@@ -802,6 +805,27 @@ class TreePart(CustomSDF):
                 v, r_par = np.array([pa.z1 - pa.z0, pa.y1 - pa.y0]), pa.r
             sin = abs(u[0] * v[1] - u[1] * v[0]) / (np.linalg.norm(u) * np.linalg.norm(v))
             self.seg_k.append(max(BLEND * r_par * sin, 0.01))
+        # each fillet only inside its bend: the wedge between the parent's centreline and the branch's, on the side
+        # where they make the corner. That's a concave corner, whose faces turn smoothly from one wall to the other.
+        # Anywhere else a fillet this wide reaches across a tube and swells its flank, which then overhangs
+        self.seg_cut = []
+        for sg in tree.segs:
+            if sg.parent < 0:
+                pz, py = 0.0, -1.0                                  # the stem arrives straight down
+            else:
+                pa = tree.segs[sg.parent]
+                pz, py = pa.z1 - pa.z0, pa.y1 - pa.y0
+            cz, cy = sg.z1 - sg.z0, sg.y1 - sg.y0
+            np_, nc = math.hypot(pz, py), math.hypot(cz, cy)
+            pz, py, cz, cy = pz / np_, py / np_, cz / nc, cy / nc
+            if abs(pz * cy - py * cz) < 0.05:                       # straight on: no corner, and almost no fillet
+                self.seg_cut.append(None)
+                continue
+            n1 = (-py, pz) if (-py * cz + pz * cy) > 0 else (py, -pz)       # off the parent's line, toward the branch
+            n2 = (-cy, cz) if (cy * pz - cz * py) > 0 else (cy, -cz)        # off the branch's line, back up the parent
+            # and no wider (x) than the parent: a fillet bulges across the tree's plane toward the other fluid
+            r_par = tree.stem_r if sg.parent < 0 else tree.segs[sg.parent].r
+            self.seg_cut.append((n1, n2, r_par))
         self.HELPERS = _WGSL_COMMON + self.wgsl_fn("")
         self.WGSL = "return PFX_part(p);"
 
@@ -818,9 +842,14 @@ class TreePart(CustomSDF):
         ds = np.maximum(self.k_stem * (_norm(x - t.x, z - zc) - t.stem_r), np.maximum(d.y_root - y, y - (d.y_seat + 0.1)))
         dd = ds
         # the forks, each filleted into the branch it grows from
-        for sg, k in zip(t.segs, self.seg_k):
+        for sg, k, cut in zip(t.segs, self.seg_k, self.seg_cut):
             c = _capsule(x, y, z, (t.x, sg.y0, sg.z0), (t.x, sg.y1, sg.z1), sg.r)
-            dd = _smin(dd, c, k)
+            f = _smin(dd, c, k)
+            if cut is not None:                                # the fillet adds only inside the bend
+                (a1, b1), (a2, b2), r_par = cut
+                f = np.maximum(f, -np.minimum((z - sg.z0) * a1 + (y - sg.y0) * b1, (z - sg.z0) * a2 + (y - sg.y0) * b2))
+                f = np.maximum(f, np.abs(x - t.x) - r_par)
+            dd = np.minimum(np.minimum(dd, c), f)
         # the leaves: straight down, then sliding into the mixing plane as they turn into slots, then knife edges
         for lf in t.leaves:
             c = _capsule(x, y, z, (t.x, d.y_node, lf.z), (t.x, d.y_m, lf.z), lf.r)
@@ -850,9 +879,17 @@ class TreePart(CustomSDF):
              f"    let zc = {F(t.z_port)} * u;",
              f"    var dd = max({F(self.k_stem)} * (length(vec2<f32>(p.x - {F(t.x)}, p.z - zc)) - {F(t.stem_r)}), "
              f"max({F(d.y_root)} - p.y, p.y - {F(d.y_seat + 0.1)}));"]
-        for sg, k in zip(t.segs, self.seg_k):
-            L.append(f"    dd = PFX_smin(dd, PFX_cap(p, vec3<f32>({F(t.x)}, {F(sg.y0)}, {F(sg.z0)}), "
-                     f"vec3<f32>({F(t.x)}, {F(sg.y1)}, {F(sg.z1)}), {F(sg.r)}), {F(k)});")
+        for sg, k, cut in zip(t.segs, self.seg_k, self.seg_cut):
+            L.append("    {")
+            L.append(f"        let c = PFX_cap(p, vec3<f32>({F(t.x)}, {F(sg.y0)}, {F(sg.z0)}), "
+                     f"vec3<f32>({F(t.x)}, {F(sg.y1)}, {F(sg.z1)}), {F(sg.r)});")
+            f = f"PFX_smin(dd, c, {F(k)})"
+            if cut is not None:
+                (a1, b1), (a2, b2), r_par = cut
+                f = (f"max(max({f}, -min((p.z - {F(sg.z0)}) * {F(a1)} + (p.y - {F(sg.y0)}) * {F(b1)}, "
+                     f"(p.z - {F(sg.z0)}) * {F(a2)} + (p.y - {F(sg.y0)}) * {F(b2)})), abs(p.x - {F(t.x)}) - {F(r_par)})")
+            L.append(f"        dd = min(min(dd, c), {f});")
+            L.append("    }")
         L.append(f"    let v = PFX_ss(({F(d.y_m)} - p.y) / {F(LM)});")
         L.append(f"    let xc = {F(t.x)} * (1.0 - v);")
         L.append(f"    let ycap = max(p.y - {F(d.y_m)}, {F(d.h_w)} - p.y);")
