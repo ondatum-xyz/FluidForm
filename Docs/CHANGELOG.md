@@ -6,6 +6,20 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The heat exchanger goes back to its October design, and prints clean.** `Examples/Advanced/example_heat_exchanger.py`
+  returns to the design before the 21 Nov rewrite (axial hot ports, tangential cold ports into pointed header
+  collars, the cradle and plate), keeping the shell-and-tube report. The core is one gyroid at a single 7 mm cell:
+  the cell-doubling round the cold headers is gone, and so is the ownership bias, which swept the field through
+  the gyroid's extrema and left blobs of wall floating in the stream. Each port's zone is now capped: its own
+  fluid fills it and a 0.8 mm wall shell closes the other fluid's channels where they meet it. The full-hot zone
+  is a steep-norm ball with 50 deg cones, each cold header's zone dips into the core as a 60 deg V roof, and the
+  hot channels lean wider towards the hot ports without pinching off. A new builder pass, `_relieve_islands`,
+  finds any patch of wall that would start in mid-air and fills a print-angle ball round it with the fluid round
+  it (only where one fluid fills the ball, so the circuits can't join); the seal plugs reach 0.6 mm past their
+  pockets. The `heat_exchanger` suite passes all 50 checks: wall at least 0.40 mm, overhangs within 3.36 mm of
+  support, no islands, no void over 8 voxels, and 2.39x the shell-and-tube's UA at the duty (1.20x pessimistic).
+  The plug slots carry the erasers (sign +-2), so the WGSL and NumPy still come from one formula.
+
 - **The midsole is compared with the soles it replaces.** `Examples/Advanced/example_midsole.py --compare` sets
   the graded TPU lattice beside three soles of the same outline and stack under the same pressure map: a uniform
   lattice of the same mass compresses 3.6x as much where the foot presses hardest and bottoms out over 8 % of the

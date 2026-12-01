@@ -585,7 +585,7 @@ SUITES: list[dict] = [
     {
         "name":    "heat_exchanger",
         "file":    "test_heat_exchanger.py",
-        "desc":    "Gyroid counterflow heat exchanger: WGSL == NumPy, no part overlaps, fluids sealed, wall >= 0.4 mm, ports open into their own circuits, independent void count (no trapped pockets, planted-void self-check), housing overhangs <= 45 deg, layer scan spans <= half a cell and no islands, >= 2x UA/kg vs shell-and-tube (and pessimistic), Lipschitz, G-port threads/spot faces/M5 counterbores/flat bed, bounds",
+        "desc":    "Gyroid counterflow heat exchanger: WGSL == NumPy, no part overlaps, fluids sealed, wall >= 0.4 mm, ports open into their own circuits, independent void count (no trapped pockets, planted-void self-check), housing overhangs <= 45 deg, layer scan spans <= half a cell and no islands, >= 2x UA at the duty vs shell-and-tube (and pessimistic), Lipschitz, round bores through the fittings/full-hot domes/M5 counterbores/flat bed, bounds",
         "timeout": 600,
     },
     {
