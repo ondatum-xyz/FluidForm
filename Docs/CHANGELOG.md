@@ -78,6 +78,40 @@ Most recent work at the top. Dates are approximate (derived from git log).
   everywhere the foot loads it. `--pressure grid.csv` grades the sole from a measured pressure-plate grid,
   fitted with the shader's Gaussians, and `--render` draws the medial half cut heel to toe on a dark backdrop.
   Checks S10-S12 of the `midsole` suite.
+
+- **Advanced examples: fixes from a critical review.**
+  - **Headless renders keep their glass again.** Since the low-resolution mode became the default, every example's
+    `--render` drew transparent parts opaque: the micromixer came out as a blank white slab. The `--render` paths of
+    the heat exchanger, conformal cooling, coral vent, micromixer, gearbox and mould examples now set
+    `render_mode = "full"`; their windows still open in "low".
+  - **`example_organic_mixer.py` is now `example_micromixer.py`** (test `Tests/test_micromixer.py`, suite
+    `micromixer`).
+  - **The micromixer's ports are threaded and its outlet channel snakes.** All three 1/4-28 ports have printed
+    right-hand UN threads: the inlets print finished (4.5 mm of thread and a flat floor), and the outlet, whose
+    floor faces down as it prints, gets 3.1 mm of thread under its crown, to be drilled, faced and tapped on.
+    The narrow channel folds into a 4-leg snake across the middle two thirds of the chip's width, below the taper:
+    level legs under 52 deg gable roofs, joined by smooth half-round bends (quarter bends in from and out to the
+    flow axis). Low on a bend both its walls face down as it prints, so its section is pointed at 52 deg inside and
+    outside; the pitch fits two points and 0.6 mm of resin at each bend's heart. 66 mm of channel in 8 mm of chip,
+    enough to reach 99 % mixed with every stripe twice as thick as modelled; the chip is 11 mm shorter. At Re 2.3
+    the bends' Dean number is about 1, so they add length, not stirring; the docstring and report say so. The tests
+    check the threads' pitch, groove width, hand and length, the resin between legs and at each bend's heart, and
+    the snake's length.
+  - **The micromixer's forks blend 4x wider** (`BLEND` 2.5 to 10). Each fillet is kept inside its bend, between the
+    parent's and branch's centrelines, and within the parent's width across the tree's plane: a fillet that wide
+    anywhere else swells the tubes' flanks into overhangs or reaches the other fluid's layer. Fewer sampled
+    ceilings break 45 deg than before (0.012 % against 0.078 %).
+  - **The coral injector's mixing gain counts the head.** Both injectors are measured from the inlet flange: 418 mm
+    (the 276 mm head, where fuel and air are still apart, then 142 mm) against 948 mm, 2.3x, not the 6.7x measured
+    from the tips. The docstring and report add a flashback note: nothing can burn inside the head, the outlet flow
+    runs at about 12x methane's laminar burning velocity, and boundary-layer flashback is the burner's to handle.
+  - **The gearbox leads with what its report shows:** 2.7x lighter at the same rated power (5.3 kW, where the 6204
+    input bearing limits both housings), with 2.4x the heat shed as headroom that bigger bearings would use. The
+    docstring's "about 3x lighter" and contact safety factor of 2.4 are corrected (2.7x; 1.57), and the report
+    says the cast baseline has no fins.
+  - **`example_pipe_engineering.py` is removed.** Its printed header fed its outlets less evenly than the fabricated
+    one (a 66% spread in loss against 1%) and told the manifold's story less well. The pipe fittings stay in
+    `Examples/Basic/example_pipe_fittings.py`.
 - **A low-resolution render mode for quick previews.** `scene.render_mode = "low"` (or `Scene(render_mode="low")`,
   or Look: Low on the Render tab) draws every surface opaque, non-metallic and without clearcoat, and ends each
   path at its first hit: direct light plus ambient, no glass, refraction or reflections. With no bounced light to

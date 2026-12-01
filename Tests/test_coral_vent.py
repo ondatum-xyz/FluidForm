@@ -42,7 +42,7 @@ S7  Printable with no support: every downward face of the printed solid
     ceiling is caught); voxelised, every layer lies within 45° of the one
     below, and no layer has an island not standing on the layer below
 S8  Headline, from the reduced-order model: the coral head mixes >= 2x
-    faster than the spider (mixing length to a 5% CoV) and spreads the fuel
+    faster than the spider (mixing length to a 5% CoV, from the inlet flange) and spreads the fuel
     >= 2x more evenly over its outlets, at no more fuel pressure drop; the
     model's parts check out: Churchill's friction factor is 64/Re laminar and
     near Blasius turbulent, the mixing solver decays a duct's first cosine
@@ -559,8 +559,12 @@ def test_s7_printable():
 
 def test_s8_headline():
     c = vent.compare(SEC, cold=AIR)
-    _assert(c["mix_ratio"] >= 2.0, "S8 the coral head mixes >= 2x faster than the drilled spider",
-            f"{c['L_spider']:.0f} mm -> {c['L_coral']:.0f} mm, {c['mix_ratio']:.1f}x")
+    _assert(c["mix_ratio"] >= 2.0 and abs(c["L_coral_flange"] - vent.LENGTH - c["L_coral"]) < 1e-9,
+            "S8 the coral head mixes >= 2x faster than the drilled spider, both measured from the inlet flange "
+            "(the head's own length counted)",
+            f"{c['L_spider']:.0f} mm -> {c['L_coral_flange']:.0f} mm, {c['mix_ratio']:.1f}x")
+    _assert(c["u_rect"] / vent.S_L_MIX >= 5.0, "S8 the outlet flow runs well above the laminar burning velocity",
+            f"{c['u_rect']:.1f} m/s, {c['u_rect'] / vent.S_L_MIX:.0f}x")
     _assert(c["flow_ratio"] >= 2.0, "S8 the fuel splits >= 2x more evenly over the outlets",
             f"CoV {c['cov_spider'] * 100:.1f}% -> {c['cov_coral'] * 100:.2f}%, {c['flow_ratio']:.0f}x")
     _assert(c["dp_fuel_coral"] <= c["dp_fuel_spider"], "S8 at no more fuel pressure drop",

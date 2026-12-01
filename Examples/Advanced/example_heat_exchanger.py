@@ -1535,7 +1535,7 @@ def render(path, quick=False):
     scene.show_floor = False
     scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
     scene.set_sun_lighting(direction=(-0.3, 0.7, 0.65), color=(1.0, 0.97, 0.92), intensity=3.0)
-    scene.render_mode = "full"            # glass and bounced light (the window opens in "low")
+    scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
     scene.save_image(path, samples=spp, bounces=6)
     print(f"  wrote {path}")
 

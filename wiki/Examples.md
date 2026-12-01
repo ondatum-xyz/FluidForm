@@ -80,10 +80,9 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_midsole.py` | A running-shoe midsole with a lattice graded from a pressure map. |
 | `example_coral_vent.py` | A 64-point fuel-gas injector whose channel divides like coral. |
 | `example_manifold.py` | A hydraulic valve manifold with solver-routed channels. |
-| `example_organic_mixer.py` | A micromixer chip with two interleaved planar trees. |
+| `example_micromixer.py` | A micromixer chip with two interleaved planar trees. |
 | `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
-| `example_pipe_engineering.py` | A one-piece distribution header with three outlets. |
 | `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
 | `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
 
@@ -102,7 +101,7 @@ Command line arguments:
 | `example_manifold.py` | `--part-only` | Show the part without the flow volume beside it. |
 | | `--stl PATH` | Write an STL. |
 | | `--batch N`, `--stl-dir DIR` | Generate N variants as STLs. |
-| `example_organic_mixer.py` | `--report` | Print the report. |
+| `example_micromixer.py` | `--report` | Print the report. |
 | | `--render PATH`, `--quick` | Write an image; `--quick` for a faster draft. |
 | | `--stl PATH` | Write an STL. |
 | `example_conformal_cooling.py` | `--report` | Print the report. |
@@ -111,8 +110,6 @@ Command line arguments:
 | `example_mechanical_assembly.py` | `--cast` | Show the cast baseline. |
 | | `--report` | Print the report. |
 | | `--render PATH`, `--samples N`, `--width W`, `--height H` | Write an image. |
-| `example_pipe_engineering.py` | `--render PATH` | Write an image. |
-| | `--stl PATH` | Write an STL. |
 | `example_scan_to_casting.py` | `--export`, `--res N` | Write STLs of the drag and cope to `exports/`. `--res` defaults to 320. |
 | | `--render PATH`, `--quick`, `--samples N` | Write an image of the opened mould. `--quick` is a small preview. |
 | `example_am_showcase.py` | `--printed` | Show the part as built, with the overhang overlay. |
