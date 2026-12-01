@@ -682,6 +682,12 @@ SUITES: list[dict] = [
         "timeout": 1200,  # 673 s seen under heavy parallel load
     },
     {
+        "name":    "advanced_renders",
+        "file":    "test_advanced_renders.py",
+        "desc":    "Advanced examples' renders as a set: the contact sheet lists every advanced example once; each render() stages 1600 x 1000 (800 x 500 quick), full mode, dark backdrop, no box, floor or build volume (save_image stubbed, nothing traced)",
+        "timeout": 1800,
+    },
+    {
         "name":    "example_scan_to_casting",
         "file":    "test_example_scan_to_casting.py",
         "desc":    "Scanned bunny to an A356 casting through a binder-jet sand mould (CustomSDF reading the imported bunny, on WGSL): NumPy = WGSL, bounds, measured Lipschitz; cavity, datum face with its stock, one metal body, filter seat; mould drains, sand walls, keys; under 0.5 m/s into the cavity vs a top-poured baseline over 2x faster, riser feeds 1.2x its need; --render opened mould",

@@ -116,7 +116,7 @@ Numbers and assumptions (`compare()`)
 Run:
     python Examples/Advanced/example_conformal_cooling.py              # viewer
     python Examples/Advanced/example_conformal_cooling.py --report     # the comparison
-    python Examples/Advanced/example_conformal_cooling.py --render out.png [--samples 256]
+    python Examples/Advanced/example_conformal_cooling.py --render out.png [--quick] [--samples N]
     python Examples/Advanced/example_conformal_cooling.py --stl insert.stl   # as printed
 """
 
@@ -837,6 +837,29 @@ def build_insert(**params):
     return objects, spec
 
 
+def render(path, quick=False, samples=None, **params):
+    """A headless path-traced picture: the insert with its front quarter cut
+    away, so the spiral's water, the graded lattice and the moulded tray
+    lifted off it all show, on a dark backdrop."""
+    res, spp = ((800, 500), 24) if quick else ((1600, 1000), 256)
+    objects, s = build_insert(**params)
+    # Polished tool steel reads near white under the sky at its catalogue
+    # albedo: a shade darker here, so the cut face and the lattice separate.
+    objects[0].material = _mat(**dict(TOOL_STEEL, color=(0.50, 0.52, 0.55)))
+    top = s.Ht + s.t + s.lift
+    camera = Camera(pos=(2.4 * s.A, 1.15 * top, 3.3 * s.Bz), target=(0.0, 0.45 * top, 0.0))
+    scene = Scene(name="Conformal-Cooled Core Insert", res=res, camera=camera, objects=objects, headless=True,
+                  build_volume=None, background_color=(0.02, 0.02, 0.03), use_gradient=False, rt_enabled=False)
+    scene.show_bbox = False
+    scene.show_floor = False
+    scene.set_skylight(color=(0.8, 0.85, 0.9), intensity=0.35)
+    scene.set_sun_lighting(direction=(0.5, 0.8, 0.6), color=(1.0, 0.97, 0.92), intensity=3.0)
+    scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
+    scene.save_image(path, samples=samples or spp, bounces=6)
+    print(f"  wrote {path}")
+    return scene
+
+
 def build_scene(headless=False, res=(1280, 720), show_controls=True, **params) -> Scene:
     """The insert in a scene, three-quarter view into the cutaway."""
     objects, s = build_insert(**params)
@@ -1210,10 +1233,8 @@ if __name__ == "__main__":
     if "--report" in args:
         print_report()
     elif "--render" in args:
-        scene = build_scene(headless=True, show_controls=False, res=(1600, 1000))
-        scene.render_mode = "full"            # glass, metal and bounced light (the window opens in "low")
-        scene.save_image(_opt("--render"), samples=int(_opt("--samples", 256)))
-        print(f"  wrote {_opt('--render')}")
+        render(_opt("--render"), quick="--quick" in args,
+               samples=int(_opt("--samples")) if "--samples" in args else None)
     elif "--stl" in args:
         mesh = export_stl(_opt("--stl"))
         print(f"  wrote {_opt('--stl')}: {len(mesh.faces):,} triangles")

@@ -6,6 +6,16 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The nine advanced examples render as a set, on one contact sheet.** Every `Examples/Advanced` script now has
+  `render(path, quick=False)` behind `--render PATH [--quick]`, staged alike: 1600 x 1000 at 256 samples (800 x 500
+  at 24 with `--quick`), the path tracer in full mode, a dark backdrop with no floor, grid or build-volume box, the
+  part's own material colours and one cutaway. The coral injector is restaged: the head cut lengthwise through its
+  middle row of tips, turned to lie along the frame's diagonal, flange to face. The micromixer lies flat, landscape,
+  inlets on the left; the conformal-cooling insert's steel is a shade darker so its cut face and lattice separate.
+  `Renders/generate_advanced_gallery.py` renders all nine, one process each, and tiles
+  `Renders/advanced_examples.jpg`, now in the README and the wiki's Examples page. A new `advanced_renders` suite
+  checks the sheet lists every advanced example and each `render()` stages its scene the same way (nothing traced).
+
 - **The scan-to-mould example is now one story: scan to casting.** `example_mesh_lattice_mould.py` is renamed
   `Examples/Advanced/example_scan_to_casting.py`, with its suite `example_scan_to_casting`, and drops the SLS lattice
   bunny: it was under 2x per gram against the wrong baseline, and the midsole shows grading better. The bunny stays
