@@ -340,24 +340,22 @@ flanges on 45° chins and cones, no supports. Two `CustomSDF`s, sectioned at
 z = 0. `--render PATH` path-traces it headlessly, `--stl PATH` exports the
 printed part. Tests: `Tests/test_pipe_engineering.py`.
 
-### `Advanced/example_mesh_lattice_mould.py`
-**From a Scan to Two Production Parts**: the Stanford Bunny's STL, imported as
-an SDF, made into two parts a bureau would make, each against the
-conventional way. An SLS PA12 lattice part has a 2 mm skin round a skeletal
-gyroid that thickens towards it, two powder-escape holes and two M4 insert
-bosses. It is 2.6x lighter than the bunny sintered solid and at least as stiff
-per gram in bending and compression (slice sandwich model, Gibson-Ashby core),
-with no sealed powder. A binder-jet sand mould casts it in A356: a cavity grown
-1.3% for shrinkage with 2 mm machining stock, a Bernoulli-tapered sprue, a
-50 mm ceramic foam filter and a bottom-gated runner. Metal enters the cavity at
-0.40 m/s, under Campbell's 0.5 m/s, against 1.54 m/s in a conventional
-top-poured block mould (3.8x). The bunny is poured upside down, so a blind,
-dome-topped riser in an insulating sleeve (Chvorinov-sized, 45 mm) stands on
-the machined base, over the thickest section, and comes off when the base is faced.
-The middle object is the casting as poured. Every part is one `CustomSDF`
-reading the bunny's distance (WGSL plus NumPy). `--export [--res N]`
-writes the lattice, drag and cope as STL, and `--render out.png` path-traces
-the scene.
+### `Advanced/example_scan_to_casting.py`
+**From a Scan to a Casting**: a part with no drawings, from a scan, to an A356
+casting through a binder-jetted sand mould. The Stanford Bunny's STL, itself a
+3D scan, is imported as an SDF. Its base is faced 1 mm in to a flat datum face,
+with 2 mm of machining stock under it on the casting. The cavity is grown 1.3%
+for shrinkage. Metal goes through a Bernoulli-tapered sprue, a 50 mm ceramic
+foam filter and a bottom-gated runner, and enters the cavity at 0.40 m/s. That
+is under Campbell's 0.5 m/s; a conventional top-poured block mould gives
+1.54 m/s (3.9x). The bunny is poured upside down. A blind, dome-topped riser
+(45 mm, Chvorinov-sized) in an insulating sleeve stands on the stock over the
+thickest section. It holds 1.3x the feed metal the casting needs, and comes
+off when the datum face is machined. The render shows the mould opened: the
+cope turned over beside the drag, both cut through the gating, and the casting
+lifted out. Every part is one `CustomSDF` reading the bunny's distance (WGSL
+plus NumPy). `--export [--res N]` writes the drag and cope as STL, and
+`--render out.png [--quick]` path-traces the opened mould.
 
 ### `Advanced/example_am_showcase.py`
 **Printed SCARA Arm Link (Additive-Manufacturing Showcase)** — the inner

@@ -6,6 +6,17 @@ Most recent work at the top. Dates are approximate (derived from git log).
 
 ## Unreleased
 
+- **The scan-to-mould example is now one story: scan to casting.** `example_mesh_lattice_mould.py` is renamed
+  `Examples/Advanced/example_scan_to_casting.py`, with its suite `example_scan_to_casting`, and drops the SLS lattice
+  bunny: it was under 2x per gram against the wrong baseline, and the midsole shows grading better. The bunny stays
+  as the part, a scan with no drawings. Its base is faced 1 mm in to a flat datum face (A), and the casting carries
+  2 mm of machining stock over exactly that face's outline (the scan read at the point projected onto the face's
+  plane, so the field stays as Lipschitz as the scan's); the riser stands on the stock and comes off with it. The
+  riser is sized for 1.2x the feed metal it needs, not 1.0x: still 45 mm, now 78 cm^3 against 59 needed, where it
+  held 60. `--render [--quick]` path-traces the mould opened: the drag on the plate, the cope turned over beside it
+  (`orientation`), both cut through the gating, and the as-poured casting lifted out, in sand and aluminium on a dark
+  backdrop. The suite drops the lattice sections and adds the datum face (S3) and the render setup (S6).
+
 - **The SCARA link is compared with one milled from plate, and says plainly what printing buys.**
   `Examples/Advanced/example_am_showcase.py`'s baseline is now the link a machinist would make: 6061-T6 plate,
   pocketed hubs, and the lightest I-section (3 mm walls) as stiff as the printed link in sag, twist and in-plane

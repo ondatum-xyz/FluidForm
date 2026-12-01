@@ -682,9 +682,9 @@ SUITES: list[dict] = [
         "timeout": 1200,  # 673 s seen under heavy parallel load
     },
     {
-        "name":    "example_mesh_lattice_mould",
-        "file":    "test_example_mesh_lattice_mould.py",
-        "desc":    "Scanned bunny to an SLS PA12 lattice part and a binder-jet sand mould for A356 (CustomSDF reading the imported bunny, on WGSL): NumPy = WGSL, bounds, measured Lipschitz; no sealed powder, one solid, struts and skin, insert bosses; 2x lighter and as stiff per gram; cavity, stock, one metal body, filter seat; mould drains, sand walls, keys; under 0.5 m/s into the cavity vs a top-poured baseline over 2x faster, riser feeds",
+        "name":    "example_scan_to_casting",
+        "file":    "test_example_scan_to_casting.py",
+        "desc":    "Scanned bunny to an A356 casting through a binder-jet sand mould (CustomSDF reading the imported bunny, on WGSL): NumPy = WGSL, bounds, measured Lipschitz; cavity, datum face with its stock, one metal body, filter seat; mould drains, sand walls, keys; under 0.5 m/s into the cavity vs a top-poured baseline over 2x faster, riser feeds 1.2x its need; --render opened mould",
         "timeout": 300,
     },
     {

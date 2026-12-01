@@ -84,7 +84,7 @@ Each is a real part, designed against a conventional baseline. With no arguments
 | `example_conformal_cooling.py` | An injection-mould core insert with a conformal cooling channel. |
 | `example_mechanical_assembly.py` | A printed gearbox housing with cooling fins. |
 | `example_pipe_engineering.py` | A one-piece distribution header with three outlets. |
-| `example_mesh_lattice_mould.py` | A scanned mesh made into a lattice-filled part and a mould. Needs the Stanford Bunny STL. |
+| `example_scan_to_casting.py` | A scanned mesh cast in aluminium through a printed sand mould. Needs the Stanford Bunny STL. |
 | `example_am_showcase.py` | A SCARA arm link redesigned for metal printing as a hollow bone. |
 
 Command line arguments:
@@ -113,8 +113,8 @@ Command line arguments:
 | | `--render PATH`, `--samples N`, `--width W`, `--height H` | Write an image. |
 | `example_pipe_engineering.py` | `--render PATH` | Write an image. |
 | | `--stl PATH` | Write an STL. |
-| `example_mesh_lattice_mould.py` | `--export`, `--res N` | Write STLs of the printed parts to `exports/`. `--res` defaults to 320. |
-| | `--render PATH`, `--samples N` | Write an image. `--samples` defaults to 128. |
+| `example_scan_to_casting.py` | `--export`, `--res N` | Write STLs of the drag and cope to `exports/`. `--res` defaults to 320. |
+| | `--render PATH`, `--quick`, `--samples N` | Write an image of the opened mould. `--quick` is a small preview. |
 | `example_am_showcase.py` | `--printed` | Show the part as built, with the overhang overlay. |
 | | `--report` | Print the report. |
 | | `--render PATH` | Write an image. |
